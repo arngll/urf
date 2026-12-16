@@ -4,7 +4,9 @@ mod circuit;
 mod dialing;
 mod endpoint;
 mod log;
+mod monitor;
 mod protocols;
+mod station;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,6 +23,7 @@ use tonic::{Code, Response, Status};
 pub use circuit::{Circuit, Closed, Received, Unsent, Writer};
 pub use dialing::{Dialing, NotConnected, Step};
 pub use endpoint::{Arrival, Endpoint, Rung};
+pub use monitor::Monitor;
 pub use protocols::{Binds, Calls};
 
 use crate::retry::Backoff;

@@ -181,6 +181,18 @@ impl From<Destination> for v1::arngll::Destination {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sent {
+    pub acknowledged: bool,
+    pub tries: u32,
+}
+
+impl From<v1::arngll::Sent> for Sent {
+    fn from(v1::arngll::Sent { acknowledged, tries }: v1::arngll::Sent) -> Self {
+        Self { acknowledged, tries }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Send {
     pub port: port::Name,
