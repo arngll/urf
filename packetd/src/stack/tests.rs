@@ -3,7 +3,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use bytes::Bytes;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 
@@ -19,7 +18,7 @@ const VHF: port::Num = match port::Num::new(1) {
 struct Station {
     stack: Stack,
     switch: switch::Handle,
-    wire: crossbeam_channel::Receiver<Bytes>,
+    wire: crossbeam_channel::Receiver<crate::port::Leaving>,
     management: crossbeam_channel::Receiver<switch::Command>,
 }
 

@@ -82,7 +82,7 @@ impl Station {
         self.sends_pkt(client, v1::send_pkt_request::Packet::Arngll(packet.into())).await
     }
 
-    async fn on_the_air(&self) -> Bytes {
+    async fn on_the_air(&self) -> port::Leaving {
         let deadline = tokio::time::Instant::now() + SOON;
         loop {
             if let Ok(bytes) = self.vhf.try_recv() {
@@ -136,7 +136,7 @@ async fn a_packet_goes_out_as_one_ui_frame_on_the_port_and_path_it_names() {
         0x62, 0x82, 0x84, 0x86, 0x40, 0x60, 0xAE, 0x92, 0x88, 0x8A, 0x64, 0x40, 0x63, 0x03, 0xF0,
     ];
     expected.extend_from_slice(b">on the air");
-    assert_eq!(station.on_the_air().await, expected);
+    assert_eq!(station.on_the_air().await.frame, expected);
     assert!(station.vhf.is_empty());
 }
 
@@ -213,7 +213,7 @@ async fn a_raw_frame_goes_out_as_given_from_an_endpoint_that_is_its_source_or_re
         0xAE, 0x62, 0x82, 0xAE, 0x40, 0x40, 0x60, 0x96, 0xB4, 0x64, 0xB0, 0x40, 0x40, 0xEF, 0x01,
         0xC9, b'o', b'd', b'd',
     ];
-    assert_eq!(station.on_the_air().await, expected[..]);
+    assert_eq!(station.on_the_air().await.frame, expected[..]);
     let repeated = raw(frame("N7LEM", &[("KZ2X-7", true), ("K1ABC", false)]));
     station.sends_raw(&client, repeated).await.unwrap();
     let repeated = Frame::parse(&station.on_the_air().await).unwrap();
@@ -305,7 +305,7 @@ async fn an_arngll_message_to_a_station_is_sent_until_acknowledged_or_given_up()
         fire.send(()).unwrap();
         let (waits, _fire) = acks.recv().await.unwrap();
         assert_eq!(waits, Duration::from_secs(3));
-        let frames: Vec<Bytes> = station.vhf.try_iter().collect();
+        let frames: Vec<port::Leaving> = station.vhf.try_iter().collect();
         assert_eq!(frames.len(), 2);
         let (info, payload) = FrameInfo::parse(&frames[1]).unwrap();
         assert_eq!((info.src(), info.dst()), (ham("KZ2X"), ham("N7LEM")));
@@ -362,7 +362,9 @@ async fn an_arngll_endpoint_hears_what_is_for_it_and_for_all_and_the_station_ack
     };
     let relay = (ham("W1AW"), Direction::Outbound);
     let raw = hears(ham("KZ2X"), Some(relay), b"for one");
-    let (ack, _) = FrameInfo::parse(&station.on_the_air().await).unwrap();
+    let sent = station.on_the_air().await;
+    assert_eq!(sent.mode, reception().mode);
+    let (ack, _) = FrameInfo::parse(&sent).unwrap();
     assert_eq!(ack.frame_type(), FrameType::Ack);
     assert_eq!(ack.ack_crc(), relay::acknowledgment(&raw));
     hears(ham("KZ2X-9"), None, b"for nobody");

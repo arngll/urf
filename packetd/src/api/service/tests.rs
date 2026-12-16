@@ -27,6 +27,7 @@ use crate::listener::{Incoming, Kind};
 use crate::served::{Abandoning, Decision, Held};
 use crate::session;
 
+mod modes;
 mod packets;
 
 const VHF: port::Num = port::num(1);
@@ -53,7 +54,7 @@ struct Station {
     service: Service,
     switch: switch::Handle,
     stack: Arc<Stack>,
-    vhf: crossbeam_channel::Receiver<Bytes>,
+    vhf: crossbeam_channel::Receiver<crate::port::Leaving>,
     graces: Started,
     answers: Started,
     retentions: Started,
@@ -714,6 +715,7 @@ fn riding(session: session::Session) -> Incoming {
     Incoming::Link {
         key: (id("N7LEM"), id("KZ2X-7")),
         port: VHF,
+        mode: None,
         via: vec![],
         modulus: Modulus::Mod8,
         session,
@@ -824,7 +826,7 @@ async fn a_call_is_placed_by_its_route_with_its_options_and_disconnected_when_gi
     };
     let ports = [route::Port { num: VHF, callsign: None, link: vhf() }];
     let way = route::Route::of(&dial, false, &ports, &[]).unwrap();
-    let session = way.place(&station.switch, &dial).unwrap();
+    let session = way.place(&station.switch, &dial, None).unwrap();
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
     drop(session);
     let answer = Frame::response_u(id("KZ2X-7"), id("W1AW"), Unnumbered::Ua, Final::Final);

@@ -8,7 +8,7 @@ use urf::types::station::testing::id;
 fn test_mac(
     name: &str,
     max_info_len: u16,
-) -> (std::sync::Arc<port::Mac>, crossbeam_channel::Receiver<Bytes>) {
+) -> (std::sync::Arc<port::Mac>, crossbeam_channel::Receiver<crate::port::Leaving>) {
     let (tx, rx) = crossbeam_channel::unbounded();
     let mac = std::sync::Arc::new(port::Mac::for_tests(name, id("NJ7P-1"), tx).with_params(
         protocol::ax25::state::NegotiatedParams::from(protocol::ax25::state::Configured {
@@ -22,14 +22,15 @@ fn test_mac(
 /// A router whose two ports hold 60 and 500 bytes of information,
 /// with NET/ROM told 236, and four neighbors on the small port so
 /// that what it has to say will not fit one frame.
-fn test_router() -> (Router, port::Num, port::Num, crossbeam_channel::Receiver<Bytes>) {
+fn test_router() -> (Router, port::Num, port::Num, crossbeam_channel::Receiver<crate::port::Leaving>)
+{
     test_router_holding(400)
 }
 
 /// [`test_router`], with room for `max_destinations`.
 fn test_router_holding(
     max_destinations: u16,
-) -> (Router, port::Num, port::Num, crossbeam_channel::Receiver<Bytes>) {
+) -> (Router, port::Num, port::Num, crossbeam_channel::Receiver<crate::port::Leaving>) {
     test_router_with(|config, _| {
         config.max_destinations =
             std::num::NonZeroU16::new(max_destinations).expect("room for one");
@@ -38,7 +39,7 @@ fn test_router_holding(
 
 fn test_router_with(
     configure: impl FnOnce(&mut NetromConfig, &mut Vec<StaticRoute>),
-) -> (Router, port::Num, port::Num, crossbeam_channel::Receiver<Bytes>) {
+) -> (Router, port::Num, port::Num, crossbeam_channel::Receiver<crate::port::Leaving>) {
     let small = port::Num::new(1).expect("a port");
     let large = port::Num::new(2).expect("a port");
     let (small_mac, small_rx) = test_mac("hf", 60);

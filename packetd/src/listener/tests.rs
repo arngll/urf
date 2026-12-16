@@ -38,6 +38,7 @@ fn call_to(dialled: &str, port: port::Num) -> Incoming {
     Incoming::Link {
         key: (id("N7LEM"), id(dialled)),
         port,
+        mode: None,
         via: vec![],
         modulus: Modulus::Mod8,
         session,
@@ -234,6 +235,7 @@ fn a_call_waiting_when_its_listener_is_removed_is_refused_though_an_accept_holds
     let call = Incoming::Link {
         key: (id("N7LEM"), id("NJ7P")),
         port: port::num(1),
+        mode: None,
         via: vec![],
         modulus: Modulus::Mod8,
         session,

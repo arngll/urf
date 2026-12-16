@@ -44,7 +44,7 @@ impl crate::acks::Timer for Manual {
 
 struct Engine {
     switch: switch::Handle,
-    wire: crossbeam_channel::Receiver<Bytes>,
+    wire: crossbeam_channel::Receiver<crate::port::Leaving>,
     address: String,
     timers: Started,
     graces: Started,
@@ -72,16 +72,16 @@ async fn engine() -> Engine {
     engine_with_mac(|tx| test_mac_of("NJ7P", tx)).await
 }
 
-fn test_mac_of(call: &str, tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
+fn test_mac_of(call: &str, tx: crossbeam_channel::Sender<crate::port::Leaving>) -> Arc<port::Mac> {
     Arc::new(bare_mac_of(call, tx))
 }
 
-fn bare_mac_of(call: &str, tx: crossbeam_channel::Sender<Bytes>) -> port::Mac {
+fn bare_mac_of(call: &str, tx: crossbeam_channel::Sender<crate::port::Leaving>) -> port::Mac {
     port::Mac::station_for_tests("vhf", call, tx).with_digipeat(vec![id("RELAY")], None)
 }
 
 async fn engine_with_mac(
-    mac: impl FnOnce(crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac>,
+    mac: impl FnOnce(crossbeam_channel::Sender<crate::port::Leaving>) -> Arc<port::Mac>,
 ) -> Engine {
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (wire_tx, wire) = crossbeam_channel::unbounded();
@@ -191,7 +191,7 @@ fn wire_together_losing(
 }
 
 fn carry(
-    wire: crossbeam_channel::Receiver<Bytes>,
+    wire: crossbeam_channel::Receiver<crate::port::Leaving>,
     to: switch::Handle,
     lose: impl Fn(usize, &protocol::ax25::Frame) -> bool + Send + 'static,
 ) {
@@ -218,7 +218,7 @@ fn carry(
 
 /// Wait for a frame of the given control shape, discarding others.
 fn wait_for(
-    wire: &crossbeam_channel::Receiver<Bytes>,
+    wire: &crossbeam_channel::Receiver<crate::port::Leaving>,
     want: impl Fn(&protocol::ax25::Frame) -> bool,
 ) -> protocol::ax25::Frame {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -952,7 +952,7 @@ fn master_data(from: &str, ns: u8, text: &[u8]) -> Bytes {
 
 /// The next frame on the wire, read under mod 8.
 #[allow(clippy::items_after_test_module)]
-fn on_wire(wire: &crossbeam_channel::Receiver<Bytes>) -> protocol::ax25::Frame {
+fn on_wire(wire: &crossbeam_channel::Receiver<crate::port::Leaving>) -> protocol::ax25::Frame {
     let raw = wire.recv_timeout(Duration::from_secs(5)).expect("a frame on the wire");
     protocol::ax25::Addressed::parse(&raw)
         .expect("an AX.25 frame")
@@ -1070,11 +1070,11 @@ async fn arngll_engine(policy: crate::config::PortArngll) -> Engine {
 }
 
 fn arngll_on_wire(
-    wire: &crossbeam_channel::Receiver<Bytes>,
+    wire: &crossbeam_channel::Receiver<crate::port::Leaving>,
 ) -> (protocol::arngll::FrameInfo, Vec<u8>, Bytes) {
     let raw = wire.recv_timeout(Duration::from_secs(5)).expect("an ARNGLL frame on the wire");
     let (info, payload) = protocol::arngll::FrameInfo::parse(&raw).expect("ARNGLL");
-    (info, payload.to_vec(), raw)
+    (info, payload.to_vec(), raw.frame)
 }
 
 async fn started(timers: &mut Started) -> (Duration, tokio::sync::oneshot::Sender<()>) {
@@ -1155,7 +1155,7 @@ async fn an_arngll_message_to_a_station_is_sent_again_until_acknowledged() {
 }
 
 fn quiet(
-    wire: &crossbeam_channel::Receiver<Bytes>,
+    wire: &crossbeam_channel::Receiver<crate::port::Leaving>,
     during: Duration,
 ) -> Vec<protocol::ax25::Frame> {
     let deadline = std::time::Instant::now() + during;

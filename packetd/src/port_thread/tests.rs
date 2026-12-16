@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use bytes::Bytes;
 use protocol::ax25::Unnumbered;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
-use crate::config::PortConfig;
+use crate::config::{Medium, PortConfig};
 use crate::port::{Description, num};
 
 use urf::types::arngll::HamAddr;
 use urf::types::arngll::testing::ham;
 use urf::types::station::testing::id;
+use urf::wire::link::{Framing, Mode, Modulation};
 
 /// A port thread running as `config` says, as VK3XX.
 struct Running {
@@ -37,7 +39,6 @@ impl Running {
         let mut port = Port::new(
             num(1),
             mac,
-            config,
             PortHandle { rx: in_rx, tx: out_tx, dcd_rx: crossbeam_channel::bounded(1).1 },
             Arc::clone(&shutdown),
             SwitchPort { switch, port_rx },
@@ -150,8 +151,9 @@ fn a_port_on_a_wire_reckons_t1_from_its_rate_and_asks_for_no_modulation() {
     };
     let (tx, _rx) = crossbeam_channel::unbounded();
     let mac = Mac::configured_as(&config, id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
-    assert_eq!(mac.baud_rate().get(), 64000);
-    assert_eq!(transmission(&config.medium), None, "a wire asks for no modulation");
+    assert_eq!(mac.baud_rate(None).get(), 64000);
+    let mode = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
+    assert_eq!(mac.mode_to(Some(id("N7LEM")), Some(mode)), None, "a wire has no mode");
 }
 
 /// Holds channel endpoints that must stay alive for the port to work.
@@ -187,13 +189,12 @@ fn port_on_switch(
     let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
 
     let switch_port = SwitchPort { switch: switch.clone(), port_rx };
-    let port =
-        Port::new(num(1), mac, config, handle, Arc::new(AtomicBool::new(false)), switch_port);
+    let port = Port::new(num(1), mac, handle, Arc::new(AtomicBool::new(false)), switch_port);
     (port, switch)
 }
 
 fn test_port_channels() -> (Port, TestChannels) {
-    let (in_tx, in_rx) = crossbeam_channel::bounded(HEARD_STATIONS.get() + 16);
+    let (in_tx, in_rx) = crossbeam_channel::bounded(16);
     let (out_tx, out_rx) = tokio::sync::mpsc::channel(16);
 
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
@@ -249,80 +250,9 @@ fn sabm(dst: &str, src: &str) -> Bytes {
     .encode()
 }
 
-fn heard(
-    in_tx: &crossbeam_channel::Sender<crate::modem::Frame>,
-    from: &str,
-    modulation: i32,
-    framing: i32,
-) {
-    in_tx
-        .send(crate::modem::Frame {
-            channel: "test-ch".into(),
-            modulation,
-            framing,
-            payload: sabm("VK3XX-1", from),
-            ..Default::default()
-        })
-        .unwrap();
-}
-
-/// What the port answered the frames it heard with, which is not
-/// what these tests are about.
-fn drain(out_rx: &mut tokio::sync::mpsc::Receiver<TransmitRequest>) {
-    while out_rx.try_recv().is_ok() {}
-}
-
 fn sent(out_rx: &mut tokio::sync::mpsc::Receiver<TransmitRequest>) -> (i32, i32) {
     let req = out_rx.try_recv().expect("a frame was given to the modem");
     (req.modulation as i32, req.framing as i32)
-}
-
-#[test]
-fn a_reply_goes_out_the_way_the_frame_it_answers_came_in() {
-    let (mut port, mut ch) = test_port_channels();
-    heard(&ch._in_tx, "N7LEM", 1, 3);
-    heard(&ch._in_tx, "VK2DOT", 2, 2);
-    heard(&ch._in_tx, "VK2DOT", 2, 1);
-    drop(std::mem::replace(&mut ch._in_tx, crossbeam_channel::bounded(1).0));
-    port.run();
-    drain(&mut ch._out_rx);
-
-    port.transmit_to_modem(sabm("N7LEM", "VK3XX-1"));
-    assert_eq!(sent(&mut ch._out_rx), (1, 3), "N7LEM was last heard in IL2P");
-    port.transmit_to_modem(sabm("VK2DOT", "VK3XX-1"));
-    assert_eq!(sent(&mut ch._out_rx), (2, 1), "VK2DOT was last heard in HDLC at 9600");
-    port.transmit_to_modem(sabm("W1AW", "VK3XX-1"));
-    assert_eq!(sent(&mut ch._out_rx), (1, 1), "a station never heard gets the port's own");
-}
-
-#[test]
-fn a_modem_that_does_not_say_how_it_heard_leaves_the_port_its_choice() {
-    let (mut port, mut ch) = test_port_channels();
-    heard(&ch._in_tx, "N7LEM", 0, 0);
-    heard(&ch._in_tx, "VK2DOT", 0, 3);
-    heard(&ch._in_tx, "W1AW", 2, 0);
-    drop(std::mem::replace(&mut ch._in_tx, crossbeam_channel::bounded(1).0));
-    port.run();
-    drain(&mut ch._out_rx);
-
-    port.transmit_to_modem(sabm("N7LEM", "VK3XX-1"));
-    assert_eq!(sent(&mut ch._out_rx), (1, 1));
-    port.transmit_to_modem(sabm("VK2DOT", "VK3XX-1"));
-    assert_eq!(sent(&mut ch._out_rx), (1, 3), "the framing was said, the modulation was not");
-    port.transmit_to_modem(sabm("W1AW", "VK3XX-1"));
-    assert_eq!(sent(&mut ch._out_rx), (2, 1), "the modulation was said, the framing was not");
-}
-
-#[test]
-fn a_frame_that_is_not_ax25_leaves_no_station_remembered() {
-    let (mut port, _ch) = test_port_channels();
-    port.note_heard(&crate::modem::Frame {
-        modulation: 1,
-        framing: 3,
-        payload: Bytes::from_static(b"not AX.25"),
-        ..Default::default()
-    });
-    assert_eq!(port.heard.len(), 0);
 }
 
 #[test]
@@ -344,20 +274,14 @@ fn a_port_says_carrier_is_detected_as_its_modem_last_said() {
 }
 
 #[test]
-fn the_stations_a_port_remembers_hearing_are_bounded() {
-    let (mut port, mut ch) = test_port_channels();
-    heard(&ch._in_tx, "N7LEM", 1, 3);
-    for n in 0..HEARD_STATIONS.get() {
-        heard(&ch._in_tx, &format!("K{n:05}"), 1, 2);
-    }
-    drop(std::mem::replace(&mut ch._in_tx, crossbeam_channel::bounded(1).0));
-    port.run();
-    drain(&mut ch._out_rx);
-
-    port.transmit_to_modem(sabm("N7LEM", "VK3XX-1"));
-    assert_eq!(sent(&mut ch._out_rx), (1, 1), "the oldest was forgotten");
-    port.transmit_to_modem(sabm("K00000", "VK3XX-1"));
-    assert_eq!(sent(&mut ch._out_rx), (1, 2));
+fn a_frame_is_given_to_the_modem_in_its_mode_and_on_a_wire_in_none() {
+    let (port, mut ch) = test_port_channels();
+    let il2p = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p };
+    let frame = sabm("N7LEM", "VK3XX-1");
+    port.transmit_to_modem(Leaving { frame: frame.clone(), mode: Some(il2p) });
+    assert_eq!(sent(&mut ch._out_rx), (2, 3));
+    port.transmit_to_modem(Leaving { frame, mode: None });
+    assert_eq!(sent(&mut ch._out_rx), (0, 0));
 }
 
 // -- Port::new --

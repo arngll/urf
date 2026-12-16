@@ -9,8 +9,8 @@ use crate::session::{Closed, Progress};
 
 const VHF: port::Num = port::num(1);
 
-fn link(port: port::Num) -> Link {
-    assert_eq!(port, VHF);
+fn link(beneath: Beneath) -> Link {
+    assert_eq!(beneath, Beneath::Neighbor(Via { id: id("W7AAA"), port: VHF }));
     port::loopback_link()
 }
 

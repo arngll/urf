@@ -3,6 +3,7 @@
 //! The switch's worked examples: frames routed, links admitted, digipeated and torn down, over test ports.
 
 use super::*;
+
 use crate::port;
 use protocol::ax25::Frame;
 use protocol::ax25::Unnumbered;
@@ -10,6 +11,7 @@ use std::time::Duration;
 use urf::types::arngll::HamAddr;
 use urf::types::arngll::testing::ham;
 use urf::types::station::testing::id;
+use urf::wire::link::{Framing, Modulation};
 use urf_protocol::ax25::ControlField;
 use urf_protocol::ax25::Final;
 use urf_protocol::ax25::Modulus;
@@ -146,7 +148,7 @@ fn test_handle(
 ) -> (
     Handle,
     crossbeam_channel::Receiver<Command>,
-    BTreeMap<port::Num, crossbeam_channel::Receiver<Bytes>>,
+    BTreeMap<port::Num, crossbeam_channel::Receiver<crate::port::Leaving>>,
 ) {
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
@@ -213,12 +215,12 @@ fn handle_transmit_on_port() {
     let vhf_rx = &port_rxs[&VHF];
 
     // Transmit on a known port.
-    handle.transmit_on_port(VHF, Bytes::from_static(b"test"));
+    handle.transmit_on_port(VHF, Bytes::from_static(b"test"), None);
     let received = vhf_rx.recv().unwrap();
     assert_eq!(&received[..], b"test");
 
     // Transmit on unknown port should not panic (just logs).
-    handle.transmit_on_port(UHF, Bytes::from_static(b"gone"));
+    handle.transmit_on_port(UHF, Bytes::from_static(b"gone"), None);
 }
 
 #[test]
@@ -239,6 +241,7 @@ fn test_link_params() -> LinkParams {
     use std::time::Duration;
 
     LinkParams {
+        mode: None,
         params: NegotiatedParams::v2_0_defaults(),
         baud_rate: NonZeroU32::new(1200).unwrap(),
         kill_timeout: Some(Duration::from_secs(600)),
@@ -631,7 +634,7 @@ fn test_mac_with_digipeat(
     name: &str,
     local: &str,
     aliases: &[&str],
-    tx: crossbeam_channel::Sender<Bytes>,
+    tx: crossbeam_channel::Sender<crate::port::Leaving>,
 ) -> Arc<port::Mac> {
     test_mac_digipeating_to(name, local, aliases, None, tx)
 }
@@ -642,7 +645,7 @@ fn test_mac_digipeating_to(
     local: &str,
     aliases: &[&str],
     digipeat_to: Option<port::Num>,
-    tx: crossbeam_channel::Sender<Bytes>,
+    tx: crossbeam_channel::Sender<crate::port::Leaving>,
 ) -> Arc<port::Mac> {
     Arc::new(
         port::Mac::for_tests(name, id(local), tx)
@@ -654,7 +657,8 @@ fn test_mac_digipeating_to(
 fn test_handle_with_digipeat(
     local: &str,
     aliases: &[&str],
-) -> (Handle, crossbeam_channel::Receiver<Command>, crossbeam_channel::Receiver<Bytes>) {
+) -> (Handle, crossbeam_channel::Receiver<Command>, crossbeam_channel::Receiver<crate::port::Leaving>)
+{
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
@@ -668,7 +672,8 @@ fn test_handle_with_digipeat(
 fn test_handle_speaking_v20_to(
     local: &str,
     peer: &str,
-) -> (Handle, crossbeam_channel::Receiver<Command>, crossbeam_channel::Receiver<Bytes>) {
+) -> (Handle, crossbeam_channel::Receiver<Command>, crossbeam_channel::Receiver<crate::port::Leaving>)
+{
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mut overrides = BTreeMap::new();
@@ -1793,8 +1798,8 @@ fn test_two_port_handle(
 ) -> (
     Handle,
     crossbeam_channel::Receiver<Command>,
-    crossbeam_channel::Receiver<Bytes>,
-    crossbeam_channel::Receiver<Bytes>,
+    crossbeam_channel::Receiver<crate::port::Leaving>,
+    crossbeam_channel::Receiver<crate::port::Leaving>,
 ) {
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (vhf_tx, vhf_rx) = crossbeam_channel::unbounded();
@@ -1823,8 +1828,8 @@ fn routing_properties_one_hop() {
 
 fn check_one_hop(
     handle: &Handle,
-    vhf_rx: &crossbeam_channel::Receiver<Bytes>,
-    uhf_rx: &crossbeam_channel::Receiver<Bytes>,
+    vhf_rx: &crossbeam_channel::Receiver<crate::port::Leaving>,
+    uhf_rx: &crossbeam_channel::Receiver<crate::port::Leaving>,
     dst_name: &str,
     digi_name: &str,
 ) {
@@ -1985,7 +1990,7 @@ fn rose_switch(
 ) -> (
     Handle,
     crossbeam_channel::Receiver<Command>,
-    crossbeam_channel::Receiver<Bytes>,
+    crossbeam_channel::Receiver<crate::port::Leaving>,
     crossbeam_channel::Receiver<UserLink>,
 ) {
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
@@ -2219,7 +2224,7 @@ fn aprs_ui(via: &str, info: &[u8]) -> Bytes {
     frame.encode()
 }
 
-fn sent_via(rx: &crossbeam_channel::Receiver<Bytes>) -> Option<String> {
+fn sent_via(rx: &crossbeam_channel::Receiver<crate::port::Leaving>) -> Option<String> {
     let raw = rx.try_recv().ok()?;
     let frame = protocol::ax25::Addressed::parse(&raw).unwrap();
     let hops: Vec<String> = frame
@@ -2232,8 +2237,8 @@ fn sent_via(rx: &crossbeam_channel::Receiver<Bytes>) -> Option<String> {
 
 struct AprsDigipeater {
     handle: Handle,
-    vhf: crossbeam_channel::Receiver<Bytes>,
-    uhf: crossbeam_channel::Receiver<Bytes>,
+    vhf: crossbeam_channel::Receiver<crate::port::Leaving>,
+    uhf: crossbeam_channel::Receiver<crate::port::Leaving>,
 }
 
 fn aprs_digipeater(
@@ -2661,7 +2666,8 @@ fn a_call_is_dialed_with_the_options_it_gives() {
         Setting::Idle(Some(Duration::from_secs(600))),
         Setting::Compression(true),
     ];
-    let _session = handle.dial(VHF, key, vec![id("RELAY")], &asked).expect("a link for the call");
+    let _session =
+        handle.dial(VHF, key, vec![id("RELAY")], None, &asked).expect("a link for the call");
     let Ok(Command::NewLink(Born { key: called, port, origin, link_params, .. })) =
         mgmt_rx.try_recv()
     else {
@@ -2686,7 +2692,7 @@ fn a_call_is_dialed_with_the_options_it_gives() {
 fn a_call_asks_for_no_longer_an_i_field_than_its_port_carries() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let asked = [Setting::N1(bounded(2048))];
-    let _session = handle.dial(VHF, (id("W1AW"), id("KZ2X-7")), vec![], &asked).unwrap();
+    let _session = handle.dial(VHF, (id("W1AW"), id("KZ2X-7")), vec![], None, &asked).unwrap();
     let Ok(Command::NewLink(Born { link_params, .. })) = mgmt_rx.try_recv() else {
         panic!("a link is built");
     };
@@ -2697,12 +2703,86 @@ fn a_call_asks_for_no_longer_an_i_field_than_its_port_carries() {
 fn a_call_to_a_station_already_linked_dialed_or_ringing_is_refused() {
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let key = (id("W1AW"), id("NJ7P"));
-    let _first = handle.dial(VHF, key, vec![], &[]).expect("the first call");
-    assert_eq!(handle.dial(VHF, key, vec![], &[]).err(), Some(CallRefused::AlreadyLinked));
+    let _first = handle.dial(VHF, key, vec![], None, &[]).expect("the first call");
+    assert_eq!(handle.dial(VHF, key, vec![], None, &[]).err(), Some(CallRefused::AlreadyLinked));
 
     let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
     handle.route_frame(VHF, &from_n7lem(Unnumbered::Sabm));
     let _ringing = calls.try_take().expect("the call rings");
-    let crossing = handle.dial(VHF, (id("N7LEM"), id("NJ7P-7")), vec![], &[]);
+    let crossing = handle.dial(VHF, (id("N7LEM"), id("NJ7P-7")), vec![], None, &[]);
     assert_eq!(crossing.err(), Some(CallRefused::AlreadyLinked));
+}
+
+const IL2P: Mode = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
+const FX25: Mode = Mode { modulation: Modulation::Afsk1200, framing: Framing::Fx25 };
+const G3RUH: Mode = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Hdlc };
+const DEFAULT: Mode = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
+
+fn heard_in(mode: Mode) -> Reception {
+    Reception { mode: Some(mode), level: 0.5, noise_floor: 0.1, snr_db: 14.0, corrected: None }
+}
+
+#[test]
+fn a_refusal_goes_back_in_the_mode_of_the_frame_it_answers() {
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let poll = urf_protocol::ax25::Poll::Poll;
+    let call = Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabm, poll).encode();
+    handle.route_frame_at(VHF, &call, Some(heard_in(IL2P)), Instant::now());
+    assert_eq!(port_rx.try_recv().unwrap().mode, Some(IL2P));
+    handle.route_frame_at(VHF, &call, None, Instant::now());
+    assert_eq!(port_rx.try_recv().unwrap().mode, Some(DEFAULT));
+}
+
+#[test]
+fn a_repeated_frame_goes_on_in_the_mode_of_whoever_hears_it_next() {
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
+    let modes = BTreeMap::from([(id("K1ABC"), FX25), (id("W1AW"), G3RUH)]);
+    handle.mac(VHF).unwrap().send_to_neighbors_in(modes);
+    let repeated = |to: &str, via: &[&str]| {
+        let via: Vec<_> = via.iter().map(|hop| id(hop)).collect();
+        let frame = protocol::ax25::Frame::ui(
+            id(to),
+            id("N7LEM"),
+            &via,
+            urf_protocol::ax25::Pid::NoLayer3,
+            b"x",
+        );
+        handle.route_frame_at(VHF, &frame.encode(), Some(heard_in(IL2P)), Instant::now());
+        port_rx.try_recv().unwrap().mode
+    };
+    assert_eq!(repeated("W1AW", &["RELAY"]), Some(G3RUH));
+    assert_eq!(repeated("W1AW", &["RELAY", "K1ABC"]), Some(FX25));
+    assert_eq!(repeated("VK2DOT", &["RELAY"]), Some(DEFAULT));
+}
+
+#[test]
+fn a_frame_heard_on_another_port_is_answered_in_the_answering_ports_own_mode() {
+    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+    let (vhf_tx, _vhf_rx) = crossbeam_channel::unbounded();
+    let (uhf_tx, uhf_rx) = crossbeam_channel::unbounded();
+    let ports = BTreeMap::from([
+        (VHF, Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", vhf_tx))),
+        (UHF, Arc::new(port::Mac::station_for_tests("uhf", "NJ7P-7", uhf_tx))),
+    ]);
+    let handle = Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
+    handle.route_frame_at(VHF, &from_n7lem(Unnumbered::Sabm), Some(heard_in(IL2P)), Instant::now());
+    let refusal = uhf_rx.try_recv().expect("the port it called answers");
+    assert_eq!(refusal.mode, Some(DEFAULT));
+}
+
+#[test]
+fn a_link_placed_takes_its_first_hops_mode_and_reckons_t1_from_its_rate() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let modes = BTreeMap::from([(id("K1ABC"), G3RUH), (id("W1AW"), FX25)]);
+    handle.mac(VHF).unwrap().send_to_neighbors_in(modes);
+    let placed = |local: &str, via: Vec<station::Id>, given: Option<Mode>| {
+        let _session = handle.dial(VHF, (id("W1AW"), id(local)), via, given, &[]).unwrap();
+        let Ok(Command::NewLink(Born { link_params, .. })) = mgmt_rx.try_recv() else {
+            panic!("a link is built");
+        };
+        (link_params.mode, link_params.baud_rate.get())
+    };
+    assert_eq!(placed("KZ2X-1", vec![id("K1ABC")], None), (Some(G3RUH), 9600));
+    assert_eq!(placed("KZ2X-2", vec![], None), (Some(FX25), 1200));
+    assert_eq!(placed("KZ2X-3", vec![], Some(G3RUH)), (Some(G3RUH), 9600));
 }

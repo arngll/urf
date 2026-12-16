@@ -129,6 +129,7 @@ impl LinkThread {
 
 fn test_link_params() -> LinkParams {
     LinkParams {
+        mode: None,
         params: NegotiatedParams::v2_0_defaults(),
         baud_rate: NonZeroU32::new(1200).unwrap(),
         kill_timeout: Some(Duration::from_secs(600)),
@@ -155,7 +156,7 @@ impl FrameTx {
 fn test_link_thread() -> (
     LinkThread,
     FrameTx,
-    crossbeam_channel::Receiver<Bytes>,
+    crossbeam_channel::Receiver<crate::port::Leaving>,
     crossbeam_channel::Receiver<switch::Command>,
 ) {
     test_link_thread_speaking(test_link_params())
@@ -167,7 +168,7 @@ fn test_link_thread_speaking(
 ) -> (
     LinkThread,
     FrameTx,
-    crossbeam_channel::Receiver<Bytes>,
+    crossbeam_channel::Receiver<crate::port::Leaving>,
     crossbeam_channel::Receiver<switch::Command>,
 ) {
     let key: LinkKey = (id("N7LEM"), id("NJ7P"));
@@ -204,7 +205,7 @@ fn link_thread_of(
 ) -> (
     LinkThread,
     FrameTx,
-    crossbeam_channel::Receiver<Bytes>,
+    crossbeam_channel::Receiver<crate::port::Leaving>,
     crossbeam_channel::Receiver<switch::Command>,
 ) {
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
@@ -223,7 +224,7 @@ fn deliver(lt: &mut LinkThread, frame_tx: &FrameTx, frame: &Frame) {
     assert!(lt.process_one());
 }
 
-fn sent(port_rx: &crossbeam_channel::Receiver<Bytes>, expect: &str) -> Frame {
+fn sent(port_rx: &crossbeam_channel::Receiver<crate::port::Leaving>, expect: &str) -> Frame {
     let raw = port_rx.try_recv().expect(expect);
     Frame::parse(&raw).expect("valid AX.25 frame")
 }
@@ -682,7 +683,7 @@ use urf_protocol::ax25::Pid;
 
 /// A link with a session attached, not yet connected.
 fn test_link_thread_with_session()
--> (LinkThread, FrameTx, crossbeam_channel::Receiver<Bytes>, session::Session) {
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     let (attachment, session) = session::attach();
     lt.attach(attachment);
@@ -691,7 +692,7 @@ fn test_link_thread_with_session()
 
 /// A link with a session attached, connected and its UA drained.
 fn connected_with_session()
--> (LinkThread, FrameTx, crossbeam_channel::Receiver<Bytes>, session::Session) {
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     let (attachment, session) = session::attach();
     lt.attach(attachment);
@@ -714,7 +715,7 @@ fn i_frame(ns: u8, info: &[u8]) -> Frame {
 }
 
 /// The control field of every frame waiting on the wire, in order.
-fn controls(port_rx: &crossbeam_channel::Receiver<Bytes>) -> Vec<ControlField> {
+fn controls(port_rx: &crossbeam_channel::Receiver<crate::port::Leaving>) -> Vec<ControlField> {
     let mut fields = Vec::new();
     while let Ok(raw) = port_rx.try_recv() {
         let frame = Frame::parse(&raw).expect("valid AX.25 frame");
@@ -1163,7 +1164,7 @@ fn params_compressing(compression: bool) -> LinkParams {
 fn connected_at(
     modulus: Modulus,
     compression: bool,
-) -> (LinkThread, FrameTx, crossbeam_channel::Receiver<Bytes>, session::Session) {
+) -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) =
         test_link_thread_speaking(params_compressing(compression));
     let (attachment, mut session) = session::attach();
@@ -1184,7 +1185,10 @@ fn connected_at(
 }
 
 /// Every I-frame waiting on the wire as (PID, info), in order.
-fn i_frames(port_rx: &crossbeam_channel::Receiver<Bytes>, modulus: Modulus) -> Vec<(Pid, Bytes)> {
+fn i_frames(
+    port_rx: &crossbeam_channel::Receiver<crate::port::Leaving>,
+    modulus: Modulus,
+) -> Vec<(Pid, Bytes)> {
     let mut out = Vec::new();
     while let Ok(raw) = port_rx.try_recv() {
         let frame = Frame::parse_with_modulus(&raw, modulus).expect("valid AX.25 frame");
@@ -1324,7 +1328,7 @@ fn compressed_batch_under(pid: Pid, data: &[u8]) -> Vec<(Pid, Bytes)> {
 struct Peer {
     lt: LinkThread,
     frame_tx: FrameTx,
-    port_rx: crossbeam_channel::Receiver<Bytes>,
+    port_rx: crossbeam_channel::Receiver<crate::port::Leaving>,
     session: session::Session,
     ns: usize,
 }
@@ -1772,7 +1776,7 @@ fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
     );
 }
 
-fn i_frames_of(port_rx: &crossbeam_channel::Receiver<Bytes>) -> Vec<(Pid, Bytes)> {
+fn i_frames_of(port_rx: &crossbeam_channel::Receiver<crate::port::Leaving>) -> Vec<(Pid, Bytes)> {
     i_frames(port_rx, Modulus::Mod8)
 }
 
@@ -2178,7 +2182,7 @@ fn attempt(number: u16, of: u16) -> Received {
 fn calling(
     version: Version,
     through: Vec<urf::types::station::Id>,
-) -> (LinkThread, FrameTx, crossbeam_channel::Receiver<Bytes>, session::Session) {
+) -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
     let (attachment, session) = session::attach();
     let link_params = LinkParams { version, ..test_link_params() };
     let origin = switch::Origin::Outbound { route: switch::Route::through(through) };
@@ -2324,7 +2328,7 @@ fn a_link_that_goes_down_tells_its_session() {
 /// the rest; the last one, `7`, was acknowledged and stayed in the
 /// receive window, and then the peer sent DISC.
 fn hung_up_on_while_stalled()
--> (LinkThread, FrameTx, crossbeam_channel::Receiver<Bytes>, session::Session) {
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
     let (mut lt, frame_tx, port_rx, session) = connected_with_session();
     for ns in 0..8u8 {
         deliver(&mut lt, &frame_tx, &i_frame(ns, &[b'0' + ns]));
@@ -2491,7 +2495,7 @@ fn a_peer_ack_lets_the_held_frame_out() {
 }
 
 /// The info fields of every I-frame waiting on the wire, in order.
-fn i_frame_info(port_rx: &crossbeam_channel::Receiver<Bytes>) -> Vec<u8> {
+fn i_frame_info(port_rx: &crossbeam_channel::Receiver<crate::port::Leaving>) -> Vec<u8> {
     let mut sent: Vec<u8> = Vec::new();
     while let Ok(raw) = port_rx.try_recv() {
         let frame = Frame::parse(&raw).expect("valid AX.25 frame");
@@ -2682,7 +2686,7 @@ fn a_session_is_told_what_it_wrote_that_is_unsent_and_unacknowledged_and_the_tri
 fn layer3_link() -> (
     LinkThread,
     FrameTx,
-    crossbeam_channel::Receiver<Bytes>,
+    crossbeam_channel::Receiver<crate::port::Leaving>,
     crossbeam_channel::Receiver<switch::Tapped>,
 ) {
     let key: LinkKey = (id("N7LEM"), id("NJ7P"));
@@ -2787,8 +2791,13 @@ fn a_circuit_riding_a_layer3_link_that_hangs_up_closes_and_sends_no_disc() {
     assert!(matches!(lt.link, Link::Connected(_)));
 }
 
-fn shared_link()
--> (LinkThread, FrameTx, crossbeam_channel::Receiver<Bytes>, session::Session, session::Session) {
+fn shared_link() -> (
+    LinkThread,
+    FrameTx,
+    crossbeam_channel::Receiver<crate::port::Leaving>,
+    session::Session,
+    session::Session,
+) {
     let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(up()));
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();

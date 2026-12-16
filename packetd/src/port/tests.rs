@@ -7,6 +7,15 @@ use std::collections::BTreeMap;
 use urf::types::arngll::testing::ham;
 use urf::types::station;
 use urf::types::station::testing::id;
+use urf::wire::link::{Framing, Medium, Modulation};
+
+impl std::ops::Deref for Leaving {
+    type Target = Bytes;
+
+    fn deref(&self) -> &Bytes {
+        &self.frame
+    }
+}
 
 impl Mac {
     /// A Mac on modem `tw`, channel `2m`, at 1200 baud with a 600 s
@@ -15,7 +24,7 @@ impl Mac {
     pub(crate) fn for_tests(
         name: &str,
         local_id: station::Id,
-        tx: crossbeam_channel::Sender<Bytes>,
+        tx: crossbeam_channel::Sender<crate::port::Leaving>,
     ) -> Self {
         Self {
             name: crate::port::name(name),
@@ -35,6 +44,7 @@ impl Mac {
                 modulation: urf::wire::link::Modulation::Afsk1200,
                 framing: urf::wire::link::Framing::Hdlc,
             }),
+            neighbor_modes: crate::sync::RwLock::new(BTreeMap::new()),
             kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
             peer_versions: BTreeMap::new(),
@@ -50,7 +60,7 @@ impl Mac {
     pub(crate) fn station_for_tests(
         name: &str,
         call: &str,
-        tx: crossbeam_channel::Sender<Bytes>,
+        tx: crossbeam_channel::Sender<crate::port::Leaving>,
     ) -> Self {
         Self::for_tests(name, id(call), tx).with_hamaddrs(&[ham(call)])
     }
@@ -65,7 +75,7 @@ impl Mac {
         id: station::Id,
         hamaddr: HamAddr,
         peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
-        tx: crossbeam_channel::Sender<Bytes>,
+        tx: crossbeam_channel::Sender<crate::port::Leaving>,
     ) -> std::io::Result<Self> {
         let mac = Self::from_config(config, peer_versions, tx)?;
         mac.answer(Answers { callsign: Some(id), digipeat: Vec::new(), hamaddr: Some(hamaddr) });
@@ -162,12 +172,12 @@ fn mac_from_config_derives_fields() {
     let (tx, _rx) = crossbeam_channel::unbounded();
     let mac = Mac::configured_as(&config, id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
     assert_eq!(mac.name(), "vhf");
-    assert_eq!(mac.baud_rate().get(), 1200);
+    assert_eq!(mac.baud_rate(None).get(), 1200);
 }
 
 // -- port::Mac --
 
-fn test_mac() -> (Mac, crossbeam_channel::Receiver<Bytes>) {
+fn test_mac() -> (Mac, crossbeam_channel::Receiver<crate::port::Leaving>) {
     let (tx, rx) = crossbeam_channel::unbounded();
     let mac = Mac::for_tests("vhf", id("VK3XX-1"), tx)
         .with_hamaddrs(&[ham("VK3XX")])
@@ -186,7 +196,7 @@ fn mac_accessors() {
     assert_eq!(mac.local_id(), Some(id("VK3XX-1")));
     assert_eq!(mac.hamaddrs(), vec![ham("VK3XX")]);
     assert_eq!(mac.digipeat_ids(), vec![id("RELAY")]);
-    assert_eq!(mac.baud_rate().get(), 1200);
+    assert_eq!(mac.baud_rate(None).get(), 1200);
     assert_eq!(mac.kill_timeout(), Some(Duration::from_secs(600)));
     assert!(mac.peer_versions().is_empty());
 }
@@ -194,9 +204,9 @@ fn mac_accessors() {
 #[test]
 fn mac_transmit_sends_on_channel() {
     let (mac, rx) = test_mac();
-    mac.transmit(Bytes::from_static(b"test-frame"));
-    let received = rx.try_recv().expect("expected bytes on channel");
-    assert_eq!(&received[..], b"test-frame");
+    let leaving = Leaving { frame: Bytes::from_static(b"test-frame"), mode: None };
+    mac.transmit(leaving.clone());
+    assert_eq!(rx.try_recv(), Ok(leaving));
 }
 
 #[test]
@@ -209,5 +219,40 @@ fn mac_transmit_full_channel_does_not_panic() {
         }))
         .with_kill_timeout(None);
     // Should log a warning, not panic.
-    mac.transmit(Bytes::from_static(b"dropped"));
+    mac.transmit(Leaving { frame: Bytes::from_static(b"dropped"), mode: None });
+}
+
+const fn mode(modulation: Modulation, framing: Framing) -> Mode {
+    Mode { modulation, framing }
+}
+
+#[test]
+fn a_frame_goes_in_the_mode_given_else_its_neighbor_s_else_the_port_s() {
+    let (mac, _rx) = test_mac();
+    let default = mode(Modulation::Afsk1200, Framing::Hdlc);
+    let neighbor = mode(Modulation::Afsk1200, Framing::Il2pc);
+    let given = mode(Modulation::G3ruh9600, Framing::Fx25);
+    mac.send_to_neighbors_in(BTreeMap::from([(id("N7LEM"), neighbor)]));
+    for (next, given, expected) in [
+        (Some(id("N7LEM")), Some(given), given),
+        (Some(id("N7LEM")), None, neighbor),
+        (Some(id("N7LEM-1")), None, default),
+        (None, None, default),
+        (None, Some(given), given),
+    ] {
+        assert_eq!(mac.mode_to(next, given), Some(expected));
+    }
+    mac.send_to_neighbors_in(BTreeMap::new());
+    assert_eq!(mac.mode_to(Some(id("N7LEM")), None), Some(default));
+}
+
+#[test]
+fn a_link_s_bit_rate_is_its_mode_s_and_not_its_port_s() {
+    let (mac, _rx) = test_mac();
+    let g3ruh = mode(Modulation::G3ruh9600, Framing::Il2p);
+    let link = mac.link(Some(g3ruh));
+    assert_eq!((link.medium, link.bit_rate), (Medium::Radio(Some(g3ruh)), 9600));
+    let default = mode(Modulation::Afsk1200, Framing::Hdlc);
+    let link = mac.link(None);
+    assert_eq!((link.medium, link.bit_rate), (Medium::Radio(Some(default)), 1200));
 }
