@@ -15,7 +15,6 @@
 mod acks;
 mod advertised;
 mod announced;
-#[cfg(test)]
 mod api;
 mod arngll;
 mod beacon;
@@ -34,7 +33,6 @@ mod modem_adapter;
 mod monitor;
 mod mqtt;
 mod neighbor;
-mod objects;
 mod port;
 mod port_thread;
 mod rose;
@@ -49,7 +47,6 @@ mod subscribers;
 mod switch;
 mod sync;
 mod timers;
-mod v1;
 
 pub use modem_api as modem;
 
@@ -103,7 +100,7 @@ fn watch_modems(
                 };
                 health.set_service_status("", status).await;
                 health
-                    .set_service_status(packet_api::v0::packet_server::SERVICE_NAME, status)
+                    .set_service_status(packet_api::v1::packet_server::SERVICE_NAME, status)
                     .await;
                 if up.changed().await.is_err() {
                     return;
@@ -181,7 +178,7 @@ fn main() -> anyhow::Result<()> {
     // daemon that is already waiting can register its listeners before
     // the first frame arrives.
     let (health, health_service) = tonic_health::server::health_reporter();
-    let sessions_at = v1::serve(
+    let sessions_at = api::serve(
         runtime.handle(),
         &config.sessions,
         switch.clone(),

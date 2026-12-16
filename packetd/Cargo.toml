@@ -7,19 +7,17 @@ license.workspace = true
 description = "urf packet radio protocol daemon"
 
 [dependencies]
+futures-util.workspace = true
 thiserror.workspace = true
 hex.workspace = true
 protocol = { path = "protocol" }
 urf-protocol = { workspace = true }
 packet-api = { workspace = true }
 modem-api = { workspace = true }
-async-stream = "0.3"
 tokio-stream = { workspace = true, features = ["sync", "net"] }
 tokio-util = { workspace = true, features = ["codec"] }
 tonic.workspace = true
 tonic-health.workspace = true
-tonic-types.workspace = true
-prost-types.workspace = true
 hmac.workspace = true
 sha2-11.workspace = true
 tokio = { workspace = true, features = ["full"] }
@@ -44,7 +42,6 @@ tempfile.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
-futures-util.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 urf = { path = "../urf", default-features = false, features = ["full", "test-util"] }
 prost.workspace = true

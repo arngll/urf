@@ -2,129 +2,138 @@
 
 use std::fmt::Write;
 
-use packet_api::v0 as v1;
-use v1::route_add_request::Protocol as Add;
+use urf::packet::identity::Identity;
+use urf::types::netrom::routing::Destination;
+use urf::types::station::{Id, Pattern};
+use urf::wire::station::{
+    Configuration, Identity as Station, Loopback, Neighbor, NeighborStatus, PortIdentity, Routes,
+};
+use urf::wire::{netrom, rose};
 
-pub(crate) fn call(address: Option<&v1::ax25::Address>) -> String {
-    match address {
-        Some(a) if a.ssid == 0 => a.callsign.clone(),
-        Some(a) => format!("{}-{}", a.callsign, a.ssid),
-        None => "?".to_owned(),
-    }
+fn listed(ids: &[Id]) -> String {
+    ids.iter().map(|id| format!(" {id}")).collect()
 }
 
-fn x121(address: Option<&v1::rose::Address>) -> String {
-    address.map_or_else(|| "?".to_owned(), |a| format!("{}-{}", a.dnic, a.number))
+fn port(port: &PortIdentity) -> String {
+    let mut out = format!("port {}", port.port);
+    if let Some(callsign) = port.callsign {
+        let _ = write!(out, " callsign {callsign}");
+    }
+    if !port.digipeat.is_empty() {
+        let _ = write!(out, " digipeat{}", listed(&port.digipeat));
+    }
+    out
 }
 
-fn prefix(route: &v1::rose::Route) -> String {
-    let digits =
-        route.prefix.as_ref().map(|a| format!("{}{}", a.dnic, a.number)).unwrap_or_default();
-    let shown = usize::try_from(route.digits).unwrap_or(0).max(1);
-    digits.chars().take(shown).collect()
+fn rose_node(node: &rose::Node) -> String {
+    let addresses = std::iter::once(&node.address).chain(&node.coverage);
+    let at: String = addresses.map(|address| format!(" {}", address.hyphenated())).collect();
+    format!("rose node {} at{at}", node.callsign)
 }
 
-fn identity(identity: &v1::ConfigureRequest, out: &mut String) {
-    if let Some(node) = &identity.netrom {
-        let _ = write!(out, "netrom node {}", call(node.callsign.as_ref()));
-        if let Some(alias) = &node.alias {
-            let _ = write!(out, " alias {}", alias.alias);
-        }
-        out.push('\n');
-    }
-    if let Some(node) = &identity.rose {
-        let _ = write!(out, "rose node {} at", call(node.callsign.as_ref()));
-        for address in &node.addresses {
-            let _ = write!(out, " {}", x121(Some(address)));
-        }
-        out.push('\n');
-    }
-    if let Some(arngll) = &identity.arngll {
-        let _ = writeln!(out, "arngll {}", arngll.address);
-    }
-    for port in &identity.ports {
-        let _ = write!(out, "port {}", port.port);
-        if let Some(callsign) = &port.callsign {
-            let _ = write!(out, " callsign {}", call(Some(callsign)));
-        }
-        if !port.digipeat.is_empty() {
-            out.push_str(" digipeat");
-            for alias in &port.digipeat {
-                let _ = write!(out, " {}", call(Some(alias)));
-            }
-        }
-        out.push('\n');
-    }
+fn station(station: &Station) -> Vec<String> {
+    let netrom = station.netrom.as_ref().map(|node| {
+        let alias = node.alias.map(|alias| format!(" alias {alias}")).unwrap_or_default();
+        format!("netrom node {}{alias}", node.callsign)
+    });
+    let rose = station.rose.as_ref().map(rose_node);
+    let arngll = station.arngll.map(|address| format!("arngll {address}"));
+    [netrom, rose, arngll].into_iter().flatten().chain(station.ports.iter().map(port)).collect()
 }
 
-pub(crate) fn netrom_route(r: &v1::netrom::Route) -> String {
-    let inp3 = if r.inp3 { " inp3" } else { "" };
+fn neighbor(neighbor: &Neighbor) -> String {
+    let mut out = format!("neighbor {} port {}", neighbor.callsign, neighbor.port);
+    if !neighbor.via.is_empty() {
+        let _ = write!(out, " via{}", listed(&neighbor.via));
+    }
+    if let Some(mode) = neighbor.mode {
+        let _ = write!(out, " mode {mode}");
+    }
+    if let Some(netrom) = neighbor.netrom {
+        out.push_str(" netrom");
+        if let Some(quality) = netrom.quality {
+            let _ = write!(out, " quality {}", quality.get());
+        }
+        out.push_str(if netrom.inp3 { " inp3" } else { "" });
+    }
+    out
+}
+
+fn observed(status: &NeighborStatus) -> String {
+    let mut out = neighbor(&status.neighbor);
+    out.push_str(if status.configured { " configured" } else { " learned" });
+    if let Some(quality) = status.quality {
+        let _ = write!(out, " route quality {quality}");
+    }
+    let _ = write!(out, " sent {} received {}", status.frames_sent, status.frames_received);
+    if let Some(at) = status.last_heard {
+        let _ = write!(out, " heard {at}");
+    }
+    if let Some(mode) = status.heard_in {
+        let _ = write!(out, " in {mode}");
+    }
+    out
+}
+
+fn rose_route(route: &rose::Route) -> String {
+    let shown = usize::try_from(route.digits.get()).unwrap_or(0).max(1);
+    let prefix: String = route.prefix.digits().chars().take(shown).collect();
     format!(
-        "netrom route {} port {} quality {}{inp3}",
-        call(r.neighbour.as_ref()),
-        r.port,
-        r.quality
+        "rose route {prefix} mask {} via {} port {}",
+        route.digits.get(),
+        route.neighbor,
+        route.port
     )
 }
 
-pub(crate) fn rose_route(r: &v1::rose::Route) -> String {
+fn destination(node: &Destination) -> String {
+    let alias = node.alias.map(|alias| format!(" {alias}")).unwrap_or_default();
     format!(
-        "rose route {} mask {} via {} port {}",
-        prefix(r),
-        r.digits,
-        call(r.neighbour.as_ref()),
-        r.port
+        "netrom destination {}{alias} via {} port {} quality {}",
+        node.station,
+        node.neighbor,
+        node.port,
+        node.quality.get()
     )
 }
 
-pub(crate) fn describe(sent: &v1::ConfigureRequest, routes: &[Add]) -> String {
-    let mut out = String::new();
-    identity(sent, &mut out);
-    for route in routes {
-        let line = match route {
-            Add::Netrom(r) => netrom_route(r),
-            Add::Rose(r) => rose_route(r),
-        };
-        out.push_str(&line);
-        out.push('\n');
+fn loopback(name: &Loopback) -> String {
+    match name {
+        Loopback::Ax25(name) => {
+            let ports: String = name.ports.iter().map(|port| format!(" port {port}")).collect();
+            format!("loopback ax25 {}{ports}", name.station)
+        }
+        Loopback::Netrom(netrom::Name::Station { id, .. }) => format!("loopback netrom {id}"),
+        Loopback::Netrom(netrom::Name::AnySsid(callsign)) => {
+            format!("loopback netrom {}", Pattern { callsign: *callsign, ssid: None })
+        }
+        Loopback::Rose(at) => {
+            format!("loopback rose {} at {}", at.callsign, at.address.hyphenated())
+        }
     }
-    out
 }
 
-pub(crate) fn tables(tables: &v1::RouteStatReply) -> String {
-    let mut out = String::new();
-    for d in &tables.destinations {
-        let alias = d.alias.as_ref().map_or("", |a| a.alias.as_str());
-        let _ = writeln!(
-            out,
-            "netrom destination {} {alias} via {} port {} quality {}",
-            call(d.node.as_ref()),
-            call(d.neighbour.as_ref()),
-            d.port,
-            d.quality
-        );
-    }
-    for n in &tables.neighbours {
-        let locked = if n.locked { " locked" } else { "" };
-        let inp3 = if n.inp3 { " inp3" } else { "" };
-        let _ = writeln!(
-            out,
-            "netrom neighbour {} port {} quality {}{locked}{inp3}",
-            call(n.node.as_ref()),
-            n.port,
-            n.quality
-        );
-    }
-    for r in &tables.rose {
-        let _ = writeln!(out, "{}", rose_route(r));
-    }
-    out
+fn lines(lines: impl IntoIterator<Item = String>) -> String {
+    lines.into_iter().map(|line| line + "\n").collect()
 }
 
-pub(crate) fn configured(reply: &v1::ConfigureReply) -> String {
-    let mut out = format!("generation {}\n", reply.generation);
-    if let Some(sent) = &reply.identity {
-        identity(sent, &mut out);
-    }
-    out
+pub(crate) fn describe(identity: &Identity) -> String {
+    let neighbors = identity.neighbors.iter().map(neighbor);
+    let routes = identity.routes.iter().map(rose_route);
+    lines(station(&identity.station).into_iter().chain(neighbors).chain(routes))
+}
+
+pub(crate) fn configured(configuration: &Configuration) -> String {
+    let generation = format!("generation {}", configuration.generation);
+    lines(std::iter::once(generation).chain(station(&configuration.identity)))
+}
+
+pub(crate) fn neighbors(table: &[NeighborStatus]) -> String {
+    lines(table.iter().map(observed))
+}
+
+pub(crate) fn routes(routes: &Routes) -> String {
+    let nodes = routes.destinations.iter().map(destination);
+    let rose = routes.rose.iter().map(rose_route);
+    lines(nodes.chain(rose).chain(routes.loopback.iter().map(loopback)))
 }

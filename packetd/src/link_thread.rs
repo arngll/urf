@@ -312,20 +312,6 @@ impl LinkThread {
     pub(crate) fn serve(&mut self, served: switch::Served) {
         match served {
             switch::Served::Nobody => {}
-            switch::Served::Offer => {
-                // A text service registered after the link came up.
-                // A link it would have been offered at connect is
-                // offered now, so a caller waiting to be greeted is
-                // not stranded by the order the two arrived in.
-                if self.session.is_none()
-                    && self.admitted_by_a_text_service()
-                    && self.is_up()
-                    && self.offer_connection(false)
-                {
-                    self.tell_connected();
-                    self.drain_to_session();
-                }
-            }
             switch::Served::Session(session) => {
                 if self.session.is_some() {
                     session.send_closed(session::Closed::AlreadyLinked);
@@ -485,7 +471,6 @@ impl LinkThread {
         self.drain_to_session();
         self.offer_held();
         self.disconnect_if_sent();
-        self.report_outstanding();
         self.report_figures();
         if self.finished() {
             debug!(
@@ -805,16 +790,6 @@ impl LinkThread {
             self.queued.disconnect_when_sent = true;
         } else {
             self.end_text();
-        }
-    }
-
-    fn report_outstanding(&self) {
-        if let Some(session) = &self.session {
-            session.report(session::Outstanding {
-                unsent: self.queued.unsent(),
-                unacked: self.link.outstanding(),
-                tries: self.link.tries(),
-            });
         }
     }
 

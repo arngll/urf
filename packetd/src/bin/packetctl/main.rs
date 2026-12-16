@@ -4,16 +4,22 @@ mod plan;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use packet_api::v0 as v1;
-use urf::packet;
-use urf::packet::identity::File;
+use urf::packet::identity::{File, Identity};
+use urf::packet_v1 as packet;
+use urf::types::netrom::routing::Quality;
 use urf::types::{port, rose, station};
+use urf::wire::Bounded;
+use urf::wire::ax25::Path;
+use urf::wire::link::Mode;
+use urf::wire::netrom::NeighborSettings;
+use urf::wire::rose::Route;
+use urf::wire::station::{Neighbor, NeighborRemove, RouteRemove};
 
 const PACKETD: std::net::SocketAddr =
     std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 50052);
 
 #[derive(Parser)]
-#[command(name = "packetctl", about = "Set packetd's station identity and static routes")]
+#[command(name = "packetctl", about = "Set packetd's station identity, neighbors and routes")]
 struct Args {
     #[arg(long, default_value = "/etc/urf/packetctl.kdl")]
     config: std::path::PathBuf,
@@ -32,83 +38,134 @@ struct Args {
 enum Command {
     Apply,
     Identity,
+    Neighbors,
     Routes,
+    Neighbor {
+        #[command(subcommand)]
+        change: NeighborChange,
+    },
     Route {
         #[command(subcommand)]
-        change: Change,
+        change: RouteChange,
     },
 }
 
 #[derive(Subcommand)]
-enum Change {
+enum NeighborChange {
     Add {
-        #[command(subcommand)]
-        route: Route,
+        #[command(flatten)]
+        neighbor: Named,
+        #[arg(long)]
+        via: Vec<String>,
+        #[arg(long, num_args = 2, value_names = ["MODULATION", "FRAMING"])]
+        mode: Vec<String>,
+        #[arg(long)]
+        netrom: bool,
+        #[arg(long, requires = "netrom")]
+        quality: Option<std::num::NonZeroU8>,
+        #[arg(long, requires = "netrom")]
+        inp3: bool,
     },
     Remove {
-        #[command(subcommand)]
-        route: Route,
+        #[command(flatten)]
+        neighbor: Named,
+    },
+}
+
+#[derive(clap::Args)]
+struct Named {
+    neighbor: String,
+    port: String,
+}
+
+#[derive(Subcommand)]
+enum RouteChange {
+    Add {
+        #[command(flatten)]
+        route: Prefixed,
+    },
+    Remove {
+        #[command(flatten)]
+        route: Prefixed,
     },
     Forget {
         node: String,
     },
 }
 
-#[derive(Subcommand, Clone)]
-enum Route {
-    Netrom {
-        neighbour: String,
-        port: String,
-        #[arg(default_value_t = 0)]
-        quality: u8,
-        #[arg(long)]
-        inp3: bool,
-    },
-    Rose {
-        prefix: String,
-        mask: u8,
-        neighbour: String,
-        port: String,
-    },
+#[derive(clap::Args)]
+struct Prefixed {
+    prefix: String,
+    mask: u8,
+    #[command(flatten)]
+    through: Named,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Change {
+    NeighborAdd(Neighbor),
+    NeighborRemove(NeighborRemove),
+    RouteAdd(Route),
+    RouteRemove(RouteRemove),
 }
 
 fn id(text: &str) -> anyhow::Result<station::Id> {
     station::Id::try_from(text).map_err(|e| anyhow::anyhow!("{text}: {e}"))
 }
 
-fn port_name(text: &str) -> anyhow::Result<port::Name> {
-    port::Name::parse(text).map_err(|e| anyhow::anyhow!("{text}: {e}"))
+impl Named {
+    fn parse(&self) -> anyhow::Result<(station::Id, port::Name)> {
+        let port = port::Name::parse(&self.port).map_err(|e| anyhow::anyhow!("{}: {e}", self.port));
+        Ok((id(&self.neighbor)?, port?))
+    }
 }
 
-fn netrom(
-    neighbour: &str,
-    port: &str,
-    quality: u8,
-    inp3: bool,
-) -> anyhow::Result<v1::netrom::Route> {
-    Ok(v1::netrom::Route {
-        neighbour: Some(id(neighbour)?.into()),
-        port: port_name(port)?.to_string(),
-        quality: u32::from(quality),
-        inp3,
-    })
+impl Prefixed {
+    fn parse(&self) -> anyhow::Result<Route> {
+        let Self { prefix, mask, through } = self;
+        anyhow::ensure!((1..=10).contains(&prefix.len()), "{prefix}: a prefix is 1 to 10 digits");
+        let digits = Bounded::new(u32::from(*mask))
+            .with_context(|| format!("{mask}: a mask is 0 to 10 digits"))?;
+        let address = rose::Address::parse(&format!("{prefix:0<10}"))
+            .map_err(|e| anyhow::anyhow!("{prefix}: {e}"))?;
+        let (neighbor, port) = through.parse()?;
+        Ok(Route { prefix: address, digits, neighbor, port })
+    }
 }
 
-fn rose_route(
-    prefix: &str,
-    mask: u8,
-    neighbour: &str,
-    port: &str,
-) -> anyhow::Result<v1::rose::Route> {
-    anyhow::ensure!((1..=10).contains(&prefix.len()), "{prefix}: a prefix is 1 to 10 digits");
-    anyhow::ensure!(mask <= 10, "{mask}: a mask is 0 to 10 digits");
-    let address = rose::Address::parse(&format!("{prefix:0<10}"))
-        .map_err(|e| anyhow::anyhow!("{prefix}: {e}"))?;
-    Ok(v1::rose::Route {
-        prefix: Some(address.into()),
-        digits: u32::from(mask),
-        neighbour: Some(id(neighbour)?.into()),
-        port: port_name(port)?.to_string(),
+fn path(via: &[String]) -> anyhow::Result<Path> {
+    let hops = via.iter().map(|hop| id(hop)).collect::<anyhow::Result<Vec<_>>>()?;
+    Path::new(hops).map_err(|hops| anyhow::anyhow!("{} digipeaters: 8 is the most", hops.len()))
+}
+
+fn mode(named: &[String]) -> anyhow::Result<Option<Mode>> {
+    let [modulation, framing] = named else { return Ok(None) };
+    let modulation = modulation.parse().with_context(|| format!("{modulation}: no modulation"))?;
+    let framing = framing.parse().with_context(|| format!("{framing}: no framing"))?;
+    Ok(Some(Mode { modulation, framing }))
+}
+
+fn neighbor_change(change: NeighborChange) -> anyhow::Result<Change> {
+    match change {
+        NeighborChange::Add { neighbor, via, mode: named, netrom, quality, inp3 } => {
+            let (callsign, port) = neighbor.parse()?;
+            let quality = quality.and_then(|quality| Quality::new(quality.get()));
+            let netrom = netrom.then_some(NeighborSettings { quality, inp3 });
+            let (via, mode) = (path(&via)?, mode(&named)?);
+            Ok(Change::NeighborAdd(Neighbor { port, callsign, via, mode, netrom }))
+        }
+        NeighborChange::Remove { neighbor } => {
+            let (callsign, port) = neighbor.parse()?;
+            Ok(Change::NeighborRemove(NeighborRemove { port, callsign }))
+        }
+    }
+}
+
+fn route_change(change: RouteChange) -> anyhow::Result<Change> {
+    Ok(match change {
+        RouteChange::Add { route } => Change::RouteAdd(route.parse()?),
+        RouteChange::Remove { route } => Change::RouteRemove(RouteRemove::Rose(route.parse()?)),
+        RouteChange::Forget { node } => Change::RouteRemove(RouteRemove::Forget(id(&node)?)),
     })
 }
 
@@ -123,89 +180,77 @@ async fn attach(packetd: &urf::dial::Address) -> anyhow::Result<packet::Handle> 
     Ok(packet::Handle::register(channel).await?)
 }
 
-async fn apply(handle: &packet::Handle, file: &File) -> anyhow::Result<()> {
-    let applied = file.identity.apply(handle).await.context("apply")?;
-    println!("generation {}", applied.generation);
-    Ok(())
-}
-
-async fn change(handle: &packet::Handle, change: Change) -> anyhow::Result<()> {
-    use v1::route_add_request::Protocol as Add;
-    use v1::route_remove_request::Protocol as Remove;
-    match change {
-        Change::Add { route: Route::Netrom { neighbour, port, quality, inp3 } } => {
-            let route = netrom(&neighbour, &port, quality, inp3)?;
-            handle.route_add(v1::RouteAddRequest { protocol: Some(Add::Netrom(route)) }).await?;
-        }
-        Change::Add { route: Route::Rose { prefix, mask, neighbour, port } } => {
-            let route = rose_route(&prefix, mask, &neighbour, &port)?;
-            handle.route_add(v1::RouteAddRequest { protocol: Some(Add::Rose(route)) }).await?;
-        }
-        Change::Remove { route: Route::Netrom { neighbour, port, quality, inp3 } } => {
-            let route = netrom(&neighbour, &port, quality, inp3)?;
-            handle
-                .route_remove(v1::RouteRemoveRequest { protocol: Some(Remove::Netrom(route)) })
-                .await?;
-        }
-        Change::Remove { route: Route::Rose { prefix, mask, neighbour, port } } => {
-            let route = rose_route(&prefix, mask, &neighbour, &port)?;
-            handle
-                .route_remove(v1::RouteRemoveRequest { protocol: Some(Remove::Rose(route)) })
-                .await?;
-        }
-        Change::Forget { node } => {
-            let forget = v1::netrom::Forget { node: Some(id(&node)?.into()) };
-            handle
-                .route_remove(v1::RouteRemoveRequest { protocol: Some(Remove::Forget(forget)) })
-                .await?;
+impl Change {
+    async fn make(self, handle: &packet::Handle) -> Result<(), packet::Error> {
+        match self {
+            Self::NeighborAdd(neighbor) => handle.neighbor_add(neighbor).await,
+            Self::NeighborRemove(neighbor) => handle.neighbor_remove(neighbor).await,
+            Self::RouteAdd(route) => handle.route_add(route).await,
+            Self::RouteRemove(route) => handle.route_remove(route).await,
         }
     }
-    Ok(())
 }
 
-fn packetd(args: &Args, file: Option<&File>) -> urf::dial::Address {
-    args.packetd
-        .clone()
-        .or_else(|| file.and_then(|f| f.packetd.clone()))
-        .unwrap_or_else(|| PACKETD.into())
+fn packetd(args: &Args) -> anyhow::Result<urf::dial::Address> {
+    if let Some(given) = &args.packetd {
+        return Ok(given.clone());
+    }
+    let file = args.config.exists().then(|| read(&args.config)).transpose()?;
+    Ok(file.and_then(|file| file.packetd).unwrap_or_else(|| PACKETD.into()))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Asked {
+    Apply(Identity),
+    Identity,
+    Neighbors,
+    Routes,
+    Change(Change),
+}
+
+impl Command {
+    fn asked(self, config: &std::path::Path) -> anyhow::Result<Asked> {
+        Ok(match self {
+            Self::Apply => Asked::Apply(read(config)?.identity),
+            Self::Identity => Asked::Identity,
+            Self::Neighbors => Asked::Neighbors,
+            Self::Routes => Asked::Routes,
+            Self::Neighbor { change } => Asked::Change(neighbor_change(change)?),
+            Self::Route { change } => Asked::Change(route_change(change)?),
+        })
+    }
+}
+
+impl Asked {
+    async fn of(self, handle: &packet::Handle) -> anyhow::Result<String> {
+        Ok(match self {
+            Self::Apply(identity) => {
+                format!("generation {}\n", identity.apply(handle).await.context("apply")?)
+            }
+            Self::Identity => {
+                plan::configured(&handle.configuration().await.context("Configuration")?)
+            }
+            Self::Neighbors => plan::neighbors(&handle.neighbors().await.context("NeighborStat")?),
+            Self::Routes => plan::routes(&handle.routes().await.context("RouteStat")?),
+            Self::Change(change) => {
+                change.make(handle).await?;
+                String::new()
+            }
+        })
+    }
 }
 
 async fn run(mut args: Args) -> anyhow::Result<()> {
-    let command = args.command.take().unwrap_or(Command::Apply);
     if args.check {
-        let file = read(&args.config)?;
-        print!("{}", plan::describe(file.identity.configure(), file.identity.routes()));
+        print!("{}", plan::describe(&read(&args.config)?.identity));
         return Ok(());
     }
-    if let Command::Apply = command {
-        let file = read(&args.config)?;
-        let handle = attach(&packetd(&args, Some(&file))).await?;
-        let done = apply(&handle, &file).await;
-        let _ = handle.unregister().await;
-        return done;
-    }
-    let file = args.config.exists().then(|| read(&args.config)).transpose()?;
-    let handle = attach(&packetd(&args, file.as_ref())).await?;
-    let done = match command {
-        Command::Identity => match handle.configuration().await.context("Configuration") {
-            Ok(reply) => {
-                print!("{}", plan::configured(&reply));
-                Ok(())
-            }
-            Err(e) => Err(e),
-        },
-        Command::Routes => match handle.route_stat().await.context("RouteStat") {
-            Ok(reply) => {
-                print!("{}", plan::tables(&reply));
-                Ok(())
-            }
-            Err(e) => Err(e),
-        },
-        Command::Route { change: what } => change(&handle, what).await,
-        Command::Apply => Ok(()),
-    };
+    let asked = args.command.take().unwrap_or(Command::Apply).asked(&args.config)?;
+    let handle = attach(&packetd(&args)?).await?;
+    let said = asked.of(&handle).await;
     let _ = handle.unregister().await;
-    done
+    print!("{}", said?);
+    Ok(())
 }
 
 fn main() -> anyhow::Result<()> {

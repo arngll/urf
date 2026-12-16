@@ -154,7 +154,6 @@ impl Stack {
         Ok(())
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn remove_neighbor(&self, at: Via<port::Num>) -> Result<(), Refused> {
         let mut inner = self.inner();
         let removed = inner.routes.remove_neighbor(at).map_err(|why| match why {

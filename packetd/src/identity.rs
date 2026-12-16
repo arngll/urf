@@ -143,10 +143,6 @@ pub(crate) struct Neighbor {
 }
 
 impl Neighbor {
-    pub(crate) fn direct(at: Via<port::Num>) -> Self {
-        Self { at, via: Path::DIRECT, mode: None, netrom: None }
-    }
-
     pub(crate) fn static_route(&self) -> Option<StaticRoute> {
         let NeighborSettings { quality, inp3 } = self.netrom?;
         Some(StaticRoute { neighbor: self.at.id, port: self.at.port, quality, inp3 })

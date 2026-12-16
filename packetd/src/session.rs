@@ -29,11 +29,8 @@
 //! One message is owed whatever the session does: `Closed`, the last
 //! thing a link says.
 
-// The link thread is the only user until the session server lands
-// (ukza-7fy); the Session half is exercised by tests meanwhile.
-
 use std::collections::VecDeque;
-use std::num::{NonZeroU8, NonZeroU16};
+use std::num::NonZeroU8;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -44,7 +41,7 @@ use protocol::netrom::routing::Via;
 use urf::codec::rose::facility::Failed;
 use urf::codec::rose::packet::Lci;
 use urf::types::station;
-use urf::wire::{Bounded, Setting, ax25, netrom, rose};
+use urf::wire::{Setting, ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
 
 use crate::port;
@@ -70,12 +67,9 @@ pub(crate) enum Request {
         pid: Pid,
         data: Bytes,
     },
-    #[cfg_attr(not(test), expect(dead_code))]
     Qualified(Bytes),
     Ax25(Tuning<ax25::Setting>),
-    #[cfg_attr(not(test), expect(dead_code))]
     Netrom(Tuning<netrom::Setting>),
-    #[cfg_attr(not(test), expect(dead_code))]
     Rose(Tuning<rose::Setting>),
     /// Take the link down.
     Disconnect(Option<Clear>),
@@ -84,7 +78,6 @@ pub(crate) enum Request {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ask<S: Setting> {
     Set(S),
-    #[cfg_attr(not(test), expect(dead_code))]
     Get(S::Name),
 }
 
@@ -114,7 +107,6 @@ impl<S: Setting> Tuning<S> {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) trait Tunes: Setting {
     fn request(tuning: Tuning<Self>) -> Request;
 }
@@ -261,13 +253,6 @@ impl From<Clear> for Closed {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct Outstanding {
-    pub(crate) unsent: usize,
-    pub(crate) unacked: u8,
-    pub(crate) tries: u8,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Frames {
     pub(crate) sent: u64,
     pub(crate) again: u64,
@@ -315,7 +300,6 @@ pub(crate) struct Attachment {
     down: crossbeam_channel::Receiver<Asked>,
     aborts: (crossbeam_channel::Sender<Option<Clear>>, crossbeam_channel::Receiver<Option<Clear>>),
     read: crossbeam_channel::Receiver<()>,
-    outstanding: tokio::sync::watch::Sender<Outstanding>,
     figures: tokio::sync::watch::Sender<Figures>,
     _taking: Taking,
 }
@@ -359,7 +343,6 @@ pub(crate) struct Reader {
     last: oneshot::Receiver<Vec<Received>>,
     rest: VecDeque<Received>,
     read: crossbeam_channel::Sender<()>,
-    outstanding: tokio::sync::watch::Receiver<Outstanding>,
     figures: tokio::sync::watch::Receiver<Figures>,
 }
 
@@ -387,7 +370,6 @@ pub(crate) fn attach() -> (Attachment, Session) {
     let (asking, down) = crossbeam_channel::bounded(DOWN_CAPACITY);
     let aborts = crossbeam_channel::bounded(1);
     let (reading, read) = crossbeam_channel::bounded(1);
-    let (reported, outstanding) = tokio::sync::watch::channel(Outstanding::default());
     let (figures, reported_figures) = tokio::sync::watch::channel(Figures::default());
     let room = Arc::new(Semaphore::new(DOWN_CAPACITY));
     let writer = Writer { down: asking, aborts: aborts.0.clone(), room: Arc::clone(&room) };
@@ -396,20 +378,10 @@ pub(crate) fn attach() -> (Attachment, Session) {
         last: rest,
         rest: VecDeque::new(),
         read: reading,
-        outstanding,
         figures: reported_figures,
     };
     (
-        Attachment {
-            up,
-            last,
-            down,
-            aborts,
-            read,
-            outstanding: reported,
-            figures,
-            _taking: Taking(room),
-        },
+        Attachment { up, last, down, aborts, read, figures, _taking: Taking(room) },
         Session { reader, writer },
     )
 }
@@ -477,14 +449,6 @@ impl Attachment {
     pub(crate) fn report_figures(&self, figures: Figures) {
         self.figures.send_replace(figures);
     }
-
-    pub(crate) fn report(&self, outstanding: Outstanding) {
-        self.outstanding.send_if_modified(|reported| {
-            let changed = *reported != outstanding;
-            *reported = outstanding;
-            changed
-        });
-    }
 }
 
 impl Session {
@@ -494,7 +458,6 @@ impl Session {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 impl Session {
     pub(crate) async fn recv(&mut self) -> Option<Received> {
         self.reader.recv().await
@@ -545,22 +508,16 @@ impl Reader {
         self.rest.pop_front()
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn ended(&mut self) {
-        while self.outstanding.changed().await.is_ok() {}
+        while self.figures.changed().await.is_ok() {}
     }
 
     pub(crate) fn close(&mut self) {
         self.up.close();
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn figures(&self) -> Figures {
         *self.figures.borrow()
-    }
-
-    pub(crate) fn outstanding(&self) -> tokio::sync::watch::Receiver<Outstanding> {
-        self.outstanding.clone()
     }
 
     /// Whatever the link has already said, without waiting: `Ok(None)`
@@ -580,25 +537,6 @@ impl Reader {
 }
 
 impl Writer {
-    /// Ask the link to put `data` on the wire.
-    ///
-    /// Blocks while the link is not ready for it -- that wait is the
-    /// backpressure a writer should feel, and swallowing it would mean
-    /// accepting data the radio cannot send.  Call it off the async
-    /// runtime.
-    pub(crate) fn send(&self, pid: Pid, data: Bytes) -> Result<(), Gone> {
-        self.down.send(Request::Data { pid, data }.into()).map_err(|_| Gone)
-    }
-
-    pub(crate) fn cut_to(&self, paclen: Option<NonZeroU16>) -> Result<(), Gone> {
-        let paclen = paclen.map_or(u32::from(u16::MAX), |paclen| u32::from(paclen.get()));
-        let Some(paclen) = Bounded::new(paclen) else {
-            return Ok(());
-        };
-        let (tuning, _) = Tuning::new(Ask::Set(ax25::Setting::Paclen(paclen)));
-        self.down.send(Request::Ax25(tuning).into()).map_err(|_| Gone)
-    }
-
     /// Ask the link to put `data` on the wire, or have it back at
     /// once when the link is not ready for it.  For a writer that
     /// must never wait on a link: a router with other links to serve.
@@ -616,32 +554,27 @@ impl Writer {
         self.down.send(Request::Disconnect(None).into()).map_err(|_| Gone)
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn room(&self) -> Result<Room, Gone> {
         let room = Arc::clone(&self.room).acquire_owned().await.map_err(|_| Gone)?;
         Ok(Room { down: self.down.clone(), room })
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn tune<S: Tunes>(&self, ask: Ask<S>) -> Option<S> {
         let (tuning, replied) = Tuning::new(ask);
         self.room().await.ok()?.ask(S::request(tuning)).ok()?;
         replied.await.ok().flatten()
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn gone(&self) -> bool {
         self.room.is_closed()
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn abort(&self, clear: Option<Clear>) {
         let _ = self.aborts.try_send(clear);
         let _ = self.down.try_send(Request::Disconnect(clear).into());
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 impl Room {
     pub(crate) fn ask(self, request: Request) -> Result<(), Gone> {
         self.down.try_send(Asked { request, _room: Some(self.room) }).map_err(|_| Gone)

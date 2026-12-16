@@ -17,8 +17,8 @@ use urf::types::arngll::Address;
 use urf::types::ax25::{Frame as Ax25Frame, Hop};
 use urf::wire::arngll;
 use urf::wire::monitor::{
-    ArngllFilter, Ax25Filter, Direction, Frame as Decoded, Heard, How, Kind, Observed, Seen,
-    Station, Watched,
+    ArngllFilter, Ax25Filter, Direction, Frame as Decoded, Heard, Kind, Observed, Seen, Station,
+    Watched,
 };
 use urf_protocol::ax25::{ControlField, Modulus, UnnumberedKind};
 

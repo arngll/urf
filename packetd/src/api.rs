@@ -13,7 +13,10 @@ mod ringing;
 mod rings;
 mod route;
 mod service;
+mod serving;
 mod shelf;
+
+pub(crate) use serving::serve;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Number(pub(crate) u64);

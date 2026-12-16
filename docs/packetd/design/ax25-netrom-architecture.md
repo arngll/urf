@@ -738,13 +738,13 @@ Every frame the switch will not build a link for is answered the same
 way, by `Link::answer_disconnected`: the Disconnected state's own
 handling, run once, with no machine kept.  A SABM or SABME that is
 refused, for want of a listener, of room, or of a v2.2 link, gets DM
-with F copied from P; so does a DISC for a link that has already
-gone, whether or not P is set (the SDL's state 0, as Direwolf has
-it, answers either way), and so does an I, RR, RNR or REJ command; a
+with F copied from P; so does a DISC for a link that has already gone,
+whether or not P is set (the SDL's state 0, as Direwolf has it,
+answers either way), and so does an I, RR, RNR or REJ command; a
 response, or an SREJ, gets nothing.  A UI frame belongs to no link and
-is never sent into one: its poll is answered and its data delivered,
-to nowhere until the datagram table (ukza-7fy.6).  The switch composes
-no frames itself.
+is never sent into one: its poll is answered and its data delivered to
+the endpoint bound to its destination, if there is one.  The switch
+composes no frames itself.
 
 An XID command with no link is the exception that is answered rather
 than refused (`Disconnected::on_xid_command`).  Negotiating before a
@@ -2807,9 +2807,8 @@ One OS thread (`src/router.rs`) that owns everything NET/ROM in the
 daemon: the routing table (`netrom::routing::Table<port::Num>`), the
 circuits (`netrom::transport::Circuits`), the node's links to its
 neighbors, and the timers.  The node does NET/ROM when the config
-has a `netrom` block; without one there is no router, `Listen::Netrom`
-still registers (a listener is a statement of what is served), and
-`Connect` over NET/ROM and `Routes` say so.
+has a `netrom` block and the identity names a NET/ROM node; without
+them there is no router.
 
 **Inputs.**  NET/ROM frames come off links as `switch::Tapped`,
 through the tap every link is given at birth.  NODES broadcasts come
@@ -2924,21 +2923,17 @@ name reaches the next hop without waiting for the periodic refresh.
 A RIF off a link, an I-frame starting 0xFF, teaches the table
 (`heard_rif`).  `Routes` reports an INP3 route at `inp3_quality`
 with its hops and round-trip time, and a NET/ROM route with its
-obsolescence count (`router::Word`).  A circuit placed by an INP3 route is reported with protocol
-INP3 at both ends (`by_inp3` in the offer); an INP3 endpoint is the same circuit, whose word the route
-is the router says.  `call --protocol inp3` places one.  INP3 is
-routing, not transport, so a circuit is offered to the listeners of
-the route's own kind first and to the other kind's when none takes
-it, and what `Established` reports is the route's word, not the
-listener's: a node serving over INP3 does not refuse a caller whose
-way back it has only just heard of by NET/ROM.
+obsolescence count (`router::Word`).  INP3 is routing, not transport:
+a circuit placed by an INP3 route is a NET/ROM circuit at both ends,
+offered to NET/ROM endpoints, and says nothing of how its route was
+learned.
 
 **Config.**  A node has no alias of its own (ukza-g2k): the alias a
 listener advertises for the node's callsign -- the `netrom` block's
 `callsign`, or the node's -- heads its NODES broadcasts and names it
 in its RIFs, and with none advertised they say a blank alias.  KZPAD
 is the name of a NET/ROM endpoint the session daemon serves, not a
-setting of the engine (Dan, 2026-09-15).  A node announces itself
+setting of packetd (Dan, 2026-09-15).  A node announces itself
 only while something answers at its callsign: what nothing listens
 for is not advertised (Dan, 2026-09-27, ukza-4y8).  NODES and RIFs
 name the node by that callsign and a neighbor places circuits there,
@@ -2979,25 +2974,17 @@ duration grammar):
 port block's `netrom { enabled; quality; normalize }` is the port's
 policy.
 
-**The session interface.**  `Listen::Netrom` registers, and each
-advertisement makes the station an application of the node under
-that alias at that quality.  The listener holds what it asked to
-advertise, and several listeners may hold the same station, as a
-NET/ROM and an INP3 listener on one callsign do.  The station is
-withdrawn when the last listener holding it closes, by `CloseListener`
-or with its client's connection; while another holds it, the router
-is told the advertisement of the latest holder that remains.  Closing
-a listener leaves the circuits it took up.  `Accept`
-reports a circuit with protocol NET/ROM, no port, the asking node as
-remote, what it dialled as local, and the request's user as `user`,
-which the session daemon runs the session as.  `Connect` with a
-NET/ROM endpoint places a circuit through the router and reports the
-node called as remote and the user as local and as `user`; a name no node has is taken
-as an alias, of an application some node advertised, when the table
-has it, and the circuit goes to that node; `no route` is `NoRoute`, a
-choked acknowledgment is `Refused`, N2 is `Timeout`.  `Routes` is
-the table: one row per route, and the neighbors.  `call --protocol
-netrom` places such a call.
+**The session interface.**  An endpoint is bound to a station, and
+each advertisement it makes is an application of the node under that
+alias at that quality.  Several endpoints may advertise the same
+station.  The station is withdrawn when the last of them closes, or
+goes with its client's registration; while another remains, the router
+is told the advertisement of the latest.  Closing an endpoint leaves
+the circuits it took up.  A circuit is called to a node or to an
+alias, and the two are not confused: a node is called by its callsign
+and reached by the table's route to it, and an alias is looked up and
+the circuit goes to the node that advertises it.  `call --protocol
+netrom` places a circuit to a node.
 
 **Links a neighbor opens.**  A NET/ROM neighbor's link arrives as
 a SABM to the port's callsign, before anything says what it is for,
@@ -3010,9 +2997,8 @@ text arriving with nobody to take it disconnects the link, as before.
 One OS thread (`src/rose.rs`) that owns everything ROSE in the
 daemon, as the router owns NET/ROM: the links to the neighbors, the
 virtual calls on them, the static routes, and the timers.  The node
-does ROSE when the config has a `rose` block; without one there is
-no thread, `Listen::Rose` still registers, and `Connect` over ROSE
-says so.
+does ROSE when the config has a `rose` block and the identity names a
+ROSE node; without them there is no thread.
 
 **Neighbor links.**  A link is named by `Via { id, port }`.  A call
 to a neighbor the thread has no link to has one placed
@@ -3056,17 +3042,10 @@ while it has none; a session that lets go clears the call.  The
 call's timer and idle timer, and each neighbor's T0, are kept
 here.
 
-**The session interface.**  `Listen::Rose` registers on an X.121
-address or on whatever is dialled.  `Accept` reports protocol ROSE,
-no port, the calling address as remote, the called as local, and the
-calling operator, from the facilities, as `user`.  `Connect` with a
-`RoseEndpoint` places a call and reports the address called as
-remote and the operator as local and as `user`; no route is
-`NoRoute`, no link to be had `LinkFailure`, no free channel `Busy`,
-a clear before acceptance, once no alternative is left, what its
-cause means (above), T1 and T3 running out `Timeout`.
-`call --protocol rose <x121>` places one,
-`--to-call` naming the callsign called there.
+**The session interface.**  An endpoint is bound to one of the node's
+X.121 addresses and the callsign called there, and a call is offered
+to the endpoint bound to both.  `call --protocol rose <x121>` places
+one, `--to-call` naming the callsign called there.
 
 **Config.**  The `rose` block holds the call's timers in seconds,
 `t1`, `t2`, `t3`, `hold-back`, `idle` (0 for none) and `window` (1 to
@@ -3382,14 +3361,7 @@ says 236, and seven outstanding frames where its `MAXFRAME` says four.
 Neither is negotiated, since its FRMR to the XID leaves the v2.0
 defaults standing, and `MAXFRAME` and `PACLEN` are what it sends rather
 than what it will receive.
-A `Listen` is answered against what this engine runs as well as what
-it already has: a listen for NET/ROM, INP3 or ROSE on a node
-configured without a router or ROSE is refused `Unimplemented`, since
-nothing above the link layer could be in service on that station ID
-and the client should hear so at once rather than wait for calls that
-cannot come; a client registering several listeners keeps the rest,
-which is what stationd does.  A listen that is taken is offered the links
-already up with nobody serving them.  stationd's interop tests run packetd
+stationd's interop tests run packetd
 the same way.  A third, `axinetd`, is a modem whose radio is the
 Internet: each channel is one UDP peer, and a frame goes to it as
 LinBPQ and ax25ipd send one, its bytes then a CRC-16/X.25 trailer,
@@ -3990,17 +3962,18 @@ port (see `config`), not by name strings.  Names are for logs and
   (each port's callsign and digipeat aliases) and the port that owns
   it; what decides a frame is for us, and what `identity` proves.
 - `listeners: Listeners` — the table the session server registers
-  into (`listener`), and the one place a listener's address, ports
-  and backlog live; the server keeps only which connection owns
-  which id.  A listener answers an `Address` (`Station` or `Any`) on
-  `Ports` (`Only` a set, or `Every`), with a `NonZeroUsize` backlog.
+  into (`listener`), and the one place a listener's address and ports
+  live; the server keeps only which client owns
+  which id.  A listener answers an `Address`: a `Station`, a
+  `Callsign` with any SSID, or a ROSE address and the callsign called
+  there, on `Ports` (`Only` a set, or `Every`).
   Asked before a call is answered whether anyone listens for the
   address dialled, so a call nobody serves is refused, not connected
-  to a node with nothing to say; offered the connection when the link
-  comes up.  A call is offered
-  most-specific-first, a named address before
-  `Any` and named ports before `Every`, so a wildcard never shadows
-  a service registered for one callsign.
+  to a node with nothing to say; offered the call while it is held.  A
+  call is offered to the most specific: one that names the SSID before
+  one that leaves it open, and then one that names the port before one
+  on every port.  What is offered waits in the listener's `Arrivals`,
+  which the endpoint's task reads, and which enforces the backlog.
 - `mgmt: Sender<Command>` — private; callers use typed methods.
 
 **Typed methods** (callers never construct `Command` variants):
@@ -4017,19 +3990,12 @@ port (see `config`), not by name strings.  Names are for logs and
 - `mac(port_id)` — returns `Option<&Arc<Mac>>`.
 - `identity(id, named_port)` — `id` as one of this station's
   addresses on the port that answers to it, or `None`.
-- `operator(id, port)` — `id` on `port` for a call placed for an
-  operator, as LinBPQ places a node user's downlink from the user's
-  own callsign; `None` when there is no such port.  Both make an
-  `Identity`, and only the switch makes one, so a call placed from it
-  goes out a port whose replies route back: to the port that owns the
-  address, or to the link held for the operator.
-- `call(remote, Identity)` — builds the outbound link, keyed
-  `(remote, identity)`, or says why not: `CallRefused::AlreadyLinked`
-  or `AtCapacity`.  The session server places a call from one of this
-  station's addresses, or, on a port the call names, from the
-  operator's callsign; a port that is not there, or a source nothing
-  answers to with no port named, is `NoSuchPort` before any frame
-  goes out.
+- `dial(port, key, via, mode, settings)` — builds the outbound link,
+  keyed `(remote, local)`, or says why not:
+  `CallRefused::AlreadyLinked` or `AtCapacity`.  `local` need not be
+  an address of the port: a call placed for an operator is from the
+  operator's own callsign, as LinBPQ places a node user's downlink,
+  and the link held for it is what the answers reach.
 
 All transmit goes through the switch — `handle.transmit_on_port(id,
 bytes)` is the single interception point for metrics, MHEARD,
@@ -4075,7 +4041,7 @@ forwards them to the modem.
       something above it is in service on the station ID dialled.  A
       link is the transport for whatever runs over it, so that is the
       question the link layer asks: either a text service, which a
-      client registers with `Listen`, or the network layer -- NET/ROM,
+      client binds an endpoint for, or the network layer -- NET/ROM,
       INP3, ROSE -- which this node runs on its own callsign, and
       which a neighbor reaches by opening a link to it.  The link
       thread is built with `Origin::Inbound`, the SABM waiting in its
@@ -4096,20 +4062,13 @@ forwards them to the modem.
       identity takes its neighbors with it: the switch knows none
       until the next router is built.
 
-      A link a text service admitted is offered to it as soon as it
-      is up: a connection is what `Accept` takes, and what is made of
-      it -- an interactive session, a mail transport that says nothing
-      until spoken to -- belongs to the layer above, so a caller that
-      waits to be greeted is greeted.  A link the network layer
-      admitted is nobody's until its first frame says whose: a
-      neighbor's NET/ROM goes to the tap, and text on it asks the
-      listeners then, as it always did.  The offer at connect can
-      still find nobody, where the service has gone or filled its
-      backlog since the SABM was answered; the link stays, and the
-      next `Listen` is asked whether it takes it, since a connection
-      outlives the moment it arrived in.  It is the first text frame
-      with nobody to take it that ends a link.  Anything else is
-      answered by `Link::answer_disconnected`.
+      A SABM for a text service is held unanswered and offered to it,
+      and the link is built when the call is answered.  A link the
+      network layer admitted is nobody's until its first frame says
+      whose: a neighbor's NET/ROM goes to the tap, and text on it asks
+      the listeners then.  Text with nobody to take it is dropped and
+      counted (DP6).  Anything else is answered by
+      `Link::answer_disconnected`.
    d. Self-test case (dst is us, we are also a digipeater in the
       path): deliver without retransmitting.
 
@@ -4277,114 +4236,101 @@ busy.
 
 Sessions live in another process: stationd, which runs a ubbnode for
 each session with its node shell and BBS, and hosts the station's
-services.  The engine serves `packet.v1`, which
-[packet-api.md](packet-api.md) specifies, over gRPC (`v1`, tonic, on
-the process runtime).  A client registers, and everything it makes
-is an object of the server's, named by a descriptor
-(`objects::Table`, owned by the `objects::Handle` task): an
-HMAC-SHA256 tag over the instance, the object's kind and number and
-its owner, so a descriptor from another instance or another client
-names nothing.  A client whose connection goes keeps its objects for
-a grace period, 30 s, and may resume them by registering again with
-its descriptor; past that it is reaped, and so is everything it
-owned.
+services.  packetd serves `packet.v1`, which
+[packet-api.md](packet-api.md) specifies, over gRPC (`api`, tonic, on
+the process runtime); what that document leaves to its provider is
+decided in Packet API Policy, below.  This section is how the service
+is built.
 
-A circuit is a task of its own (`v1::circuit`), not a stream: the
-link's `session::Session` belongs to it, and a client reads and
-writes it through an attachment, one at a time, a new one replacing
-the old.  The attachment's window is the backpressure boundary — when
-the application is slow the stream's window fills, the circuit stops
-taking from the link, the link thread sees pressure, and the protocol
-machinery (RNR) propagates it to the peer (see Backpressure Summary).
-A client's `Disconnect` is its goodbye: the circuit hands it to the
-link, which comes down once the peer has taken what the session
-wrote; `Abort` takes it down at once.  A circuit outlives a detach:
-what arrives while no attachment reads is kept within the window, and
-what does not fit is counted as `Loss` on the next attachment.  A
-link that starts over under a circuit is a `Reset` on the attachment.
-A circuit that ends is kept, closed with its cause, for 5 minutes, so
-a client that was away reads why.
+Everything a client makes is named by a descriptor
+(`api::descriptor`): an HMAC-SHA256 tag over the instance, the
+object's kind and number and its owner, so a descriptor from another
+instance or another client names nothing.  `api::clients` holds who is
+registered and who has lapsed, `api::names` which client holds each
+bound address, so that a second one asking for it is refused as in
+use, and `api::shelf` the outcome of what has ended, until it is
+forgotten.
 
-An AX.25 call to a listener is held: the switch keeps the SABM
-unanswered (`switch::Held`), the listener's `Calls` stream offers it,
-and `Accept` answers it with UA, `Refuse`, the hold running out or
-the hold dropped with DM.  A SABM again while it is held is the same
-call.  A NET/ROM call is held the same way: the router keeps the
-circuit awaiting accept and offers it, and `Accept` sends the CONNECT
-ACK, a refusal or the hold running out the choked one, and so is a
-ROSE call, its CALL ACCEPTED going on `Accept` and a refusal clearing
-it with the cause and diagnostic given, or as one nobody listens for
-when none is.  Both are a `served::Held`, handed out by
-the thread's `served::Holding`, and so is the switch's AX.25 hold, which
-it makes with `served::Held::new` around its `switch::Held`.  A caller
-that disconnects or clears a call while it is held has abandoned it,
-and whoever holds it is told (`Held::abandoned`), as is one that accepts
+An endpoint, a ringing call, a dialed call and a circuit are each a
+task of their own (`api::endpoint`, `api::ringing`, `api::dialing`,
+`api::circuit`), reached through a handle, and no stream owns any of
+them.  The link's `session::Session` belongs to the circuit's task,
+and a client reads and writes it through an attachment, one at a time,
+a new one replacing the old.  The attachment's window is the
+backpressure boundary: when the application is slow the stream's
+window fills, the circuit stops taking from the link, the link thread
+sees pressure, and the protocol machinery (RNR) propagates it to the
+peer (see Backpressure Summary).  What has been sent to an attachment
+and not yet acknowledged is kept in the circuit's `ledger`, so that a
+client that attaches again goes on from where it was.
+
+An AX.25 call to a text service is held: the switch keeps the SABM
+unanswered (`switch::Held`) and offers the call to the listener, and
+the answer sends UA, while a rejection, the answer time running out or
+the hold being dropped sends DM.  A SABM again while it is held is the
+same call.  A NET/ROM call is held the same way: the router keeps the
+circuit awaiting accept and offers it, and the answer sends the
+CONNECT ACK, a rejection the choked one; and so is a ROSE call, its
+CALL ACCEPTED going when it is answered and a rejection clearing it
+with the cause and diagnostic given, or as one nobody listens for when
+none is.  Both are a `served::Held`, handed out by the thread's
+`served::Holding`, and so is the switch's AX.25 hold, which it makes
+with `served::Held::new` around its `switch::Held`.  A caller that
+disconnects or clears a call while it is held has abandoned it, and
+whoever holds it is told (`Held::abandoned`), as is one that accepts
 it too late (`Held::accept`).  A call over the loopback is held in the
 same way: its caller is told `Connected` when it is accepted, and what
 the caller wrote before then is the first the callee reads.
 
 A call is offered to one listener, the most specific that names what
-was dialed, in the call's own protocol: one that names an SSID before
-one that leaves it open, and then one that names the port before one on
-every port.  A listener whose backlog is full refuses the call, which is
-not passed to a less specific one.  A call over the loopback is matched
-whatever ports its listener names.
-Each address a listener or bind names is held for its client
-(`Holds`), so a second client asking for it is refused as in use.
+was dialed, in the call's own protocol.  An endpoint whose backlog is
+full refuses the call, which is not passed to a less specific one.  A
+call over the loopback is matched whatever ports its listener names.
 
-**Datagrams** (`datagram`).  Every UI frame heard on a port, whoever
-it is for and whether or not it was digipeated, and every ARNGLL
-data frame for one of the port's HAM-64 addresses, is published to
-the subscribers the server made for each bind's `Datagram` stream, filtered
-by protocol and port, without waiting: a subscriber that has fallen
-behind loses the datagram, as a receiver not listening loses a frame
-on the air, and the loss is counted.  Each UI frame heard says its
-PID.  A `DatagramSend` on a bind builds a UI frame with the PID given (0xF0, no layer
-3, when none is) or an ARNGLL data frame from an address the named
-port answers to, and no other, and transmits it on that port.  A
-NODES broadcast heard is a UI frame like any other, PID 0xCF to
-NODES; its content is the NET/ROM router's to act on when there is
-one, and the router takes it by that PID and address.
+**Unconnected packets.**  A UI frame whose path is complete goes to
+the most specific AX.25 endpoint bound to its destination on the port
+that heard it, and an ARNGLL data frame to the endpoints its
+destination names there.  Neither waits: an endpoint that has fallen
+behind loses the packet, as a receiver not listening loses a frame on
+the air, and the loss is counted.  A NODES broadcast heard is a UI
+frame like any other, PID 0xCF to NODES; its content is the NET/ROM
+router's to act on when there is one, and the router takes it by that
+PID and address.
 
 An ARNGLL data frame to one station asks for the MAC-level
 acknowledgment the specification defines, an Ack frame naming the
 checksum of the frame as it went on the air
 (`arngll::relay::acknowledgment`), and goes again while none comes:
-`retries` times, `ack-timeout` apart, from the port block's `arngll
-{ ack-timeout; retries }` (3000 ms and 3).  Which try a send is on,
-and whether it goes again or gives up, is `protocol::arngll::retry`:
-a `Transmit` is a try to put on the air and an `Awaiting` one on it,
-and the caller reports that the try went, that its Ack came, or that
-its timeout passed, so the machine keeps no clock.  The session
-server measures each timeout with an `acks::Timer`, Tokio's clock,
-which its tests replace to end each timeout themselves.  An Ack names
-the station the frame was for, or its relay once the relay has sent
-it on (`arngll::relay::acknowledger`), so a sender's Ack names the
-frame's destination whether it went direct or through a relay: the
-relay, and the destination hearing it direct, acknowledge the frame
-as sent, toward the relay.  The Ack in the relay's name answers the
-frame the relay sent on, whose checksum the sender never sent.  The
-senders waiting are `acks::Awaited`, keyed by port and the
+`retries` times, `ack-timeout` apart, from the port block's `arngll {
+ack-timeout; retries }` (3000 ms and 3).  Which try a send is on, and
+whether it goes again or gives up, is `protocol::arngll::retry`:  a
+`Transmit` is a try to put on the air and an `Awaiting` one on it, and
+the caller reports that the try went, that its Ack came, or that its
+timeout passed, so the machine keeps no clock.  The session server
+measures each timeout with an `acks::Timer`, Tokio's clock, which its
+tests replace to end each timeout themselves.  An Ack names the
+station the frame was for, or its relay once the relay has sent it on
+(`arngll::relay::acknowledger`), so a sender's Ack names the frame's
+destination whether it went direct or through a relay: the relay, and
+the destination hearing it direct, acknowledge the frame as sent,
+toward the relay.  The Ack in the relay's name answers the frame the
+relay sent on, whose checksum the sender never sent.  The senders
+waiting are `acks::Awaited`, keyed by port and the
 `arngll::relay::Ack` they await, its checksum and the station it
 names, and the switch hands an Ack it hears to them, and one in any
-other station's name to nobody; the send is `Sent` once
-acknowledged, which is what `call --msg` reports, and fails as
-unavailable after the last try.  The switch acknowledges only what
-was sent to one of the port's
-addresses, or through it as relay: not a frame for another station,
-nor its own echo off the ether.  A data frame to all nodes or to a
-multicast group is heard like one for us, and acknowledged by
-nobody; such an address is sent once, unacknowledged, when the
-interface can name one, which it cannot yet, its HAM-64 address
-being a callsign.  A send may name a relay station, and the frame
-goes toward it, `Inbound`; and may say whether an acknowledgment is
-wanted at all, one asking for none going once.  The reply says
-whether an acknowledgment came and on which try.  A message heard
-names the relay it came with and which way it was going, `Outbound`
-once the relay has sent it on; on a shared channel the station a
-frame is for hears it both ways.  `call --msg` sends one datagram,
-over AX.25 or ARNGLL (`--relay`, `--no-ack`), and `call --recv`
-prints those the node hears.
+other station's name to nobody; the reply says whether the frame was
+acknowledged and how many tries it took, which is what `call --msg`
+reports.  The switch acknowledges only what was sent to one of the
+port's addresses, or through it as relay: not a frame for another
+station, nor its own echo off the ether.  A data frame to all stations
+is heard like one for us, and is sent once and acknowledged by nobody.
+A send may name a relay station, and the frame goes toward it,
+`Inbound`; and may say whether an acknowledgment is wanted at all, one
+asking for none going once.  A message heard names the relay it came
+with and which way it was going, `Outbound` once the relay has sent it
+on; on a shared channel the station a frame is for hears it both ways.
+`call --msg` sends one datagram, over AX.25 or ARNGLL (`--relay`,
+`--no-ack`), and `call --recv` prints those the node hears.
 
 **Security** (`security`).  A port whose `arngll` block holds a
 `security` block seals every ARNGLL frame it sends and hears only what
@@ -4446,14 +4392,11 @@ packetd ←gRPC (packet.v1)→ stationd (sessions, services; a ubbnode per sessi
         ←gRPC (packet.v1)→ call (an operator dialling by hand)
 ```
 
-The server gives every accepted socket a `Connection` identity,
-which tonic puts in each request's extensions, and that is how a
-request finds the client it acts for.  When the socket is dropped,
-which is how hyper marks the end of a connection whichever side ended
-it, the client lapses and its grace period begins.  The server binds
-its socket before it starts, so an address it cannot listen on stops
-the daemon rather than leaving it running with nobody able to reach
-it; the server ends with the runtime on shutdown.
+A request names its client by the descriptor `Register` gave it, in
+the request's metadata, and not by the connection it came on.  The
+server binds its socket before it starts, so an address it cannot
+listen on stops the daemon rather than leaving it running with nobody
+able to reach it; the server ends with the runtime on shutdown.
 
 ### Packet API Policy
 

@@ -368,7 +368,6 @@ impl<S: Send + 'static> Held<S> {
         (Self { answering: Some(Box::new(answer)), abandoned }, Abandoning(abandoning))
     }
 
-    #[cfg(test)]
     pub(crate) async fn abandoned(&mut self) -> session::Closed {
         (&mut self.abandoned).await.unwrap_or(session::Closed::DaemonShutdown)
     }
@@ -383,7 +382,6 @@ impl<S: Send + 'static> Held<S> {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn refuse(mut self, clear: Option<Clear>) {
         if let Some(answer) = self.answering.take() {
             answer(Decision::Refuse(clear));
@@ -393,19 +391,6 @@ impl<S: Send + 'static> Held<S> {
     #[cfg(test)]
     pub(crate) fn answer(mut self) -> tokio::sync::oneshot::Receiver<Option<Session>> {
         self.accepted(Settings::default())
-    }
-
-    pub(crate) fn without_settings(mut self) -> Held<()> {
-        let answering = self.answering.take().map(|answer| -> Answering<()> {
-            Box::new(move |decision| {
-                answer(match decision {
-                    Decision::Accept(reply, _) => Decision::Accept(reply, Settings::default()),
-                    Decision::Refuse(clear) => Decision::Refuse(clear),
-                });
-            })
-        });
-        let (_, none) = tokio::sync::oneshot::channel();
-        Held { answering, abandoned: std::mem::replace(&mut self.abandoned, none) }
     }
 
     fn accepted(

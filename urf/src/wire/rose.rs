@@ -371,6 +371,12 @@ pub struct Cleared {
     pub failed_at: Option<Station>,
 }
 
+impl std::fmt::Display for Cleared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "cleared, {}", self.cause)
+    }
+}
+
 impl TryFrom<v1::rose::Cleared> for Cleared {
     type Error = Malformed;
 

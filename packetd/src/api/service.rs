@@ -37,7 +37,6 @@ use super::endpoint;
 use super::identity;
 use super::names::{InUse, Name, Names};
 use super::outbox::{HANDED_OVER, Opened};
-use super::rings::Rings;
 use super::shelf::Shelf;
 use super::{Number, Refused};
 use crate::acks::Timer;

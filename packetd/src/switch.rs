@@ -86,13 +86,6 @@ pub(crate) struct Identity {
 }
 
 impl Identity {
-    /// A caller on the loopback, which belongs to no port: the call
-    /// is served here, so there is no port it is placed from, and the
-    /// caller keeps their own callsign for the far end to see.
-    pub(crate) fn on_loopback(id: station::Id) -> Self {
-        Self { id, port: port::LOCAL }
-    }
-
     pub(crate) fn id(&self) -> station::Id {
         self.id
     }
@@ -226,7 +219,6 @@ impl Discarded {
 pub(crate) enum CallRefused {
     /// The switch has no room for another link.
     AtCapacity,
-    #[cfg_attr(not(test), expect(dead_code))]
     AlreadyLinked,
 }
 
@@ -407,7 +399,6 @@ struct Heard {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) enum Beneath {
     Port(port::Num, Option<Mode>),
     Neighbor(Via<port::Num>),
@@ -530,9 +521,6 @@ impl Origin {
 /// never has a text session.
 pub(crate) enum Served {
     Nobody,
-    /// A text service has registered since this link came up: offer
-    /// the connection again, in case it is one this link waited for.
-    Offer,
     /// The session that placed the call.
     Session(crate::session::Attachment),
     /// The router, which placed the link to a neighbor node.
@@ -988,7 +976,6 @@ impl Handle {
             .collect()
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn link_on(&self, beneath: Beneath) -> urf::wire::link::Link {
         let (port, mode) = match beneath {
             Beneath::Port(port, mode) => (port, mode),
@@ -1039,17 +1026,6 @@ impl Handle {
         named || self.shared.listeners.answers(id, port)
     }
 
-    /// Whether this station answers AX.25 at `dialled`:
-    /// a port's own callsign or digipeat alias, or an
-    /// address some listener is registered for.
-    ///
-    /// The connect path asks it of its destination before it asks a route, because
-    /// a call to an address we answer at belongs on the loopback:
-    /// putting it on the air would be calling ourselves.
-    pub(crate) fn answers_at(&self, dialled: station::Id) -> bool {
-        self.port_answering(dialled).is_some() || self.bound_at(dialled)
-    }
-
     fn bound_at(&self, dialled: station::Id) -> bool {
         let called = crate::listener::Called::Station(dialled);
         self.shared.listeners.answers_at(crate::listener::Kind::Ax25, called)
@@ -1078,14 +1054,6 @@ impl Handle {
             None => self.port_answering(id)?,
         };
         Some(Identity { id, port })
-    }
-
-    /// `id` on `port`, for a call placed for an operator, as LinBPQ
-    /// places a node user's call from the user's own callsign.  This
-    /// station answers nothing else to `id`; the link the call builds
-    /// is what the answers reach.  `None` when there is no such port.
-    pub(crate) fn operator(&self, id: station::Id, port: port::Num) -> Option<Identity> {
-        self.shared.ports.contains_key(&port).then_some(Identity { id, port })
     }
 
     // -- Frame routing ---------------------------------------------------
@@ -1830,49 +1798,6 @@ impl Handle {
         asks_for_v22(&heard.frame) && !self.mac(heard.port).is_some_and(speaks)
     }
 
-    /// Call `remote` as `local`, building the link for it.
-    ///
-    /// Returns the session's end of the link.  The SABM goes out when
-    /// the link thread starts, from `local`'s port -- unless `remote`
-    /// is an address this station answers at, which is served over the
-    /// loopback instead.  Putting that call on the air would be the
-    /// station calling itself: the frame could only be answered by the
-    /// station that sent it, and it would key the transmitter to say
-    /// so.
-    pub(crate) fn call(
-        &self,
-        remote: station::Id,
-        local: Identity,
-        via: Vec<station::Id>,
-    ) -> Result<session::Session, CallRefused> {
-        if self.answers_at(remote) {
-            return Ok(crate::loopback::serve(
-                self.listeners(),
-                (local.id(), remote),
-                Settings::default(),
-            ));
-        }
-        self.place(remote, local, via, Served::Session)
-    }
-
-    /// Place a link to `remote` as `local`, through `via`, and hand
-    /// `serve` its end of it: the session that called, or the router
-    /// or ROSE, whose frames arrive by their taps and which are told
-    /// only that the link is up and later that it is gone.
-    ///
-    /// One link per pair of stations: when there is one, the caller
-    /// rides it, and the link tells it whether it may.
-    pub(crate) fn place(
-        &self,
-        remote: station::Id,
-        local: Identity,
-        via: Vec<station::Id>,
-        serve: fn(session::Attachment) -> Served,
-    ) -> Result<session::Session, CallRefused> {
-        let key = (remote, local.id());
-        self.place_on(local.port(), key, Route::through(via), None, |params| params, serve)
-    }
-
     pub(crate) fn place_trying(
         &self,
         remote: station::Id,
@@ -1900,7 +1825,6 @@ impl Handle {
         self.place_on(port, (remote, local), route, None, |params| params, Served::Session)
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn dial(
         &self,
         port: port::Num,
@@ -1916,8 +1840,13 @@ impl Handle {
         self.place_on(port, key, Route::through(via), given, asked, Served::Session)
     }
 
-    /// Place the link `key` on `port_id` by `route`, as
-    /// [`Handle::place`] does.
+    /// Place the link `key` on `port_id` by `route`, and hand
+    /// `serve` its end of it: the session that called, or the router
+    /// or ROSE, whose frames arrive by their taps and which are told
+    /// only that the link is up and later that it is gone.
+    ///
+    /// One link per pair of stations: when there is one, the caller
+    /// rides it, and the link tells it whether it may.
     fn place_on(
         &self,
         port_id: port::Num,
@@ -1963,20 +1892,6 @@ impl Handle {
         if let Err(e) = self.mgmt.try_send(Command::NewLink(born)) {
             warn!(remote = %key.0, local = %key.1, error = %e,
                 "management channel full or disconnected");
-        }
-    }
-
-    /// Tell every link that a text service has registered, so that
-    /// one waiting for the address it answers is offered now.
-    ///
-    /// A connection outlives the service that would take it: a link
-    /// may come up before its client says `Listen`, and asking every
-    /// link costs nothing, since each knows whether it has a session
-    /// already and the listeners decide whose an offer is.
-    pub(crate) fn offer_links_again(&self) {
-        let links = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for entry in links.values() {
-            entry.attach(Served::Offer);
         }
     }
 

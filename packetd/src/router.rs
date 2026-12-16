@@ -48,7 +48,7 @@ use protocol::netrom::inp3::{
     self, Flags, Measured, Probe, ProbeParams, Rif, RttMessage, TargetTime,
 };
 use protocol::netrom::routing::{
-    Hop, Inp3Params, Peer, Port as PortPolicy, Routed, Table, Telling, Via, inp3_quality,
+    Inp3Params, Peer, Port as PortPolicy, Routed, Table, Telling, Via, inp3_quality,
 };
 use protocol::netrom::transport::{
     self, Asked, Circuit, CircuitId, Circuits, Demuxed, Effects, Indication,
@@ -942,8 +942,7 @@ impl Router {
     fn asked(&mut self, id: CircuitId, via: Via<port::Num>, dialled: station::Id, asked: Asked) {
         let Asked { node, user, window } = &asked;
         info!(circuit = %id, %node, %user, %window, %dialled, "circuit asked for");
-        let by_inp3 = matches!(self.table.hop(*node), Some(Hop::Inp3(_)));
-        self.offer(id, via, dialled, asked, by_inp3);
+        self.offer(id, via, dialled, asked);
     }
 
     /// A frame from `origin` named `named`, no circuit of ours: it is
@@ -1062,11 +1061,7 @@ impl Router {
     ) -> Result<station::Id, NotPlaced> {
         let alias = match called {
             netrom::Called::Alias(alias) => alias,
-            netrom::Called::Node(node) if self.table.hop(node).is_some() => return Ok(node),
-            netrom::Called::Node(node) => {
-                let advertised = self.table.find(&node.to_string());
-                return Ok(advertised.map_or(node, |destination| destination.id));
-            }
+            netrom::Called::Node(node) => return Ok(node),
         };
         let here = || self.table.advertised_here(alias).filter(|_| through.is_none());
         here().or_else(|| self.table.advertising(alias, through)).ok_or(NotPlaced::NoRoute)
@@ -1105,7 +1100,6 @@ impl Router {
                 dialled: node,
                 window,
                 neighbor: me,
-                by_inp3: false,
                 held,
             },
         );
@@ -1312,7 +1306,6 @@ impl Router {
         via: Via<port::Num>,
         dialled: station::Id,
         Asked { node, user, window }: Asked,
-        by_inp3: bool,
     ) {
         let held = self.holding.hold(id, ());
         let call = Incoming::Circuit {
@@ -1322,7 +1315,6 @@ impl Router {
             dialled,
             window: window.get(),
             neighbor: via.id,
-            by_inp3,
             held,
         };
         if self.switch.listeners().offer(call).is_ok() {

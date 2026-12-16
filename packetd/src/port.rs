@@ -52,7 +52,6 @@ pub(crate) struct Description {
     pub(crate) channel: crate::config::ChannelName,
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn loopback_link() -> urf::wire::link::Link {
     urf::wire::link::Link {
         port: Name::local(),
@@ -62,7 +61,6 @@ pub(crate) fn loopback_link() -> urf::wire::link::Link {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn loopback() -> urf::wire::link::Port {
     let urf::wire::link::Link { port, bit_rate, largest_frame, .. } = loopback_link();
     urf::wire::link::Port { name: port, offers: Offers::Wire, bit_rate, largest_frame }
@@ -392,7 +390,6 @@ impl Mac {
         self.heard().sent_again(to, frames, now);
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn observed(&self, now: Instant) -> BTreeMap<station::Id, heard::Observed> {
         let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.heard().observed(|id| neighbors.contains_key(&id), now)

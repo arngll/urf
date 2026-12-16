@@ -17,7 +17,6 @@ use super::calls::{Table, Underway};
 use super::circuit::Up;
 use super::rings::{self, Rings};
 use super::{Number, Refused};
-use crate::port;
 use crate::session::{self, Clear, Received, Session};
 use crate::switch::{self, Beneath};
 use crate::sync::{Mutex, MutexGuard};
