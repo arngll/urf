@@ -1541,6 +1541,86 @@ fn a_call_for_an_address_this_switch_covers_is_its_own() {
     assert_eq!(key.remote, id("W1AW"));
 }
 
+fn connected_here(rose: &mut super::Rose, to: &str) -> crate::session::Session {
+    let (attachment, caller) = crate::session::attach();
+    rose.connect(dial(to, id("VK2DOT"), id("W1AW")), attachment);
+    caller
+}
+
+fn says(
+    rose: &mut super::Rose,
+    caller: &mut crate::session::Session,
+) -> Option<crate::session::Received> {
+    testkit::polled(HEARD_WITHIN, || {
+        settle(rose);
+        caller.try_recv()
+    })
+}
+
+#[test]
+fn a_call_from_this_node_to_its_own_address_is_put_through_to_the_user_on_the_user_port() {
+    use crate::session::{Closed, Received, Request};
+    let covered = "2043651009";
+    for to in [HERE, covered] {
+        let (mut rose, r, mgmt_rx) = user_port_switch();
+        rose.coverage = vec![address(covered)];
+        let all = protocol::rose::route::Mask::new(4).expect("a mask");
+        rose.routes.add(address("2043000000"), all, r.via);
+        let mut caller = connected_here(&mut rose, to);
+        let (key, origin, link) = link_to_the_user(&mgmt_rx);
+        assert_eq!((key.remote, key.local), (id("W1AW"), id("VK2DOT")));
+        let route = crate::switch::Route::along(ids(&["651001", "NJ7P-3"]), vec![]);
+        assert_eq!(origin, crate::switch::Origin::Outbound { route });
+        settle(&mut rose);
+        assert_eq!(caller.try_recv(), None, "unanswered until the user answers");
+
+        link.say(link_up());
+        assert_eq!(says(&mut rose, &mut caller), Some(link_up()));
+        let pid = urf_protocol::ax25::Pid::NoLayer3;
+        let (hello, hi) = (bytes::Bytes::from_static(b"hello"), bytes::Bytes::from_static(b"hi"));
+        link.say(Received::Data { pid, data: hello.clone() });
+        assert_eq!(says(&mut rose, &mut caller), Some(Received::Data { pid, data: hello }));
+        caller.send(pid, hi.clone()).unwrap();
+        let asked = testkit::polled(HEARD_WITHIN, || {
+            settle(&mut rose);
+            link.requests().try_recv().ok().map(Request::from)
+        });
+        assert!(
+            matches!(&asked, Some(Request::Data { data, .. }) if *data == hi),
+            "the user hears hi, not {asked:?}"
+        );
+        link.send_closed(Closed::Normal);
+        assert_eq!(says(&mut rose, &mut caller), Some(Received::Closed(Closed::Normal)));
+        assert_eq!(r.heard(), vec![], "nothing goes to a neighbor");
+    }
+}
+
+#[test]
+fn a_call_from_this_node_the_user_does_not_answer_is_cleared_busy_or_absent() {
+    use crate::session::{Closed, Received};
+    for (why, cause) in [(Closed::Normal, 0x01), (Closed::Timeout, 0x39)] {
+        let (mut rose, _r, mgmt_rx) = user_port_switch();
+        let mut caller = connected_here(&mut rose, HERE);
+        let (_, _, link) = link_to_the_user(&mgmt_rx);
+        link.send_closed(why);
+        let cleared = Closed::Cleared { cause, diagnostic: 0, failed_at: None, local: false };
+        assert_eq!(says(&mut rose, &mut caller), Some(Received::Closed(cleared)));
+    }
+}
+
+#[test]
+fn a_caller_at_this_node_that_gives_up_takes_the_link_to_the_user_down() {
+    let (mut rose, _r, mgmt_rx) = user_port_switch();
+    let caller = connected_here(&mut rose, HERE);
+    let (_, _, link) = link_to_the_user(&mgmt_rx);
+    drop(caller);
+    let asked = testkit::polled(HEARD_WITHIN, || {
+        settle(&mut rose);
+        link.requests().try_recv().ok().map(crate::session::Request::from)
+    });
+    assert!(matches!(asked, Some(crate::session::Request::Disconnect(_))), "{asked:?}");
+}
+
 /// With no user port, a call no listener takes is refused.
 #[test]
 fn with_no_user_port_a_call_no_listener_takes_is_refused() {
