@@ -76,6 +76,8 @@ pub(crate) struct TransmitWindow {
     recent: Option<Recent>,
     /// Output queue with S-frame suppression.
     outbox: Vec<Frame>,
+    first_unsent: Seq,
+    sent_again: u64,
 }
 
 impl TransmitWindow {
@@ -88,6 +90,8 @@ impl TransmitWindow {
                 .expect("a window size is smaller than its modulus"),
             recent: None,
             outbox: Vec::new(),
+            first_unsent: Seq::zero(modulus),
+            sent_again: 0,
         }
     }
 
@@ -343,7 +347,18 @@ impl TransmitWindow {
 
     /// Drain the output queue — returns all frames for transmission.
     pub(crate) fn take_frames(&mut self) -> Vec<Frame> {
+        for ns in self.outbox.iter().filter_map(iframe_ns) {
+            if ns == self.first_unsent {
+                self.first_unsent = ns.next();
+            } else {
+                self.sent_again += 1;
+            }
+        }
         std::mem::take(&mut self.outbox)
+    }
+
+    pub(crate) fn take_sent_again(&mut self) -> u64 {
+        std::mem::take(&mut self.sent_again)
     }
 
     // -- Private suppression dispatch --

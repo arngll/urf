@@ -170,6 +170,10 @@ impl Link {
         self.windows_mut().map_or_else(Vec::new, |w| w.tx.take_frames())
     }
 
+    pub fn take_sent_again(&mut self) -> u64 {
+        self.windows_mut().map_or(0, |w| w.tx.take_sent_again())
+    }
+
     /// The next frame the peer sent, for the session, and what taking
     /// it puts on the air.
     ///
