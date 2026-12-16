@@ -139,13 +139,14 @@ impl Minter {
     }
 
     fn read(&self, kind: Kind, speaks: Speaks, descriptor: &[u8]) -> Result<Names, Refused> {
+        let instance = descriptor.first_chunk().ok_or(Refused::UnknownDescriptor)?;
+        if *instance != self.instance.0 {
+            return Err(Refused::StaleInstance);
+        }
         let descriptor: &[u8; LENGTH] =
             descriptor.try_into().map_err(|_| Refused::UnknownDescriptor)?;
         let (body, tag) = descriptor.split_at(BODY);
-        let (instance, named) = body.split_at(INSTANCE);
-        if instance != self.instance.0 {
-            return Err(Refused::StaleInstance);
-        }
+        let (_, named) = body.split_at(INSTANCE);
         self.mac(body).verify_truncated_left(tag).map_err(|_| Refused::UnknownDescriptor)?;
         let (kinds, numbers) = named.split_at(2);
         if kinds != [kind as u8, speaks as u8] {
