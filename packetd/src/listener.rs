@@ -27,7 +27,7 @@ use std::sync::Arc;
 use urf::types::arngll::HamAddr;
 use urf::types::rose;
 use urf::types::station;
-use urf::wire::link::Mode;
+use urf::wire::link::{Mode, Port};
 use urf::wire::{arngll, ax25, netrom};
 use urf_protocol::ax25::Modulus;
 
@@ -293,11 +293,17 @@ pub(crate) enum Arrival {
     Packet(ax25::Received),
 }
 
-pub(crate) struct Arrivals<T = Arrival>(async_channel::Receiver<T>);
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) enum Told<T> {
+    Arrived(T),
+    PortChanged(Port),
+}
+
+pub(crate) struct Arrivals<T = Arrival>(async_channel::Receiver<Told<T>>);
 
 #[cfg_attr(not(test), expect(dead_code))]
 impl<T> Arrivals<T> {
-    pub(crate) async fn take(&self) -> Option<T> {
+    pub(crate) async fn take(&self) -> Option<Told<T>> {
         self.0.recv().await.ok()
     }
 
@@ -309,7 +315,7 @@ impl<T> Arrivals<T> {
 
 enum Waiting {
     Calls(async_channel::Sender<Incoming>),
-    Arrivals(async_channel::Sender<Arrival>),
+    Arrivals(async_channel::Sender<Told<Arrival>>),
 }
 
 impl Waiting {
@@ -324,7 +330,7 @@ impl Waiting {
         match self {
             Self::Calls(calls) => calls.try_send(call).map_err(|_| NotTaken),
             Self::Arrivals(arrivals) => {
-                arrivals.try_send(Arrival::Call(call)).map_err(|_| NotTaken)
+                arrivals.try_send(Told::Arrived(Arrival::Call(call))).map_err(|_| NotTaken)
             }
         }
     }
@@ -409,7 +415,7 @@ struct Registered {
 struct Addressed {
     port: port::Num,
     address: HamAddr,
-    packets: async_channel::Sender<arngll::Received>,
+    packets: async_channel::Sender<Told<arngll::Received>>,
 }
 
 /// Every listener the session daemon has registered.
@@ -491,7 +497,21 @@ impl Listeners {
             Waiting::Arrivals(_) | Waiting::Calls(_) => None,
         });
         if let Some((_, arrivals)) = open.min_by_key(|(says, _)| std::cmp::Reverse(*says)) {
-            let _ = arrivals.try_send(Arrival::Packet(packet));
+            let _ = arrivals.try_send(Told::Arrived(Arrival::Packet(packet)));
+        }
+    }
+
+    pub(crate) fn port_changed(&self, port: port::Num, now: &Port) {
+        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for listener in table.values().filter(|listener| listener.ports.answer_on(port)) {
+            if let Waiting::Arrivals(arrivals) = &listener.waiting {
+                let _ = arrivals.try_send(Told::PortChanged(now.clone()));
+            }
+        }
+        drop(table);
+        let table = self.addressed.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for open in table.values().filter(|open| open.port == port) {
+            let _ = open.packets.try_send(Told::PortChanged(now.clone()));
         }
     }
 
@@ -506,12 +526,12 @@ impl Listeners {
         let mut on_port = table.values().filter(|open| open.port == port);
         if destination.is_unicast() {
             if let Some(open) = on_port.find(|open| open.address == destination) {
-                let _ = open.packets.try_send(packet.clone());
+                let _ = open.packets.try_send(Told::Arrived(packet.clone()));
             }
             return;
         }
         for open in on_port {
-            let _ = open.packets.try_send(packet.clone());
+            let _ = open.packets.try_send(Told::Arrived(packet.clone()));
         }
     }
 

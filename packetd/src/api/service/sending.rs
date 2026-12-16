@@ -7,7 +7,7 @@ use packet_api::v1::{self, ErrorReason};
 use protocol::arngll::{Direction, FrameInfo};
 use tonic::Status;
 use urf::types::station;
-use urf::wire::link::{Medium, Mode};
+use urf::wire::link::Mode;
 use urf::wire::{Malformed, arngll, ax25, status};
 use urf_protocol::ax25::Pid;
 
@@ -47,12 +47,12 @@ impl Service {
         let port_field = format!("{field}.port");
         let num = self.port_named(port, &port_field)?;
         let mac = self.0.switch.mac(num).ok_or_else(|| no_such_port(&port_field, port))?;
-        let link = mac.link(None);
-        if mode.is_some_and(|mode| link.medium != Medium::Radio(Some(mode))) {
+        let described = mac.described();
+        if mode.is_some_and(|mode| !described.offers.offers(mode)) {
             let malformed = Malformed::new(&format!("{field}.mode"), "the port does not offer it");
             return Err(status::field(ErrorReason::ModeNotOffered, malformed));
         }
-        let most = link.largest_frame;
+        let most = described.largest_frame;
         if length > most as usize {
             let why = format!("{length} bytes is more than the {most} of a frame on {port}");
             return Err(Malformed::new(&format!("{field}.{carried}"), why).into());

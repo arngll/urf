@@ -7,9 +7,11 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use urf::retry::Backoff;
+use urf::wire::link::Mode;
 
 use crossbeam_channel::Sender;
 use tracing::{error, info, warn};
@@ -45,6 +47,7 @@ pub(crate) struct PortHandle {
     pub(crate) tx: tokio::sync::mpsc::Sender<TransmitRequest>,
     /// Receive DCD (carrier detect) state changes for this port.
     pub(crate) dcd_rx: crossbeam_channel::Receiver<bool>,
+    pub(crate) modes_rx: crossbeam_channel::Receiver<Vec<Mode>>,
 }
 
 /// Request to transmit a frame on a specific port.
@@ -149,6 +152,17 @@ pub(crate) fn demux_frame(
     }
 }
 
+pub(crate) fn share_out(
+    listed: &HashMap<crate::config::ChannelName, Sender<Vec<Mode>>>,
+    channels: &[modem_api::ChannelInfo],
+) {
+    for channel in channels {
+        if let Some(port) = listed.get(channel.channel.as_str()) {
+            let _ = port.send(crate::link_mode::listed(channel));
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Start
 // ---------------------------------------------------------------------------
@@ -199,10 +213,14 @@ fn connect(
     let mut demux_senders: HashMap<crate::config::ChannelName, Sender<modem_api::Frame>> =
         HashMap::new();
 
+    let mut listed = HashMap::new();
+
     for spec in &modem.ports {
         let (in_tx, in_rx) = crossbeam_channel::bounded(CHANNEL_CAPACITY);
         let (out_tx, out_rx) = tokio::sync::mpsc::channel::<TransmitRequest>(CHANNEL_CAPACITY);
         let (dcd_tx, dcd_rx) = crossbeam_channel::bounded(16);
+        let (modes_tx, modes_rx) = crossbeam_channel::unbounded();
+        listed.insert(spec.channel.clone(), modes_tx);
 
         demux_senders.insert(spec.channel.clone(), in_tx);
 
@@ -220,14 +238,15 @@ fn connect(
             dcd_watch_loop(dcd_client, dcd_channel, dcd_tx).await;
         });
 
-        port_handles.insert(spec.name.clone(), PortHandle { rx: in_rx, tx: out_tx, dcd_rx });
+        port_handles
+            .insert(spec.name.clone(), PortHandle { rx: in_rx, tx: out_tx, dcd_rx, modes_rx });
     }
 
     // Spawn the receive (demux) task.
     let name = modem.name.clone();
     let (up_tx, up_rx) = tokio::sync::watch::channel(false);
     runtime.spawn(async move {
-        receive_loop(&name, client, demux_senders, up_tx).await;
+        receive_loop(&name, client, demux_senders, Arc::new(listed), up_tx).await;
     });
 
     (port_handles, up_rx)
@@ -308,6 +327,7 @@ async fn receive_loop(
     modem: &str,
     client: modem_api::modem_client::ModemClient<tonic::transport::Channel>,
     senders: HashMap<crate::config::ChannelName, Sender<modem_api::Frame>>,
+    listed: Arc<HashMap<crate::config::ChannelName, Sender<Vec<Mode>>>>,
     up: tokio::sync::watch::Sender<bool>,
 ) {
     streaming(
@@ -320,10 +340,26 @@ async fn receive_loop(
         |connected| {
             let _ = up.send(connected);
             crate::metrics::record_modem_connected(modem, connected);
+            if connected {
+                tokio::spawn(list_channels(client.clone(), Arc::clone(&listed)));
+            }
         },
         |frame| demux_frame(&senders, frame),
     )
     .await;
+}
+
+async fn list_channels(
+    mut client: modem_api::modem_client::ModemClient<tonic::transport::Channel>,
+    listed: Arc<HashMap<crate::config::ChannelName, Sender<Vec<Mode>>>>,
+) {
+    match client.list_channels(modem_api::ListChannelsRequest {}).await {
+        Ok(reply) => share_out(&listed, &reply.into_inner().channels),
+        Err(e) => {
+            crate::metrics::record_grpc_error("list_channels");
+            warn!(error = %e, "modem does not list its channels; ports offer their default mode");
+        }
+    }
 }
 
 /// Watch DCD state changes on a channel and forward to a crossbeam sender.

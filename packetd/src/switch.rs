@@ -939,6 +939,12 @@ impl Handle {
         self.mac(port).map_or_else(port::loopback_link, |mac| mac.link(mode))
     }
 
+    pub(crate) fn modem_lists(&self, port: port::Num, modes: Vec<Mode>) {
+        if let Some(changed) = self.mac(port).and_then(|mac| mac.listed(modes)) {
+            self.listeners().port_changed(port, &changed);
+        }
+    }
+
     fn mode_with(&self, via: Via<port::Num>) -> Option<Mode> {
         let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let linked = table.iter().find(|(key, entry)| key.0 == via.id && entry.port == via.port);

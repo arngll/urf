@@ -47,15 +47,11 @@ impl Service {
 
     fn route(&self, dial: &ax25::Dial) -> Result<Option<Route>, Status> {
         let switch = &self.0.switch;
-        let described = switch.port_list().into_iter();
-        let ports: Vec<Port> = described
-            .filter(|port| port.id != port::LOCAL)
-            .map(|port| Port {
-                num: port.id,
-                callsign: switch.identity_on(port.id).map(|ours| ours.id()),
-                link: switch.link_on(Beneath::Port(port.id, None)),
-            })
-            .collect();
+        let port = |num| {
+            let described = switch.mac(num)?.described();
+            Some(Port { num, callsign: switch.identity_on(num).map(|ours| ours.id()), described })
+        };
+        let ports: Vec<Port> = switch.radio_ports().into_iter().filter_map(port).collect();
         let called = Called::Station(dial.destination);
         let answered_here = switch.listeners().answers_at(Kind::Ax25, called);
         match Route::of(dial, answered_here, &ports, &[]) {

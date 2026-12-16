@@ -4713,8 +4713,18 @@ in.
 in informs routing and shaping, and `NeighborStat` shows it.  Choosing
 by it would entrench whatever the stations around us happen to use.
 
-**LM3 and LM4** are packet-api.md's: a port offers a set of modes, and a
-circuit keeps the mode it was set up in.  A call that would ride a link
+**LM3.  The modes a port offers** are its default, which comes first,
+and every pairing of a modulation and a framing that its modem lists for
+the channel, except that IEEE 802.15.4 goes only with O-QPSK.  A modem is
+asked each time its stream comes up.  Until it has answered, and when it
+does not list its channels, the port offers its default alone; when the
+modem goes away, what it last listed stands.  A wire offers no modes.
+When the answer changes what the port offers, every endpoint that
+answers on the port is sent one `PortChanged`.  It goes only to a
+`Listen` that is open, since a client that opens one later reads the
+port's description with `Ports`.
+
+**LM4** is packet-api.md's: a circuit keeps the mode it was set up in.  A call that would ride a link
 already up takes that link's mode, and naming another fails with
 `ALREADY_LINKED`.
 

@@ -2,7 +2,7 @@
 
 use urf::types::station;
 use urf::wire::ax25::{Dial, Path};
-use urf::wire::link::{Link, Medium, Mode};
+use urf::wire::link::Mode;
 
 use crate::port;
 use crate::session::Session;
@@ -12,7 +12,7 @@ use crate::switch::{self, CallRefused};
 pub(crate) struct Port {
     pub(crate) num: port::Num,
     pub(crate) callsign: Option<station::Id>,
-    pub(crate) link: Link,
+    pub(crate) described: urf::wire::link::Port,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +51,7 @@ impl Route {
                 Self::Loopback
             }
             Some(name) => {
-                let named = ports.iter().find(|port| port.link.port == *name);
+                let named = ports.iter().find(|port| port.described.name == *name);
                 let port = named.ok_or(NotRouted::NoSuchPort)?.num;
                 Self::Port { port, via: dial.via.clone() }
             }
@@ -91,9 +91,9 @@ impl Route {
         };
         match self {
             Self::Loopback => false,
-            Self::Port { port, .. } => ports
-                .iter()
-                .any(|known| known.num == *port && known.link.medium == Medium::Radio(Some(mode))),
+            Self::Port { port, .. } => {
+                ports.iter().any(|known| known.num == *port && known.described.offers.offers(mode))
+            }
         }
     }
 

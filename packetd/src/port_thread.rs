@@ -118,6 +118,11 @@ impl Port {
                         self.mac.set_dcd(active);
                     }
                 }
+                recv(self.handle.modes_rx) -> result => {
+                    if let Ok(modes) = result {
+                        self.switch.modem_lists(self.port_id, modes);
+                    }
+                }
                 default(idle) => {}
             }
             if let Some((beacon, says)) =

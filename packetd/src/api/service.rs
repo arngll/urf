@@ -375,8 +375,12 @@ impl Service {
         let issued = self.0.clients.issue(contact.client())?;
         live.names.hold(issued.owner, &names)?;
         let (listener, packets) = self.0.switch.listeners().open_arngll(port, address);
-        let (received, dropped) = (arngll::ListenEvent::Received, arngll::ListenEvent::Dropped);
-        let endpoint = endpoint::hearing(packets, received, dropped);
+        let endpoint = endpoint::hearing(
+            packets,
+            arngll::ListenEvent::Received,
+            arngll::ListenEvent::PortChanged,
+            arngll::ListenEvent::Dropped,
+        );
         live.arngll.put(issued, Open { endpoint, names, listener });
         Ok(arngll::Bound { endpoint: self.0.clients.name(issued), number: issued.number.0 })
     }

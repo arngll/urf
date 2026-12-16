@@ -9,7 +9,7 @@ use bytes::Bytes;
 use protocol::ax25::state::NegotiatedParams;
 use urf::types::arngll::HamAddr;
 use urf::types::station;
-use urf::wire::link::Mode;
+use urf::wire::link::{Mode, Offers};
 
 use crate::config::{Digipeat, PortArngll, PortConfig};
 
@@ -90,6 +90,7 @@ pub(crate) struct Mac {
     default_params: NegotiatedParams,
     /// Physical link medium.
     medium: crate::config::Medium,
+    modem_lists: crate::sync::RwLock<Vec<Mode>>,
     neighbor_modes: crate::sync::RwLock<BTreeMap<station::Id, Mode>>,
     /// How long the medium may hold a copy of a frame, when it may.
     frame_lifetime: Option<Duration>,
@@ -135,6 +136,7 @@ impl Mac {
             repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::from(config.ax25.link),
             medium: config.medium.clone(),
+            modem_lists: crate::sync::RwLock::new(Vec::new()),
             neighbor_modes: crate::sync::RwLock::new(BTreeMap::new()),
             kill_timeout: config.ax25.kill_timeout,
             frame_lifetime: config.ax25.frame_lifetime,
@@ -344,6 +346,29 @@ impl Mac {
             self.neighbor_modes.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let configured = next.and_then(|next| neighbors.get(&next).copied());
         Some(given.or(configured).unwrap_or(default))
+    }
+
+    pub(crate) fn listed(&self, modes: Vec<Mode>) -> Option<urf::wire::link::Port> {
+        let before = self.described();
+        *self.modem_lists.write().unwrap_or_else(std::sync::PoisonError::into_inner) = modes;
+        let now = self.described();
+        (now != before).then_some(now)
+    }
+
+    fn offers(&self) -> Offers {
+        let default = match self.medium {
+            crate::config::Medium::Radio(mode) => mode,
+            crate::config::Medium::Wire { .. } => return Offers::Wire,
+        };
+        let listed = self.modem_lists.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let others = listed.iter().copied().filter(|mode| *mode != default);
+        let modes = std::iter::once(default).chain(others).collect();
+        Offers::Radio { default: Some(default), modes }
+    }
+
+    pub(crate) fn described(&self) -> urf::wire::link::Port {
+        let urf::wire::link::Link { port, bit_rate, largest_frame, .. } = self.link(None);
+        urf::wire::link::Port { name: port, offers: self.offers(), bit_rate, largest_frame }
     }
 
     /// Physical link baud rate.

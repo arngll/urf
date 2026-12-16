@@ -55,6 +55,22 @@ fn corrects(framing: modem_api::Framing) -> bool {
     }
 }
 
+fn pairs(modulation: Modulation, framing: Framing) -> bool {
+    framing != Framing::Ieee802154 || modulation == Modulation::Oqpsk
+}
+
+pub(crate) fn listed(channel: &modem_api::ChannelInfo) -> Vec<Mode> {
+    let named = channel.modulations().flat_map(|modulation| {
+        channel.framing().filter_map(move |framing| mode(modulation, framing))
+    });
+    named.filter(|mode| pairs(mode.modulation, mode.framing)).fold(Vec::new(), |mut modes, mode| {
+        if !modes.contains(&mode) {
+            modes.push(mode);
+        }
+        modes
+    })
+}
+
 pub(crate) fn reception(frame: &modem_api::Frame) -> Option<Reception> {
     let signal = frame.signal.as_ref()?;
     let corrected = u32::try_from(signal.rs_corrections).ok();

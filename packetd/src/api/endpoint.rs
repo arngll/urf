@@ -8,6 +8,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use urf::wire::calls::{ListenEvent, Ring};
+use urf::wire::link::Port;
 use urf::wire::{Local, ax25};
 
 use super::Number;
@@ -16,7 +17,7 @@ use super::outbox::{Opened, Outbox};
 use super::ringing::{self, Call, Ended, Waiting};
 use super::rings::Rings;
 use crate::acks::Timer;
-use crate::listener::{Arrival, Arrivals, Incoming};
+use crate::listener::{Arrival, Arrivals, Incoming, Told};
 use crate::switch;
 
 enum Command<E> {
@@ -86,9 +87,10 @@ impl<P: Rings> Task<P> {
                     None => self.close(Local::Stopping),
                 },
                 Some(Ok((number, ended))) = self.rings.join_next() => self.over(number, ended),
-                Some(arrival) = self.setup.arrivals.take(), if open => match arrival {
-                    Arrival::Call(call) => self.arrived(call),
-                    Arrival::Packet(packet) => self.heard(packet),
+                Some(told) = self.setup.arrivals.take(), if open => match told {
+                    Told::Arrived(Arrival::Call(call)) => self.arrived(call),
+                    Told::Arrived(Arrival::Packet(packet)) => self.heard(packet),
+                    Told::PortChanged(port) => self.outbox.keep(ListenEvent::PortChanged(port)),
                 },
                 () = self.outbox.send() => {}
             }
@@ -159,6 +161,7 @@ impl<P: Rings> Task<P> {
 pub(crate) fn hearing<T: Send + 'static, E: Send + 'static>(
     packets: Arrivals<T>,
     received: fn(T) -> E,
+    changed: fn(Port) -> E,
     dropped: fn(u64) -> E,
 ) -> Handle<E> {
     let (commands, mut mailbox) = mpsc::unbounded_channel();
@@ -172,7 +175,10 @@ pub(crate) fn hearing<T: Send + 'static, E: Send + 'static>(
                     Some(Command::Listen(opened)) => outbox.open(opened),
                     Some(Command::Close(_)) | None => open = false,
                 },
-                Some(packet) = packets.take(), if open => outbox.offer(received(packet)),
+                Some(told) = packets.take(), if open => match told {
+                    Told::Arrived(packet) => outbox.offer(received(packet)),
+                    Told::PortChanged(port) => outbox.keep(changed(port)),
+                },
                 () = outbox.send() => {}
             }
         }
