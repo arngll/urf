@@ -9,6 +9,15 @@ message Address {
   string address = 1;   // TY6
 }
 
+message AllStations {}
+
+message Destination {
+  oneof to {
+    Address station = 1;
+    AllStations all_stations = 2;
+  }
+}
+
 message Name {
   Address address = 1;
   string port = 2;      // TY8
@@ -17,7 +26,7 @@ message Name {
 message Send {
   string port = 1;                      // TY8
   Address source = 2;
-  Address destination = 3;
+  Destination destination = 3;
   optional Address relay = 4;
   // Ask for a MAC-layer acknowledgment, resending until one comes.
   // Unset: ask from a single station, not from all stations.
@@ -46,7 +55,7 @@ message Received {
   string port = 1;
   google.protobuf.Timestamp at = 2;
   Address source = 3;
-  Address destination = 4;
+  Destination destination = 4;
   optional Relayed relayed = 5;
   bytes payload = 6;
   optional packet.v1.Reception reception = 7;
@@ -54,12 +63,12 @@ message Received {
 
 message FrameFilter {
   repeated Address sources = 1;
-  repeated Address destinations = 2;
+  repeated Destination destinations = 2;
 }
 
 message Frame {
   Address source = 1;
-  Address destination = 2;
+  Destination destination = 2;
   optional Relayed relayed = 3;
   bool acknowledgment_requested = 4;
   bytes payload = 5;
