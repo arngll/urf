@@ -64,6 +64,10 @@ impl TargetTime {
         Self::new(ticks.min(60_000) as u16)
     }
 
+    pub const fn duration(self) -> Duration {
+        Duration::from_millis(10 * self.0 as u64)
+    }
+
     /// The time in 10 ms units.
     pub const fn ticks(self) -> u16 {
         self.0

@@ -56,8 +56,12 @@ const BACKLOG: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
 type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
-struct Open<E> {
-    endpoint: endpoint::Handle<E>,
+struct Open<P: Binds>
+where
+    Endpoint<P>: Descriptor,
+{
+    name: P::Name,
+    endpoint: endpoint::Handle<P::Event>,
     names: Vec<Name>,
     listener: listener::Id,
 }
@@ -66,10 +70,10 @@ struct Open<E> {
 struct Live {
     names: Names,
     advertised: Advertised,
-    ax25: Shelf<Endpoint<Ax25>, Open<ListenEvent<Ax25>>>,
-    netrom: Shelf<Endpoint<Netrom>, Open<ListenEvent<Netrom>>>,
-    rose: Shelf<Endpoint<Rose>, Open<ListenEvent<Rose>>>,
-    arngll: Shelf<Endpoint<Arngll>, Open<arngll::ListenEvent>>,
+    ax25: Shelf<Endpoint<Ax25>, Open<Ax25>>,
+    netrom: Shelf<Endpoint<Netrom>, Open<Netrom>>,
+    rose: Shelf<Endpoint<Rose>, Open<Rose>>,
+    arngll: Shelf<Endpoint<Arngll>, Open<Arngll>>,
 }
 
 trait Binds: Sized
@@ -77,16 +81,18 @@ where
     Endpoint<Self>: Descriptor,
 {
     type Event: Send + 'static;
+    type Name: Clone + Send;
 
-    fn endpoints(live: &mut Live) -> &mut Shelf<Endpoint<Self>, Open<Self::Event>>;
+    fn endpoints(live: &mut Live) -> &mut Shelf<Endpoint<Self>, Open<Self>>;
 }
 
 macro_rules! binds {
-    ($($protocol:ident in $shelf:ident: $event:ty),+ $(,)?) => {$(
+    ($($protocol:ident in $shelf:ident: $name:ty, $event:ty);+ $(;)?) => {$(
         impl Binds for $protocol {
             type Event = $event;
+            type Name = $name;
 
-            fn endpoints(live: &mut Live) -> &mut Shelf<Endpoint<Self>, Open<$event>> {
+            fn endpoints(live: &mut Live) -> &mut Shelf<Endpoint<Self>, Open<Self>> {
                 &mut live.$shelf
             }
         }
@@ -94,10 +100,10 @@ macro_rules! binds {
 }
 
 binds! {
-    Ax25 in ax25: ListenEvent<Ax25>,
-    Netrom in netrom: ListenEvent<Netrom>,
-    Rose in rose: ListenEvent<Rose>,
-    Arngll in arngll: arngll::ListenEvent,
+    Ax25 in ax25: urf::wire::ax25::Name, ListenEvent<Ax25>;
+    Netrom in netrom: netrom::Name, ListenEvent<Netrom>;
+    Rose in rose: rose::Station, ListenEvent<Rose>;
+    Arngll in arngll: arngll::Name, arngll::ListenEvent;
 }
 
 trait Rung: Dials + Binds<Event = ListenEvent<Self>> {
@@ -123,7 +129,8 @@ pub(crate) struct Timers {
     pub(crate) ack: Arc<dyn Timer>,
 }
 
-struct Answers {
+struct Answers<N> {
+    name: N,
     address: Address,
     ports: Ports,
     names: Vec<Name>,
@@ -273,14 +280,14 @@ impl Service {
         &self,
         contact: &Contact,
         live: &mut Live,
-        answers: Answers,
+        answers: Answers<<P as Binds>::Name>,
         (backlog, answer_time): (Option<NonZeroUsize>, Option<Duration>),
     ) -> Result<(Bound<P>, listener::Id), Status>
     where
         P: Rung,
         Endpoint<P>: Descriptor,
     {
-        let Answers { address, ports, names } = answers;
+        let Answers { name, address, ports, names } = answers;
         let backlog = backlog.unwrap_or(BACKLOG);
         let answer_time =
             answer_time.unwrap_or(P::ANSWER_TIME).clamp(P::ANSWER_TIME, LONGEST_ANSWER_TIME);
@@ -298,7 +305,7 @@ impl Service {
             table: Arc::clone(P::calls(&self.0)),
             switch: self.0.switch.clone(),
         });
-        P::endpoints(live).put(issued, Open { endpoint, names, listener });
+        P::endpoints(live).put(issued, Open { name, endpoint, names, listener });
         let bound = Bound {
             endpoint: self.0.clients.name(issued),
             number: issued.number.0,
@@ -323,7 +330,8 @@ impl Service {
             Ports::Only(named) => named.iter().copied().collect(),
         };
         let names = on.into_iter().map(|port| Name::Ax25 { port, station }).collect();
-        let answers = Answers { address: pattern(station), ports, names };
+        let name = bind.name.clone();
+        let answers = Answers { name, address: pattern(station), ports, names };
         let asked = (backlog(bind.backlog), bind.answer_time);
         Ok(self.answer_on(contact, &mut self.live(), answers, asked)?.0)
     }
@@ -332,6 +340,7 @@ impl Service {
         if !self.0.stack.offers_netrom() {
             return Err(not_offered("NET/ROM"));
         }
+        let name = bind.name.clone();
         let (station, advertisement) = match bind.name {
             netrom::Name::Station { id, advertise } => {
                 let aliases: Vec<_> =
@@ -348,7 +357,7 @@ impl Service {
             return Err(alias_in_use());
         }
         let names = vec![Name::Netrom(station)];
-        let answers = Answers { address: pattern(station), ports: Ports::Every, names };
+        let answers = Answers { name, address: pattern(station), ports: Ports::Every, names };
         let asked = (backlog(bind.backlog), bind.answer_time);
         let (bound, listener) = self.answer_on(contact, &mut live, answers, asked)?;
         if let Some(advertisement) = advertisement {
@@ -368,6 +377,7 @@ impl Service {
         }
         let rose::Station { address, callsign } = bind.name;
         let answers = Answers {
+            name: bind.name,
             address: Address::Rose { address, callsign },
             ports: Ports::Every,
             names: vec![Name::Rose(bind.name)],
@@ -390,7 +400,7 @@ impl Service {
             arngll::ListenEvent::PortChanged,
             arngll::ListenEvent::Dropped,
         );
-        live.arngll.put(issued, Open { endpoint, names, listener });
+        live.arngll.put(issued, Open { name: bind.name.clone(), endpoint, names, listener });
         Ok(arngll::Bound { endpoint: self.0.clients.name(issued), number: issued.number.0 })
     }
 
@@ -792,23 +802,29 @@ impl Station for Service {
 
     async fn route_add(
         &self,
-        _request: Request<v1::RouteAddRequest>,
+        request: Request<v1::RouteAddRequest>,
     ) -> Result<Response<v1::RouteAddReply>, Status> {
-        Err(later())
+        let _contact = self.contact(&request)?;
+        let route: rose::Route = required(request.into_inner().rose, "rose")?;
+        self.0.stack.add_rose(self.rose_route(&route)?)?;
+        Ok(Response::new(v1::RouteAddReply {}))
     }
 
     async fn route_remove(
         &self,
-        _request: Request<v1::RouteRemoveRequest>,
+        request: Request<v1::RouteRemoveRequest>,
     ) -> Result<Response<v1::RouteRemoveReply>, Status> {
-        Err(later())
+        let _contact = self.contact(&request)?;
+        self.remove_route(request.into_inner().try_into()?).await?;
+        Ok(Response::new(v1::RouteRemoveReply {}))
     }
 
     async fn route_stat(
         &self,
-        _request: Request<v1::RouteStatRequest>,
+        request: Request<v1::RouteStatRequest>,
     ) -> Result<Response<v1::RouteStatReply>, Status> {
-        Err(later())
+        let _contact = self.contact(&request)?;
+        Ok(Response::new(self.routes().await?.into()))
     }
 
     async fn info(
@@ -892,6 +908,7 @@ impl arngll_server::Arngll for Service {
 
 mod neighbors;
 mod placing;
+mod routes;
 mod sending;
 mod watching;
 
