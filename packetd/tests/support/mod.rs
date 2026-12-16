@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use urf::packet_v1::{Arrival, Calls, Circuit, Closed, Endpoint, Handle, Received};
+use urf::packet::{Arrival, Calls, Circuit, Closed, Endpoint, Handle, Received};
 use urf::types::ax25::Frame;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;

@@ -110,7 +110,7 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
     // A's service answers the caller with one line and ends its
-    // stream at once.  The greeting is the engine's to deliver before
+    // stream at once.  The greeting is packetd's to deliver before
     // the link comes down, however many times the channel loses it.
     // It waits to be spoken to so that the caller is established:
     // greeting on connect is its own case, in tests/linbpq.rs.

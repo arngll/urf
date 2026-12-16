@@ -83,7 +83,7 @@ packetd/
 │   ├── session.rs         # The link's end of a session: channels
 │   │                      #   between link thread and session server
 │   ├── listener.rs        # Who answers an incoming call
-│   ├── sessions.rs        # The session interface, served with tonic
+│   ├── api.rs, api/       # packet.v1, served with tonic
 │   ├── metrics.rs         # OpenTelemetry OTLP counters
 │   └── bin/
 │       ├── ether.rs       # A modem with no radio in it (tests, interop)
@@ -1659,9 +1659,7 @@ where to transmit.  The switch determines the output:
 
 APRS paths name a digipeater by an n-N alias, `WIDEn-N` or `TRACEn-N`:
 `n` the hops the sender asked for and `N` the hops left.  A digipeater
-is not APRS's alone, so the port repeats them, not aprsd: a datagram
-keeps its source and its path, which a program sending through the
-session interface cannot do.
+is not APRS's alone, so the port repeats them, not aprsd.
 
 A port's `digipeat-trace` and `digipeat-flood` name n-N aliases and
 the most hops (`n`) the port honours of each, one to seven; an alias
@@ -2812,7 +2810,7 @@ them there is no router.
 
 **Inputs.**  NET/ROM frames come off links as `switch::Tapped`,
 through the tap every link is given at birth.  NODES broadcasts come
-by the datagram table, as any UI frame does.  The session server
+from the switch, which knows them by their PID and destination.  The session server
 sends commands through `router::Handle`: a circuit to place, an
 application to advertise or withdraw, the table to read, shutdown.
 Circuit sessions' requests come on their attachments.  The router
@@ -3846,7 +3844,7 @@ the pieces the transmit window has not taken, and it takes the next
 request from the session only when it holds nothing; a full window
 therefore fills the session's request channel, the task pumping the
 request stream waits on that channel, the stream window the daemon
-offers (`sessions::WINDOW`, 16 KiB per circuit) fills, and gRPC's flow
+offers (`api::service::STREAM_WINDOW`, 16 KiB per circuit) fills, and gRPC's flow
 control stops the client.  The peer's acknowledgment opens the window,
 the held pieces go out, and the chain moves again.  A client can have
 at most the stream window, one message in the pump, the request
@@ -4379,7 +4377,7 @@ stations heard are a received frame's source, each AX.25 digipeater
 marked as having repeated it, and an ARNGLL relay that has sent it on.
 
 The filter is applied before anything is queued, so a watcher falls
-behind only on what it asked for.  Monitor and datagram subscribers are
+behind only on what it asked for.  Its subscribers are
 served by `subscribers`, without waiting, and a frame is described only
 when someone is watching.  A subscriber's queue holds 64 items.  What
 does not fit is counted, and the count takes its place in the queue

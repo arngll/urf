@@ -409,8 +409,8 @@ pub struct AprsConfig {
     pub id: String,
     /// The destination (tocall) of what it sends.
     pub dest: String,
-    /// The ports it hears and sends on; none means every port the
-    /// engine offers.
+    /// The ports it hears and sends on; none means every port
+    /// packetd offers.
     pub ports: Vec<urf::types::port::Name>,
     pub rx_only: bool,
     pub max_stations: usize,
@@ -524,7 +524,7 @@ impl std::fmt::Display for Passcode {
     }
 }
 
-/// What a aprsd is told: the engine it hears through, where it
+/// What a aprsd is told: the packetd it hears through, where it
 /// serves ubbnode, and the `aprs` stanza.
 ///
 /// ```kdl

@@ -43,8 +43,6 @@ pub mod kdl;
 pub mod listen;
 #[cfg(feature = "packet-api")]
 pub mod packet;
-#[cfg(feature = "packet-api")]
-pub mod packet_v1;
 #[cfg(feature = "retry")]
 pub mod retry;
 #[cfg(feature = "shutdown")]

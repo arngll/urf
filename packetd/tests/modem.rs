@@ -22,7 +22,7 @@ use tonic_health::pb::HealthCheckRequest;
 use tonic_health::pb::health_check_response::ServingStatus;
 use tonic_health::pb::health_client::HealthClient;
 
-use urf::packet_v1::Closed;
+use urf::packet::Closed;
 
 mod support;
 use support::ax25_listen;

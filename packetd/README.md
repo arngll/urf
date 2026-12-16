@@ -1,9 +1,9 @@
 # packetd
 
-A packet radio protocol engine.  packetd speaks AX.25 (v2.0 and v2.2),
+packetd is a packet radio provider.  It speaks AX.25 (v2.0 and v2.2),
 NET/ROM with INP3, ROSE and ARNGLL over one or more radio ports,
-digipeats and bridges between them, and serves circuits and datagrams
-to applications over a gRPC session interface.  It does no modulation
+digipeats and bridges between them, and serves circuits and unconnected
+packets to applications over `packet.v1`, a gRPC interface.  It does no modulation
 of its own: each port is a channel of a modem it reaches over gRPC,
 such as [timberwolf](../timberwolf) or the two modem-shaped
 transports in this repository.

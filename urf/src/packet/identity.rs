@@ -2,7 +2,7 @@
 
 pub(crate) mod parse;
 
-use crate::packet_v1::{Error, Handle};
+use crate::packet::{Error, Handle};
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
 use crate::types::station::Id;

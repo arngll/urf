@@ -8,7 +8,7 @@ use std::num::NonZeroU16;
 
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
-use urf::packet_v1 as packet;
+use urf::packet;
 use urf::types::{port, station};
 use urf::wire::ax25::{self, ClientPid};
 use urf::wire::calls::{Ax25, Cause};

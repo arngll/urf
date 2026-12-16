@@ -27,6 +27,3 @@ PACKET_GENERATE=1 cargo test -p packet --test generated
 ```
 
 The same test without the variable fails when a file is out of date.
-
-`v0` holds the definitions that `packet.v1` replaces.  It goes when the
-last program has moved.

@@ -10,7 +10,7 @@
 use std::process::Command;
 use std::time::Duration;
 
-use urf::packet_v1::Closed;
+use urf::packet::Closed;
 use urf::wire::ax25;
 use urf::wire::calls::{Bind, Cause, Rose};
 use urf::wire::rose::{Dial, Path};

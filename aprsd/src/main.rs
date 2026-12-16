@@ -15,7 +15,7 @@ use aprsd::config::{AprsConfig, AprsWeather, Daemon};
 use aprsd::igate::Igate;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use urf::packet_v1 as packet;
+use urf::packet;
 use urf::types::port;
 use urf::wire::link::Port;
 use weather_api::weather_client::WeatherClient;

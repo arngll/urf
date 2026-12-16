@@ -206,7 +206,7 @@ async fn port_busy(packet: &urf::packetd::Protocol, port: urf::types::port::Num)
                 .is_some_and(|num| num == port)
         }),
         Err(e) => {
-            log::warn!("interlock on port {port}: the engine did not answer: {e}");
+            log::warn!("interlock on port {port}: packetd did not answer: {e}");
             true
         }
     }

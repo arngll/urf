@@ -19,8 +19,8 @@ use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::config;
+use crate::packet::Handle;
 use crate::packet::identity::Identity;
-use crate::packet_v1::Handle;
 use crate::retry::Backoff;
 use crate::session;
 use crate::sync::RwLock;

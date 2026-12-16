@@ -3,8 +3,8 @@
 //! The station's tables, `definitions/station.kdl` bound to
 //! StationCommands: PORTS renders packetd's port set,
 //! empty while no backend is attached; the MHEARD family reads the
-//! heard-stations store; NODES, ROUTES and LINKS read the engine.
-//! The routing tables and the live circuits are the engine's: stationd
+//! heard-stations store; NODES, ROUTES and LINKS read packetd.
+//! The routing tables and the live circuits are packetd's: stationd
 //! reads them and writes nothing back, so the sysop's ROUTES SET,
 //! LOCK and CLEAR have no home here.
 //!
@@ -86,7 +86,7 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "routes", params: &[], quals: &[] },
 ];
 
-/// The PORTS listing: one line per port the engine offers, or a word
+/// The PORTS listing: one line per port packetd offers, or a word
 /// on why there are none.
 fn ports_listing(ports: &std::collections::BTreeMap<port::Num, urf::transport::Port>) -> String {
     if ports.is_empty() {
@@ -244,7 +244,7 @@ mod tests {
         State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"))
     }
 
-    /// An engine that knows these tables and has these circuits up.
+    /// A packetd that knows these tables and has these circuits up.
     fn knowing(tables: routing::Tables, status: Status) -> urf::packetd::Protocol {
         urf::packetd::Protocol::double(urf::packetd::Scripted {
             routes: Some(tables),

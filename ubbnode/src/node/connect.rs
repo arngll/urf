@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 //! Where CONNECT goes, from the text after it: a callsign is a
-//! NET/ROM circuit the engine routes; a port and a callsign, with
+//! NET/ROM circuit packetd routes; a port and a callsign, with
 //! digipeaters after VIA, is an AX.25 link; ten digits, with a
 //! callsign after them or not, is a ROSE circuit.
 

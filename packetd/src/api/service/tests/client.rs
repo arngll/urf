@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
-use urf::packet_v1::{
+use urf::packet::{
     Arrival, Circuit, Closed, Dialing, Error, Gone, Handle, NotConnected, Received, Rung, Step,
     Unsent,
 };
@@ -72,7 +72,7 @@ impl Station {
         at
     }
 
-    async fn rings_until_heard(&self, call: &str, at: &mut urf::packet_v1::Endpoint<Ax25>) {
+    async fn rings_until_heard(&self, call: &str, at: &mut urf::packet::Endpoint<Ax25>) {
         loop {
             self.hears(&sabm("N7LEM", call));
             tokio::select! {
@@ -98,7 +98,7 @@ fn here() -> ax25::Dial {
     ax25::Dial { destination: id("KZ2X-7"), port: None, ..to_w1aw("N7LEM") }
 }
 
-pub(super) async fn ring(endpoint: &mut urf::packet_v1::Endpoint<Ax25>) -> Rung<Ax25> {
+pub(super) async fn ring(endpoint: &mut urf::packet::Endpoint<Ax25>) -> Rung<Ax25> {
     match soon(endpoint.next()).await {
         Some(Arrival::Ring(rung)) => rung,
         other => panic!("{other:?} is not a ring"),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::packet_v1::Gone;
+use crate::packet::Gone;
 
 fn clear(cause: u8, diagnostic: u8, local: bool) -> rose::Cleared {
     rose::Cleared { cause: rose::Cause { cause, diagnostic }, local, failed_at: None }

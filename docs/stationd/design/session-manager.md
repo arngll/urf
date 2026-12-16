@@ -261,8 +261,8 @@ stationd is the station.  It reads the station configuration and:
    after packetd restarts.  A configuration that names none of
    `netrom`, `rose`, `arngll` or `port` leaves packetd's identity to
    `packetctl`.
-2. **Listens on both protocol stacks.**  On packetd, with packet.v1
-   `Listen`, `Calls` and `Accept` (`urf::packet`), for every address
+2. **Listens on both protocol stacks.**  On packetd, with a
+   packet.v1 endpoint (`urf::packet`) bound to every address
    a service names: callsigns per port, NET/ROM callsigns with their
    aliases, ROSE addresses.  On the host's IP stack, for telnet, SSH,
    HTTP, SMTP, POP3, IMAP, NNTP, FTP, finger and the relay.
@@ -695,7 +695,7 @@ holds the circuit, places the calls and keeps the session table.
 | `urf::packet`, `urf::packetd` | kept; stationd's attachment, and children's reads of the monitor and routing tables |
 | `session/mode/spawn.rs`, `Next::Spawn` | deleted; stationd spawns |
 | ttylinkd | deleted; stationd's operator port (4.8) |
-| aprsd | unchanged: a packet.v1 datagram client, no sessions; later priority |
+| aprsd | unchanged: a packet.v1 client that watches and sends UI frames, no sessions; later priority |
 | kissemud, agwemud | unchanged; last |
 | `sim_tests` | kept, moved with the forwarding code to stationd; it drives the forwarding schedule and the answering side's protocol in one process over simulated circuits, which is what it tests; process boundaries are tested by the live tests below |
 | session-daemon.md, scope.md, layering.md, terminal-interface.md, http-terminal.md, keyboard-to-keyboard.md | updated to this design; terminal-interface.md deleted |

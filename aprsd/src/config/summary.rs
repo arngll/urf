@@ -33,7 +33,7 @@ impl Daemon {
 
 fn station(aprs: &AprsConfig) -> String {
     let ports = if aprs.ports.is_empty() {
-        "every port the engine offers".to_owned()
+        "every port packetd offers".to_owned()
     } else {
         aprs.ports.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
     };

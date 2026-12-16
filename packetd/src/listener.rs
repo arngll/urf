@@ -212,7 +212,7 @@ pub(crate) enum Called {
 /// The ports a listener answers on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ports {
-    /// Every port the engine has.
+    /// Every port packetd has.
     Every,
     /// Only these.
     Only(BTreeSet<port::Num>),

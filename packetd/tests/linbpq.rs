@@ -20,7 +20,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use urf::packet_v1::Closed;
+use urf::packet::Closed;
 use urf::wire::ax25;
 use urf::wire::calls::{Ax25, Cause};
 

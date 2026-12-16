@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "What every urf program shares: domain types, configuration, circuits, the engine attachment, the TTY, identity, stores and plumbing"
+description = "What every urf program shares: domain types, configuration, circuits, the attachment to packetd, the TTY, identity, stores and plumbing"
 
 [features]
 default = ["full"]

@@ -3,7 +3,7 @@
 use std::fmt::Display;
 
 use super::NotConnected;
-use crate::packet_v1::{self as packet, Calls, Closed};
+use crate::packet::{self as packet, Calls, Closed};
 use crate::session;
 use crate::transport::{Address, CircuitId, Endpoint, Protocol};
 use crate::types::circuit::{Close, Loss, LossReason, Reason, Received, Reset, ResetReason};

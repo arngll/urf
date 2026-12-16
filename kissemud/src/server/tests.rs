@@ -9,8 +9,8 @@ use crate::config::Streams;
 
 async fn serve() -> (urf::dial::Address, mpsc::UnboundedReceiver<&'static str>) {
     let (called, overheard) = mpsc::unbounded_channel();
-    let double = urf::packet_v1::double::Double { called: Some(called) };
-    (urf::packet_v1::double::serve_at(double).await, overheard)
+    let double = urf::packet::double::Double { called: Some(called) };
+    (urf::packet::double::serve_at(double).await, overheard)
 }
 
 async fn read_until(terminal: std::fs::File, needle: &'static str) -> (std::fs::File, String) {

@@ -6,7 +6,7 @@
 //! `Monitor` client does, in-process, and decodes each frame with the
 //! protocol crate.  Moved here from usrv on the owner's ruling of
 //! 2026-09-22 (usrv's docs/stationd/design/service-daemons.md): the feed is
-//! the engine's, so its publisher is too.
+//! packetd's, so its publisher is too.
 //!
 //! Topics are the ones the usrv bridge used, so what listens to them
 //! keeps working: `PACKETNODE/ax25/trace/bpqformat/<node>/<dir>/<port>`

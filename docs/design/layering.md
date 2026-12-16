@@ -34,7 +34,7 @@ From the bottom:
    | `urf::circuit` | A circuit as a program holds it: the in-memory pair, `Sender`, `Reader` | `sessiond::protocol::transport`; `Received` and `Close` are `urf::types::circuit` (urf-6ku.78) |
    | `urf::transport` | The session interface's terms: `Address`, `Protocol`, `Endpoint`, the ports and the status types, at the plumbing level below `urf::packet` (urf-6ku.79) | `sessiond::core::transport` |
    | `urf::session` | Routing a circuit to a session: `Destinations`, `Established`, `Info`, `Router` (urf-6ku.79) | `sessiond::core::session`; the table of live sessions, `sessiond::core::sessions`, became stationd's (urf-6ku.21) |
-   | `urf::packet` | The packet.v1 client: circuits, listeners, binds, the monitor, and the identity and routes a station configures packetd with | `sessiond::core::{engine, events}`; `core::backoff` gave way to `urf::retry` (steps 28 and 32); `urf::engine` renamed |
+   | `urf::packet` | The packet.v1 client: endpoints, dialed calls, circuits, unconnected packets, the monitor, and the identity, neighbors and routes a station configures packetd with | `sessiond::core::{engine, events}`; `core::backoff` gave way to `urf::retry` (steps 28 and 32); `urf::engine` renamed |
    | `urf::wire` | The parsed form of every packet.v1 message and the conversions both ways, shared by the client and packetd, with the statuses that name a refused field | urf-1nm.2.2 |
    | `urf::packetd` | The station's attachment to packetd over that client: `Protocol`, its listeners, and the identity it derives from the station configuration | `urf::packet::protocol` (urf-5l8.17) |
    | `urf::station` | The client of the station socket a program stationd spawns inherits on descriptor 3 ([session-manager](../stationd/design/session-manager.md) 4.4): `Tty`, `Conferences`, `Call`, `Forward` and `Sessions` | urf-5l8.3 |
@@ -440,16 +440,16 @@ and the steps above left pieces behind.  Each is a step here:
     (urf-knn.52, Dan, 2026-10-15).
 
 35. **The monitor shows what packetd decoded** (urf-6ku.36).
-    `urf::packet::Observed` is what the interface's `Observed` says:
-    the port, the moment, the direction and, for an AX.25 frame,
-    `Decoded`: the `Frame` and its layer 3, a NET/ROM transport or
-    NODES packet or a ROSE packet as `urf::packet::layer3` types,
-    with the one `urf_protocol::netrom::Opcode`.  `Heard` is the
-    station and its path, and `MonitorEvent` one of those or a count
-    of frames lost; `urf::packetd` broadcasts them.  `urf::monitor`
-    only shows an observation (`DecodedFrame::read`); its own AX.25
-    and NET/ROM decoder, its modulus table and `urf::events` are
-    gone, IP is shown from the information field it alone reads, and
+    `urf::wire::monitor::Observed` is what the interface's `Observed`
+    says: the port, the moment, how the frame was received or sent,
+    and the link-layer frame, AX.25 or ARNGLL, or its bytes where it
+    has no such form.  packetd's decoding stops at the frame, and
+    `urf::codec` reads the NET/ROM, ROSE, IP and ARP in an AX.25
+    frame's information field (urf-1nm.5.2.2).  `Heard` is the
+    station and its path, and `Event` one of those or a count of
+    frames lost; `urf::packetd` broadcasts them.  `urf::monitor` only
+    shows an observation (`DecodedFrame::read`); its own AX.25 and
+    NET/ROM decoder, its modulus table and `urf::events` are gone, and
     an ARP line names its addresses, not the hardware callsign.
     stationd's MHEARD updater takes `Heard`.
 
@@ -484,7 +484,7 @@ ABTP sessions.  The table below is the layout of 2026-10-06; its
 | `core::transport`; `core::session::{Info, Answered, Router}` | `urf::transport`; `Established`, `Info`, `Answered` and `Router` are `urf::session` (urf-6ku.79) |
 | `core::session` (the rest: `Destinations`, `Service`) | `urf::session` |
 | `core::sessions`; `core::transport::spawn_event_shim` | `urf::sessions`, since deleted: the table is stationd's (urf-6ku.21), and RHP reads `urf::circuit::Received` (urf-6ku.22) |
-| `core::{engine, events}` | `urf::packetd`; a frame's direction is `urf::packet::Direction` (step 35) |
+| `core::{engine, events}` | `urf::packetd`; a frame's direction is `urf::wire::monitor::Direction` (step 35) |
 | `core::backoff` | `urf::retry::Backoff`, on `backon` |
 | `core::monitor` | `urf::monitor`, but `spawn_mheard_updater` is `stationd::services::mheard`, fed by packetd's `Heard` events (step 35) |
 | `core::services` | `ubbnode::services`, but `services::forward` is `ubbnode::forward::service` |

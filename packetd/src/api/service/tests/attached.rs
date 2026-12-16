@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 
 use tokio::sync::broadcast;
 use urf::circuit::Circuit;
-use urf::packet_v1::{Dialing, Handle, Received};
+use urf::packet::{Dialing, Handle, Received};
 use urf::packetd::{Listeners, NotConnected, Protocol as Attached, ProtocolError};
 use urf::session::{Answered, Destinations, Established, Info, Router};
 use urf::transport::{Address, Endpoint, Protocol as Over};

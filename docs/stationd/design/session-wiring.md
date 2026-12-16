@@ -40,7 +40,7 @@ A circuit is two halves.  Every transport sends the same way, through
 a bounded channel and a cancellation token, so the sending half is
 one concrete type that clones wherever something writes.  Only the
 reading half differs (an in-memory pair's `mpsc::Receiver`, the
-engine's gRPC stream), so it is a trait, and `recv` takes `&mut self`:
+gRPC stream from packetd), so it is a trait, and `recv` takes `&mut self`:
 the one task that reads owns it, and no receiver sits behind a lock.
 Where one task writes and another reads, `Circuit::split` gives each
 its half.
@@ -56,7 +56,7 @@ The session owns its `transport::Circuit` and calls:
 
 `transport::Error` is only `Disconnected`: this side hung up.  Why
 a conversation ended from the other side is `Received::Closed`'s
-`Close { reason, detail }`, which `urf::packet` reads straight from
+`Close { reason, detail }`, which `urf::packetd` makes of the cause in
 the circuit's `Closed` in
 [packet-api.md](../../packetd/design/packet-api.md).  `Received`,
 `Close` and their companions are `urf::types::circuit`, below the
@@ -65,14 +65,14 @@ packet client and the in-process circuits alike.
 ### Where circuits come from
 
 - **packetd.**  `urf::packetd::Protocol` takes each circuit from
-  `urf::packet`: `connect` for a call the station places, a
-  listener's `accept` for one it answers.  `adapt`
+  `urf::packet`: `Handle::dial` for a call the station places, and the
+  answer to what rings at an `Endpoint` for one it takes.  `adapt`
   (`urf/src/packetd/circuit.rs`) makes it a
-  `transport::Circuit`: a task writes what the `Sender` sends to the
-  circuit's `Writer`, and ends with `Disconnect` once the token is
-  cancelled or the sender dropped, after what was sent before; the
-  circuit itself is the `Reader` (`Stream`), since `packet::Circuit`
-  delivers `Received` (urf-6ku.78).  The
+  `transport::Circuit`: one task writes what the `Sender` sends to the
+  circuit's `Writer`, in packets of the circuit's paclen, and ends
+  with `Disconnect` once the token is cancelled or the sender dropped,
+  after what was sent before; another reads the circuit's packets,
+  resets and losses into the `Reader`.  The
   circuit's attachment window is the only queue: a `Sender` holds at
   most `circuit::QUEUE` chunks ahead of it, so backpressure is
   packetd's RNR or choke, not a buffer of ours.
@@ -84,8 +84,8 @@ packet client and the in-process circuits alike.
 
 ### Arrival
 
-`Protocol::listen(router)` hands each accepted circuit to stationd's
-`Router` (`stationd/src/router.rs`) with its `Info`: who called, what
+`Protocol::listen(router)` answers each call that rings at one of the
+station's endpoints and hands its circuit to stationd's `Router` (`stationd/src/router.rs`) with its `Info`: who called, what
 they called, over which protocol and port.  The router resolves the
 called address against the station's `Destinations`, refuses a barred
 caller, and has the session manager spawn the service's program over
@@ -99,10 +99,10 @@ attachment.
 ### CTEXT
 
 Node mode sends CTEXT the first time a session enters it, before its
-prompt, whatever the transport: an AX.25 link, a NET/ROM, INP3 or
-ROSE circuit, telnet, SSH or the web terminal.  A return to the node
+prompt, whatever the transport: an AX.25 link, a NET/ROM or ROSE
+circuit, telnet, SSH or the web terminal.  A return to the node
 from the BBS, chat or a call gets the prompt alone.  The transports
-greet no one; the engine sends nothing either, and the session
+greet no one; packetd sends nothing either, and the session
 interface has no CTEXT.
 
 ### Disconnect
@@ -110,10 +110,10 @@ interface has no CTEXT.
 - **Remote disconnect:** the circuit closes; the session's `recv()`
   returns `Received::Closed` with the reason.
 - **User BYE:** the session calls `circuit.disconnect()`; the token
-  fires, the writer sends `Disconnect`, and the engine takes the link
+  fires, the writer sends `Disconnect`, and packetd takes the link
   down.
-- **Engine gone:** the circuit ends without a cause the engine gave;
-  `recv()` returns `Received::Closed` with `EngineFailure`.
+- **packetd gone:** the circuit ends without a cause packetd gave;
+  `recv()` returns `Received::Closed` with `DaemonFailure`.
 
 All paths converge: the session sees the end through `recv()`, and
 what it had written before hanging up is delivered first (packet-api.md,
@@ -121,10 +121,10 @@ orderly disconnect).
 
 ## Calls in and out
 
-What urf does with the circuits the engine gives it, written down from
+What urf does with the circuits packetd gives it, written down from
 building it, so the next reader does not rediscover them:
 
-* **A caller is the operator the engine names, else the address.**
+* **A caller is the operator packetd names, else the address.**
   `urf::session::Info` names each end as `packet.v1` does — a
   station or an X.121 number — and the operator behind the circuit
   where the caller's `user` reports one.  No service addresses an X.121
@@ -150,7 +150,7 @@ building it, so the next reader does not rediscover them:
   knows as a node, from a NODES broadcast, to be an inter-node link
   and expects NET/ROM on it, so a node whose only callsign is its
   NET/ROM one cannot reach LinBPQ's node prompt over AX.25 at all.
-  The engine places a call from any callsign another client does not
+  packetd places a call from any callsign another client does not
   hold (packet-api.md, HO1) and delivers the answers to the link it
   holds.
 * **The node's own alias is the `netrom` block's.**  A NET/ROM
@@ -166,7 +166,7 @@ building it, so the next reader does not rediscover them:
   alias.  A service's alias is a different matter: a
   NET/ROM connect request names a callsign, not an alias, so an
   alias advertised as reaching the node's own callsign arrives as a
-  circuit to that callsign and the engine cannot report the alias as
+  circuit to that callsign and packetd cannot report the alias as
   what was called.  LinBPQ pairs each application alias with the
   application's own callsign, and so does urf: a service's aliases
   are advertised as reaching the service's own callsign, by a NET/ROM
@@ -175,10 +175,10 @@ building it, so the next reader does not rediscover them:
   ([services-config.md](services-config.md)).
 
 * **A port is its name; its number is the node's.**  urf numbers the
-  ports by the order `Ports` reports them in, which is the order the
-  engine's configuration names them, and shows those numbers to
+  ports by the order `Ports` reports them in, which is the order
+  packetd's configuration names them, and shows those numbers to
   operators as a node's PORTS command always has.  Within urf,
-  `port::Name` identifies an engine port and `port::Num` is its
+  `port::Name` identifies a port of packetd's and `port::Num` is its
   position in the offered list, starting at one.  Names are opaque
   and case-sensitive; conversion does not trim or normalize them.
   Configuration, gRPC replies and stored records convert names at

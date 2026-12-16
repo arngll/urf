@@ -4,8 +4,8 @@ mod plan;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
+use urf::packet;
 use urf::packet::identity::{File, Identity};
-use urf::packet_v1 as packet;
 use urf::types::netrom::routing::Quality;
 use urf::types::{port, rose, station};
 use urf::wire::Bounded;

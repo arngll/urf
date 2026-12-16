@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use testkit::packetd::{Bins, Ether, Netrom, Packetd, Station};
-use urf::packet_v1::Handle;
+use urf::packet::Handle;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::rose::Address;

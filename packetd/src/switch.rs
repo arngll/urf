@@ -950,7 +950,7 @@ impl Handle {
         self.shared.ports.get(&id).map(|mac| mac.name().clone())
     }
 
-    /// The port a name stands for, of those this engine offers.
+    /// The port a name stands for, of those packetd offers.
     pub(crate) fn port_named(&self, name: &str) -> Option<port::Num> {
         if name == port::LOCAL_NAME {
             return Some(port::LOCAL);
@@ -958,7 +958,7 @@ impl Handle {
         self.shared.ports.iter().find(|(_, mac)| mac.name() == name).map(|(&id, _)| id)
     }
 
-    /// Every port the engine offers, as `Ports` reports them.
+    /// Every port packetd offers, as `Ports` reports them.
     ///
     /// The loopback is one of them: a caller reaches the station over
     /// it, so an operator asking what the station has should see it.

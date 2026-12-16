@@ -1,94 +1,88 @@
 // SPDX-License-Identifier: ISC
 
-use std::time::Duration;
+use packet_api::v1;
+use packet_api::v1::packet_client::PacketClient;
+use tokio::sync::mpsc;
+use tonic::Streaming;
 
-use packet_api::v0 as v1;
+use super::{Error, Handle, retrying};
+use crate::wire::monitor::{Event, Watch};
 
-use super::{Error, Handle, Layer3};
-use crate::types::ax25::{Frame, Hop};
-use crate::types::{port, station};
-
-const WAIT: Duration = Duration::from_millis(500);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-    Rx,
-    Tx,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Observed {
-    pub port: port::Name,
-    pub at: jiff::Timestamp,
-    pub direction: Direction,
-    pub decoded: Option<Decoded>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Decoded {
-    pub frame: Frame,
-    pub layer3: Option<Layer3>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Heard {
-    pub port: port::Name,
-    pub at: jiff::Timestamp,
-    pub station: station::Id,
-    pub via: Vec<Hop>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MonitorEvent {
-    Observed(Observed),
-    Heard(Heard),
-    Dropped(u64),
-}
+const EVENTS: usize = 64;
 
 pub struct Monitor {
-    handle: Handle,
-    request: v1::MonitorRequest,
-    events: Option<tonic::Streaming<v1::MonitorEvent>>,
+    events: mpsc::Receiver<Event>,
 }
 
-async fn open(
-    handle: &Handle,
-    request: &v1::MonitorRequest,
-) -> Result<tonic::Streaming<v1::MonitorEvent>, Error> {
-    handle
-        .retrying(|mut client| {
-            let request = request.clone();
-            async move { client.monitor(request).await.map(tonic::Response::into_inner) }
-        })
-        .await
+struct Watching {
+    handle: Handle,
+    watch: Watch,
+    seen: mpsc::Sender<Event>,
+}
+
+impl Handle {
+    pub async fn monitor(&self, watch: Watch) -> Result<Monitor, Error> {
+        let (seen, events) = mpsc::channel(EVENTS);
+        let watching = Watching { handle: self.clone(), watch, seen };
+        let opened = watching.open().await?;
+        tokio::spawn(watching.run(opened));
+        Ok(Monitor { events })
+    }
 }
 
 impl Monitor {
-    pub(super) async fn open(handle: Handle, ports: Vec<port::Name>) -> Result<Self, Error> {
-        let request = v1::MonitorRequest {
-            heard: true,
-            frames: true,
-            ports: ports.iter().map(ToString::to_string).collect(),
-            filter: None,
-        };
-        let events = Some(open(&handle, &request).await?);
-        Ok(Self { handle, request, events })
+    pub async fn next(&mut self) -> Option<Event> {
+        self.events.recv().await
+    }
+}
+
+impl Watching {
+    async fn open(&self) -> Result<Streaming<v1::MonitorEvent>, Error> {
+        let (_, events) = self
+            .handle
+            .ask(|line| {
+                let request = v1::MonitorRequest::from(self.watch.clone());
+                async move { PacketClient::new(line).monitor(request).await }
+            })
+            .await?;
+        Ok(events)
     }
 
-    pub async fn next(&mut self) -> MonitorEvent {
+    async fn run(self, events: Streaming<v1::MonitorEvent>) {
+        tokio::select! {
+            () = self.follow(events) => {}
+            () = self.seen.closed() => {}
+        }
+    }
+
+    async fn follow(&self, events: Streaming<v1::MonitorEvent>) {
+        let mut backoff = retrying();
+        let mut opened = Ok(events);
         loop {
-            let Some(events) = self.events.as_mut() else {
-                tokio::time::sleep(WAIT).await;
-                self.events = open(&self.handle, &self.request).await.ok();
-                continue;
-            };
-            match events.message().await {
-                Ok(Some(event)) => match MonitorEvent::try_from(&event) {
-                    Ok(event) => return event,
-                    Err(why) => log::warn!("a monitor event is malformed: {why}"),
-                },
-                Ok(None) | Err(_) => self.events = None,
+            match opened {
+                Ok(events) => {
+                    if self.pass_on(events).await {
+                        backoff.reset();
+                    }
+                }
+                Err(why) => ::log::debug!("monitoring again: {why}"),
+            }
+            tokio::time::sleep(backoff.wait()).await;
+            opened = self.open().await;
+        }
+    }
+
+    async fn pass_on(&self, mut events: Streaming<v1::MonitorEvent>) -> bool {
+        let mut any = false;
+        while let Ok(Some(event)) = events.message().await {
+            any = true;
+            match Event::try_from(event) {
+                Ok(event) => {
+                    let _ = self.seen.send(event).await;
+                }
+                Err(why) => ::log::warn!("a monitored frame is malformed: {why}"),
             }
         }
+        any
     }
 }

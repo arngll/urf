@@ -5,7 +5,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::calls::{self, Carries};
 use crate::circuit::{self, Circuit, Error, Reader, Sender};
-use crate::packet_v1 as packet;
+use crate::packet;
 use crate::types::circuit::{Close, Received, Sent};
 
 const QUEUE: usize = 4;

@@ -10,7 +10,7 @@ use super::calls::Carries;
 use super::{LONGEST_RETRY, circuit, retrying};
 use crate::config::services::Ports;
 use crate::packet::identity::Identity;
-use crate::packet_v1::{Arrival, Handle, Rung};
+use crate::packet::{Arrival, Handle, Rung};
 use crate::session::{Destinations, Router};
 use crate::transport::{self, CircuitId};
 use crate::types::netrom::{Alias, routing::Quality};

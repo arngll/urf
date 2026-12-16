@@ -12,7 +12,7 @@ use aprsd::igate::{Action, Igate};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
-use urf::packet_v1 as packet;
+use urf::packet;
 use urf::types::aprs::{Hop, Path};
 use urf::types::ax25::Frame;
 use urf::types::port;

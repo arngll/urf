@@ -6,7 +6,7 @@ use bytes::Bytes;
 use tokio::sync::{broadcast, mpsc};
 
 use super::*;
-use crate::packet_v1::double::{Double, serve_at};
+use crate::packet::double::{Double, serve_at};
 use crate::transport::{Endpoint, Port};
 use crate::types::circuit::Received;
 

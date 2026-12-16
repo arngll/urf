@@ -21,7 +21,7 @@ use std::io::Write;
 use bytes::Bytes;
 use clap::Parser;
 use urf::dial;
-use urf::packet_v1 as packet;
+use urf::packet;
 use urf::types::{arngll as ham, port, rose, station};
 use urf::wire::ax25::{ClientPid, Path};
 use urf::wire::calls::{Ax25, Bind, Netrom, Rose};

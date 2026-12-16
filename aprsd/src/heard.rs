@@ -2,7 +2,7 @@
 
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
-use urf::packet_v1::{Endpoint, Monitor};
+use urf::packet::{Endpoint, Monitor};
 use urf::wire::calls::Ax25;
 use urf::wire::monitor::Event;
 

@@ -1187,7 +1187,7 @@ impl LinkThread {
     /// Offer the connection to whoever listens for the address the
     /// peer dialled.
     ///
-    /// A connection is what is offered, and what Accept takes; what
+    /// A connection is what is offered, and what an answer takes; what
     /// the client makes of it is its own business.  So it is offered
     /// when the link comes up, not when the first text frame proves
     /// somebody wants text: a caller that waits for a banner, which
