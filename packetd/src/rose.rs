@@ -49,7 +49,6 @@ use urf::types::rose::Address;
 use urf::types::station;
 use urf::wire::Settings;
 use urf::wire::rose::{Dial, OptionName, Setting};
-use urf_protocol::ax25::Pid;
 
 use crate::listener::Incoming;
 use crate::neighbor::{Linked, Links};
@@ -181,10 +180,6 @@ struct Served {
     /// The neighbors left to try, in order, should the one asked
     /// refuse the call before accepting it.
     alternatives: VecDeque<Via<port::Num>>,
-    /// The station called, when the call is a user's placed for its
-    /// link through this node: a user whose call is not put through is
-    /// told why, naming it.
-    user_called: Option<station::Id>,
 }
 
 impl Served {
@@ -199,8 +194,6 @@ struct Placing {
     called: Party,
     calling: station::Id,
     calling_digis: Vec<station::Id>,
-    /// The station a user's link called, for a user's call.
-    user_called: Option<station::Id>,
     options: Settings<Setting>,
 }
 
@@ -995,7 +988,6 @@ impl Rose {
                 call,
                 session: served::Served::new(attachment),
                 alternatives: VecDeque::new(),
-                user_called: None,
             },
         );
         self.apply(key, effects);
@@ -1231,7 +1223,6 @@ impl Rose {
                 },
                 calling: user,
                 calling_digis: vec![],
-                user_called: None,
                 options,
             },
             attachment,
@@ -1283,13 +1274,12 @@ impl Rose {
             let dst = user.access.address(self.address);
             info!(%user_call, %called, dst = %dst.hyphenated(), %port, "ROSE: a user's call through this switch");
             let (attachment, call) = session::attach();
-            self.splices.push(Splice::new(call, user.session));
+            self.splices.push(Splice::new(call, user.session, called));
             self.place(
                 Placing {
                     called: Party { address: dst, call: called, digis: user.access.digis },
                     calling: user_call,
                     calling_digis: user.digis,
-                    user_called: Some(called),
                     options: Settings::default(),
                 },
                 attachment,
@@ -1315,7 +1305,7 @@ impl Rose {
             Ok(next) => next,
             Err(cause) => {
                 warn!(%dst, ?cause, "ROSE: no neighbor can take the call");
-                not_placed(attachment, placing.user_called, cause);
+                attachment.send_closed(closed_for(cause));
                 return;
             }
         };
@@ -1329,15 +1319,8 @@ impl Rose {
         info!(dst = %dst.hyphenated(), %called, %user, neighbor = %via.id, %lci, "ROSE: placing a call");
         let (call, effects) = Call::request(lci, facilities, tuned(self.params, &placing.options));
         let key = (via, lci);
-        self.calls.insert(
-            key,
-            Served {
-                call,
-                session: served::Served::new(attachment),
-                alternatives,
-                user_called: placing.user_called,
-            },
-        );
+        self.calls
+            .insert(key, Served { call, session: served::Served::new(attachment), alternatives });
         self.report_linked(key);
         self.apply(key, effects);
     }
@@ -1352,7 +1335,7 @@ impl Rose {
     }
 
     fn call_user_here(&mut self, port: port::Num, placing: Placing, attachment: Attachment) {
-        let Placing { called, calling, calling_digis, user_called, options } = placing;
+        let Placing { called, calling, calling_digis, options } = placing;
         let calling = Party { address: self.address, call: calling, digis: calling_digis };
         match self.link_to_user(port, &called, &calling) {
             Ok(link) => {
@@ -1366,7 +1349,7 @@ impl Rose {
                 );
                 self.splices.push(Splice::holding(call, link, Unanswered::Here(held)));
             }
-            Err(cause) => not_placed(attachment, user_called, cause),
+            Err(cause) => attachment.send_closed(closed_for(cause)),
         }
     }
 
@@ -1461,19 +1444,14 @@ impl Rose {
         }
     }
 
-    /// The call at `key` is up: its session is told, and a user's call
-    /// through this switch has been put through.
+    /// The call at `key` is up: its session is told.
     fn call_up(&mut self, key: CallKey) {
         info!(neighbor = %key.0.id, lci = %key.1, "ROSE: call up");
-        if let Some(served) = self.calls.get_mut(&key) {
-            served.user_called = None;
-        }
         self.deliver(key, up(key));
     }
 
     /// The call at `key` has ended, `why`, and its session is told
-    /// what that means to it; a user whose call through this switch
-    /// was not put through is told why first.
+    /// what that means to it.
     fn call_closed(&mut self, key: CallKey, why: Closed) {
         let to_session = match why {
             Closed::Timeout => session::Closed::Timeout,
@@ -1495,24 +1473,7 @@ impl Rose {
                 local: true,
             },
         };
-        match why {
-            Closed::Refused { cause, .. } => self.tell_the_user_why(key, cause),
-            Closed::Timeout => self.tell_the_user_why(key, "timed out"),
-            Closed::Peer { .. } | Closed::Local { .. } | Closed::Idle => {}
-        }
         self.end_call(key, to_session);
-    }
-
-    /// A user's call through this switch that ends before it was put
-    /// through: the user is told why, naming the station it called.
-    fn tell_the_user_why(&mut self, key: CallKey, why: impl std::fmt::Display) {
-        if let Some(served) = self.calls.get_mut(&key)
-            && let Some(called) = served.user_called
-        {
-            let _ = served
-                .session
-                .deliver(Received::Data { pid: Pid::NoLayer3, data: failure(called, why) });
-        }
     }
 
     /// The call at `key` is over, `why`: its timers stop and its
@@ -1606,7 +1567,6 @@ impl Rose {
             info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
                 "ROSE: call's link lost; trying the next alternative");
         } else {
-            self.tell_the_user_why(key, Cause::OutOfOrder);
             self.end_call(key, session::Closed::LinkFailure);
         }
     }
@@ -1663,12 +1623,6 @@ fn log_where_it_failed(key: CallKey, facilities: &[u8]) {
                 "ROSE: a clear with facilities that do not parse")
         }
     }
-}
-
-fn not_placed(attachment: Attachment, user_called: Option<station::Id>, cause: Cause) {
-    let told = user_called
-        .map(|called| Received::Data { pid: Pid::NoLayer3, data: failure(called, cause) });
-    attachment.finish(Vec::from_iter(told), closed_for(cause));
 }
 
 /// What a far end's clear means to the session: a link out of order
@@ -1733,13 +1687,6 @@ fn up((through, lci): CallKey) -> Received {
     Received::Connected(Established::Rose { lci, through })
 }
 
-/// The line a user whose call through this switch was not put through
-/// is told before its link comes down, naming the station it called
-/// and why, as a node tells a connect that failed (LinBPQ's "*** Failure
-/// with").
-fn failure(called: station::Id, why: impl std::fmt::Display) -> Bytes {
-    Bytes::from(format!("*** Failure with {called}: {why}\r"))
-}
 /// Whether a refusal for `cause` before CALL ACCEPTED sends the call to
 /// the next alternative: the network-level errors W2VY's switch tries
 /// the next route on, "No Path" (not obtainable, which a loop and a

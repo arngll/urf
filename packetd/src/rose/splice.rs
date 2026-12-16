@@ -16,6 +16,8 @@
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), rose.
 
 use bytes::Bytes;
+use urf::codec::rose::packet::Cause;
+use urf::types::station;
 use urf_protocol::ax25::Pid;
 
 use super::{CallKey, Setting};
@@ -30,13 +32,15 @@ struct End {
     writer: session::Writer,
     held: Option<Bytes>,
     up: bool,
+    placed_to: Option<station::Id>,
     ended: Option<session::Closed>,
+    let_go: bool,
 }
 
 impl End {
     fn new(session: session::Session) -> Self {
         let (reader, writer) = session.split();
-        Self { reader, writer, held: None, up: false, ended: None }
+        Self { reader, writer, held: None, up: false, placed_to: None, ended: None, let_go: false }
     }
 }
 
@@ -66,8 +70,9 @@ pub(super) enum Answer {
 
 impl Splice {
     /// Splice the call's session end `call` to the user's link's `user`.
-    pub(super) fn new(call: session::Session, user: session::Session) -> Self {
-        Self { call: End::new(call), user: End::new(user), holding: None }
+    pub(super) fn new(call: session::Session, user: session::Session, called: station::Id) -> Self {
+        let call = End { placed_to: Some(called), ..End::new(call) };
+        Self { call, user: End::new(user), holding: None }
     }
 
     /// Splice them, the call held unanswered until the user's link is
@@ -77,7 +82,7 @@ impl Splice {
         user: session::Session,
         unanswered: Unanswered,
     ) -> Self {
-        Self { holding: Some(unanswered), ..Self::new(call, user) }
+        Self { call: End::new(call), user: End::new(user), holding: Some(unanswered) }
     }
 
     /// Pass what each side has said to the other, as far as it takes
@@ -118,6 +123,9 @@ fn pass(from: &mut End, to: &End) {
             }
         }
         if from.ended.is_some() {
+            if !std::mem::replace(&mut from.let_go, true) {
+                let _ = to.writer.disconnect();
+            }
             return;
         }
         // A session gone without saying why went as a failed link does.
@@ -129,10 +137,40 @@ fn pass(from: &mut End, to: &End) {
             Some(Received::Progress(_) | Received::Reset(_) | Received::Lost(_)) => {}
             Some(Received::Closed(why)) => {
                 from.ended = Some(why);
-                let _ = to.writer.disconnect();
-                return;
+                from.held = from
+                    .placed_to
+                    .filter(|_| !from.up)
+                    .and_then(|called| reason(why).map(|reason| failure(called, reason)));
             }
             None => return,
         }
     }
+}
+
+fn reason(why: session::Closed) -> Option<String> {
+    use session::Closed;
+    let cause = match why {
+        Closed::Timeout => return Some("timed out".to_owned()),
+        Closed::NoRoute => Cause::NotObtainable,
+        Closed::LinkFailure => Cause::OutOfOrder,
+        Closed::Busy => Cause::NetworkCongestion,
+        Closed::Cleared { cause, local: false, .. } => Cause::from(cause),
+        Closed::Normal
+        | Closed::Cleared { local: true, .. }
+        | Closed::Reset
+        | Closed::FrameReject
+        | Closed::Idle
+        | Closed::DaemonShutdown
+        | Closed::InternodeLink
+        | Closed::AlreadyLinked => return None,
+    };
+    Some(cause.to_string())
+}
+
+/// The line a user whose call through this switch was not put through
+/// is told before its link comes down, naming the station it called
+/// and why, as a node tells a connect that failed (LinBPQ's "*** Failure
+/// with").
+fn failure(called: station::Id, why: impl std::fmt::Display) -> Bytes {
+    Bytes::from(format!("*** Failure with {called}: {why}\r"))
 }
