@@ -33,7 +33,7 @@ fn two_services_registering_at_once_are_told_apart() {
         let theirs = other.join().expect("the other service");
         assert_ne!(mine, theirs);
         assert_eq!(listeners.len(), 2);
-        assert!(listeners.describe(mine).is_some());
-        assert!(listeners.describe(theirs).is_some());
+        assert!(listeners.remove(mine));
+        assert!(listeners.remove(theirs));
     });
 }
