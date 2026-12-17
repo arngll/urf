@@ -5,9 +5,10 @@
 //! Opens a PTY, feeds bytes to the TNC2 state machine,
 //! and routes resulting actions (connect/disconnect/data) through
 //! the node's shared state to the packet node.  Portable across
-//! Unix platforms (Linux, FreeBSD, OpenBSD, DragonFly).
+//! Unix platforms (Linux, FreeBSD).
 
 use std::collections::HashMap;
+use std::os::fd::OwnedFd;
 use std::time::Duration;
 
 use tokio::io::unix::AsyncFd;
@@ -73,7 +74,7 @@ enum Error {
 
 /// Main async event loop for a TNC emulator instance.
 async fn tnc_emu_loop(
-    master: nix::pty::PtyMaster,
+    master: OwnedFd,
     config: Port,
     address: urf::dial::Address,
 ) -> Result<(), Error> {
@@ -107,7 +108,7 @@ async fn tnc_emu_loop(
             readable = emulator.pty.readable() => {
                 let mut guard = readable?;
                 match guard.try_io(|inner| {
-                    nix::unistd::read(inner.get_ref(), &mut read_buf).map_err(std::io::Error::from)
+                    Ok(rustix::io::read(inner.get_ref(), &mut read_buf)?)
                 }) {
                     Ok(Ok(0)) => {
                         info!("TNC emulator: PTY closed");
@@ -118,7 +119,7 @@ async fn tnc_emu_loop(
                         let actions = emulator.session.process_input(&read_buf[..n]);
                         emulator.dispatch(actions).await?;
                     }
-                    Ok(Err(e)) if e.raw_os_error() == Some(nix::errno::Errno::EIO as i32) => {
+                    Ok(Err(e)) if e.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) => {
                         trace!("TNC emulator: no program at the TNC");
                         tokio::time::sleep(NO_PROGRAM_POLL).await;
                     }
@@ -177,7 +178,7 @@ async fn tnc_emu_loop(
 }
 
 struct Emulator {
-    pty: AsyncFd<nix::pty::PtyMaster>,
+    pty: AsyncFd<OwnedFd>,
     session: Box<dyn FrontEnd>,
     port: String,
     client: packetd::Client,
@@ -279,9 +280,7 @@ impl Emulator {
         let mut written = 0;
         while written < data.len() {
             let mut guard = self.pty.writable().await?;
-            match guard.try_io(|inner| {
-                nix::unistd::write(inner.get_ref(), &data[written..]).map_err(std::io::Error::from)
-            }) {
+            match guard.try_io(|inner| Ok(rustix::io::write(inner.get_ref(), &data[written..])?)) {
                 Ok(wrote) => written += wrote?,
                 Err(_would_block) => {}
             }

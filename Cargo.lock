@@ -2908,7 +2908,7 @@ dependencies = [
  "bytes",
  "clap",
  "kdl",
- "nix 0.31.4",
+ "rustix 1.1.6",
  "tempfile",
  "testkit",
  "thiserror 2.0.21",

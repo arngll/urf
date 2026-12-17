@@ -2,7 +2,6 @@
 
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
-use std::os::fd::AsFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -10,10 +9,10 @@ use testkit::packetd::{Bins, Ether, Packetd, Station};
 use testkit::{log_dir, write_file};
 
 fn raw(terminal: &std::fs::File) {
-    use nix::sys::termios::{SetArg, cfmakeraw, tcgetattr, tcsetattr};
-    let mut settings = tcgetattr(terminal.as_fd()).unwrap();
-    cfmakeraw(&mut settings);
-    tcsetattr(terminal.as_fd(), SetArg::TCSANOW, &settings).unwrap();
+    use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
+    let mut settings = tcgetattr(terminal).unwrap();
+    settings.make_raw();
+    tcsetattr(terminal, OptionalActions::Now, &settings).unwrap();
 }
 
 fn read_by(
@@ -21,10 +20,10 @@ fn read_by(
     buf: &mut [u8],
     deadline: Instant,
 ) -> std::io::Result<usize> {
-    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let left = deadline.saturating_duration_since(Instant::now());
-    let timeout = PollTimeout::try_from(left).unwrap_or(PollTimeout::MAX);
-    match poll(&mut [PollFd::new(terminal.as_fd(), PollFlags::POLLIN)], timeout)? {
+    let timeout = Timespec::try_from(left).ok();
+    match poll(&mut [PollFd::new(&terminal, PollFlags::IN)], timeout.as_ref())? {
         0 => Err(std::io::ErrorKind::TimedOut.into()),
         _ => terminal.read(buf),
     }
@@ -62,8 +61,12 @@ fn expect(terminal: &mut std::fs::File, seen: &mut String, needle: &str, within:
 
 #[test]
 fn a_silent_pty_fails_the_expectation_by_its_deadline() {
-    let pty = nix::pty::openpty(None, None).unwrap();
-    let mut terminal = std::fs::File::from(pty.master);
+    use rustix::pty::{OpenptFlags, openpt, ptsname, unlockpt};
+    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+    unlockpt(&master).unwrap();
+    let name = ptsname(&master, Vec::new()).unwrap().into_string().unwrap();
+    let slave = OpenOptions::new().read(true).write(true).open(name).unwrap();
+    let mut terminal = std::fs::File::from(master);
     let (failed, failure) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut seen = String::new();
@@ -77,7 +80,7 @@ fn a_silent_pty_fails_the_expectation_by_its_deadline() {
         failure.recv_timeout(Duration::from_secs(5)),
         Ok(Some("no \"cmd: \" on the PTY within 200ms; seen:\n".to_string()))
     );
-    drop(pty.slave);
+    drop(slave);
 }
 
 fn call_n7lem_7(bins: &Bins, sessions: &str) -> (bool, String, String) {

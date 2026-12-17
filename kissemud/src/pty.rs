@@ -2,9 +2,13 @@
 
 //! PTY management for TNC emulator.
 //!
-//! Portable across Unix platforms (Linux, FreeBSD, OpenBSD,
-//! DragonFly).  Non-Unix platforms get a stub returning
-//! `Unsupported`.
+//! Portable across Unix platforms (Linux, FreeBSD).  Non-Unix
+//! platforms get a stub returning `Unsupported`.
+
+use std::ffi::OsString;
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStringExt;
+use std::path::PathBuf;
 
 /// PTY configuration.
 #[derive(Debug, Clone)]
@@ -15,52 +19,33 @@ pub struct PtyConfig {
 
 /// Open a PTY master and create a symlink to the slave device.
 ///
-/// Returns the master `PtyMaster` handle. The slave path is symlinked to
+/// Returns the master `OwnedFd` handle. The slave path is symlinked to
 /// `config.symlink_path` so external software can open it.
 #[cfg(unix)]
-pub fn open_pty(config: &PtyConfig) -> std::io::Result<nix::pty::PtyMaster> {
-    use nix::fcntl::{FcntlArg, OFlag, fcntl};
-    use nix::pty::{grantpt, posix_openpt, unlockpt};
+pub fn open_pty(config: &PtyConfig) -> std::io::Result<OwnedFd> {
+    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
 
-    let master = posix_openpt(OFlag::O_RDWR | OFlag::O_NOCTTY)?;
-    grantpt(&master).map_err(std::io::Error::other)?;
-    unlockpt(&master).map_err(std::io::Error::other)?;
+    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
+    grantpt(&master)?;
+    unlockpt(&master)?;
 
-    let mut raw = nix::sys::termios::tcgetattr(&master).map_err(std::io::Error::other)?;
-    nix::sys::termios::cfmakeraw(&mut raw);
-    nix::sys::termios::tcsetattr(&master, nix::sys::termios::SetArg::TCSANOW, &raw)
-        .map_err(std::io::Error::other)?;
+    let mut raw = tcgetattr(&master)?;
+    raw.make_raw();
+    tcsetattr(&master, OptionalActions::Now, &raw)?;
 
     // Set non-blocking.
-    let flags = fcntl(&master, FcntlArg::F_GETFL).map_err(std::io::Error::other)?;
-    let new_flags = OFlag::from_bits_truncate(flags) | OFlag::O_NONBLOCK;
-    fcntl(&master, FcntlArg::F_SETFL(new_flags)).map_err(std::io::Error::other)?;
+    fcntl_setfl(&master, fcntl_getfl(&master)? | OFlags::NONBLOCK)?;
 
     // Get slave path and create symlink.
-    let slave_path = slave_name(&master)?;
+    let slave_path = PathBuf::from(OsString::from_vec(ptsname(&master, Vec::new())?.into_bytes()));
 
     let _ = std::fs::remove_file(&config.symlink_path);
     std::os::unix::fs::symlink(&slave_path, &config.symlink_path)?;
-    tracing::info!("TNC PTY: {} -> {}", config.symlink_path.display(), slave_path);
+    tracing::info!("TNC PTY: {} -> {}", config.symlink_path.display(), slave_path.display());
 
     Ok(master)
-}
-
-/// Get the slave PTY device path portably.
-#[cfg(target_os = "linux")]
-fn slave_name(master: &nix::pty::PtyMaster) -> std::io::Result<String> {
-    nix::pty::ptsname_r(master).map_err(std::io::Error::from)
-}
-
-/// Get the slave PTY device path portably.
-///
-/// Uses POSIX `ptsname` which is thread-safe on FreeBSD, OpenBSD,
-/// and DragonFly.
-#[cfg(all(unix, not(target_os = "linux")))]
-fn slave_name(master: &nix::pty::PtyMaster) -> std::io::Result<String> {
-    // SAFETY: ptsname returns a pointer to a static buffer.  On BSDs
-    // the function is thread-safe; we copy the result immediately.
-    unsafe { nix::pty::ptsname(master) }.map_err(std::io::Error::from)
 }
 
 /// Stub for non-Unix platforms.
@@ -80,10 +65,10 @@ mod tests {
     fn what_the_tnc_says_is_not_read_back_as_if_the_program_typed_it() {
         let link = std::env::temp_dir().join(format!("utncemud-pty-{}", std::process::id()));
         let master = open_pty(&PtyConfig { symlink_path: link.clone() }).unwrap();
-        nix::unistd::write(&master, b"cmd: ").unwrap();
+        rustix::io::write(&master, b"cmd: ").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(100));
         let mut buf = [0u8; 16];
-        assert_eq!(nix::unistd::read(&master, &mut buf), Err(nix::errno::Errno::EAGAIN));
+        assert_eq!(rustix::io::read(&master, &mut buf), Err(rustix::io::Errno::AGAIN));
         let _ = std::fs::remove_file(link);
     }
 }

@@ -10,7 +10,7 @@ description = "A TNC emulator: TNC2 command mode on a PTY, speaking packetd's se
 clap.workspace = true
 anyhow.workspace = true
 kdl.workspace = true
-nix = { version = "0.31", features = ["fs", "term"] }
+rustix.workspace = true
 urf-protocol = { workspace = true }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["full"] }
@@ -19,7 +19,7 @@ tracing.workspace = true
 urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api", "kdl", "retry"] }
 
 [dev-dependencies]
-nix = { version = "0.31", features = ["poll", "term"] }
+rustix = { workspace = true, features = ["event"] }
 urf = { path = "../urf", features = ["test-util"] }
 tempfile.workspace = true
 bytes.workspace = true
