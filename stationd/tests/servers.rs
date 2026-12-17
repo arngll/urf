@@ -288,3 +288,101 @@ services {
     assert!(!telnet.is_empty());
     assert_eq!(telnet, smtp);
 }
+
+struct Ftp<S> {
+    stream: tokio::io::BufReader<S>,
+}
+
+impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Ftp<S> {
+    async fn reply(&mut self) -> String {
+        use tokio::io::AsyncBufReadExt;
+        let mut line = String::new();
+        tokio::time::timeout(WITHIN, self.stream.read_line(&mut line)).await.unwrap().unwrap();
+        line.trim_end().to_owned()
+    }
+
+    async fn asks(&mut self, command: &str) -> String {
+        use tokio::io::AsyncWriteExt;
+        self.stream.write_all(format!("{command}\r\n").as_bytes()).await.unwrap();
+        self.stream.flush().await.unwrap();
+        self.reply().await
+    }
+}
+
+fn passive_port(reply: &str) -> u16 {
+    let (_, rest) = reply.split_once('(').unwrap_or_else(|| panic!("no address in {reply:?}"));
+    let address = rest.split_once(')').unwrap().0;
+    if let Some(extended) = address.strip_prefix("|||") {
+        return extended.trim_end_matches('|').parse().unwrap();
+    }
+    let numbers: Vec<u16> = address.split(',').map(|number| number.parse().unwrap()).collect();
+    numbers[4] * 256 + numbers[5]
+}
+
+fn ftp_over_tls(dir: &Path) -> (ChildGuard, std::net::SocketAddr) {
+    let data = dir.join("data");
+    support::add_sysop(&data, "N7LEM", "s3cret");
+    let config = format!(
+        r#"station {{
+    id "N7LEM"
+    storage "{}"
+}}
+tls {{
+    auto_cert #true
+}}
+services {{
+    bbs {{
+        ftp {{ address tcp "127.0.0.1" 0 {{ tls {{}} }} }}
+    }}
+}}
+"#,
+        data.display()
+    );
+    let mut child = support::stationd_up(dir, &config, &[]);
+    let at = child.bound("ftp", WITHIN);
+    (child, at)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ftp_binding_with_tls_takes_no_password_in_the_clear() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_child, at) = ftp_over_tls(dir.path());
+    let stream = tokio::net::TcpStream::connect(at).await.unwrap();
+    let mut ftp = Ftp { stream: tokio::io::BufReader::new(stream) };
+    assert_eq!(ftp.reply().await, "220 ubb BBS FTP server ready");
+    let refused = "534 A TLS connection is required on the control channel";
+    assert_eq!(ftp.asks("USER N7LEM").await, refused);
+    assert_eq!(ftp.asks("PASS s3cret").await, refused);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ftp_binding_with_tls_lists_only_over_tls_by_pasv_and_by_epsv() {
+    use tokio::io::{AsyncReadExt, BufReader};
+    let dir = tempfile::tempdir().unwrap();
+    let (_child, at) = ftp_over_tls(dir.path());
+    let connector = urf::tls::testing::trust_anything();
+    let name = rustls_pki_types::ServerName::try_from("localhost").unwrap();
+    let stream = tokio::net::TcpStream::connect(at).await.unwrap();
+    let mut plain = Ftp { stream: BufReader::new(stream) };
+    assert_eq!(plain.reply().await, "220 ubb BBS FTP server ready");
+    assert_eq!(plain.asks("AUTH TLS").await, "234 Upgrading to TLS");
+    let control = connector.connect(name.clone(), plain.stream.into_inner()).await.unwrap();
+    let mut ftp = Ftp { stream: BufReader::new(control) };
+    assert_eq!(ftp.asks("USER N7LEM").await.split(' ').next(), Some("331"));
+    assert_eq!(ftp.asks("PASS s3cret").await.split(' ').next(), Some("230"));
+    let refused = "534 A TLS connection is required on the data channel";
+    assert_eq!(ftp.asks("PASV").await, refused);
+    assert_eq!(ftp.asks("EPSV").await, refused);
+    assert_eq!(ftp.asks("PBSZ 0").await, "200 OK");
+    assert_eq!(ftp.asks("PROT P").await, "200 PROT OK. Securing data channel");
+    for command in ["PASV", "EPSV"] {
+        let port = passive_port(&ftp.asks(command).await);
+        let data = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        assert_eq!(ftp.asks("NLST").await.split(' ').next(), Some("150"), "{command}");
+        let mut listing = String::new();
+        let mut data = connector.connect(name.clone(), data).await.unwrap();
+        data.read_to_string(&mut listing).await.unwrap();
+        assert_eq!(listing.lines().collect::<Vec<_>>(), ["bulletins", "personal"], "{command}");
+        assert_eq!(ftp.reply().await.split(' ').next(), Some("226"), "{command}");
+    }
+}
