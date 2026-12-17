@@ -25,7 +25,7 @@ fn link(remote: &str, local: &str) -> LinkKey {
 
 fn entry() -> LinkEntry {
     let (tx, _) = crossbeam_channel::unbounded();
-    LinkEntry::new(tx).0
+    LinkEntry::fed_by(tx)
 }
 
 /// What two threads placing `keys` at once are told, in the order

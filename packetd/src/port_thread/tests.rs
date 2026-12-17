@@ -285,6 +285,26 @@ fn a_port_says_carrier_is_detected_as_its_modem_last_said() {
 }
 
 #[test]
+fn a_port_wakes_its_links_when_carrier_drops_and_not_when_it_rises() {
+    let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
+    let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
+    let (dcd_tx, dcd_rx) = crossbeam_channel::bounded(1);
+    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+    let handle = PortHandle { rx: in_rx, tx: out_tx, dcd_rx, modes_rx: crossbeam_channel::never() };
+    let (mut port, switch) = port_on_switch(&PortConfig::for_tests("vhf"), handle, mgmt_tx);
+    port.shutdown.store(true, Ordering::Relaxed);
+    let (entry, inbox) = switch::LinkEntry::new();
+    switch.insert_link(switch::LinkKey::between(num(1), "N7LEM", "VK3XX"), entry);
+    let mut woken = Vec::new();
+    for active in [true, false] {
+        dcd_tx.send(active).unwrap();
+        port.run();
+        woken.push(inbox.clear.try_iter().count());
+    }
+    assert_eq!(woken, [0, 1]);
+}
+
+#[test]
 fn a_frame_is_given_to_the_modem_in_its_mode_and_on_a_wire_in_none() {
     let (port, mut ch) = test_port_channels();
     let il2p = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p };

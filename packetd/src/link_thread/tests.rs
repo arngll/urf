@@ -190,6 +190,7 @@ fn born(
             frames: crossbeam_channel::never(),
             attach: crossbeam_channel::never(),
             control: crossbeam_channel::never(),
+            clear: crossbeam_channel::never(),
         },
         link_params: Box::new(link_params),
         origin,
@@ -268,6 +269,7 @@ fn link_thread_construction() {
                 frames: frame_rx,
                 attach: crossbeam_channel::never(),
                 control: crossbeam_channel::never(),
+                clear: crossbeam_channel::never(),
             },
             link_params: Box::new(test_link_params()),
             origin: switch::Origin::Inbound {
@@ -528,6 +530,24 @@ fn t1_gets_back_the_time_carrier_was_up_however_late_the_link_looks() {
 }
 
 #[test]
+fn a_link_held_by_carrier_is_woken_when_the_channel_clears_and_waits_for_t1_again() {
+    let ms = Duration::from_millis;
+    let (mut lt, now, _port_rx) = connected_with_t1(ms(100));
+    let (clear, woken) = crossbeam_channel::bounded(1);
+    lt.inbox.clear = woken;
+
+    lt.carrier(true, now + ms(50));
+    assert!(lt.step(Woke::Timeout, now + ms(100)));
+    assert_ne!(lt.deadline(), lt.timing.timers.at(TimerId::T1), "T1 is held");
+
+    lt.carrier(false, now + ms(1050));
+    clear.send(()).unwrap();
+    let woke = lt.poll().expect("the clear channel wakes the link");
+    assert!(lt.step(woke, now + ms(1050)));
+    assert_eq!(lt.deadline(), Some(now + ms(1100)));
+}
+
+#[test]
 fn t1_gets_back_a_carrier_that_came_and_went_between_two_looks() {
     let ms = Duration::from_millis;
     let (mut lt, now, port_rx) = connected_with_t1(ms(100));
@@ -569,6 +589,7 @@ fn a_link_made_after_carrier_was_up_gets_none_of_that_time() {
             frames: crossbeam_channel::never(),
             attach: crossbeam_channel::never(),
             control: crossbeam_channel::never(),
+            clear: crossbeam_channel::never(),
         },
         link_params: Box::new(test_link_params()),
         origin: switch::Origin::Inbound {
@@ -932,7 +953,7 @@ fn a_link_that_ends_leaves_the_link_table_before_anyone_is_told() {
     let (mut lt, frame_tx, _port_rx, mgmt_rx) = test_link_thread();
     let key = *lt.key();
     let (frames, _frames) = crossbeam_channel::unbounded();
-    lt.switch.insert_link(key, switch::LinkEntry::new(frames).0);
+    lt.switch.insert_link(key, switch::LinkEntry::fed_by(frames));
     let (attachment, mut session) = session::attach();
     lt.attach(attachment);
     let (router, mut routing) = session::attach();
@@ -950,7 +971,7 @@ fn a_link_that_ends_leaves_the_link_table_before_anyone_is_told() {
     assert!(lt.switch.lookup_link(&key).is_none());
 
     let (frames, _frames) = crossbeam_channel::unbounded();
-    let again = switch::LinkEntry::new(frames).0;
+    let again = switch::LinkEntry::fed_by(frames);
     let placed = lt.switch.get_or_insert_link(key, again);
     assert!(matches!(placed, switch::InsertOutcome::Inserted));
     let switch = lt.switch.clone();

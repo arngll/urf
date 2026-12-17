@@ -188,6 +188,26 @@ fn handle_starts_empty() {
 }
 
 #[test]
+fn a_clear_channel_wakes_each_link_on_the_port_once_and_takes_no_commands_place() {
+    let (handle, _mgmt_rx, _port_rxs) = test_handle(&["vhf", "uhf"]);
+    let [first, second, elsewhere] = [(VHF, "N7LEM"), (VHF, "W1AW"), (UHF, "N7LEM")]
+        .map(|(port, remote)| LinkKey::between(port, remote, "NJ7P"));
+    let [on_vhf, also_vhf, on_uhf] = [first, second, elsewhere].map(|key| {
+        let (entry, inbox) = LinkEntry::new();
+        handle.insert_link(key, entry);
+        inbox
+    });
+
+    handle.channel_clear(VHF);
+    handle.channel_clear(VHF);
+    handle.shared.disconnect_link(&first);
+
+    let woken = [&on_vhf, &also_vhf, &on_uhf].map(|inbox| inbox.clear.try_iter().count());
+    assert_eq!(woken, [1, 1, 0]);
+    assert_eq!(on_vhf.control.try_iter().collect::<Vec<_>>(), [Control::Disconnect]);
+}
+
+#[test]
 fn handle_link_routing() {
     let (handle, _mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
 
@@ -198,7 +218,7 @@ fn handle_link_routing() {
 
     // Insert a link entry.
     let (link_tx, link_rx) = crossbeam_channel::unbounded();
-    handle.insert_link(key, LinkEntry::new(link_tx).0);
+    handle.insert_link(key, LinkEntry::fed_by(link_tx));
 
     // Lookup returns a cloned sender.
     let sender = handle.lookup_link(&key).expect("link should exist");
@@ -271,6 +291,7 @@ fn inbound_born(
             frames,
             attach: crossbeam_channel::never(),
             control: crossbeam_channel::never(),
+            clear: crossbeam_channel::never(),
         },
         link_params: Box::new(test_link_params()),
         origin: Origin::Inbound { via: vec![], admitted: Admitted::TextService },
@@ -286,7 +307,7 @@ fn placeholder(
     crossbeam_channel::Receiver<protocol::ax25::Addressed>,
 ) {
     let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-    handle.insert_link(key, LinkEntry::new(link_tx.clone()).0);
+    handle.insert_link(key, LinkEntry::fed_by(link_tx.clone()));
     (link_tx, link_rx)
 }
 
@@ -412,7 +433,7 @@ fn link_down_removes_the_entry() {
 
     // Pre-insert a link entry so there is something to remove.
     let (link_tx, _link_rx) = crossbeam_channel::unbounded();
-    handle.insert_link(key, LinkEntry::new(link_tx).0);
+    handle.insert_link(key, LinkEntry::fed_by(link_tx));
     assert!(links.read().unwrap().contains_key(&key));
 
     // Run management in a background thread.
@@ -499,7 +520,7 @@ fn link_teardown_frees_count_for_new_links() {
 
     let key: LinkKey = LinkKey::between(VHF, "N7LEM", "NJ7P");
     let (link_tx, _link_rx) = crossbeam_channel::unbounded();
-    handle.insert_link(key, LinkEntry::new(link_tx).0);
+    handle.insert_link(key, LinkEntry::fed_by(link_tx));
     assert_eq!(handle.link_count(), 1);
 
     handle.remove_link(&key);
@@ -507,7 +528,7 @@ fn link_teardown_frees_count_for_new_links() {
 
     // New link at the same key should succeed.
     let (link_tx2, _link_rx2) = crossbeam_channel::unbounded();
-    handle.insert_link(key, LinkEntry::new(link_tx2).0);
+    handle.insert_link(key, LinkEntry::fed_by(link_tx2));
     assert_eq!(handle.link_count(), 1);
 }
 
@@ -601,7 +622,7 @@ fn handle_survives_poisoned_link_table() {
     assert!(handle.has_no_links());
 
     let (link_tx, _link_rx) = crossbeam_channel::unbounded();
-    handle.insert_link(key, LinkEntry::new(link_tx).0);
+    handle.insert_link(key, LinkEntry::fed_by(link_tx));
     assert!(handle.lookup_link(&key).is_some());
     handle.remove_link(&key);
     assert!(handle.has_no_links());
@@ -614,7 +635,7 @@ fn a_link_that_panics_leaves_the_link_table() {
     let (handle, mgmt_rx, _port_rxs) = test_handle(&[]);
     let key: LinkKey = LinkKey::between(VHF, "N7LEM", "NJ7P");
     let (link_tx, _link_rx) = crossbeam_channel::unbounded();
-    handle.insert_link(key, LinkEntry::new(link_tx).0);
+    handle.insert_link(key, LinkEntry::fed_by(link_tx));
 
     let registered = handle.registered(key);
     let panicked = std::thread::spawn(move || {
@@ -1512,7 +1533,7 @@ fn route_frame_ax25_existing_link_routes_frame() {
 
     // Pre-insert a link.
     let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-    handle.insert_link(key, LinkEntry::new(link_tx).0);
+    handle.insert_link(key, LinkEntry::fed_by(link_tx));
 
     // Send a frame for existing link.
     let frame = Frame::command_u(
@@ -1533,7 +1554,7 @@ fn route_frame_ax25_existing_link_routes_frame() {
 fn a_call_of_ours_heard_repeated_goes_to_the_link_that_placed_it() {
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-    handle.insert_link(LinkKey::between(VHF, "N7LEM", "NJ7P"), LinkEntry::new(link_tx).0);
+    handle.insert_link(LinkKey::between(VHF, "N7LEM", "NJ7P"), LinkEntry::fed_by(link_tx));
     let mut sabm = Frame::command_u(
         id("N7LEM"),
         id("NJ7P"),
@@ -2778,7 +2799,7 @@ fn the_monitor_reads_a_links_frames_by_the_modulus_it_numbers_them_by_each_way()
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let key: LinkKey = LinkKey::between(VHF, "N7LEM", "NJ7P");
     let (link_tx, _link_rx) = crossbeam_channel::unbounded();
-    handle.insert_link(key, LinkEntry::new(link_tx).0);
+    handle.insert_link(key, LinkEntry::fed_by(link_tx));
     handle.numbered(&key, Modulus::Mod128);
     let mut watching = handle.monitor().subscribe(crate::monitor::Filter::every_frame());
     let ready = |to: &str, from: &str| {
