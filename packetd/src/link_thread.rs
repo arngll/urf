@@ -490,6 +490,17 @@ impl LinkThread {
     /// an attachment, a frame, or a request from the session or an
     /// owner.  `Timeout` when nothing did.
     fn wait(&self, patience: Duration) -> Woke {
+        if self.session_aborted() {
+            return Woke::Aborted;
+        }
+        self.wait_in_turn(patience)
+    }
+
+    fn session_aborted(&self) -> bool {
+        self.session.as_ref().is_some_and(|session| session.aborts().try_recv().is_ok())
+    }
+
+    fn wait_in_turn(&self, patience: Duration) -> Woke {
         // A link with no session has nothing to hear from one, so
         // that arm simply never fires.  Nor does it while the link
         // holds a frame the window refused: the next request stays
