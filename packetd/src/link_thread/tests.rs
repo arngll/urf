@@ -56,7 +56,7 @@ impl LinkThread {
     /// Returns `false` if the frame channel is disconnected.  Intended
     /// for tests.
     fn process_one(&mut self) -> bool {
-        self.timing.now = Instant::now();
+        self.reckon_from(Instant::now());
         match self.inbox.frames.try_recv() {
             Ok(frame) => {
                 self.handle_frame(frame);
@@ -102,27 +102,26 @@ impl LinkThread {
 /// to `now`, and the link's own method called at it.
 impl LinkThread {
     fn reap_if_idle_at(&mut self, now: Instant) {
-        self.timing.now = now;
+        self.reckon_from(now);
         self.reap_if_idle();
     }
 
     fn process_effects_at(&mut self, effects: Effects, now: Instant) {
-        self.timing.now = now;
+        self.reckon_from(now);
         self.process_effects(effects);
     }
 
     fn apply_timer_at(&mut self, id: TimerId, change: TimerChange, now: Instant) {
-        self.timing.now = now;
+        self.reckon_from(now);
         self.apply_timer(id, change);
     }
 
-    fn on_dcd_change_at(&mut self, active: bool, now: Instant) {
-        self.timing.now = now;
-        self.on_dcd_change(active);
+    fn carrier(&self, detected: bool, at: Instant) {
+        self.switch.mac(self.key.port).unwrap().set_dcd(detected, at);
     }
 
     fn fire_expired_timers_at(&mut self, now: Instant) {
-        self.timing.now = now;
+        self.reckon_from(now);
         self.fire_expired_timers();
     }
 }
@@ -486,10 +485,10 @@ fn dcd_active_suppresses_t1_firing() {
     lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
 
     // DCD goes active before T1 expires.
-    lt.on_dcd_change_at(true, now + Duration::from_millis(50));
+    lt.carrier(true, now + Duration::from_millis(50));
 
     // Fire at T1's original deadline — T1 should NOT fire.
-    lt.fire_expired_timers_at(now + Duration::from_millis(200));
+    assert!(lt.step(Woke::Timeout, now + Duration::from_millis(200)));
     assert!(port_rx.try_recv().is_err(), "T1 should not fire while DCD is active");
 
     // T1 should still be in the timer store (not consumed).
@@ -500,88 +499,120 @@ fn dcd_active_suppresses_t1_firing() {
     assert_eq!(lt.deadline(), lt.timing.last_data.map(|last| last + Duration::from_secs(600)));
 }
 
-#[test]
-fn dcd_clear_shifts_t1_deadline() {
-    let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
-    let now = Instant::now();
-
-    // T1 at now+100ms.
-    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
-
-    // DCD active at now+50ms (T1 has 50ms remaining).
-    lt.on_dcd_change_at(true, now + Duration::from_millis(50));
-
-    // DCD clear at now+2050ms (2 seconds of DCD).
-    lt.on_dcd_change_at(false, now + Duration::from_millis(2050));
-
-    // T1 deadline should have shifted by 2000ms (DCD duration).
-    // Original: now+100ms → now+100ms+2000ms = now+2100ms.
-    assert_eq!(lt.timing.timers.at(TimerId::T1), Some(now + Duration::from_millis(2100)));
-}
-
-#[test]
-fn dcd_does_not_shift_t3() {
-    let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
-    let now = Instant::now();
-
-    // T1 at now+100ms, T3 at now+500ms.
-    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
-    lt.apply_timer_at(TimerId::T3, TimerChange::Start(Duration::from_millis(500)), now);
-
-    // DCD active for 1000ms.
-    lt.on_dcd_change_at(true, now + Duration::from_millis(50));
-    lt.on_dcd_change_at(false, now + Duration::from_millis(1050));
-
-    // T1 shifted by 1000ms: now+100ms → now+1100ms.
-    // T3 NOT shifted: still at now+500ms.
-    let t1_deadline = lt.timing.timers.at(TimerId::T1).unwrap();
-    let t3_deadline = lt.timing.timers.at(TimerId::T3).unwrap();
-
-    assert_eq!(t1_deadline, now + Duration::from_millis(1100));
-    assert_eq!(t3_deadline, now + Duration::from_millis(500));
-}
-
-#[test]
-fn dcd_duplicate_edges_ignored() {
-    let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
-    let now = Instant::now();
-
-    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
-
-    // Two active edges — second is a no-op.
-    lt.on_dcd_change_at(true, now + Duration::from_millis(10));
-    lt.on_dcd_change_at(true, now + Duration::from_millis(20));
-
-    // Clear.
-    lt.on_dcd_change_at(false, now + Duration::from_millis(1010));
-
-    // DCD duration should be 1000ms (from first edge), not 990ms.
-    assert_eq!(lt.timing.timers.next_but(&[]), Some(now + Duration::from_millis(1100)));
-}
-
-#[test]
-fn t1_fires_immediately_after_dcd_clear_when_expired() {
+fn connected_with_t1(
+    after: Duration,
+) -> (LinkThread, Instant, crossbeam_channel::Receiver<crate::port::Leaving>) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
-    let now = Instant::now();
-
-    // Establish connection.
     deliver(&mut lt, &frame_tx, &sabm_frame());
-    let _ = port_rx.try_recv(); // drain UA
+    sent(&port_rx, "the UA");
+    let now = Instant::now();
     lt.timing.timers.clear();
+    lt.apply_timer_at(TimerId::T1, TimerChange::Start(after), now);
+    (lt, now, port_rx)
+}
 
-    // T1 at now+100ms.
-    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
+#[test]
+fn t1_gets_back_the_time_carrier_was_up_however_late_the_link_looks() {
+    let ms = Duration::from_millis;
+    let (mut lt, now, port_rx) = connected_with_t1(ms(100));
 
-    // DCD active at now+50ms (50ms remaining on T1).
-    lt.on_dcd_change_at(true, now + Duration::from_millis(50));
+    lt.carrier(true, now + ms(90));
+    assert!(lt.step(Woke::Timeout, now + ms(100)));
+    lt.carrier(false, now + ms(2090));
+    assert!(lt.step(Woke::Timeout, now + ms(2095)));
 
-    // DCD clear at now+5050ms (5 seconds of DCD).
-    // T1 shifts to now+100ms+5000ms = now+5100ms.
-    lt.on_dcd_change_at(false, now + Duration::from_millis(5050));
+    assert!(port_rx.try_recv().is_err(), "T1 has 5 ms of clear channel left");
+    assert_eq!(lt.timing.timers.at(TimerId::T1), Some(now + ms(2100)));
+    assert!(lt.step(Woke::Timeout, now + ms(2100)));
+    port_rx.try_recv().expect("T1's enquiry");
+}
 
-    // Fire at now+5100ms — T1 should fire now.
-    lt.fire_expired_timers_at(now + Duration::from_millis(5101));
-    assert!(port_rx.try_recv().is_ok(), "T1 should fire after DCD clear + remaining time");
+#[test]
+fn t1_gets_back_a_carrier_that_came_and_went_between_two_looks() {
+    let ms = Duration::from_millis;
+    let (mut lt, now, port_rx) = connected_with_t1(ms(100));
+
+    lt.carrier(true, now + ms(10));
+    lt.carrier(false, now + ms(40));
+    lt.carrier(true, now + ms(50));
+    lt.carrier(false, now + ms(70));
+    assert!(lt.step(Woke::Timeout, now + ms(100)));
+
+    assert!(port_rx.try_recv().is_err(), "T1 has 50 ms of clear channel left");
+    assert_eq!(lt.timing.timers.at(TimerId::T1), Some(now + ms(150)));
+}
+
+#[test]
+fn t1_started_while_carrier_is_up_gets_back_only_what_follows() {
+    let ms = Duration::from_millis;
+    let (mut lt, now, _port_rx) = connected_with_t1(ms(100));
+
+    lt.carrier(true, now + ms(10));
+    lt.apply_timer_at(TimerId::T1, TimerChange::Start(ms(100)), now + ms(60));
+    lt.carrier(false, now + ms(80));
+    assert!(lt.step(Woke::Timeout, now + ms(90)));
+
+    assert_eq!(lt.timing.timers.at(TimerId::T1), Some(now + ms(180)));
+}
+
+#[test]
+fn a_link_made_after_carrier_was_up_gets_none_of_that_time() {
+    let ms = Duration::from_millis;
+    let (lt, frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
+    let now = Instant::now();
+    lt.carrier(true, now);
+    lt.carrier(false, now + ms(5000));
+
+    let born = switch::Born {
+        key: lt.key,
+        inbox: switch::Inbox {
+            frames: crossbeam_channel::never(),
+            attach: crossbeam_channel::never(),
+            control: crossbeam_channel::never(),
+        },
+        link_params: Box::new(test_link_params()),
+        origin: switch::Origin::Inbound {
+            via: std::vec::Vec::new(),
+            admitted: switch::Admitted::TextService,
+        },
+        served: switch::Served::Nobody,
+    };
+    let mut later = LinkThread::build(born, lt.switch.clone(), now + ms(6000));
+    later.apply_timer_at(TimerId::T1, TimerChange::Start(ms(100)), now + ms(6000));
+    later.reckon_from(now + ms(6050));
+
+    assert_eq!(later.timing.timers.at(TimerId::T1), Some(now + ms(6100)));
+    drop(frame_tx);
+}
+
+#[test]
+fn carrier_does_not_shift_t3() {
+    let ms = Duration::from_millis;
+    let (mut lt, now, _port_rx) = connected_with_t1(ms(100));
+    lt.apply_timer_at(TimerId::T3, TimerChange::Start(ms(500)), now);
+
+    lt.carrier(true, now + ms(50));
+    lt.carrier(false, now + ms(350));
+    assert!(lt.step(Woke::Timeout, now + ms(360)));
+
+    assert_eq!(lt.timing.timers.at(TimerId::T1), Some(now + ms(400)));
+    assert_eq!(lt.timing.timers.at(TimerId::T3), Some(now + ms(500)));
+}
+
+#[test]
+fn a_round_trip_is_the_clear_channel_time_it_took() {
+    let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
+    let t0 = Instant::now();
+    let begin = Effects { round_trip: RoundTrip::Begin, ..Effects::EMPTY };
+    let end =
+        Effects { round_trip: RoundTrip::End { allowance: Duration::ZERO }, ..Effects::EMPTY };
+
+    lt.process_effects_at(begin, t0);
+    lt.carrier(true, t0 + Duration::from_secs(1));
+    lt.carrier(false, t0 + Duration::from_secs(3));
+    lt.process_effects_at(end, t0 + Duration::from_secs(4));
+
+    assert_eq!(lt.ctx.t1(), Duration::from_secs(6), "a first sample of 2 s, and 4 times its half");
 }
 
 // -- effects processing --

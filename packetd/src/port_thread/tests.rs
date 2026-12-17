@@ -279,7 +279,7 @@ fn a_port_says_carrier_is_detected_as_its_modem_last_said() {
     for active in [true, false] {
         dcd_tx.send(active).unwrap();
         port.run();
-        detected.push(port.mac.dcd());
+        detected.push(port.mac.carrier(Instant::now()).detected);
     }
     assert_eq!(detected, [true, false]);
 }
