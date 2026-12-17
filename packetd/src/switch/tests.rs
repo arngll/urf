@@ -302,13 +302,7 @@ fn inbound_born(
 ) -> Born {
     Born {
         key,
-        inbox: Box::new(Inbox {
-            frames,
-            attach: crossbeam_channel::never(),
-            control: crossbeam_channel::never(),
-            clear: crossbeam_channel::never(),
-            polled: crossbeam_channel::never(),
-        }),
+        inbox: Box::new(Inbox { frames, ..Inbox::silent() }),
         link_params: Box::new(test_link_params()),
         origin: Origin::Inbound { via: vec![], admitted: Admitted::TextService },
         served,

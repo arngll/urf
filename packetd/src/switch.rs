@@ -238,6 +238,7 @@ pub(crate) struct LinkEntry {
     attach: Sender<Served>,
     control: Sender<Control>,
     clear: Sender<()>,
+    polled: Sender<()>,
     modulus: Modulus,
     awaits_call: bool,
 }
@@ -248,9 +249,6 @@ pub(crate) enum Control {
     /// Bring the link down: the modem beneath it came back and shares
     /// none of its state.
     Disconnect,
-    /// A DAMA master polled the port on another of its links: what
-    /// this one holds may go (ukza-aqi.23).
-    Polled,
     Uncalled,
 }
 
@@ -261,6 +259,22 @@ pub(crate) struct Inbox {
     pub(crate) attach: crossbeam_channel::Receiver<Served>,
     pub(crate) control: crossbeam_channel::Receiver<Control>,
     pub(crate) clear: crossbeam_channel::Receiver<()>,
+    /// A DAMA master polled the port on another of its links: what
+    /// this one holds may go (ukza-aqi.23).
+    pub(crate) polled: crossbeam_channel::Receiver<()>,
+}
+
+#[cfg(test)]
+impl Inbox {
+    pub(crate) fn silent() -> Self {
+        Self {
+            frames: crossbeam_channel::never(),
+            attach: crossbeam_channel::never(),
+            control: crossbeam_channel::never(),
+            clear: crossbeam_channel::never(),
+            polled: crossbeam_channel::never(),
+        }
+    }
 }
 
 impl LinkEntry {
@@ -272,7 +286,7 @@ impl LinkEntry {
     }
 
     fn polled(&self) {
-        let _ = self.control.try_send(Control::Polled);
+        let _ = self.polled.try_send(());
     }
 
     fn disconnect(&self) {
@@ -292,16 +306,25 @@ impl LinkEntry {
         let (attach, attach_rx) = crossbeam_channel::bounded(4);
         let (control, control_rx) = crossbeam_channel::bounded(1);
         let (clear, clear_rx) = crossbeam_channel::bounded(1);
+        let (polled, polled_rx) = crossbeam_channel::bounded(1);
         let entry = Self {
             mode: None,
             tx,
             attach,
             control,
             clear,
+            polled,
             modulus: Modulus::Mod8,
             awaits_call: false,
         };
-        (entry, Inbox { frames, attach: attach_rx, control: control_rx, clear: clear_rx })
+        let inbox = Inbox {
+            frames,
+            attach: attach_rx,
+            control: control_rx,
+            clear: clear_rx,
+            polled: polled_rx,
+        };
+        (entry, inbox)
     }
 
     #[cfg(test)]

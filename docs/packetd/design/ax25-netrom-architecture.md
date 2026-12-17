@@ -2843,8 +2843,9 @@ follow from it (ukza-rvm, ukza-y09, ukza-y8o):
   down-then-up transition (`modem_adapter::came_back`) into
   `switch::Handle::modem_reconnected`, and the management loop sends
   `Control::Disconnect` down each affected link's control channel
-  (the third receiver in `Inbox`, beside frames and attachments); the
-  link thread raises `DisconnectRequest`, so the peers establish
+  (the third receiver in `Inbox`, beside frames and attachments), which
+  carries nothing but word to come down, so that one dropped for another
+  still waiting says nothing new; the link thread raises `DisconnectRequest`, so the peers establish
   afresh.  Nothing happens on the way down: the outage may be short,
   and a link's own N2 exhaustion is the honest end for one whose peer
   is really gone.
@@ -4250,7 +4251,10 @@ release forever.
 The link state machine holds all of this behind `LinkContext::dama`,
 and `Link::handle` is the one gate.  The switch tells a port's other
 links when a master polls one of them (`Handle::polled`,
-`Control::Polled`), the master polling the station and not the link.
+`Inbox::polled`), the master polling the station and not the link.  The
+poll has a one-deep channel of its own, as the carrier wake has: on the
+control channel, one not yet taken cost the link a `Disconnect` sent
+after it (urf-knn.64).
 Nothing packetd sends ever claims to be a master's, there being no DAMA
 master here.
 

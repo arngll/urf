@@ -186,13 +186,7 @@ fn born(
 ) -> switch::Born {
     switch::Born {
         key,
-        inbox: Box::new(switch::Inbox {
-            frames: crossbeam_channel::never(),
-            attach: crossbeam_channel::never(),
-            control: crossbeam_channel::never(),
-            clear: crossbeam_channel::never(),
-            polled: crossbeam_channel::never(),
-        }),
+        inbox: Box::new(switch::Inbox::silent()),
         link_params: Box::new(link_params),
         origin,
         served,
@@ -266,13 +260,7 @@ fn link_thread_construction() {
     let lt = LinkThread::build(
         switch::Born {
             key,
-            inbox: Box::new(switch::Inbox {
-                frames: frame_rx,
-                attach: crossbeam_channel::never(),
-                control: crossbeam_channel::never(),
-                clear: crossbeam_channel::never(),
-                polled: crossbeam_channel::never(),
-            }),
+            inbox: Box::new(switch::Inbox { frames: frame_rx, ..switch::Inbox::silent() }),
             link_params: Box::new(test_link_params()),
             origin: switch::Origin::Inbound {
                 via: std::vec::Vec::new(),
@@ -586,22 +574,11 @@ fn a_link_made_after_carrier_was_up_gets_none_of_that_time() {
     lt.carrier(true, now);
     lt.carrier(false, now + ms(5000));
 
-    let born = switch::Born {
-        key: lt.key,
-        inbox: Box::new(switch::Inbox {
-            frames: crossbeam_channel::never(),
-            attach: crossbeam_channel::never(),
-            control: crossbeam_channel::never(),
-            clear: crossbeam_channel::never(),
-            polled: crossbeam_channel::never(),
-        }),
-        link_params: Box::new(test_link_params()),
-        origin: switch::Origin::Inbound {
-            via: std::vec::Vec::new(),
-            admitted: switch::Admitted::TextService,
-        },
-        served: switch::Served::Nobody,
+    let origin = switch::Origin::Inbound {
+        via: std::vec::Vec::new(),
+        admitted: switch::Admitted::TextService,
     };
+    let born = born(lt.key, test_link_params(), origin, switch::Served::Nobody);
     let mut later = LinkThread::build(born, lt.switch.clone(), now + ms(6000));
     later.apply_timer_at(TimerId::T1, TimerChange::Start(ms(100)), now + ms(6000));
     later.reckon_from(now + ms(6050));
