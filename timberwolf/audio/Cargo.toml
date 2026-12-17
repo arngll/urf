@@ -7,7 +7,7 @@ edition.workspace = true
 
 [dependencies]
 cpal = "0.18"
-ringbuf = "0.5"
+ringbuf = "0.6"
 thiserror.workspace = true
 tracing.workspace = true
 twmodem = { path = "../modem" }
