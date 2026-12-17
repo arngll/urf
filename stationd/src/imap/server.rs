@@ -10,6 +10,7 @@ use crate::rfc822;
 use imap_next::imap_types::IntoStatic;
 use imap_next::imap_types::command::CommandBody;
 use imap_next::imap_types::core::{IString, Literal, NString, QuotedChar, Vec1};
+use imap_next::imap_types::datetime::DateTime;
 use imap_next::imap_types::envelope::{Address, Envelope};
 use imap_next::imap_types::fetch::{
     MacroOrMessageDataItemNames, MessageDataItem, MessageDataItemName,
@@ -545,7 +546,7 @@ fn build_fetch_response(
                 result.push(build_envelope(msg, node_id));
             }
             FetchItem::InternalDate => {
-                result.push(build_internal_date(msg));
+                result.extend(build_internal_date(msg));
             }
             FetchItem::Rfc822Size => {
                 let size = body.map_or(msg.header.body_length, |b| {
@@ -611,15 +612,13 @@ fn build_envelope(msg: &MailboxMessage, node_id: &station::Id) -> MessageDataIte
     })
 }
 
-fn build_internal_date(msg: &MailboxMessage) -> MessageDataItem<'static> {
-    use imap_next::imap_types::datetime::DateTime;
-    let created = chrono::DateTime::from_timestamp(msg.header.created.as_second(), 0)
-        .unwrap_or(chrono::DateTime::UNIX_EPOCH)
-        .fixed_offset();
-    MessageDataItem::InternalDate(
-        DateTime::try_from(created)
-            .unwrap_or_else(|_| DateTime::unvalidated(chrono::DateTime::UNIX_EPOCH.fixed_offset())),
-    )
+fn build_internal_date(msg: &MailboxMessage) -> Option<MessageDataItem<'static>> {
+    use serde::Deserialize;
+    use serde::de::IntoDeserializer;
+    use serde::de::value::{Error, StrDeserializer};
+    let created = msg.header.created.strftime("%FT%TZ").to_string();
+    let rfc3339: StrDeserializer<'_, Error> = created.as_str().into_deserializer();
+    DateTime::deserialize(rfc3339).ok().map(MessageDataItem::InternalDate)
 }
 
 fn envelope_from(from: &message::Originator, node_id: &station::Id) -> Address<'static> {

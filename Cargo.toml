@@ -60,7 +60,6 @@ base64 = "0.23"
 bitflags = "2"
 bytes = "1"
 camino = "1"
-chrono = { version = "0.4", default-features = false }
 clap = { version = "4", features = ["derive"] }
 cobs = "0.5"
 crc = "3"

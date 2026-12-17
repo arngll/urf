@@ -21,10 +21,9 @@ num_enum.workspace = true
 form_urlencoded.workspace = true
 bitflags.workspace = true
 http.workspace = true
-imap-next = { workspace = true, features = ["stream"] }
+imap-next = { workspace = true, features = ["serde", "stream"] }
 winnow.workspace = true
 russh-sftp.workspace = true
-chrono.workspace = true
 unftp-core.workspace = true
 libunftp = { workspace = true, features = ["aws_lc_rs"] }
 smtp-proto.workspace = true

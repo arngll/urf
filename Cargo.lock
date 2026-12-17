@@ -2583,6 +2583,7 @@ dependencies = [
  "bounded-static",
  "bounded-static-derive",
  "chrono",
+ "serde",
  "thiserror 2.0.21",
 ]
 
@@ -5838,7 +5839,6 @@ dependencies = [
  "base64 0.23.1",
  "bitflags 2.13.2",
  "bytes",
- "chrono",
  "crc32fast",
  "form_urlencoded",
  "futures-util",
