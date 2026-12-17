@@ -122,9 +122,7 @@ struct Timing {
     /// How long the link may be idle before it is reaped; none, for
     /// as long as it likes.
     kill_timeout: Option<Duration>,
-    /// Since when carrier has been detected on the channel, while it
-    /// is: T1 is paused for as long as it is.
-    dcd: Option<Instant>,
+    carrier: crate::carrier::Seen,
 }
 
 /// What the session wrote, waiting for the transmit window.
@@ -279,6 +277,7 @@ impl LinkThread {
     ///
     /// The `key` is (remote, local) — `LinkContext` takes (local, remote).
     pub(crate) fn build(born: switch::Born, switch: switch::Handle, now: Instant) -> Self {
+        let carrier = switch.carrier(born.key.port, now);
         let mut lt = Self {
             registered: Some(switch.registered(born.key)),
             key: born.key,
@@ -297,7 +296,7 @@ impl LinkThread {
                 last_data: None,
                 round_trip_began: None,
                 kill_timeout: born.link_params.kill_timeout,
-                dcd: None,
+                carrier,
             },
             session: None,
             paclen: born.link_params.paclen,
@@ -469,11 +468,20 @@ impl LinkThread {
         }
     }
 
-    /// Poll DCD state from the port's Mac.
-    fn poll_dcd(&mut self) {
-        let dcd_now = self.switch.mac(self.key.port).is_some_and(|m| m.dcd());
-        if dcd_now != self.timing.dcd.is_some() {
-            self.on_dcd_change(dcd_now);
+    fn reckon_from(&mut self, now: Instant) {
+        let seen = self.switch.carrier(self.key.port, now);
+        let before = std::mem::replace(&mut self.timing.carrier, seen);
+        let busy = seen.busy.saturating_sub(before.busy);
+        self.timing.now = now;
+        self.timing.timers.shift(TimerId::T1, busy);
+        if let Some(began) = &mut self.timing.round_trip_began {
+            *began += busy;
+        }
+        if seen.detected != before.detected {
+            debug!(
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+                carrier = seen.detected, busy_ms = busy.as_millis(), "carrier changed"
+            );
         }
     }
 
@@ -517,8 +525,7 @@ impl LinkThread {
     /// One wake's work, done at `now`: `Timeout` when a deadline came
     /// and nothing else did.  False when the link is finished with.
     pub(crate) fn step(&mut self, woke: Woke, now: Instant) -> bool {
-        self.timing.now = now;
-        self.poll_dcd();
+        self.reckon_from(now);
         if !self.on_woke(woke) {
             return false;
         }
@@ -1882,39 +1889,10 @@ impl LinkThread {
         }
     }
 
-    /// Handle a DCD state change.
-    ///
-    /// Direwolf model: on DCD active, record the timestamp.  On DCD
-    /// clear, shift T1 deadlines forward by the DCD duration so that
-    /// the peer gets the remaining clear-channel time to respond.
-    /// T3 is not paused (minutes-scale idle supervision).
-    fn on_dcd_change(&mut self, active: bool) {
-        if active == self.timing.dcd.is_some() {
-            return; // no edge
-        }
-        if active {
-            self.timing.dcd = Some(self.timing.now);
-            debug!(
-                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                "DCD active — T1 paused"
-            );
-        } else if let Some(since) = self.timing.dcd.take() {
-            // Resume: T1 gets the time it had left.
-            let paused_for = self.timing.now.saturating_duration_since(since);
-            self.timing.timers.shift(TimerId::T1, paused_for);
-            debug!(
-                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                paused_ms = paused_for.as_millis(),
-                "DCD clear — T1 resumed"
-            );
-        }
-    }
-
     /// The timers that do not run out now.  T1 is paused while carrier
-    /// is detected: it stays due, and is pushed back by the pause when
-    /// the channel clears.
+    /// is detected: it stays due, and is pushed back by the pause.
     fn held(&self) -> &'static [TimerId] {
-        if self.timing.dcd.is_some() { &[TimerId::T1] } else { &[] }
+        if self.timing.carrier.detected { &[TimerId::T1] } else { &[] }
     }
 
     fn fire_expired_timers(&mut self) {

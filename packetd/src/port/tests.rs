@@ -59,7 +59,7 @@ impl Mac {
             frame_lifetime: None,
             peer_versions: BTreeMap::new(),
             tx,
-            dcd: std::sync::atomic::AtomicBool::new(false),
+            carrier: crate::sync::Mutex::default(),
             beacons: crate::beacon::Beacons::new(&PortArngll::default(), Instant::now()),
             arngll: PortArngll::default(),
             dama_slave: false,

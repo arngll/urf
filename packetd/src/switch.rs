@@ -983,6 +983,10 @@ impl Handle {
         self.mac(port).map_or_else(port::loopback_link, |mac| mac.link(mode))
     }
 
+    pub(crate) fn carrier(&self, port: port::Num, now: Instant) -> crate::carrier::Seen {
+        self.mac(port).map(|mac| mac.carrier(now)).unwrap_or_default()
+    }
+
     pub(crate) fn modem_lists(&self, port: port::Num, modes: Vec<Mode>) {
         self.tell_of(port, self.mac(port).and_then(|mac| mac.listed(modes)));
     }

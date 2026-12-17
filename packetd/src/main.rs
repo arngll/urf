@@ -18,6 +18,7 @@ mod announced;
 mod api;
 mod arngll;
 mod beacon;
+mod carrier;
 mod config;
 mod datagram;
 mod deadlines;

@@ -122,7 +122,7 @@ pub(crate) struct Mac {
     tx: crossbeam_channel::Sender<Leaving>,
     /// Current DCD state for this port.  Updated by the modem adapter's
     /// DCD watch loop.  Read by link threads to pause T1.
-    dcd: std::sync::atomic::AtomicBool,
+    carrier: crate::sync::Mutex<crate::carrier::Clock>,
     /// How ARNGLL frames sent on this port are acknowledged.
     arngll: PortArngll,
     /// When the port's ARNGLL beacons go, and what they say.
@@ -164,7 +164,7 @@ impl Mac {
             frame_lifetime: config.ax25.frame_lifetime,
             peer_versions,
             tx,
-            dcd: std::sync::atomic::AtomicBool::new(false),
+            carrier: crate::sync::Mutex::default(),
             beacons: crate::beacon::Beacons::new(&config.arngll, Instant::now()),
             arngll: config.arngll.clone(),
             dama_slave: config.ax25.dama_slave,
@@ -252,14 +252,13 @@ impl Mac {
         }
     }
 
-    /// Whether DCD (carrier detect) is currently active on this port.
-    pub(crate) fn dcd(&self) -> bool {
-        self.dcd.load(std::sync::atomic::Ordering::Relaxed)
+    pub(crate) fn carrier(&self, now: Instant) -> crate::carrier::Seen {
+        self.carrier.lock().unwrap_or_else(std::sync::PoisonError::into_inner).read(now)
     }
 
     /// Set DCD state.  Called by the DCD watch loop.
-    pub(crate) fn set_dcd(&self, active: bool) {
-        self.dcd.store(active, std::sync::atomic::Ordering::Relaxed);
+    pub(crate) fn set_dcd(&self, active: bool, at: Instant) {
+        self.carrier.lock().unwrap_or_else(std::sync::PoisonError::into_inner).edge(active, at);
     }
 
     /// The port's name.

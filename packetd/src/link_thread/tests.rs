@@ -558,7 +558,7 @@ fn t1_started_while_carrier_is_up_gets_back_only_what_follows() {
 #[test]
 fn a_link_made_after_carrier_was_up_gets_none_of_that_time() {
     let ms = Duration::from_millis;
-    let (lt, frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
+    let (lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
     let now = Instant::now();
     lt.carrier(true, now);
     lt.carrier(false, now + ms(5000));
@@ -582,7 +582,6 @@ fn a_link_made_after_carrier_was_up_gets_none_of_that_time() {
     later.reckon_from(now + ms(6050));
 
     assert_eq!(later.timing.timers.at(TimerId::T1), Some(now + ms(6100)));
-    drop(frame_tx);
 }
 
 #[test]

@@ -115,7 +115,7 @@ impl Port {
                 }
                 recv(self.handle.dcd_rx) -> result => {
                     if let Ok(active) = result {
-                        self.mac.set_dcd(active);
+                        self.mac.set_dcd(active, Instant::now());
                     }
                 }
                 recv(self.handle.modes_rx) -> result => {

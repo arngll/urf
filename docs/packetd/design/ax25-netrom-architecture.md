@@ -1553,17 +1553,28 @@ link's to keep, since only it knows what went out twice: a frame
 sent again on REJ or SREJ, and an enquiry sent again at a second
 T1, discard what was being timed, and what comes back for it
 measures nothing.  Under a DAMA master T1 says nothing, and nothing
-is timed.  A channel busy (DCD) while a round trip is being timed
-is part of the round trip: T1 is paused for it, and what the
-measurement lengthens T1 by is what the channel cost.
+is timed.  The time the channel was busy (DCD) while a round trip is
+being timed is not part of the round trip: T1 is paused for it, so a
+sample that held it would count it twice.  Direwolf's is the same: its
+smoothed round trip is fed T1 less the time T1 had left, the pause
+given back first.
 
 **DCD-aware timer pausing (Direwolf model):** When the channel is
 busy (DCD reported by Timberwolf's `WatchDcd` stream), T1 countdown
 is paused — the peer cannot respond while the channel is occupied,
-so T1 expiry is not meaningful.  On DCD clear, the T1 deadline is
-shifted forward by the DCD duration, preserving the remaining
-clear-channel time.  Timer firing is suppressed entirely while DCD
-is active.
+so T1 expiry is not meaningful.  The T1 deadline is shifted forward by
+the DCD duration, preserving the remaining clear-channel time.  T1
+does not fire while DCD is active.
+
+How long the channel has been busy is the channel's to keep, not the
+link's (urf-knn.61).  The port thread stamps each edge as it hears it,
+and `port::Mac` keeps the total (`carrier::Clock`).  A link reads the
+total at every step and moves T1's deadline, and the start of the round
+trip it is timing, forward by what has been added since its last look.
+A link thread wakes for its own work and not for an edge, so it may
+look up to a second late: T1 may then fire that much late, but never
+before the clear-channel time it was started for has passed, and a
+carrier that came and went between two looks is counted.
 
 T3 is *not* paused — it operates on minutes-scale idle supervision
 where DCD pausing is unnecessary.  Following Direwolf's approach
