@@ -9,7 +9,7 @@
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use maud::{Markup, html};
+use maud::{Html, html};
 use urf::types::station;
 
 use super::HttpState;
@@ -29,7 +29,7 @@ input[type="submit"] { margin-top: 10px; padding: 6px 20px; font-family: monospa
 "#;
 
 /// Navigation bar for the editor page.
-fn editor_nav(node_id: &station::Id) -> Markup {
+fn editor_nav(node_id: &station::Id) -> Html {
     html! {
         div.nav {
             strong { (node_id) " Config" }
@@ -53,7 +53,7 @@ pub(crate) fn page_editor(
     config_path: &str,
     content: &str,
     notice: Option<Notice<'_>>,
-) -> Markup {
+) -> Html {
     let rows = content.lines().count().clamp(20, 50);
 
     let body = html! {

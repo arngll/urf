@@ -10,7 +10,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
-use maud::{Markup, html};
+use maud::{Html, html};
 use serde::Deserialize;
 
 use urf::identity;
@@ -64,7 +64,7 @@ impl IntoResponse for Error {
     }
 }
 
-type Page = Result<Markup, Error>;
+type Page = Result<Html, Error>;
 
 /// Build the mail admin sub-router. Mounted at `/mail-admin`.
 pub(crate) fn mail_admin_router(state: HttpState) -> Router {
@@ -436,7 +436,7 @@ async fn handle_wp_detail(
     Ok(pages::page_wp_detail(state.station.bbs_id(), &wp))
 }
 
-async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -> Markup {
+async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -> Html {
     let bbs_id = state.station.bbs_id();
     if let Some(m) = state.station.config.mail() {
         let view = pages::HkConfig {

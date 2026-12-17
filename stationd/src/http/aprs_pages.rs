@@ -6,7 +6,7 @@
 //! weather data, path, and recent packet information.  Uses maud
 //! compile-time templates with automatic escaping.
 
-use maud::{Markup, html};
+use maud::{Html, html};
 use urf::types::station;
 
 use super::pages;
@@ -31,7 +31,7 @@ pub(crate) fn time_of_day(unix: u64) -> String {
 }
 
 /// Generate the APRS station detail page.
-pub(crate) fn page_aprs_station(station: &Station, now: u64, node_id: &station::Id) -> Markup {
+pub(crate) fn page_aprs_station(station: &Station, now: u64, node_id: &station::Id) -> Html {
     let body = html! {
         h2 { "APRS Station: " (station.id) }
         table {
@@ -94,7 +94,7 @@ pub(crate) fn page_aprs_stations(
     here: Option<Position>,
     now: u64,
     node_id: &station::Id,
-) -> Markup {
+) -> Html {
     let body = html! {
         style {
             ".aprs-icon { display: inline-block; width: 21px; height: 21px; \
@@ -146,7 +146,7 @@ pub(crate) fn page_aprs_stations(
 }
 
 /// Generate the APRS station position track page.
-pub(crate) fn page_aprs_track(station: &Station, node_id: &station::Id) -> Markup {
+pub(crate) fn page_aprs_track(station: &Station, node_id: &station::Id) -> Html {
     let call = &station.id;
     let track = &station.position_history;
     let body = html! {

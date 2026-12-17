@@ -2,12 +2,12 @@
 
 //! HTML page generators for the WebMail interface.
 //!
-//! All functions are pure: they take data and return `Markup`.
+//! All functions are pure: they take data and return `Html`.
 //! Uses maud compile-time templates with automatic escaping.
 
 use urf::types::message;
 
-use maud::{Markup, PreEscaped, html};
+use maud::{Html, html};
 use urf::types::station;
 
 use crate::http::link;
@@ -103,7 +103,7 @@ input[type="submit"] {
 "#;
 
 /// Navigation bar for authenticated webmail pages.
-fn webmail_nav(node_id: &station::Id) -> Markup {
+fn webmail_nav(node_id: &station::Id) -> Html {
     html! {
         div.nav {
             strong { (node_id) " WebMail" }
@@ -117,17 +117,12 @@ fn webmail_nav(node_id: &station::Id) -> Markup {
 }
 
 /// Wrap body content in a full WebMail HTML page.
-fn page(title: &str, node_id: &station::Id, body: &Markup) -> Markup {
+fn page(title: &str, node_id: &station::Id, body: &Html) -> Html {
     page_with_refresh(title, node_id, body, false)
 }
 
 /// Wrap body content with optional auto-refresh meta tag (5-minute interval).
-fn page_with_refresh(
-    title: &str,
-    node_id: &station::Id,
-    body: &Markup,
-    auto_refresh: bool,
-) -> Markup {
+fn page_with_refresh(title: &str, node_id: &station::Id, body: &Html, auto_refresh: bool) -> Html {
     let head = html! {
         @if auto_refresh {
             meta http-equiv="refresh" content="300";
@@ -144,7 +139,7 @@ fn page_with_refresh(
 }
 
 /// Login page with callsign and password fields.
-pub(crate) fn page_login(node_id: &station::Id, error: Option<&str>) -> Markup {
+pub(crate) fn page_login(node_id: &station::Id, error: Option<&str>) -> Html {
     let nav = html! {
         div.nav {
             strong { (node_id) " WebMail" }
@@ -183,7 +178,7 @@ pub(crate) fn page_list(
     total: u32,
     filter: &str,
     type_filter: ListFilter,
-) -> Markup {
+) -> Html {
     let body = html! {
         h2 { "Messages" }
         div id="message-list" {
@@ -204,7 +199,7 @@ pub(crate) fn list_content(
     total: u32,
     filter: &str,
     type_filter: ListFilter,
-) -> Markup {
+) -> Html {
     let tab =
         |kind: ListFilter| link("/webmail/list", &[("type", kind.into()), ("filter", filter)]);
     let page = |n: u32| {
@@ -296,7 +291,7 @@ pub(crate) fn page_read(
     attachments: &[String],
     prev_id: Option<message::Id>,
     next_id: Option<message::Id>,
-) -> Markup {
+) -> Html {
     let confirm_msg = format!("return confirm('Delete message #{}?')", header.id);
 
     let content = html! {
@@ -320,7 +315,7 @@ pub(crate) fn page_read(
         }
         @if let Some(pid) = prev_id {
             a href=(format!("/webmail/read/{}", pid)) {
-                (PreEscaped("&#x25C0;")) " Previous"
+                (Html::from_already_escaped_const("&#x25C0;")) " Previous"
             }
             " | "
         }
@@ -331,14 +326,14 @@ pub(crate) fn page_read(
         a href=(format!("/webmail/display-text/{}", header.id)) { "Display as Text" }
         " | "
         form method="POST" action=(format!("/webmail/delete/{}", header.id)) style="display:inline" {
-            input type="submit" value="Delete" onclick=(PreEscaped(&confirm_msg));
+            input type="submit" value="Delete" onclick=(confirm_msg);
         }
         " | "
         a href="/webmail/list" { "Back to list" }
         @if let Some(nid) = next_id {
             " | "
             a href=(format!("/webmail/read/{}", nid)) {
-                "Next " (PreEscaped("&#x25B6;"))
+                "Next " (Html::from_already_escaped_const("&#x25B6;"))
             }
         }
     };
@@ -355,7 +350,7 @@ pub(crate) fn page_compose(
     reply_id: Option<message::Id>,
     msg_type: message::Type,
     bid: &str,
-) -> Markup {
+) -> Html {
     let content = html! {
         h2 { "Compose Message" }
         form method="POST" action="/webmail/compose" enctype="multipart/form-data" {
@@ -388,7 +383,7 @@ pub(crate) fn page_compose(
 }
 
 /// Error page.
-pub(crate) fn page_error(node_id: &station::Id, msg: &str) -> Markup {
+pub(crate) fn page_error(node_id: &station::Id, msg: &str) -> Html {
     let body = html! {
         h2 { "Error" }
         p.error { (msg) }

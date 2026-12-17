@@ -3,7 +3,7 @@
 //! HTML page generators for the mail admin interface.
 //!
 //! Each function takes a View struct with just the fields needed for display,
-//! and returns a `Markup` value rendered by maud's compile-time templates
+//! and returns a `Html` value rendered by maud's compile-time templates
 //! with automatic escaping.
 
 use urf::types::wp;
@@ -11,7 +11,7 @@ use urf::types::wp;
 use std::time::Duration;
 use urf::types::station;
 
-use maud::{Markup, html};
+use maud::{Html, html};
 
 use crate::http::layout;
 use urf::types::message;
@@ -36,7 +36,7 @@ form input[type="submit"] {
 "#;
 
 /// Navigation bar for mail admin pages.
-fn mail_nav(bbs_id: &station::Id) -> Markup {
+fn mail_nav(bbs_id: &station::Id) -> Html {
     html! {
         div.nav {
             strong { (bbs_id) " Mail Admin" }
@@ -55,7 +55,7 @@ fn mail_nav(bbs_id: &station::Id) -> Markup {
 }
 
 /// Wrap body content in a mail admin HTML page.
-fn mail_page(title: &str, bbs_id: &station::Id, body: &Markup) -> Markup {
+fn mail_page(title: &str, bbs_id: &station::Id, body: &Html) -> Html {
     layout::base_page(&format!("Mail Admin: {title}"), bbs_id, &mail_nav(bbs_id), EXTRA_CSS, body)
 }
 
@@ -65,7 +65,7 @@ pub(crate) fn page_index(
     msg_count: usize,
     user_count: usize,
     next_id: message::Id,
-) -> Markup {
+) -> Html {
     let body = html! {
         h2 { "Mail Administration" }
         table {
@@ -102,7 +102,7 @@ pub(crate) fn page_status(
     msg_count: usize,
     fwd_partner_count: usize,
     fwd_queues: &[(urf::types::station::Id, usize)],
-) -> Markup {
+) -> Html {
     let body = html! {
         h2 { "Mail Status" }
         table {
@@ -126,7 +126,7 @@ pub(crate) fn page_status(
     mail_page("Status", bbs_id, &body)
 }
 
-fn pager(page_num: usize, total_pages: usize, filter: &str) -> Markup {
+fn pager(page_num: usize, total_pages: usize, filter: &str) -> Html {
     let page = |n: usize| {
         crate::http::link("/mail-admin/msgs", &[("page", &n.to_string()), ("filter", filter)])
     };
@@ -154,7 +154,7 @@ pub(crate) fn page_msg_list(
     page_num: usize,
     page_size: usize,
     filter: &str,
-) -> Markup {
+) -> Html {
     let total_pages = total.div_ceil(page_size);
     let body = html! {
         h2 { "Messages (" (total) ")" }
@@ -191,7 +191,7 @@ pub(crate) fn page_msg_list(
 }
 
 /// Message detail page.
-pub(crate) fn page_msg_detail(bbs_id: &station::Id, msg: &message::Header, body: &str) -> Markup {
+pub(crate) fn page_msg_detail(bbs_id: &station::Id, msg: &message::Header, body: &str) -> Html {
     let body = html! {
         h2 { "Message " (msg.id) }
         table {
@@ -252,7 +252,7 @@ pub(crate) struct UserListEntry {
 }
 
 /// User list page.
-pub(crate) fn page_user_list(bbs_id: &station::Id, users: &[UserListEntry]) -> Markup {
+pub(crate) fn page_user_list(bbs_id: &station::Id, users: &[UserListEntry]) -> Html {
     let body = html! {
         h2 { "Users (" (users.len()) ")" }
         table {
@@ -292,7 +292,7 @@ pub(crate) struct UserDetail {
 }
 
 /// User detail/edit page.
-pub(crate) fn page_user_detail(bbs_id: &station::Id, user: &UserDetail) -> Markup {
+pub(crate) fn page_user_detail(bbs_id: &station::Id, user: &UserDetail) -> Html {
     let body = html! {
         h2 { "User: " (user.call) }
         form method="post" action=(format!("/mail-admin/user/{}", user.call)) {
@@ -339,7 +339,7 @@ pub(crate) struct FwdPartnerEntry {
 }
 
 /// Forwarding overview page.
-pub(crate) fn page_fwd_list(bbs_id: &station::Id, partners: &[FwdPartnerEntry]) -> Markup {
+pub(crate) fn page_fwd_list(bbs_id: &station::Id, partners: &[FwdPartnerEntry]) -> Html {
     let body = html! {
         h2 { "Forwarding Partners (" (partners.len()) ")" }
         table {
@@ -389,7 +389,7 @@ pub(crate) struct FwdPartnerDetail {
 }
 
 /// Forwarding partner detail page.
-pub(crate) fn page_fwd_detail(bbs_id: &station::Id, p: &FwdPartnerDetail) -> Markup {
+pub(crate) fn page_fwd_detail(bbs_id: &station::Id, p: &FwdPartnerDetail) -> Html {
     let body = html! {
         h2 { "Forward Partner: " (p.id) }
         div.section {
@@ -427,7 +427,7 @@ pub(crate) struct WpListEntry {
 }
 
 /// White Pages management page.
-pub(crate) fn page_wp_list(bbs_id: &station::Id, records: &[WpListEntry]) -> Markup {
+pub(crate) fn page_wp_list(bbs_id: &station::Id, records: &[WpListEntry]) -> Html {
     let body = html! {
         h2 { "White Pages (" (records.len()) ")" }
         table {
@@ -468,7 +468,7 @@ pub(crate) struct WpDetail {
 }
 
 /// WP detail page.
-pub(crate) fn page_wp_detail(bbs_id: &station::Id, wp: &WpDetail) -> Markup {
+pub(crate) fn page_wp_detail(bbs_id: &station::Id, wp: &WpDetail) -> Html {
     let body = html! {
         h2 { "WP: " (wp.call) }
         table {
@@ -500,7 +500,7 @@ pub(crate) struct HkConfig {
 }
 
 /// Housekeeping config page.
-pub(crate) fn page_housekeeping(bbs_id: &station::Id, hk: &HkConfig) -> Markup {
+pub(crate) fn page_housekeeping(bbs_id: &station::Id, hk: &HkConfig) -> Html {
     let body = html! {
         h2 { "Housekeeping Configuration" }
         div.section {
@@ -525,7 +525,7 @@ pub(crate) fn page_housekeeping(bbs_id: &station::Id, hk: &HkConfig) -> Markup {
 }
 
 /// Welcome message editor page.
-pub(crate) fn page_welcome(bbs_id: &station::Id, welcome_text: &str) -> Markup {
+pub(crate) fn page_welcome(bbs_id: &station::Id, welcome_text: &str) -> Html {
     let body = html! {
         h2 { "Welcome Message" }
         form method="post" action="/mail-admin/welcome" {
@@ -538,7 +538,7 @@ pub(crate) fn page_welcome(bbs_id: &station::Id, welcome_text: &str) -> Markup {
 }
 
 /// Confirmation page after saving.
-pub(crate) fn page_saved(section: &str, bbs_id: &station::Id) -> Markup {
+pub(crate) fn page_saved(section: &str, bbs_id: &station::Id) -> Html {
     let body = html! {
         h2 { "Saved" }
         p { (section) " has been saved." }
@@ -547,7 +547,7 @@ pub(crate) fn page_saved(section: &str, bbs_id: &station::Id) -> Markup {
     mail_page("Saved", bbs_id, &body)
 }
 
-pub(crate) fn page_refused(bbs_id: &station::Id, why: &str) -> Markup {
+pub(crate) fn page_refused(bbs_id: &station::Id, why: &str) -> Html {
     let body = html! {
         h2 { "Not changed" }
         p { (why) }

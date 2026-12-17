@@ -13,7 +13,7 @@ use axum::Router;
 use axum::extract::State;
 use axum::routing::get;
 
-use maud::Markup;
+use maud::Html;
 
 use crate::http::HttpState;
 
@@ -34,13 +34,13 @@ pub(crate) fn router(state: HttpState) -> Router {
 
 // -- Handlers --
 
-async fn handle_config_index(_auth: SysopAuth, State(state): State<HttpState>) -> Markup {
+async fn handle_config_index(_auth: SysopAuth, State(state): State<HttpState>) -> Html {
     let call = &state.station.my_id;
     pages::page_config_index(call)
 }
 
 /// Chat status page.
-async fn handle_chat_status(_auth: SysopAuth, State(state): State<HttpState>) -> Markup {
+async fn handle_chat_status(_auth: SysopAuth, State(state): State<HttpState>) -> Html {
     let call = &state.station.my_id;
     let Some(ref chat) = state.chat else {
         return pages::page_chat_status(call, &[], &[]);

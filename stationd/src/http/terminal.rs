@@ -21,7 +21,7 @@ use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{ConnectInfo, State};
 use axum::response::IntoResponse;
 use axum::routing::get;
-use maud::{PreEscaped, html};
+use maud::{Html, html};
 
 use urf::types::station;
 
@@ -97,14 +97,14 @@ font-family: monospace; font-size: 14px; outline: none; }\
 #status { color: #666; padding: 2px 4px; font-size: 12px; }";
 
 /// Generate the terminal client HTML page.
-fn client_html(node_id: &station::Id) -> maud::Markup {
+fn client_html(node_id: &station::Id) -> maud::Html {
     let js = client_js();
     html! {
         (maud::DOCTYPE)
         html {
             head {
                 title { (node_id) " - Web Terminal" }
-                style { (PreEscaped(TERMINAL_CSS)) }
+                style { (Html::from_already_escaped_const(TERMINAL_CSS)) }
             }
             body {
                 div id="container" {
@@ -115,7 +115,7 @@ fn client_html(node_id: &station::Id) -> maud::Markup {
                     }
                     div id="status" { "Connecting..." }
                 }
-                script { (PreEscaped(js)) }
+                script { (Html::from_already_escaped_const(js)) }
             }
         }
     }
@@ -126,7 +126,7 @@ fn client_html(node_id: &station::Id) -> maud::Markup {
 /// Handles: WebSocket connection, output display, command input,
 /// command history (up/down), auto-scroll with pause-on-scroll-up,
 /// multi-line paste splitting, and disconnect indication.
-fn client_js() -> String {
+fn client_js() -> &'static str {
     r"(function() {
     const output = document.getElementById('output');
     const input = document.getElementById('cmd');
@@ -221,7 +221,6 @@ fn client_js() -> String {
         }
     });
 })();"
-        .to_string()
 }
 
 // ---------------------------------------------------------------------------

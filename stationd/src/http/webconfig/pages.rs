@@ -2,10 +2,10 @@
 
 //! HTML page generators for the web config interface.
 //!
-//! Each function returns a `maud::Markup` value rendered via compile-time maud templates.
+//! Each function returns a `maud::Html` value rendered via compile-time maud templates.
 //! Escaping is handled automatically by maud.
 
-use maud::{Markup, PreEscaped, html};
+use maud::{Html, html};
 
 use crate::chat::types::{Life, User, Via};
 use crate::http::layout;
@@ -27,7 +27,7 @@ form input[type="submit"] {
 "#;
 
 /// Navigation bar for config pages.
-fn config_nav(node_id: &station::Id) -> Markup {
+fn config_nav(node_id: &station::Id) -> Html {
     html! {
         div.nav {
             strong { (node_id) " Config" }
@@ -41,14 +41,14 @@ fn config_nav(node_id: &station::Id) -> Markup {
 }
 
 /// Wrap body content in a config HTML page using the shared layout.
-fn config_page(title: &str, node_id: &station::Id, body: &Markup) -> Markup {
+fn config_page(title: &str, node_id: &station::Id, body: &Html) -> Html {
     layout::base_page(title, node_id, &config_nav(node_id), EXTRA_CSS, body)
 }
 
 // -- Page generators --
 
 /// Config index page with links to sub-sections.
-pub(crate) fn page_config_index(node_id: &station::Id) -> Markup {
+pub(crate) fn page_config_index(node_id: &station::Id) -> Html {
     let body = html! {
         h2 { "Configuration" }
         ul {
@@ -66,7 +66,7 @@ pub(crate) fn page_chat_status(
     node_id: &station::Id,
     users: &[User],
     links: &[(station::Id, Life)],
-) -> Markup {
+) -> Html {
     let local = users.iter().filter(|u| u.via == Via::Local).count();
     let body = html! {
         h2 { "Chat Status" }
@@ -107,7 +107,7 @@ pub(crate) fn page_chat_status(
                 }
             }
         }
-        script { (PreEscaped("setTimeout(function() { location.reload(true); }, 10000);")) }
+        script { (Html::from_already_escaped_const("setTimeout(function() { location.reload(true); }, 10000);")) }
     };
     config_page("Chat Status", node_id, &body)
 }

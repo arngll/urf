@@ -12,7 +12,7 @@ use urf::types::station;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use maud::{Markup, PreEscaped, html};
+use maud::{Html, html};
 
 use super::HttpState;
 
@@ -130,7 +130,7 @@ pub(crate) fn sanitize_log_name(name: &str) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 /// Navigation bar for the log viewer pages.
-fn log_nav(node_id: &station::Id) -> Markup {
+fn log_nav(node_id: &station::Id) -> Html {
     html! {
         div.nav {
             strong { (node_id) }
@@ -147,11 +147,7 @@ fn log_nav(node_id: &station::Id) -> Markup {
 // ---------------------------------------------------------------------------
 
 /// Generate the log index page markup.
-pub(crate) fn page_log_index(
-    node_id: &station::Id,
-    data_dir: &str,
-    files: &[LogFileInfo],
-) -> Markup {
+pub(crate) fn page_log_index(node_id: &station::Id, data_dir: &str, files: &[LogFileInfo]) -> Html {
     let body = html! {
         h2 { "Log Files" }
         p { "Data directory: " code { (data_dir) } }
@@ -174,10 +170,10 @@ pub(crate) fn page_log_index(
 }
 
 /// Generate a page showing log file contents.
-pub(crate) fn page_log_view(node_id: &station::Id, log_name: &str, content: &str) -> Markup {
+pub(crate) fn page_log_view(node_id: &station::Id, log_name: &str, content: &str) -> Html {
     let body = html! {
         h2 { "Log: " (log_name) }
-        p { a href="/logs" { (PreEscaped("&laquo;")) " Back to log list" } }
+        p { a href="/logs" { (Html::from_already_escaped_const("&laquo;")) " Back to log list" } }
         pre { (content) }
     };
 
@@ -185,11 +181,11 @@ pub(crate) fn page_log_view(node_id: &station::Id, log_name: &str, content: &str
 }
 
 /// Generate an error page for log viewing.
-pub(crate) fn page_log_error(node_id: &station::Id, message: &str) -> Markup {
+pub(crate) fn page_log_error(node_id: &station::Id, message: &str) -> Html {
     let body = html! {
         h2 { "Error" }
         p { (message) }
-        p { a href="/logs" { (PreEscaped("&laquo;")) " Back to log list" } }
+        p { a href="/logs" { (Html::from_already_escaped_const("&laquo;")) " Back to log list" } }
     };
 
     layout::base_page("Log Error", node_id, &log_nav(node_id), EXTRA_CSS, &body)

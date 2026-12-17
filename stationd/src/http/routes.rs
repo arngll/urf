@@ -11,7 +11,7 @@ use axum::extract::{ConnectInfo, Extension, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
-use maud::{Markup, html};
+use maud::{Html, html};
 use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
 use tower_http::set_status::SetStatus;
@@ -80,7 +80,7 @@ pub(crate) fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>
         .with_state(state)
 }
 
-async fn handle_index(State(state): State<HttpState>) -> Markup {
+async fn handle_index(State(state): State<HttpState>) -> Html {
     let session_count = state.table.list().await.len();
     let engine = state.packetd.status().await;
     pages::page_index(
@@ -91,13 +91,13 @@ async fn handle_index(State(state): State<HttpState>) -> Markup {
     )
 }
 
-async fn handle_users(State(state): State<HttpState>) -> Markup {
+async fn handle_users(State(state): State<HttpState>) -> Html {
     let sessions = state.table.list().await;
     let call = &state.station.my_id;
     pages::page_users(call, &sessions)
 }
 
-async fn handle_mheard(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
+async fn handle_mheard(State(state): State<HttpState>) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
     let heard = state.stores.mheard.all_entries().map_err(|e| {
         log::error!("store error: {e}");
@@ -106,7 +106,7 @@ async fn handle_mheard(State(state): State<HttpState>) -> Result<Markup, StatusC
     Ok(pages::page_mheard(call, &heard, state.clock.now()))
 }
 
-async fn handle_stats(State(state): State<HttpState>) -> Markup {
+async fn handle_stats(State(state): State<HttpState>) -> Html {
     let session_count = state.table.list().await.len();
     let uptime = state.uptime(state.clock.now());
     let engine = state.packetd.status().await;
@@ -121,7 +121,7 @@ async fn handle_stats(State(state): State<HttpState>) -> Markup {
 
 const MAIL_PAGE: usize = 50;
 
-async fn handle_mail(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
+async fn handle_mail(State(state): State<HttpState>) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
     let scope = urf::store::message::Scope {
         operator: call.callsign(),
@@ -139,7 +139,7 @@ async fn handle_mail(State(state): State<HttpState>) -> Result<Markup, StatusCod
     Ok(pages::page_mail(call, &messages))
 }
 
-async fn handle_wp(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
+async fn handle_wp(State(state): State<HttpState>) -> Result<Html, StatusCode> {
     let mut records = state.stores.wp.all_records().map_err(|e| {
         log::error!("store error: {e}");
         StatusCode::INTERNAL_SERVER_ERROR
@@ -148,7 +148,7 @@ async fn handle_wp(State(state): State<HttpState>) -> Result<Markup, StatusCode>
     Ok(pages::page_wp(&state.station.my_id, &records))
 }
 
-async fn handle_profiles(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
+async fn handle_profiles(State(state): State<HttpState>) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
     let mut all_profiles = state.stores.profiles.all_profiles().map_err(|e| {
         log::error!("store error: {e}");
@@ -158,7 +158,7 @@ async fn handle_profiles(State(state): State<HttpState>) -> Result<Markup, Statu
     Ok(pages::page_profiles(call, &all_profiles))
 }
 
-async fn handle_aprs(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
+async fn handle_aprs(State(state): State<HttpState>) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
     let Some(ref aprs) = state.aprs else {
         return Ok(aprs_not_enabled(call));
@@ -173,11 +173,11 @@ fn unix_seconds(now: jiff::Timestamp) -> u64 {
 }
 
 /// The APRS page when there is no APRS service.
-fn aprs_not_enabled(call: &urf::types::station::Id) -> Markup {
+fn aprs_not_enabled(call: &urf::types::station::Id) -> Html {
     pages::page_aprs(call, &html! { p { "APRS is not enabled" } })
 }
 
-async fn handle_monitor(State(state): State<HttpState>) -> Markup {
+async fn handle_monitor(State(state): State<HttpState>) -> Html {
     let call = &state.station.my_id;
     pages::page_monitor(call, &state.station.monitor_log.recent(100))
 }
@@ -187,7 +187,7 @@ async fn handle_monitor(State(state): State<HttpState>) -> Markup {
 // ---------------------------------------------------------------------------
 
 /// GET /chat/ -- topic list page.
-async fn handle_chat_topics(State(state): State<HttpState>) -> Markup {
+async fn handle_chat_topics(State(state): State<HttpState>) -> Html {
     let call = &state.station.my_id;
     let Some(ref chat) = state.chat else {
         return pages::page_chat_topics(call, None);
@@ -208,7 +208,7 @@ struct ChatMessagesQuery {
 async fn handle_chat_messages(
     State(state): State<HttpState>,
     Query(params): Query<ChatMessagesQuery>,
-) -> Markup {
+) -> Html {
     let call = &state.station.my_id;
     let topic = Topic::new(params.topic);
 
@@ -245,7 +245,7 @@ async fn handle_chat_send(
     axum::response::Redirect::to(&back).into_response()
 }
 
-async fn handle_streams(State(state): State<HttpState>) -> Markup {
+async fn handle_streams(State(state): State<HttpState>) -> Html {
     let sessions = state.table.list().await;
     let call = &state.station.my_id;
     pages::page_streams(call, &sessions, state.clock.now())
@@ -323,7 +323,7 @@ async fn handle_rhp_ws(
 async fn handle_aprs_station(
     State(state): State<HttpState>,
     Path(station_call): Path<String>,
-) -> Result<Markup, StatusCode> {
+) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
     let Some(ref aprs) = state.aprs else {
         return Ok(aprs_not_enabled(call));
@@ -338,7 +338,7 @@ async fn handle_aprs_station(
 }
 
 /// The APRS page for a station it has not heard.
-fn aprs_station_not_found(call: &urf::types::station::Id, station_call: &str) -> Markup {
+fn aprs_station_not_found(call: &urf::types::station::Id, station_call: &str) -> Html {
     pages::page_aprs(
         call,
         &html! {
@@ -356,7 +356,7 @@ struct StationsQuery {
 async fn handle_aprs_stations(
     State(state): State<HttpState>,
     Query(params): Query<StationsQuery>,
-) -> Result<Markup, StatusCode> {
+) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
     let Some(ref aprs) = state.aprs else {
         return Ok(aprs_not_enabled(call));
@@ -380,7 +380,7 @@ async fn handle_aprs_stations(
 async fn handle_aprs_track(
     State(state): State<HttpState>,
     Path(station_call): Path<String>,
-) -> Result<Markup, StatusCode> {
+) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
     let Some(ref aprs) = state.aprs else {
         return Ok(aprs_not_enabled(call));

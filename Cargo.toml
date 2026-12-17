@@ -86,7 +86,7 @@ log = "0.4"
 lru = "0.19"
 mail-builder = "1.0.0"
 mail-parser = "0.11.9"
-maud = { version = "0.27", features = ["axum"] }
+maud = { version = "0.28", features = ["axum"] }
 md-5 = "0.11"
 mime_guess = "2"
 modem-api = { path = "proto/modem", package = "modem" }

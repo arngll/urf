@@ -16,7 +16,7 @@ use axum::response::{IntoResponse, Redirect};
 use axum::routing::get;
 use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
-use maud::{Markup, PreEscaped};
+use maud::Html;
 use rand::rngs::StdRng;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
@@ -101,7 +101,7 @@ impl WebMailState {
     }
 }
 
-fn no_bbs(call: &station::Id) -> Markup {
+fn no_bbs(call: &station::Id) -> Html {
     pages::page_error(call, "This station runs no BBS")
 }
 
@@ -224,7 +224,7 @@ async fn handle_root() -> Redirect {
     Redirect::to("/webmail/login")
 }
 
-async fn handle_login_page(State(state): State<WebMailState>) -> Markup {
+async fn handle_login_page(State(state): State<WebMailState>) -> Html {
     let call = state.node_id;
     pages::page_login(&call, None)
 }
@@ -296,7 +296,7 @@ async fn handle_list(
     Mailbox { caller, bbs }: Mailbox,
     headers: HeaderMap,
     Query(params): Query<ListParams>,
-) -> Result<Markup, Error> {
+) -> Result<Html, Error> {
     let call = &state.node_id;
 
     let page = if params.page == 0 { 1 } else { params.page };
@@ -305,61 +305,48 @@ async fn handle_list(
 
     let htmx = is_htmx(&headers);
 
-    let result: Result<String, StoreError> = (|| {
-        let all = bbs.select(&message::Selection::All)?;
-        let caller_upper = caller.to_string();
+    let all = bbs.select(&message::Selection::All)?;
+    let caller_upper = caller.to_string();
 
-        let visible: Vec<&message::Header> = all
-            .iter()
-            .rev()
-            .filter(|h| type_filter.admits(h, &caller_upper))
-            .filter(|h| {
-                if filter.is_empty() {
-                    true
-                } else {
-                    let f = filter.to_ascii_uppercase();
-                    h.from.to_string().to_ascii_uppercase().contains(&f)
-                        || h.dst.to_string().to_ascii_uppercase().contains(&f)
-                }
-            })
-            .collect();
+    let visible: Vec<&message::Header> = all
+        .iter()
+        .rev()
+        .filter(|h| type_filter.admits(h, &caller_upper))
+        .filter(|h| {
+            if filter.is_empty() {
+                true
+            } else {
+                let f = filter.to_ascii_uppercase();
+                h.from.to_string().to_ascii_uppercase().contains(&f)
+                    || h.dst.to_string().to_ascii_uppercase().contains(&f)
+            }
+        })
+        .collect();
 
-        let total_count = visible.len();
-        let total_pages = if total_count == 0 {
-            1
-        } else {
-            u32::try_from(total_count.div_ceil(PAGE_SIZE)).unwrap_or(u32::MAX)
-        };
-        let page = page.min(total_pages);
-        let skip = ((page - 1) as usize) * PAGE_SIZE;
+    let total_count = visible.len();
+    let total_pages = if total_count == 0 {
+        1
+    } else {
+        u32::try_from(total_count.div_ceil(PAGE_SIZE)).unwrap_or(u32::MAX)
+    };
+    let page = page.min(total_pages);
+    let skip = ((page - 1) as usize) * PAGE_SIZE;
 
-        let page_headers: Vec<&message::Header> =
-            visible.iter().copied().skip(skip).take(PAGE_SIZE).collect();
+    let page_headers: Vec<&message::Header> =
+        visible.iter().copied().skip(skip).take(PAGE_SIZE).collect();
 
-        if htmx {
-            Ok(pages::list_content(&page_headers, page, total_pages, &params.filter, params.r#type)
-                .into_string())
-        } else {
-            Ok(pages::page_list(
-                call,
-                &page_headers,
-                page,
-                total_pages,
-                &params.filter,
-                params.r#type,
-            )
-            .into_string())
-        }
-    })();
-
-    Ok(PreEscaped(result?))
+    if htmx {
+        Ok(pages::list_content(&page_headers, page, total_pages, &params.filter, params.r#type))
+    } else {
+        Ok(pages::page_list(call, &page_headers, page, total_pages, &params.filter, params.r#type))
+    }
 }
 
 async fn handle_read(
     State(state): State<WebMailState>,
     Mailbox { mut bbs, .. }: Mailbox,
     Path(id): Path<message::Id>,
-) -> Result<Markup, Error> {
+) -> Result<Html, Error> {
     let call = &state.node_id;
     let content = match bbs.read(id)? {
         Read::Message(content) => content,
@@ -368,21 +355,16 @@ async fn handle_read(
             return Ok(pages::page_error(call, "Not authorized to read this message"));
         }
     };
-    let result: Result<String, StoreError> = (|| {
-        let att_names: Vec<String> =
-            content.header.attachments.iter().map(|a| a.name.clone()).collect();
+    let att_names: Vec<String> =
+        content.header.attachments.iter().map(|a| a.name.clone()).collect();
 
-        let visible_ids: Vec<message::Id> =
-            bbs.select(&message::Selection::All)?.iter().rev().map(|h| h.id).collect();
-        let pos = visible_ids.iter().position(|&mid| mid == id);
-        let prev_id = pos.and_then(|p| if p > 0 { Some(visible_ids[p - 1]) } else { None });
-        let next_id = pos.and_then(|p| visible_ids.get(p + 1).copied());
+    let visible_ids: Vec<message::Id> =
+        bbs.select(&message::Selection::All)?.iter().rev().map(|h| h.id).collect();
+    let pos = visible_ids.iter().position(|&mid| mid == id);
+    let prev_id = pos.and_then(|p| if p > 0 { Some(visible_ids[p - 1]) } else { None });
+    let next_id = pos.and_then(|p| visible_ids.get(p + 1).copied());
 
-        Ok(pages::page_read(call, &content.header, &content.body, &att_names, prev_id, next_id)
-            .into_string())
-    })();
-
-    Ok(PreEscaped(result?))
+    Ok(pages::page_read(call, &content.header, &content.body, &att_names, prev_id, next_id))
 }
 
 /// Serve attachment file downloads.
@@ -411,7 +393,7 @@ async fn handle_attachment(
 async fn handle_compose_page(
     State(state): State<WebMailState>,
     _caller: Caller,
-) -> Result<Markup, Error> {
+) -> Result<Html, Error> {
     Ok(pages::page_compose(&state.node_id, "", "", "", None, message::Type::Personal, ""))
 }
 
@@ -617,7 +599,7 @@ async fn handle_reply(
     State(state): State<WebMailState>,
     Mailbox { caller, mut bbs }: Mailbox,
     Path(id): Path<message::Id>,
-) -> Result<Markup, Error> {
+) -> Result<Html, Error> {
     let call = &state.node_id;
     let content = match bbs.read(id)? {
         Read::Message(content) => content,
@@ -651,7 +633,7 @@ async fn handle_forward(
     State(state): State<WebMailState>,
     Mailbox { mut bbs, .. }: Mailbox,
     Path(id): Path<message::Id>,
-) -> Result<Markup, Error> {
+) -> Result<Html, Error> {
     let call = &state.node_id;
     let content = match bbs.read(id)? {
         Read::Message(content) => content,

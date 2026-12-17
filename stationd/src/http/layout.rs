@@ -7,13 +7,13 @@
 //! Individual page modules call `base_page` with their content and any
 //! module-specific CSS.
 
-use maud::{DOCTYPE, Markup, PreEscaped, html};
+use maud::{DOCTYPE, Html, html};
 use urf::types::station;
 
 use super::style;
 
 /// Standard navigation links for the main node pages.
-fn main_nav(node_id: &station::Id) -> Markup {
+fn main_nav(node_id: &station::Id) -> Html {
     html! {
         div.nav {
             strong { (node_id) }
@@ -41,10 +41,10 @@ fn main_nav(node_id: &station::Id) -> Markup {
 pub(crate) fn base_page(
     title: &str,
     node_id: &station::Id,
-    nav: &Markup,
-    css_extra: &str,
-    body: &Markup,
-) -> Markup {
+    nav: &Html,
+    css_extra: &'static str,
+    body: &Html,
+) -> Html {
     document(title, node_id, css_extra, &html! {}, nav, body, &html! {})
 }
 
@@ -55,18 +55,18 @@ pub(crate) fn base_page(
 pub(crate) fn document(
     title: &str,
     node_id: &station::Id,
-    css_extra: &str,
-    head: &Markup,
-    nav: &Markup,
-    body: &Markup,
-    foot: &Markup,
-) -> Markup {
+    css_extra: &'static str,
+    head: &Html,
+    nav: &Html,
+    body: &Html,
+    foot: &Html,
+) -> Html {
     html! {
         (DOCTYPE)
         html {
             head {
                 title { (node_id) " - " (title) }
-                style { (PreEscaped(style::BASE_CSS)) (PreEscaped(css_extra)) }
+                style { (Html::from_already_escaped_const(style::BASE_CSS)) (Html::from_already_escaped_const(css_extra)) }
                 (head)
             }
             body {
@@ -79,6 +79,6 @@ pub(crate) fn document(
 }
 
 /// Render a page with the standard main navigation bar.
-pub(crate) fn page(title: &str, node_id: &station::Id, body: &Markup) -> Markup {
+pub(crate) fn page(title: &str, node_id: &station::Id, body: &Html) -> Html {
     base_page(title, node_id, &main_nav(node_id), "", body)
 }
