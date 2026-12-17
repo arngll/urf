@@ -81,7 +81,7 @@ jiff = { version = "0.2", features = ["serde"] }
 kdl = "6"
 keshvar = "0.7.0"
 lexopt = "0.3.2"
-libunftp = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
+libunftp = { version = "0.27", default-features = false, features = ["aws_lc_rs"] }
 log = "0.4"
 lru = "0.18"
 mail-builder = "1.0.0"

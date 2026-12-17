@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use async_trait::async_trait;
-use libunftp::ServerBuilder;
+use libunftp::{Server, ServerBuilder};
 use tokio_util::either::Either;
 use unftp_core::auth::{
     AuthenticationError, Authenticator, Credentials, Principal, UserDetail, UserDetailError,
@@ -335,36 +335,35 @@ pub async fn start_ftp_server(
 ) -> Result<urf::serve::Serving, io::Error> {
     let binding = urf::serve::Binding { tls: None, ..binding };
     let bound = urf::serve::bind(binding, "FTP").await?;
-    let authenticator = Arc::new(Auth { auth });
+    let server = Arc::new(server(messages, node_id, auth, passive_ports)?);
 
-    Ok(bound.connections(move |stream, _addr| {
-        session(server(messages.clone(), node_id, authenticator.clone(), passive_ports), stream)
-    }))
+    Ok(bound.connections(move |stream, _addr| session(server.clone(), stream)))
 }
 
 fn server(
     messages: message::Handle,
     node_id: station::Id,
-    authenticator: Arc<Auth>,
+    auth: auth::AuthService,
     passive_ports: (u16, u16),
-) -> ServerBuilder<Storage, User> {
+) -> Result<Server<Storage, User>, io::Error> {
     ServerBuilder::with_user_detail_provider(
         Box::new(move || Storage::new(messages.clone(), node_id, SystemTime::now())),
         Arc::new(UserProvider),
     )
-    .authenticator(authenticator)
+    .authenticator(Arc::new(Auth { auth }))
     .passive_ports(passive_ports.0..=passive_ports.1)
     .greeting("ubb BBS FTP server ready")
+    .build()
+    .map_err(|e| io::Error::other(e.to_string()))
 }
 
 async fn session(
-    server: ServerBuilder<Storage, User>,
+    server: Arc<Server<Storage, User>>,
     stream: urf::serve::Connection,
 ) -> Result<(), io::Error> {
     let Either::Left(stream) = stream else {
         return Err(io::Error::other("no FTP over TLS"));
     };
-    let server = server.build().map_err(|e| io::Error::other(e.to_string()))?;
     server.service(stream).await.map_err(|e| io::Error::other(e.to_string()))
 }
 
