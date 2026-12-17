@@ -186,12 +186,12 @@ fn born(
 ) -> switch::Born {
     switch::Born {
         key,
-        inbox: switch::Inbox {
+        inbox: Box::new(switch::Inbox {
             frames: crossbeam_channel::never(),
             attach: crossbeam_channel::never(),
             control: crossbeam_channel::never(),
             clear: crossbeam_channel::never(),
-        },
+        }),
         link_params: Box::new(link_params),
         origin,
         served,
@@ -265,12 +265,12 @@ fn link_thread_construction() {
     let lt = LinkThread::build(
         switch::Born {
             key,
-            inbox: switch::Inbox {
+            inbox: Box::new(switch::Inbox {
                 frames: frame_rx,
                 attach: crossbeam_channel::never(),
                 control: crossbeam_channel::never(),
                 clear: crossbeam_channel::never(),
-            },
+            }),
             link_params: Box::new(test_link_params()),
             origin: switch::Origin::Inbound {
                 via: std::vec::Vec::new(),
@@ -507,6 +507,7 @@ fn connected_with_t1(
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     deliver(&mut lt, &frame_tx, &sabm_frame());
     sent(&port_rx, "the UA");
+    lt.inbox.frames = crossbeam_channel::never();
     let now = Instant::now();
     lt.timing.timers.clear();
     lt.apply_timer_at(TimerId::T1, TimerChange::Start(after), now);
@@ -585,12 +586,12 @@ fn a_link_made_after_carrier_was_up_gets_none_of_that_time() {
 
     let born = switch::Born {
         key: lt.key,
-        inbox: switch::Inbox {
+        inbox: Box::new(switch::Inbox {
             frames: crossbeam_channel::never(),
             attach: crossbeam_channel::never(),
             control: crossbeam_channel::never(),
             clear: crossbeam_channel::never(),
-        },
+        }),
         link_params: Box::new(test_link_params()),
         origin: switch::Origin::Inbound {
             via: std::vec::Vec::new(),

@@ -287,7 +287,7 @@ impl LinkThread {
             mode: born.link_params.mode,
             link: Link::Disconnected(Disconnected),
             ctx: born.link_params.context(&born.key),
-            inbox: born.inbox,
+            inbox: *born.inbox,
             taps: switch.taps(),
             switch,
             timing: Timing {
@@ -445,6 +445,7 @@ impl LinkThread {
 pub(crate) enum Woke {
     Control(Result<switch::Control, crossbeam_channel::RecvError>),
     Attach(Result<switch::Served, crossbeam_channel::RecvError>),
+    ChannelClear,
     Frame(Result<Addressed, crossbeam_channel::RecvError>),
     Aborted,
     Session(Result<session::Request, crossbeam_channel::RecvError>),
@@ -509,6 +510,7 @@ impl LinkThread {
         crossbeam_channel::select! {
             recv(self.inbox.control) -> result => Woke::Control(result),
             recv(self.inbox.attach) -> result => Woke::Attach(result),
+            recv(self.inbox.clear) -> _ => Woke::ChannelClear,
             recv(self.inbox.frames) -> result => Woke::Frame(result),
             recv(aborts) -> _ => Woke::Aborted,
             recv(session_rx) -> result => Woke::Session(result.map(session::Request::from)),
@@ -583,7 +585,7 @@ impl LinkThread {
                 self.handle_event(Event::DisconnectRequest);
             }
             Woke::Control(Ok(switch::Control::Polled)) => self.handle_event(Event::Polled),
-            Woke::Control(Err(_)) | Woke::Attach(Err(_)) => {}
+            Woke::ChannelClear | Woke::Control(Err(_)) | Woke::Attach(Err(_)) => {}
             Woke::Attach(Ok(served)) => self.serve(served),
             Woke::Frame(Ok(frame)) => self.handle_frame(frame),
             Woke::Frame(Err(_)) => {

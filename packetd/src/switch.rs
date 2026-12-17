@@ -237,6 +237,7 @@ pub(crate) struct LinkEntry {
     pub(crate) tx: Sender<protocol::ax25::Addressed>,
     attach: Sender<Served>,
     control: Sender<Control>,
+    clear: Sender<()>,
     modulus: Modulus,
     awaits_call: bool,
 }
@@ -259,6 +260,7 @@ pub(crate) struct Inbox {
     pub(crate) frames: crossbeam_channel::Receiver<protocol::ax25::Addressed>,
     pub(crate) attach: crossbeam_channel::Receiver<Served>,
     pub(crate) control: crossbeam_channel::Receiver<Control>,
+    pub(crate) clear: crossbeam_channel::Receiver<()>,
 }
 
 impl LinkEntry {
@@ -281,16 +283,30 @@ impl LinkEntry {
         let _ = self.control.try_send(Control::Uncalled);
     }
 
-    /// An entry for a link fed by `tx`, and the receiver its thread
-    /// takes attachments on.
-    pub(crate) fn new(
-        tx: Sender<protocol::ax25::Addressed>,
-    ) -> (Self, crossbeam_channel::Receiver<Served>, crossbeam_channel::Receiver<Control>) {
+    fn channel_clear(&self) {
+        let _ = self.clear.try_send(());
+    }
+
+    pub(crate) fn new() -> (Self, Inbox) {
+        let (tx, frames) = crossbeam_channel::bounded(64);
         let (attach, attach_rx) = crossbeam_channel::bounded(4);
         let (control, control_rx) = crossbeam_channel::bounded(1);
-        let entry =
-            Self { mode: None, tx, attach, control, modulus: Modulus::Mod8, awaits_call: false };
-        (entry, attach_rx, control_rx)
+        let (clear, clear_rx) = crossbeam_channel::bounded(1);
+        let entry = Self {
+            mode: None,
+            tx,
+            attach,
+            control,
+            clear,
+            modulus: Modulus::Mod8,
+            awaits_call: false,
+        };
+        (entry, Inbox { frames, attach: attach_rx, control: control_rx, clear: clear_rx })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fed_by(tx: Sender<protocol::ax25::Addressed>) -> Self {
+        Self { tx, ..Self::new().0 }
     }
 }
 
@@ -846,6 +862,13 @@ impl Handle {
             if other != key && other.port == key.port {
                 entry.polled();
             }
+        }
+    }
+
+    pub(crate) fn channel_clear(&self, port: port::Num) {
+        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (_, entry) in table.iter().filter(|(key, _)| key.port == port) {
+            entry.channel_clear();
         }
     }
 
@@ -1719,8 +1742,8 @@ impl Handle {
         let key = heard.key;
         let mac = &self.shared.ports[&key.port];
         let mode = mac.mode_to(Some(origin.route().next().unwrap_or(key.remote)), heard.mode);
-        let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        let (entry, attach_rx, control_rx) = LinkEntry::new(link_tx.clone());
+        let (entry, inbox) = LinkEntry::new();
+        let link_tx = entry.tx.clone();
         let awaits_call = origin.admitted_by_a_text_service() && calls_at(&heard.frame).is_none();
         let entry = LinkEntry { mode, awaits_call, ..entry };
 
@@ -1745,7 +1768,7 @@ impl Handle {
         let _ = link_tx.try_send(heard.frame);
         self.request_new_link(Born {
             key,
-            inbox: Inbox { frames: link_rx, attach: attach_rx, control: control_rx },
+            inbox: Box::new(inbox),
             link_params: Box::new(Self::link_params_for(mac, &key, mode).answering(settings)),
             origin,
             served,
@@ -1877,9 +1900,8 @@ impl Handle {
         serve: fn(session::Attachment) -> Served,
     ) -> Result<session::Session, CallRefused> {
         let mac = &self.shared.ports[&key.port];
-        let (link_tx, link_rx) = crossbeam_channel::bounded(64);
         let mode = mac.mode_to(Some(route.next().unwrap_or(key.remote)), given);
-        let (entry, attach_rx, control_rx) = LinkEntry::new(link_tx);
+        let (entry, inbox) = LinkEntry::new();
         let entry = LinkEntry { mode, ..entry };
         let (attachment, session) = session::attach();
         match self.get_or_insert_link(key, entry) {
@@ -1892,7 +1914,7 @@ impl Handle {
         }
         self.request_new_link(Born {
             key,
-            inbox: Inbox { frames: link_rx, attach: attach_rx, control: control_rx },
+            inbox: Box::new(inbox),
             link_params: Box::new(tune(Self::link_params_for(mac, &key, mode))),
             origin: Origin::Outbound { route },
             served: serve(attachment),
@@ -2086,7 +2108,7 @@ pub(crate) fn run_management(rx: &crossbeam_channel::Receiver<Command>, handle: 
 /// names.
 pub(crate) struct Born {
     pub(crate) key: LinkKey,
-    pub(crate) inbox: Inbox,
+    pub(crate) inbox: Box<Inbox>,
     pub(crate) link_params: Box<LinkParams>,
     /// Whether the link answers a call or places one.
     pub(crate) origin: Origin,

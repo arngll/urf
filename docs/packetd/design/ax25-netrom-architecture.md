@@ -1571,10 +1571,16 @@ link's (urf-knn.61).  The port thread stamps each edge as it hears it,
 and `port::Mac` keeps the total (`carrier::Clock`).  A link reads the
 total at every step and moves T1's deadline, and the start of the round
 trip it is timing, forward by what has been added since its last look.
-A link thread wakes for its own work and not for an edge, so it may
-look up to a second late: T1 may then fire that much late, but never
-before the clear-channel time it was started for has passed, and a
-carrier that came and went between two looks is counted.
+However late a link looks, T1 never fires before the clear-channel time
+it was started for has passed, and a carrier that came and went between
+two looks is counted.
+
+When carrier drops, the port thread wakes the links on its port, so
+that each waits for T1 again from then (urf-knn.63).  Nothing wakes them
+when carrier rises: the next look counts it.  The wake has a channel of
+its own, one deep.  A second wake says no more than the first and may be
+dropped, but on the channel that tells a link to disconnect it could
+take the place of that word.
 
 T3 is *not* paused — it operates on minutes-scale idle supervision
 where DCD pausing is unnecessary.  Following Direwolf's approach
