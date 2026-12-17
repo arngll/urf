@@ -6,7 +6,7 @@ use mail_builder::headers::address::Address;
 use mail_builder::headers::date::Date;
 use mail_builder::headers::message_id::MessageId;
 use mail_builder::headers::text::Text;
-use mail_parser::{MessageParser, MimeHeaders};
+use mail_parser::MessageParser;
 use winnow::combinator::terminated;
 use winnow::error::ContextError;
 use winnow::prelude::*;
@@ -64,7 +64,11 @@ impl Content {
                         Some((kind, sub)) => format!("{kind}/{sub}"),
                         None => mime_guess::from_path(&name).first_or_octet_stream().to_string(),
                     };
-                    Some(urf::mail::Attachment::new(name, content_type, part.contents().to_vec()))
+                    Some(urf::mail::Attachment::new(
+                        name,
+                        content_type,
+                        part.decoded().into_owned(),
+                    ))
                 })
                 .collect(),
         }

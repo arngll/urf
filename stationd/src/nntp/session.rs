@@ -315,8 +315,8 @@ impl Session {
         let article = mail_parser::MessageParser::default().parse(&raw);
         let newsgroups = article
             .as_ref()
-            .and_then(|article| article.header("Newsgroups"))
-            .and_then(mail_parser::HeaderValue::as_text)
+            .and_then(|article| article.headers().value("Newsgroups"))
+            .and_then(|value| value.as_text())
             .unwrap_or_default()
             .trim();
         let crate::rfc822::Content { subject, body, .. } = article

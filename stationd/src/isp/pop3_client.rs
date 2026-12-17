@@ -6,7 +6,7 @@
 //! and executes the returned [`Action`] values (send commands, process
 //! received emails, close socket).
 
-use mail_parser::{Address, MessageParser};
+use mail_parser::{AddressList, MessageParser};
 
 /// POP3 client states.
 #[derive(Debug, PartialEq)]
@@ -49,9 +49,9 @@ impl ReceivedEmail {
                 stationd::rfc822::Content::unparsed(raw);
             return Self { from: String::new(), to: String::new(), subject, body, attachments };
         };
-        let address = |address: Option<&Address>| {
-            address
-                .and_then(Address::first)
+        let address = |addresses: Option<AddressList<'_>>| {
+            addresses
+                .and_then(|addresses| addresses.first())
                 .and_then(|addr| addr.address())
                 .unwrap_or_default()
                 .to_string()

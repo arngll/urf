@@ -413,7 +413,6 @@ mod tests {
         let sent = data_sent(&mut c);
         let raw = sent.strip_suffix("\r\n.\r\n").unwrap_or(&sent);
         let message = mail_parser::MessageParser::default().parse(raw).unwrap();
-        use mail_parser::MimeHeaders;
         assert_eq!(message.subject(), Some("att"));
         assert_eq!(message.body_text(0).as_deref(), Some("see attached"));
         let attachments: Vec<Attachment> = message
@@ -423,7 +422,7 @@ mod tests {
                 Attachment::new(
                     part.attachment_name().unwrap().to_string(),
                     format!("{}/{}", content_type.ctype(), content_type.subtype().unwrap_or("")),
-                    part.contents().to_vec(),
+                    part.decoded().into_owned(),
                 )
             })
             .collect();

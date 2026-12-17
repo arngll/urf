@@ -84,7 +84,7 @@ libunftp = { version = "0.27", default-features = false, features = ["aws_lc_rs"
 log = "0.4"
 lru = "0.19"
 mail-builder = "2"
-mail-parser = "0.11.9"
+mail-parser = "1"
 maud = { version = "0.28", features = ["axum"] }
 md-5 = "0.11"
 mime_guess = "2"
