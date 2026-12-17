@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use testkit::axinetd::Axinetd;
 use testkit::jnos2::{FTPUSERS, JNOS2, autoexec, jnos2_bin, mailbox_banner};
-use testkit::packetd::{Address, Bins, Packetd, Station};
-use testkit::{ChildGuard, SerialLine, Telnet, free_ports, spawn, wait_for_port, write_file};
+use testkit::packetd::{Bins, Packetd, Station};
+use testkit::{ChildGuard, SerialLine, Telnet, spawn, write_file};
 
 mod support;
 
@@ -30,14 +30,12 @@ impl Network {
         let bins = Bins::from_env();
         let jnos2 = jnos2_bin();
         let dir = tempfile::tempdir().unwrap();
-        let [kiss, modem, telnet] = free_ports::<3>();
         let mut children = Vec::new();
 
-        children.push(
-            Axinetd::serving(modem)
-                .kiss_listen("link", kiss)
-                .start(&bins, &dir.path().join("axinetd.log")),
-        );
+        let (mut axinetd, modem) =
+            Axinetd::serving().kiss_listen("link", 0).start(&bins, &dir.path().join("axinetd.log"));
+        let kiss = axinetd.bound("channel.link", Duration::from_secs(10)).port();
+        children.push(axinetd);
         let line = SerialLine::to_port(kiss, Duration::from_secs(10));
 
         let jnos = dir.path().join("jnos");
@@ -50,7 +48,6 @@ impl Network {
         std::os::unix::fs::symlink(&jnos, &at).unwrap();
         children.push(spawn(&jnos2, &["-d", at.to_str().unwrap()], &dir.path().join("jnos.log")));
 
-        let modem = Address::loopback(modem);
         let station = Station::new("N7LEM", &modem).port("kiss", "link");
         let packetd = Packetd::start(&bins, dir.path(), "packetd", &station);
         let sessions = packetd.sessions.kdl();
@@ -64,7 +61,7 @@ impl Network {
 }}
 services {{
     telnet {{
-        address tcp "127.0.0.1" {telnet}
+        address tcp "127.0.0.1" 0
     }}
     bbs {{
         address ax25 "N7LEM-1"
@@ -73,8 +70,9 @@ services {{
 "#,
             support::station(&data)
         );
-        children.push(support::stationd_up(dir.path(), &config, support::DEBUG));
-        wait_for_port("stationd", telnet, Duration::from_secs(20));
+        let mut stationd = support::stationd_up(dir.path(), &config, support::DEBUG);
+        let telnet = stationd.bound("telnet", Duration::from_secs(20)).port();
+        children.push(stationd);
         Self { dir, telnet, children, _line: line, _root: root }
     }
 

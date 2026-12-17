@@ -1312,6 +1312,11 @@ mod tests {
                 .map(|i| (i.command, i.config_path))
                 .map_err(|e| e.to_string())
         };
+        let port_file = |a: &[&str]| {
+            Invocation::parse(a.iter().map(ToString::to_string), "station.kdl").unwrap().port_file
+        };
+        assert_eq!(port_file(&["site.kdl"]), None);
+        assert_eq!(port_file(&["--port-file", "/run/a.ports"]), Some("/run/a.ports".into()));
         assert_eq!(parse(&[]), Ok((Command::Run, "station.kdl".to_owned())));
         assert_eq!(parse(&["site.kdl"]), Ok((Command::Run, "site.kdl".to_owned())));
         assert_eq!(parse(&["--check", "site.kdl"]), Ok((Command::Check, "site.kdl".to_owned())));

@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use testkit::packetd::{Bins, Ether, Packetd, Station};
-use testkit::{ChildGuard, Telnet, free_ports, wait_for_port, write_file};
+use testkit::{ChildGuard, Telnet, write_file};
 
 mod support;
 
@@ -32,7 +32,6 @@ fn conference() -> Conference {
         "vk2dot",
         &Station::new("VK2DOT", &ether.at).port("vhf", "2m"),
     );
-    let [telnet] = free_ports::<1>();
     support::ubbnode();
     let config = write_file(
         dir.path(),
@@ -43,7 +42,7 @@ fn conference() -> Conference {
 }}
 services {{
     telnet {{
-        address tcp "127.0.0.1" {telnet}
+        address tcp "127.0.0.1" 0
     }}
     chat {{
         welcome "Welcome to chat!"
@@ -58,9 +57,9 @@ services {{
             n7lem.sessions.kdl()
         ),
     );
-    let stationd = support::spawn_stationd(&config, &[], &[]);
+    let mut stationd = support::spawn_stationd(&config, &[], &[]);
     stationd.says(support::UP, WITHIN);
-    wait_for_port("stationd", telnet, WITHIN);
+    let telnet = stationd.bound("telnet", WITHIN).port();
     let url = vk2dot.sessions.url();
     Conference {
         dir,

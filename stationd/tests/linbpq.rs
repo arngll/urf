@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use testkit::axinetd::Axinetd;
 use testkit::linbpq;
 use testkit::linbpq::{Node, bpq_config, linbpq_bin};
-use testkit::packetd::{Address, Bins, Netrom, Packetd, Station};
-use testkit::{ChildGuard, Telnet, free_ports, wait_for_port, write_file};
+use testkit::packetd::{Bins, Netrom, Packetd, Station};
+use testkit::{ChildGuard, Telnet, free_ports, write_file};
 
 mod support;
 
@@ -42,14 +42,14 @@ const FORWARD_TO_BPQ: &str = r#"        forward_remote {
         }
 "#;
 
-fn station_config(data: &Path, sessions: &str, telnet: u16, bbs: &str, services: &str) -> String {
+fn station_config(data: &Path, sessions: &str, bbs: &str, services: &str) -> String {
     format!(
         r#"{}tnc {{
     address {sessions}
 }}
 services {{
     telnet {{
-        address tcp "127.0.0.1" {telnet}
+        address tcp "127.0.0.1" 0
     }}
     bbs {{
         address ax25 "N7LEM-1"
@@ -150,7 +150,7 @@ impl Network {
         let bins = Bins::from_env();
         let linbpq = linbpq_bin();
         let dir = tempfile::tempdir().unwrap();
-        let [bpq_udp, packetd_udp, linbpq_telnet, modem, ours_telnet] = free_ports::<5>();
+        let [bpq_udp, packetd_udp, linbpq_telnet] = free_ports::<3>();
         let mut children = Vec::new();
 
         let bpq = dir.path().join("linbpq");
@@ -176,14 +176,12 @@ impl Network {
             &["mail", "chat"],
         ));
 
-        children.push(
-            Axinetd::serving(modem)
-                .bind(packetd_udp)
-                .peer("2m", bpq_udp)
-                .start(&bins, &dir.path().join("axinetd.log")),
-        );
+        let (axinetd, modem) = Axinetd::serving()
+            .bind(packetd_udp)
+            .peer("2m", bpq_udp)
+            .start(&bins, &dir.path().join("axinetd.log"));
+        children.push(axinetd);
 
-        let modem = Address::loopback(modem);
         let station = Station::new("N7LEM", &modem)
             .port("udp", "2m")
             .block(&Netrom::every(5).forgetting_after(30).kdl())
@@ -195,9 +193,10 @@ impl Network {
 
         let data = dir.path().join("data");
         std::fs::create_dir_all(&data).unwrap();
-        let config = station_config(&data, &sessions, ours_telnet, setup.bbs, setup.services);
-        children.push(support::stationd_up(dir.path(), &config, support::DEBUG));
-        wait_for_port("stationd", ours_telnet, Duration::from_secs(20));
+        let config = station_config(&data, &sessions, setup.bbs, setup.services);
+        let mut stationd = support::stationd_up(dir.path(), &config, support::DEBUG);
+        let ours_telnet = stationd.bound("telnet", Duration::from_secs(20)).port();
+        children.push(stationd);
 
         Self { dir, linbpq_telnet, ours_telnet, children }
     }

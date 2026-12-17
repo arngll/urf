@@ -32,7 +32,7 @@ pub fn spawn_stationd(config: &Path, flags: &[&str], env: &[(&str, &str)]) -> Ch
     ubbnode();
     let mut args = flags.to_vec();
     args.push(config.to_str().expect("a path in UTF-8"));
-    testkit::process::spawn_with(
+    testkit::process::spawn_publishing(
         Path::new(env!("CARGO_BIN_EXE_stationd")),
         &args,
         &config.with_extension("log"),

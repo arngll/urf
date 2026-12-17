@@ -5,24 +5,24 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use testkit::packetd::{Bins, Ether, Packetd, Station};
-use testkit::{ChildGuard, Telnet, free_ports, wait_for_port};
+use testkit::{ChildGuard, Telnet};
 
 mod support;
 
 const WITHIN: Duration = Duration::from_secs(20);
 
-fn stationd(dir: &Path, tnc: &str, callers: &str, operator: u16) -> ChildGuard {
+fn stationd(dir: &Path, tnc: &str, callers: &str) -> (ChildGuard, u16) {
     let data = dir.join("data");
     for call in ["N7LEM", "KZ2X"] {
         support::add_sysop(&data, call, "s3cret");
     }
     let config = format!(
-        "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n}}\n{tnc}ttylink {{\n{callers}    operator {{\n        address tcp \"127.0.0.1\" {operator}\n        callsign \"KZ2X\"\n        slots 1\n    }}\n}}\n",
+        "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n}}\n{tnc}ttylink {{\n{callers}    operator {{\n        address tcp \"127.0.0.1\" 0\n        callsign \"KZ2X\"\n        slots 1\n    }}\n}}\n",
         data.display()
     );
-    let child = support::stationd_up(dir, &config, &[]);
-    wait_for_port("stationd", operator, WITHIN);
-    child
+    let mut child = support::stationd_up(dir, &config, &[]);
+    let operator = child.bound("ttylink.operator", WITHIN).port();
+    (child, operator)
 }
 
 struct Trusting;
@@ -102,9 +102,8 @@ fn notice_from(notice: &str, prefix: &str) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_telnet_caller_talks_to_the_operator_who_logged_in_over_ssh() {
     let dir = tempfile::tempdir().unwrap();
-    let [operator, callers] = free_ports::<2>();
-    let address = format!("    address tcp \"127.0.0.1\" {callers}\n");
-    let _stationd = stationd(dir.path(), "", &address, operator);
+    let (mut stationd, operator) = stationd(dir.path(), "", "    address tcp \"127.0.0.1\" 0\n");
+    let callers = stationd.bound("ttylink", WITHIN).port();
     assert!(logs_in(operator, "N7LEM").await.is_none(), "only the operator logs in");
 
     let mut operator = Operator::connects(operator).await;
@@ -177,9 +176,8 @@ async fn an_ax25_caller_finds_the_operator_away_then_available_then_busy() {
         "vk2dot",
         &Station::new("VK2DOT", &ether.at).port("vhf", "2m"),
     );
-    let [operator] = free_ports::<1>();
     let tnc = format!("tnc {{\n    address {}\n}}\n", n7lem.sessions.kdl());
-    let _stationd = stationd(dir.path(), &tnc, "    address ax25 \"N7LEM-4\"\n", operator);
+    let (_stationd, operator) = stationd(dir.path(), &tnc, "    address ax25 \"N7LEM-4\"\n");
     let sessions = vk2dot.sessions.url();
 
     let away = {

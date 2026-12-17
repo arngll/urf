@@ -33,8 +33,8 @@ use support::{
 };
 use testkit::linbpq;
 
-fn packetd_station(modem: u16, callsign: &str, netrom: Option<&str>) -> Station {
-    let station = Station::new(callsign, &Address::loopback(modem)).port("udp", "2m");
+fn packetd_station(modem: &Address, callsign: &str, netrom: Option<&str>) -> Station {
+    let station = Station::new(callsign, modem).port("udp", "2m");
     match netrom {
         Some(neighbor) => station
             .block(&Netrom::every(1).kdl())
@@ -77,7 +77,7 @@ fn pair_over(
 ) -> Pair {
     let dir = log_dir();
     let bins = bins();
-    let [bpq_udp, packetd_udp, telnet, modem, ether_udp] = free_ports::<5>();
+    let [bpq_udp, packetd_udp, telnet, ether_udp] = free_ports::<4>();
     let mut children = Vec::new();
 
     // What each station sends to: the relay where there is one, and
@@ -116,15 +116,14 @@ fn pair_over(
         children.push(ether.child);
     }
 
-    children.push(
-        Axinetd::serving(modem)
-            .bind(packetd_udp)
-            .peer("2m", packetd_sends_to)
-            .start(&bins, &dir.join("axinetd.log")),
-    );
+    let (axinetd, modem) = Axinetd::serving()
+        .bind(packetd_udp)
+        .peer("2m", packetd_sends_to)
+        .start(&bins, &dir.join("axinetd.log"));
+    children.push(axinetd);
 
     let packetd =
-        Packetd::start(&bins, &dir, "packetd", &packetd_station(modem, packetd_call, netrom));
+        Packetd::start(&bins, &dir, "packetd", &packetd_station(&modem, packetd_call, netrom));
     let sessions = packetd.sessions.url();
     children.push(packetd.child);
 
@@ -735,7 +734,7 @@ fn trio(bin: &Path, digi: &str) -> Trio {
 fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
     let dir = log_dir();
     let bins = bins();
-    let [bpq_udp, telnet, a_udp, a_modem, b_udp, b_modem] = free_ports::<6>();
+    let [bpq_udp, telnet, a_udp, b_udp] = free_ports::<4>();
     let mut children = Vec::new();
 
     let cfg = bpq_config(
@@ -750,21 +749,18 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
     children.push(linbpq::start(bin, &dir, &cfg, telnet, &dir.join("linbpq.log"), &[]));
 
     let mut sessions = Vec::new();
-    for (call, udp, modem, name) in
-        [("N7LEM", a_udp, a_modem, "a"), ("VK2DOT", b_udp, b_modem, "b")]
-    {
-        children.push(
-            Axinetd::serving(modem)
-                .bind(udp)
-                .peer("2m", bpq_udp)
-                .start(&bins, &dir.join(format!("axinetd-{name}.log"))),
-        );
+    for (call, udp, name) in [("N7LEM", a_udp, "a"), ("VK2DOT", b_udp, "b")] {
+        let (axinetd, modem) = Axinetd::serving()
+            .bind(udp)
+            .peer("2m", bpq_udp)
+            .start(&bins, &dir.join(format!("axinetd-{name}.log")));
+        children.push(axinetd);
         let netrom = if name == "b" { netrom_answerer } else { None };
         let packetd = Packetd::start(
             &bins,
             &dir,
             &format!("packetd-{name}"),
-            &packetd_station(modem, call, netrom),
+            &packetd_station(&modem, call, netrom),
         );
         sessions.push(packetd.sessions.url());
         children.push(packetd.child);

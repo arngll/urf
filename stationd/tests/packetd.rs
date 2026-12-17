@@ -7,7 +7,7 @@ mod support;
 
 use testkit::axinetd::Axinetd;
 use testkit::packetd::{Address, Bins, Ether, Inp3, Netrom, Packetd, Station};
-use testkit::{ChildGuard, Telnet, free_ports, wait_for_port, write_file};
+use testkit::{ChildGuard, Telnet, free_ports, write_file};
 
 fn rose_node(
     address: &'static str,
@@ -23,12 +23,11 @@ fn rose_node(
 
 /// ubbnode attached to the packetd serving sessions on `engine_port`,
 /// with chat answering on N7LEM-2, advertised as LEMCHT.
-fn station_config(data_dir: &Path, engine: &str, telnet_port: u16) -> String {
+fn station_config(data_dir: &Path, engine: &str) -> String {
     station_config_for(
         "N7LEM",
         data_dir,
         engine,
-        telnet_port,
         "",
         r#"
 chat {
@@ -46,7 +45,6 @@ fn station_config_for(
     callsign: &str,
     data_dir: &Path,
     engine: &str,
-    telnet_port: u16,
     mail: &str,
     blocks: &str,
 ) -> String {
@@ -68,7 +66,7 @@ tnc {{
 }}
 services {{
     telnet {{
-        address tcp "127.0.0.1" {telnet_port}
+        address tcp "127.0.0.1" 0
     }}
 {mail}{blocks}
 }}
@@ -148,16 +146,10 @@ impl Stations {
     /// ubbnode attached to the packetd at `engine`, `url "…"` or `unix "…"`;
     /// its telnet port.
     fn ubbnode_over(&mut self, engine: &str) -> u16 {
-        let [telnet_port] = free_ports::<1>();
         let data_dir = self.dir.path().join("data");
-        let config = write_file(
-            self.dir.path(),
-            "stationd.kdl",
-            &station_config(&data_dir, engine, telnet_port),
-        );
-        self.ubbnodes.push(support::spawn_stationd(&config, &[], &[]));
-        wait_for_port("stationd", telnet_port, Duration::from_secs(20));
-        telnet_port
+        let config =
+            write_file(self.dir.path(), "stationd.kdl", &station_config(&data_dir, engine));
+        self.stationd(&config)
     }
 
     /// A ubbnode named `callsign` attached to the packetd on `engine_port`,
@@ -169,7 +161,6 @@ impl Stations {
         mail_services: &str,
         blocks: &str,
     ) -> u16 {
-        let [telnet_port] = free_ports::<1>();
         let name = callsign.to_lowercase();
         let data_dir = self.dir.path().join(format!("{name}-data"));
         let config = write_file(
@@ -179,13 +170,17 @@ impl Stations {
                 callsign,
                 &data_dir,
                 &format!("url \"http://127.0.0.1:{engine_port}\""),
-                telnet_port,
                 mail_services,
                 blocks,
             ),
         );
-        self.ubbnodes.push(support::spawn_stationd(&config, &[], &[]));
-        wait_for_port(&format!("stationd {callsign}"), telnet_port, Duration::from_secs(20));
+        self.stationd(&config)
+    }
+
+    fn stationd(&mut self, config: &Path) -> u16 {
+        let mut stationd = support::spawn_stationd(config, &[], &[]);
+        let telnet_port = stationd.bound("telnet", Duration::from_secs(20)).port();
+        self.ubbnodes.push(stationd);
         telnet_port
     }
 
@@ -547,17 +542,17 @@ fn an_arngll_datagram_to_the_node_is_acknowledged_by_its_engine() {
 fn a_call_over_axudp_reaches_the_node_prompt() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
-    let [a_modem, b_modem, a_udp, b_udp] = free_ports::<4>();
-    for (modem, udp, peer, name) in
-        [(a_modem, a_udp, b_udp, "axinetd-a"), (b_modem, b_udp, a_udp, "axinetd-b")]
-    {
-        let log = stations.dir.path().join(format!("{name}.log"));
-        stations
-            .children
-            .push(Axinetd::serving(modem).bind(udp).peer("2m", peer).start(&stations.bin, &log));
-    }
-    let a = stations.packetd("N7LEM", "2m", &Address::loopback(a_modem), |s| s);
-    stations.packetd("VK2DOT", "2m", &Address::loopback(b_modem), |s| s);
+    let [a_udp, b_udp] = free_ports::<2>();
+    let [a_modem, b_modem] =
+        [(a_udp, b_udp, "axinetd-a"), (b_udp, a_udp, "axinetd-b")].map(|(udp, peer, name)| {
+            let log = stations.dir.path().join(format!("{name}.log"));
+            let (axinetd, modem) =
+                Axinetd::serving().bind(udp).peer("2m", peer).start(&stations.bin, &log);
+            stations.children.push(axinetd);
+            modem
+        });
+    let a = stations.packetd("N7LEM", "2m", &a_modem, |s| s);
+    stations.packetd("VK2DOT", "2m", &b_modem, |s| s);
     stations.ubbnode(a);
     let (stdout, _) = stations.call_until(
         &[

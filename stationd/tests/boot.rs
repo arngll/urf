@@ -268,14 +268,30 @@ fn stationd_serves_smtp_and_shuts_down_cleanly() {
             "    bbs {\n        smtp {\n            address tcp \"127.0.0.1\" 0\n        }\n    }\n",
         ),
     );
-    let child = spawn_stationd(&config);
-    let smtp_port = child.bound("SMTP", Duration::from_secs(10)).port();
+    let mut child = spawn_stationd(&config);
+    let smtp_port = child.bound("smtp", Duration::from_secs(10)).port();
     let mut smtp = testkit::wait::connect(smtp_port, Duration::from_secs(5));
     smtp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut greeting = [0; 64];
     let n = smtp.read(&mut greeting).unwrap();
     assert_eq!(&greeting[..n], b"220 N7LEM ubb SMTP Service Ready\r\n");
     exited_cleanly(child);
+}
+
+#[test]
+fn stationd_does_not_start_over_a_port_file_that_is_already_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(dir.path(), &in_memory(""));
+    let ports = write_file(dir.path(), "another.ports", "another's");
+    let output = testkit::process::spawn_with(
+        Path::new(env!("CARGO_BIN_EXE_stationd")),
+        &["--port-file", ports.to_str().unwrap(), config.to_str().unwrap()],
+        &dir.path().join("stationd.log"),
+        &[],
+    )
+    .wait_exit(Duration::from_secs(10));
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(std::fs::read_to_string(&ports).unwrap(), "another's");
 }
 
 fn heard_until(stream: &mut std::net::TcpStream, needle: &str) {
@@ -298,8 +314,8 @@ fn stationd_exits_on_sigterm_with_a_relay_session_holding_half_a_body() {
         dir.path(),
         &in_memory("    relay {\n        address tcp \"127.0.0.1\" 0\n    }\n    bbs {\n    }\n"),
     );
-    let child = spawn_stationd(&config);
-    let relay_port = child.bound("Relay server", Duration::from_secs(10)).port();
+    let mut child = spawn_stationd(&config);
+    let relay_port = child.bound("relay", Duration::from_secs(10)).port();
 
     let mut relay = testkit::wait::connect(relay_port, Duration::from_secs(10));
     relay.set_read_timeout(Some(Duration::from_secs(10))).unwrap();

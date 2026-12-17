@@ -15,12 +15,12 @@ use std::time::Duration;
 mod support;
 use support::ax25_listen;
 use support::{
-    Address, Axinetd, Packetd, Station, bins, free_ports, listening, log_dir, say_and_hang_up, tail,
+    Address, Axinetd, Packetd, Station, bins, listening, log_dir, say_and_hang_up, tail,
 };
 
 /// A station on one axinetd channel, at the modem on `modem`.
-fn station_on(modem: u16, callsign: &str) -> Station {
-    Station::new(callsign, &Address::loopback(modem))
+fn station_on(modem: &Address, callsign: &str) -> Station {
+    Station::new(callsign, modem)
         .block("port \"tcp\" {\n    modem \"tw\"\n    channel \"link\"\n    rate 64000\n}\n")
 }
 
@@ -28,16 +28,14 @@ fn station_on(modem: u16, callsign: &str) -> Station {
 fn a_call_crosses_two_axudp_peered_over_tcp() {
     let dir = log_dir();
     let bins = bins();
-    let [stream, a_modem, b_modem] = free_ports::<3>();
-    let _slave = Axinetd::serving(a_modem)
-        .tcp_listen("link", stream)
-        .start(&bins, &dir.join("axinetd-a.log"));
-    let _master = Axinetd::serving(b_modem)
-        .tcp_connect("link", stream)
-        .start(&bins, &dir.join("axinetd-b.log"));
+    let (mut slave, a_modem) =
+        Axinetd::serving().tcp_listen("link", 0).start(&bins, &dir.join("axinetd-a.log"));
+    let stream = slave.bound("channel.link", Duration::from_secs(10)).port();
+    let (_master, b_modem) =
+        Axinetd::serving().tcp_connect("link", stream).start(&bins, &dir.join("axinetd-b.log"));
 
-    let a = Packetd::start(&bins, &dir, "a", &station_on(a_modem, "N7LEM"));
-    let b = Packetd::start(&bins, &dir, "b", &station_on(b_modem, "VK2DOT"));
+    let a = Packetd::start(&bins, &dir, "a", &station_on(&a_modem, "N7LEM"));
+    let b = Packetd::start(&bins, &dir, "b", &station_on(&b_modem, "VK2DOT"));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(&a.sessions.url(), ax25_listen("N7LEM")));
@@ -92,10 +90,10 @@ fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
 
     let dir = log_dir();
     let bins = bins();
-    let [kiss, modem] = free_ports::<2>();
-    let _axudp =
-        Axinetd::serving(modem).kiss_listen("link", kiss).start(&bins, &dir.join("axinetd.log"));
-    let packetd = Packetd::start(&bins, &dir, "packetd", &station_on(modem, "N7LEM"));
+    let (mut axinetd, modem) =
+        Axinetd::serving().kiss_listen("link", 0).start(&bins, &dir.join("axinetd.log"));
+    let kiss = axinetd.bound("channel.link", Duration::from_secs(10)).port();
+    let packetd = Packetd::start(&bins, &dir, "packetd", &station_on(&modem, "N7LEM"));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(&packetd.sessions.url(), ax25_listen("N7LEM")));

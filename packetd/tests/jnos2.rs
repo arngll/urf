@@ -27,8 +27,8 @@ use urf::wire::calls::Ax25;
 mod support;
 use support::ax25_listen;
 use support::{
-    Address, Axinetd, Netrom, Packetd, SerialLine, Station, ax25_frames, bins, free_ports,
-    listening, log_dir, netrom_listen, spawn, station, tail, until, until_async, watch, write_file,
+    Axinetd, Netrom, Packetd, SerialLine, Station, ax25_frames, bins, listening, log_dir,
+    netrom_listen, spawn, station, tail, until, until_async, watch, write_file,
 };
 use testkit::jnos2::{FTPUSERS, JNOS2, autoexec, jnos2_bin, mailbox_banner, mailbox_prompt};
 
@@ -80,12 +80,11 @@ fn net(callsigns: &[&str], netrom: bool) -> Net {
     let mut lines = Vec::new();
     let mut modems = Vec::new();
     for call in callsigns {
-        let [kiss, modem] = free_ports::<2>();
-        children.push(
-            Axinetd::serving(modem)
-                .kiss_listen("link", kiss)
-                .start(&bins, &dir.join(format!("axinetd-{call}.log"))),
-        );
+        let (mut axinetd, modem) = Axinetd::serving()
+            .kiss_listen("link", 0)
+            .start(&bins, &dir.join(format!("axinetd-{call}.log")));
+        let kiss = axinetd.bound("channel.link", Duration::from_secs(10)).port();
+        children.push(axinetd);
         lines.push(SerialLine::to_port(kiss, Duration::from_secs(10)));
         modems.push(modem);
     }
@@ -109,7 +108,7 @@ fn net(callsigns: &[&str], netrom: bool) -> Net {
 
     let mut sessions = Vec::new();
     for (call, modem) in callsigns.iter().zip(modems) {
-        let station = Station::new(call, &Address::loopback(modem)).port("kiss", "link");
+        let station = Station::new(call, &modem).port("kiss", "link");
         let station = if netrom {
             station
                 .block(&Netrom::every(1).kdl())

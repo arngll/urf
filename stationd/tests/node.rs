@@ -12,7 +12,7 @@ use urf::types::message;
 
 mod support;
 use support::*;
-use testkit::{ChildGuard, Telnet, free_ports, wait_for_port};
+use testkit::{ChildGuard, Telnet};
 
 struct Ports {
     telnet: u16,
@@ -21,19 +21,18 @@ struct Ports {
 }
 
 fn the_station(dir: &Path) -> (ChildGuard, Ports) {
-    let [telnet, pop3, relay] = free_ports::<3>();
     let data = dir.join("data");
     let config = format!(
         r#"{}services {{
     telnet {{
-        address tcp "127.0.0.1" {telnet}
+        address tcp "127.0.0.1" 0
     }}
     relay {{
-        address tcp "127.0.0.1" {relay}
+        address tcp "127.0.0.1" 0
     }}
     bbs {{
         pop3 {{
-            address tcp "127.0.0.1" {pop3}
+            address tcp "127.0.0.1" 0
         }}
     }}
 }}
@@ -41,11 +40,10 @@ fn the_station(dir: &Path) -> (ChildGuard, Ports) {
         station(&data)
     );
     std::fs::create_dir_all(&data).unwrap();
-    let child = stationd_up(dir, &config, DEBUG);
-    for port in [telnet, pop3, relay] {
-        wait_for_port("stationd", port, WITHIN);
-    }
-    (child, Ports { telnet, pop3, relay })
+    let mut child = stationd_up(dir, &config, DEBUG);
+    let mut port = |service: &str| child.bound(service, WITHIN).port();
+    let ports = Ports { telnet: port("telnet"), pop3: port("pop3"), relay: port("relay") };
+    (child, ports)
 }
 
 #[test]

@@ -19,7 +19,6 @@ fn a_position_heard_on_the_air_is_in_the_station_database_ubbnode_reads() {
     let sending =
         Packetd::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
 
-    let [serve] = testkit::free_ports::<1>();
     let config = write_file(
         &dir,
         "aprsd.kdl",
@@ -29,7 +28,7 @@ daemon {{
     address url "{}"
 }}
 serve {{
-    address tcp "127.0.0.1" {serve}
+    address tcp "127.0.0.1" 0
 }}
 aprs {{
     id "N7LEM-9"
@@ -38,13 +37,13 @@ aprs {{
             hearing.sessions.url()
         ),
     );
-    let aprsd = testkit::process::spawn_with(
+    let mut aprsd = testkit::process::spawn_publishing(
         Path::new(env!("CARGO_BIN_EXE_aprsd")),
         &[config.to_str().unwrap()],
         &dir.join("aprsd.log"),
         &[("RUST_LOG", "debug")],
     );
-    aprsd.says("aprsd is serving ubbnode", Duration::from_secs(10));
+    let serve = aprsd.bound("aprs", Duration::from_secs(10)).port();
 
     send_position(&bins, &sending.sessions.url());
 
@@ -121,7 +120,6 @@ fn aprsd_hears_again_once_packetd_restarts() {
     let sending =
         Packetd::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
 
-    let [serve] = testkit::free_ports::<1>();
     let config = write_file(
         &dir,
         "aprsd.kdl",
@@ -131,7 +129,7 @@ daemon {{
     address unix "{}"
 }}
 serve {{
-    address tcp "127.0.0.1" {serve}
+    address tcp "127.0.0.1" 0
 }}
 aprs {{
     id "N7LEM-9"
@@ -140,13 +138,13 @@ aprs {{
             socket.display()
         ),
     );
-    let aprsd = testkit::process::spawn_with(
+    let mut aprsd = testkit::process::spawn_publishing(
         Path::new(env!("CARGO_BIN_EXE_aprsd")),
         &[config.to_str().unwrap()],
         &dir.join("aprsd.log"),
         &[("RUST_LOG", "debug")],
     );
-    aprsd.says("aprsd is serving ubbnode", Duration::from_secs(10));
+    let serve = aprsd.bound("aprs", Duration::from_secs(10)).port();
     send_position(&bins, &sending.sessions.url());
     heard(serve, "W1AW", 1, &aprsd);
 

@@ -8,14 +8,13 @@ fn a_child_keeps_its_streams_apart_and_its_log_whole() {
     let log = dir.path().join("sh.log");
     let child = spawn_with(
         Path::new("sh"),
-        &["-c", "echo told; echo said >&2; echo 'x is listening on 127.0.0.1:4242 now'"],
+        &["-c", "echo told; echo said >&2; echo 'x is ready now'"],
         &log,
         &[],
     );
     assert_eq!(child.name(), "sh");
-    assert_eq!(child.bound("x", Duration::from_secs(5)), "127.0.0.1:4242".parse().unwrap());
-    assert_eq!(child.says("x is", Duration::from_secs(5)), " listening on 127.0.0.1:4242 now");
-    assert_eq!(child.told(), "told\nx is listening on 127.0.0.1:4242 now\n");
+    assert_eq!(child.says("x is", Duration::from_secs(5)), " ready now");
+    assert_eq!(child.told(), "told\nx is ready now\n");
     // stderr has a reader of its own, which may not have taken
     // "said" by the time stdout's last line is seen.
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -89,12 +88,36 @@ fn a_child_that_never_says_it_fails_the_test() {
     child.says("ready", Duration::from_millis(50));
 }
 
+const PUBLISHES_X: &str =
+    r#"echo started; echo '[{"service":"x","address":"127.0.0.1:4242"}]' > "$1"; sleep 5"#;
+
 #[test]
-#[should_panic(expected = "true did not say what it bound for x within 50ms; it said:\n")]
-fn a_child_that_never_says_what_it_bound_fails_the_test() {
+fn a_child_is_asked_where_a_service_it_published_is() {
     let dir = tempfile::tempdir().unwrap();
-    let child = spawn_with(Path::new("true"), &[], &dir.path().join("true.log"), &[]);
-    child.bound("x", Duration::from_millis(50));
+    let log = dir.path().join("sh.log");
+    std::fs::write(dir.path().join("sh.ports"), "an earlier run's").unwrap();
+    let mut child = spawn_publishing(Path::new("sh"), &["-c", PUBLISHES_X], &log, &[]);
+    assert_eq!(child.bound("x", Duration::from_secs(5)), "127.0.0.1:4242".parse().unwrap());
+}
+
+#[test]
+#[should_panic(
+    expected = "sh bound no y; it bound [{\"service\":\"x\",\"address\":\"127.0.0.1:4242\"}]"
+)]
+fn asking_for_a_service_a_child_did_not_bind_fails_the_test() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("sh.log");
+    let mut child = spawn_publishing(Path::new("sh"), &["-c", PUBLISHES_X], &log, &[]);
+    child.bound("y", Duration::from_secs(5));
+}
+
+#[test]
+#[should_panic(expected = "sh did not publish what it bound for x: ")]
+fn a_child_that_exits_before_it_publishes_fails_the_test_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("sh.log");
+    let mut child = spawn_publishing(Path::new("sh"), &["-c", "exit 3"], &log, &[]);
+    child.bound("x", Duration::from_secs(60));
 }
 
 #[test]

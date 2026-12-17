@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use testkit::{ChildGuard, free_ports, wait_for_port, write_file};
+use testkit::{ChildGuard, write_file};
 
 mod support;
 
@@ -24,48 +24,46 @@ struct Ports {
     http: u16,
 }
 
-fn config(data: &Path, ports: &Ports) -> String {
+fn config(data: &Path) -> String {
     format!(
         r#"station {{
     id "N7LEM"
-    storage "{data}"
+    storage "{}"
 }}
 services {{
-    ssh {{ address tcp "127.0.0.1" {ssh} }}
-    http {{ address tcp "127.0.0.1" {http} }}
-    finger {{ address tcp "127.0.0.1" {finger} }}
-    relay {{ address tcp "127.0.0.1" {relay} }}
+    ssh {{ address tcp "127.0.0.1" 0 }}
+    http {{ address tcp "127.0.0.1" 0 }}
+    finger {{ address tcp "127.0.0.1" 0 }}
+    relay {{ address tcp "127.0.0.1" 0 }}
     bbs {{
-        smtp {{ address tcp "127.0.0.1" {smtp} }}
-        pop3 {{ address tcp "127.0.0.1" {pop3} }}
-        imap {{ address tcp "127.0.0.1" {imap} }}
-        nntp {{ address tcp "127.0.0.1" {nntp} }}
-        ftp {{ address tcp "127.0.0.1" {ftp} }}
+        smtp {{ address tcp "127.0.0.1" 0 }}
+        pop3 {{ address tcp "127.0.0.1" 0 }}
+        imap {{ address tcp "127.0.0.1" 0 }}
+        nntp {{ address tcp "127.0.0.1" 0 }}
+        ftp {{ address tcp "127.0.0.1" 0 }}
     }}
 }}
 "#,
-        data = data.display(),
-        ssh = ports.ssh,
-        http = ports.http,
-        finger = ports.finger,
-        relay = ports.relay,
-        smtp = ports.smtp,
-        pop3 = ports.pop3,
-        imap = ports.imap,
-        nntp = ports.nntp,
-        ftp = ports.ftp,
+        data.display()
     )
 }
 
 fn stationd(dir: &Path) -> (ChildGuard, Ports) {
-    let [smtp, pop3, imap, nntp, ftp, finger, relay, ssh, http] = free_ports::<9>();
-    let ports = Ports { smtp, pop3, imap, nntp, ftp, finger, relay, ssh, http };
     let data = dir.join("data");
     support::add_sysop(&data, "N7LEM", "s3cret");
-    let child = support::stationd_up(dir, &config(&data, &ports), &[]);
-    for port in [smtp, pop3, imap, nntp, ftp, finger, relay, ssh, http] {
-        wait_for_port("stationd", port, WITHIN);
-    }
+    let mut child = support::stationd_up(dir, &config(&data), &[]);
+    let mut port = |service: &str| child.bound(service, WITHIN).port();
+    let ports = Ports {
+        smtp: port("smtp"),
+        pop3: port("pop3"),
+        imap: port("imap"),
+        nntp: port("nntp"),
+        ftp: port("ftp"),
+        finger: port("finger"),
+        relay: port("relay"),
+        ssh: port("ssh"),
+        http: port("http"),
+    };
     (child, ports)
 }
 
@@ -263,29 +261,27 @@ async fn certificate(port: u16) -> Vec<u8> {
 #[test]
 fn every_binding_that_presents_the_station_certificate_presents_the_same_one() {
     let dir = tempfile::tempdir().unwrap();
-    let [telnet, smtp] = free_ports::<2>();
     let config = write_file(
         dir.path(),
         "stationd.kdl",
-        &format!(
-            r#"station {{
+        r#"station {
     id "N7LEM"
     storage ":memory:"
-}}
-tls {{
+}
+tls {
     auto_cert #true
-}}
-services {{
-    telnet {{ address tcp "127.0.0.1" {telnet} {{ tls {{}} }} }}
-    bbs {{
-        smtp {{ address tcp "127.0.0.1" {smtp} {{ tls {{}} }} }}
-    }}
-}}
-"#
-        ),
+}
+services {
+    telnet { address tcp "127.0.0.1" 0 { tls {} } }
+    bbs {
+        smtp { address tcp "127.0.0.1" 0 { tls {} } }
+    }
+}
+"#,
     );
-    let child = support::spawn_stationd(&config, &[], &[]);
-    child.says(support::UP, WITHIN);
+    let mut child = support::spawn_stationd(&config, &[], &[]);
+    let telnet = child.bound("telnet", WITHIN).port();
+    let smtp = child.bound("smtp", WITHIN).port();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let (telnet, smtp) =
         runtime.block_on(async { (certificate(telnet).await, certificate(smtp).await) });

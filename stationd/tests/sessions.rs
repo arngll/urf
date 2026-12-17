@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 mod support;
 
 use testkit::packetd::{Bins, Ether, Packetd, Station};
-use testkit::{ChildGuard, Telnet, free_ports, wait_for_port};
+use testkit::{ChildGuard, Telnet};
 
 const WITHIN: Duration = Duration::from_secs(20);
+const ANY_PORT: &str = "tcp \"127.0.0.1\" 0";
 
 fn fixture() -> &'static Path {
     static FIXTURE: OnceLock<PathBuf> = OnceLock::new();
@@ -100,9 +101,9 @@ fn from<'a>(heard: &'a str, start: &str) -> &'a str {
 #[test]
 fn a_raw_mode_set_after_a_prompt_takes_the_bytes_after_its_offset_as_they_came() {
     let dir = tempfile::tempdir().unwrap();
-    let [port] = free_ports::<1>();
-    let address = format!("tcp \"127.0.0.1\" {port}");
-    let (_stationd, _) = stationd(dir.path(), in_memory(), &spawned("RAW", "raw", "tty", &address));
+    let (mut stationd, _) =
+        stationd(dir.path(), in_memory(), &spawned("RAW", "raw", "tty", ANY_PORT));
+    let port = stationd.bound("RAW", WITHIN).port();
 
     let mut caller = Caller::logged_in(port, "W1AW");
     caller.until(b"offset 0\n");
@@ -114,10 +115,9 @@ fn a_raw_mode_set_after_a_prompt_takes_the_bytes_after_its_offset_as_they_came()
 #[test]
 fn every_tty_call_on_a_socket_session_is_a_failed_precondition() {
     let dir = tempfile::tempdir().unwrap();
-    let [port] = free_ports::<1>();
-    let address = format!("tcp \"127.0.0.1\" {port}");
-    let (_stationd, _) =
-        stationd(dir.path(), in_memory(), &spawned("SOCK", "refused", "socket", &address));
+    let (mut stationd, _) =
+        stationd(dir.path(), in_memory(), &spawned("SOCK", "refused", "socket", ANY_PORT));
+    let port = stationd.bound("SOCK", WITHIN).port();
 
     let mut caller = Caller::logged_in(port, "W1AW");
     let heard = caller.until(b"drain FailedPrecondition\n");
@@ -153,16 +153,15 @@ fn a_telnet_caller_and_an_ax25_caller_each_reach_a_process_of_their_own() {
         "vk2dot",
         &Station::new("VK2DOT", &ether.at).port("vhf", "2m"),
     );
-    let [port] = free_ports::<1>();
     let station = format!(
         "station {{\n    id \"N7LEM\"\n    storage \":memory:\"\n}}\ntnc {{\n    address {}\n}}\n",
         n7lem.sessions.kdl()
     );
-    let addresses = format!("ax25 \"N7LEM-5\"\n        address tcp \"127.0.0.1\" {port}");
-    let (_stationd, config) =
+    let addresses = format!("ax25 \"N7LEM-5\"\n        address {ANY_PORT}");
+    let (mut stationd, config) =
         stationd(dir.path(), &station, &spawned("ECHO", "echo", "tty", &addresses));
     let config = std::path::absolute(&config).unwrap();
-    wait_for_port("stationd", port, WITHIN);
+    let port = stationd.bound("ECHO", WITHIN).port();
 
     let mut telnet = Telnet::connect(port, WITHIN);
     telnet.expect("user: ", WITHIN);
@@ -238,18 +237,18 @@ fn a_telnet_caller_and_an_ax25_caller_reach_the_node_at_once_in_two_ubbnode_proc
         "vk2dot",
         &Station::new("VK2DOT", &ether.at).port("vhf", "2m"),
     );
-    let [telnet_port, listing_port] = free_ports::<2>();
     let station = format!(
         "station {{\n    id \"N7LEM\"\n    storage \":memory:\"\n}}\ntnc {{\n    address {}\n}}\n",
         n7lem.sessions.kdl()
     );
     let services = format!(
-        "    telnet {{\n        address tcp \"127.0.0.1\" {telnet_port}\n    }}\n{}",
-        spawned("LIST", "sessions", "socket", &format!("tcp \"127.0.0.1\" {listing_port}"))
+        "    telnet {{\n        address {ANY_PORT}\n    }}\n{}",
+        spawned("LIST", "sessions", "socket", ANY_PORT)
     );
     support::ubbnode();
-    let (_stationd, _) = stationd(dir.path(), &station, &services);
-    wait_for_port("stationd", telnet_port, WITHIN);
+    let (mut stationd, _) = stationd(dir.path(), &station, &services);
+    let telnet_port = stationd.bound("telnet", WITHIN).port();
+    let listing_port = stationd.bound("LIST", WITHIN).port();
 
     let mut telnet = Telnet::connect(telnet_port, WITHIN);
     telnet.expect("user: ", WITHIN);
