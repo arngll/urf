@@ -10,7 +10,6 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
@@ -78,7 +77,7 @@ async fn tnc_emu_loop(
     config: Port,
     address: urf::dial::Address,
 ) -> Result<(), Error> {
-    let pty = AsyncFd::with_interest(master, Interest::READABLE | Interest::WRITABLE)?;
+    let pty = unsafe { AsyncFd::register(master) }.map_err(std::io::Error::from)?;
     let client = packetd::dial(&address).await;
     let (hearing, mut heard) = mpsc::channel(QUEUE);
     let (placing, mut placed) = mpsc::channel(4);

@@ -34,7 +34,7 @@ impl Master {
     pub(super) fn new(fd: OwnedFd) -> io::Result<Self> {
         let flags = rustix::fs::fcntl_getfl(&fd)?;
         rustix::fs::fcntl_setfl(&fd, flags | rustix::fs::OFlags::NONBLOCK)?;
-        Ok(Self(AsyncFd::new(fd)?))
+        Ok(Self(unsafe { AsyncFd::register(fd) }?))
     }
 }
 

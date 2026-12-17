@@ -10,7 +10,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustls::ServerConfig;
+use rustls::crypto::aws_lc_rs;
+use rustls::{ClientConfig, ConfigBuilder, ServerConfig, WantsVerifier};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::net::TcpStream;
@@ -132,12 +133,22 @@ pub fn generate_self_signed(hostname: &str) -> Result<TlsState, TlsError> {
     build_tls_state(vec![cert_der], key_der)
 }
 
+pub fn server() -> Result<ConfigBuilder<ServerConfig, WantsVerifier>, rustls::Error> {
+    ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+}
+
+pub fn client() -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, rustls::Error> {
+    ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+}
+
 /// Build a [`TlsState`] from a certificate chain and private key.
 fn build_tls_state(
     certs: Vec<CertificateDer<'static>>,
     key: PrivateKeyDer<'static>,
 ) -> Result<TlsState, TlsError> {
-    let config = ServerConfig::builder().with_no_client_auth().with_single_cert(certs, key)?;
+    let config = server()?.with_no_client_auth().with_single_cert(certs, key)?;
 
     Ok(TlsState { acceptor: TlsAcceptor::from(Arc::new(config)) })
 }
@@ -230,7 +241,8 @@ pub mod testing {
     use tokio_rustls::TlsConnector;
 
     pub fn trust_anything() -> TlsConnector {
-        let config = rustls::ClientConfig::builder()
+        let config = super::client()
+            .unwrap()
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(NoVerify))
             .with_no_client_auth();

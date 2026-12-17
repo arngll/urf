@@ -47,7 +47,7 @@ pub fn start_isp_gateway(
     messages: urf::store::message::Handle,
     forward: Option<urf::mail::forward::Handle>,
     cancel: CancellationToken,
-) -> JoinHandle<()> {
+) -> Result<JoinHandle<()>, rustls::Error> {
     if let Some(smtp) = &config.smtp {
         log::info!("ISP gateway: sending by SMTP through {}:{}", smtp.host, smtp.port);
     }
@@ -60,9 +60,9 @@ pub fn start_isp_gateway(
         );
     }
 
-    let tls = client_connector();
+    let tls = client_connector()?;
     let clock = urf::types::time::Clock::system();
-    tokio::spawn(async move {
+    Ok(tokio::spawn(async move {
         let interval = config.poll_interval;
         loop {
             if let Some(pop3) = &config.pop3 {
@@ -97,17 +97,16 @@ pub fn start_isp_gateway(
                 () = tokio::time::sleep(interval) => {}
             }
         }
-    })
+    }))
 }
 
 /// Maximum line length accepted from a POP3/SMTP server.
 const MAX_ISP_LINE_LEN: usize = 4096;
 
-fn client_connector() -> TlsConnector {
+fn client_connector() -> Result<TlsConnector, rustls::Error> {
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-    let config =
-        rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
-    TlsConnector::from(Arc::new(config))
+    let config = urf::tls::client()?.with_root_certificates(roots).with_no_client_auth();
+    Ok(TlsConnector::from(Arc::new(config)))
 }
 
 trait Wire: AsyncRead + AsyncWrite + Send + Unpin {}

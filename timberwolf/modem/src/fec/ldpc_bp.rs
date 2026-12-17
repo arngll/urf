@@ -176,8 +176,7 @@ impl BpDecoder {
             let mut min2 = f32::INFINITY;
             let mut min1_idx = 0;
 
-            for idx in start..end {
-                let msg = self.v2c[idx];
+            for (idx, &msg) in (start..end).zip(&self.v2c[start..end]) {
                 if msg < 0.0 {
                     total_sign = -total_sign;
                 }

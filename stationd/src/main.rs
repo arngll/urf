@@ -159,7 +159,7 @@ async fn main() -> anyhow::Result<()> {
         stores: &stores,
         monitor: &monitor,
     };
-    let (forward, running) = services::start(&station, &cancel);
+    let (forward, running) = services::start(&station, &cancel)?;
     let calls = session::call::Calls::new(packetd.clone(), own_callsigns(sc, &destinations));
     std::fs::create_dir_all(&sc.storage.data_dir)?;
     let publisher = hub::Publisher::bind(&format!(
