@@ -2621,6 +2621,20 @@ fn a_session_that_aborts_is_closed_at_once_and_what_it_wrote_is_not_waited_for()
 }
 
 #[test]
+fn an_abort_comes_before_what_the_session_had_queued() {
+    for _ in 0..32 {
+        let (mut lt, _frame_tx, port_rx, session) = connected_with_session();
+        let (_reader, writer) = session.split();
+        writer.try_send(Pid::NoLayer3, Bytes::from_static(b"unsent")).unwrap();
+        writer.abort(None);
+
+        let woke = lt.poll().expect("the abort wakes the link");
+        assert!(lt.step(woke, Instant::now()));
+        assert_eq!(controls(&port_rx), vec![disc()]);
+    }
+}
+
+#[test]
 fn a_text_circuit_that_aborts_on_a_link_layer3_uses_closes_at_once_without_disc() {
     let (mut lt, frame_tx, port_rx, session, mut router) = shared_link();
     for ns in 1..9u8 {
