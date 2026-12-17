@@ -162,7 +162,7 @@ impl russh::server::Handler for Caller {
             .map(str::trim)
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
             .filter_map(|line| russh::keys::PublicKey::from_openssh(line).ok())
-            .any(|key| &key == presented.public_key);
+            .any(|key| key.key_data() == presented.public_key.key_data());
         if known {
             Ok(self.accepted(operator))
         } else {
