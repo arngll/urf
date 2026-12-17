@@ -18,7 +18,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use russh_sftp::protocol::{
-    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Status, StatusCode, Version,
+    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, Status, StatusCode,
+    Version,
 };
 
 use urf::store::message;
@@ -41,7 +42,7 @@ pub struct SftpSession {
     /// Authenticated user's callsign.
     operator: station::Callsign,
     /// Open handles, keyed by handle string.
-    handles: HashMap<String, OpenHandle>,
+    handles: HashMap<SftpHandle, OpenHandle>,
     /// Monotonic handle ID counter.
     next_handle: u64,
 }
@@ -66,10 +67,10 @@ impl SftpSession {
         }
     }
 
-    fn alloc_handle(&mut self) -> String {
+    fn alloc_handle(&mut self) -> SftpHandle {
         let h = self.next_handle;
         self.next_handle += 1;
-        format!("h{h}")
+        format!("h{h}").into()
     }
 
     fn dir_attrs() -> FileAttributes {
@@ -152,19 +153,19 @@ impl russh_sftp::server::Handler for SftpSession {
         Ok(Version::new())
     }
 
-    async fn close(&mut self, id: u32, handle: String) -> Result<Status, Self::Error> {
+    async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, Self::Error> {
         self.handles.remove(&handle);
         Ok(Self::ok_status(id))
     }
 
     async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, Self::Error> {
         let entries = self.build_dir_entries(Path::new(&path))?;
-        let handle_str = self.alloc_handle();
-        self.handles.insert(handle_str.clone(), OpenHandle::Dir { entries, done: false });
-        Ok(Handle { id, handle: handle_str })
+        let handle = self.alloc_handle();
+        self.handles.insert(handle.clone(), OpenHandle::Dir { entries, done: false });
+        Ok(Handle { id, handle })
     }
 
-    async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, Self::Error> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, Self::Error> {
         let state = self.handles.get_mut(&handle).ok_or(StatusCode::Failure)?;
         match state {
             OpenHandle::Dir { entries, done } => {
@@ -215,7 +216,7 @@ impl russh_sftp::server::Handler for SftpSession {
         Ok(Attrs { id, attrs })
     }
 
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, Self::Error> {
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
         let state = self.handles.get(&handle).ok_or(StatusCode::Failure)?;
         let attrs = match state {
             OpenHandle::Dir { .. } => Self::dir_attrs(),
@@ -251,15 +252,15 @@ impl russh_sftp::server::Handler for SftpSession {
         )
         .map_err(Self::refused)?;
 
-        let handle_str = self.alloc_handle();
-        self.handles.insert(handle_str.clone(), OpenHandle::File { data });
-        Ok(Handle { id, handle: handle_str })
+        let handle = self.alloc_handle();
+        self.handles.insert(handle.clone(), OpenHandle::File { data });
+        Ok(Handle { id, handle })
     }
 
     async fn read(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         len: u32,
     ) -> Result<Data, Self::Error> {
@@ -282,7 +283,7 @@ impl russh_sftp::server::Handler for SftpSession {
     async fn write(
         &mut self,
         _id: u32,
-        _handle: String,
+        _handle: SftpHandle,
         _offset: u64,
         _data: Vec<u8>,
     ) -> Result<Status, Self::Error> {
@@ -327,7 +328,7 @@ impl russh_sftp::server::Handler for SftpSession {
     async fn fsetstat(
         &mut self,
         _id: u32,
-        _handle: String,
+        _handle: SftpHandle,
         _attrs: FileAttributes,
     ) -> Result<Status, Self::Error> {
         Err(StatusCode::PermissionDenied)

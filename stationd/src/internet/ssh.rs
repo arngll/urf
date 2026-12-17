@@ -151,7 +151,7 @@ impl russh::server::Handler for Caller {
     async fn auth_publickey(
         &mut self,
         user: &str,
-        public_key: &russh::keys::PublicKey,
+        presented: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
         let Some(operator) = self.admits(user) else {
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
@@ -162,7 +162,7 @@ impl russh::server::Handler for Caller {
             .map(str::trim)
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
             .filter_map(|line| russh::keys::PublicKey::from_openssh(line).ok())
-            .any(|key| &key == public_key);
+            .any(|key| &key == presented.public_key);
         if known {
             Ok(self.accepted(operator))
         } else {
