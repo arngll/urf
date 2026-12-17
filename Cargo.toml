@@ -99,7 +99,7 @@ opentelemetry_sdk = { version = "0.33", features = ["rt-tokio", "metrics", "logs
 packet-api = { path = "proto/packet", package = "packet" }
 percent-encoding = "2"
 port-file = "0.1"
-prometheus-client = "0.25"
+prometheus-client = "0.26"
 proptest = "1.11.0"
 prost = "0.14"
 prost-types = "0.14"
