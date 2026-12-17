@@ -1310,7 +1310,7 @@ by `NaksBounded` (516). No property counts NAKs per gap.
 **Design doc.**
 
 - `arch:1803-1806` matches the code.
-- `docs/packetd/interop-gaps.md:160-161` credits JNOS2's `naksent` with
+- `docs/packetd/interop-gaps.md`, until 2026-12-17, credited JNOS2's `naksent` with
   "NAK flood prevention", which ukza does not do.
 
 **`netrom1.pdf`.** It says only that "Selective NAKing is supported"
