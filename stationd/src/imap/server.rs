@@ -983,6 +983,19 @@ mod tests {
     }
 
     #[test]
+    fn build_fetch_internal_date_is_when_the_message_was_made_to_the_second() {
+        let dated = |created: &str| {
+            let mut msg = test_msg(10);
+            msg.header.created = created.parse().unwrap();
+            let items =
+                build_fetch_response(&msg, None, &[FetchItem::InternalDate], false, &node());
+            format!("{items:?}")
+        };
+        assert_eq!(dated("2026-12-17T01:34:05.678Z"), "[InternalDate(2026-12-17T01:34:05+00:00)]");
+        assert_eq!(dated("1970-01-01T00:00:00Z"), "[InternalDate(1970-01-01T00:00:00+00:00)]");
+    }
+
+    #[test]
     fn build_fetch_uid_mode_always_includes_uid() {
         let msg = test_msg(42);
         // Request only flags, but uid_mode=true should append UID.
