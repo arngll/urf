@@ -386,3 +386,27 @@ async fn an_ftp_binding_with_tls_lists_only_over_tls_by_pasv_and_by_epsv() {
         assert_eq!(ftp.reply().await.split(' ').next(), Some("226"), "{command}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_registered_ssh_key_logs_its_owner_in_whatever_its_comment_says() {
+    use russh::keys::PrivateKey;
+    use russh::keys::ssh_key::private::Ed25519Keypair;
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    support::add_sysop(&data, "N7LEM", "s3cret");
+    let registered = PrivateKey::from(Ed25519Keypair::from_seed(&[1; 32]));
+    let stranger = PrivateKey::from(Ed25519Keypair::from_seed(&[2; 32]));
+    let line = format!("{} hiram@shack", registered.public_key().to_openssh().unwrap().trim_end());
+    let identities = urf::identity::store::Handle::open(&data.join("identity.db")).unwrap();
+    identities.update(&urf::test_util::who("N7LEM"), move |record| record.ssh_keys = line).unwrap();
+    let mut child = support::stationd_up(dir.path(), &config(&data), &[]);
+    let at = child.bound("ssh", WITHIN);
+    let mut admitted = Vec::new();
+    for key in [registered, stranger] {
+        let config = Arc::new(russh::client::Config::default());
+        let mut caller = russh::client::connect(config, at, Trusting).await.unwrap();
+        let key = russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key), None);
+        admitted.push(caller.authenticate_publickey("N7LEM", key).await.unwrap().success());
+    }
+    assert_eq!(admitted, [true, false]);
+}
