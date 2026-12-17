@@ -398,7 +398,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.nntp` | block | none | An NNTP listener; the listener keys. |
 | `services.bbs.imap` | block | none | An IMAP listener; the listener keys. |
 | `services.bbs.ftp` | block | none | An FTP listener. |
-| `services.bbs.ftp.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
+| `services.bbs.ftp.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`.  With a `tls` block the client connects in the clear and asks for TLS with `AUTH TLS` (explicit FTPS); until it has, no user name or password is taken, and no file or listing is sent except over TLS, by a data connection that resumes the control connection's TLS session.  Implicit FTPS (`ftps://`, port 990) is not served. |
 | `services.bbs.ftp.passive_ports` | two integers | `49152 65535` | The passive data port range. |
 | `services.bbs.abtp` | block | none | Answer ABTP forwarding partners. |
 | `services.bbs.abtp.address` | an address kind, repeats | none | Where ABTP answers; the address kinds. |

@@ -22,6 +22,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use async_trait::async_trait;
+use libunftp::options::FtpsRequired;
 use libunftp::{Server, ServerBuilder};
 use tokio_util::either::Either;
 use unftp_core::auth::{
@@ -36,6 +37,7 @@ use urf::store::message;
 use urf::types::station;
 
 use urf::auth;
+use urf::tls::TlsState;
 
 // ── User ─────────────────────────────────────────────────────────
 
@@ -333,9 +335,10 @@ pub async fn start_ftp_server(
     node_id: station::Id,
     messages: message::Handle,
 ) -> Result<urf::serve::Serving, io::Error> {
+    let tls = binding.tls.clone();
     let binding = urf::serve::Binding { tls: None, ..binding };
     let bound = urf::serve::bind(binding, "FTP").await?;
-    let server = Arc::new(server(messages, node_id, auth, passive_ports)?);
+    let server = Arc::new(server(messages, node_id, auth, passive_ports, tls.as_ref())?);
 
     Ok(bound.connections(move |stream, _addr| session(server.clone(), stream)))
 }
@@ -345,16 +348,22 @@ fn server(
     node_id: station::Id,
     auth: auth::AuthService,
     passive_ports: (u16, u16),
+    tls: Option<&TlsState>,
 ) -> Result<Server<Storage, User>, io::Error> {
-    ServerBuilder::with_user_detail_provider(
+    let server = ServerBuilder::with_user_detail_provider(
         Box::new(move || Storage::new(messages.clone(), node_id, SystemTime::now())),
         Arc::new(UserProvider),
     )
     .authenticator(Arc::new(Auth { auth }))
     .passive_ports(passive_ports.0..=passive_ports.1)
-    .greeting("ubb BBS FTP server ready")
-    .build()
-    .map_err(|e| io::Error::other(e.to_string()))
+    .greeting("ubb BBS FTP server ready");
+    let server = match tls {
+        Some(tls) => server
+            .ftps_manual::<PathBuf>(tls.acceptor().config().clone())
+            .ftps_required(FtpsRequired::All, FtpsRequired::All),
+        None => server,
+    };
+    server.build().map_err(|e| io::Error::other(e.to_string()))
 }
 
 async fn session(
