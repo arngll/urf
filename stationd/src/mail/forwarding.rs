@@ -422,7 +422,7 @@ fn prune_packet_logs(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(e) => return Err(e),
     };
-    let cutoff = std::time::SystemTime::from(now - keep);
+    let cutoff = std::time::SystemTime::try_from(now - keep).map_err(std::io::Error::other)?;
     let mut deleted = 0;
     for entry in entries {
         let path = entry?.path();

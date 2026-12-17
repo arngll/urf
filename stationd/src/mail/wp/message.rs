@@ -36,7 +36,7 @@ pub struct WpUpdateEntry {
 /// Returns None if the format is invalid.
 pub(crate) fn parse_date_yymmdd(s: &str) -> Option<Timestamp> {
     let day = jiff::civil::Date::strptime("%y%m%d", s).ok()?;
-    Some(day.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp())
+    Some(day.to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?.timestamp())
 }
 
 pub fn parse_wp_message(body: &str) -> Vec<WpUpdateEntry> {

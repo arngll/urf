@@ -336,7 +336,7 @@ impl TimeBand {
     }
 
     pub fn admits(&self, now: jiff::Timestamp) -> bool {
-        self.contains(now.to_zoned(jiff::tz::TimeZone::UTC).time())
+        self.contains(now.to_zoned_datetime(jiff::tz::TimeZone::UTC).time())
     }
 
     pub fn parse(band: &str) -> Result<Self, NotATimeBand> {

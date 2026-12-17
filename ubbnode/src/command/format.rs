@@ -38,7 +38,7 @@ pub(crate) fn format_via(via: &[impl std::fmt::Display]) -> String {
 
 /// Format a `SignedDuration` as a friendly human-readable duration (e.g. `2d 3h 15m`).
 fn heard_at(entry: &urf::types::mheard::Entry, tz: &jiff::tz::TimeZone) -> String {
-    entry.last_heard.to_zoned(tz.clone()).strftime("%Y-%m-%d %H:%M:%S").to_string()
+    entry.last_heard.to_zoned_datetime(tz.clone()).strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
 
 fn format_uptime(td: jiff::SignedDuration) -> String {

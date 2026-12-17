@@ -223,7 +223,7 @@ fn older_than(days: u32, now: Timestamp) -> Filter {
 }
 
 fn since(date: jiff::civil::Date) -> Filter {
-    match date.to_zoned(jiff::tz::TimeZone::UTC) {
+    match date.to_zoned_datetime(jiff::tz::TimeZone::UTC) {
         Ok(midnight) => Filter::new(
             "created >= ?",
             vec![text(&crate::store::db_timestamp(midnight.timestamp()))],

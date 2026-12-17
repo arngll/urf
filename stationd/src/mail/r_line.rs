@@ -123,7 +123,7 @@ fn when(date: &[u8], hhmm: &[u8]) -> Option<Timestamp> {
     let (month, day) = (number(&month_day[..2])?, number(&month_day[2..])?);
     let (hour, minute) = (number(&hhmm[..2])?, number(&hhmm[2..])?);
     let civil = jiff::civil::DateTime::new(year, month, day, hour, minute, 0, 0).ok()?;
-    civil.to_zoned(jiff::tz::TimeZone::UTC).ok().map(|zoned| zoned.timestamp())
+    civil.to_zoned_datetime(jiff::tz::TimeZone::UTC).ok().map(|zoned| zoned.timestamp())
 }
 
 fn year(date: &[u8]) -> Option<(i16, &[u8])> {

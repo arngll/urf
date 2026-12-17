@@ -85,7 +85,7 @@ fn leaf() -> impl Strategy<Value = Selection> {
             .prop_map(|c| Selection::Bulletins(c.map(Into::into))),
         (0u32..100).prop_map(Selection::OlderThan),
         (-90i32..90).prop_map(|days| Selection::Since(
-            tests_support::NOW.to_zoned(jiff::tz::TimeZone::UTC).date()
+            tests_support::NOW.to_zoned_datetime(jiff::tz::TimeZone::UTC).date()
                 + jiff::Span::new().days(days)
         )),
         ids().prop_map(|ids| Selection::Listed(
@@ -224,7 +224,7 @@ impl Case {
                 h.created < now - jiff::SignedDuration::from_hours(24 * i64::from(*days))
             }
             Selection::Since(date) => {
-                h.created >= date.to_zoned(jiff::tz::TimeZone::UTC).unwrap().timestamp()
+                h.created >= date.to_zoned_datetime(jiff::tz::TimeZone::UTC).unwrap().timestamp()
             }
             Selection::And(a, b) => self.admits(a, h) && self.admits(b, h),
             Selection::Or(a, b) => self.admits(a, h) || self.admits(b, h),
@@ -487,7 +487,7 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[message::Header]) -> Vec<
             keep(&|h| h.created < before)
         }
         Selection::Since(date) => {
-            let from = date.to_zoned(jiff::tz::TimeZone::UTC).unwrap().timestamp();
+            let from = date.to_zoned_datetime(jiff::tz::TimeZone::UTC).unwrap().timestamp();
             keep(&|h| h.created >= from)
         }
         Selection::Last(n, of) => {

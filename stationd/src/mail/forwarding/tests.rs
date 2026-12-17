@@ -776,7 +776,8 @@ fn packet_logs_past_their_days_are_pruned_and_the_rest_kept() {
     let aged = |name: &str, days_ago: i64| {
         let path = logs.join(name);
         std::fs::write(&path, "x").unwrap();
-        let at = std::time::SystemTime::from(now - SignedDuration::from_hours(24 * days_ago));
+        let at = std::time::SystemTime::try_from(now - SignedDuration::from_hours(24 * days_ago))
+            .unwrap();
         std::fs::File::options().write(true).open(&path).unwrap().set_modified(at).unwrap();
     };
     aged("PacketLog_2024-01-01.log", 10);

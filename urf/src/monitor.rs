@@ -288,7 +288,7 @@ impl Sink for ToFile {
         let Some(decoded) = DecodedFrame::read(seen) else {
             return Flow::Continue;
         };
-        let today = seen.at.to_zoned(jiff::tz::TimeZone::UTC).date();
+        let today = seen.at.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
 
         // Open or rotate the log file when the date changes.
         if self.current_date != Some(today) {

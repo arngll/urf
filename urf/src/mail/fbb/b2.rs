@@ -96,7 +96,7 @@ const DATE_LAYOUT: &str = "%Y/%m/%d %H:%M";
 
 fn parse_date(text: &str) -> Option<Timestamp> {
     let civil = jiff::civil::DateTime::strptime(DATE_LAYOUT, text).ok()?;
-    Some(civil.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp())
+    Some(civil.to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?.timestamp())
 }
 
 fn headers(data: &[u8]) -> Result<(Vec<&str>, &[u8]), Error> {
@@ -239,7 +239,7 @@ mod tests {
     fn at(year: i16, month: i8, day: i8, hour: i8, minute: i8) -> Timestamp {
         jiff::civil::date(year, month, day)
             .at(hour, minute, 0, 0)
-            .to_zoned(jiff::tz::TimeZone::UTC)
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
             .unwrap()
             .timestamp()
     }

@@ -354,7 +354,7 @@ fn parse_nntp_datetime(date_str: &str, time_str: &str, now: Timestamp) -> Option
     let date = match date_str.len() {
         8 => date_str.to_owned(),
         6 => {
-            let this_year = now.to_zoned(jiff::tz::TimeZone::UTC).year();
+            let this_year = now.to_zoned_datetime(jiff::tz::TimeZone::UTC).year();
             let yy = date_str.get(..2)?.parse::<i16>().ok()?;
             let century = this_year / 100 * 100;
             let year = if yy <= this_year % 100 { century + yy } else { century - 100 + yy };
@@ -366,7 +366,7 @@ fn parse_nntp_datetime(date_str: &str, time_str: &str, now: Timestamp) -> Option
         return None;
     }
     let at = jiff::civil::DateTime::strptime("%Y%m%d%H%M%S", format!("{date}{time_str}")).ok()?;
-    Some(at.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp())
+    Some(at.to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?.timestamp())
 }
 
 #[cfg(test)]
@@ -643,7 +643,7 @@ mod tests {
     fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> Timestamp {
         jiff::civil::date(y as i16, mo as i8, d as i8)
             .at(h as i8, mi as i8, s as i8, 0)
-            .to_zoned(jiff::tz::TimeZone::UTC)
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
             .unwrap()
             .timestamp()
     }

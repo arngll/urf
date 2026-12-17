@@ -76,7 +76,7 @@ humantime = "2"
 hyper-util = { version = "0.1", features = ["tokio"] }
 igd-next = { version = "0.18", features = ["aio_tokio"] }
 imap-next = { version = "0.3", features = ["stream"] }
-jiff = { version = "0.2", features = ["serde"] }
+jiff = { version = "1", features = ["serde"] }
 kdl = "6"
 keshvar = "0.7.0"
 lexopt = "0.3.2"

@@ -67,7 +67,8 @@ fn mailbox() -> Handle {
 fn a_selection_is_answered_by_the_store_of_the_messages_the_reader_may_see() {
     let store = mailbox();
     let picked = |which: Selection| ids(&store.select(&which, &scope(false, false)).unwrap());
-    let since = |days| Selection::Since(days_ago(days).to_zoned(jiff::tz::TimeZone::UTC).date());
+    let since =
+        |days| Selection::Since(days_ago(days).to_zoned_datetime(jiff::tz::TimeZone::UTC).date());
 
     assert_eq!(picked(Selection::All), [1, 2, 4, 5]);
     assert_eq!(picked(Selection::Mine), [1, 5]);
@@ -182,7 +183,8 @@ fn a_message_is_in_the_one_status_it_shows() {
 #[test]
 fn older_is_strictly_before_the_cutoff_and_since_is_from_midnight() {
     let store = test_store();
-    let midnight = jiff::civil::date(2023, 11, 14).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
+    let midnight =
+        jiff::civil::date(2023, 11, 14).to_zoned_datetime(jiff::tz::TimeZone::UTC).unwrap();
     let nanosecond = SignedDuration::from_nanos(1);
     for created in [
         days_ago(30),

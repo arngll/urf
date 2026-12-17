@@ -360,7 +360,8 @@ async fn a_listing_lines_its_columns_up_under_the_header() {
 #[tokio::test]
 async fn date_is_today_or_so_many_days_from_it_and_a_selection_takes_it() {
     let mut ui = make_text_ui();
-    let today = urf::mail::bbs::tests_support::NOW.to_zoned(jiff::tz::TimeZone::UTC).date();
+    let today =
+        urf::mail::bbs::tests_support::NOW.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
     use jiff::ToSpan;
     let shown = |date: jiff::civil::Date| said(&format!("{}\n", date.strftime("%Y%m%d")));
     assert_eq!(say(&mut ui, "date").await, shown(today));

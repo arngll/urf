@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 pub fn utc(at: Timestamp, layout: &str) -> String {
-    at.to_zoned(TimeZone::UTC).strftime(layout).to_string()
+    at.to_zoned_datetime(TimeZone::UTC).strftime(layout).to_string()
 }
 
 pub fn shown(at: Timestamp) -> String {

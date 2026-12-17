@@ -458,7 +458,7 @@ impl Bbs {
 
     /// The date at this station, in UTC, as the message dates are.
     pub fn today(&self) -> jiff::civil::Date {
-        self.now().to_zoned(jiff::tz::TimeZone::UTC).date()
+        self.now().to_zoned_datetime(jiff::tz::TimeZone::UTC).date()
     }
 
     // ── Helpers ────────────────────────────────────────────────
