@@ -95,15 +95,7 @@ fn watch_modems(
             let mut seen_down = false;
             loop {
                 let all_up = every.iter().all(|rx| *rx.borrow());
-                let status = if all_up {
-                    tonic_health::ServingStatus::Serving
-                } else {
-                    tonic_health::ServingStatus::NotServing
-                };
-                health.set_service_status("", status).await;
-                health
-                    .set_service_status(packet_api::v1::packet_server::SERVICE_NAME, status)
-                    .await;
+                report(&health, all_up).await;
                 if up.changed().await.is_err() {
                     return;
                 }
@@ -114,6 +106,16 @@ fn watch_modems(
             }
         });
     }
+}
+
+async fn report(health: &tonic_health::server::HealthReporter, all_up: bool) {
+    let status = if all_up {
+        tonic_health::ServingStatus::Serving
+    } else {
+        tonic_health::ServingStatus::NotServing
+    };
+    health.set_service_status("", status).await;
+    health.set_service_status(packet_api::v1::packet_server::SERVICE_NAME, status).await;
 }
 
 fn shutdown_on_signal() -> std::io::Result<Arc<AtomicBool>> {
@@ -141,19 +143,19 @@ fn serve_sessions(
     sessions: &urf::listen::Listen,
     switch: switch::Handle,
     stack: Arc<stack::Stack>,
-    health: tonic_health::pb::health_server::HealthServer<
-        impl tonic_health::pb::health_server::Health,
-    >,
     port_file: Option<&camino::Utf8Path>,
-) -> anyhow::Result<()> {
-    let at = api::serve(runtime, sessions, switch, stack, health)
+) -> anyhow::Result<tonic_health::server::HealthReporter> {
+    let (health, health_service) = tonic_health::server::health_reporter();
+    runtime.block_on(report(&health, false));
+    let at = api::serve(runtime, sessions, switch, stack, health_service)
         .map_err(|e| anyhow::anyhow!("cannot serve sessions on {sessions}: {e}"))?;
     tracing::info!("sessions is listening on {at}");
     let mut listeners = urf::port_file::Listeners::default();
     if let urf::listen::Listen::Tcp(at) = at {
         listeners.add("sessions", at);
     }
-    Ok(listeners.publish(port_file)?)
+    listeners.publish(port_file)?;
+    Ok(health)
 }
 
 fn main() -> anyhow::Result<()> {
@@ -199,13 +201,11 @@ fn main() -> anyhow::Result<()> {
     // Serve the session interface.  Started before the ports, so a
     // daemon that is already waiting can register its listeners before
     // the first frame arrives.
-    let (health, health_service) = tonic_health::server::health_reporter();
-    serve_sessions(
+    let health = serve_sessions(
         runtime.handle(),
         &config.sessions,
         switch.clone(),
         Arc::clone(&stack),
-        health_service,
         args.port_file.as_deref(),
     )?;
     watch_modems(runtime.handle(), &modem, &modem_specs, &switch, &health);
