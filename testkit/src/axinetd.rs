@@ -5,20 +5,18 @@
 use std::path::Path;
 use std::time::Duration;
 
-use crate::packetd::Bins;
-use crate::process::{ChildGuard, spawn};
-use crate::wait::wait_for_port;
+use crate::packetd::{Address, Bins};
+use crate::process::{ChildGuard, level, spawn_publishing};
 
 /// One `axinetd` for a station.
 pub struct Axinetd {
-    modem: u16,
     args: Vec<String>,
 }
 
 impl Axinetd {
-    /// The modem interface served on `modem` at 127.0.0.1.
-    pub fn serving(modem: u16) -> Self {
-        Self { modem, args: vec!["--listen".to_owned(), loopback(modem)] }
+    /// The modem interface served on a port the kernel picks at 127.0.0.1.
+    pub fn serving() -> Self {
+        Self { args: vec!["--listen".to_owned(), loopback(0)] }
     }
 
     /// The UDP port to send from and receive on.
@@ -57,12 +55,13 @@ impl Axinetd {
     }
 
     /// Start it, logging to `log`; ready when the modem interface
-    /// listens.
-    pub fn start(self, bins: &Bins, log: &Path) -> ChildGuard {
+    /// listens, at the address given back.
+    pub fn start(self, bins: &Bins, log: &Path) -> (ChildGuard, Address) {
         let args: Vec<&str> = self.args.iter().map(String::as_str).collect();
-        let child = spawn(&bins.bin("axinetd"), &args, log);
-        wait_for_port("axinetd", self.modem, Duration::from_secs(10));
-        child
+        let mut child =
+            spawn_publishing(&bins.bin("axinetd"), &args, log, &[("RUST_LOG", &level())]);
+        let modem = Address::Tcp(child.bound("modem", Duration::from_secs(10)));
+        (child, modem)
     }
 
     fn channel(self, flag: &str, channel: &str, port: u16) -> Self {

@@ -2746,6 +2746,24 @@ elsewhere; a bare `host:port` is refused rather than guessed at.
 `ether` and `axinetd` take `--listen` as a path or a `host:port` the
 same way timberwolf does.
 
+Any of these addresses may name port 0, which asks the kernel for a
+free port, and `--port-file PATH` says which one it gave.  Once
+everything is bound the program writes `PATH`, a JSON list of service
+names and addresses (`urf::port_file::Listeners`), so whoever started
+it can wait for the file and then connect.  The program already holds
+each port when it writes it down, so nothing else can take one in
+between, as it can when a port is found free first and configured
+afterwards.  packetd names `sessions`; `ether` names `modem`;
+`axinetd` names `modem`, `udp` when a channel has a UDP peer, and
+`channel.NAME` for each channel whose peer connects to it.  A socket
+path is not listed, since whoever asked for it knows it.  The file
+must not exist beforehand: the program refuses to start over one that
+does, rather than leave a reader with an earlier run's ports.  The
+tests start these programs this way, and choose a port themselves only
+where it must be known before its owner starts: LinBPQ's, which are
+in its configuration file, and those of two stations that each name
+the other's.
+
 A port's `modulation` and `framing` say how it transmits a frame it
 originates -- a call it places, a beacon, a NODES broadcast -- and
 the baud rate its timers are derived from.  A frame that answers

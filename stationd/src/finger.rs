@@ -21,7 +21,6 @@ use winnow::token::rest;
 
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio::task::JoinHandle;
 use tokio_util::codec::{Framed, LinesCodec};
 
 use urf::types::station;
@@ -125,7 +124,7 @@ pub struct FingerState {
 pub async fn start_finger_server(
     binding: serve::Binding,
     state: FingerState,
-) -> Result<JoinHandle<()>, io::Error> {
+) -> Result<urf::serve::Serving, io::Error> {
     Ok(serve::bind(binding, "Finger").await?.connections(move |stream, addr| {
         let state = state.clone();
         async move { handle_connection(stream, addr, &state).await }

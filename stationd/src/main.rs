@@ -114,6 +114,14 @@ fn aprs(sc: &urf::config::Config) -> Option<urf::aprs::client::Client> {
     Some(urf::aprs::client::Client::connect(&aprs.address))
 }
 
+fn authentication(sc: &urf::config::Config) -> anyhow::Result<urf::auth::AuthService> {
+    let identities = urf::identity::store::Handle::open(&urf::store::db_path(sc, "identity.db")?)?;
+    Ok(urf::auth::AuthService::new(
+        urf::auth::Config::from(sc),
+        urf::identity::Local::new(identities),
+    ))
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let invocation = Invocation::parse(std::env::args().skip(1), "station.kdl")?;
@@ -135,11 +143,7 @@ async fn main() -> anyhow::Result<()> {
     log::info!("stationd daemon starting");
     log::info!("Station: {my_id}");
 
-    let identities = urf::identity::store::Handle::open(&urf::store::db_path(sc, "identity.db")?)?;
-    let auth = urf::auth::AuthService::new(
-        urf::auth::Config::from(sc),
-        urf::identity::Local::new(identities),
-    );
+    let auth = authentication(sc)?;
     let stores = urf::store::open_stores(sc)?;
     let table = stationd::table::Table::spawn();
     let destinations = urf::session::Destinations::with_ttylink(sc, |config| {
@@ -203,12 +207,14 @@ async fn main() -> anyhow::Result<()> {
         gateway: sc.isp.is_some(),
         cancel: cancel.clone(),
     };
-    internet::start(&internet::listens(sc, destinations.ttylink()), &servers, &offers).await?;
+    let mut listeners = urf::port_file::Listeners::default();
+    let listens = internet::listens(sc, destinations.ttylink());
+    internet::start(&listens, &servers, &offers, &mut listeners).await?;
     if let Some(packetd) = &packetd {
         packetd.listen(router);
     }
     let offered = sc.services.clone().unwrap_or_default();
-    let mut served = servers.start(&offered).await?;
+    servers.start(&offered, &mut listeners).await?;
     if let Some(cfg) = &offered.http {
         let station = http::Station {
             my_id,
@@ -234,10 +240,10 @@ async fn main() -> anyhow::Result<()> {
             calls: calls.clone(),
             listening,
         };
-        served.extend(http::start(state, &cfg.tcp, &servers).await?);
+        http::start(state, &cfg.tcp, &servers, &mut listeners).await?;
     }
 
-    drop(served);
+    listeners.publish(invocation.port_file.as_deref())?;
     log::info!("stationd daemon up: {my_id} — {}", engine_state(sc));
     signals.received().await;
     log::info!("Shutdown signal received");

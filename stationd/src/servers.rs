@@ -4,10 +4,11 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use urf::config::services::{Bindings, ServicesConfig, TcpBinding, Tls};
+use urf::port_file::Listeners;
+use urf::serve::Serving;
 use urf::tls::TlsState;
 use urf::types::station;
 
@@ -53,27 +54,30 @@ impl Servers {
         &self,
         name: &str,
         bindings: &Bindings,
-        handles: &mut Vec<JoinHandle<()>>,
+        listeners: &mut Listeners,
         start: F,
     ) -> Result<(), Error>
     where
         F: Fn(urf::serve::Binding) -> Fut,
-        Fut: Future<Output = Result<JoinHandle<()>, std::io::Error>>,
+        Fut: Future<Output = Result<Serving, std::io::Error>>,
     {
         for binding in bindings.iter() {
             match start(self.binding(binding)?).await {
-                Ok(handle) => handles.push(handle),
+                Ok(serving) => listeners.add(name, serving.local),
                 Err(e) => log::error!("{name} server on {} failed to start: {e}", binding.addr),
             }
         }
         Ok(())
     }
 
-    pub async fn start(&self, services: &ServicesConfig) -> Result<Vec<JoinHandle<()>>, Error> {
-        let mut handles = Vec::new();
+    pub async fn start(
+        &self,
+        services: &ServicesConfig,
+        listeners: &mut Listeners,
+    ) -> Result<(), Error> {
         let mail = services.bbs.as_ref();
         if let Some(cfg) = mail.and_then(|m| m.listeners.smtp.as_ref()) {
-            self.serve("SMTP", &cfg.tcp, &mut handles, |binding| {
+            self.serve("smtp", &cfg.tcp, listeners, |binding| {
                 crate::smtp::start_smtp_server(
                     binding,
                     self.auth.clone(),
@@ -85,7 +89,7 @@ impl Servers {
             .await?;
         }
         if let Some(cfg) = mail.and_then(|m| m.listeners.pop3.as_ref()) {
-            self.serve("POP3", &cfg.tcp, &mut handles, |binding| {
+            self.serve("pop3", &cfg.tcp, listeners, |binding| {
                 crate::pop3::start_pop3_server(
                     binding,
                     self.auth.clone(),
@@ -96,7 +100,7 @@ impl Servers {
             .await?;
         }
         if let Some(cfg) = mail.and_then(|m| m.listeners.nntp.as_ref()) {
-            self.serve("NNTP", &cfg.tcp, &mut handles, |binding| {
+            self.serve("nntp", &cfg.tcp, listeners, |binding| {
                 crate::nntp::server::start_nntp_server(
                     binding,
                     self.auth.clone(),
@@ -108,7 +112,7 @@ impl Servers {
             .await?;
         }
         if let Some(cfg) = mail.and_then(|m| m.listeners.imap.as_ref()) {
-            self.serve("IMAP", &cfg.tcp, &mut handles, |binding| {
+            self.serve("imap", &cfg.tcp, listeners, |binding| {
                 crate::imap::server::start_imap_server(
                     binding,
                     self.auth.clone(),
@@ -119,7 +123,7 @@ impl Servers {
             .await?;
         }
         if let Some(cfg) = mail.and_then(|m| m.listeners.ftp.as_ref()) {
-            self.serve("FTP", &cfg.tcp, &mut handles, |binding| {
+            self.serve("ftp", &cfg.tcp, listeners, |binding| {
                 crate::ftp::start_ftp_server(
                     binding,
                     cfg.passive_ports,
@@ -131,7 +135,7 @@ impl Servers {
             .await?;
         }
         if let Some(cfg) = &services.finger {
-            self.serve("Finger", &cfg.tcp, &mut handles, |binding| {
+            self.serve("finger", &cfg.tcp, listeners, |binding| {
                 crate::finger::start_finger_server(
                     binding,
                     crate::finger::FingerState {
@@ -144,7 +148,7 @@ impl Servers {
             .await?;
         }
         if let Some(cfg) = &services.relay {
-            self.serve("Relay", &cfg.tcp, &mut handles, |binding| {
+            self.serve("relay", &cfg.tcp, listeners, |binding| {
                 crate::relay::start_relay_server(
                     binding,
                     cfg.fallback_to_relay,
@@ -159,6 +163,6 @@ impl Servers {
             })
             .await?;
         }
-        Ok(handles)
+        Ok(())
     }
 }

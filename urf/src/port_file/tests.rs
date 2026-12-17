@@ -34,7 +34,7 @@ fn a_service_is_found_by_its_name_and_one_that_is_not_there_is_not() {
 fn what_is_published_is_what_is_read_back() {
     let dir = tempfile::tempdir().unwrap();
     let path = published_in(&dir);
-    two().publish(&path).unwrap();
+    two().publish(Some(&path)).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap().parse::<Listeners>().unwrap(), two());
 }
 
@@ -43,7 +43,7 @@ fn a_port_file_that_is_already_there_is_left_alone() {
     let dir = tempfile::tempdir().unwrap();
     let path = published_in(&dir);
     std::fs::write(&path, "another's").unwrap();
-    assert!(two().publish(&path).is_err());
+    assert!(two().publish(Some(&path)).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "another's");
 }
 

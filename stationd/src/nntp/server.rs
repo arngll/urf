@@ -3,7 +3,6 @@
 //! NNTP TCP server — async wiring for the NNTP state machine.
 
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio::task::JoinHandle;
 
 use crate::wire;
 use urf::store::StoreError;
@@ -26,7 +25,7 @@ pub async fn start_nntp_server(
     node_id: station::Id,
     messages: urf::store::message::Handle,
     forward: Option<urf::mail::forward::Handle>,
-) -> Result<JoinHandle<()>, std::io::Error> {
+) -> Result<urf::serve::Serving, std::io::Error> {
     Ok(
         serve::bind(binding, "NNTP").await?.connections(move |stream, _addr| {
             let auth = auth.clone();

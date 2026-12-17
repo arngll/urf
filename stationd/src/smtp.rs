@@ -324,7 +324,6 @@ use std::borrow::Cow;
 use std::ops::ControlFlow;
 
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::task::JoinHandle;
 use winnow::ascii::Caseless;
 use winnow::error::ContextError;
 use winnow::prelude::*;
@@ -344,7 +343,7 @@ pub async fn start_smtp_server(
     node_id: station::Id,
     forward: Option<urf::mail::forward::Handle>,
     isp_gateway: bool,
-) -> Result<JoinHandle<()>, std::io::Error> {
+) -> Result<urf::serve::Serving, std::io::Error> {
     Ok(serve::bind(binding, "SMTP").await?.connections(move |stream, _addr| {
         let auth = auth.clone();
         let node_id = node_id;

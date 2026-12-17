@@ -73,6 +73,18 @@ pub enum Command {
 pub struct Invocation {
     pub command: Command,
     pub config_path: String,
+    pub port_file: Option<camino::Utf8PathBuf>,
+}
+
+fn text(parser: &mut lexopt::Parser) -> Result<String, lexopt::Error> {
+    use lexopt::ValueExt;
+    parser.value()?.string()
+}
+
+fn operator(parser: &mut lexopt::Parser) -> Result<station::Callsign, lexopt::Error> {
+    let call = text(parser)?;
+    station::Callsign::of(&call)
+        .map_err(|e| lexopt::Error::Custom(format!("{call} is no callsign: {e}").into()))
 }
 
 impl Invocation {
@@ -84,21 +96,18 @@ impl Invocation {
         let mut parser = lexopt::Parser::from_args(args);
         let mut command = Command::Run;
         let mut config_path = None;
+        let mut port_file = None;
         while let Some(arg) = parser.next()? {
             match arg {
                 Long("check") => command = Command::Check,
-                Long("add-sysop") => {
-                    let call = parser.value()?.string()?;
-                    let operator = station::Callsign::of(&call).map_err(|e| {
-                        lexopt::Error::Custom(format!("{call} is no callsign: {e}").into())
-                    })?;
-                    command = Command::AddSysop(operator);
-                }
+                Long("add-sysop") => command = Command::AddSysop(operator(&mut parser)?),
+                Long("port-file") => port_file = Some(text(&mut parser)?.into()),
                 Value(path) if config_path.is_none() => config_path = Some(path.string()?),
                 other => return Err(other.unexpected()),
             }
         }
-        Ok(Self { command, config_path: config_path.unwrap_or_else(|| default_path.to_string()) })
+        let config_path = config_path.unwrap_or_else(|| default_path.to_string());
+        Ok(Self { command, config_path, port_file })
     }
 
     pub fn load(&self) -> anyhow::Result<Box<Config>> {
@@ -1306,17 +1315,21 @@ mod tests {
     }
 
     #[test]
+    fn an_invocation_names_a_port_file_or_none() {
+        let port_file = |a: &[&str]| {
+            Invocation::parse(a.iter().map(ToString::to_string), "station.kdl").unwrap().port_file
+        };
+        assert_eq!(port_file(&["site.kdl"]), None);
+        assert_eq!(port_file(&["--port-file", "/run/a.ports"]), Some("/run/a.ports".into()));
+    }
+
+    #[test]
     fn an_invocation_is_a_command_and_a_path_in_either_order() {
         let parse = |a: &[&str]| {
             Invocation::parse(a.iter().map(ToString::to_string), "station.kdl")
                 .map(|i| (i.command, i.config_path))
                 .map_err(|e| e.to_string())
         };
-        let port_file = |a: &[&str]| {
-            Invocation::parse(a.iter().map(ToString::to_string), "station.kdl").unwrap().port_file
-        };
-        assert_eq!(port_file(&["site.kdl"]), None);
-        assert_eq!(port_file(&["--port-file", "/run/a.ports"]), Some("/run/a.ports".into()));
         assert_eq!(parse(&[]), Ok((Command::Run, "station.kdl".to_owned())));
         assert_eq!(parse(&["site.kdl"]), Ok((Command::Run, "site.kdl".to_owned())));
         assert_eq!(parse(&["--check", "site.kdl"]), Ok((Command::Check, "site.kdl".to_owned())));

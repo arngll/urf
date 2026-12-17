@@ -277,7 +277,6 @@ impl Session {
 // --- Server wiring ---
 
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio::task::JoinHandle;
 
 use urf::types::station;
 
@@ -292,7 +291,7 @@ pub async fn start_pop3_server(
     auth: auth::AuthService,
     node_id: station::Id,
     messages: urf::store::message::Handle,
-) -> Result<JoinHandle<()>, std::io::Error> {
+) -> Result<urf::serve::Serving, std::io::Error> {
     Ok(serve::bind(binding, "POP3").await?.connections(move |stream, _addr| {
         let auth = auth.clone();
         let node_id = node_id;

@@ -115,6 +115,9 @@ struct Args {
     /// and nowhere else.  This is how it reaches a channel that loses.
     #[arg(long = "udp", value_parser = parse_udp)]
     udp: Vec<Relay>,
+
+    #[arg(long, help = "Write the address it bound to this file, as JSON")]
+    port_file: Option<camino::Utf8PathBuf>,
 }
 
 /// Two AXIP peers and the socket between them, on a named channel.
@@ -526,7 +529,15 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let ether = Ether::new(channels, args.seed);
-    modems::serve("ether", &args.listen, ModemServer::new(ether)).await
+    let modem = ModemServer::new(ether);
+    modems::serve(
+        "ether",
+        &args.listen,
+        modem,
+        urf::port_file::Listeners::default(),
+        args.port_file.as_deref(),
+    )
+    .await
 }
 
 #[cfg(test)]

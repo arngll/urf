@@ -24,7 +24,6 @@ use std::net::SocketAddr;
 
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::task::JoinHandle;
 use tokio_util::codec::{Framed, LinesCodec};
 
 use urf::mail::fbb::sid;
@@ -97,7 +96,7 @@ pub async fn start_relay_server(
     login: Login,
     packet: std::sync::Arc<urf::packetd::Protocol>,
     forward: Option<urf::mail::forward::Handle>,
-) -> Result<JoinHandle<()>, io::Error> {
+) -> Result<urf::serve::Serving, io::Error> {
     let bound = serve::bind(binding, "Relay").await?;
 
     let fallback_msg = if fallback_to_relay {
@@ -415,7 +414,7 @@ mod tests {
         assert_eq!(&buf[..n], b"Password :\r\n");
 
         cancel.cancel();
-        let _ = server.await;
+        let _ = server.task.await;
     }
 
     #[tokio::test]
@@ -458,7 +457,7 @@ mod tests {
         assert_eq!(answer("hunter2").await, "Password :\r\n[ubb-0.1.0-FHB$]\r\n>\r\n");
 
         cancel.cancel();
-        let _ = server.await;
+        let _ = server.task.await;
     }
 
     #[tokio::test]
@@ -540,7 +539,7 @@ mod tests {
         assert_eq!(endpoint, Endpoint::Netrom { dst: id("DOTNOD"), user: id("K1ABC") });
 
         cancel.cancel();
-        let _ = server.await;
+        let _ = server.task.await;
     }
 
     #[tokio::test]
@@ -588,7 +587,7 @@ mod tests {
         drop(client);
 
         cancel.cancel();
-        let _ = server.await;
+        let _ = server.task.await;
         let recorded = tokio::time::timeout(std::time::Duration::from_secs(40), recorder)
             .await
             .expect("the relay lets the forward handle go")

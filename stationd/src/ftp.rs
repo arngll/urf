@@ -23,7 +23,7 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 use libunftp::ServerBuilder;
-use tokio::task::JoinHandle;
+use tokio_util::either::Either;
 use unftp_core::auth::{
     AuthenticationError, Authenticator, Credentials, Principal, UserDetail, UserDetailError,
     UserDetailProvider,
@@ -332,38 +332,40 @@ pub async fn start_ftp_server(
     auth: auth::AuthService,
     node_id: station::Id,
     messages: message::Handle,
-) -> Result<JoinHandle<()>, io::Error> {
-    let urf::serve::Binding { addr, cancel, .. } = binding;
-    let messages_clone = messages;
-
+) -> Result<urf::serve::Serving, io::Error> {
+    let binding = urf::serve::Binding { tls: None, ..binding };
+    let bound = urf::serve::bind(binding, "FTP").await?;
     let authenticator = Arc::new(Auth { auth });
 
-    let server = ServerBuilder::with_user_detail_provider(
-        Box::new(move || Storage::new(messages_clone.clone(), node_id, SystemTime::now())),
+    Ok(bound.connections(move |stream, _addr| {
+        session(server(messages.clone(), node_id, authenticator.clone(), passive_ports), stream)
+    }))
+}
+
+fn server(
+    messages: message::Handle,
+    node_id: station::Id,
+    authenticator: Arc<Auth>,
+    passive_ports: (u16, u16),
+) -> ServerBuilder<Storage, User> {
+    ServerBuilder::with_user_detail_provider(
+        Box::new(move || Storage::new(messages.clone(), node_id, SystemTime::now())),
         Arc::new(UserProvider),
     )
     .authenticator(authenticator)
     .passive_ports(passive_ports.0..=passive_ports.1)
     .greeting("ubb BBS FTP server ready")
-    .build()
-    .map_err(|e| io::Error::other(e.to_string()))?;
+}
 
-    let addr_str = addr.to_string();
-    let handle = tokio::spawn(async move {
-        tokio::select! {
-            result = server.listen(addr_str) => {
-                if let Err(e) = result {
-                    log::error!("FTP server error: {e}");
-                }
-            }
-            () = cancel.cancelled() => {
-                log::info!("FTP server shutting down");
-            }
-        }
-    });
-
-    log::info!("FTP server listening on {addr}");
-    Ok(handle)
+async fn session(
+    server: ServerBuilder<Storage, User>,
+    stream: urf::serve::Connection,
+) -> Result<(), io::Error> {
+    let Either::Left(stream) = stream else {
+        return Err(io::Error::other("no FTP over TLS"));
+    };
+    let server = server.build().map_err(|e| io::Error::other(e.to_string()))?;
+    server.service(stream).await.map_err(|e| io::Error::other(e.to_string()))
 }
 
 // ── Tests ────────────────────────────────────────────────────────

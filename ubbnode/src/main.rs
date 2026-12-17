@@ -35,6 +35,7 @@ fn ask_password(prompt: &str) -> anyhow::Result<String> {
 
 fn administer(args: Vec<String>) -> anyhow::Result<()> {
     let invocation = Invocation::parse(args, "station.kdl")?;
+    anyhow::ensure!(invocation.port_file.is_none(), "--port-file is stationd's");
     let sc = invocation.load()?;
     match &invocation.command {
         Command::AddSysop(operator) => add_sysop(&sc, operator),

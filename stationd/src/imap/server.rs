@@ -6,8 +6,6 @@
 
 use std::num::NonZeroU32;
 
-use tokio::task::JoinHandle;
-
 use crate::rfc822;
 use imap_next::imap_types::IntoStatic;
 use imap_next::imap_types::command::CommandBody;
@@ -37,7 +35,7 @@ pub async fn start_imap_server(
     auth: auth::AuthService,
     node_id: station::Id,
     messages: urf::store::message::Handle,
-) -> Result<JoinHandle<()>, std::io::Error> {
+) -> Result<urf::serve::Serving, std::io::Error> {
     Ok(serve::bind(binding, "IMAP").await?.connections(move |stream, _addr| {
         let auth = auth.clone();
         let node_id = node_id;

@@ -168,6 +168,15 @@ pub(crate) enum Error {
 }
 
 impl Listen {
+    fn service(&self) -> &str {
+        match self {
+            Self::Telnet { service, .. } | Self::Ssh { service, operator: None, .. } => {
+                service.as_str()
+            }
+            Self::Ssh { operator: Some(_), .. } => "ttylink.operator",
+        }
+    }
+
     fn binding(&self) -> config::services::TcpBinding {
         match self {
             Self::Telnet { binding, .. } => binding.clone(),
@@ -180,6 +189,7 @@ pub(crate) async fn start(
     listens: &[Listen],
     servers: &stationd::servers::Servers,
     offers: &async_channel::Sender<Offer>,
+    listeners: &mut urf::port_file::Listeners,
 ) -> Result<(), Error> {
     for listen in listens {
         let binding = servers.binding(&listen.binding())?;
@@ -187,6 +197,7 @@ pub(crate) async fn start(
         let bound = urf::serve::bind(binding, &listen.to_string())
             .await
             .map_err(|source| Error::Bind { address, source })?;
+        listeners.add(listen.service(), bound.local);
         match listen {
             Listen::Telnet { service, srp, .. } => {
                 let listener = telnet::Listener {

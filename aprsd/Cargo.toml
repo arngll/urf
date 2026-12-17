@@ -7,6 +7,7 @@ license.workspace = true
 description = "An APRS daemon: IGate, beacons and messaging on packetd's session interface, serving its station database to ubbnode"
 
 [dependencies]
+camino.workspace = true
 clap.workspace = true
 anyhow.workspace = true
 nmea = { version = "0.8", default-features = false, features = ["std", "GGA", "RMC"] }

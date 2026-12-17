@@ -66,6 +66,8 @@ struct Args {
     config: std::path::PathBuf,
     #[arg(long, help = "Check the configuration, say what would run, and exit")]
     check: bool,
+    #[arg(long, help = "Write the address sessions are served at to this file, as JSON")]
+    port_file: Option<camino::Utf8PathBuf>,
 }
 
 /// Follow every modem's receive stream: the daemon serves only while
@@ -134,6 +136,26 @@ fn meters(enabled: bool) -> anyhow::Result<Option<opentelemetry_sdk::metrics::Sd
         .transpose()
 }
 
+fn serve_sessions(
+    runtime: &tokio::runtime::Handle,
+    sessions: &urf::listen::Listen,
+    switch: switch::Handle,
+    stack: Arc<stack::Stack>,
+    health: tonic_health::pb::health_server::HealthServer<
+        impl tonic_health::pb::health_server::Health,
+    >,
+    port_file: Option<&camino::Utf8Path>,
+) -> anyhow::Result<()> {
+    let at = api::serve(runtime, sessions, switch, stack, health)
+        .map_err(|e| anyhow::anyhow!("cannot serve sessions on {sessions}: {e}"))?;
+    tracing::info!("sessions is listening on {at}");
+    let mut listeners = urf::port_file::Listeners::default();
+    if let urf::listen::Listen::Tcp(at) = at {
+        listeners.add("sessions", at);
+    }
+    Ok(listeners.publish(port_file)?)
+}
+
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
 
@@ -178,15 +200,14 @@ fn main() -> anyhow::Result<()> {
     // daemon that is already waiting can register its listeners before
     // the first frame arrives.
     let (health, health_service) = tonic_health::server::health_reporter();
-    let sessions_at = api::serve(
+    serve_sessions(
         runtime.handle(),
         &config.sessions,
         switch.clone(),
         Arc::clone(&stack),
         health_service,
-    )
-    .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", config.sessions))?;
-    tracing::info!("sessions is listening on {sessions_at}");
+        args.port_file.as_deref(),
+    )?;
     watch_modems(runtime.handle(), &modem, &modem_specs, &switch, &health);
     if let Some(mqtt) = config.mqtt.clone() {
         mqtt::start(runtime.handle(), mqtt, switch.clone(), Arc::clone(&stack));

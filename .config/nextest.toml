@@ -13,8 +13,8 @@ slow-timeout = { period = "60s", terminate-after = 60 }
 # How many of packetd's tests that stand stations up -- a real LinBPQ,
 # or three or four daemons on one ether -- run at once.
 #
-# Not for the CPU: it is the ports.  Each of these tests takes five to
-# seven of them from `free_ports`, which can only probe a port and let
+# Not for the CPU: it is the ports.  Each of these tests takes up to
+# four of them from `free_ports`, which can only probe a port and let
 # it go again -- the process that binds it is a child spawned
 # afterwards -- so every port has a window in which anything else on
 # the machine can take it first.  Four at a time keeps the suite quick

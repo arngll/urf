@@ -8,6 +8,9 @@ publish = false
 description = "What the live tests of packetd, stationd and ubbnode share: guarded processes, ports, logs, a telnet client, and the packetd fixtures"
 
 [dependencies]
+camino.workspace = true
+port-file.workspace = true
+urf = { path = "../urf", default-features = false, features = ["port-file"] }
 tempfile.workspace = true
 rustix = { workspace = true, features = ["fs", "process", "pty", "termios"] }
 anstream.workspace = true

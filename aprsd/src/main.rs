@@ -26,6 +26,8 @@ struct Args {
     config: std::path::PathBuf,
     #[arg(long, help = "Check the configuration, say what would run, and exit")]
     check: bool,
+    #[arg(long, help = "Write the address it serves ubbnode at to this file, as JSON")]
+    port_file: Option<camino::Utf8PathBuf>,
 }
 
 fn read(path: &std::path::Path) -> anyhow::Result<Daemon> {
@@ -46,7 +48,7 @@ fn main() -> anyhow::Result<()> {
     runtime.block_on(async {
         let _telemetry =
             urf::telemetry::init("aprsd", &urf::telemetry::TelemetryConfig::default())?;
-        run(config).await
+        run(config, args.port_file.as_deref()).await
     })
 }
 
@@ -106,7 +108,22 @@ fn weather_client(
     weather.map(|weather| WeatherClient::new(urf::dial::dial_lazy(&weather.address)))
 }
 
-async fn run(mut config: Daemon) -> anyhow::Result<()> {
+async fn listening(
+    serve: std::net::SocketAddr,
+    port_file: Option<&camino::Utf8Path>,
+) -> anyhow::Result<tokio::net::TcpListener> {
+    let listener = tokio::net::TcpListener::bind(serve)
+        .await
+        .with_context(|| format!("binding {serve} for ubbnode"))?;
+    let at = listener.local_addr()?;
+    tracing::info!("aprsd is serving ubbnode on {at}");
+    let mut listeners = urf::port_file::Listeners::default();
+    listeners.add("aprs", at);
+    listeners.publish(port_file)?;
+    Ok(listener)
+}
+
+async fn run(mut config: Daemon, port_file: Option<&camino::Utf8Path>) -> anyhow::Result<()> {
     let channel = urf::dial::dial_lazy(&config.packetd);
     let (packet, offered) =
         registered(channel, urf::retry::Backoff::doubling(FIRST_RETRY, LONGEST_RETRY)).await;
@@ -140,11 +157,7 @@ async fn run(mut config: Daemon) -> anyhow::Result<()> {
         is_client::spawn_is_client(cfg, handle.is_lines(), rx, cancel.child_token());
     }
 
-    let listener = tokio::net::TcpListener::bind(config.serve)
-        .await
-        .with_context(|| format!("binding {} for ubbnode", config.serve))?;
-    let at = listener.local_addr().unwrap_or(config.serve);
-    tracing::info!("aprsd is serving ubbnode on {at}");
+    let listener = listening(config.serve, port_file).await?;
     let serving = tonic::transport::Server::builder()
         .add_service(serve::Service::server(handle))
         .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener));

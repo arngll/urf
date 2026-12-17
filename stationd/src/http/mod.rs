@@ -27,7 +27,6 @@ use std::sync::Arc;
 use axum::extract::connect_info::Connected;
 use axum::serve::IncomingStream;
 use tokio::net::TcpListener;
-use tokio::task::JoinHandle;
 use tokio::time::Duration;
 use tokio_rustls::server::TlsStream;
 
@@ -89,36 +88,35 @@ pub(crate) async fn start(
     state: impl Fn(Listening) -> HttpState,
     bindings: &urf::config::services::Bindings,
     servers: &stationd::servers::Servers,
-) -> Result<Vec<JoinHandle<()>>, stationd::servers::Error> {
-    let mut handles = Vec::new();
+    listeners: &mut urf::port_file::Listeners,
+) -> Result<(), stationd::servers::Error> {
     let metrics = Arc::new(metrics::Metrics::new());
     let state = &state;
     servers
-        .serve("HTTP", bindings, &mut handles, |binding| {
+        .serve("http", bindings, listeners, |binding| {
             start_http_server(binding, state, metrics.clone())
         })
-        .await?;
-    Ok(handles)
+        .await
 }
 
 /// Start the HTTP server as a background tokio task.
 ///
 /// Binds the configured address and serves status pages via axum.
 /// When TLS is configured, connections are wrapped in TLS transparently
-/// via `TlsListener`. Returns the server [`JoinHandle`] that completes
-/// on cancellation.
+/// via `TlsListener`. Returns the server [`Serving`](urf::serve::Serving) whose task
+/// completes on cancellation.
 pub(crate) async fn start_http_server(
     binding: urf::serve::Binding,
     state: &impl Fn(Listening) -> HttpState,
     metrics: Arc<metrics::Metrics>,
-) -> Result<JoinHandle<()>, std::io::Error> {
+) -> Result<urf::serve::Serving, std::io::Error> {
     let bound = urf::serve::bind(binding, "HTTP").await?;
     let local = bound.local;
     let (listener, cancel, tls) = bound.into_listener();
     let state = state(Listening { local, secure: tls.is_some() });
     let router = routes::build_router(state, metrics);
 
-    let join = if let Some(tls) = tls {
+    let task = if let Some(tls) = tls {
         let tls_listener = TlsListener { inner: listener, tls };
         tokio::spawn(async move {
             if let Err(e) =
@@ -141,7 +139,7 @@ pub(crate) async fn start_http_server(
         })
     };
 
-    Ok(join)
+    Ok(urf::serve::Serving { local, task })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

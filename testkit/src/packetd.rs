@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use crate::process::{ChildGuard, env_path, spawn, write_file};
+use crate::process::{ChildGuard, env_path, level, spawn_publishing, write_file};
 
 /// Where the built packetd binaries are.
 pub struct Bins {
@@ -125,7 +125,7 @@ pub struct Ether {
 
 impl Ether {
     /// Start an ether listening on a port of its own, logging under
-    /// `dir` as `ether.log`; ready when it has said what it bound.
+    /// `dir` as `ether.log`; ready when it has published what it bound.
     pub fn start(bins: &Bins, dir: &Path, channels: &[&str]) -> Self {
         Self::start_with(bins, dir, "ether.log", channels, &[])
     }
@@ -159,13 +159,14 @@ impl Ether {
             args.extend(["--channel", channel]);
         }
         args.extend(extra);
-        let child = spawn(&bins.ether(), &args, &dir.join(log));
+        let mut child =
+            spawn_publishing(&bins.ether(), &args, &dir.join(log), &[("RUST_LOG", &level())]);
         let at = if listen.starts_with('/') {
             let path = PathBuf::from(listen);
             crate::wait::wait_for_socket("ether", &path, TO_BIND);
             Address::Unix(path)
         } else {
-            Address::Tcp(child.bound("ether", TO_BIND))
+            Address::Tcp(child.bound("modem", TO_BIND))
         };
         Self { child, at }
     }
@@ -437,10 +438,11 @@ impl Packetd {
 
     fn launch(bins: &Bins, dir: &Path, name: &str, kdl: &str, socket: Option<&Path>) -> Self {
         let config = write_file(dir, &format!("{name}.kdl"), kdl);
-        let child = spawn(
+        let mut child = spawn_publishing(
             &bins.packetd(),
             &[config.to_str().expect("a path in UTF-8")],
             &dir.join(format!("{name}.log")),
+            &[("RUST_LOG", &level())],
         );
         let sessions = match socket {
             Some(path) => {

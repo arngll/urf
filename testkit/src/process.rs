@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use camino::Utf8PathBuf;
 use rustix::process::{Pid, Signal, kill_process};
+use urf::port_file::Listeners;
 
 /// What one of the child's streams has said so far.
 type Said = Arc<Mutex<String>>;
@@ -51,9 +53,11 @@ pub fn env_path(var: &str) -> PathBuf {
 /// say what the program saw.  `RUST_LOG` is what `PACKETD_TEST_LOG` says,
 /// or packetd and ether at debug.
 pub fn spawn(program: &Path, args: &[&str], log: &Path) -> ChildGuard {
-    let level =
-        std::env::var("PACKETD_TEST_LOG").unwrap_or_else(|_| "packetd=debug,ether=debug".into());
-    spawn_with(program, args, log, &[("RUST_LOG", &level)])
+    spawn_with(program, args, log, &[("RUST_LOG", &level())])
+}
+
+pub(crate) fn level() -> String {
+    std::env::var("PACKETD_TEST_LOG").unwrap_or_else(|_| "packetd=debug,ether=debug".into())
 }
 
 /// [`spawn`], with these environment variables instead.
@@ -79,6 +83,30 @@ pub fn spawn_with(program: &Path, args: &[&str], log: &Path, env: &[(&str, &str)
         collect(stderr, Arc::clone(&said), file),
     ];
     ChildGuard { name, child: Some(child), told, said, readers, log: log.to_owned() }
+}
+
+/// A port the kernel hands back is free for whoever asks next, so
+/// a test that picks one and writes it into a configuration can
+/// lose it to another test in the same run.  Writing 0 and reading
+/// back what the child bound cannot race: it holds the port before
+/// it says so.
+pub fn spawn_publishing(
+    program: &Path,
+    args: &[&str],
+    log: &Path,
+    env: &[(&str, &str)],
+) -> ChildGuard {
+    let ports = port_file_beside(log);
+    match std::fs::remove_file(&ports) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("remove {ports}: {e}"),
+        _ => {}
+    }
+    let args = [args, &["--port-file", ports.as_str()]].concat();
+    spawn_with(program, &args, log, env)
+}
+
+fn port_file_beside(log: &Path) -> Utf8PathBuf {
+    Utf8PathBuf::from_path_buf(log.with_extension("ports")).expect("a path in UTF-8")
 }
 
 fn collect(
@@ -156,39 +184,26 @@ impl ChildGuard {
         }
     }
 
-    /// The address it reported binding for `service`, from a line
-    /// that names the service and says `listening on`.
-    ///
-    /// A port the kernel hands back is free for whoever asks next, so
-    /// a test that picks one and writes it into a configuration can
-    /// lose it to another test in the same run.  Writing 0 and reading
-    /// back what the child bound cannot race: it holds the port before
-    /// it says so.
-    pub fn bound(&self, service: &str, timeout: Duration) -> SocketAddr {
-        let deadline = Instant::now() + timeout;
-        loop {
+    /// The address it reported binding for `service`, from the port
+    /// file it was told to write.
+    pub fn bound(&mut self, service: &str, timeout: Duration) -> SocketAddr {
+        let path = port_file_beside(&self.log);
+        let published = port_file::wait_for_blocking::<Listeners>(
+            &path,
+            || Ok(self.try_wait()),
+            port_file::PollInterval(Duration::from_millis(20)),
+            port_file::Timeout(timeout),
+        );
+        let listeners = published.unwrap_or_else(|e| {
             let text = self.output_so_far();
-            if let Some(address) = text
-                .lines()
-                .filter(|line| {
-                    let line = line.to_ascii_lowercase();
-                    line.split_once("listening")
-                        .is_some_and(|(named, _)| named.contains(&service.to_ascii_lowercase()))
-                })
-                .filter_map(|line| line.rsplit(" on ").next())
-                .map(|rest| rest.split_whitespace().next().unwrap_or(rest))
-                .filter_map(|token| token.parse::<SocketAddr>().ok())
-                .next_back()
-            {
-                return address;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "{} did not say what it bound for {service} within {timeout:?}; it said:\n{text}",
+            panic!(
+                "{} did not publish what it bound for {service}: {e}; it said:\n{text}",
                 self.name
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
+            )
+        });
+        listeners
+            .at(service)
+            .unwrap_or_else(|| panic!("{} bound no {service}; it bound {listeners}", self.name))
     }
 
     /// Its exit status, if it has exited.

@@ -54,18 +54,24 @@ pub async fn bind(binding: Binding, scheme: &str) -> std::io::Result<Bound> {
     Ok(Bound { listener, local, name, cancel, tls })
 }
 
+pub struct Serving {
+    pub local: SocketAddr,
+    pub task: JoinHandle<()>,
+}
+
 impl Bound {
     pub fn into_listener(self) -> (TcpListener, CancellationToken, Option<tls::TlsState>) {
         (self.listener, self.cancel, self.tls)
     }
 
-    pub fn connections<F, Fut, E>(self, handler: F) -> JoinHandle<()>
+    pub fn connections<F, Fut, E>(self, handler: F) -> Serving
     where
         F: Fn(Connection, SocketAddr) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<(), E>> + Send + 'static,
         E: Display,
     {
-        connections(self.listener, self.name, self.cancel, self.tls, handler)
+        let task = connections(self.listener, self.name, self.cancel, self.tls, handler);
+        Serving { local: self.local, task }
     }
 }
 
@@ -226,7 +232,7 @@ mod tests {
         caller.read_to_end(&mut heard).await.unwrap();
         assert_eq!(heard, b"hello\r\n");
         cancel.cancel();
-        served.await.unwrap();
+        served.task.await.unwrap();
     }
 
     #[tokio::test]

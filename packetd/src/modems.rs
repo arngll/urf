@@ -9,11 +9,14 @@ use std::fmt::Display;
 use std::pin::Pin;
 use std::str::FromStr;
 
+use camino::Utf8Path;
 use modem_api as modem;
 use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
 use tonic::{Response, Status};
+use urf::listen::Listen;
+use urf::port_file::Listeners;
 
 /// How many frames a channel holds for a listener that is behind.
 ///
@@ -97,13 +100,30 @@ pub fn no_statistics() -> Result<Response<modem::ChannelStatsResponse>, Status> 
     Err(Status::unimplemented("this modem keeps no statistics"))
 }
 
+async fn listening(
+    name: &str,
+    listen: &Listen,
+    mut listeners: Listeners,
+    port_file: Option<&Utf8Path>,
+) -> anyhow::Result<urf::listen::Bound> {
+    let bound = urf::listen::bind(listen).await?;
+    let at = bound.at()?;
+    tracing::info!("{name} is listening on {at}");
+    if let Listen::Tcp(at) = at {
+        listeners.add("modem", at);
+    }
+    listeners.publish(port_file)?;
+    Ok(bound)
+}
+
 pub async fn serve<M: modem::modem_server::Modem>(
     name: &str,
-    listen: &urf::listen::Listen,
+    listen: &Listen,
     modem: modem::modem_server::ModemServer<M>,
+    listeners: Listeners,
+    port_file: Option<&Utf8Path>,
 ) -> anyhow::Result<()> {
-    let bound = urf::listen::bind(listen).await?;
-    tracing::info!("{name} is listening on {}", bound.at()?);
+    let bound = listening(name, listen, listeners, port_file).await?;
     urf::listen::serve(bound.incoming(), tonic::transport::Server::builder().add_service(modem))
         .await?;
     Ok(())

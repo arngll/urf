@@ -64,6 +64,7 @@ use packetd::modems::{
     unknown_channel,
 };
 use urf::listen;
+use urf::port_file::Listeners;
 use urf::retry::Backoff;
 
 use modem::modem_server::{Modem, ModemServer};
@@ -198,6 +199,9 @@ struct Args {
     /// The largest frame a peer reads, with what its framing adds.
     #[arg(long, default_value_t = 500)]
     mtu: usize,
+
+    #[arg(long, help = "Write the addresses it bound to this file, as JSON")]
+    port_file: Option<camino::Utf8PathBuf>,
 }
 
 impl Args {
@@ -243,10 +247,14 @@ enum Side {
 
 impl Side {
     /// Ready to make or take the connection: a listener is bound.
-    async fn connecting(self) -> std::io::Result<Connecting> {
+    async fn connecting(
+        self,
+        channel: &str,
+        listeners: &mut Listeners,
+    ) -> std::io::Result<Connecting> {
         Ok(match self {
             Self::Connect(addr) => Connecting::To(addr),
-            Self::Listen(addr) => Connecting::From(TcpListener::bind(addr).await?),
+            Self::Listen(addr) => Connecting::From(accepting(addr, channel, listeners).await?),
         })
     }
 }
@@ -294,6 +302,7 @@ struct Axinetd {
     /// Bound when any channel's peer is reached by UDP.
     socket: Option<Arc<UdpSocket>>,
     channels: BTreeMap<String, Channel>,
+    listeners: Listeners,
     mtu: usize,
 }
 
@@ -312,6 +321,22 @@ impl Connecting {
     }
 }
 
+async fn accepting(
+    addr: SocketAddr,
+    channel: &str,
+    listeners: &mut Listeners,
+) -> std::io::Result<TcpListener> {
+    let listener = TcpListener::bind(addr).await?;
+    listeners.add(format!("channel.{channel}"), listener.local_addr()?);
+    Ok(listener)
+}
+
+async fn datagrams(bind: SocketAddr, listeners: &mut Listeners) -> std::io::Result<Arc<UdpSocket>> {
+    let socket = UdpSocket::bind(bind).await?;
+    listeners.add("udp", socket.local_addr()?);
+    Ok(Arc::new(socket))
+}
+
 impl Axinetd {
     /// Bind what the channels need and start receiving from every peer.
     async fn start(
@@ -319,8 +344,9 @@ impl Axinetd {
         channels: &[(String, Reach)],
         mtu: usize,
     ) -> std::io::Result<Arc<Self>> {
+        let mut listeners = Listeners::default();
         let socket = match channels.iter().any(|(_, reach)| matches!(reach, Reach::Udp(_))) {
-            true => Some(Arc::new(UdpSocket::bind(bind).await?)),
+            true => Some(datagrams(bind, &mut listeners).await?),
             false => None,
         };
         let mut built = BTreeMap::new();
@@ -333,7 +359,7 @@ impl Axinetd {
                     let connected = Arc::new(AtomicBool::new(false));
                     tokio::spawn(stream(
                         name.clone(),
-                        side.connecting().await?,
+                        side.connecting(name, &mut listeners).await?,
                         framing,
                         pending,
                         Arc::clone(&connected),
@@ -344,7 +370,7 @@ impl Axinetd {
             };
             built.insert(name.clone(), Channel { peer, received });
         }
-        let this = Arc::new(Self { socket, channels: built, mtu });
+        let this = Arc::new(Self { socket, channels: built, listeners, mtu });
         if let Some(socket) = &this.socket {
             tokio::spawn(Arc::clone(&this).receive(Arc::clone(socket)));
         }
@@ -557,7 +583,9 @@ async fn main() -> anyhow::Result<()> {
     if let Some(receiving_on) = axinetd.receiving_on().transpose()? {
         tracing::info!("axinetd is receiving on {receiving_on}");
     }
-    modems::serve("axinetd", &args.listen, ModemServer::from_arc(axinetd)).await
+    let listeners = axinetd.listeners.clone();
+    let modem = ModemServer::from_arc(axinetd);
+    modems::serve("axinetd", &args.listen, modem, listeners, args.port_file.as_deref()).await
 }
 
 #[cfg(test)]

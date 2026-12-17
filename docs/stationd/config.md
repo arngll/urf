@@ -8,6 +8,15 @@ holds it to its own schema, and prints what would run, or names every
 key the schema refuses, or the first value its parser refuses, and
 exits.  None of them binds, dials, or opens a device.
 
+`stationd --port-file PATH` and `aprsd --port-file PATH` write the
+addresses they bound to `PATH` once everything is listening, as a JSON
+list of `service` and `address`, which is how to learn the port when
+the file says port 0.  `PATH` must not exist beforehand.  stationd's
+services are `telnet`, `ssh`, `http`, `smtp`, `pop3`, `imap`, `nntp`,
+`ftp`, `finger`, `relay`, `ttylink`, `ttylink.operator`, and each
+`spawn` block by its own name; a listener that failed to start is
+logged and left out.  aprsd's one service is `aprs`.
+
 **Presence means enabled.**  A service runs when its section is
 present in the file; leaving the section out turns it off.
 
