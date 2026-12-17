@@ -412,6 +412,10 @@ impl Forwarding {
     }
 }
 
+fn last_written(path: &std::path::Path) -> std::io::Result<std::time::SystemTime> {
+    std::fs::metadata(path)?.modified()
+}
+
 fn prune_packet_logs(
     dir: &std::path::Path,
     keep: jiff::SignedDuration,
@@ -430,7 +434,7 @@ fn prune_packet_logs(
         if !(name.starts_with("PacketLog_") && name.ends_with(".log")) {
             continue;
         }
-        if std::fs::metadata(&path)?.modified()? < cutoff {
+        if last_written(&path)? < cutoff {
             std::fs::remove_file(&path)?;
             deleted += 1;
         }

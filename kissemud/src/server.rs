@@ -280,7 +280,9 @@ impl Emulator {
         let mut written = 0;
         while written < data.len() {
             let mut guard = self.pty.writable().await?;
-            match guard.try_io(|inner| Ok(rustix::io::write(inner.get_ref(), &data[written..])?)) {
+            match guard.try_io(|inner| {
+                rustix::io::write(inner.get_ref(), &data[written..]).map_err(std::io::Error::from)
+            }) {
                 Ok(wrote) => written += wrote?,
                 Err(_would_block) => {}
             }

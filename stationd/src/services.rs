@@ -70,7 +70,7 @@ fn beacons(station: &Station<'_>, my_id: &station::Id, cancel: &CancellationToke
 pub(crate) fn start(
     station: &Station<'_>,
     cancel: &CancellationToken,
-) -> Result<(urf::mail::forward::Handle, Vec<tokio::task::JoinHandle<()>>), rustls::Error> {
+) -> (urf::mail::forward::Handle, Vec<tokio::task::JoinHandle<()>>) {
     let sc = station.config;
     let my_id = sc.station.id;
     mheard::spawn_mheard_updater(
@@ -94,11 +94,11 @@ pub(crate) fn start(
             station.stores.messages.clone(),
             Some(forward.clone()),
             cancel.clone(),
-        )?);
+        ));
         log::info!("ISP gateway started");
     }
     if let Some(services) = sc.services.as_ref().filter(|svc| svc.upnp.is_some()) {
         running.push(tokio::spawn(crate::upnp::run(services.clone(), my_id, cancel.child_token())));
     }
-    Ok((forward, running))
+    (forward, running)
 }

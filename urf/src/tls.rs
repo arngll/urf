@@ -133,14 +133,16 @@ pub fn generate_self_signed(hostname: &str) -> Result<TlsState, TlsError> {
     build_tls_state(vec![cert_der], key_der)
 }
 
-pub fn server() -> Result<ConfigBuilder<ServerConfig, WantsVerifier>, rustls::Error> {
+fn server() -> ConfigBuilder<ServerConfig, WantsVerifier> {
     ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
+        .expect("aws-lc-rs speaks TLS 1.2 and 1.3")
 }
 
-pub fn client() -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, rustls::Error> {
+pub fn client() -> ConfigBuilder<ClientConfig, WantsVerifier> {
     ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
+        .expect("aws-lc-rs speaks TLS 1.2 and 1.3")
 }
 
 /// Build a [`TlsState`] from a certificate chain and private key.
@@ -148,7 +150,7 @@ fn build_tls_state(
     certs: Vec<CertificateDer<'static>>,
     key: PrivateKeyDer<'static>,
 ) -> Result<TlsState, TlsError> {
-    let config = server()?.with_no_client_auth().with_single_cert(certs, key)?;
+    let config = server().with_no_client_auth().with_single_cert(certs, key)?;
 
     Ok(TlsState { acceptor: TlsAcceptor::from(Arc::new(config)) })
 }
@@ -242,7 +244,6 @@ pub mod testing {
 
     pub fn trust_anything() -> TlsConnector {
         let config = super::client()
-            .unwrap()
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(NoVerify))
             .with_no_client_auth();

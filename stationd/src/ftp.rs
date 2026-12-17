@@ -335,11 +335,15 @@ pub async fn start_ftp_server(
     node_id: station::Id,
     messages: message::Handle,
 ) -> Result<urf::serve::Serving, io::Error> {
-    let tls = binding.tls.clone();
-    let binding = urf::serve::Binding { tls: None, ..binding };
-    let bound = urf::serve::bind(binding, "FTP").await?;
-    let server = Arc::new(server(messages, node_id, auth, passive_ports, tls.as_ref())?);
+    let server = server(messages, node_id, auth, passive_ports, binding.tls.as_ref())?;
+    serve(urf::serve::Binding { tls: None, ..binding }, Arc::new(server)).await
+}
 
+async fn serve(
+    binding: urf::serve::Binding,
+    server: Arc<Server<Storage, User>>,
+) -> Result<urf::serve::Serving, io::Error> {
+    let bound = urf::serve::bind(binding, "FTP").await?;
     Ok(bound.connections(move |stream, _addr| session(server.clone(), stream)))
 }
 

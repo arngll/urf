@@ -42,6 +42,10 @@ pub(crate) struct ReceivedEmail {
     pub attachments: Vec<urf::mail::Attachment>,
 }
 
+fn first_address(addresses: Option<AddressList<'_>>) -> String {
+    addresses.and_then(|addresses| addresses.first()?.address()).unwrap_or_default().to_string()
+}
+
 impl ReceivedEmail {
     fn parse(raw: &str) -> Self {
         let Some(message) = MessageParser::default().parse(raw) else {
@@ -49,18 +53,11 @@ impl ReceivedEmail {
                 stationd::rfc822::Content::unparsed(raw);
             return Self { from: String::new(), to: String::new(), subject, body, attachments };
         };
-        let address = |addresses: Option<AddressList<'_>>| {
-            addresses
-                .and_then(|addresses| addresses.first())
-                .and_then(|addr| addr.address())
-                .unwrap_or_default()
-                .to_string()
-        };
         let stationd::rfc822::Content { subject, body, attachments } =
             stationd::rfc822::Content::of(&message);
         Self {
-            from: address(message.from()),
-            to: address(message.to()),
+            from: first_address(message.from()),
+            to: first_address(message.to()),
             subject,
             body,
             attachments,

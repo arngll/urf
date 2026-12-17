@@ -85,6 +85,10 @@ pub(crate) struct Session {
     pending_user: Option<station::Callsign>,
 }
 
+fn newsgroups<'a>(article: &'a mail_parser::Message<'_>) -> Option<&'a str> {
+    article.headers().value("Newsgroups")?.as_text()
+}
+
 impl Session {
     pub(crate) fn new(node_id: station::Id) -> Self {
         Self {
@@ -313,12 +317,7 @@ impl Session {
     fn finish_post(operator: &station::Callsign, lines: &[String]) -> Vec<Response> {
         let raw = lines.join("\r\n");
         let article = mail_parser::MessageParser::default().parse(&raw);
-        let newsgroups = article
-            .as_ref()
-            .and_then(|article| article.headers().value("Newsgroups"))
-            .and_then(|value| value.as_text())
-            .unwrap_or_default()
-            .trim();
+        let newsgroups = article.as_ref().and_then(newsgroups).unwrap_or_default().trim();
         let crate::rfc822::Content { subject, body, .. } = article
             .as_ref()
             .map_or_else(|| crate::rfc822::Content::unparsed(&raw), crate::rfc822::Content::of);
