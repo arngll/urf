@@ -191,6 +191,7 @@ fn born(
             attach: crossbeam_channel::never(),
             control: crossbeam_channel::never(),
             clear: crossbeam_channel::never(),
+            polled: crossbeam_channel::never(),
         }),
         link_params: Box::new(link_params),
         origin,
@@ -270,6 +271,7 @@ fn link_thread_construction() {
                 attach: crossbeam_channel::never(),
                 control: crossbeam_channel::never(),
                 clear: crossbeam_channel::never(),
+                polled: crossbeam_channel::never(),
             }),
             link_params: Box::new(test_link_params()),
             origin: switch::Origin::Inbound {
@@ -591,6 +593,7 @@ fn a_link_made_after_carrier_was_up_gets_none_of_that_time() {
             attach: crossbeam_channel::never(),
             control: crossbeam_channel::never(),
             clear: crossbeam_channel::never(),
+            polled: crossbeam_channel::never(),
         }),
         link_params: Box::new(test_link_params()),
         origin: switch::Origin::Inbound {
@@ -827,6 +830,26 @@ fn up() -> Received {
 
 fn data_x() -> Received {
     Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"x") }
+}
+
+#[test]
+fn a_dama_poll_of_another_link_wakes_this_one_to_send_the_disc_it_holds() {
+    let params = LinkParams { dama_slave: true, ..test_link_params() };
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
+    let (master_polls, polled) = crossbeam_channel::bounded(1);
+    lt.inbox.polled = polled;
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    assert!(is_ua(sent(&port_rx, "the UA").control()));
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 0).as_dama_master());
+
+    assert!(lt.step(Woke::Control(Ok(switch::Control::Disconnect)), Instant::now()));
+    assert!(port_rx.try_recv().is_err(), "the DISC waits for the station's turn");
+
+    master_polls.send(()).unwrap();
+    let woke = lt.poll().expect("the poll wakes the link");
+    assert!(lt.step(woke, Instant::now()));
+    let disc = Frame::command_u(id("N7LEM"), id("NJ7P"), Unnumbered::Disc, Poll::Poll);
+    assert_eq!(sent(&port_rx, "the DISC"), disc);
 }
 
 #[test]

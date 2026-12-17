@@ -208,6 +208,21 @@ fn a_clear_channel_wakes_each_link_on_the_port_once_and_takes_no_commands_place(
 }
 
 #[test]
+fn a_link_with_a_dama_poll_waiting_is_still_told_to_disconnect() {
+    let (handle, _mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
+    let [polled, waiting] = ["N7LEM", "W1AW"].map(|remote| LinkKey::between(VHF, remote, "NJ7P"));
+    let (entry, inbox) = LinkEntry::new();
+    handle.insert_link(waiting, entry);
+
+    handle.polled(&polled);
+    handle.polled(&polled);
+    handle.shared.disconnect_link(&waiting);
+
+    assert_eq!(inbox.control.try_iter().collect::<Vec<_>>(), [Control::Disconnect]);
+    assert_eq!(inbox.polled.try_iter().count(), 1);
+}
+
+#[test]
 fn handle_link_routing() {
     let (handle, _mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
 
@@ -292,6 +307,7 @@ fn inbound_born(
             attach: crossbeam_channel::never(),
             control: crossbeam_channel::never(),
             clear: crossbeam_channel::never(),
+            polled: crossbeam_channel::never(),
         }),
         link_params: Box::new(test_link_params()),
         origin: Origin::Inbound { via: vec![], admitted: Admitted::TextService },
