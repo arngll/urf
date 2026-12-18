@@ -84,7 +84,7 @@ async fn the_interface_binds_its_address_and_qst_for_ip_and_arp() {
 
 #[tokio::test]
 async fn a_packet_for_a_station_goes_as_one_ui_frame_under_0xcc_through_its_digipeaters() {
-    let (side, recorder) = side().await;
+    let (mut side, recorder) = side().await;
     let packet = ipv4(Ipv4Addr::new(44, 0, 0, 9));
     side.send(id("N7LEM-1"), packet.clone()).await;
     assert_eq!(
@@ -95,7 +95,7 @@ async fn a_packet_for_a_station_goes_as_one_ui_frame_under_0xcc_through_its_digi
 
 #[tokio::test]
 async fn a_broadcast_goes_to_qst() {
-    let (side, recorder) = side().await;
+    let (mut side, recorder) = side().await;
     let packet = ipv4(Ipv4Addr::new(44, 0, 0, 255));
     side.broadcast(packet.clone()).await;
     assert_eq!(recorder.sent(), vec![sent_ui("QST", &[], ClientPid::IP, packet)]);
@@ -103,7 +103,7 @@ async fn a_broadcast_goes_to_qst() {
 
 #[tokio::test]
 async fn an_arp_request_goes_under_0xcd_to_qst_and_a_reply_to_its_station() {
-    let (side, recorder) = side().await;
+    let (mut side, recorder) = side().await;
     let request = Packet {
         operation: Operation::Request,
         sender_hardware: id("KZ2X-7"),
@@ -174,7 +174,7 @@ async fn a_frame_that_is_not_what_its_pid_says_is_dropped_and_counted() {
 
 #[tokio::test]
 async fn an_ipv6_packet_from_the_device_is_dropped_and_counted() {
-    let (side, recorder) = side().await;
+    let (mut side, recorder) = side().await;
     side.send(id("N7LEM-1"), Bytes::from_static(&[0x60, 0, 0, 0])).await;
     side.broadcast(Bytes::from_static(&[0x60, 0, 0, 0])).await;
     assert_eq!(recorder.sent(), vec![]);
@@ -183,7 +183,7 @@ async fn an_ipv6_packet_from_the_device_is_dropped_and_counted() {
 
 #[tokio::test]
 async fn a_packet_for_a_neighbor_in_virtual_circuit_mode_is_dropped_and_counted_for_now() {
-    let (side, recorder) = side().await;
+    let (mut side, recorder) = side().await;
     side.send(id("W1AW-5"), ipv4(Ipv4Addr::new(44, 0, 0, 5))).await;
     assert_eq!(recorder.sent(), vec![]);
     assert_eq!(side.counts(), Counts { by_circuit: 1, ..Counts::default() });

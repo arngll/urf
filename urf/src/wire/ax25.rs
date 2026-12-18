@@ -89,6 +89,8 @@ pub struct ClientPid(u8);
 
 impl ClientPid {
     pub const TEXT: Self = Self(0xF0);
+    pub const IP: Self = Self(0xCC);
+    pub const ARP: Self = Self(0xCD);
 
     fn parse(field: &str, pid: u32) -> Result<Self, Malformed> {
         let byte = octet(field, pid)?;
