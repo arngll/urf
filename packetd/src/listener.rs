@@ -388,6 +388,13 @@ impl Listeners {
         id
     }
 
+    pub(crate) fn regroup(&self, id: Id, groups: Vec<Group>) {
+        let mut table = self.addressed.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(open) = table.get_mut(&id) {
+            open.groups = groups;
+        }
+    }
+
     pub(crate) fn listen_arngll(&self, id: Id) -> Option<Arrivals<arngll::Received>> {
         let mut table = self.addressed.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         opened(&mut table.get_mut(&id)?.packets)

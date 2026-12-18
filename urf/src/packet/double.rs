@@ -96,6 +96,13 @@ impl Packet for Double {
         Err(self.refuses("abort"))
     }
 
+    async fn set_groups(
+        &self,
+        _: Request<v1::SetGroupsRequest>,
+    ) -> Result<Response<v1::SetGroupsReply>, Status> {
+        Err(self.refuses("set_groups"))
+    }
+
     async fn send_pkt(
         &self,
         _: Request<v1::SendPktRequest>,

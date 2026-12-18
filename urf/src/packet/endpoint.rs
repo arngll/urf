@@ -9,6 +9,7 @@ use super::circuit::Circuit;
 use super::dialing::NotConnected;
 use super::protocols::{Binds, Calls, Events};
 use super::{Error, Gone, Handle, Held, ended, gone, over, retrying};
+use crate::types::arngll::Group;
 use crate::wire::calls::{
     Answer, Call, Cause, ListenEvent, Outcome, Protocol, Reject, Ring, Ringing,
 };
@@ -21,6 +22,8 @@ type Arrived<E> = (Held, E);
 
 pub struct Endpoint<B: Binds> {
     arrivals: mpsc::Receiver<Arrived<B::Event>>,
+    held: Held,
+    descriptor: B::Descriptor,
 }
 
 #[derive(Debug)]
@@ -42,14 +45,14 @@ impl Handle {
         tokio::spawn(async move {
             match opening.await {
                 Ok((listening, events)) => {
-                    let _ = bound.send(Ok(()));
+                    let _ = bound.send(Ok((listening.held.clone(), listening.endpoint.clone())));
                     listening.run(events).await;
                 }
                 Err(why) => drop(bound.send(Err(why))),
             }
         });
-        binding.await.unwrap_or_else(|_| Err(Gone::Ended.into()))?;
-        Ok(Endpoint { arrivals })
+        let (held, descriptor) = binding.await.unwrap_or_else(|_| Err(Gone::Ended.into()))?;
+        Ok(Endpoint { arrivals, held, descriptor })
     }
 
     pub(super) async fn bound<B: Binds>(
@@ -156,6 +159,15 @@ impl Held {
 impl Endpoint<arngll::Arngll> {
     pub async fn next(&mut self) -> Option<arngll::ListenEvent> {
         self.arrivals.recv().await.map(|(_, event)| event)
+    }
+
+    pub async fn set_groups(&self, groups: Vec<Group>) -> Result<(), Error> {
+        let endpoint = Some(self.descriptor.clone().into());
+        let groups: Vec<v1::arngll::Group> = groups.into_iter().map(Into::into).collect();
+        let asked = self.held.ask(|line| async move {
+            PacketClient::new(line).set_groups(v1::SetGroupsRequest { endpoint, groups }).await
+        });
+        asked.await.map(drop)
     }
 }
 

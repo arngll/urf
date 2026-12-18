@@ -14,6 +14,7 @@ service Packet {
   rpc Register    (RegisterRequest)    returns (stream RegisterReply);
   rpc Bind        (BindRequest)        returns (Bound);
   rpc Close       (CloseRequest)       returns (CloseReply);
+  rpc SetGroups   (SetGroupsRequest)   returns (SetGroupsReply);
   rpc Answer      (AnswerRequest)      returns (AnswerReply);
   rpc Reject      (RejectRequest)      returns (RejectReply);
   rpc Abort       (AbortRequest)       returns (AbortReply);
@@ -111,6 +112,13 @@ message CloseRequest {
 }
 
 message CloseReply { Found found = 1; }
+
+message SetGroupsRequest {
+  arngll.Endpoint endpoint = 1;
+  repeated arngll.Group groups = 2;
+}
+
+message SetGroupsReply {}
 
 message AnswerRequest {
   oneof protocol {

@@ -27,7 +27,7 @@ use urf::wire::calls::{
 };
 use urf::wire::monitor::Watch;
 use urf::wire::station::{Configuration, Configure, Instance, Registered};
-use urf::wire::{Found, Local, Malformed, netrom, required, rose, status};
+use urf::wire::{Found, Local, Malformed, each, netrom, required, rose, status};
 
 use super::calls::Table;
 use super::circuit;
@@ -810,6 +810,22 @@ impl Packet for Service {
             Named::Arngll(of) => self.close_named::<Arngll>(&contact, &within(of, "arngll")?),
         }?;
         Ok(Response::new(v1::CloseReply { found: found.into() }))
+    }
+
+    async fn set_groups(
+        &self,
+        request: Request<v1::SetGroupsRequest>,
+    ) -> Result<Response<v1::SetGroupsReply>, Status> {
+        let contact = self.contact(&request)?;
+        let asked = request.into_inner();
+        let endpoint: Endpoint<Arngll> = required(asked.endpoint, "endpoint")?;
+        let groups: Vec<urf::types::arngll::Group> = each(asked.groups, "groups")?;
+        let number = contact.ours(&endpoint)?;
+        let mut live = self.live();
+        let open = live.arngll.get_mut(number)?;
+        self.0.switch.listeners().regroup(open.listener, groups.clone());
+        open.name.groups = groups;
+        Ok(Response::new(v1::SetGroupsReply {}))
     }
 
     async fn answer(

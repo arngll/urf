@@ -219,6 +219,7 @@ The following RPCs are defined:
 |---|---|---|---|---|
 | `packet.v1.Packet` | `Register` | server stream | Start a client, which lasts as long as the stream | Clients |
 | | `Bind`, `Close` | unary | Create an endpoint and associate it with a protocol-specific address; release it | Endpoints |
+| | `SetGroups` | unary | Replace the multicast groups of an ARNGLL endpoint | Endpoints |
 | | `Answer`, `Reject` | unary | Answer a ringing call; reject a ringing call or abandon a dialed one | Answering Calls, Placing Calls |
 | | `Abort` | unary | End a circuit at once, discarding what is queued | Ending a Circuit |
 | | `SendPkt` | unary | Send one unconnected packet | Unconnected Packets |
@@ -517,6 +518,12 @@ from it, are not affected, since each has a stream of its own.  (AN6)
 which the client is not listening, and the orderly way to stop listening:
 the `Listen` stream delivers what is left, including an `Abandoned` for
 each call that was ringing, and ends normally.  (AN7)
+
+`SetGroups` replaces the multicast groups an ARNGLL endpoint named,
+with the whole new list, while the client goes on listening on it.  The
+endpoint keeps its descriptor, its `Listen` stream and its address, and
+a frame sees the old list or the new, never a mixture.  It is refused
+with `UNKNOWN_DESCRIPTOR` for an endpoint of another client's.
 
 ## Answering Calls
 
