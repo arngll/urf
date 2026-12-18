@@ -227,13 +227,7 @@ impl Rings for Ax25 {
     ) -> ax25::Established {
         let (effective, largest_packet) = match up {
             session::Established::Ax25(up) => {
-                let largest_packet = if caller.pid == ax25::ClientPid::TEXT {
-                    up.largest_packet
-                } else {
-                    SegmentSession::largest_unit(up.n1)
-                };
-                let largest_packet = u32::try_from(largest_packet).unwrap_or(u32::MAX);
-                (effective(up, caller.pid, settings), largest_packet)
+                (effective(up, caller.pid, settings), largest_packet(caller.pid, up))
             }
             session::Established::Netrom { .. }
             | session::Established::Rose { .. }
@@ -577,3 +571,12 @@ impl Rings for Rose {
 
 #[cfg(test)]
 mod tests;
+
+fn largest_packet(pid: ax25::ClientPid, up: &session::Effective) -> u32 {
+    let largest = if pid == ax25::ClientPid::TEXT {
+        up.largest_packet
+    } else {
+        SegmentSession::largest_unit(up.n1)
+    };
+    u32::try_from(largest).unwrap_or(u32::MAX)
+}

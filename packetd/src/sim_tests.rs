@@ -548,17 +548,20 @@ impl End {
         }
     }
 
+    fn heard_piece(&mut self, data: &[u8]) {
+        let bytes: [u8; 4] = data.try_into().expect("a piece is four bytes");
+        self.heard.push(u32::from_be_bytes(bytes));
+    }
+
     fn hear(&mut self, received: Received) {
         match received {
             Received::Progress(_) | Received::Connected(_) => {}
-            Received::Data { data, .. } => {
-                let bytes: [u8; 4] = data[..].try_into().expect("a piece is four bytes");
-                self.heard.push(u32::from_be_bytes(bytes));
-            }
-            Received::Qualified(data) => panic!("AX.25 has no Q bit: {data:?}"),
+            Received::Data { data, .. } => self.heard_piece(&data),
             Received::Reset(_) => self.reset = true,
-            Received::Lost(why) => panic!("the link lost what the peer sent: {why:?}"),
-            Received::Dropped { count } => panic!("the link dropped {count} frames"),
+            unexpected
+            @ (Received::Qualified(_) | Received::Lost(_) | Received::Dropped { .. }) => {
+                panic!("the link reported what it should not: {unexpected:?}")
+            }
             Received::Closed(why) => {
                 self.closed = Some(why);
                 self.writer = None;

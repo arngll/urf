@@ -463,18 +463,20 @@ impl<P: Rings> Task<P> {
         }
     }
 
+    fn qualified(&mut self, data: bytes::Bytes) -> Option<AttachEvent<P>> {
+        let length = data.len();
+        let qualified = P::qualify(data)?;
+        self.delivered.add(length);
+        Some(AttachEvent::Qualified(qualified))
+    }
+
     fn heard(&mut self, received: Received) -> Option<AttachEvent<P>> {
         match received {
             Received::Data { data, .. } => {
                 self.delivered.add(data.len());
                 Some(AttachEvent::Data(data))
             }
-            Received::Qualified(data) => {
-                let length = data.len();
-                let qualified = P::qualify(data)?;
-                self.delivered.add(length);
-                Some(AttachEvent::Qualified(qualified))
-            }
+            Received::Qualified(data) => self.qualified(data),
             Received::Reset(why) => P::reset(why).map(AttachEvent::Reset),
             Received::Lost(why) => Some(AttachEvent::Lost(P::lost(why))),
             Received::Dropped { count } => P::dropped(count).map(AttachEvent::Dropped),

@@ -157,15 +157,12 @@ impl Service {
             pid,
         };
         let options = dial.options.clone();
-        let placed = match route.place(&self.0.switch, source, dial, mode, listed) {
-            Ok(session) => Ok(Placed {
+        let placed =
+            route.place(&self.0.switch, source, dial, mode, listed).map(|session| Placed {
                 session,
                 established: Box::new(move |up| Ax25::established(&caller, up, &options, link)),
-            }),
-            Err(CallRefused::AtCapacity) => Err(NotPlaced::Failed(Local::NoRoom)),
-            Err(CallRefused::AlreadyLinked) => Err(NotPlaced::Failed(Local::AlreadyLinked)),
-        };
-        Ok(ready(placed))
+            });
+        Ok(ready(placed.map_err(not_placed)))
     }
 
     pub(super) fn place_netrom(
@@ -252,5 +249,12 @@ impl Service {
             thread.connect(local, dial.clone()).map_err(|crate::rose::NoRose| stopping())?;
         let established = Box::new(move |up: &_| Rose::established(&caller, up, &[], link));
         Ok(ready(Ok(Placed { session, established })))
+    }
+}
+
+fn not_placed(refused: CallRefused) -> NotPlaced {
+    match refused {
+        CallRefused::AtCapacity => NotPlaced::Failed(Local::NoRoom),
+        CallRefused::AlreadyLinked => NotPlaced::Failed(Local::AlreadyLinked),
     }
 }

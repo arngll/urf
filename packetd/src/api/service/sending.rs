@@ -67,6 +67,28 @@ impl Service {
         Ok(v1::ax25::Sent {})
     }
 
+    fn holds_source(
+        &self,
+        client: Number,
+        port: port::Num,
+        frame: &urf::types::ax25::Frame,
+    ) -> bool {
+        let repeated = frame.via.iter().filter(|hop| hop.repeated).map(|hop| hop.id);
+        let lists = frame.pid.map_or(Lists::Nothing, |pid| Lists::Pid(pid.into()));
+        let bound = |station: station::Id| Name::Ax25 { port, station: station.into(), lists };
+        let from = std::iter::once(frame.src).chain(repeated).map(bound);
+        let held = if frame.pid.is_some() { Names::held_by } else { Names::holds_any };
+        self.holds_one_of(client, from, held)
+    }
+
+    fn arngll_leaving(&self, send: &arngll::Send) -> Result<(Leaving, bytes::Bytes), Status> {
+        let leaving = self.leaving(("arngll", &send.port), send.mode, ("payload", 0))?;
+        let payload = framed(send, Protocol::new(leaving.mac.arngll().protocol))?;
+        let largest = leaving.mac.described().largest_frame;
+        fits(("arngll", "payload"), &send.port, largest, payload.len())?;
+        Ok((leaving, payload))
+    }
+
     pub(super) fn send_raw(
         &self,
         client: Number,
@@ -74,12 +96,7 @@ impl Service {
     ) -> Result<v1::ax25::Sent, Status> {
         let length = ("frame.info", frame.info.len());
         let Leaving { port, .. } = self.leaving(("ax25_raw", &port), mode, length)?;
-        let repeated = frame.via.iter().filter(|hop| hop.repeated).map(|hop| hop.id);
-        let lists = frame.pid.map_or(Lists::Nothing, |pid| Lists::Pid(pid.into()));
-        let bound = |station: station::Id| Name::Ax25 { port, station: station.into(), lists };
-        let from = std::iter::once(frame.src).chain(repeated).map(bound);
-        let held = if frame.pid.is_some() { Names::held_by } else { Names::holds_any };
-        if !self.holds_one_of(client, from, held) {
+        if !self.holds_source(client, port, &frame) {
             return Err(status::refused(
                 ErrorReason::SourceNotBound,
                 "no endpoint of the client's is the frame's source or has repeated it",
@@ -128,15 +145,10 @@ impl Service {
         client: Number,
         send: arngll::Send,
     ) -> Result<v1::arngll::Sent, Status> {
-        let Leaving { port, mac } =
-            self.leaving(("arngll", &send.port), send.mode, ("payload", 0))?;
-        let payload = framed(&send, Protocol::new(mac.arngll().protocol))?;
-        fits(("arngll", "payload"), &send.port, mac.described().largest_frame, payload.len())?;
-        let (source, destination) = (send.source.ham_addr(), send.destination.ham_addr());
+        let (Leaving { port, mac }, payload) = self.arngll_leaving(&send)?;
+        let source = send.source.ham_addr();
         self.ours(client, Name::Arngll { port, address: source, protocol: send.protocol })?;
-        let relay = send.relay.map(|relay| (relay.ham_addr(), Direction::Inbound));
-        let acknowledge = send.acknowledge.unwrap_or(destination.is_unicast());
-        let info = FrameInfo::data(destination, source, relay).with_ack_requested(acknowledge);
+        let info = frame_info(&send);
         let (switch, timer) = (&self.0.switch, self.0.ack_timer.as_ref());
         let sent =
             crate::arngll::send(switch, timer, (port, &mac), &info, &payload, send.mode).await;
@@ -179,4 +191,11 @@ fn as_given(frame: urf::types::ax25::Frame) -> Bytes {
         protocol::ax25::Frame::new(frame.dst, frame.src, frame.control, pid, Bytes::new());
     given.along(&hops);
     given.with_info(frame.info).encode()
+}
+
+fn frame_info(send: &arngll::Send) -> FrameInfo {
+    let (source, destination) = (send.source.ham_addr(), send.destination.ham_addr());
+    let relay = send.relay.map(|relay| (relay.ham_addr(), Direction::Inbound));
+    let acknowledge = send.acknowledge.unwrap_or(destination.is_unicast());
+    FrameInfo::data(destination, source, relay).with_ack_requested(acknowledge)
 }

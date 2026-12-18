@@ -110,10 +110,7 @@ impl Route {
             }
             Self::Port { port, via } => {
                 let key = LinkKey { port, remote: dial.destination, local: source };
-                match listed {
-                    Some(pid) => switch.dial_under(key, via.to_vec(), mode, &dial.options, pid),
-                    None => switch.dial(key, via.to_vec(), mode, &dial.options),
-                }
+                dial_port(switch, key, (&via, mode, dial), listed)
             }
         }
     }
@@ -121,3 +118,15 @@ impl Route {
 
 #[cfg(test)]
 mod tests;
+
+fn dial_port(
+    switch: &switch::Handle,
+    key: LinkKey,
+    (via, mode, dial): (&Path, Option<Mode>, &Dial),
+    listed: Option<ClientPid>,
+) -> Result<Session, CallRefused> {
+    match listed {
+        Some(pid) => switch.dial_under(key, via.to_vec(), mode, &dial.options, pid),
+        None => switch.dial(key, via.to_vec(), mode, &dial.options),
+    }
+}

@@ -415,13 +415,9 @@ fn admission(
     text: Result<(), NotTaken>,
     neighbor: bool,
 ) -> Result<Admitted, NotTaken> {
-    if network && neighbor {
-        Ok(Admitted::NetworkLayer)
-    } else if peer {
-        Ok(Admitted::Peer)
-    } else {
-        text.and(Ok(Admitted::TextService))
-    }
+    let layer = (network && neighbor).then_some(Admitted::NetworkLayer);
+    let admitted = layer.or(peer.then_some(Admitted::Peer));
+    admitted.map_or_else(|| text.and(Ok(Admitted::TextService)), Ok)
 }
 
 /// The stations a node knows as neighbors, each on its port: ROSE's,

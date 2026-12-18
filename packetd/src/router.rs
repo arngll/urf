@@ -165,15 +165,7 @@ pub(crate) enum Command {
         session: Attachment,
         placed: tokio::sync::oneshot::Sender<Result<Reached, NotPlaced>>,
     },
-    Advertise {
-        address: station::Id,
-        alias: Alias,
-        quality: Quality,
-    },
-    Withdraw {
-        address: station::Id,
-        alias: Alias,
-    },
+    Advertising(Advertising),
     Routes {
         reply: tokio::sync::oneshot::Sender<Snapshot>,
     },
@@ -185,6 +177,11 @@ pub(crate) enum Command {
         sent: tokio::sync::oneshot::Sender<Result<(), NotSent>>,
     },
     Shutdown,
+}
+
+pub(crate) enum Advertising {
+    Advertise { address: station::Id, alias: Alias, quality: Quality },
+    Withdraw { address: station::Id, alias: Alias },
 }
 
 pub(crate) enum RouteCommand {
@@ -246,11 +243,13 @@ impl Handle {
     /// Advertise `address` as an application of this node, under
     /// `alias`, at `quality`.
     pub(crate) fn advertise(&self, address: station::Id, alias: Alias, quality: Quality) {
-        let _ = self.commands.send(Command::Advertise { address, alias, quality });
+        let advertise = Advertising::Advertise { address, alias, quality };
+        let _ = self.commands.send(Command::Advertising(advertise));
     }
 
     pub(crate) fn withdraw(&self, address: station::Id, alias: Alias) {
-        let _ = self.commands.send(Command::Withdraw { address, alias });
+        let withdraw = Advertising::Withdraw { address, alias };
+        let _ = self.commands.send(Command::Advertising(withdraw));
     }
 
     /// The table as it stands.
@@ -935,9 +934,16 @@ impl Router {
     fn on_local(&mut self, via: Via<port::Num>, frame: &Frame) {
         let origin = frame.network.origin().id();
         let dialled = frame.network.destination().id();
-        let Some((transport, info)) = transport_of(via.port, origin, frame) else {
-            return;
-        };
+        self.on_transport(via, (origin, dialled), transport_of(via.port, origin, frame));
+    }
+
+    fn on_transport(
+        &mut self,
+        via: Via<port::Num>,
+        (origin, dialled): (station::Id, station::Id),
+        carried: Option<(TransportHeader, bytes::Bytes)>,
+    ) {
+        let Some((transport, info)) = carried else { return };
         if transport.opcode() == Opcode::Datagram {
             return self.datagram(origin, dialled, &transport, info);
         }
@@ -1045,16 +1051,22 @@ impl Router {
         self.table.heard_nodes(via, policy, &nodes);
     }
 
+    fn on_advertising(&mut self, advertising: &Advertising) {
+        match *advertising {
+            Advertising::Advertise { address, alias, quality } => {
+                info!(%address, %alias, %quality, "advertising");
+                self.table.advertise(address, alias, quality);
+            }
+            Advertising::Withdraw { address, alias } => self.table.withdraw(address, alias),
+        }
+    }
+
     fn on_command(&mut self, command: Command) {
         match command {
             Command::Connect { call, session, placed } => {
                 let _ = placed.send(self.connect(&call, session));
             }
-            Command::Advertise { address, alias, quality } => {
-                info!(%address, %alias, %quality, "advertising");
-                self.table.advertise(address, alias, quality);
-            }
-            Command::Withdraw { address, alias } => self.table.withdraw(address, alias),
+            Command::Advertising(advertising) => self.on_advertising(&advertising),
             Command::Routes { reply } => {
                 let _ = reply.send(self.snapshot());
             }
