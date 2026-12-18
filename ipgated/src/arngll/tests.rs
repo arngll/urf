@@ -129,10 +129,10 @@ async fn an_ipv6_packet_is_refused() {
 async fn a_broadcast_goes_to_all_stations_and_a_multicast_to_its_group() {
     let (side, recorder) = side().await;
     let everyone = ipv4(Ipv4Addr::new(44, 0, 0, 255));
-    assert_eq!(side.broadcast(everyone.clone()), Ok(()));
+    assert_eq!(side.broadcast(&everyone), Ok(()));
     sent(&recorder, 1).await;
     let group = ipv4(Ipv4Addr::new(239, 1, 2, 3));
-    assert_eq!(side.multicast(Ipv4Addr::new(239, 1, 2, 3), group.clone()), Ok(()));
+    assert_eq!(side.multicast(Ipv4Addr::new(239, 1, 2, 3), &group), Ok(()));
     let sent = sent(&recorder, 2).await;
     assert_eq!(sent[0], packet(Destination::AllStations, None, false, everyone));
     assert_eq!(sent[1], packet(Destination::Group(Group::Ipv4([1, 2, 3])), None, false, group));

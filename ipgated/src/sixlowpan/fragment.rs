@@ -6,7 +6,7 @@ use urf::codec::ipv6;
 use urf::types::arngll::Address;
 use urf::wire::arngll::Destination;
 
-use super::{Unpacked, compress_header, decompress, unpack};
+use super::{Unpacked, compress, compress_header, decompress, unpack};
 
 const FRAG1: u8 = 0b1100_0000;
 const FRAGN: u8 = 0b1110_0000;
@@ -46,7 +46,7 @@ pub(crate) fn cut(
     let (head, used) = compress_header(&header, payload, source, destination);
     let rest = &payload[used..];
     if head.len() + rest.len() <= room {
-        return Some(vec![[&head[..], rest].concat()]);
+        return Some(vec![compress(&header, payload, source, destination)]);
     }
     let size = u16::try_from(IPV6_HEADER + payload.len()).ok().filter(|&size| size <= SIZE_BITS)?;
     let first = (room.checked_sub(FRAG1_HEADER + head.len())? / UNIT * UNIT).min(rest.len());

@@ -1145,7 +1145,7 @@ fn n6drc6() -> Ipv6Addr {
 }
 
 fn echo_of(to: Ipv6Addr, length: usize) -> Bytes {
-    let payload: Vec<u8> = (0..length).map(|n| u8::try_from(n % 251).unwrap()).collect();
+    let payload: Vec<u8> = (0..length).map(|n| u8::try_from(n % 251).unwrap() | 0x80).collect();
     Bytes::from(urf::codec::ipv6::write(here6(), to, 64, 58, &payload))
 }
 
@@ -1206,12 +1206,19 @@ async fn protocol_6_needs_a_frame_that_holds_the_longest_compressed_header() {
 }
 
 #[tokio::test]
-async fn an_unacknowledged_fragment_stops_the_datagram_and_writes_address_unreachable_once() {
+async fn an_unacknowledged_fragment_stops_the_datagram_and_solicits_the_station() {
     let (running, recorder) = on_arngll6(6, 128).await;
     recorder.acknowledges(false);
     let echo = echo_of(n6drc6(), 600);
     running.kernel.sends(echo.clone());
-    let unreachable = urf::codec::ipv6::address_unreachable(n6drc6(), &echo).unwrap();
-    assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
-    assert_eq!(recorder.sent().len(), 1);
+    let frames =
+        crate::sixlowpan::fragment::cut(&echo, ham("KZ2X"), to_station("N6DRC"), 128, 0).unwrap();
+    let sent = sent(&recorder, 2).await;
+    assert_eq!(sent[0], on_air_under(6, to_station("N6DRC"), true, Bytes::from(frames[0].clone())));
+    let Some(v1::send_pkt_request::Packet::Arngll(asked)) = &sent[1].packet else {
+        panic!("ARNGLL")
+    };
+    let asked = urf::wire::arngll::Send::try_from(asked.clone()).unwrap();
+    let group = urf::types::arngll::Group::Ipv6([0, 0, 1, 0xFF, 0x70, 0xF8, 0x00]);
+    assert_eq!(asked.destination, urf::wire::arngll::Destination::Group(group));
 }

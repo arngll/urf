@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-#![cfg_attr(not(test), expect(dead_code))]
-
 use std::net::Ipv6Addr;
 
 use urf::codec::ipv6::{self, FlowLabel, Header};

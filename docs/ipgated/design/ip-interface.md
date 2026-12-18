@@ -484,8 +484,8 @@ packet sequence however long the link's frames are.  For an ARNGLL
 interface of family `ipv4` it is the largest payload of a data frame,
 less the octet that names the protocol on a multi-protocol network.
 For one of family `ipv6` it is 1280, which a port whose data frame
-holds that much carries under protocol 5 and any port carries under
-protocol 6's fragmentation.  When the interface reports that an AX.25
+holds that much carries under protocol 5, and a port whose frame holds
+a first fragment carries under protocol 6's fragmentation.  When the interface reports that an AX.25
 or ARNGLL port's largest frame has changed, the MTU follows.
 
 While ipgated does not hold its endpoints on packetd the device has no
@@ -632,10 +632,9 @@ device are dropped and counted.
 ### The ARNGLL side
 
 ipgated binds one endpoint for the interface: its address, listing
-protocol 4 for family `ipv4` and protocol 5 for `ipv6`, with the groups
-of the multicast addresses the device has joined.  Protocol 6 is bound
-once AR-6LoWPAN is carried; until then packetd drops what arrives under
-it.  ipgated learns the groups from the IGMP and MLD reports the kernel
+protocol 4 for family `ipv4` and protocols 5 and 6 for `ipv6`, with
+the groups of the multicast addresses the device has joined.  ipgated
+learns the groups from the IGMP and MLD reports the kernel
 sends on the device, and replaces the endpoint's groups as they change.
 An IPv6 interface also names, itself, the all-nodes group and the
 solicited-node group of each of the device's addresses, worked out
@@ -651,15 +650,21 @@ is looked at again.
 
 IPv4 and ARP go under protocol 4.  IPv6 goes under protocol 5 as it
 is where the network carries protocol 5, or where it carries many and
-the interface's `encapsulation` is `plain`; where the network carries
-protocol 6, or many with `6lowpan` chosen, the interface has no carrier
-and is reported until AR-6LoWPAN is carried.  Neighbor discovery heard
+the interface's `encapsulation` is `plain`; it goes under protocol 6,
+compressed and cut to the port's frame, where the network carries
+protocol 6, or many with `6lowpan` chosen.  Both are read on arrival.
+A packet cut into fragments goes as one send of its fragments in turn,
+which stops at the first one not acknowledged and reports the packet
+once.  Neighbor discovery heard
 on the air is taken by ipgated's own table and not written to the
 device, and the solicitations and advertisements the kernel writes are
 dropped, since the kernel would answer a solicitation without the
 link-layer address it needs.  Protocol 5 needs a port whose data frame
 holds 1280 octets, and 1281 on a multi-protocol network, where the
-protocol octet travels in the frame.  The port's frame is learned from packetd and
+protocol octet travels in the frame.  Protocol 6 needs a frame that
+holds a first fragment with the longest header compression without
+contexts leaves, fifty octets, and fifty-one on a multi-protocol
+network; on a smaller port the interface has no carrier.  The port's frame is learned from packetd and
 may change, so an interface that must send under protocol 5 on a
 smaller port is treated as one whose protocol the network does not
 carry, for as long as the port stays smaller.

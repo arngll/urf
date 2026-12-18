@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use bytes::Bytes;
 use tokio::sync::{mpsc, watch};
@@ -29,15 +30,25 @@ pub(crate) enum Heard<V> {
     Bound(bool),
     Unacknowledged { to: Address, via: V, packet: Bytes },
     Unsent,
+    Compressed { source: Address, destination: Destination, frame: Bytes },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refused {
     NotCarried,
+    TooLong,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Under {
+    Plain,
+    Lowpan { room: usize },
+}
+
+const LOWPAN: u32 = 6;
+
 pub(crate) trait Carried: Copy + Ord + Send + Sync + 'static {
-    const PROTOCOL: u32;
+    const PROTOCOLS: &'static [u32];
     const ALWAYS: Group;
 
     fn is(packet: &[u8]) -> bool;
@@ -49,10 +60,11 @@ pub(crate) trait Carried: Copy + Ord + Send + Sync + 'static {
         asker: Option<(Self, Address)>,
     ) -> Option<(Destination, Bytes)>;
     fn read(received: Received) -> Heard<Self>;
+    fn classify(source: Address, payload: Bytes) -> Heard<Self>;
 }
 
 impl Carried for Ipv4Addr {
-    const PROTOCOL: u32 = 4;
+    const PROTOCOLS: &'static [u32] = &[4];
     const ALWAYS: Group = Group::Ipv4([0, 0, 1]);
 
     fn is(packet: &[u8]) -> bool {
@@ -80,16 +92,20 @@ impl Carried for Ipv4Addr {
     }
 
     fn read(received: Received) -> Heard<Self> {
-        if Self::is(&received.payload) {
-            return Heard::Packet(received.payload);
+        Self::classify(received.source, received.payload)
+    }
+
+    fn classify(_source: Address, payload: Bytes) -> Heard<Self> {
+        if Self::is(&payload) {
+            return Heard::Packet(payload);
         }
-        let arp = urf::codec::arp::parse_arngll(&received.payload);
+        let arp = urf::codec::arp::parse_arngll(&payload);
         arp.map_or(Heard::Unreadable, |arp| Heard::Neighbor(arp.into()))
     }
 }
 
 impl Carried for Ipv6Addr {
-    const PROTOCOL: u32 = 5;
+    const PROTOCOLS: &'static [u32] = &[5, LOWPAN];
     const ALWAYS: Group = Group::Ipv6([0, 0, 0, 0, 0, 0, 1]);
 
     fn is(packet: &[u8]) -> bool {
@@ -128,12 +144,20 @@ impl Carried for Ipv6Addr {
     }
 
     fn read(received: Received) -> Heard<Self> {
-        let Ok(packet) = urf::codec::ipv6::parse(&received.payload) else {
+        let Received { source, destination, payload, .. } = received;
+        if received.protocol.map(Protocol::get) == Some(LOWPAN) {
+            return Heard::Compressed { source, destination, frame: payload };
+        }
+        Self::classify(source, payload)
+    }
+
+    fn classify(source: Address, payload: Bytes) -> Heard<Self> {
+        let Ok(packet) = urf::codec::ipv6::parse(&payload) else {
             return Heard::Unreadable;
         };
         match nd::parse(&packet) {
-            Ok(Some(message)) => Heard::Neighbor(neighbor(received.source, packet.src, message)),
-            Ok(None) => Heard::Packet(received.payload.clone()),
+            Ok(Some(message)) => Heard::Neighbor(neighbor(source, packet.src, message)),
+            Ok(None) => Heard::Packet(payload.clone()),
             Err(_) => Heard::Unreadable,
         }
     }
@@ -171,10 +195,8 @@ pub(crate) struct Side<V> {
     bound: watch::Receiver<bool>,
     told: mpsc::UnboundedSender<Heard<V>>,
     telling: mpsc::UnboundedReceiver<Heard<V>>,
-}
-
-fn protocol<V: Carried>() -> Option<Protocol> {
-    Protocol::new(V::PROTOCOL)
+    under: Under,
+    tag: AtomicU16,
 }
 
 impl<V: Carried> Side<V> {
@@ -186,7 +208,7 @@ impl<V: Carried> Side<V> {
             address: config.address,
             port: config.port.clone(),
             groups: vec![V::ALWAYS],
-            protocols: protocol::<V>().and_then(|carried| Protocols::new([carried])),
+            protocols: Protocols::new(V::PROTOCOLS.iter().filter_map(|&n| Protocol::new(n))),
         };
         let endpoint = handle.bind::<Arngll>(arngll::Bind { name }).await?;
         let bound = endpoint.bound();
@@ -200,37 +222,56 @@ impl<V: Carried> Side<V> {
             bound,
             told,
             telling,
+            under: Under::Plain,
+            tag: AtomicU16::new(0),
         })
+    }
+
+    pub(crate) fn carry_under(&mut self, under: Under) {
+        self.under = under;
+    }
+
+    fn frames(&self, destination: Destination, packet: &Bytes) -> Option<Vec<Bytes>> {
+        let Under::Lowpan { room } = self.under else { return Some(vec![packet.clone()]) };
+        let tag = self.tag.fetch_add(1, Ordering::Relaxed);
+        let cut = crate::sixlowpan::fragment::cut(packet, self.address, destination, room, tag)?;
+        Some(cut.into_iter().map(Bytes::from).collect())
     }
 
     pub(crate) fn send(&self, to: Address, via: V, packet: Bytes) -> Result<(), Refused> {
         if !V::is(&packet) {
             return Err(Refused::NotCarried);
         }
+        let destination = Destination::Station(to);
+        let frames = self.frames(destination, &packet).ok_or(Refused::TooLong)?;
         let relay = self.relays.get(&to).copied();
-        let send = self.frame(Destination::Station(to), relay, true, packet.clone());
+        let sends: Vec<_> =
+            frames.into_iter().map(|frame| self.frame(destination, relay, true, frame)).collect();
         let (handle, told) = (self.handle.clone(), self.told.clone());
         tokio::spawn(async move {
-            let heard = match handle.send_arngll(send).await {
-                Ok(sent) if sent.acknowledged => return,
-                Ok(_) => Heard::Unacknowledged { to, via, packet },
-                Err(_) => Heard::Unsent,
-            };
-            let _ = told.send(heard);
+            for send in sends {
+                let heard = match handle.send_arngll(send).await {
+                    Ok(sent) if sent.acknowledged => continue,
+                    Ok(_) => Heard::Unacknowledged { to, via, packet },
+                    Err(_) => Heard::Unsent,
+                };
+                let _ = told.send(heard);
+                return;
+            }
         });
         Ok(())
     }
 
-    pub(crate) fn broadcast(&self, packet: Bytes) -> Result<(), Refused> {
-        if !V::is(&packet) {
+    pub(crate) fn broadcast(&self, packet: &Bytes) -> Result<(), Refused> {
+        if !V::is(packet) {
             return Err(Refused::NotCarried);
         }
         self.unacknowledged(Destination::AllStations, packet);
         Ok(())
     }
 
-    pub(crate) fn multicast(&self, to: V, packet: Bytes) -> Result<(), Refused> {
-        if !V::is(&packet) {
+    pub(crate) fn multicast(&self, to: V, packet: &Bytes) -> Result<(), Refused> {
+        if !V::is(packet) {
             return Err(Refused::NotCarried);
         }
         self.unacknowledged(Destination::Group(V::group(to)), packet);
@@ -239,12 +280,12 @@ impl<V: Carried> Side<V> {
 
     pub(crate) fn ask(&self, target: V, from: V) {
         let (destination, asking) = V::ask(self.address, target, from);
-        self.unacknowledged(destination, asking);
+        self.unacknowledged(destination, &asking);
     }
 
     pub(crate) fn answer(&self, target: V, asker: Option<(V, Address)>) {
         if let Some((destination, answer)) = V::answer(self.address, target, asker) {
-            self.unacknowledged(destination, answer);
+            self.unacknowledged(destination, &answer);
         }
     }
 
@@ -276,16 +317,27 @@ impl<V: Carried> Side<V> {
             acknowledge: Some(acknowledge),
             payload,
             mode: None,
-            protocol: protocol::<V>(),
+            protocol: Protocol::new(match self.under {
+                Under::Plain => V::PROTOCOLS[0],
+                Under::Lowpan { .. } => LOWPAN,
+            }),
         }
     }
 
-    fn unacknowledged(&self, destination: Destination, payload: Bytes) {
-        let send = self.frame(destination, None, false, payload);
+    fn unacknowledged(&self, destination: Destination, payload: &Bytes) {
+        let Some(frames) = self.frames(destination, payload) else {
+            let _ = self.told.send(Heard::Unsent);
+            return;
+        };
+        let sends: Vec<_> =
+            frames.into_iter().map(|frame| self.frame(destination, None, false, frame)).collect();
         let (handle, told) = (self.handle.clone(), self.told.clone());
         tokio::spawn(async move {
-            if handle.send_arngll(send).await.is_err() {
-                let _ = told.send(Heard::Unsent);
+            for send in sends {
+                if handle.send_arngll(send).await.is_err() {
+                    let _ = told.send(Heard::Unsent);
+                    return;
+                }
             }
         });
     }

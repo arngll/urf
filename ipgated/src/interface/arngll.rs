@@ -11,22 +11,25 @@ use urf::types::ip::Membership;
 use urf::wire::link::Port;
 
 use super::{Carry, Services, Version, Why, addresses};
-use crate::arngll::{self, Carried, Heard, Side};
+use crate::arngll::{self, Carried, Heard, Refused, Side, Under};
 use crate::config::{self, Encapsulation};
 use crate::fib;
 use crate::groups::Groups;
 use crate::resolve::{self, Resolve};
+use crate::sixlowpan::fragment::Reassembly;
 
 const IGMP: u8 = 2;
 const MULTI: u32 = 1;
 const IPV4: u32 = 4;
 const IPV6: u32 = 5;
 const IPV6_MTU: u32 = 1280;
+const LOWPAN: u32 = 6;
+const LOWPAN_FLOOR: u32 = 50;
 const SOLICITATION: u8 = 135;
 const ADVERTISEMENT: u8 = 136;
 
 pub(super) trait Family: Carried + resolve::Family<Address> + Version {
-    fn mtu(protocol: Option<u32>, largest: u32, plain: bool) -> Option<u32>;
+    fn carriage(protocol: Option<u32>, largest: u32, plain: bool) -> Option<(u32, Under)>;
     fn memberships(packet: &[u8]) -> Vec<Membership<Self>>;
     fn kernels_own(packet: &[u8]) -> bool;
     fn always(ours: &[Self]) -> BTreeSet<Self>;
@@ -35,10 +38,10 @@ pub(super) trait Family: Carried + resolve::Family<Address> + Version {
 }
 
 impl Family for Ipv4Addr {
-    fn mtu(protocol: Option<u32>, largest: u32, _plain: bool) -> Option<u32> {
+    fn carriage(protocol: Option<u32>, largest: u32, _plain: bool) -> Option<(u32, Under)> {
         match protocol {
-            Some(MULTI) => Some(largest.saturating_sub(1)),
-            Some(IPV4) => Some(largest),
+            Some(MULTI) => Some((largest.saturating_sub(1), Under::Plain)),
+            Some(IPV4) => Some((largest, Under::Plain)),
             _ => None,
         }
     }
@@ -69,13 +72,18 @@ impl Family for Ipv4Addr {
 }
 
 impl Family for Ipv6Addr {
-    fn mtu(protocol: Option<u32>, largest: u32, plain: bool) -> Option<u32> {
-        let fits = match protocol {
-            Some(IPV6) => largest >= IPV6_MTU,
-            Some(MULTI) => plain && largest > IPV6_MTU,
-            _ => false,
+    fn carriage(protocol: Option<u32>, largest: u32, plain: bool) -> Option<(u32, Under)> {
+        let room = match protocol {
+            Some(MULTI) => largest.saturating_sub(1),
+            _ => largest,
         };
-        fits.then_some(IPV6_MTU)
+        let lowpan = Under::Lowpan { room: usize::try_from(room).unwrap_or(usize::MAX) };
+        let under = match (protocol, plain) {
+            (Some(IPV6), _) | (Some(MULTI), true) => (room >= IPV6_MTU).then_some(Under::Plain),
+            (Some(LOWPAN), _) | (Some(MULTI), false) => (room >= LOWPAN_FLOOR).then_some(lowpan),
+            _ => None,
+        };
+        under.map(|under| (IPV6_MTU, under))
     }
 
     fn memberships(packet: &[u8]) -> Vec<Membership<Self>> {
@@ -113,6 +121,7 @@ pub(super) struct Arngll<V> {
     groups: Groups<V>,
     always: BTreeSet<V>,
     side: Side<V>,
+    reassembly: Reassembly,
     bound: bool,
     carries: bool,
 }
@@ -128,20 +137,23 @@ impl<V: Family> Arngll<V> {
         );
         let (address, resolve) = (config.address, Resolve::new(BTreeMap::new()));
         let side = Side::bind(handle, config).await?;
-        let (groups, always) = (Groups::default(), BTreeSet::new());
-        Ok(Self { address, plain, resolve, groups, always, side, bound: true, carries: false })
+        let (groups, always, reassembly) =
+            (Groups::default(), BTreeSet::new(), Reassembly::default());
+        let (bound, carries) = (true, false);
+        Ok(Self { address, plain, resolve, groups, always, side, reassembly, bound, carries })
     }
 
     fn port_is(&mut self, shell: &mut impl Services, port: Option<&Port>) -> bool {
         let protocol = port.and_then(|port| port.arngll_protocol).map(|protocol| protocol.get());
         let largest = port.map_or(0, |port| port.largest_frame);
-        let mtu = V::mtu(protocol, largest, self.plain);
-        if let Some(mtu) = mtu {
+        let carriage = V::carriage(protocol, largest, self.plain);
+        if let Some((mtu, under)) = carriage {
             shell.mtu(usize::try_from(mtu).unwrap_or(usize::MAX));
+            self.side.carry_under(under);
         } else {
             tracing::warn!("{}: the network does not carry this interface", self.address);
         }
-        self.carries = mtu.is_some();
+        self.carries = carriage.is_some();
         self.bound && self.carries
     }
 
@@ -156,8 +168,8 @@ impl<V: Family> Arngll<V> {
                 resolve::Action::Ask { target, from } => self.side.ask(target, from),
                 resolve::Action::Answer { target, asker } => self.side.answer(target, asker),
                 resolve::Action::Send { to, via, packet } => {
-                    if self.side.send(to, via, packet).is_err() {
-                        shell.count(V::NOT);
+                    if let Err(refused) = self.side.send(to, via, packet) {
+                        shell.count(refusal::<V>(refused));
                     }
                 }
                 resolve::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
@@ -197,6 +209,36 @@ impl<V: Family> Arngll<V> {
         self.act(shell, actions).await;
     }
 
+    async fn compressed(
+        &mut self,
+        shell: &mut impl Services,
+        source: Address,
+        destination: urf::wire::arngll::Destination,
+        frame: &[u8],
+    ) {
+        match self.reassembly.heard(shell.now(), frame, source, destination) {
+            Ok(Some(packet)) => self.uncompressed(shell, V::classify(source, packet.into())).await,
+            Ok(None) => {}
+            Err(_) => shell.count(Why::Unreadable),
+        }
+    }
+
+    async fn uncompressed(&mut self, shell: &mut impl Services, heard: Heard<V>) {
+        match heard {
+            Heard::Packet(packet) => shell.write(&packet).await,
+            Heard::Neighbor(heard) => self.neighbor(shell, heard).await,
+            _ => shell.count(Why::Unreadable),
+        }
+    }
+
+    fn rebound(&mut self, shell: &mut impl Services, now: bool, was: bool) -> bool {
+        self.bound = now;
+        if !now {
+            self.resolve.forget_waiting();
+        }
+        self.carrier(shell, None, was)
+    }
+
     async fn readdressed(&mut self, shell: &mut impl Services) {
         let ours = shell.addresses().await.unwrap_or_default();
         let always = V::always(&addresses(&ours));
@@ -216,7 +258,7 @@ impl<V: Family> Carry for Arngll<V> {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.resolve.deadline()
+        [self.resolve.deadline(), self.reassembly.deadline()].into_iter().flatten().min()
     }
 
     async fn attached(&mut self, shell: &mut impl Services) -> bool {
@@ -244,14 +286,14 @@ impl<V: Family> Carry for Arngll<V> {
             self.named().await;
         }
         let sent = if V::grouped(destination) {
-            self.side.multicast(destination, packet)
+            self.side.multicast(destination, &packet)
         } else if V::flooded(destination, &ours) {
-            self.side.broadcast(packet)
+            self.side.broadcast(&packet)
         } else {
             return self.unicast(shell, destination, &ours, packet).await;
         };
-        if sent.is_err() {
-            shell.count(V::NOT);
+        if let Err(refused) = sent {
+            shell.count(refusal::<V>(refused));
         }
     }
 
@@ -259,28 +301,39 @@ impl<V: Family> Carry for Arngll<V> {
         match heard {
             Heard::Packet(packet) => shell.write(&packet).await,
             Heard::Neighbor(heard) => self.neighbor(shell, heard).await,
-            Heard::Unreadable => shell.count(Why::Unreadable),
-            Heard::Lost => shell.count(Why::Lost),
-            Heard::Unsent => shell.count(Why::Unsent),
+            Heard::Compressed { source, destination, frame } => {
+                self.compressed(shell, source, destination, &frame).await;
+            }
             Heard::Unacknowledged { to, via, packet } => {
                 self.unacknowledged(shell, to, via, packet).await;
             }
             Heard::PortChanged(port) => return self.carrier(shell, Some(&port), bound),
-            Heard::Bound(now) => {
-                self.bound = now;
-                if !now {
-                    self.resolve.forget_waiting();
-                }
-                return self.carrier(shell, None, bound);
-            }
+            Heard::Bound(now) => return self.rebound(shell, now, bound),
+            other => shell.count(counted(&other)),
         }
         bound
     }
 
     async fn tick(&mut self, shell: &mut impl Services) {
+        self.reassembly.tick(shell.now());
         let ours = shell.addresses().await.unwrap_or_default();
         let actions = self.resolve.tick(shell.now(), &addresses(&ours));
         self.act(shell, actions).await;
+    }
+}
+
+fn refusal<V: Family>(refused: Refused) -> Why {
+    match refused {
+        Refused::NotCarried => V::NOT,
+        Refused::TooLong => Why::TooLong,
+    }
+}
+
+fn counted<V>(heard: &Heard<V>) -> Why {
+    match heard {
+        Heard::Unreadable => Why::Unreadable,
+        Heard::Lost => Why::Lost,
+        _ => Why::Unsent,
     }
 }
 
