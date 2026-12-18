@@ -26,15 +26,16 @@ enum State {
     Unreachable { until: Instant },
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct Circuits<K> {
-    table: BTreeMap<K, State>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Crossing {
+    Answered,
+    Placed,
 }
 
-impl<K> Default for Circuits<K> {
-    fn default() -> Self {
-        Self { table: BTreeMap::new() }
-    }
+#[derive(Debug, Clone)]
+pub(crate) struct Circuits<K> {
+    crossing: Crossing,
+    table: BTreeMap<K, State>,
 }
 
 fn sent<K>(to: K, held: Option<Bytes>) -> Vec<Action<K>> {
@@ -42,6 +43,10 @@ fn sent<K>(to: K, held: Option<Bytes>) -> Vec<Action<K>> {
 }
 
 impl<K: Ord + Copy> Circuits<K> {
+    pub(crate) fn new(crossing: Crossing) -> Self {
+        Self { crossing, table: BTreeMap::new() }
+    }
+
     pub(crate) fn packet(
         &mut self,
         now: Instant,
@@ -78,10 +83,13 @@ impl<K: Ord + Copy> Circuits<K> {
         }
     }
 
-    pub(crate) fn answered(&mut self, now: Instant, from: K) -> Vec<Action<K>> {
+    pub(crate) fn answered(&mut self, now: Instant, from: K) -> Option<Vec<Action<K>>> {
         match self.table.get(&from) {
-            Some(State::Up { .. } | State::Closing { .. }) => vec![],
-            Some(State::Connecting { .. } | State::Unreachable { .. }) | None => self.up(now, from),
+            Some(State::Up { .. } | State::Closing { .. }) => None,
+            Some(State::Connecting { .. }) if self.crossing == Crossing::Placed => None,
+            Some(State::Connecting { .. } | State::Unreachable { .. }) | None => {
+                Some(self.up(now, from))
+            }
         }
     }
 

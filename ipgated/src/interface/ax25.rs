@@ -9,7 +9,7 @@ use urf::types::station;
 
 use super::{Carry, Services, Why, addresses};
 use crate::ax25::{Dropped, Heard, Side};
-use crate::circuits::{self, Circuits};
+use crate::circuits::{self, Circuits, Crossing};
 use crate::config::{self, Mode};
 use crate::fib;
 use crate::resolve::{Action, Resolve};
@@ -42,7 +42,7 @@ impl Ax25 {
     ) -> Result<Self, urf::packet::Error> {
         let side = Side::bind(handle, config.port.clone(), config.clone()).await?;
         let resolve = Resolve::new(config.id, config.arp.clone());
-        Ok(Self { config, resolve, circuits: Circuits::default(), side })
+        Ok(Self { config, resolve, circuits: Circuits::new(Crossing::Answered), side })
     }
 
     async fn mtu(&self, shell: &mut impl Services) {
@@ -68,7 +68,7 @@ impl Ax25 {
         let now = shell.now();
         let steered = match heard {
             Heard::Connected(to) => self.circuits.connected(now, to),
-            Heard::Answered(from) => self.circuits.answered(now, from),
+            Heard::Answered(from) => self.circuits.answered(now, from).unwrap_or_default(),
             Heard::Failed(to) => {
                 let ours = shell.addresses().await.unwrap_or_default();
                 self.circuits.failed(now, &addresses(&ours), to)
