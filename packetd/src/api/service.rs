@@ -520,7 +520,13 @@ impl Service {
     fn bind_arngll(&self, contact: &Contact, bind: &arngll::Bind) -> Result<arngll::Bound, Status> {
         let port = self.port_named(&bind.name.port, "arngll.name.port")?;
         let address = bind.name.address.ham_addr();
-        let names = vec![Name::Arngll { port, address }];
+        let names = match &bind.name.protocols {
+            None => vec![Name::Arngll { port, address, protocol: None }],
+            Some(listed) => listed
+                .iter()
+                .map(|protocol| Name::Arngll { port, address, protocol: Some(protocol) })
+                .collect(),
+        };
         let mut live = self.live();
         let issued = self.0.clients.issue(contact.client())?;
         live.names.hold(issued.owner, &names)?;

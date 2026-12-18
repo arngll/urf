@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use urf::types::arngll::HamAddr;
+use urf::types::arngll::{HamAddr, Protocol};
 use urf::types::station::{self, Pattern};
 use urf::wire::{netrom, rose};
 
@@ -21,7 +21,7 @@ pub(crate) enum Name {
     Netrom(Pattern),
     Datagrams { node: station::Id, family: netrom::ClientFamily },
     Rose { station: rose::Station, identifier: Option<u8> },
-    Arngll { port: port::Num, address: HamAddr },
+    Arngll { port: port::Num, address: HamAddr, protocol: Option<Protocol> },
 }
 
 impl Name {
@@ -43,6 +43,9 @@ impl Name {
             }
             Self::Rose { station, identifier: Some(_) } => {
                 Some(Self::Rose { station, identifier: None })
+            }
+            Self::Arngll { port, address, protocol: Some(_) } => {
+                Some(Self::Arngll { port, address, protocol: None })
             }
             _ => None,
         }

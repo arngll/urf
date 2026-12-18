@@ -835,6 +835,14 @@ acknowledgment arrives or the provider gives up, and an
 acknowledgment that never came is reported as such, not as an error.
 (BN4)
 
+An ARNGLL packet may name its protocol, and is then sent from the
+client that holds the address for that protocol.  On a network of many
+protocols the provider writes the protocol number before the payload;
+on a network of one it writes none, and a packet under any other
+protocol is refused with `PROTOCOL_NOT_OFFERED`.  The number counts
+toward the frame's size.  A packet that names no protocol goes out as
+the client gave it.
+
 A NET/ROM datagram is sent the same way, from an endpoint that lists
 its family, and names the node it goes to, its family and at most 236
 octets; it names no port and no path, since the provider routes it as
@@ -924,8 +932,9 @@ bound on, or, when its SSID is open, every SSID of the callsign that no
 other endpoint names, for each PID it lists or, if it lists none, for
 every PID that no other endpoint there lists.  A NET/ROM endpoint holds its address, or likewise
 every such SSID, and its aliases across all ports; a ROSE endpoint holds
-its X.121 address and AX.25 address; an ARNGLL endpoint holds its
-address on its port, but not the groups it names, which any number of
+its X.121 address and AX.25 address, for each identifier it lists; an
+ARNGLL endpoint holds its address on its port, for each protocol number
+it lists, but not the groups it names, which any number of
 endpoints may share.  Each protocol's names are its own, so a NET/ROM
 endpoint and an AX.25 endpoint of the same address may belong to
 different clients.  A NET/ROM endpoint that lists families holds its

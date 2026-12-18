@@ -335,6 +335,19 @@ fn varint(input: &mut Input<'_>) -> Result<u32, Error> {
     Err(Error::ProtocolTooLong)
 }
 
+pub fn with_protocol(protocol: u32, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(payload.len() + 3);
+    put_varint(&mut out, protocol);
+    out.extend_from_slice(payload);
+    out
+}
+
+pub fn leading_protocol(payload: &[u8]) -> Option<(u32, &[u8])> {
+    let mut input = Input::new(payload);
+    let protocol = varint(&mut input).ok()?;
+    Some((protocol, *input))
+}
+
 fn put_varint(out: &mut Vec<u8>, mut value: u32) {
     loop {
         let byte = (value & 0x7F) as u8;

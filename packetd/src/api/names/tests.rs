@@ -131,7 +131,7 @@ fn two_clients_hold_one_rose_address_for_different_identifiers() {
 fn two_clients_hold_one_arngll_address_for_different_protocols() {
     let mut names = Names::default();
     let address = urf::types::arngll::testing::ham("KZ2X");
-    let at = |protocol| Name::Arngll {
+    let at = |protocol: Option<u32>| Name::Arngll {
         port: port::num(1),
         address,
         protocol: protocol.and_then(urf::types::arngll::Protocol::new),

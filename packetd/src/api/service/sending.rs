@@ -6,6 +6,7 @@ use bytes::Bytes;
 use packet_api::v1::{self, ErrorReason};
 use protocol::arngll::{Direction, FrameInfo};
 use tonic::Status;
+use urf::types::arngll::Protocol;
 use urf::types::station;
 use urf::wire::link::Mode;
 use urf::wire::{Malformed, arngll, ax25, netrom, status};
@@ -47,11 +48,7 @@ impl Service {
             let malformed = Malformed::new(&format!("{field}.mode"), "the port does not offer it");
             return Err(status::field(ErrorReason::ModeNotOffered, malformed));
         }
-        let most = described.largest_frame;
-        if length > most as usize {
-            let why = format!("{length} bytes is more than the {most} of a frame on {port}");
-            return Err(Malformed::new(&format!("{field}.{carried}"), why).into());
-        }
+        fits((field, carried), port, described.largest_frame, length)?;
         Ok(Leaving { port: num, mac: Arc::clone(mac) })
     }
 
@@ -131,18 +128,47 @@ impl Service {
         client: Number,
         send: arngll::Send,
     ) -> Result<v1::arngll::Sent, Status> {
-        let length = ("payload", send.payload.len());
-        let Leaving { port, mac } = self.leaving(("arngll", &send.port), send.mode, length)?;
+        let Leaving { port, mac } =
+            self.leaving(("arngll", &send.port), send.mode, ("payload", 0))?;
+        let payload = framed(&send, Protocol::new(mac.arngll().protocol))?;
+        fits(("arngll", "payload"), &send.port, mac.described().largest_frame, payload.len())?;
         let (source, destination) = (send.source.ham_addr(), send.destination.ham_addr());
-        self.ours(client, Name::Arngll { port, address: source })?;
+        self.ours(client, Name::Arngll { port, address: source, protocol: send.protocol })?;
         let relay = send.relay.map(|relay| (relay.ham_addr(), Direction::Inbound));
         let acknowledge = send.acknowledge.unwrap_or(destination.is_unicast());
         let info = FrameInfo::data(destination, source, relay).with_ack_requested(acknowledge);
         let (switch, timer) = (&self.0.switch, self.0.ack_timer.as_ref());
         let sent =
-            crate::arngll::send(switch, timer, (port, &mac), &info, &send.payload, send.mode).await;
+            crate::arngll::send(switch, timer, (port, &mac), &info, &payload, send.mode).await;
         let sent = sent.map_err(|why| not_sent(&why))?;
         Ok(v1::arngll::Sent { acknowledged: sent.acknowledged, tries: sent.tries })
+    }
+}
+
+fn fits(
+    (field, carried): (&str, &str),
+    port: &port::Name,
+    most: u32,
+    length: usize,
+) -> Result<(), Status> {
+    if length > most as usize {
+        let why = format!("{length} bytes is more than the {most} of a frame on {port}");
+        return Err(Malformed::new(&format!("{field}.{carried}"), why).into());
+    }
+    Ok(())
+}
+
+fn framed(send: &arngll::Send, carried: Option<Protocol>) -> Result<Bytes, Status> {
+    match send.protocol {
+        None => Ok(send.payload.clone()),
+        Some(protocol) if carried == Some(Protocol::MULTI) => {
+            Ok(Bytes::from(protocol::arngll::beacon::with_protocol(protocol.get(), &send.payload)))
+        }
+        Some(protocol) if carried == Some(protocol) => Ok(send.payload.clone()),
+        Some(protocol) => {
+            let why = format!("the network on {} does not carry protocol {protocol}", send.port);
+            Err(status::refused(ErrorReason::ProtocolNotOffered, why))
+        }
     }
 }
 
