@@ -543,3 +543,123 @@ async fn a_datagram_heard_comes_out_of_the_device() {
     recorder.hears_datagram(0, heard);
     assert_eq!(written(&running.kernel).await, vec![packet(HERE)]);
 }
+
+fn x121(digits: &str) -> urf::types::rose::Address {
+    urf::types::rose::Address::parse_str(digits).unwrap()
+}
+
+const ROSE_HOST: Ipv4Addr = Ipv4Addr::new(44, 0, 2, 20);
+
+fn rs0() -> config::Interface {
+    config::Interface {
+        name: Name::new("rs0").unwrap(),
+        link: config::Link::Rose(config::Rose {
+            address: x121("2403110100"),
+            hosts: BTreeMap::from([(ROSE_HOST, x121("2403110200"))]),
+        }),
+    }
+}
+
+fn ip_at(digits: &str) -> urf::wire::rose::Station {
+    urf::wire::rose::Station { address: x121(digits), ax25: id("IP") }
+}
+
+fn rose_through() -> wire::NeighborLinked {
+    wire::NeighborLinked { neighbor: id("W1AW"), link: established().link }
+}
+
+fn rose_established() -> urf::wire::rose::Established {
+    urf::wire::rose::Established {
+        remote: ip_at("2403110200"),
+        local: ip_at("2403110100"),
+        lci: 1,
+        largest_packet: 32_639,
+        through: rose_through(),
+    }
+}
+
+fn rose_caller(digits: &str) -> urf::wire::rose::Caller {
+    urf::wire::rose::Caller {
+        remote: ip_at(digits),
+        local: ip_at("2403110100"),
+        via: urf::wire::rose::Path::DIRECT,
+        through: rose_through(),
+        user_data: urf::wire::rose::UserData::new(Bytes::from_static(&[0xCC])).unwrap(),
+    }
+}
+
+async fn on_a_rose_circuit(recorder: &Recorder, running: &Running) {
+    running.kernel.sends(packet(ROSE_HOST));
+    until(|| (recorder.rose_connects().len() == 1).then_some(())).await;
+    until(|| (recorder.written(0) == [packet(ROSE_HOST)]).then_some(())).await;
+}
+
+#[tokio::test]
+async fn a_packet_for_a_rose_host_calls_and_goes_on_the_circuit() {
+    let (running, recorder) = attached(rs0()).await;
+    recorder.rose_circuits_as(Some(rose_established()));
+    on_a_rose_circuit(&recorder, &running).await;
+}
+
+#[tokio::test]
+async fn a_cleared_call_writes_host_unreachable() {
+    let (running, recorder) = attached(rs0()).await;
+    recorder.rose_circuits_as(None);
+    running.kernel.sends(packet(ROSE_HOST));
+    let unreachable = urf::codec::ip::host_unreachable(HERE, &packet(ROSE_HOST)).unwrap();
+    assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
+    counted(&running.handle, Counts { unreachable: 1, ..Counts::default() }).await;
+}
+
+#[tokio::test]
+async fn an_answered_call_from_a_host_is_its_circuit() {
+    let (running, recorder) = attached(rs0()).await;
+    recorder.rose_circuits_as(Some(rose_established()));
+    recorder.rings_rose(0, rose_caller("2403110200"));
+    until(|| (recorder.answers().len() == 1).then_some(())).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    running.kernel.sends(packet(ROSE_HOST));
+    until(|| (recorder.written(0) == [packet(ROSE_HOST)]).then_some(())).await;
+    assert_eq!(recorder.rose_connects(), vec![]);
+}
+
+#[tokio::test]
+async fn a_caller_at_no_hosts_address_is_read_and_never_sent_to() {
+    let (running, recorder) = attached(rs0()).await;
+    recorder.rose_circuits_as(Some(rose_established()));
+    recorder.rings_rose(0, rose_caller("2403110300"));
+    until(|| (recorder.answers().len() == 1).then_some(())).await;
+    recorder.send_on(0, packet(HERE));
+    assert_eq!(written(&running.kernel).await, vec![packet(HERE)]);
+    running.kernel.sends(packet(ROSE_HOST));
+    until(|| (recorder.rose_connects().len() == 1).then_some(())).await;
+    assert_eq!(recorder.written(0), Vec::<Bytes>::new());
+}
+
+#[tokio::test]
+async fn the_rose_mtu_is_rfc_1356s() {
+    let (running, _recorder) = attached(rs0()).await;
+    assert_eq!(running.kernel.mtu(), Some(1500));
+}
+
+#[tokio::test]
+async fn a_broadcast_on_rose_is_dropped_and_counted() {
+    let (running, recorder) = attached(rs0()).await;
+    running.kernel.sends(packet(Ipv4Addr::new(44, 0, 0, 255)));
+    counted(&running.handle, Counts { no_broadcast: 1, ..Counts::default() }).await;
+    assert_eq!(recorder.rose_connects(), vec![]);
+}
+
+#[tokio::test]
+async fn losing_packetd_drops_rose_circuits() {
+    let (running, recorder) = attached(rs0()).await;
+    recorder.rose_circuits_as(Some(rose_established()));
+    on_a_rose_circuit(&recorder, &running).await;
+    recorder.refuse_binds_at(vec![id("IP").into()]);
+    recorder.end_registration();
+    until(|| (running.kernel.carriers() == [false, true, false]).then_some(())).await;
+    recorder.refuse_binds_at(vec![]);
+    until(|| (running.kernel.carriers() == [false, true, false, true]).then_some(())).await;
+    running.kernel.sends(packet(ROSE_HOST));
+    until(|| (recorder.rose_connects().len() == 2).then_some(())).await;
+}
