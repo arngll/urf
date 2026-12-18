@@ -53,7 +53,7 @@ fn connected() -> (Call, Call) {
 }
 
 fn connected_with(params: Params) -> (Call, Call) {
-    let (mut a, asked) = Call::request(lci(1), facilities(), params);
+    let (mut a, asked) = Call::request(lci(1), facilities(), Bytes::new(), params);
     assert_eq!(a.state(), State::AwaitingCallAccepted);
     assert_eq!(asked.timers.timer, Some(TimerChange::Start(Duration::from_secs(200))));
     let PacketBody::CallRequest { facilities: fac, .. } = &asked.transmit[0].body else {
@@ -350,7 +350,7 @@ fn a_goodbye_during_a_reset_waits_for_what_the_session_wrote() {
 /// Transfer.
 #[test]
 fn a_goodbye_before_the_call_is_accepted_waits_for_what_the_session_wrote() {
-    let (mut a, _) = Call::request(lci(1), facilities(), Params::default());
+    let (mut a, _) = Call::request(lci(1), facilities(), Bytes::new(), Params::default());
     let written = a.send(Bytes::from_static(b"73"), false);
     assert_eq!(written, Effects::default(), "queued until the call is up");
     let goodbye = a.goodbye(Cause::DteOriginated, 0);
@@ -392,7 +392,7 @@ fn a_goodbye_before_the_call_is_accepted_waits_for_what_the_session_wrote() {
 /// refused while it waits tells the session it was refused.
 #[test]
 fn a_goodbye_waiting_for_call_accepted_ends_on_t1_or_a_refusal() {
-    let (mut a, _) = Call::request(lci(1), facilities(), Params::default());
+    let (mut a, _) = Call::request(lci(1), facilities(), Bytes::new(), Params::default());
     let _ = a.send(Bytes::from_static(b"73"), false);
     let _ = a.goodbye(Cause::DteOriginated, 0);
     let expired = a.timer_expired();
@@ -409,7 +409,7 @@ fn a_goodbye_waiting_for_call_accepted_ends_on_t1_or_a_refusal() {
     );
     assert_eq!(a.state(), State::AwaitingClearConfirmation);
 
-    let (mut b, _) = Call::request(lci(2), facilities(), Params::default());
+    let (mut b, _) = Call::request(lci(2), facilities(), Bytes::new(), Params::default());
     let _ = b.send(Bytes::from_static(b"73"), false);
     let _ = b.goodbye(Cause::DteOriginated, 0);
     let refused = b.on_packet(&Packet {
@@ -646,7 +646,7 @@ fn a_clear_either_way_drops_what_waits_and_what_is_out() {
 /// wrote still waits for CALL ACCEPTED.
 #[test]
 fn a_call_redirected_asks_again_on_the_new_channel() {
-    let (mut a, asked) = Call::request(lci(1), facilities(), Params::default());
+    let (mut a, asked) = Call::request(lci(1), facilities(), Bytes::new(), Params::default());
     let _ = a.send(Bytes::from_static(b"73"), false);
     let again = a.redirect(lci(4));
     assert_eq!(
@@ -669,7 +669,7 @@ fn a_call_redirected_asks_again_on_the_new_channel() {
 
 #[test]
 fn t1_and_then_t3_give_a_call_nobody_answers_up() {
-    let (mut a, _) = Call::request(lci(9), facilities(), Params::default());
+    let (mut a, _) = Call::request(lci(9), facilities(), Bytes::new(), Params::default());
     let cleared = a.timer_expired();
     assert_eq!(a.state(), State::AwaitingClearConfirmation);
     assert!(matches!(cleared.transmit[0].body, PacketBody::ClearRequest { .. }));
@@ -692,7 +692,7 @@ fn a_clear_on_t1_or_t2_ends_the_call_as_timed_out_when_answered() {
         },
     };
     for answer in [&confirmation, &crossing] {
-        let (mut a, _) = Call::request(lci(1), facilities(), Params::default());
+        let (mut a, _) = Call::request(lci(1), facilities(), Bytes::new(), Params::default());
         let _ = a.timer_expired();
         let gone = a.on_packet(answer);
         assert_eq!(
@@ -740,7 +740,7 @@ fn a_deferred_call_is_taken_or_refused_by_the_session() {
         }
     );
     // The far end, still awaiting acceptance, is refused.
-    let (mut a, _) = Call::request(lci(3), facilities(), Params::default());
+    let (mut a, _) = Call::request(lci(3), facilities(), Bytes::new(), Params::default());
     let told = deliver(&refused, &mut a);
     assert_eq!(
         told.indications,
@@ -1006,7 +1006,7 @@ mod paired {
         fn new(window: u8, defer: bool) -> Self {
             let params =
                 Params { window: Window::new(window).expect("one to seven"), ..Params::default() };
-            let (call, effects) = Call::request(lci(1), facilities(), params);
+            let (call, effects) = Call::request(lci(1), facilities(), Bytes::new(), params);
             let mut a = End::new(call);
             a.timing = true;
             Self {
@@ -1231,7 +1231,7 @@ fn data_whose_n_r_acknowledges_nothing_sent_resets_the_call() {
 
 #[test]
 fn a_packet_a_state_has_no_answer_for_changes_nothing() {
-    let (mut waiting, _) = Call::request(lci(1), facilities(), Params::default());
+    let (mut waiting, _) = Call::request(lci(1), facilities(), Bytes::new(), Params::default());
     assert_eq!(waiting.on_packet(&data_packet(0, 0)), Effects::default());
     assert_eq!(waiting.state(), State::AwaitingCallAccepted);
 
@@ -1504,7 +1504,7 @@ fn a_clear_that_names_where_the_call_failed_says_so() {
             facilities: Bytes::from(failed.encode()),
         },
     };
-    let (mut asking, _) = Call::request(lci(1), facilities(), Params::default());
+    let (mut asking, _) = Call::request(lci(1), facilities(), Bytes::new(), Params::default());
     let (cause, diagnostic) = (Cause::NumberBusy, 7);
     let refused = Closed::Refused { cause, diagnostic, failed: Some(failed) };
     assert_eq!(asking.on_packet(&clear).indications, vec![Indication::Closed(refused)]);

@@ -230,6 +230,7 @@ pub struct Call {
     state: State,
     params: Params,
     facilities: Facilities,
+    user_data: Bytes,
     /// What is out: V(A) to V(S) and the pieces between them.
     window: Unacknowledged<Mod8, Piece>,
     /// V(R), and V(L): the last N(R) we sent.
@@ -256,8 +257,14 @@ pub struct Call {
 
 impl Call {
     /// Place a call on `lci`: CALL REQUEST goes, T1 runs.
-    pub fn request(lci: Lci, facilities: Facilities, params: Params) -> (Self, Effects) {
-        let call = Self::new(lci, facilities, params, State::AwaitingCallAccepted);
+    pub fn request(
+        lci: Lci,
+        facilities: Facilities,
+        user_data: Bytes,
+        params: Params,
+    ) -> (Self, Effects) {
+        let mut call = Self::new(lci, facilities, params, State::AwaitingCallAccepted);
+        call.user_data = user_data;
         let mut out = Effects::default();
         call.ask(&mut out);
         (call, out)
@@ -282,7 +289,7 @@ impl Call {
         out.transmit.push(self.packet(PacketBody::CallRequest {
             dest: self.facilities.called.address,
             src: self.facilities.calling.address,
-            facilities: Bytes::from(self.facilities.encode()),
+            facilities: Bytes::from([self.facilities.encode(), self.user_data.to_vec()].concat()),
         }));
         out.timers.timer = Some(TimerChange::Start(self.params.t1));
     }
@@ -315,6 +322,7 @@ impl Call {
             state,
             params,
             facilities,
+            user_data: Bytes::new(),
             window,
             vr: Seq::zero(Mod8),
             vl: Seq::zero(Mod8),

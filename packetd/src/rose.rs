@@ -1332,7 +1332,8 @@ impl Rose {
             failed: None,
         };
         info!(dst = %dst.hyphenated(), %called, %user, neighbor = %via.id, %lci, "ROSE: placing a call");
-        let (call, effects) = Call::request(lci, facilities, tuned(self.params, &placing.options));
+        let params = tuned(self.params, &placing.options);
+        let (call, effects) = Call::request(lci, facilities, Bytes::new(), params);
         let key = (via, lci);
         self.calls
             .insert(key, Served { call, session: served::Served::new(attachment), alternatives });
