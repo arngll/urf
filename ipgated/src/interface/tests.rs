@@ -958,6 +958,15 @@ fn on_air6(
     acknowledge: bool,
     payload: Bytes,
 ) -> v1::SendPktRequest {
+    on_air_under(5, destination, acknowledge, payload)
+}
+
+fn on_air_under(
+    protocol: u32,
+    destination: urf::wire::arngll::Destination,
+    acknowledge: bool,
+    payload: Bytes,
+) -> v1::SendPktRequest {
     let send = urf::wire::arngll::Send {
         port: port::Name::parse("uhf").unwrap(),
         source: ham("KZ2X"),
@@ -966,7 +975,7 @@ fn on_air6(
         acknowledge: Some(acknowledge),
         payload,
         mode: None,
-        protocol: urf::types::arngll::Protocol::new(5),
+        protocol: urf::types::arngll::Protocol::new(protocol),
     };
     v1::SendPktRequest { packet: Some(v1::send_pkt_request::Packet::Arngll(send.into())) }
 }
@@ -1041,14 +1050,11 @@ async fn an_ipv6_interface_runs_at_1280_where_the_network_has_room() {
 }
 
 #[tokio::test]
-async fn an_ipv6_interface_has_no_carrier_where_1280_does_not_fit_or_6lowpan_is_needed() {
-    for (protocol, largest) in [(5, 1279), (1, 1280), (4, 1500), (6, 1500)] {
+async fn an_ipv6_interface_has_no_carrier_where_1280_does_not_fit_under_protocol_5() {
+    for (protocol, largest) in [(5, 1279), (1, 1280), (4, 1500)] {
         let (running, _recorder) = on_arngll6(protocol, largest).await;
         assert_eq!(running.kernel.carriers(), [false, false], "{protocol} {largest}");
     }
-    let sixlowpan = config::Encapsulation::Sixlowpan;
-    let (running, _recorder) = on_arngll6_with(1, 1500, sixlowpan, None).await;
-    assert_eq!(running.running.kernel.carriers(), [false, false]);
 }
 
 #[tokio::test]
@@ -1125,4 +1131,87 @@ async fn the_link_local_is_given_again_when_the_devices_addresses_change() {
     let plain = config::Encapsulation::Plain;
     let (running, _recorder) = on_arngll6_with(5, 1500, plain, Some(Change::Addresses)).await;
     until(|| (*running.owned.lock().unwrap() == [kz2x_local(), kz2x_local()]).then_some(())).await;
+}
+
+fn heard_under(protocol: u32, source: &str, payload: Bytes) -> urf::wire::arngll::Received {
+    urf::wire::arngll::Received {
+        protocol: urf::types::arngll::Protocol::new(protocol),
+        ..heard6(source, payload)
+    }
+}
+
+fn n6drc6() -> Ipv6Addr {
+    "fe80::5c:acff:fe70:f800".parse().unwrap()
+}
+
+fn echo_of(to: Ipv6Addr, length: usize) -> Bytes {
+    let payload: Vec<u8> = (0..length).map(|n| u8::try_from(n % 251).unwrap()).collect();
+    Bytes::from(urf::codec::ipv6::write(here6(), to, 64, 58, &payload))
+}
+
+fn to_station(callsign: &str) -> urf::wire::arngll::Destination {
+    urf::wire::arngll::Destination::Station(ham(callsign))
+}
+
+#[tokio::test]
+async fn an_ipv6_echo_goes_compressed_under_protocol_6_on_a_network_of_6() {
+    let (running, recorder) = on_arngll6(6, 1500).await;
+    running.kernel.sends(echo6(n6drc6()));
+    let compressed =
+        [&[0x7A, 0x03, 0x3A][..], &here6().octets(), &[128, 0, 0, 0, 0, 1, 0, 1]].concat();
+    let expected = on_air_under(6, to_station("N6DRC"), true, Bytes::from(compressed));
+    assert_eq!(sent(&recorder, 1).await, vec![expected]);
+}
+
+#[tokio::test]
+async fn a_packet_longer_than_the_frame_goes_in_fragments_and_comes_in_whole() {
+    let (running, recorder) = on_arngll6(6, 128).await;
+    let echo = echo_of(n6drc6(), 600);
+    running.kernel.sends(echo.clone());
+    let frames =
+        crate::sixlowpan::fragment::cut(&echo, ham("KZ2X"), to_station("N6DRC"), 128, 0).unwrap();
+    let expected: Vec<_> = frames
+        .into_iter()
+        .map(|frame| on_air_under(6, to_station("N6DRC"), true, Bytes::from(frame)))
+        .collect();
+    assert_eq!(sent(&recorder, expected.len()).await, expected);
+    let reply = Bytes::from(urf::codec::ipv6::write(n6drc6(), here6(), 64, 58, &[129; 600]));
+    let heard =
+        crate::sixlowpan::fragment::cut(&reply, ham("N6DRC"), to_station("KZ2X"), 128, 7).unwrap();
+    for frame in heard.into_iter().rev() {
+        recorder.hears_arngll(0, heard_under(6, "N6DRC", Bytes::from(frame)));
+    }
+    assert_eq!(written(&running.kernel).await, vec![reply]);
+}
+
+#[tokio::test]
+async fn a_frame_under_protocol_5_is_still_read_where_6_is_sent() {
+    let (running, recorder) = on_arngll6(6, 1500).await;
+    let reply = Bytes::from(urf::codec::ipv6::write(n6drc6(), here6(), 64, 58, &[129, 0, 0, 0]));
+    recorder.hears_arngll(0, heard_under(5, "N6DRC", reply.clone()));
+    assert_eq!(written(&running.kernel).await, vec![reply]);
+}
+
+#[tokio::test]
+async fn protocol_6_needs_a_frame_that_holds_the_longest_compressed_header() {
+    let (running, _recorder) = on_arngll6(6, 49).await;
+    assert_eq!(running.kernel.carriers(), [false, false]);
+    let (running, _recorder) = on_arngll6(6, 50).await;
+    assert_eq!((running.kernel.mtu(), running.kernel.carrier()), (Some(1280), Some(true)));
+    let sixlowpan = config::Encapsulation::Sixlowpan;
+    let (running, _recorder) = on_arngll6_with(1, 50, sixlowpan, None).await;
+    assert_eq!(running.running.kernel.carriers(), [false, false]);
+    let (running, _recorder) = on_arngll6_with(1, 51, sixlowpan, None).await;
+    assert_eq!(running.running.kernel.carrier(), Some(true));
+}
+
+#[tokio::test]
+async fn an_unacknowledged_fragment_stops_the_datagram_and_writes_address_unreachable_once() {
+    let (running, recorder) = on_arngll6(6, 128).await;
+    recorder.acknowledges(false);
+    let echo = echo_of(n6drc6(), 600);
+    running.kernel.sends(echo.clone());
+    let unreachable = urf::codec::ipv6::address_unreachable(n6drc6(), &echo).unwrap();
+    assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
+    assert_eq!(recorder.sent().len(), 1);
 }
