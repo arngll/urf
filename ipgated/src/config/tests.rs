@@ -121,8 +121,8 @@ fn an_arp_entry_for_an_address_twice_is_refused() {
 }
 
 #[test]
-fn a_rose_arngll_or_tap_interface_is_not_offered_yet() {
-    for block in ["rose {\n    }", "arngll {\n    }", "tap #true"] {
+fn an_arngll_or_tap_interface_is_not_offered_yet() {
+    for block in ["arngll {\n    }", "tap #true"] {
         let other = format!("interface \"x0\" {{\n    {block}\n}}\n");
         assert!(error(&other).starts_with("configuration does not match the schema"), "{block}");
     }
@@ -184,4 +184,51 @@ fn an_interface_names_one_link() {
     assert_eq!(error(&both), "interface = \"ax0\": names more than one link");
     let neither = "interface \"x0\" {\n}\n";
     assert_eq!(error(neither), "interface = \"x0\": names no link");
+}
+
+const RS0: &str = r#"interface "rs0" {
+    rose {
+        address "2403110100"
+        host "44.0.2.20" "2403110200"
+    }
+}
+"#;
+
+fn x121(digits: &str) -> urf::types::rose::Address {
+    urf::types::rose::Address::parse_str(digits).unwrap()
+}
+
+#[test]
+fn the_designs_rose_interface_parses() {
+    let expected = vec![Interface {
+        name: Name::new("rs0").unwrap(),
+        link: Link::Rose(Rose {
+            address: x121("2403110100"),
+            hosts: BTreeMap::from([(Ipv4Addr::new(44, 0, 2, 20), x121("2403110200"))]),
+        }),
+    }];
+    assert_eq!(parse(RS0).unwrap().interfaces, expected);
+}
+
+#[test]
+fn a_rose_host_named_twice_is_refused() {
+    let twice = RS0.replace(
+        "host \"44.0.2.20\" \"2403110200\"",
+        "host \"44.0.2.20\" \"2403110200\"\n        host \"44.0.2.20\" \"2403110300\"",
+    );
+    assert_eq!(error(&twice), "interface rose host = \"44.0.2.20\": named twice");
+}
+
+#[test]
+fn a_bad_x121_address_is_refused() {
+    let short = RS0.replace("address \"2403110100\"", "address \"24031101\"");
+    assert_eq!(
+        error(&short),
+        "interface rose address = \"24031101\": ROSE address must be 10 digits, got 8"
+    );
+    let host = RS0.replace("\"2403110200\"", "\"240311\"");
+    assert_eq!(
+        error(&host),
+        "interface rose host = \"240311\": ROSE address must be 10 digits, got 6"
+    );
 }
