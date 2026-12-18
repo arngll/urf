@@ -53,6 +53,31 @@ pub(crate) enum Kind {
     Rose,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Takes {
+    Rest,
+    Only(BTreeSet<u8>),
+}
+
+impl Takes {
+    fn lists(&self, octet: u8) -> bool {
+        match self {
+            Self::Rest => false,
+            Self::Only(listed) => listed.contains(&octet),
+        }
+    }
+
+    fn is_rest(&self) -> bool {
+        matches!(self, Self::Rest)
+    }
+}
+
+impl From<Option<&ax25::Listed>> for Takes {
+    fn from(listed: Option<&ax25::Listed>) -> Self {
+        listed.map_or(Self::Rest, |listed| Self::Only(listed.pids.iter().map(u8::from).collect()))
+    }
+}
+
 pub(crate) enum Answer<S> {
     Up(Session),
     Held(Held<S>),
@@ -237,6 +262,7 @@ struct Registered {
     kind: Kind,
     address: Address,
     ports: Ports,
+    takes: Takes,
     /// Calls waiting to be taken.
     waiting: Option<async_channel::Sender<Told<Arrival>>>,
 }
@@ -284,10 +310,10 @@ impl Listeners {
     }
 
     /// Register a listener, returning its id.
-    pub(crate) fn bind(&self, kind: Kind, address: Address, ports: Ports) -> Id {
+    pub(crate) fn bind(&self, kind: Kind, address: Address, ports: Ports, takes: Takes) -> Id {
         let id = self.next();
         let mut table = self.registered.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.insert(id, Registered { kind, address, ports, waiting: None });
+        table.insert(id, Registered { kind, address, ports, takes, waiting: None });
         id
     }
 
@@ -324,7 +350,13 @@ impl Listeners {
     pub(crate) fn deliver(&self, packet: ax25::Received, port: port::Num) {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let called = Called::Station(packet.destination);
-        if let Ok(waiting) = taking(&table, Kind::Ax25, called, Some(port)) {
+        let at =
+            |takes: &dyn Fn(&Takes) -> bool| taking(&table, Kind::Ax25, called, Some(port), takes);
+        let waiting = match at(&|takes| takes.lists(packet.pid)) {
+            Err(NotTaken::Refused) => at(&Takes::is_rest),
+            listed => listed,
+        };
+        if let Ok(waiting) = waiting {
             let _ = waiting.try_send(Told::Arrived(Arrival::Packet(packet)));
         }
     }
@@ -371,7 +403,8 @@ impl Listeners {
     /// refused while refusing still costs nothing.
     pub(crate) fn answers(&self, dialled: station::Id, port: port::Num) -> Result<(), NotTaken> {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        taking(&table, Kind::Ax25, Called::Station(dialled), Some(port)).map(|_| ())
+        taking(&table, Kind::Ax25, Called::Station(dialled), Some(port), &Takes::is_rest)
+            .map(|_| ())
     }
 
     /// Whether any listener of `kind` holds `dialled` as an address
@@ -398,7 +431,8 @@ impl Listeners {
     /// connected to nothing.
     pub(crate) fn offer(&self, call: Incoming) -> Result<(), NotTaken> {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let waiting = taking(&table, call.kind(), call.dialled(), call.matched_on())?;
+        let waiting =
+            taking(&table, call.kind(), call.dialled(), call.matched_on(), &Takes::is_rest)?;
         waiting.try_send(Told::Arrived(Arrival::Call(call))).map_err(|_| NotTaken::Refused)
     }
 }
@@ -418,13 +452,14 @@ fn opened<T>(queue: &mut Option<async_channel::Sender<Told<T>>>) -> Option<Arriv
     Some(Arrivals(arrivals))
 }
 
-fn taking(
-    table: &BTreeMap<Id, Registered>,
+fn taking<'t>(
+    table: &'t BTreeMap<Id, Registered>,
     kind: Kind,
     dialled: Called,
     port: Option<port::Num>,
-) -> Result<&async_channel::Sender<Told<Arrival>>, NotTaken> {
-    let bound = table.values().filter(|listener| listener.matches(kind, dialled, port));
+    takes: &dyn Fn(&Takes) -> bool,
+) -> Result<&'t async_channel::Sender<Told<Arrival>>, NotTaken> {
+    let bound = table.values().filter(|l| l.matches(kind, dialled, port) && takes(&l.takes));
     let first = bound.min_by_key(|l| (std::cmp::Reverse(l.specificity()), !l.is_listening()));
     first.ok_or(NotTaken::Refused)?.waiting.as_ref().ok_or(NotTaken::Dropped)
 }

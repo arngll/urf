@@ -4632,8 +4632,10 @@ without the first rule.  One for an endpoint rings there.  One for an
 address the identity holds, with no endpoint, is refused at once, with
 the choked CONNECT ACK or a CLEAR REQUEST.  One for any other address is
 not for this station, and is forwarded if there is a route for it.  A UI
-frame goes to the AX.25 endpoint that matches its destination, or to
-none, and in either case to the monitor.
+frame goes to the AX.25 endpoint that matches its destination among
+those that list its PID, failing that to the one that matches among
+those that list none, or to none, and in any case to the monitor.  A
+SABM rings only an endpoint that lists no PID.
 
 **DP5.  I frames go by PID**, on every link and whoever answered it:
 0xCF to NET/ROM, 0x01 to ROSE, 0x08 to be reassembled and then

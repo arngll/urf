@@ -380,6 +380,7 @@ fn a_node_nothing_answers_at_sends_no_nodes() {
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call("NJ7P-1")),
         crate::listener::Ports::Every,
+        crate::listener::Takes::Rest,
     );
     router.broadcast();
     assert_eq!(frames.try_iter().count(), 0, "it is bound, and nothing listens");
@@ -965,6 +966,7 @@ fn a_circuit_asked_for_where_nobody_listens_yet_is_not_answered_until_asked_for_
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call("NJ7P-1")),
         crate::listener::Ports::Every,
+        crate::listener::Takes::Rest,
     );
     let (attachment, session) = session::attach();
     let neighbor = Via { id: call("VK2AAA"), port: small };

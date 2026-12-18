@@ -1688,6 +1688,7 @@ fn a_call_to_an_address_nobody_listens_on_yet_is_dropped_and_its_channel_freed_b
         crate::listener::Kind::Rose,
         crate::listener::Address::Rose { address: address(HERE), ax25: id("W1AW") },
         crate::listener::Ports::Every,
+        crate::listener::Takes::Rest,
     );
     r.sends(&mut rose, &call_for_a_user(THERE, HERE));
     settle(&mut rose);

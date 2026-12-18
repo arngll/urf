@@ -352,7 +352,7 @@ fn a_name_is_answered_for_in_its_own_protocol_alone() {
 fn a_call_to_an_address_nobody_listens_on_yet_is_dropped_and_not_refused() {
     let listeners = Listeners::new();
     let (vhf, called) = (port::num(1), Called::Station(id("NJ7P")));
-    let bound = listeners.bind(Kind::Ax25, Address::Station(id("NJ7P")), Ports::Every);
+    let bound = listeners.bind(Kind::Ax25, Address::Station(id("NJ7P")), Ports::Every, Takes::Rest);
     assert_eq!(listeners.answers(id("NJ7P"), vhf), Err(NotTaken::Dropped));
     assert_eq!(listeners.offer(call_to("NJ7P", vhf)), Err(NotTaken::Dropped));
     assert!(listeners.answers_at(Kind::Ax25, called));
@@ -370,7 +370,8 @@ fn a_call_to_an_address_nobody_listens_on_yet_is_dropped_and_not_refused() {
 fn of_several_bound_alike_the_one_listening_is_offered_a_call_and_then_the_oldest() {
     let listeners = Listeners::new();
     let vhf = port::num(1);
-    let bind = || listeners.bind(Kind::Ax25, Address::Station(id("NJ7P")), Ports::Every);
+    let bind =
+        || listeners.bind(Kind::Ax25, Address::Station(id("NJ7P")), Ports::Every, Takes::Rest);
     let (_first, second, third) = (bind(), bind(), bind());
     let newest = listeners.listen(third).expect("nobody listens on it yet");
     assert_eq!(listeners.offer(call_to("NJ7P", vhf)), Ok(()));
@@ -385,7 +386,7 @@ fn a_call_to_a_specific_address_nobody_listens_on_goes_to_no_other() {
     let listeners = Listeners::new();
     let vhf = port::num(1);
     let (_any, any) = listeners.open(Kind::Ax25, open("NJ7P"), Ports::Every);
-    listeners.bind(Kind::Ax25, Address::Station(id("NJ7P-7")), Ports::Every);
+    listeners.bind(Kind::Ax25, Address::Station(id("NJ7P-7")), Ports::Every, Takes::Rest);
     assert_eq!(listeners.offer(call_to("NJ7P-7", vhf)), Err(NotTaken::Dropped));
     assert_eq!(listeners.offer(call_to("NJ7P-8", vhf)), Ok(()));
     assert_eq!(any.try_take().map(|call| key_of(&call).local), Some(id("NJ7P-8")));

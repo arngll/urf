@@ -4,13 +4,14 @@
 
 use urf::types::station;
 
-use super::{Address, Kind, Listeners, Ports};
+use super::{Address, Kind, Listeners, Ports, Takes};
 
 fn register(listeners: &Listeners, call: &str) -> super::Id {
     listeners.bind(
         Kind::Netrom,
         Address::Station(station::Id::try_from(call).expect("a station")),
         Ports::Every,
+        Takes::Rest,
     )
 }
 

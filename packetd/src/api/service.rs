@@ -43,7 +43,7 @@ use super::{Number, Refused};
 use crate::acks::Timer;
 use crate::advertised::{Advertised, Advertisement, Change};
 use crate::identity::Applied;
-use crate::listener::{self, Address, Ports};
+use crate::listener::{self, Address, Ports, Takes};
 use crate::stack::{self, Stack};
 use crate::switch::Beneath;
 use crate::sync::{Mutex, MutexGuard};
@@ -153,6 +153,7 @@ struct Answers<N> {
     name: N,
     address: Address,
     ports: Ports,
+    takes: Takes,
     names: Vec<Name>,
 }
 
@@ -331,13 +332,13 @@ impl Service {
         P: Rung,
         Endpoint<P>: Descriptor,
     {
-        let Answers { name, address, ports, names } = answers;
+        let Answers { name, address, ports, takes, names } = answers;
         let backlog = backlog.unwrap_or(BACKLOG);
         let answer_time =
             answer_time.unwrap_or(P::ANSWER_TIME).clamp(P::ANSWER_TIME, LONGEST_ANSWER_TIME);
         let issued = self.0.clients.issue(contact.client())?;
         live.names.hold(issued.owner, &names)?;
-        let listener = self.0.switch.listeners().bind(P::KIND, address, ports);
+        let listener = self.0.switch.listeners().bind(P::KIND, address, ports, takes);
         let bound = Bound {
             endpoint: self.0.clients.name(issued),
             number: issued.number.0,
@@ -408,7 +409,8 @@ impl Service {
         };
         let names = on.into_iter().map(|port| Name::Ax25 { port, station }).collect();
         let name = bind.name.clone();
-        let answers = Answers { name, address: pattern(station), ports, names };
+        let takes = Takes::from(name.lists.as_ref());
+        let answers = Answers { name, address: pattern(station), ports, takes, names };
         let asked = (backlog(bind.backlog), bind.answer_time);
         Ok(self.answer_on(contact, &mut self.live(), answers, asked)?.0)
     }
@@ -434,7 +436,13 @@ impl Service {
             return Err(alias_in_use());
         }
         let names = vec![Name::Netrom(station)];
-        let answers = Answers { name, address: pattern(station), ports: Ports::Every, names };
+        let answers = Answers {
+            name,
+            address: pattern(station),
+            ports: Ports::Every,
+            takes: Takes::Rest,
+            names,
+        };
         let asked = (backlog(bind.backlog), bind.answer_time);
         let (bound, listener) = self.answer_on(contact, &mut live, answers, asked)?;
         if let Some(advertisement) = advertisement {
@@ -461,6 +469,7 @@ impl Service {
             name: bind.name,
             address: Address::Rose { address, ax25 },
             ports: Ports::Every,
+            takes: Takes::Rest,
             names: vec![Name::Rose(bind.name)],
         };
         let asked = (backlog(bind.backlog), bind.answer_time);

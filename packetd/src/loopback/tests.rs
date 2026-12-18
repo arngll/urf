@@ -6,7 +6,7 @@ use bytes::Bytes;
 use urf_protocol::ax25::Pid;
 
 use super::*;
-use crate::listener::{Address, Arrivals, Kind, Ports};
+use crate::listener::{Address, Arrivals, Kind, Ports, Takes};
 use crate::session::Clear;
 use urf::types::station::testing::id;
 
@@ -196,7 +196,7 @@ fn a_call_nobody_answers_is_refused_rather_than_left_connected() {
 #[test]
 fn a_call_to_an_address_nobody_listens_on_yet_has_timed_out() {
     let listeners = Listeners::new();
-    listeners.bind(Kind::Ax25, Address::Station(id("NJ7P-9")), Ports::Every);
+    listeners.bind(Kind::Ax25, Address::Station(id("NJ7P-9")), Ports::Every, Takes::Rest);
     let (mut caller, _to_callee) =
         serve(&listeners, (id("NJ7P"), id("NJ7P-9")), Settings::default()).split();
     assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Timeout)));

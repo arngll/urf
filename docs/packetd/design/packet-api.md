@@ -812,9 +812,13 @@ pieces.  Unconnected packets are link-local: each goes out the port it
 is sent on, along the path the client gives, and is never routed, and
 none is delivered back to an endpoint at this station.  (BN5)
 
-A packet received is delivered to the one endpoint that names its
-destination most specifically on the port it arrived on, once every
-digipeater in its path has repeated it.  An ARNGLL packet addressed to
+A packet received is delivered to one endpoint on the port it arrived
+on, once every digipeater in its path has repeated it.  An AX.25 packet
+goes to the endpoint that names its destination most specifically among
+those that list its PID, and only if none of them names its destination
+does it go to the endpoint that names it most specifically among those
+that list no PID.  An endpoint that lists the PID but is not listened
+on still takes the packet, which is dropped.  An ARNGLL packet addressed to
 all stations is delivered to every ARNGLL endpoint on its port, and one
 addressed to a group to every endpoint on its port that named the group
 when it was bound.  No acknowledgment is asked of all stations, or of a
