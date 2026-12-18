@@ -4,6 +4,7 @@ mod ax25;
 mod config;
 mod device;
 mod fib;
+mod hosts;
 mod interface;
 mod resolve;
 
