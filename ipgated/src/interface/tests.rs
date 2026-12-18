@@ -663,3 +663,146 @@ async fn losing_packetd_drops_rose_circuits() {
     running.kernel.sends(packet(ROSE_HOST));
     until(|| (recorder.rose_connects().len() == 2).then_some(())).await;
 }
+
+fn ar4() -> config::Interface {
+    config::Interface {
+        name: Name::new("ar4").unwrap(),
+        link: config::Link::Arngll(config::Arngll {
+            port: port::Name::parse("uhf").unwrap(),
+            address: urf::types::arngll::Address::parse("N6DRC").unwrap(),
+            family: config::Family::Ipv4,
+            neighbors: BTreeMap::new(),
+        }),
+    }
+}
+
+fn uhf_carrying(protocol: u32, largest_frame: u32) -> urf::wire::link::Port {
+    urf::wire::link::Port {
+        name: port::Name::parse("uhf").unwrap(),
+        offers: urf::wire::link::Offers::Wire,
+        bit_rate: 9600,
+        largest_frame,
+        arngll_protocol: urf::types::arngll::Protocol::new(protocol),
+    }
+}
+
+async fn on_arngll(protocol: u32, largest_frame: u32) -> (Running, Recorder) {
+    let (double, recorder) = Double::recording();
+    recorder.ports_as(vec![uhf_carrying(protocol, largest_frame)]);
+    let running = start_at(&serve_at(double).await, ar4());
+    until(|| (running.kernel.carriers().len() >= 2).then_some(())).await;
+    (running, recorder)
+}
+
+fn ham(text: &str) -> urf::types::arngll::Address {
+    urf::types::arngll::Address::parse(text).unwrap()
+}
+
+fn on_air(
+    destination: urf::wire::arngll::Destination,
+    acknowledge: bool,
+    payload: Bytes,
+) -> v1::SendPktRequest {
+    let send = urf::wire::arngll::Send {
+        port: port::Name::parse("uhf").unwrap(),
+        source: ham("N6DRC"),
+        destination,
+        relay: None,
+        acknowledge: Some(acknowledge),
+        payload,
+        mode: None,
+        protocol: urf::types::arngll::Protocol::new(4),
+    };
+    v1::SendPktRequest { packet: Some(v1::send_pkt_request::Packet::Arngll(send.into())) }
+}
+
+fn heard_on_arngll(payload: Bytes) -> urf::wire::arngll::Received {
+    urf::wire::arngll::Received {
+        port: port::Name::parse("uhf").unwrap(),
+        at: jiff::Timestamp::UNIX_EPOCH,
+        source: ham("NA1SS"),
+        destination: urf::wire::arngll::Destination::Station(ham("N6DRC")),
+        relayed: None,
+        payload,
+        reception: None,
+        protocol: urf::types::arngll::Protocol::new(4),
+    }
+}
+
+async fn resolved_on_arngll(running: &Running, recorder: &Recorder) {
+    running.kernel.sends(packet(W1AW_AT));
+    let request = Packet {
+        operation: Operation::Request,
+        sender_hardware: ham("N6DRC"),
+        sender: HERE,
+        target_hardware: None,
+        target: W1AW_AT,
+    };
+    let asked = Bytes::from(urf::codec::arp::encode_arngll(&request));
+    assert_eq!(
+        sent(recorder, 1).await,
+        vec![on_air(urf::wire::arngll::Destination::AllStations, false, asked)]
+    );
+    let reply = Packet {
+        operation: Operation::Reply,
+        sender_hardware: ham("NA1SS"),
+        sender: W1AW_AT,
+        target_hardware: Some(ham("N6DRC")),
+        target: HERE,
+    };
+    recorder.hears_arngll(0, heard_on_arngll(Bytes::from(urf::codec::arp::encode_arngll(&reply))));
+}
+
+#[tokio::test]
+async fn a_packet_for_an_arngll_neighbor_asks_by_arp_and_goes_acknowledged() {
+    let (running, recorder) = on_arngll(4, 200).await;
+    resolved_on_arngll(&running, &recorder).await;
+    let to = urf::wire::arngll::Destination::Station(ham("NA1SS"));
+    assert_eq!(sent(&recorder, 2).await[1], on_air(to, true, packet(W1AW_AT)));
+}
+
+#[tokio::test]
+async fn an_unacknowledged_packet_makes_the_neighbor_unreachable() {
+    let (running, recorder) = on_arngll(4, 200).await;
+    recorder.acknowledges(false);
+    resolved_on_arngll(&running, &recorder).await;
+    let unreachable =
+        Bytes::from(urf::codec::ip::host_unreachable(HERE, &packet(W1AW_AT)).unwrap());
+    assert_eq!(written(&running.kernel).await, vec![unreachable.clone()]);
+    running.kernel.sends(packet(W1AW_AT));
+    assert_eq!(written(&running.kernel).await, vec![unreachable]);
+    assert_eq!(recorder.sent().len(), 2);
+}
+
+#[tokio::test]
+async fn the_arngll_mtu_is_the_ports_largest_payload_less_the_protocol_number_on_a_mixed_network() {
+    let (running, _recorder) = on_arngll(4, 200).await;
+    assert_eq!(running.kernel.mtu(), Some(200));
+    let (running, _recorder) = on_arngll(1, 200).await;
+    assert_eq!(running.kernel.mtu(), Some(199));
+}
+
+#[tokio::test]
+async fn a_network_without_protocol_4_has_no_carrier_until_the_port_carries_it() {
+    let (running, recorder) = on_arngll(5, 1280).await;
+    assert_eq!(running.kernel.carriers(), [false, false]);
+    let changed = urf::wire::link::Port::from(uhf_carrying(4, 200));
+    recorder.tells_arngll(0, v1::arngll::listen_event::Event::PortChanged(changed.into()));
+    until(|| (running.kernel.carrier() == Some(true)).then_some(())).await;
+    assert_eq!(running.kernel.mtu(), Some(200));
+}
+
+#[tokio::test]
+async fn an_igmp_report_from_the_kernel_joins_its_group() {
+    let (running, recorder) = on_arngll(4, 200).await;
+    let mut report = vec![0x45, 0, 0, 28, 0, 1, 0, 0, 1, 2, 0, 0, 44, 0, 0, 1, 224, 0, 0, 251];
+    report.extend_from_slice(&[0x16, 0x00, 0x09, 0x04, 0xE0, 0x00, 0x00, 0xFB]);
+    running.kernel.sends(Bytes::from(report));
+    let groups = until(|| recorder.groups_set().first().cloned()).await;
+    let expected: Vec<v1::arngll::Group> =
+        [urf::types::arngll::Group::Ipv4([0, 0, 1]), urf::types::arngll::Group::Ipv4([0, 0, 251])]
+            .into_iter()
+            .map(Into::into)
+            .collect();
+    assert_eq!(groups.groups, expected);
+}
