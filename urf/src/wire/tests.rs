@@ -19,7 +19,9 @@ use super::calls::{
 use super::link::{Framing, Medium, Mode, Modulation};
 use super::monitor::{Seen, Watch};
 use super::station::{Client, Configure};
-use super::{Bounded, Local, Malformed, OptionRefused, Settings, State, netrom, rose, status};
+use super::{
+    Bounded, Local, Malformed, OptionRefused, Settings, State, arngll, netrom, rose, status,
+};
 use crate::types::ax25::Frame;
 use crate::types::netrom::Alias;
 use crate::types::station::testing::id;
@@ -374,6 +376,47 @@ fn a_rose_name_lists_an_identifier_once() {
         refused::<rose::Name, _>(name(vec![256])),
         named("identifiers[0]", "256 is not 0 to 255")
     );
+}
+
+fn arngll_name(protocols: Vec<u32>) -> v1::arngll::Name {
+    v1::arngll::Name {
+        address: Some(v1::arngll::Address { address: "KZ2X".to_owned() }),
+        port: "uhf".to_owned(),
+        groups: vec![],
+        protocols,
+    }
+}
+
+#[test]
+fn an_arngll_name_lists_a_protocol_once() {
+    let listed = arngll::Name::try_from(arngll_name(vec![5, 4])).unwrap().protocols.unwrap();
+    assert_eq!(listed.iter().map(|protocol| protocol.get()).collect::<Vec<_>>(), [4, 5]);
+    assert_eq!(arngll::Name::try_from(arngll_name(vec![])).unwrap().protocols, None);
+    assert_eq!(
+        refused::<arngll::Name, _>(arngll_name(vec![4, 4])),
+        named("protocols[1]", "4 is listed twice")
+    );
+}
+
+#[test]
+fn protocol_zero_is_no_protocol() {
+    assert_eq!(
+        refused::<arngll::Name, _>(arngll_name(vec![0])),
+        named("protocols[0]", "0 is not 1 to 2097151")
+    );
+    let send = v1::arngll::Send {
+        port: "uhf".to_owned(),
+        source: Some(v1::arngll::Address { address: "KZ2X".to_owned() }),
+        destination: Some(v1::arngll::Destination {
+            to: Some(v1::arngll::destination::To::AllStations(v1::arngll::AllStations {})),
+        }),
+        relay: None,
+        acknowledge: None,
+        payload: Bytes::new(),
+        mode: None,
+        protocol: Some(0),
+    };
+    assert_eq!(refused::<arngll::Send, _>(send), named("protocol", "0 is not 1 to 2097151"));
 }
 
 #[test]

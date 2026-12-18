@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use urf::types::arngll;
 use urf::wire::calls::Offered;
 use urf::wire::link::{Offers, Port};
 use urf::wire::station::{Info, ports};
@@ -55,6 +56,21 @@ async fn info_gives_what_each_protocol_offers_and_the_figures_of_a_stream() {
 }
 
 #[tokio::test]
+async fn a_port_reports_the_protocol_its_network_carries() {
+    let station = super::station_over(None, false, |vhf| vhf.carrying(4));
+    let client = station.registered().await;
+    let reply = station.service.ports(from(&client, v1::PortsRequest {})).await;
+    let ports = ports(reply.unwrap().into_inner()).unwrap();
+    let carried = |name: &str| {
+        let port = ports.iter().find(|port| port.name == name)?;
+        Some(port.arngll_protocol.map(|protocol| protocol.get()))
+    };
+    assert_eq!(carried("vhf"), Some(Some(4)));
+    assert_eq!(carried("uhf"), Some(Some(1)));
+    assert_eq!(carried(port::LOCAL_NAME), Some(None));
+}
+
+#[tokio::test]
 async fn ports_describes_each_port_and_the_loopback() {
     let station = station();
     let client = station.registered().await;
@@ -67,12 +83,14 @@ async fn ports_describes_each_port_and_the_loopback() {
         offers: Offers::Radio { default: Some(hdlc), modes },
         bit_rate: 1200,
         largest_frame: 256,
+        arngll_protocol: arngll::Protocol::new(1),
     };
     let loopback = Port {
         name: port::Name::local(),
         offers: Offers::Wire,
         bit_rate: 0,
         largest_frame: 65_535,
+        arngll_protocol: None,
     };
     let expected = [radio("vhf", vec![hdlc, il2p]), radio("uhf", vec![hdlc]), loopback];
     assert_eq!(ports(reply.unwrap().into_inner()).unwrap(), expected);

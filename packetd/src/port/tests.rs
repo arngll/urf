@@ -75,6 +75,11 @@ impl Mac {
         Self::for_tests(name, id(call), tx).with_hamaddrs(&[ham(call)])
     }
 
+    pub(crate) fn carrying(mut self, protocol: u32) -> Self {
+        self.arngll.protocol = protocol;
+        self
+    }
+
     pub(crate) fn with_hamaddrs(self, hamaddrs: &[HamAddr]) -> Self {
         self.answer(Answers { hamaddr: hamaddrs.first().copied(), ..self.answering() });
         self
