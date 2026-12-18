@@ -1477,7 +1477,7 @@ impl LinkThread {
             via: self.origin.route().ahead(),
             modulus: self.ctx.modulus(),
             session,
-            rides_link: self.layer3_uses(),
+            rides_link: self.layer3_uses() || self.origin.admitted_for_a_peer(),
             pid: ClientPid::TEXT,
         };
         match self.offer(call) {
@@ -1491,7 +1491,7 @@ impl LinkThread {
                 self.session_connected = false;
                 true
             }
-            Err(_) if self.others_use() => {
+            Err(_) if self.others_use() || self.origin.admitted_for_a_peer() => {
                 // The router, or ROSE, uses this link: it stays, and
                 // the text nobody serves is dropped.
                 warn!(
@@ -1525,7 +1525,7 @@ impl LinkThread {
     /// link: on a link the router uses, the link is worth more than
     /// the text.
     fn text_is_dropped(&self) -> bool {
-        self.session.is_none() && self.others_use()
+        self.session.is_none() && (self.others_use() || self.origin.admitted_for_a_peer())
     }
 
     fn others_use(&self) -> bool {

@@ -56,25 +56,43 @@ pub(crate) enum Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Takes {
     Rest,
-    Only(BTreeSet<u8>),
+    Only(Listing),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Listing {
+    pub(crate) octets: BTreeSet<u8>,
+    pub(crate) peers: Vec<station::Id>,
 }
 
 impl Takes {
     fn lists(&self, octet: u8) -> bool {
         match self {
             Self::Rest => false,
-            Self::Only(listed) => listed.contains(&octet),
+            Self::Only(listing) => listing.octets.contains(&octet),
         }
     }
 
     fn is_rest(&self) -> bool {
         matches!(self, Self::Rest)
     }
+
+    fn expects(&self, caller: station::Id) -> bool {
+        match self {
+            Self::Rest => false,
+            Self::Only(listing) => listing.peers.contains(&caller),
+        }
+    }
 }
 
 impl From<Option<&ax25::Listed>> for Takes {
     fn from(listed: Option<&ax25::Listed>) -> Self {
-        listed.map_or(Self::Rest, |listed| Self::Only(listed.pids.iter().map(u8::from).collect()))
+        listed.map_or(Self::Rest, |listed| {
+            Self::Only(Listing {
+                octets: listed.pids.iter().map(u8::from).collect(),
+                peers: listed.peers.clone(),
+            })
+        })
     }
 }
 
@@ -422,6 +440,25 @@ impl Listeners {
     pub(crate) fn answers_at(&self, kind: Kind, dialled: Called) -> bool {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.values().any(|l| l.matches(kind, dialled, None))
+    }
+
+    pub(crate) fn expects(
+        &self,
+        dialled: station::Id,
+        port: port::Num,
+        caller: station::Id,
+    ) -> bool {
+        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let called = Called::Station(dialled);
+        table.values().any(|l| l.matches(Kind::Ax25, called, Some(port)) && l.takes.expects(caller))
+    }
+
+    pub(crate) fn takes_calls_at(&self, dialled: station::Id, caller: station::Id) -> bool {
+        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let called = Called::Station(dialled);
+        table.values().any(|l| {
+            l.matches(Kind::Ax25, called, None) && (l.takes.is_rest() || l.takes.expects(caller))
+        })
     }
 
     pub(crate) fn listens_at(&self, kind: Kind, dialled: Called) -> bool {

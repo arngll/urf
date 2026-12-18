@@ -1011,6 +1011,13 @@ it is refused with `INVALID_ARGUMENT` and the reason `NOT_LIVE`, and the
 call goes on ringing.  A provider also repeats, as a digipeater, frames
 whose next hop is one of the station's digipeat addresses.
 
+An endpoint that lists PIDs may name the stations it expects links
+from, its peers.  A peer's request for a link to the endpoint's address
+is accepted by the provider itself, and no client is asked; plain text
+that later arrives on the link rings the AX.25 endpoint for the address
+as text on a layer 3 link does.  An address that only endpoints listing
+PIDs hold takes no calls but its peers'.
+
 An AX.25 link also carries the circuits of endpoints that list PIDs.
 The first I frame under a listed PID on a link that has no circuit for
 it rings the endpoint that lists it, as a call that rides the link,

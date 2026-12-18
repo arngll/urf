@@ -4612,6 +4612,10 @@ destination, by the first of these rules that applies:
   node callsign or ROSE L2 callsign, and the caller is a neighbor,
   configured or learned from NODES or INP3.  packetd answers UA itself
   and rings nobody; the link is its own, for layer 3.
+- **DP1a.  A peer's link.**  The caller is one of the peers an AX.25
+  endpoint that lists PIDs names, and the destination is that
+  endpoint's address.  packetd answers UA itself and rings nobody; the
+  link is held for the endpoint, and what arrives on it goes by PID.
 - **DP2.  An endpoint.**  An AX.25 endpoint matches the destination, the
   most specific first (AN8), and the call rings there.
 - **DP3.  Answered for, with no endpoint.**  The destination is in the
@@ -4619,7 +4623,8 @@ destination, by the first of these rules that applies:
   refused at once with DM.
 - **DP4.  Anything else is not ours.**  The frame is ignored.  No DM is
   sent, since on a shared channel most calls are between other
-  stations.
+  stations.  An address that only endpoints listing PIDs hold takes no
+  calls but its peers', so a call to it from anyone else falls here.
 
 Before any of these, a frame of any kind whose next unrepeated
 digipeater is one of the port's digipeat addresses is repeated rather
@@ -4653,7 +4658,10 @@ endpoint for that callsign, if there is one, as a call that rides the
 link.  `Answer` sends nothing, as the link is already up.  If the call
 is rejected or unanswered, or there is no endpoint, the text is
 discarded, and `Objects` counts what was.  The link stays up for layer
-3, and the next text on it rings again.  On any link, whoever placed
+3, and the next text on it rings again.  A link accepted for a peer
+under DP1a is treated the same way: its first text frame rings the
+text endpoint, and text nobody takes is discarded with the link kept.
+On any link, whoever placed
 it, the first I frame under a PID an endpoint lists rings that
 endpoint the same way, when the link has no circuit for that PID; the
 frame that rang is the first the circuit delivers, and frames under

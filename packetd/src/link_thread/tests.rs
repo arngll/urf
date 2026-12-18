@@ -3338,7 +3338,10 @@ fn ip() -> ClientPid {
 }
 
 fn listing_at_nj7p(lt: &LinkThread, pids: &[u8]) -> crate::listener::Arrivals {
-    let takes = crate::listener::Takes::Only(pids.iter().copied().collect());
+    let takes = crate::listener::Takes::Only(crate::listener::Listing {
+        octets: pids.iter().copied().collect(),
+        peers: vec![],
+    });
     lt.switch
         .listeners()
         .open_taking(

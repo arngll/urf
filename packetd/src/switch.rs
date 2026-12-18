@@ -411,11 +411,14 @@ pub(crate) struct UserLink {
 /// connect text to any caller but a node it knows.
 fn admission(
     network: bool,
+    peer: bool,
     text: Result<(), NotTaken>,
     neighbor: bool,
 ) -> Result<Admitted, NotTaken> {
     if network && neighbor {
         Ok(Admitted::NetworkLayer)
+    } else if peer {
+        Ok(Admitted::Peer)
     } else {
         text.and(Ok(Admitted::TextService))
     }
@@ -523,6 +526,7 @@ pub(crate) enum Admitted {
     /// runs on its own callsign.  A neighbor's link arrives this
     /// way, and is nobody's until its first frame says whose.
     NetworkLayer,
+    Peer,
 }
 
 impl Origin {
@@ -546,6 +550,10 @@ impl Origin {
 
     pub(crate) fn admitted_for_layer3(&self) -> bool {
         matches!(self, Self::Inbound { admitted: Admitted::NetworkLayer, .. })
+    }
+
+    pub(crate) fn admitted_for_a_peer(&self) -> bool {
+        matches!(self, Self::Inbound { admitted: Admitted::Peer, .. })
     }
 }
 
@@ -1076,11 +1084,6 @@ impl Handle {
         named || self.shared.listeners.answers(id, port) != Err(NotTaken::Refused)
     }
 
-    fn bound_at(&self, dialled: station::Id) -> bool {
-        let called = crate::listener::Called::Station(dialled);
-        self.shared.listeners.answers_at(crate::listener::Kind::Ax25, called)
-    }
-
     /// The identity the port `port` answers as, to place a link to a
     /// neighbor from: the port's own station, which is what a
     /// neighbor knows this node by on that port.
@@ -1206,7 +1209,7 @@ impl Handle {
         }
         match self.port_answering(local) {
             Some(port) => (LinkKey { port, ..here }, true),
-            None => (here, self.bound_at(local)),
+            None => (here, self.shared.listeners.takes_calls_at(local, remote)),
         }
     }
 
@@ -1715,9 +1718,10 @@ impl Handle {
         let dialled = key.local;
         let network = self.shared.taps.any()
             && self.mac(key.port).and_then(|mac| mac.local_id()) == Some(dialled);
+        let peer = self.shared.listeners.expects(dialled, key.port, key.remote);
         let text = self.shared.listeners.answers(dialled, key.port);
         let neighbor = self.is_neighbor(&key.far_end());
-        let admitted = admission(network, text, neighbor).inspect_err(|why| {
+        let admitted = admission(network, peer, text, neighbor).inspect_err(|why| {
             tracing::debug!(
                 port = %key.port, remote = %key.remote, local = %dialled, ?why, "no listener"
             );

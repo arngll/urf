@@ -69,7 +69,7 @@ fn call_to(dialled: &str, port: port::Num) -> Incoming {
 }
 
 fn only(pids: &[u8]) -> Takes {
-    Takes::Only(pids.iter().copied().collect())
+    Takes::Only(Listing { octets: pids.iter().copied().collect(), peers: vec![] })
 }
 
 fn ui(to: &str, pid: u8) -> ax25::Received {
