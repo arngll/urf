@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use bytes::Bytes;
 use tokio::sync::mpsc;
 use urf::packet::{Calls, Circuit, Received};
@@ -18,8 +20,113 @@ pub(crate) enum Told<K> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unwritten {
+    NoCircuit,
     TooLong,
     Full,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Event<K> {
+    Connected(K),
+    Answered { from: K, circuit: u64 },
+    Failed(K),
+    Packet(K, Bytes),
+    Unreadable,
+    Lost(K),
+    Closed(K),
+}
+
+pub(crate) struct Lines<K> {
+    sending: BTreeMap<K, Line>,
+    readers: BTreeMap<u64, Line>,
+    closing: BTreeSet<u64>,
+    told: mpsc::UnboundedSender<Told<K>>,
+    telling: mpsc::UnboundedReceiver<Told<K>>,
+}
+
+impl<K: Ord + Copy> Lines<K> {
+    pub(crate) fn new() -> Self {
+        let (told, telling) = mpsc::unbounded_channel();
+        Self {
+            sending: BTreeMap::new(),
+            readers: BTreeMap::new(),
+            closing: BTreeSet::new(),
+            told,
+            telling,
+        }
+    }
+
+    pub(crate) fn teller(&self) -> mpsc::UnboundedSender<Told<K>> {
+        self.told.clone()
+    }
+
+    pub(crate) fn write(&self, to: K, packet: Bytes) -> Result<(), Unwritten> {
+        self.sending.get(&to).ok_or(Unwritten::NoCircuit)?.write(packet)
+    }
+
+    pub(crate) fn adopt(&mut self, from: K, circuit: u64) {
+        if let Some(line) = self.readers.remove(&circuit) {
+            self.sending.insert(from, line);
+        }
+    }
+
+    pub(crate) fn disconnect(&mut self, to: K) {
+        if let Some(line) = self.sending.remove(&to) {
+            self.closing.insert(line.number());
+        }
+    }
+
+    pub(crate) fn lose(&mut self) {
+        self.sending.clear();
+        self.readers.clear();
+        self.closing.clear();
+    }
+
+    pub(crate) async fn next(&mut self) -> Option<Event<K>> {
+        loop {
+            let told = self.telling.recv().await?;
+            if let Some(event) = self.told(told) {
+                return Some(event);
+            }
+        }
+    }
+
+    fn told(&mut self, told: Told<K>) -> Option<Event<K>> {
+        Some(match told {
+            Told::Connected(to, line) => return self.connected(to, line),
+            Told::Answered(from, line) => {
+                let circuit = line.number();
+                self.readers.insert(circuit, line);
+                Event::Answered { from, circuit }
+            }
+            Told::Failed(to) => Event::Failed(to),
+            Told::Packet(from, packet) => Event::Packet(from, packet),
+            Told::Unreadable(_) => Event::Unreadable,
+            Told::Lost(from) => Event::Lost(from),
+            Told::Closed(from, circuit) => return self.closed(from, circuit),
+        })
+    }
+
+    fn connected(&mut self, to: K, line: Line) -> Option<Event<K>> {
+        if self.sending.contains_key(&to) {
+            self.readers.insert(line.number(), line);
+            return None;
+        }
+        self.sending.insert(to, line);
+        Some(Event::Connected(to))
+    }
+
+    fn closed(&mut self, from: K, circuit: u64) -> Option<Event<K>> {
+        if self.sending.get(&from).is_some_and(|line| line.number() == circuit) {
+            self.sending.remove(&from);
+            return Some(Event::Closed(from));
+        }
+        if self.closing.remove(&circuit) {
+            return Some(Event::Closed(from));
+        }
+        self.readers.remove(&circuit);
+        None
+    }
 }
 
 pub(crate) struct Line {
