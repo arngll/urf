@@ -5,6 +5,7 @@ mod ax25;
 mod circuits;
 mod config;
 mod device;
+mod ethernet;
 mod fib;
 mod groups;
 mod hosts;
