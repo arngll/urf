@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use bytes::Bytes;
+use protocol::ax25::segment::SegmentSession;
 use urf::types::station;
 use urf::wire::calls::{Ax25, Cause, Netrom, Never, Protocol, Rose};
 use urf::wire::link::Link;
@@ -226,7 +227,12 @@ impl Rings for Ax25 {
     ) -> ax25::Established {
         let (effective, largest_packet) = match up {
             session::Established::Ax25(up) => {
-                let largest_packet = u32::try_from(up.largest_packet).unwrap_or(u32::MAX);
+                let largest_packet = if caller.pid == ax25::ClientPid::TEXT {
+                    up.largest_packet
+                } else {
+                    SegmentSession::largest_unit(up.n1)
+                };
+                let largest_packet = u32::try_from(largest_packet).unwrap_or(u32::MAX);
                 (effective(up, caller.pid, settings), largest_packet)
             }
             session::Established::Netrom { .. }

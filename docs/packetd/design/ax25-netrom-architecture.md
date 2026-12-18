@@ -1426,8 +1426,14 @@ decompress or negotiation to gate.
 
 AX.25 v2.2 Section 6.6.  Splits payloads larger than N1
 (`max_info_len`) into multiple I-frames with a 2-byte segment
-header, and reassembles them at the receiver.  Only enabled when
-both sides are v2.2.
+header, and reassembles them at the receiver.  Text and packetd's
+own layer 3 are segmented only when both sides are v2.2; on a v2.0
+link they go in plain pieces of N1, since a v2.0 text peer has no
+reassembler.  A circuit under a PID a client lists is segmented on
+any link, as IP's implementations segment every PID but text
+whatever the version: the kernel's `ax25_output`, LinBPQ's
+`Send_AX_Connected` and JNOS2's `segmenter` alike.  What arrives in
+segments is reassembled on any link.
 
 **Wire format (Figure 6.2):**
 

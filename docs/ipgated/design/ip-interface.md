@@ -249,8 +249,11 @@ so do NET/ROM and ROSE frames while their taps are full, and ST3 and
 ST4 must except the circuit that names a PID.  The client named a PID because it speaks a protocol
 with its own recovery, and holding the window for it would stall the
 text circuit that shares the link ("PID Multiplexing and Head-of-Line
-Blocking" in the architecture).  Segmentation applies to it as to any
-circuit, so a packet longer than the link's N1 arrives whole.
+Blocking" in the architecture).  Segmentation applies to it on any
+link, v2.0 as well as v2.2, as the kernel, LinBPQ and JNOS2 segment
+IP whatever the version, so a packet longer than the link's N1
+arrives whole and the circuit's largest packet is what 128 segments
+carry.
 
 ### NET/ROM datagrams by family
 

@@ -932,7 +932,7 @@ impl LinkThread {
     fn cut(&self, written: &Written) -> Result<VecDeque<(Pid, Bytes)>, segment::Error> {
         let (pid, data) = (written.pid, written.data.clone());
         // Compressed if agreed, then cut to the I-field: segments at
-        // v2.2, plain pieces at v2.0, which has no segmenter.
+        // v2.2 or under a client's PID, plain pieces otherwise at v2.0.
         let n1 = self.ctx.max_info_len();
         let longest = written.paclen.map_or(n1, |paclen| paclen.get().min(n1));
         let (pid, data) = if self.ctx.compression() {
@@ -940,13 +940,13 @@ impl LinkThread {
         } else {
             (pid, data)
         };
-        match self.ctx.modulus() {
-            Modulus::Mod128 => {
+        match (self.ctx.modulus(), written.by) {
+            (Modulus::Mod128, _) | (Modulus::Mod8, Writer::Client(_)) => {
                 let shortest = u16::try_from(SegmentSession::shortest_piece(data.len()));
                 let longest = longest.max(shortest.unwrap_or(n1)).min(n1);
                 self.segments.segment_outbound(pid, &data, longest).map(VecDeque::from)
             }
-            Modulus::Mod8 => Ok(data
+            (Modulus::Mod8, Writer::Text | Writer::Layer3(_)) => Ok(data
                 .chunks(usize::from(longest))
                 .map(|piece| (pid, data.slice_ref(piece)))
                 .collect()),
