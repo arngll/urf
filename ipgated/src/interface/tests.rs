@@ -1227,3 +1227,22 @@ async fn an_unacknowledged_fragment_stops_the_datagram_and_solicits_the_station(
     let group = urf::types::arngll::Group::Ipv6([0, 0, 1, 0xFF, 0x70, 0xF8, 0x00]);
     assert_eq!(asked.destination, urf::wire::arngll::Destination::Group(group));
 }
+
+fn advertised_by_n6drc(options: &[u8], damaged: bool) -> Bytes {
+    let all_nodes: Ipv6Addr = "ff02::1".parse().unwrap();
+    let fixed = [134, 0, 0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut message = [&fixed[..], options].concat();
+    let sum = urf::codec::ipv6::upper_checksum(n6drc6(), all_nodes, 58, &message);
+    message[2..4].copy_from_slice(&(sum ^ u16::from(damaged)).to_be_bytes());
+    Bytes::from(urf::codec::ipv6::write(n6drc6(), all_nodes, 255, 58, &message))
+}
+
+#[tokio::test]
+async fn a_router_advertisement_reaches_the_tun_device_without_its_sixteen_octet_option() {
+    let (running, recorder) = on_arngll6(5, 1500).await;
+    let option = [1, 2, 0x5C, 0xAC, 0x70, 0xF8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    recorder.hears_arngll(0, heard6("N6DRC", advertised_by_n6drc(&option, false)));
+    assert_eq!(written(&running.kernel).await, vec![advertised_by_n6drc(&[], false)]);
+    recorder.hears_arngll(0, heard6("N6DRC", advertised_by_n6drc(&option, true)));
+    counted(&running.handle, Counts { unreadable: 1, ..Counts::default() }).await;
+}
