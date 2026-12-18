@@ -9,7 +9,7 @@ use urf::kdl::{
     Error, Invalid, argument, arguments, invalid, kdl_bool, kdl_children, kdl_str, nodes_named,
     required, string_of,
 };
-use urf::types::{port, station};
+use urf::types::{port, rose, station};
 pub(crate) use urf::wire::ax25::Path;
 
 mod schema;
@@ -31,6 +31,7 @@ pub(crate) struct Interface {
 pub(crate) enum Link {
     Ax25(Ax25),
     Netrom(Netrom),
+    Rose(Rose),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +47,12 @@ pub(crate) struct Ax25 {
 pub(crate) struct Netrom {
     pub(crate) id: station::Id,
     pub(crate) hosts: BTreeMap<Ipv4Addr, station::Id>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Rose {
+    pub(crate) address: rose::Address,
+    pub(crate) hosts: BTreeMap<Ipv4Addr, rose::Address>,
 }
 
 impl Ax25 {
@@ -114,7 +121,7 @@ fn admit(interfaces: &[Interface], interface: &Interface) -> Result<(), Invalid>
     }
     let port = |on: &Interface| match &on.link {
         Link::Ax25(ax25) => Some(ax25.port.clone()),
-        Link::Netrom(_) => None,
+        Link::Netrom(_) | Link::Rose(_) => None,
     };
     if let Some(taken) =
         port(interface).filter(|at| interfaces.iter().any(|known| port(known).as_ref() == Some(at)))
@@ -136,15 +143,19 @@ impl Interface {
         })?;
         let empty = KdlDocument::new();
         let block = node.children().unwrap_or(&empty);
-        let link = match (kdl_children(block, "ax25"), kdl_children(block, "netrom")) {
-            (Some(ax25), None) => Ax25::parse(ax25).map(Link::Ax25).map_err(|e| e.under("ax25")),
-            (None, Some(netrom)) => {
+        let blocks = ["ax25", "netrom", "rose"].map(|key| kdl_children(block, key));
+        let link = match blocks {
+            [Some(ax25), None, None] => {
+                Ax25::parse(ax25).map(Link::Ax25).map_err(|e| e.under("ax25"))
+            }
+            [None, Some(netrom), None] => {
                 Netrom::parse(netrom).map(Link::Netrom).map_err(|e| e.under("netrom"))
             }
-            (Some(_), Some(_)) => {
-                return Err(invalid("interface", &name, "names more than one link").into());
+            [None, None, Some(rose)] => {
+                Rose::parse(rose).map(Link::Rose).map_err(|e| e.under("rose"))
             }
-            (None, None) => return Err(invalid("interface", &name, "names no link").into()),
+            [None, None, None] => return Err(invalid("interface", &name, "names no link").into()),
+            _ => return Err(invalid("interface", &name, "names more than one link").into()),
         };
         Ok(Self { name, link: link.map_err(|e| e.under("interface"))? })
     }
@@ -158,15 +169,27 @@ impl Ax25 {
         let id = self::id(block)?;
         let mode = kdl_str(block, "mode")?.map(|mode| self::mode(&mode, "mode")).transpose()?;
         let neighbors = neighbors(block)?;
-        let arp = addresses(block, "arp")?;
+        let arp = addresses(block, "arp", station)?;
         Ok(Self { port, id, mode: mode.unwrap_or_default(), neighbors, arp })
     }
 }
 
 impl Netrom {
     fn parse(block: &KdlDocument) -> Result<Self, Error> {
-        Ok(Self { id: id(block)?, hosts: addresses(block, "host")? })
+        Ok(Self { id: id(block)?, hosts: addresses(block, "host", station)? })
     }
+}
+
+impl Rose {
+    fn parse(block: &KdlDocument) -> Result<Self, Error> {
+        let address = required(kdl_str(block, "address")?, "address")?;
+        let address = x121(&address, "address")?;
+        Ok(Self { address, hosts: addresses(block, "host", x121)? })
+    }
+}
+
+fn x121(text: &str, key: &str) -> Result<rose::Address, Invalid> {
+    rose::Address::parse_str(text).map_err(|why| invalid(key, text, why.to_string()))
 }
 
 fn id(block: &KdlDocument) -> Result<station::Id, Error> {
@@ -185,10 +208,14 @@ fn neighbors(block: &KdlDocument) -> Result<BTreeMap<station::Id, Neighbor>, Err
     Ok(neighbors)
 }
 
-fn addresses(block: &KdlDocument, key: &str) -> Result<BTreeMap<Ipv4Addr, station::Id>, Error> {
+fn addresses<A>(
+    block: &KdlDocument,
+    key: &str,
+    parse: impl Fn(&str, &str) -> Result<A, Invalid>,
+) -> Result<BTreeMap<Ipv4Addr, A>, Error> {
     let mut addresses = BTreeMap::new();
     for node in nodes_named(block, key) {
-        let (at, station) = address(node, key)?;
+        let (at, station) = address(node, key, &parse)?;
         if addresses.insert(at, station).is_some() {
             return Err(invalid(key, at, "named twice").into());
         }
@@ -196,13 +223,17 @@ fn addresses(block: &KdlDocument, key: &str) -> Result<BTreeMap<Ipv4Addr, statio
     Ok(addresses)
 }
 
-fn address(node: &KdlNode, key: &str) -> Result<(Ipv4Addr, station::Id), Error> {
+fn address<A>(
+    node: &KdlNode,
+    key: &str,
+    parse: impl Fn(&str, &str) -> Result<A, Invalid>,
+) -> Result<(Ipv4Addr, A), Error> {
     let mut values = arguments(node).map(|value| string_of(key, value));
     let (address, station) = (values.next(), values.next());
     let address = address.unwrap_or_else(|| Ok(String::new()))?;
     let at: Ipv4Addr =
         address.parse().map_err(|_| invalid(key, &address, "expected an IPv4 address"))?;
-    let station = self::station(&station.unwrap_or_else(|| Ok(String::new()))?, key)?;
+    let station = parse(&station.unwrap_or_else(|| Ok(String::new()))?, key)?;
     Ok((at, station))
 }
 

@@ -219,6 +219,7 @@ where
                     self.carry(&mut carrying).await;
                 }
             }
+            config::Link::Rose(_) => tracing::error!("{}: ROSE is not carried yet", self.name),
             config::Link::Netrom(config) => {
                 let bound = self.retrying(|| netrom::Netrom::bind(handle.clone(), config.clone()));
                 if let Some(mut carrying) = bound.await {
