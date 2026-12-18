@@ -28,7 +28,8 @@ ip addr add "$7" dev "$6" || exit 4
 size=$8
 if [ "$size" -eq 0 ]; then
   mtu=$(ip -o link show "$6" | sed -n 's/.* mtu \([0-9]*\) .*/\1/p')
-  size=$((mtu - 28))
+  case "$5" in *:*) header=48 ;; *) header=28 ;; esac
+  size=$((mtu - header))
 fi
 warm=0
 while [ "$warm" -lt "$9" ] && ! ping -c 1 -W 2 -s "$size" "$5" >/dev/null 2>&1; do
@@ -74,6 +75,13 @@ impl Drop for Answering {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+pub fn arngll6_config(sessions: &Path, port: &str, address: &str) -> String {
+    format!(
+        "daemon {{\n    address unix \"{}\"\n}}\ninterface \"ar6\" {{\n    arngll {{\n        port \"{port}\"\n        address \"{address}\"\n        family \"ipv6\"\n        encapsulation \"plain\"\n    }}\n}}\n",
+        sessions.display()
+    )
 }
 
 pub fn arngll_config(sessions: &Path, port: &str, address: &str) -> String {
