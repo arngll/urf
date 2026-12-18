@@ -112,7 +112,8 @@ pub(crate) enum Incoming {
         modulus: Modulus,
         /// The session's end of the link, already connected.
         session: Session,
-        on_layer3_link: bool,
+        rides_link: bool,
+        pid: ax25::ClientPid,
     },
     /// A NET/ROM circuit a node asked for, offered before it is
     /// accepted: taking it is accepting.
@@ -169,6 +170,13 @@ impl Incoming {
 
     /// The port a listener is matched on; none for a circuit above
     /// the links, which any listener of its kind answers.
+    fn pid(&self) -> ax25::ClientPid {
+        match self {
+            Self::Link { pid, .. } => *pid,
+            Self::Held { .. } | Self::Circuit { .. } | Self::Rose { .. } => ax25::ClientPid::TEXT,
+        }
+    }
+
     fn matched_on(&self) -> Option<port::Num> {
         match self {
             Self::Link { key, .. } | Self::Held { key, .. } => {
@@ -431,8 +439,12 @@ impl Listeners {
     /// connected to nothing.
     pub(crate) fn offer(&self, call: Incoming) -> Result<(), NotTaken> {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let waiting =
-            taking(&table, call.kind(), call.dialled(), call.matched_on(), &Takes::is_rest)?;
+        let pid = call.pid();
+        let takes = |takes: &Takes| match pid {
+            ax25::ClientPid::TEXT => takes.is_rest(),
+            listed => takes.lists(listed.into()),
+        };
+        let waiting = taking(&table, call.kind(), call.dialled(), call.matched_on(), &takes)?;
         waiting.try_send(Told::Arrived(Arrival::Call(call))).map_err(|_| NotTaken::Refused)
     }
 }

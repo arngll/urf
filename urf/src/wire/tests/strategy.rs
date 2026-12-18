@@ -264,14 +264,15 @@ impl Sample for Ax25 {
     }
 
     fn caller() -> BoxedStrategy<ax25::Caller> {
-        (any_id(), any_id(), via(), link(), prop::option::of(version()), any::<bool>())
-            .prop_map(|(remote, local, via, link, version, on_layer3_link)| ax25::Caller {
+        (any_id(), any_id(), via(), link(), prop::option::of(version()), any::<bool>(), client_pid())
+            .prop_map(|(remote, local, via, link, version, rides_link, pid)| ax25::Caller {
                 remote,
                 local,
                 via,
                 link,
                 version,
-                on_layer3_link,
+                rides_link,
+                pid,
             })
             .boxed()
     }

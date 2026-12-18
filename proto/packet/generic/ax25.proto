@@ -97,7 +97,8 @@ message Caller {
   repeated Address via = 3;        // the reply path, already reversed
   packet.v1.Link link = 4;
   Version version = 5;             // SABM: 2.0; SABME: 2.2
-  bool on_layer3_link = 6;         // text on a layer 3 link (DP6)
+  bool rides_link = 6;             // DP6
+  uint32 pid = 7;
 }
 
 message Established {

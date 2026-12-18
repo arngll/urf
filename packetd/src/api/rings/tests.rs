@@ -64,7 +64,7 @@ fn what_was_asked_for_is_in_force_within_what_the_link_settled() {
         pid: 0xF1,
         compression: false,
     };
-    assert_eq!(effective(&up, &settings), expected);
+    assert_eq!(effective(&up, ax25::ClientPid::TEXT, &settings), expected);
 }
 
 #[test]

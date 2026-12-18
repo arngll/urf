@@ -992,6 +992,13 @@ it is refused with `INVALID_ARGUMENT` and the reason `NOT_LIVE`, and the
 call goes on ringing.  A provider also repeats, as a digipeater, frames
 whose next hop is one of the station's digipeat addresses.
 
+An AX.25 link also carries the circuits of endpoints that list PIDs.
+The first I frame under a listed PID on a link that has no circuit for
+it rings the endpoint that lists it, as a call that rides the link,
+and the ring says which PID; answering it sends nothing, and the frame
+that rang is the first the circuit delivers.  A circuit under a listed
+PID writes under that PID.
+
 ### Neighbors
 
 A **neighbor** is a station reached on a particular port, directly or

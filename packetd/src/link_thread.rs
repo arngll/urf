@@ -4,7 +4,7 @@
 //! The thread receives frames from the switch dispatcher and
 //! drives the link state machine, timer store, and transmit path.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroU16;
 use std::time::{Duration, Instant};
 
@@ -21,7 +21,7 @@ use protocol::ax25::state::{
 use protocol::seq::Window;
 use protocol::timers::{Attempt, TimerChange};
 use urf::wire::Bounded;
-use urf::wire::ax25::{self, OptionName, Setting};
+use urf::wire::ax25::{self, ClientPid, OptionName, Setting};
 use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind};
 
 use crate::deadlines::Deadlines;
@@ -80,6 +80,7 @@ pub(crate) struct LinkThread {
     /// session's; what it hears is that the link is up or gone, since
     /// frames reach it by the tap.
     owners: [Option<Owned>; 2],
+    circuits: BTreeMap<ClientPid, session::Attachment>,
     queued: Queued,
     /// Reassembly of PID 0x08 segments from the peer, and the
     /// segmenting of what the session writes.
@@ -150,9 +151,16 @@ struct Held {
     pieces: VecDeque<(Pid, Bytes)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Writer {
+    Text,
+    Layer3(Owner),
+    Client(ClientPid),
+}
+
 #[derive(Clone)]
 struct Written {
-    by: Option<Owner>,
+    by: Writer,
     pid: Pid,
     data: Bytes,
     paclen: Option<NonZeroU16>,
@@ -215,15 +223,15 @@ impl Queued {
         let whole = self.held.take().filter(|held| !held.offered).map(|held| held.written);
         let waiting = std::mem::take(&mut self.again);
         self.again = unacknowledged
-            .filter(|written| written.by.is_some())
+            .filter(|written| written.by != Writer::Text)
             .chain(whole)
             .chain(waiting)
             .collect();
     }
 
     fn drop_text(&mut self) {
-        self.held = self.held.take().filter(|held| held.written.by.is_some());
-        self.again.retain(|written| written.by.is_some());
+        self.held = self.held.take().filter(|held| held.written.by != Writer::Text);
+        self.again.retain(|written| written.by != Writer::Text);
         self.disconnect_when_sent = false;
     }
 
@@ -301,6 +309,7 @@ impl LinkThread {
             session: None,
             paclen: born.link_params.paclen,
             owners: [None, None],
+            circuits: BTreeMap::new(),
             queued: Queued::default(),
             segments: SegmentSession::new(),
             compression: CompressSession::disabled(),
@@ -451,6 +460,7 @@ pub(crate) enum Woke {
     Aborted,
     Session(Result<session::Request, crossbeam_channel::RecvError>),
     Owner(Owner, Result<session::Request, crossbeam_channel::RecvError>),
+    Circuit(ClientPid, Result<session::Request, crossbeam_channel::RecvError>),
     Timeout,
 }
 
@@ -519,22 +529,52 @@ impl LinkThread {
         let aborts = self.session.as_ref().map_or(&unaborted, session::Attachment::aborts);
         let router_rx = self.owner_requests(Owner::Netrom).unwrap_or(&never);
         let rose_rx = self.owner_requests(Owner::Rose).unwrap_or(&never);
-        crossbeam_channel::select! {
-            recv(self.inbox.control) -> result => Woke::Control(result),
-            recv(self.inbox.attach) -> result => Woke::Attach(result),
-            recv(self.inbox.clear) -> _ => Woke::ChannelClear,
-            recv(self.inbox.polled) -> result => Woke::Polled(result),
-            recv(self.inbox.frames) -> result => Woke::Frame(result),
-            recv(aborts) -> _ => Woke::Aborted,
-            recv(session_rx) -> result => Woke::Session(result.map(session::Request::from)),
-            recv(router_rx) -> result => {
-                Woke::Owner(Owner::Netrom, result.map(session::Request::from))
-            }
-            recv(rose_rx) -> result => {
-                Woke::Owner(Owner::Rose, result.map(session::Request::from))
-            }
-            default(patience) => Woke::Timeout,
+        let circuits = self.circuit_requests();
+        let mut select = crossbeam_channel::Select::new();
+        let control = select.recv(&self.inbox.control);
+        let attach = select.recv(&self.inbox.attach);
+        let clear = select.recv(&self.inbox.clear);
+        let polled = select.recv(&self.inbox.polled);
+        let frames = select.recv(&self.inbox.frames);
+        let aborted = select.recv(aborts);
+        let session = select.recv(session_rx);
+        let router = select.recv(router_rx);
+        let rose = select.recv(rose_rx);
+        for (_, rx) in &circuits {
+            select.recv(rx);
         }
+        let Ok(op) = select.select_timeout(patience) else {
+            return Woke::Timeout;
+        };
+        let request = |result: Result<session::Asked, _>| result.map(session::Request::from);
+        match op.index() {
+            i if i == control => Woke::Control(op.recv(&self.inbox.control)),
+            i if i == attach => Woke::Attach(op.recv(&self.inbox.attach)),
+            i if i == clear => {
+                let _ = op.recv(&self.inbox.clear);
+                Woke::ChannelClear
+            }
+            i if i == polled => Woke::Polled(op.recv(&self.inbox.polled)),
+            i if i == frames => Woke::Frame(op.recv(&self.inbox.frames)),
+            i if i == aborted => {
+                let _ = op.recv(aborts);
+                Woke::Aborted
+            }
+            i if i == session => Woke::Session(request(op.recv(session_rx))),
+            i if i == router => Woke::Owner(Owner::Netrom, request(op.recv(router_rx))),
+            i if i == rose => Woke::Owner(Owner::Rose, request(op.recv(rose_rx))),
+            i => {
+                let (pid, rx) = circuits[i - rose - 1];
+                Woke::Circuit(pid, request(op.recv(rx)))
+            }
+        }
+    }
+
+    fn circuit_requests(&self) -> Vec<(ClientPid, &crossbeam_channel::Receiver<session::Asked>)> {
+        if !self.queued.is_empty() {
+            return Vec::new();
+        }
+        self.circuits.iter().map(|(&pid, end)| (pid, end.requests())).collect()
     }
 
     /// One wake's work, done at `now`: `Timeout` when a deadline came
@@ -609,11 +649,16 @@ impl LinkThread {
                 self.graceful_shutdown();
                 return false;
             }
-            Woke::Session(Ok(request)) => self.handle_request(request, None),
+            Woke::Session(Ok(request)) => self.handle_request(request, Writer::Text),
             Woke::Owner(owner, Ok(session::Request::Disconnect(_))) => self.uses(owner, false),
             Woke::Owner(owner, Ok(request)) => {
                 self.uses(owner, true);
-                self.handle_request(request, Some(owner));
+                self.handle_request(request, Writer::Layer3(owner));
+            }
+            Woke::Circuit(pid, Ok(session::Request::Disconnect(_))) => self.end_circuit(pid),
+            Woke::Circuit(pid, Ok(request)) => self.handle_request(request, Writer::Client(pid)),
+            Woke::Circuit(pid, Err(_)) => {
+                self.circuits.remove(&pid);
             }
             Woke::Aborted => self.abort(),
             Woke::Session(Err(_)) => self.session_gone(),
@@ -749,12 +794,16 @@ impl LinkThread {
     }
 
     /// Do what the session asked.
-    fn handle_request(&mut self, request: session::Request, by: Option<Owner>) {
+    fn handle_request(&mut self, request: session::Request, by: Writer) {
         match request {
             session::Request::Data { pid, data } => {
                 // Accepted here and answered for later: the session is
                 // entitled to assume we keep what we take.
-                let paclen = self.paclen.filter(|_| by.is_none());
+                let paclen = self.paclen.filter(|_| by == Writer::Text);
+                let pid = match by {
+                    Writer::Client(listed) => listed.into(),
+                    Writer::Text | Writer::Layer3(_) => pid,
+                };
                 self.queued.held = Some(Held::whole(Written { by, pid, data, paclen }));
                 self.figures.taken += 1;
             }
@@ -1110,13 +1159,67 @@ impl LinkThread {
                 true
             }
             other => {
-                crate::metrics::record_frame_dropped("no_consumer");
-                debug!(
-                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                    pid = ?other, len = data.len(), "no consumer for this PID"
-                );
+                self.ring_if_new(other);
+                self.pass_to_circuit(other, data);
                 true
             }
+        }
+    }
+
+    fn ring_if_new(&mut self, pid: Pid) {
+        if let Ok(listed) = ClientPid::try_from(u8::from(pid))
+            && !self.circuits.contains_key(&listed)
+        {
+            self.ring(listed);
+        }
+    }
+
+    fn pass_to_circuit(&mut self, pid: Pid, data: Bytes) {
+        let listed = ClientPid::try_from(u8::from(pid)).ok();
+        let Some(listed) = listed.filter(|listed| self.circuits.contains_key(listed)) else {
+            crate::metrics::record_frame_dropped("no_consumer");
+            debug!(
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+                ?pid, len = data.len(), "no consumer for this PID"
+            );
+            return;
+        };
+        match self.circuits[&listed].room() {
+            Ok(Some(slot)) => {
+                self.timing.last_data = Some(self.timing.now);
+                slot.send(session::Received::Data { pid, data });
+            }
+            Ok(None) => crate::metrics::record_frame_dropped("circuit_full"),
+            Err(session::Gone) => crate::metrics::record_frame_dropped("circuit_gone"),
+        }
+    }
+
+    fn ring(&mut self, pid: ClientPid) {
+        if !self.is_up() {
+            return;
+        }
+        let (attachment, session) = session::attach();
+        let call = crate::listener::Incoming::Link {
+            key: self.key,
+            mode: self.mode,
+            via: self.origin.route().ahead(),
+            modulus: self.ctx.modulus(),
+            session,
+            rides_link: true,
+            pid,
+        };
+        if self.switch.listeners().offer(call).is_err() {
+            return;
+        }
+        if let Ok(Some(slot)) = attachment.room() {
+            slot.send(session::Received::Connected(self.established()));
+        }
+        self.circuits.insert(pid, attachment);
+    }
+
+    fn end_circuit(&mut self, pid: ClientPid) {
+        if let Some(end) = self.circuits.remove(&pid) {
+            end.finish(Vec::new(), session::Closed::Normal);
         }
     }
 
@@ -1260,13 +1363,7 @@ impl LinkThread {
             }
             Pid::NetRom => self.tap(Owner::Netrom, data),
             Pid::X25Plp => self.tap(Owner::Rose, data),
-            other => {
-                crate::metrics::record_frame_dropped("no_consumer");
-                debug!(
-                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                    pid = ?other, len = data.len(), "no consumer for this PID"
-                );
-            }
+            other => self.pass_to_circuit(other, data),
         }
     }
 
@@ -1319,7 +1416,8 @@ impl LinkThread {
             via: self.origin.route().ahead(),
             modulus: self.ctx.modulus(),
             session,
-            on_layer3_link: self.layer3_uses(),
+            rides_link: self.layer3_uses(),
+            pid: ClientPid::TEXT,
         };
         match self.offer(call) {
             Ok(()) => {

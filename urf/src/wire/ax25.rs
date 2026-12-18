@@ -490,7 +490,8 @@ pub struct Caller {
     pub via: Path,
     pub link: Link,
     pub version: Option<Version>,
-    pub on_layer3_link: bool,
+    pub rides_link: bool,
+    pub pid: ClientPid,
 }
 
 impl TryFrom<v1::ax25::Caller> for Caller {
@@ -503,7 +504,8 @@ impl TryFrom<v1::ax25::Caller> for Caller {
             via: Path::parse("via", caller.via)?,
             link: required(caller.link, "link")?,
             version: Version::known(caller.version),
-            on_layer3_link: caller.on_layer3_link,
+            rides_link: caller.rides_link,
+            pid: ClientPid::parse("pid", caller.pid)?,
         })
     }
 }
@@ -516,7 +518,8 @@ impl From<Caller> for v1::ax25::Caller {
             via: caller.via.wire(),
             link: Some(caller.link.into()),
             version: caller.version.map(i32::from).unwrap_or_default(),
-            on_layer3_link: caller.on_layer3_link,
+            rides_link: caller.rides_link,
+            pid: u32::from(caller.pid.0),
         }
     }
 }

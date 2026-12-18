@@ -122,8 +122,11 @@ impl Service {
         };
         let next = via.first().copied().unwrap_or(dial.destination);
         let mode = self.0.switch.mode_to(port, next, dial.mode);
-        let lists = Lists::Pid(pid_given(&dial.options).unwrap_or(ax25::ClientPid::TEXT).into());
-        self.ours(client, Name::Ax25 { port, station: source.into(), lists })?;
+        let pid = pid_given(&dial.options).unwrap_or(ax25::ClientPid::TEXT);
+        self.ours(
+            client,
+            Name::Ax25 { port, station: source.into(), lists: Lists::Pid(pid.into()) },
+        )?;
         let link = link_of(&self.0.switch);
         let caller = ax25::Caller {
             remote: dial.destination,
@@ -131,7 +134,8 @@ impl Service {
             via,
             link: link(Beneath::Port(port, mode)),
             version: None,
-            on_layer3_link: false,
+            rides_link: false,
+            pid,
         };
         let options = dial.options.clone();
         let placed = match route.place(&self.0.switch, source, dial, mode) {

@@ -63,7 +63,8 @@ fn call_to(dialled: &str, port: port::Num) -> Incoming {
         via: vec![],
         modulus: Modulus::Mod8,
         session,
-        on_layer3_link: false,
+        rides_link: false,
+        pid: ax25::ClientPid::TEXT,
     }
 }
 
@@ -255,7 +256,8 @@ fn a_call_waiting_when_its_listener_is_closed_is_refused() {
         via: vec![],
         modulus: Modulus::Mod8,
         session,
-        on_layer3_link: false,
+        rides_link: false,
+        pid: ax25::ClientPid::TEXT,
     };
     assert!(listeners.offer(call).is_ok());
     assert!(listeners.remove(listener));

@@ -108,7 +108,11 @@ pub(crate) fn local(why: session::Closed) -> Option<Local> {
     }
 }
 
-pub(crate) fn effective(up: &session::Effective, settings: &[ax25::Setting]) -> ax25::Effective {
+pub(crate) fn effective(
+    up: &session::Effective,
+    pid: ax25::ClientPid,
+    settings: &[ax25::Setting],
+) -> ax25::Effective {
     let n1 = u32::from(up.n1);
     let effective = ax25::Effective {
         version: Some(version(up.modulus)),
@@ -116,7 +120,7 @@ pub(crate) fn effective(up: &session::Effective, settings: &[ax25::Setting]) -> 
         window: u32::from(up.window),
         n1,
         paclen: n1,
-        pid: ax25::ClientPid::TEXT.into(),
+        pid: pid.into(),
         compression: up.compression,
     };
     with_ours(effective, settings)
@@ -174,16 +178,18 @@ impl Rings for Ax25 {
         call: Incoming,
         link: impl Fn(Beneath) -> Link,
     ) -> Option<(ax25::Caller, Answer<ax25::Setting>)> {
-        let (key, beneath, via, modulus, on_layer3_link, session) = match call {
+        let text = ax25::ClientPid::TEXT;
+        let (key, beneath, via, modulus, (rides_link, pid), session) = match call {
             Incoming::Held { key, mode, via, modulus, held } => {
-                (key, Beneath::Port(key.port, mode), via, modulus, false, Answer::Held(held))
+                let ring = (false, text);
+                (key, Beneath::Port(key.port, mode), via, modulus, ring, Answer::Held(held))
             }
-            Incoming::Link { key, mode, via, modulus, session, on_layer3_link } => (
+            Incoming::Link { key, mode, via, modulus, session, rides_link, pid } => (
                 key,
                 Beneath::Port(key.port, mode),
                 via,
                 modulus,
-                on_layer3_link,
+                (rides_link, pid),
                 Answer::Up(session),
             ),
             Incoming::Circuit { .. } | Incoming::Rose { .. } => return None,
@@ -194,13 +200,14 @@ impl Rings for Ax25 {
             via: path(via),
             link: link(beneath),
             version: Some(version(modulus)),
-            on_layer3_link,
+            rides_link,
+            pid,
         };
         Some((caller, session))
     }
 
     fn rides_layer3(caller: &ax25::Caller) -> bool {
-        caller.on_layer3_link
+        caller.rides_link
     }
 
     fn established(
@@ -212,7 +219,7 @@ impl Rings for Ax25 {
         let (effective, largest_packet) = match up {
             session::Established::Ax25(up) => {
                 let largest_packet = u32::try_from(up.largest_packet).unwrap_or(u32::MAX);
-                (effective(up, settings), largest_packet)
+                (effective(up, caller.pid, settings), largest_packet)
             }
             session::Established::Netrom { .. }
             | session::Established::Rose { .. }

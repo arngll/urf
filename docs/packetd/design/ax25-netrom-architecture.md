@@ -4639,9 +4639,13 @@ SABM rings only an endpoint that lists no PID.
 
 **DP5.  I frames go by PID**, on every link and whoever answered it:
 0xCF to NET/ROM, 0x01 to ROSE, 0x08 to be reassembled and then
-dispatched by the PID within, and 0xF0 to the link's text circuit.  A
-frame under any other PID is dropped and counted.  A link carries at most one text circuit, and any number of
-layer 3 circuits.
+dispatched by the PID within, 0xF0 to the link's text circuit, and a
+PID an AX.25 endpoint lists to that PID's circuit on the link.  A
+frame under any other PID is dropped and counted.  A link carries at
+most one text circuit, at most one circuit for each listed PID, and any
+number of layer 3 circuits.  A circuit under a listed PID never holds
+the receive window: a frame its client has no room for is acknowledged
+and dropped.
 
 **DP6.  Text on a layer 3 link.**  A link accepted under DP1 has no text
 circuit.  The first I frame on it with a text PID rings the AX.25
@@ -4649,7 +4653,12 @@ endpoint for that callsign, if there is one, as a call that rides the
 link.  `Answer` sends nothing, as the link is already up.  If the call
 is rejected or unanswered, or there is no endpoint, the text is
 discarded, and `Objects` counts what was.  The link stays up for layer
-3, and the next text on it rings again.
+3, and the next text on it rings again.  On any link, whoever placed
+it, the first I frame under a PID an endpoint lists rings that
+endpoint the same way, when the link has no circuit for that PID; the
+frame that rang is the first the circuit delivers, and frames under
+that PID that arrive while it rings are kept as long as the circuit
+has room.
 
 **DP7.  Layer 3 on a text link.**  NET/ROM or ROSE frames that arrive on
 a link accepted under DP2 go to layer 3, and the text circuit is
@@ -5063,8 +5072,9 @@ take stays in the window and becomes RNR; NET/ROM (0xCF) and ROSE
 (0x01) are handed to their taps (`switch::Taps`, given to every link
 when it is built) with a `try_send`, and a frame a full tap refuses is
 kept and offered again, so that what follows it fills the window and
-the peer hears RNR until the tap has room; a PID nobody consumes is
-dropped and counted.  Text put together from
+the peer hears RNR until the tap has room; a PID an endpoint lists
+goes to that PID's circuit, or is dropped and counted when the circuit
+has no room; a PID nobody consumes is dropped and counted.  Text put together from
 segments or decompressed, and word of what the peer sent that could
 not be read, wait in order while the session has no room, and the
 drain stops there until it does.

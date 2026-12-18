@@ -60,7 +60,11 @@ impl Dials for Ax25 {
                 Some(ax25::Progress::Attempt(attempt(number, of)))
             }
             session::Progress::Negotiated(up) => {
-                Some(ax25::Progress::Negotiated(rings::effective(&up, &dial.options)))
+                Some(ax25::Progress::Negotiated(rings::effective(
+                    &up,
+                    rings::pid_given(&dial.options).unwrap_or(ax25::ClientPid::TEXT),
+                    &dial.options,
+                )))
             }
             session::Progress::RepeatedBy(hop) => Some(ax25::Progress::RepeatedBy(hop)),
             session::Progress::Linked(_) => None,

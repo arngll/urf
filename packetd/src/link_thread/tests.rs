@@ -87,7 +87,7 @@ impl LinkThread {
                 return;
             }
             match rx.try_recv() {
-                Ok(asked) => self.handle_request(asked.into(), None),
+                Ok(asked) => self.handle_request(asked.into(), Writer::Text),
                 Err(crossbeam_channel::TryRecvError::Empty) => return,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
                     self.on_woke(Woke::Session(Err(crossbeam_channel::RecvError)));
@@ -1811,7 +1811,7 @@ fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
     // session's; drive the router's requests the way run() does.
     lt.handle_request(
         session::Request::Data { pid: Pid::NetRom, data: Bytes::from_static(b"reply") },
-        Some(Owner::Netrom),
+        Writer::Layer3(Owner::Netrom),
     );
     lt.offer_held();
     assert_eq!(i_frames_of(&port_rx), vec![(Pid::NetRom, Bytes::from_static(b"reply"))]);
@@ -2870,7 +2870,7 @@ fn listening_at_nj7p(lt: &LinkThread) -> crate::listener::Arrivals {
 
 fn riding(calls: &crate::listener::Arrivals) -> session::Session {
     match calls.try_take().expect("the text is offered") {
-        crate::listener::Incoming::Link { key, session, on_layer3_link: true, .. } => {
+        crate::listener::Incoming::Link { key, session, rides_link: true, .. } => {
             assert_eq!(key, LinkKey::between(port::num(1), "N7LEM", "NJ7P"));
             session
         }
@@ -3090,7 +3090,7 @@ use urf::wire::ax25::{OptionName, Setting};
 
 fn answered(lt: &mut LinkThread, ask: Ask<Setting>) -> Option<Setting> {
     let (tuning, mut replied) = session::Tuning::new(ask);
-    lt.handle_request(session::Request::Ax25(tuning), None);
+    lt.handle_request(session::Request::Ax25(tuning), Writer::Text);
     replied.try_recv().expect("every option asked about is answered")
 }
 
@@ -3145,7 +3145,7 @@ fn a_packet_longer_than_paclen_is_segmented_on_a_v22_link_and_arrives_whole() {
         let paclen = Setting::Paclen(Bounded::new(10).unwrap());
         assert_eq!(answered(&mut lt, Ask::Set(paclen.clone())), Some(paclen));
         let written =
-            Written { by: None, pid: Pid::NoLayer3, data: data.clone(), paclen: lt.paclen };
+            Written { by: Writer::Text, pid: Pid::NoLayer3, data: data.clone(), paclen: lt.paclen };
         let pieces = lt.cut(&written).expect("a packet the link takes");
         assert_eq!(pieces.iter().map(|(_, piece)| piece.len()).max(), Some(longest));
         let mut far = SegmentSession::new();

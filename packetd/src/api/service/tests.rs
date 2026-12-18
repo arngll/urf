@@ -349,7 +349,8 @@ fn caller(remote: &str, local: &str) -> ax25::Caller {
         via: Via::DIRECT,
         link: vhf(),
         version: Some(ax25::Version::V2_0),
-        on_layer3_link: false,
+        rides_link: false,
+        pid: ax25::ClientPid::TEXT,
     }
 }
 
@@ -815,13 +816,18 @@ async fn a_circuit_answered_outlives_the_listen_it_rang_on() {
 }
 
 fn riding(session: session::Session) -> Incoming {
+    riding_under(session, ax25::ClientPid::TEXT)
+}
+
+fn riding_under(session: session::Session, pid: ax25::ClientPid) -> Incoming {
     Incoming::Link {
         key: switch::LinkKey::between(VHF, "N7LEM", "KZ2X-7"),
         mode: None,
         via: vec![],
         modulus: Modulus::Mod8,
         session,
-        on_layer3_link: true,
+        rides_link: true,
+        pid,
     }
 }
 
@@ -837,7 +843,7 @@ async fn text_on_a_layer_3_link_rings_and_is_counted_when_nobody_answers() {
     room.send(session::Received::Data { pid: Pid::NoLayer3, data: text });
     assert!(station.switch.listeners().offer(riding(session)).is_ok());
     let ring: Ring<Ax25> = rung(&mut events).await;
-    let expected = ax25::Caller { on_layer3_link: true, ..caller("N7LEM", "KZ2X-7") };
+    let expected = ax25::Caller { rides_link: true, ..caller("N7LEM", "KZ2X-7") };
     assert_eq!(ring.caller, expected);
     station.answers.recv().await.unwrap().1.send(()).unwrap();
     assert_eq!(next(&mut events).await, ListenEvent::<Ax25>::Unanswered(ring.ringing));
@@ -867,8 +873,7 @@ async fn a_call_under_a_listed_pid_rides_the_link_and_says_its_pid() {
         attachment.room().unwrap().expect("room").send(said);
     }
     let pid = ax25::ClientPid::try_from(0xCC).unwrap();
-    let call = Incoming::Link { pid, ..riding(session) };
-    assert!(station.switch.listeners().offer(call).is_ok());
+    assert!(station.switch.listeners().offer(riding_under(session, pid)).is_ok());
     let ring: Ring<Ax25> = rung(&mut events).await;
     assert_eq!(ring.caller, ax25::Caller { rides_link: true, pid, ..caller("N7LEM", "KZ2X-7") });
 
