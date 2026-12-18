@@ -728,4 +728,25 @@ mod arngll_packets {
         let client = client(double).await;
         assert_eq!(client.ports().await.unwrap(), vec![port]);
     }
+
+    #[tokio::test]
+    async fn the_groups_set_survive_a_lost_registration() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let endpoint = bound(&client).await;
+        endpoint.set_groups(vec![Group::Ipv4([0, 0, 22])]).await.unwrap();
+        recorder.end_registration();
+        let rebound = async {
+            while recorder.binds().len() < 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            recorder.binds()
+        };
+        let binds = tokio::time::timeout(WAIT, rebound).await.unwrap();
+        let mut expected = bind();
+        expected.name.groups = vec![Group::Ipv4([0, 0, 22])];
+        let asked =
+            v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Arngll(expected.into())) };
+        assert_eq!(binds[1], asked);
+    }
 }
