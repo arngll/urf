@@ -11,6 +11,7 @@ use super::*;
 struct Asked {
     next_hops: Mutex<Vec<IpAddr>>,
     addresses: Mutex<usize>,
+    owned: Mutex<Vec<Ipv6Addr>>,
 }
 
 struct Table {
@@ -28,6 +29,11 @@ impl Kernel for Table {
     async fn addresses(&self) -> io::Result<Vec<Address>> {
         *self.asked.addresses.lock().unwrap() += 1;
         Ok(self.addresses.clone())
+    }
+
+    async fn own_link_local(&self, address: Ipv6Addr) -> io::Result<()> {
+        self.asked.owned.lock().unwrap().push(address);
+        Ok(())
     }
 }
 
@@ -165,4 +171,41 @@ async fn the_kernel_says_an_ipv6_next_hop_and_the_devices_ipv6_addresses() {
         .filter(|ours| !matches!(ours.address, IpAddr::V6(at) if at.is_unicast_link_local()))
         .collect();
     assert_eq!(global, [here6()]);
+}
+
+#[tokio::test]
+async fn owning_the_link_local_asks_the_kernel_and_forgets_the_addresses() {
+    let mut fib = fib();
+    let ours: Ipv6Addr = "fe80::5c:acff:fe70:f800".parse().unwrap();
+    fib.addresses().await.unwrap();
+    fib.own_link_local(ours).await.unwrap();
+    assert_eq!(*fib.kernel().asked.owned.lock().unwrap(), [ours]);
+    fib.addresses().await.unwrap();
+    assert_eq!(*fib.kernel().asked.addresses.lock().unwrap(), 2);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "makes a TUN device in a user and network namespace; tools/interop.sh runs it"]
+async fn the_device_holds_the_one_link_local_address_it_is_given() {
+    if !urf::test_util::netns::inside(
+        "fib::tests::the_device_holds_the_one_link_local_address_it_is_given",
+    ) {
+        return;
+    }
+    let name = crate::config::Name::new("ipg0").unwrap();
+    let device = crate::device::Tun::open(&name, crate::device::Mtu::new(1280).unwrap()).unwrap();
+    crate::device::Device::set_carrier(&device, true).unwrap();
+    let ip = |args: &[&str]| {
+        assert!(std::process::Command::new("ip").args(args).status().unwrap().success())
+    };
+    ip(&["link", "set", "ipg0", "up"]);
+    ip(&["-6", "addr", "add", "fe80::1/64", "dev", "ipg0", "nodad"]);
+    let ours: Ipv6Addr = "fe80::5c:acff:fe70:f800".parse().unwrap();
+    let (kernel, _changes) = linux::Netlink::open(&name).await.unwrap();
+    let mut fib = Fib::new(kernel);
+    fib.own_link_local(ours).await.unwrap();
+    fib.own_link_local(ours).await.unwrap();
+    let held = Address { address: IpAddr::V6(ours), prefix: 64 };
+    assert_eq!(fib.addresses().await.unwrap(), [held]);
 }

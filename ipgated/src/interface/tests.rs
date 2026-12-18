@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::net::Ipv4Addr;
-use std::sync::Arc;
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -57,6 +57,27 @@ impl fib::Kernel for OnLink {
 
     async fn addresses(&self) -> io::Result<Vec<Address>> {
         Ok(vec![Address { address: self.0.into(), prefix: 24 }])
+    }
+
+    async fn own_link_local(&self, _address: Ipv6Addr) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct Owning(Arc<Mutex<Vec<Ipv6Addr>>>);
+
+impl fib::Kernel for Owning {
+    async fn next_hop(&self, destination: std::net::IpAddr) -> io::Result<std::net::IpAddr> {
+        Ok(destination)
+    }
+
+    async fn addresses(&self) -> io::Result<Vec<Address>> {
+        Ok(Vec::new())
+    }
+
+    async fn own_link_local(&self, address: Ipv6Addr) -> io::Result<()> {
+        self.0.lock().unwrap().push(address);
+        Ok(())
     }
 }
 
@@ -820,4 +841,35 @@ async fn an_ipv6_packet_is_not_carried_over_ax25_netrom_or_rose() {
         counted(&running.handle, Counts { not_ipv4: 1, ..Counts::default() }).await;
         assert_eq!(recorder.sent(), vec![]);
     }
+}
+
+fn ar6() -> config::Interface {
+    let address = urf::types::arngll::Address::parse("KZ2X").unwrap();
+    let identifier = address.ham_addr().eui64().unwrap();
+    let encapsulation = config::Encapsulation::Plain;
+    config::Interface {
+        name: Name::new("ar6").unwrap(),
+        link: config::Link::Arngll(config::Arngll {
+            port: port::Name::parse("uhf").unwrap(),
+            address,
+            family: config::Family::Ipv6 { encapsulation, identifier },
+            neighbors: BTreeMap::new(),
+        }),
+    }
+}
+
+#[tokio::test]
+async fn an_ipv6_interface_gives_its_device_the_link_local_of_its_address_at_1280() {
+    let (double, _recorder) = Double::recording();
+    let address = serve_at(double).await;
+    let (device, kernel) = Memory::new();
+    let owned = Arc::new(Mutex::new(Vec::new()));
+    let parts =
+        Parts { device, kernel: Owning(owned.clone()), changes: Unchanging, clock: Stepped::new() };
+    let interface = ar6();
+    let _handle = start(interface.name, interface.link, urf::dial::dial_lazy(&address), parts);
+    let kz2x: Ipv6Addr = "fe80::48:edff:fe96:0".parse().unwrap();
+    until(|| (*owned.lock().unwrap() == [kz2x]).then_some(())).await;
+    assert_eq!(kernel.mtu(), Some(1280));
+    assert_eq!(kernel.carrier(), Some(false));
 }
