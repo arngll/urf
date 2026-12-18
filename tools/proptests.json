@@ -59,6 +59,10 @@
     "round_trip": "protocol ax25::xid::tests::properties::xid_parameters_parse_back",
     "never_panics": "protocol ax25::xid::tests::properties::any_info_parses_or_is_refused"
   },
+  "urf/src/codec/arp.rs::parse_ethernet": {
+    "round_trip": "urf codec::arp::tests::arp_in_ethernets_form_parses_back",
+    "never_panics": "urf codec::arp::tests::any_bytes_are_ethernet_arp_or_are_refused"
+  },
   "urf/src/codec/ipv6.rs::Header": {
     "round_trip": "urf codec::ipv6::tests::a_fixed_header_parses_back",
     "never_panics": "urf codec::ipv6::tests::any_bytes_have_a_fixed_header_or_are_refused"
@@ -74,6 +78,10 @@
   "urf/src/codec/nd.rs::Message": {
     "round_trip": "urf codec::nd::tests::a_message_parses_back",
     "never_panics": "urf codec::nd::tests::any_bytes_are_a_message_or_are_refused"
+  },
+  "urf/src/codec/nd.rs::relink": {
+    "round_trip": "urf codec::nd::tests::a_rewrite_and_its_reverse_give_the_packet_back",
+    "never_panics": "urf codec::nd::tests::any_packet_is_relinked_or_refused"
   },
   "urf/src/codec/netrom/frame.rs::Frame": {
     "round_trip": "urf codec::netrom::property_tests::a_frame_parses_back",

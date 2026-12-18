@@ -6,7 +6,7 @@ use crate::types::arp::{Operation, Packet};
 use crate::types::station;
 use proptest::prelude::*;
 
-use super::{Error, encode, parse};
+use super::{Error, encode, encode_ethernet, parse, parse_ethernet};
 use crate::codec::station::DecodeError;
 
 const W1AW: [u8; 7] = [0xAE, 0x62, 0x82, 0xAE, 0x40, 0x40, 0x60];
@@ -260,5 +260,54 @@ mod arngll_form {
         fn no_input_panics(bytes in proptest::collection::vec(any::<u8>(), 0..40)) {
             let _ = parse_arngll(&bytes);
         }
+    }
+}
+
+const ETHERNET_REQUEST: [u8; 28] = [
+    0x00, 0x01, 0x08, 0x00, 0x06, 0x04, 0x00, 0x01, 0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00, 44, 0, 0,
+    1, 0, 0, 0, 0, 0, 0, 44, 0, 0, 2,
+];
+
+fn ethernet_request() -> Packet<[u8; 6]> {
+    Packet {
+        operation: Operation::Request,
+        sender_hardware: [0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00],
+        sender: Ipv4Addr::new(44, 0, 0, 1),
+        target_hardware: None,
+        target: Ipv4Addr::new(44, 0, 0, 2),
+    }
+}
+
+#[test]
+fn arp_in_ethernets_form_is_read_and_written() {
+    assert_eq!(parse_ethernet(&ETHERNET_REQUEST), Ok(ethernet_request()));
+    assert_eq!(encode_ethernet(&ethernet_request()), ETHERNET_REQUEST);
+    let padded = [&ETHERNET_REQUEST[..], &[0; 18]].concat();
+    assert_eq!(parse_ethernet(&padded), Ok(ethernet_request()));
+    let mut ax25 = ETHERNET_REQUEST;
+    ax25[1] = 3;
+    assert_eq!(parse_ethernet(&ax25), Err(Error::Hardware(3)));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn arp_in_ethernets_form_parses_back(
+        reply in any::<bool>(),
+        sender_hardware in any::<[u8; 6]>(),
+        target_hardware in proptest::option::of(any::<[u8; 6]>().prop_filter("not zero", |t| *t != [0; 6])),
+        sender in any::<u32>(),
+        target in any::<u32>(),
+    ) {
+        let operation = if reply { Operation::Reply } else { Operation::Request };
+        let (sender, target) = (Ipv4Addr::from(sender), Ipv4Addr::from(target));
+        let packet = Packet { operation, sender_hardware, sender, target_hardware, target };
+        prop_assert_eq!(parse_ethernet(&encode_ethernet(&packet)), Ok(packet));
+    }
+
+    #[test]
+    fn any_bytes_are_ethernet_arp_or_are_refused(bytes in proptest::collection::vec(any::<u8>(), 0..40)) {
+        let _ = parse_ethernet(&bytes);
     }
 }

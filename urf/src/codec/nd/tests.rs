@@ -182,3 +182,103 @@ proptest! {
         }
     }
 }
+
+const NS_ETHERNET: [u8; 80] = [
+    0x60, 0x01, 0x23, 0x45, 0x00, 0x28, 0x3A, 0xFF, 0xFE, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xFF, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x01, 0xFF, 0x00, 0x00, 0x01, 0x87, 0x00, 0x8F, 0x7F, 0x00, 0x00, 0x00, 0x00,
+    0x20, 0x01, 0x0D, 0xB8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    0x01, 0x01, 0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00, 0x0E, 0x01, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06,
+];
+
+const NS_STATION: [u8; 88] = [
+    0x60, 0x01, 0x23, 0x45, 0x00, 0x30, 0x3A, 0xFF, 0xFE, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xFF, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x01, 0xFF, 0x00, 0x00, 0x01, 0x87, 0x00, 0x68, 0x9F, 0x00, 0x00, 0x00, 0x00,
+    0x20, 0x01, 0x0D, 0xB8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    0x01, 0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x0E, 0x01, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06,
+];
+
+const N6DRC_MAC: [u8; 6] = [0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00];
+
+fn to_station(link: LinkLayer) -> Option<LinkLayer> {
+    match link {
+        LinkLayer::Ethernet(N6DRC_MAC) => Some(LinkLayer::Station(station("N6DRC"))),
+        LinkLayer::Ethernet(_) | LinkLayer::Station(_) => None,
+    }
+}
+
+fn to_ethernet(link: LinkLayer) -> Option<LinkLayer> {
+    match link {
+        LinkLayer::Station(_) => Some(LinkLayer::Ethernet(N6DRC_MAC)),
+        LinkLayer::Ethernet(_) => None,
+    }
+}
+
+#[test]
+fn link_layer_options_are_rewritten_keeping_the_others_and_the_flow_label() {
+    assert_eq!(relink(&NS_ETHERNET, to_station), Ok(NS_STATION.to_vec()));
+    assert_eq!(relink(&NS_STATION, to_ethernet), Ok(NS_ETHERNET.to_vec()));
+}
+
+#[test]
+fn an_option_with_no_counterpart_is_dropped() {
+    let options = [&[1, 1, 0x06, 0, 0, 0, 0, 9][..], &[14, 1, 1, 2, 3, 4, 5, 6]].concat();
+    let unknown =
+        sealed("fe80::1", "ff02::1:ff00:1", 255, &solicitation_of("2001:db8::1", &options));
+    let without = solicitation_of("2001:db8::1", &[14, 1, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(
+        relink(&unknown, to_station),
+        Ok(sealed("fe80::1", "ff02::1:ff00:1", 255, &without))
+    );
+}
+
+#[test]
+fn routers_and_redirects_have_their_options_rewritten_too() {
+    let advertisement =
+        [&[134, 0, 0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][..], &[1, 1], &N6DRC_MAC].concat();
+    let rewritten = [&advertisement[..16], &NS_STATION[64..80]].concat();
+    let from = sealed("fe80::1", "ff02::1", 255, &advertisement);
+    assert_eq!(relink(&from, to_station), Ok(sealed("fe80::1", "ff02::1", 255, &rewritten)));
+}
+
+#[test]
+fn other_packets_pass_and_a_damaged_one_is_refused() {
+    let echo = sealed("fe80::1", "fe80::2", 64, &[128, 0, 0, 0, 0, 1, 0, 1]);
+    assert_eq!(relink(&echo, to_station), Ok(echo.clone()));
+    let mut damaged = NS_ETHERNET;
+    damaged[79] ^= 1;
+    assert_eq!(relink(&damaged, to_station), Err(Error::Checksum));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn a_rewrite_and_its_reverse_give_the_packet_back(
+        kind in prop_oneof![Just(133u8), Just(134u8), Just(135u8), Just(136u8)],
+        nonce in any::<[u8; 6]>(),
+        first in any::<bool>(),
+    ) {
+        let fixed: &[u8] = match kind {
+            133 => &[133, 0, 0, 0, 0, 0, 0, 0],
+            134 => &[134, 0, 0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            _ => &NS_ETHERNET[40..64],
+        };
+        let mut fixed = fixed.to_vec();
+        fixed[0] = kind;
+        let link = [&[1, 1][..], &N6DRC_MAC].concat();
+        let other = [&[14, 1][..], &nonce].concat();
+        let options = if first { [link, other].concat() } else { [other, link].concat() };
+        let packet = sealed("fe80::1", "ff02::1", 255, &[&fixed[..], &options].concat());
+        let there = relink(&packet, to_station).unwrap();
+        prop_assert_eq!(relink(&there, to_ethernet), Ok(packet));
+    }
+
+    #[test]
+    fn any_packet_is_relinked_or_refused(message in proptest::collection::vec(any::<u8>(), 0..80)) {
+        let packet = ipv6::write(at("fe80::1"), at("ff02::1"), 255, 58, &message);
+        let _ = relink(&packet, to_station);
+    }
+}
