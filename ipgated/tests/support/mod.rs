@@ -31,11 +31,12 @@ if [ "$size" -eq 0 ]; then
   case "$5" in *:*) header=48 ;; *) header=28 ;; esac
   size=$((mtu - header))
 fi
+patience=$((size / 64))
 warm=0
-while [ "$warm" -lt "$9" ] && ! ping -c 1 -W 2 -s "$size" "$5" >/dev/null 2>&1; do
+while [ "$warm" -lt "$9" ] && ! ping -c 1 -W $((2 + patience)) -s "$size" "$5" >/dev/null 2>&1; do
   warm=$((warm + 1))
 done
-ping -c 5 -W 5 -M do -s "$size" "$5"
+ping -c 5 -W $((5 + patience)) -M do -s "$size" "$5"
 "#;
 
 const NAMESPACE: [&str; 7] =
