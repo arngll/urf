@@ -20,3 +20,111 @@ fn a_status_is_a_lost_connection_a_lost_registration_an_ended_object_or_a_refusa
     assert_eq!(Fault::from(&Status::unknown("transport error")), Fault::Lost);
     assert_eq!(Fault::from(&Status::unimplemented("")), Fault::Refused);
 }
+
+#[cfg(feature = "full")]
+mod recording {
+    use std::time::Duration;
+
+    use bytes::Bytes;
+    use packet_api::v1;
+
+    use crate::packet::double::{Double, serve_at};
+    use crate::packet::{Arrival, Handle};
+    use crate::types::port;
+    use crate::types::station::testing::id;
+    use crate::wire::Via;
+    use crate::wire::ax25;
+    use crate::wire::calls::{Ax25, Bind};
+
+    async fn client(double: Double) -> Handle {
+        let address = serve_at(double).await;
+        Handle::register(crate::dial::dial(&address).await.unwrap()).await.unwrap()
+    }
+
+    fn bind(call: &str) -> Bind<Ax25> {
+        Bind { name: ax25::Name::new(id(call).into(), vec![]), backlog: None, answer_time: None }
+    }
+
+    #[tokio::test]
+    async fn a_bind_is_recorded_and_answered() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        client.bind::<Ax25>(bind("KZ2X-7")).await.unwrap();
+        let binds = recorder.binds();
+        assert_eq!(binds.len(), 1);
+        let Some(v1::bind_request::Protocol::Ax25(asked)) = &binds[0].protocol else {
+            panic!("an AX.25 bind");
+        };
+        assert_eq!(asked.clone(), bind("KZ2X-7").into());
+    }
+
+    #[tokio::test]
+    async fn a_bind_told_in_use_is_refused_with_in_use() {
+        let (double, recorder) = Double::recording();
+        recorder.refuse_binds(true);
+        let client = client(double).await;
+        let refused = client.bind::<Ax25>(bind("KZ2X-7")).await.err().expect("refused");
+        assert!(refused.to_string().contains("in use"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn a_packet_fed_to_a_listen_stream_arrives_at_the_endpoint() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let mut endpoint = client.bind::<Ax25>(bind("KZ2X-7")).await.unwrap();
+        let received = ax25::Received {
+            port: port::Name::parse("vhf").unwrap(),
+            at: jiff::Timestamp::UNIX_EPOCH,
+            source: id("W1AW"),
+            destination: id("KZ2X-7"),
+            via: vec![],
+            pid: 0xCC,
+            command: true,
+            poll: false,
+            info: Bytes::from_static(b"ip"),
+            reception: None,
+        };
+        recorder.hears(0, received.clone());
+        let arrived = tokio::time::timeout(Duration::from_secs(5), endpoint.next()).await.unwrap();
+        assert!(matches!(arrived, Some(Arrival::Packet(packet)) if packet == received));
+    }
+
+    #[tokio::test]
+    async fn a_send_pkt_is_recorded_byte_for_byte() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let sent = ax25::Send {
+            port: port::Name::parse("vhf").unwrap(),
+            source: id("KZ2X-7"),
+            destination: id("QST"),
+            via: Via::DIRECT,
+            pid: ax25::ClientPid::TEXT,
+            info: Bytes::from_static(b"hello"),
+            mode: None,
+        };
+        client.send(sent.clone()).await.unwrap();
+        let recorded = recorder.sent();
+        assert_eq!(
+            recorded,
+            vec![v1::SendPktRequest {
+                packet: Some(v1::send_pkt_request::Packet::Ax25(sent.into()))
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_registration_ends_when_told() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let mut registration = client.registration();
+        recorder.end_registration();
+        let ended = tokio::time::timeout(Duration::from_secs(5), async {
+            while !registration.borrow().over.is_cancelled() {
+                if registration.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+        ended.await.unwrap();
+    }
+}
