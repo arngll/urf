@@ -455,7 +455,105 @@ impl Recorder {
     }
 }
 
+type Registering = Pin<Box<dyn Stream<Item = Result<v1::RegisterReply, Status>> + Send>>;
+
+fn registered() -> v1::RegisterReply {
+    v1::RegisterReply {
+        client: Some(v1::Client { descriptor: Bytes::from_static(&[1]) }),
+        instance: Bytes::from_static(&[0; 16]),
+    }
+}
+
+fn registering(recording: Option<&Recorder>) -> Registering {
+    let Some(recorder) = recording else {
+        return Box::pin(tokio_stream::once(Ok(registered())).chain(tokio_stream::pending()));
+    };
+    let (open, stream) = mpsc::unbounded_channel();
+    let _ = open.send(Ok(registered()));
+    recorder.recorded().registrations.push(open);
+    Box::pin(UnboundedReceiverStream::new(stream))
+}
+
+fn ports(recording: Option<&Recorder>) -> Vec<v1::Port> {
+    if let Some(set) = recording.and_then(|recorder| recorder.recorded().ports.clone()) {
+        return set.into_iter().map(Into::into).collect();
+    }
+    let vhf = port::Name::parse("vhf").expect("a port name");
+    vec![wire(vhf), wire(port::Name::local())]
+}
+
+impl Recorder {
+    fn bind(&self, asked: v1::BindRequest) -> Result<v1::Bound, Status> {
+        let mut recorded = self.recorded();
+        recorded.binds.push(asked.clone());
+        if recorded.refuses(&asked) {
+            return Err(crate::wire::status::refused(v1::ErrorReason::InUse, "the name is in use"));
+        }
+        Ok(v1::Bound { protocol: Some(recorded.bound(&asked)) })
+    }
+
+    fn answer(&self, asked: v1::AnswerRequest) -> v1::AnswerReply {
+        let mut recorded = self.recorded();
+        recorded.answers.push(asked.clone());
+        let protocol = if matches!(asked.protocol, Some(v1::answer_request::Protocol::Rose(_))) {
+            let outcome = match recorded.rose_line() {
+                Ok(connected) => v1::rose::answered::Outcome::Connected(Box::new(connected)),
+                Err(failed) => v1::rose::answered::Outcome::Failed(failed),
+            };
+            v1::answer_reply::Protocol::Rose(v1::rose::Answered { outcome: Some(outcome) })
+        } else {
+            let outcome = match recorded.line() {
+                Ok(connected) => v1::ax25::answered::Outcome::Connected(Box::new(connected)),
+                Err(failed) => v1::ax25::answered::Outcome::Failed(failed),
+            };
+            v1::answer_reply::Protocol::Ax25(v1::ax25::Answered { outcome: Some(outcome) })
+        };
+        v1::AnswerReply { protocol: Some(protocol) }
+    }
+
+    fn send_pkt(&self, asked: v1::SendPktRequest) -> Result<v1::SendPktReply, Status> {
+        let mut recorded = self.recorded();
+        recorded.sent.push(asked.clone());
+        if !recorded.routes(&asked) {
+            return Err(crate::wire::status::refused(v1::ErrorReason::RouteNotFound, "no route"));
+        }
+        let sent = match asked.packet {
+            Some(v1::send_pkt_request::Packet::Netrom(_)) => {
+                v1::send_pkt_reply::Protocol::Netrom(v1::netrom::Sent {})
+            }
+            Some(v1::send_pkt_request::Packet::Arngll(_)) => {
+                let acknowledged = !recorded.unacknowledged;
+                let tries = if acknowledged { 1 } else { 3 };
+                v1::send_pkt_reply::Protocol::Arngll(v1::arngll::Sent { acknowledged, tries })
+            }
+            _ => v1::send_pkt_reply::Protocol::Ax25(v1::ax25::Sent {}),
+        };
+        Ok(v1::SendPktReply { protocol: Some(sent) })
+    }
+}
+
 impl Double {
+    fn recorder(&self, what: &'static str) -> Result<&Recorder, Status> {
+        self.recording.as_ref().ok_or_else(|| self.refuses(what))
+    }
+
+    fn binding(&self, asked: v1::BindRequest) -> Result<Response<v1::Bound>, Status> {
+        Ok(Response::new(self.recorder("bind")?.bind(asked)?))
+    }
+
+    fn closing(&self) -> Result<Response<v1::CloseReply>, Status> {
+        self.recorder("close")?;
+        Ok(Response::new(v1::CloseReply { found: v1::Found::Live.into() }))
+    }
+
+    fn answering(&self, asked: v1::AnswerRequest) -> Result<Response<v1::AnswerReply>, Status> {
+        Ok(Response::new(self.recorder("answer")?.answer(asked)))
+    }
+
+    fn sending(&self, asked: v1::SendPktRequest) -> Result<Response<v1::SendPktReply>, Status> {
+        Ok(Response::new(self.recorder("send_pkt")?.send_pkt(asked)?))
+    }
+
     pub fn recording() -> (Self, Recorder) {
         let recorder = Recorder::default();
         (Self { called: None, recording: Some(recorder.clone()) }, recorder)
@@ -488,18 +586,7 @@ impl Packet for Double {
         _: Request<v1::RegisterRequest>,
     ) -> Result<Response<Self::RegisterStream>, Status> {
         self.called("register");
-        let reply = v1::RegisterReply {
-            client: Some(v1::Client { descriptor: Bytes::from_static(&[1]) }),
-            instance: Bytes::from_static(&[0; 16]),
-        };
-        if let Some(recorder) = &self.recording {
-            let (open, stream) = mpsc::unbounded_channel();
-            let _ = open.send(Ok(reply));
-            recorder.recorded().registrations.push(open);
-            return Ok(Response::new(Box::pin(UnboundedReceiverStream::new(stream))));
-        }
-        let open = tokio_stream::once(Ok(reply)).chain(tokio_stream::pending());
-        Ok(Response::new(Box::pin(open)))
+        Ok(Response::new(registering(self.recording.as_ref())))
     }
 
     async fn monitor(
@@ -510,53 +597,21 @@ impl Packet for Double {
     }
 
     async fn bind(&self, request: Request<v1::BindRequest>) -> Result<Response<v1::Bound>, Status> {
-        let Some(recorder) = &self.recording else {
-            return Err(self.refuses("bind"));
-        };
-        let asked = request.into_inner();
-        let mut recorded = recorder.recorded();
-        recorded.binds.push(asked.clone());
-        if recorded.refuses(&asked) {
-            return Err(crate::wire::status::refused(v1::ErrorReason::InUse, "the name is in use"));
-        }
-        let protocol = Some(recorded.bound(&asked));
-        Ok(Response::new(v1::Bound { protocol }))
+        self.binding(request.into_inner())
     }
 
     async fn close(
         &self,
         _: Request<v1::CloseRequest>,
     ) -> Result<Response<v1::CloseReply>, Status> {
-        if self.recording.is_none() {
-            return Err(self.refuses("close"));
-        }
-        Ok(Response::new(v1::CloseReply { found: v1::Found::Live.into() }))
+        self.closing()
     }
 
     async fn answer(
         &self,
         request: Request<v1::AnswerRequest>,
     ) -> Result<Response<v1::AnswerReply>, Status> {
-        let Some(recorder) = &self.recording else {
-            return Err(self.refuses("answer"));
-        };
-        let asked = request.into_inner();
-        let mut recorded = recorder.recorded();
-        recorded.answers.push(asked.clone());
-        let protocol = if matches!(asked.protocol, Some(v1::answer_request::Protocol::Rose(_))) {
-            let outcome = match recorded.rose_line() {
-                Ok(connected) => v1::rose::answered::Outcome::Connected(Box::new(connected)),
-                Err(failed) => v1::rose::answered::Outcome::Failed(failed),
-            };
-            v1::answer_reply::Protocol::Rose(v1::rose::Answered { outcome: Some(outcome) })
-        } else {
-            let outcome = match recorded.line() {
-                Ok(connected) => v1::ax25::answered::Outcome::Connected(Box::new(connected)),
-                Err(failed) => v1::ax25::answered::Outcome::Failed(failed),
-            };
-            v1::answer_reply::Protocol::Ax25(v1::ax25::Answered { outcome: Some(outcome) })
-        };
-        Ok(Response::new(v1::AnswerReply { protocol: Some(protocol) }))
+        self.answering(request.into_inner())
     }
 
     async fn reject(
@@ -592,27 +647,7 @@ impl Packet for Double {
         &self,
         request: Request<v1::SendPktRequest>,
     ) -> Result<Response<v1::SendPktReply>, Status> {
-        let Some(recorder) = &self.recording else {
-            return Err(self.refuses("send_pkt"));
-        };
-        let asked = request.into_inner();
-        let mut recorded = recorder.recorded();
-        recorded.sent.push(asked.clone());
-        if !recorded.routes(&asked) {
-            return Err(crate::wire::status::refused(v1::ErrorReason::RouteNotFound, "no route"));
-        }
-        let sent = match asked.packet {
-            Some(v1::send_pkt_request::Packet::Netrom(_)) => {
-                v1::send_pkt_reply::Protocol::Netrom(v1::netrom::Sent {})
-            }
-            Some(v1::send_pkt_request::Packet::Arngll(_)) => {
-                let acknowledged = !recorded.unacknowledged;
-                let tries = if acknowledged { 1 } else { 3 };
-                v1::send_pkt_reply::Protocol::Arngll(v1::arngll::Sent { acknowledged, tries })
-            }
-            _ => v1::send_pkt_reply::Protocol::Ax25(v1::ax25::Sent {}),
-        };
-        Ok(Response::new(v1::SendPktReply { protocol: Some(sent) }))
+        self.sending(request.into_inner())
     }
 
     async fn circuit_stat(
@@ -629,13 +664,7 @@ impl Station for Double {
         &self,
         _: Request<v1::PortsRequest>,
     ) -> Result<Response<v1::PortsReply>, Status> {
-        let set = self.recording.as_ref().and_then(|recorder| recorder.recorded().ports.clone());
-        let vhf = || port::Name::parse("vhf").expect("a port name");
-        let ports = set.map_or_else(
-            || vec![wire(vhf()), wire(port::Name::local())],
-            |ports| ports.into_iter().map(Into::into).collect(),
-        );
-        Ok(Response::new(v1::PortsReply { ports }))
+        Ok(Response::new(v1::PortsReply { ports: ports(self.recording.as_ref()) }))
     }
 
     async fn configure(

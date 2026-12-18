@@ -79,6 +79,14 @@ pub(super) fn protocol(field: &str, n: u32) -> Result<Protocol, Malformed> {
         .ok_or_else(|| Malformed::new(field, format!("{n} is not 1 to {}", Protocol::MOST)))
 }
 
+fn with_protocol<T>(
+    first: Result<T, Malformed>,
+    protocol: Option<u32>,
+) -> Result<(T, Option<Protocol>), Malformed> {
+    let first = first?;
+    Ok((first, protocol.map(|n| self::protocol("protocol", n)).transpose()?))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Protocols(BTreeSet<Protocol>);
 
@@ -90,6 +98,17 @@ impl Protocols {
 
     pub fn iter(&self) -> impl Iterator<Item = Protocol> + '_ {
         self.0.iter().copied()
+    }
+
+    fn numbers(self) -> Vec<u32> {
+        self.iter().map(Protocol::get).collect()
+    }
+
+    fn with_groups(
+        groups: Vec<v1::arngll::Group>,
+        wire: &[u32],
+    ) -> Result<(Vec<Group>, Option<Self>), Malformed> {
+        Ok((each(groups, "groups")?, Self::parse(wire)?))
     }
 
     fn parse(wire: &[u32]) -> Result<Option<Self>, Malformed> {
@@ -116,20 +135,19 @@ impl TryFrom<v1::arngll::Name> for Name {
     type Error = Malformed;
 
     fn try_from(name: v1::arngll::Name) -> Result<Self, Malformed> {
+        let (groups, protocols) = Protocols::with_groups(name.groups, &name.protocols)?;
         Ok(Self {
             address: required(name.address, "address")?,
             port: port_name("port", &name.port)?,
-            groups: each(name.groups, "groups")?,
-            protocols: Protocols::parse(&name.protocols)?,
+            groups,
+            protocols,
         })
     }
 }
 
 impl From<Name> for v1::arngll::Name {
     fn from(name: Name) -> Self {
-        let protocols = name
-            .protocols
-            .map_or_else(Vec::new, |listed| listed.iter().map(Protocol::get).collect());
+        let protocols = name.protocols.map_or_else(Vec::new, Protocols::numbers);
         Self {
             address: Some(name.address.into()),
             port: name.port.into(),
@@ -287,15 +305,16 @@ impl TryFrom<v1::arngll::Send> for Send {
     type Error = Malformed;
 
     fn try_from(send: v1::arngll::Send) -> Result<Self, Malformed> {
+        let (relay, protocol) = with_protocol(optional(send.relay, "relay"), send.protocol)?;
         Ok(Self {
             port: port_name("port", &send.port)?,
             source: required(send.source, "source")?,
             destination: required(send.destination, "destination")?,
-            relay: optional(send.relay, "relay")?,
+            relay,
             acknowledge: send.acknowledge,
             payload: send.payload,
             mode: optional(send.mode, "mode")?,
-            protocol: send.protocol.map(|n| protocol("protocol", n)).transpose()?,
+            protocol,
         })
     }
 }
@@ -369,15 +388,17 @@ impl TryFrom<v1::arngll::Received> for Received {
     type Error = Malformed;
 
     fn try_from(received: v1::arngll::Received) -> Result<Self, Malformed> {
+        let relayed = optional(received.relayed, "relayed");
+        let (relayed, protocol) = with_protocol(relayed, received.protocol)?;
         Ok(Self {
             port: port_name("port", &received.port)?,
             at: moment("at", received.at)?,
             source: required(received.source, "source")?,
             destination: required(received.destination, "destination")?,
-            relayed: optional(received.relayed, "relayed")?,
+            relayed,
             payload: received.payload,
             reception: received.reception.map(Into::into),
-            protocol: received.protocol.map(|n| protocol("protocol", n)).transpose()?,
+            protocol,
         })
     }
 }
