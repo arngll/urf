@@ -21,6 +21,8 @@ pub enum Error {
     TooShort(usize),
     #[error("ARP hardware type {0}, not AX.25")]
     Hardware(u16),
+    #[error("ARP protocol type {0:#06X}, not IP over AX.25")]
+    Protocol(u16),
     #[error("ARP addresses of {hardware} and {protocol} octets, not 7 and 4")]
     Lengths { hardware: u8, protocol: u8 },
     #[error("ARP hardware address: {0}")]
@@ -64,7 +66,10 @@ pub fn parse(bytes: &[u8]) -> Result<Packet, Error> {
     if hardware != AX25 {
         return Err(Error::Hardware(hardware));
     }
-    let _protocol_type = binary::be_u16.parse_next(input)?;
+    let protocol = binary::be_u16.parse_next(input)?;
+    if protocol != AX25_IP {
+        return Err(Error::Protocol(protocol));
+    }
     let lengths = (binary::u8.parse_next(input)?, binary::u8.parse_next(input)?);
     if lengths != (HARDWARE, PROTOCOL) {
         return Err(Error::Lengths { hardware: lengths.0, protocol: lengths.1 });
