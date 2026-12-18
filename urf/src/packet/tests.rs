@@ -59,12 +59,13 @@ mod recording {
     }
 
     #[tokio::test]
-    async fn a_bind_told_in_use_is_refused_with_in_use() {
+    async fn a_bind_at_an_address_told_in_use_is_refused_with_in_use_and_others_are_not() {
         let (double, recorder) = Double::recording();
-        recorder.refuse_binds(true);
+        recorder.refuse_binds_at(vec![id("KZ2X-7").into()]);
         let client = client(double).await;
         let refused = client.bind::<Ax25>(bind("KZ2X-7")).await.err().expect("refused");
         assert!(refused.to_string().contains("in use"), "{refused}");
+        client.bind::<Ax25>(bind("KZ2X-8")).await.unwrap();
     }
 
     #[tokio::test]
