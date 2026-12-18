@@ -7,6 +7,7 @@ mod fib;
 #[cfg_attr(not(test), expect(dead_code))]
 mod hosts;
 mod interface;
+#[cfg_attr(not(test), expect(dead_code))]
 mod netrom;
 mod resolve;
 
