@@ -5038,7 +5038,16 @@ Data is counted, not named.  The client writes whole pieces, which
 packetd accepts at once (`written`), and the far end acknowledges them
 in order (`farGot`).  What the far end sends waits in packetd, at most
 `Window` pieces of it (`buf`), until the client attaches and the stream
-has room for it.
+has room for it.  A circuit that names a PID an endpoint lists
+(`NamesPid`) does not hold the far end off: a piece that finds the
+window full is dropped, and in its place the client is told of the
+loss (`lost`), in order with the data, as the circuit's stream reports
+`Dropped`.
+
+The specification follows one call.  A link packetd accepts for an
+endpoint's peer before any circuit is on it is not a call, so OW1's
+allowance for it, five quiet minutes and then DISC, is the link
+thread's and is tested there.
 
 Four streams end on their own, in any order: `Register` (`conn`),
 `Listen` (`listen`), the one that brings a call's outcome (`outcome`),
@@ -5068,7 +5077,8 @@ The invariants are these:
   acknowledged by the far end.
 * **NothingLostUnsaid** (ST3, ST4, LC7).  A client that reads `Closed`
   has read everything the far end sent, including what came before it
-  attached.
+  attached, or, on a circuit that names a PID, has been told of the loss
+  of each piece it did not read.
 * **ResetsTold** (LC9).  A client that reads `Closed` has read every
   reset before it.
 * **ClosedIsLast** (LC8).  Nothing follows `Closed` on a stream.

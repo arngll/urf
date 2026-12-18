@@ -20,7 +20,9 @@ CONSTANTS
     KeepsCause,
     ClosedLast,
     ReapsOrderly,
-    ReapsOwner
+    ReapsOwner,
+    NamesPid,
+    TellsLoss
 
 ASSUME MaxWrite \in Nat \ {0}
 ASSUME MaxRead \in Nat \ {0}
@@ -29,7 +31,7 @@ ASSUME Window \in Nat \ {0}
 ASSUME UpCap \in Nat \ {0}
 ASSUME \A f \in {HoldsFarEnd, DrainsFirst, WaitsForAnswer, AnswerTimeEnds, AbandonsAtOnce,
                  DisconnectsUnowned, RejectsUnheard, LetsGoUnread, EndsWithStream, KeepsCause,
-                 ClosedLast, ReapsOrderly, ReapsOwner} : f \in BOOLEAN
+                 ClosedLast, ReapsOrderly, ReapsOwner, NamesPid, TellsLoss} : f \in BOOLEAN
 
 States == {"none", "dialed", "ringing", "circuit", "closing", "closed"}
 
@@ -43,14 +45,14 @@ VARIABLES
     attach, stream,
     written, farGot,
     farSent, resets, buf,
-    clientRead, clientResets, sawClosed
+    clientRead, clientLost, clientResets, sawClosed
 
 call == <<st, cause, closedWith, link, connected, abandoned, answered, ua, dm>>
 asking == <<outcome, sawConnected, sawFailed>>
 attachment == <<attach, stream>>
 sending == <<written, farGot>>
 receiving == <<farSent, resets, buf>>
-client == <<clientRead, clientResets, sawClosed>>
+client == <<clientRead, clientLost, clientResets, sawClosed>>
 vars == <<call, conn, listen, asking, attachment, sending, receiving, client>>
 
 TypeOK ==
@@ -69,13 +71,14 @@ TypeOK ==
     /\ sawConnected \in BOOLEAN
     /\ sawFailed \in BOOLEAN
     /\ attach \in {"awaited", "open", "over"}
-    /\ stream \in Seq({"data", "reset", "closed"})
+    /\ stream \in Seq({"data", "reset", "lost", "closed"})
     /\ written \in 0..MaxWrite
     /\ farGot \in 0..MaxWrite
     /\ farSent \in 0..MaxRead
     /\ resets \in 0..MaxReset
-    /\ buf \in Seq({"data", "reset"})
+    /\ buf \in Seq({"data", "reset", "lost"})
     /\ clientRead \in 0..MaxRead
+    /\ clientLost \in 0..MaxRead
     /\ clientResets \in 0..MaxReset
     /\ sawClosed \in BOOLEAN
 
@@ -102,6 +105,7 @@ Init ==
     /\ resets = 0
     /\ buf = <<>>
     /\ clientRead = 0
+    /\ clientLost = 0
     /\ clientResets = 0
     /\ sawClosed = FALSE
 
@@ -261,9 +265,11 @@ FarSends ==
     /\ link = "up"
     /\ st \in {"circuit", "closing"}
     /\ farSent < MaxRead
-    /\ Count(buf, "data") < Window \/ ~HoldsFarEnd
+    /\ Count(buf, "data") < Window \/ ~HoldsFarEnd \/ NamesPid
     /\ farSent' = farSent + 1
-    /\ buf' = IF Count(buf, "data") < Window THEN Append(buf, "data") ELSE buf
+    /\ buf' = IF Count(buf, "data") < Window THEN Append(buf, "data")
+              ELSE IF NamesPid /\ TellsLoss THEN Append(buf, "lost")
+              ELSE buf
     /\ UNCHANGED <<call, conn, listen, asking, attachment, sending, resets, client>>
 
 FarResets ==
@@ -304,6 +310,7 @@ ClientReads ==
     /\ LET it == Head(stream) IN
        /\ stream' = Tail(stream)
        /\ clientRead' = IF it = "data" THEN clientRead + 1 ELSE clientRead
+       /\ clientLost' = IF it = "lost" THEN clientLost + 1 ELSE clientLost
        /\ clientResets' = IF it = "reset" THEN clientResets + 1 ELSE clientResets
        /\ sawClosed' = (it = "closed")
        /\ attach' = IF it = "closed" THEN "over" ELSE attach
@@ -454,7 +461,7 @@ GoodbyeLosesNothing ==
     (st = "closed" /\ connected /\ cause \in {"shutdown", "owner_gone"}) => farGot = written
 
 NothingLostUnsaid ==
-    sawClosed => clientRead = farSent
+    sawClosed => clientRead + clientLost = farSent
 
 ResetsTold == sawClosed => clientResets = resets
 

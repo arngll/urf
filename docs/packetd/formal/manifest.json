@@ -59,6 +59,8 @@
   "circuit_lifecycle_data_after_closed.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"ClosedIsLast"},
   "circuit_lifecycle_disc_undrained.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"GoodbyeLosesNothing"},
   "circuit_lifecycle_liveness.cfg": {"spec":"circuit_lifecycle","expect":"holds"},
+  "circuit_lifecycle_names_pid.cfg": {"spec":"circuit_lifecycle","expect":"holds"},
+  "circuit_lifecycle_names_pid_untold.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"NothingLostUnsaid"},
   "circuit_lifecycle_overrun.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"NothingLostUnsaid"},
   "circuit_lifecycle_reap_aborts.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"GoodbyeLosesNothing"},
   "circuit_lifecycle_stream_end_ignored.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"Owned"},
