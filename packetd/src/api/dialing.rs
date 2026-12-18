@@ -308,7 +308,8 @@ impl<P: Dials> Call<P> {
                         Received::Data { .. }
                         | Received::Qualified(_)
                         | Received::Reset(_)
-                        | Received::Lost(_),
+                        | Received::Lost(_)
+                        | Received::Dropped { .. },
                     ) => {}
                     None => return Local::Stopping.into(),
                 },

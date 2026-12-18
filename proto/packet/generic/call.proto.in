@@ -133,6 +133,7 @@ message AttachEvent {
     Loss loss = 4;
     Closed closed = 5;            // last (LC8)
 [qualified]    bytes qualified = 6;
+[drops]    packet.v1.Dropped dropped = 7;
   }
 }
 

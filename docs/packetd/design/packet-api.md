@@ -670,8 +670,10 @@ reads data, events and `ControlResponse` messages.  The data kinds
 are the protocol's own: a `Data` message for AX.25 and NET/ROM, and
 for ROSE either `Data` or `Qualified`, the latter being data sent with
 the X.25 Q bit set.  The events are `Reset`, when the link or call has
-been reset and carries on; `Loss`, when data has been lost; and
-`Closed`, which is always the last thing the stream carries.
+been reset and carries on; `Loss`, when data has been lost; `Dropped`,
+on an AX.25 circuit that names a PID an endpoint lists, saying how
+many packets were dropped for want of room since the last it read;
+and `Closed`, which is always the last thing the stream carries.
 
 A circuit is attached once, and lasts as long as the stream.  When the
 client ends the stream before the circuit has closed, or loses the
@@ -716,8 +718,11 @@ Flow control on a circuit belongs to the reader, in both directions.
 When a client stops reading, the circuit carries on: the provider keeps
 receiving into the protocol's window, and then holds the far end off,
 with AX.25 RNR, the NET/ROM choke flag or X.25 RNR, until the client reads
-again.  It
-never drops data to make room.  (ST3, ST4)
+again.  It never drops data to make room, except on an AX.25 circuit
+under a PID an endpoint lists, which shares its link's window with the
+link's other circuits: there a packet the client has no room for is
+acknowledged and dropped, and the stream says how many were before the
+next packet it delivers.  (ST3, ST4)
 
 When the client writes, a packet counts as accepted when the provider
 reads it from the stream.  Once the protocol's send window and the

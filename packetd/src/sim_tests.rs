@@ -558,6 +558,7 @@ impl End {
             Received::Qualified(data) => panic!("AX.25 has no Q bit: {data:?}"),
             Received::Reset(_) => self.reset = true,
             Received::Lost(why) => panic!("the link lost what the peer sent: {why:?}"),
+            Received::Dropped { count } => panic!("the link dropped {count} frames"),
             Received::Closed(why) => {
                 self.closed = Some(why);
                 self.writer = None;

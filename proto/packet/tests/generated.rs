@@ -20,7 +20,7 @@ const PROTOCOLS: [Protocol; 4] = [
         failure: "NotConnected",
         ending: "Ended",
         source: "Address",
-        parts: &["calls", "packets", "reset"],
+        parts: &["calls", "packets", "reset", "drops"],
     },
     Protocol {
         name: "netrom",

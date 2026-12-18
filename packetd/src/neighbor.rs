@@ -282,7 +282,8 @@ impl<T> Links<T> {
                         | Received::Data { .. }
                         | Received::Qualified(_)
                         | Received::Reset(_)
-                        | Received::Lost(_),
+                        | Received::Lost(_)
+                        | Received::Dropped { .. },
                     )) => {}
                     Ok(Some(Received::Closed(_))) | Err(session::Gone) => {
                         let gone = if link.let_go { &mut polled.ended } else { &mut polled.lost };

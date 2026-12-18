@@ -156,6 +156,9 @@ pub(crate) enum Received {
     /// What the peer sent could not be read and is lost; the link
     /// stays up, and nothing says how many bytes those were.
     Lost(Loss),
+    Dropped {
+        count: u64,
+    },
     /// The link is down and nothing further will arrive.
     Closed(Closed),
 }

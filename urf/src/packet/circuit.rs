@@ -42,6 +42,7 @@ pub enum Received<P: Calls> {
     Qualified(P::Qualified),
     Reset(P::Reset),
     Lost(P::Lost),
+    Dropped(P::Drops),
     Closed(Closed<P>),
 }
 
@@ -303,6 +304,7 @@ impl<P: Calls> Attachment<P> {
                         AttachEvent::Data(data) => Received::Packet(data),
                         AttachEvent::Qualified(data) => Received::Qualified(data),
                         AttachEvent::Reset(why) => Received::Reset(why),
+                        AttachEvent::Dropped(count) => Received::Dropped(count),
                         AttachEvent::Lost(why) => Received::Lost(why),
                     };
                     if let Some(room) = room {

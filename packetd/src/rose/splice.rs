@@ -55,7 +55,10 @@ impl End {
         match said {
             Received::Data { data, .. } | Received::Qualified(data) => self.held = Some(data),
             Received::Connected(_) => self.up = true,
-            Received::Progress(_) | Received::Reset(_) | Received::Lost(_) => {}
+            Received::Progress(_)
+            | Received::Reset(_)
+            | Received::Lost(_)
+            | Received::Dropped { .. } => {}
             Received::Closed(why) => {
                 self.ended = Some(why);
                 let unplaced = self.placed_to.filter(|_| !self.up);

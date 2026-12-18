@@ -434,6 +434,7 @@ message AttachEvent {
     Reset reset = 3;
     Loss loss = 4;
     Closed closed = 5;            // last (LC8)
+    packet.v1.Dropped dropped = 7;
   }
 }
 

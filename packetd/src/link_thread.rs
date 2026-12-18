@@ -49,6 +49,45 @@ struct Owned {
     told_up: bool,
 }
 
+struct Circuit {
+    end: session::Attachment,
+    dropped: u64,
+}
+
+impl Circuit {
+    fn take(&mut self, received: session::Received) {
+        if self.dropped > 0 {
+            match self.end.room() {
+                Ok(Some(slot)) => {
+                    slot.send(session::Received::Dropped { count: self.dropped });
+                }
+                Ok(None) | Err(session::Gone) => return self.lose(),
+            }
+            self.dropped = 0;
+        }
+        match self.end.room() {
+            Ok(Some(slot)) => {
+                slot.send(received);
+            }
+            Ok(None) => self.lose(),
+            Err(session::Gone) => crate::metrics::record_frame_dropped("circuit_gone"),
+        }
+    }
+
+    fn lose(&mut self) {
+        self.dropped += 1;
+        crate::metrics::record_frame_dropped("circuit_full");
+    }
+
+    fn close(self, why: session::Closed) {
+        let unread = (self.dropped > 0)
+            .then_some(session::Received::Dropped { count: self.dropped })
+            .into_iter()
+            .collect();
+        self.end.finish(unread, why);
+    }
+}
+
 impl Owned {
     fn new(end: session::Attachment) -> Self {
         Self { end, in_use: true, told_up: false }
@@ -80,7 +119,7 @@ pub(crate) struct LinkThread {
     /// session's; what it hears is that the link is up or gone, since
     /// frames reach it by the tap.
     owners: [Option<Owned>; 2],
-    circuits: BTreeMap<ClientPid, session::Attachment>,
+    circuits: BTreeMap<ClientPid, Circuit>,
     queued: Queued,
     /// Reassembly of PID 0x08 segments from the peer, and the
     /// segmenting of what the session writes.
@@ -574,7 +613,7 @@ impl LinkThread {
         if !self.queued.is_empty() {
             return Vec::new();
         }
-        self.circuits.iter().map(|(&pid, end)| (pid, end.requests())).collect()
+        self.circuits.iter().map(|(&pid, circuit)| (pid, circuit.end.requests())).collect()
     }
 
     /// One wake's work, done at `now`: `Timeout` when a deadline came
@@ -1087,7 +1126,7 @@ impl LinkThread {
             return true;
         }
         let gone: Vec<ClientPid> =
-            self.circuits.iter().filter(|(_, end)| end.gone()).map(|(&pid, _)| pid).collect();
+            self.circuits.iter().filter(|(_, c)| c.end.gone()).map(|(&pid, _)| pid).collect();
         gone.into_iter().for_each(|pid| self.circuit_gone(pid));
         Owner::ALL.into_iter().any(|owner| {
             self.owner(owner).is_some_and(session::Attachment::gone) && self.owner_gone(owner)
@@ -1185,13 +1224,9 @@ impl LinkThread {
             );
             return;
         };
-        match self.circuits[&listed].room() {
-            Ok(Some(slot)) => {
-                self.timing.last_data = Some(self.timing.now);
-                slot.send(session::Received::Data { pid, data });
-            }
-            Ok(None) => crate::metrics::record_frame_dropped("circuit_full"),
-            Err(session::Gone) => crate::metrics::record_frame_dropped("circuit_gone"),
+        self.timing.last_data = Some(self.timing.now);
+        if let Some(circuit) = self.circuits.get_mut(&listed) {
+            circuit.take(session::Received::Data { pid, data });
         }
     }
 
@@ -1215,12 +1250,12 @@ impl LinkThread {
         if let Ok(Some(slot)) = attachment.room() {
             slot.send(session::Received::Connected(self.established()));
         }
-        self.circuits.insert(pid, attachment);
+        self.circuits.insert(pid, Circuit { end: attachment, dropped: 0 });
     }
 
     fn end_circuit(&mut self, pid: ClientPid) {
-        if let Some(end) = self.circuits.remove(&pid) {
-            end.send_closed(session::Closed::Normal);
+        if let Some(circuit) = self.circuits.remove(&pid) {
+            circuit.close(session::Closed::Normal);
         }
         self.hang_up_if_unused();
     }
@@ -1993,8 +2028,8 @@ impl LinkThread {
         for owned in self.owners.iter_mut().filter_map(Option::take) {
             owned.end.send_closed(why);
         }
-        for end in std::mem::take(&mut self.circuits).into_values() {
-            end.send_closed(why);
+        for circuit in std::mem::take(&mut self.circuits).into_values() {
+            circuit.close(why);
         }
     }
 }

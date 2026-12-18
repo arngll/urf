@@ -477,6 +477,7 @@ impl<P: Rings> Task<P> {
             }
             Received::Reset(why) => P::reset(why).map(AttachEvent::Reset),
             Received::Lost(why) => Some(AttachEvent::Lost(P::lost(why))),
+            Received::Dropped { count } => P::dropped(count).map(AttachEvent::Dropped),
             Received::Closed(why) => {
                 self.over = true;
                 Some(AttachEvent::Closed(self.ended(why)))

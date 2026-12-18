@@ -85,6 +85,10 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
 
     fn lost(why: session::Loss) -> Self::Lost;
 
+    fn dropped(_count: u64) -> Option<Self::Drops> {
+        None
+    }
+
     fn not_connected(ended: Self::Ended) -> Cause<Self::NotConnected>;
 
     fn clear(clear: Self::Clear) -> session::Clear;
@@ -318,6 +322,10 @@ impl Rings for Ax25 {
             session::Reset::FrameReject => Some(ax25::Restarted::FrameReject),
             session::Reset::Rose(_) => None,
         }
+    }
+
+    fn dropped(count: u64) -> Option<u64> {
+        Some(count)
     }
 
     fn lost(why: session::Loss) -> ax25::Lost {

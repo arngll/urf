@@ -33,6 +33,7 @@ pub trait Protocol: Value + Copy {
     type Reset: Value;
     type Clear: Value;
     type Qualified: Value;
+    type Drops: Value;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +61,7 @@ impl Protocol for Ax25 {
     type Ended = ax25::Ended;
     type Lost = ax25::Lost;
     type Reset = ax25::Restarted;
+    type Drops = u64;
     type Clear = Never;
     type Qualified = Never;
 }
@@ -77,6 +79,7 @@ impl Protocol for Netrom {
     type Ended = netrom::Ended;
     type Lost = netrom::Lost;
     type Reset = Never;
+    type Drops = Never;
     type Clear = Never;
     type Qualified = Never;
 }
@@ -94,6 +97,7 @@ impl Protocol for Rose {
     type Ended = rose::Cleared;
     type Lost = rose::Lost;
     type Reset = rose::Cause;
+    type Drops = Never;
     type Clear = rose::Cause;
     type Qualified = Bytes;
 }
@@ -282,6 +286,7 @@ pub enum AttachEvent<P: Protocol> {
     Response(Response<P>),
     Reset(P::Reset),
     Lost(P::Lost),
+    Dropped(P::Drops),
     Closed(Cause<P::Ended>),
 }
 
@@ -470,6 +475,7 @@ macro_rules! calls {
         qualified: { $($qin:pat => $qine:expr)? } $qout:pat => $qoute:expr;
         qualified_event: { $($ein:pat => $eine:expr)? } $eout:pat => $eoute:expr;
         reset: { $($sin:pat => $sine:expr)? } $sout:pat => $soute:expr;
+        dropped: { $($din:pat => $dine:expr)? } $dout:pat => $doute:expr;
         clear: $cin:pat => $cine:expr; $cout:pat => { $($coute:tt)* };
     }) => {
         descriptor_messages!($P = $wire: Endpoint, Dialed, Ringing, Circuit);
@@ -768,6 +774,7 @@ macro_rules! calls {
                     $($ein => $eine,)?
                     E::Response(response) => Self::Response(required(Some(response), "response")?),
                     $($sin => $sine,)?
+                    $($din => $dine,)?
                     E::Loss(loss) => Self::Lost(required(loss.cause, "loss.cause")?),
                     E::Closed(closed) => Self::Closed(required(closed.cause, "closed.cause")?),
                 })
@@ -779,6 +786,7 @@ macro_rules! calls {
                     AttachEvent::Qualified($eout) => $eoute,
                     AttachEvent::Response(response) => E::Response(response.into()),
                     $sout => $soute,
+                    $dout => $doute,
                     AttachEvent::Lost(cause) => {
                         E::Loss(v1::$wire::Loss { cause: Some(cause.into()) })
                     }
@@ -878,6 +886,8 @@ calls!(Ax25 = ax25::Ax25 {
     qualified_event: {} never => match never {};
     reset: { E::Reset(reset) => Self::Reset(required(reset.cause, "reset.cause")?) }
         AttachEvent::Reset(cause) => E::Reset(v1::ax25::Reset { cause: Some(cause.into()) });
+    dropped: { E::Dropped(dropped) => Self::Dropped(dropped.count) }
+        AttachEvent::Dropped(count) => E::Dropped(v1::Dropped { count });
     clear: _ => None; _ => {};
 });
 
@@ -886,6 +896,7 @@ calls!(Netrom = netrom::Netrom {
     qualified: {} never => match never {};
     qualified_event: {} never => match never {};
     reset: {} AttachEvent::Reset(never) => match never {};
+    dropped: {} AttachEvent::Dropped(never) => match never {};
     clear: _ => None; _ => {};
 });
 
@@ -895,5 +906,6 @@ calls!(Rose = rose::Rose {
     qualified_event: { E::Qualified(data) => Self::Qualified(data) } data => E::Qualified(data);
     reset: { E::Reset(reset) => Self::Reset(required(reset.cause, "reset.cause")?) }
         AttachEvent::Reset(cause) => E::Reset(v1::rose::Reset { cause: Some(cause.into()) });
+    dropped: {} AttachEvent::Dropped(never) => match never {};
     clear: m => optional(m.clear, "clear")?; clear => { clear: clear.map(Into::into) };
 });
