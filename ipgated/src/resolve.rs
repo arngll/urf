@@ -36,19 +36,15 @@ struct Waiting {
 }
 
 pub(crate) struct Resolve {
-    asks_as: Option<station::Id>,
+    local: station::Id,
     table: BTreeMap<Ipv4Addr, Entry>,
     waiting: BTreeMap<Ipv4Addr, Waiting>,
 }
 
 impl Resolve {
     pub(crate) fn new(local: station::Id, fixed: BTreeMap<Ipv4Addr, station::Id>) -> Self {
-        Self { asks_as: Some(local), ..Self::hosts(fixed) }
-    }
-
-    pub(crate) fn hosts(fixed: BTreeMap<Ipv4Addr, station::Id>) -> Self {
         let table = fixed.into_iter().map(|(at, station)| (at, Entry::Fixed(station))).collect();
-        Self { asks_as: None, table, waiting: BTreeMap::new() }
+        Self { local, table, waiting: BTreeMap::new() }
     }
 
     pub(crate) fn packet(
@@ -77,12 +73,7 @@ impl Resolve {
             Some(Entry::Unreachable { until }) if now < until => {
                 unreachable(ours, &packet).into_iter().collect()
             }
-            Some(Entry::Unreachable { .. }) | None if self.asks_as.is_some() => {
-                self.wait(now, ours, next_hop, packet)
-            }
-            Some(Entry::Unreachable { .. }) | None => {
-                unreachable(ours, &packet).into_iter().collect()
-            }
+            Some(Entry::Unreachable { .. }) | None => self.wait(now, ours, next_hop, packet),
         }
     }
 
@@ -111,11 +102,10 @@ impl Resolve {
                 actions.push(Action::Send { to: station, packet: waiting.packet });
             }
         }
-        let answering = self.asks_as.filter(|_| arp.operation == Operation::Request);
-        if let Some(local) = answering.filter(|_| ours.contains(&arp.target)) {
+        if arp.operation == Operation::Request && ours.contains(&arp.target) {
             let reply = Packet {
                 operation: Operation::Reply,
-                sender_hardware: local,
+                sender_hardware: self.local,
                 sender: arp.target,
                 target_hardware: Some(arp.sender_hardware),
                 target: arp.sender,
@@ -160,7 +150,7 @@ impl Resolve {
         let sender = *ours.first()?;
         Some(Action::Ask(Packet {
             operation: Operation::Request,
-            sender_hardware: self.asks_as?,
+            sender_hardware: self.local,
             sender,
             target_hardware: None,
             target,

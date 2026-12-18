@@ -245,26 +245,3 @@ proptest! {
         }
     }
 }
-
-#[test]
-fn a_host_table_sends_to_its_entry() {
-    let at = Ipv4Addr::new(44, 0, 1, 9);
-    let mut hosts = Resolve::hosts(BTreeMap::from([(at, id("K1ABC-4"))]));
-    assert_eq!(
-        hosts.packet(Instant::now(), OURS, at, packet(at)),
-        vec![Action::Send { to: id("K1ABC-4"), packet: packet(at) }]
-    );
-}
-
-#[test]
-fn a_host_table_answers_an_unknown_next_hop_unreachable_at_once_and_holds_nothing() {
-    let at = Ipv4Addr::new(44, 0, 1, 8);
-    let mut hosts = Resolve::hosts(BTreeMap::new());
-    let unreachable = urf::codec::ip::host_unreachable(HERE, &packet(at)).unwrap();
-    assert_eq!(
-        hosts.packet(Instant::now(), OURS, at, packet(at)),
-        vec![Action::Write(unreachable)]
-    );
-    assert_eq!(hosts.deadline(), None);
-    assert_eq!(hosts.waiting(), 0);
-}

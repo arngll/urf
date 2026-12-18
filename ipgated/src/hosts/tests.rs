@@ -50,7 +50,7 @@ fn a_next_hop_that_is_no_host_is_unreachable_at_once() {
 fn a_node_with_no_route_makes_every_host_at_it_unreachable_for_a_minute() {
     let (mut hosts, t0) = (hosts(), Instant::now());
     let secs = Duration::from_secs;
-    assert_eq!(hosts.no_route(t0, OURS, id("K1ABC-4"), &packet(ONE)), vec![unreachable(ONE)]);
+    assert_eq!(hosts.no_route(t0, OURS, &id("K1ABC-4"), &packet(ONE)), vec![unreachable(ONE)]);
     assert_eq!(hosts.packet(t0 + secs(30), OURS, TWO, packet(TWO)), vec![unreachable(TWO)]);
     assert_eq!(hosts.deadline(), Some(t0 + secs(60)));
     hosts.tick(t0 + secs(60));
