@@ -957,7 +957,10 @@ Nothing is ever simply left behind.  Every link and every call belongs,
 at any moment, either to a client's object or to the provider while it
 shuts it down.  If a link comes up for an object that has already
 ended, such as when a far end answers an AX.25 call that the client
-abandoned, the provider disconnects it at once.  (OW1)
+abandoned, the provider disconnects it at once.  A link the provider
+accepted from an endpoint's peer is the provider's until a circuit
+takes it, and is disconnected after five minutes in which nothing
+under a PID a client may list has crossed it.  (OW1)
 
 ## The Station
 

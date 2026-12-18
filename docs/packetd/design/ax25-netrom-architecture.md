@@ -4682,7 +4682,11 @@ sends DISC when neither a text circuit, nor layer 3, nor the circuit
 of an endpoint that lists a PID uses the link.  A circuit under a
 listed PID that disconnects, or whose client goes, while anything else
 uses its link ends alone and sends no DISC; the last thing on a link
-to end takes the link down with it.
+to end takes the link down with it.  A link accepted for a peer
+under DP1a, with no circuit on it yet, is in use until no frame under a
+PID a client may list has gone either way on it for five minutes, the
+measure the router uses; once a circuit has been on it, the rest of
+this rule governs.
 
 The network layers judge for themselves whether they use a link.  The
 router finishes with one when none of this node's NET/ROM circuits is

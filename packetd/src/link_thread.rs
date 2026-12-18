@@ -163,6 +163,7 @@ struct Timing {
     /// How long the link may be idle before it is reaped; none, for
     /// as long as it likes.
     kill_timeout: Option<Duration>,
+    held_for_a_peer: Option<Instant>,
     carrier: crate::carrier::Seen,
 }
 
@@ -344,6 +345,7 @@ impl LinkThread {
                 last_data: None,
                 round_trip_began: None,
                 kill_timeout: born.link_params.kill_timeout,
+                held_for_a_peer: born.origin.admitted_for_a_peer().then_some(now),
                 carrier,
             },
             session: None,
@@ -663,7 +665,8 @@ impl LinkThread {
             }
             _ => None,
         };
-        [self.timing.timers.next_but(self.held()), retry, kill].into_iter().flatten().min()
+        let peer = self.timing.held_for_a_peer.map(|heard| heard + crate::neighbor::QUIET);
+        [self.timing.timers.next_but(self.held()), retry, kill, peer].into_iter().flatten().min()
     }
 
     /// Whether something waits for room its taker did not have: a
@@ -716,6 +719,7 @@ impl LinkThread {
             Woke::Timeout => {
                 self.fire_expired_timers();
                 self.reap_if_idle();
+                self.let_go_of_a_quiet_peer();
             }
         }
         true
@@ -1212,10 +1216,33 @@ impl LinkThread {
                 true
             }
             other => {
+                self.heard_for_a_peer();
                 self.ring_if_new(other);
                 self.pass_to_circuit(other, data);
                 true
             }
+        }
+    }
+
+    fn heard_for_a_peer(&mut self) {
+        if let Some(heard) = &mut self.timing.held_for_a_peer {
+            *heard = self.timing.now;
+        }
+    }
+
+    fn let_go_of_a_quiet_peer(&mut self) {
+        let Some(heard) = self.timing.held_for_a_peer else { return };
+        if self.session.is_some() || !self.circuits.is_empty() {
+            self.timing.held_for_a_peer = None;
+            return;
+        }
+        if self.timing.now.saturating_duration_since(heard) >= crate::neighbor::QUIET {
+            info!(
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+                "a peer's link quiet for five minutes; disconnecting"
+            );
+            self.timing.held_for_a_peer = None;
+            self.handle_event(Event::DisconnectRequest);
         }
     }
 

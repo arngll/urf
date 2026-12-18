@@ -19,7 +19,7 @@ use crate::port;
 use crate::session::{self, NotTaken, Received};
 use crate::switch::{self, Owner};
 
-const QUIET: Duration = Duration::from_secs(300);
+pub(crate) const QUIET: Duration = Duration::from_secs(300);
 
 /// A link to a neighbor: the owner's end of it, what waits for it,
 /// and what the protocol keeps of its own.
