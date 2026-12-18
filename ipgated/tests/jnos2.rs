@@ -51,15 +51,23 @@ fn rig(netrom: bool, extra: &str) -> Rig {
 }
 
 fn ping(rig: &Rig, neighbors: &[(&str, &str)]) -> (u32, u32) {
+    pinged(rig, neighbors, false).0
+}
+
+fn pinged(rig: &Rig, neighbors: &[(&str, &str)], tap: bool) -> ((u32, u32), Vec<String>) {
     let interface = support::Interface { port: "kiss", id: "KZ2X-7", neighbors, arp: &[] };
-    let config = write_file(&rig.dir, "ipgated.kdl", &support::config(&rig.sessions, &interface));
+    let config = support::config(&rig.sessions, &interface);
+    let config = if tap { support::tapped(&config) } else { config };
+    let config = write_file(&rig.dir, "ipgated.kdl", &config);
     let log = rig.dir.join("ipgated.log");
-    support::ping(
+    support::ping_seeing(
         &config,
         &log,
         &support::Ping::over_ax25("44.128.0.0/16 via 44.0.0.2", "44.128.0.1"),
     )
 }
+
+const JNOS2_MAC: &str = "02:8a:67:40:b0:00";
 
 #[test]
 #[ignore = "stands JNOS2 up and makes a TUN device in a user and network namespace: tools/interop.sh"]
@@ -102,4 +110,43 @@ fn ipgated_pings_jnos2_across_netrom() {
         warm_up: 90,
     };
     assert_eq!(support::ping(&config, &rig.dir.join("ipgated.log"), &ping), (5, 5));
+}
+
+#[test]
+#[ignore = "stands JNOS2 up and makes a TAP device in a user and network namespace: tools/interop.sh"]
+fn ipgated_in_tap_mode_pings_jnos2_in_ax25_ui_frames() {
+    let rig = rig(false, "");
+    let (pinged, neighbors) = pinged(&rig, &[], true);
+    assert_eq!(pinged, (5, 5));
+    assert_eq!(support::lladdr(&neighbors, "44.0.0.2").as_deref(), Some(JNOS2_MAC));
+}
+
+#[test]
+#[ignore = "stands JNOS2 up and makes a TAP device in a user and network namespace: tools/interop.sh"]
+fn ipgated_in_tap_mode_pings_jnos2_in_virtual_circuit_mode() {
+    let rig = rig(false, VC);
+    let (pinged, neighbors) = pinged(&rig, &[(JNOS2, "vc")], true);
+    assert_eq!(pinged, (5, 5));
+    assert_eq!(support::lladdr(&neighbors, "44.0.0.2").as_deref(), Some(JNOS2_MAC));
+}
+
+#[test]
+#[ignore = "stands JNOS2 up and makes a TAP device in a user and network namespace: tools/interop.sh"]
+fn ipgated_in_tap_mode_pings_jnos2_across_netrom() {
+    let rig = rig(true, OVER_NETROM);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(support::routed(&rig.sessions, JNOS2));
+    let config = support::netrom_config(&rig.sessions, "N7LEM", &[("44.0.0.2", JNOS2)]);
+    let config = write_file(&rig.dir, "ipgated.kdl", &support::tapped(&config));
+    let ping = support::Ping {
+        device: "nr0",
+        address: "44.0.0.1/24",
+        route: "44.128.0.0/16 via 44.0.0.2",
+        target: "44.128.0.1",
+        size: 208,
+        warm_up: 90,
+    };
+    let (pinged, neighbors) = support::ping_seeing(&config, &rig.dir.join("ipgated.log"), &ping);
+    assert_eq!(pinged, (5, 5));
+    assert_eq!(support::lladdr(&neighbors, "44.0.0.2").as_deref(), Some(JNOS2_MAC));
 }

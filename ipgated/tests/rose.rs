@@ -15,7 +15,7 @@ fn paired(call: &str, modem: &Address, address: &str, other: &str, other_address
 
 #[test]
 #[ignore = "makes TUN devices in two user and network namespaces: tools/interop.sh"]
-fn two_ipgated_ping_each_other_over_rose() {
+fn two_ipgated_ping_each_other_over_rose_through_tun_and_tap_devices() {
     let dir = log_dir();
     let bins = Bins::from_env();
     let ether = Ether::start(&bins, &dir, &["2m"]);
@@ -31,14 +31,20 @@ fn two_ipgated_ping_each_other_over_rose() {
     let _answering =
         support::Answering::start(&config_b, &dir.join("ipgated-b.log"), "rs0", "44.0.2.2/24");
     let config_a = support::rose_config(&a_sessions, "2080000001", &[("44.0.2.2", "2080000002")]);
-    let config_a = write_file(&dir, "ipgated-a.kdl", &config_a);
-    let ping = support::Ping {
-        device: "rs0",
-        address: "44.0.2.1/24",
-        route: "",
-        target: "44.0.2.2",
-        size: 56,
-        warm_up: 60,
-    };
-    assert_eq!(support::ping(&config_a, &dir.join("ipgated-a.log"), &ping), (5, 5));
+    for (tap, name) in [(false, "ipgated-a.kdl"), (true, "ipgated-a-tap.kdl")] {
+        let config = if tap { support::tapped(&config_a) } else { config_a.clone() };
+        let config = write_file(&dir, name, &config);
+        let ping = support::Ping {
+            device: "rs0",
+            address: "44.0.2.1/24",
+            route: "",
+            target: "44.0.2.2",
+            size: 56,
+            warm_up: 60,
+        };
+        let (pinged, neighbors) = support::ping_seeing(&config, &dir.join("ipgated-a.log"), &ping);
+        assert_eq!(pinged, (5, 5), "tap {tap}");
+        let seen = support::lladdr(&neighbors, "44.0.2.2");
+        assert_eq!(seen.as_deref(), tap.then_some("06:00:00:00:00:02"), "tap {tap}");
+    }
 }

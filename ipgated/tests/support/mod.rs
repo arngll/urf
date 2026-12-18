@@ -37,6 +37,7 @@ while [ "$warm" -lt "$9" ] && ! ping -c 1 -W $((2 + patience)) -s "$size" "$5" >
   warm=$((warm + 1))
 done
 ping -c 5 -W $((5 + patience)) -M do -s "$size" "$5"
+ip -o neigh show dev "$6" | sed 's/^/NEIGHBOR /'
 "#;
 
 const NAMESPACE: [&str; 7] =
@@ -208,6 +209,26 @@ impl Text {
 }
 
 pub fn ping(config: &Path, log: &Path, ping: &Ping) -> (u32, u32) {
+    ping_seeing(config, log, ping).0
+}
+
+pub fn tapped(config: &str) -> String {
+    let interface = config.find("interface ").expect("an interface");
+    let opened = interface + config[interface..].find(" {\n").expect("its block") + 3;
+    format!("{}    tap #true\n{}", &config[..opened], &config[opened..])
+}
+
+pub fn lladdr(neighbors: &[String], at: &str) -> Option<String> {
+    neighbors
+        .iter()
+        .find_map(|line| {
+            let mut words = line.split_whitespace();
+            (words.next() == Some(at)).then(|| words.skip_while(|word| *word != "lladdr").nth(1))?
+        })
+        .map(str::to_owned)
+}
+
+pub fn ping_seeing(config: &Path, log: &Path, ping: &Ping) -> ((u32, u32), Vec<String>) {
     let output = Command::new("unshare")
         .args(NAMESPACE)
         .args(["sh", "-c", IN_NAMESPACE, "sh"])
@@ -225,5 +246,11 @@ pub fn ping(config: &Path, log: &Path, ping: &Ping) -> (u32, u32) {
     };
     let count = |part: &str| part.split(' ').next().unwrap().parse().unwrap();
     let mut parts = summary.split(", ");
-    (count(parts.next().unwrap()), count(parts.next().unwrap()))
+    let pinged = (count(parts.next().unwrap()), count(parts.next().unwrap()));
+    let neighbors = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("NEIGHBOR "))
+        .map(str::to_owned)
+        .collect();
+    (pinged, neighbors)
 }

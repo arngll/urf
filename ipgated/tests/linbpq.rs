@@ -55,16 +55,24 @@ fn rig(arp: &str, netrom: bool) -> Rig {
 }
 
 fn ping(rig: &Rig, neighbors: &[(&str, &str)]) -> (u32, u32) {
+    pinged(rig, neighbors, false).0
+}
+
+fn pinged(rig: &Rig, neighbors: &[(&str, &str)], tap: bool) -> ((u32, u32), Vec<String>) {
     let arp = [("44.0.0.3", LINBPQ)];
     let interface = support::Interface { port: "udp", id: "KZ2X-7", neighbors, arp: &arp };
-    let config = write_file(&rig.dir, "ipgated.kdl", &support::config(&rig.sessions, &interface));
+    let config = support::config(&rig.sessions, &interface);
+    let config = if tap { support::tapped(&config) } else { config };
+    let config = write_file(&rig.dir, "ipgated.kdl", &config);
     let log = rig.dir.join("ipgated.log");
-    support::ping(
+    support::ping_seeing(
         &config,
         &log,
         &support::Ping::over_ax25("44.140.0.0/16 via 44.0.0.3", "44.140.0.3"),
     )
 }
+
+const LINBPQ_MAC: &str = "02:31:3a:66:ce:af";
 
 #[test]
 #[ignore = "stands LinBPQ up and makes a TUN device in a user and network namespace: tools/interop.sh"]
@@ -133,4 +141,43 @@ fn ipgated_pings_linbpqs_ip_gateway_across_netrom() {
         warm_up: 90,
     };
     assert_eq!(support::ping(&config, &rig.dir.join("ipgated.log"), &ping), (5, 5));
+}
+
+#[test]
+#[ignore = "stands LinBPQ up and makes a TAP device in a user and network namespace: tools/interop.sh"]
+fn ipgated_in_tap_mode_pings_linbpqs_ip_gateway_in_ax25_ui_frames() {
+    let rig = rig("", false);
+    let (pinged, neighbors) = pinged(&rig, &[], true);
+    assert_eq!(pinged, (5, 5));
+    assert_eq!(support::lladdr(&neighbors, "44.0.0.3").as_deref(), Some(LINBPQ_MAC));
+}
+
+#[test]
+#[ignore = "stands LinBPQ up and makes a TAP device in a user and network namespace: tools/interop.sh"]
+fn ipgated_in_tap_mode_pings_linbpq_in_virtual_circuit_mode() {
+    let rig = rig(ON_A_LINK, false);
+    let (pinged, neighbors) = pinged(&rig, &[(LINBPQ, "vc")], true);
+    assert_eq!(pinged, (5, 5));
+    assert_eq!(support::lladdr(&neighbors, "44.0.0.3").as_deref(), Some(LINBPQ_MAC));
+}
+
+#[test]
+#[ignore = "stands LinBPQ up and makes a TAP device in a user and network namespace: tools/interop.sh"]
+fn ipgated_in_tap_mode_pings_linbpqs_ip_gateway_across_netrom() {
+    let rig = rig(AT_PACKETD, true);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(support::routed(&rig.sessions, LINBPQ));
+    let config = support::netrom_config(&rig.sessions, "N7LEM", &[("44.0.0.3", LINBPQ)]);
+    let config = write_file(&rig.dir, "ipgated.kdl", &support::tapped(&config));
+    let ping = support::Ping {
+        device: "nr0",
+        address: "44.0.0.1/24",
+        route: "44.140.0.0/16 via 44.0.0.3",
+        target: "44.140.0.3",
+        size: 208,
+        warm_up: 90,
+    };
+    let (pinged, neighbors) = support::ping_seeing(&config, &rig.dir.join("ipgated.log"), &ping);
+    assert_eq!(pinged, (5, 5));
+    assert_eq!(support::lladdr(&neighbors, "44.0.0.3").as_deref(), Some(LINBPQ_MAC));
 }
