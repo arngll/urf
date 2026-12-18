@@ -5,17 +5,16 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use urf::types::station;
 
 use crate::resolve::{UNREACHABLE_FOR, host_unreachable};
 
 const IDLE: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Action {
-    Connect(station::Id),
-    Send { to: station::Id, packet: Bytes },
-    Disconnect(station::Id),
+pub(crate) enum Action<K> {
+    Connect(K),
+    Send { to: K, packet: Bytes },
+    Disconnect(K),
     Write(Vec<u8>),
 }
 
@@ -27,23 +26,29 @@ enum State {
     Unreachable { until: Instant },
 }
 
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Circuits {
-    table: BTreeMap<station::Id, State>,
+#[derive(Debug, Clone)]
+pub(crate) struct Circuits<K> {
+    table: BTreeMap<K, State>,
 }
 
-fn sent(to: station::Id, held: Option<Bytes>) -> Vec<Action> {
+impl<K> Default for Circuits<K> {
+    fn default() -> Self {
+        Self { table: BTreeMap::new() }
+    }
+}
+
+fn sent<K>(to: K, held: Option<Bytes>) -> Vec<Action<K>> {
     held.map(|packet| Action::Send { to, packet }).into_iter().collect()
 }
 
-impl Circuits {
+impl<K: Ord + Copy> Circuits<K> {
     pub(crate) fn packet(
         &mut self,
         now: Instant,
         ours: &[Ipv4Addr],
-        to: station::Id,
+        to: K,
         packet: Bytes,
-    ) -> Vec<Action> {
+    ) -> Vec<Action<K>> {
         match self.table.get_mut(&to) {
             Some(State::Connecting { held } | State::Closing { held }) => {
                 *held = Some(packet);
@@ -63,7 +68,7 @@ impl Circuits {
         }
     }
 
-    pub(crate) fn connected(&mut self, now: Instant, to: station::Id) -> Vec<Action> {
+    pub(crate) fn connected(&mut self, now: Instant, to: K) -> Vec<Action<K>> {
         match self.table.get(&to) {
             Some(State::Connecting { .. }) => self.up(now, to),
             Some(State::Up { .. }) => vec![],
@@ -73,39 +78,34 @@ impl Circuits {
         }
     }
 
-    pub(crate) fn answered(&mut self, now: Instant, from: station::Id) -> Vec<Action> {
+    pub(crate) fn answered(&mut self, now: Instant, from: K) -> Vec<Action<K>> {
         match self.table.get(&from) {
             Some(State::Up { .. } | State::Closing { .. }) => vec![],
             Some(State::Connecting { .. } | State::Unreachable { .. }) | None => self.up(now, from),
         }
     }
 
-    fn up(&mut self, now: Instant, to: station::Id) -> Vec<Action> {
+    fn up(&mut self, now: Instant, to: K) -> Vec<Action<K>> {
         match self.table.insert(to, State::Up { last: now }) {
             Some(State::Connecting { held }) => sent(to, held),
             _ => vec![],
         }
     }
 
-    pub(crate) fn failed(
-        &mut self,
-        now: Instant,
-        ours: &[Ipv4Addr],
-        to: station::Id,
-    ) -> Vec<Action> {
+    pub(crate) fn failed(&mut self, now: Instant, ours: &[Ipv4Addr], to: K) -> Vec<Action<K>> {
         let Some(State::Connecting { held }) = self.table.get(&to) else { return vec![] };
         let unreachable = held.as_ref().and_then(|packet| host_unreachable(ours, packet));
         self.table.insert(to, State::Unreachable { until: now + UNREACHABLE_FOR });
         unreachable.map(Action::Write).into_iter().collect()
     }
 
-    pub(crate) fn carried(&mut self, now: Instant, with: station::Id) {
+    pub(crate) fn carried(&mut self, now: Instant, with: K) {
         if let Some(State::Up { last }) = self.table.get_mut(&with) {
             *last = now;
         }
     }
 
-    pub(crate) fn closed(&mut self, to: station::Id) -> Vec<Action> {
+    pub(crate) fn closed(&mut self, to: K) -> Vec<Action<K>> {
         match self.table.remove(&to) {
             Some(State::Closing { held: Some(packet) }) => {
                 self.table.insert(to, State::Connecting { held: Some(packet) });
@@ -119,7 +119,7 @@ impl Circuits {
         }
     }
 
-    pub(crate) fn tick(&mut self, now: Instant) -> Vec<Action> {
+    pub(crate) fn tick(&mut self, now: Instant) -> Vec<Action<K>> {
         self.table
             .retain(|_, state| !matches!(state, State::Unreachable { until } if *until <= now));
         let idle = self.table.iter_mut().filter_map(|(to, state)| match state {

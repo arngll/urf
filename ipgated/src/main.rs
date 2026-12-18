@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 mod ax25;
+mod circuits;
 mod config;
 mod device;
 mod fib;

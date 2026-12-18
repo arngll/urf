@@ -8,8 +8,8 @@ use urf::packet::Handle;
 use urf::types::station;
 
 use super::{Carry, Services, Why, addresses};
-use crate::ax25::circuits::{self, Circuits};
 use crate::ax25::{Dropped, Heard, Side};
+use crate::circuits::{self, Circuits};
 use crate::config::{self, Mode};
 use crate::fib;
 use crate::resolve::{Action, Resolve};
@@ -17,7 +17,7 @@ use crate::resolve::{Action, Resolve};
 pub(super) struct Ax25 {
     config: config::Ax25,
     resolve: Resolve,
-    circuits: Circuits,
+    circuits: Circuits<station::Id>,
     side: Side,
 }
 
@@ -132,7 +132,11 @@ impl Ax25 {
         self.steer(shell, steered).await;
     }
 
-    async fn steer(&mut self, shell: &mut impl Services, actions: Vec<circuits::Action>) {
+    async fn steer(
+        &mut self,
+        shell: &mut impl Services,
+        actions: Vec<circuits::Action<station::Id>>,
+    ) {
         for action in actions {
             match action {
                 circuits::Action::Connect(to) => self.side.connect(to),

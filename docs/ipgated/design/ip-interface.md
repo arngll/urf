@@ -432,6 +432,8 @@ A `tap #true` in an interface makes its device a TAP device.
 | `device` | The kernel device: opening or making it, its MTU and carrier, reading and writing packets.  The only module that differs for TUN and TAP |
 | `fib` | The next hop for a destination, and the device's own addresses, from the kernel |
 | `resolve` | Neighbor resolution without IO: ARP in AX.25's and ARNGLL's forms, IPv6 neighbor discovery, the neighbor table and what waits on it |
+| `hosts` | The host entries of NET/ROM and ROSE without IO, and which hosts are unreachable |
+| `circuits` | The circuits of AX.25's virtual circuit mode and of ROSE without IO: which to call, which carry, which are idle |
 | `sixlowpan` | AR-6LoWPAN: header compression and fragmentation, without IO |
 | `ax25` | The AX.25 side: the endpoints, unconnected packets under 0xCC and 0xCD, the circuits of virtual circuit mode |
 | `netrom` | The NET/ROM side: the endpoint and datagrams of family 0x0C |
@@ -439,8 +441,8 @@ A `tap #true` in an interface makes its device a TAP device.
 | `arngll` | The ARNGLL side: the endpoint, packets under protocols 4, 5 and 6, groups |
 | `interface` | One interface's task and its `Handle`: it reads the device and the endpoints and drives the rest |
 
-`resolve`, `sixlowpan` and the AX.25 side's table of circuits
-(`ax25::circuits`) are the functional core.  Each takes what happened
+`resolve`, `hosts`, `circuits` and `sixlowpan` are the functional
+core.  Each takes what happened
 (a packet from the device, a frame from the air, a call that connected
 or failed, the time) and returns what to do (send this frame, place
 this call, write this packet, wait this long); none opens anything or

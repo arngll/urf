@@ -236,7 +236,6 @@ fn read(received: ax25::Received) -> Heard {
     heard.unwrap_or(Heard::Unreadable)
 }
 
-pub(crate) mod circuits;
 mod line;
 
 #[cfg(test)]
