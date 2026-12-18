@@ -57,6 +57,7 @@ pub(crate) enum Kind {
 pub(crate) enum Takes {
     Rest,
     Only(Listing),
+    Families(BTreeSet<netrom::ClientFamily>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,8 +69,15 @@ pub(crate) struct Listing {
 impl Takes {
     fn lists(&self, octet: u8) -> bool {
         match self {
-            Self::Rest => false,
+            Self::Rest | Self::Families(_) => false,
             Self::Only(listing) => listing.octets.contains(&octet),
+        }
+    }
+
+    fn carries(&self, family: netrom::ClientFamily) -> bool {
+        match self {
+            Self::Rest | Self::Only(_) => false,
+            Self::Families(families) => families.contains(&family),
         }
     }
 
@@ -79,7 +87,7 @@ impl Takes {
 
     fn expects(&self, caller: station::Id) -> bool {
         match self {
-            Self::Rest => false,
+            Self::Rest | Self::Families(_) => false,
             Self::Only(listing) => listing.peers.contains(&caller),
         }
     }
@@ -208,6 +216,7 @@ impl Incoming {
 pub(crate) enum Arrival {
     Call(Incoming),
     Packet(ax25::Received),
+    Datagram(netrom::Received),
 }
 
 pub(crate) enum Told<T> {
@@ -385,6 +394,16 @@ impl Listeners {
         if let Ok(waiting) = waiting {
             let _ = waiting.try_send(Told::Arrived(Arrival::Packet(packet)));
         }
+    }
+
+    pub(crate) fn deliver_datagram(&self, datagram: netrom::Received) -> bool {
+        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let called = Called::Station(datagram.destination);
+        let family = datagram.family;
+        let carries = |takes: &Takes| takes.carries(family);
+        taking(&table, Kind::Netrom, called, None, &carries).is_ok_and(|waiting| {
+            waiting.try_send(Told::Arrived(Arrival::Datagram(datagram))).is_ok()
+        })
     }
 
     pub(crate) fn port_changed(&self, port: port::Num, now: &Port) {

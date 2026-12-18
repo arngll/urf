@@ -2192,7 +2192,10 @@ indications), and the router owns the timers.  Model:
   traffic.
 - **`Circuits`** finds a frame's circuit by our index and id, a
   connect request's by the origin node and the requester's pair, and
-  forgets a circuit that closed.  A frame drives the circuit it names
+  forgets a circuit that closed.  A datagram, the frame whose opcode is
+  zero, never reaches it: the router takes one for this node to the
+  NET/ROM endpoint that lists its family, or drops and counts it, and
+  sends nothing in answer either way.  A frame drives the circuit it names
   only from the circuit's far node (ukza-831.119); from any other node
   it is answered with a reset, as a frame for a name we do not hold,
   and the circuit is as it was.  Each circuit keeps a `FarNode`: the

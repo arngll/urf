@@ -77,6 +77,11 @@ impl<P: Rings> Task<P> {
                 Some(told) = self.setup.arrivals.take(), if open => match told {
                     Told::Arrived(Arrival::Call(call)) => self.arrived(call),
                     Told::Arrived(Arrival::Packet(packet)) => self.heard(packet),
+                    Told::Arrived(Arrival::Datagram(datagram)) => {
+                        if let Some(packet) = P::datagram(datagram) {
+                            self.outbox.offer(ListenEvent::Received(packet));
+                        }
+                    }
                     Told::PortChanged(port) => self.outbox.keep(ListenEvent::PortChanged(port)),
                 },
                 () = self.outbox.send() => {}

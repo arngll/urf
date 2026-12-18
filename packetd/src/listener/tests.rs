@@ -11,7 +11,8 @@ impl Arrivals {
     pub(crate) fn try_take(&self) -> Option<Incoming> {
         match self.0.try_recv() {
             Ok(Told::Arrived(Arrival::Call(call))) => Some(call),
-            Ok(Told::Arrived(Arrival::Packet(_)) | Told::PortChanged(_)) | Err(_) => None,
+            Ok(Told::Arrived(Arrival::Packet(_) | Arrival::Datagram(_)) | Told::PortChanged(_))
+            | Err(_) => None,
         }
     }
 
@@ -25,7 +26,8 @@ impl Arrivals {
     fn try_packet(&self) -> Option<ax25::Received> {
         match self.0.try_recv() {
             Ok(Told::Arrived(Arrival::Packet(packet))) => Some(packet),
-            Ok(Told::Arrived(Arrival::Call(_)) | Told::PortChanged(_)) | Err(_) => None,
+            Ok(Told::Arrived(Arrival::Call(_) | Arrival::Datagram(_)) | Told::PortChanged(_))
+            | Err(_) => None,
         }
     }
 

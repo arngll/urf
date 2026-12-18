@@ -23,6 +23,10 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
     const ANSWER_TIME: Duration;
     const LIVE: &[<Self::Setting as Setting>::Name];
 
+    fn datagram(_datagram: netrom::Received) -> Option<Self::Packet> {
+        None
+    }
+
     fn packet(_packet: ax25::Received) -> Option<Self::Packet> {
         None
     }
@@ -349,6 +353,10 @@ impl Rings for Netrom {
         netrom::OptionName::Idle,
         netrom::OptionName::Paclen,
     ];
+
+    fn datagram(datagram: netrom::Received) -> Option<netrom::Received> {
+        Some(datagram)
+    }
 
     fn caller(
         call: Incoming,

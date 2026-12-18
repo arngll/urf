@@ -914,9 +914,35 @@ impl Router {
         let Some((transport, info)) = transport_of(via.port, origin, frame) else {
             return;
         };
+        if transport.opcode() == Opcode::Datagram {
+            return self.datagram(origin, dialled, &transport, info);
+        }
         let demuxed =
             self.circuits.on_frame(self.now, origin, dialled, &transport, info, &self.params);
         self.demuxed(via, origin, dialled, demuxed);
+    }
+
+    fn datagram(
+        &self,
+        origin: station::Id,
+        dialled: station::Id,
+        transport: &TransportHeader,
+        info: Bytes,
+    ) {
+        let family = transport.family().and_then(|f| netrom::ClientFamily::new(f.family, f.id));
+        let delivered = family.is_some_and(|family| {
+            let received = netrom::Received {
+                at: jiff::Timestamp::now(),
+                source: origin,
+                destination: dialled,
+                family,
+                info,
+            };
+            self.switch.listeners().deliver_datagram(received)
+        });
+        if !delivered {
+            crate::metrics::record_frame_dropped("netrom_datagram_unclaimed");
+        }
     }
 
     /// What a frame from `origin`, heard from `via` for `dialled`, found.

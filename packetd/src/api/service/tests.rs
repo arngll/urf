@@ -509,6 +509,10 @@ async fn a_connect_names_a_pid_its_endpoint_lists() {
 #[tokio::test]
 async fn a_datagram_endpoint_is_bound_at_the_nodes_address_beside_the_stations_own() {
     let station = station_with(true, false);
+    let node =
+        crate::identity::NetromNode { address: id("NJ7P"), alias: Alias::new("OZARK").unwrap() };
+    let identity = crate::identity::Identity { netrom: Some(node), ..Default::default() };
+    station.stack.configure(None, identity).unwrap();
     let [stationd, ipgated, other] =
         [station.registered().await, station.registered().await, station.registered().await];
     station.bind_netrom(&stationd, "NJ7P", &[]).await.unwrap();

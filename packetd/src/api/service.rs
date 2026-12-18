@@ -19,7 +19,7 @@ use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
 use urf::types::netrom::Alias;
-use urf::types::station::Pattern;
+use urf::types::station::{self, Pattern};
 use urf::wire::arngll::{self, Arngll};
 use urf::wire::calls::{
     self, Ax25, Bind, Bound, Call, ConnectEvent, ConnectRequest, Endpoint, ListenEvent, Netrom,
@@ -435,8 +435,9 @@ impl Service {
                 (id.into(), advertises.then_some(Advertisement { station: id, aliases }))
             }
             netrom::Name::AnySsid(callsign) => (Pattern { callsign, ssid: None }, None),
-            netrom::Name::Datagrams { .. } => {
-                return Err(Status::unimplemented("NET/ROM datagrams"));
+            netrom::Name::Datagrams { node, families } => {
+                let asked = (backlog(bind.backlog), bind.answer_time);
+                return self.bind_datagrams(contact, (node, &families), name, asked);
             }
         };
         let mut live = self.live();
@@ -459,6 +460,25 @@ impl Service {
             live.advertised.hold(listener, advertisement);
         }
         Ok(bound)
+    }
+
+    fn bind_datagrams(
+        &self,
+        contact: &Contact,
+        (node, families): (station::Id, &netrom::Families),
+        name: netrom::Name,
+        asked: (Option<NonZeroUsize>, Option<Duration>),
+    ) -> Result<Bound<Netrom>, Status> {
+        let (_, identity) = self.0.stack.configuration();
+        if identity.netrom.map(|ours| ours.address) != Some(node) {
+            let why = "a name that lists families is the node's address";
+            return Err(Malformed::new("netrom.name.station", why).into());
+        }
+        let names = families.iter().map(|family| Name::Datagrams { node, family }).collect();
+        let takes = Takes::Families(families.iter().collect());
+        let address = Address::Station(node);
+        let answers = Answers { name, address, ports: Ports::Every, takes, names };
+        Ok(self.answer_on(contact, &mut self.live(), answers, asked)?.0)
     }
 
     fn is_the_nodes(&self, wanted: &Advertisement) -> bool {
