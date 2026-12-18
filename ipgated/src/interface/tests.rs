@@ -127,7 +127,7 @@ fn start_as(address: &urf::dial::Address, interface: config::Interface, at: Ipv4
     let (device, kernel) = Memory::new();
     let clock = Stepped::new();
     let parts = Parts { device, kernel: OnLink(at), changes: Unchanging, clock: clock.clone() };
-    let handle = start(interface.name, interface.link, urf::dial::dial_lazy(address), parts);
+    let handle = start(interface, urf::dial::dial_lazy(address), parts);
     Running { handle, kernel, clock }
 }
 
@@ -876,7 +876,7 @@ async fn an_ipv6_interface_gives_its_device_the_link_local_of_its_address_at_128
         clock: Stepped::new(),
     };
     let interface = ar6();
-    let _handle = start(interface.name, interface.link, urf::dial::dial_lazy(&address), parts);
+    let _handle = start(interface, urf::dial::dial_lazy(&address), parts);
     let kz2x: Ipv6Addr = "fe80::48:edff:fe96:0".parse().unwrap();
     until(|| (*owned.lock().unwrap() == [kz2x]).then_some(())).await;
     assert_eq!(kernel.mtu(), Some(1280));
@@ -946,7 +946,7 @@ async fn on_arngll6_with(
         clock: clock.clone(),
     };
     let interface = ar6_as(encapsulation);
-    let handle = start(interface.name, interface.link, urf::dial::dial_lazy(&address), parts);
+    let handle = start(interface, urf::dial::dial_lazy(&address), parts);
     let running = Running { handle, kernel, clock };
     until(|| (running.kernel.carriers().len() >= 2).then_some(())).await;
     (Running6 { running, owned }, recorder)
@@ -1245,4 +1245,99 @@ async fn a_router_advertisement_reaches_the_tun_device_without_its_sixteen_octet
     assert_eq!(written(&running.kernel).await, vec![advertised_by_n6drc(&[], false)]);
     recorder.hears_arngll(0, heard6("N6DRC", advertised_by_n6drc(&option, true)));
     counted(&running.handle, Counts { unreadable: 1, ..Counts::default() }).await;
+}
+
+const KZ2X_7_MAC: [u8; 6] = [0x02, 0x48, 0xED, 0x9C, 0x12, 0x00];
+const W1AW_5_MAC: [u8; 6] = [0x02, 0x94, 0x21, 0x95, 0xD0, 0x00];
+const G8BPQ_1_MAC: [u8; 6] = [0x02, 0x31, 0x3A, 0x66, 0xCE, 0xAF];
+const EVERYONE: [u8; 6] = [0xFF; 6];
+
+fn tapped(interface: config::Interface) -> config::Interface {
+    config::Interface { tap: true, ..interface }
+}
+
+fn frame(destination: [u8; 6], source: [u8; 6], kind: u16, payload: &[u8]) -> Bytes {
+    Bytes::from([&destination[..], &source, &kind.to_be_bytes(), payload].concat())
+}
+
+fn ethernet_arp(
+    operation: Operation,
+    sender: ([u8; 6], Ipv4Addr),
+    target: (Option<[u8; 6]>, Ipv4Addr),
+) -> Bytes {
+    let packet = Packet {
+        operation,
+        sender_hardware: sender.0,
+        sender: sender.1,
+        target_hardware: target.0,
+        target: target.1,
+    };
+    Bytes::from(urf::codec::arp::encode_ethernet(&packet))
+}
+
+#[tokio::test]
+async fn a_frame_to_a_stations_address_goes_as_a_ui_frame_and_a_broadcast_to_qst() {
+    let (running, recorder) = attached(tapped(interface("KZ2X-7", "ax0", vhf()))).await;
+    running.kernel.sends(frame(W1AW_5_MAC, KZ2X_7_MAC, 0x0800, &packet(W1AW_AT)));
+    running.kernel.sends(frame(
+        EVERYONE,
+        KZ2X_7_MAC,
+        0x0800,
+        &packet(Ipv4Addr::new(44, 0, 0, 255)),
+    ));
+    let expected = vec![
+        ui("W1AW-5", ClientPid::IP, packet(W1AW_AT)),
+        ui("QST", ClientPid::IP, packet(Ipv4Addr::new(44, 0, 0, 255))),
+    ];
+    assert_eq!(sent(&recorder, 2).await, expected);
+}
+
+#[tokio::test]
+async fn the_kernels_arp_goes_on_the_air_in_ax25s_form() {
+    let (running, recorder) = attached(tapped(interface("KZ2X-7", "ax0", vhf()))).await;
+    let asked = ethernet_arp(Operation::Request, (KZ2X_7_MAC, HERE), (None, W1AW_AT));
+    running.kernel.sends(frame(EVERYONE, KZ2X_7_MAC, 0x0806, &asked));
+    assert_eq!(
+        sent(&recorder, 1).await,
+        vec![ui("QST", ClientPid::ARP, arp(&request_for(W1AW_AT)))]
+    );
+}
+
+#[tokio::test]
+async fn the_kernels_arp_for_a_fixed_entry_is_answered_at_once() {
+    let fixed = Ipv4Addr::new(44, 0, 0, 3);
+    let configured = with_arp(interface("KZ2X-7", "ax0", vhf()), fixed, "G8BPQ-1");
+    let (running, recorder) = attached(tapped(configured)).await;
+    let asked = ethernet_arp(Operation::Request, (KZ2X_7_MAC, HERE), (None, fixed));
+    running.kernel.sends(frame(EVERYONE, KZ2X_7_MAC, 0x0806, &asked));
+    let told = ethernet_arp(Operation::Reply, (G8BPQ_1_MAC, fixed), (Some(KZ2X_7_MAC), HERE));
+    assert_eq!(written(&running.kernel).await, vec![frame(KZ2X_7_MAC, G8BPQ_1_MAC, 0x0806, &told)]);
+    assert_eq!(recorder.sent(), vec![]);
+}
+
+#[tokio::test]
+async fn what_is_heard_comes_out_of_the_device_from_the_stations_address() {
+    let (running, recorder) = attached(tapped(interface("KZ2X-7", "ax0", vhf()))).await;
+    recorder.hears(0, heard("W1AW-5", "KZ2X-7", 0xCC, packet(HERE)));
+    assert_eq!(
+        written(&running.kernel).await,
+        vec![frame(KZ2X_7_MAC, W1AW_5_MAC, 0x0800, &packet(HERE))]
+    );
+    let reply = Packet {
+        operation: Operation::Reply,
+        sender_hardware: id("W1AW-5"),
+        sender: W1AW_AT,
+        target_hardware: Some(id("KZ2X-7")),
+        target: HERE,
+    };
+    recorder.hears(0, heard("W1AW-5", "KZ2X-7", 0xCD, arp(&reply)));
+    let told = ethernet_arp(Operation::Reply, (W1AW_5_MAC, W1AW_AT), (Some(KZ2X_7_MAC), HERE));
+    let both = vec![
+        frame(KZ2X_7_MAC, W1AW_5_MAC, 0x0800, &packet(HERE)),
+        frame(KZ2X_7_MAC, W1AW_5_MAC, 0x0806, &told),
+    ];
+    assert_eq!(until(|| Some(running.kernel.received()).filter(|got| got.len() >= 2)).await, both);
+    recorder.hears(1, heard("W1AW-5", "QST", 0xCC, packet(Ipv4Addr::new(44, 0, 0, 255))));
+    let everyone = frame(EVERYONE, W1AW_5_MAC, 0x0800, &packet(Ipv4Addr::new(44, 0, 0, 255)));
+    assert_eq!(until(|| running.kernel.received().get(2).cloned()).await, everyone);
 }
