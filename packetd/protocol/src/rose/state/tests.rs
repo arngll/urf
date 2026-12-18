@@ -1554,3 +1554,32 @@ fn a_call_that_is_cleared_has_nothing_left_to_send_or_to_be_acknowledged() {
     let _ = a.clear(Cause::DteOriginated, 0);
     assert_eq!((a.unsent(), a.outstanding()), (0, 0));
 }
+
+fn asked_after_the_addresses(effects: &Effects) -> Bytes {
+    let PacketBody::CallRequest { facilities, .. } = &effects.transmit[0].body else {
+        panic!("a CALL REQUEST");
+    };
+    facilities.clone()
+}
+
+#[test]
+fn a_call_request_carries_its_user_data_after_the_facilities() {
+    let (_call, asked) =
+        Call::request(lci(1), facilities(), Bytes::from_static(&[0xCC]), Params::default());
+    let expected = [facilities().encode(), vec![0xCC]].concat();
+    assert_eq!(asked_after_the_addresses(&asked), Bytes::from(expected));
+}
+
+#[test]
+fn a_call_tried_at_the_next_neighbor_carries_the_same_user_data() {
+    let (mut call, asked) =
+        Call::request(lci(1), facilities(), Bytes::from_static(&[0xCC]), Params::default());
+    let again = call.redirect(lci(2));
+    assert_eq!(asked_after_the_addresses(&again), asked_after_the_addresses(&asked));
+}
+
+#[test]
+fn a_call_with_no_user_data_is_what_it_was() {
+    let (_call, asked) = Call::request(lci(1), facilities(), Bytes::new(), Params::default());
+    assert_eq!(asked_after_the_addresses(&asked), Bytes::from(facilities().encode()));
+}
