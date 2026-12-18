@@ -268,3 +268,113 @@ proptest! {
         }
     }
 }
+
+fn udp(src_port: u16, dst_port: u16, checksum: u16, data: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(8 + data.len()).unwrap();
+    let fields = [src_port, dst_port, length, checksum];
+    [&fields.map(u16::to_be_bytes).concat()[..], data].concat()
+}
+
+fn udp_header() -> Header {
+    plain(17, 64, kz2x_at(), n6drc_at())
+}
+
+fn udp_both_ways(datagram: &[u8], expected: &[u8]) {
+    assert_eq!(compress(&udp_header(), datagram, ham("KZ2X"), to_n6drc()), expected);
+    let whole = ipv6::write_header(&udp_header(), datagram);
+    assert_eq!(decompress(expected, ham("KZ2X"), to_n6drc()), Ok(whole));
+}
+
+#[test]
+fn udp_ports_in_the_four_bit_range_take_one_octet_between_them() {
+    let expected = [0x7E, 0x33, 0xF3, 0x12, 0xAB, 0xCD, b'h', b'i'];
+    udp_both_ways(&udp(0xF0B1, 0xF0B2, 0xABCD, b"hi"), &expected);
+}
+
+#[test]
+fn a_udp_port_in_the_eight_bit_range_takes_one_octet() {
+    let to = [0x7E, 0x33, 0xF1, 0x04, 0xD2, 0xAB, 0xAB, 0xCD, b'h', b'i'];
+    udp_both_ways(&udp(1234, 0xF0AB, 0xABCD, b"hi"), &to);
+    let from = [0x7E, 0x33, 0xF2, 0x12, 0x00, 0x35, 0xAB, 0xCD, b'h', b'i'];
+    udp_both_ways(&udp(0xF012, 53, 0xABCD, b"hi"), &from);
+    let neither = [0x7E, 0x33, 0xF0, 0x04, 0xD2, 0x00, 0x35, 0xAB, 0xCD, b'h', b'i'];
+    udp_both_ways(&udp(1234, 53, 0xABCD, b"hi"), &neither);
+}
+
+#[test]
+fn an_elided_udp_checksum_is_worked_out() {
+    let frame = [0x7E, 0x33, 0xF7, 0x12, b'h', b'i'];
+    let whole = ipv6::write_header(&udp_header(), &udp(0xF0B1, 0xF0B2, 0x285E, b"hi"));
+    assert_eq!(decompress(&frame, ham("KZ2X"), to_n6drc()), Ok(whole));
+}
+
+#[test]
+fn a_udp_datagram_whose_length_disagrees_goes_uncompressed() {
+    let mut datagram = udp(0xF0B1, 0xF0B2, 0xABCD, b"hi");
+    datagram[5] = 99;
+    let expected = [&[0x7A, 0x33, 0x11][..], &datagram].concat();
+    assert_eq!(compress(&udp_header(), &datagram, ham("KZ2X"), to_n6drc()), expected);
+}
+
+#[test]
+fn other_next_headers_compressed_or_a_cut_udp_header_are_refused() {
+    let read = |frame: &[u8]| decompress(frame, ham("KZ2X"), to_n6drc());
+    assert_eq!(read(&[0x7E, 0x33, 0xE0, 0x11, 0x00]), Err(Error::NextHeader));
+    assert_eq!(read(&[0x7E, 0x33, 0xF0, 0x04]), Err(Error::TooShort(4)));
+    assert_eq!(read(&[0x7E, 0x33]), Err(Error::TooShort(2)));
+}
+
+#[test]
+fn smoltcp_reads_our_udp_compression() {
+    for (src_port, dst_port) in [(1234, 0xF0AB), (0xF012, 53), (1234, 53)] {
+        let datagram = udp(src_port, dst_port, 0xABCD, b"hi");
+        let ours = compress(&udp_header(), &datagram, ham("KZ2X"), to_n6drc());
+        let read = smoltcp::wire::SixlowpanUdpNhcPacket::new_checked(&ours[2..]).unwrap();
+        assert_eq!(
+            (read.src_port(), read.dst_port(), read.checksum()),
+            (src_port, dst_port, Some(0xABCD))
+        );
+        assert_eq!(read.payload(), b"hi");
+    }
+}
+
+#[test]
+fn we_read_smoltcps_udp_compression() {
+    for (src_port, dst_port) in [(1234, 0xF0AB), (0xF012, 53), (1234, 53)] {
+        let repr =
+            smoltcp::wire::SixlowpanUdpNhcRepr(smoltcp::wire::UdpRepr { src_port, dst_port });
+        let mut theirs = vec![0; repr.header_len() + 2];
+        let mut packet = smoltcp::wire::SixlowpanUdpNhcPacket::new_unchecked(&mut theirs[..]);
+        let caps = smoltcp::phy::ChecksumCapabilities::default();
+        repr.emit(&mut packet, &kz2x_at(), &n6drc_at(), 2, |out| out.copy_from_slice(b"hi"), &caps);
+        let checksum = smoltcp::wire::SixlowpanUdpNhcPacket::new_checked(&theirs[..])
+            .unwrap()
+            .checksum()
+            .unwrap();
+        let frame = [&[0x7E, 0x33][..], &theirs].concat();
+        let whole = ipv6::write_header(&udp_header(), &udp(src_port, dst_port, checksum, b"hi"));
+        assert_eq!(decompress(&frame, ham("KZ2X"), to_n6drc()), Ok(whole));
+    }
+}
+
+fn port() -> impl Strategy<Value = u16> {
+    prop_oneof![0xF0B0..=0xF0BFu16, 0xF000..=0xF0FFu16, any::<u16>()]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn a_udp_datagram_compressed_decompresses_to_itself(
+        src_port in port(),
+        dst_port in port(),
+        checksum in any::<u16>(),
+        data in proptest::collection::vec(any::<u8>(), 0..64),
+    ) {
+        let datagram = udp(src_port, dst_port, checksum, &data);
+        let frame = compress(&udp_header(), &datagram, ham("KZ2X"), to_n6drc());
+        prop_assert_eq!(frame[0] & 0x04, 0x04);
+        let whole = ipv6::write_header(&udp_header(), &datagram);
+        prop_assert_eq!(decompress(&frame, ham("KZ2X"), to_n6drc()), Ok(whole));
+    }
+}
