@@ -329,6 +329,12 @@ impl Addressed {
         self.packets.as_ref().filter(|_| self.port == port && self.hears(destination))
     }
 
+    fn tell(&self, packet: &arngll::Received) {
+        if let Some(packets) = &self.packets {
+            let _ = packets.try_send(Told::Arrived(packet.clone()));
+        }
+    }
+
     fn lists(&self, protocol: Option<Protocol>) -> bool {
         match (&self.protocols, protocol) {
             (Some(listed), Some(protocol)) => listed.contains(&protocol),
@@ -418,11 +424,7 @@ impl Listeners {
         let called = Called::Station(packet.destination);
         let at =
             |takes: &dyn Fn(&Takes) -> bool| taking(&table, Kind::Ax25, called, Some(port), takes);
-        let waiting = match at(&|takes| takes.lists(packet.pid)) {
-            Err(NotTaken::Refused) => at(&Takes::is_rest),
-            listed => listed,
-        };
-        if let Ok(waiting) = waiting {
+        if let Ok(waiting) = listed_or_rest(&at, packet.pid) {
             let _ = waiting.try_send(Told::Arrived(Arrival::Packet(packet)));
         }
     }
@@ -468,26 +470,8 @@ impl Listeners {
     ) {
         let table = self.addressed.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let protocol = listed.and_then(|listed| listed.protocol);
-        let hearing = table.values().filter(|open| open.taking(port, aired.destination).is_some());
-        let (lists, none): (Vec<&Addressed>, Vec<&Addressed>) = hearing
-            .filter(|open| open.protocols.is_none() || open.lists(protocol))
-            .partition(|open| open.lists(protocol));
-        let tell = |open: &&Addressed, packet: &arngll::Received| {
-            if let Some(packets) = &open.packets {
-                let _ = packets.try_send(Told::Arrived(packet.clone()));
-            }
-        };
-        let listed = listed.unwrap_or(aired);
-        match aired.destination {
-            arngll::Destination::Station(_) => match lists.first() {
-                Some(open) => tell(open, listed),
-                None => none.first().into_iter().for_each(|open| tell(open, aired)),
-            },
-            arngll::Destination::AllStations | arngll::Destination::Group(_) => {
-                lists.iter().for_each(|open| tell(open, listed));
-                none.iter().for_each(|open| tell(open, aired));
-            }
-        }
+        let (lists, none) = hearing(&table, port, aired.destination, protocol);
+        deliver_heard(&lists, &none, listed.unwrap_or(aired), aired);
     }
 
     /// Whether anyone would answer an AX.25 call to `dialled` on
@@ -547,15 +531,70 @@ impl Listeners {
         let at = |takes: &dyn Fn(&Takes) -> bool| {
             taking(&table, call.kind(), call.dialled(), call.matched_on(), takes)
         };
-        let waiting = match call.wants() {
-            Wants::Rest => at(&Takes::is_rest),
-            Wants::Only(octet) => at(&|takes| takes.lists(octet)),
-            Wants::First(octet) => match at(&|takes| takes.lists(octet)) {
-                Err(NotTaken::Refused) => at(&Takes::is_rest),
-                listed => listed,
-            },
-        }?;
+        let waiting = wanted(&call.wants(), &at)?;
         waiting.try_send(Told::Arrived(Arrival::Call(call))).map_err(|_| NotTaken::Refused)
+    }
+}
+
+type Waiting<'t> = Result<&'t async_channel::Sender<Told<Arrival>>, NotTaken>;
+
+fn listed_or_rest<'t, F>(at: &F, octet: u8) -> Waiting<'t>
+where
+    F: Fn(&dyn Fn(&Takes) -> bool) -> Waiting<'t>,
+{
+    match at(&|takes| takes.lists(octet)) {
+        Err(NotTaken::Refused) => at(&Takes::is_rest),
+        listed => listed,
+    }
+}
+
+fn hearing(
+    table: &BTreeMap<Id, Addressed>,
+    port: port::Num,
+    destination: arngll::Destination,
+    protocol: Option<Protocol>,
+) -> (Vec<&Addressed>, Vec<&Addressed>) {
+    table
+        .values()
+        .filter(|open| open.taking(port, destination).is_some())
+        .filter(|open| open.protocols.is_none() || open.lists(protocol))
+        .partition(|open| open.lists(protocol))
+}
+
+fn wanted<'t, F>(wants: &Wants, at: &F) -> Waiting<'t>
+where
+    F: Fn(&dyn Fn(&Takes) -> bool) -> Waiting<'t>,
+{
+    match *wants {
+        Wants::Rest => at(&Takes::is_rest),
+        Wants::Only(octet) => at(&|takes| takes.lists(octet)),
+        Wants::First(octet) => listed_or_rest(at, octet),
+    }
+}
+
+fn deliver_heard(
+    lists: &[&Addressed],
+    none: &[&Addressed],
+    listed: &arngll::Received,
+    aired: &arngll::Received,
+) {
+    if matches!(aired.destination, arngll::Destination::Station(_)) {
+        return deliver_once(lists, none, listed, aired);
+    }
+    lists.iter().for_each(|open| open.tell(listed));
+    none.iter().for_each(|open| open.tell(aired));
+}
+
+fn deliver_once(
+    lists: &[&Addressed],
+    none: &[&Addressed],
+    listed: &arngll::Received,
+    aired: &arngll::Received,
+) {
+    match (lists.first(), none.first()) {
+        (Some(open), _) => open.tell(listed),
+        (None, Some(open)) => open.tell(aired),
+        (None, None) => {}
     }
 }
 
