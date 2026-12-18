@@ -314,6 +314,10 @@ impl Listed {
             None => Err(Malformed::new("peers", "the name lists no PID")),
         }
     }
+
+    fn wire(self) -> (Vec<u32>, Vec<v1::ax25::Address>) {
+        (self.pids.iter().map(|pid| u32::from(pid.0)).collect(), wires(self.peers))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -327,25 +331,24 @@ impl Name {
     pub fn new(station: station::Pattern, ports: Vec<port::Name>) -> Self {
         Self { station, ports, lists: None }
     }
+
+    fn at(station: Option<v1::ax25::Pattern>, ports: &[String]) -> Result<Self, Malformed> {
+        Ok(Self::new(required(station, "station")?, port_names("ports", ports)?))
+    }
 }
 
 impl TryFrom<v1::ax25::Name> for Name {
     type Error = Malformed;
 
     fn try_from(name: v1::ax25::Name) -> Result<Self, Malformed> {
-        Ok(Self {
-            station: required(name.station, "station")?,
-            ports: port_names("ports", &name.ports)?,
-            lists: Listed::parse(&name.pids, name.peers)?,
-        })
+        let lists = Listed::parse(&name.pids, name.peers)?;
+        Ok(Self { lists, ..Self::at(name.station, &name.ports)? })
     }
 }
 
 impl From<Name> for v1::ax25::Name {
     fn from(name: Name) -> Self {
-        let (pids, peers) = name.lists.map_or_else(Default::default, |listed| {
-            (listed.pids.iter().map(|pid| u32::from(pid.0)).collect(), wires(listed.peers))
-        });
+        let (pids, peers) = name.lists.map_or_else(Default::default, Listed::wire);
         Self {
             station: Some(name.station.into()),
             ports: name.ports.into_iter().map(String::from).collect(),
