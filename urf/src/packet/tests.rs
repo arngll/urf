@@ -471,3 +471,132 @@ mod datagrams {
         assert_eq!(recorder.sent(), vec![sent("W1AW-5"), sent("K1ABC-4")]);
     }
 }
+
+#[cfg(feature = "full")]
+mod rose_calls {
+    use std::time::Duration;
+
+    use bytes::Bytes;
+    use packet_api::v1;
+
+    use crate::packet::double::{Double, Recorder, serve_at};
+    use crate::packet::{Arrival, Handle, Received};
+    use crate::types::port;
+    use crate::types::rose::Address;
+    use crate::types::station::testing::id;
+    use crate::wire::Settings;
+    use crate::wire::ax25::NeighborLinked;
+    use crate::wire::calls::{Bind, Rose};
+    use crate::wire::link::{Link, Medium};
+    use crate::wire::rose::{self, Identifiers, Path, Station, UserData};
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    async fn client(double: Double) -> Handle {
+        let address = serve_at(double).await;
+        Handle::register(crate::dial::dial(&address).await.unwrap()).await.unwrap()
+    }
+
+    fn at(digits: &str) -> Station {
+        Station { address: Address::parse_str(digits).unwrap(), ax25: id("IP") }
+    }
+
+    fn name() -> rose::Name {
+        rose::Name { station: at("2403110100"), identifiers: Identifiers::new([0xCC]) }
+    }
+
+    fn through() -> NeighborLinked {
+        let link = Link {
+            port: port::Name::parse("vhf").unwrap(),
+            medium: Medium::Wire,
+            bit_rate: 1200,
+            largest_frame: 256,
+        };
+        NeighborLinked { neighbor: id("W1AW"), link }
+    }
+
+    fn established() -> rose::Established {
+        rose::Established {
+            remote: at("2403110200"),
+            local: at("2403110100"),
+            lci: 1,
+            largest_packet: 32_639,
+            through: through(),
+        }
+    }
+
+    fn user_data() -> UserData {
+        UserData::new(Bytes::from_static(&[0xCC])).unwrap()
+    }
+
+    async fn bound(recorder: &Recorder, client: &Handle) -> crate::packet::Endpoint<Rose> {
+        recorder.rose_circuits_as(Some(established()));
+        client.bind::<Rose>(Bind { name: name(), backlog: None, answer_time: None }).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_rose_bind_lists_its_identifiers() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        bound(&recorder, &client).await;
+        let bind = Bind::<Rose> { name: name(), backlog: None, answer_time: None };
+        let asked =
+            v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Rose(bind.into())) };
+        assert_eq!(recorder.binds(), vec![asked]);
+    }
+
+    #[tokio::test]
+    async fn a_rose_connect_is_recorded_with_its_user_data_and_carries() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let endpoint = bound(&recorder, &client).await;
+        let dial = rose::Dial {
+            destination: Address::parse_str("2403110200").unwrap(),
+            called: Some(id("IP")),
+            via: Path::DIRECT,
+            options: Settings::default(),
+            user_data: user_data(),
+        };
+        let circuit = endpoint.dial(dial.clone()).await.unwrap().connected().await.unwrap();
+        let connects = recorder.rose_connects();
+        assert_eq!(connects.len(), 1);
+        assert_eq!(connects[0].dial, Some(dial.into()));
+        circuit.send(Bytes::from_static(b"out")).await.unwrap();
+        let written = async {
+            while recorder.written(0).is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            recorder.written(0)
+        };
+        assert_eq!(
+            tokio::time::timeout(WAIT, written).await.unwrap(),
+            [Bytes::from_static(b"out")]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rose_ring_answered_carries_data_and_qualified_data() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let mut endpoint = bound(&recorder, &client).await;
+        let caller = rose::Caller {
+            remote: at("2403110200"),
+            local: at("2403110100"),
+            via: Path::DIRECT,
+            through: through(),
+            user_data: user_data(),
+        };
+        recorder.rings_rose(0, caller.clone());
+        let arrival = tokio::time::timeout(WAIT, endpoint.next()).await.unwrap();
+        let Some(Arrival::Ring(mut rung)) = arrival else { panic!("a ring") };
+        assert_eq!(rung.caller(), &caller);
+        let mut circuit = rung.answer(Settings::default()).await.unwrap();
+        assert_eq!(recorder.answers().len(), 1);
+        recorder.send_on(0, Bytes::from_static(b"in"));
+        let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
+        assert!(matches!(received, Received::Packet(packet) if packet == "in"));
+        recorder.qualified_on(0, Bytes::from_static(b"q"));
+        let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
+        assert!(matches!(received, Received::Qualified(packet) if packet == "q"));
+    }
+}
