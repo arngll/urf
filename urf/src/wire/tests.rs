@@ -336,6 +336,46 @@ fn a_live_option_out_of_range_is_told_apart_from_a_malformed_request() {
     );
 }
 
+fn x121() -> v1::rose::Address {
+    v1::rose::Address { dnic: "2403".to_owned(), number: "110100".to_owned() }
+}
+
+#[test]
+fn call_user_data_is_at_most_sixteen_octets() {
+    let dial = |length: usize| v1::rose::Dial {
+        destination: Some(x121()),
+        called: None,
+        via: vec![],
+        options: vec![],
+        user_data: Bytes::from(vec![0xCC; length]),
+    };
+    assert_eq!(rose::Dial::try_from(dial(16)).unwrap().user_data.len(), 16);
+    assert_eq!(
+        refused::<rose::Dial, _>(dial(17)),
+        named("user_data", "17 bytes is more than the 16 of call user data")
+    );
+}
+
+#[test]
+fn a_rose_name_lists_an_identifier_once() {
+    let name = |identifiers| v1::rose::Name {
+        address: Some(x121()),
+        ax25: Some(wire_id("IP", 0)),
+        identifiers,
+    };
+    let listed = rose::Name::try_from(name(vec![0xCD, 0xCC])).unwrap().identifiers.unwrap();
+    assert_eq!(listed.iter().collect::<Vec<_>>(), [0xCC, 0xCD]);
+    assert_eq!(rose::Name::try_from(name(vec![])).unwrap().identifiers, None);
+    assert_eq!(
+        refused::<rose::Name, _>(name(vec![0xCC, 0xCC])),
+        named("identifiers[1]", "0xCC is listed twice")
+    );
+    assert_eq!(
+        refused::<rose::Name, _>(name(vec![256])),
+        named("identifiers[0]", "256 is not 0 to 255")
+    );
+}
+
 #[test]
 fn a_rose_clear_carries_its_cause_and_diagnostic() {
     let ringing = v1::rose::Ringing { descriptor: Bytes::from_static(b"r") };
