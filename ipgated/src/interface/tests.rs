@@ -64,7 +64,7 @@ impl fib::Kernel for OnLink {
     }
 }
 
-struct Owning(Arc<Mutex<Vec<Ipv6Addr>>>);
+struct Owning(Arc<Mutex<Vec<Ipv6Addr>>>, Vec<Address>);
 
 impl fib::Kernel for Owning {
     async fn next_hop(&self, destination: std::net::IpAddr) -> io::Result<std::net::IpAddr> {
@@ -72,7 +72,7 @@ impl fib::Kernel for Owning {
     }
 
     async fn addresses(&self) -> io::Result<Vec<Address>> {
-        Ok(Vec::new())
+        Ok(self.1.clone())
     }
 
     async fn own_link_local(&self, address: Ipv6Addr) -> io::Result<()> {
@@ -864,12 +864,265 @@ async fn an_ipv6_interface_gives_its_device_the_link_local_of_its_address_at_128
     let address = serve_at(double).await;
     let (device, kernel) = Memory::new();
     let owned = Arc::new(Mutex::new(Vec::new()));
-    let parts =
-        Parts { device, kernel: Owning(owned.clone()), changes: Unchanging, clock: Stepped::new() };
+    let parts = Parts {
+        device,
+        kernel: Owning(owned.clone(), Vec::new()),
+        changes: Unchanging,
+        clock: Stepped::new(),
+    };
     let interface = ar6();
     let _handle = start(interface.name, interface.link, urf::dial::dial_lazy(&address), parts);
     let kz2x: Ipv6Addr = "fe80::48:edff:fe96:0".parse().unwrap();
     until(|| (*owned.lock().unwrap() == [kz2x]).then_some(())).await;
     assert_eq!(kernel.mtu(), Some(1280));
     assert_eq!(kernel.carrier(), Some(false));
+}
+
+fn here6() -> Ipv6Addr {
+    "2001:db8::1".parse().unwrap()
+}
+
+fn w1aw6() -> Ipv6Addr {
+    "2001:db8::9".parse().unwrap()
+}
+
+fn kz2x_local() -> Ipv6Addr {
+    "fe80::48:edff:fe96:0".parse().unwrap()
+}
+
+fn ours6() -> Vec<Address> {
+    vec![
+        Address { address: here6().into(), prefix: 64 },
+        Address { address: kz2x_local().into(), prefix: 64 },
+    ]
+}
+
+fn ar6_as(encapsulation: config::Encapsulation) -> config::Interface {
+    let mut interface = ar6();
+    if let config::Link::Arngll(arngll) = &mut interface.link {
+        let identifier = arngll.address.ham_addr().eui64().unwrap();
+        arngll.family = config::Family::Ipv6 { encapsulation, identifier };
+    }
+    interface
+}
+
+struct Changing(Option<Change>);
+
+impl fib::Changes for Changing {
+    async fn next(&mut self) -> Option<Change> {
+        match self.0.take() {
+            Some(change) => Some(change),
+            None => std::future::pending().await,
+        }
+    }
+}
+
+struct Running6 {
+    running: Running,
+    owned: Arc<Mutex<Vec<Ipv6Addr>>>,
+}
+
+async fn on_arngll6_with(
+    protocol: u32,
+    largest: u32,
+    encapsulation: config::Encapsulation,
+    change: Option<Change>,
+) -> (Running6, Recorder) {
+    let (double, recorder) = Double::recording();
+    recorder.ports_as(vec![uhf_carrying(protocol, largest)]);
+    let address = serve_at(double).await;
+    let (device, kernel) = Memory::new();
+    let owned = Arc::new(Mutex::new(Vec::new()));
+    let clock = Stepped::new();
+    let parts = Parts {
+        device,
+        kernel: Owning(owned.clone(), ours6()),
+        changes: Changing(change),
+        clock: clock.clone(),
+    };
+    let interface = ar6_as(encapsulation);
+    let handle = start(interface.name, interface.link, urf::dial::dial_lazy(&address), parts);
+    let running = Running { handle, kernel, clock };
+    until(|| (running.kernel.carriers().len() >= 2).then_some(())).await;
+    (Running6 { running, owned }, recorder)
+}
+
+async fn on_arngll6(protocol: u32, largest: u32) -> (Running, Recorder) {
+    let (running, recorder) =
+        on_arngll6_with(protocol, largest, config::Encapsulation::Plain, None).await;
+    (running.running, recorder)
+}
+
+fn on_air6(
+    destination: urf::wire::arngll::Destination,
+    acknowledge: bool,
+    payload: Bytes,
+) -> v1::SendPktRequest {
+    let send = urf::wire::arngll::Send {
+        port: port::Name::parse("uhf").unwrap(),
+        source: ham("KZ2X"),
+        destination,
+        relay: None,
+        acknowledge: Some(acknowledge),
+        payload,
+        mode: None,
+        protocol: urf::types::arngll::Protocol::new(5),
+    };
+    v1::SendPktRequest { packet: Some(v1::send_pkt_request::Packet::Arngll(send.into())) }
+}
+
+fn heard6(source: &str, payload: Bytes) -> urf::wire::arngll::Received {
+    urf::wire::arngll::Received {
+        port: port::Name::parse("uhf").unwrap(),
+        at: jiff::Timestamp::UNIX_EPOCH,
+        source: ham(source),
+        destination: urf::wire::arngll::Destination::Station(ham("KZ2X")),
+        relayed: None,
+        payload,
+        reception: None,
+        protocol: urf::types::arngll::Protocol::new(5),
+    }
+}
+
+fn echo6(to: Ipv6Addr) -> Bytes {
+    Bytes::from(urf::codec::ipv6::write(here6(), to, 64, 58, &[128, 0, 0, 0, 0, 1, 0, 1]))
+}
+
+fn v6_groups(groups: &[[u8; 7]]) -> Vec<v1::arngll::Group> {
+    groups.iter().map(|&group| urf::types::arngll::Group::Ipv6(group).into()).collect()
+}
+
+const ALL_NODES: [u8; 7] = [0, 0, 0, 0, 0, 0, 1];
+const SOLICITED_HERE: [u8; 7] = [0, 0, 1, 0xFF, 0, 0, 1];
+const SOLICITED_LOCAL: [u8; 7] = [0, 0, 1, 0xFF, 0x96, 0, 0];
+
+async fn solicited_and_advertised(running: &Running, recorder: &Recorder) {
+    use urf::codec::nd::{Advertisement, Message, Solicitation};
+    running.kernel.sends(echo6(w1aw6()));
+    let asking = Message::Solicitation(Solicitation { target: w1aw6(), link: Some(ham("KZ2X")) });
+    let solicitation = urf::codec::nd::write(here6(), "ff02::1:ff00:9".parse().unwrap(), &asking);
+    let group = urf::types::arngll::Group::Ipv6([0, 0, 1, 0xFF, 0, 0, 9]);
+    let to_group = urf::wire::arngll::Destination::Group(group);
+    assert_eq!(sent(recorder, 1).await, vec![on_air6(to_group, false, Bytes::from(solicitation))]);
+    let told = Message::Advertisement(Advertisement {
+        target: w1aw6(),
+        router: false,
+        solicited: true,
+        overrides: true,
+        link: Some(ham("W1AW")),
+    });
+    let advertisement = Bytes::from(urf::codec::nd::write(w1aw6(), here6(), &told));
+    recorder.hears_arngll(0, heard6("W1AW", advertisement));
+}
+
+#[tokio::test]
+async fn an_ipv6_echo_goes_after_a_solicitation_and_an_advertisement() {
+    let (running, recorder) = on_arngll6(5, 1500).await;
+    solicited_and_advertised(&running, &recorder).await;
+    let to = urf::wire::arngll::Destination::Station(ham("W1AW"));
+    assert_eq!(sent(&recorder, 2).await[1], on_air6(to, true, echo6(w1aw6())));
+}
+
+#[tokio::test]
+async fn an_ipv6_echo_to_a_link_local_of_arnce_form_goes_at_once() {
+    let (running, recorder) = on_arngll6(5, 1500).await;
+    let n6drc: Ipv6Addr = "fe80::5c:acff:fe70:f800".parse().unwrap();
+    running.kernel.sends(echo6(n6drc));
+    let to = urf::wire::arngll::Destination::Station(ham("N6DRC"));
+    assert_eq!(sent(&recorder, 1).await, vec![on_air6(to, true, echo6(n6drc))]);
+}
+
+#[tokio::test]
+async fn an_ipv6_interface_runs_at_1280_where_the_network_has_room() {
+    let (running, _recorder) = on_arngll6(5, 1500).await;
+    assert_eq!((running.kernel.mtu(), running.kernel.carrier()), (Some(1280), Some(true)));
+    let (running, _recorder) = on_arngll6(1, 1281).await;
+    assert_eq!((running.kernel.mtu(), running.kernel.carrier()), (Some(1280), Some(true)));
+}
+
+#[tokio::test]
+async fn an_ipv6_interface_has_no_carrier_where_1280_does_not_fit_or_6lowpan_is_needed() {
+    for (protocol, largest) in [(5, 1279), (1, 1280), (4, 1500), (6, 1500)] {
+        let (running, _recorder) = on_arngll6(protocol, largest).await;
+        assert_eq!(running.kernel.carriers(), [false, false], "{protocol} {largest}");
+    }
+    let sixlowpan = config::Encapsulation::Sixlowpan;
+    let (running, _recorder) = on_arngll6_with(1, 1500, sixlowpan, None).await;
+    assert_eq!(running.running.kernel.carriers(), [false, false]);
+}
+
+#[tokio::test]
+async fn an_ipv6_interface_names_all_nodes_and_its_solicited_node_groups() {
+    let (_running, recorder) = on_arngll6(5, 1500).await;
+    let groups = until(|| recorder.groups_set().first().cloned()).await;
+    assert_eq!(groups.groups, v6_groups(&[ALL_NODES, SOLICITED_HERE, SOLICITED_LOCAL]));
+}
+
+#[tokio::test]
+async fn an_mld_report_from_the_kernel_joins_its_group() {
+    let (running, recorder) = on_arngll6(5, 1500).await;
+    until(|| recorder.groups_set().first().cloned()).await;
+    let mut report = urf::codec::ipv6::write(
+        kz2x_local(),
+        "ff02::16".parse().unwrap(),
+        1,
+        58,
+        &[
+            143, 0, 0, 0, 0, 0, 0, 1, 4, 0, 0, 0, 0xFF, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0xFB,
+        ],
+    );
+    let length = report.len() - 40;
+    let upper = report[40..].to_vec();
+    let sum = {
+        let mut summed = [
+            &report[8..40],
+            &u32::try_from(length).unwrap().to_be_bytes()[..],
+            &[0, 0, 0, 58],
+            &upper,
+        ]
+        .concat();
+        if summed.len() % 2 == 1 {
+            summed.push(0);
+        }
+        let mut sum: u32 = summed.chunks(2).map(|w| u32::from(w[0]) << 8 | u32::from(w[1])).sum();
+        while sum > 0xFFFF {
+            sum = (sum & 0xFFFF) + (sum >> 16);
+        }
+        !(sum as u16)
+    };
+    report[42..44].copy_from_slice(&sum.to_be_bytes());
+    running.kernel.sends(Bytes::from(report));
+    let groups = until(|| recorder.groups_set().get(1).cloned()).await;
+    let mdns = [0, 0, 0, 0, 0, 0, 0xFB];
+    assert_eq!(groups.groups, v6_groups(&[ALL_NODES, mdns, SOLICITED_HERE, SOLICITED_LOCAL]));
+}
+
+#[tokio::test]
+async fn an_unacknowledged_ipv6_station_writes_address_unreachable() {
+    let (running, recorder) = on_arngll6(5, 1500).await;
+    recorder.acknowledges(false);
+    solicited_and_advertised(&running, &recorder).await;
+    let unreachable = urf::codec::ipv6::address_unreachable(w1aw6(), &echo6(w1aw6())).unwrap();
+    assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
+}
+
+#[tokio::test]
+async fn neighbor_discovery_the_kernel_writes_is_not_sent() {
+    use urf::codec::nd::{Message, Solicitation};
+    let (running, recorder) = on_arngll6(5, 1500).await;
+    let asking = Message::Solicitation(Solicitation { target: w1aw6(), link: None });
+    let kernels = urf::codec::nd::write(here6(), "ff02::1:ff00:9".parse().unwrap(), &asking);
+    running.kernel.sends(Bytes::from(kernels));
+    let n6drc: Ipv6Addr = "fe80::5c:acff:fe70:f800".parse().unwrap();
+    running.kernel.sends(echo6(n6drc));
+    let to = urf::wire::arngll::Destination::Station(ham("N6DRC"));
+    assert_eq!(sent(&recorder, 1).await, vec![on_air6(to, true, echo6(n6drc))]);
+}
+
+#[tokio::test]
+async fn the_link_local_is_given_again_when_the_devices_addresses_change() {
+    let plain = config::Encapsulation::Plain;
+    let (running, _recorder) = on_arngll6_with(5, 1500, plain, Some(Change::Addresses)).await;
+    until(|| (*running.owned.lock().unwrap() == [kz2x_local(), kz2x_local()]).then_some(())).await;
 }
