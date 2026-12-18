@@ -7,6 +7,7 @@ mod circuits;
 mod config;
 mod device;
 mod fib;
+mod groups;
 mod hosts;
 mod interface;
 mod lines;
