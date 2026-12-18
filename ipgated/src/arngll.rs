@@ -157,10 +157,18 @@ impl Carried for Ipv6Addr {
         };
         match nd::parse(&packet) {
             Ok(Some(message)) => Heard::Neighbor(neighbor(source, packet.src, message)),
-            Ok(None) => Heard::Packet(payload.clone()),
+            Ok(None) => unlinked(&payload),
             Err(_) => Heard::Unreadable,
         }
     }
+}
+
+fn unlinked(payload: &[u8]) -> Heard<Ipv6Addr> {
+    let stripped = nd::relink(payload, |link| match link {
+        nd::LinkLayer::Station(_) => None,
+        nd::LinkLayer::Ethernet(_) => Some(link),
+    });
+    stripped.map_or(Heard::Unreadable, |packet| Heard::Packet(Bytes::from(packet)))
 }
 
 pub(crate) fn solicited_node(of: Ipv6Addr) -> Ipv6Addr {
