@@ -427,6 +427,48 @@ fn the_providers_pids_are_not_a_clients() {
     assert_eq!(ClientPid::try_from(0xF0), Ok(ClientPid::TEXT));
 }
 
+fn wire_name(pids: Vec<u32>, peers: Vec<v1::ax25::Address>) -> v1::ax25::Name {
+    v1::ax25::Name {
+        station: Some(v1::ax25::Pattern { callsign: "KZ2X".to_owned(), ssid: Some(7) }),
+        ports: vec![],
+        pids,
+        peers,
+    }
+}
+
+#[test]
+fn a_name_lists_pids_and_never_the_providers() {
+    let name = ax25::Name::try_from(wire_name(vec![0xCD, 0xCC], vec![])).unwrap();
+    let pids: Vec<u8> = name.lists.unwrap().pids.iter().map(u8::from).collect();
+    assert_eq!(pids, [0xCC, 0xCD]);
+    assert_eq!(ax25::Name::try_from(wire_name(vec![], vec![])).unwrap().lists, None);
+    for (pid, owner) in [(0x01, "ROSE"), (0x08, "segmentation"), (0xCF, "NET/ROM")] {
+        assert_eq!(
+            refused::<ax25::Name, _>(wire_name(vec![pid], vec![])),
+            named("pids[0]", &format!("{pid:#04X} is the provider's ({owner})"))
+        );
+    }
+}
+
+#[test]
+fn a_name_lists_a_pid_once() {
+    assert_eq!(
+        refused::<ax25::Name, _>(wire_name(vec![0xCC, 0xCD, 0xCC], vec![])),
+        named("pids[2]", "0xCC is listed twice")
+    );
+}
+
+#[test]
+fn peers_are_named_only_with_pids() {
+    let w1aw = wire_id("W1AW", 5);
+    assert_eq!(
+        refused::<ax25::Name, _>(wire_name(vec![], vec![w1aw.clone()])),
+        named("peers", "the name lists no PID")
+    );
+    let name = ax25::Name::try_from(wire_name(vec![0xCC], vec![w1aw])).unwrap();
+    assert_eq!(name.lists.unwrap().peers, [id("W1AW-5")]);
+}
+
 #[test]
 fn a_version_is_not_assumed() {
     let effective = v1::ax25::Effective { version: 0, ..Default::default() };
