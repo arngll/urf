@@ -2714,6 +2714,7 @@ dependencies = [
  "proptest",
  "rtnetlink",
  "rustix 1.1.6",
+ "tempfile",
  "testkit",
  "tokio",
  "tonic",
