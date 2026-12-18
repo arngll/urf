@@ -641,3 +641,97 @@ async fn a_client_that_gives_up_on_an_acknowledgment_stops_the_sending() {
     assert!(station.switch.acks().is_empty());
     assert_eq!(station.vhf.try_iter().count(), 1);
 }
+
+fn heard_on(station: &Station, to: urf::types::arngll::HamAddr, payload: &[u8]) {
+    let info = FrameInfo::data(to, ham("N7LEM"), None);
+    let raw = info.with_ack_requested(false).to_vec(payload);
+    station.switch.route_frame_at(VHF, &raw, Some(reception()), Instant::now());
+}
+
+async fn received(events: &mut Events<v1::arngll::ListenEvent>) -> (Vec<u8>, Option<u32>) {
+    let arngll::ListenEvent::Received(packet) = arngll_event(events).await else {
+        panic!("not a packet");
+    };
+    (packet.payload.to_vec(), packet.protocol.map(Protocol::get))
+}
+
+async fn nothing_for(events: &mut Events<v1::arngll::ListenEvent>) {
+    let next = tokio::time::timeout(Duration::from_millis(50), events.next()).await;
+    assert!(next.is_err(), "{next:?}");
+}
+
+#[tokio::test]
+async fn a_frame_for_a_station_goes_to_the_endpoint_that_lists_its_protocol() {
+    let station = station();
+    let client = station.registered().await;
+    let mut ip = station.bind_arngll_listing(&client, ("KZ2X", "vhf"), &[], &[4]).await.unwrap();
+    let mut rest = station.bind_arngll(&client, "KZ2X", "vhf").await.unwrap();
+    heard_on(&station, ham("KZ2X"), &[0x04, b'i', b'p']);
+    assert_eq!(received(&mut ip).await, (b"ip".to_vec(), Some(4)));
+    nothing_for(&mut rest).await;
+}
+
+#[tokio::test]
+async fn a_frame_under_a_protocol_nobody_lists_goes_to_the_endpoint_that_lists_none() {
+    let station = station();
+    let client = station.registered().await;
+    let mut ip = station.bind_arngll_listing(&client, ("KZ2X", "vhf"), &[], &[4]).await.unwrap();
+    let mut rest = station.bind_arngll(&client, "KZ2X", "vhf").await.unwrap();
+    heard_on(&station, ham("KZ2X"), &[0x05, b'v', b'6']);
+    assert_eq!(received(&mut rest).await, (vec![0x05, b'v', b'6'], None));
+    nothing_for(&mut ip).await;
+}
+
+#[tokio::test]
+async fn a_frame_to_all_stations_goes_to_every_endpoint_that_lists_its_protocol_and_every_one_that_lists_none()
+ {
+    let station = station();
+    let client = station.registered().await;
+    let mut four = station.bind_arngll_listing(&client, ("KZ2X", "vhf"), &[], &[4]).await.unwrap();
+    let mut five = station.bind_arngll_listing(&client, ("NJ7P", "vhf"), &[], &[5]).await.unwrap();
+    let mut rest = station.bind_arngll(&client, "KZ2X", "vhf").await.unwrap();
+    heard_on(&station, urf::types::arngll::HamAddr::BROADCAST, &[0x04, b'i', b'p']);
+    assert_eq!(received(&mut four).await, (b"ip".to_vec(), Some(4)));
+    assert_eq!(received(&mut rest).await, (vec![0x04, b'i', b'p'], None));
+    nothing_for(&mut five).await;
+}
+
+#[tokio::test]
+async fn a_frame_to_a_group_goes_to_the_endpoints_that_named_it_and_list_its_protocol() {
+    let station = station();
+    let client = station.registered().await;
+    let group = Group::Ipv4([0, 0, 9]);
+    let to = arngll::Destination::Group(group).ham_addr();
+    let mut named =
+        station.bind_arngll_listing(&client, ("KZ2X", "vhf"), &[group], &[4]).await.unwrap();
+    let mut unnamed =
+        station.bind_arngll_listing(&client, ("NJ7P", "vhf"), &[], &[4]).await.unwrap();
+    let mut rest = station.bind_arngll_in(&client, "KZ2X", "vhf", &[group]).await.unwrap();
+    heard_on(&station, to, &[0x04, b'i', b'p']);
+    assert_eq!(received(&mut named).await, (b"ip".to_vec(), Some(4)));
+    assert_eq!(received(&mut rest).await, (vec![0x04, b'i', b'p'], None));
+    nothing_for(&mut unnamed).await;
+}
+
+#[tokio::test]
+async fn on_a_network_of_one_protocol_every_frame_is_that_protocols() {
+    let station = super::station_over(None, false, |vhf| vhf.carrying(4));
+    let client = station.registered().await;
+    let mut ip = station.bind_arngll_listing(&client, ("KZ2X", "vhf"), &[], &[4]).await.unwrap();
+    heard_on(&station, ham("KZ2X"), b"ip");
+    assert_eq!(received(&mut ip).await, (b"ip".to_vec(), Some(4)));
+}
+
+#[tokio::test]
+async fn a_frame_for_a_station_whose_protocol_nobody_there_takes_is_acknowledged_and_dropped() {
+    let station = station();
+    let client = station.registered().await;
+    let mut ip = station.bind_arngll_listing(&client, ("KZ2X", "vhf"), &[], &[4]).await.unwrap();
+    let info = FrameInfo::data(ham("KZ2X"), ham("N7LEM"), None);
+    let raw = info.with_ack_requested(true).to_vec(&[0x05, b'v', b'6']);
+    station.switch.route_frame_at(VHF, &raw, Some(reception()), Instant::now());
+    let sent = station.on_the_air().await;
+    let (ack, _) = FrameInfo::parse(&sent).unwrap();
+    assert_eq!(ack.frame_type(), FrameType::Ack);
+    nothing_for(&mut ip).await;
+}
