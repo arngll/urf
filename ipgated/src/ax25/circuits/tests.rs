@@ -15,9 +15,9 @@ const HERE: Ipv4Addr = Ipv4Addr::new(44, 0, 0, 1);
 const OURS: &[Ipv4Addr] = &[HERE];
 
 fn packet(mark: u8) -> Bytes {
-    let mut bytes = vec![0x45, 0, 0, 0x1D, 0, 1, 0, 0, 0x40, 0x11, 0, 0, 44, 0, 0, 1];
+    let mut bytes = vec![0x45, 0, 0, 0x1D, 0, mark, 0, 0, 0x40, 0x11, 0, 0, 44, 0, 0, 1];
     bytes.extend_from_slice(&[44, 0, 0, 9]);
-    bytes.extend_from_slice(&[0x30, 0x39, 0x00, 0x35, 0x00, 0x09, 0x00, 0x00, mark]);
+    bytes.extend_from_slice(&[0x30, 0x39, 0x00, 0x35, 0x00, 0x09, 0x00, 0x00, b'x']);
     Bytes::from(bytes)
 }
 
@@ -129,7 +129,7 @@ fn losing_the_endpoints_drops_every_circuit_and_what_waits_and_ignores_what_was_
     assert_eq!(circuits.connected(t0 + secs(1), w1aw()), vec![Action::Disconnect(w1aw())]);
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 enum Event {
     Packet(u8),
     Connected(u8),
@@ -232,7 +232,9 @@ impl Seen {
             Event::Tick => circuits.tick(now),
             Event::Lost => {
                 circuits.lost();
-                (self.dialing.clear(), self.up.clear(), self.closing.clear());
+                self.dialing.clear();
+                self.up.clear();
+                self.closing.clear();
                 vec![]
             }
             _ => vec![],

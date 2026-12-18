@@ -438,10 +438,12 @@ A `tap #true` in an interface makes its device a TAP device.
 | `arngll` | The ARNGLL side: the endpoint, packets under protocols 4, 5 and 6, groups |
 | `interface` | One interface's task and its `Handle`: it reads the device and the endpoints and drives the rest |
 
-`resolve` and `sixlowpan` are the functional core.  Each takes what
-happened (a packet from the device, a frame from the air, the time)
-and returns what to do (send this frame, write this packet, wait this
-long); neither opens anything nor reads a clock.  `device`, `fib`
+`resolve`, `sixlowpan` and the AX.25 side's table of circuits
+(`ax25::circuits`) are the functional core.  Each takes what happened
+(a packet from the device, a frame from the air, a call that connected
+or failed, the time) and returns what to do (send this frame, place
+this call, write this packet, wait this long); none opens anything or
+reads a clock.  `device`, `fib`
 and the four sides are the shell.
 
 ### The device

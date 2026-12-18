@@ -10,7 +10,7 @@ use urf::types::station;
 
 const ASK_EVERY: Duration = Duration::from_secs(5);
 const ASKS: u8 = 3;
-const UNREACHABLE_FOR: Duration = Duration::from_secs(60);
+pub(crate) const UNREACHABLE_FOR: Duration = Duration::from_secs(60);
 const ASK_AGAIN_AFTER: Duration = Duration::from_secs(20 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,8 +159,11 @@ impl Resolve {
 }
 
 fn unreachable(ours: &[Ipv4Addr], packet: &[u8]) -> Option<Action> {
-    let from = *ours.first()?;
-    urf::codec::ip::host_unreachable(from, packet).map(Action::Write)
+    host_unreachable(ours, packet).map(Action::Write)
+}
+
+pub(crate) fn host_unreachable(ours: &[Ipv4Addr], packet: &[u8]) -> Option<Vec<u8>> {
+    urf::codec::ip::host_unreachable(*ours.first()?, packet)
 }
 
 #[cfg(test)]

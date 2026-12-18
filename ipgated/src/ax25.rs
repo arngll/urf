@@ -144,6 +144,7 @@ fn read(received: ax25::Received) -> Heard {
     heard.unwrap_or(Heard::Unreadable)
 }
 
+#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod circuits;
 
 #[cfg(test)]
