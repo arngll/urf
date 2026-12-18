@@ -7,6 +7,7 @@ mod fib;
 #[cfg_attr(not(test), expect(dead_code))]
 mod hosts;
 mod interface;
+mod netrom;
 mod resolve;
 
 use anyhow::Context;
