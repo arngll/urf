@@ -530,6 +530,40 @@ async fn a_datagram_endpoint_is_bound_at_the_nodes_address_beside_the_stations_o
 }
 
 #[tokio::test]
+async fn a_datagram_is_sent_only_from_an_endpoint_that_lists_its_family_and_only_where_there_is_a_route()
+ {
+    let station = station_with(true, false);
+    let node =
+        crate::identity::NetromNode { address: id("NJ7P"), alias: Alias::new("OZARK").unwrap() };
+    let identity = crate::identity::Identity { netrom: Some(node), ..Default::default() };
+    station.stack.configure(None, identity).unwrap();
+    let (ipgated, other) = (station.registered().await, station.registered().await);
+    station.bind_datagrams(&ipgated, "NJ7P").await.unwrap();
+    let datagram = netrom::Send {
+        source: id("NJ7P"),
+        destination: id("W1AW"),
+        family: netrom::ClientFamily::IP,
+        info: Bytes::from_static(b"ip"),
+    };
+    let send = |client| {
+        let request = from(
+            client,
+            v1::SendPktRequest {
+                packet: Some(v1::send_pkt_request::Packet::Netrom(datagram.clone().into())),
+            },
+        );
+        station.service.send_pkt(request)
+    };
+    let refused = send(&other).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::SourceNotBound);
+    let refused = send(&ipgated).await.unwrap_err();
+    assert_eq!(
+        (reason(&refused), refused.message()),
+        (ErrorReason::RouteNotFound, "there is no route to W1AW")
+    );
+}
+
+#[tokio::test]
 async fn a_name_is_one_clients_until_it_closes_the_endpoint() {
     let station = station();
     let (one, two) = (station.registered().await, station.registered().await);

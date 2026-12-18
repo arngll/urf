@@ -1712,3 +1712,33 @@ fn a_connect_request_to_the_node_never_rings_a_datagram_endpoint() {
     assert_eq!(sent.len(), 1, "the call is refused as with no endpoint");
     assert_eq!(sent[0].transport().unwrap().0.opcode(), Opcode::ConnectAck);
 }
+
+#[test]
+fn a_datagram_is_sent_toward_its_node_by_the_route_there_is() {
+    let (mut router, small, _large, _frames) = test_router();
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let (attachment, session) = session::attach();
+    router.links.adopt(Via { id: call("VK2AAA"), port: small }, session, || None);
+    let ip = urf::wire::netrom::ClientFamily::IP;
+    assert_eq!(router.send_datagram(call("VK2AAA"), ip, Bytes::from_static(b"ip")), Ok(()));
+    assert_eq!(
+        netrom_frames_sent(&attachment),
+        vec![Frame::new(
+            NetworkHeader::new(call("NJ7P-1").into(), call("VK2AAA").into(), router.ttl),
+            &TransportHeader::datagram(urf::codec::netrom::header::Family::IP, 0, 0),
+            b"ip",
+        )]
+    );
+}
+
+#[test]
+fn a_datagram_to_a_node_with_no_route_is_refused() {
+    let (mut router, small, _large, _frames) = test_router();
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let (attachment, session) = session::attach();
+    router.links.adopt(Via { id: call("VK2AAA"), port: small }, session, || None);
+    let ip = urf::wire::netrom::ClientFamily::IP;
+    let refused = router.send_datagram(call("W1AW"), ip, Bytes::from_static(b"ip"));
+    assert_eq!(refused, Err(NotSent::NoRoute));
+    assert_eq!(netrom_frames_sent(&attachment), vec![]);
+}
