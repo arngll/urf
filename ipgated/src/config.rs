@@ -67,7 +67,7 @@ pub(crate) struct Arngll {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Family {
     Ipv4,
-    Ipv6(Encapsulation),
+    Ipv6 { encapsulation: Encapsulation, identifier: arngll::Eui64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,26 +244,31 @@ impl Arngll {
             port::Name::parse(&port).map_err(|why| invalid("port", &port, why.to_string()))?;
         let address = required(kdl_str(block, "address")?, "address")?;
         let address = ham(&address, "address")?;
-        let family = family(block)?;
+        let family = family(block, address)?;
         Ok(Self { port, address, family, neighbors: relays(block)? })
     }
 }
 
-fn family(block: &KdlDocument) -> Result<Family, Error> {
+fn family(block: &KdlDocument, address: arngll::Address) -> Result<Family, Error> {
     let family = required(kdl_str(block, "family")?, "family")?;
     let encapsulation = kdl_str(block, "encapsulation")?;
-    match (family.as_str(), encapsulation.as_deref()) {
-        ("ipv4", None) => Ok(Family::Ipv4),
+    let encapsulation = match (family.as_str(), encapsulation.as_deref()) {
+        ("ipv4", None) => return Ok(Family::Ipv4),
         ("ipv4", Some(said)) => {
-            Err(invalid("encapsulation", said, "only an ipv6 interface has one").into())
+            return Err(invalid("encapsulation", said, "only an ipv6 interface has one").into());
         }
-        ("ipv6", None | Some("6lowpan")) => Ok(Family::Ipv6(Encapsulation::Sixlowpan)),
-        ("ipv6", Some("plain")) => Ok(Family::Ipv6(Encapsulation::Plain)),
+        ("ipv6", None | Some("6lowpan")) => Encapsulation::Sixlowpan,
+        ("ipv6", Some("plain")) => Encapsulation::Plain,
         ("ipv6", Some(said)) => {
-            Err(invalid("encapsulation", said, "expected 6lowpan or plain").into())
+            return Err(invalid("encapsulation", said, "expected 6lowpan or plain").into());
         }
-        (other, _) => Err(invalid("family", other, "expected ipv4 or ipv6").into()),
-    }
+        (other, _) => return Err(invalid("family", other, "expected ipv4 or ipv6").into()),
+    };
+    let identifier = address
+        .ham_addr()
+        .eui64()
+        .ok_or_else(|| invalid("address", address, "has no ARNCE EUI-64 form, which IPv6 needs"))?;
+    Ok(Family::Ipv6 { encapsulation, identifier })
 }
 
 fn relays(block: &KdlDocument) -> Result<BTreeMap<arngll::Address, arngll::Address>, Error> {

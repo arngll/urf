@@ -3,6 +3,7 @@
 use proptest::prelude::*;
 
 use super::*;
+use crate::types::arngll::Group;
 
 fn ham(callsign: &str) -> HamAddr {
     HamAddr::try_from_callsign(callsign).unwrap()
@@ -53,6 +54,9 @@ fn twelve_characters_have_a_form_only_ending_one_to_four() {
         eui64([0xBA, 0x8B, 0x05, 0x0E, 0x89, 0x71, 0x18, 0xAE])
     );
     assert_eq!(ham("VI2BMARC50-X").eui64(), None);
+    let three = Eui64::from([0xCA, 0x8B, 0x05, 0x0E, 0x89, 0x71, 0x18, 0xAE]);
+    assert_eq!(ham("VI2BMARC50-3").eui64(), Some(three));
+    assert_eq!(three.ham_addr(), Some(ham("VI2BMARC50-3")));
     assert_eq!(ham("VI2BMARC50-1").eui48(), None);
 }
 
@@ -84,7 +88,6 @@ fn octets_that_are_no_form_read_as_no_address() {
     assert_eq!(Eui48::from([0x02, 0xFA, 0x01, 0x00, 0x00, 0x00]).ham_addr(), None);
     assert_eq!(Eui64::from([0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00, 0x00, 0x00]).ham_addr(), None);
     assert_eq!(Eui64::from([0x02, 0x06, 0x41, 0x00, 0x00, 0x06, 0x40, 0x00]).ham_addr(), None);
-    assert_eq!(Eui64::from([0xCA, 0x8B, 0x05, 0x0E, 0x89, 0x71, 0x18, 0xAE]).ham_addr(), None);
 }
 
 proptest! {

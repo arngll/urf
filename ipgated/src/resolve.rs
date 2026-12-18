@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeMap;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use urf::types::arngll;
 use urf::types::arp::{Operation, Packet};
 
 const ASK_EVERY: Duration = Duration::from_secs(5);
 const ASKS: u8 = 3;
 pub(crate) const UNREACHABLE_FOR: Duration = Duration::from_secs(60);
 const ASK_AGAIN_AFTER: Duration = Duration::from_secs(20 * 60);
+const LINK_LOCAL: u128 = 0xFE80 << 112;
+const PREFIX_BITS: u32 = 64;
+const UNIVERSAL: u64 = 0x02 << 56;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Action<H> {
@@ -191,6 +195,22 @@ impl<H: Copy + PartialEq> Resolve<H> {
             target,
         }))
     }
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) fn link_local(identifier: arngll::Eui64) -> Ipv6Addr {
+    let identifier = u64::from_be_bytes(identifier.octets()) ^ UNIVERSAL;
+    Ipv6Addr::from(LINK_LOCAL | u128::from(identifier))
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) fn station_at(address: Ipv6Addr) -> Option<arngll::Address> {
+    let bits = u128::from(address);
+    if bits >> PREFIX_BITS != LINK_LOCAL >> PREFIX_BITS {
+        return None;
+    }
+    let identifier = (bits as u64) ^ UNIVERSAL;
+    arngll::Eui64::from(identifier.to_be_bytes()).ham_addr().and_then(arngll::Address::of)
 }
 
 fn unreachable<H>(next_hop: Ipv4Addr, packet: &[u8]) -> Option<Action<H>> {

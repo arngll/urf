@@ -32,6 +32,7 @@ mod ham_char;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
 
+pub use eui::{Eui48, Eui64};
 pub use ham_addr::{Error as HamAddrError, Group, HamAddr, Kind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -417,7 +417,11 @@ find a host.
 
 For ARNGLL, `address` is the interface's HAM-64 address and `family`
 is `ipv4` or `ipv6`; two interfaces may share an address, one of each
-family.  A `neighbor` names the relay to reach a station through.
+family.  An `ipv6` interface's address must have an ARNCE EUI-64 form,
+which every address of eleven characters or fewer has, and one of
+twelve only when it ends in `1` to `4`; the configuration refuses any
+other, since the interface's link-local address is made of that form.
+A `neighbor` names the relay to reach a station through.
 `encapsulation` says how IPv6 goes out on a multi-protocol network,
 `6lowpan` by default or `plain`; a network of one protocol decides it
 for itself.
@@ -545,13 +549,12 @@ form of a HAM-64 address is not asked for: the station is read from
 it.  Any other address, link-local or not, is solicited.  So that this
 station's own link-local address can be read that way, ipgated gives
 the device that address, made from the interface's HAM-64 address, and
-turns off the kernel's own; this is the one address ipgated sets.
-ARNCE has no EUI-64 form for some addresses of twelve characters, and
-for an interface with such an address ipgated chooses an identifier
-that is no ARNCE form, so that no station reads another's address out
-of it.  An identifier made elsewhere may still read as a form by
-chance; a station read from an identifier that does not acknowledge is
-solicited before it is given up as unreachable.
+turns off the kernel's own; this is the one address ipgated sets.  An
+identifier reads as a station only when it is the one encoding ARNCE
+gives that station, so `N6DRC` is read from `fe80::5c:acff:fe70:f800`
+and from no other address.  An identifier made elsewhere may still read
+as a form by chance; a station read from an identifier that does not
+acknowledge is solicited before it is given up as unreachable.
 
 Router solicitations and advertisements, and MLD, are the kernel's and
 pass through as multicast packets.
@@ -842,7 +845,11 @@ follow, and each is the owner's to overrule.
 * **IPv6 interface identifiers.**  The ARNGLL specification does not
   say how a HAM-64 address becomes an identifier.  This design uses
   ARNCE's EUI-64 form, made into an identifier as RFC 4291 makes any
-  EUI-64.
+  EUI-64.  ARNCE gives no form to an address of twelve characters
+  that does not end in `1` to `4`, and the owner chose to refuse an
+  IPv6 interface at such an address rather than give it an identifier
+  that two stations might share, which nothing would notice, since
+  duplicate address detection does not run on a TUN device.
 * **Neighbor discovery.**  The specification cites RFC 6775 for
   protocol 6, whose registration needs border routers that ARNGLL does
   not yet define.  This design uses RFC 4861 for protocols 5 and 6
