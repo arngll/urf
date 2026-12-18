@@ -296,6 +296,27 @@ async fn a_packet_reaches_the_most_specific_endpoint_it_is_addressed_to_and_no_o
 }
 
 #[tokio::test]
+async fn a_packet_reaches_the_endpoint_that_lists_its_pid() {
+    let station = station();
+    let client = station.registered().await;
+    let text = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
+    let mut text = station.listen(&client, &text.endpoint).await.unwrap();
+    let pids = [0xCC, 0xCD].map(|pid| ax25::ClientPid::try_from(pid).unwrap());
+    let listed = ax25::Listed { pids: ax25::Pids::new(pids).unwrap(), peers: vec![] };
+    let name = ax25::Name { lists: Some(listed), ..ax25("KZ2X-7").name };
+    let ip = station.bind_ax25(&client, Bind { name, ..ax25("KZ2X-7") }).await.unwrap();
+    let mut ip = station.listen(&client, &ip.endpoint).await.unwrap();
+
+    let ui = |pid: u8, info| Frame::ui(id("KZ2X-7"), id("N7LEM"), &[], Pid::from(pid), info);
+    station.hears(&ui(0xCC, b"ip"));
+    station.hears(&ui(0xF0, b"text"));
+    let packet = heard_by(&mut ip).await;
+    assert_eq!((packet.pid, packet.info), (0xCC, Bytes::from_static(b"ip")));
+    let packet = heard_by(&mut text).await;
+    assert_eq!((packet.pid, packet.info), (0xF0, Bytes::from_static(b"text")));
+}
+
+#[tokio::test]
 async fn packets_are_dropped_uncounted_until_their_endpoint_is_listened_on() {
     let station = station();
     let client = station.registered().await;

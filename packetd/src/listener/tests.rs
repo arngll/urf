@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::session;
+use bytes::Bytes;
 use urf::types::station::testing::id;
 use urf_protocol::ax25::Modulus;
 
@@ -11,6 +12,13 @@ impl Arrivals {
         match self.0.try_recv() {
             Ok(Told::Arrived(Arrival::Call(call))) => Some(call),
             Ok(Told::Arrived(Arrival::Packet(_)) | Told::PortChanged(_)) | Err(_) => None,
+        }
+    }
+
+    fn try_packet(&self) -> Option<ax25::Received> {
+        match self.0.try_recv() {
+            Ok(Told::Arrived(Arrival::Packet(packet))) => Some(packet),
+            Ok(Told::Arrived(Arrival::Call(_)) | Told::PortChanged(_)) | Err(_) => None,
         }
     }
 
@@ -26,7 +34,17 @@ impl Arrivals {
 
 impl Listeners {
     pub(crate) fn open(&self, kind: Kind, address: Address, ports: Ports) -> (Id, Arrivals) {
-        let id = self.bind(kind, address, ports);
+        self.open_taking(kind, address, ports, Takes::Rest)
+    }
+
+    fn open_taking(
+        &self,
+        kind: Kind,
+        address: Address,
+        ports: Ports,
+        takes: Takes,
+    ) -> (Id, Arrivals) {
+        let id = self.bind(kind, address, ports, takes);
         (id, self.listen(id).expect("nobody else listens on it"))
     }
 
@@ -47,6 +65,93 @@ fn call_to(dialled: &str, port: port::Num) -> Incoming {
         session,
         on_layer3_link: false,
     }
+}
+
+fn only(pids: &[u8]) -> Takes {
+    Takes::Only(pids.iter().copied().collect())
+}
+
+fn ui(to: &str, pid: u8) -> ax25::Received {
+    ax25::Received {
+        port: port::Name::parse("vhf").unwrap(),
+        at: jiff::Timestamp::UNIX_EPOCH,
+        source: id("N7LEM"),
+        destination: id(to),
+        via: vec![],
+        pid,
+        command: true,
+        poll: false,
+        info: Bytes::from_static(b"ip"),
+        reception: None,
+    }
+}
+
+fn heard(arrivals: &Arrivals) -> Option<(station::Id, u8)> {
+    arrivals.try_packet().map(|packet| (packet.destination, packet.pid))
+}
+
+#[test]
+fn a_ui_frame_goes_to_the_endpoint_that_lists_its_pid() {
+    let listeners = Listeners::new();
+    let seven = Address::Station(id("KZ2X-7"));
+    let (_, text) = listeners.open(Kind::Ax25, seven, Ports::Every);
+    let (_, ip) = listeners.open_taking(Kind::Ax25, seven, Ports::Every, only(&[0xCC, 0xCD]));
+    listeners.deliver(ui("KZ2X-7", 0xCC), port::num(1));
+    assert_eq!(heard(&ip), Some((id("KZ2X-7"), 0xCC)));
+    assert_eq!(heard(&text), None);
+    listeners.deliver(ui("KZ2X-7", 0xF0), port::num(1));
+    assert_eq!(heard(&text), Some((id("KZ2X-7"), 0xF0)));
+    assert_eq!(heard(&ip), None);
+}
+
+#[test]
+fn the_pid_is_looked_at_before_the_address() {
+    let listeners = Listeners::new();
+    let any = Address::Callsign(id("KZ2X").callsign());
+    let (_, ip) = listeners.open_taking(Kind::Ax25, any, Ports::Every, only(&[0xCC]));
+    let (_, text) = listeners.open(Kind::Ax25, Address::Station(id("KZ2X-7")), Ports::Every);
+    listeners.deliver(ui("KZ2X-7", 0xCC), port::num(1));
+    assert_eq!(heard(&ip), Some((id("KZ2X-7"), 0xCC)));
+    assert_eq!(heard(&text), None);
+}
+
+#[test]
+fn a_ui_frame_whose_pid_is_listed_for_another_address_goes_to_the_endpoint_that_lists_none() {
+    let listeners = Listeners::new();
+    let qst = Address::Station(id("QST"));
+    let (_, ip) = listeners.open_taking(Kind::Ax25, qst, Ports::Every, only(&[0xCC]));
+    let (_, text) = listeners.open(Kind::Ax25, Address::Station(id("KZ2X-7")), Ports::Every);
+    listeners.deliver(ui("KZ2X-7", 0xCC), port::num(1));
+    assert_eq!(heard(&text), Some((id("KZ2X-7"), 0xCC)));
+    assert_eq!(heard(&ip), None);
+}
+
+#[test]
+fn a_ui_frame_under_a_pid_of_packetds_goes_to_the_endpoint_that_lists_none() {
+    let listeners = Listeners::new();
+    let (_, nodes) = listeners.open(Kind::Ax25, Address::Station(id("NODES")), Ports::Every);
+    listeners.deliver(ui("NODES", 0xCF), port::num(1));
+    assert_eq!(heard(&nodes), Some((id("NODES"), 0xCF)));
+}
+
+#[test]
+fn a_listed_endpoint_not_listened_on_keeps_its_pid_from_the_endpoint_that_lists_none() {
+    let listeners = Listeners::new();
+    let seven = Address::Station(id("KZ2X-7"));
+    let (_, text) = listeners.open(Kind::Ax25, seven, Ports::Every);
+    listeners.bind(Kind::Ax25, seven, Ports::Every, only(&[0xCC]));
+    listeners.deliver(ui("KZ2X-7", 0xCC), port::num(1));
+    assert_eq!(heard(&text), None);
+}
+
+#[test]
+fn a_call_rings_no_endpoint_that_lists_pids() {
+    let listeners = Listeners::new();
+    let seven = Address::Station(id("KZ2X-7"));
+    let (_, ip) = listeners.open_taking(Kind::Ax25, seven, Ports::Every, only(&[0xCC]));
+    assert_eq!(listeners.answers(id("KZ2X-7"), port::num(1)), Err(NotTaken::Refused));
+    assert!(listeners.offer(call_to("KZ2X-7", port::num(1))).is_err());
+    assert!(ip.try_take().is_none());
 }
 
 fn key_of(call: &Incoming) -> LinkKey {
