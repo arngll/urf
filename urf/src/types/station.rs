@@ -260,6 +260,8 @@ pub struct Id {
 }
 
 impl Id {
+    pub const QST: Self = Self { call: Callsign(*b"QST\0\0\0"), ssid: Ssid::S0 };
+
     pub fn new(call: Callsign, ssid: Ssid) -> Self {
         Self { call, ssid }
     }
