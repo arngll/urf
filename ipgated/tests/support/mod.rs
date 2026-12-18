@@ -25,11 +25,16 @@ until ip -o link show "$6" 2>/dev/null | grep -q LOWER_UP; do
 done
 ip addr add "$7" dev "$6" || exit 4
 [ -z "$4" ] || ip route add $4 || exit 4
+size=$8
+if [ "$size" -eq 0 ]; then
+  mtu=$(ip -o link show "$6" | sed -n 's/.* mtu \([0-9]*\) .*/\1/p')
+  size=$((mtu - 28))
+fi
 warm=0
-while [ "$warm" -lt "$9" ] && ! ping -c 1 -W 2 -s "$8" "$5" >/dev/null 2>&1; do
+while [ "$warm" -lt "$9" ] && ! ping -c 1 -W 2 -s "$size" "$5" >/dev/null 2>&1; do
   warm=$((warm + 1))
 done
-ping -c 5 -W 5 -s "$8" "$5"
+ping -c 5 -W 5 -M do -s "$size" "$5"
 "#;
 
 const NAMESPACE: [&str; 7] =
@@ -69,6 +74,13 @@ impl Drop for Answering {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+pub fn arngll_config(sessions: &Path, port: &str, address: &str) -> String {
+    format!(
+        "daemon {{\n    address unix \"{}\"\n}}\ninterface \"ar4\" {{\n    arngll {{\n        port \"{port}\"\n        address \"{address}\"\n        family \"ipv4\"\n    }}\n}}\n",
+        sessions.display()
+    )
 }
 
 pub fn rose_config(sessions: &Path, address: &str, hosts: &[(&str, &str)]) -> String {
