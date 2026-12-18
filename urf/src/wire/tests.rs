@@ -220,6 +220,76 @@ fn an_endpoint_with_an_open_ssid_advertises_nothing() {
     );
 }
 
+fn wire_family(family: u32, id: u32) -> v1::netrom::Family {
+    v1::netrom::Family { family, id }
+}
+
+fn datagram_name(
+    ssid: Option<u32>,
+    advertise: Vec<v1::netrom::Advertisement>,
+    families: Vec<v1::netrom::Family>,
+) -> v1::netrom::Name {
+    v1::netrom::Name {
+        station: Some(v1::ax25::Pattern { callsign: "KZ2X".to_owned(), ssid }),
+        advertise,
+        families,
+    }
+}
+
+#[test]
+fn a_name_that_lists_families_is_a_whole_address_and_advertises_nothing() {
+    let ip = || vec![wire_family(0x0C, 0x0C)];
+    let name = netrom::Name::try_from(datagram_name(Some(0), vec![], ip())).unwrap();
+    let netrom::Name::Datagrams { node, families } = name else { panic!("a datagram name") };
+    assert_eq!(node, id("KZ2X"));
+    assert_eq!(families.iter().collect::<Vec<_>>(), [netrom::ClientFamily::IP]);
+    assert_eq!(
+        refused::<netrom::Name, _>(datagram_name(None, vec![], ip())),
+        named("families", "the SSID is open")
+    );
+    let bbs = v1::netrom::Advertisement {
+        alias: Some(v1::netrom::Alias { alias: "BBS".to_owned() }),
+        quality: 200,
+    };
+    assert_eq!(
+        refused::<netrom::Name, _>(datagram_name(Some(0), vec![bbs], ip())),
+        named("advertise", "the name lists families")
+    );
+}
+
+#[test]
+fn the_providers_families_are_not_a_clients() {
+    for (id, which) in [(0x00, "L3RTT"), (0x01, "NRR")] {
+        let name = datagram_name(Some(0), vec![], vec![wire_family(0x00, id)]);
+        assert_eq!(
+            refused::<netrom::Name, _>(name),
+            named("families[0]", &format!("{which} is the provider's"))
+        );
+    }
+    let twice = datagram_name(Some(0), vec![], vec![wire_family(12, 12), wire_family(12, 12)]);
+    assert_eq!(refused::<netrom::Name, _>(twice), named("families[1]", "IP is listed twice"));
+    let wide = datagram_name(Some(0), vec![], vec![wire_family(256, 12)]);
+    assert_eq!(
+        refused::<netrom::Name, _>(wide),
+        named("families[0].family", "256 is not 0 to 255")
+    );
+}
+
+#[test]
+fn a_datagram_holds_two_hundred_and_thirty_six_octets() {
+    let send = |length: usize| v1::netrom::Send {
+        source: Some(wire_id("KZ2X", 0)),
+        destination: Some(wire_id("W1AW", 0)),
+        family: Some(wire_family(0x0C, 0x0C)),
+        info: Bytes::from(vec![0; length]),
+    };
+    assert_eq!(netrom::Send::try_from(send(236)).unwrap().info.len(), 236);
+    assert_eq!(
+        refused::<netrom::Send, _>(send(237)),
+        named("info", "237 bytes is more than the 236 of a datagram")
+    );
+}
+
 #[test]
 fn a_backlog_is_one_to_a_thousand_and_twenty_four() {
     let bind = |backlog| v1::ax25::Bind {
