@@ -20,6 +20,12 @@ impl Address {
     }
 }
 
+pub(crate) fn broadcast(destination: Ipv4Addr, ours: &[Address]) -> bool {
+    destination.is_broadcast()
+        || destination.is_multicast()
+        || ours.iter().any(|address| address.broadcast_is(destination))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Change {
     Routes,
