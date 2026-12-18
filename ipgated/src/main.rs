@@ -10,6 +10,7 @@ mod interface;
 mod lines;
 mod netrom;
 mod resolve;
+mod rose;
 
 use anyhow::Context;
 

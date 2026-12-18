@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: ISC
+
+use std::net::Ipv4Addr;
+use std::time::Duration;
+
+use bytes::Bytes;
+use packet_api::v1;
+use urf::packet::double::{Double, Recorder, serve_at};
+use urf::types::port;
+use urf::types::rose::Address;
+use urf::types::station::testing::id;
+use urf::wire::ax25::NeighborLinked;
+use urf::wire::calls::{Bind, Rose};
+use urf::wire::link::{Link, Medium};
+use urf::wire::rose::{self as wire, Identifiers, Path, Station, UserData};
+
+use super::*;
+
+fn here() -> Address {
+    Address::parse_str("2403110100").unwrap()
+}
+
+fn there() -> Address {
+    Address::parse_str("2403110200").unwrap()
+}
+
+fn ip_at(address: Address) -> Station {
+    Station { address, ax25: id("IP") }
+}
+
+fn through() -> NeighborLinked {
+    let link = Link {
+        port: port::Name::parse("vhf").unwrap(),
+        medium: Medium::Wire,
+        bit_rate: 1200,
+        largest_frame: 256,
+    };
+    NeighborLinked { neighbor: id("W1AW"), link }
+}
+
+fn established(largest_packet: u32) -> wire::Established {
+    wire::Established {
+        remote: ip_at(there()),
+        local: ip_at(here()),
+        lci: 1,
+        largest_packet,
+        through: through(),
+    }
+}
+
+fn ip() -> UserData {
+    UserData::new(Bytes::from_static(&[0xCC])).unwrap()
+}
+
+async fn side() -> (Side, Recorder) {
+    let (double, recorder) = Double::recording();
+    let address = serve_at(double).await;
+    let handle =
+        urf::packet::Handle::register(urf::dial::dial(&address).await.unwrap()).await.unwrap();
+    (Side::bind(handle, here()).await.unwrap(), recorder)
+}
+
+async fn next(side: &mut Side) -> Heard {
+    tokio::time::timeout(Duration::from_secs(5), side.next()).await.unwrap().unwrap()
+}
+
+async fn connected(largest_packet: u32) -> (Side, Recorder) {
+    let (mut side, recorder) = side().await;
+    recorder.rose_circuits_as(Some(established(largest_packet)));
+    side.connect(there());
+    assert_eq!(next(&mut side).await, Heard::Connected(there()));
+    (side, recorder)
+}
+
+fn ipv4(length: usize) -> Bytes {
+    let mut bytes = vec![0x45, 0, 0, 0x1D, 0, 1, 0, 0, 0x40, 0x11, 0, 0, 44, 0, 2, 1];
+    bytes.extend_from_slice(&Ipv4Addr::new(44, 0, 2, 20).octets());
+    bytes.resize(length, b'x');
+    Bytes::from(bytes)
+}
+
+#[tokio::test]
+async fn the_endpoint_is_ip_at_the_interfaces_address_listing_0xcc() {
+    let (_side, recorder) = side().await;
+    let name = wire::Name { station: ip_at(here()), identifiers: Identifiers::new([0xCC]) };
+    let bind = Bind::<Rose> { name, backlog: None, answer_time: None };
+    let asked = v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Rose(bind.into())) };
+    assert_eq!(recorder.binds(), vec![asked]);
+}
+
+#[tokio::test]
+async fn a_connect_calls_ip_at_the_address_with_user_data_0xcc() {
+    let (_side, recorder) = connected(32_639).await;
+    let dial = wire::Dial {
+        destination: there(),
+        called: Some(id("IP")),
+        via: Path::DIRECT,
+        options: urf::wire::Settings::default(),
+        user_data: ip(),
+    };
+    let connects = recorder.rose_connects();
+    assert_eq!(connects.len(), 1);
+    assert_eq!(connects[0].dial, Some(dial.into()));
+}
+
+#[tokio::test]
+async fn a_failed_connect_is_heard() {
+    let (mut side, recorder) = side().await;
+    recorder.rose_circuits_as(None);
+    side.connect(there());
+    assert_eq!(next(&mut side).await, Heard::Failed(there()));
+}
+
+#[tokio::test]
+async fn a_packet_is_one_write_and_one_past_the_largest_is_dropped() {
+    let (side, recorder) = connected(1500).await;
+    assert_eq!(side.write(there(), ipv4(1500)), Ok(()));
+    let written = async {
+        while recorder.written(0).is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        recorder.written(0)
+    };
+    let written = tokio::time::timeout(Duration::from_secs(5), written).await.unwrap();
+    assert_eq!(written, vec![ipv4(1500)]);
+    assert_eq!(side.write(there(), ipv4(1501)), Err(Refused::TooLong));
+    assert_eq!(side.write(here(), ipv4(40)), Err(Refused::Unsent));
+}
+
+#[tokio::test]
+async fn a_ring_is_answered_whoever_calls_and_carries() {
+    let (mut side, recorder) = side().await;
+    recorder.rose_circuits_as(Some(established(32_639)));
+    let caller = wire::Caller {
+        remote: ip_at(there()),
+        local: ip_at(here()),
+        via: Path::DIRECT,
+        through: through(),
+        user_data: ip(),
+    };
+    recorder.rings_rose(0, caller);
+    assert!(matches!(next(&mut side).await, Heard::Answered { from, .. } if from == there()));
+    recorder.send_on(0, ipv4(40));
+    assert_eq!(next(&mut side).await, Heard::Carried { from: there(), packet: ipv4(40) });
+}
+
+#[tokio::test]
+async fn qualified_data_and_what_is_not_ipv4_are_unreadable() {
+    let (mut side, recorder) = connected(32_639).await;
+    recorder.qualified_on(0, Bytes::from_static(b"q"));
+    assert_eq!(next(&mut side).await, Heard::Unreadable);
+    recorder.send_on(0, Bytes::from_static(&[0x60, 0, 0, 0]));
+    assert_eq!(next(&mut side).await, Heard::Unreadable);
+}
