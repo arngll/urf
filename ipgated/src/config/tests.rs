@@ -121,8 +121,8 @@ fn an_arp_entry_for_an_address_twice_is_refused() {
 }
 
 #[test]
-fn an_arngll_or_tap_interface_is_not_offered_yet() {
-    for block in ["arngll {\n    }", "tap #true"] {
+fn a_tap_interface_is_not_offered_yet() {
+    for block in ["tap #true"] {
         let other = format!("interface \"x0\" {{\n    {block}\n}}\n");
         assert!(error(&other).starts_with("configuration does not match the schema"), "{block}");
     }
@@ -231,4 +231,95 @@ fn a_bad_x121_address_is_refused() {
         error(&host),
         "interface rose host = \"240311\": ROSE address must be 10 digits, got 6"
     );
+}
+
+const AR4: &str = r#"interface "ar4" {
+    arngll {
+        port "uhf"
+        address "KZ2X"
+        family "ipv4"
+        neighbor "W1AW" relay="K1RLY"
+    }
+}
+"#;
+
+const AR6: &str = r#"interface "ar6" {
+    arngll {
+        port "uhf"
+        address "KZ2X"
+        family "ipv6"
+        encapsulation "6lowpan"
+    }
+}
+"#;
+
+fn ham(text: &str) -> urf::types::arngll::Address {
+    urf::types::arngll::Address::parse(text).unwrap()
+}
+
+#[test]
+fn the_designs_arngll_interfaces_parse() {
+    let uhf = port::Name::parse("uhf").unwrap();
+    let expected = vec![
+        Interface {
+            name: Name::new("ar4").unwrap(),
+            link: Link::Arngll(Arngll {
+                port: uhf.clone(),
+                address: ham("KZ2X"),
+                family: Family::Ipv4,
+                neighbors: BTreeMap::from([(ham("W1AW"), ham("K1RLY"))]),
+            }),
+        },
+        Interface {
+            name: Name::new("ar6").unwrap(),
+            link: Link::Arngll(Arngll {
+                port: uhf,
+                address: ham("KZ2X"),
+                family: Family::Ipv6(Encapsulation::Sixlowpan),
+                neighbors: BTreeMap::new(),
+            }),
+        },
+    ];
+    assert_eq!(parse(&format!("{AR4}{AR6}")).unwrap().interfaces, expected);
+}
+
+#[test]
+fn ipv6_goes_by_6lowpan_unless_the_interface_says_plain() {
+    let unsaid = AR6.replace("        encapsulation \"6lowpan\"\n", "");
+    let Link::Arngll(arngll) = &parse(&unsaid).unwrap().interfaces[0].link else {
+        panic!("ARNGLL")
+    };
+    assert_eq!(arngll.family, Family::Ipv6(Encapsulation::Sixlowpan));
+    let plain = AR6.replace("\"6lowpan\"", "\"plain\"");
+    let Link::Arngll(arngll) = &parse(&plain).unwrap().interfaces[0].link else { panic!("ARNGLL") };
+    assert_eq!(arngll.family, Family::Ipv6(Encapsulation::Plain));
+}
+
+#[test]
+fn what_an_arngll_interface_cannot_be_is_refused() {
+    let ipx = AR4.replace("\"ipv4\"", "\"ipx\"");
+    assert_eq!(error(&ipx), "interface arngll family = \"ipx\": expected ipv4 or ipv6");
+    let encapsulated =
+        AR4.replace("family \"ipv4\"", "family \"ipv4\"\n        encapsulation \"plain\"");
+    assert_eq!(
+        error(&encapsulated),
+        "interface arngll encapsulation = \"plain\": only an ipv6 interface has one"
+    );
+    let relayless = AR4.replace(" relay=\"K1RLY\"", "");
+    assert_eq!(error(&relayless), "missing interface arngll neighbor relay");
+    let twice = AR4.replace(
+        "neighbor \"W1AW\" relay=\"K1RLY\"",
+        "neighbor \"W1AW\" relay=\"K1RLY\"\n        neighbor \"W1AW\" relay=\"K2RLY\"",
+    );
+    assert_eq!(error(&twice), "interface arngll neighbor = \"W1AW\": named twice");
+}
+
+#[test]
+fn two_arngll_interfaces_of_one_family_at_one_address_on_one_port_are_refused() {
+    let again = AR4.replace("\"ar4\"", "\"ar5\"");
+    assert_eq!(
+        error(&format!("{AR4}{again}")),
+        "interface arngll address = \"KZ2X\": has an interface of that family on port uhf already"
+    );
+    assert_eq!(parse(&format!("{AR4}{AR6}")).unwrap().interfaces.len(), 2);
 }
