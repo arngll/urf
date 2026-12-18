@@ -3766,3 +3766,48 @@ fn text_on_a_peers_link_that_nobody_takes_is_dropped_and_the_link_stays() {
     assert!(!controls(&port_rx).iter().any(is_disc));
     assert!(matches!(lt.link, Link::Connected(_)));
 }
+
+fn disc_by(
+    lt: &mut LinkThread,
+    port_rx: &crossbeam_channel::Receiver<crate::port::Leaving>,
+    at: Instant,
+) -> bool {
+    assert!(lt.step(Woke::Timeout, at));
+    controls(port_rx).iter().any(is_disc)
+}
+
+fn hear_at(lt: &mut LinkThread, frame_tx: &FrameTx, frame: &Frame, at: Instant) {
+    frame_tx.send(frame).unwrap();
+    let woke = lt.wait(Duration::ZERO);
+    assert!(lt.step(woke, at));
+}
+
+#[test]
+fn a_link_held_for_a_peer_ends_after_five_quiet_minutes() {
+    let (mut lt, _frame_tx, port_rx) = peers_link();
+    let t0 = lt.timing.now;
+    assert!(!disc_by(&mut lt, &port_rx, t0 + Duration::from_secs(299)));
+    assert!(disc_by(&mut lt, &port_rx, t0 + Duration::from_secs(300)));
+}
+
+#[test]
+fn a_frame_under_a_listed_pid_keeps_a_peers_link() {
+    let (mut lt, frame_tx, port_rx) = peers_link();
+    let t0 = lt.timing.now;
+    let at = t0 + Duration::from_secs(200);
+    hear_at(&mut lt, &frame_tx, &i_frame_with(0, Pid::from(0xCC), b"ip"), at);
+    assert!(!disc_by(&mut lt, &port_rx, t0 + Duration::from_secs(499)));
+    assert!(disc_by(&mut lt, &port_rx, t0 + Duration::from_secs(500)));
+}
+
+#[test]
+fn a_peers_link_with_a_circuit_on_it_is_not_ended_by_the_quiet_time() {
+    let (mut lt, frame_tx, port_rx) = peers_link();
+    let t0 = lt.timing.now;
+    let calls = listing_at_nj7p(&lt, &[0xCC]);
+    let at = t0 + Duration::from_secs(100);
+    hear_at(&mut lt, &frame_tx, &i_frame_with(0, Pid::from(0xCC), b"ip"), at);
+    let (_, _circuit) = rung_under(&calls);
+    assert!(!disc_by(&mut lt, &port_rx, t0 + Duration::from_secs(300)));
+    assert!(!disc_by(&mut lt, &port_rx, t0 + Duration::from_secs(599)));
+}
