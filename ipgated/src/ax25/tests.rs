@@ -217,3 +217,150 @@ async fn the_side_finds_its_port() {
     let (side, _recorder) = side().await;
     assert_eq!(side.port().await.map(|port| port.largest_frame), Some(330));
 }
+
+fn established(remote: &str, largest_packet: u32) -> wire::Established {
+    wire::Established {
+        remote: id(remote),
+        local: id("KZ2X-7"),
+        via: Path::new(vec![]).unwrap(),
+        effective: wire::Effective {
+            version: Some(wire::Version::V2_0),
+            modulus: None,
+            window: 4,
+            n1: 256,
+            paclen: 256,
+            pid: 0xCC,
+            compression: false,
+        },
+        largest_packet,
+        link: urf::wire::link::Link {
+            port: vhf(),
+            medium: urf::wire::link::Medium::Wire,
+            bit_rate: 1200,
+            largest_frame: 256,
+        },
+    }
+}
+
+async fn connected(to: &str) -> (Side, Recorder) {
+    let (mut side, recorder) = side().await;
+    recorder.circuits_as(Some(established(to, 300)));
+    side.connect(id(to));
+    assert_eq!(next(&mut side).await, Heard::Connected(id(to)));
+    (side, recorder)
+}
+
+async fn until<T>(what: impl Fn() -> Option<T>) -> T {
+    let polled = async {
+        loop {
+            if let Some(found) = what() {
+                return found;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), polled).await.expect("in time")
+}
+
+fn ip_option() -> urf::wire::Settings<wire::Setting> {
+    urf::wire::Settings::new(vec![wire::Setting::Pid(ClientPid::IP)]).unwrap()
+}
+
+#[tokio::test]
+async fn a_connect_names_pid_0xcc_and_the_digipeaters_from_the_interfaces_endpoint() {
+    let (_side, recorder) = connected("N7LEM-1").await;
+    let dial = wire::Dial {
+        destination: id("N7LEM-1"),
+        ssid: None,
+        via: Path::new(vec![id("RELAY-1"), id("RELAY-2")]).unwrap(),
+        port: Some(vhf()),
+        mode: None,
+        options: ip_option(),
+    };
+    let connects = recorder.connects();
+    assert_eq!(connects.len(), 1);
+    assert_eq!(connects[0].dial, Some(dial.into()));
+    let here = Bytes::from_static(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1]);
+    assert_eq!(connects[0].endpoint, Some(v1::ax25::Endpoint { descriptor: here }));
+    assert_eq!(recorder.binds().len(), 2);
+}
+
+#[tokio::test]
+async fn a_failed_connect_is_heard() {
+    let (mut side, recorder) = side().await;
+    recorder.circuits_as(None);
+    side.connect(id("N7LEM-1"));
+    assert_eq!(next(&mut side).await, Heard::Failed(id("N7LEM-1")));
+}
+
+#[tokio::test]
+async fn a_packet_written_goes_on_the_circuit_and_one_past_the_largest_is_dropped() {
+    let (side, recorder) = connected("N7LEM-1").await;
+    let packet = ipv4(Ipv4Addr::new(44, 0, 0, 9));
+    assert_eq!(side.write(id("N7LEM-1"), packet.clone()), Ok(()));
+    assert_eq!(until(|| Some(recorder.written(0)).filter(|w| !w.is_empty())).await, vec![packet]);
+    let long = Bytes::from(vec![0x45; 301]);
+    assert_eq!(side.write(id("N7LEM-1"), long), Err(Dropped::TooLong));
+    let unconnected = ipv4(Ipv4Addr::new(44, 0, 0, 5));
+    assert_eq!(side.write(id("W1AW-5"), unconnected), Err(Dropped::Unsent));
+}
+
+#[tokio::test]
+async fn a_packet_on_a_circuit_is_heard_with_its_station() {
+    let (mut side, recorder) = connected("N7LEM-1").await;
+    let packet = ipv4(Ipv4Addr::new(44, 0, 0, 1));
+    recorder.send_on(0, packet.clone());
+    assert_eq!(next(&mut side).await, Heard::Carried { from: id("N7LEM-1"), packet });
+}
+
+#[tokio::test]
+async fn a_disconnect_closes_the_circuit() {
+    let (mut side, recorder) = connected("N7LEM-1").await;
+    side.disconnect(id("N7LEM-1"));
+    assert_eq!(next(&mut side).await, Heard::Closed(id("N7LEM-1")));
+    assert_eq!(recorder.disconnects(0), 1);
+}
+
+#[tokio::test]
+async fn a_circuit_the_far_end_closes_is_heard_closed() {
+    let (mut side, recorder) = connected("N7LEM-1").await;
+    recorder.close(0);
+    assert_eq!(next(&mut side).await, Heard::Closed(id("N7LEM-1")));
+}
+
+fn caller(pid: ClientPid) -> wire::Caller {
+    wire::Caller {
+        remote: id("W1AW-5"),
+        local: id("KZ2X-7"),
+        via: Path::new(vec![]).unwrap(),
+        link: established("W1AW-5", 300).link,
+        version: Some(wire::Version::V2_0),
+        rides_link: true,
+        pid,
+    }
+}
+
+#[tokio::test]
+async fn a_ring_under_0xcc_is_answered_with_pid_0xcc_and_carries() {
+    let (mut side, recorder) = side().await;
+    recorder.circuits_as(Some(established("W1AW-5", 300)));
+    recorder.rings(0, caller(ClientPid::IP));
+    assert_eq!(next(&mut side).await, Heard::Answered(id("W1AW-5")));
+    let answers = recorder.answers();
+    let Some(v1::answer_request::Protocol::Ax25(answer)) = &answers[0].protocol else {
+        panic!("an AX.25 answer");
+    };
+    let options: Vec<v1::ax25::Option> = ip_option().iter().cloned().map(Into::into).collect();
+    assert_eq!(answer.options, options);
+    let packet = ipv4(Ipv4Addr::new(44, 0, 0, 1));
+    recorder.send_on(0, packet.clone());
+    assert_eq!(next(&mut side).await, Heard::Carried { from: id("W1AW-5"), packet });
+}
+
+#[tokio::test]
+async fn a_ring_under_0xcd_is_rejected() {
+    let (_side, recorder) = side().await;
+    recorder.rings(0, caller(ClientPid::ARP));
+    until(|| (recorder.rejects().len() == 1).then_some(())).await;
+    assert_eq!(recorder.answers(), vec![]);
+}
