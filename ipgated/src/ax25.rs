@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bytes::Bytes;
 use tokio::sync::{mpsc, watch};
@@ -13,7 +13,7 @@ use urf::wire::calls::{Ax25, Bind};
 use urf::wire::link::Port;
 
 use crate::config::{self, Path};
-use line::{Line, Told};
+use crate::lines::{Line, Told, Unwritten};
 
 const IPV4: u8 = 4;
 
@@ -25,7 +25,7 @@ pub(crate) enum Heard {
     PortChanged(Port),
     Bound(bool),
     Connected(station::Id),
-    Answered(station::Id),
+    Answered { from: station::Id, circuit: u64 },
     Failed(station::Id),
     Carried { from: station::Id, packet: Bytes },
     Lost(station::Id),
@@ -47,9 +47,11 @@ pub(crate) struct Side {
     qst: Endpoint<Ax25>,
     here_bound: watch::Receiver<bool>,
     qst_bound: watch::Receiver<bool>,
-    lines: BTreeMap<station::Id, Line>,
-    told: mpsc::UnboundedSender<Told>,
-    telling: mpsc::UnboundedReceiver<Told>,
+    sending: BTreeMap<station::Id, Line>,
+    readers: BTreeMap<u64, Line>,
+    closing: BTreeSet<u64>,
+    told: mpsc::UnboundedSender<Told<station::Id>>,
+    telling: mpsc::UnboundedReceiver<Told<station::Id>>,
 }
 
 fn ip() -> Settings<ax25::Setting> {
@@ -81,8 +83,21 @@ impl Side {
         let qst = handle.bind::<Ax25>(named(station::Id::QST, &port, Vec::new())).await?;
         let (here_bound, qst_bound) = (here.bound(), qst.bound());
         let (told, telling) = mpsc::unbounded_channel();
-        let lines = BTreeMap::new();
-        Ok(Self { handle, port, config, here, qst, here_bound, qst_bound, lines, told, telling })
+        let (sending, readers, closing) = (BTreeMap::new(), BTreeMap::new(), BTreeSet::new());
+        Ok(Self {
+            handle,
+            port,
+            config,
+            here,
+            qst,
+            here_bound,
+            qst_bound,
+            sending,
+            readers,
+            closing,
+            told,
+            telling,
+        })
     }
 
     pub(crate) fn connect(&self, to: station::Id) {
@@ -109,15 +124,29 @@ impl Side {
     }
 
     pub(crate) fn write(&self, to: station::Id, packet: Bytes) -> Result<(), Dropped> {
-        self.lines.get(&to).ok_or(Dropped::Unsent)?.write(packet)
+        let line = self.sending.get(&to).ok_or(Dropped::Unsent)?;
+        line.write(packet).map_err(|unwritten| match unwritten {
+            Unwritten::TooLong => Dropped::TooLong,
+            Unwritten::Full => Dropped::Unsent,
+        })
+    }
+
+    pub(crate) fn adopt(&mut self, from: station::Id, circuit: u64) {
+        if let Some(line) = self.readers.remove(&circuit) {
+            self.sending.insert(from, line);
+        }
     }
 
     pub(crate) fn disconnect(&mut self, to: station::Id) {
-        self.lines.remove(&to);
+        if let Some(line) = self.sending.remove(&to) {
+            self.closing.insert(line.number());
+        }
     }
 
     pub(crate) fn lose_circuits(&mut self) {
-        self.lines.clear();
+        self.sending.clear();
+        self.readers.clear();
+        self.closing.clear();
     }
 
     fn via(&self, to: station::Id) -> Path {
@@ -137,27 +166,44 @@ impl Side {
         });
     }
 
-    fn told(&mut self, told: Told) -> Heard {
-        match told {
-            Told::Connected(to, line) => {
-                self.lines.insert(to, line);
-                Heard::Connected(to)
-            }
+    fn told(&mut self, told: Told<station::Id>) -> Option<Heard> {
+        Some(match told {
+            Told::Connected(to, line) => return self.connected(to, line),
             Told::Answered(from, line) => {
-                self.lines.insert(from, line);
-                Heard::Answered(from)
+                let circuit = line.number();
+                self.readers.insert(circuit, line);
+                Heard::Answered { from, circuit }
             }
             Told::Failed(to) => Heard::Failed(to),
             Told::Packet(from, packet) => match ipv4(&packet) {
                 Ok(()) => Heard::Carried { from, packet },
                 Err(_) => Heard::Unreadable,
             },
+            Told::Unreadable(_) => Heard::Unreadable,
             Told::Lost(from) => Heard::Lost(from),
-            Told::Closed(from) => {
-                self.lines.remove(&from);
-                Heard::Closed(from)
-            }
+            Told::Closed(from, circuit) => return self.closed(from, circuit),
+        })
+    }
+
+    fn connected(&mut self, to: station::Id, line: Line) -> Option<Heard> {
+        if self.sending.contains_key(&to) {
+            self.readers.insert(line.number(), line);
+            return None;
         }
+        self.sending.insert(to, line);
+        Some(Heard::Connected(to))
+    }
+
+    fn closed(&mut self, from: station::Id, circuit: u64) -> Option<Heard> {
+        if self.sending.get(&from).is_some_and(|line| line.number() == circuit) {
+            self.sending.remove(&from);
+            return Some(Heard::Closed(from));
+        }
+        if self.closing.remove(&circuit) {
+            return Some(Heard::Closed(from));
+        }
+        self.readers.remove(&circuit);
+        None
     }
 
     pub(crate) async fn send(&self, to: station::Id, packet: Bytes) -> Result<(), Dropped> {
@@ -215,7 +261,10 @@ impl Side {
                     changed.ok()?;
                     return Some(self.bound());
                 }
-                told = self.telling.recv() => return told.map(|told| self.told(told)),
+                told = self.telling.recv() => match self.told(told?) {
+                    Some(heard) => return Some(heard),
+                    None => continue,
+                },
             };
             match arrival {
                 Arrival::Packet(received) => return Some(read(received)),
@@ -235,8 +284,6 @@ fn read(received: ax25::Received) -> Heard {
     };
     heard.unwrap_or(Heard::Unreadable)
 }
-
-mod line;
 
 #[cfg(test)]
 mod tests;

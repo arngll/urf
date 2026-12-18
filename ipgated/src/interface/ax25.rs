@@ -68,7 +68,13 @@ impl Ax25 {
         let now = shell.now();
         let steered = match heard {
             Heard::Connected(to) => self.circuits.connected(now, to),
-            Heard::Answered(from) => self.circuits.answered(now, from).unwrap_or_default(),
+            Heard::Answered { from, circuit } => match self.circuits.answered(now, from) {
+                Some(released) => {
+                    self.side.adopt(from, circuit);
+                    released
+                }
+                None => Vec::new(),
+            },
             Heard::Failed(to) => {
                 let ours = shell.addresses().await.unwrap_or_default();
                 self.circuits.failed(now, &addresses(&ours), to)
@@ -100,7 +106,7 @@ impl Ax25 {
             Heard::Lost(_) => shell.count(Why::Lost),
             Heard::Bound(_)
             | Heard::Connected(_)
-            | Heard::Answered(_)
+            | Heard::Answered { .. }
             | Heard::Failed(_)
             | Heard::Closed(_)
             | Heard::Carried { .. } => {}

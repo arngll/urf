@@ -7,6 +7,7 @@ mod device;
 mod fib;
 mod hosts;
 mod interface;
+mod lines;
 mod netrom;
 mod resolve;
 

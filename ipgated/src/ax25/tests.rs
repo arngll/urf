@@ -377,7 +377,7 @@ async fn a_circuit_answered_while_one_is_up_is_read_and_both_stay() {
     let packet = ipv4(Ipv4Addr::new(44, 0, 0, 9));
     assert_eq!(side.write(id("N7LEM-1"), packet.clone()), Ok(()));
     assert_eq!(until(|| Some(recorder.written(0)).filter(|w| !w.is_empty())).await, vec![packet]);
-    assert_eq!(recorder.written(1), vec![]);
+    assert_eq!(recorder.written(1), Vec::<Bytes>::new());
     let heard = ipv4(Ipv4Addr::new(44, 0, 0, 1));
     recorder.send_on(1, heard.clone());
     assert_eq!(next(&mut side).await, Heard::Carried { from: id("N7LEM-1"), packet: heard });
