@@ -110,7 +110,7 @@ fn loopback(name: &Loopback) -> String {
             format!("loopback netrom {}", Pattern { callsign: *callsign, ssid: None })
         }
         Loopback::Rose(at) => {
-            format!("loopback rose {} at {}", at.ax25, at.address.hyphenated())
+            format!("loopback rose {} at {}", at.station.ax25, at.station.address.hyphenated())
         }
     }
 }

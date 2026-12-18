@@ -185,7 +185,7 @@ async fn each_bound_name_has_a_loopback_route_until_it_is_closed() {
     let bound = station.bind_ax25(&client, asked).await.unwrap();
     station.bind_netrom(&client, "KZ2X-8", &["CHAT"]).await.unwrap();
     let at = rose::Station { address: X121::parse_str("2043651001").unwrap(), ax25: id("KZ2X") };
-    let asked = Bind::<Rose> { name: at, backlog: None, answer_time: None };
+    let asked = Bind::<Rose> { name: rose::Name::new(at), backlog: None, answer_time: None };
     station.bind(&client, v1::bind_request::Protocol::Rose(asked.into())).await.unwrap();
 
     let advertise = vec![netrom::Advertisement { alias: alias("CHAT"), quality: quality(200) }];
@@ -194,9 +194,9 @@ async fn each_bound_name_has_a_loopback_route_until_it_is_closed() {
     let expected = Routes {
         destinations: vec![],
         rose: vec![],
-        loopback: vec![Loopback::Ax25(on_vhf), chat.clone(), Loopback::Rose(at)],
+        loopback: vec![Loopback::Ax25(on_vhf), chat.clone(), Loopback::Rose(rose::Name::new(at))],
     };
     assert_eq!(station.routes(&reader).await, expected);
     station.close_ax25(&client, &bound.endpoint).await.unwrap();
-    assert_eq!(station.routes(&reader).await.loopback, [chat, Loopback::Rose(at)]);
+    assert_eq!(station.routes(&reader).await.loopback, [chat, Loopback::Rose(rose::Name::new(at))]);
 }

@@ -258,6 +258,7 @@ impl Args {
                     destination: rose::Address::parse(&station)?,
                     called: self.to_call.as_deref().map(id).transpose()?,
                     via: x25::Path::DIRECT,
+                    user_data: x25::UserData::default(),
                     options: Settings::default(),
                 },
             },

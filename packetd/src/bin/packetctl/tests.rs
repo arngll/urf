@@ -173,7 +173,10 @@ fn the_routes_are_the_nodes_the_rose_routes_and_the_names_bound_here() {
     let bound = vec![
         Loopback::Ax25(ax25::Name::new(id("KZ2X-7").into(), vec![vhf()])),
         Loopback::Netrom(netrom::Name::Station { id: id("KZ2X"), advertise: vec![] }),
-        Loopback::Rose(rose::Station { address: to_31().prefix, ax25: id("KZ2X") }),
+        Loopback::Rose(rose::Name::new(rose::Station {
+            address: to_31().prefix,
+            ax25: id("KZ2X"),
+        })),
     ];
     let routes =
         Routes { destinations: vec![node, nameless], rose: vec![to_31()], loopback: bound };

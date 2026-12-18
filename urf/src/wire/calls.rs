@@ -85,7 +85,7 @@ impl Protocol for Netrom {
 }
 
 impl Protocol for Rose {
-    type Name = rose::Station;
+    type Name = rose::Name;
     type Packet = Never;
     type Setting = rose::Setting;
     type Source = rose::Station;

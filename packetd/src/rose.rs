@@ -1228,7 +1228,7 @@ impl Rose {
     /// Place a call for the session server, from this node under the
     /// `user` it names.
     fn connect(&mut self, from: Station, dial: Dial, attachment: Attachment) {
-        let Dial { destination, called, via, options } = dial;
+        let Dial { destination, called, via, options, .. } = dial;
         self.place(
             Placing {
                 called: Party {

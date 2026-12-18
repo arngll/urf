@@ -114,7 +114,7 @@ impl Handle {
         user: station::Id,
         dial: rose::Dial,
     ) -> Result<Circuit<Rose>, NotConnected<Rose>> {
-        self.call::<Rose>(self.rose_station(user).await?, dial).await
+        self.call::<Rose>(rose::Name::new(self.rose_station(user).await?), dial).await
     }
 
     pub async fn dial<P: Calls>(&self, from: P::Name, dial: P::Dial) -> Result<Dialing<P>, Error> {

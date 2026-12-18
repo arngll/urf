@@ -46,6 +46,7 @@ message Option {
 message Name {
   Address address = 1;
   packet.v1.ax25.Address ax25 = 2;
+  repeated uint32 identifiers = 3;
 }
 
 message Dial {
@@ -54,6 +55,7 @@ message Dial {
   optional packet.v1.ax25.Address called = 2;
   repeated packet.v1.ax25.Address via = 3;  // digipeater facility, 0-6
   repeated Option options = 4;
+  bytes user_data = 5;
 }
 
 message Progress {
@@ -67,6 +69,7 @@ message Caller {
   Station local = 2;
   repeated packet.v1.ax25.Address via = 3;
   packet.v1.ax25.NeighborLinked through = 4;
+  bytes user_data = 5;
 }
 
 message Established {

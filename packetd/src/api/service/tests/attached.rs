@@ -278,10 +278,11 @@ async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
         called: Some(id("KZ2X")),
         via: rose::Path::DIRECT,
         options: Settings::default(),
+        user_data: Default::default(),
     };
     let from = client.rose_station(id("N7LEM")).await.unwrap();
     assert_eq!(from, rose::Station { address: x121("2043651001"), ax25: id("N7LEM") });
-    let _dialing: Dialing<Rose> = client.dial(from, dial).await.unwrap();
+    let _dialing: Dialing<Rose> = client.dial(rose::Name::new(from), dial).await.unwrap();
     let (info, _circuit) = attached.called().await;
     assert_eq!((info.protocol, info.port), (Over::Rose, None));
     assert_eq!(info.remote, Address::X121(x121("2043651001")));
@@ -320,7 +321,7 @@ async fn the_station_answers_at_its_services_its_node_and_each_rose_address() {
         .rose
         .endpoints
         .into_iter()
-        .map(|of| (of.name.address.to_string(), of.name.ax25.to_string()))
+        .map(|of| (of.name.station.address.to_string(), of.name.station.ax25.to_string()))
         .collect();
     rose.sort();
     let at = |address: &str, call: &str| (address.to_owned(), call.to_owned());

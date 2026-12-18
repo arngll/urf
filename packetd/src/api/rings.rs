@@ -484,6 +484,7 @@ impl Rings for Rose {
             remote: rose::Station { address: calling, ax25: user },
             local: rose::Station { address: called, ax25 },
             via: path(via),
+            user_data: rose::UserData::default(),
             through: ax25::NeighborLinked {
                 neighbor,
                 link: link(Beneath::Neighbor(protocol::netrom::routing::Via {

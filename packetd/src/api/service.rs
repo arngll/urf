@@ -121,7 +121,7 @@ macro_rules! binds {
 binds! {
     Ax25 in ax25 by answer_calls: urf::wire::ax25::Name, ListenEvent<Ax25>, Bound<Ax25>;
     Netrom in netrom by answer_calls: netrom::Name, ListenEvent<Netrom>, Bound<Netrom>;
-    Rose in rose by answer_calls: rose::Station, ListenEvent<Rose>, Bound<Rose>;
+    Rose in rose by answer_calls: rose::Name, ListenEvent<Rose>, Bound<Rose>;
     Arngll in arngll by hear_packets: arngll::Name, arngll::ListenEvent, arngll::Bound;
 }
 
@@ -494,13 +494,13 @@ impl Service {
         if !self.0.stack.offers_rose() {
             return Err(not_offered("ROSE"));
         }
-        let rose::Station { address, ax25 } = bind.name;
+        let rose::Station { address, ax25 } = bind.name.station;
         let answers = Answers {
-            name: bind.name,
+            name: bind.name.clone(),
             address: Address::Rose { address, ax25 },
             ports: Ports::Every,
             takes: Takes::Rest,
-            names: vec![Name::Rose(bind.name)],
+            names: vec![Name::Rose(bind.name.station)],
         };
         let asked = (backlog(bind.backlog), bind.answer_time);
         Ok(self.answer_on(contact, &mut self.live(), answers, asked)?.0)

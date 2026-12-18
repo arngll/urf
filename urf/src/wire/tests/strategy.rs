@@ -497,9 +497,20 @@ impl Sample for Netrom {
     }
 }
 
+fn user_data() -> impl Strategy<Value = rose::UserData> {
+    prop::collection::vec(any::<u8>(), 0..=16)
+        .prop_map(|data| rose::UserData::new(data.into()).unwrap())
+}
+
 impl Sample for Rose {
-    fn name() -> BoxedStrategy<rose::Station> {
-        rose_station().boxed()
+    fn name() -> BoxedStrategy<rose::Name> {
+        let identifiers = prop::option::of(
+            prop::collection::btree_set(any::<u8>(), 1..4)
+                .prop_map(|listed| rose::Identifiers::new(listed).unwrap()),
+        );
+        (rose_station(), identifiers)
+            .prop_map(|(station, identifiers)| rose::Name { station, identifiers })
+            .boxed()
     }
 
     fn setting() -> BoxedStrategy<rose::Setting> {
@@ -521,10 +532,17 @@ impl Sample for Rose {
     }
 
     fn dial() -> BoxedStrategy<rose::Dial> {
-        (rose_address(), prop::option::of(any_id()), via(), any_settings(Self::setting()))
-            .prop_map(|(destination, called, via, options)| rose::Dial {
+        (
+            rose_address(),
+            prop::option::of(any_id()),
+            via(),
+            any_settings(Self::setting()),
+            user_data(),
+        )
+            .prop_map(|(destination, called, via, options, user_data)| rose::Dial {
                 destination,
                 called,
+                user_data,
                 via,
                 options,
             })
@@ -536,8 +554,14 @@ impl Sample for Rose {
     }
 
     fn caller() -> BoxedStrategy<rose::Caller> {
-        (rose_station(), rose_station(), via(), neighbor_linked())
-            .prop_map(|(remote, local, via, through)| rose::Caller { remote, local, via, through })
+        (rose_station(), rose_station(), via(), neighbor_linked(), user_data())
+            .prop_map(|(remote, local, via, through, user_data)| rose::Caller {
+                remote,
+                local,
+                via,
+                through,
+                user_data,
+            })
             .boxed()
     }
 

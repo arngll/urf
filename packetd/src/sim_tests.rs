@@ -728,6 +728,7 @@ impl Run {
                     called: Some(nj7p),
                     via: urf::wire::rose::Path::DIRECT,
                     options: urf::wire::Settings::default(),
+                    user_data: Default::default(),
                 };
                 let from = urf::wire::rose::Station { address: x121("N7LEM"), ax25: n7lem };
                 rose.connect(from, dial).expect("ROSE runs")

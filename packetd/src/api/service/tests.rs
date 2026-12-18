@@ -1214,8 +1214,8 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
     let mut station = station_with(false, true);
     let client = station.registered().await;
     let address = X121::parse_str("2043651001").unwrap();
-    let name = rose::Station { address, ax25: id("KZ2X-7") };
-    let asked = Bind::<Rose> { name, backlog: None, answer_time: None };
+    let name = rose::Name::new(rose::Station { address, ax25: id("KZ2X-7") });
+    let asked = Bind::<Rose> { name: name.clone(), backlog: None, answer_time: None };
     let bound = station.bind(&client, v1::bind_request::Protocol::Rose(asked.into())).await;
     let Ok(v1::bound::Protocol::Rose(bound)) = bound else { panic!("bound {bound:?}") };
     let request = from(&client, v1::rose::ListenRequest { endpoint: bound.endpoint });
@@ -1237,9 +1237,10 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
     let ring: Ring<Rose> = rung(&mut events).await;
     let expected = rose::Caller {
         remote: rose::Station { address: calling, ax25: id("VK2DOT") },
-        local: name,
+        local: name.station,
         via: Via::new(vec![id("W7BBB")]).unwrap(),
         through: ax25::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
+        user_data: Default::default(),
     };
     assert_eq!(ring.caller, expected);
     assert_eq!(station.answers.recv().await.unwrap().0, Duration::from_secs(60));
@@ -1364,8 +1365,8 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
     let client = station.registered().await;
     let address = X121::parse_str("2043651001").unwrap();
     let calling = X121::parse_str("3100201002").unwrap();
-    let name = rose::Station { address, ax25: id("KZ2X-7") };
-    let asked = Bind::<Rose> { name, backlog: None, answer_time: None };
+    let name = rose::Name::new(rose::Station { address, ax25: id("KZ2X-7") });
+    let asked = Bind::<Rose> { name: name.clone(), backlog: None, answer_time: None };
     let bound = station.bind(&client, v1::bind_request::Protocol::Rose(asked.into())).await;
     let Ok(v1::bound::Protocol::Rose(bound)) = bound else { panic!("bound {bound:?}") };
     let request = from(&client, v1::rose::ListenRequest { endpoint: bound.endpoint });
@@ -1412,7 +1413,7 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
     let v1::answer_reply::Protocol::Rose(answered) = answered else { panic!("{answered:?}") };
     let expected = rose::Established {
         remote: rose::Station { address: calling, ax25: id("VK2DOT") },
-        local: name,
+        local: name.station,
         lci: 5,
         largest_packet: 32_639,
         through: ax25::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
@@ -1704,7 +1705,7 @@ impl Station {
     }
 
     async fn bind_rose(&self, client: &Client, name: rose::Station) -> Endpoint<Rose> {
-        let asked = Bind::<Rose> { name, backlog: None, answer_time: None };
+        let asked = Bind::<Rose> { name: rose::Name::new(name), backlog: None, answer_time: None };
         let bound = self.bind(client, v1::bind_request::Protocol::Rose(asked.into())).await;
         let Ok(v1::bound::Protocol::Rose(bound)) = bound else { panic!("bound {bound:?}") };
         Bound::<Rose>::try_from(bound).unwrap().endpoint
@@ -2068,6 +2069,7 @@ async fn a_rose_call_given_up_tells_the_called_station_the_cause() {
         called: Some(id("KZ2X-7")),
         via: Via::DIRECT,
         options: Settings::default(),
+        user_data: Default::default(),
     };
     let elsewhere = X121::parse_str("2043651009").unwrap();
     let source = rose::Station { address: elsewhere, ax25: id("N7LEM") };

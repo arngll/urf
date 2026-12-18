@@ -13,7 +13,7 @@ use std::time::Duration;
 use urf::packet::Closed;
 use urf::wire::ax25;
 use urf::wire::calls::{Bind, Cause, Rose};
-use urf::wire::rose::{Dial, Path};
+use urf::wire::rose::{Dial, Name, Path};
 use urf::wire::{Bounded, Settings};
 
 mod support;
@@ -33,10 +33,11 @@ async fn place_rose_call(sessions: &str, dst: &str, user: &str, called: &str) ->
         called: Some(station(called)),
         via: Path::DIRECT,
         options: Settings::default(),
+        user_data: Default::default(),
     };
     let client = support::client_at(sessions).await;
     let from = client.rose_station(station(user)).await.unwrap();
-    support::placed(client, (from, dial)).await
+    support::placed(client, (Name::new(from), dial)).await
 }
 
 fn every_call() -> Bind<Rose> {

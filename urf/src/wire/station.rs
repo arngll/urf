@@ -391,7 +391,7 @@ impl From<RouteRemove> for v1::RouteRemoveRequest {
 pub enum Loopback {
     Ax25(ax25::Name),
     Netrom(netrom::Name),
-    Rose(rose::Station),
+    Rose(rose::Name),
 }
 
 impl TryFrom<v1::Loopback> for Loopback {

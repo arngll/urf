@@ -123,8 +123,8 @@ impl Dials for Netrom {
 }
 
 impl Dials for Rose {
-    fn source(name: &rose::Station, _dial: &rose::Dial) -> Result<rose::Station, Malformed> {
-        Ok(*name)
+    fn source(name: &rose::Name, _dial: &rose::Dial) -> Result<rose::Station, Malformed> {
+        Ok(name.station)
     }
 
     fn progress(

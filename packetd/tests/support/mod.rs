@@ -113,7 +113,7 @@ pub fn ax25_listen(call: &str) -> Bind<Ax25> {
 }
 
 pub fn rose_listen(call: &str, address: &str) -> Bind<Rose> {
-    bind(x25::Station { address: x121(address), ax25: station(call) })
+    bind(x25::Name::new(x25::Station { address: x121(address), ax25: station(call) }))
 }
 
 /// A NET/ROM listener for `call`, advertised as `alias`.

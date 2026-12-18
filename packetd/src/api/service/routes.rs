@@ -84,7 +84,7 @@ impl Service {
         let live = self.live();
         let ax25 = live.ax25.all().map(|(_, open)| Loopback::Ax25(open.name.clone()));
         let netrom = live.netrom.all().map(|(_, open)| Loopback::Netrom(open.name.clone()));
-        let rose = live.rose.all().map(|(_, open)| Loopback::Rose(open.name));
+        let rose = live.rose.all().map(|(_, open)| Loopback::Rose(open.name.clone()));
         ax25.chain(netrom).chain(rose).collect()
     }
 

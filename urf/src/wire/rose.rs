@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
+use bytes::Bytes;
 use packet_api::v1;
 
 use super::ax25::{NeighborLinked, off_when_zero};
@@ -66,17 +68,102 @@ impl From<Station> for v1::rose::Station {
     }
 }
 
-impl TryFrom<v1::rose::Name> for Station {
-    type Error = Malformed;
+pub const USER_DATA_MOST: usize = 16;
 
-    fn try_from(name: v1::rose::Name) -> Result<Self, Malformed> {
-        Ok(Self { address: required(name.address, "address")?, ax25: required(name.ax25, "ax25")? })
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UserData(Bytes);
+
+impl UserData {
+    pub fn new(data: Bytes) -> Option<Self> {
+        (data.len() <= USER_DATA_MOST).then_some(Self(data))
+    }
+
+    fn parse(field: &str, data: Bytes) -> Result<Self, Malformed> {
+        let length = data.len();
+        Self::new(data).ok_or_else(|| {
+            Malformed::new(
+                field,
+                format!("{length} bytes is more than the {USER_DATA_MOST} of call user data"),
+            )
+        })
     }
 }
 
-impl From<Station> for v1::rose::Name {
-    fn from(name: Station) -> Self {
-        Self { address: Some(name.address.into()), ax25: Some(name.ax25.into()) }
+impl std::ops::Deref for UserData {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl From<UserData> for Bytes {
+    fn from(data: UserData) -> Self {
+        data.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Identifiers(BTreeSet<u8>);
+
+impl Identifiers {
+    pub fn new(identifiers: impl IntoIterator<Item = u8>) -> Option<Self> {
+        let identifiers: BTreeSet<u8> = identifiers.into_iter().collect();
+        (!identifiers.is_empty()).then_some(Self(identifiers))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = u8> + '_ {
+        self.0.iter().copied()
+    }
+
+    fn parse(wire: &[u32]) -> Result<Option<Self>, Malformed> {
+        let mut identifiers = BTreeSet::new();
+        for (at, &n) in wire.iter().enumerate() {
+            let place = format!("identifiers[{at}]");
+            let identifier = octet(&place, n)?;
+            if !identifiers.insert(identifier) {
+                return Err(Malformed::new(&place, format!("{identifier:#04X} is listed twice")));
+            }
+        }
+        Ok(Self::new(identifiers))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Name {
+    pub station: Station,
+    pub identifiers: Option<Identifiers>,
+}
+
+impl Name {
+    pub fn new(station: Station) -> Self {
+        Self { station, identifiers: None }
+    }
+}
+
+impl TryFrom<v1::rose::Name> for Name {
+    type Error = Malformed;
+
+    fn try_from(name: v1::rose::Name) -> Result<Self, Malformed> {
+        Ok(Self {
+            station: Station {
+                address: required(name.address, "address")?,
+                ax25: required(name.ax25, "ax25")?,
+            },
+            identifiers: Identifiers::parse(&name.identifiers)?,
+        })
+    }
+}
+
+impl From<Name> for v1::rose::Name {
+    fn from(name: Name) -> Self {
+        let identifiers =
+            name.identifiers.map_or_else(Vec::new, |listed| listed.iter().map(u32::from).collect());
+        Self {
+            address: Some(name.station.address.into()),
+            ax25: Some(name.station.ax25.into()),
+            identifiers,
+        }
     }
 }
 
@@ -197,6 +284,7 @@ pub struct Dial {
     pub called: Option<station::Id>,
     pub via: Path,
     pub options: Settings<Setting>,
+    pub user_data: UserData,
 }
 
 impl TryFrom<v1::rose::Dial> for Dial {
@@ -208,6 +296,7 @@ impl TryFrom<v1::rose::Dial> for Dial {
             called: optional(dial.called, "called")?,
             via: Path::parse("via", dial.via)?,
             options: Settings::parse("options", dial.options)?,
+            user_data: UserData::parse("user_data", dial.user_data)?,
         })
     }
 }
@@ -219,6 +308,7 @@ impl From<Dial> for v1::rose::Dial {
             called: dial.called.map(Into::into),
             via: dial.via.wire(),
             options: dial.options.wire(),
+            user_data: dial.user_data.into(),
         }
     }
 }
@@ -251,6 +341,7 @@ pub struct Caller {
     pub local: Station,
     pub via: Path,
     pub through: NeighborLinked,
+    pub user_data: UserData,
 }
 
 impl TryFrom<v1::rose::Caller> for Caller {
@@ -262,6 +353,7 @@ impl TryFrom<v1::rose::Caller> for Caller {
             local: required(caller.local, "local")?,
             via: Path::parse("via", caller.via)?,
             through: required(caller.through, "through")?,
+            user_data: UserData::parse("user_data", caller.user_data)?,
         })
     }
 }
@@ -273,6 +365,7 @@ impl From<Caller> for v1::rose::Caller {
             local: Some(caller.local.into()),
             via: caller.via.wire(),
             through: Some(caller.through.into()),
+            user_data: caller.user_data.into(),
         }
     }
 }

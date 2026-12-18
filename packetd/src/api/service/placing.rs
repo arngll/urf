@@ -244,6 +244,7 @@ impl Service {
             remote: rose::Station { address: dial.destination, ax25 },
             local,
             via: dial.via.clone(),
+            user_data: dial.user_data.clone(),
             through: through_loopback(node.ax25),
         };
         let link = link_of(&self.0.switch);

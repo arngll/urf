@@ -446,7 +446,9 @@ families, each the pair of octets a datagram carries where a circuit's
 frame carries its index and id; such an endpoint advertises no alias,
 takes datagrams of the families it lists, and takes no calls.  The
 families 0x00 0x00 and 0x00 0x01 are the provider's.
-A ROSE endpoint names an X.121 address and an AX.25 address.  An ARNGLL
+A ROSE endpoint names an X.121 address and an AX.25 address, and may
+list identifiers, each once: the first octet of the call user data of
+the calls it takes.  An ARNGLL
 endpoint names an address on a port, and any multicast groups whose
 packets it wants.  An endpoint always names a callsign; there is no
 endpoint for every callsign at once, since on a shared channel that
@@ -525,6 +527,8 @@ CONNECT ACK, and a ROSE CALL REQUEST without a CALL ACCEPTED.  The
 caller's own retransmissions of the call while it rings are the same
 call, not new ones.  (AN2)
 
+A ringing ROSE call shows the caller's call user data.
+
 The client then decides.  `Answer` completes the call, sending the
 protocol's acknowledgment, and returns `Connected` with the new
 circuit's descriptor and what was established; options given with
@@ -583,8 +587,10 @@ which is a port and a digipeater path, and a link mode, which is a
 modulation and a framing.  A NET/ROM call names its destination, either a
 node's address or an alias, and optionally the neighbor through which to
 send it.  A ROSE call names a destination address, optionally the AX.25
-address to call there, and optionally the digipeaters through which the
-switch at that address is to reach the station called.  Any of them may
+address to call there, optionally the digipeaters through which the
+switch at that address is to reach the station called, and up to
+sixteen octets of call user data, whose first octet says what the call
+carries.  Any of them may
 carry options for the circuit, each at most once.  An AX.25 call goes out
 on a port the endpoint is bound on.  (LC1, BN2)
 

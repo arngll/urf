@@ -128,6 +128,7 @@ fn dial(to: &str, called: station::Id) -> Dial {
         called: Some(called),
         via: urf::wire::rose::Path::DIRECT,
         options: urf::wire::Settings::default(),
+        user_data: Default::default(),
     }
 }
 
