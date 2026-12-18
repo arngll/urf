@@ -235,7 +235,7 @@ impl<V: Family> Arngll<V> {
         config: config::Arngll,
         tap: bool,
     ) -> Result<Self, urf::packet::Error> {
-        let tap = tap.then(|| Tap::new(config.address));
+        let tap = tap.then(|| Tap::new(config.address, BTreeMap::new()));
         let plain = matches!(
             config.family,
             config::Family::Ipv6 { encapsulation: Encapsulation::Plain, .. }

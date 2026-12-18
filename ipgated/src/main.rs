@@ -71,12 +71,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
             true => device::Kind::Tap(ethernet::own(&interface.link)),
             false => device::Kind::Tun,
         };
-        let carried = !interface.tap
-            || matches!(interface.link, config::Link::Ax25(_) | config::Link::Arngll(_));
         match open(&name, kind).await {
-            Ok(_) if !carried => {
-                tracing::error!("{name}: TAP is carried only on AX.25 and ARNGLL so far")
-            }
             Ok(parts) => {
                 let handle = interface::start(interface, channel.clone(), parts);
                 running.push((name, handle));

@@ -46,7 +46,10 @@ impl Ax25 {
     ) -> Result<Self, urf::packet::Error> {
         let side = Side::bind(handle, config.port.clone(), config.clone()).await?;
         let resolve = Resolve::new(config.arp.clone());
-        let (circuits, tap) = (Circuits::new(Crossing::Answered), tap.then(|| Tap::new(config.id)));
+        let (circuits, tap) = (
+            Circuits::new(Crossing::Answered),
+            tap.then(|| Tap::new(config.id, config.arp.clone())),
+        );
         Ok(Self { config, resolve, circuits, side, tap })
     }
 
@@ -81,12 +84,12 @@ impl Ax25 {
         payload: &[u8],
     ) {
         let Some(tap) = &self.tap else { return };
-        let Ok(header) = urf::codec::ip::parse(payload) else { return shell.count(Why::NotIpv4) };
-        let packet =
-            Bytes::copy_from_slice(&payload[..usize::from(header.length).min(payload.len())]);
+        let Some((to_ip, packet)) = ethernet::ipv4_of(payload) else {
+            return shell.count(Why::NotIpv4);
+        };
         let done = match tap.stations.bound(destination) {
             Bound::Station(to) if self.config.mode_to(to) == Mode::Vc => {
-                self.on_circuit(shell, to, header.dst, packet).await;
+                self.on_circuit(shell, to, to_ip, packet).await;
                 Ok(())
             }
             Bound::Station(to) => self.side.send(to, packet).await,
@@ -100,7 +103,7 @@ impl Ax25 {
         let Ok(asked) = urf::codec::arp::parse_ethernet(payload) else {
             return shell.count(Why::Unreadable);
         };
-        if let Some(answer) = self.fixed_answer(&asked) {
+        if let Some(answer) = self.tap.as_mut().and_then(|tap| tap.answer(&asked)) {
             return shell.write(&answer).await;
         }
         let on_air = self.tap.as_ref().and_then(|tap| ethernet::to_link(&tap.stations, &asked));
@@ -110,22 +113,6 @@ impl Ax25 {
             _ => self.side.ask(on_air).await,
         };
         sent(shell, done);
-    }
-
-    fn fixed_answer(&mut self, asked: &arp::Packet<[u8; 6]>) -> Option<Vec<u8>> {
-        let tap = self.tap.as_mut()?;
-        let fixed =
-            (asked.operation == Operation::Request).then(|| self.config.arp.get(&asked.target));
-        let mac = tap.stations.of(*fixed.flatten()?);
-        let told = arp::Packet {
-            operation: Operation::Reply,
-            sender_hardware: mac.0,
-            sender: asked.target,
-            target_hardware: Some(asked.sender_hardware),
-            target: asked.sender,
-        };
-        let written = urf::codec::arp::encode_ethernet(&told);
-        Some(Frame::write(Address(asked.sender_hardware), mac, Kind::Arp, &written))
     }
 
     async fn mtu(&self, shell: &mut impl Services) {

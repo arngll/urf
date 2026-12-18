@@ -10,6 +10,7 @@ use urf::types::rose::Address;
 use super::{Carry, Services, Why};
 use crate::circuits::{self, Circuits, Crossing};
 use crate::config;
+use crate::ethernet::{self, Bound, Frame, Kind, Tap};
 use crate::fib;
 use crate::hosts::{self, Hosts};
 use crate::rose::{Heard, Refused, Side};
@@ -20,16 +21,55 @@ pub(super) struct Rose {
     hosts: Hosts<Address>,
     circuits: Circuits<Address>,
     side: Side,
+    tap: Option<Tap<Address>>,
 }
 
 impl Rose {
     pub(super) async fn bind(
         handle: Handle,
         config: config::Rose,
+        tap: bool,
     ) -> Result<Self, urf::packet::Error> {
         let side = Side::bind(handle, config.address).await?;
+        let tap = tap.then(|| Tap::new(config.address, config.hosts.clone()));
         let (hosts, circuits) = (Hosts::new(config.hosts), Circuits::new(Crossing::Placed));
-        Ok(Self { hosts, circuits, side })
+        Ok(Self { hosts, circuits, side, tap })
+    }
+
+    async fn framed_arp(&mut self, shell: &mut impl Services, payload: &[u8]) {
+        let Ok(asked) = urf::codec::arp::parse_ethernet(payload) else {
+            return shell.count(Why::Unreadable);
+        };
+        if let Some(answer) = self.tap.as_mut().and_then(|tap| tap.answer(&asked)) {
+            shell.write(&answer).await;
+        }
+    }
+
+    async fn framed_ipv4(
+        &mut self,
+        shell: &mut impl Services,
+        destination: ethernet::Address,
+        payload: &[u8],
+    ) {
+        let Some(tap) = &self.tap else { return };
+        let Some((to_ip, packet)) = ethernet::ipv4_of(payload) else {
+            return shell.count(Why::NotIpv4);
+        };
+        match tap.stations.bound(destination) {
+            Bound::Station(to) => {
+                let steered = self.circuits.packet(shell.now(), to, to_ip, packet);
+                self.steer(shell, steered).await;
+            }
+            Bound::Everyone => shell.count(Why::NoBroadcast),
+            Bound::Nobody => shell.count(Why::Unrouted),
+        }
+    }
+
+    async fn carried(&mut self, shell: &mut impl Services, from: Address, packet: &[u8]) {
+        match &mut self.tap {
+            Some(tap) => shell.write(&tap.framed_from(from, Kind::Ipv4, packet)).await,
+            None => shell.write(packet).await,
+        }
     }
 
     async fn act(&mut self, shell: &mut impl Services, actions: Vec<hosts::Action<Address>>) {
@@ -54,6 +94,7 @@ impl Rose {
                     Err(Refused::Unsent) => shell.count(Why::Unsent),
                 },
                 circuits::Action::Disconnect(to) => self.side.disconnect(to),
+                circuits::Action::Write(_) if self.tap.is_some() => {}
                 circuits::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
             }
         }
@@ -130,7 +171,7 @@ impl Carry for Rose {
             Heard::Closed(to) => self.circuits.closed(to),
             Heard::Carried { from, packet } => {
                 self.circuits.carried(now, from);
-                shell.write(&packet).await;
+                self.carried(shell, from, &packet).await;
                 Vec::new()
             }
             Heard::Unreadable => {
@@ -144,6 +185,15 @@ impl Carry for Rose {
         };
         self.steer(shell, steered).await;
         bound
+    }
+
+    async fn framed(&mut self, shell: &mut impl Services, bytes: Bytes) {
+        let Some(frame) = Frame::read(&bytes) else { return shell.count(Why::Unreadable) };
+        match frame.kind {
+            Kind::Arp => self.framed_arp(shell, frame.payload).await,
+            Kind::Ipv4 => self.framed_ipv4(shell, frame.destination, frame.payload).await,
+            Kind::Ipv6 => shell.count(Why::NotIpv4),
+        }
     }
 
     async fn tick(&mut self, shell: &mut impl Services) {

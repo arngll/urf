@@ -770,7 +770,9 @@ interface nothing goes on the air to resolve an address, so ipgated
 answers the kernel's ARP itself from the `host` entries, with the
 Ethernet address of the host's station: the ARNCE form of a node's
 address, and an assigned one for a ROSE station, which has no such
-form.
+form.  An address that is no host's goes unanswered, so the kernel
+gives up on it after its own ARP times out, where a TUN interface would
+have written host unreachable at once.
 
 ### Failure
 

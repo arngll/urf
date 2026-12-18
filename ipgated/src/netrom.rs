@@ -12,7 +12,7 @@ const IPV4: u8 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Heard {
-    Packet(Bytes),
+    Packet { from: station::Id, packet: Bytes },
     Unreadable,
     Bound(bool),
 }
@@ -79,7 +79,7 @@ impl Side {
             };
             if let Arrival::Packet(datagram) = arrival {
                 return Some(if ipv4(&datagram.info) {
-                    Heard::Packet(datagram.info)
+                    Heard::Packet { from: datagram.source, packet: datagram.info }
                 } else {
                     Heard::Unreadable
                 });

@@ -90,5 +90,5 @@ async fn a_datagram_heard_is_a_packet_for_the_device_and_one_not_ipv4_unreadable
     assert_eq!(next(&mut side).await, Heard::Unreadable);
     let packet = ipv4(Ipv4Addr::new(44, 0, 1, 1), 40);
     recorder.hears_datagram(0, heard(packet.clone()));
-    assert_eq!(next(&mut side).await, Heard::Packet(packet));
+    assert_eq!(next(&mut side).await, Heard::Packet { from: id("K1ABC-4"), packet });
 }

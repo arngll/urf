@@ -278,10 +278,12 @@ where
                 self.bound(|| ax25::Ax25::bind(handle.clone(), config.clone(), tap)).await;
             }
             config::Link::Netrom(config) => {
-                self.bound(|| netrom::Netrom::bind(handle.clone(), config.clone())).await;
+                let tap = self.tap;
+                self.bound(|| netrom::Netrom::bind(handle.clone(), config.clone(), tap)).await;
             }
             config::Link::Rose(config) => {
-                self.bound(|| rose::Rose::bind(handle.clone(), config.clone())).await;
+                let tap = self.tap;
+                self.bound(|| rose::Rose::bind(handle.clone(), config.clone(), tap)).await;
             }
             config::Link::Arngll(config) => self.arngll(handle, config).await,
         }

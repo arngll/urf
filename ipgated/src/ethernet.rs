@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
+
+use bytes::Bytes;
 
 use urf::codec::nd::{self, LinkLayer};
 use urf::types::arngll::{self, Eui48, HamAddr};
@@ -169,14 +171,40 @@ impl<S: Station> Addresses<S> {
 pub(crate) struct Tap<S> {
     pub(crate) stations: Addresses<S>,
     pub(crate) own: Address,
+    fixed: BTreeMap<Ipv4Addr, S>,
 }
 
 impl<S: Station> Tap<S> {
-    pub(crate) fn new(own: S) -> Self {
+    pub(crate) fn new(own: S, fixed: BTreeMap<Ipv4Addr, S>) -> Self {
         let mut stations = Addresses::default();
         let own = stations.of(own);
-        Self { stations, own }
+        Self { stations, own, fixed }
     }
+
+    pub(crate) fn answer(&mut self, asked: &arp::Packet<[u8; 6]>) -> Option<Vec<u8>> {
+        let fixed =
+            (asked.operation == arp::Operation::Request).then(|| self.fixed.get(&asked.target));
+        let mac = self.stations.of(*fixed.flatten()?);
+        let told = arp::Packet {
+            operation: arp::Operation::Reply,
+            sender_hardware: mac.0,
+            sender: asked.target,
+            target_hardware: Some(asked.sender_hardware),
+            target: asked.sender,
+        };
+        let written = urf::codec::arp::encode_ethernet(&told);
+        Some(Frame::write(Address(asked.sender_hardware), mac, Kind::Arp, &written))
+    }
+
+    pub(crate) fn framed_from(&mut self, from: S, kind: Kind, payload: &[u8]) -> Vec<u8> {
+        Frame::write(self.own, self.stations.of(from), kind, payload)
+    }
+}
+
+pub(crate) fn ipv4_of(payload: &[u8]) -> Option<(Ipv4Addr, Bytes)> {
+    let header = urf::codec::ip::parse(payload).ok()?;
+    let length = usize::from(header.length).min(payload.len());
+    Some((header.dst, Bytes::copy_from_slice(&payload[..length])))
 }
 
 pub(crate) fn group_of(destination: IpAddr) -> Address {

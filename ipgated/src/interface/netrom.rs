@@ -10,6 +10,7 @@ use urf::wire::netrom::DATAGRAM_MOST;
 
 use super::{Carry, Services, Why};
 use crate::config;
+use crate::ethernet::{self, Address, Bound, Frame, Kind, Tap};
 use crate::fib;
 use crate::hosts::{Action, Hosts};
 use crate::netrom::{Heard, Refused, Side};
@@ -17,21 +18,51 @@ use crate::netrom::{Heard, Refused, Side};
 pub(super) struct Netrom {
     hosts: Hosts<station::Id>,
     side: Side,
+    tap: Option<Tap<station::Id>>,
 }
 
 impl Netrom {
     pub(super) async fn bind(
         handle: Handle,
         config: config::Netrom,
+        tap: bool,
     ) -> Result<Self, urf::packet::Error> {
         let side = Side::bind(handle, config.id).await?;
-        Ok(Self { hosts: Hosts::new(config.hosts), side })
+        let tap = tap.then(|| Tap::new(config.id, config.hosts.clone()));
+        Ok(Self { hosts: Hosts::new(config.hosts), side, tap })
+    }
+
+    async fn framed_arp(&mut self, shell: &mut impl Services, payload: &[u8]) {
+        let Ok(asked) = urf::codec::arp::parse_ethernet(payload) else {
+            return shell.count(Why::Unreadable);
+        };
+        if let Some(answer) = self.tap.as_mut().and_then(|tap| tap.answer(&asked)) {
+            shell.write(&answer).await;
+        }
+    }
+
+    async fn framed_ipv4(
+        &mut self,
+        shell: &mut impl Services,
+        destination: Address,
+        payload: &[u8],
+    ) {
+        let Some(tap) = &self.tap else { return };
+        let Some((to_ip, packet)) = ethernet::ipv4_of(payload) else {
+            return shell.count(Why::NotIpv4);
+        };
+        match tap.stations.bound(destination) {
+            Bound::Station(node) => self.send(shell, node, to_ip, packet).await,
+            Bound::Everyone => shell.count(Why::NoBroadcast),
+            Bound::Nobody => shell.count(Why::Unrouted),
+        }
     }
 
     async fn act(&mut self, shell: &mut impl Services, actions: Vec<Action<station::Id>>) {
         for action in actions {
             match action {
                 Action::Send { to, via, packet } => self.send(shell, to, via, packet).await,
+                Action::Write(_) if self.tap.is_some() => {}
                 Action::Write(unreachable) => shell.unreachable(&unreachable).await,
             }
         }
@@ -96,7 +127,10 @@ impl Carry for Netrom {
 
     async fn heard(&mut self, shell: &mut impl Services, heard: Heard, bound: bool) -> bool {
         match heard {
-            Heard::Packet(packet) => shell.write(&packet).await,
+            Heard::Packet { from, packet } => match &mut self.tap {
+                Some(tap) => shell.write(&tap.framed_from(from, Kind::Ipv4, &packet)).await,
+                None => shell.write(&packet).await,
+            },
             Heard::Unreadable => shell.count(Why::Unreadable),
             Heard::Bound(now) if now != bound => {
                 shell.carrier(now);
@@ -105,6 +139,15 @@ impl Carry for Netrom {
             Heard::Bound(_) => {}
         }
         bound
+    }
+
+    async fn framed(&mut self, shell: &mut impl Services, bytes: Bytes) {
+        let Some(frame) = Frame::read(&bytes) else { return shell.count(Why::Unreadable) };
+        match frame.kind {
+            Kind::Arp => self.framed_arp(shell, frame.payload).await,
+            Kind::Ipv4 => self.framed_ipv4(shell, frame.destination, frame.payload).await,
+            Kind::Ipv6 => shell.count(Why::NotIpv4),
+        }
     }
 
     async fn tick(&mut self, shell: &mut impl Services) {
