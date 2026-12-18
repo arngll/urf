@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+#![allow(dead_code)]
+
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -22,13 +24,61 @@ until ip -o link show "$6" 2>/dev/null | grep -q LOWER_UP; do
   sleep 0.1
 done
 ip addr add "$7" dev "$6" || exit 4
-ip route add $4 || exit 4
+[ -z "$4" ] || ip route add $4 || exit 4
 warm=0
 while [ "$warm" -lt "$9" ] && ! ping -c 1 -W 2 -s "$8" "$5" >/dev/null 2>&1; do
   warm=$((warm + 1))
 done
 ping -c 5 -W 5 -s "$8" "$5"
 "#;
+
+const NAMESPACE: [&str; 7] =
+    ["--user", "--map-root-user", "--net", "--pid", "--fork", "--kill-child", "--"];
+
+const ANSWERING: &str = r#"
+"$1" "$2" >"$3" 2>&1 &
+ipgated=$!
+tries=0
+until ip -o link show "$4" 2>/dev/null | grep -q LOWER_UP; do
+  tries=$((tries + 1))
+  [ "$tries" -le 300 ] || { echo "$4 never had a carrier"; exit 3; }
+  sleep 0.1
+done
+ip addr add "$5" dev "$4" || exit 4
+wait $ipgated
+"#;
+
+pub struct Answering(std::process::Child);
+
+impl Answering {
+    pub fn start(config: &Path, log: &Path, device: &str, address: &str) -> Self {
+        let child = Command::new("unshare")
+            .args(NAMESPACE)
+            .args(["sh", "-c", ANSWERING, "sh"])
+            .arg(env!("CARGO_BIN_EXE_ipgated"))
+            .args([config, log])
+            .args([device, address])
+            .spawn()
+            .expect("unshare runs");
+        Self(child)
+    }
+}
+
+impl Drop for Answering {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+pub fn rose_config(sessions: &Path, address: &str, hosts: &[(&str, &str)]) -> String {
+    let hosts: String =
+        hosts.iter().map(|(at, x121)| format!("        host \"{at}\" \"{x121}\"\n")).collect();
+    format!(
+        "daemon {{\n    address unix \"{}\"\n}}\ninterface \"rs0\" {{\n    rose {{\n        address \"{address}\"\n{hosts}    }}\n}}\n",
+        sessions.display()
+    )
+}
 
 pub struct Ping<'a> {
     pub device: &'a str,
@@ -138,7 +188,8 @@ impl Text {
 
 pub fn ping(config: &Path, log: &Path, ping: &Ping) -> (u32, u32) {
     let output = Command::new("unshare")
-        .args(["--user", "--map-root-user", "--net", "--", "sh", "-c", IN_NAMESPACE, "sh"])
+        .args(NAMESPACE)
+        .args(["sh", "-c", IN_NAMESPACE, "sh"])
         .arg(env!("CARGO_BIN_EXE_ipgated"))
         .args([config, log])
         .args([ping.route, ping.target, ping.device, ping.address])
