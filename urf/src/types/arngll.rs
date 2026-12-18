@@ -26,6 +26,7 @@ pub enum Error {
     BadChar(char),
 }
 
+mod eui;
 mod ham_addr;
 mod ham_char;
 #[cfg(any(test, feature = "test-util"))]

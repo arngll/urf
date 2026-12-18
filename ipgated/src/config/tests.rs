@@ -255,6 +255,21 @@ fn ham(text: &str) -> urf::types::arngll::Address {
     urf::types::arngll::Address::parse(text).unwrap()
 }
 
+fn kz2x_identifier() -> urf::types::arngll::Eui64 {
+    urf::types::arngll::Eui64::from([0x02, 0x48, 0xED, 0xFF, 0xFE, 0x96, 0x00, 0x00])
+}
+
+#[test]
+fn an_ipv6_interface_whose_address_has_no_eui64_form_is_refused() {
+    let long = AR6.replace("\"KZ2X\"", "\"VI2BMARC50-X\"");
+    assert_eq!(
+        error(&long),
+        "interface arngll address = \"VI2BMARC50-X\": has no ARNCE EUI-64 form, which IPv6 needs"
+    );
+    let ipv4 = AR4.replace("\"KZ2X\"", "\"VI2BMARC50-X\"");
+    assert!(parse(&ipv4).is_ok());
+}
+
 #[test]
 fn the_designs_arngll_interfaces_parse() {
     let uhf = port::Name::parse("uhf").unwrap();
@@ -273,7 +288,10 @@ fn the_designs_arngll_interfaces_parse() {
             link: Link::Arngll(Arngll {
                 port: uhf,
                 address: ham("KZ2X"),
-                family: Family::Ipv6(Encapsulation::Sixlowpan),
+                family: Family::Ipv6 {
+                    encapsulation: Encapsulation::Sixlowpan,
+                    identifier: kz2x_identifier(),
+                },
                 neighbors: BTreeMap::new(),
             }),
         },
@@ -287,10 +305,16 @@ fn ipv6_goes_by_6lowpan_unless_the_interface_says_plain() {
     let Link::Arngll(arngll) = &parse(&unsaid).unwrap().interfaces[0].link else {
         panic!("ARNGLL")
     };
-    assert_eq!(arngll.family, Family::Ipv6(Encapsulation::Sixlowpan));
+    assert_eq!(
+        arngll.family,
+        Family::Ipv6 { encapsulation: Encapsulation::Sixlowpan, identifier: kz2x_identifier() }
+    );
     let plain = AR6.replace("\"6lowpan\"", "\"plain\"");
     let Link::Arngll(arngll) = &parse(&plain).unwrap().interfaces[0].link else { panic!("ARNGLL") };
-    assert_eq!(arngll.family, Family::Ipv6(Encapsulation::Plain));
+    assert_eq!(
+        arngll.family,
+        Family::Ipv6 { encapsulation: Encapsulation::Plain, identifier: kz2x_identifier() }
+    );
 }
 
 #[test]

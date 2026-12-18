@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeMap;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -298,4 +298,42 @@ fn a_packet_through_a_gateway_that_never_answers_is_unreachable_from_the_gateway
     let unreachable = urf::codec::ip::host_unreachable(W1AW_AT, &packet(far)).unwrap();
     assert_eq!(resolve.tick(t0 + secs(15), OURS), vec![Action::Write(unreachable.clone())]);
     assert_eq!(&unreachable[12..20], &[44, 0, 0, 9, 44, 0, 0, 1]);
+}
+
+fn arngll(callsign: &str) -> urf::types::arngll::Address {
+    urf::types::arngll::Address::parse(callsign).unwrap()
+}
+
+#[test]
+fn a_link_local_address_is_made_of_an_arnce_identifier_and_read_back() {
+    let n6drc = arngll("N6DRC");
+    let at: Ipv6Addr = "fe80::5c:acff:fe70:f800".parse().unwrap();
+    assert_eq!(link_local(n6drc.ham_addr().eui64().unwrap()), at);
+    assert_eq!(station_at(at), Some(n6drc));
+    let long = arngll("VI2BMARC50-1");
+    let at: Ipv6Addr = "fe80::b88b:50e:8971:18ae".parse().unwrap();
+    assert_eq!(link_local(long.ham_addr().eui64().unwrap()), at);
+    assert_eq!(station_at(at), Some(long));
+}
+
+#[test]
+fn only_a_link_local_address_with_an_arnce_identifier_names_a_station() {
+    assert_eq!(station_at("fe80::1".parse().unwrap()), None);
+    assert_eq!(station_at("2001:db8::5c:acff:fe70:f800".parse().unwrap()), None);
+    assert_eq!(station_at("fe80::25c:acff:fe70:f800".parse().unwrap()), None);
+    assert_eq!(station_at("fe80:0:0:1:5c:acff:fe70:f800".parse().unwrap()), None);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn a_station_reads_back_from_its_link_local_address(
+        callsign in "[A-Z0-9/-]{1,11}|[A-Z0-9/-]{11}[1-4]",
+    ) {
+        let address = arngll(&callsign);
+        let at = link_local(address.ham_addr().eui64().unwrap());
+        prop_assert_eq!(at.segments()[..4].to_vec(), vec![0xFE80, 0, 0, 0]);
+        prop_assert_eq!(station_at(at), Some(address));
+    }
 }

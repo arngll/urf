@@ -562,6 +562,14 @@
     "round_trip": "urf types::arngll::tests::proptests::every_string_of_the_alphabet_up_to_twelve_is_an_address",
     "never_panics": "urf types::arngll::tests::proptests::any_text_is_an_address_or_is_refused"
   },
+  "urf/src/types/arngll/eui.rs::Eui48": {
+    "round_trip": "urf types::arngll::eui::tests::a_callsign_of_eight_or_fewer_reads_back_from_its_eui48_padded_in_its_eui64",
+    "never_panics": "urf types::arngll::eui::tests::any_octets_are_a_form_or_are_refused"
+  },
+  "urf/src/types/arngll/eui.rs::Eui64": {
+    "round_trip": "urf types::arngll::eui::tests::a_callsign_with_a_form_reads_back_from_its_eui64",
+    "never_panics": "urf types::arngll::eui::tests::any_octets_are_a_form_or_are_refused"
+  },
   "urf/src/types/arngll/ham_addr.rs::HamAddr": {
     "round_trip": "urf types::arngll::ham_addr::tests::properties::a_callsign_reads_back_from_its_address",
     "never_panics": "urf types::arngll::ham_addr::tests::properties::any_bytes_or_text_are_an_address_or_are_refused"
