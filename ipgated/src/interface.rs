@@ -266,7 +266,7 @@ where
     T: Clock + Send + Sync,
 {
     async fn run(mut self, link: config::Link, channel: Channel) {
-        self.carrier(false);
+        self.ready().await;
         let attaching = urf::packet::Handle::attach(channel);
         let handle = tokio::select! {
             handle = attaching => handle,
@@ -405,6 +405,16 @@ where
             self.own_link_local(link_local).await;
         }
         carrying.addresses_changed(self).await;
+    }
+
+    async fn ready(&mut self) {
+        self.carrier(false);
+        if !self.tap {
+            return;
+        }
+        if let Err(why) = self.fib.pace_neighbors().await {
+            tracing::warn!("{}: setting the device's neighbor times: {why}", self.name);
+        }
     }
 
     async fn own_link_local(&mut self, address: Ipv6Addr) {

@@ -753,7 +753,11 @@ entry answers the kernel's ARP for its address at once, from its
 station's Ethernet address, with nothing sent on the air.  As the owner
 chose, ipgated writes no ICMP error in this mode: when a station does
 not acknowledge or a call fails, the kernel's own neighbor probing
-finds it out and reports the packets it holds.
+finds it out and reports the packets it holds.  So that the kernel's
+probing suits packet radio, ipgated sets the TAP device's own neighbor
+times when the interface starts, as the owner chose: five seconds
+between solicitations, three of them unicast or multicast, and one
+packet held while an address resolves, for IPv4 and IPv6 alike.
 
 On an ARNGLL interface in TAP mode the kernel does its own neighbor
 discovery: its solicitations and advertisements go on the air with

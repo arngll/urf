@@ -37,6 +37,7 @@ pub(crate) trait Kernel {
     fn next_hop(&self, destination: IpAddr) -> impl Future<Output = io::Result<IpAddr>> + Send;
     fn addresses(&self) -> impl Future<Output = io::Result<Vec<Address>>> + Send;
     fn own_link_local(&self, address: Ipv6Addr) -> impl Future<Output = io::Result<()>> + Send;
+    fn pace_neighbors(&self) -> impl Future<Output = io::Result<()>> + Send;
 }
 
 pub(crate) trait Changes {
@@ -76,6 +77,10 @@ impl<K: Kernel> Fib<K> {
         self.kernel.own_link_local(address).await?;
         self.addresses = None;
         Ok(())
+    }
+
+    pub(crate) async fn pace_neighbors(&mut self) -> io::Result<()> {
+        self.kernel.pace_neighbors().await
     }
 
     pub(crate) fn changed(&mut self, change: Change) {

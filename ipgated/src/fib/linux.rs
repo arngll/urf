@@ -16,6 +16,13 @@ use crate::config::Name;
 use crate::fib;
 
 const LINK_LOCAL_PREFIX: u8 = 64;
+const FAMILIES: [&str; 2] = ["ipv4", "ipv6"];
+const PACE: [(&str, &str); 4] = [
+    ("retrans_time_ms", "5000"),
+    ("ucast_solicit", "3"),
+    ("mcast_solicit", "3"),
+    ("unres_qlen", "1"),
+];
 
 type Messages = futures_util::stream::BoxStream<
     'static,
@@ -25,6 +32,7 @@ type Messages = futures_util::stream::BoxStream<
 pub(crate) struct Netlink {
     handle: rtnetlink::Handle,
     index: u32,
+    name: String,
 }
 
 pub(crate) struct Changes(Messages);
@@ -47,7 +55,8 @@ impl Netlink {
         ];
         let (watching, _, messages) = rtnetlink::new_multicast_connection(&groups)?;
         tokio::spawn(watching);
-        Ok((Self { handle, index: link.header.index }, Changes(messages.boxed())))
+        let name = name.as_str().to_owned();
+        Ok((Self { handle, index: link.header.index, name }, Changes(messages.boxed())))
     }
 }
 
@@ -86,6 +95,16 @@ impl Kernel for Netlink {
                 local(&message.attributes).map(|address| Address { address, prefix })
             })
             .collect())
+    }
+
+    async fn pace_neighbors(&self) -> io::Result<()> {
+        for family in FAMILIES {
+            for (setting, value) in PACE {
+                let path = format!("/proc/sys/net/{family}/neigh/{}/{setting}", self.name);
+                tokio::fs::write(path, value).await?;
+            }
+        }
+        Ok(())
     }
 
     async fn own_link_local(&self, address: Ipv6Addr) -> io::Result<()> {

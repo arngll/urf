@@ -1574,8 +1574,7 @@ async fn paced(interface: config::Interface) -> usize {
         Parts { device, kernel: Pacing(paces.clone()), changes: Unchanging, clock: Stepped::new() };
     let _handle = start(interface, urf::dial::dial_lazy(&address), parts);
     until(|| (kernel.carrier() == Some(true)).then_some(())).await;
-    let paced = *paces.lock().unwrap();
-    paced
+    *paces.lock().unwrap()
 }
 
 #[tokio::test]
