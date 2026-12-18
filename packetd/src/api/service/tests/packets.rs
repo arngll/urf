@@ -735,3 +735,41 @@ async fn a_frame_for_a_station_whose_protocol_nobody_there_takes_is_acknowledged
     assert_eq!(ack.frame_type(), FrameType::Ack);
     nothing_for(&mut ip).await;
 }
+
+async fn set_groups(
+    station: &Station,
+    client: &Client,
+    endpoint: Option<v1::arngll::Endpoint>,
+    groups: &[Group],
+) -> Result<v1::SetGroupsReply, Status> {
+    let groups = groups.iter().map(|&group| group.into()).collect();
+    let request = from(client, v1::SetGroupsRequest { endpoint, groups });
+    Ok(station.service.set_groups(request).await?.into_inner())
+}
+
+#[tokio::test]
+async fn an_endpoints_groups_are_replaced_while_it_listens() {
+    let station = station();
+    let (client, other) = (station.registered().await, station.registered().await);
+    let (a, b) = (Group::Ipv4([0, 0, 1]), Group::Ipv4([0, 0, 2]));
+    let name = arngll::Name {
+        address: Address::parse("KZ2X").unwrap(),
+        port: port::Name::parse("vhf").unwrap(),
+        groups: vec![a],
+        protocols: None,
+    };
+    let asked = v1::bind_request::Protocol::Arngll(arngll::Bind { name }.into());
+    let v1::bound::Protocol::Arngll(bound) = station.bind(&client, asked).await.unwrap() else {
+        panic!("not an ARNGLL endpoint");
+    };
+    let request = from(&client, v1::arngll::ListenRequest { endpoint: bound.endpoint.clone() });
+    let listening = v1::arngll::arngll_server::Arngll::listen(&station.service, request);
+    let mut events = listening.await.unwrap().into_inner();
+
+    let refused = set_groups(&station, &other, bound.endpoint.clone(), &[b]).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::UnknownDescriptor);
+    set_groups(&station, &client, bound.endpoint, &[b]).await.unwrap();
+    heard_on(&station, arngll::Destination::Group(a).ham_addr(), b"to a");
+    heard_on(&station, arngll::Destination::Group(b).ham_addr(), b"to b");
+    assert_eq!(received(&mut events).await, (b"to b".to_vec(), None));
+}

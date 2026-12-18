@@ -703,3 +703,26 @@ async fn a_monitor_let_go_of_stops_watching() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn an_arngll_endpoints_groups_are_replaced_while_it_listens() {
+    use protocol::arngll::FrameInfo;
+    use urf::types::arngll::{Address, Group, testing::ham};
+    use urf::wire::arngll::{Arngll, Bind, Destination, ListenEvent, Name};
+    let station = station();
+    let client = station.client().await;
+    let (a, b) = (Group::Ipv4([0, 0, 1]), Group::Ipv4([0, 0, 2]));
+    let (address, port) = (Address::parse("KZ2X").unwrap(), port::Name::parse("vhf").unwrap());
+    let name = Name { address, port, groups: vec![a], protocols: None };
+    let mut endpoint = client.bind::<Arngll>(Bind { name }).await.unwrap();
+    endpoint.set_groups(vec![b]).await.unwrap();
+    for (group, payload) in [(a, b"to a"), (b, b"to b")] {
+        let raw = FrameInfo::data(Destination::Group(group).ham_addr(), ham("N7LEM"), None)
+            .to_vec(payload);
+        station.switch.route_frame(VHF, &raw);
+    }
+    let Some(ListenEvent::Received(heard)) = soon(endpoint.next()).await else {
+        panic!("a packet was sent to it");
+    };
+    assert_eq!(&heard.payload[..], b"to b");
+}
