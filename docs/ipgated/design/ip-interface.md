@@ -874,6 +874,10 @@ follow, and each is the owner's to overrule.
 * **Call user data in transit.**  That a CALL REQUEST with user data
   crosses the switches between two stations.  packetd's and the
   kernel's send it on; a RATS switch is untried.
-* **The live rigs.**  That LinBPQ's IP gateway runs with no LAN
-  adapter, and how JNOS2's configuration names a host reached over
-  NET/ROM.
+* **The live rigs.**  Read from the sources, and to be confirmed by
+  the rigs' first run: LinBPQ's IP gateway runs with no LAN adapter,
+  as a switch for IP over AX.25 alone (`IPCode.c`), and learns the
+  station of an address it has no route to from the frame that brings
+  a packet from it; JNOS2 reaches a host over NET/ROM by a host route
+  on its `netrom` interface and an entry `arp add <address> netrom
+  <node>` (`arpcmd.c`, and `nr3.c`'s lookup of `ARP_NETROM`).

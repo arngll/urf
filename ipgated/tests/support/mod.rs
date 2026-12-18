@@ -16,15 +16,34 @@ const IN_NAMESPACE: &str = r#"
 ipgated=$!
 trap 'kill $ipgated 2>/dev/null' EXIT
 tries=0
-until ip -o link show ax0 2>/dev/null | grep -q LOWER_UP; do
+until ip -o link show "$6" 2>/dev/null | grep -q LOWER_UP; do
   tries=$((tries + 1))
-  [ "$tries" -le 300 ] || { echo "ax0 never had a carrier"; exit 3; }
+  [ "$tries" -le 300 ] || { echo "$6 never had a carrier"; exit 3; }
   sleep 0.1
 done
-ip addr add 44.0.0.1/24 dev ax0 || exit 4
+ip addr add "$7" dev "$6" || exit 4
 ip route add $4 || exit 4
-ping -c 5 -W 5 "$5"
+warm=0
+while [ "$warm" -lt "$9" ] && ! ping -c 1 -W 2 -s "$8" "$5" >/dev/null 2>&1; do
+  warm=$((warm + 1))
+done
+ping -c 5 -W 5 -s "$8" "$5"
 "#;
+
+pub struct Ping<'a> {
+    pub device: &'a str,
+    pub address: &'a str,
+    pub route: &'a str,
+    pub target: &'a str,
+    pub size: u16,
+    pub warm_up: u16,
+}
+
+impl<'a> Ping<'a> {
+    pub fn over_ax25(route: &'a str, target: &'a str) -> Self {
+        Self { device: "ax0", address: "44.0.0.1/24", route, target, size: 56, warm_up: 0 }
+    }
+}
 
 pub struct Interface<'a> {
     pub port: &'a str,
@@ -50,6 +69,31 @@ pub fn config(sessions: &Path, interface: &Interface) -> String {
         interface.port,
         interface.id
     )
+}
+
+pub fn netrom_config(sessions: &Path, node: &str, hosts: &[(&str, &str)]) -> String {
+    let hosts: String =
+        hosts.iter().map(|(at, node)| format!("        host \"{at}\" \"{node}\"\n")).collect();
+    format!(
+        "daemon {{\n    address unix \"{}\"\n}}\ninterface \"nr0\" {{\n    netrom {{\n        id \"{node}\"\n{hosts}    }}\n}}\n",
+        sessions.display()
+    )
+}
+
+pub async fn routed(sessions: &Path, node: &str) {
+    let address = urf::dial::Address::Unix(sessions.to_path_buf());
+    let handle = Handle::register(urf::dial::dial(&address).await.unwrap()).await.unwrap();
+    let routing = async {
+        loop {
+            let routes = handle.routes().await.unwrap();
+            if routes.destinations.iter().any(|route| route.station == id(node)) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    };
+    let routed = tokio::time::timeout(Duration::from_secs(120), routing).await;
+    assert!(routed.is_ok(), "packetd has no route to {node}");
 }
 
 pub struct Text(Circuit<Ax25>);
@@ -92,12 +136,13 @@ impl Text {
     }
 }
 
-pub fn ping(config: &Path, log: &Path, route: &str, target: &str) -> (u32, u32) {
+pub fn ping(config: &Path, log: &Path, ping: &Ping) -> (u32, u32) {
     let output = Command::new("unshare")
         .args(["--user", "--map-root-user", "--net", "--", "sh", "-c", IN_NAMESPACE, "sh"])
         .arg(env!("CARGO_BIN_EXE_ipgated"))
         .args([config, log])
-        .args([route, target])
+        .args([ping.route, ping.target, ping.device, ping.address])
+        .args([ping.size.to_string(), ping.warm_up.to_string()])
         .output()
         .expect("unshare runs");
     let stdout = String::from_utf8_lossy(&output.stdout);
