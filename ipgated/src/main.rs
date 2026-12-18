@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), expect(dead_code))]
 
 mod config;
+mod device;
 mod resolve;
 
 use anyhow::Context;

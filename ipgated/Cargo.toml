@@ -14,6 +14,9 @@ anyhow.workspace = true
 bytes.workspace = true
 clap.workspace = true
 kdl.workspace = true
+rustix = { workspace = true, features = ["fs", "net"] }
+tokio = { workspace = true, features = ["full"] }
+tun-rs = { version = "2.8.21", default-features = false, features = ["async"] }
 urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api", "kdl", "retry"] }
 
 [dev-dependencies]
