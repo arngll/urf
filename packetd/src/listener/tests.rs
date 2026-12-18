@@ -37,7 +37,7 @@ impl Listeners {
         self.open_taking(kind, address, ports, Takes::Rest)
     }
 
-    fn open_taking(
+    pub(crate) fn open_taking(
         &self,
         kind: Kind,
         address: Address,

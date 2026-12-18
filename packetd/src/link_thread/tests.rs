@@ -709,6 +709,7 @@ fn link_lifecycle_connect_disconnect() {
 
 use crate::session::{self, Closed, Received, Reset};
 use urf::types::station::testing::id;
+use urf::wire::ax25::ClientPid;
 use urf_protocol::ax25::Pid;
 
 /// A link with a session attached, not yet connected.
@@ -3330,4 +3331,184 @@ fn a_call_placed_on_a_link_that_served_another_has_figures_of_its_own() {
     lt.serve(switch::Served::Session(attachment));
     assert!(lt.step(Woke::Timeout, start + lifetime * 2));
     assert_eq!(counted(&again), (1, 0));
+}
+
+fn ip() -> ClientPid {
+    ClientPid::try_from(0xCC).unwrap()
+}
+
+fn listing_at_nj7p(lt: &LinkThread, pids: &[u8]) -> crate::listener::Arrivals {
+    let takes = crate::listener::Takes::Only(pids.iter().copied().collect());
+    lt.switch
+        .listeners()
+        .open_taking(
+            crate::listener::Kind::Ax25,
+            crate::listener::Address::Station(id("NJ7P")),
+            crate::listener::Ports::Every,
+            takes,
+        )
+        .1
+}
+
+fn rung_under(calls: &crate::listener::Arrivals) -> (ClientPid, session::Session) {
+    match calls.try_take().expect("a call rings") {
+        crate::listener::Incoming::Link { key, session, pid, rides_link: true, .. } => {
+            assert_eq!(key, LinkKey::between(port::num(1), "N7LEM", "NJ7P"));
+            (pid, session)
+        }
+        _ => panic!("a call riding the link"),
+    }
+}
+
+fn ip_data(data: &'static [u8]) -> Received {
+    Received::Data { pid: Pid::from(0xCC), data: Bytes::from_static(data) }
+}
+
+fn step_now(lt: &mut LinkThread) {
+    let woke = lt.wait(Duration::ZERO);
+    assert!(lt.step(woke, Instant::now()));
+}
+
+#[test]
+fn a_frame_under_a_listed_pid_rings_the_endpoint_that_lists_it() {
+    let (mut lt, frame_tx, _port_rx, mut text) = connected_with_session();
+    assert_eq!(text.try_recv(), Some(up()));
+    let calls = listing_at_nj7p(&lt, &[0xCC]);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::from(0xCC), b"ip"));
+    let (pid, _circuit) = rung_under(&calls);
+    assert_eq!(pid, ip());
+    assert_eq!(text.try_recv(), None);
+}
+
+#[test]
+fn the_frame_that_rang_is_the_first_the_circuit_delivers() {
+    let (mut lt, frame_tx, _port_rx, _text) = connected_with_session();
+    let calls = listing_at_nj7p(&lt, &[0xCC]);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::from(0xCC), b"ip"));
+    let (_, mut circuit) = rung_under(&calls);
+    assert_eq!(circuit.try_recv(), Some(up()));
+    assert_eq!(circuit.try_recv(), Some(ip_data(b"ip")));
+}
+
+#[test]
+fn text_and_a_pid_circuit_share_a_link() {
+    let (mut lt, frame_tx, _port_rx, mut text) = connected_with_session();
+    assert_eq!(text.try_recv(), Some(up()));
+    let calls = listing_at_nj7p(&lt, &[0xCC]);
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"hi"));
+    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::from(0xCC), b"ip"));
+    deliver(&mut lt, &frame_tx, &i_frame(2, b"yo"));
+    let (_, mut circuit) = rung_under(&calls);
+    let text_data = |data| Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(data) };
+    assert_eq!(text.try_recv(), Some(text_data(b"hi")));
+    assert_eq!(text.try_recv(), Some(text_data(b"yo")));
+    assert_eq!(text.try_recv(), None);
+    assert_eq!(circuit.try_recv(), Some(up()));
+    assert_eq!(circuit.try_recv(), Some(ip_data(b"ip")));
+    assert_eq!(circuit.try_recv(), None);
+}
+
+#[test]
+fn a_frame_under_a_pid_nobody_lists_rings_no_endpoint_that_lists_none() {
+    let (mut lt, frame_tx, _port_rx, mut text) = connected_with_session();
+    assert_eq!(text.try_recv(), Some(up()));
+    let calls = listening_at_nj7p(&lt);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::from(0xCC), b"ip"));
+    assert!(calls.try_take().is_none());
+    assert_eq!(text.try_recv(), None);
+}
+
+#[test]
+fn a_full_pid_circuit_drops_frames_and_the_peer_hears_no_rnr() {
+    let (mut lt, frame_tx, port_rx, _text) = connected_with_session();
+    let calls = listing_at_nj7p(&lt, &[0xCC]);
+    for n in 0..UP_CAPACITY + 2 {
+        let info: &[u8] = &[n as u8];
+        deliver(&mut lt, &frame_tx, &i_frame_with((n % 8) as u8, Pid::from(0xCC), info));
+    }
+    lt.fire_expired_timers_at(Instant::now() + Duration::from_secs(1));
+    let sent = controls(&port_rx);
+    assert!(sent.iter().all(|control| *control != rnr(((UP_CAPACITY + 2) % 8) as u8)), "{sent:?}");
+    assert_eq!(sent.last(), Some(&rr(((UP_CAPACITY + 2) % 8) as u8)));
+    let (_, mut circuit) = rung_under(&calls);
+    assert_eq!(circuit.try_recv(), Some(up()));
+    let delivered: Vec<_> = std::iter::from_fn(|| circuit.try_recv()).collect();
+    let expected: Vec<_> = (0..UP_CAPACITY - 1)
+        .map(|n| Received::Data { pid: Pid::from(0xCC), data: Bytes::copy_from_slice(&[n as u8]) })
+        .collect();
+    assert_eq!(delivered, expected);
+}
+
+#[test]
+fn what_a_pid_circuit_writes_goes_out_under_its_pid() {
+    let (mut lt, frame_tx, port_rx, _text) = connected_with_session();
+    let calls = listing_at_nj7p(&lt, &[0xCC]);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::from(0xCC), b"ip"));
+    let (_, circuit) = rung_under(&calls);
+    let (_reader, writer) = circuit.split();
+    let _ = controls(&port_rx);
+    writer.try_send(Pid::NoLayer3, Bytes::from_static(b"reply")).unwrap();
+    step_now(&mut lt);
+    let frame = sent(&port_rx, "the reply");
+    assert_eq!((frame.pid(), &frame.info()[..]), (Some(Pid::from(0xCC)), &b"reply"[..]));
+}
+
+#[test]
+fn a_frame_under_a_second_listed_pid_rings_on_a_link_this_station_placed() {
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
+    let link_params = LinkParams { version: Version::V20, ..test_link_params() };
+    let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
+    let (attachment, _first) = session::attach();
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
+        born(key, link_params, origin, switch::Served::Session(attachment)),
+        Instant::now(),
+    );
+    let calls = listing_at_nj7p(&lt, &[0xCC, 0xCD]);
+    sent(&port_rx, "the SABM");
+    let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
+    deliver(&mut lt, &frame_tx, &ua);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::from(0xCD), b"arp"));
+    let (pid, _circuit) = rung_under(&calls);
+    assert_eq!(pid, ClientPid::try_from(0xCD).unwrap());
+}
+
+#[test]
+fn a_segmented_packet_under_a_listed_pid_arrives_whole() {
+    let (mut lt, frame_tx, _port_rx, mut text) = connected_with_session();
+    assert_eq!(text.try_recv(), Some(up()));
+    let calls = listing_at_nj7p(&lt, &[0xCC]);
+    let packet: Vec<u8> = (0..300).map(|n| n as u8).collect();
+    let first = [&[0x81, 0xCC][..], &packet[..150]].concat();
+    let second = [&[0x00][..], &packet[150..]].concat();
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::SegmentationFragment, &first));
+    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::SegmentationFragment, &second));
+    let (_, mut circuit) = rung_under(&calls);
+    assert_eq!(circuit.try_recv(), Some(up()));
+    assert_eq!(
+        circuit.try_recv(),
+        Some(Received::Data { pid: Pid::from(0xCC), data: packet.into() })
+    );
+    assert_eq!(text.try_recv(), None);
+}
+
+#[test]
+fn a_text_circuits_release_keeps_what_a_pid_circuit_wrote() {
+    let (mut lt, frame_tx, port_rx, text) = connected_with_session();
+    let calls = listing_at_nj7p(&lt, &[0xCC]);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::from(0xCC), b"ip"));
+    let (_, circuit) = rung_under(&calls);
+    let (_circuit_reader, circuit) = circuit.split();
+    let (text_reader, text) = text.split();
+    for n in 0..WINDOW {
+        text.try_send(Pid::NoLayer3, Bytes::copy_from_slice(&[n as u8])).unwrap();
+        step_now(&mut lt);
+    }
+    circuit.try_send(Pid::NoLayer3, Bytes::from_static(b"reply")).unwrap();
+    step_now(&mut lt);
+    let _ = controls(&port_rx);
+    drop((text_reader, text));
+    step_now(&mut lt);
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, WINDOW as u8));
+    let frame = sent(&port_rx, "the PID circuit's write");
+    assert_eq!((frame.pid(), &frame.info()[..]), (Some(Pid::from(0xCC)), &b"reply"[..]));
 }

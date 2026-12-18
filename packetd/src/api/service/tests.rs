@@ -846,6 +846,40 @@ async fn text_on_a_layer_3_link_rings_and_is_counted_when_nobody_answers() {
 }
 
 #[tokio::test]
+async fn a_call_under_a_listed_pid_rides_the_link_and_says_its_pid() {
+    let station = station();
+    let client = station.registered().await;
+    let bound = station.bind_ax25(&client, listing("KZ2X-7", &[0xCC])).await.unwrap();
+    let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
+    let (attachment, session) = session::attach();
+    let up = session::Established::Ax25(session::Effective {
+        modulus: Modulus::Mod8,
+        window: 4,
+        n1: 256,
+        compression: false,
+        largest_packet: 256,
+    });
+    let ip = Bytes::from_static(b"ip");
+    for said in [
+        session::Received::Connected(up),
+        session::Received::Data { pid: Pid::from(0xCC), data: ip.clone() },
+    ] {
+        attachment.room().unwrap().expect("room").send(said);
+    }
+    let pid = ax25::ClientPid::try_from(0xCC).unwrap();
+    let call = Incoming::Link { pid, ..riding(session) };
+    assert!(station.switch.listeners().offer(call).is_ok());
+    let ring: Ring<Ax25> = rung(&mut events).await;
+    assert_eq!(ring.caller, ax25::Caller { rides_link: true, pid, ..caller("N7LEM", "KZ2X-7") });
+
+    let circuit = connected(station.answer_ax25(&client, &ring.ringing).await.unwrap());
+    assert_eq!(circuit.established.effective.pid, 0xCC);
+    assert!(station.vhf.is_empty());
+    let mut attached = station.attach_ax25(&client, &circuit.circuit).await.unwrap();
+    assert_eq!(attached.reads().await, calls::AttachEvent::Data(ip));
+}
+
+#[tokio::test]
 async fn answering_text_on_a_layer_3_link_takes_the_link_as_it_is() {
     let station = station();
     let client = station.registered().await;
