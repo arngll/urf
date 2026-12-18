@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
-use urf::codec::igmp::Membership;
+use urf::types::ip::Membership;
 
 use super::*;
 
@@ -18,4 +18,14 @@ fn a_join_adds_a_leave_removes_and_each_says_whether_the_groups_changed() {
     assert!(groups.heard(&[Membership::Leave(MDNS)]));
     assert_eq!(groups.joined().collect::<Vec<_>>(), [SSDP]);
     assert!(!groups.heard(&[Membership::Leave(MDNS)]));
+}
+
+#[test]
+fn ipv6_groups_are_held_alike() {
+    let mdns: Ipv6Addr = "ff02::fb".parse().unwrap();
+    let mut groups = Groups::default();
+    assert!(groups.heard(&[Membership::Join(mdns)]));
+    assert_eq!(groups.joined().collect::<Vec<_>>(), [mdns]);
+    assert!(groups.heard(&[Membership::Leave(mdns)]));
+    assert_eq!(groups.joined().count(), 0);
 }

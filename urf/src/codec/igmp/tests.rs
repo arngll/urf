@@ -4,7 +4,8 @@ use std::net::Ipv4Addr;
 
 use proptest::prelude::*;
 
-use super::{Error, Membership, parse};
+use super::{Error, parse};
+use crate::types::ip::Membership;
 
 #[test]
 fn a_version_2_report_joins_its_group() {

@@ -51,6 +51,10 @@
     "round_trip": "urf codec::ipv6::tests::a_packet_parses_back",
     "never_panics": "urf codec::ipv6::tests::any_bytes_parse_or_are_refused"
   },
+  "urf/src/codec/mld.rs::parse": {
+    "decode_only": "ipgated reads the reports the kernel writes and writes none",
+    "never_panics": "urf codec::mld::tests::any_octets_parse_or_are_refused"
+  },
   "urf/src/codec/nd.rs::Message": {
     "round_trip": "urf codec::nd::tests::a_message_parses_back",
     "never_panics": "urf codec::nd::tests::any_bytes_are_a_message_or_are_refused"

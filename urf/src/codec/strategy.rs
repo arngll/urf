@@ -153,3 +153,21 @@ pub(crate) fn facilities() -> impl Strategy<Value = Facilities> {
             failed: failed.map(|(call, address)| Failed { call, address }),
         })
 }
+
+pub(crate) fn sealed(src: &str, dst: &str, hop_limit: u8, message: &[u8]) -> Vec<u8> {
+    let at = |text: &str| text.parse::<std::net::Ipv6Addr>().unwrap();
+    let (src, dst) = (at(src).octets(), at(dst).octets());
+    let length = u32::try_from(message.len()).unwrap().to_be_bytes();
+    let mut summed = [&src[..], &dst[..], &length[..], &[0, 0, 0, 58], message].concat();
+    if summed.len() % 2 == 1 {
+        summed.push(0);
+    }
+    let mut sum: u32 = summed.chunks(2).map(|w| u32::from(w[0]) << 8 | u32::from(w[1])).sum();
+    while sum > 0xFFFF {
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    }
+    let mut message = message.to_vec();
+    message[2..4].copy_from_slice(&(!(sum as u16)).to_be_bytes());
+    let payload = u16::try_from(message.len()).unwrap().to_be_bytes();
+    [&[0x60, 0, 0, 0, payload[0], payload[1], 58, hop_limit][..], &src, &dst, &message].concat()
+}

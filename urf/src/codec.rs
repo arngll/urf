@@ -6,6 +6,7 @@ pub mod igmp;
 pub mod ip;
 pub mod ipv6;
 pub mod layer3;
+pub mod mld;
 pub mod nd;
 pub mod netrom;
 pub mod rose;

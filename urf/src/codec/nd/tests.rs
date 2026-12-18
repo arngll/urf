@@ -6,6 +6,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::codec::ipv6;
+use crate::codec::strategy::sealed;
 
 const SOLICITATION: [u8; 80] = [
     0x60, 0x00, 0x00, 0x00, 0x00, 0x28, 0x3A, 0xFF, 0xFE, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -37,23 +38,6 @@ fn n6drc_at() -> Ipv6Addr {
 
 fn read(bytes: &[u8]) -> Result<Option<Message>, Error> {
     parse(&ipv6::parse(bytes).unwrap())
-}
-
-fn sealed(src: &str, dst: &str, hop_limit: u8, message: &[u8]) -> Vec<u8> {
-    let (src, dst) = (at(src).octets(), at(dst).octets());
-    let length = u32::try_from(message.len()).unwrap().to_be_bytes();
-    let mut summed = [&src[..], &dst[..], &length[..], &[0, 0, 0, 58], message].concat();
-    if summed.len() % 2 == 1 {
-        summed.push(0);
-    }
-    let mut sum: u32 = summed.chunks(2).map(|w| u32::from(w[0]) << 8 | u32::from(w[1])).sum();
-    while sum > 0xFFFF {
-        sum = (sum & 0xFFFF) + (sum >> 16);
-    }
-    let mut message = message.to_vec();
-    message[2..4].copy_from_slice(&(!(sum as u16)).to_be_bytes());
-    let payload = u16::try_from(message.len()).unwrap().to_be_bytes();
-    [&[0x60, 0, 0, 0, payload[0], payload[1], 58, hop_limit][..], &src, &dst, &message].concat()
 }
 
 fn solicitation_of(target: &str, options: &[u8]) -> Vec<u8> {
