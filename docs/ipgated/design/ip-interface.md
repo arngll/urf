@@ -850,6 +850,11 @@ follow, and each is the owner's to overrule.
   after FPAC's `WP` and `FPACRT`.  A datagram is a packet sequence
   because packetd cuts a write at its paclen with the M bit; a Linux
   end would not join the pieces, and none is an end here.
+* **ARP beside IPv4 under protocol 4.**  The ARNGLL specification
+  tells them apart by the first nibble, 0x4 for IPv4 and 0x0 for ARP,
+  but the ARP it lays out begins with the hardware type 0x2201, whose
+  first nibble is 0x2.  ipgated takes 0x4 for IPv4 and reads anything
+  else as ARP, which refuses what is not ARP over ARNGLL.
 * **The times.**  Three ARP or neighbor requests five seconds apart, a
   minute unreachable, twenty minutes before an entry is asked for
   again, and five minutes before an idle circuit is disconnected.  The
