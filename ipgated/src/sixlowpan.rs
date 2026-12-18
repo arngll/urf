@@ -10,6 +10,8 @@ use urf::wire::arngll::Destination;
 
 use crate::resolve;
 
+pub(crate) mod fragment;
+
 const DISPATCH: u8 = 0b0110_0000;
 const DISPATCH_MASK: u8 = 0b1110_0000;
 const NEXT_HEADER: u8 = 0b0000_0100;

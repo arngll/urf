@@ -1,4 +1,8 @@
 {
+  "ipgated/src/sixlowpan/fragment.rs::cut": {
+    "round_trip": "ipgated sixlowpan::fragment::tests::any_packet_cut_for_any_frame_comes_out_whole_in_any_order",
+    "never_panics": "ipgated sixlowpan::fragment::tests::any_frame_is_part_of_a_datagram_or_is_refused"
+  },
   "ipgated/src/sixlowpan.rs::compress": {
     "round_trip": "ipgated sixlowpan::tests::a_header_compressed_decompresses_to_itself",
     "never_panics": "ipgated sixlowpan::tests::any_frame_decompresses_or_is_refused"
