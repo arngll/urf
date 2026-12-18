@@ -2955,3 +2955,76 @@ fn a_call_under_a_listed_pid_to_a_station_whose_call_is_ringing_is_already_linke
     let crossing = handle.dial_under(key, vec![], None, &[], ip());
     assert_eq!(crossing.err(), Some(CallRefused::AlreadyLinked));
 }
+
+fn peers_of(handle: &Handle, at: &str, peers: &[&str]) -> crate::listener::Arrivals {
+    let takes = crate::listener::Takes::Only(crate::listener::Listing {
+        octets: [0xCC].into(),
+        peers: peers.iter().map(|peer| id(peer)).collect(),
+    });
+    let address = crate::listener::Address::Station(id(at));
+    let every = crate::listener::Ports::Every;
+    handle.listeners().open_taking(crate::listener::Kind::Ax25, address, every, takes).1
+}
+
+fn sabm_to(to: &str, from: &str) -> Bytes {
+    Frame::command_u(id(to), id(from), Unnumbered::Sabm, urf_protocol::ax25::Poll::Poll).encode()
+}
+
+fn admitted_as(mgmt_rx: &crossbeam_channel::Receiver<Command>) -> Admitted {
+    match mgmt_rx.try_recv().expect("a link is built") {
+        Command::NewLink(Born { origin: Origin::Inbound { admitted, .. }, .. }) => admitted,
+        other => panic!("expected an inbound NewLink, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_peers_sabm_is_answered_and_rings_nobody() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let ip = peers_of(&handle, "KZ2X-7", &["N7LEM-1"]);
+    let text = handle
+        .listeners()
+        .open(
+            crate::listener::Kind::Ax25,
+            crate::listener::Address::Station(id("KZ2X-7")),
+            crate::listener::Ports::Every,
+        )
+        .1;
+    handle.route_frame(VHF, &sabm_to("KZ2X-7", "N7LEM-1"));
+    assert_eq!(admitted_as(&mgmt_rx), Admitted::Peer);
+    assert!(ip.try_take().is_none());
+    assert!(text.try_take().is_none());
+}
+
+#[test]
+fn a_sabm_from_no_peer_rings_the_text_endpoint_as_before() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let _ip = peers_of(&handle, "KZ2X-7", &["N7LEM-1"]);
+    let text = handle
+        .listeners()
+        .open(
+            crate::listener::Kind::Ax25,
+            crate::listener::Address::Station(id("KZ2X-7")),
+            crate::listener::Ports::Every,
+        )
+        .1;
+    handle.route_frame(VHF, &sabm_to("KZ2X-7", "W1AW-5"));
+    assert!(matches!(text.try_take(), Some(crate::listener::Incoming::Held { .. })));
+    assert!(mgmt_rx.try_recv().is_err());
+}
+
+#[test]
+fn a_sabm_to_an_address_only_pid_endpoints_hold_is_ignored() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let _ip = peers_of(&handle, "QST", &["N7LEM-1"]);
+    handle.route_frame(VHF, &sabm_to("QST", "W1AW-5"));
+    assert!(mgmt_rx.try_recv().is_err());
+    assert!(port_rx.try_recv().is_err(), "no UA and no DM");
+}
+
+#[test]
+fn a_peers_sabm_to_an_address_only_pid_endpoints_hold_is_answered() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let _ip = peers_of(&handle, "KZ2X-9", &["N7LEM-1"]);
+    handle.route_frame(VHF, &sabm_to("KZ2X-9", "N7LEM-1"));
+    assert_eq!(admitted_as(&mgmt_rx), Admitted::Peer);
+}

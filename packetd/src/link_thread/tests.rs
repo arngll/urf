@@ -3728,3 +3728,38 @@ fn text_arriving_on_a_pid_link_reaches_the_text_session_that_joined_it() {
     let hi = Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"hi") };
     assert_eq!(rest(&mut text), vec![up(), hi]);
 }
+
+fn peers_link() -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>) {
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
+    let origin =
+        switch::Origin::Inbound { via: std::vec::Vec::new(), admitted: switch::Admitted::Peer };
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
+        born(key, test_link_params(), origin, switch::Served::Nobody),
+        Instant::now(),
+    );
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    assert!(is_ua(sent(&port_rx, "UA for the SABM").control()));
+    (lt, frame_tx, port_rx)
+}
+
+#[test]
+fn a_peers_first_text_frame_rings_the_text_endpoint() {
+    let (mut lt, frame_tx, _port_rx) = peers_link();
+    let calls = listening_at_nj7p(&lt);
+    assert!(calls.try_take().is_none(), "a peer's link is offered to nobody when it comes up");
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"hello"));
+    match calls.try_take().expect("the text rings") {
+        crate::listener::Incoming::Link { pid, rides_link, .. } => {
+            assert_eq!((pid, rides_link), (ClientPid::TEXT, true));
+        }
+        _ => panic!("a call riding the link"),
+    }
+}
+
+#[test]
+fn text_on_a_peers_link_that_nobody_takes_is_dropped_and_the_link_stays() {
+    let (mut lt, frame_tx, port_rx) = peers_link();
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"N7LEM node\r"));
+    assert!(!controls(&port_rx).iter().any(is_disc));
+    assert!(matches!(lt.link, Link::Connected(_)));
+}
