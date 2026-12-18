@@ -1501,9 +1501,10 @@ impl Handle {
         }
         let ours = self.takes_arngll(port_id, info.dst(), ours);
         if info.frame_type() == FrameType::Data
-            && let Some(received) = received_arngll(mac, info, &payload, reception)
+            && let Some(aired) = received_arngll(mac, info, &payload, reception)
         {
-            self.shared.listeners.deliver_arngll(&received, port_id);
+            let listed = under_its_protocol(mac, &aired);
+            self.shared.listeners.deliver_arngll(&aired, listed.as_ref(), port_id);
         }
         // A data frame for one of this port's addresses, or for all
         // nodes, is a datagram heard.
@@ -2254,6 +2255,21 @@ impl LinkThreads {
 
 #[cfg(all(test, packetd_loom))]
 mod loom_models;
+
+fn under_its_protocol(
+    mac: &port::Mac,
+    aired: &urf::wire::arngll::Received,
+) -> Option<urf::wire::arngll::Received> {
+    use urf::types::arngll::Protocol;
+    let carried = Protocol::new(mac.arngll().protocol)?;
+    let (protocol, payload) = if carried == Protocol::MULTI {
+        let (number, rest) = protocol::arngll::beacon::leading_protocol(&aired.payload)?;
+        (Protocol::new(number)?, aired.payload.slice_ref(rest))
+    } else {
+        (carried, aired.payload.clone())
+    };
+    Some(urf::wire::arngll::Received { payload, protocol: Some(protocol), ..aired.clone() })
+}
 
 fn received_arngll(
     mac: &port::Mac,

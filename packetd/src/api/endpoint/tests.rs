@@ -21,7 +21,7 @@ enum Event {
 async fn an_endpoint_that_is_closed_gives_its_client_what_it_had_heard_and_then_ends() {
     let listeners = Listeners::default();
     let vhf = port::num(1);
-    let bound = listeners.bind_arngll(vhf, ham("KZ2X"), Vec::new());
+    let bound = listeners.bind_arngll(vhf, ham("KZ2X"), Vec::new(), None);
     let arrivals = listeners.listen_arngll(bound).expect("nobody listens on it yet");
     let received = |packet: arngll::Received| Event::Packet(packet.payload);
     let (events, mut heard) = mpsc::channel(1);
@@ -38,7 +38,7 @@ async fn an_endpoint_that_is_closed_gives_its_client_what_it_had_heard_and_then_
             reception: None,
             protocol: None,
         };
-        listeners.deliver_arngll(&packet, vhf);
+        listeners.deliver_arngll(&packet, None, vhf);
     }
     tokio::time::sleep(Duration::from_millis(1)).await;
     endpoint.close(Local::Aborted);

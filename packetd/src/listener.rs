@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use urf::types::arngll::{Group, HamAddr};
+use urf::types::arngll::{Group, HamAddr, Protocol};
 use urf::types::rose;
 use urf::types::station;
 use urf::wire::link::{Mode, Port};
@@ -316,6 +316,7 @@ struct Addressed {
     port: port::Num,
     address: HamAddr,
     groups: Vec<Group>,
+    protocols: Option<BTreeSet<Protocol>>,
     packets: Option<async_channel::Sender<Told<arngll::Received>>>,
 }
 
@@ -326,6 +327,13 @@ impl Addressed {
         destination: arngll::Destination,
     ) -> Option<&async_channel::Sender<Told<arngll::Received>>> {
         self.packets.as_ref().filter(|_| self.port == port && self.hears(destination))
+    }
+
+    fn lists(&self, protocol: Option<Protocol>) -> bool {
+        match (&self.protocols, protocol) {
+            (Some(listed), Some(protocol)) => listed.contains(&protocol),
+            (Some(_), None) | (None, _) => false,
+        }
     }
 
     fn hears(&self, destination: arngll::Destination) -> bool {
@@ -367,10 +375,16 @@ impl Listeners {
         opened(&mut table.get_mut(&id)?.waiting)
     }
 
-    pub(crate) fn bind_arngll(&self, port: port::Num, address: HamAddr, groups: Vec<Group>) -> Id {
+    pub(crate) fn bind_arngll(
+        &self,
+        port: port::Num,
+        address: HamAddr,
+        groups: Vec<Group>,
+        protocols: Option<BTreeSet<Protocol>>,
+    ) -> Id {
         let id = self.next();
         let mut table = self.addressed.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.insert(id, Addressed { port, address, groups, packets: None });
+        table.insert(id, Addressed { port, address, groups, protocols, packets: None });
         id
     }
 
@@ -439,15 +453,33 @@ impl Listeners {
         }
     }
 
-    pub(crate) fn deliver_arngll(&self, packet: &arngll::Received, port: port::Num) {
+    pub(crate) fn deliver_arngll(
+        &self,
+        aired: &arngll::Received,
+        listed: Option<&arngll::Received>,
+        port: port::Num,
+    ) {
         let table = self.addressed.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let hearing = table.values().filter_map(|open| open.taking(port, packet.destination));
-        let most = match packet.destination {
-            arngll::Destination::Station(_) => 1,
-            arngll::Destination::AllStations | arngll::Destination::Group(_) => usize::MAX,
+        let protocol = listed.and_then(|listed| listed.protocol);
+        let hearing = table.values().filter(|open| open.taking(port, aired.destination).is_some());
+        let (lists, none): (Vec<&Addressed>, Vec<&Addressed>) = hearing
+            .filter(|open| open.protocols.is_none() || open.lists(protocol))
+            .partition(|open| open.lists(protocol));
+        let tell = |open: &&Addressed, packet: &arngll::Received| {
+            if let Some(packets) = &open.packets {
+                let _ = packets.try_send(Told::Arrived(packet.clone()));
+            }
         };
-        for packets in hearing.take(most) {
-            let _ = packets.try_send(Told::Arrived(packet.clone()));
+        let listed = listed.unwrap_or(aired);
+        match aired.destination {
+            arngll::Destination::Station(_) => match lists.first() {
+                Some(open) => tell(open, listed),
+                None => none.first().into_iter().for_each(|open| tell(open, aired)),
+            },
+            arngll::Destination::AllStations | arngll::Destination::Group(_) => {
+                lists.iter().for_each(|open| tell(open, listed));
+                none.iter().for_each(|open| tell(open, aired));
+            }
         }
     }
 

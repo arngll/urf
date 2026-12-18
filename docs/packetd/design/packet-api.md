@@ -868,11 +868,18 @@ goes to the endpoint that names its destination most specifically among
 those that list its PID, and only if none of them names its destination
 does it go to the endpoint that names it most specifically among those
 that list no PID.  An endpoint that lists the PID but is not listened
-on still takes the packet, which is dropped.  An ARNGLL packet addressed to
-all stations is delivered to every ARNGLL endpoint on its port, and one
-addressed to a group to every endpoint on its port that named the group
-when it was bound.  No acknowledgment is asked of all stations, or of a
-group, unless the client says so.
+on still takes the packet, which is dropped.  An ARNGLL packet's
+protocol is the number before its payload on a network of many
+protocols, and the network's own on a network of one.  One addressed to
+a station goes to the endpoint at that address that lists its protocol,
+and failing that to the one that lists none.  One addressed to all
+stations is delivered to every ARNGLL endpoint on its port that lists
+its protocol or lists none, and one addressed to a group to every such
+endpoint that named the group when it was bound.  An endpoint that
+lists the protocol receives the payload without the number, and is
+told the protocol; one that lists none receives the payload as it was
+on the air.  No acknowledgment is asked of all stations, or of a group,
+unless the client says so.
 
 A client may also send a **raw** AX.25 frame from an endpoint: any
 control field, any PID, any digipeater flags.  The endpoint's name

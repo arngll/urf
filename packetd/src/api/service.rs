@@ -531,7 +531,8 @@ impl Service {
         let issued = self.0.clients.issue(contact.client())?;
         live.names.hold(issued.owner, &names)?;
         let groups = bind.name.groups.clone();
-        let listener = self.0.switch.listeners().bind_arngll(port, address, groups);
+        let protocols = bind.name.protocols.as_ref().map(|listed| listed.iter().collect());
+        let listener = self.0.switch.listeners().bind_arngll(port, address, groups, protocols);
         let bound =
             arngll::Bound { endpoint: self.0.clients.name(issued), number: issued.number.0 };
         let (name, bound_as) = (bind.name.clone(), bound.clone());
