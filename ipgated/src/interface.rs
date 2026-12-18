@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::future::Future;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -44,6 +44,7 @@ impl Clock for Tokio {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Counts {
     pub(crate) not_ipv4: u64,
+    pub(crate) not_ipv6: u64,
     pub(crate) unsent: u64,
     pub(crate) too_long: u64,
     pub(crate) unreadable: u64,
@@ -57,6 +58,7 @@ pub(crate) struct Counts {
 #[derive(Debug, Clone, Copy)]
 enum Why {
     NotIpv4,
+    NotIpv6,
     Unsent,
     TooLong,
     Unreadable,
@@ -71,6 +73,7 @@ impl Counts {
     fn count(&mut self, why: Why) -> &'static str {
         let (counter, reason) = match why {
             Why::NotIpv4 => (&mut self.not_ipv4, "not_ipv4"),
+            Why::NotIpv6 => (&mut self.not_ipv6, "not_ipv6"),
             Why::Unsent => (&mut self.unsent, "unsent"),
             Why::TooLong => (&mut self.too_long, "too_long"),
             Why::Unreadable => (&mut self.unreadable, "unreadable"),
@@ -123,13 +126,51 @@ trait Services: Send {
     fn write(&mut self, packet: &[u8]) -> impl Future<Output = ()> + Send;
     fn unreachable(&mut self, packet: &[u8]) -> impl Future<Output = ()> + Send;
     fn addresses(&mut self) -> impl Future<Output = Option<Vec<fib::Address>>> + Send;
-    fn next_hop(&mut self, destination: Ipv4Addr) -> impl Future<Output = Option<Ipv4Addr>> + Send;
+    fn next_hop<V: Version>(&mut self, destination: V) -> impl Future<Output = Option<V>> + Send;
     fn mtu(&self, largest: usize);
     fn carrier(&self, on: bool);
 }
 
+trait Version: Copy + Send + Sync + Into<IpAddr> {
+    const NOT: Why;
+
+    fn destination(packet: &[u8]) -> Option<Self>;
+    fn of(address: IpAddr) -> Option<Self>;
+}
+
+impl Version for Ipv4Addr {
+    const NOT: Why = Why::NotIpv4;
+
+    fn destination(packet: &[u8]) -> Option<Self> {
+        urf::codec::ip::parse(packet).ok().map(|header| header.dst)
+    }
+
+    fn of(address: IpAddr) -> Option<Self> {
+        match address {
+            IpAddr::V4(address) => Some(address),
+            IpAddr::V6(_) => None,
+        }
+    }
+}
+
+impl Version for Ipv6Addr {
+    const NOT: Why = Why::NotIpv6;
+
+    fn destination(packet: &[u8]) -> Option<Self> {
+        urf::codec::ipv6::parse(packet).ok().map(|packet| packet.dst)
+    }
+
+    fn of(address: IpAddr) -> Option<Self> {
+        match address {
+            IpAddr::V6(address) => Some(address),
+            IpAddr::V4(_) => None,
+        }
+    }
+}
+
 trait Carry: Send {
     type Heard: Send;
+    type Version: Version;
 
     fn next(&mut self) -> impl Future<Output = Option<Self::Heard>> + Send;
     fn deadline(&self) -> Option<Instant>;
@@ -137,7 +178,7 @@ trait Carry: Send {
     fn outbound(
         &mut self,
         shell: &mut impl Services,
-        destination: Ipv4Addr,
+        destination: Self::Version,
         ours: Vec<fib::Address>,
         packet: Bytes,
     ) -> impl Future<Output = ()> + Send;
@@ -195,8 +236,8 @@ async fn next_change<C: fib::Changes>(changes: &mut Option<C>) -> Option<Change>
     }
 }
 
-fn addresses(ours: &[fib::Address]) -> Vec<Ipv4Addr> {
-    ours.iter().map(|ours| ours.address).collect()
+fn addresses<V: Version>(ours: &[fib::Address]) -> Vec<V> {
+    ours.iter().filter_map(|ours| V::of(ours.address)).collect()
 }
 
 impl<D, K, C, T> Shell<D, K, C, T>
@@ -300,9 +341,11 @@ where
     }
 
     async fn outbound<L: Carry>(&mut self, carrying: &mut L, packet: Bytes) {
-        let Ok(header) = urf::codec::ip::parse(&packet) else { return self.count(Why::NotIpv4) };
+        let Some(destination) = L::Version::destination(&packet) else {
+            return self.count(L::Version::NOT);
+        };
         let Some(ours) = self.addresses().await else { return self.count(Why::Unrouted) };
-        carrying.outbound(self, header.dst, ours, packet).await;
+        carrying.outbound(self, destination, ours, packet).await;
     }
 
     fn changed(&mut self, change: Option<Change>) {
@@ -337,13 +380,15 @@ where
         self.clock.now()
     }
 
-    async fn next_hop(&mut self, destination: Ipv4Addr) -> Option<Ipv4Addr> {
+    async fn next_hop<V: Version>(&mut self, destination: V) -> Option<V> {
+        let destination = destination.into();
         let next_hop = self.fib.next_hop(destination).await;
         next_hop
             .inspect_err(|why| {
                 tracing::warn!("{}: no next hop for {destination}: {why}", self.name)
             })
             .ok()
+            .and_then(V::of)
     }
 
     async fn addresses(&mut self) -> Option<Vec<fib::Address>> {

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: ISC
 
 use std::io;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use futures_util::{StreamExt, TryStreamExt};
 use rtnetlink::packet_core::{NetlinkMessage, NetlinkPayload};
 use rtnetlink::packet_route::RouteNetlinkMessage;
 use rtnetlink::packet_route::address::AddressAttribute;
-use rtnetlink::packet_route::route::{RouteAddress, RouteAttribute};
+use rtnetlink::packet_route::route::{RouteAddress, RouteAttribute, RouteMessage};
 use rtnetlink::{MulticastGroup, RouteMessageBuilder};
 
 use super::{Address, Change, Kernel};
@@ -36,7 +36,12 @@ impl Netlink {
         tokio::spawn(connection);
         let link = handle.link().get().match_name(name.as_str()).execute().try_next().await;
         let link = link.map_err(failed)?.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-        let groups = [MulticastGroup::Ipv4Route, MulticastGroup::Ipv4Ifaddr];
+        let groups = [
+            MulticastGroup::Ipv4Route,
+            MulticastGroup::Ipv4Ifaddr,
+            MulticastGroup::Ipv6Route,
+            MulticastGroup::Ipv6Ifaddr,
+        ];
         let (watching, _, messages) = rtnetlink::new_multicast_connection(&groups)?;
         tokio::spawn(watching);
         Ok((Self { handle, index: link.header.index }, Changes(messages.boxed())))
@@ -61,18 +66,10 @@ impl fib::Changes for Changes {
 }
 
 impl Kernel for Netlink {
-    async fn next_hop(&self, destination: Ipv4Addr) -> io::Result<Ipv4Addr> {
-        let asked = RouteMessageBuilder::<Ipv4Addr>::new()
-            .destination_prefix(destination, 32)
-            .output_interface(self.index)
-            .build();
+    async fn next_hop(&self, destination: IpAddr) -> io::Result<IpAddr> {
+        let asked = self.route_to(destination);
         let route = self.handle.route().get(asked).execute().try_next().await.map_err(failed)?;
-        let gateway = route.into_iter().flat_map(|route| route.attributes).find_map(|attribute| {
-            match attribute {
-                RouteAttribute::Gateway(RouteAddress::Inet(gateway)) => Some(gateway),
-                _ => None,
-            }
-        });
+        let gateway = route.iter().flat_map(|route| route.attributes.iter()).find_map(gateway);
         Ok(gateway.unwrap_or(destination))
     }
 
@@ -83,13 +80,44 @@ impl Kernel for Netlink {
             .into_iter()
             .filter_map(|message| {
                 let prefix = message.header.prefix_len;
-                message.attributes.into_iter().find_map(|attribute| match attribute {
-                    AddressAttribute::Local(IpAddr::V4(address)) => {
-                        Some(Address { address, prefix })
-                    }
-                    _ => None,
-                })
+                local(&message.attributes).map(|address| Address { address, prefix })
             })
             .collect())
     }
+}
+
+impl Netlink {
+    fn route_to(&self, destination: IpAddr) -> RouteMessage {
+        match destination {
+            IpAddr::V4(at) => RouteMessageBuilder::<Ipv4Addr>::new()
+                .destination_prefix(at, 32)
+                .output_interface(self.index)
+                .build(),
+            IpAddr::V6(at) => RouteMessageBuilder::<Ipv6Addr>::new()
+                .destination_prefix(at, 128)
+                .output_interface(self.index)
+                .build(),
+        }
+    }
+}
+
+fn gateway(attribute: &RouteAttribute) -> Option<IpAddr> {
+    match attribute {
+        RouteAttribute::Gateway(RouteAddress::Inet(gateway)) => Some(IpAddr::V4(*gateway)),
+        RouteAttribute::Gateway(RouteAddress::Inet6(gateway)) => Some(IpAddr::V6(*gateway)),
+        _ => None,
+    }
+}
+
+fn local(attributes: &[AddressAttribute]) -> Option<IpAddr> {
+    let named = attributes.iter().find_map(|attribute| match attribute {
+        AddressAttribute::Local(address) => Some(*address),
+        _ => None,
+    });
+    named.or_else(|| {
+        attributes.iter().find_map(|attribute| match attribute {
+            AddressAttribute::Address(IpAddr::V6(address)) => Some(IpAddr::V6(*address)),
+            _ => None,
+        })
+    })
 }

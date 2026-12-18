@@ -108,6 +108,7 @@ impl Arngll {
 
 impl Carry for Arngll {
     type Heard = Heard;
+    type Version = Ipv4Addr;
 
     async fn next(&mut self) -> Option<Heard> {
         self.side.next().await

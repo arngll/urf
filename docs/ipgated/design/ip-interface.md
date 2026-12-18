@@ -711,7 +711,9 @@ interfaces are untouched.
 
 A packet that cannot be sent is dropped and counted, with an ICMP
 error to the device where IP defines one: an unreachable neighbor, as
-above.  A packet from the air that does not parse as what its PID or
+above.  An interface carries one version of IP, and a packet from the
+device that is not of that version is dropped and counted as not
+IPv4, or not IPv6, before any side sees it.  A packet from the air that does not parse as what its PID or
 protocol says is dropped and counted.  ipgated reports its counts
 through `urf::telemetry`.
 

@@ -170,6 +170,7 @@ impl Ax25 {
 
 impl Carry for Ax25 {
     type Heard = Heard;
+    type Version = Ipv4Addr;
 
     async fn next(&mut self) -> Option<Heard> {
         self.side.next().await

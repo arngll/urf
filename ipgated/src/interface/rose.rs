@@ -84,6 +84,7 @@ impl Rose {
 
 impl Carry for Rose {
     type Heard = Heard;
+    type Version = Ipv4Addr;
 
     async fn next(&mut self) -> Option<Heard> {
         self.side.next().await

@@ -2,21 +2,22 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Address {
-    pub(crate) address: Ipv4Addr,
+    pub(crate) address: IpAddr,
     pub(crate) prefix: u8,
 }
 
 impl Address {
     pub(crate) fn broadcast_is(self, other: Ipv4Addr) -> bool {
+        let IpAddr::V4(address) = self.address else { return false };
         let host = u32::MAX.checked_shr(u32::from(self.prefix)).unwrap_or(0);
-        u32::from(self.address) | host == u32::from(other) && host != 0
+        u32::from(address) | host == u32::from(other) && host != 0
     }
 }
 
@@ -33,7 +34,7 @@ pub(crate) enum Change {
 }
 
 pub(crate) trait Kernel {
-    fn next_hop(&self, destination: Ipv4Addr) -> impl Future<Output = io::Result<Ipv4Addr>> + Send;
+    fn next_hop(&self, destination: IpAddr) -> impl Future<Output = io::Result<IpAddr>> + Send;
     fn addresses(&self) -> impl Future<Output = io::Result<Vec<Address>>> + Send;
 }
 
@@ -43,7 +44,7 @@ pub(crate) trait Changes {
 
 pub(crate) struct Fib<K> {
     kernel: K,
-    next_hops: HashMap<Ipv4Addr, Ipv4Addr>,
+    next_hops: HashMap<IpAddr, IpAddr>,
     addresses: Option<Vec<Address>>,
 }
 
@@ -52,7 +53,7 @@ impl<K: Kernel> Fib<K> {
         Self { kernel, next_hops: HashMap::new(), addresses: None }
     }
 
-    pub(crate) async fn next_hop(&mut self, destination: Ipv4Addr) -> io::Result<Ipv4Addr> {
+    pub(crate) async fn next_hop(&mut self, destination: IpAddr) -> io::Result<IpAddr> {
         if let Some(&hop) = self.next_hops.get(&destination) {
             return Ok(hop);
         }
