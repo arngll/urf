@@ -10,7 +10,7 @@ use urf_protocol::ax25::{Modulus, Pid};
 use super::link::{Attempt, Link, Mode, Reception};
 use super::{
     Bounded, Conflict, Malformed, Settings, Via, duration, each, moment, octet, optional,
-    port_name, port_names, reasons, required, span, wires,
+    port_name, port_names, reasons, required, required_pair, span, wires,
 };
 use crate::types::ax25::{Frame, Hop};
 use crate::types::{port, station};
@@ -504,9 +504,10 @@ impl TryFrom<v1::ax25::Caller> for Caller {
     type Error = Malformed;
 
     fn try_from(caller: v1::ax25::Caller) -> Result<Self, Malformed> {
+        let (remote, local) = required_pair(caller.remote, caller.local)?;
         Ok(Self {
-            remote: required(caller.remote, "remote")?,
-            local: required(caller.local, "local")?,
+            remote,
+            local,
             via: Path::parse("via", caller.via)?,
             link: required(caller.link, "link")?,
             version: Version::known(caller.version),
@@ -544,9 +545,10 @@ impl TryFrom<v1::ax25::Established> for Established {
     type Error = Malformed;
 
     fn try_from(established: v1::ax25::Established) -> Result<Self, Malformed> {
+        let (remote, local) = required_pair(established.remote, established.local)?;
         Ok(Self {
-            remote: required(established.remote, "remote")?,
-            local: required(established.local, "local")?,
+            remote,
+            local,
             via: Path::parse("via", established.via)?,
             effective: required(established.effective, "effective")?,
             largest_packet: established.largest_packet,

@@ -258,32 +258,57 @@ impl TryFrom<v1::netrom::Name> for Name {
         let station: station::Pattern = required(name.station, "station")?;
         let advertise: Vec<Advertisement> = each(name.advertise, "advertise")?;
         let families = Families::parse(name.families)?;
-        match (station.ssid, families) {
-            (Some(_), Some(_)) if !advertise.is_empty() => {
+        match station.ssid {
+            Some(ssid) => Self::at(station::Id::new(station.callsign, ssid), advertise, families),
+            None => Self::open(station.callsign, &advertise, families.as_ref()),
+        }
+    }
+}
+
+impl Name {
+    fn at(
+        id: station::Id,
+        advertise: Vec<Advertisement>,
+        families: Option<Families>,
+    ) -> Result<Self, Malformed> {
+        match families {
+            Some(_) if !advertise.is_empty() => {
                 Err(Malformed::new("advertise", "the name lists families"))
             }
-            (Some(ssid), Some(families)) => {
-                Ok(Self::Datagrams { node: station::Id::new(station.callsign, ssid), families })
+            Some(families) => Ok(Self::Datagrams { node: id, families }),
+            None => Ok(Self::Station { id, advertise }),
+        }
+    }
+
+    fn open(
+        callsign: station::Callsign,
+        advertise: &[Advertisement],
+        families: Option<&Families>,
+    ) -> Result<Self, Malformed> {
+        if families.is_some() {
+            return Err(Malformed::new("families", "the SSID is open"));
+        }
+        if advertise.is_empty() {
+            Ok(Self::AnySsid(callsign))
+        } else {
+            Err(Malformed::new("advertise", "the SSID is open"))
+        }
+    }
+
+    fn parts(self) -> (station::Pattern, Vec<Advertisement>, Vec<v1::netrom::Family>) {
+        match self {
+            Self::Station { id, advertise } => (id.into(), advertise, Vec::new()),
+            Self::AnySsid(callsign) => {
+                (station::Pattern { callsign, ssid: None }, Vec::new(), Vec::new())
             }
-            (None, Some(_)) => Err(Malformed::new("families", "the SSID is open")),
-            (Some(ssid), None) => {
-                Ok(Self::Station { id: station::Id::new(station.callsign, ssid), advertise })
-            }
-            (None, None) if advertise.is_empty() => Ok(Self::AnySsid(station.callsign)),
-            (None, None) => Err(Malformed::new("advertise", "the SSID is open")),
+            Self::Datagrams { node, families } => (node.into(), Vec::new(), wires(families.0)),
         }
     }
 }
 
 impl From<Name> for v1::netrom::Name {
     fn from(name: Name) -> Self {
-        let (station, advertise, families) = match name {
-            Name::Station { id, advertise } => (id.into(), advertise, Vec::new()),
-            Name::AnySsid(callsign) => {
-                (station::Pattern { callsign, ssid: None }, Vec::new(), Vec::new())
-            }
-            Name::Datagrams { node, families } => (node.into(), Vec::new(), wires(families.0)),
-        };
+        let (station, advertise, families) = name.parts();
         Self { station: Some(station.into()), advertise: wires(advertise), families }
     }
 }

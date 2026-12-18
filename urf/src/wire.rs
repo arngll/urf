@@ -61,6 +61,13 @@ where
     T::try_from(message).map_err(|e| e.within(field))
 }
 
+pub fn required_pair<T, M>(remote: Option<M>, local: Option<M>) -> Result<(T, T), Malformed>
+where
+    T: TryFrom<M, Error = Malformed>,
+{
+    Ok((required(remote, "remote")?, required(local, "local")?))
+}
+
 pub fn optional<T, M>(message: Option<M>, field: &str) -> Result<Option<T>, Malformed>
 where
     T: TryFrom<M, Error = Malformed>,

@@ -9,7 +9,7 @@ use packet_api::v1;
 use super::ax25::{NeighborLinked, off_when_zero};
 use super::{
     Bounded, Malformed, Settings, Via, duration, octet, optional, port_name, reasons, required,
-    span,
+    required_pair, span,
 };
 use crate::types::rose::{Address, Digit};
 use crate::types::{port, station};
@@ -348,9 +348,10 @@ impl TryFrom<v1::rose::Caller> for Caller {
     type Error = Malformed;
 
     fn try_from(caller: v1::rose::Caller) -> Result<Self, Malformed> {
+        let (remote, local) = required_pair(caller.remote, caller.local)?;
         Ok(Self {
-            remote: required(caller.remote, "remote")?,
-            local: required(caller.local, "local")?,
+            remote,
+            local,
             via: Path::parse("via", caller.via)?,
             through: required(caller.through, "through")?,
             user_data: UserData::parse("user_data", caller.user_data)?,
@@ -383,9 +384,10 @@ impl TryFrom<v1::rose::Established> for Established {
     type Error = Malformed;
 
     fn try_from(established: v1::rose::Established) -> Result<Self, Malformed> {
+        let (remote, local) = required_pair(established.remote, established.local)?;
         Ok(Self {
-            remote: required(established.remote, "remote")?,
-            local: required(established.local, "local")?,
+            remote,
+            local,
             lci: established.lci,
             largest_packet: established.largest_packet,
             through: required(established.through, "through")?,

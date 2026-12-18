@@ -182,17 +182,21 @@ pub struct Port {
     pub arngll_protocol: Option<Protocol>,
 }
 
+fn offers(medium: v1::port::Medium) -> Offers {
+    match medium {
+        v1::port::Medium::Radio(radio) => Offers::Radio {
+            default: known(radio.default_mode),
+            modes: radio.modes.into_iter().filter_map(|mode| known(Some(mode))).collect(),
+        },
+        v1::port::Medium::Wire(v1::Wire {}) => Offers::Wire,
+    }
+}
+
 impl TryFrom<v1::Port> for Port {
     type Error = Malformed;
 
     fn try_from(port: v1::Port) -> Result<Self, Malformed> {
-        let offers = match port.medium.ok_or_else(|| Malformed::absent("medium"))? {
-            v1::port::Medium::Radio(radio) => Offers::Radio {
-                default: known(radio.default_mode),
-                modes: radio.modes.into_iter().filter_map(|mode| known(Some(mode))).collect(),
-            },
-            v1::port::Medium::Wire(v1::Wire {}) => Offers::Wire,
-        };
+        let offers = offers(port.medium.ok_or_else(|| Malformed::absent("medium"))?);
         Ok(Self {
             name: port_name("name", &port.name)?,
             offers,
