@@ -2706,6 +2706,7 @@ dependencies = [
  "anyhow",
  "bytes",
  "clap",
+ "futures-util",
  "kdl",
  "proptest",
  "rtnetlink",

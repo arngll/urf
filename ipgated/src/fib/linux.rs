@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: ISC
+
+use std::io;
+use std::net::{IpAddr, Ipv4Addr};
+
+use futures_util::{StreamExt, TryStreamExt};
+use rtnetlink::packet_core::{NetlinkMessage, NetlinkPayload};
+use rtnetlink::packet_route::RouteNetlinkMessage;
+use rtnetlink::packet_route::address::AddressAttribute;
+use rtnetlink::packet_route::route::{RouteAddress, RouteAttribute};
+use rtnetlink::{MulticastGroup, RouteMessageBuilder};
+
+use super::{Address, Change, Kernel};
+use crate::config::Name;
+
+type Messages = futures_util::stream::BoxStream<
+    'static,
+    (NetlinkMessage<RouteNetlinkMessage>, rtnetlink::sys::SocketAddr),
+>;
+
+pub(crate) struct Netlink {
+    handle: rtnetlink::Handle,
+    index: u32,
+}
+
+pub(crate) struct Changes(Messages);
+
+fn failed(error: rtnetlink::Error) -> io::Error {
+    io::Error::other(error)
+}
+
+impl Netlink {
+    pub(crate) async fn open(name: &Name) -> io::Result<(Self, Changes)> {
+        let (connection, handle, _) = rtnetlink::new_connection()?;
+        tokio::spawn(connection);
+        let link = handle.link().get().match_name(name.as_str()).execute().try_next().await;
+        let link = link.map_err(failed)?.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        let groups = [MulticastGroup::Ipv4Route, MulticastGroup::Ipv4Ifaddr];
+        let (watching, _, messages) = rtnetlink::new_multicast_connection(&groups)?;
+        tokio::spawn(watching);
+        Ok((Self { handle, index: link.header.index }, Changes(messages.boxed())))
+    }
+}
+
+impl Changes {
+    pub(crate) async fn next(&mut self) -> Option<Change> {
+        loop {
+            let (message, _) = self.0.next().await?;
+            match message.payload {
+                NetlinkPayload::InnerMessage(
+                    RouteNetlinkMessage::NewRoute(_) | RouteNetlinkMessage::DelRoute(_),
+                ) => return Some(Change::Routes),
+                NetlinkPayload::InnerMessage(
+                    RouteNetlinkMessage::NewAddress(_) | RouteNetlinkMessage::DelAddress(_),
+                ) => return Some(Change::Addresses),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Kernel for Netlink {
+    async fn next_hop(&self, destination: Ipv4Addr) -> io::Result<Ipv4Addr> {
+        let asked = RouteMessageBuilder::<Ipv4Addr>::new()
+            .destination_prefix(destination, 32)
+            .output_interface(self.index)
+            .build();
+        let route = self.handle.route().get(asked).execute().try_next().await.map_err(failed)?;
+        let gateway = route.into_iter().flat_map(|route| route.attributes).find_map(|attribute| {
+            match attribute {
+                RouteAttribute::Gateway(RouteAddress::Inet(gateway)) => Some(gateway),
+                _ => None,
+            }
+        });
+        Ok(gateway.unwrap_or(destination))
+    }
+
+    async fn addresses(&self) -> io::Result<Vec<Address>> {
+        let listed = self.handle.address().get().set_link_index_filter(self.index).execute();
+        let messages: Vec<_> = listed.try_collect().await.map_err(failed)?;
+        Ok(messages
+            .into_iter()
+            .filter_map(|message| {
+                let prefix = message.header.prefix_len;
+                message.attributes.into_iter().find_map(|attribute| match attribute {
+                    AddressAttribute::Local(IpAddr::V4(address)) => {
+                        Some(Address { address, prefix })
+                    }
+                    _ => None,
+                })
+            })
+            .collect())
+    }
+}

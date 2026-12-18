@@ -1,4 +1,77 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::HashMap;
+use std::io;
+use std::net::Ipv4Addr;
+
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Address {
+    pub(crate) address: Ipv4Addr,
+    pub(crate) prefix: u8,
+}
+
+impl Address {
+    pub(crate) fn broadcast_is(self, other: Ipv4Addr) -> bool {
+        let host = u32::MAX.checked_shr(u32::from(self.prefix)).unwrap_or(0);
+        u32::from(self.address) | host == u32::from(other) && host != 0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Change {
+    Routes,
+    Addresses,
+}
+
+pub(crate) trait Kernel {
+    async fn next_hop(&self, destination: Ipv4Addr) -> io::Result<Ipv4Addr>;
+    async fn addresses(&self) -> io::Result<Vec<Address>>;
+}
+
+pub(crate) struct Fib<K> {
+    kernel: K,
+    next_hops: HashMap<Ipv4Addr, Ipv4Addr>,
+    addresses: Option<Vec<Address>>,
+}
+
+impl<K: Kernel> Fib<K> {
+    pub(crate) fn new(kernel: K) -> Self {
+        Self { kernel, next_hops: HashMap::new(), addresses: None }
+    }
+
+    pub(crate) async fn next_hop(&mut self, destination: Ipv4Addr) -> io::Result<Ipv4Addr> {
+        if let Some(&hop) = self.next_hops.get(&destination) {
+            return Ok(hop);
+        }
+        let hop = self.kernel.next_hop(destination).await?;
+        self.next_hops.insert(destination, hop);
+        Ok(hop)
+    }
+
+    pub(crate) async fn addresses(&mut self) -> io::Result<Vec<Address>> {
+        if let Some(addresses) = &self.addresses {
+            return Ok(addresses.clone());
+        }
+        let addresses = self.kernel.addresses().await?;
+        self.addresses = Some(addresses.clone());
+        Ok(addresses)
+    }
+
+    pub(crate) fn changed(&mut self, change: Change) {
+        match change {
+            Change::Routes => self.next_hops.clear(),
+            Change::Addresses => self.addresses = None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn kernel(&self) -> &K {
+        &self.kernel
+    }
+}
+
 #[cfg(test)]
 mod tests;
