@@ -401,3 +401,73 @@ mod calling {
         }
     }
 }
+
+#[cfg(feature = "full")]
+mod datagrams {
+    use std::time::Duration;
+
+    use bytes::Bytes;
+    use packet_api::v1;
+    use packet_api::v1::ErrorReason;
+
+    use crate::packet::double::{Double, serve_at};
+    use crate::packet::{Arrival, Handle};
+    use crate::types::station::testing::id;
+    use crate::wire::calls::{Bind, Netrom};
+    use crate::wire::netrom::{self, ClientFamily, Families};
+
+    async fn client(double: Double) -> Handle {
+        let address = serve_at(double).await;
+        Handle::register(crate::dial::dial(&address).await.unwrap()).await.unwrap()
+    }
+
+    fn datagrams() -> Bind<Netrom> {
+        let families = Families::new([ClientFamily::IP]).unwrap();
+        let name = netrom::Name::Datagrams { node: id("N7LEM"), families };
+        Bind { name, backlog: None, answer_time: None }
+    }
+
+    fn datagram(to: &str) -> netrom::Send {
+        netrom::Send {
+            source: id("N7LEM"),
+            destination: id(to),
+            family: ClientFamily::IP,
+            info: Bytes::from_static(b"ip"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_netrom_bind_is_recorded_and_a_datagram_fed_arrives() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let mut endpoint = client.bind::<Netrom>(datagrams()).await.unwrap();
+        let bound = v1::BindRequest {
+            protocol: Some(v1::bind_request::Protocol::Netrom(datagrams().into())),
+        };
+        assert_eq!(recorder.binds(), vec![bound]);
+        let received = netrom::Received {
+            at: jiff::Timestamp::UNIX_EPOCH,
+            source: id("K1ABC-4"),
+            destination: id("N7LEM"),
+            family: ClientFamily::IP,
+            info: Bytes::from_static(b"ip"),
+        };
+        recorder.hears_datagram(0, received.clone());
+        let arrived = tokio::time::timeout(Duration::from_secs(5), endpoint.next()).await.unwrap();
+        assert!(matches!(arrived, Some(Arrival::Packet(packet)) if packet == received));
+    }
+
+    #[tokio::test]
+    async fn a_datagram_sent_is_recorded_or_refused_with_no_route() {
+        let (double, recorder) = Double::recording();
+        recorder.no_route_to(vec![id("K1ABC-4")]);
+        let client = client(double).await;
+        client.send_datagram(datagram("W1AW-5")).await.unwrap();
+        let refused = client.send_datagram(datagram("K1ABC-4")).await.err().expect("refused");
+        assert_eq!(refused.reason(), Some(ErrorReason::RouteNotFound));
+        let sent = |to: &str| v1::SendPktRequest {
+            packet: Some(v1::send_pkt_request::Packet::Netrom(datagram(to).into())),
+        };
+        assert_eq!(recorder.sent(), vec![sent("W1AW-5"), sent("K1ABC-4")]);
+    }
+}
