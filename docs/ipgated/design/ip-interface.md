@@ -133,7 +133,8 @@ The owner decided each of these on 2026-12-17 and 2026-12-18.
 | Device | Both, TUN first.  The device sits behind one boundary so that TAP is a second front end. | TUN alone; TAP alone |
 | Address | Shared with the station's own, divided by PID on AX.25 and by protocol number on ARNGLL, as Linux and JNOS divide it. | An address of its own for IP, which needs no change to packetd but makes every IP peer learn a second SSID and lets one client hold `QST` |
 | How the interface shares it | The PIDs or protocol numbers are part of an endpoint's name, and a circuit is one PID's use of a link. | A separate layer 3 service carrying (neighbor, packet) on one stream, which is a second way to reach a link; the monitor for receiving, which loses frames and cannot carry a circuit |
-| A slow reader on such a circuit | Its frames are dropped and counted, as those packetd's own layer 3 takes off a link are. | Holding the receive window, which would stall a text circuit on the same link |
+| An unlisted PID on a link | An I frame under a PID that is not text and that no endpoint lists is dropped and counted, as packetd does today. | Delivery to the text circuit, which DP5 said and the code never did |
+| A slow reader on such a circuit | Its frames are acknowledged, dropped and counted.  No other reader is treated so. | Holding the receive window, which would stall a text circuit on the same link |
 | A station that opens a link for IP | An endpoint that lists PIDs names the stations it expects links from, and a SABM from one rings nobody. | Ringing the text endpoint as any SABM does, so that the node greets a peer that wanted IP and two nodes' prompts answer each other; an address of its own for virtual circuit mode |
 | A text call to a station an IP link already reaches | It joins the link. | Refusing it as a call onto an internode link is refused |
 | Next hop | The kernel's routing table, asked for each new destination. | Routes in ipgated's own configuration, a second table to keep in agreement |
@@ -162,8 +163,9 @@ on ROSE, and a protocol number on ARNGLL.
 ### Names with PIDs
 
 An AX.25 endpoint's name may list PIDs.  A name that lists none is
-what a name is today, and takes every PID that no other name on its
-address claims.  A name that lists some takes exactly those, in UI
+what a name is today: it takes the UI frames under every PID that no
+other name on its address claims, and its circuits are text circuits,
+under PID 0xF0.  A name that lists some takes exactly those, in UI
 frames and in I frames alike.  A PID that packetd keeps for itself
 (0x01, 0x08, 0xCF) cannot be listed.  A name is in use only if another
 client holds the same address on a common port for a common PID, or
@@ -187,9 +189,14 @@ PIDs without a new kind of object.
 
 **A circuit is one PID's use of a link.**  DP5 gains an arm: an I
 frame under a PID that an endpoint lists goes to that PID's circuit on
-the link, and only a frame no endpoint claims goes to the text
-circuit.  A link carries at most one text circuit and at most one
-circuit for each listed PID.
+the link.  Text, PID 0xF0, goes to the text circuit as it does today,
+and a frame under any other PID that no endpoint lists is dropped and
+counted.  A circuit's stream carries no PID with a packet, so a text
+circuit handed such a frame would take it for text; the kernel drops
+it likewise.  A link carries at most one text circuit and at most one
+circuit for each listed PID.  A call names its PID with the circuit's
+`pid` option, which on such a circuit is fixed once the call is
+placed.
 
 **The first frame rings.**  DP6 generalizes: the first I frame under a
 listed PID on a link that has no circuit for it rings the endpoint
@@ -233,11 +240,13 @@ the measure the router uses, and belongs to packetd meanwhile, which
 OW1 must allow for.  A far end's DISC or DM ends the link and every
 circuit on it.
 
-**A slow reader loses frames.**  A circuit under a listed PID is fed
-as layer 3 is fed.  It never holds the link's receive window: a frame
-the client has no room for is acknowledged on the link and dropped,
-and the circuit's stream reports how many were, as an endpoint's
-`Dropped` does.  The client named a PID because it speaks a protocol
+**A slow reader loses frames.**  A circuit under a listed PID never
+holds the link's receive window: a frame the client has no room for is
+acknowledged on the link and dropped, and the circuit's stream reports
+how many were, as an endpoint's `Dropped` does.  No other reader is
+treated so.  Text waits in the window until its reader has room, and
+so do NET/ROM and ROSE frames while their taps are full, and ST3 and
+ST4 must except the circuit that names a PID.  The client named a PID because it speaks a protocol
 with its own recovery, and holding the window for it would stall the
 text circuit that shares the link ("PID Multiplexing and Head-of-Line
 Blocking" in the architecture).  Segmentation applies to it as to any

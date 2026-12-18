@@ -2931,7 +2931,7 @@ next neighbor, `Expired` or `NoRoute` dropped and counted.
 **Neighbor links.**  A link is named by `Via { id, port }`.  The
 first NET/ROM frame tapped off a link a neighbor opened brings the
 router its end of that link; a frame for a neighbor the router has
-no link to has one placed (`Handle::call_for_netrom`, no text
+no link to has one placed (`Handle::place_trying`, no text
 session) and waits, queued up to 64 frames, until the link says it
 is up.  Writes never wait: a link that has all it can hold has the
 frame queued, and NET/ROM's own retransmission covers what is lost.
@@ -4637,8 +4637,8 @@ none, and in either case to the monitor.
 
 **DP5.  I frames go by PID**, on every link and whoever answered it:
 0xCF to NET/ROM, 0x01 to ROSE, 0x08 to be reassembled and then
-dispatched by the PID within, and anything else to the link's text
-circuit.  A link carries at most one text circuit, and any number of
+dispatched by the PID within, and 0xF0 to the link's text circuit.  A
+frame under any other PID is dropped and counted.  A link carries at most one text circuit, and any number of
 layer 3 circuits.
 
 **DP6.  Text on a layer 3 link.**  A link accepted under DP1 has no text
@@ -5058,10 +5058,11 @@ connection).  The link thread's drain looks at the PID of the frame
 at the head of the receive window before taking it: text (0xF0) is
 taken only when the session has room, so what the session cannot
 take stays in the window and becomes RNR; NET/ROM (0xCF) and ROSE
-(0x01) are taken at once and handed to their taps (`switch::Taps`,
-given to every link when it is built) with a `try_send` that never
-waits, since those protocols have flow control of their own; a PID
-nobody consumes is dropped and counted.  Text put together from
+(0x01) are handed to their taps (`switch::Taps`, given to every link
+when it is built) with a `try_send`, and a frame a full tap refuses is
+kept and offered again, so that what follows it fills the window and
+the peer hears RNR until the tap has room; a PID nobody consumes is
+dropped and counted.  Text put together from
 segments or decompressed, and word of what the peer sent that could
 not be read, wait in order while the session has no room, and the
 drain stops there until it does.
@@ -5071,7 +5072,7 @@ The router's end of a link (`Tapped.session`, and the link thread's
 router did not place brings the router a `session::Session` for that
 link, made once, on which it writes NET/ROM back down the link and
 hears the link come up or go; a link the router places for a
-neighbor (`Handle::call_for_netrom`) is given the router's end at
+neighbor (`Handle::place_trying`) is given the router's end at
 birth and no text session, and text arriving on it is offered to
 nobody: no one called this node, and what arrives is the far end's
 connect text, from a node that offered the link to its own listener.
@@ -5091,7 +5092,7 @@ the port that answers to its destination.  The switch hands the
 caller's session, or the router's end, to the link there is
 (`LinkEntry::attach`, `Served`, the link thread's `Inbox`), which
 tells it the link is up, or that the link already serves one of that
-kind (`Closed::AlreadyLinked`, `FailureReason::AlreadyLinked`).  A
+kind (`Closed::AlreadyLinked`, `Local::AlreadyLinked`).  A
 session handed to a link with NET/ROM or ROSE on it is refused the
 same way, with `Closed::InternodeLink`, whose detail says so: LinBPQ
 drops text on an internode link, and nothing on the link would tell
