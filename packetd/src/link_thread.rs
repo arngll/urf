@@ -418,22 +418,9 @@ impl LinkThread {
     pub(crate) fn serve(&mut self, served: switch::Served) {
         match served {
             switch::Served::Nobody => {}
-            switch::Served::Session(session) => {
-                if self.session.is_some() {
-                    session.send_closed(session::Closed::AlreadyLinked);
-                } else if self.has_owner() {
-                    session.send_closed(session::Closed::InternodeLink);
-                } else {
-                    self.attach(session);
-                    self.call_if_settling();
-                }
-            }
+            switch::Served::Session(session) => self.serve_session(session),
             switch::Served::Called(session, frame, settings) => {
-                self.ctx.ask(|params| switch::tuned(params, &settings));
-                self.timing.kill_timeout = switch::idle_for(self.timing.kill_timeout, &settings);
-                self.paclen = switch::paclen(&settings);
-                self.attach(session);
-                self.handle_frame(*frame);
+                self.serve_called(session, *frame, &settings);
             }
             switch::Served::Router(router) => {
                 self.attach_owner(Owner::Netrom, router);
@@ -443,19 +430,45 @@ impl LinkThread {
                 self.attach_owner(Owner::Rose, rose);
                 self.call_if_settling();
             }
-            switch::Served::Circuit(pid, attachment) => {
-                if self.circuits.contains_key(&pid) {
-                    attachment.send_closed(session::Closed::AlreadyLinked);
-                    return;
-                }
-                let circuit = Circuit { end: attachment, dropped: 0, told_up: false };
-                self.circuits.insert(pid, circuit);
-                if self.is_up() {
-                    self.tell_owners_connected();
-                }
-                self.call_if_settling();
-            }
+            switch::Served::Circuit(pid, attachment) => self.serve_circuit(pid, attachment),
         }
+    }
+
+    fn serve_session(&mut self, session: session::Attachment) {
+        if self.session.is_some() {
+            session.send_closed(session::Closed::AlreadyLinked);
+        } else if self.has_owner() {
+            session.send_closed(session::Closed::InternodeLink);
+        } else {
+            self.attach(session);
+            self.call_if_settling();
+        }
+    }
+
+    fn serve_called(
+        &mut self,
+        session: session::Attachment,
+        frame: Addressed,
+        settings: &urf::wire::Settings<urf::wire::ax25::Setting>,
+    ) {
+        self.ctx.ask(|params| switch::tuned(params, settings));
+        self.timing.kill_timeout = switch::idle_for(self.timing.kill_timeout, settings);
+        self.paclen = switch::paclen(settings);
+        self.attach(session);
+        self.handle_frame(frame);
+    }
+
+    fn serve_circuit(&mut self, pid: ClientPid, attachment: session::Attachment) {
+        if self.circuits.contains_key(&pid) {
+            attachment.send_closed(session::Closed::AlreadyLinked);
+            return;
+        }
+        let circuit = Circuit { end: attachment, dropped: 0, told_up: false };
+        self.circuits.insert(pid, circuit);
+        if self.is_up() {
+            self.tell_owners_connected();
+        }
+        self.call_if_settling();
     }
 
     /// A call placed on a link settling after one it gave up: asked
@@ -698,14 +711,18 @@ impl LinkThread {
     /// When the link next has something to do that nothing wakes it
     /// for: a timer, what a full session or tap could not take offered
     /// again, or the kill timer reaping an idle link.
-    pub(crate) fn deadline(&self) -> Option<Instant> {
-        let retry = if self.waiting_for_room() { Some(self.timing.now + ROOM_RETRY) } else { None };
-        let kill = match (self.timing.kill_timeout, self.timing.last_data) {
+    fn idle_deadline(&self) -> Option<Instant> {
+        match (self.timing.kill_timeout, self.timing.last_data) {
             (Some(kill_timeout), Some(last)) if self.reaped_when_idle() => {
                 Some(last + kill_timeout)
             }
             _ => None,
-        };
+        }
+    }
+
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        let retry = if self.waiting_for_room() { Some(self.timing.now + ROOM_RETRY) } else { None };
+        let kill = self.idle_deadline();
         let peer = self.timing.held_for_a_peer.map(|heard| heard + crate::neighbor::QUIET);
         [self.timing.timers.next_but(self.held()), retry, kill, peer].into_iter().flatten().min()
     }
@@ -721,6 +738,24 @@ impl LinkThread {
 
     /// Act on what woke the link.  False when the link is finished
     /// with: its frame channel or its session let go.
+    fn on_asked(&mut self, woke: Woke) -> bool {
+        match woke {
+            Woke::Session(Ok(request)) => self.handle_request(request, Writer::Text),
+            Woke::Owner(owner, Ok(session::Request::Disconnect(_))) => self.uses(owner, false),
+            Woke::Owner(owner, Ok(request)) => {
+                self.uses(owner, true);
+                self.handle_request(request, Writer::Layer3(owner));
+            }
+            Woke::Circuit(pid, Ok(session::Request::Disconnect(_))) => self.end_circuit(pid),
+            Woke::Circuit(pid, Ok(request)) => self.handle_request(request, Writer::Client(pid)),
+            Woke::Circuit(pid, Err(_)) => self.circuit_gone(pid),
+            Woke::Session(Err(_)) => self.session_gone(),
+            Woke::Owner(owner, Err(_)) => return !self.owner_gone(owner),
+            _ => {}
+        }
+        true
+    }
+
     fn on_woke(&mut self, woke: Woke) -> bool {
         match woke {
             Woke::Control(Ok(switch::Control::Disconnect)) => {
@@ -745,18 +780,10 @@ impl LinkThread {
                 self.graceful_shutdown();
                 return false;
             }
-            Woke::Session(Ok(request)) => self.handle_request(request, Writer::Text),
-            Woke::Owner(owner, Ok(session::Request::Disconnect(_))) => self.uses(owner, false),
-            Woke::Owner(owner, Ok(request)) => {
-                self.uses(owner, true);
-                self.handle_request(request, Writer::Layer3(owner));
+            asked @ (Woke::Session(_) | Woke::Owner(..) | Woke::Circuit(..)) => {
+                return self.on_asked(asked);
             }
-            Woke::Circuit(pid, Ok(session::Request::Disconnect(_))) => self.end_circuit(pid),
-            Woke::Circuit(pid, Ok(request)) => self.handle_request(request, Writer::Client(pid)),
-            Woke::Circuit(pid, Err(_)) => self.circuit_gone(pid),
             Woke::Aborted => self.abort(),
-            Woke::Session(Err(_)) => self.session_gone(),
-            Woke::Owner(owner, Err(_)) => return !self.owner_gone(owner),
             Woke::Timeout => {
                 self.fire_expired_timers();
                 self.reap_if_idle();
@@ -889,19 +916,21 @@ impl LinkThread {
     }
 
     /// Do what the session asked.
+    fn take_data(&mut self, pid: Pid, data: bytes::Bytes, by: Writer) {
+        // Accepted here and answered for later: the session is
+        // entitled to assume we keep what we take.
+        let paclen = self.paclen.filter(|_| by == Writer::Text);
+        let pid = match by {
+            Writer::Client(listed) => listed.into(),
+            Writer::Text | Writer::Layer3(_) => pid,
+        };
+        self.queued.held = Some(Held::whole(Written { by, pid, data, paclen }));
+        self.figures.taken += 1;
+    }
+
     fn handle_request(&mut self, request: session::Request, by: Writer) {
         match request {
-            session::Request::Data { pid, data } => {
-                // Accepted here and answered for later: the session is
-                // entitled to assume we keep what we take.
-                let paclen = self.paclen.filter(|_| by == Writer::Text);
-                let pid = match by {
-                    Writer::Client(listed) => listed.into(),
-                    Writer::Text | Writer::Layer3(_) => pid,
-                };
-                self.queued.held = Some(Held::whole(Written { by, pid, data, paclen }));
-                self.figures.taken += 1;
-            }
+            session::Request::Data { pid, data } => self.take_data(pid, data, by),
             session::Request::Ax25(tuning) => self.tune(tuning),
             session::Request::Qualified(_)
             | session::Request::Netrom(_)
@@ -1179,13 +1208,17 @@ impl LinkThread {
     /// more is delivered to a session that has gone; its link comes
     /// down when it lets go of its requests too, having taken what it
     /// wrote before it went (ukza-831.99).
+    fn circuits_gone(&mut self) {
+        let gone: Vec<ClientPid> =
+            self.circuits.iter().filter(|(_, c)| c.end.gone()).map(|(&pid, _)| pid).collect();
+        gone.into_iter().for_each(|pid| self.circuit_gone(pid));
+    }
+
     fn anyone_gone(&mut self) -> bool {
         if self.session.as_ref().is_some_and(session::Attachment::gone) {
             return true;
         }
-        let gone: Vec<ClientPid> =
-            self.circuits.iter().filter(|(_, c)| c.end.gone()).map(|(&pid, _)| pid).collect();
-        gone.into_iter().for_each(|pid| self.circuit_gone(pid));
+        self.circuits_gone();
         Owner::ALL.into_iter().any(|owner| {
             self.owner(owner).is_some_and(session::Attachment::gone) && self.owner_gone(owner)
         })
@@ -1724,9 +1757,13 @@ impl LinkThread {
 
     /// An owner let go of the link.  With no session and no other
     /// owner left, the link comes down; whether it did.
+    fn still_used(&self) -> bool {
+        self.session.is_some() || self.an_owner_uses() || !self.circuits.is_empty()
+    }
+
     fn owner_gone(&mut self, owner: Owner) -> bool {
         self.owners[owner as usize] = None;
-        if self.session.is_some() || self.an_owner_uses() || !self.circuits.is_empty() {
+        if self.still_used() {
             return false;
         }
         info!(
@@ -1790,24 +1827,32 @@ impl LinkThread {
     /// hear it.  An owner that has gone is noticed here.
     fn tell_owners_connected(&mut self) {
         let up = self.established();
+        self.tell_circuits_connected(up);
+        for owner in Owner::ALL {
+            self.tell_owner_connected(owner, up);
+        }
+    }
+
+    fn tell_circuits_connected(&mut self, up: session::Established) {
         for circuit in self.circuits.values_mut().filter(|circuit| !circuit.told_up) {
             if let Ok(Some(slot)) = circuit.end.room() {
                 slot.send(session::Received::Connected(up));
                 circuit.told_up = true;
             }
         }
-        for owner in Owner::ALL {
-            let owned = self.owners[owner as usize].as_mut();
-            let Some(owned) = owned.filter(|owned| !owned.told_up) else { continue };
-            match owned.end.room() {
-                Ok(Some(slot)) => {
-                    slot.send(session::Received::Connected(up));
-                    owned.told_up = true;
-                }
-                Ok(None) => {}
-                Err(session::Gone) => {
-                    self.owner_gone(owner);
-                }
+    }
+
+    fn tell_owner_connected(&mut self, owner: Owner, up: session::Established) {
+        let owned = self.owners[owner as usize].as_mut();
+        let Some(owned) = owned.filter(|owned| !owned.told_up) else { return };
+        match owned.end.room() {
+            Ok(Some(slot)) => {
+                slot.send(session::Received::Connected(up));
+                owned.told_up = true;
+            }
+            Ok(None) => {}
+            Err(session::Gone) => {
+                self.owner_gone(owner);
             }
         }
     }
@@ -2115,6 +2160,10 @@ impl LinkThread {
         for owned in self.owners.iter_mut().filter_map(Option::take) {
             owned.end.send_closed(why);
         }
+        self.close_circuits(why);
+    }
+
+    fn close_circuits(&mut self, why: session::Closed) {
         for circuit in std::mem::take(&mut self.circuits).into_values() {
             circuit.close(why);
         }
