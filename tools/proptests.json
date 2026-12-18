@@ -124,6 +124,10 @@
     "round_trip": "urf codec::arp::tests::a_packet_parses_to_what_encoded_it",
     "never_panics": "urf codec::arp::tests::any_octets_parse_or_are_refused"
   },
+  "urf/src/codec/arp.rs::Packet<arngll::Address>": {
+    "round_trip": "urf codec::arp::tests::arngll_form::a_packet_parses_to_what_encoded_it",
+    "never_panics": "urf codec::arp::tests::arngll_form::no_input_panics"
+  },
   "urf/src/codec/station.rs::WireId": {
     "round_trip": "urf codec::station::tests::properties::a_subfield_decodes_to_what_encoded_it",
     "never_panics": "urf codec::station::tests::properties::any_seven_bytes_decode_or_are_refused"

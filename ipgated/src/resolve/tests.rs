@@ -245,3 +245,42 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn an_unacknowledged_station_is_unreachable_for_a_minute_fixed_or_learned() {
+    let (mut resolve, t0) = (resolve(), Instant::now());
+    let fixed = Ipv4Addr::new(44, 0, 0, 7);
+    resolve.heard(t0, OURS, reply_from_w1aw());
+    resolve.unacknowledged(t0, id("W1AW-5"));
+    resolve.unacknowledged(t0, id("K1ABC-4"));
+    let unreachable =
+        |to| Action::Write(urf::codec::ip::host_unreachable(HERE, &packet(to)).unwrap());
+    assert_eq!(
+        resolve.packet(t0 + secs(30), OURS, W1AW_AT, packet(W1AW_AT)),
+        vec![unreachable(W1AW_AT)]
+    );
+    assert_eq!(resolve.packet(t0 + secs(30), OURS, fixed, packet(fixed)), vec![unreachable(fixed)]);
+    assert_eq!(
+        resolve.packet(t0 + secs(61), OURS, fixed, packet(fixed)),
+        vec![Action::Send { to: id("K1ABC-4"), packet: packet(fixed) }]
+    );
+    assert_eq!(
+        resolve.packet(t0 + secs(61), OURS, W1AW_AT, packet(W1AW_AT)),
+        vec![request_for(W1AW_AT)]
+    );
+}
+
+#[test]
+fn a_table_over_arngll_asks_with_its_own_address() {
+    let ham = |text| urf::types::arngll::Address::parse(text).unwrap();
+    let mut resolve = Resolve::new(ham("N6DRC"), BTreeMap::new());
+    let asked = resolve.packet(Instant::now(), OURS, W1AW_AT, packet(W1AW_AT));
+    let request = Packet {
+        operation: Operation::Request,
+        sender_hardware: ham("N6DRC"),
+        sender: HERE,
+        target_hardware: None,
+        target: W1AW_AT,
+    };
+    assert_eq!(asked, vec![Action::Ask(request)]);
+}
