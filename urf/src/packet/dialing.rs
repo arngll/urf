@@ -136,9 +136,9 @@ impl Handle {
 }
 
 impl<P: Calls> super::Endpoint<P> {
-    pub async fn dial(&self, dial: P::Dial) -> Result<Dialing<P>, Error> {
+    pub fn dial(&self, dial: P::Dial) -> impl Future<Output = Result<Dialing<P>, Error>> + use<P> {
         let (held, endpoint) = self.current();
-        Source { held, endpoint, owned: false }.dial(dial).await
+        Source { held, endpoint, owned: false }.dial(dial)
     }
 }
 

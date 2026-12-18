@@ -44,7 +44,9 @@ pub(crate) struct Counts {
     pub(crate) not_ipv4: u64,
     pub(crate) by_circuit: u64,
     pub(crate) unsent: u64,
+    pub(crate) too_long: u64,
     pub(crate) unreadable: u64,
+    pub(crate) lost: u64,
     pub(crate) unreachable: u64,
     pub(crate) unrouted: u64,
     pub(crate) detached: u64,
@@ -54,6 +56,7 @@ pub(crate) struct Counts {
 enum Why {
     Side(Dropped),
     Unreadable,
+    Lost,
     Unreachable,
     Unrouted,
     Detached,
@@ -65,7 +68,9 @@ impl Counts {
             Why::Side(Dropped::NotIpv4) => (&mut self.not_ipv4, "not_ipv4"),
             Why::Side(Dropped::ByCircuit) => (&mut self.by_circuit, "by_circuit"),
             Why::Side(Dropped::Unsent) => (&mut self.unsent, "unsent"),
+            Why::Side(Dropped::TooLong) => (&mut self.too_long, "too_long"),
             Why::Unreadable => (&mut self.unreadable, "unreadable"),
+            Why::Lost => (&mut self.lost, "lost"),
             Why::Unreachable => (&mut self.unreachable, "unreachable"),
             Why::Unrouted => (&mut self.unrouted, "unrouted"),
             Why::Detached => (&mut self.detached, "detached"),
@@ -281,7 +286,13 @@ where
             }
             Heard::Unreadable => self.count(Why::Unreadable),
             Heard::PortChanged(port) => self.mtu(Some(&port)),
-            Heard::Bound(_) => {}
+            Heard::Carried { packet, .. } => self.write(&packet).await,
+            Heard::Lost(_) => self.count(Why::Lost),
+            Heard::Bound(_)
+            | Heard::Connected(_)
+            | Heard::Answered(_)
+            | Heard::Failed(_)
+            | Heard::Closed(_) => {}
         }
     }
 

@@ -359,7 +359,8 @@ async fn a_ring_under_0xcc_is_answered_with_pid_0xcc_and_carries() {
 
 #[tokio::test]
 async fn a_ring_under_0xcd_is_rejected() {
-    let (_side, recorder) = side().await;
+    let (mut side, recorder) = side().await;
+    tokio::spawn(async move { while side.next().await.is_some() {} });
     recorder.rings(0, caller(ClientPid::ARP));
     until(|| (recorder.rejects().len() == 1).then_some(())).await;
     assert_eq!(recorder.answers(), vec![]);
