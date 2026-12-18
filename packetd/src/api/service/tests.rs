@@ -1232,6 +1232,7 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
         via: vec![id("W7BBB")],
         neighbor: id("W7AAA"),
         held,
+        user_data: Default::default(),
     };
     assert!(station.switch.listeners().offer(call).is_ok());
     let ring: Ring<Rose> = rung(&mut events).await;
@@ -1382,6 +1383,7 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
             via: vec![],
             neighbor: id("W7AAA"),
             held,
+            user_data: Default::default(),
         };
         assert!(station.switch.listeners().offer(call).is_ok());
         let ring: Ring<Rose> = rung(events).await;

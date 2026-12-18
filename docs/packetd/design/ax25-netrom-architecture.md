@@ -2356,7 +2356,14 @@ never reads, the wrapper `47 00 11 0A`, the BCD address and the
 callsign; its length must be 10 to 20.  Items are X.25's four
 classes by their top two bits, and unknown items and families are
 stepped over as Linux steps over them.  `parse` returns what follows
-the block, the call user data.
+the block, the call user data.  A call placed here writes the user
+data it was dialed with after the block, the first time and at every
+neighbor it is tried.  A call that arrives for this node rings the ROSE
+endpoint at its called address and callsign that lists the first octet
+of its user data, and failing that the endpoint that lists none; one
+with more than sixteen octets of user data is cleared, local procedure
+error, diagnostic 39.  A call switched onward carries its user data
+unchanged.
 
 ##### `rose::state`
 

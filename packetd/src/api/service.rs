@@ -494,13 +494,24 @@ impl Service {
         if !self.0.stack.offers_rose() {
             return Err(not_offered("ROSE"));
         }
-        let rose::Station { address, ax25 } = bind.name.station;
+        let station = bind.name.station;
+        let rose::Station { address, ax25 } = station;
+        let (takes, names) = match &bind.name.identifiers {
+            None => (Takes::Rest, vec![Name::Rose { station, identifier: None }]),
+            Some(listed) => (
+                Takes::Only(listener::Listing { octets: listed.iter().collect(), peers: vec![] }),
+                listed
+                    .iter()
+                    .map(|identifier| Name::Rose { station, identifier: Some(identifier) })
+                    .collect(),
+            ),
+        };
         let answers = Answers {
             name: bind.name.clone(),
             address: Address::Rose { address, ax25 },
             ports: Ports::Every,
-            takes: Takes::Rest,
-            names: vec![Name::Rose(bind.name.station)],
+            takes,
+            names,
         };
         let asked = (backlog(bind.backlog), bind.answer_time);
         Ok(self.answer_on(contact, &mut self.live(), answers, asked)?.0)

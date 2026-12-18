@@ -48,7 +48,7 @@ use urf::codec::rose::packet::{Cause, Lci, Packet, PacketBody};
 use urf::types::rose::Address;
 use urf::types::station;
 use urf::wire::Settings;
-use urf::wire::rose::{Dial, OptionName, Setting, Station};
+use urf::wire::rose::{Dial, OptionName, Setting, Station, UserData};
 
 use crate::listener::{Incoming, NotTaken};
 use crate::neighbor::{Linked, Links};
@@ -190,6 +190,7 @@ struct Placing {
     calling: Station,
     calling_digis: Vec<station::Id>,
     options: Settings<Setting>,
+    user_data: UserData,
 }
 
 pub(crate) type CallKey = (Via<port::Num>, Lci);
@@ -911,7 +912,12 @@ impl Rose {
     /// Refuse the call on `key`, and hold the channel until the
     /// neighbor confirms.
     fn refuse(&mut self, key: CallKey, cause: Cause) {
-        self.send_on(key.0, self.refusal(key.1, cause));
+        self.refuse_with(key, cause, 0);
+    }
+
+    fn refuse_with(&mut self, key: CallKey, cause: Cause, diagnostic: u8) {
+        let at = Failed { call: self.node, address: self.address };
+        self.send_on(key.0, cleared_here(key.1, cause, diagnostic, &at));
         self.held.insert(key, Held::Clearing);
     }
 
@@ -919,8 +925,8 @@ impl Rose {
     /// listeners; for anyone else, switched through.
     fn on_call_request(&mut self, key: CallKey, dest: Address, src: Address, raw: Bytes) {
         let (via, lci) = key;
-        let facilities = match Facilities::parse(&raw) {
-            Ok((facilities, _)) => facilities,
+        let (facilities, user_data) = match Facilities::parse(&raw) {
+            Ok((facilities, user_data)) => (facilities, user_data),
             Err(e) => {
                 warn!(neighbor = %via.id, %lci, error = %e, "ROSE: CALL REQUEST with facilities that do not parse");
                 self.refuse(key, Cause::InvalidFacility);
@@ -932,6 +938,11 @@ impl Rose {
             self.switch_call(key, dest, src, &facilities, raw);
             return;
         }
+        let Some(user_data) = UserData::new(Bytes::copy_from_slice(user_data)) else {
+            warn!(neighbor = %via.id, %lci, "ROSE: CALL REQUEST with more call user data than sixteen octets");
+            self.refuse_with(key, Cause::LocalProcedure, PACKET_TOO_LONG);
+            return;
+        };
         let (attachment, session) = session::attach();
         let held = self.holding.hold(key, session);
         let offered = self.switch.listeners().offer(Incoming::Rose {
@@ -943,6 +954,7 @@ impl Rose {
             via: facilities.calling.digis.iter().rev().copied().collect(),
             neighbor: via.id,
             held,
+            user_data,
         });
         match offered {
             Ok(()) => {
@@ -1228,7 +1240,7 @@ impl Rose {
     /// Place a call for the session server, from this node under the
     /// `user` it names.
     fn connect(&mut self, from: Station, dial: Dial, attachment: Attachment) {
-        let Dial { destination, called, via, options, .. } = dial;
+        let Dial { destination, called, via, options, user_data } = dial;
         self.place(
             Placing {
                 called: Party {
@@ -1239,6 +1251,7 @@ impl Rose {
                 calling: from,
                 calling_digis: vec![],
                 options,
+                user_data,
             },
             attachment,
         );
@@ -1296,6 +1309,7 @@ impl Rose {
                     calling: Station { address: self.address, ax25: user_call },
                     calling_digis: user.digis,
                     options: Settings::default(),
+                    user_data: UserData::default(),
                 },
                 attachment,
             );
@@ -1333,7 +1347,7 @@ impl Rose {
         };
         info!(dst = %dst.hyphenated(), %called, %user, neighbor = %via.id, %lci, "ROSE: placing a call");
         let params = tuned(self.params, &placing.options);
-        let (call, effects) = Call::request(lci, facilities, Bytes::new(), params);
+        let (call, effects) = Call::request(lci, facilities, placing.user_data.into(), params);
         let key = (via, lci);
         self.calls
             .insert(key, Served { call, session: served::Served::new(attachment), alternatives });
@@ -1351,7 +1365,7 @@ impl Rose {
     }
 
     fn call_user_here(&mut self, port: port::Num, placing: Placing, attachment: Attachment) {
-        let Placing { called, calling, calling_digis, options } = placing;
+        let Placing { called, calling, calling_digis, options, .. } = placing;
         let Station { address, ax25: call } = calling;
         let calling = Party { address, call, digis: calling_digis };
         match self.link_to_user(port, &called, &calling) {
@@ -1392,6 +1406,7 @@ impl Rose {
                 via: vec![],
                 neighbor: node,
                 held,
+                user_data: placing.user_data,
             },
         );
     }
@@ -1741,6 +1756,7 @@ fn refused_here(lci: Lci, cause: Cause, at: &Failed) -> Packet {
 }
 
 const NOBODY_LISTENS: u8 = 120;
+const PACKET_TOO_LONG: u8 = 39;
 const UNWANTED: Clear = Clear { cause: 0x05, diagnostic: NOBODY_LISTENS };
 
 fn cleared_here(lci: Lci, cause: Cause, diagnostic: u8, at: &Failed) -> Packet {

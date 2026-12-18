@@ -60,6 +60,12 @@ pub(crate) enum Takes {
     Families(BTreeSet<netrom::ClientFamily>),
 }
 
+enum Wants {
+    Rest,
+    Only(u8),
+    First(u8),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Listing {
     pub(crate) octets: BTreeSet<u8>,
@@ -173,6 +179,7 @@ pub(crate) enum Incoming {
         neighbor: station::Id,
         /// The session's end of the call.
         held: Held<urf::wire::rose::Setting>,
+        user_data: urf::wire::rose::UserData,
     },
 }
 
@@ -196,10 +203,13 @@ impl Incoming {
 
     /// The port a listener is matched on; none for a circuit above
     /// the links, which any listener of its kind answers.
-    fn pid(&self) -> ax25::ClientPid {
+    fn wants(&self) -> Wants {
         match self {
-            Self::Link { pid, .. } => *pid,
-            Self::Held { .. } | Self::Circuit { .. } | Self::Rose { .. } => ax25::ClientPid::TEXT,
+            Self::Link { pid, .. } if *pid != ax25::ClientPid::TEXT => Wants::Only((*pid).into()),
+            Self::Rose { user_data, .. } => {
+                user_data.first().map_or(Wants::Rest, |&first| Wants::First(first))
+            }
+            Self::Link { .. } | Self::Held { .. } | Self::Circuit { .. } => Wants::Rest,
         }
     }
 
@@ -495,12 +505,17 @@ impl Listeners {
     /// connected to nothing.
     pub(crate) fn offer(&self, call: Incoming) -> Result<(), NotTaken> {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let pid = call.pid();
-        let takes = |takes: &Takes| match pid {
-            ax25::ClientPid::TEXT => takes.is_rest(),
-            listed => takes.lists(listed.into()),
+        let at = |takes: &dyn Fn(&Takes) -> bool| {
+            taking(&table, call.kind(), call.dialled(), call.matched_on(), takes)
         };
-        let waiting = taking(&table, call.kind(), call.dialled(), call.matched_on(), &takes)?;
+        let waiting = match call.wants() {
+            Wants::Rest => at(&Takes::is_rest),
+            Wants::Only(octet) => at(&|takes| takes.lists(octet)),
+            Wants::First(octet) => match at(&|takes| takes.lists(octet)) {
+                Err(NotTaken::Refused) => at(&Takes::is_rest),
+                listed => listed,
+            },
+        }?;
         waiting.try_send(Told::Arrived(Arrival::Call(call))).map_err(|_| NotTaken::Refused)
     }
 }

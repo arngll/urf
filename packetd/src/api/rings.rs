@@ -477,14 +477,16 @@ impl Rings for Rose {
         call: Incoming,
         link: impl Fn(Beneath) -> Link,
     ) -> Option<(rose::Caller, Answer<rose::Setting>)> {
-        let Incoming::Rose { port, called, ax25, calling, user, via, neighbor, held } = call else {
+        let Incoming::Rose { port, called, ax25, calling, user, via, neighbor, held, user_data } =
+            call
+        else {
             return None;
         };
         let caller = rose::Caller {
             remote: rose::Station { address: calling, ax25: user },
             local: rose::Station { address: called, ax25 },
             via: path(via),
-            user_data: rose::UserData::default(),
+            user_data,
             through: ax25::NeighborLinked {
                 neighbor,
                 link: link(Beneath::Neighbor(protocol::netrom::routing::Via {

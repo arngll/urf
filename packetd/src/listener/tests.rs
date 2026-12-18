@@ -290,6 +290,7 @@ fn rose_call(called: &str, callsign: &str) -> Incoming {
         via: vec![],
         neighbor: id("VK2DOT"),
         held: crate::served::Held::new(drop).0,
+        user_data: Default::default(),
     }
 }
 

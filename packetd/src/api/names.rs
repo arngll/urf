@@ -20,7 +20,7 @@ pub(crate) enum Name {
     Ax25 { port: port::Num, station: Pattern, lists: Lists },
     Netrom(Pattern),
     Datagrams { node: station::Id, family: netrom::ClientFamily },
-    Rose(rose::Station),
+    Rose { station: rose::Station, identifier: Option<u8> },
     Arngll { port: port::Num, address: HamAddr },
 }
 
@@ -32,7 +32,7 @@ impl Name {
                 Some(Self::Ax25 { port, station: any(station), lists })
             }
             Self::Netrom(station) => Some(Self::Netrom(any(station))),
-            Self::Datagrams { .. } | Self::Rose(_) | Self::Arngll { .. } => None,
+            Self::Datagrams { .. } | Self::Rose { .. } | Self::Arngll { .. } => None,
         }
     }
 
@@ -40,6 +40,9 @@ impl Name {
         match self {
             Self::Ax25 { port, station, lists: Lists::Pid(_) } => {
                 Some(Self::Ax25 { port, station, lists: Lists::Nothing })
+            }
+            Self::Rose { station, identifier: Some(_) } => {
+                Some(Self::Rose { station, identifier: None })
             }
             _ => None,
         }
