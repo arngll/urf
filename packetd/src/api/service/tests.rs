@@ -885,6 +885,37 @@ async fn a_call_under_a_listed_pid_rides_the_link_and_says_its_pid() {
 }
 
 #[tokio::test]
+async fn a_pid_circuits_stream_says_how_many_packets_it_lost() {
+    let station = station();
+    let client = station.registered().await;
+    let bound = station.bind_ax25(&client, listing("KZ2X-7", &[0xCC])).await.unwrap();
+    let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
+    let (attachment, session) = session::attach();
+    let up = session::Established::Ax25(session::Effective {
+        modulus: Modulus::Mod8,
+        window: 4,
+        n1: 256,
+        compression: false,
+        largest_packet: 256,
+    });
+    let ip = Bytes::from_static(b"ip");
+    for said in [
+        session::Received::Connected(up),
+        session::Received::Dropped { count: 3 },
+        session::Received::Data { pid: Pid::from(0xCC), data: ip.clone() },
+    ] {
+        attachment.room().unwrap().expect("room").send(said);
+    }
+    let pid = ax25::ClientPid::try_from(0xCC).unwrap();
+    assert!(station.switch.listeners().offer(riding_under(session, pid)).is_ok());
+    let ring: Ring<Ax25> = rung(&mut events).await;
+    let circuit = connected(station.answer_ax25(&client, &ring.ringing).await.unwrap());
+    let mut attached = station.attach_ax25(&client, &circuit.circuit).await.unwrap();
+    assert_eq!(attached.reads().await, calls::AttachEvent::Dropped(3));
+    assert_eq!(attached.reads().await, calls::AttachEvent::Data(ip));
+}
+
+#[tokio::test]
 async fn answering_text_on_a_layer_3_link_takes_the_link_as_it_is() {
     let station = station();
     let client = station.registered().await;

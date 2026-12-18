@@ -3613,3 +3613,18 @@ fn text_nobody_takes_on_a_link_a_pid_circuit_uses_is_dropped_and_the_link_stays(
     deliver(&mut lt, &frame_tx, &i_frame_with(2, Pid::from(0xCC), b"more"));
     assert_eq!(rest(&mut circuit), vec![ip_data(b"more")]);
 }
+
+#[test]
+fn a_pid_circuit_is_told_what_it_lost_before_the_next_frame() {
+    let (mut lt, frame_tx, _port_rx, _text) = connected_with_session();
+    let calls = listing_at_nj7p(&lt, &[0xCC]);
+    for n in 0..UP_CAPACITY + 2 {
+        let info: &[u8] = &[n as u8];
+        deliver(&mut lt, &frame_tx, &i_frame_with((n % 8) as u8, Pid::from(0xCC), info));
+    }
+    let (_, mut circuit) = rung_under(&calls);
+    assert_eq!(rest(&mut circuit).len(), UP_CAPACITY);
+    let next = ((UP_CAPACITY + 2) % 8) as u8;
+    deliver(&mut lt, &frame_tx, &i_frame_with(next, Pid::from(0xCC), b"next"));
+    assert_eq!(rest(&mut circuit), vec![Received::Dropped { count: 3 }, ip_data(b"next")]);
+}

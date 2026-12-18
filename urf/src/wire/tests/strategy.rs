@@ -203,6 +203,10 @@ pub(super) trait Sample: Protocol {
     fn qualified() -> Vec<BoxedStrategy<Self::Qualified>> {
         Vec::new()
     }
+
+    fn drops() -> Vec<BoxedStrategy<Self::Drops>> {
+        Vec::new()
+    }
 }
 
 impl Sample for Ax25 {
@@ -264,7 +268,15 @@ impl Sample for Ax25 {
     }
 
     fn caller() -> BoxedStrategy<ax25::Caller> {
-        (any_id(), any_id(), via(), link(), prop::option::of(version()), any::<bool>(), client_pid())
+        (
+            any_id(),
+            any_id(),
+            via(),
+            link(),
+            prop::option::of(version()),
+            any::<bool>(),
+            client_pid(),
+        )
             .prop_map(|(remote, local, via, link, version, rides_link, pid)| ax25::Caller {
                 remote,
                 local,
@@ -324,6 +336,10 @@ impl Sample for Ax25 {
                 },
             );
         vec![packet.boxed()]
+    }
+
+    fn drops() -> Vec<BoxedStrategy<u64>> {
+        vec![any::<u64>().boxed()]
     }
 
     fn resets() -> Vec<BoxedStrategy<ax25::Restarted>> {
@@ -654,6 +670,7 @@ pub(super) fn any_attach_event<P: Sample>() -> impl Strategy<Value = AttachEvent
     ];
     arms.extend(P::resets().into_iter().map(|r| r.prop_map(AttachEvent::Reset).boxed()));
     arms.extend(P::qualified().into_iter().map(|q| q.prop_map(AttachEvent::Qualified).boxed()));
+    arms.extend(P::drops().into_iter().map(|d| d.prop_map(AttachEvent::Dropped).boxed()));
     Union::new(arms)
 }
 
