@@ -1483,3 +1483,55 @@ async fn an_ipv6_frame_to_a_stations_address_goes_acknowledged_under_protocol_5(
     let to = urf::wire::arngll::Destination::Station(ham("N6DRC"));
     assert_eq!(sent(&recorder, 1).await, vec![on_air6(to, true, echo6(n6drc6()))]);
 }
+
+const N7LEM_MAC: [u8; 6] = [0x02, 0x5C, 0xDC, 0x21, 0x48, 0x00];
+const K1ABC_4_MAC: [u8; 6] = [0xC2, 0x49, 0x21, 0x0D, 0x1E, 0xC1];
+
+#[tokio::test]
+async fn a_netrom_interface_in_tap_mode_answers_for_its_hosts_and_carries_to_their_nodes() {
+    let (running, recorder) = attached(tapped(nr0())).await;
+    let asked = ethernet_arp(Operation::Request, (N7LEM_MAC, HERE), (None, HOST));
+    running.kernel.sends(frame(EVERYONE, N7LEM_MAC, 0x0806, &asked));
+    let told = ethernet_arp(Operation::Reply, (K1ABC_4_MAC, HOST), (Some(N7LEM_MAC), HERE));
+    assert_eq!(written(&running.kernel).await, vec![frame(N7LEM_MAC, K1ABC_4_MAC, 0x0806, &told)]);
+    running.kernel.sends(frame(K1ABC_4_MAC, N7LEM_MAC, 0x0800, &packet(HOST)));
+    assert_eq!(sent(&recorder, 1).await, vec![datagram_to("K1ABC-4", packet(HOST))]);
+    let heard = urf::wire::netrom::Received {
+        at: jiff::Timestamp::UNIX_EPOCH,
+        source: id("K1ABC-4"),
+        destination: id("N7LEM"),
+        family: urf::wire::netrom::ClientFamily::IP,
+        info: packet(HERE),
+    };
+    recorder.hears_datagram(0, heard);
+    assert_eq!(
+        written(&running.kernel).await,
+        vec![frame(N7LEM_MAC, K1ABC_4_MAC, 0x0800, &packet(HERE))]
+    );
+}
+
+#[tokio::test]
+async fn the_kernels_arp_for_an_address_that_is_no_host_goes_unanswered() {
+    let (running, recorder) = attached(tapped(nr0())).await;
+    let asked =
+        ethernet_arp(Operation::Request, (N7LEM_MAC, HERE), (None, Ipv4Addr::new(44, 0, 1, 77)));
+    running.kernel.sends(frame(EVERYONE, N7LEM_MAC, 0x0806, &asked));
+    running.kernel.sends(frame(K1ABC_4_MAC, N7LEM_MAC, 0x0800, &packet(HOST)));
+    assert_eq!(sent(&recorder, 1).await, vec![datagram_to("K1ABC-4", packet(HOST))]);
+    assert_eq!(running.kernel.received(), Vec::<Bytes>::new());
+}
+
+#[tokio::test]
+async fn a_rose_interface_in_tap_mode_answers_for_its_hosts_and_calls_their_stations() {
+    let (running, recorder) = attached(tapped(rs0())).await;
+    recorder.rose_circuits_as(Some(rose_established()));
+    let own = [0x06, 0, 0, 0, 0, 1];
+    let host = [0x06, 0, 0, 0, 0, 2];
+    let asked = ethernet_arp(Operation::Request, (own, HERE), (None, ROSE_HOST));
+    running.kernel.sends(frame(EVERYONE, own, 0x0806, &asked));
+    let told = ethernet_arp(Operation::Reply, (host, ROSE_HOST), (Some(own), HERE));
+    assert_eq!(written(&running.kernel).await, vec![frame(own, host, 0x0806, &told)]);
+    running.kernel.sends(frame(host, own, 0x0800, &packet(ROSE_HOST)));
+    until(|| (recorder.rose_connects().len() == 1).then_some(())).await;
+    until(|| (recorder.written(0) == [packet(ROSE_HOST)]).then_some(())).await;
+}
