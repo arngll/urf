@@ -51,12 +51,12 @@ impl Clock for Stepped {
 struct OnLink(Ipv4Addr);
 
 impl fib::Kernel for OnLink {
-    async fn next_hop(&self, destination: Ipv4Addr) -> io::Result<Ipv4Addr> {
+    async fn next_hop(&self, destination: std::net::IpAddr) -> io::Result<std::net::IpAddr> {
         Ok(destination)
     }
 
     async fn addresses(&self) -> io::Result<Vec<Address>> {
-        Ok(vec![Address { address: self.0, prefix: 24 }])
+        Ok(vec![Address { address: self.0.into(), prefix: 24 }])
     }
 }
 
@@ -805,4 +805,19 @@ async fn an_igmp_report_from_the_kernel_joins_its_group() {
             .map(Into::into)
             .collect();
     assert_eq!(groups.groups, expected);
+}
+
+fn ipv6_packet() -> Bytes {
+    let to = "2001:db8::9".parse().unwrap();
+    Bytes::from(urf::codec::ipv6::write("2001:db8::1".parse().unwrap(), to, 64, 17, &[0; 8]))
+}
+
+#[tokio::test]
+async fn an_ipv6_packet_is_not_carried_over_ax25_netrom_or_rose() {
+    for config in [interface("KZ2X-7", "ax0", vhf()), nr0(), rs0()] {
+        let (running, recorder) = attached(config).await;
+        running.kernel.sends(ipv6_packet());
+        counted(&running.handle, Counts { not_ipv4: 1, ..Counts::default() }).await;
+        assert_eq!(recorder.sent(), vec![]);
+    }
 }

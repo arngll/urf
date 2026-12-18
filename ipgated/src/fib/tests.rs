@@ -2,25 +2,25 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Mutex;
 
 use super::*;
 
 #[derive(Default)]
 struct Asked {
-    next_hops: Mutex<Vec<Ipv4Addr>>,
+    next_hops: Mutex<Vec<IpAddr>>,
     addresses: Mutex<usize>,
 }
 
 struct Table {
-    routes: BTreeMap<Ipv4Addr, Ipv4Addr>,
+    routes: BTreeMap<IpAddr, IpAddr>,
     addresses: Vec<Address>,
     asked: Asked,
 }
 
 impl Kernel for Table {
-    async fn next_hop(&self, destination: Ipv4Addr) -> io::Result<Ipv4Addr> {
+    async fn next_hop(&self, destination: IpAddr) -> io::Result<IpAddr> {
         self.asked.next_hops.lock().unwrap().push(destination);
         Ok(self.routes.get(&destination).copied().unwrap_or(destination))
     }
@@ -31,13 +31,23 @@ impl Kernel for Table {
     }
 }
 
-const GATEWAY: Ipv4Addr = Ipv4Addr::new(44, 0, 0, 9);
-const FAR: Ipv4Addr = Ipv4Addr::new(44, 1, 2, 3);
+const GATEWAY: IpAddr = IpAddr::V4(Ipv4Addr::new(44, 0, 0, 9));
+const FAR: IpAddr = IpAddr::V4(Ipv4Addr::new(44, 1, 2, 3));
+const GATEWAY6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0xDB8, 0, 0, 0, 0, 0, 9));
+const FAR6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0xDB8, 1, 0, 0, 0, 0, 3));
+
+fn here() -> Address {
+    Address { address: IpAddr::V4(Ipv4Addr::new(44, 0, 0, 1)), prefix: 24 }
+}
+
+fn here6() -> Address {
+    Address { address: IpAddr::V6(Ipv6Addr::new(0x2001, 0xDB8, 0, 0, 0, 0, 0, 1)), prefix: 64 }
+}
 
 fn fib() -> Fib<Table> {
     Fib::new(Table {
-        routes: BTreeMap::from([(FAR, GATEWAY)]),
-        addresses: vec![Address { address: Ipv4Addr::new(44, 0, 0, 1), prefix: 24 }],
+        routes: BTreeMap::from([(FAR, GATEWAY), (FAR6, GATEWAY6)]),
+        addresses: vec![here(), here6()],
         asked: Asked::default(),
     })
 }
@@ -62,7 +72,7 @@ async fn a_route_change_forgets_every_next_hop() {
 #[tokio::test]
 async fn the_addresses_are_asked_once_until_they_change() {
     let mut fib = fib();
-    let ours = vec![Address { address: Ipv4Addr::new(44, 0, 0, 1), prefix: 24 }];
+    let ours = vec![here(), here6()];
     assert_eq!(fib.addresses().await.unwrap(), ours);
     assert_eq!(fib.addresses().await.unwrap(), ours);
     assert_eq!(*fib.kernel().asked.addresses.lock().unwrap(), 1);
@@ -73,9 +83,9 @@ async fn the_addresses_are_asked_once_until_they_change() {
 
 #[test]
 fn an_address_says_whether_another_is_its_subnets_broadcast() {
-    let ours = Address { address: Ipv4Addr::new(44, 0, 0, 1), prefix: 24 };
-    assert!(ours.broadcast_is(Ipv4Addr::new(44, 0, 0, 255)));
-    assert!(!ours.broadcast_is(Ipv4Addr::new(44, 0, 0, 254)));
+    assert!(here().broadcast_is(Ipv4Addr::new(44, 0, 0, 255)));
+    assert!(!here().broadcast_is(Ipv4Addr::new(44, 0, 0, 254)));
+    assert!(!here6().broadcast_is(Ipv4Addr::new(44, 0, 0, 255)));
 }
 
 #[cfg(target_os = "linux")]
@@ -97,11 +107,9 @@ async fn the_kernel_says_the_next_hop_and_the_devices_addresses() {
     let (kernel, mut changes) = linux::Netlink::open(&name).await.unwrap();
     let mut fib = Fib::new(kernel);
     assert_eq!(fib.next_hop(FAR).await.unwrap(), GATEWAY);
-    assert_eq!(fib.next_hop(Ipv4Addr::new(44, 0, 0, 7)).await.unwrap(), Ipv4Addr::new(44, 0, 0, 7));
-    assert_eq!(
-        fib.addresses().await.unwrap(),
-        [Address { address: Ipv4Addr::new(44, 0, 0, 1), prefix: 24 }]
-    );
+    let near = IpAddr::V4(Ipv4Addr::new(44, 0, 0, 7));
+    assert_eq!(fib.next_hop(near).await.unwrap(), near);
+    assert_eq!(fib.addresses().await.unwrap(), [here()]);
     ip(&["route", "del", "44.1.0.0/16"]);
     fib.changed(changes.next().await.unwrap());
     assert_eq!(fib.next_hop(FAR).await.unwrap(), FAR);
@@ -109,11 +117,52 @@ async fn the_kernel_says_the_next_hop_and_the_devices_addresses() {
 
 #[test]
 fn a_limited_multicast_or_subnet_directed_broadcast_is_a_broadcast() {
-    let ours = [Address { address: Ipv4Addr::new(44, 0, 0, 1), prefix: 24 }];
+    let ours = [here(), here6()];
     assert!(broadcast(Ipv4Addr::BROADCAST, &ours));
     assert!(broadcast(Ipv4Addr::new(224, 0, 0, 1), &ours));
     assert!(broadcast(Ipv4Addr::new(239, 255, 255, 250), &ours));
     assert!(broadcast(Ipv4Addr::new(44, 0, 0, 255), &ours));
     assert!(!broadcast(Ipv4Addr::new(44, 0, 0, 9), &ours));
     assert!(!broadcast(Ipv4Addr::new(44, 0, 1, 255), &ours));
+}
+
+#[tokio::test]
+async fn ipv6_next_hops_and_addresses_are_kept_alike() {
+    let mut fib = fib();
+    assert_eq!(fib.next_hop(FAR6).await.unwrap(), GATEWAY6);
+    assert_eq!(fib.next_hop(FAR6).await.unwrap(), GATEWAY6);
+    let near = IpAddr::V6(Ipv6Addr::new(0x2001, 0xDB8, 0, 0, 0, 0, 0, 7));
+    assert_eq!(fib.next_hop(near).await.unwrap(), near);
+    assert_eq!(*fib.kernel().asked.next_hops.lock().unwrap(), [FAR6, near]);
+    assert_eq!(fib.addresses().await.unwrap(), [here(), here6()]);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "makes a TUN device in a user and network namespace; tools/interop.sh runs it"]
+async fn the_kernel_says_an_ipv6_next_hop_and_the_devices_ipv6_addresses() {
+    if !urf::test_util::netns::inside(
+        "fib::tests::the_kernel_says_an_ipv6_next_hop_and_the_devices_ipv6_addresses",
+    ) {
+        return;
+    }
+    let name = crate::config::Name::new("ipg0").unwrap();
+    let _device = crate::device::Tun::open(&name, crate::device::Mtu::new(1280).unwrap()).unwrap();
+    let ip = |args: &[&str]| {
+        assert!(std::process::Command::new("ip").args(args).status().unwrap().success())
+    };
+    ip(&["link", "set", "ipg0", "up"]);
+    ip(&["-6", "addr", "add", "2001:db8::1/64", "dev", "ipg0", "nodad"]);
+    ip(&["-6", "route", "add", "2001:db8:1::/48", "via", "2001:db8::9", "dev", "ipg0"]);
+    let (kernel, _changes) = linux::Netlink::open(&name).await.unwrap();
+    let mut fib = Fib::new(kernel);
+    assert_eq!(fib.next_hop(FAR6).await.unwrap(), GATEWAY6);
+    let near = IpAddr::V6(Ipv6Addr::new(0x2001, 0xDB8, 0, 0, 0, 0, 0, 7));
+    assert_eq!(fib.next_hop(near).await.unwrap(), near);
+    let addresses = fib.addresses().await.unwrap();
+    let global: Vec<_> = addresses
+        .into_iter()
+        .filter(|ours| !matches!(ours.address, IpAddr::V6(at) if at.is_unicast_link_local()))
+        .collect();
+    assert_eq!(global, [here6()]);
 }
