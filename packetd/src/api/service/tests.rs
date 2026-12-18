@@ -446,6 +446,28 @@ async fn two_clients_bind_one_address_one_listing_pids() {
 }
 
 #[tokio::test]
+async fn a_call_or_an_answer_under_a_pid_another_client_lists_is_refused() {
+    let station = station();
+    let (one, two) = (station.registered().await, station.registered().await);
+    let text = station.bind_ax25(&one, ax25("KZ2X-7")).await.unwrap();
+    let mut events = station.listen(&one, &text.endpoint).await.unwrap();
+    station.bind_ax25(&two, listing("KZ2X-7", &[0xCC])).await.unwrap();
+    let ip = ax25::Setting::Pid(ax25::ClientPid::try_from(0xCC).unwrap());
+
+    let options = Settings::new(vec![ip.clone()]).unwrap();
+    let dial = ax25::Dial { options, ..to_w1aw() };
+    let Err(refused) = station.connect_ax25(&one, &text.endpoint, dial).await else {
+        panic!("the call was placed");
+    };
+    assert_eq!(reason(&refused), ErrorReason::InUse);
+
+    station.hears(&sabm("N7LEM", "KZ2X-7"));
+    let ring: Ring<Ax25> = rung(&mut events).await;
+    let refused = station.answer_ax25_with(&one, &ring.ringing, vec![ip]).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::InUse);
+}
+
+#[tokio::test]
 async fn a_name_is_one_clients_until_it_closes_the_endpoint() {
     let station = station();
     let (one, two) = (station.registered().await, station.registered().await);

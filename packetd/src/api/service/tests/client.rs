@@ -365,6 +365,18 @@ async fn an_option_is_set_read_and_refused_in_its_place_among_the_packets() {
 }
 
 #[tokio::test]
+async fn a_circuits_pid_is_not_changed_while_it_lives() {
+    let station = station();
+    let client = station.client().await;
+    let dialing: Dialing<Ax25> = client.dial(n7lem(), to_w1aw()).await.unwrap();
+    assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
+    station.hears(&response(Unnumbered::Ua, "N7LEM"));
+    let circuit = soon(dialing.connected()).await.unwrap();
+    let ip = ax25::Setting::Pid(ax25::ClientPid::try_from(0xCC).unwrap());
+    assert_eq!(soon(circuit.writer().set(ip)).await, Ok(Err(OptionRefused::NotLive)));
+}
+
+#[tokio::test]
 async fn a_circuit_let_go_of_is_disconnected_once_what_was_written_is_sent() {
     let station = station();
     let client = station.client().await;
