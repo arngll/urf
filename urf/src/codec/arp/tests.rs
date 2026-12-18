@@ -13,7 +13,7 @@ const W1AW: [u8; 7] = [0xAE, 0x62, 0x82, 0xAE, 0x40, 0x40, 0x60];
 const N7LEM_1: [u8; 7] = [0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x62];
 
 fn arp(operation: u8, sender: [u8; 7], target: [u8; 7]) -> Vec<u8> {
-    let mut bytes = vec![0, 3, 0x08, 0x00, 7, 4, 0, operation];
+    let mut bytes = vec![0, 3, 0x00, 0xCC, 7, 4, 0, operation];
     bytes.extend_from_slice(&sender);
     bytes.extend_from_slice(&[44, 88, 1, 1]);
     bytes.extend_from_slice(&target);
@@ -57,6 +57,13 @@ fn hardware_other_than_ax25_is_refused() {
     let mut bytes = arp(1, W1AW, [0; 7]);
     bytes[1] = 1;
     assert_eq!(parse(&bytes), Err(Error::Hardware(1)));
+}
+
+#[test]
+fn a_protocol_other_than_ip_over_ax25_is_refused() {
+    let mut bytes = arp(1, W1AW, [0; 7]);
+    bytes[2..4].copy_from_slice(&[0x08, 0x00]);
+    assert_eq!(parse(&bytes), Err(Error::Protocol(0x0800)));
 }
 
 #[test]
