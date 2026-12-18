@@ -88,14 +88,14 @@ fn a_neighbor_named_twice_is_refused() {
 }
 
 #[test]
-fn more_than_seven_digipeaters_are_refused() {
-    let eight = AX0.replace(
+fn more_than_eight_digipeaters_are_refused() {
+    let nine = AX0.replace(
         "via \"RELAY-1\" \"RELAY-2\"",
-        "via \"R-1\" \"R-2\" \"R-3\" \"R-4\" \"R-5\" \"R-6\" \"R-7\" \"R-8\"",
+        "via \"R-1\" \"R-2\" \"R-3\" \"R-4\" \"R-5\" \"R-6\" \"R-7\" \"R-8\" \"R-9\"",
     );
     assert_eq!(
-        error(&eight),
-        "interface ax25 neighbor via = \"R-1 R-2 R-3 R-4 R-5 R-6 R-7 R-8\": expected at most 7 digipeaters"
+        error(&nine),
+        "interface ax25 neighbor via = \"R-1 R-2 R-3 R-4 R-5 R-6 R-7 R-8 R-9\": expected at most 8 digipeaters"
     );
 }
 

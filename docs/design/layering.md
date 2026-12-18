@@ -79,6 +79,10 @@ From the bottom:
      `wiring`.
    - **`aprsd`**, **`kissemud`** — unchanged in shape; `aprsd` takes
      what it shared with stationd from `urf`.
+   - **`ipgated`** — kernel TUN and TAP devices carried over packet.v1,
+     beside kissemud and in its shape: a client of packetd through
+     `urf::packet`, depending on `urf` and `urf-protocol` and on no
+     other program (docs/ipgated/design/ip-interface.md).
 
 Within `urf` and within each program, a module depends only on
 modules at or below its own level.  No module imports a program.

@@ -153,6 +153,7 @@ is and may depend on.
 | `ttylinkd` | The talk daemon |
 | `aprsd` | APRS |
 | `kissemud` | The TNC emulator |
+| `ipgated` | IP over AX.25, NET/ROM, ROSE and ARNGLL on a TUN or TAP device |
 
 Designs live in `docs/<project>/design/`, TLA+ models in
 `docs/<project>/formal/`.  Reference C sources: LinBPQ at
