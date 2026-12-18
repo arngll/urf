@@ -60,6 +60,27 @@ fn solicitation_of(target: &str, options: &[u8]) -> Vec<u8> {
     [&[135, 0, 0, 0, 0, 0, 0, 0][..], &at(target).octets(), options].concat()
 }
 
+fn solicited_node(target: Ipv6Addr) -> Ipv6Addr {
+    Ipv6Addr::from(0xFF02_0000_0000_0000_0000_0001_FF00_0000 | (u128::from(target) & 0xFF_FFFF))
+}
+
+fn message() -> impl Strategy<Value = (Ipv6Addr, Ipv6Addr, Message)> {
+    let link = proptest::option::of("[A-Z0-9/-]{1,12}".prop_map(|c| station(&c)));
+    let target =
+        any::<u64>().prop_map(|low| Ipv6Addr::from(0x2001_0DB8_u128 << 96 | u128::from(low)));
+    let src = any::<u64>().prop_map(|iid| Ipv6Addr::from(0xFE80_u128 << 112 | u128::from(iid)));
+    (target, link, src, any::<[bool; 4]>()).prop_map(
+        |(target, link, src, [kind, router, solicited, overrides])| {
+            if kind {
+                (src, solicited_node(target), Message::Solicitation(Solicitation { target, link }))
+            } else {
+                let advertisement = Advertisement { target, router, solicited, overrides, link };
+                (target, src, Message::Advertisement(advertisement))
+            }
+        },
+    )
+}
+
 #[test]
 fn a_solicitation_to_the_targets_group_is_written_and_read() {
     let message = Message::Solicitation(Solicitation {
@@ -93,8 +114,7 @@ fn other_packets_are_not_neighbor_discovery() {
 
 #[test]
 fn unknown_options_are_passed_over() {
-    let options =
-        [14, 1, 1, 2, 3, 4, 5, 6, 1, 2, 0x5C, 0xAC, 0x70, 0xF8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let options = [&[14, 1, 1, 2, 3, 4, 5, 6][..], &SOLICITATION[64..]].concat();
     let packet =
         sealed("fe80::1", "ff02::1:ff00:1", 255, &solicitation_of("2001:db8::1", &options));
     let expected = Solicitation { target: at("2001:db8::1"), link: Some(station("N6DRC")) };
@@ -146,42 +166,15 @@ fn a_solicitation_from_nobody_goes_to_a_group_and_names_no_station() {
 
 #[test]
 fn an_advertisement_to_a_group_is_not_solicited() {
-    let solicited = [&[136, 0, 0, 0, 0x40, 0, 0, 0][..], &at("2001:db8::1").octets()].concat();
+    let target = at("2001:db8::1");
+    let solicited = [&[136, 0, 0, 0, 0x40, 0, 0, 0][..], &target.octets()].concat();
     let packet = sealed("2001:db8::1", "ff02::1", 255, &solicited);
     assert_eq!(read(&packet), Err(Error::SolicitedToGroup));
-    let told = [&[136, 0, 0, 0, 0x20, 0, 0, 0][..], &at("2001:db8::1").octets()].concat();
-    let expected = Advertisement {
-        target: at("2001:db8::1"),
-        router: false,
-        solicited: false,
-        overrides: true,
-        link: None,
-    };
-    assert_eq!(
-        read(&sealed("2001:db8::1", "ff02::1", 255, &told)),
-        Ok(Some(Message::Advertisement(expected)))
-    );
-}
-
-fn solicited_node(target: Ipv6Addr) -> Ipv6Addr {
-    Ipv6Addr::from(0xFF02_0000_0000_0000_0000_0001_FF00_0000 | (u128::from(target) & 0xFF_FFFF))
-}
-
-fn message() -> impl Strategy<Value = (Ipv6Addr, Ipv6Addr, Message)> {
-    let link = proptest::option::of("[A-Z0-9/-]{1,12}".prop_map(|c| station(&c)));
-    let target =
-        any::<u64>().prop_map(|low| Ipv6Addr::from(0x2001_0DB8_u128 << 96 | u128::from(low)));
-    let src = any::<u64>().prop_map(|iid| Ipv6Addr::from(0xFE80_u128 << 112 | u128::from(iid)));
-    (target, link, src, any::<[bool; 4]>()).prop_map(
-        |(target, link, src, [kind, router, solicited, overrides])| {
-            if kind {
-                (src, solicited_node(target), Message::Solicitation(Solicitation { target, link }))
-            } else {
-                let advertisement = Advertisement { target, router, solicited, overrides, link };
-                (target, src, Message::Advertisement(advertisement))
-            }
-        },
-    )
+    let told = [&[136, 0, 0, 0, 0x20, 0, 0, 0][..], &target.octets()].concat();
+    let expected =
+        Advertisement { target, router: false, solicited: false, overrides: true, link: None };
+    let unsolicited = sealed("2001:db8::1", "ff02::1", 255, &told);
+    assert_eq!(read(&unsolicited), Ok(Some(Message::Advertisement(expected))));
 }
 
 proptest! {

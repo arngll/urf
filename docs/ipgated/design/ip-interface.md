@@ -883,10 +883,12 @@ follow, and each is the owner's to overrule.
   system's `device` settles which.  No crate found looks up a next hop
   for a destination on every system; `fib` is expected to use
   `rtnetlink` on Linux and the routing socket through `rustix` or
-  `libc` elsewhere.  `smoltcp`'s `wire` module reads and writes IPv6,
-  ICMP, neighbor discovery and 6LoWPAN, and is the candidate for all
-  four; its 6LoWPAN is written to IEEE 802.15.4's addresses, which may
-  or may not bend to HAM-64.
+  `libc` elsewhere.  IPv6, ICMPv6 and neighbor discovery are urf's
+  own codecs, beside `ip`, `arp` and `igmp`, as the owner chose:
+  `smoltcp`'s `wire` module writes the link-layer address option only
+  in Ethernet's and IEEE 802.15.4's forms, not the sixteen octets that
+  hold a HAM-64 address.  Its 6LoWPAN is written to IEEE 802.15.4's
+  addresses too, which may or may not bend to HAM-64.
 * **Carrier.**  What the systems other than Linux offer a program in
   place of `TUNSETCARRIER`.
 * **The next hop on a TUN device.**  That a route through a gateway on

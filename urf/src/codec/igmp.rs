@@ -2,6 +2,8 @@
 
 use std::net::Ipv4Addr;
 
+use crate::codec::checksum;
+
 const V1_REPORT: u8 = 0x12;
 const V2_REPORT: u8 = 0x16;
 const V2_LEAVE: u8 = 0x17;
@@ -31,7 +33,7 @@ pub enum Error {
 
 pub fn parse(message: &[u8]) -> Result<Vec<Membership>, Error> {
     let header: &[u8; HEADER] = message.first_chunk().ok_or(Error::TooShort(message.len()))?;
-    if !sums_whole(message) {
+    if checksum::internet(&[message]) != 0 {
         return Err(Error::Checksum);
     }
     let group = Ipv4Addr::new(header[4], header[5], header[6], header[7]);
@@ -67,17 +69,6 @@ fn membership(kind: u8, sources: usize, group: Ipv4Addr) -> Option<Membership> {
         }
         _ => None,
     }
-}
-
-fn sums_whole(bytes: &[u8]) -> bool {
-    let mut sum: u32 = bytes
-        .chunks(2)
-        .map(|pair| u32::from(u16::from_be_bytes([pair[0], *pair.get(1).unwrap_or(&0)])))
-        .sum();
-    while sum > 0xFFFF {
-        sum = (sum & 0xFFFF) + (sum >> 16);
-    }
-    sum == 0xFFFF
 }
 
 #[cfg(test)]

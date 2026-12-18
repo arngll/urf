@@ -7,6 +7,7 @@ use winnow::binary;
 use winnow::error::ParserError;
 use winnow::prelude::*;
 
+use crate::codec::checksum;
 use crate::codec::wire::{self, Input};
 
 const HEADER: usize = 20;
@@ -85,27 +86,16 @@ pub fn host_unreachable(from: Ipv4Addr, packet: &[u8]) -> Option<Vec<u8>> {
     let quoted = packet.get(..(length + QUOTED).min(packet.len()))?;
     let mut icmp = vec![UNREACHABLE, HOST, 0, 0, 0, 0, 0, 0];
     icmp.extend_from_slice(quoted);
-    let sum = checksum(&icmp).to_be_bytes();
+    let sum = checksum::internet(&[&icmp]).to_be_bytes();
     icmp[2..4].copy_from_slice(&sum);
     let total = u16::try_from(HEADER + icmp.len()).ok()?.to_be_bytes();
     let mut reply = vec![0x45, 0, total[0], total[1], 0, 0, 0, 0, TTL, ICMP, 0, 0];
     reply.extend_from_slice(&from.octets());
     reply.extend_from_slice(&header.src.octets());
-    let sum = checksum(&reply).to_be_bytes();
+    let sum = checksum::internet(&[&reply]).to_be_bytes();
     reply[10..12].copy_from_slice(&sum);
     reply.extend_from_slice(&icmp);
     Some(reply)
-}
-
-fn checksum(bytes: &[u8]) -> u16 {
-    let mut sum: u32 = bytes
-        .chunks(2)
-        .map(|pair| u32::from(u16::from_be_bytes([pair[0], *pair.get(1).unwrap_or(&0)])))
-        .sum();
-    while sum > 0xFFFF {
-        sum = (sum & 0xFFFF) + (sum >> 16);
-    }
-    !u16::try_from(sum).unwrap_or(u16::MAX)
 }
 
 #[cfg(test)]
