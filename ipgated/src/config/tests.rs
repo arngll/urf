@@ -115,3 +115,11 @@ fn a_netrom_rose_arngll_or_tap_interface_is_not_offered_yet() {
         assert!(error(&other).starts_with("configuration does not match the schema"), "{block}");
     }
 }
+
+#[test]
+fn a_name_the_kernel_refuses_is_refused() {
+    for bad in ["ax:0", ".", "..", "a/x", "a x", ""] {
+        assert_eq!(Name::new(bad), None, "{bad:?}");
+    }
+    assert_eq!(Name::new("ax.0").map(|name| name.to_string()), Some("ax.0".to_owned()));
+}
