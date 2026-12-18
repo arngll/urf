@@ -803,9 +803,11 @@ text and checked against `smoltcp`'s 6LoWPAN, a development dependency
 held at 0.14.0, both ways: an ARNCE EUI-64 given to it as an IEEE
 802.15.4 extended address yields the same identifier.  That release
 writes no traffic class or flow label and keeps only sixteen bits of a
-flow label it reads, and its four-bit UDP port form is wrong both
-ways, so what it writes is compared only without a traffic class, what
-it reads only with none or a class alone, and the four-bit port form
+flow label it reads, its four-bit UDP port form is wrong both ways,
+and it reads the destination port of the form that carries eight of
+its bits from the wrong octet; so what it writes is compared only
+without a traffic class, what it reads only with none or a class alone
+and never in either of those port forms, and the four-bit port form
 rests on the worked examples alone.  `resolve` takes the time as an argument, so its
 timeouts are tested without waiting.
 

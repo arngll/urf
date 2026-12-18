@@ -326,7 +326,7 @@ fn other_next_headers_compressed_or_a_cut_udp_header_are_refused() {
 
 #[test]
 fn smoltcp_reads_our_udp_compression() {
-    for (src_port, dst_port) in [(1234, 0xF0AB), (0xF012, 53), (1234, 53)] {
+    for (src_port, dst_port) in [(0xF012, 53), (1234, 53)] {
         let datagram = udp(src_port, dst_port, 0xABCD, b"hi");
         let ours = compress(&udp_header(), &datagram, ham("KZ2X"), to_n6drc());
         let read = smoltcp::wire::SixlowpanUdpNhcPacket::new_checked(&ours[2..]).unwrap();

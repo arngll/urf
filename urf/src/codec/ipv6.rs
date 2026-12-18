@@ -147,7 +147,7 @@ pub fn write_header(header: &Header, payload: &[u8]) -> Vec<u8> {
     [&fixed[..], &header.src.octets(), &header.dst.octets(), payload].concat()
 }
 
-pub(crate) fn upper_checksum(src: Ipv6Addr, dst: Ipv6Addr, protocol: u8, upper: &[u8]) -> u16 {
+pub fn upper_checksum(src: Ipv6Addr, dst: Ipv6Addr, protocol: u8, upper: &[u8]) -> u16 {
     let length = u32::try_from(upper.len()).unwrap_or(u32::MAX).to_be_bytes();
     checksum::internet(&[&src.octets(), &dst.octets(), &length, &[0, 0, 0, protocol], upper])
 }

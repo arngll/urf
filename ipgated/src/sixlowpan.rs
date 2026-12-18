@@ -21,6 +21,13 @@ const ELIDED: u8 = 0b11;
 const LINK_LOCAL: [u8; 8] = [0xFE, 0x80, 0, 0, 0, 0, 0, 0];
 const SHORT_IDENTIFIER: [u8; 6] = [0, 0, 0, 0xFF, 0xFE, 0];
 const ECN_SHIFT: u32 = 6;
+const UDP: u8 = 17;
+const UDP_DISPATCH: u8 = 0b1111_0000;
+const UDP_DISPATCH_MASK: u8 = 0b1111_1000;
+const UDP_CHECKSUM: u8 = 0b100;
+const UDP_HEADER: usize = 8;
+const FOUR_BIT_PORTS: u16 = 0xF0B0;
+const EIGHT_BIT_PORTS: u16 = 0xF000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Error {
@@ -29,6 +36,7 @@ pub(crate) enum Error {
     Context,
     NoForm,
     NextHeader,
+    TooLong,
 }
 
 pub(crate) fn compress(
@@ -41,9 +49,40 @@ pub(crate) fn compress(
     let (hlim, hl_inline) = hop_limit(header.hop_limit);
     let (sam, src_inline) = source_mode(header.src, source);
     let (dam, dst_inline) = destination_mode(header.dst, station(destination));
-    let fixed = [DISPATCH | tf << 3 | hlim, sam << 4 | dam];
-    let next = [header.next_header];
-    [&fixed[..], &tf_inline, &next, &hl_inline, &src_inline, &dst_inline, payload].concat()
+    let (nh, next, rest) = match udp_compressed(header.next_header, payload) {
+        Some(udp) => (NEXT_HEADER, Vec::new(), udp),
+        None => (0, vec![header.next_header], payload.to_vec()),
+    };
+    let fixed = [DISPATCH | tf << 3 | nh | hlim, sam << 4 | dam];
+    [&fixed[..], &tf_inline, &next, &hl_inline, &src_inline, &dst_inline, &rest].concat()
+}
+
+fn udp_compressed(next_header: u8, payload: &[u8]) -> Option<Vec<u8>> {
+    if next_header != UDP {
+        return None;
+    }
+    let (fields, data) = payload.split_first_chunk::<UDP_HEADER>()?;
+    let [s0, s1, d0, d1, l0, l1, c0, c1] = *fields;
+    if usize::from(u16::from_be_bytes([l0, l1])) != payload.len() {
+        return None;
+    }
+    let (form, ports) = ports(u16::from_be_bytes([s0, s1]), u16::from_be_bytes([d0, d1]));
+    Some([&[UDP_DISPATCH | form][..], &ports, &[c0, c1], data].concat())
+}
+
+fn ports(src: u16, dst: u16) -> (u8, Vec<u8>) {
+    let ([sh, sl], [dh, dl]) = (src.to_be_bytes(), dst.to_be_bytes());
+    let within = |port: u16, range: u16, mask: u16| port & mask == range;
+    if within(src, FOUR_BIT_PORTS, 0xFFF0) && within(dst, FOUR_BIT_PORTS, 0xFFF0) {
+        return (0b11, vec![(sl & 0x0F) << 4 | dl & 0x0F]);
+    }
+    if within(dst, EIGHT_BIT_PORTS, 0xFF00) {
+        return (0b01, vec![sh, sl, dl]);
+    }
+    if within(src, EIGHT_BIT_PORTS, 0xFF00) {
+        return (0b10, vec![sl, dh, dl]);
+    }
+    (0b00, vec![sh, sl, dh, dl])
 }
 
 fn traffic(class: u8, label: FlowLabel) -> (u8, Vec<u8>) {
@@ -149,6 +188,22 @@ pub(crate) fn decompress(
     source: Address,
     destination: Destination,
 ) -> Result<Vec<u8>, Error> {
+    let (first, second, rest) = dispatched(frame)?;
+    let mut fields = Fields { rest, whole: frame.len() };
+    let (traffic_class, flow_label) = read_traffic((first >> 3) & 0b11, &mut fields)?;
+    let next = if first & NEXT_HEADER == 0 { Some(fields.octet()?) } else { None };
+    let hop_limit = read_hop_limit(first & 0b11, &mut fields)?;
+    let src = read_source((second >> 4) & 0b111, &mut fields, source)?;
+    let dst = read_destination(second & 0b1111, &mut fields, station(destination))?;
+    let (next_header, payload) = match next {
+        Some(next_header) => (next_header, fields.rest.to_vec()),
+        None => (UDP, read_udp(&mut fields, src, dst)?),
+    };
+    let header = Header { traffic_class, flow_label, next_header, hop_limit, src, dst };
+    Ok(ipv6::write_header(&header, &payload))
+}
+
+fn dispatched(frame: &[u8]) -> Result<(u8, u8, &[u8]), Error> {
     let (&[first, second], rest) = frame.split_first_chunk().ok_or(Error::TooShort(frame.len()))?;
     if first & DISPATCH_MASK != DISPATCH {
         return Err(Error::Dispatch(first));
@@ -156,17 +211,57 @@ pub(crate) fn decompress(
     if second & CONTEXT != 0 {
         return Err(Error::Context);
     }
-    if first & NEXT_HEADER != 0 {
+    Ok((first, second, rest))
+}
+
+fn read_udp(fields: &mut Fields<'_>, src: Ipv6Addr, dst: Ipv6Addr) -> Result<Vec<u8>, Error> {
+    let dispatch = fields.octet()?;
+    if dispatch & UDP_DISPATCH_MASK != UDP_DISPATCH {
         return Err(Error::NextHeader);
     }
-    let mut fields = Fields { rest, whole: frame.len() };
-    let (traffic_class, flow_label) = read_traffic((first >> 3) & 0b11, &mut fields)?;
-    let next_header = fields.octet()?;
-    let hop_limit = read_hop_limit(first & 0b11, &mut fields)?;
-    let src = read_source((second >> 4) & 0b111, &mut fields, source)?;
-    let dst = read_destination(second & 0b1111, &mut fields, station(destination))?;
-    let header = Header { traffic_class, flow_label, next_header, hop_limit, src, dst };
-    Ok(ipv6::write_header(&header, fields.rest))
+    let (src_port, dst_port) = read_ports(dispatch & 0b11, fields)?;
+    let carried = match dispatch & UDP_CHECKSUM {
+        0 => Some(fields.take(2)?),
+        _ => None,
+    };
+    let data = std::mem::take(&mut fields.rest);
+    let length = u16::try_from(UDP_HEADER + data.len()).map_err(|_| Error::TooLong)?;
+    let header = [src_port, dst_port, length, 0].map(u16::to_be_bytes).concat();
+    let mut datagram = [&header[..], data].concat();
+    let checksum = match carried {
+        Some(&[high, low]) => u16::from_be_bytes([high, low]),
+        _ => udp_checksum(src, dst, &datagram),
+    };
+    datagram[6..8].copy_from_slice(&checksum.to_be_bytes());
+    Ok(datagram)
+}
+
+fn udp_checksum(src: Ipv6Addr, dst: Ipv6Addr, datagram: &[u8]) -> u16 {
+    match ipv6::upper_checksum(src, dst, UDP, datagram) {
+        0 => 0xFFFF,
+        sum => sum,
+    }
+}
+
+fn read_ports(form: u8, fields: &mut Fields<'_>) -> Result<(u16, u16), Error> {
+    let port = |high: u8, low: u8| u16::from_be_bytes([high, low]);
+    match (form, fields.take(port_octets(form))?) {
+        (0b11, &[both]) => {
+            Ok((FOUR_BIT_PORTS | u16::from(both >> 4), FOUR_BIT_PORTS | u16::from(both & 0x0F)))
+        }
+        (0b01, &[sh, sl, dl]) => Ok((port(sh, sl), EIGHT_BIT_PORTS | u16::from(dl))),
+        (0b10, &[sl, dh, dl]) => Ok((EIGHT_BIT_PORTS | u16::from(sl), port(dh, dl))),
+        (_, &[sh, sl, dh, dl]) => Ok((port(sh, sl), port(dh, dl))),
+        _ => Err(Error::TooShort(fields.whole)),
+    }
+}
+
+fn port_octets(form: u8) -> usize {
+    match form {
+        0b11 => 1,
+        0b01 | 0b10 => 3,
+        _ => 4,
+    }
 }
 
 fn read_traffic(tf: u8, fields: &mut Fields<'_>) -> Result<(u8, FlowLabel), Error> {
