@@ -52,9 +52,9 @@ type Linux =
     interface::Parts<device::Tun, fib::linux::Netlink, fib::linux::Changes, interface::Tokio>;
 
 #[cfg(target_os = "linux")]
-async fn open(name: &config::Name) -> anyhow::Result<Linux> {
+async fn open(name: &config::Name, kind: device::Kind) -> anyhow::Result<Linux> {
     let mtu = device::Mtu::new(OPENING_MTU).context("the opening MTU")?;
-    let device = device::Tun::open(name, mtu).context("opening the device")?;
+    let device = device::Tun::open(name, mtu, kind).context("opening the device")?;
     let (kernel, changes) =
         fib::linux::Netlink::open(name).await.context("asking the kernel for routes")?;
     Ok(interface::Parts { device, kernel, changes, clock: interface::Tokio })
@@ -67,7 +67,12 @@ async fn run(config: Config) -> anyhow::Result<()> {
     let mut running = Vec::new();
     for interface in config.interfaces {
         let name = interface.name;
-        match open(&name).await {
+        let kind = match interface.tap {
+            true => device::Kind::Tap(ethernet::own(&interface.link)),
+            false => device::Kind::Tun,
+        };
+        match open(&name, kind).await {
+            Ok(_) if interface.tap => tracing::error!("{name}: TAP interfaces are not carried yet"),
             Ok(parts) => {
                 let handle = interface::start(name.clone(), interface.link, channel.clone(), parts);
                 running.push((name, handle));

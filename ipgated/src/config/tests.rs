@@ -122,12 +122,6 @@ fn an_arp_entry_for_an_address_twice_is_refused() {
 }
 
 #[test]
-fn a_tap_interface_is_not_offered_yet() {
-    let tap = "interface \"x0\" {\n    tap #true\n}\n";
-    assert!(error(tap).starts_with("configuration does not match the schema"));
-}
-
-#[test]
 fn a_name_the_kernel_refuses_is_refused() {
     for bad in ["ax:0", ".", "..", "a/x", "a x", ""] {
         assert_eq!(Name::new(bad), None, "{bad:?}");

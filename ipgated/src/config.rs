@@ -24,6 +24,7 @@ pub(crate) struct Config {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Interface {
     pub(crate) name: Name,
+    pub(crate) tap: bool,
     pub(crate) link: Link,
 }
 
@@ -206,7 +207,8 @@ impl Interface {
             }
             _ => return Err(invalid("interface", &name, "names more than one link").into()),
         };
-        Ok(Self { name, link: link.map_err(|e| e.under("interface"))? })
+        let tap = kdl_bool(block, "tap").map_err(|e| e.under("interface"))?.unwrap_or(false);
+        Ok(Self { name, tap, link: link.map_err(|e| e.under("interface"))? })
     }
 }
 

@@ -94,5 +94,14 @@ impl<S: Station> Addresses<S> {
     }
 }
 
+pub(crate) fn own(link: &crate::config::Link) -> Address {
+    match link {
+        crate::config::Link::Ax25(ax25) => Addresses::default().of(ax25.id),
+        crate::config::Link::Netrom(netrom) => Addresses::default().of(netrom.id),
+        crate::config::Link::Rose(rose) => Addresses::default().of(rose.address),
+        crate::config::Link::Arngll(arngll) => Addresses::default().of(arngll.address),
+    }
+}
+
 #[cfg(test)]
 mod tests;

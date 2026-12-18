@@ -48,6 +48,7 @@ static ARNGLL: Section = Section {
 
 static INTERFACE: Section = Section {
     keys: &[
+        key("tap", Type::Value),
         key("ax25", Type::Block(&AX25)),
         key("netrom", Type::Block(&NETROM)),
         key("rose", Type::Block(&ROSE)),

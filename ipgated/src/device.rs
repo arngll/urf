@@ -32,21 +32,40 @@ pub(crate) trait Device {
     fn set_carrier(&self, on: bool) -> io::Result<()>;
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Tun,
+    Tap(crate::ethernet::Address),
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) struct Tun(tun_rs::AsyncDevice);
 
 #[cfg(target_os = "linux")]
 impl Tun {
-    pub(crate) fn open(name: &Name, mtu: Mtu) -> io::Result<Self> {
-        let device = tun_rs::DeviceBuilder::new()
+    pub(crate) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<Self> {
+        let builder = tun_rs::DeviceBuilder::new()
             .name(name.as_str())
             .mtu(mtu.get())
             .packet_information(false)
-            .enable(true)
-            .build_async()?;
+            .enable(true);
+        let builder = match kind {
+            Kind::Tun => builder,
+            Kind::Tap(address) => builder.layer(tun_rs::Layer::L2).mac_addr(address.0),
+        };
+        let device = builder.build_async().map_err(other_kind)?;
         device.persist()?;
         Ok(Self(device))
     }
+}
+
+#[cfg(target_os = "linux")]
+fn other_kind(why: io::Error) -> io::Error {
+    if why.kind() != io::ErrorKind::InvalidInput {
+        return why;
+    }
+    let told = "a device of that name is of the other kind, TUN or TAP; remove it first";
+    io::Error::new(io::ErrorKind::InvalidInput, format!("{why}: {told}"))
 }
 
 #[cfg(target_os = "linux")]
