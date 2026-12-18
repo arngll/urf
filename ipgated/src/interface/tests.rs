@@ -1332,12 +1332,8 @@ async fn what_is_heard_comes_out_of_the_device_from_the_stations_address() {
     };
     recorder.hears(0, heard("W1AW-5", "KZ2X-7", 0xCD, arp(&reply)));
     let told = ethernet_arp(Operation::Reply, (W1AW_5_MAC, W1AW_AT), (Some(KZ2X_7_MAC), HERE));
-    let both = vec![
-        frame(KZ2X_7_MAC, W1AW_5_MAC, 0x0800, &packet(HERE)),
-        frame(KZ2X_7_MAC, W1AW_5_MAC, 0x0806, &told),
-    ];
-    assert_eq!(until(|| Some(running.kernel.received()).filter(|got| got.len() >= 2)).await, both);
+    assert_eq!(written(&running.kernel).await, vec![frame(KZ2X_7_MAC, W1AW_5_MAC, 0x0806, &told)]);
     recorder.hears(1, heard("W1AW-5", "QST", 0xCC, packet(Ipv4Addr::new(44, 0, 0, 255))));
     let everyone = frame(EVERYONE, W1AW_5_MAC, 0x0800, &packet(Ipv4Addr::new(44, 0, 0, 255)));
-    assert_eq!(until(|| running.kernel.received().get(2).cloned()).await, everyone);
+    assert_eq!(written(&running.kernel).await, vec![everyone]);
 }

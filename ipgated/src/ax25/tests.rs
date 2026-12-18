@@ -150,7 +150,10 @@ async fn a_ui_frame_under_0xcc_is_a_packet_for_the_device_and_under_0xcd_an_arp_
     let (mut side, recorder) = side().await;
     let packet = ipv4(Ipv4Addr::new(44, 0, 0, 1));
     recorder.hears(0, heard("KZ2X-7", 0xCC, packet.clone()));
-    assert_eq!(next(&mut side).await, Heard::Packet(packet));
+    assert_eq!(
+        next(&mut side).await,
+        Heard::Packet { from: id("N7LEM-1"), everyone: false, packet }
+    );
     let request = Packet {
         operation: Operation::Request,
         sender_hardware: id("N7LEM-1"),

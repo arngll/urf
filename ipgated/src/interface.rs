@@ -121,6 +121,7 @@ struct Shell<D, K, C, T> {
     dropped: Counter<u64>,
     commands: mpsc::Receiver<Command>,
     link_local: Option<Ipv6Addr>,
+    tap: bool,
 }
 
 trait Services: Send {
@@ -196,11 +197,19 @@ trait Carry: Send {
     fn addresses_changed(&mut self, _shell: &mut impl Services) -> impl Future<Output = ()> + Send {
         async {}
     }
+
+    fn framed(
+        &mut self,
+        shell: &mut impl Services,
+        _frame: Bytes,
+    ) -> impl Future<Output = ()> + Send {
+        shell.count(Why::Unreadable);
+        async {}
+    }
 }
 
 pub(crate) fn start<D, K, C, T>(
-    name: Name,
-    link: config::Link,
+    interface: config::Interface,
     channel: Channel,
     parts: Parts<D, K, C, T>,
 ) -> Handle
@@ -216,7 +225,7 @@ where
         .with_description("Packets an interface dropped, by reason")
         .build();
     let shell = Shell {
-        name,
+        name: interface.name,
         device: parts.device,
         fib: Fib::new(parts.kernel),
         changes: Some(parts.changes),
@@ -225,8 +234,9 @@ where
         dropped,
         commands: received,
         link_local: None,
+        tap: interface.tap,
     };
-    tokio::spawn(shell.run(link, channel));
+    tokio::spawn(shell.run(interface.link, channel));
     Handle(commands)
 }
 
@@ -264,7 +274,8 @@ where
         };
         match link {
             config::Link::Ax25(config) => {
-                self.bound(|| ax25::Ax25::bind(handle.clone(), config.clone())).await;
+                let tap = self.tap;
+                self.bound(|| ax25::Ax25::bind(handle.clone(), config.clone(), tap)).await;
             }
             config::Link::Netrom(config) => {
                 self.bound(|| netrom::Netrom::bind(handle.clone(), config.clone())).await;
@@ -325,7 +336,7 @@ where
             let deadline = carrying.deadline();
             tokio::select! {
                 read = self.device.read() => match read {
-                    Ok(packet) if bound => self.outbound(carrying, packet).await,
+                    Ok(packet) if bound => self.on_device(carrying, packet).await,
                     Ok(_) => self.count(Why::Detached),
                     Err(why) => return self.failed(&why),
                 },
@@ -341,6 +352,13 @@ where
                 },
             }
         }
+    }
+
+    async fn on_device<L: Carry>(&mut self, carrying: &mut L, packet: Bytes) {
+        if self.tap {
+            return carrying.framed(self, packet).await;
+        }
+        self.outbound(carrying, packet).await;
     }
 
     async fn outbound<L: Carry>(&mut self, carrying: &mut L, packet: Bytes) {

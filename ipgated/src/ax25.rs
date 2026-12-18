@@ -17,7 +17,7 @@ const IPV4: u8 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Heard {
-    Packet(Bytes),
+    Packet { from: station::Id, everyone: bool, packet: Bytes },
     Arp(arp::Packet),
     Unreadable,
     PortChanged(Port),
@@ -222,9 +222,13 @@ fn heard(event: Event<station::Id>) -> Heard {
 }
 
 fn read(received: ax25::Received) -> Heard {
-    let heard = match ClientPid::try_from(received.pid) {
-        Ok(ClientPid::IP) => ipv4(&received.info).ok().map(|()| Heard::Packet(received.info)),
-        Ok(ClientPid::ARP) => urf::codec::arp::parse(&received.info).ok().map(Heard::Arp),
+    let ax25::Received { source, destination, pid, info, .. } = received;
+    let everyone = destination == station::Id::QST;
+    let heard = match ClientPid::try_from(pid) {
+        Ok(ClientPid::IP) => {
+            ipv4(&info).ok().map(|()| Heard::Packet { from: source, everyone, packet: info })
+        }
+        Ok(ClientPid::ARP) => urf::codec::arp::parse(&info).ok().map(Heard::Arp),
         _ => None,
     };
     heard.unwrap_or(Heard::Unreadable)

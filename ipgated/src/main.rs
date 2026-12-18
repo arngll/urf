@@ -66,15 +66,16 @@ async fn run(config: Config) -> anyhow::Result<()> {
     let channel = urf::dial::dial_lazy(&config.daemon);
     let mut running = Vec::new();
     for interface in config.interfaces {
-        let name = interface.name;
+        let name = interface.name.clone();
         let kind = match interface.tap {
             true => device::Kind::Tap(ethernet::own(&interface.link)),
             false => device::Kind::Tun,
         };
+        let carried = !interface.tap || matches!(interface.link, config::Link::Ax25(_));
         match open(&name, kind).await {
-            Ok(_) if interface.tap => tracing::error!("{name}: TAP interfaces are not carried yet"),
+            Ok(_) if !carried => tracing::error!("{name}: TAP is carried only on AX.25 so far"),
             Ok(parts) => {
-                let handle = interface::start(name.clone(), interface.link, channel.clone(), parts);
+                let handle = interface::start(interface, channel.clone(), parts);
                 running.push((name, handle));
             }
             Err(why) => tracing::error!("{name}: {why:#}"),

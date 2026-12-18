@@ -746,9 +746,14 @@ station is dropped.  On a TUN device, which has no link-layer address,
 the sixteen-octet options of router solicitations, advertisements and
 redirects heard on the air are taken out before the packet is written,
 since Linux drops a router advertisement whose option is not the
-length its device expects.  `resolve` keeps no table of its own in this mode
-and `fib` is idle; the neighbor entries of the configuration still
-give a station its digipeaters, relay and mode.  On a NET/ROM or ROSE
+length its device expects.  `resolve` keeps no table of its own in
+this mode and `fib` is idle; the neighbor entries of the configuration
+still give a station its digipeaters, relay and mode, and an `arp`
+entry answers the kernel's ARP for its address at once, from its
+station's Ethernet address, with nothing sent on the air.  As the owner
+chose, ipgated writes no ICMP error in this mode: when a station does
+not acknowledge or a call fails, the kernel's own neighbor probing
+finds it out and reports the packets it holds.  On a NET/ROM or ROSE
 interface nothing goes on the air to resolve an address, so ipgated
 answers the kernel's ARP itself from the `host` entries, with the
 Ethernet address of the host's station: the ARNCE form of a node's
