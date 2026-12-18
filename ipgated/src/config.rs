@@ -67,8 +67,9 @@ impl Name {
 
     pub(crate) fn new(name: &str) -> Option<Self> {
         let fits = (1..=Self::MOST).contains(&name.len());
-        let plain = !name.chars().any(|c| c == '/' || c.is_whitespace());
-        (fits && plain).then(|| Self(name.to_owned()))
+        let plain = !name.chars().any(|c| matches!(c, '/' | ':') || c.is_whitespace());
+        let dots = matches!(name, "." | "..");
+        (fits && plain && !dots).then(|| Self(name.to_owned()))
     }
 
     pub(crate) fn as_str(&self) -> &str {
@@ -107,7 +108,7 @@ impl Interface {
             invalid(
                 "interface",
                 &named,
-                "expected a device name of 1 to 15 bytes, with no '/' or space",
+                "expected a device name of 1 to 15 bytes, with no '/', ':' or space, and not . or ..",
             )
         })?;
         let empty = KdlDocument::new();

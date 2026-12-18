@@ -72,7 +72,7 @@ fn an_interface_name_longer_than_fifteen_bytes_is_refused() {
     let long = AX0.replace("\"ax0\"", "\"ax0123456789abcd\"");
     assert_eq!(
         error(&long),
-        "interface = \"ax0123456789abcd\": expected a device name of 1 to 15 bytes, with no '/' or space"
+        "interface = \"ax0123456789abcd\": expected a device name of 1 to 15 bytes, with no '/', ':' or space, and not . or .."
     );
 }
 
