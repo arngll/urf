@@ -36,6 +36,38 @@ struct Recorded {
     refused: Vec<crate::types::station::Pattern>,
     endpoints: Vec<Feed>,
     registrations: Vec<mpsc::UnboundedSender<Result<v1::RegisterReply, Status>>>,
+    circuits_as: Option<ax25::Established>,
+    connects: Vec<v1::ax25::ConnectRequest>,
+    answers: Vec<v1::AnswerRequest>,
+    rejects: Vec<v1::RejectRequest>,
+    lines: Vec<Line>,
+    numbered: u64,
+}
+
+type ToClient = mpsc::UnboundedSender<Result<v1::ax25::AttachEvent, Status>>;
+
+struct Line {
+    descriptor: Bytes,
+    to_client: Option<ToClient>,
+    stream: Option<mpsc::UnboundedReceiver<Result<v1::ax25::AttachEvent, Status>>>,
+    written: Vec<Bytes>,
+    disconnects: usize,
+}
+
+fn attach_event(event: v1::ax25::attach_event::Event) -> Result<v1::ax25::AttachEvent, Status> {
+    Ok(v1::ax25::AttachEvent { event: Some(event) })
+}
+
+fn disconnected() -> v1::ax25::attach_event::Event {
+    let ended = v1::ax25::Ended { reason: v1::ax25::ended::Reason::Disconnected.into() };
+    let cause = Some(v1::ax25::closed::Cause::Ax25(ended));
+    v1::ax25::attach_event::Event::Closed(v1::ax25::Closed { cause })
+}
+
+fn refused() -> v1::ax25::Failed {
+    let refused =
+        v1::ax25::NotConnected { reason: v1::ax25::not_connected::Reason::Refused.into() };
+    v1::ax25::Failed { cause: Some(v1::ax25::failed::Cause::Ax25(refused)) }
 }
 
 struct Feed {
@@ -45,6 +77,38 @@ struct Feed {
 }
 
 impl Recorded {
+    fn number(&mut self) -> u64 {
+        self.numbered += 1;
+        self.numbered
+    }
+
+    fn descriptor(&mut self, kind: u8) -> Bytes {
+        let number = self.number().to_be_bytes();
+        Bytes::from([&[kind][..], &number[..]].concat())
+    }
+
+    fn line(&mut self) -> Result<v1::ax25::Connected, v1::ax25::Failed> {
+        let established = self.circuits_as.clone().ok_or_else(refused)?;
+        let descriptor = self.descriptor(b'c');
+        let (to_client, stream) = mpsc::unbounded_channel();
+        self.lines.push(Line {
+            descriptor: descriptor.clone(),
+            to_client: Some(to_client),
+            stream: Some(stream),
+            written: Vec::new(),
+            disconnects: 0,
+        });
+        Ok(v1::ax25::Connected {
+            circuit: Some(v1::ax25::Circuit { descriptor }),
+            number: self.number(),
+            established: Some(established.into()),
+        })
+    }
+
+    fn line_at(&mut self, descriptor: &Bytes) -> Option<&mut Line> {
+        self.lines.iter_mut().find(|line| line.descriptor == *descriptor)
+    }
+
     fn refuses(&self, asked: &v1::BindRequest) -> bool {
         let Some(v1::bind_request::Protocol::Ax25(bind)) = &asked.protocol else {
             return false;
@@ -80,6 +144,85 @@ impl Recorder {
         let recorded = self.recorded();
         if let Some(feed) = recorded.endpoints.get(endpoint) {
             let _ = feed.events.send(Ok(v1::ax25::ListenEvent { event: Some(event) }));
+        }
+    }
+
+    pub fn circuits_as(&self, established: Option<ax25::Established>) {
+        self.recorded().circuits_as = established;
+    }
+
+    pub fn connects(&self) -> Vec<v1::ax25::ConnectRequest> {
+        self.recorded().connects.clone()
+    }
+
+    pub fn answers(&self) -> Vec<v1::AnswerRequest> {
+        self.recorded().answers.clone()
+    }
+
+    pub fn rejects(&self) -> Vec<v1::RejectRequest> {
+        self.recorded().rejects.clone()
+    }
+
+    pub fn written(&self, circuit: usize) -> Vec<Bytes> {
+        self.recorded().lines.get(circuit).map(|line| line.written.clone()).unwrap_or_default()
+    }
+
+    pub fn disconnects(&self, circuit: usize) -> usize {
+        self.recorded().lines.get(circuit).map_or(0, |line| line.disconnects)
+    }
+
+    pub fn send_on(&self, circuit: usize, data: Bytes) {
+        let recorded = self.recorded();
+        let line = recorded.lines.get(circuit).and_then(|line| line.to_client.as_ref());
+        if let Some(to_client) = line {
+            let _ = to_client.send(attach_event(v1::ax25::attach_event::Event::Data(data)));
+        }
+    }
+
+    pub fn close(&self, circuit: usize) {
+        let mut recorded = self.recorded();
+        let line = recorded.lines.get_mut(circuit).and_then(|line| line.to_client.take());
+        if let Some(to_client) = line {
+            let _ = to_client.send(attach_event(disconnected()));
+        }
+    }
+
+    pub fn rings(&self, endpoint: usize, caller: ax25::Caller) {
+        let (descriptor, number) = {
+            let mut recorded = self.recorded();
+            (recorded.descriptor(b'r'), recorded.number())
+        };
+        let ring = v1::ax25::Ring {
+            ringing: Some(v1::ax25::Ringing { descriptor }),
+            number,
+            caller: Some(caller.into()),
+        };
+        self.tells(endpoint, v1::ax25::listen_event::Event::Ring(ring));
+    }
+
+    fn carry(&self, mut from_client: Streaming<v1::ax25::AttachRequest>, descriptor: Bytes) {
+        let recorder = self.clone();
+        tokio::spawn(async move {
+            while let Some(Ok(asked)) = from_client.next().await {
+                recorder.carried(&descriptor, asked.message);
+            }
+        });
+    }
+
+    fn carried(&self, descriptor: &Bytes, asked: Option<v1::ax25::attach_request::Message>) {
+        let mut recorded = self.recorded();
+        let Some(line) = recorded.line_at(descriptor) else { return };
+        match asked {
+            Some(v1::ax25::attach_request::Message::Data(data)) => line.written.push(data),
+            Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
+                request: Some(v1::ax25::control::Request::Disconnect(_)),
+            })) => {
+                line.disconnects += 1;
+                if let Some(to_client) = line.to_client.take() {
+                    let _ = to_client.send(attach_event(disconnected()));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -172,21 +315,39 @@ impl Packet for Double {
         &self,
         _: Request<v1::CloseRequest>,
     ) -> Result<Response<v1::CloseReply>, Status> {
-        Err(self.refuses("close"))
+        if self.recording.is_none() {
+            return Err(self.refuses("close"));
+        }
+        Ok(Response::new(v1::CloseReply { found: v1::Found::Live.into() }))
     }
 
     async fn answer(
         &self,
-        _: Request<v1::AnswerRequest>,
+        request: Request<v1::AnswerRequest>,
     ) -> Result<Response<v1::AnswerReply>, Status> {
-        Err(self.refuses("answer"))
+        let Some(recorder) = &self.recording else {
+            return Err(self.refuses("answer"));
+        };
+        let mut recorded = recorder.recorded();
+        recorded.answers.push(request.into_inner());
+        let outcome = match recorded.line() {
+            Ok(connected) => v1::ax25::answered::Outcome::Connected(Box::new(connected)),
+            Err(failed) => v1::ax25::answered::Outcome::Failed(failed),
+        };
+        let answered = v1::ax25::Answered { outcome: Some(outcome) };
+        let protocol = Some(v1::answer_reply::Protocol::Ax25(answered));
+        Ok(Response::new(v1::AnswerReply { protocol }))
     }
 
     async fn reject(
         &self,
-        _: Request<v1::RejectRequest>,
+        request: Request<v1::RejectRequest>,
     ) -> Result<Response<v1::RejectReply>, Status> {
-        Err(self.refuses("reject"))
+        let Some(recorder) = &self.recording else {
+            return Err(self.refuses("reject"));
+        };
+        recorder.recorded().rejects.push(request.into_inner());
+        Ok(Response::new(v1::RejectReply { found: v1::Found::Live.into() }))
     }
 
     async fn abort(
@@ -327,16 +488,43 @@ impl v1::ax25::ax25_server::Ax25 for Double {
 
     async fn connect(
         &self,
-        _: Request<v1::ax25::ConnectRequest>,
+        request: Request<v1::ax25::ConnectRequest>,
     ) -> Result<Response<Self::ConnectStream>, Status> {
-        Err(self.refuses("connect"))
+        let Some(recorder) = &self.recording else {
+            return Err(self.refuses("connect"));
+        };
+        let mut recorded = recorder.recorded();
+        recorded.connects.push(request.into_inner());
+        let dialing = v1::ax25::Dialing {
+            dialed: Some(v1::ax25::Dialed { descriptor: recorded.descriptor(b'd') }),
+            number: recorded.number(),
+        };
+        let outcome = match recorded.line() {
+            Ok(connected) => v1::ax25::connect_event::Event::Connected(connected),
+            Err(failed) => v1::ax25::connect_event::Event::Failed(failed),
+        };
+        let events = [v1::ax25::connect_event::Event::Dialing(dialing), outcome]
+            .map(|event| Ok(v1::ax25::ConnectEvent { event: Some(event) }));
+        Ok(Response::new(Box::pin(tokio_stream::iter(events))))
     }
 
     async fn attach(
         &self,
-        _: Request<Streaming<v1::ax25::AttachRequest>>,
+        request: Request<Streaming<v1::ax25::AttachRequest>>,
     ) -> Result<Response<Self::AttachStream>, Status> {
-        Err(self.refuses("attach"))
+        let Some(recorder) = &self.recording else {
+            return Err(self.refuses("attach"));
+        };
+        let mut from_client = request.into_inner();
+        let first = from_client.next().await.ok_or_else(|| Status::cancelled("no attach"))??;
+        let Some(v1::ax25::attach_request::Message::Attach(attach)) = first.message else {
+            return Err(Status::invalid_argument("attach first"));
+        };
+        let descriptor = attach.circuit.map(|circuit| circuit.descriptor).unwrap_or_default();
+        let stream = recorder.recorded().line_at(&descriptor).and_then(|line| line.stream.take());
+        let stream = stream.ok_or_else(|| Status::not_found("no such circuit"))?;
+        recorder.carry(from_client, descriptor);
+        Ok(Response::new(Box::pin(UnboundedReceiverStream::new(stream))))
     }
 }
 
