@@ -201,6 +201,7 @@ fn an_endpoint_with_an_open_ssid_advertises_nothing() {
         name: Some(v1::netrom::Name {
             station: Some(v1::ax25::Pattern { callsign: "KZ2X".to_owned(), ssid }),
             advertise,
+            families: vec![],
         }),
         backlog: None,
         answer_time: None,

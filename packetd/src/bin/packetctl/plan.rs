@@ -103,7 +103,9 @@ fn loopback(name: &Loopback) -> String {
             let ports: String = name.ports.iter().map(|port| format!(" port {port}")).collect();
             format!("loopback ax25 {}{ports}", name.station)
         }
-        Loopback::Netrom(netrom::Name::Station { id, .. }) => format!("loopback netrom {id}"),
+        Loopback::Netrom(
+            netrom::Name::Station { id, .. } | netrom::Name::Datagrams { node: id, .. },
+        ) => format!("loopback netrom {id}"),
         Loopback::Netrom(netrom::Name::AnySsid(callsign)) => {
             format!("loopback netrom {}", Pattern { callsign: *callsign, ssid: None })
         }

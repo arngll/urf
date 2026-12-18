@@ -366,16 +366,50 @@ fn netrom_address() -> impl Strategy<Value = netrom::Address> {
     (any_id(), any_id()).prop_map(|(node, user)| netrom::Address { node, user })
 }
 
+fn client_family() -> impl Strategy<Value = netrom::ClientFamily> {
+    any::<(u8, u8)>()
+        .prop_filter("the provider's", |&(family, id)| family != 0 || id > 1)
+        .prop_map(|(family, id)| netrom::ClientFamily::new(family, id).unwrap())
+}
+
+pub(super) fn any_datagram() -> impl Strategy<Value = netrom::Send> {
+    (any_id(), any_id(), client_family(), prop::collection::vec(any::<u8>(), 0..=236)).prop_map(
+        |(source, destination, family, info)| netrom::Send {
+            source,
+            destination,
+            family,
+            info: info.into(),
+        },
+    )
+}
+
 fn advertisement() -> impl Strategy<Value = netrom::Advertisement> {
     (node_alias(), quality()).prop_map(|(alias, quality)| netrom::Advertisement { alias, quality })
 }
 
 impl Sample for Netrom {
+    fn packets() -> Vec<BoxedStrategy<netrom::Received>> {
+        let received = (at(), any_datagram()).prop_map(|(at, sent)| netrom::Received {
+            at,
+            source: sent.source,
+            destination: sent.destination,
+            family: sent.family,
+            info: sent.info,
+        });
+        vec![received.boxed()]
+    }
+
     fn name() -> BoxedStrategy<netrom::Name> {
         prop_oneof![
             (any_id(), few(advertisement()))
                 .prop_map(|(id, advertise)| netrom::Name::Station { id, advertise }),
             any_callsign().prop_map(netrom::Name::AnySsid),
+            (any_id(), prop::collection::btree_set(client_family(), 1..4)).prop_map(
+                |(node, families)| netrom::Name::Datagrams {
+                    node,
+                    families: netrom::Families::new(families).unwrap(),
+                }
+            ),
         ]
         .boxed()
     }

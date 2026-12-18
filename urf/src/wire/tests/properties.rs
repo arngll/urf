@@ -106,6 +106,7 @@ messages! {
     netrom_abort: any_abort::<Netrom>() => v1::netrom::Abort;
     netrom_attach_request: any_attach_request::<Netrom>() => v1::netrom::AttachRequest;
     netrom_attach_event: any_attach_event::<Netrom>() => v1::netrom::AttachEvent;
+    netrom_send: any_datagram() => v1::netrom::Send;
     rose_bind: any_bind::<Rose>() => v1::rose::Bind;
     rose_bound: any_bound::<Rose>() => v1::rose::Bound;
     rose_listen_event: any_listen_event::<Rose>() => v1::rose::ListenEvent;

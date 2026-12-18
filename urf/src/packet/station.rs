@@ -14,7 +14,7 @@ use crate::wire::station::{
     Configuration, Configure, Info, Neighbor, NeighborRemove, NeighborStatus, Objects, RouteRemove,
     Routes, ports,
 };
-use crate::wire::{Malformed, arngll, ax25, each, rose};
+use crate::wire::{Malformed, arngll, ax25, each, netrom, rose};
 
 impl Handle {
     async fn station<T, F, Fut>(&self, call: F) -> Result<T, Error>
@@ -46,8 +46,14 @@ impl Handle {
     pub async fn send_arngll(&self, packet: arngll::Send) -> Result<arngll::Sent, Error> {
         match self.send_pkt(Packet::Arngll(packet.into())).await? {
             Sent::Arngll(sent) => Ok(sent.into()),
-            Sent::Ax25(_) => Err(Malformed::new("sent.protocol", "is another protocol's").into()),
+            Sent::Ax25(_) | Sent::Netrom(_) => {
+                Err(Malformed::new("sent.protocol", "is another protocol's").into())
+            }
         }
+    }
+
+    pub async fn send_datagram(&self, datagram: netrom::Send) -> Result<(), Error> {
+        self.send_pkt(Packet::Netrom(datagram.into())).await.map(drop)
     }
 
     pub async fn configure(&self, configure: Configure) -> Result<u64, Error> {

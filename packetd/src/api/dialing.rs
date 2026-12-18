@@ -86,6 +86,12 @@ impl Dials for Netrom {
         let station = match name {
             netrom::Name::Station { id, .. } => (*id).into(),
             netrom::Name::AnySsid(callsign) => Pattern { callsign: *callsign, ssid: None },
+            netrom::Name::Datagrams { .. } => {
+                return Err(Malformed::new(
+                    "endpoint",
+                    "an endpoint that lists families places no calls",
+                ));
+            }
         };
         whole(station, dial.ssid)
     }

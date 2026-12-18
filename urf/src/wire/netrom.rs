@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
+use bytes::Bytes;
 use packet_api::v1;
 
 use super::ax25::{NeighborLinked, off_when_zero};
 use super::link::Attempt;
 use super::{
-    Bounded, Malformed, Settings, duration, each, length, octet, optional, port_name, reasons,
-    required, span, wires,
+    Bounded, Malformed, Settings, duration, each, length, moment, octet, optional, port_name,
+    reasons, required, span, wires,
 };
+use crate::codec::netrom::header::Family;
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::{self, Quality, Word};
-use crate::types::{port, station};
+use crate::types::{port, station, time};
 
 const TIMER_LEAST: Duration = Duration::from_secs(1);
 const TIMER_MOST: Duration = Duration::from_secs(3600);
@@ -165,10 +168,87 @@ impl From<Setting> for v1::netrom::Option {
     }
 }
 
+pub const DATAGRAM_MOST: usize = 236;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ClientFamily(Family);
+
+impl ClientFamily {
+    pub const IP: Self = Self(Family::IP);
+
+    pub fn new(family: u8, id: u8) -> Option<Self> {
+        let family = Family { family, id };
+        (family != Family::L3RTT && (family.family, family.id) != (0x00, 0x01))
+            .then_some(Self(family))
+    }
+
+    pub fn family(self) -> Family {
+        self.0
+    }
+}
+
+impl PartialOrd for ClientFamily {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ClientFamily {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.0.family, self.0.id).cmp(&(other.0.family, other.0.id))
+    }
+}
+
+impl ClientFamily {
+    fn parse(field: &str, wire: Option<v1::netrom::Family>) -> Result<Self, Malformed> {
+        let wire = wire.ok_or_else(|| Malformed::absent(field))?;
+        let octets = || Ok::<_, Malformed>((octet("family", wire.family)?, octet("id", wire.id)?));
+        let (family, id) = octets().map_err(|e| e.within(field))?;
+        let family = Family { family, id };
+        if family == Family::L3RTT || (family.family, family.id) == (0x00, 0x01) {
+            return Err(Malformed::new(field, format!("{family} is the provider's")));
+        }
+        Ok(Self(family))
+    }
+}
+
+impl From<ClientFamily> for v1::netrom::Family {
+    fn from(family: ClientFamily) -> Self {
+        Self { family: family.0.family.into(), id: family.0.id.into() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Families(BTreeSet<ClientFamily>);
+
+impl Families {
+    pub fn new(families: impl IntoIterator<Item = ClientFamily>) -> Option<Self> {
+        let families: BTreeSet<_> = families.into_iter().collect();
+        (!families.is_empty()).then_some(Self(families))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = ClientFamily> + '_ {
+        self.0.iter().copied()
+    }
+
+    fn parse(wire: Vec<v1::netrom::Family>) -> Result<Option<Self>, Malformed> {
+        let mut families = BTreeSet::new();
+        for (at, family) in wire.into_iter().enumerate() {
+            let place = format!("families[{at}]");
+            let family = ClientFamily::parse(&place, Some(family))?;
+            if !families.insert(family) {
+                return Err(Malformed::new(&place, format!("{} is listed twice", family.0)));
+            }
+        }
+        Ok(Self::new(families))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Name {
     Station { id: station::Id, advertise: Vec<Advertisement> },
     AnySsid(station::Callsign),
+    Datagrams { node: station::Id, families: Families },
 }
 
 impl TryFrom<v1::netrom::Name> for Name {
@@ -177,23 +257,106 @@ impl TryFrom<v1::netrom::Name> for Name {
     fn try_from(name: v1::netrom::Name) -> Result<Self, Malformed> {
         let station: station::Pattern = required(name.station, "station")?;
         let advertise: Vec<Advertisement> = each(name.advertise, "advertise")?;
-        match station.ssid {
-            Some(ssid) => {
+        let families = Families::parse(name.families)?;
+        match (station.ssid, families) {
+            (Some(_), Some(_)) if !advertise.is_empty() => {
+                Err(Malformed::new("advertise", "the name lists families"))
+            }
+            (Some(ssid), Some(families)) => {
+                Ok(Self::Datagrams { node: station::Id::new(station.callsign, ssid), families })
+            }
+            (None, Some(_)) => Err(Malformed::new("families", "the SSID is open")),
+            (Some(ssid), None) => {
                 Ok(Self::Station { id: station::Id::new(station.callsign, ssid), advertise })
             }
-            None if advertise.is_empty() => Ok(Self::AnySsid(station.callsign)),
-            None => Err(Malformed::new("advertise", "the SSID is open")),
+            (None, None) if advertise.is_empty() => Ok(Self::AnySsid(station.callsign)),
+            (None, None) => Err(Malformed::new("advertise", "the SSID is open")),
         }
     }
 }
 
 impl From<Name> for v1::netrom::Name {
     fn from(name: Name) -> Self {
-        let (station, advertise) = match name {
-            Name::Station { id, advertise } => (id.into(), advertise),
-            Name::AnySsid(callsign) => (station::Pattern { callsign, ssid: None }, Vec::new()),
+        let (station, advertise, families) = match name {
+            Name::Station { id, advertise } => (id.into(), advertise, Vec::new()),
+            Name::AnySsid(callsign) => {
+                (station::Pattern { callsign, ssid: None }, Vec::new(), Vec::new())
+            }
+            Name::Datagrams { node, families } => (node.into(), Vec::new(), wires(families.0)),
         };
-        Self { station: Some(station.into()), advertise: wires(advertise) }
+        Self { station: Some(station.into()), advertise: wires(advertise), families }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Send {
+    pub source: station::Id,
+    pub destination: station::Id,
+    pub family: ClientFamily,
+    pub info: Bytes,
+}
+
+impl TryFrom<v1::netrom::Send> for Send {
+    type Error = Malformed;
+
+    fn try_from(send: v1::netrom::Send) -> Result<Self, Malformed> {
+        if send.info.len() > DATAGRAM_MOST {
+            let why =
+                format!("{} bytes is more than the {DATAGRAM_MOST} of a datagram", send.info.len());
+            return Err(Malformed::new("info", why));
+        }
+        Ok(Self {
+            source: required(send.source, "source")?,
+            destination: required(send.destination, "destination")?,
+            family: ClientFamily::parse("family", send.family)?,
+            info: send.info,
+        })
+    }
+}
+
+impl From<Send> for v1::netrom::Send {
+    fn from(send: Send) -> Self {
+        Self {
+            source: Some(send.source.into()),
+            destination: Some(send.destination.into()),
+            family: Some(send.family.into()),
+            info: send.info,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Received {
+    pub at: jiff::Timestamp,
+    pub source: station::Id,
+    pub destination: station::Id,
+    pub family: ClientFamily,
+    pub info: Bytes,
+}
+
+impl TryFrom<v1::netrom::Received> for Received {
+    type Error = Malformed;
+
+    fn try_from(received: v1::netrom::Received) -> Result<Self, Malformed> {
+        Ok(Self {
+            at: moment("at", received.at)?,
+            source: required(received.source, "source")?,
+            destination: required(received.destination, "destination")?,
+            family: ClientFamily::parse("family", received.family)?,
+            info: received.info,
+        })
+    }
+}
+
+impl From<Received> for v1::netrom::Received {
+    fn from(received: Received) -> Self {
+        Self {
+            at: Some(time::wire_timestamp(received.at)),
+            source: Some(received.source.into()),
+            destination: Some(received.destination.into()),
+            family: Some(received.family.into()),
+            info: received.info,
+        }
     }
 }
 

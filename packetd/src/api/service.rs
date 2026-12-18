@@ -435,6 +435,9 @@ impl Service {
                 (id.into(), advertises.then_some(Advertisement { station: id, aliases }))
             }
             netrom::Name::AnySsid(callsign) => (Pattern { callsign, ssid: None }, None),
+            netrom::Name::Datagrams { .. } => {
+                return Err(Status::unimplemented("NET/ROM datagrams"));
+            }
         };
         let mut live = self.live();
         if advertisement.as_ref().is_some_and(|wanted| {
@@ -840,6 +843,7 @@ impl Packet for Service {
             Asked::Arngll(send) => {
                 Sent::Arngll(self.send_arngll(client, within(send, "arngll")?).await?)
             }
+            Asked::Netrom(_) => return Err(Status::unimplemented("NET/ROM datagrams")),
         };
         Ok(Response::new(v1::SendPktReply { protocol: Some(sent) }))
     }

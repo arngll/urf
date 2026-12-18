@@ -441,6 +441,11 @@ it.  Any number of aliases may stand for one
 address, as KZCHAT, KZBBS and KZNODE may all stand for KZ2X-3, and every
 one of them is advertised.  An endpoint that leaves the SSID open may
 name none, since a broadcast must say which address an alias stands for.
+A NET/ROM endpoint that names a whole address may instead list
+families, each the pair of octets a datagram carries where a circuit's
+frame carries its index and id; such an endpoint advertises no alias,
+takes datagrams of the families it lists, and takes no calls.  The
+families 0x00 0x00 and 0x00 0x01 are the provider's.
 A ROSE endpoint names an X.121 address and an AX.25 address.  An ARNGLL
 endpoint names an address on a port, and any multicast groups whose
 packets it wants.  An endpoint always names a callsign; there is no
@@ -823,14 +828,24 @@ acknowledgment arrives or the provider gives up, and an
 acknowledgment that never came is reported as such, not as an error.
 (BN4)
 
+A NET/ROM datagram is sent the same way, from an endpoint that lists
+its family, and names the node it goes to, its family and at most 236
+octets; it names no port and no path, since the provider routes it as
+it routes a frame of its own.  The reply comes once the frame has been
+handed to the link toward the first hop, or refuses it where there is
+no route to the node.  A datagram received for this node is delivered
+to the endpoint that lists its family, with the node it came from.
+(BN4)
+
 An unconnected packet is always sent as exactly one frame, never
 fragmented, whatever the provider might do with circuit traffic; a
 packet too large for the port's largest frame is refused as malformed.  This
 matters to receivers that read such frames directly: a TNC that
 learns its neighbors from ID frames cannot reassemble one sent in
-pieces.  Unconnected packets are link-local: each goes out the port it
-is sent on, along the path the client gives, and is never routed, and
-none is delivered back to an endpoint at this station.  (BN5)
+pieces.  AX.25 and ARNGLL unconnected packets are link-local: each goes
+out the port it is sent on, along the path the client gives, and is
+never routed, and none is delivered back to an endpoint at this
+station.  (BN5)
 
 A packet received is delivered to one endpoint on the port it arrived
 on, once every digipeater in its path has repeated it.  An AX.25 packet
@@ -906,7 +921,9 @@ its X.121 address and AX.25 address; an ARNGLL endpoint holds its
 address on its port, but not the groups it names, which any number of
 endpoints may share.  Each protocol's names are its own, so a NET/ROM
 endpoint and an AX.25 endpoint of the same address may belong to
-different clients.  An AX.25 circuit holds its link, meaning its port and
+different clients.  A NET/ROM endpoint that lists families holds its
+address for each family it lists, and so conflicts with no endpoint
+that takes calls there.  An AX.25 circuit holds its link, meaning its port and
 the addresses at each end, and so does an AX.25 call that is still being
 dialed or still ringing, since AX.25 allows only one link between two
 addresses on a port; a second attempt to set up the same link fails with

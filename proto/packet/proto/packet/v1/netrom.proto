@@ -45,9 +45,32 @@ message Option {
   }
 }
 
+message Family {
+  uint32 family = 1;
+  uint32 id = 2;
+}
+
 message Name {
   packet.v1.ax25.Pattern station = 1;
   repeated Advertisement advertise = 2;         // BN1
+  repeated Family families = 3;
+}
+
+message Send {
+  packet.v1.ax25.Address source = 1;
+  packet.v1.ax25.Address destination = 2;
+  Family family = 3;
+  bytes info = 4;
+}
+
+message Sent {}
+
+message Received {
+  google.protobuf.Timestamp at = 1;
+  packet.v1.ax25.Address source = 2;
+  packet.v1.ax25.Address destination = 3;
+  Family family = 4;
+  bytes info = 5;
 }
 
 message FirstHop {
@@ -180,6 +203,7 @@ message ListenEvent {
   oneof event {
     packet.v1.Dropped dropped = 1;         // ST8
     packet.v1.Port port_changed = 2;
+    Received received = 3;
     Ring ring = 4;
     Unanswered unanswered = 5;             // AN4
     Abandoned abandoned = 6;

@@ -68,7 +68,7 @@ impl Protocol for Ax25 {
 
 impl Protocol for Netrom {
     type Name = netrom::Name;
-    type Packet = Never;
+    type Packet = netrom::Received;
     type Setting = netrom::Setting;
     type Source = station::Id;
     type Dial = netrom::Dial;
@@ -892,7 +892,8 @@ calls!(Ax25 = ax25::Ax25 {
 });
 
 calls!(Netrom = netrom::Netrom {
-    received: {} never => match never {};
+    received: { E::Received(packet) => Self::Received(required(Some(packet), "received")?) }
+        packet => E::Received(packet.into());
     qualified: {} never => match never {};
     qualified_event: {} never => match never {};
     reset: {} AttachEvent::Reset(never) => match never {};

@@ -28,7 +28,7 @@ const PROTOCOLS: [Protocol; 4] = [
         failure: "NotConnected",
         ending: "Ended",
         source: "packet.v1.ax25.Address",
-        parts: &["calls"],
+        parts: &["calls", "packets"],
     },
     Protocol {
         name: "rose",
