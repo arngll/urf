@@ -132,6 +132,20 @@ fn a_stale_entry_is_asked_once_every_five_seconds_however_often_it_is_used() {
 }
 
 #[test]
+fn forgetting_what_waits_keeps_the_table() {
+    let (mut resolve, t0) = (resolve(), Instant::now());
+    resolve.heard(t0, OURS, reply_from_w1aw());
+    resolve.packet(t0, OURS, Ipv4Addr::new(44, 0, 0, 8), packet(Ipv4Addr::new(44, 0, 0, 8)));
+    resolve.forget_waiting();
+    assert_eq!(resolve.waiting(), 0);
+    assert_eq!(resolve.deadline(), None);
+    assert_eq!(
+        resolve.packet(t0 + secs(1), OURS, W1AW_AT, packet(W1AW_AT)),
+        vec![Action::Send { to: id("W1AW-5"), packet: packet(W1AW_AT) }]
+    );
+}
+
+#[test]
 fn a_fixed_entry_is_never_asked() {
     let (mut resolve, t0) = (resolve(), Instant::now());
     let k1abc_at = Ipv4Addr::new(44, 0, 0, 7);

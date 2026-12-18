@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: ISC
+
+use std::collections::BTreeMap;
+use std::io;
+use std::net::Ipv4Addr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use packet_api::v1;
+use tokio::sync::watch;
+use urf::packet::double::{Double, Recorder, serve_at, serve_on};
+use urf::types::arp::{Operation, Packet};
+use urf::types::station::testing::id;
+use urf::types::{port, station};
+use urf::wire::ax25::{self as wire, ClientPid, Listed, Pids};
+use urf::wire::calls::{Ax25, Bind};
+
+use super::*;
+use crate::config::{self, Mode, Name};
+use crate::device::{Kernel, Memory};
+use crate::fib::{self, Address, Change};
+
+const HERE: Ipv4Addr = Ipv4Addr::new(44, 0, 0, 1);
+const W1AW_AT: Ipv4Addr = Ipv4Addr::new(44, 0, 0, 2);
+
+#[derive(Clone)]
+struct Stepped(Arc<watch::Sender<Instant>>);
+
+impl Stepped {
+    fn new() -> Self {
+        Self(Arc::new(watch::Sender::new(Instant::now())))
+    }
+
+    fn step(&self, by: Duration) {
+        self.0.send_modify(|now| *now += by);
+    }
+}
+
+impl Clock for Stepped {
+    fn now(&self) -> Instant {
+        *self.0.borrow()
+    }
+
+    async fn sleep_until(&self, deadline: Instant) {
+        let mut now = self.0.subscribe();
+        let _ = now.wait_for(|now| *now >= deadline).await;
+    }
+}
+
+struct OnLink;
+
+impl fib::Kernel for OnLink {
+    async fn next_hop(&self, destination: Ipv4Addr) -> io::Result<Ipv4Addr> {
+        Ok(destination)
+    }
+
+    async fn addresses(&self) -> io::Result<Vec<Address>> {
+        Ok(vec![Address { address: HERE, prefix: 24 }])
+    }
+}
+
+struct Unchanging;
+
+impl fib::Changes for Unchanging {
+    async fn next(&mut self) -> Option<Change> {
+        std::future::pending().await
+    }
+}
+
+fn vhf() -> port::Name {
+    port::Name::parse("vhf").unwrap()
+}
+
+fn interface(call: &str, name: &str, port: port::Name) -> config::Interface {
+    config::Interface {
+        name: Name::new(name).unwrap(),
+        port,
+        link: config::Link::Ax25(config::Ax25 {
+            id: id(call),
+            mode: Mode::Datagram,
+            neighbors: BTreeMap::new(),
+            arp: BTreeMap::new(),
+        }),
+    }
+}
+
+fn with_arp(mut interface: config::Interface, at: Ipv4Addr, call: &str) -> config::Interface {
+    let config::Link::Ax25(ax25) = &mut interface.link;
+    ax25.arp.insert(at, id(call));
+    interface
+}
+
+struct Running {
+    handle: Handle,
+    kernel: Kernel,
+    clock: Stepped,
+}
+
+fn start_at(address: &urf::dial::Address, interface: config::Interface) -> Running {
+    let (device, kernel) = Memory::new();
+    let clock = Stepped::new();
+    let parts = Parts { device, kernel: OnLink, changes: Unchanging, clock: clock.clone() };
+    let handle = start(interface, urf::dial::dial_lazy(address), parts);
+    Running { handle, kernel, clock }
+}
+
+async fn attached(interface: config::Interface) -> (Running, Recorder) {
+    let (double, recorder) = Double::recording();
+    let running = start_at(&serve_at(double).await, interface);
+    until(|| (running.kernel.carrier() == Some(true)).then_some(())).await;
+    (running, recorder)
+}
+
+async fn until<T>(what: impl Fn() -> Option<T>) -> T {
+    let polled = async {
+        loop {
+            if let Some(found) = what() {
+                return found;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), polled).await.expect("in time")
+}
+
+async fn sent(recorder: &Recorder, count: usize) -> Vec<v1::SendPktRequest> {
+    until(|| Some(recorder.sent()).filter(|sent| sent.len() >= count)).await
+}
+
+async fn written(kernel: &Kernel) -> Vec<Bytes> {
+    until(|| Some(kernel.received()).filter(|received| !received.is_empty())).await
+}
+
+fn packet(to: Ipv4Addr) -> Bytes {
+    let mut bytes = vec![0x45, 0, 0, 0x1D, 0, 1, 0, 0, 0x40, 0x11, 0, 0, 44, 0, 0, 1];
+    bytes.extend_from_slice(&to.octets());
+    bytes.extend_from_slice(&[0x30, 0x39, 0x00, 0x35, 0x00, 0x09, 0x00, 0x00, b'x']);
+    Bytes::from(bytes)
+}
+
+fn ui(to: &str, pid: ClientPid, info: Bytes) -> v1::SendPktRequest {
+    let send = wire::Send {
+        port: vhf(),
+        source: id("KZ2X-7"),
+        destination: id(to),
+        via: wire::Path::new(vec![]).unwrap(),
+        pid,
+        info,
+        mode: None,
+    };
+    v1::SendPktRequest { packet: Some(v1::send_pkt_request::Packet::Ax25(send.into())) }
+}
+
+fn heard(from: &str, to: &str, pid: u8, info: Bytes) -> wire::Received {
+    wire::Received {
+        port: vhf(),
+        at: jiff::Timestamp::UNIX_EPOCH,
+        source: id(from),
+        destination: id(to),
+        via: vec![],
+        pid,
+        command: true,
+        poll: false,
+        info,
+        reception: None,
+    }
+}
+
+fn arp(packet: &Packet) -> Bytes {
+    Bytes::from(urf::codec::arp::encode(packet))
+}
+
+fn request_for(target: Ipv4Addr) -> Packet {
+    Packet {
+        operation: Operation::Request,
+        sender_hardware: id("KZ2X-7"),
+        sender: HERE,
+        target_hardware: None,
+        target,
+    }
+}
+
+#[tokio::test]
+async fn a_packet_written_to_the_device_goes_as_the_ui_frame_the_example_names() {
+    let (running, recorder) =
+        attached(with_arp(interface("KZ2X-7", "ax0", vhf()), W1AW_AT, "W1AW-5")).await;
+    running.kernel.sends(packet(W1AW_AT));
+    assert_eq!(sent(&recorder, 1).await, vec![ui("W1AW-5", ClientPid::IP, packet(W1AW_AT))]);
+}
+
+#[tokio::test]
+async fn an_unresolved_next_hop_asks_and_the_reply_sends_the_packet() {
+    let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
+    running.kernel.sends(packet(W1AW_AT));
+    assert_eq!(
+        sent(&recorder, 1).await,
+        vec![ui("QST", ClientPid::ARP, arp(&request_for(W1AW_AT)))]
+    );
+    let reply = Packet {
+        operation: Operation::Reply,
+        sender_hardware: id("W1AW-5"),
+        sender: W1AW_AT,
+        target_hardware: Some(id("KZ2X-7")),
+        target: HERE,
+    };
+    recorder.hears(0, heard("W1AW-5", "KZ2X-7", 0xCD, arp(&reply)));
+    assert_eq!(sent(&recorder, 2).await[1], ui("W1AW-5", ClientPid::IP, packet(W1AW_AT)));
+}
+
+#[tokio::test]
+async fn an_unanswered_next_hop_is_written_host_unreachable_and_counted() {
+    let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
+    running.kernel.sends(packet(W1AW_AT));
+    sent(&recorder, 1).await;
+    running.clock.step(Duration::from_secs(5));
+    sent(&recorder, 2).await;
+    running.clock.step(Duration::from_secs(5));
+    sent(&recorder, 3).await;
+    running.clock.step(Duration::from_secs(5));
+    let unreachable = urf::codec::ip::host_unreachable(HERE, &packet(W1AW_AT)).unwrap();
+    assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
+    assert_eq!(running.handle.counts().await, Some(Counts { unreachable: 1, ..Counts::default() }));
+}
+
+#[tokio::test]
+async fn a_ui_frame_on_the_channel_comes_out_of_the_device() {
+    let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
+    recorder.hears(1, heard("W1AW-5", "QST", 0xCC, packet(HERE)));
+    assert_eq!(written(&running.kernel).await, vec![packet(HERE)]);
+}
+
+#[tokio::test]
+async fn what_cannot_be_carried_is_counted() {
+    let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
+    running.kernel.sends(Bytes::from_static(&[0x60, 0, 0, 0]));
+    recorder.hears(0, heard("W1AW-5", "KZ2X-7", 0xCD, Bytes::from_static(b"not arp")));
+    let expected = Counts { not_ipv4: 1, unreadable: 1, ..Counts::default() };
+    let handle = &running.handle;
+    let counted = async {
+        while handle.counts().await != Some(expected) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), counted).await.expect("counted in time");
+}
+
+#[tokio::test]
+async fn the_mtu_is_the_ports_largest_ui_field_and_follows_it() {
+    let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
+    assert_eq!(running.kernel.mtu(), Some(330));
+    let port = urf::wire::link::Port {
+        name: vhf(),
+        offers: urf::wire::link::Offers::Wire,
+        bit_rate: 1200,
+        largest_frame: 256,
+        arngll_protocol: None,
+    };
+    recorder.tells(0, v1::ax25::listen_event::Event::PortChanged(port.into()));
+    until(|| (running.kernel.mtu() == Some(256)).then_some(())).await;
+}
+
+fn reserved() -> std::net::SocketAddr {
+    let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    reserved.local_addr().unwrap()
+}
+
+#[tokio::test]
+async fn the_carrier_is_off_until_the_endpoints_are_held_and_off_again_when_packetd_goes() {
+    let at = reserved();
+    let running = start_at(&at.into(), interface("KZ2X-7", "ax0", vhf()));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(running.kernel.carriers(), [false]);
+    let (double, recorder) = Double::recording();
+    serve_on(double, tokio::net::TcpListener::bind(at).await.unwrap());
+    until(|| (running.kernel.carriers() == [false, true]).then_some(())).await;
+    recorder.end_registration();
+    until(|| (running.kernel.carriers() == [false, true, false, true]).then_some(())).await;
+}
+
+#[tokio::test]
+async fn a_packet_from_the_device_while_detached_is_counted() {
+    let running = start_at(&reserved().into(), interface("KZ2X-7", "ax0", vhf()));
+    running.kernel.sends(packet(W1AW_AT));
+    let expected = Some(Counts { detached: 1, ..Counts::default() });
+    let handle = &running.handle;
+    let counted = async {
+        while handle.counts().await != expected {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), counted).await.expect("counted in time");
+}
+
+fn bind_at(call: &str, port: port::Name) -> v1::BindRequest {
+    let pids = Pids::new([ClientPid::IP, ClientPid::ARP]).unwrap();
+    let listed = Listed { pids, peers: Vec::<station::Id>::new() };
+    let name = wire::Name { lists: Some(listed), ..wire::Name::new(id(call).into(), vec![port]) };
+    let bind = Bind::<Ax25> { name, backlog: None, answer_time: None };
+    v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Ax25(bind.into())) }
+}
+
+#[tokio::test]
+async fn a_refused_bind_is_retried_and_other_interfaces_run() {
+    let (double, recorder) = Double::recording();
+    recorder.refuse_binds_at(vec![id("KZ2X-7").into()]);
+    let at = serve_at(double).await;
+    let refused = start_at(&at, interface("KZ2X-7", "ax0", vhf()));
+    let other = start_at(&at, interface("KZ2X-8", "ax1", port::Name::local()));
+    until(|| (other.kernel.carrier() == Some(true)).then_some(())).await;
+    let asked = bind_at("KZ2X-7", vhf());
+    until(|| (recorder.binds().iter().filter(|bind| **bind == asked).count() >= 2).then_some(()))
+        .await;
+    assert_eq!(refused.kernel.carriers(), [false]);
+    recorder.refuse_binds_at(vec![]);
+    until(|| (refused.kernel.carrier() == Some(true)).then_some(())).await;
+}

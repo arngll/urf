@@ -6,6 +6,7 @@ mod ax25;
 mod config;
 mod device;
 mod fib;
+mod interface;
 mod resolve;
 
 use anyhow::Context;

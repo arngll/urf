@@ -84,9 +84,9 @@ async fn the_interface_binds_its_address_and_qst_for_ip_and_arp() {
 
 #[tokio::test]
 async fn a_packet_for_a_station_goes_as_one_ui_frame_under_0xcc_through_its_digipeaters() {
-    let (mut side, recorder) = side().await;
+    let (side, recorder) = side().await;
     let packet = ipv4(Ipv4Addr::new(44, 0, 0, 9));
-    side.send(id("N7LEM-1"), packet.clone()).await;
+    assert_eq!(side.send(id("N7LEM-1"), packet.clone()).await, Ok(()));
     assert_eq!(
         recorder.sent(),
         vec![sent_ui("N7LEM-1", &["RELAY-1", "RELAY-2"], ClientPid::IP, packet)]
@@ -95,15 +95,15 @@ async fn a_packet_for_a_station_goes_as_one_ui_frame_under_0xcc_through_its_digi
 
 #[tokio::test]
 async fn a_broadcast_goes_to_qst() {
-    let (mut side, recorder) = side().await;
+    let (side, recorder) = side().await;
     let packet = ipv4(Ipv4Addr::new(44, 0, 0, 255));
-    side.broadcast(packet.clone()).await;
+    assert_eq!(side.broadcast(packet.clone()).await, Ok(()));
     assert_eq!(recorder.sent(), vec![sent_ui("QST", &[], ClientPid::IP, packet)]);
 }
 
 #[tokio::test]
 async fn an_arp_request_goes_under_0xcd_to_qst_and_a_reply_to_its_station() {
-    let (mut side, recorder) = side().await;
+    let (side, recorder) = side().await;
     let request = Packet {
         operation: Operation::Request,
         sender_hardware: id("KZ2X-7"),
@@ -111,10 +111,10 @@ async fn an_arp_request_goes_under_0xcd_to_qst_and_a_reply_to_its_station() {
         target_hardware: None,
         target: Ipv4Addr::new(44, 0, 0, 9),
     };
-    side.ask(request).await;
+    assert_eq!(side.ask(request).await, Ok(()));
     let reply =
         Packet { operation: Operation::Reply, target_hardware: Some(id("N7LEM-1")), ..request };
-    side.answer(id("N7LEM-1"), reply).await;
+    assert_eq!(side.answer(id("N7LEM-1"), reply).await, Ok(()));
     let arp = |packet: &Packet| Bytes::from(urf::codec::arp::encode(packet));
     assert_eq!(
         recorder.sent(),
@@ -162,29 +162,41 @@ async fn a_ui_frame_under_0xcc_is_a_packet_for_the_device_and_under_0xcd_an_arp_
 }
 
 #[tokio::test]
-async fn a_frame_that_is_not_what_its_pid_says_is_dropped_and_counted() {
+async fn a_frame_that_is_not_what_its_pid_says_is_unreadable() {
     let (mut side, recorder) = side().await;
     recorder.hears(0, heard("KZ2X-7", 0xCC, Bytes::from_static(&[0x60, 0, 0, 0])));
     recorder.hears(0, heard("KZ2X-7", 0xCD, Bytes::from_static(b"not arp")));
-    let packet = ipv4(Ipv4Addr::new(44, 0, 0, 1));
-    recorder.hears(0, heard("KZ2X-7", 0xCC, packet.clone()));
-    assert_eq!(next(&mut side).await, Heard::Packet(packet));
-    assert_eq!(side.counts(), Counts { unreadable: 2, ..Counts::default() });
+    assert_eq!(next(&mut side).await, Heard::Unreadable);
+    assert_eq!(next(&mut side).await, Heard::Unreadable);
 }
 
 #[tokio::test]
-async fn an_ipv6_packet_from_the_device_is_dropped_and_counted() {
-    let (mut side, recorder) = side().await;
-    side.send(id("N7LEM-1"), Bytes::from_static(&[0x60, 0, 0, 0])).await;
-    side.broadcast(Bytes::from_static(&[0x60, 0, 0, 0])).await;
+async fn an_ipv6_packet_from_the_device_is_dropped_as_not_ipv4() {
+    let (side, recorder) = side().await;
+    let ipv6 = || Bytes::from_static(&[0x60, 0, 0, 0]);
+    assert_eq!(side.send(id("N7LEM-1"), ipv6()).await, Err(Dropped::NotIpv4));
+    assert_eq!(side.broadcast(ipv6()).await, Err(Dropped::NotIpv4));
     assert_eq!(recorder.sent(), vec![]);
-    assert_eq!(side.counts(), Counts { not_ipv4: 2, ..Counts::default() });
 }
 
 #[tokio::test]
-async fn a_packet_for_a_neighbor_in_virtual_circuit_mode_is_dropped_and_counted_for_now() {
-    let (mut side, recorder) = side().await;
-    side.send(id("W1AW-5"), ipv4(Ipv4Addr::new(44, 0, 0, 5))).await;
+async fn a_packet_for_a_neighbor_in_virtual_circuit_mode_is_dropped_for_now() {
+    let (side, recorder) = side().await;
+    let sent = side.send(id("W1AW-5"), ipv4(Ipv4Addr::new(44, 0, 0, 5))).await;
+    assert_eq!(sent, Err(Dropped::ByCircuit));
     assert_eq!(recorder.sent(), vec![]);
-    assert_eq!(side.counts(), Counts { by_circuit: 1, ..Counts::default() });
+}
+
+#[tokio::test]
+async fn a_port_change_is_heard() {
+    let (mut side, recorder) = side().await;
+    let port = urf::wire::link::Port {
+        name: vhf(),
+        offers: urf::wire::link::Offers::Wire,
+        bit_rate: 1200,
+        largest_frame: 128,
+        arngll_protocol: None,
+    };
+    recorder.tells(0, v1::ax25::listen_event::Event::PortChanged(port.clone().into()));
+    assert_eq!(next(&mut side).await, Heard::PortChanged(port));
 }

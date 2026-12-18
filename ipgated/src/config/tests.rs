@@ -43,6 +43,7 @@ fn the_designs_ax25_interface_parses() {
         ),
     ]);
     let expected = Config {
+        telemetry: false,
         daemon: urf::dial::Address::Unix("/run/packetd/sessions.sock".into()),
         interfaces: vec![Interface {
             name: Name::new("ax0").unwrap(),
@@ -122,4 +123,11 @@ fn a_name_the_kernel_refuses_is_refused() {
         assert_eq!(Name::new(bad), None, "{bad:?}");
     }
     assert_eq!(Name::new("ax.0").map(|name| name.to_string()), Some("ax.0".to_owned()));
+}
+
+#[test]
+fn telemetry_is_off_unless_the_daemon_turns_it_on() {
+    assert!(!Config::parse(DAEMON).unwrap().telemetry);
+    let on = "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n    telemetry #true\n}\n";
+    assert!(Config::parse(on).unwrap().telemetry);
 }

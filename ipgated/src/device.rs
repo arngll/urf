@@ -91,7 +91,7 @@ pub(crate) struct Memory {
 struct Seen {
     received: Vec<Bytes>,
     mtu: Option<u16>,
-    carrier: Option<bool>,
+    carriers: Vec<bool>,
 }
 
 #[cfg(test)]
@@ -135,7 +135,7 @@ impl Device for Memory {
     }
 
     fn set_carrier(&self, on: bool) -> io::Result<()> {
-        self.seen().carrier = Some(on);
+        self.seen().carriers.push(on);
         Ok(())
     }
 }
@@ -159,7 +159,11 @@ impl Kernel {
     }
 
     pub(crate) fn carrier(&self) -> Option<bool> {
-        self.seen().carrier
+        self.seen().carriers.last().copied()
+    }
+
+    pub(crate) fn carriers(&self) -> Vec<bool> {
+        self.seen().carriers.clone()
     }
 }
 
