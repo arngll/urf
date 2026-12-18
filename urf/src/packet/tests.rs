@@ -600,3 +600,132 @@ mod rose_calls {
         assert!(matches!(received, Received::Qualified(packet) if packet == "q"));
     }
 }
+
+#[cfg(feature = "full")]
+mod arngll_packets {
+    use std::time::Duration;
+
+    use bytes::Bytes;
+    use packet_api::v1;
+
+    use crate::packet::Handle;
+    use crate::packet::double::{Double, serve_at};
+    use crate::types::arngll::{Address, Group, Protocol};
+    use crate::types::port;
+    use crate::wire::arngll::{self, Arngll, Destination, ListenEvent, Protocols};
+    use crate::wire::link::{Offers, Port};
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    async fn client(double: Double) -> Handle {
+        let address = serve_at(double).await;
+        Handle::register(crate::dial::dial(&address).await.unwrap()).await.unwrap()
+    }
+
+    fn uhf() -> port::Name {
+        port::Name::parse("uhf").unwrap()
+    }
+
+    fn ham(text: &str) -> Address {
+        Address::parse(text).unwrap()
+    }
+
+    fn bind() -> arngll::Bind {
+        let name = arngll::Name {
+            address: ham("N6DRC"),
+            port: uhf(),
+            groups: vec![Group::Ipv4([0, 0, 1])],
+            protocols: Protocols::new([Protocol::new(4).unwrap()]),
+        };
+        arngll::Bind { name }
+    }
+
+    async fn bound(client: &Handle) -> crate::packet::Endpoint<Arngll> {
+        client.bind::<Arngll>(bind()).await.unwrap()
+    }
+
+    fn send() -> arngll::Send {
+        arngll::Send {
+            port: uhf(),
+            source: ham("N6DRC"),
+            destination: Destination::Station(ham("NA1SS")),
+            relay: None,
+            acknowledge: Some(true),
+            payload: Bytes::from_static(b"ip"),
+            mode: None,
+            protocol: Protocol::new(4),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_arngll_bind_lists_its_protocols_and_groups() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        bound(&client).await;
+        let asked =
+            v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Arngll(bind().into())) };
+        assert_eq!(recorder.binds(), vec![asked]);
+    }
+
+    #[tokio::test]
+    async fn a_packet_fed_to_an_arngll_endpoint_arrives() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let mut endpoint = bound(&client).await;
+        let received = arngll::Received {
+            port: uhf(),
+            at: jiff::Timestamp::UNIX_EPOCH,
+            source: ham("NA1SS"),
+            destination: Destination::Station(ham("N6DRC")),
+            relayed: None,
+            payload: Bytes::from_static(b"ip"),
+            reception: None,
+            protocol: Protocol::new(4),
+        };
+        recorder.hears_arngll(0, received.clone());
+        let arrived = tokio::time::timeout(WAIT, endpoint.next()).await.unwrap();
+        assert_eq!(arrived, Some(ListenEvent::Received(received)));
+    }
+
+    #[tokio::test]
+    async fn an_arngll_packet_sent_is_recorded_and_acknowledged_or_not() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let sent = client.send_arngll(send()).await.unwrap();
+        assert_eq!(sent, arngll::Sent { acknowledged: true, tries: 1 });
+        recorder.acknowledges(false);
+        let sent = client.send_arngll(send()).await.unwrap();
+        assert_eq!(sent, arngll::Sent { acknowledged: false, tries: 3 });
+        let asked = v1::SendPktRequest {
+            packet: Some(v1::send_pkt_request::Packet::Arngll(send().into())),
+        };
+        assert_eq!(recorder.sent(), vec![asked.clone(), asked]);
+    }
+
+    #[tokio::test]
+    async fn the_groups_set_are_recorded() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let endpoint = bound(&client).await;
+        endpoint.set_groups(vec![Group::Ipv4([0, 0, 22])]).await.unwrap();
+        let groups = recorder.groups_set();
+        assert_eq!(groups.len(), 1);
+        let ipv4: v1::arngll::Group = Group::Ipv4([0, 0, 22]).into();
+        assert_eq!(groups[0].groups, vec![ipv4]);
+    }
+
+    #[tokio::test]
+    async fn the_ports_are_what_the_test_says() {
+        let (double, recorder) = Double::recording();
+        let port = Port {
+            name: uhf(),
+            offers: Offers::Wire,
+            bit_rate: 9600,
+            largest_frame: 200,
+            arngll_protocol: Protocol::new(4),
+        };
+        recorder.ports_as(vec![port.clone()]);
+        let client = client(double).await;
+        assert_eq!(client.ports().await.unwrap(), vec![port]);
+    }
+}
