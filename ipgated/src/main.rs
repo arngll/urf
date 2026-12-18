@@ -2,6 +2,7 @@
 
 #![cfg_attr(not(test), expect(dead_code))]
 
+mod ax25;
 mod config;
 mod device;
 mod fib;

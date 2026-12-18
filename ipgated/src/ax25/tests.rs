@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: ISC
+
+use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
+use std::time::Duration;
+
+use bytes::Bytes;
+use packet_api::v1;
+use urf::packet::double::{Double, Recorder, serve_at};
+use urf::types::arp::{Operation, Packet};
+use urf::types::port;
+use urf::types::station::testing::id;
+use urf::wire::ax25::{self as wire, ClientPid, Listed, Pids};
+use urf::wire::calls::{Ax25, Bind};
+
+use super::*;
+use crate::config::{self, Mode, Neighbor, Path};
+
+fn vhf() -> port::Name {
+    port::Name::parse("vhf").unwrap()
+}
+
+fn interface() -> config::Ax25 {
+    config::Ax25 {
+        id: id("KZ2X-7"),
+        mode: Mode::Datagram,
+        neighbors: BTreeMap::from([
+            (id("W1AW-5"), Neighbor { mode: Some(Mode::Vc), via: Path::new(vec![]).unwrap() }),
+            (
+                id("N7LEM-1"),
+                Neighbor {
+                    mode: None,
+                    via: Path::new(vec![id("RELAY-1"), id("RELAY-2")]).unwrap(),
+                },
+            ),
+        ]),
+        arp: BTreeMap::new(),
+    }
+}
+
+async fn side() -> (Side, Recorder) {
+    let (double, recorder) = Double::recording();
+    let address = serve_at(double).await;
+    let handle =
+        urf::packet::Handle::register(urf::dial::dial(&address).await.unwrap()).await.unwrap();
+    (Side::bind(handle, vhf(), interface()).await.unwrap(), recorder)
+}
+
+fn ipv4(to: Ipv4Addr) -> Bytes {
+    let mut bytes = vec![0x45, 0, 0, 0x1D, 0, 1, 0, 0, 0x40, 0x11, 0, 0, 44, 0, 0, 1];
+    bytes.extend_from_slice(&to.octets());
+    bytes.extend_from_slice(&[0x30, 0x39, 0x00, 0x35, 0x00, 0x09, 0x00, 0x00, b'x']);
+    Bytes::from(bytes)
+}
+
+fn named(call: &str, peers: Vec<urf::types::station::Id>) -> v1::BindRequest {
+    let listed = Listed { pids: Pids::new([ClientPid::IP, ClientPid::ARP]).unwrap(), peers };
+    let name = wire::Name { lists: Some(listed), ..wire::Name::new(id(call).into(), vec![vhf()]) };
+    let bind = Bind::<Ax25> { name, backlog: None, answer_time: None };
+    v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Ax25(bind.into())) }
+}
+
+fn sent_ui(to: &str, via: &[&str], pid: ClientPid, info: Bytes) -> v1::SendPktRequest {
+    let send = wire::Send {
+        port: vhf(),
+        source: id("KZ2X-7"),
+        destination: id(to),
+        via: wire::Path::new(via.iter().map(|call| id(call)).collect()).unwrap(),
+        pid,
+        info,
+        mode: None,
+    };
+    v1::SendPktRequest { packet: Some(v1::send_pkt_request::Packet::Ax25(send.into())) }
+}
+
+#[tokio::test]
+async fn the_interface_binds_its_address_and_qst_for_ip_and_arp() {
+    let (_side, recorder) = side().await;
+    assert_eq!(
+        recorder.binds(),
+        vec![named("KZ2X-7", vec![id("N7LEM-1"), id("W1AW-5")]), named("QST", vec![])]
+    );
+}
+
+#[tokio::test]
+async fn a_packet_for_a_station_goes_as_one_ui_frame_under_0xcc_through_its_digipeaters() {
+    let (side, recorder) = side().await;
+    let packet = ipv4(Ipv4Addr::new(44, 0, 0, 9));
+    side.send(id("N7LEM-1"), packet.clone()).await;
+    assert_eq!(
+        recorder.sent(),
+        vec![sent_ui("N7LEM-1", &["RELAY-1", "RELAY-2"], ClientPid::IP, packet)]
+    );
+}
+
+#[tokio::test]
+async fn a_broadcast_goes_to_qst() {
+    let (side, recorder) = side().await;
+    let packet = ipv4(Ipv4Addr::new(44, 0, 0, 255));
+    side.broadcast(packet.clone()).await;
+    assert_eq!(recorder.sent(), vec![sent_ui("QST", &[], ClientPid::IP, packet)]);
+}
+
+#[tokio::test]
+async fn an_arp_request_goes_under_0xcd_to_qst_and_a_reply_to_its_station() {
+    let (side, recorder) = side().await;
+    let request = Packet {
+        operation: Operation::Request,
+        sender_hardware: id("KZ2X-7"),
+        sender: Ipv4Addr::new(44, 0, 0, 1),
+        target_hardware: None,
+        target: Ipv4Addr::new(44, 0, 0, 9),
+    };
+    side.ask(request).await;
+    let reply =
+        Packet { operation: Operation::Reply, target_hardware: Some(id("N7LEM-1")), ..request };
+    side.answer(id("N7LEM-1"), reply).await;
+    let arp = |packet: &Packet| Bytes::from(urf::codec::arp::encode(packet));
+    assert_eq!(
+        recorder.sent(),
+        vec![
+            sent_ui("QST", &[], ClientPid::ARP, arp(&request)),
+            sent_ui("N7LEM-1", &["RELAY-1", "RELAY-2"], ClientPid::ARP, arp(&reply)),
+        ]
+    );
+}
+
+fn heard(to: &str, pid: u8, info: Bytes) -> wire::Received {
+    wire::Received {
+        port: vhf(),
+        at: jiff::Timestamp::UNIX_EPOCH,
+        source: id("N7LEM-1"),
+        destination: id(to),
+        via: vec![],
+        pid,
+        command: true,
+        poll: false,
+        info,
+        reception: None,
+    }
+}
+
+async fn next(side: &mut Side) -> Heard {
+    tokio::time::timeout(Duration::from_secs(5), side.next()).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn a_ui_frame_under_0xcc_is_a_packet_for_the_device_and_under_0xcd_an_arp_packet() {
+    let (mut side, recorder) = side().await;
+    let packet = ipv4(Ipv4Addr::new(44, 0, 0, 1));
+    recorder.hears(0, heard("KZ2X-7", 0xCC, packet.clone()));
+    assert_eq!(next(&mut side).await, Heard::Packet(packet));
+    let request = Packet {
+        operation: Operation::Request,
+        sender_hardware: id("N7LEM-1"),
+        sender: Ipv4Addr::new(44, 0, 0, 9),
+        target_hardware: None,
+        target: Ipv4Addr::new(44, 0, 0, 1),
+    };
+    recorder.hears(1, heard("QST", 0xCD, Bytes::from(urf::codec::arp::encode(&request))));
+    assert_eq!(next(&mut side).await, Heard::Arp(request));
+}
+
+#[tokio::test]
+async fn a_frame_that_is_not_what_its_pid_says_is_dropped_and_counted() {
+    let (mut side, recorder) = side().await;
+    recorder.hears(0, heard("KZ2X-7", 0xCC, Bytes::from_static(&[0x60, 0, 0, 0])));
+    recorder.hears(0, heard("KZ2X-7", 0xCD, Bytes::from_static(b"not arp")));
+    let packet = ipv4(Ipv4Addr::new(44, 0, 0, 1));
+    recorder.hears(0, heard("KZ2X-7", 0xCC, packet.clone()));
+    assert_eq!(next(&mut side).await, Heard::Packet(packet));
+    assert_eq!(side.counts(), Counts { unreadable: 2, ..Counts::default() });
+}
+
+#[tokio::test]
+async fn an_ipv6_packet_from_the_device_is_dropped_and_counted() {
+    let (side, recorder) = side().await;
+    side.send(id("N7LEM-1"), Bytes::from_static(&[0x60, 0, 0, 0])).await;
+    side.broadcast(Bytes::from_static(&[0x60, 0, 0, 0])).await;
+    assert_eq!(recorder.sent(), vec![]);
+    assert_eq!(side.counts(), Counts { not_ipv4: 2, ..Counts::default() });
+}
+
+#[tokio::test]
+async fn a_packet_for_a_neighbor_in_virtual_circuit_mode_is_dropped_and_counted_for_now() {
+    let (side, recorder) = side().await;
+    side.send(id("W1AW-5"), ipv4(Ipv4Addr::new(44, 0, 0, 5))).await;
+    assert_eq!(recorder.sent(), vec![]);
+    assert_eq!(side.counts(), Counts { by_circuit: 1, ..Counts::default() });
+}
