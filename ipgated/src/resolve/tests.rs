@@ -120,6 +120,18 @@ fn an_entry_used_twenty_minutes_after_it_was_learned_is_asked_again_and_still_us
 }
 
 #[test]
+fn a_stale_entry_is_asked_once_every_five_seconds_however_often_it_is_used() {
+    let (mut resolve, t0) = (resolve(), Instant::now());
+    resolve.packet(t0, OURS, W1AW_AT, packet(W1AW_AT));
+    resolve.heard(t0, OURS, reply_from_w1aw());
+    let send = Action::Send { to: id("W1AW-5"), packet: packet(W1AW_AT) };
+    let used = |resolve: &mut Resolve, at| resolve.packet(t0 + at, OURS, W1AW_AT, packet(W1AW_AT));
+    assert_eq!(used(&mut resolve, secs(1200)), vec![send.clone(), request_for(W1AW_AT)]);
+    assert_eq!(used(&mut resolve, secs(1204)), vec![send.clone()]);
+    assert_eq!(used(&mut resolve, secs(1205)), vec![send, request_for(W1AW_AT)]);
+}
+
+#[test]
 fn a_fixed_entry_is_never_asked() {
     let (mut resolve, t0) = (resolve(), Instant::now());
     let k1abc_at = Ipv4Addr::new(44, 0, 0, 7);
