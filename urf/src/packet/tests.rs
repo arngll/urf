@@ -116,15 +116,8 @@ mod recording {
     async fn the_registration_ends_when_told() {
         let (double, recorder) = Double::recording();
         let client = client(double).await;
-        let mut registration = client.registration();
+        let first = client.registration().borrow().over.clone();
         recorder.end_registration();
-        let ended = tokio::time::timeout(Duration::from_secs(5), async {
-            while !registration.borrow().over.is_cancelled() {
-                if registration.changed().await.is_err() {
-                    break;
-                }
-            }
-        });
-        ended.await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), first.cancelled()).await.unwrap();
     }
 }

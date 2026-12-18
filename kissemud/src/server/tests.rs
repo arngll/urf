@@ -9,7 +9,7 @@ use crate::config::Streams;
 
 async fn serve() -> (urf::dial::Address, mpsc::UnboundedReceiver<&'static str>) {
     let (called, overheard) = mpsc::unbounded_channel();
-    let double = urf::packet::double::Double { called: Some(called) };
+    let double = urf::packet::double::Double { called: Some(called), ..Default::default() };
     (urf::packet::double::serve_at(double).await, overheard)
 }
 

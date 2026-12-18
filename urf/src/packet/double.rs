@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bytes::Bytes;
 use packet_api::v1;
@@ -10,18 +10,80 @@ use packet_api::v1::station_server::{Station, StationServer};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::TcpListenerStream;
+use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_stream::{Stream, StreamExt};
-use tonic::{Request, Response, Status};
+use tonic::{Request, Response, Status, Streaming};
 
 use crate::types::port;
+use crate::wire::ax25;
 use crate::wire::link::{Offers, Port};
+
+type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
 #[derive(Default)]
 pub struct Double {
     pub called: Option<mpsc::UnboundedSender<&'static str>>,
+    pub recording: Option<Recorder>,
+}
+
+#[derive(Clone, Default)]
+pub struct Recorder(Arc<Mutex<Recorded>>);
+
+#[derive(Default)]
+struct Recorded {
+    binds: Vec<v1::BindRequest>,
+    sent: Vec<v1::SendPktRequest>,
+    refuse_binds: bool,
+    endpoints: Vec<Feed>,
+    registration: Option<mpsc::UnboundedSender<Result<v1::RegisterReply, Status>>>,
+}
+
+struct Feed {
+    descriptor: Bytes,
+    events: mpsc::UnboundedSender<Result<v1::ax25::ListenEvent, Status>>,
+    stream: Option<mpsc::UnboundedReceiver<Result<v1::ax25::ListenEvent, Status>>>,
+}
+
+impl Recorder {
+    fn recorded(&self) -> MutexGuard<'_, Recorded> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn binds(&self) -> Vec<v1::BindRequest> {
+        self.recorded().binds.clone()
+    }
+
+    pub fn sent(&self) -> Vec<v1::SendPktRequest> {
+        self.recorded().sent.clone()
+    }
+
+    pub fn refuse_binds(&self, refuse: bool) {
+        self.recorded().refuse_binds = refuse;
+    }
+
+    pub fn hears(&self, endpoint: usize, packet: ax25::Received) {
+        let event = v1::ax25::listen_event::Event::Received(packet.into());
+        self.tells(endpoint, event);
+    }
+
+    pub fn tells(&self, endpoint: usize, event: v1::ax25::listen_event::Event) {
+        let recorded = self.recorded();
+        if let Some(feed) = recorded.endpoints.get(endpoint) {
+            let _ = feed.events.send(Ok(v1::ax25::ListenEvent { event: Some(event) }));
+        }
+    }
+
+    pub fn end_registration(&self) {
+        self.recorded().registration = None;
+    }
 }
 
 impl Double {
+    pub fn recording() -> (Self, Recorder) {
+        let recorder = Recorder::default();
+        (Self { called: None, recording: Some(recorder.clone()) }, recorder)
+    }
+
     fn called(&self, what: &'static str) {
         if let Some(called) = &self.called {
             let _ = called.send(what);
@@ -53,6 +115,12 @@ impl Packet for Double {
             client: Some(v1::Client { descriptor: Bytes::from_static(&[1]) }),
             instance: Bytes::from_static(&[0; 16]),
         };
+        if let Some(recorder) = &self.recording {
+            let (open, stream) = mpsc::unbounded_channel();
+            let _ = open.send(Ok(reply));
+            recorder.recorded().registration = Some(open);
+            return Ok(Response::new(Box::pin(UnboundedReceiverStream::new(stream))));
+        }
         let open = tokio_stream::once(Ok(reply)).chain(tokio_stream::pending());
         Ok(Response::new(Box::pin(open)))
     }
@@ -64,8 +132,28 @@ impl Packet for Double {
         Err(self.refuses("monitor"))
     }
 
-    async fn bind(&self, _: Request<v1::BindRequest>) -> Result<Response<v1::Bound>, Status> {
-        Err(self.refuses("bind"))
+    async fn bind(&self, request: Request<v1::BindRequest>) -> Result<Response<v1::Bound>, Status> {
+        let Some(recorder) = &self.recording else {
+            return Err(self.refuses("bind"));
+        };
+        let asked = request.into_inner();
+        let mut recorded = recorder.recorded();
+        recorded.binds.push(asked.clone());
+        if recorded.refuse_binds {
+            return Err(crate::wire::status::refused(v1::ErrorReason::InUse, "the name is in use"));
+        }
+        let number = recorded.endpoints.len() as u64 + 1;
+        let descriptor = Bytes::copy_from_slice(&number.to_be_bytes());
+        let (events, stream) = mpsc::unbounded_channel();
+        recorded.endpoints.push(Feed {
+            descriptor: descriptor.clone(),
+            events,
+            stream: Some(stream),
+        });
+        let endpoint = Some(v1::ax25::Endpoint { descriptor });
+        let answer_time = Some(prost_types::Duration { seconds: 5, nanos: 0 });
+        let bound = v1::ax25::Bound { endpoint, number, backlog: 16, answer_time };
+        Ok(Response::new(v1::Bound { protocol: Some(v1::bound::Protocol::Ax25(bound)) }))
     }
 
     async fn close(
@@ -105,9 +193,14 @@ impl Packet for Double {
 
     async fn send_pkt(
         &self,
-        _: Request<v1::SendPktRequest>,
+        request: Request<v1::SendPktRequest>,
     ) -> Result<Response<v1::SendPktReply>, Status> {
-        Err(self.refuses("send_pkt"))
+        let Some(recorder) = &self.recording else {
+            return Err(self.refuses("send_pkt"));
+        };
+        recorder.recorded().sent.push(request.into_inner());
+        let sent = v1::send_pkt_reply::Protocol::Ax25(v1::ax25::Sent {});
+        Ok(Response::new(v1::SendPktReply { protocol: Some(sent) }))
     }
 
     async fn circuit_stat(
@@ -196,6 +289,45 @@ impl Station for Double {
     }
 }
 
+#[tonic::async_trait]
+impl v1::ax25::ax25_server::Ax25 for Double {
+    type ListenStream = Events<v1::ax25::ListenEvent>;
+    type ConnectStream = Events<v1::ax25::ConnectEvent>;
+    type AttachStream = Events<v1::ax25::AttachEvent>;
+
+    async fn listen(
+        &self,
+        request: Request<v1::ax25::ListenRequest>,
+    ) -> Result<Response<Self::ListenStream>, Status> {
+        let Some(recorder) = &self.recording else {
+            return Err(self.refuses("listen"));
+        };
+        let descriptor = request.into_inner().endpoint.map(|endpoint| endpoint.descriptor);
+        let mut recorded = recorder.recorded();
+        let feed = recorded
+            .endpoints
+            .iter_mut()
+            .find(|feed| Some(&feed.descriptor) == descriptor.as_ref());
+        let stream = feed.and_then(|feed| feed.stream.take());
+        let stream = stream.ok_or_else(|| Status::not_found("no such endpoint"))?;
+        Ok(Response::new(Box::pin(UnboundedReceiverStream::new(stream))))
+    }
+
+    async fn connect(
+        &self,
+        _: Request<v1::ax25::ConnectRequest>,
+    ) -> Result<Response<Self::ConnectStream>, Status> {
+        Err(self.refuses("connect"))
+    }
+
+    async fn attach(
+        &self,
+        _: Request<Streaming<v1::ax25::AttachRequest>>,
+    ) -> Result<Response<Self::AttachStream>, Status> {
+        Err(self.refuses("attach"))
+    }
+}
+
 pub async fn serve_at(double: Double) -> crate::dial::Address {
     serve_on(double, TcpListener::bind("127.0.0.1:0").await.unwrap())
 }
@@ -206,6 +338,7 @@ pub fn serve_on(double: Double, listener: TcpListener) -> crate::dial::Address {
     tokio::spawn(
         tonic::transport::Server::builder()
             .add_service(PacketServer::from_arc(double.clone()))
+            .add_service(v1::ax25::ax25_server::Ax25Server::from_arc(double.clone()))
             .add_service(StationServer::from_arc(double))
             .serve_with_incoming(TcpListenerStream::new(listener)),
     );
