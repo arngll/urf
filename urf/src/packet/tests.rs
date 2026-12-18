@@ -359,4 +359,45 @@ mod calling {
         rung.reject(None).await;
         assert_eq!(recorder.rejects().len(), 1);
     }
+
+    #[tokio::test]
+    async fn a_call_placed_from_an_endpoint_names_its_current_binding_and_binds_nothing() {
+        let (double, recorder) = Double::recording();
+        recorder.circuits_as(Some(established()));
+        let client = client(double).await;
+        let bind = Bind::<Ax25> { name: name(), backlog: None, answer_time: None };
+        let endpoint = client.bind::<Ax25>(bind).await.unwrap();
+        let mut bound = endpoint.bound();
+        recorder.refuse_binds_at(vec![id("KZ2X-7").into()]);
+        recorder.end_registration();
+        tokio::time::timeout(WAIT, bound.wait_for(|bound| !*bound)).await.unwrap().unwrap();
+        recorder.refuse_binds_at(vec![]);
+        tokio::time::timeout(WAIT, bound.wait_for(|bound| *bound)).await.unwrap().unwrap();
+        let binds = recorder.binds().len();
+        let dialing = endpoint.dial(dial()).await.unwrap();
+        let _circuit = dialing.connected().await.unwrap();
+        assert_eq!(recorder.binds().len(), binds);
+        let connects = recorder.connects();
+        let current = Bytes::from_static(&[b'e', 0, 0, 0, 0, 0, 0, 0, 3]);
+        assert_eq!(connects[0].endpoint, Some(v1::ax25::Endpoint { descriptor: current }));
+        recorder.hears(0, heard());
+        let mut endpoint = endpoint;
+        let arrived = tokio::time::timeout(WAIT, endpoint.next()).await.unwrap();
+        assert!(matches!(arrived, Some(Arrival::Packet(_))));
+    }
+
+    fn heard() -> ax25::Received {
+        ax25::Received {
+            port: vhf(),
+            at: jiff::Timestamp::UNIX_EPOCH,
+            source: id("W1AW-5"),
+            destination: id("KZ2X-7"),
+            via: vec![],
+            pid: 0xCC,
+            command: true,
+            poll: false,
+            info: Bytes::from_static(b"ip"),
+            reception: None,
+        }
+    }
 }
