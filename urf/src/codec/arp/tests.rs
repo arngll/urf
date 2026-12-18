@@ -6,7 +6,7 @@ use crate::types::arp::{Operation, Packet};
 use crate::types::station;
 use proptest::prelude::*;
 
-use super::{Error, parse};
+use super::{Error, encode, parse};
 use crate::codec::station::DecodeError;
 
 const W1AW: [u8; 7] = [0xAE, 0x62, 0x82, 0xAE, 0x40, 0x40, 0x60];
@@ -85,5 +85,66 @@ proptest! {
     #[test]
     fn any_octets_parse_or_are_refused(bytes in proptest::collection::vec(any::<u8>(), 0..40)) {
         let _ = parse(&bytes);
+    }
+}
+
+#[test]
+fn a_request_is_the_bytes_linbpq_sends() {
+    let request = Packet {
+        operation: Operation::Request,
+        sender_hardware: id("N7LEM-1"),
+        sender: Ipv4Addr::new(44, 88, 1, 1),
+        target_hardware: None,
+        target: Ipv4Addr::new(44, 88, 2, 2),
+    };
+    let mut expected = vec![0x00, 0x03, 0x00, 0xCC, 7, 4, 0x00, 0x01];
+    expected.extend_from_slice(&N7LEM_1);
+    expected.extend_from_slice(&[44, 88, 1, 1]);
+    expected.extend_from_slice(&[0; 7]);
+    expected.extend_from_slice(&[44, 88, 2, 2]);
+    assert_eq!(encode(&request), expected);
+}
+
+#[test]
+fn a_reply_names_both_stations_as_linbpq_does() {
+    let reply = Packet {
+        operation: Operation::Reply,
+        sender_hardware: id("W1AW"),
+        sender: Ipv4Addr::new(44, 88, 2, 2),
+        target_hardware: Some(id("N7LEM-1")),
+        target: Ipv4Addr::new(44, 88, 1, 1),
+    };
+    let mut expected = vec![0x00, 0x03, 0x00, 0xCC, 7, 4, 0x00, 0x02];
+    expected.extend_from_slice(&W1AW);
+    expected.extend_from_slice(&[44, 88, 2, 2]);
+    expected.extend_from_slice(&N7LEM_1);
+    expected.extend_from_slice(&[44, 88, 1, 1]);
+    assert_eq!(encode(&reply), expected);
+}
+
+fn any_packet() -> impl Strategy<Value = Packet> {
+    let operation = prop_oneof![
+        Just(Operation::Request),
+        Just(Operation::Reply),
+        (3..=u16::MAX).prop_map(Operation::Other),
+    ];
+    let id = crate::types::station::testing::any_id;
+    (operation, id(), any::<u32>(), proptest::option::of(id()), any::<u32>()).prop_map(
+        |(operation, sender_hardware, sender, target_hardware, target)| Packet {
+            operation,
+            sender_hardware,
+            sender: Ipv4Addr::from(sender),
+            target_hardware,
+            target: Ipv4Addr::from(target),
+        },
+    )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn a_packet_parses_to_what_encoded_it(packet in any_packet()) {
+        prop_assert_eq!(parse(&encode(&packet)), Ok(packet));
     }
 }

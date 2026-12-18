@@ -120,6 +120,10 @@
   "packetd/protocol/src/seq.rs::ReceiveWindow<M, T>": {
     "not_a_codec": "read takes a delivered frame out of the window; it decodes no bytes"
   },
+  "urf/src/codec/arp.rs::Packet": {
+    "round_trip": "urf codec::arp::tests::a_packet_parses_to_what_encoded_it",
+    "never_panics": "urf codec::arp::tests::any_octets_parse_or_are_refused"
+  },
   "urf/src/codec/station.rs::WireId": {
     "round_trip": "urf codec::station::tests::properties::a_subfield_decodes_to_what_encoded_it",
     "never_panics": "urf codec::station::tests::properties::any_seven_bytes_decode_or_are_refused"
