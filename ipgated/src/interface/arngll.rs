@@ -20,7 +20,8 @@ const MULTI: u32 = 1;
 const IPV4: u32 = 4;
 
 pub(super) struct Arngll {
-    resolve: Resolve<Address>,
+    address: Address,
+    resolve: Resolve<Ipv4Addr, Address>,
     groups: Groups<Ipv4Addr>,
     side: Side,
     bound: bool,
@@ -32,9 +33,10 @@ impl Arngll {
         handle: Handle,
         config: config::Arngll,
     ) -> Result<Self, urf::packet::Error> {
-        let resolve = Resolve::new(config.address, std::collections::BTreeMap::new());
+        let (address, resolve) = (config.address, Resolve::new(std::collections::BTreeMap::new()));
         let side = Side::bind(handle, config).await?;
-        Ok(Self { resolve, groups: Groups::default(), side, bound: true, carries: false })
+        let groups = Groups::default();
+        Ok(Self { address, resolve, groups, side, bound: true, carries: false })
     }
 
     fn port_is(&mut self, shell: &mut impl Services, port: Option<&Port>) -> bool {
@@ -67,11 +69,20 @@ impl Arngll {
         }
     }
 
-    async fn act(&mut self, shell: &mut impl Services, actions: Vec<resolve::Action<Address>>) {
+    async fn act(
+        &mut self,
+        shell: &mut impl Services,
+        actions: Vec<resolve::Action<Ipv4Addr, Address>>,
+    ) {
         for action in actions {
             match action {
-                resolve::Action::Ask(request) => self.side.ask(request),
-                resolve::Action::Answer { to, arp } => self.side.answer(to, arp),
+                resolve::Action::Ask { target, from } => {
+                    self.side.ask(resolve::request(self.address, from, target));
+                }
+                resolve::Action::Answer { target, asker: Some(asker) } => {
+                    self.side.answer(asker.1, resolve::reply_to(self.address, target, asker));
+                }
+                resolve::Action::Answer { asker: None, .. } => {}
                 resolve::Action::Send { to, via, packet } => {
                     if self.side.send(to, via, packet) == Err(Refused::NotIpv4) {
                         shell.count(Why::NotIpv4);
@@ -87,12 +98,11 @@ impl Arngll {
         shell: &mut impl Services,
         to: Address,
         via: Ipv4Addr,
-        packet: &[u8],
+        packet: Bytes,
     ) {
-        self.resolve.unacknowledged(shell.now(), to);
-        if let Some(unreachable) = resolve::host_unreachable(via, packet) {
-            shell.unreachable(&unreachable).await;
-        }
+        let ours = shell.addresses().await.unwrap_or_default();
+        let actions = self.resolve.unacknowledged(shell.now(), &addresses(&ours), to, via, packet);
+        self.act(shell, actions).await;
     }
 }
 
@@ -143,14 +153,14 @@ impl Carry for Arngll {
             Heard::Packet(packet) => shell.write(&packet).await,
             Heard::Arp(arp) => {
                 let ours = shell.addresses().await.unwrap_or_default();
-                let actions = self.resolve.heard(shell.now(), &addresses(&ours), arp);
+                let actions = self.resolve.heard(shell.now(), &addresses(&ours), arp.into());
                 self.act(shell, actions).await;
             }
             Heard::Unreadable => shell.count(Why::Unreadable),
             Heard::Lost => shell.count(Why::Lost),
             Heard::Unsent => shell.count(Why::Unsent),
             Heard::Unacknowledged { to, via, packet } => {
-                self.unacknowledged(shell, to, via, &packet).await;
+                self.unacknowledged(shell, to, via, packet).await;
             }
             Heard::PortChanged(port) => return self.carrier(shell, Some(&port), bound),
             Heard::Bound(now) => {

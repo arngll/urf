@@ -322,8 +322,8 @@ fn a_link_local_next_hop_of_arnce_form_is_sent_to_at_once() {
 fn three_unanswered_solicitations_write_address_unreachable() {
     let (mut neighbors, t0) = (neighbors(), Instant::now());
     let ask = Action::Ask { target: global(9), from: OURS6[0] };
-    assert_eq!(neighbors.packet(t0, OURS6, global(9), packet6(global(9))), vec![ask]);
-    assert_eq!(neighbors.tick(t0 + secs(5), OURS6), vec![ask]);
+    assert_eq!(neighbors.packet(t0, OURS6, global(9), packet6(global(9))), vec![ask.clone()]);
+    assert_eq!(neighbors.tick(t0 + secs(5), OURS6), vec![ask.clone()]);
     assert_eq!(neighbors.tick(t0 + secs(10), OURS6), vec![ask]);
     let unreachable =
         urf::codec::ipv6::address_unreachable(global(9), &packet6(global(9))).unwrap();

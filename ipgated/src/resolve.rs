@@ -16,18 +16,77 @@ const LINK_LOCAL: u128 = 0xFE80 << 112;
 const PREFIX_BITS: u32 = 64;
 const UNIVERSAL: u64 = 0x02 << 56;
 
+pub(crate) trait Family<H>: Copy + Ord {
+    fn unreachable(next_hop: Self, packet: &[u8]) -> Option<Vec<u8>>;
+
+    fn read(self) -> Option<H> {
+        None
+    }
+}
+
+impl<H> Family<H> for Ipv4Addr {
+    fn unreachable(next_hop: Self, packet: &[u8]) -> Option<Vec<u8>> {
+        host_unreachable(next_hop, packet)
+    }
+}
+
+impl Family<arngll::Address> for Ipv6Addr {
+    fn unreachable(next_hop: Self, packet: &[u8]) -> Option<Vec<u8>> {
+        urf::codec::ipv6::address_unreachable(next_hop, packet)
+    }
+
+    fn read(self) -> Option<arngll::Address> {
+        station_at(self)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Action<H> {
-    Ask(Packet<H>),
-    Answer { to: H, arp: Packet<H> },
-    Send { to: H, via: Ipv4Addr, packet: Bytes },
+pub(crate) enum Action<P, H> {
+    Ask { target: P, from: P },
+    Answer { target: P, asker: Option<(P, H)> },
+    Send { to: H, via: P, packet: Bytes },
     Write(Vec<u8>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Heard<P, H> {
+    pub(crate) sender: Option<P>,
+    pub(crate) station: H,
+    pub(crate) asking: Option<P>,
+}
+
+impl<H> From<Packet<H>> for Heard<Ipv4Addr, H> {
+    fn from(arp: Packet<H>) -> Self {
+        let asking = (arp.operation == Operation::Request).then_some(arp.target);
+        Self { sender: Some(arp.sender), station: arp.sender_hardware, asking }
+    }
+}
+
+pub(crate) fn request<H>(local: H, from: Ipv4Addr, target: Ipv4Addr) -> Packet<H> {
+    let operation = Operation::Request;
+    Packet { operation, sender_hardware: local, sender: from, target_hardware: None, target }
+}
+
+pub(crate) fn reply_to<H>(
+    local: H,
+    target: Ipv4Addr,
+    (asker, station): (Ipv4Addr, H),
+) -> Packet<H> {
+    Packet {
+        operation: Operation::Reply,
+        sender_hardware: local,
+        sender: target,
+        target_hardware: Some(station),
+        target: asker,
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
 enum Entry<H> {
     Fixed { station: H, shunned: Option<Instant> },
     Learned { station: H, at: Instant, asked: Option<Instant> },
+    Read { station: H },
+    Doubted,
     Unreachable { until: Instant },
 }
 
@@ -38,57 +97,75 @@ struct Waiting {
     next: Instant,
 }
 
-pub(crate) struct Resolve<H> {
-    local: H,
-    table: BTreeMap<Ipv4Addr, Entry<H>>,
-    waiting: BTreeMap<Ipv4Addr, Waiting>,
+pub(crate) struct Resolve<P, H> {
+    table: BTreeMap<P, Entry<H>>,
+    waiting: BTreeMap<P, Waiting>,
 }
 
-impl<H: Copy + PartialEq> Resolve<H> {
-    pub(crate) fn new(local: H, fixed: BTreeMap<Ipv4Addr, H>) -> Self {
+impl<P: Family<H>, H: Copy + PartialEq> Resolve<P, H> {
+    pub(crate) fn new(fixed: BTreeMap<P, H>) -> Self {
         let table = fixed
             .into_iter()
             .map(|(at, station)| (at, Entry::Fixed { station, shunned: None }))
             .collect();
-        Self { local, table, waiting: BTreeMap::new() }
+        Self { table, waiting: BTreeMap::new() }
     }
 
     pub(crate) fn packet(
         &mut self,
         now: Instant,
-        ours: &[Ipv4Addr],
-        next_hop: Ipv4Addr,
+        ours: &[P],
+        next_hop: P,
         packet: Bytes,
-    ) -> Vec<Action<H>> {
+    ) -> Vec<Action<P, H>> {
         match self.table.get(&next_hop).copied() {
-            Some(Entry::Fixed { shunned: Some(until), .. }) if now < until => {
+            Some(entry) => self.entered(now, ours, next_hop, entry, packet),
+            None => match next_hop.read() {
+                Some(station) => {
+                    self.table.insert(next_hop, Entry::Read { station });
+                    vec![Action::Send { to: station, via: next_hop, packet }]
+                }
+                None => self.wait(now, ours, next_hop, packet),
+            },
+        }
+    }
+
+    fn entered(
+        &mut self,
+        now: Instant,
+        ours: &[P],
+        next_hop: P,
+        entry: Entry<H>,
+        packet: Bytes,
+    ) -> Vec<Action<P, H>> {
+        match entry {
+            Entry::Fixed { shunned: Some(until), .. } | Entry::Unreachable { until }
+                if now < until =>
+            {
                 unreachable(next_hop, &packet).into_iter().collect()
             }
-            Some(Entry::Fixed { station, .. }) => {
+            Entry::Fixed { station, .. } | Entry::Read { station } => {
                 vec![Action::Send { to: station, via: next_hop, packet }]
             }
-            Some(Entry::Learned { station, at, asked }) => {
+            Entry::Learned { station, at, asked } => {
                 self.learned(now, ours, next_hop, (station, at, asked), packet)
             }
-            Some(Entry::Unreachable { until }) if now < until => {
-                unreachable(next_hop, &packet).into_iter().collect()
-            }
-            Some(Entry::Unreachable { .. }) | None => self.wait(now, ours, next_hop, packet),
+            Entry::Unreachable { .. } | Entry::Doubted => self.wait(now, ours, next_hop, packet),
         }
     }
 
     fn learned(
         &mut self,
         now: Instant,
-        ours: &[Ipv4Addr],
-        next_hop: Ipv4Addr,
+        ours: &[P],
+        next_hop: P,
         (station, at, asked): (H, Instant, Option<Instant>),
         packet: Bytes,
-    ) -> Vec<Action<H>> {
+    ) -> Vec<Action<P, H>> {
         let send = Action::Send { to: station, via: next_hop, packet };
         let stale = now.saturating_duration_since(at) >= ASK_AGAIN_AFTER;
         let recently = asked.is_some_and(|asked| now.saturating_duration_since(asked) < ASK_EVERY);
-        match self.request(ours, next_hop).filter(|_| stale && !recently) {
+        match ask(ours, next_hop).filter(|_| stale && !recently) {
             Some(ask) => {
                 self.table.insert(next_hop, Entry::Learned { station, at, asked: Some(now) });
                 vec![send, ask]
@@ -97,65 +174,79 @@ impl<H: Copy + PartialEq> Resolve<H> {
         }
     }
 
-    fn wait(
-        &mut self,
-        now: Instant,
-        ours: &[Ipv4Addr],
-        at: Ipv4Addr,
-        packet: Bytes,
-    ) -> Vec<Action<H>> {
+    fn wait(&mut self, now: Instant, ours: &[P], at: P, packet: Bytes) -> Vec<Action<P, H>> {
         if let Some(waiting) = self.waiting.get_mut(&at) {
             waiting.packet = packet;
             return Vec::new();
         }
-        self.table.remove(&at);
         self.waiting.insert(at, Waiting { packet, asked: 1, next: now + ASK_EVERY });
-        self.request(ours, at).into_iter().collect()
+        ask(ours, at).into_iter().collect()
     }
 
     pub(crate) fn heard(
         &mut self,
         now: Instant,
-        ours: &[Ipv4Addr],
-        arp: Packet<H>,
-    ) -> Vec<Action<H>> {
-        let mut actions = Vec::new();
-        if !matches!(self.table.get(&arp.sender), Some(Entry::Fixed { .. })) {
-            let station = arp.sender_hardware;
-            self.table.insert(arp.sender, Entry::Learned { station, at: now, asked: None });
-            if let Some(waiting) = self.waiting.remove(&arp.sender) {
-                let via = arp.sender;
-                actions.push(Action::Send { to: station, via, packet: waiting.packet });
-            }
-        }
-        if arp.operation == Operation::Request && ours.contains(&arp.target) {
-            let reply = Packet {
-                operation: Operation::Reply,
-                sender_hardware: self.local,
-                sender: arp.target,
-                target_hardware: Some(arp.sender_hardware),
-                target: arp.sender,
-            };
-            actions.push(Action::Answer { to: arp.sender_hardware, arp: reply });
+        ours: &[P],
+        heard: Heard<P, H>,
+    ) -> Vec<Action<P, H>> {
+        let mut actions: Vec<_> = heard
+            .sender
+            .and_then(|sender| self.learn(now, sender, heard.station))
+            .into_iter()
+            .collect();
+        if let Some(target) = heard.asking.filter(|target| ours.contains(target)) {
+            let asker = heard.sender.map(|sender| (sender, heard.station));
+            actions.push(Action::Answer { target, asker });
         }
         actions
     }
 
-    pub(crate) fn unacknowledged(&mut self, now: Instant, station: H) {
-        let until = now + UNREACHABLE_FOR;
-        for entry in self.table.values_mut() {
-            match entry {
-                Entry::Fixed { station: at, shunned } if *at == station => *shunned = Some(until),
-                Entry::Learned { station: at, .. } if *at == station => {
-                    *entry = Entry::Unreachable { until };
-                }
-                Entry::Fixed { .. } | Entry::Learned { .. } | Entry::Unreachable { .. } => {}
-            }
+    fn learn(&mut self, now: Instant, sender: P, station: H) -> Option<Action<P, H>> {
+        if matches!(self.table.get(&sender), Some(Entry::Fixed { .. })) {
+            return None;
         }
+        self.table.insert(sender, Entry::Learned { station, at: now, asked: None });
+        let waiting = self.waiting.remove(&sender)?;
+        Some(Action::Send { to: station, via: sender, packet: waiting.packet })
     }
 
-    pub(crate) fn tick(&mut self, now: Instant, ours: &[Ipv4Addr]) -> Vec<Action<H>> {
-        let due: Vec<Ipv4Addr> =
+    pub(crate) fn unacknowledged(
+        &mut self,
+        now: Instant,
+        ours: &[P],
+        station: H,
+        via: P,
+        packet: Bytes,
+    ) -> Vec<Action<P, H>> {
+        if self.doubt(now, station).contains(&via) {
+            return self.wait(now, ours, via, packet);
+        }
+        unreachable(via, &packet).into_iter().collect()
+    }
+
+    fn doubt(&mut self, now: Instant, station: H) -> Vec<P> {
+        let until = now + UNREACHABLE_FOR;
+        let mut doubted = Vec::new();
+        for (&at, entry) in &mut self.table {
+            match *entry {
+                Entry::Fixed { station: s, .. } if s == station => {
+                    *entry = Entry::Fixed { station, shunned: Some(until) };
+                }
+                Entry::Learned { station: s, .. } if s == station => {
+                    *entry = Entry::Unreachable { until };
+                }
+                Entry::Read { station: s } if s == station => {
+                    *entry = Entry::Doubted;
+                    doubted.push(at);
+                }
+                _ => {}
+            }
+        }
+        doubted
+    }
+
+    pub(crate) fn tick(&mut self, now: Instant, ours: &[P]) -> Vec<Action<P, H>> {
+        let due: Vec<P> =
             self.waiting.iter().filter(|(_, w)| w.next <= now).map(|(&at, _)| at).collect();
         let mut actions = Vec::new();
         for at in due {
@@ -163,7 +254,7 @@ impl<H: Copy + PartialEq> Resolve<H> {
             if waiting.asked < ASKS {
                 waiting.asked += 1;
                 waiting.next = now + ASK_EVERY;
-                actions.extend(self.request(ours, at));
+                actions.extend(ask(ours, at));
             } else if let Some(waiting) = self.waiting.remove(&at) {
                 self.table.insert(at, Entry::Unreachable { until: now + UNREACHABLE_FOR });
                 actions.extend(unreachable(at, &waiting.packet));
@@ -184,17 +275,10 @@ impl<H: Copy + PartialEq> Resolve<H> {
     pub(crate) fn waiting(&self) -> usize {
         self.waiting.len()
     }
+}
 
-    fn request(&self, ours: &[Ipv4Addr], target: Ipv4Addr) -> Option<Action<H>> {
-        let sender = *ours.first()?;
-        Some(Action::Ask(Packet {
-            operation: Operation::Request,
-            sender_hardware: self.local,
-            sender,
-            target_hardware: None,
-            target,
-        }))
-    }
+fn ask<P: Copy, H>(ours: &[P], target: P) -> Option<Action<P, H>> {
+    Some(Action::Ask { target, from: *ours.first()? })
 }
 
 #[cfg_attr(not(test), expect(dead_code))]
@@ -203,7 +287,6 @@ pub(crate) fn link_local(identifier: arngll::Eui64) -> Ipv6Addr {
     Ipv6Addr::from(LINK_LOCAL | u128::from(identifier))
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn station_at(address: Ipv6Addr) -> Option<arngll::Address> {
     let bits = u128::from(address);
     if bits >> PREFIX_BITS != LINK_LOCAL >> PREFIX_BITS {
@@ -213,8 +296,8 @@ pub(crate) fn station_at(address: Ipv6Addr) -> Option<arngll::Address> {
     arngll::Eui64::from(identifier.to_be_bytes()).ham_addr().and_then(arngll::Address::of)
 }
 
-fn unreachable<H>(next_hop: Ipv4Addr, packet: &[u8]) -> Option<Action<H>> {
-    host_unreachable(next_hop, packet).map(Action::Write)
+fn unreachable<P: Family<H>, H>(next_hop: P, packet: &[u8]) -> Option<Action<P, H>> {
+    P::unreachable(next_hop, packet).map(Action::Write)
 }
 
 pub(crate) fn host_unreachable(next_hop: Ipv4Addr, packet: &[u8]) -> Option<Vec<u8>> {

@@ -16,7 +16,7 @@ use crate::resolve::{self, Resolve};
 
 pub(super) struct Ax25 {
     config: config::Ax25,
-    resolve: Resolve<station::Id>,
+    resolve: Resolve<Ipv4Addr, station::Id>,
     circuits: Circuits<station::Id>,
     side: Side,
 }
@@ -41,7 +41,7 @@ impl Ax25 {
         config: config::Ax25,
     ) -> Result<Self, urf::packet::Error> {
         let side = Side::bind(handle, config.port.clone(), config.clone()).await?;
-        let resolve = Resolve::new(config.id, config.arp.clone());
+        let resolve = Resolve::new(config.arp.clone());
         Ok(Self { config, resolve, circuits: Circuits::new(Crossing::Answered), side })
     }
 
@@ -93,7 +93,7 @@ impl Ax25 {
             Heard::Packet(packet) => shell.write(&packet).await,
             Heard::Arp(arp) => {
                 let ours = shell.addresses().await.unwrap_or_default();
-                let actions = self.resolve.heard(shell.now(), &addresses(&ours), arp);
+                let actions = self.resolve.heard(shell.now(), &addresses(&ours), arp.into());
                 self.act(shell, actions).await;
             }
             Heard::Unreadable => shell.count(Why::Unreadable),
@@ -110,11 +110,21 @@ impl Ax25 {
         }
     }
 
-    async fn act(&mut self, shell: &mut impl Services, actions: Vec<resolve::Action<station::Id>>) {
+    async fn act(
+        &mut self,
+        shell: &mut impl Services,
+        actions: Vec<resolve::Action<Ipv4Addr, station::Id>>,
+    ) {
+        let local = self.config.id;
         for action in actions {
             let done = match action {
-                resolve::Action::Ask(request) => self.side.ask(request).await,
-                resolve::Action::Answer { to, arp } => self.side.answer(to, arp).await,
+                resolve::Action::Ask { target, from } => {
+                    self.side.ask(resolve::request(local, from, target)).await
+                }
+                resolve::Action::Answer { target, asker: Some(asker) } => {
+                    self.side.answer(asker.1, resolve::reply_to(local, target, asker)).await
+                }
+                resolve::Action::Answer { asker: None, .. } => Ok(()),
                 resolve::Action::Send { to, via, packet }
                     if self.config.mode_to(to) == Mode::Vc =>
                 {
