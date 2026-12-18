@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: ISC
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
 use std::net::Ipv4Addr;
+use std::sync::Mutex;
 
 use super::*;
 
 #[derive(Default)]
 struct Asked {
-    next_hops: RefCell<Vec<Ipv4Addr>>,
-    addresses: RefCell<usize>,
+    next_hops: Mutex<Vec<Ipv4Addr>>,
+    addresses: Mutex<usize>,
 }
 
 struct Table {
@@ -21,12 +21,12 @@ struct Table {
 
 impl Kernel for Table {
     async fn next_hop(&self, destination: Ipv4Addr) -> io::Result<Ipv4Addr> {
-        self.asked.next_hops.borrow_mut().push(destination);
+        self.asked.next_hops.lock().unwrap().push(destination);
         Ok(self.routes.get(&destination).copied().unwrap_or(destination))
     }
 
     async fn addresses(&self) -> io::Result<Vec<Address>> {
-        *self.asked.addresses.borrow_mut() += 1;
+        *self.asked.addresses.lock().unwrap() += 1;
         Ok(self.addresses.clone())
     }
 }
@@ -47,7 +47,7 @@ async fn a_next_hop_is_asked_once_and_kept() {
     let mut fib = fib();
     assert_eq!(fib.next_hop(FAR).await.unwrap(), GATEWAY);
     assert_eq!(fib.next_hop(FAR).await.unwrap(), GATEWAY);
-    assert_eq!(*fib.kernel().asked.next_hops.borrow(), [FAR]);
+    assert_eq!(*fib.kernel().asked.next_hops.lock().unwrap(), [FAR]);
 }
 
 #[tokio::test]
@@ -56,7 +56,7 @@ async fn a_route_change_forgets_every_next_hop() {
     fib.next_hop(FAR).await.unwrap();
     fib.changed(Change::Routes);
     fib.next_hop(FAR).await.unwrap();
-    assert_eq!(*fib.kernel().asked.next_hops.borrow(), [FAR, FAR]);
+    assert_eq!(*fib.kernel().asked.next_hops.lock().unwrap(), [FAR, FAR]);
 }
 
 #[tokio::test]
@@ -65,10 +65,10 @@ async fn the_addresses_are_asked_once_until_they_change() {
     let ours = vec![Address { address: Ipv4Addr::new(44, 0, 0, 1), prefix: 24 }];
     assert_eq!(fib.addresses().await.unwrap(), ours);
     assert_eq!(fib.addresses().await.unwrap(), ours);
-    assert_eq!(*fib.kernel().asked.addresses.borrow(), 1);
+    assert_eq!(*fib.kernel().asked.addresses.lock().unwrap(), 1);
     fib.changed(Change::Addresses);
     fib.addresses().await.unwrap();
-    assert_eq!(*fib.kernel().asked.addresses.borrow(), 2);
+    assert_eq!(*fib.kernel().asked.addresses.lock().unwrap(), 2);
 }
 
 #[test]

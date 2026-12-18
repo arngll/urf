@@ -14,8 +14,11 @@ anyhow.workspace = true
 bytes.workspace = true
 clap.workspace = true
 kdl.workspace = true
+opentelemetry.workspace = true
 rustix = { workspace = true, features = ["fs", "net"] }
 tokio = { workspace = true, features = ["full"] }
+tonic.workspace = true
+tracing.workspace = true
 tun-rs = { version = "2.8.21", default-features = false, features = ["async"] }
 urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api", "kdl", "retry"] }
 
@@ -27,4 +30,5 @@ rtnetlink = "0.24.0"
 jiff.workspace = true
 packet-api.workspace = true
 proptest.workspace = true
+testkit.workspace = true
 urf = { path = "../urf", features = ["test-util"] }

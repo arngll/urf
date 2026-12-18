@@ -388,7 +388,9 @@ interface "ar6" {
 An interface is named as the kernel will name it and has one link
 layer.  One over AX.25 or ARNGLL is on one of packetd's ports; NET/ROM
 and ROSE cross ports and name none.  `daemon.address` is what
-kissemud's is.
+kissemud's is.  `daemon.telemetry #true` exports ipgated's counts over
+OpenTelemetry, as packetd's `node.telemetry` does its own; they are
+kept either way.
 
 For AX.25, `id` is the address the interface sends from and answers
 at.  `mode` is how IP goes to a neighbor that has no entry, `datagram`
@@ -678,13 +680,15 @@ form.
 
 ### Failure
 
-Nothing is resumed.  If packetd goes away, the device loses its
-carrier, every circuit and held packet is dropped, the neighbor table
-is kept, and ipgated dials again with the backoff kissemud uses; when
-it has its endpoints again the carrier returns.  An interface whose
-bind is refused, because another client holds its PIDs, is reported
-and tried again on the same backoff, and the other interfaces are
-untouched.
+Nothing is resumed.  ipgated attaches to packetd as kissemud does,
+trying again with a doubling backoff until packetd answers.  If
+packetd goes away, the device loses its carrier, every circuit and
+held packet is dropped, and the neighbor table is kept; `urf::packet`
+registers again and binds the endpoints anew, as it does for every
+client, and when both are bound again the carrier returns.  An
+interface whose bind is refused, because another client holds its
+PIDs, is reported and tried again with a backoff, and the other
+interfaces are untouched.
 
 A packet that cannot be sent is dropped and counted, with an ICMP
 error to the device where IP defines one: an unreachable neighbor, as

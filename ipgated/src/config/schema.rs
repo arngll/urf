@@ -2,7 +2,9 @@
 
 use urf::kdl::schema::{Args, Positional, SERVICE_ADDRESS, Section, Type, key, values, with};
 
-static DAEMON: Section = Section { keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS))] };
+static DAEMON: Section = Section {
+    keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS)), key("telemetry", Type::Value)],
+};
 
 static NEIGHBOR: Section = Section {
     keys: &[with("via", Type::Value, Args { positional: Positional::AtLeast(1), properties: &[] })],

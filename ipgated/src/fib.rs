@@ -33,8 +33,12 @@ pub(crate) enum Change {
 }
 
 pub(crate) trait Kernel {
-    async fn next_hop(&self, destination: Ipv4Addr) -> io::Result<Ipv4Addr>;
-    async fn addresses(&self) -> io::Result<Vec<Address>>;
+    fn next_hop(&self, destination: Ipv4Addr) -> impl Future<Output = io::Result<Ipv4Addr>> + Send;
+    fn addresses(&self) -> impl Future<Output = io::Result<Vec<Address>>> + Send;
+}
+
+pub(crate) trait Changes {
+    fn next(&mut self) -> impl Future<Output = Option<Change>> + Send;
 }
 
 pub(crate) struct Fib<K> {

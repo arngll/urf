@@ -133,6 +133,10 @@ impl Resolve {
         actions
     }
 
+    pub(crate) fn forget_waiting(&mut self) {
+        self.waiting.clear();
+    }
+
     pub(crate) fn deadline(&self) -> Option<Instant> {
         self.waiting.values().map(|waiting| waiting.next).min()
     }

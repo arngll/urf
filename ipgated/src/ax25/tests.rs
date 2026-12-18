@@ -200,3 +200,20 @@ async fn a_port_change_is_heard() {
     recorder.tells(0, v1::ax25::listen_event::Event::PortChanged(port.clone().into()));
     assert_eq!(next(&mut side).await, Heard::PortChanged(port));
 }
+
+#[tokio::test]
+async fn the_side_hears_its_endpoints_lost_and_bound_again() {
+    let (mut side, recorder) = side().await;
+    recorder.refuse_binds_at(vec![id("KZ2X-7").into()]);
+    recorder.end_registration();
+    assert_eq!(next(&mut side).await, Heard::Bound(false));
+    recorder.refuse_binds_at(vec![]);
+    let bound = async { while next(&mut side).await != Heard::Bound(true) {} };
+    tokio::time::timeout(Duration::from_secs(10), bound).await.expect("bound again in time");
+}
+
+#[tokio::test]
+async fn the_side_finds_its_port() {
+    let (side, _recorder) = side().await;
+    assert_eq!(side.port().await.map(|port| port.largest_frame), Some(330));
+}

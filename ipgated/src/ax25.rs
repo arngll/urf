@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
+use tokio::sync::watch;
 use urf::packet::{Arrival, Endpoint, Handle};
 use urf::types::arp;
 use urf::types::{port, station};
 use urf::wire::ax25::{self, ClientPid, Listed, Pids};
 use urf::wire::calls::{Ax25, Bind};
+use urf::wire::link::Port;
 
 use crate::config::{self, Mode, Path};
 
@@ -15,14 +17,16 @@ const IPV4: u8 = 4;
 pub(crate) enum Heard {
     Packet(Bytes),
     Arp(arp::Packet),
+    Unreadable,
+    PortChanged(Port),
+    Bound(bool),
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Counts {
-    pub(crate) not_ipv4: u64,
-    pub(crate) by_circuit: u64,
-    pub(crate) unreadable: u64,
-    pub(crate) unsent: u64,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Dropped {
+    NotIpv4,
+    ByCircuit,
+    Unsent,
 }
 
 pub(crate) struct Side {
@@ -31,7 +35,8 @@ pub(crate) struct Side {
     config: config::Ax25,
     here: Endpoint<Ax25>,
     qst: Endpoint<Ax25>,
-    counts: Counts,
+    here_bound: watch::Receiver<bool>,
+    qst_bound: watch::Receiver<bool>,
 }
 
 fn named(call: station::Id, port: &port::Name, peers: Vec<station::Id>) -> Bind<Ax25> {
@@ -43,8 +48,9 @@ fn named(call: station::Id, port: &port::Name, peers: Vec<station::Id>) -> Bind<
     Bind { name, backlog: None, answer_time: None }
 }
 
-fn is_ipv4(packet: &[u8]) -> bool {
-    packet.first().is_some_and(|first| first >> 4 == IPV4)
+fn ipv4(packet: &[u8]) -> Result<(), Dropped> {
+    let first = packet.first().ok_or(Dropped::NotIpv4)?;
+    if first >> 4 == IPV4 { Ok(()) } else { Err(Dropped::NotIpv4) }
 }
 
 impl Side {
@@ -55,39 +61,34 @@ impl Side {
     ) -> Result<Self, urf::packet::Error> {
         let peers = config.neighbors.keys().copied().collect();
         let here = handle.bind::<Ax25>(named(config.id, &port, peers)).await?;
-        let qst = handle.bind::<Ax25>(named(qst(), &port, Vec::new())).await?;
-        Ok(Self { handle, port, config, here, qst, counts: Counts::default() })
+        let qst = handle.bind::<Ax25>(named(station::Id::QST, &port, Vec::new())).await?;
+        let (here_bound, qst_bound) = (here.bound(), qst.bound());
+        Ok(Self { handle, port, config, here, qst, here_bound, qst_bound })
     }
 
-    pub(crate) async fn send(&mut self, to: station::Id, packet: Bytes) {
-        if !is_ipv4(&packet) {
-            self.counts.not_ipv4 += 1;
-            return;
-        }
+    pub(crate) async fn send(&self, to: station::Id, packet: Bytes) -> Result<(), Dropped> {
+        ipv4(&packet)?;
         if self.config.mode_to(to) == Mode::Vc {
-            self.counts.by_circuit += 1;
-            return;
+            return Err(Dropped::ByCircuit);
         }
-        self.ui(to, ClientPid::IP, packet).await;
+        self.ui(to, ClientPid::IP, packet).await
     }
 
-    pub(crate) async fn broadcast(&mut self, packet: Bytes) {
-        if !is_ipv4(&packet) {
-            self.counts.not_ipv4 += 1;
-            return;
-        }
-        self.ui(qst(), ClientPid::IP, packet).await;
+    pub(crate) async fn broadcast(&self, packet: Bytes) -> Result<(), Dropped> {
+        ipv4(&packet)?;
+        self.ui(station::Id::QST, ClientPid::IP, packet).await
     }
 
-    pub(crate) async fn ask(&mut self, request: arp::Packet) {
-        self.ui(qst(), ClientPid::ARP, Bytes::from(urf::codec::arp::encode(&request))).await;
+    pub(crate) async fn ask(&self, request: arp::Packet) -> Result<(), Dropped> {
+        self.ui(station::Id::QST, ClientPid::ARP, Bytes::from(urf::codec::arp::encode(&request)))
+            .await
     }
 
-    pub(crate) async fn answer(&mut self, to: station::Id, reply: arp::Packet) {
-        self.ui(to, ClientPid::ARP, Bytes::from(urf::codec::arp::encode(&reply))).await;
+    pub(crate) async fn answer(&self, to: station::Id, reply: arp::Packet) -> Result<(), Dropped> {
+        self.ui(to, ClientPid::ARP, Bytes::from(urf::codec::arp::encode(&reply))).await
     }
 
-    async fn ui(&mut self, to: station::Id, pid: ClientPid, info: Bytes) {
+    async fn ui(&self, to: station::Id, pid: ClientPid, info: Bytes) -> Result<(), Dropped> {
         let via =
             self.config.neighbors.get(&to).map_or(Path::DIRECT, |neighbor| neighbor.via.clone());
         let send = ax25::Send {
@@ -99,9 +100,16 @@ impl Side {
             info,
             mode: None,
         };
-        if self.handle.send(send).await.is_err() {
-            self.counts.unsent += 1;
-        }
+        self.handle.send(send).await.map_err(|_| Dropped::Unsent)
+    }
+
+    pub(crate) async fn port(&self) -> Option<Port> {
+        let ports = self.handle.ports().await.ok()?;
+        ports.into_iter().find(|port| port.name == self.port)
+    }
+
+    fn bound(&self) -> Heard {
+        Heard::Bound(*self.here_bound.borrow() && *self.qst_bound.borrow())
     }
 
     pub(crate) async fn next(&mut self) -> Option<Heard> {
@@ -109,30 +117,31 @@ impl Side {
             let arrival = tokio::select! {
                 arrival = self.here.next() => arrival?,
                 arrival = self.qst.next() => arrival?,
+                changed = self.here_bound.changed() => {
+                    changed.ok()?;
+                    return Some(self.bound());
+                }
+                changed = self.qst_bound.changed() => {
+                    changed.ok()?;
+                    return Some(self.bound());
+                }
             };
-            let Arrival::Packet(received) = arrival else { continue };
-            match read(received) {
-                Some(heard) => return Some(heard),
-                None => self.counts.unreadable += 1,
+            match arrival {
+                Arrival::Packet(received) => return Some(read(received)),
+                Arrival::PortChanged(port) => return Some(Heard::PortChanged(port)),
+                _ => {}
             }
         }
     }
-
-    pub(crate) fn counts(&self) -> Counts {
-        self.counts
-    }
 }
 
-fn read(received: ax25::Received) -> Option<Heard> {
-    match ClientPid::try_from(received.pid).ok()? {
-        ClientPid::IP if is_ipv4(&received.info) => Some(Heard::Packet(received.info)),
-        ClientPid::ARP => urf::codec::arp::parse(&received.info).ok().map(Heard::Arp),
+fn read(received: ax25::Received) -> Heard {
+    let heard = match ClientPid::try_from(received.pid) {
+        Ok(ClientPid::IP) => ipv4(&received.info).ok().map(|()| Heard::Packet(received.info)),
+        Ok(ClientPid::ARP) => urf::codec::arp::parse(&received.info).ok().map(Heard::Arp),
         _ => None,
-    }
-}
-
-fn qst() -> station::Id {
-    station::Id::try_from("QST").expect("QST is a station")
+    };
+    heard.unwrap_or(Heard::Unreadable)
 }
 
 #[cfg(test)]

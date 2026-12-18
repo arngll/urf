@@ -26,8 +26,8 @@ impl Mtu {
 }
 
 pub(crate) trait Device {
-    async fn read(&self) -> io::Result<Bytes>;
-    async fn write(&self, packet: &[u8]) -> io::Result<()>;
+    fn read(&self) -> impl Future<Output = io::Result<Bytes>> + Send;
+    fn write(&self, packet: &[u8]) -> impl Future<Output = io::Result<()>> + Send;
     fn set_mtu(&self, mtu: Mtu) -> io::Result<()>;
     fn set_carrier(&self, on: bool) -> io::Result<()>;
 }

@@ -12,6 +12,7 @@ use rtnetlink::{MulticastGroup, RouteMessageBuilder};
 
 use super::{Address, Change, Kernel};
 use crate::config::Name;
+use crate::fib;
 
 type Messages = futures_util::stream::BoxStream<
     'static,
@@ -42,8 +43,8 @@ impl Netlink {
     }
 }
 
-impl Changes {
-    pub(crate) async fn next(&mut self) -> Option<Change> {
+impl fib::Changes for Changes {
+    async fn next(&mut self) -> Option<Change> {
         loop {
             let (message, _) = self.0.next().await?;
             match message.payload {

@@ -6,8 +6,8 @@ use std::net::Ipv4Addr;
 
 use kdl::{KdlDocument, KdlNode};
 use urf::kdl::{
-    Error, Invalid, argument, arguments, invalid, kdl_children, kdl_str, nodes_named, required,
-    string_of,
+    Error, Invalid, argument, arguments, invalid, kdl_bool, kdl_children, kdl_str, nodes_named,
+    required, string_of,
 };
 use urf::types::{port, station};
 pub(crate) use urf::wire::ax25::Path;
@@ -17,6 +17,7 @@ mod schema;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
     pub(crate) daemon: urf::dial::Address,
+    pub(crate) telemetry: bool,
     pub(crate) interfaces: Vec<Interface>,
 }
 
@@ -87,6 +88,7 @@ impl Config {
     pub(crate) fn parse(input: &str) -> Result<Self, Error> {
         let doc = schema::audited(input)?;
         let daemon = required(kdl_children(&doc, "daemon"), "daemon")?;
+        let telemetry = kdl_bool(daemon, "telemetry")?.unwrap_or(false);
         let daemon =
             required(urf::kdl::service_address_in(daemon, "daemon.address")?, "daemon.address")?;
         let mut interfaces: Vec<Interface> = Vec::new();
@@ -97,7 +99,7 @@ impl Config {
             }
             interfaces.push(interface);
         }
-        Ok(Self { daemon, interfaces })
+        Ok(Self { daemon, telemetry, interfaces })
     }
 }
 

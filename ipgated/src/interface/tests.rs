@@ -48,7 +48,7 @@ impl Clock for Stepped {
     }
 }
 
-struct OnLink;
+struct OnLink(Ipv4Addr);
 
 impl fib::Kernel for OnLink {
     async fn next_hop(&self, destination: Ipv4Addr) -> io::Result<Ipv4Addr> {
@@ -56,7 +56,7 @@ impl fib::Kernel for OnLink {
     }
 
     async fn addresses(&self) -> io::Result<Vec<Address>> {
-        Ok(vec![Address { address: HERE, prefix: 24 }])
+        Ok(vec![Address { address: self.0, prefix: 24 }])
     }
 }
 
@@ -98,9 +98,13 @@ struct Running {
 }
 
 fn start_at(address: &urf::dial::Address, interface: config::Interface) -> Running {
+    start_as(address, interface, HERE)
+}
+
+fn start_as(address: &urf::dial::Address, interface: config::Interface, at: Ipv4Addr) -> Running {
     let (device, kernel) = Memory::new();
     let clock = Stepped::new();
-    let parts = Parts { device, kernel: OnLink, changes: Unchanging, clock: clock.clone() };
+    let parts = Parts { device, kernel: OnLink(at), changes: Unchanging, clock: clock.clone() };
     let handle = start(interface, urf::dial::dial_lazy(address), parts);
     Running { handle, kernel, clock }
 }
@@ -274,7 +278,10 @@ async fn the_carrier_is_off_until_the_endpoints_are_held_and_off_again_when_pack
     let (double, recorder) = Double::recording();
     serve_on(double, tokio::net::TcpListener::bind(at).await.unwrap());
     until(|| (running.kernel.carriers() == [false, true]).then_some(())).await;
+    recorder.refuse_binds_at(vec![id("KZ2X-7").into()]);
     recorder.end_registration();
+    until(|| (running.kernel.carriers() == [false, true, false]).then_some(())).await;
+    recorder.refuse_binds_at(vec![]);
     until(|| (running.kernel.carriers() == [false, true, false, true]).then_some(())).await;
 }
 
@@ -314,4 +321,31 @@ async fn a_refused_bind_is_retried_and_other_interfaces_run() {
     assert_eq!(refused.kernel.carriers(), [false]);
     recorder.refuse_binds_at(vec![]);
     until(|| (refused.kernel.carrier() == Some(true)).then_some(())).await;
+}
+
+#[test]
+#[ignore = "runs packetd and the ether from PACKETD_BIN; tools/interop.sh runs it"]
+fn a_packet_crosses_the_ether_from_one_interface_to_the_other() {
+    use testkit::packetd::{Bins, Ether, Packetd, Station};
+
+    let dir = testkit::log_dir();
+    let bins = Bins::from_env();
+    let ether = Ether::start(&bins, &dir, &["2m"]);
+    let station = |call: &str| Station::new(call, &ether.at).port("vhf", "2m");
+    let a = Packetd::start(&bins, &dir, "a", &station("KZ2X"));
+    let b = Packetd::start(&bins, &dir, "b", &station("W1AW"));
+    let sessions =
+        |packetd: &Packetd| packetd.sessions.url().parse::<urf::dial::Address>().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let here = start_as(&sessions(&a), interface("KZ2X-7", "ax0", vhf()), HERE);
+        let there = start_as(&sessions(&b), interface("W1AW-5", "ax1", vhf()), W1AW_AT);
+        for running in [&here, &there] {
+            until(|| (running.kernel.carrier() == Some(true)).then_some(())).await;
+        }
+        here.kernel.sends(packet(W1AW_AT));
+        assert_eq!(written(&there.kernel).await, vec![packet(W1AW_AT)]);
+        here.kernel.sends(packet(W1AW_AT));
+        assert_eq!(written(&there.kernel).await, vec![packet(W1AW_AT)]);
+    });
 }
