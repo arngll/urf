@@ -312,6 +312,13 @@ fn ax25(call: &str) -> Bind<Ax25> {
     Bind { name, backlog: None, answer_time: None }
 }
 
+pub(super) fn listing(call: &str, pids: &[u8]) -> Bind<Ax25> {
+    let pids = pids.iter().map(|&pid| ax25::ClientPid::try_from(pid).unwrap());
+    let listed = ax25::Listed { pids: ax25::Pids::new(pids).unwrap(), peers: vec![] };
+    let name = ax25::Name { lists: Some(listed), ..ax25(call).name };
+    Bind { name, ..ax25(call) }
+}
+
 fn on(ports: &[&str], mut bind: Bind<Ax25>) -> Bind<Ax25> {
     bind.name.ports = ports.iter().map(|name| port::Name::parse(name).unwrap()).collect();
     bind
@@ -423,6 +430,19 @@ async fn a_port_or_protocol_the_station_lacks_is_refused() {
     assert_eq!(refused.message(), "ax25.name.ports[1]: there is no port hf");
     let refused = station.bind_netrom(&client, "KZ2X", &[]).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::ProtocolNotOffered);
+}
+
+#[tokio::test]
+async fn two_clients_bind_one_address_one_listing_pids() {
+    let station = station();
+    let [one, two, three] =
+        [station.registered().await, station.registered().await, station.registered().await];
+    station.bind_ax25(&one, ax25("KZ2X-7")).await.unwrap();
+    station.bind_ax25(&two, listing("KZ2X-7", &[0xCC, 0xCD])).await.unwrap();
+    let refused = station.bind_ax25(&three, listing("KZ2X-7", &[0xCC])).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::InUse);
+    let refused = station.bind_ax25(&three, ax25("KZ2X-7")).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::InUse);
 }
 
 #[tokio::test]

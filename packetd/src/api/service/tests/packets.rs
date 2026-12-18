@@ -301,10 +301,7 @@ async fn a_packet_reaches_the_endpoint_that_lists_its_pid() {
     let client = station.registered().await;
     let text = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
     let mut text = station.listen(&client, &text.endpoint).await.unwrap();
-    let pids = [0xCC, 0xCD].map(|pid| ax25::ClientPid::try_from(pid).unwrap());
-    let listed = ax25::Listed { pids: ax25::Pids::new(pids).unwrap(), peers: vec![] };
-    let name = ax25::Name { lists: Some(listed), ..ax25("KZ2X-7").name };
-    let ip = station.bind_ax25(&client, Bind { name, ..ax25("KZ2X-7") }).await.unwrap();
+    let ip = station.bind_ax25(&client, listing("KZ2X-7", &[0xCC, 0xCD])).await.unwrap();
     let mut ip = station.listen(&client, &ip.endpoint).await.unwrap();
 
     let ui = |pid: u8, info| Frame::ui(id("KZ2X-7"), id("N7LEM"), &[], Pid::from(pid), info);
@@ -314,6 +311,60 @@ async fn a_packet_reaches_the_endpoint_that_lists_its_pid() {
     assert_eq!((packet.pid, packet.info), (0xCC, Bytes::from_static(b"ip")));
     let packet = heard_by(&mut text).await;
     assert_eq!((packet.pid, packet.info), (0xF0, Bytes::from_static(b"text")));
+}
+
+#[tokio::test]
+async fn a_packet_under_a_listed_pid_is_sent_only_by_the_client_that_lists_it() {
+    let station = station();
+    let (one, two) = (station.registered().await, station.registered().await);
+    station.bind_ax25(&one, ax25("KZ2X-7")).await.unwrap();
+    station.bind_ax25(&two, listing("KZ2X-7", &[0xCC])).await.unwrap();
+    let ip = ax25::Send {
+        pid: ax25::ClientPid::try_from(0xCC).unwrap(),
+        ..packet("KZ2X-7", "QST", b"ip")
+    };
+
+    let refused = station.sends_ui(&one, ip.clone()).await.unwrap_err();
+    assert_eq!(
+        (reason(&refused), refused.message()),
+        (ErrorReason::InUse, "another client holds that name")
+    );
+    station.sends_ui(&two, ip).await.unwrap();
+    let refused = station.sends_ui(&two, packet("KZ2X-7", "QST", b"text")).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::InUse);
+    station.sends_ui(&one, packet("KZ2X-7", "QST", b"text")).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_raw_frame_is_sent_by_the_client_whose_name_takes_its_pid() {
+    let station = station();
+    let (one, two) = (station.registered().await, station.registered().await);
+    station.bind_ax25(&one, ax25("KZ2X-7")).await.unwrap();
+    station.bind_ax25(&two, listing("KZ2X-7", &[0xCC])).await.unwrap();
+    let frame = |control, pid| urf::types::ax25::Frame {
+        src: id("KZ2X-7"),
+        dst: id("N7LEM"),
+        via: vec![],
+        control,
+        pid,
+        info: Bytes::from_static(b"ip"),
+    };
+    let ui = frame(
+        ControlField::U { kind: UnnumberedKind::Ui, poll_final: PollFinal::Poll(Poll::NoPoll) },
+        Some(Pid::from(0xCC)),
+    );
+    let rr = ControlField::S {
+        kind: SupervisoryKind::Rr,
+        nr: Seq::new(0, Modulus::Mod8).unwrap(),
+        poll_final: PollFinal::Final(Final::Final),
+    };
+    let rr = urf::types::ax25::Frame { info: Bytes::new(), ..frame(rr, None) };
+
+    let refused = station.sends_raw(&one, raw(ui.clone())).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::SourceNotBound);
+    station.sends_raw(&two, raw(ui)).await.unwrap();
+    station.sends_raw(&one, raw(rr.clone())).await.unwrap();
+    station.sends_raw(&two, raw(rr)).await.unwrap();
 }
 
 #[tokio::test]

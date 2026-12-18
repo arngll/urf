@@ -7,8 +7,15 @@ use super::*;
 const ONE: Number = Number(1);
 const TWO: Number = Number(2);
 
+const THREE: Number = Number(3);
+
 fn on(port: u16, station: impl Into<Pattern>) -> Name {
-    Name::Ax25 { port: port::num(port), station: station.into() }
+    Name::Ax25 { port: port::num(port), station: station.into(), lists: Lists::Nothing }
+}
+
+fn under(pid: u8, name: Name) -> Name {
+    let Name::Ax25 { port, station, .. } = name else { panic!("an AX.25 name") };
+    Name::Ax25 { port, station, lists: Lists::Pid(pid) }
 }
 
 fn open(callsign: &str) -> Pattern {
@@ -36,6 +43,63 @@ fn each_protocols_names_are_its_own() {
     let mut names = Names::default();
     assert_eq!(names.hold(ONE, &[on(1, id("KZ2X-7"))]), Ok(()));
     assert_eq!(names.hold(TWO, &[Name::Netrom(id("KZ2X-7").into())]), Ok(()));
+}
+
+#[test]
+fn two_clients_hold_one_address_for_different_pids() {
+    let mut names = Names::default();
+    let seven = on(1, id("KZ2X-7"));
+    assert_eq!(names.hold(ONE, &[seven]), Ok(()));
+    assert_eq!(names.hold(TWO, &[under(0xCC, seven), under(0xCD, seven)]), Ok(()));
+}
+
+#[test]
+fn a_second_client_asking_for_a_listed_pid_is_refused() {
+    let mut names = Names::default();
+    let seven = on(1, id("KZ2X-7"));
+    names.hold(TWO, &[under(0xCC, seven), under(0xCD, seven)]).unwrap();
+    assert_eq!(names.hold(THREE, &[under(0xCC, seven)]), Err(InUse));
+    assert_eq!(names.hold(THREE, &[under(0xCE, seven)]), Ok(()));
+}
+
+#[test]
+fn two_names_that_list_none_conflict() {
+    let mut names = Names::default();
+    let seven = on(1, id("KZ2X-7"));
+    names.hold(ONE, &[seven]).unwrap();
+    names.hold(TWO, &[under(0xCC, seven)]).unwrap();
+    assert_eq!(names.hold(TWO, &[seven]), Err(InUse));
+}
+
+#[test]
+fn the_holder_of_a_pid_is_who_lists_it_and_else_who_lists_none() {
+    let mut names = Names::default();
+    let seven = on(1, id("KZ2X-7"));
+    names.hold(ONE, &[seven]).unwrap();
+    names.hold(TWO, &[under(0xCC, seven)]).unwrap();
+    assert!(names.held_by(TWO, under(0xCC, seven)));
+    assert_eq!(names.free_for(ONE, under(0xCC, seven)), Err(InUse));
+    assert!(names.held_by(ONE, under(0xCE, seven)));
+    assert_eq!(names.free_for(TWO, under(0xCE, seven)), Err(InUse));
+}
+
+#[test]
+fn a_pid_listed_on_any_ssid_comes_before_the_ssid_that_lists_none() {
+    let mut names = Names::default();
+    names.hold(ONE, &[on(1, id("KZ2X-7"))]).unwrap();
+    names.hold(TWO, &[under(0xCC, on(1, open("KZ2X")))]).unwrap();
+    assert!(names.held_by(TWO, under(0xCC, on(1, id("KZ2X-7")))));
+}
+
+#[test]
+fn any_name_of_a_clients_at_an_address_holds_it_for_what_names_no_pid() {
+    let mut names = Names::default();
+    let seven = on(1, id("KZ2X-7"));
+    names.hold(ONE, &[seven]).unwrap();
+    names.hold(TWO, &[under(0xCC, seven)]).unwrap();
+    assert!(names.holds_any(ONE, seven));
+    assert!(names.holds_any(TWO, seven));
+    assert!(!names.holds_any(THREE, seven));
 }
 
 #[test]
