@@ -863,7 +863,9 @@ impl Packet for Service {
             Asked::Arngll(send) => {
                 Sent::Arngll(self.send_arngll(client, within(send, "arngll")?).await?)
             }
-            Asked::Netrom(_) => return Err(Status::unimplemented("NET/ROM datagrams")),
+            Asked::Netrom(send) => {
+                Sent::Netrom(self.send_netrom(client, within(send, "netrom")?).await?)
+            }
         };
         Ok(Response::new(v1::SendPktReply { protocol: Some(sent) }))
     }

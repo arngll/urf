@@ -1123,7 +1123,7 @@ is `packet.v1`, are these:
 |---|---|---|
 | `INVALID_ARGUMENT` | `MALFORMED` | Breaks a rule of this document or a range in the proto files; a `google.rpc.BadRequest` names the field |
 | | `NO_SUCH_PORT` | Names a port the provider does not have |
-| | `SOURCE_NOT_BOUND` | Sends a raw frame that is not from the endpoint, nor repeated by it |
+| | `SOURCE_NOT_BOUND` | Sends a raw frame that is not from the endpoint, nor repeated by it, or a NET/ROM datagram from no endpoint of the client's that lists its family |
 | | `MODE_NOT_OFFERED` | Names a link mode its port does not offer |
 | | `NOT_LIVE` | Answers a call on a link already up with an option that only the link's setup can settle |
 | | `NOT_ATTACHED_FIRST` | Opens `Attach` with some other message |
@@ -1134,7 +1134,7 @@ is `packet.v1`, are these:
 | | `NEIGHBOR_IN_USE` | Removes a neighbor that a route names |
 | `NOT_FOUND` | `UNKNOWN_DESCRIPTOR` | Gives a descriptor the provider did not issue to this client as this kind |
 | | `ENDED` | Gives the descriptor of an object that has ended |
-| | `NEIGHBOR_NOT_FOUND`, `ROUTE_NOT_FOUND` | Names a neighbor or route that is not there |
+| | `NEIGHBOR_NOT_FOUND`, `ROUTE_NOT_FOUND` | Names a neighbor or route that is not there, or sends a NET/ROM datagram to a node there is no route to |
 | `ALREADY_EXISTS` | `IN_USE` | Takes or uses an address that another client holds |
 | | `ALIAS_IN_USE` | Advertises an alias already advertised |
 | `UNIMPLEMENTED` | `PROTOCOL_NOT_OFFERED` | Needs a protocol the provider does not have |

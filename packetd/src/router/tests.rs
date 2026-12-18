@@ -1720,7 +1720,7 @@ fn a_datagram_is_sent_toward_its_node_by_the_route_there_is() {
     let (attachment, session) = session::attach();
     router.links.adopt(Via { id: call("VK2AAA"), port: small }, session, || None);
     let ip = urf::wire::netrom::ClientFamily::IP;
-    assert_eq!(router.send_datagram(call("VK2AAA"), ip, Bytes::from_static(b"ip")), Ok(()));
+    assert_eq!(router.send_datagram(call("VK2AAA"), ip, b"ip"), Ok(()));
     assert_eq!(
         netrom_frames_sent(&attachment),
         vec![Frame::new(
@@ -1738,7 +1738,7 @@ fn a_datagram_to_a_node_with_no_route_is_refused() {
     let (attachment, session) = session::attach();
     router.links.adopt(Via { id: call("VK2AAA"), port: small }, session, || None);
     let ip = urf::wire::netrom::ClientFamily::IP;
-    let refused = router.send_datagram(call("W1AW"), ip, Bytes::from_static(b"ip"));
+    let refused = router.send_datagram(call("W1AW"), ip, b"ip");
     assert_eq!(refused, Err(NotSent::NoRoute));
     assert_eq!(netrom_frames_sent(&attachment), vec![]);
 }

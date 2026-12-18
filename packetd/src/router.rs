@@ -146,6 +146,12 @@ pub(crate) enum NotPlaced {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotSent {
+    NoRoute,
+    NoRoom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Reached {
     pub(crate) node: station::Id,
     pub(crate) window: transport::Window,
@@ -172,6 +178,12 @@ pub(crate) enum Command {
         reply: tokio::sync::oneshot::Sender<Snapshot>,
     },
     Route(RouteCommand),
+    Datagram {
+        destination: station::Id,
+        family: netrom::ClientFamily,
+        info: Bytes,
+        sent: tokio::sync::oneshot::Sender<Result<(), NotSent>>,
+    },
     Shutdown,
 }
 
@@ -264,6 +276,18 @@ impl Handle {
         self.commands
             .send(Command::Route(RouteCommand::Forget { node, reply }))
             .map_err(|_| NoRouter)?;
+        answer.await.map_err(|_| NoRouter)
+    }
+
+    pub(crate) async fn send_datagram(
+        &self,
+        destination: station::Id,
+        family: netrom::ClientFamily,
+        info: Bytes,
+    ) -> Result<Result<(), NotSent>, NoRouter> {
+        let (sent, answer) = tokio::sync::oneshot::channel();
+        let datagram = Command::Datagram { destination, family, info, sent };
+        self.commands.send(datagram).map_err(|_| NoRouter)?;
         answer.await.map_err(|_| NoRouter)
     }
 
@@ -1035,8 +1059,23 @@ impl Router {
                 let _ = reply.send(self.snapshot());
             }
             Command::Route(command) => self.on_route(command),
+            Command::Datagram { destination, family, info, sent } => {
+                let _ = sent.send(self.send_datagram(destination, family, &info));
+            }
             Command::Shutdown => unreachable!("handled by the loop"),
         }
+    }
+
+    fn send_datagram(
+        &mut self,
+        destination: station::Id,
+        family: netrom::ClientFamily,
+        info: &[u8],
+    ) -> Result<(), NotSent> {
+        let via = self.table.hop(destination).map(|hop| hop.via()).ok_or(NotSent::NoRoute)?;
+        let network = NetworkHeader::new(self.node.into(), destination.into(), self.ttl);
+        let frame = Frame::new(network, &TransportHeader::datagram(family.family(), 0, 0), info);
+        self.send_via(via, Bytes::from(frame.encode())).then_some(()).ok_or(NotSent::NoRoom)
     }
 
     fn connect(&mut self, call: &Call, session: Attachment) -> Result<Reached, NotPlaced> {
@@ -1400,7 +1439,7 @@ impl Router {
 
     fn send_by(&mut self, hop: Option<Via<port::Num>>, node: station::Id, frame: &Frame) {
         if let Some(via) = hop {
-            self.send_via(via, Bytes::from(frame.encode()))
+            self.send_via(via, Bytes::from(frame.encode()));
         } else {
             warn!(%node, "no route; frame dropped");
             crate::metrics::record_frame_dropped("netrom_no_route");
@@ -1419,18 +1458,19 @@ impl Router {
 
     /// A frame down the link to a neighbor, placing the link if there
     /// is none and queueing while it is not ready.
-    fn send_via(&mut self, via: Via<port::Num>, bytes: Bytes) {
+    fn send_via(&mut self, via: Via<port::Num>, bytes: Bytes) -> bool {
         if !self.open_link(via) {
             crate::metrics::record_frame_dropped("netrom_no_link");
-            return;
+            return false;
         }
         if self.links.queued(via) >= LINK_QUEUE {
             warn!(neighbor = %via.id, "link queue full; frame dropped");
             crate::metrics::record_frame_dropped("netrom_link_full");
-            return;
+            return false;
         }
         self.links.queue(via, bytes);
         self.flush(via);
+        true
     }
 
     fn relink_later(&mut self, via: Via<port::Num>) {

@@ -8,7 +8,7 @@ use protocol::arngll::{Direction, FrameInfo};
 use tonic::Status;
 use urf::types::station;
 use urf::wire::link::Mode;
-use urf::wire::{Malformed, arngll, ax25, status};
+use urf::wire::{Malformed, arngll, ax25, netrom, status};
 use urf_protocol::ax25::Pid;
 
 use super::{Service, no_such_port};
@@ -90,6 +90,30 @@ impl Service {
         }
         self.0.switch.transmit_on_port(port, as_given(frame), mode);
         Ok(v1::ax25::Sent {})
+    }
+
+    pub(super) async fn send_netrom(
+        &self,
+        client: Number,
+        send: netrom::Send,
+    ) -> Result<v1::netrom::Sent, Status> {
+        let name = Name::Datagrams { node: send.source, family: send.family };
+        if !self.live().names.held_by(client, name) {
+            let why = "no endpoint of the client's lists that family at that address";
+            return Err(status::refused(ErrorReason::SourceNotBound, why));
+        }
+        let router = self.0.stack.router().ok_or_else(super::stopping)?;
+        let sent = router.send_datagram(send.destination, send.family, send.info).await;
+        match sent.map_err(|crate::router::NoRouter| super::stopping())? {
+            Ok(()) => Ok(v1::netrom::Sent {}),
+            Err(crate::router::NotSent::NoRoute) => Err(status::refused(
+                ErrorReason::RouteNotFound,
+                format!("there is no route to {}", send.destination),
+            )),
+            Err(crate::router::NotSent::NoRoom) => {
+                Err(status::refused(ErrorReason::NoRoom, "the link to the first hop is full"))
+            }
+        }
     }
 
     fn holds_one_of(
