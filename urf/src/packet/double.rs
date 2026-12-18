@@ -35,7 +35,7 @@ struct Recorded {
     sent: Vec<v1::SendPktRequest>,
     refused: Vec<crate::types::station::Pattern>,
     endpoints: Vec<Feed>,
-    registration: Option<mpsc::UnboundedSender<Result<v1::RegisterReply, Status>>>,
+    registrations: Vec<mpsc::UnboundedSender<Result<v1::RegisterReply, Status>>>,
 }
 
 struct Feed {
@@ -84,7 +84,9 @@ impl Recorder {
     }
 
     pub fn end_registration(&self) {
-        self.recorded().registration = None;
+        let mut recorded = self.recorded();
+        recorded.registrations.clear();
+        recorded.endpoints.clear();
     }
 }
 
@@ -128,7 +130,7 @@ impl Packet for Double {
         if let Some(recorder) = &self.recording {
             let (open, stream) = mpsc::unbounded_channel();
             let _ = open.send(Ok(reply));
-            recorder.recorded().registration = Some(open);
+            recorder.recorded().registrations.push(open);
             return Ok(Response::new(Box::pin(UnboundedReceiverStream::new(stream))));
         }
         let open = tokio_stream::once(Ok(reply)).chain(tokio_stream::pending());

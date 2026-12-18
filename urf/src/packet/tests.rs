@@ -68,6 +68,21 @@ mod recording {
         client.bind::<Ax25>(bind("KZ2X-8")).await.unwrap();
     }
 
+    fn received() -> ax25::Received {
+        ax25::Received {
+            port: port::Name::parse("vhf").unwrap(),
+            at: jiff::Timestamp::UNIX_EPOCH,
+            source: id("W1AW"),
+            destination: id("KZ2X-7"),
+            via: vec![],
+            pid: 0xCC,
+            command: true,
+            poll: false,
+            info: Bytes::from_static(b"ip"),
+            reception: None,
+        }
+    }
+
     #[tokio::test]
     async fn a_packet_fed_to_a_listen_stream_arrives_at_the_endpoint() {
         let (double, recorder) = Double::recording();
@@ -114,12 +129,21 @@ mod recording {
     }
 
     #[tokio::test]
-    async fn the_registration_ends_when_told() {
+    async fn an_endpoint_is_unbound_while_its_registration_is_lost_and_bound_once_bound_again() {
         let (double, recorder) = Double::recording();
         let client = client(double).await;
-        let first = client.registration().borrow().over.clone();
+        let mut endpoint = client.bind::<Ax25>(bind("KZ2X-7")).await.unwrap();
+        let mut bound = endpoint.bound();
+        assert!(*bound.borrow());
+        recorder.refuse_binds_at(vec![id("KZ2X-7").into()]);
         recorder.end_registration();
-        tokio::time::timeout(Duration::from_secs(5), first.cancelled()).await.unwrap();
+        let wait = Duration::from_secs(5);
+        tokio::time::timeout(wait, bound.wait_for(|bound| !*bound)).await.unwrap().unwrap();
+        recorder.refuse_binds_at(vec![]);
+        tokio::time::timeout(wait, bound.wait_for(|bound| *bound)).await.unwrap().unwrap();
+        recorder.hears(0, received());
+        let arrived = tokio::time::timeout(wait, endpoint.next()).await.unwrap();
+        assert!(matches!(arrived, Some(Arrival::Packet(packet)) if packet == received()));
     }
 }
 
