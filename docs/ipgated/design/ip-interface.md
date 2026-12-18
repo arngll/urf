@@ -686,8 +686,20 @@ resolution reads, and carried otherwise, in sixty-four bits, sixteen,
 or whole.  A station whose address has no ARNCE form has its addresses
 carried, and a frame that elides one is refused, as is one that names
 a context.  Fragmentation is RFC 4944's, used when a
-compressed packet does not fit the port's data frame, with
-reassembly timed out after sixty seconds as that RFC says.  Temporary
+compressed packet does not fit the port's data frame: the first
+fragment carries the whole compressed header, sizes and offsets count
+the uncompressed datagram, and every fragment but the last carries a
+multiple of eight octets of it.  Fragments are gathered by link source,
+link destination, size and tag, in any order, and a datagram not whole
+sixty seconds after its first fragment is dropped, as that RFC says.
+A fragment heard again exactly is taken once, since packetd sends an
+unacknowledged frame again; one that overlaps differently starts its
+datagram afresh.  At most eight datagrams are gathered at once, the
+oldest giving way, and none larger than 1280 octets.  A datagram whose
+first fragment elides its UDP checksum is refused, since the checksum
+cannot be worked out until the datagram is whole.  An uncompressed
+IPv6 packet under dispatch 0x41 is read as it is; any other dispatch
+is refused and counted.  Temporary
 short addresses are never sent, since nothing yet leases them, and a
 frame from or to one is refused when it arrives, as ARNCE says a link
 layer without them must.  Mesh addressing and broadcast
@@ -896,7 +908,10 @@ follow, and each is the owner's to overrule.
 * **AR-6LoWPAN beyond its addresses**, as the section above says.
   The specification's "HAM-64 addresses in place of EUI-64" is read
   as the ARNCE EUI-64 form of the HAM-64 address, so that compression
-  and neighbor discovery derive the same identifier.
+  and neighbor discovery derive the same identifier.  The beacon's
+  IPv6-MTU parameter is not read: ipgated sends at 1280, which that
+  parameter may not go below, and refuses a datagram larger than 1280
+  as Linux does.
 * **IP over ROSE.**  All of it: RFC 1356 was written for X.25 and
   nothing applies it to ROSE.  The MTU of 1500 and the one octet of
   call user data are that RFC's.  The callsign `IP` is this design's,

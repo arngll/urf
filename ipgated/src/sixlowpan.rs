@@ -28,6 +28,7 @@ const UDP_DISPATCH: u8 = 0b1111_0000;
 const UDP_DISPATCH_MASK: u8 = 0b1111_1000;
 const UDP_CHECKSUM: u8 = 0b100;
 const UDP_HEADER: usize = 8;
+const IPV6_HEADER: usize = 40;
 const FOUR_BIT_PORTS: u16 = 0xF0B0;
 const EIGHT_BIT_PORTS: u16 = 0xF000;
 
@@ -39,6 +40,13 @@ pub(crate) enum Error {
     NoForm,
     NextHeader,
     TooLong,
+    ElidedChecksum,
+}
+
+pub(crate) struct Unpacked<'a> {
+    pub(crate) header: Header,
+    pub(crate) udp: Vec<u8>,
+    pub(crate) data: &'a [u8],
 }
 
 pub(crate) fn compress(
@@ -47,29 +55,39 @@ pub(crate) fn compress(
     source: Address,
     destination: Destination,
 ) -> Vec<u8> {
+    let (head, used) = compress_header(header, payload, source, destination);
+    [&head[..], &payload[used..]].concat()
+}
+
+pub(crate) fn compress_header(
+    header: &Header,
+    payload: &[u8],
+    source: Address,
+    destination: Destination,
+) -> (Vec<u8>, usize) {
     let (tf, tf_inline) = traffic(header.traffic_class, header.flow_label);
     let (hlim, hl_inline) = hop_limit(header.hop_limit);
     let (sam, src_inline) = source_mode(header.src, source);
     let (dam, dst_inline) = destination_mode(header.dst, station(destination));
-    let (nh, next, rest) = match udp_compressed(header.next_header, payload) {
-        Some(udp) => (NEXT_HEADER, Vec::new(), udp),
-        None => (0, vec![header.next_header], payload.to_vec()),
+    let (nh, next, udp, used) = match udp_compressed(header.next_header, payload) {
+        Some(udp) => (NEXT_HEADER, Vec::new(), udp, UDP_HEADER),
+        None => (0, vec![header.next_header], Vec::new(), 0),
     };
     let fixed = [DISPATCH | tf << 3 | nh | hlim, sam << 4 | dam];
-    [&fixed[..], &tf_inline, &next, &hl_inline, &src_inline, &dst_inline, &rest].concat()
+    ([&fixed[..], &tf_inline, &next, &hl_inline, &src_inline, &dst_inline, &udp].concat(), used)
 }
 
 fn udp_compressed(next_header: u8, payload: &[u8]) -> Option<Vec<u8>> {
     if next_header != UDP {
         return None;
     }
-    let (fields, data) = payload.split_first_chunk::<UDP_HEADER>()?;
+    let (fields, _) = payload.split_first_chunk::<UDP_HEADER>()?;
     let [s0, s1, d0, d1, l0, l1, c0, c1] = *fields;
     if usize::from(u16::from_be_bytes([l0, l1])) != payload.len() {
         return None;
     }
     let (form, ports) = ports(u16::from_be_bytes([s0, s1]), u16::from_be_bytes([d0, d1]));
-    Some([&[UDP_DISPATCH | form][..], &ports, &[c0, c1], data].concat())
+    Some([&[UDP_DISPATCH | form][..], &ports, &[c0, c1]].concat())
 }
 
 fn ports(src: u16, dst: u16) -> (u8, Vec<u8>) {
@@ -190,6 +208,16 @@ pub(crate) fn decompress(
     source: Address,
     destination: Destination,
 ) -> Result<Vec<u8>, Error> {
+    let Unpacked { header, udp, data } = unpack(frame, source, destination, None)?;
+    Ok(ipv6::write_header(&header, &[&udp[..], data].concat()))
+}
+
+pub(crate) fn unpack(
+    frame: &[u8],
+    source: Address,
+    destination: Destination,
+    size: Option<usize>,
+) -> Result<Unpacked<'_>, Error> {
     let (first, second, rest) = dispatched(frame)?;
     let mut fields = Fields { rest, whole: frame.len() };
     let (traffic_class, flow_label) = read_traffic((first >> 3) & 0b11, &mut fields)?;
@@ -197,12 +225,12 @@ pub(crate) fn decompress(
     let hop_limit = read_hop_limit(first & 0b11, &mut fields)?;
     let src = read_source((second >> 4) & 0b111, &mut fields, source)?;
     let dst = read_destination(second & 0b1111, &mut fields, station(destination))?;
-    let (next_header, payload) = match next {
-        Some(next_header) => (next_header, fields.rest.to_vec()),
-        None => (UDP, read_udp(&mut fields, src, dst)?),
+    let (next_header, udp) = match next {
+        Some(next_header) => (next_header, Vec::new()),
+        None => (UDP, read_udp(&mut fields, src, dst, size)?),
     };
     let header = Header { traffic_class, flow_label, next_header, hop_limit, src, dst };
-    Ok(ipv6::write_header(&header, &payload))
+    Ok(Unpacked { header, udp, data: fields.rest })
 }
 
 fn dispatched(frame: &[u8]) -> Result<(u8, u8, &[u8]), Error> {
@@ -216,7 +244,12 @@ fn dispatched(frame: &[u8]) -> Result<(u8, u8, &[u8]), Error> {
     Ok((first, second, rest))
 }
 
-fn read_udp(fields: &mut Fields<'_>, src: Ipv6Addr, dst: Ipv6Addr) -> Result<Vec<u8>, Error> {
+fn read_udp(
+    fields: &mut Fields<'_>,
+    src: Ipv6Addr,
+    dst: Ipv6Addr,
+    size: Option<usize>,
+) -> Result<Vec<u8>, Error> {
     let dispatch = fields.octet()?;
     if dispatch & UDP_DISPATCH_MASK != UDP_DISPATCH {
         return Err(Error::NextHeader);
@@ -226,16 +259,17 @@ fn read_udp(fields: &mut Fields<'_>, src: Ipv6Addr, dst: Ipv6Addr) -> Result<Vec
         0 => Some(fields.take(2)?),
         _ => None,
     };
-    let data = std::mem::take(&mut fields.rest);
-    let length = u16::try_from(UDP_HEADER + data.len()).map_err(|_| Error::TooLong)?;
-    let header = [src_port, dst_port, length, 0].map(u16::to_be_bytes).concat();
-    let mut datagram = [&header[..], data].concat();
-    let checksum = match carried {
-        Some(&[high, low]) => u16::from_be_bytes([high, low]),
-        _ => udp_checksum(src, dst, &datagram),
+    let data = fields.rest;
+    let length = size.map_or(UDP_HEADER + data.len(), |size| size.saturating_sub(IPV6_HEADER));
+    let length = u16::try_from(length).map_err(|_| Error::TooLong)?;
+    let mut header = [src_port, dst_port, length, 0].map(u16::to_be_bytes).concat();
+    let checksum = match (carried, size) {
+        (Some(&[high, low]), _) => u16::from_be_bytes([high, low]),
+        (_, None) => udp_checksum(src, dst, &[&header[..], data].concat()),
+        (_, Some(_)) => return Err(Error::ElidedChecksum),
     };
-    datagram[6..8].copy_from_slice(&checksum.to_be_bytes());
-    Ok(datagram)
+    header[6..8].copy_from_slice(&checksum.to_be_bytes());
+    Ok(header)
 }
 
 fn udp_checksum(src: Ipv6Addr, dst: Ipv6Addr, datagram: &[u8]) -> u16 {

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::net::Ipv6Addr;
 use std::time::{Duration, Instant};
 
 use proptest::prelude::*;
