@@ -96,6 +96,7 @@ fn vhf() -> port::Name {
 fn interface(call: &str, name: &str, port: port::Name) -> config::Interface {
     config::Interface {
         name: Name::new(name).unwrap(),
+        tap: false,
         link: config::Link::Ax25(config::Ax25 {
             port,
             id: id(call),
@@ -480,6 +481,7 @@ const HOST: Ipv4Addr = Ipv4Addr::new(44, 0, 1, 9);
 fn nr0() -> config::Interface {
     config::Interface {
         name: Name::new("nr0").unwrap(),
+        tap: false,
         link: config::Link::Netrom(config::Netrom {
             id: id("N7LEM"),
             hosts: BTreeMap::from([(HOST, id("K1ABC-4"))]),
@@ -574,6 +576,7 @@ const ROSE_HOST: Ipv4Addr = Ipv4Addr::new(44, 0, 2, 20);
 fn rs0() -> config::Interface {
     config::Interface {
         name: Name::new("rs0").unwrap(),
+        tap: false,
         link: config::Link::Rose(config::Rose {
             address: x121("2403110100"),
             hosts: BTreeMap::from([(ROSE_HOST, x121("2403110200"))]),
@@ -688,6 +691,7 @@ async fn losing_packetd_drops_rose_circuits() {
 fn ar4() -> config::Interface {
     config::Interface {
         name: Name::new("ar4").unwrap(),
+        tap: false,
         link: config::Link::Arngll(config::Arngll {
             port: port::Name::parse("uhf").unwrap(),
             address: urf::types::arngll::Address::parse("N6DRC").unwrap(),
@@ -849,6 +853,7 @@ fn ar6() -> config::Interface {
     let encapsulation = config::Encapsulation::Plain;
     config::Interface {
         name: Name::new("ar6").unwrap(),
+        tap: false,
         link: config::Link::Arngll(config::Arngll {
             port: port::Name::parse("uhf").unwrap(),
             address,

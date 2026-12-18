@@ -104,7 +104,12 @@ async fn the_kernel_says_the_next_hop_and_the_devices_addresses() {
         return;
     }
     let name = crate::config::Name::new("ipg0").unwrap();
-    let _device = crate::device::Tun::open(&name, crate::device::Mtu::new(256).unwrap()).unwrap();
+    let _device = crate::device::Tun::open(
+        &name,
+        crate::device::Mtu::new(256).unwrap(),
+        crate::device::Kind::Tun,
+    )
+    .unwrap();
     let ip = |args: &[&str]| {
         assert!(std::process::Command::new("ip").args(args).status().unwrap().success())
     };
@@ -153,7 +158,12 @@ async fn the_kernel_says_an_ipv6_next_hop_and_the_devices_ipv6_addresses() {
         return;
     }
     let name = crate::config::Name::new("ipg0").unwrap();
-    let _device = crate::device::Tun::open(&name, crate::device::Mtu::new(1280).unwrap()).unwrap();
+    let _device = crate::device::Tun::open(
+        &name,
+        crate::device::Mtu::new(1280).unwrap(),
+        crate::device::Kind::Tun,
+    )
+    .unwrap();
     let ip = |args: &[&str]| {
         assert!(std::process::Command::new("ip").args(args).status().unwrap().success())
     };
@@ -194,7 +204,12 @@ async fn the_device_holds_the_one_link_local_address_it_is_given() {
         return;
     }
     let name = crate::config::Name::new("ipg0").unwrap();
-    let device = crate::device::Tun::open(&name, crate::device::Mtu::new(1280).unwrap()).unwrap();
+    let device = crate::device::Tun::open(
+        &name,
+        crate::device::Mtu::new(1280).unwrap(),
+        crate::device::Kind::Tun,
+    )
+    .unwrap();
     crate::device::Device::set_carrier(&device, true).unwrap();
     let ip = |args: &[&str]| {
         assert!(std::process::Command::new("ip").args(args).status().unwrap().success())

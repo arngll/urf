@@ -47,6 +47,7 @@ fn the_designs_ax25_interface_parses() {
         daemon: urf::dial::Address::Unix("/run/packetd/sessions.sock".into()),
         interfaces: vec![Interface {
             name: Name::new("ax0").unwrap(),
+            tap: false,
             link: Link::Ax25(Ax25 {
                 port: port::Name::parse("vhf").unwrap(),
                 id: id("KZ2X-7"),
@@ -153,6 +154,7 @@ const NR0: &str = r#"interface "nr0" {
 fn the_designs_netrom_interface_parses() {
     let expected = vec![Interface {
         name: Name::new("nr0").unwrap(),
+        tap: false,
         link: Link::Netrom(Netrom {
             id: id("KZ2X"),
             hosts: BTreeMap::from([(Ipv4Addr::new(44, 0, 1, 9), id("K1ABC-4"))]),
@@ -200,6 +202,7 @@ fn x121(digits: &str) -> urf::types::rose::Address {
 fn the_designs_rose_interface_parses() {
     let expected = vec![Interface {
         name: Name::new("rs0").unwrap(),
+        tap: false,
         link: Link::Rose(Rose {
             address: x121("2403110100"),
             hosts: BTreeMap::from([(Ipv4Addr::new(44, 0, 2, 20), x121("2403110200"))]),
@@ -276,6 +279,7 @@ fn the_designs_arngll_interfaces_parse() {
     let expected = vec![
         Interface {
             name: Name::new("ar4").unwrap(),
+            tap: false,
             link: Link::Arngll(Arngll {
                 port: uhf.clone(),
                 address: ham("KZ2X"),
@@ -285,6 +289,7 @@ fn the_designs_arngll_interfaces_parse() {
         },
         Interface {
             name: Name::new("ar6").unwrap(),
+            tap: false,
             link: Link::Arngll(Arngll {
                 port: uhf,
                 address: ham("KZ2X"),
@@ -344,4 +349,13 @@ fn two_arngll_interfaces_of_one_family_at_one_address_on_one_port_are_refused() 
         "interface arngll address = \"KZ2X\": has an interface of that family on port uhf already"
     );
     assert_eq!(parse(&format!("{AR4}{AR6}")).unwrap().interfaces.len(), 2);
+}
+
+#[test]
+fn tap_true_makes_the_device_a_tap_device() {
+    let tapped = AR4.replace("interface \"ar4\" {\n", "interface \"ar4\" {\n    tap #true\n");
+    assert!(parse(&tapped).unwrap().interfaces[0].tap);
+    assert!(!parse(AR4).unwrap().interfaces[0].tap);
+    let worded = AR4.replace("interface \"ar4\" {\n", "interface \"ar4\" {\n    tap \"yes\"\n");
+    assert!(parse(&worded).is_err());
 }

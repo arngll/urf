@@ -72,3 +72,20 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn the_device_is_known_by_its_interfaces_address() {
+    let ax25 = crate::config::Link::Ax25(crate::config::Ax25 {
+        port: urf::types::port::Name::parse("vhf").unwrap(),
+        id: id("W1AW"),
+        mode: crate::config::Mode::Datagram,
+        neighbors: std::collections::BTreeMap::new(),
+        arp: std::collections::BTreeMap::new(),
+    });
+    assert_eq!(own(&ax25), Address([0x02, 0x94, 0x21, 0x8F, 0xC0, 0x00]));
+    let rose = crate::config::Link::Rose(crate::config::Rose {
+        address: rose("3100000001"),
+        hosts: std::collections::BTreeMap::new(),
+    });
+    assert_eq!(own(&rose), Address([0x06, 0, 0, 0, 0, 1]));
+}

@@ -67,7 +67,7 @@ async fn a_tun_device_is_made_its_mtu_and_carrier_set_and_it_carries_packets() {
         return;
     }
     let name = crate::config::Name::new("ipg0").unwrap();
-    let device = Tun::open(&name, Mtu::new(256).unwrap()).unwrap();
+    let device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tun).unwrap();
     assert_eq!(sys("ipg0", "mtu"), "256");
     device.set_carrier(false).unwrap();
     assert_eq!(sys("ipg0", "carrier"), "0");
@@ -97,4 +97,19 @@ async fn a_tun_device_is_made_its_mtu_and_carrier_set_and_it_carries_packets() {
     let mut heard = [0; 16];
     let (n, from) = socket.recv_from(&mut heard).unwrap();
     assert_eq!((&heard[..n], from.to_string()), (&b"ho"[..], "44.0.0.9:9".to_owned()));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "makes a TAP device in a user and network namespace; tools/interop.sh runs it"]
+fn a_tap_device_carries_its_hardware_address() {
+    if !urf::test_util::netns::inside("device::tests::a_tap_device_carries_its_hardware_address") {
+        return;
+    }
+    let name = Name::new("ipg0").unwrap();
+    let address = crate::ethernet::Address([0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00]);
+    let _device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tap(address)).unwrap();
+    let read = |what: &str| std::fs::read_to_string(format!("/sys/class/net/ipg0/{what}")).unwrap();
+    assert_eq!(read("address").trim(), "02:5c:ac:70:f8:00");
+    assert_eq!(read("type").trim(), "1");
 }
