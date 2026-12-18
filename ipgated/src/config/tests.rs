@@ -19,8 +19,8 @@ fn error(interfaces: &str) -> String {
 }
 
 const AX0: &str = r#"interface "ax0" {
-    port "vhf"
     ax25 {
+        port "vhf"
         id "KZ2X-7"
         mode "datagram"
         neighbor "W1AW-5" mode="vc"
@@ -47,8 +47,8 @@ fn the_designs_ax25_interface_parses() {
         daemon: urf::dial::Address::Unix("/run/packetd/sessions.sock".into()),
         interfaces: vec![Interface {
             name: Name::new("ax0").unwrap(),
-            port: port::Name::parse("vhf").unwrap(),
             link: Link::Ax25(Ax25 {
+                port: port::Name::parse("vhf").unwrap(),
                 id: id("KZ2X-7"),
                 mode: Mode::Datagram,
                 neighbors,
@@ -62,7 +62,7 @@ fn the_designs_ax25_interface_parses() {
 #[test]
 fn a_neighbor_without_a_mode_takes_the_interfaces() {
     let config = parse(AX0).unwrap();
-    let Link::Ax25(ax25) = &config.interfaces[0].link;
+    let Link::Ax25(ax25) = &config.interfaces[0].link else { panic!("AX.25") };
     assert_eq!(ax25.mode_to(id("N7LEM-1")), Mode::Datagram);
     assert_eq!(ax25.mode_to(id("W1AW-5")), Mode::Vc);
     assert_eq!(ax25.mode_to(id("K1ABC-4")), Mode::Datagram);
@@ -87,7 +87,7 @@ fn two_ax25_interfaces_on_one_port_are_refused() {
     let ax1 = AX0.replace("\"ax0\"", "\"ax1\"").replace("KZ2X-7", "KZ2X-8");
     assert_eq!(
         error(&format!("{AX0}{ax1}")),
-        "interface port = \"vhf\": carries an AX.25 interface already"
+        "interface ax25 port = \"vhf\": carries an AX.25 interface already"
     );
     let uhf = ax1.replace("\"vhf\"", "\"uhf\"");
     assert_eq!(parse(&format!("{AX0}{uhf}")).unwrap().interfaces.len(), 2);
@@ -121,8 +121,8 @@ fn an_arp_entry_for_an_address_twice_is_refused() {
 }
 
 #[test]
-fn a_netrom_rose_arngll_or_tap_interface_is_not_offered_yet() {
-    for block in ["netrom {\n    }", "rose {\n    }", "arngll {\n    }", "tap #true"] {
+fn a_rose_arngll_or_tap_interface_is_not_offered_yet() {
+    for block in ["rose {\n    }", "arngll {\n    }", "tap #true"] {
         let other = format!("interface \"x0\" {{\n    {block}\n}}\n");
         assert!(error(&other).starts_with("configuration does not match the schema"), "{block}");
     }
@@ -141,4 +141,47 @@ fn telemetry_is_off_unless_the_daemon_turns_it_on() {
     assert!(!Config::parse(DAEMON).unwrap().telemetry);
     let on = "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n    telemetry #true\n}\n";
     assert!(Config::parse(on).unwrap().telemetry);
+}
+
+const NR0: &str = r#"interface "nr0" {
+    netrom {
+        id "KZ2X"
+        host "44.0.1.9" "K1ABC-4"
+    }
+}
+"#;
+
+#[test]
+fn the_designs_netrom_interface_parses() {
+    let expected = vec![Interface {
+        name: Name::new("nr0").unwrap(),
+        link: Link::Netrom(Netrom {
+            id: id("KZ2X"),
+            hosts: BTreeMap::from([(Ipv4Addr::new(44, 0, 1, 9), id("K1ABC-4"))]),
+        }),
+    }];
+    assert_eq!(parse(NR0).unwrap().interfaces, expected);
+}
+
+#[test]
+fn an_ax25_interface_without_a_port_is_refused() {
+    let portless = AX0.replace("        port \"vhf\"\n", "");
+    assert_eq!(error(&portless), "missing interface ax25 port");
+}
+
+#[test]
+fn a_netrom_host_named_twice_is_refused() {
+    let twice = NR0.replace(
+        "host \"44.0.1.9\" \"K1ABC-4\"",
+        "host \"44.0.1.9\" \"K1ABC-4\"\n        host \"44.0.1.9\" \"W1AW\"",
+    );
+    assert_eq!(error(&twice), "interface netrom host = \"44.0.1.9\": named twice");
+}
+
+#[test]
+fn an_interface_names_one_link() {
+    let both = AX0.replace("    ax25 {", "    netrom {\n        id \"KZ2X\"\n    }\n    ax25 {");
+    assert_eq!(error(&both), "interface = \"ax0\": names more than one link");
+    let neither = "interface \"x0\" {\n}\n";
+    assert_eq!(error(neither), "interface = \"x0\": names no link");
 }
