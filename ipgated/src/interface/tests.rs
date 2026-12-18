@@ -933,6 +933,15 @@ async fn on_arngll6_with(
     encapsulation: config::Encapsulation,
     change: Option<Change>,
 ) -> (Running6, Recorder) {
+    on_arngll6_as(protocol, largest, ar6_as(encapsulation), change).await
+}
+
+async fn on_arngll6_as(
+    protocol: u32,
+    largest: u32,
+    interface: config::Interface,
+    change: Option<Change>,
+) -> (Running6, Recorder) {
     let (double, recorder) = Double::recording();
     recorder.ports_as(vec![uhf_carrying(protocol, largest)]);
     let address = serve_at(double).await;
@@ -945,7 +954,6 @@ async fn on_arngll6_with(
         changes: Changing(change),
         clock: clock.clone(),
     };
-    let interface = ar6_as(encapsulation);
     let handle = start(interface, urf::dial::dial_lazy(&address), parts);
     let running = Running { handle, kernel, clock };
     until(|| (running.kernel.carriers().len() >= 2).then_some(())).await;
@@ -1336,4 +1344,142 @@ async fn what_is_heard_comes_out_of_the_device_from_the_stations_address() {
     recorder.hears(1, heard("W1AW-5", "QST", 0xCC, packet(Ipv4Addr::new(44, 0, 0, 255))));
     let everyone = frame(EVERYONE, W1AW_5_MAC, 0x0800, &packet(Ipv4Addr::new(44, 0, 0, 255)));
     assert_eq!(written(&running.kernel).await, vec![everyone]);
+}
+
+const N6DRC_MAC: [u8; 6] = [0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00];
+const NA1SS_MAC: [u8; 6] = [0x02, 0x57, 0xC4, 0x79, 0xB8, 0x00];
+const W1AW_MAC: [u8; 6] = [0x02, 0x94, 0x21, 0x8F, 0xC0, 0x00];
+const KZ2X_MAC: [u8; 6] = [0x02, 0x48, 0xED, 0x96, 0x00, 0x00];
+
+async fn on_arngll_tapped(protocol: u32, largest_frame: u32) -> (Running, Recorder) {
+    let (double, recorder) = Double::recording();
+    recorder.ports_as(vec![uhf_carrying(protocol, largest_frame)]);
+    let running = start_at(&serve_at(double).await, tapped(ar4()));
+    until(|| (running.kernel.carriers().len() >= 2).then_some(())).await;
+    (running, recorder)
+}
+
+#[tokio::test]
+async fn an_ipv4_frame_to_a_stations_address_goes_acknowledged_over_arngll() {
+    let (running, recorder) = on_arngll_tapped(4, 200).await;
+    running.kernel.sends(frame(NA1SS_MAC, N6DRC_MAC, 0x0800, &packet(W1AW_AT)));
+    let to = urf::wire::arngll::Destination::Station(ham("NA1SS"));
+    assert_eq!(sent(&recorder, 1).await, vec![on_air(to, true, packet(W1AW_AT))]);
+}
+
+#[tokio::test]
+async fn the_kernels_arp_goes_on_the_air_in_arnglls_form_and_the_answer_comes_back() {
+    let (running, recorder) = on_arngll_tapped(4, 200).await;
+    let asked = ethernet_arp(Operation::Request, (N6DRC_MAC, HERE), (None, W1AW_AT));
+    running.kernel.sends(frame(EVERYONE, N6DRC_MAC, 0x0806, &asked));
+    let request = Packet {
+        operation: Operation::Request,
+        sender_hardware: ham("N6DRC"),
+        sender: HERE,
+        target_hardware: None,
+        target: W1AW_AT,
+    };
+    let on_the_air = Bytes::from(urf::codec::arp::encode_arngll(&request));
+    let everyone = urf::wire::arngll::Destination::AllStations;
+    assert_eq!(sent(&recorder, 1).await, vec![on_air(everyone, false, on_the_air)]);
+    let reply = Packet {
+        operation: Operation::Reply,
+        sender_hardware: ham("NA1SS"),
+        sender: W1AW_AT,
+        target_hardware: Some(ham("N6DRC")),
+        target: HERE,
+    };
+    recorder.hears_arngll(0, heard_on_arngll(Bytes::from(urf::codec::arp::encode_arngll(&reply))));
+    let told = ethernet_arp(Operation::Reply, (NA1SS_MAC, W1AW_AT), (Some(N6DRC_MAC), HERE));
+    assert_eq!(written(&running.kernel).await, vec![frame(N6DRC_MAC, NA1SS_MAC, 0x0806, &told)]);
+}
+
+#[tokio::test]
+async fn an_ipv4_packet_heard_over_arngll_comes_out_from_its_station() {
+    let (running, recorder) = on_arngll_tapped(4, 200).await;
+    recorder.hears_arngll(0, heard_on_arngll(packet(HERE)));
+    assert_eq!(
+        written(&running.kernel).await,
+        vec![frame(N6DRC_MAC, NA1SS_MAC, 0x0800, &packet(HERE))]
+    );
+}
+
+#[tokio::test]
+async fn the_kernels_solicitation_goes_on_the_air_with_the_stations_option() {
+    use urf::codec::nd::{Message, Solicitation};
+    let (running, recorder) =
+        on_arngll6_as(5, 1500, tapped(ar6_as(config::Encapsulation::Plain)), None).await;
+    let group: Ipv6Addr = "ff02::1:ff00:9".parse().unwrap();
+    let ethernet = urf::codec::nd::write(
+        here6(),
+        group,
+        &Message::Solicitation(Solicitation { target: w1aw6(), link: None }),
+    );
+    let option =
+        [1, 1, KZ2X_MAC[0], KZ2X_MAC[1], KZ2X_MAC[2], KZ2X_MAC[3], KZ2X_MAC[4], KZ2X_MAC[5]];
+    let mut kernels = ethernet.clone();
+    kernels.extend_from_slice(&option);
+    kernels[5] += 8;
+    let sum = urf::codec::ipv6::upper_checksum(here6(), group, 58, &{
+        let mut message = kernels[40..].to_vec();
+        message[2..4].fill(0);
+        message
+    });
+    kernels[42..44].copy_from_slice(&sum.to_be_bytes());
+    running.running.kernel.sends(frame([0x33, 0x33, 0xFF, 0, 0, 9], KZ2X_MAC, 0x86DD, &kernels));
+    let asking = Message::Solicitation(Solicitation { target: w1aw6(), link: Some(ham("KZ2X")) });
+    let on_the_air = Bytes::from(urf::codec::nd::write(here6(), group, &asking));
+    let to = urf::wire::arngll::Destination::Group(urf::types::arngll::Group::Ipv6([
+        0, 0, 1, 0xFF, 0, 0, 9,
+    ]));
+    assert_eq!(sent(&recorder, 1).await, vec![on_air6(to, false, on_the_air)]);
+}
+
+#[tokio::test]
+async fn an_advertisement_heard_comes_out_with_the_stations_ethernet_address() {
+    use urf::codec::nd::{Advertisement, Message};
+    let (running, recorder) =
+        on_arngll6_as(5, 1500, tapped(ar6_as(config::Encapsulation::Plain)), None).await;
+    let told = |link| {
+        Message::Advertisement(Advertisement {
+            target: w1aw6(),
+            router: false,
+            solicited: true,
+            overrides: true,
+            link,
+        })
+    };
+    let on_the_air = urf::codec::nd::write(w1aw6(), here6(), &told(Some(ham("W1AW"))));
+    recorder.hears_arngll(0, heard6("W1AW", Bytes::from(on_the_air)));
+    let mut kernels = urf::codec::nd::write(w1aw6(), here6(), &told(None));
+    kernels.extend_from_slice(&[
+        2,
+        1,
+        W1AW_MAC[0],
+        W1AW_MAC[1],
+        W1AW_MAC[2],
+        W1AW_MAC[3],
+        W1AW_MAC[4],
+        W1AW_MAC[5],
+    ]);
+    kernels[5] += 8;
+    let sum = urf::codec::ipv6::upper_checksum(w1aw6(), here6(), 58, &{
+        let mut message = kernels[40..].to_vec();
+        message[2..4].fill(0);
+        message
+    });
+    kernels[42..44].copy_from_slice(&sum.to_be_bytes());
+    assert_eq!(
+        written(&running.running.kernel).await,
+        vec![frame(KZ2X_MAC, W1AW_MAC, 0x86DD, &kernels)]
+    );
+}
+
+#[tokio::test]
+async fn an_ipv6_frame_to_a_stations_address_goes_acknowledged_under_protocol_5() {
+    let (running, recorder) =
+        on_arngll6_as(5, 1500, tapped(ar6_as(config::Encapsulation::Plain)), None).await;
+    running.running.kernel.sends(frame(N6DRC_MAC, KZ2X_MAC, 0x86DD, &echo6(n6drc6())));
+    let to = urf::wire::arngll::Destination::Station(ham("N6DRC"));
+    assert_eq!(sent(&recorder, 1).await, vec![on_air6(to, true, echo6(n6drc6()))]);
 }
