@@ -11,9 +11,11 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bytes.workspace = true
 clap.workspace = true
 kdl.workspace = true
 urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api", "kdl", "retry"] }
 
 [dev-dependencies]
+proptest.workspace = true
 urf = { path = "../urf", features = ["test-util"] }

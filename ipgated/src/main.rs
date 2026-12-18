@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 mod config;
+mod resolve;
 
 use anyhow::Context;
 
