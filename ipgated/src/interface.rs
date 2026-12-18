@@ -24,6 +24,8 @@ const FIRST_RETRY: Duration = Duration::from_millis(100);
 const LONGEST_RETRY: Duration = Duration::from_secs(30);
 const COMMANDS: usize = 4;
 
+const IPV6_MTU: usize = 1280;
+
 pub(crate) trait Clock {
     fn now(&self) -> Instant;
     fn sleep_until(&self, deadline: Instant) -> impl Future<Output = ()> + Send;
@@ -264,7 +266,12 @@ where
             config::Link::Rose(config) => {
                 self.bound(|| rose::Rose::bind(handle.clone(), config.clone())).await;
             }
-            config::Link::Arngll(config) if config.family != config::Family::Ipv4 => {
+            config::Link::Arngll(config::Arngll {
+                family: config::Family::Ipv6 { identifier, .. },
+                ..
+            }) => {
+                self.mtu(IPV6_MTU);
+                self.own_link_local(crate::resolve::link_local(identifier)).await;
                 tracing::error!("{}: IPv6 over ARNGLL is not carried yet", self.name);
             }
             config::Link::Arngll(config) => {
@@ -356,6 +363,12 @@ where
         self.changes = None;
         self.fib.changed(Change::Routes);
         self.fib.changed(Change::Addresses);
+    }
+
+    async fn own_link_local(&mut self, address: Ipv6Addr) {
+        if let Err(why) = self.fib.own_link_local(address).await {
+            tracing::warn!("{}: giving the device {address}: {why}", self.name);
+        }
     }
 
     fn command(&self, command: Command) {

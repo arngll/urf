@@ -6,13 +6,16 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use futures_util::{StreamExt, TryStreamExt};
 use rtnetlink::packet_core::{NetlinkMessage, NetlinkPayload};
 use rtnetlink::packet_route::RouteNetlinkMessage;
-use rtnetlink::packet_route::address::AddressAttribute;
+use rtnetlink::packet_route::address::{AddressAttribute, AddressMessage};
+use rtnetlink::packet_route::link::{AfSpecInet6, AfSpecUnspec, In6AddrGenMode, LinkAttribute};
 use rtnetlink::packet_route::route::{RouteAddress, RouteAttribute, RouteMessage};
-use rtnetlink::{MulticastGroup, RouteMessageBuilder};
+use rtnetlink::{LinkUnspec, MulticastGroup, RouteMessageBuilder};
 
 use super::{Address, Change, Kernel};
 use crate::config::Name;
 use crate::fib;
+
+const LINK_LOCAL_PREFIX: u8 = 64;
 
 type Messages = futures_util::stream::BoxStream<
     'static,
@@ -84,9 +87,34 @@ impl Kernel for Netlink {
             })
             .collect())
     }
+
+    async fn own_link_local(&self, address: Ipv6Addr) -> io::Result<()> {
+        self.generate_no_link_local().await?;
+        let listed = self.handle.address().get().set_link_index_filter(self.index).execute();
+        let messages: Vec<AddressMessage> = listed.try_collect().await.map_err(failed)?;
+        let (held, strays): (Vec<_>, Vec<_>) = messages
+            .into_iter()
+            .filter_map(|message| link_local(&message).map(|at| (at, message)))
+            .partition(|(at, _)| *at == address);
+        for (_, stray) in strays {
+            self.handle.address().del(stray).execute().await.map_err(failed)?;
+        }
+        if held.is_empty() {
+            let adding = self.handle.address().add(self.index, address.into(), LINK_LOCAL_PREFIX);
+            adding.execute().await.map_err(failed)?;
+        }
+        Ok(())
+    }
 }
 
 impl Netlink {
+    async fn generate_no_link_local(&self) -> io::Result<()> {
+        let none = AfSpecInet6::AddrGenMode(In6AddrGenMode::None);
+        let mode = LinkAttribute::AfSpecUnspec(vec![AfSpecUnspec::Inet6(vec![none])]);
+        let link = LinkUnspec::new_with_index(self.index).append_extra_attribute(mode).build();
+        self.handle.link().set(link).execute().await.map_err(failed)
+    }
+
     fn route_to(&self, destination: IpAddr) -> RouteMessage {
         match destination {
             IpAddr::V4(at) => RouteMessageBuilder::<Ipv4Addr>::new()
@@ -120,4 +148,11 @@ fn local(attributes: &[AddressAttribute]) -> Option<IpAddr> {
             _ => None,
         })
     })
+}
+
+fn link_local(message: &AddressMessage) -> Option<Ipv6Addr> {
+    match local(&message.attributes) {
+        Some(IpAddr::V6(at)) if at.is_unicast_link_local() => Some(at),
+        _ => None,
+    }
 }

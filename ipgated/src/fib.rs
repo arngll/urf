@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
@@ -36,6 +36,7 @@ pub(crate) enum Change {
 pub(crate) trait Kernel {
     fn next_hop(&self, destination: IpAddr) -> impl Future<Output = io::Result<IpAddr>> + Send;
     fn addresses(&self) -> impl Future<Output = io::Result<Vec<Address>>> + Send;
+    fn own_link_local(&self, address: Ipv6Addr) -> impl Future<Output = io::Result<()>> + Send;
 }
 
 pub(crate) trait Changes {
@@ -69,6 +70,12 @@ impl<K: Kernel> Fib<K> {
         let addresses = self.kernel.addresses().await?;
         self.addresses = Some(addresses.clone());
         Ok(addresses)
+    }
+
+    pub(crate) async fn own_link_local(&mut self, address: Ipv6Addr) -> io::Result<()> {
+        self.kernel.own_link_local(address).await?;
+        self.addresses = None;
+        Ok(())
     }
 
     pub(crate) fn changed(&mut self, change: Change) {

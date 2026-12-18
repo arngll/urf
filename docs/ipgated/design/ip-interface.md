@@ -549,7 +549,14 @@ form of a HAM-64 address is not asked for: the station is read from
 it.  Any other address, link-local or not, is solicited.  So that this
 station's own link-local address can be read that way, ipgated gives
 the device that address, made from the interface's HAM-64 address, and
-turns off the kernel's own; this is the one address ipgated sets.  An
+turns off the kernel's own; this is the one address ipgated sets.  The
+order matters to Linux.  ipgated first sets the device's MTU to 1280,
+since below that the kernel keeps no IPv6 state for the device and
+would refuse the next step; then it sets the device's address
+generation to none, removes any other link-local address, and adds its
+own with a prefix of 64; only after that may the carrier come on,
+since a device that gains its carrier or its MTU with generation still
+on is given a link-local address of the kernel's choosing.  An
 identifier reads as a station only when it is the one encoding ARNCE
 gives that station, so `N6DRC` is read from `fe80::5c:acff:fe70:f800`
 and from no other address.  An identifier made elsewhere may still read

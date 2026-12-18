@@ -281,7 +281,6 @@ fn ask<P: Copy, H>(ours: &[P], target: P) -> Option<Action<P, H>> {
     Some(Action::Ask { target, from: *ours.first()? })
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn link_local(identifier: arngll::Eui64) -> Ipv6Addr {
     let identifier = u64::from_be_bytes(identifier.octets()) ^ UNIVERSAL;
     Ipv6Addr::from(LINK_LOCAL | u128::from(identifier))
