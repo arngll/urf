@@ -88,6 +88,18 @@ impl Side {
         })
     }
 
+    pub(crate) fn adopt(&mut self, from: Address, circuit: u64) {
+        self.lines.adopt(from, circuit);
+    }
+
+    pub(crate) fn disconnect(&mut self, to: Address) {
+        self.lines.disconnect(to);
+    }
+
+    pub(crate) fn lose_circuits(&mut self) {
+        self.lines.lose();
+    }
+
     fn ring(&self, mut rung: Rung<Rose>) {
         let told = self.lines.teller();
         tokio::spawn(async move {

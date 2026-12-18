@@ -10,7 +10,6 @@ mod interface;
 mod lines;
 mod netrom;
 mod resolve;
-#[cfg_attr(not(test), expect(dead_code))]
 mod rose;
 
 use anyhow::Context;

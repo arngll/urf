@@ -57,6 +57,10 @@ impl<A: Clone + PartialEq> Hosts<A> {
         unreachable(ours, packet)
     }
 
+    pub(crate) fn serves(&self, at: &A) -> bool {
+        self.table.values().any(|to| to == at)
+    }
+
     pub(crate) fn tick(&mut self, now: Instant) {
         self.unreachable.retain(|_, until| now < *until);
     }

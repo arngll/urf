@@ -206,6 +206,11 @@ impl Recorded {
             Some(v1::bind_request::Protocol::Netrom(bind)) => {
                 bind.name.as_ref().and_then(|name| name.station.clone())
             }
+            Some(v1::bind_request::Protocol::Rose(bind)) => {
+                let ax25 = bind.name.as_ref().and_then(|name| name.ax25.clone());
+                let id = ax25.and_then(|ax25| crate::types::station::Id::try_from(ax25).ok());
+                id.map(|id| crate::types::station::Pattern::from(id).into())
+            }
             _ => None,
         };
         self.refused.iter().any(|pattern| station == Some((*pattern).into()))

@@ -17,6 +17,7 @@ use crate::fib::{self, Change, Fib};
 
 mod ax25;
 mod netrom;
+mod rose;
 
 const FIRST_RETRY: Duration = Duration::from_millis(100);
 const LONGEST_RETRY: Duration = Duration::from_secs(30);
@@ -213,19 +214,24 @@ where
         };
         match link {
             config::Link::Ax25(config) => {
-                let config = config.clone();
-                let bound = self.retrying(|| ax25::Ax25::bind(handle.clone(), config.clone()));
-                if let Some(mut carrying) = bound.await {
-                    self.carry(&mut carrying).await;
-                }
+                self.bound(|| ax25::Ax25::bind(handle.clone(), config.clone())).await;
             }
-            config::Link::Rose(_) => tracing::error!("{}: ROSE is not carried yet", self.name),
             config::Link::Netrom(config) => {
-                let bound = self.retrying(|| netrom::Netrom::bind(handle.clone(), config.clone()));
-                if let Some(mut carrying) = bound.await {
-                    self.carry(&mut carrying).await;
-                }
+                self.bound(|| netrom::Netrom::bind(handle.clone(), config.clone())).await;
             }
+            config::Link::Rose(config) => {
+                self.bound(|| rose::Rose::bind(handle.clone(), config.clone())).await;
+            }
+        }
+    }
+
+    async fn bound<L, F>(&mut self, bind: impl Fn() -> F)
+    where
+        L: Carry,
+        F: Future<Output = Result<L, urf::packet::Error>>,
+    {
+        if let Some(mut carrying) = self.retrying(bind).await {
+            self.carry(&mut carrying).await;
         }
     }
 
