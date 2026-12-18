@@ -41,6 +41,10 @@ struct Recorded {
     circuits_as: Option<ax25::Established>,
     connects: Vec<v1::ax25::ConnectRequest>,
     rose: Vec<Feed<v1::rose::ListenEvent>>,
+    arngll: Vec<Feed<v1::arngll::ListenEvent>>,
+    unacknowledged: bool,
+    groups_set: Vec<v1::SetGroupsRequest>,
+    ports: Option<Vec<Port>>,
     rose_circuits_as: Option<crate::wire::rose::Established>,
     rose_connects: Vec<v1::rose::ConnectRequest>,
     answers: Vec<v1::AnswerRequest>,
@@ -220,6 +224,11 @@ impl Recorded {
         let descriptor = self.descriptor(b'e');
         let number = self.number();
         let answer_time = Some(prost_types::Duration { seconds: 5, nanos: 0 });
+        if matches!(asked.protocol, Some(v1::bind_request::Protocol::Arngll(_))) {
+            self.arngll.push(Feed::new(descriptor.clone()));
+            let endpoint = Some(v1::arngll::Endpoint { descriptor });
+            return v1::bound::Protocol::Arngll(v1::arngll::Bound { endpoint, number });
+        }
         if matches!(asked.protocol, Some(v1::bind_request::Protocol::Rose(_))) {
             self.rose.push(Feed::new(descriptor.clone()));
             let endpoint = Some(v1::rose::Endpoint { descriptor });
@@ -329,6 +338,33 @@ impl Recorder {
         }
     }
 
+    pub fn hears_arngll(&self, endpoint: usize, packet: crate::wire::arngll::Received) {
+        let event = Some(v1::arngll::listen_event::Event::Received(packet.into()));
+        let recorded = self.recorded();
+        if let Some(feed) = recorded.arngll.get(endpoint) {
+            let _ = feed.events.send(Ok(v1::arngll::ListenEvent { event }));
+        }
+    }
+
+    pub fn tells_arngll(&self, endpoint: usize, event: v1::arngll::listen_event::Event) {
+        let recorded = self.recorded();
+        if let Some(feed) = recorded.arngll.get(endpoint) {
+            let _ = feed.events.send(Ok(v1::arngll::ListenEvent { event: Some(event) }));
+        }
+    }
+
+    pub fn acknowledges(&self, acknowledged: bool) {
+        self.recorded().unacknowledged = !acknowledged;
+    }
+
+    pub fn groups_set(&self) -> Vec<v1::SetGroupsRequest> {
+        self.recorded().groups_set.clone()
+    }
+
+    pub fn ports_as(&self, ports: Vec<Port>) {
+        self.recorded().ports = Some(ports);
+    }
+
     pub fn rose_circuits_as(&self, established: Option<crate::wire::rose::Established>) {
         self.recorded().rose_circuits_as = established;
     }
@@ -415,6 +451,7 @@ impl Recorder {
         recorded.endpoints.clear();
         recorded.netrom.clear();
         recorded.rose.clear();
+        recorded.arngll.clear();
     }
 }
 
@@ -542,9 +579,13 @@ impl Packet for Double {
 
     async fn set_groups(
         &self,
-        _: Request<v1::SetGroupsRequest>,
+        request: Request<v1::SetGroupsRequest>,
     ) -> Result<Response<v1::SetGroupsReply>, Status> {
-        Err(self.refuses("set_groups"))
+        let Some(recorder) = &self.recording else {
+            return Err(self.refuses("set_groups"));
+        };
+        recorder.recorded().groups_set.push(request.into_inner());
+        Ok(Response::new(v1::SetGroupsReply {}))
     }
 
     async fn send_pkt(
@@ -563,6 +604,11 @@ impl Packet for Double {
         let sent = match asked.packet {
             Some(v1::send_pkt_request::Packet::Netrom(_)) => {
                 v1::send_pkt_reply::Protocol::Netrom(v1::netrom::Sent {})
+            }
+            Some(v1::send_pkt_request::Packet::Arngll(_)) => {
+                let acknowledged = !recorded.unacknowledged;
+                let tries = if acknowledged { 1 } else { 3 };
+                v1::send_pkt_reply::Protocol::Arngll(v1::arngll::Sent { acknowledged, tries })
             }
             _ => v1::send_pkt_reply::Protocol::Ax25(v1::ax25::Sent {}),
         };
@@ -583,8 +629,13 @@ impl Station for Double {
         &self,
         _: Request<v1::PortsRequest>,
     ) -> Result<Response<v1::PortsReply>, Status> {
-        let vhf = port::Name::parse("vhf").expect("a port name");
-        Ok(Response::new(v1::PortsReply { ports: vec![wire(vhf), wire(port::Name::local())] }))
+        let set = self.recording.as_ref().and_then(|recorder| recorder.recorded().ports.clone());
+        let vhf = || port::Name::parse("vhf").expect("a port name");
+        let ports = set.map_or_else(
+            || vec![wire(vhf()), wire(port::Name::local())],
+            |ports| ports.into_iter().map(Into::into).collect(),
+        );
+        Ok(Response::new(v1::PortsReply { ports }))
     }
 
     async fn configure(
@@ -823,6 +874,22 @@ impl v1::netrom::netrom_server::Netrom for Double {
     }
 }
 
+#[tonic::async_trait]
+impl v1::arngll::arngll_server::Arngll for Double {
+    type ListenStream = Events<v1::arngll::ListenEvent>;
+
+    async fn listen(
+        &self,
+        request: Request<v1::arngll::ListenRequest>,
+    ) -> Result<Response<Self::ListenStream>, Status> {
+        let Some(recorder) = &self.recording else {
+            return Err(self.refuses("listen"));
+        };
+        let descriptor = request.into_inner().endpoint.map(|endpoint| endpoint.descriptor);
+        listened(&mut recorder.recorded().arngll, descriptor)
+    }
+}
+
 pub async fn serve_at(double: Double) -> crate::dial::Address {
     serve_on(double, TcpListener::bind("127.0.0.1:0").await.unwrap())
 }
@@ -836,6 +903,7 @@ pub fn serve_on(double: Double, listener: TcpListener) -> crate::dial::Address {
             .add_service(v1::ax25::ax25_server::Ax25Server::from_arc(double.clone()))
             .add_service(v1::netrom::netrom_server::NetromServer::from_arc(double.clone()))
             .add_service(v1::rose::rose_server::RoseServer::from_arc(double.clone()))
+            .add_service(v1::arngll::arngll_server::ArngllServer::from_arc(double.clone()))
             .add_service(StationServer::from_arc(double))
             .serve_with_incoming(TcpListenerStream::new(listener)),
     );
