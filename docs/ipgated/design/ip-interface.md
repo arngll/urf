@@ -438,6 +438,7 @@ A `tap #true` in an interface makes its device a TAP device.
 | `resolve` | Neighbor resolution without IO: ARP in AX.25's and ARNGLL's forms, IPv6 neighbor discovery, the neighbor table and what waits on it |
 | `hosts` | The host entries of NET/ROM and ROSE without IO, and which hosts are unreachable |
 | `circuits` | The circuits of AX.25's virtual circuit mode and of ROSE without IO: which to call, which carry, which are idle |
+| `ethernet` | The TAP front end without IO: the Ethernet address of each station, assigned where it has no ARNCE form, and the rewriting of frames, ARP and neighbor discovery between Ethernet's form and the link's |
 | `groups` | The multicast groups the kernel has joined on an ARNGLL device, as its IGMP and MLD reports say, which `urf::codec::igmp` and `urf::codec::mld` read |
 | `sixlowpan` | AR-6LoWPAN: header compression and fragmentation, without IO |
 | `ax25` | The AX.25 side: the endpoints, unconnected packets under 0xCC and 0xCD, the circuits of virtual circuit mode |
@@ -719,9 +720,13 @@ table shows the stations.  ipgated stands between the two forms.
 
 Every station has an Ethernet address: the ARNCE EUI-48 form of its
 address as it is written, `W1AW` for an AX.25 SSID of zero, where that
-form exists, which is every address of eight characters or fewer; and
-otherwise an address that ipgated assigns from those that are no
-ARNCE form and remembers while it runs.  ipgated sets the device's
+form exists, which is every address of eight characters or fewer and
+every one of nine that ends in `1` to `4`; and otherwise an address
+that ipgated assigns and remembers while it runs.  An assigned address
+is locally administered unicast with the low three bits of its first
+octet 110, which no ARNCE form has, so none is ever read as a station's
+form: `06:00:00:00:00:01` for the first, counting up.  A ROSE station,
+whose X.121 address has no form, is always assigned one.  ipgated sets the device's
 own hardware address the same way.  For an address of eight characters
 or fewer the link-local address the kernel makes from it is the one a
 TUN interface would be given; for a longer one it is not, and peers
