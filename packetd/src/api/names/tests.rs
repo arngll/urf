@@ -126,3 +126,19 @@ fn two_clients_hold_one_rose_address_for_different_identifiers() {
     assert!(names.held_by(TWO, rose(Some(0xCC))));
     assert!(names.held_by(ONE, rose(Some(0xCD))));
 }
+
+#[test]
+fn two_clients_hold_one_arngll_address_for_different_protocols() {
+    let mut names = Names::default();
+    let address = urf::types::arngll::testing::ham("KZ2X");
+    let at = |protocol| Name::Arngll {
+        port: port::num(1),
+        address,
+        protocol: protocol.and_then(urf::types::arngll::Protocol::new),
+    };
+    assert_eq!(names.hold(ONE, &[at(None)]), Ok(()));
+    assert_eq!(names.hold(TWO, &[at(Some(4))]), Ok(()));
+    assert_eq!(names.hold(THREE, &[at(Some(4))]), Err(InUse));
+    assert!(names.held_by(TWO, at(Some(4))));
+    assert!(names.held_by(ONE, at(Some(5))));
+}

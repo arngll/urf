@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use protocol::arngll::{Direction, FrameInfo, FrameType, relay};
 use urf::types::arngll::testing::ham;
-use urf::types::arngll::{Address, Group};
+use urf::types::arngll::{Address, Group, Protocol};
 use urf::types::ax25::Hop;
 use urf::wire::arngll;
 use urf::wire::link::Reception;
@@ -122,10 +122,21 @@ impl Station {
         port: &str,
         groups: &[Group],
     ) -> Result<Events<v1::arngll::ListenEvent>, Status> {
+        self.bind_arngll_listing(client, (call, port), groups, &[]).await
+    }
+
+    pub(super) async fn bind_arngll_listing(
+        &self,
+        client: &Client,
+        (call, port): (&str, &str),
+        groups: &[Group],
+        protocols: &[u32],
+    ) -> Result<Events<v1::arngll::ListenEvent>, Status> {
         let port = port::Name::parse(port).unwrap();
         let groups = groups.to_vec();
-        let name =
-            arngll::Name { address: Address::parse(call).unwrap(), port, groups, protocols: None };
+        let protocols =
+            arngll::Protocols::new(protocols.iter().map(|&n| Protocol::new(n).unwrap()));
+        let name = arngll::Name { address: Address::parse(call).unwrap(), port, groups, protocols };
         let asked = v1::bind_request::Protocol::Arngll(arngll::Bind { name }.into());
         let v1::bound::Protocol::Arngll(bound) = self.bind(client, asked).await? else {
             panic!("not an ARNGLL endpoint");
@@ -450,6 +461,55 @@ async fn an_arngll_message_to_a_station_is_sent_until_acknowledged_or_given_up()
     };
     let (sent, ()) = tokio::join!(asked, silent);
     assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: false, tries: 4 }));
+}
+
+fn under(protocol: u32, payload: &'static [u8]) -> arngll::Send {
+    arngll::Send {
+        payload: Bytes::from_static(payload),
+        protocol: Protocol::new(protocol),
+        ..message(arngll::Destination::AllStations)
+    }
+}
+
+async fn payload_on_the_air(station: &Station) -> Vec<u8> {
+    let on_the_air = station.on_the_air().await;
+    let (_, payload) = FrameInfo::parse(&on_the_air).unwrap();
+    payload.to_vec()
+}
+
+#[tokio::test]
+async fn a_packet_on_a_multi_protocol_network_begins_with_its_protocol_number() {
+    let station = station();
+    let client = station.registered().await;
+    let _ip = station.bind_arngll_listing(&client, ("KZ2X", "vhf"), &[], &[4]).await.unwrap();
+    station.sends_arngll(&client, under(4, b"ip")).await.unwrap();
+    assert_eq!(payload_on_the_air(&station).await, [0x04, b'i', b'p']);
+}
+
+#[tokio::test]
+async fn a_packet_on_a_network_of_one_protocol_is_sent_as_it_is() {
+    let station = super::station_over(None, false, |vhf| vhf.carrying(4));
+    let client = station.registered().await;
+    let _ip = station.bind_arngll_listing(&client, ("KZ2X", "vhf"), &[], &[4]).await.unwrap();
+    station.sends_arngll(&client, under(4, b"ip")).await.unwrap();
+    assert_eq!(payload_on_the_air(&station).await, b"ip");
+}
+
+#[tokio::test]
+async fn a_send_under_a_protocol_the_network_does_not_carry_is_refused() {
+    let station = super::station_over(None, false, |vhf| vhf.carrying(4));
+    let client = station.registered().await;
+    let refused = station.sends_arngll(&client, under(5, b"v6")).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::ProtocolNotOffered);
+}
+
+#[tokio::test]
+async fn a_packet_from_an_endpoint_that_lists_no_protocol_is_sent_untouched() {
+    let station = station();
+    let client = station.registered().await;
+    let _all = station.bind_arngll(&client, "KZ2X", "vhf").await.unwrap();
+    station.sends_arngll(&client, message(arngll::Destination::AllStations)).await.unwrap();
+    assert_eq!(payload_on_the_air(&station).await, b"hello");
 }
 
 #[tokio::test]
