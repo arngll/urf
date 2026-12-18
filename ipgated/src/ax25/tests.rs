@@ -322,8 +322,12 @@ async fn a_circuit_the_far_end_closes_is_heard_closed() {
 }
 
 fn caller(pid: ClientPid) -> wire::Caller {
+    caller_from("W1AW-5", pid)
+}
+
+fn caller_from(remote: &str, pid: ClientPid) -> wire::Caller {
     wire::Caller {
-        remote: id("W1AW-5"),
+        remote: id(remote),
         local: id("KZ2X-7"),
         via: Path::new(vec![]).unwrap(),
         link: established("W1AW-5", 300).link,
@@ -338,7 +342,7 @@ async fn a_ring_under_0xcc_is_answered_with_pid_0xcc_and_carries() {
     let (mut side, recorder) = side().await;
     recorder.circuits_as(Some(established("W1AW-5", 300)));
     recorder.rings(0, caller(ClientPid::IP));
-    assert_eq!(next(&mut side).await, Heard::Answered(id("W1AW-5")));
+    assert!(matches!(next(&mut side).await, Heard::Answered { from, .. } if from == id("W1AW-5")));
     let answers = recorder.answers();
     let Some(v1::answer_request::Protocol::Ax25(answer)) = &answers[0].protocol else {
         panic!("an AX.25 answer");
@@ -357,4 +361,42 @@ async fn a_ring_under_0xcd_is_rejected() {
     recorder.rings(0, caller(ClientPid::ARP));
     until(|| (recorder.rejects().len() == 1).then_some(())).await;
     assert_eq!(recorder.answers(), vec![]);
+}
+
+async fn with_a_reader() -> (Side, Recorder) {
+    let (mut side, recorder) = connected("N7LEM-1").await;
+    recorder.rings(0, caller_from("N7LEM-1", ClientPid::IP));
+    let answered = next(&mut side).await;
+    assert!(matches!(answered, Heard::Answered { from, .. } if from == id("N7LEM-1")));
+    (side, recorder)
+}
+
+#[tokio::test]
+async fn a_circuit_answered_while_one_is_up_is_read_and_both_stay() {
+    let (mut side, recorder) = with_a_reader().await;
+    let packet = ipv4(Ipv4Addr::new(44, 0, 0, 9));
+    assert_eq!(side.write(id("N7LEM-1"), packet.clone()), Ok(()));
+    assert_eq!(until(|| Some(recorder.written(0)).filter(|w| !w.is_empty())).await, vec![packet]);
+    assert_eq!(recorder.written(1), vec![]);
+    let heard = ipv4(Ipv4Addr::new(44, 0, 0, 1));
+    recorder.send_on(1, heard.clone());
+    assert_eq!(next(&mut side).await, Heard::Carried { from: id("N7LEM-1"), packet: heard });
+}
+
+#[tokio::test]
+async fn a_readers_close_leaves_the_sending_circuit() {
+    let (mut side, recorder) = with_a_reader().await;
+    recorder.close(1);
+    let heard = ipv4(Ipv4Addr::new(44, 0, 0, 1));
+    recorder.send_on(0, heard.clone());
+    assert_eq!(next(&mut side).await, Heard::Carried { from: id("N7LEM-1"), packet: heard });
+    assert_eq!(side.write(id("N7LEM-1"), ipv4(Ipv4Addr::new(44, 0, 0, 9),)), Ok(()));
+}
+
+#[tokio::test]
+async fn disconnecting_drops_only_the_sending_circuit() {
+    let (mut side, recorder) = with_a_reader().await;
+    side.disconnect(id("N7LEM-1"));
+    assert_eq!(next(&mut side).await, Heard::Closed(id("N7LEM-1")));
+    assert_eq!((recorder.disconnects(0), recorder.disconnects(1)), (1, 0));
 }
