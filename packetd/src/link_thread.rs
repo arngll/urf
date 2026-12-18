@@ -518,6 +518,76 @@ pub(crate) enum Woke {
     Timeout,
 }
 
+const INBOXED: usize = 5;
+const ASKERS: usize = 4;
+
+struct Receivers<'a> {
+    inbox: &'a switch::Inbox,
+    aborts: &'a crossbeam_channel::Receiver<Option<session::Clear>>,
+    session: &'a crossbeam_channel::Receiver<session::Asked>,
+    netrom: &'a crossbeam_channel::Receiver<session::Asked>,
+    rose: &'a crossbeam_channel::Receiver<session::Asked>,
+    circuits: Vec<(ClientPid, &'a crossbeam_channel::Receiver<session::Asked>)>,
+}
+
+impl<'a> Receivers<'a> {
+    fn select(&self) -> crossbeam_channel::Select<'a> {
+        let inbox = self.inbox;
+        let mut select = crossbeam_channel::Select::new();
+        select.recv(&inbox.control);
+        select.recv(&inbox.attach);
+        select.recv(&inbox.clear);
+        select.recv(&inbox.polled);
+        select.recv(&inbox.frames);
+        for rx in [self.session, self.netrom, self.rose] {
+            select.recv(rx);
+        }
+        select.recv(self.aborts);
+        for &(_, rx) in &self.circuits {
+            select.recv(rx);
+        }
+        select
+    }
+
+    fn woke(&self, op: crossbeam_channel::SelectedOperation<'_>) -> Woke {
+        let index = op.index();
+        if index < INBOXED {
+            return self.inboxed(op, index);
+        }
+        if index < INBOXED + ASKERS {
+            return self.asked(op, index - INBOXED);
+        }
+        let (pid, rx) = self.circuits[index - INBOXED - ASKERS];
+        Woke::Circuit(pid, op.recv(rx).map(session::Request::from))
+    }
+
+    fn inboxed(&self, op: crossbeam_channel::SelectedOperation<'_>, index: usize) -> Woke {
+        match index {
+            0 => Woke::Control(op.recv(&self.inbox.control)),
+            1 => Woke::Attach(op.recv(&self.inbox.attach)),
+            2 => {
+                let _ = op.recv(&self.inbox.clear);
+                Woke::ChannelClear
+            }
+            3 => Woke::Polled(op.recv(&self.inbox.polled)),
+            _ => Woke::Frame(op.recv(&self.inbox.frames)),
+        }
+    }
+
+    fn asked(&self, op: crossbeam_channel::SelectedOperation<'_>, index: usize) -> Woke {
+        let request = |result: Result<session::Asked, _>| result.map(session::Request::from);
+        match index {
+            0 => Woke::Session(request(op.recv(self.session))),
+            1 => Woke::Owner(Owner::Netrom, request(op.recv(self.netrom))),
+            2 => Woke::Owner(Owner::Rose, request(op.recv(self.rose))),
+            _ => {
+                let _ = op.recv(self.aborts);
+                Woke::Aborted
+            }
+        }
+    }
+}
+
 impl LinkThread {
     /// Main event loop — blocks until the frame channel disconnects.
     ///
@@ -573,55 +643,26 @@ impl LinkThread {
         // Nor after the session's goodbye, which was the last
         // thing it had to say.
         let never = crossbeam_channel::never::<session::Asked>();
-        let session_rx = match &self.session {
+        let session = match &self.session {
             Some(attached) if self.queued.is_empty() && !self.queued.disconnect_when_sent => {
                 attached.requests()
             }
             _ => &never,
         };
         let unaborted = crossbeam_channel::never();
-        let aborts = self.session.as_ref().map_or(&unaborted, session::Attachment::aborts);
-        let router_rx = self.owner_requests(Owner::Netrom).unwrap_or(&never);
-        let rose_rx = self.owner_requests(Owner::Rose).unwrap_or(&never);
-        let circuits = self.circuit_requests();
-        let mut select = crossbeam_channel::Select::new();
-        let control = select.recv(&self.inbox.control);
-        let attach = select.recv(&self.inbox.attach);
-        let clear = select.recv(&self.inbox.clear);
-        let polled = select.recv(&self.inbox.polled);
-        let frames = select.recv(&self.inbox.frames);
-        let aborted = select.recv(aborts);
-        let session = select.recv(session_rx);
-        let router = select.recv(router_rx);
-        let rose = select.recv(rose_rx);
-        for (_, rx) in &circuits {
-            select.recv(rx);
-        }
+        let receivers = Receivers {
+            inbox: &self.inbox,
+            aborts: self.session.as_ref().map_or(&unaborted, session::Attachment::aborts),
+            session,
+            netrom: self.owner_requests(Owner::Netrom).unwrap_or(&never),
+            rose: self.owner_requests(Owner::Rose).unwrap_or(&never),
+            circuits: self.circuit_requests(),
+        };
+        let mut select = receivers.select();
         let Ok(op) = select.select_timeout(patience) else {
             return Woke::Timeout;
         };
-        let request = |result: Result<session::Asked, _>| result.map(session::Request::from);
-        match op.index() {
-            i if i == control => Woke::Control(op.recv(&self.inbox.control)),
-            i if i == attach => Woke::Attach(op.recv(&self.inbox.attach)),
-            i if i == clear => {
-                let _ = op.recv(&self.inbox.clear);
-                Woke::ChannelClear
-            }
-            i if i == polled => Woke::Polled(op.recv(&self.inbox.polled)),
-            i if i == frames => Woke::Frame(op.recv(&self.inbox.frames)),
-            i if i == aborted => {
-                let _ = op.recv(aborts);
-                Woke::Aborted
-            }
-            i if i == session => Woke::Session(request(op.recv(session_rx))),
-            i if i == router => Woke::Owner(Owner::Netrom, request(op.recv(router_rx))),
-            i if i == rose => Woke::Owner(Owner::Rose, request(op.recv(rose_rx))),
-            i => {
-                let (pid, rx) = circuits[i - rose - 1];
-                Woke::Circuit(pid, request(op.recv(rx)))
-            }
-        }
+        receivers.woke(op)
     }
 
     fn circuit_requests(&self) -> Vec<(ClientPid, &crossbeam_channel::Receiver<session::Asked>)> {
