@@ -359,6 +359,12 @@ impl TryFrom<String> for Id {
 mod tests {
     use super::*;
 
+    #[test]
+    fn qst_is_the_station_qst_with_no_ssid() {
+        assert_eq!(Id::QST, Id::parse("QST").unwrap());
+        assert_eq!(Id::QST.to_string(), "QST");
+    }
+
     proptest::proptest! {
         #[test]
         fn station_serde_agrees_with_parsing(text in "[a-zA-Z0-9 -]{0,10}") {
