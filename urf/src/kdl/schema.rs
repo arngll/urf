@@ -22,6 +22,7 @@ pub enum Type {
     Block(&'static Section),
     /// A block that may repeat: `spawn "A" { … }` `spawn "B" { … }`.
     Blocks(&'static Section),
+    Entries(&'static Section),
     /// Dash items with values: `bad_words { - "drat" }`.
     ValueItems,
     /// Dash items with blocks: `lifetime_from { - { call "N7LEM"; days 30 } }`.
@@ -65,7 +66,9 @@ pub struct Key {
 
 pub const fn key(name: &'static str, ty: Type) -> Key {
     let positional = match ty {
-        Type::Value | Type::Values | Type::ValueOrBlock(_) => Positional::Exactly(1),
+        Type::Value | Type::Values | Type::ValueOrBlock(_) | Type::Entries(_) => {
+            Positional::Exactly(1)
+        }
         Type::Block(_)
         | Type::Blocks(_)
         | Type::ValueItems
@@ -107,7 +110,11 @@ impl Section {
 #[cfg(all(feature = "full", test))]
 pub(crate) fn block(ty: Type) -> Option<&'static Section> {
     match ty {
-        Type::ValueOrBlock(s) | Type::Block(s) | Type::Blocks(s) | Type::BlockItems(s) => Some(s),
+        Type::ValueOrBlock(s)
+        | Type::Block(s)
+        | Type::Blocks(s)
+        | Type::Entries(s)
+        | Type::BlockItems(s) => Some(s),
         Type::Addresses(kinds) => kinds.iter().find_map(|k| k.block),
         Type::Value | Type::Values | Type::ValueItems | Type::Table(_) => None,
     }
@@ -189,7 +196,8 @@ impl<'s> Audit<'s> {
             let what = What::Key(name);
             audit_entries(line, node, what, &place, &key.args, block_instead, &mut self.errors);
         }
-        if !matches!(key.ty, Type::Values | Type::Blocks(_) | Type::Addresses(_)) {
+        if !matches!(key.ty, Type::Values | Type::Blocks(_) | Type::Entries(_) | Type::Addresses(_))
+        {
             if seen.contains(&name) {
                 let what = if matches!(key.ty, Type::Block(_)) { "configured" } else { "set" };
                 self.errors.push(format!("line {line}: \"{name}\" is already {what} {place}"));
@@ -205,7 +213,7 @@ impl<'s> Audit<'s> {
         match key.ty {
             Type::Addresses(kinds) => self.address(node, line, place, kinds),
             Type::Value | Type::Values => self.value(node, line, name, place),
-            Type::ValueOrBlock(sub) => {
+            Type::ValueOrBlock(sub) | Type::Entries(sub) => {
                 if let Some(children) = node.children() {
                     self.descend(children, sub, name);
                 }

@@ -12,6 +12,29 @@ fn audited(source: &str) -> Result<(), Mismatches> {
     audit(source, &source.parse().unwrap(), &ROOT)
 }
 
+static NEIGHBOR: Section = Section { keys: &[key("via", Type::Value)] };
+
+static ENTRIES: Section = Section {
+    keys: &[with(
+        "neighbor",
+        Type::Entries(&NEIGHBOR),
+        Args { positional: Positional::Exactly(1), properties: &["mode"] },
+    )],
+};
+
+#[test]
+fn an_entry_repeats_and_takes_a_block_or_none() {
+    let audited = |source: &str| audit(source, &source.parse().unwrap(), &ENTRIES);
+    let both = "neighbor \"W1AW\" mode=\"vc\"\nneighbor \"N7LEM\" {\n    via \"RELAY\"\n}\n";
+    assert_eq!(audited(both), Ok(()));
+    assert_eq!(
+        audited("neighbor \"N7LEM\" {\n    vie \"RELAY\"\n}\n"),
+        Err(Mismatches(vec![
+            "line 2: unknown key \"vie\" in neighbor (did you mean \"via\"?)".into()
+        ]))
+    );
+}
+
 #[test]
 fn a_table_takes_the_names_the_operator_gives_each_with_its_values() {
     assert_eq!(audited("peers {\n    \"NJ7P\" \"v22\"\n    \"TM-D710\" \"v20\"\n}\n"), Ok(()));
