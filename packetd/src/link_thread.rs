@@ -657,9 +657,7 @@ impl LinkThread {
             }
             Woke::Circuit(pid, Ok(session::Request::Disconnect(_))) => self.end_circuit(pid),
             Woke::Circuit(pid, Ok(request)) => self.handle_request(request, Writer::Client(pid)),
-            Woke::Circuit(pid, Err(_)) => {
-                self.circuits.remove(&pid);
-            }
+            Woke::Circuit(pid, Err(_)) => self.circuit_gone(pid),
             Woke::Aborted => self.abort(),
             Woke::Session(Err(_)) => self.session_gone(),
             Woke::Owner(owner, Err(_)) => return !self.owner_gone(owner),
@@ -990,7 +988,7 @@ impl LinkThread {
     }
 
     fn end_text(&mut self) {
-        if self.layer3_uses() {
+        if self.others_use() {
             debug!(
                 port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 "text circuit ended; layer 3 keeps the link"
@@ -1088,6 +1086,9 @@ impl LinkThread {
         if self.session.as_ref().is_some_and(session::Attachment::gone) {
             return true;
         }
+        let gone: Vec<ClientPid> =
+            self.circuits.iter().filter(|(_, end)| end.gone()).map(|(&pid, _)| pid).collect();
+        gone.into_iter().for_each(|pid| self.circuit_gone(pid));
         Owner::ALL.into_iter().any(|owner| {
             self.owner(owner).is_some_and(session::Attachment::gone) && self.owner_gone(owner)
         })
@@ -1219,7 +1220,19 @@ impl LinkThread {
 
     fn end_circuit(&mut self, pid: ClientPid) {
         if let Some(end) = self.circuits.remove(&pid) {
-            end.finish(Vec::new(), session::Closed::Normal);
+            end.send_closed(session::Closed::Normal);
+        }
+        self.hang_up_if_unused();
+    }
+
+    fn circuit_gone(&mut self, pid: ClientPid) {
+        self.circuits.remove(&pid);
+        self.hang_up_if_unused();
+    }
+
+    fn hang_up_if_unused(&mut self) {
+        if self.session.is_none() && !self.others_use() && !self.has_owner() {
+            self.hang_up();
         }
     }
 
@@ -1430,7 +1443,7 @@ impl LinkThread {
                 self.session_connected = false;
                 true
             }
-            Err(_) if self.layer3_uses() => {
+            Err(_) if self.others_use() => {
                 // The router, or ROSE, uses this link: it stays, and
                 // the text nobody serves is dropped.
                 warn!(
@@ -1464,7 +1477,11 @@ impl LinkThread {
     /// link: on a link the router uses, the link is worth more than
     /// the text.
     fn text_is_dropped(&self) -> bool {
-        self.session.is_none() && self.layer3_uses()
+        self.session.is_none() && self.others_use()
+    }
+
+    fn others_use(&self) -> bool {
+        self.layer3_uses() || !self.circuits.is_empty()
     }
 
     fn layer3_uses(&self) -> bool {
@@ -1482,7 +1499,7 @@ impl LinkThread {
     }
 
     fn is_unused(&self) -> bool {
-        self.is_up() && self.session.is_none() && self.has_owner() && !self.layer3_uses()
+        self.is_up() && self.session.is_none() && self.has_owner() && !self.others_use()
     }
 
     /// Whether the router or ROSE uses this link.
@@ -1593,7 +1610,7 @@ impl LinkThread {
     /// owner left, the link comes down; whether it did.
     fn owner_gone(&mut self, owner: Owner) -> bool {
         self.owners[owner as usize] = None;
-        if self.session.is_some() || self.an_owner_uses() {
+        if self.session.is_some() || self.an_owner_uses() || !self.circuits.is_empty() {
             return false;
         }
         info!(
@@ -1975,6 +1992,9 @@ impl LinkThread {
         self.leave_if_finished();
         for owned in self.owners.iter_mut().filter_map(Option::take) {
             owned.end.send_closed(why);
+        }
+        for end in std::mem::take(&mut self.circuits).into_values() {
+            end.send_closed(why);
         }
     }
 }

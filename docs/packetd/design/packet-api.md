@@ -920,8 +920,10 @@ when the provider is stopping, or stops that protocol because the
 station's identity has changed.
 
 NET/ROM and ROSE circuits run over a link to a neighbor, which they
-may share with one another and with an AX.25 circuit.  Ending one of
-them does not disconnect a link that others still use.  When the link
+may share with one another and with AX.25 circuits, a text circuit and
+one for each PID an endpoint lists.  Ending one of them does not
+disconnect a link that others still use, and the far end's disconnect
+ends every circuit on the link.  When the link
 itself ends, a NET/ROM circuit carries on over another route if there
 is one.  A circuit that has no other route ends with the reason
 `PORT_DOWN`.

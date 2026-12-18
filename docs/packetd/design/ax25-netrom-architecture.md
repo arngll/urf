@@ -4670,7 +4670,11 @@ acknowledged, and no DISC is sent; one that is aborted, or whose client
 goes, leaves the link up as well.  Layer 3 uses a link while a NET/ROM
 or ROSE circuit's traffic rides it, or while routing keeps it up, as it
 does a link accepted under DP1 and one that INP3 measures.  packetd
-sends DISC when neither a text circuit nor layer 3 uses the link.
+sends DISC when neither a text circuit, nor layer 3, nor the circuit
+of an endpoint that lists a PID uses the link.  A circuit under a
+listed PID that disconnects, or whose client goes, while anything else
+uses its link ends alone and sends no DISC; the last thing on a link
+to end takes the link down with it.
 
 The network layers judge for themselves whether they use a link.  The
 router finishes with one when none of this node's NET/ROM circuits is
@@ -4691,7 +4695,8 @@ link does come down, DISC waits until what was sent has been
 acknowledged, and the router does not count the end as a loss: the
 neighbor keeps its quality, and so do the routes through it.
 
-A far end's DISC or DM ends the link and its text circuit.  NET/ROM
+A far end's DISC or DM ends the link, its text circuit, and every
+circuit under a listed PID on it.  NET/ROM
 circuits riding it are rerouted where a route remains, and end with
 `PORT_DOWN` where none does, as ROSE circuits do.
 
@@ -5112,8 +5117,8 @@ a far end of either kind that a session had joined it, so a caller
 would wait for a greeting that comes only after it speaks.  Text a
 peer sends on such a link it opened is still offered to listeners as
 any link's first text frame.  Text nobody takes on a link the router
-uses is dropped and the link kept; on any other link it still brings
-the link down.
+uses, or a circuit under a listed PID uses, is dropped and the link
+kept; on any other link it still brings the link down.
 
 The sequence number space is shared across all PIDs on a link.
 A slow consumer on any PID blocks the entire link (RNR is per-link,
