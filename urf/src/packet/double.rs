@@ -297,8 +297,8 @@ impl Packet for Double {
         if recorded.refuses(&asked) {
             return Err(crate::wire::status::refused(v1::ErrorReason::InUse, "the name is in use"));
         }
-        let number = recorded.endpoints.len() as u64 + 1;
-        let descriptor = Bytes::copy_from_slice(&number.to_be_bytes());
+        let descriptor = recorded.descriptor(b'e');
+        let number = recorded.number();
         let (events, stream) = mpsc::unbounded_channel();
         recorded.endpoints.push(Feed {
             descriptor: descriptor.clone(),

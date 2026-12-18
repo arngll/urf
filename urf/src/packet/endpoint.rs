@@ -22,8 +22,7 @@ type Arrived<E> = (Held, E);
 
 pub struct Endpoint<B: Binds> {
     arrivals: mpsc::Receiver<Arrived<B::Event>>,
-    held: Held,
-    descriptor: B::Descriptor,
+    current: watch::Receiver<(Held, B::Descriptor)>,
     bound: watch::Receiver<bool>,
 }
 
@@ -47,14 +46,14 @@ impl Handle {
         tokio::spawn(async move {
             match opening.await {
                 Ok((listening, events)) => {
-                    let _ = bound.send(Ok((listening.held.clone(), listening.endpoint.clone())));
+                    let _ = bound.send(Ok(listening.current.subscribe()));
                     listening.run(events).await;
                 }
                 Err(why) => drop(bound.send(Err(why))),
             }
         });
-        let (held, descriptor) = binding.await.unwrap_or_else(|_| Err(Gone::Ended.into()))?;
-        Ok(Endpoint { arrivals, held, descriptor, bound: bound_now })
+        let current = binding.await.unwrap_or_else(|_| Err(Gone::Ended.into()))?;
+        Ok(Endpoint { arrivals, current, bound: bound_now })
     }
 
     pub(super) async fn bound<B: Binds>(
@@ -78,6 +77,7 @@ struct Listening<B: Binds> {
     endpoint: B::Descriptor,
     arrive: mpsc::Sender<Arrived<B::Event>>,
     bound: watch::Sender<bool>,
+    current: watch::Sender<(Held, B::Descriptor)>,
 }
 
 impl<B: Binds> Listening<B> {
@@ -88,7 +88,8 @@ impl<B: Binds> Listening<B> {
         bound: watch::Sender<bool>,
     ) -> Result<(Self, Events<B::Event>), Error> {
         let (held, endpoint) = handle.bound::<B>(&asked).await?;
-        let opened = Self { held, asked, endpoint, arrive, bound };
+        let current = watch::Sender::new((held.clone(), endpoint.clone()));
+        let opened = Self { held, asked, endpoint, arrive, bound, current };
         match opened.events().await {
             Ok(events) => Ok((opened, events)),
             Err(why) => {
@@ -143,6 +144,7 @@ impl<B: Binds> Listening<B> {
         let handle = self.held.handle.clone();
         let bound = retrying().until_ok("binding again", || handle.bound::<B>(&self.asked)).await;
         (self.held, self.endpoint) = bound;
+        self.current.send_replace((self.held.clone(), self.endpoint.clone()));
     }
 
     async fn close(&self) {
@@ -168,9 +170,10 @@ impl Endpoint<arngll::Arngll> {
     }
 
     pub async fn set_groups(&self, groups: Vec<Group>) -> Result<(), Error> {
-        let endpoint = Some(self.descriptor.clone().into());
+        let (held, descriptor) = self.current();
+        let endpoint = Some(descriptor.into());
         let groups: Vec<v1::arngll::Group> = groups.into_iter().map(Into::into).collect();
-        let asked = self.held.ask(|line| async move {
+        let asked = held.ask(|line| async move {
             PacketClient::new(line).set_groups(v1::SetGroupsRequest { endpoint, groups }).await
         });
         asked.await.map(drop)
@@ -180,6 +183,10 @@ impl Endpoint<arngll::Arngll> {
 impl<B: Binds> Endpoint<B> {
     pub fn bound(&self) -> watch::Receiver<bool> {
         self.bound.clone()
+    }
+
+    pub(super) fn current(&self) -> (Held, B::Descriptor) {
+        self.current.borrow().clone()
     }
 }
 

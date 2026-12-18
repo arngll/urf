@@ -52,10 +52,14 @@ pub enum Step<P: Calls> {
 struct Source<P: Calls> {
     held: Held,
     endpoint: Endpoint<P>,
+    owned: bool,
 }
 
 impl<P: Calls> Drop for Source<P> {
     fn drop(&mut self) {
+        if !self.owned {
+            return;
+        }
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let (held, endpoint) = (self.held.clone(), self.endpoint.clone());
             runtime.spawn(async move { held.close::<P>(endpoint).await });
@@ -127,10 +131,22 @@ impl Handle {
     async fn place<P: Calls>(self, from: P::Name, dial: P::Dial) -> Result<Dialing<P>, Error> {
         let asked = Bind { name: from, backlog: None, answer_time: None };
         let (held, endpoint) = self.bound::<P>(&asked).await?;
-        let source = Source { held, endpoint };
-        let request = ConnectRequest { endpoint: source.endpoint.clone(), dial };
-        let events = source.held.ask(|line| P::connect(line, request)).await?;
-        Ok(Dialing { placed: Some(Placed { events, dialed: None, source }) })
+        Source { held, endpoint, owned: true }.dial(dial).await
+    }
+}
+
+impl<P: Calls> super::Endpoint<P> {
+    pub async fn dial(&self, dial: P::Dial) -> Result<Dialing<P>, Error> {
+        let (held, endpoint) = self.current();
+        Source { held, endpoint, owned: false }.dial(dial).await
+    }
+}
+
+impl<P: Calls> Source<P> {
+    async fn dial(self, dial: P::Dial) -> Result<Dialing<P>, Error> {
+        let request = ConnectRequest { endpoint: self.endpoint.clone(), dial };
+        let events = self.held.ask(|line| P::connect(line, request)).await?;
+        Ok(Dialing { placed: Some(Placed { events, dialed: None, source: self }) })
     }
 }
 
