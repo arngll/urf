@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 pub mod arp;
+pub mod igmp;
 pub mod ip;
 pub mod layer3;
 pub mod netrom;

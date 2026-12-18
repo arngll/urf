@@ -128,6 +128,10 @@
     "round_trip": "urf codec::arp::tests::arngll_form::a_packet_parses_to_what_encoded_it",
     "never_panics": "urf codec::arp::tests::arngll_form::no_input_panics"
   },
+  "urf/src/codec/igmp.rs::parse": {
+    "decode_only": "ipgated reads the reports the kernel writes and writes none",
+    "never_panics": "urf codec::igmp::tests::any_octets_parse_or_are_refused"
+  },
   "urf/src/codec/station.rs::WireId": {
     "round_trip": "urf codec::station::tests::properties::a_subfield_decodes_to_what_encoded_it",
     "never_panics": "urf codec::station::tests::properties::any_seven_bytes_decode_or_are_refused"
