@@ -106,3 +106,14 @@ async fn the_kernel_says_the_next_hop_and_the_devices_addresses() {
     fib.changed(changes.next().await.unwrap());
     assert_eq!(fib.next_hop(FAR).await.unwrap(), FAR);
 }
+
+#[test]
+fn a_limited_multicast_or_subnet_directed_broadcast_is_a_broadcast() {
+    let ours = [Address { address: Ipv4Addr::new(44, 0, 0, 1), prefix: 24 }];
+    assert!(broadcast(Ipv4Addr::BROADCAST, &ours));
+    assert!(broadcast(Ipv4Addr::new(224, 0, 0, 1), &ours));
+    assert!(broadcast(Ipv4Addr::new(239, 255, 255, 250), &ours));
+    assert!(broadcast(Ipv4Addr::new(44, 0, 0, 255), &ours));
+    assert!(!broadcast(Ipv4Addr::new(44, 0, 0, 9), &ours));
+    assert!(!broadcast(Ipv4Addr::new(44, 0, 1, 255), &ours));
+}
