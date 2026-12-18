@@ -349,3 +349,107 @@ fn a_packet_crosses_the_ether_from_one_interface_to_the_other() {
         assert_eq!(written(&there.kernel).await, vec![packet(W1AW_AT)]);
     });
 }
+
+fn in_vc_mode(mut interface: config::Interface) -> config::Interface {
+    let config::Link::Ax25(ax25) = &mut interface.link;
+    let via = config::Path::new(vec![]).unwrap();
+    ax25.neighbors.insert(id("W1AW-5"), config::Neighbor { mode: Some(Mode::Vc), via });
+    ax25.arp.insert(W1AW_AT, id("W1AW-5"));
+    interface
+}
+
+fn established() -> wire::Established {
+    wire::Established {
+        remote: id("W1AW-5"),
+        local: id("KZ2X-7"),
+        via: wire::Path::new(vec![]).unwrap(),
+        effective: wire::Effective {
+            version: Some(wire::Version::V2_0),
+            modulus: None,
+            window: 4,
+            n1: 256,
+            paclen: 256,
+            pid: 0xCC,
+            compression: false,
+        },
+        largest_packet: 32_639,
+        link: urf::wire::link::Link {
+            port: vhf(),
+            medium: urf::wire::link::Medium::Wire,
+            bit_rate: 1200,
+            largest_frame: 256,
+        },
+    }
+}
+
+async fn on_a_circuit(recorder: &Recorder, running: &Running) {
+    running.kernel.sends(packet(W1AW_AT));
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    until(|| (recorder.written(0) == [packet(W1AW_AT)]).then_some(())).await;
+}
+
+#[tokio::test]
+async fn a_packet_for_a_vc_neighbor_connects_and_goes_on_the_circuit() {
+    let (running, recorder) = attached(in_vc_mode(interface("KZ2X-7", "ax0", vhf()))).await;
+    recorder.circuits_as(Some(established()));
+    on_a_circuit(&recorder, &running).await;
+    running.kernel.sends(packet(W1AW_AT));
+    until(|| (recorder.written(0).len() == 2).then_some(())).await;
+    assert_eq!(recorder.connects().len(), 1);
+    assert_eq!(recorder.sent(), vec![]);
+}
+
+#[tokio::test]
+async fn a_failed_call_writes_host_unreachable_and_counts() {
+    let (running, recorder) = attached(in_vc_mode(interface("KZ2X-7", "ax0", vhf()))).await;
+    recorder.circuits_as(None);
+    running.kernel.sends(packet(W1AW_AT));
+    let unreachable = urf::codec::ip::host_unreachable(HERE, &packet(W1AW_AT)).unwrap();
+    assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
+    assert_eq!(running.handle.counts().await, Some(Counts { unreachable: 1, ..Counts::default() }));
+}
+
+#[tokio::test]
+async fn an_idle_circuit_is_disconnected_after_five_minutes() {
+    let (running, recorder) = attached(in_vc_mode(interface("KZ2X-7", "ax0", vhf()))).await;
+    recorder.circuits_as(Some(established()));
+    on_a_circuit(&recorder, &running).await;
+    running.clock.step(Duration::from_secs(299));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(recorder.disconnects(0), 0);
+    running.clock.step(Duration::from_secs(1));
+    until(|| (recorder.disconnects(0) == 1).then_some(())).await;
+}
+
+#[tokio::test]
+async fn a_ring_under_0xcc_delivers_to_the_device() {
+    let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
+    recorder.circuits_as(Some(established()));
+    let caller = wire::Caller {
+        remote: id("W1AW-5"),
+        local: id("KZ2X-7"),
+        via: wire::Path::new(vec![]).unwrap(),
+        link: established().link,
+        version: Some(wire::Version::V2_0),
+        rides_link: true,
+        pid: ClientPid::IP,
+    };
+    recorder.rings(0, caller);
+    until(|| (recorder.answers().len() == 1).then_some(())).await;
+    recorder.send_on(0, packet(HERE));
+    assert_eq!(written(&running.kernel).await, vec![packet(HERE)]);
+}
+
+#[tokio::test]
+async fn losing_the_endpoints_drops_every_circuit_so_the_next_packet_calls_again() {
+    let (running, recorder) = attached(in_vc_mode(interface("KZ2X-7", "ax0", vhf()))).await;
+    recorder.circuits_as(Some(established()));
+    on_a_circuit(&recorder, &running).await;
+    recorder.refuse_binds_at(vec![id("KZ2X-7").into()]);
+    recorder.end_registration();
+    until(|| (running.kernel.carriers() == [false, true, false]).then_some(())).await;
+    recorder.refuse_binds_at(vec![]);
+    until(|| (running.kernel.carriers() == [false, true, false, true]).then_some(())).await;
+    running.kernel.sends(packet(W1AW_AT));
+    until(|| (recorder.connects().len() == 2).then_some(())).await;
+}
