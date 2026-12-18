@@ -3512,3 +3512,104 @@ fn a_text_circuits_release_keeps_what_a_pid_circuit_wrote() {
     let frame = sent(&port_rx, "the PID circuit's write");
     assert_eq!((frame.pid(), &frame.info()[..]), (Some(Pid::from(0xCC)), &b"reply"[..]));
 }
+
+fn is_disc(control: &ControlField) -> bool {
+    matches!(control, ControlField::U { kind: UnnumberedKind::Disc, .. })
+}
+
+fn rest(session: &mut session::Session) -> Vec<Received> {
+    std::iter::from_fn(|| session.try_recv()).collect()
+}
+
+fn link_with_a_pid_circuit()
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    port_rx.try_recv().expect("UA for the SABM");
+    let calls = listing_at_nj7p(&lt, &[0xCC]);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::from(0xCC), b"ip"));
+    let (_, mut circuit) = rung_under(&calls);
+    assert_eq!(rest(&mut circuit), vec![up(), ip_data(b"ip")]);
+    let _ = controls(&port_rx);
+    (lt, frame_tx, port_rx, circuit)
+}
+
+#[test]
+fn a_text_circuit_that_disconnects_leaves_the_link_to_a_pid_circuit() {
+    let (mut lt, frame_tx, port_rx, text) = connected_with_session();
+    let calls = listing_at_nj7p(&lt, &[0xCC]);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::from(0xCC), b"ip"));
+    let (_, mut circuit) = rung_under(&calls);
+    let (mut text_reader, text) = text.split();
+    text.disconnect().unwrap();
+    step_now(&mut lt);
+    assert!(!controls(&port_rx).iter().any(is_disc));
+    assert_eq!(rest(&mut circuit), vec![up(), ip_data(b"ip")]);
+    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::from(0xCC), b"more"));
+    assert_eq!(rest(&mut circuit), vec![ip_data(b"more")]);
+    let closed = std::iter::from_fn(|| text_reader.try_recv().ok().flatten()).last();
+    assert_eq!(closed, Some(Received::Closed(Closed::Normal)));
+}
+
+#[test]
+fn a_pid_circuit_that_disconnects_leaves_the_link_to_text() {
+    let (mut lt, frame_tx, port_rx, mut text) = connected_with_session();
+    assert_eq!(text.try_recv(), Some(up()));
+    let calls = listing_at_nj7p(&lt, &[0xCC]);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::from(0xCC), b"ip"));
+    let (_, circuit) = rung_under(&calls);
+    let (_reader, circuit) = circuit.split();
+    circuit.disconnect().unwrap();
+    step_now(&mut lt);
+    assert!(!controls(&port_rx).iter().any(is_disc));
+    deliver(&mut lt, &frame_tx, &i_frame(1, b"hi"));
+    let text_data = Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"hi") };
+    assert_eq!(text.try_recv(), Some(text_data));
+}
+
+#[test]
+fn the_link_ends_when_its_last_circuit_does() {
+    let (mut lt, _frame_tx, port_rx, circuit) = link_with_a_pid_circuit();
+    let (_reader, circuit) = circuit.split();
+    circuit.disconnect().unwrap();
+    step_now(&mut lt);
+    assert!(controls(&port_rx).iter().any(is_disc));
+}
+
+#[test]
+fn a_pid_circuit_whose_client_has_gone_is_noticed_and_the_link_ends_when_it_was_the_last() {
+    let (mut lt, _frame_tx, port_rx, circuit) = link_with_a_pid_circuit();
+    drop(circuit);
+    step_now(&mut lt);
+    assert!(controls(&port_rx).iter().any(is_disc));
+}
+
+#[test]
+fn a_far_ends_disc_ends_every_circuit_on_the_link() {
+    let (mut lt, frame_tx, _port_rx, mut text) = connected_with_session();
+    let calls = listing_at_nj7p(&lt, &[0xCC]);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::from(0xCC), b"ip"));
+    let (_, mut circuit) = rung_under(&calls);
+    deliver(&mut lt, &frame_tx, &disc_frame());
+    assert_eq!(rest(&mut text).last(), Some(&Received::Closed(Closed::Normal)));
+    assert_eq!(rest(&mut circuit).last(), Some(&Received::Closed(Closed::Normal)));
+}
+
+#[test]
+fn data_on_a_pid_circuit_keeps_the_link_from_the_kill_timer() {
+    let (mut lt, frame_tx, _port_rx, _circuit) = link_with_a_pid_circuit();
+    let later = Instant::now() + Duration::from_secs(590);
+    frame_tx.send(&i_frame_with(1, Pid::from(0xCC), b"ip")).unwrap();
+    let woke = lt.wait(Duration::ZERO);
+    assert!(lt.step(woke, later));
+    assert_eq!(lt.timing.last_data, Some(later));
+}
+
+#[test]
+fn text_nobody_takes_on_a_link_a_pid_circuit_uses_is_dropped_and_the_link_stays() {
+    let (mut lt, frame_tx, port_rx, mut circuit) = link_with_a_pid_circuit();
+    deliver(&mut lt, &frame_tx, &i_frame(1, b"N7LEM node\r"));
+    assert!(!controls(&port_rx).iter().any(is_disc));
+    deliver(&mut lt, &frame_tx, &i_frame_with(2, Pid::from(0xCC), b"more"));
+    assert_eq!(rest(&mut circuit), vec![ip_data(b"more")]);
+}
