@@ -268,6 +268,7 @@ proptest! {
         };
         let mut fixed = fixed.to_vec();
         fixed[0] = kind;
+        fixed[2..4].fill(0);
         let link = [&[1, 1][..], &N6DRC_MAC].concat();
         let other = [&[14, 1][..], &nonce].concat();
         let options = if first { [link, other].concat() } else { [other, link].concat() };

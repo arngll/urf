@@ -116,7 +116,13 @@ fn the_kernels_arp_goes_out_in_the_links_form_and_comes_back_in_ethernets() {
         target_hardware: None,
         target: std::net::Ipv4Addr::new(44, 0, 0, 2),
     };
-    let on_air = arp::Packet { sender_hardware: ham("N6DRC"), target_hardware: None, ..asked };
+    let on_air = arp::Packet {
+        operation: arp::Operation::Request,
+        sender_hardware: ham("N6DRC"),
+        sender: asked.sender,
+        target_hardware: None,
+        target: asked.target,
+    };
     assert_eq!(to_link(&stations, &asked), Some(on_air));
     let told = arp::Packet {
         operation: arp::Operation::Reply,
@@ -125,8 +131,13 @@ fn the_kernels_arp_goes_out_in_the_links_form_and_comes_back_in_ethernets() {
         target_hardware: Some(ham("N6DRC")),
         target: asked.sender,
     };
-    let written =
-        arp::Packet { sender_hardware: W1AW_MAC.0, target_hardware: Some(N6DRC_MAC.0), ..told };
+    let written = arp::Packet {
+        operation: arp::Operation::Reply,
+        sender_hardware: W1AW_MAC.0,
+        sender: told.sender,
+        target_hardware: Some(N6DRC_MAC.0),
+        target: told.target,
+    };
     assert_eq!(to_ethernet(&mut stations, &told), written);
     let stranger = arp::Packet { sender_hardware: [0x06, 0, 0, 0, 0, 9], ..asked };
     assert_eq!(to_link(&stations, &stranger), None);

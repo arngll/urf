@@ -18,6 +18,8 @@ const PROTOCOL: u8 = 4;
 const ARNGLL: u16 = 0x2201;
 const IPV4: u16 = 0x0800;
 const HAM: u8 = 8;
+const ETHERNET: u16 = 1;
+const MAC: u8 = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -86,6 +88,32 @@ pub fn parse_arngll(bytes: &[u8]) -> Result<Packet<Address>, Error> {
     let target_hardware = ham(input)?;
     let target = address(input)?;
     Ok(Packet { operation: operation.into(), sender_hardware, sender, target_hardware, target })
+}
+
+pub fn parse_ethernet(bytes: &[u8]) -> Result<Packet<[u8; 6]>, Error> {
+    let input = &mut Input::new(bytes);
+    header(input, ETHERNET, IPV4, MAC)?;
+    let operation = binary::be_u16.parse_next(input)?;
+    let sender_hardware: [u8; MAC as usize] = wire::array(input)?;
+    let sender = address(input)?;
+    let target_hardware: [u8; MAC as usize] = wire::array(input)?;
+    let target = address(input)?;
+    let target_hardware = (target_hardware != [0; MAC as usize]).then_some(target_hardware);
+    Ok(Packet { operation: operation.into(), sender_hardware, sender, target_hardware, target })
+}
+
+pub fn encode_ethernet(packet: &Packet<[u8; 6]>) -> Vec<u8> {
+    let header = [&ETHERNET.to_be_bytes()[..], &IPV4.to_be_bytes(), &[MAC, PROTOCOL]].concat();
+    let target_hardware = packet.target_hardware.unwrap_or([0; MAC as usize]);
+    [
+        &header[..],
+        &u16::from(packet.operation).to_be_bytes(),
+        &packet.sender_hardware,
+        &packet.sender.octets(),
+        &target_hardware,
+        &packet.target.octets(),
+    ]
+    .concat()
 }
 
 fn ham(input: &mut Input<'_>) -> Result<Option<Address>, Error> {

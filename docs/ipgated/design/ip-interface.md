@@ -734,9 +734,19 @@ solicit for it.
 
 Going out, the Ethernet destination names the station, a broadcast or
 multicast destination maps as on a TUN device, and the frame's type
-chooses the PID or protocol.  ARP packets and the link-layer options
-of neighbor discovery are rewritten between Ethernet's form and the
-link's, both ways.  `resolve` keeps no table of its own in this mode
+chooses the PID or protocol.  ARP packets are rewritten between
+Ethernet's form and the link's, both ways.  So are the link-layer
+address options of router solicitations and advertisements, neighbor
+solicitations and advertisements, and redirects, between Ethernet's six
+octets and the sixteen that hold a HAM-64 address, as the owner chose
+for all five; every other option, such as the nonce of duplicate
+address detection, is kept, and the payload length and checksum are
+made good.  An option naming an Ethernet address that is no known
+station is dropped.  On a TUN device, which has no link-layer address,
+the sixteen-octet options of router solicitations, advertisements and
+redirects heard on the air are taken out before the packet is written,
+since Linux drops a router advertisement whose option is not the
+length its device expects.  `resolve` keeps no table of its own in this mode
 and `fib` is idle; the neighbor entries of the configuration still
 give a station its digipeaters, relay and mode.  On a NET/ROM or ROSE
 interface nothing goes on the air to resolve an address, so ipgated

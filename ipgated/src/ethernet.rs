@@ -4,11 +4,77 @@
 
 use std::collections::BTreeMap;
 
+use urf::codec::nd::{self, LinkLayer};
 use urf::types::arngll::{self, Eui48, HamAddr};
-use urf::types::{rose, station};
+use urf::types::{arp, rose, station};
 
 const ASSIGNED: u8 = 0x06;
 const GROUP_BIT: u8 = 0x01;
+const HEADER: usize = 14;
+const IPV4: u16 = 0x0800;
+const ARP: u16 = 0x0806;
+const IPV6: u16 = 0x86DD;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Ipv4,
+    Arp,
+    Ipv6,
+}
+
+impl Kind {
+    fn of(number: u16) -> Option<Self> {
+        match number {
+            IPV4 => Some(Self::Ipv4),
+            ARP => Some(Self::Arp),
+            IPV6 => Some(Self::Ipv6),
+            _ => None,
+        }
+    }
+
+    fn number(self) -> u16 {
+        match self {
+            Self::Ipv4 => IPV4,
+            Self::Arp => ARP,
+            Self::Ipv6 => IPV6,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Frame<'a> {
+    pub(crate) destination: Address,
+    pub(crate) source: Address,
+    pub(crate) kind: Kind,
+    pub(crate) payload: &'a [u8],
+}
+
+impl<'a> Frame<'a> {
+    pub(crate) fn read(bytes: &'a [u8]) -> Option<Self> {
+        let (header, payload) = bytes.split_first_chunk::<HEADER>()?;
+        let [d0, d1, d2, d3, d4, d5, s0, s1, s2, s3, s4, s5, k0, k1] = *header;
+        let kind = Kind::of(u16::from_be_bytes([k0, k1]))?;
+        let (destination, source) =
+            (Address([d0, d1, d2, d3, d4, d5]), Address([s0, s1, s2, s3, s4, s5]));
+        Some(Self { destination, source, kind, payload })
+    }
+
+    pub(crate) fn write(
+        destination: Address,
+        source: Address,
+        kind: Kind,
+        payload: &[u8],
+    ) -> Vec<u8> {
+        [&destination.0[..], &source.0, &kind.number().to_be_bytes(), payload].concat()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Bound<S> {
+    Station(S),
+    Everyone,
+    Nobody,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Address(pub(crate) [u8; 6]);
@@ -86,12 +152,60 @@ impl<S: Station> Addresses<S> {
         address
     }
 
+    pub(crate) fn bound(&self, destination: Address) -> Bound<S> {
+        if destination.is_group() {
+            return Bound::Everyone;
+        }
+        self.station(destination).map_or(Bound::Nobody, Bound::Station)
+    }
+
     pub(crate) fn station(&self, address: Address) -> Option<S> {
         if let Some(&station) = self.named.get(&address) {
             return Some(station);
         }
         S::from_form(Eui48::from(address.0))
     }
+}
+
+pub(crate) fn to_link<S: Station>(
+    stations: &Addresses<S>,
+    packet: &arp::Packet<[u8; 6]>,
+) -> Option<arp::Packet<S>> {
+    let sender_hardware = stations.station(Address(packet.sender_hardware))?;
+    let target_hardware =
+        packet.target_hardware.and_then(|target| stations.station(Address(target)));
+    let arp::Packet { operation, sender, target, .. } = *packet;
+    Some(arp::Packet { operation, sender_hardware, sender, target_hardware, target })
+}
+
+pub(crate) fn to_ethernet<S: Station>(
+    stations: &mut Addresses<S>,
+    packet: &arp::Packet<S>,
+) -> arp::Packet<[u8; 6]> {
+    let sender_hardware = stations.of(packet.sender_hardware).0;
+    let target_hardware = packet.target_hardware.map(|target| stations.of(target).0);
+    let arp::Packet { operation, sender, target, .. } = *packet;
+    arp::Packet { operation, sender_hardware, sender, target_hardware, target }
+}
+
+pub(crate) fn relinked_to_link(
+    stations: &Addresses<arngll::Address>,
+    packet: &[u8],
+) -> Result<Vec<u8>, nd::Error> {
+    nd::relink(packet, |link| match link {
+        LinkLayer::Ethernet(mac) => stations.station(Address(mac)).map(LinkLayer::Station),
+        LinkLayer::Station(_) => Some(link),
+    })
+}
+
+pub(crate) fn relinked_to_ethernet(
+    stations: &mut Addresses<arngll::Address>,
+    packet: &[u8],
+) -> Result<Vec<u8>, nd::Error> {
+    nd::relink(packet, |link| match link {
+        LinkLayer::Station(station) => Some(LinkLayer::Ethernet(stations.of(station).0)),
+        LinkLayer::Ethernet(_) => Some(link),
+    })
 }
 
 pub(crate) fn own(link: &crate::config::Link) -> Address {
