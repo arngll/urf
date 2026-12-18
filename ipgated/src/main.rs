@@ -13,6 +13,7 @@ mod lines;
 mod netrom;
 mod resolve;
 mod rose;
+mod sixlowpan;
 
 use anyhow::Context;
 

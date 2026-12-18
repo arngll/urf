@@ -35,7 +35,7 @@ fn with(packet: &[u8], at: usize, octet: u8) -> Vec<u8> {
     changed
 }
 
-fn header(src: &str, dst: &str, next: u8, payload: usize) -> Vec<u8> {
+fn bare(src: &str, dst: &str, next: u8, payload: usize) -> Vec<u8> {
     let length = u16::try_from(payload).unwrap().to_be_bytes();
     let mut bytes = vec![0x60, 0, 0, 0, length[0], length[1], next, 64];
     bytes.extend_from_slice(&at(src).octets());
@@ -65,14 +65,14 @@ fn a_packet_is_written_as_it_is_read() {
 #[test]
 fn extension_headers_are_walked_to_the_upper_layer() {
     let mld = [0x8F, 0x00, 0x12, 0x34, 0x00, 0x00, 0x00, 0x00];
-    let mut packet = header("fe80::1", "ff02::16", 0, 16);
+    let mut packet = bare("fe80::1", "ff02::16", 0, 16);
     packet[7] = 1;
     packet.extend_from_slice(&[0x3A, 0x00, 0x05, 0x02, 0x00, 0x00, 0x01, 0x00]);
     packet.extend_from_slice(&mld);
     let read = parse(&packet).unwrap();
     assert_eq!((read.protocol, read.hop_limit, read.upper), (58, 1, &mld[..]));
 
-    let mut chained = header("fe80::1", "fe80::2", 60, 32);
+    let mut chained = bare("fe80::1", "fe80::2", 60, 32);
     chained.extend_from_slice(&[43, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     chained.extend_from_slice(&[17, 0, 0, 0, 0, 0, 0, 0]);
     chained.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0]);
@@ -82,12 +82,12 @@ fn extension_headers_are_walked_to_the_upper_layer() {
 
 #[test]
 fn a_first_fragment_is_walked_and_a_later_one_is_not() {
-    let mut first = header("2001:db8::5", "2001:db8::9", 44, 12);
+    let mut first = bare("2001:db8::5", "2001:db8::9", 44, 12);
     first.extend_from_slice(&[17, 0, 0x00, 0x01, 0, 0, 0, 7, 1, 2, 3, 4]);
     let read = parse(&first).unwrap();
     assert_eq!((read.protocol, read.upper), (17, &[1u8, 2, 3, 4][..]));
 
-    let mut later = header("2001:db8::5", "2001:db8::9", 44, 12);
+    let mut later = bare("2001:db8::5", "2001:db8::9", 44, 12);
     later.extend_from_slice(&[17, 0, 0x00, 0x08, 0, 0, 0, 7, 1, 2, 3, 4]);
     let read = parse(&later).unwrap();
     assert_eq!((read.protocol, read.upper.len()), (44, 12));
@@ -105,7 +105,7 @@ fn what_is_no_ipv6_packet_is_refused() {
     assert_eq!(parse(&with(&INVOKING, 0, 0x45)), Err(Error::Version(4)));
     assert_eq!(parse(&INVOKING[..39]), Err(Error::TooShort(39)));
     assert_eq!(parse(&INVOKING[..51]), Err(Error::TooShort(51)));
-    let mut cut = header("fe80::1", "ff02::16", 0, 4);
+    let mut cut = bare("fe80::1", "ff02::16", 0, 4);
     cut.extend_from_slice(&[0x3A, 0x00, 0x05, 0x02]);
     assert_eq!(parse(&cut), Err(Error::TooShort(44)));
 }
@@ -170,6 +170,69 @@ proptest! {
             let read = parse(&error).unwrap();
             prop_assert_eq!((read.protocol, &read.upper[..2]), (58, &[1u8, 3][..]));
             prop_assert!(read.sums());
+        }
+    }
+}
+
+const FLOWING: [u8; 48] = [
+    0x6B, 0x8A, 0xBC, 0xDE, 0x00, 0x08, 0x00, 0x01, 0xFE, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xFF, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x3A, 0x00, 0x05, 0x02, 0x00, 0x00, 0x01, 0x00,
+];
+
+fn flowing() -> Header {
+    Header {
+        traffic_class: 0xB8,
+        flow_label: FlowLabel::new(0xA_BCDE).unwrap(),
+        next_header: 0,
+        hop_limit: 1,
+        src: at("fe80::1"),
+        dst: at("ff02::16"),
+    }
+}
+
+#[test]
+fn the_fixed_header_is_read_with_its_class_label_and_next_header() {
+    assert_eq!(header(&FLOWING), Ok((flowing(), &FLOWING[40..])));
+    assert_eq!(write_header(&flowing(), &FLOWING[40..]), FLOWING);
+}
+
+#[test]
+fn a_flow_label_is_twenty_bits() {
+    assert_eq!(FlowLabel::new(0xF_FFFF).map(FlowLabel::get), Some(0xF_FFFF));
+    assert_eq!(FlowLabel::new(0x10_0000), None);
+}
+
+#[test]
+fn what_has_no_fixed_header_is_refused() {
+    assert_eq!(header(&with(&FLOWING, 0, 0x4B)), Err(Error::Version(4)));
+    assert_eq!(header(&FLOWING[..47]), Err(Error::TooShort(47)));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn a_fixed_header_parses_back(
+        traffic_class in any::<u8>(),
+        label in 0..0x10_0000u32,
+        next_header in any::<u8>(),
+        hop_limit in any::<u8>(),
+        src in any::<u128>(),
+        dst in any::<u128>(),
+        payload in proptest::collection::vec(any::<u8>(), 0..300),
+    ) {
+        let flow_label = FlowLabel::new(label).unwrap();
+        let (src, dst) = (Ipv6Addr::from(src), Ipv6Addr::from(dst));
+        let fixed = Header { traffic_class, flow_label, next_header, hop_limit, src, dst };
+        let bytes = write_header(&fixed, &payload);
+        prop_assert_eq!(header(&bytes), Ok((fixed, &payload[..])));
+    }
+
+    #[test]
+    fn any_bytes_have_a_fixed_header_or_are_refused(bytes in proptest::collection::vec(any::<u8>(), 0..120)) {
+        if let Ok((fixed, payload)) = header(&bytes) {
+            prop_assert_eq!(write_header(&fixed, payload), bytes[..40 + payload.len()].to_vec());
         }
     }
 }
