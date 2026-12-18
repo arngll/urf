@@ -2,7 +2,7 @@
 
 use packet_api::v1;
 use packet_api::v1::packet_client::PacketClient;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_stream::StreamExt;
 
 use super::circuit::Circuit;
@@ -24,6 +24,7 @@ pub struct Endpoint<B: Binds> {
     arrivals: mpsc::Receiver<Arrived<B::Event>>,
     held: Held,
     descriptor: B::Descriptor,
+    bound: watch::Receiver<bool>,
 }
 
 #[derive(Debug)]
@@ -41,7 +42,8 @@ impl Handle {
     pub async fn bind<B: Binds>(&self, asked: B::Bind) -> Result<Endpoint<B>, Error> {
         let (arrive, arrivals) = mpsc::channel(ARRIVALS);
         let (bound, binding) = oneshot::channel();
-        let opening = Listening::<B>::open(self.clone(), asked, arrive);
+        let (binds, bound_now) = watch::channel(true);
+        let opening = Listening::<B>::open(self.clone(), asked, arrive, binds);
         tokio::spawn(async move {
             match opening.await {
                 Ok((listening, events)) => {
@@ -52,7 +54,7 @@ impl Handle {
             }
         });
         let (held, descriptor) = binding.await.unwrap_or_else(|_| Err(Gone::Ended.into()))?;
-        Ok(Endpoint { arrivals, held, descriptor })
+        Ok(Endpoint { arrivals, held, descriptor, bound: bound_now })
     }
 
     pub(super) async fn bound<B: Binds>(
@@ -75,6 +77,7 @@ struct Listening<B: Binds> {
     asked: B::Bind,
     endpoint: B::Descriptor,
     arrive: mpsc::Sender<Arrived<B::Event>>,
+    bound: watch::Sender<bool>,
 }
 
 impl<B: Binds> Listening<B> {
@@ -82,9 +85,10 @@ impl<B: Binds> Listening<B> {
         handle: Handle,
         asked: B::Bind,
         arrive: mpsc::Sender<Arrived<B::Event>>,
+        bound: watch::Sender<bool>,
     ) -> Result<(Self, Events<B::Event>), Error> {
         let (held, endpoint) = handle.bound::<B>(&asked).await?;
-        let opened = Self { held, asked, endpoint, arrive };
+        let opened = Self { held, asked, endpoint, arrive, bound };
         match opened.events().await {
             Ok(events) => Ok((opened, events)),
             Err(why) => {
@@ -115,8 +119,10 @@ impl<B: Binds> Listening<B> {
                 Err(why) => why,
             };
             ::log::debug!("an endpoint is gone: {why}");
+            self.bound.send_replace(false);
             self.bind().await;
             opened = self.events().await;
+            self.bound.send_replace(opened.is_ok());
         }
     }
 
@@ -168,6 +174,12 @@ impl Endpoint<arngll::Arngll> {
             PacketClient::new(line).set_groups(v1::SetGroupsRequest { endpoint, groups }).await
         });
         asked.await.map(drop)
+    }
+}
+
+impl<B: Binds> Endpoint<B> {
+    pub fn bound(&self) -> watch::Receiver<bool> {
+        self.bound.clone()
     }
 }
 
