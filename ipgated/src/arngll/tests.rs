@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: ISC
+
+use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
+use std::time::Duration;
+
+use bytes::Bytes;
+use packet_api::v1;
+use urf::packet::double::{Double, Recorder, serve_at};
+use urf::types::arngll::{Address, Group, Protocol};
+use urf::types::arp::{Operation, Packet};
+use urf::types::port;
+use urf::wire::arngll::{self as wire, Destination, Protocols};
+
+use super::*;
+use crate::config;
+
+fn uhf() -> port::Name {
+    port::Name::parse("uhf").unwrap()
+}
+
+fn ham(text: &str) -> Address {
+    Address::parse(text).unwrap()
+}
+
+fn interface() -> config::Arngll {
+    config::Arngll {
+        port: uhf(),
+        address: ham("N6DRC"),
+        family: config::Family::Ipv4,
+        neighbors: BTreeMap::from([(ham("NA1SS"), ham("K1RLY"))]),
+    }
+}
+
+async fn side() -> (Side, Recorder) {
+    let (double, recorder) = Double::recording();
+    let address = serve_at(double).await;
+    let handle =
+        urf::packet::Handle::register(urf::dial::dial(&address).await.unwrap()).await.unwrap();
+    (Side::bind(handle, interface()).await.unwrap(), recorder)
+}
+
+async fn next(side: &mut Side) -> Heard {
+    tokio::time::timeout(Duration::from_secs(5), side.next()).await.unwrap().unwrap()
+}
+
+async fn sent(recorder: &Recorder, count: usize) -> Vec<v1::SendPktRequest> {
+    let sent = async {
+        while recorder.sent().len() < count {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        recorder.sent()
+    };
+    tokio::time::timeout(Duration::from_secs(5), sent).await.unwrap()
+}
+
+fn ipv4(to: Ipv4Addr) -> Bytes {
+    let mut bytes = vec![0x45, 0, 0, 0x1D, 0, 1, 0, 0, 0x40, 0x11, 0, 0, 44, 0, 0, 1];
+    bytes.extend_from_slice(&to.octets());
+    bytes.extend_from_slice(&[0x30, 0x39, 0x00, 0x35, 0x00, 0x09, 0x00, 0x00, b'x']);
+    Bytes::from(bytes)
+}
+
+fn packet(
+    destination: Destination,
+    relay: Option<Address>,
+    acknowledge: bool,
+    payload: Bytes,
+) -> v1::SendPktRequest {
+    let send = wire::Send {
+        port: uhf(),
+        source: ham("N6DRC"),
+        destination,
+        relay,
+        acknowledge: Some(acknowledge),
+        payload,
+        mode: None,
+        protocol: Protocol::new(4),
+    };
+    v1::SendPktRequest { packet: Some(v1::send_pkt_request::Packet::Arngll(send.into())) }
+}
+
+#[tokio::test]
+async fn the_endpoint_lists_protocol_4_and_the_all_hosts_group() {
+    let (_side, recorder) = side().await;
+    let name = wire::Name {
+        address: ham("N6DRC"),
+        port: uhf(),
+        groups: vec![Group::Ipv4([0, 0, 1])],
+        protocols: Protocols::new([Protocol::new(4).unwrap()]),
+    };
+    let asked = v1::BindRequest {
+        protocol: Some(v1::bind_request::Protocol::Arngll(wire::Bind { name }.into())),
+    };
+    assert_eq!(recorder.binds(), vec![asked]);
+}
+
+#[tokio::test]
+async fn a_packet_for_a_station_goes_through_its_relay_asking_acknowledgment() {
+    let (side, recorder) = side().await;
+    let to = ipv4(Ipv4Addr::new(44, 0, 0, 2));
+    assert_eq!(side.send(ham("NA1SS"), to.clone()), Ok(()));
+    let expected = packet(Destination::Station(ham("NA1SS")), Some(ham("K1RLY")), true, to);
+    assert_eq!(sent(&recorder, 1).await, vec![expected]);
+}
+
+#[tokio::test]
+async fn an_unacknowledged_packet_is_heard_with_its_packet() {
+    let (mut side, recorder) = side().await;
+    recorder.acknowledges(false);
+    let to = ipv4(Ipv4Addr::new(44, 0, 0, 3));
+    assert_eq!(side.send(ham("W1AW"), to.clone()), Ok(()));
+    assert_eq!(next(&mut side).await, Heard::Unacknowledged { to: ham("W1AW"), packet: to });
+}
+
+#[tokio::test]
+async fn an_ipv6_packet_is_refused() {
+    let (side, _recorder) = side().await;
+    assert_eq!(side.send(ham("W1AW"), Bytes::from_static(&[0x60, 0, 0, 0])), Err(Refused::NotIpv4));
+}
+
+#[tokio::test]
+async fn a_broadcast_goes_to_all_stations_and_a_multicast_to_its_group() {
+    let (side, recorder) = side().await;
+    let everyone = ipv4(Ipv4Addr::new(44, 0, 0, 255));
+    assert_eq!(side.broadcast(everyone.clone()), Ok(()));
+    sent(&recorder, 1).await;
+    let group = ipv4(Ipv4Addr::new(239, 1, 2, 3));
+    assert_eq!(side.multicast(Ipv4Addr::new(239, 1, 2, 3), group.clone()), Ok(()));
+    let sent = sent(&recorder, 2).await;
+    assert_eq!(sent[0], packet(Destination::AllStations, None, false, everyone));
+    assert_eq!(sent[1], packet(Destination::Group(Group::Ipv4([1, 2, 3])), None, false, group));
+    let Some(v1::send_pkt_request::Packet::Arngll(on_air)) = &sent[1].packet else {
+        panic!("an ARNGLL packet")
+    };
+    let wire_group = on_air.destination.as_ref().map(|to| format!("{to:?}"));
+    assert!(
+        wire_group.is_some_and(|to| to.contains("\\x01\\x02\\x03")),
+        "{:?}",
+        on_air.destination
+    );
+}
+
+#[tokio::test]
+async fn an_arp_request_goes_to_all_stations() {
+    let (side, recorder) = side().await;
+    let request = Packet {
+        operation: Operation::Request,
+        sender_hardware: ham("N6DRC"),
+        sender: Ipv4Addr::new(44, 0, 0, 1),
+        target_hardware: None,
+        target: Ipv4Addr::new(44, 0, 0, 2),
+    };
+    side.ask(request);
+    let arp = Bytes::from(urf::codec::arp::encode_arngll(&request));
+    assert_eq!(sent(&recorder, 1).await, vec![packet(Destination::AllStations, None, false, arp)]);
+}
+
+fn heard(payload: Bytes) -> wire::Received {
+    wire::Received {
+        port: uhf(),
+        at: jiff::Timestamp::UNIX_EPOCH,
+        source: ham("NA1SS"),
+        destination: Destination::Station(ham("N6DRC")),
+        relayed: None,
+        payload,
+        reception: None,
+        protocol: Protocol::new(4),
+    }
+}
+
+#[tokio::test]
+async fn ipv4_and_arp_are_told_apart_by_the_first_nibble() {
+    let (mut side, recorder) = side().await;
+    let packet = ipv4(Ipv4Addr::new(44, 0, 0, 1));
+    recorder.hears_arngll(0, heard(packet.clone()));
+    assert_eq!(next(&mut side).await, Heard::Packet(packet));
+    let reply = Packet {
+        operation: Operation::Reply,
+        sender_hardware: ham("NA1SS"),
+        sender: Ipv4Addr::new(44, 0, 0, 2),
+        target_hardware: Some(ham("N6DRC")),
+        target: Ipv4Addr::new(44, 0, 0, 1),
+    };
+    let arp = urf::codec::arp::encode_arngll(&reply);
+    assert_eq!(&arp[..2], &[0x22, 0x01]);
+    recorder.hears_arngll(0, heard(Bytes::from(arp)));
+    assert_eq!(next(&mut side).await, Heard::Arp(reply));
+    recorder.hears_arngll(0, heard(Bytes::from_static(b"neither")));
+    assert_eq!(next(&mut side).await, Heard::Unreadable);
+}
+
+#[tokio::test]
+async fn the_groups_are_replaced_keeping_all_hosts() {
+    let (side, recorder) = side().await;
+    side.set_groups([Ipv4Addr::new(224, 0, 0, 251)]).await;
+    let groups = recorder.groups_set();
+    let expected: Vec<v1::arngll::Group> =
+        [Group::Ipv4([0, 0, 1]), Group::Ipv4([0, 0, 251])].into_iter().map(Into::into).collect();
+    assert_eq!(groups[0].groups, expected);
+}

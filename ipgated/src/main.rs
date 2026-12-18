@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+mod arngll;
 mod ax25;
 mod circuits;
 mod config;
