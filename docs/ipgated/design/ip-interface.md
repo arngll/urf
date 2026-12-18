@@ -387,7 +387,8 @@ interface "ar6" {
 
 An interface is named as the kernel will name it and has one link
 layer.  One over AX.25 or ARNGLL is on one of packetd's ports; NET/ROM
-and ROSE cross ports and name none.  `daemon.address` is what
+and ROSE cross ports and name none.  A port carries one AX.25
+interface, since each binds `QST-0` there listing 0xCC and 0xCD.  `daemon.address` is what
 kissemud's is.  `daemon.telemetry #true` exports ipgated's counts over
 OpenTelemetry, as packetd's `node.telemetry` does its own; they are
 kept either way.

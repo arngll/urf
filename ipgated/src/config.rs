@@ -94,13 +94,27 @@ impl Config {
         let mut interfaces: Vec<Interface> = Vec::new();
         for node in nodes_named(&doc, "interface") {
             let interface = Interface::parse(node)?;
-            if interfaces.iter().any(|known| known.name == interface.name) {
-                return Err(invalid("interface", interface.name.as_str(), "named twice").into());
-            }
+            admit(&interfaces, &interface)?;
             interfaces.push(interface);
         }
         Ok(Self { daemon, telemetry, interfaces })
     }
+}
+
+fn admit(interfaces: &[Interface], interface: &Interface) -> Result<(), Invalid> {
+    if interfaces.iter().any(|known| known.name == interface.name) {
+        return Err(invalid("interface", interface.name.as_str(), "named twice"));
+    }
+    let ax25 = |on: &Interface| matches!(on.link, Link::Ax25(_));
+    if ax25(interface) && interfaces.iter().any(|known| ax25(known) && known.port == interface.port)
+    {
+        return Err(invalid(
+            "interface port",
+            &interface.port,
+            "carries an AX.25 interface already",
+        ));
+    }
+    Ok(())
 }
 
 impl Interface {
