@@ -461,7 +461,7 @@ async fn an_arngll_endpoint_hears_the_packets_for_its_address() {
     let station = station();
     let client = station.client().await;
     let (address, port) = (Address::parse("KZ2X").unwrap(), port::Name::parse("vhf").unwrap());
-    let name = Name { address, port, groups: vec![] };
+    let name = Name { address, port, groups: vec![], protocols: None };
     let mut endpoint = client.bind::<Arngll>(Bind { name }).await.unwrap();
     let raw = FrameInfo::data(ham("KZ2X"), ham("N7LEM"), None).to_vec(b"hello");
     station.switch.route_frame(VHF, &raw);

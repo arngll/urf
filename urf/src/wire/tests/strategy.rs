@@ -117,8 +117,14 @@ pub(super) fn any_port() -> impl Strategy<Value = Port> {
             .prop_map(|(default, modes)| Offers::Radio { default, modes }),
         Just(Offers::Wire),
     ];
-    (port_name(), offers, any::<u32>(), any::<u32>()).prop_map(
-        |(name, offers, bit_rate, largest_frame)| Port { name, offers, bit_rate, largest_frame },
+    (port_name(), offers, any::<u32>(), any::<u32>(), prop::option::of(arngll_protocol())).prop_map(
+        |(name, offers, bit_rate, largest_frame, arngll_protocol)| Port {
+            name,
+            offers,
+            bit_rate,
+            largest_frame,
+            arngll_protocol,
+        },
     )
 }
 
@@ -824,9 +830,19 @@ fn arngll_group() -> impl Strategy<Value = Group> {
     prop_oneof![any::<[u8; 3]>().prop_map(Group::Ipv4), any::<[u8; 7]>().prop_map(Group::Ipv6),]
 }
 
+fn arngll_protocol() -> impl Strategy<Value = crate::types::arngll::Protocol> {
+    (1..=crate::types::arngll::Protocol::MOST)
+        .prop_map(|n| crate::types::arngll::Protocol::new(n).unwrap())
+}
+
 fn arngll_name() -> impl Strategy<Value = arngll::Name> {
-    (ham_address(), port_name(), prop::collection::vec(arngll_group(), 0..3))
-        .prop_map(|(address, port, groups)| arngll::Name { address, port, groups })
+    let protocols = prop::option::of(
+        prop::collection::btree_set(arngll_protocol(), 1..4)
+            .prop_map(|listed| arngll::Protocols::new(listed).unwrap()),
+    );
+    (ham_address(), port_name(), prop::collection::vec(arngll_group(), 0..3), protocols).prop_map(
+        |(address, port, groups, protocols)| arngll::Name { address, port, groups, protocols },
+    )
 }
 
 pub(super) fn any_arngll_bind() -> impl Strategy<Value = arngll::Bind> {
@@ -865,11 +881,22 @@ pub(super) fn any_arngll_listen_event() -> impl Strategy<Value = arngll::ListenE
         arngll_destination(),
         relayed(),
         data(),
-        prop::option::of(reception()),
+        (prop::option::of(reception()), prop::option::of(arngll_protocol())),
     )
-        .prop_map(|(port, at, source, destination, relayed, payload, reception)| {
-            arngll::Received { port, at, source, destination, relayed, payload, reception }
-        });
+        .prop_map(
+            |(port, at, source, destination, relayed, payload, (reception, protocol))| {
+                arngll::Received {
+                    port,
+                    at,
+                    source,
+                    destination,
+                    relayed,
+                    payload,
+                    reception,
+                    protocol,
+                }
+            },
+        );
     prop_oneof![
         any::<u64>().prop_map(arngll::ListenEvent::Dropped),
         any_port().prop_map(arngll::ListenEvent::PortChanged),
@@ -885,11 +912,22 @@ pub(super) fn any_arngll_send() -> impl Strategy<Value = arngll::Send> {
         prop::option::of(ham_address()),
         any::<Option<bool>>(),
         data(),
-        prop::option::of(mode()),
+        (prop::option::of(mode()), prop::option::of(arngll_protocol())),
     )
-        .prop_map(|(port, source, destination, relay, acknowledge, payload, mode)| {
-            arngll::Send { port, source, destination, relay, acknowledge, payload, mode }
-        })
+        .prop_map(
+            |(port, source, destination, relay, acknowledge, payload, (mode, protocol))| {
+                arngll::Send {
+                    port,
+                    source,
+                    destination,
+                    relay,
+                    acknowledge,
+                    payload,
+                    mode,
+                    protocol,
+                }
+            },
+        )
 }
 
 pub(super) fn any_ax25_send() -> impl Strategy<Value = ax25::Send> {

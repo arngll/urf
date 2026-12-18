@@ -36,6 +36,7 @@ async fn an_endpoint_that_is_closed_gives_its_client_what_it_had_heard_and_then_
             relayed: None,
             payload,
             reception: None,
+            protocol: None,
         };
         listeners.deliver_arngll(&packet, vhf);
     }

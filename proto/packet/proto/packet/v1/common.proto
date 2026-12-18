@@ -41,6 +41,7 @@ message Port {
   }
   uint32 bit_rate = 4;
   uint32 largest_frame = 5;
+  optional uint32 arngll_protocol = 6;
 }
 
 message Link {

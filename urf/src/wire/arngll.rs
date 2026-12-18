@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
 use bytes::Bytes;
 use packet_api::v1;
 
 use super::calls::Endpoint;
 use super::link::{Mode, Port, Reception};
 use super::{Malformed, each, moment, optional, port_name, required, wires};
-use crate::types::arngll::{Address, Group, HamAddr};
+use crate::types::arngll::{Address, Group, HamAddr, Protocol};
 use crate::types::{port, time};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -72,11 +74,42 @@ impl From<Endpoint<Arngll>> for v1::arngll::Endpoint {
     }
 }
 
+pub(super) fn protocol(field: &str, n: u32) -> Result<Protocol, Malformed> {
+    Protocol::new(n)
+        .ok_or_else(|| Malformed::new(field, format!("{n} is not 1 to {}", Protocol::MOST)))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Protocols(BTreeSet<Protocol>);
+
+impl Protocols {
+    pub fn new(protocols: impl IntoIterator<Item = Protocol>) -> Option<Self> {
+        let protocols: BTreeSet<_> = protocols.into_iter().collect();
+        (!protocols.is_empty()).then_some(Self(protocols))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = Protocol> + '_ {
+        self.0.iter().copied()
+    }
+
+    fn parse(wire: &[u32]) -> Result<Option<Self>, Malformed> {
+        let mut protocols = BTreeSet::new();
+        for (at, &n) in wire.iter().enumerate() {
+            let place = format!("protocols[{at}]");
+            if !protocols.insert(protocol(&place, n)?) {
+                return Err(Malformed::new(&place, format!("{n} is listed twice")));
+            }
+        }
+        Ok(Self::new(protocols))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Name {
     pub address: Address,
     pub port: port::Name,
     pub groups: Vec<Group>,
+    pub protocols: Option<Protocols>,
 }
 
 impl TryFrom<v1::arngll::Name> for Name {
@@ -87,16 +120,21 @@ impl TryFrom<v1::arngll::Name> for Name {
             address: required(name.address, "address")?,
             port: port_name("port", &name.port)?,
             groups: each(name.groups, "groups")?,
+            protocols: Protocols::parse(&name.protocols)?,
         })
     }
 }
 
 impl From<Name> for v1::arngll::Name {
     fn from(name: Name) -> Self {
+        let protocols = name
+            .protocols
+            .map_or_else(Vec::new, |listed| listed.iter().map(Protocol::get).collect());
         Self {
             address: Some(name.address.into()),
             port: name.port.into(),
             groups: wires(name.groups),
+            protocols,
         }
     }
 }
@@ -242,6 +280,7 @@ pub struct Send {
     pub acknowledge: Option<bool>,
     pub payload: Bytes,
     pub mode: Option<Mode>,
+    pub protocol: Option<Protocol>,
 }
 
 impl TryFrom<v1::arngll::Send> for Send {
@@ -256,6 +295,7 @@ impl TryFrom<v1::arngll::Send> for Send {
             acknowledge: send.acknowledge,
             payload: send.payload,
             mode: optional(send.mode, "mode")?,
+            protocol: send.protocol.map(|n| protocol("protocol", n)).transpose()?,
         })
     }
 }
@@ -270,6 +310,7 @@ impl From<Send> for v1::arngll::Send {
             acknowledge: send.acknowledge,
             payload: send.payload,
             mode: send.mode.map(Into::into),
+            protocol: send.protocol.map(Protocol::get),
         }
     }
 }
@@ -321,6 +362,7 @@ pub struct Received {
     pub relayed: Option<Relayed>,
     pub payload: Bytes,
     pub reception: Option<Reception>,
+    pub protocol: Option<Protocol>,
 }
 
 impl TryFrom<v1::arngll::Received> for Received {
@@ -335,6 +377,7 @@ impl TryFrom<v1::arngll::Received> for Received {
             relayed: optional(received.relayed, "relayed")?,
             payload: received.payload,
             reception: received.reception.map(Into::into),
+            protocol: received.protocol.map(|n| protocol("protocol", n)).transpose()?,
         })
     }
 }
@@ -349,6 +392,7 @@ impl From<Received> for v1::arngll::Received {
             relayed: received.relayed.map(Into::into),
             payload: received.payload,
             reception: received.reception.map(Into::into),
+            protocol: received.protocol.map(Protocol::get),
         }
     }
 }

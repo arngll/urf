@@ -33,6 +33,28 @@ pub mod testing;
 
 pub use ham_addr::{Error as HamAddrError, Group, HamAddr, Kind};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Protocol(std::num::NonZeroU32);
+
+impl Protocol {
+    pub const MOST: u32 = (1 << 21) - 1;
+    pub const MULTI: Self = Self(std::num::NonZeroU32::MIN);
+
+    pub fn new(n: u32) -> Option<Self> {
+        std::num::NonZeroU32::new(n).filter(|n| n.get() <= Self::MOST).map(Self)
+    }
+
+    pub fn get(self) -> u32 {
+        self.0.get()
+    }
+}
+
+impl fmt::Display for Protocol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Address(HamAddr);
 

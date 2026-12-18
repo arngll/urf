@@ -24,7 +24,13 @@ fn path(hops: &[&str]) -> Path {
 
 fn port(num: port::Num, named: &str, callsign: &str, mode: Mode) -> Port {
     let offers = Offers::Radio { default: Some(mode), modes: vec![mode, IL2P] };
-    let described = link::Port { name: name(named), offers, bit_rate: 1200, largest_frame: 256 };
+    let described = link::Port {
+        name: name(named),
+        offers,
+        bit_rate: 1200,
+        largest_frame: 256,
+        arngll_protocol: None,
+    };
     Port { num, address: Some(id(callsign)), described }
 }
 

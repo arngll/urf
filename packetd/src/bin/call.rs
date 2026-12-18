@@ -192,9 +192,12 @@ impl Args {
             };
             let port = port::Name::parse(port)?;
             let bound = match self.protocol {
-                Protocol::Arngll => {
-                    Bound::Arngll(arngll::Name { address: ham(from)?, port, groups: Vec::new() })
-                }
+                Protocol::Arngll => Bound::Arngll(arngll::Name {
+                    address: ham(from)?,
+                    port,
+                    groups: Vec::new(),
+                    protocols: None,
+                }),
                 Protocol::Ax25 => Bound::Ax25(ax25::Name::new(id(from)?.into(), vec![port])),
                 Protocol::Netrom | Protocol::Rose => return Err(Refused::DatagramByCircuit),
             };
@@ -217,6 +220,7 @@ impl Args {
                 acknowledge: Some(!self.no_ack),
                 payload: Bytes::from(text),
                 mode: None,
+                protocol: None,
             }),
             Protocol::Ax25 => Outgoing::Ui(ax25::Send {
                 port,

@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 use packet_api::v1;
 
 use super::{Malformed, known, port_name, wires};
+use crate::types::arngll::Protocol;
 use crate::types::port;
 
 #[derive(
@@ -178,6 +179,7 @@ pub struct Port {
     pub offers: Offers,
     pub bit_rate: u32,
     pub largest_frame: u32,
+    pub arngll_protocol: Option<Protocol>,
 }
 
 impl TryFrom<v1::Port> for Port {
@@ -196,6 +198,10 @@ impl TryFrom<v1::Port> for Port {
             offers,
             bit_rate: port.bit_rate,
             largest_frame: port.largest_frame,
+            arngll_protocol: port
+                .arngll_protocol
+                .map(|n| super::arngll::protocol("arngll_protocol", n))
+                .transpose()?,
         })
     }
 }
@@ -214,6 +220,7 @@ impl From<Port> for v1::Port {
             medium: Some(medium),
             bit_rate: port.bit_rate,
             largest_frame: port.largest_frame,
+            arngll_protocol: port.arngll_protocol.map(Protocol::get),
         }
     }
 }

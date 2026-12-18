@@ -94,6 +94,7 @@ fn offering(modes: &[Mode]) -> link::Port {
         offers: link::Offers::Radio { default: Some(default), modes },
         bit_rate: 1200,
         largest_frame: 256,
+        arngll_protocol: urf::types::arngll::Protocol::new(1),
     }
 }
 

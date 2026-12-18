@@ -30,6 +30,7 @@ message Name {
   Address address = 1;
   string port = 2;      // TY8
   repeated Group groups = 3;
+  repeated uint32 protocols = 4;
 }
 
 message Send {
@@ -42,6 +43,7 @@ message Send {
   optional bool acknowledge = 5;
   bytes payload = 6;
   optional packet.v1.LinkMode mode = 7;
+  optional uint32 protocol = 8;
 }
 
 message Sent {
@@ -68,6 +70,7 @@ message Received {
   optional Relayed relayed = 5;
   bytes payload = 6;
   optional packet.v1.Reception reception = 7;
+  optional uint32 protocol = 8;
 }
 
 message FrameFilter {

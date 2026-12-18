@@ -1639,6 +1639,7 @@ async fn an_arngll_address_is_held_on_its_port() {
                 address: Some(urf::types::arngll::Address::parse("KZ2X").unwrap().into()),
                 port: port.to_owned(),
                 groups: Vec::new(),
+                protocols: Default::default(),
             }),
         })
     };

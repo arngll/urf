@@ -277,6 +277,7 @@ fn a_port_offers_its_default_first_and_what_its_modem_lists_and_says_when_that_c
         offers: Offers::Radio { default: Some(default), modes: modes.to_vec() },
         bit_rate: 1200,
         largest_frame: 256,
+        arngll_protocol: urf::types::arngll::Protocol::new(1),
     };
     assert_eq!(mac.described(), offering(&[default]));
     assert_eq!(mac.listed(vec![default]), None);

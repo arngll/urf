@@ -180,7 +180,13 @@ mod tests {
     #[test]
     fn the_loopback_is_not_a_port_aprs_is_heard_on() {
         let vhf = port::Name::parse("vhf").unwrap();
-        let port = |name| Port { name, offers: Offers::Wire, bit_rate: 1200, largest_frame: 330 };
+        let port = |name| Port {
+            name,
+            offers: Offers::Wire,
+            bit_rate: 1200,
+            largest_frame: 330,
+            arngll_protocol: None,
+        };
         assert_eq!(super::on_the_air(vec![port(vhf.clone()), port(port::Name::local())]), [vhf]);
     }
 }

@@ -2270,6 +2270,7 @@ fn received_arngll(
         relayed: crate::monitor::relayed(info),
         payload: Bytes::copy_from_slice(payload),
         reception,
+        protocol: None,
     })
 }
 

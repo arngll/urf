@@ -35,7 +35,8 @@ impl Double {
 }
 
 fn wire(name: port::Name) -> v1::Port {
-    Port { name, offers: Offers::Wire, bit_rate: 1200, largest_frame: 330 }.into()
+    Port { name, offers: Offers::Wire, bit_rate: 1200, largest_frame: 330, arngll_protocol: None }
+        .into()
 }
 
 #[tonic::async_trait]

@@ -450,7 +450,8 @@ A ROSE endpoint names an X.121 address and an AX.25 address, and may
 list identifiers, each once: the first octet of the call user data of
 the calls it takes.  An ARNGLL
 endpoint names an address on a port, and any multicast groups whose
-packets it wants.  An endpoint always names a callsign; there is no
+packets it wants, and may list protocol numbers, each once and none of
+them zero.  An endpoint always names a callsign; there is no
 endpoint for every callsign at once, since on a shared channel that
 would mean answering other stations' calls.  (BN1)
 
@@ -1098,7 +1099,8 @@ packet it ever takes, and which options can be changed on a live
 circuit; it also gives the stream window figures and the keepalive
 interval.  `Ports` describes each port: its name, whether it is a
 radio or a wire, its bit rate, its largest frame, its default
-modulation and framing, and the modes it offers.
+modulation and framing, the modes it offers, and the ARNGLL protocol
+number its network carries, 1 for a network of many.
 
 `CircuitStat` gives one circuit's figures, by its descriptor: packets,
 bytes and frames sent and received, retransmissions, the rejects sent to

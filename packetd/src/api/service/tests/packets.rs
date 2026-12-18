@@ -57,6 +57,7 @@ pub(super) fn message(to: arngll::Destination) -> arngll::Send {
         acknowledge: None,
         payload: Bytes::from_static(b"hello"),
         mode: None,
+        protocol: None,
     }
 }
 
@@ -123,7 +124,8 @@ impl Station {
     ) -> Result<Events<v1::arngll::ListenEvent>, Status> {
         let port = port::Name::parse(port).unwrap();
         let groups = groups.to_vec();
-        let name = arngll::Name { address: Address::parse(call).unwrap(), port, groups };
+        let name =
+            arngll::Name { address: Address::parse(call).unwrap(), port, groups, protocols: None };
         let asked = v1::bind_request::Protocol::Arngll(arngll::Bind { name }.into());
         let v1::bound::Protocol::Arngll(bound) = self.bind(client, asked).await? else {
             panic!("not an ARNGLL endpoint");
@@ -388,6 +390,7 @@ async fn an_arngll_message_is_acknowledged_once_its_endpoint_is_listened_on() {
             address: Address::parse(call).unwrap(),
             port: vhf_port(),
             groups: vec![],
+            protocols: None,
         };
         let asked = v1::bind_request::Protocol::Arngll(arngll::Bind { name }.into());
         let v1::bound::Protocol::Arngll(bound) = station.bind(&client, asked).await.unwrap() else {
@@ -507,6 +510,7 @@ async fn an_arngll_endpoint_hears_what_is_for_it_and_for_all_and_the_station_ack
         }),
         payload: Bytes::from_static(b"for one"),
         reception: Some(reception()),
+        protocol: None,
     };
     assert_eq!(packet, expected);
     for events in [&mut kz2x, &mut nj7p] {

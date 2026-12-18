@@ -63,7 +63,13 @@ pub(crate) fn loopback_link() -> urf::wire::link::Link {
 
 pub(crate) fn loopback() -> urf::wire::link::Port {
     let urf::wire::link::Link { port, bit_rate, largest_frame, .. } = loopback_link();
-    urf::wire::link::Port { name: port, offers: Offers::Wire, bit_rate, largest_frame }
+    urf::wire::link::Port {
+        name: port,
+        offers: Offers::Wire,
+        bit_rate,
+        largest_frame,
+        arngll_protocol: None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -471,7 +477,14 @@ impl Mac {
 
     pub(crate) fn described(&self) -> urf::wire::link::Port {
         let urf::wire::link::Link { port, bit_rate, largest_frame, .. } = self.link(None);
-        urf::wire::link::Port { name: port, offers: self.offers(), bit_rate, largest_frame }
+        let arngll_protocol = urf::types::arngll::Protocol::new(self.arngll.protocol);
+        urf::wire::link::Port {
+            name: port,
+            offers: self.offers(),
+            bit_rate,
+            largest_frame,
+            arngll_protocol,
+        }
     }
 
     /// Physical link baud rate.

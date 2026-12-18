@@ -164,7 +164,7 @@ impl<'a> FromExternalError<Input<'a>, Error> for Error {
 }
 
 /// The most a protocol number can be: three bytes of seven bits.
-pub const MAX_PROTOCOL: u32 = (1 << 21) - 1;
+pub const MAX_PROTOCOL: u32 = urf::types::arngll::Protocol::MOST;
 
 const CAPS: u16 = 2;
 const NETWORK_NAME: u16 = 4;

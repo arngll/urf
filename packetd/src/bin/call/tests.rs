@@ -46,6 +46,7 @@ fn packet(relayed: Option<arngll::Relayed>) -> arngll::Received {
         relayed,
         payload: Bytes::new(),
         reception: None,
+        protocol: None,
     }
 }
 
