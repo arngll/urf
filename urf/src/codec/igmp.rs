@@ -3,6 +3,7 @@
 use std::net::Ipv4Addr;
 
 use crate::codec::checksum;
+use crate::types::ip::Membership;
 
 const V1_REPORT: u8 = 0x12;
 const V2_REPORT: u8 = 0x16;
@@ -17,12 +18,6 @@ const HEADER: usize = 8;
 const RECORD: usize = 8;
 const WORD: usize = 4;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Membership {
-    Join(Ipv4Addr),
-    Leave(Ipv4Addr),
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     #[error("IGMP message too short: {0} bytes")]
@@ -31,7 +26,7 @@ pub enum Error {
     Checksum,
 }
 
-pub fn parse(message: &[u8]) -> Result<Vec<Membership>, Error> {
+pub fn parse(message: &[u8]) -> Result<Vec<Membership<Ipv4Addr>>, Error> {
     let header: &[u8; HEADER] = message.first_chunk().ok_or(Error::TooShort(message.len()))?;
     if checksum::internet(&[message]) != 0 {
         return Err(Error::Checksum);
@@ -45,7 +40,7 @@ pub fn parse(message: &[u8]) -> Result<Vec<Membership>, Error> {
     }
 }
 
-fn records(message: &[u8], count: u16) -> Result<Vec<Membership>, Error> {
+fn records(message: &[u8], count: u16) -> Result<Vec<Membership<Ipv4Addr>>, Error> {
     let short = || Error::TooShort(message.len());
     let mut rest = &message[HEADER..];
     let mut changes = Vec::new();
@@ -55,12 +50,12 @@ fn records(message: &[u8], count: u16) -> Result<Vec<Membership>, Error> {
         let length = RECORD + WORD * (sources + usize::from(record[1]));
         rest = rest.get(length..).ok_or_else(short)?;
         let group = Ipv4Addr::new(record[4], record[5], record[6], record[7]);
-        changes.extend(membership(record[0], sources, group));
+        changes.extend(record_membership(record[0], sources, group));
     }
     Ok(changes)
 }
 
-fn membership(kind: u8, sources: usize, group: Ipv4Addr) -> Option<Membership> {
+pub(crate) fn record_membership<A>(kind: u8, sources: usize, group: A) -> Option<Membership<A>> {
     match (kind, sources) {
         (MODE_IS_EXCLUDE | CHANGE_TO_EXCLUDE, _) => Some(Membership::Join(group)),
         (MODE_IS_INCLUDE | CHANGE_TO_INCLUDE, 0) => Some(Membership::Leave(group)),

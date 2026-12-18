@@ -16,3 +16,9 @@ pub struct Ports {
     pub src: u16,
     pub dst: u16,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Membership<A> {
+    Join(A),
+    Leave(A),
+}

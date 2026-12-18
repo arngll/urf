@@ -21,7 +21,7 @@ const IPV4: u32 = 4;
 
 pub(super) struct Arngll {
     resolve: Resolve<Address>,
-    groups: Groups,
+    groups: Groups<Ipv4Addr>,
     side: Side,
     bound: bool,
     carries: bool,

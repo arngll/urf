@@ -438,7 +438,7 @@ A `tap #true` in an interface makes its device a TAP device.
 | `resolve` | Neighbor resolution without IO: ARP in AX.25's and ARNGLL's forms, IPv6 neighbor discovery, the neighbor table and what waits on it |
 | `hosts` | The host entries of NET/ROM and ROSE without IO, and which hosts are unreachable |
 | `circuits` | The circuits of AX.25's virtual circuit mode and of ROSE without IO: which to call, which carry, which are idle |
-| `groups` | The multicast groups the kernel has joined on an ARNGLL device, as its IGMP reports say, which `urf::codec::igmp` reads |
+| `groups` | The multicast groups the kernel has joined on an ARNGLL device, as its IGMP and MLD reports say, which `urf::codec::igmp` and `urf::codec::mld` read |
 | `sixlowpan` | AR-6LoWPAN: header compression and fragmentation, without IO |
 | `ax25` | The AX.25 side: the endpoints, unconnected packets under 0xCC and 0xCD, the circuits of virtual circuit mode |
 | `netrom` | The NET/ROM side: the endpoint and datagrams of family 0x0C |
