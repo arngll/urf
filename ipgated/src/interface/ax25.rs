@@ -165,8 +165,9 @@ impl Carry for Ax25 {
         [self.resolve.deadline(), self.circuits.deadline()].into_iter().flatten().min()
     }
 
-    async fn attached(&mut self, shell: &mut impl Services) {
+    async fn attached(&mut self, shell: &mut impl Services) -> bool {
         self.mtu(shell).await;
+        true
     }
 
     async fn outbound(

@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-#[cfg_attr(not(test), expect(dead_code))]
 mod arngll;
 mod ax25;
 mod circuits;
 mod config;
 mod device;
 mod fib;
-#[cfg_attr(not(test), expect(dead_code))]
 mod groups;
 mod hosts;
 mod interface;

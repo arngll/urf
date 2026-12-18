@@ -477,7 +477,8 @@ virtual circuit mode adds reliability and not size.  For NET/ROM it
 is 236, what a datagram holds.  For ROSE it is
 1500, RFC 1356's default, since a circuit carries a datagram as a
 packet sequence however long the link's frames are.  For an ARNGLL
-interface of family `ipv4` it is the largest payload of a data frame.
+interface of family `ipv4` it is the largest payload of a data frame,
+less the octet that names the protocol on a multi-protocol network.
 For one of family `ipv6` it is 1280, which a port whose data frame
 holds that much carries under protocol 5 and any port carries under
 protocol 6's fragmentation.  When the interface reports that an AX.25
@@ -621,9 +622,12 @@ protocol 4 for family `ipv4` and protocols 5 and 6 for `ipv6`, as many
 of them as the network carries, with the groups of the multicast
 addresses the device has joined.  It learns those from the IGMP and
 MLD reports the kernel sends on the device, and replaces the
-endpoint's groups as they change.  An interface none of whose
-protocols the network carries binds nothing, has no carrier, and is
-reported; it is looked at again whenever the port changes.
+endpoint's groups as they change.  An interface binds its
+protocols whether or not the network carries them, since packetd takes
+the bind either way and tells only an endpoint of a change to its
+port; while the network carries none of them the device has no carrier
+and the interface is reported, and each change the endpoint hears of
+is looked at again.
 
 IPv4 and ARP go under protocol 4.  IPv6 goes under protocol 5 as it
 is, or under protocol 6 compressed, as the network's protocol number

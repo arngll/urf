@@ -94,8 +94,9 @@ impl Carry for Rose {
         [self.hosts.deadline(), self.circuits.deadline()].into_iter().flatten().min()
     }
 
-    async fn attached(&mut self, shell: &mut impl Services) {
+    async fn attached(&mut self, shell: &mut impl Services) -> bool {
         shell.mtu(MTU);
+        true
     }
 
     async fn outbound(

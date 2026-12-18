@@ -15,6 +15,7 @@ use crate::config::{self, Name};
 use crate::device::{Device, Mtu};
 use crate::fib::{self, Change, Fib};
 
+mod arngll;
 mod ax25;
 mod netrom;
 mod rose;
@@ -132,7 +133,7 @@ trait Carry: Send {
 
     fn next(&mut self) -> impl Future<Output = Option<Self::Heard>> + Send;
     fn deadline(&self) -> Option<Instant>;
-    fn attached(&mut self, shell: &mut impl Services) -> impl Future<Output = ()> + Send;
+    fn attached(&mut self, shell: &mut impl Services) -> impl Future<Output = bool> + Send;
     fn outbound(
         &mut self,
         shell: &mut impl Services,
@@ -222,7 +223,12 @@ where
             config::Link::Rose(config) => {
                 self.bound(|| rose::Rose::bind(handle.clone(), config.clone())).await;
             }
-            config::Link::Arngll(_) => tracing::error!("{}: ARNGLL is not carried yet", self.name),
+            config::Link::Arngll(config) if config.family != config::Family::Ipv4 => {
+                tracing::error!("{}: IPv6 over ARNGLL is not carried yet", self.name);
+            }
+            config::Link::Arngll(config) => {
+                self.bound(|| arngll::Arngll::bind(handle.clone(), config.clone())).await;
+            }
         }
     }
 
@@ -269,9 +275,8 @@ where
     }
 
     async fn carry<L: Carry>(&mut self, carrying: &mut L) {
-        carrying.attached(self).await;
-        self.carrier(true);
-        let mut bound = true;
+        let mut bound = carrying.attached(self).await;
+        self.carrier(bound);
         loop {
             let deadline = carrying.deadline();
             tokio::select! {

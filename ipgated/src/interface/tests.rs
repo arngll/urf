@@ -786,7 +786,7 @@ async fn the_arngll_mtu_is_the_ports_largest_payload_less_the_protocol_number_on
 async fn a_network_without_protocol_4_has_no_carrier_until_the_port_carries_it() {
     let (running, recorder) = on_arngll(5, 1280).await;
     assert_eq!(running.kernel.carriers(), [false, false]);
-    let changed = urf::wire::link::Port::from(uhf_carrying(4, 200));
+    let changed = uhf_carrying(4, 200);
     recorder.tells_arngll(0, v1::arngll::listen_event::Event::PortChanged(changed.into()));
     until(|| (running.kernel.carrier() == Some(true)).then_some(())).await;
     assert_eq!(running.kernel.mtu(), Some(200));

@@ -134,7 +134,6 @@ impl<H: Copy + PartialEq> Resolve<H> {
         actions
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn unacknowledged(&mut self, now: Instant, station: H) {
         let until = now + UNREACHABLE_FOR;
         for entry in self.table.values_mut() {

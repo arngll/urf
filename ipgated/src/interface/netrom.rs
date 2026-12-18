@@ -66,8 +66,9 @@ impl Carry for Netrom {
         self.hosts.deadline()
     }
 
-    async fn attached(&mut self, shell: &mut impl Services) {
+    async fn attached(&mut self, shell: &mut impl Services) -> bool {
         shell.mtu(DATAGRAM_MOST);
+        true
     }
 
     async fn outbound(

@@ -123,6 +123,16 @@ impl Side {
         self.unacknowledged(Destination::AllStations, arp);
     }
 
+    pub(crate) fn answer(&self, to: Address, reply: arp::Packet<Address>) {
+        let arp = Bytes::from(urf::codec::arp::encode_arngll(&reply));
+        self.unacknowledged(Destination::Station(to), arp);
+    }
+
+    pub(crate) async fn port(&self) -> Option<Port> {
+        let ports = self.handle.ports().await.ok()?;
+        ports.into_iter().find(|port| port.name == self.port)
+    }
+
     pub(crate) async fn set_groups(&self, joined: impl IntoIterator<Item = Ipv4Addr>) {
         let mut groups = vec![ALL_HOSTS];
         groups.extend(joined.into_iter().map(group).filter(|joined| *joined != ALL_HOSTS));
