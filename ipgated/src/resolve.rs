@@ -16,7 +16,7 @@ const ASK_AGAIN_AFTER: Duration = Duration::from_secs(20 * 60);
 pub(crate) enum Action<H> {
     Ask(Packet<H>),
     Answer { to: H, arp: Packet<H> },
-    Send { to: H, packet: Bytes },
+    Send { to: H, via: Ipv4Addr, packet: Bytes },
     Write(Vec<u8>),
 }
 
@@ -58,14 +58,16 @@ impl<H: Copy + PartialEq> Resolve<H> {
     ) -> Vec<Action<H>> {
         match self.table.get(&next_hop).copied() {
             Some(Entry::Fixed { shunned: Some(until), .. }) if now < until => {
-                unreachable(ours, &packet).into_iter().collect()
+                unreachable(next_hop, &packet).into_iter().collect()
             }
-            Some(Entry::Fixed { station, .. }) => vec![Action::Send { to: station, packet }],
+            Some(Entry::Fixed { station, .. }) => {
+                vec![Action::Send { to: station, via: next_hop, packet }]
+            }
             Some(Entry::Learned { station, at, asked }) => {
                 self.learned(now, ours, next_hop, (station, at, asked), packet)
             }
             Some(Entry::Unreachable { until }) if now < until => {
-                unreachable(ours, &packet).into_iter().collect()
+                unreachable(next_hop, &packet).into_iter().collect()
             }
             Some(Entry::Unreachable { .. }) | None => self.wait(now, ours, next_hop, packet),
         }
@@ -79,7 +81,7 @@ impl<H: Copy + PartialEq> Resolve<H> {
         (station, at, asked): (H, Instant, Option<Instant>),
         packet: Bytes,
     ) -> Vec<Action<H>> {
-        let send = Action::Send { to: station, packet };
+        let send = Action::Send { to: station, via: next_hop, packet };
         let stale = now.saturating_duration_since(at) >= ASK_AGAIN_AFTER;
         let recently = asked.is_some_and(|asked| now.saturating_duration_since(asked) < ASK_EVERY);
         match self.request(ours, next_hop).filter(|_| stale && !recently) {
@@ -118,7 +120,8 @@ impl<H: Copy + PartialEq> Resolve<H> {
             let station = arp.sender_hardware;
             self.table.insert(arp.sender, Entry::Learned { station, at: now, asked: None });
             if let Some(waiting) = self.waiting.remove(&arp.sender) {
-                actions.push(Action::Send { to: station, packet: waiting.packet });
+                let via = arp.sender;
+                actions.push(Action::Send { to: station, via, packet: waiting.packet });
             }
         }
         if arp.operation == Operation::Request && ours.contains(&arp.target) {
@@ -159,7 +162,7 @@ impl<H: Copy + PartialEq> Resolve<H> {
                 actions.extend(self.request(ours, at));
             } else if let Some(waiting) = self.waiting.remove(&at) {
                 self.table.insert(at, Entry::Unreachable { until: now + UNREACHABLE_FOR });
-                actions.extend(unreachable(ours, &waiting.packet));
+                actions.extend(unreachable(at, &waiting.packet));
             }
         }
         actions
@@ -190,12 +193,12 @@ impl<H: Copy + PartialEq> Resolve<H> {
     }
 }
 
-fn unreachable<H>(ours: &[Ipv4Addr], packet: &[u8]) -> Option<Action<H>> {
-    host_unreachable(ours, packet).map(Action::Write)
+fn unreachable<H>(next_hop: Ipv4Addr, packet: &[u8]) -> Option<Action<H>> {
+    host_unreachable(next_hop, packet).map(Action::Write)
 }
 
-pub(crate) fn host_unreachable(ours: &[Ipv4Addr], packet: &[u8]) -> Option<Vec<u8>> {
-    urf::codec::ip::host_unreachable(*ours.first()?, packet)
+pub(crate) fn host_unreachable(next_hop: Ipv4Addr, packet: &[u8]) -> Option<Vec<u8>> {
+    urf::codec::ip::host_unreachable(next_hop, packet)
 }
 
 #[cfg(test)]

@@ -20,9 +20,9 @@ pub(crate) enum Action<K> {
 
 #[derive(Debug, Clone)]
 enum State {
-    Connecting { held: Option<Bytes> },
+    Connecting { held: Option<Held> },
     Up { last: Instant },
-    Closing { held: Option<Bytes> },
+    Closing { held: Option<Held> },
     Unreachable { until: Instant },
 }
 
@@ -38,8 +38,14 @@ pub(crate) struct Circuits<K> {
     table: BTreeMap<K, State>,
 }
 
-fn sent<K>(to: K, held: Option<Bytes>) -> Vec<Action<K>> {
-    held.map(|packet| Action::Send { to, packet }).into_iter().collect()
+#[derive(Debug, Clone)]
+struct Held {
+    via: Ipv4Addr,
+    packet: Bytes,
+}
+
+fn sent<K>(to: K, held: Option<Held>) -> Vec<Action<K>> {
+    held.map(|held| Action::Send { to, packet: held.packet }).into_iter().collect()
 }
 
 impl<K: Ord + Copy> Circuits<K> {
@@ -50,13 +56,13 @@ impl<K: Ord + Copy> Circuits<K> {
     pub(crate) fn packet(
         &mut self,
         now: Instant,
-        ours: &[Ipv4Addr],
         to: K,
+        via: Ipv4Addr,
         packet: Bytes,
     ) -> Vec<Action<K>> {
         match self.table.get_mut(&to) {
             Some(State::Connecting { held } | State::Closing { held }) => {
-                *held = Some(packet);
+                *held = Some(Held { via, packet });
                 vec![]
             }
             Some(State::Up { last }) => {
@@ -64,10 +70,10 @@ impl<K: Ord + Copy> Circuits<K> {
                 vec![Action::Send { to, packet }]
             }
             Some(State::Unreachable { until }) if now < *until => {
-                host_unreachable(ours, &packet).map(Action::Write).into_iter().collect()
+                host_unreachable(via, &packet).map(Action::Write).into_iter().collect()
             }
             Some(State::Unreachable { .. }) | None => {
-                self.table.insert(to, State::Connecting { held: Some(packet) });
+                self.table.insert(to, State::Connecting { held: Some(Held { via, packet }) });
                 vec![Action::Connect(to)]
             }
         }
@@ -100,9 +106,9 @@ impl<K: Ord + Copy> Circuits<K> {
         }
     }
 
-    pub(crate) fn failed(&mut self, now: Instant, ours: &[Ipv4Addr], to: K) -> Vec<Action<K>> {
+    pub(crate) fn failed(&mut self, now: Instant, to: K) -> Vec<Action<K>> {
         let Some(State::Connecting { held }) = self.table.get(&to) else { return vec![] };
-        let unreachable = held.as_ref().and_then(|packet| host_unreachable(ours, packet));
+        let unreachable = held.as_ref().and_then(|held| host_unreachable(held.via, &held.packet));
         self.table.insert(to, State::Unreachable { until: now + UNREACHABLE_FOR });
         unreachable.map(Action::Write).into_iter().collect()
     }
@@ -115,8 +121,8 @@ impl<K: Ord + Copy> Circuits<K> {
 
     pub(crate) fn closed(&mut self, to: K) -> Vec<Action<K>> {
         match self.table.remove(&to) {
-            Some(State::Closing { held: Some(packet) }) => {
-                self.table.insert(to, State::Connecting { held: Some(packet) });
+            Some(State::Closing { held: Some(held) }) => {
+                self.table.insert(to, State::Connecting { held: Some(held) });
                 vec![Action::Connect(to)]
             }
             Some(State::Up { .. } | State::Closing { held: None }) | None => vec![],

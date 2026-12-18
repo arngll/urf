@@ -287,3 +287,15 @@ fn a_table_over_arngll_asks_with_its_own_address() {
     };
     assert_eq!(asked, vec![Action::Ask(request)]);
 }
+
+#[test]
+fn a_packet_through_a_gateway_that_never_answers_is_unreachable_from_the_gateway() {
+    let (mut resolve, t0) = (resolve(), Instant::now());
+    let far = Ipv4Addr::new(44, 1, 2, 3);
+    resolve.packet(t0, OURS, W1AW_AT, packet(far));
+    resolve.tick(t0 + secs(5), OURS);
+    resolve.tick(t0 + secs(10), OURS);
+    let unreachable = urf::codec::ip::host_unreachable(W1AW_AT, &packet(far)).unwrap();
+    assert_eq!(resolve.tick(t0 + secs(15), OURS), vec![Action::Write(unreachable.clone())]);
+    assert_eq!(&unreachable[12..20], &[44, 0, 0, 9, 44, 0, 0, 1]);
+}

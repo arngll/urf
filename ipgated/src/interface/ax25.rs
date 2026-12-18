@@ -75,10 +75,7 @@ impl Ax25 {
                 }
                 None => Vec::new(),
             },
-            Heard::Failed(to) => {
-                let ours = shell.addresses().await.unwrap_or_default();
-                self.circuits.failed(now, &addresses(&ours), to)
-            }
+            Heard::Failed(to) => self.circuits.failed(now, to),
             Heard::Closed(to) => self.circuits.closed(to),
             Heard::Carried { from, packet } => {
                 self.circuits.carried(now, from);
@@ -118,11 +115,13 @@ impl Ax25 {
             let done = match action {
                 resolve::Action::Ask(request) => self.side.ask(request).await,
                 resolve::Action::Answer { to, arp } => self.side.answer(to, arp).await,
-                resolve::Action::Send { to, packet } if self.config.mode_to(to) == Mode::Vc => {
-                    self.on_circuit(shell, to, packet).await;
+                resolve::Action::Send { to, via, packet }
+                    if self.config.mode_to(to) == Mode::Vc =>
+                {
+                    self.on_circuit(shell, to, via, packet).await;
                     Ok(())
                 }
-                resolve::Action::Send { to, packet } => self.side.send(to, packet).await,
+                resolve::Action::Send { to, packet, .. } => self.side.send(to, packet).await,
                 resolve::Action::Write(unreachable) => {
                     shell.unreachable(&unreachable).await;
                     Ok(())
@@ -132,9 +131,14 @@ impl Ax25 {
         }
     }
 
-    async fn on_circuit(&mut self, shell: &mut impl Services, to: station::Id, packet: Bytes) {
-        let ours = shell.addresses().await.unwrap_or_default();
-        let steered = self.circuits.packet(shell.now(), &addresses(&ours), to, packet);
+    async fn on_circuit(
+        &mut self,
+        shell: &mut impl Services,
+        to: station::Id,
+        via: Ipv4Addr,
+        packet: Bytes,
+    ) {
+        let steered = self.circuits.packet(shell.now(), to, via, packet);
         self.steer(shell, steered).await;
     }
 

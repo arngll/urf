@@ -7,7 +7,7 @@ use bytes::Bytes;
 use urf::packet::Handle;
 use urf::types::rose::Address;
 
-use super::{Carry, Services, Why, addresses};
+use super::{Carry, Services, Why};
 use crate::circuits::{self, Circuits, Crossing};
 use crate::config;
 use crate::fib;
@@ -35,9 +35,8 @@ impl Rose {
     async fn act(&mut self, shell: &mut impl Services, actions: Vec<hosts::Action<Address>>) {
         for action in actions {
             match action {
-                hosts::Action::Send { to, packet } => {
-                    let ours = shell.addresses().await.unwrap_or_default();
-                    let steered = self.circuits.packet(shell.now(), &addresses(&ours), to, packet);
+                hosts::Action::Send { to, via, packet } => {
+                    let steered = self.circuits.packet(shell.now(), to, via, packet);
                     self.steer(shell, steered).await;
                 }
                 hosts::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
@@ -112,7 +111,7 @@ impl Carry for Rose {
         let Some(next_hop) = shell.next_hop(destination).await else {
             return shell.count(Why::Unrouted);
         };
-        let actions = self.hosts.packet(shell.now(), &addresses(&ours), next_hop, packet);
+        let actions = self.hosts.packet(shell.now(), next_hop, packet);
         self.act(shell, actions).await;
     }
 
@@ -126,10 +125,7 @@ impl Carry for Rose {
             Heard::Bound(_) => return bound,
             Heard::Connected(to) => self.circuits.connected(now, to),
             Heard::Answered { from, circuit } => self.answered(now, from, circuit),
-            Heard::Failed(to) => {
-                let ours = shell.addresses().await.unwrap_or_default();
-                self.circuits.failed(now, &addresses(&ours), to)
-            }
+            Heard::Failed(to) => self.circuits.failed(now, to),
             Heard::Closed(to) => self.circuits.closed(to),
             Heard::Carried { from, packet } => {
                 self.circuits.carried(now, from);

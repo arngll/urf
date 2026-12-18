@@ -10,7 +10,6 @@ use urf::types::station::testing::id;
 
 use super::*;
 
-const HERE: Ipv4Addr = Ipv4Addr::new(44, 0, 1, 1);
 const ONE: Ipv4Addr = Ipv4Addr::new(44, 0, 1, 9);
 const TWO: Ipv4Addr = Ipv4Addr::new(44, 0, 1, 10);
 

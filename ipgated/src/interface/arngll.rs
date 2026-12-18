@@ -72,8 +72,8 @@ impl Arngll {
             match action {
                 resolve::Action::Ask(request) => self.side.ask(request),
                 resolve::Action::Answer { to, arp } => self.side.answer(to, arp),
-                resolve::Action::Send { to, packet } => {
-                    if self.side.send(to, packet) == Err(Refused::NotIpv4) {
+                resolve::Action::Send { to, via, packet } => {
+                    if self.side.send(to, via, packet) == Err(Refused::NotIpv4) {
                         shell.count(Why::NotIpv4);
                     }
                 }
@@ -82,10 +82,15 @@ impl Arngll {
         }
     }
 
-    async fn unacknowledged(&mut self, shell: &mut impl Services, to: Address, packet: &[u8]) {
+    async fn unacknowledged(
+        &mut self,
+        shell: &mut impl Services,
+        to: Address,
+        via: Ipv4Addr,
+        packet: &[u8],
+    ) {
         self.resolve.unacknowledged(shell.now(), to);
-        let ours = shell.addresses().await.unwrap_or_default();
-        if let Some(unreachable) = resolve::host_unreachable(&addresses(&ours), packet) {
+        if let Some(unreachable) = resolve::host_unreachable(via, packet) {
             shell.unreachable(&unreachable).await;
         }
     }
@@ -144,7 +149,9 @@ impl Carry for Arngll {
             Heard::Unreadable => shell.count(Why::Unreadable),
             Heard::Lost => shell.count(Why::Lost),
             Heard::Unsent => shell.count(Why::Unsent),
-            Heard::Unacknowledged { to, packet } => self.unacknowledged(shell, to, &packet).await,
+            Heard::Unacknowledged { to, via, packet } => {
+                self.unacknowledged(shell, to, via, &packet).await;
+            }
             Heard::PortChanged(port) => return self.carrier(shell, Some(&port), bound),
             Heard::Bound(now) => {
                 self.bound = now;

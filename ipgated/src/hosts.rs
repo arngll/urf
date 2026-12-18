@@ -10,7 +10,7 @@ use crate::resolve::{UNREACHABLE_FOR, host_unreachable};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Action<A> {
-    Send { to: A, packet: Bytes },
+    Send { to: A, via: Ipv4Addr, packet: Bytes },
     Write(Vec<u8>),
 }
 
@@ -20,8 +20,8 @@ pub(crate) struct Hosts<A> {
     unreachable: BTreeMap<Ipv4Addr, Instant>,
 }
 
-fn unreachable<A>(ours: &[Ipv4Addr], packet: &[u8]) -> Vec<Action<A>> {
-    host_unreachable(ours, packet).map(Action::Write).into_iter().collect()
+fn unreachable<A>(next_hop: Ipv4Addr, packet: &[u8]) -> Vec<Action<A>> {
+    host_unreachable(next_hop, packet).map(Action::Write).into_iter().collect()
 }
 
 impl<A: Clone + PartialEq> Hosts<A> {
@@ -32,29 +32,28 @@ impl<A: Clone + PartialEq> Hosts<A> {
     pub(crate) fn packet(
         &mut self,
         now: Instant,
-        ours: &[Ipv4Addr],
         next_hop: Ipv4Addr,
         packet: Bytes,
     ) -> Vec<Action<A>> {
         let shunned = self.unreachable.get(&next_hop).is_some_and(|until| now < *until);
         match self.table.get(&next_hop) {
-            Some(to) if !shunned => vec![Action::Send { to: to.clone(), packet }],
-            _ => unreachable(ours, &packet),
+            Some(to) if !shunned => vec![Action::Send { to: to.clone(), via: next_hop, packet }],
+            _ => unreachable(next_hop, &packet),
         }
     }
 
     pub(crate) fn no_route(
         &mut self,
         now: Instant,
-        ours: &[Ipv4Addr],
         node: &A,
+        via: Ipv4Addr,
         packet: &[u8],
     ) -> Vec<Action<A>> {
         let until = now + UNREACHABLE_FOR;
         let at = self.table.iter().filter(|(_, to)| *to == node).map(|(at, _)| *at);
         let at: Vec<Ipv4Addr> = at.collect();
         self.unreachable.extend(at.into_iter().map(|at| (at, until)));
-        unreachable(ours, packet)
+        unreachable(via, packet)
     }
 
     pub(crate) fn serves(&self, at: &A) -> bool {

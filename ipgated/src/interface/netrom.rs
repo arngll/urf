@@ -8,7 +8,7 @@ use urf::packet::Handle;
 use urf::types::station;
 use urf::wire::netrom::DATAGRAM_MOST;
 
-use super::{Carry, Services, Why, addresses};
+use super::{Carry, Services, Why};
 use crate::config;
 use crate::fib;
 use crate::hosts::{Action, Hosts};
@@ -31,21 +31,26 @@ impl Netrom {
     async fn act(&mut self, shell: &mut impl Services, actions: Vec<Action<station::Id>>) {
         for action in actions {
             match action {
-                Action::Send { to, packet } => self.send(shell, to, packet).await,
+                Action::Send { to, via, packet } => self.send(shell, to, via, packet).await,
                 Action::Write(unreachable) => shell.unreachable(&unreachable).await,
             }
         }
     }
 
-    async fn send(&mut self, shell: &mut impl Services, to: station::Id, packet: Bytes) {
+    async fn send(
+        &mut self,
+        shell: &mut impl Services,
+        to: station::Id,
+        via: Ipv4Addr,
+        packet: Bytes,
+    ) {
         let refused = match self.side.send(to, packet.clone()).await {
             Ok(()) => return,
             Err(refused) => refused,
         };
         match refused {
             Refused::NoRoute => {
-                let ours = shell.addresses().await.unwrap_or_default();
-                let actions = self.hosts.no_route(shell.now(), &addresses(&ours), &to, &packet);
+                let actions = self.hosts.no_route(shell.now(), &to, via, &packet);
                 Box::pin(self.act(shell, actions)).await;
             }
             Refused::NotIpv4 => shell.count(Why::NotIpv4),
@@ -84,7 +89,7 @@ impl Carry for Netrom {
         let Some(next_hop) = shell.next_hop(destination).await else {
             return shell.count(Why::Unrouted);
         };
-        let actions = self.hosts.packet(shell.now(), &addresses(&ours), next_hop, packet);
+        let actions = self.hosts.packet(shell.now(), next_hop, packet);
         self.act(shell, actions).await;
     }
 

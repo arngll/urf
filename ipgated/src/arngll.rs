@@ -25,7 +25,7 @@ pub(crate) enum Heard {
     Lost,
     PortChanged(Port),
     Bound(bool),
-    Unacknowledged { to: Address, packet: Bytes },
+    Unacknowledged { to: Address, via: Ipv4Addr, packet: Bytes },
     Unsent,
 }
 
@@ -84,7 +84,7 @@ impl Side {
         })
     }
 
-    pub(crate) fn send(&self, to: Address, packet: Bytes) -> Result<(), Refused> {
+    pub(crate) fn send(&self, to: Address, via: Ipv4Addr, packet: Bytes) -> Result<(), Refused> {
         if !ipv4(&packet) {
             return Err(Refused::NotIpv4);
         }
@@ -94,7 +94,7 @@ impl Side {
         tokio::spawn(async move {
             let heard = match handle.send_arngll(send).await {
                 Ok(sent) if sent.acknowledged => return,
-                Ok(_) => Heard::Unacknowledged { to, packet },
+                Ok(_) => Heard::Unacknowledged { to, via, packet },
                 Err(_) => Heard::Unsent,
             };
             let _ = told.send(heard);

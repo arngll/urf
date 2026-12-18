@@ -514,7 +514,9 @@ resolved one packet for it waits, a later one replacing it, as the
 kernel's ARP queue held few.  An address that does not answer three
 requests five seconds apart is unreachable for a minute, and the
 packet that waited is answered with ICMP host unreachable (ICMPv6
-address unreachable), written to the device.  An entry is asked for
+address unreachable), written to the device from the next hop that did
+not answer, since the kernel drops a packet that arrives bearing one of
+its own addresses as its source.  An entry is asked for
 again when used twenty minutes after it was learned, and a reply or
 request heard from a station refreshes its entry.
 

@@ -99,7 +99,7 @@ async fn the_endpoint_lists_protocol_4_and_the_all_hosts_group() {
 async fn a_packet_for_a_station_goes_through_its_relay_asking_acknowledgment() {
     let (side, recorder) = side().await;
     let to = ipv4(Ipv4Addr::new(44, 0, 0, 2));
-    assert_eq!(side.send(ham("NA1SS"), to.clone()), Ok(()));
+    assert_eq!(side.send(ham("NA1SS"), Ipv4Addr::new(44, 0, 0, 2), to.clone()), Ok(()));
     let expected = packet(Destination::Station(ham("NA1SS")), Some(ham("K1RLY")), true, to);
     assert_eq!(sent(&recorder, 1).await, vec![expected]);
 }
@@ -109,14 +109,20 @@ async fn an_unacknowledged_packet_is_heard_with_its_packet() {
     let (mut side, recorder) = side().await;
     recorder.acknowledges(false);
     let to = ipv4(Ipv4Addr::new(44, 0, 0, 3));
-    assert_eq!(side.send(ham("W1AW"), to.clone()), Ok(()));
-    assert_eq!(next(&mut side).await, Heard::Unacknowledged { to: ham("W1AW"), packet: to });
+    assert_eq!(side.send(ham("W1AW"), Ipv4Addr::new(44, 0, 0, 3), to.clone()), Ok(()));
+    assert_eq!(
+        next(&mut side).await,
+        Heard::Unacknowledged { to: ham("W1AW"), via: Ipv4Addr::new(44, 0, 0, 3), packet: to }
+    );
 }
 
 #[tokio::test]
 async fn an_ipv6_packet_is_refused() {
     let (side, _recorder) = side().await;
-    assert_eq!(side.send(ham("W1AW"), Bytes::from_static(&[0x60, 0, 0, 0])), Err(Refused::NotIpv4));
+    assert_eq!(
+        side.send(ham("W1AW"), Ipv4Addr::new(44, 0, 0, 3), Bytes::from_static(&[0x60, 0, 0, 0])),
+        Err(Refused::NotIpv4)
+    );
 }
 
 #[tokio::test]
