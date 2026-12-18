@@ -371,9 +371,7 @@ impl Attaching {
     }
 
     async fn register(&self) -> Handle {
-        retrying()
-            .until_ok("packetd is out of reach", || Handle::register(self.channel.clone()))
-            .await
+        Handle::attach(self.channel.clone()).await
     }
 
     async fn configure(&self, handle: &Handle) {

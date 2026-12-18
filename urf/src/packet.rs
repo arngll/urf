@@ -33,6 +33,8 @@ use protocols::{Line, Named};
 
 const FIRST_WAIT: Duration = Duration::from_millis(100);
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
+const FIRST_ATTACH: Duration = Duration::from_millis(100);
+const LONGEST_ATTACH: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Gone {
@@ -163,6 +165,12 @@ impl Handle {
             current: watch::Sender::new(current),
             renewing: Mutex::default(),
         })))
+    }
+
+    pub async fn attach(channel: Channel) -> Self {
+        Backoff::doubling(FIRST_ATTACH, LONGEST_ATTACH)
+            .until_ok("packetd is out of reach", || Self::register(channel.clone()))
+            .await
     }
 
     pub fn registration(&self) -> watch::Receiver<Registration> {

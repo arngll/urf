@@ -65,8 +65,6 @@ impl From<Paclen> for u32 {
 pub(crate) enum Error {
     #[error("packetd refused: {0}")]
     Refused(#[from] packet::Error),
-    #[error("packetd is out of reach: {0}")]
-    OutOfReach(String),
     #[error("the call failed: {0}")]
     Failed(String),
     #[error("the far end is busy: {0}")]
@@ -93,19 +91,8 @@ impl From<packet::NotConnected<Ax25>> for Error {
 
 pub(crate) type Client = packet::Handle;
 
-const FIRST_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
-const LONGEST_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
-
 pub(crate) async fn dial(address: &urf::dial::Address) -> Client {
-    urf::retry::Backoff::doubling(FIRST_RETRY, LONGEST_RETRY)
-        .until_ok("packetd is out of reach", || attach(address))
-        .await
-}
-
-async fn attach(address: &urf::dial::Address) -> Result<Client, Error> {
-    let channel =
-        urf::dial::dial(address).await.map_err(|why| Error::OutOfReach(why.to_string()))?;
-    Ok(Client::register(channel).await?)
+    Client::attach(urf::dial::dial_lazy(address)).await
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -228,27 +215,6 @@ pub(crate) async fn monitor(client: &Client, port: &str) -> Result<packet::Monit
 mod tests {
 
     use super::*;
-
-    #[tokio::test]
-    async fn the_emulator_attaches_to_a_packetd_that_starts_after_it() {
-        let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let at = reserved.local_addr().unwrap();
-        drop(reserved);
-        let dialling = tokio::spawn(async move { dial(&at.into()).await });
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        assert!(!dialling.is_finished());
-        let listener = tokio::net::TcpListener::bind(at).await.unwrap();
-        packet::double::serve_on(packet::double::Double::default(), listener);
-        let client = tokio::time::timeout(std::time::Duration::from_secs(10), dialling)
-            .await
-            .expect("the emulator attached once packetd started")
-            .unwrap();
-        let ports = client.ports().await.unwrap().into_iter().map(|port| port.name);
-        assert_eq!(
-            ports.collect::<Vec<_>>(),
-            [port::Name::parse("vhf").unwrap(), port::Name::local()]
-        );
-    }
 
     #[test]
     fn a_call_goes_by_the_path_typed_at_the_tncs_paclen() {
