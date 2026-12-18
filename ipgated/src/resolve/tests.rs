@@ -64,11 +64,11 @@ fn the_reply_sends_the_packet_that_waited() {
     resolve.packet(t0, OURS, W1AW_AT, packet(W1AW_AT));
     assert_eq!(
         resolve.heard(t0 + secs(1), OURS, reply_from_w1aw()),
-        vec![Action::Send { to: id("W1AW-5"), packet: packet(W1AW_AT) }]
+        vec![Action::Send { to: id("W1AW-5"), via: W1AW_AT, packet: packet(W1AW_AT) }]
     );
     assert_eq!(
         resolve.packet(t0 + secs(2), OURS, W1AW_AT, packet(W1AW_AT)),
-        vec![Action::Send { to: id("W1AW-5"), packet: packet(W1AW_AT) }]
+        vec![Action::Send { to: id("W1AW-5"), via: W1AW_AT, packet: packet(W1AW_AT) }]
     );
 }
 
@@ -83,7 +83,7 @@ fn a_later_packet_replaces_the_one_waiting() {
     assert_eq!(resolve.packet(t0 + secs(1), OURS, W1AW_AT, later.clone()), vec![]);
     assert_eq!(
         resolve.heard(t0 + secs(2), OURS, reply_from_w1aw()),
-        vec![Action::Send { to: id("W1AW-5"), packet: later }]
+        vec![Action::Send { to: id("W1AW-5"), via: W1AW_AT, packet: later }]
     );
 }
 
@@ -95,7 +95,7 @@ fn three_requests_five_seconds_apart_then_host_unreachable() {
     assert_eq!(resolve.tick(t0 + secs(4), OURS), vec![]);
     assert_eq!(resolve.tick(t0 + secs(5), OURS), vec![request_for(W1AW_AT)]);
     assert_eq!(resolve.tick(t0 + secs(10), OURS), vec![request_for(W1AW_AT)]);
-    let unreachable = urf::codec::ip::host_unreachable(HERE, &waiting).unwrap();
+    let unreachable = urf::codec::ip::host_unreachable(W1AW_AT, &waiting).unwrap();
     assert_eq!(resolve.tick(t0 + secs(15), OURS), vec![Action::Write(unreachable.clone())]);
     assert_eq!(
         resolve.packet(t0 + secs(40), OURS, W1AW_AT, packet(W1AW_AT)),
@@ -112,7 +112,7 @@ fn an_entry_used_twenty_minutes_after_it_was_learned_is_asked_again_and_still_us
     let (mut resolve, t0) = (resolve(), Instant::now());
     resolve.packet(t0, OURS, W1AW_AT, packet(W1AW_AT));
     resolve.heard(t0, OURS, reply_from_w1aw());
-    let send = Action::Send { to: id("W1AW-5"), packet: packet(W1AW_AT) };
+    let send = Action::Send { to: id("W1AW-5"), via: W1AW_AT, packet: packet(W1AW_AT) };
     assert_eq!(resolve.packet(t0 + secs(1199), OURS, W1AW_AT, packet(W1AW_AT)), vec![send.clone()]);
     assert_eq!(
         resolve.packet(t0 + secs(1200), OURS, W1AW_AT, packet(W1AW_AT)),
@@ -125,7 +125,7 @@ fn a_stale_entry_is_asked_once_every_five_seconds_however_often_it_is_used() {
     let (mut resolve, t0) = (resolve(), Instant::now());
     resolve.packet(t0, OURS, W1AW_AT, packet(W1AW_AT));
     resolve.heard(t0, OURS, reply_from_w1aw());
-    let send = Action::Send { to: id("W1AW-5"), packet: packet(W1AW_AT) };
+    let send = Action::Send { to: id("W1AW-5"), via: W1AW_AT, packet: packet(W1AW_AT) };
     let used = |resolve: &mut Resolve<station::Id>, at| {
         resolve.packet(t0 + at, OURS, W1AW_AT, packet(W1AW_AT))
     };
@@ -144,7 +144,7 @@ fn forgetting_what_waits_keeps_the_table() {
     assert_eq!(resolve.deadline(), None);
     assert_eq!(
         resolve.packet(t0 + secs(1), OURS, W1AW_AT, packet(W1AW_AT)),
-        vec![Action::Send { to: id("W1AW-5"), packet: packet(W1AW_AT) }]
+        vec![Action::Send { to: id("W1AW-5"), via: W1AW_AT, packet: packet(W1AW_AT) }]
     );
 }
 
@@ -152,7 +152,7 @@ fn forgetting_what_waits_keeps_the_table() {
 fn a_fixed_entry_is_never_asked() {
     let (mut resolve, t0) = (resolve(), Instant::now());
     let k1abc_at = Ipv4Addr::new(44, 0, 0, 7);
-    let send = Action::Send { to: id("K1ABC-4"), packet: packet(k1abc_at) };
+    let send = Action::Send { to: id("K1ABC-4"), via: k1abc_at, packet: packet(k1abc_at) };
     assert_eq!(resolve.packet(t0, OURS, k1abc_at, packet(k1abc_at)), vec![send.clone()]);
     assert_eq!(resolve.packet(t0 + secs(7200), OURS, k1abc_at, packet(k1abc_at)), vec![send]);
 }
@@ -194,7 +194,7 @@ fn a_request_heard_refreshes_its_senders_entry() {
     resolve.heard(t0, OURS, asking);
     assert_eq!(
         resolve.packet(t0 + secs(1), OURS, W1AW_AT, packet(W1AW_AT)),
-        vec![Action::Send { to: id("W1AW-5"), packet: packet(W1AW_AT) }]
+        vec![Action::Send { to: id("W1AW-5"), via: W1AW_AT, packet: packet(W1AW_AT) }]
     );
 }
 
@@ -257,7 +257,7 @@ fn an_unacknowledged_station_is_unreachable_for_a_minute_fixed_or_learned() {
     resolve.unacknowledged(t0, id("W1AW-5"));
     resolve.unacknowledged(t0, id("K1ABC-4"));
     let unreachable =
-        |to| Action::Write(urf::codec::ip::host_unreachable(HERE, &packet(to)).unwrap());
+        |to| Action::Write(urf::codec::ip::host_unreachable(to, &packet(to)).unwrap());
     assert_eq!(
         resolve.packet(t0 + secs(30), OURS, W1AW_AT, packet(W1AW_AT)),
         vec![unreachable(W1AW_AT)]
@@ -265,7 +265,7 @@ fn an_unacknowledged_station_is_unreachable_for_a_minute_fixed_or_learned() {
     assert_eq!(resolve.packet(t0 + secs(30), OURS, fixed, packet(fixed)), vec![unreachable(fixed)]);
     assert_eq!(
         resolve.packet(t0 + secs(61), OURS, fixed, packet(fixed)),
-        vec![Action::Send { to: id("K1ABC-4"), packet: packet(fixed) }]
+        vec![Action::Send { to: id("K1ABC-4"), via: fixed, packet: packet(fixed) }]
     );
     assert_eq!(
         resolve.packet(t0 + secs(61), OURS, W1AW_AT, packet(W1AW_AT)),

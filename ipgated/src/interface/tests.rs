@@ -222,7 +222,7 @@ async fn an_unanswered_next_hop_is_written_host_unreachable_and_counted() {
     running.clock.step(Duration::from_secs(5));
     sent(&recorder, 3).await;
     running.clock.step(Duration::from_secs(5));
-    let unreachable = urf::codec::ip::host_unreachable(HERE, &packet(W1AW_AT)).unwrap();
+    let unreachable = urf::codec::ip::host_unreachable(W1AW_AT, &packet(W1AW_AT)).unwrap();
     assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
     assert_eq!(running.handle.counts().await, Some(Counts { unreachable: 1, ..Counts::default() }));
 }
@@ -404,7 +404,7 @@ async fn a_failed_call_writes_host_unreachable_and_counts() {
     let (running, recorder) = attached(in_vc_mode(interface("KZ2X-7", "ax0", vhf()))).await;
     recorder.circuits_as(None);
     running.kernel.sends(packet(W1AW_AT));
-    let unreachable = urf::codec::ip::host_unreachable(HERE, &packet(W1AW_AT)).unwrap();
+    let unreachable = urf::codec::ip::host_unreachable(W1AW_AT, &packet(W1AW_AT)).unwrap();
     assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
     assert_eq!(running.handle.counts().await, Some(Counts { unreachable: 1, ..Counts::default() }));
 }
@@ -497,7 +497,7 @@ async fn a_packet_for_a_next_hop_with_no_host_is_unreachable_at_once() {
     let (running, _recorder) = attached(nr0()).await;
     let other = Ipv4Addr::new(44, 0, 1, 8);
     running.kernel.sends(packet(other));
-    let unreachable = urf::codec::ip::host_unreachable(HERE, &packet(other)).unwrap();
+    let unreachable = urf::codec::ip::host_unreachable(other, &packet(other)).unwrap();
     assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
     counted(&running.handle, Counts { unreachable: 1, ..Counts::default() }).await;
 }
@@ -507,7 +507,7 @@ async fn a_node_with_no_route_writes_host_unreachable_and_its_hosts_stay_unreach
     let (running, recorder) = attached(nr0()).await;
     recorder.no_route_to(vec![id("K1ABC-4")]);
     running.kernel.sends(packet(HOST));
-    let unreachable = Bytes::from(urf::codec::ip::host_unreachable(HERE, &packet(HOST)).unwrap());
+    let unreachable = Bytes::from(urf::codec::ip::host_unreachable(HOST, &packet(HOST)).unwrap());
     assert_eq!(written(&running.kernel).await, vec![unreachable.clone()]);
     recorder.no_route_to(vec![]);
     running.kernel.sends(packet(HOST));
@@ -606,7 +606,7 @@ async fn a_cleared_call_writes_host_unreachable() {
     let (running, recorder) = attached(rs0()).await;
     recorder.rose_circuits_as(None);
     running.kernel.sends(packet(ROSE_HOST));
-    let unreachable = urf::codec::ip::host_unreachable(HERE, &packet(ROSE_HOST)).unwrap();
+    let unreachable = urf::codec::ip::host_unreachable(ROSE_HOST, &packet(ROSE_HOST)).unwrap();
     assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
     counted(&running.handle, Counts { unreachable: 1, ..Counts::default() }).await;
 }
@@ -767,7 +767,7 @@ async fn an_unacknowledged_packet_makes_the_neighbor_unreachable() {
     recorder.acknowledges(false);
     resolved_on_arngll(&running, &recorder).await;
     let unreachable =
-        Bytes::from(urf::codec::ip::host_unreachable(HERE, &packet(W1AW_AT)).unwrap());
+        Bytes::from(urf::codec::ip::host_unreachable(W1AW_AT, &packet(W1AW_AT)).unwrap());
     assert_eq!(written(&running.kernel).await, vec![unreachable.clone()]);
     running.kernel.sends(packet(W1AW_AT));
     assert_eq!(written(&running.kernel).await, vec![unreachable]);

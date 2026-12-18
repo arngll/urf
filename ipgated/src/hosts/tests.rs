@@ -11,7 +11,6 @@ use urf::types::station::testing::id;
 use super::*;
 
 const HERE: Ipv4Addr = Ipv4Addr::new(44, 0, 1, 1);
-const OURS: &[Ipv4Addr] = &[HERE];
 const ONE: Ipv4Addr = Ipv4Addr::new(44, 0, 1, 9);
 const TWO: Ipv4Addr = Ipv4Addr::new(44, 0, 1, 10);
 
@@ -23,7 +22,7 @@ fn packet(to: Ipv4Addr) -> Bytes {
 }
 
 fn unreachable(to: Ipv4Addr) -> Action<station::Id> {
-    Action::Write(urf::codec::ip::host_unreachable(HERE, &packet(to)).unwrap())
+    Action::Write(urf::codec::ip::host_unreachable(to, &packet(to)).unwrap())
 }
 
 fn hosts() -> Hosts<station::Id> {
@@ -33,8 +32,8 @@ fn hosts() -> Hosts<station::Id> {
 #[test]
 fn a_packet_for_a_host_goes_to_its_node() {
     assert_eq!(
-        hosts().packet(Instant::now(), OURS, ONE, packet(ONE)),
-        vec![Action::Send { to: id("K1ABC-4"), packet: packet(ONE) }]
+        hosts().packet(Instant::now(), ONE, packet(ONE)),
+        vec![Action::Send { to: id("K1ABC-4"), via: ONE, packet: packet(ONE) }]
     );
 }
 
@@ -42,7 +41,7 @@ fn a_packet_for_a_host_goes_to_its_node() {
 fn a_next_hop_that_is_no_host_is_unreachable_at_once() {
     let mut hosts = hosts();
     let other = Ipv4Addr::new(44, 0, 1, 8);
-    assert_eq!(hosts.packet(Instant::now(), OURS, other, packet(other)), vec![unreachable(other)]);
+    assert_eq!(hosts.packet(Instant::now(), other, packet(other)), vec![unreachable(other)]);
     assert_eq!(hosts.deadline(), None);
 }
 
@@ -50,13 +49,13 @@ fn a_next_hop_that_is_no_host_is_unreachable_at_once() {
 fn a_node_with_no_route_makes_every_host_at_it_unreachable_for_a_minute() {
     let (mut hosts, t0) = (hosts(), Instant::now());
     let secs = Duration::from_secs;
-    assert_eq!(hosts.no_route(t0, OURS, &id("K1ABC-4"), &packet(ONE)), vec![unreachable(ONE)]);
-    assert_eq!(hosts.packet(t0 + secs(30), OURS, TWO, packet(TWO)), vec![unreachable(TWO)]);
+    assert_eq!(hosts.no_route(t0, &id("K1ABC-4"), ONE, &packet(ONE)), vec![unreachable(ONE)]);
+    assert_eq!(hosts.packet(t0 + secs(30), TWO, packet(TWO)), vec![unreachable(TWO)]);
     assert_eq!(hosts.deadline(), Some(t0 + secs(60)));
     hosts.tick(t0 + secs(60));
     assert_eq!(hosts.deadline(), None);
     assert_eq!(
-        hosts.packet(t0 + secs(61), OURS, TWO, packet(TWO)),
-        vec![Action::Send { to: id("K1ABC-4"), packet: packet(TWO) }]
+        hosts.packet(t0 + secs(61), TWO, packet(TWO)),
+        vec![Action::Send { to: id("K1ABC-4"), via: TWO, packet: packet(TWO) }]
     );
 }
