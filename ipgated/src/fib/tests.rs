@@ -12,6 +12,7 @@ struct Asked {
     next_hops: Mutex<Vec<IpAddr>>,
     addresses: Mutex<usize>,
     owned: Mutex<Vec<Ipv6Addr>>,
+    paced: Mutex<usize>,
 }
 
 struct Table {
@@ -33,6 +34,11 @@ impl Kernel for Table {
 
     async fn own_link_local(&self, address: Ipv6Addr) -> io::Result<()> {
         self.asked.owned.lock().unwrap().push(address);
+        Ok(())
+    }
+
+    async fn pace_neighbors(&self) -> io::Result<()> {
+        *self.asked.paced.lock().unwrap() += 1;
         Ok(())
     }
 }
@@ -223,4 +229,38 @@ async fn the_device_holds_the_one_link_local_address_it_is_given() {
     fib.own_link_local(ours).await.unwrap();
     let held = Address { address: IpAddr::V6(ours), prefix: 64 };
     assert_eq!(fib.addresses().await.unwrap(), [held]);
+}
+
+#[tokio::test]
+async fn pacing_the_neighbors_asks_the_kernel() {
+    let mut fib = fib();
+    fib.pace_neighbors().await.unwrap();
+    assert_eq!(*fib.kernel().asked.paced.lock().unwrap(), 1);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "makes a TAP device in a user and network namespace; tools/interop.sh runs it"]
+async fn the_kernel_keeps_packet_radios_neighbor_times_for_the_device() {
+    if !urf::test_util::netns::inside(
+        "fib::tests::the_kernel_keeps_packet_radios_neighbor_times_for_the_device",
+    ) {
+        return;
+    }
+    let name = crate::config::Name::new("ipg0").unwrap();
+    let address = crate::ethernet::Address([0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00]);
+    let mtu = crate::device::Mtu::new(1280).unwrap();
+    let _device = crate::device::Tun::open(&name, mtu, crate::device::Kind::Tap(address)).unwrap();
+    let (kernel, _changes) = linux::Netlink::open(&name).await.unwrap();
+    let mut fib = Fib::new(kernel);
+    fib.pace_neighbors().await.unwrap();
+    for family in ["ipv4", "ipv6"] {
+        let read = |what: &str| {
+            let path = format!("/proc/sys/net/{family}/neigh/ipg0/{what}");
+            std::fs::read_to_string(path).unwrap().trim().to_owned()
+        };
+        let read: Vec<_> =
+            ["retrans_time_ms", "ucast_solicit", "mcast_solicit", "unres_qlen"].map(read).into();
+        assert_eq!(read, ["5000", "3", "3", "1"], "{family}");
+    }
 }

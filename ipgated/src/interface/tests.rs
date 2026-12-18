@@ -62,6 +62,10 @@ impl fib::Kernel for OnLink {
     async fn own_link_local(&self, _address: Ipv6Addr) -> io::Result<()> {
         Ok(())
     }
+
+    async fn pace_neighbors(&self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 struct Owning(Arc<Mutex<Vec<Ipv6Addr>>>, Vec<Address>);
@@ -77,6 +81,31 @@ impl fib::Kernel for Owning {
 
     async fn own_link_local(&self, address: Ipv6Addr) -> io::Result<()> {
         self.0.lock().unwrap().push(address);
+        Ok(())
+    }
+
+    async fn pace_neighbors(&self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct Pacing(Arc<Mutex<usize>>);
+
+impl fib::Kernel for Pacing {
+    async fn next_hop(&self, destination: std::net::IpAddr) -> io::Result<std::net::IpAddr> {
+        Ok(destination)
+    }
+
+    async fn addresses(&self) -> io::Result<Vec<Address>> {
+        Ok(vec![Address { address: HERE.into(), prefix: 24 }])
+    }
+
+    async fn own_link_local(&self, _address: Ipv6Addr) -> io::Result<()> {
+        Ok(())
+    }
+
+    async fn pace_neighbors(&self) -> io::Result<()> {
+        *self.0.lock().unwrap() += 1;
         Ok(())
     }
 }
@@ -1534,4 +1563,23 @@ async fn a_rose_interface_in_tap_mode_answers_for_its_hosts_and_calls_their_stat
     running.kernel.sends(frame(host, own, 0x0800, &packet(ROSE_HOST)));
     until(|| (recorder.rose_connects().len() == 1).then_some(())).await;
     until(|| (recorder.written(0) == [packet(ROSE_HOST)]).then_some(())).await;
+}
+
+async fn paced(interface: config::Interface) -> usize {
+    let (double, _recorder) = Double::recording();
+    let address = serve_at(double).await;
+    let (device, kernel) = Memory::new();
+    let paces = Arc::new(Mutex::new(0));
+    let parts =
+        Parts { device, kernel: Pacing(paces.clone()), changes: Unchanging, clock: Stepped::new() };
+    let _handle = start(interface, urf::dial::dial_lazy(&address), parts);
+    until(|| (kernel.carrier() == Some(true)).then_some(())).await;
+    let paced = *paces.lock().unwrap();
+    paced
+}
+
+#[tokio::test]
+async fn a_tap_device_has_its_neighbor_timers_paced_and_a_tun_device_not() {
+    assert_eq!(paced(tapped(interface("KZ2X-7", "ax0", vhf()))).await, 1);
+    assert_eq!(paced(interface("KZ2X-7", "ax0", vhf())).await, 0);
 }
