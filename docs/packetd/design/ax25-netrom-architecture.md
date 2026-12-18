@@ -5105,7 +5105,9 @@ link on that port already reaches does not build another.  A call under
 a PID an endpoint lists joins the link there is
 (`switch::Handle::dial_under`, `Served::Circuit`), and the link thread
 refuses it with `Closed::AlreadyLinked` only when the link already has
-a circuit under that PID.  A link is
+a circuit under that PID.  A text call is handed to the link there is
+in the same way, and joins it if the link has no text circuit and
+layer 3 does not use it, sending nothing.  A link is
 known by its port and the addresses at its two ends (`LinkKey`), so the
 same two stations may have a link on each of two ports.  A frame is for
 the link on the port it was heard on, if there is one, and otherwise for

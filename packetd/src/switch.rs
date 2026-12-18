@@ -1901,7 +1901,7 @@ impl Handle {
         given: Option<Mode>,
         settings: &[Setting],
     ) -> Result<session::Session, CallRefused> {
-        if self.is_held(&key) || self.lookup_link(&key).is_some() {
+        if self.is_held(&key) {
             return Err(CallRefused::AlreadyLinked);
         }
         let asked = |params: LinkParams| params.dialing(settings);

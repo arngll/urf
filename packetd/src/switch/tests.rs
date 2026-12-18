@@ -2885,7 +2885,9 @@ fn the_same_two_stations_on_two_ports_have_a_link_on_each() {
     handle.route_frame(VHF, &sabm);
     assert!(dialed.inbox.frames.try_recv().is_ok());
     assert_eq!(heard.inbox.frames.try_iter().count(), 1, "only the call that made it");
-    assert_eq!(handle.dial(on(UHF), vec![], None, &[]).err(), Some(CallRefused::AlreadyLinked));
+    let _again = handle.dial(on(UHF), vec![], None, &[]).expect("handed to the link on uhf");
+    assert!(matches!(heard.inbox.attach.try_recv(), Ok(Served::Session(_))));
+    assert!(dialed.inbox.attach.try_recv().is_err());
 }
 
 #[test]

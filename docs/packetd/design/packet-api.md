@@ -914,7 +914,9 @@ the reason `ALREADY_LINKED`.  A circuit under a PID an endpoint lists
 holds its link only for that PID: it joins a link that is there, and
 only a second circuit under the same PID on the link, or a call to a
 station whose own call to this one is still ringing, is
-`ALREADY_LINKED`.  NET/ROM and ROSE circuits hold nothing.  The
+`ALREADY_LINKED`.  A text call likewise joins a link that only such
+circuits use, and sends nothing; the far end learns of it from its
+first packet.  NET/ROM and ROSE circuits hold nothing.  The
 station's own identity, described below, belongs to no client and
 conflicts with nothing.  (HO1 to HO3)
 
