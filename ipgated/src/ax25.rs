@@ -12,7 +12,7 @@ use urf::wire::ax25::{self, ClientPid, Listed, Pids};
 use urf::wire::calls::{Ax25, Bind};
 use urf::wire::link::Port;
 
-use crate::config::{self, Mode, Path};
+use crate::config::{self, Path};
 use line::{Line, Told};
 
 const IPV4: u8 = 4;
@@ -35,9 +35,7 @@ pub(crate) enum Heard {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dropped {
     NotIpv4,
-    ByCircuit,
     Unsent,
-    #[cfg_attr(not(test), expect(dead_code))]
     TooLong,
 }
 
@@ -87,7 +85,6 @@ impl Side {
         Ok(Self { handle, port, config, here, qst, here_bound, qst_bound, lines, told, telling })
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn connect(&self, to: station::Id) {
         let dial = ax25::Dial {
             destination: to,
@@ -111,14 +108,16 @@ impl Side {
         });
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn write(&self, to: station::Id, packet: Bytes) -> Result<(), Dropped> {
         self.lines.get(&to).ok_or(Dropped::Unsent)?.write(packet)
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn disconnect(&mut self, to: station::Id) {
         self.lines.remove(&to);
+    }
+
+    pub(crate) fn lose_circuits(&mut self) {
+        self.lines.clear();
     }
 
     fn via(&self, to: station::Id) -> Path {
@@ -163,9 +162,6 @@ impl Side {
 
     pub(crate) async fn send(&self, to: station::Id, packet: Bytes) -> Result<(), Dropped> {
         ipv4(&packet)?;
-        if self.config.mode_to(to) == Mode::Vc {
-            return Err(Dropped::ByCircuit);
-        }
         self.ui(to, ClientPid::IP, packet).await
     }
 
@@ -240,7 +236,6 @@ fn read(received: ax25::Received) -> Heard {
     heard.unwrap_or(Heard::Unreadable)
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod circuits;
 mod line;
 

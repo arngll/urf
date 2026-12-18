@@ -206,30 +206,13 @@ impl Seen {
                 bytes[19] = n;
                 circuits.packet(now, OURS, neighbor(n), Bytes::from(bytes))
             }
-            Event::Connected(n) if self.dialing.remove(&neighbor(n)) => {
-                self.up.insert(neighbor(n));
-                circuits.connected(now, neighbor(n))
-            }
-            Event::Failed(n) if self.dialing.remove(&neighbor(n)) => {
-                circuits.failed(now, OURS, neighbor(n))
-            }
-            Event::Answered(n)
-                if !self.up.contains(&neighbor(n)) && !self.closing.contains(&neighbor(n)) =>
-            {
-                self.dialing.remove(&neighbor(n));
-                self.up.insert(neighbor(n));
-                circuits.answered(now, neighbor(n))
-            }
-            Event::Carried(n) if self.up.contains(&neighbor(n)) => {
-                circuits.carried(now, neighbor(n));
+            Event::Tick => circuits.tick(now),
+            Event::Carried(n) => {
+                if self.up.contains(&neighbor(n)) {
+                    circuits.carried(now, neighbor(n));
+                }
                 vec![]
             }
-            Event::Closed(n)
-                if self.up.remove(&neighbor(n)) || self.closing.remove(&neighbor(n)) =>
-            {
-                circuits.closed(neighbor(n))
-            }
-            Event::Tick => circuits.tick(now),
             Event::Lost => {
                 circuits.lost();
                 self.dialing.clear();
@@ -237,8 +220,35 @@ impl Seen {
                 self.closing.clear();
                 vec![]
             }
+            call => self.call(circuits, now, call),
+        }
+    }
+
+    fn call(&mut self, circuits: &mut Circuits, now: Instant, call: Event) -> Vec<Action> {
+        match call {
+            Event::Connected(n) if self.dialing.remove(&neighbor(n)) => {
+                self.up.insert(neighbor(n));
+                circuits.connected(now, neighbor(n))
+            }
+            Event::Failed(n) if self.dialing.remove(&neighbor(n)) => {
+                circuits.failed(now, OURS, neighbor(n))
+            }
+            Event::Answered(n) if self.answerable(neighbor(n)) => {
+                self.dialing.remove(&neighbor(n));
+                self.up.insert(neighbor(n));
+                circuits.answered(now, neighbor(n))
+            }
+            Event::Closed(n) if self.closable(neighbor(n)) => circuits.closed(neighbor(n)),
             _ => vec![],
         }
+    }
+
+    fn answerable(&self, from: station::Id) -> bool {
+        !self.up.contains(&from) && !self.closing.contains(&from)
+    }
+
+    fn closable(&mut self, to: station::Id) -> bool {
+        self.up.remove(&to) || self.closing.remove(&to)
     }
 }
 

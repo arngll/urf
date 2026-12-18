@@ -180,14 +180,6 @@ async fn an_ipv6_packet_from_the_device_is_dropped_as_not_ipv4() {
 }
 
 #[tokio::test]
-async fn a_packet_for_a_neighbor_in_virtual_circuit_mode_is_dropped_for_now() {
-    let (side, recorder) = side().await;
-    let sent = side.send(id("W1AW-5"), ipv4(Ipv4Addr::new(44, 0, 0, 5))).await;
-    assert_eq!(sent, Err(Dropped::ByCircuit));
-    assert_eq!(recorder.sent(), vec![]);
-}
-
-#[tokio::test]
 async fn a_port_change_is_heard() {
     let (mut side, recorder) = side().await;
     let port = urf::wire::link::Port {

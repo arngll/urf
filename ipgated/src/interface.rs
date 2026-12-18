@@ -12,8 +12,9 @@ use tonic::transport::Channel;
 use urf::retry::Backoff;
 use urf::wire::link::Port;
 
+use crate::ax25::circuits::{self, Circuits};
 use crate::ax25::{Dropped, Heard, Side};
-use crate::config::{self, Name};
+use crate::config::{self, Mode, Name};
 use crate::device::{Device, Mtu};
 use crate::fib::{self, Change, Fib};
 use crate::resolve::{Action, Resolve};
@@ -42,7 +43,6 @@ impl Clock for Tokio {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Counts {
     pub(crate) not_ipv4: u64,
-    pub(crate) by_circuit: u64,
     pub(crate) unsent: u64,
     pub(crate) too_long: u64,
     pub(crate) unreadable: u64,
@@ -66,7 +66,6 @@ impl Counts {
     fn count(&mut self, why: Why) -> &'static str {
         let (counter, reason) = match why {
             Why::Side(Dropped::NotIpv4) => (&mut self.not_ipv4, "not_ipv4"),
-            Why::Side(Dropped::ByCircuit) => (&mut self.by_circuit, "by_circuit"),
             Why::Side(Dropped::Unsent) => (&mut self.unsent, "unsent"),
             Why::Side(Dropped::TooLong) => (&mut self.too_long, "too_long"),
             Why::Unreadable => (&mut self.unreadable, "unreadable"),
@@ -111,6 +110,7 @@ struct Interface<D, K, C, T> {
     changes: Option<C>,
     clock: T,
     resolve: Resolve,
+    circuits: Circuits,
     counts: Counts,
     dropped: Counter<u64>,
     commands: mpsc::Receiver<Command>,
@@ -137,6 +137,7 @@ where
         name: config.name,
         port: config.port,
         resolve: Resolve::new(ax25.id, ax25.arp.clone()),
+        circuits: Circuits::default(),
         ax25,
         channel,
         device: parts.device,
@@ -222,7 +223,8 @@ where
     async fn serve(&mut self, side: &mut Side) {
         let mut bound = true;
         loop {
-            let deadline = self.resolve.deadline();
+            let deadline = [self.resolve.deadline(), self.circuits.deadline()];
+            let deadline = deadline.into_iter().flatten().min();
             tokio::select! {
                 read = self.device.read() => match read {
                     Ok(packet) if bound => self.outbound(side, packet).await,
@@ -244,18 +246,20 @@ where
         }
     }
 
-    async fn rebound(&mut self, side: &Side, bound: bool) -> bool {
+    async fn rebound(&mut self, side: &mut Side, bound: bool) -> bool {
         if bound {
             let port = side.port().await;
             self.mtu(port.as_ref());
         } else {
             self.resolve.forget_waiting();
+            self.circuits.lost();
+            side.lose_circuits();
         }
         self.carrier(bound);
         bound
     }
 
-    async fn outbound(&mut self, side: &Side, packet: Bytes) {
+    async fn outbound(&mut self, side: &mut Side, packet: Bytes) {
         let Ok(header) = urf::codec::ip::parse(&packet) else {
             return self.count(Why::Side(Dropped::NotIpv4));
         };
@@ -276,7 +280,27 @@ where
         self.act(side, actions).await;
     }
 
-    async fn heard(&mut self, side: &Side, heard: Heard) {
+    async fn heard(&mut self, side: &mut Side, heard: Heard) {
+        let now = self.clock.now();
+        let steered = match heard {
+            Heard::Connected(to) => self.circuits.connected(now, to),
+            Heard::Answered(from) => self.circuits.answered(now, from),
+            Heard::Failed(to) => {
+                let ours = self.addresses().await.unwrap_or_default();
+                self.circuits.failed(now, &addresses(&ours), to)
+            }
+            Heard::Closed(to) => self.circuits.closed(to),
+            Heard::Carried { from, packet } => {
+                self.circuits.carried(now, from);
+                self.write(&packet).await;
+                Vec::new()
+            }
+            heard => return self.heard_unconnected(side, heard).await,
+        };
+        self.steer(side, steered).await;
+    }
+
+    async fn heard_unconnected(&mut self, side: &mut Side, heard: Heard) {
         match heard {
             Heard::Packet(packet) => self.write(&packet).await,
             Heard::Arp(arp) => {
@@ -286,27 +310,34 @@ where
             }
             Heard::Unreadable => self.count(Why::Unreadable),
             Heard::PortChanged(port) => self.mtu(Some(&port)),
-            Heard::Carried { packet, .. } => self.write(&packet).await,
             Heard::Lost(_) => self.count(Why::Lost),
             Heard::Bound(_)
             | Heard::Connected(_)
             | Heard::Answered(_)
             | Heard::Failed(_)
-            | Heard::Closed(_) => {}
+            | Heard::Closed(_)
+            | Heard::Carried { .. } => {}
         }
     }
 
-    async fn tick(&mut self, side: &Side) {
+    async fn tick(&mut self, side: &mut Side) {
+        let now = self.clock.now();
         let ours = self.addresses().await.unwrap_or_default();
-        let actions = self.resolve.tick(self.clock.now(), &addresses(&ours));
+        let actions = self.resolve.tick(now, &addresses(&ours));
         self.act(side, actions).await;
+        let idle = self.circuits.tick(now);
+        self.steer(side, idle).await;
     }
 
-    async fn act(&mut self, side: &Side, actions: Vec<Action>) {
+    async fn act(&mut self, side: &mut Side, actions: Vec<Action>) {
         for action in actions {
             let sent = match action {
                 Action::Ask(request) => side.ask(request).await,
                 Action::Answer { to, arp } => side.answer(to, arp).await,
+                Action::Send { to, packet } if self.ax25.mode_to(to) == Mode::Vc => {
+                    self.on_circuit(side, to, packet).await;
+                    Ok(())
+                }
                 Action::Send { to, packet } => side.send(to, packet).await,
                 Action::Write(unreachable) => {
                     self.count(Why::Unreachable);
@@ -315,6 +346,29 @@ where
                 }
             };
             self.sent(sent);
+        }
+    }
+
+    async fn on_circuit(&mut self, side: &mut Side, to: urf::types::station::Id, packet: Bytes) {
+        let ours = self.addresses().await.unwrap_or_default();
+        let steered = self.circuits.packet(self.clock.now(), &addresses(&ours), to, packet);
+        self.steer(side, steered).await;
+    }
+
+    async fn steer(&mut self, side: &mut Side, actions: Vec<circuits::Action>) {
+        for action in actions {
+            match action {
+                circuits::Action::Connect(to) => side.connect(to),
+                circuits::Action::Send { to, packet } => {
+                    let sent = side.write(to, packet);
+                    self.sent(sent);
+                }
+                circuits::Action::Disconnect(to) => side.disconnect(to),
+                circuits::Action::Write(unreachable) => {
+                    self.count(Why::Unreachable);
+                    self.write(&unreachable).await;
+                }
+            }
         }
     }
 

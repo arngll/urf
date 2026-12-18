@@ -11,10 +11,8 @@ use super::Dropped;
 const ORDERS: usize = 8;
 
 pub(super) enum Told {
-    #[cfg_attr(not(test), expect(dead_code))]
     Connected(station::Id, Line),
     Answered(station::Id, Line),
-    #[cfg_attr(not(test), expect(dead_code))]
     Failed(station::Id),
     Packet(station::Id, Bytes),
     Lost(station::Id),
