@@ -180,7 +180,10 @@ async fn ipv4_and_arp_are_told_apart_by_the_first_nibble() {
     let (mut side, recorder) = side().await;
     let packet = ipv4(Ipv4Addr::new(44, 0, 0, 1));
     recorder.hears_arngll(0, heard(packet.clone()));
-    assert_eq!(next(&mut side).await, Heard::Packet(packet));
+    assert_eq!(
+        next(&mut side).await,
+        Heard::Packet { from: ham("NA1SS"), everyone: false, packet }
+    );
     let reply = Packet {
         operation: Operation::Reply,
         sender_hardware: ham("NA1SS"),
@@ -191,7 +194,10 @@ async fn ipv4_and_arp_are_told_apart_by_the_first_nibble() {
     let arp = urf::codec::arp::encode_arngll(&reply);
     assert_eq!(&arp[..2], &[0x22, 0x01]);
     recorder.hears_arngll(0, heard(Bytes::from(arp)));
-    assert_eq!(next(&mut side).await, Heard::Neighbor(reply.into()));
+    let payload = Bytes::from(urf::codec::arp::encode_arngll(&reply));
+    let neighbor =
+        Heard::Neighbor { heard: reply.into(), from: ham("NA1SS"), everyone: false, payload };
+    assert_eq!(next(&mut side).await, neighbor);
     recorder.hears_arngll(0, heard(Bytes::from_static(b"neither")));
     assert_eq!(next(&mut side).await, Heard::Unreadable);
 }

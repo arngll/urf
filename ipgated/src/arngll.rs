@@ -22,8 +22,8 @@ const SOLICITED_NODE_BITS: u128 = 0xFF_FFFF;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Heard<V> {
-    Packet(Bytes),
-    Neighbor(resolve::Heard<V, Address>),
+    Packet { from: Address, everyone: bool, packet: Bytes },
+    Neighbor { heard: resolve::Heard<V, Address>, from: Address, everyone: bool, payload: Bytes },
     Unreadable,
     Lost,
     PortChanged(Port),
@@ -60,7 +60,11 @@ pub(crate) trait Carried: Copy + Ord + Send + Sync + 'static {
         asker: Option<(Self, Address)>,
     ) -> Option<(Destination, Bytes)>;
     fn read(received: Received) -> Heard<Self>;
-    fn classify(source: Address, payload: Bytes) -> Heard<Self>;
+    fn classify(source: Address, everyone: bool, payload: Bytes) -> Heard<Self>;
+}
+
+pub(crate) fn everyone(destination: Destination) -> bool {
+    !matches!(destination, Destination::Station(_))
 }
 
 impl Carried for Ipv4Addr {
@@ -92,15 +96,15 @@ impl Carried for Ipv4Addr {
     }
 
     fn read(received: Received) -> Heard<Self> {
-        Self::classify(received.source, received.payload)
+        Self::classify(received.source, everyone(received.destination), received.payload)
     }
 
-    fn classify(_source: Address, payload: Bytes) -> Heard<Self> {
+    fn classify(from: Address, everyone: bool, payload: Bytes) -> Heard<Self> {
         if Self::is(&payload) {
-            return Heard::Packet(payload);
+            return Heard::Packet { from, everyone, packet: payload };
         }
-        let arp = urf::codec::arp::parse_arngll(&payload);
-        arp.map_or(Heard::Unreadable, |arp| Heard::Neighbor(arp.into()))
+        let Ok(arp) = urf::codec::arp::parse_arngll(&payload) else { return Heard::Unreadable };
+        Heard::Neighbor { heard: arp.into(), from, everyone, payload }
     }
 }
 
@@ -148,27 +152,22 @@ impl Carried for Ipv6Addr {
         if received.protocol.map(Protocol::get) == Some(LOWPAN) {
             return Heard::Compressed { source, destination, frame: payload };
         }
-        Self::classify(source, payload)
+        Self::classify(source, everyone(destination), payload)
     }
 
-    fn classify(source: Address, payload: Bytes) -> Heard<Self> {
+    fn classify(from: Address, everyone: bool, payload: Bytes) -> Heard<Self> {
         let Ok(packet) = urf::codec::ipv6::parse(&payload) else {
             return Heard::Unreadable;
         };
         match nd::parse(&packet) {
-            Ok(Some(message)) => Heard::Neighbor(neighbor(source, packet.src, message)),
-            Ok(None) => unlinked(&payload),
+            Ok(Some(message)) => {
+                let heard = neighbor(from, packet.src, message);
+                Heard::Neighbor { heard, from, everyone, payload: payload.clone() }
+            }
+            Ok(None) => Heard::Packet { from, everyone, packet: payload.clone() },
             Err(_) => Heard::Unreadable,
         }
     }
-}
-
-fn unlinked(payload: &[u8]) -> Heard<Ipv6Addr> {
-    let stripped = nd::relink(payload, |link| match link {
-        nd::LinkLayer::Station(_) => None,
-        nd::LinkLayer::Ethernet(_) => Some(link),
-    });
-    stripped.map_or(Heard::Unreadable, |packet| Heard::Packet(Bytes::from(packet)))
 }
 
 pub(crate) fn solicited_node(of: Ipv6Addr) -> Ipv6Addr {

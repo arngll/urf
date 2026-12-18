@@ -381,14 +381,16 @@ where
 
     async fn arngll(&mut self, handle: urf::packet::Handle, config: config::Arngll) {
         let config::Family::Ipv6 { identifier, .. } = config.family else {
-            let bind = || arngll::Arngll::<Ipv4Addr>::bind(handle.clone(), config.clone());
+            let tap = self.tap;
+            let bind = || arngll::Arngll::<Ipv4Addr>::bind(handle.clone(), config.clone(), tap);
             return self.bound(bind).await;
         };
         self.mtu(IPV6_MTU);
         let link_local = crate::resolve::link_local(identifier);
         self.link_local = Some(link_local);
         self.own_link_local(link_local).await;
-        self.bound(|| arngll::Arngll::<Ipv6Addr>::bind(handle.clone(), config.clone())).await;
+        let tap = self.tap;
+        self.bound(|| arngll::Arngll::<Ipv6Addr>::bind(handle.clone(), config.clone(), tap)).await;
     }
 
     async fn on_change<L: Carry>(&mut self, carrying: &mut L, change: Option<Change>) {

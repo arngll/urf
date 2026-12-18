@@ -12,29 +12,16 @@ use super::{Carry, Services, Why, addresses};
 use crate::ax25::{Dropped, Heard, Side};
 use crate::circuits::{self, Circuits, Crossing};
 use crate::config::{self, Mode};
-use crate::ethernet::{self, Address, Addresses, Bound, Frame, Kind};
+use crate::ethernet::{self, Address, Bound, Frame, Kind, Tap};
 use crate::fib;
 use crate::resolve::{self, Resolve};
-
-struct Tap {
-    stations: Addresses<station::Id>,
-    own: Address,
-}
-
-impl Tap {
-    fn new(own: station::Id) -> Self {
-        let mut stations = Addresses::default();
-        let own = stations.of(own);
-        Self { stations, own }
-    }
-}
 
 pub(super) struct Ax25 {
     config: config::Ax25,
     resolve: Resolve<Ipv4Addr, station::Id>,
     circuits: Circuits<station::Id>,
     side: Side,
-    tap: Option<Tap>,
+    tap: Option<Tap<station::Id>>,
 }
 
 fn why(dropped: Dropped) -> Why {

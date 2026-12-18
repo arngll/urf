@@ -13,6 +13,7 @@ use urf::wire::link::Port;
 use super::{Carry, Services, Version, Why, addresses};
 use crate::arngll::{self, Carried, Heard, Refused, Side, Under};
 use crate::config::{self, Encapsulation};
+use crate::ethernet::{self, Addresses, Bound, Frame, Kind, Tap};
 use crate::fib;
 use crate::groups::Groups;
 use crate::resolve::{self, Resolve};
@@ -35,9 +36,77 @@ pub(super) trait Family: Carried + resolve::Family<Address> + Version {
     fn always(ours: &[Self]) -> BTreeSet<Self>;
     fn flooded(destination: Self, ours: &[fib::Address]) -> bool;
     fn grouped(destination: Self) -> bool;
+    const KIND: Kind;
+    fn for_tun(packet: Bytes) -> Option<Bytes>;
+    fn for_tap(stations: &mut Addresses<Address>, packet: &[u8]) -> Option<Vec<u8>>;
+    fn from_tap(stations: &Addresses<Address>, payload: &[u8]) -> Option<Bytes>;
+    fn neighbor_frame(
+        tap: &mut Tap<Address>,
+        from: Address,
+        everyone: bool,
+        payload: &[u8],
+    ) -> Option<Vec<u8>>;
+    fn arp_frame(side: &Side<Self>, stations: &Addresses<Address>, payload: &[u8]) -> bool;
+}
+
+fn tap_frame<V: Family>(
+    tap: &mut Tap<Address>,
+    from: Address,
+    everyone: bool,
+    payload: &[u8],
+) -> Option<Vec<u8>> {
+    let payload = V::for_tap(&mut tap.stations, payload)?;
+    let group = |packet: &[u8]| V::destination(packet).map(|to| ethernet::group_of(to.into()));
+    let destination = if everyone { group(&payload)? } else { tap.own };
+    Some(Frame::write(destination, tap.stations.of(from), V::KIND, &payload))
+}
+
+fn trimmed(payload: &[u8], length: usize) -> Bytes {
+    Bytes::copy_from_slice(&payload[..length.min(payload.len())])
 }
 
 impl Family for Ipv4Addr {
+    const KIND: Kind = Kind::Ipv4;
+
+    fn for_tun(packet: Bytes) -> Option<Bytes> {
+        Some(packet)
+    }
+
+    fn for_tap(_stations: &mut Addresses<Address>, packet: &[u8]) -> Option<Vec<u8>> {
+        Some(packet.to_vec())
+    }
+
+    fn from_tap(_stations: &Addresses<Address>, payload: &[u8]) -> Option<Bytes> {
+        let header = urf::codec::ip::parse(payload).ok()?;
+        Some(trimmed(payload, usize::from(header.length)))
+    }
+
+    fn neighbor_frame(
+        tap: &mut Tap<Address>,
+        _from: Address,
+        _everyone: bool,
+        payload: &[u8],
+    ) -> Option<Vec<u8>> {
+        let heard = urf::codec::arp::parse_arngll(payload).ok()?;
+        let written =
+            urf::codec::arp::encode_ethernet(&ethernet::to_ethernet(&mut tap.stations, &heard));
+        let request = heard.operation == urf::types::arp::Operation::Request;
+        let destination = if request { ethernet::Address::BROADCAST } else { tap.own };
+        Some(Frame::write(destination, tap.stations.of(heard.sender_hardware), Kind::Arp, &written))
+    }
+
+    fn arp_frame(side: &Side<Self>, stations: &Addresses<Address>, payload: &[u8]) -> bool {
+        let asked = urf::codec::arp::parse_ethernet(payload).ok();
+        let Some(on_air) = asked.and_then(|asked| ethernet::to_link(stations, &asked)) else {
+            return false;
+        };
+        match on_air.operation {
+            urf::types::arp::Operation::Request => side.ask(on_air.target, on_air.sender),
+            _ => side.answer(on_air.sender, on_air.target_hardware.map(|to| (on_air.target, to))),
+        }
+        true
+    }
+
     fn carriage(protocol: Option<u32>, largest: u32, _plain: bool) -> Option<(u32, Under)> {
         match protocol {
             Some(MULTI) => Some((largest.saturating_sub(1), Under::Plain)),
@@ -72,6 +141,39 @@ impl Family for Ipv4Addr {
 }
 
 impl Family for Ipv6Addr {
+    const KIND: Kind = Kind::Ipv6;
+
+    fn for_tun(packet: Bytes) -> Option<Bytes> {
+        let stripped = urf::codec::nd::relink(&packet, |link| match link {
+            urf::codec::nd::LinkLayer::Station(_) => None,
+            urf::codec::nd::LinkLayer::Ethernet(_) => Some(link),
+        });
+        stripped.ok().map(Bytes::from)
+    }
+
+    fn for_tap(stations: &mut Addresses<Address>, packet: &[u8]) -> Option<Vec<u8>> {
+        ethernet::relinked_to_ethernet(stations, packet).ok()
+    }
+
+    fn from_tap(stations: &Addresses<Address>, payload: &[u8]) -> Option<Bytes> {
+        let [.., high, low] = *payload.get(..6)? else { return None };
+        let packet = trimmed(payload, 40 + usize::from(u16::from_be_bytes([high, low])));
+        ethernet::relinked_to_link(stations, &packet).ok().map(Bytes::from)
+    }
+
+    fn neighbor_frame(
+        tap: &mut Tap<Address>,
+        from: Address,
+        everyone: bool,
+        payload: &[u8],
+    ) -> Option<Vec<u8>> {
+        tap_frame::<Self>(tap, from, everyone, payload)
+    }
+
+    fn arp_frame(_side: &Side<Self>, _stations: &Addresses<Address>, _payload: &[u8]) -> bool {
+        false
+    }
+
     fn carriage(protocol: Option<u32>, largest: u32, plain: bool) -> Option<(u32, Under)> {
         let room = match protocol {
             Some(MULTI) => largest.saturating_sub(1),
@@ -124,13 +226,16 @@ pub(super) struct Arngll<V> {
     reassembly: Reassembly,
     bound: bool,
     carries: bool,
+    tap: Option<Tap<Address>>,
 }
 
 impl<V: Family> Arngll<V> {
     pub(super) async fn bind(
         handle: Handle,
         config: config::Arngll,
+        tap: bool,
     ) -> Result<Self, urf::packet::Error> {
+        let tap = tap.then(|| Tap::new(config.address));
         let plain = matches!(
             config.family,
             config::Family::Ipv6 { encapsulation: Encapsulation::Plain, .. }
@@ -140,7 +245,7 @@ impl<V: Family> Arngll<V> {
         let (groups, always, reassembly) =
             (Groups::default(), BTreeSet::new(), Reassembly::default());
         let (bound, carries) = (true, false);
-        Ok(Self { address, plain, resolve, groups, always, side, reassembly, bound, carries })
+        Ok(Self { address, plain, resolve, groups, always, side, reassembly, bound, carries, tap })
     }
 
     fn port_is(&mut self, shell: &mut impl Services, port: Option<&Port>) -> bool {
@@ -172,6 +277,7 @@ impl<V: Family> Arngll<V> {
                         shell.count(refusal::<V>(refused));
                     }
                 }
+                resolve::Action::Write(_) if self.tap.is_some() => {}
                 resolve::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
             }
         }
@@ -217,17 +323,84 @@ impl<V: Family> Arngll<V> {
         frame: &[u8],
     ) {
         match self.reassembly.heard(shell.now(), frame, source, destination) {
-            Ok(Some(packet)) => self.uncompressed(shell, V::classify(source, packet.into())).await,
+            Ok(Some(packet)) => {
+                let everyone = arngll::everyone(destination);
+                self.heard_payload(shell, V::classify(source, everyone, packet.into())).await;
+            }
             Ok(None) => {}
             Err(_) => shell.count(Why::Unreadable),
         }
     }
 
-    async fn uncompressed(&mut self, shell: &mut impl Services, heard: Heard<V>) {
+    async fn heard_payload(&mut self, shell: &mut impl Services, heard: Heard<V>) {
         match heard {
-            Heard::Packet(packet) => shell.write(&packet).await,
-            Heard::Neighbor(heard) => self.neighbor(shell, heard).await,
+            Heard::Packet { from, everyone, packet } => {
+                self.packet_heard(shell, (from, everyone), packet).await;
+            }
+            Heard::Neighbor { heard, from, everyone, payload } => {
+                self.neighbor_heard(shell, heard, (from, everyone), &payload).await;
+            }
             _ => shell.count(Why::Unreadable),
+        }
+    }
+
+    async fn packet_heard(
+        &mut self,
+        shell: &mut impl Services,
+        (from, everyone): (Address, bool),
+        packet: Bytes,
+    ) {
+        let written = match &mut self.tap {
+            Some(tap) => tap_frame::<V>(tap, from, everyone, &packet).map(Bytes::from),
+            None => V::for_tun(packet),
+        };
+        match written {
+            Some(written) => shell.write(&written).await,
+            None => shell.count(Why::Unreadable),
+        }
+    }
+
+    async fn neighbor_heard(
+        &mut self,
+        shell: &mut impl Services,
+        heard: resolve::Heard<V, Address>,
+        (from, everyone): (Address, bool),
+        payload: &[u8],
+    ) {
+        let Some(tap) = &mut self.tap else { return self.neighbor(shell, heard).await };
+        match V::neighbor_frame(tap, from, everyone, payload) {
+            Some(frame) => shell.write(&frame).await,
+            None => shell.count(Why::Unreadable),
+        }
+    }
+
+    async fn joined(&mut self, packet: &[u8]) {
+        if self.groups.heard(&V::memberships(packet)) {
+            self.named().await;
+        }
+    }
+
+    async fn framed_packet(
+        &mut self,
+        shell: &mut impl Services,
+        destination: ethernet::Address,
+        payload: &[u8],
+    ) {
+        let Some(tap) = &self.tap else { return };
+        let Some(packet) = V::from_tap(&tap.stations, payload) else {
+            return shell.count(Why::Unreadable);
+        };
+        let (bound, to) = (tap.stations.bound(destination), V::destination(&packet));
+        let Some(to) = to else { return shell.count(V::NOT) };
+        self.joined(&packet).await;
+        let sent = match bound {
+            Bound::Station(station) => self.side.send(station, to, packet),
+            Bound::Everyone if V::grouped(to) => self.side.multicast(to, &packet),
+            Bound::Everyone => self.side.broadcast(&packet),
+            Bound::Nobody => return shell.count(Why::Unrouted),
+        };
+        if let Err(refused) = sent {
+            shell.count(refusal::<V>(refused));
         }
     }
 
@@ -281,10 +454,7 @@ impl<V: Family> Carry for Arngll<V> {
         if V::kernels_own(&packet) {
             return;
         }
-        let joined = V::memberships(&packet);
-        if self.groups.heard(&joined) {
-            self.named().await;
-        }
+        self.joined(&packet).await;
         let sent = if V::grouped(destination) {
             self.side.multicast(destination, &packet)
         } else if V::flooded(destination, &ours) {
@@ -299,8 +469,9 @@ impl<V: Family> Carry for Arngll<V> {
 
     async fn heard(&mut self, shell: &mut impl Services, heard: Heard<V>, bound: bool) -> bool {
         match heard {
-            Heard::Packet(packet) => shell.write(&packet).await,
-            Heard::Neighbor(heard) => self.neighbor(shell, heard).await,
+            heard @ (Heard::Packet { .. } | Heard::Neighbor { .. }) => {
+                self.heard_payload(shell, heard).await;
+            }
             Heard::Compressed { source, destination, frame } => {
                 self.compressed(shell, source, destination, &frame).await;
             }
@@ -312,6 +483,22 @@ impl<V: Family> Carry for Arngll<V> {
             other => shell.count(counted(&other)),
         }
         bound
+    }
+
+    async fn framed(&mut self, shell: &mut impl Services, bytes: Bytes) {
+        let Some(frame) = Frame::read(&bytes) else { return shell.count(Why::Unreadable) };
+        let arp = frame.kind == Kind::Arp;
+        let stations = self.tap.as_ref().map(|tap| &tap.stations);
+        if arp
+            && !stations.is_some_and(|stations| V::arp_frame(&self.side, stations, frame.payload))
+        {
+            return shell.count(V::NOT);
+        }
+        if frame.kind == V::KIND {
+            self.framed_packet(shell, frame.destination, frame.payload).await;
+        } else if !arp {
+            shell.count(V::NOT);
+        }
     }
 
     async fn tick(&mut self, shell: &mut impl Services) {

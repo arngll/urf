@@ -753,7 +753,19 @@ entry answers the kernel's ARP for its address at once, from its
 station's Ethernet address, with nothing sent on the air.  As the owner
 chose, ipgated writes no ICMP error in this mode: when a station does
 not acknowledge or a call fails, the kernel's own neighbor probing
-finds it out and reports the packets it holds.  On a NET/ROM or ROSE
+finds it out and reports the packets it holds.
+
+On an ARNGLL interface in TAP mode the kernel does its own neighbor
+discovery: its solicitations and advertisements go on the air with
+their options rewritten, and those heard are written to the device the
+same way, instead of being taken by ipgated's table.  ipgated still
+names the all-nodes group and the solicited-node groups of the device's
+addresses, which `fib` keeps learning, and, as the owner chose, still
+gives the device its ARNCE link-local address with the kernel's own
+generation turned off, so that a TAP interface has the addresses a TUN
+interface would.  A frame to a group goes out to its ARNGLL group, and
+one heard for a group is written to the device to the group's Ethernet
+address, which the kernel takes.  On a NET/ROM or ROSE
 interface nothing goes on the air to resolve an address, so ipgated
 answers the kernel's ARP itself from the `host` entries, with the
 Ethernet address of the host's station: the ARNCE form of a node's

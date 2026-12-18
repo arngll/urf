@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-#![cfg_attr(not(test), expect(dead_code))]
-
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 
 use urf::codec::nd::{self, LinkLayer};
 use urf::types::arngll::{self, Eui48, HamAddr};
@@ -164,6 +163,33 @@ impl<S: Station> Addresses<S> {
             return Some(station);
         }
         S::from_form(Eui48::from(address.0))
+    }
+}
+
+pub(crate) struct Tap<S> {
+    pub(crate) stations: Addresses<S>,
+    pub(crate) own: Address,
+}
+
+impl<S: Station> Tap<S> {
+    pub(crate) fn new(own: S) -> Self {
+        let mut stations = Addresses::default();
+        let own = stations.of(own);
+        Self { stations, own }
+    }
+}
+
+pub(crate) fn group_of(destination: IpAddr) -> Address {
+    match destination {
+        IpAddr::V4(group) if group.is_multicast() => {
+            let [_, b, c, d] = group.octets();
+            Address([0x01, 0x00, 0x5E, b & 0x7F, c, d])
+        }
+        IpAddr::V4(_) => Address::BROADCAST,
+        IpAddr::V6(group) => {
+            let [.., a, b, c, d] = group.octets();
+            Address([0x33, 0x33, a, b, c, d])
+        }
     }
 }
 
