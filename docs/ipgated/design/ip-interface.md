@@ -556,7 +556,9 @@ would refuse the next step; then it sets the device's address
 generation to none, removes any other link-local address, and adds its
 own with a prefix of 64; only after that may the carrier come on,
 since a device that gains its carrier or its MTU with generation still
-on is given a link-local address of the kernel's choosing.  An
+on is given a link-local address of the kernel's choosing.  Whenever
+the kernel says the device's addresses have changed, ipgated gives the
+address again if it has gone.  An
 identifier reads as a station only when it is the one encoding ARNCE
 gives that station, so `N6DRC` is read from `fe80::5c:acff:fe70:f800`
 and from no other address.  An identifier made elsewhere may still read
@@ -630,11 +632,17 @@ device are dropped and counted.
 ### The ARNGLL side
 
 ipgated binds one endpoint for the interface: its address, listing
-protocol 4 for family `ipv4` and protocols 5 and 6 for `ipv6`, as many
-of them as the network carries, with the groups of the multicast
-addresses the device has joined.  It learns those from the IGMP and
-MLD reports the kernel sends on the device, and replaces the
-endpoint's groups as they change.  An interface binds its
+protocol 4 for family `ipv4` and protocol 5 for `ipv6`, with the groups
+of the multicast addresses the device has joined.  Protocol 6 is bound
+once AR-6LoWPAN is carried; until then packetd drops what arrives under
+it.  ipgated learns the groups from the IGMP and MLD reports the kernel
+sends on the device, and replaces the endpoint's groups as they change.
+An IPv6 interface also names, itself, the all-nodes group and the
+solicited-node group of each of the device's addresses, worked out
+again whenever those addresses change: a TUN device takes no part in
+neighbor discovery, so the kernel joins no solicited-node group on it
+and reports none, and without them no solicitation would reach the
+interface.  An interface binds its
 protocols whether or not the network carries them, since packetd takes
 the bind either way and tells only an endpoint of a change to its
 port; while the network carries none of them the device has no carrier
@@ -642,10 +650,16 @@ and the interface is reported, and each change the endpoint hears of
 is looked at again.
 
 IPv4 and ARP go under protocol 4.  IPv6 goes under protocol 5 as it
-is, or under protocol 6 compressed, as the network's protocol number
-says, or the interface's `encapsulation` on a multi-protocol network;
-both are accepted on arrival.  Protocol 5 needs a port whose data
-frame holds 1280 octets.  The port's frame is learned from packetd and
+is where the network carries protocol 5, or where it carries many and
+the interface's `encapsulation` is `plain`; where the network carries
+protocol 6, or many with `6lowpan` chosen, the interface has no carrier
+and is reported until AR-6LoWPAN is carried.  Neighbor discovery heard
+on the air is taken by ipgated's own table and not written to the
+device, and the solicitations and advertisements the kernel writes are
+dropped, since the kernel would answer a solicitation without the
+link-layer address it needs.  Protocol 5 needs a port whose data frame
+holds 1280 octets, and 1281 on a multi-protocol network, where the
+protocol octet travels in the frame.  The port's frame is learned from packetd and
 may change, so an interface that must send under protocol 5 on a
 smaller port is treated as one whose protocol the network does not
 carry, for as long as the port stays smaller.

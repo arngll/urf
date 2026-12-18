@@ -1,64 +1,183 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeMap;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use bytes::Bytes;
 use tokio::sync::{mpsc, watch};
+use urf::codec::nd::{self, Advertisement, Message, Solicitation};
 use urf::packet::{Endpoint, Handle};
 use urf::types::arngll::{Address, Group, Protocol};
-use urf::types::arp;
 use urf::types::port;
-use urf::wire::arngll::{self, Arngll, Destination, ListenEvent, Protocols};
+use urf::wire::arngll::{self, Arngll, Destination, ListenEvent, Protocols, Received};
 use urf::wire::link::Port;
 
 use crate::config;
+use crate::resolve;
 
-const IPV4: u8 = 4;
-const ALL_HOSTS: Group = Group::Ipv4([0, 0, 1]);
+const ALL_NODES: Ipv6Addr = Ipv6Addr::new(0xFF02, 0, 0, 0, 0, 0, 0, 1);
+const SOLICITED_NODE: u128 = 0xFF02_0000_0000_0000_0000_0001_FF00_0000;
+const SOLICITED_NODE_BITS: u128 = 0xFF_FFFF;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Heard {
+pub(crate) enum Heard<V> {
     Packet(Bytes),
-    Arp(arp::Packet<Address>),
+    Neighbor(resolve::Heard<V, Address>),
     Unreadable,
     Lost,
     PortChanged(Port),
     Bound(bool),
-    Unacknowledged { to: Address, via: Ipv4Addr, packet: Bytes },
+    Unacknowledged { to: Address, via: V, packet: Bytes },
     Unsent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refused {
-    NotIpv4,
+    NotCarried,
 }
 
-pub(crate) struct Side {
+pub(crate) trait Carried: Copy + Ord + Send + Sync + 'static {
+    const PROTOCOL: u32;
+    const ALWAYS: Group;
+
+    fn is(packet: &[u8]) -> bool;
+    fn group(of: Self) -> Group;
+    fn ask(local: Address, target: Self, from: Self) -> (Destination, Bytes);
+    fn answer(
+        local: Address,
+        target: Self,
+        asker: Option<(Self, Address)>,
+    ) -> Option<(Destination, Bytes)>;
+    fn read(received: Received) -> Heard<Self>;
+}
+
+impl Carried for Ipv4Addr {
+    const PROTOCOL: u32 = 4;
+    const ALWAYS: Group = Group::Ipv4([0, 0, 1]);
+
+    fn is(packet: &[u8]) -> bool {
+        packet.first().is_some_and(|first| first >> 4 == 4)
+    }
+
+    fn group(of: Self) -> Group {
+        let [_, x, y, z] = of.octets();
+        Group::Ipv4([x, y, z])
+    }
+
+    fn ask(local: Address, target: Self, from: Self) -> (Destination, Bytes) {
+        let request = resolve::request(local, from, target);
+        (Destination::AllStations, Bytes::from(urf::codec::arp::encode_arngll(&request)))
+    }
+
+    fn answer(
+        local: Address,
+        target: Self,
+        asker: Option<(Self, Address)>,
+    ) -> Option<(Destination, Bytes)> {
+        let asker = asker?;
+        let reply = resolve::reply_to(local, target, asker);
+        Some((Destination::Station(asker.1), Bytes::from(urf::codec::arp::encode_arngll(&reply))))
+    }
+
+    fn read(received: Received) -> Heard<Self> {
+        if Self::is(&received.payload) {
+            return Heard::Packet(received.payload);
+        }
+        let arp = urf::codec::arp::parse_arngll(&received.payload);
+        arp.map_or(Heard::Unreadable, |arp| Heard::Neighbor(arp.into()))
+    }
+}
+
+impl Carried for Ipv6Addr {
+    const PROTOCOL: u32 = 5;
+    const ALWAYS: Group = Group::Ipv6([0, 0, 0, 0, 0, 0, 1]);
+
+    fn is(packet: &[u8]) -> bool {
+        packet.first().is_some_and(|first| first >> 4 == 6)
+    }
+
+    fn group(of: Self) -> Group {
+        let [.., a, b, c, d, e, f, g] = of.octets();
+        Group::Ipv6([a, b, c, d, e, f, g])
+    }
+
+    fn ask(local: Address, target: Self, from: Self) -> (Destination, Bytes) {
+        let group = solicited_node(target);
+        let asking = Message::Solicitation(Solicitation { target, link: Some(local) });
+        (Destination::Group(Self::group(group)), Bytes::from(nd::write(from, group, &asking)))
+    }
+
+    fn answer(
+        local: Address,
+        target: Self,
+        asker: Option<(Self, Address)>,
+    ) -> Option<(Destination, Bytes)> {
+        let told = |solicited| Advertisement {
+            target,
+            router: false,
+            solicited,
+            overrides: true,
+            link: Some(local),
+        };
+        let (destination, to, advertisement) = match asker {
+            Some((at, station)) => (Destination::Station(station), at, told(true)),
+            None => (Destination::Group(Self::ALWAYS), ALL_NODES, told(false)),
+        };
+        let written = nd::write(target, to, &Message::Advertisement(advertisement));
+        Some((destination, Bytes::from(written)))
+    }
+
+    fn read(received: Received) -> Heard<Self> {
+        let Ok(packet) = urf::codec::ipv6::parse(&received.payload) else {
+            return Heard::Unreadable;
+        };
+        match nd::parse(&packet) {
+            Ok(Some(message)) => Heard::Neighbor(neighbor(received.source, packet.src, message)),
+            Ok(None) => Heard::Packet(received.payload.clone()),
+            Err(_) => Heard::Unreadable,
+        }
+    }
+}
+
+pub(crate) fn solicited_node(of: Ipv6Addr) -> Ipv6Addr {
+    Ipv6Addr::from(SOLICITED_NODE | (u128::from(of) & SOLICITED_NODE_BITS))
+}
+
+fn neighbor(
+    source: Address,
+    from: Ipv6Addr,
+    message: Message,
+) -> resolve::Heard<Ipv6Addr, Address> {
+    match message {
+        Message::Solicitation(asked) => resolve::Heard {
+            sender: (!from.is_unspecified()).then_some(from),
+            station: asked.link.unwrap_or(source),
+            asking: Some(asked.target),
+        },
+        Message::Advertisement(told) => resolve::Heard {
+            sender: Some(told.target),
+            station: told.link.unwrap_or(source),
+            asking: None,
+        },
+    }
+}
+
+pub(crate) struct Side<V> {
     handle: Handle,
     port: port::Name,
     address: Address,
     relays: BTreeMap<Address, Address>,
     endpoint: Endpoint<Arngll>,
     bound: watch::Receiver<bool>,
-    told: mpsc::UnboundedSender<Heard>,
-    telling: mpsc::UnboundedReceiver<Heard>,
+    told: mpsc::UnboundedSender<Heard<V>>,
+    telling: mpsc::UnboundedReceiver<Heard<V>>,
 }
 
-fn protocol() -> Option<Protocol> {
-    Protocol::new(u32::from(IPV4))
+fn protocol<V: Carried>() -> Option<Protocol> {
+    Protocol::new(V::PROTOCOL)
 }
 
-fn ipv4(packet: &[u8]) -> bool {
-    packet.first().is_some_and(|first| first >> 4 == IPV4)
-}
-
-fn group(of: Ipv4Addr) -> Group {
-    let [_, x, y, z] = of.octets();
-    Group::Ipv4([x, y, z])
-}
-
-impl Side {
+impl<V: Carried> Side<V> {
     pub(crate) async fn bind(
         handle: Handle,
         config: config::Arngll,
@@ -66,8 +185,8 @@ impl Side {
         let name = arngll::Name {
             address: config.address,
             port: config.port.clone(),
-            groups: vec![ALL_HOSTS],
-            protocols: protocol().and_then(|ipv4| Protocols::new([ipv4])),
+            groups: vec![V::ALWAYS],
+            protocols: protocol::<V>().and_then(|carried| Protocols::new([carried])),
         };
         let endpoint = handle.bind::<Arngll>(arngll::Bind { name }).await?;
         let bound = endpoint.bound();
@@ -84,9 +203,9 @@ impl Side {
         })
     }
 
-    pub(crate) fn send(&self, to: Address, via: Ipv4Addr, packet: Bytes) -> Result<(), Refused> {
-        if !ipv4(&packet) {
-            return Err(Refused::NotIpv4);
+    pub(crate) fn send(&self, to: Address, via: V, packet: Bytes) -> Result<(), Refused> {
+        if !V::is(&packet) {
+            return Err(Refused::NotCarried);
         }
         let relay = self.relays.get(&to).copied();
         let send = self.frame(Destination::Station(to), relay, true, packet.clone());
@@ -103,29 +222,30 @@ impl Side {
     }
 
     pub(crate) fn broadcast(&self, packet: Bytes) -> Result<(), Refused> {
-        if !ipv4(&packet) {
-            return Err(Refused::NotIpv4);
+        if !V::is(&packet) {
+            return Err(Refused::NotCarried);
         }
         self.unacknowledged(Destination::AllStations, packet);
         Ok(())
     }
 
-    pub(crate) fn multicast(&self, to: Ipv4Addr, packet: Bytes) -> Result<(), Refused> {
-        if !ipv4(&packet) {
-            return Err(Refused::NotIpv4);
+    pub(crate) fn multicast(&self, to: V, packet: Bytes) -> Result<(), Refused> {
+        if !V::is(&packet) {
+            return Err(Refused::NotCarried);
         }
-        self.unacknowledged(Destination::Group(group(to)), packet);
+        self.unacknowledged(Destination::Group(V::group(to)), packet);
         Ok(())
     }
 
-    pub(crate) fn ask(&self, request: arp::Packet<Address>) {
-        let arp = Bytes::from(urf::codec::arp::encode_arngll(&request));
-        self.unacknowledged(Destination::AllStations, arp);
+    pub(crate) fn ask(&self, target: V, from: V) {
+        let (destination, asking) = V::ask(self.address, target, from);
+        self.unacknowledged(destination, asking);
     }
 
-    pub(crate) fn answer(&self, to: Address, reply: arp::Packet<Address>) {
-        let arp = Bytes::from(urf::codec::arp::encode_arngll(&reply));
-        self.unacknowledged(Destination::Station(to), arp);
+    pub(crate) fn answer(&self, target: V, asker: Option<(V, Address)>) {
+        if let Some((destination, answer)) = V::answer(self.address, target, asker) {
+            self.unacknowledged(destination, answer);
+        }
     }
 
     pub(crate) async fn port(&self) -> Option<Port> {
@@ -133,9 +253,9 @@ impl Side {
         ports.into_iter().find(|port| port.name == self.port)
     }
 
-    pub(crate) async fn set_groups(&self, joined: impl IntoIterator<Item = Ipv4Addr>) {
-        let mut groups = vec![ALL_HOSTS];
-        groups.extend(joined.into_iter().map(group).filter(|joined| *joined != ALL_HOSTS));
+    pub(crate) async fn set_groups(&self, joined: impl IntoIterator<Item = V>) {
+        let mut groups = vec![V::ALWAYS];
+        groups.extend(joined.into_iter().map(V::group).filter(|joined| *joined != V::ALWAYS));
         if self.endpoint.set_groups(groups).await.is_err() {
             let _ = self.told.send(Heard::Unsent);
         }
@@ -156,7 +276,7 @@ impl Side {
             acknowledge: Some(acknowledge),
             payload,
             mode: None,
-            protocol: protocol(),
+            protocol: protocol::<V>(),
         }
     }
 
@@ -170,7 +290,7 @@ impl Side {
         });
     }
 
-    pub(crate) async fn next(&mut self) -> Option<Heard> {
+    pub(crate) async fn next(&mut self) -> Option<Heard<V>> {
         tokio::select! {
             arrival = self.endpoint.next() => arrival.map(read),
             changed = self.bound.changed() => {
@@ -182,14 +302,9 @@ impl Side {
     }
 }
 
-fn read(arrival: ListenEvent) -> Heard {
+fn read<V: Carried>(arrival: ListenEvent) -> Heard<V> {
     match arrival {
-        ListenEvent::Received(received) if ipv4(&received.payload) => {
-            Heard::Packet(received.payload)
-        }
-        ListenEvent::Received(received) => {
-            urf::codec::arp::parse_arngll(&received.payload).map_or(Heard::Unreadable, Heard::Arp)
-        }
+        ListenEvent::Received(received) => V::read(received),
         ListenEvent::Dropped(_) => Heard::Lost,
         ListenEvent::PortChanged(port) => Heard::PortChanged(port),
     }

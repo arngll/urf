@@ -32,7 +32,7 @@ fn interface() -> config::Arngll {
     }
 }
 
-async fn side() -> (Side, Recorder) {
+async fn side() -> (Side<Ipv4Addr>, Recorder) {
     let (double, recorder) = Double::recording();
     let address = serve_at(double).await;
     let handle =
@@ -40,7 +40,7 @@ async fn side() -> (Side, Recorder) {
     (Side::bind(handle, interface()).await.unwrap(), recorder)
 }
 
-async fn next(side: &mut Side) -> Heard {
+async fn next(side: &mut Side<Ipv4Addr>) -> Heard<Ipv4Addr> {
     tokio::time::timeout(Duration::from_secs(5), side.next()).await.unwrap().unwrap()
 }
 
@@ -121,7 +121,7 @@ async fn an_ipv6_packet_is_refused() {
     let (side, _recorder) = side().await;
     assert_eq!(
         side.send(ham("W1AW"), Ipv4Addr::new(44, 0, 0, 3), Bytes::from_static(&[0x60, 0, 0, 0])),
-        Err(Refused::NotIpv4)
+        Err(Refused::NotCarried)
     );
 }
 
@@ -157,7 +157,7 @@ async fn an_arp_request_goes_to_all_stations() {
         target_hardware: None,
         target: Ipv4Addr::new(44, 0, 0, 2),
     };
-    side.ask(request);
+    side.ask(Ipv4Addr::new(44, 0, 0, 2), Ipv4Addr::new(44, 0, 0, 1));
     let arp = Bytes::from(urf::codec::arp::encode_arngll(&request));
     assert_eq!(sent(&recorder, 1).await, vec![packet(Destination::AllStations, None, false, arp)]);
 }
@@ -191,7 +191,7 @@ async fn ipv4_and_arp_are_told_apart_by_the_first_nibble() {
     let arp = urf::codec::arp::encode_arngll(&reply);
     assert_eq!(&arp[..2], &[0x22, 0x01]);
     recorder.hears_arngll(0, heard(Bytes::from(arp)));
-    assert_eq!(next(&mut side).await, Heard::Arp(reply));
+    assert_eq!(next(&mut side).await, Heard::Neighbor(reply.into()));
     recorder.hears_arngll(0, heard(Bytes::from_static(b"neither")));
     assert_eq!(next(&mut side).await, Heard::Unreadable);
 }

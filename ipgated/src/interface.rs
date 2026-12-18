@@ -120,6 +120,7 @@ struct Shell<D, K, C, T> {
     counts: Counts,
     dropped: Counter<u64>,
     commands: mpsc::Receiver<Command>,
+    link_local: Option<Ipv6Addr>,
 }
 
 trait Services: Send {
@@ -191,6 +192,10 @@ trait Carry: Send {
         bound: bool,
     ) -> impl Future<Output = bool> + Send;
     fn tick(&mut self, shell: &mut impl Services) -> impl Future<Output = ()> + Send;
+
+    fn addresses_changed(&mut self, _shell: &mut impl Services) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 }
 
 pub(crate) fn start<D, K, C, T>(
@@ -219,6 +224,7 @@ where
         counts: Counts::default(),
         dropped,
         commands: received,
+        link_local: None,
     };
     tokio::spawn(shell.run(link, channel));
     Handle(commands)
@@ -266,17 +272,7 @@ where
             config::Link::Rose(config) => {
                 self.bound(|| rose::Rose::bind(handle.clone(), config.clone())).await;
             }
-            config::Link::Arngll(config::Arngll {
-                family: config::Family::Ipv6 { identifier, .. },
-                ..
-            }) => {
-                self.mtu(IPV6_MTU);
-                self.own_link_local(crate::resolve::link_local(identifier)).await;
-                tracing::error!("{}: IPv6 over ARNGLL is not carried yet", self.name);
-            }
-            config::Link::Arngll(config) => {
-                self.bound(|| arngll::Arngll::bind(handle.clone(), config.clone())).await;
-            }
+            config::Link::Arngll(config) => self.arngll(handle, config).await,
         }
     }
 
@@ -338,7 +334,7 @@ where
                     None => return tracing::error!("{}: its endpoints have ended", self.name),
                 },
                 () = until(&self.clock, deadline) => carrying.tick(self).await,
-                change = next_change(&mut self.changes) => self.changed(change),
+                change = next_change(&mut self.changes) => self.on_change(carrying, change).await,
                 command = self.commands.recv() => match command {
                     Some(command) => self.command(command),
                     None => return,
@@ -363,6 +359,30 @@ where
         self.changes = None;
         self.fib.changed(Change::Routes);
         self.fib.changed(Change::Addresses);
+    }
+
+    async fn arngll(&mut self, handle: urf::packet::Handle, config: config::Arngll) {
+        let config::Family::Ipv6 { identifier, .. } = config.family else {
+            let bind = || arngll::Arngll::<Ipv4Addr>::bind(handle.clone(), config.clone());
+            return self.bound(bind).await;
+        };
+        self.mtu(IPV6_MTU);
+        let link_local = crate::resolve::link_local(identifier);
+        self.link_local = Some(link_local);
+        self.own_link_local(link_local).await;
+        self.bound(|| arngll::Arngll::<Ipv6Addr>::bind(handle.clone(), config.clone())).await;
+    }
+
+    async fn on_change<L: Carry>(&mut self, carrying: &mut L, change: Option<Change>) {
+        let readdressed = change.is_none_or(|change| change == Change::Addresses);
+        self.changed(change);
+        if !readdressed {
+            return;
+        }
+        if let Some(link_local) = self.link_local {
+            self.own_link_local(link_local).await;
+        }
+        carrying.addresses_changed(self).await;
     }
 
     async fn own_link_local(&mut self, address: Ipv6Addr) {
