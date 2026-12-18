@@ -564,6 +564,7 @@ pub(crate) enum Served {
     Router(crate::session::Attachment),
     /// ROSE, which placed the link to a ROSE neighbor.
     Rose(crate::session::Attachment),
+    Circuit(urf::wire::ax25::ClientPid, crate::session::Attachment),
     Called(crate::session::Attachment, Box<protocol::ax25::Addressed>, Settings<Setting>),
 }
 
@@ -1907,6 +1908,22 @@ impl Handle {
         self.place_on(key, Route::through(via), given, asked, Served::Session)
     }
 
+    pub(crate) fn dial_under(
+        &self,
+        key: LinkKey,
+        via: Vec<station::Id>,
+        given: Option<Mode>,
+        settings: &[Setting],
+        pid: urf::wire::ax25::ClientPid,
+    ) -> Result<session::Session, CallRefused> {
+        if self.is_held(&key) {
+            return Err(CallRefused::AlreadyLinked);
+        }
+        let asked = |params: LinkParams| params.dialing(settings);
+        let serve = move |attachment| Served::Circuit(pid, attachment);
+        self.place_on(key, Route::through(via), given, asked, serve)
+    }
+
     /// Place the link `key` on `port_id` by `route`, and hand
     /// `serve` its end of it: the session that called, or the router
     /// or ROSE, whose frames arrive by their taps and which are told
@@ -1920,7 +1937,7 @@ impl Handle {
         route: Route,
         given: Option<Mode>,
         tune: impl FnOnce(LinkParams) -> LinkParams,
-        serve: fn(session::Attachment) -> Served,
+        serve: impl FnOnce(session::Attachment) -> Served,
     ) -> Result<session::Session, CallRefused> {
         let mac = &self.shared.ports[&key.port];
         let mode = mac.mode_to(Some(route.next().unwrap_or(key.remote)), given);

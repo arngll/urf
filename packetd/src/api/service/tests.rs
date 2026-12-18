@@ -486,8 +486,10 @@ async fn a_connect_names_a_pid_its_endpoint_lists() {
         assert_eq!((reason(&refused), refused.message()), (ErrorReason::Malformed, why));
     }
 
-    let dial = ax25::Dial { options: Settings::new(vec![pid(0xCC)]).unwrap(), ..to_w1aw() };
+    let v20 = ax25::Setting::Version(ax25::Version::V2_0);
+    let dial = ax25::Dial { options: Settings::new(vec![v20, pid(0xCC)]).unwrap(), ..to_w1aw() };
     let mut events = station.connect_ax25(&client, &ip.endpoint, dial).await.unwrap();
+    dialing::<Ax25, _>(&mut events).await;
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
     station.hears(&Frame::response_u(id("KZ2X-7"), id("W1AW"), Unnumbered::Ua, Final::Final));
     let circuit = connected(outcome::<Ax25, _>(&mut events).await);
@@ -1028,7 +1030,7 @@ async fn a_call_is_placed_by_its_route_with_its_options_and_disconnected_when_gi
         described: station.switch.mac(VHF).unwrap().described(),
     }];
     let way = route::Route::of(id("KZ2X-7"), &dial, false, &ports, &[]).unwrap();
-    let session = way.place(&station.switch, id("KZ2X-7"), &dial, None).unwrap();
+    let session = way.place(&station.switch, id("KZ2X-7"), &dial, None, None).unwrap();
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
     drop(session);
     let answer = Frame::response_u(id("KZ2X-7"), id("W1AW"), Unnumbered::Ua, Final::Final);

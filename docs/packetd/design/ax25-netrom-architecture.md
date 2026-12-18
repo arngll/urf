@@ -5101,7 +5101,11 @@ hands data back when the link has all it can hold.  When the router
 lets go of a link that has no text session, the link comes down.
 
 One link per pair of stations on a port, shared: a call to a station a
-link on that port already reaches does not build another.  A link is
+link on that port already reaches does not build another.  A call under
+a PID an endpoint lists joins the link there is
+(`switch::Handle::dial_under`, `Served::Circuit`), and the link thread
+refuses it with `Closed::AlreadyLinked` only when the link already has
+a circuit under that PID.  A link is
 known by its port and the addresses at its two ends (`LinkKey`), so the
 same two stations may have a link on each of two ports.  A frame is for
 the link on the port it was heard on, if there is one, and otherwise for

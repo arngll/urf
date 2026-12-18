@@ -281,6 +281,10 @@ impl Pids {
         self.0.iter().copied()
     }
 
+    pub fn contains(&self, pid: ClientPid) -> bool {
+        self.0.contains(&pid)
+    }
+
     fn parse(field: &str, wire: &[u32]) -> Result<Option<Self>, Malformed> {
         let mut pids = BTreeSet::new();
         for (at, &n) in wire.iter().enumerate() {

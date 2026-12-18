@@ -52,6 +52,7 @@ struct Owned {
 struct Circuit {
     end: session::Attachment,
     dropped: u64,
+    told_up: bool,
 }
 
 impl Circuit {
@@ -438,6 +439,18 @@ impl LinkThread {
             }
             switch::Served::Rose(rose) => {
                 self.attach_owner(Owner::Rose, rose);
+                self.call_if_settling();
+            }
+            switch::Served::Circuit(pid, attachment) => {
+                if self.circuits.contains_key(&pid) {
+                    attachment.send_closed(session::Closed::AlreadyLinked);
+                    return;
+                }
+                let circuit = Circuit { end: attachment, dropped: 0, told_up: false };
+                self.circuits.insert(pid, circuit);
+                if self.is_up() {
+                    self.tell_owners_connected();
+                }
                 self.call_if_settling();
             }
         }
@@ -1250,7 +1263,7 @@ impl LinkThread {
         if let Ok(Some(slot)) = attachment.room() {
             slot.send(session::Received::Connected(self.established()));
         }
-        self.circuits.insert(pid, Circuit { end: attachment, dropped: 0 });
+        self.circuits.insert(pid, Circuit { end: attachment, dropped: 0, told_up: true });
     }
 
     fn end_circuit(&mut self, pid: ClientPid) {
@@ -1709,6 +1722,12 @@ impl LinkThread {
     /// hear it.  An owner that has gone is noticed here.
     fn tell_owners_connected(&mut self) {
         let up = self.established();
+        for circuit in self.circuits.values_mut().filter(|circuit| !circuit.told_up) {
+            if let Ok(Some(slot)) = circuit.end.room() {
+                slot.send(session::Received::Connected(up));
+                circuit.told_up = true;
+            }
+        }
         for owner in Owner::ALL {
             let owned = self.owners[owner as usize].as_mut();
             let Some(owned) = owned.filter(|owned| !owned.told_up) else { continue };

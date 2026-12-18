@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use urf::types::station;
-use urf::wire::ax25::{Dial, Path};
+use urf::wire::ax25::{ClientPid, Dial, Path};
 use urf::wire::link::Mode;
 
 use crate::identity::Neighbor;
@@ -101,6 +101,7 @@ impl Route {
         source: station::Id,
         dial: &Dial,
         mode: Option<Mode>,
+        listed: Option<ClientPid>,
     ) -> Result<Session, CallRefused> {
         match self {
             Self::Loopback => {
@@ -109,7 +110,10 @@ impl Route {
             }
             Self::Port { port, via } => {
                 let key = LinkKey { port, remote: dial.destination, local: source };
-                switch.dial(key, via.to_vec(), mode, &dial.options)
+                match listed {
+                    Some(pid) => switch.dial_under(key, via.to_vec(), mode, &dial.options, pid),
+                    None => switch.dial(key, via.to_vec(), mode, &dial.options),
+                }
             }
         }
     }

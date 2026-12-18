@@ -583,6 +583,12 @@ switch at that address is to reach the station called.  Any of them may
 carry options for the circuit, each at most once.  An AX.25 call goes out
 on a port the endpoint is bound on.  (LC1, BN2)
 
+An AX.25 call from an endpoint that lists PIDs names one of them with
+the circuit's `pid` option, and is a circuit under that PID: it joins
+the link there is to the station, and nothing is sent, or makes one.  A
+call from such an endpoint that names no PID, or one the endpoint does
+not list, is malformed.
+
 A client may place any number of calls from an endpoint, one after another
 or at once, and may listen on the same endpoint meanwhile.
 
@@ -904,7 +910,11 @@ different clients.  An AX.25 circuit holds its link, meaning its port and
 the addresses at each end, and so does an AX.25 call that is still being
 dialed or still ringing, since AX.25 allows only one link between two
 addresses on a port; a second attempt to set up the same link fails with
-the reason `ALREADY_LINKED`.  NET/ROM and ROSE circuits hold nothing.  The
+the reason `ALREADY_LINKED`.  A circuit under a PID an endpoint lists
+holds its link only for that PID: it joins a link that is there, and
+only a second circuit under the same PID on the link, or a call to a
+station whose own call to this one is still ringing, is
+`ALREADY_LINKED`.  NET/ROM and ROSE circuits hold nothing.  The
 station's own identity, described below, belongs to no client and
 conflicts with nothing.  (HO1 to HO3)
 

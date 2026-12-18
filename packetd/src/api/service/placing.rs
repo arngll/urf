@@ -47,6 +47,24 @@ fn link_of(switch: &switch::Handle) -> impl Fn(Beneath) -> Link + Send + use<> {
     move |beneath| switch.link_on(beneath)
 }
 
+fn listed_pid(
+    name: &ax25::Name,
+    options: &[ax25::Setting],
+) -> Result<Option<ax25::ClientPid>, Malformed> {
+    let Some(listed) = &name.lists else { return Ok(None) };
+    match pid_given(options) {
+        Some(pid) if listed.pids.contains(pid) => Ok(Some(pid)),
+        Some(pid) => {
+            let why = format!("{:#04X} is not a PID the endpoint lists", u8::from(pid));
+            Err(Malformed::new("dial.options", why))
+        }
+        None => Err(Malformed::new(
+            "dial.options",
+            "the endpoint lists PIDs and the call names none of them",
+        )),
+    }
+}
+
 fn may_go_out_on(name: &ax25::Name, port: &port::Name) -> bool {
     name.ports.is_empty() || name.ports.contains(port)
 }
@@ -122,6 +140,7 @@ impl Service {
         };
         let next = via.first().copied().unwrap_or(dial.destination);
         let mode = self.0.switch.mode_to(port, next, dial.mode);
+        let listed = listed_pid(name, &dial.options)?;
         let pid = pid_given(&dial.options).unwrap_or(ax25::ClientPid::TEXT);
         self.ours(
             client,
@@ -138,7 +157,7 @@ impl Service {
             pid,
         };
         let options = dial.options.clone();
-        let placed = match route.place(&self.0.switch, source, dial, mode) {
+        let placed = match route.place(&self.0.switch, source, dial, mode, listed) {
             Ok(session) => Ok(Placed {
                 session,
                 established: Box::new(move |up| Ax25::established(&caller, up, &options, link)),
