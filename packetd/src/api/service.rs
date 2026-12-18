@@ -282,6 +282,37 @@ where
 }
 
 impl Service {
+    async fn sent(
+        &self,
+        client: Number,
+        asked: v1::send_pkt_request::Packet,
+    ) -> Result<v1::send_pkt_reply::Protocol, Status> {
+        use v1::send_pkt_reply::Protocol as Sent;
+        use v1::send_pkt_request::Packet as Asked;
+        Ok(match asked {
+            Asked::Ax25(send) => Sent::Ax25(self.send_ax25(client, &within(send, "ax25")?)?),
+            Asked::Ax25Raw(send) => Sent::Ax25(self.send_raw(client, within(send, "ax25_raw")?)?),
+            Asked::Arngll(send) => Sent::Arngll(self.arngll_sent(client, send).await?),
+            Asked::Netrom(send) => Sent::Netrom(self.netrom_sent(client, send).await?),
+        })
+    }
+
+    async fn arngll_sent(
+        &self,
+        client: Number,
+        send: v1::arngll::Send,
+    ) -> Result<v1::arngll::Sent, Status> {
+        self.send_arngll(client, within(send, "arngll")?).await
+    }
+
+    async fn netrom_sent(
+        &self,
+        client: Number,
+        send: v1::netrom::Send,
+    ) -> Result<v1::netrom::Sent, Status> {
+        self.send_netrom(client, within(send, "netrom")?).await
+    }
+
     pub(crate) fn start(
         switch: switch::Handle,
         stack: Arc<Stack>,
@@ -393,28 +424,30 @@ impl Service {
         ))
     }
 
-    fn bind_ax25(&self, contact: &Contact, bind: &Bind<Ax25>) -> Result<Bound<Ax25>, Status> {
-        let station = bind.name.station;
-        let ports = bind
-            .name
+    fn ax25_ports(&self, name: &urf::wire::ax25::Name) -> Result<Ports, Status> {
+        let ports = name
             .ports
             .iter()
             .enumerate()
             .map(|(at, name)| self.port_named(name, &format!("ax25.name.ports[{at}]")))
             .collect::<Result<Vec<_>, _>>()?;
-        let ports = Ports::named(ports);
-        let on: Vec<port::Num> = match &ports {
+        Ok(Ports::named(ports))
+    }
+
+    fn ax25_names(&self, ports: &Ports, station: Pattern, lists: &[Lists]) -> Vec<Name> {
+        let on: Vec<port::Num> = match ports {
             Ports::Every => self.0.switch.port_list().iter().map(|port| port.id).collect(),
             Ports::Only(named) => named.iter().copied().collect(),
         };
-        let lists: Vec<Lists> = bind.name.lists.as_ref().map_or_else(
-            || vec![Lists::Nothing],
-            |listed| listed.pids.iter().map(|pid| Lists::Pid(pid.into())).collect(),
-        );
-        let names = on
-            .into_iter()
+        on.into_iter()
             .flat_map(|port| lists.iter().map(move |&lists| Name::Ax25 { port, station, lists }))
-            .collect();
+            .collect()
+    }
+
+    fn bind_ax25(&self, contact: &Contact, bind: &Bind<Ax25>) -> Result<Bound<Ax25>, Status> {
+        let station = bind.name.station;
+        let ports = self.ax25_ports(&bind.name)?;
+        let names = self.ax25_names(&ports, station, &ax25_lists(&bind.name));
         let name = bind.name.clone();
         let takes = Takes::from(name.lists.as_ref());
         let answers = Answers { name, address: pattern(station), ports, takes, names };
@@ -422,28 +455,26 @@ impl Service {
         Ok(self.answer_on(contact, &mut self.live(), answers, asked)?.0)
     }
 
+    fn alias_taken(&self, live: &Live, advertisement: Option<&Advertisement>) -> bool {
+        advertisement.is_some_and(|wanted| {
+            live.advertised.taken_by_another(wanted) || self.is_the_nodes(wanted)
+        })
+    }
+
     fn bind_netrom(&self, contact: &Contact, bind: Bind<Netrom>) -> Result<Bound<Netrom>, Status> {
         if !self.0.stack.offers_netrom() {
             return Err(not_offered("NET/ROM"));
         }
         let name = bind.name.clone();
-        let (station, advertisement) = match bind.name {
-            netrom::Name::Station { id, advertise } => {
-                let aliases: Vec<_> =
-                    advertise.into_iter().map(|of| (of.alias, of.quality)).collect();
-                let advertises = !aliases.is_empty();
-                (id.into(), advertises.then_some(Advertisement { station: id, aliases }))
-            }
-            netrom::Name::AnySsid(callsign) => (Pattern { callsign, ssid: None }, None),
-            netrom::Name::Datagrams { node, families } => {
+        let (station, advertisement) = match netrom_station(bind.name) {
+            Ok(station) => station,
+            Err((node, families)) => {
                 let asked = (backlog(bind.backlog), bind.answer_time);
                 return self.bind_datagrams(contact, (node, &families), name, asked);
             }
         };
         let mut live = self.live();
-        if advertisement.as_ref().is_some_and(|wanted| {
-            live.advertised.taken_by_another(wanted) || self.is_the_nodes(wanted)
-        }) {
+        if self.alias_taken(&live, advertisement.as_ref()) {
             return Err(alias_in_use());
         }
         let names = vec![Name::Netrom(station)];
@@ -496,16 +527,7 @@ impl Service {
         }
         let station = bind.name.station;
         let rose::Station { address, ax25 } = station;
-        let (takes, names) = match &bind.name.identifiers {
-            None => (Takes::Rest, vec![Name::Rose { station, identifier: None }]),
-            Some(listed) => (
-                Takes::Only(listener::Listing { octets: listed.iter().collect(), peers: vec![] }),
-                listed
-                    .iter()
-                    .map(|identifier| Name::Rose { station, identifier: Some(identifier) })
-                    .collect(),
-            ),
-        };
+        let (takes, names) = rose_names(station, bind.name.identifiers.as_ref());
         let answers = Answers {
             name: bind.name.clone(),
             address: Address::Rose { address, ax25 },
@@ -520,18 +542,12 @@ impl Service {
     fn bind_arngll(&self, contact: &Contact, bind: &arngll::Bind) -> Result<arngll::Bound, Status> {
         let port = self.port_named(&bind.name.port, "arngll.name.port")?;
         let address = bind.name.address.ham_addr();
-        let names = match &bind.name.protocols {
-            None => vec![Name::Arngll { port, address, protocol: None }],
-            Some(listed) => listed
-                .iter()
-                .map(|protocol| Name::Arngll { port, address, protocol: Some(protocol) })
-                .collect(),
-        };
+        let names = arngll_names(port, address, bind.name.protocols.as_ref());
         let mut live = self.live();
         let issued = self.0.clients.issue(contact.client())?;
         live.names.hold(issued.owner, &names)?;
         let groups = bind.name.groups.clone();
-        let protocols = bind.name.protocols.as_ref().map(|listed| listed.iter().collect());
+        let protocols = listed_protocols(bind.name.protocols.as_ref());
         let listener = self.0.switch.listeners().bind_arngll(port, address, groups, protocols);
         let bound =
             arngll::Bound { endpoint: self.0.clients.name(issued), number: issued.number.0 };
@@ -583,12 +599,30 @@ impl Service {
         contact: &Contact,
         calls::Answer { ringing, options }: calls::Answer<P>,
     ) -> Result<Outcome<P>, Status> {
-        let call = P::calls(&self.0).ringing(contact.ours(&ringing)?)?;
-        let port = |name: &port::Name| self.0.switch.port_named(name.as_ref());
-        if let Some(name) = P::answering_as(call.caller(), &options, port) {
-            self.ours(contact.client(), name)?;
-        }
+        let call = self.ringing_call::<P>(contact, &ringing)?;
+        self.claim_answer::<P>(contact, call.caller(), &options)?;
         Ok(call.answer(options).await?)
+    }
+
+    fn ringing_call<P: Rung>(
+        &self,
+        contact: &Contact,
+        ringing: &calls::Ringing<P>,
+    ) -> Result<super::ringing::Handle<P>, Status> {
+        Ok(P::calls(&self.0).ringing(contact.ours(ringing)?)?)
+    }
+
+    fn claim_answer<P: Rung>(
+        &self,
+        contact: &Contact,
+        caller: &P::Caller,
+        options: &[P::Setting],
+    ) -> Result<(), Status> {
+        let port = |name: &port::Name| self.0.switch.port_named(name.as_ref());
+        match P::answering_as(caller, options, port) {
+            Some(name) => self.ours(contact.client(), name),
+            None => Ok(()),
+        }
     }
 
     async fn reject_call<P: Rung>(
@@ -886,21 +920,10 @@ impl Packet for Service {
         &self,
         request: Request<v1::SendPktRequest>,
     ) -> Result<Response<v1::SendPktReply>, Status> {
-        use v1::send_pkt_reply::Protocol as Sent;
-        use v1::send_pkt_request::Packet as Asked;
         let contact = self.contact(&request)?;
         let client = contact.client();
         let asked = request.into_inner().packet.ok_or_else(|| Malformed::absent("packet"))?;
-        let sent = match asked {
-            Asked::Ax25(send) => Sent::Ax25(self.send_ax25(client, &within(send, "ax25")?)?),
-            Asked::Ax25Raw(send) => Sent::Ax25(self.send_raw(client, within(send, "ax25_raw")?)?),
-            Asked::Arngll(send) => {
-                Sent::Arngll(self.send_arngll(client, within(send, "arngll")?).await?)
-            }
-            Asked::Netrom(send) => {
-                Sent::Netrom(self.send_netrom(client, within(send, "netrom")?).await?)
-            }
-        };
+        let sent = self.sent(client, asked).await?;
         Ok(Response::new(v1::SendPktReply { protocol: Some(sent) }))
     }
 
@@ -1119,3 +1142,59 @@ mod watching;
 
 #[cfg(test)]
 mod tests;
+
+fn ax25_lists(name: &urf::wire::ax25::Name) -> Vec<Lists> {
+    name.lists.as_ref().map_or_else(
+        || vec![Lists::Nothing],
+        |listed| listed.pids.iter().map(|pid| Lists::Pid(pid.into())).collect(),
+    )
+}
+
+fn arngll_names(
+    port: port::Num,
+    address: urf::types::arngll::HamAddr,
+    protocols: Option<&arngll::Protocols>,
+) -> Vec<Name> {
+    match protocols {
+        None => vec![Name::Arngll { port, address, protocol: None }],
+        Some(listed) => listed
+            .iter()
+            .map(|protocol| Name::Arngll { port, address, protocol: Some(protocol) })
+            .collect(),
+    }
+}
+
+fn rose_names(
+    station: rose::Station,
+    identifiers: Option<&rose::Identifiers>,
+) -> (Takes, Vec<Name>) {
+    let Some(listed) = identifiers else {
+        return (Takes::Rest, vec![Name::Rose { station, identifier: None }]);
+    };
+    let takes = Takes::Only(listener::Listing { octets: listed.iter().collect(), peers: vec![] });
+    let names = listed
+        .iter()
+        .map(|identifier| Name::Rose { station, identifier: Some(identifier) })
+        .collect();
+    (takes, names)
+}
+
+type NetromStation = (Pattern, Option<Advertisement>);
+
+fn netrom_station(name: netrom::Name) -> Result<NetromStation, (station::Id, netrom::Families)> {
+    match name {
+        netrom::Name::Station { id, advertise } => {
+            let aliases: Vec<_> = advertise.into_iter().map(|of| (of.alias, of.quality)).collect();
+            let advertises = !aliases.is_empty();
+            Ok((id.into(), advertises.then_some(Advertisement { station: id, aliases })))
+        }
+        netrom::Name::AnySsid(callsign) => Ok((Pattern { callsign, ssid: None }, None)),
+        netrom::Name::Datagrams { node, families } => Err((node, families)),
+    }
+}
+
+fn listed_protocols(
+    protocols: Option<&arngll::Protocols>,
+) -> Option<std::collections::BTreeSet<urf::types::arngll::Protocol>> {
+    Some(protocols?.iter().collect())
+}
