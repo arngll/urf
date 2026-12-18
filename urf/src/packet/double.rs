@@ -33,7 +33,7 @@ pub struct Recorder(Arc<Mutex<Recorded>>);
 struct Recorded {
     binds: Vec<v1::BindRequest>,
     sent: Vec<v1::SendPktRequest>,
-    refuse_binds: bool,
+    refused: Vec<crate::types::station::Pattern>,
     endpoints: Vec<Feed>,
     registration: Option<mpsc::UnboundedSender<Result<v1::RegisterReply, Status>>>,
 }
@@ -42,6 +42,16 @@ struct Feed {
     descriptor: Bytes,
     events: mpsc::UnboundedSender<Result<v1::ax25::ListenEvent, Status>>,
     stream: Option<mpsc::UnboundedReceiver<Result<v1::ax25::ListenEvent, Status>>>,
+}
+
+impl Recorded {
+    fn refuses(&self, asked: &v1::BindRequest) -> bool {
+        let Some(v1::bind_request::Protocol::Ax25(bind)) = &asked.protocol else {
+            return false;
+        };
+        let station = bind.name.as_ref().and_then(|name| name.station.clone());
+        self.refused.iter().any(|pattern| station == Some((*pattern).into()))
+    }
 }
 
 impl Recorder {
@@ -57,8 +67,8 @@ impl Recorder {
         self.recorded().sent.clone()
     }
 
-    pub fn refuse_binds(&self, refuse: bool) {
-        self.recorded().refuse_binds = refuse;
+    pub fn refuse_binds_at(&self, stations: Vec<crate::types::station::Pattern>) {
+        self.recorded().refused = stations;
     }
 
     pub fn hears(&self, endpoint: usize, packet: ax25::Received) {
@@ -139,7 +149,7 @@ impl Packet for Double {
         let asked = request.into_inner();
         let mut recorded = recorder.recorded();
         recorded.binds.push(asked.clone());
-        if recorded.refuse_binds {
+        if recorded.refuses(&asked) {
             return Err(crate::wire::status::refused(v1::ErrorReason::InUse, "the name is in use"));
         }
         let number = recorded.endpoints.len() as u64 + 1;
