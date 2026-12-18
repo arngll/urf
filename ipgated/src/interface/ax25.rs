@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: ISC
+
+use std::net::Ipv4Addr;
+use std::time::Instant;
+
+use bytes::Bytes;
+use urf::packet::Handle;
+use urf::types::station;
+
+use super::{Carry, Services, Why, addresses};
+use crate::ax25::circuits::{self, Circuits};
+use crate::ax25::{Dropped, Heard, Side};
+use crate::config::{self, Mode};
+use crate::fib;
+use crate::resolve::{Action, Resolve};
+
+pub(super) struct Ax25 {
+    config: config::Ax25,
+    resolve: Resolve,
+    circuits: Circuits,
+    side: Side,
+}
+
+fn why(dropped: Dropped) -> Why {
+    match dropped {
+        Dropped::NotIpv4 => Why::NotIpv4,
+        Dropped::Unsent => Why::Unsent,
+        Dropped::TooLong => Why::TooLong,
+    }
+}
+
+fn sent(shell: &mut impl Services, sent: Result<(), Dropped>) {
+    if let Err(dropped) = sent {
+        shell.count(why(dropped));
+    }
+}
+
+impl Ax25 {
+    pub(super) async fn bind(
+        handle: Handle,
+        config: config::Ax25,
+    ) -> Result<Self, urf::packet::Error> {
+        let side = Side::bind(handle, config.port.clone(), config.clone()).await?;
+        let resolve = Resolve::new(config.id, config.arp.clone());
+        Ok(Self { config, resolve, circuits: Circuits::default(), side })
+    }
+
+    async fn mtu(&self, shell: &mut impl Services) {
+        if let Some(port) = self.side.port().await {
+            shell.mtu(usize::try_from(port.largest_frame).unwrap_or(usize::MAX));
+        } else {
+            tracing::warn!("packetd does not describe port {}", self.config.port);
+        }
+    }
+
+    async fn rebound(&mut self, shell: &mut impl Services, bound: bool) {
+        if bound {
+            self.mtu(shell).await;
+        } else {
+            self.resolve.forget_waiting();
+            self.circuits.lost();
+            self.side.lose_circuits();
+        }
+        shell.carrier(bound);
+    }
+
+    async fn connected(&mut self, shell: &mut impl Services, heard: Heard) -> Option<Heard> {
+        let now = shell.now();
+        let steered = match heard {
+            Heard::Connected(to) => self.circuits.connected(now, to),
+            Heard::Answered(from) => self.circuits.answered(now, from),
+            Heard::Failed(to) => {
+                let ours = shell.addresses().await.unwrap_or_default();
+                self.circuits.failed(now, &addresses(&ours), to)
+            }
+            Heard::Closed(to) => self.circuits.closed(to),
+            Heard::Carried { from, packet } => {
+                self.circuits.carried(now, from);
+                shell.write(&packet).await;
+                Vec::new()
+            }
+            heard => return Some(heard),
+        };
+        self.steer(shell, steered).await;
+        None
+    }
+
+    async fn unconnected(&mut self, shell: &mut impl Services, heard: Heard) {
+        match heard {
+            Heard::Packet(packet) => shell.write(&packet).await,
+            Heard::Arp(arp) => {
+                let ours = shell.addresses().await.unwrap_or_default();
+                let actions = self.resolve.heard(shell.now(), &addresses(&ours), arp);
+                self.act(shell, actions).await;
+            }
+            Heard::Unreadable => shell.count(Why::Unreadable),
+            Heard::PortChanged(port) => {
+                shell.mtu(usize::try_from(port.largest_frame).unwrap_or(usize::MAX));
+            }
+            Heard::Lost(_) => shell.count(Why::Lost),
+            Heard::Bound(_)
+            | Heard::Connected(_)
+            | Heard::Answered(_)
+            | Heard::Failed(_)
+            | Heard::Closed(_)
+            | Heard::Carried { .. } => {}
+        }
+    }
+
+    async fn act(&mut self, shell: &mut impl Services, actions: Vec<Action>) {
+        for action in actions {
+            let done = match action {
+                Action::Ask(request) => self.side.ask(request).await,
+                Action::Answer { to, arp } => self.side.answer(to, arp).await,
+                Action::Send { to, packet } if self.config.mode_to(to) == Mode::Vc => {
+                    self.on_circuit(shell, to, packet).await;
+                    Ok(())
+                }
+                Action::Send { to, packet } => self.side.send(to, packet).await,
+                Action::Write(unreachable) => {
+                    shell.unreachable(&unreachable).await;
+                    Ok(())
+                }
+            };
+            sent(shell, done);
+        }
+    }
+
+    async fn on_circuit(&mut self, shell: &mut impl Services, to: station::Id, packet: Bytes) {
+        let ours = shell.addresses().await.unwrap_or_default();
+        let steered = self.circuits.packet(shell.now(), &addresses(&ours), to, packet);
+        self.steer(shell, steered).await;
+    }
+
+    async fn steer(&mut self, shell: &mut impl Services, actions: Vec<circuits::Action>) {
+        for action in actions {
+            match action {
+                circuits::Action::Connect(to) => self.side.connect(to),
+                circuits::Action::Send { to, packet } => sent(shell, self.side.write(to, packet)),
+                circuits::Action::Disconnect(to) => self.side.disconnect(to),
+                circuits::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
+            }
+        }
+    }
+}
+
+impl Carry for Ax25 {
+    type Heard = Heard;
+
+    async fn next(&mut self) -> Option<Heard> {
+        self.side.next().await
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        [self.resolve.deadline(), self.circuits.deadline()].into_iter().flatten().min()
+    }
+
+    async fn attached(&mut self, shell: &mut impl Services) {
+        self.mtu(shell).await;
+    }
+
+    async fn outbound(
+        &mut self,
+        shell: &mut impl Services,
+        destination: Ipv4Addr,
+        ours: Vec<fib::Address>,
+        packet: Bytes,
+    ) {
+        if fib::broadcast(destination, &ours) {
+            let done = self.side.broadcast(packet).await;
+            return sent(shell, done);
+        }
+        let Some(next_hop) = shell.next_hop(destination).await else {
+            return shell.count(Why::Unrouted);
+        };
+        let actions = self.resolve.packet(shell.now(), &addresses(&ours), next_hop, packet);
+        self.act(shell, actions).await;
+    }
+
+    async fn heard(&mut self, shell: &mut impl Services, heard: Heard, bound: bool) -> bool {
+        match heard {
+            Heard::Bound(now) if now != bound => {
+                self.rebound(shell, now).await;
+                now
+            }
+            heard => {
+                if let Some(heard) = self.connected(shell, heard).await {
+                    self.unconnected(shell, heard).await;
+                }
+                bound
+            }
+        }
+    }
+
+    async fn tick(&mut self, shell: &mut impl Services) {
+        let now = shell.now();
+        let ours = shell.addresses().await.unwrap_or_default();
+        let actions = self.resolve.tick(now, &addresses(&ours));
+        self.act(shell, actions).await;
+        let idle = self.circuits.tick(now);
+        self.steer(shell, idle).await;
+    }
+}

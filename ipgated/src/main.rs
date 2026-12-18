@@ -4,10 +4,8 @@ mod ax25;
 mod config;
 mod device;
 mod fib;
-#[cfg_attr(not(test), expect(dead_code))]
 mod hosts;
 mod interface;
-#[cfg_attr(not(test), expect(dead_code))]
 mod netrom;
 mod resolve;
 
@@ -62,13 +60,9 @@ async fn run(config: Config) -> anyhow::Result<()> {
     let mut running = Vec::new();
     for interface in config.interfaces {
         let name = interface.name;
-        let config::Link::Ax25(ax25) = interface.link else {
-            tracing::error!("{name}: NET/ROM interfaces are not carried yet");
-            continue;
-        };
         match open(&name).await {
             Ok(parts) => {
-                let handle = interface::start(name.clone(), ax25, channel.clone(), parts);
+                let handle = interface::start(name.clone(), interface.link, channel.clone(), parts);
                 running.push((name, handle));
             }
             Err(why) => tracing::error!("{name}: {why:#}"),
