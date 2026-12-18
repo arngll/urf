@@ -165,7 +165,7 @@ pub(crate) async fn call(
     paclen: Option<Paclen>,
 ) -> Result<Circuit, Error> {
     let dial = asked(port, path, paclen)?;
-    let name = ax25::Name { station: from.into(), ports: dial.port.iter().cloned().collect() };
+    let name = ax25::Name::new(from.into(), dial.port.iter().cloned().collect());
     let dialing = client.dial::<Ax25>(name, dial).await?;
     let mut placed = dialing.connected().await?;
     let ax25::Established { remote, ref effective, .. } = *placed.established();

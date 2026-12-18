@@ -49,7 +49,7 @@ impl Listeners {
             .iter()
             .filter_map(|(id, ports)| {
                 let ports = answering_ports(id, ports, offered)?;
-                Some(ax25::Name { station: (*id).into(), ports })
+                Some(ax25::Name::new((*id).into(), ports))
             })
             .collect()
     }

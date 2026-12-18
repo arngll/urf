@@ -65,6 +65,8 @@ message Effective {
 message Name {
   Pattern station = 1;
   repeated string ports = 2;       // empty: every port
+  repeated uint32 pids = 3;
+  repeated Address peers = 4;
 }
 
 message Dial {

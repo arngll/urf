@@ -251,11 +251,7 @@ async fn a_packet_reaches_the_most_specific_endpoint_it_is_addressed_to_and_no_o
     let station = station();
     let (client, other) = (station.registered().await, station.registered().await);
     let open = station::Pattern { callsign: id("KZ2X").callsign(), ssid: None };
-    let any = Bind {
-        name: ax25::Name { station: open, ports: vec![] },
-        backlog: None,
-        answer_time: None,
-    };
+    let any = Bind { name: ax25::Name::new(open, vec![]), backlog: None, answer_time: None };
     let any = station.bind_ax25(&other, any).await.unwrap();
     let mut any = station.listen(&other, &any.endpoint).await.unwrap();
     let seven = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();

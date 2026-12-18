@@ -109,7 +109,7 @@ fn bind<P: Calls>(name: P::Name) -> Bind<P> {
 }
 
 pub fn ax25_listen(call: &str) -> Bind<Ax25> {
-    bind(ax25::Name { station: station(call).into(), ports: vec![] })
+    bind(ax25::Name::new(station(call).into(), vec![]))
 }
 
 pub fn rose_listen(call: &str, address: &str) -> Bind<Rose> {
@@ -124,7 +124,7 @@ pub fn netrom_listen(call: &str, alias: &str) -> Bind<calls::Netrom> {
 }
 
 pub fn ax25_dial(dst: &str, src: &str, port: &str) -> (ax25::Name, ax25::Dial) {
-    let from = ax25::Name { station: station(src).into(), ports: vec![port_named(port)] };
+    let from = ax25::Name::new(station(src).into(), vec![port_named(port)]);
     let dial = ax25::Dial {
         destination: station(dst),
         ssid: None,

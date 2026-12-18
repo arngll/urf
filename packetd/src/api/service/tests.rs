@@ -308,7 +308,7 @@ impl Station {
 }
 
 fn ax25(call: &str) -> Bind<Ax25> {
-    let name = ax25::Name { station: id(call).into(), ports: vec![] };
+    let name = ax25::Name::new(id(call).into(), vec![]);
     Bind { name, backlog: None, answer_time: None }
 }
 
@@ -434,7 +434,7 @@ async fn a_name_is_one_clients_until_it_closes_the_endpoint() {
     assert_eq!(reason(&refused), ErrorReason::InUse);
     station.bind_ax25(&two, on(&["uhf"], ax25("KZ2X-7"))).await.unwrap();
     let open = station::Pattern { callsign: id("KZ2X").callsign(), ssid: None };
-    let catch_all = Bind { name: ax25::Name { station: open, ports: vec![] }, ..ax25("KZ2X") };
+    let catch_all = Bind { name: ax25::Name::new(open, vec![]), ..ax25("KZ2X") };
     station.bind_ax25(&two, catch_all).await.unwrap();
 
     assert_eq!(station.close_ax25(&one, &bound.endpoint).await.unwrap(), Found::Live);
@@ -1694,7 +1694,7 @@ async fn a_call_gives_its_ssid_exactly_where_its_endpoint_leaves_it_open() {
     let station = station();
     let client = station.registered().await;
     let station_id = station::Pattern { callsign: id("KZ2X").callsign(), ssid: None };
-    let open = Bind { name: ax25::Name { station: station_id, ports: vec![] }, ..ax25("KZ2X") };
+    let open = Bind { name: ax25::Name::new(station_id, vec![]), ..ax25("KZ2X") };
     let open = station.bind_ax25(&client, open).await.unwrap().endpoint;
     let named = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap().endpoint;
     let as_seven = || ax25::Dial { ssid: Some(id("KZ2X-7").ssid()), ..to_w1aw() };
@@ -1737,7 +1737,7 @@ async fn a_call_comes_from_an_address_no_other_client_holds() {
     let station = station();
     let (one, two) = (station.registered().await, station.registered().await);
     let open = station::Pattern { callsign: id("KZ2X").callsign(), ssid: None };
-    let catch_all = Bind { name: ax25::Name { station: open, ports: vec![] }, ..ax25("KZ2X") };
+    let catch_all = Bind { name: ax25::Name::new(open, vec![]), ..ax25("KZ2X") };
     let catch_all = station.bind_ax25(&one, catch_all).await.unwrap().endpoint;
     station.bind_ax25(&two, on(&["vhf"], ax25("KZ2X-7"))).await.unwrap();
     let held = ax25::Dial { ssid: Some(id("KZ2X-7").ssid()), ..to_w1aw() };

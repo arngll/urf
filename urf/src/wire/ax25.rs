@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -83,7 +84,7 @@ impl From<Hop> for v1::ax25::Digipeater {
 
 pub use v1::ax25::OptionName;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ClientPid(u8);
 
 impl ClientPid {
@@ -268,9 +269,58 @@ impl From<Setting> for v1::ax25::Option {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pids(BTreeSet<ClientPid>);
+
+impl Pids {
+    pub fn new(pids: impl IntoIterator<Item = ClientPid>) -> Option<Self> {
+        let pids: BTreeSet<_> = pids.into_iter().collect();
+        (!pids.is_empty()).then_some(Self(pids))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = ClientPid> + '_ {
+        self.0.iter().copied()
+    }
+
+    fn parse(field: &str, wire: &[u32]) -> Result<Option<Self>, Malformed> {
+        let mut pids = BTreeSet::new();
+        for (at, &n) in wire.iter().enumerate() {
+            let place = format!("{field}[{at}]");
+            let pid = ClientPid::parse(&place, n)?;
+            if !pids.insert(pid) {
+                return Err(Malformed::new(&place, format!("{:#04X} is listed twice", pid.0)));
+            }
+        }
+        Ok(Self::new(pids))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub pids: Pids,
+    pub peers: Vec<station::Id>,
+}
+
+impl Listed {
+    fn parse(pids: &[u32], peers: Vec<v1::ax25::Address>) -> Result<Option<Self>, Malformed> {
+        match Pids::parse("pids", pids)? {
+            Some(pids) => Ok(Some(Self { pids, peers: each(peers, "peers")? })),
+            None if peers.is_empty() => Ok(None),
+            None => Err(Malformed::new("peers", "the name lists no PID")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Name {
     pub station: station::Pattern,
     pub ports: Vec<port::Name>,
+    pub lists: Option<Listed>,
+}
+
+impl Name {
+    pub fn new(station: station::Pattern, ports: Vec<port::Name>) -> Self {
+        Self { station, ports, lists: None }
+    }
 }
 
 impl TryFrom<v1::ax25::Name> for Name {
@@ -280,15 +330,21 @@ impl TryFrom<v1::ax25::Name> for Name {
         Ok(Self {
             station: required(name.station, "station")?,
             ports: port_names("ports", &name.ports)?,
+            lists: Listed::parse(&name.pids, name.peers)?,
         })
     }
 }
 
 impl From<Name> for v1::ax25::Name {
     fn from(name: Name) -> Self {
+        let (pids, peers) = name.lists.map_or_else(Default::default, |listed| {
+            (listed.pids.iter().map(|pid| u32::from(pid.0)).collect(), wires(listed.peers))
+        });
         Self {
             station: Some(name.station.into()),
             ports: name.ports.into_iter().map(String::from).collect(),
+            pids,
+            peers,
         }
     }
 }

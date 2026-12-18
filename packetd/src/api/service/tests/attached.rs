@@ -298,7 +298,7 @@ async fn the_station_answers_at_its_services_its_node_and_each_rose_address() {
     let held = client.objects().await.unwrap();
     let mut ax25: Vec<_> = held.ax25.endpoints.into_iter().map(|of| of.name).collect();
     ax25.sort_by_key(|name| format!("{name:?}"));
-    let on_every_port = |call| ax25::Name { station: id(call).into(), ports: vec![] };
+    let on_every_port = |call| ax25::Name::new(id(call).into(), vec![]);
     let mut expected = vec![on_every_port("KZ2X"), on_every_port("KZ2X-2")];
     expected.sort_by_key(|name| format!("{name:?}"));
     assert_eq!(ax25, expected);

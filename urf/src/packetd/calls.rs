@@ -261,7 +261,7 @@ impl TryFrom<Endpoint> for Dial {
     fn try_from(endpoint: Endpoint) -> Result<Self, Malformed> {
         Ok(match endpoint {
             Endpoint::Ax25 { port, dst, via, src } => Self::Ax25 {
-                from: ax25::Name { station: src.into(), ports: Vec::new() },
+                from: ax25::Name::new(src.into(), Vec::new()),
                 dial: ax25::Dial {
                     destination: dst,
                     ssid: None,

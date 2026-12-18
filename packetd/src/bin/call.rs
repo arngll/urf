@@ -195,9 +195,7 @@ impl Args {
                 Protocol::Arngll => {
                     Bound::Arngll(arngll::Name { address: ham(from)?, port, groups: Vec::new() })
                 }
-                Protocol::Ax25 => {
-                    Bound::Ax25(ax25::Name { station: id(from)?.into(), ports: vec![port] })
-                }
+                Protocol::Ax25 => Bound::Ax25(ax25::Name::new(id(from)?.into(), vec![port])),
                 Protocol::Netrom | Protocol::Rose => return Err(Refused::DatagramByCircuit),
             };
             return Ok(Command::Recv { bound, seconds: self.seconds });
@@ -242,10 +240,7 @@ impl Args {
             Protocol::Ax25 => {
                 let port = self.port.as_deref().map(port::Name::parse).transpose()?;
                 Dial::Ax25 {
-                    from: ax25::Name {
-                        station: id(&from)?.into(),
-                        ports: port.iter().cloned().collect(),
-                    },
+                    from: ax25::Name::new(id(&from)?.into(), port.iter().cloned().collect()),
                     dial: ax25::Dial {
                         destination: id(&station)?,
                         ssid: None,

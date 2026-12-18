@@ -226,6 +226,8 @@ fn a_backlog_is_one_to_a_thousand_and_twenty_four() {
         name: Some(v1::ax25::Name {
             station: Some(v1::ax25::Pattern { callsign: "KZ2X".to_owned(), ssid: None }),
             ports: vec![],
+            pids: vec![],
+            peers: vec![],
         }),
         backlog: Some(backlog),
         answer_time: None,

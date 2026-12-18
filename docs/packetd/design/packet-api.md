@@ -354,9 +354,9 @@ A HAM-64 address is one to twelve characters from `A` to `Z`, `0` to
 
 An AX.25 PID is a number from 0 to 255, but a circuit or an
 unconnected packet may not use a PID the provider uses for its own
-protocols: 0x01 for ROSE, 0x08 for segmentation, and 0xCF for
-NET/ROM.  A raw frame, described under "Unconnected Packets", may use
-any PID.  (TY7)
+protocols, and an endpoint may not list one: 0x01 for ROSE, 0x08 for
+segmentation, and 0xCF for NET/ROM.  A raw frame, described under
+"Unconnected Packets", may use any PID.  (TY7)
 
 A **port** is a channel on which the provider sends and receives
 frames: a radio channel served by a modem, or a wire such as an IP
@@ -429,11 +429,13 @@ the client ends.  The reply to `Bind`, `Bound`, gives the endpoint's
 descriptor and the answer time and backlog it was granted, both
 described under "Answering Calls".  What the name consists of depends on
 the protocol.  An AX.25 endpoint names a callsign and an SSID, or any
-SSID of the callsign, and the ports it is bound on, or all of them.  A
-NET/ROM endpoint names a callsign and an SSID, or any SSID of the
-callsign.  One that names its SSID, and so a whole address, may also name
-aliases, each with its quality, to advertise in NODES broadcasts while
-the client listens on it.  Any number of aliases may stand for one
+SSID of the callsign, and the ports it is bound on, or all of them.  It
+may also list PIDs, none twice, and one that lists PIDs may name its
+peers, the stations it expects links from.  A NET/ROM endpoint names
+a callsign and an SSID, or any SSID of the callsign.  One that names
+its SSID, and so a whole address, may also name aliases, each with its
+quality, to advertise in NODES broadcasts while the client listens on
+it.  Any number of aliases may stand for one
 address, as KZCHAT, KZBBS and KZNODE may all stand for KZ2X-3, and every
 one of them is advertised.  An endpoint that leaves the SSID open may
 name none, since a broadcast must say which address an alias stands for.

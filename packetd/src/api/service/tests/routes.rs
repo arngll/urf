@@ -180,7 +180,7 @@ async fn a_route_is_told_by_its_hops_and_time_when_inp3_measured_it() {
 async fn each_bound_name_has_a_loopback_route_until_it_is_closed() {
     let station = station_with(true, true);
     let client = station.registered().await;
-    let on_vhf = ax25::Name { station: id("KZ2X-7").into(), ports: vec![vhf_name()] };
+    let on_vhf = ax25::Name::new(id("KZ2X-7").into(), vec![vhf_name()]);
     let asked = Bind::<Ax25> { name: on_vhf.clone(), backlog: None, answer_time: None };
     let bound = station.bind_ax25(&client, asked).await.unwrap();
     station.bind_netrom(&client, "KZ2X-8", &["CHAT"]).await.unwrap();

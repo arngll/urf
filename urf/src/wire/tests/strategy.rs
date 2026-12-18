@@ -151,6 +151,13 @@ fn client_pid() -> impl Strategy<Value = ax25::ClientPid> {
     any::<u8>().prop_filter_map("the provider's", |pid| ax25::ClientPid::try_from(pid).ok())
 }
 
+fn listed() -> impl Strategy<Value = ax25::Listed> {
+    (prop::collection::btree_set(client_pid(), 1..4), few(any_id()))
+        .prop_filter_map("no PID", |(pids, peers)| {
+            ax25::Pids::new(pids).map(|pids| ax25::Listed { pids, peers })
+        })
+}
+
 fn hop() -> impl Strategy<Value = Hop> {
     (any_id(), any::<bool>()).prop_map(|(id, repeated)| Hop { id, repeated })
 }
@@ -200,8 +207,8 @@ pub(super) trait Sample: Protocol {
 
 impl Sample for Ax25 {
     fn name() -> BoxedStrategy<ax25::Name> {
-        (pattern(), few(port_name()))
-            .prop_map(|(station, ports)| ax25::Name { station, ports })
+        (pattern(), few(port_name()), prop::option::of(listed()))
+            .prop_map(|(station, ports, lists)| ax25::Name { station, ports, lists })
             .boxed()
     }
 

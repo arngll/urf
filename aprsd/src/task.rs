@@ -40,7 +40,7 @@ pub(crate) async fn spawn(
     let dst = destination(&igate)?;
     let ports = igate.config().ports.clone();
     if !ports.is_empty() {
-        let name = ax25::Name { station: id.into(), ports: ports.clone() };
+        let name = ax25::Name::new(id.into(), ports.clone());
         let endpoint = packet
             .bind::<Ax25>(Bind { name, backlog: None, answer_time: None })
             .await
