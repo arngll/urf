@@ -122,10 +122,8 @@ fn an_arp_entry_for_an_address_twice_is_refused() {
 
 #[test]
 fn a_tap_interface_is_not_offered_yet() {
-    for block in ["tap #true"] {
-        let other = format!("interface \"x0\" {{\n    {block}\n}}\n");
-        assert!(error(&other).starts_with("configuration does not match the schema"), "{block}");
-    }
+    let tap = "interface \"x0\" {\n    tap #true\n}\n";
+    assert!(error(tap).starts_with("configuration does not match the schema"));
 }
 
 #[test]

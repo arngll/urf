@@ -9,7 +9,7 @@ use urf::kdl::{
     Error, Invalid, argument, arguments, invalid, kdl_bool, kdl_children, kdl_str, nodes_named,
     required, string_of,
 };
-use urf::types::{port, rose, station};
+use urf::types::{arngll, port, rose, station};
 pub(crate) use urf::wire::ax25::Path;
 
 mod schema;
@@ -32,6 +32,7 @@ pub(crate) enum Link {
     Ax25(Ax25),
     Netrom(Netrom),
     Rose(Rose),
+    Arngll(Arngll),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +54,26 @@ pub(crate) struct Netrom {
 pub(crate) struct Rose {
     pub(crate) address: rose::Address,
     pub(crate) hosts: BTreeMap<Ipv4Addr, rose::Address>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Arngll {
+    pub(crate) port: port::Name,
+    pub(crate) address: arngll::Address,
+    pub(crate) family: Family,
+    pub(crate) neighbors: BTreeMap<arngll::Address, arngll::Address>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Family {
+    Ipv4,
+    Ipv6(Encapsulation),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Encapsulation {
+    Sixlowpan,
+    Plain,
 }
 
 impl Ax25 {
@@ -119,16 +140,39 @@ fn admit(interfaces: &[Interface], interface: &Interface) -> Result<(), Invalid>
     if interfaces.iter().any(|known| known.name == interface.name) {
         return Err(invalid("interface", interface.name.as_str(), "named twice"));
     }
-    let port = |on: &Interface| match &on.link {
-        Link::Ax25(ax25) => Some(ax25.port.clone()),
-        Link::Netrom(_) | Link::Rose(_) => None,
-    };
-    if let Some(taken) =
-        port(interface).filter(|at| interfaces.iter().any(|known| port(known).as_ref() == Some(at)))
-    {
-        return Err(invalid("interface ax25 port", taken, "carries an AX.25 interface already"));
+    if let Some(port) = taken(interfaces, interface, ax25_port) {
+        return Err(invalid("interface ax25 port", port, "carries an AX.25 interface already"));
+    }
+    if let Some((address, port, _)) = taken(interfaces, interface, arngll_place) {
+        let reason = format!("has an interface of that family on port {port} already");
+        return Err(invalid("interface arngll address", address, reason));
     }
     Ok(())
+}
+
+fn taken<T: PartialEq>(
+    interfaces: &[Interface],
+    interface: &Interface,
+    key: impl Fn(&Interface) -> Option<T>,
+) -> Option<T> {
+    let mine = key(interface)?;
+    interfaces.iter().any(|known| key(known).as_ref() == Some(&mine)).then_some(mine)
+}
+
+fn ax25_port(on: &Interface) -> Option<port::Name> {
+    match &on.link {
+        Link::Ax25(ax25) => Some(ax25.port.clone()),
+        Link::Netrom(_) | Link::Rose(_) | Link::Arngll(_) => None,
+    }
+}
+
+fn arngll_place(on: &Interface) -> Option<(arngll::Address, port::Name, bool)> {
+    match &on.link {
+        Link::Arngll(arngll) => {
+            Some((arngll.address, arngll.port.clone(), matches!(arngll.family, Family::Ipv4)))
+        }
+        Link::Ax25(_) | Link::Netrom(_) | Link::Rose(_) => None,
+    }
 }
 
 impl Interface {
@@ -143,18 +187,23 @@ impl Interface {
         })?;
         let empty = KdlDocument::new();
         let block = node.children().unwrap_or(&empty);
-        let blocks = ["ax25", "netrom", "rose"].map(|key| kdl_children(block, key));
+        let blocks = ["ax25", "netrom", "rose", "arngll"].map(|key| kdl_children(block, key));
         let link = match blocks {
-            [Some(ax25), None, None] => {
+            [Some(ax25), None, None, None] => {
                 Ax25::parse(ax25).map(Link::Ax25).map_err(|e| e.under("ax25"))
             }
-            [None, Some(netrom), None] => {
+            [None, Some(netrom), None, None] => {
                 Netrom::parse(netrom).map(Link::Netrom).map_err(|e| e.under("netrom"))
             }
-            [None, None, Some(rose)] => {
+            [None, None, Some(rose), None] => {
                 Rose::parse(rose).map(Link::Rose).map_err(|e| e.under("rose"))
             }
-            [None, None, None] => return Err(invalid("interface", &name, "names no link").into()),
+            [None, None, None, Some(arngll)] => {
+                Arngll::parse(arngll).map(Link::Arngll).map_err(|e| e.under("arngll"))
+            }
+            [None, None, None, None] => {
+                return Err(invalid("interface", &name, "names no link").into());
+            }
             _ => return Err(invalid("interface", &name, "names more than one link").into()),
         };
         Ok(Self { name, link: link.map_err(|e| e.under("interface"))? })
@@ -186,6 +235,52 @@ impl Rose {
         let address = x121(&address, "address")?;
         Ok(Self { address, hosts: addresses(block, "host", x121)? })
     }
+}
+
+impl Arngll {
+    fn parse(block: &KdlDocument) -> Result<Self, Error> {
+        let port = required(kdl_str(block, "port")?, "port")?;
+        let port =
+            port::Name::parse(&port).map_err(|why| invalid("port", &port, why.to_string()))?;
+        let address = required(kdl_str(block, "address")?, "address")?;
+        let address = ham(&address, "address")?;
+        let family = family(block)?;
+        Ok(Self { port, address, family, neighbors: relays(block)? })
+    }
+}
+
+fn family(block: &KdlDocument) -> Result<Family, Error> {
+    let family = required(kdl_str(block, "family")?, "family")?;
+    let encapsulation = kdl_str(block, "encapsulation")?;
+    match (family.as_str(), encapsulation.as_deref()) {
+        ("ipv4", None) => Ok(Family::Ipv4),
+        ("ipv4", Some(said)) => {
+            Err(invalid("encapsulation", said, "only an ipv6 interface has one").into())
+        }
+        ("ipv6", None | Some("6lowpan")) => Ok(Family::Ipv6(Encapsulation::Sixlowpan)),
+        ("ipv6", Some("plain")) => Ok(Family::Ipv6(Encapsulation::Plain)),
+        ("ipv6", Some(said)) => {
+            Err(invalid("encapsulation", said, "expected 6lowpan or plain").into())
+        }
+        (other, _) => Err(invalid("family", other, "expected ipv4 or ipv6").into()),
+    }
+}
+
+fn relays(block: &KdlDocument) -> Result<BTreeMap<arngll::Address, arngll::Address>, Error> {
+    let mut relays = BTreeMap::new();
+    for node in nodes_named(block, "neighbor") {
+        let station = ham(&argument(node, "neighbor")?, "neighbor")?;
+        let relay = node.get("relay").map(|value| string_of("relay", value)).transpose()?;
+        let relay = required(relay, "relay").map_err(|e| e.under("neighbor"))?;
+        if relays.insert(station, ham(&relay, "relay")?).is_some() {
+            return Err(invalid("neighbor", station, "named twice").into());
+        }
+    }
+    Ok(relays)
+}
+
+fn ham(text: &str, key: &str) -> Result<arngll::Address, Invalid> {
+    arngll::Address::parse(text).map_err(|why| invalid(key, text, why.to_string()))
 }
 
 fn x121(text: &str, key: &str) -> Result<rose::Address, Invalid> {

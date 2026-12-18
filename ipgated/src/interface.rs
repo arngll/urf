@@ -222,6 +222,7 @@ where
             config::Link::Rose(config) => {
                 self.bound(|| rose::Rose::bind(handle.clone(), config.clone())).await;
             }
+            config::Link::Arngll(_) => tracing::error!("{}: ARNGLL is not carried yet", self.name),
         }
     }
 

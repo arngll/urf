@@ -30,11 +30,28 @@ static NETROM: Section =
 static ROSE: Section =
     Section { keys: &[key("address", Type::Value), with("host", Type::Values, values(2))] };
 
+static RELAYED: Section = Section { keys: &[] };
+
+static ARNGLL: Section = Section {
+    keys: &[
+        key("port", Type::Value),
+        key("address", Type::Value),
+        key("family", Type::Value),
+        key("encapsulation", Type::Value),
+        with(
+            "neighbor",
+            Type::Entries(&RELAYED),
+            Args { positional: Positional::Exactly(1), properties: &["relay"] },
+        ),
+    ],
+};
+
 static INTERFACE: Section = Section {
     keys: &[
         key("ax25", Type::Block(&AX25)),
         key("netrom", Type::Block(&NETROM)),
         key("rose", Type::Block(&ROSE)),
+        key("arngll", Type::Block(&ARNGLL)),
     ],
 };
 
