@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: ISC
+
+use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
+
+use urf::types::port;
+use urf::types::station::testing::id;
+
+use super::*;
+
+const DAEMON: &str = "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\n";
+
+fn parse(interfaces: &str) -> Result<Config, urf::kdl::Error> {
+    Config::parse(&format!("{DAEMON}{interfaces}"))
+}
+
+fn error(interfaces: &str) -> String {
+    parse(interfaces).unwrap_err().to_string()
+}
+
+const AX0: &str = r#"interface "ax0" {
+    port "vhf"
+    ax25 {
+        id "KZ2X-7"
+        mode "datagram"
+        neighbor "W1AW-5" mode="vc"
+        neighbor "N7LEM-1" {
+            via "RELAY-1" "RELAY-2"
+        }
+        arp "44.0.0.9" "K1ABC-4"
+    }
+}
+"#;
+
+#[test]
+fn the_designs_ax25_interface_parses() {
+    let config = parse(AX0).unwrap();
+    let neighbors = BTreeMap::from([
+        (id("W1AW-5"), Neighbor { mode: Some(Mode::Vc), via: Path::new(vec![]).unwrap() }),
+        (
+            id("N7LEM-1"),
+            Neighbor { mode: None, via: Path::new(vec![id("RELAY-1"), id("RELAY-2")]).unwrap() },
+        ),
+    ]);
+    let expected = Config {
+        daemon: urf::dial::Address::Unix("/run/packetd/sessions.sock".into()),
+        interfaces: vec![Interface {
+            name: Name::new("ax0").unwrap(),
+            port: port::Name::parse("vhf").unwrap(),
+            link: Link::Ax25(Ax25 {
+                id: id("KZ2X-7"),
+                mode: Mode::Datagram,
+                neighbors,
+                arp: BTreeMap::from([(Ipv4Addr::new(44, 0, 0, 9), id("K1ABC-4"))]),
+            }),
+        }],
+    };
+    assert_eq!(config, expected);
+}
+
+#[test]
+fn a_neighbor_without_a_mode_takes_the_interfaces() {
+    let config = parse(AX0).unwrap();
+    let Link::Ax25(ax25) = &config.interfaces[0].link;
+    assert_eq!(ax25.mode_to(id("N7LEM-1")), Mode::Datagram);
+    assert_eq!(ax25.mode_to(id("W1AW-5")), Mode::Vc);
+    assert_eq!(ax25.mode_to(id("K1ABC-4")), Mode::Datagram);
+}
+
+#[test]
+fn an_interface_name_longer_than_fifteen_bytes_is_refused() {
+    let long = AX0.replace("\"ax0\"", "\"ax0123456789abcd\"");
+    assert_eq!(
+        error(&long),
+        "interface = \"ax0123456789abcd\": expected a device name of 1 to 15 bytes, with no '/' or space"
+    );
+}
+
+#[test]
+fn two_interfaces_of_one_name_are_refused() {
+    assert_eq!(error(&format!("{AX0}{AX0}")), "interface = \"ax0\": named twice");
+}
+
+#[test]
+fn a_neighbor_named_twice_is_refused() {
+    let twice = AX0.replace("neighbor \"N7LEM-1\"", "neighbor \"W1AW-5\"");
+    assert_eq!(error(&twice), "interface ax25 neighbor = \"W1AW-5\": named twice");
+}
+
+#[test]
+fn more_than_seven_digipeaters_are_refused() {
+    let eight = AX0.replace(
+        "via \"RELAY-1\" \"RELAY-2\"",
+        "via \"R-1\" \"R-2\" \"R-3\" \"R-4\" \"R-5\" \"R-6\" \"R-7\" \"R-8\"",
+    );
+    assert_eq!(
+        error(&eight),
+        "interface ax25 neighbor via = \"R-1 R-2 R-3 R-4 R-5 R-6 R-7 R-8\": expected at most 7 digipeaters"
+    );
+}
+
+#[test]
+fn an_arp_entry_for_an_address_twice_is_refused() {
+    let twice = AX0.replace(
+        "arp \"44.0.0.9\" \"K1ABC-4\"",
+        "arp \"44.0.0.9\" \"K1ABC-4\"\n        arp \"44.0.0.9\" \"W1AW\"",
+    );
+    assert_eq!(error(&twice), "interface ax25 arp = \"44.0.0.9\": named twice");
+}
+
+#[test]
+fn a_netrom_rose_arngll_or_tap_interface_is_not_offered_yet() {
+    for block in ["netrom {\n    }", "rose {\n    }", "arngll {\n    }", "tap #true"] {
+        let other = format!("interface \"x0\" {{\n    {block}\n}}\n");
+        assert!(error(&other).starts_with("configuration does not match the schema"), "{block}");
+    }
+}

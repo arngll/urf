@@ -1,0 +1,19 @@
+[package]
+name = "ipgated"
+rust-version.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "IP over packet radio: kernel TUN and TAP devices carried over packetd's session interface"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+kdl.workspace = true
+urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api", "kdl", "retry"] }
+
+[dev-dependencies]
+urf = { path = "../urf", features = ["test-util"] }
