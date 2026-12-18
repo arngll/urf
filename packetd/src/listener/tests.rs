@@ -15,6 +15,13 @@ impl Arrivals {
         }
     }
 
+    pub(crate) fn try_datagram(&self) -> Option<netrom::Received> {
+        match self.0.try_recv() {
+            Ok(Told::Arrived(Arrival::Datagram(datagram))) => Some(datagram),
+            Ok(_) | Err(_) => None,
+        }
+    }
+
     fn try_packet(&self) -> Option<ax25::Received> {
         match self.0.try_recv() {
             Ok(Told::Arrived(Arrival::Packet(packet))) => Some(packet),

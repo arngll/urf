@@ -153,6 +153,16 @@ impl Station {
         }
     }
 
+    async fn bind_datagrams(&self, client: &Client, call: &str) -> Result<Bound<Netrom>, Status> {
+        let families = netrom::Families::new([netrom::ClientFamily::IP]).unwrap();
+        let name = netrom::Name::Datagrams { node: id(call), families };
+        let asked = Bind::<Netrom> { name, backlog: None, answer_time: None };
+        match self.bind(client, v1::bind_request::Protocol::Netrom(asked.into())).await? {
+            v1::bound::Protocol::Netrom(bound) => Ok(bound.try_into().unwrap()),
+            other => panic!("bound {other:?}"),
+        }
+    }
+
     async fn bind_netrom(
         &self,
         client: &Client,
@@ -494,6 +504,25 @@ async fn a_connect_names_a_pid_its_endpoint_lists() {
     station.hears(&Frame::response_u(id("KZ2X-7"), id("W1AW"), Unnumbered::Ua, Final::Final));
     let circuit = connected(outcome::<Ax25, _>(&mut events).await);
     assert_eq!(circuit.established.effective.pid, 0xCC);
+}
+
+#[tokio::test]
+async fn a_datagram_endpoint_is_bound_at_the_nodes_address_beside_the_stations_own() {
+    let station = station_with(true, false);
+    let [stationd, ipgated, other] =
+        [station.registered().await, station.registered().await, station.registered().await];
+    station.bind_netrom(&stationd, "NJ7P", &[]).await.unwrap();
+    station.bind_datagrams(&ipgated, "NJ7P").await.unwrap();
+    let refused = station.bind_datagrams(&other, "NJ7P").await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::InUse);
+    let refused = station.bind_datagrams(&other, "KZ2X").await.unwrap_err();
+    assert_eq!(
+        (reason(&refused), refused.message()),
+        (
+            ErrorReason::Malformed,
+            "netrom.name.station: a name that lists families is the node's address"
+        )
+    );
 }
 
 #[tokio::test]

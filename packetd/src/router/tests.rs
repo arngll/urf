@@ -1590,3 +1590,125 @@ fn a_link_inp3_measures_is_kept_however_quiet_it_is() {
     left_quiet(&mut router);
     assert!(!let_go(&attachment));
 }
+
+fn datagram_from_vk2aaa(family: urf::codec::netrom::header::Family, info: &[u8]) -> Frame {
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    Frame::new(
+        NetworkHeader::new(call("VK2AAA").into(), call("NJ7P-1").into(), 7),
+        &TransportHeader::datagram(family, 0, 0),
+        info,
+    )
+}
+
+fn datagrams_at_the_node(router: &Router) -> crate::listener::Arrivals {
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let takes = crate::listener::Takes::Families([urf::wire::netrom::ClientFamily::IP].into());
+    router
+        .switch
+        .listeners()
+        .open_taking(
+            crate::listener::Kind::Netrom,
+            crate::listener::Address::Station(call("NJ7P-1")),
+            crate::listener::Ports::Every,
+            takes,
+        )
+        .1
+}
+
+#[test]
+fn a_datagram_for_this_node_goes_to_the_endpoint_that_lists_its_family() {
+    let (mut router, small, _large, _frames) = test_router();
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let datagrams = datagrams_at_the_node(&router);
+    let via = Via { id: call("VK2AAA"), port: small };
+    router.on_local(via, &datagram_from_vk2aaa(urf::codec::netrom::header::Family::IP, b"ip"));
+    let received = datagrams.try_datagram().expect("the datagram is delivered");
+    assert_eq!(
+        (received.source, received.destination, received.family, &received.info[..]),
+        (call("VK2AAA"), call("NJ7P-1"), urf::wire::netrom::ClientFamily::IP, &b"ip"[..])
+    );
+}
+
+#[test]
+fn a_datagram_whose_family_nobody_lists_is_dropped_and_no_reset_is_sent() {
+    let (mut router, small, _large, _frames) = test_router();
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let datagrams = datagrams_at_the_node(&router);
+    let via = Via { id: call("VK2AAA"), port: small };
+    let (attachment, session) = session::attach();
+    router.links.adopt(via, session, || None);
+    let other = urf::codec::netrom::header::Family { family: 0x0D, id: 0x0D };
+    router.on_local(via, &datagram_from_vk2aaa(other, b"?"));
+    assert!(datagrams.try_datagram().is_none());
+    assert_eq!(netrom_frames_sent(&attachment), vec![]);
+}
+
+#[test]
+fn a_datagram_from_a_node_with_a_circuit_up_leaves_the_circuit_alone() {
+    let (mut router, small, _large, _frames) = test_router();
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let (_listener, calls) = router.switch.listeners().open(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(call("NJ7P-1")),
+        crate::listener::Ports::Every,
+    );
+    let datagrams = datagrams_at_the_node(&router);
+    let (attachment, session) = session::attach();
+    let via = Via { id: call("VK2AAA"), port: small };
+    router.links.adopt(via, session, || None);
+    let request = urf::codec::netrom::header::ConnectRequestInfo {
+        window: 4,
+        user: call("VK2AAA-3"),
+        node: call("VK2AAA"),
+        t1: None,
+    };
+    router.on_local(
+        via,
+        &Frame::new(
+            NetworkHeader::new(call("VK2AAA").into(), call("NJ7P-1").into(), 7),
+            &TransportHeader::new(5, 9, 0, 0, Opcode::ConnectRequest),
+            &request.encode(),
+        ),
+    );
+    let crate::listener::Incoming::Circuit { held, .. } = calls.try_take().expect("a call") else {
+        panic!("a NET/ROM call");
+    };
+    let mut answered = held.answer();
+    assert!(router.step(Picked::Nothing, router.now));
+    let mut circuit = answered.try_recv().expect("answered").expect("accepted");
+    let _ = std::iter::from_fn(|| circuit.try_recv()).count();
+    let _ = netrom_frames_sent(&attachment);
+
+    router.on_local(via, &datagram_from_vk2aaa(urf::codec::netrom::header::Family::IP, b"ip"));
+    assert!(datagrams.try_datagram().is_some());
+    assert_eq!(circuit.try_recv(), None);
+    assert_eq!(netrom_frames_sent(&attachment), vec![]);
+}
+
+#[test]
+fn a_connect_request_to_the_node_never_rings_a_datagram_endpoint() {
+    let (mut router, small, _large, _frames) = test_router();
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let datagrams = datagrams_at_the_node(&router);
+    let (attachment, session) = session::attach();
+    let via = Via { id: call("VK2AAA"), port: small };
+    router.links.adopt(via, session, || None);
+    let request = urf::codec::netrom::header::ConnectRequestInfo {
+        window: 4,
+        user: call("VK2AAA-3"),
+        node: call("VK2AAA"),
+        t1: None,
+    };
+    router.on_local(
+        via,
+        &Frame::new(
+            NetworkHeader::new(call("VK2AAA").into(), call("NJ7P-1").into(), 7),
+            &TransportHeader::new(5, 9, 0, 0, Opcode::ConnectRequest),
+            &request.encode(),
+        ),
+    );
+    assert!(datagrams.try_take().is_none());
+    let sent = netrom_frames_sent(&attachment);
+    assert_eq!(sent.len(), 1, "the call is refused as with no endpoint");
+    assert_eq!(sent[0].transport().unwrap().0.opcode(), Opcode::ConnectAck);
+}
