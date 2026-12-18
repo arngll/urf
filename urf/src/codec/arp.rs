@@ -62,6 +62,16 @@ fn target(input: &mut Input<'_>) -> Result<Option<Id>, Error> {
 
 pub fn parse(bytes: &[u8]) -> Result<Packet, Error> {
     let input = &mut Input::new(bytes);
+    header(input)?;
+    let operation = binary::be_u16.parse_next(input)?;
+    let sender_hardware = station(input)?;
+    let sender = address(input)?;
+    let target_hardware = target(input)?;
+    let target = address(input)?;
+    Ok(Packet { operation: operation.into(), sender_hardware, sender, target_hardware, target })
+}
+
+fn header(input: &mut Input<'_>) -> Result<(), Error> {
     let hardware = binary::be_u16.parse_next(input)?;
     if hardware != AX25 {
         return Err(Error::Hardware(hardware));
@@ -74,12 +84,7 @@ pub fn parse(bytes: &[u8]) -> Result<Packet, Error> {
     if lengths != (HARDWARE, PROTOCOL) {
         return Err(Error::Lengths { hardware: lengths.0, protocol: lengths.1 });
     }
-    let operation = binary::be_u16.parse_next(input)?;
-    let sender_hardware = station(input)?;
-    let sender = address(input)?;
-    let target_hardware = target(input)?;
-    let target = address(input)?;
-    Ok(Packet { operation: operation.into(), sender_hardware, sender, target_hardware, target })
+    Ok(())
 }
 
 const AX25_IP: u16 = 0x00CC;
