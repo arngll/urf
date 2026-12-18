@@ -77,5 +77,21 @@ pub fn parse(bytes: &[u8]) -> Result<Packet, Error> {
     Ok(Packet { operation: operation.into(), sender_hardware, sender, target_hardware, target })
 }
 
+const AX25_IP: u16 = 0x00CC;
+
+pub fn encode(packet: &Packet) -> Vec<u8> {
+    let hardware = |id: Id| WireId::new(id, false).encode(false);
+    let mut out = Vec::with_capacity(30);
+    out.extend_from_slice(&AX25.to_be_bytes());
+    out.extend_from_slice(&AX25_IP.to_be_bytes());
+    out.extend_from_slice(&[HARDWARE, PROTOCOL]);
+    out.extend_from_slice(&u16::from(packet.operation).to_be_bytes());
+    out.extend_from_slice(&hardware(packet.sender_hardware));
+    out.extend_from_slice(&packet.sender.octets());
+    out.extend_from_slice(&packet.target_hardware.map_or([0; 7], hardware));
+    out.extend_from_slice(&packet.target.octets());
+    out
+}
+
 #[cfg(test)]
 mod tests;
