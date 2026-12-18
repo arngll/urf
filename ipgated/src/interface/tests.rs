@@ -105,8 +105,7 @@ fn start_as(address: &urf::dial::Address, interface: config::Interface, at: Ipv4
     let (device, kernel) = Memory::new();
     let clock = Stepped::new();
     let parts = Parts { device, kernel: OnLink(at), changes: Unchanging, clock: clock.clone() };
-    let config::Link::Ax25(ax25) = interface.link else { panic!("AX.25") };
-    let handle = start(interface.name, ax25, urf::dial::dial_lazy(address), parts);
+    let handle = start(interface.name, interface.link, urf::dial::dial_lazy(address), parts);
     Running { handle, kernel, clock }
 }
 
@@ -453,4 +452,94 @@ async fn losing_the_endpoints_drops_every_circuit_so_the_next_packet_calls_again
     until(|| (running.kernel.carriers() == [false, true, false, true]).then_some(())).await;
     running.kernel.sends(packet(W1AW_AT));
     until(|| (recorder.connects().len() == 2).then_some(())).await;
+}
+
+const HOST: Ipv4Addr = Ipv4Addr::new(44, 0, 1, 9);
+
+fn nr0() -> config::Interface {
+    config::Interface {
+        name: Name::new("nr0").unwrap(),
+        link: config::Link::Netrom(config::Netrom {
+            id: id("N7LEM"),
+            hosts: BTreeMap::from([(HOST, id("K1ABC-4"))]),
+        }),
+    }
+}
+
+fn datagram_to(to: &str, info: Bytes) -> v1::SendPktRequest {
+    let send = urf::wire::netrom::Send {
+        source: id("N7LEM"),
+        destination: id(to),
+        family: urf::wire::netrom::ClientFamily::IP,
+        info,
+    };
+    v1::SendPktRequest { packet: Some(v1::send_pkt_request::Packet::Netrom(send.into())) }
+}
+
+async fn counted(handle: &Handle, expected: Counts) {
+    let counted = async {
+        while handle.counts().await != Some(expected) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), counted).await.expect("counted in time");
+}
+
+#[tokio::test]
+async fn a_packet_for_a_netrom_host_goes_as_a_datagram() {
+    let (running, recorder) = attached(nr0()).await;
+    running.kernel.sends(packet(HOST));
+    assert_eq!(sent(&recorder, 1).await, vec![datagram_to("K1ABC-4", packet(HOST))]);
+}
+
+#[tokio::test]
+async fn a_packet_for_a_next_hop_with_no_host_is_unreachable_at_once() {
+    let (running, _recorder) = attached(nr0()).await;
+    let other = Ipv4Addr::new(44, 0, 1, 8);
+    running.kernel.sends(packet(other));
+    let unreachable = urf::codec::ip::host_unreachable(HERE, &packet(other)).unwrap();
+    assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
+    counted(&running.handle, Counts { unreachable: 1, ..Counts::default() }).await;
+}
+
+#[tokio::test]
+async fn a_node_with_no_route_writes_host_unreachable_and_its_hosts_stay_unreachable() {
+    let (running, recorder) = attached(nr0()).await;
+    recorder.no_route_to(vec![id("K1ABC-4")]);
+    running.kernel.sends(packet(HOST));
+    let unreachable = Bytes::from(urf::codec::ip::host_unreachable(HERE, &packet(HOST)).unwrap());
+    assert_eq!(written(&running.kernel).await, vec![unreachable.clone()]);
+    recorder.no_route_to(vec![]);
+    running.kernel.sends(packet(HOST));
+    assert_eq!(written(&running.kernel).await, vec![unreachable]);
+    assert_eq!(recorder.sent().len(), 1);
+    counted(&running.handle, Counts { unreachable: 2, ..Counts::default() }).await;
+}
+
+#[tokio::test]
+async fn a_broadcast_on_netrom_is_dropped_and_counted() {
+    let (running, recorder) = attached(nr0()).await;
+    running.kernel.sends(packet(Ipv4Addr::new(44, 0, 0, 255)));
+    counted(&running.handle, Counts { no_broadcast: 1, ..Counts::default() }).await;
+    assert_eq!(recorder.sent(), vec![]);
+}
+
+#[tokio::test]
+async fn the_netrom_mtu_is_what_a_datagram_holds() {
+    let (running, _recorder) = attached(nr0()).await;
+    assert_eq!(running.kernel.mtu(), Some(236));
+}
+
+#[tokio::test]
+async fn a_datagram_heard_comes_out_of_the_device() {
+    let (running, recorder) = attached(nr0()).await;
+    let heard = urf::wire::netrom::Received {
+        at: jiff::Timestamp::UNIX_EPOCH,
+        source: id("K1ABC-4"),
+        destination: id("N7LEM"),
+        family: urf::wire::netrom::ClientFamily::IP,
+        info: packet(HERE),
+    };
+    recorder.hears_datagram(0, heard);
+    assert_eq!(written(&running.kernel).await, vec![packet(HERE)]);
 }
