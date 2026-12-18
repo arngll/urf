@@ -974,6 +974,7 @@ async fn a_call_under_a_listed_pid_rides_the_link_and_says_its_pid() {
 
     let circuit = connected(station.answer_ax25(&client, &ring.ringing).await.unwrap());
     assert_eq!(circuit.established.effective.pid, 0xCC);
+    assert_eq!(circuit.established.largest_packet, 32_639);
     assert!(station.vhf.is_empty());
     let mut attached = station.attach_ax25(&client, &circuit.circuit).await.unwrap();
     assert_eq!(attached.reads().await, calls::AttachEvent::Data(ip));

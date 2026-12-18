@@ -3457,6 +3457,29 @@ fn what_a_pid_circuit_writes_goes_out_under_its_pid() {
 }
 
 #[test]
+fn a_pid_circuits_write_past_n1_goes_out_in_segments_on_a_v20_link() {
+    let (mut lt, frame_tx, port_rx, _text) = connected_with_session();
+    let calls = listing_at_nj7p(&lt, &[0xCC]);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::from(0xCC), b"ip"));
+    let (_, circuit) = rung_under(&calls);
+    let (_reader, writer) = circuit.split();
+    let _ = controls(&port_rx);
+    let packet: Vec<u8> = (0..300).map(|n| n as u8).collect();
+    writer.try_send(Pid::NoLayer3, Bytes::from(packet.clone())).unwrap();
+    step_now(&mut lt);
+    let first = sent(&port_rx, "the first segment");
+    let second = sent(&port_rx, "the second segment");
+    assert_eq!(
+        (first.pid(), first.info().to_vec()),
+        (Some(Pid::SegmentationFragment), [&[0x81, 0xCC][..], &packet[..254]].concat())
+    );
+    assert_eq!(
+        (second.pid(), second.info().to_vec()),
+        (Some(Pid::SegmentationFragment), [&[0x00][..], &packet[254..]].concat())
+    );
+}
+
+#[test]
 fn a_frame_under_a_second_listed_pid_rings_on_a_link_this_station_placed() {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let link_params = LinkParams { version: Version::V20, ..test_link_params() };
