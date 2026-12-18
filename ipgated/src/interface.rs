@@ -102,7 +102,6 @@ pub(crate) struct Parts<D, K, C, T> {
 
 struct Interface<D, K, C, T> {
     name: Name,
-    port: urf::types::port::Name,
     ax25: config::Ax25,
     channel: Channel,
     device: D,
@@ -117,7 +116,8 @@ struct Interface<D, K, C, T> {
 }
 
 pub(crate) fn start<D, K, C, T>(
-    config: config::Interface,
+    name: Name,
+    ax25: config::Ax25,
     channel: Channel,
     parts: Parts<D, K, C, T>,
 ) -> Handle
@@ -128,14 +128,12 @@ where
     T: Clock + Send + Sync + 'static,
 {
     let (commands, received) = mpsc::channel(COMMANDS);
-    let config::Link::Ax25(ax25) = config.link;
     let dropped = opentelemetry::global::meter("ipgated")
         .u64_counter("ipgated.packets.dropped")
         .with_description("Packets an interface dropped, by reason")
         .build();
     let interface = Interface {
-        name: config.name,
-        port: config.port,
+        name,
         resolve: Resolve::new(ax25.id, ax25.arp.clone()),
         circuits: Circuits::default(),
         ax25,
@@ -194,7 +192,7 @@ where
     async fn bind(&mut self, handle: urf::packet::Handle) -> Option<Side> {
         let mut backoff = Backoff::doubling(FIRST_RETRY, LONGEST_RETRY);
         loop {
-            match Side::bind(handle.clone(), self.port.clone(), self.ax25.clone()).await {
+            match Side::bind(handle.clone(), self.ax25.port.clone(), self.ax25.clone()).await {
                 Ok(side) => return Some(side),
                 Err(why) => tracing::warn!("{}: packetd will not bind it: {why}", self.name),
             }
@@ -417,14 +415,18 @@ where
 
     fn mtu(&self, port: Option<&Port>) {
         let Some(port) = port else {
-            return tracing::warn!("{}: packetd does not describe port {}", self.name, self.port);
+            return tracing::warn!(
+                "{}: packetd does not describe port {}",
+                self.name,
+                self.ax25.port
+            );
         };
         let largest = u16::try_from(port.largest_frame).unwrap_or(u16::MAX);
         let Some(mtu) = Mtu::new(largest) else {
             return tracing::warn!(
                 "{}: port {} carries {largest} octets, fewer than IPv4's {}",
                 self.name,
-                self.port,
+                self.ax25.port,
                 Mtu::LEAST
             );
         };

@@ -12,6 +12,7 @@ static NEIGHBOR: Section = Section {
 
 static AX25: Section = Section {
     keys: &[
+        key("port", Type::Value),
         key("id", Type::Value),
         key("mode", Type::Value),
         with(
@@ -23,8 +24,11 @@ static AX25: Section = Section {
     ],
 };
 
+static NETROM: Section =
+    Section { keys: &[key("id", Type::Value), with("host", Type::Values, values(2))] };
+
 static INTERFACE: Section =
-    Section { keys: &[key("port", Type::Value), key("ax25", Type::Block(&AX25))] };
+    Section { keys: &[key("ax25", Type::Block(&AX25)), key("netrom", Type::Block(&NETROM))] };
 
 static CONFIG: Section = Section {
     keys: &[

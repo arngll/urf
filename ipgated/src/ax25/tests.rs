@@ -22,6 +22,7 @@ fn vhf() -> port::Name {
 
 fn interface() -> config::Ax25 {
     config::Ax25 {
+        port: vhf(),
         id: id("KZ2X-7"),
         mode: Mode::Datagram,
         neighbors: BTreeMap::from([

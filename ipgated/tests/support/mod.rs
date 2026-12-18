@@ -45,7 +45,7 @@ pub fn config(sessions: &Path, interface: &Interface) -> String {
         .map(|(at, station)| format!("        arp \"{at}\" \"{station}\"\n"))
         .collect();
     format!(
-        "daemon {{\n    address unix \"{}\"\n}}\ninterface \"ax0\" {{\n    port \"{}\"\n    ax25 {{\n        id \"{}\"\n{neighbors}{arp}    }}\n}}\n",
+        "daemon {{\n    address unix \"{}\"\n}}\ninterface \"ax0\" {{\n    ax25 {{\n        port \"{}\"\n        id \"{}\"\n{neighbors}{arp}    }}\n}}\n",
         sessions.display(),
         interface.port,
         interface.id

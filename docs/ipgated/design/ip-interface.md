@@ -347,8 +347,8 @@ daemon {
     address unix "/run/packetd/sessions.sock"
 }
 interface "ax0" {
-    port "vhf"
     ax25 {
+        port "vhf"
         id "KZ2X-7"
         mode "datagram"
         neighbor "W1AW-5" mode="vc"
@@ -371,16 +371,16 @@ interface "rs0" {
     }
 }
 interface "ar4" {
-    port "uhf"
     arngll {
+        port "uhf"
         address "KZ2X"
         family "ipv4"
         neighbor "W1AW" relay="K1RLY"
     }
 }
 interface "ar6" {
-    port "uhf"
     arngll {
+        port "uhf"
         address "KZ2X"
         family "ipv6"
         encapsulation "6lowpan"
@@ -389,8 +389,9 @@ interface "ar6" {
 ```
 
 An interface is named as the kernel will name it and has one link
-layer.  One over AX.25 or ARNGLL is on one of packetd's ports; NET/ROM
-and ROSE cross ports and name none.  A port carries one AX.25
+layer, and names it in one block.  One over AX.25 or ARNGLL is on one
+of packetd's ports, named in that block; NET/ROM and ROSE cross ports
+and name none.  A port carries one AX.25
 interface, since each binds `QST-0` there listing 0xCC and 0xCD.  `daemon.address` is what
 kissemud's is.  `daemon.telemetry #true` exports ipgated's counts over
 OpenTelemetry, as packetd's `node.telemetry` does its own; they are

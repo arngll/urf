@@ -57,9 +57,16 @@ async fn run(config: Config) -> anyhow::Result<()> {
     let channel = urf::dial::dial_lazy(&config.daemon);
     let mut running = Vec::new();
     for interface in config.interfaces {
-        let name = interface.name.clone();
+        let name = interface.name;
+        let config::Link::Ax25(ax25) = interface.link else {
+            tracing::error!("{name}: NET/ROM interfaces are not carried yet");
+            continue;
+        };
         match open(&name).await {
-            Ok(parts) => running.push((name, interface::start(interface, channel.clone(), parts))),
+            Ok(parts) => {
+                let handle = interface::start(name.clone(), ax25, channel.clone(), parts);
+                running.push((name, handle));
+            }
             Err(why) => tracing::error!("{name}: {why:#}"),
         }
     }

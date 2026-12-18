@@ -75,8 +75,8 @@ fn vhf() -> port::Name {
 fn interface(call: &str, name: &str, port: port::Name) -> config::Interface {
     config::Interface {
         name: Name::new(name).unwrap(),
-        port,
         link: config::Link::Ax25(config::Ax25 {
+            port,
             id: id(call),
             mode: Mode::Datagram,
             neighbors: BTreeMap::new(),
@@ -86,7 +86,7 @@ fn interface(call: &str, name: &str, port: port::Name) -> config::Interface {
 }
 
 fn with_arp(mut interface: config::Interface, at: Ipv4Addr, call: &str) -> config::Interface {
-    let config::Link::Ax25(ax25) = &mut interface.link;
+    let config::Link::Ax25(ax25) = &mut interface.link else { panic!("AX.25") };
     ax25.arp.insert(at, id(call));
     interface
 }
@@ -105,7 +105,8 @@ fn start_as(address: &urf::dial::Address, interface: config::Interface, at: Ipv4
     let (device, kernel) = Memory::new();
     let clock = Stepped::new();
     let parts = Parts { device, kernel: OnLink(at), changes: Unchanging, clock: clock.clone() };
-    let handle = start(interface, urf::dial::dial_lazy(address), parts);
+    let config::Link::Ax25(ax25) = interface.link else { panic!("AX.25") };
+    let handle = start(interface.name, ax25, urf::dial::dial_lazy(address), parts);
     Running { handle, kernel, clock }
 }
 
@@ -351,7 +352,7 @@ fn a_packet_crosses_the_ether_from_one_interface_to_the_other() {
 }
 
 fn in_vc_mode(mut interface: config::Interface) -> config::Interface {
-    let config::Link::Ax25(ax25) = &mut interface.link;
+    let config::Link::Ax25(ax25) = &mut interface.link else { panic!("AX.25") };
     let via = config::Path::new(vec![]).unwrap();
     ax25.neighbors.insert(id("W1AW-5"), config::Neighbor { mode: Some(Mode::Vc), via });
     ax25.arp.insert(W1AW_AT, id("W1AW-5"));
