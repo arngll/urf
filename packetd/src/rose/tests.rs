@@ -2201,3 +2201,85 @@ fn the_end_of_a_link_let_go_frees_the_channels_whose_clears_were_never_confirmed
     assert!(rose.step(Picked::Nothing, start + Duration::from_secs(300)));
     assert!(rose.held.is_empty());
 }
+
+fn call_on_with_user_data(channel: u16, user_data: &[u8]) -> Packet {
+    let Packet { body: PacketBody::CallRequest { dest, src, facilities }, .. } =
+        call_for(THERE, HERE, "IP")
+    else {
+        panic!("a CALL REQUEST");
+    };
+    let facilities = [facilities.to_vec(), user_data.to_vec()].concat().into();
+    on(lci(channel), PacketBody::CallRequest { dest, src, facilities })
+}
+
+fn rose_endpoint(rose: &super::Rose, identifiers: &[u8]) -> crate::listener::Arrivals {
+    let takes = match identifiers {
+        [] => crate::listener::Takes::Rest,
+        listed => crate::listener::Takes::Only(crate::listener::Listing {
+            octets: listed.iter().copied().collect(),
+            peers: vec![],
+        }),
+    };
+    let at = crate::listener::Address::Rose { address: address(HERE), ax25: id("IP") };
+    let every = crate::listener::Ports::Every;
+    rose.switch.listeners().open_taking(crate::listener::Kind::Rose, at, every, takes).1
+}
+
+fn rung_with(calls: &crate::listener::Arrivals) -> Option<Vec<u8>> {
+    match calls.try_take()? {
+        crate::listener::Incoming::Rose { user_data, .. } => Some(user_data.to_vec()),
+        _ => panic!("a ROSE call"),
+    }
+}
+
+#[test]
+fn a_call_whose_user_data_begins_with_a_listed_identifier_rings_that_endpoint() {
+    let (mut rose, r, _mgmt_rx) = user_port_switch();
+    let ip = rose_endpoint(&rose, &[0xCC]);
+    let text = rose_endpoint(&rose, &[]);
+    r.sends(&mut rose, &call_on_with_user_data(1, &[0xCC]));
+    settle(&mut rose);
+    assert_eq!(rung_with(&ip), Some(vec![0xCC]));
+    assert_eq!(rung_with(&text), None);
+}
+
+#[test]
+fn a_call_with_no_user_data_or_another_first_octet_rings_the_endpoint_that_lists_none() {
+    let (mut rose, r, _mgmt_rx) = user_port_switch();
+    let ip = rose_endpoint(&rose, &[0xCC]);
+    let text = rose_endpoint(&rose, &[]);
+    r.sends(&mut rose, &call_on_with_user_data(1, &[]));
+    r.sends(&mut rose, &call_on_with_user_data(2, &[0xCD, 1]));
+    settle(&mut rose);
+    assert_eq!(rung_with(&text), Some(vec![]));
+    assert_eq!(rung_with(&text), Some(vec![0xCD, 1]));
+    assert_eq!(rung_with(&ip), None);
+}
+
+#[test]
+fn a_dialed_call_sends_its_user_data() {
+    let (mut rose, _l, r) = switching();
+    let user_data = urf::wire::rose::UserData::new(bytes::Bytes::from_static(&[0xCC])).unwrap();
+    let _session = dialed(&mut rose, Dial { user_data, ..dial(THERE, id("VK2DOT")) });
+    let heard = r.heard();
+    let [Packet { body: PacketBody::CallRequest { facilities, .. }, .. }] = &heard[..] else {
+        panic!("a CALL REQUEST, not {heard:?}");
+    };
+    let (_, user_data) = Facilities::parse(facilities).expect("our own facilities");
+    assert_eq!(user_data, [0xCC]);
+}
+
+#[test]
+fn a_call_with_more_than_sixteen_octets_of_user_data_is_cleared() {
+    let (mut rose, r, _mgmt_rx) = user_port_switch();
+    let text = rose_endpoint(&rose, &[]);
+    r.sends(&mut rose, &call_on_with_user_data(1, &[0xCC; 17]));
+    settle(&mut rose);
+    let heard = r.heard();
+    let [Packet { body: PacketBody::ClearRequest { cause, diagnostic, .. }, .. }] = &heard[..]
+    else {
+        panic!("a CLEAR REQUEST, not {heard:?}");
+    };
+    assert_eq!((*cause, *diagnostic), (Cause::LocalProcedure, 39));
+    assert!(text.try_take().is_none());
+}
