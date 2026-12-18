@@ -679,13 +679,18 @@ addresses in place of sixteen-bit ones, and leaves the rest to be
 written.  ipgated takes the rest from the RFCs it cites.
 
 Compression is RFC 6282's IPHC and its UDP next-header compression,
-with no shared contexts: an address is elided where it is link-local
-and its identifier is the frame's source or destination address, and
-carried otherwise.  Fragmentation is RFC 4944's, used when a
+with no shared contexts: an address is elided where it lies in
+fe80::/64 and its identifier is the one made of the ARNCE EUI-64 form
+of the frame's source or destination address, the same identifier
+resolution reads, and carried otherwise, in sixty-four bits, sixteen,
+or whole.  A station whose address has no ARNCE form has its addresses
+carried, and a frame that elides one is refused, as is one that names
+a context.  Fragmentation is RFC 4944's, used when a
 compressed packet does not fit the port's data frame, with
 reassembly timed out after sixty seconds as that RFC says.  Temporary
-short addresses are read where a frame carries one and are never
-sent, since nothing yet leases them.  Mesh addressing and broadcast
+short addresses are never sent, since nothing yet leases them, and a
+frame from or to one is refused when it arrives, as ARNCE says a link
+layer without them must.  Mesh addressing and broadcast
 headers are not sent, and a frame that carries one is dropped: ARNGLL
 relays at its own layer.
 
@@ -794,8 +799,14 @@ written out, and properties of at least 1024 cases that what is
 written reads back and that no input panics.  The ARP examples are the
 bytes Linux and LinBPQ send, taken from their sources.  RFC 6282 gives
 no examples, so the compression examples are worked by hand from its
-text and checked once against what a second implementation produces
-for the same packet.  `resolve` takes the time as an argument, so its
+text and checked against `smoltcp`'s 6LoWPAN, a development dependency
+held at 0.14.0, both ways: an ARNCE EUI-64 given to it as an IEEE
+802.15.4 extended address yields the same identifier.  That release
+writes no traffic class or flow label and keeps only sixteen bits of a
+flow label it reads, and its four-bit UDP port form is wrong both
+ways, so what it writes is compared only without a traffic class, what
+it reads only with none or a class alone, and the four-bit port form
+rests on the worked examples alone.  `resolve` takes the time as an argument, so its
 timeouts are tested without waiting.
 
 `interface` is tested against an in-memory device and a packetd from
@@ -881,6 +892,9 @@ follow, and each is the owner's to overrule.
 * **The link-layer address option.**  Sixteen octets, as RFC 4944 has
   for an EUI-64, holding the HAM-64 address.
 * **AR-6LoWPAN beyond its addresses**, as the section above says.
+  The specification's "HAM-64 addresses in place of EUI-64" is read
+  as the ARNCE EUI-64 form of the HAM-64 address, so that compression
+  and neighbor discovery derive the same identifier.
 * **IP over ROSE.**  All of it: RFC 1356 was written for X.25 and
   nothing applies it to ROSE.  The MTU of 1500 and the one octet of
   call user data are that RFC's.  The callsign `IP` is this design's,
@@ -911,7 +925,9 @@ follow, and each is the owner's to overrule.
   `smoltcp`'s `wire` module writes the link-layer address option only
   in Ethernet's and IEEE 802.15.4's forms, not the sixteen octets that
   hold a HAM-64 address.  Its 6LoWPAN is written to IEEE 802.15.4's
-  addresses too, which may or may not bend to HAM-64.
+  addresses too; an extended address bends to HAM-64 through the ARNCE
+  EUI-64 form, but ipgated compresses with its own code, beside
+  resolution's addresses, and uses `smoltcp` only to check it.
 * **Carrier.**  What the systems other than Linux offer a program in
   place of `TUNSETCARRIER`.
 * **The next hop on a TUN device.**  That a route through a gateway on

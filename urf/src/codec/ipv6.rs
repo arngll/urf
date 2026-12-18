@@ -17,6 +17,38 @@ const WORD: usize = 4;
 const FRAGMENT_OFFSET: u16 = 0xFFF8;
 const MOST: usize = u16::MAX as usize;
 
+const FLOW_BITS: u32 = 20;
+const CLASS_BITS: u32 = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FlowLabel(u32);
+
+impl FlowLabel {
+    const MOST: u32 = (1 << FLOW_BITS) - 1;
+
+    pub fn new(label: u32) -> Option<Self> {
+        (label <= Self::MOST).then_some(Self(label))
+    }
+
+    pub fn from_low_bits(bits: u32) -> Self {
+        Self(bits & Self::MOST)
+    }
+
+    pub fn get(self) -> u32 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Header {
+    pub traffic_class: u8,
+    pub flow_label: FlowLabel,
+    pub next_header: u8,
+    pub hop_limit: u8,
+    pub src: Ipv6Addr,
+    pub dst: Ipv6Addr,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Packet<'a> {
     pub src: Ipv6Addr,
@@ -40,18 +72,33 @@ impl Packet<'_> {
     }
 }
 
-pub fn parse(bytes: &[u8]) -> Result<Packet<'_>, Error> {
+pub fn header(bytes: &[u8]) -> Result<(Header, &[u8]), Error> {
     let short = || Error::TooShort(bytes.len());
     let (fixed, rest) = bytes.split_first_chunk::<8>().ok_or_else(short)?;
     let (src, rest) = rest.split_first_chunk::<16>().ok_or_else(short)?;
     let (dst, rest) = rest.split_first_chunk::<16>().ok_or_else(short)?;
-    let [first, _, _, _, l0, l1, next, hop_limit] = *fixed;
-    if first >> 4 != VERSION {
-        return Err(Error::Version(first >> 4));
+    let [w0, w1, w2, w3, l0, l1, next_header, hop_limit] = *fixed;
+    let word = u32::from_be_bytes([w0, w1, w2, w3]);
+    if w0 >> 4 != VERSION {
+        return Err(Error::Version(w0 >> 4));
     }
     let payload = rest.get(..usize::from(u16::from_be_bytes([l0, l1]))).ok_or_else(short)?;
-    let (protocol, upper) = upper_layer(next, payload).ok_or_else(short)?;
-    let (src, dst) = (Ipv6Addr::from(*src), Ipv6Addr::from(*dst));
+    let header = Header {
+        traffic_class: (word >> FLOW_BITS).to_be_bytes()[3],
+        flow_label: FlowLabel(word & FlowLabel::MOST),
+        next_header,
+        hop_limit,
+        src: Ipv6Addr::from(*src),
+        dst: Ipv6Addr::from(*dst),
+    };
+    Ok((header, payload))
+}
+
+pub fn parse(bytes: &[u8]) -> Result<Packet<'_>, Error> {
+    let (header, payload) = header(bytes)?;
+    let (protocol, upper) =
+        upper_layer(header.next_header, payload).ok_or(Error::TooShort(bytes.len()))?;
+    let Header { src, dst, hop_limit, .. } = header;
     Ok(Packet { src, dst, hop_limit, protocol, upper })
 }
 
@@ -84,10 +131,20 @@ fn upper_layer(mut next: u8, mut rest: &[u8]) -> Option<(u8, &[u8])> {
 }
 
 pub fn write(src: Ipv6Addr, dst: Ipv6Addr, hop_limit: u8, protocol: u8, upper: &[u8]) -> Vec<u8> {
-    let upper = &upper[..upper.len().min(MOST)];
-    let length = u16::try_from(upper.len()).unwrap_or(u16::MAX).to_be_bytes();
-    let fixed = [0x60, 0, 0, 0, length[0], length[1], protocol, hop_limit];
-    [&fixed[..], &src.octets(), &dst.octets(), upper].concat()
+    let flow_label = FlowLabel(0);
+    let header =
+        Header { traffic_class: 0, flow_label, next_header: protocol, hop_limit, src, dst };
+    write_header(&header, upper)
+}
+
+pub fn write_header(header: &Header, payload: &[u8]) -> Vec<u8> {
+    let payload = &payload[..payload.len().min(MOST)];
+    let length = u16::try_from(payload.len()).unwrap_or(u16::MAX).to_be_bytes();
+    let class = u32::from(header.traffic_class);
+    let word = u32::from(VERSION) << (FLOW_BITS + CLASS_BITS) | class << FLOW_BITS;
+    let [w0, w1, w2, w3] = (word | header.flow_label.get()).to_be_bytes();
+    let fixed = [w0, w1, w2, w3, length[0], length[1], header.next_header, header.hop_limit];
+    [&fixed[..], &header.src.octets(), &header.dst.octets(), payload].concat()
 }
 
 pub(crate) fn upper_checksum(src: Ipv6Addr, dst: Ipv6Addr, protocol: u8, upper: &[u8]) -> u16 {

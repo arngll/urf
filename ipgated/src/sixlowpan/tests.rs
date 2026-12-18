@@ -132,7 +132,7 @@ fn a_station_with_no_arnce_form_has_its_address_carried() {
     let long = ham("VI2BMARC50-X");
     let header = plain(58, 64, kz2x_at(), n6drc_at());
     let to_long = Destination::Station(long);
-    let head = [&[0x7A, 0x30, 0x3A][..], &n6drc_at().octets()].concat();
+    let head = [&[0x7A, 0x31, 0x3A][..], &n6drc_at().octets()[8..]].concat();
     assert_eq!(compress(&header, &ECHO, ham("KZ2X"), to_long), compressed(&head));
     assert_eq!(
         decompress(&compressed(&[0x7A, 0x33, 0x3A]), ham("KZ2X"), to_long),
