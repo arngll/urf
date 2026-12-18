@@ -1,0 +1,836 @@
+# IP over packet radio: ipgated
+
+## Problem
+
+A station that runs packetd has no way to carry IP over its radio
+ports.  On Linux the kernel did this: an AX.25 port was a network
+interface, and the host's own TCP/IP stack sent and received on it.
+That code left the kernel and lives on out of tree
+(`/home/cross/reference/mod-orphan`), and it could never have served
+this station anyway, because packetd owns the ports and the kernel
+sees none of them.  ARNGLL has never had a host interface at all; its
+reference implementation carries no IP.
+
+The owner asked for this on 2026-12-17: a TUN or TAP device for IP
+over AX.25, equivalent to what the kernel had, and for IP over ARNGLL,
+which is new, in a program shaped like kissemud.  IPv4 over AX.25 is
+to interoperate with Linux and with LinBPQ.  On 2026-12-18 the owner
+added IP over NET/ROM, which LinBPQ, JNOS2 and Linux all carry, and
+IP over ROSE, which nothing yet carries in a form that works.
+
+## What the kernel did
+
+The kernel's behavior is the reference for the AX.25 side, so it is
+set down here with where it lives in mod-orphan.
+
+An AX.25 port is a network device of type `ARPHRD_AX25` whose hardware
+address is the port's seven-octet AX.25 address and whose broadcast
+address is `QST-0` (`ax25_addr.c`, `ax25_bcast`).  Because the device
+type is the kernel's own, the kernel's ARP speaks it natively: hardware
+type 3, protocol type 0x00CC, hardware addresses of seven octets, sent
+as UI frames under PID 0xCD, requests to `QST-0`.  A packet whose
+protocol type is anything else is dropped (`net/ipv4/arp.c`,
+`arp_process`).
+
+An IP datagram leaves in one of two modes (`ax25_ip.c`,
+`ax25_ip_xmit`).  In datagram mode it is the information field of a UI
+frame under PID 0xCC, sent to the neighbor's address by way of any
+digipeaters the neighbor's entry in the AX.25 route table names.  In
+virtual circuit mode it is handed to the connected-mode link to that
+neighbor, which is made if there is none, and goes out in I frames
+under PID 0xCC, segmented if it is longer than the link's paclen
+(`ax25_out.c`, `ax25_output`).  The mode is the neighbor's entry in
+the AX.25 route table (`ax25_route.c`, `ip_mode`), or the device's
+default (`AX25_VALUES_IPDEFMODE`, datagram).  That table is not an IP
+routing table: it maps a destination address to a digipeater path and
+a mode.
+
+Arriving, a UI frame under PID 0xCC or 0xCD addressed to the device or
+to `QST-0` goes to the IP stack or to ARP (`ax25_in.c`, `ax25_rcv`),
+and so does an I frame under PID 0xCC on any link, whoever made the
+link (`ax25_rx_iframe`).  A SABM to the device's address is accepted
+with no socket listening, so that a neighbor may open a link for IP.
+The device's address is shared: `ax25d` listens for text calls on the
+same address the IP stack uses, and the PID of each frame decides
+which of them it is for.
+
+## Who else speaks it
+
+| | Linux | LinBPQ's IP gateway (`IPCode.c`) | JNOS2 |
+|---|---|---|---|
+| ARP | Type 3, protocol 0x00CC, UI under 0xCD to `QST-0` | The same (`AXARPREQMSG`), and it answers for addresses it routes to | The same |
+| Datagram mode | UI under 0xCC | UI under 0xCC (`Send_AX_Datagram`) | UI under 0xCC |
+| Virtual circuit mode | I frames under 0xCC, segmented past paclen | I frames under 0xCC on a link it makes if it has none, segmented past 256 (`Send_AX_Connected`, `SendNetFrame`) | I frames under 0xCC |
+| A SABM it receives | Accepted, no socket needed | UA, and its connect text where it is set to send one; the first text frame starts the node | UA; the first text frame starts the mailbox |
+| Over NET/ROM | A datagram of family 0x0C, id 0x0C, to the node; no ARP, a fixed entry for each host (`nr_dev.c`) | The same (`SendNetFrame`, `L4Code.c`) | The same (`nr3.c`, `nr_sendraw`) |
+| Over ROSE | A DATA packet on no call, and no way in (`rose_dev.c`) | None | None |
+
+All three agree on the wire, and ipgated speaks what they speak.  They
+differ in what a link's far end does with text, which is why the
+dispatch rules below say what becomes of text on a link made for IP.
+
+Over NET/ROM the three agree as well.  An IP packet is the payload of
+a NET/ROM datagram, the frame whose opcode is zero and whose index and
+id octets name a family in place of a circuit; IP's are 0x0C and 0x0C.
+It is addressed from node to node and routed as any NET/ROM frame is.
+None of the three runs ARP over it: each is told which node an IP
+address is at.
+
+Over ROSE there is nothing to agree with.  The kernel's ROSE device
+writes a DATA packet with the Q bit on channel zero and never places a
+call, and nothing in `net/rose` hands a packet to IP.  The standard
+for IP over X.25 is RFC 1356, and this design follows it.
+
+An earlier attempt in this station's history, `../ubpq/ip`, opened a
+TUN device with `tun-rs` and kept its own routes, NAT and ARP table.
+Its ARP wrote protocol type 0x0800, which Linux drops and LinBPQ does
+not send, and it set addresses by running `ip` and `ifconfig`.  It is
+licensed GPL-3.0-or-later with portions from LinBPQ, so nothing is
+copied from it into this workspace; what it shows is that `tun-rs`
+serves a layer 3 device without the packet-information header.
+
+## What stands in the way
+
+Three things keep a client of packetd from doing the same today.
+
+**The device.**  A program cannot register an `ARPHRD_AX25` device.
+What a kernel offers a program is a TUN device, which carries bare IP
+packets and leaves address resolution to the program, or a TAP device,
+which carries Ethernet frames and has the kernel resolve addresses in
+Ethernet's form.
+
+**The address.**  packetd gives an AX.25 UI frame to the one endpoint
+that holds its destination address, whatever its PID, and an ARNGLL
+frame for a station to one endpoint, whatever protocol it carries
+(`packetd/src/listener.rs`, `deliver` and `deliver_arngll`).  A name
+belongs to one client, so the station daemon and an IP program cannot
+both hold `KZ2X-7`.
+
+**The next hop.**  A TUN device hands over the packet and not the
+kernel's routing decision.  For a destination reached through a
+gateway station the program sees only the far destination.
+
+## Decisions
+
+The owner decided each of these on 2026-12-17 and 2026-12-18.
+
+| Question | Decision | Passed over |
+|---|---|---|
+| Device | Both, TUN first.  The device sits behind one boundary so that TAP is a second front end. | TUN alone; TAP alone |
+| Address | Shared with the station's own, divided by PID on AX.25 and by protocol number on ARNGLL, as Linux and JNOS divide it. | An address of its own for IP, which needs no change to packetd but makes every IP peer learn a second SSID and lets one client hold `QST` |
+| How the interface shares it | The PIDs or protocol numbers are part of an endpoint's name, and a circuit is one PID's use of a link. | A separate layer 3 service carrying (neighbor, packet) on one stream, which is a second way to reach a link; the monitor for receiving, which loses frames and cannot carry a circuit |
+| A slow reader on such a circuit | Its frames are dropped and counted, as those packetd's own layer 3 takes off a link are. | Holding the receive window, which would stall a text circuit on the same link |
+| A station that opens a link for IP | An endpoint that lists PIDs names the stations it expects links from, and a SABM from one rings nobody. | Ringing the text endpoint as any SABM does, so that the node greets a peer that wanted IP and two nodes' prompts answer each other; an address of its own for virtual circuit mode |
+| A text call to a station an IP link already reaches | It joins the link. | Refusing it as a call onto an internode link is refused |
+| Next hop | The kernel's routing table, asked for each new destination. | Routes in ipgated's own configuration, a second table to keep in agreement |
+| IP versions | IPv4 and ARP over AX.25; IPv4 over NET/ROM and ROSE; over ARNGLL, IPv4 and ARP (protocol 4), IPv6 (protocol 5) and AR-6LoWPAN (protocol 6). | IPv4 alone; IPv6 over ROSE, where every neighbor would be fixed by configuration |
+| IP over ROSE | RFC 1356: a call whose user data begins 0xCC, one circuit to a peer, a datagram to a packet sequence.  The ROSE address is shared, by that identifier. | An AX.25 address of its own behind the X.121 address; the kernel's bytes, which never worked |
+| Live tests | Against LinBPQ and JNOS2. | Against Linux, for now |
+| ARNGLL and the MTU | One device for each family: an ARNGLL interface carries IPv4 or IPv6, as Linux has `wpan0` for an 802.15.4 radio and `lowpan0` above it. | One device at 1280 with ipgated fragmenting IPv4; one device the size of a frame, which the kernel will not run IPv6 on |
+| Who configures the device | ipgated makes or opens it and sets its MTU.  Its IP addresses and routes are the operator's. | ipgated applying addresses and routes from its configuration; a device configured wholly beforehand |
+| Systems | Linux, FreeBSD, OpenBSD, illumos and macOS. | Linux alone |
+| Name | `ipgated`, after LinBPQ's IP Gateway. | `tund`, `netattachd` |
+
+## What the packet interface must offer
+
+The interface's own description is
+[packet-api](/docs/packetd/design/packet-api.md), and its messages are
+`ax25.proto`, `netrom.proto`, `rose.proto`, `arngll.proto` and
+`common.proto` under `proto/packet/proto/packet/v1/`.  This section says what must change there and why;
+the first feature below writes it into those and into the dispatch
+rules of [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
+One idea runs through all of it: a name may list the protocols it
+takes, and what arrives for an address goes to the name that lists its
+protocol before it goes to the name that lists none.  The protocol is
+a PID on AX.25, a family on NET/ROM, the first octet of call user data
+on ROSE, and a protocol number on ARNGLL.
+
+### Names with PIDs
+
+An AX.25 endpoint's name may list PIDs.  A name that lists none is
+what a name is today, and takes every PID that no other name on its
+address claims.  A name that lists some takes exactly those, in UI
+frames and in I frames alike.  A PID that packetd keeps for itself
+(0x01, 0x08, 0xCF) cannot be listed.  A name is in use only if another
+client holds the same address on a common port for a common PID, or
+both list none; so the station daemon holds `KZ2X-7` with no PIDs
+while ipgated holds `KZ2X-7` for 0xCC and 0xCD, and a second IP
+program asking for 0xCC there is refused.
+
+The PID is looked at before the address is.  A UI frame goes to the
+endpoints that list its PID, the most specific address among them
+first (AN8); only if none of them matches its destination does it go
+to the most specific endpoint that lists none.  This is all that ARP
+and datagram mode need.  `QST-0` is a name like any other: ipgated
+binds it for 0xCC and 0xCD and leaves the rest of what is sent to
+`QST` to whoever else wants it.
+
+### Circuits by PID
+
+Virtual circuit mode needs a link shared by PID, which packetd already
+has for its own layer 3 (DP5 to DP8).  The rules extend to a client's
+PIDs without a new kind of object.
+
+**A circuit is one PID's use of a link.**  DP5 gains an arm: an I
+frame under a PID that an endpoint lists goes to that PID's circuit on
+the link, and only a frame no endpoint claims goes to the text
+circuit.  A link carries at most one text circuit and at most one
+circuit for each listed PID.
+
+**The first frame rings.**  DP6 generalizes: the first I frame under a
+listed PID on a link that has no circuit for it rings the endpoint
+that lists it, as a call that rides the link.  `Answer` sends nothing,
+and the frame that rang is the first the circuit delivers.  Frames
+under that PID that arrive while the call rings are kept, as many as a
+circuit holds, and the rest are dropped and counted.
+
+**Connecting joins.**  A `Connect` from an endpoint that lists PIDs,
+naming one of them, joins the link there is to that station, or makes
+one.  A text `Connect` to a station that such a link already reaches
+joins it likewise and sends no SABM, where today it would fail with
+`ALREADY_LINKED`; the far end learns of the text circuit from its
+first frame.  A second text circuit, or a second circuit under one
+PID, is still `ALREADY_LINKED`.
+
+**Peers.**  An endpoint that lists PIDs may name the stations it
+expects links from.  A SABM from one of them to the endpoint's address
+is answered UA by packetd and rings nobody, as DP1 answers a neighbor
+node: the link is held for the endpoint, and what arrives on it goes
+by PID.  The first text frame on it rings the text endpoint under DP6,
+so a person who calls from that station is greeted once they have sent
+something.  A SABM from any other station is dispatched as it is
+today.  An address that only PID-listing endpoints hold takes no calls
+but its peers', and a SABM to it from anyone else is not this
+station's and is ignored under DP4, as one to `QST-0` should be.
+
+**Text on a link made for a PID.**  A link this station places for a
+listed PID has no text circuit, and text that arrives on it while it
+has none is offered to nobody.  This is the rule for a link the router
+places for a neighbor, for the same reason: no one called the node,
+and what arrives is the far end's connect text, which LinBPQ can be
+set to send to every SABM.  Offered to the node here, each prompt
+would answer the other's.
+
+**When the link ends.**  DP8 gains a third user: the link ends when
+neither a text circuit, nor layer 3, nor a client's circuit uses it.
+A link held for a peer with no circuit on it yet is in use until no
+frame under a listed PID has gone either way on it for five minutes,
+the measure the router uses, and belongs to packetd meanwhile, which
+OW1 must allow for.  A far end's DISC or DM ends the link and every
+circuit on it.
+
+**A slow reader loses frames.**  A circuit under a listed PID is fed
+as layer 3 is fed.  It never holds the link's receive window: a frame
+the client has no room for is acknowledged on the link and dropped,
+and the circuit's stream reports how many were, as an endpoint's
+`Dropped` does.  The client named a PID because it speaks a protocol
+with its own recovery, and holding the window for it would stall the
+text circuit that shares the link ("PID Multiplexing and Head-of-Line
+Blocking" in the architecture).  Segmentation applies to it as to any
+circuit, so a packet longer than the link's N1 arrives whole.
+
+### NET/ROM datagrams by family
+
+A NET/ROM datagram is the frame whose opcode is zero.  packetd passes
+one on toward another node as it does any frame, but one addressed to
+this node is looked up as though it named a circuit, finds none, and
+is answered with a reset; and no client can send one.
+
+A NET/ROM endpoint's name may list families, each the pair of octets a
+datagram carries where a circuit's frame carries its index and id.
+Such an endpoint takes datagrams and no calls, and it names the
+identity's node address: a datagram is answered to the node it came
+from, and only the node's own address is one that other nodes hold a
+route to.  Each protocol's names being its own, this conflicts with
+nothing the station daemon holds.
+
+A client sends a datagram from the endpoint to a node, naming the
+family.  This is not the unconnected packet of BN4 and BN5, which is
+link-local and never routed: a datagram names no port and no path,
+packetd routes it as it routes a frame of its own, and the reply comes
+when the frame has been handed to the link toward its first hop, or
+refuses it where there is no route to the node.  The two sequence
+octets of its header are sent as zero and ignored on arrival, as Linux
+and LinBPQ have them.  A datagram holds 236 octets, the constant the
+kernel and JNOS2 use, whatever links it will cross.
+
+A datagram addressed to this node never goes to the circuits.  One
+whose family an endpoint lists is delivered there, with the node it
+came from and its family; any other is dropped and counted, and
+nothing is sent in answer.
+
+### ROSE calls by protocol identifier
+
+A ROSE CALL REQUEST may carry call user data, and by RFC 1356 its
+first octet says what the call carries.  A client gives call user data
+when it dials, at most the sixteen octets X.25 allows a call without
+fast select, and a call that rings shows the caller's.  A ROSE
+endpoint's name may list identifiers: a call whose user data begins
+with a listed one rings that endpoint, and any other call, with no
+user data or with another first octet, rings the endpoint that lists
+none, as today.  Nothing else changes: a ROSE circuit has a channel
+and a window of its own, so it shares nothing with a text call, and a
+slow reader holds its own window and no one else's.
+
+### Names with protocol numbers
+
+ARNGLL carries a protocol number for the whole network in its beacon,
+and on a multi-protocol network (protocol 1) each data frame begins
+with the number of what it carries.  packetd passes the payload
+through untouched today.
+
+An ARNGLL endpoint's name may list protocol numbers, by the same rules
+as PIDs, so that two endpoints of one client may hold one address for
+different protocols.  A packet sent from such an endpoint names its
+protocol, and a packet received says which it was.  packetd writes the
+leading number and takes it off on a multi-protocol network; on a
+network of one protocol it writes none, and every data frame is that
+protocol's.  A send under a protocol the network does not carry is
+refused.  A frame for one station goes to the endpoint that lists its
+protocol, and failing that to the one that lists none.  A frame to all
+stations or to a group goes to every endpoint that lists its protocol
+and, for a group, named the group; and, as today, to every endpoint
+that lists none.  An endpoint that lists none sends and receives
+payloads as they are on the air.
+
+A client must be able to learn what the network carries, since IPv6
+goes out differently under protocols 5 and 6: what the interface
+reports of a port includes its ARNGLL protocol number.
+
+The groups an IP interface listens to change while it runs, as the
+kernel joins and leaves multicast groups.  A client must be able to
+replace the groups of an endpoint it holds without giving up the
+endpoint.
+
+## ipgated
+
+ipgated is a program beside kissemud: a client of packet.v1 over
+`urf::packet`, depending on `urf` and `urf-protocol` and on no other
+program.  It needs nothing of stationd.  Each interface it presents is
+one task that owns its device, its neighbor table and its endpoints,
+and nothing is shared between interfaces.
+
+### Configuration
+
+```kdl
+daemon {
+    address unix "/run/packetd/sessions.sock"
+}
+interface "ax0" {
+    port "vhf"
+    ax25 {
+        id "KZ2X-7"
+        mode "datagram"
+        neighbor "W1AW-5" mode="vc"
+        neighbor "N7LEM-1" {
+            via "RELAY-1" "RELAY-2"
+        }
+        arp "44.0.0.9" "K1ABC-4"
+    }
+}
+interface "nr0" {
+    netrom {
+        id "KZ2X"
+        host "44.0.1.9" "K1ABC-4"
+    }
+}
+interface "rs0" {
+    rose {
+        address "2403110100"
+        ax25 "KZ2X"
+        host "44.0.2.20" "2403110200" ax25="W1AW"
+    }
+}
+interface "ar4" {
+    port "uhf"
+    arngll {
+        address "KZ2X"
+        family "ipv4"
+        neighbor "W1AW" relay="K1RLY"
+    }
+}
+interface "ar6" {
+    port "uhf"
+    arngll {
+        address "KZ2X"
+        family "ipv6"
+        encapsulation "6lowpan"
+    }
+}
+```
+
+An interface is named as the kernel will name it and has one link
+layer.  One over AX.25 or ARNGLL is on one of packetd's ports; NET/ROM
+and ROSE cross ports and name none.  `daemon.address` is what
+kissemud's is.
+
+For AX.25, `id` is the address the interface sends from and answers
+at.  `mode` is how IP goes to a neighbor that has no entry, `datagram`
+by default.  Each `neighbor` is an entry of what was the kernel's
+AX.25 route table: the digipeaters to reach that station through, in
+order, and its mode.  Every neighbor, in either mode, is a peer the
+interface's endpoint names, since mode says how this station sends and
+a neighbor may open a link whatever that is.  `arp` fixes an IP
+address to a station, which is then never asked for.
+
+For NET/ROM, `id` is the station's node address, which the interface
+sends from and answers at; packetd refuses a bind for any other.  Each
+`host` says which node an IP address is at.  For ROSE, `address` and
+`ax25` are the X.121 address and the AX.25 address the interface
+answers at, and each `host` gives the station to call for an IP
+address: its X.121 address and the AX.25 address called there.  Any
+number of IP addresses may be at one station.  Neither link layer has
+any other way to find a host.
+
+For ARNGLL, `address` is the interface's HAM-64 address and `family`
+is `ipv4` or `ipv6`; two interfaces may share an address, one of each
+family.  A `neighbor` names the relay to reach a station through.
+`encapsulation` says how IPv6 goes out on a multi-protocol network,
+`6lowpan` by default or `plain`; a network of one protocol decides it
+for itself.
+
+A `tap #true` in an interface makes its device a TAP device.
+
+### Modules
+
+| Module | What it holds |
+|---|---|
+| `config` | The configuration above, parsed into types that cannot hold an invalid interface |
+| `device` | The kernel device: opening or making it, its MTU and carrier, reading and writing packets.  The only module that differs for TUN and TAP |
+| `fib` | The next hop for a destination, and the device's own addresses, from the kernel |
+| `resolve` | Neighbor resolution without IO: ARP in AX.25's and ARNGLL's forms, IPv6 neighbor discovery, the neighbor table and what waits on it |
+| `sixlowpan` | AR-6LoWPAN: header compression and fragmentation, without IO |
+| `ax25` | The AX.25 side: the endpoints, unconnected packets under 0xCC and 0xCD, the circuits of virtual circuit mode |
+| `netrom` | The NET/ROM side: the endpoint and datagrams of family 0x0C |
+| `rose` | The ROSE side: the endpoint and one circuit to each host |
+| `arngll` | The ARNGLL side: the endpoint, packets under protocols 4, 5 and 6, groups |
+| `interface` | One interface's task and its `Handle`: it reads the device and the endpoints and drives the rest |
+
+`resolve` and `sixlowpan` are the functional core.  Each takes what
+happened (a packet from the device, a frame from the air, the time)
+and returns what to do (send this frame, write this packet, wait this
+long); neither opens anything nor reads a clock.  `device`, `fib`
+and the four sides are the shell.
+
+### The device
+
+`device` presents one type to the rest of ipgated: packets in, packets
+out, an MTU and a carrier to set.  Under it:
+
+| System | TUN | TAP | Routing table |
+|---|---|---|---|
+| Linux | `/dev/net/tun`, `IFF_TUN` | `IFF_TAP` | rtnetlink |
+| FreeBSD | `/dev/tun` | `/dev/tap` | routing socket |
+| OpenBSD | `/dev/tunN` | `/dev/tapN` | routing socket |
+| illumos | the `tun` driver | the `tap` driver | routing socket |
+| macOS | `utun` | none of its own; a pair of `feth` interfaces | routing socket |
+
+OpenBSD and macOS put the address family ahead of each packet on a TUN
+device, and `device` hides that.
+
+ipgated opens the device its configuration names, making it if it is
+not there, sets its MTU, and brings it up once.  All of that takes the
+privilege the system asks of whoever configures an interface
+(`CAP_NET_ADMIN` on Linux), and ipgated runs with it.
+
+The MTU is what one frame carries, and it follows the port.  For
+AX.25 it is the largest information field of a UI frame on the port;
+virtual circuit mode adds reliability and not size.  For NET/ROM it
+is 236, what a datagram holds.  For ROSE it is
+1500, RFC 1356's default, since a circuit carries a datagram as a
+packet sequence however long the link's frames are.  For an ARNGLL
+interface of family `ipv4` it is the largest payload of a data frame.
+For one of family `ipv6` it is 1280, which a port whose data frame
+holds that much carries under protocol 5 and any port carries under
+protocol 6's fragmentation.  When the interface reports that an AX.25
+or ARNGLL port's largest frame has changed, the MTU follows.
+
+While ipgated does not hold its endpoints on packetd the device has no
+carrier, where the system lets a program say so, as Linux does with
+`TUNSETCARRIER`, and elsewhere packets from it are dropped and
+counted.  ipgated never takes the device down:
+on Linux that would delete the operator's routes through it.
+
+### Next hop
+
+On a TUN device the destination of a packet is its next hop only when
+the destination is on the link.  `fib` asks the kernel which gateway
+it chose: a route lookup for the destination on this interface, over
+rtnetlink on Linux and the routing socket elsewhere.  It keeps the
+answers, and discards them all when the kernel says a route has
+changed.  The operator's `ip route` or `route add` is thus the only
+routing table, as it was for the kernel's AX.25 device.  `fib` also
+follows the addresses the operator gives the device, since ipgated
+answers for them.
+
+On a TAP device the Ethernet destination names the next hop, the
+kernel answers for its own addresses, and `fib` is not used.
+
+### Resolution
+
+`resolve` turns a next hop into a station, and holds the neighbor
+table: for each IP address, the station, when it was learned, and
+whether it is fixed by configuration.  While an address is being
+resolved one packet for it waits, a later one replacing it, as the
+kernel's ARP queue held few.  An address that does not answer three
+requests five seconds apart is unreachable for a minute, and the
+packet that waited is answered with ICMP host unreachable (ICMPv6
+address unreachable), written to the device.  An entry is asked for
+again when used twenty minutes after it was learned, and a reply or
+request heard from a station refreshes its entry.
+
+**NET/ROM and ROSE** have nothing to ask and no one to ask it of.  The
+table is the configuration's `host` entries and nothing else, and a
+next hop that is not among them is unreachable at once.
+
+**ARP over AX.25** is the kernel's and LinBPQ's: hardware type 3,
+protocol type 0x00CC, seven-octet addresses, UI under PID 0xCD,
+requests to `QST-0`, replies to the station that asked.
+`urf::codec::arp` reads it and gains the writing of it.  ipgated
+answers requests for the addresses its device holds and for no others.
+
+**ARP over ARNGLL** is the ARNGLL specification's: hardware type
+0x2201, protocol type 0x0800, eight-octet HAM-64 addresses, in a data
+frame under protocol 4, told from an IPv4 packet by the first nibble.
+Requests go to all stations.
+
+**IPv6 over ARNGLL** uses neighbor discovery as RFC 4861 has it, with
+ipgated sending and answering the solicitations, since a TUN device
+sends none.  The link-layer address option carries the HAM-64 address
+in the sixteen-octet form RFC 4944 gives an EUI-64.
+
+A link-local address whose interface identifier is the ARNCE EUI-64
+form of a HAM-64 address is not asked for: the station is read from
+it.  Any other address, link-local or not, is solicited.  So that this
+station's own link-local address can be read that way, ipgated gives
+the device that address, made from the interface's HAM-64 address, and
+turns off the kernel's own; this is the one address ipgated sets.
+ARNCE has no EUI-64 form for some addresses of twelve characters, and
+for an interface with such an address ipgated chooses an identifier
+that is no ARNCE form, so that no station reads another's address out
+of it.  An identifier made elsewhere may still read as a form by
+chance; a station read from an identifier that does not acknowledge is
+solicited before it is given up as unreachable.
+
+Router solicitations and advertisements, and MLD, are the kernel's and
+pass through as multicast packets.
+
+### The AX.25 side
+
+ipgated binds two endpoints on the interface's port, each listing
+PIDs 0xCC and 0xCD: the interface's address, naming its neighbors as
+peers, and `QST-0`, naming none.
+
+A packet for a neighbor in datagram mode is one UI frame under 0xCC
+from the interface's address, through the neighbor's digipeaters.  A
+broadcast or multicast packet goes the same way to `QST-0`.  A UI
+frame arriving at either endpoint under 0xCC is written to the device,
+and one under 0xCD goes to `resolve`.  AX.25 defines no carriage for
+IPv6, and an IPv6 packet from the device, which the kernel will send
+unasked, is dropped and counted.
+
+A packet for a neighbor in virtual circuit mode goes on the circuit to
+that neighbor under PID 0xCC, which ipgated connects if it has none,
+holding the packet until the circuit is up or the call fails.  A call
+that fails makes the neighbor unreachable as an unresolved address
+does.  A call that rings under 0xCC is answered, whoever calls, and
+what it delivers is written to the device; one that rings under 0xCD
+is rejected, since ARP does not ride a link.  A circuit on which no
+packet has gone either way for five minutes is disconnected, and the
+link goes with it when nothing else uses it.
+
+Mode governs sending only.  A UI frame, and an I frame on a link that
+is up, are accepted from any station in either mode, as the kernel
+accepted them.  Setting a link up is narrower than the kernel's: a
+neighbor's SABM rings nobody, and a SABM from a station that is not a
+neighbor rings the node as any call does, IP following on the link it
+makes.
+
+### The NET/ROM side
+
+ipgated binds one NET/ROM endpoint: the station's node address,
+listing the family 0x0C, 0x0C.  A packet for a host goes as one
+datagram of that family to the host's node, and a datagram that
+arrives is written to the device.  A node packetd has no route to
+makes the host unreachable, as an address that does not resolve does.
+There is no broadcast on a NET/ROM network, and a broadcast or
+multicast packet from the device is dropped and counted, as is an IPv6
+packet.
+
+### The ROSE side
+
+ipgated binds one ROSE endpoint: the interface's X.121 and AX.25
+addresses, listing the identifier 0xCC.  A packet for a host goes on
+the circuit to that host, each packet one write and so one packet
+sequence.  With no circuit, ipgated calls the host's address with the
+one octet 0xCC as call user data and holds the packet until the call
+is answered; a call that is cleared makes the host unreachable.
+
+A call that rings is answered, whoever calls, and what it delivers is
+written to the device.  If the caller's X.121 and AX.25 addresses are
+a `host` entry's station and ipgated has no circuit to that station,
+the answered call becomes the circuit to it, for every IP address
+there.  A caller that is no entry's station is read from and never
+sent to.  Where each end has called the other at once there are two
+circuits, and each end sends on the one it placed and reads both.  A circuit on which no packet has gone either way for five
+minutes is cleared.  Broadcast, multicast and IPv6 packets from the
+device are dropped and counted.
+
+### The ARNGLL side
+
+ipgated binds one endpoint for the interface: its address, listing
+protocol 4 for family `ipv4` and protocols 5 and 6 for `ipv6`, as many
+of them as the network carries, with the groups of the multicast
+addresses the device has joined.  It learns those from the IGMP and
+MLD reports the kernel sends on the device, and replaces the
+endpoint's groups as they change.  An interface none of whose
+protocols the network carries binds nothing, has no carrier, and is
+reported; it is looked at again whenever the port changes.
+
+IPv4 and ARP go under protocol 4.  IPv6 goes under protocol 5 as it
+is, or under protocol 6 compressed, as the network's protocol number
+says, or the interface's `encapsulation` on a multi-protocol network;
+both are accepted on arrival.  Protocol 5 needs a port whose data
+frame holds 1280 octets.  The port's frame is learned from packetd and
+may change, so an interface that must send under protocol 5 on a
+smaller port is treated as one whose protocol the network does not
+carry, for as long as the port stays smaller.
+
+A packet for one station goes through the relay its `neighbor` names,
+if any, and asks for the MAC acknowledgment; one that is never
+acknowledged makes the neighbor unreachable.  An IPv4 broadcast goes
+to all stations.  A multicast packet goes to its group: the last three
+octets of an IPv4 group, the last seven of an IPv6 one, as ARNCE lays
+them out.
+
+### AR-6LoWPAN
+
+The ARNGLL specification says that protocol 6 is 6LoWPAN with HAM-64
+addresses in place of EUI-64 and ARNCE's twelve-bit temporary short
+addresses in place of sixteen-bit ones, and leaves the rest to be
+written.  ipgated takes the rest from the RFCs it cites.
+
+Compression is RFC 6282's IPHC and its UDP next-header compression,
+with no shared contexts: an address is elided where it is link-local
+and its identifier is the frame's source or destination address, and
+carried otherwise.  Fragmentation is RFC 4944's, used when a
+compressed packet does not fit the port's data frame, with
+reassembly timed out after sixty seconds as that RFC says.  Temporary
+short addresses are read where a frame carries one and are never
+sent, since nothing yet leases them.  Mesh addressing and broadcast
+headers are not sent, and a frame that carries one is dropped: ARNGLL
+relays at its own layer.
+
+### The TAP front end
+
+With `tap #true` the device carries Ethernet frames, the kernel runs
+ARP and neighbor discovery in Ethernet's form, and its own neighbor
+table shows the stations.  ipgated stands between the two forms.
+
+Every station has an Ethernet address: the ARNCE EUI-48 form of its
+address as it is written, `W1AW` for an AX.25 SSID of zero, where that
+form exists, which is every address of eight characters or fewer; and
+otherwise an address that ipgated assigns from those that are no
+ARNCE form and remembers while it runs.  ipgated sets the device's
+own hardware address the same way.  For an address of eight characters
+or fewer the link-local address the kernel makes from it is the one a
+TUN interface would be given; for a longer one it is not, and peers
+solicit for it.
+
+Going out, the Ethernet destination names the station, a broadcast or
+multicast destination maps as on a TUN device, and the frame's type
+chooses the PID or protocol.  ARP packets and the link-layer options
+of neighbor discovery are rewritten between Ethernet's form and the
+link's, both ways.  `resolve` keeps no table of its own in this mode
+and `fib` is idle; the neighbor entries of the configuration still
+give a station its digipeaters, relay and mode.  On a NET/ROM or ROSE
+interface nothing goes on the air to resolve an address, so ipgated
+answers the kernel's ARP itself from the `host` entries, with the
+Ethernet address of the host's station: the ARNCE form of a node's
+address, and an assigned one for a ROSE station, which has no such
+form.
+
+### Failure
+
+Nothing is resumed.  If packetd goes away, the device loses its
+carrier, every circuit and held packet is dropped, the neighbor table
+is kept, and ipgated dials again with the backoff kissemud uses; when
+it has its endpoints again the carrier returns.  An interface whose
+bind is refused, because another client holds its PIDs, is reported
+and tried again on the same backoff, and the other interfaces are
+untouched.
+
+A packet that cannot be sent is dropped and counted, with an ICMP
+error to the device where IP defines one: an unreachable neighbor, as
+above.  A packet from the air that does not parse as what its PID or
+protocol says is dropped and counted.  ipgated reports its counts
+through `urf::telemetry`.
+
+## Examples
+
+**A ping in datagram mode.**  The operator has given `ax0` the address
+44.0.0.1/24.  `ping 44.0.0.2` puts an ICMP echo on the device.  `fib`
+finds 44.0.0.2 on the link; `resolve` has no entry, holds the packet,
+and returns an ARP request, which goes out as a UI frame from `KZ2X-7`
+to `QST-0` under PID 0xCD.  W1AW-5 answers to `KZ2X-7` under 0xCD;
+packetd gives the frame to ipgated's endpoint, since it lists 0xCD,
+though stationd holds `KZ2X-7` too.  `resolve` records 44.0.0.2 as
+`W1AW-5` and releases the echo, which goes out as a UI frame to
+`W1AW-5` under 0xCC.  The reply arrives under 0xCC and is written to
+the device.
+
+**The same in virtual circuit mode.**  `W1AW-5` has `mode="vc"`.  The
+echo is held while ipgated connects from its endpoint to `W1AW-5`
+under PID 0xCC.  A user at W1AW-5 is at this moment connected to the
+node here, so there is a link already and the circuit joins it; no
+SABM goes out.  The echo goes out in an I frame under 0xCC between the
+user's text frames, and the reply comes back the same way to ipgated's
+circuit while the text goes on to stationd's.
+
+The user types `BYE` and the node closes its text circuit: no DISC is
+sent, and the link stays for ipgated's circuit.  When no packet has
+crossed that for five minutes ipgated disconnects, and packetd sends
+DISC.  Had the user's own station sent DISC instead, the link and both
+circuits would have ended with it, and the next packet for 44.0.0.2
+would have ipgated connect again, this time with a SABM.
+
+**A link opened from the far end.**  W1AW-5 runs LinBPQ and sends a
+SABM to `KZ2X-7` to carry IP.  W1AW-5 is a peer of ipgated's endpoint,
+so packetd answers UA and rings nobody; the node here says nothing.
+The first I frame under 0xCC rings ipgated, which answers, and the
+packet is written to the device.
+
+**A host across NET/ROM.**  `nr0` has 44.0.1.1/24 and the entry
+`host "44.0.1.9" "K1ABC-4"`.  A packet for 44.0.1.9 is found on the
+link by `fib` and in the table by `resolve`, and goes as a NET/ROM
+datagram of family 0x0C, 0x0C from `KZ2X` to `K1ABC-4`, which
+packetd's router sends to whichever neighbor is its best route there.
+K1ABC-4 runs LinBPQ, whose reply comes back the same way and is
+delivered to ipgated's endpoint, since it lists that family.
+
+**A gateway.**  The operator adds `ip route add 44.56.0.0/16 via
+44.0.0.2`.  A packet for 44.56.1.1 arrives on the device; `fib` asks
+the kernel and is told 44.0.0.2, and from there it is the first
+example.  The operator deletes the route; the kernel says so, `fib`
+forgets what it knew, and the next packet is asked for afresh.
+
+## Testing
+
+`resolve`, `sixlowpan`, and the ARP and neighbor discovery codecs are
+tested as the protocol crate's are: worked examples with the bytes
+written out, and properties of at least 1024 cases that what is
+written reads back and that no input panics.  The ARP examples are the
+bytes Linux and LinBPQ send, taken from their sources.  RFC 6282 gives
+no examples, so the compression examples are worked by hand from its
+text and checked once against what a second implementation produces
+for the same packet.  `resolve` takes the time as an argument, so its
+timeouts are tested without waiting.
+
+`interface` is tested against an in-memory device and a packetd from
+testkit: a packet written to the device comes out on the simulated
+channel as the frame the examples name, and a frame put on the channel
+comes out of the device.  packetd's own tests cover the names with
+PIDs: two clients on one address, a UI frame to each by PID, a circuit
+under a listed PID sharing a link with a text circuit, a text call
+joining a link made for a PID, a peer's SABM that rings nobody,
+connect text on a link placed for a PID that reaches no one, a slow
+reader that loses frames without the link saying RNR, a NET/ROM
+datagram delivered by family and one routed on, and a ROSE call rung
+by its call user data.
+
+The live tests, under `tools/interop.sh`, run ipgated on a real device
+in a user and network namespace.  They ping two other
+implementations, over AX.25 in datagram and in virtual circuit mode
+and over NET/ROM:
+
+* JNOS2, which has its own IP stack and answers there, gated on
+  `JNOS2_BIN` as packetd's JNOS2 tests are;
+* LinBPQ's IP gateway, at the address its configuration gives it,
+  gated on LinBPQ's binary as packetd's LinBPQ tests are.  Over
+  NET/ROM its host is an ARP entry on port 0, and the pings are of 236
+  octets or fewer, since LinBPQ sends a longer packet in a form no
+  receiver can read (`Send_AX_Connected` to `SendNetFrame`).
+
+Linux is not tested live for now (the owner, 2026-12-18); what it
+sends and accepts is in the worked examples.  Nothing else carries IP
+over ROSE or over ARNGLL, so those tests run two ipgated instances on
+two packetds across a simulated channel, each in its own namespace,
+and ping from one to the other: over ROSE, and over ARNGLL in IPv4,
+IPv6 and AR-6LoWPAN.
+
+`device` and `fib` have tests of their own on each system, which run
+when the tools run there: a device is made, a route is added, and the
+next hop is the one named.
+
+## Order of work
+
+One epic, its features in this order.  Each feature's tasks are
+written when it starts.
+
+1. **Names that list protocols.**  packet-api.md, the dispatch rules,
+   the `.proto` files, `urf::wire` and `urf::packet`, and packetd: UI
+   frames by PID, circuits by PID, peers, text joining a link, NET/ROM
+   datagrams by family, ROSE calls by identifier, ARNGLL by protocol,
+   the port's protocol number, and replacing an endpoint's groups.
+2. **ipgated over AX.25 in datagram mode on Linux.**  The crate, its
+   configuration, the TUN device, `fib`, `resolve` with ARP, and the
+   live tests against JNOS2 and LinBPQ.
+3. **Virtual circuit mode.**
+4. **IP over NET/ROM.**
+5. **IP over ROSE.**
+6. **IPv4 over ARNGLL.**
+7. **IPv6 over ARNGLL**, with neighbor discovery and groups.
+8. **AR-6LoWPAN.**
+9. **The TAP front end.**
+
+`device` and `fib` for FreeBSD, OpenBSD, illumos and macOS are tasks
+of feature 2, after Linux's, and of feature 9 for TAP.  The crate's
+row in [layering](/docs/design/layering.md) and in `CLAUDE.md` comes
+with feature 2.
+
+## Where the specifications are silent
+
+These are this design's own choices, for want of a specification to
+follow, and each is the owner's to overrule.
+
+* **IPv6 interface identifiers.**  The ARNGLL specification does not
+  say how a HAM-64 address becomes an identifier.  This design uses
+  ARNCE's EUI-64 form, made into an identifier as RFC 4291 makes any
+  EUI-64.
+* **Neighbor discovery.**  The specification cites RFC 6775 for
+  protocol 6, whose registration needs border routers that ARNGLL does
+  not yet define.  This design uses RFC 4861 for protocols 5 and 6
+  alike, and reads link-local addresses from their identifiers as
+  RFC 6775 does.
+* **The link-layer address option.**  Sixteen octets, as RFC 4944 has
+  for an EUI-64, holding the HAM-64 address.
+* **AR-6LoWPAN beyond its addresses**, as the section above says.
+* **IP over ROSE.**  All of it: RFC 1356 was written for X.25 and
+  nothing applies it to ROSE.  The MTU of 1500 and the one octet of
+  call user data are that RFC's.
+* **The times.**  Three ARP or neighbor requests five seconds apart, a
+  minute unreachable, twenty minutes before an entry is asked for
+  again, and five minutes before an idle circuit is disconnected.  The
+  kernel's own were tuned for Ethernet.
+
+## To be confirmed when the work reaches it
+
+* **The crates.**  `tun-rs` documents TUN and TAP on Linux, FreeBSD
+  and macOS, and lists OpenBSD in some releases and not others.  No
+  crate found covers illumos, where the tun and tap driver a program
+  can use is not part of illumos itself.  The first task of each
+  system's `device` settles which.  No crate found looks up a next hop
+  for a destination on every system; `fib` is expected to use
+  `rtnetlink` on Linux and the routing socket through `rustix` or
+  `libc` elsewhere.  `smoltcp`'s `wire` module reads and writes IPv6,
+  ICMP, neighbor discovery and 6LoWPAN, and is the candidate for all
+  four; its 6LoWPAN is written to IEEE 802.15.4's addresses, which may
+  or may not bend to HAM-64.
+* **Carrier.**  What the systems other than Linux offer a program in
+  place of `TUNSETCARRIER`.
+* **The next hop on a TUN device.**  That a route through a gateway on
+  a point-to-point device answers a lookup with that gateway on each
+  of the five systems.  Feature 2's `fib` tests are what say so.
+* **The live rigs.**  That LinBPQ's IP gateway runs with no LAN
+  adapter, and how JNOS2's configuration names a host reached over
+  NET/ROM.
