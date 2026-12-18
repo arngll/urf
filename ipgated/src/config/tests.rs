@@ -83,6 +83,17 @@ fn two_interfaces_of_one_name_are_refused() {
 }
 
 #[test]
+fn two_ax25_interfaces_on_one_port_are_refused() {
+    let ax1 = AX0.replace("\"ax0\"", "\"ax1\"").replace("KZ2X-7", "KZ2X-8");
+    assert_eq!(
+        error(&format!("{AX0}{ax1}")),
+        "interface port = \"vhf\": carries an AX.25 interface already"
+    );
+    let uhf = ax1.replace("\"vhf\"", "\"uhf\"");
+    assert_eq!(parse(&format!("{AX0}{uhf}")).unwrap().interfaces.len(), 2);
+}
+
+#[test]
 fn a_neighbor_named_twice_is_refused() {
     let twice = AX0.replace("neighbor \"N7LEM-1\"", "neighbor \"W1AW-5\"");
     assert_eq!(error(&twice), "interface ax25 neighbor = \"W1AW-5\": named twice");
