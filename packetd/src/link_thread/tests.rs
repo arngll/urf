@@ -3677,3 +3677,54 @@ fn text_on_a_link_placed_for_a_pid_reaches_no_listener_and_the_link_stays() {
     assert!(!controls(&port_rx).iter().any(is_disc));
     assert!(matches!(lt.link, Link::Connected(_)));
 }
+
+fn link_placed_for_a_pid()
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
+    let link_params = LinkParams { version: Version::V20, ..test_link_params() };
+    let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
+    let (attachment, mut circuit) = session::attach();
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
+        born(key, link_params, origin, switch::Served::Circuit(ip(), attachment)),
+        Instant::now(),
+    );
+    sent(&port_rx, "the SABM");
+    let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
+    deliver(&mut lt, &frame_tx, &ua);
+    assert_eq!(rest(&mut circuit), vec![up()]);
+    (lt, frame_tx, port_rx, circuit)
+}
+
+#[test]
+fn a_text_session_joins_a_link_made_for_a_pid_and_sends_no_sabm() {
+    let (mut lt, _frame_tx, port_rx, _circuit) = link_placed_for_a_pid();
+    let (attachment, text) = session::attach();
+    lt.serve(switch::Served::Session(attachment));
+    assert!(port_rx.try_recv().is_err(), "nothing is sent for a session that joins a link");
+    let (mut reader, writer) = text.split();
+    assert_eq!(reader.try_recv(), Ok(Some(up())));
+    writer.try_send(Pid::NoLayer3, Bytes::from_static(b"hello")).unwrap();
+    step_now(&mut lt);
+    let frame = sent(&port_rx, "the text");
+    assert_eq!((frame.pid(), &frame.info()[..]), (Some(Pid::NoLayer3), &b"hello"[..]));
+}
+
+#[test]
+fn a_second_text_session_is_told_already_linked() {
+    let (mut lt, _frame_tx, _port_rx, _circuit) = link_placed_for_a_pid();
+    let (first, _first_text) = session::attach();
+    lt.serve(switch::Served::Session(first));
+    let (second, mut second_text) = session::attach();
+    lt.serve(switch::Served::Session(second));
+    assert_eq!(rest(&mut second_text), vec![Received::Closed(Closed::AlreadyLinked)]);
+}
+
+#[test]
+fn text_arriving_on_a_pid_link_reaches_the_text_session_that_joined_it() {
+    let (mut lt, frame_tx, _port_rx, _circuit) = link_placed_for_a_pid();
+    let (attachment, mut text) = session::attach();
+    lt.serve(switch::Served::Session(attachment));
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"hi"));
+    let hi = Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"hi") };
+    assert_eq!(rest(&mut text), vec![up(), hi]);
+}

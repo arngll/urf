@@ -2711,12 +2711,23 @@ fn a_call_asks_for_no_longer_an_i_field_than_its_port_carries() {
 }
 
 #[test]
-fn a_call_to_a_station_already_linked_dialed_or_ringing_is_refused() {
-    let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+fn a_text_call_to_a_station_a_link_reaches_is_handed_to_the_link() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
-    let _first = handle.dial(key, vec![], None, &[]).expect("the first call");
-    assert_eq!(handle.dial(key, vec![], None, &[]).err(), Some(CallRefused::AlreadyLinked));
+    let _ip = handle.dial_under(key, vec![], None, &[], ip()).expect("the call under 0xCC");
+    let Command::NewLink(Born { inbox, .. }) = mgmt_rx.try_recv().expect("one link thread") else {
+        panic!("a NewLink");
+    };
+    let _text = handle.dial(key, vec![], None, &[]).expect("the text call");
+    assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
+    assert_eq!(handle.link_count(), 1);
+    assert!(matches!(inbox.attach.try_recv(), Ok(Served::Session(_))));
+    assert!(port_rx.try_recv().is_err(), "the switch sends nothing for it");
+}
 
+#[test]
+fn a_call_to_a_station_whose_call_is_ringing_is_refused() {
+    let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
     handle.route_frame(VHF, &from_n7lem(Unnumbered::Sabm));
     let _ringing = calls.try_take().expect("the call rings");
