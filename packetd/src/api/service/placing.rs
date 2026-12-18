@@ -10,8 +10,8 @@ use urf::wire::{Local, Malformed, Via, ax25, netrom, rose, status};
 use super::{Service, not_offered, stopping};
 use crate::api::Number;
 use crate::api::dialing::{NotPlaced, Placed, Placing};
-use crate::api::names::Name;
-use crate::api::rings::Rings;
+use crate::api::names::{Lists, Name};
+use crate::api::rings::{Rings, pid_given};
 use crate::api::route::{NotRouted, Port, Route};
 use crate::identity::{Neighbor, RoseNode};
 use crate::listener::{Called, Kind};
@@ -122,7 +122,8 @@ impl Service {
         };
         let next = via.first().copied().unwrap_or(dial.destination);
         let mode = self.0.switch.mode_to(port, next, dial.mode);
-        self.ours(client, Name::Ax25 { port, station: source.into() })?;
+        let lists = Lists::Pid(pid_given(&dial.options).unwrap_or(ax25::ClientPid::TEXT).into());
+        self.ours(client, Name::Ax25 { port, station: source.into(), lists })?;
         let link = link_of(&self.0.switch);
         let caller = ax25::Caller {
             remote: dial.destination,

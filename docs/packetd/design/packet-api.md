@@ -356,7 +356,9 @@ An AX.25 PID is a number from 0 to 255, but a circuit or an
 unconnected packet may not use a PID the provider uses for its own
 protocols, and an endpoint may not list one: 0x01 for ROSE, 0x08 for
 segmentation, and 0xCF for NET/ROM.  A raw frame, described under
-"Unconnected Packets", may use any PID.  (TY7)
+"Unconnected Packets", may use any PID.  A circuit's PID is given when
+the call is placed or answered, may be only one that the client holds
+the address for, and does not change while the circuit lasts.  (TY7)
 
 A **port** is a channel on which the provider sends and receives
 frames: a radio channel served by a modem, or a wire such as an IP
@@ -460,7 +462,12 @@ particular port takes precedence over one bound on every port.  A client
 may bind one name more than once; what arrives for the name then goes to
 the endpoint it is listening on, and to the oldest if there are several.
 So a station can bind `KZ2X` with any SSID as a catch-all, and still let
-another client bind `KZ2X-7` for a service of its own.  (AN8)
+another client bind `KZ2X-7` for a service of its own.  An AX.25 name
+is held for each PID it lists, and one that lists none is held for the
+rest, so two clients may bind one address on one port as long as no
+PID is listed by both and no more than one of them lists none: a
+station can hold `KZ2X-7` for text while another client holds it for
+PIDs 0xCC and 0xCD.  (AN8)
 
 A name may be bound before the station's identity is configured.  A
 NET/ROM or ROSE endpoint bound then takes effect when its protocol
@@ -795,7 +802,9 @@ Ending something twice is not an error.  (LC6)
 Some traffic belongs to no circuit: beacons, APRS, ID frames, ARNGLL
 datagrams.  A client sends such a packet with `SendPkt`, one packet
 per call, from an endpoint it holds or from an address no other
-client holds.  It names the port, the destination, the digipeater
+client holds.  An AX.25 packet is sent from an address under a PID
+only by the client that holds the address for that PID, and a raw
+frame with no PID by any client that holds the address at all.  It names the port, the destination, the digipeater
 path, and for AX.25 the PID, and may name a link mode.  The reply
 comes once the frame has been handed to the port; for an ARNGLL frame
 sent with a request for acknowledgment, it comes once the
@@ -879,7 +888,8 @@ available from `NeighborStat` instead.
 Names are held by the objects that use them, and released when those
 objects end.  An AX.25 endpoint holds its address on each port it is
 bound on, or, when its SSID is open, every SSID of the callsign that no
-other endpoint names.  A NET/ROM endpoint holds its address, or likewise
+other endpoint names, for each PID it lists or, if it lists none, for
+every PID that no other endpoint there lists.  A NET/ROM endpoint holds its address, or likewise
 every such SSID, and its aliases across all ports; a ROSE endpoint holds
 its X.121 address and AX.25 address; an ARNGLL endpoint holds its
 address on its port, but not the groups it names, which any number of

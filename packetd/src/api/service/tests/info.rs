@@ -28,7 +28,7 @@ async fn info_gives_what_each_protocol_offers_and_the_figures_of_a_stream() {
         software: format!("packetd {}", env!("CARGO_PKG_VERSION")),
         ax25: Some(Offered {
             largest_packet: 32_639,
-            live_options: vec![A::Paclen, A::Window, A::N2, A::T1, A::T2, A::T3, A::Idle, A::Pid],
+            live_options: vec![A::Paclen, A::Window, A::N2, A::T1, A::T2, A::T3, A::Idle],
         }),
         netrom: Some(Offered {
             largest_packet: 32_639,

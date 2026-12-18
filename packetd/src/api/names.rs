@@ -10,8 +10,14 @@ use super::Number;
 use crate::port;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Lists {
+    Nothing,
+    Pid(u8),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Name {
-    Ax25 { port: port::Num, station: Pattern },
+    Ax25 { port: port::Num, station: Pattern, lists: Lists },
     Netrom(Pattern),
     Rose(rose::Station),
     Arngll { port: port::Num, address: HamAddr },
@@ -21,9 +27,35 @@ impl Name {
     fn with_any_ssid(self) -> Option<Self> {
         let any = |station: Pattern| Pattern { ssid: None, ..station };
         match self {
-            Self::Ax25 { port, station } => Some(Self::Ax25 { port, station: any(station) }),
+            Self::Ax25 { port, station, lists } => {
+                Some(Self::Ax25 { port, station: any(station), lists })
+            }
             Self::Netrom(station) => Some(Self::Netrom(any(station))),
             Self::Rose(_) | Self::Arngll { .. } => None,
+        }
+    }
+
+    fn listing_nothing(self) -> Option<Self> {
+        match self {
+            Self::Ax25 { port, station, lists: Lists::Pid(_) } => {
+                Some(Self::Ax25 { port, station, lists: Lists::Nothing })
+            }
+            _ => None,
+        }
+    }
+
+    fn in_turn(self) -> impl Iterator<Item = Self> {
+        let rest = self.listing_nothing().map(|rest| [Some(rest), rest.with_any_ssid()]);
+        [Some(self), self.with_any_ssid()].into_iter().chain(rest.into_iter().flatten()).flatten()
+    }
+
+    fn at_address_of(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Ax25 { port, station, .. }, Self::Ax25 { port: at, station: of, .. }) => {
+                let any = Pattern { ssid: None, ..of };
+                port == at && (station == of || station == any)
+            }
+            _ => self == other,
         }
     }
 }
@@ -46,8 +78,7 @@ impl Names {
     }
 
     fn holder(&self, name: Name) -> Option<Number> {
-        let holder = self.0.get(&name).or_else(|| self.0.get(&name.with_any_ssid()?));
-        holder.map(|(owner, _)| *owner)
+        name.in_turn().find_map(|name| self.0.get(&name)).map(|(owner, _)| *owner)
     }
 
     pub(crate) fn free_for(&self, client: Number, name: Name) -> Result<(), InUse> {
@@ -56,6 +87,11 @@ impl Names {
 
     pub(crate) fn held_by(&self, client: Number, name: Name) -> bool {
         self.holder(name) == Some(client)
+    }
+
+    pub(crate) fn holds_any(&self, client: Number, name: Name) -> bool {
+        self.held_by(client, name)
+            || self.0.iter().any(|(held, (owner, _))| *owner == client && held.at_address_of(name))
     }
 
     pub(crate) fn release(&mut self, names: &[Name]) {

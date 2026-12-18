@@ -36,7 +36,7 @@ use super::descriptor::{self, Descriptor, Minter};
 use super::dialing::{self, Asked, Dials, NotPlaced, Placing};
 use super::endpoint;
 use super::identity;
-use super::names::{InUse, Name, Names};
+use super::names::{InUse, Lists, Name, Names};
 use super::outbox::HANDED_OVER;
 use super::shelf::Shelf;
 use super::{Number, Refused};
@@ -407,7 +407,14 @@ impl Service {
             Ports::Every => self.0.switch.port_list().iter().map(|port| port.id).collect(),
             Ports::Only(named) => named.iter().copied().collect(),
         };
-        let names = on.into_iter().map(|port| Name::Ax25 { port, station }).collect();
+        let lists: Vec<Lists> = bind.name.lists.as_ref().map_or_else(
+            || vec![Lists::Nothing],
+            |listed| listed.pids.iter().map(|pid| Lists::Pid(pid.into())).collect(),
+        );
+        let names = on
+            .into_iter()
+            .flat_map(|port| lists.iter().map(move |&lists| Name::Ax25 { port, station, lists }))
+            .collect();
         let name = bind.name.clone();
         let takes = Takes::from(name.lists.as_ref());
         let answers = Answers { name, address: pattern(station), ports, takes, names };
@@ -536,6 +543,10 @@ impl Service {
         calls::Answer { ringing, options }: calls::Answer<P>,
     ) -> Result<Outcome<P>, Status> {
         let call = P::calls(&self.0).ringing(contact.ours(&ringing)?)?;
+        let port = |name: &port::Name| self.0.switch.port_named(name.as_ref());
+        if let Some(name) = P::answering_as(call.caller(), &options, port) {
+            self.ours(contact.client(), name)?;
+        }
         Ok(call.answer(options).await?)
     }
 

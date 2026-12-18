@@ -13,7 +13,7 @@ use urf_protocol::ax25::Pid;
 
 use super::{Service, no_such_port};
 use crate::api::Number;
-use crate::api::names::Name;
+use crate::api::names::{Lists, Name, Names};
 use crate::port;
 use crate::security::NotSent;
 
@@ -62,7 +62,8 @@ impl Service {
     ) -> Result<v1::ax25::Sent, Status> {
         let on = ("ax25", &send.port);
         let Leaving { port, .. } = self.leaving(on, send.mode, ("info", send.info.len()))?;
-        self.ours(client, Name::Ax25 { port, station: send.source.into() })?;
+        let lists = Lists::Pid(send.pid.into());
+        self.ours(client, Name::Ax25 { port, station: send.source.into(), lists })?;
         let (to, from, pid) = (send.destination, send.source, Pid::from(send.pid));
         let frame = protocol::ax25::Frame::ui(to, from, &send.via, pid, &send.info);
         self.0.switch.transmit_on_port(port, frame.encode(), send.mode);
@@ -77,9 +78,11 @@ impl Service {
         let length = ("frame.info", frame.info.len());
         let Leaving { port, .. } = self.leaving(("ax25_raw", &port), mode, length)?;
         let repeated = frame.via.iter().filter(|hop| hop.repeated).map(|hop| hop.id);
-        let bound = |station: station::Id| Name::Ax25 { port, station: station.into() };
+        let lists = frame.pid.map_or(Lists::Nothing, |pid| Lists::Pid(pid.into()));
+        let bound = |station: station::Id| Name::Ax25 { port, station: station.into(), lists };
         let from = std::iter::once(frame.src).chain(repeated).map(bound);
-        if !self.holds_one_of(client, from) {
+        let held = if frame.pid.is_some() { Names::held_by } else { Names::holds_any };
+        if !self.holds_one_of(client, from, held) {
             return Err(status::refused(
                 ErrorReason::SourceNotBound,
                 "no endpoint of the client's is the frame's source or has repeated it",
@@ -89,9 +92,14 @@ impl Service {
         Ok(v1::ax25::Sent {})
     }
 
-    fn holds_one_of(&self, client: Number, mut names: impl Iterator<Item = Name>) -> bool {
+    fn holds_one_of(
+        &self,
+        client: Number,
+        mut names: impl Iterator<Item = Name>,
+        held: fn(&Names, Number, Name) -> bool,
+    ) -> bool {
         let live = self.live();
-        names.any(|name| live.names.held_by(client, name))
+        names.any(|name| held(&live.names, client, name))
     }
 
     pub(super) async fn send_arngll(

@@ -245,9 +245,9 @@ async fn controls_take_effect_among_the_data_and_are_answered_in_order() {
     assert_eq!(client.reads().await, no(OptionRefused::NotLive));
     assert_eq!(client.reads().await, no(OptionRefused::NotLive));
     assert_eq!(client.reads().await, no(OptionRefused::OutOfRange));
-    assert_eq!(client.reads().await, value(pid(0xF1)));
-    assert_eq!(client.reads().await, value(pid(0xF1)));
-    assert_eq!(up.asked().await, sent(0xF1, "after"));
+    assert_eq!(client.reads().await, no(OptionRefused::NotLive));
+    assert_eq!(client.reads().await, value(pid(0xF0)));
+    assert_eq!(up.asked().await, sent(0xF0, "after"));
 }
 
 #[tokio::test]

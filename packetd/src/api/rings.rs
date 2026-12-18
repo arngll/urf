@@ -11,7 +11,9 @@ use urf_protocol::ax25::{Modulus, Pid};
 
 use super::Refused;
 use super::descriptor::Spoken;
+use super::names::{Lists, Name};
 use crate::listener::{Answer, Incoming, Kind};
+use crate::port;
 use crate::served::LARGEST_PACKET;
 use crate::session;
 use crate::switch::Beneath;
@@ -32,6 +34,14 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
 
     fn rides_layer3(_caller: &Self::Caller) -> bool {
         false
+    }
+
+    fn answering_as(
+        _caller: &Self::Caller,
+        _settings: &[Self::Setting],
+        _port: impl Fn(&port::Name) -> Option<port::Num>,
+    ) -> Option<Name> {
+        None
     }
 
     fn takes(caller: &Self::Caller, settings: &[Self::Setting]) -> Result<(), Refused> {
@@ -136,6 +146,13 @@ fn version(modulus: Modulus) -> ax25::Version {
     }
 }
 
+pub(crate) fn pid_given(settings: &[ax25::Setting]) -> Option<ax25::ClientPid> {
+    settings.iter().find_map(|setting| match setting {
+        ax25::Setting::Pid(pid) => Some(*pid),
+        _ => None,
+    })
+}
+
 impl Rings for Ax25 {
     const KIND: Kind = Kind::Ax25;
     const ANSWER_TIME: Duration = Duration::from_secs(5);
@@ -147,7 +164,6 @@ impl Rings for Ax25 {
         ax25::OptionName::T2,
         ax25::OptionName::T3,
         ax25::OptionName::Idle,
-        ax25::OptionName::Pid,
     ];
 
     fn packet(packet: ax25::Received) -> Option<ax25::Received> {
@@ -263,6 +279,15 @@ impl Rings for Ax25 {
 
     fn largest_packet(established: &ax25::Established) -> u32 {
         established.largest_packet
+    }
+
+    fn answering_as(
+        caller: &ax25::Caller,
+        settings: &[ax25::Setting],
+        port: impl Fn(&port::Name) -> Option<port::Num>,
+    ) -> Option<Name> {
+        let lists = Lists::Pid(pid_given(settings)?.into());
+        Some(Name::Ax25 { port: port(&caller.link.port)?, station: caller.local.into(), lists })
     }
 
     fn own(established: &ax25::Established) -> Option<ax25::Setting> {
