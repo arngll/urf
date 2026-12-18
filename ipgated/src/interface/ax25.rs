@@ -12,11 +12,11 @@ use crate::ax25::{Dropped, Heard, Side};
 use crate::circuits::{self, Circuits, Crossing};
 use crate::config::{self, Mode};
 use crate::fib;
-use crate::resolve::{Action, Resolve};
+use crate::resolve::{self, Resolve};
 
 pub(super) struct Ax25 {
     config: config::Ax25,
-    resolve: Resolve,
+    resolve: Resolve<station::Id>,
     circuits: Circuits<station::Id>,
     side: Side,
 }
@@ -113,17 +113,17 @@ impl Ax25 {
         }
     }
 
-    async fn act(&mut self, shell: &mut impl Services, actions: Vec<Action>) {
+    async fn act(&mut self, shell: &mut impl Services, actions: Vec<resolve::Action<station::Id>>) {
         for action in actions {
             let done = match action {
-                Action::Ask(request) => self.side.ask(request).await,
-                Action::Answer { to, arp } => self.side.answer(to, arp).await,
-                Action::Send { to, packet } if self.config.mode_to(to) == Mode::Vc => {
+                resolve::Action::Ask(request) => self.side.ask(request).await,
+                resolve::Action::Answer { to, arp } => self.side.answer(to, arp).await,
+                resolve::Action::Send { to, packet } if self.config.mode_to(to) == Mode::Vc => {
                     self.on_circuit(shell, to, packet).await;
                     Ok(())
                 }
-                Action::Send { to, packet } => self.side.send(to, packet).await,
-                Action::Write(unreachable) => {
+                resolve::Action::Send { to, packet } => self.side.send(to, packet).await,
+                resolve::Action::Write(unreachable) => {
                     shell.unreachable(&unreachable).await;
                     Ok(())
                 }

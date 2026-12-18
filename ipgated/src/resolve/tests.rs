@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use proptest::prelude::*;
 use urf::types::arp::{Operation, Packet};
+use urf::types::station;
 use urf::types::station::testing::id;
 
 use super::*;
@@ -15,7 +16,7 @@ const HERE: Ipv4Addr = Ipv4Addr::new(44, 0, 0, 1);
 const W1AW_AT: Ipv4Addr = Ipv4Addr::new(44, 0, 0, 9);
 const OURS: &[Ipv4Addr] = &[HERE];
 
-fn resolve() -> Resolve {
+fn resolve() -> Resolve<station::Id> {
     Resolve::new(id("KZ2X-7"), BTreeMap::from([(Ipv4Addr::new(44, 0, 0, 7), id("K1ABC-4"))]))
 }
 
@@ -26,7 +27,7 @@ fn packet(to: Ipv4Addr) -> Bytes {
     Bytes::from(bytes)
 }
 
-fn request_for(target: Ipv4Addr) -> Action {
+fn request_for(target: Ipv4Addr) -> Action<station::Id> {
     Action::Ask(Packet {
         operation: Operation::Request,
         sender_hardware: id("KZ2X-7"),
@@ -125,7 +126,9 @@ fn a_stale_entry_is_asked_once_every_five_seconds_however_often_it_is_used() {
     resolve.packet(t0, OURS, W1AW_AT, packet(W1AW_AT));
     resolve.heard(t0, OURS, reply_from_w1aw());
     let send = Action::Send { to: id("W1AW-5"), packet: packet(W1AW_AT) };
-    let used = |resolve: &mut Resolve, at| resolve.packet(t0 + at, OURS, W1AW_AT, packet(W1AW_AT));
+    let used = |resolve: &mut Resolve<station::Id>, at| {
+        resolve.packet(t0 + at, OURS, W1AW_AT, packet(W1AW_AT))
+    };
     assert_eq!(used(&mut resolve, secs(1200)), vec![send.clone(), request_for(W1AW_AT)]);
     assert_eq!(used(&mut resolve, secs(1204)), vec![send.clone()]);
     assert_eq!(used(&mut resolve, secs(1205)), vec![send, request_for(W1AW_AT)]);

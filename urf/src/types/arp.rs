@@ -43,10 +43,10 @@ impl fmt::Display for Operation {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Packet {
+pub struct Packet<H = station::Id> {
     pub operation: Operation,
-    pub sender_hardware: station::Id,
+    pub sender_hardware: H,
     pub sender: Ipv4Addr,
-    pub target_hardware: Option<station::Id>,
+    pub target_hardware: Option<H>,
     pub target: Ipv4Addr,
 }

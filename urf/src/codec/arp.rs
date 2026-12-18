@@ -2,6 +2,7 @@
 
 use std::net::Ipv4Addr;
 
+use crate::types::arngll::{Address, HamAddr};
 use crate::types::arp::Packet;
 use crate::types::station::Id;
 use winnow::binary;
@@ -14,19 +15,24 @@ use crate::codec::wire::{self, Input};
 const AX25: u16 = 3;
 const HARDWARE: u8 = 7;
 const PROTOCOL: u8 = 4;
+const ARNGLL: u16 = 0x2201;
+const IPV4: u16 = 0x0800;
+const HAM: u8 = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     #[error("ARP packet too short: {0} bytes")]
     TooShort(usize),
-    #[error("ARP hardware type {0}, not AX.25")]
+    #[error("ARP hardware type {0:#06X} is not the link's")]
     Hardware(u16),
-    #[error("ARP protocol type {0:#06X}, not IP over AX.25")]
+    #[error("ARP protocol type {0:#06X} is not IPv4 on the link")]
     Protocol(u16),
-    #[error("ARP addresses of {hardware} and {protocol} octets, not 7 and 4")]
+    #[error("ARP addresses of {hardware} and {protocol} octets are not the link's")]
     Lengths { hardware: u8, protocol: u8 },
     #[error("ARP hardware address: {0}")]
     Address(#[source] DecodeError),
+    #[error("ARP sender is no station")]
+    NoStation,
 }
 
 impl<'a> ParserError<Input<'a>> for Error {
@@ -62,7 +68,7 @@ fn target(input: &mut Input<'_>) -> Result<Option<Id>, Error> {
 
 pub fn parse(bytes: &[u8]) -> Result<Packet, Error> {
     let input = &mut Input::new(bytes);
-    header(input)?;
+    header(input, AX25, AX25_IP, HARDWARE)?;
     let operation = binary::be_u16.parse_next(input)?;
     let sender_hardware = station(input)?;
     let sender = address(input)?;
@@ -71,23 +77,59 @@ pub fn parse(bytes: &[u8]) -> Result<Packet, Error> {
     Ok(Packet { operation: operation.into(), sender_hardware, sender, target_hardware, target })
 }
 
-fn header(input: &mut Input<'_>) -> Result<(), Error> {
+pub fn parse_arngll(bytes: &[u8]) -> Result<Packet<Address>, Error> {
+    let input = &mut Input::new(bytes);
+    header(input, ARNGLL, IPV4, HAM)?;
+    let operation = binary::be_u16.parse_next(input)?;
+    let sender_hardware = ham(input)?.ok_or(Error::NoStation)?;
+    let sender = address(input)?;
+    let target_hardware = ham(input)?;
+    let target = address(input)?;
+    Ok(Packet { operation: operation.into(), sender_hardware, sender, target_hardware, target })
+}
+
+fn ham(input: &mut Input<'_>) -> Result<Option<Address>, Error> {
+    let bytes: [u8; HAM as usize] = wire::array(input)?;
+    Ok(HamAddr::parse(&bytes).ok().and_then(Address::of))
+}
+
+fn header(input: &mut Input<'_>, link: u16, ip: u16, length: u8) -> Result<(), Error> {
     let hardware = binary::be_u16.parse_next(input)?;
-    if hardware != AX25 {
+    if hardware != link {
         return Err(Error::Hardware(hardware));
     }
     let protocol = binary::be_u16.parse_next(input)?;
-    if protocol != AX25_IP {
+    if protocol != ip {
         return Err(Error::Protocol(protocol));
     }
     let lengths = (binary::u8.parse_next(input)?, binary::u8.parse_next(input)?);
-    if lengths != (HARDWARE, PROTOCOL) {
+    if lengths != (length, PROTOCOL) {
         return Err(Error::Lengths { hardware: lengths.0, protocol: lengths.1 });
     }
     Ok(())
 }
 
 const AX25_IP: u16 = 0x00CC;
+
+pub fn encode_arngll(packet: &Packet<Address>) -> Vec<u8> {
+    let hardware = |address: Address| {
+        let mut octets = [0; HAM as usize];
+        let trimmed = address.ham_addr();
+        let trimmed = trimmed.as_bytes();
+        octets[..trimmed.len()].copy_from_slice(trimmed);
+        octets
+    };
+    let mut out = Vec::with_capacity(28);
+    out.extend_from_slice(&ARNGLL.to_be_bytes());
+    out.extend_from_slice(&IPV4.to_be_bytes());
+    out.extend_from_slice(&[HAM, PROTOCOL]);
+    out.extend_from_slice(&u16::from(packet.operation).to_be_bytes());
+    out.extend_from_slice(&hardware(packet.sender_hardware));
+    out.extend_from_slice(&packet.sender.octets());
+    out.extend_from_slice(&packet.target_hardware.map_or([0; HAM as usize], hardware));
+    out.extend_from_slice(&packet.target.octets());
+    out
+}
 
 pub fn encode(packet: &Packet) -> Vec<u8> {
     let hardware = |id: Id| WireId::new(id, false).encode(false);
