@@ -463,7 +463,7 @@ mod datagrams {
         recorder.no_route_to(vec![id("K1ABC-4")]);
         let client = client(double).await;
         client.send_datagram(datagram("W1AW-5")).await.unwrap();
-        let refused = client.send_datagram(datagram("K1ABC-4")).await.err().expect("refused");
+        let refused = client.send_datagram(datagram("K1ABC-4")).await.expect_err("refused");
         assert_eq!(refused.reason(), Some(ErrorReason::RouteNotFound));
         let sent = |to: &str| v1::SendPktRequest {
             packet: Some(v1::send_pkt_request::Packet::Netrom(datagram(to).into())),

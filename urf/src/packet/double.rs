@@ -34,7 +34,9 @@ struct Recorded {
     binds: Vec<v1::BindRequest>,
     sent: Vec<v1::SendPktRequest>,
     refused: Vec<crate::types::station::Pattern>,
-    endpoints: Vec<Feed>,
+    endpoints: Vec<Feed<v1::ax25::ListenEvent>>,
+    netrom: Vec<Feed<v1::netrom::ListenEvent>>,
+    unroutable: Vec<crate::types::station::Id>,
     registrations: Vec<mpsc::UnboundedSender<Result<v1::RegisterReply, Status>>>,
     circuits_as: Option<ax25::Established>,
     connects: Vec<v1::ax25::ConnectRequest>,
@@ -70,10 +72,27 @@ fn refused() -> v1::ax25::Failed {
     v1::ax25::Failed { cause: Some(v1::ax25::failed::Cause::Ax25(refused)) }
 }
 
-struct Feed {
+struct Feed<E> {
     descriptor: Bytes,
-    events: mpsc::UnboundedSender<Result<v1::ax25::ListenEvent, Status>>,
-    stream: Option<mpsc::UnboundedReceiver<Result<v1::ax25::ListenEvent, Status>>>,
+    events: mpsc::UnboundedSender<Result<E, Status>>,
+    stream: Option<mpsc::UnboundedReceiver<Result<E, Status>>>,
+}
+
+impl<E> Feed<E> {
+    fn new(descriptor: Bytes) -> Self {
+        let (events, stream) = mpsc::unbounded_channel();
+        Self { descriptor, events, stream: Some(stream) }
+    }
+}
+
+fn listened<E: Send + 'static>(
+    feeds: &mut [Feed<E>],
+    descriptor: Option<Bytes>,
+) -> Result<Response<Events<E>>, Status> {
+    let feed = feeds.iter_mut().find(|feed| Some(&feed.descriptor) == descriptor.as_ref());
+    let stream = feed.and_then(|feed| feed.stream.take());
+    let stream = stream.ok_or_else(|| Status::not_found("no such endpoint"))?;
+    Ok(Response::new(Box::pin(UnboundedReceiverStream::new(stream))))
 }
 
 impl Recorded {
@@ -110,11 +129,42 @@ impl Recorded {
     }
 
     fn refuses(&self, asked: &v1::BindRequest) -> bool {
-        let Some(v1::bind_request::Protocol::Ax25(bind)) = &asked.protocol else {
-            return false;
+        let station = match &asked.protocol {
+            Some(v1::bind_request::Protocol::Ax25(bind)) => {
+                bind.name.as_ref().and_then(|name| name.station.clone())
+            }
+            Some(v1::bind_request::Protocol::Netrom(bind)) => {
+                bind.name.as_ref().and_then(|name| name.station.clone())
+            }
+            _ => None,
         };
-        let station = bind.name.as_ref().and_then(|name| name.station.clone());
         self.refused.iter().any(|pattern| station == Some((*pattern).into()))
+    }
+
+    fn bound(&mut self, asked: &v1::BindRequest) -> v1::bound::Protocol {
+        let descriptor = self.descriptor(b'e');
+        let number = self.number();
+        let answer_time = Some(prost_types::Duration { seconds: 5, nanos: 0 });
+        if matches!(asked.protocol, Some(v1::bind_request::Protocol::Netrom(_))) {
+            self.netrom.push(Feed::new(descriptor.clone()));
+            let endpoint = Some(v1::netrom::Endpoint { descriptor });
+            let bound = v1::netrom::Bound { endpoint, number, backlog: 16, answer_time };
+            return v1::bound::Protocol::Netrom(bound);
+        }
+        self.endpoints.push(Feed::new(descriptor.clone()));
+        let endpoint = Some(v1::ax25::Endpoint { descriptor });
+        v1::bound::Protocol::Ax25(v1::ax25::Bound { endpoint, number, backlog: 16, answer_time })
+    }
+
+    fn routes(&self, asked: &v1::SendPktRequest) -> bool {
+        let Some(v1::send_pkt_request::Packet::Netrom(datagram)) = &asked.packet else {
+            return true;
+        };
+        let to = datagram
+            .destination
+            .clone()
+            .and_then(|to| crate::types::station::Id::try_from(to).ok());
+        !to.is_some_and(|to| self.unroutable.contains(&to))
     }
 }
 
@@ -226,10 +276,23 @@ impl Recorder {
         }
     }
 
+    pub fn hears_datagram(&self, endpoint: usize, datagram: crate::wire::netrom::Received) {
+        let event = v1::netrom::listen_event::Event::Received(datagram.into());
+        let recorded = self.recorded();
+        if let Some(feed) = recorded.netrom.get(endpoint) {
+            let _ = feed.events.send(Ok(v1::netrom::ListenEvent { event: Some(event) }));
+        }
+    }
+
+    pub fn no_route_to(&self, nodes: Vec<crate::types::station::Id>) {
+        self.recorded().unroutable = nodes;
+    }
+
     pub fn end_registration(&self) {
         let mut recorded = self.recorded();
         recorded.registrations.clear();
         recorded.endpoints.clear();
+        recorded.netrom.clear();
     }
 }
 
@@ -297,18 +360,8 @@ impl Packet for Double {
         if recorded.refuses(&asked) {
             return Err(crate::wire::status::refused(v1::ErrorReason::InUse, "the name is in use"));
         }
-        let descriptor = recorded.descriptor(b'e');
-        let number = recorded.number();
-        let (events, stream) = mpsc::unbounded_channel();
-        recorded.endpoints.push(Feed {
-            descriptor: descriptor.clone(),
-            events,
-            stream: Some(stream),
-        });
-        let endpoint = Some(v1::ax25::Endpoint { descriptor });
-        let answer_time = Some(prost_types::Duration { seconds: 5, nanos: 0 });
-        let bound = v1::ax25::Bound { endpoint, number, backlog: 16, answer_time };
-        Ok(Response::new(v1::Bound { protocol: Some(v1::bound::Protocol::Ax25(bound)) }))
+        let protocol = Some(recorded.bound(&asked));
+        Ok(Response::new(v1::Bound { protocol }))
     }
 
     async fn close(
@@ -371,8 +424,18 @@ impl Packet for Double {
         let Some(recorder) = &self.recording else {
             return Err(self.refuses("send_pkt"));
         };
-        recorder.recorded().sent.push(request.into_inner());
-        let sent = v1::send_pkt_reply::Protocol::Ax25(v1::ax25::Sent {});
+        let asked = request.into_inner();
+        let mut recorded = recorder.recorded();
+        recorded.sent.push(asked.clone());
+        if !recorded.routes(&asked) {
+            return Err(crate::wire::status::refused(v1::ErrorReason::RouteNotFound, "no route"));
+        }
+        let sent = match asked.packet {
+            Some(v1::send_pkt_request::Packet::Netrom(_)) => {
+                v1::send_pkt_reply::Protocol::Netrom(v1::netrom::Sent {})
+            }
+            _ => v1::send_pkt_reply::Protocol::Ax25(v1::ax25::Sent {}),
+        };
         Ok(Response::new(v1::SendPktReply { protocol: Some(sent) }))
     }
 
@@ -476,14 +539,7 @@ impl v1::ax25::ax25_server::Ax25 for Double {
             return Err(self.refuses("listen"));
         };
         let descriptor = request.into_inner().endpoint.map(|endpoint| endpoint.descriptor);
-        let mut recorded = recorder.recorded();
-        let feed = recorded
-            .endpoints
-            .iter_mut()
-            .find(|feed| Some(&feed.descriptor) == descriptor.as_ref());
-        let stream = feed.and_then(|feed| feed.stream.take());
-        let stream = stream.ok_or_else(|| Status::not_found("no such endpoint"))?;
-        Ok(Response::new(Box::pin(UnboundedReceiverStream::new(stream))))
+        listened(&mut recorder.recorded().endpoints, descriptor)
     }
 
     async fn connect(
@@ -528,6 +584,38 @@ impl v1::ax25::ax25_server::Ax25 for Double {
     }
 }
 
+#[tonic::async_trait]
+impl v1::netrom::netrom_server::Netrom for Double {
+    type ListenStream = Events<v1::netrom::ListenEvent>;
+    type ConnectStream = Events<v1::netrom::ConnectEvent>;
+    type AttachStream = Events<v1::netrom::AttachEvent>;
+
+    async fn listen(
+        &self,
+        request: Request<v1::netrom::ListenRequest>,
+    ) -> Result<Response<Self::ListenStream>, Status> {
+        let Some(recorder) = &self.recording else {
+            return Err(self.refuses("listen"));
+        };
+        let descriptor = request.into_inner().endpoint.map(|endpoint| endpoint.descriptor);
+        listened(&mut recorder.recorded().netrom, descriptor)
+    }
+
+    async fn connect(
+        &self,
+        _: Request<v1::netrom::ConnectRequest>,
+    ) -> Result<Response<Self::ConnectStream>, Status> {
+        Err(self.refuses("connect"))
+    }
+
+    async fn attach(
+        &self,
+        _: Request<Streaming<v1::netrom::AttachRequest>>,
+    ) -> Result<Response<Self::AttachStream>, Status> {
+        Err(self.refuses("attach"))
+    }
+}
+
 pub async fn serve_at(double: Double) -> crate::dial::Address {
     serve_on(double, TcpListener::bind("127.0.0.1:0").await.unwrap())
 }
@@ -539,6 +627,7 @@ pub fn serve_on(double: Double, listener: TcpListener) -> crate::dial::Address {
         tonic::transport::Server::builder()
             .add_service(PacketServer::from_arc(double.clone()))
             .add_service(v1::ax25::ax25_server::Ax25Server::from_arc(double.clone()))
+            .add_service(v1::netrom::netrom_server::NetromServer::from_arc(double.clone()))
             .add_service(StationServer::from_arc(double))
             .serve_with_incoming(TcpListenerStream::new(listener)),
     );
