@@ -78,8 +78,22 @@ address is at.
 
 Over ROSE there is nothing to agree with.  The kernel's ROSE device
 writes a DATA packet with the Q bit on channel zero and never places a
-call, and nothing in `net/rose` hands a packet to IP.  The standard
-for IP over X.25 is RFC 1356, and this design follows it.
+call, and nothing in `net/rose` hands a packet to IP.  FPAC, the ROSE
+node software for Linux (`/home/cross/reference/fpac`), carries none
+either: its TCP/IP is the host's.  The standard for IP over X.25 is
+RFC 1356, and this design follows it.
+
+What ROSE itself does is set down in F6BVP's descriptive specification
+(`/home/cross/reference/rose-spec/rose-spec.md`), written from the
+RATS switch, the kernel and a day's capture on a working node.  Three
+things in it bear on IP.  ROSE has no port numbers, and the called
+callsign chooses the application: FPAC's white pages answer at `WP`,
+its route exchange at `FPACRT` (7.3, and FPAC's
+`doc/fpac-protocols.md`).  No CALL REQUEST in the capture carries user
+data, though a transit switch sends one on unchanged but for its
+channel (5.3, 7.4).  And Linux never sets the M bit nor reads it,
+sending each write as one packet however long, for AX.25 to segment
+(5.5).
 
 An earlier attempt in this station's history, `../ubpq/ip`, opened a
 TUN device with `tun-rs` and kept its own routes, NAT and ARP table.
@@ -124,7 +138,7 @@ The owner decided each of these on 2026-12-17 and 2026-12-18.
 | A text call to a station an IP link already reaches | It joins the link. | Refusing it as a call onto an internode link is refused |
 | Next hop | The kernel's routing table, asked for each new destination. | Routes in ipgated's own configuration, a second table to keep in agreement |
 | IP versions | IPv4 and ARP over AX.25; IPv4 over NET/ROM and ROSE; over ARNGLL, IPv4 and ARP (protocol 4), IPv6 (protocol 5) and AR-6LoWPAN (protocol 6). | IPv4 alone; IPv6 over ROSE, where every neighbor would be fixed by configuration |
-| IP over ROSE | RFC 1356: a call whose user data begins 0xCC, one circuit to a peer, a datagram to a packet sequence.  The ROSE address is shared, by that identifier. | An AX.25 address of its own behind the X.121 address; the kernel's bytes, which never worked |
+| IP over ROSE | RFC 1356: a call whose user data begins 0xCC, one circuit to a peer, a datagram to a packet sequence.  The call is to and from the callsign `IP`, as FPAC's services have callsigns.  The owner kept the user data after the ROSE specification had been read. | The called callsign alone, which is ROSE's own way and needs no change to the interface; the kernel's bytes, which never worked |
 | Live tests | Against LinBPQ and JNOS2. | Against Linux, for now |
 | ARNGLL and the MTU | One device for each family: an ARNGLL interface carries IPv4 or IPv6, as Linux has `wpan0` for an 802.15.4 radio and `lowpan0` above it. | One device at 1280 with ipgated fragmenting IPv4; one device the size of a frame, which the kernel will not run IPv6 on |
 | Who configures the device | ipgated makes or opens it and sets its MTU.  Its IP addresses and routes are the operator's. | ipgated applying addresses and routes from its configuration; a device configured wholly beforehand |
@@ -272,6 +286,10 @@ none, as today.  Nothing else changes: a ROSE circuit has a channel
 and a window of its own, so it shares nothing with a text call, and a
 slow reader holds its own window and no one else's.
 
+Call user data is new to ROSE as it is used.  packetd already sends a
+call it switches onward with its user data intact, as the kernel does;
+what a RATS switch does with one is not known.
+
 ### Names with protocol numbers
 
 ARNGLL carries a protocol number for the whole network in its beacon,
@@ -337,8 +355,7 @@ interface "nr0" {
 interface "rs0" {
     rose {
         address "2403110100"
-        ax25 "KZ2X"
-        host "44.0.2.20" "2403110200" ax25="W1AW"
+        host "44.0.2.20" "2403110200"
     }
 }
 interface "ar4" {
@@ -375,12 +392,12 @@ address to a station, which is then never asked for.
 
 For NET/ROM, `id` is the station's node address, which the interface
 sends from and answers at; packetd refuses a bind for any other.  Each
-`host` says which node an IP address is at.  For ROSE, `address` and
-`ax25` are the X.121 address and the AX.25 address the interface
-answers at, and each `host` gives the station to call for an IP
-address: its X.121 address and the AX.25 address called there.  Any
-number of IP addresses may be at one station.  Neither link layer has
-any other way to find a host.
+`host` says which node an IP address is at.  For ROSE, `address` is
+the X.121 address the interface answers at, and each `host` gives the
+X.121 address to call for an IP address.  The callsign at both ends of
+every call is `IP`, and is not configured.  Any number of IP addresses
+may be at one X.121 address.  Neither link layer has any other way to
+find a host.
 
 For ARNGLL, `address` is the interface's HAM-64 address and `family`
 is `ipv4` or `ipv6`; two interfaces may share an address, one of each
@@ -559,19 +576,19 @@ packet.
 
 ### The ROSE side
 
-ipgated binds one ROSE endpoint: the interface's X.121 and AX.25
-addresses, listing the identifier 0xCC.  A packet for a host goes on
-the circuit to that host, each packet one write and so one packet
-sequence.  With no circuit, ipgated calls the host's address with the
-one octet 0xCC as call user data and holds the packet until the call
-is answered; a call that is cleared makes the host unreachable.
+ipgated binds one ROSE endpoint: the interface's X.121 address and
+the callsign `IP`, listing the identifier 0xCC.  A packet for a host
+goes on the circuit to that host's X.121 address, each packet one
+write and so one packet sequence.  With no circuit, ipgated calls that
+address, from `IP` to `IP`, with the one octet 0xCC as call user data,
+and holds the packet until the call is answered; a call that is
+cleared makes the host unreachable.
 
 A call that rings is answered, whoever calls, and what it delivers is
-written to the device.  If the caller's X.121 and AX.25 addresses are
-a `host` entry's station and ipgated has no circuit to that station,
-the answered call becomes the circuit to it, for every IP address
-there.  A caller that is no entry's station is read from and never
-sent to.  Where each end has called the other at once there are two
+written to the device.  If the caller's X.121 address is a `host`
+entry's and ipgated has no circuit to it, the answered call becomes
+the circuit to it, for every IP address there.  A caller at no entry's
+address is read from and never sent to.  Where each end has called the other at once there are two
 circuits, and each end sends on the one it placed and reads both.  A circuit on which no packet has gone either way for five
 minutes is cleared.  Broadcast, multicast and IPv6 packets from the
 device are dropped and counted.
@@ -807,7 +824,10 @@ follow, and each is the owner's to overrule.
 * **AR-6LoWPAN beyond its addresses**, as the section above says.
 * **IP over ROSE.**  All of it: RFC 1356 was written for X.25 and
   nothing applies it to ROSE.  The MTU of 1500 and the one octet of
-  call user data are that RFC's.
+  call user data are that RFC's.  The callsign `IP` is this design's,
+  after FPAC's `WP` and `FPACRT`.  A datagram is a packet sequence
+  because packetd cuts a write at its paclen with the M bit; a Linux
+  end would not join the pieces, and none is an end here.
 * **The times.**  Three ARP or neighbor requests five seconds apart, a
   minute unreachable, twenty minutes before an entry is asked for
   again, and five minutes before an idle circuit is disconnected.  The
@@ -831,6 +851,9 @@ follow, and each is the owner's to overrule.
 * **The next hop on a TUN device.**  That a route through a gateway on
   a point-to-point device answers a lookup with that gateway on each
   of the five systems.  Feature 2's `fib` tests are what say so.
+* **Call user data in transit.**  That a CALL REQUEST with user data
+  crosses the switches between two stations.  packetd's and the
+  kernel's send it on; a RATS switch is untried.
 * **The live rigs.**  That LinBPQ's IP gateway runs with no LAN
   adapter, and how JNOS2's configuration names a host reached over
   NET/ROM.

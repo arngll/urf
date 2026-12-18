@@ -2277,7 +2277,15 @@ radio.  Uses PID 0x01 (`X25Plp`) on AX.25 I-frames and UI frames.
 Reference: Linux kernel `net/rose/`, ITU-T X.25 spec, and ROSE's
 informal specification, T. Moulton W2VY, "The ROSE X.25 Packet
 Switch", ARRL/CRRL Computer Networking Conference 1989
-(`docs/specs/rose-cnc1989-w2vy.pdf`).
+(`docs/specs/rose-cnc1989-w2vy.pdf`).  B. Pidoux F6BVP, "ROSE packet
+layer: a descriptive specification" (`/home/cross/reference/rose-spec`,
+<https://github.com/f6bvp/rose-spec>) describes what the RATS switch
+and the kernel do on the air, checked against a day's capture, and
+marks where the two differ.  FPAC, the ROSE node software that runs
+over the kernel (`/home/cross/reference/fpac`), documents its own
+protocols over ROSE calls in `doc/fpac-protocols.md`: the FPAC/1
+announcement, the route exchange at `FPACRT` and the White Pages at
+`WP`.
 
 ##### `rose::address`
 

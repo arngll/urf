@@ -156,7 +156,9 @@ is and may depend on.
 
 Designs live in `docs/<project>/design/`, TLA+ models in
 `docs/<project>/formal/`.  Reference C sources: LinBPQ at
-`/home/cross/reference/linbpq`, JNOS2 at `/home/cross/reference/jnos2`.
+`/home/cross/reference/linbpq`, JNOS2 at `/home/cross/reference/jnos2`,
+FPAC at `/home/cross/reference/fpac`.  The ROSE specification is at
+`/home/cross/reference/rose-spec`.
 Each source file: SPDX identifier + minimal copyright boilerplate.
 
 Callsigns and NET/ROM aliases always fold to uppercase ASCII.
