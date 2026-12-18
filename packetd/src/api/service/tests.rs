@@ -469,6 +469,32 @@ async fn a_call_or_an_answer_under_a_pid_another_client_lists_is_refused() {
 }
 
 #[tokio::test]
+async fn a_connect_names_a_pid_its_endpoint_lists() {
+    let station = station();
+    let client = station.registered().await;
+    let ip = station.bind_ax25(&client, listing("KZ2X-7", &[0xCC])).await.unwrap();
+    let pid = |pid: u8| ax25::Setting::Pid(ax25::ClientPid::try_from(pid).unwrap());
+
+    for (options, why) in [
+        (vec![], "dial.options: the endpoint lists PIDs and the call names none of them"),
+        (vec![pid(0xCE)], "dial.options: 0xCE is not a PID the endpoint lists"),
+    ] {
+        let dial = ax25::Dial { options: Settings::new(options).unwrap(), ..to_w1aw() };
+        let Err(refused) = station.connect_ax25(&client, &ip.endpoint, dial).await else {
+            panic!("the call was placed");
+        };
+        assert_eq!((reason(&refused), refused.message()), (ErrorReason::Malformed, why));
+    }
+
+    let dial = ax25::Dial { options: Settings::new(vec![pid(0xCC)]).unwrap(), ..to_w1aw() };
+    let mut events = station.connect_ax25(&client, &ip.endpoint, dial).await.unwrap();
+    assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
+    station.hears(&Frame::response_u(id("KZ2X-7"), id("W1AW"), Unnumbered::Ua, Final::Final));
+    let circuit = connected(outcome::<Ax25, _>(&mut events).await);
+    assert_eq!(circuit.established.effective.pid, 0xCC);
+}
+
+#[tokio::test]
 async fn a_name_is_one_clients_until_it_closes_the_endpoint() {
     let station = station();
     let (one, two) = (station.registered().await, station.registered().await);

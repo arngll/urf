@@ -2898,3 +2898,47 @@ fn the_answer_to_a_call_from_another_ports_address_reaches_the_link_on_the_port_
     handle.route_frame(VHF, &ua.encode());
     assert_eq!(dialed.inbox.frames.try_iter().count(), 1);
 }
+
+fn ip() -> urf::wire::ax25::ClientPid {
+    urf::wire::ax25::ClientPid::try_from(0xCC).unwrap()
+}
+
+#[test]
+fn a_call_under_a_listed_pid_joins_the_link_to_a_station() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let key = LinkKey::between(VHF, "W1AW", "NJ7P");
+    let _text = handle.dial(key, vec![], None, &[]).expect("the text call");
+    let Command::NewLink(Born { inbox, .. }) = mgmt_rx.try_recv().expect("one link thread") else {
+        panic!("a NewLink");
+    };
+    let _ip = handle.dial_under(key, vec![], None, &[], ip()).expect("the call under 0xCC");
+    assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
+    assert_eq!(handle.link_count(), 1);
+    assert!(matches!(inbox.attach.try_recv(), Ok(Served::Circuit(pid, _)) if pid == ip()));
+    assert!(port_rx.try_recv().is_err(), "nothing is sent for a call that joins a link");
+}
+
+#[test]
+fn a_call_under_a_listed_pid_makes_a_link_where_there_is_none() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let key = LinkKey::between(VHF, "W1AW", "NJ7P");
+    let _ip = handle.dial_under(key, vec![], None, &[], ip()).expect("the call under 0xCC");
+    let Command::NewLink(Born { served, origin, .. }) = mgmt_rx.try_recv().expect("a link thread")
+    else {
+        panic!("a NewLink");
+    };
+    assert!(matches!(served, Served::Circuit(pid, _) if pid == ip()));
+    assert!(matches!(origin, Origin::Outbound { .. }));
+    assert_eq!(handle.link_count(), 1);
+}
+
+#[test]
+fn a_call_under_a_listed_pid_to_a_station_whose_call_is_ringing_is_already_linked() {
+    let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
+    handle.route_frame(VHF, &from_n7lem(Unnumbered::Sabm));
+    let _ringing = calls.try_take().expect("the call rings");
+    let key = LinkKey::between(VHF, "N7LEM", "NJ7P-7");
+    let crossing = handle.dial_under(key, vec![], None, &[], ip());
+    assert_eq!(crossing.err(), Some(CallRefused::AlreadyLinked));
+}

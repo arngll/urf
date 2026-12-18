@@ -3628,3 +3628,52 @@ fn a_pid_circuit_is_told_what_it_lost_before_the_next_frame() {
     deliver(&mut lt, &frame_tx, &i_frame_with(next, Pid::from(0xCC), b"next"));
     assert_eq!(rest(&mut circuit), vec![Received::Dropped { count: 3 }, ip_data(b"next")]);
 }
+
+#[test]
+fn a_circuit_under_a_pid_joins_a_link_and_is_told_it_is_up() {
+    let (mut lt, _frame_tx, port_rx, _text) = connected_with_session();
+    let (attachment, mut circuit) = session::attach();
+    lt.serve(switch::Served::Circuit(ip(), attachment));
+    assert_eq!(rest(&mut circuit), vec![up()]);
+    assert!(port_rx.try_recv().is_err(), "nothing is sent for a circuit that joins a link");
+}
+
+#[test]
+fn a_second_circuit_under_one_pid_is_told_already_linked() {
+    let (mut lt, _frame_tx, _port_rx, _text) = connected_with_session();
+    let (first, mut first_circuit) = session::attach();
+    lt.serve(switch::Served::Circuit(ip(), first));
+    let (second, mut second_circuit) = session::attach();
+    lt.serve(switch::Served::Circuit(ip(), second));
+    assert_eq!(rest(&mut second_circuit), vec![Received::Closed(Closed::AlreadyLinked)]);
+    assert_eq!(rest(&mut first_circuit), vec![up()]);
+}
+
+#[test]
+fn a_circuit_under_a_pid_joins_a_link_layer_3_uses() {
+    let (mut lt, _frame_tx, _port_rx, _netrom_rx) = layer3_link();
+    let (attachment, mut circuit) = session::attach();
+    lt.serve(switch::Served::Circuit(ip(), attachment));
+    assert_eq!(rest(&mut circuit), vec![up()]);
+}
+
+#[test]
+fn text_on_a_link_placed_for_a_pid_reaches_no_listener_and_the_link_stays() {
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
+    let link_params = LinkParams { version: Version::V20, ..test_link_params() };
+    let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
+    let (attachment, mut circuit) = session::attach();
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
+        born(key, link_params, origin, switch::Served::Circuit(ip(), attachment)),
+        Instant::now(),
+    );
+    let calls = listening_at_nj7p(&lt);
+    sent(&port_rx, "the SABM");
+    let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
+    deliver(&mut lt, &frame_tx, &ua);
+    assert_eq!(rest(&mut circuit), vec![up()]);
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"N7LEM node\r"));
+    assert!(calls.try_take().is_none());
+    assert!(!controls(&port_rx).iter().any(is_disc));
+    assert!(matches!(lt.link, Link::Connected(_)));
+}
