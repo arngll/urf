@@ -167,3 +167,196 @@ async fn a_client_attaches_to_a_packetd_that_starts_after_it() {
     let ports = client.ports().await.unwrap().into_iter().map(|port| port.name);
     assert_eq!(ports.collect::<Vec<_>>(), [port::Name::parse("vhf").unwrap(), port::Name::local()]);
 }
+
+#[cfg(feature = "full")]
+mod calling {
+    use std::time::Duration;
+
+    use bytes::Bytes;
+    use packet_api::v1;
+
+    use crate::packet::double::{Double, Recorder, serve_at};
+    use crate::packet::{Arrival, Closed, Handle, NotConnected, Received};
+    use crate::types::port;
+    use crate::types::station::testing::id;
+    use crate::wire::calls::{Ax25, Bind, Cause};
+    use crate::wire::link::{Link, Medium};
+    use crate::wire::{Settings, Via, ax25};
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    async fn client(double: Double) -> Handle {
+        let address = serve_at(double).await;
+        Handle::register(crate::dial::dial(&address).await.unwrap()).await.unwrap()
+    }
+
+    fn vhf() -> port::Name {
+        port::Name::parse("vhf").unwrap()
+    }
+
+    fn ip() -> Settings<ax25::Setting> {
+        Settings::new(vec![ax25::Setting::Pid(ax25::ClientPid::IP)]).unwrap()
+    }
+
+    fn established() -> ax25::Established {
+        ax25::Established {
+            remote: id("W1AW-5"),
+            local: id("KZ2X-7"),
+            via: Via::DIRECT,
+            effective: ax25::Effective {
+                version: Some(ax25::Version::V2_0),
+                modulus: None,
+                window: 4,
+                n1: 256,
+                paclen: 256,
+                pid: 0xCC,
+                compression: false,
+            },
+            largest_packet: 300,
+            link: Link { port: vhf(), medium: Medium::Wire, bit_rate: 1200, largest_frame: 256 },
+        }
+    }
+
+    fn name() -> ax25::Name {
+        ax25::Name::new(id("KZ2X-7").into(), vec![vhf()])
+    }
+
+    fn dial() -> ax25::Dial {
+        ax25::Dial {
+            destination: id("W1AW-5"),
+            ssid: None,
+            via: Via::DIRECT,
+            port: Some(vhf()),
+            mode: None,
+            options: ip(),
+        }
+    }
+
+    async fn until<T>(what: impl Fn() -> Option<T>) -> T {
+        let polled = async {
+            loop {
+                if let Some(found) = what() {
+                    return found;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(WAIT, polled).await.expect("in time")
+    }
+
+    async fn written(recorder: &Recorder, circuit: usize) -> Vec<Bytes> {
+        until(|| Some(recorder.written(circuit)).filter(|written| !written.is_empty())).await
+    }
+
+    #[tokio::test]
+    async fn a_connect_is_recorded_and_its_circuit_carries_both_ways() {
+        let (double, recorder) = Double::recording();
+        recorder.circuits_as(Some(established()));
+        let client = client(double).await;
+        let mut circuit = client.call::<Ax25>(name(), dial()).await.unwrap();
+        assert_eq!(circuit.established(), &established());
+        assert_eq!(circuit.writer().largest_packet(), 300);
+        let connects = recorder.connects();
+        assert_eq!(connects.len(), 1);
+        assert_eq!(connects[0].dial, Some(dial().into()));
+        let bind = Bind::<Ax25> { name: name(), backlog: None, answer_time: None };
+        let bound =
+            v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Ax25(bind.into())) };
+        assert_eq!(recorder.binds(), vec![bound]);
+        circuit.send(Bytes::from_static(b"out")).await.unwrap();
+        assert_eq!(written(&recorder, 0).await, vec![Bytes::from_static(b"out")]);
+        recorder.send_on(0, Bytes::from_static(b"in"));
+        let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
+        assert!(matches!(received, Received::Packet(packet) if packet == "in"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_connect_fails_the_dial() {
+        let (double, recorder) = Double::recording();
+        recorder.circuits_as(None);
+        let client = client(double).await;
+        let failed = client.call::<Ax25>(name(), dial()).await.err().expect("refused");
+        assert!(matches!(
+            failed,
+            NotConnected::Failed(Cause::Protocol(ax25::NotConnected::Refused))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_disconnect_is_recorded_and_closes_the_circuit() {
+        let (double, recorder) = Double::recording();
+        recorder.circuits_as(Some(established()));
+        let client = client(double).await;
+        let circuit = client.call::<Ax25>(name(), dial()).await.unwrap();
+        let closed = tokio::time::timeout(WAIT, circuit.disconnect(None)).await.unwrap();
+        assert_eq!(closed, Closed::Ended(Cause::Protocol(ax25::Ended::Disconnected)));
+        assert_eq!(recorder.disconnects(0), 1);
+    }
+
+    #[tokio::test]
+    async fn a_circuit_the_far_end_closes_ends_with_closed() {
+        let (double, recorder) = Double::recording();
+        recorder.circuits_as(Some(established()));
+        let client = client(double).await;
+        let mut circuit = client.call::<Ax25>(name(), dial()).await.unwrap();
+        recorder.close(0);
+        let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
+        assert!(matches!(
+            received,
+            Received::Closed(Closed::Ended(Cause::Protocol(ax25::Ended::Disconnected)))
+        ));
+    }
+
+    fn caller() -> ax25::Caller {
+        ax25::Caller {
+            remote: id("W1AW-5"),
+            local: id("KZ2X-7"),
+            via: Via::DIRECT,
+            link: established().link,
+            version: Some(ax25::Version::V2_0),
+            rides_link: true,
+            pid: ax25::ClientPid::IP,
+        }
+    }
+
+    async fn rung(
+        recorder: &Recorder,
+        client: &Handle,
+    ) -> (crate::packet::Endpoint<Ax25>, crate::packet::Rung<Ax25>) {
+        let bind = Bind::<Ax25> { name: name(), backlog: None, answer_time: None };
+        let mut endpoint = client.bind::<Ax25>(bind).await.unwrap();
+        recorder.rings(0, caller());
+        let arrival = tokio::time::timeout(WAIT, endpoint.next()).await.unwrap();
+        let Some(Arrival::Ring(rung)) = arrival else { panic!("a ring") };
+        (endpoint, rung)
+    }
+
+    #[tokio::test]
+    async fn a_ring_answered_is_recorded_and_its_circuit_carries() {
+        let (double, recorder) = Double::recording();
+        recorder.circuits_as(Some(established()));
+        let client = client(double).await;
+        let (_endpoint, mut rung) = rung(&recorder, &client).await;
+        assert_eq!(rung.caller(), &caller());
+        let mut circuit = rung.answer(ip()).await.unwrap();
+        let answers = recorder.answers();
+        assert_eq!(answers.len(), 1);
+        let Some(v1::answer_request::Protocol::Ax25(answer)) = &answers[0].protocol else {
+            panic!("an AX.25 answer");
+        };
+        let options: Vec<v1::ax25::Option> = ip().iter().cloned().map(Into::into).collect();
+        assert_eq!(answer.options, options);
+        recorder.send_on(0, Bytes::from_static(b"in"));
+        let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
+        assert!(matches!(received, Received::Packet(packet) if packet == "in"));
+    }
+
+    #[tokio::test]
+    async fn a_ring_rejected_is_recorded() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let (_endpoint, rung) = rung(&recorder, &client).await;
+        rung.reject(None).await;
+        assert_eq!(recorder.rejects().len(), 1);
+    }
+}
