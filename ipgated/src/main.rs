@@ -44,7 +44,13 @@ fn main() -> anyhow::Result<()> {
     })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "macos",
+    target_os = "illumos"
+))]
 const OPENING_MTU: u16 = 256;
 
 #[cfg(target_os = "linux")]
@@ -60,7 +66,36 @@ async fn open(name: &config::Name, kind: device::Kind) -> anyhow::Result<Linux> 
     Ok(interface::Parts { device, kernel, changes, clock: interface::Tokio })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "macos",
+    target_os = "illumos"
+))]
+type Route =
+    interface::Parts<device::Tun, fib::route::RouteSocket, fib::route::Changes, interface::Tokio>;
+
+#[cfg(any(
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "macos",
+    target_os = "illumos"
+))]
+async fn open(name: &config::Name, kind: device::Kind) -> anyhow::Result<Route> {
+    let mtu = device::Mtu::new(OPENING_MTU).context("the opening MTU")?;
+    let device = device::Tun::open(name, mtu, kind).context("opening the device")?;
+    let (kernel, changes) =
+        fib::route::RouteSocket::open(name).context("asking the kernel for routes")?;
+    Ok(interface::Parts { device, kernel, changes, clock: interface::Tokio })
+}
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "macos",
+    target_os = "illumos"
+))]
 async fn run(config: Config) -> anyhow::Result<()> {
     let signals = urf::shutdown::Signals::register().context("installing the signal handlers")?;
     let channel = urf::dial::dial_lazy(&config.daemon);
@@ -89,7 +124,13 @@ async fn run(config: Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "macos",
+    target_os = "illumos"
+)))]
 async fn run(_: Config) -> anyhow::Result<()> {
     anyhow::bail!("ipgated has no device for this system yet")
 }

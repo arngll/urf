@@ -81,6 +81,7 @@ jiff = { version = "1", features = ["serde"] }
 kdl = "6"
 keshvar = "0.7.0"
 lexopt = "0.3.2"
+libc = "0.2"
 libunftp = { version = "0.27", default-features = false, features = ["aws_lc_rs", "experimental"] }
 log = "0.4"
 lru = "0.19"

@@ -758,6 +758,12 @@ probing suits packet radio, ipgated sets the TAP device's own neighbor
 times when the interface starts, as the owner chose: five seconds
 between solicitations, three of them unicast or multicast, and one
 packet held while an address resolves, for IPv4 and IPv6 alike.
+That is Linux, where every one of those times is the device's own.  On
+FreeBSD, OpenBSD and macOS the IPv4 neighbor times are the system's,
+shared by every interface, and ipgated, which changes nothing but its
+own device, leaves them alone; of IPv6's it sets what the system keeps
+for the device, which is the retransmit time on FreeBSD and nothing on
+OpenBSD or macOS.
 
 On an ARNGLL interface in TAP mode the kernel does its own neighbor
 discovery: its solicitations and advertisements go on the air with
@@ -973,26 +979,80 @@ follow, and each is the owner's to overrule.
 
 ## To be confirmed when the work reaches it
 
-* **The crates.**  `tun-rs` documents TUN and TAP on Linux, FreeBSD
-  and macOS, and lists OpenBSD in some releases and not others.  No
-  crate found covers illumos, where the tun and tap driver a program
-  can use is not part of illumos itself.  The first task of each
-  system's `device` settles which.  No crate found looks up a next hop
-  for a destination on every system; `fib` is expected to use
-  `rtnetlink` on Linux and the routing socket through `rustix` or
-  `libc` elsewhere.  IPv6, ICMPv6 and neighbor discovery are urf's
-  own codecs, beside `ip`, `arp` and `igmp`, as the owner chose:
-  `smoltcp`'s `wire` module writes the link-layer address option only
-  in Ethernet's and IEEE 802.15.4's forms, not the sixteen octets that
-  hold a HAM-64 address.  Its 6LoWPAN is written to IEEE 802.15.4's
-  addresses too; an extended address bends to HAM-64 through the ARNCE
-  EUI-64 form, but ipgated compresses with its own code, beside
-  resolution's addresses, and uses `smoltcp` only to check it.
+* **The crates.**  `device` opens the device through `tun-rs` on
+  Linux, FreeBSD, OpenBSD, macOS and illumos; on illumos `tun-rs`
+  offers TUN alone, and an interface there with `tap #true` is
+  refused.  No crate looks up a next hop for a destination on every
+  system, so `fib` speaks `rtnetlink` on Linux and the routing socket
+  itself, through `libc`, on the other four.  It writes and reads the
+  routing messages as octets laid out as each system's headers have
+  them: the header's size and the offsets of its fields differ on all
+  four, and the addresses after it are padded to a `long` on FreeBSD
+  and OpenBSD, to four octets on macOS, and not at all on illumos,
+  whose addresses carry no length and are sized by their family.  The
+  requests that give the device its link-local address and neighbor
+  times are the systems' own ioctls, with their numbers made from the
+  sizes of the structures they carry.  That code has been checked to
+  compile against each system's `libc` and has run on none of them;
+  the first run on each confirms the layouts and the ioctl numbers,
+  which were written from the systems' headers as they are known and
+  not read from the headers themselves.  IPv6, ICMPv6 and neighbor
+  discovery are urf's own codecs, beside `ip`, `arp` and `igmp`, as
+  the owner chose: `smoltcp`'s `wire` module writes the link-layer
+  address option only in Ethernet's and IEEE 802.15.4's forms, not the
+  sixteen octets that hold a HAM-64 address.  Its 6LoWPAN is written to
+  IEEE 802.15.4's addresses too; an extended address bends to HAM-64
+  through the ARNCE EUI-64 form, but ipgated compresses with its own
+  code, beside resolution's addresses, and uses `smoltcp` only to
+  check it.
 * **Carrier.**  What the systems other than Linux offer a program in
   place of `TUNSETCARRIER`.
 * **The next hop on a TUN device.**  That a route through a gateway on
   a point-to-point device answers a lookup with that gateway on each
-  of the five systems.  Feature 2's `fib` tests are what say so.
+  of the five systems.  Feature 2's `fib` tests say so for Linux.
+  Elsewhere `fib` writes an `RTM_GET` for the destination alone and
+  reads replies until the one that bears its own process and sequence
+  number.  A reply with an error is that error.  The gateway it names
+  is the next hop only when the route's `RTF_GATEWAY` flag is set,
+  since a route to the far end of a point-to-point device names the
+  device's own address as its gateway without that flag, and illumos
+  names the interface's address for every route on the link; without
+  the flag, or with a gateway that is a link-layer address, the
+  destination is its own next hop.  The BSDs and macOS embed the
+  interface index in the second and third octets of a link-local
+  address, which `fib` clears in what it reads and sets in a
+  link-local destination it asks about, where illumos takes the index
+  as the address's scope.  Unlike Linux's lookup the request names no
+  interface, so a destination the kernel routes out of another
+  interface is answered with that interface's gateway.  The first run
+  on each system confirms that the lookup answers as on Linux, and
+  whether naming the interface is needed.  The routing socket's change
+  notices stand in for rtnetlink's groups: an added, deleted or
+  changed route, or an address added or deleted, discards what `fib`
+  holds, and a socket that overflowed and lost notices discards both.
+* **The link-local address and neighbor times elsewhere.**  FreeBSD
+  keeps a switch for each interface, `ND6_IFF_AUTO_LINKLOCAL`, for the
+  kernel's own link-local address: ipgated clears it, adds its address
+  with a prefix of 64 and lifetimes that never end, and removes any
+  other link-local address.  It sets the device's IPv6 retransmit time
+  to five seconds through the same neighbor discovery request.
+  OpenBSD has no such switch, and macOS's public headers show none:
+  OpenBSD makes its own link-local address when the first IPv6
+  address is added to an interface that has none, so ipgated adds its
+  own first and then removes any other, as it does again whenever the
+  addresses change.  Neither keeps an IPv6 retransmit time for each
+  interface that a program may set, so a TAP interface there has the
+  system's.  illumos keeps an interface's link-local address on its
+  zeroth logical interface.  ipgated plumbs IPv6 on the device when
+  `tun-rs` has not, sets the interface's `IFF_NOLINKLOCAL` flag, gives
+  the zeroth logical interface its own address with a prefix of 64,
+  and removes any other link-local logical interface; it would set
+  the retransmit time through `SIOCSLIFLNKINFO`, but illumos gives
+  ipgated no TAP device, so nothing asks for it.  The first run on
+  each system confirms that these requests do what the headers say,
+  that the kernel makes no address of its own while ipgated's is held,
+  and on illumos that the IPv6 interface, which ipgated plumbs after
+  `tun-rs` has set the MTU, carries the device's MTU.
 * **Call user data in transit.**  That a CALL REQUEST with user data
   crosses the switches between two stations.  packetd's and the
   kernel's send it on; a RATS switch is untried.

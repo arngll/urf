@@ -27,6 +27,9 @@ urf = { path = "../urf", default-features = false, features = ["telemetry", "shu
 futures-util.workspace = true
 rtnetlink = "0.24.0"
 
+[target.'cfg(any(target_os = "freebsd", target_os = "openbsd", target_os = "macos", target_os = "illumos"))'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 jiff.workspace = true
 proptest.workspace = true
