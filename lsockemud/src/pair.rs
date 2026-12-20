@@ -102,6 +102,17 @@ impl Incoming {
         self.socket.async_io(Interest::READABLE, |fd| receive(fd.as_fd(), buffer)).await
     }
 
+    pub(crate) fn discard_waiting(&mut self) -> io::Result<()> {
+        loop {
+            match receive(self.socket.get_ref().as_fd(), &mut self.buffer) {
+                Ok(Received::Message(_)) => {}
+                Ok(Received::Closed) => return Ok(()),
+                Err(why) if why.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+                Err(why) => return Err(why),
+            }
+        }
+    }
+
     pub(crate) async fn closed(&self) -> io::Result<()> {
         loop {
             let mut ready = self.socket.readable().await?;

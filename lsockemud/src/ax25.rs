@@ -104,8 +104,12 @@ impl Socket {
             Decision::Hold(hold) => {
                 let _ = reply.send(self.hold(hold).await);
             }
-            Decision::Place(place) => self.place(place, Some(reply)).await,
+            Decision::Place(place) => {
+                self.discard_waiting();
+                self.place(place, Some(reply)).await;
+            }
             Decision::ReplyAndPlace { reply: replied, place } => {
+                self.discard_waiting();
                 let _ = reply.send(replied);
                 self.place(place, None).await;
             }
@@ -166,6 +170,12 @@ impl Socket {
             }
             Owed::Discard { count } => self.discard(count).await,
             Owed::Nothing => {}
+        }
+    }
+
+    fn discard_waiting(&mut self) {
+        if let Err(why) = self.end.incoming.discard_waiting() {
+            tracing::warn!("socket {}: {why}", self.cookie);
         }
     }
 
