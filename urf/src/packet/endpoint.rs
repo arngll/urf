@@ -192,6 +192,12 @@ impl<B: Binds> Endpoint<B> {
         self.bound.clone()
     }
 
+    pub async fn close(self) {
+        let Self { arrivals, mut bound, .. } = self;
+        drop(arrivals);
+        while bound.changed().await.is_ok() {}
+    }
+
     pub(super) fn current(&self) -> (Held, B::Descriptor) {
         self.current.borrow().clone()
     }

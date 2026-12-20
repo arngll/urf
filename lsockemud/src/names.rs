@@ -147,7 +147,7 @@ impl Names {
                 Command::Hold { name, reply } => {
                     let _ = reply.send(self.hold(name).await);
                 }
-                Command::Release { name } => self.release(&name),
+                Command::Release { name } => self.release(&name).await,
                 Command::Dial { name, dial, reply } => self.dial(&name, dial, reply),
             }
         }
@@ -165,10 +165,10 @@ impl Names {
         Ok(())
     }
 
-    fn release(&mut self, name: &Name) {
+    async fn release(&mut self, name: &Name) {
         if let Released::Last(endpoint) = self.held.release(name) {
+            endpoint.close().await;
             tracing::debug!("{} released at packetd", name.address);
-            drop(endpoint);
         }
     }
 
