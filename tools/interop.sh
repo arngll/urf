@@ -66,6 +66,7 @@ skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(
 needs_linbpq='binary_id(packetd::linbpq) | binary_id(packetd::digipeat) | binary_id(stationd::linbpq) | binary_id(ipgated::linbpq)'
 needs_jnos2='binary_id(packetd::jnos2) | binary_id(stationd::jnos2) | binary_id(ipgated::jnos2)'
 needs_libax25='binary_id(lsockemud::libax25)'
+needs_ax25apps='binary_id(lsockemud::call)'
 
 usage() {
   jq -nc '{blocked: true, error: "usage: tools/interop.sh [-p CRATE]..."}'
@@ -168,9 +169,40 @@ else
   }
 fi
 [ -n "$libax25_missing" ] || export LIBAX25_PREFIX="$prefix"
+
+ax25apps_missing=
+src=${AX25APPS_SRC:-/home/cross/reference/ax25-apps}
+build=$cache/ax25-apps-interop-build
+prefix=$cache/ax25-apps-interop
+if [ -n "$libax25_missing" ]; then
+  ax25apps_missing="call needs libax25, which is missing"
+elif [ -x "$prefix/bin/call" ]; then
+  :
+elif ! git -C "$src" cat-file -e 'ax25-apps-0.0.8-rc5^{commit}' 2>/dev/null; then
+  ax25apps_missing="no ax25-apps 0.0.8-rc5 at $src (set AX25APPS_SRC)"
+else
+  rm -rf "$build" "$prefix" && mkdir -p "$build/include" || exit 1
+  (
+    git -C "$src" archive ax25-apps-0.0.8-rc5 | tar x -C "$build" &&
+      ln -s "$(pkg-config --variable=includedir ncursesw)" "$build/include/ncursesw" &&
+      cd "$build" &&
+      autoreconf --install --force &&
+      ./configure --prefix="$prefix" \
+        CPPFLAGS="-I$build/include -I$LIBAX25_PREFIX/include" \
+        LDFLAGS="-L$LIBAX25_PREFIX/lib -Wl,-rpath,$LIBAX25_PREFIX/lib" &&
+      make -C call -j"$(nproc)" &&
+      make -C call install
+  ) >"$build.log" 2>&1
+  [ -x "$prefix/bin/call" ] || {
+    ax25apps_missing="call from ax25-apps did not build; see $build.log"
+    tail -n 20 "$build.log" >&2
+  }
+fi
+[ -n "$ax25apps_missing" ] || export AX25APPS_PREFIX="$prefix"
 [ -z "$linbpq_missing" ] || unset LINBPQ_BIN
 [ -z "$jnos2_missing" ] || unset JNOS2_BIN
 [ -z "$libax25_missing" ] || unset LIBAX25_PREFIX
+[ -z "$ax25apps_missing" ] || unset AX25APPS_PREFIX
 
 # The tests to run: everything ignored but what is skipped and what
 # waits on a missing dependency.
@@ -178,6 +210,7 @@ waiting=
 [ -z "$linbpq_missing" ] || waiting=$needs_linbpq
 [ -z "$jnos2_missing" ] || waiting="${waiting:+$waiting | }$needs_jnos2"
 [ -z "$libax25_missing" ] || waiting="${waiting:+$waiting | }$needs_libax25"
+[ -z "$ax25apps_missing" ] || waiting="${waiting:+$waiting | }$needs_ax25apps"
 run="not ($skip)${waiting:+ & not ($waiting)}"
 
 target=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory) || exit 1
@@ -211,14 +244,15 @@ list() {
   [ -z "$linbpq_missing" ] || list "$needs_linbpq" missing_dependency linbpq
   [ -z "$jnos2_missing" ] || list "$needs_jnos2" missing_dependency jnos2
   [ -z "$libax25_missing" ] || list "$needs_libax25" missing_dependency libax25
+  [ -z "$ax25apps_missing" ] || list "$needs_ax25apps" missing_dependency ax25apps
 } | jq -s -L tools --arg linbpq "$linbpq_missing" --arg jnos2 "$jnos2_missing" \
-  --arg libax25 "$libax25_missing" '
+  --arg libax25 "$libax25_missing" --arg ax25apps "$ax25apps_missing" '
   include "test-report";
   . as $in
   | ([.[] | select(.reason == "build")] | first) as $build
   | {packetd: env.PACKETD_BIN, linbpq: env.LINBPQ_BIN, jnos2: env.JNOS2_BIN,
-     libax25: env.LIBAX25_PREFIX,
-     missing: ({linbpq: $linbpq, jnos2: $jnos2, libax25: $libax25}
+     libax25: env.LIBAX25_PREFIX, ax25apps: env.AX25APPS_PREFIX,
+     missing: ({linbpq: $linbpq, jnos2: $jnos2, libax25: $libax25, ax25apps: $ax25apps}
        | with_entries(select(.value != "")))}
     + report
   | if $build.status == 0 then . else .build = $build end
