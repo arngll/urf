@@ -26,7 +26,12 @@ slow-timeout = { period = "60s", terminate-after = 60 }
 
 [test-groups]
 stations = { max-threads = 4 }
+axports = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = 'package(packetd) and kind(test)'
 test-group = 'stations'
+
+[[profile.default.overrides]]
+filter = 'binary_id(lsockemud::libax25) | binary_id(lsockemud::call)'
+test-group = 'axports'

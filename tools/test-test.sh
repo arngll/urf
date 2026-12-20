@@ -25,6 +25,7 @@ mkdir -p "$fixture/src/bin" "$fixture/tools" "$fixture/.config" "$fixture/docs/s
 cp tools/test.sh tools/test-report.jq tools/diagnostics.jq "$fixture/tools/"
 sed -e 's/period = "[^"]*"/period = "1s"/' -e 's/terminate-after = [0-9]*/terminate-after = 2/' \
   -e 's/package(packetd)/package(fixture)/' \
+  -e 's|binary_id(lsockemud::[a-z0-9_]*)|binary_id(fixture::bin/idle)|g' \
   .config/nextest.toml >"$fixture/.config/nextest.toml"
 cat >"$fixture/Cargo.toml" <<'EOF2'
 [package]
