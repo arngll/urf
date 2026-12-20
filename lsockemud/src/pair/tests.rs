@@ -163,3 +163,30 @@ async fn a_message_that_waited_while_the_end_watched_for_the_close_is_received()
     let received = tokio::time::timeout(PATIENCE, pair.ours.incoming.receive()).await.unwrap();
     assert_eq!(message(received.unwrap()).data, &b"waited"[..]);
 }
+
+#[tokio::test]
+async fn what_waits_on_the_end_is_discarded_and_what_the_program_sends_after_is_received() {
+    let mut pair = ax25();
+    send(&pair.program, b"one", None);
+    send(&pair.program, b"two", None);
+    pair.ours.incoming.discard_waiting().unwrap();
+    send(&pair.program, b"three", None);
+    assert_eq!(message(pair.ours.incoming.receive().await.unwrap()).data, &b"three"[..]);
+}
+
+#[tokio::test]
+async fn discarding_with_nothing_waiting_returns_without_waiting() {
+    let mut pair = ax25();
+    pair.ours.incoming.discard_waiting().unwrap();
+    send(&pair.program, b"after", None);
+    assert_eq!(message(pair.ours.incoming.receive().await.unwrap()).data, &b"after"[..]);
+}
+
+#[tokio::test]
+async fn the_program_closing_its_end_is_seen_after_what_it_sent_is_discarded() {
+    let mut pair = ax25();
+    send(&pair.program, b"one", None);
+    drop(pair.program);
+    pair.ours.incoming.discard_waiting().unwrap();
+    tokio::time::timeout(PATIENCE, pair.ours.incoming.closed()).await.unwrap().unwrap();
+}
