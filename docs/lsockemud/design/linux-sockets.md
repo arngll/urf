@@ -313,27 +313,32 @@ or makes the real call, and nothing else.
 | `sendto`, `sendmsg`, `sendmmsg` | Forwarded when they name an address; otherwise the real call |
 | `recvfrom`, `__recvfrom_chk`, `recvmsg`, `recvmmsg` | The real call, then the addresses from what came beside the data, or from lsockemud on a connected socket |
 | `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction; an interface request the kernel refuses with `ENODEV` is asked of lsockemud, on a socket of any family |
-| `open`, `open64`, `openat` | A file under `/proc/net` that lsockemud serves, opened for reading, is a descriptor from lsockemud; any other path is opened for real |
+| `open`, `open64`, `openat`, `openat64`, `__open_2`, `__open64_2`, `__openat_2`, `__openat64_2` | A file under `/proc/net` that lsockemud serves, opened for reading, is a descriptor from lsockemud; any other path is opened for real |
 | `fopen`, `fopen64` | The same, with the descriptor opened as a stream |
 | `if_nametoindex`, `if_indextoname` | The kernel's answer, or lsockemud's for an interface the kernel does not know |
 
 `read`, `write`, `send`, `recv`, `close`, `poll`, `select`, `dup` and
 `fcntl` are not defined: they work on the descriptor as it is.
 `__recvfrom_chk` is what a call to `recvfrom` becomes in a program
-built with `_FORTIFY_SOURCE`, as distributions build them.
+built with `_FORTIFY_SOURCE`, as distributions build them.  In such a
+program a call to `open`, `open64`, `openat` or `openat64` whose flags
+are not a constant and that gives no mode becomes a call to
+`__open_2`, `__open64_2`, `__openat_2` or `__openat64_2`, which take
+no mode.  The C library's versions end the program when the flags
+would create a file; librax25's pass the call on with a mode of 0.
 
 `fopen` is stdio's and not the kernel's, and is defined all the same,
 because the C library's `fopen` does not reach the system call through
 its `open`: a library that defined `open` alone would see nothing of
 `fopen("/proc/net/dev")`, which is how `libax25` finds its ports.
 
-`ioctl`, `open`, `open64` and `openat` are variadic in C.  librax25
-defines `ioctl` with its arguments fixed, which the supported targets
-pass in the same registers as a variadic call's.  It defines the three
-`open` functions as variadic, as C declares them, and reads the mode
-only when the flags create a file, as the C library's `open` does,
-because Rust refuses a fixed definition of `open`, a symbol its own
-standard library calls.
+`ioctl`, `open`, `open64`, `openat` and `openat64` are variadic in C.
+librax25 defines `ioctl` with its arguments fixed, which the supported
+targets pass in the same registers as a variadic call's.  It defines
+the four `open` functions as variadic, as C declares them, and reads
+the mode only when the flags create a file, as the C library's `open`
+does, because Rust refuses a fixed definition of `open`, a symbol its
+own standard library calls.
 
 The library is built as a shared object and as a static archive.  A
 program uses it in one of three ways, with no change to its source:

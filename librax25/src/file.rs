@@ -12,6 +12,7 @@ use crate::service::{self, OnExec};
 
 const PROC_NET: &[u8] = b"/proc/net/";
 const CREATED: mode_t = 0o666;
+const NO_MODE: mode_t = 0;
 
 enum Served {
     File(Descriptor),
@@ -43,6 +44,41 @@ pub unsafe extern "C" fn openat(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn openat64(
+    directory: c_int,
+    path: *const c_char,
+    flags: c_int,
+    mut arguments: ...
+) -> c_int {
+    let mode = unsafe { mode(flags, &mut arguments) };
+    unsafe { opened(directory, path, flags, mode) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __open_2(path: *const c_char, flags: c_int) -> c_int {
+    unsafe { opened(libc::AT_FDCWD, path, flags, NO_MODE) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __open64_2(path: *const c_char, flags: c_int) -> c_int {
+    unsafe { opened(libc::AT_FDCWD, path, flags, NO_MODE) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __openat_2(directory: c_int, path: *const c_char, flags: c_int) -> c_int {
+    unsafe { opened(directory, path, flags, NO_MODE) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __openat64_2(
+    directory: c_int,
+    path: *const c_char,
+    flags: c_int,
+) -> c_int {
+    unsafe { opened(directory, path, flags, NO_MODE) }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn fopen(path: *const c_char, mode: *const c_char) -> *mut FILE {
     unsafe { stream(path, mode) }
 }
@@ -54,7 +90,7 @@ pub unsafe extern "C" fn fopen64(path: *const c_char, mode: *const c_char) -> *m
 
 unsafe fn mode(flags: c_int, arguments: &mut VaList<'_>) -> mode_t {
     let creates = flags & libc::O_CREAT != 0 || flags & libc::O_TMPFILE == libc::O_TMPFILE;
-    if creates { unsafe { arguments.next_arg::<mode_t>() } } else { 0 }
+    if creates { unsafe { arguments.next_arg::<mode_t>() } } else { NO_MODE }
 }
 
 unsafe fn opened(directory: c_int, path: *const c_char, flags: c_int, mode: mode_t) -> c_int {
