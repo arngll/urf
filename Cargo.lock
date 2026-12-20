@@ -3035,6 +3035,7 @@ name = "librax25"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "jiff",
  "libc",
  "packet",
  "prost-types",
@@ -3043,6 +3044,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "urf",
+ "urf-protocol",
 ]
 
 [[package]]

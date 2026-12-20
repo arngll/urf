@@ -118,6 +118,17 @@ static void device_of(int fd)
 	printf("  %s\n", device);
 }
 
+static void path_of(const struct full_sockaddr_ax25 *address, socklen_t length)
+{
+	printf("  length: %u\n  ", (unsigned)length);
+	callsign((const unsigned char *)address->fsa_ax25.sax25_call.ax25_call);
+	for (int i = 0; i < address->fsa_ax25.sax25_ndigis && i < AX25_MAX_DIGIS; i++) {
+		printf(" via ");
+		callsign((const unsigned char *)address->fsa_digipeater[i].ax25_call);
+	}
+	printf("\n");
+}
+
 static void name_of(const char *call, int fd, int (*get)(int, struct sockaddr *, socklen_t *))
 {
 	struct full_sockaddr_ax25 address;
@@ -125,13 +136,7 @@ static void name_of(const char *call, int fd, int (*get)(int, struct sockaddr *,
 
 	memset(&address, 0, sizeof address);
 	CALL(call, get(fd, (struct sockaddr *)&address, &length));
-	printf("  length: %u\n  ", (unsigned)length);
-	callsign((const unsigned char *)address.fsa_ax25.sax25_call.ax25_call);
-	for (int i = 0; i < address.fsa_ax25.sax25_ndigis && i < AX25_MAX_DIGIS; i++) {
-		printf(" via ");
-		callsign((const unsigned char *)address.fsa_digipeater[i].ax25_call);
-	}
-	printf("\n");
+	path_of(&address, length);
 }
 
 static void blocking(void)
@@ -200,6 +205,26 @@ static void names(void)
 	CALL("close", close(fd));
 }
 
+static void peer(void)
+{
+	int fd = bound();
+	struct full_sockaddr_ax25 address;
+	socklen_t length = sizeof address;
+	char line[64];
+	ssize_t received = -1;
+
+	connect_n0call(fd);
+	memset(&address, 0, sizeof address);
+	CALL("recvfrom", received = recvfrom(fd, line, sizeof line - 1, 0,
+	    (struct sockaddr *)&address, &length));
+	path_of(&address, length);
+	if (received >= 0) {
+		line[received] = '\0';
+		printf("  | %.*s\n", (int)strcspn(line, "\r"), line);
+	}
+	CALL("close", close(fd));
+}
+
 static void handed_off(const char *copier)
 {
 	int fd = bound();
@@ -244,6 +269,8 @@ int main(int argc, char **argv)
 		options();
 	else if (argc == 2 && strcmp(argv[1], "names") == 0)
 		names();
+	else if (argc == 2 && strcmp(argv[1], "peer") == 0)
+		peer();
 	else if (argc == 3 && strcmp(argv[1], "handed-off") == 0)
 		handed_off(argv[2]);
 	else if (argc == 2 && strcmp(argv[1], "far-end") == 0)

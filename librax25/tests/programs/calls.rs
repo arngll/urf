@@ -18,14 +18,14 @@ use crate::program::{Linking, Program, Running};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }"#;
 
-struct Station {
-    lsockemud: Daemon,
-    recorder: Recorder,
+pub struct Station {
+    pub lsockemud: Daemon,
+    pub recorder: Recorder,
     _packetd: Runtime,
 }
 
 impl Station {
-    fn start(circuits: Option<Established>) -> Self {
+    pub fn start(circuits: Option<Established>) -> Self {
         let packetd = Runtime::new().unwrap();
         let (double, recorder) = Double::recording();
         recorder.circuits_as(circuits);
@@ -39,7 +39,7 @@ impl Station {
     }
 }
 
-fn until(check: impl Fn() -> bool) {
+pub fn until(check: impl Fn() -> bool) {
     let deadline = Instant::now() + PATIENCE;
     while !check() {
         assert!(Instant::now() < deadline, "the double never recorded what was wanted");
@@ -273,6 +273,37 @@ fn getsockname_and_getpeername_of_a_connected_socket_are_its_callsigns_and_digip
                     \x20 N0CALL via G4KLX\n\
                     close: 0 EDOM\n";
     assert_eq!(program.output(), expected);
+}
+
+fn peer(linking: Linking) {
+    let station = Station::start(Some(established()));
+    let program = station.run(linking, &[Path::new("peer")]);
+    until(|| station.recorder.connects().len() == 1);
+    station.recorder.send_on(0, Bytes::from_static(b"welcome\r"));
+    let expected = "socket: descriptor EDOM\n\
+                    bind: 0 EDOM\n\
+                    connect: 0 EDOM\n\
+                    recvfrom: 8 EDOM\n\
+                    \x20 length: 72\n\
+                    \x20 N0CALL via G4KLX\n\
+                    \x20 | welcome\n\
+                    close: 0 EDOM\n";
+    assert_eq!(program.output(), expected);
+}
+
+#[test]
+fn recvfrom_on_a_connected_socket_gives_the_packet_and_the_peers_callsign_and_digipeaters() {
+    peer(Linking::Linked);
+}
+
+#[test]
+fn recvfrom_on_a_connected_socket_preloaded_gives_the_peers_callsign_and_digipeaters() {
+    peer(Linking::Preloaded);
+}
+
+#[test]
+fn recvfrom_on_a_connected_socket_linked_statically_gives_the_peers_callsign_and_digipeaters() {
+    peer(Linking::Static);
 }
 
 #[test]

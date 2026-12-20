@@ -4,7 +4,7 @@ use std::process::Command;
 
 use rax25_wire::{Reply, Request};
 
-use crate::program::{Linking, Program};
+use crate::program::{FORTIFIED, Linking, Program};
 use crate::script::{Lsockemud, text};
 
 const SERVED: &str = "Inter-|   Receive\n face |bytes\n   ax0:       0\n";
@@ -28,8 +28,6 @@ const MODES: &str = "fopen(ordinary, \"rt\"): stream EDOM\n\
                      fopen(ordinary, \"z\"): NULL EINVAL\n\
                      fopen(ordinary, \"+r\"): NULL EINVAL\n\
                      fopen(ordinary, \"\"): NULL EINVAL\n";
-
-const FORTIFIED: [&str; 2] = ["-O2", "-D_FORTIFY_SOURCE=2"];
 
 fn open(path: &str) -> Request {
     Request::Open { path: path.as_bytes().to_vec() }

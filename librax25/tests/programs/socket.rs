@@ -209,9 +209,27 @@ fn the_calls_on_an_inet_or_unix_socket_or_on_no_socket_reach_the_kernel() {
                     \x20 4 1\n\
                     setsockopt(SOL_AX25, AX25_WINDOW): -1 EOPNOTSUPP\n\
                     shutdown: 0 EDOM\n\
+                    socket(AF_INET, SOCK_DGRAM, 0): descriptor EDOM\n\
+                    bind: 0 EDOM\n\
+                    getsockname: 0 EDOM\n\
+                    sendto: 4 EDOM\n\
+                    recvfrom: 4 EDOM\n\
+                    \x20 16 127.0.0.1 ping\n\
+                    sendmsg: 4 EDOM\n\
+                    recvmsg: 4 EDOM\n\
+                    \x20 16 127.0.0.1 pong\n\
+                    sendmmsg: 2 EDOM\n\
+                    recvmmsg: 2 EDOM\n\
+                    \x20 one two\n\
+                    socketpair: 0 EDOM\n\
+                    sendmsg(SCM_RIGHTS): 1 EDOM\n\
+                    recvmsg: 1 EDOM\n\
+                    \x20 controllen: 24 rights: 1\n\
                     getsockname(1): -1 ENOTSOCK\n\
                     listen(1): -1 ENOTSOCK\n\
-                    listen(-1): -1 EBADF\n";
+                    listen(-1): -1 EBADF\n\
+                    recvfrom(1): -1 ENOTSOCK\n\
+                    sendto(-1): -1 EBADF\n";
     assert_eq!(program.output(), expected);
     lsockemud.heard_nothing();
 }

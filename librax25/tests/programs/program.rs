@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: ISC
 
 use std::io::{BufRead, BufReader, Read};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 
 use tempfile::TempDir;
 
 use crate::build;
+
+pub const FORTIFIED: [&str; 2] = ["-O2", "-D_FORTIFY_SOURCE=2"];
 
 #[derive(Debug, Clone, Copy)]
 pub enum Linking {
@@ -103,5 +106,13 @@ impl Running {
             String::from_utf8_lossy(&output.stderr)
         );
         self.printed
+    }
+
+    pub fn aborted(mut self) -> String {
+        self.stdout.read_to_string(&mut self.printed).unwrap();
+        let output = self.child.wait_with_output().unwrap();
+        assert_eq!(output.status.signal(), Some(libc::SIGABRT), "{}", output.status);
+        assert_eq!(self.printed, "");
+        String::from_utf8(output.stderr).unwrap()
     }
 }
