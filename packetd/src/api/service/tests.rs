@@ -1001,8 +1001,17 @@ async fn a_call_under_a_listed_pid_is_answered_under_that_pid_and_no_other() {
     let under = |pid| vec![ax25::Setting::Pid(pid)];
     let refused = station.answer_ax25_with(&client, &ring.ringing, under(arp)).await;
     assert_eq!(reason(&refused.unwrap_err()), ErrorReason::NotLive);
+    let link = std::thread::spawn(move || {
+        let asked = attachment.requests().recv().map(session::Request::from);
+        let Ok(session::Request::Ax25(tuning)) = asked else { panic!("not an option: {asked:?}") };
+        let ask = tuning.ask.clone();
+        tuning.answer(None);
+        (ask, attachment)
+    });
     let answered = station.answer_ax25_with(&client, &ring.ringing, under(ip)).await;
     assert_eq!(connected(answered.unwrap()).established.effective.pid, 0xCC);
+    let (asked, _attachment) = link.join().unwrap();
+    assert_eq!(asked, session::Ask::Set(ax25::Setting::Pid(ip)));
 }
 
 #[tokio::test]

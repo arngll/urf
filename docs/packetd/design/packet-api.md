@@ -1073,7 +1073,8 @@ An AX.25 link also carries the circuits of endpoints that list PIDs.
 The first I frame under a listed PID on a link that has no circuit for
 it rings the endpoint that lists it, as a call that rides the link,
 and the ring says which PID; answering it sends nothing, and the frame
-that rang is the first the circuit delivers.  A circuit under a listed
+that rang is the first the circuit delivers.  The `Answer` may give that
+PID as its option; any other is refused with `NOT_LIVE`.  A circuit under a listed
 PID writes under that PID.
 
 ### Neighbors

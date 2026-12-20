@@ -133,8 +133,12 @@ impl Side {
             if rung.caller().pid != ClientPid::IP {
                 return rung.reject(None).await;
             }
-            if let Ok(circuit) = rung.answer(ip()).await {
-                let _ = told.send(Told::Answered(from, Line::start(from, circuit, told.clone())));
+            match rung.answer(ip()).await {
+                Ok(circuit) => {
+                    let line = Line::start(from, circuit, told.clone());
+                    let _ = told.send(Told::Answered(from, line));
+                }
+                Err(why) => tracing::warn!("answering {from}: {why}"),
             }
         });
     }

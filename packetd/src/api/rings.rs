@@ -49,9 +49,15 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
         None
     }
 
+    fn rang_with(_caller: &Self::Caller, _setting: &Self::Setting) -> bool {
+        false
+    }
+
     fn takes(caller: &Self::Caller, settings: &[Self::Setting]) -> Result<(), Refused> {
-        let live = |setting: &Self::Setting| Self::LIVE.contains(&setting.name());
-        if Self::rides_layer3(caller) && !settings.iter().all(live) {
+        let taken = |setting: &Self::Setting| {
+            Self::LIVE.contains(&setting.name()) || Self::rang_with(caller, setting)
+        };
+        if Self::rides_layer3(caller) && !settings.iter().all(taken) {
             return Err(Refused::NotLive);
         }
         Ok(())
@@ -217,6 +223,10 @@ impl Rings for Ax25 {
 
     fn rides_layer3(caller: &ax25::Caller) -> bool {
         caller.rides_link
+    }
+
+    fn rang_with(caller: &ax25::Caller, setting: &ax25::Setting) -> bool {
+        *setting == ax25::Setting::Pid(caller.pid)
     }
 
     fn established(
