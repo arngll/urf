@@ -65,6 +65,7 @@ export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(twgpu) | binary_id(twmodem::psk_clean)'
 needs_linbpq='binary_id(packetd::linbpq) | binary_id(packetd::digipeat) | binary_id(stationd::linbpq) | binary_id(ipgated::linbpq)'
 needs_jnos2='binary_id(packetd::jnos2) | binary_id(stationd::jnos2) | binary_id(ipgated::jnos2)'
+needs_libax25='binary_id(lsockemud::libax25)'
 
 usage() {
   jq -nc '{blocked: true, error: "usage: tools/interop.sh [-p CRATE]..."}'
@@ -142,14 +143,41 @@ else
   fi
   [ -n "$jnos2_missing" ] || export JNOS2_BIN="$build/jnos"
 fi
+
+libax25_missing=
+src=${LIBAX25_SRC:-/home/cross/reference/libax25}
+build=$cache/libax25-interop-build
+prefix=$cache/libax25-interop
+if [ -e "$prefix/lib/libax25.so" ]; then
+  :
+elif ! git -C "$src" cat-file -e '2355f52^{commit}' 2>/dev/null; then
+  libax25_missing="no libax25 2355f52 at $src (set LIBAX25_SRC)"
+else
+  rm -rf "$build" "$prefix" && mkdir "$build" || exit 1
+  (
+    git -C "$src" archive 2355f52 | tar x -C "$build" &&
+      cd "$build" &&
+      autoreconf --install --force &&
+      ./configure --prefix="$prefix" --sysconfdir="$prefix/etc" &&
+      make -j"$(nproc)" &&
+      make install
+  ) >"$build.log" 2>&1
+  [ -e "$prefix/lib/libax25.so" ] || {
+    libax25_missing="libax25 did not build; see $build.log"
+    tail -n 20 "$build.log" >&2
+  }
+fi
+[ -n "$libax25_missing" ] || export LIBAX25_PREFIX="$prefix"
 [ -z "$linbpq_missing" ] || unset LINBPQ_BIN
 [ -z "$jnos2_missing" ] || unset JNOS2_BIN
+[ -z "$libax25_missing" ] || unset LIBAX25_PREFIX
 
 # The tests to run: everything ignored but what is skipped and what
 # waits on a missing dependency.
 waiting=
 [ -z "$linbpq_missing" ] || waiting=$needs_linbpq
 [ -z "$jnos2_missing" ] || waiting="${waiting:+$waiting | }$needs_jnos2"
+[ -z "$libax25_missing" ] || waiting="${waiting:+$waiting | }$needs_libax25"
 run="not ($skip)${waiting:+ & not ($waiting)}"
 
 target=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory) || exit 1
@@ -182,12 +210,16 @@ list() {
   list "$skip" skipped
   [ -z "$linbpq_missing" ] || list "$needs_linbpq" missing_dependency linbpq
   [ -z "$jnos2_missing" ] || list "$needs_jnos2" missing_dependency jnos2
-} | jq -s -L tools --arg linbpq "$linbpq_missing" --arg jnos2 "$jnos2_missing" '
+  [ -z "$libax25_missing" ] || list "$needs_libax25" missing_dependency libax25
+} | jq -s -L tools --arg linbpq "$linbpq_missing" --arg jnos2 "$jnos2_missing" \
+  --arg libax25 "$libax25_missing" '
   include "test-report";
   . as $in
   | ([.[] | select(.reason == "build")] | first) as $build
   | {packetd: env.PACKETD_BIN, linbpq: env.LINBPQ_BIN, jnos2: env.JNOS2_BIN,
-     missing: ({linbpq: $linbpq, jnos2: $jnos2} | with_entries(select(.value != "")))}
+     libax25: env.LIBAX25_PREFIX,
+     missing: ({linbpq: $linbpq, jnos2: $jnos2, libax25: $libax25}
+       | with_entries(select(.value != "")))}
     + report
   | if $build.status == 0 then . else .build = $build end
   | .tests.ran = (.tests.passed + .tests.failed)
