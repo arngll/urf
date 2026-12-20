@@ -21,8 +21,8 @@ use urf::wire::link::{Link, Medium, Offers, Port};
 
 use super::*;
 use crate::config::User;
-use crate::names;
 use crate::linux::ax25::FULL;
+use crate::names;
 use crate::pair::{Charge, Message};
 use crate::socket::Host;
 use crate::testing::{
@@ -1311,7 +1311,10 @@ async fn a_call_that_rings_a_listening_socket_is_answered_and_its_socket_waits_t
     recorder.circuits_as(Some(established()));
     let listener = lsockemud.listening(5).await;
     recorder.rings(0, caller());
-    assert_eq!(answers(&recorder, 1).await, vec![answered_as_text(&[b'r', 0, 0, 0, 0, 0, 0, 0, 3])]);
+    assert_eq!(
+        answers(&recorder, 1).await,
+        vec![answered_as_text(&[b'r', 0, 0, 0, 0, 0, 0, 0, 3])]
+    );
     assert!(readable_within(&listener, PATIENCE).await);
     let Message { data, attached } = accept(&listener).await;
     assert_eq!(data, sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]));
@@ -1421,8 +1424,7 @@ async fn closing_a_listening_socket_disconnects_the_calls_it_had_not_accepted() 
 }
 
 #[tokio::test]
-async fn closing_a_listening_socket_leaves_an_accepted_call_up_and_its_name_held_until_it_closes()
-{
+async fn closing_a_listening_socket_leaves_an_accepted_call_up_and_its_name_held_until_it_closes() {
     let (lsockemud, recorder, listener, accepted) = on_an_answered_call().await;
     let mut live = lsockemud.table.live();
     forgotten(&mut live, listener).await;

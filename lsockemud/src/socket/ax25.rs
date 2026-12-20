@@ -19,7 +19,6 @@ use crate::linux::ax25::{
 use crate::linux::{Backlog, Queue, SocketLength};
 use crate::names;
 
-#[cfg_attr(not(test), expect(dead_code))]
 const LEFT_TO_PACKETD: [CircuitName; 2] = [CircuitName::Window, CircuitName::Extseq];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,14 +57,12 @@ pub(crate) enum Decision {
     ReplyAndListen { reply: Reply },
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Rang {
     Refuse,
     Answer(Box<Answer>),
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Answer {
     pub(crate) settings: Settings<Setting>,
@@ -411,7 +408,6 @@ impl Seqpacket {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn rang(&self, caller: &Caller, waiting: u32, interfaces: &Interfaces) -> Rang {
         let Some(backlog) = self.backlog() else { return Rang::Refuse };
         let Queue::Room = backlog.queue(waiting) else { return Rang::Refuse };
@@ -422,7 +418,6 @@ impl Seqpacket {
         Rang::Answer(Box::new(Answer { settings, socket, caller }))
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     fn accepted(&self, caller: &Caller, port: Port) -> Self {
         let peer = Peer { destination: caller.remote, via: caller.via.clone() };
         Self {
@@ -573,7 +568,6 @@ impl Options {
         Settings::new([Setting::Pid(pid)].into_iter().chain(set).collect())
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     fn answering(&self, pid: ClientPid) -> Result<Settings<Setting>, Conflict> {
         let set = self.set.iter().filter(|name| !LEFT_TO_PACKETD.contains(name));
         let set = set.map(|&name| self.values.get(name).setting());
@@ -622,7 +616,6 @@ fn place(
     Ok(Place { from, dial })
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 fn arrived_on(port: &port::Name, interfaces: &Interfaces) -> Option<Port> {
     interfaces.iter().filter_map(Port::of).find(|arrived| arrived.name == *port)
 }

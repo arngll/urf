@@ -19,6 +19,7 @@ use anyhow::Context;
 
 use config::{Config, User};
 use interfaces::Interfaces;
+use pair::Charge;
 use socket::Host;
 
 #[derive(clap::Parser)]
@@ -68,8 +69,10 @@ async fn run(
     let signals = urf::shutdown::Signals::register().context("installing the signal handlers")?;
     let shown = socket.display();
     let packetd = serve::attach(daemon);
+    let charge = Charge::measure(linux::ax25::FULL)
+        .context("measuring what a socket pair charges for a message")?;
     let names = names::Handle::start(packetd.clone());
-    let host = Host { interfaces, users: users.into(), names, packetd: packetd.clone() };
+    let host = Host { interfaces, users: users.into(), names, packetd: packetd.clone(), charge };
     let table = serve::start(socket, host, packetd).with_context(|| format!("serving {shown}"))?;
     tracing::info!("lsockemud up: serving {shown} through {daemon}");
     signals.received().await;

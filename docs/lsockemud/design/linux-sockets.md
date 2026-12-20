@@ -316,8 +316,13 @@ lsockemud knows how many calls wait to be accepted without being told
 of each `accept`.  The kernel reports how much of what lsockemud sent
 on its end has not yet been received (`SIOCOUTQ`), each of these
 messages is charged the same amount, and the quotient is the number
-waiting.  A call that rings while more than the backlog wait is
-refused, which is the test the kernel made.
+waiting.  lsockemud learns that amount once, when it starts, by
+sending one such message on a pair of its own.  A call that rings
+while more than the backlog wait is refused, which is the test the
+kernel made.  lsockemud keeps no copy of the new socket's end once
+the message carries it, so a call whose message the listening socket
+cannot take, because it is full or the program has closed it, is
+disconnected as soon as it is answered.
 
 **`sendto` and `recvfrom`.**  A datagram sent to an address is a
 request like `bind`, with the payload in it, so that the errors the
@@ -685,9 +690,13 @@ and `rose_neigh`; `RouteStat` for `nr_nodes`, `rose_nodes` and
 what to do, and none opens anything.  Around that bookkeeping `names`
 runs one task that binds and releases the names at packetd, and one
 task for each name held, which owns the name's endpoint, places the
-calls made from it and takes what arrives there.  Each socket is one
-task that owns its state and its end of the pair, with a `Handle`
-through which `serve` passes it requests.
+calls made from it and takes what arrives there.  That task keeps the
+sockets listening at its name, each with the order in which it bound
+the name, and passes a call to the one bound last that still listens.
+Each socket is one task that owns its state and its end of the pair,
+with a `Handle` through which `serve` passes it requests.  A listening
+socket's task decides about each call it is passed, answers it, and
+has the table make the new socket as it makes any other.
 
 ## Where lsockemud departs from the kernel
 

@@ -4,10 +4,12 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::os::fd::OwnedFd;
 
+use rax25_wire::{Family, Kind};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 
 use super::{Handle, Host, Socket};
+use crate::ax25::Accepted;
 use crate::pair::{Cookie, Pair};
 
 const QUEUE: usize = 32;
@@ -21,21 +23,27 @@ pub(crate) struct Table {
 enum Command {
     Open { socket: Socket, reply: oneshot::Sender<io::Result<OwnedFd>> },
     Find { cookie: Cookie, reply: oneshot::Sender<Option<Handle>> },
+    Accept { accepted: Box<Accepted>, reply: oneshot::Sender<io::Result<OwnedFd>> },
 }
 
 impl Table {
     pub(crate) fn start(host: Host) -> Self {
         let (commands, received) = mpsc::channel(QUEUE);
         let (cookies, live) = watch::channel(HashSet::new());
-        tokio::spawn(Live::new(host, cookies).run(received));
+        tokio::spawn(Live::new(host, cookies, commands.downgrade()).run(received));
         Self { commands, live }
     }
 
     pub(crate) async fn open(&self, socket: Socket) -> io::Result<OwnedFd> {
         let (reply, replied) = oneshot::channel();
-        let stopped =
-            || io::Error::new(io::ErrorKind::BrokenPipe, "the table of sockets has stopped");
         self.commands.send(Command::Open { socket, reply }).await.map_err(|_| stopped())?;
+        replied.await.map_err(|_| stopped())?
+    }
+
+    pub(crate) async fn accept(&self, accepted: Accepted) -> io::Result<OwnedFd> {
+        let (reply, replied) = oneshot::channel();
+        let accept = Command::Accept { accepted: Box::new(accepted), reply };
+        self.commands.send(accept).await.map_err(|_| stopped())?;
         replied.await.map_err(|_| stopped())?
     }
 
@@ -55,11 +63,16 @@ struct Live {
     sockets: HashMap<Cookie, Handle>,
     running: JoinSet<Cookie>,
     cookies: watch::Sender<HashSet<Cookie>>,
+    commands: mpsc::WeakSender<Command>,
 }
 
 impl Live {
-    fn new(host: Host, cookies: watch::Sender<HashSet<Cookie>>) -> Self {
-        Self { host, sockets: HashMap::new(), running: JoinSet::new(), cookies }
+    fn new(
+        host: Host,
+        cookies: watch::Sender<HashSet<Cookie>>,
+        commands: mpsc::WeakSender<Command>,
+    ) -> Self {
+        Self { host, sockets: HashMap::new(), running: JoinSet::new(), cookies, commands }
     }
 
     async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
@@ -82,17 +95,38 @@ impl Live {
             Command::Find { cookie, reply } => {
                 let _ = reply.send(self.sockets.get(&cookie).cloned());
             }
+            Command::Accept { accepted, reply } => {
+                let _ = reply.send(self.accept(*accepted));
+            }
         }
     }
 
     fn open(&mut self, socket: Socket) -> io::Result<OwnedFd> {
         let Pair { cookie, ours, program } = Pair::new(socket.family(), socket.kind())?;
-        let handle = Handle::start(cookie, socket, ours, self.host.clone(), &mut self.running);
+        let (host, table) = (self.host.clone(), self.table()?);
+        let handle = Handle::start(cookie, socket, ours, host, table, &mut self.running);
+        self.entered(cookie, handle);
+        Ok(program)
+    }
+
+    fn accept(&mut self, accepted: Accepted) -> io::Result<OwnedFd> {
+        let Pair { cookie, ours, program } = Pair::new(Family::Ax25, Kind::Seqpacket)?;
+        let (host, table) = (self.host.clone(), self.table()?);
+        let handle = Handle::accepted(cookie, accepted, ours, host, table, &mut self.running);
+        self.entered(cookie, handle);
+        Ok(program)
+    }
+
+    fn table(&self) -> io::Result<Table> {
+        let commands = self.commands.upgrade().ok_or_else(stopped)?;
+        Ok(Table { commands, live: self.cookies.subscribe() })
+    }
+
+    fn entered(&mut self, cookie: Cookie, handle: Handle) {
         self.sockets.insert(cookie, handle);
         self.cookies.send_modify(|cookies| {
             cookies.insert(cookie);
         });
-        Ok(program)
     }
 
     fn closed(&mut self, cookie: Cookie) {
@@ -101,4 +135,8 @@ impl Live {
             cookies.remove(&cookie);
         });
     }
+}
+
+fn stopped() -> io::Error {
+    io::Error::new(io::ErrorKind::BrokenPipe, "the table of sockets has stopped")
 }

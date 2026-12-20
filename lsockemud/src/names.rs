@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot, watch};
-use urf::packet::{self, Dialing, Gone};
+use urf::packet::{self, Dialing, Gone, Rung};
 use urf::types::{port, station};
 use urf::wire::ax25;
 use urf::wire::calls::{Ax25, Bind};
@@ -50,11 +50,9 @@ pub(crate) enum Released<E> {
     Last(E),
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Order(u64);
 
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug)]
 pub(crate) struct Listeners<L>(BTreeMap<Order, L>);
 
@@ -103,7 +101,6 @@ impl<L> Default for Listeners<L> {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 impl<L> Listeners<L> {
     pub(crate) fn listen(&mut self, order: Order, listener: L) {
         self.0.insert(order, listener);
@@ -125,13 +122,19 @@ pub(crate) struct Handle {
 
 pub(crate) struct Lease {
     name: Name,
+    order: Order,
     commands: mpsc::UnboundedSender<Command>,
 }
 
+pub(crate) type Rings = mpsc::UnboundedReceiver<Rung<Ax25>>;
+
+struct Listener(mpsc::UnboundedSender<Rung<Ax25>>);
+
 enum Command {
-    Hold { name: Name, reply: oneshot::Sender<Result<(), Errno>> },
+    Hold { name: Name, reply: oneshot::Sender<Result<Order, Errno>> },
     Release { name: Name },
     Dial { name: Name, dial: ax25::Dial, reply: oneshot::Sender<Placed> },
+    Listen { name: Name, order: Order, listener: Listener, listening: oneshot::Sender<()> },
 }
 
 type Placed = Result<Dialing<Ax25>, packet::Error>;
@@ -139,7 +142,7 @@ type Placed = Result<Dialing<Ax25>, packet::Error>;
 impl Handle {
     pub(crate) fn start(packetd: watch::Receiver<Option<packet::Handle>>) -> Self {
         let (commands, received) = mpsc::unbounded_channel();
-        let names = Names { held: Held::default(), packetd };
+        let names = Names { held: Held::default(), packetd, holds: 0 };
         tokio::spawn(names.run(received));
         Self { commands }
     }
@@ -148,8 +151,22 @@ impl Handle {
         let (reply, replied) = oneshot::channel();
         let hold = Command::Hold { name: name.clone(), reply };
         self.commands.send(hold).map_err(|_| Errno::NETDOWN)?;
-        replied.await.map_err(|_| Errno::NETDOWN)??;
-        Ok(Lease { name, commands: self.commands.clone() })
+        let order = replied.await.map_err(|_| Errno::NETDOWN)??;
+        Ok(Lease { name, order, commands: self.commands.clone() })
+    }
+
+    pub(crate) async fn share(&self, lease: &Lease) -> Result<Lease, Errno> {
+        self.hold(lease.name.clone()).await
+    }
+
+    pub(crate) async fn listen(&self, lease: &Lease) -> Rings {
+        let (listener, rings) = mpsc::unbounded_channel();
+        let (listening, listened) = oneshot::channel();
+        let (name, order, listener) = (lease.name.clone(), lease.order, Listener(listener));
+        if self.commands.send(Command::Listen { name, order, listener, listening }).is_ok() {
+            let _ = listened.await;
+        }
+        rings
     }
 
     pub(crate) async fn dial(&self, from: Name, dial: ax25::Dial) -> Placed {
@@ -157,6 +174,12 @@ impl Handle {
         let asked = Command::Dial { name: from, dial, reply };
         self.commands.send(asked).map_err(|_| Gone::Ended)?;
         replied.await.map_err(|_| Gone::Ended)?
+    }
+}
+
+impl Listener {
+    fn ring(&self, rung: Rung<Ax25>) -> Result<(), Box<Rung<Ax25>>> {
+        self.0.send(rung).map_err(|unheard| Box::new(unheard.0))
     }
 }
 
@@ -169,6 +192,7 @@ impl Drop for Lease {
 struct Names {
     held: Held<endpoint::Handle>,
     packetd: watch::Receiver<Option<packet::Handle>>,
+    holds: u64,
 }
 
 impl Names {
@@ -176,10 +200,16 @@ impl Names {
         while let Some(command) = commands.recv().await {
             match command {
                 Command::Hold { name, reply } => {
-                    let _ = reply.send(self.hold(name).await);
+                    let held = self.hold(name).await.map(|()| self.order());
+                    let _ = reply.send(held);
                 }
                 Command::Release { name } => self.release(&name).await,
                 Command::Dial { name, dial, reply } => self.dial(&name, dial, reply),
+                Command::Listen { name, order, listener, listening } => {
+                    if let Some(endpoint) = self.held.endpoint(&name) {
+                        endpoint.listen(order, listener, listening);
+                    }
+                }
             }
         }
     }
@@ -194,6 +224,11 @@ impl Names {
         tracing::debug!("{} held at packetd", name.address);
         self.held.bound(name, endpoint::Handle::start(endpoint));
         Ok(())
+    }
+
+    fn order(&mut self) -> Order {
+        self.holds += 1;
+        Order(self.holds)
     }
 
     async fn release(&mut self, name: &Name) {

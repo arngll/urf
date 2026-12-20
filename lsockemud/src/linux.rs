@@ -150,7 +150,6 @@ impl Backlog {
         Self(Bounded::new(given.cast_unsigned()).unwrap_or(Self::MOST))
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn queue(self, waiting: u32) -> Queue {
         if waiting > self.0.get() { Queue::Full } else { Queue::Room }
     }

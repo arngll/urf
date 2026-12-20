@@ -12,6 +12,7 @@ use urf::wire::ax25::ClientPid;
 use crate::config::User;
 use crate::interfaces::Interfaces;
 use crate::names;
+use crate::pair::Charge;
 
 pub(crate) mod ax25;
 mod handle;
@@ -40,6 +41,7 @@ pub(crate) struct Host {
     pub(crate) users: Arc<[User]>,
     pub(crate) names: names::Handle,
     pub(crate) packetd: watch::Receiver<Option<urf::packet::Handle>>,
+    pub(crate) charge: Charge,
 }
 
 impl Host {

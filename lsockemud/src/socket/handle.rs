@@ -5,7 +5,7 @@ use rustix::process::Uid;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use super::{Ax25, Host, Socket, answer};
+use super::{Ax25, Host, Socket, Table, answer};
 use crate::pair::{Cookie, End, Received};
 use crate::{ax25, monitor};
 
@@ -28,10 +28,25 @@ impl Handle {
         socket: Socket,
         end: End,
         host: Host,
+        table: Table,
         running: &mut JoinSet<Cookie>,
     ) -> Self {
         let (requests, asking) = mpsc::channel(QUEUE);
-        running.spawn(run(cookie, socket, end, host, asking));
+        running.spawn(run(cookie, socket, end, host, table, asking));
+        Self { requests }
+    }
+
+    pub(crate) fn accepted(
+        cookie: Cookie,
+        accepted: ax25::Accepted,
+        end: End,
+        host: Host,
+        table: Table,
+        running: &mut JoinSet<Cookie>,
+    ) -> Self {
+        let (requests, asking) = mpsc::channel(QUEUE);
+        let socket = ax25::Socket::accepted(cookie, accepted, end, host, table);
+        running.spawn(answered(cookie, socket, asking));
         Self { requests }
     }
 
@@ -47,12 +62,13 @@ async fn run(
     socket: Socket,
     end: End,
     host: Host,
+    table: Table,
     asking: mpsc::Receiver<Asking>,
 ) -> Cookie {
     tracing::debug!("socket {cookie}: made, {socket:?}");
     match socket {
         Socket::Ax25(Ax25::Seqpacket(state)) => {
-            ax25::Socket::new(cookie, state, end, host).run(asking).await;
+            ax25::Socket::new(cookie, state, end, host, table).run(asking).await;
         }
         Socket::Packet(state) => monitor::Socket::new(cookie, state, end, host).run(asking).await,
         Socket::Ax25(Ax25::Dgram { .. } | Ax25::Raw { .. }) | Socket::Netrom | Socket::Rose => {
@@ -79,4 +95,11 @@ async fn unsupported(cookie: Cookie, mut end: End, mut asking: mpsc::Receiver<As
             },
         }
     }
+}
+
+async fn answered(cookie: Cookie, socket: ax25::Socket, asking: mpsc::Receiver<Asking>) -> Cookie {
+    tracing::debug!("socket {cookie}: made for a call that arrived");
+    socket.run(asking).await;
+    tracing::debug!("socket {cookie}: closed");
+    cookie
 }

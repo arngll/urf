@@ -2,11 +2,11 @@
 
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
-use urf::packet::{self, Arrival};
+use urf::packet::{self, Arrival, Rung};
 use urf::wire::ax25;
 use urf::wire::calls::Ax25;
 
-use super::Placed;
+use super::{Listener, Listeners, Order, Placed};
 
 pub(super) struct Handle {
     commands: mpsc::UnboundedSender<Command>,
@@ -15,6 +15,7 @@ pub(super) struct Handle {
 
 enum Command {
     Dial { dial: ax25::Dial, reply: oneshot::Sender<Placed> },
+    Listen { order: Order, listener: Listener, listening: oneshot::Sender<()> },
 }
 
 impl Handle {
@@ -28,6 +29,10 @@ impl Handle {
         let _ = self.commands.send(Command::Dial { dial, reply });
     }
 
+    pub(super) fn listen(&self, order: Order, listener: Listener, listening: oneshot::Sender<()>) {
+        let _ = self.commands.send(Command::Listen { order, listener, listening });
+    }
+
     pub(super) async fn close(self) {
         let Self { commands, task } = self;
         drop(commands);
@@ -38,6 +43,7 @@ impl Handle {
 }
 
 async fn run(mut endpoint: packet::Endpoint<Ax25>, mut commands: mpsc::UnboundedReceiver<Command>) {
+    let mut listeners = Listeners::default();
     loop {
         tokio::select! {
             command = commands.recv() => match command {
@@ -47,10 +53,18 @@ async fn run(mut endpoint: packet::Endpoint<Ax25>, mut commands: mpsc::Unbounded
                         let _ = reply.send(dialing.await);
                     });
                 }
+                Some(Command::Listen { order, listener, listening }) => {
+                    listeners.listen(order, listener);
+                    let _ = listening.send(());
+                }
                 None => break,
             },
             Some(arrival) = endpoint.next() => match arrival {
-                Arrival::Ring(rung) => rung.reject(None).await,
+                Arrival::Ring(rung) => {
+                    if let Some(unheard) = pass_on(&mut listeners, rung) {
+                        unheard.reject(None).await;
+                    }
+                }
                 Arrival::Packet(_)
                 | Arrival::Dropped(_)
                 | Arrival::PortChanged(_)
@@ -61,4 +75,17 @@ async fn run(mut endpoint: packet::Endpoint<Ax25>, mut commands: mpsc::Unbounded
         }
     }
     endpoint.close().await;
+}
+
+fn pass_on(listeners: &mut Listeners<Listener>, mut rung: Rung<Ax25>) -> Option<Rung<Ax25>> {
+    while let Some((order, listener)) = listeners.taker() {
+        match listener.ring(rung) {
+            Ok(()) => return None,
+            Err(unheard) => {
+                listeners.forget(order);
+                rung = *unheard;
+            }
+        }
+    }
+    Some(rung)
 }

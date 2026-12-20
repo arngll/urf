@@ -3,12 +3,14 @@
 use std::fmt;
 use std::io::{self, IoSlice, IoSliceMut};
 use std::mem::MaybeUninit;
+use std::num::NonZeroU32;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::sync::Arc;
 
 use bytes::Bytes;
 use rax25_wire::{Family, Kind, Name};
 use rustix::io::Errno;
+use rustix::ioctl::{Getter, Opcode};
 use rustix::net::{
     AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags,
     SendAncillaryBuffer, SendAncillaryMessage, SendFlags, SocketAddrUnix, SocketFlags, SocketType,
@@ -18,6 +20,7 @@ use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 
 const LONGEST: usize = 65_536;
+const SIOCOUTQ: Opcode = libc::TIOCOUTQ as Opcode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Cookie(u64);
@@ -41,6 +44,9 @@ pub(crate) struct Incoming {
 pub(crate) struct Outgoing {
     socket: Arc<AsyncFd<OwnedFd>>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Charge(NonZeroU32);
 
 #[derive(Debug)]
 pub(crate) enum Received {
@@ -68,17 +74,22 @@ impl fmt::Display for Cookie {
 
 impl Pair {
     pub(crate) fn new(family: Family, kind: Kind) -> io::Result<Self> {
-        let (ours, program) = rustix::net::socketpair(
-            AddressFamily::UNIX,
-            SocketType::SEQPACKET,
-            SocketFlags::CLOEXEC,
-            None,
-        )?;
+        let (ours, program) = socketpair()?;
         let cookie = Cookie::of(&program)?;
         let name = Name { family, kind, cookie: cookie.0 };
         let address = SocketAddrUnix::new_abstract_name(name.to_string().as_bytes())?;
         rustix::net::bind(&program, &address)?;
         Ok(Self { cookie, ours: End::new(ours)?, program })
+    }
+}
+
+impl Charge {
+    pub(crate) fn measure(length: usize) -> io::Result<Self> {
+        let (ours, _program) = socketpair()?;
+        send(ours.as_fd(), &vec![0; length], Some(ours.as_fd()))?;
+        let charged = unreceived(ours.as_fd())?;
+        let nothing = || io::Error::other("a message on a socket pair was charged nothing");
+        NonZeroU32::new(charged).map(Self).ok_or_else(nothing)
     }
 }
 
@@ -136,6 +147,20 @@ impl Outgoing {
     pub(crate) fn try_send(&self, data: &[u8], attached: Option<BorrowedFd<'_>>) -> io::Result<()> {
         send(self.socket.get_ref().as_fd(), data, attached)
     }
+
+    pub(crate) fn waiting(&self, charge: Charge) -> io::Result<u32> {
+        Ok(unreceived(self.socket.get_ref().as_fd())? / charge.0)
+    }
+}
+
+fn socketpair() -> io::Result<(OwnedFd, OwnedFd)> {
+    let flags = SocketFlags::CLOEXEC;
+    Ok(rustix::net::socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, flags, None)?)
+}
+
+fn unreceived(fd: BorrowedFd<'_>) -> io::Result<u32> {
+    let charged = unsafe { rustix::ioctl::ioctl(fd, Getter::<SIOCOUTQ, libc::c_int>::new()) }?;
+    Ok(charged.cast_unsigned())
 }
 
 fn receive(fd: BorrowedFd<'_>, buffer: &mut [u8]) -> io::Result<Received> {

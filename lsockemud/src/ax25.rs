@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: ISC
 
 use std::io;
+use std::os::fd::AsFd;
 
 use bytes::Bytes;
 use rax25_wire::Reply;
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot};
-use urf::packet::{self, Circuit, Closed, Dialing, Step, Writer};
+use urf::packet::{self, Circuit, Closed, Dialing, Rung, Step, Writer};
 use urf::wire::ax25::Setting;
 use urf::wire::calls::Ax25;
 
 use crate::linux;
-use crate::names::Lease;
+use crate::names::{Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
-use crate::socket::ax25::{Decision, Hold, Owed, Place, Reading, Seqpacket, Written};
-use crate::socket::{Asking, Host, failed};
+use crate::socket::ax25::{Answer, Decision, Hold, Owed, Place, Rang, Reading, Seqpacket, Written};
+use crate::socket::{Asking, Host, Table, failed};
 
 const ROOM: usize = 1;
 
@@ -23,14 +24,22 @@ pub(crate) struct Socket {
     state: Seqpacket,
     host: Host,
     end: End,
-    _lease: Option<Lease>,
+    lease: Option<Lease>,
     link: Link,
+    table: Table,
+}
+
+pub(crate) struct Accepted {
+    pub(crate) state: Seqpacket,
+    pub(crate) circuit: Circuit<Ax25>,
+    pub(crate) lease: Lease,
 }
 
 enum Link {
     Idle,
     Placing(Placing),
     Connected(Carried),
+    Listening(Rings),
 }
 
 struct Placing {
@@ -62,11 +71,30 @@ enum Event {
     Failed(Errno),
     Closed(io::Result<()>),
     Ended(Closed<Ax25>),
+    Rang(Rung<Ax25>),
 }
 
 impl Socket {
-    pub(crate) fn new(cookie: Cookie, state: Seqpacket, end: End, host: Host) -> Self {
-        Self { cookie, state, host, end, _lease: None, link: Link::Idle }
+    pub(crate) fn new(
+        cookie: Cookie,
+        state: Seqpacket,
+        end: End,
+        host: Host,
+        table: Table,
+    ) -> Self {
+        Self { cookie, state, host, end, lease: None, link: Link::Idle, table }
+    }
+
+    pub(crate) fn accepted(
+        cookie: Cookie,
+        accepted: Accepted,
+        end: End,
+        host: Host,
+        table: Table,
+    ) -> Self {
+        let Accepted { state, circuit, lease } = accepted;
+        let link = Link::Connected(Carried::new(circuit));
+        Self { cookie, state, host, end, lease: Some(lease), link, table }
     }
 
     pub(crate) async fn run(mut self, mut asking: mpsc::Receiver<Asking>) {
@@ -90,6 +118,7 @@ impl Socket {
                     tracing::debug!("socket {}: the circuit ended: {closed}", self.cookie);
                     return;
                 }
+                Event::Rang(rung) => self.rang(rung).await,
             }
         }
     }
@@ -98,7 +127,7 @@ impl Socket {
         let Asking { call, uid, reply } = asking;
         let association = self.host.association(uid);
         match self.state.decide(call, association, &self.host.interfaces) {
-            Decision::Reply(replied) | Decision::ReplyAndListen { reply: replied } => {
+            Decision::Reply(replied) => {
                 let _ = reply.send(replied);
             }
             Decision::Hold(hold) => {
@@ -123,13 +152,17 @@ impl Socket {
                 self.discard(count).await;
                 let _ = reply.send(replied);
             }
+            Decision::ReplyAndListen { reply: replied } => {
+                self.listen().await;
+                let _ = reply.send(replied);
+            }
         }
     }
 
     async fn hold(&mut self, hold: Hold) -> Reply {
         match self.host.names.hold((&hold).into()).await {
             Ok(lease) => {
-                self._lease = Some(lease);
+                self.lease = Some(lease);
                 self.state.bound(hold)
             }
             Err(errno) => failed(errno),
@@ -159,6 +192,56 @@ impl Socket {
         self.link = Link::Idle;
         let owed = self.state.failed(errno);
         self.pay(owed, waiting).await;
+    }
+
+    async fn listen(&mut self) {
+        if let Some(lease) = &self.lease {
+            self.link = Link::Listening(self.host.names.listen(lease).await);
+        }
+    }
+
+    async fn rang(&mut self, rung: Rung<Ax25>) {
+        let waiting = match self.end.outgoing.waiting(self.host.charge) {
+            Ok(waiting) => waiting,
+            Err(why) => {
+                tracing::warn!("socket {}: counting the calls waiting: {why}", self.cookie);
+                return rung.reject(None).await;
+            }
+        };
+        match self.state.rang(rung.caller(), waiting, &self.host.interfaces) {
+            Rang::Refuse => rung.reject(None).await,
+            Rang::Answer(answer) => self.accept(rung, *answer).await,
+        }
+    }
+
+    async fn accept(&mut self, mut rung: Rung<Ax25>, answer: Answer) {
+        let Answer { settings, socket, caller } = answer;
+        let Some(lease) = &self.lease else { return rung.reject(None).await };
+        let lease = match self.host.names.share(lease).await {
+            Ok(lease) => lease,
+            Err(errno) => {
+                tracing::warn!("socket {}: holding its name again: {errno}", self.cookie);
+                return rung.reject(None).await;
+            }
+        };
+        let circuit = match rung.answer(settings).await {
+            Ok(circuit) => circuit,
+            Err(why) => {
+                tracing::debug!("socket {}: answering a call: {why}", self.cookie);
+                return;
+            }
+        };
+        let accepted = Accepted { state: socket, circuit, lease };
+        let program = match self.table.accept(accepted).await {
+            Ok(program) => program,
+            Err(why) => {
+                tracing::warn!("socket {}: making a socket for a call: {why}", self.cookie);
+                return;
+            }
+        };
+        if let Err(why) = self.end.outgoing.try_send(&caller, Some(program.as_fd())) {
+            tracing::debug!("socket {}: queueing a call to be accepted: {why}", self.cookie);
+        }
     }
 
     async fn pay(&mut self, owed: Owed, waiting: Option<oneshot::Sender<Reply>>) {
@@ -199,20 +282,24 @@ impl Link {
             Self::Idle => Event::Closed(end.incoming.closed().await),
             Self::Placing(placing) => placing.next(&end.incoming).await,
             Self::Connected(carried) => carried.next(end, state).await,
+            Self::Listening(rings) => tokio::select! {
+                Some(rung) = rings.recv() => Event::Rang(rung),
+                closed = end.incoming.closed() => Event::Closed(closed),
+            },
         }
     }
 
     async fn close(self) {
         match self {
             Self::Connected(carried) => carried.close().await,
-            Self::Idle | Self::Placing(_) => {}
+            Self::Idle | Self::Placing(_) | Self::Listening(_) => {}
         }
     }
 
     fn waiting(&mut self) -> Option<oneshot::Sender<Reply>> {
         match self {
             Self::Placing(placing) => placing.waiting.take(),
-            Self::Idle | Self::Connected(_) => None,
+            Self::Idle | Self::Connected(_) | Self::Listening(_) => None,
         }
     }
 }
