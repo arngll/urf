@@ -7,14 +7,15 @@ use rax25_wire::{Call, Reply};
 use rustix::io::Errno;
 use urf::types::{port, station};
 use urf::wire::ax25::{Caller, ClientPid, Dial, Path, Setting};
+use urf::wire::calls::{Ax25, CircuitStatus};
 use urf::wire::{Conflict, Settings};
 
 use super::failed;
 use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::ax25::{
-    self, Backoff, Circuit, CircuitName, Device, Given, Own, OwnName, Pidincl, Room, SOL_AX25,
-    Slot, Sockaddr, SockoptName, Values,
+    self, Backoff, Circuit, CircuitName, DataLink, Device, Given, Info, InfoForm, Own, OwnName,
+    Pidincl, Room, SOL_AX25, Slot, Sockaddr, SockoptName, Values,
 };
 use crate::linux::{Backlog, Queue, SocketLength};
 use crate::names;
@@ -55,6 +56,7 @@ pub(crate) enum Decision {
     ReplyAndChange { reply: Reply, setting: Setting },
     ReplyAndDiscard { reply: Reply, count: u32 },
     ReplyAndListen { reply: Reply },
+    Status(InfoForm),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,7 +215,7 @@ impl Seqpacket {
                 Decision::Reply(replied(self.getsockopt(level, name, length)))
             }
             Call::Listen { backlog } => self.listen(Backlog::new(backlog)),
-            Call::Ioctl { .. } => refuse(Errno::INVAL),
+            Call::Ioctl { request, .. } => self.ioctl(request),
             Call::Shutdown { .. } | Call::SendTo { .. } => refuse(Errno::OPNOTSUPP),
         }
     }
@@ -428,6 +430,32 @@ impl Seqpacket {
             pidincl: self.pidincl,
             error: None,
         }
+    }
+
+    fn ioctl(&self, request: u64) -> Decision {
+        let form = match InfoForm::read(request) {
+            Ok(form) => form,
+            Err(errno) => return refuse(errno),
+        };
+        let data_link = match &self.link {
+            Link::Bound { state: State::Established { .. } | State::Connected { .. }, .. } => {
+                return Decision::Status(form);
+            }
+            Link::Bound { state: State::Connecting { .. }, .. } => DataLink::AwaitingConnection,
+            Link::Unbound | Link::Bound { .. } => DataLink::Disconnected,
+        };
+        Decision::Reply(done(Info::new(&self.options.values, data_link).write(form)))
+    }
+
+    pub(crate) fn circuit_info(&self, form: InfoForm, status: &CircuitStatus<Ax25>) -> Reply {
+        let effective = &status.established.effective;
+        let info = Info {
+            snd_q: status.figures.unsent,
+            paclen: effective.paclen,
+            window: effective.window,
+            ..Info::new(&self.options.values, DataLink::Connected)
+        };
+        done(info.write(form))
     }
 
     fn getsockname(&self) -> Reply {

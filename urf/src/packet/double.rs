@@ -15,7 +15,9 @@ use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status, Streaming};
 
 use crate::types::port;
+use crate::wire::State;
 use crate::wire::ax25;
+use crate::wire::calls::{Ax25, CircuitStatus, Figures};
 use crate::wire::link::{Offers, Port};
 
 type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
@@ -58,6 +60,7 @@ struct Recorded {
     watches: Vec<v1::MonitorRequest>,
     watchers: Vec<mpsc::UnboundedSender<Result<v1::MonitorEvent, Status>>>,
     refuses_raw: bool,
+    figures: Option<Figures>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -639,6 +642,38 @@ impl Recorder {
         };
         Ok(v1::SendPktReply { protocol: Some(sent) })
     }
+
+    pub fn figures_as(&self, figures: Option<Figures>) {
+        self.recorded().figures = figures;
+    }
+
+    fn circuit_stat(&self, asked: v1::CircuitStatRequest) -> Result<v1::CircuitStatReply, Status> {
+        let mut recorded = self.recorded();
+        let (Some(figures), Some(established)) = (recorded.figures, recorded.circuits_as.clone())
+        else {
+            return Err(Status::unimplemented("circuit_stat"));
+        };
+        let Some(v1::circuit_stat_request::Circuit::Ax25(circuit)) = asked.circuit else {
+            return Err(Status::invalid_argument("an AX.25 circuit"));
+        };
+        if recorded.line_at(&circuit.descriptor).is_none() {
+            let unknown =
+                crate::wire::status::refused(v1::ErrorReason::UnknownDescriptor, "no such circuit");
+            return Err(unknown);
+        }
+        let status = CircuitStatus::<Ax25> {
+            number: 0,
+            circuit: Some(circuit.try_into().map_err(|_| Status::invalid_argument("circuit"))?),
+            inbound: false,
+            attached: true,
+            state: State::Connected,
+            since: jiff::Timestamp::UNIX_EPOCH,
+            established,
+            figures,
+        };
+        let protocol = Some(v1::circuit_stat_reply::Protocol::Ax25(status.into()));
+        Ok(v1::CircuitStatReply { protocol })
+    }
 }
 
 impl Double {
@@ -668,6 +703,13 @@ impl Double {
         asked: v1::MonitorRequest,
     ) -> Result<Response<Events<v1::MonitorEvent>>, Status> {
         Ok(Response::new(self.recorder("monitor")?.watch(asked)))
+    }
+
+    fn stating(
+        &self,
+        asked: v1::CircuitStatRequest,
+    ) -> Result<Response<v1::CircuitStatReply>, Status> {
+        Ok(Response::new(self.recorder("circuit_stat")?.circuit_stat(asked)?))
     }
 
     pub fn recording() -> (Self, Recorder) {
@@ -768,9 +810,9 @@ impl Packet for Double {
 
     async fn circuit_stat(
         &self,
-        _: Request<v1::CircuitStatRequest>,
+        request: Request<v1::CircuitStatRequest>,
     ) -> Result<Response<v1::CircuitStatReply>, Status> {
-        Err(self.refuses("circuit_stat"))
+        self.stating(request.into_inner())
     }
 }
 

@@ -47,6 +47,12 @@ const WINDOW_MOD128: u32 = 63;
 const PACLEN_LEAST: u32 = 16;
 const MINUTE: u64 = 60;
 
+const SIOCPROTOPRIVATE: u64 = 0x89e0;
+const SIOCAX25GETINFOOLD: u64 = SIOCPROTOPRIVATE + 9;
+const SIOCAX25GETINFO: u64 = SIOCPROTOPRIVATE + 13;
+const INFO_DEPRECATED_WORDS: usize = 13;
+const UNREPORTED: u32 = 0;
+
 const DEFAULTS: Values = Values {
     window: Window(Bounded::new(2).unwrap()),
     t1: Seconds(NonZeroU32::new(10).unwrap()),
@@ -300,6 +306,32 @@ pub(crate) struct Values {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Room(usize);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InfoForm {
+    Present,
+    Deprecated,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DataLink {
+    Disconnected = 0,
+    AwaitingConnection = 1,
+    Connected = 3,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Info {
+    pub(crate) n2: u32,
+    pub(crate) t1: u32,
+    pub(crate) t2: u32,
+    pub(crate) t3: u32,
+    pub(crate) idle: u32,
+    pub(crate) data_link: DataLink,
+    pub(crate) snd_q: u32,
+    pub(crate) paclen: u32,
+    pub(crate) window: u32,
+}
+
 impl SockoptName {
     pub(crate) fn read(number: i32) -> Result<Self, Errno> {
         let named = NAMES.iter().find(|(known, _)| *known == number);
@@ -523,6 +555,61 @@ impl Room {
             return Err(Errno::FAULT);
         }
         Ok(Self(length as usize))
+    }
+}
+
+impl InfoForm {
+    pub(crate) fn read(request: u64) -> Result<Self, Errno> {
+        match request {
+            SIOCAX25GETINFO => Ok(Self::Present),
+            SIOCAX25GETINFOOLD => Ok(Self::Deprecated),
+            _ => Err(Errno::INVAL),
+        }
+    }
+}
+
+impl Info {
+    pub(crate) fn new(values: &Values, data_link: DataLink) -> Self {
+        Self {
+            n2: values.n2.get(),
+            t1: values.t1.0.get(),
+            t2: values.t2.0.get(),
+            t3: values.t3.0.get(),
+            idle: values.idle.0,
+            data_link,
+            snd_q: 0,
+            paclen: 0,
+            window: 0,
+        }
+    }
+
+    pub(crate) fn write(&self, form: InfoForm) -> Vec<u8> {
+        let words = [
+            self.n2,
+            UNREPORTED,
+            self.t1,
+            UNREPORTED,
+            self.t2,
+            UNREPORTED,
+            self.t3,
+            UNREPORTED,
+            self.idle,
+            UNREPORTED,
+            self.data_link as u32,
+            UNREPORTED,
+            self.snd_q,
+            UNREPORTED,
+            UNREPORTED,
+            UNREPORTED,
+            UNREPORTED,
+            self.paclen,
+            self.window,
+        ];
+        let words = match form {
+            InfoForm::Present => &words[..],
+            InfoForm::Deprecated => &words[..INFO_DEPRECATED_WORDS],
+        };
+        words.iter().flat_map(|word| word.to_ne_bytes()).collect()
     }
 }
 

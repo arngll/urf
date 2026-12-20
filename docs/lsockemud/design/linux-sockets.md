@@ -733,6 +733,11 @@ has the table make the new socket as it makes any other.
   count of retries, for the three sequence numbers and for what waits
   to be read, none of which packet.v1 reports; the kernel's state 2,
   awaiting release, and state 4, timer recovery, are never reported.
+  Before a call connects it reports 0 for the window and the paclen,
+  which lsockemud takes from the circuit, where the kernel reported
+  the socket's own.  A connected socket's answer asks packetd for the
+  circuit's status each time, and fails with the `errno` packetd's
+  refusal maps to.
 * A `write` longer than the interface's MTU is cut into packets no
   longer than the circuit's largest, where the kernel refused it with
   `EMSGSIZE`; one longer than 65536 octets ends the socket.

@@ -12,6 +12,7 @@ use urf::wire::ax25::Setting;
 use urf::wire::calls::Ax25;
 
 use crate::linux;
+use crate::linux::ax25::InfoForm;
 use crate::names::{Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
 use crate::socket::ax25::{Answer, Decision, Hold, Owed, Place, Rang, Reading, Seqpacket, Written};
@@ -156,6 +157,9 @@ impl Socket {
                 self.listen().await;
                 let _ = reply.send(replied);
             }
+            Decision::Status(form) => {
+                let _ = reply.send(self.status(form).await);
+            }
         }
     }
 
@@ -192,6 +196,14 @@ impl Socket {
         self.link = Link::Idle;
         let owed = self.state.failed(errno);
         self.pay(owed, waiting).await;
+    }
+
+    async fn status(&mut self, form: InfoForm) -> Reply {
+        let Link::Connected(carried) = &self.link else { return failed(Errno::NOTCONN) };
+        match carried.circuit.status().await {
+            Ok(status) => self.state.circuit_info(form, &status),
+            Err(why) => failed(linux::ax25::error(&why)),
+        }
     }
 
     async fn listen(&mut self) {
