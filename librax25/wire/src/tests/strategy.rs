@@ -23,11 +23,11 @@ pub(crate) fn any_name() -> impl Strategy<Value = Name> {
     })
 }
 
-fn bytes() -> impl Strategy<Value = &'static [u8]> {
-    vec(any::<u8>(), 0..48).prop_map(|bytes| &*bytes.leak())
+fn bytes() -> impl Strategy<Value = Vec<u8>> {
+    vec(any::<u8>(), 0..48)
 }
 
-fn any_fixed_call() -> impl Strategy<Value = Call<'static>> {
+fn any_fixed_call() -> impl Strategy<Value = Call> {
     prop_oneof![
         any::<u32>().prop_map(|count| Call::Filled { count }),
         any::<i32>().prop_map(|backlog| Call::Listen { backlog }),
@@ -42,7 +42,7 @@ fn any_fixed_call() -> impl Strategy<Value = Call<'static>> {
     ]
 }
 
-fn any_carrying_call() -> impl Strategy<Value = Call<'static>> {
+fn any_carrying_call() -> impl Strategy<Value = Call> {
     prop_oneof![
         bytes().prop_map(|address| Call::Bind { address }),
         (any::<bool>(), bytes())
@@ -61,7 +61,7 @@ fn any_carrying_call() -> impl Strategy<Value = Call<'static>> {
     ]
 }
 
-pub(crate) fn any_request() -> impl Strategy<Value = Request<'static>> {
+pub(crate) fn any_request() -> impl Strategy<Value = Request> {
     prop_oneof![
         any::<(i32, i32, i32)>().prop_map(|(domain, kind, protocol)| Request::Socket {
             domain,
@@ -76,7 +76,7 @@ pub(crate) fn any_request() -> impl Strategy<Value = Request<'static>> {
     ]
 }
 
-pub(crate) fn any_reply() -> impl Strategy<Value = Reply<'static>> {
+pub(crate) fn any_reply() -> impl Strategy<Value = Reply> {
     prop_oneof![
         (any::<i64>(), bytes()).prop_map(|(result, data)| Reply::Done { result, data }),
         any::<i32>().prop_map(|errno| Reply::Failed { errno }),

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use bytes::Bytes;
-use rax25_wire::{Family, Kind, Reply, Request};
+use rax25_wire::{Call, Family, Kind, Reply};
 use rustix::io::Errno;
 
 use super::*;
@@ -197,85 +196,20 @@ fn a_family_not_ours_is_eafnosupport() {
     );
 }
 
-fn read(request: rax25_wire::Call<'_>) -> Call {
-    let message = Bytes::from(Request::Call(request).write());
-    let Ok(Request::Call(call)) = Request::read(&message) else {
-        panic!("{request:?} does not read back");
-    };
-    Call::new(call, &message)
-}
-
-#[test]
-fn a_call_read_from_a_message_holds_what_the_message_carried() {
-    let cases = [
-        (
-            rax25_wire::Call::Bind { address: b"\x03\x00" },
-            Call::Bind { address: Bytes::from_static(b"\x03\x00") },
-        ),
-        (
-            rax25_wire::Call::Connect { nonblocking: true, address: b"\x03\x01" },
-            Call::Connect { nonblocking: true, address: Bytes::from_static(b"\x03\x01") },
-        ),
-        (rax25_wire::Call::Filled { count: 3 }, Call::Filled { count: 3 }),
-        (rax25_wire::Call::Listen { backlog: 5 }, Call::Listen { backlog: 5 }),
-        (rax25_wire::Call::GetSockName, Call::GetSockName),
-        (rax25_wire::Call::GetPeerName, Call::GetPeerName),
-        (
-            rax25_wire::Call::SetSockOpt { level: 257, name: 1, value: &[4, 0, 0, 0] },
-            Call::SetSockOpt { level: 257, name: 1, value: Bytes::from_static(&[4, 0, 0, 0]) },
-        ),
-        (
-            rax25_wire::Call::GetSockOpt { level: 257, name: 1, length: 4 },
-            Call::GetSockOpt { level: 257, name: 1, length: 4 },
-        ),
-        (
-            rax25_wire::Call::Ioctl { request: 0x89e9, argument: &[7] },
-            Call::Ioctl { request: 0x89e9, argument: Bytes::from_static(&[7]) },
-        ),
-        (rax25_wire::Call::Shutdown { how: 2 }, Call::Shutdown { how: 2 }),
-        (
-            rax25_wire::Call::SendTo { flags: 0x40, address: b"\x03\x00", payload: b"hi" },
-            Call::SendTo {
-                flags: 0x40,
-                address: Bytes::from_static(b"\x03\x00"),
-                payload: Bytes::from_static(b"hi"),
-            },
-        ),
-    ];
-    for (request, expected) in cases {
-        assert_eq!(read(request), expected, "{request:?}");
-    }
-}
-
-#[test]
-fn a_call_shares_the_octets_of_its_message_and_copies_none() {
-    let message = Bytes::from_static(&[1, 12, 0x40, 0, 0, 0, 2, 0, 0, 0, 3, 0, b'h', b'i']);
-    let Ok(Request::Call(call)) = Request::read(&message) else { panic!("not a call") };
-    let Call::SendTo { address, payload, .. } = Call::new(call, &message) else {
-        panic!("not sendto");
-    };
-    assert_eq!(address.as_ptr(), message[10..].as_ptr());
-    assert_eq!(payload.as_ptr(), message[12..].as_ptr());
-}
-
 #[test]
 fn a_socket_answers_every_call_with_eopnotsupp_for_now() {
     let calls = [
-        Call::Bind { address: Bytes::from_static(b"\x03\x00") },
-        Call::Connect { nonblocking: true, address: Bytes::from_static(b"\x03\x00") },
+        Call::Bind { address: b"\x03\x00".to_vec() },
+        Call::Connect { nonblocking: true, address: b"\x03\x00".to_vec() },
         Call::Filled { count: 3 },
         Call::Listen { backlog: 5 },
         Call::GetSockName,
         Call::GetPeerName,
-        Call::SetSockOpt { level: 257, name: 1, value: Bytes::from_static(&[4, 0, 0, 0]) },
+        Call::SetSockOpt { level: 257, name: 1, value: vec![4, 0, 0, 0] },
         Call::GetSockOpt { level: 257, name: 1, length: 4 },
-        Call::Ioctl { request: 0x89e9, argument: Bytes::new() },
+        Call::Ioctl { request: 0x89e9, argument: Vec::new() },
         Call::Shutdown { how: 2 },
-        Call::SendTo {
-            flags: 0,
-            address: Bytes::from_static(b"\x03\x00"),
-            payload: Bytes::from_static(b"hi"),
-        },
+        Call::SendTo { flags: 0, address: b"\x03\x00".to_vec(), payload: b"hi".to_vec() },
     ];
     for call in calls {
         assert_eq!(answer(&call), Reply::Failed { errno: 95 }, "{call:?}");

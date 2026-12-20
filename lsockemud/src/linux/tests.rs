@@ -127,16 +127,32 @@ fn a_hardware_address_leaves_the_octets_after_it_as_the_program_gave_them() {
     assert_eq!(written.as_bytes(), expected);
 }
 
-#[test]
-fn the_flags_of_an_interface_up_are_iff_up_and_iff_running() {
-    let written = ifreq([0xff; 40]).with_flags(State::Up);
-    assert_eq!(written.as_bytes()[16..20], [0x41, 0x00, 0xff, 0xff]);
+fn links() -> [Link; 3] {
+    [
+        Link::Ax25 { port: port::Name::parse("vhf").unwrap(), id: id("KZ2X-1") },
+        Link::Netrom { id: id("KZ2X-2"), alias: None },
+        Link::Rose { address: rose::Address::parse_str("3100123456").unwrap() },
+    ]
 }
 
 #[test]
-fn the_flags_of_an_interface_down_are_none() {
-    let written = ifreq([0xff; 40]).with_flags(State::Down);
-    assert_eq!(written.as_bytes()[16..20], [0x00, 0x00, 0xff, 0xff]);
+fn an_interface_down_has_the_flags_the_kernel_gave_its_device() {
+    let [ax25, netrom, rose] = links();
+    let down = [flags(&ax25, State::Down), flags(&netrom, State::Down), flags(&rose, State::Down)];
+    assert_eq!(down, [0x1002, 0x0080, 0x0080]);
+}
+
+#[test]
+fn an_interface_up_adds_iff_up_and_iff_running() {
+    let [ax25, netrom, rose] = links();
+    let up = [flags(&ax25, State::Up), flags(&netrom, State::Up), flags(&rose, State::Up)];
+    assert_eq!(up, [0x1043, 0x00c1, 0x00c1]);
+}
+
+#[test]
+fn flags_are_written_as_the_short_at_the_start_of_the_union() {
+    let written = ifreq([0xff; 40]).with_flags(0x1043);
+    assert_eq!(written.as_bytes()[16..20], [0x43, 0x10, 0xff, 0xff]);
 }
 
 #[test]
@@ -171,12 +187,9 @@ fn an_mtu_is_written_as_the_int_at_the_start_of_the_union() {
 }
 
 #[test]
-fn each_family_has_the_mtu_of_its_header() {
-    let vhf = port::Name::parse("vhf").unwrap();
-    let ax25 = Link::Ax25 { port: vhf, id: id("KZ2X-1") };
-    let netrom = Link::Netrom { id: id("KZ2X-2"), alias: None };
-    let rose = Link::Rose { address: rose::Address::parse_str("3100123456").unwrap() };
-    assert_eq!([mtu(&ax25), mtu(&netrom), mtu(&rose)], [256, 236, 251]);
+fn each_family_has_the_mtu_the_kernel_gave_its_device() {
+    let [ax25, netrom, rose] = links();
+    assert_eq!([mtu(&ax25), mtu(&netrom), mtu(&rose)], [256, 236, 249]);
 }
 
 #[test]

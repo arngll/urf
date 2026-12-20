@@ -7,7 +7,7 @@ use super::KZ2X_1;
 use super::strategy::{self, any_request};
 use crate::{Call, Error, Request};
 
-fn assert_wire(request: Request<'_>, message: &[u8]) {
+fn assert_wire(request: Request, message: &[u8]) {
     assert_eq!(request.write(), message);
     assert_eq!(Request::read(message), Ok(request));
 }
@@ -21,15 +21,15 @@ fn socket_carries_the_domain_the_type_with_its_flags_and_the_protocol() {
 
 #[test]
 fn bind_carries_the_address_as_the_rest_of_the_message() {
-    let request = Request::Call(Call::Bind { address: KZ2X_1 });
+    let request = Request::Call(Call::Bind { address: KZ2X_1.to_vec() });
     assert_wire(request, &[&[1, 2], KZ2X_1].concat());
 }
 
 #[test]
 fn connect_carries_whether_it_is_nonblocking_then_the_address() {
-    let blocking = Request::Call(Call::Connect { nonblocking: false, address: KZ2X_1 });
+    let blocking = Request::Call(Call::Connect { nonblocking: false, address: KZ2X_1.to_vec() });
     assert_wire(blocking, &[&[1, 3, 0], KZ2X_1].concat());
-    let nonblocking = Request::Call(Call::Connect { nonblocking: true, address: KZ2X_1 });
+    let nonblocking = Request::Call(Call::Connect { nonblocking: true, address: KZ2X_1.to_vec() });
     assert_wire(nonblocking, &[&[1, 3, 1], KZ2X_1].concat());
 }
 
@@ -52,7 +52,7 @@ fn getsockname_and_getpeername_carry_nothing() {
 
 #[test]
 fn setsockopt_carries_the_level_the_name_then_the_value() {
-    let request = Request::Call(Call::SetSockOpt { level: 257, name: 1, value: &[4, 0, 0, 0] });
+    let request = Request::Call(Call::SetSockOpt { level: 257, name: 1, value: vec![4, 0, 0, 0] });
     let message = [1, 8, 0x01, 0x01, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0];
     assert_wire(request, &message);
 }
@@ -66,7 +66,7 @@ fn getsockopt_carries_the_level_the_name_and_the_length() {
 
 #[test]
 fn ioctl_carries_the_request_then_the_argument() {
-    let request = Request::Call(Call::Ioctl { request: 0x89e0, argument: KZ2X_1 });
+    let request = Request::Call(Call::Ioctl { request: 0x89e0, argument: KZ2X_1.to_vec() });
     let message = [&[1, 10, 0xe0, 0x89, 0, 0, 0, 0, 0, 0], KZ2X_1].concat();
     assert_wire(request, &message);
 }
@@ -78,14 +78,18 @@ fn shutdown_carries_how() {
 
 #[test]
 fn sendto_carries_the_flags_the_address_after_its_length_then_the_payload() {
-    let request = Request::Call(Call::SendTo { flags: 0x40, address: KZ2X_1, payload: b"hi" });
+    let request = Request::Call(Call::SendTo {
+        flags: 0x40,
+        address: KZ2X_1.to_vec(),
+        payload: b"hi".to_vec(),
+    });
     let message = [&[1, 12, 0x40, 0, 0, 0, 16, 0, 0, 0], KZ2X_1, b"hi"].concat();
     assert_wire(request, &message);
 }
 
 #[test]
 fn open_carries_the_path() {
-    let request = Request::Open { path: b"/proc/net/nr_nodes" };
+    let request = Request::Open { path: b"/proc/net/nr_nodes".to_vec() };
     assert_wire(request, &[&[1, 13], &b"/proc/net/nr_nodes"[..]].concat());
 }
 
@@ -95,7 +99,7 @@ fn interface_carries_the_request_then_the_argument_and_no_socket() {
         b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ];
-    let request = Request::Interface { request: 0x8927, argument: &ifreq };
+    let request = Request::Interface { request: 0x8927, argument: ifreq.to_vec() };
     let message = [
         1, 14, 0x27, 0x89, 0, 0, 0, 0, 0, 0, b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

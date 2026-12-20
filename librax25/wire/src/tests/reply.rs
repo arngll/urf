@@ -7,24 +7,24 @@ use super::KZ2X_1;
 use super::strategy::{self, any_reply};
 use crate::{Error, Reply};
 
-fn assert_wire(reply: Reply<'_>, message: &[u8]) {
+fn assert_wire(reply: Reply, message: &[u8]) {
     assert_eq!(reply.write(), message);
     assert_eq!(Reply::read(message), Ok(reply));
 }
 
 #[test]
 fn done_carries_the_result_then_the_data() {
-    let empty = Reply::Done { result: 0, data: &[] };
+    let empty = Reply::Done { result: 0, data: Vec::new() };
     assert_wire(empty, &[1, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
-    let uid = Reply::Done { result: 1000, data: &[] };
+    let uid = Reply::Done { result: 1000, data: Vec::new() };
     assert_wire(uid, &[1, 1, 0xe8, 0x03, 0, 0, 0, 0, 0, 0]);
-    let address = Reply::Done { result: 0, data: KZ2X_1 };
+    let address = Reply::Done { result: 0, data: KZ2X_1.to_vec() };
     assert_wire(address, &[&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0], KZ2X_1].concat());
 }
 
 #[test]
 fn done_carries_a_negative_result() {
-    let reply = Reply::Done { result: -2, data: &[] };
+    let reply = Reply::Done { result: -2, data: Vec::new() };
     let message = [1, 1, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
     assert_wire(reply, &message);
 }
