@@ -9,6 +9,7 @@ use crate::build;
 
 #[derive(Debug, Clone, Copy)]
 pub enum Linking {
+    Without,
     Linked,
     Preloaded,
     Static,
@@ -31,6 +32,7 @@ impl Program {
         cc.args(["-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-o"]);
         cc.arg(&executable).arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/c").join(source));
         let preload = match linking {
+            Linking::Without => None,
             Linking::Linked => {
                 cc.arg("-L").arg(library).arg("-lrax25");
                 cc.arg(format!("-Wl,-rpath,{}", library.display()));

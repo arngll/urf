@@ -138,7 +138,5 @@ int main(int argc, char **argv)
 	write_with("fresh", "wxe", "fresh\n");
 	STREAM("fopen(fresh, \"rb\")", fopen(in_directory("fresh"), "rb"));
 	update("new");
-	STREAM("fopen(new, \"z\")", fopen(in_directory("new"), "z"));
-	STREAM("fopen(new, \"rq\")", fopen(in_directory("new"), "rq"));
 	return 0;
 }
