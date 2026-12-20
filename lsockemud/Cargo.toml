@@ -19,10 +19,9 @@ kdl.workspace = true
 libc.workspace = true
 rax25-wire = { path = "../librax25/wire" }
 rustix = { workspace = true, features = ["event", "net", "process"] }
-self_cell.workspace = true
 tokio = { workspace = true, features = ["full"] }
 tracing.workspace = true
-urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api", "kdl"] }
+urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api", "kdl", "retry"] }
 
 [dev-dependencies]
 rustix = { workspace = true, features = ["pipe"] }

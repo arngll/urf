@@ -236,7 +236,7 @@ async fn a_request_of_another_version_is_eproto() {
     let lsockemud = lsockemud().await;
     let answer =
         exchange(&lsockemud.path, vec![2, 1, 3, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0], None).await;
-    assert_eq!(answer.data, [1, 2, 71, 0, 0, 0]);
+    assert_eq!(answer.data, &[1, 2, 71, 0, 0, 0][..]);
     assert!(answer.attached.is_none());
 }
 

@@ -4,19 +4,23 @@ use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
+use std::time::Duration;
 
-use rax25_wire::{Name, Reply, Request};
+use rax25_wire::{Reply, Request};
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 use tokio::sync::watch;
 use urf::packet;
+use urf::retry::Backoff;
 
-use crate::pair::{End, Message, Received};
-use crate::socket::{Asked, Socket, Table, failed};
+use crate::pair::{Cookie, End, Message, Received};
+use crate::socket::{Call, Socket, Table, failed};
 
 const BACKLOG: i32 = 64;
+const FIRST_WAIT: Duration = Duration::from_millis(10);
+const LONGEST_WAIT: Duration = Duration::from_secs(1);
 
 pub(crate) fn attach(daemon: &urf::dial::Address) -> watch::Receiver<Option<packet::Handle>> {
     let (attached, packetd) = watch::channel(None);
@@ -84,15 +88,10 @@ struct Answer {
     attached: Option<OwnedFd>,
 }
 
-enum Route {
-    Socket { domain: i32, kind: i32, protocol: i32 },
-    Open,
-    About,
-}
-
 impl Service {
     async fn accept(self, listener: AsyncFd<OwnedFd>) {
         let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
+        let mut backoff = Backoff::doubling(FIRST_WAIT, LONGEST_WAIT);
         loop {
             let accepted = listener
                 .async_io(Interest::READABLE, |fd| Ok(rustix::net::accept_with(fd, flags)?))
@@ -100,9 +99,13 @@ impl Service {
                 .and_then(End::new);
             match accepted {
                 Ok(connection) => {
+                    backoff.reset();
                     tokio::spawn(self.clone().exchange(connection));
                 }
-                Err(why) => tracing::warn!("accepting a connection: {why}"),
+                Err(why) => {
+                    tracing::warn!("accepting a connection: {why}");
+                    tokio::time::sleep(backoff.wait()).await;
+                }
             }
         }
     }
@@ -121,14 +124,14 @@ impl Service {
 
     async fn answer(&self, message: Message) -> Answer {
         let Message { data, attached } = message;
-        let asked = match Asked::read(data) {
-            Ok(asked) => asked,
-            Err(error) => return Answer::failed(refusal(error)),
-        };
-        match route(asked.request()) {
-            Route::Socket { domain, kind, protocol } => self.create(domain, kind, protocol).await,
-            Route::Open => Answer::failed(Errno::NOENT),
-            Route::About => Answer::replied(self.about(asked, attached).await),
+        let Ok(request) = Request::read(&data) else { return Answer::failed(Errno::PROTO) };
+        match request {
+            Request::Socket { domain, kind, protocol } => self.create(domain, kind, protocol).await,
+            Request::Open { .. } => Answer::failed(Errno::NOENT),
+            Request::Interface { .. } => Answer::failed(Errno::NODEV),
+            Request::Call(call) => {
+                Answer::replied(self.about(Call::new(call, &data), attached).await)
+            }
         }
     }
 
@@ -148,11 +151,14 @@ impl Service {
         }
     }
 
-    async fn about(&self, asked: Asked, attached: Option<OwnedFd>) -> Reply<'static> {
+    async fn about(&self, call: Call, attached: Option<OwnedFd>) -> Reply<'static> {
         let Some(presented) = attached else { return failed(Errno::NOTSOCK) };
-        let Some(name) = name_of(&presented) else { return failed(Errno::NOTCONN) };
-        let Some(handle) = self.table.find(name).await else { return failed(Errno::NOTCONN) };
-        handle.ask(asked).await.unwrap_or_else(|| failed(Errno::NOTCONN))
+        let cookie = match Cookie::of(&presented) {
+            Ok(cookie) => cookie,
+            Err(errno) => return failed(errno),
+        };
+        let Some(handle) = self.table.find(cookie).await else { return failed(Errno::NOTCONN) };
+        handle.ask(call).await.unwrap_or_else(|| failed(Errno::NOTCONN))
     }
 }
 
@@ -164,31 +170,6 @@ impl Answer {
     fn failed(errno: Errno) -> Self {
         Self::replied(failed(errno))
     }
-}
-
-fn route(request: &Request<'_>) -> Route {
-    match *request {
-        Request::Socket { domain, kind, protocol } => Route::Socket { domain, kind, protocol },
-        Request::Open { .. } => Route::Open,
-        Request::Interface { .. } | Request::Call(_) => Route::About,
-    }
-}
-
-fn refusal(error: rax25_wire::Error) -> Errno {
-    match error {
-        rax25_wire::Error::Truncated
-        | rax25_wire::Error::Version(_)
-        | rax25_wire::Error::Operation(_)
-        | rax25_wire::Error::Reply(_)
-        | rax25_wire::Error::Bool(_)
-        | rax25_wire::Error::Trailing(_) => Errno::PROTO,
-    }
-}
-
-fn name_of(socket: &OwnedFd) -> Option<Name> {
-    let address = rustix::net::getsockname(socket).ok()?;
-    let address = SocketAddrUnix::try_from(address).ok()?;
-    Name::read(address.abstract_name()?).ok()
 }
 
 #[cfg(test)]

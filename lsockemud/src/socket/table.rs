@@ -4,31 +4,30 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::os::fd::OwnedFd;
 
-use rax25_wire::Name;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 
 use super::{Handle, Socket};
-use crate::pair::Pair;
+use crate::pair::{Cookie, Pair};
 
 const QUEUE: usize = 32;
 
 #[derive(Clone)]
 pub(crate) struct Table {
     commands: mpsc::Sender<Command>,
-    live: watch::Receiver<HashSet<Name>>,
+    live: watch::Receiver<HashSet<Cookie>>,
 }
 
 enum Command {
     Open { socket: Socket, reply: oneshot::Sender<io::Result<OwnedFd>> },
-    Find { name: Name, reply: oneshot::Sender<Option<Handle>> },
+    Find { cookie: Cookie, reply: oneshot::Sender<Option<Handle>> },
 }
 
 impl Table {
     pub(crate) fn start() -> Self {
         let (commands, received) = mpsc::channel(QUEUE);
-        let (names, live) = watch::channel(HashSet::new());
-        tokio::spawn(Live::new(names).run(received));
+        let (cookies, live) = watch::channel(HashSet::new());
+        tokio::spawn(Live::new(cookies).run(received));
         Self { commands, live }
     }
 
@@ -40,33 +39,32 @@ impl Table {
         replied.await.map_err(|_| stopped())?
     }
 
-    pub(crate) async fn find(&self, name: Name) -> Option<Handle> {
+    pub(crate) async fn find(&self, cookie: Cookie) -> Option<Handle> {
         let (reply, replied) = oneshot::channel();
-        self.commands.send(Command::Find { name, reply }).await.ok()?;
+        self.commands.send(Command::Find { cookie, reply }).await.ok()?;
         replied.await.ok()?
     }
 
-    pub(crate) fn live(&self) -> watch::Receiver<HashSet<Name>> {
+    pub(crate) fn live(&self) -> watch::Receiver<HashSet<Cookie>> {
         self.live.clone()
     }
 }
 
 struct Live {
-    next: u64,
-    sockets: HashMap<Name, Handle>,
-    running: JoinSet<Name>,
-    names: watch::Sender<HashSet<Name>>,
+    sockets: HashMap<Cookie, Handle>,
+    running: JoinSet<Cookie>,
+    cookies: watch::Sender<HashSet<Cookie>>,
 }
 
 impl Live {
-    fn new(names: watch::Sender<HashSet<Name>>) -> Self {
-        Self { next: 1, sockets: HashMap::new(), running: JoinSet::new(), names }
+    fn new(cookies: watch::Sender<HashSet<Cookie>>) -> Self {
+        Self { sockets: HashMap::new(), running: JoinSet::new(), cookies }
     }
 
     async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
         loop {
             tokio::select! {
-                Some(Ok(name)) = self.running.join_next() => self.closed(name),
+                Some(Ok(cookie)) = self.running.join_next() => self.closed(cookie),
                 command = commands.recv() => match command {
                     Some(command) => self.obey(command),
                     None => break,
@@ -80,37 +78,26 @@ impl Live {
             Command::Open { socket, reply } => {
                 let _ = reply.send(self.open(socket));
             }
-            Command::Find { name, reply } => {
-                let _ = reply.send(self.sockets.get(&name).cloned());
+            Command::Find { cookie, reply } => {
+                let _ = reply.send(self.sockets.get(&cookie).cloned());
             }
         }
     }
 
     fn open(&mut self, socket: Socket) -> io::Result<OwnedFd> {
-        let Pair { name, ours, program } = self.pair(socket)?;
-        let handle = Handle::start(name, socket, ours, &mut self.running);
-        self.sockets.insert(name, handle);
-        self.names.send_modify(|names| {
-            names.insert(name);
+        let Pair { cookie, ours, program } = Pair::new(socket.family, socket.kind)?;
+        let handle = Handle::start(cookie, socket, ours, &mut self.running);
+        self.sockets.insert(cookie, handle);
+        self.cookies.send_modify(|cookies| {
+            cookies.insert(cookie);
         });
         Ok(program)
     }
 
-    fn pair(&mut self, socket: Socket) -> io::Result<Pair> {
-        loop {
-            let name = socket.named(self.next);
-            self.next += 1;
-            match Pair::new(name) {
-                Err(why) if why.kind() == io::ErrorKind::AddrInUse => {}
-                made => return made,
-            }
-        }
-    }
-
-    fn closed(&mut self, name: Name) {
-        self.sockets.remove(&name);
-        self.names.send_modify(|names| {
-            names.remove(&name);
+    fn closed(&mut self, cookie: Cookie) {
+        self.sockets.remove(&cookie);
+        self.cookies.send_modify(|cookies| {
+            cookies.remove(&cookie);
         });
     }
 }

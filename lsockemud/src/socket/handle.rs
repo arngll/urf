@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-use rax25_wire::{Name, Reply};
+use rax25_wire::Reply;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use super::{Asked, Socket, answer};
-use crate::pair::{End, Received};
+use super::{Call, Socket, answer};
+use crate::pair::{Cookie, End, Received};
 
 const QUEUE: usize = 8;
 
@@ -15,41 +15,51 @@ pub(crate) struct Handle {
 }
 
 struct Asking {
-    asked: Asked,
+    call: Call,
     reply: oneshot::Sender<Reply<'static>>,
 }
 
 impl Handle {
-    pub(crate) fn start(name: Name, socket: Socket, end: End, running: &mut JoinSet<Name>) -> Self {
+    pub(crate) fn start(
+        cookie: Cookie,
+        socket: Socket,
+        end: End,
+        running: &mut JoinSet<Cookie>,
+    ) -> Self {
         let (requests, asking) = mpsc::channel(QUEUE);
-        running.spawn(run(name, socket, end, asking));
+        running.spawn(run(cookie, socket, end, asking));
         Self { requests }
     }
 
-    pub(crate) async fn ask(&self, asked: Asked) -> Option<Reply<'static>> {
+    pub(crate) async fn ask(&self, call: Call) -> Option<Reply<'static>> {
         let (reply, replied) = oneshot::channel();
-        self.requests.send(Asking { asked, reply }).await.ok()?;
+        self.requests.send(Asking { call, reply }).await.ok()?;
         replied.await.ok()
     }
 }
 
-async fn run(name: Name, socket: Socket, end: End, mut asking: mpsc::Receiver<Asking>) -> Name {
-    tracing::debug!("{name}: made, protocol {:?}", socket.protocol);
+async fn run(
+    cookie: Cookie,
+    socket: Socket,
+    end: End,
+    mut asking: mpsc::Receiver<Asking>,
+) -> Cookie {
+    tracing::debug!("socket {cookie}: made, {socket:?}");
     loop {
         tokio::select! {
-            Some(Asking { asked, reply }) = asking.recv() => {
-                let _ = reply.send(answer(asked.request()));
+            Some(Asking { call, reply }) = asking.recv() => {
+                let _ = reply.send(answer(&call));
             }
             received = end.receive() => match received {
                 Ok(Received::Message(_)) => {}
                 Ok(Received::Closed) => break,
                 Err(why) => {
-                    tracing::warn!("{name}: {why}");
+                    tracing::warn!("socket {cookie}: {why}");
                     break;
                 }
             },
         }
     }
-    tracing::debug!("{name}: closed");
-    name
+    tracing::debug!("socket {cookie}: closed");
+    cookie
 }
