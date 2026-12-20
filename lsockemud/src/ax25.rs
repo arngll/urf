@@ -247,7 +247,7 @@ impl Carried {
                 from = from_program(&self.upward, incoming) => match from.received {
                     Ok(Received::Message(message)) => {
                         if let Written::Send(packet) = state.written(message.data) {
-                            from.room.write(packet);
+                            from.room.send(packet);
                         }
                     }
                     Ok(Received::Closed) => return Event::Closed(Ok(())),
@@ -299,7 +299,7 @@ impl Upward {
 }
 
 impl Room {
-    fn write(self, packet: Bytes) {
+    fn send(self, packet: Bytes) {
         if let Some(room) = self.0 {
             room.send(packet);
         }

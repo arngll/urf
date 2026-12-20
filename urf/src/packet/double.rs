@@ -463,7 +463,7 @@ impl Recorder {
         match asked {
             Asked::Data(data) => line.written.push(data),
             Asked::Set(option) => {
-                line.options.push(option.clone());
+                line.options.push(option);
                 if let Some(to_client) = &line.to_client {
                     to_client.set(option);
                 }
