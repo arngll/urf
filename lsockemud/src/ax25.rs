@@ -13,7 +13,7 @@ use urf::wire::calls::Ax25;
 use crate::linux;
 use crate::names::Lease;
 use crate::pair::{Cookie, End, Incoming, Received};
-use crate::socket::ax25::{Decision, Hold, Owed, Place, Seqpacket, Written};
+use crate::socket::ax25::{Decision, Hold, Owed, Place, Reading, Seqpacket, Written};
 use crate::socket::{Asking, Host, failed};
 
 const ROOM: usize = 1;
@@ -230,6 +230,7 @@ impl Carried {
 
     async fn next(&mut self, end: &mut End, state: &Seqpacket) -> Event {
         let End { incoming, outgoing } = end;
+        let reading = state.reading();
         loop {
             let held = self.undelivered.as_deref();
             tokio::select! {
@@ -244,7 +245,7 @@ impl Carried {
                     }
                     self.undelivered = None;
                 }
-                from = from_program(&self.upward, incoming) => match from.received {
+                from = from_program(&self.upward, incoming, reading) => match from.received {
                     Ok(Received::Message(message)) => {
                         if let Written::Send(packet) = state.written(message.data) {
                             from.room.send(packet);
@@ -276,9 +277,17 @@ impl Carried {
     }
 }
 
-async fn from_program(upward: &Upward, incoming: &mut Incoming) -> FromProgram {
-    let room = upward.room().await;
-    FromProgram { room, received: incoming.receive().await }
+async fn from_program(upward: &Upward, incoming: &mut Incoming, reading: Reading) -> FromProgram {
+    match reading {
+        Reading::Packets => {
+            let room = upward.room().await;
+            FromProgram { room, received: incoming.receive().await }
+        }
+        Reading::Nothing => {
+            let closed = incoming.closed().await;
+            FromProgram { room: Room(None), received: closed.map(|()| Received::Closed) }
+        }
+    }
 }
 
 impl Upward {

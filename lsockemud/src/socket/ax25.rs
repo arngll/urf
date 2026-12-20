@@ -67,6 +67,12 @@ pub(crate) enum Written {
     Dropped,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reading {
+    Packets,
+    Nothing,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Seqpacket {
     pid: ClientPid,
@@ -249,6 +255,19 @@ impl Seqpacket {
                 *state = unchanged;
                 Owed::Nothing
             }
+        }
+    }
+
+    pub(crate) fn reading(&self) -> Reading {
+        let Link::Bound { state, .. } = &self.link else { return Reading::Nothing };
+        match state {
+            State::Connected { .. } | State::Established { filler: Filler::Discarded, .. } => {
+                Reading::Packets
+            }
+            State::Unconnected
+            | State::Connecting { .. }
+            | State::Refused { .. }
+            | State::Established { filler: Filler::Awaited, .. } => Reading::Nothing,
         }
     }
 
