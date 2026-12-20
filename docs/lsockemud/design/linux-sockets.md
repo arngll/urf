@@ -71,9 +71,9 @@ one.  `SOCK_DGRAM` sends and receives UI frames with `sendto` and
 bound address.  `AF_NETROM` and `AF_ROSE` have `SOCK_SEQPACKET` only.
 Options are set with `setsockopt` at `SOL_AX25`, `SOL_NETROM` and
 `SOL_ROSE`, and each family has ioctls of its own: a link's state and
-timers (`SIOCAX25GETINFO`), ROSE's cause, facilities and deferred
-accept (`SIOCRSGCAUSE`, `SIOCRSGFACILITIES`, `SIOCRSACCEPT`), and the
-routing tables (`SIOCADDRT`, `SIOCDELRT`).
+timers (`SIOCAX25GETINFO`), ROSE's cause and deferred accept
+(`SIOCRSGCAUSE`, `SIOCRSACCEPT`), and the routing tables (`SIOCADDRT`,
+`SIOCDELRT`).
 
 **Packet sockets.**  `listen`, `ax25rtd`, `mheardd` and APRS programs
 watch the channel with `socket(AF_PACKET, SOCK_PACKET,
@@ -97,7 +97,8 @@ stops before it opens a socket.
 turn a NET/ROM alias into a callsign.  `libax25`'s `procutils` and
 node programs read `ax25`, `ax25_route`, `ax25_calls`, `nr`,
 `nr_neigh`, `nr_nodes`, `rose`, `rose_neigh`, `rose_nodes` and
-`rose_routes` there, all with `fopen`.
+`rose_routes` there, all with `fopen`.  The kernel's own interface to
+those files is `open`, and a program may as well use that.
 
 ## Decisions
 
@@ -281,7 +282,8 @@ or makes the real call, and nothing else.
 | `sendto`, `sendmsg`, `sendmmsg` | Forwarded when they name an address; otherwise the real call |
 | `recvfrom`, `__recvfrom_chk`, `recvmsg`, `recvmmsg` | The real call, then the addresses from what came beside the data, or from lsockemud on a connected socket |
 | `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction; an interface request the kernel refuses with `ENODEV` is asked of lsockemud, on a socket of any family |
-| `fopen`, `fopen64` | A file under `/proc/net` that lsockemud serves is a descriptor from lsockemud, opened as a stream; any other path is opened for real |
+| `open`, `open64`, `openat` | A file under `/proc/net` that lsockemud serves, opened for reading, is a descriptor from lsockemud; any other path is opened for real |
+| `fopen`, `fopen64` | The same, with the descriptor opened as a stream |
 | `if_nametoindex`, `if_indextoname` | The kernel's answer, or lsockemud's for an interface the kernel does not know |
 
 `read`, `write`, `send`, `recv`, `close`, `poll`, `select`, `dup` and
@@ -289,9 +291,14 @@ or makes the real call, and nothing else.
 `__recvfrom_chk` is what a call to `recvfrom` becomes in a program
 built with `_FORTIFY_SOURCE`, as distributions build them.
 
-`ioctl` is variadic in C.  librax25 defines it with three fixed
-arguments, which the supported targets pass in the same registers as a
-variadic call's.
+`fopen` is stdio's and not the kernel's, and is defined all the same,
+because the C library's `fopen` does not reach the system call through
+its `open`: a library that defined `open` alone would see nothing of
+`fopen("/proc/net/dev")`, which is how `libax25` finds its ports.
+
+`ioctl` and `open` are variadic in C.  librax25 defines each with its
+arguments fixed, which the supported targets pass in the same registers
+as a variadic call's.
 
 The library is built as a shared object and as a static archive.  A
 program uses it in one of three ways, with no change to its source:
@@ -413,9 +420,10 @@ the kernel's deferred accept, and it is the one case where packet.v1's
 own answering is what the program wanted all along.
 
 `SIOCRSGCAUSE` reads the cause and diagnostic a call ended with, and
-`SIOCRSSCAUSE` sets those the socket's own clear carries.
-`SIOCRSGFACILITIES` reads the addresses and digipeaters a call was
-set up with.  With `ROSE_QBITINCL` the first octet of each packet
+`SIOCRSSCAUSE` sets those the socket's own clear carries.  The header
+defines `SIOCRSGFACILITIES` as well, but the kernel never answered it,
+and neither does lsockemud; a program reads a call's addresses and
+digipeaters with `getpeername`.  With `ROSE_QBITINCL` the first octet of each packet
 says whether it is qualified data.  `SIOCADDRT`, `SIOCDELRT` and
 `SIOCRSCLRRT` add and remove ROSE routes, adding the neighbor a route
 names when it is not configured.
@@ -438,7 +446,9 @@ interface it names.
 lsockemud answers `SIOCGIFHWADDR`, `SIOCGIFFLAGS`, `SIOCGIFINDEX`,
 `SIOCGIFNAME` and `SIOCGIFMTU` for its interfaces: type `ARPHRD_AX25`,
 `ARPHRD_NETROM` or `ARPHRD_ROSE`, the address from the configuration,
-up while packetd is reachable and the port exists.  It serves
+up while packetd is reachable and the port exists.  An interface's
+index is its place in the configuration counted from 0x41580000, a
+number no interface of the kernel's has.  It serves
 `/proc/net/dev` as the kernel's own file with a line for each of its
 interfaces after it.
 
@@ -566,8 +576,7 @@ written when it starts.
 4. **Datagrams and raw sockets.**
 5. **Packet sockets**, and the live test of `listen`.
 6. **NET/ROM**, with `/proc/net/nr_nodes`.
-7. **ROSE**, with deferred accept, causes, facilities and qualified
-   data.
+7. **ROSE**, with deferred accept, causes and qualified data.
 8. **The rest of `/proc/net`, the routing ioctls and
    `SIOCAX25CTLCON`.**
 
