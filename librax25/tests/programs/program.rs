@@ -51,8 +51,9 @@ impl Program {
         Self { _directory: directory, executable, preload }
     }
 
-    pub fn start(&self, service: &Path) -> Running {
+    pub fn start(&self, service: &Path, arguments: &[&Path]) -> Running {
         let mut command = Command::new(&self.executable);
+        command.args(arguments);
         command.env(rax25_wire::SOCKET_VARIABLE, service).env_remove("LD_PRELOAD");
         if let Some(library) = &self.preload {
             command.env("LD_PRELOAD", library);

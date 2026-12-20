@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: ISC
 
-use std::io::{IoSlice, IoSliceMut};
+use std::fs::File;
+use std::io::{IoSlice, IoSliceMut, Seek, Write};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rax25_wire::{Family, Kind, Name, Reply, Request};
+use rustix::fs::MemfdFlags;
 use rustix::io::Errno;
 use rustix::net::{
     AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
@@ -143,4 +145,11 @@ impl Socket {
         rustix::net::bind(&program, &address).unwrap();
         Self { program, name, _ours: ours }
     }
+}
+
+pub fn text(content: &str) -> OwnedFd {
+    let mut file = File::from(rustix::fs::memfd_create("text", MemfdFlags::CLOEXEC).unwrap());
+    file.write_all(content.as_bytes()).unwrap();
+    file.rewind().unwrap();
+    file.into()
 }

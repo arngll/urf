@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use crate::Family;
-use crate::ioctl::{Shape, shape};
+use crate::ioctl::{INTERFACE, Shape, shape};
 
 const NOTHING: Option<Shape> = Some(Shape { takes: 0, gives: 0 });
 
@@ -31,6 +31,11 @@ fn an_interface_request_carries_an_ifreq_each_way_on_any_socket() {
             assert_eq!(shape(family, request), both, "{family:?} {request:#x}");
         }
     }
+}
+
+#[test]
+fn the_interface_shape_is_an_ifreq_each_way() {
+    assert_eq!(INTERFACE, Shape { takes: 40, gives: 40 });
 }
 
 #[test]

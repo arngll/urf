@@ -19,6 +19,8 @@ rax25-wire = { path = "wire" }
 [dev-dependencies]
 rustix = { workspace = true, features = ["net"] }
 tempfile.workspace = true
+tokio.workspace = true
+urf = { path = "../urf", features = ["test-util"] }
 
 [lints]
 workspace = true

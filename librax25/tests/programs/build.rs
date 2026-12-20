@@ -35,3 +35,12 @@ pub fn library() -> &'static Path {
         profile
     })
 }
+
+pub fn lsockemud() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        let profile = profile();
+        cargo_build(&profile, &["--package", "lsockemud", "--bin", "lsockemud"]);
+        profile.join("lsockemud")
+    })
+}

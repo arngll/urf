@@ -39,7 +39,7 @@ fn failed(errno: i32) -> Reply {
 
 fn socket_program(linking: Linking) {
     let lsockemud = Lsockemud::new();
-    let program = Program::build("socket.c", linking).start(lsockemud.path());
+    let program = Program::build("socket.c", linking).start(lsockemud.path(), &[]);
     let plain = Socket::new(Family::Ax25, Kind::Seqpacket);
     lsockemud.asked(socket(3, 5, 0)).alone().attaching(&done(), &plain.program);
     let flagged = Socket::new(Family::Ax25, Kind::Seqpacket);
@@ -93,7 +93,7 @@ fn socket_linked_statically_is_the_descriptor_lsockemud_attached() {
 
 fn forwarded_program(linking: Linking) {
     let lsockemud = Lsockemud::new();
-    let program = Program::build("forwarded.c", linking).start(lsockemud.path());
+    let program = Program::build("forwarded.c", linking).start(lsockemud.path(), &[]);
     let ours = Socket::new(Family::Ax25, Kind::Seqpacket);
     let name = ours.name.as_str();
     lsockemud.asked(socket(3, 5, 0)).alone().attaching(&done(), &ours.program);
@@ -175,7 +175,7 @@ fn each_forwarded_call_linked_statically_sends_its_request_and_returns_the_reply
 #[test]
 fn the_calls_on_an_inet_or_unix_socket_or_on_no_socket_reach_the_kernel() {
     let lsockemud = Lsockemud::new();
-    let program = Program::build("kernel.c", Linking::Linked).start(lsockemud.path());
+    let program = Program::build("kernel.c", Linking::Linked).start(lsockemud.path(), &[]);
     let expected = "socket(AF_INET, SOCK_DGRAM, 0): descriptor EDOM\n\
                     bind: 0 EDOM\n\
                     getsockname: 0 EDOM\n\
@@ -218,7 +218,7 @@ const ABSENT: &str = "socket(AF_AX25, SOCK_SEQPACKET, 0): -1 EAFNOSUPPORT\n\
 fn with_no_service_socket_socket_is_eafnosupport_and_a_call_on_one_of_ours_enotconn() {
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("lsockemud.sock");
-    let program = Program::build("absent.c", Linking::Linked).start(&missing);
+    let program = Program::build("absent.c", Linking::Linked).start(&missing, &[]);
     assert_eq!(program.output(), ABSENT);
 }
 
@@ -234,14 +234,14 @@ fn a_service_socket_nothing_listens_on_is_as_if_it_were_not_there() {
     )
     .unwrap();
     rustix::net::bind(&left, &SocketAddrUnix::new(&path).unwrap()).unwrap();
-    let program = Program::build("absent.c", Linking::Linked).start(&path);
+    let program = Program::build("absent.c", Linking::Linked).start(&path, &[]);
     assert_eq!(program.output(), ABSENT);
 }
 
 #[test]
 fn a_signal_while_waiting_for_the_reply_is_eintr_unless_the_handler_restarts_the_call() {
     let lsockemud = Lsockemud::new();
-    let program = Program::build("signal.c", Linking::Linked).start(lsockemud.path());
+    let program = Program::build("signal.c", Linking::Linked).start(lsockemud.path(), &[]);
     let name = format!("rax25/ax25/seqpacket/{:x}", program.id());
     let bind = call(Call::Bind { address: KZ2X_1.to_vec() });
     let interrupted = lsockemud.asked(bind.clone()).about(&name);
