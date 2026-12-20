@@ -25,11 +25,16 @@ pub struct Running(Child);
 
 impl Program {
     pub fn build(source: &str, linking: Linking) -> Self {
+        Self::build_with(source, linking, &[])
+    }
+
+    pub fn build_with(source: &str, linking: Linking, flags: &[&str]) -> Self {
         let library = build::library();
         let directory = tempfile::tempdir().unwrap();
         let executable = directory.path().join(source.trim_end_matches(".c"));
         let mut cc = Command::new("cc");
-        cc.args(["-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-o"]);
+        cc.args(["-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror"]).args(flags);
+        cc.arg("-o");
         cc.arg(&executable).arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/c").join(source));
         let preload = match linking {
             Linking::Without => None,
@@ -51,6 +56,10 @@ impl Program {
             String::from_utf8_lossy(&output.stderr)
         );
         Self { _directory: directory, executable, preload }
+    }
+
+    pub fn executable(&self) -> &Path {
+        &self.executable
     }
 
     pub fn start(&self, service: &Path, arguments: &[&Path]) -> Running {

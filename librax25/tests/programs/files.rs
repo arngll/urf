@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::process::Command;
+
 use rax25_wire::{Reply, Request};
 
 use crate::program::{Linking, Program};
@@ -26,6 +28,8 @@ const MODES: &str = "fopen(ordinary, \"rt\"): stream EDOM\n\
                      fopen(ordinary, \"z\"): NULL EINVAL\n\
                      fopen(ordinary, \"+r\"): NULL EINVAL\n\
                      fopen(ordinary, \"\"): NULL EINVAL\n";
+
+const FORTIFIED: [&str; 2] = ["-O2", "-D_FORTIFY_SOURCE=2"];
 
 fn open(path: &str) -> Request {
     Request::Open { path: path.as_bytes().to_vec() }
@@ -131,4 +135,53 @@ fn fopen_preloaded_takes_the_modes_the_c_library_takes() {
 #[test]
 fn fopen_linked_statically_takes_the_modes_the_c_library_takes() {
     assert_eq!(modes_program(Linking::Static), MODES);
+}
+
+#[test]
+fn a_fortified_open_whose_flags_are_not_constant_calls_the_checking_forms_librax25_defines() {
+    let program = Program::build_with("fortified.c", Linking::Linked, &FORTIFIED);
+    let nm = Command::new("nm")
+        .args(["--undefined-only", "--just-symbols"])
+        .arg(program.executable())
+        .env("LC_ALL", "C")
+        .output()
+        .expect("nm runs");
+    let symbols = String::from_utf8(nm.stdout).unwrap();
+    let opens: Vec<&str> = symbols.lines().filter(|symbol| symbol.contains("open")).collect();
+    assert_eq!(opens, ["__open64_2", "__open_2", "__openat64_2", "__openat_2", "openat64"]);
+}
+
+fn fortified_program(linking: Linking) {
+    let lsockemud = Lsockemud::new();
+    let program = Program::build_with("fortified.c", linking, &FORTIFIED);
+    let running = program.start(lsockemud.path(), &[]);
+    for _ in 0..5 {
+        lsockemud.asked(open("/proc/net/dev")).alone().attaching(&done(), text(SERVED));
+    }
+    let served =
+        "  close-on-exec: 0\n  | Inter-|   Receive\n  |  face |bytes\n  |    ax0:       0\n";
+    let expected = format!(
+        "open(/proc/net/dev, flags): descriptor EDOM\n{served}\
+         open64(/proc/net/dev, flags): descriptor EDOM\n{served}\
+         openat(AT_FDCWD, /proc/net/dev, flags): descriptor EDOM\n{served}\
+         openat64(AT_FDCWD, /proc/net/dev, flags): descriptor EDOM\n{served}\
+         openat64(AT_FDCWD, /proc/net/dev, flags, 0): descriptor EDOM\n{served}"
+    );
+    assert_eq!(running.output(), expected);
+    lsockemud.heard_nothing();
+}
+
+#[test]
+fn a_fortified_open_of_a_file_under_proc_net_is_lsockemuds() {
+    fortified_program(Linking::Linked);
+}
+
+#[test]
+fn a_fortified_open_preloaded_is_lsockemuds() {
+    fortified_program(Linking::Preloaded);
+}
+
+#[test]
+fn a_fortified_open_linked_statically_is_lsockemuds() {
+    fortified_program(Linking::Static);
 }

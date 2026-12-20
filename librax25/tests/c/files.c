@@ -14,44 +14,6 @@ static const char *in_directory(const char *name)
 	return path;
 }
 
-static void quote(int fd)
-{
-	char text[1024];
-	ssize_t length = read(fd, text, sizeof text - 1);
-	char *line = text;
-
-	if (length < 0) {
-		printf("  read: %s\n", strerrorname_np(errno));
-		return;
-	}
-	text[length] = '\0';
-	while (*line != '\0') {
-		char *end = strchr(line, '\n');
-
-		if (end == NULL) {
-			printf("  | %s\n", line);
-			break;
-		}
-		printf("  | %.*s\n", (int)(end - line), line);
-		line = end + 1;
-	}
-}
-
-static void cloexec_of(int fd)
-{
-	printf("  close-on-exec: %d\n", (fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0);
-}
-
-static void descriptor(const char *call, int fd, int error)
-{
-	opened(call, fd, error);
-	if (fd < 0)
-		return;
-	cloexec_of(fd);
-	quote(fd);
-	close(fd);
-}
-
 static void stream(const char *call, FILE *stream, int error)
 {
 	if (stream == NULL) {
@@ -63,14 +25,6 @@ static void stream(const char *call, FILE *stream, int error)
 	quote(fileno(stream));
 	fclose(stream);
 }
-
-#define OPENED(call, expression) \
-	do { \
-		errno = EDOM; \
-		int fd_ = (expression); \
-		int error_ = errno; \
-		descriptor(call, fd_, error_); \
-	} while (0)
 
 #define STREAM(call, expression) \
 	do { \
