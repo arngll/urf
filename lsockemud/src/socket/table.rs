@@ -7,7 +7,7 @@ use std::os::fd::OwnedFd;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 
-use super::{Handle, Socket};
+use super::{Handle, Host, Socket};
 use crate::pair::{Cookie, Pair};
 
 const QUEUE: usize = 32;
@@ -24,10 +24,10 @@ enum Command {
 }
 
 impl Table {
-    pub(crate) fn start() -> Self {
+    pub(crate) fn start(host: Host) -> Self {
         let (commands, received) = mpsc::channel(QUEUE);
         let (cookies, live) = watch::channel(HashSet::new());
-        tokio::spawn(Live::new(cookies).run(received));
+        tokio::spawn(Live::new(host, cookies).run(received));
         Self { commands, live }
     }
 
@@ -51,14 +51,15 @@ impl Table {
 }
 
 struct Live {
+    host: Host,
     sockets: HashMap<Cookie, Handle>,
     running: JoinSet<Cookie>,
     cookies: watch::Sender<HashSet<Cookie>>,
 }
 
 impl Live {
-    fn new(cookies: watch::Sender<HashSet<Cookie>>) -> Self {
-        Self { sockets: HashMap::new(), running: JoinSet::new(), cookies }
+    fn new(host: Host, cookies: watch::Sender<HashSet<Cookie>>) -> Self {
+        Self { host, sockets: HashMap::new(), running: JoinSet::new(), cookies }
     }
 
     async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
@@ -86,7 +87,7 @@ impl Live {
 
     fn open(&mut self, socket: Socket) -> io::Result<OwnedFd> {
         let Pair { cookie, ours, program } = Pair::new(socket.family(), socket.kind())?;
-        let handle = Handle::start(cookie, socket, ours, &mut self.running);
+        let handle = Handle::start(cookie, socket, ours, self.host.clone(), &mut self.running);
         self.sockets.insert(cookie, handle);
         self.cookies.send_modify(|cookies| {
             cookies.insert(cookie);

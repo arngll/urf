@@ -68,10 +68,7 @@ impl Interfaces {
             }
         }
     }
-}
 
-#[cfg_attr(not(test), expect(dead_code))]
-impl Interfaces {
     pub(crate) fn by_address(&self, address: Address) -> Option<&Interface> {
         self.0.iter().find(|interface| interface.link.address() == address)
     }

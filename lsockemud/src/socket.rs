@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: ISC
 
+use std::sync::Arc;
+
 use rax25_wire::{Call, Family, Kind, Owner, Reply};
 use rustix::io::Errno;
+use rustix::process::Uid;
+use urf::types::station;
 use urf::wire::ax25::ClientPid;
 
+use crate::config::User;
+use crate::interfaces::Interfaces;
+use crate::names;
+
 #[cfg_attr(not(test), expect(dead_code))]
-mod ax25;
+pub(crate) mod ax25;
 mod handle;
 mod table;
 
-pub(crate) use handle::Handle;
+pub(crate) use handle::{Asking, Handle};
 pub(crate) use table::Table;
 
 const SOCK_TYPE_MASK: i32 = 0xf;
@@ -24,6 +32,19 @@ const AX25_P_IP: u8 = 0xcc;
 const AX25_P_ARP: u8 = 0xcd;
 const AX25_P_NETROM: u8 = 0xcf;
 const AX25_P_TEXT: u8 = 0xf0;
+
+#[derive(Clone)]
+pub(crate) struct Host {
+    pub(crate) interfaces: Arc<Interfaces>,
+    pub(crate) users: Arc<[User]>,
+    pub(crate) names: names::Handle,
+}
+
+impl Host {
+    pub(crate) fn association(&self, uid: Uid) -> Option<station::Id> {
+        self.users.iter().find(|user| user.uid == uid).map(|user| user.id)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Socket {

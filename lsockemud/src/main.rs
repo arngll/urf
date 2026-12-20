@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
+mod ax25;
 mod config;
 mod interfaces;
 mod linux;
-#[cfg_attr(not(test), expect(dead_code))]
 mod names;
 mod pair;
 mod serve;
@@ -16,8 +16,9 @@ use std::sync::Arc;
 
 use anyhow::Context;
 
-use config::Config;
+use config::{Config, User};
 use interfaces::Interfaces;
+use socket::Host;
 
 #[derive(clap::Parser)]
 #[command(name = "lsockemud")]
@@ -53,7 +54,7 @@ fn main() -> anyhow::Result<()> {
     runtime.block_on(async {
         let _telemetry =
             urf::telemetry::init("lsockemud", &urf::telemetry::TelemetryConfig::default())?;
-        run(&daemon, &socket, Arc::new(interfaces)).await
+        run(&daemon, &socket, Arc::new(interfaces), users).await
     })
 }
 
@@ -61,11 +62,14 @@ async fn run(
     daemon: &urf::dial::Address,
     socket: &Path,
     interfaces: Arc<Interfaces>,
+    users: Vec<User>,
 ) -> anyhow::Result<()> {
     let signals = urf::shutdown::Signals::register().context("installing the signal handlers")?;
     let shown = socket.display();
-    let table = serve::start(socket, interfaces, serve::attach(daemon))
-        .with_context(|| format!("serving {shown}"))?;
+    let packetd = serve::attach(daemon);
+    let host =
+        Host { interfaces, users: users.into(), names: names::Handle::start(packetd.clone()) };
+    let table = serve::start(socket, host, packetd).with_context(|| format!("serving {shown}"))?;
     tracing::info!("lsockemud up: serving {shown} through {daemon}");
     signals.received().await;
     tracing::info!("shutdown signal received; {} socket(s) open", table.live().borrow().len());

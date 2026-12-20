@@ -281,14 +281,17 @@ it, as decision 6 says.
 
 **`close`.**  librax25 does not see it.  lsockemud sees its end of the
 pair report that the other has closed, and disconnects the circuit in
-an orderly way, releases the endpoint, or stops listening.  A read
-that returns nothing is either that or an empty packet, which AX.25
-allows, and the two are told apart by what comes beside them:
-lsockemud asks for the sender's credentials on its end
-(`SO_PASSCRED`), every message a program writes arrives with them, and
-the end of the socket arrives with none.  When the
-far end disconnects first, lsockemud closes its end, and the program
-reads end of file.
+an orderly way, releases the endpoint, or stops listening.  While a
+socket is not connected lsockemud does not read its end at all, and
+learns of the close from the end's readiness alone: the kernel reports
+the hang-up whether or not messages wait unread, and messages waiting
+are not taken for it.  Once connected, it reads, and a read that
+returns nothing is either the close or an empty packet, which AX.25
+allows; the two are told apart by what comes beside them: lsockemud
+asks for the sender's credentials on its end (`SO_PASSCRED`), every
+message a program writes arrives with them, and the end of the socket
+arrives with none.  When the far end disconnects first, lsockemud
+closes its end, and the program reads end of file.
 
 ## librax25
 
@@ -516,8 +519,12 @@ is one task that owns its state and its end of the pair, with a
   fails with `ENOTCONN`, a second `connect` included, where the kernel
   let a socket be connected again.  A `connect` that fails leaves the
   socket bound and usable, as the kernel did.
-* A `write` on a socket that has never been connected is discarded,
-  and a `read` waits, where the kernel returned `ENOTCONN` for both.
+* A `write` on a socket that has never been connected waits in the
+  socket, since lsockemud does not read an unconnected socket, and a
+  `read` waits, where the kernel returned `ENOTCONN` for both.  What
+  was written waits until the socket connects and is then sent; a
+  program that writes until the socket takes no more blocks, or is
+  told `EAGAIN`.
 * A circuit of packet.v1 has one PID.  With `AX25_PIDINCL`, a packet
   written under any other PID than the circuit's is dropped, and what
   is read always carries the circuit's.

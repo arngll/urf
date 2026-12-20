@@ -117,7 +117,6 @@ impl Ifreq {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 impl SocketLength {
     pub(crate) fn new(length: u32) -> Result<Self, Errno> {
         if length.cast_signed() < 0 {

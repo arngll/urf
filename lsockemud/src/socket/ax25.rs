@@ -17,6 +17,7 @@ use crate::linux::ax25::{
     self, Backoff, Circuit, CircuitName, Device, Given, Own, OwnName, Pidincl, Room, SOL_AX25,
     Slot, Sockaddr, SockoptName, Values,
 };
+use crate::names;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Port {
@@ -47,17 +48,12 @@ pub(crate) struct Place {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Ask {
-    Hold(Hold),
-    Place(Place),
-    Change(Setting),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Decision {
     Reply(Reply),
-    Ask(Ask),
-    ReplyAndAsk { reply: Reply, ask: Ask },
+    Hold(Hold),
+    Place(Place),
+    ReplyAndPlace { reply: Reply, place: Place },
+    ReplyAndChange { reply: Reply, setting: Setting },
     ReplyAndDiscard { reply: Reply, count: u32 },
 }
 
@@ -145,6 +141,16 @@ impl Port {
             }
             config::Link::Netrom { .. } | config::Link::Rose { .. } => None,
         }
+    }
+}
+
+impl From<&Hold> for names::Name {
+    fn from(hold: &Hold) -> Self {
+        let ports = match &hold.on {
+            On::Port(port) => names::Ports::One(port.name.clone()),
+            On::EveryPort => names::Ports::Every,
+        };
+        Self { address: hold.address, ports }
     }
 }
 
@@ -273,7 +279,7 @@ impl Seqpacket {
         interfaces: &Interfaces,
     ) -> Decision {
         match self.hold(octets, association, interfaces) {
-            Ok(hold) => Decision::Ask(Ask::Hold(hold)),
+            Ok(hold) => Decision::Hold(hold),
             Err(errno) => refuse(errno),
         }
     }
@@ -310,11 +316,11 @@ impl Seqpacket {
         match mode {
             Mode::Blocking => {
                 *state = State::Connecting { peer, reply: Pending::Reply };
-                Decision::Ask(Ask::Place(place))
+                Decision::Place(place)
             }
             Mode::Nonblocking => {
                 *state = State::Connecting { peer, reply: Pending::Fill };
-                Decision::ReplyAndAsk { reply: Reply::Fill, ask: Ask::Place(place) }
+                Decision::ReplyAndPlace { reply: Reply::Fill, place }
             }
         }
     }
@@ -389,7 +395,7 @@ impl Seqpacket {
         self.options.set(circuit);
         let reply = done(Vec::new());
         match self.peer() {
-            Some(_) => Decision::ReplyAndAsk { reply, ask: Ask::Change(circuit.setting()) },
+            Some(_) => Decision::ReplyAndChange { reply, setting: circuit.setting() },
             None => Decision::Reply(reply),
         }
     }

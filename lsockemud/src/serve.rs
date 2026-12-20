@@ -10,7 +10,8 @@ use std::time::Duration;
 use rax25_wire::{Call, Reply, Request};
 use rustix::fs::MemfdFlags;
 use rustix::io::Errno;
-use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
+use rustix::process::Uid;
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 use tokio::sync::watch;
@@ -20,7 +21,7 @@ use urf::retry::Backoff;
 use crate::interfaces::{Interfaces, Ports};
 use crate::linux::{self, Ifreq, Ioctl};
 use crate::pair::{Cookie, End, Message, Received};
-use crate::socket::{Socket, Table, failed};
+use crate::socket::{Host, Socket, Table, failed};
 
 const BACKLOG: i32 = 64;
 const FIRST_WAIT: Duration = Duration::from_millis(10);
@@ -40,11 +41,12 @@ pub(crate) fn attach(daemon: &urf::dial::Address) -> watch::Receiver<Option<pack
 
 pub(crate) fn start(
     path: &Path,
-    interfaces: Arc<Interfaces>,
+    host: Host,
     packetd: watch::Receiver<Option<packet::Handle>>,
 ) -> io::Result<Table> {
     let listener = listen(path)?;
-    let table = Table::start();
+    let interfaces = host.interfaces.clone();
+    let table = Table::start(host);
     let service = Service { table: table.clone(), interfaces, packetd };
     tokio::spawn(service.accept(listener));
     Ok(table)
@@ -90,6 +92,11 @@ struct Service {
     packetd: watch::Receiver<Option<packet::Handle>>,
 }
 
+struct Connection {
+    end: End,
+    uid: Uid,
+}
+
 struct Answer {
     reply: Reply,
     attached: Option<OwnedFd>,
@@ -103,7 +110,7 @@ impl Service {
             let accepted = listener
                 .async_io(Interest::READABLE, |fd| Ok(rustix::net::accept_with(fd, flags)?))
                 .await
-                .and_then(End::new);
+                .and_then(Connection::new);
             match accepted {
                 Ok(connection) => {
                     backoff.reset();
@@ -117,26 +124,29 @@ impl Service {
         }
     }
 
-    async fn exchange(self, connection: End) {
-        if let Err(why) = self.exchanged(&connection).await {
+    async fn exchange(self, mut connection: Connection) {
+        if let Err(why) = self.exchanged(&mut connection).await {
             tracing::debug!("an exchange failed: {why}");
         }
     }
 
-    async fn exchanged(&self, connection: &End) -> io::Result<()> {
-        let Received::Message(message) = connection.receive().await? else { return Ok(()) };
-        let Answer { reply, attached } = self.answer(message).await;
-        connection.send(&reply.write(), attached.as_ref().map(AsFd::as_fd)).await
+    async fn exchanged(&self, connection: &mut Connection) -> io::Result<()> {
+        let Received::Message(message) = connection.end.incoming.receive().await? else {
+            return Ok(());
+        };
+        let Answer { reply, attached } = self.answer(message, connection.uid).await;
+        let attached = attached.as_ref().map(AsFd::as_fd);
+        connection.end.outgoing.send(&reply.write(), attached).await
     }
 
-    async fn answer(&self, message: Message) -> Answer {
+    async fn answer(&self, message: Message, uid: Uid) -> Answer {
         let Message { data, attached } = message;
         let Ok(request) = Request::read(&data) else { return Answer::failed(Errno::PROTO) };
         match request {
             Request::Socket { domain, kind, protocol } => self.create(domain, kind, protocol).await,
             Request::Open { path } => self.open(&path),
             Request::Interface { request, argument } => self.interface(request, &argument).await,
-            Request::Call(call) => Answer::replied(self.about(call, attached).await),
+            Request::Call(call) => Answer::replied(self.about(call, attached, uid).await),
         }
     }
 
@@ -145,7 +155,7 @@ impl Service {
             Ok(socket) => socket,
             Err(errno) => return Answer::failed(errno),
         };
-        if self.packetd.borrow().is_none() {
+        if let Ports::OutOfReach = self.ports().await {
             return Answer::failed(Errno::NETDOWN);
         }
         match self.table.open(socket).await {
@@ -211,14 +221,21 @@ impl Service {
         }
     }
 
-    async fn about(&self, call: Call, attached: Option<OwnedFd>) -> Reply {
+    async fn about(&self, call: Call, attached: Option<OwnedFd>, uid: Uid) -> Reply {
         let Some(presented) = attached else { return failed(Errno::NOTSOCK) };
         let cookie = match Cookie::of(&presented) {
             Ok(cookie) => cookie,
             Err(errno) => return failed(errno),
         };
         let Some(handle) = self.table.find(cookie).await else { return failed(Errno::NOTCONN) };
-        handle.ask(call).await.unwrap_or_else(|| failed(Errno::NOTCONN))
+        handle.ask(call, uid).await.unwrap_or_else(|| failed(Errno::NOTCONN))
+    }
+}
+
+impl Connection {
+    fn new(fd: OwnedFd) -> io::Result<Self> {
+        let uid = sockopt::socket_peercred(&fd)?.uid;
+        Ok(Self { end: End::new(fd)?, uid })
     }
 }
 

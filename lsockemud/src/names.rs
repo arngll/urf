@@ -82,6 +82,7 @@ impl<E> Held<E> {
         }
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn endpoint(&self, name: &Name) -> Option<&E> {
         self.names.get(name).map(|holders| &holders.endpoint)
     }

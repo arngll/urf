@@ -4,6 +4,7 @@ use std::fmt;
 use std::io::{self, IoSlice, IoSliceMut};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::sync::Arc;
 
 use bytes::Bytes;
 use rax25_wire::{Family, Kind, Name};
@@ -27,7 +28,19 @@ pub(crate) struct Pair {
     pub(crate) program: OwnedFd,
 }
 
-pub(crate) struct End(AsyncFd<OwnedFd>);
+pub(crate) struct End {
+    pub(crate) incoming: Incoming,
+    pub(crate) outgoing: Outgoing,
+}
+
+pub(crate) struct Incoming {
+    socket: Arc<AsyncFd<OwnedFd>>,
+    buffer: Box<[u8]>,
+}
+
+pub(crate) struct Outgoing {
+    socket: Arc<AsyncFd<OwnedFd>>,
+}
 
 #[derive(Debug)]
 pub(crate) enum Received {
@@ -73,27 +86,43 @@ impl End {
     pub(crate) fn new(fd: OwnedFd) -> io::Result<Self> {
         rustix::io::ioctl_fionbio(&fd, true)?;
         sockopt::set_socket_passcred(&fd, true)?;
-        Ok(Self(unsafe { AsyncFd::register(fd) }?))
+        let socket = Arc::new(unsafe { AsyncFd::register(fd) }?);
+        let incoming = Incoming { socket: socket.clone(), buffer: vec![0; LONGEST].into() };
+        Ok(Self { incoming, outgoing: Outgoing { socket } })
+    }
+}
+
+impl Incoming {
+    pub(crate) async fn receive(&mut self) -> io::Result<Received> {
+        let buffer = &mut self.buffer;
+        self.socket.async_io(Interest::READABLE, |fd| receive(fd.as_fd(), buffer)).await
     }
 
-    pub(crate) async fn receive(&self) -> io::Result<Received> {
-        self.0.async_io(Interest::READABLE, |fd| receive(fd.as_fd())).await
+    pub(crate) async fn closed(&self) -> io::Result<()> {
+        loop {
+            let mut ready = self.socket.readable().await?;
+            if ready.ready().is_read_closed() {
+                return Ok(());
+            }
+            ready.clear_ready();
+        }
     }
+}
 
+impl Outgoing {
     pub(crate) async fn send(
         &self,
         data: &[u8],
         attached: Option<BorrowedFd<'_>>,
     ) -> io::Result<()> {
-        self.0.async_io(Interest::WRITABLE, |fd| send(fd.as_fd(), data, attached)).await
+        self.socket.async_io(Interest::WRITABLE, |fd| send(fd.as_fd(), data, attached)).await
     }
 }
 
-fn receive(fd: BorrowedFd<'_>) -> io::Result<Received> {
-    let mut data = vec![0; LONGEST];
+fn receive(fd: BorrowedFd<'_>, buffer: &mut [u8]) -> io::Result<Received> {
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1), ScmCredentials(1))];
     let mut control = RecvAncillaryBuffer::new(&mut space);
-    let mut buffers = [IoSliceMut::new(&mut data)];
+    let mut buffers = [IoSliceMut::new(buffer)];
     let received = rustix::net::recvmsg(fd, &mut buffers, &mut control, RecvFlags::CMSG_CLOEXEC)?;
     if received.flags.contains(ReturnFlags::TRUNC) {
         return Err(io::Error::new(
@@ -113,8 +142,8 @@ fn receive(fd: BorrowedFd<'_>) -> io::Result<Received> {
     if !credentials {
         return Ok(Received::Closed);
     }
-    data.truncate(received.bytes);
-    Ok(Received::Message(Message { data: Bytes::from(data), attached }))
+    let data = Bytes::copy_from_slice(&buffer[..received.bytes]);
+    Ok(Received::Message(Message { data, attached }))
 }
 
 fn send(fd: BorrowedFd<'_>, data: &[u8], attached: Option<BorrowedFd<'_>>) -> io::Result<()> {
