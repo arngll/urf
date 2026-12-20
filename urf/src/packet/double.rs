@@ -8,7 +8,7 @@ use packet_api::v1;
 use packet_api::v1::packet_server::{Packet, PacketServer};
 use packet_api::v1::station_server::{Station, StationServer};
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio_stream::wrappers::TcpListenerStream;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_stream::{Stream, StreamExt};
@@ -43,6 +43,7 @@ struct Recorded {
     connects: Vec<v1::ax25::ConnectRequest>,
     holds_calls: bool,
     held_calls: Vec<mpsc::UnboundedSender<Result<v1::ax25::ConnectEvent, Status>>>,
+    writes: watch::Sender<Writes>,
     rose: Vec<Feed<v1::rose::ListenEvent>>,
     arngll: Vec<Feed<v1::arngll::ListenEvent>>,
     unacknowledged: bool,
@@ -57,6 +58,13 @@ struct Recorded {
     watches: Vec<v1::MonitorRequest>,
     watchers: Vec<mpsc::UnboundedSender<Result<v1::MonitorEvent, Status>>>,
     refuses_raw: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Writes {
+    #[default]
+    Taken,
+    Held,
 }
 
 enum Carriage {
@@ -320,6 +328,14 @@ impl Recorder {
         self.recorded().holds_calls = true;
     }
 
+    pub fn hold_writes(&self) {
+        self.recorded().writes.send_replace(Writes::Held);
+    }
+
+    pub fn take_writes(&self) {
+        self.recorded().writes.send_replace(Writes::Taken);
+    }
+
     pub fn connects_held(&self, call: usize) {
         let mut recorded = self.recorded();
         let outcome = match recorded.line() {
@@ -453,8 +469,10 @@ impl Recorder {
         asked: fn(R) -> Asked,
     ) {
         let recorder = self.clone();
+        let mut writes = self.recorded().writes.subscribe();
         tokio::spawn(async move {
-            while let Some(Ok(request)) = from_client.next().await {
+            while writes.wait_for(|writes| *writes == Writes::Taken).await.is_ok() {
+                let Some(Ok(request)) = from_client.next().await else { break };
                 recorder.carried(&descriptor, asked(request));
             }
         });
