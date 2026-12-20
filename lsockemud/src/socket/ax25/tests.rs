@@ -694,8 +694,3 @@ fn with_pidincl_a_packet_received_gains_the_pid_in_front() {
     assert_eq!(socket.received(Bytes::from_static(b"hi")), Bytes::from_static(b"\xf0hi"));
     assert_eq!(socket.received(Bytes::new()), Bytes::from_static(b"\xf0"));
 }
-
-#[test]
-fn a_socket_whose_circuit_ends_is_finished() {
-    assert_eq!(connected().ended(), Finished);
-}

@@ -188,16 +188,16 @@ fn int(value: u32) -> [u8; 4] {
     value.to_le_bytes()
 }
 
-fn read(number: i32, value: u32) -> Result<Option, Errno> {
-    Option::read(number, &int(value), Version::V2_0)
+fn read(number: i32, value: u32) -> Result<Sockopt, Errno> {
+    Sockopt::read(number, &int(value), Version::V2_0)
 }
 
-fn circuit(circuit: Circuit) -> Option {
-    Option::Circuit(circuit)
+fn circuit(circuit: Circuit) -> Sockopt {
+    Sockopt::Circuit(circuit)
 }
 
-fn own(own: Own) -> Option {
-    Option::Own(own)
+fn own(own: Own) -> Sockopt {
+    Sockopt::Own(own)
 }
 
 fn window(n: u32) -> Circuit {
@@ -226,7 +226,7 @@ fn ax25_window_is_1_to_7() {
 
 #[test]
 fn ax25_window_is_1_to_63_with_extended_sequence_numbers() {
-    let extended = |n| Option::read(1, &int(n), Version::V2_2);
+    let extended = |n| Sockopt::read(1, &int(n), Version::V2_2);
     assert_eq!(extended(1), Ok(circuit(window(1))));
     assert_eq!(extended(8), Ok(circuit(window(8))));
     assert_eq!(extended(63), Ok(circuit(window(63))));
@@ -293,14 +293,14 @@ fn ax25_paclen_is_16_to_65535() {
 #[test]
 fn an_options_int_is_native_endian_and_octets_after_it_are_ignored() {
     let given = [0x00, 0x01, 0x00, 0x00, 0xff, 0xff];
-    assert_eq!(Option::read(10, &given, Version::V2_0), Ok(circuit(paclen(256))));
+    assert_eq!(Sockopt::read(10, &given, Version::V2_0), Ok(circuit(paclen(256))));
 }
 
 #[test]
 fn a_value_shorter_than_an_int_is_einval_before_the_number_is_looked_at() {
     for number in [1, 10, 12, 99, SO_BINDTODEVICE_NUMBER] {
-        assert_eq!(Option::read(number, &[1, 0, 0], Version::V2_0), Err(Errno::INVAL));
-        assert_eq!(Option::read(number, &[], Version::V2_0), Err(Errno::INVAL));
+        assert_eq!(Sockopt::read(number, &[1, 0, 0], Version::V2_0), Err(Errno::INVAL));
+        assert_eq!(Sockopt::read(number, &[], Version::V2_0), Err(Errno::INVAL));
     }
 }
 
@@ -313,7 +313,7 @@ fn ax25_iamdigi_and_unknown_numbers_are_enoprotoopt() {
 
 #[test]
 fn so_bindtodevice_carries_the_name_up_to_its_nul() {
-    let read = |value: &[u8]| Option::read(SO_BINDTODEVICE_NUMBER, value, Version::V2_0);
+    let read = |value: &[u8]| Sockopt::read(SO_BINDTODEVICE_NUMBER, value, Version::V2_0);
     assert_eq!(read(b"ax0\0"), Ok(own(device(b"ax0"))));
     assert_eq!(read(b"ax0\0ax1\0"), Ok(own(device(b"ax0"))));
     assert_eq!(read(b"ax12"), Ok(own(device(b"ax12"))));
@@ -322,7 +322,7 @@ fn so_bindtodevice_carries_the_name_up_to_its_nul() {
 
 #[test]
 fn so_bindtodevice_reads_no_more_than_fifteen_octets_of_the_name() {
-    let read = Option::read(SO_BINDTODEVICE_NUMBER, b"abcdefghijklmnopqrs", Version::V2_0);
+    let read = Sockopt::read(SO_BINDTODEVICE_NUMBER, b"abcdefghijklmnopqrs", Version::V2_0);
     assert_eq!(read, Ok(own(device(b"abcdefghijklmno"))));
 }
 
@@ -347,30 +347,30 @@ fn an_option_that_is_a_setting_of_a_circuit_is_that_setting() {
 
 #[test]
 fn backoff_pidincl_and_so_bindtodevice_are_the_sockets_own() {
-    assert!(matches!(read(6, 1), Ok(Option::Own(Own::Backoff(_)))));
-    assert!(matches!(read(8, 1), Ok(Option::Own(Own::Pidincl(_)))));
-    assert!(matches!(read(SO_BINDTODEVICE_NUMBER, 0), Ok(Option::Own(Own::BindToDevice(_)))));
+    assert!(matches!(read(6, 1), Ok(Sockopt::Own(Own::Backoff(_)))));
+    assert!(matches!(read(8, 1), Ok(Sockopt::Own(Own::Pidincl(_)))));
+    assert!(matches!(read(SO_BINDTODEVICE_NUMBER, 0), Ok(Sockopt::Own(Own::BindToDevice(_)))));
 }
 
 #[test]
 fn an_option_name_is_read_from_its_number() {
     let cases = [
-        (1, OptionName::Circuit(CircuitName::Window)),
-        (2, OptionName::Circuit(CircuitName::T1)),
-        (3, OptionName::Circuit(CircuitName::N2)),
-        (4, OptionName::Circuit(CircuitName::T3)),
-        (5, OptionName::Circuit(CircuitName::T2)),
-        (6, OptionName::Own(OwnName::Backoff)),
-        (7, OptionName::Circuit(CircuitName::Extseq)),
-        (8, OptionName::Own(OwnName::Pidincl)),
-        (9, OptionName::Circuit(CircuitName::Idle)),
-        (10, OptionName::Circuit(CircuitName::Paclen)),
-        (25, OptionName::Own(OwnName::BindToDevice)),
+        (1, SockoptName::Circuit(CircuitName::Window)),
+        (2, SockoptName::Circuit(CircuitName::T1)),
+        (3, SockoptName::Circuit(CircuitName::N2)),
+        (4, SockoptName::Circuit(CircuitName::T3)),
+        (5, SockoptName::Circuit(CircuitName::T2)),
+        (6, SockoptName::Own(OwnName::Backoff)),
+        (7, SockoptName::Circuit(CircuitName::Extseq)),
+        (8, SockoptName::Own(OwnName::Pidincl)),
+        (9, SockoptName::Circuit(CircuitName::Idle)),
+        (10, SockoptName::Circuit(CircuitName::Paclen)),
+        (25, SockoptName::Own(OwnName::BindToDevice)),
     ];
     for (number, name) in cases {
-        assert_eq!(OptionName::read(number), Ok(name), "{number}");
+        assert_eq!(SockoptName::read(number), Ok(name), "{number}");
     }
-    assert_eq!(OptionName::read(12), Err(Errno::NOPROTOOPT));
+    assert_eq!(SockoptName::read(12), Err(Errno::NOPROTOOPT));
 }
 
 #[test]
@@ -384,7 +384,7 @@ fn the_room_getsockopt_is_given_is_1_or_more_as_an_int() {
 
 #[test]
 fn an_int_option_is_written_in_at_most_the_room_given_and_no_more_than_an_int() {
-    let t1 = Option::Circuit(Circuit::T1(seconds(10)));
+    let t1 = Sockopt::Circuit(Circuit::T1(seconds(10)));
     assert_eq!(t1.write(Room(4)), [10, 0, 0, 0]);
     assert_eq!(t1.write(Room(64)), [10, 0, 0, 0]);
     assert_eq!(t1.write(Room(2)), [10, 0]);
@@ -394,18 +394,18 @@ fn an_int_option_is_written_in_at_most_the_room_given_and_no_more_than_an_int() 
 #[test]
 fn each_option_is_written_as_the_int_the_kernel_kept() {
     let cases = [
-        (Option::Circuit(window(32)), [32, 0, 0, 0]),
-        (Option::Circuit(Circuit::T2(seconds(3))), [3, 0, 0, 0]),
-        (Option::Circuit(Circuit::T3(seconds(300))), [0x2c, 0x01, 0, 0]),
-        (Option::Circuit(Circuit::N2(Bounded::new(10).unwrap())), [10, 0, 0, 0]),
-        (Option::Circuit(Circuit::Idle(Minutes(5))), [5, 0, 0, 0]),
-        (Option::Circuit(Circuit::Extseq(Version::V2_0)), [0, 0, 0, 0]),
-        (Option::Circuit(Circuit::Extseq(Version::V2_2)), [1, 0, 0, 0]),
-        (Option::Circuit(paclen(256)), [0, 1, 0, 0]),
-        (Option::Own(Own::Backoff(Backoff::None)), [0, 0, 0, 0]),
-        (Option::Own(Own::Backoff(Backoff::Exponential)), [2, 0, 0, 0]),
-        (Option::Own(Own::Pidincl(Pidincl::Off)), [0, 0, 0, 0]),
-        (Option::Own(Own::Pidincl(Pidincl::On)), [1, 0, 0, 0]),
+        (Sockopt::Circuit(window(32)), [32, 0, 0, 0]),
+        (Sockopt::Circuit(Circuit::T2(seconds(3))), [3, 0, 0, 0]),
+        (Sockopt::Circuit(Circuit::T3(seconds(300))), [0x2c, 0x01, 0, 0]),
+        (Sockopt::Circuit(Circuit::N2(Bounded::new(10).unwrap())), [10, 0, 0, 0]),
+        (Sockopt::Circuit(Circuit::Idle(Minutes(5))), [5, 0, 0, 0]),
+        (Sockopt::Circuit(Circuit::Extseq(Version::V2_0)), [0, 0, 0, 0]),
+        (Sockopt::Circuit(Circuit::Extseq(Version::V2_2)), [1, 0, 0, 0]),
+        (Sockopt::Circuit(paclen(256)), [0, 1, 0, 0]),
+        (Sockopt::Own(Own::Backoff(Backoff::None)), [0, 0, 0, 0]),
+        (Sockopt::Own(Own::Backoff(Backoff::Exponential)), [2, 0, 0, 0]),
+        (Sockopt::Own(Own::Pidincl(Pidincl::Off)), [0, 0, 0, 0]),
+        (Sockopt::Own(Own::Pidincl(Pidincl::On)), [1, 0, 0, 0]),
     ];
     for (option, octets) in cases {
         assert_eq!(option.write(Room(4)), octets, "{option:?}");
@@ -414,9 +414,9 @@ fn each_option_is_written_as_the_int_the_kernel_kept() {
 
 #[test]
 fn so_bindtodevice_is_written_as_the_name_and_its_nul_whatever_the_room() {
-    assert_eq!(Option::Own(device(b"ax0")).write(Room(16)), b"ax0\0");
-    assert_eq!(Option::Own(device(b"ax0")).write(Room(1)), b"ax0\0");
-    assert_eq!(Option::Own(device(b"")).write(Room(16)), b"\0");
+    assert_eq!(Sockopt::Own(device(b"ax0")).write(Room(16)), b"ax0\0");
+    assert_eq!(Sockopt::Own(device(b"ax0")).write(Room(1)), b"ax0\0");
+    assert_eq!(Sockopt::Own(device(b"")).write(Room(16)), b"\0");
 }
 
 #[test]
@@ -521,7 +521,7 @@ fn any_sockaddr() -> impl Strategy<Value = Sockaddr> {
         .prop_map(|(address, digipeaters)| Sockaddr { address, digipeaters })
 }
 
-fn any_circuit() -> impl Strategy<Value = (i32, Option)> {
+fn any_circuit() -> impl Strategy<Value = (i32, Sockopt)> {
     prop_oneof![
         (1..=63u32).prop_map(|n| (1, circuit(window(n)))),
         (1..=u32::MAX).prop_map(|n| (2, circuit(Circuit::T1(seconds(n))))),
@@ -535,7 +535,7 @@ fn any_circuit() -> impl Strategy<Value = (i32, Option)> {
     ]
 }
 
-fn any_own() -> impl Strategy<Value = (i32, Option)> {
+fn any_own() -> impl Strategy<Value = (i32, Sockopt)> {
     prop_oneof![
         prop_oneof![Just(Backoff::None), Just(Backoff::Linear), Just(Backoff::Exponential)]
             .prop_map(|backoff| (6, own(Own::Backoff(backoff)))),
@@ -545,7 +545,7 @@ fn any_own() -> impl Strategy<Value = (i32, Option)> {
     ]
 }
 
-fn any_numbered_option() -> impl Strategy<Value = (i32, Option)> {
+fn any_numbered_option() -> impl Strategy<Value = (i32, Sockopt)> {
     prop_oneof![any_circuit(), any_own()]
 }
 
@@ -569,7 +569,7 @@ proptest! {
     fn an_option_reads_back_as_written((number, option) in any_numbered_option()) {
         let mut value = option.write(Room(16));
         value.resize(16, 0);
-        prop_assert_eq!(Option::read(number, &value, Version::V2_2), Ok(option));
+        prop_assert_eq!(Sockopt::read(number, &value, Version::V2_2), Ok(option));
     }
 
     #[test]
@@ -579,7 +579,7 @@ proptest! {
         extended in any::<bool>(),
     ) {
         let version = if extended { Version::V2_2 } else { Version::V2_0 };
-        match Option::read(number, &value, version) {
+        match Sockopt::read(number, &value, version) {
             Ok(_) => prop_assert!(value.len() >= 4),
             Err(errno) => prop_assert!([Errno::INVAL, Errno::NOPROTOOPT].contains(&errno)),
         }
