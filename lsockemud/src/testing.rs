@@ -5,6 +5,7 @@ use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::time::Duration;
 
+use bytes::Bytes;
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, SocketAddrUnix, sockopt,
@@ -41,7 +42,7 @@ pub(crate) fn receive(socket: impl AsFd) -> Message {
         _ => None,
     });
     data.truncate(received.bytes);
-    Message { data, attached }
+    Message { data: Bytes::from(data), attached }
 }
 
 pub(crate) fn name_of(socket: impl AsFd) -> Vec<u8> {

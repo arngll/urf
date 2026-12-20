@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::HashSet;
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -7,12 +8,11 @@ use std::time::Duration;
 use rax25_wire::{Call, Family, Kind, Name, Reply, Request};
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
 use tempfile::TempDir;
-use tokio::sync::{Mutex, MutexGuard};
 use urf::packet::double::{Double, serve_at};
 
 use super::*;
 use crate::pair::Message;
-use crate::testing::{name_of, patient, receive, send};
+use crate::testing::{name_of, patient, pipe, receive, send};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -31,10 +31,7 @@ const SOCK_PACKET: i32 = 10;
 const ETH_P_AX25: i32 = 0x0200;
 const ETH_P_ALL: i32 = 0x0300;
 
-static NAMES: Mutex<()> = Mutex::const_new(());
-
 struct Lsockemud {
-    _names: MutexGuard<'static, ()>,
     _directory: TempDir,
     path: PathBuf,
     table: Table,
@@ -71,8 +68,7 @@ async fn without_packetd() -> Lsockemud {
 async fn exchange(path: &Path, message: Vec<u8>, attached: Option<OwnedFd>) -> Message {
     let path = path.to_owned();
     tokio::task::spawn_blocking(move || {
-        let connection = unix(SocketType::SEQPACKET);
-        rustix::net::connect(&connection, &SocketAddrUnix::new(&path).unwrap()).unwrap();
+        let connection = connected(&path);
         patient(&connection);
         send(&connection, &message, attached.as_ref().map(AsFd::as_fd));
         receive(&connection)
@@ -87,9 +83,8 @@ impl Lsockemud {
         path: PathBuf,
         packetd: watch::Receiver<Option<packet::Handle>>,
     ) -> Self {
-        let names = NAMES.lock().await;
         let table = start(&path, packetd).unwrap();
-        Self { _names: names, _directory: directory, path, table }
+        Self { _directory: directory, path, table }
     }
 
     async fn ask(&self, request: Request<'_>, attached: Option<OwnedFd>) -> Message {
@@ -127,13 +122,30 @@ fn failed(errno: i32) -> Reply<'static> {
     Reply::Failed { errno }
 }
 
+fn named(socket: &OwnedFd, family_and_type: &str) -> String {
+    let cookie = sockopt::socket_cookie(socket).unwrap();
+    format!("rax25/{family_and_type}/{cookie:x}")
+}
+
+fn connected(path: &Path) -> OwnedFd {
+    let connection = unix(SocketType::SEQPACKET);
+    rustix::net::connect(&connection, &SocketAddrUnix::new(path).unwrap()).unwrap();
+    connection
+}
+
+fn accepted(listener: &AsyncFd<OwnedFd>) -> End {
+    let accepted = rustix::net::accept_with(listener.get_ref(), SocketFlags::CLOEXEC).unwrap();
+    End::new(accepted).unwrap()
+}
+
 #[tokio::test]
-async fn a_socket_request_returns_a_descriptor_named_for_its_family_type_and_number() {
+async fn a_socket_request_returns_a_descriptor_named_for_its_family_type_and_cookie() {
     let lsockemud = lsockemud().await;
     let (first, first_name) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
-    let (_second, second_name) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
-    assert_eq!(first_name, "rax25/ax25/seqpacket/1");
-    assert_eq!(second_name, "rax25/ax25/seqpacket/2");
+    let (second, second_name) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
+    assert_eq!(first_name, named(&first, "ax25/seqpacket"));
+    assert_eq!(second_name, named(&second, "ax25/seqpacket"));
+    assert_ne!(first_name, second_name);
     assert_eq!(sockopt::socket_type(&first).unwrap(), SocketType::SEQPACKET);
 }
 
@@ -141,19 +153,19 @@ async fn a_socket_request_returns_a_descriptor_named_for_its_family_type_and_num
 async fn each_family_and_type_of_ours_is_named_for_itself() {
     let lsockemud = lsockemud().await;
     let wanted = [
-        (AF_AX25, SOCK_DGRAM, 0, "rax25/ax25/dgram/1"),
-        (AF_AX25, SOCK_RAW, 0, "rax25/ax25/raw/2"),
-        (AF_NETROM, SOCK_SEQPACKET, 0, "rax25/netrom/seqpacket/3"),
-        (AF_ROSE, SOCK_SEQPACKET, 0, "rax25/rose/seqpacket/4"),
-        (AF_PACKET, SOCK_PACKET, ETH_P_AX25, "rax25/packet/packet/5"),
-        (AF_PACKET, SOCK_RAW, ETH_P_AX25, "rax25/packet/raw/6"),
-        (AF_PACKET, SOCK_DGRAM, ETH_P_AX25, "rax25/packet/dgram/7"),
-        (AF_PACKET, SOCK_PACKET, ETH_P_ALL, "rax25/packet/packet/8"),
+        (AF_AX25, SOCK_DGRAM, 0, "ax25/dgram"),
+        (AF_AX25, SOCK_RAW, 0, "ax25/raw"),
+        (AF_NETROM, SOCK_SEQPACKET, 0, "netrom/seqpacket"),
+        (AF_ROSE, SOCK_SEQPACKET, 0, "rose/seqpacket"),
+        (AF_PACKET, SOCK_PACKET, ETH_P_AX25, "packet/packet"),
+        (AF_PACKET, SOCK_RAW, ETH_P_AX25, "packet/raw"),
+        (AF_PACKET, SOCK_DGRAM, ETH_P_AX25, "packet/dgram"),
+        (AF_PACKET, SOCK_PACKET, ETH_P_ALL, "packet/packet"),
     ];
     let mut held = Vec::new();
     for (domain, kind, protocol, expected) in wanted {
         let (socket, name) = lsockemud.made(domain, kind, protocol).await;
-        assert_eq!(name, expected);
+        assert_eq!(name, named(&socket, expected));
         held.push(socket);
     }
 }
@@ -250,6 +262,14 @@ async fn a_request_about_one_of_our_sockets_is_eopnotsupp_for_now() {
 }
 
 #[tokio::test]
+async fn a_request_about_a_descriptor_that_is_no_socket_is_enotsock() {
+    let lsockemud = lsockemud().await;
+    let (read_end, _write_end) = pipe();
+    let answer = lsockemud.ask(Request::Call(Call::GetSockName), Some(read_end)).await;
+    assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENOTSOCK)));
+}
+
+#[tokio::test]
 async fn a_request_about_a_unix_socket_of_another_is_enotconn() {
     let lsockemud = lsockemud().await;
     let answer =
@@ -269,6 +289,18 @@ async fn a_request_about_a_socket_named_as_ours_but_unknown_is_enotconn() {
 }
 
 #[tokio::test]
+async fn a_request_about_a_socket_named_for_the_cookie_of_one_of_ours_is_enotconn() {
+    let lsockemud = lsockemud().await;
+    let (ours, _) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
+    let forged = named(&ours, "netrom/seqpacket");
+    let impostor = unix(SocketType::SEQPACKET);
+    let address = SocketAddrUnix::new_abstract_name(forged.as_bytes()).unwrap();
+    rustix::net::bind(&impostor, &address).unwrap();
+    let answer = lsockemud.ask(Request::Call(Call::GetSockName), Some(impostor)).await;
+    assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENOTCONN)));
+}
+
+#[tokio::test]
 async fn an_open_request_finds_no_file_for_now() {
     let lsockemud = lsockemud().await;
     let answer = lsockemud.ask(Request::Open { path: b"/proc/net/dev" }, None).await;
@@ -276,30 +308,27 @@ async fn an_open_request_finds_no_file_for_now() {
 }
 
 #[tokio::test]
+async fn an_interface_request_naming_no_interface_of_ours_is_enodev() {
+    let lsockemud = lsockemud().await;
+    let request = Request::Interface { request: 0x8927, argument: &[0; 40] };
+    let answer = lsockemud.ask(request, None).await;
+    assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENODEV)));
+}
+
+#[tokio::test]
 async fn a_socket_leaves_the_table_when_the_program_has_closed_every_copy_of_it() {
     let lsockemud = lsockemud().await;
     let mut live = lsockemud.table.live();
     let (socket, _) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
-    let name = Name { family: Family::Ax25, kind: Kind::Seqpacket, cookie: 1 };
-    assert!(live.borrow_and_update().contains(&name));
+    assert_eq!(live.borrow_and_update().len(), 1);
     let copy = socket.try_clone().unwrap();
     drop(socket);
     let answer =
         lsockemud.ask(Request::Call(Call::GetSockName), Some(copy.try_clone().unwrap())).await;
     assert_eq!(Reply::read(&answer.data), Ok(failed(libc::EOPNOTSUPP)));
     drop(copy);
-    let gone = live.wait_for(|live| !live.contains(&name));
+    let gone = live.wait_for(HashSet::is_empty);
     tokio::time::timeout(PATIENCE, gone).await.unwrap().unwrap();
-}
-
-#[tokio::test]
-async fn a_name_another_socket_holds_is_passed_over() {
-    let lsockemud = lsockemud().await;
-    let squatter = unix(SocketType::SEQPACKET);
-    let address = SocketAddrUnix::new_abstract_name(b"rax25/ax25/seqpacket/1").unwrap();
-    rustix::net::bind(&squatter, &address).unwrap();
-    let (_socket, name) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
-    assert_eq!(name, "rax25/ax25/seqpacket/2");
 }
 
 #[tokio::test]
@@ -309,8 +338,8 @@ async fn lsockemud_takes_the_place_of_a_socket_file_nothing_accepts_on() {
     rustix::net::bind(&left, &SocketAddrUnix::new(&path).unwrap()).unwrap();
     drop(left);
     let lsockemud = Lsockemud::start(directory, path, attached().await).await;
-    let (_socket, name) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
-    assert_eq!(name, "rax25/ax25/seqpacket/1");
+    let (socket, name) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
+    assert_eq!(name, named(&socket, "ax25/seqpacket"));
 }
 
 #[tokio::test]
@@ -322,8 +351,8 @@ async fn lsockemud_leaves_a_socket_another_accepts_on_alone() {
         again.to_string(),
         format!("{} accepts connections already", lsockemud.path.display())
     );
-    let (_socket, name) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
-    assert_eq!(name, "rax25/ax25/seqpacket/1");
+    let (socket, name) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
+    assert_eq!(name, named(&socket, "ax25/seqpacket"));
 }
 
 #[tokio::test]
@@ -332,4 +361,26 @@ async fn lsockemud_leaves_a_file_that_is_not_a_socket_alone() {
     std::fs::write(&path, "kept").unwrap();
     assert!(start(&path, watch::channel(None).1).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
+}
+
+#[tokio::test]
+async fn a_request_sent_before_lsockemud_accepts_the_connection_is_a_message() {
+    let (_directory, path) = service_path();
+    let listener = listen(&path).unwrap();
+    let connection = connected(&path);
+    send(&connection, &Request::Call(Call::GetSockName).write(), None);
+    let end = accepted(&listener);
+    let Received::Message(message) = end.receive().await.unwrap() else {
+        panic!("a request was read as the connection closing");
+    };
+    assert_eq!(message.data, &[1, 6][..]);
+}
+
+#[tokio::test]
+async fn a_connection_closed_before_lsockemud_accepts_it_and_without_a_request_is_closed() {
+    let (_directory, path) = service_path();
+    let listener = listen(&path).unwrap();
+    drop(connected(&path));
+    let end = accepted(&listener);
+    assert!(matches!(end.receive().await.unwrap(), Received::Closed));
 }

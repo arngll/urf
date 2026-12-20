@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use rax25_wire::{Call, Family, Kind, Name, Reply, Request};
+use bytes::Bytes;
+use rax25_wire::{Family, Kind, Reply, Request};
 use rustix::io::Errno;
 
 use super::*;
@@ -196,36 +197,87 @@ fn a_family_not_ours_is_eafnosupport() {
     );
 }
 
-#[test]
-fn a_socket_is_named_for_its_family_its_type_and_its_number() {
-    let socket = ax25(Kind::Dgram, 0xf0);
-    assert_eq!(socket.named(0x2a), Name { family: Family::Ax25, kind: Kind::Dgram, cookie: 0x2a });
-    assert_eq!(socket.named(0x2a).to_string(), "rax25/ax25/dgram/2a");
+fn read(request: rax25_wire::Call<'_>) -> Call {
+    let message = Bytes::from(Request::Call(request).write());
+    let Ok(Request::Call(call)) = Request::read(&message) else {
+        panic!("{request:?} does not read back");
+    };
+    Call::new(call, &message)
 }
 
 #[test]
-fn a_socket_answers_every_request_with_eopnotsupp_for_now() {
-    let requests = [
-        Request::Call(Call::Bind { address: b"\x03\x00" }),
-        Request::Call(Call::Connect { nonblocking: true, address: b"\x03\x00" }),
-        Request::Call(Call::Filled { count: 3 }),
-        Request::Call(Call::Listen { backlog: 5 }),
-        Request::Call(Call::GetSockName),
-        Request::Call(Call::GetPeerName),
-        Request::Call(Call::SetSockOpt { level: 257, name: 1, value: &[4, 0, 0, 0] }),
-        Request::Call(Call::GetSockOpt { level: 257, name: 1, length: 4 }),
-        Request::Call(Call::Ioctl { request: 0x89e9, argument: &[] }),
-        Request::Call(Call::Shutdown { how: 2 }),
-        Request::Call(Call::SendTo { flags: 0, address: b"\x03\x00", payload: b"hi" }),
+fn a_call_read_from_a_message_holds_what_the_message_carried() {
+    let cases = [
+        (
+            rax25_wire::Call::Bind { address: b"\x03\x00" },
+            Call::Bind { address: Bytes::from_static(b"\x03\x00") },
+        ),
+        (
+            rax25_wire::Call::Connect { nonblocking: true, address: b"\x03\x01" },
+            Call::Connect { nonblocking: true, address: Bytes::from_static(b"\x03\x01") },
+        ),
+        (rax25_wire::Call::Filled { count: 3 }, Call::Filled { count: 3 }),
+        (rax25_wire::Call::Listen { backlog: 5 }, Call::Listen { backlog: 5 }),
+        (rax25_wire::Call::GetSockName, Call::GetSockName),
+        (rax25_wire::Call::GetPeerName, Call::GetPeerName),
+        (
+            rax25_wire::Call::SetSockOpt { level: 257, name: 1, value: &[4, 0, 0, 0] },
+            Call::SetSockOpt { level: 257, name: 1, value: Bytes::from_static(&[4, 0, 0, 0]) },
+        ),
+        (
+            rax25_wire::Call::GetSockOpt { level: 257, name: 1, length: 4 },
+            Call::GetSockOpt { level: 257, name: 1, length: 4 },
+        ),
+        (
+            rax25_wire::Call::Ioctl { request: 0x89e9, argument: &[7] },
+            Call::Ioctl { request: 0x89e9, argument: Bytes::from_static(&[7]) },
+        ),
+        (rax25_wire::Call::Shutdown { how: 2 }, Call::Shutdown { how: 2 }),
+        (
+            rax25_wire::Call::SendTo { flags: 0x40, address: b"\x03\x00", payload: b"hi" },
+            Call::SendTo {
+                flags: 0x40,
+                address: Bytes::from_static(b"\x03\x00"),
+                payload: Bytes::from_static(b"hi"),
+            },
+        ),
     ];
-    for request in requests {
-        assert_eq!(answer(&request), Reply::Failed { errno: 95 }, "{request:?}");
+    for (request, expected) in cases {
+        assert_eq!(read(request), expected, "{request:?}");
     }
 }
 
 #[test]
-fn a_request_is_read_once_and_kept_with_its_message() {
-    let asked = Asked::read(Request::Call(Call::Listen { backlog: 7 }).write()).unwrap();
-    assert_eq!(*asked.request(), Request::Call(Call::Listen { backlog: 7 }));
-    assert_eq!(Asked::read(vec![2, 6]).err(), Some(rax25_wire::Error::Version(2)));
+fn a_call_shares_the_octets_of_its_message_and_copies_none() {
+    let message = Bytes::from_static(&[1, 12, 0x40, 0, 0, 0, 2, 0, 0, 0, 3, 0, b'h', b'i']);
+    let Ok(Request::Call(call)) = Request::read(&message) else { panic!("not a call") };
+    let Call::SendTo { address, payload, .. } = Call::new(call, &message) else {
+        panic!("not sendto");
+    };
+    assert_eq!(address.as_ptr(), message[10..].as_ptr());
+    assert_eq!(payload.as_ptr(), message[12..].as_ptr());
+}
+
+#[test]
+fn a_socket_answers_every_call_with_eopnotsupp_for_now() {
+    let calls = [
+        Call::Bind { address: Bytes::from_static(b"\x03\x00") },
+        Call::Connect { nonblocking: true, address: Bytes::from_static(b"\x03\x00") },
+        Call::Filled { count: 3 },
+        Call::Listen { backlog: 5 },
+        Call::GetSockName,
+        Call::GetPeerName,
+        Call::SetSockOpt { level: 257, name: 1, value: Bytes::from_static(&[4, 0, 0, 0]) },
+        Call::GetSockOpt { level: 257, name: 1, length: 4 },
+        Call::Ioctl { request: 0x89e9, argument: Bytes::new() },
+        Call::Shutdown { how: 2 },
+        Call::SendTo {
+            flags: 0,
+            address: Bytes::from_static(b"\x03\x00"),
+            payload: Bytes::from_static(b"hi"),
+        },
+    ];
+    for call in calls {
+        assert_eq!(answer(&call), Reply::Failed { errno: 95 }, "{call:?}");
+    }
 }
