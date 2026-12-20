@@ -305,6 +305,22 @@ mod calling {
     }
 
     #[tokio::test]
+    async fn packets_written_while_the_double_holds_writes_are_recorded_once_it_takes_them() {
+        let (double, recorder) = Double::recording();
+        recorder.circuits_as(Some(established()));
+        let client = client(double).await;
+        let circuit = client.call::<Ax25>(name(), dial()).await.unwrap();
+        recorder.hold_writes();
+        circuit.send(Bytes::from_static(b"one")).await.unwrap();
+        circuit.send(Bytes::from_static(b"two")).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(recorder.written(0), Vec::<Bytes>::new());
+        recorder.take_writes();
+        let taken = until(|| Some(recorder.written(0)).filter(|written| written.len() >= 2)).await;
+        assert_eq!(taken, [Bytes::from_static(b"one"), Bytes::from_static(b"two")]);
+    }
+
+    #[tokio::test]
     async fn a_circuit_the_far_end_closes_ends_with_closed() {
         let (double, recorder) = Double::recording();
         recorder.circuits_as(Some(established()));

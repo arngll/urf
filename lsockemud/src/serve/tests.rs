@@ -29,6 +29,8 @@ use crate::testing::{
 };
 
 const PATIENCE: Duration = Duration::from_secs(5);
+const HELD_OFF: Duration = Duration::from_millis(200);
+const CEILING: usize = 100_000;
 
 const AF_INET: i32 = 2;
 const AF_AX25: i32 = 3;
@@ -1119,6 +1121,33 @@ async fn while_the_program_does_not_read_the_socket_answers_and_no_packet_is_los
     let name = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
     assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&name));
     assert_eq!(read(&socket, 1999).await, packets[1..]);
+}
+
+async fn written_until_held_off(socket: &OwnedFd) -> Vec<bytes::Bytes> {
+    let mut sent = Vec::new();
+    while sent.len() < CEILING {
+        let packet = format!("{:06} {}\r", sent.len(), "x".repeat(192));
+        match rustix::net::send(socket, packet.as_bytes(), SendFlags::DONTWAIT) {
+            Ok(_) => sent.push(bytes::Bytes::from(packet)),
+            Err(Errno::AGAIN) if !writable_within(socket, HELD_OFF).await => return sent,
+            Err(Errno::AGAIN) => {}
+            Err(errno) => panic!("writing to the socket: {errno}"),
+        }
+    }
+    sent
+}
+
+#[tokio::test]
+async fn a_circuit_that_takes_no_packets_holds_the_program_off_and_loses_nothing() {
+    let (lsockemud, recorder, socket) = on_a_circuit().await;
+    recorder.hold_writes();
+    let sent = written_until_held_off(&socket).await;
+    assert!(sent.len() < CEILING, "the program was never held off");
+    let name = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
+    assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&name));
+    recorder.take_writes();
+    assert_eq!(written(&recorder, sent.len()).await, sent);
+    assert!(writable_within(&socket, PATIENCE).await);
 }
 
 fn rejected(descriptor: &'static [u8]) -> v1::RejectRequest {
