@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rax25_wire::{Family, Kind, Name, Reply, Request};
+use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::fs::MemfdFlags;
 use rustix::io::Errno;
 use rustix::net::{
@@ -33,7 +34,7 @@ pub struct Asked {
 pub struct Socket {
     pub program: OwnedFd,
     pub name: String,
-    _ours: OwnedFd,
+    ours: OwnedFd,
 }
 
 fn patient(socket: impl AsFd) {
@@ -83,6 +84,13 @@ impl Lsockemud {
         });
         assert_eq!(Request::read(&data[..received.bytes]), Ok(expected));
         Asked { connection, attached }
+    }
+
+    pub fn until_connected(&self) {
+        let mut ready = [PollFd::new(&self.listener, PollFlags::IN)];
+        let patience = Timespec::try_from(PATIENCE).unwrap();
+        rustix::event::poll(&mut ready, Some(&patience)).unwrap();
+        assert!(ready[0].revents().contains(PollFlags::IN), "no program connected");
     }
 
     pub fn heard_nothing(&self) {
@@ -143,7 +151,22 @@ impl Socket {
         let name = Name { family, kind, cookie }.to_string();
         let address = SocketAddrUnix::new_abstract_name(name.as_bytes()).unwrap();
         rustix::net::bind(&program, &address).unwrap();
-        Self { program, name, _ours: ours }
+        Self { program, name, ours }
+    }
+
+    pub fn writable(&self) -> bool {
+        let mut ready = [PollFd::new(&self.program, PollFlags::OUT)];
+        rustix::event::poll(&mut ready, Some(&Timespec::default())).unwrap();
+        ready[0].revents().contains(PollFlags::OUT)
+    }
+
+    pub fn waiting(&self) -> Vec<Vec<u8>> {
+        let mut waiting = Vec::new();
+        let mut message = vec![0; LONGEST];
+        while let Ok(received) = rustix::net::recv(&self.ours, &mut message, RecvFlags::DONTWAIT) {
+            waiting.push(message[..received.0].to_vec());
+        }
+        waiting
     }
 }
 

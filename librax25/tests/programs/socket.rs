@@ -8,7 +8,7 @@ use rax25_wire::{Call, Family, Kind, Reply, Request};
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 
 use crate::program::{Linking, Program};
-use crate::script::{Lsockemud, Socket};
+use crate::script::{Asked, Lsockemud, Socket};
 
 const KZ2X_1: [u8; 16] = [
     0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -16,6 +16,7 @@ const KZ2X_1: [u8; 16] = [
 const KZ2X_2: [u8; 16] = [
     0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x64, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 ];
+const FILLER: [u8; 1] = [0];
 
 fn socket(domain: i32, kind: i32, protocol: i32) -> Request {
     Request::Socket { domain, kind, protocol }
@@ -35,6 +36,15 @@ fn done_with(data: &[u8]) -> Reply {
 
 fn failed(errno: i32) -> Reply {
     Reply::Failed { errno }
+}
+
+fn filled(lsockemud: &Lsockemud, socket: &Socket) -> Asked {
+    lsockemud.until_connected();
+    assert!(!socket.writable(), "the socket still takes messages after the fill");
+    let filler = socket.waiting();
+    assert_eq!(filler, vec![FILLER.to_vec(); filler.len()]);
+    let count = u32::try_from(filler.len()).unwrap();
+    lsockemud.asked(call(Call::Filled { count })).about(&socket.name)
 }
 
 fn socket_program(linking: Linking) {
@@ -119,7 +129,7 @@ fn forwarded_program(linking: Linking) {
     lsockemud.asked(call(Call::Shutdown { how: 2 })).about(name).reply(&done());
     let nonblocking = call(Call::Connect { nonblocking: true, address: KZ2X_2.to_vec() });
     lsockemud.asked(nonblocking).about(name).reply(&Reply::Fill);
-    lsockemud.asked(call(Call::Filled { count: 0 })).about(name).reply(&failed(115));
+    filled(&lsockemud, &ours).reply(&failed(115));
     let expected = "socket: descriptor EDOM\n\
                     bind: 0 EDOM\n\
                     bind: -1 EINVAL\n\
@@ -255,4 +265,37 @@ fn a_signal_while_waiting_for_the_reply_is_eintr_unless_the_handler_restarts_the
                     bind: 0 EDOM\n";
     assert_eq!(program.output(), expected);
     lsockemud.heard_nothing();
+}
+
+fn interrupted_fill_program(linking: Linking) {
+    let lsockemud = Lsockemud::new();
+    let program = Program::build("fill_interrupted.c", linking).start(lsockemud.path(), &[]);
+    let ours = Socket::new(Family::Ax25, Kind::Seqpacket);
+    lsockemud.asked(socket(3, 5, 0)).alone().attaching(&done(), &ours.program);
+    let nonblocking = call(Call::Connect { nonblocking: true, address: KZ2X_2.to_vec() });
+    lsockemud.asked(nonblocking).about(&ours.name).reply(&Reply::Fill);
+    let filled = filled(&lsockemud, &ours);
+    thread::sleep(Duration::from_millis(300));
+    filled.reply(&failed(115));
+    let expected = "socket: descriptor EDOM\n\
+                    fcntl: 0 EDOM\n\
+                    connect: -1 EINPROGRESS\n\
+                    \x20 alarms: many\n";
+    assert_eq!(program.output(), expected);
+    lsockemud.heard_nothing();
+}
+
+#[test]
+fn signals_during_a_nonblocking_connect_lose_no_filler_and_the_reply_to_filled_is_awaited_again() {
+    interrupted_fill_program(Linking::Linked);
+}
+
+#[test]
+fn signals_during_a_nonblocking_connect_preloaded_lose_no_filler() {
+    interrupted_fill_program(Linking::Preloaded);
+}
+
+#[test]
+fn signals_during_a_nonblocking_connect_linked_statically_lose_no_filler() {
+    interrupted_fill_program(Linking::Static);
 }

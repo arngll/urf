@@ -17,7 +17,10 @@ libc.workspace = true
 rax25-wire = { path = "wire" }
 
 [dev-dependencies]
-rustix = { workspace = true, features = ["net"] }
+bytes.workspace = true
+packet-api.workspace = true
+prost-types.workspace = true
+rustix = { workspace = true, features = ["event", "net"] }
 tempfile.workspace = true
 tokio.workspace = true
 urf = { path = "../urf", features = ["test-util"] }

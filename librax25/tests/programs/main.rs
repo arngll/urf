@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 mod build;
+mod calls;
 mod files;
 mod ioctl;
 mod lsockemud;

@@ -1,0 +1,311 @@
+// SPDX-License-Identifier: ISC
+
+use std::path::Path;
+use std::thread;
+use std::time::Instant;
+
+use bytes::Bytes;
+use packet_api::v1;
+use tokio::runtime::Runtime;
+use urf::packet::double::{Double, Recorder, serve_at};
+use urf::types::port;
+use urf::types::station::testing::id;
+use urf::wire::ax25::{Effective, Established, Path as Digipeaters, Version};
+use urf::wire::link::{Link, Medium};
+
+use crate::lsockemud::{Daemon, PATIENCE, PAUSE};
+use crate::program::{Linking, Program, Running};
+
+const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }"#;
+
+struct Station {
+    lsockemud: Daemon,
+    recorder: Recorder,
+    _packetd: Runtime,
+}
+
+impl Station {
+    fn start(circuits: Option<Established>) -> Self {
+        let packetd = Runtime::new().unwrap();
+        let (double, recorder) = Double::recording();
+        recorder.circuits_as(circuits);
+        let address = packetd.block_on(serve_at(double));
+        let lsockemud = Daemon::start(&address, INTERFACES, "ax0");
+        Self { lsockemud, recorder, _packetd: packetd }
+    }
+
+    fn run(&self, linking: Linking, arguments: &[&Path]) -> Running {
+        Program::build("calls.c", linking).start(self.lsockemud.path(), arguments)
+    }
+}
+
+fn until(check: impl Fn() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !check() {
+        assert!(Instant::now() < deadline, "the double never recorded what was wanted");
+        thread::sleep(PAUSE);
+    }
+}
+
+fn established() -> Established {
+    Established {
+        remote: id("N0CALL"),
+        local: id("KZ2X-7"),
+        via: Digipeaters::new(vec![id("G4KLX")]).unwrap(),
+        effective: Effective {
+            version: Some(Version::V2_0),
+            modulus: None,
+            window: 4,
+            n1: 256,
+            paclen: 256,
+            pid: 0xf0,
+            compression: false,
+        },
+        largest_packet: 256,
+        link: Link {
+            port: port::Name::parse("vhf").unwrap(),
+            medium: Medium::Wire,
+            bit_rate: 1200,
+            largest_frame: 330,
+        },
+    }
+}
+
+fn address(callsign: &str) -> v1::ax25::Address {
+    v1::ax25::Address { callsign: callsign.to_owned(), ssid: 0 }
+}
+
+fn option(value: v1::ax25::option::Value) -> v1::ax25::Option {
+    v1::ax25::Option { value: Some(value) }
+}
+
+fn seconds(seconds: i64) -> prost_types::Duration {
+    prost_types::Duration { seconds, nanos: 0 }
+}
+
+fn placed(options: Vec<v1::ax25::Option>) -> Vec<v1::ax25::ConnectRequest> {
+    let descriptor = Bytes::from_static(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1]);
+    let dial = v1::ax25::Dial {
+        destination: Some(address("N0CALL")),
+        ssid: None,
+        via: vec![address("G4KLX")],
+        port: Some("vhf".to_owned()),
+        mode: None,
+        options,
+    };
+    let endpoint = Some(v1::ax25::Endpoint { descriptor });
+    vec![v1::ax25::ConnectRequest { endpoint, dial: Some(dial) }]
+}
+
+fn text() -> Vec<v1::ax25::Option> {
+    vec![option(v1::ax25::option::Value::Pid(0xf0))]
+}
+
+fn answered(recorder: &Recorder) {
+    until(|| recorder.written(0) == [Bytes::from_static(b"hello\r")]);
+    recorder.send_on(0, Bytes::from_static(b"welcome\r"));
+}
+
+fn blocking_client(linking: Linking) {
+    let station = Station::start(Some(established()));
+    let program = station.run(linking, &[Path::new("blocking")]);
+    answered(&station.recorder);
+    let expected = "socket: descriptor EDOM\n\
+                    bind: 0 EDOM\n\
+                    connect: 0 EDOM\n\
+                    write: 6 EDOM\n\
+                    read: 8 EDOM\n\
+                    \x20 | welcome\n\
+                    close: 0 EDOM\n";
+    assert_eq!(program.output(), expected);
+    until(|| station.recorder.disconnects(0) == 1);
+    assert_eq!(station.recorder.connects(), placed(text()));
+}
+
+#[test]
+fn a_blocking_client_connects_through_lsockemud_exchanges_a_line_and_disconnects() {
+    blocking_client(Linking::Linked);
+}
+
+#[test]
+fn a_blocking_client_preloaded_connects_through_lsockemud_and_exchanges_a_line() {
+    blocking_client(Linking::Preloaded);
+}
+
+#[test]
+fn a_blocking_client_linked_statically_connects_through_lsockemud_and_exchanges_a_line() {
+    blocking_client(Linking::Static);
+}
+
+fn nonblocking_client(linking: Linking) {
+    let station = Station::start(Some(established()));
+    station.recorder.hold_calls();
+    let mut program = station.run(linking, &[Path::new("nonblocking")]);
+    until(|| station.recorder.connects().len() == 1);
+    let held = "socket: descriptor EDOM\n\
+                bind: 0 EDOM\n\
+                fcntl: 0 EDOM\n\
+                connect: -1 EINPROGRESS\n\
+                poll(0): 0 EDOM\n\
+                \x20 revents:\n";
+    program.printed(held);
+    station.recorder.connects_held(0);
+    answered(&station.recorder);
+    let connected = "poll: 1 EDOM\n\
+                    \x20 revents: POLLOUT\n\
+                    getsockopt(SOL_SOCKET, SO_ERROR): 0 EDOM\n\
+                    \x20 error: 0\n\
+                    fcntl: 0 EDOM\n\
+                    write: 6 EDOM\n\
+                    read: 8 EDOM\n\
+                    \x20 | welcome\n\
+                    close: 0 EDOM\n";
+    assert_eq!(program.output(), format!("{held}{connected}"));
+    until(|| station.recorder.disconnects(0) == 1);
+    assert_eq!(station.recorder.connects(), placed(text()));
+}
+
+#[test]
+fn a_nonblocking_connect_is_einprogress_and_the_socket_writable_only_once_the_call_connects() {
+    nonblocking_client(Linking::Linked);
+}
+
+#[test]
+fn a_nonblocking_connect_preloaded_is_einprogress_and_writable_once_the_call_connects() {
+    nonblocking_client(Linking::Preloaded);
+}
+
+#[test]
+fn a_nonblocking_connect_linked_statically_is_einprogress_and_writable_once_connected() {
+    nonblocking_client(Linking::Static);
+}
+
+#[test]
+fn a_nonblocking_connect_the_far_end_refuses_is_writable_with_so_error_econnrefused_once() {
+    let station = Station::start(None);
+    let program = station.run(Linking::Linked, &[Path::new("refused")]);
+    let expected = "socket: descriptor EDOM\n\
+                    bind: 0 EDOM\n\
+                    fcntl: 0 EDOM\n\
+                    connect: -1 EINPROGRESS\n\
+                    poll: 1 EDOM\n\
+                    \x20 revents: POLLOUT\n\
+                    getsockopt(SOL_SOCKET, SO_ERROR): 0 EDOM\n\
+                    \x20 error: ECONNREFUSED\n\
+                    getsockopt(SOL_SOCKET, SO_ERROR): 0 EDOM\n\
+                    \x20 error: 0\n\
+                    close: 0 EDOM\n";
+    assert_eq!(program.output(), expected);
+    assert_eq!(station.recorder.connects(), placed(text()));
+}
+
+#[test]
+fn each_sol_ax25_option_reads_back_as_set_and_the_call_carries_the_circuits_settings() {
+    let station = Station::start(Some(established()));
+    let program = station.run(Linking::Linked, &[Path::new("options")]);
+    let expected = "socket: descriptor EDOM\n\
+                    setsockopt(SOL_AX25, SO_BINDTODEVICE, ax0): 0 EDOM\n\
+                    getsockopt(SOL_AX25, SO_BINDTODEVICE): 0 EDOM\n\
+                    \x20 ax0\n\
+                    setsockopt(SOL_AX25, AX25_WINDOW, 3): 0 EDOM\n\
+                    getsockopt(SOL_AX25, AX25_WINDOW): 0 EDOM\n\
+                    \x20 3\n\
+                    setsockopt(SOL_AX25, AX25_T1, 10): 0 EDOM\n\
+                    getsockopt(SOL_AX25, AX25_T1): 0 EDOM\n\
+                    \x20 10\n\
+                    setsockopt(SOL_AX25, AX25_N2, 12): 0 EDOM\n\
+                    getsockopt(SOL_AX25, AX25_N2): 0 EDOM\n\
+                    \x20 12\n\
+                    setsockopt(SOL_AX25, AX25_T3, 300): 0 EDOM\n\
+                    getsockopt(SOL_AX25, AX25_T3): 0 EDOM\n\
+                    \x20 300\n\
+                    setsockopt(SOL_AX25, AX25_T2, 3): 0 EDOM\n\
+                    getsockopt(SOL_AX25, AX25_T2): 0 EDOM\n\
+                    \x20 3\n\
+                    setsockopt(SOL_AX25, AX25_BACKOFF, 2): 0 EDOM\n\
+                    getsockopt(SOL_AX25, AX25_BACKOFF): 0 EDOM\n\
+                    \x20 2\n\
+                    setsockopt(SOL_AX25, AX25_EXTSEQ, 1): 0 EDOM\n\
+                    getsockopt(SOL_AX25, AX25_EXTSEQ): 0 EDOM\n\
+                    \x20 1\n\
+                    setsockopt(SOL_AX25, AX25_PIDINCL, 1): 0 EDOM\n\
+                    getsockopt(SOL_AX25, AX25_PIDINCL): 0 EDOM\n\
+                    \x20 1\n\
+                    setsockopt(SOL_AX25, AX25_IDLE, 20): 0 EDOM\n\
+                    getsockopt(SOL_AX25, AX25_IDLE): 0 EDOM\n\
+                    \x20 20\n\
+                    setsockopt(SOL_AX25, AX25_PACLEN, 128): 0 EDOM\n\
+                    getsockopt(SOL_AX25, AX25_PACLEN): 0 EDOM\n\
+                    \x20 128\n\
+                    setsockopt(SOL_AX25, AX25_IAMDIGI, 1): -1 ENOPROTOOPT\n\
+                    getsockopt(SOL_AX25, AX25_IAMDIGI): -1 ENOPROTOOPT\n\
+                    \x20 -1\n\
+                    bind: 0 EDOM\n\
+                    connect: 0 EDOM\n\
+                    close: 0 EDOM\n";
+    assert_eq!(program.output(), expected);
+    let settings = vec![
+        option(v1::ax25::option::Value::Pid(0xf0)),
+        option(v1::ax25::option::Value::Window(3)),
+        option(v1::ax25::option::Value::T1(seconds(10))),
+        option(v1::ax25::option::Value::T2(seconds(3))),
+        option(v1::ax25::option::Value::T3(seconds(300))),
+        option(v1::ax25::option::Value::N2(12)),
+        option(v1::ax25::option::Value::Idle(seconds(1200))),
+        option(v1::ax25::option::Value::Version(v1::ax25::Version::Version22.into())),
+        option(v1::ax25::option::Value::Paclen(128)),
+    ];
+    assert_eq!(station.recorder.connects(), placed(settings));
+}
+
+#[test]
+fn getsockname_and_getpeername_of_a_connected_socket_are_its_callsigns_and_digipeaters() {
+    let station = Station::start(Some(established()));
+    let program = station.run(Linking::Linked, &[Path::new("names")]);
+    let expected = "socket: descriptor EDOM\n\
+                    bind: 0 EDOM\n\
+                    connect: 0 EDOM\n\
+                    getsockname: 0 EDOM\n\
+                    \x20 length: 72\n\
+                    \x20 KZ2X-7 via KZ2X-1\n\
+                    getpeername: 0 EDOM\n\
+                    \x20 length: 72\n\
+                    \x20 N0CALL via G4KLX\n\
+                    close: 0 EDOM\n";
+    assert_eq!(program.output(), expected);
+}
+
+#[test]
+fn a_program_not_linked_with_the_library_copies_a_line_on_the_connected_socket_as_its_stdio() {
+    let station = Station::start(Some(established()));
+    let copier = Program::build("copy.c", Linking::Without);
+    let arguments = [Path::new("handed-off"), copier.executable()];
+    let program = station.run(Linking::Linked, &arguments);
+    until(|| station.recorder.connects().len() == 1);
+    station.recorder.send_on(0, Bytes::from_static(b"ping\r"));
+    until(|| station.recorder.written(0) == [Bytes::from_static(b"ping\r")]);
+    let expected = "socket: descriptor EDOM\n\
+                    bind: 0 EDOM\n\
+                    connect: 0 EDOM\n\
+                    waitpid: 1 EDOM\n\
+                    \x20 exit: 0\n\
+                    close: 0 EDOM\n";
+    assert_eq!(program.output(), expected);
+    until(|| station.recorder.disconnects(0) == 1);
+}
+
+#[test]
+fn the_far_end_disconnecting_is_end_of_file_and_a_later_write_epipe() {
+    let station = Station::start(Some(established()));
+    let program = station.run(Linking::Linked, &[Path::new("far-end")]);
+    until(|| station.recorder.connects().len() == 1);
+    station.recorder.close(0);
+    let expected = "socket: descriptor EDOM\n\
+                    bind: 0 EDOM\n\
+                    connect: 0 EDOM\n\
+                    read: 0 EDOM\n\
+                    write: -1 EPIPE\n\
+                    close: 0 EDOM\n";
+    assert_eq!(program.output(), expected);
+    assert_eq!(station.recorder.written(0), Vec::<Bytes>::new());
+}

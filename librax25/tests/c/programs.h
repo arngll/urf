@@ -48,6 +48,16 @@ static inline void octets(const char *label, const void *buffer, size_t length)
 	printf("\n");
 }
 
+static inline void callsign(const unsigned char *address)
+{
+	int ssid = (address[6] >> 1) & 0x0f;
+
+	for (int i = 0; i < 6 && address[i] != (' ' << 1); i++)
+		putchar(address[i] >> 1);
+	if (ssid != 0)
+		printf("-%d", ssid);
+}
+
 static inline void quote(int fd)
 {
 	char text[1024];

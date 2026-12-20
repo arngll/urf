@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 
 use tempfile::TempDir;
 
@@ -21,7 +22,11 @@ pub struct Program {
     preload: Option<PathBuf>,
 }
 
-pub struct Running(Child);
+pub struct Running {
+    child: Child,
+    stdout: BufReader<ChildStdout>,
+    printed: String,
+}
 
 impl Program {
     pub fn build(source: &str, linking: Linking) -> Self {
@@ -70,23 +75,33 @@ impl Program {
             command.env("LD_PRELOAD", library);
         }
         command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        Running(command.spawn().expect("the program starts"))
+        let mut child = command.spawn().expect("the program starts");
+        let stdout = BufReader::new(child.stdout.take().expect("the program's output"));
+        Running { child, stdout, printed: String::new() }
     }
 }
 
 impl Running {
     pub fn id(&self) -> u32 {
-        self.0.id()
+        self.child.id()
     }
 
-    pub fn output(self) -> String {
-        let output = self.0.wait_with_output().unwrap();
+    pub fn printed(&mut self, expected: &str) {
+        for _ in expected.lines() {
+            self.stdout.read_line(&mut self.printed).unwrap();
+        }
+        assert_eq!(self.printed, expected);
+    }
+
+    pub fn output(mut self) -> String {
+        self.stdout.read_to_string(&mut self.printed).unwrap();
+        let output = self.child.wait_with_output().unwrap();
         assert!(
             output.status.success(),
             "{}: {}",
             output.status,
             String::from_utf8_lossy(&output.stderr)
         );
-        String::from_utf8(output.stdout).unwrap()
+        self.printed
     }
 }

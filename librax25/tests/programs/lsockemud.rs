@@ -13,8 +13,8 @@ use tempfile::TempDir;
 use crate::build;
 use crate::ioctl::ifreq;
 
-const PATIENCE: Duration = Duration::from_secs(10);
-const PAUSE: Duration = Duration::from_millis(20);
+pub const PATIENCE: Duration = Duration::from_secs(10);
+pub const PAUSE: Duration = Duration::from_millis(20);
 const SIOCGIFFLAGS: u64 = 0x8913;
 const IFF_UP: u8 = 0x01;
 const FLAGS: usize = 16;
