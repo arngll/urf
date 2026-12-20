@@ -11,10 +11,13 @@ const UNION: usize = NAME_SIZE;
 const SA_DATA: usize = UNION + size_of::<libc::sa_family_t>();
 
 const UP_AND_RUNNING: i16 = (libc::IFF_UP | libc::IFF_RUNNING) as i16;
+const KISS_FLAGS: i16 = (libc::IFF_BROADCAST | libc::IFF_MULTICAST) as i16;
+const NETROM_FLAGS: i16 = libc::IFF_NOARP as i16;
+const ROSE_FLAGS: i16 = libc::IFF_NOARP as i16;
 
 const AX25_MTU: i32 = 256;
 const NETROM_MTU: i32 = 236;
-const ROSE_MTU: i32 = 251;
+const ROSE_MTU: i32 = 249;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ioctl {
@@ -75,11 +78,7 @@ impl Ifreq {
         }
     }
 
-    pub(crate) fn with_flags(self, state: State) -> Self {
-        let flags = match state {
-            State::Up => UP_AND_RUNNING,
-            State::Down => 0,
-        };
+    pub(crate) fn with_flags(self, flags: i16) -> Self {
         self.written(UNION, &flags.to_ne_bytes())
     }
 
@@ -112,6 +111,18 @@ impl Ifreq {
 
 fn ax25_address(id: station::Id) -> [u8; 7] {
     WireId::new(id, false).encode(false)
+}
+
+pub(crate) fn flags(link: &Link, state: State) -> i16 {
+    let own = match link {
+        Link::Ax25 { .. } => KISS_FLAGS,
+        Link::Netrom { .. } => NETROM_FLAGS,
+        Link::Rose { .. } => ROSE_FLAGS,
+    };
+    match state {
+        State::Up => own | UP_AND_RUNNING,
+        State::Down => own,
+    }
 }
 
 pub(crate) fn mtu(link: &Link) -> i32 {

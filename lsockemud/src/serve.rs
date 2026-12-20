@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rax25_wire::{Reply, Request};
+use rax25_wire::{Call, Reply, Request};
 use rustix::fs::MemfdFlags;
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
@@ -20,7 +20,7 @@ use urf::retry::Backoff;
 use crate::interfaces::{Interfaces, Ports};
 use crate::linux::{self, Ifreq, Ioctl};
 use crate::pair::{Cookie, End, Message, Received};
-use crate::socket::{Call, Socket, Table, failed};
+use crate::socket::{Socket, Table, failed};
 
 const BACKLOG: i32 = 64;
 const FIRST_WAIT: Duration = Duration::from_millis(10);
@@ -91,7 +91,7 @@ struct Service {
 }
 
 struct Answer {
-    reply: Vec<u8>,
+    reply: Reply,
     attached: Option<OwnedFd>,
 }
 
@@ -126,7 +126,7 @@ impl Service {
     async fn exchanged(&self, connection: &End) -> io::Result<()> {
         let Received::Message(message) = connection.receive().await? else { return Ok(()) };
         let Answer { reply, attached } = self.answer(message).await;
-        connection.send(&reply, attached.as_ref().map(AsFd::as_fd)).await
+        connection.send(&reply.write(), attached.as_ref().map(AsFd::as_fd)).await
     }
 
     async fn answer(&self, message: Message) -> Answer {
@@ -134,11 +134,9 @@ impl Service {
         let Ok(request) = Request::read(&data) else { return Answer::failed(Errno::PROTO) };
         match request {
             Request::Socket { domain, kind, protocol } => self.create(domain, kind, protocol).await,
-            Request::Open { path } => self.open(path),
-            Request::Interface { request, argument } => self.interface(request, argument).await,
-            Request::Call(call) => {
-                Answer::replied(self.about(Call::new(call, &data), attached).await)
-            }
+            Request::Open { path } => self.open(&path),
+            Request::Interface { request, argument } => self.interface(request, &argument).await,
+            Request::Call(call) => Answer::replied(self.about(call, attached).await),
         }
     }
 
@@ -191,12 +189,15 @@ impl Service {
         };
         let answered = match ioctl {
             Ioctl::HardwareAddress => ifreq.with_hardware_address(interface.link.address()),
-            Ioctl::Flags => ifreq.with_flags(interface.state(&self.ports().await)),
+            Ioctl::Flags => {
+                let state = interface.state(&self.ports().await);
+                ifreq.with_flags(linux::flags(&interface.link, state))
+            }
             Ioctl::Index => ifreq.with_index(interface.index.get()),
             Ioctl::Name => ifreq.with_name(&interface.name),
             Ioctl::Mtu => ifreq.with_mtu(linux::mtu(&interface.link)),
         };
-        Answer::replied(Reply::Done { result: 0, data: answered.as_bytes() })
+        Answer::replied(Reply::Done { result: 0, data: answered.as_bytes().to_vec() })
     }
 
     async fn ports(&self) -> Ports {
@@ -210,7 +211,7 @@ impl Service {
         }
     }
 
-    async fn about(&self, call: Call, attached: Option<OwnedFd>) -> Reply<'static> {
+    async fn about(&self, call: Call, attached: Option<OwnedFd>) -> Reply {
         let Some(presented) = attached else { return failed(Errno::NOTSOCK) };
         let cookie = match Cookie::of(&presented) {
             Ok(cookie) => cookie,
@@ -222,13 +223,12 @@ impl Service {
 }
 
 impl Answer {
-    fn replied(reply: Reply<'_>) -> Self {
-        Self { reply: reply.write(), attached: None }
+    fn replied(reply: Reply) -> Self {
+        Self { reply, attached: None }
     }
 
     fn attaching(attached: OwnedFd) -> Self {
-        let reply = Reply::Done { result: 0, data: &[] }.write();
-        Self { reply, attached: Some(attached) }
+        Self { reply: Reply::Done { result: 0, data: Vec::new() }, attached: Some(attached) }
     }
 
     fn failed(errno: Errno) -> Self {

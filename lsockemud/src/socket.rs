@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use bytes::Bytes;
-use rax25_wire::{Family, Kind, Owner, Reply};
+use rax25_wire::{Call, Family, Kind, Owner, Reply};
 use rustix::io::Errno;
 
 mod handle;
@@ -22,21 +21,6 @@ const AX25_P_IP: u8 = 0xcc;
 const AX25_P_ARP: u8 = 0xcd;
 const AX25_P_NETROM: u8 = 0xcf;
 const AX25_P_TEXT: u8 = 0xf0;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Call {
-    Bind { address: Bytes },
-    Connect { nonblocking: bool, address: Bytes },
-    Filled { count: u32 },
-    Listen { backlog: i32 },
-    GetSockName,
-    GetPeerName,
-    SetSockOpt { level: i32, name: i32, value: Bytes },
-    GetSockOpt { level: i32, name: i32, length: u32 },
-    Ioctl { request: u64, argument: Bytes },
-    Shutdown { how: i32 },
-    SendTo { flags: i32, address: Bytes, payload: Bytes },
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Socket {
@@ -102,47 +86,7 @@ fn packet(kind: Option<Kind>, protocol: i32) -> Result<Socket, Errno> {
     Ok(Socket { family: Family::Packet, kind, protocol: Some(Protocol::Frames(frames)) })
 }
 
-impl Call {
-    pub(crate) fn new(call: rax25_wire::Call<'_>, message: &Bytes) -> Self {
-        let bytes = |slice: &[u8]| message.slice_ref(slice);
-        match call {
-            rax25_wire::Call::Bind { address } => Self::Bind { address: bytes(address) },
-            rax25_wire::Call::Connect { nonblocking, address } => {
-                Self::Connect { nonblocking, address: bytes(address) }
-            }
-            rax25_wire::Call::SetSockOpt { level, name, value } => {
-                Self::SetSockOpt { level, name, value: bytes(value) }
-            }
-            rax25_wire::Call::Ioctl { request, argument } => {
-                Self::Ioctl { request, argument: bytes(argument) }
-            }
-            rax25_wire::Call::SendTo { flags, address, payload } => {
-                Self::SendTo { flags, address: bytes(address), payload: bytes(payload) }
-            }
-            fixed => Self::fixed(fixed),
-        }
-    }
-
-    fn fixed(call: rax25_wire::Call<'_>) -> Self {
-        match call {
-            rax25_wire::Call::Filled { count } => Self::Filled { count },
-            rax25_wire::Call::Listen { backlog } => Self::Listen { backlog },
-            rax25_wire::Call::GetSockName => Self::GetSockName,
-            rax25_wire::Call::GetPeerName => Self::GetPeerName,
-            rax25_wire::Call::GetSockOpt { level, name, length } => {
-                Self::GetSockOpt { level, name, length }
-            }
-            rax25_wire::Call::Shutdown { how } => Self::Shutdown { how },
-            rax25_wire::Call::Bind { .. }
-            | rax25_wire::Call::Connect { .. }
-            | rax25_wire::Call::SetSockOpt { .. }
-            | rax25_wire::Call::Ioctl { .. }
-            | rax25_wire::Call::SendTo { .. } => unreachable!("Call::new takes {call:?}"),
-        }
-    }
-}
-
-pub(crate) fn answer(call: &Call) -> Reply<'static> {
+pub(crate) fn answer(call: &Call) -> Reply {
     match call {
         Call::Bind { .. }
         | Call::Connect { .. }
@@ -158,7 +102,7 @@ pub(crate) fn answer(call: &Call) -> Reply<'static> {
     }
 }
 
-pub(crate) fn failed(errno: Errno) -> Reply<'static> {
+pub(crate) fn failed(errno: Errno) -> Reply {
     Reply::Failed { errno: errno.raw_os_error() }
 }
 

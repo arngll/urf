@@ -15,14 +15,14 @@
     "round_trip": "rax25-wire tests::name::a_name_reads_back_as_written",
     "never_panics": "rax25-wire tests::name::any_path_is_refused_or_is_a_name_written_as_it"
   },
-  "librax25/wire/src/reply.rs::Reply<'a>": {
+  "librax25/wire/src/reply.rs::Reply": {
     "round_trip": "rax25-wire tests::reply::a_reply_reads_back_as_written",
     "never_panics": "rax25-wire tests::reply::any_octets_are_refused_or_are_a_reply_written_as_them"
   },
-  "librax25/wire/src/request.rs::Call<'a>": {
-    "covered_by": "librax25/wire/src/request.rs::Request<'a>"
+  "librax25/wire/src/request.rs::Call": {
+    "covered_by": "librax25/wire/src/request.rs::Request"
   },
-  "librax25/wire/src/request.rs::Request<'a>": {
+  "librax25/wire/src/request.rs::Request": {
     "round_trip": "rax25-wire tests::request::a_request_reads_back_as_written",
     "never_panics": "rax25-wire tests::request::any_octets_are_refused_or_are_a_request_written_as_them"
   },

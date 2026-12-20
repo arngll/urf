@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-use rax25_wire::Reply;
+use rax25_wire::{Call, Reply};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use super::{Call, Socket, answer};
+use super::{Socket, answer};
 use crate::pair::{Cookie, End, Received};
 
 const QUEUE: usize = 8;
@@ -16,7 +16,7 @@ pub(crate) struct Handle {
 
 struct Asking {
     call: Call,
-    reply: oneshot::Sender<Reply<'static>>,
+    reply: oneshot::Sender<Reply>,
 }
 
 impl Handle {
@@ -31,7 +31,7 @@ impl Handle {
         Self { requests }
     }
 
-    pub(crate) async fn ask(&self, call: Call) -> Option<Reply<'static>> {
+    pub(crate) async fn ask(&self, call: Call) -> Option<Reply> {
         let (reply, replied) = oneshot::channel();
         self.requests.send(Asking { call, reply }).await.ok()?;
         replied.await.ok()
