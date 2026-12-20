@@ -6,7 +6,7 @@ use bytes::Bytes;
 use rax25_wire::{Call, Reply};
 use rustix::io::Errno;
 use urf::types::{port, station};
-use urf::wire::ax25::{ClientPid, Path, Setting};
+use urf::wire::ax25::{ClientPid, Dial, Path, Setting};
 use urf::wire::{Conflict, Settings};
 
 use super::failed;
@@ -40,11 +40,8 @@ pub(crate) struct Hold {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Place {
-    pub(crate) destination: station::Id,
-    pub(crate) via: Path,
-    pub(crate) port: port::Name,
-    pub(crate) pid: ClientPid,
-    pub(crate) settings: Settings<Setting>,
+    pub(crate) from: names::Name,
+    pub(crate) dial: Dial,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -304,15 +301,15 @@ impl Seqpacket {
             Ok(given) => given,
             Err(errno) => return refuse(errno),
         };
-        let Link::Bound { state, .. } = &mut self.link else { return refuse(Errno::INVAL) };
+        let Link::Bound { address, state } = &mut self.link else { return refuse(Errno::INVAL) };
         if let Restart::Answered(decision) = restart(state) {
             return decision;
         }
-        let place = match place(given, &self.port, self.pid, &self.options) {
+        let place = match place(given, *address, &self.port, self.pid, &self.options) {
             Ok(place) => place,
             Err(errno) => return refuse(errno),
         };
-        let peer = Peer { destination: place.destination, via: place.via.clone() };
+        let peer = Peer { destination: place.dial.destination, via: place.dial.via.clone() };
         match mode {
             Mode::Blocking => {
                 *state = State::Connecting { peer, reply: Pending::Reply };
@@ -478,9 +475,9 @@ impl Options {
         self.values.set(circuit);
     }
 
-    fn settings(&self) -> Result<Settings<Setting>, Conflict> {
+    fn settings(&self, pid: ClientPid) -> Result<Settings<Setting>, Conflict> {
         let set = self.set.iter().map(|&name| self.values.get(name).setting());
-        Settings::new(set.collect())
+        Settings::new([Setting::Pid(pid)].into_iter().chain(set).collect())
     }
 }
 
@@ -500,12 +497,27 @@ fn restart(state: &mut State) -> Restart {
     }
 }
 
-fn place(given: Given<'_>, port: &On, pid: ClientPid, options: &Options) -> Result<Place, Errno> {
+fn place(
+    given: Given<'_>,
+    from: station::Id,
+    port: &On,
+    pid: ClientPid,
+    options: &Options,
+) -> Result<Place, Errno> {
     let sockaddr = given.sockaddr()?;
     let via = sockaddr.path()?;
     let On::Port(port) = port else { return Err(Errno::HOSTUNREACH) };
-    let settings = options.settings().map_err(|_| Errno::INVAL)?;
-    Ok(Place { destination: sockaddr.address(), via, port: port.name.clone(), pid, settings })
+    let options = options.settings(pid).map_err(|_| Errno::INVAL)?;
+    let dial = Dial {
+        destination: sockaddr.address(),
+        ssid: None,
+        via,
+        port: Some(port.name.clone()),
+        mode: None,
+        options,
+    };
+    let from = names::Name { address: from, ports: names::Ports::One(port.name.clone()) };
+    Ok(Place { from, dial })
 }
 
 fn found(given: &Sockaddr, interfaces: &Interfaces) -> Result<On, Errno> {

@@ -451,8 +451,10 @@ fn so_bindtodevice_puts_the_options_back_and_a_bind_after_it_keeps_them() {
         panic!("bind after SO_BINDTODEVICE holds a name");
     };
     socket.bound(held);
-    let settings = vec![Setting::T1(Duration::from_secs(7))];
-    assert_eq!(decide(&mut socket, connect(to_n0call())), placing(settings));
+    let options = vec![Setting::Pid(ClientPid::TEXT), Setting::T1(Duration::from_secs(7))];
+    let via = Path::new(vec![id("G4KLX")]).unwrap();
+    let expected = Place { from: from("G4KLX", "vhf"), dial: dial(via, "vhf", options) };
+    assert_eq!(decide(&mut socket, connect(to_n0call())), Decision::Place(expected));
 }
 
 #[test]

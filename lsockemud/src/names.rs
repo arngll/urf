@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot, watch};
-use urf::packet::{self, Endpoint};
+use urf::packet::{self, Dialing, Endpoint, Gone};
 use urf::types::{port, station};
 use urf::wire::ax25;
 use urf::wire::calls::{Ax25, Bind};
@@ -82,7 +82,6 @@ impl<E> Held<E> {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn endpoint(&self, name: &Name) -> Option<&E> {
         self.names.get(name).map(|holders| &holders.endpoint)
     }
@@ -101,7 +100,10 @@ pub(crate) struct Lease {
 enum Command {
     Hold { name: Name, reply: oneshot::Sender<Result<(), Errno>> },
     Release { name: Name },
+    Dial { name: Name, dial: ax25::Dial, reply: oneshot::Sender<Placed> },
 }
+
+type Placed = Result<Dialing<Ax25>, packet::Error>;
 
 impl Handle {
     pub(crate) fn start(packetd: watch::Receiver<Option<packet::Handle>>) -> Self {
@@ -117,6 +119,13 @@ impl Handle {
         self.commands.send(hold).map_err(|_| Errno::NETDOWN)?;
         replied.await.map_err(|_| Errno::NETDOWN)??;
         Ok(Lease { name, commands: self.commands.clone() })
+    }
+
+    pub(crate) async fn dial(&self, from: Name, dial: ax25::Dial) -> Placed {
+        let (reply, replied) = oneshot::channel();
+        let asked = Command::Dial { name: from, dial, reply };
+        self.commands.send(asked).map_err(|_| Gone::Ended)?;
+        replied.await.map_err(|_| Gone::Ended)?
     }
 }
 
@@ -139,6 +148,7 @@ impl Names {
                     let _ = reply.send(self.hold(name).await);
                 }
                 Command::Release { name } => self.release(&name),
+                Command::Dial { name, dial, reply } => self.dial(&name, dial, reply),
             }
         }
     }
@@ -160,6 +170,17 @@ impl Names {
             tracing::debug!("{} released at packetd", name.address);
             drop(endpoint);
         }
+    }
+
+    fn dial(&self, name: &Name, dial: ax25::Dial, reply: oneshot::Sender<Placed>) {
+        let Some(endpoint) = self.held.endpoint(name) else {
+            let _ = reply.send(Err(Gone::Ended.into()));
+            return;
+        };
+        let dialing = endpoint.dial(dial);
+        tokio::spawn(async move {
+            let _ = reply.send(dialing.await);
+        });
     }
 }
 

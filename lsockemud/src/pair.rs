@@ -95,6 +95,10 @@ impl End {
 impl Incoming {
     pub(crate) async fn receive(&mut self) -> io::Result<Received> {
         let buffer = &mut self.buffer;
+        match receive(self.socket.get_ref().as_fd(), buffer) {
+            Err(why) if why.kind() == io::ErrorKind::WouldBlock => {}
+            received => return received,
+        }
         self.socket.async_io(Interest::READABLE, |fd| receive(fd.as_fd(), buffer)).await
     }
 

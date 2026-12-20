@@ -10,6 +10,7 @@ use urf::codec::wire::Input;
 use urf::packet;
 use urf::types::station;
 use urf::wire::ax25::{Ended, NotConnected, Path, Setting, Version};
+use urf::wire::calls::{Ax25, Cause};
 use urf::wire::{Bounded, Local};
 
 use super::ax25_address;
@@ -553,6 +554,14 @@ pub(crate) fn local(reason: Local) -> Errno {
         Local::Unanswered | Local::Idle => Errno::TIMEDOUT,
         Local::OwnerGone | Local::Stopping => Errno::NETDOWN,
         Local::PortDown => Errno::NETUNREACH,
+    }
+}
+
+pub(crate) fn connect_failed(why: &packet::NotConnected<Ax25>) -> Errno {
+    match why {
+        packet::NotConnected::Failed(Cause::Protocol(reason)) => not_connected(*reason),
+        packet::NotConnected::Failed(Cause::Local(reason)) => local(*reason),
+        packet::NotConnected::Error(why) => error(why),
     }
 }
 

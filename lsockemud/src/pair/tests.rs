@@ -153,3 +153,13 @@ async fn the_program_closing_an_end_it_never_wrote_on_is_seen() {
     drop(pair.program);
     tokio::time::timeout(PATIENCE, pair.ours.incoming.closed()).await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn a_message_that_waited_while_the_end_watched_for_the_close_is_received() {
+    let mut pair = ax25();
+    send(&pair.program, b"waited", None);
+    let waited = tokio::time::timeout(Duration::from_millis(100), pair.ours.incoming.closed());
+    assert!(waited.await.is_err(), "a message waiting to be read was taken for a close");
+    let received = tokio::time::timeout(PATIENCE, pair.ours.incoming.receive()).await.unwrap();
+    assert_eq!(message(received.unwrap()).data, &b"waited"[..]);
+}
