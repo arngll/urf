@@ -143,9 +143,9 @@ socket's `Call` ([session-manager](../stationd/design/session-manager.md)
 which it uses for the monitor and the routing tables (urf-5l8.17).
 
 `testkit` is a test-only crate beside the programs: the live tests of
-packetd, stationd, ubbnode, aprsd and kissemud share its guarded
-processes, ports, logs, telnet client and packetd fixtures, and no
-program depends on it outside its tests (urf-knn.5).
+packetd, stationd, ubbnode, aprsd, kissemud and lsockemud share its
+guarded processes, ports, logs, telnet client and packetd fixtures,
+and no program depends on it outside its tests (urf-knn.5).
 
 `librax25` (library `rax25`) is beside the programs too, and no crate
 of the workspace depends on it.  It is the C library that programs

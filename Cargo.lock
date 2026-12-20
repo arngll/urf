@@ -3197,6 +3197,7 @@ dependencies = [
  "rax25-wire",
  "rustix 1.1.6",
  "tempfile",
+ "testkit",
  "tokio",
  "tracing",
  "urf",

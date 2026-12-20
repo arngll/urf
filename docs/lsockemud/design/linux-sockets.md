@@ -646,11 +646,14 @@ at all.
 
 The live tests, under `tools/interop.sh`, build `libax25` at its last
 revision before the kernel's removal (`2355f52`) and `call` and
-`listen` from ax25-apps 0.0.8-rc5, both unmodified.  `call` connects
-through lsockemud and packetd to another station, over AX.25, NET/ROM
-and ROSE, and exchanges text with it; `listen` shows the frames of
-that exchange; and a program that listens answers a call placed by the
-other station.
+`listen` from ax25-apps 0.0.8-rc5, both unmodified.  A program of
+ours, linked with that `libax25` and with librax25, lists the ports
+`ax25_config_load_ports` loads from an `axports` the test writes:
+those whose interface lsockemud serves and whose port the live packetd
+has, and no others.  `call` connects through lsockemud and packetd to
+another station, over AX.25, NET/ROM and ROSE, and exchanges text with
+it; `listen` shows the frames of that exchange; and a program that
+listens answers a call placed by the other station.
 
 ## Order of work
 
