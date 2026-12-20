@@ -364,10 +364,11 @@ station's identity gives it.  The operator's `axports`, `nrports` and
 `rsports` name the same addresses, as they had to name the addresses
 `kissattach`, `nrattach` and `rsattach` were given.
 
-`user` associates a user id with a callsign, as `axparms --assoc`
-did.  The kernel replaced the callsign such a user bound with the
-associated one, and took the callsign of a ROSE socket that connects
-without binding from it; lsockemud does the same.  The associations
+`user` associates a user id with an address, as `axparms --assoc`
+did; a callsign alone is the address with SSID 0.  The kernel replaced
+the address such a user bound with the associated one, and took the
+address of a ROSE socket that connects without binding from it;
+lsockemud does the same.  The associations
 are fixed by the configuration: the ioctls that changed them are
 refused with `EPERM`.
 
@@ -502,6 +503,11 @@ is one task that owns its state and its end of the pair, with a
 * A `read` after the far end has disconnected returns end of file,
   where the kernel returned `ENOTCONN`.  A `write` then fails with
   `EPIPE` and raises `SIGPIPE`, as the kernel's did.
+* A socket whose circuit has ended is finished.  lsockemud has closed
+  its end and forgotten the socket, so every later request about it
+  fails with `ENOTCONN`, a second `connect` included, where the kernel
+  let a socket be connected again.  A `connect` that fails leaves the
+  socket bound and usable, as the kernel did.
 * A `write` on a socket that has never been connected is discarded,
   and a `read` waits, where the kernel returned `ENOTCONN` for both.
 * A circuit of packet.v1 has one PID.  With `AX25_PIDINCL`, a packet
@@ -526,7 +532,10 @@ is one task that owns its state and its end of the pair, with a
 ## Failure
 
 When packetd is unreachable, `socket()` and every request fail with
-`ENETDOWN`, and each interface reports that it is down.  When packetd
+`ENETDOWN`, and each interface reports that it is down.  lsockemud
+learns that packetd is unreachable by asking it: `socket()` asks for
+packetd's ports before it makes the pair, and every other request that
+needs packetd fails with what packetd's absence returns.  When packetd
 restarts, every circuit has ended: lsockemud closes its end of each
 connected socket, and the program reads end of file.  Listening and
 datagram sockets stay, and lsockemud binds their names again when it
