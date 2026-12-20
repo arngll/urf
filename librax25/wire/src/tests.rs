@@ -2,6 +2,7 @@
 
 mod ioctl;
 mod name;
+mod owner;
 mod reply;
 mod request;
 mod strategy;

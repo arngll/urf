@@ -3,6 +3,7 @@
 pub mod ioctl;
 mod message;
 mod name;
+mod owner;
 mod reply;
 mod request;
 
@@ -11,6 +12,7 @@ mod tests;
 
 pub use message::Error;
 pub use name::{Family, Kind, Name, NameError};
+pub use owner::{Owner, owner};
 pub use reply::Reply;
 pub use request::Request;
 
