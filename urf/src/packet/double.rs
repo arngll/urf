@@ -32,6 +32,7 @@ pub struct Recorder(Arc<Mutex<Recorded>>);
 #[derive(Default)]
 struct Recorded {
     binds: Vec<v1::BindRequest>,
+    closes: Vec<v1::CloseRequest>,
     sent: Vec<v1::SendPktRequest>,
     refused: Vec<crate::types::station::Pattern>,
     endpoints: Vec<Feed<v1::ax25::ListenEvent>>,
@@ -265,6 +266,10 @@ impl Recorder {
 
     pub fn binds(&self) -> Vec<v1::BindRequest> {
         self.recorded().binds.clone()
+    }
+
+    pub fn closes(&self) -> Vec<v1::CloseRequest> {
+        self.recorded().closes.clone()
     }
 
     pub fn sent(&self) -> Vec<v1::SendPktRequest> {
@@ -541,8 +546,8 @@ impl Double {
         Ok(Response::new(self.recorder("bind")?.bind(asked)?))
     }
 
-    fn closing(&self) -> Result<Response<v1::CloseReply>, Status> {
-        self.recorder("close")?;
+    fn closing(&self, asked: v1::CloseRequest) -> Result<Response<v1::CloseReply>, Status> {
+        self.recorder("close")?.recorded().closes.push(asked);
         Ok(Response::new(v1::CloseReply { found: v1::Found::Live.into() }))
     }
 
@@ -602,9 +607,9 @@ impl Packet for Double {
 
     async fn close(
         &self,
-        _: Request<v1::CloseRequest>,
+        request: Request<v1::CloseRequest>,
     ) -> Result<Response<v1::CloseReply>, Status> {
-        self.closing()
+        self.closing(request.into_inner())
     }
 
     async fn answer(

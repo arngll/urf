@@ -3,6 +3,7 @@
 mod config;
 mod interfaces;
 mod linux;
+mod names;
 mod pair;
 mod serve;
 mod socket;

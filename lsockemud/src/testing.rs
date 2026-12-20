@@ -17,6 +17,7 @@ use crate::pair::Message;
 
 const LONGEST: usize = 4096;
 const PATIENCE: Duration = Duration::from_secs(5);
+const GLANCE: Duration = Duration::from_millis(5);
 
 const CONFIG: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }
 interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
@@ -69,6 +70,18 @@ pub(crate) fn name_of(socket: impl AsFd) -> Vec<u8> {
     let address = rustix::net::getsockname(socket).unwrap();
     let address = SocketAddrUnix::try_from(address).unwrap();
     address.abstract_name().unwrap_or_default().to_vec()
+}
+
+pub(crate) async fn until<T>(mut check: impl FnMut() -> Option<T>) -> T {
+    let checking = async {
+        loop {
+            if let Some(found) = check() {
+                return found;
+            }
+            tokio::time::sleep(GLANCE).await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, checking).await.unwrap()
 }
 
 pub(crate) fn pipe() -> (OwnedFd, OwnedFd) {
