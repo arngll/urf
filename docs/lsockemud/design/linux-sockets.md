@@ -642,10 +642,14 @@ and `rose_neigh`; `RouteStat` for `nr_nodes`, `rose_nodes` and
 | `pair` | A socket pair's end as a task uses it: messages with descriptors attached, in both directions, and the far end's closing |
 | `serve` | The service socket: accepting connections, reading a request, finding its socket, writing the reply |
 
-`linux`, `socket` and `names` are the functional core: each takes what
-happened and returns what to do, and none opens anything.  Each socket
-is one task that owns its state and its end of the pair, with a
-`Handle` through which `serve` passes it requests.
+`linux` and `socket` are the functional core, with the bookkeeping in
+`names` of who holds which name: each takes what happened and returns
+what to do, and none opens anything.  Around that bookkeeping `names`
+runs one task that binds and releases the names at packetd, and one
+task for each name held, which owns the name's endpoint, places the
+calls made from it and takes what arrives there.  Each socket is one
+task that owns its state and its end of the pair, with a `Handle`
+through which `serve` passes it requests.
 
 ## Where lsockemud departs from the kernel
 
@@ -679,6 +683,9 @@ is one task that owns its state and its end of the pair, with a
   count of retries, for the three sequence numbers and for what waits
   to be read, none of which packet.v1 reports; the kernel's state 2,
   awaiting release, and state 4, timer recovery, are never reported.
+* A `write` longer than the interface's MTU is cut into packets no
+  longer than the circuit's largest, where the kernel refused it with
+  `EMSGSIZE`; one longer than 65536 octets ends the socket.
 * A circuit of packet.v1 has one PID.  With `AX25_PIDINCL`, a packet
   written under any other PID than the circuit's is dropped, and what
   is read always carries the circuit's.
