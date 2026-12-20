@@ -170,17 +170,7 @@ fn route(request: &Request<'_>) -> Route {
     match *request {
         Request::Socket { domain, kind, protocol } => Route::Socket { domain, kind, protocol },
         Request::Open { .. } => Route::Open,
-        Request::Bind { .. }
-        | Request::Connect { .. }
-        | Request::Filled { .. }
-        | Request::Listen { .. }
-        | Request::GetSockName
-        | Request::GetPeerName
-        | Request::SetSockOpt { .. }
-        | Request::GetSockOpt { .. }
-        | Request::Ioctl { .. }
-        | Request::Shutdown { .. }
-        | Request::SendTo { .. } => Route::About,
+        Request::Interface { .. } | Request::Call(_) => Route::About,
     }
 }
 

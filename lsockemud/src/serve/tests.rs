@@ -4,7 +4,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rax25_wire::{Family, Kind, Name, Reply, Request};
+use rax25_wire::{Call, Family, Kind, Name, Reply, Request};
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
 use tempfile::TempDir;
 use tokio::sync::{Mutex, MutexGuard};
@@ -237,7 +237,7 @@ async fn with_packetd_out_of_reach_a_socket_request_is_enetdown() {
 #[tokio::test]
 async fn a_request_about_a_socket_with_none_attached_is_enotsock() {
     let lsockemud = lsockemud().await;
-    let answer = lsockemud.ask(Request::GetSockName, None).await;
+    let answer = lsockemud.ask(Request::Call(Call::GetSockName), None).await;
     assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENOTSOCK)));
 }
 
@@ -245,14 +245,15 @@ async fn a_request_about_a_socket_with_none_attached_is_enotsock() {
 async fn a_request_about_one_of_our_sockets_is_eopnotsupp_for_now() {
     let lsockemud = lsockemud().await;
     let (socket, _) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
-    let answer = lsockemud.ask(Request::GetSockName, Some(socket)).await;
+    let answer = lsockemud.ask(Request::Call(Call::GetSockName), Some(socket)).await;
     assert_eq!(Reply::read(&answer.data), Ok(failed(libc::EOPNOTSUPP)));
 }
 
 #[tokio::test]
 async fn a_request_about_a_unix_socket_of_another_is_enotconn() {
     let lsockemud = lsockemud().await;
-    let answer = lsockemud.ask(Request::GetSockName, Some(unix(SocketType::SEQPACKET))).await;
+    let answer =
+        lsockemud.ask(Request::Call(Call::GetSockName), Some(unix(SocketType::SEQPACKET))).await;
     assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENOTCONN)));
 }
 
@@ -260,10 +261,10 @@ async fn a_request_about_a_unix_socket_of_another_is_enotconn() {
 async fn a_request_about_a_socket_named_as_ours_but_unknown_is_enotconn() {
     let lsockemud = lsockemud().await;
     let impostor = unix(SocketType::SEQPACKET);
-    let unknown = Name { family: Family::Ax25, kind: Kind::Seqpacket, number: 0x77 };
+    let unknown = Name { family: Family::Ax25, kind: Kind::Seqpacket, cookie: 0x77 };
     let address = SocketAddrUnix::new_abstract_name(unknown.to_string().as_bytes()).unwrap();
     rustix::net::bind(&impostor, &address).unwrap();
-    let answer = lsockemud.ask(Request::Bind { address: &[] }, Some(impostor)).await;
+    let answer = lsockemud.ask(Request::Call(Call::Bind { address: &[] }), Some(impostor)).await;
     assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENOTCONN)));
 }
 
@@ -279,11 +280,12 @@ async fn a_socket_leaves_the_table_when_the_program_has_closed_every_copy_of_it(
     let lsockemud = lsockemud().await;
     let mut live = lsockemud.table.live();
     let (socket, _) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
-    let name = Name { family: Family::Ax25, kind: Kind::Seqpacket, number: 1 };
+    let name = Name { family: Family::Ax25, kind: Kind::Seqpacket, cookie: 1 };
     assert!(live.borrow_and_update().contains(&name));
     let copy = socket.try_clone().unwrap();
     drop(socket);
-    let answer = lsockemud.ask(Request::GetSockName, Some(copy.try_clone().unwrap())).await;
+    let answer =
+        lsockemud.ask(Request::Call(Call::GetSockName), Some(copy.try_clone().unwrap())).await;
     assert_eq!(Reply::read(&answer.data), Ok(failed(libc::EOPNOTSUPP)));
     drop(copy);
     let gone = live.wait_for(|live| !live.contains(&name));

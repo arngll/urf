@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use rax25_wire::{Family, Kind, Name, Reply, Request};
+use rax25_wire::{Call, Family, Kind, Name, Reply, Request};
 use rustix::io::Errno;
 
 use super::*;
@@ -199,24 +199,24 @@ fn a_family_not_ours_is_eafnosupport() {
 #[test]
 fn a_socket_is_named_for_its_family_its_type_and_its_number() {
     let socket = ax25(Kind::Dgram, 0xf0);
-    assert_eq!(socket.named(0x2a), Name { family: Family::Ax25, kind: Kind::Dgram, number: 0x2a });
+    assert_eq!(socket.named(0x2a), Name { family: Family::Ax25, kind: Kind::Dgram, cookie: 0x2a });
     assert_eq!(socket.named(0x2a).to_string(), "rax25/ax25/dgram/2a");
 }
 
 #[test]
 fn a_socket_answers_every_request_with_eopnotsupp_for_now() {
     let requests = [
-        Request::Bind { address: b"\x03\x00" },
-        Request::Connect { nonblocking: true, address: b"\x03\x00" },
-        Request::Filled { count: 3 },
-        Request::Listen { backlog: 5 },
-        Request::GetSockName,
-        Request::GetPeerName,
-        Request::SetSockOpt { level: 257, name: 1, value: &[4, 0, 0, 0] },
-        Request::GetSockOpt { level: 257, name: 1, length: 4 },
-        Request::Ioctl { request: 0x89e9, argument: &[] },
-        Request::Shutdown { how: 2 },
-        Request::SendTo { flags: 0, address: b"\x03\x00", payload: b"hi" },
+        Request::Call(Call::Bind { address: b"\x03\x00" }),
+        Request::Call(Call::Connect { nonblocking: true, address: b"\x03\x00" }),
+        Request::Call(Call::Filled { count: 3 }),
+        Request::Call(Call::Listen { backlog: 5 }),
+        Request::Call(Call::GetSockName),
+        Request::Call(Call::GetPeerName),
+        Request::Call(Call::SetSockOpt { level: 257, name: 1, value: &[4, 0, 0, 0] }),
+        Request::Call(Call::GetSockOpt { level: 257, name: 1, length: 4 }),
+        Request::Call(Call::Ioctl { request: 0x89e9, argument: &[] }),
+        Request::Call(Call::Shutdown { how: 2 }),
+        Request::Call(Call::SendTo { flags: 0, address: b"\x03\x00", payload: b"hi" }),
     ];
     for request in requests {
         assert_eq!(answer(&request), Reply::Failed { errno: 95 }, "{request:?}");
@@ -225,7 +225,7 @@ fn a_socket_answers_every_request_with_eopnotsupp_for_now() {
 
 #[test]
 fn a_request_is_read_once_and_kept_with_its_message() {
-    let asked = Asked::read(Request::Listen { backlog: 7 }.write()).unwrap();
-    assert_eq!(*asked.request(), Request::Listen { backlog: 7 });
+    let asked = Asked::read(Request::Call(Call::Listen { backlog: 7 }).write()).unwrap();
+    assert_eq!(*asked.request(), Request::Call(Call::Listen { backlog: 7 }));
     assert_eq!(Asked::read(vec![2, 6]).err(), Some(rax25_wire::Error::Version(2)));
 }

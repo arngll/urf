@@ -14,7 +14,7 @@ pub use message::Error;
 pub use name::{Family, Kind, Name, NameError};
 pub use owner::{Owner, owner};
 pub use reply::Reply;
-pub use request::Request;
+pub use request::{Call, Request};
 
 pub const SOCKET_PATH: &str = "/run/lsockemud/lsockemud.sock";
 pub const SOCKET_VARIABLE: &str = "RAX25_SOCKET";

@@ -77,7 +77,7 @@ impl Socket {
     }
 
     pub(crate) fn named(&self, number: u64) -> Name {
-        Name { family: self.family, kind: self.kind, number }
+        Name { family: self.family, kind: self.kind, cookie: number }
     }
 }
 
@@ -111,18 +111,9 @@ fn packet(kind: Option<Kind>, protocol: i32) -> Result<Socket, Errno> {
 pub(crate) fn answer(request: &Request<'_>) -> Reply<'static> {
     match request {
         Request::Socket { .. }
-        | Request::Bind { .. }
-        | Request::Connect { .. }
-        | Request::Filled { .. }
-        | Request::Listen { .. }
-        | Request::GetSockName
-        | Request::GetPeerName
-        | Request::SetSockOpt { .. }
-        | Request::GetSockOpt { .. }
-        | Request::Ioctl { .. }
-        | Request::Shutdown { .. }
-        | Request::SendTo { .. }
-        | Request::Open { .. } => failed(Errno::OPNOTSUPP),
+        | Request::Open { .. }
+        | Request::Interface { .. }
+        | Request::Call(_) => failed(Errno::OPNOTSUPP),
     }
 }
 
