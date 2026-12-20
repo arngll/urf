@@ -1075,4 +1075,8 @@ follow, and each is the owner's to overrule.
   (`IPCode.c`) counts its offsets from a four-octet pointer.  On a link
   the first stray octet stands where the PID should.  No receiver can
   read these, and ipgated drops them.  Its UI frames are sound, and it
-  reads what ipgated sends in every mode.
+  reads what ipgated sends in every mode.  So that the live tests prove
+  both directions, `tools/interop.sh` corrects those offsets in the
+  copy of LinBPQ it builds, as the owner chose on 2026-12-20; an
+  uncorrected LinBPQ on a 64-bit system exchanges IP with ipgated in
+  UI frames alone.

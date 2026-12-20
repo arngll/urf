@@ -36,9 +36,8 @@
 # built LinBPQ is, and is neither built over nor removed.  Otherwise
 # LinBPQ is built into this script's own cache: it builds in place, so
 # LINBPQ_SRC's tree is copied there first, and rebuilt only when the
-# binary is missing.  The build's last `sudo setcap` fails without a
-# terminal, after the binary is linked, so its exit status is not the
-# build's.
+# binary or the correction to its IP gateway is missing.  The
+# makefile's last `sudo setcap` is taken out of the copy.
 #
 # JNOS2_BIN is the same for JNOS2, naming a built `jnos` itself.
 # Otherwise JNOS2 is built into this script's cache from JNOS2_SRC's
@@ -91,13 +90,21 @@ if [ -n "$LINBPQ_BIN" ]; then
 else
   src=${LINBPQ_SRC:-/home/cross/reference/linbpq}
   build=$cache/linbpq-interop-build
-  if [ -x "$build/linbpq" ]; then
+  correction='Block += sizeof(void *) - 4;'
+  if [ -x "$build/linbpq" ] && grep -qsF "$correction" "$build/IPCode.c"; then
     :
   elif [ ! -d "$src" ]; then
     linbpq_missing="no LinBPQ source at $src (set LINBPQ_SRC or LINBPQ_BIN)"
   else
     rm -rf "$build" && cp -r "$src" "$build" || exit 1
-    (cd "$build" && make -j"$(nproc)") >"$build/build.log" 2>&1
+    (
+      cd "$build" &&
+        rm -f linbpq &&
+        sed -i '/sudo setcap/d' makefile &&
+        sed -i "/^static VOID SendNetFrame(/,/^}/s/^\tif (Len > MAXDATA)\(\r*\)\$/\t$correction\1\n&/" IPCode.c &&
+        grep -F "$correction" IPCode.c &&
+        make -j"$(nproc)"
+    ) >"$build/build.log" 2>&1
     [ -x "$build/linbpq" ] || {
       linbpq_missing="LinBPQ did not build; see $build/build.log"
       tail -n 20 "$build/build.log" >&2
