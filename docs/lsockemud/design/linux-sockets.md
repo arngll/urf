@@ -274,15 +274,39 @@ the far end stops acknowledging, packetd stops taking packets,
 lsockemud stops reading the pair, and the program's `write` blocks or
 returns `EAGAIN`.
 
+**`listen`.**  A sequenced-packet socket that is bound, and neither
+connecting nor connected, begins to listen.  Any other socket is
+refused with `EOPNOTSUPP`, the kernel's one answer, and so is a second
+`listen`.  The backlog is the number given, and a number below zero or
+above 4096, the kernel's limit, is 4096.
+
 **`accept`.**  A listening socket is readable when a call waits, as
 the program's `poll` expects.  lsockemud answers each call when it
 rings, as the kernel completed a connection before `accept` saw it,
 makes a pair for it, and sends one message on the listening socket
 with the new socket attached and the caller's address as its payload.
-`accept` is one `recvmsg` of that message.  If the program closes the
-listening socket with calls still queued, the kernel closes the
-descriptors in the queue, lsockemud sees its ends closed, and the
-calls are disconnected.
+If the program closes the listening socket with calls still queued,
+the kernel closes the descriptors in the queue, lsockemud sees its
+ends closed, and the calls are disconnected.
+
+librax25's `accept` first asks lsockemud whether the socket listens,
+by the request that `getsockopt(SO_ACCEPTCONN)` makes, because a
+`recvmsg` on a connected socket would take a packet.  A socket that
+does not listen is `EINVAL`, and one that is not a sequenced-packet
+socket is `EOPNOTSUPP`, as the kernel answered.  `accept` then
+receives one message with the real `recvmsg`, so the wait, `EAGAIN` on
+a non-blocking socket and `EINTR` are the kernel's own.  The
+descriptor that comes with the message is the new socket, made
+close-on-exec and non-blocking as `accept4`'s flags ask, and the
+payload is the caller's address, copied out by the rule `getsockname`
+follows for a short buffer.
+
+lsockemud knows how many calls wait to be accepted without being told
+of each `accept`.  The kernel reports how much of what lsockemud sent
+on its end has not yet been received (`SIOCOUTQ`), each of these
+messages is charged the same amount, and the quotient is the number
+waiting.  A call that rings while more than the backlog wait is
+refused, which is the test the kernel made.
 
 **`sendto` and `recvfrom`.**  A datagram sent to an address is a
 request like `bind`, with the payload in it, so that the errors the
@@ -418,8 +442,9 @@ lsockemud holds one packet.v1 endpoint for each distinct name its
 sockets have bound, shared by all the sockets bound to it, and decides
 itself which socket gets what arrives there, by the kernel's rules:
 a call goes to the listening socket bound to the address it was made
-to, on the port it arrived on or on any port, and is refused when
-there is none; a UI frame goes to the datagram and raw sockets bound
+to, on the port it arrived on or on any port, to the one bound last
+when several listen there, since the kernel's search found that one
+first, and is refused when there is none; a UI frame goes to the datagram and raw sockets bound
 to its destination whose PID is the frame's.  An endpoint is bound
 when the first socket binds its name and released when the last one
 closes.  The release is complete, packetd having closed the endpoint,
@@ -445,6 +470,18 @@ sorts frames by PID itself.
 | `SIOCAX25GETUID` | The association for a callsign |
 | `SIOCADDRT`, `SIOCDELRT` | A neighbor on a port with its digipeater path, added and removed |
 | `SIOCAX25CTLCON` | Ends, or changes an option of, a circuit that one of lsockemud's sockets holds |
+
+A socket made for a call that arrived is bound to the address that was
+called, on the port the call arrived on, and is connected to the
+caller by the path packetd reports, which is the caller's reversed.
+It has the listening socket's protocol and the options set on that
+socket, as the kernel copied them, and lsockemud answers the call with
+those options.  The window and the version are the exception: the
+kernel took the window from the device and the version from the
+caller's SABM or SABME, so those two are left to packetd.  The new
+socket holds the name as any bound socket does, and the name therefore
+outlives the listening socket for as long as a call accepted from it
+lasts.
 
 ### NET/ROM
 
@@ -546,6 +583,18 @@ is one task that owns its state and its end of the pair, with a
   lsockemud does not read an unconnected socket, and discards what
   waits there when the socket connects.  A program that writes until
   the socket takes no more blocks, or is told `EAGAIN`.
+* `listen` on a socket that is not bound is refused with `EOPNOTSUPP`,
+  where the kernel let it listen at no address, and so is `listen` on
+  a socket that is connecting or connected, which the kernel turned
+  into a listening socket.
+* A call to an address lsockemud holds is refused, and the caller
+  hears DM, when no socket listens there or when more than the backlog
+  wait.  The kernel ignored such a call and left the caller to try
+  again, unless the address was an interface's own: there it refused a
+  call the backlog had no room for, and answered a call that no socket
+  listened for itself, to carry IP.
+* A `read` on a listening socket takes the message `accept` would have
+  taken, where the kernel returned `ENOTCONN`.
 * A circuit of packet.v1 has one PID.  With `AX25_PIDINCL`, a packet
   written under any other PID than the circuit's is dropped, and what
   is read always carries the circuit's.
