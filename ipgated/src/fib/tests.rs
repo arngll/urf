@@ -6,13 +6,15 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Mutex;
 
 use super::*;
+#[cfg(target_os = "linux")]
+use crate::device::Device;
 
 #[derive(Default)]
 struct Asked {
     next_hops: Mutex<Vec<IpAddr>>,
     addresses: Mutex<usize>,
     owned: Mutex<Vec<Ipv6Addr>>,
-    paced: Mutex<usize>,
+    paced: Mutex<Vec<Family>>,
 }
 
 struct Table {
@@ -37,8 +39,8 @@ impl Kernel for Table {
         Ok(())
     }
 
-    async fn pace_neighbors(&self) -> io::Result<()> {
-        *self.asked.paced.lock().unwrap() += 1;
+    async fn pace_neighbors(&self, family: Family) -> io::Result<()> {
+        self.asked.paced.lock().unwrap().push(family);
         Ok(())
     }
 }
@@ -234,8 +236,8 @@ async fn the_device_holds_the_one_link_local_address_it_is_given() {
 #[tokio::test]
 async fn pacing_the_neighbors_asks_the_kernel() {
     let mut fib = fib();
-    fib.pace_neighbors().await.unwrap();
-    assert_eq!(*fib.kernel().asked.paced.lock().unwrap(), 1);
+    fib.pace_neighbors(Family::Ipv6).await.unwrap();
+    assert_eq!(*fib.kernel().asked.paced.lock().unwrap(), [Family::Ipv6]);
 }
 
 #[cfg(target_os = "linux")]
@@ -249,18 +251,20 @@ async fn the_kernel_keeps_packet_radios_neighbor_times_for_the_device() {
     }
     let name = crate::config::Name::new("ipg0").unwrap();
     let address = crate::ethernet::Address([0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00]);
-    let mtu = crate::device::Mtu::new(1280).unwrap();
-    let _device = crate::device::Tun::open(&name, mtu, crate::device::Kind::Tap(address)).unwrap();
+    let mtu = |mtu| crate::device::Mtu::new(mtu).unwrap();
+    let kind = crate::device::Kind::Tap(address);
+    let device = crate::device::Tun::open(&name, mtu(256), kind).unwrap();
     let (kernel, _changes) = linux::Netlink::open(&name).await.unwrap();
     let mut fib = Fib::new(kernel);
-    fib.pace_neighbors().await.unwrap();
-    for family in ["ipv4", "ipv6"] {
-        let read = |what: &str| {
+    let kept = |family: &str| {
+        ["retrans_time_ms", "ucast_solicit", "mcast_solicit", "unres_qlen"].map(|what| {
             let path = format!("/proc/sys/net/{family}/neigh/ipg0/{what}");
             std::fs::read_to_string(path).unwrap().trim().to_owned()
-        };
-        let read: Vec<_> =
-            ["retrans_time_ms", "ucast_solicit", "mcast_solicit", "unres_qlen"].map(read).into();
-        assert_eq!(read, ["5000", "3", "3", "1"], "{family}");
-    }
+        })
+    };
+    fib.pace_neighbors(Family::Ipv4).await.unwrap();
+    assert_eq!(kept("ipv4"), ["5000", "3", "3", "1"]);
+    device.set_mtu(mtu(1280)).unwrap();
+    fib.pace_neighbors(Family::Ipv6).await.unwrap();
+    assert_eq!(kept("ipv6"), ["5000", "3", "3", "1"]);
 }

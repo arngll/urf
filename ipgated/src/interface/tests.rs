@@ -63,7 +63,7 @@ impl fib::Kernel for OnLink {
         Ok(())
     }
 
-    async fn pace_neighbors(&self) -> io::Result<()> {
+    async fn pace_neighbors(&self, _family: fib::Family) -> io::Result<()> {
         Ok(())
     }
 }
@@ -84,12 +84,14 @@ impl fib::Kernel for Owning {
         Ok(())
     }
 
-    async fn pace_neighbors(&self) -> io::Result<()> {
+    async fn pace_neighbors(&self, _family: fib::Family) -> io::Result<()> {
         Ok(())
     }
 }
 
-struct Pacing(Arc<Mutex<usize>>);
+type Paced = Arc<Mutex<Vec<(fib::Family, Option<u16>)>>>;
+
+struct Pacing(Paced, Arc<Kernel>);
 
 impl fib::Kernel for Pacing {
     async fn next_hop(&self, destination: std::net::IpAddr) -> io::Result<std::net::IpAddr> {
@@ -104,8 +106,8 @@ impl fib::Kernel for Pacing {
         Ok(())
     }
 
-    async fn pace_neighbors(&self) -> io::Result<()> {
-        *self.0.lock().unwrap() += 1;
+    async fn pace_neighbors(&self, family: fib::Family) -> io::Result<()> {
+        self.0.lock().unwrap().push((family, self.1.mtu()));
         Ok(())
     }
 }
@@ -1565,20 +1567,37 @@ async fn a_rose_interface_in_tap_mode_answers_for_its_hosts_and_calls_their_stat
     until(|| (recorder.written(0) == [packet(ROSE_HOST)]).then_some(())).await;
 }
 
-async fn paced(interface: config::Interface) -> usize {
+async fn pacing(interface: config::Interface) -> (Handle, Paced, Arc<Kernel>) {
     let (double, _recorder) = Double::recording();
     let address = serve_at(double).await;
     let (device, kernel) = Memory::new();
-    let paces = Arc::new(Mutex::new(0));
-    let parts =
-        Parts { device, kernel: Pacing(paces.clone()), changes: Unchanging, clock: Stepped::new() };
-    let _handle = start(interface, urf::dial::dial_lazy(&address), parts);
-    until(|| (kernel.carrier() == Some(true)).then_some(())).await;
-    *paces.lock().unwrap()
+    let (paced, kernel) = (Paced::default(), Arc::new(kernel));
+    let parts = Parts {
+        device,
+        kernel: Pacing(paced.clone(), kernel.clone()),
+        changes: Unchanging,
+        clock: Stepped::new(),
+    };
+    (start(interface, urf::dial::dial_lazy(&address), parts), paced, kernel)
 }
 
 #[tokio::test]
-async fn a_tap_device_has_its_neighbor_timers_paced_and_a_tun_device_not() {
-    assert_eq!(paced(tapped(interface("KZ2X-7", "ax0", vhf()))).await, 1);
-    assert_eq!(paced(interface("KZ2X-7", "ax0", vhf())).await, 0);
+async fn a_tap_device_has_the_neighbor_times_of_the_version_it_carries_set() {
+    let (_handle, paced, _kernel) = pacing(tapped(interface("KZ2X-7", "ax0", vhf()))).await;
+    until(|| (!paced.lock().unwrap().is_empty()).then_some(())).await;
+    assert_eq!(*paced.lock().unwrap(), [(fib::Family::Ipv4, None)]);
+}
+
+#[tokio::test]
+async fn an_ipv6_tap_devices_neighbor_times_are_set_once_its_mtu_admits_ipv6() {
+    let (_handle, paced, _kernel) = pacing(tapped(ar6())).await;
+    until(|| (!paced.lock().unwrap().is_empty()).then_some(())).await;
+    assert_eq!(*paced.lock().unwrap(), [(fib::Family::Ipv6, Some(1280))]);
+}
+
+#[tokio::test]
+async fn a_tun_device_has_no_neighbor_times_set() {
+    let (_handle, paced, kernel) = pacing(interface("KZ2X-7", "ax0", vhf())).await;
+    until(|| (kernel.carrier() == Some(true)).then_some(())).await;
+    assert_eq!(*paced.lock().unwrap(), []);
 }
