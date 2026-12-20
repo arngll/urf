@@ -822,6 +822,32 @@ pub mod netns {
 }
 
 pub mod cargo {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    pub fn build(target_tmpdir: &Path, arguments: &[&str]) -> PathBuf {
+        let target = target_tmpdir.parent().expect("a target directory");
+        let binary = std::env::current_exe().expect("the test binary");
+        let profile = profile(target, &binary).expect("the test binary under the target directory");
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let mut build = Command::new(cargo);
+        build.arg("build").args(arguments).arg("--target-dir").arg(target);
+        if let Some(named) = profile.file_name().filter(|named| *named != "debug") {
+            build.arg("--profile").arg(named);
+        }
+        let output = build.output().expect("cargo runs");
+        assert!(
+            output.status.success(),
+            "cargo build {arguments:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        profile.to_owned()
+    }
+
+    fn profile<'a>(target: &Path, binary: &'a Path) -> Option<&'a Path> {
+        binary.ancestors().find(|directory| directory.parent() == Some(target))
+    }
+
     #[cfg(test)]
     mod tests {
         use std::path::Path;
