@@ -525,8 +525,25 @@ is one task that owns its state and its end of the pair, with a
   octets that are not one are refused with `EINVAL`, where the kernel
   took any seven octets as an address.  The null address in a
   digipeater slot is told apart from an address, since `bind` gives it
-  a meaning.  `bind` checks the count of digipeaters as `connect` did,
-  where the kernel's `bind` looked only at whether it was 1.
+  a meaning: alone in the first slot it binds every port, and in the
+  path of a `connect` it is refused with `EINVAL`, where the kernel
+  would have called through a digipeater of all spaces.  `bind` checks
+  the count of digipeaters as `connect` did, where the kernel's `bind`
+  looked only at whether it was 1.
+* `SO_BINDTODEVICE` on a socket that is bound is refused with
+  `EADDRNOTAVAIL`, the kernel's answer once a socket was connecting,
+  where the kernel let a bound socket change its device.  lsockemud
+  holds the bound name at packetd on its port, and the port does not
+  change under it.
+* Options that packetd refuses together, a T2 longer than T1 or a
+  window above 7 with version 2.0, make the `connect` that carries
+  them fail with `EINVAL`; the kernel took them.  An option never set
+  reads as the kernel's own default, where the kernel read the value
+  its device was configured with, since the port's values are
+  packetd's.
+* A blocking `connect` whose wait a signal interrupted, and whose call
+  then connected, is connected: a second `connect` fails with
+  `EISCONN`, where the kernel returned 0 once before that.
 * `AX25_T1`, `AX25_T2` and `AX25_T3` take any number of seconds from
   1, where the kernel's ceiling depended on the rate of its clock;
   packetd refuses a timer longer than it allows when the call is

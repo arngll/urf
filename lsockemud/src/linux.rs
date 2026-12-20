@@ -18,6 +18,8 @@ const KISS_FLAGS: i16 = (libc::IFF_BROADCAST | libc::IFF_MULTICAST) as i16;
 const NETROM_FLAGS: i16 = libc::IFF_NOARP as i16;
 const ROSE_FLAGS: i16 = libc::IFF_NOARP as i16;
 
+const INT: usize = size_of::<libc::c_int>();
+
 const AX25_MTU: i32 = 256;
 const NETROM_MTU: i32 = 236;
 const ROSE_MTU: i32 = 249;
@@ -39,6 +41,9 @@ pub(crate) enum State {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ifreq([u8; Ifreq::SIZE]);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SocketLength(usize);
 
 impl Ioctl {
     pub(crate) fn read(request: u64) -> Result<Self, Errno> {
@@ -109,6 +114,20 @@ impl Ifreq {
     fn written(mut self, at: usize, octets: &[u8]) -> Self {
         self.0[at..at + octets.len()].copy_from_slice(octets);
         self
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+impl SocketLength {
+    pub(crate) fn new(length: u32) -> Result<Self, Errno> {
+        if length.cast_signed() < 0 {
+            return Err(Errno::INVAL);
+        }
+        Ok(Self((length as usize).min(INT)))
+    }
+
+    pub(crate) fn int(self, value: i32) -> Vec<u8> {
+        value.to_ne_bytes()[..self.0].to_vec()
     }
 }
 

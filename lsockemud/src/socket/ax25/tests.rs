@@ -309,6 +309,18 @@ fn a_connect_after_a_nonblocking_connect_failed_is_econnrefused_and_then_places_
 }
 
 #[test]
+fn a_blocking_connect_that_fails_clears_an_error_left_unread() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect_nonblocking(to_n0call()));
+    decide(&mut socket, Call::Filled { count: 2 });
+    socket.failed(Errno::TIMEDOUT);
+    decide(&mut socket, connect(to_n0call()));
+    decide(&mut socket, connect(to_n0call()));
+    socket.failed(Errno::CONNREFUSED);
+    assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
+}
+
+#[test]
 fn an_outcome_before_filled_leaves_the_filler_for_filled_to_discard() {
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect_nonblocking(to_n0call()));

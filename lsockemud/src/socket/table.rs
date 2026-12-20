@@ -85,7 +85,7 @@ impl Live {
     }
 
     fn open(&mut self, socket: Socket) -> io::Result<OwnedFd> {
-        let Pair { cookie, ours, program } = Pair::new(socket.family, socket.kind)?;
+        let Pair { cookie, ours, program } = Pair::new(socket.family(), socket.kind())?;
         let handle = Handle::start(cookie, socket, ours, &mut self.running);
         self.sockets.insert(cookie, handle);
         self.cookies.send_modify(|cookies| {

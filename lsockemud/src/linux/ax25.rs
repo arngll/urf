@@ -9,10 +9,13 @@ use urf::codec::station::{DecodeError, WireId};
 use urf::codec::wire::Input;
 use urf::packet;
 use urf::types::station;
-use urf::wire::ax25::{Ended, NotConnected, Setting, Version};
+use urf::wire::ax25::{Ended, NotConnected, Path, Setting, Version};
 use urf::wire::{Bounded, Local};
 
 use super::ax25_address;
+use crate::config;
+
+pub(crate) const SOL_AX25: i32 = 257;
 
 const AF_AX25: u16 = libc::AF_AX25 as u16;
 const ADDRESS: usize = 7;
@@ -42,6 +45,17 @@ const WINDOW_MOD8: u32 = 7;
 const WINDOW_MOD128: u32 = 63;
 const PACLEN_LEAST: u32 = 16;
 const MINUTE: u64 = 60;
+
+const DEFAULTS: Values = Values {
+    window: Window(Bounded::new(2).unwrap()),
+    t1: Seconds(NonZeroU32::new(10).unwrap()),
+    t2: Seconds(NonZeroU32::new(3).unwrap()),
+    t3: Seconds(NonZeroU32::new(300).unwrap()),
+    n2: Bounded::new(10).unwrap(),
+    idle: Minutes(0),
+    version: Version::V2_0,
+    paclen: Paclen(Bounded::new(256).unwrap()),
+};
 
 const NAMES: [(i32, OptionName); 11] = [
     (AX25_WINDOW, OptionName::Circuit(CircuitName::Window)),
@@ -141,6 +155,30 @@ fn address(octets: [u8; ADDRESS]) -> Result<station::Id, Errno> {
 }
 
 impl Sockaddr {
+    pub(crate) fn name(address: station::Id, port: Slot) -> Self {
+        Self { address, digipeaters: vec![port] }
+    }
+
+    pub(crate) fn peer(address: station::Id, via: &Path) -> Self {
+        Self { address, digipeaters: via.iter().copied().map(Slot::Address).collect() }
+    }
+
+    pub(crate) fn address(&self) -> station::Id {
+        self.address
+    }
+
+    pub(crate) fn digipeaters(&self) -> &[Slot] {
+        &self.digipeaters
+    }
+
+    pub(crate) fn path(&self) -> Result<Path, Errno> {
+        let addresses = self.digipeaters.iter().map(|slot| match slot {
+            Slot::Address(id) => Ok(*id),
+            Slot::Null => Err(Errno::INVAL),
+        });
+        Path::new(addresses.collect::<Result<_, _>>()?).map_err(|_| Errno::INVAL)
+    }
+
     pub(crate) fn read(octets: &[u8]) -> Result<Self, Errno> {
         Given::read(octets)?.sockaddr()
     }
@@ -172,7 +210,7 @@ pub(crate) enum OptionName {
     Own(OwnName),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum CircuitName {
     Window,
     T1,
@@ -228,21 +266,35 @@ pub(crate) struct Minutes(u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Paclen(Bounded<1, 65_535>);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Backoff {
     None = 0,
+    #[default]
     Linear = 1,
     Exponential = 2,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Pidincl {
+    #[default]
     Off = 0,
     On = 1,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Device(Vec<u8>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Values {
+    window: Window,
+    t1: Seconds,
+    t2: Seconds,
+    t3: Seconds,
+    n2: Bounded<1, 31>,
+    idle: Minutes,
+    version: Version,
+    paclen: Paclen,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Room(usize);
@@ -291,6 +343,19 @@ impl Circuit {
             CircuitName::Paclen => Paclen::new(int).map(Self::Paclen),
         };
         circuit.ok_or(Errno::INVAL)
+    }
+
+    pub(crate) fn name(self) -> CircuitName {
+        match self {
+            Self::Window(_) => CircuitName::Window,
+            Self::T1(_) => CircuitName::T1,
+            Self::T2(_) => CircuitName::T2,
+            Self::T3(_) => CircuitName::T3,
+            Self::N2(_) => CircuitName::N2,
+            Self::Idle(_) => CircuitName::Idle,
+            Self::Extseq(_) => CircuitName::Extseq,
+            Self::Paclen(_) => CircuitName::Paclen,
+        }
     }
 
     pub(crate) fn setting(self) -> Setting {
@@ -400,6 +465,54 @@ impl Device {
         let name = &value[..value.len().min(DEVICE_NAME)];
         let end = name.iter().position(|&octet| octet == 0).unwrap_or(name.len());
         Self(name[..end].to_vec())
+    }
+
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl From<&config::Name> for Device {
+    fn from(name: &config::Name) -> Self {
+        Self(name.as_str().as_bytes().to_vec())
+    }
+}
+
+impl Default for Values {
+    fn default() -> Self {
+        DEFAULTS
+    }
+}
+
+impl Values {
+    pub(crate) fn set(&mut self, circuit: Circuit) {
+        match circuit {
+            Circuit::Window(window) => self.window = window,
+            Circuit::T1(seconds) => self.t1 = seconds,
+            Circuit::T2(seconds) => self.t2 = seconds,
+            Circuit::T3(seconds) => self.t3 = seconds,
+            Circuit::N2(n2) => self.n2 = n2,
+            Circuit::Idle(minutes) => self.idle = minutes,
+            Circuit::Extseq(version) => self.version = version,
+            Circuit::Paclen(paclen) => self.paclen = paclen,
+        }
+    }
+
+    pub(crate) fn get(&self, name: CircuitName) -> Circuit {
+        match name {
+            CircuitName::Window => Circuit::Window(self.window),
+            CircuitName::T1 => Circuit::T1(self.t1),
+            CircuitName::T2 => Circuit::T2(self.t2),
+            CircuitName::T3 => Circuit::T3(self.t3),
+            CircuitName::N2 => Circuit::N2(self.n2),
+            CircuitName::Idle => Circuit::Idle(self.idle),
+            CircuitName::Extseq => Circuit::Extseq(self.version),
+            CircuitName::Paclen => Circuit::Paclen(self.paclen),
+        }
+    }
+
+    pub(crate) fn version(&self) -> Version {
+        self.version
     }
 }
 

@@ -2,7 +2,9 @@
 
 use rax25_wire::{Call, Family, Kind, Owner, Reply};
 use rustix::io::Errno;
+use urf::wire::ax25::ClientPid;
 
+#[cfg_attr(not(test), expect(dead_code))]
 mod ax25;
 mod handle;
 mod table;
@@ -23,17 +25,19 @@ const AX25_P_ARP: u8 = 0xcd;
 const AX25_P_NETROM: u8 = 0xcf;
 const AX25_P_TEXT: u8 = 0xf0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Socket {
-    pub(crate) family: Family,
-    pub(crate) kind: Kind,
-    pub(crate) protocol: Option<Protocol>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Socket {
+    Ax25(Ax25),
+    Netrom,
+    Rose,
+    Packet { kind: Kind, frames: Frames },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Protocol {
-    Pid(u8),
-    Frames(Frames),
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Ax25 {
+    Seqpacket(ax25::Seqpacket),
+    Dgram { pid: u8 },
+    Raw { pid: u8 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,10 +56,29 @@ impl Socket {
             Owner::Kernel => Err(Errno::AFNOSUPPORT),
             Owner::Ours { .. } if kind & SOCK_TYPE_MASK >= SOCK_MAX => Err(Errno::INVAL),
             Owner::Ours { family: Family::Ax25, kind } => ax25(kind, protocol),
-            Owner::Ours { family: family @ (Family::Netrom | Family::Rose), kind } => {
-                sequenced(family, kind, protocol)
+            Owner::Ours { family: Family::Netrom, kind } => {
+                sequenced(kind, protocol, Socket::Netrom)
             }
+            Owner::Ours { family: Family::Rose, kind } => sequenced(kind, protocol, Socket::Rose),
             Owner::Ours { family: Family::Packet, kind } => packet(kind, protocol),
+        }
+    }
+
+    pub(crate) fn family(&self) -> Family {
+        match self {
+            Self::Ax25(_) => Family::Ax25,
+            Self::Netrom => Family::Netrom,
+            Self::Rose => Family::Rose,
+            Self::Packet { .. } => Family::Packet,
+        }
+    }
+
+    pub(crate) fn kind(&self) -> Kind {
+        match self {
+            Self::Ax25(Ax25::Seqpacket(_)) | Self::Netrom | Self::Rose => Kind::Seqpacket,
+            Self::Ax25(Ax25::Dgram { .. }) => Kind::Dgram,
+            Self::Ax25(Ax25::Raw { .. }) => Kind::Raw,
+            Self::Packet { kind, .. } => *kind,
         }
     }
 }
@@ -71,12 +94,24 @@ fn ax25(kind: Option<Kind>, protocol: i32) -> Result<Socket, Errno> {
         ) => return Err(Errno::SOCKTNOSUPPORT),
         _ => pid,
     };
-    Ok(Socket { family: Family::Ax25, kind, protocol: Some(Protocol::Pid(pid)) })
+    ax25_of(kind, pid).map(Socket::Ax25)
 }
 
-fn sequenced(family: Family, kind: Option<Kind>, protocol: i32) -> Result<Socket, Errno> {
+fn ax25_of(kind: Kind, pid: u8) -> Result<Ax25, Errno> {
+    match kind {
+        Kind::Seqpacket => {
+            let pid = ClientPid::try_from(pid).map_err(|_| Errno::SOCKTNOSUPPORT)?;
+            Ok(Ax25::Seqpacket(ax25::Seqpacket::new(pid)))
+        }
+        Kind::Dgram => Ok(Ax25::Dgram { pid }),
+        Kind::Raw => Ok(Ax25::Raw { pid }),
+        Kind::Packet => Err(Errno::SOCKTNOSUPPORT),
+    }
+}
+
+fn sequenced(kind: Option<Kind>, protocol: i32, socket: Socket) -> Result<Socket, Errno> {
     match (kind, protocol) {
-        (Some(kind), 0) => Ok(Socket { family, kind, protocol: None }),
+        (Some(_), 0) => Ok(socket),
         _ => Err(Errno::SOCKTNOSUPPORT),
     }
 }
@@ -84,7 +119,7 @@ fn sequenced(family: Family, kind: Option<Kind>, protocol: i32) -> Result<Socket
 fn packet(kind: Option<Kind>, protocol: i32) -> Result<Socket, Errno> {
     let kind = kind.ok_or(Errno::SOCKTNOSUPPORT)?;
     let frames = if protocol == ETH_P_ALL { Frames::All } else { Frames::Ax25 };
-    Ok(Socket { family: Family::Packet, kind, protocol: Some(Protocol::Frames(frames)) })
+    Ok(Socket::Packet { kind, frames })
 }
 
 pub(crate) fn answer(call: &Call) -> Reply {

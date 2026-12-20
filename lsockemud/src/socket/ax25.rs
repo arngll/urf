@@ -1,4 +1,539 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
+use bytes::Bytes;
+use rax25_wire::{Call, Reply};
+use rustix::io::Errno;
+use urf::types::{port, station};
+use urf::wire::ax25::{ClientPid, Path, Setting};
+use urf::wire::{Conflict, Settings};
+
+use super::failed;
+use crate::config::{self, Address};
+use crate::interfaces::{Interface, Interfaces};
+use crate::linux::SocketLength;
+use crate::linux::ax25::{
+    self, Backoff, Circuit, CircuitName, Device, Given, OptionName, Own, OwnName, Pidincl, Room,
+    SOL_AX25, Slot, Sockaddr, Values,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Port {
+    pub(crate) interface: config::Name,
+    pub(crate) name: port::Name,
+    pub(crate) id: station::Id,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum On {
+    Port(Port),
+    EveryPort,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Hold {
+    pub(crate) address: station::Id,
+    pub(crate) on: On,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub(crate) destination: station::Id,
+    pub(crate) via: Path,
+    pub(crate) port: port::Name,
+    pub(crate) pid: ClientPid,
+    pub(crate) settings: Settings<Setting>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Ask {
+    Hold(Hold),
+    Place(Place),
+    Change(Setting),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Decision {
+    Reply(Reply),
+    Ask(Ask),
+    ReplyAndAsk { reply: Reply, ask: Ask },
+    ReplyAndDiscard { reply: Reply, count: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Owed {
+    Reply(Reply),
+    Discard { count: u32 },
+    Nothing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Written {
+    Send(Bytes),
+    Dropped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Finished;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Seqpacket {
+    pid: ClientPid,
+    port: On,
+    link: Link,
+    options: Options,
+    pidincl: Pidincl,
+    error: Option<Errno>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Options {
+    values: Values,
+    set: BTreeSet<CircuitName>,
+    backoff: Backoff,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Link {
+    Unbound,
+    Bound { address: station::Id, state: State },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum State {
+    Unconnected,
+    Connecting { peer: Peer, reply: Pending },
+    Refused { filler: Filler },
+    Established { peer: Peer, filler: Filler },
+    Connected { peer: Peer },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Peer {
+    destination: station::Id,
+    via: Path,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pending {
+    Reply,
+    Fill,
+    Filled { count: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Filler {
+    Awaited,
+    Discarded,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Blocking,
+    Nonblocking,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Restart {
+    Answered(Decision),
+    Place,
+}
+
+impl Port {
+    fn of(interface: &Interface) -> Option<Self> {
+        match &interface.link {
+            config::Link::Ax25 { port, id } => {
+                Some(Self { interface: interface.name.clone(), name: port.clone(), id: *id })
+            }
+            config::Link::Netrom { .. } | config::Link::Rose { .. } => None,
+        }
+    }
+}
+
+impl Seqpacket {
+    pub(crate) fn new(pid: ClientPid) -> Self {
+        Self {
+            pid,
+            port: On::EveryPort,
+            link: Link::Unbound,
+            options: Options::default(),
+            pidincl: Pidincl::default(),
+            error: None,
+        }
+    }
+
+    pub(crate) fn decide(
+        &mut self,
+        call: Call,
+        association: Option<station::Id>,
+        interfaces: &Interfaces,
+    ) -> Decision {
+        match call {
+            Call::Bind { address } => self.bind(&address, association, interfaces),
+            Call::Connect { nonblocking: false, address } => self.connect(&address, Mode::Blocking),
+            Call::Connect { nonblocking: true, address } => {
+                self.connect(&address, Mode::Nonblocking)
+            }
+            Call::Filled { count } => self.filled(count),
+            Call::GetSockName => Decision::Reply(self.getsockname()),
+            Call::GetPeerName => Decision::Reply(self.getpeername()),
+            Call::SetSockOpt { level, name, value } => {
+                self.setsockopt(level, name, &value, interfaces)
+            }
+            Call::GetSockOpt { level, name, length } => {
+                Decision::Reply(replied(self.getsockopt(level, name, length)))
+            }
+            Call::Ioctl { .. } => refuse(Errno::INVAL),
+            Call::Listen { .. } | Call::Shutdown { .. } | Call::SendTo { .. } => {
+                refuse(Errno::OPNOTSUPP)
+            }
+        }
+    }
+
+    pub(crate) fn bound(&mut self, hold: Hold) -> Reply {
+        if let (On::EveryPort, On::Port(_)) = (&self.port, &hold.on) {
+            self.options = Options::default();
+        }
+        self.port = hold.on;
+        self.link = Link::Bound { address: hold.address, state: State::Unconnected };
+        done(Vec::new())
+    }
+
+    pub(crate) fn connected(&mut self) -> Owed {
+        let Link::Bound { state, .. } = &mut self.link else { return Owed::Nothing };
+        match std::mem::replace(state, State::Unconnected) {
+            State::Connecting { peer, reply: Pending::Reply } => {
+                *state = State::Connected { peer };
+                Owed::Reply(done(Vec::new()))
+            }
+            State::Connecting { peer, reply: Pending::Fill } => {
+                *state = State::Established { peer, filler: Filler::Awaited };
+                Owed::Nothing
+            }
+            State::Connecting { peer, reply: Pending::Filled { count } } => {
+                *state = State::Established { peer, filler: Filler::Discarded };
+                Owed::Discard { count }
+            }
+            unchanged @ (State::Unconnected
+            | State::Refused { .. }
+            | State::Established { .. }
+            | State::Connected { .. }) => {
+                *state = unchanged;
+                Owed::Nothing
+            }
+        }
+    }
+
+    pub(crate) fn failed(&mut self, errno: Errno) -> Owed {
+        let Link::Bound { state, .. } = &mut self.link else { return Owed::Nothing };
+        match std::mem::replace(state, State::Unconnected) {
+            State::Connecting { reply: Pending::Reply, .. } => {
+                self.error = None;
+                Owed::Reply(failed(errno))
+            }
+            State::Connecting { reply: Pending::Fill, .. } => {
+                *state = State::Refused { filler: Filler::Awaited };
+                self.error = Some(errno);
+                Owed::Nothing
+            }
+            State::Connecting { reply: Pending::Filled { count }, .. } => {
+                *state = State::Refused { filler: Filler::Discarded };
+                self.error = Some(errno);
+                Owed::Discard { count }
+            }
+            unchanged @ (State::Unconnected
+            | State::Refused { .. }
+            | State::Established { .. }
+            | State::Connected { .. }) => {
+                *state = unchanged;
+                Owed::Nothing
+            }
+        }
+    }
+
+    #[expect(clippy::unused_self)]
+    pub(crate) fn ended(self) -> Finished {
+        Finished
+    }
+
+    pub(crate) fn written(&self, packet: Bytes) -> Written {
+        match (self.pidincl, packet.first()) {
+            (Pidincl::Off, _) => Written::Send(packet),
+            (Pidincl::On, Some(&pid)) if pid == u8::from(self.pid) => {
+                Written::Send(packet.slice(1..))
+            }
+            (Pidincl::On, Some(_) | None) => Written::Dropped,
+        }
+    }
+
+    pub(crate) fn received(&self, packet: Bytes) -> Bytes {
+        match self.pidincl {
+            Pidincl::Off => packet,
+            Pidincl::On => Bytes::from([&[u8::from(self.pid)][..], &packet].concat()),
+        }
+    }
+
+    fn bind(
+        &mut self,
+        octets: &[u8],
+        association: Option<station::Id>,
+        interfaces: &Interfaces,
+    ) -> Decision {
+        match self.hold(octets, association, interfaces) {
+            Ok(hold) => Decision::Ask(Ask::Hold(hold)),
+            Err(errno) => refuse(errno),
+        }
+    }
+
+    fn hold(
+        &self,
+        octets: &[u8],
+        association: Option<station::Id>,
+        interfaces: &Interfaces,
+    ) -> Result<Hold, Errno> {
+        let given = Sockaddr::read(octets)?;
+        let Link::Unbound = self.link else { return Err(Errno::INVAL) };
+        let on = match &self.port {
+            On::Port(port) => On::Port(port.clone()),
+            On::EveryPort => found(&given, interfaces)?,
+        };
+        Ok(Hold { address: association.unwrap_or(given.address()), on })
+    }
+
+    fn connect(&mut self, octets: &[u8], mode: Mode) -> Decision {
+        let given = match Given::read(octets) {
+            Ok(given) => given,
+            Err(errno) => return refuse(errno),
+        };
+        let Link::Bound { state, .. } = &mut self.link else { return refuse(Errno::INVAL) };
+        if let Restart::Answered(decision) = restart(state) {
+            return decision;
+        }
+        let place = match place(given, &self.port, self.pid, &self.options) {
+            Ok(place) => place,
+            Err(errno) => return refuse(errno),
+        };
+        let peer = Peer { destination: place.destination, via: place.via.clone() };
+        match mode {
+            Mode::Blocking => {
+                *state = State::Connecting { peer, reply: Pending::Reply };
+                Decision::Ask(Ask::Place(place))
+            }
+            Mode::Nonblocking => {
+                *state = State::Connecting { peer, reply: Pending::Fill };
+                Decision::ReplyAndAsk { reply: Reply::Fill, ask: Ask::Place(place) }
+            }
+        }
+    }
+
+    fn filled(&mut self, count: u32) -> Decision {
+        let Link::Bound { state, .. } = &mut self.link else { return refuse(Errno::INVAL) };
+        match state {
+            State::Connecting { reply: reply @ Pending::Fill, .. } => {
+                *reply = Pending::Filled { count };
+                refuse(Errno::INPROGRESS)
+            }
+            State::Refused { filler: filler @ Filler::Awaited }
+            | State::Established { filler: filler @ Filler::Awaited, .. } => {
+                *filler = Filler::Discarded;
+                Decision::ReplyAndDiscard { reply: failed(Errno::INPROGRESS), count }
+            }
+            State::Unconnected
+            | State::Connecting { .. }
+            | State::Refused { .. }
+            | State::Established { .. }
+            | State::Connected { .. } => refuse(Errno::INVAL),
+        }
+    }
+
+    fn getsockname(&self) -> Reply {
+        let port = match &self.port {
+            On::Port(port) => Slot::Address(port.id),
+            On::EveryPort => Slot::Null,
+        };
+        let name = match &self.link {
+            Link::Unbound => ax25::unbound_name(port),
+            Link::Bound { address, .. } => Sockaddr::name(*address, port).write(),
+        };
+        done(name.to_vec())
+    }
+
+    fn getpeername(&self) -> Reply {
+        match self.peer() {
+            Some(peer) => done(Sockaddr::peer(peer.destination, &peer.via).write().to_vec()),
+            None => failed(Errno::NOTCONN),
+        }
+    }
+
+    fn peer(&self) -> Option<&Peer> {
+        match &self.link {
+            Link::Bound {
+                state: State::Established { peer, .. } | State::Connected { peer },
+                ..
+            } => Some(peer),
+            Link::Unbound | Link::Bound { .. } => None,
+        }
+    }
+
+    fn setsockopt(
+        &mut self,
+        level: i32,
+        name: i32,
+        value: &[u8],
+        interfaces: &Interfaces,
+    ) -> Decision {
+        if level != SOL_AX25 {
+            return refuse(Errno::NOPROTOOPT);
+        }
+        match ax25::Option::read(name, value, self.options.values.version()) {
+            Ok(ax25::Option::Circuit(circuit)) => self.set_circuit(circuit),
+            Ok(ax25::Option::Own(own)) => self.set_own(own, interfaces),
+            Err(errno) => refuse(errno),
+        }
+    }
+
+    fn set_circuit(&mut self, circuit: Circuit) -> Decision {
+        self.options.set(circuit);
+        let reply = done(Vec::new());
+        match self.peer() {
+            Some(_) => Decision::ReplyAndAsk { reply, ask: Ask::Change(circuit.setting()) },
+            None => Decision::Reply(reply),
+        }
+    }
+
+    fn set_own(&mut self, own: Own, interfaces: &Interfaces) -> Decision {
+        match own {
+            Own::Backoff(backoff) => self.options.backoff = backoff,
+            Own::Pidincl(pidincl) => self.pidincl = pidincl,
+            Own::BindToDevice(device) => {
+                if let Err(errno) = self.bind_to_device(&device, interfaces) {
+                    return refuse(errno);
+                }
+            }
+        }
+        Decision::Reply(done(Vec::new()))
+    }
+
+    fn bind_to_device(&mut self, device: &Device, interfaces: &Interfaces) -> Result<(), Errno> {
+        let Link::Unbound = self.link else { return Err(Errno::ADDRNOTAVAIL) };
+        let named =
+            str::from_utf8(device.as_bytes()).ok().and_then(|name| interfaces.by_name(name));
+        let port = named.and_then(Port::of).ok_or(Errno::NODEV)?;
+        if let On::Port(current) = &self.port
+            && *current == port
+        {
+            return Ok(());
+        }
+        self.options = Options::default();
+        self.port = On::Port(port);
+        Ok(())
+    }
+
+    fn getsockopt(&mut self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
+        match level {
+            SOL_AX25 => self.ax25_option(name, length),
+            libc::SOL_SOCKET => self.socket_option(name, length),
+            _ => Err(Errno::NOPROTOOPT),
+        }
+    }
+
+    fn ax25_option(&self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
+        let room = Room::new(length)?;
+        let option = match OptionName::read(name)? {
+            OptionName::Circuit(name) => ax25::Option::Circuit(self.options.values.get(name)),
+            OptionName::Own(OwnName::Backoff) => {
+                ax25::Option::Own(Own::Backoff(self.options.backoff))
+            }
+            OptionName::Own(OwnName::Pidincl) => ax25::Option::Own(Own::Pidincl(self.pidincl)),
+            OptionName::Own(OwnName::BindToDevice) => {
+                ax25::Option::Own(Own::BindToDevice(self.device()))
+            }
+        };
+        Ok(option.write(room))
+    }
+
+    fn device(&self) -> Device {
+        match &self.port {
+            On::Port(port) => Device::from(&port.interface),
+            On::EveryPort => Device::default(),
+        }
+    }
+
+    fn socket_option(&mut self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
+        let length = SocketLength::new(length)?;
+        let value = match name {
+            libc::SO_TYPE => libc::SOCK_SEQPACKET,
+            libc::SO_DOMAIN => libc::AF_AX25,
+            libc::SO_PROTOCOL => i32::from(u8::from(self.pid)),
+            libc::SO_ACCEPTCONN => 0,
+            libc::SO_ERROR => self.error.take().map_or(0, Errno::raw_os_error),
+            _ => return Err(Errno::NOPROTOOPT),
+        };
+        Ok(length.int(value))
+    }
+}
+
+impl Options {
+    fn set(&mut self, circuit: Circuit) {
+        self.set.insert(circuit.name());
+        self.values.set(circuit);
+    }
+
+    fn settings(&self) -> Result<Settings<Setting>, Conflict> {
+        let set = self.set.iter().map(|&name| self.values.get(name).setting());
+        Settings::new(set.collect())
+    }
+}
+
+fn restart(state: &mut State) -> Restart {
+    match state {
+        State::Connecting { .. } => Restart::Answered(refuse(Errno::INPROGRESS)),
+        State::Established { peer, .. } => {
+            *state = State::Connected { peer: peer.clone() };
+            Restart::Answered(Decision::Reply(done(Vec::new())))
+        }
+        State::Refused { .. } => {
+            *state = State::Unconnected;
+            Restart::Answered(refuse(Errno::CONNREFUSED))
+        }
+        State::Connected { .. } => Restart::Answered(refuse(Errno::ISCONN)),
+        State::Unconnected => Restart::Place,
+    }
+}
+
+fn place(given: Given<'_>, port: &On, pid: ClientPid, options: &Options) -> Result<Place, Errno> {
+    let sockaddr = given.sockaddr()?;
+    let via = sockaddr.path()?;
+    let On::Port(port) = port else { return Err(Errno::HOSTUNREACH) };
+    let settings = options.settings().map_err(|_| Errno::INVAL)?;
+    Ok(Place { destination: sockaddr.address(), via, port: port.name.clone(), pid, settings })
+}
+
+fn found(given: &Sockaddr, interfaces: &Interfaces) -> Result<On, Errno> {
+    let named = match given.digipeaters() {
+        [Slot::Null] => return Ok(On::EveryPort),
+        [Slot::Address(port)] => *port,
+        _ => given.address(),
+    };
+    let interface = interfaces.by_address(Address::Ax25(named));
+    interface.and_then(Port::of).map(On::Port).ok_or(Errno::ADDRNOTAVAIL)
+}
+
+fn done(data: Vec<u8>) -> Reply {
+    Reply::Done { result: 0, data }
+}
+
+fn refuse(errno: Errno) -> Decision {
+    Decision::Reply(failed(errno))
+}
+
+fn replied(result: Result<Vec<u8>, Errno>) -> Reply {
+    match result {
+        Ok(data) => done(data),
+        Err(errno) => failed(errno),
+    }
+}
+
 #[cfg(test)]
 mod tests;
