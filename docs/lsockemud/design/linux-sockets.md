@@ -243,7 +243,10 @@ and `SO_ACCEPTCONN`.
 reply comes when the call has connected or failed, so the program
 waits in `connect` as it did.  A signal that interrupts the wait
 returns `EINTR`, and the call goes on; a second `connect` reports
-what the kernel's reported in each state.
+what the kernel's reported in each state.  lsockemud keeps no copy of
+the socket that came with the request once it has read its cookie, so
+a program that closes the socket while it waits, or dies, ends the
+call as any other close does.
 
 **`connect` on a non-blocking socket.**  The program expects
 `EINPROGRESS`, then to find the socket writable when the call
@@ -280,8 +283,10 @@ A datagram received arrives on the socket with its addresses beside
 it, as decision 6 says.
 
 **`close`.**  librax25 does not see it.  lsockemud sees its end of the
-pair report that the other has closed, and disconnects the circuit in
-an orderly way, releases the endpoint, or stops listening.  While a
+pair report that the other has closed.  It disconnects the circuit in
+an orderly way, after the last packet the program wrote, and waits for
+the circuit to end; abandons a call still being placed; releases the
+endpoint when no other socket holds it; or stops listening.  While a
 socket is not connected lsockemud does not read its end at all, and
 learns of the close from the end's readiness alone: the kernel reports
 the hang-up whether or not messages wait unread, and messages waiting

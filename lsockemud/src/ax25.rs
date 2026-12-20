@@ -84,7 +84,7 @@ impl Socket {
                     if let Err(why) = closed {
                         tracing::debug!("socket {}: {why}", self.cookie);
                     }
-                    return;
+                    return self.link.close().await;
                 }
                 Event::Ended(closed) => {
                     tracing::debug!("socket {}: the circuit ended: {closed}", self.cookie);
@@ -192,6 +192,13 @@ impl Link {
         }
     }
 
+    async fn close(self) {
+        match self {
+            Self::Connected(carried) => carried.close().await,
+            Self::Idle | Self::Placing(_) => {}
+        }
+    }
+
     fn waiting(&mut self) -> Option<oneshot::Sender<Reply>> {
         match self {
             Self::Placing(placing) => placing.waiting.take(),
@@ -248,6 +255,12 @@ impl Carried {
                 },
             }
         }
+    }
+
+    async fn close(self) {
+        let Self { mut circuit, upward, .. } = self;
+        drop(upward);
+        while !matches!(circuit.recv().await, packet::Received::Closed(_)) {}
     }
 
     fn heard(&mut self, received: packet::Received<Ax25>, state: &Seqpacket) -> Option<Event> {

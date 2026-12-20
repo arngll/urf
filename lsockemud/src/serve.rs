@@ -223,7 +223,7 @@ impl Service {
 
     async fn about(&self, call: Call, attached: Option<OwnedFd>, uid: Uid) -> Reply {
         let Some(presented) = attached else { return failed(Errno::NOTSOCK) };
-        let cookie = match Cookie::of(&presented) {
+        let cookie = match Cookie::of(presented) {
             Ok(cookie) => cookie,
             Err(errno) => return failed(errno),
         };
