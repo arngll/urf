@@ -187,7 +187,7 @@ those files is `open`, and a program may as well use that.
 |---|---|
 | `librax25` (library `rax25`) | The C library's functions as a program linked with it, or started with it preloaded, calls them: `librax25.so` and `librax25.a` |
 | `librax25/wire` (`rax25-wire`) | The messages librax25 and lsockemud exchange and the socket names, read from bytes and written as them |
-| `lsockemud` | The daemon: a client of packet.v1 through `urf::packet`, beside kissemud and ipgated, depending on `urf`, `urf-protocol` and `rax25-wire` and on no other program |
+| `lsockemud` | The daemon: a client of packet.v1 through `urf::packet`, beside kissemud and ipgated, depending on `urf`, `packet-api` and `rax25-wire` and on no other program |
 
 `rax25-wire` is a crate of its own because lsockemud cannot depend on
 librax25: a program that linked the library would have its own
@@ -256,7 +256,15 @@ lsockemud stops reading its end, librax25 writes filler messages until
 the socket takes no more, and tells lsockemud how many it wrote.
 When the call connects or fails, lsockemud reads and discards exactly
 that many, the socket becomes writable, and `getsockopt(SO_ERROR)`,
-which librax25 forwards, gives the outcome.
+which librax25 forwards, gives the outcome.  The call may connect
+before librax25 has said how many it wrote.  lsockemud does not read
+its end from the reply that asks for the filler until it has the
+count, whatever has become of the call by then, so that no filler is
+taken for a packet; it then discards the filler and starts to read.
+
+Before it places a call, for either kind of `connect`, lsockemud
+discards whatever the program had already written to the socket.  The
+filler is then all that the socket holds, and the count is exact.
 
 **Data.**  Once connected, lsockemud moves packets between the circuit
 and its end of the pair, and flow control passes through in both
@@ -287,10 +295,10 @@ pair report that the other has closed.  It disconnects the circuit in
 an orderly way, after the last packet the program wrote, and waits for
 the circuit to end; abandons a call still being placed; releases the
 endpoint when no other socket holds it; or stops listening.  While a
-socket is not connected lsockemud does not read its end at all, and
-learns of the close from the end's readiness alone: the kernel reports
-the hang-up whether or not messages wait unread, and messages waiting
-are not taken for it.  Once connected, it reads, and a read that
+socket is not connected lsockemud does not read its end, but for
+what it discards when a call is placed, and learns of the close from
+the end's readiness alone: the kernel reports the hang-up whether or
+not messages wait unread, and messages waiting are not taken for it.  Once connected, it reads, and a read that
 returns nothing is either the close or an empty packet, which AX.25
 allows; the two are told apart by what comes beside them: lsockemud
 asks for the sender's credentials on its end (`SO_PASSCRED`), every
@@ -414,7 +422,10 @@ to, on the port it arrived on or on any port, and is refused when
 there is none; a UI frame goes to the datagram and raw sockets bound
 to its destination whose PID is the frame's.  An endpoint is bound
 when the first socket binds its name and released when the last one
-closes.  lsockemud's endpoints list no PIDs, so each holds every PID
+closes.  The release is complete, packetd having closed the endpoint,
+before lsockemud answers another `bind`, so a program that closes a
+socket and binds its name again finds the name free.  lsockemud's
+endpoints list no PIDs, so each holds every PID
 that no other client of packetd lists at that address, and lsockemud
 sorts frames by PID itself.
 
@@ -529,12 +540,12 @@ is one task that owns its state and its end of the pair, with a
   fails with `ENOTCONN`, a second `connect` included, where the kernel
   let a socket be connected again.  A `connect` that fails leaves the
   socket bound and usable, as the kernel did.
-* A `write` on a socket that has never been connected waits in the
-  socket, since lsockemud does not read an unconnected socket, and a
-  `read` waits, where the kernel returned `ENOTCONN` for both.  What
-  was written waits until the socket connects and is then sent; a
-  program that writes until the socket takes no more blocks, or is
-  told `EAGAIN`.
+* A `write` on a socket that has never been connected succeeds, since
+  the socket pair takes it, and a `read` waits, where the kernel
+  returned `ENOTCONN` for both.  What was written is never sent:
+  lsockemud does not read an unconnected socket, and discards what
+  waits there when the socket connects.  A program that writes until
+  the socket takes no more blocks, or is told `EAGAIN`.
 * A circuit of packet.v1 has one PID.  With `AX25_PIDINCL`, a packet
   written under any other PID than the circuit's is dropped, and what
   is read always carries the circuit's.
