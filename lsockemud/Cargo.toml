@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: ISC
+
+[package]
+name = "lsockemud"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Linux's AX.25, NET/ROM and ROSE sockets without the kernel: the daemon librax25 asks, a client of packetd's session interface"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+kdl.workspace = true
+libc.workspace = true
+rax25-wire = { path = "../librax25/wire" }
+rustix = { workspace = true, features = ["event", "net", "process"] }
+self_cell.workspace = true
+tokio = { workspace = true, features = ["full"] }
+tracing.workspace = true
+urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api", "kdl"] }
+
+[dev-dependencies]
+rustix = { workspace = true, features = ["pipe"] }
+tempfile.workspace = true
+urf = { path = "../urf", features = ["test-util"] }

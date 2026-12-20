@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: ISC
+
+use rustix::process::Uid;
+use urf::types::netrom::Alias;
+use urf::types::station::testing::id;
+use urf::types::{port, rose, station};
+
+use super::*;
+
+const DAEMON: &str = "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\n";
+
+const DESIGN: &str = r#"daemon {
+    address unix "/run/packetd/sessions.sock"
+}
+socket "/run/lsockemud/lsockemud.sock"
+interface "ax0" {
+    ax25 {
+        port "vhf"
+        id "KZ2X-1"
+    }
+}
+interface "nr0" {
+    netrom {
+        id "KZ2X-2"
+        alias "KZNODE"
+    }
+}
+interface "rose0" {
+    rose {
+        address "3100123456"
+    }
+}
+user 1000 "KZ2X"
+"#;
+
+fn parse(rest: &str) -> Result<Config, Error> {
+    Config::parse(&format!("{DAEMON}{rest}"))
+}
+
+fn error(rest: &str) -> String {
+    parse(rest).unwrap_err().to_string()
+}
+
+fn name(name: &str) -> Name {
+    Name::new(name).unwrap()
+}
+
+fn ax25(name: &str, port: &str, station: &str) -> String {
+    format!("interface \"{name}\" {{ ax25 {{ port \"{port}\"; id \"{station}\" }} }}\n")
+}
+
+fn netrom(name: &str, station: &str) -> String {
+    format!("interface \"{name}\" {{ netrom {{ id \"{station}\" }} }}\n")
+}
+
+fn rose(name: &str, address: &str) -> String {
+    format!("interface \"{name}\" {{ rose {{ address \"{address}\" }} }}\n")
+}
+
+#[test]
+fn the_designs_configuration_parses() {
+    let expected = Config {
+        daemon: urf::dial::Address::Unix("/run/packetd/sessions.sock".into()),
+        socket: "/run/lsockemud/lsockemud.sock".into(),
+        interfaces: vec![
+            Interface {
+                name: name("ax0"),
+                link: Link::Ax25 { port: port::Name::parse("vhf").unwrap(), id: id("KZ2X-1") },
+            },
+            Interface {
+                name: name("nr0"),
+                link: Link::Netrom { id: id("KZ2X-2"), alias: Some(Alias::new("KZNODE").unwrap()) },
+            },
+            Interface {
+                name: name("rose0"),
+                link: Link::Rose { address: rose::Address::parse_str("3100123456").unwrap() },
+            },
+        ],
+        users: vec![User {
+            uid: Uid::from_raw(1000),
+            callsign: station::Callsign::new("KZ2X").unwrap(),
+        }],
+    };
+    assert_eq!(Config::parse(DESIGN), Ok(expected));
+}
+
+#[test]
+fn the_service_socket_is_where_the_library_looks_unless_configured_elsewhere() {
+    assert_eq!(parse("").unwrap().socket, std::path::Path::new("/run/lsockemud/lsockemud.sock"));
+    assert_eq!(
+        parse("socket \"/tmp/l.sock\"\n").unwrap().socket,
+        std::path::Path::new("/tmp/l.sock")
+    );
+    assert_eq!(error("socket \"\"\n"), "socket = \"\": expected a path");
+}
+
+#[test]
+fn packetd_is_required() {
+    assert_eq!(
+        Config::parse("socket \"/tmp/l.sock\"\n").unwrap_err().to_string(),
+        "missing daemon"
+    );
+}
+
+#[test]
+fn a_configuration_may_name_no_interfaces_and_no_users() {
+    let config = parse("").unwrap();
+    assert_eq!(config.interfaces, []);
+    assert_eq!(config.users, []);
+}
+
+#[test]
+fn callsigns_and_aliases_fold_to_uppercase() {
+    let config = parse(
+        "interface \"nr0\" { netrom { id \"kz2x-2\"; alias \"kznode\" } }\nuser 1000 \"kz2x\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        config.interfaces[0].link,
+        Link::Netrom { id: id("KZ2X-2"), alias: Some(Alias::new("KZNODE").unwrap()) }
+    );
+    assert_eq!(config.users[0].callsign.as_str(), "KZ2X");
+}
+
+#[test]
+fn a_netrom_interface_may_go_without_an_alias() {
+    let config = parse(&netrom("nr0", "KZ2X-2")).unwrap();
+    assert_eq!(config.interfaces[0].link, Link::Netrom { id: id("KZ2X-2"), alias: None });
+}
+
+#[test]
+fn an_interface_name_is_one_to_fifteen_octets() {
+    assert_eq!(name("ax0123456789abc").as_str(), "ax0123456789abc");
+    assert_eq!(Name::new("ax0123456789abcd"), None);
+    assert_eq!(Name::new(""), None);
+    assert_eq!(
+        error(&ax25("ax0123456789abcd", "vhf", "KZ2X-1")),
+        "interface = \"ax0123456789abcd\": expected a name of 1 to 15 octets, with no '/', ':' or space, and not . or .."
+    );
+}
+
+#[test]
+fn an_interface_name_is_one_the_kernel_would_take() {
+    for refused in ["ax/0", "ax:0", "ax 0", "ax\t0", ".", ".."] {
+        assert_eq!(Name::new(refused), None, "{refused:?}");
+    }
+    assert_eq!(name("ax.0").as_str(), "ax.0");
+}
+
+#[test]
+fn an_interface_names_one_family() {
+    assert_eq!(error("interface \"ax0\" {}\n"), "interface = \"ax0\": names no family");
+    assert_eq!(
+        error(
+            "interface \"ax0\" { ax25 { port \"vhf\"; id \"KZ2X-1\" }; rose { address \"3100123456\" } }\n"
+        ),
+        "interface = \"ax0\": names more than one family"
+    );
+}
+
+#[test]
+fn an_interface_is_named_once() {
+    let twice = format!("{}{}", ax25("ax0", "vhf", "KZ2X-1"), netrom("ax0", "KZ2X-2"));
+    assert_eq!(error(&twice), "interface = \"ax0\": named twice");
+}
+
+#[test]
+fn an_address_belongs_to_one_interface_of_a_family() {
+    let ax25_twice = format!("{}{}", ax25("ax0", "vhf", "KZ2X-1"), ax25("ax1", "hf", "KZ2X-1"));
+    assert_eq!(error(&ax25_twice), "interface = \"ax1\": has the address of ax0");
+    let netrom_twice = format!("{}{}", netrom("nr0", "KZ2X-2"), netrom("nr1", "kz2x-2"));
+    assert_eq!(error(&netrom_twice), "interface = \"nr1\": has the address of nr0");
+    let rose_twice = format!("{}{}", rose("rose0", "3100123456"), rose("rose1", "3100-123456"));
+    assert_eq!(error(&rose_twice), "interface = \"rose1\": has the address of rose0");
+}
+
+#[test]
+fn one_address_may_be_an_interface_of_each_family() {
+    let config =
+        parse(&format!("{}{}", ax25("ax0", "vhf", "KZ2X-1"), netrom("nr0", "KZ2X-1"))).unwrap();
+    assert_eq!(config.interfaces.len(), 2);
+}
+
+#[test]
+fn an_ax25_interface_names_a_port_and_an_address() {
+    assert_eq!(
+        error("interface \"ax0\" { ax25 { id \"KZ2X-1\" } }\n"),
+        "missing interface ax25 port"
+    );
+    assert_eq!(error("interface \"ax0\" { ax25 { port \"vhf\" } }\n"), "missing interface ax25 id");
+    assert_eq!(
+        error(&ax25("ax0", "v h f", "KZ2X-1")),
+        "interface ax25 port = \"v h f\": a port name has a character outside A-Z, a-z, 0-9, - and _: ' '"
+    );
+    assert_eq!(
+        error(&ax25("ax0", "vhf", "KZ2X-16")),
+        "interface ax25 id = \"KZ2X-16\": SSID out of range (0-15): 16"
+    );
+}
+
+#[test]
+fn a_netrom_interface_names_an_address_and_perhaps_an_alias() {
+    assert_eq!(
+        error("interface \"nr0\" { netrom { alias \"KZNODE\" } }\n"),
+        "missing interface netrom id"
+    );
+    assert_eq!(
+        error("interface \"nr0\" { netrom { id \"KZ2X-2\"; alias \"KZNODE7\" } }\n"),
+        "interface netrom alias = \"KZNODE7\": alias too long (max 6 characters): KZNODE7"
+    );
+}
+
+#[test]
+fn a_rose_interface_names_an_x121_address() {
+    assert_eq!(error("interface \"rose0\" { rose {} }\n"), "missing interface rose address");
+    assert_eq!(
+        error(&rose("rose0", "31001234")),
+        "interface rose address = \"31001234\": ROSE address must be 10 digits, got 8"
+    );
+}
+
+#[test]
+fn a_user_is_an_id_and_a_callsign() {
+    assert_eq!(
+        error("user -1 \"KZ2X\"\n"),
+        "user = \"-1\": expected an integer from 0 to 4294967294"
+    );
+    assert_eq!(
+        error("user 4294967295 \"KZ2X\"\n"),
+        "user = \"4294967295\": expected an integer from 0 to 4294967294"
+    );
+    assert_eq!(error("user \"1000\" \"KZ2X\"\n"), "user = \"1000\": expected an integer");
+    assert_eq!(
+        error("user 1000 \"KZ2X-1\"\n"),
+        "user = \"KZ2X-1\": invalid character in callsign: -"
+    );
+}
+
+#[test]
+fn a_user_id_is_associated_once() {
+    assert_eq!(error("user 1000 \"KZ2X\"\nuser 1000 \"N7LEM\"\n"), "user = \"1000\": named twice");
+    assert_eq!(parse("user 1000 \"KZ2X\"\nuser 1001 \"KZ2X\"\n").unwrap().users.len(), 2);
+}
+
+#[test]
+fn a_user_reads_as_it_is_configured() {
+    let config = parse("user 1000 \"kz2x\"\n").unwrap();
+    assert_eq!(config.users[0].to_string(), "user 1000 KZ2X");
+}
+
+#[test]
+fn a_link_says_its_family_and_address() {
+    let config = Config::parse(DESIGN).unwrap();
+    let links: Vec<String> =
+        config.interfaces.iter().map(|interface| interface.link.to_string()).collect();
+    assert_eq!(links, ["ax25 KZ2X-1 on vhf", "netrom KZ2X-2 alias KZNODE", "rose 3100123456"]);
+    let bare = parse(&netrom("nr0", "KZ2X-2")).unwrap();
+    assert_eq!(bare.interfaces[0].link.to_string(), "netrom KZ2X-2");
+}
