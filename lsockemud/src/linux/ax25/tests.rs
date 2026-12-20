@@ -11,6 +11,7 @@ use urf::packet::{self, Gone};
 use urf::test_util::Status;
 use urf::types::station::testing::{any_id, id};
 use urf::wire::ax25::{Ended, NotConnected, Setting, Version};
+use urf::wire::calls::Cause;
 use urf::wire::{Bounded, Local, Malformed, status};
 
 use super::*;
@@ -583,5 +584,19 @@ proptest! {
             Ok(_) => prop_assert!(value.len() >= 4),
             Err(errno) => prop_assert!([Errno::INVAL, Errno::NOPROTOOPT].contains(&errno)),
         }
+    }
+}
+
+#[test]
+fn a_call_that_fails_is_the_errno_of_its_cause() {
+    let cases = [
+        (packet::NotConnected::Failed(Cause::Protocol(NotConnected::Refused)), Errno::CONNREFUSED),
+        (packet::NotConnected::Failed(Cause::Protocol(NotConnected::TimedOut)), Errno::TIMEDOUT),
+        (packet::NotConnected::Failed(Cause::Local(Local::NoRoute)), Errno::HOSTUNREACH),
+        (packet::NotConnected::Failed(Cause::Local(Local::PortDown)), Errno::NETUNREACH),
+        (packet::NotConnected::Error(packet::Error::Gone(Gone::Ended)), Errno::NETDOWN),
+    ];
+    for (why, errno) in cases {
+        assert_eq!(connect_failed(&why), errno, "{why:?}");
     }
 }

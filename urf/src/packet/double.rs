@@ -41,6 +41,8 @@ struct Recorded {
     registrations: Vec<mpsc::UnboundedSender<Result<v1::RegisterReply, Status>>>,
     circuits_as: Option<ax25::Established>,
     connects: Vec<v1::ax25::ConnectRequest>,
+    holds_calls: bool,
+    held_calls: Vec<mpsc::UnboundedSender<Result<v1::ax25::ConnectEvent, Status>>>,
     rose: Vec<Feed<v1::rose::ListenEvent>>,
     arngll: Vec<Feed<v1::arngll::ListenEvent>>,
     unacknowledged: bool,
@@ -298,6 +300,27 @@ impl Recorder {
 
     pub fn connects(&self) -> Vec<v1::ax25::ConnectRequest> {
         self.recorded().connects.clone()
+    }
+
+    pub fn hold_calls(&self) {
+        self.recorded().holds_calls = true;
+    }
+
+    pub fn connects_held(&self, call: usize) {
+        let mut recorded = self.recorded();
+        let outcome = match recorded.line() {
+            Ok(connected) => v1::ax25::connect_event::Event::Connected(connected),
+            Err(failed) => v1::ax25::connect_event::Event::Failed(failed),
+        };
+        if let Some(held) = recorded.held_calls.get(call) {
+            let _ = held.send(Ok(v1::ax25::ConnectEvent { event: Some(outcome) }));
+        }
+    }
+
+    pub fn tells_held(&self, call: usize, event: v1::ax25::connect_event::Event) {
+        if let Some(held) = self.recorded().held_calls.get(call) {
+            let _ = held.send(Ok(v1::ax25::ConnectEvent { event: Some(event) }));
+        }
     }
 
     pub fn answers(&self) -> Vec<v1::AnswerRequest> {
@@ -770,12 +793,19 @@ impl v1::ax25::ax25_server::Ax25 for Double {
             dialed: Some(v1::ax25::Dialed { descriptor: recorded.descriptor(b'd') }),
             number: recorded.number(),
         };
+        let dialing = v1::ax25::connect_event::Event::Dialing(dialing);
+        if recorded.holds_calls {
+            let (held, events) = mpsc::unbounded_channel();
+            let _ = held.send(Ok(v1::ax25::ConnectEvent { event: Some(dialing) }));
+            recorded.held_calls.push(held);
+            return Ok(Response::new(Box::pin(UnboundedReceiverStream::new(events))));
+        }
         let outcome = match recorded.line() {
             Ok(connected) => v1::ax25::connect_event::Event::Connected(connected),
             Err(failed) => v1::ax25::connect_event::Event::Failed(failed),
         };
-        let events = [v1::ax25::connect_event::Event::Dialing(dialing), outcome]
-            .map(|event| Ok(v1::ax25::ConnectEvent { event: Some(event) }));
+        let events =
+            [dialing, outcome].map(|event| Ok(v1::ax25::ConnectEvent { event: Some(event) }));
         Ok(Response::new(Box::pin(tokio_stream::iter(events))))
     }
 

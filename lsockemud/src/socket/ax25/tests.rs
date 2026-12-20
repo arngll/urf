@@ -7,12 +7,12 @@ use rax25_wire::{Call, Reply};
 use rustix::io::Errno;
 use urf::types::port;
 use urf::types::station::testing::id;
-use urf::wire::ax25::{ClientPid, Path, Setting, Version};
+use urf::wire::ax25::{ClientPid, Dial, Path, Setting, Version};
 use urf::wire::{Bounded, Settings};
 
 use super::*;
-use crate::config;
 use crate::testing::{interfaces, sockaddr_ax25};
+use crate::{config, names};
 
 const KZ2X_1: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];
 const KZ2X_1_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62];
@@ -117,14 +117,25 @@ fn to_n0call() -> Vec<u8> {
     sockaddr_ax25(N0CALL, 1, &[G4KLX])
 }
 
-fn place(settings: Vec<Setting>) -> Place {
-    Place {
+fn from(address: &str, port: &str) -> names::Name {
+    names::Name { address: id(address), ports: names::Ports::One(port::Name::parse(port).unwrap()) }
+}
+
+fn dial(via: Path, port: &str, options: Vec<Setting>) -> Dial {
+    Dial {
         destination: id("N0CALL"),
-        via: Path::new(vec![id("G4KLX")]).unwrap(),
-        port: port::Name::parse("vhf").unwrap(),
-        pid: ClientPid::TEXT,
-        settings: Settings::new(settings).unwrap(),
+        ssid: None,
+        via,
+        port: Some(port::Name::parse(port).unwrap()),
+        mode: None,
+        options: Settings::new(options).unwrap(),
     }
+}
+
+fn place(settings: Vec<Setting>) -> Place {
+    let options = [vec![Setting::Pid(ClientPid::TEXT)], settings].concat();
+    let via = Path::new(vec![id("G4KLX")]).unwrap();
+    Place { from: from("KZ2X-7", "vhf"), dial: dial(via, "vhf", options) }
 }
 
 fn placing(settings: Vec<Setting>) -> Decision {
@@ -223,13 +234,9 @@ fn connect_on_a_socket_bound_on_every_port_is_ehostunreach() {
 fn connect_places_a_call_by_its_digipeaters_on_the_sockets_port_under_its_pid() {
     let mut socket = bound("KZ2X-7", On::Port(hf()));
     let decided = decide(&mut socket, connect(sockaddr_ax25(N0CALL, 2, &[G4KLX, KZ2X_1])));
-    let expected = Place {
-        destination: id("N0CALL"),
-        via: Path::new(vec![id("G4KLX"), id("KZ2X-1")]).unwrap(),
-        port: port::Name::parse("hf").unwrap(),
-        pid: ClientPid::TEXT,
-        settings: Settings::default(),
-    };
+    let via = Path::new(vec![id("G4KLX"), id("KZ2X-1")]).unwrap();
+    let options = vec![Setting::Pid(ClientPid::TEXT)];
+    let expected = Place { from: from("KZ2X-7", "hf"), dial: dial(via, "hf", options) };
     assert_eq!(decided, Decision::Place(expected));
 }
 
@@ -238,13 +245,8 @@ fn a_connect_of_sixteen_octets_places_a_call_with_no_digipeaters() {
     let pid = ClientPid::try_from(0x06).unwrap();
     let mut socket = Seqpacket::new(pid);
     socket.bound(Hold { address: id("KZ2X-7"), on: On::Port(vhf()) });
-    let expected = Place {
-        destination: id("N0CALL"),
-        via: Path::DIRECT,
-        port: port::Name::parse("vhf").unwrap(),
-        pid,
-        settings: Settings::default(),
-    };
+    let options = vec![Setting::Pid(pid)];
+    let expected = Place { from: from("KZ2X-7", "vhf"), dial: dial(Path::DIRECT, "vhf", options) };
     assert_eq!(decide(&mut socket, connect(short(N0CALL))), Decision::Place(expected));
 }
 

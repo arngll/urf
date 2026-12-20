@@ -8,13 +8,16 @@ use std::time::Duration;
 
 use packet_api::v1;
 use rax25_wire::{Call, Family, Kind, Name, Reply, Request};
+use rustix::event::{PollFd, PollFlags, Timespec};
+use rustix::net::SendFlags;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
 use rustix::process::{Uid, getuid};
 use tempfile::TempDir;
 use urf::packet::double::{Double, Recorder, serve_at};
 use urf::types::port;
 use urf::types::station::testing::id;
-use urf::wire::link::{Offers, Port};
+use urf::wire::ax25::{self as wire, Path as Digipeaters};
+use urf::wire::link::{Link, Medium, Offers, Port};
 
 use super::*;
 use crate::config::User;
@@ -53,6 +56,17 @@ const KZ2X_3_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x66];
 const KZ2X_7: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x0e];
 const KZ2X_7_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x6e];
 const NULL: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
+const N0CALL: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x00];
+const N0CALL_WRITTEN: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x60];
+const G4KLX: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x00];
+const G4KLX_WRITTEN: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x60];
+
+const SOL_SOCKET: i32 = 1;
+const SO_ERROR: i32 = 4;
+const SOL_AX25: i32 = 257;
+const AX25_WINDOW: i32 = 1;
+const AX25_N2: i32 = 3;
+const AX25_PACLEN: i32 = 10;
 
 struct Lsockemud {
     _directory: TempDir,
@@ -134,6 +148,19 @@ impl Lsockemud {
         self.made(AF_AX25, SOCK_SEQPACKET, 0).await.0
     }
 
+    async fn bound_on_vhf(&self) -> OwnedFd {
+        let socket = self.ax25().await;
+        let reply = self.call(&socket, bind(sockaddr_ax25(KZ2X_7, 1, &[KZ2X_1]))).await;
+        assert_eq!(reply, done(&[]));
+        socket
+    }
+
+    fn connecting(&self, socket: &OwnedFd) -> tokio::task::JoinHandle<Message> {
+        let request = Request::Call(connect(to_n0call())).write();
+        let (path, attached) = (self.path.clone(), socket.try_clone().unwrap());
+        tokio::spawn(async move { exchange(&path, request, Some(attached)).await })
+    }
+
     async fn ask(&self, request: Request, attached: Option<OwnedFd>) -> Message {
         exchange(&self.path, request.write(), attached).await
     }
@@ -195,6 +222,108 @@ fn bound(callsign: &str, ssid: u32, ports: &[&str]) -> v1::BindRequest {
 fn closed(descriptor: &'static [u8]) -> v1::CloseRequest {
     let endpoint = v1::ax25::Endpoint { descriptor: bytes::Bytes::from_static(descriptor) };
     v1::CloseRequest { endpoint: Some(v1::close_request::Endpoint::Ax25(endpoint)) }
+}
+
+fn connect(address: Vec<u8>) -> Call {
+    Call::Connect { nonblocking: false, address }
+}
+
+fn connect_nonblocking(address: Vec<u8>) -> Call {
+    Call::Connect { nonblocking: true, address }
+}
+
+fn to_n0call() -> Vec<u8> {
+    sockaddr_ax25(N0CALL, 1, &[G4KLX])
+}
+
+fn setsockopt(name: i32, value: u32) -> Call {
+    Call::SetSockOpt { level: SOL_AX25, name, value: value.to_le_bytes().to_vec() }
+}
+
+fn so_error() -> Call {
+    Call::GetSockOpt { level: SOL_SOCKET, name: SO_ERROR, length: 4 }
+}
+
+fn option(value: v1::ax25::option::Value) -> v1::ax25::Option {
+    v1::ax25::Option { value: Some(value) }
+}
+
+fn address(callsign: &str) -> v1::ax25::Address {
+    v1::ax25::Address { callsign: callsign.to_owned(), ssid: 0 }
+}
+
+fn connect_request(options: Vec<v1::ax25::Option>) -> v1::ax25::ConnectRequest {
+    let descriptor = bytes::Bytes::from_static(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1]);
+    let dial = v1::ax25::Dial {
+        destination: Some(address("N0CALL")),
+        ssid: None,
+        via: vec![address("G4KLX")],
+        port: Some("vhf".to_owned()),
+        mode: None,
+        options,
+    };
+    v1::ax25::ConnectRequest { endpoint: Some(v1::ax25::Endpoint { descriptor }), dial: Some(dial) }
+}
+
+fn established() -> wire::Established {
+    wire::Established {
+        remote: id("N0CALL"),
+        local: id("KZ2X-7"),
+        via: Digipeaters::new(vec![id("G4KLX")]).unwrap(),
+        effective: wire::Effective {
+            version: Some(wire::Version::V2_0),
+            modulus: None,
+            window: 4,
+            n1: 256,
+            paclen: 256,
+            pid: 0xf0,
+            compression: false,
+        },
+        largest_packet: 256,
+        link: Link {
+            port: port::Name::parse("vhf").unwrap(),
+            medium: Medium::Wire,
+            bit_rate: 1200,
+            largest_frame: 330,
+        },
+    }
+}
+
+fn failed_by(cause: v1::ax25::failed::Cause) -> v1::ax25::connect_event::Event {
+    v1::ax25::connect_event::Event::Failed(v1::ax25::Failed { cause: Some(cause) })
+}
+
+fn timed_out() -> v1::ax25::connect_event::Event {
+    let reason = v1::ax25::not_connected::Reason::TimedOut.into();
+    failed_by(v1::ax25::failed::Cause::Ax25(v1::ax25::NotConnected { reason }))
+}
+
+fn no_route() -> v1::ax25::connect_event::Event {
+    let reason = v1::local::Reason::NoRoute.into();
+    failed_by(v1::ax25::failed::Cause::Local(v1::Local { reason }))
+}
+
+fn fill(socket: &OwnedFd) -> u32 {
+    let mut count = 0;
+    loop {
+        match rustix::net::send(socket, b"f", SendFlags::DONTWAIT) {
+            Ok(_) => count += 1,
+            Err(Errno::AGAIN) => return count,
+            Err(errno) => panic!("filling the socket: {errno}"),
+        }
+    }
+}
+
+async fn writable_within(socket: &OwnedFd, wait: Duration) -> bool {
+    let socket = socket.try_clone().unwrap();
+    tokio::task::spawn_blocking(move || {
+        let mut ready = [PollFd::new(&socket, PollFlags::OUT)];
+        let wait = Timespec::try_from(wait).unwrap();
+        rustix::event::poll(&mut ready, Some(&wait)).unwrap();
+        ready[0].revents().contains(PollFlags::OUT)
+    })
+    .await
+    .unwrap()
 }
 
 async fn forgotten(live: &mut watch::Receiver<HashSet<Cookie>>, socket: OwnedFd) {
@@ -729,4 +858,120 @@ async fn a_bind_holds_the_address_associated_with_the_user_who_asked() {
     assert_eq!(recorder.binds(), vec![bound("KZ2X", 3, &["vhf"])]);
     let expected = sockaddr_ax25(KZ2X_3_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
     assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&expected));
+}
+
+#[tokio::test]
+async fn a_blocking_connect_places_the_call_with_the_options_set_before_it() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let socket = lsockemud.bound_on_vhf().await;
+    for (name, value) in [(AX25_PACLEN, 128), (AX25_N2, 12), (AX25_WINDOW, 4)] {
+        assert_eq!(lsockemud.call(&socket, setsockopt(name, value)).await, done(&[]));
+    }
+    assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, done(&[]));
+    let options = vec![
+        option(v1::ax25::option::Value::Pid(0xf0)),
+        option(v1::ax25::option::Value::Window(4)),
+        option(v1::ax25::option::Value::N2(12)),
+        option(v1::ax25::option::Value::Paclen(128)),
+    ];
+    assert_eq!(recorder.connects(), vec![connect_request(options)]);
+}
+
+#[tokio::test]
+async fn a_blocking_connect_is_answered_at_the_outcome_and_the_socket_answers_meanwhile() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    recorder.hold_calls();
+    let socket = lsockemud.bound_on_vhf().await;
+    let connecting = lsockemud.connecting(&socket);
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    let name = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
+    assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&name));
+    assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, failed(libc::EINPROGRESS));
+    recorder.connects_held(0);
+    let answer = tokio::time::timeout(PATIENCE, connecting).await.unwrap().unwrap();
+    assert_eq!(Reply::read(&answer.data), Ok(done(&[])));
+    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, done(&peer));
+}
+
+#[tokio::test]
+async fn a_blocking_connect_the_far_end_refuses_is_econnrefused_and_leaves_the_socket_bound() {
+    let (lsockemud, _recorder) = recorded().await;
+    let socket = lsockemud.bound_on_vhf().await;
+    assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, failed(libc::ECONNREFUSED));
+    let name = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
+    assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&name));
+    assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, failed(libc::ENOTCONN));
+}
+
+#[tokio::test]
+async fn a_blocking_connect_that_fails_is_the_errno_of_its_cause() {
+    for (event, errno) in [(timed_out(), libc::ETIMEDOUT), (no_route(), libc::EHOSTUNREACH)] {
+        let (lsockemud, recorder) = recorded().await;
+        recorder.hold_calls();
+        let socket = lsockemud.bound_on_vhf().await;
+        let connecting = lsockemud.connecting(&socket);
+        until(|| (recorder.connects().len() == 1).then_some(())).await;
+        recorder.tells_held(0, event);
+        let answer = tokio::time::timeout(PATIENCE, connecting).await.unwrap().unwrap();
+        assert_eq!(Reply::read(&answer.data), Ok(failed(errno)));
+    }
+}
+
+#[tokio::test]
+async fn a_program_that_gave_up_on_a_blocking_connect_finds_it_connected() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    recorder.hold_calls();
+    let socket = lsockemud.bound_on_vhf().await;
+    let gave_up = connected(&lsockemud.path);
+    let request = Request::Call(connect(to_n0call())).write();
+    send(&gave_up, &request, Some(socket.as_fd()));
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    drop(gave_up);
+    recorder.connects_held(0);
+    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    let peer = done(&peer);
+    while lsockemud.call(&socket, Call::GetPeerName).await != peer {}
+    assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, failed(libc::EISCONN));
+}
+
+#[tokio::test]
+async fn a_nonblocking_connect_is_fill_then_einprogress_and_writable_once_the_call_connects() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    recorder.hold_calls();
+    let socket = lsockemud.bound_on_vhf().await;
+    assert_eq!(lsockemud.call(&socket, connect_nonblocking(to_n0call())).await, Reply::Fill);
+    let count = fill(&socket);
+    let filled = Call::Filled { count };
+    assert_eq!(lsockemud.call(&socket, filled).await, failed(libc::EINPROGRESS));
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    assert!(!writable_within(&socket, Duration::ZERO).await);
+    recorder.connects_held(0);
+    assert!(writable_within(&socket, PATIENCE).await);
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+    assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, done(&[]));
+    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, done(&peer));
+}
+
+#[tokio::test]
+async fn a_nonblocking_connect_that_fails_is_writable_and_so_error_gives_the_errno_once() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_calls();
+    let socket = lsockemud.bound_on_vhf().await;
+    assert_eq!(lsockemud.call(&socket, connect_nonblocking(to_n0call())).await, Reply::Fill);
+    let count = fill(&socket);
+    let filled = Call::Filled { count };
+    assert_eq!(lsockemud.call(&socket, filled).await, failed(libc::EINPROGRESS));
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    assert!(!writable_within(&socket, Duration::ZERO).await);
+    recorder.tells_held(0, timed_out());
+    assert!(writable_within(&socket, PATIENCE).await);
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[110, 0, 0, 0]));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
 }
