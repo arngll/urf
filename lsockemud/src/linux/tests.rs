@@ -6,6 +6,7 @@ use rax25_wire::ioctl::{Shape, shape};
 use rustix::io::Errno;
 use urf::types::station::testing::id;
 use urf::types::{port, rose};
+use urf::wire::Bounded;
 
 use super::*;
 use crate::config::{self, Address, Link};
@@ -213,8 +214,62 @@ fn an_interfaces_line_in_proc_net_dev_is_the_kernels_with_every_counter_zero() {
     }
 }
 
+fn backlog(count: u32) -> Backlog {
+    Backlog(Bounded::new(count).unwrap())
+}
+
+#[test]
+fn a_backlog_from_0_to_4096_is_the_number_given() {
+    for given in [0_i32, 1, 5, 128, 4095, 4096] {
+        assert_eq!(Backlog::new(given), backlog(given.cast_unsigned()), "{given}");
+    }
+}
+
+#[test]
+fn a_backlog_below_zero_or_above_4096_is_4096() {
+    for given in [-1, -5, i32::MIN, 4097, 65_536, i32::MAX] {
+        assert_eq!(Backlog::new(given), backlog(4096), "{given}");
+    }
+}
+
+#[test]
+fn a_call_is_queued_until_more_than_the_backlog_wait() {
+    let cases = [
+        (0, 0, Queue::Room),
+        (0, 1, Queue::Full),
+        (1, 0, Queue::Room),
+        (1, 1, Queue::Room),
+        (1, 2, Queue::Full),
+        (5, 5, Queue::Room),
+        (5, 6, Queue::Full),
+        (4096, 4096, Queue::Room),
+        (4096, 4097, Queue::Full),
+        (4096, u32::MAX, Queue::Full),
+    ];
+    for (count, waiting, queue) in cases {
+        assert_eq!(backlog(count).queue(waiting), queue, "{count} {waiting}");
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn a_backlog_is_the_number_given_or_4096_when_it_is_no_number_from_0_to_4096(
+        given in any::<i32>(),
+    ) {
+        let kept = u32::try_from(given).ok().filter(|&count| count <= 4096).unwrap_or(4096);
+        prop_assert_eq!(Backlog::new(given), backlog(kept));
+    }
+
+    #[test]
+    fn a_call_is_refused_exactly_when_more_than_the_backlog_wait(
+        count in 0..=4096u32,
+        waiting in any::<u32>(),
+    ) {
+        let queue = if waiting > count { Queue::Full } else { Queue::Room };
+        prop_assert_eq!(backlog(count).queue(waiting), queue);
+    }
 
     #[test]
     fn an_ifreq_reads_back_as_written_with_its_name_ended(mut octets in vec(any::<u8>(), 40)) {

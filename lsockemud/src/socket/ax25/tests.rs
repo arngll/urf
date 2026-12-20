@@ -7,7 +7,8 @@ use rax25_wire::{Call, Reply};
 use rustix::io::Errno;
 use urf::types::port;
 use urf::types::station::testing::id;
-use urf::wire::ax25::{ClientPid, Dial, Path, Setting, Version};
+use urf::wire::ax25::{Caller, ClientPid, Dial, Path, Setting, Version};
+use urf::wire::link::{Link, Medium};
 use urf::wire::{Bounded, Settings};
 
 use super::*;
@@ -676,10 +677,9 @@ fn getsockopt_at_another_level_is_enoprotoopt() {
 }
 
 #[test]
-fn listen_sendto_and_shutdown_are_eopnotsupp_and_an_ioctl_is_einval() {
+fn sendto_and_shutdown_are_eopnotsupp_and_an_ioctl_is_einval() {
     let mut socket = bound_on_vhf();
     let unsupported = [
-        Call::Listen { backlog: 5 },
         Call::Shutdown { how: 2 },
         Call::SendTo { flags: 0, address: short(N0CALL), payload: b"hi".to_vec() },
     ];
@@ -714,4 +714,185 @@ fn with_pidincl_a_packet_received_gains_the_pid_in_front() {
     decide(&mut socket, setsockopt(8, &int(1)));
     assert_eq!(socket.received(Bytes::from_static(b"hi")), Bytes::from_static(b"\xf0hi"));
     assert_eq!(socket.received(Bytes::new()), Bytes::from_static(b"\xf0"));
+}
+
+fn listen(backlog: i32) -> Call {
+    Call::Listen { backlog }
+}
+
+fn listens() -> Decision {
+    Decision::ReplyAndListen { reply: Reply::Done { result: 0, data: Vec::new() } }
+}
+
+fn listening(on: On, backlog: i32) -> Seqpacket {
+    let mut socket = bound("KZ2X-7", on);
+    assert_eq!(decide(&mut socket, listen(backlog)), listens());
+    socket
+}
+
+fn caller(port: &str) -> Caller {
+    Caller {
+        remote: id("N0CALL"),
+        local: id("KZ2X-7"),
+        via: Path::new(vec![id("G4KLX")]).unwrap(),
+        link: Link {
+            port: port::Name::parse(port).unwrap(),
+            medium: Medium::Wire,
+            bit_rate: 1200,
+            largest_frame: 330,
+        },
+        version: Some(Version::V2_0),
+        rides_link: false,
+        pid: ClientPid::TEXT,
+    }
+}
+
+fn rang(listener: &Seqpacket, port: &str, waiting: u32) -> Rang {
+    listener.rang(&caller(port), waiting, &interfaces())
+}
+
+fn answered(listener: &Seqpacket, port: &str) -> Answer {
+    let Rang::Answer(answer) = rang(listener, port, 0) else {
+        panic!("the call was refused");
+    };
+    answer
+}
+
+#[test]
+fn listen_on_a_bound_socket_replies_0_and_the_socket_listens() {
+    let mut socket = bound_on_vhf();
+    assert_eq!(decide(&mut socket, listen(5)), listens());
+    assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_ACCEPTCONN, 4)), done(&[1, 0, 0, 0]));
+}
+
+#[test]
+fn listen_after_a_nonblocking_connect_failed_and_its_filler_was_discarded_listens() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect_nonblocking(to_n0call()));
+    decide(&mut socket, Call::Filled { count: 2 });
+    socket.failed(Errno::TIMEDOUT);
+    assert_eq!(decide(&mut socket, listen(5)), listens());
+}
+
+#[test]
+fn listen_on_a_socket_unbound_connecting_connected_awaiting_filler_or_listening_is_eopnotsupp() {
+    let mut connecting = bound_on_vhf();
+    decide(&mut connecting, connect(to_n0call()));
+    let mut refusing = bound_on_vhf();
+    decide(&mut refusing, connect_nonblocking(to_n0call()));
+    refusing.failed(Errno::CONNREFUSED);
+    let mut established = bound_on_vhf();
+    decide(&mut established, connect_nonblocking(to_n0call()));
+    established.connected();
+    let listener = listening(On::Port(vhf()), 5);
+    for mut socket in [text(), connecting, connected(), refusing, established, listener] {
+        assert_eq!(decide(&mut socket, listen(5)), refused(Errno::OPNOTSUPP));
+    }
+}
+
+#[test]
+fn connect_on_a_listening_socket_is_eisconn() {
+    let mut socket = listening(On::Port(vhf()), 5);
+    assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::ISCONN));
+    assert_eq!(decide(&mut socket, connect_nonblocking(to_n0call())), refused(Errno::ISCONN));
+}
+
+#[test]
+fn a_listening_socket_keeps_its_name_has_no_peer_and_is_not_read() {
+    let mut socket = listening(On::Port(vhf()), 5);
+    let name = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
+    assert_eq!(decide(&mut socket, Call::GetSockName), done(&name));
+    assert_eq!(decide(&mut socket, Call::GetPeerName), refused(Errno::NOTCONN));
+    assert_eq!(socket.reading(), Reading::Nothing);
+}
+
+#[test]
+fn a_listening_socket_answers_calls_until_more_than_its_backlog_wait() {
+    let listener = listening(On::Port(vhf()), 1);
+    assert!(matches!(rang(&listener, "vhf", 0), Rang::Answer(_)));
+    assert!(matches!(rang(&listener, "vhf", 1), Rang::Answer(_)));
+    assert_eq!(rang(&listener, "vhf", 2), Rang::Refuse);
+}
+
+#[test]
+fn a_backlog_below_zero_is_4096() {
+    let listener = listening(On::Port(vhf()), -1);
+    assert!(matches!(rang(&listener, "vhf", 4096), Rang::Answer(_)));
+    assert_eq!(rang(&listener, "vhf", 4097), Rang::Refuse);
+}
+
+#[test]
+fn a_call_that_rings_a_socket_not_listening_is_refused() {
+    for socket in [text(), bound_on_vhf(), connected()] {
+        assert_eq!(rang(&socket, "vhf", 0), Rang::Refuse);
+    }
+}
+
+#[test]
+fn a_call_that_arrives_on_a_port_no_interface_names_is_refused() {
+    let listener = listening(On::EveryPort, 5);
+    assert_eq!(rang(&listener, "uhf", 0), Rang::Refuse);
+}
+
+#[test]
+fn a_call_to_a_listener_whose_t2_is_longer_than_its_t1_is_refused() {
+    let mut listener = bound_on_vhf();
+    decide(&mut listener, setsockopt(2, &int(2)));
+    decide(&mut listener, setsockopt(5, &int(3)));
+    decide(&mut listener, listen(5));
+    assert_eq!(rang(&listener, "vhf", 0), Rang::Refuse);
+}
+
+#[test]
+fn a_call_is_answered_by_a_socket_bound_to_the_address_called_on_its_port_and_connected_to_the_caller()
+ {
+    let listener = listening(On::EveryPort, 5);
+    let Answer { settings, mut socket, caller } = answered(&listener, "hf");
+    assert_eq!(settings, Settings::new(vec![Setting::Pid(ClientPid::TEXT)]).unwrap());
+    let name = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[KZ2X_2_WRITTEN]);
+    assert_eq!(decide(&mut socket, Call::GetSockName), done(&name));
+    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
+    assert_eq!(caller, peer);
+    assert_eq!(socket.reading(), Reading::Packets);
+    assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::ISCONN));
+    assert_eq!(decide(&mut socket, listen(5)), refused(Errno::OPNOTSUPP));
+}
+
+#[test]
+fn an_accepted_socket_has_the_listeners_options_and_its_call_is_answered_with_all_but_two() {
+    let mut listener = bound_on_vhf();
+    let options: [(i32, u32); 10] =
+        [(7, 1), (1, 32), (2, 5), (5, 2), (4, 60), (3, 12), (9, 3), (10, 128), (6, 2), (8, 1)];
+    for (name, value) in options {
+        assert_eq!(decide(&mut listener, setsockopt(name, &int(value))), done(&[]), "{name}");
+    }
+    decide(&mut listener, listen(5));
+    let Answer { settings, mut socket, .. } = answered(&listener, "vhf");
+    let answered_with = vec![
+        Setting::Pid(ClientPid::TEXT),
+        Setting::T1(Duration::from_secs(5)),
+        Setting::T2(Duration::from_secs(2)),
+        Setting::T3(Some(Duration::from_secs(60))),
+        Setting::N2(Bounded::new(12).unwrap()),
+        Setting::Idle(Some(Duration::from_secs(180))),
+        Setting::Paclen(Bounded::new(128).unwrap()),
+    ];
+    assert_eq!(settings, Settings::new(answered_with).unwrap());
+    for (name, value) in options {
+        let read = decide(&mut socket, getsockopt(SOL_AX25_LEVEL, name, 4));
+        assert_eq!(read, done(&int(value)), "{name}");
+    }
+    assert_eq!(socket.received(Bytes::from_static(b"hi")), Bytes::from_static(b"\xf0hi"));
+}
+
+#[test]
+fn a_call_to_a_listener_of_another_pid_is_answered_under_that_pid() {
+    let pid = ClientPid::try_from(0x06).unwrap();
+    let mut listener = Seqpacket::new(pid);
+    listener.bound(Hold { address: id("KZ2X-7"), on: On::Port(vhf()) });
+    assert_eq!(decide(&mut listener, listen(5)), listens());
+    let Answer { settings, mut socket, .. } = answered(&listener, "vhf");
+    assert_eq!(settings, Settings::new(vec![Setting::Pid(pid)]).unwrap());
+    assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_PROTOCOL, 4)), done(&[6, 0, 0, 0]));
 }

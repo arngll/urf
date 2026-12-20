@@ -112,6 +112,39 @@ fn releasing_a_name_not_held_keeps_the_names_held() {
     assert_eq!(held.endpoint(&on_vhf("KZ2X-7")), Some(&"endpoint"));
 }
 
+#[test]
+fn a_call_to_a_name_no_socket_listens_at_is_taken_by_none() {
+    assert_eq!(Listeners::<&str>::default().taker(), None);
+}
+
+#[test]
+fn a_call_is_taken_by_the_listener_bound_last_whatever_order_they_listened_in() {
+    let mut listeners = Listeners::default();
+    listeners.listen(Order(2), "bound second");
+    listeners.listen(Order(1), "bound first");
+    listeners.listen(Order(3), "bound third");
+    assert_eq!(listeners.taker(), Some((Order(3), &"bound third")));
+}
+
+#[test]
+fn a_listener_that_stopped_is_forgotten_and_the_one_bound_before_it_takes_the_call() {
+    let mut listeners = Listeners::default();
+    listeners.listen(Order(1), "bound first");
+    listeners.listen(Order(2), "bound second");
+    listeners.forget(Order(2));
+    assert_eq!(listeners.taker(), Some((Order(1), &"bound first")));
+    listeners.forget(Order(1));
+    assert_eq!(listeners.taker(), None);
+}
+
+#[test]
+fn forgetting_a_listener_never_heard_of_keeps_the_others() {
+    let mut listeners = Listeners::default();
+    listeners.listen(Order(4), "listening");
+    listeners.forget(Order(5));
+    assert_eq!(listeners.taker(), Some((Order(4), &"listening")));
+}
+
 #[tokio::test]
 async fn the_first_holder_binds_the_name_at_packetd_and_the_next_binds_nothing() {
     let (double, recorder) = Double::recording();
