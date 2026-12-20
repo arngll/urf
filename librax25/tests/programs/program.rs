@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: ISC
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+
+use tempfile::TempDir;
+
+use crate::build;
+
+#[derive(Debug, Clone, Copy)]
+pub enum Linking {
+    Linked,
+    Preloaded,
+    Static,
+}
+
+pub struct Program {
+    _directory: TempDir,
+    executable: PathBuf,
+    preload: Option<PathBuf>,
+}
+
+pub struct Running(Child);
+
+impl Program {
+    pub fn build(source: &str, linking: Linking) -> Self {
+        let library = build::library();
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join(source.trim_end_matches(".c"));
+        let mut cc = Command::new("cc");
+        cc.args(["-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-o"]);
+        cc.arg(&executable).arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/c").join(source));
+        let preload = match linking {
+            Linking::Linked => {
+                cc.arg("-L").arg(library).arg("-lrax25");
+                cc.arg(format!("-Wl,-rpath,{}", library.display()));
+                None
+            }
+            Linking::Preloaded => Some(library.join("librax25.so")),
+            Linking::Static => {
+                cc.arg("-static").arg(library.join("librax25.a"));
+                None
+            }
+        };
+        let output = cc.output().expect("cc runs");
+        assert!(
+            output.status.success(),
+            "cc {source} {linking:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Self { _directory: directory, executable, preload }
+    }
+
+    pub fn start(&self, service: &Path) -> Running {
+        let mut command = Command::new(&self.executable);
+        command.env(rax25_wire::SOCKET_VARIABLE, service).env_remove("LD_PRELOAD");
+        if let Some(library) = &self.preload {
+            command.env("LD_PRELOAD", library);
+        }
+        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        Running(command.spawn().expect("the program starts"))
+    }
+}
+
+impl Running {
+    pub fn id(&self) -> u32 {
+        self.0.id()
+    }
+
+    pub fn output(self) -> String {
+        let output = self.0.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+}

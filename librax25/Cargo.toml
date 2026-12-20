@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: ISC
+
+[package]
+name = "librax25"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Linux's AX.25, NET/ROM and ROSE sockets without the kernel: the C library's functions as a program linked with librax25 calls them"
+
+[lib]
+name = "rax25"
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+libc.workspace = true
+rax25-wire = { path = "wire" }
+
+[dev-dependencies]
+rustix = { workspace = true, features = ["net"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

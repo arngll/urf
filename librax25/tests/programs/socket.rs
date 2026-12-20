@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: ISC
+
+use std::os::fd::OwnedFd;
+use std::thread;
+use std::time::Duration;
+
+use rax25_wire::{Call, Family, Kind, Reply, Request};
+use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+
+use crate::program::{Linking, Program};
+use crate::script::{Lsockemud, Socket};
+
+const KZ2X_1: [u8; 16] = [
+    0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+const KZ2X_2: [u8; 16] = [
+    0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x64, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+fn socket(domain: i32, kind: i32, protocol: i32) -> Request {
+    Request::Socket { domain, kind, protocol }
+}
+
+fn call(call: Call) -> Request {
+    Request::Call(call)
+}
+
+fn done() -> Reply {
+    Reply::Done { result: 0, data: Vec::new() }
+}
+
+fn done_with(data: &[u8]) -> Reply {
+    Reply::Done { result: 0, data: data.to_vec() }
+}
+
+fn failed(errno: i32) -> Reply {
+    Reply::Failed { errno }
+}
+
+fn socket_program(linking: Linking) {
+    let lsockemud = Lsockemud::new();
+    let program = Program::build("socket.c", linking).start(lsockemud.path());
+    let plain = Socket::new(Family::Ax25, Kind::Seqpacket);
+    lsockemud.asked(socket(3, 5, 0)).alone().attaching(&done(), &plain.program);
+    let flagged = Socket::new(Family::Ax25, Kind::Seqpacket);
+    lsockemud.asked(socket(3, 0x80805, 0)).alone().attaching(&done(), &flagged.program);
+    let netrom = Socket::new(Family::Netrom, Kind::Seqpacket);
+    lsockemud.asked(socket(6, 0x80005, 0)).alone().attaching(&done(), &netrom.program);
+    let rose = Socket::new(Family::Rose, Kind::Seqpacket);
+    lsockemud.asked(socket(11, 0x805, 0)).alone().attaching(&done(), &rose.program);
+    lsockemud.asked(socket(17, 10, 0x0200)).alone().reply(&done());
+    lsockemud.asked(socket(3, 1, 0)).alone().reply(&failed(94));
+    let expected = format!(
+        "socket(AF_INET, SOCK_DGRAM, 0): descriptor EDOM\n\
+         socket(AF_AX25, SOCK_SEQPACKET, 0): descriptor EDOM\n\
+         \x20 name: @{}\n\
+         \x20 close-on-exec: 0\n\
+         \x20 non-blocking: 0\n\
+         socket(AF_AX25, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0): descriptor EDOM\n\
+         \x20 name: @{}\n\
+         \x20 close-on-exec: 1\n\
+         \x20 non-blocking: 1\n\
+         socket(AF_NETROM, SOCK_SEQPACKET | SOCK_CLOEXEC, 0): descriptor EDOM\n\
+         \x20 name: @{}\n\
+         \x20 close-on-exec: 1\n\
+         \x20 non-blocking: 0\n\
+         socket(AF_ROSE, SOCK_SEQPACKET | SOCK_NONBLOCK, 0): descriptor EDOM\n\
+         \x20 name: @{}\n\
+         \x20 close-on-exec: 0\n\
+         \x20 non-blocking: 1\n\
+         socket(AF_PACKET, SOCK_PACKET, htons(ETH_P_AX25)): -1 EMFILE\n\
+         socket(AF_AX25, SOCK_STREAM, 0): -1 ESOCKTNOSUPPORT\n",
+        plain.name, flagged.name, netrom.name, rose.name
+    );
+    assert_eq!(program.output(), expected);
+    lsockemud.heard_nothing();
+}
+
+#[test]
+fn socket_of_ours_is_the_descriptor_lsockemud_attached_with_the_flags_the_type_asked_for() {
+    socket_program(Linking::Linked);
+}
+
+#[test]
+fn socket_preloaded_is_the_descriptor_lsockemud_attached() {
+    socket_program(Linking::Preloaded);
+}
+
+#[test]
+fn socket_linked_statically_is_the_descriptor_lsockemud_attached() {
+    socket_program(Linking::Static);
+}
+
+fn forwarded_program(linking: Linking) {
+    let lsockemud = Lsockemud::new();
+    let program = Program::build("forwarded.c", linking).start(lsockemud.path());
+    let ours = Socket::new(Family::Ax25, Kind::Seqpacket);
+    let name = ours.name.as_str();
+    lsockemud.asked(socket(3, 5, 0)).alone().attaching(&done(), &ours.program);
+    let bind = call(Call::Bind { address: KZ2X_1.to_vec() });
+    lsockemud.asked(bind.clone()).about(name).reply(&done());
+    lsockemud.asked(bind).about(name).reply(&failed(22));
+    let connect = call(Call::Connect { nonblocking: false, address: KZ2X_2.to_vec() });
+    lsockemud.asked(connect).about(name).reply(&done());
+    lsockemud.asked(call(Call::Listen { backlog: 5 })).about(name).reply(&failed(95));
+    lsockemud.asked(call(Call::GetSockName)).about(name).reply(&done_with(&KZ2X_1));
+    lsockemud.asked(call(Call::GetSockName)).about(name).reply(&done_with(&KZ2X_1));
+    lsockemud.asked(call(Call::GetPeerName)).about(name).reply(&done_with(&KZ2X_2));
+    let window = call(Call::SetSockOpt { level: 257, name: 1, value: vec![4, 0, 0, 0] });
+    lsockemud.asked(window).about(name).reply(&done());
+    let t1 = call(Call::GetSockOpt { level: 257, name: 2, length: 4 });
+    lsockemud.asked(t1).about(name).reply(&done_with(&[10, 0, 0, 0]));
+    let t1_short = call(Call::GetSockOpt { level: 257, name: 2, length: 2 });
+    lsockemud.asked(t1_short).about(name).reply(&done_with(&[10, 0, 0, 0]));
+    let error = call(Call::GetSockOpt { level: 1, name: 4, length: 4 });
+    lsockemud.asked(error).about(name).reply(&done_with(&[111, 0, 0, 0]));
+    let domain = call(Call::GetSockOpt { level: 1, name: 39, length: 4 });
+    lsockemud.asked(domain).about(name).reply(&done_with(&[3, 0, 0, 0]));
+    lsockemud.asked(call(Call::Shutdown { how: 2 })).about(name).reply(&done());
+    let nonblocking = call(Call::Connect { nonblocking: true, address: KZ2X_2.to_vec() });
+    lsockemud.asked(nonblocking).about(name).reply(&Reply::Fill);
+    lsockemud.asked(call(Call::Filled { count: 0 })).about(name).reply(&failed(115));
+    let expected = "socket: descriptor EDOM\n\
+                    bind: 0 EDOM\n\
+                    bind: -1 EINVAL\n\
+                    connect: 0 EDOM\n\
+                    listen: -1 EOPNOTSUPP\n\
+                    getsockname: 0 EDOM\n\
+                    \x20 length: 16\n\
+                    \x20 buffer: 03 00 96 b4 64 b0 40 40 62 00 00 00 00 00 00 00 ee ee ee ee ee ee ee ee\n\
+                    getsockname: 0 EDOM\n\
+                    \x20 length: 16\n\
+                    \x20 buffer: 03 00 96 b4 ee ee ee ee\n\
+                    getpeername: 0 EDOM\n\
+                    \x20 length: 16\n\
+                    \x20 buffer: 03 00 96 b4 64 b0 40 40 64 00 00 00 00 00 00 00\n\
+                    setsockopt(SOL_AX25, AX25_WINDOW): 0 EDOM\n\
+                    setsockopt(SOL_SOCKET, SO_RCVTIMEO): 0 EDOM\n\
+                    getsockopt(SOL_SOCKET, SO_RCVTIMEO): 0 EDOM\n\
+                    \x20 timeout: 2 500000\n\
+                    getsockopt(SOL_AX25, AX25_T1): 0 EDOM\n\
+                    \x20 length: 4\n\
+                    \x20 buffer: 0a 00 00 00 ee ee ee ee\n\
+                    getsockopt(SOL_AX25, AX25_T1): 0 EDOM\n\
+                    \x20 length: 4\n\
+                    \x20 buffer: 0a 00 ee ee ee ee ee ee\n\
+                    getsockopt(SOL_SOCKET, SO_ERROR): 0 EDOM\n\
+                    \x20 length: 4\n\
+                    \x20 buffer: 6f 00 00 00 ee ee ee ee\n\
+                    getsockopt(SOL_SOCKET, SO_DOMAIN): 0 EDOM\n\
+                    \x20 length: 4\n\
+                    \x20 buffer: 03 00 00 00 ee ee ee ee\n\
+                    shutdown: 0 EDOM\n\
+                    fcntl: 0 EDOM\n\
+                    connect: -1 EINPROGRESS\n";
+    assert_eq!(program.output(), expected);
+    lsockemud.heard_nothing();
+}
+
+#[test]
+fn each_forwarded_call_sends_its_request_with_the_socket_and_returns_the_reply() {
+    forwarded_program(Linking::Linked);
+}
+
+#[test]
+fn each_forwarded_call_preloaded_sends_its_request_and_returns_the_reply() {
+    forwarded_program(Linking::Preloaded);
+}
+
+#[test]
+fn each_forwarded_call_linked_statically_sends_its_request_and_returns_the_reply() {
+    forwarded_program(Linking::Static);
+}
+
+#[test]
+fn the_calls_on_an_inet_or_unix_socket_or_on_no_socket_reach_the_kernel() {
+    let lsockemud = Lsockemud::new();
+    let program = Program::build("kernel.c", Linking::Linked).start(lsockemud.path());
+    let expected = "socket(AF_INET, SOCK_DGRAM, 0): descriptor EDOM\n\
+                    bind: 0 EDOM\n\
+                    getsockname: 0 EDOM\n\
+                    \x20 16 127.0.0.1\n\
+                    connect: 0 EDOM\n\
+                    getpeername: 0 EDOM\n\
+                    \x20 16 127.0.0.1 9\n\
+                    listen: -1 EOPNOTSUPP\n\
+                    setsockopt(SOL_SOCKET, SO_REUSEADDR): 0 EDOM\n\
+                    getsockopt(SOL_SOCKET, SO_TYPE): 0 EDOM\n\
+                    \x20 4 2\n\
+                    shutdown: 0 EDOM\n\
+                    socket(AF_UNIX, SOCK_SEQPACKET, 0): descriptor EDOM\n\
+                    connect: -1 ENOENT\n\
+                    getpeername: -1 ENOTCONN\n\
+                    bind: 0 EDOM\n\
+                    getsockname: 0 EDOM\n\
+                    \x20 1\n\
+                    listen: 0 EDOM\n\
+                    getsockopt(SOL_SOCKET, SO_ACCEPTCONN): 0 EDOM\n\
+                    \x20 4 1\n\
+                    setsockopt(SOL_AX25, AX25_WINDOW): -1 EOPNOTSUPP\n\
+                    shutdown: 0 EDOM\n\
+                    getsockname(1): -1 ENOTSOCK\n\
+                    listen(1): -1 ENOTSOCK\n\
+                    listen(-1): -1 EBADF\n";
+    assert_eq!(program.output(), expected);
+    lsockemud.heard_nothing();
+}
+
+const ABSENT: &str = "socket(AF_AX25, SOCK_SEQPACKET, 0): -1 EAFNOSUPPORT\n\
+                      socketpair: 0 EDOM\n\
+                      bind(rax25/ax25/seqpacket/<pid>): 0 EDOM\n\
+                      bind: -1 ENOTCONN\n\
+                      getsockname: -1 ENOTCONN\n\
+                      setsockopt(SOL_SOCKET, SO_RCVTIMEO): 0 EDOM\n\
+                      getsockopt(SOL_SOCKET, SO_TYPE): -1 ENOTCONN\n";
+
+#[test]
+fn with_no_service_socket_socket_is_eafnosupport_and_a_call_on_one_of_ours_enotconn() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("lsockemud.sock");
+    let program = Program::build("absent.c", Linking::Linked).start(&missing);
+    assert_eq!(program.output(), ABSENT);
+}
+
+#[test]
+fn a_service_socket_nothing_listens_on_is_as_if_it_were_not_there() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("lsockemud.sock");
+    let left: OwnedFd = rustix::net::socket_with(
+        AddressFamily::UNIX,
+        SocketType::SEQPACKET,
+        SocketFlags::CLOEXEC,
+        None,
+    )
+    .unwrap();
+    rustix::net::bind(&left, &SocketAddrUnix::new(&path).unwrap()).unwrap();
+    let program = Program::build("absent.c", Linking::Linked).start(&path);
+    assert_eq!(program.output(), ABSENT);
+}
+
+#[test]
+fn a_signal_while_waiting_for_the_reply_is_eintr_unless_the_handler_restarts_the_call() {
+    let lsockemud = Lsockemud::new();
+    let program = Program::build("signal.c", Linking::Linked).start(lsockemud.path());
+    let name = format!("rax25/ax25/seqpacket/{:x}", program.id());
+    let bind = call(Call::Bind { address: KZ2X_1.to_vec() });
+    let interrupted = lsockemud.asked(bind.clone()).about(&name);
+    let restarted = lsockemud.asked(bind).about(&name);
+    drop(interrupted);
+    thread::sleep(Duration::from_millis(300));
+    restarted.reply(&done());
+    let expected = "socketpair: 0 EDOM\n\
+                    bind(rax25/ax25/seqpacket/<pid>): 0 EDOM\n\
+                    bind: -1 EINTR\n\
+                    bind: 0 EDOM\n";
+    assert_eq!(program.output(), expected);
+    lsockemud.heard_nothing();
+}

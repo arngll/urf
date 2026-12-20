@@ -16,6 +16,7 @@ members = [
   "aprsd",
   "ipgated",
   "kissemud",
+  "librax25",
   "librax25/wire",
   "lsockemud",
   "stationd",

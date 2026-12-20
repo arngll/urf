@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: ISC
+
+use std::io::{IoSlice, IoSliceMut};
+use std::mem::MaybeUninit;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rax25_wire::{Family, Kind, Name, Reply, Request};
+use rustix::io::Errno;
+use rustix::net::{
+    AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
+    SendAncillaryMessage, SendFlags, SocketAddrUnix, SocketFlags, SocketType, sockopt,
+};
+use tempfile::TempDir;
+
+const LONGEST: usize = 65_536;
+const PATIENCE: Duration = Duration::from_secs(5);
+
+pub struct Lsockemud {
+    _directory: TempDir,
+    path: PathBuf,
+    listener: OwnedFd,
+}
+
+pub struct Asked {
+    connection: OwnedFd,
+    attached: Option<OwnedFd>,
+}
+
+pub struct Socket {
+    pub program: OwnedFd,
+    pub name: String,
+    _ours: OwnedFd,
+}
+
+fn patient(socket: impl AsFd) {
+    sockopt::set_socket_timeout(&socket, sockopt::Timeout::Recv, Some(PATIENCE)).unwrap();
+}
+
+fn unix() -> OwnedFd {
+    rustix::net::socket_with(AddressFamily::UNIX, SocketType::SEQPACKET, SocketFlags::CLOEXEC, None)
+        .unwrap()
+}
+
+fn name_of(socket: impl AsFd) -> String {
+    let address = SocketAddrUnix::try_from(rustix::net::getsockname(socket).unwrap()).unwrap();
+    String::from_utf8(address.abstract_name().unwrap_or_default().to_vec()).unwrap()
+}
+
+impl Lsockemud {
+    pub fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("lsockemud.sock");
+        let listener = unix();
+        rustix::net::bind(&listener, &SocketAddrUnix::new(&path).unwrap()).unwrap();
+        rustix::net::listen(&listener, 8).unwrap();
+        patient(&listener);
+        Self { _directory: directory, path, listener }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn asked(&self, expected: Request) -> Asked {
+        let connection = rustix::net::accept_with(&self.listener, SocketFlags::CLOEXEC)
+            .unwrap_or_else(|errno| panic!("waiting for {expected:?}: {errno}"));
+        patient(&connection);
+        let mut data = vec![0; LONGEST];
+        let mut space =
+            [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1), ScmCredentials(1))];
+        let mut control = RecvAncillaryBuffer::new(&mut space);
+        let mut buffers = [IoSliceMut::new(&mut data)];
+        let received =
+            rustix::net::recvmsg(&connection, &mut buffers, &mut control, RecvFlags::CMSG_CLOEXEC)
+                .unwrap();
+        let attached = control.drain().find_map(|message| match message {
+            RecvAncillaryMessage::ScmRights(mut descriptors) => descriptors.next(),
+            _ => None,
+        });
+        assert_eq!(Request::read(&data[..received.bytes]), Ok(expected));
+        Asked { connection, attached }
+    }
+
+    pub fn heard_nothing(&self) {
+        rustix::io::ioctl_fionbio(&self.listener, true).unwrap();
+        let heard = rustix::net::accept(&self.listener).map(|_| "a connection");
+        assert_eq!(heard, Err(Errno::AGAIN));
+    }
+}
+
+impl Asked {
+    pub fn alone(self) -> Self {
+        assert!(self.attached.is_none(), "a descriptor attached to a request about no socket");
+        self
+    }
+
+    pub fn about(self, name: &str) -> Self {
+        let attached = self.attached.as_ref().expect("the socket attached");
+        assert_eq!(name_of(attached), name);
+        self
+    }
+
+    pub fn reply(self, reply: &Reply) {
+        self.send(reply, None);
+    }
+
+    pub fn attaching(self, reply: &Reply, attached: impl AsFd) {
+        self.send(reply, Some(attached.as_fd()));
+    }
+
+    fn send(&self, reply: &Reply, attached: Option<BorrowedFd<'_>>) {
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        let attached = attached.as_slice();
+        if !attached.is_empty() {
+            assert!(control.push(SendAncillaryMessage::ScmRights(attached)));
+        }
+        let message = reply.write();
+        rustix::net::sendmsg(
+            &self.connection,
+            &[IoSlice::new(&message)],
+            &mut control,
+            SendFlags::NOSIGNAL,
+        )
+        .unwrap();
+    }
+}
+
+impl Socket {
+    pub fn new(family: Family, kind: Kind) -> Self {
+        let (ours, program) = rustix::net::socketpair(
+            AddressFamily::UNIX,
+            SocketType::SEQPACKET,
+            SocketFlags::CLOEXEC,
+            None,
+        )
+        .unwrap();
+        let cookie = sockopt::socket_cookie(&program).unwrap();
+        let name = Name { family, kind, cookie }.to_string();
+        let address = SocketAddrUnix::new_abstract_name(name.as_bytes()).unwrap();
+        rustix::net::bind(&program, &address).unwrap();
+        Self { program, name, _ours: ours }
+    }
+}
