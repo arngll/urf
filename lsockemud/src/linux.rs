@@ -8,6 +8,8 @@ use crate::config::{self, Address, Link};
 
 #[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod ax25;
+pub(crate) mod frame;
+pub(crate) mod packet;
 
 const NAME_SIZE: usize = libc::IFNAMSIZ;
 const UNION: usize = NAME_SIZE;

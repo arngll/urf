@@ -1105,3 +1105,5 @@ async fn packetd_ending_the_registration_ends_the_circuits_socket() {
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, failed(libc::ENOTCONN));
 }
+
+mod packet_sockets;

@@ -750,3 +750,120 @@ mod arngll_packets {
         assert_eq!(binds[1], asked);
     }
 }
+
+#[cfg(feature = "full")]
+mod monitoring {
+    use std::time::Duration;
+
+    use bytes::Bytes;
+    use packet_api::v1;
+    use urf_protocol::ax25::{ControlField, Final, Pid, PollFinal, UnnumberedKind};
+
+    use crate::packet::Handle;
+    use crate::packet::double::{Double, serve_at};
+    use crate::types::ax25::Frame;
+    use crate::types::port;
+    use crate::types::station::testing::id;
+    use crate::wire::ax25;
+    use crate::wire::monitor::{Event, Frame as Monitored, How, Observed, Seen, Watch, Watched};
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    async fn client(double: Double) -> Handle {
+        let address = serve_at(double).await;
+        Handle::register(crate::dial::dial(&address).await.unwrap()).await.unwrap()
+    }
+
+    fn vhf() -> port::Name {
+        port::Name::parse("vhf").unwrap()
+    }
+
+    fn frames_on_vhf() -> Watch {
+        Watch {
+            watched: Watched::Frames,
+            ports: vec![vhf()],
+            directions: vec![],
+            ax25: None,
+            arngll: None,
+        }
+    }
+
+    fn beacon() -> Frame {
+        Frame {
+            src: id("KZ2X-1"),
+            dst: id("BEACON"),
+            via: vec![],
+            control: ControlField::U {
+                kind: UnnumberedKind::Ui,
+                poll_final: PollFinal::Final(Final::NotFinal),
+            },
+            pid: Some(Pid::NoLayer3),
+            info: Bytes::from_static(b"hello"),
+        }
+    }
+
+    fn heard() -> Event {
+        Event::Observed(Box::new(Observed {
+            port: vhf(),
+            at: jiff::Timestamp::UNIX_EPOCH,
+            how: How::Received(None),
+            frame: Monitored::Ax25(Seen { frame: beacon(), modulus_known: false }),
+        }))
+    }
+
+    async fn until(what: impl Fn() -> bool) {
+        let polled = async {
+            while !what() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(WAIT, polled).await.expect("in time");
+    }
+
+    #[tokio::test]
+    async fn a_monitor_is_recorded_and_sees_each_event_the_double_observes() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let mut monitor = client.monitor(frames_on_vhf()).await.unwrap();
+        assert_eq!(recorder.watches(), vec![v1::MonitorRequest::from(frames_on_vhf())]);
+        recorder.observes(heard());
+        recorder.observes(Event::Dropped(3));
+        let seen = tokio::time::timeout(WAIT, monitor.next()).await.unwrap();
+        assert_eq!(seen, Some(heard()));
+        let seen = tokio::time::timeout(WAIT, monitor.next()).await.unwrap();
+        assert_eq!(seen, Some(Event::Dropped(3)));
+    }
+
+    #[tokio::test]
+    async fn a_monitor_dropped_is_no_longer_watching() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let first = client.monitor(frames_on_vhf()).await.unwrap();
+        let _second = client.monitor(frames_on_vhf()).await.unwrap();
+        assert_eq!(recorder.watching(), 2);
+        drop(first);
+        until(|| recorder.watching() == 1).await;
+    }
+
+    #[tokio::test]
+    async fn a_raw_frame_sent_is_recorded_as_sent() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let raw = ax25::SendRaw { port: vhf(), frame: beacon(), mode: None };
+        client.send_raw(raw.clone()).await.unwrap();
+        let sent =
+            v1::SendPktRequest { packet: Some(v1::send_pkt_request::Packet::Ax25Raw(raw.into())) };
+        assert_eq!(recorder.sent(), vec![sent]);
+    }
+
+    #[tokio::test]
+    async fn a_raw_frame_is_refused_with_source_not_bound_once_the_double_is_told_to() {
+        let (double, recorder) = Double::recording();
+        recorder.refuse_raw_frames();
+        let client = client(double).await;
+        let raw = ax25::SendRaw { port: vhf(), frame: beacon(), mode: None };
+        let refused = client.send_raw(raw).await.err().expect("refused");
+        assert_eq!(refused.reason(), Some(v1::ErrorReason::SourceNotBound));
+        assert_eq!(recorder.sent().len(), 1);
+    }
+}

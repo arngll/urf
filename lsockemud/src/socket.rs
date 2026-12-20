@@ -14,6 +14,7 @@ use crate::names;
 
 pub(crate) mod ax25;
 mod handle;
+pub(crate) mod packet;
 mod table;
 
 pub(crate) use handle::{Asking, Handle};

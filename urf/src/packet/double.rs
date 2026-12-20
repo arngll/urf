@@ -54,6 +54,9 @@ struct Recorded {
     rejects: Vec<v1::RejectRequest>,
     lines: Vec<Line>,
     numbered: u64,
+    watches: Vec<v1::MonitorRequest>,
+    watchers: Vec<mpsc::UnboundedSender<Result<v1::MonitorEvent, Status>>>,
+    refuses_raw: bool,
 }
 
 enum Carriage {
@@ -508,6 +511,35 @@ impl Recorder {
     }
 }
 
+impl Recorder {
+    pub fn watches(&self) -> Vec<v1::MonitorRequest> {
+        self.recorded().watches.clone()
+    }
+
+    pub fn watching(&self) -> usize {
+        self.recorded().watchers.iter().filter(|watcher| !watcher.is_closed()).count()
+    }
+
+    pub fn refuse_raw_frames(&self) {
+        self.recorded().refuses_raw = true;
+    }
+
+    pub fn observes(&self, event: crate::wire::monitor::Event) {
+        let event = v1::MonitorEvent::from(event);
+        for watcher in &self.recorded().watchers {
+            let _ = watcher.send(Ok(event.clone()));
+        }
+    }
+
+    fn watch(&self, asked: v1::MonitorRequest) -> Events<v1::MonitorEvent> {
+        let (watcher, events) = mpsc::unbounded_channel();
+        let mut recorded = self.recorded();
+        recorded.watches.push(asked);
+        recorded.watchers.push(watcher);
+        Box::pin(UnboundedReceiverStream::new(events))
+    }
+}
+
 type Registering = Pin<Box<dyn Stream<Item = Result<v1::RegisterReply, Status>> + Send>>;
 
 fn registered() -> v1::RegisterReply {
@@ -569,6 +601,12 @@ impl Recorder {
         recorded.sent.push(asked.clone());
         if !recorded.routes(&asked) {
             return Err(crate::wire::status::refused(v1::ErrorReason::RouteNotFound, "no route"));
+        }
+        if recorded.refuses_raw
+            && matches!(asked.packet, Some(v1::send_pkt_request::Packet::Ax25Raw(_)))
+        {
+            let refusal = "the frame's source is not bound";
+            return Err(crate::wire::status::refused(v1::ErrorReason::SourceNotBound, refusal));
         }
         let sent = match asked.packet {
             Some(v1::send_pkt_request::Packet::Netrom(_)) => {
@@ -632,7 +670,7 @@ fn wire(name: port::Name) -> v1::Port {
 #[tonic::async_trait]
 impl Packet for Double {
     type RegisterStream = Pin<Box<dyn Stream<Item = Result<v1::RegisterReply, Status>> + Send>>;
-    type MonitorStream = tokio_stream::Empty<Result<v1::MonitorEvent, Status>>;
+    type MonitorStream = Events<v1::MonitorEvent>;
 
     async fn register(
         &self,
@@ -644,9 +682,9 @@ impl Packet for Double {
 
     async fn monitor(
         &self,
-        _: Request<v1::MonitorRequest>,
+        request: Request<v1::MonitorRequest>,
     ) -> Result<Response<Self::MonitorStream>, Status> {
-        Err(self.refuses("monitor"))
+        Ok(Response::new(self.recorder("monitor")?.watch(request.into_inner())))
     }
 
     async fn bind(&self, request: Request<v1::BindRequest>) -> Result<Response<v1::Bound>, Status> {

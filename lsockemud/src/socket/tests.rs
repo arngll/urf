@@ -37,8 +37,8 @@ fn raw(pid: u8) -> Socket {
     Socket::Ax25(Ax25::Raw { pid })
 }
 
-fn packet(kind: Kind, frames: Frames) -> Socket {
-    Socket::Packet { kind, frames }
+fn packet(kind: packet::Type, frames: Frames) -> Socket {
+    Socket::Packet(packet::Packet::new(kind, frames))
 }
 
 fn assert_created(cases: &[((i32, i32, i32), Socket)]) {
@@ -90,10 +90,10 @@ fn netrom_and_rose_sockets_have_no_protocol() {
 #[test]
 fn a_packet_socket_sees_ax25_frames_or_all_of_them() {
     assert_created(&[
-        ((AF_PACKET, SOCK_PACKET, ETH_P_AX25), packet(Kind::Packet, Frames::Ax25)),
-        ((AF_PACKET, SOCK_RAW, ETH_P_AX25), packet(Kind::Raw, Frames::Ax25)),
-        ((AF_PACKET, SOCK_DGRAM, ETH_P_AX25), packet(Kind::Dgram, Frames::Ax25)),
-        ((AF_PACKET, SOCK_PACKET, ETH_P_ALL), packet(Kind::Packet, Frames::All)),
+        ((AF_PACKET, SOCK_PACKET, ETH_P_AX25), packet(packet::Type::Packet, Frames::Ax25)),
+        ((AF_PACKET, SOCK_RAW, ETH_P_AX25), packet(packet::Type::Raw, Frames::Ax25)),
+        ((AF_PACKET, SOCK_DGRAM, ETH_P_AX25), packet(packet::Type::Dgram, Frames::Ax25)),
+        ((AF_PACKET, SOCK_PACKET, ETH_P_ALL), packet(packet::Type::Packet, Frames::All)),
     ]);
 }
 
@@ -105,9 +105,9 @@ fn a_socket_says_its_family_and_type() {
         (raw(0), Family::Ax25, Kind::Raw),
         (Socket::Netrom, Family::Netrom, Kind::Seqpacket),
         (Socket::Rose, Family::Rose, Kind::Seqpacket),
-        (packet(Kind::Packet, Frames::All), Family::Packet, Kind::Packet),
-        (packet(Kind::Raw, Frames::Ax25), Family::Packet, Kind::Raw),
-        (packet(Kind::Dgram, Frames::Ax25), Family::Packet, Kind::Dgram),
+        (packet(packet::Type::Packet, Frames::All), Family::Packet, Kind::Packet),
+        (packet(packet::Type::Raw, Frames::Ax25), Family::Packet, Kind::Raw),
+        (packet(packet::Type::Dgram, Frames::Ax25), Family::Packet, Kind::Dgram),
     ];
     for (socket, family, kind) in cases {
         assert_eq!((socket.family(), socket.kind()), (family, kind), "{socket:?}");
@@ -118,7 +118,10 @@ fn a_socket_says_its_family_and_type() {
 fn nonblock_and_cloexec_are_not_part_of_the_type() {
     assert_created(&[
         ((AF_AX25, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0), seqpacket(0xf0)),
-        ((AF_PACKET, SOCK_PACKET | SOCK_NONBLOCK, ETH_P_ALL), packet(Kind::Packet, Frames::All)),
+        (
+            (AF_PACKET, SOCK_PACKET | SOCK_NONBLOCK, ETH_P_ALL),
+            packet(packet::Type::Packet, Frames::All),
+        ),
     ]);
 }
 
