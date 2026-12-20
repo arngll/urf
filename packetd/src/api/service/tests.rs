@@ -981,6 +981,31 @@ async fn a_call_under_a_listed_pid_rides_the_link_and_says_its_pid() {
 }
 
 #[tokio::test]
+async fn a_call_under_a_listed_pid_is_answered_under_that_pid_and_no_other() {
+    let station = station();
+    let client = station.registered().await;
+    let bound = station.bind_ax25(&client, listing("KZ2X-7", &[0xCC, 0xCD])).await.unwrap();
+    let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
+    let (attachment, session) = session::attach();
+    let up = session::Established::Ax25(session::Effective {
+        modulus: Modulus::Mod8,
+        window: 4,
+        n1: 256,
+        compression: false,
+        largest_packet: 256,
+    });
+    attachment.room().unwrap().expect("room").send(session::Received::Connected(up));
+    let [ip, arp] = [0xCC, 0xCD].map(|pid| ax25::ClientPid::try_from(pid).unwrap());
+    assert!(station.switch.listeners().offer(riding_under(session, ip)).is_ok());
+    let ring: Ring<Ax25> = rung(&mut events).await;
+    let under = |pid| vec![ax25::Setting::Pid(pid)];
+    let refused = station.answer_ax25_with(&client, &ring.ringing, under(arp)).await;
+    assert_eq!(reason(&refused.unwrap_err()), ErrorReason::NotLive);
+    let answered = station.answer_ax25_with(&client, &ring.ringing, under(ip)).await;
+    assert_eq!(connected(answered.unwrap()).established.effective.pid, 0xCC);
+}
+
+#[tokio::test]
 async fn a_pid_circuits_stream_says_how_many_packets_it_lost() {
     let station = station();
     let client = station.registered().await;
