@@ -3,11 +3,20 @@
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use testkit::packetd::{Bins, Ether, Packetd, Station};
 use testkit::process::{ChildGuard, env_path, spawn_with};
 use testkit::{LogDir, log_dir, socket_at, write_file};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::Command;
+use tokio::time::timeout;
+use urf::dial;
+use urf::packet::{Arrival, Endpoint, Handle, Received};
+use urf::types::station;
+use urf::wire::calls::{Ax25, Bind};
+use urf::wire::{Settings, ax25};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
@@ -22,7 +31,7 @@ const AXPORTS: &str = "vhf KZ2X-1 1200 255 2 VHF\n\
 pub const PATIENCE: Duration = Duration::from_secs(10);
 
 pub struct Lsockemud {
-    _lsockemud: ChildGuard,
+    pub lsockemud: ChildGuard,
     _packetd: Packetd,
     pub ether: Ether,
     pub socket: PathBuf,
@@ -59,11 +68,112 @@ impl Lsockemud {
         let etc_ax25 = libax25.join("etc/ax25");
         std::fs::create_dir_all(&etc_ax25).unwrap();
         std::fs::write(etc_ax25.join("axports"), AXPORTS).unwrap();
-        Self { _lsockemud: lsockemud, _packetd: packetd, ether, socket, libax25, bins, dir }
+        Self { lsockemud, _packetd: packetd, ether, socket, libax25, bins, dir }
     }
 }
 
 pub fn librax25() -> PathBuf {
     let target_tmpdir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     urf::test_util::cargo::build(target_tmpdir, &["--package", "librax25", "--lib"])
+}
+
+pub struct Conversation {
+    pub echoed: String,
+    pub rest: String,
+    pub stderr: String,
+    pub status: ExitStatus,
+    pub far: Echoed,
+}
+
+pub struct Echoed {
+    pub caller: station::Id,
+    pub heard: Vec<u8>,
+}
+
+struct Echo {
+    _client: Handle,
+    endpoint: Endpoint<Ax25>,
+}
+
+pub async fn converse(near: &Lsockemud, far: &Packetd) -> Conversation {
+    let ax25_apps = env_path("AX25APPS_PREFIX");
+    let echo = Echo::bind(&far.sessions.url(), "KZ2Y").await;
+    let echoed = tokio::spawn(echo.answer());
+
+    let mut call = Command::new(ax25_apps.join("bin/call"))
+        .args(["-r", "-S", "vhf", "KZ2Y"])
+        .env("LD_PRELOAD", librax25().join("librax25.so"))
+        .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("call starts");
+    let mut stdin = call.stdin.take().unwrap();
+    let mut stdout = BufReader::new(call.stdout.take().unwrap());
+
+    stdin.write_all(b"hello from call\n").await.unwrap();
+    let mut line = String::new();
+    timeout(PATIENCE, stdout.read_line(&mut line))
+        .await
+        .expect("call prints what the far station sends back")
+        .unwrap();
+
+    drop(stdin);
+    let mut rest = String::new();
+    timeout(PATIENCE, stdout.read_to_string(&mut rest))
+        .await
+        .expect("call closes its output")
+        .unwrap();
+    let output = timeout(PATIENCE, call.wait_with_output()).await.expect("call exits").unwrap();
+    let far = timeout(PATIENCE, echoed).await.expect("the circuit closes").unwrap();
+    Conversation {
+        echoed: line,
+        rest,
+        stderr: String::from_utf8(output.stderr).unwrap(),
+        status: output.status,
+        far,
+    }
+}
+
+impl Echo {
+    async fn bind(sessions: &str, callsign: &str) -> Self {
+        let channel = dial::dial(&sessions.parse().unwrap()).await.unwrap();
+        let client = Handle::register(channel).await.unwrap();
+        let name = ax25::Name::new(station::Id::try_from(callsign).unwrap().into(), vec![]);
+        let endpoint =
+            client.bind::<Ax25>(Bind { name, backlog: None, answer_time: None }).await.unwrap();
+        Self { _client: client, endpoint }
+    }
+
+    async fn answer(mut self) -> Echoed {
+        let mut rung = loop {
+            match self.endpoint.next().await.expect("a call rings") {
+                Arrival::Ring(rung) => break rung,
+                Arrival::Packet(_)
+                | Arrival::Dropped(_)
+                | Arrival::PortChanged(_)
+                | Arrival::Unanswered(_)
+                | Arrival::Abandoned(..)
+                | Arrival::Refused(_) => {}
+            }
+        };
+        let mut circuit = rung.answer(Settings::default()).await.expect("the call is answered");
+        let caller = circuit.established().remote;
+        let mut heard = Vec::new();
+        loop {
+            match circuit.recv().await {
+                Received::Packet(data) => {
+                    heard.extend_from_slice(&data);
+                    circuit.send(data).await.unwrap();
+                }
+                Received::Closed(_) => return Echoed { caller, heard },
+                Received::Qualified(_)
+                | Received::Reset(_)
+                | Received::Lost(_)
+                | Received::Dropped(_) => {}
+            }
+        }
+    }
 }

@@ -66,7 +66,7 @@ skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(
 needs_linbpq='binary_id(packetd::linbpq) | binary_id(packetd::digipeat) | binary_id(stationd::linbpq) | binary_id(ipgated::linbpq)'
 needs_jnos2='binary_id(packetd::jnos2) | binary_id(stationd::jnos2) | binary_id(ipgated::jnos2)'
 needs_libax25='binary_id(lsockemud::libax25)'
-needs_ax25apps='binary_id(lsockemud::call)'
+needs_ax25apps='binary_id(lsockemud::call) | binary_id(lsockemud::listen)'
 
 usage() {
   jq -nc '{blocked: true, error: "usage: tools/interop.sh [-p CRATE]..."}'
@@ -175,8 +175,8 @@ src=${AX25APPS_SRC:-/home/cross/reference/ax25-apps}
 build=$cache/ax25-apps-interop-build
 prefix=$cache/ax25-apps-interop
 if [ -n "$libax25_missing" ]; then
-  ax25apps_missing="call needs libax25, which is missing"
-elif [ -x "$prefix/bin/call" ]; then
+  ax25apps_missing="call and listen need libax25, which is missing"
+elif [ -x "$prefix/bin/call" ] && [ -x "$prefix/bin/listen" ]; then
   :
 elif ! git -C "$src" cat-file -e 'ax25-apps-0.0.8-rc5^{commit}' 2>/dev/null; then
   ax25apps_missing="no ax25-apps 0.0.8-rc5 at $src (set AX25APPS_SRC)"
@@ -191,10 +191,12 @@ else
         CPPFLAGS="-I$build/include -I$LIBAX25_PREFIX/include" \
         LDFLAGS="-L$LIBAX25_PREFIX/lib -Wl,-rpath,$LIBAX25_PREFIX/lib" &&
       make -C call -j"$(nproc)" &&
-      make -C call install
+      make -C call install &&
+      make -C listen -j"$(nproc)" &&
+      make -C listen install
   ) >"$build.log" 2>&1
-  [ -x "$prefix/bin/call" ] || {
-    ax25apps_missing="call from ax25-apps did not build; see $build.log"
+  [ -x "$prefix/bin/call" ] && [ -x "$prefix/bin/listen" ] || {
+    ax25apps_missing="call or listen from ax25-apps did not build; see $build.log"
     tail -n 20 "$build.log" >&2
   }
 fi
