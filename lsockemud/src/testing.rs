@@ -6,6 +6,7 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::time::Duration;
 
 use bytes::Bytes;
+use packet_api::v1;
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, SocketAddrUnix, sockopt,
@@ -86,4 +87,20 @@ pub(crate) async fn until<T>(mut check: impl FnMut() -> Option<T>) -> T {
 
 pub(crate) fn pipe() -> (OwnedFd, OwnedFd) {
     rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC).unwrap()
+}
+
+pub(crate) fn bound(callsign: &str, ssid: u32, ports: &[&str]) -> v1::BindRequest {
+    let name = v1::ax25::Name {
+        station: Some(v1::ax25::Pattern { callsign: callsign.to_owned(), ssid: Some(ssid) }),
+        ports: ports.iter().map(|&port| port.to_owned()).collect(),
+        pids: Vec::new(),
+        peers: Vec::new(),
+    };
+    let bind = v1::ax25::Bind { name: Some(name), backlog: None, answer_time: None };
+    v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Ax25(bind)) }
+}
+
+pub(crate) fn closed(descriptor: &'static [u8]) -> v1::CloseRequest {
+    let endpoint = v1::ax25::Endpoint { descriptor: Bytes::from_static(descriptor) };
+    v1::CloseRequest { endpoint: Some(v1::close_request::Endpoint::Ax25(endpoint)) }
 }

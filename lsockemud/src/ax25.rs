@@ -2,17 +2,21 @@
 
 use std::io;
 
+use bytes::Bytes;
 use rax25_wire::Reply;
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot};
-use urf::packet::{Circuit, Dialing, Step};
+use urf::packet::{self, Circuit, Closed, Dialing, Step, Writer};
+use urf::wire::ax25::Setting;
 use urf::wire::calls::Ax25;
 
 use crate::linux;
 use crate::names::Lease;
 use crate::pair::{Cookie, End, Incoming, Received};
-use crate::socket::ax25::{Decision, Hold, Owed, Place, Seqpacket};
+use crate::socket::ax25::{Decision, Hold, Owed, Place, Seqpacket, Written};
 use crate::socket::{Asking, Host, failed};
+
+const ROOM: usize = 1;
 
 pub(crate) struct Socket {
     cookie: Cookie,
@@ -26,8 +30,7 @@ pub(crate) struct Socket {
 enum Link {
     Idle,
     Placing(Placing),
-    #[expect(dead_code)]
-    Connected(Circuit<Ax25>),
+    Connected(Carried),
 }
 
 struct Placing {
@@ -35,11 +38,30 @@ struct Placing {
     waiting: Option<oneshot::Sender<Reply>>,
 }
 
+struct Carried {
+    circuit: Circuit<Ax25>,
+    upward: Upward,
+    undelivered: Option<Bytes>,
+}
+
+struct Upward {
+    packets: mpsc::Sender<Bytes>,
+    changes: mpsc::UnboundedSender<Setting>,
+}
+
+struct Room(Option<mpsc::OwnedPermit<Bytes>>);
+
+struct FromProgram {
+    room: Room,
+    received: io::Result<Received>,
+}
+
 enum Event {
     Asked(Option<Asking>),
     Connected(Circuit<Ax25>),
     Failed(Errno),
     Closed(io::Result<()>),
+    Ended(Closed<Ax25>),
 }
 
 impl Socket {
@@ -51,7 +73,7 @@ impl Socket {
         loop {
             let event = tokio::select! {
                 asking = asking.recv() => Event::Asked(asking),
-                event = self.link.next(&self.end.incoming) => event,
+                event = self.link.next(&mut self.end, &self.state) => event,
             };
             match event {
                 Event::Asked(Some(asking)) => self.answer(asking).await,
@@ -60,8 +82,12 @@ impl Socket {
                 Event::Failed(errno) => self.failed(errno).await,
                 Event::Closed(closed) => {
                     if let Err(why) = closed {
-                        tracing::warn!("socket {}: {why}", self.cookie);
+                        tracing::debug!("socket {}: {why}", self.cookie);
                     }
+                    return;
+                }
+                Event::Ended(closed) => {
+                    tracing::debug!("socket {}: the circuit ended: {closed}", self.cookie);
                     return;
                 }
             }
@@ -83,8 +109,11 @@ impl Socket {
                 let _ = reply.send(replied);
                 self.place(place, None).await;
             }
-            Decision::ReplyAndChange { reply: replied, .. } => {
+            Decision::ReplyAndChange { reply: replied, setting } => {
                 let _ = reply.send(replied);
+                if let Link::Connected(carried) = &self.link {
+                    carried.upward.change(setting);
+                }
             }
             Decision::ReplyAndDiscard { reply: replied, count } => {
                 self.discard(count).await;
@@ -116,7 +145,7 @@ impl Socket {
 
     async fn connected(&mut self, circuit: Circuit<Ax25>) {
         let waiting = self.link.waiting();
-        self.link = Link::Connected(circuit);
+        self.link = Link::Connected(Carried::new(circuit));
         let owed = self.state.connected();
         self.pay(owed, waiting).await;
     }
@@ -155,10 +184,11 @@ impl Socket {
 }
 
 impl Link {
-    async fn next(&mut self, incoming: &Incoming) -> Event {
+    async fn next(&mut self, end: &mut End, state: &Seqpacket) -> Event {
         match self {
-            Self::Idle | Self::Connected(_) => Event::Closed(incoming.closed().await),
-            Self::Placing(placing) => placing.next(incoming).await,
+            Self::Idle => Event::Closed(end.incoming.closed().await),
+            Self::Placing(placing) => placing.next(&end.incoming).await,
+            Self::Connected(carried) => carried.next(end, state).await,
         }
     }
 
@@ -183,4 +213,108 @@ impl Placing {
             }
         }
     }
+}
+
+impl Carried {
+    fn new(circuit: Circuit<Ax25>) -> Self {
+        let upward = Upward::start(circuit.writer());
+        Self { circuit, upward, undelivered: None }
+    }
+
+    async fn next(&mut self, end: &mut End, state: &Seqpacket) -> Event {
+        let End { incoming, outgoing } = end;
+        loop {
+            let held = self.undelivered.as_deref();
+            tokio::select! {
+                received = self.circuit.recv(), if held.is_none() => {
+                    if let Some(ended) = self.heard(received, state) {
+                        return ended;
+                    }
+                }
+                sent = outgoing.send(held.unwrap_or_default(), None), if held.is_some() => {
+                    if let Err(why) = sent {
+                        return Event::Closed(Err(why));
+                    }
+                    self.undelivered = None;
+                }
+                from = from_program(&self.upward, incoming) => match from.received {
+                    Ok(Received::Message(message)) => {
+                        if let Written::Send(packet) = state.written(message.data) {
+                            from.room.write(packet);
+                        }
+                    }
+                    Ok(Received::Closed) => return Event::Closed(Ok(())),
+                    Err(why) => return Event::Closed(Err(why)),
+                },
+            }
+        }
+    }
+
+    fn heard(&mut self, received: packet::Received<Ax25>, state: &Seqpacket) -> Option<Event> {
+        match received {
+            packet::Received::Packet(data) => self.undelivered = Some(state.received(data)),
+            packet::Received::Closed(closed) => return Some(Event::Ended(closed)),
+            packet::Received::Reset(why) => tracing::debug!("the circuit was reset: {why:?}"),
+            packet::Received::Lost(why) => tracing::debug!("the circuit lost data: {why:?}"),
+            packet::Received::Dropped(count) => tracing::debug!("the circuit dropped {count}"),
+            packet::Received::Qualified(never) => match never {},
+        }
+        None
+    }
+}
+
+async fn from_program(upward: &Upward, incoming: &mut Incoming) -> FromProgram {
+    let room = upward.room().await;
+    FromProgram { room, received: incoming.receive().await }
+}
+
+impl Upward {
+    fn start(writer: Writer<Ax25>) -> Self {
+        let (packets, waiting) = mpsc::channel(ROOM);
+        let (changes, changed) = mpsc::unbounded_channel();
+        tokio::spawn(write(writer, waiting, changed));
+        Self { packets, changes }
+    }
+
+    async fn room(&self) -> Room {
+        Room(self.packets.clone().reserve_owned().await.ok())
+    }
+
+    fn change(&self, setting: Setting) {
+        let _ = self.changes.send(setting);
+    }
+}
+
+impl Room {
+    fn write(self, packet: Bytes) {
+        if let Some(room) = self.0 {
+            room.send(packet);
+        }
+    }
+}
+
+async fn write(
+    writer: Writer<Ax25>,
+    mut packets: mpsc::Receiver<Bytes>,
+    mut changes: mpsc::UnboundedReceiver<Setting>,
+) {
+    let longest = writer.largest_packet();
+    loop {
+        tokio::select! {
+            packet = packets.recv() => match packet {
+                Some(packet) => {
+                    if let Err(why) = writer.write(packet, longest).await {
+                        tracing::debug!("writing to a circuit: {why}");
+                    }
+                }
+                None => break,
+            },
+            Some(setting) = changes.recv() => match writer.set(setting).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(refused)) => tracing::debug!("packetd refused an option: {refused:?}"),
+                Err(why) => tracing::debug!("setting an option on a circuit: {why}"),
+            },
+        }
+    }
+    writer.disconnect(None).await;
 }

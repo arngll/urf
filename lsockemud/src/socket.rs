@@ -12,7 +12,6 @@ use crate::config::User;
 use crate::interfaces::Interfaces;
 use crate::names;
 
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod ax25;
 mod handle;
 mod table;

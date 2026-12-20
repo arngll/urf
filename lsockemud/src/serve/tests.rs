@@ -24,7 +24,9 @@ use crate::config::User;
 use crate::names;
 use crate::pair::Message;
 use crate::socket::Host;
-use crate::testing::{interfaces, name_of, patient, pipe, receive, send, sockaddr_ax25, until};
+use crate::testing::{
+    bound, closed, interfaces, name_of, patient, pipe, receive, send, sockaddr_ax25, until,
+};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -207,22 +209,6 @@ fn done(data: &[u8]) -> Reply {
 
 fn bind(address: Vec<u8>) -> Call {
     Call::Bind { address }
-}
-
-fn bound(callsign: &str, ssid: u32, ports: &[&str]) -> v1::BindRequest {
-    let name = v1::ax25::Name {
-        station: Some(v1::ax25::Pattern { callsign: callsign.to_owned(), ssid: Some(ssid) }),
-        ports: ports.iter().map(|&port| port.to_owned()).collect(),
-        pids: Vec::new(),
-        peers: Vec::new(),
-    };
-    let bind = v1::ax25::Bind { name: Some(name), backlog: None, answer_time: None };
-    v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Ax25(bind)) }
-}
-
-fn closed(descriptor: &'static [u8]) -> v1::CloseRequest {
-    let endpoint = v1::ax25::Endpoint { descriptor: bytes::Bytes::from_static(descriptor) };
-    v1::CloseRequest { endpoint: Some(v1::close_request::Endpoint::Ax25(endpoint)) }
 }
 
 fn connect(address: Vec<u8>) -> Call {
