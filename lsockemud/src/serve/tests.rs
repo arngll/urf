@@ -846,6 +846,21 @@ async fn the_name_is_closed_at_packetd_when_the_last_socket_bound_to_it_is_close
 }
 
 #[tokio::test]
+async fn a_name_released_by_its_only_socket_is_closed_at_packetd_before_it_is_bound_again() {
+    let (lsockemud, recorder) = recorded().await;
+    let mut live = lsockemud.table.live();
+    let mut socket = lsockemud.bound_on_vhf().await;
+    for released in 1..=50 {
+        let next = lsockemud.ax25().await;
+        forgotten(&mut live, socket).await;
+        let reply = lsockemud.call(&next, bind(sockaddr_ax25(KZ2X_7, 1, &[KZ2X_1]))).await;
+        assert_eq!(reply, done(&[]));
+        assert_eq!((recorder.binds().len(), recorder.closes().len()), (released + 1, released));
+        socket = next;
+    }
+}
+
+#[tokio::test]
 async fn a_name_packetd_refuses_is_eaddrinuse_and_leaves_the_socket_unbound() {
     let (lsockemud, recorder) = recorded().await;
     recorder.refuse_binds_at(vec![id("KZ2X-7").into()]);

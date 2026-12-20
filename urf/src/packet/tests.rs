@@ -145,6 +145,17 @@ mod recording {
         let arrived = tokio::time::timeout(wait, endpoint.next()).await.unwrap();
         assert!(matches!(arrived, Some(Arrival::Packet(packet)) if packet == received()));
     }
+
+    #[tokio::test]
+    async fn an_endpoint_closed_is_closed_at_packetd_when_close_returns() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let endpoint = client.bind::<Ax25>(bind("KZ2X-7")).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), endpoint.close()).await.unwrap();
+        let descriptor = Bytes::from_static(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1]);
+        let endpoint = v1::close_request::Endpoint::Ax25(v1::ax25::Endpoint { descriptor });
+        assert_eq!(recorder.closes(), vec![v1::CloseRequest { endpoint: Some(endpoint) }]);
+    }
 }
 
 #[cfg(feature = "full")]
