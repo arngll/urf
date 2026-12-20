@@ -3,6 +3,7 @@
 mod config;
 mod interfaces;
 mod linux;
+#[cfg_attr(not(test), expect(dead_code))]
 mod names;
 mod pair;
 mod serve;
