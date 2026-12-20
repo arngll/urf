@@ -1042,3 +1042,66 @@ async fn while_the_program_does_not_read_the_socket_answers_and_no_packet_is_los
     assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&name));
     assert_eq!(read(&socket, 1999).await, packets[1..]);
 }
+
+fn rejected(descriptor: &'static [u8]) -> v1::RejectRequest {
+    let dialed = v1::ax25::Dialed { descriptor: bytes::Bytes::from_static(descriptor) };
+    let reject = v1::ax25::Reject { call: Some(v1::ax25::reject::Call::Dialed(dialed)) };
+    v1::RejectRequest { protocol: Some(v1::reject_request::Protocol::Ax25(reject)) }
+}
+
+#[tokio::test]
+async fn the_programs_close_disconnects_the_circuit_after_what_it_wrote_and_releases_the_name() {
+    let (lsockemud, recorder, socket) = on_a_circuit().await;
+    let mut live = lsockemud.table.live();
+    send(&socket, b"last\r", None);
+    forgotten(&mut live, socket).await;
+    assert_eq!(recorder.written(0), [&b"last\r"[..]]);
+    assert_eq!(recorder.disconnects(0), 1);
+    let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
+    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+}
+
+#[tokio::test]
+async fn the_programs_close_abandons_a_call_still_being_placed() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_calls();
+    let socket = lsockemud.bound_on_vhf().await;
+    assert_eq!(lsockemud.call(&socket, connect_nonblocking(to_n0call())).await, Reply::Fill);
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    drop(socket);
+    let rejects = until(|| Some(recorder.rejects()).filter(|rejects| !rejects.is_empty())).await;
+    assert_eq!(rejects, vec![rejected(&[b'd', 0, 0, 0, 0, 0, 0, 0, 3])]);
+}
+
+#[tokio::test]
+async fn the_programs_close_during_a_blocking_connect_abandons_the_call() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_calls();
+    let socket = lsockemud.bound_on_vhf().await;
+    let gave_up = connected(&lsockemud.path);
+    send(&gave_up, &Request::Call(connect(to_n0call())).write(), Some(socket.as_fd()));
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    drop(socket);
+    let rejects = until(|| Some(recorder.rejects()).filter(|rejects| !rejects.is_empty())).await;
+    assert_eq!(rejects, vec![rejected(&[b'd', 0, 0, 0, 0, 0, 0, 0, 3])]);
+    drop(gave_up);
+}
+
+#[tokio::test]
+async fn the_far_end_disconnecting_gives_end_of_file_and_a_later_request_enotconn() {
+    let (lsockemud, recorder, socket) = on_a_circuit().await;
+    recorder.close(0);
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, failed(libc::ENOTCONN));
+    let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
+    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+}
+
+#[tokio::test]
+async fn packetd_ending_the_registration_ends_the_circuits_socket() {
+    let (lsockemud, recorder, socket) = on_a_circuit().await;
+    recorder.end_registration();
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, failed(libc::ENOTCONN));
+}

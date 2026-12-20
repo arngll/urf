@@ -497,6 +497,10 @@ impl Recorder {
     pub fn end_registration(&self) {
         let mut recorded = self.recorded();
         recorded.registrations.clear();
+        recorded.held_calls.clear();
+        for line in &mut recorded.lines {
+            line.to_client = None;
+        }
         recorded.endpoints.clear();
         recorded.netrom.clear();
         recorded.rose.clear();
