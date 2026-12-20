@@ -154,6 +154,8 @@ is and may depend on.
 | `aprsd` | APRS |
 | `kissemud` | The TNC emulator |
 | `ipgated` | IP over AX.25, NET/ROM, ROSE and ARNGLL on a TUN or TAP device |
+| `lsockemud` | Linux's AX.25, NET/ROM and ROSE sockets without the kernel, served through packetd |
+| `librax25` (+ `wire`) | The C library that gives unmodified programs those sockets by asking lsockemud |
 
 Designs live in `docs/<project>/design/`, TLA+ models in
 `docs/<project>/formal/`.  Reference C sources: LinBPQ at

@@ -83,6 +83,11 @@ From the bottom:
      beside kissemud and in its shape: a client of packetd through
      `urf::packet`, depending on `urf` and `urf-protocol` and on no
      other program (docs/ipgated/design/ip-interface.md).
+   - **`lsockemud`** — Linux's AX.25, NET/ROM and ROSE sockets for
+     the programs written for the kernel's implementation, beside
+     kissemud and ipgated and in their shape: a client of packetd
+     through `urf::packet`, depending on `urf` and `rax25-wire` and on
+     no other program (docs/lsockemud/design/linux-sockets.md).
 
 Within `urf` and within each program, a module depends only on
 modules at or below its own level.  No module imports a program.
@@ -141,6 +146,23 @@ which it uses for the monitor and the routing tables (urf-5l8.17).
 packetd, stationd, ubbnode, aprsd and kissemud share its guarded
 processes, ports, logs, telnet client and packetd fixtures, and no
 program depends on it outside its tests (urf-knn.5).
+
+`librax25` (library `rax25`) is beside the programs too, and no crate
+of the workspace depends on it.  It is the C library that programs
+written for the kernel's sockets, outside the workspace, link or are
+started with preloaded: it defines the C library's `socket`, `bind`,
+`open` and the other functions that reached the kernel's
+implementation, and asks lsockemud about each call on one of its
+sockets.  Since it runs inside other people's programs, the library
+depends on the `libc` crate and on `rax25-wire` alone, and nothing it
+links may itself call one of the functions it replaces; its tests use
+urf's test double and lsockemud.
+`rax25-wire` (`librax25/wire`) holds the messages librax25 and
+lsockemud exchange and the names of lsockemud's sockets, and both
+depend on it.  It is a crate of its own because lsockemud cannot
+depend on librax25: a program that linked the library would have its
+own `socket` and the rest replaced, and lsockemud makes those calls
+for real.
 
 ## What this does not do
 
