@@ -187,7 +187,7 @@ those files is `open`, and a program may as well use that.
 |---|---|
 | `librax25` (library `rax25`) | The C library's functions as a program linked with it, or started with it preloaded, calls them: `librax25.so` and `librax25.a` |
 | `librax25/wire` (`rax25-wire`) | The messages librax25 and lsockemud exchange and the socket names, read from bytes and written as them |
-| `lsockemud` | The daemon: a client of packet.v1 through `urf::packet`, beside kissemud and ipgated, depending on `urf`, `packet-api` and `rax25-wire` and on no other program |
+| `lsockemud` | The daemon: a client of packet.v1 through `urf::packet`, beside kissemud and ipgated, depending on `urf`, `urf-protocol`, `packet-api` and `rax25-wire` and on no other program |
 
 `rax25-wire` is a crate of its own because lsockemud cannot depend on
 librax25: a program that linked the library would have its own
@@ -532,6 +532,75 @@ frame, with the interface it was heard on beside it: its name for a
 the program sends on such a socket goes out as a raw frame on the
 interface it names.
 
+Each packet socket opens a monitor of its own when it is made, asking
+packetd for frames in both directions on the ports of lsockemud's AX.25
+interfaces, and closes it when the program closes the socket.  One
+monitor shared by every packet socket would save packetd a stream per
+socket, but it would need a register of the sockets watching and a
+task to hand each frame round, and a socket whose program stopped
+reading could hold the others up; with a monitor each, nothing is
+shared, and packetd paces each watcher apart and says how many events
+it dropped, which lsockemud logs.  lsockemud never waits on a socket to
+deliver: when the pair will not take another frame, the frame is
+dropped for that socket, as the kernel dropped a frame for a packet
+socket whose receive buffer was full.
+
+The kernel's AX.25 device received a frame with the KISS octet still in
+front of it, and `ax25_type_trans` marked that octet as where both the
+link header and the network header began, classing every frame
+`PACKET_HOST` under `ETH_P_AX25`.  Nothing was pulled from the front of
+a frame received, so a `SOCK_DGRAM` socket received the same octets as
+a `SOCK_RAW` or `SOCK_PACKET` one: the KISS data octet and the whole
+frame.  packetd's monitor reports a frame decoded, and lsockemud writes
+its octets again: each address with the command and response bits the
+frame's control field implies and the repeated bit of each digipeater,
+the control field in one octet or two as packetd numbered it, the PID
+and the information.  A frame packetd could not decode is delivered as
+the octets it reports.
+
+The address goes beside the frame in a memory file holding exactly the
+address's octets, as decision 6 says.  For a `SOCK_PACKET` socket it is
+the kernel's `sockaddr_pkt` (`packet_rcv_spkt`): the interface's type,
+`ARPHRD_AX25`, its name, and the protocol `ETH_P_AX25`.  For the others
+it is a `sockaddr_ll` (`packet_rcv`): family `AF_PACKET`, protocol
+`ETH_P_AX25`, the interface's index, its type, `PACKET_HOST` for a
+frame received and `PACKET_OUTGOING` for one sent, and no hardware
+address, since AX.25's header operations could not parse one.
+
+`bind` narrows a socket to one interface.  A `SOCK_PACKET` socket names
+it in a `struct sockaddr` of sixteen octets, by name; the others give a
+`sockaddr_ll`, by index, where index 0 is every interface, and its
+protocol, if not 0, becomes the socket's, so that a `SOCK_RAW` socket
+bound with `ETH_P_ALL` sees frames sent as well.  An interface that is
+not one of lsockemud's AX.25 interfaces is `ENODEV`, the kernel's
+answer for a device it did not have.  `getsockname` gives the same
+forms back: `AF_PACKET` and the interface's name, or a `sockaddr_ll`
+of twelve octets and, once bound, the interface's type and its AX.25
+address as the hardware address.
+
+A `SOCK_PACKET` socket had no options of its own, and lsockemud answers
+`EOPNOTSUPP` at every level but `SOL_SOCKET`, as the kernel did.  The
+others take `PACKET_ADD_MEMBERSHIP` and `PACKET_DROP_MEMBERSHIP` for one
+of the interfaces and change nothing, since a monitor already sees
+every frame and an AX.25 interface has no promiscuous mode or multicast
+filter to set.  As in the kernel, a request too short is `EINVAL`, then
+an index not one of the interfaces is `ENODEV`, then an address no AX.25
+interface could have is `EINVAL`.  At `SOL_SOCKET`, `SO_TYPE` and `SO_DOMAIN` are the
+socket's own, and `SO_PROTOCOL` reads 0, as it did from the kernel,
+whose `packet_create` never set it.
+
+A frame is sent with `sendto`, written as it would be received, the
+KISS data octet and then the frame, to the interface the address names:
+by name in a `sockaddr` or `sockaddr_pkt` for a `SOCK_PACKET` socket,
+and by index in a `sockaddr_ll` for the others, where an index not
+lsockemud's is `ENXIO`, as `packet_snd` answered.  An address shorter
+than its form is `EINVAL`, a frame longer than the interface's MTU and
+the longest AX.25 header together is `EMSGSIZE`, and an empty write or
+one that is no AX.25 frame is `EINVAL`.  lsockemud reads the frame and
+asks packetd to send it raw on the interface's port; packetd's refusal,
+such as for a source that lsockemud does not hold, is the call's
+`errno`.
+
 ### Interfaces and files
 
 lsockemud answers `SIOCGIFHWADDR`, `SIOCGIFFLAGS`, `SIOCGIFINDEX`,
@@ -554,7 +623,7 @@ and `rose_neigh`; `RouteStat` for `nr_nodes`, `rose_nodes` and
 | Module | What it holds |
 |---|---|
 | `config` | The configuration above, parsed into types that cannot hold an invalid interface |
-| `linux` | The kernel's side of the interface without IO: the `sockaddr` forms of each family read from bytes and written as them, the option and ioctl structures, the `errno` each failure becomes, the text of each `/proc/net` file |
+| `linux` | The kernel's side of the interface without IO: the `sockaddr` forms of each family read from bytes and written as them, the octets of a frame on a packet socket, the option and ioctl structures, the `errno` each failure becomes, the text of each `/proc/net` file |
 | `interfaces` | The interfaces: by name, by index, by address |
 | `socket` | One socket's state without IO, for each family and type: what each request does to it and what it answers |
 | `names` | The endpoints lsockemud holds, each with the sockets bound to it, and which socket takes a call or a frame |
@@ -644,6 +713,46 @@ is one task that owns its state and its end of the pair, with a
 * A listening socket's backlog is not enforced beyond what the
   socket's buffer holds; a call that cannot be queued is disconnected.
 * The library's calls are not cancellation points.
+* A packet socket of lsockemud's knows only lsockemud's AX.25
+  interfaces.  Under `ETH_P_ALL` it sees none of the kernel's
+  interfaces, where the kernel's socket saw every one, and nothing of a
+  NET/ROM or ROSE interface; binding to one of those, or sending to one,
+  is `ENODEV`, or `ENXIO` for a `sendto` by index.
+* A frame delivered on a packet socket is written again from what
+  packetd decoded, so the reserved bits of each address are set, as
+  AX.25 asks, whatever the station that sent it set.  The kernel
+  delivered the octets as they were heard.
+* A frame sent on a packet socket must be one packet.v1 can carry and
+  packetd will send.  The program's octets are read as an AX.25 frame
+  whose command and response bits disagree and whose I and S frames are
+  numbered modulo 8; any other octets are `EINVAL`, where the kernel
+  checked no more than the addresses of a short frame.  A frame whose
+  source, or whose digipeater marked as repeated, is not an address
+  lsockemud holds at packetd is refused with `EADDRNOTAVAIL`, where the
+  kernel sent any frame.  A KISS command other than data, which the
+  kernel passed to the TNC to set its parameters, is `EOPNOTSUPP`: the
+  port's parameters are packetd's.
+* A `SOCK_DGRAM` packet socket sends only under `ETH_P_AX25`, which it
+  writes as a `SOCK_RAW` socket does, and any other protocol is
+  `EPROTONOSUPPORT`; the kernel put a UI header from the interface's
+  own address before an IP or ARP datagram.  `bind` to a protocol other
+  than `ETH_P_AX25` or `ETH_P_ALL` is `EPROTONOSUPPORT` as well, where
+  the kernel took it and delivered nothing an AX.25 interface heard.
+* A `write`, or a `send` with no address, on a packet socket is never
+  sent: the pair takes it and lsockemud does not read it.  The kernel
+  sent a `SOCK_RAW` or `SOCK_DGRAM` socket's frame on the interface it
+  was bound to, and refused a `SOCK_PACKET` socket's with `ENOTCONN`.
+* Under `ETH_P_ALL` a `SOCK_DGRAM` socket receives a frame sent whole,
+  the KISS octet and the frame, where the kernel gave it what followed
+  the header the sending protocol had marked.
+* Of the packet sockets' own options, only membership of an interface
+  is taken.  Rings, versions, auxiliary data, statistics, fanout and the
+  rest are `ENOPROTOOPT`, and no auxiliary data comes with a frame;
+  dropping a membership never added succeeds, where the kernel answered
+  `EADDRNOTAVAIL`.  A packet socket answers every `ioctl` with `ENOTTY`.
+* A packet socket bound to an interface whose port packetd lacks is
+  bound, and receives nothing until the port is there; the kernel left
+  `ENETDOWN` for `SO_ERROR` when the device was down.
 
 ## Failure
 

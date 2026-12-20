@@ -645,6 +645,13 @@ impl Double {
         Ok(Response::new(self.recorder("send_pkt")?.send_pkt(asked)?))
     }
 
+    fn monitoring(
+        &self,
+        asked: v1::MonitorRequest,
+    ) -> Result<Response<Events<v1::MonitorEvent>>, Status> {
+        Ok(Response::new(self.recorder("monitor")?.watch(asked)))
+    }
+
     pub fn recording() -> (Self, Recorder) {
         let recorder = Recorder::default();
         (Self { called: None, recording: Some(recorder.clone()) }, recorder)
@@ -684,7 +691,7 @@ impl Packet for Double {
         &self,
         request: Request<v1::MonitorRequest>,
     ) -> Result<Response<Self::MonitorStream>, Status> {
-        Ok(Response::new(self.recorder("monitor")?.watch(request.into_inner())))
+        self.monitoring(request.into_inner())
     }
 
     async fn bind(&self, request: Request<v1::BindRequest>) -> Result<Response<v1::Bound>, Status> {

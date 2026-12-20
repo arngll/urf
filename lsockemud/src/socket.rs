@@ -5,6 +5,7 @@ use std::sync::Arc;
 use rax25_wire::{Call, Family, Kind, Owner, Reply};
 use rustix::io::Errno;
 use rustix::process::Uid;
+use tokio::sync::watch;
 use urf::types::station;
 use urf::wire::ax25::ClientPid;
 
@@ -38,6 +39,7 @@ pub(crate) struct Host {
     pub(crate) interfaces: Arc<Interfaces>,
     pub(crate) users: Arc<[User]>,
     pub(crate) names: names::Handle,
+    pub(crate) packetd: watch::Receiver<Option<urf::packet::Handle>>,
 }
 
 impl Host {
@@ -51,7 +53,7 @@ pub(crate) enum Socket {
     Ax25(Ax25),
     Netrom,
     Rose,
-    Packet { kind: Kind, frames: Frames },
+    Packet(packet::Packet),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,7 +92,7 @@ impl Socket {
             Self::Ax25(_) => Family::Ax25,
             Self::Netrom => Family::Netrom,
             Self::Rose => Family::Rose,
-            Self::Packet { .. } => Family::Packet,
+            Self::Packet(_) => Family::Packet,
         }
     }
 
@@ -99,7 +101,7 @@ impl Socket {
             Self::Ax25(Ax25::Seqpacket(_)) | Self::Netrom | Self::Rose => Kind::Seqpacket,
             Self::Ax25(Ax25::Dgram { .. }) => Kind::Dgram,
             Self::Ax25(Ax25::Raw { .. }) => Kind::Raw,
-            Self::Packet { kind, .. } => *kind,
+            Self::Packet(packet) => packet.kind().into(),
         }
     }
 }
@@ -138,9 +140,14 @@ fn sequenced(kind: Option<Kind>, protocol: i32, socket: Socket) -> Result<Socket
 }
 
 fn packet(kind: Option<Kind>, protocol: i32) -> Result<Socket, Errno> {
-    let kind = kind.ok_or(Errno::SOCKTNOSUPPORT)?;
+    let kind = match kind.ok_or(Errno::SOCKTNOSUPPORT)? {
+        Kind::Packet => packet::Type::Packet,
+        Kind::Raw => packet::Type::Raw,
+        Kind::Dgram => packet::Type::Dgram,
+        Kind::Seqpacket => return Err(Errno::SOCKTNOSUPPORT),
+    };
     let frames = if protocol == ETH_P_ALL { Frames::All } else { Frames::Ax25 };
-    Ok(Socket::Packet { kind, frames })
+    Ok(Socket::Packet(packet::Packet::new(kind, frames)))
 }
 
 pub(crate) fn answer(call: &Call) -> Reply {
@@ -161,6 +168,13 @@ pub(crate) fn answer(call: &Call) -> Reply {
 
 pub(crate) fn failed(errno: Errno) -> Reply {
     Reply::Failed { errno: errno.raw_os_error() }
+}
+
+pub(crate) fn replied(result: Result<Vec<u8>, Errno>) -> Reply {
+    match result {
+        Ok(data) => Reply::Done { result: 0, data },
+        Err(errno) => failed(errno),
+    }
 }
 
 #[cfg(test)]

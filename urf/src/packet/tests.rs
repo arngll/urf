@@ -862,7 +862,7 @@ mod monitoring {
         recorder.refuse_raw_frames();
         let client = client(double).await;
         let raw = ax25::SendRaw { port: vhf(), frame: beacon(), mode: None };
-        let refused = client.send_raw(raw).await.err().expect("refused");
+        let refused = client.send_raw(raw).await.expect_err("refused");
         assert_eq!(refused.reason(), Some(v1::ErrorReason::SourceNotBound));
         assert_eq!(recorder.sent().len(), 1);
     }

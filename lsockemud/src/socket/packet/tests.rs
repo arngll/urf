@@ -307,7 +307,7 @@ fn a_raw_socket_takes_and_ignores_membership_of_an_interface() {
 #[test]
 fn membership_of_an_index_that_is_not_one_of_lsockemuds_ax25_interfaces_is_enodev() {
     let mut socket = Packet::new(Type::Dgram, Frames::Ax25);
-    let value = membership(NR0_INDEX, PACKET_MR_MULTICAST, 9);
+    let value = membership(NR0_INDEX, PACKET_MR_MULTICAST, 8);
     let set = setsockopt(SOL_PACKET, PACKET_ADD_MEMBERSHIP, value);
     assert_eq!(decide(&mut socket, set), refused(Errno::NODEV));
 }

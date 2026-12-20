@@ -6,8 +6,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
 use super::{Ax25, Host, Socket, answer};
-use crate::ax25;
 use crate::pair::{Cookie, End, Received};
+use crate::{ax25, monitor};
 
 const QUEUE: usize = 8;
 
@@ -54,10 +54,10 @@ async fn run(
         Socket::Ax25(Ax25::Seqpacket(state)) => {
             ax25::Socket::new(cookie, state, end, host).run(asking).await;
         }
-        Socket::Ax25(Ax25::Dgram { .. } | Ax25::Raw { .. })
-        | Socket::Netrom
-        | Socket::Rose
-        | Socket::Packet { .. } => unsupported(cookie, end, asking).await,
+        Socket::Packet(state) => monitor::Socket::new(cookie, state, end, host).run(asking).await,
+        Socket::Ax25(Ax25::Dgram { .. } | Ax25::Raw { .. }) | Socket::Netrom | Socket::Rose => {
+            unsupported(cookie, end, asking).await;
+        }
     }
     tracing::debug!("socket {cookie}: closed");
     cookie

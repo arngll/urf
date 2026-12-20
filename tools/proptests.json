@@ -58,6 +58,29 @@
     "round_trip": "lsockemud::bin/lsockemud linux::ax25::tests::a_sockaddr_reads_back_as_written",
     "never_panics": "lsockemud::bin/lsockemud linux::ax25::tests::any_octets_are_a_sockaddr_or_einval"
   },
+  "lsockemud/src/linux/frame.rs::decode": {
+    "round_trip": "lsockemud::bin/lsockemud linux::frame::tests::a_frame_under_modulus_8_decodes_as_it_was_encoded",
+    "never_panics": "lsockemud::bin/lsockemud linux::frame::tests::any_octets_decode_to_a_frame_or_are_einval"
+  },
+  "lsockemud/src/linux/frame.rs::encode": {
+    "covered_by": "lsockemud/src/linux/frame.rs::decode"
+  },
+  "lsockemud/src/linux/packet.rs::Membership": {
+    "decode_only": "a membership comes from the program's setsockopt and lsockemud never writes one",
+    "never_panics": "lsockemud::bin/lsockemud linux::packet::tests::any_value_is_a_membership_or_einval"
+  },
+  "lsockemud/src/linux/packet.rs::Sockaddr": {
+    "round_trip": "lsockemud::bin/lsockemud linux::packet::tests::a_sockaddr_reads_back_as_written",
+    "never_panics": "lsockemud::bin/lsockemud linux::packet::tests::any_octets_are_a_sockaddr_or_einval"
+  },
+  "lsockemud/src/linux/packet.rs::SockaddrLl": {
+    "round_trip": "lsockemud::bin/lsockemud linux::packet::tests::a_sockaddr_ll_reads_back_as_written",
+    "never_panics": "lsockemud::bin/lsockemud linux::packet::tests::any_octets_are_a_sockaddr_ll_or_einval"
+  },
+  "lsockemud/src/linux/packet.rs::SockaddrPkt": {
+    "round_trip": "lsockemud::bin/lsockemud linux::packet::tests::a_sockaddr_pkt_reads_back_as_written",
+    "never_panics": "lsockemud::bin/lsockemud linux::packet::tests::any_octets_are_a_sockaddr_pkt_or_einval"
+  },
   "packetd/protocol/src/arngll/beacon.rs::Beacon": {
     "round_trip": "protocol arngll::property_tests::a_beacon_parses_back",
     "never_panics": "protocol arngll::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"

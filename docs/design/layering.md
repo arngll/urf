@@ -86,8 +86,11 @@ From the bottom:
    - **`lsockemud`** — Linux's AX.25, NET/ROM and ROSE sockets for
      the programs written for the kernel's implementation, beside
      kissemud and ipgated and in their shape: a client of packetd
-     through `urf::packet`, depending on `urf` and `rax25-wire` and on
-     no other program (docs/lsockemud/design/linux-sockets.md).
+     through `urf::packet`, depending on `urf`, `urf-protocol` and
+     `rax25-wire` and on no other program
+     (docs/lsockemud/design/linux-sockets.md).  Its packet sockets
+     carry an AX.25 frame's octets, so it reads and writes them itself
+     until it and packetd share one codec (urf-ln5.5.4).
 
 Within `urf` and within each program, a module depends only on
 modules at or below its own level.  No module imports a program.

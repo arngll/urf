@@ -4,6 +4,7 @@ mod ax25;
 mod config;
 mod interfaces;
 mod linux;
+mod monitor;
 mod names;
 mod pair;
 mod serve;
@@ -67,8 +68,8 @@ async fn run(
     let signals = urf::shutdown::Signals::register().context("installing the signal handlers")?;
     let shown = socket.display();
     let packetd = serve::attach(daemon);
-    let host =
-        Host { interfaces, users: users.into(), names: names::Handle::start(packetd.clone()) };
+    let names = names::Handle::start(packetd.clone());
+    let host = Host { interfaces, users: users.into(), names, packetd: packetd.clone() };
     let table = serve::start(socket, host, packetd).with_context(|| format!("serving {shown}"))?;
     tracing::info!("lsockemud up: serving {shown} through {daemon}");
     signals.received().await;

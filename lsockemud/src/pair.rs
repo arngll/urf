@@ -121,6 +121,10 @@ impl Outgoing {
     ) -> io::Result<()> {
         self.socket.async_io(Interest::WRITABLE, |fd| send(fd.as_fd(), data, attached)).await
     }
+
+    pub(crate) fn try_send(&self, data: &[u8], attached: Option<BorrowedFd<'_>>) -> io::Result<()> {
+        send(self.socket.get_ref().as_fd(), data, attached)
+    }
 }
 
 fn receive(fd: BorrowedFd<'_>, buffer: &mut [u8]) -> io::Result<Received> {
