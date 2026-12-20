@@ -431,8 +431,10 @@ names when it is not configured.
 ### Packet sockets
 
 A socket of family `AF_PACKET` is ours when its protocol is
-`ETH_P_AX25`, or when its type is `SOCK_PACKET` and its protocol is
-`ETH_P_ALL`; any other goes to the kernel.  lsockemud watches
+`ETH_P_AX25` and its type is `SOCK_PACKET`, `SOCK_RAW` or
+`SOCK_DGRAM`, or when its type is `SOCK_PACKET` and its protocol is
+`ETH_P_ALL`; any other goes to the kernel, which still has packet
+sockets and refuses a type they lack as it always did.  lsockemud watches
 packetd's monitor for it: frames received, and frames sent as well
 under `ETH_P_ALL`, on the ports that are interfaces.  Each frame is
 delivered as the kernel delivered it, the KISS data octet and then the
