@@ -16,6 +16,7 @@ members = [
   "aprsd",
   "ipgated",
   "kissemud",
+  "librax25/wire",
   "stationd",
   "timberwolf",
   "timberwolf/modem",
@@ -106,6 +107,7 @@ smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-i
 prost = "0.14"
 prost-types = "0.14"
 rand = "0.10"
+rax25-wire = { path = "librax25/wire" }
 rcgen = "0.14"
 retrocompressor = "1.0.1"
 rusqlite = { version = "0.44", features = ["bundled"] }

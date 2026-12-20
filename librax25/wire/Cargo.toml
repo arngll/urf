@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: ISC
+
+[package]
+name = "rax25-wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The messages librax25 and lsockemud exchange and the socket names, read from bytes and written as them"
+
+[dependencies]
+strum.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

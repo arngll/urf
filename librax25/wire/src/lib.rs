@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: ISC
+
+pub mod ioctl;
+mod message;
+mod name;
+mod reply;
+mod request;
+
+#[cfg(test)]
+mod tests;
+
+pub use message::Error;
+pub use name::{Family, Kind, Name, NameError};
+pub use reply::Reply;
+pub use request::Request;
+
+pub const SOCKET_PATH: &str = "/run/lsockemud/lsockemud.sock";
+pub const SOCKET_VARIABLE: &str = "RAX25_SOCKET";
+pub const VERSION: u8 = 1;

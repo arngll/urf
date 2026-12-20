@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: ISC
+
+use proptest::collection::vec;
+use proptest::prelude::*;
+
+use super::KZ2X_1;
+use super::strategy::{self, any_request};
+use crate::{Error, Request};
+
+fn assert_wire(request: Request<'_>, message: &[u8]) {
+    assert_eq!(request.write(), message);
+    assert_eq!(Request::read(message), Ok(request));
+}
+
+#[test]
+fn socket_carries_the_domain_the_type_with_its_flags_and_the_protocol() {
+    let request = Request::Socket { domain: 3, kind: 0x80805, protocol: 0 };
+    let message = [1, 1, 3, 0, 0, 0, 0x05, 0x08, 0x08, 0, 0, 0, 0, 0];
+    assert_wire(request, &message);
+}
+
+#[test]
+fn bind_carries_the_address_as_the_rest_of_the_message() {
+    let request = Request::Bind { address: KZ2X_1 };
+    assert_wire(request, &[&[1, 2], KZ2X_1].concat());
+}
+
+#[test]
+fn connect_carries_whether_it_is_nonblocking_then_the_address() {
+    let blocking = Request::Connect { nonblocking: false, address: KZ2X_1 };
+    assert_wire(blocking, &[&[1, 3, 0], KZ2X_1].concat());
+    let nonblocking = Request::Connect { nonblocking: true, address: KZ2X_1 };
+    assert_wire(nonblocking, &[&[1, 3, 1], KZ2X_1].concat());
+}
+
+#[test]
+fn filled_carries_the_count() {
+    assert_wire(Request::Filled { count: 212 }, &[1, 4, 0xd4, 0, 0, 0]);
+}
+
+#[test]
+fn listen_carries_the_backlog() {
+    assert_wire(Request::Listen { backlog: 5 }, &[1, 5, 5, 0, 0, 0]);
+    assert_wire(Request::Listen { backlog: -1 }, &[1, 5, 0xff, 0xff, 0xff, 0xff]);
+}
+
+#[test]
+fn getsockname_and_getpeername_carry_nothing() {
+    assert_wire(Request::GetSockName, &[1, 6]);
+    assert_wire(Request::GetPeerName, &[1, 7]);
+}
+
+#[test]
+fn setsockopt_carries_the_level_the_name_then_the_value() {
+    let request = Request::SetSockOpt { level: 257, name: 1, value: &[4, 0, 0, 0] };
+    let message = [1, 8, 0x01, 0x01, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0];
+    assert_wire(request, &message);
+}
+
+#[test]
+fn getsockopt_carries_the_level_the_name_and_the_length() {
+    let request = Request::GetSockOpt { level: 1, name: 4, length: 4 };
+    let message = [1, 9, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0];
+    assert_wire(request, &message);
+}
+
+#[test]
+fn ioctl_carries_the_request_then_the_argument() {
+    let request = Request::Ioctl { request: 0x89e0, argument: KZ2X_1 };
+    let message = [&[1, 10, 0xe0, 0x89, 0, 0, 0, 0, 0, 0], KZ2X_1].concat();
+    assert_wire(request, &message);
+}
+
+#[test]
+fn shutdown_carries_how() {
+    assert_wire(Request::Shutdown { how: 1 }, &[1, 11, 1, 0, 0, 0]);
+}
+
+#[test]
+fn sendto_carries_the_flags_the_address_after_its_length_then_the_payload() {
+    let request = Request::SendTo { flags: 0x40, address: KZ2X_1, payload: b"hi" };
+    let message = [&[1, 12, 0x40, 0, 0, 0, 16, 0, 0, 0], KZ2X_1, b"hi"].concat();
+    assert_wire(request, &message);
+}
+
+#[test]
+fn open_carries_the_path() {
+    let request = Request::Open { path: b"/proc/net/nr_nodes" };
+    assert_wire(request, &[&[1, 13], &b"/proc/net/nr_nodes"[..]].concat());
+}
+
+#[test]
+fn a_message_that_ends_early_is_truncated() {
+    assert_eq!(Request::read(&[]), Err(Error::Truncated));
+    assert_eq!(Request::read(&[1]), Err(Error::Truncated));
+    let socket = [1, 1, 3, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0];
+    assert_eq!(Request::read(&socket), Err(Error::Truncated));
+    assert_eq!(Request::read(&[1, 3]), Err(Error::Truncated));
+}
+
+#[test]
+fn an_address_longer_than_the_rest_of_the_message_is_truncated() {
+    let message = [&[1, 12, 0, 0, 0, 0, 17, 0, 0, 0], KZ2X_1].concat();
+    assert_eq!(Request::read(&message), Err(Error::Truncated));
+}
+
+#[test]
+fn another_version_is_refused_before_anything_else() {
+    assert_eq!(Request::read(&[2, 6]), Err(Error::Version(2)));
+    assert_eq!(Request::read(&[0, 99]), Err(Error::Version(0)));
+    assert_eq!(Request::read(&[2]), Err(Error::Version(2)));
+}
+
+#[test]
+fn an_unknown_operation_is_refused() {
+    assert_eq!(Request::read(&[1, 0]), Err(Error::Operation(0)));
+    assert_eq!(Request::read(&[1, 14, 0]), Err(Error::Operation(14)));
+    assert_eq!(Request::read(&[1, 0xff]), Err(Error::Operation(0xff)));
+}
+
+#[test]
+fn octets_after_the_last_field_are_refused() {
+    assert_eq!(Request::read(&[1, 6, 0]), Err(Error::Trailing(1)));
+    let listen = [1, 5, 5, 0, 0, 0, 0, 0];
+    assert_eq!(Request::read(&listen), Err(Error::Trailing(2)));
+}
+
+#[test]
+fn nonblocking_is_zero_or_one() {
+    let message = [&[1, 3, 2], KZ2X_1].concat();
+    assert_eq!(Request::read(&message), Err(Error::Bool(2)));
+}
+
+fn any_message() -> impl Strategy<Value = Vec<u8>> {
+    let version = prop_oneof![Just(1u8), any::<u8>()];
+    (version, 0u8..16, vec(any::<u8>(), 0..48))
+        .prop_map(|(version, operation, rest)| [&[version, operation][..], &rest].concat())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+
+    #[test]
+    fn a_request_reads_back_as_written(request in any_request()) {
+        let message = request.write();
+        prop_assert_eq!(Request::read(&message), Ok(request));
+    }
+
+    #[test]
+    fn any_message_is_refused_or_is_a_request_written_as_it(message in any_message()) {
+        if let Ok(request) = Request::read(&message) {
+            prop_assert_eq!(request.write(), message);
+        }
+    }
+
+    #[test]
+    fn any_octets_are_refused_or_are_a_request_written_as_them(message in vec(any::<u8>(), 0..48)) {
+        if let Ok(request) = Request::read(&message) {
+            prop_assert_eq!(request.write(), message);
+        }
+    }
+}
