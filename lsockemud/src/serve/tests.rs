@@ -987,6 +987,35 @@ async fn a_nonblocking_connect_that_fails_is_writable_and_so_error_gives_the_err
 }
 
 #[tokio::test]
+async fn a_nonblocking_connect_whose_call_connects_at_once_writes_no_filler_to_the_circuit() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let socket = lsockemud.bound_on_vhf().await;
+    assert_eq!(lsockemud.call(&socket, connect_nonblocking(to_n0call())).await, Reply::Fill);
+    let count = fill(&socket);
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    assert_eq!(recorder.written(0), Vec::<bytes::Bytes>::new());
+    let filled = Call::Filled { count };
+    assert_eq!(lsockemud.call(&socket, filled).await, failed(libc::EINPROGRESS));
+    assert!(writable_within(&socket, PATIENCE).await);
+    send(&socket, b"first\r", None);
+    assert_eq!(written(&recorder, 1).await, [&b"first\r"[..]]);
+}
+
+#[tokio::test]
+async fn a_nonblocking_connect_whose_call_fails_at_once_is_writable_after_filled() {
+    let (lsockemud, recorder) = recorded().await;
+    let socket = lsockemud.bound_on_vhf().await;
+    assert_eq!(lsockemud.call(&socket, connect_nonblocking(to_n0call())).await, Reply::Fill);
+    let count = fill(&socket);
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    let filled = Call::Filled { count };
+    assert_eq!(lsockemud.call(&socket, filled).await, failed(libc::EINPROGRESS));
+    assert!(writable_within(&socket, PATIENCE).await);
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[111, 0, 0, 0]));
+}
+
+#[tokio::test]
 async fn what_the_program_writes_is_written_to_the_circuit_a_packet_each() {
     let (_lsockemud, recorder, socket) = on_a_circuit().await;
     send(&socket, b"one\r", None);

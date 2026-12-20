@@ -342,6 +342,26 @@ fn a_failure_before_filled_leaves_the_filler_for_filled_to_discard() {
 }
 
 #[test]
+fn the_end_is_read_once_connected_and_not_before_the_filler_is_discarded() {
+    assert_eq!(text().reading(), Reading::Nothing);
+    let mut socket = bound_on_vhf();
+    assert_eq!(socket.reading(), Reading::Nothing);
+    decide(&mut socket, connect_nonblocking(to_n0call()));
+    assert_eq!(socket.reading(), Reading::Nothing);
+    socket.connected();
+    assert_eq!(socket.reading(), Reading::Nothing);
+    decide(&mut socket, Call::Filled { count: 4 });
+    assert_eq!(socket.reading(), Reading::Packets);
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect_nonblocking(to_n0call()));
+    decide(&mut socket, Call::Filled { count: 4 });
+    assert_eq!(socket.reading(), Reading::Nothing);
+    socket.connected();
+    assert_eq!(socket.reading(), Reading::Packets);
+    assert_eq!(connected().reading(), Reading::Packets);
+}
+
+#[test]
 fn filled_when_no_filler_is_awaited_is_einval() {
     assert_eq!(decide(&mut bound_on_vhf(), Call::Filled { count: 1 }), refused(Errno::INVAL));
     assert_eq!(decide(&mut connected(), Call::Filled { count: 1 }), refused(Errno::INVAL));
