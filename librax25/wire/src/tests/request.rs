@@ -5,7 +5,7 @@ use proptest::prelude::*;
 
 use super::KZ2X_1;
 use super::strategy::{self, any_request};
-use crate::{Error, Request};
+use crate::{Call, Error, Request};
 
 fn assert_wire(request: Request<'_>, message: &[u8]) {
     assert_eq!(request.write(), message);
@@ -21,64 +21,64 @@ fn socket_carries_the_domain_the_type_with_its_flags_and_the_protocol() {
 
 #[test]
 fn bind_carries_the_address_as_the_rest_of_the_message() {
-    let request = Request::Bind { address: KZ2X_1 };
+    let request = Request::Call(Call::Bind { address: KZ2X_1 });
     assert_wire(request, &[&[1, 2], KZ2X_1].concat());
 }
 
 #[test]
 fn connect_carries_whether_it_is_nonblocking_then_the_address() {
-    let blocking = Request::Connect { nonblocking: false, address: KZ2X_1 };
+    let blocking = Request::Call(Call::Connect { nonblocking: false, address: KZ2X_1 });
     assert_wire(blocking, &[&[1, 3, 0], KZ2X_1].concat());
-    let nonblocking = Request::Connect { nonblocking: true, address: KZ2X_1 };
+    let nonblocking = Request::Call(Call::Connect { nonblocking: true, address: KZ2X_1 });
     assert_wire(nonblocking, &[&[1, 3, 1], KZ2X_1].concat());
 }
 
 #[test]
 fn filled_carries_the_count() {
-    assert_wire(Request::Filled { count: 212 }, &[1, 4, 0xd4, 0, 0, 0]);
+    assert_wire(Request::Call(Call::Filled { count: 212 }), &[1, 4, 0xd4, 0, 0, 0]);
 }
 
 #[test]
 fn listen_carries_the_backlog() {
-    assert_wire(Request::Listen { backlog: 5 }, &[1, 5, 5, 0, 0, 0]);
-    assert_wire(Request::Listen { backlog: -1 }, &[1, 5, 0xff, 0xff, 0xff, 0xff]);
+    assert_wire(Request::Call(Call::Listen { backlog: 5 }), &[1, 5, 5, 0, 0, 0]);
+    assert_wire(Request::Call(Call::Listen { backlog: -1 }), &[1, 5, 0xff, 0xff, 0xff, 0xff]);
 }
 
 #[test]
 fn getsockname_and_getpeername_carry_nothing() {
-    assert_wire(Request::GetSockName, &[1, 6]);
-    assert_wire(Request::GetPeerName, &[1, 7]);
+    assert_wire(Request::Call(Call::GetSockName), &[1, 6]);
+    assert_wire(Request::Call(Call::GetPeerName), &[1, 7]);
 }
 
 #[test]
 fn setsockopt_carries_the_level_the_name_then_the_value() {
-    let request = Request::SetSockOpt { level: 257, name: 1, value: &[4, 0, 0, 0] };
+    let request = Request::Call(Call::SetSockOpt { level: 257, name: 1, value: &[4, 0, 0, 0] });
     let message = [1, 8, 0x01, 0x01, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0];
     assert_wire(request, &message);
 }
 
 #[test]
 fn getsockopt_carries_the_level_the_name_and_the_length() {
-    let request = Request::GetSockOpt { level: 1, name: 4, length: 4 };
+    let request = Request::Call(Call::GetSockOpt { level: 1, name: 4, length: 4 });
     let message = [1, 9, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0];
     assert_wire(request, &message);
 }
 
 #[test]
 fn ioctl_carries_the_request_then_the_argument() {
-    let request = Request::Ioctl { request: 0x89e0, argument: KZ2X_1 };
+    let request = Request::Call(Call::Ioctl { request: 0x89e0, argument: KZ2X_1 });
     let message = [&[1, 10, 0xe0, 0x89, 0, 0, 0, 0, 0, 0], KZ2X_1].concat();
     assert_wire(request, &message);
 }
 
 #[test]
 fn shutdown_carries_how() {
-    assert_wire(Request::Shutdown { how: 1 }, &[1, 11, 1, 0, 0, 0]);
+    assert_wire(Request::Call(Call::Shutdown { how: 1 }), &[1, 11, 1, 0, 0, 0]);
 }
 
 #[test]
 fn sendto_carries_the_flags_the_address_after_its_length_then_the_payload() {
-    let request = Request::SendTo { flags: 0x40, address: KZ2X_1, payload: b"hi" };
+    let request = Request::Call(Call::SendTo { flags: 0x40, address: KZ2X_1, payload: b"hi" });
     let message = [&[1, 12, 0x40, 0, 0, 0, 16, 0, 0, 0], KZ2X_1, b"hi"].concat();
     assert_wire(request, &message);
 }
@@ -90,12 +90,27 @@ fn open_carries_the_path() {
 }
 
 #[test]
+fn interface_carries_the_request_then_the_argument_and_no_socket() {
+    let ifreq = [
+        b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let request = Request::Interface { request: 0x8927, argument: &ifreq };
+    let message = [
+        1, 14, 0x27, 0x89, 0, 0, 0, 0, 0, 0, b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    assert_wire(request, &message);
+}
+
+#[test]
 fn a_message_that_ends_early_is_truncated() {
     assert_eq!(Request::read(&[]), Err(Error::Truncated));
     assert_eq!(Request::read(&[1]), Err(Error::Truncated));
     let socket = [1, 1, 3, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0];
     assert_eq!(Request::read(&socket), Err(Error::Truncated));
     assert_eq!(Request::read(&[1, 3]), Err(Error::Truncated));
+    assert_eq!(Request::read(&[1, 14, 0x27, 0x89, 0, 0, 0, 0, 0]), Err(Error::Truncated));
 }
 
 #[test]
@@ -114,7 +129,7 @@ fn another_version_is_refused_before_anything_else() {
 #[test]
 fn an_unknown_operation_is_refused() {
     assert_eq!(Request::read(&[1, 0]), Err(Error::Operation(0)));
-    assert_eq!(Request::read(&[1, 14, 0]), Err(Error::Operation(14)));
+    assert_eq!(Request::read(&[1, 15, 0]), Err(Error::Operation(15)));
     assert_eq!(Request::read(&[1, 0xff]), Err(Error::Operation(0xff)));
 }
 

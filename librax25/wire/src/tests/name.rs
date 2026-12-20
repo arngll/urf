@@ -18,8 +18,8 @@ fn assert_refused(paths: &[&[u8]], error: NameError) {
 }
 
 #[test]
-fn a_name_is_the_family_the_type_and_the_number_in_hexadecimal() {
-    let name = Name { family: Family::Ax25, kind: Kind::Seqpacket, number: 0x1f };
+fn a_name_is_the_family_the_type_and_the_cookie_in_hexadecimal() {
+    let name = Name { family: Family::Ax25, kind: Kind::Seqpacket, cookie: 0x1f };
     assert_name(name, "rax25/ax25/seqpacket/1f");
 }
 
@@ -33,7 +33,7 @@ fn each_family_has_its_word() {
     ];
     for (family, text) in cases {
         let kind = Kind::Seqpacket;
-        assert_name(Name { family, kind, number: 2 }, text);
+        assert_name(Name { family, kind, cookie: 2 }, text);
     }
 }
 
@@ -47,22 +47,22 @@ fn each_type_has_its_word() {
     ];
     for (kind, text) in cases {
         let family = Family::Packet;
-        assert_name(Name { family, kind, number: 3 }, text);
+        assert_name(Name { family, kind, cookie: 3 }, text);
     }
 }
 
 #[test]
-fn a_number_is_lowercase_hexadecimal_from_zero_to_the_largest_u64() {
+fn a_cookie_is_lowercase_hexadecimal_from_zero_to_the_largest_u64() {
     let cases = [
         (0, "rax25/rose/seqpacket/0"),
         (0xa, "rax25/rose/seqpacket/a"),
         (0xdead_beef, "rax25/rose/seqpacket/deadbeef"),
         (u64::MAX, "rax25/rose/seqpacket/ffffffffffffffff"),
     ];
-    for (number, text) in cases {
+    for (cookie, text) in cases {
         let family = Family::Rose;
         let kind = Kind::Seqpacket;
-        assert_name(Name { family, kind, number }, text);
+        assert_name(Name { family, kind, cookie }, text);
     }
 }
 
@@ -99,20 +99,20 @@ fn an_unknown_type_is_refused() {
 }
 
 #[test]
-fn a_number_with_leading_zeros_is_refused() {
-    assert_refused(&[b"rax25/ax25/seqpacket/01f", b"rax25/ax25/seqpacket/00"], NameError::Number);
+fn a_cookie_with_leading_zeros_is_refused() {
+    assert_refused(&[b"rax25/ax25/seqpacket/01f", b"rax25/ax25/seqpacket/00"], NameError::Cookie);
 }
 
 #[test]
-fn an_uppercase_number_is_refused() {
+fn an_uppercase_cookie_is_refused() {
     assert_refused(
         &[b"rax25/ax25/seqpacket/1F", b"rax25/ax25/seqpacket/DEADBEEF"],
-        NameError::Number,
+        NameError::Cookie,
     );
 }
 
 #[test]
-fn a_number_that_is_not_bare_hexadecimal_digits_or_is_too_large_is_refused() {
+fn a_cookie_that_is_not_bare_hexadecimal_digits_or_is_too_large_is_refused() {
     assert_refused(
         &[
             b"rax25/ax25/seqpacket/",
@@ -122,7 +122,7 @@ fn a_number_that_is_not_bare_hexadecimal_digits_or_is_too_large_is_refused() {
             b"rax25/ax25/seqpacket/1f\0",
             b"rax25/ax25/seqpacket/10000000000000000",
         ],
-        NameError::Number,
+        NameError::Cookie,
     );
 }
 

@@ -3,7 +3,7 @@
 use proptest::collection::vec;
 use proptest::prelude::*;
 
-use crate::{Family, Kind, Name, Reply, Request};
+use crate::{Call, Family, Kind, Name, Reply, Request};
 
 pub(crate) const CASES: u32 = 1024;
 
@@ -16,10 +16,10 @@ fn any_kind() -> impl Strategy<Value = Kind> {
 }
 
 pub(crate) fn any_name() -> impl Strategy<Value = Name> {
-    (any_family(), any_kind(), any::<u64>()).prop_map(|(family, kind, number)| Name {
+    (any_family(), any_kind(), any::<u64>()).prop_map(|(family, kind, cookie)| Name {
         family,
         kind,
-        number,
+        cookie,
     })
 }
 
@@ -27,49 +27,53 @@ fn bytes() -> impl Strategy<Value = &'static [u8]> {
     vec(any::<u8>(), 0..48).prop_map(|bytes| &*bytes.leak())
 }
 
-fn any_fixed_request() -> impl Strategy<Value = Request<'static>> {
+fn any_fixed_call() -> impl Strategy<Value = Call<'static>> {
+    prop_oneof![
+        any::<u32>().prop_map(|count| Call::Filled { count }),
+        any::<i32>().prop_map(|backlog| Call::Listen { backlog }),
+        Just(Call::GetSockName),
+        Just(Call::GetPeerName),
+        any::<(i32, i32, u32)>().prop_map(|(level, name, length)| Call::GetSockOpt {
+            level,
+            name,
+            length
+        }),
+        any::<i32>().prop_map(|how| Call::Shutdown { how }),
+    ]
+}
+
+fn any_carrying_call() -> impl Strategy<Value = Call<'static>> {
+    prop_oneof![
+        bytes().prop_map(|address| Call::Bind { address }),
+        (any::<bool>(), bytes())
+            .prop_map(|(nonblocking, address)| Call::Connect { nonblocking, address }),
+        (any::<(i32, i32)>(), bytes()).prop_map(|((level, name), value)| Call::SetSockOpt {
+            level,
+            name,
+            value
+        }),
+        (any::<u64>(), bytes()).prop_map(|(request, argument)| Call::Ioctl { request, argument }),
+        (any::<i32>(), bytes(), bytes()).prop_map(|(flags, address, payload)| Call::SendTo {
+            flags,
+            address,
+            payload
+        }),
+    ]
+}
+
+pub(crate) fn any_request() -> impl Strategy<Value = Request<'static>> {
     prop_oneof![
         any::<(i32, i32, i32)>().prop_map(|(domain, kind, protocol)| Request::Socket {
             domain,
             kind,
             protocol
         }),
-        any::<u32>().prop_map(|count| Request::Filled { count }),
-        any::<i32>().prop_map(|backlog| Request::Listen { backlog }),
-        Just(Request::GetSockName),
-        Just(Request::GetPeerName),
-        any::<(i32, i32, u32)>().prop_map(|(level, name, length)| Request::GetSockOpt {
-            level,
-            name,
-            length
-        }),
-        any::<i32>().prop_map(|how| Request::Shutdown { how }),
-    ]
-}
-
-fn any_carrying_request() -> impl Strategy<Value = Request<'static>> {
-    prop_oneof![
-        bytes().prop_map(|address| Request::Bind { address }),
-        (any::<bool>(), bytes())
-            .prop_map(|(nonblocking, address)| Request::Connect { nonblocking, address }),
-        (any::<(i32, i32)>(), bytes()).prop_map(|((level, name), value)| Request::SetSockOpt {
-            level,
-            name,
-            value
-        }),
-        (any::<u64>(), bytes())
-            .prop_map(|(request, argument)| Request::Ioctl { request, argument }),
-        (any::<i32>(), bytes(), bytes()).prop_map(|(flags, address, payload)| Request::SendTo {
-            flags,
-            address,
-            payload
-        }),
         bytes().prop_map(|path| Request::Open { path }),
+        (any::<u64>(), bytes())
+            .prop_map(|(request, argument)| Request::Interface { request, argument }),
+        any_fixed_call().prop_map(Request::Call),
+        any_carrying_call().prop_map(Request::Call),
     ]
-}
-
-pub(crate) fn any_request() -> impl Strategy<Value = Request<'static>> {
-    prop_oneof![any_fixed_request(), any_carrying_request()]
 }
 
 pub(crate) fn any_reply() -> impl Strategy<Value = Reply<'static>> {
