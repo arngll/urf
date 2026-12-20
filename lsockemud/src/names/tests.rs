@@ -12,7 +12,7 @@ use urf::wire::link::{Link, Medium};
 use urf::wire::{Settings, Via};
 
 use super::*;
-use crate::testing::{bound, closed, until};
+use crate::testing::{PATIENCE, bound, closed, until};
 
 fn on(port: &str, address: &str) -> Name {
     Name { address: id(address), ports: Ports::One(port::Name::parse(port).unwrap()) }
@@ -215,4 +215,69 @@ async fn forty_calls_to_a_held_name_are_each_rejected_and_a_dial_from_it_still_p
         v1::ax25::Endpoint { descriptor: Bytes::from_static(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1]) };
     let placed = v1::ax25::ConnectRequest { endpoint: Some(endpoint), dial: Some(dial().into()) };
     assert_eq!(recorder.connects(), vec![placed]);
+}
+
+#[tokio::test]
+async fn a_call_to_a_name_a_socket_listens_at_goes_to_that_socket() {
+    let (double, recorder) = Double::recording();
+    let names = Handle::start(packetd(double).await);
+    let held = names.hold(on_vhf("KZ2X-7")).await.unwrap();
+    let mut rings = names.listen(&held).await;
+    recorder.rings(0, caller());
+    let rung = tokio::time::timeout(PATIENCE, rings.recv()).await.unwrap().unwrap();
+    assert_eq!((rung.number(), rung.caller()), (4, &caller()));
+    assert_eq!(recorder.rejects(), Vec::new());
+}
+
+#[tokio::test]
+async fn a_call_is_taken_by_the_socket_bound_last_at_a_name_whichever_listened_first() {
+    let (double, recorder) = Double::recording();
+    let names = Handle::start(packetd(double).await);
+    let first = names.hold(on_vhf("KZ2X-7")).await.unwrap();
+    let second = names.hold(on_vhf("KZ2X-7")).await.unwrap();
+    let mut second_rings = names.listen(&second).await;
+    let mut first_rings = names.listen(&first).await;
+    recorder.rings(0, caller());
+    let rung = tokio::time::timeout(PATIENCE, second_rings.recv()).await.unwrap().unwrap();
+    assert_eq!(rung.number(), 4);
+    assert!(first_rings.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_call_passes_over_a_listener_that_has_gone_to_the_one_bound_before_it() {
+    let (double, recorder) = Double::recording();
+    let names = Handle::start(packetd(double).await);
+    let first = names.hold(on_vhf("KZ2X-7")).await.unwrap();
+    let second = names.hold(on_vhf("KZ2X-7")).await.unwrap();
+    let mut first_rings = names.listen(&first).await;
+    drop(names.listen(&second).await);
+    recorder.rings(0, caller());
+    let rung = tokio::time::timeout(PATIENCE, first_rings.recv()).await.unwrap().unwrap();
+    assert_eq!(rung.number(), 4);
+}
+
+#[tokio::test]
+async fn a_call_to_a_name_whose_only_listener_has_gone_is_rejected() {
+    let (double, recorder) = Double::recording();
+    let names = Handle::start(packetd(double).await);
+    let held = names.hold(on_vhf("KZ2X-7")).await.unwrap();
+    drop(names.listen(&held).await);
+    recorder.rings(0, caller());
+    let rejects = until(|| Some(recorder.rejects()).filter(|rejects| !rejects.is_empty())).await;
+    assert_eq!(rejects, vec![rejected(3)]);
+}
+
+#[tokio::test]
+async fn a_shared_lease_holds_the_name_until_it_and_the_one_it_was_shared_from_are_dropped() {
+    let (double, recorder) = Double::recording();
+    let names = Handle::start(packetd(double).await);
+    let first = names.hold(on_vhf("KZ2X-7")).await.unwrap();
+    let shared = names.share(&first).await.unwrap();
+    drop(first);
+    let _other = names.hold(on_vhf("KZ2X-8")).await.unwrap();
+    assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"]), bound("KZ2X", 8, &["vhf"])]);
+    assert_eq!(recorder.closes(), Vec::new());
+    drop(shared);
+    let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
+    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
 }

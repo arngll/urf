@@ -190,3 +190,39 @@ async fn the_program_closing_its_end_is_seen_after_what_it_sent_is_discarded() {
     pair.ours.incoming.discard_waiting().unwrap();
     tokio::time::timeout(PATIENCE, pair.ours.incoming.closed()).await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn the_messages_waiting_on_the_program_are_counted_by_what_one_is_charged() {
+    let charge = Charge::measure(72).unwrap();
+    let pair = ax25();
+    let attached = ax25();
+    assert_eq!(pair.ours.outgoing.waiting(charge).unwrap(), 0);
+    for _ in 0..3 {
+        pair.ours.outgoing.try_send(&[0; 72], Some(attached.program.as_fd())).unwrap();
+    }
+    assert_eq!(pair.ours.outgoing.waiting(charge).unwrap(), 3);
+    receive(&pair.program);
+    assert_eq!(pair.ours.outgoing.waiting(charge).unwrap(), 2);
+    receive(&pair.program);
+    receive(&pair.program);
+    assert_eq!(pair.ours.outgoing.waiting(charge).unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_message_the_program_has_no_room_for_is_refused_at_once() {
+    let pair = ax25();
+    let attached = ax25();
+    let refused = (0..100_000)
+        .map(|_| pair.ours.outgoing.try_send(&[0; 72], Some(attached.program.as_fd())))
+        .find_map(Result::err)
+        .unwrap();
+    assert_eq!(refused.kind(), io::ErrorKind::WouldBlock);
+}
+
+#[tokio::test]
+async fn a_message_to_a_program_that_has_closed_its_end_is_refused() {
+    let pair = ax25();
+    drop(pair.program);
+    let refused = pair.ours.outgoing.try_send(&[0; 72], None).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::BrokenPipe);
+}

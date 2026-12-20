@@ -22,7 +22,8 @@ use urf::wire::link::{Link, Medium, Offers, Port};
 use super::*;
 use crate::config::User;
 use crate::names;
-use crate::pair::Message;
+use crate::linux::ax25::FULL;
+use crate::pair::{Charge, Message};
 use crate::socket::Host;
 use crate::testing::{
     bound, closed, interfaces, name_of, patient, pipe, receive, send, sockaddr_ax25, until,
@@ -67,9 +68,11 @@ const G4KLX_WRITTEN: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x60];
 
 const SOL_SOCKET: i32 = 1;
 const SO_ERROR: i32 = 4;
+const SO_ACCEPTCONN: i32 = 30;
 const SOL_AX25: i32 = 257;
 const AX25_WINDOW: i32 = 1;
 const AX25_N2: i32 = 3;
+const AX25_EXTSEQ: i32 = 7;
 const AX25_PIDINCL: i32 = 8;
 const AX25_PACLEN: i32 = 10;
 
@@ -199,6 +202,7 @@ fn host(packetd: watch::Receiver<Option<packet::Handle>>, users: Vec<User>) -> H
         users: users.into(),
         names: names::Handle::start(packetd.clone()),
         packetd,
+        charge: Charge::measure(FULL).unwrap(),
     }
 }
 
@@ -305,12 +309,20 @@ fn fill(socket: &OwnedFd) -> u32 {
 }
 
 async fn writable_within(socket: &OwnedFd, wait: Duration) -> bool {
+    ready_within(socket, PollFlags::OUT, wait).await
+}
+
+async fn readable_within(socket: &OwnedFd, wait: Duration) -> bool {
+    ready_within(socket, PollFlags::IN, wait).await
+}
+
+async fn ready_within(socket: &OwnedFd, flags: PollFlags, wait: Duration) -> bool {
     let socket = socket.try_clone().unwrap();
     tokio::task::spawn_blocking(move || {
-        let mut ready = [PollFd::new(&socket, PollFlags::OUT)];
+        let mut ready = [PollFd::new(&socket, flags)];
         let wait = Timespec::try_from(wait).unwrap();
         rustix::event::poll(&mut ready, Some(&wait)).unwrap();
-        ready[0].revents().contains(PollFlags::OUT)
+        ready[0].revents().contains(flags)
     })
     .await
     .unwrap()
@@ -1211,6 +1223,216 @@ async fn packetd_ending_the_registration_ends_the_circuits_socket() {
     recorder.end_registration();
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, failed(libc::ENOTCONN));
+}
+
+fn caller() -> wire::Caller {
+    wire::Caller {
+        remote: id("N0CALL"),
+        local: id("KZ2X-7"),
+        via: Digipeaters::new(vec![id("G4KLX")]).unwrap(),
+        link: Link {
+            port: port::Name::parse("vhf").unwrap(),
+            medium: Medium::Wire,
+            bit_rate: 1200,
+            largest_frame: 330,
+        },
+        version: Some(wire::Version::V2_0),
+        rides_link: false,
+        pid: wire::ClientPid::TEXT,
+    }
+}
+
+fn answer_request(ringing: &'static [u8], options: Vec<v1::ax25::Option>) -> v1::AnswerRequest {
+    let ringing = Some(v1::ax25::Ringing { descriptor: bytes::Bytes::from_static(ringing) });
+    let answer = v1::ax25::Answer { ringing, options };
+    v1::AnswerRequest { protocol: Some(v1::answer_request::Protocol::Ax25(answer)) }
+}
+
+fn answered_as_text(ringing: &'static [u8]) -> v1::AnswerRequest {
+    answer_request(ringing, vec![option(v1::ax25::option::Value::Pid(0xf0))])
+}
+
+fn rejected_ringing(descriptor: &'static [u8]) -> v1::RejectRequest {
+    let ringing = v1::ax25::Ringing { descriptor: bytes::Bytes::from_static(descriptor) };
+    let reject = v1::ax25::Reject { call: Some(v1::ax25::reject::Call::Ringing(ringing)) };
+    v1::RejectRequest { protocol: Some(v1::reject_request::Protocol::Ax25(reject)) }
+}
+
+async fn accept(listener: &OwnedFd) -> Message {
+    let listener = listener.try_clone().unwrap();
+    tokio::task::spawn_blocking(move || {
+        patient(&listener);
+        receive(&listener)
+    })
+    .await
+    .unwrap()
+}
+
+async fn answers(recorder: &Recorder, count: usize) -> Vec<v1::AnswerRequest> {
+    until(|| Some(recorder.answers()).filter(|answers| answers.len() >= count)).await
+}
+
+async fn disconnected(recorder: &Recorder, circuit: usize) {
+    until(|| (recorder.disconnects(circuit) == 1).then_some(())).await;
+}
+
+impl Lsockemud {
+    async fn listen(&self, socket: &OwnedFd, backlog: i32) {
+        assert_eq!(self.call(socket, Call::Listen { backlog }).await, done(&[]));
+    }
+
+    async fn listening(&self, backlog: i32) -> OwnedFd {
+        let socket = self.bound_on_vhf().await;
+        self.listen(&socket, backlog).await;
+        socket
+    }
+}
+
+async fn on_an_answered_call() -> (Lsockemud, Recorder, OwnedFd, OwnedFd) {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let listener = lsockemud.listening(5).await;
+    recorder.rings(0, caller());
+    let accepted = accept(&listener).await.attached.unwrap();
+    (lsockemud, recorder, listener, accepted)
+}
+
+#[tokio::test]
+async fn a_listening_socket_reads_so_acceptconn_as_1() {
+    let (lsockemud, _recorder) = recorded().await;
+    let listener = lsockemud.listening(5).await;
+    let acceptconn = Call::GetSockOpt { level: SOL_SOCKET, name: SO_ACCEPTCONN, length: 4 };
+    assert_eq!(lsockemud.call(&listener, acceptconn).await, done(&[1, 0, 0, 0]));
+}
+
+#[tokio::test]
+async fn a_call_that_rings_a_listening_socket_is_answered_and_its_socket_waits_to_be_accepted() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let listener = lsockemud.listening(5).await;
+    recorder.rings(0, caller());
+    assert_eq!(answers(&recorder, 1).await, vec![answered_as_text(&[b'r', 0, 0, 0, 0, 0, 0, 0, 3])]);
+    assert!(readable_within(&listener, PATIENCE).await);
+    let Message { data, attached } = accept(&listener).await;
+    assert_eq!(data, sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]));
+    let accepted = attached.unwrap();
+    assert_eq!(String::from_utf8(name_of(&accepted)).unwrap(), named(&accepted, "ax25/seqpacket"));
+    assert_ne!(Cookie::of(&accepted), Cookie::of(&listener));
+    assert_eq!(recorder.rejects(), Vec::new());
+}
+
+#[tokio::test]
+async fn an_accepted_socket_is_named_for_the_address_called_and_its_peer_is_the_caller() {
+    let (lsockemud, _recorder, _listener, accepted) = on_an_answered_call().await;
+    let name = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
+    assert_eq!(lsockemud.call(&accepted, Call::GetSockName).await, done(&name));
+    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&peer));
+}
+
+#[tokio::test]
+async fn an_accepted_socket_carries_packets_both_ways_and_its_close_disconnects_its_circuit() {
+    let (lsockemud, recorder, _listener, accepted) = on_an_answered_call().await;
+    send(&accepted, b"welcome\r", None);
+    assert_eq!(written(&recorder, 1).await, [&b"welcome\r"[..]]);
+    recorder.send_on(0, bytes::Bytes::from_static(b"hello\r"));
+    assert_eq!(read(&accepted, 1).await, [b"hello\r"]);
+    let mut live = lsockemud.table.live();
+    forgotten(&mut live, accepted).await;
+    assert_eq!(recorder.disconnects(0), 1);
+}
+
+#[tokio::test]
+async fn a_call_is_answered_with_the_options_set_on_the_listener_but_the_window_and_the_version() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let listener = lsockemud.bound_on_vhf().await;
+    for (name, value) in [(AX25_EXTSEQ, 1), (AX25_WINDOW, 32), (AX25_N2, 12), (AX25_PACLEN, 128)] {
+        assert_eq!(lsockemud.call(&listener, setsockopt(name, value)).await, done(&[]));
+    }
+    lsockemud.listen(&listener, 5).await;
+    recorder.rings(0, caller());
+    let options = vec![
+        option(v1::ax25::option::Value::Pid(0xf0)),
+        option(v1::ax25::option::Value::N2(12)),
+        option(v1::ax25::option::Value::Paclen(128)),
+    ];
+    let expected = answer_request(&[b'r', 0, 0, 0, 0, 0, 0, 0, 3], options);
+    assert_eq!(answers(&recorder, 1).await, vec![expected]);
+}
+
+#[tokio::test]
+async fn with_a_backlog_of_1_and_two_calls_waiting_a_third_is_refused_until_one_is_accepted() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let listener = lsockemud.listening(1).await;
+    for _ in 0..3 {
+        recorder.rings(0, caller());
+    }
+    let rejects = until(|| Some(recorder.rejects()).filter(|rejects| !rejects.is_empty())).await;
+    assert_eq!(rejects, vec![rejected_ringing(&[b'r', 0, 0, 0, 0, 0, 0, 0, 7])]);
+    let _first = accept(&listener).await;
+    recorder.rings(0, caller());
+    let answered = vec![
+        answered_as_text(&[b'r', 0, 0, 0, 0, 0, 0, 0, 3]),
+        answered_as_text(&[b'r', 0, 0, 0, 0, 0, 0, 0, 5]),
+        answered_as_text(&[b'r', 0, 0, 0, 0, 0, 0, 0, 13]),
+    ];
+    assert_eq!(answers(&recorder, 3).await, answered);
+    assert_eq!(recorder.rejects().len(), 1);
+}
+
+#[tokio::test]
+async fn a_call_to_a_bound_socket_that_does_not_listen_is_rejected() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let _bound = lsockemud.bound_on_vhf().await;
+    recorder.rings(0, caller());
+    let rejects = until(|| Some(recorder.rejects()).filter(|rejects| !rejects.is_empty())).await;
+    assert_eq!(rejects, vec![rejected_ringing(&[b'r', 0, 0, 0, 0, 0, 0, 0, 3])]);
+    assert_eq!(recorder.answers(), Vec::new());
+}
+
+#[tokio::test]
+async fn of_two_sockets_listening_at_one_name_the_one_bound_last_takes_the_call() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let bound_first = lsockemud.bound_on_vhf().await;
+    let bound_last = lsockemud.bound_on_vhf().await;
+    lsockemud.listen(&bound_last, 5).await;
+    lsockemud.listen(&bound_first, 5).await;
+    recorder.rings(0, caller());
+    assert!(readable_within(&bound_last, PATIENCE).await);
+    assert!(accept(&bound_last).await.attached.is_some());
+    assert!(!readable_within(&bound_first, Duration::ZERO).await);
+}
+
+#[tokio::test]
+async fn closing_a_listening_socket_disconnects_the_calls_it_had_not_accepted() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let listener = lsockemud.listening(5).await;
+    recorder.rings(0, caller());
+    recorder.rings(0, caller());
+    answers(&recorder, 2).await;
+    drop(listener);
+    disconnected(&recorder, 0).await;
+    disconnected(&recorder, 1).await;
+}
+
+#[tokio::test]
+async fn closing_a_listening_socket_leaves_an_accepted_call_up_and_its_name_held_until_it_closes()
+{
+    let (lsockemud, recorder, listener, accepted) = on_an_answered_call().await;
+    let mut live = lsockemud.table.live();
+    forgotten(&mut live, listener).await;
+    send(&accepted, b"still here\r", None);
+    assert_eq!(written(&recorder, 1).await, [&b"still here\r"[..]]);
+    assert_eq!((recorder.disconnects(0), recorder.closes()), (0, Vec::new()));
+    forgotten(&mut live, accepted).await;
+    assert_eq!(recorder.disconnects(0), 1);
+    let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
+    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
 }
 
 mod packet_sockets;
