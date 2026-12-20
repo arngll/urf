@@ -6,12 +6,14 @@ use std::num::NonZeroUsize;
 
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot, watch};
-use urf::packet::{self, Dialing, Endpoint, Gone};
+use urf::packet::{self, Dialing, Gone};
 use urf::types::{port, station};
 use urf::wire::ax25;
 use urf::wire::calls::{Ax25, Bind};
 
 use crate::linux;
+
+mod endpoint;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Name {
@@ -136,7 +138,7 @@ impl Drop for Lease {
 }
 
 struct Names {
-    held: Held<Endpoint<Ax25>>,
+    held: Held<endpoint::Handle>,
     packetd: watch::Receiver<Option<packet::Handle>>,
 }
 
@@ -161,7 +163,7 @@ impl Names {
         let endpoint = packetd.bind::<Ax25>(bind(&name)).await;
         let endpoint = endpoint.map_err(|why| linux::ax25::error(&why))?;
         tracing::debug!("{} held at packetd", name.address);
-        self.held.bound(name, endpoint);
+        self.held.bound(name, endpoint::Handle::start(endpoint));
         Ok(())
     }
 
@@ -177,10 +179,7 @@ impl Names {
             let _ = reply.send(Err(Gone::Ended.into()));
             return;
         };
-        let dialing = endpoint.dial(dial);
-        tokio::spawn(async move {
-            let _ = reply.send(dialing.await);
-        });
+        endpoint.dial(dial, reply);
     }
 }
 

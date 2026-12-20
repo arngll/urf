@@ -44,7 +44,7 @@ fn caller() -> ax25::Caller {
 }
 
 fn rejected(ringing: u64) -> v1::RejectRequest {
-    let descriptor = Bytes::from([&[b'r'][..], &ringing.to_be_bytes()].concat());
+    let descriptor = Bytes::from([&b"r"[..], &ringing.to_be_bytes()].concat());
     let call = v1::ax25::reject::Call::Ringing(v1::ax25::Ringing { descriptor });
     let reject = v1::ax25::Reject { call: Some(call) };
     v1::RejectRequest { protocol: Some(v1::reject_request::Protocol::Ax25(reject)) }
