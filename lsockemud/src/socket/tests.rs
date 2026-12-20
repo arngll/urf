@@ -32,10 +32,10 @@ fn packet(kind: Kind, frames: Frames) -> Socket {
     Socket { family: Family::Packet, kind, protocol: Some(Protocol::Frames(frames)) }
 }
 
-fn assert_created(cases: &[((i32, i32, i32), Result<Socket, Errno>)]) {
+fn assert_created(cases: &[((i32, i32, i32), Socket)]) {
     for &((domain, kind, protocol), expected) in cases {
         let created = Socket::create(domain, kind, protocol);
-        assert_eq!(created, expected, "({domain}, {kind:#x}, {protocol:#x})");
+        assert_eq!(created, Ok(expected), "({domain}, {kind:#x}, {protocol:#x})");
     }
 }
 
@@ -49,24 +49,24 @@ fn assert_refused(cases: &[(i32, i32, i32)], errno: Errno) {
 #[test]
 fn an_ax25_socket_of_protocol_0_or_pf_ax25_carries_text_unless_it_is_raw() {
     assert_created(&[
-        ((AF_AX25, SOCK_SEQPACKET, 0), Ok(ax25(Kind::Seqpacket, 0xf0))),
-        ((AF_AX25, SOCK_SEQPACKET, 3), Ok(ax25(Kind::Seqpacket, 0xf0))),
-        ((AF_AX25, SOCK_DGRAM, 0), Ok(ax25(Kind::Dgram, 0xf0))),
-        ((AF_AX25, SOCK_DGRAM, 3), Ok(ax25(Kind::Dgram, 0xf0))),
-        ((AF_AX25, SOCK_RAW, 0), Ok(ax25(Kind::Raw, 0))),
-        ((AF_AX25, SOCK_RAW, 3), Ok(ax25(Kind::Raw, 3))),
+        ((AF_AX25, SOCK_SEQPACKET, 0), ax25(Kind::Seqpacket, 0xf0)),
+        ((AF_AX25, SOCK_SEQPACKET, 3), ax25(Kind::Seqpacket, 0xf0)),
+        ((AF_AX25, SOCK_DGRAM, 0), ax25(Kind::Dgram, 0xf0)),
+        ((AF_AX25, SOCK_DGRAM, 3), ax25(Kind::Dgram, 0xf0)),
+        ((AF_AX25, SOCK_RAW, 0), ax25(Kind::Raw, 0)),
+        ((AF_AX25, SOCK_RAW, 3), ax25(Kind::Raw, 3)),
     ]);
 }
 
 #[test]
 fn an_ax25_socket_of_another_protocol_carries_that_pid() {
     assert_created(&[
-        ((AF_AX25, SOCK_SEQPACKET, 0x06), Ok(ax25(Kind::Seqpacket, 0x06))),
-        ((AF_AX25, SOCK_SEQPACKET, 0xff), Ok(ax25(Kind::Seqpacket, 0xff))),
-        ((AF_AX25, SOCK_DGRAM, 0xcc), Ok(ax25(Kind::Dgram, 0xcc))),
-        ((AF_AX25, SOCK_DGRAM, 0xcf), Ok(ax25(Kind::Dgram, 0xcf))),
-        ((AF_AX25, SOCK_RAW, 0xcc), Ok(ax25(Kind::Raw, 0xcc))),
-        ((AF_AX25, SOCK_RAW, 0x01), Ok(ax25(Kind::Raw, 0x01))),
+        ((AF_AX25, SOCK_SEQPACKET, 0x06), ax25(Kind::Seqpacket, 0x06)),
+        ((AF_AX25, SOCK_SEQPACKET, 0xff), ax25(Kind::Seqpacket, 0xff)),
+        ((AF_AX25, SOCK_DGRAM, 0xcc), ax25(Kind::Dgram, 0xcc)),
+        ((AF_AX25, SOCK_DGRAM, 0xcf), ax25(Kind::Dgram, 0xcf)),
+        ((AF_AX25, SOCK_RAW, 0xcc), ax25(Kind::Raw, 0xcc)),
+        ((AF_AX25, SOCK_RAW, 0x01), ax25(Kind::Raw, 0x01)),
     ]);
 }
 
@@ -75,11 +75,11 @@ fn netrom_and_rose_sockets_have_no_protocol() {
     assert_created(&[
         (
             (AF_NETROM, SOCK_SEQPACKET, 0),
-            Ok(Socket { family: Family::Netrom, kind: Kind::Seqpacket, protocol: None }),
+            Socket { family: Family::Netrom, kind: Kind::Seqpacket, protocol: None },
         ),
         (
             (AF_ROSE, SOCK_SEQPACKET, 0),
-            Ok(Socket { family: Family::Rose, kind: Kind::Seqpacket, protocol: None }),
+            Socket { family: Family::Rose, kind: Kind::Seqpacket, protocol: None },
         ),
     ]);
 }
@@ -87,24 +87,18 @@ fn netrom_and_rose_sockets_have_no_protocol() {
 #[test]
 fn a_packet_socket_sees_ax25_frames_or_all_of_them() {
     assert_created(&[
-        ((AF_PACKET, SOCK_PACKET, ETH_P_AX25), Ok(packet(Kind::Packet, Frames::Ax25))),
-        ((AF_PACKET, SOCK_RAW, ETH_P_AX25), Ok(packet(Kind::Raw, Frames::Ax25))),
-        ((AF_PACKET, SOCK_DGRAM, ETH_P_AX25), Ok(packet(Kind::Dgram, Frames::Ax25))),
-        ((AF_PACKET, SOCK_PACKET, ETH_P_ALL), Ok(packet(Kind::Packet, Frames::All))),
+        ((AF_PACKET, SOCK_PACKET, ETH_P_AX25), packet(Kind::Packet, Frames::Ax25)),
+        ((AF_PACKET, SOCK_RAW, ETH_P_AX25), packet(Kind::Raw, Frames::Ax25)),
+        ((AF_PACKET, SOCK_DGRAM, ETH_P_AX25), packet(Kind::Dgram, Frames::Ax25)),
+        ((AF_PACKET, SOCK_PACKET, ETH_P_ALL), packet(Kind::Packet, Frames::All)),
     ]);
 }
 
 #[test]
 fn nonblock_and_cloexec_are_not_part_of_the_type() {
     assert_created(&[
-        (
-            (AF_AX25, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0),
-            Ok(ax25(Kind::Seqpacket, 0xf0)),
-        ),
-        (
-            (AF_PACKET, SOCK_PACKET | SOCK_NONBLOCK, ETH_P_ALL),
-            Ok(packet(Kind::Packet, Frames::All)),
-        ),
+        ((AF_AX25, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0), ax25(Kind::Seqpacket, 0xf0)),
+        ((AF_PACKET, SOCK_PACKET | SOCK_NONBLOCK, ETH_P_ALL), packet(Kind::Packet, Frames::All)),
     ]);
 }
 

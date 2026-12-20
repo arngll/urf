@@ -4,6 +4,8 @@ use std::fmt;
 
 use crate::config::{self, Address, Link};
 
+const INDEX_BASE: u32 = 0x4158_0000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Index(u32);
 
@@ -20,18 +22,21 @@ pub(crate) struct Interface {
     pub(crate) link: Link,
 }
 
-impl Interface {
-    pub(crate) fn address(&self) -> Address {
-        self.link.address()
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Interfaces(Vec<Interface>);
 
 impl Interfaces {
-    pub(crate) fn new(_configured: Vec<config::Interface>) -> Self {
-        Self(Vec::new())
+    pub(crate) fn new(configured: Vec<config::Interface>) -> Self {
+        let numbered = configured.into_iter().zip(INDEX_BASE..);
+        Self(
+            numbered
+                .map(|(interface, index)| Interface {
+                    index: Index(index),
+                    name: interface.name,
+                    link: interface.link,
+                })
+                .collect(),
+        )
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Interface> {
@@ -41,28 +46,28 @@ impl Interfaces {
 
 #[cfg_attr(not(test), expect(dead_code))]
 impl Interfaces {
-    pub(crate) fn by_name(&self, _name: &str) -> Option<&Interface> {
-        None
+    pub(crate) fn by_name(&self, name: &str) -> Option<&Interface> {
+        self.0.iter().find(|interface| interface.name.as_str() == name)
     }
 
-    pub(crate) fn by_index(&self, _index: u32) -> Option<&Interface> {
-        None
+    pub(crate) fn by_index(&self, index: u32) -> Option<&Interface> {
+        self.0.iter().find(|interface| interface.index.get() == index)
     }
 
-    pub(crate) fn by_address(&self, _address: Address) -> Option<&Interface> {
-        None
+    pub(crate) fn by_address(&self, address: Address) -> Option<&Interface> {
+        self.0.iter().find(|interface| interface.link.address() == address)
     }
 }
 
 impl fmt::Display for Index {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Ok(())
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:#x}", self.0)
     }
 }
 
 impl fmt::Display for Interface {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Ok(())
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}: {}", self.name, self.index, self.link)
     }
 }
 

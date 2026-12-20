@@ -3,8 +3,12 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use kdl::{KdlDocument, KdlNode};
 use rustix::process::Uid;
-use urf::kdl::Error;
+use urf::kdl::{
+    Error, Invalid, argument, integer_of, invalid, kdl_children, kdl_str, nodes_named, ranged,
+    required, string_of,
+};
 use urf::types::netrom::Alias;
 use urf::types::{port, rose, station};
 
@@ -48,8 +52,13 @@ pub(crate) struct User {
 pub(crate) struct Name(String);
 
 impl Name {
-    pub(crate) fn new(_name: &str) -> Option<Self> {
-        None
+    const MOST: usize = 15;
+
+    pub(crate) fn new(name: &str) -> Option<Self> {
+        let fits = (1..=Self::MOST).contains(&name.len());
+        let plain = !name.chars().any(|c| matches!(c, '/' | ':') || c.is_whitespace());
+        let dots = matches!(name, "." | "..");
+        (fits && plain && !dots).then(|| Self(name.to_owned()))
     }
 
     pub(crate) fn as_str(&self) -> &str {
@@ -65,8 +74,84 @@ impl fmt::Display for Name {
 
 impl Config {
     pub(crate) fn parse(input: &str) -> Result<Self, Error> {
-        schema::audited(input)?;
-        Err(Error::Missing("daemon".into()))
+        let doc = schema::audited(input)?;
+        let daemon = required(kdl_children(&doc, "daemon"), "daemon")?;
+        let daemon =
+            required(urf::kdl::service_address_in(daemon, "daemon.address")?, "daemon.address")?;
+        Ok(Self {
+            daemon,
+            socket: socket(&doc)?,
+            interfaces: interfaces(&doc)?,
+            users: users(&doc)?,
+        })
+    }
+}
+
+fn socket(doc: &KdlDocument) -> Result<PathBuf, Invalid> {
+    match kdl_str(doc, "socket")? {
+        None => Ok(PathBuf::from(rax25_wire::SOCKET_PATH)),
+        Some(path) if path.is_empty() => Err(invalid("socket", "", "expected a path")),
+        Some(path) => Ok(PathBuf::from(path)),
+    }
+}
+
+fn interfaces(doc: &KdlDocument) -> Result<Vec<Interface>, Error> {
+    let mut interfaces: Vec<Interface> = Vec::new();
+    for node in nodes_named(doc, "interface") {
+        let interface = Interface::parse(node)?;
+        admit(&interfaces, &interface)?;
+        interfaces.push(interface);
+    }
+    Ok(interfaces)
+}
+
+fn admit(interfaces: &[Interface], interface: &Interface) -> Result<(), Invalid> {
+    let name = &interface.name;
+    if interfaces.iter().any(|known| known.name == *name) {
+        return Err(invalid("interface", name, "named twice"));
+    }
+    let address = interface.link.address();
+    match interfaces.iter().find(|known| known.link.address() == address) {
+        Some(known) => {
+            Err(invalid("interface", name, format!("has the address of {}", known.name)))
+        }
+        None => Ok(()),
+    }
+}
+
+fn users(doc: &KdlDocument) -> Result<Vec<User>, Invalid> {
+    let mut users: Vec<User> = Vec::new();
+    for node in nodes_named(doc, "user") {
+        let user = User::parse(node)?;
+        if users.iter().any(|known| known.uid == user.uid) {
+            return Err(invalid("user", user.uid.as_raw(), "named twice"));
+        }
+        users.push(user);
+    }
+    Ok(users)
+}
+
+impl Interface {
+    fn parse(node: &KdlNode) -> Result<Self, Error> {
+        let named = argument(node, "interface")?;
+        let name = Name::new(&named).ok_or_else(|| {
+            invalid(
+                "interface",
+                &named,
+                "expected a name of 1 to 15 octets, with no '/', ':' or space, and not . or ..",
+            )
+        })?;
+        let empty = KdlDocument::new();
+        let block = node.children().unwrap_or(&empty);
+        let blocks = ["ax25", "netrom", "rose"].map(|key| kdl_children(block, key));
+        let link = match blocks {
+            [Some(ax25), None, None] => Link::ax25(ax25).map_err(|e| e.under("ax25")),
+            [None, Some(netrom), None] => Link::netrom(netrom).map_err(|e| e.under("netrom")),
+            [None, None, Some(rose)] => Link::rose(rose).map_err(|e| e.under("rose")),
+            [None, None, None] => return Err(invalid("interface", &name, "names no family").into()),
+            _ => return Err(invalid("interface", &name, "names more than one family").into()),
+        };
+        Ok(Self { name, link: link.map_err(|e| e.under("interface"))? })
     }
 }
 
@@ -78,17 +163,68 @@ impl Link {
             Self::Rose { address } => Address::Rose(*address),
         }
     }
+
+    fn ax25(block: &KdlDocument) -> Result<Self, Error> {
+        let port = required(kdl_str(block, "port")?, "port")?;
+        let port =
+            port::Name::parse(&port).map_err(|why| invalid("port", &port, why.to_string()))?;
+        Ok(Self::Ax25 { port, id: id(block)? })
+    }
+
+    fn netrom(block: &KdlDocument) -> Result<Self, Error> {
+        let id = id(block)?;
+        let alias = kdl_str(block, "alias")?
+            .map(|alias| {
+                Alias::parse(&alias).map_err(|why| invalid("alias", &alias, why.to_string()))
+            })
+            .transpose()?;
+        Ok(Self::Netrom { id, alias })
+    }
+
+    fn rose(block: &KdlDocument) -> Result<Self, Error> {
+        let address = required(kdl_str(block, "address")?, "address")?;
+        let address = rose::Address::parse_str(&address)
+            .map_err(|why| invalid("address", &address, why.to_string()))?;
+        Ok(Self::Rose { address })
+    }
+}
+
+fn id(block: &KdlDocument) -> Result<station::Id, Error> {
+    let id = required(kdl_str(block, "id")?, "id")?;
+    let parsed =
+        station::Id::try_from(id.as_str()).map_err(|why| invalid("id", &id, why.to_string()))?;
+    Ok(parsed)
+}
+
+impl User {
+    const MOST: i128 = u32::MAX as i128 - 1;
+
+    fn parse(node: &KdlNode) -> Result<Self, Invalid> {
+        let (Some(uid), Some(callsign)) = (node.get(0), node.get(1)) else {
+            return Err(invalid("user", "", "expected a user id and a callsign"));
+        };
+        let uid: u32 = ranged("user", integer_of("user", uid)?, 0, Self::MOST)?;
+        let callsign = string_of("user", callsign)?;
+        let callsign = station::Callsign::new(&callsign)
+            .map_err(|why| invalid("user", &callsign, why.to_string()))?;
+        Ok(Self { uid: Uid::from_raw(uid), callsign })
+    }
 }
 
 impl fmt::Display for Link {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Ok(())
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ax25 { port, id } => write!(f, "ax25 {id} on {port}"),
+            Self::Netrom { id, alias: Some(alias) } => write!(f, "netrom {id} alias {alias}"),
+            Self::Netrom { id, alias: None } => write!(f, "netrom {id}"),
+            Self::Rose { address } => write!(f, "rose {address}"),
+        }
     }
 }
 
 impl fmt::Display for User {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Ok(())
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "user {} {}", self.uid.as_raw(), self.callsign.as_str())
     }
 }
 

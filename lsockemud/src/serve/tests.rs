@@ -7,6 +7,7 @@ use std::time::Duration;
 use rax25_wire::{Family, Kind, Name, Reply, Request};
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
 use tempfile::TempDir;
+use tokio::sync::{Mutex, MutexGuard};
 use urf::packet::double::{Double, serve_at};
 
 use super::*;
@@ -30,7 +31,10 @@ const SOCK_PACKET: i32 = 10;
 const ETH_P_AX25: i32 = 0x0200;
 const ETH_P_ALL: i32 = 0x0300;
 
+static NAMES: Mutex<()> = Mutex::const_new(());
+
 struct Lsockemud {
+    _names: MutexGuard<'static, ()>,
     _directory: TempDir,
     path: PathBuf,
     table: Table,
@@ -46,20 +50,22 @@ fn service_path() -> (TempDir, PathBuf) {
     (directory, path)
 }
 
+async fn attached() -> watch::Receiver<Option<packet::Handle>> {
+    let packetd = attach(&serve_at(Double::default()).await);
+    let mut attaching = packetd.clone();
+    tokio::time::timeout(PATIENCE, attaching.wait_for(Option::is_some)).await.unwrap().unwrap();
+    packetd
+}
+
 async fn lsockemud() -> Lsockemud {
     let (directory, path) = service_path();
-    let packetd = attach(&serve_at(Double::default()).await);
-    let mut attached = packetd.clone();
-    tokio::time::timeout(PATIENCE, attached.wait_for(Option::is_some)).await.unwrap().unwrap();
-    let table = start(&path, packetd).unwrap();
-    Lsockemud { _directory: directory, path, table }
+    Lsockemud::start(directory, path, attached().await).await
 }
 
 async fn without_packetd() -> Lsockemud {
     let (directory, path) = service_path();
     let nowhere = urf::dial::Address::Unix(directory.path().join("packetd.sock"));
-    let table = start(&path, attach(&nowhere)).unwrap();
-    Lsockemud { _directory: directory, path, table }
+    Lsockemud::start(directory, path, attach(&nowhere)).await
 }
 
 async fn exchange(path: &Path, message: Vec<u8>, attached: Option<OwnedFd>) -> Message {
@@ -76,6 +82,16 @@ async fn exchange(path: &Path, message: Vec<u8>, attached: Option<OwnedFd>) -> M
 }
 
 impl Lsockemud {
+    async fn start(
+        directory: TempDir,
+        path: PathBuf,
+        packetd: watch::Receiver<Option<packet::Handle>>,
+    ) -> Self {
+        let names = NAMES.lock().await;
+        let table = start(&path, packetd).unwrap();
+        Self { _names: names, _directory: directory, path, table }
+    }
+
     async fn ask(&self, request: Request<'_>, attached: Option<OwnedFd>) -> Message {
         exchange(&self.path, request.write(), attached).await
     }
@@ -286,15 +302,11 @@ async fn a_name_another_socket_holds_is_passed_over() {
 
 #[tokio::test]
 async fn lsockemud_takes_the_place_of_a_socket_file_nothing_accepts_on() {
-    let (_directory, path) = service_path();
+    let (directory, path) = service_path();
     let left = unix(SocketType::SEQPACKET);
     rustix::net::bind(&left, &SocketAddrUnix::new(&path).unwrap()).unwrap();
     drop(left);
-    let packetd = attach(&serve_at(Double::default()).await);
-    let mut attached = packetd.clone();
-    tokio::time::timeout(PATIENCE, attached.wait_for(Option::is_some)).await.unwrap().unwrap();
-    let table = start(&path, packetd).unwrap();
-    let lsockemud = Lsockemud { _directory, path, table };
+    let lsockemud = Lsockemud::start(directory, path, attached().await).await;
     let (_socket, name) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
     assert_eq!(name, "rax25/ax25/seqpacket/1");
 }
