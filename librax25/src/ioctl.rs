@@ -1,20 +1,25 @@
 // SPDX-License-Identifier: ISC
 
-use libc::{c_int, c_uint, c_ulong, c_void};
-use rax25_wire::ioctl::{self, INTERFACE, Shape};
+use std::mem;
+
+use libc::{c_int, c_uint, c_ulong, c_void, msghdr};
+use rax25_wire::ioctl::{self, INTERFACE, Shape, TIOCINQ};
 use rax25_wire::{Call, Family, Reply, Request};
 
 use crate::errno::{Errno, returned};
 use crate::kernel;
 use crate::memory;
 use crate::owner::{self, Owner};
-use crate::service::{self, OnExec, result};
+use crate::service::{self, OnExec, Rights, result};
 
 const FAMILIES: [Family; 4] = [Family::Ax25, Family::Netrom, Family::Rose, Family::Packet];
+const PEEKING: c_int =
+    libc::MSG_PEEK | libc::MSG_TRUNC | libc::MSG_DONTWAIT | libc::MSG_CMSG_CLOEXEC;
 
 enum Target {
     Kernel,
     Interface,
+    Waiting,
     Ours(Shape),
 }
 
@@ -24,6 +29,7 @@ pub unsafe extern "C" fn ioctl(fd: c_int, request: c_ulong, argument: *mut c_voi
     match target(fd, request) {
         Target::Kernel => unsafe { kernel::ioctl(fd, request, argument) },
         Target::Interface => unsafe { interface(fd, request, argument) },
+        Target::Waiting => returned(unsafe { waiting(fd, argument) }),
         Target::Ours(shape) => returned(unsafe { ioctl_ours(fd, request, shape, argument) }),
     }
 }
@@ -48,11 +54,28 @@ fn target(fd: c_int, request: c_ulong) -> Target {
         return Target::Kernel;
     }
     match owner::of(fd) {
+        Owner::Ours(name) if name.family == Family::Packet && request == TIOCINQ => Target::Waiting,
         Owner::Ours(name) => {
             ioctl::shape(Some(name.family), request).map_or(Target::Kernel, Target::Ours)
         }
         Owner::Kernel => Target::Kernel,
     }
+}
+
+unsafe fn waiting(fd: c_int, argument: *mut c_void) -> Result<c_int, Errno> {
+    let program = Errno::last();
+    let mut rights = Rights::new();
+    let mut message: msghdr = unsafe { mem::zeroed() };
+    rights.room_in(&mut message);
+    let length = unsafe { kernel::recvmsg(fd, &raw mut message, PEEKING) };
+    drop(rights.attached(&message));
+    if length < 0 && Errno::last() != Errno(libc::EAGAIN) {
+        return Err(Errno::last());
+    }
+    program.set();
+    let waiting = length.max(0) as c_int;
+    unsafe { memory::write(&waiting.to_ne_bytes(), argument) }?;
+    Ok(0)
 }
 
 unsafe fn interface_ours(request: c_ulong, argument: *mut c_void) -> Result<c_int, Errno> {

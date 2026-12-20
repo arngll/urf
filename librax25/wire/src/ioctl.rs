@@ -9,7 +9,7 @@ mod netrom;
 mod rose;
 
 const TIOCOUTQ: u64 = 0x5411;
-const TIOCINQ: u64 = 0x541b;
+pub const TIOCINQ: u64 = 0x541b;
 const SIOCGSTAMP: u64 = 0x8906;
 const SIOCPROTOPRIVATE: u64 = 0x89e0;
 
@@ -52,8 +52,8 @@ fn interface(request: u64) -> Option<Shape> {
 
 fn socket(family: Family, request: u64) -> Option<Shape> {
     match (family, request) {
-        (_, TIOCOUTQ | TIOCINQ) => Some(gives::<c_int>()),
         (Family::Packet, _) => None,
+        (_, TIOCOUTQ | TIOCINQ) => Some(gives::<c_int>()),
         (_, SIOCGSTAMP) => Some(gives::<timeval>()),
         (Family::Ax25, _) => ax25::shape(request),
         (Family::Netrom, _) => netrom::shape(request),

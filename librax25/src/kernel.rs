@@ -2,7 +2,12 @@
 
 use std::{mem, ptr};
 
-use libc::{c_char, c_int, c_long, c_ulong, c_void, mode_t, msghdr, sockaddr, socklen_t, ssize_t};
+use libc::{
+    c_char, c_int, c_long, c_uint, c_ulong, c_void, mmsghdr, mode_t, msghdr, off_t, size_t,
+    sockaddr, socklen_t, ssize_t, timespec,
+};
+
+pub(crate) const UIO_MAXIOV: usize = libc::UIO_MAXIOV as usize;
 
 pub(crate) struct Descriptor(c_int);
 
@@ -127,15 +132,105 @@ pub(crate) fn send(fd: c_int, data: &[u8], flags: c_int) -> ssize_t {
     }
 }
 
-pub(crate) unsafe fn sendmsg(fd: c_int, message: *const msghdr, flags: c_int) -> c_int {
+pub(crate) unsafe fn sendto(
+    fd: c_int,
+    data: *const c_void,
+    length: size_t,
+    flags: c_int,
+    address: *const sockaddr,
+    address_length: socklen_t,
+) -> ssize_t {
     unsafe {
-        libc::syscall(libc::SYS_sendmsg, c_long::from(fd), message, c_long::from(flags)) as c_int
+        libc::syscall(
+            libc::SYS_sendto,
+            c_long::from(fd),
+            data,
+            length,
+            c_long::from(flags),
+            address,
+            c_long::from(address_length),
+        ) as ssize_t
     }
 }
 
-pub(crate) unsafe fn recvmsg(fd: c_int, message: *mut msghdr, flags: c_int) -> c_int {
+pub(crate) unsafe fn recvfrom(
+    fd: c_int,
+    data: *mut c_void,
+    length: size_t,
+    flags: c_int,
+    address: *mut sockaddr,
+    address_length: *mut socklen_t,
+) -> ssize_t {
     unsafe {
-        libc::syscall(libc::SYS_recvmsg, c_long::from(fd), message, c_long::from(flags)) as c_int
+        libc::syscall(
+            libc::SYS_recvfrom,
+            c_long::from(fd),
+            data,
+            length,
+            c_long::from(flags),
+            address,
+            address_length,
+        ) as ssize_t
+    }
+}
+
+pub(crate) unsafe fn sendmmsg(
+    fd: c_int,
+    messages: *mut mmsghdr,
+    count: c_uint,
+    flags: c_int,
+) -> c_int {
+    unsafe {
+        libc::syscall(
+            libc::SYS_sendmmsg,
+            c_long::from(fd),
+            messages,
+            c_long::from(count),
+            c_long::from(flags),
+        ) as c_int
+    }
+}
+
+pub(crate) unsafe fn recvmmsg(
+    fd: c_int,
+    messages: *mut mmsghdr,
+    count: c_uint,
+    flags: c_int,
+    timeout: *mut timespec,
+) -> c_int {
+    unsafe {
+        libc::syscall(
+            libc::SYS_recvmmsg,
+            c_long::from(fd),
+            messages,
+            c_long::from(count),
+            c_long::from(flags),
+            timeout,
+        ) as c_int
+    }
+}
+
+pub(crate) fn pread(fd: c_int, buffer: &mut [u8], offset: off_t) -> ssize_t {
+    unsafe {
+        libc::syscall(
+            libc::SYS_pread64,
+            c_long::from(fd),
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            offset,
+        ) as ssize_t
+    }
+}
+
+pub(crate) unsafe fn sendmsg(fd: c_int, message: *const msghdr, flags: c_int) -> ssize_t {
+    unsafe {
+        libc::syscall(libc::SYS_sendmsg, c_long::from(fd), message, c_long::from(flags)) as ssize_t
+    }
+}
+
+pub(crate) unsafe fn recvmsg(fd: c_int, message: *mut msghdr, flags: c_int) -> ssize_t {
+    unsafe {
+        libc::syscall(libc::SYS_recvmsg, c_long::from(fd), message, c_long::from(flags)) as ssize_t
     }
 }
 

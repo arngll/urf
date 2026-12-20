@@ -26,3 +26,13 @@ pub(crate) unsafe fn write(data: &[u8], pointer: *mut c_void) -> Result<(), Errn
     unsafe { ptr::copy_nonoverlapping(data.as_ptr(), pointer.cast(), data.len()) };
     Ok(())
 }
+
+pub(crate) unsafe fn entries<'a, T>(pointer: *mut T, count: usize) -> Result<&'a mut [T], Errno> {
+    if count == 0 {
+        return Ok(&mut []);
+    }
+    if pointer.is_null() {
+        return Err(Errno(libc::EFAULT));
+    }
+    Ok(unsafe { slice::from_raw_parts_mut(pointer, count) })
+}

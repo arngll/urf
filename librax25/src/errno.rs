@@ -15,12 +15,12 @@ impl Errno {
     }
 }
 
-pub(crate) fn returned(result: Result<c_int, Errno>) -> c_int {
+pub(crate) fn returned<T: From<i8>>(result: Result<T, Errno>) -> T {
     match result {
         Ok(value) => value,
         Err(errno) => {
             errno.set();
-            -1
+            T::from(-1)
         }
     }
 }

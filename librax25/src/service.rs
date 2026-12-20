@@ -2,6 +2,7 @@
 
 use std::mem::{self, offset_of};
 use std::os::unix::ffi::OsStrExt;
+use std::ptr;
 
 use libc::{c_char, c_int, c_uint, cmsghdr, iovec, msghdr, sa_family_t, sockaddr_un, socklen_t};
 use rax25_wire::{Call, Reply, Request, SOCKET_PATH, SOCKET_VARIABLE};
@@ -36,9 +37,27 @@ pub(crate) struct Answer {
 }
 
 #[repr(C)]
-struct Rights {
+pub(crate) struct Rights {
     header: cmsghdr,
     fd: c_int,
+}
+
+impl Rights {
+    pub(crate) fn new() -> Self {
+        unsafe { mem::zeroed() }
+    }
+
+    pub(crate) fn room_in(&mut self, header: &mut msghdr) {
+        header.msg_control = ptr::from_mut(self).cast();
+        header.msg_controllen = size_of::<Self>() as _;
+    }
+
+    pub(crate) fn attached(&self, header: &msghdr) -> Option<Descriptor> {
+        let carried = header.msg_controllen >= RIGHTS as _
+            && self.header.cmsg_level == libc::SOL_SOCKET
+            && self.header.cmsg_type == libc::SCM_RIGHTS;
+        carried.then(|| Descriptor::new(self.fd))
+    }
 }
 
 pub(crate) fn ask(
@@ -95,15 +114,22 @@ fn exchange(
     on_exec: OnExec,
     on_signal: OnSignal,
 ) -> Result<Answer, Failure> {
+    let message = request.write();
+    if message.len() > LONGEST {
+        return Err(Failure::Errno(Errno(libc::EMSGSIZE)));
+    }
     let connection = connect(on_signal)?;
-    send(&connection, &request.write(), attached, on_signal)?;
+    send(&connection, &message, attached, on_signal)?;
     receive(&connection, on_exec, on_signal)
 }
 
-fn restarted(on_signal: OnSignal, mut call: impl FnMut() -> c_int) -> c_int {
+fn restarted<T: From<i8> + PartialOrd>(on_signal: OnSignal, mut call: impl FnMut() -> T) -> T {
     loop {
         let result = call();
-        if result >= 0 || on_signal == OnSignal::Interrupt || Errno::last() != Errno(libc::EINTR) {
+        if result >= T::from(0)
+            || on_signal == OnSignal::Interrupt
+            || Errno::last() != Errno(libc::EINTR)
+        {
             return result;
         }
     }
@@ -170,12 +196,11 @@ fn receive(
 ) -> Result<Answer, Failure> {
     let mut data = vec![0; LONGEST];
     let mut buffer = iovec { iov_base: data.as_mut_ptr().cast(), iov_len: data.len() };
-    let mut rights: Rights = unsafe { mem::zeroed() };
+    let mut rights = Rights::new();
     let mut header: msghdr = unsafe { mem::zeroed() };
     header.msg_iov = &raw mut buffer;
     header.msg_iovlen = 1;
-    header.msg_control = (&raw mut rights).cast();
-    header.msg_controllen = size_of::<Rights>() as _;
+    rights.room_in(&mut header);
     let flags = match on_exec {
         OnExec::Close => libc::MSG_CMSG_CLOEXEC,
         OnExec::Keep => 0,
@@ -186,7 +211,7 @@ fn receive(
     if received < 0 {
         return Err(Failure::Errno(Errno::last()));
     }
-    let attached = attached(&header, &rights);
+    let attached = rights.attached(&header);
     if header.msg_flags & libc::MSG_TRUNC != 0 {
         return Err(Failure::Errno(Errno(libc::EPROTO)));
     }
@@ -195,11 +220,4 @@ fn receive(
         Ok(reply) => Ok(Answer { reply, attached }),
         Err(_) => Err(Failure::Errno(Errno(libc::EPROTO))),
     }
-}
-
-fn attached(header: &msghdr, rights: &Rights) -> Option<Descriptor> {
-    let carried = header.msg_controllen >= RIGHTS as _
-        && rights.header.cmsg_level == libc::SOL_SOCKET
-        && rights.header.cmsg_type == libc::SCM_RIGHTS;
-    carried.then(|| Descriptor::new(rights.fd))
 }

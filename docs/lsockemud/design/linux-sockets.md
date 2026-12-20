@@ -355,7 +355,7 @@ or makes the real call, and nothing else.
 | `accept`, `accept4` | Reads the next accepted socket from the listening socket |
 | `sendto`, `sendmsg`, `sendmmsg` | Forwarded when they name an address; otherwise the real call |
 | `recvfrom`, `__recvfrom_chk`, `recvmsg`, `recvmmsg` | The real call, then the addresses from what came beside the data, or from lsockemud on a connected socket |
-| `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction; an interface request the kernel refuses with `ENODEV` is asked of lsockemud, on a socket of any family |
+| `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction, and on a packet socket for none: there `TIOCINQ` is the length of the next frame waiting and any other request the real call; an interface request the kernel refuses with `ENODEV` is asked of lsockemud, on a socket of any family |
 | `open`, `open64`, `openat`, `openat64`, `__open_2`, `__open64_2`, `__openat_2`, `__openat64_2` | A file under `/proc/net` that lsockemud serves, opened for reading, is a descriptor from lsockemud; any other path is opened for real |
 | `fopen`, `fopen64` | The same, with the descriptor opened as a stream |
 | `if_nametoindex`, `if_indextoname` | The kernel's answer, or lsockemud's for an interface the kernel does not know |
@@ -369,6 +369,37 @@ are not a constant and that gives no mode becomes a call to
 `__open_2`, `__open64_2`, `__openat_2` or `__openat64_2`, which take
 no mode.  The C library's versions end the program when the flags
 would create a file; librax25's pass the call on with a mode of 0.
+
+The receiving functions make the real `recvmsg` with room of their own
+for one descriptor in place of the caller's control buffer, and take
+the descriptor close-on-exec, so that none of lsockemud's is left open
+in the program.  When a descriptor comes with the message, it holds
+the address, which is copied out by the rule `getsockname` follows for
+a short buffer, and it is closed whether or not the caller asked for
+the address.  With `MSG_PEEK` the kernel hands over a copy of the
+descriptor and leaves the message, and the copy is closed in the same
+way.  When none comes and the caller asked for an address, the socket
+is a connected one and the address is its peer's, asked of lsockemud
+as `getpeername` asks; a socket that has no peer gives an address of
+length 0, as the kernel's did when a protocol named no sender.  The
+caller sees no control data: `msg_controllen` is 0, and neither
+`MSG_CTRUNC` nor `MSG_CMSG_CLOEXEC`, which belong to the library's own
+room, is among the flags returned unless the caller asked for the
+second.  `recvmmsg` treats each message so.  `__recvfrom_chk` first
+compares the length with the size of the buffer, as the C library's
+does, and ends the program through the C library's `__chk_fail` when
+the length is greater.  It is defined only with glibc, which alone has
+`__chk_fail` and whose headers alone make the call.
+
+The sending functions forward a datagram only when the call names an
+address: `sendto` with an address, and `sendmsg` and `sendmmsg` with a
+`msg_name` of nonzero length, which is what the kernel took for naming
+one.  The payload, gathered from the caller's buffers, goes in the
+request, and a payload that would make the request longer than the
+65536 octets lsockemud reads as one message is `EMSGSIZE`.  Without an
+address each is the real call.  `sendmmsg` sends message by message,
+as the kernel did, and once one has been sent it returns how many were
+sent rather than the error that stopped it.
 
 `fopen` is stdio's and not the kernel's, and is defined all the same,
 because the C library's `fopen` does not reach the system call through
@@ -767,7 +798,17 @@ through which `serve` passes it requests.
   is taken.  Rings, versions, auxiliary data, statistics, fanout and the
   rest are `ENOPROTOOPT`, and no auxiliary data comes with a frame;
   dropping a membership never added succeeds, where the kernel answered
-  `EADDRNOTAVAIL`.  A packet socket answers every `ioctl` with `ENOTTY`.
+  `EADDRNOTAVAIL`.
+* librax25 forwards no `ioctl` on a packet socket, and lsockemud
+  answers `ENOTTY` to any that reaches it.  `TIOCINQ` is the length of
+  the next frame waiting, as the kernel's answer was, which librax25
+  learns by peeking at the program's end of the pair with `MSG_TRUNC`,
+  since the end's own answer would be the length of every frame
+  waiting together.  Any other request is the real call on that end:
+  `TIOCOUTQ` counts the memory charged for what the program has
+  written and lsockemud has not read, and `SIOCGSTAMP`, which the
+  kernel answered with the time the last frame was received, is
+  `ENOTTY`.
 * A packet socket bound to an interface whose port packetd lacks is
   bound, and receives nothing until the port is there; the kernel left
   `ENETDOWN` for `SO_ERROR` when the device was down.

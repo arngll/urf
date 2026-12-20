@@ -10,7 +10,7 @@ use crate::memory;
 use crate::owner::{self, Owner};
 use crate::service::{self, Failure, OnExec, result};
 
-const LONGEST_ADDRESS: usize = size_of::<libc::sockaddr_storage>();
+pub(crate) const LONGEST_ADDRESS: usize = size_of::<libc::sockaddr_storage>();
 const FILLER: [u8; 1] = [0];
 const FILLING: c_int = libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL;
 
@@ -219,7 +219,11 @@ unsafe fn copied(
     result(&reply)
 }
 
-unsafe fn copy_out(data: &[u8], buffer: *mut c_void, length: *mut socklen_t) -> Result<(), Errno> {
+pub(crate) unsafe fn copy_out(
+    data: &[u8],
+    buffer: *mut c_void,
+    length: *mut socklen_t,
+) -> Result<(), Errno> {
     let Some(length) = (unsafe { length.as_mut() }) else { return Err(Errno(libc::EFAULT)) };
     if c_int::try_from(*length).is_err() {
         return Err(Errno(libc::EINVAL));
@@ -230,7 +234,7 @@ unsafe fn copy_out(data: &[u8], buffer: *mut c_void, length: *mut socklen_t) -> 
     Ok(())
 }
 
-unsafe fn address_octets<'a>(
+pub(crate) unsafe fn address_octets<'a>(
     address: *const sockaddr,
     length: socklen_t,
 ) -> Result<&'a [u8], Errno> {

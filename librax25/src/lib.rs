@@ -9,5 +9,7 @@ mod ioctl;
 mod kernel;
 mod memory;
 mod owner;
+mod receive;
+mod send;
 mod service;
 mod socket;
