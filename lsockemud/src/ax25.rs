@@ -98,7 +98,7 @@ impl Socket {
         let Asking { call, uid, reply } = asking;
         let association = self.host.association(uid);
         match self.state.decide(call, association, &self.host.interfaces) {
-            Decision::Reply(replied) => {
+            Decision::Reply(replied) | Decision::ReplyAndListen { reply: replied } => {
                 let _ = reply.send(replied);
             }
             Decision::Hold(hold) => {

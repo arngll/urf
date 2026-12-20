@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroUsize;
 
 use rustix::io::Errno;
@@ -50,6 +50,14 @@ pub(crate) enum Released<E> {
     Last(E),
 }
 
+#[cfg_attr(not(test), expect(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Order(u64);
+
+#[cfg_attr(not(test), expect(dead_code))]
+#[derive(Debug)]
+pub(crate) struct Listeners<L>(BTreeMap<Order, L>);
+
 impl<E> Default for Held<E> {
     fn default() -> Self {
         Self { names: HashMap::new() }
@@ -86,6 +94,27 @@ impl<E> Held<E> {
 
     pub(crate) fn endpoint(&self, name: &Name) -> Option<&E> {
         self.names.get(name).map(|holders| &holders.endpoint)
+    }
+}
+
+impl<L> Default for Listeners<L> {
+    fn default() -> Self {
+        Self(BTreeMap::new())
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+impl<L> Listeners<L> {
+    pub(crate) fn listen(&mut self, order: Order, listener: L) {
+        self.0.insert(order, listener);
+    }
+
+    pub(crate) fn taker(&self) -> Option<(Order, &L)> {
+        self.0.last_key_value().map(|(&order, listener)| (order, listener))
+    }
+
+    pub(crate) fn forget(&mut self, order: Order) {
+        self.0.remove(&order);
     }
 }
 

@@ -3,6 +3,7 @@
 use rustix::io::Errno;
 use urf::codec::station::WireId;
 use urf::types::station;
+use urf::wire::Bounded;
 
 use crate::config::{self, Address, Link};
 
@@ -21,6 +22,7 @@ const NETROM_FLAGS: i16 = libc::IFF_NOARP as i16;
 const ROSE_FLAGS: i16 = libc::IFF_NOARP as i16;
 
 const INT: usize = size_of::<libc::c_int>();
+const SOMAXCONN: u32 = 4096;
 
 const AX25_MTU: i32 = 256;
 const NETROM_MTU: i32 = 236;
@@ -46,6 +48,15 @@ pub(crate) struct Ifreq([u8; Ifreq::SIZE]);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SocketLength(usize);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Backlog(Bounded<0, SOMAXCONN>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Queue {
+    Room,
+    Full,
+}
 
 impl Ioctl {
     pub(crate) fn read(request: u64) -> Result<Self, Errno> {
@@ -129,6 +140,19 @@ impl SocketLength {
 
     pub(crate) fn int(self, value: i32) -> Vec<u8> {
         value.to_ne_bytes()[..self.0].to_vec()
+    }
+}
+
+impl Backlog {
+    const MOST: Bounded<0, SOMAXCONN> = Bounded::new(SOMAXCONN).unwrap();
+
+    pub(crate) fn new(given: i32) -> Self {
+        Self(Bounded::new(given.cast_unsigned()).unwrap_or(Self::MOST))
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn queue(self, waiting: u32) -> Queue {
+        if waiting > self.0.get() { Queue::Full } else { Queue::Room }
     }
 }
 

@@ -6,18 +6,21 @@ use bytes::Bytes;
 use rax25_wire::{Call, Reply};
 use rustix::io::Errno;
 use urf::types::{port, station};
-use urf::wire::ax25::{ClientPid, Dial, Path, Setting};
+use urf::wire::ax25::{Caller, ClientPid, Dial, Path, Setting};
 use urf::wire::{Conflict, Settings};
 
 use super::failed;
 use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
-use crate::linux::SocketLength;
 use crate::linux::ax25::{
     self, Backoff, Circuit, CircuitName, Device, Given, Own, OwnName, Pidincl, Room, SOL_AX25,
     Slot, Sockaddr, SockoptName, Values,
 };
+use crate::linux::{Backlog, Queue, SocketLength};
 use crate::names;
+
+#[cfg_attr(not(test), expect(dead_code))]
+const LEFT_TO_PACKETD: [CircuitName; 2] = [CircuitName::Window, CircuitName::Extseq];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Port {
@@ -52,6 +55,22 @@ pub(crate) enum Decision {
     ReplyAndPlace { reply: Reply, place: Place },
     ReplyAndChange { reply: Reply, setting: Setting },
     ReplyAndDiscard { reply: Reply, count: u32 },
+    ReplyAndListen { reply: Reply },
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Rang {
+    Refuse,
+    Answer(Box<Answer>),
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Answer {
+    pub(crate) settings: Settings<Setting>,
+    pub(crate) socket: Seqpacket,
+    pub(crate) caller: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +122,7 @@ enum State {
     Refused { filler: Filler },
     Established { peer: Peer, filler: Filler },
     Connected { peer: Peer },
+    Listening { backlog: Backlog },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,6 +154,12 @@ enum Mode {
 enum Restart {
     Answered(Decision),
     Place,
+}
+
+impl Mode {
+    fn new(nonblocking: bool) -> Self {
+        if nonblocking { Self::Nonblocking } else { Self::Blocking }
+    }
 }
 
 impl Port {
@@ -177,9 +203,8 @@ impl Seqpacket {
     ) -> Decision {
         match call {
             Call::Bind { address } => self.bind(&address, association, interfaces),
-            Call::Connect { nonblocking: false, address } => self.connect(&address, Mode::Blocking),
-            Call::Connect { nonblocking: true, address } => {
-                self.connect(&address, Mode::Nonblocking)
+            Call::Connect { nonblocking, address } => {
+                self.connect(&address, Mode::new(nonblocking))
             }
             Call::Filled { count } => self.filled(count),
             Call::GetSockName => Decision::Reply(self.getsockname()),
@@ -190,10 +215,9 @@ impl Seqpacket {
             Call::GetSockOpt { level, name, length } => {
                 Decision::Reply(replied(self.getsockopt(level, name, length)))
             }
+            Call::Listen { backlog } => self.listen(Backlog::new(backlog)),
             Call::Ioctl { .. } => refuse(Errno::INVAL),
-            Call::Listen { .. } | Call::Shutdown { .. } | Call::SendTo { .. } => {
-                refuse(Errno::OPNOTSUPP)
-            }
+            Call::Shutdown { .. } | Call::SendTo { .. } => refuse(Errno::OPNOTSUPP),
         }
     }
 
@@ -224,7 +248,8 @@ impl Seqpacket {
             unchanged @ (State::Unconnected
             | State::Refused { .. }
             | State::Established { .. }
-            | State::Connected { .. }) => {
+            | State::Connected { .. }
+            | State::Listening { .. }) => {
                 *state = unchanged;
                 Owed::Nothing
             }
@@ -251,7 +276,8 @@ impl Seqpacket {
             unchanged @ (State::Unconnected
             | State::Refused { .. }
             | State::Established { .. }
-            | State::Connected { .. }) => {
+            | State::Connected { .. }
+            | State::Listening { .. }) => {
                 *state = unchanged;
                 Owed::Nothing
             }
@@ -267,7 +293,8 @@ impl Seqpacket {
             State::Unconnected
             | State::Connecting { .. }
             | State::Refused { .. }
-            | State::Established { filler: Filler::Awaited, .. } => Reading::Nothing,
+            | State::Established { filler: Filler::Awaited, .. }
+            | State::Listening { .. } => Reading::Nothing,
         }
     }
 
@@ -357,7 +384,54 @@ impl Seqpacket {
             | State::Connecting { .. }
             | State::Refused { .. }
             | State::Established { .. }
-            | State::Connected { .. } => refuse(Errno::INVAL),
+            | State::Connected { .. }
+            | State::Listening { .. } => refuse(Errno::INVAL),
+        }
+    }
+
+    fn listen(&mut self, backlog: Backlog) -> Decision {
+        let Link::Bound { state, .. } = &mut self.link else { return refuse(Errno::OPNOTSUPP) };
+        match state {
+            State::Unconnected | State::Refused { filler: Filler::Discarded } => {
+                *state = State::Listening { backlog };
+                Decision::ReplyAndListen { reply: done(Vec::new()) }
+            }
+            State::Connecting { .. }
+            | State::Refused { filler: Filler::Awaited }
+            | State::Established { .. }
+            | State::Connected { .. }
+            | State::Listening { .. } => refuse(Errno::OPNOTSUPP),
+        }
+    }
+
+    fn backlog(&self) -> Option<Backlog> {
+        match &self.link {
+            Link::Bound { state: State::Listening { backlog }, .. } => Some(*backlog),
+            Link::Unbound | Link::Bound { .. } => None,
+        }
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn rang(&self, caller: &Caller, waiting: u32, interfaces: &Interfaces) -> Rang {
+        let Some(backlog) = self.backlog() else { return Rang::Refuse };
+        let Queue::Room = backlog.queue(waiting) else { return Rang::Refuse };
+        let Some(port) = arrived_on(&caller.link.port, interfaces) else { return Rang::Refuse };
+        let Ok(settings) = self.options.answering(self.pid) else { return Rang::Refuse };
+        let socket = self.accepted(caller, port);
+        let caller = Sockaddr::peer(caller.remote, &caller.via).write().to_vec();
+        Rang::Answer(Box::new(Answer { settings, socket, caller }))
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    fn accepted(&self, caller: &Caller, port: Port) -> Self {
+        let peer = Peer { destination: caller.remote, via: caller.via.clone() };
+        Self {
+            pid: self.pid,
+            port: On::Port(port),
+            link: Link::Bound { address: caller.local, state: State::Connected { peer } },
+            options: self.options.clone(),
+            pidincl: self.pidincl,
+            error: None,
         }
     }
 
@@ -480,7 +554,7 @@ impl Seqpacket {
             libc::SO_TYPE => libc::SOCK_SEQPACKET,
             libc::SO_DOMAIN => libc::AF_AX25,
             libc::SO_PROTOCOL => i32::from(u8::from(self.pid)),
-            libc::SO_ACCEPTCONN => 0,
+            libc::SO_ACCEPTCONN => i32::from(self.backlog().is_some()),
             libc::SO_ERROR => self.error.take().map_or(0, Errno::raw_os_error),
             _ => return Err(Errno::NOPROTOOPT),
         };
@@ -498,6 +572,13 @@ impl Options {
         let set = self.set.iter().map(|&name| self.values.get(name).setting());
         Settings::new([Setting::Pid(pid)].into_iter().chain(set).collect())
     }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    fn answering(&self, pid: ClientPid) -> Result<Settings<Setting>, Conflict> {
+        let set = self.set.iter().filter(|name| !LEFT_TO_PACKETD.contains(name));
+        let set = set.map(|&name| self.values.get(name).setting());
+        Settings::new([Setting::Pid(pid)].into_iter().chain(set).collect())
+    }
 }
 
 fn restart(state: &mut State) -> Restart {
@@ -511,7 +592,9 @@ fn restart(state: &mut State) -> Restart {
             *state = State::Unconnected;
             Restart::Answered(refuse(Errno::CONNREFUSED))
         }
-        State::Connected { .. } => Restart::Answered(refuse(Errno::ISCONN)),
+        State::Connected { .. } | State::Listening { .. } => {
+            Restart::Answered(refuse(Errno::ISCONN))
+        }
         State::Unconnected => Restart::Place,
     }
 }
@@ -537,6 +620,11 @@ fn place(
     };
     let from = names::Name { address: from, ports: names::Ports::One(port.name.clone()) };
     Ok(Place { from, dial })
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+fn arrived_on(port: &port::Name, interfaces: &Interfaces) -> Option<Port> {
+    interfaces.iter().filter_map(Port::of).find(|arrived| arrived.name == *port)
 }
 
 fn found(given: &Sockaddr, interfaces: &Interfaces) -> Result<On, Errno> {

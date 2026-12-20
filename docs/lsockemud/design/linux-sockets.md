@@ -523,7 +523,10 @@ kernel took the window from the device and the version from the
 caller's SABM or SABME, so those two are left to packetd.  The new
 socket holds the name as any bound socket does, and the name therefore
 outlives the listening socket for as long as a call accepted from it
-lasts.
+lasts.  A call that arrives on a port that is no interface of
+lsockemud's, which only a socket bound on every port hears, is refused,
+since the socket made for it would have no interface to name in
+`getsockname`.
 
 ### NET/ROM
 
@@ -714,6 +717,9 @@ through which `serve` passes it requests.
   listened for itself, to carry IP.
 * A `read` on a listening socket takes the message `accept` would have
   taken, where the kernel returned `ENOTCONN`.
+* `connect` on a listening socket fails with `EISCONN`, as it does on
+  a listening TCP socket, where the kernel's `connect` stopped
+  listening and placed the call.
 * `SIOCAX25GETINFO` reports 0 for the time left on each timer, for the
   count of retries, for the three sequence numbers and for what waits
   to be read, none of which packet.v1 reports; the kernel's state 2,
@@ -740,7 +746,9 @@ through which `serve` passes it requests.
   change under it.
 * Options that packetd refuses together, a T2 longer than T1 or a
   window above 7 with version 2.0, make the `connect` that carries
-  them fail with `EINVAL`; the kernel took them.  An option never set
+  them fail with `EINVAL`, and a T2 longer than T1 on a listening
+  socket refuses each call that rings it, since lsockemud answers
+  with them; the kernel took them.  An option never set
   reads as the kernel's own default, where the kernel read the value
   its device was configured with, since the port's values are
   packetd's.

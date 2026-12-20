@@ -755,7 +755,7 @@ fn answered(listener: &Seqpacket, port: &str) -> Answer {
     let Rang::Answer(answer) = rang(listener, port, 0) else {
         panic!("the call was refused");
     };
-    answer
+    *answer
 }
 
 #[test]
