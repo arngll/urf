@@ -57,18 +57,18 @@ const DEFAULTS: Values = Values {
     paclen: Paclen(Bounded::new(256).unwrap()),
 };
 
-const NAMES: [(i32, OptionName); 11] = [
-    (AX25_WINDOW, OptionName::Circuit(CircuitName::Window)),
-    (AX25_T1, OptionName::Circuit(CircuitName::T1)),
-    (AX25_N2, OptionName::Circuit(CircuitName::N2)),
-    (AX25_T3, OptionName::Circuit(CircuitName::T3)),
-    (AX25_T2, OptionName::Circuit(CircuitName::T2)),
-    (AX25_BACKOFF, OptionName::Own(OwnName::Backoff)),
-    (AX25_EXTSEQ, OptionName::Circuit(CircuitName::Extseq)),
-    (AX25_PIDINCL, OptionName::Own(OwnName::Pidincl)),
-    (AX25_IDLE, OptionName::Circuit(CircuitName::Idle)),
-    (AX25_PACLEN, OptionName::Circuit(CircuitName::Paclen)),
-    (libc::SO_BINDTODEVICE, OptionName::Own(OwnName::BindToDevice)),
+const NAMES: [(i32, SockoptName); 11] = [
+    (AX25_WINDOW, SockoptName::Circuit(CircuitName::Window)),
+    (AX25_T1, SockoptName::Circuit(CircuitName::T1)),
+    (AX25_N2, SockoptName::Circuit(CircuitName::N2)),
+    (AX25_T3, SockoptName::Circuit(CircuitName::T3)),
+    (AX25_T2, SockoptName::Circuit(CircuitName::T2)),
+    (AX25_BACKOFF, SockoptName::Own(OwnName::Backoff)),
+    (AX25_EXTSEQ, SockoptName::Circuit(CircuitName::Extseq)),
+    (AX25_PIDINCL, SockoptName::Own(OwnName::Pidincl)),
+    (AX25_IDLE, SockoptName::Circuit(CircuitName::Idle)),
+    (AX25_PACLEN, SockoptName::Circuit(CircuitName::Paclen)),
+    (libc::SO_BINDTODEVICE, SockoptName::Own(OwnName::BindToDevice)),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,7 +205,7 @@ fn full(call: [u8; ADDRESS], digipeaters: &[Slot]) -> [u8; FULL] {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OptionName {
+pub(crate) enum SockoptName {
     Circuit(CircuitName),
     Own(OwnName),
 }
@@ -230,7 +230,7 @@ pub(crate) enum OwnName {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Option {
+pub(crate) enum Sockopt {
     Circuit(Circuit),
     Own(Own),
 }
@@ -299,20 +299,20 @@ pub(crate) struct Values {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Room(usize);
 
-impl OptionName {
+impl SockoptName {
     pub(crate) fn read(number: i32) -> Result<Self, Errno> {
         let named = NAMES.iter().find(|(known, _)| *known == number);
         named.map(|&(_, name)| name).ok_or(Errno::NOPROTOOPT)
     }
 }
 
-impl Option {
+impl Sockopt {
     pub(crate) fn read(number: i32, value: &[u8], version: Version) -> Result<Self, Errno> {
         let int = value.first_chunk::<INT>().map(|int| u32::from_ne_bytes(*int));
         let int = int.ok_or(Errno::INVAL)?;
-        match OptionName::read(number)? {
-            OptionName::Circuit(name) => Circuit::new(name, int, version).map(Self::Circuit),
-            OptionName::Own(name) => Own::new(name, int, value).map(Self::Own),
+        match SockoptName::read(number)? {
+            SockoptName::Circuit(name) => Circuit::new(name, int, version).map(Self::Circuit),
+            SockoptName::Own(name) => Own::new(name, int, value).map(Self::Own),
         }
     }
 
@@ -402,7 +402,7 @@ impl Own {
 }
 
 impl Window {
-    fn new(int: u32, version: Version) -> std::option::Option<Self> {
+    fn new(int: u32, version: Version) -> Option<Self> {
         let most = match version {
             Version::V2_0 => WINDOW_MOD8,
             Version::V2_2 => WINDOW_MOD128,
@@ -415,7 +415,7 @@ impl Window {
 }
 
 impl Seconds {
-    fn new(int: u32) -> std::option::Option<Self> {
+    fn new(int: u32) -> Option<Self> {
         NonZeroU32::new(int).map(Self)
     }
 
@@ -425,14 +425,14 @@ impl Seconds {
 }
 
 impl Minutes {
-    fn duration(self) -> std::option::Option<Duration> {
+    fn duration(self) -> Option<Duration> {
         let seconds = u64::from(self.0) * MINUTE;
         (seconds > 0).then(|| Duration::from_secs(seconds))
     }
 }
 
 impl Paclen {
-    fn new(int: u32) -> std::option::Option<Self> {
+    fn new(int: u32) -> Option<Self> {
         if int < PACLEN_LEAST {
             return None;
         }
@@ -534,7 +534,7 @@ pub(crate) fn not_connected(reason: NotConnected) -> Errno {
     }
 }
 
-pub(crate) fn ended(reason: Ended) -> std::option::Option<Errno> {
+pub(crate) fn ended(reason: Ended) -> Option<Errno> {
     match reason {
         Ended::Disconnected | Ended::Shutdown => None,
         Ended::Reset | Ended::FrameReject | Ended::Unknown => Some(Errno::CONNRESET),

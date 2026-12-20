@@ -14,8 +14,8 @@ use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::SocketLength;
 use crate::linux::ax25::{
-    self, Backoff, Circuit, CircuitName, Device, Given, OptionName, Own, OwnName, Pidincl, Room,
-    SOL_AX25, Slot, Sockaddr, Values,
+    self, Backoff, Circuit, CircuitName, Device, Given, Own, OwnName, Pidincl, Room, SOL_AX25,
+    Slot, Sockaddr, SockoptName, Values,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,9 +73,6 @@ pub(crate) enum Written {
     Send(Bytes),
     Dropped,
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Finished;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Seqpacket {
@@ -252,11 +249,6 @@ impl Seqpacket {
         }
     }
 
-    #[expect(clippy::unused_self)]
-    pub(crate) fn ended(self) -> Finished {
-        Finished
-    }
-
     pub(crate) fn written(&self, packet: Bytes) -> Written {
         match (self.pidincl, packet.first()) {
             (Pidincl::Off, _) => Written::Send(packet),
@@ -386,9 +378,9 @@ impl Seqpacket {
         if level != SOL_AX25 {
             return refuse(Errno::NOPROTOOPT);
         }
-        match ax25::Option::read(name, value, self.options.values.version()) {
-            Ok(ax25::Option::Circuit(circuit)) => self.set_circuit(circuit),
-            Ok(ax25::Option::Own(own)) => self.set_own(own, interfaces),
+        match ax25::Sockopt::read(name, value, self.options.values.version()) {
+            Ok(ax25::Sockopt::Circuit(circuit)) => self.set_circuit(circuit),
+            Ok(ax25::Sockopt::Own(own)) => self.set_own(own, interfaces),
             Err(errno) => refuse(errno),
         }
     }
@@ -440,14 +432,14 @@ impl Seqpacket {
 
     fn ax25_option(&self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
         let room = Room::new(length)?;
-        let option = match OptionName::read(name)? {
-            OptionName::Circuit(name) => ax25::Option::Circuit(self.options.values.get(name)),
-            OptionName::Own(OwnName::Backoff) => {
-                ax25::Option::Own(Own::Backoff(self.options.backoff))
+        let option = match SockoptName::read(name)? {
+            SockoptName::Circuit(name) => ax25::Sockopt::Circuit(self.options.values.get(name)),
+            SockoptName::Own(OwnName::Backoff) => {
+                ax25::Sockopt::Own(Own::Backoff(self.options.backoff))
             }
-            OptionName::Own(OwnName::Pidincl) => ax25::Option::Own(Own::Pidincl(self.pidincl)),
-            OptionName::Own(OwnName::BindToDevice) => {
-                ax25::Option::Own(Own::BindToDevice(self.device()))
+            SockoptName::Own(OwnName::Pidincl) => ax25::Sockopt::Own(Own::Pidincl(self.pidincl)),
+            SockoptName::Own(OwnName::BindToDevice) => {
+                ax25::Sockopt::Own(Own::BindToDevice(self.device()))
             }
         };
         Ok(option.write(room))
