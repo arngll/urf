@@ -755,9 +755,11 @@ chose, ipgated writes no ICMP error in this mode: when a station does
 not acknowledge or a call fails, the kernel's own neighbor probing
 finds it out and reports the packets it holds.  So that the kernel's
 probing suits packet radio, ipgated sets the TAP device's own neighbor
-times when the interface starts, as the owner chose: five seconds
-between solicitations, three of them unicast or multicast, and one
-packet held while an address resolves, for IPv4 and IPv6 alike.
+times, as the owner chose: five seconds between solicitations, three
+of them unicast or multicast, and one packet held while an address
+resolves.  It sets them for the one IP version the interface carries,
+before it binds to packetd and, for IPv6, after the MTU is 1280, since
+Linux keeps no IPv6 settings for a device whose MTU is less.
 That is Linux, where every one of those times is the device's own.  On
 FreeBSD, OpenBSD and macOS the IPv4 neighbor times are the system's,
 shared by every interface, and ipgated, which changes nothing but its

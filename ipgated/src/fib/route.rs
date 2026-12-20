@@ -11,7 +11,7 @@ use rustix::net::{AddressFamily, SocketType};
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 
-use super::{Address, Change, Kernel};
+use super::{Address, Change, Family, Kernel};
 use crate::config::Name;
 use crate::fib;
 
@@ -325,8 +325,11 @@ impl Kernel for RouteSocket {
         Ok(())
     }
 
-    async fn pace_neighbors(&self) -> io::Result<()> {
-        neighbors::pace(&self.name).await
+    async fn pace_neighbors(&self, family: Family) -> io::Result<()> {
+        match family {
+            Family::Ipv4 => Ok(()),
+            Family::Ipv6 => neighbors::pace(&self.name).await,
+        }
     }
 }
 

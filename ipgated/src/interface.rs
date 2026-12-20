@@ -137,6 +137,7 @@ trait Services: Send {
 
 trait Version: Copy + Send + Sync + Into<IpAddr> {
     const NOT: Why;
+    const FAMILY: fib::Family;
 
     fn destination(packet: &[u8]) -> Option<Self>;
     fn of(address: IpAddr) -> Option<Self>;
@@ -144,6 +145,7 @@ trait Version: Copy + Send + Sync + Into<IpAddr> {
 
 impl Version for Ipv4Addr {
     const NOT: Why = Why::NotIpv4;
+    const FAMILY: fib::Family = fib::Family::Ipv4;
 
     fn destination(packet: &[u8]) -> Option<Self> {
         urf::codec::ip::parse(packet).ok().map(|header| header.dst)
@@ -159,6 +161,7 @@ impl Version for Ipv4Addr {
 
 impl Version for Ipv6Addr {
     const NOT: Why = Why::NotIpv6;
+    const FAMILY: fib::Family = fib::Family::Ipv6;
 
     fn destination(packet: &[u8]) -> Option<Self> {
         urf::codec::ipv6::parse(packet).ok().map(|packet| packet.dst)
@@ -266,7 +269,7 @@ where
     T: Clock + Send + Sync,
 {
     async fn run(mut self, link: config::Link, channel: Channel) {
-        self.ready().await;
+        self.carrier(false);
         let attaching = urf::packet::Handle::attach(channel);
         let handle = tokio::select! {
             handle = attaching => handle,
@@ -294,6 +297,7 @@ where
         L: Carry,
         F: Future<Output = Result<L, urf::packet::Error>>,
     {
+        self.pace_neighbors(L::Version::FAMILY).await;
         if let Some(mut carrying) = self.retrying(bind).await {
             self.carry(&mut carrying).await;
         }
@@ -407,12 +411,11 @@ where
         carrying.addresses_changed(self).await;
     }
 
-    async fn ready(&mut self) {
-        self.carrier(false);
+    async fn pace_neighbors(&mut self, family: fib::Family) {
         if !self.tap {
             return;
         }
-        if let Err(why) = self.fib.pace_neighbors().await {
+        if let Err(why) = self.fib.pace_neighbors(family).await {
             tracing::warn!("{}: setting the device's neighbor times: {why}", self.name);
         }
     }

@@ -11,12 +11,11 @@ use rtnetlink::packet_route::link::{AfSpecInet6, AfSpecUnspec, In6AddrGenMode, L
 use rtnetlink::packet_route::route::{RouteAddress, RouteAttribute, RouteMessage};
 use rtnetlink::{LinkUnspec, MulticastGroup, RouteMessageBuilder};
 
-use super::{Address, Change, Kernel};
+use super::{Address, Change, Family, Kernel};
 use crate::config::Name;
 use crate::fib;
 
 const LINK_LOCAL_PREFIX: u8 = 64;
-const FAMILIES: [&str; 2] = ["ipv4", "ipv6"];
 const PACE: [(&str, &str); 4] = [
     ("retrans_time_ms", "5000"),
     ("ucast_solicit", "3"),
@@ -97,12 +96,14 @@ impl Kernel for Netlink {
             .collect())
     }
 
-    async fn pace_neighbors(&self) -> io::Result<()> {
-        for family in FAMILIES {
-            for (setting, value) in PACE {
-                let path = format!("/proc/sys/net/{family}/neigh/{}/{setting}", self.name);
-                tokio::fs::write(path, value).await?;
-            }
+    async fn pace_neighbors(&self, family: Family) -> io::Result<()> {
+        let family = match family {
+            Family::Ipv4 => "ipv4",
+            Family::Ipv6 => "ipv6",
+        };
+        for (setting, value) in PACE {
+            let path = format!("/proc/sys/net/{family}/neigh/{}/{setting}", self.name);
+            tokio::fs::write(path, value).await?;
         }
         Ok(())
     }
