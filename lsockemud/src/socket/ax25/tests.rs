@@ -1,0 +1,689 @@
+// SPDX-License-Identifier: ISC
+
+use std::time::Duration;
+
+use bytes::Bytes;
+use rax25_wire::{Call, Reply};
+use rustix::io::Errno;
+use urf::types::port;
+use urf::types::station::testing::id;
+use urf::wire::ax25::{ClientPid, Path, Setting, Version};
+use urf::wire::{Bounded, Settings};
+
+use super::*;
+use crate::config;
+use crate::testing::{interfaces, sockaddr_ax25};
+
+const KZ2X_1: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];
+const KZ2X_1_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62];
+const KZ2X_2: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x04];
+const KZ2X_2_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x64];
+const KZ2X_7: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x0e];
+const KZ2X_7_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x6e];
+const N0CALL: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x00];
+const N0CALL_WRITTEN: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x60];
+const G4KLX: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x00];
+const G4KLX_WRITTEN: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x60];
+const NULL: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
+
+const SOL_SOCKET: i32 = 1;
+const SOL_AX25_LEVEL: i32 = 257;
+const SO_TYPE: i32 = 3;
+const SO_ERROR: i32 = 4;
+const SO_RCVBUF: i32 = 8;
+const SO_BINDTODEVICE: i32 = 25;
+const SO_ACCEPTCONN: i32 = 30;
+const SO_PROTOCOL: i32 = 38;
+const SO_DOMAIN: i32 = 39;
+
+fn text() -> Seqpacket {
+    Seqpacket::new(ClientPid::TEXT)
+}
+
+fn decide(socket: &mut Seqpacket, call: Call) -> Decision {
+    socket.decide(call, None, &interfaces())
+}
+
+fn refused(errno: Errno) -> Decision {
+    Decision::Reply(Reply::Failed { errno: errno.raw_os_error() })
+}
+
+fn done(data: &[u8]) -> Decision {
+    Decision::Reply(Reply::Done { result: 0, data: data.to_vec() })
+}
+
+fn bind(octets: Vec<u8>) -> Call {
+    Call::Bind { address: octets }
+}
+
+fn connect(octets: Vec<u8>) -> Call {
+    Call::Connect { nonblocking: false, address: octets }
+}
+
+fn connect_nonblocking(octets: Vec<u8>) -> Call {
+    Call::Connect { nonblocking: true, address: octets }
+}
+
+fn setsockopt(name: i32, value: &[u8]) -> Call {
+    Call::SetSockOpt { level: SOL_AX25_LEVEL, name, value: value.to_vec() }
+}
+
+fn getsockopt(level: i32, name: i32, length: u32) -> Call {
+    Call::GetSockOpt { level, name, length }
+}
+
+fn int(value: u32) -> [u8; 4] {
+    value.to_le_bytes()
+}
+
+fn short(call: [u8; 7]) -> Vec<u8> {
+    [&[0x03, 0x00][..], &call, &[0, 0, 0, 0, 0, 0, 0]].concat()
+}
+
+fn port(interface: &str, name: &str, address: &str) -> Port {
+    Port {
+        interface: config::Name::new(interface).unwrap(),
+        name: port::Name::parse(name).unwrap(),
+        id: id(address),
+    }
+}
+
+fn vhf() -> Port {
+    port("ax0", "vhf", "KZ2X-1")
+}
+
+fn hf() -> Port {
+    port("ax1", "hf", "KZ2X-2")
+}
+
+fn hold(address: &str, on: On) -> Decision {
+    Decision::Ask(Ask::Hold(Hold { address: id(address), on }))
+}
+
+fn bound(address: &str, on: On) -> Seqpacket {
+    let mut socket = text();
+    assert_eq!(
+        socket.bound(Hold { address: id(address), on }),
+        Reply::Done { result: 0, data: Vec::new() }
+    );
+    socket
+}
+
+fn bound_on_vhf() -> Seqpacket {
+    bound("KZ2X-7", On::Port(vhf()))
+}
+
+fn to_n0call() -> Vec<u8> {
+    sockaddr_ax25(N0CALL, 1, &[G4KLX])
+}
+
+fn place(settings: Vec<Setting>) -> Place {
+    Place {
+        destination: id("N0CALL"),
+        via: Path::new(vec![id("G4KLX")]).unwrap(),
+        port: port::Name::parse("vhf").unwrap(),
+        pid: ClientPid::TEXT,
+        settings: Settings::new(settings).unwrap(),
+    }
+}
+
+fn placing(settings: Vec<Setting>) -> Decision {
+    Decision::Ask(Ask::Place(place(settings)))
+}
+
+fn connected() -> Seqpacket {
+    let mut socket = bound_on_vhf();
+    assert_eq!(decide(&mut socket, connect(to_n0call())), placing(Vec::new()));
+    assert_eq!(socket.connected(), Owed::Reply(Reply::Done { result: 0, data: Vec::new() }));
+    socket
+}
+
+fn so_error(socket: &mut Seqpacket) -> Decision {
+    decide(socket, getsockopt(SOL_SOCKET, SO_ERROR, 4))
+}
+
+#[test]
+fn bind_to_a_ports_own_address_holds_it_on_that_port() {
+    let decided = decide(&mut text(), bind(short(KZ2X_1)));
+    assert_eq!(decided, hold("KZ2X-1", On::Port(vhf())));
+    let decided = decide(&mut text(), bind(sockaddr_ax25(KZ2X_2, 0, &[])));
+    assert_eq!(decided, hold("KZ2X-2", On::Port(hf())));
+}
+
+#[test]
+fn bind_with_a_ports_address_in_the_only_digipeater_slot_holds_the_address_on_that_port() {
+    let decided = decide(&mut text(), bind(sockaddr_ax25(KZ2X_7, 1, &[KZ2X_2])));
+    assert_eq!(decided, hold("KZ2X-7", On::Port(hf())));
+}
+
+#[test]
+fn bind_with_the_null_address_in_the_only_digipeater_slot_holds_the_address_on_every_port() {
+    let decided = decide(&mut text(), bind(sockaddr_ax25(KZ2X_7, 1, &[NULL])));
+    assert_eq!(decided, hold("KZ2X-7", On::EveryPort));
+}
+
+#[test]
+fn bind_with_two_digipeaters_finds_the_port_by_the_address_given() {
+    let decided = decide(&mut text(), bind(sockaddr_ax25(KZ2X_1, 2, &[KZ2X_2, NULL])));
+    assert_eq!(decided, hold("KZ2X-1", On::Port(vhf())));
+}
+
+#[test]
+fn bind_to_an_address_that_is_no_ports_is_eaddrnotavail() {
+    assert_eq!(decide(&mut text(), bind(short(G4KLX))), refused(Errno::ADDRNOTAVAIL));
+    let slot = sockaddr_ax25(KZ2X_7, 1, &[G4KLX]);
+    assert_eq!(decide(&mut text(), bind(slot)), refused(Errno::ADDRNOTAVAIL));
+}
+
+#[test]
+fn bind_holds_the_users_association_and_finds_the_port_by_the_address_given() {
+    let interfaces = interfaces();
+    let association = Some(id("KZ2X-3"));
+    let decided = text().decide(bind(short(KZ2X_1)), association, &interfaces);
+    assert_eq!(decided, hold("KZ2X-3", On::Port(vhf())));
+    let decided = text().decide(bind(sockaddr_ax25(G4KLX, 1, &[KZ2X_2])), association, &interfaces);
+    assert_eq!(decided, hold("KZ2X-3", On::Port(hf())));
+    let decided = text().decide(bind(short(G4KLX)), Some(id("KZ2X-1")), &interfaces);
+    assert_eq!(decided, refused(Errno::ADDRNOTAVAIL));
+}
+
+#[test]
+fn bind_after_so_bindtodevice_holds_the_address_on_that_device() {
+    let mut socket = text();
+    assert_eq!(decide(&mut socket, setsockopt(SO_BINDTODEVICE, b"ax1\0")), done(&[]));
+    assert_eq!(decide(&mut socket, bind(short(G4KLX))), hold("G4KLX", On::Port(hf())));
+}
+
+#[test]
+fn bind_of_a_malformed_address_is_einval() {
+    assert_eq!(decide(&mut text(), bind(short(KZ2X_1)[..15].to_vec())), refused(Errno::INVAL));
+    let mut netrom = short(KZ2X_1);
+    netrom[0] = 6;
+    assert_eq!(decide(&mut text(), bind(netrom)), refused(Errno::INVAL));
+}
+
+#[test]
+fn a_second_bind_is_einval() {
+    let mut socket = bound_on_vhf();
+    assert_eq!(decide(&mut socket, bind(short(KZ2X_1))), refused(Errno::INVAL));
+}
+
+#[test]
+fn connect_on_an_unbound_socket_is_einval() {
+    assert_eq!(decide(&mut text(), connect(to_n0call())), refused(Errno::INVAL));
+}
+
+#[test]
+fn connect_on_a_socket_bound_on_every_port_is_ehostunreach() {
+    let mut socket = bound("KZ2X-7", On::EveryPort);
+    assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::HOSTUNREACH));
+}
+
+#[test]
+fn connect_places_a_call_by_its_digipeaters_on_the_sockets_port_under_its_pid() {
+    let mut socket = bound("KZ2X-7", On::Port(hf()));
+    let decided = decide(&mut socket, connect(sockaddr_ax25(N0CALL, 2, &[G4KLX, KZ2X_1])));
+    let expected = Place {
+        destination: id("N0CALL"),
+        via: Path::new(vec![id("G4KLX"), id("KZ2X-1")]).unwrap(),
+        port: port::Name::parse("hf").unwrap(),
+        pid: ClientPid::TEXT,
+        settings: Settings::default(),
+    };
+    assert_eq!(decided, Decision::Ask(Ask::Place(expected)));
+}
+
+#[test]
+fn a_connect_of_sixteen_octets_places_a_call_with_no_digipeaters() {
+    let pid = ClientPid::try_from(0x06).unwrap();
+    let mut socket = Seqpacket::new(pid);
+    socket.bound(Hold { address: id("KZ2X-7"), on: On::Port(vhf()) });
+    let expected = Place {
+        destination: id("N0CALL"),
+        via: Path::DIRECT,
+        port: port::Name::parse("vhf").unwrap(),
+        pid,
+        settings: Settings::default(),
+    };
+    assert_eq!(decide(&mut socket, connect(short(N0CALL))), Decision::Ask(Ask::Place(expected)));
+}
+
+#[test]
+fn connect_through_the_null_address_is_einval() {
+    let mut socket = bound_on_vhf();
+    let through_null = sockaddr_ax25(N0CALL, 1, &[NULL]);
+    assert_eq!(decide(&mut socket, connect(through_null)), refused(Errno::INVAL));
+}
+
+#[test]
+fn a_blocking_connect_is_answered_when_the_call_connects() {
+    let mut socket = connected();
+    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
+}
+
+#[test]
+fn a_blocking_connect_that_fails_is_answered_with_the_errno_and_leaves_the_socket_bound() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect(to_n0call()));
+    let failed = Reply::Failed { errno: Errno::TIMEDOUT.raw_os_error() };
+    assert_eq!(socket.failed(Errno::TIMEDOUT), Owed::Reply(failed));
+    assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
+    assert_eq!(decide(&mut socket, Call::GetPeerName), refused(Errno::NOTCONN));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), placing(Vec::new()));
+}
+
+#[test]
+fn a_nonblocking_connect_is_fill_then_einprogress_and_the_outcome_discards_the_filler() {
+    let mut socket = bound_on_vhf();
+    let decided = decide(&mut socket, connect_nonblocking(to_n0call()));
+    assert_eq!(
+        decided,
+        Decision::ReplyAndAsk { reply: Reply::Fill, ask: Ask::Place(place(Vec::new())) }
+    );
+    assert_eq!(decide(&mut socket, Call::Filled { count: 3 }), refused(Errno::INPROGRESS));
+    assert_eq!(socket.connected(), Owed::Discard { count: 3 });
+    assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), done(&[]));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::ISCONN));
+}
+
+#[test]
+fn a_nonblocking_connect_that_fails_leaves_its_errno_for_so_error_to_read_once() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect_nonblocking(to_n0call()));
+    decide(&mut socket, Call::Filled { count: 2 });
+    assert_eq!(socket.failed(Errno::TIMEDOUT), Owed::Discard { count: 2 });
+    assert_eq!(so_error(&mut socket), done(&[110, 0, 0, 0]));
+    assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
+}
+
+#[test]
+fn a_connect_after_a_nonblocking_connect_failed_is_econnrefused_and_then_places_a_call() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect_nonblocking(to_n0call()));
+    decide(&mut socket, Call::Filled { count: 2 });
+    socket.failed(Errno::TIMEDOUT);
+    assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::CONNREFUSED));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), placing(Vec::new()));
+}
+
+#[test]
+fn an_outcome_before_filled_leaves_the_filler_for_filled_to_discard() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect_nonblocking(to_n0call()));
+    assert_eq!(socket.connected(), Owed::Nothing);
+    let decided = decide(&mut socket, Call::Filled { count: 4 });
+    let einprogress = Reply::Failed { errno: Errno::INPROGRESS.raw_os_error() };
+    assert_eq!(decided, Decision::ReplyAndDiscard { reply: einprogress, count: 4 });
+    assert_eq!(decide(&mut socket, connect(to_n0call())), done(&[]));
+}
+
+#[test]
+fn a_failure_before_filled_leaves_the_filler_for_filled_to_discard() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect_nonblocking(to_n0call()));
+    assert_eq!(socket.failed(Errno::CONNREFUSED), Owed::Nothing);
+    let decided = decide(&mut socket, Call::Filled { count: 1 });
+    let einprogress = Reply::Failed { errno: Errno::INPROGRESS.raw_os_error() };
+    assert_eq!(decided, Decision::ReplyAndDiscard { reply: einprogress, count: 1 });
+    assert_eq!(so_error(&mut socket), done(&[111, 0, 0, 0]));
+}
+
+#[test]
+fn filled_when_no_filler_is_awaited_is_einval() {
+    assert_eq!(decide(&mut bound_on_vhf(), Call::Filled { count: 1 }), refused(Errno::INVAL));
+    assert_eq!(decide(&mut connected(), Call::Filled { count: 1 }), refused(Errno::INVAL));
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect(to_n0call()));
+    assert_eq!(decide(&mut socket, Call::Filled { count: 1 }), refused(Errno::INVAL));
+}
+
+#[test]
+fn a_connect_while_one_is_in_progress_is_einprogress() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect(to_n0call()));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::INPROGRESS));
+    assert_eq!(decide(&mut socket, connect_nonblocking(to_n0call())), refused(Errno::INPROGRESS));
+}
+
+#[test]
+fn a_connect_while_one_is_in_progress_looks_only_at_the_length_and_family_first() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect(to_n0call()));
+    let nine = sockaddr_ax25(N0CALL, 9, &[]);
+    assert_eq!(decide(&mut socket, connect(nine)), refused(Errno::INPROGRESS));
+    assert_eq!(decide(&mut socket, connect(short(N0CALL)[..15].to_vec())), refused(Errno::INVAL));
+}
+
+#[test]
+fn a_connect_after_a_blocking_connect_connected_is_eisconn() {
+    assert_eq!(decide(&mut connected(), connect(to_n0call())), refused(Errno::ISCONN));
+}
+
+#[test]
+fn a_connect_carries_the_settings_each_option_set_gives() {
+    let mut socket = bound_on_vhf();
+    let options: [(i32, u32); 8] =
+        [(7, 1), (1, 32), (2, 5), (5, 2), (4, 60), (3, 12), (9, 3), (10, 128)];
+    for (name, value) in options {
+        assert_eq!(decide(&mut socket, setsockopt(name, &int(value))), done(&[]), "{name}");
+    }
+    let settings = vec![
+        Setting::Window(Bounded::new(32).unwrap()),
+        Setting::T1(Duration::from_secs(5)),
+        Setting::T2(Duration::from_secs(2)),
+        Setting::T3(Some(Duration::from_secs(60))),
+        Setting::N2(Bounded::new(12).unwrap()),
+        Setting::Idle(Some(Duration::from_secs(180))),
+        Setting::Version(Version::V2_2),
+        Setting::Paclen(Bounded::new(128).unwrap()),
+    ];
+    assert_eq!(decide(&mut socket, connect(to_n0call())), placing(settings));
+}
+
+#[test]
+fn an_option_set_again_carries_its_last_value_and_the_sockets_own_options_carry_none() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, setsockopt(2, &int(5)));
+    decide(&mut socket, setsockopt(9, &int(1)));
+    decide(&mut socket, setsockopt(2, &int(20)));
+    decide(&mut socket, setsockopt(9, &int(0)));
+    decide(&mut socket, setsockopt(6, &int(2)));
+    decide(&mut socket, setsockopt(8, &int(1)));
+    let settings = vec![Setting::T1(Duration::from_secs(20)), Setting::Idle(None)];
+    assert_eq!(decide(&mut socket, connect(to_n0call())), placing(settings));
+}
+
+#[test]
+fn settings_that_conflict_are_einval_at_connect() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, setsockopt(2, &int(2)));
+    decide(&mut socket, setsockopt(5, &int(3)));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::INVAL));
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, setsockopt(7, &int(1)));
+    decide(&mut socket, setsockopt(1, &int(8)));
+    decide(&mut socket, setsockopt(7, &int(0)));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::INVAL));
+}
+
+#[test]
+fn a_bind_that_finds_its_port_puts_the_options_back_to_their_defaults() {
+    let mut socket = text();
+    decide(&mut socket, setsockopt(2, &int(5)));
+    decide(&mut socket, setsockopt(6, &int(2)));
+    decide(&mut socket, setsockopt(8, &int(1)));
+    socket.bound(Hold { address: id("KZ2X-7"), on: On::Port(vhf()) });
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 2, 4)), done(&[10, 0, 0, 0]));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 6, 4)), done(&[1, 0, 0, 0]));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 8, 4)), done(&[1, 0, 0, 0]));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), placing(Vec::new()));
+}
+
+#[test]
+fn a_bind_on_every_port_keeps_the_options() {
+    let mut socket = text();
+    decide(&mut socket, setsockopt(2, &int(5)));
+    socket.bound(Hold { address: id("KZ2X-7"), on: On::EveryPort });
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 2, 4)), done(&[5, 0, 0, 0]));
+}
+
+#[test]
+fn so_bindtodevice_puts_the_options_back_and_a_bind_after_it_keeps_them() {
+    let mut socket = text();
+    decide(&mut socket, setsockopt(2, &int(5)));
+    decide(&mut socket, setsockopt(SO_BINDTODEVICE, b"ax0\0"));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 2, 4)), done(&[10, 0, 0, 0]));
+    decide(&mut socket, setsockopt(2, &int(7)));
+    let Decision::Ask(Ask::Hold(held)) = decide(&mut socket, bind(short(G4KLX))) else {
+        panic!("bind after SO_BINDTODEVICE holds a name");
+    };
+    socket.bound(held);
+    let settings = vec![Setting::T1(Duration::from_secs(7))];
+    assert_eq!(decide(&mut socket, connect(to_n0call())), placing(settings));
+}
+
+#[test]
+fn so_bindtodevice_to_the_device_already_set_keeps_the_options() {
+    let mut socket = text();
+    decide(&mut socket, setsockopt(SO_BINDTODEVICE, b"ax0\0"));
+    decide(&mut socket, setsockopt(2, &int(5)));
+    decide(&mut socket, setsockopt(SO_BINDTODEVICE, b"ax0\0"));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 2, 4)), done(&[5, 0, 0, 0]));
+}
+
+#[test]
+fn getsockname_of_an_unbound_socket_is_a_call_of_zeros_and_its_device_or_the_null_address() {
+    let mut socket = text();
+    let expected = sockaddr_ax25([0; 7], 1, &[NULL]);
+    assert_eq!(decide(&mut socket, Call::GetSockName), done(&expected));
+    decide(&mut socket, setsockopt(SO_BINDTODEVICE, b"ax0\0"));
+    let expected = sockaddr_ax25([0; 7], 1, &[KZ2X_1_WRITTEN]);
+    assert_eq!(decide(&mut socket, Call::GetSockName), done(&expected));
+}
+
+#[test]
+fn getsockname_is_the_address_bound_and_its_ports_address_or_the_null_address() {
+    let expected = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[KZ2X_2_WRITTEN]);
+    let mut on_hf = bound("KZ2X-7", On::Port(hf()));
+    assert_eq!(decide(&mut on_hf, Call::GetSockName), done(&expected));
+    let expected = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[NULL]);
+    let mut everywhere = bound("KZ2X-7", On::EveryPort);
+    assert_eq!(decide(&mut everywhere, Call::GetSockName), done(&expected));
+}
+
+#[test]
+fn getpeername_is_enotconn_until_the_call_connects() {
+    assert_eq!(decide(&mut text(), Call::GetPeerName), refused(Errno::NOTCONN));
+    let mut socket = bound_on_vhf();
+    assert_eq!(decide(&mut socket, Call::GetPeerName), refused(Errno::NOTCONN));
+    decide(&mut socket, connect_nonblocking(to_n0call()));
+    assert_eq!(decide(&mut socket, Call::GetPeerName), refused(Errno::NOTCONN));
+    socket.connected();
+    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
+}
+
+#[test]
+fn each_option_set_reads_back_as_it_was_set() {
+    let mut socket = text();
+    let options: [(i32, u32); 10] =
+        [(7, 1), (1, 32), (2, 5), (5, 2), (4, 60), (3, 12), (9, 3), (10, 128), (6, 2), (8, 1)];
+    for (name, value) in options {
+        decide(&mut socket, setsockopt(name, &int(value)));
+        let read = decide(&mut socket, getsockopt(SOL_AX25_LEVEL, name, 4));
+        assert_eq!(read, done(&int(value)), "{name}");
+    }
+}
+
+#[test]
+fn an_option_never_set_reads_as_the_kernels_default() {
+    let cases: [(i32, &[u8]); 11] = [
+        (1, &[2, 0, 0, 0]),
+        (2, &[10, 0, 0, 0]),
+        (3, &[10, 0, 0, 0]),
+        (4, &[0x2c, 0x01, 0, 0]),
+        (5, &[3, 0, 0, 0]),
+        (6, &[1, 0, 0, 0]),
+        (7, &[0, 0, 0, 0]),
+        (8, &[0, 0, 0, 0]),
+        (9, &[0, 0, 0, 0]),
+        (10, &[0, 1, 0, 0]),
+        (SO_BINDTODEVICE, b"\0"),
+    ];
+    let mut socket = text();
+    for (name, octets) in cases {
+        assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, name, 16)), done(octets));
+    }
+}
+
+#[test]
+fn so_bindtodevice_reads_back_as_the_interfaces_name() {
+    let mut socket = text();
+    decide(&mut socket, setsockopt(SO_BINDTODEVICE, b"ax1\0"));
+    assert_eq!(
+        decide(&mut socket, getsockopt(SOL_AX25_LEVEL, SO_BINDTODEVICE, 16)),
+        done(b"ax1\0")
+    );
+    let mut on_vhf = bound_on_vhf();
+    assert_eq!(
+        decide(&mut on_vhf, getsockopt(SOL_AX25_LEVEL, SO_BINDTODEVICE, 16)),
+        done(b"ax0\0")
+    );
+}
+
+#[test]
+fn ax25_window_above_7_needs_extended_sequence_numbers() {
+    let mut socket = text();
+    assert_eq!(decide(&mut socket, setsockopt(1, &int(8))), refused(Errno::INVAL));
+    decide(&mut socket, setsockopt(7, &int(1)));
+    assert_eq!(decide(&mut socket, setsockopt(1, &int(8))), done(&[]));
+}
+
+#[test]
+fn a_setting_of_a_circuit_set_on_a_connected_socket_is_also_changed_at_packetd() {
+    let mut socket = connected();
+    let decided = decide(&mut socket, setsockopt(2, &int(5)));
+    let change = Ask::Change(Setting::T1(Duration::from_secs(5)));
+    let reply = Reply::Done { result: 0, data: Vec::new() };
+    assert_eq!(decided, Decision::ReplyAndAsk { reply, ask: change });
+    assert_eq!(decide(&mut socket, setsockopt(6, &int(0))), done(&[]));
+    assert_eq!(decide(&mut socket, setsockopt(8, &int(1))), done(&[]));
+}
+
+#[test]
+fn setsockopt_at_another_level_is_enoprotoopt() {
+    for level in [SOL_SOCKET, 0, 6, 258] {
+        let call = Call::SetSockOpt { level, name: 2, value: int(5).to_vec() };
+        assert_eq!(decide(&mut text(), call), refused(Errno::NOPROTOOPT), "{level}");
+    }
+}
+
+#[test]
+fn setsockopt_carries_the_options_errno() {
+    assert_eq!(decide(&mut text(), setsockopt(2, &int(0))), refused(Errno::INVAL));
+    assert_eq!(decide(&mut text(), setsockopt(2, &[5, 0])), refused(Errno::INVAL));
+    assert_eq!(decide(&mut text(), setsockopt(12, &int(1))), refused(Errno::NOPROTOOPT));
+}
+
+#[test]
+fn so_bindtodevice_to_a_name_that_is_no_ax25_interface_is_enodev() {
+    for name in [&b"ax2\0"[..], b"nr0\0", b"rose0\0", b"\0\0\0\0", b"\xff\xfe\xfd\0"] {
+        let decided = decide(&mut text(), setsockopt(SO_BINDTODEVICE, name));
+        assert_eq!(decided, refused(Errno::NODEV), "{name:?}");
+    }
+}
+
+#[test]
+fn so_bindtodevice_on_a_bound_or_connecting_socket_is_eaddrnotavail() {
+    let mut socket = bound_on_vhf();
+    let decided = decide(&mut socket, setsockopt(SO_BINDTODEVICE, b"ax1\0"));
+    assert_eq!(decided, refused(Errno::ADDRNOTAVAIL));
+    decide(&mut socket, connect(to_n0call()));
+    let decided = decide(&mut socket, setsockopt(SO_BINDTODEVICE, b"nowhere\0"));
+    assert_eq!(decided, refused(Errno::ADDRNOTAVAIL));
+}
+
+#[test]
+fn getsockopt_at_sol_ax25_writes_what_room_it_is_given() {
+    let mut socket = text();
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 10, 2)), done(&[0, 1]));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 10, 0)), refused(Errno::FAULT));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 99, 0)), refused(Errno::FAULT));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 12, 4)), refused(Errno::NOPROTOOPT));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 99, 4)), refused(Errno::NOPROTOOPT));
+}
+
+#[test]
+fn getsockopt_at_sol_socket_answers_the_five_options_the_pair_cannot() {
+    let mut socket = text();
+    let cases: [(i32, [u8; 4]); 5] = [
+        (SO_TYPE, [5, 0, 0, 0]),
+        (SO_DOMAIN, [3, 0, 0, 0]),
+        (SO_PROTOCOL, [0xf0, 0, 0, 0]),
+        (SO_ACCEPTCONN, [0, 0, 0, 0]),
+        (SO_ERROR, [0, 0, 0, 0]),
+    ];
+    for (name, octets) in cases {
+        assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, name, 4)), done(&octets), "{name}");
+    }
+    assert_eq!(
+        decide(&mut socket, getsockopt(SOL_SOCKET, SO_RCVBUF, 4)),
+        refused(Errno::NOPROTOOPT)
+    );
+}
+
+#[test]
+fn getsockopt_at_sol_socket_writes_at_most_an_int_and_refuses_a_negative_length() {
+    let mut socket = text();
+    assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_TYPE, 2)), done(&[5, 0]));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_TYPE, 0)), done(&[]));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_TYPE, 64)), done(&[5, 0, 0, 0]));
+    let negative = getsockopt(SOL_SOCKET, SO_TYPE, 0x8000_0000);
+    assert_eq!(decide(&mut socket, negative), refused(Errno::INVAL));
+}
+
+#[test]
+fn so_error_with_a_negative_length_leaves_the_error() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect_nonblocking(to_n0call()));
+    decide(&mut socket, Call::Filled { count: 1 });
+    socket.failed(Errno::NETUNREACH);
+    let negative = getsockopt(SOL_SOCKET, SO_ERROR, u32::MAX);
+    assert_eq!(decide(&mut socket, negative), refused(Errno::INVAL));
+    assert_eq!(so_error(&mut socket), done(&[101, 0, 0, 0]));
+}
+
+#[test]
+fn getsockopt_at_another_level_is_enoprotoopt() {
+    for level in [0, 6, 258] {
+        assert_eq!(decide(&mut text(), getsockopt(level, 2, 4)), refused(Errno::NOPROTOOPT));
+    }
+}
+
+#[test]
+fn listen_sendto_and_shutdown_are_eopnotsupp_and_an_ioctl_is_einval() {
+    let mut socket = bound_on_vhf();
+    let unsupported = [
+        Call::Listen { backlog: 5 },
+        Call::Shutdown { how: 2 },
+        Call::SendTo { flags: 0, address: short(N0CALL), payload: b"hi".to_vec() },
+    ];
+    for call in unsupported {
+        assert_eq!(decide(&mut socket, call), refused(Errno::OPNOTSUPP));
+    }
+    let ioctl = Call::Ioctl { request: 0x89ed, argument: Vec::new() };
+    assert_eq!(decide(&mut socket, ioctl), refused(Errno::INVAL));
+}
+
+#[test]
+fn without_pidincl_packets_pass_as_they_are() {
+    let socket = connected();
+    let written = Bytes::from_static(b"\xcchi");
+    assert_eq!(socket.written(written.clone()), Written::Send(written));
+    assert_eq!(socket.received(Bytes::from_static(b"hi")), Bytes::from_static(b"hi"));
+}
+
+#[test]
+fn with_pidincl_a_packet_written_loses_its_pid_and_is_dropped_under_another() {
+    let mut socket = connected();
+    decide(&mut socket, setsockopt(8, &int(1)));
+    let sent = socket.written(Bytes::from_static(b"\xf0hi"));
+    assert_eq!(sent, Written::Send(Bytes::from_static(b"hi")));
+    assert_eq!(socket.written(Bytes::from_static(b"\xcchi")), Written::Dropped);
+    assert_eq!(socket.written(Bytes::new()), Written::Dropped);
+}
+
+#[test]
+fn with_pidincl_a_packet_received_gains_the_pid_in_front() {
+    let mut socket = connected();
+    decide(&mut socket, setsockopt(8, &int(1)));
+    assert_eq!(socket.received(Bytes::from_static(b"hi")), Bytes::from_static(b"\xf0hi"));
+    assert_eq!(socket.received(Bytes::new()), Bytes::from_static(b"\xf0"));
+}
+
+#[test]
+fn a_socket_whose_circuit_ends_is_finished() {
+    assert_eq!(connected().ended(), Finished);
+}

@@ -3,6 +3,7 @@
 use rax25_wire::{Call, Family, Kind, Owner, Reply};
 use rustix::io::Errno;
 
+mod ax25;
 mod handle;
 mod table;
 

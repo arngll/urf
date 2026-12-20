@@ -25,6 +25,13 @@ interface "rose0" { rose { address "3100123456"; }; }
 interface "ax1" { ax25 { port "hf"; id "KZ2X-2"; }; }
 "#;
 
+pub(crate) fn sockaddr_ax25(call: [u8; 7], count: i32, slots: &[[u8; 7]]) -> Vec<u8> {
+    let mut octets = [&[0x03, 0x00][..], &call, &[0, 0, 0], &count.to_le_bytes()].concat();
+    octets.extend(slots.iter().flatten());
+    octets.resize(72, 0);
+    octets
+}
+
 pub(crate) fn interfaces() -> Interfaces {
     Interfaces::new(Config::parse(CONFIG).unwrap().interfaces)
 }

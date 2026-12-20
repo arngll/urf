@@ -14,6 +14,7 @@ use urf::wire::ax25::{Ended, NotConnected, Setting, Version};
 use urf::wire::{Bounded, Local, Malformed, status};
 
 use super::*;
+use crate::testing::sockaddr_ax25 as full;
 
 const AX25_FAMILY: [u8; 2] = [0x03, 0x00];
 const PADDING: [u8; 3] = [0, 0, 0];
@@ -26,17 +27,6 @@ const N0CALL_15: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x1e];
 const N0CALL_WRITTEN: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x60];
 const SPACES: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
 const SO_BINDTODEVICE_NUMBER: i32 = 25;
-
-fn digis(count: i32) -> [u8; 4] {
-    count.to_le_bytes()
-}
-
-fn full(call: [u8; 7], count: i32, slots: &[[u8; 7]]) -> Vec<u8> {
-    let mut octets = [&AX25_FAMILY[..], &call, &PADDING, &digis(count)].concat();
-    octets.extend(slots.iter().flatten());
-    octets.resize(72, 0);
-    octets
-}
 
 fn sockaddr(address: &str, digipeaters: &[Slot]) -> Sockaddr {
     Sockaddr { address: id(address), digipeaters: digipeaters.to_vec() }

@@ -2,6 +2,7 @@
 
 use rax25_wire::{Call, Family, Kind, Reply};
 use rustix::io::Errno;
+use urf::wire::ax25::ClientPid;
 
 use super::*;
 
@@ -24,18 +25,26 @@ const ETH_P_AX25: i32 = 0x0200;
 const ETH_P_ALL: i32 = 0x0300;
 const ETH_P_IP: i32 = 0x0008;
 
-fn ax25(kind: Kind, pid: u8) -> Socket {
-    Socket { family: Family::Ax25, kind, protocol: Some(Protocol::Pid(pid)) }
+fn seqpacket(pid: u8) -> Socket {
+    Socket::Ax25(Ax25::Seqpacket(ax25::Seqpacket::new(ClientPid::try_from(pid).unwrap())))
+}
+
+fn dgram(pid: u8) -> Socket {
+    Socket::Ax25(Ax25::Dgram { pid })
+}
+
+fn raw(pid: u8) -> Socket {
+    Socket::Ax25(Ax25::Raw { pid })
 }
 
 fn packet(kind: Kind, frames: Frames) -> Socket {
-    Socket { family: Family::Packet, kind, protocol: Some(Protocol::Frames(frames)) }
+    Socket::Packet { kind, frames }
 }
 
 fn assert_created(cases: &[((i32, i32, i32), Socket)]) {
-    for &((domain, kind, protocol), expected) in cases {
-        let created = Socket::create(domain, kind, protocol);
-        assert_eq!(created, Ok(expected), "({domain}, {kind:#x}, {protocol:#x})");
+    for ((domain, kind, protocol), expected) in cases {
+        let created = Socket::create(*domain, *kind, *protocol);
+        assert_eq!(created.as_ref(), Ok(expected), "({domain}, {kind:#x}, {protocol:#x})");
     }
 }
 
@@ -49,38 +58,32 @@ fn assert_refused(cases: &[(i32, i32, i32)], errno: Errno) {
 #[test]
 fn an_ax25_socket_of_protocol_0_or_pf_ax25_carries_text_unless_it_is_raw() {
     assert_created(&[
-        ((AF_AX25, SOCK_SEQPACKET, 0), ax25(Kind::Seqpacket, 0xf0)),
-        ((AF_AX25, SOCK_SEQPACKET, 3), ax25(Kind::Seqpacket, 0xf0)),
-        ((AF_AX25, SOCK_DGRAM, 0), ax25(Kind::Dgram, 0xf0)),
-        ((AF_AX25, SOCK_DGRAM, 3), ax25(Kind::Dgram, 0xf0)),
-        ((AF_AX25, SOCK_RAW, 0), ax25(Kind::Raw, 0)),
-        ((AF_AX25, SOCK_RAW, 3), ax25(Kind::Raw, 3)),
+        ((AF_AX25, SOCK_SEQPACKET, 0), seqpacket(0xf0)),
+        ((AF_AX25, SOCK_SEQPACKET, 3), seqpacket(0xf0)),
+        ((AF_AX25, SOCK_DGRAM, 0), dgram(0xf0)),
+        ((AF_AX25, SOCK_DGRAM, 3), dgram(0xf0)),
+        ((AF_AX25, SOCK_RAW, 0), raw(0)),
+        ((AF_AX25, SOCK_RAW, 3), raw(3)),
     ]);
 }
 
 #[test]
 fn an_ax25_socket_of_another_protocol_carries_that_pid() {
     assert_created(&[
-        ((AF_AX25, SOCK_SEQPACKET, 0x06), ax25(Kind::Seqpacket, 0x06)),
-        ((AF_AX25, SOCK_SEQPACKET, 0xff), ax25(Kind::Seqpacket, 0xff)),
-        ((AF_AX25, SOCK_DGRAM, 0xcc), ax25(Kind::Dgram, 0xcc)),
-        ((AF_AX25, SOCK_DGRAM, 0xcf), ax25(Kind::Dgram, 0xcf)),
-        ((AF_AX25, SOCK_RAW, 0xcc), ax25(Kind::Raw, 0xcc)),
-        ((AF_AX25, SOCK_RAW, 0x01), ax25(Kind::Raw, 0x01)),
+        ((AF_AX25, SOCK_SEQPACKET, 0x06), seqpacket(0x06)),
+        ((AF_AX25, SOCK_SEQPACKET, 0xff), seqpacket(0xff)),
+        ((AF_AX25, SOCK_DGRAM, 0xcc), dgram(0xcc)),
+        ((AF_AX25, SOCK_DGRAM, 0xcf), dgram(0xcf)),
+        ((AF_AX25, SOCK_RAW, 0xcc), raw(0xcc)),
+        ((AF_AX25, SOCK_RAW, 0x01), raw(0x01)),
     ]);
 }
 
 #[test]
 fn netrom_and_rose_sockets_have_no_protocol() {
     assert_created(&[
-        (
-            (AF_NETROM, SOCK_SEQPACKET, 0),
-            Socket { family: Family::Netrom, kind: Kind::Seqpacket, protocol: None },
-        ),
-        (
-            (AF_ROSE, SOCK_SEQPACKET, 0),
-            Socket { family: Family::Rose, kind: Kind::Seqpacket, protocol: None },
-        ),
+        ((AF_NETROM, SOCK_SEQPACKET, 0), Socket::Netrom),
+        ((AF_ROSE, SOCK_SEQPACKET, 0), Socket::Rose),
     ]);
 }
 
@@ -95,9 +98,26 @@ fn a_packet_socket_sees_ax25_frames_or_all_of_them() {
 }
 
 #[test]
+fn a_socket_says_its_family_and_type() {
+    let cases = [
+        (seqpacket(0xf0), Family::Ax25, Kind::Seqpacket),
+        (dgram(0xf0), Family::Ax25, Kind::Dgram),
+        (raw(0), Family::Ax25, Kind::Raw),
+        (Socket::Netrom, Family::Netrom, Kind::Seqpacket),
+        (Socket::Rose, Family::Rose, Kind::Seqpacket),
+        (packet(Kind::Packet, Frames::All), Family::Packet, Kind::Packet),
+        (packet(Kind::Raw, Frames::Ax25), Family::Packet, Kind::Raw),
+        (packet(Kind::Dgram, Frames::Ax25), Family::Packet, Kind::Dgram),
+    ];
+    for (socket, family, kind) in cases {
+        assert_eq!((socket.family(), socket.kind()), (family, kind), "{socket:?}");
+    }
+}
+
+#[test]
 fn nonblock_and_cloexec_are_not_part_of_the_type() {
     assert_created(&[
-        ((AF_AX25, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0), ax25(Kind::Seqpacket, 0xf0)),
+        ((AF_AX25, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0), seqpacket(0xf0)),
         ((AF_PACKET, SOCK_PACKET | SOCK_NONBLOCK, ETH_P_ALL), packet(Kind::Packet, Frames::All)),
     ]);
 }
