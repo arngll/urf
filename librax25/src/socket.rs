@@ -80,11 +80,12 @@ pub unsafe extern "C" fn setsockopt(
     value: *const c_void,
     length: socklen_t,
 ) -> c_int {
-    match (option::layer(Access::Set, level, name), owner::of(fd)) {
-        (Layer::Protocol, Owner::Ours(_)) => {
-            returned(unsafe { setsockopt_ours(fd, level, name, value, length) })
-        }
-        _ => unsafe { kernel::setsockopt(fd, level, name, value, length) },
+    if option::layer(Access::Set, level, name) == Layer::Socket {
+        return unsafe { kernel::setsockopt(fd, level, name, value, length) };
+    }
+    match owner::of(fd) {
+        Owner::Kernel => unsafe { kernel::setsockopt(fd, level, name, value, length) },
+        Owner::Ours(_) => returned(unsafe { setsockopt_ours(fd, level, name, value, length) }),
     }
 }
 
@@ -96,11 +97,12 @@ pub unsafe extern "C" fn getsockopt(
     value: *mut c_void,
     length: *mut socklen_t,
 ) -> c_int {
-    match (option::layer(Access::Get, level, name), owner::of(fd)) {
-        (Layer::Protocol, Owner::Ours(_)) => {
-            returned(unsafe { getsockopt_ours(fd, level, name, value, length) })
-        }
-        _ => unsafe { kernel::getsockopt(fd, level, name, value, length) },
+    if option::layer(Access::Get, level, name) == Layer::Socket {
+        return unsafe { kernel::getsockopt(fd, level, name, value, length) };
+    }
+    match owner::of(fd) {
+        Owner::Kernel => unsafe { kernel::getsockopt(fd, level, name, value, length) },
+        Owner::Ours(_) => returned(unsafe { getsockopt_ours(fd, level, name, value, length) }),
     }
 }
 

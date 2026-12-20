@@ -115,11 +115,7 @@ unsafe fn flags_of(mode: *const c_char) -> Result<c_int, Errno> {
     }
     let mode = unsafe { CStr::from_ptr(mode) }.to_bytes();
     let (access, rest) = mode.split_first().ok_or(Errno(libc::EINVAL))?;
-    let mut flags = access_flags(*access)?;
-    for &octet in rest {
-        flags = modified(flags, octet)?;
-    }
-    Ok(flags)
+    Ok(rest.iter().copied().fold(access_flags(*access)?, modified))
 }
 
 fn access_flags(access: u8) -> Result<c_int, Errno> {
@@ -131,12 +127,11 @@ fn access_flags(access: u8) -> Result<c_int, Errno> {
     }
 }
 
-fn modified(flags: c_int, octet: u8) -> Result<c_int, Errno> {
+fn modified(flags: c_int, octet: u8) -> c_int {
     match octet {
-        b'+' => Ok(flags & !libc::O_ACCMODE | libc::O_RDWR),
-        b'b' => Ok(flags),
-        b'x' => Ok(flags | libc::O_EXCL),
-        b'e' => Ok(flags | libc::O_CLOEXEC),
-        _ => Err(Errno(libc::EINVAL)),
+        b'+' => flags & !libc::O_ACCMODE | libc::O_RDWR,
+        b'x' => flags | libc::O_EXCL,
+        b'e' => flags | libc::O_CLOEXEC,
+        _ => flags,
     }
 }
