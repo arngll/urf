@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::HashSet;
+use std::io::Read;
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -9,8 +10,11 @@ use rax25_wire::{Call, Family, Kind, Name, Reply, Request};
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
 use tempfile::TempDir;
 use urf::packet::double::{Double, serve_at};
+use urf::types::port;
+use urf::wire::link::{Offers, Port};
 
 use super::*;
+use crate::config::Config;
 use crate::pair::Message;
 use crate::testing::{name_of, patient, pipe, receive, send};
 
@@ -31,6 +35,19 @@ const SOCK_PACKET: i32 = 10;
 const ETH_P_AX25: i32 = 0x0200;
 const ETH_P_ALL: i32 = 0x0300;
 
+const SIOCGIFNAME: u64 = 0x8910;
+const SIOCGIFFLAGS: u64 = 0x8913;
+const SIOCGIFMTU: u64 = 0x8921;
+const SIOCGIFHWADDR: u64 = 0x8927;
+const SIOCGIFINDEX: u64 = 0x8933;
+
+const CONFIG: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }
+interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
+interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
+interface "rose0" { rose { address "3100123456"; }; }
+interface "ax1" { ax25 { port "hf"; id "KZ2X-2"; }; }
+"#;
+
 struct Lsockemud {
     _directory: TempDir,
     path: PathBuf,
@@ -47,8 +64,16 @@ fn service_path() -> (TempDir, PathBuf) {
     (directory, path)
 }
 
+fn interfaces() -> Arc<Interfaces> {
+    Arc::new(Interfaces::new(Config::parse(CONFIG).unwrap().interfaces))
+}
+
 async fn attached() -> watch::Receiver<Option<packet::Handle>> {
-    let packetd = attach(&serve_at(Double::default()).await);
+    attached_to(Double::default()).await
+}
+
+async fn attached_to(double: Double) -> watch::Receiver<Option<packet::Handle>> {
+    let packetd = attach(&serve_at(double).await);
     let mut attaching = packetd.clone();
     tokio::time::timeout(PATIENCE, attaching.wait_for(Option::is_some)).await.unwrap().unwrap();
     packetd
@@ -83,12 +108,16 @@ impl Lsockemud {
         path: PathBuf,
         packetd: watch::Receiver<Option<packet::Handle>>,
     ) -> Self {
-        let table = start(&path, packetd).unwrap();
+        let table = start(&path, interfaces(), packetd).unwrap();
         Self { _directory: directory, path, table }
     }
 
     async fn ask(&self, request: Request<'_>, attached: Option<OwnedFd>) -> Message {
         exchange(&self.path, request.write(), attached).await
+    }
+
+    async fn interface(&self, request: u64, argument: &[u8]) -> Message {
+        self.ask(Request::Interface { request, argument }, None).await
     }
 
     async fn socket(&self, domain: i32, kind: i32, protocol: i32) -> Message {
@@ -120,6 +149,20 @@ fn owned(reply: Reply<'_>) -> Reply<'static> {
 
 fn failed(errno: i32) -> Reply<'static> {
     Reply::Failed { errno }
+}
+
+fn answered(answer: &Message) -> Vec<u8> {
+    match Reply::read(&answer.data) {
+        Ok(Reply::Done { result: 0, data }) => data.to_vec(),
+        other => panic!("not done: {other:?}"),
+    }
+}
+
+fn ifreq(name: &[u8], union: &[u8]) -> [u8; 40] {
+    let mut bytes = [0; 40];
+    bytes[..name.len()].copy_from_slice(name);
+    bytes[16..16 + union.len()].copy_from_slice(union);
+    bytes
 }
 
 fn named(socket: &OwnedFd, family_and_type: &str) -> String {
@@ -301,10 +344,39 @@ async fn a_request_about_a_socket_named_for_the_cookie_of_one_of_ours_is_enotcon
 }
 
 #[tokio::test]
-async fn an_open_request_finds_no_file_for_now() {
+async fn an_open_request_for_a_file_lsockemud_does_not_serve_is_enoent() {
+    let lsockemud = lsockemud().await;
+    for path in [&b"/proc/net/nr_nodes"[..], b"/proc/net/dev2", b"/etc/passwd", b""] {
+        let answer = lsockemud.ask(Request::Open { path }, None).await;
+        assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENOENT)), "{path:?}");
+        assert!(answer.attached.is_none());
+    }
+}
+
+#[tokio::test]
+async fn proc_net_dev_is_the_kernels_with_a_line_for_each_interface_after_it() {
     let lsockemud = lsockemud().await;
     let answer = lsockemud.ask(Request::Open { path: b"/proc/net/dev" }, None).await;
-    assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENOENT)));
+    assert_eq!(Reply::read(&answer.data), Ok(Reply::Done { result: 0, data: &[] }));
+    let mut text = String::new();
+    std::fs::File::from(answer.attached.unwrap()).read_to_string(&mut text).unwrap();
+    let ours = concat!(
+        "   ax0:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0\n",
+        "   nr0:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0\n",
+        " rose0:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0\n",
+        "   ax1:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0\n",
+    );
+    let header = concat!(
+        "Inter-|   Receive                                                |  Transmit\n",
+        " face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n",
+    );
+    let kernels = std::fs::read_to_string("/proc/net/dev").unwrap();
+    let kernels_names: Vec<&str> =
+        kernels.lines().skip(2).map(|line| line.split(':').next().unwrap()).collect();
+    let served = text.strip_prefix(header).unwrap().strip_suffix(ours).unwrap();
+    let served_names: Vec<&str> =
+        served.lines().map(|line| line.split(':').next().unwrap()).collect();
+    assert_eq!(served_names, kernels_names);
 }
 
 #[tokio::test]
@@ -313,6 +385,120 @@ async fn an_interface_request_naming_no_interface_of_ours_is_enodev() {
     let request = Request::Interface { request: 0x8927, argument: &[0; 40] };
     let answer = lsockemud.ask(request, None).await;
     assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENODEV)));
+}
+
+#[tokio::test]
+async fn siocgifhwaddr_gives_each_interfaces_type_and_address() {
+    let lsockemud = lsockemud().await;
+    let ax0 = lsockemud.interface(SIOCGIFHWADDR, &ifreq(b"ax0", &[])).await;
+    let ax0_address = [0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62];
+    assert_eq!(answered(&ax0), ifreq(b"ax0", &ax0_address));
+    let nr0 = lsockemud.interface(SIOCGIFHWADDR, &ifreq(b"nr0", &[])).await;
+    let nr0_address = [0x00, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x64];
+    assert_eq!(answered(&nr0), ifreq(b"nr0", &nr0_address));
+    let rose0 = lsockemud.interface(SIOCGIFHWADDR, &ifreq(b"rose0", &[])).await;
+    let rose0_address = [0x0e, 0x01, 0x31, 0x00, 0x12, 0x34, 0x56];
+    assert_eq!(answered(&rose0), ifreq(b"rose0", &rose0_address));
+}
+
+#[tokio::test]
+async fn siocgifflags_gives_up_and_running_for_an_interface_on_a_port_packetd_lists() {
+    let lsockemud = lsockemud().await;
+    let up = [0x41, 0x00];
+    for name in [&b"ax0"[..], b"nr0", b"rose0"] {
+        let answer = lsockemud.interface(SIOCGIFFLAGS, &ifreq(name, &[])).await;
+        assert_eq!(answered(&answer), ifreq(name, &up), "{name:?}");
+    }
+    let ax1 = lsockemud.interface(SIOCGIFFLAGS, &ifreq(b"ax1", &[])).await;
+    assert_eq!(answered(&ax1), ifreq(b"ax1", &[0x00, 0x00]));
+}
+
+#[tokio::test]
+async fn siocgifflags_gives_nothing_for_an_ax25_interface_whose_port_packetd_does_not_list() {
+    let (double, recorder) = Double::recording();
+    let hf = Port {
+        name: port::Name::parse("hf").unwrap(),
+        offers: Offers::Wire,
+        bit_rate: 1200,
+        largest_frame: 330,
+        arngll_protocol: None,
+    };
+    recorder.ports_as(vec![hf]);
+    let (directory, path) = service_path();
+    let lsockemud = Lsockemud::start(directory, path, attached_to(double).await).await;
+    let ax0 = lsockemud.interface(SIOCGIFFLAGS, &ifreq(b"ax0", &[])).await;
+    assert_eq!(answered(&ax0), ifreq(b"ax0", &[0x00, 0x00]));
+    let ax1 = lsockemud.interface(SIOCGIFFLAGS, &ifreq(b"ax1", &[])).await;
+    assert_eq!(answered(&ax1), ifreq(b"ax1", &[0x41, 0x00]));
+}
+
+#[tokio::test]
+async fn with_packetd_out_of_reach_siocgifflags_gives_nothing() {
+    let lsockemud = without_packetd().await;
+    for name in [&b"ax0"[..], b"nr0", b"rose0", b"ax1"] {
+        let answer = lsockemud.interface(SIOCGIFFLAGS, &ifreq(name, &[])).await;
+        assert_eq!(answered(&answer), ifreq(name, &[0x00, 0x00]), "{name:?}");
+    }
+}
+
+#[tokio::test]
+async fn with_packetd_out_of_reach_siocgifhwaddr_still_answers() {
+    let lsockemud = without_packetd().await;
+    let rose0 = lsockemud.interface(SIOCGIFHWADDR, &ifreq(b"rose0", &[])).await;
+    let rose0_address = [0x0e, 0x01, 0x31, 0x00, 0x12, 0x34, 0x56];
+    assert_eq!(answered(&rose0), ifreq(b"rose0", &rose0_address));
+}
+
+#[tokio::test]
+async fn siocgifindex_gives_an_interfaces_place_counted_from_0x41580000() {
+    let lsockemud = lsockemud().await;
+    let ax1 = lsockemud.interface(SIOCGIFINDEX, &ifreq(b"ax1", &[])).await;
+    assert_eq!(answered(&ax1), ifreq(b"ax1", &[0x03, 0x00, 0x58, 0x41]));
+    let ax0 = lsockemud.interface(SIOCGIFINDEX, &ifreq(b"ax0", &[])).await;
+    assert_eq!(answered(&ax0), ifreq(b"ax0", &[0x00, 0x00, 0x58, 0x41]));
+}
+
+#[tokio::test]
+async fn siocgifname_gives_the_name_of_the_interface_at_an_index() {
+    let lsockemud = lsockemud().await;
+    let index = [0x02, 0x00, 0x58, 0x41];
+    let answer = lsockemud.interface(SIOCGIFNAME, &ifreq(b"", &index)).await;
+    assert_eq!(answered(&answer), ifreq(b"rose0", &index));
+}
+
+#[tokio::test]
+async fn siocgifmtu_gives_each_familys_mtu() {
+    let lsockemud = lsockemud().await;
+    let cases = [(&b"ax0"[..], [0x00, 0x01]), (b"nr0", [0xec, 0x00]), (b"rose0", [0xfb, 0x00])];
+    for (name, mtu) in cases {
+        let answer = lsockemud.interface(SIOCGIFMTU, &ifreq(name, &[])).await;
+        assert_eq!(answered(&answer), ifreq(name, &mtu), "{name:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_interface_request_for_a_name_or_index_not_ours_is_enodev() {
+    let lsockemud = lsockemud().await;
+    for request in [SIOCGIFHWADDR, SIOCGIFFLAGS, SIOCGIFINDEX, SIOCGIFMTU] {
+        let answer = lsockemud.interface(request, &ifreq(b"ax9", &[])).await;
+        assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENODEV)), "{request:#x}");
+    }
+    let answer = lsockemud.interface(SIOCGIFNAME, &ifreq(b"", &[0x07, 0, 0, 0])).await;
+    assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENODEV)));
+}
+
+#[tokio::test]
+async fn an_interface_request_lsockemud_does_not_answer_is_enotty() {
+    let lsockemud = lsockemud().await;
+    let answer = lsockemud.interface(0x8915, &ifreq(b"ax0", &[])).await;
+    assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENOTTY)));
+}
+
+#[tokio::test]
+async fn an_interface_request_whose_argument_is_not_an_ifreq_is_einval() {
+    let lsockemud = lsockemud().await;
+    let answer = lsockemud.interface(SIOCGIFHWADDR, b"ax0").await;
+    assert_eq!(Reply::read(&answer.data), Ok(failed(libc::EINVAL)));
 }
 
 #[tokio::test]
@@ -345,7 +531,7 @@ async fn lsockemud_takes_the_place_of_a_socket_file_nothing_accepts_on() {
 #[tokio::test]
 async fn lsockemud_leaves_a_socket_another_accepts_on_alone() {
     let lsockemud = lsockemud().await;
-    let again = start(&lsockemud.path, watch::channel(None).1).err().unwrap();
+    let again = start(&lsockemud.path, interfaces(), watch::channel(None).1).err().unwrap();
     assert_eq!(again.kind(), io::ErrorKind::AddrInUse);
     assert_eq!(
         again.to_string(),
@@ -359,7 +545,7 @@ async fn lsockemud_leaves_a_socket_another_accepts_on_alone() {
 async fn lsockemud_leaves_a_file_that_is_not_a_socket_alone() {
     let (_directory, path) = service_path();
     std::fs::write(&path, "kept").unwrap();
-    assert!(start(&path, watch::channel(None).1).is_err());
+    assert!(start(&path, interfaces(), watch::channel(None).1).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
 }
 

@@ -5,6 +5,7 @@ use urf::types::{port, rose};
 
 use super::*;
 use crate::config::{Address, Config, Link};
+use crate::linux::{Ifreq, Ioctl, State};
 
 const CONFIG: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }
 interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
@@ -99,4 +100,72 @@ fn no_interfaces_configured_finds_nothing() {
     assert_eq!(interfaces.iter().count(), 0);
     assert_eq!(names(interfaces.by_name("ax0")), None);
     assert_eq!(names(interfaces.by_index(0x4158_0000)), None);
+}
+
+fn named(name: &[u8]) -> Ifreq {
+    let mut bytes = [0; 40];
+    bytes[..name.len()].copy_from_slice(name);
+    Ifreq::read(&bytes).unwrap()
+}
+
+fn indexed(index: u32) -> Ifreq {
+    let mut bytes = [0; 40];
+    bytes[16..20].copy_from_slice(&index.to_le_bytes());
+    Ifreq::read(&bytes).unwrap()
+}
+
+#[test]
+fn an_interface_request_other_than_siocgifname_asks_for_the_interface_it_names() {
+    let interfaces = interfaces();
+    for ioctl in [Ioctl::HardwareAddress, Ioctl::Flags, Ioctl::Index, Ioctl::Mtu] {
+        assert_eq!(names(interfaces.asked(ioctl, &named(b"nr0"))), Some(("nr0", 0x4158_0001)));
+        assert_eq!(names(interfaces.asked(ioctl, &named(b"ax1:3"))), Some(("ax1", 0x4158_0003)));
+        assert_eq!(names(interfaces.asked(ioctl, &named(b"eth0"))), None);
+        assert_eq!(names(interfaces.asked(ioctl, &indexed(0x4158_0001))), None);
+    }
+}
+
+#[test]
+fn siocgifname_asks_for_the_interface_at_the_index_it_carries() {
+    let interfaces = interfaces();
+    let asked = |ifreq| names(interfaces.asked(Ioctl::Name, &ifreq));
+    assert_eq!(asked(indexed(0x4158_0002)), Some(("rose0", 0x4158_0002)));
+    assert_eq!(asked(indexed(0x4158_0004)), None);
+    assert_eq!(asked(named(b"ax0")), None);
+}
+
+#[test]
+fn an_interface_is_down_while_packetd_is_out_of_reach() {
+    let interfaces = interfaces();
+    for interface in interfaces.iter() {
+        assert_eq!(interface.state(&Ports::OutOfReach), State::Down, "{interface}");
+    }
+}
+
+#[test]
+fn an_ax25_interface_is_up_while_packetd_lists_its_port() {
+    let interfaces = interfaces();
+    let listed = Ports::Listed(vec![port::Name::parse("vhf").unwrap(), port::Name::local()]);
+    let states: Vec<(&str, State)> = interfaces
+        .iter()
+        .map(|interface| (interface.name.as_str(), interface.state(&listed)))
+        .collect();
+    assert_eq!(
+        states,
+        [("ax0", State::Up), ("nr0", State::Up), ("rose0", State::Up), ("ax1", State::Down)]
+    );
+}
+
+#[test]
+fn netrom_and_rose_interfaces_are_up_while_packetd_is_in_reach_whatever_ports_it_lists() {
+    let interfaces = interfaces();
+    let none = Ports::Listed(Vec::new());
+    let states: Vec<(&str, State)> = interfaces
+        .iter()
+        .map(|interface| (interface.name.as_str(), interface.state(&none)))
+        .collect();
+    assert_eq!(
+        states,
+        [("ax0", State::Down), ("nr0", State::Up), ("rose0", State::Up), ("ax1", State::Down)]
+    );
 }

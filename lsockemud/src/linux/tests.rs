@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: ISC
+
+use rax25_wire::ioctl::{Shape, shape};
+use rustix::io::Errno;
+use urf::types::station::testing::id;
+use urf::types::{port, rose};
+
+use super::*;
+use crate::config::{self, Address, Link};
+
+const NAMED_AX0: [u8; 40] = [
+    b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+fn ifreq(bytes: [u8; 40]) -> Ifreq {
+    Ifreq::read(&bytes).unwrap()
+}
+
+#[test]
+fn the_five_interface_requests_are_read_from_their_numbers() {
+    assert_eq!(Ioctl::read(0x8927), Ok(Ioctl::HardwareAddress));
+    assert_eq!(Ioctl::read(0x8913), Ok(Ioctl::Flags));
+    assert_eq!(Ioctl::read(0x8933), Ok(Ioctl::Index));
+    assert_eq!(Ioctl::read(0x8910), Ok(Ioctl::Name));
+    assert_eq!(Ioctl::read(0x8921), Ok(Ioctl::Mtu));
+}
+
+#[test]
+fn any_other_interface_request_is_enotty() {
+    for request in [0x8915, 0x8924, 0x8912, 0, u64::MAX] {
+        assert_eq!(Ioctl::read(request), Err(Errno::NOTTY), "{request:#x}");
+    }
+}
+
+#[test]
+fn an_ifreq_is_forty_octets_as_the_wires_shape_for_each_interface_request_says() {
+    assert_eq!(Ifreq::SIZE, 40);
+    for request in [0x8927, 0x8913, 0x8933, 0x8910, 0x8921] {
+        let both = Some(Shape { takes: Ifreq::SIZE, gives: Ifreq::SIZE });
+        assert_eq!(shape(None, request), both, "{request:#x}");
+        assert!(Ioctl::read(request).is_ok(), "{request:#x}");
+    }
+}
+
+#[test]
+fn an_ifreq_of_another_length_is_einval() {
+    assert_eq!(Ifreq::read(&[0; 39]).err(), Some(Errno::INVAL));
+    assert_eq!(Ifreq::read(&[0; 41]).err(), Some(Errno::INVAL));
+    assert_eq!(Ifreq::read(&[]).err(), Some(Errno::INVAL));
+}
+
+#[test]
+fn an_ifreqs_name_ends_at_its_first_nul() {
+    assert_eq!(ifreq(NAMED_AX0).name(), b"ax0");
+}
+
+#[test]
+fn an_ifreqs_name_ends_at_its_sixteenth_octet_which_the_kernel_makes_nul() {
+    let mut bytes = [b'n'; 40];
+    bytes[16..].fill(0);
+    let read = ifreq(bytes);
+    assert_eq!(read.name(), b"nnnnnnnnnnnnnnn");
+    assert_eq!(read.as_bytes()[..16], *b"nnnnnnnnnnnnnnn\0");
+}
+
+#[test]
+fn an_ifreqs_name_is_looked_up_without_an_alias_after_a_colon() {
+    let mut bytes = NAMED_AX0;
+    bytes[3..5].copy_from_slice(b":1");
+    let read = ifreq(bytes);
+    assert_eq!(read.name(), b"ax0");
+    assert_eq!(read.as_bytes()[..6], *b"ax0:1\0");
+}
+
+#[test]
+fn an_ifreqs_index_is_the_int_at_the_start_of_its_union() {
+    let mut bytes = [0; 40];
+    bytes[16..20].copy_from_slice(&[0x02, 0x00, 0x58, 0x41]);
+    assert_eq!(ifreq(bytes).index(), 0x4158_0002);
+}
+
+#[test]
+fn an_ax25_hardware_address_is_arphrd_ax25_and_seven_shifted_octets() {
+    let written = ifreq(NAMED_AX0).with_hardware_address(Address::Ax25(id("KZ2X-1")));
+    let expected: [u8; 40] = [
+        b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x03, 0x00, 0x96, 0xb4, 0x64,
+        0xb0, 0x40, 0x40, 0x62, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    assert_eq!(written.as_bytes(), expected);
+}
+
+#[test]
+fn a_netrom_hardware_address_is_arphrd_netrom_and_seven_shifted_octets() {
+    let written = ifreq(NAMED_AX0).with_hardware_address(Address::Netrom(id("N0CALL-15")));
+    let expected: [u8; 40] = [
+        b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x00, 0x9c, 0x60, 0x86,
+        0x82, 0x98, 0x98, 0x7e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    assert_eq!(written.as_bytes(), expected);
+}
+
+#[test]
+fn a_rose_hardware_address_is_arphrd_rose_and_five_bcd_octets() {
+    let address = rose::Address::parse_str("3100123456").unwrap();
+    let written = ifreq(NAMED_AX0).with_hardware_address(Address::Rose(address));
+    let expected: [u8; 40] = [
+        b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0e, 0x01, 0x31, 0x00, 0x12,
+        0x34, 0x56, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    assert_eq!(written.as_bytes(), expected);
+}
+
+#[test]
+fn a_hardware_address_leaves_the_octets_after_it_as_the_program_gave_them() {
+    let mut given = [0xff; 40];
+    given[..16].copy_from_slice(b"rose0\0\0\0\0\0\0\0\0\0\0\0");
+    let address = rose::Address::parse_str("3100123456").unwrap();
+    let written = ifreq(given).with_hardware_address(Address::Rose(address));
+    let expected: [u8; 40] = [
+        b'r', b'o', b's', b'e', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0e, 0x01, 0x31, 0x00, 0x12,
+        0x34, 0x56, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff,
+    ];
+    assert_eq!(written.as_bytes(), expected);
+}
+
+#[test]
+fn the_flags_of_an_interface_up_are_iff_up_and_iff_running() {
+    let written = ifreq([0xff; 40]).with_flags(State::Up);
+    assert_eq!(written.as_bytes()[16..20], [0x41, 0x00, 0xff, 0xff]);
+}
+
+#[test]
+fn the_flags_of_an_interface_down_are_none() {
+    let written = ifreq([0xff; 40]).with_flags(State::Down);
+    assert_eq!(written.as_bytes()[16..20], [0x00, 0x00, 0xff, 0xff]);
+}
+
+#[test]
+fn an_index_is_written_as_the_int_at_the_start_of_the_union() {
+    let written = ifreq([0xff; 40]).with_index(0x4158_0003);
+    assert_eq!(written.as_bytes()[16..24], [0x03, 0x00, 0x58, 0x41, 0xff, 0xff, 0xff, 0xff]);
+}
+
+#[test]
+fn a_name_is_written_with_its_nul_and_leaves_the_octets_after_it() {
+    let mut given = [0xff; 40];
+    given[16..20].copy_from_slice(&[0x02, 0x00, 0x58, 0x41]);
+    let written = ifreq(given).with_name(&config::Name::new("rose0").unwrap());
+    let expected: [u8; 40] = [
+        b'r', b'o', b's', b'e', b'0', 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0,
+        0x02, 0x00, 0x58, 0x41, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    ];
+    assert_eq!(written.as_bytes(), expected);
+}
+
+#[test]
+fn a_name_of_fifteen_octets_fills_the_name_to_its_nul() {
+    let written = ifreq([0xff; 40]).with_name(&config::Name::new("abcdefghijklmno").unwrap());
+    assert_eq!(written.as_bytes()[..17], *b"abcdefghijklmno\0\xff");
+}
+
+#[test]
+fn an_mtu_is_written_as_the_int_at_the_start_of_the_union() {
+    let written = ifreq([0xff; 40]).with_mtu(256);
+    assert_eq!(written.as_bytes()[16..24], [0x00, 0x01, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff]);
+}
+
+#[test]
+fn each_family_has_the_mtu_of_its_header() {
+    let vhf = port::Name::parse("vhf").unwrap();
+    let ax25 = Link::Ax25 { port: vhf, id: id("KZ2X-1") };
+    let netrom = Link::Netrom { id: id("KZ2X-2"), alias: None };
+    let rose = Link::Rose { address: rose::Address::parse_str("3100123456").unwrap() };
+    assert_eq!([mtu(&ax25), mtu(&netrom), mtu(&rose)], [256, 236, 251]);
+}
+
+#[test]
+fn an_interfaces_line_in_proc_net_dev_is_the_kernels_with_every_counter_zero() {
+    let cases = [
+        (
+            "ax0",
+            "   ax0:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0\n",
+        ),
+        (
+            "rose0",
+            " rose0:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0\n",
+        ),
+        (
+            "abcdefghijklmno",
+            "abcdefghijklmno:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0\n",
+        ),
+    ];
+    for (name, line) in cases {
+        assert_eq!(net_dev_line(&config::Name::new(name).unwrap()), line);
+    }
+}
