@@ -76,7 +76,6 @@ fn a_path_that_is_not_rax25_and_three_words_is_not_ours() {
             b"RAX25/ax25/seqpacket/1f",
             b"rax25/ax25/seqpacket",
             b"rax25/ax25/seqpacket/1f/0",
-            b"rax25/ax25/seqpacket/1f\0",
             b"rax25/ax25/seqpacket/\xff",
         ],
         NameError::Form,
@@ -113,13 +112,14 @@ fn an_uppercase_number_is_refused() {
 }
 
 #[test]
-fn a_number_that_is_empty_signed_or_too_large_is_refused() {
+fn a_number_that_is_not_bare_hexadecimal_digits_or_is_too_large_is_refused() {
     assert_refused(
         &[
             b"rax25/ax25/seqpacket/",
             b"rax25/ax25/seqpacket/+1f",
             b"rax25/ax25/seqpacket/-1",
             b"rax25/ax25/seqpacket/0x1f",
+            b"rax25/ax25/seqpacket/1f\0",
             b"rax25/ax25/seqpacket/10000000000000000",
         ],
         NameError::Number,
