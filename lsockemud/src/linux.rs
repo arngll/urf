@@ -6,6 +6,9 @@ use urf::types::station;
 
 use crate::config::{self, Address, Link};
 
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) mod ax25;
+
 const NAME_SIZE: usize = libc::IFNAMSIZ;
 const UNION: usize = NAME_SIZE;
 const SA_DATA: usize = UNION + size_of::<libc::sa_family_t>();

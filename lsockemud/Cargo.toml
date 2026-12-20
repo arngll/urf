@@ -17,6 +17,7 @@ bytes.workspace = true
 clap.workspace = true
 kdl.workspace = true
 libc.workspace = true
+packet-api.workspace = true
 rax25-wire = { path = "../librax25/wire" }
 rustix = { workspace = true, features = ["event", "net", "process"] }
 tokio = { workspace = true, features = ["full"] }

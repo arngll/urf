@@ -3192,6 +3192,7 @@ dependencies = [
  "clap",
  "kdl",
  "libc",
+ "packet",
  "proptest",
  "rax25-wire",
  "rustix 1.1.6",

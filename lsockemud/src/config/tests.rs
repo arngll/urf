@@ -78,10 +78,7 @@ fn the_designs_configuration_parses() {
                 link: Link::Rose { address: rose::Address::parse_str("3100123456").unwrap() },
             },
         ],
-        users: vec![User {
-            uid: Uid::from_raw(1000),
-            callsign: station::Callsign::new("KZ2X").unwrap(),
-        }],
+        users: vec![User { uid: Uid::from_raw(1000), id: id("KZ2X-0") }],
     };
     assert_eq!(Config::parse(DESIGN), Ok(expected));
 }
@@ -121,7 +118,7 @@ fn callsigns_and_aliases_fold_to_uppercase() {
         config.interfaces[0].link,
         Link::Netrom { id: id("KZ2X-2"), alias: Some(Alias::new("KZNODE").unwrap()) }
     );
-    assert_eq!(config.users[0].callsign.as_str(), "KZ2X");
+    assert_eq!(config.users[0].id, id("KZ2X"));
 }
 
 #[test]
@@ -222,7 +219,7 @@ fn a_rose_interface_names_an_x121_address() {
 }
 
 #[test]
-fn a_user_is_an_id_and_a_callsign() {
+fn a_user_is_an_id_and_an_address() {
     assert_eq!(
         error("user -1 \"KZ2X\"\n"),
         "user = \"-1\": expected an integer from 0 to 4294967294"
@@ -233,9 +230,18 @@ fn a_user_is_an_id_and_a_callsign() {
     );
     assert_eq!(error("user \"1000\" \"KZ2X\"\n"), "user = \"1000\": expected an integer");
     assert_eq!(
-        error("user 1000 \"KZ2X-1\"\n"),
-        "user = \"KZ2X-1\": invalid character in callsign: -"
+        error("user 1000 \"KZ2X-16\"\n"),
+        "user = \"KZ2X-16\": SSID out of range (0-15): 16"
     );
+    assert_eq!(error("user 1000\n"), "user = \"\": expected a user id and an address");
+}
+
+#[test]
+fn a_users_address_keeps_its_ssid_and_a_callsign_alone_is_ssid_0() {
+    let config = parse("user 1000 \"KZ2X-7\"\nuser 1001 \"KZ2X\"\n").unwrap();
+    let users: Vec<(u32, station::Id)> =
+        config.users.iter().map(|user| (user.uid.as_raw(), user.id)).collect();
+    assert_eq!(users, [(1000, id("KZ2X-7")), (1001, id("KZ2X-0"))]);
 }
 
 #[test]
@@ -246,8 +252,9 @@ fn a_user_id_is_associated_once() {
 
 #[test]
 fn a_user_reads_as_it_is_configured() {
-    let config = parse("user 1000 \"kz2x\"\n").unwrap();
+    let config = parse("user 1000 \"kz2x\"\nuser 1001 \"kz2x-7\"\n").unwrap();
     assert_eq!(config.users[0].to_string(), "user 1000 KZ2X");
+    assert_eq!(config.users[1].to_string(), "user 1001 KZ2X-7");
 }
 
 #[test]

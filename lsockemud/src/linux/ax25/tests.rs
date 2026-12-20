@@ -1,0 +1,610 @@
+// SPDX-License-Identifier: ISC
+
+use std::num::NonZeroU32;
+use std::time::Duration;
+
+use packet_api::v1::ErrorReason;
+use proptest::collection::vec;
+use proptest::prelude::*;
+use rustix::io::Errno;
+use urf::packet::{self, Gone};
+use urf::test_util::Status;
+use urf::types::station::testing::{any_id, id};
+use urf::wire::ax25::{Ended, NotConnected, Setting, Version};
+use urf::wire::{Bounded, Local, Malformed, status};
+
+use super::*;
+
+const AX25_FAMILY: [u8; 2] = [0x03, 0x00];
+const PADDING: [u8; 3] = [0, 0, 0];
+const NO_DIGIS: [u8; 4] = [0, 0, 0, 0];
+const KZ2X_1: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];
+const KZ2X_1_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62];
+const KZ2X_7: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x0e];
+const KZ2X_7_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x6e];
+const N0CALL_15: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x1e];
+const N0CALL_WRITTEN: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x60];
+const SPACES: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
+const SO_BINDTODEVICE_NUMBER: i32 = 25;
+
+fn digis(count: i32) -> [u8; 4] {
+    count.to_le_bytes()
+}
+
+fn full(call: [u8; 7], count: i32, slots: &[[u8; 7]]) -> Vec<u8> {
+    let mut octets = [&AX25_FAMILY[..], &call, &PADDING, &digis(count)].concat();
+    octets.extend(slots.iter().flatten());
+    octets.resize(72, 0);
+    octets
+}
+
+fn sockaddr(address: &str, digipeaters: &[Slot]) -> Sockaddr {
+    Sockaddr { address: id(address), digipeaters: digipeaters.to_vec() }
+}
+
+#[test]
+fn a_sockaddr_ax25_of_sixteen_octets_is_an_address_with_no_digipeaters() {
+    let given = [&AX25_FAMILY[..], &KZ2X_1, &PADDING, &NO_DIGIS].concat();
+    assert_eq!(Sockaddr::read(&given), Ok(sockaddr("KZ2X-1", &[])));
+}
+
+#[test]
+fn a_sockaddr_ax25_of_sixteen_octets_has_no_digipeaters_whatever_its_count_says() {
+    let given = [&AX25_FAMILY[..], &KZ2X_1, &PADDING, &[0xe8, 0x03, 0, 0]].concat();
+    assert_eq!(Sockaddr::read(&given), Ok(sockaddr("KZ2X-1", &[])));
+}
+
+#[test]
+fn a_full_sockaddr_ax25_carries_as_many_digipeaters_as_its_count_says() {
+    let given = full(N0CALL_15, 2, &[KZ2X_7, KZ2X_1, N0CALL_15]);
+    let expected =
+        sockaddr("N0CALL-15", &[Slot::Address(id("KZ2X-7")), Slot::Address(id("KZ2X-1"))]);
+    assert_eq!(Sockaddr::read(&given), Ok(expected));
+}
+
+#[test]
+fn a_full_sockaddr_ax25_may_name_no_digipeaters_or_eight() {
+    assert_eq!(Sockaddr::read(&full(KZ2X_1, 0, &[KZ2X_7])), Ok(sockaddr("KZ2X-1", &[])));
+    let eight = full(KZ2X_1, 8, &[KZ2X_7; 8]);
+    let expected = sockaddr("KZ2X-1", &[Slot::Address(id("KZ2X-7")); 8]);
+    assert_eq!(Sockaddr::read(&eight), Ok(expected));
+}
+
+#[test]
+fn a_slot_holding_the_null_address_is_null_and_not_an_address() {
+    let given = full(KZ2X_1, 1, &[SPACES]);
+    assert_eq!(Sockaddr::read(&given), Ok(sockaddr("KZ2X-1", &[Slot::Null])));
+}
+
+#[test]
+fn the_null_address_is_compared_without_its_low_bits_and_the_ssid_octets_others() {
+    let given = full(KZ2X_1, 1, &[[0x41, 0x41, 0x40, 0x40, 0x40, 0x41, 0xe1]]);
+    assert_eq!(Sockaddr::read(&given), Ok(sockaddr("KZ2X-1", &[Slot::Null])));
+}
+
+#[test]
+fn a_space_callsign_with_an_ssid_is_neither_null_nor_an_address() {
+    let given = full(KZ2X_1, 1, &[[0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x02]]);
+    assert_eq!(Sockaddr::read(&given), Err(Errno::INVAL));
+}
+
+#[test]
+fn the_old_form_has_room_for_six_digipeaters_and_more_as_it_grows() {
+    let mut old = full(KZ2X_1, 6, &[KZ2X_7; 6]);
+    old.truncate(58);
+    let expected = sockaddr("KZ2X-1", &[Slot::Address(id("KZ2X-7")); 6]);
+    assert_eq!(Sockaddr::read(&old), Ok(expected));
+    let mut seven = full(KZ2X_1, 7, &[KZ2X_7; 7]);
+    seven.truncate(65);
+    let expected = sockaddr("KZ2X-1", &[Slot::Address(id("KZ2X-7")); 7]);
+    assert_eq!(Sockaddr::read(&seven), Ok(expected));
+}
+
+#[test]
+fn each_length_from_58_to_72_is_taken() {
+    for length in 58..=72 {
+        let mut given = full(KZ2X_1, 1, &[KZ2X_7]);
+        given.truncate(length);
+        let expected = sockaddr("KZ2X-1", &[Slot::Address(id("KZ2X-7"))]);
+        assert_eq!(Sockaddr::read(&given), Ok(expected), "{length}");
+    }
+}
+
+#[test]
+fn any_other_length_is_einval() {
+    let long = full(KZ2X_1, 0, &[]).repeat(2);
+    for length in [0, 1, 2, 9, 15, 17, 30, 57, 73, 144] {
+        assert_eq!(Sockaddr::read(&long[..length]), Err(Errno::INVAL), "{length}");
+    }
+}
+
+#[test]
+fn a_family_other_than_af_ax25_is_einval() {
+    for family in [[0x06, 0x00], [0x00, 0x00], [0x00, 0x03], [0x03, 0x01]] {
+        let mut given = full(KZ2X_1, 0, &[]);
+        given[..2].copy_from_slice(&family);
+        assert_eq!(Sockaddr::read(&given), Err(Errno::INVAL), "{family:?}");
+        assert_eq!(Sockaddr::read(&given[..16]), Err(Errno::INVAL), "{family:?}");
+    }
+}
+
+#[test]
+fn a_count_of_digipeaters_below_0_or_above_8_is_einval() {
+    for count in [-1, i32::MIN, 9, 0x100] {
+        let given = full(KZ2X_1, count, &[KZ2X_7; 8]);
+        assert_eq!(Sockaddr::read(&given), Err(Errno::INVAL), "{count}");
+    }
+}
+
+#[test]
+fn a_count_of_digipeaters_beyond_the_length_is_einval() {
+    let mut given = full(KZ2X_1, 7, &[KZ2X_7; 8]);
+    given.truncate(64);
+    assert_eq!(Sockaddr::read(&given), Err(Errno::INVAL));
+    given.truncate(58);
+    assert_eq!(Sockaddr::read(&given), Err(Errno::INVAL));
+}
+
+#[test]
+fn an_address_that_is_no_callsign_is_einval() {
+    let refused = [[0; 7], SPACES, [0x96, 0xb4, 0x5c, 0xb0, 0x40, 0x40, 0x02]];
+    for call in refused {
+        assert_eq!(Sockaddr::read(&full(call, 0, &[])), Err(Errno::INVAL), "{call:x?}");
+        assert_eq!(Sockaddr::read(&full(KZ2X_1, 1, &[call])), Err(Errno::INVAL), "{call:x?}");
+    }
+}
+
+#[test]
+fn a_digipeater_past_the_count_is_not_read() {
+    let given = full(KZ2X_1, 1, &[KZ2X_7, [0; 7]]);
+    assert_eq!(Sockaddr::read(&given), Ok(sockaddr("KZ2X-1", &[Slot::Address(id("KZ2X-7"))])));
+}
+
+#[test]
+fn a_lowercase_callsign_folds_to_uppercase() {
+    let lowercase = [0xd6, 0xf4, 0x64, 0xf0, 0x40, 0x40, 0x02];
+    assert_eq!(Sockaddr::read(&full(lowercase, 0, &[])), Ok(sockaddr("KZ2X-1", &[])));
+}
+
+#[test]
+fn a_sockaddr_is_written_as_a_full_sockaddr_ax25() {
+    let written = sockaddr("KZ2X-1", &[]).write();
+    let expected: [u8; 72] = [
+        0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    assert_eq!(written, expected);
+}
+
+#[test]
+fn a_sockaddrs_digipeaters_are_written_in_their_slots_with_their_count() {
+    let digipeaters = [Slot::Address(id("KZ2X-7")), Slot::Null, Slot::Address(id("N0CALL"))];
+    let written = sockaddr("KZ2X-1", &digipeaters).write();
+    let expected = full(KZ2X_1_WRITTEN, 3, &[KZ2X_7_WRITTEN, SPACES, N0CALL_WRITTEN]);
+    assert_eq!(written.to_vec(), expected);
+}
+
+#[test]
+fn an_unbound_name_has_a_call_of_zeros_and_its_port_in_the_first_slot() {
+    let expected = full([0; 7], 1, &[SPACES]);
+    assert_eq!(unbound_name(Slot::Null).to_vec(), expected);
+    let expected = full([0; 7], 1, &[KZ2X_1_WRITTEN]);
+    assert_eq!(unbound_name(Slot::Address(id("KZ2X-1"))).to_vec(), expected);
+}
+
+fn int(value: u32) -> [u8; 4] {
+    value.to_le_bytes()
+}
+
+fn read(number: i32, value: u32) -> Result<Option, Errno> {
+    Option::read(number, &int(value), Version::V2_0)
+}
+
+fn circuit(circuit: Circuit) -> Result<Option, Errno> {
+    Ok(Option::Circuit(circuit))
+}
+
+fn own(own: Own) -> Result<Option, Errno> {
+    Ok(Option::Own(own))
+}
+
+fn window(n: u32) -> Circuit {
+    Circuit::Window(Window(Bounded::new(n).unwrap()))
+}
+
+fn seconds(n: u32) -> Seconds {
+    Seconds(NonZeroU32::new(n).unwrap())
+}
+
+fn paclen(n: u32) -> Circuit {
+    Circuit::Paclen(Paclen(Bounded::new(n).unwrap()))
+}
+
+fn device(name: &[u8]) -> Own {
+    Own::BindToDevice(Device(name.to_vec()))
+}
+
+#[test]
+fn ax25_window_is_1_to_7() {
+    assert_eq!(read(1, 1), circuit(window(1)));
+    assert_eq!(read(1, 7), circuit(window(7)));
+    assert_eq!(read(1, 0), Err(Errno::INVAL));
+    assert_eq!(read(1, 8), Err(Errno::INVAL));
+}
+
+#[test]
+fn ax25_window_is_1_to_63_with_extended_sequence_numbers() {
+    let extended = |n| Option::read(1, &int(n), Version::V2_2);
+    assert_eq!(extended(1), circuit(window(1)));
+    assert_eq!(extended(8), circuit(window(8)));
+    assert_eq!(extended(63), circuit(window(63)));
+    assert_eq!(extended(0), Err(Errno::INVAL));
+    assert_eq!(extended(64), Err(Errno::INVAL));
+}
+
+#[test]
+fn ax25_t1_t2_and_t3_are_seconds_from_1() {
+    assert_eq!(read(2, 1), circuit(Circuit::T1(seconds(1))));
+    assert_eq!(read(5, 1), circuit(Circuit::T2(seconds(1))));
+    assert_eq!(read(4, 1), circuit(Circuit::T3(seconds(1))));
+    assert_eq!(read(2, 300), circuit(Circuit::T1(seconds(300))));
+    for number in [2, 5, 4] {
+        assert_eq!(read(number, 0), Err(Errno::INVAL), "{number}");
+    }
+}
+
+#[test]
+fn ax25_n2_is_1_to_31() {
+    assert_eq!(read(3, 1), circuit(Circuit::N2(Bounded::new(1).unwrap())));
+    assert_eq!(read(3, 31), circuit(Circuit::N2(Bounded::new(31).unwrap())));
+    assert_eq!(read(3, 0), Err(Errno::INVAL));
+    assert_eq!(read(3, 32), Err(Errno::INVAL));
+    assert_eq!(read(3, u32::MAX), Err(Errno::INVAL));
+}
+
+#[test]
+fn ax25_idle_is_minutes_from_0() {
+    assert_eq!(read(9, 0), circuit(Circuit::Idle(Minutes(0))));
+    assert_eq!(read(9, 5), circuit(Circuit::Idle(Minutes(5))));
+}
+
+#[test]
+fn ax25_backoff_is_none_linear_or_exponential() {
+    assert_eq!(read(6, 0), own(Own::Backoff(Backoff::None)));
+    assert_eq!(read(6, 1), own(Own::Backoff(Backoff::Linear)));
+    assert_eq!(read(6, 2), own(Own::Backoff(Backoff::Exponential)));
+    assert_eq!(read(6, 3), Err(Errno::INVAL));
+}
+
+#[test]
+fn ax25_extseq_is_version_2_2_when_it_is_not_0() {
+    assert_eq!(read(7, 0), circuit(Circuit::Extseq(Version::V2_0)));
+    assert_eq!(read(7, 1), circuit(Circuit::Extseq(Version::V2_2)));
+    assert_eq!(read(7, 0x100), circuit(Circuit::Extseq(Version::V2_2)));
+}
+
+#[test]
+fn ax25_pidincl_is_on_when_it_is_not_0() {
+    assert_eq!(read(8, 0), own(Own::Pidincl(Pidincl::Off)));
+    assert_eq!(read(8, 1), own(Own::Pidincl(Pidincl::On)));
+    assert_eq!(read(8, 2), own(Own::Pidincl(Pidincl::On)));
+}
+
+#[test]
+fn ax25_paclen_is_16_to_65535() {
+    assert_eq!(read(10, 16), circuit(paclen(16)));
+    assert_eq!(read(10, 65_535), circuit(paclen(65_535)));
+    assert_eq!(read(10, 15), Err(Errno::INVAL));
+    assert_eq!(read(10, 65_536), Err(Errno::INVAL));
+}
+
+#[test]
+fn an_options_int_is_native_endian_and_octets_after_it_are_ignored() {
+    let given = [0x00, 0x01, 0x00, 0x00, 0xff, 0xff];
+    assert_eq!(Option::read(10, &given, Version::V2_0), circuit(paclen(256)));
+}
+
+#[test]
+fn a_value_shorter_than_an_int_is_einval_before_the_number_is_looked_at() {
+    for number in [1, 10, 12, 99, SO_BINDTODEVICE_NUMBER] {
+        assert_eq!(Option::read(number, &[1, 0, 0], Version::V2_0), Err(Errno::INVAL));
+        assert_eq!(Option::read(number, &[], Version::V2_0), Err(Errno::INVAL));
+    }
+}
+
+#[test]
+fn ax25_iamdigi_and_unknown_numbers_are_enoprotoopt() {
+    for number in [12, 0, 11, 13, 99, -1, i32::MAX] {
+        assert_eq!(read(number, 1), Err(Errno::NOPROTOOPT), "{number}");
+    }
+}
+
+#[test]
+fn so_bindtodevice_carries_the_name_up_to_its_nul() {
+    let read = |value: &[u8]| Option::read(SO_BINDTODEVICE_NUMBER, value, Version::V2_0);
+    assert_eq!(read(b"ax0\0"), own(device(b"ax0")));
+    assert_eq!(read(b"ax0\0ax1\0"), own(device(b"ax0")));
+    assert_eq!(read(b"ax12"), own(device(b"ax12")));
+    assert_eq!(read(b"\0\0\0\0"), own(device(b"")));
+}
+
+#[test]
+fn so_bindtodevice_reads_no_more_than_fifteen_octets_of_the_name() {
+    let read = Option::read(SO_BINDTODEVICE_NUMBER, b"abcdefghijklmnopqrs", Version::V2_0);
+    assert_eq!(read, own(device(b"abcdefghijklmno")));
+}
+
+#[test]
+fn an_option_that_is_a_setting_of_a_circuit_is_that_setting() {
+    let cases = [
+        (window(4), Setting::Window(Bounded::new(4).unwrap())),
+        (Circuit::T1(seconds(3)), Setting::T1(Duration::from_secs(3))),
+        (Circuit::T2(seconds(2)), Setting::T2(Duration::from_secs(2))),
+        (Circuit::T3(seconds(300)), Setting::T3(Some(Duration::from_secs(300)))),
+        (Circuit::N2(Bounded::new(10).unwrap()), Setting::N2(Bounded::new(10).unwrap())),
+        (Circuit::Idle(Minutes(0)), Setting::Idle(None)),
+        (Circuit::Idle(Minutes(5)), Setting::Idle(Some(Duration::from_secs(300)))),
+        (Circuit::Extseq(Version::V2_0), Setting::Version(Version::V2_0)),
+        (Circuit::Extseq(Version::V2_2), Setting::Version(Version::V2_2)),
+        (paclen(256), Setting::Paclen(Bounded::new(256).unwrap())),
+    ];
+    for (circuit, setting) in cases {
+        assert_eq!(circuit.setting(), setting, "{circuit:?}");
+    }
+}
+
+#[test]
+fn backoff_pidincl_and_so_bindtodevice_are_the_sockets_own() {
+    assert!(matches!(read(6, 1), Ok(Option::Own(Own::Backoff(_)))));
+    assert!(matches!(read(8, 1), Ok(Option::Own(Own::Pidincl(_)))));
+    assert!(matches!(read(SO_BINDTODEVICE_NUMBER, 0), Ok(Option::Own(Own::BindToDevice(_)))));
+}
+
+#[test]
+fn an_option_name_is_read_from_its_number() {
+    let cases = [
+        (1, OptionName::Circuit(CircuitName::Window)),
+        (2, OptionName::Circuit(CircuitName::T1)),
+        (3, OptionName::Circuit(CircuitName::N2)),
+        (4, OptionName::Circuit(CircuitName::T3)),
+        (5, OptionName::Circuit(CircuitName::T2)),
+        (6, OptionName::Own(OwnName::Backoff)),
+        (7, OptionName::Circuit(CircuitName::Extseq)),
+        (8, OptionName::Own(OwnName::Pidincl)),
+        (9, OptionName::Circuit(CircuitName::Idle)),
+        (10, OptionName::Circuit(CircuitName::Paclen)),
+        (25, OptionName::Own(OwnName::BindToDevice)),
+    ];
+    for (number, name) in cases {
+        assert_eq!(OptionName::read(number), Ok(name), "{number}");
+    }
+    assert_eq!(OptionName::read(12), Err(Errno::NOPROTOOPT));
+}
+
+#[test]
+fn the_room_getsockopt_is_given_is_1_or_more_as_an_int() {
+    assert_eq!(Room::new(0), Err(Errno::FAULT));
+    assert_eq!(Room::new(0x8000_0000), Err(Errno::FAULT));
+    assert_eq!(Room::new(u32::MAX), Err(Errno::FAULT));
+    assert_eq!(Room::new(1), Ok(Room(1)));
+    assert_eq!(Room::new(0x7fff_ffff), Ok(Room(0x7fff_ffff)));
+}
+
+#[test]
+fn an_int_option_is_written_in_at_most_the_room_given_and_no_more_than_an_int() {
+    let t1 = Option::Circuit(Circuit::T1(seconds(10)));
+    assert_eq!(t1.write(Room(4)), [10, 0, 0, 0]);
+    assert_eq!(t1.write(Room(64)), [10, 0, 0, 0]);
+    assert_eq!(t1.write(Room(2)), [10, 0]);
+    assert_eq!(t1.write(Room(1)), [10]);
+}
+
+#[test]
+fn each_option_is_written_as_the_int_the_kernel_kept() {
+    let cases = [
+        (Option::Circuit(window(32)), [32, 0, 0, 0]),
+        (Option::Circuit(Circuit::T2(seconds(3))), [3, 0, 0, 0]),
+        (Option::Circuit(Circuit::T3(seconds(300))), [0x2c, 0x01, 0, 0]),
+        (Option::Circuit(Circuit::N2(Bounded::new(10).unwrap())), [10, 0, 0, 0]),
+        (Option::Circuit(Circuit::Idle(Minutes(5))), [5, 0, 0, 0]),
+        (Option::Circuit(Circuit::Extseq(Version::V2_0)), [0, 0, 0, 0]),
+        (Option::Circuit(Circuit::Extseq(Version::V2_2)), [1, 0, 0, 0]),
+        (Option::Circuit(paclen(256)), [0, 1, 0, 0]),
+        (Option::Own(Own::Backoff(Backoff::None)), [0, 0, 0, 0]),
+        (Option::Own(Own::Backoff(Backoff::Exponential)), [2, 0, 0, 0]),
+        (Option::Own(Own::Pidincl(Pidincl::Off)), [0, 0, 0, 0]),
+        (Option::Own(Own::Pidincl(Pidincl::On)), [1, 0, 0, 0]),
+    ];
+    for (option, octets) in cases {
+        assert_eq!(option.write(Room(4)), octets, "{option:?}");
+    }
+}
+
+#[test]
+fn so_bindtodevice_is_written_as_the_name_and_its_nul_whatever_the_room() {
+    assert_eq!(Option::Own(device(b"ax0")).write(Room(16)), b"ax0\0");
+    assert_eq!(Option::Own(device(b"ax0")).write(Room(1)), b"ax0\0");
+    assert_eq!(Option::Own(device(b"")).write(Room(16)), b"\0");
+}
+
+#[test]
+fn a_call_that_did_not_connect_is_the_errno_the_kernel_left() {
+    assert_eq!(not_connected(NotConnected::Refused), Errno::CONNREFUSED);
+    assert_eq!(not_connected(NotConnected::TimedOut), Errno::TIMEDOUT);
+    assert_eq!(not_connected(NotConnected::FrameReject), Errno::CONNREFUSED);
+    assert_eq!(not_connected(NotConnected::Unknown), Errno::CONNREFUSED);
+}
+
+#[test]
+fn a_circuit_that_ended_leaves_the_errno_the_kernel_left_or_none() {
+    assert_eq!(ended(Ended::Disconnected), None);
+    assert_eq!(ended(Ended::Shutdown), None);
+    assert_eq!(ended(Ended::Reset), Some(Errno::CONNRESET));
+    assert_eq!(ended(Ended::TimedOut), Some(Errno::TIMEDOUT));
+    assert_eq!(ended(Ended::ShutdownUnacknowledged), Some(Errno::TIMEDOUT));
+    assert_eq!(ended(Ended::FrameReject), Some(Errno::CONNRESET));
+    assert_eq!(ended(Ended::Unknown), Some(Errno::CONNRESET));
+}
+
+#[test]
+fn a_cause_of_packetds_own_is_an_errno() {
+    let cases = [
+        (Local::NoRoute, Errno::HOSTUNREACH),
+        (Local::NoRoom, Errno::NOBUFS),
+        (Local::AlreadyLinked, Errno::ADDRINUSE),
+        (Local::Abandoned, Errno::CONNABORTED),
+        (Local::Unanswered, Errno::TIMEDOUT),
+        (Local::EndpointClosed, Errno::CONNABORTED),
+        (Local::Aborted, Errno::CONNABORTED),
+        (Local::Idle, Errno::TIMEDOUT),
+        (Local::OwnerGone, Errno::NETDOWN),
+        (Local::PortDown, Errno::NETUNREACH),
+        (Local::Stopping, Errno::NETDOWN),
+        (Local::Unknown, Errno::CONNABORTED),
+    ];
+    for (cause, errno) in cases {
+        assert_eq!(local(cause), errno, "{cause:?}");
+    }
+}
+
+fn refused(reason: ErrorReason) -> packet::Error {
+    packet::Error::Refused(status::refused(reason, "refused"))
+}
+
+#[test]
+fn packetd_out_of_reach_is_enetdown() {
+    assert_eq!(error(&packet::Error::Gone(Gone::OutOfReach("gone".into()))), Errno::NETDOWN);
+    assert_eq!(error(&packet::Error::Gone(Gone::Ended)), Errno::NETDOWN);
+    assert_eq!(error(&packet::Error::Gone(Gone::Refused("no".into()))), Errno::NETDOWN);
+}
+
+#[test]
+fn a_name_another_client_holds_is_eaddrinuse() {
+    assert_eq!(error(&refused(ErrorReason::InUse)), Errno::ADDRINUSE);
+    assert_eq!(error(&refused(ErrorReason::AliasInUse)), Errno::ADDRINUSE);
+}
+
+#[test]
+fn an_answer_that_does_not_parse_is_eproto_and_a_refusal_without_a_reason_eio() {
+    let malformed = packet::Error::Malformed(Malformed::new("field", "why"));
+    assert_eq!(error(&malformed), Errno::PROTO);
+    assert_eq!(error(&packet::Error::Refused(Status::internal("broken"))), Errno::IO);
+}
+
+#[test]
+fn each_reason_packetd_refuses_a_request_for_is_an_errno() {
+    let cases = [
+        (ErrorReason::Unspecified, Errno::PROTO),
+        (ErrorReason::Malformed, Errno::INVAL),
+        (ErrorReason::NoSuchPort, Errno::ADDRNOTAVAIL),
+        (ErrorReason::SourceNotBound, Errno::ADDRNOTAVAIL),
+        (ErrorReason::ModeNotOffered, Errno::OPNOTSUPP),
+        (ErrorReason::NotLive, Errno::INVAL),
+        (ErrorReason::NotAttachedFirst, Errno::PROTO),
+        (ErrorReason::NotRegistered, Errno::NETDOWN),
+        (ErrorReason::StaleInstance, Errno::NETDOWN),
+        (ErrorReason::NotConfigured, Errno::NETDOWN),
+        (ErrorReason::NeighborInUse, Errno::BUSY),
+        (ErrorReason::UnknownDescriptor, Errno::NOTCONN),
+        (ErrorReason::Ended, Errno::NOTCONN),
+        (ErrorReason::NeighborNotFound, Errno::HOSTUNREACH),
+        (ErrorReason::RouteNotFound, Errno::HOSTUNREACH),
+        (ErrorReason::ProtocolNotOffered, Errno::OPNOTSUPP),
+        (ErrorReason::NoRoom, Errno::NOBUFS),
+        (ErrorReason::Stopping, Errno::NETDOWN),
+        (ErrorReason::ConfigurationChanged, Errno::PROTO),
+        (ErrorReason::AlreadyOpen, Errno::PROTO),
+    ];
+    for (reason, errno) in cases {
+        assert_eq!(error(&refused(reason)), errno, "{reason:?}");
+    }
+}
+
+fn any_slot() -> impl Strategy<Value = Slot> {
+    prop_oneof![Just(Slot::Null), any_id().prop_map(Slot::Address)]
+}
+
+fn any_sockaddr() -> impl Strategy<Value = Sockaddr> {
+    (any_id(), vec(any_slot(), 0..=8))
+        .prop_map(|(address, digipeaters)| Sockaddr { address, digipeaters })
+}
+
+fn any_circuit() -> impl Strategy<Value = Circuit> {
+    prop_oneof![
+        (1..=63u32).prop_map(window),
+        (1..=u32::MAX).prop_map(|n| Circuit::T1(seconds(n))),
+        (1..=u32::MAX).prop_map(|n| Circuit::T2(seconds(n))),
+        (1..=u32::MAX).prop_map(|n| Circuit::T3(seconds(n))),
+        (1..=31u32).prop_map(|n| Circuit::N2(Bounded::new(n).unwrap())),
+        any::<u32>().prop_map(|n| Circuit::Idle(Minutes(n))),
+        prop_oneof![Just(Version::V2_0), Just(Version::V2_2)].prop_map(Circuit::Extseq),
+        (16..=65_535u32).prop_map(paclen),
+    ]
+}
+
+fn any_own() -> impl Strategy<Value = Own> {
+    prop_oneof![
+        prop_oneof![Just(Backoff::None), Just(Backoff::Linear), Just(Backoff::Exponential)]
+            .prop_map(Own::Backoff),
+        prop_oneof![Just(Pidincl::Off), Just(Pidincl::On)].prop_map(Own::Pidincl),
+        "[a-z0-9]{0,15}".prop_map(|name| device(name.as_bytes())),
+    ]
+}
+
+fn any_option() -> impl Strategy<Value = Option> {
+    prop_oneof![any_circuit().prop_map(Option::Circuit), any_own().prop_map(Option::Own)]
+}
+
+fn number(option: &Option) -> i32 {
+    match option {
+        Option::Circuit(Circuit::Window(_)) => 1,
+        Option::Circuit(Circuit::T1(_)) => 2,
+        Option::Circuit(Circuit::N2(_)) => 3,
+        Option::Circuit(Circuit::T3(_)) => 4,
+        Option::Circuit(Circuit::T2(_)) => 5,
+        Option::Own(Own::Backoff(_)) => 6,
+        Option::Circuit(Circuit::Extseq(_)) => 7,
+        Option::Own(Own::Pidincl(_)) => 8,
+        Option::Circuit(Circuit::Idle(_)) => 9,
+        Option::Circuit(Circuit::Paclen(_)) => 10,
+        Option::Own(Own::BindToDevice(_)) => 25,
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn a_sockaddr_reads_back_as_written(sockaddr in any_sockaddr()) {
+        prop_assert_eq!(Sockaddr::read(&sockaddr.write()), Ok(sockaddr));
+    }
+
+    #[test]
+    fn any_octets_are_a_sockaddr_or_einval(octets in vec(any::<u8>(), 0..80)) {
+        match Sockaddr::read(&octets) {
+            Ok(_) => prop_assert!(octets.len() == 16 || (58..=72).contains(&octets.len())),
+            Err(errno) => prop_assert_eq!(errno, Errno::INVAL),
+        }
+    }
+
+    #[test]
+    fn an_option_reads_back_as_written(option in any_option()) {
+        let mut value = option.write(Room(16));
+        value.resize(16, 0);
+        prop_assert_eq!(Option::read(number(&option), &value, Version::V2_2), Ok(option));
+    }
+
+    #[test]
+    fn any_option_number_and_value_are_an_option_einval_or_enoprotoopt(
+        number in prop_oneof![-2..32i32, any::<i32>()],
+        value in vec(any::<u8>(), 0..20),
+        extended in any::<bool>(),
+    ) {
+        let version = if extended { Version::V2_2 } else { Version::V2_0 };
+        match Option::read(number, &value, version) {
+            Ok(_) => prop_assert!(value.len() >= 4),
+            Err(errno) => prop_assert!([Errno::INVAL, Errno::NOPROTOOPT].contains(&errno)),
+        }
+    }
+}
