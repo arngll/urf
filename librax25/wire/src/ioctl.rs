@@ -19,6 +19,8 @@ pub struct Shape {
     pub gives: usize,
 }
 
+pub const INTERFACE: Shape = both::<ifreq>();
+
 const NOTHING: Shape = Shape { takes: 0, gives: 0 };
 
 const fn takes<T>() -> Shape {
@@ -43,7 +45,7 @@ fn interface(request: u64) -> Option<Shape> {
         | libc::SIOCGIFFLAGS
         | libc::SIOCGIFINDEX
         | libc::SIOCGIFNAME
-        | libc::SIOCGIFMTU => Some(both::<ifreq>()),
+        | libc::SIOCGIFMTU => Some(INTERFACE),
         _ => None,
     }
 }

@@ -2,7 +2,7 @@
 
 use std::mem;
 
-use libc::{c_int, c_long, c_void, msghdr, sockaddr, socklen_t};
+use libc::{c_char, c_int, c_long, c_ulong, c_void, mode_t, msghdr, sockaddr, socklen_t};
 
 pub(crate) struct Descriptor(c_int);
 
@@ -132,6 +132,27 @@ pub(crate) fn fcntl(fd: c_int, command: c_int, argument: c_int) -> c_int {
             c_long::from(fd),
             c_long::from(command),
             c_long::from(argument),
+        ) as c_int
+    }
+}
+
+pub(crate) unsafe fn ioctl(fd: c_int, request: c_ulong, argument: *mut c_void) -> c_int {
+    unsafe { libc::syscall(libc::SYS_ioctl, c_long::from(fd), request, argument) as c_int }
+}
+
+pub(crate) unsafe fn openat(
+    directory: c_int,
+    path: *const c_char,
+    flags: c_int,
+    mode: mode_t,
+) -> c_int {
+    unsafe {
+        libc::syscall(
+            libc::SYS_openat,
+            c_long::from(directory),
+            path,
+            c_long::from(flags),
+            c_long::from(mode),
         ) as c_int
     }
 }

@@ -4,7 +4,7 @@
 name = "librax25"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+rust-version = "1.99"
 license.workspace = true
 description = "Linux's AX.25, NET/ROM and ROSE sockets without the kernel: the C library's functions as a program linked with librax25 calls them"
 

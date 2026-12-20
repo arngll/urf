@@ -319,9 +319,13 @@ because the C library's `fopen` does not reach the system call through
 its `open`: a library that defined `open` alone would see nothing of
 `fopen("/proc/net/dev")`, which is how `libax25` finds its ports.
 
-`ioctl` and `open` are variadic in C.  librax25 defines each with its
-arguments fixed, which the supported targets pass in the same registers
-as a variadic call's.
+`ioctl`, `open`, `open64` and `openat` are variadic in C.  librax25
+defines `ioctl` with its arguments fixed, which the supported targets
+pass in the same registers as a variadic call's.  It defines the three
+`open` functions as variadic, as C declares them, and reads the mode
+only when the flags create a file, as the C library's `open` does,
+because Rust refuses a fixed definition of `open`, a symbol its own
+standard library calls.
 
 The library is built as a shared object and as a static archive.  A
 program uses it in one of three ways, with no change to its source:

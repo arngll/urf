@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: ISC
+
+use std::ffi::{CStr, VaList};
+use std::ptr;
+
+use libc::{FILE, c_char, c_int, mode_t};
+use rax25_wire::{Reply, Request};
+
+use crate::errno::{Errno, returned};
+use crate::kernel::{self, Descriptor};
+use crate::service::{self, OnExec};
+
+const PROC_NET: &[u8] = b"/proc/net/";
+const CREATED: mode_t = 0o666;
+
+enum Served {
+    File(Descriptor),
+    Kernel,
+    Failed(Errno),
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn open(path: *const c_char, flags: c_int, mut arguments: ...) -> c_int {
+    let mode = unsafe { mode(flags, &mut arguments) };
+    unsafe { opened(libc::AT_FDCWD, path, flags, mode) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn open64(path: *const c_char, flags: c_int, mut arguments: ...) -> c_int {
+    let mode = unsafe { mode(flags, &mut arguments) };
+    unsafe { opened(libc::AT_FDCWD, path, flags, mode) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openat(
+    directory: c_int,
+    path: *const c_char,
+    flags: c_int,
+    mut arguments: ...
+) -> c_int {
+    let mode = unsafe { mode(flags, &mut arguments) };
+    unsafe { opened(directory, path, flags, mode) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fopen(path: *const c_char, mode: *const c_char) -> *mut FILE {
+    unsafe { stream(path, mode) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fopen64(path: *const c_char, mode: *const c_char) -> *mut FILE {
+    unsafe { stream(path, mode) }
+}
+
+unsafe fn mode(flags: c_int, arguments: &mut VaList<'_>) -> mode_t {
+    let creates = flags & libc::O_CREAT != 0 || flags & libc::O_TMPFILE == libc::O_TMPFILE;
+    if creates { unsafe { arguments.next_arg::<mode_t>() } } else { 0 }
+}
+
+unsafe fn opened(directory: c_int, path: *const c_char, flags: c_int, mode: mode_t) -> c_int {
+    match unsafe { served(path, flags) } {
+        Served::File(file) => file.into_raw(),
+        Served::Kernel => unsafe { kernel::openat(directory, path, flags, mode) },
+        Served::Failed(errno) => returned(Err(errno)),
+    }
+}
+
+unsafe fn stream(path: *const c_char, mode: *const c_char) -> *mut FILE {
+    let flags = match unsafe { flags_of(mode) } {
+        Ok(flags) => flags,
+        Err(errno) => {
+            errno.set();
+            return ptr::null_mut();
+        }
+    };
+    let fd = match unsafe { served(path, flags) } {
+        Served::File(file) => file.into_raw(),
+        Served::Kernel => unsafe { kernel::openat(libc::AT_FDCWD, path, flags, CREATED) },
+        Served::Failed(errno) => returned(Err(errno)),
+    };
+    if fd < 0 {
+        return ptr::null_mut();
+    }
+    let stream = unsafe { libc::fdopen(fd, mode) };
+    if stream.is_null() {
+        drop(Descriptor::new(fd));
+    }
+    stream
+}
+
+unsafe fn served(path: *const c_char, flags: c_int) -> Served {
+    if path.is_null() {
+        return Served::Kernel;
+    }
+    let path = unsafe { CStr::from_ptr(path) }.to_bytes();
+    if !path.starts_with(PROC_NET) || flags & libc::O_ACCMODE != libc::O_RDONLY {
+        return Served::Kernel;
+    }
+    let on_exec = if flags & libc::O_CLOEXEC != 0 { OnExec::Close } else { OnExec::Keep };
+    let Ok(answer) = service::ask(&Request::Open { path: path.to_vec() }, None, on_exec) else {
+        return Served::Kernel;
+    };
+    match (answer.reply, answer.attached) {
+        (Reply::Done { .. }, Some(file)) => Served::File(file),
+        (Reply::Done { .. }, None) => Served::Failed(Errno(libc::EMFILE)),
+        (Reply::Failed { errno: libc::ENOENT }, _) => Served::Kernel,
+        (Reply::Failed { errno }, _) => Served::Failed(Errno(errno)),
+        (Reply::Fill, _) => Served::Failed(Errno(libc::EPROTO)),
+    }
+}
+
+unsafe fn flags_of(mode: *const c_char) -> Result<c_int, Errno> {
+    if mode.is_null() {
+        return Err(Errno(libc::EINVAL));
+    }
+    let mode = unsafe { CStr::from_ptr(mode) }.to_bytes();
+    let (access, rest) = mode.split_first().ok_or(Errno(libc::EINVAL))?;
+    let mut flags = access_flags(*access)?;
+    for &octet in rest {
+        flags = modified(flags, octet)?;
+    }
+    Ok(flags)
+}
+
+fn access_flags(access: u8) -> Result<c_int, Errno> {
+    match access {
+        b'r' => Ok(libc::O_RDONLY),
+        b'w' => Ok(libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC),
+        b'a' => Ok(libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND),
+        _ => Err(Errno(libc::EINVAL)),
+    }
+}
+
+fn modified(flags: c_int, octet: u8) -> Result<c_int, Errno> {
+    match octet {
+        b'+' => Ok(flags & !libc::O_ACCMODE | libc::O_RDWR),
+        b'b' => Ok(flags),
+        b'x' => Ok(flags | libc::O_EXCL),
+        b'e' => Ok(flags | libc::O_CLOEXEC),
+        _ => Err(Errno(libc::EINVAL)),
+    }
+}

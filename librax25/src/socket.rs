@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: ISC
 
-use std::{ptr, slice};
-
 use libc::{c_int, c_void, sockaddr, socklen_t};
 use rax25_wire::option::{self, Access, Layer};
 use rax25_wire::{Call, Reply, Request};
 
 use crate::errno::{Errno, returned};
 use crate::kernel;
+use crate::memory;
 use crate::owner::{self, Owner};
 use crate::service::{self, Failure, OnExec, result};
 
@@ -25,7 +24,7 @@ pub unsafe extern "C" fn socket(domain: c_int, kind: c_int, protocol: c_int) -> 
 pub unsafe extern "C" fn bind(fd: c_int, address: *const sockaddr, length: socklen_t) -> c_int {
     match owner::of(fd) {
         Owner::Kernel => unsafe { kernel::bind(fd, address, length) },
-        Owner::Ours => returned(unsafe { bind_ours(fd, address, length) }),
+        Owner::Ours(_) => returned(unsafe { bind_ours(fd, address, length) }),
     }
 }
 
@@ -33,7 +32,7 @@ pub unsafe extern "C" fn bind(fd: c_int, address: *const sockaddr, length: sockl
 pub unsafe extern "C" fn connect(fd: c_int, address: *const sockaddr, length: socklen_t) -> c_int {
     match owner::of(fd) {
         Owner::Kernel => unsafe { kernel::connect(fd, address, length) },
-        Owner::Ours => returned(unsafe { connect_ours(fd, address, length) }),
+        Owner::Ours(_) => returned(unsafe { connect_ours(fd, address, length) }),
     }
 }
 
@@ -41,7 +40,7 @@ pub unsafe extern "C" fn connect(fd: c_int, address: *const sockaddr, length: so
 pub unsafe extern "C" fn listen(fd: c_int, backlog: c_int) -> c_int {
     match owner::of(fd) {
         Owner::Kernel => kernel::listen(fd, backlog),
-        Owner::Ours => returned(service::forward(fd, Call::Listen { backlog })),
+        Owner::Ours(_) => returned(service::forward(fd, Call::Listen { backlog })),
     }
 }
 
@@ -53,7 +52,9 @@ pub unsafe extern "C" fn getsockname(
 ) -> c_int {
     match owner::of(fd) {
         Owner::Kernel => unsafe { kernel::getsockname(fd, address, length) },
-        Owner::Ours => returned(unsafe { copied(fd, Call::GetSockName, address.cast(), length) }),
+        Owner::Ours(_) => {
+            returned(unsafe { copied(fd, Call::GetSockName, address.cast(), length) })
+        }
     }
 }
 
@@ -65,7 +66,9 @@ pub unsafe extern "C" fn getpeername(
 ) -> c_int {
     match owner::of(fd) {
         Owner::Kernel => unsafe { kernel::getpeername(fd, address, length) },
-        Owner::Ours => returned(unsafe { copied(fd, Call::GetPeerName, address.cast(), length) }),
+        Owner::Ours(_) => {
+            returned(unsafe { copied(fd, Call::GetPeerName, address.cast(), length) })
+        }
     }
 }
 
@@ -78,7 +81,7 @@ pub unsafe extern "C" fn setsockopt(
     length: socklen_t,
 ) -> c_int {
     match (option::layer(Access::Set, level, name), owner::of(fd)) {
-        (Layer::Protocol, Owner::Ours) => {
+        (Layer::Protocol, Owner::Ours(_)) => {
             returned(unsafe { setsockopt_ours(fd, level, name, value, length) })
         }
         _ => unsafe { kernel::setsockopt(fd, level, name, value, length) },
@@ -94,7 +97,7 @@ pub unsafe extern "C" fn getsockopt(
     length: *mut socklen_t,
 ) -> c_int {
     match (option::layer(Access::Get, level, name), owner::of(fd)) {
-        (Layer::Protocol, Owner::Ours) => {
+        (Layer::Protocol, Owner::Ours(_)) => {
             returned(unsafe { getsockopt_ours(fd, level, name, value, length) })
         }
         _ => unsafe { kernel::getsockopt(fd, level, name, value, length) },
@@ -105,7 +108,7 @@ pub unsafe extern "C" fn getsockopt(
 pub unsafe extern "C" fn shutdown(fd: c_int, how: c_int) -> c_int {
     match owner::of(fd) {
         Owner::Kernel => kernel::shutdown(fd, how),
-        Owner::Ours => returned(service::forward(fd, Call::Shutdown { how })),
+        Owner::Ours(_) => returned(service::forward(fd, Call::Shutdown { how })),
     }
 }
 
@@ -163,7 +166,7 @@ unsafe fn setsockopt_ours(
     value: *const c_void,
     length: socklen_t,
 ) -> Result<c_int, Errno> {
-    let value = unsafe { octets(value, length as usize) }?.to_vec();
+    let value = unsafe { memory::octets(value, length as usize) }?.to_vec();
     service::forward(fd, Call::SetSockOpt { level, name, value })
 }
 
@@ -197,12 +200,7 @@ unsafe fn copy_out(data: &[u8], buffer: *mut c_void, length: *mut socklen_t) -> 
         return Err(Errno(libc::EINVAL));
     }
     let copied = data.len().min(*length as usize);
-    if copied > 0 {
-        if buffer.is_null() {
-            return Err(Errno(libc::EFAULT));
-        }
-        unsafe { ptr::copy_nonoverlapping(data.as_ptr(), buffer.cast(), copied) };
-    }
+    unsafe { memory::write(&data[..copied], buffer) }?;
     *length = socklen_t::try_from(data.len()).map_err(|_| Errno(libc::EPROTO))?;
     Ok(())
 }
@@ -215,15 +213,5 @@ unsafe fn address_octets<'a>(
     if length > LONGEST_ADDRESS {
         return Err(Errno(libc::EINVAL));
     }
-    unsafe { octets(address.cast(), length) }
-}
-
-unsafe fn octets<'a>(pointer: *const c_void, length: usize) -> Result<&'a [u8], Errno> {
-    if length == 0 {
-        return Ok(&[]);
-    }
-    if pointer.is_null() {
-        return Err(Errno(libc::EFAULT));
-    }
-    Ok(unsafe { slice::from_raw_parts(pointer.cast(), length) })
+    unsafe { memory::octets(address.cast(), length) }
 }

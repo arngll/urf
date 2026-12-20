@@ -12,7 +12,7 @@ const PATH: usize = offset_of!(sockaddr_un, sun_path);
 
 pub(crate) enum Owner {
     Kernel,
-    Ours,
+    Ours(Name),
 }
 
 pub(crate) fn of(fd: c_int) -> Owner {
@@ -27,7 +27,7 @@ pub(crate) fn of(fd: c_int) -> Owner {
     let path = address.sun_path.map(|octet| octet as u8);
     let used = (length as usize).saturating_sub(PATH);
     match path.get(..used) {
-        Some([0, name @ ..]) => Name::read(name).map_or(Owner::Kernel, |_| Owner::Ours),
+        Some([0, name @ ..]) => Name::read(name).map_or(Owner::Kernel, Owner::Ours),
         _ => Owner::Kernel,
     }
 }
