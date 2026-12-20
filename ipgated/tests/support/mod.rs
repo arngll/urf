@@ -7,10 +7,10 @@ use std::process::Command;
 use std::time::Duration;
 
 use bytes::Bytes;
-use urf::packet::{Circuit, Handle, Received};
+use urf::packet::{Arrival, Circuit, Endpoint, Handle, Received};
 use urf::types::port;
 use urf::types::station::testing::id;
-use urf::wire::calls::Ax25;
+use urf::wire::calls::{Ax25, Bind};
 use urf::wire::{Settings, Via, ax25};
 
 const IN_NAMESPACE: &str = r#"
@@ -24,6 +24,12 @@ until ip -o link show "$6" 2>/dev/null | grep -q LOWER_UP; do
   sleep 0.1
 done
 ip addr add "$7" dev "$6" || exit 4
+tries=0
+while ip -o addr show dev "$6" tentative | grep -q .; do
+  tries=$((tries + 1))
+  [ "$tries" -le 100 ] || { echo "$6 holds no address of its own"; exit 5; }
+  sleep 0.1
+done
 [ -z "$4" ] || ip route add $4 || exit 4
 size=$8
 if [ "$size" -eq 0 ]; then
@@ -53,6 +59,12 @@ until ip -o link show "$4" 2>/dev/null | grep -q LOWER_UP; do
   sleep 0.1
 done
 ip addr add "$5" dev "$4" || exit 4
+tries=0
+while ip -o addr show dev "$4" tentative | grep -q .; do
+  tries=$((tries + 1))
+  [ "$tries" -le 100 ] || { echo "$4 holds no address of its own"; exit 5; }
+  sleep 0.1
+done
 wait $ipgated
 "#;
 
@@ -166,6 +178,25 @@ pub async fn routed(sessions: &Path, node: &str) {
     };
     let routed = tokio::time::timeout(Duration::from_secs(120), routing).await;
     assert!(routed.is_ok(), "packetd has no route to {node}");
+}
+
+pub async fn node(sessions: &Path, port: &str, station: &str) -> Endpoint<Ax25> {
+    let address = urf::dial::Address::Unix(sessions.to_path_buf());
+    let handle = Handle::register(urf::dial::dial(&address).await.unwrap()).await.unwrap();
+    let name = ax25::Name::new(id(station).into(), vec![port::Name::parse(port).unwrap()]);
+    handle.bind::<Ax25>(Bind { name, backlog: None, answer_time: None }).await.unwrap()
+}
+
+pub async fn rang(node: &mut Endpoint<Ax25>) -> bool {
+    let ringing = async {
+        while let Some(arrival) = node.next().await {
+            if matches!(arrival, Arrival::Ring(_)) {
+                return true;
+            }
+        }
+        false
+    };
+    tokio::time::timeout(Duration::from_secs(2), ringing).await.unwrap_or(false)
 }
 
 pub struct Text(Circuit<Ax25>);

@@ -9,7 +9,7 @@ use testkit::{SerialLine, log_dir, socket_at, spawn, write_file};
 
 mod support;
 
-const ADDRESSED: &str = "ifconfig kiss0 ipaddress 44.0.0.2\nifconfig kiss0 netmask 0xffffff00\n";
+const ADDRESSED: &str = "ifconfig kiss0 ipaddress 44.0.0.2\nifconfig kiss0 netmask 0xffffff00\nifconfig encap ipaddress 44.128.0.1\n";
 
 const VC: &str = "mode kiss0 vc\n";
 
@@ -89,6 +89,16 @@ fn ipgated_pings_jnos2_in_virtual_circuit_mode_beside_a_text_session() {
     runtime.block_on(text.say(""));
     let prompt = runtime.block_on(text.hear(">\r", Duration::from_secs(20)));
     assert_eq!(prompt, mailbox_prompt("kz2x"));
+}
+
+#[test]
+#[ignore = "stands JNOS2 up and makes a TUN device in a user and network namespace: tools/interop.sh"]
+fn a_link_jnos2_opens_to_carry_ip_rings_no_node_here() {
+    let rig = rig(false, VC);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut node = runtime.block_on(support::node(&rig.sessions, "kiss", "KZ2X-7"));
+    assert_eq!(ping(&rig, &[(JNOS2, "datagram")]), (5, 5));
+    assert!(!runtime.block_on(support::rang(&mut node)), "the node here was rung");
 }
 
 const OVER_NETROM: &str = "route add 44.0.0.1/32 netrom\narp add 44.0.0.1 netrom N7LEM\n";

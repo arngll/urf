@@ -1056,10 +1056,21 @@ follow, and each is the owner's to overrule.
 * **Call user data in transit.**  That a CALL REQUEST with user data
   crosses the switches between two stations.  packetd's and the
   kernel's send it on; a RATS switch is untried.
-* **The live rigs.**  Read from the sources, and to be confirmed by
-  the rigs' first run: LinBPQ's IP gateway runs with no LAN adapter,
-  as a switch for IP over AX.25 alone (`IPCode.c`), and learns the
-  station of an address it has no route to from the frame that brings
-  a packet from it; JNOS2 reaches a host over NET/ROM by a host route
-  on its `netrom` interface and an entry `arp add <address> netrom
-  <node>` (`arpcmd.c`, and `nr3.c`'s lookup of `ARP_NETROM`).
+* **The live rigs.**  The first runs, on 2026-12-20, settled these.
+  LinBPQ's IP gateway does not run without an `ADAPTER`, an Ethernet
+  interface it opens through `pcap`, and it answers no ping itself: it
+  rewrites a packet for its own address to the adapter's and hands it
+  to the host through a TAP device.  Its rig therefore runs in a
+  namespace of its own, with a TAP device as the adapter.  LinBPQ
+  learns the station of an address it has no route to from the frame
+  that brings a packet from it.  JNOS2 answers only for an address one
+  of its interfaces holds, and reaches a host over NET/ROM by a host
+  route on its `netrom` interface and an entry `arp add <address>
+  netrom <node>`.
+* **LinBPQ on 64-bit systems.**  Built for a 64-bit system, LinBPQ
+  sends every IP packet on a virtual circuit or over NET/ROM with four
+  stray octets before it and its last four missing: `SendNetFrame`
+  (`IPCode.c`) counts its offsets from a four-octet pointer.  On a link
+  the first stray octet stands where the PID should.  No receiver can
+  read these, and ipgated drops them.  Its UI frames are sound, and it
+  reads what ipgated sends in every mode.

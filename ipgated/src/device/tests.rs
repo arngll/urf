@@ -29,8 +29,17 @@ fn an_mtu_below_the_kernels_least_is_no_mtu() {
     assert_eq!(Mtu::new(68).map(Mtu::get), Some(68));
 }
 
-fn sys(name: &str, what: &str) -> String {
-    std::fs::read_to_string(format!("/sys/class/net/{name}/{what}")).unwrap().trim().to_owned()
+fn link() -> String {
+    let shown = std::process::Command::new("ip").args(["-o", "link", "show", "ipg0"]).output();
+    String::from_utf8(shown.unwrap().stdout).unwrap()
+}
+
+fn after(shown: &str, word: &str) -> Option<String> {
+    shown.split_whitespace().skip_while(|at| *at != word).nth(1).map(str::to_owned)
+}
+
+fn carrier() -> bool {
+    !link().contains("NO-CARRIER")
 }
 
 fn checksum(bytes: &[u8]) -> [u8; 2] {
@@ -68,11 +77,11 @@ async fn a_tun_device_is_made_its_mtu_and_carrier_set_and_it_carries_packets() {
     }
     let name = crate::config::Name::new("ipg0").unwrap();
     let device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tun).unwrap();
-    assert_eq!(sys("ipg0", "mtu"), "256");
+    assert_eq!(after(&link(), "mtu").as_deref(), Some("256"));
     device.set_carrier(false).unwrap();
-    assert_eq!(sys("ipg0", "carrier"), "0");
+    assert!(!carrier());
     device.set_carrier(true).unwrap();
-    assert_eq!(sys("ipg0", "carrier"), "1");
+    assert!(carrier());
     let added = std::process::Command::new("ip")
         .args(["addr", "add", "44.0.0.1/24", "dev", "ipg0"])
         .status()
@@ -100,16 +109,14 @@ async fn a_tun_device_is_made_its_mtu_and_carrier_set_and_it_carries_packets() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
+#[tokio::test]
 #[ignore = "makes a TAP device in a user and network namespace; tools/interop.sh runs it"]
-fn a_tap_device_carries_its_hardware_address() {
+async fn a_tap_device_carries_its_hardware_address() {
     if !urf::test_util::netns::inside("device::tests::a_tap_device_carries_its_hardware_address") {
         return;
     }
     let name = Name::new("ipg0").unwrap();
     let address = crate::ethernet::Address([0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00]);
     let _device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tap(address)).unwrap();
-    let read = |what: &str| std::fs::read_to_string(format!("/sys/class/net/ipg0/{what}")).unwrap();
-    assert_eq!(read("address").trim(), "02:5c:ac:70:f8:00");
-    assert_eq!(read("type").trim(), "1");
+    assert_eq!(after(&link(), "link/ether").as_deref(), Some("02:5c:ac:70:f8:00"));
 }

@@ -6,19 +6,34 @@ use testkit::axinetd::Axinetd;
 use testkit::linbpq::{self, bpq_config, linbpq_bin};
 use testkit::packetd::{Bins, Netrom, Packetd, Station};
 use testkit::{free_ports, log_dir, socket_at, write_file};
-use urf::packet::{Arrival, Handle};
-use urf::types::port;
-use urf::types::station::testing::id;
-use urf::wire::ax25;
-use urf::wire::calls::{Ax25, Bind};
 
 mod support;
 
 const LINBPQ: &str = "G8BPQ-1";
 
+const ADAPTER: &str = "eth0";
+
+const WIRED: [&str; 4] = [
+    "link set lo up",
+    "tuntap add dev eth0 mode tap",
+    "addr add 192.0.2.1/24 dev eth0",
+    "link set eth0 up",
+];
+
+fn wired(test: &str) -> bool {
+    if !urf::test_util::netns::inside(test) {
+        return false;
+    }
+    for command in WIRED {
+        let status = std::process::Command::new("ip").args(command.split(' ')).status().unwrap();
+        assert!(status.success(), "ip {command}: {status}");
+    }
+    true
+}
+
 fn ip_gateway(arp: &str) -> String {
     format!(
-        "\nIPGATEWAY\nIPAddr 44.140.0.3\nIPNetMask 255.255.255.0\nNoDefaultRoute\nIPPorts 1\n{arp}****\n"
+        "\nIPGATEWAY\nADAPTER {ADAPTER}\nIPAddr 44.140.0.3\nIPNetMask 255.255.255.0\nIPPorts 1\n{arp}****\n"
     )
 }
 
@@ -77,6 +92,9 @@ const LINBPQ_MAC: &str = "02:31:3a:66:ce:af";
 #[test]
 #[ignore = "stands LinBPQ up and makes a TUN device in a user and network namespace: tools/interop.sh"]
 fn ipgated_pings_linbpqs_ip_gateway_through_a_gateway_in_ax25_ui_frames() {
+    if !wired("ipgated_pings_linbpqs_ip_gateway_through_a_gateway_in_ax25_ui_frames") {
+        return;
+    }
     let rig = rig("", false);
     assert_eq!(ping(&rig, &[]), (5, 5));
 }
@@ -84,6 +102,9 @@ fn ipgated_pings_linbpqs_ip_gateway_through_a_gateway_in_ax25_ui_frames() {
 #[test]
 #[ignore = "stands LinBPQ up and makes a TUN device in a user and network namespace: tools/interop.sh"]
 fn ipgated_pings_linbpq_in_virtual_circuit_mode_beside_a_text_session() {
+    if !wired("ipgated_pings_linbpq_in_virtual_circuit_mode_beside_a_text_session") {
+        return;
+    }
     let rig = rig(ON_A_LINK, false);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut text = runtime.block_on(support::Text::call(&rig.sessions, "udp", "KZ2X-7", LINBPQ));
@@ -99,27 +120,14 @@ fn ipgated_pings_linbpq_in_virtual_circuit_mode_beside_a_text_session() {
 #[test]
 #[ignore = "stands LinBPQ up and makes a TUN device in a user and network namespace: tools/interop.sh"]
 fn a_link_linbpq_opens_to_carry_ip_rings_no_node_here() {
+    if !wired("a_link_linbpq_opens_to_carry_ip_rings_no_node_here") {
+        return;
+    }
     let rig = rig(ON_A_LINK, false);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut node = runtime.block_on(async {
-        let address = urf::dial::Address::Unix(rig.sessions.clone());
-        let handle = Handle::register(urf::dial::dial(&address).await.unwrap()).await.unwrap();
-        let name = ax25::Name::new(id("KZ2X-7").into(), vec![port::Name::parse("udp").unwrap()]);
-        handle.bind::<Ax25>(Bind { name, backlog: None, answer_time: None }).await.unwrap()
-    });
+    let mut node = runtime.block_on(support::node(&rig.sessions, "udp", "KZ2X-7"));
     assert_eq!(ping(&rig, &[(LINBPQ, "datagram")]), (5, 5));
-    let rang = runtime.block_on(async {
-        let arrivals = async {
-            while let Some(arrival) = node.next().await {
-                if matches!(arrival, Arrival::Ring(_)) {
-                    return true;
-                }
-            }
-            false
-        };
-        tokio::time::timeout(Duration::from_secs(2), arrivals).await.unwrap_or(false)
-    });
-    assert!(!rang, "the node here was rung");
+    assert!(!runtime.block_on(support::rang(&mut node)), "the node here was rung");
 }
 
 const AT_PACKETD: &str = "ARP 44.0.0.1 N7LEM 0 V\n";
@@ -127,6 +135,9 @@ const AT_PACKETD: &str = "ARP 44.0.0.1 N7LEM 0 V\n";
 #[test]
 #[ignore = "stands LinBPQ up and makes a TUN device in a user and network namespace: tools/interop.sh"]
 fn ipgated_pings_linbpqs_ip_gateway_across_netrom() {
+    if !wired("ipgated_pings_linbpqs_ip_gateway_across_netrom") {
+        return;
+    }
     let rig = rig(AT_PACKETD, true);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(support::routed(&rig.sessions, LINBPQ));
@@ -146,6 +157,9 @@ fn ipgated_pings_linbpqs_ip_gateway_across_netrom() {
 #[test]
 #[ignore = "stands LinBPQ up and makes a TAP device in a user and network namespace: tools/interop.sh"]
 fn ipgated_in_tap_mode_pings_linbpqs_ip_gateway_in_ax25_ui_frames() {
+    if !wired("ipgated_in_tap_mode_pings_linbpqs_ip_gateway_in_ax25_ui_frames") {
+        return;
+    }
     let rig = rig("", false);
     let (pinged, neighbors) = pinged(&rig, &[], true);
     assert_eq!(pinged, (5, 5));
@@ -155,6 +169,9 @@ fn ipgated_in_tap_mode_pings_linbpqs_ip_gateway_in_ax25_ui_frames() {
 #[test]
 #[ignore = "stands LinBPQ up and makes a TAP device in a user and network namespace: tools/interop.sh"]
 fn ipgated_in_tap_mode_pings_linbpq_in_virtual_circuit_mode() {
+    if !wired("ipgated_in_tap_mode_pings_linbpq_in_virtual_circuit_mode") {
+        return;
+    }
     let rig = rig(ON_A_LINK, false);
     let (pinged, neighbors) = pinged(&rig, &[(LINBPQ, "vc")], true);
     assert_eq!(pinged, (5, 5));
@@ -164,6 +181,9 @@ fn ipgated_in_tap_mode_pings_linbpq_in_virtual_circuit_mode() {
 #[test]
 #[ignore = "stands LinBPQ up and makes a TAP device in a user and network namespace: tools/interop.sh"]
 fn ipgated_in_tap_mode_pings_linbpqs_ip_gateway_across_netrom() {
+    if !wired("ipgated_in_tap_mode_pings_linbpqs_ip_gateway_across_netrom") {
+        return;
+    }
     let rig = rig(AT_PACKETD, true);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(support::routed(&rig.sessions, LINBPQ));
