@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: ISC
+
+use std::mem;
+
+use libc::{c_int, c_long, c_void, msghdr, sockaddr, socklen_t};
+
+pub(crate) struct Descriptor(c_int);
+
+impl Descriptor {
+    pub(crate) fn new(fd: c_int) -> Self {
+        Self(fd)
+    }
+
+    pub(crate) fn raw(&self) -> c_int {
+        self.0
+    }
+
+    pub(crate) fn into_raw(self) -> c_int {
+        let fd = self.0;
+        mem::forget(self);
+        fd
+    }
+}
+
+impl Drop for Descriptor {
+    fn drop(&mut self) {
+        unsafe { libc::syscall(libc::SYS_close, c_long::from(self.0)) };
+    }
+}
+
+pub(crate) fn socket(domain: c_int, kind: c_int, protocol: c_int) -> c_int {
+    unsafe {
+        libc::syscall(
+            libc::SYS_socket,
+            c_long::from(domain),
+            c_long::from(kind),
+            c_long::from(protocol),
+        ) as c_int
+    }
+}
+
+pub(crate) unsafe fn bind(fd: c_int, address: *const sockaddr, length: socklen_t) -> c_int {
+    unsafe {
+        libc::syscall(libc::SYS_bind, c_long::from(fd), address, c_long::from(length)) as c_int
+    }
+}
+
+pub(crate) unsafe fn connect(fd: c_int, address: *const sockaddr, length: socklen_t) -> c_int {
+    unsafe {
+        libc::syscall(libc::SYS_connect, c_long::from(fd), address, c_long::from(length)) as c_int
+    }
+}
+
+pub(crate) fn listen(fd: c_int, backlog: c_int) -> c_int {
+    unsafe { libc::syscall(libc::SYS_listen, c_long::from(fd), c_long::from(backlog)) as c_int }
+}
+
+pub(crate) unsafe fn getsockname(
+    fd: c_int,
+    address: *mut sockaddr,
+    length: *mut socklen_t,
+) -> c_int {
+    unsafe { libc::syscall(libc::SYS_getsockname, c_long::from(fd), address, length) as c_int }
+}
+
+pub(crate) unsafe fn getpeername(
+    fd: c_int,
+    address: *mut sockaddr,
+    length: *mut socklen_t,
+) -> c_int {
+    unsafe { libc::syscall(libc::SYS_getpeername, c_long::from(fd), address, length) as c_int }
+}
+
+pub(crate) unsafe fn setsockopt(
+    fd: c_int,
+    level: c_int,
+    name: c_int,
+    value: *const c_void,
+    length: socklen_t,
+) -> c_int {
+    unsafe {
+        libc::syscall(
+            libc::SYS_setsockopt,
+            c_long::from(fd),
+            c_long::from(level),
+            c_long::from(name),
+            value,
+            c_long::from(length),
+        ) as c_int
+    }
+}
+
+pub(crate) unsafe fn getsockopt(
+    fd: c_int,
+    level: c_int,
+    name: c_int,
+    value: *mut c_void,
+    length: *mut socklen_t,
+) -> c_int {
+    unsafe {
+        libc::syscall(
+            libc::SYS_getsockopt,
+            c_long::from(fd),
+            c_long::from(level),
+            c_long::from(name),
+            value,
+            length,
+        ) as c_int
+    }
+}
+
+pub(crate) fn shutdown(fd: c_int, how: c_int) -> c_int {
+    unsafe { libc::syscall(libc::SYS_shutdown, c_long::from(fd), c_long::from(how)) as c_int }
+}
+
+pub(crate) unsafe fn sendmsg(fd: c_int, message: *const msghdr, flags: c_int) -> c_int {
+    unsafe {
+        libc::syscall(libc::SYS_sendmsg, c_long::from(fd), message, c_long::from(flags)) as c_int
+    }
+}
+
+pub(crate) unsafe fn recvmsg(fd: c_int, message: *mut msghdr, flags: c_int) -> c_int {
+    unsafe {
+        libc::syscall(libc::SYS_recvmsg, c_long::from(fd), message, c_long::from(flags)) as c_int
+    }
+}
+
+pub(crate) fn fcntl(fd: c_int, command: c_int, argument: c_int) -> c_int {
+    unsafe {
+        libc::syscall(
+            libc::SYS_fcntl,
+            c_long::from(fd),
+            c_long::from(command),
+            c_long::from(argument),
+        ) as c_int
+    }
+}

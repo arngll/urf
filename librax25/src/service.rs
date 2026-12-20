@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: ISC
+
+use std::mem::{self, offset_of};
+use std::os::unix::ffi::OsStrExt;
+
+use libc::{c_char, c_int, c_uint, cmsghdr, iovec, msghdr, sa_family_t, sockaddr_un, socklen_t};
+use rax25_wire::{Call, Reply, Request, SOCKET_PATH, SOCKET_VARIABLE};
+
+use crate::errno::Errno;
+use crate::kernel::{self, Descriptor};
+
+const LONGEST: usize = 65_536;
+const PATH: usize = offset_of!(sockaddr_un, sun_path);
+const RIGHTS: c_uint = unsafe { libc::CMSG_LEN(size_of::<c_int>() as c_uint) };
+
+#[derive(Clone, Copy)]
+pub(crate) enum OnExec {
+    Close,
+    Keep,
+}
+
+pub(crate) enum Failure {
+    Absent,
+    Errno(Errno),
+}
+
+pub(crate) struct Answer {
+    pub(crate) reply: Reply,
+    pub(crate) attached: Option<Descriptor>,
+}
+
+#[repr(C)]
+struct Rights {
+    header: cmsghdr,
+    fd: c_int,
+}
+
+pub(crate) fn ask(
+    request: &Request,
+    attached: Option<c_int>,
+    on_exec: OnExec,
+) -> Result<Answer, Failure> {
+    let program = Errno::last();
+    let answer = exchange(request, attached, on_exec);
+    program.set();
+    answer
+}
+
+pub(crate) fn call(fd: c_int, call: Call) -> Result<Reply, Errno> {
+    match ask(&Request::Call(call), Some(fd), OnExec::Close) {
+        Ok(answer) => Ok(answer.reply),
+        Err(Failure::Absent) => Err(Errno(libc::ENOTCONN)),
+        Err(Failure::Errno(errno)) => Err(errno),
+    }
+}
+
+pub(crate) fn forward(fd: c_int, call: Call) -> Result<c_int, Errno> {
+    result(&self::call(fd, call)?)
+}
+
+pub(crate) fn result(reply: &Reply) -> Result<c_int, Errno> {
+    match reply {
+        Reply::Done { result, .. } => c_int::try_from(*result).map_err(|_| Errno(libc::EPROTO)),
+        Reply::Failed { errno } => Err(Errno(*errno)),
+        Reply::Fill => Err(Errno(libc::EPROTO)),
+    }
+}
+
+fn exchange(
+    request: &Request,
+    attached: Option<c_int>,
+    on_exec: OnExec,
+) -> Result<Answer, Failure> {
+    let connection = connect()?;
+    send(&connection, &request.write(), attached)?;
+    receive(&connection, on_exec)
+}
+
+fn connect() -> Result<Descriptor, Failure> {
+    let path = std::env::var_os(SOCKET_VARIABLE).unwrap_or_else(|| SOCKET_PATH.into());
+    let path = path.as_bytes();
+    let mut address: sockaddr_un = unsafe { mem::zeroed() };
+    address.sun_family = libc::AF_UNIX as sa_family_t;
+    if path.len() >= address.sun_path.len() {
+        return Err(Failure::Absent);
+    }
+    for (slot, octet) in address.sun_path.iter_mut().zip(path) {
+        *slot = *octet as c_char;
+    }
+    let length = (PATH + path.len() + 1) as socklen_t;
+    let fd = kernel::socket(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0);
+    if fd < 0 {
+        return Err(Failure::Errno(Errno::last()));
+    }
+    let connection = Descriptor::new(fd);
+    if unsafe { kernel::connect(connection.raw(), (&raw const address).cast(), length) } < 0 {
+        return match Errno::last() {
+            Errno(libc::ENOENT | libc::ECONNREFUSED) => Err(Failure::Absent),
+            errno => Err(Failure::Errno(errno)),
+        };
+    }
+    Ok(connection)
+}
+
+fn send(connection: &Descriptor, message: &[u8], attached: Option<c_int>) -> Result<(), Failure> {
+    let mut buffer = iovec { iov_base: message.as_ptr().cast_mut().cast(), iov_len: message.len() };
+    let mut rights: Rights = unsafe { mem::zeroed() };
+    let mut header: msghdr = unsafe { mem::zeroed() };
+    header.msg_iov = &raw mut buffer;
+    header.msg_iovlen = 1;
+    if let Some(fd) = attached {
+        rights.header.cmsg_len = RIGHTS as _;
+        rights.header.cmsg_level = libc::SOL_SOCKET;
+        rights.header.cmsg_type = libc::SCM_RIGHTS;
+        rights.fd = fd;
+        header.msg_control = (&raw mut rights).cast();
+        header.msg_controllen = size_of::<Rights>() as _;
+    }
+    if unsafe { kernel::sendmsg(connection.raw(), &raw const header, libc::MSG_NOSIGNAL) } < 0 {
+        return Err(Failure::Errno(Errno::last()));
+    }
+    Ok(())
+}
+
+fn receive(connection: &Descriptor, on_exec: OnExec) -> Result<Answer, Failure> {
+    let mut data = vec![0; LONGEST];
+    let mut buffer = iovec { iov_base: data.as_mut_ptr().cast(), iov_len: data.len() };
+    let mut rights: Rights = unsafe { mem::zeroed() };
+    let mut header: msghdr = unsafe { mem::zeroed() };
+    header.msg_iov = &raw mut buffer;
+    header.msg_iovlen = 1;
+    header.msg_control = (&raw mut rights).cast();
+    header.msg_controllen = size_of::<Rights>() as _;
+    let flags = match on_exec {
+        OnExec::Close => libc::MSG_CMSG_CLOEXEC,
+        OnExec::Keep => 0,
+    };
+    let received = unsafe { kernel::recvmsg(connection.raw(), &raw mut header, flags) };
+    if received < 0 {
+        return Err(Failure::Errno(Errno::last()));
+    }
+    let attached = attached(&header, &rights);
+    if header.msg_flags & libc::MSG_TRUNC != 0 {
+        return Err(Failure::Errno(Errno(libc::EPROTO)));
+    }
+    data.truncate(received as usize);
+    match Reply::read(&data) {
+        Ok(reply) => Ok(Answer { reply, attached }),
+        Err(_) => Err(Failure::Errno(Errno(libc::EPROTO))),
+    }
+}
+
+fn attached(header: &msghdr, rights: &Rights) -> Option<Descriptor> {
+    let carried = header.msg_controllen >= RIGHTS as _
+        && rights.header.cmsg_level == libc::SOL_SOCKET
+        && rights.header.cmsg_type == libc::SCM_RIGHTS;
+    carried.then(|| Descriptor::new(rights.fd))
+}

@@ -3,6 +3,7 @@
 pub mod ioctl;
 mod message;
 mod name;
+pub mod option;
 mod owner;
 mod reply;
 mod request;
