@@ -120,8 +120,10 @@ those files is `open`, and a program may as well use that.
 
 3. **A socket says what it is.**  lsockemud binds the program's end
    to a name in the abstract namespace before handing it over, such as
-   `@rax25/ax25/seqpacket/1f`: the family, the type and a number.  Any
-   process that holds the descriptor learns that it is one of ours,
+   `@rax25/ax25/seqpacket/1f`: the family, the type and the socket's
+   cookie, the number the kernel gives each socket and never gives
+   another (`SO_COOKIE`), so no two sockets share a name, whichever
+   lsockemud made them.  Any process that holds the descriptor learns that it is one of ours,
    and of which family and type, from `getsockname` on it, and the
    name stays with the socket across `fork`, `exec`, `dup` and being
    passed to another process.  So librax25 keeps no table and no state
@@ -133,11 +135,13 @@ those files is `open`, and a program may as well use that.
    that the kernel must answer, librax25 opens a connection to
    lsockemud, sends one request with the socket itself attached as
    ancillary data (`SCM_RIGHTS`), reads one reply and closes the
-   connection.  lsockemud identifies the socket from the name of the
-   descriptor it received.  Abstract names are visible to every local
-   user, so a number alone would let one user's process act on
+   connection.  lsockemud finds the socket by the cookie of the
+   descriptor it received, which it reads from the kernel and not from
+   the name.  Abstract names are visible to every local user, and any
+   process can bind a name of the same form to a socket of its own, so
+   a name or a number alone would let one user's process act on
    another's socket; a descriptor can be presented only by a process
-   that holds it.  A connection per request leaves nothing behind in
+   that holds it, and its cookie cannot be chosen.  A connection per request leaves nothing behind in
    the process for a `fork` to share or a program that closes every
    descriptor above 2 to close by accident, and these calls are rare.
 
@@ -222,6 +226,15 @@ descriptor is one of ours.  If it is not, the call goes to the kernel.
 If it is, the call's arguments go to lsockemud with the socket
 attached, and the reply's result or `errno` is the call's.
 
+The options of `SOL_SOCKET` are the exception.  The kernel's socket
+layer handled them before the protocol saw them, and the socket pair's
+end has a socket layer of its own, so `setsockopt` and `getsockopt` at
+that level stay with the real socket: buffer sizes and timeouts act on
+the socket the program reads and writes.  Five that `getsockopt` reads
+would tell the program about the pair and not about its socket, and
+those are forwarded: `SO_ERROR`, `SO_TYPE`, `SO_DOMAIN`, `SO_PROTOCOL`
+and `SO_ACCEPTCONN`.
+
 **`connect` on a blocking socket.**  The request is the same, and the
 reply comes when the call has connected or failed, so the program
 waits in `connect` as it did.  A signal that interrupts the wait
@@ -264,7 +277,12 @@ it, as decision 6 says.
 
 **`close`.**  librax25 does not see it.  lsockemud sees its end of the
 pair report that the other has closed, and disconnects the circuit in
-an orderly way, releases the endpoint, or stops listening.  When the
+an orderly way, releases the endpoint, or stops listening.  A read
+that returns nothing is either that or an empty packet, which AX.25
+allows, and the two are told apart by what comes beside them:
+lsockemud asks for the sender's credentials on its end
+(`SO_PASSCRED`), every message a program writes arrives with them, and
+the end of the socket arrives with none.  When the
 far end disconnects first, lsockemud closes its end, and the program
 reads end of file.
 
@@ -276,7 +294,8 @@ or makes the real call, and nothing else.
 | Function | For one of our sockets |
 |---|---|
 | `socket` | Asks lsockemud for the socket |
-| `bind`, `listen`, `getsockname`, `getpeername`, `setsockopt`, `getsockopt`, `shutdown` | Forwarded |
+| `bind`, `listen`, `getsockname`, `getpeername`, `shutdown` | Forwarded |
+| `setsockopt`, `getsockopt` | Forwarded, except at `SOL_SOCKET`, where only the five options above are |
 | `connect` | Forwarded; fills the socket first when it is non-blocking |
 | `accept`, `accept4` | Reads the next accepted socket from the listening socket |
 | `sendto`, `sendmsg`, `sendmmsg` | Forwarded when they name an address; otherwise the real call |
