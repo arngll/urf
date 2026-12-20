@@ -44,6 +44,20 @@
     "decode_only": "an interface request's number comes from the program's ioctl and lsockemud never writes one",
     "never_panics": "lsockemud::bin/lsockemud linux::tests::any_request_number_is_one_of_the_five_or_enotty"
   },
+  "lsockemud/src/linux/ax25.rs::Given<'a>": {
+    "covered_by": "lsockemud/src/linux/ax25.rs::Sockaddr"
+  },
+  "lsockemud/src/linux/ax25.rs::Option": {
+    "round_trip": "lsockemud::bin/lsockemud linux::ax25::tests::an_option_reads_back_as_written",
+    "never_panics": "lsockemud::bin/lsockemud linux::ax25::tests::any_option_number_and_value_are_an_option_einval_or_enoprotoopt"
+  },
+  "lsockemud/src/linux/ax25.rs::OptionName": {
+    "covered_by": "lsockemud/src/linux/ax25.rs::Option"
+  },
+  "lsockemud/src/linux/ax25.rs::Sockaddr": {
+    "round_trip": "lsockemud::bin/lsockemud linux::ax25::tests::a_sockaddr_reads_back_as_written",
+    "never_panics": "lsockemud::bin/lsockemud linux::ax25::tests::any_octets_are_a_sockaddr_or_einval"
+  },
   "packetd/protocol/src/arngll/beacon.rs::Beacon": {
     "round_trip": "protocol arngll::property_tests::a_beacon_parses_back",
     "never_panics": "protocol arngll::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"

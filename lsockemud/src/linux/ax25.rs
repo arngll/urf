@@ -1,4 +1,474 @@
 // SPDX-License-Identifier: ISC
 
+use std::num::NonZeroU32;
+use std::time::Duration;
+
+use packet_api::v1::ErrorReason;
+use rustix::io::Errno;
+use urf::codec::station::{DecodeError, WireId};
+use urf::codec::wire::Input;
+use urf::packet;
+use urf::types::station;
+use urf::wire::ax25::{Ended, NotConnected, Setting, Version};
+use urf::wire::{Bounded, Local};
+
+use super::ax25_address;
+
+const AF_AX25: u16 = libc::AF_AX25 as u16;
+const ADDRESS: usize = 7;
+const CALL: usize = 2;
+const NDIGIS: usize = 12;
+const SOCKADDR: usize = 16;
+const OLD_FULL: usize = SOCKADDR + 6 * ADDRESS;
+const FULL: usize = SOCKADDR + 8 * ADDRESS;
+const NULL: [u8; ADDRESS] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
+const CHARACTER: u8 = 0xfe;
+const SSID: u8 = 0x1e;
+
+const AX25_WINDOW: i32 = 1;
+const AX25_T1: i32 = 2;
+const AX25_N2: i32 = 3;
+const AX25_T3: i32 = 4;
+const AX25_T2: i32 = 5;
+const AX25_BACKOFF: i32 = 6;
+const AX25_EXTSEQ: i32 = 7;
+const AX25_PIDINCL: i32 = 8;
+const AX25_IDLE: i32 = 9;
+const AX25_PACLEN: i32 = 10;
+
+const INT: usize = size_of::<libc::c_int>();
+const DEVICE_NAME: usize = libc::IFNAMSIZ - 1;
+const WINDOW_MOD8: u32 = 7;
+const WINDOW_MOD128: u32 = 63;
+const PACLEN_LEAST: u32 = 16;
+const MINUTE: u64 = 60;
+
+const NAMES: [(i32, OptionName); 11] = [
+    (AX25_WINDOW, OptionName::Circuit(CircuitName::Window)),
+    (AX25_T1, OptionName::Circuit(CircuitName::T1)),
+    (AX25_N2, OptionName::Circuit(CircuitName::N2)),
+    (AX25_T3, OptionName::Circuit(CircuitName::T3)),
+    (AX25_T2, OptionName::Circuit(CircuitName::T2)),
+    (AX25_BACKOFF, OptionName::Own(OwnName::Backoff)),
+    (AX25_EXTSEQ, OptionName::Circuit(CircuitName::Extseq)),
+    (AX25_PIDINCL, OptionName::Own(OwnName::Pidincl)),
+    (AX25_IDLE, OptionName::Circuit(CircuitName::Idle)),
+    (AX25_PACLEN, OptionName::Circuit(CircuitName::Paclen)),
+    (libc::SO_BINDTODEVICE, OptionName::Own(OwnName::BindToDevice)),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Slot {
+    Null,
+    Address(station::Id),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Sockaddr {
+    address: station::Id,
+    digipeaters: Vec<Slot>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Given<'a> {
+    octets: &'a [u8],
+}
+
+impl Slot {
+    fn octets(self) -> [u8; ADDRESS] {
+        match self {
+            Self::Null => NULL,
+            Self::Address(id) => ax25_address(id),
+        }
+    }
+}
+
+impl<'a> Given<'a> {
+    pub(crate) fn read(octets: &'a [u8]) -> Result<Self, Errno> {
+        let length = octets.len();
+        if length != SOCKADDR && !(OLD_FULL..=FULL).contains(&length) {
+            return Err(Errno::INVAL);
+        }
+        if u16::from_ne_bytes([octets[0], octets[1]]) != AF_AX25 {
+            return Err(Errno::INVAL);
+        }
+        Ok(Self { octets })
+    }
+
+    pub(crate) fn sockaddr(self) -> Result<Sockaddr, Errno> {
+        let address = address(self.call())?;
+        let (slots, _) = self.octets[SOCKADDR..].as_chunks::<ADDRESS>();
+        let count = self.count(slots.len())?;
+        let digipeaters = slots[..count].iter().map(|&octets| slot(octets));
+        Ok(Sockaddr { address, digipeaters: digipeaters.collect::<Result<_, _>>()? })
+    }
+
+    fn call(self) -> [u8; ADDRESS] {
+        let mut call = [0; ADDRESS];
+        call.copy_from_slice(&self.octets[CALL..CALL + ADDRESS]);
+        call
+    }
+
+    fn count(self, slots: usize) -> Result<usize, Errno> {
+        if self.octets.len() == SOCKADDR {
+            return Ok(0);
+        }
+        let mut ndigis = [0; INT];
+        ndigis.copy_from_slice(&self.octets[NDIGIS..SOCKADDR]);
+        let count = usize::try_from(i32::from_ne_bytes(ndigis)).map_err(|_| Errno::INVAL)?;
+        if count > slots {
+            return Err(Errno::INVAL);
+        }
+        Ok(count)
+    }
+}
+
+fn slot(octets: [u8; ADDRESS]) -> Result<Slot, Errno> {
+    let (characters, ssid) = octets.split_at(ADDRESS - 1);
+    let spaces = characters.iter().zip(&NULL).all(|(&octet, &null)| octet & CHARACTER == null);
+    if spaces && ssid[0] & SSID == 0 {
+        return Ok(Slot::Null);
+    }
+    address(octets).map(Slot::Address)
+}
+
+fn address(octets: [u8; ADDRESS]) -> Result<station::Id, Errno> {
+    let mut input = Input::new(&octets[..]);
+    match WireId::parser::<DecodeError>(&mut input) {
+        Ok((wire, _)) => Ok(wire.id),
+        Err(_) => Err(Errno::INVAL),
+    }
+}
+
+impl Sockaddr {
+    pub(crate) fn read(octets: &[u8]) -> Result<Self, Errno> {
+        Given::read(octets)?.sockaddr()
+    }
+
+    pub(crate) fn write(&self) -> [u8; FULL] {
+        full(ax25_address(self.address), &self.digipeaters)
+    }
+}
+
+pub(crate) fn unbound_name(port: Slot) -> [u8; FULL] {
+    full([0; ADDRESS], &[port])
+}
+
+fn full(call: [u8; ADDRESS], digipeaters: &[Slot]) -> [u8; FULL] {
+    let mut octets = [0; FULL];
+    octets[..CALL].copy_from_slice(&AF_AX25.to_ne_bytes());
+    octets[CALL..CALL + ADDRESS].copy_from_slice(&call);
+    octets[NDIGIS..SOCKADDR].copy_from_slice(&(digipeaters.len() as i32).to_ne_bytes());
+    let (slots, _) = octets[SOCKADDR..].as_chunks_mut::<ADDRESS>();
+    for (written, digipeater) in slots.iter_mut().zip(digipeaters) {
+        *written = digipeater.octets();
+    }
+    octets
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OptionName {
+    Circuit(CircuitName),
+    Own(OwnName),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CircuitName {
+    Window,
+    T1,
+    T2,
+    T3,
+    N2,
+    Idle,
+    Extseq,
+    Paclen,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnName {
+    Backoff,
+    Pidincl,
+    BindToDevice,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Option {
+    Circuit(Circuit),
+    Own(Own),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Circuit {
+    Window(Window),
+    T1(Seconds),
+    T2(Seconds),
+    T3(Seconds),
+    N2(Bounded<1, 31>),
+    Idle(Minutes),
+    Extseq(Version),
+    Paclen(Paclen),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Own {
+    Backoff(Backoff),
+    Pidincl(Pidincl),
+    BindToDevice(Device),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Window(Bounded<1, 127>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Seconds(NonZeroU32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Minutes(u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Paclen(Bounded<1, 65_535>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Backoff {
+    None = 0,
+    Linear = 1,
+    Exponential = 2,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pidincl {
+    Off = 0,
+    On = 1,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Device(Vec<u8>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Room(usize);
+
+impl OptionName {
+    pub(crate) fn read(number: i32) -> Result<Self, Errno> {
+        let named = NAMES.iter().find(|(known, _)| *known == number);
+        named.map(|&(_, name)| name).ok_or(Errno::NOPROTOOPT)
+    }
+}
+
+impl Option {
+    pub(crate) fn read(number: i32, value: &[u8], version: Version) -> Result<Self, Errno> {
+        let int = value.first_chunk::<INT>().map(|int| u32::from_ne_bytes(*int));
+        let int = int.ok_or(Errno::INVAL)?;
+        match OptionName::read(number)? {
+            OptionName::Circuit(name) => Circuit::new(name, int, version).map(Self::Circuit),
+            OptionName::Own(name) => Own::new(name, int, value).map(Self::Own),
+        }
+    }
+
+    pub(crate) fn write(&self, room: Room) -> Vec<u8> {
+        match self {
+            Self::Circuit(circuit) => int(circuit.int(), room),
+            Self::Own(Own::Backoff(backoff)) => int(*backoff as u32, room),
+            Self::Own(Own::Pidincl(pidincl)) => int(*pidincl as u32, room),
+            Self::Own(Own::BindToDevice(device)) => [&device.0[..], &[0]].concat(),
+        }
+    }
+}
+
+fn int(value: u32, room: Room) -> Vec<u8> {
+    value.to_ne_bytes()[..room.0.min(INT)].to_vec()
+}
+
+impl Circuit {
+    fn new(name: CircuitName, int: u32, version: Version) -> Result<Self, Errno> {
+        let circuit = match name {
+            CircuitName::Window => Window::new(int, version).map(Self::Window),
+            CircuitName::T1 => Seconds::new(int).map(Self::T1),
+            CircuitName::T2 => Seconds::new(int).map(Self::T2),
+            CircuitName::T3 => Seconds::new(int).map(Self::T3),
+            CircuitName::N2 => Bounded::new(int).map(Self::N2),
+            CircuitName::Idle => Some(Self::Idle(Minutes(int))),
+            CircuitName::Extseq => Some(Self::Extseq(extseq(int))),
+            CircuitName::Paclen => Paclen::new(int).map(Self::Paclen),
+        };
+        circuit.ok_or(Errno::INVAL)
+    }
+
+    pub(crate) fn setting(self) -> Setting {
+        match self {
+            Self::Window(window) => Setting::Window(window.0),
+            Self::T1(seconds) => Setting::T1(seconds.duration()),
+            Self::T2(seconds) => Setting::T2(seconds.duration()),
+            Self::T3(seconds) => Setting::T3(Some(seconds.duration())),
+            Self::N2(n2) => Setting::N2(n2),
+            Self::Idle(minutes) => Setting::Idle(minutes.duration()),
+            Self::Extseq(version) => Setting::Version(version),
+            Self::Paclen(paclen) => Setting::Paclen(paclen.0),
+        }
+    }
+
+    fn int(self) -> u32 {
+        match self {
+            Self::Window(window) => window.0.get(),
+            Self::T1(seconds) | Self::T2(seconds) | Self::T3(seconds) => seconds.0.get(),
+            Self::N2(n2) => n2.get(),
+            Self::Idle(minutes) => minutes.0,
+            Self::Extseq(Version::V2_0) => 0,
+            Self::Extseq(Version::V2_2) => 1,
+            Self::Paclen(paclen) => paclen.0.get(),
+        }
+    }
+}
+
+fn extseq(int: u32) -> Version {
+    match int {
+        0 => Version::V2_0,
+        _ => Version::V2_2,
+    }
+}
+
+impl Own {
+    fn new(name: OwnName, int: u32, value: &[u8]) -> Result<Self, Errno> {
+        match name {
+            OwnName::Backoff => Backoff::new(int).map(Self::Backoff),
+            OwnName::Pidincl => Ok(Self::Pidincl(Pidincl::new(int))),
+            OwnName::BindToDevice => Ok(Self::BindToDevice(Device::new(value))),
+        }
+    }
+}
+
+impl Window {
+    fn new(int: u32, version: Version) -> std::option::Option<Self> {
+        let most = match version {
+            Version::V2_0 => WINDOW_MOD8,
+            Version::V2_2 => WINDOW_MOD128,
+        };
+        if int > most {
+            return None;
+        }
+        Bounded::new(int).map(Self)
+    }
+}
+
+impl Seconds {
+    fn new(int: u32) -> std::option::Option<Self> {
+        NonZeroU32::new(int).map(Self)
+    }
+
+    fn duration(self) -> Duration {
+        Duration::from_secs(u64::from(self.0.get()))
+    }
+}
+
+impl Minutes {
+    fn duration(self) -> std::option::Option<Duration> {
+        let seconds = u64::from(self.0) * MINUTE;
+        (seconds > 0).then(|| Duration::from_secs(seconds))
+    }
+}
+
+impl Paclen {
+    fn new(int: u32) -> std::option::Option<Self> {
+        if int < PACLEN_LEAST {
+            return None;
+        }
+        Bounded::new(int).map(Self)
+    }
+}
+
+impl Backoff {
+    fn new(int: u32) -> Result<Self, Errno> {
+        match int {
+            0 => Ok(Self::None),
+            1 => Ok(Self::Linear),
+            2 => Ok(Self::Exponential),
+            _ => Err(Errno::INVAL),
+        }
+    }
+}
+
+impl Pidincl {
+    fn new(int: u32) -> Self {
+        match int {
+            0 => Self::Off,
+            _ => Self::On,
+        }
+    }
+}
+
+impl Device {
+    fn new(value: &[u8]) -> Self {
+        let name = &value[..value.len().min(DEVICE_NAME)];
+        let end = name.iter().position(|&octet| octet == 0).unwrap_or(name.len());
+        Self(name[..end].to_vec())
+    }
+}
+
+impl Room {
+    pub(crate) fn new(length: u32) -> Result<Self, Errno> {
+        if length.cast_signed() < 1 {
+            return Err(Errno::FAULT);
+        }
+        Ok(Self(length as usize))
+    }
+}
+
+pub(crate) fn not_connected(reason: NotConnected) -> Errno {
+    match reason {
+        NotConnected::Refused | NotConnected::FrameReject | NotConnected::Unknown => {
+            Errno::CONNREFUSED
+        }
+        NotConnected::TimedOut => Errno::TIMEDOUT,
+    }
+}
+
+pub(crate) fn ended(reason: Ended) -> std::option::Option<Errno> {
+    match reason {
+        Ended::Disconnected | Ended::Shutdown => None,
+        Ended::Reset | Ended::FrameReject | Ended::Unknown => Some(Errno::CONNRESET),
+        Ended::TimedOut | Ended::ShutdownUnacknowledged => Some(Errno::TIMEDOUT),
+    }
+}
+
+pub(crate) fn local(reason: Local) -> Errno {
+    match reason {
+        Local::NoRoute => Errno::HOSTUNREACH,
+        Local::NoRoom => Errno::NOBUFS,
+        Local::AlreadyLinked => Errno::ADDRINUSE,
+        Local::Abandoned | Local::EndpointClosed | Local::Aborted | Local::Unknown => {
+            Errno::CONNABORTED
+        }
+        Local::Unanswered | Local::Idle => Errno::TIMEDOUT,
+        Local::OwnerGone | Local::Stopping => Errno::NETDOWN,
+        Local::PortDown => Errno::NETUNREACH,
+    }
+}
+
+pub(crate) fn error(why: &packet::Error) -> Errno {
+    match (why, why.reason()) {
+        (_, Some(reason)) => refused(reason),
+        (packet::Error::Gone(_), None) => Errno::NETDOWN,
+        (packet::Error::Malformed(_), None) => Errno::PROTO,
+        (packet::Error::Refused(_), None) => Errno::IO,
+    }
+}
+
+fn refused(reason: ErrorReason) -> Errno {
+    use ErrorReason as R;
+    match reason {
+        R::Malformed | R::NotLive => Errno::INVAL,
+        R::Unspecified | R::NotAttachedFirst | R::AlreadyOpen | R::ConfigurationChanged => {
+            Errno::PROTO
+        }
+        R::NoSuchPort | R::SourceNotBound => Errno::ADDRNOTAVAIL,
+        R::InUse | R::AliasInUse => Errno::ADDRINUSE,
+        R::NotRegistered | R::StaleInstance | R::NotConfigured | R::Stopping => Errno::NETDOWN,
+        R::UnknownDescriptor | R::Ended => Errno::NOTCONN,
+        R::NeighborNotFound | R::RouteNotFound => Errno::HOSTUNREACH,
+        R::ModeNotOffered | R::ProtocolNotOffered => Errno::OPNOTSUPP,
+        R::NoRoom => Errno::NOBUFS,
+        R::NeighborInUse => Errno::BUSY,
+    }
+}
+
 #[cfg(test)]
 mod tests;

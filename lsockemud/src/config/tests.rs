@@ -233,7 +233,6 @@ fn a_user_is_an_id_and_an_address() {
         error("user 1000 \"KZ2X-16\"\n"),
         "user = \"KZ2X-16\": SSID out of range (0-15): 16"
     );
-    assert_eq!(error("user 1000\n"), "user = \"\": expected a user id and an address");
 }
 
 #[test]

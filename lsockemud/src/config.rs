@@ -45,7 +45,7 @@ pub(crate) enum Address {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct User {
     pub(crate) uid: Uid,
-    pub(crate) callsign: station::Callsign,
+    pub(crate) id: station::Id,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -200,14 +200,14 @@ impl User {
     const MOST: i128 = u32::MAX as i128 - 1;
 
     fn parse(node: &KdlNode) -> Result<Self, Invalid> {
-        let (Some(uid), Some(callsign)) = (node.get(0), node.get(1)) else {
-            return Err(invalid("user", "", "expected a user id and a callsign"));
+        let (Some(uid), Some(address)) = (node.get(0), node.get(1)) else {
+            return Err(invalid("user", "", "expected a user id and an address"));
         };
         let uid: u32 = ranged("user", integer_of("user", uid)?, 0, Self::MOST)?;
-        let callsign = string_of("user", callsign)?;
-        let callsign = station::Callsign::new(&callsign)
-            .map_err(|why| invalid("user", &callsign, why.to_string()))?;
-        Ok(Self { uid: Uid::from_raw(uid), callsign })
+        let address = string_of("user", address)?;
+        let id = station::Id::try_from(address.as_str())
+            .map_err(|why| invalid("user", &address, why.to_string()))?;
+        Ok(Self { uid: Uid::from_raw(uid), id })
     }
 }
 
@@ -224,7 +224,7 @@ impl fmt::Display for Link {
 
 impl fmt::Display for User {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "user {} {}", self.uid.as_raw(), self.callsign.as_str())
+        write!(f, "user {} {}", self.uid.as_raw(), self.id)
     }
 }
 

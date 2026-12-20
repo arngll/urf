@@ -147,11 +147,12 @@ fn a_count_of_digipeaters_beyond_the_length_is_einval() {
 
 #[test]
 fn an_address_that_is_no_callsign_is_einval() {
-    let refused = [[0; 7], SPACES, [0x96, 0xb4, 0x5c, 0xb0, 0x40, 0x40, 0x02]];
+    let refused = [[0; 7], [0x96, 0xb4, 0x5c, 0xb0, 0x40, 0x40, 0x02]];
     for call in refused {
         assert_eq!(Sockaddr::read(&full(call, 0, &[])), Err(Errno::INVAL), "{call:x?}");
         assert_eq!(Sockaddr::read(&full(KZ2X_1, 1, &[call])), Err(Errno::INVAL), "{call:x?}");
     }
+    assert_eq!(Sockaddr::read(&full(SPACES, 0, &[])), Err(Errno::INVAL));
 }
 
 #[test]
@@ -201,12 +202,12 @@ fn read(number: i32, value: u32) -> Result<Option, Errno> {
     Option::read(number, &int(value), Version::V2_0)
 }
 
-fn circuit(circuit: Circuit) -> Result<Option, Errno> {
-    Ok(Option::Circuit(circuit))
+fn circuit(circuit: Circuit) -> Option {
+    Option::Circuit(circuit)
 }
 
-fn own(own: Own) -> Result<Option, Errno> {
-    Ok(Option::Own(own))
+fn own(own: Own) -> Option {
+    Option::Own(own)
 }
 
 fn window(n: u32) -> Circuit {
@@ -227,8 +228,8 @@ fn device(name: &[u8]) -> Own {
 
 #[test]
 fn ax25_window_is_1_to_7() {
-    assert_eq!(read(1, 1), circuit(window(1)));
-    assert_eq!(read(1, 7), circuit(window(7)));
+    assert_eq!(read(1, 1), Ok(circuit(window(1))));
+    assert_eq!(read(1, 7), Ok(circuit(window(7))));
     assert_eq!(read(1, 0), Err(Errno::INVAL));
     assert_eq!(read(1, 8), Err(Errno::INVAL));
 }
@@ -236,19 +237,19 @@ fn ax25_window_is_1_to_7() {
 #[test]
 fn ax25_window_is_1_to_63_with_extended_sequence_numbers() {
     let extended = |n| Option::read(1, &int(n), Version::V2_2);
-    assert_eq!(extended(1), circuit(window(1)));
-    assert_eq!(extended(8), circuit(window(8)));
-    assert_eq!(extended(63), circuit(window(63)));
+    assert_eq!(extended(1), Ok(circuit(window(1))));
+    assert_eq!(extended(8), Ok(circuit(window(8))));
+    assert_eq!(extended(63), Ok(circuit(window(63))));
     assert_eq!(extended(0), Err(Errno::INVAL));
     assert_eq!(extended(64), Err(Errno::INVAL));
 }
 
 #[test]
 fn ax25_t1_t2_and_t3_are_seconds_from_1() {
-    assert_eq!(read(2, 1), circuit(Circuit::T1(seconds(1))));
-    assert_eq!(read(5, 1), circuit(Circuit::T2(seconds(1))));
-    assert_eq!(read(4, 1), circuit(Circuit::T3(seconds(1))));
-    assert_eq!(read(2, 300), circuit(Circuit::T1(seconds(300))));
+    assert_eq!(read(2, 1), Ok(circuit(Circuit::T1(seconds(1)))));
+    assert_eq!(read(5, 1), Ok(circuit(Circuit::T2(seconds(1)))));
+    assert_eq!(read(4, 1), Ok(circuit(Circuit::T3(seconds(1)))));
+    assert_eq!(read(2, 300), Ok(circuit(Circuit::T1(seconds(300)))));
     for number in [2, 5, 4] {
         assert_eq!(read(number, 0), Err(Errno::INVAL), "{number}");
     }
@@ -256,8 +257,8 @@ fn ax25_t1_t2_and_t3_are_seconds_from_1() {
 
 #[test]
 fn ax25_n2_is_1_to_31() {
-    assert_eq!(read(3, 1), circuit(Circuit::N2(Bounded::new(1).unwrap())));
-    assert_eq!(read(3, 31), circuit(Circuit::N2(Bounded::new(31).unwrap())));
+    assert_eq!(read(3, 1), Ok(circuit(Circuit::N2(Bounded::new(1).unwrap()))));
+    assert_eq!(read(3, 31), Ok(circuit(Circuit::N2(Bounded::new(31).unwrap()))));
     assert_eq!(read(3, 0), Err(Errno::INVAL));
     assert_eq!(read(3, 32), Err(Errno::INVAL));
     assert_eq!(read(3, u32::MAX), Err(Errno::INVAL));
@@ -265,36 +266,36 @@ fn ax25_n2_is_1_to_31() {
 
 #[test]
 fn ax25_idle_is_minutes_from_0() {
-    assert_eq!(read(9, 0), circuit(Circuit::Idle(Minutes(0))));
-    assert_eq!(read(9, 5), circuit(Circuit::Idle(Minutes(5))));
+    assert_eq!(read(9, 0), Ok(circuit(Circuit::Idle(Minutes(0)))));
+    assert_eq!(read(9, 5), Ok(circuit(Circuit::Idle(Minutes(5)))));
 }
 
 #[test]
 fn ax25_backoff_is_none_linear_or_exponential() {
-    assert_eq!(read(6, 0), own(Own::Backoff(Backoff::None)));
-    assert_eq!(read(6, 1), own(Own::Backoff(Backoff::Linear)));
-    assert_eq!(read(6, 2), own(Own::Backoff(Backoff::Exponential)));
+    assert_eq!(read(6, 0), Ok(own(Own::Backoff(Backoff::None))));
+    assert_eq!(read(6, 1), Ok(own(Own::Backoff(Backoff::Linear))));
+    assert_eq!(read(6, 2), Ok(own(Own::Backoff(Backoff::Exponential))));
     assert_eq!(read(6, 3), Err(Errno::INVAL));
 }
 
 #[test]
 fn ax25_extseq_is_version_2_2_when_it_is_not_0() {
-    assert_eq!(read(7, 0), circuit(Circuit::Extseq(Version::V2_0)));
-    assert_eq!(read(7, 1), circuit(Circuit::Extseq(Version::V2_2)));
-    assert_eq!(read(7, 0x100), circuit(Circuit::Extseq(Version::V2_2)));
+    assert_eq!(read(7, 0), Ok(circuit(Circuit::Extseq(Version::V2_0))));
+    assert_eq!(read(7, 1), Ok(circuit(Circuit::Extseq(Version::V2_2))));
+    assert_eq!(read(7, 0x100), Ok(circuit(Circuit::Extseq(Version::V2_2))));
 }
 
 #[test]
 fn ax25_pidincl_is_on_when_it_is_not_0() {
-    assert_eq!(read(8, 0), own(Own::Pidincl(Pidincl::Off)));
-    assert_eq!(read(8, 1), own(Own::Pidincl(Pidincl::On)));
-    assert_eq!(read(8, 2), own(Own::Pidincl(Pidincl::On)));
+    assert_eq!(read(8, 0), Ok(own(Own::Pidincl(Pidincl::Off))));
+    assert_eq!(read(8, 1), Ok(own(Own::Pidincl(Pidincl::On))));
+    assert_eq!(read(8, 2), Ok(own(Own::Pidincl(Pidincl::On))));
 }
 
 #[test]
 fn ax25_paclen_is_16_to_65535() {
-    assert_eq!(read(10, 16), circuit(paclen(16)));
-    assert_eq!(read(10, 65_535), circuit(paclen(65_535)));
+    assert_eq!(read(10, 16), Ok(circuit(paclen(16))));
+    assert_eq!(read(10, 65_535), Ok(circuit(paclen(65_535))));
     assert_eq!(read(10, 15), Err(Errno::INVAL));
     assert_eq!(read(10, 65_536), Err(Errno::INVAL));
 }
@@ -302,7 +303,7 @@ fn ax25_paclen_is_16_to_65535() {
 #[test]
 fn an_options_int_is_native_endian_and_octets_after_it_are_ignored() {
     let given = [0x00, 0x01, 0x00, 0x00, 0xff, 0xff];
-    assert_eq!(Option::read(10, &given, Version::V2_0), circuit(paclen(256)));
+    assert_eq!(Option::read(10, &given, Version::V2_0), Ok(circuit(paclen(256))));
 }
 
 #[test]
@@ -323,16 +324,16 @@ fn ax25_iamdigi_and_unknown_numbers_are_enoprotoopt() {
 #[test]
 fn so_bindtodevice_carries_the_name_up_to_its_nul() {
     let read = |value: &[u8]| Option::read(SO_BINDTODEVICE_NUMBER, value, Version::V2_0);
-    assert_eq!(read(b"ax0\0"), own(device(b"ax0")));
-    assert_eq!(read(b"ax0\0ax1\0"), own(device(b"ax0")));
-    assert_eq!(read(b"ax12"), own(device(b"ax12")));
-    assert_eq!(read(b"\0\0\0\0"), own(device(b"")));
+    assert_eq!(read(b"ax0\0"), Ok(own(device(b"ax0"))));
+    assert_eq!(read(b"ax0\0ax1\0"), Ok(own(device(b"ax0"))));
+    assert_eq!(read(b"ax12"), Ok(own(device(b"ax12"))));
+    assert_eq!(read(b"\0\0\0\0"), Ok(own(device(b""))));
 }
 
 #[test]
 fn so_bindtodevice_reads_no_more_than_fifteen_octets_of_the_name() {
     let read = Option::read(SO_BINDTODEVICE_NUMBER, b"abcdefghijklmnopqrs", Version::V2_0);
-    assert_eq!(read, own(device(b"abcdefghijklmno")));
+    assert_eq!(read, Ok(own(device(b"abcdefghijklmno"))));
 }
 
 #[test]
@@ -530,46 +531,32 @@ fn any_sockaddr() -> impl Strategy<Value = Sockaddr> {
         .prop_map(|(address, digipeaters)| Sockaddr { address, digipeaters })
 }
 
-fn any_circuit() -> impl Strategy<Value = Circuit> {
+fn any_circuit() -> impl Strategy<Value = (i32, Option)> {
     prop_oneof![
-        (1..=63u32).prop_map(window),
-        (1..=u32::MAX).prop_map(|n| Circuit::T1(seconds(n))),
-        (1..=u32::MAX).prop_map(|n| Circuit::T2(seconds(n))),
-        (1..=u32::MAX).prop_map(|n| Circuit::T3(seconds(n))),
-        (1..=31u32).prop_map(|n| Circuit::N2(Bounded::new(n).unwrap())),
-        any::<u32>().prop_map(|n| Circuit::Idle(Minutes(n))),
-        prop_oneof![Just(Version::V2_0), Just(Version::V2_2)].prop_map(Circuit::Extseq),
-        (16..=65_535u32).prop_map(paclen),
+        (1..=63u32).prop_map(|n| (1, circuit(window(n)))),
+        (1..=u32::MAX).prop_map(|n| (2, circuit(Circuit::T1(seconds(n))))),
+        (1..=31u32).prop_map(|n| (3, circuit(Circuit::N2(Bounded::new(n).unwrap())))),
+        (1..=u32::MAX).prop_map(|n| (4, circuit(Circuit::T3(seconds(n))))),
+        (1..=u32::MAX).prop_map(|n| (5, circuit(Circuit::T2(seconds(n))))),
+        prop_oneof![Just(Version::V2_0), Just(Version::V2_2)]
+            .prop_map(|version| (7, circuit(Circuit::Extseq(version)))),
+        any::<u32>().prop_map(|n| (9, circuit(Circuit::Idle(Minutes(n))))),
+        (16..=65_535u32).prop_map(|n| (10, circuit(paclen(n)))),
     ]
 }
 
-fn any_own() -> impl Strategy<Value = Own> {
+fn any_own() -> impl Strategy<Value = (i32, Option)> {
     prop_oneof![
         prop_oneof![Just(Backoff::None), Just(Backoff::Linear), Just(Backoff::Exponential)]
-            .prop_map(Own::Backoff),
-        prop_oneof![Just(Pidincl::Off), Just(Pidincl::On)].prop_map(Own::Pidincl),
-        "[a-z0-9]{0,15}".prop_map(|name| device(name.as_bytes())),
+            .prop_map(|backoff| (6, own(Own::Backoff(backoff)))),
+        prop_oneof![Just(Pidincl::Off), Just(Pidincl::On)]
+            .prop_map(|pidincl| (8, own(Own::Pidincl(pidincl)))),
+        "[a-z0-9]{0,15}".prop_map(|name| (25, own(device(name.as_bytes())))),
     ]
 }
 
-fn any_option() -> impl Strategy<Value = Option> {
-    prop_oneof![any_circuit().prop_map(Option::Circuit), any_own().prop_map(Option::Own)]
-}
-
-fn number(option: &Option) -> i32 {
-    match option {
-        Option::Circuit(Circuit::Window(_)) => 1,
-        Option::Circuit(Circuit::T1(_)) => 2,
-        Option::Circuit(Circuit::N2(_)) => 3,
-        Option::Circuit(Circuit::T3(_)) => 4,
-        Option::Circuit(Circuit::T2(_)) => 5,
-        Option::Own(Own::Backoff(_)) => 6,
-        Option::Circuit(Circuit::Extseq(_)) => 7,
-        Option::Own(Own::Pidincl(_)) => 8,
-        Option::Circuit(Circuit::Idle(_)) => 9,
-        Option::Circuit(Circuit::Paclen(_)) => 10,
-        Option::Own(Own::BindToDevice(_)) => 25,
-    }
+fn any_numbered_option() -> impl Strategy<Value = (i32, Option)> {
+    prop_oneof![any_circuit(), any_own()]
 }
 
 proptest! {
@@ -589,10 +576,10 @@ proptest! {
     }
 
     #[test]
-    fn an_option_reads_back_as_written(option in any_option()) {
+    fn an_option_reads_back_as_written((number, option) in any_numbered_option()) {
         let mut value = option.write(Room(16));
         value.resize(16, 0);
-        prop_assert_eq!(Option::read(number(&option), &value, Version::V2_2), Ok(option));
+        prop_assert_eq!(Option::read(number, &value, Version::V2_2), Ok(option));
     }
 
     #[test]
