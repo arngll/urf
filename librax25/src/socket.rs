@@ -11,6 +11,8 @@ use crate::owner::{self, Owner};
 use crate::service::{self, Failure, OnExec, result};
 
 const LONGEST_ADDRESS: usize = size_of::<libc::sockaddr_storage>();
+const FILLER: [u8; 1] = [0];
+const FILLING: c_int = libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn socket(domain: c_int, kind: c_int, protocol: c_int) -> c_int {
@@ -156,9 +158,30 @@ unsafe fn connect_ours(
     }
     let nonblocking = flags & libc::O_NONBLOCK != 0;
     match service::call(fd, Call::Connect { nonblocking, address })? {
-        Reply::Fill => service::forward(fd, Call::Filled { count: 0 }),
+        Reply::Fill => {
+            let count = fill(fd)?;
+            service::forward_restarting(fd, Call::Filled { count })
+        }
         reply => result(&reply),
     }
+}
+
+fn fill(fd: c_int) -> Result<u32, Errno> {
+    let program = Errno::last();
+    let mut count = 0;
+    loop {
+        if kernel::send(fd, &FILLER, FILLING) >= 0 {
+            count += 1;
+            continue;
+        }
+        match Errno::last() {
+            Errno(libc::EAGAIN) => break,
+            Errno(libc::EINTR) => {}
+            errno => return Err(errno),
+        }
+    }
+    program.set();
+    Ok(count)
 }
 
 unsafe fn setsockopt_ours(

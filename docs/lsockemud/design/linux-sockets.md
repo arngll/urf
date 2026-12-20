@@ -266,6 +266,17 @@ Before it places a call, for either kind of `connect`, lsockemud
 discards whatever the program had already written to the socket.  The
 filler is then all that the socket holds, and the count is exact.
 
+A signal does not lose the count.  librax25 sends the filler with
+`MSG_DONTWAIT`, so the kernel answers a full socket with `EAGAIN` and
+never waits, and a send that failed with `EINTR` would have sent
+nothing and is made again.  The request that carries the count is
+made through any signal, as no other request is: each of its steps,
+connecting, sending and waiting for the reply, is made again when a
+signal interrupts it, whether or not the handler asked for calls to be
+restarted, because lsockemud does not read the socket until it has
+the count, and a count lost to a signal would leave the socket
+unwritable for good.
+
 **Data.**  Once connected, lsockemud moves packets between the circuit
 and its end of the pair, and flow control passes through in both
 directions.  When the program stops reading, the pair fills, lsockemud

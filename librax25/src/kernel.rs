@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-use std::mem;
+use std::{mem, ptr};
 
-use libc::{c_char, c_int, c_long, c_ulong, c_void, mode_t, msghdr, sockaddr, socklen_t};
+use libc::{c_char, c_int, c_long, c_ulong, c_void, mode_t, msghdr, sockaddr, socklen_t, ssize_t};
 
 pub(crate) struct Descriptor(c_int);
 
@@ -111,6 +111,20 @@ pub(crate) unsafe fn getsockopt(
 
 pub(crate) fn shutdown(fd: c_int, how: c_int) -> c_int {
     unsafe { libc::syscall(libc::SYS_shutdown, c_long::from(fd), c_long::from(how)) as c_int }
+}
+
+pub(crate) fn send(fd: c_int, data: &[u8], flags: c_int) -> ssize_t {
+    unsafe {
+        libc::syscall(
+            libc::SYS_sendto,
+            c_long::from(fd),
+            data.as_ptr(),
+            data.len(),
+            c_long::from(flags),
+            ptr::null::<sockaddr>(),
+            c_long::from(0),
+        ) as ssize_t
+    }
 }
 
 pub(crate) unsafe fn sendmsg(fd: c_int, message: *const msghdr, flags: c_int) -> c_int {

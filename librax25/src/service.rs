@@ -19,6 +19,12 @@ pub(crate) enum OnExec {
     Keep,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OnSignal {
+    Interrupt,
+    Restart,
+}
+
 pub(crate) enum Failure {
     Absent,
     Errno(Errno),
@@ -40,22 +46,19 @@ pub(crate) fn ask(
     attached: Option<c_int>,
     on_exec: OnExec,
 ) -> Result<Answer, Failure> {
-    let program = Errno::last();
-    let answer = exchange(request, attached, on_exec);
-    program.set();
-    answer
+    asked(request, attached, on_exec, OnSignal::Interrupt)
 }
 
 pub(crate) fn call(fd: c_int, call: Call) -> Result<Reply, Errno> {
-    match ask(&Request::Call(call), Some(fd), OnExec::Close) {
-        Ok(answer) => Ok(answer.reply),
-        Err(Failure::Absent) => Err(Errno(libc::ENOTCONN)),
-        Err(Failure::Errno(errno)) => Err(errno),
-    }
+    called(fd, call, OnSignal::Interrupt)
 }
 
 pub(crate) fn forward(fd: c_int, call: Call) -> Result<c_int, Errno> {
     result(&self::call(fd, call)?)
+}
+
+pub(crate) fn forward_restarting(fd: c_int, call: Call) -> Result<c_int, Errno> {
+    result(&called(fd, call, OnSignal::Restart)?)
 }
 
 pub(crate) fn result(reply: &Reply) -> Result<c_int, Errno> {
@@ -66,17 +69,47 @@ pub(crate) fn result(reply: &Reply) -> Result<c_int, Errno> {
     }
 }
 
+fn asked(
+    request: &Request,
+    attached: Option<c_int>,
+    on_exec: OnExec,
+    on_signal: OnSignal,
+) -> Result<Answer, Failure> {
+    let program = Errno::last();
+    let answer = exchange(request, attached, on_exec, on_signal);
+    program.set();
+    answer
+}
+
+fn called(fd: c_int, call: Call, on_signal: OnSignal) -> Result<Reply, Errno> {
+    match asked(&Request::Call(call), Some(fd), OnExec::Close, on_signal) {
+        Ok(answer) => Ok(answer.reply),
+        Err(Failure::Absent) => Err(Errno(libc::ENOTCONN)),
+        Err(Failure::Errno(errno)) => Err(errno),
+    }
+}
+
 fn exchange(
     request: &Request,
     attached: Option<c_int>,
     on_exec: OnExec,
+    on_signal: OnSignal,
 ) -> Result<Answer, Failure> {
-    let connection = connect()?;
-    send(&connection, &request.write(), attached)?;
-    receive(&connection, on_exec)
+    let connection = connect(on_signal)?;
+    send(&connection, &request.write(), attached, on_signal)?;
+    receive(&connection, on_exec, on_signal)
 }
 
-fn connect() -> Result<Descriptor, Failure> {
+fn restarted(on_signal: OnSignal, mut call: impl FnMut() -> c_int) -> c_int {
+    loop {
+        let result = call();
+        if result >= 0 || on_signal == OnSignal::Interrupt || Errno::last() != Errno(libc::EINTR) {
+            return result;
+        }
+    }
+}
+
+fn connect(on_signal: OnSignal) -> Result<Descriptor, Failure> {
     let path = std::env::var_os(SOCKET_VARIABLE).unwrap_or_else(|| SOCKET_PATH.into());
     let path = path.as_bytes();
     let mut address: sockaddr_un = unsafe { mem::zeroed() };
@@ -93,7 +126,8 @@ fn connect() -> Result<Descriptor, Failure> {
         return Err(Failure::Errno(Errno::last()));
     }
     let connection = Descriptor::new(fd);
-    if unsafe { kernel::connect(connection.raw(), (&raw const address).cast(), length) } < 0 {
+    let address = (&raw const address).cast();
+    if restarted(on_signal, || unsafe { kernel::connect(connection.raw(), address, length) }) < 0 {
         return match Errno::last() {
             Errno(libc::ENOENT | libc::ECONNREFUSED) => Err(Failure::Absent),
             errno => Err(Failure::Errno(errno)),
@@ -102,7 +136,12 @@ fn connect() -> Result<Descriptor, Failure> {
     Ok(connection)
 }
 
-fn send(connection: &Descriptor, message: &[u8], attached: Option<c_int>) -> Result<(), Failure> {
+fn send(
+    connection: &Descriptor,
+    message: &[u8],
+    attached: Option<c_int>,
+    on_signal: OnSignal,
+) -> Result<(), Failure> {
     let mut buffer = iovec { iov_base: message.as_ptr().cast_mut().cast(), iov_len: message.len() };
     let mut rights: Rights = unsafe { mem::zeroed() };
     let mut header: msghdr = unsafe { mem::zeroed() };
@@ -116,13 +155,19 @@ fn send(connection: &Descriptor, message: &[u8], attached: Option<c_int>) -> Res
         header.msg_control = (&raw mut rights).cast();
         header.msg_controllen = size_of::<Rights>() as _;
     }
-    if unsafe { kernel::sendmsg(connection.raw(), &raw const header, libc::MSG_NOSIGNAL) } < 0 {
+    let sent =
+        || unsafe { kernel::sendmsg(connection.raw(), &raw const header, libc::MSG_NOSIGNAL) };
+    if restarted(on_signal, sent) < 0 {
         return Err(Failure::Errno(Errno::last()));
     }
     Ok(())
 }
 
-fn receive(connection: &Descriptor, on_exec: OnExec) -> Result<Answer, Failure> {
+fn receive(
+    connection: &Descriptor,
+    on_exec: OnExec,
+    on_signal: OnSignal,
+) -> Result<Answer, Failure> {
     let mut data = vec![0; LONGEST];
     let mut buffer = iovec { iov_base: data.as_mut_ptr().cast(), iov_len: data.len() };
     let mut rights: Rights = unsafe { mem::zeroed() };
@@ -135,7 +180,9 @@ fn receive(connection: &Descriptor, on_exec: OnExec) -> Result<Answer, Failure> 
         OnExec::Close => libc::MSG_CMSG_CLOEXEC,
         OnExec::Keep => 0,
     };
-    let received = unsafe { kernel::recvmsg(connection.raw(), &raw mut header, flags) };
+    let received = restarted(on_signal, || unsafe {
+        kernel::recvmsg(connection.raw(), &raw mut header, flags)
+    });
     if received < 0 {
         return Err(Failure::Errno(Errno::last()));
     }
