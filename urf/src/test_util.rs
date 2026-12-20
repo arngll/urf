@@ -820,3 +820,22 @@ pub mod netns {
         false
     }
 }
+
+pub mod cargo {
+    #[cfg(test)]
+    mod tests {
+        use std::path::Path;
+
+        use super::profile;
+
+        #[test]
+        fn a_test_binary_is_in_the_profile_directory_under_the_target_directory() {
+            let target = Path::new("/w/target");
+            let debug = Path::new("/w/target/debug/deps/programs-0f1e2d3c4b5a6978");
+            assert_eq!(profile(target, debug), Some(Path::new("/w/target/debug")));
+            let release = Path::new("/w/target/release/deps/programs-0f1e2d3c4b5a6978");
+            assert_eq!(profile(target, release), Some(Path::new("/w/target/release")));
+            assert_eq!(profile(target, Path::new("/elsewhere/debug/deps/programs")), None);
+        }
+    }
+}
