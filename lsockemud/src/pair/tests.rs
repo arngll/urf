@@ -2,13 +2,14 @@
 
 use std::io::{Read, Write};
 use std::os::fd::AsFd;
+use std::time::Duration;
 
 use rax25_wire::{Family, Kind};
 use rustix::io::{Errno, FdFlags};
 use rustix::net::{SocketType, sockopt};
 
 use super::*;
-use crate::testing::{name_of, patient, pipe, receive, send};
+use crate::testing::{PATIENCE, name_of, patient, pipe, receive, send};
 
 fn message(received: Received) -> Message {
     match received {
@@ -53,22 +54,22 @@ async fn a_descriptor_that_is_no_socket_has_no_cookie() {
 
 #[tokio::test]
 async fn a_message_from_the_program_arrives_with_the_descriptor_attached_to_it() {
-    let pair = ax25();
+    let mut pair = ax25();
     let (read_end, write_end) = pipe();
     send(&pair.program, b"hello", Some(write_end.as_fd()));
     drop(write_end);
-    let Message { data, attached } = message(pair.ours.receive().await.unwrap());
+    let Message { data, attached } = message(pair.ours.incoming.receive().await.unwrap());
     assert_eq!(data, &b"hello"[..]);
     assert_eq!(through(attached.unwrap(), read_end), "through");
 }
 
 #[tokio::test]
 async fn a_message_from_the_program_without_a_descriptor_arrives_alone() {
-    let pair = ax25();
+    let mut pair = ax25();
     send(&pair.program, b"one\r", None);
     send(&pair.program, b"two\r", None);
-    let first = message(pair.ours.receive().await.unwrap());
-    let second = message(pair.ours.receive().await.unwrap());
+    let first = message(pair.ours.incoming.receive().await.unwrap());
+    let second = message(pair.ours.incoming.receive().await.unwrap());
     assert_eq!((first.data, first.attached.is_none()), (Bytes::from_static(b"one\r"), true));
     assert_eq!((second.data, second.attached.is_none()), (Bytes::from_static(b"two\r"), true));
 }
@@ -77,8 +78,8 @@ async fn a_message_from_the_program_without_a_descriptor_arrives_alone() {
 async fn a_message_to_the_program_carries_the_descriptor_attached_to_it() {
     let pair = ax25();
     let (read_end, write_end) = pipe();
-    pair.ours.send(b"reply", Some(write_end.as_fd())).await.unwrap();
-    pair.ours.send(b"alone", None).await.unwrap();
+    pair.ours.outgoing.send(b"reply", Some(write_end.as_fd())).await.unwrap();
+    pair.ours.outgoing.send(b"alone", None).await.unwrap();
     drop(write_end);
     patient(&pair.program);
     let Message { data, attached } = receive(&pair.program);
@@ -90,36 +91,65 @@ async fn a_message_to_the_program_carries_the_descriptor_attached_to_it() {
 
 #[tokio::test]
 async fn an_empty_message_is_not_the_program_closing_its_end() {
-    let pair = ax25();
+    let mut pair = ax25();
     send(&pair.program, b"", None);
-    let empty = message(pair.ours.receive().await.unwrap());
+    let empty = message(pair.ours.incoming.receive().await.unwrap());
     assert_eq!((empty.data, empty.attached.is_none()), (Bytes::new(), true));
     drop(pair.program);
-    assert!(matches!(pair.ours.receive().await.unwrap(), Received::Closed));
+    assert!(matches!(pair.ours.incoming.receive().await.unwrap(), Received::Closed));
 }
 
 #[tokio::test]
 async fn an_empty_message_sent_just_before_the_program_closes_its_end_is_a_message_then_closed() {
-    let pair = ax25();
+    let mut pair = ax25();
     send(&pair.program, b"", None);
     drop(pair.program);
-    let empty = message(pair.ours.receive().await.unwrap());
+    let empty = message(pair.ours.incoming.receive().await.unwrap());
     assert_eq!((empty.data, empty.attached.is_none()), (Bytes::new(), true));
-    assert!(matches!(pair.ours.receive().await.unwrap(), Received::Closed));
+    assert!(matches!(pair.ours.incoming.receive().await.unwrap(), Received::Closed));
 }
 
 #[tokio::test]
 async fn the_program_closing_its_end_is_told_after_what_it_sent_before() {
-    let pair = ax25();
+    let mut pair = ax25();
     send(&pair.program, b"last", None);
     drop(pair.program);
-    assert_eq!(message(pair.ours.receive().await.unwrap()).data, &b"last"[..]);
-    assert!(matches!(pair.ours.receive().await.unwrap(), Received::Closed));
+    assert_eq!(message(pair.ours.incoming.receive().await.unwrap()).data, &b"last"[..]);
+    assert!(matches!(pair.ours.incoming.receive().await.unwrap(), Received::Closed));
 }
 
 #[tokio::test]
 async fn the_program_closing_its_end_with_nothing_sent_is_told() {
+    let mut pair = ax25();
+    drop(pair.program);
+    assert!(matches!(pair.ours.incoming.receive().await.unwrap(), Received::Closed));
+}
+
+#[tokio::test]
+async fn a_message_from_the_program_holds_only_its_own_octets() {
+    let mut pair = ax25();
+    send(&pair.program, b"hello", None);
+    let Message { data, .. } = message(pair.ours.incoming.receive().await.unwrap());
+    assert_eq!(data.try_into_mut().unwrap().capacity(), 5);
+}
+
+#[tokio::test]
+async fn the_program_closing_its_end_is_seen_without_receiving_what_it_sent() {
+    let mut pair = ax25();
+    send(&pair.program, b"one", None);
+    send(&pair.program, b"two", None);
+    let waited = tokio::time::timeout(Duration::from_millis(100), pair.ours.incoming.closed());
+    assert!(waited.await.is_err(), "messages waiting to be read were taken for a close");
+    drop(pair.program);
+    tokio::time::timeout(PATIENCE, pair.ours.incoming.closed()).await.unwrap().unwrap();
+    assert_eq!(message(pair.ours.incoming.receive().await.unwrap()).data, &b"one"[..]);
+    assert_eq!(message(pair.ours.incoming.receive().await.unwrap()).data, &b"two"[..]);
+    assert!(matches!(pair.ours.incoming.receive().await.unwrap(), Received::Closed));
+}
+
+#[tokio::test]
+async fn the_program_closing_an_end_it_never_wrote_on_is_seen() {
     let pair = ax25();
     drop(pair.program);
-    assert!(matches!(pair.ours.receive().await.unwrap(), Received::Closed));
+    tokio::time::timeout(PATIENCE, pair.ours.incoming.closed()).await.unwrap().unwrap();
 }

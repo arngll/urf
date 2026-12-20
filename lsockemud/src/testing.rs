@@ -16,7 +16,7 @@ use crate::interfaces::Interfaces;
 use crate::pair::Message;
 
 const LONGEST: usize = 4096;
-const PATIENCE: Duration = Duration::from_secs(5);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(5);
 const GLANCE: Duration = Duration::from_millis(5);
 
 const CONFIG: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }

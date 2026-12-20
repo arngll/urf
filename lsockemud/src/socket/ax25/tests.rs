@@ -97,7 +97,7 @@ fn hf() -> Port {
 }
 
 fn hold(address: &str, on: On) -> Decision {
-    Decision::Ask(Ask::Hold(Hold { address: id(address), on }))
+    Decision::Hold(Hold { address: id(address), on })
 }
 
 fn bound(address: &str, on: On) -> Seqpacket {
@@ -128,7 +128,7 @@ fn place(settings: Vec<Setting>) -> Place {
 }
 
 fn placing(settings: Vec<Setting>) -> Decision {
-    Decision::Ask(Ask::Place(place(settings)))
+    Decision::Place(place(settings))
 }
 
 fn connected() -> Seqpacket {
@@ -230,7 +230,7 @@ fn connect_places_a_call_by_its_digipeaters_on_the_sockets_port_under_its_pid() 
         pid: ClientPid::TEXT,
         settings: Settings::default(),
     };
-    assert_eq!(decided, Decision::Ask(Ask::Place(expected)));
+    assert_eq!(decided, Decision::Place(expected));
 }
 
 #[test]
@@ -245,7 +245,7 @@ fn a_connect_of_sixteen_octets_places_a_call_with_no_digipeaters() {
         pid,
         settings: Settings::default(),
     };
-    assert_eq!(decide(&mut socket, connect(short(N0CALL))), Decision::Ask(Ask::Place(expected)));
+    assert_eq!(decide(&mut socket, connect(short(N0CALL))), Decision::Place(expected));
 }
 
 #[test]
@@ -277,10 +277,7 @@ fn a_blocking_connect_that_fails_is_answered_with_the_errno_and_leaves_the_socke
 fn a_nonblocking_connect_is_fill_then_einprogress_and_the_outcome_discards_the_filler() {
     let mut socket = bound_on_vhf();
     let decided = decide(&mut socket, connect_nonblocking(to_n0call()));
-    assert_eq!(
-        decided,
-        Decision::ReplyAndAsk { reply: Reply::Fill, ask: Ask::Place(place(Vec::new())) }
-    );
+    assert_eq!(decided, Decision::ReplyAndPlace { reply: Reply::Fill, place: place(Vec::new()) });
     assert_eq!(decide(&mut socket, Call::Filled { count: 3 }), refused(Errno::INPROGRESS));
     assert_eq!(socket.connected(), Owed::Discard { count: 3 });
     assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
@@ -448,7 +445,7 @@ fn so_bindtodevice_puts_the_options_back_and_a_bind_after_it_keeps_them() {
     decide(&mut socket, setsockopt(SO_BINDTODEVICE, b"ax0\0"));
     assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 2, 4)), done(&[10, 0, 0, 0]));
     decide(&mut socket, setsockopt(2, &int(7)));
-    let Decision::Ask(Ask::Hold(held)) = decide(&mut socket, bind(short(G4KLX))) else {
+    let Decision::Hold(held) = decide(&mut socket, bind(short(G4KLX))) else {
         panic!("bind after SO_BINDTODEVICE holds a name");
     };
     socket.bound(held);
@@ -557,9 +554,9 @@ fn ax25_window_above_7_needs_extended_sequence_numbers() {
 fn a_setting_of_a_circuit_set_on_a_connected_socket_is_also_changed_at_packetd() {
     let mut socket = connected();
     let decided = decide(&mut socket, setsockopt(2, &int(5)));
-    let change = Ask::Change(Setting::T1(Duration::from_secs(5)));
+    let setting = Setting::T1(Duration::from_secs(5));
     let reply = Reply::Done { result: 0, data: Vec::new() };
-    assert_eq!(decided, Decision::ReplyAndAsk { reply, ask: change });
+    assert_eq!(decided, Decision::ReplyAndChange { reply, setting });
     assert_eq!(decide(&mut socket, setsockopt(6, &int(0))), done(&[]));
     assert_eq!(decide(&mut socket, setsockopt(8, &int(1))), done(&[]));
 }

@@ -6,16 +6,22 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use packet_api::v1;
 use rax25_wire::{Call, Family, Kind, Name, Reply, Request};
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
+use rustix::process::{Uid, getuid};
 use tempfile::TempDir;
-use urf::packet::double::{Double, serve_at};
+use urf::packet::double::{Double, Recorder, serve_at};
 use urf::types::port;
+use urf::types::station::testing::id;
 use urf::wire::link::{Offers, Port};
 
 use super::*;
+use crate::config::User;
+use crate::names;
 use crate::pair::Message;
-use crate::testing::{interfaces, name_of, patient, pipe, receive, send};
+use crate::socket::Host;
+use crate::testing::{interfaces, name_of, patient, pipe, receive, send, sockaddr_ax25, until};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -39,6 +45,14 @@ const SIOCGIFFLAGS: u64 = 0x8913;
 const SIOCGIFMTU: u64 = 0x8921;
 const SIOCGIFHWADDR: u64 = 0x8927;
 const SIOCGIFINDEX: u64 = 0x8933;
+
+const KZ2X: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x00];
+const KZ2X_1: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];
+const KZ2X_1_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62];
+const KZ2X_3_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x66];
+const KZ2X_7: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x0e];
+const KZ2X_7_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x6e];
+const NULL: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
 
 struct Lsockemud {
     _directory: TempDir,
@@ -69,13 +83,23 @@ async fn attached_to(double: Double) -> watch::Receiver<Option<packet::Handle>> 
 
 async fn lsockemud() -> Lsockemud {
     let (directory, path) = service_path();
-    Lsockemud::start(directory, path, attached().await).await
+    Lsockemud::start(directory, path, attached().await, Vec::new()).await
+}
+
+async fn recorded_for(users: Vec<User>) -> (Lsockemud, Recorder) {
+    let (double, recorder) = Double::recording();
+    let (directory, path) = service_path();
+    (Lsockemud::start(directory, path, attached_to(double).await, users).await, recorder)
+}
+
+async fn recorded() -> (Lsockemud, Recorder) {
+    recorded_for(Vec::new()).await
 }
 
 async fn without_packetd() -> Lsockemud {
     let (directory, path) = service_path();
     let nowhere = urf::dial::Address::Unix(directory.path().join("packetd.sock"));
-    Lsockemud::start(directory, path, attach(&nowhere)).await
+    Lsockemud::start(directory, path, attach(&nowhere), Vec::new()).await
 }
 
 async fn exchange(path: &Path, message: Vec<u8>, attached: Option<OwnedFd>) -> Message {
@@ -95,9 +119,19 @@ impl Lsockemud {
         directory: TempDir,
         path: PathBuf,
         packetd: watch::Receiver<Option<packet::Handle>>,
+        users: Vec<User>,
     ) -> Self {
-        let table = start(&path, Arc::new(interfaces()), packetd).unwrap();
+        let table = start(&path, host(packetd.clone(), users), packetd).unwrap();
         Self { _directory: directory, path, table }
+    }
+
+    async fn call(&self, socket: &OwnedFd, call: Call) -> Reply {
+        let answer = self.ask(Request::Call(call), Some(socket.try_clone().unwrap())).await;
+        Reply::read(&answer.data).unwrap()
+    }
+
+    async fn ax25(&self) -> OwnedFd {
+        self.made(AF_AX25, SOCK_SEQPACKET, 0).await.0
     }
 
     async fn ask(&self, request: Request, attached: Option<OwnedFd>) -> Message {
@@ -127,8 +161,47 @@ impl Lsockemud {
     }
 }
 
+fn host(packetd: watch::Receiver<Option<packet::Handle>>, users: Vec<User>) -> Host {
+    Host {
+        interfaces: Arc::new(interfaces()),
+        users: users.into(),
+        names: names::Handle::start(packetd),
+    }
+}
+
 fn failed(errno: i32) -> Reply {
     Reply::Failed { errno }
+}
+
+fn done(data: &[u8]) -> Reply {
+    Reply::Done { result: 0, data: data.to_vec() }
+}
+
+fn bind(address: Vec<u8>) -> Call {
+    Call::Bind { address }
+}
+
+fn bound(callsign: &str, ssid: u32, ports: &[&str]) -> v1::BindRequest {
+    let name = v1::ax25::Name {
+        station: Some(v1::ax25::Pattern { callsign: callsign.to_owned(), ssid: Some(ssid) }),
+        ports: ports.iter().map(|&port| port.to_owned()).collect(),
+        pids: Vec::new(),
+        peers: Vec::new(),
+    };
+    let bind = v1::ax25::Bind { name: Some(name), backlog: None, answer_time: None };
+    v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Ax25(bind)) }
+}
+
+fn closed(descriptor: &'static [u8]) -> v1::CloseRequest {
+    let endpoint = v1::ax25::Endpoint { descriptor: bytes::Bytes::from_static(descriptor) };
+    v1::CloseRequest { endpoint: Some(v1::close_request::Endpoint::Ax25(endpoint)) }
+}
+
+async fn forgotten(live: &mut watch::Receiver<HashSet<Cookie>>, socket: OwnedFd) {
+    let cookie = Cookie::of(&socket).unwrap();
+    drop(socket);
+    let gone = live.wait_for(|live| !live.contains(&cookie));
+    tokio::time::timeout(PATIENCE, gone).await.unwrap().unwrap();
 }
 
 fn answered(answer: &Message) -> Vec<u8> {
@@ -277,9 +350,9 @@ async fn a_request_about_a_socket_with_none_attached_is_enotsock() {
 }
 
 #[tokio::test]
-async fn a_request_about_one_of_our_sockets_is_eopnotsupp_for_now() {
+async fn a_request_about_a_netrom_socket_is_eopnotsupp_for_now() {
     let lsockemud = lsockemud().await;
-    let (socket, _) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
+    let (socket, _) = lsockemud.made(AF_NETROM, SOCK_SEQPACKET, 0).await;
     let answer = lsockemud.ask(Request::Call(Call::GetSockName), Some(socket)).await;
     assert_eq!(Reply::read(&answer.data), Ok(failed(libc::EOPNOTSUPP)));
 }
@@ -409,7 +482,7 @@ async fn siocgifflags_gives_an_ax25_interface_whose_port_packetd_does_not_list_i
     };
     recorder.ports_as(vec![hf]);
     let (directory, path) = service_path();
-    let lsockemud = Lsockemud::start(directory, path, attached_to(double).await).await;
+    let lsockemud = Lsockemud::start(directory, path, attached_to(double).await, Vec::new()).await;
     let ax0 = lsockemud.interface(SIOCGIFFLAGS, &ifreq(b"ax0", &[])).await;
     assert_eq!(answered(&ax0), ifreq(b"ax0", &[0x02, 0x10]));
     let ax1 = lsockemud.interface(SIOCGIFFLAGS, &ifreq(b"ax1", &[])).await;
@@ -499,9 +572,8 @@ async fn a_socket_leaves_the_table_when_the_program_has_closed_every_copy_of_it(
     assert_eq!(live.borrow_and_update().len(), 1);
     let copy = socket.try_clone().unwrap();
     drop(socket);
-    let answer =
-        lsockemud.ask(Request::Call(Call::GetSockName), Some(copy.try_clone().unwrap())).await;
-    assert_eq!(Reply::read(&answer.data), Ok(failed(libc::EOPNOTSUPP)));
+    let unbound = sockaddr_ax25([0; 7], 1, &[NULL]);
+    assert_eq!(lsockemud.call(&copy, Call::GetSockName).await, done(&unbound));
     drop(copy);
     let gone = live.wait_for(HashSet::is_empty);
     tokio::time::timeout(PATIENCE, gone).await.unwrap().unwrap();
@@ -513,7 +585,7 @@ async fn lsockemud_takes_the_place_of_a_socket_file_nothing_accepts_on() {
     let left = unix(SocketType::SEQPACKET);
     rustix::net::bind(&left, &SocketAddrUnix::new(&path).unwrap()).unwrap();
     drop(left);
-    let lsockemud = Lsockemud::start(directory, path, attached().await).await;
+    let lsockemud = Lsockemud::start(directory, path, attached().await, Vec::new()).await;
     let (socket, name) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
     assert_eq!(name, named(&socket, "ax25/seqpacket"));
 }
@@ -521,8 +593,8 @@ async fn lsockemud_takes_the_place_of_a_socket_file_nothing_accepts_on() {
 #[tokio::test]
 async fn lsockemud_leaves_a_socket_another_accepts_on_alone() {
     let lsockemud = lsockemud().await;
-    let again =
-        start(&lsockemud.path, Arc::new(interfaces()), watch::channel(None).1).err().unwrap();
+    let nowhere = watch::channel(None).1;
+    let again = start(&lsockemud.path, host(nowhere.clone(), Vec::new()), nowhere).err().unwrap();
     assert_eq!(again.kind(), io::ErrorKind::AddrInUse);
     assert_eq!(
         again.to_string(),
@@ -536,7 +608,8 @@ async fn lsockemud_leaves_a_socket_another_accepts_on_alone() {
 async fn lsockemud_leaves_a_file_that_is_not_a_socket_alone() {
     let (_directory, path) = service_path();
     std::fs::write(&path, "kept").unwrap();
-    assert!(start(&path, Arc::new(interfaces()), watch::channel(None).1).is_err());
+    let nowhere = watch::channel(None).1;
+    assert!(start(&path, host(nowhere.clone(), Vec::new()), nowhere).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
 }
 
@@ -546,8 +619,8 @@ async fn a_request_sent_before_lsockemud_accepts_the_connection_is_a_message() {
     let listener = listen(&path).unwrap();
     let connection = connected(&path);
     send(&connection, &Request::Call(Call::GetSockName).write(), None);
-    let end = accepted(&listener);
-    let Received::Message(message) = end.receive().await.unwrap() else {
+    let mut end = accepted(&listener);
+    let Received::Message(message) = end.incoming.receive().await.unwrap() else {
         panic!("a request was read as the connection closing");
     };
     assert_eq!(message.data, &[1, 6][..]);
@@ -558,6 +631,102 @@ async fn a_connection_closed_before_lsockemud_accepts_it_and_without_a_request_i
     let (_directory, path) = service_path();
     let listener = listen(&path).unwrap();
     drop(connected(&path));
-    let end = accepted(&listener);
-    assert!(matches!(end.receive().await.unwrap(), Received::Closed));
+    let mut end = accepted(&listener);
+    assert!(matches!(end.incoming.receive().await.unwrap(), Received::Closed));
+}
+
+#[tokio::test]
+async fn with_packetd_gone_a_socket_request_is_enetdown() {
+    let elsewhere = tokio::runtime::Runtime::new().unwrap();
+    let address = elsewhere.spawn(serve_at(Double::default())).await.unwrap();
+    let (directory, path) = service_path();
+    let packetd = attach(&address);
+    let mut attaching = packetd.clone();
+    tokio::time::timeout(PATIENCE, attaching.wait_for(Option::is_some)).await.unwrap().unwrap();
+    let lsockemud = Lsockemud::start(directory, path, packetd, Vec::new()).await;
+    lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
+    tokio::task::spawn_blocking(move || drop(elsewhere)).await.unwrap();
+    assert_eq!(lsockemud.refuses(AF_AX25, SOCK_SEQPACKET, 0).await, failed(libc::ENETDOWN));
+}
+
+#[tokio::test]
+async fn a_bind_holds_its_name_at_packetd_on_the_port_it_names() {
+    let (lsockemud, recorder) = recorded().await;
+    let socket = lsockemud.ax25().await;
+    let reply = lsockemud.call(&socket, bind(sockaddr_ax25(KZ2X_7, 1, &[KZ2X_1]))).await;
+    assert_eq!(reply, done(&[]));
+    assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"])]);
+}
+
+#[tokio::test]
+async fn a_bind_with_the_null_address_holds_its_name_at_packetd_on_every_port() {
+    let (lsockemud, recorder) = recorded().await;
+    let socket = lsockemud.ax25().await;
+    let reply = lsockemud.call(&socket, bind(sockaddr_ax25(KZ2X_7, 1, &[NULL]))).await;
+    assert_eq!(reply, done(&[]));
+    assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &[])]);
+}
+
+#[tokio::test]
+async fn getsockname_after_a_bind_is_the_address_and_its_ports_address() {
+    let (lsockemud, _recorder) = recorded().await;
+    let socket = lsockemud.ax25().await;
+    lsockemud.call(&socket, bind(sockaddr_ax25(KZ2X_7, 1, &[KZ2X_1]))).await;
+    let expected = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
+    assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&expected));
+}
+
+#[tokio::test]
+async fn a_second_socket_bound_to_the_same_name_binds_nothing_at_packetd() {
+    let (lsockemud, recorder) = recorded().await;
+    let first = lsockemud.ax25().await;
+    let second = lsockemud.ax25().await;
+    let address = sockaddr_ax25(KZ2X_7, 1, &[KZ2X_1]);
+    assert_eq!(lsockemud.call(&first, bind(address.clone())).await, done(&[]));
+    assert_eq!(lsockemud.call(&second, bind(address)).await, done(&[]));
+    assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"])]);
+}
+
+#[tokio::test]
+async fn the_name_is_closed_at_packetd_when_the_last_socket_bound_to_it_is_closed() {
+    let (lsockemud, recorder) = recorded().await;
+    let mut live = lsockemud.table.live();
+    let first = lsockemud.ax25().await;
+    let second = lsockemud.ax25().await;
+    let address = sockaddr_ax25(KZ2X_7, 1, &[KZ2X_1]);
+    lsockemud.call(&first, bind(address.clone())).await;
+    lsockemud.call(&second, bind(address)).await;
+    forgotten(&mut live, first).await;
+    let other = lsockemud.ax25().await;
+    lsockemud.call(&other, bind(sockaddr_ax25(KZ2X_1, 0, &[]))).await;
+    assert_eq!(recorder.binds().len(), 2);
+    assert_eq!(recorder.closes(), Vec::new());
+    drop(second);
+    let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
+    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+}
+
+#[tokio::test]
+async fn a_name_packetd_refuses_is_eaddrinuse_and_leaves_the_socket_unbound() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.refuse_binds_at(vec![id("KZ2X-7").into()]);
+    let socket = lsockemud.ax25().await;
+    let reply = lsockemud.call(&socket, bind(sockaddr_ax25(KZ2X_7, 1, &[KZ2X_1]))).await;
+    assert_eq!(reply, failed(libc::EADDRINUSE));
+    let unbound = sockaddr_ax25([0; 7], 1, &[NULL]);
+    assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&unbound));
+}
+
+#[tokio::test]
+async fn a_bind_holds_the_address_associated_with_the_user_who_asked() {
+    let users = vec![
+        User { uid: getuid(), id: id("KZ2X-3") },
+        User { uid: Uid::from_raw(getuid().as_raw() + 1), id: id("KZ2X-4") },
+    ];
+    let (lsockemud, recorder) = recorded_for(users).await;
+    let socket = lsockemud.ax25().await;
+    assert_eq!(lsockemud.call(&socket, bind(sockaddr_ax25(KZ2X, 1, &[KZ2X_1]))).await, done(&[]));
+    assert_eq!(recorder.binds(), vec![bound("KZ2X", 3, &["vhf"])]);
+    let expected = sockaddr_ax25(KZ2X_3_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
+    assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&expected));
 }
