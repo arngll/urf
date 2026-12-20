@@ -711,7 +711,8 @@ listens answers a call placed by the other station.
 ## Order of work
 
 One epic, its features in this order.  Each feature's tasks are
-written when it starts.
+written when it starts.  Features 3, 4 and 5 rest on the first two and
+not on one another, and may go on together.
 
 1. **A socket.**  `rax25-wire`, the service socket, socket names,
    `socket()` in librax25 and the calls it passes through, and
