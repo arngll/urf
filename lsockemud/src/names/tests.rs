@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: ISC
 
+use bytes::Bytes;
+use packet_api::v1;
 use rustix::io::Errno;
 use tokio::sync::watch;
 use urf::packet;
 use urf::packet::double::{Double, serve_at};
 use urf::types::port;
 use urf::types::station::testing::id;
+use urf::wire::link::{Link, Medium};
+use urf::wire::{Settings, Via};
 
 use super::*;
 use crate::testing::{bound, closed, until};
@@ -20,6 +24,41 @@ fn on_vhf(address: &str) -> Name {
 
 fn everywhere(address: &str) -> Name {
     Name { address: id(address), ports: Ports::Every }
+}
+
+fn caller() -> ax25::Caller {
+    ax25::Caller {
+        remote: id("N0CALL"),
+        local: id("KZ2X-7"),
+        via: Via::DIRECT,
+        link: Link {
+            port: port::Name::parse("vhf").unwrap(),
+            medium: Medium::Wire,
+            bit_rate: 1200,
+            largest_frame: 330,
+        },
+        version: Some(ax25::Version::V2_0),
+        rides_link: true,
+        pid: ax25::ClientPid::TEXT,
+    }
+}
+
+fn rejected(ringing: u64) -> v1::RejectRequest {
+    let descriptor = Bytes::from([&[b'r'][..], &ringing.to_be_bytes()].concat());
+    let call = v1::ax25::reject::Call::Ringing(v1::ax25::Ringing { descriptor });
+    let reject = v1::ax25::Reject { call: Some(call) };
+    v1::RejectRequest { protocol: Some(v1::reject_request::Protocol::Ax25(reject)) }
+}
+
+fn dial() -> ax25::Dial {
+    ax25::Dial {
+        destination: id("N0CALL"),
+        ssid: None,
+        via: Via::DIRECT,
+        port: Some(port::Name::parse("vhf").unwrap()),
+        mode: None,
+        options: Settings::new(vec![ax25::Setting::Pid(ax25::ClientPid::TEXT)]).unwrap(),
+    }
 }
 
 async fn packetd(double: Double) -> watch::Receiver<Option<packet::Handle>> {
@@ -112,4 +151,35 @@ async fn a_name_packetd_refuses_is_eaddrinuse_and_is_not_held() {
 async fn without_packetd_a_name_is_enetdown() {
     let names = Handle::start(watch::channel(None).1);
     assert_eq!(names.hold(on_vhf("KZ2X-7")).await.err(), Some(Errno::NETDOWN));
+}
+
+#[tokio::test]
+async fn a_call_to_a_held_name_is_rejected_at_once() {
+    let (double, recorder) = Double::recording();
+    let names = Handle::start(packetd(double).await);
+    let _held = names.hold(on_vhf("KZ2X-7")).await.unwrap();
+    recorder.rings(0, caller());
+    let rejects = until(|| Some(recorder.rejects()).filter(|rejects| !rejects.is_empty())).await;
+    assert_eq!(rejects, vec![rejected(3)]);
+}
+
+#[tokio::test]
+async fn forty_calls_to_a_held_name_are_each_rejected_and_a_dial_from_it_still_places_its_call() {
+    let (double, recorder) = Double::recording();
+    let names = Handle::start(packetd(double).await);
+    let _held = names.hold(on_vhf("KZ2X-7")).await.unwrap();
+    for _ in 0..40 {
+        recorder.rings(0, caller());
+    }
+    let rejects = until(|| Some(recorder.rejects()).filter(|rejects| rejects.len() >= 40)).await;
+    let ringing = [
+        3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31, 33, 35, 37, 39, 41, 43, 45, 47, 49,
+        51, 53, 55, 57, 59, 61, 63, 65, 67, 69, 71, 73, 75, 77, 79, 81,
+    ];
+    assert_eq!(rejects, ringing.map(rejected));
+    names.dial(on_vhf("KZ2X-7"), dial()).await.unwrap();
+    let endpoint =
+        v1::ax25::Endpoint { descriptor: Bytes::from_static(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1]) };
+    let placed = v1::ax25::ConnectRequest { endpoint: Some(endpoint), dial: Some(dial().into()) };
+    assert_eq!(recorder.connects(), vec![placed]);
 }
