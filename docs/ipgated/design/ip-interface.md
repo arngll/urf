@@ -982,9 +982,15 @@ follow, and each is the owner's to overrule.
 ## To be confirmed when the work reaches it
 
 * **The crates.**  `device` opens the device through `tun-rs` on
-  Linux, FreeBSD, OpenBSD, macOS and illumos; on illumos `tun-rs`
-  offers TUN alone, and an interface there with `tap #true` is
-  refused.  No crate looks up a next hop for a destination on every
+  Linux, FreeBSD, OpenBSD, macOS and illumos.  On illumos `tun-rs`
+  offers TUN alone, so there `device` opens the `tap` driver itself:
+  it takes the unit the name asks for, joins an IP and an ARP stream
+  for it beneath `/dev/udp`, and gives `tun-rs` only the stream that
+  carries the frames to read and write.  The hardware address and the
+  MTU are set with `ifconfig`, and the streams are unlinked when
+  ipgated ends.  Its interfaces there are named `tunN` and `tapN`.
+  `tun-rs` does not build for FreeBSD on 32-bit systems, so ipgated
+  does not either.  No crate looks up a next hop for a destination on every
   system, so `fib` speaks `rtnetlink` on Linux and the routing socket
   itself, through `libc`, on the other four.  It writes and reads the
   routing messages as octets laid out as each system's headers have
@@ -1008,7 +1014,9 @@ follow, and each is the owner's to overrule.
   code, beside resolution's addresses, and uses `smoltcp` only to
   check it.
 * **Carrier.**  What the systems other than Linux offer a program in
-  place of `TUNSETCARRIER`.
+  place of `TUNSETCARRIER`.  Until that is known ipgated leaves the
+  carrier alone there, and drops and counts what it reads from the
+  device while its endpoints are not held.
 * **The next hop on a TUN device.**  That a route through a gateway on
   a point-to-point device answers a lookup with that gateway on each
   of the five systems.  Feature 2's `fib` tests say so for Linux.

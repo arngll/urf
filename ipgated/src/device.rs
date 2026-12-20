@@ -38,59 +38,42 @@ pub(crate) enum Kind {
     Tap(crate::ethernet::Address),
 }
 
-#[cfg(unix)]
-pub(crate) struct Tun(tun_rs::AsyncDevice);
+#[cfg(target_os = "illumos")]
+mod illumos;
+
+#[cfg(target_os = "illumos")]
+type Opened = illumos::Opened;
+
+#[cfg(all(unix, not(target_os = "illumos")))]
+type Opened = tun_rs::AsyncDevice;
 
 #[cfg(unix)]
+pub(crate) struct Tun(Opened);
+
+#[cfg(target_os = "illumos")]
 impl Tun {
     pub(crate) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<Self> {
-        let builder = tun_rs::DeviceBuilder::new().name(name.as_str()).mtu(mtu.get()).enable(true);
-        if matches!(kind, Kind::Tap(_)) && !TAP {
-            let refused = "this system offers ipgated no TAP device through tun-rs";
-            return Err(io::Error::new(io::ErrorKind::Unsupported, refused));
+        Opened::open(name, mtu, kind).map(Self)
+    }
+}
+
+#[cfg(all(unix, not(target_os = "illumos")))]
+impl Tun {
+    pub(crate) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<Self> {
+        let mut builder =
+            tun_rs::DeviceBuilder::new().name(name.as_str()).mtu(mtu.get()).enable(true);
+        builder = builder.packet_information(false);
+        if let Kind::Tap(address) = kind {
+            builder = builder.layer(tun_rs::Layer::L2).mac_addr(address.0);
         }
-        let device = framed(informed(builder), kind).build_async().map_err(other_kind)?;
-        persisted(&device)?;
+        let device = builder.build_async().map_err(other_kind)?;
+        #[cfg(target_os = "linux")]
+        device.persist()?;
         Ok(Self(device))
     }
 }
 
 #[cfg(all(unix, not(target_os = "illumos")))]
-fn informed(builder: tun_rs::DeviceBuilder) -> tun_rs::DeviceBuilder {
-    builder.packet_information(false)
-}
-
-#[cfg(target_os = "illumos")]
-fn informed(builder: tun_rs::DeviceBuilder) -> tun_rs::DeviceBuilder {
-    builder
-}
-
-const TAP: bool = !cfg!(target_os = "illumos");
-
-#[cfg(all(unix, not(target_os = "illumos")))]
-fn framed(builder: tun_rs::DeviceBuilder, kind: Kind) -> tun_rs::DeviceBuilder {
-    match kind {
-        Kind::Tun => builder,
-        Kind::Tap(address) => builder.layer(tun_rs::Layer::L2).mac_addr(address.0),
-    }
-}
-
-#[cfg(target_os = "illumos")]
-fn framed(builder: tun_rs::DeviceBuilder, _kind: Kind) -> tun_rs::DeviceBuilder {
-    builder
-}
-
-#[cfg(target_os = "linux")]
-fn persisted(device: &tun_rs::AsyncDevice) -> io::Result<()> {
-    device.persist()
-}
-
-#[cfg(all(unix, not(target_os = "linux")))]
-fn persisted(_device: &tun_rs::AsyncDevice) -> io::Result<()> {
-    Ok(())
-}
-
-#[cfg(unix)]
 fn other_kind(why: io::Error) -> io::Error {
     if why.kind() != io::ErrorKind::InvalidInput {
         return why;
@@ -120,23 +103,20 @@ impl Device for Tun {
         self.0.set_mtu(mtu.get())
     }
 
+    #[cfg(target_os = "linux")]
     fn set_carrier(&self, on: bool) -> io::Result<()> {
-        carrier(&self.0, on)
+        unsafe {
+            let carrier =
+                rustix::ioctl::Setter::<TUNSETCARRIER, rustix::ffi::c_int>::new(on.into());
+            rustix::ioctl::ioctl(self.0.as_fd(), carrier)
+        }
+        .map_err(io::Error::from)
     }
-}
 
-#[cfg(target_os = "linux")]
-fn carrier(device: &tun_rs::AsyncDevice, on: bool) -> io::Result<()> {
-    unsafe {
-        let carrier = rustix::ioctl::Setter::<TUNSETCARRIER, rustix::ffi::c_int>::new(on.into());
-        rustix::ioctl::ioctl(device.as_fd(), carrier)
+    #[cfg(not(target_os = "linux"))]
+    fn set_carrier(&self, _on: bool) -> io::Result<()> {
+        Ok(())
     }
-    .map_err(io::Error::from)
-}
-
-#[cfg(all(unix, not(target_os = "linux")))]
-fn carrier(_device: &tun_rs::AsyncDevice, _on: bool) -> io::Result<()> {
-    Ok(())
 }
 
 #[cfg(test)]
