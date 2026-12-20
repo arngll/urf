@@ -84,6 +84,14 @@ impl Carriage {
         }
     }
 
+    fn set(&self, option: v1::ax25::Option) {
+        if let Self::Ax25(to) = self {
+            let response = v1::ax25::control_response::Response::Option(option);
+            let response = v1::ax25::ControlResponse { response: Some(response) };
+            let _ = to.send(attach_event(v1::ax25::attach_event::Event::Response(response)));
+        }
+    }
+
     fn qualified(&self, data: Bytes) {
         if let Self::Rose(to) = self {
             let _ = to.send(rose_event(v1::rose::attach_event::Event::Qualified(data)));
@@ -104,6 +112,7 @@ impl Carriage {
 
 enum Asked {
     Data(Bytes),
+    Set(v1::ax25::Option),
     Disconnect,
     Other,
 }
@@ -113,6 +122,7 @@ struct Line {
     to_client: Option<Carriage>,
     stream: Option<Waiting>,
     written: Vec<Bytes>,
+    options: Vec<v1::ax25::Option>,
     disconnects: usize,
 }
 
@@ -173,6 +183,7 @@ impl Recorded {
             to_client: Some(to_client),
             stream: Some(stream),
             written: Vec::new(),
+            options: Vec::new(),
             disconnects: 0,
         });
         descriptor
@@ -335,6 +346,10 @@ impl Recorder {
         self.recorded().lines.get(circuit).map(|line| line.written.clone()).unwrap_or_default()
     }
 
+    pub fn options(&self, circuit: usize) -> Vec<v1::ax25::Option> {
+        self.recorded().lines.get(circuit).map(|line| line.options.clone()).unwrap_or_default()
+    }
+
     pub fn disconnects(&self, circuit: usize) -> usize {
         self.recorded().lines.get(circuit).map_or(0, |line| line.disconnects)
     }
@@ -447,6 +462,12 @@ impl Recorder {
         let Some(line) = recorded.line_at(descriptor) else { return };
         match asked {
             Asked::Data(data) => line.written.push(data),
+            Asked::Set(option) => {
+                line.options.push(option.clone());
+                if let Some(to_client) = &line.to_client {
+                    to_client.set(option);
+                }
+            }
             Asked::Disconnect => {
                 line.disconnects += 1;
                 if let Some(to_client) = line.to_client.take() {
@@ -828,6 +849,9 @@ impl v1::ax25::ax25_server::Ax25 for Double {
         recorder.carry(from_client, descriptor, |request: v1::ax25::AttachRequest| {
             match request.message {
                 Some(v1::ax25::attach_request::Message::Data(data)) => Asked::Data(data),
+                Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
+                    request: Some(v1::ax25::control::Request::SetOption(option)),
+                })) => Asked::Set(option),
                 Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
                     request: Some(v1::ax25::control::Request::Disconnect(_)),
                 })) => Asked::Disconnect,

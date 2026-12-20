@@ -66,6 +66,7 @@ const SO_ERROR: i32 = 4;
 const SOL_AX25: i32 = 257;
 const AX25_WINDOW: i32 = 1;
 const AX25_N2: i32 = 3;
+const AX25_PIDINCL: i32 = 8;
 const AX25_PACLEN: i32 = 10;
 
 struct Lsockemud {
@@ -324,6 +325,28 @@ async fn writable_within(socket: &OwnedFd, wait: Duration) -> bool {
     })
     .await
     .unwrap()
+}
+
+async fn on_a_circuit() -> (Lsockemud, Recorder, OwnedFd) {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let socket = lsockemud.bound_on_vhf().await;
+    assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, done(&[]));
+    (lsockemud, recorder, socket)
+}
+
+async fn read(socket: &OwnedFd, count: usize) -> Vec<Vec<u8>> {
+    let socket = socket.try_clone().unwrap();
+    tokio::task::spawn_blocking(move || {
+        patient(&socket);
+        (0..count).map(|_| receive(&socket).data.to_vec()).collect()
+    })
+    .await
+    .unwrap()
+}
+
+async fn written(recorder: &Recorder, count: usize) -> Vec<bytes::Bytes> {
+    until(|| Some(recorder.written(0)).filter(|written| written.len() >= count)).await
 }
 
 async fn forgotten(live: &mut watch::Receiver<HashSet<Cookie>>, socket: OwnedFd) {
@@ -974,4 +997,62 @@ async fn a_nonblocking_connect_that_fails_is_writable_and_so_error_gives_the_err
     assert!(writable_within(&socket, PATIENCE).await);
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[110, 0, 0, 0]));
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+}
+
+#[tokio::test]
+async fn what_the_program_writes_is_written_to_the_circuit_a_packet_each() {
+    let (_lsockemud, recorder, socket) = on_a_circuit().await;
+    send(&socket, b"one\r", None);
+    send(&socket, b"two\r", None);
+    assert_eq!(written(&recorder, 2).await, [&b"one\r"[..], b"two\r"]);
+}
+
+#[tokio::test]
+async fn what_the_circuit_receives_is_read_by_the_program_a_packet_each() {
+    let (_lsockemud, recorder, socket) = on_a_circuit().await;
+    recorder.send_on(0, bytes::Bytes::from_static(b"hello\r"));
+    recorder.send_on(0, bytes::Bytes::from_static(b"there\r"));
+    assert_eq!(read(&socket, 2).await, [&b"hello\r"[..], b"there\r"]);
+}
+
+#[tokio::test]
+async fn a_write_longer_than_the_circuits_largest_packet_arrives_split() {
+    let (_lsockemud, recorder, socket) = on_a_circuit().await;
+    let long: Vec<u8> = (0..600u32).map(|n| (n % 251) as u8).collect();
+    send(&socket, &long, None);
+    assert_eq!(written(&recorder, 3).await, [&long[..256], &long[256..512], &long[512..]]);
+}
+
+#[tokio::test]
+async fn with_ax25_pidincl_the_first_octet_of_each_packet_is_the_pid() {
+    let (lsockemud, recorder, socket) = on_a_circuit().await;
+    assert_eq!(lsockemud.call(&socket, setsockopt(AX25_PIDINCL, 1)).await, done(&[]));
+    send(&socket, b"\xf0hi\r", None);
+    send(&socket, b"\xccdropped", None);
+    send(&socket, b"\xf0kept\r", None);
+    assert_eq!(written(&recorder, 2).await, [&b"hi\r"[..], b"kept\r"]);
+    recorder.send_on(0, bytes::Bytes::from_static(b"ok\r"));
+    assert_eq!(read(&socket, 1).await, [b"\xf0ok\r"]);
+}
+
+#[tokio::test]
+async fn an_option_set_on_a_connected_socket_is_set_on_its_circuit() {
+    let (lsockemud, recorder, socket) = on_a_circuit().await;
+    assert_eq!(lsockemud.call(&socket, setsockopt(AX25_N2, 12)).await, done(&[]));
+    let options = until(|| Some(recorder.options(0)).filter(|options| !options.is_empty())).await;
+    assert_eq!(options, vec![option(v1::ax25::option::Value::N2(12))]);
+}
+
+#[tokio::test]
+async fn while_the_program_does_not_read_the_socket_answers_and_no_packet_is_lost() {
+    let (lsockemud, recorder, socket) = on_a_circuit().await;
+    let packets: Vec<Vec<u8>> =
+        (0..2000).map(|n| format!("{n:04} {}\r", "x".repeat(100)).into_bytes()).collect();
+    for packet in &packets {
+        recorder.send_on(0, bytes::Bytes::from(packet.clone()));
+    }
+    assert_eq!(read(&socket, 1).await, packets[..1]);
+    let name = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
+    assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&name));
+    assert_eq!(read(&socket, 1999).await, packets[1..]);
 }
