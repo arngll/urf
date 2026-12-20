@@ -24,6 +24,7 @@ tracing.workspace = true
 urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api", "kdl", "retry"] }
 
 [dev-dependencies]
+proptest.workspace = true
 rustix = { workspace = true, features = ["pipe"] }
 tempfile.workspace = true
 urf = { path = "../urf", features = ["test-util"] }

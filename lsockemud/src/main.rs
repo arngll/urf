@@ -2,6 +2,7 @@
 
 mod config;
 mod interfaces;
+mod linux;
 mod pair;
 mod serve;
 mod socket;
@@ -9,6 +10,7 @@ mod socket;
 mod testing;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::Context;
 
@@ -49,15 +51,19 @@ fn main() -> anyhow::Result<()> {
     runtime.block_on(async {
         let _telemetry =
             urf::telemetry::init("lsockemud", &urf::telemetry::TelemetryConfig::default())?;
-        run(&daemon, &socket).await
+        run(&daemon, &socket, Arc::new(interfaces)).await
     })
 }
 
-async fn run(daemon: &urf::dial::Address, socket: &Path) -> anyhow::Result<()> {
+async fn run(
+    daemon: &urf::dial::Address,
+    socket: &Path,
+    interfaces: Arc<Interfaces>,
+) -> anyhow::Result<()> {
     let signals = urf::shutdown::Signals::register().context("installing the signal handlers")?;
     let shown = socket.display();
-    let table =
-        serve::start(socket, serve::attach(daemon)).with_context(|| format!("serving {shown}"))?;
+    let table = serve::start(socket, interfaces, serve::attach(daemon))
+        .with_context(|| format!("serving {shown}"))?;
     tracing::info!("lsockemud up: serving {shown} through {daemon}");
     signals.received().await;
     tracing::info!("shutdown signal received; {} socket(s) open", table.live().borrow().len());

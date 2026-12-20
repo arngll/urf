@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: ISC
 
-use std::io;
+use std::io::{self, Seek, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rax25_wire::{Reply, Request};
+use rustix::fs::MemfdFlags;
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 use tokio::io::Interest;
@@ -15,12 +17,15 @@ use tokio::sync::watch;
 use urf::packet;
 use urf::retry::Backoff;
 
+use crate::interfaces::{Interfaces, Ports};
+use crate::linux::{self, Ifreq, Ioctl};
 use crate::pair::{Cookie, End, Message, Received};
 use crate::socket::{Call, Socket, Table, failed};
 
 const BACKLOG: i32 = 64;
 const FIRST_WAIT: Duration = Duration::from_millis(10);
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
+const PROC_NET_DEV: &str = "/proc/net/dev";
 
 pub(crate) fn attach(daemon: &urf::dial::Address) -> watch::Receiver<Option<packet::Handle>> {
     let (attached, packetd) = watch::channel(None);
@@ -35,11 +40,12 @@ pub(crate) fn attach(daemon: &urf::dial::Address) -> watch::Receiver<Option<pack
 
 pub(crate) fn start(
     path: &Path,
+    interfaces: Arc<Interfaces>,
     packetd: watch::Receiver<Option<packet::Handle>>,
 ) -> io::Result<Table> {
     let listener = listen(path)?;
     let table = Table::start();
-    let service = Service { table: table.clone(), packetd };
+    let service = Service { table: table.clone(), interfaces, packetd };
     tokio::spawn(service.accept(listener));
     Ok(table)
 }
@@ -80,11 +86,12 @@ fn probe(path: &Path) -> Result<(), Errno> {
 #[derive(Clone)]
 struct Service {
     table: Table,
+    interfaces: Arc<Interfaces>,
     packetd: watch::Receiver<Option<packet::Handle>>,
 }
 
 struct Answer {
-    reply: Reply<'static>,
+    reply: Vec<u8>,
     attached: Option<OwnedFd>,
 }
 
@@ -119,7 +126,7 @@ impl Service {
     async fn exchanged(&self, connection: &End) -> io::Result<()> {
         let Received::Message(message) = connection.receive().await? else { return Ok(()) };
         let Answer { reply, attached } = self.answer(message).await;
-        connection.send(&reply.write(), attached.as_ref().map(AsFd::as_fd)).await
+        connection.send(&reply, attached.as_ref().map(AsFd::as_fd)).await
     }
 
     async fn answer(&self, message: Message) -> Answer {
@@ -127,8 +134,8 @@ impl Service {
         let Ok(request) = Request::read(&data) else { return Answer::failed(Errno::PROTO) };
         match request {
             Request::Socket { domain, kind, protocol } => self.create(domain, kind, protocol).await,
-            Request::Open { .. } => Answer::failed(Errno::NOENT),
-            Request::Interface { .. } => Answer::failed(Errno::NODEV),
+            Request::Open { path } => self.open(path),
+            Request::Interface { request, argument } => self.interface(request, argument).await,
             Request::Call(call) => {
                 Answer::replied(self.about(Call::new(call, &data), attached).await)
             }
@@ -144,10 +151,62 @@ impl Service {
             return Answer::failed(Errno::NETDOWN);
         }
         match self.table.open(socket).await {
-            Ok(program) => {
-                Answer { reply: Reply::Done { result: 0, data: &[] }, attached: Some(program) }
-            }
+            Ok(program) => Answer::attaching(program),
             Err(why) => Answer::failed(Errno::from_io_error(&why).unwrap_or(Errno::IO)),
+        }
+    }
+
+    fn open(&self, path: &[u8]) -> Answer {
+        if path != PROC_NET_DEV.as_bytes() {
+            return Answer::failed(Errno::NOENT);
+        }
+        match self.net_dev() {
+            Ok(file) => Answer::attaching(file),
+            Err(why) => Answer::failed(Errno::from_io_error(&why).unwrap_or(Errno::IO)),
+        }
+    }
+
+    fn net_dev(&self) -> io::Result<OwnedFd> {
+        let mut text = std::fs::read(PROC_NET_DEV)?;
+        for interface in self.interfaces.iter() {
+            text.extend_from_slice(linux::net_dev_line(&interface.name).as_bytes());
+        }
+        let mut file = std::fs::File::from(rustix::fs::memfd_create("dev", MemfdFlags::CLOEXEC)?);
+        file.write_all(&text)?;
+        file.rewind()?;
+        Ok(file.into())
+    }
+
+    async fn interface(&self, request: u64, argument: &[u8]) -> Answer {
+        let ioctl = match Ioctl::read(request) {
+            Ok(ioctl) => ioctl,
+            Err(errno) => return Answer::failed(errno),
+        };
+        let ifreq = match Ifreq::read(argument) {
+            Ok(ifreq) => ifreq,
+            Err(errno) => return Answer::failed(errno),
+        };
+        let Some(interface) = self.interfaces.asked(ioctl, &ifreq) else {
+            return Answer::failed(Errno::NODEV);
+        };
+        let answered = match ioctl {
+            Ioctl::HardwareAddress => ifreq.with_hardware_address(interface.link.address()),
+            Ioctl::Flags => ifreq.with_flags(interface.state(&self.ports().await)),
+            Ioctl::Index => ifreq.with_index(interface.index.get()),
+            Ioctl::Name => ifreq.with_name(&interface.name),
+            Ioctl::Mtu => ifreq.with_mtu(linux::mtu(&interface.link)),
+        };
+        Answer::replied(Reply::Done { result: 0, data: answered.as_bytes() })
+    }
+
+    async fn ports(&self) -> Ports {
+        let Some(packetd) = self.packetd.borrow().clone() else { return Ports::OutOfReach };
+        match packetd.ports().await {
+            Ok(ports) => Ports::Listed(ports.into_iter().map(|port| port.name).collect()),
+            Err(why) => {
+                tracing::debug!("asking packetd for its ports: {why}");
+                Ports::OutOfReach
+            }
         }
     }
 
@@ -163,8 +222,13 @@ impl Service {
 }
 
 impl Answer {
-    fn replied(reply: Reply<'static>) -> Self {
-        Self { reply, attached: None }
+    fn replied(reply: Reply<'_>) -> Self {
+        Self { reply: reply.write(), attached: None }
+    }
+
+    fn attaching(attached: OwnedFd) -> Self {
+        let reply = Reply::Done { result: 0, data: &[] }.write();
+        Self { reply, attached: Some(attached) }
     }
 
     fn failed(errno: Errno) -> Self {

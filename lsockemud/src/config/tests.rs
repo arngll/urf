@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use proptest::collection::vec;
+use proptest::prelude::*;
 use rustix::process::Uid;
 use urf::types::netrom::Alias;
 use urf::types::station::testing::id;
@@ -256,4 +258,32 @@ fn a_link_says_its_family_and_address() {
     assert_eq!(links, ["ax25 KZ2X-1 on vhf", "netrom KZ2X-2 alias KZNODE", "rose 3100123456"]);
     let bare = parse(&netrom("nr0", "KZ2X-2")).unwrap();
     assert_eq!(bare.interfaces[0].link.to_string(), "netrom KZ2X-2");
+}
+
+fn configuration_like() -> impl Strategy<Value = String> {
+    vec(
+        prop_oneof![
+            "(daemon|address|unix|socket|interface|ax25|netrom|rose|port|id|alias|user)",
+            "\"[ -~]{0,12}\"",
+            "\"[A-Z0-9]{1,6}(-[0-9]{1,2})?\"",
+            "[0-9]{1,11}",
+            Just("{".to_owned()),
+            Just("}".to_owned()),
+            Just(";".to_owned()),
+            Just("\n".to_owned()),
+            Just(" ".to_owned()),
+            ".{0,3}",
+        ],
+        0..48,
+    )
+    .prop_map(|pieces| pieces.concat())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn any_text_is_a_configuration_or_is_refused(text in configuration_like()) {
+        let _ = Config::parse(&text);
+    }
 }

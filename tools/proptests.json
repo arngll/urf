@@ -26,6 +26,24 @@
     "round_trip": "rax25-wire tests::request::a_request_reads_back_as_written",
     "never_panics": "rax25-wire tests::request::any_octets_are_refused_or_are_a_request_written_as_them"
   },
+  "lsockemud/src/config.rs::Config": {
+    "decode_only": "the configuration is read, never written back",
+    "never_panics": "lsockemud::bin/lsockemud config::tests::any_text_is_a_configuration_or_is_refused"
+  },
+  "lsockemud/src/config.rs::Interface": {
+    "covered_by": "lsockemud/src/config.rs::Config"
+  },
+  "lsockemud/src/config.rs::User": {
+    "covered_by": "lsockemud/src/config.rs::Config"
+  },
+  "lsockemud/src/linux.rs::Ifreq": {
+    "round_trip": "lsockemud::bin/lsockemud linux::tests::an_ifreq_reads_back_as_written_with_its_name_ended",
+    "never_panics": "lsockemud::bin/lsockemud linux::tests::any_octets_are_an_ifreq_or_einval"
+  },
+  "lsockemud/src/linux.rs::Ioctl": {
+    "decode_only": "an interface request's number comes from the program's ioctl and lsockemud never writes one",
+    "never_panics": "lsockemud::bin/lsockemud linux::tests::any_request_number_is_one_of_the_five_or_enotty"
+  },
   "packetd/protocol/src/arngll/beacon.rs::Beacon": {
     "round_trip": "protocol arngll::property_tests::a_beacon_parses_back",
     "never_panics": "protocol arngll::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"

@@ -2,7 +2,10 @@
 
 use std::fmt;
 
+use urf::types::port;
+
 use crate::config::{self, Address, Link};
+use crate::linux::{Ifreq, Ioctl, State};
 
 const INDEX_BASE: u32 = 0x4158_0000;
 
@@ -25,6 +28,12 @@ pub(crate) struct Interface {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Interfaces(Vec<Interface>);
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Ports {
+    OutOfReach,
+    Listed(Vec<port::Name>),
+}
+
 impl Interfaces {
     pub(crate) fn new(configured: Vec<config::Interface>) -> Self {
         let numbered = configured.into_iter().zip(INDEX_BASE..);
@@ -42,10 +51,7 @@ impl Interfaces {
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Interface> {
         self.0.iter()
     }
-}
 
-#[cfg_attr(not(test), expect(dead_code))]
-impl Interfaces {
     pub(crate) fn by_name(&self, name: &str) -> Option<&Interface> {
         self.0.iter().find(|interface| interface.name.as_str() == name)
     }
@@ -54,8 +60,32 @@ impl Interfaces {
         self.0.iter().find(|interface| interface.index.get() == index)
     }
 
+    pub(crate) fn asked(&self, ioctl: Ioctl, ifreq: &Ifreq) -> Option<&Interface> {
+        match ioctl {
+            Ioctl::Name => self.by_index(ifreq.index()),
+            Ioctl::HardwareAddress | Ioctl::Flags | Ioctl::Index | Ioctl::Mtu => {
+                str::from_utf8(ifreq.name()).ok().and_then(|name| self.by_name(name))
+            }
+        }
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+impl Interfaces {
     pub(crate) fn by_address(&self, address: Address) -> Option<&Interface> {
         self.0.iter().find(|interface| interface.link.address() == address)
+    }
+}
+
+impl Interface {
+    pub(crate) fn state(&self, ports: &Ports) -> State {
+        match (ports, &self.link) {
+            (Ports::OutOfReach, _) => State::Down,
+            (Ports::Listed(listed), Link::Ax25 { port, .. }) if !listed.contains(port) => {
+                State::Down
+            }
+            (Ports::Listed(_), _) => State::Up,
+        }
     }
 }
 

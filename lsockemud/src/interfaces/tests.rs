@@ -4,19 +4,9 @@ use urf::types::station::testing::id;
 use urf::types::{port, rose};
 
 use super::*;
-use crate::config::{Address, Config, Link};
+use crate::config::{Address, Link};
 use crate::linux::{Ifreq, Ioctl, State};
-
-const CONFIG: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }
-interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
-interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
-interface "rose0" { rose { address "3100123456"; }; }
-interface "ax1" { ax25 { port "hf"; id "KZ2X-2"; }; }
-"#;
-
-fn interfaces() -> Interfaces {
-    Interfaces::new(Config::parse(CONFIG).unwrap().interfaces)
-}
+use crate::testing::interfaces;
 
 fn names(found: Option<&Interface>) -> Option<(&str, u32)> {
     found.map(|interface| (interface.name.as_str(), interface.index.get()))

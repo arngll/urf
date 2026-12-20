@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use proptest::collection::vec;
+use proptest::prelude::*;
 use rax25_wire::ioctl::{Shape, shape};
 use rustix::io::Errno;
 use urf::types::station::testing::id;
@@ -9,8 +11,8 @@ use super::*;
 use crate::config::{self, Address, Link};
 
 const NAMED_AX0: [u8; 40] = [
-    b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 
 fn ifreq(bytes: [u8; 40]) -> Ifreq {
@@ -118,9 +120,9 @@ fn a_hardware_address_leaves_the_octets_after_it_as_the_program_gave_them() {
     let address = rose::Address::parse_str("3100123456").unwrap();
     let written = ifreq(given).with_hardware_address(Address::Rose(address));
     let expected: [u8; 40] = [
-        b'r', b'o', b's', b'e', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0e, 0x01, 0x31, 0x00, 0x12,
-        0x34, 0x56, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-        0xff, 0xff, 0xff, 0xff,
+        b'r', b'o', b's', b'e', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0e, 0x01, 0x31, 0x00,
+        0x12, 0x34, 0x56, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff,
     ];
     assert_eq!(written.as_bytes(), expected);
 }
@@ -195,5 +197,30 @@ fn an_interfaces_line_in_proc_net_dev_is_the_kernels_with_every_counter_zero() {
     ];
     for (name, line) in cases {
         assert_eq!(net_dev_line(&config::Name::new(name).unwrap()), line);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn an_ifreq_reads_back_as_written_with_its_name_ended(mut octets in vec(any::<u8>(), 40)) {
+        octets[15] = 0;
+        let read = Ifreq::read(&octets).unwrap();
+        prop_assert_eq!(read.as_bytes(), &octets[..]);
+    }
+
+    #[test]
+    fn any_octets_are_an_ifreq_or_einval(octets in vec(any::<u8>(), 0..48)) {
+        match Ifreq::read(&octets) {
+            Ok(read) => prop_assert_eq!(read.as_bytes().len(), 40),
+            Err(errno) => prop_assert_eq!((errno, octets.len() == 40), (Errno::INVAL, false)),
+        }
+    }
+
+    #[test]
+    fn any_request_number_is_one_of_the_five_or_enotty(request in any::<u64>()) {
+        let five = [0x8927, 0x8913, 0x8933, 0x8910, 0x8921];
+        prop_assert_eq!(Ioctl::read(request).is_ok(), five.contains(&request));
     }
 }

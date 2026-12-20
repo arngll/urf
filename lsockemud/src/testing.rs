@@ -11,10 +11,23 @@ use rustix::net::{
     SendAncillaryMessage, SendFlags, SocketAddrUnix, sockopt,
 };
 
+use crate::config::Config;
+use crate::interfaces::Interfaces;
 use crate::pair::Message;
 
 const LONGEST: usize = 4096;
 const PATIENCE: Duration = Duration::from_secs(5);
+
+const CONFIG: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }
+interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
+interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
+interface "rose0" { rose { address "3100123456"; }; }
+interface "ax1" { ax25 { port "hf"; id "KZ2X-2"; }; }
+"#;
+
+pub(crate) fn interfaces() -> Interfaces {
+    Interfaces::new(Config::parse(CONFIG).unwrap().interfaces)
+}
 
 pub(crate) fn patient(socket: impl AsFd) {
     sockopt::set_socket_timeout(&socket, sockopt::Timeout::Recv, Some(PATIENCE)).unwrap();

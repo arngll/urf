@@ -14,9 +14,8 @@ use urf::types::port;
 use urf::wire::link::{Offers, Port};
 
 use super::*;
-use crate::config::Config;
 use crate::pair::Message;
-use crate::testing::{name_of, patient, pipe, receive, send};
+use crate::testing::{interfaces, name_of, patient, pipe, receive, send};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -41,13 +40,6 @@ const SIOCGIFMTU: u64 = 0x8921;
 const SIOCGIFHWADDR: u64 = 0x8927;
 const SIOCGIFINDEX: u64 = 0x8933;
 
-const CONFIG: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }
-interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
-interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
-interface "rose0" { rose { address "3100123456"; }; }
-interface "ax1" { ax25 { port "hf"; id "KZ2X-2"; }; }
-"#;
-
 struct Lsockemud {
     _directory: TempDir,
     path: PathBuf,
@@ -62,10 +54,6 @@ fn service_path() -> (TempDir, PathBuf) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("lsockemud.sock");
     (directory, path)
-}
-
-fn interfaces() -> Arc<Interfaces> {
-    Arc::new(Interfaces::new(Config::parse(CONFIG).unwrap().interfaces))
 }
 
 async fn attached() -> watch::Receiver<Option<packet::Handle>> {
@@ -108,7 +96,7 @@ impl Lsockemud {
         path: PathBuf,
         packetd: watch::Receiver<Option<packet::Handle>>,
     ) -> Self {
-        let table = start(&path, interfaces(), packetd).unwrap();
+        let table = start(&path, Arc::new(interfaces()), packetd).unwrap();
         Self { _directory: directory, path, table }
     }
 
@@ -531,7 +519,8 @@ async fn lsockemud_takes_the_place_of_a_socket_file_nothing_accepts_on() {
 #[tokio::test]
 async fn lsockemud_leaves_a_socket_another_accepts_on_alone() {
     let lsockemud = lsockemud().await;
-    let again = start(&lsockemud.path, interfaces(), watch::channel(None).1).err().unwrap();
+    let again =
+        start(&lsockemud.path, Arc::new(interfaces()), watch::channel(None).1).err().unwrap();
     assert_eq!(again.kind(), io::ErrorKind::AddrInUse);
     assert_eq!(
         again.to_string(),
@@ -545,7 +534,7 @@ async fn lsockemud_leaves_a_socket_another_accepts_on_alone() {
 async fn lsockemud_leaves_a_file_that_is_not_a_socket_alone() {
     let (_directory, path) = service_path();
     std::fs::write(&path, "kept").unwrap();
-    assert!(start(&path, interfaces(), watch::channel(None).1).is_err());
+    assert!(start(&path, Arc::new(interfaces()), watch::channel(None).1).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
 }
 
