@@ -108,4 +108,4 @@ speaks it to applications.
 
 ## License
 
-MIT.  See `LICENSE`.
+ISC.  See `LICENSE`.

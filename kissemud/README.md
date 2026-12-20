@@ -75,4 +75,4 @@ tools/interop.sh        # build packetd and run the live test against it
 
 ## License
 
-MIT.  See `LICENSE`.
+ISC.  See `LICENSE`.

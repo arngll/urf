@@ -71,4 +71,4 @@ before changing what they govern.
 
 ## License
 
-MIT.  See `LICENSE`.
+ISC.  See `LICENSE`.

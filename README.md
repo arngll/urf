@@ -75,6 +75,13 @@ The workspace's crates, from the bottom:
 * `ubbnode`: the node, BBS, chat and CONVERS program, which stationd runs
   once per session.
 * `aprsd`, `kissemud`: the APRS daemon and the KISS TNC emulator.
+* `ipgated`: IP over AX.25, NET/ROM, ROSE and ARNGLL on a TUN or TAP
+  device.
+* `lsockemud` and `librax25`: Linux's AX.25, NET/ROM and ROSE sockets
+  without the kernel.  `librax25` is the C library that gives an
+  unmodified program those sockets by asking `lsockemud`, which serves
+  them through packetd; `librax25/wire` holds the messages the two
+  exchange.
 
 One configuration, `station.kdl`, describes the station to stationd
 and ubbnode.
