@@ -11,6 +11,7 @@ use urf::packet::double::{Double, Recorder, serve_at};
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::{Effective, Established, Path as Digipeaters, Version};
+use urf::wire::calls::Figures;
 use urf::wire::link::{Link, Medium};
 
 use crate::lsockemud::{Daemon, PATIENCE, PAUSE};
@@ -339,4 +340,63 @@ fn the_far_end_disconnecting_is_end_of_file_and_a_later_write_epipe() {
                     close: 0 EDOM\n";
     assert_eq!(program.output(), expected);
     assert_eq!(station.recorder.written(0), Vec::<Bytes>::new());
+}
+
+const TIMERS_AND_RETRIES: &str = "  n2 10 n2count 0\n\
+                          \x20 t1 10 t1timer 0\n\
+                          \x20 t2 3 t2timer 0\n\
+                          \x20 t3 300 t3timer 0\n\
+                          \x20 idle 0 idletimer 0\n";
+
+fn info(flags: &[&str]) -> String {
+    let station = Station::start(Some(established()));
+    station.recorder.figures_as(Some(Figures { unsent: 2, window: 1, ..Figures::default() }));
+    let program = Program::build_with("info.c", Linking::Linked, flags);
+    let output = program.start(station.lsockemud.path(), &[]).output();
+    until(|| station.recorder.disconnects(0) == 1);
+    output
+}
+
+#[test]
+fn siocax25getinfo_with_glibcs_header_gives_its_thirteen_fields_before_and_once_connected() {
+    let expected = format!(
+        "socket: descriptor EDOM\n\
+         bind: 0 EDOM\n\
+         ioctl(SIOCAX25GETINFO): 0 EDOM\n\
+         {TIMERS_AND_RETRIES}\
+         \x20 state 0\n\
+         \x20 rcv_q 0 snd_q 0\n\
+         connect: 0 EDOM\n\
+         ioctl(SIOCAX25GETINFO): 0 EDOM\n\
+         {TIMERS_AND_RETRIES}\
+         \x20 state 3\n\
+         \x20 rcv_q 0 snd_q 2\n\
+         close: 0 EDOM\n"
+    );
+    assert_eq!(info(&[]), expected);
+}
+
+#[test]
+fn siocax25getinfo_with_the_kernels_header_gives_its_nineteen_fields_before_and_once_connected() {
+    let expected = format!(
+        "socket: descriptor EDOM\n\
+         bind: 0 EDOM\n\
+         ioctl(SIOCAX25GETINFO): 0 EDOM\n\
+         {TIMERS_AND_RETRIES}\
+         \x20 state 0\n\
+         \x20 rcv_q 0 snd_q 0\n\
+         \x20 vs 0 vr 0 va 0 vs_max 0\n\
+         \x20 paclen 0\n\
+         \x20 window 0\n\
+         connect: 0 EDOM\n\
+         ioctl(SIOCAX25GETINFO): 0 EDOM\n\
+         {TIMERS_AND_RETRIES}\
+         \x20 state 3\n\
+         \x20 rcv_q 0 snd_q 2\n\
+         \x20 vs 0 vr 0 va 0 vs_max 0\n\
+         \x20 paclen 256\n\
+         \x20 window 4\n\
+         close: 0 EDOM\n"
+    );
+    assert_eq!(info(&["-DKERNEL_HEADER"]), expected);
 }

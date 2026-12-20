@@ -600,3 +600,143 @@ fn a_call_that_fails_is_the_errno_of_its_cause() {
         assert_eq!(connect_failed(&why), errno, "{why:?}");
     }
 }
+
+const INFO: Info = Info {
+    n2: 12,
+    t1: 5,
+    t2: 2,
+    t3: 300,
+    idle: 3,
+    data_link: DataLink::Connected,
+    snd_q: 7,
+    paclen: 256,
+    window: 4,
+};
+
+const INFO_WRITTEN: [u8; 76] = [
+    12, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0x2c, 1, 0, 0, 0, 0,
+    0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 4, 0, 0, 0,
+];
+
+const INFO_DEPRECATED_WRITTEN: [u8; 52] = [
+    12, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0x2c, 1, 0, 0, 0, 0,
+    0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0,
+];
+
+#[test]
+fn siocax25getinfo_and_the_old_number_name_the_present_form_and_the_deprecated_one() {
+    assert_eq!(InfoForm::read(0x89ed), Ok(InfoForm::Present));
+    assert_eq!(InfoForm::read(0x89e9), Ok(InfoForm::Deprecated));
+}
+
+#[test]
+fn any_other_request_is_no_info_and_einval() {
+    for request in [0x89e0, 0x89e8, 0x89ea, 0x89ec, 0x89ee, 0x5411, 0x8927, 0, u64::MAX] {
+        assert_eq!(InfoForm::read(request), Err(Errno::INVAL), "{request:#x}");
+    }
+}
+
+#[test]
+fn ax25_info_struct_is_nineteen_native_unsigned_ints_in_the_order_of_the_kernels_header() {
+    assert_eq!(INFO.write(InfoForm::Present), INFO_WRITTEN);
+}
+
+#[test]
+fn ax25_info_struct_deprecated_is_its_first_thirteen() {
+    assert_eq!(INFO.write(InfoForm::Deprecated), INFO_DEPRECATED_WRITTEN);
+}
+
+#[test]
+fn each_state_of_the_data_link_is_written_as_the_kernel_numbered_it() {
+    let cases = [
+        (DataLink::Disconnected, [0, 0, 0, 0]),
+        (DataLink::AwaitingConnection, [1, 0, 0, 0]),
+        (DataLink::Connected, [3, 0, 0, 0]),
+    ];
+    for (data_link, state) in cases {
+        let written = Info { data_link, ..INFO }.write(InfoForm::Present);
+        assert_eq!(written[40..44], state, "{data_link:?}");
+    }
+}
+
+#[test]
+fn the_info_of_options_never_set_is_the_kernels_defaults_with_nothing_of_a_circuit() {
+    let expected = Info {
+        n2: 10,
+        t1: 10,
+        t2: 3,
+        t3: 300,
+        idle: 0,
+        data_link: DataLink::AwaitingConnection,
+        snd_q: 0,
+        paclen: 0,
+        window: 0,
+    };
+    assert_eq!(Info::new(&Values::default(), DataLink::AwaitingConnection), expected);
+}
+
+#[test]
+fn the_info_of_options_set_gives_t1_t2_and_t3_in_seconds_and_idle_in_minutes() {
+    let mut values = Values::default();
+    for (name, int) in [(CircuitName::T1, 7), (CircuitName::T2, 2), (CircuitName::T3, 90)] {
+        values.set(Circuit::new(name, int, Version::V2_0).unwrap());
+    }
+    values.set(Circuit::new(CircuitName::Idle, 20, Version::V2_0).unwrap());
+    values.set(Circuit::new(CircuitName::N2, 15, Version::V2_0).unwrap());
+    values.set(Circuit::new(CircuitName::Paclen, 128, Version::V2_0).unwrap());
+    values.set(Circuit::new(CircuitName::Window, 5, Version::V2_0).unwrap());
+    let expected = Info {
+        n2: 15,
+        t1: 7,
+        t2: 2,
+        t3: 90,
+        idle: 20,
+        data_link: DataLink::Disconnected,
+        snd_q: 0,
+        paclen: 0,
+        window: 0,
+    };
+    assert_eq!(Info::new(&values, DataLink::Disconnected), expected);
+}
+
+fn any_data_link() -> impl Strategy<Value = DataLink> {
+    prop_oneof![
+        Just(DataLink::Disconnected),
+        Just(DataLink::AwaitingConnection),
+        Just(DataLink::Connected)
+    ]
+}
+
+fn any_info() -> impl Strategy<Value = Info> {
+    let figures = (any::<u32>(), any::<u32>(), any::<u32>(), any::<u32>(), any::<u32>());
+    (figures, any_data_link(), any::<u32>(), any::<u32>(), any::<u32>()).prop_map(
+        |((n2, t1, t2, t3, idle), data_link, snd_q, paclen, window)| Info {
+            n2,
+            t1,
+            t2,
+            t3,
+            idle,
+            data_link,
+            snd_q,
+            paclen,
+            window,
+        },
+    )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn the_deprecated_form_is_the_first_52_octets_of_the_present_one(info in any_info()) {
+        let present = info.write(InfoForm::Present);
+        prop_assert_eq!(present.len(), 76);
+        prop_assert_eq!(info.write(InfoForm::Deprecated), &present[..52]);
+    }
+
+    #[test]
+    fn any_request_number_is_one_of_the_two_forms_or_einval(request in any::<u64>()) {
+        prop_assert_eq!(InfoForm::read(request).is_ok(), [0x89ed, 0x89e9].contains(&request));
+    }
+}

@@ -185,14 +185,15 @@ mod calling {
 
     use bytes::Bytes;
     use packet_api::v1;
+    use tonic::Code;
 
     use crate::packet::double::{Double, Recorder, serve_at};
-    use crate::packet::{Arrival, Closed, Handle, NotConnected, Received};
+    use crate::packet::{Arrival, Closed, Error, Handle, NotConnected, Received};
     use crate::types::port;
     use crate::types::station::testing::id;
-    use crate::wire::calls::{Ax25, Bind, Cause};
+    use crate::wire::calls::{Ax25, Bind, Cause, Figures};
     use crate::wire::link::{Link, Medium};
-    use crate::wire::{Settings, Via, ax25};
+    use crate::wire::{Settings, State, Via, ax25};
 
     const WAIT: Duration = Duration::from_secs(5);
 
@@ -318,6 +319,47 @@ mod calling {
         recorder.take_writes();
         let taken = until(|| Some(recorder.written(0)).filter(|written| written.len() >= 2)).await;
         assert_eq!(taken, [Bytes::from_static(b"one"), Bytes::from_static(b"two")]);
+    }
+
+    fn figures() -> Figures {
+        Figures {
+            packets_sent: 12,
+            packets_received: 9,
+            bytes_sent: 400,
+            bytes_received: 310,
+            frames_sent: 20,
+            frames_received: 15,
+            retransmissions: 2,
+            rejects: 1,
+            round_trip: Some(Duration::from_millis(1500)),
+            window: 4,
+            unsent: 3,
+            unacknowledged: 2,
+            since_heard: Duration::from_secs(7),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_circuits_status_is_its_established_link_and_the_figures_the_double_is_given() {
+        let (double, recorder) = Double::recording();
+        recorder.circuits_as(Some(established()));
+        recorder.figures_as(Some(figures()));
+        let client = client(double).await;
+        let circuit = client.call::<Ax25>(name(), dial()).await.unwrap();
+        let status = tokio::time::timeout(WAIT, circuit.status()).await.unwrap().unwrap();
+        let described = (status.inbound, status.attached, status.state);
+        assert_eq!(described, (false, true, State::Connected));
+        assert_eq!((status.established, status.figures), (established(), figures()));
+    }
+
+    #[tokio::test]
+    async fn a_circuits_status_the_double_has_no_figures_for_is_refused() {
+        let (double, recorder) = Double::recording();
+        recorder.circuits_as(Some(established()));
+        let client = client(double).await;
+        let circuit = client.call::<Ax25>(name(), dial()).await.unwrap();
+        let refused = tokio::time::timeout(WAIT, circuit.status()).await.unwrap().unwrap_err();
+        assert!(matches!(refused, Error::Refused(status) if status.code() == Code::Unimplemented));
     }
 
     #[tokio::test]

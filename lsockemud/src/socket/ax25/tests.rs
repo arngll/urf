@@ -7,9 +7,10 @@ use rax25_wire::{Call, Reply};
 use rustix::io::Errno;
 use urf::types::port;
 use urf::types::station::testing::id;
-use urf::wire::ax25::{Caller, ClientPid, Dial, Path, Setting, Version};
+use urf::wire::ax25::{Caller, ClientPid, Dial, Effective, Established, Path, Setting, Version};
+use urf::wire::calls::{Ax25, CircuitStatus, Figures};
 use urf::wire::link::{Link, Medium};
-use urf::wire::{Bounded, Settings};
+use urf::wire::{Bounded, Settings, State as CircuitState};
 
 use super::*;
 use crate::testing::{interfaces, sockaddr_ax25};
@@ -686,7 +687,7 @@ fn sendto_and_shutdown_are_eopnotsupp_and_an_ioctl_is_einval() {
     for call in unsupported {
         assert_eq!(decide(&mut socket, call), refused(Errno::OPNOTSUPP));
     }
-    let ioctl = Call::Ioctl { request: 0x89ed, argument: Vec::new() };
+    let ioctl = Call::Ioctl { request: 0x89e0, argument: Vec::new() };
     assert_eq!(decide(&mut socket, ioctl), refused(Errno::INVAL));
 }
 
@@ -895,4 +896,135 @@ fn a_call_to_a_listener_of_another_pid_is_answered_under_that_pid() {
     let Answer { settings, mut socket, .. } = answered(&listener, "vhf");
     assert_eq!(settings, Settings::new(vec![Setting::Pid(pid)]).unwrap());
     assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_PROTOCOL, 4)), done(&[6, 0, 0, 0]));
+}
+
+const SIOCAX25GETINFO: u64 = 0x89ed;
+const SIOCAX25GETINFOOLD: u64 = 0x89e9;
+
+const DEFAULTS_DISCONNECTED: [u8; 76] = [
+    10, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0x2c, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+const SET_AWAITING_CONNECTION: [u8; 52] = [
+    12, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0x2c, 1, 0, 0, 0, 0,
+    0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+const SET_CONNECTED: [u8; 76] = [
+    12, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0x2c, 1, 0, 0, 0, 0,
+    0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0x80, 0, 0, 0, 4, 0, 0, 0,
+];
+
+fn ioctl(request: u64) -> Call {
+    Call::Ioctl { request, argument: Vec::new() }
+}
+
+fn with_options_set(mut socket: Seqpacket) -> Seqpacket {
+    for (name, value) in [(2, 5), (3, 12), (9, 2), (10, 200)] {
+        assert_eq!(decide(&mut socket, setsockopt(name, &int(value))), done(&[]), "{name}");
+    }
+    socket
+}
+
+fn circuit_status() -> CircuitStatus<Ax25> {
+    let link = Link {
+        port: port::Name::parse("vhf").unwrap(),
+        medium: Medium::Wire,
+        bit_rate: 1200,
+        largest_frame: 330,
+    };
+    let effective = Effective {
+        version: Some(Version::V2_0),
+        modulus: None,
+        window: 4,
+        n1: 256,
+        paclen: 128,
+        pid: 0xf0,
+        compression: false,
+    };
+    let established = Established {
+        remote: id("N0CALL"),
+        local: id("KZ2X-7"),
+        via: Path::new(vec![id("G4KLX")]).unwrap(),
+        effective,
+        largest_packet: 128,
+        link,
+    };
+    let figures = Figures { unsent: 9, window: 3, unacknowledged: 2, ..Figures::default() };
+    CircuitStatus {
+        number: 8,
+        circuit: None,
+        inbound: false,
+        attached: true,
+        state: CircuitState::Connected,
+        since: Default::default(),
+        established,
+        figures,
+    }
+}
+
+#[test]
+fn siocax25getinfo_before_a_call_is_the_options_read_in_the_state_disconnected() {
+    let mut listener = listening(On::Port(vhf()), 5);
+    for mut socket in [text(), bound_on_vhf(), listener.clone()] {
+        let decided = decide(&mut socket, ioctl(SIOCAX25GETINFO));
+        assert_eq!(decided, done(&DEFAULTS_DISCONNECTED));
+    }
+    let decided = decide(&mut listener, ioctl(SIOCAX25GETINFOOLD));
+    assert_eq!(decided, done(&DEFAULTS_DISCONNECTED[..52]));
+}
+
+#[test]
+fn siocax25getinfo_while_a_call_is_placed_is_the_options_set_in_the_state_awaiting_connection() {
+    let mut socket = with_options_set(bound_on_vhf());
+    decide(&mut socket, connect_nonblocking(to_n0call()));
+    let decided = decide(&mut socket, ioctl(SIOCAX25GETINFOOLD));
+    assert_eq!(decided, done(&SET_AWAITING_CONNECTION));
+}
+
+#[test]
+fn siocax25getinfo_after_a_call_failed_is_the_state_disconnected_again() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect_nonblocking(to_n0call()));
+    socket.failed(Errno::TIMEDOUT);
+    let decided = decide(&mut socket, ioctl(SIOCAX25GETINFO));
+    assert_eq!(decided, done(&DEFAULTS_DISCONNECTED));
+}
+
+#[test]
+fn siocax25getinfo_on_a_connected_socket_asks_for_the_circuits_status_in_the_form_asked() {
+    let mut socket = connected();
+    let decided = decide(&mut socket, ioctl(SIOCAX25GETINFO));
+    assert_eq!(decided, Decision::Status(InfoForm::Present));
+    let decided = decide(&mut socket, ioctl(SIOCAX25GETINFOOLD));
+    assert_eq!(decided, Decision::Status(InfoForm::Deprecated));
+    let mut established = bound_on_vhf();
+    decide(&mut established, connect_nonblocking(to_n0call()));
+    established.connected();
+    let decided = decide(&mut established, ioctl(SIOCAX25GETINFO));
+    assert_eq!(decided, Decision::Status(InfoForm::Present));
+}
+
+#[test]
+fn the_info_of_a_circuit_is_the_options_with_its_window_paclen_and_unsent_in_the_state_connected() {
+    let mut socket = with_options_set(bound_on_vhf());
+    decide(&mut socket, connect(to_n0call()));
+    socket.connected();
+    let info = socket.circuit_info(InfoForm::Present, &circuit_status());
+    assert_eq!(info, Reply::Done { result: 0, data: SET_CONNECTED.to_vec() });
+    let info = socket.circuit_info(InfoForm::Deprecated, &circuit_status());
+    assert_eq!(info, Reply::Done { result: 0, data: SET_CONNECTED[..52].to_vec() });
+}
+
+#[test]
+fn any_other_ioctl_on_an_ax25_socket_is_einval_in_every_state() {
+    for mut socket in [text(), bound_on_vhf(), connected(), listening(On::EveryPort, 5)] {
+        for request in [0x89e0, 0x89e8, 0x5411, 0x541b, 0x890b] {
+            let decided = decide(&mut socket, ioctl(request));
+            assert_eq!(decided, refused(Errno::INVAL), "{request:#x}");
+        }
+    }
 }

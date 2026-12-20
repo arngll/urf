@@ -17,6 +17,7 @@ use urf::packet::double::{Double, Recorder, serve_at};
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::{self as wire, Path as Digipeaters};
+use urf::wire::calls::Figures;
 use urf::wire::link::{Link, Medium, Offers, Port};
 
 use super::*;
@@ -71,6 +72,7 @@ const SO_ERROR: i32 = 4;
 const SO_ACCEPTCONN: i32 = 30;
 const SOL_AX25: i32 = 257;
 const AX25_WINDOW: i32 = 1;
+const AX25_T1: i32 = 2;
 const AX25_N2: i32 = 3;
 const AX25_EXTSEQ: i32 = 7;
 const AX25_PIDINCL: i32 = 8;
@@ -1435,6 +1437,64 @@ async fn closing_a_listening_socket_leaves_an_accepted_call_up_and_its_name_held
     assert_eq!(recorder.disconnects(0), 1);
     let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
     assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+}
+
+const SIOCAX25GETINFO: u64 = 0x89ed;
+const SIOCAX25GETINFOOLD: u64 = 0x89e9;
+
+const CONNECTED_INFO: [u8; 76] = [
+    12, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0x2c, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 4, 0, 0, 0,
+];
+
+const BOUND_INFO: [u8; 76] = [
+    10, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0x2c, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+fn ioctl(request: u64) -> Call {
+    Call::Ioctl { request, argument: Vec::new() }
+}
+
+#[tokio::test]
+async fn siocax25getinfo_on_a_connected_socket_is_its_options_and_its_circuits_status_in_both_forms()
+ {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    recorder.figures_as(Some(Figures { unsent: 2, window: 1, ..Figures::default() }));
+    let socket = lsockemud.bound_on_vhf().await;
+    for (name, value) in [(AX25_T1, 5), (AX25_N2, 12)] {
+        assert_eq!(lsockemud.call(&socket, setsockopt(name, value)).await, done(&[]));
+    }
+    assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, done(&[]));
+    let present = lsockemud.call(&socket, ioctl(SIOCAX25GETINFO)).await;
+    assert_eq!(present, done(&CONNECTED_INFO));
+    let deprecated = lsockemud.call(&socket, ioctl(SIOCAX25GETINFOOLD)).await;
+    assert_eq!(deprecated, done(&CONNECTED_INFO[..52]));
+}
+
+#[tokio::test]
+async fn siocax25getinfo_on_a_bound_socket_asks_packetd_nothing() {
+    let (lsockemud, _recorder) = recorded().await;
+    let socket = lsockemud.bound_on_vhf().await;
+    assert_eq!(lsockemud.call(&socket, ioctl(SIOCAX25GETINFO)).await, done(&BOUND_INFO));
+}
+
+#[tokio::test]
+async fn siocax25getinfo_on_a_connected_socket_whose_status_packetd_refuses_is_eio() {
+    let (lsockemud, _recorder, socket) = on_a_circuit().await;
+    assert_eq!(lsockemud.call(&socket, ioctl(SIOCAX25GETINFO)).await, failed(libc::EIO));
+}
+
+#[tokio::test]
+async fn an_ioctl_on_an_ax25_socket_other_than_siocax25getinfo_is_einval() {
+    let (lsockemud, _recorder, socket) = on_a_circuit().await;
+    for request in [0x89e0, 0x5411, 0x541b] {
+        let reply = lsockemud.call(&socket, ioctl(request)).await;
+        assert_eq!(reply, failed(libc::EINVAL), "{request:#x}");
+    }
 }
 
 mod packet_sockets;
