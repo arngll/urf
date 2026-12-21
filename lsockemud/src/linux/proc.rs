@@ -33,12 +33,22 @@ const NEVER_FAILED: u8 = 0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum File {
     Dev,
-    Ax25,
-    Ax25Routes,
-    Ax25Calls,
-    Netrom,
-    NetromNodes,
-    NetromNeighbors,
+    Ax25(Ax25),
+    Netrom(Netrom),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ax25 {
+    Sockets,
+    Routes,
+    Calls,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Netrom {
+    Sockets,
+    Nodes,
+    Neighbors,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,12 +90,12 @@ impl File {
     pub(crate) fn read(path: &[u8]) -> Option<Self> {
         match path.strip_prefix(NET)? {
             b"dev" => Some(Self::Dev),
-            b"ax25" => Some(Self::Ax25),
-            b"ax25_route" => Some(Self::Ax25Routes),
-            b"ax25_calls" => Some(Self::Ax25Calls),
-            b"nr" => Some(Self::Netrom),
-            b"nr_nodes" => Some(Self::NetromNodes),
-            b"nr_neigh" => Some(Self::NetromNeighbors),
+            b"ax25" => Some(Self::Ax25(Ax25::Sockets)),
+            b"ax25_route" => Some(Self::Ax25(Ax25::Routes)),
+            b"ax25_calls" => Some(Self::Ax25(Ax25::Calls)),
+            b"nr" => Some(Self::Netrom(Netrom::Sockets)),
+            b"nr_nodes" => Some(Self::Netrom(Netrom::Nodes)),
+            b"nr_neigh" => Some(Self::Netrom(Netrom::Neighbors)),
             _ => None,
         }
     }
@@ -93,12 +103,12 @@ impl File {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Dev => "dev",
-            Self::Ax25 => "ax25",
-            Self::Ax25Routes => "ax25_route",
-            Self::Ax25Calls => "ax25_calls",
-            Self::Netrom => "nr",
-            Self::NetromNodes => "nr_nodes",
-            Self::NetromNeighbors => "nr_neigh",
+            Self::Ax25(Ax25::Sockets) => "ax25",
+            Self::Ax25(Ax25::Routes) => "ax25_route",
+            Self::Ax25(Ax25::Calls) => "ax25_calls",
+            Self::Netrom(Netrom::Sockets) => "nr",
+            Self::Netrom(Netrom::Nodes) => "nr_nodes",
+            Self::Netrom(Netrom::Neighbors) => "nr_neigh",
         }
     }
 }

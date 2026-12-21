@@ -58,17 +58,31 @@ impl Files {
     pub(crate) async fn open(&self, path: &[u8]) -> Result<OwnedFd, Errno> {
         let file = File::read(path).ok_or(Errno::NOENT)?;
         let text = match file {
-            File::Dev => self.net_dev().map_err(|why| errno(&why))?,
-            File::Ax25 => self.sockets.lines(Family::Ax25).await.concat().into_bytes(),
-            File::Ax25Routes => self.ax25_routes().await?.into_bytes(),
-            File::Ax25Calls => proc::ax25_calls(&self.users).into_bytes(),
-            File::Netrom => {
-                proc::netrom_sockets(&self.sockets.lines(Family::Netrom).await).into_bytes()
-            }
-            File::NetromNodes => self.netrom_nodes().await?.into_bytes(),
-            File::NetromNeighbors => self.netrom_neighbors().await?.into_bytes(),
-        };
+            File::Dev => self.net_dev(),
+            File::Ax25(file) => self.ax25(file).await,
+            File::Netrom(file) => self.netrom(file).await,
+        }?;
         memory(file.name(), &text).map_err(|why| errno(&why))
+    }
+
+    async fn ax25(&self, file: proc::Ax25) -> Result<Vec<u8>, Errno> {
+        let text = match file {
+            proc::Ax25::Sockets => self.sockets.lines(Family::Ax25).await.concat(),
+            proc::Ax25::Routes => self.ax25_routes().await?,
+            proc::Ax25::Calls => proc::ax25_calls(&self.users),
+        };
+        Ok(text.into_bytes())
+    }
+
+    async fn netrom(&self, file: proc::Netrom) -> Result<Vec<u8>, Errno> {
+        let text = match file {
+            proc::Netrom::Sockets => {
+                proc::netrom_sockets(&self.sockets.lines(Family::Netrom).await)
+            }
+            proc::Netrom::Nodes => self.netrom_nodes().await?,
+            proc::Netrom::Neighbors => self.netrom_neighbors().await?,
+        };
+        Ok(text.into_bytes())
     }
 
     async fn ax25_routes(&self) -> Result<String, Errno> {
@@ -76,8 +90,8 @@ impl Files {
         Ok(proc::ax25_routes(&heard, |port| device(&self.interfaces, port)))
     }
 
-    fn net_dev(&self) -> io::Result<Vec<u8>> {
-        let mut text = std::fs::read(PROC_NET_DEV)?;
+    fn net_dev(&self) -> Result<Vec<u8>, Errno> {
+        let mut text = std::fs::read(PROC_NET_DEV).map_err(|why| errno(&why))?;
         for interface in self.interfaces.iter() {
             text.extend_from_slice(linux::net_dev_line(&interface.name).as_bytes());
         }
