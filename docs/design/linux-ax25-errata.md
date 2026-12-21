@@ -107,6 +107,20 @@ port "vhf" {
 }
 ```
 
+A route's options go in a block of the same shape under the route's
+line in the `rose` block, which refuses the two AX.25 options:
+
+```kdl
+rose {
+    route "2080" via="KZ2Y-8" port="vhf" {
+        options {
+            message-per-packet
+            nointerrupts
+        }
+    }
+}
+```
+
 | Option | Set on | Entry | With the option |
 |---|---|---|---|
 | `long-info-fields` | neighbor | R1 | packetd accepts information fields of up to 260 octets from the neighbor |

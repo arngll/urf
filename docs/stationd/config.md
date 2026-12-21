@@ -201,6 +201,7 @@ The ROSE node, in the grammar `packetctl.kdl` shares.
 | `rose.ax25` | station ID | required in the block | The AX.25 address of the node's links. |
 | `rose.address` | X.121 address, repeats | required in the block | The node's ten-digit addresses: `address "3100555123"`. |
 | `rose.route` | prefix, `via=`, `port=`, `mask=`, repeats | none | A static ROSE route: `route "3100" via="VK2DOT" port="vhf" mask=4`, the prefix 1 to 10 digits, the mask 0 to 10 significant digits and by default the prefix's length. |
+| `rose.route.options` | option names, one to a line | none | The options of calls whose far end the route's prefix matches, each a workaround for an erratum of the ROSE implementation there: `route "2080" via="KZ2Y-8" port="vhf" { options { message-per-packet } }`.  The names are `long-data-packets`, `message-per-packet`, `nointerrupts` and `resend-after-reset`, which a neighbor may also have; a neighbor's other options are refused here (linux-ax25-errata.md, "Options"; packet-api.md, "Routes"). |
 
 ## `arngll` (stationd)
 

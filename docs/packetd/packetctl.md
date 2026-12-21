@@ -27,7 +27,7 @@ restarts.
 
 | Command | Does |
 |---|---|
-| `packetctl apply` | Sends `Configure` with the file's whole identity, then makes packetd's configured neighbors and ROSE routes the file's: removes those the file does not list and adds those it does.  What packetd has learned is left alone.  Prints the generation in force. |
+| `packetctl apply` | Sends `Configure` with the file's whole identity, then makes packetd's configured neighbors and ROSE routes the file's: removes those the file does not list, adds those it does, and gives a route already there the file's options without moving it.  What packetd has learned is left alone.  Prints the generation in force. |
 | `packetctl --check` | Reads the file and prints what `apply` would send, without reaching packetd. |
 | `packetctl identity` | Prints the identity in force (`Configuration`). |
 | `packetctl neighbors` | Prints the neighbor table, configured and learned (`NeighborStat`). |
@@ -82,6 +82,7 @@ port "vhf1" {
 | `netrom { route NEIGHBOR port= quality= inp3= }` | A static NET/ROM route: the neighbor locked on the port at the quality, 1 to 255, and placed and measured by INP3 with `inp3=#true`. |
 | `rose { ax25; address ... }` | The ROSE node: the AX.25 address of its links and every X.121 address it answers for, one `address` each.  Without this block packetd runs no ROSE. |
 | `rose { route PREFIX via= port= mask= }` | A static ROSE route: calls for addresses beginning with the prefix, 1 to 10 digits, go to the neighbor on the port.  `mask` counts the digits that match, the prefix's length unless given.  Routes for one prefix are tried in the order the file gives them. |
+| `rose { route PREFIX { options { NAME ... } } }` | The options of calls whose far end the route's prefix matches, one name to a line, each a workaround for an erratum of the ROSE implementation there: `long-data-packets`, `message-per-packet`, `nointerrupts` or `resend-after-reset` (linux-ax25-errata.md, "Options").  An option that only a neighbor can have is refused, as is a name packetd does not know. |
 | `arngll { address }` | The station's ARNGLL address. |
 | `port NAME { address; digipeat ... }` | The port's address, the NET/ROM node's or else the ROSE node's when unset, and the aliases it repeats for. |
 | `port NAME { neighbor ADDRESS via= mode= }` | How a neighbor on the port is reached: the digipeaters on the way, `via="RELAY,W1XX"`, and the modulation and framing of its links, `mode="G3RUH9600 IL2PC"`.  A neighbor a route names without such a line is reached directly, in the port's default mode. |

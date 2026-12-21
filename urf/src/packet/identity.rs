@@ -101,7 +101,7 @@ impl Identity {
         arngll: Option<arngll::Address>,
         ports: &[Port],
     ) -> Self {
-        let routes = rose.map_or_else(Vec::new, |rose| rose.routes.clone());
+        let routes = routes(rose.map_or(&[], |rose| &rose.routes));
         Self {
             station: station::Identity {
                 netrom: netrom.map(|n| netrom::Node { address: n.id, alias: n.alias }),
@@ -117,7 +117,8 @@ impl Identity {
     pub async fn apply(&self, handle: &Handle) -> Result<u64, Error> {
         let configure = Configure { identity: self.station.clone(), expected_generation: None };
         let generation = handle.configure(configure).await?;
-        for stale in stale_routes(&handle.routes().await?.rose, &self.routes) {
+        let there = handle.routes().await?.rose;
+        for stale in stale_routes(&there, &self.routes) {
             handle.route_remove(stale).await?;
         }
         for stale in stale_neighbors(&handle.neighbors().await?, &self.neighbors) {
@@ -126,8 +127,8 @@ impl Identity {
         for neighbor in &self.neighbors {
             handle.neighbor_add(neighbor.clone()).await?;
         }
-        for route in &self.routes {
-            handle.route_add(route.clone()).await?;
+        for entry in unsent_routes(&there, &self.routes) {
+            handle.route_add(entry).await?;
         }
         Ok(generation)
     }
@@ -140,6 +141,31 @@ fn same(a: &Neighbor, b: &Neighbor) -> bool {
 fn neighbor(address: Id, port: &port::Name, netrom: Option<NeighborSettings>) -> Neighbor {
     let options = NeighborOptions::default();
     Neighbor { port: port.clone(), address, via: Path::DIRECT, mode: None, netrom, options }
+}
+
+fn listed_in<'a>(
+    entries: &'a [rose::RouteEntry],
+    route: &rose::Route,
+) -> Option<&'a rose::RouteEntry> {
+    entries.iter().find(|entry| entry.route.same_as(route))
+}
+
+fn unsent_routes(there: &[rose::RouteEntry], wanted: &[rose::RouteEntry]) -> Vec<rose::RouteEntry> {
+    let sent = |entry: &&rose::RouteEntry| {
+        listed_in(there, &entry.route).is_some_and(|listed| listed.options == entry.options)
+    };
+    wanted.iter().filter(|entry| !sent(entry)).cloned().collect()
+}
+
+fn routes(given: &[rose::RouteEntry]) -> Vec<rose::RouteEntry> {
+    let mut routes: Vec<rose::RouteEntry> = Vec::new();
+    for entry in given {
+        match routes.iter_mut().find(|there| there.route.same_as(&entry.route)) {
+            Some(there) => there.options.clone_from(&entry.options),
+            None => routes.push(entry.clone()),
+        }
+    }
+    routes
 }
 
 fn neighbors(netrom: &[NetromRoute], rose: &[rose::RouteEntry], ports: &[Port]) -> Vec<Neighbor> {
@@ -183,9 +209,15 @@ fn stale_neighbors(table: &[NeighborStatus], wanted: &[Neighbor]) -> Vec<Neighbo
 }
 
 fn stale_routes(there: &[rose::RouteEntry], wanted: &[rose::RouteEntry]) -> Vec<RouteRemove> {
-    let wants = |there: &rose::Route| wanted.iter().any(|entry| entry.route.same_as(there));
-    let routes = there.iter().map(|entry| &entry.route);
-    routes.filter(|route| !wants(route)).cloned().map(RouteRemove::Rose).collect()
+    there
+        .iter()
+        .filter(|entry| listed_in(wanted, &entry.route).is_none())
+        .map(route_remove)
+        .collect()
+}
+
+fn route_remove(entry: &rose::RouteEntry) -> RouteRemove {
+    RouteRemove::Rose(entry.route.clone())
 }
 
 #[cfg(test)]

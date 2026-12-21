@@ -273,6 +273,23 @@ impl From<Workaround> for i32 {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum NotForARoute {
+    #[error("no such option")]
+    Unknown,
+    #[error("a neighbor's option, not a route's")]
+    Neighbors,
+}
+
+impl Workaround {
+    pub fn for_a_route(name: &str) -> Result<Self, NotForARoute> {
+        name.parse().map_err(|_| match name.parse::<super::ax25::Workaround>() {
+            Ok(_) => NotForARoute::Neighbors,
+            Err(_) => NotForARoute::Unknown,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RouteEntry {
     pub route: Route,

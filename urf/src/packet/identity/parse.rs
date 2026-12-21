@@ -28,11 +28,13 @@ pub(crate) static ROSE: Section = Section {
         key("address", Type::Values),
         with(
             "route",
-            Type::Values,
+            Type::Entries(&ROSE_ROUTE),
             Args { positional: Positional::Exactly(1), properties: &["via", "port", "mask"] },
         ),
     ],
 };
+
+static ROSE_ROUTE: Section = Section { keys: &[key("options", Type::Table(values(0)))] };
 
 pub(crate) static PORT: Section = Section {
     keys: &[
@@ -153,11 +155,26 @@ pub(crate) fn rose(doc: &KdlDocument) -> Result<Rose, Refused> {
         .map(|node| x121("rose address", positional(node, "rose address")?));
     let address = addresses.next().ok_or_else(|| Refused::Missing("rose address".into()))??;
     let coverage = addresses.collect::<Result<Vec<_>, _>>()?;
-    let routes = nodes_named(doc, "route").map(rose_route).collect::<Result<Vec<_>, _>>()?;
+    let routes = nodes_named(doc, "route").map(rose_route_entry).collect::<Result<Vec<_>, _>>()?;
     Ok(Rose { node: rose::Node { ax25, address, coverage }, routes })
 }
 
-fn rose_route(node: &KdlNode) -> Result<rose::RouteEntry, Refused> {
+fn rose_route_entry(node: &KdlNode) -> Result<rose::RouteEntry, Refused> {
+    const KEY: &str = "rose route options";
+    let options = named_options(node)
+        .map(|name| {
+            rose::Workaround::for_a_route(name).map_err(|why| invalid(KEY, name, why.to_string()))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(rose::RouteEntry { route: rose_route(node)?, options })
+}
+
+fn named_options(node: &KdlNode) -> impl Iterator<Item = &str> {
+    let options = node.children().and_then(|doc| doc.get("options")).and_then(KdlNode::children);
+    options.map_or(&[][..], KdlDocument::nodes).iter().map(|option| option.name().value())
+}
+
+fn rose_route(node: &KdlNode) -> Result<rose::Route, Refused> {
     const KEY: &str = "rose route";
     let digits = positional(node, KEY)?;
     let length = u8::try_from(digits.len())
@@ -178,25 +195,21 @@ fn rose_route(node: &KdlNode) -> Result<rose::RouteEntry, Refused> {
     })?;
     let neighbor = station_id_of(KEY, named_string(node, KEY, "via")?)?;
     let port = port_named(KEY, named_string(node, KEY, "port")?)?;
-    Ok(rose::Route { prefix, digits, neighbor, port }.into())
+    Ok(rose::Route { prefix, digits, neighbor, port })
 }
 
 fn port_neighbor(key: &str, node: &KdlNode) -> Result<PortNeighbor, Refused> {
     let address = station_id_of(key, positional(node, key)?)?;
     let via = parsed(node, key, "via", path)?.unwrap_or(Path::DIRECT);
     let mode = parsed(node, key, "mode", mode)?;
-    let options = match node.children().and_then(|doc| doc.get("options")) {
-        Some(options) => neighbor_options(key, options)?,
-        None => NeighborOptions::default(),
-    };
+    let options = neighbor_options(key, node)?;
     Ok(PortNeighbor { address, via, mode, options })
 }
 
-fn neighbor_options(key: &str, options: &KdlNode) -> Result<NeighborOptions, Refused> {
+fn neighbor_options(key: &str, node: &KdlNode) -> Result<NeighborOptions, Refused> {
     let key = format!("{key} options");
     let mut given = NeighborOptions::default();
-    for node in options.children().map_or(&[][..], KdlDocument::nodes) {
-        let name = node.name().value();
+    for name in named_options(node) {
         given.add_named(name).map_err(|why| invalid(&key, name, why.to_string()))?;
     }
     Ok(given)
