@@ -49,7 +49,7 @@ const STARTING: Duration = Duration::from_secs(5);
 #[ignore = "builds libax25 and FPAC: tools/interop.sh"]
 fn fpad_starts_through_lsockemud_and_stays_up() {
     let fpac = env_path("FPAC_PREFIX");
-    let near = support::Lsockemud::rose();
+    let near = support::Lsockemud::rose_without_association();
     let _far = support::far_rose_node(&near);
     let etc_ax25 = near.libax25.join("etc/ax25");
     write_file(&etc_ax25, "fpac.conf", FPAC_CONF);

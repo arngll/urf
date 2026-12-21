@@ -72,9 +72,17 @@ impl Lsockemud {
 
     pub fn rose() -> Self {
         let user = format!("user {} \"{ROSE_USER}\"\n", rustix::process::getuid().as_raw());
+        Self::rose_with(&user)
+    }
+
+    pub fn rose_without_association() -> Self {
+        Self::rose_with("")
+    }
+
+    fn rose_with(users: &str) -> Self {
         let node = RoseNode { address: NEAR_X121, neighbor: "KZ2Y", neighbor_address: FAR_X121 };
         let started =
-            Self::start_as(|station| node.configured(station), &format!("{ROSE_INTERFACE}{user}"));
+            Self::start_as(|station| node.configured(station), &format!("{ROSE_INTERFACE}{users}"));
         std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
         std::fs::write(started.libax25.join("etc/ax25/rsports"), RSPORTS).unwrap();
         started

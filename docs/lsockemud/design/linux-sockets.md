@@ -1335,6 +1335,10 @@ gives the node `rose0`'s address and packetd's ROSE callsign, a
 `fpac.nodes` that names the far node as its neighbor and a
 `fpac.routes` with a route to it, beside the `axports` the test
 writes, and starts `fpad` in the foreground with librax25 preloaded.
+lsockemud has no association for the test's user here, as a node's
+superuser has none: the kernel would have given every socket `fpad`
+binds the associated callsign, its listener for every callsign at
+`rose0`'s address among them.
 `fpad` must still be running after five seconds, and must have written
 nothing to its standard output or standard error.
 
