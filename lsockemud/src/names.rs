@@ -2,34 +2,27 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use std::hash::Hash;
 use std::num::NonZeroUsize;
 
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot, watch};
-use urf::packet::{self, Dialing, Gone, Rung};
-use urf::types::{port, station};
-use urf::wire::ax25;
-use urf::wire::calls::{Ax25, Bind};
-
-use crate::linux;
+use urf::packet::{self, Calls, Dialing, Gone, Rung};
+use urf::wire::calls::Bind;
 
 mod endpoint;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct Name {
-    pub(crate) address: station::Id,
-    pub(crate) ports: Ports,
-}
+pub(crate) trait Protocol: Calls {
+    type Key: fmt::Display + fmt::Debug + Clone + Eq + Hash + Send + Sync + 'static;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum Ports {
-    One(port::Name),
-    Every,
+    fn bind(name: &Self::Key) -> Bind<Self>;
+    fn error(why: &packet::Error) -> Errno;
 }
 
 #[derive(Debug)]
-pub(crate) struct Held<E> {
-    names: HashMap<Name, Holders<E>>,
+pub(crate) struct Held<K, E> {
+    names: HashMap<K, Holders<E>>,
 }
 
 #[derive(Debug)]
@@ -56,14 +49,14 @@ pub(crate) struct Order(u64);
 #[derive(Debug)]
 pub(crate) struct Listeners<L>(BTreeMap<Order, L>);
 
-impl<E> Default for Held<E> {
+impl<K, E> Default for Held<K, E> {
     fn default() -> Self {
         Self { names: HashMap::new() }
     }
 }
 
-impl<E> Held<E> {
-    pub(crate) fn hold(&mut self, name: &Name) -> Holding {
+impl<K: Clone + Eq + Hash, E> Held<K, E> {
+    pub(crate) fn hold(&mut self, name: &K) -> Holding {
         match self.names.get_mut(name) {
             Some(holders) => {
                 holders.count = holders.count.saturating_add(1);
@@ -73,11 +66,11 @@ impl<E> Held<E> {
         }
     }
 
-    pub(crate) fn bound(&mut self, name: Name, endpoint: E) {
+    pub(crate) fn bound(&mut self, name: K, endpoint: E) {
         self.names.insert(name, Holders { endpoint, count: NonZeroUsize::MIN });
     }
 
-    pub(crate) fn release(&mut self, name: &Name) -> Released<E> {
+    pub(crate) fn release(&mut self, name: &K) -> Released<E> {
         let Entry::Occupied(mut held) = self.names.entry(name.clone()) else {
             return Released::Kept;
         };
@@ -90,7 +83,7 @@ impl<E> Held<E> {
         }
     }
 
-    pub(crate) fn endpoint(&self, name: &Name) -> Option<&E> {
+    pub(crate) fn endpoint(&self, name: &K) -> Option<&E> {
         self.names.get(name).map(|holders| &holders.endpoint)
     }
 }
@@ -116,30 +109,30 @@ impl<L> Listeners<L> {
 }
 
 #[derive(Clone)]
-pub(crate) struct Handle {
-    commands: mpsc::UnboundedSender<Command>,
+pub(crate) struct Handle<P: Protocol> {
+    commands: mpsc::UnboundedSender<Command<P>>,
 }
 
-pub(crate) struct Lease {
-    name: Name,
+pub(crate) struct Lease<P: Protocol> {
+    name: P::Key,
     order: Order,
-    commands: mpsc::UnboundedSender<Command>,
+    commands: mpsc::UnboundedSender<Command<P>>,
 }
 
-pub(crate) type Rings = mpsc::UnboundedReceiver<Rung<Ax25>>;
+pub(crate) type Rings<P> = mpsc::UnboundedReceiver<Rung<P>>;
 
-struct Listener(mpsc::UnboundedSender<Rung<Ax25>>);
+struct Listener<P: Calls>(mpsc::UnboundedSender<Rung<P>>);
 
-enum Command {
-    Hold { name: Name, reply: oneshot::Sender<Result<Order, Errno>> },
-    Release { name: Name },
-    Dial { name: Name, dial: ax25::Dial, reply: oneshot::Sender<Placed> },
-    Listen { name: Name, order: Order, listener: Listener, listening: oneshot::Sender<()> },
+enum Command<P: Protocol> {
+    Hold { name: P::Key, reply: oneshot::Sender<Result<Order, Errno>> },
+    Release { name: P::Key },
+    Dial { name: P::Key, dial: P::Dial, reply: oneshot::Sender<Placed<P>> },
+    Listen { name: P::Key, order: Order, listener: Listener<P>, listening: oneshot::Sender<()> },
 }
 
-type Placed = Result<Dialing<Ax25>, packet::Error>;
+type Placed<P> = Result<Dialing<P>, packet::Error>;
 
-impl Handle {
+impl<P: Protocol> Handle<P> {
     pub(crate) fn start(packetd: watch::Receiver<Option<packet::Handle>>) -> Self {
         let (commands, received) = mpsc::unbounded_channel();
         let names = Names { held: Held::default(), packetd, holds: 0 };
@@ -147,7 +140,7 @@ impl Handle {
         Self { commands }
     }
 
-    pub(crate) async fn hold(&self, name: Name) -> Result<Lease, Errno> {
+    pub(crate) async fn hold(&self, name: P::Key) -> Result<Lease<P>, Errno> {
         let (reply, replied) = oneshot::channel();
         let hold = Command::Hold { name: name.clone(), reply };
         self.commands.send(hold).map_err(|_| Errno::NETDOWN)?;
@@ -155,11 +148,11 @@ impl Handle {
         Ok(Lease { name, order, commands: self.commands.clone() })
     }
 
-    pub(crate) async fn share(&self, lease: &Lease) -> Result<Lease, Errno> {
+    pub(crate) async fn share(&self, lease: &Lease<P>) -> Result<Lease<P>, Errno> {
         self.hold(lease.name.clone()).await
     }
 
-    pub(crate) async fn listen(&self, lease: &Lease) -> Rings {
+    pub(crate) async fn listen(&self, lease: &Lease<P>) -> Rings<P> {
         let (listener, rings) = mpsc::unbounded_channel();
         let (listening, listened) = oneshot::channel();
         let (name, order, listener) = (lease.name.clone(), lease.order, Listener(listener));
@@ -169,7 +162,7 @@ impl Handle {
         rings
     }
 
-    pub(crate) async fn dial(&self, from: Name, dial: ax25::Dial) -> Placed {
+    pub(crate) async fn dial(&self, from: P::Key, dial: P::Dial) -> Placed<P> {
         let (reply, replied) = oneshot::channel();
         let asked = Command::Dial { name: from, dial, reply };
         self.commands.send(asked).map_err(|_| Gone::Ended)?;
@@ -177,26 +170,26 @@ impl Handle {
     }
 }
 
-impl Listener {
-    fn ring(&self, rung: Rung<Ax25>) -> Result<(), Box<Rung<Ax25>>> {
+impl<P: Calls> Listener<P> {
+    fn ring(&self, rung: Rung<P>) -> Result<(), Box<Rung<P>>> {
         self.0.send(rung).map_err(|unheard| Box::new(unheard.0))
     }
 }
 
-impl Drop for Lease {
+impl<P: Protocol> Drop for Lease<P> {
     fn drop(&mut self) {
         let _ = self.commands.send(Command::Release { name: self.name.clone() });
     }
 }
 
-struct Names {
-    held: Held<endpoint::Handle>,
+struct Names<P: Protocol> {
+    held: Held<P::Key, endpoint::Handle<P>>,
     packetd: watch::Receiver<Option<packet::Handle>>,
     holds: u64,
 }
 
-impl Names {
-    async fn run(mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
+impl<P: Protocol> Names<P> {
+    async fn run(mut self, mut commands: mpsc::UnboundedReceiver<Command<P>>) {
         while let Some(command) = commands.recv().await {
             match command {
                 Command::Hold { name, reply } => {
@@ -214,14 +207,14 @@ impl Names {
         }
     }
 
-    async fn hold(&mut self, name: Name) -> Result<(), Errno> {
+    async fn hold(&mut self, name: P::Key) -> Result<(), Errno> {
         if self.held.hold(&name) == Holding::Shared {
             return Ok(());
         }
         let Some(packetd) = self.packetd.borrow().clone() else { return Err(Errno::NETDOWN) };
-        let endpoint = packetd.bind::<Ax25>(bind(&name)).await;
-        let endpoint = endpoint.map_err(|why| linux::ax25::error(&why))?;
-        tracing::debug!("{} held at packetd", name.address);
+        let endpoint = packetd.bind::<P>(<P as Protocol>::bind(&name)).await;
+        let endpoint = endpoint.map_err(|why| P::error(&why))?;
+        tracing::debug!("{name} held at packetd");
         self.held.bound(name, endpoint::Handle::start(endpoint));
         Ok(())
     }
@@ -231,29 +224,20 @@ impl Names {
         Order(self.holds)
     }
 
-    async fn release(&mut self, name: &Name) {
+    async fn release(&mut self, name: &P::Key) {
         if let Released::Last(endpoint) = self.held.release(name) {
             endpoint.close().await;
-            tracing::debug!("{} released at packetd", name.address);
+            tracing::debug!("{name} released at packetd");
         }
     }
 
-    fn dial(&self, name: &Name, dial: ax25::Dial, reply: oneshot::Sender<Placed>) {
+    fn dial(&self, name: &P::Key, dial: P::Dial, reply: oneshot::Sender<Placed<P>>) {
         let Some(endpoint) = self.held.endpoint(name) else {
             let _ = reply.send(Err(Gone::Ended.into()));
             return;
         };
         endpoint.dial(dial, reply);
     }
-}
-
-fn bind(name: &Name) -> Bind<Ax25> {
-    let ports = match &name.ports {
-        Ports::One(port) => vec![port.clone()],
-        Ports::Every => Vec::new(),
-    };
-    let name = ax25::Name::new(name.address.into(), ports);
-    Bind { name, backlog: None, answer_time: None }
 }
 
 #[cfg(test)]

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: ISC
 
-use rax25_wire::{Call, Reply};
+use rax25_wire::{Call, Family, Reply};
 use rustix::process::Uid;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use super::{Ax25, Host, Socket, Table, answer};
+use super::{Ax25, Host, Socket, Table, answer, ax25};
 use crate::pair::{Cookie, End, Received};
-use crate::{ax25, monitor};
+use crate::{circuit, monitor};
 
 const QUEUE: usize = 8;
 
@@ -20,6 +20,24 @@ pub(crate) struct Asking {
     pub(crate) call: Call,
     pub(crate) uid: Uid,
     pub(crate) reply: oneshot::Sender<Reply>,
+}
+
+pub(crate) enum Accepted {
+    Ax25(circuit::Accepted<ax25::Seqpacket>),
+}
+
+impl Accepted {
+    pub(crate) fn family(&self) -> Family {
+        match self {
+            Self::Ax25(_) => Family::Ax25,
+        }
+    }
+}
+
+impl From<circuit::Accepted<ax25::Seqpacket>> for Accepted {
+    fn from(accepted: circuit::Accepted<ax25::Seqpacket>) -> Self {
+        Self::Ax25(accepted)
+    }
 }
 
 impl Handle {
@@ -38,14 +56,16 @@ impl Handle {
 
     pub(crate) fn accepted(
         cookie: Cookie,
-        accepted: ax25::Accepted,
+        accepted: Accepted,
         end: End,
         host: Host,
         table: Table,
         running: &mut JoinSet<Cookie>,
     ) -> Self {
         let (requests, asking) = mpsc::channel(QUEUE);
-        let socket = ax25::Socket::accepted(cookie, accepted, end, host, table);
+        let Accepted::Ax25(accepted) = accepted;
+        let names = host.names.clone();
+        let socket = circuit::Socket::accepted(cookie, accepted, names, end, host, table);
         running.spawn(answered(cookie, socket, asking));
         Self { requests }
     }
@@ -68,7 +88,8 @@ async fn run(
     tracing::debug!("socket {cookie}: made, {socket:?}");
     match socket {
         Socket::Ax25(Ax25::Seqpacket(state)) => {
-            ax25::Socket::new(cookie, state, end, host, table).run(asking).await;
+            let names = host.names.clone();
+            circuit::Socket::new(cookie, state, names, end, host, table).run(asking).await;
         }
         Socket::Packet(state) => monitor::Socket::new(cookie, state, end, host).run(asking).await,
         Socket::Ax25(Ax25::Dgram { .. } | Ax25::Raw { .. }) | Socket::Netrom | Socket::Rose => {
@@ -97,7 +118,11 @@ async fn unsupported(cookie: Cookie, mut end: End, mut asking: mpsc::Receiver<As
     }
 }
 
-async fn answered(cookie: Cookie, socket: ax25::Socket, asking: mpsc::Receiver<Asking>) -> Cookie {
+async fn answered(
+    cookie: Cookie,
+    socket: circuit::Socket<ax25::Seqpacket>,
+    asking: mpsc::Receiver<Asking>,
+) -> Cookie {
     tracing::debug!("socket {cookie}: made for a call that arrived");
     socket.run(asking).await;
     tracing::debug!("socket {cookie}: closed");

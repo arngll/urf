@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: ISC
 
+use std::fmt;
 use std::sync::Arc;
 
+use bytes::Bytes;
 use rax25_wire::{Call, Family, Kind, Owner, Reply};
 use rustix::io::Errno;
 use rustix::process::Uid;
 use tokio::sync::watch;
+use urf::packet::NotConnected;
 use urf::types::station;
+use urf::wire::Settings;
 use urf::wire::ax25::ClientPid;
+use urf::wire::calls::{self, CircuitStatus, Never};
 
 use crate::config::User;
 use crate::interfaces::Interfaces;
@@ -19,7 +24,7 @@ mod handle;
 pub(crate) mod packet;
 mod table;
 
-pub(crate) use handle::{Asking, Handle};
+pub(crate) use handle::{Accepted, Asking, Handle};
 pub(crate) use table::Table;
 
 const SOCK_TYPE_MASK: i32 = 0xf;
@@ -39,7 +44,7 @@ const AX25_P_TEXT: u8 = 0xf0;
 pub(crate) struct Host {
     pub(crate) interfaces: Arc<Interfaces>,
     pub(crate) users: Arc<[User]>,
-    pub(crate) names: names::Handle,
+    pub(crate) names: names::Handle<calls::Ax25>,
     pub(crate) packetd: watch::Receiver<Option<urf::packet::Handle>>,
     pub(crate) charge: Charge,
 }
@@ -48,6 +53,84 @@ impl Host {
     pub(crate) fn association(&self, uid: Uid) -> Option<station::Id> {
         self.users.iter().find(|user| user.uid == uid).map(|user| user.id)
     }
+}
+
+pub(crate) trait State: Sized {
+    type Protocol: names::Protocol<Qualified = Never, Ended: fmt::Display, NotConnected: fmt::Display>;
+    type Hold: fmt::Debug + Clone + PartialEq;
+    type Status: fmt::Debug + Clone + PartialEq;
+
+    fn decide(
+        &mut self,
+        call: Call,
+        association: Option<station::Id>,
+        interfaces: &Interfaces,
+    ) -> Decision<Self>;
+    fn name(hold: &Self::Hold) -> <Self::Protocol as names::Protocol>::Key;
+    fn bound(&mut self, hold: Self::Hold) -> Reply;
+    fn connected(&mut self) -> Owed;
+    fn failed(&mut self, errno: Errno) -> Owed;
+    fn reading(&self) -> Reading;
+    fn written(&self, packet: Bytes) -> Written;
+    fn received(&self, packet: Bytes) -> Bytes;
+    fn rang(
+        &self,
+        caller: &<Self::Protocol as calls::Protocol>::Caller,
+        waiting: u32,
+        interfaces: &Interfaces,
+    ) -> Rang<Self>;
+    fn circuit_info(&self, asked: Self::Status, status: &CircuitStatus<Self::Protocol>) -> Reply;
+    fn connect_failed(why: &NotConnected<Self::Protocol>) -> Errno;
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Place<P: names::Protocol> {
+    pub(crate) from: P::Key,
+    pub(crate) dial: P::Dial,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Decision<S: State> {
+    Reply(Reply),
+    Hold(S::Hold),
+    Place(Place<S::Protocol>),
+    ReplyAndPlace { reply: Reply, place: Place<S::Protocol> },
+    ReplyAndChange { reply: Reply, setting: <S::Protocol as calls::Protocol>::Setting },
+    ReplyAndDiscard { reply: Reply, count: u32 },
+    ReplyAndListen { reply: Reply },
+    Status(S::Status),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Rang<S: State> {
+    Refuse,
+    Answer(Box<Answer<S>>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Answer<S: State> {
+    pub(crate) settings: Settings<<S::Protocol as calls::Protocol>::Setting>,
+    pub(crate) socket: S,
+    pub(crate) caller: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Owed {
+    Reply(Reply),
+    Discard { count: u32 },
+    Nothing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Written {
+    Send(Bytes),
+    Dropped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reading {
+    Packets,
+    Nothing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

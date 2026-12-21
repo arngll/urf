@@ -4,12 +4,11 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::os::fd::OwnedFd;
 
-use rax25_wire::{Family, Kind};
+use rax25_wire::Kind;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 
-use super::{Handle, Host, Socket};
-use crate::ax25::Accepted;
+use super::{Accepted, Handle, Host, Socket};
 use crate::pair::{Cookie, Pair};
 
 const QUEUE: usize = 32;
@@ -110,7 +109,7 @@ impl Live {
     }
 
     fn accept(&mut self, accepted: Accepted) -> io::Result<OwnedFd> {
-        let Pair { cookie, ours, program } = Pair::new(Family::Ax25, Kind::Seqpacket)?;
+        let Pair { cookie, ours, program } = Pair::new(accepted.family(), Kind::Seqpacket)?;
         let (host, table) = (self.host.clone(), self.table()?);
         let handle = Handle::accepted(cookie, accepted, ours, host, table, &mut self.running);
         self.entered(cookie, handle);

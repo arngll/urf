@@ -13,8 +13,9 @@ use urf::wire::link::{Link, Medium};
 use urf::wire::{Bounded, Settings, State as CircuitState};
 
 use super::*;
+use crate::config;
+use crate::socket::State as _;
 use crate::testing::{interfaces, sockaddr_ax25};
-use crate::{config, names};
 
 const KZ2X_1: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];
 const KZ2X_1_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62];
@@ -42,15 +43,15 @@ fn text() -> Seqpacket {
     Seqpacket::new(ClientPid::TEXT)
 }
 
-fn decide(socket: &mut Seqpacket, call: Call) -> Decision {
+fn decide(socket: &mut Seqpacket, call: Call) -> Decision<Seqpacket> {
     socket.decide(call, None, &interfaces())
 }
 
-fn refused(errno: Errno) -> Decision {
+fn refused(errno: Errno) -> Decision<Seqpacket> {
     Decision::Reply(Reply::Failed { errno: errno.raw_os_error() })
 }
 
-fn done(data: &[u8]) -> Decision {
+fn done(data: &[u8]) -> Decision<Seqpacket> {
     Decision::Reply(Reply::Done { result: 0, data: data.to_vec() })
 }
 
@@ -98,7 +99,7 @@ fn hf() -> Port {
     port("ax1", "hf", "KZ2X-2")
 }
 
-fn hold(address: &str, on: On) -> Decision {
+fn hold(address: &str, on: On) -> Decision<Seqpacket> {
     Decision::Hold(Hold { address: id(address), on })
 }
 
@@ -119,8 +120,8 @@ fn to_n0call() -> Vec<u8> {
     sockaddr_ax25(N0CALL, 1, &[G4KLX])
 }
 
-fn from(address: &str, port: &str) -> names::Name {
-    names::Name { address: id(address), ports: names::Ports::One(port::Name::parse(port).unwrap()) }
+fn from(address: &str, port: &str) -> Name {
+    Name { address: id(address), ports: Ports::One(port::Name::parse(port).unwrap()) }
 }
 
 fn dial(via: Path, port: &str, options: Vec<Setting>) -> Dial {
@@ -134,13 +135,13 @@ fn dial(via: Path, port: &str, options: Vec<Setting>) -> Dial {
     }
 }
 
-fn place(settings: Vec<Setting>) -> Place {
+fn place(settings: Vec<Setting>) -> Place<Ax25> {
     let options = [vec![Setting::Pid(ClientPid::TEXT)], settings].concat();
     let via = Path::new(vec![id("G4KLX")]).unwrap();
     Place { from: from("KZ2X-7", "vhf"), dial: dial(via, "vhf", options) }
 }
 
-fn placing(settings: Vec<Setting>) -> Decision {
+fn placing(settings: Vec<Setting>) -> Decision<Seqpacket> {
     Decision::Place(place(settings))
 }
 
@@ -151,7 +152,7 @@ fn connected() -> Seqpacket {
     socket
 }
 
-fn so_error(socket: &mut Seqpacket) -> Decision {
+fn so_error(socket: &mut Seqpacket) -> Decision<Seqpacket> {
     decide(socket, getsockopt(SOL_SOCKET, SO_ERROR, 4))
 }
 
@@ -721,7 +722,7 @@ fn listen(backlog: i32) -> Call {
     Call::Listen { backlog }
 }
 
-fn listens() -> Decision {
+fn listens() -> Decision<Seqpacket> {
     Decision::ReplyAndListen { reply: Reply::Done { result: 0, data: Vec::new() } }
 }
 
@@ -748,11 +749,11 @@ fn caller(port: &str) -> Caller {
     }
 }
 
-fn rang(listener: &Seqpacket, port: &str, waiting: u32) -> Rang {
+fn rang(listener: &Seqpacket, port: &str, waiting: u32) -> Rang<Seqpacket> {
     listener.rang(&caller(port), waiting, &interfaces())
 }
 
-fn answered(listener: &Seqpacket, port: &str) -> Answer {
+fn answered(listener: &Seqpacket, port: &str) -> Answer<Seqpacket> {
     let Rang::Answer(answer) = rang(listener, port, 0) else {
         panic!("the call was refused");
     };

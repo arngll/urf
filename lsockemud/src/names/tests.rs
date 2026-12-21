@@ -8,10 +8,13 @@ use urf::packet;
 use urf::packet::double::{Double, serve_at};
 use urf::types::port;
 use urf::types::station::testing::id;
+use urf::wire::ax25;
+use urf::wire::calls::Ax25;
 use urf::wire::link::{Link, Medium};
 use urf::wire::{Settings, Via};
 
 use super::*;
+use crate::socket::ax25::{Name, Ports};
 use crate::testing::{PATIENCE, bound, closed, until};
 
 fn on(port: &str, address: &str) -> Name {
@@ -69,7 +72,7 @@ async fn packetd(double: Double) -> watch::Receiver<Option<packet::Handle>> {
 
 #[test]
 fn a_name_never_bound_is_unheld() {
-    let mut held = Held::<&str>::default();
+    let mut held = Held::<Name, &str>::default();
     assert_eq!(held.hold(&on_vhf("KZ2X-7")), Holding::Unheld);
     assert_eq!(held.endpoint(&on_vhf("KZ2X-7")), None);
 }
@@ -148,7 +151,7 @@ fn forgetting_a_listener_never_heard_of_keeps_the_others() {
 #[tokio::test]
 async fn the_first_holder_binds_the_name_at_packetd_and_the_next_binds_nothing() {
     let (double, recorder) = Double::recording();
-    let names = Handle::start(packetd(double).await);
+    let names = Handle::<Ax25>::start(packetd(double).await);
     let _first = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     let _second = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     let _everywhere = names.hold(everywhere("KZ2X-7")).await.unwrap();
@@ -158,7 +161,7 @@ async fn the_first_holder_binds_the_name_at_packetd_and_the_next_binds_nothing()
 #[tokio::test]
 async fn the_name_is_closed_at_packetd_when_the_last_lease_is_dropped() {
     let (double, recorder) = Double::recording();
-    let names = Handle::start(packetd(double).await);
+    let names = Handle::<Ax25>::start(packetd(double).await);
     let first = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     let second = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     drop(first);
@@ -173,7 +176,7 @@ async fn the_name_is_closed_at_packetd_when_the_last_lease_is_dropped() {
 async fn a_name_packetd_refuses_is_eaddrinuse_and_is_not_held() {
     let (double, recorder) = Double::recording();
     recorder.refuse_binds_at(vec![id("KZ2X-7").into()]);
-    let names = Handle::start(packetd(double).await);
+    let names = Handle::<Ax25>::start(packetd(double).await);
     assert_eq!(names.hold(on_vhf("KZ2X-7")).await.err(), Some(Errno::ADDRINUSE));
     recorder.refuse_binds_at(Vec::new());
     let _held = names.hold(on_vhf("KZ2X-7")).await.unwrap();
@@ -182,14 +185,14 @@ async fn a_name_packetd_refuses_is_eaddrinuse_and_is_not_held() {
 
 #[tokio::test]
 async fn without_packetd_a_name_is_enetdown() {
-    let names = Handle::start(watch::channel(None).1);
+    let names = Handle::<Ax25>::start(watch::channel(None).1);
     assert_eq!(names.hold(on_vhf("KZ2X-7")).await.err(), Some(Errno::NETDOWN));
 }
 
 #[tokio::test]
 async fn a_call_to_a_held_name_is_rejected_at_once() {
     let (double, recorder) = Double::recording();
-    let names = Handle::start(packetd(double).await);
+    let names = Handle::<Ax25>::start(packetd(double).await);
     let _held = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     recorder.rings(0, caller());
     let rejects = until(|| Some(recorder.rejects()).filter(|rejects| !rejects.is_empty())).await;
@@ -199,7 +202,7 @@ async fn a_call_to_a_held_name_is_rejected_at_once() {
 #[tokio::test]
 async fn forty_calls_to_a_held_name_are_each_rejected_and_a_dial_from_it_still_places_its_call() {
     let (double, recorder) = Double::recording();
-    let names = Handle::start(packetd(double).await);
+    let names = Handle::<Ax25>::start(packetd(double).await);
     let _held = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     for _ in 0..40 {
         recorder.rings(0, caller());
@@ -220,7 +223,7 @@ async fn forty_calls_to_a_held_name_are_each_rejected_and_a_dial_from_it_still_p
 #[tokio::test]
 async fn a_call_to_a_name_a_socket_listens_at_goes_to_that_socket() {
     let (double, recorder) = Double::recording();
-    let names = Handle::start(packetd(double).await);
+    let names = Handle::<Ax25>::start(packetd(double).await);
     let held = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     let mut rings = names.listen(&held).await;
     recorder.rings(0, caller());
@@ -232,7 +235,7 @@ async fn a_call_to_a_name_a_socket_listens_at_goes_to_that_socket() {
 #[tokio::test]
 async fn a_call_is_taken_by_the_socket_bound_last_at_a_name_whichever_listened_first() {
     let (double, recorder) = Double::recording();
-    let names = Handle::start(packetd(double).await);
+    let names = Handle::<Ax25>::start(packetd(double).await);
     let first = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     let second = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     let mut second_rings = names.listen(&second).await;
@@ -246,7 +249,7 @@ async fn a_call_is_taken_by_the_socket_bound_last_at_a_name_whichever_listened_f
 #[tokio::test]
 async fn a_call_passes_over_a_listener_that_has_gone_to_the_one_bound_before_it() {
     let (double, recorder) = Double::recording();
-    let names = Handle::start(packetd(double).await);
+    let names = Handle::<Ax25>::start(packetd(double).await);
     let first = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     let second = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     let mut first_rings = names.listen(&first).await;
@@ -259,7 +262,7 @@ async fn a_call_passes_over_a_listener_that_has_gone_to_the_one_bound_before_it(
 #[tokio::test]
 async fn a_call_to_a_name_whose_only_listener_has_gone_is_rejected() {
     let (double, recorder) = Double::recording();
-    let names = Handle::start(packetd(double).await);
+    let names = Handle::<Ax25>::start(packetd(double).await);
     let held = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     drop(names.listen(&held).await);
     recorder.rings(0, caller());
@@ -270,7 +273,7 @@ async fn a_call_to_a_name_whose_only_listener_has_gone_is_rejected() {
 #[tokio::test]
 async fn a_shared_lease_holds_the_name_until_it_and_the_one_it_was_shared_from_are_dropped() {
     let (double, recorder) = Double::recording();
-    let names = Handle::start(packetd(double).await);
+    let names = Handle::<Ax25>::start(packetd(double).await);
     let first = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     let shared = names.share(&first).await.unwrap();
     drop(first);

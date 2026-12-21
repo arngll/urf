@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use bytes::Bytes;
 use rax25_wire::{Call, Reply};
 use rustix::io::Errno;
+use urf::packet;
 use urf::types::{port, station};
 use urf::wire::ax25::{Caller, ClientPid, Dial, Path, Setting};
-use urf::wire::calls::{Ax25, CircuitStatus};
-use urf::wire::{Conflict, Settings};
+use urf::wire::calls::{Ax25, Bind, CircuitStatus};
+use urf::wire::{self, Conflict, Settings};
 
-use super::failed;
 use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::ax25::{
@@ -19,6 +20,7 @@ use crate::linux::ax25::{
 };
 use crate::linux::{Backlog, Queue, SocketLength};
 use crate::names;
+use crate::socket::{self, Answer, Decision, Owed, Place, Rang, Reading, Written, failed};
 
 const LEFT_TO_PACKETD: [CircuitName; 2] = [CircuitName::Window, CircuitName::Extseq];
 
@@ -41,54 +43,16 @@ pub(crate) struct Hold {
     pub(crate) on: On,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Place {
-    pub(crate) from: names::Name,
-    pub(crate) dial: Dial,
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Name {
+    pub(crate) address: station::Id,
+    pub(crate) ports: Ports,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Decision {
-    Reply(Reply),
-    Hold(Hold),
-    Place(Place),
-    ReplyAndPlace { reply: Reply, place: Place },
-    ReplyAndChange { reply: Reply, setting: Setting },
-    ReplyAndDiscard { reply: Reply, count: u32 },
-    ReplyAndListen { reply: Reply },
-    Status(InfoForm),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Rang {
-    Refuse,
-    Answer(Box<Answer>),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Answer {
-    pub(crate) settings: Settings<Setting>,
-    pub(crate) socket: Seqpacket,
-    pub(crate) caller: Vec<u8>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Owed {
-    Reply(Reply),
-    Discard { count: u32 },
-    Nothing,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Written {
-    Send(Bytes),
-    Dropped,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reading {
-    Packets,
-    Nothing,
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Ports {
+    One(port::Name),
+    Every,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,9 +113,9 @@ enum Mode {
     Nonblocking,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Restart {
-    Answered(Decision),
+    Answered(Decision<Seqpacket>),
     Place,
 }
 
@@ -172,13 +136,29 @@ impl Port {
     }
 }
 
-impl From<&Hold> for names::Name {
-    fn from(hold: &Hold) -> Self {
-        let ports = match &hold.on {
-            On::Port(port) => names::Ports::One(port.name.clone()),
-            On::EveryPort => names::Ports::Every,
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.ports {
+            Ports::One(port) => write!(f, "{} on {port}", self.address),
+            Ports::Every => write!(f, "{} on every port", self.address),
+        }
+    }
+}
+
+impl names::Protocol for Ax25 {
+    type Key = Name;
+
+    fn bind(name: &Name) -> Bind<Ax25> {
+        let ports = match &name.ports {
+            Ports::One(port) => vec![port.clone()],
+            Ports::Every => Vec::new(),
         };
-        Self { address: hold.address, ports }
+        let name = wire::ax25::Name::new(name.address.into(), ports);
+        Bind { name, backlog: None, answer_time: None }
+    }
+
+    fn error(why: &packet::Error) -> Errno {
+        ax25::error(why)
     }
 }
 
@@ -193,13 +173,19 @@ impl Seqpacket {
             error: None,
         }
     }
+}
 
-    pub(crate) fn decide(
+impl socket::State for Seqpacket {
+    type Protocol = Ax25;
+    type Hold = Hold;
+    type Status = InfoForm;
+
+    fn decide(
         &mut self,
         call: Call,
         association: Option<station::Id>,
         interfaces: &Interfaces,
-    ) -> Decision {
+    ) -> Decision<Self> {
         match call {
             Call::Bind { address } => self.bind(&address, association, interfaces),
             Call::Connect { nonblocking, address } => {
@@ -220,7 +206,15 @@ impl Seqpacket {
         }
     }
 
-    pub(crate) fn bound(&mut self, hold: Hold) -> Reply {
+    fn name(hold: &Hold) -> Name {
+        let ports = match &hold.on {
+            On::Port(port) => Ports::One(port.name.clone()),
+            On::EveryPort => Ports::Every,
+        };
+        Name { address: hold.address, ports }
+    }
+
+    fn bound(&mut self, hold: Hold) -> Reply {
         if let (On::EveryPort, On::Port(_)) = (&self.port, &hold.on) {
             self.options = Options::default();
         }
@@ -229,7 +223,7 @@ impl Seqpacket {
         done(Vec::new())
     }
 
-    pub(crate) fn connected(&mut self) -> Owed {
+    fn connected(&mut self) -> Owed {
         let Link::Bound { state, .. } = &mut self.link else { return Owed::Nothing };
         match std::mem::replace(state, State::Unconnected) {
             State::Connecting { peer, reply: Pending::Reply } => {
@@ -255,7 +249,7 @@ impl Seqpacket {
         }
     }
 
-    pub(crate) fn failed(&mut self, errno: Errno) -> Owed {
+    fn failed(&mut self, errno: Errno) -> Owed {
         let Link::Bound { state, .. } = &mut self.link else { return Owed::Nothing };
         match std::mem::replace(state, State::Unconnected) {
             State::Connecting { reply: Pending::Reply, .. } => {
@@ -283,7 +277,7 @@ impl Seqpacket {
         }
     }
 
-    pub(crate) fn reading(&self) -> Reading {
+    fn reading(&self) -> Reading {
         let Link::Bound { state, .. } = &self.link else { return Reading::Nothing };
         match state {
             State::Connected { .. } | State::Established { filler: Filler::Discarded, .. } => {
@@ -297,7 +291,7 @@ impl Seqpacket {
         }
     }
 
-    pub(crate) fn written(&self, packet: Bytes) -> Written {
+    fn written(&self, packet: Bytes) -> Written {
         match (self.pidincl, packet.first()) {
             (Pidincl::Off, _) => Written::Send(packet),
             (Pidincl::On, Some(&pid)) if pid == u8::from(self.pid) => {
@@ -307,19 +301,46 @@ impl Seqpacket {
         }
     }
 
-    pub(crate) fn received(&self, packet: Bytes) -> Bytes {
+    fn received(&self, packet: Bytes) -> Bytes {
         match self.pidincl {
             Pidincl::Off => packet,
             Pidincl::On => Bytes::from([&[u8::from(self.pid)][..], &packet].concat()),
         }
     }
 
+    fn rang(&self, caller: &Caller, waiting: u32, interfaces: &Interfaces) -> Rang<Self> {
+        let Some(backlog) = self.backlog() else { return Rang::Refuse };
+        let Queue::Room = backlog.queue(waiting) else { return Rang::Refuse };
+        let Some(port) = arrived_on(&caller.link.port, interfaces) else { return Rang::Refuse };
+        let Ok(settings) = self.options.answering(self.pid) else { return Rang::Refuse };
+        let socket = self.accepted(caller, port);
+        let caller = Sockaddr::peer(caller.remote, &caller.via).write().to_vec();
+        Rang::Answer(Box::new(Answer { settings, socket, caller }))
+    }
+
+    fn circuit_info(&self, form: InfoForm, status: &CircuitStatus<Ax25>) -> Reply {
+        let effective = &status.established.effective;
+        let info = Info {
+            snd_q: status.figures.unsent,
+            paclen: effective.paclen,
+            window: effective.window,
+            ..Info::new(&self.options.values, DataLink::Connected)
+        };
+        done(info.write(form))
+    }
+
+    fn connect_failed(why: &packet::NotConnected<Ax25>) -> Errno {
+        ax25::connect_failed(why)
+    }
+}
+
+impl Seqpacket {
     fn bind(
         &mut self,
         octets: &[u8],
         association: Option<station::Id>,
         interfaces: &Interfaces,
-    ) -> Decision {
+    ) -> Decision<Self> {
         match self.hold(octets, association, interfaces) {
             Ok(hold) => Decision::Hold(hold),
             Err(errno) => refuse(errno),
@@ -341,7 +362,7 @@ impl Seqpacket {
         Ok(Hold { address: association.unwrap_or(given.address()), on })
     }
 
-    fn connect(&mut self, octets: &[u8], mode: Mode) -> Decision {
+    fn connect(&mut self, octets: &[u8], mode: Mode) -> Decision<Self> {
         let given = match Given::read(octets) {
             Ok(given) => given,
             Err(errno) => return refuse(errno),
@@ -367,7 +388,7 @@ impl Seqpacket {
         }
     }
 
-    fn filled(&mut self, count: u32) -> Decision {
+    fn filled(&mut self, count: u32) -> Decision<Self> {
         let Link::Bound { state, .. } = &mut self.link else { return refuse(Errno::INVAL) };
         match state {
             State::Connecting { reply: reply @ Pending::Fill, .. } => {
@@ -388,7 +409,7 @@ impl Seqpacket {
         }
     }
 
-    fn listen(&mut self, backlog: Backlog) -> Decision {
+    fn listen(&mut self, backlog: Backlog) -> Decision<Self> {
         let Link::Bound { state, .. } = &mut self.link else { return refuse(Errno::OPNOTSUPP) };
         match state {
             State::Unconnected | State::Refused { filler: Filler::Discarded } => {
@@ -410,16 +431,6 @@ impl Seqpacket {
         }
     }
 
-    pub(crate) fn rang(&self, caller: &Caller, waiting: u32, interfaces: &Interfaces) -> Rang {
-        let Some(backlog) = self.backlog() else { return Rang::Refuse };
-        let Queue::Room = backlog.queue(waiting) else { return Rang::Refuse };
-        let Some(port) = arrived_on(&caller.link.port, interfaces) else { return Rang::Refuse };
-        let Ok(settings) = self.options.answering(self.pid) else { return Rang::Refuse };
-        let socket = self.accepted(caller, port);
-        let caller = Sockaddr::peer(caller.remote, &caller.via).write().to_vec();
-        Rang::Answer(Box::new(Answer { settings, socket, caller }))
-    }
-
     fn accepted(&self, caller: &Caller, port: Port) -> Self {
         let peer = Peer { destination: caller.remote, via: caller.via.clone() };
         Self {
@@ -432,7 +443,7 @@ impl Seqpacket {
         }
     }
 
-    fn ioctl(&self, request: u64) -> Decision {
+    fn ioctl(&self, request: u64) -> Decision<Self> {
         let form = match InfoForm::read(request) {
             Ok(form) => form,
             Err(errno) => return refuse(errno),
@@ -445,17 +456,6 @@ impl Seqpacket {
             Link::Unbound | Link::Bound { .. } => DataLink::Disconnected,
         };
         Decision::Reply(done(Info::new(&self.options.values, data_link).write(form)))
-    }
-
-    pub(crate) fn circuit_info(&self, form: InfoForm, status: &CircuitStatus<Ax25>) -> Reply {
-        let effective = &status.established.effective;
-        let info = Info {
-            snd_q: status.figures.unsent,
-            paclen: effective.paclen,
-            window: effective.window,
-            ..Info::new(&self.options.values, DataLink::Connected)
-        };
-        done(info.write(form))
     }
 
     fn getsockname(&self) -> Reply {
@@ -493,7 +493,7 @@ impl Seqpacket {
         name: i32,
         value: &[u8],
         interfaces: &Interfaces,
-    ) -> Decision {
+    ) -> Decision<Self> {
         if level != SOL_AX25 {
             return refuse(Errno::NOPROTOOPT);
         }
@@ -504,7 +504,7 @@ impl Seqpacket {
         }
     }
 
-    fn set_circuit(&mut self, circuit: Circuit) -> Decision {
+    fn set_circuit(&mut self, circuit: Circuit) -> Decision<Self> {
         self.options.set(circuit);
         let reply = done(Vec::new());
         match self.peer() {
@@ -513,7 +513,7 @@ impl Seqpacket {
         }
     }
 
-    fn set_own(&mut self, own: Own, interfaces: &Interfaces) -> Decision {
+    fn set_own(&mut self, own: Own, interfaces: &Interfaces) -> Decision<Self> {
         match own {
             Own::Backoff(backoff) => self.options.backoff = backoff,
             Own::Pidincl(pidincl) => self.pidincl = pidincl,
@@ -627,7 +627,7 @@ fn place(
     port: &On,
     pid: ClientPid,
     options: &Options,
-) -> Result<Place, Errno> {
+) -> Result<Place<Ax25>, Errno> {
     let sockaddr = given.sockaddr()?;
     let via = sockaddr.path()?;
     let On::Port(port) = port else { return Err(Errno::HOSTUNREACH) };
@@ -640,7 +640,7 @@ fn place(
         mode: None,
         options,
     };
-    let from = names::Name { address: from, ports: names::Ports::One(port.name.clone()) };
+    let from = Name { address: from, ports: Ports::One(port.name.clone()) };
     Ok(Place { from, dial })
 }
 
@@ -662,7 +662,7 @@ fn done(data: Vec<u8>) -> Reply {
     Reply::Done { result: 0, data }
 }
 
-fn refuse(errno: Errno) -> Decision {
+fn refuse(errno: Errno) -> Decision<Seqpacket> {
     Decision::Reply(failed(errno))
 }
 

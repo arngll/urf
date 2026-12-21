@@ -732,9 +732,10 @@ and `rose_neigh`; `RouteStat` for `nr_nodes`, `rose_nodes` and
 `linux` and `socket` are the functional core, with the bookkeeping in
 `names` of who holds which name: each takes what happened and returns
 what to do, and none opens anything.  Around that bookkeeping `names`
-runs one task that binds and releases the names at packetd, and one
-task for each name held, which owns the name's endpoint, places the
-calls made from it and takes what arrives there.  That task keeps the
+runs, for each family that carries circuits, one task that binds and
+releases that family's names at packetd, and one task for each name
+held, which owns the name's endpoint, places the calls made from it
+and takes what arrives there.  That task keeps the
 sockets listening at its name, each with the order in which it bound
 the name, and passes a call to the one bound last that still listens.
 Each socket is one task that owns its state and its end of the pair,

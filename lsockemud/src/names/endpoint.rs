@@ -2,34 +2,37 @@
 
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
-use urf::packet::{self, Arrival, Rung};
-use urf::wire::ax25;
-use urf::wire::calls::Ax25;
+use urf::packet::{self, Arrival, Calls, Rung};
 
 use super::{Listener, Listeners, Order, Placed};
 
-pub(super) struct Handle {
-    commands: mpsc::UnboundedSender<Command>,
+pub(super) struct Handle<P: Calls> {
+    commands: mpsc::UnboundedSender<Command<P>>,
     task: JoinHandle<()>,
 }
 
-enum Command {
-    Dial { dial: ax25::Dial, reply: oneshot::Sender<Placed> },
-    Listen { order: Order, listener: Listener, listening: oneshot::Sender<()> },
+enum Command<P: Calls> {
+    Dial { dial: P::Dial, reply: oneshot::Sender<Placed<P>> },
+    Listen { order: Order, listener: Listener<P>, listening: oneshot::Sender<()> },
 }
 
-impl Handle {
-    pub(super) fn start(endpoint: packet::Endpoint<Ax25>) -> Self {
+impl<P: Calls> Handle<P> {
+    pub(super) fn start(endpoint: packet::Endpoint<P>) -> Self {
         let (commands, received) = mpsc::unbounded_channel();
         let task = tokio::spawn(run(endpoint, received));
         Self { commands, task }
     }
 
-    pub(super) fn dial(&self, dial: ax25::Dial, reply: oneshot::Sender<Placed>) {
+    pub(super) fn dial(&self, dial: P::Dial, reply: oneshot::Sender<Placed<P>>) {
         let _ = self.commands.send(Command::Dial { dial, reply });
     }
 
-    pub(super) fn listen(&self, order: Order, listener: Listener, listening: oneshot::Sender<()>) {
+    pub(super) fn listen(
+        &self,
+        order: Order,
+        listener: Listener<P>,
+        listening: oneshot::Sender<()>,
+    ) {
         let _ = self.commands.send(Command::Listen { order, listener, listening });
     }
 
@@ -42,7 +45,10 @@ impl Handle {
     }
 }
 
-async fn run(mut endpoint: packet::Endpoint<Ax25>, mut commands: mpsc::UnboundedReceiver<Command>) {
+async fn run<P: Calls>(
+    mut endpoint: packet::Endpoint<P>,
+    mut commands: mpsc::UnboundedReceiver<Command<P>>,
+) {
     let mut listeners = Listeners::default();
     loop {
         tokio::select! {
@@ -77,7 +83,7 @@ async fn run(mut endpoint: packet::Endpoint<Ax25>, mut commands: mpsc::Unbounded
     endpoint.close().await;
 }
 
-fn pass_on(listeners: &mut Listeners<Listener>, mut rung: Rung<Ax25>) -> Option<Rung<Ax25>> {
+fn pass_on<P: Calls>(listeners: &mut Listeners<Listener<P>>, mut rung: Rung<P>) -> Option<Rung<P>> {
     while let Some((order, listener)) = listeners.taker() {
         match listener.ring(rung) {
             Ok(()) => return None,
