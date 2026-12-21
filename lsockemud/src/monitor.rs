@@ -41,8 +41,7 @@ impl Socket {
                 closed = self.end.incoming.closed() => Event::Closed(closed),
             };
             match event {
-                Event::Asked(Some(Command::Call(asking))) => self.answer(asking).await,
-                Event::Asked(Some(Command::Line(_))) => {}
+                Event::Asked(Some(command)) => self.command(command).await,
                 Event::Asked(None) => return,
                 Event::Watched(Some(monitor::Event::Observed(observed))) => self.deliver(&observed),
                 Event::Watched(Some(monitor::Event::Dropped(count))) => {
@@ -78,6 +77,13 @@ impl Socket {
                 tracing::warn!("socket {}: watching packetd's monitor: {why}", self.cookie);
                 None
             }
+        }
+    }
+
+    async fn command(&mut self, command: Command) {
+        match command {
+            Command::Call(asking) => self.answer(asking).await,
+            Command::Line(_) => {}
         }
     }
 
