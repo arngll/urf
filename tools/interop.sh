@@ -54,6 +54,14 @@
 # are listed under `tests.missing_dependency` with what they need.
 # Everything else still runs, and the gate is blocked.
 #
+# The tests against the Linux kernel's AX.25, NET/ROM and ROSE
+# ($needs_linux_vm) run on the QEMU guest that tools/linux-vm.sh
+# starts, from the directory LINUX_VM names.  A guest that is not
+# there or does not come up is a missing dependency like LinBPQ, under
+# `missing.linux_vm`.  Otherwise LINUX_VM names its directory to the
+# tests; a guest this script started is stopped when it ends, and one
+# that was already running is left running.
+#
 # Serially: each test takes five to seven ports from `free_ports`,
 # which can only probe a port and let it go, so the more at once the
 # wider the window for something else to take one.
@@ -70,6 +78,7 @@ needs_ax25apps='binary_id(lsockemud::call) | binary_id(lsockemud::listen) | bina
 needs_ax25tools='binary_id(lsockemud::ax25d) | binary_id(lsockemud::beacon) | binary_id(lsockemud::user_access) | binary_id(lsockemud::user_call)'
 needs_fakeroot='binary_id(lsockemud::ax25d) | binary_id(lsockemud::user_access)'
 needs_fpac='binary_id(lsockemud::fpac)'
+needs_linux_vm='binary_id(packetd::linux)'
 
 usage() {
   jq -nc '{blocked: true, error: "usage: tools/interop.sh [-p CRATE]..."}'
@@ -274,12 +283,26 @@ else
   }
 fi
 [ -n "$fpac_missing" ] || export FPAC_PREFIX="$prefix"
+
+linux_vm_missing=
+linux_vm_started=false
+vm=$(tools/linux-vm.sh start 2>/dev/null)
+if [ "$(printf '%s' "$vm" | jq -r '.blocked' 2>/dev/null)" = false ]; then
+  linux_vm_started=$(printf '%s' "$vm" | jq -r .started)
+  LINUX_VM=$(printf '%s' "$vm" | jq -r .dir)
+  export LINUX_VM
+else
+  linux_vm_missing=$(printf '%s' "$vm" | jq -r '.error' 2>/dev/null)
+  [ -n "$linux_vm_missing" ] || linux_vm_missing="tools/linux-vm.sh start failed: $vm"
+fi
+trap '[ "$linux_vm_started" != true ] || tools/linux-vm.sh stop >/dev/null' EXIT HUP INT TERM
 [ -z "$linbpq_missing" ] || unset LINBPQ_BIN
 [ -z "$jnos2_missing" ] || unset JNOS2_BIN
 [ -z "$libax25_missing" ] || unset LIBAX25_PREFIX
 [ -z "$ax25apps_missing" ] || unset AX25APPS_PREFIX
 [ -z "$ax25tools_missing" ] || unset AX25TOOLS_PREFIX
 [ -z "$fpac_missing" ] || unset FPAC_PREFIX
+[ -z "$linux_vm_missing" ] || unset LINUX_VM
 
 # The tests to run: everything ignored but what is skipped and what
 # waits on a missing dependency.
@@ -291,13 +314,14 @@ waiting=
 [ -z "$ax25tools_missing" ] || waiting="${waiting:+$waiting | }$needs_ax25tools"
 [ -z "$fakeroot_missing" ] || waiting="${waiting:+$waiting | }$needs_fakeroot"
 [ -z "$fpac_missing" ] || waiting="${waiting:+$waiting | }$needs_fpac"
+[ -z "$linux_vm_missing" ] || waiting="${waiting:+$waiting | }$needs_linux_vm"
 run="not ($skip)${waiting:+ & not ($waiting)}"
 
 target=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory) || exit 1
 export PACKETD_BIN="$target/debug"
 
 log=$(mktemp) || exit 1
-trap 'rm -f "$log"' EXIT HUP INT TERM
+trap 'rm -f "$log"; [ "$linux_vm_started" != true ] || tools/linux-vm.sh stop >/dev/null' EXIT HUP INT TERM
 
 # list FILTER REASON [NEEDS]: the ignored tests FILTER selects, as
 # {reason, test, needs} records.
@@ -328,18 +352,19 @@ list() {
   [ -z "$ax25tools_missing" ] || list "$needs_ax25tools" missing_dependency ax25tools
   [ -z "$fakeroot_missing" ] || list "$needs_fakeroot" missing_dependency fakeroot
   [ -z "$fpac_missing" ] || list "$needs_fpac" missing_dependency fpac
+  [ -z "$linux_vm_missing" ] || list "$needs_linux_vm" missing_dependency linux_vm
 } | jq -s -L tools --arg linbpq "$linbpq_missing" --arg jnos2 "$jnos2_missing" \
   --arg libax25 "$libax25_missing" --arg ax25apps "$ax25apps_missing" \
   --arg ax25tools "$ax25tools_missing" --arg fakeroot "$fakeroot_missing" \
-  --arg fpac "$fpac_missing" '
+  --arg fpac "$fpac_missing" --arg linux_vm "$linux_vm_missing" '
   include "test-report";
   . as $in
   | ([.[] | select(.reason == "build")] | first) as $build
   | {packetd: env.PACKETD_BIN, linbpq: env.LINBPQ_BIN, jnos2: env.JNOS2_BIN,
      libax25: env.LIBAX25_PREFIX, ax25apps: env.AX25APPS_PREFIX, ax25tools: env.AX25TOOLS_PREFIX,
-     fpac: env.FPAC_PREFIX,
+     fpac: env.FPAC_PREFIX, linux_vm: env.LINUX_VM,
      missing: ({linbpq: $linbpq, jnos2: $jnos2, libax25: $libax25, ax25apps: $ax25apps,
-                ax25tools: $ax25tools, fakeroot: $fakeroot, fpac: $fpac}
+                ax25tools: $ax25tools, fakeroot: $fakeroot, fpac: $fpac, linux_vm: $linux_vm}
        | with_entries(select(.value != "")))}
     + report
   | if $build.status == 0 then . else .build = $build end
