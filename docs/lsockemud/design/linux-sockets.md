@@ -674,7 +674,7 @@ digipeaters, in `sockaddr_rose` or `full_sockaddr_rose`.
 | `bind` to a ROSE interface's X.121 address and a callsign | Finds the interface by its address (`EADDRNOTAVAIL` when no ROSE interface has it).  The callsign is the caller's association when there is one, as the kernel replaced it, and otherwise the one given.  Holds the address and callsign as a ROSE name, or no name for the null callsign.  A second `bind` is `EINVAL` |
 | `connect` to an X.121 address and a callsign, through digipeaters | Places a call from the name to that address and callsign by those digipeaters, with the options set so far.  A socket that is not bound is first bound as the kernel bound it: to the first ROSE interface (`ENETUNREACH` when there is none) with the caller's association for its callsign (`EINVAL` when the user has none) |
 | `listen`, `accept` | Listens at the name; answers each call as it rings, or with `ROSE_DEFER` leaves it ringing.  A second `listen` is `EOPNOTSUPP`, and `listen` on a socket that is connecting or connected `EINVAL`, as the kernel answered |
-| `write`, `read` | One packet each.  packetd divides a long one and joins the pieces with the M bit.  With `ROSE_QBITINCL` the first octet of each says whether it is qualified data, nonzero for qualified on a write and 1 or 0 on a read, and is not part of the data; without it qualified data is read as data |
+| `write`, `read` | One packet each, as the next paragraph says.  With `ROSE_QBITINCL` the first octet of each says whether it is qualified data, nonzero for qualified on a write and 1 or 0 on a read, and is not part of the data; without it qualified data is read as data |
 | `getsockname`, `getpeername` | Always the full form: the socket's address, callsign and digipeaters, or the far end's |
 | `ROSE_T1`, `ROSE_T2`, `ROSE_T3`, `ROSE_IDLE` | The circuit's T1, T2, T3 and idle timeout, in the kernel's units, given with the call or the answer and changed on a live circuit where packetd allows it |
 | `ROSE_HOLDBACK` | Taken and read back |
@@ -682,6 +682,18 @@ digipeaters, in `sockaddr_rose` or `full_sockaddr_rose`.
 | `SIOCRSACCEPT` | Answers the call a socket accepted under `ROSE_DEFER` still holds ringing; 0 and nothing done on any other socket |
 | `SIOCRSGL2CALL` | The callsign of the station's ROSE node, from packetd's identity, asked each time; seven octets of zero when the identity names no ROSE node, as the kernel's read before one was set |
 | `SIOCRSSL2CALL` | Succeeds and changes nothing when the callsign is the one `SIOCRSGL2CALL` gives and the caller is the superuser or lsockemud's own user.  Any other callsign, the null callsign, a station with no ROSE node or another caller is `EPERM`, the kernel's answer to a caller without `CAP_NET_ADMIN` |
+
+Linux sent each write on a ROSE socket as one DATA packet with the M
+bit clear, however long, and delivered each DATA packet it received as
+one record, ignoring the M bit (errata R3 and R4).  packetd divides a
+packet longer than the circuit's paclen into several marked with the M
+bit, which a Linux program at the far end would read as several
+records.  lsockemud therefore asks for the `paclen` option at its
+largest, 32639 octets, on every ROSE call it places or answers, after
+the options the program set, so that a write of any length up to that
+goes out as one DATA packet.  packetd bounds the paclen it grants by
+what the link to the neighbor can carry, as packet.v1 says, so nothing
+else changes.
 
 With `ROSE_DEFER` set on a listening socket, lsockemud does not answer
 a call when it rings.  It hands the socket to `accept` with the call
@@ -1280,11 +1292,12 @@ family, and is the same code for each.
   read the same way.  The null callsign in the
   path of a `connect` is refused with `EINVAL`.  A `connect` to the
   null callsign calls the address with no callsign named.
-* A ROSE `write` longer than a packet is divided by packetd and its
-  pieces joined with the M bit.  The kernel's code for that was never
-  compiled, and each write went as one packet, however long.  Qualified
-  data is not divided: a qualified `write` longer than the circuit's
-  largest packet, 32639 octets, is dropped.
+* A ROSE `write` longer than 32639 octets, the largest packet a circuit
+  carries, is divided by packetd and its pieces joined with the M bit.
+  The kernel's code for that was never compiled, and each write went as
+  one packet, however long.  Qualified data is not divided: a qualified
+  `write` longer than the circuit's largest packet, 32639 octets, is
+  dropped.
 * `sendto` with an address on a ROSE socket is refused with
   `EOPNOTSUPP`, where the kernel sent the data when the address was
   the socket's peer's.

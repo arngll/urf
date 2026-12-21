@@ -36,21 +36,38 @@ fn call_connects_over_rose_through_lsockemud_to_the_far_station_by_its_address_a
 }
 
 #[test]
-#[ignore = "builds libax25 and call: tools/interop.sh"]
-fn a_600_octet_line_call_writes_on_a_rose_socket_reaches_the_far_station_as_one_packet() {
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_600_octet_write_on_a_rose_socket_reaches_the_far_station_as_one_packet() {
     let near = support::Lsockemud::rose();
     let far = support::far_rose_node(&near);
-    let line = format!("{}\n", "x".repeat(599));
+    let program = support::compiled(&near.dir, "rose_call", &[], &[(support::librax25(), "rax25")]);
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let conversation = runtime.block_on(async {
+    runtime.block_on(async {
         let echo = Listener::rose(&far.sessions.url(), "KZ2Y-9", FAR_X121).await;
-        support::converse_over_rose_saying(&near, echo, "KZ2Y-9", FAR_X121, &line).await
+        let echoed = tokio::spawn(echo.echo_counting_frames());
+        let output = timeout(
+            PATIENCE,
+            Command::new(program)
+                .arg("600")
+                .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+                .stdin(Stdio::null())
+                .output(),
+        )
+        .await
+        .expect("the program exits")
+        .unwrap();
+        assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+        assert!(output.status.success(), "{}", output.status);
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "wrote: 600 octets\nread: 600 octets\n"
+        );
+        let (far, frames) = timeout(PATIENCE, echoed).await.expect("the circuit closes").unwrap();
+        let sent = format!("{}\r", "x".repeat(599));
+        assert_eq!(far.heard, [sent.as_bytes()]);
+        assert_eq!(frames, 1);
     });
-    assert!(conversation.status.success(), "{}: {}", conversation.status, conversation.stderr);
-    assert_eq!(conversation.stderr, "");
-    let sent = format!("{}\r", "x".repeat(599));
-    assert_eq!(conversation.far.heard, [sent.as_bytes()]);
 }
 
 #[test]

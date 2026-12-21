@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: ISC */
 
-static long checked(const char *call, long result)
+static inline long checked(const char *call, long result)
 {
 	if (result < 0) {
 		perror(call);
@@ -9,7 +9,7 @@ static long checked(const char *call, long result)
 	return result;
 }
 
-static void encode(ax25_address *address, const char *call, int ssid)
+static inline void encode(ax25_address *address, const char *call, int ssid)
 {
 	size_t length = strlen(call);
 
@@ -18,7 +18,7 @@ static void encode(ax25_address *address, const char *call, int ssid)
 	address->ax25_call[6] = ssid << 1;
 }
 
-static void callsign(const ax25_address *address)
+static inline void callsign(const ax25_address *address)
 {
 	const unsigned char *octet = (const unsigned char *)address->ax25_call;
 	int ssid = (octet[6] >> 1) & 0x0f;
@@ -29,7 +29,7 @@ static void callsign(const ax25_address *address)
 		printf("-%d", ssid);
 }
 
-static void address_of(const char *label, const struct full_sockaddr_ax25 *address,
+static inline void address_of(const char *label, const struct full_sockaddr_ax25 *address,
     socklen_t length)
 {
 	printf("%s: ", label);

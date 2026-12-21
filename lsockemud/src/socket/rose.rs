@@ -11,7 +11,7 @@ use urf::types::station;
 use urf::wire::calls::{Bind, CircuitStatus, Never, Rose};
 use urf::wire::rose::{self as wire, Caller, Cause, Dial, Setting, Station, UserData};
 use urf::wire::station::Identity;
-use urf::wire::{Conflict, Settings};
+use urf::wire::{Bounded, Conflict, LARGEST_PACKET, Settings};
 
 use crate::config::{self, Address};
 use crate::interfaces::Interfaces;
@@ -38,6 +38,7 @@ const DATA: u8 = 0;
 const NO_CIRCUIT: u32 = 0;
 const NO_NEIGHBOR: usize = 0;
 const NOTHING_UNSENT: u32 = 0;
+const ONE_PACKET_EACH: Bounded<1, LARGEST_PACKET> = Bounded::new(LARGEST_PACKET).unwrap();
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Name(Station);
@@ -621,7 +622,8 @@ impl Options {
     }
 
     fn settings(&self) -> Result<Settings<Setting>, Conflict> {
-        Settings::new(self.circuit.values().copied().map(Setting::from).collect())
+        let circuit = self.circuit.values().copied().map(Setting::from);
+        Settings::new(circuit.chain([Setting::Paclen(ONE_PACKET_EACH)]).collect())
     }
 }
 

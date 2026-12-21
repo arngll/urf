@@ -39,8 +39,6 @@ const ROSE_INTERFACE: &str = r#"interface "rose0" { rose { address "3100123456";
 
 const RSPORTS: &str = "rose 3100123456 ROSE\n";
 
-const HELLO: &str = "hello from call\n";
-
 pub const NEAR_X121: &str = "3100123456";
 pub const FAR_X121: &str = "3100765432";
 pub const ROSE_USER: &str = "KZ2X-7";
@@ -381,7 +379,7 @@ pub async fn converse(near: &Lsockemud, far: &Packetd) -> Conversation {
         let Echoed { caller, heard } = echo.echo().await;
         Echoed { caller: caller.remote, heard }
     });
-    talk(near, &["-r", "-S", "vhf", "KZ2Y"], HELLO, echoed).await
+    talk(near, &["-r", "-S", "vhf", "KZ2Y"], echoed).await
 }
 
 pub fn far_node(near: &Lsockemud) -> Packetd {
@@ -431,7 +429,7 @@ pub async fn converse_over_netrom(
         let Echoed { caller, heard } = echo.echo().await;
         Echoed { caller: caller.remote, heard }
     });
-    talk(near, &["-r", "-S", "netrom", called], HELLO, echoed).await
+    talk(near, &["-r", "-S", "netrom", called], echoed).await
 }
 
 pub async fn converse_over_rose(
@@ -440,27 +438,16 @@ pub async fn converse_over_rose(
     called: &str,
     address: &str,
 ) -> Conversation<rose::Station> {
-    converse_over_rose_saying(near, echo, called, address, HELLO).await
-}
-
-pub async fn converse_over_rose_saying(
-    near: &Lsockemud,
-    echo: Listener<RoseCalls>,
-    called: &str,
-    address: &str,
-    line: &str,
-) -> Conversation<rose::Station> {
     let echoed = tokio::spawn(async move {
         let Echoed { caller, heard } = echo.echo().await;
         Echoed { caller: caller.remote, heard }
     });
-    talk(near, &["-r", "-S", "rose", called, address], line, echoed).await
+    talk(near, &["-r", "-S", "rose", called, address], echoed).await
 }
 
 async fn talk<C>(
     near: &Lsockemud,
     arguments: &[&str],
-    said: &str,
     echoed: tokio::task::JoinHandle<Echoed<C>>,
 ) -> Conversation<C> {
     let ax25_apps = env_path("AX25APPS_PREFIX");
@@ -477,7 +464,7 @@ async fn talk<C>(
     let mut stdin = call.stdin.take().unwrap();
     let mut stdout = BufReader::new(call.stdout.take().unwrap());
 
-    stdin.write_all(said.as_bytes()).await.unwrap();
+    stdin.write_all(b"hello from call\n").await.unwrap();
     let mut line = String::new();
     timeout(PATIENCE, stdout.read_line(&mut line))
         .await
@@ -546,7 +533,11 @@ pub fn x121(address: &str) -> urf::types::rose::Address {
 }
 
 impl<P: Calls> Listener<P> {
-    pub async fn echo(mut self) -> Echoed<P::Established> {
+    pub async fn echo(self) -> Echoed<P::Established> {
+        self.echo_counting_frames().await.0
+    }
+
+    pub async fn echo_counting_frames(mut self) -> (Echoed<P::Established>, u64) {
         let mut rung = loop {
             match self.endpoint.next().await.expect("a call rings") {
                 Arrival::Ring(rung) => break rung,
@@ -561,13 +552,17 @@ impl<P: Calls> Listener<P> {
         let mut circuit = rung.answer(Settings::default()).await.expect("the call is answered");
         let caller = circuit.established().clone();
         let mut heard = Vec::new();
+        let mut frames = 0;
         loop {
             match circuit.recv().await {
                 Received::Packet(data) => {
                     heard.push(data.clone());
+                    let status =
+                        circuit.status().await.expect("packetd gives the circuit's status");
+                    frames = status.figures.frames_received;
                     circuit.send(data).await.unwrap();
                 }
-                Received::Closed(_) => return Echoed { caller, heard },
+                Received::Closed(_) => return (Echoed { caller, heard }, frames),
                 Received::Qualified(_)
                 | Received::Reset(_)
                 | Received::Lost(_)
