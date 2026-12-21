@@ -76,7 +76,7 @@ port "vhf" {
             segment-unnegotiated
             long-data-packets
             message-per-packet
-            withhold-interrupts
+            nointerrupts
         }
     }
 }
@@ -88,12 +88,14 @@ port "vhf" {
 | `segment-unnegotiated` | R2 | packetd segments layer 3 packets longer than N1 and reassembles segments, without having negotiated either |
 | `long-data-packets` | R3 | packetd accepts a ROSE DATA packet of any length |
 | `message-per-packet` | R3, R4 | packetd sends each message of a call routed through the neighbor as one DATA packet with the M bit clear |
-| `withhold-interrupts` | R6 | packetd sends the neighbor no INTERRUPT packet: it refuses a client's interrupt on a call routed through the neighbor, and drops one that it is switching toward the neighbor |
+| `nointerrupts` | R6 | packetd originates no INTERRUPT packet on a call routed through the neighbor: it refuses a client's interrupt on such a call |
 
-`message-per-packet` and `withhold-interrupts` work around the program
-at the far end of the call, which may be several nodes past the
-neighbor.  The neighbor is the narrowest thing an operator can name for
-it, so each option applies to every call routed through that neighbor.
+`message-per-packet` and `nointerrupts` work around the program at the
+far end of the call, which may be several nodes past the neighbor.  The
+neighbor is the narrowest thing an operator can name for it, so each
+option applies to every call of packetd's own clients that is routed
+through that neighbor.  Neither changes what packetd switches through
+for other stations.
 
 lsockemud's options are for errata in the kernel's socket interface
 that a program, or the station it talks to, has come to depend on.
@@ -164,7 +166,7 @@ reproduced here.
 | R3 | ROSE sends each write as one DATA packet of any length and never sets the M bit | X.25 4.3.2, 4.3.4 | packetd resets a call of its own for a DATA packet longer than its paclen unless the neighbor has `long-data-packets`, and sends each message as one packet on a call routed through a neighbor with `message-per-packet` |
 | R4 | ROSE ignores the M bit on packets it receives | X.25 4.3.4, 4.3.5 | As R3 |
 | R5 | Mainline only: ROSE drops an out-of-sequence DATA packet without resetting | X.25 4.4.1.3 | Nothing needed |
-| R6 | ROSE neither confirms nor sends INTERRUPT packets | X.25 4.3.7 | packetd drops them too today; carrying them, with `withhold-interrupts` for a Linux neighbor, is urf-ln5.24.14 |
+| R6 | ROSE neither confirms nor sends INTERRUPT packets | X.25 4.3.7 | packetd drops them too today; carrying them, with `nointerrupts` for a Linux neighbor, is urf-ln5.24.14 |
 | R7 | IP over the `rose0` device cannot work | its own purpose | ipgated carries IP over ROSE by RFC 1356 |
 | R8 | `SIOCRSGFACILITIES` is defined and not implemented | its own header | lsockemud does not answer it either |
 | R9 | ROSE does not answer a CLEAR REQUEST or a CLEAR CONFIRMATION on a channel that has no call | X.25 table C.3 | packetd drops them too today; confirming and clearing as X.25 says is urf-ln5.24.7 |
@@ -472,12 +474,16 @@ never gets its confirmation, and so may never send another.
 **packetd.**  packetd is to carry INTERRUPT as X.25 describes it.  It
 confirms one that arrives for a call of its own and gives the data to
 the client.  It sends one when a client asks, and holds the client's
-next until the first is confirmed.  It switches both packet types
-through.  With the `withhold-interrupts` option on a neighbor, packetd
-sends that neighbor no INTERRUPT.  It refuses a client's interrupt on a
-call routed through the neighbor, and it drops one that it is switching
-toward the neighbor, which is what the Linux node would have done with
-it.
+next until the first is confirmed.  When it is switching a call between
+two other stations, it always forwards both packet types and leaves
+them to the stations at the ends.
+
+With the `nointerrupts` option on a neighbor, packetd originates no
+INTERRUPT on a call routed through that neighbor: it refuses the
+client's interrupt, since no confirmation would come back.  The option
+changes nothing else.  An INTERRUPT that arrives for one of packetd's
+clients is confirmed and delivered with or without it, and a switched
+one is forwarded.
 
 That is the design, and urf-ln5.24.14 is the work.  Today packetd
 neither sends INTERRUPT packets nor recognizes them, and drops one that
