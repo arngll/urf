@@ -223,3 +223,32 @@ fn read_proc_ax25_and_find_link_read_a_circuit_through_a_digipeater_and_a_listen
     assert_eq!(far_end.caller.remote, station::Id::try_from("KZ2X-1").unwrap());
     assert_eq!(far_end.heard, Vec::<bytes::Bytes>::new());
 }
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn read_proc_ax25_route_and_get_call_read_packetds_neighbors_and_the_users_association() {
+    let near = support::Lsockemud::associated();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        support::neighbor_added(&near.packetd, "KZ2Z", &["RELAY"]).await;
+        support::neighbor_added(&near.packetd, "KZ2Y", &[]).await;
+    });
+
+    let output = ran(&near, "proc_routes");
+    let uid = rustix::process::getuid().as_raw();
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!(
+            "/proc/net/ax25_route: callsign  dev  mode digipeaters\n\
+             /proc/net/ax25_route: KZ2Y-0    ax0     *\n\
+             /proc/net/ax25_route: KZ2Z-0    ax0     * RELAY-0\n\
+             read_proc_ax25_route call=KZ2Y-0 dev=ax0 cnt=0 t=0\n\
+             read_proc_ax25_route call=KZ2Z-0 dev=ax0 cnt=0 t=0\n\
+             /proc/net/ax25_calls: Policy: 0\n\
+             /proc/net/ax25_calls: {uid:>6} KZ2X-7\n\
+             get_call(own)=KZ2X-7\n\
+             get_call(other)=(null)\n"
+        )
+    );
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+}

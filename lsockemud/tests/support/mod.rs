@@ -25,6 +25,7 @@ use urf::types::netrom::routing::Quality;
 use urf::types::{port, station};
 use urf::wire::calls::{Ax25, Bind, Cause, Netrom as NetromCalls, Rose as RoseCalls};
 use urf::wire::monitor::{self, Ax25Filter, Direction, Event, Watch, Watched};
+use urf::wire::station::Neighbor;
 use urf::wire::{Settings, ax25, netrom, rose};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
@@ -71,6 +72,14 @@ impl Lsockemud {
     pub fn node() -> Self {
         let started = Self::start_as(|station| station.block(&Netrom::every(1).kdl()), "");
         std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
+        started.remove_ports_file("rsports");
+        started
+    }
+
+    pub fn associated() -> Self {
+        let user = format!("user {} \"{ROSE_USER}\"\n", rustix::process::getuid().as_raw());
+        let started = Self::start_as(|station| station, &user);
+        started.remove_ports_file("nrports");
         started.remove_ports_file("rsports");
         started
     }
@@ -130,6 +139,20 @@ impl Lsockemud {
         std::fs::write(etc_ax25.join("axports"), AXPORTS).unwrap();
         Self { lsockemud, packetd, ether, socket, libax25, bins, dir }
     }
+}
+
+pub async fn neighbor_added(at: &Packetd, address: &str, via: &[&str]) {
+    let client = client(&at.sessions.url()).await;
+    let via = via.iter().map(|&digipeater| id(digipeater)).collect();
+    let neighbor = Neighbor {
+        port: port::Name::parse("vhf").unwrap(),
+        address: id(address),
+        via: ax25::Path::new(via).unwrap(),
+        mode: None,
+        netrom: None,
+        rose: None,
+    };
+    client.neighbor_add(neighbor).await.unwrap_or_else(|why| panic!("{address}: {why}"));
 }
 
 pub fn librax25() -> PathBuf {
