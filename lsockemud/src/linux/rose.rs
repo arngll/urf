@@ -109,7 +109,7 @@ pub(crate) enum CircuitState {
 pub(crate) enum Ioctl {
     GetCause,
     SetCause(Cause),
-    SetL2Call,
+    SetL2Call(Slot),
     Accept,
     GetL2Call,
 }
@@ -321,7 +321,10 @@ impl Ioctl {
                 let [cause, diagnostic] = argument.try_into().map_err(|_| Errno::INVAL)?;
                 Ok(Self::SetCause(Cause { cause, diagnostic }))
             }
-            SIOCRSSL2CALL => Ok(Self::SetL2Call),
+            SIOCRSSL2CALL => {
+                let callsign = argument.try_into().map_err(|_| Errno::INVAL)?;
+                ax25::slot(callsign).map(Self::SetL2Call)
+            }
             SIOCRSACCEPT => Ok(Self::Accept),
             SIOCRSGL2CALL => Ok(Self::GetL2Call),
             _ => Err(Errno::INVAL),

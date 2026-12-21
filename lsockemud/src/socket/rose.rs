@@ -15,6 +15,7 @@ use urf::wire::{Conflict, Settings};
 
 use crate::config::{self, Address};
 use crate::interfaces::Interfaces;
+use crate::linux::ax25::Slot;
 use crate::linux::proc::{NeighborNumbers, RoseSocket};
 use crate::linux::rose::{
     self, Circuit, CircuitState, Defer, Ioctl, Qbitincl, SOL_ROSE, Sockaddr, Sockopt, SockoptName,
@@ -81,6 +82,12 @@ enum Stage {
 
 type State = seqpacket::State<Sockaddr>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum L2Call {
+    Get,
+    Set(station::Id),
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Options {
     circuit: BTreeMap<SockoptName, Circuit>,
@@ -123,13 +130,13 @@ impl socket::State for Seqpacket {
     type Protocol = Rose;
     type Hold = Hold;
     type Status = Never;
-    type Identity = ();
+    type Identity = L2Call;
 
     fn decide(
         &mut self,
         call: Call,
         association: Option<station::Id>,
-        _: Privilege,
+        privilege: Privilege,
         interfaces: &Interfaces,
     ) -> Decision<Self> {
         match call {
@@ -145,7 +152,7 @@ impl socket::State for Seqpacket {
                 Decision::Reply(replied(self.getsockopt(level, name, length)))
             }
             Call::Listen { backlog } => self.listen(Backlog::new(backlog)),
-            Call::Ioctl { request, argument } => self.ioctl(request, &argument),
+            Call::Ioctl { request, argument } => self.ioctl(request, &argument, privilege),
             Call::Shutdown { .. } | Call::SendTo { .. } => refuse(Errno::OPNOTSUPP),
         }
     }
@@ -225,8 +232,13 @@ impl socket::State for Seqpacket {
         match asked {}
     }
 
-    fn identity_info(&self, (): (), identity: &Identity) -> Reply {
-        done(l2call(identity.rose.as_ref().map(|node| node.ax25)).to_vec())
+    fn identity_info(&self, asked: L2Call, identity: &Identity) -> Reply {
+        let node = identity.rose.as_ref().map(|node| node.ax25);
+        match asked {
+            L2Call::Get => done(l2call(node).to_vec()),
+            L2Call::Set(call) if node == Some(call) => done(Vec::new()),
+            L2Call::Set(_) => failed(Errno::PERM),
+        }
     }
 
     fn connect_failed(why: &packet::NotConnected<Rose>) -> Errno {
@@ -395,7 +407,7 @@ impl Seqpacket {
         }
     }
 
-    fn ioctl(&mut self, request: u64, argument: &[u8]) -> Decision<Self> {
+    fn ioctl(&mut self, request: u64, argument: &[u8], privilege: Privilege) -> Decision<Self> {
         let ioctl = match Ioctl::read(request, argument) {
             Ok(ioctl) => ioctl,
             Err(errno) => return refuse(errno),
@@ -407,8 +419,11 @@ impl Seqpacket {
                 Decision::Reply(done(Vec::new()))
             }
             Ioctl::Accept => self.accept(),
-            Ioctl::GetL2Call => Decision::Ask(Ask::Identity(())),
-            Ioctl::SetL2Call => refuse(Errno::PERM),
+            Ioctl::GetL2Call => Decision::Ask(Ask::Identity(L2Call::Get)),
+            Ioctl::SetL2Call(Slot::Address(call)) if privilege == Privilege::Privileged => {
+                Decision::Ask(Ask::Identity(L2Call::Set(call)))
+            }
+            Ioctl::SetL2Call(_) => refuse(Errno::PERM),
         }
     }
 

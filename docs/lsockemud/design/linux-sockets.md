@@ -660,6 +660,7 @@ digipeaters, in `sockaddr_rose` or `full_sockaddr_rose`.
 | `SIOCRSGCAUSE`, `SIOCRSSCAUSE` | The socket's cause and diagnostic, read and set: those its last refused call was cleared with, or those set, which its own clear carries |
 | `SIOCRSACCEPT` | Answers the call a socket accepted under `ROSE_DEFER` still holds ringing; 0 and nothing done on any other socket |
 | `SIOCRSGL2CALL` | The callsign of the station's ROSE node, from packetd's identity, asked each time; seven octets of zero when the identity names no ROSE node, as the kernel's read before one was set |
+| `SIOCRSSL2CALL` | Succeeds and changes nothing when the callsign is the one `SIOCRSGL2CALL` gives and the caller is the superuser or lsockemud's own user.  Any other callsign, the null callsign, a station with no ROSE node or another caller is `EPERM`, the kernel's answer to a caller without `CAP_NET_ADMIN` |
 
 With `ROSE_DEFER` set on a listening socket, lsockemud does not answer
 a call when it rings.  It hands the socket to `accept` with the call
@@ -1194,8 +1195,10 @@ family, and is the same code for each.
   finishes the socket.  The kernel waited for `SIOCRSACCEPT` as long as
   the caller did.
 * `ROSE_HOLDBACK` is taken and read back and changes nothing.
-* `SIOCRSSL2CALL` fails with `EPERM`: the station's ROSE callsign is
-  packetd's identity's.
+* `SIOCRSSL2CALL` succeeds only when it names the callsign packetd's
+  identity already gives the station's ROSE node, and then changes
+  nothing; any other callsign is refused with `EPERM`.  The kernel let
+  a privileged caller set any callsign, or clear it with the null one.
 * The cause and diagnostic an established ROSE circuit was cleared
   with cannot be read with `SIOCRSGCAUSE`, since the socket is
   finished once its circuit ends; the kernel kept them on the socket.
