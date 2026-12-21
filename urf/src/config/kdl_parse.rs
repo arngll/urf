@@ -318,12 +318,12 @@ fn parse_aprs_config(doc: &KdlDocument) -> Result<config::AprsConfig, ConfigErro
 /// read it; nothing said is nothing.
 fn hierarchical_address(
     doc: &KdlDocument,
-    four_char_continents: bool,
+    continents: crate::types::ha::Continents,
 ) -> Result<Option<crate::types::ha::Address>, ConfigError> {
     kdl_str(doc, "hierarchical_address")?
         .filter(|text| !text.is_empty())
         .map(|text| {
-            crate::types::ha::Address::of_route(&text, four_char_continents).ok_or_else(|| {
+            crate::types::ha::Address::of_route(&text, continents).ok_or_else(|| {
                 invalid(
                     "hierarchical_address",
                     &text,
@@ -334,8 +334,15 @@ fn hierarchical_address(
         .transpose()
 }
 
+fn parse_continents(doc: &KdlDocument) -> Result<crate::types::ha::Continents, ConfigError> {
+    Ok(match kdl_bool(doc, "four_char_continents")? {
+        Some(true) => crate::types::ha::Continents::FourLetter,
+        Some(false) | None => crate::types::ha::Continents::TwoLetter,
+    })
+}
+
 fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
-    let four_char_continents = kdl_bool(doc, "four_char_continents")?.unwrap_or(false);
+    let continents = parse_continents(doc)?;
     let listener = |name: &str| -> Result<Option<config::services::Bindings>, ConfigError> {
         match kdl_children(doc, name) {
             Some(d) => parse_tcp_bindings(d),
@@ -356,7 +363,7 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
             at: parse_lifetime_override_list(doc, "lifetime_at")?,
         },
         forward_remotes: kdl_collect_singular(doc, "forward_remote", |doc| {
-            parse_forward_remote_config(doc, four_char_continents)
+            parse_forward_remote_config(doc, continents)
         })?,
         filters: kdl_children(doc, "filters")
             .map(parse_mail_filter_config)
@@ -381,8 +388,21 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     if let Some(dir) = kdl_str(doc, "data_dir")? {
         cfg.data_dir = dir.into();
     }
-    set_bool!(doc, cfg, wp_enabled);
-    cfg.wp_broadcast_to = nodes_named(doc, "wp_broadcast_to")
+    cfg.wp = parse_wp(doc)?;
+    set_bool!(doc, cfg, srp);
+    cfg.hierarchical_address = hierarchical_address(doc, continents)?;
+    cfg.continents = continents;
+    set_bool!(doc, cfg, forward_personal_to_many);
+    set_bool!(doc, cfg, sys_messages_to_sysop);
+    if let Some(d) = kdl_children(doc, "abtp") {
+        cfg.abtp = Some(config::services::AbtpService { address: parse_address_block(d)? });
+    }
+    Ok(cfg)
+}
+
+fn parse_wp(doc: &KdlDocument) -> Result<Option<config::WpConfig>, ConfigError> {
+    let wp_enabled = kdl_bool(doc, "wp_enabled")?.unwrap_or(false);
+    let broadcast_to = nodes_named(doc, "wp_broadcast_to")
         .map(|node| {
             let value =
                 node.get(0).ok_or_else(|| invalid("wp_broadcast_to", "", "expected a value"))?;
@@ -391,15 +411,7 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
                 .map_err(|e: config::NotAnAddress| invalid("wp_broadcast_to", &text, e.to_string()))
         })
         .collect::<Result<_, _>>()?;
-    set_bool!(doc, cfg, srp);
-    cfg.hierarchical_address = hierarchical_address(doc, four_char_continents)?;
-    cfg.four_char_continents = four_char_continents;
-    set_bool!(doc, cfg, forward_personal_to_many);
-    set_bool!(doc, cfg, sys_messages_to_sysop);
-    if let Some(d) = kdl_children(doc, "abtp") {
-        cfg.abtp = Some(config::services::AbtpService { address: parse_address_block(d)? });
-    }
-    Ok(cfg)
+    Ok(wp_enabled.then_some(config::WpConfig { broadcast_to }))
 }
 
 fn parse_maint(node: &KdlNode) -> Result<config::MaintConfig, ConfigError> {
@@ -896,7 +908,7 @@ fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<config::AbtpPartner>, 
 
 fn parse_forward_remote_config(
     doc: &KdlDocument,
-    four_char_continents: bool,
+    continents: crate::types::ha::Continents,
 ) -> Result<ForwardRemoteConfig, ConfigError> {
     let id = kdl_station_id(doc, "id")?
         .ok_or_else(|| ConfigError::Missing("forward_remote.id".to_string()))?;
@@ -927,7 +939,7 @@ fn parse_forward_remote_config(
     if let Some(timeout) = kdl_duration(doc, "con_timeout")? {
         cfg.con_timeout = timeout;
     }
-    cfg.hierarchical_address = hierarchical_address(doc, four_char_continents)?;
+    cfg.hierarchical_address = hierarchical_address(doc, continents)?;
     cfg.fwd_times = kdl_string_list(doc, "fwd_times")?
         .iter()
         .map(|band| {

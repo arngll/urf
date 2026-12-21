@@ -9,6 +9,7 @@ use urf::config::ForwardRemoteConfig;
 use urf::store::profile;
 use urf::store::wp;
 use urf::types::ha::Address;
+use urf::types::ha::Continents;
 use urf::types::message;
 use urf::types::station;
 
@@ -16,7 +17,7 @@ use urf::types::station;
 pub struct Settings {
     pub local: Option<station::Id>,
     pub hierarchical_address: Option<Address>,
-    pub four_char_continents: bool,
+    pub continents: Continents,
     pub forward_personal_to_many: bool,
 }
 
@@ -47,8 +48,8 @@ impl Partner {
         if settings.local.as_ref() == Some(&id) {
             return None;
         }
-        let four = settings.four_char_continents;
-        let route = |text: &String| Address::of_route(text, four);
+        let continents = settings.continents;
+        let route = |text: &String| Address::of_route(text, continents);
         let bulletin_routes: Vec<Address> = config.ha_patterns.iter().filter_map(route).collect();
         let directed_routes: Vec<Address> = if config.ha_patterns_personal.is_empty() {
             bulletin_routes.clone()
@@ -119,7 +120,7 @@ pub trait History {
 pub struct Routes {
     partners: Vec<Partner>,
     here: Address,
-    four_char_continents: bool,
+    continents: Continents,
     to_every_best: bool,
 }
 
@@ -128,7 +129,7 @@ impl Routes {
         Self {
             partners: partners.iter().filter_map(|p| Partner::of(p, settings)).collect(),
             here: settings.hierarchical_address.clone().unwrap_or_else(Address::world),
-            four_char_continents: settings.four_char_continents,
+            continents: settings.continents,
             to_every_best: settings.forward_personal_to_many,
         }
     }
@@ -141,7 +142,7 @@ impl Routes {
         history: Option<&dyn History>,
     ) -> Vec<station::Id> {
         let message::Destination::Station { to, at } = &msg.dst else { return Vec::new() };
-        let area = at.as_deref().and_then(|at| Address::of_message(at, self.four_char_continents));
+        let area = at.as_deref().and_then(|at| Address::of_message(at, self.continents));
         let taken = self.decide(msg.msg_type, to, area.as_ref(), history);
         if !taken.is_empty() || at.is_some() || msg.msg_type == message::Type::Bulletin {
             return taken;
@@ -156,7 +157,7 @@ impl Routes {
         .into_iter()
         .flatten()
         .find_map(|home| {
-            let area = Address::of_message(&home, self.four_char_continents);
+            let area = Address::of_message(&home, self.continents);
             let taken = self.decide(msg.msg_type, to, area.as_ref(), history);
             (!taken.is_empty()).then_some(taken)
         })
@@ -639,14 +640,14 @@ mod tests {
 
     fn at_home(call: &str, hierarchical_address: &str) -> ForwardRemoteConfig {
         ForwardRemoteConfig {
-            hierarchical_address: Address::of_route(hierarchical_address, false),
+            hierarchical_address: Address::of_route(hierarchical_address, Continents::TwoLetter),
             ..make_partner(call)
         }
     }
 
     fn here(hierarchical_address: &str) -> Settings {
         Settings {
-            hierarchical_address: Address::of_route(hierarchical_address, false),
+            hierarchical_address: Address::of_route(hierarchical_address, Continents::TwoLetter),
             ..Settings::default()
         }
     }
@@ -888,7 +889,8 @@ mod tests {
                         at_calls: at.iter().map(|at| at.parse().unwrap()).collect(),
                         ha_patterns: bulletin.iter().map(|&a| a.to_owned()).collect(),
                         ha_patterns_personal: personal.iter().map(|&a| a.to_owned()).collect(),
-                        hierarchical_address: home.and_then(|h| Address::of_route(h, false)),
+                        hierarchical_address: home
+                            .and_then(|h| Address::of_route(h, Continents::TwoLetter)),
                         enabled: enabled || only,
                         personal_only: only && !enabled,
                         ..ForwardRemoteConfig::new(id)
@@ -900,12 +902,13 @@ mod tests {
             (
                 prop::option::of(station()),
                 prop::option::of(prop::sample::select(AREAS)),
-                any::<(bool, bool)>(),
+                prop::sample::select(vec![Continents::TwoLetter, Continents::FourLetter]),
+                any::<bool>(),
             )
-                .prop_map(|(local, here, (four, many))| Settings {
+                .prop_map(|(local, here, continents, many)| Settings {
                     local,
-                    hierarchical_address: here.and_then(|h| Address::of_route(h, four)),
-                    four_char_continents: four,
+                    hierarchical_address: here.and_then(|h| Address::of_route(h, continents)),
+                    continents,
                     forward_personal_to_many: many,
                 })
         }

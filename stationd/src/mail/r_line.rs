@@ -145,6 +145,7 @@ fn number<T: std::str::FromStr>(digits: &[u8]) -> Option<T> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    use urf::types::ha::Continents;
 
     fn at(text: &str) -> Timestamp {
         text.parse().unwrap()
@@ -248,7 +249,7 @@ mod tests {
     #[test]
     fn this_bbs_is_its_callsign_and_its_address() {
         let call = |text: &str| station::Callsign::new(text).unwrap();
-        let route = |text: &str| Address::of_route(text, false).unwrap();
+        let route = |text: &str| Address::of_route(text, Continents::TwoLetter).unwrap();
         assert_eq!(Bbs::of(&call("AB8PA"), None).0, "AB8PA");
         assert_eq!(Bbs::of(&call("GB7XXX"), Some(&route("GBR.EU"))).0, "GB7XXX.GBR.EU");
         assert_eq!(Bbs::of(&call("GB7XXX"), Some(&route("GB7XXX.GBR.EU"))).0, "GB7XXX.GBR.EU");

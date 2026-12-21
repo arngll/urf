@@ -8,6 +8,14 @@ pub(crate) mod tables;
 
 const WORLD: &str = "WW";
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Continents {
+    #[default]
+    TwoLetter,
+    /// Use 4-character continent codes in hierarchical address routing.
+    FourLetter,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Address {
     elements: Vec<String>,
@@ -21,22 +29,28 @@ enum Names {
     List,
 }
 
-fn names(area: &str, four_char_continents: bool) -> Names {
+fn names(area: &str, continents: Continents) -> Names {
     if area == WORLD || area == "WWW" {
         return Names::World;
     }
-    if let Some(continent) = continent_named(area, four_char_continents) {
+    if let Some(continent) = continent_named(area, continents) {
         return Names::Continent(continent);
     }
-    match tables::continent_of(area).and_then(|two| continent_named(two, four_char_continents)) {
+    match tables::continent_of(area).and_then(|two| continent_named(two, continents)) {
         Some(continent) => Names::Country(continent),
         None => Names::List,
     }
 }
 
-fn continent_named(area: &str, four_char_continents: bool) -> Option<String> {
+fn continent_named(area: &str, continents: Continents) -> Option<String> {
     tables::CONTINENTS.iter().find(|continent| continent.four == area || continent.two == area).map(
-        |continent| if four_char_continents { continent.four } else { continent.two }.to_owned(),
+        |continent| {
+            match continents {
+                Continents::TwoLetter => continent.two,
+                Continents::FourLetter => continent.four,
+            }
+            .to_owned()
+        },
     )
 }
 
@@ -52,10 +66,10 @@ impl Address {
         Self { elements: vec![WORLD.to_owned()], local: false }
     }
 
-    pub fn of_message(at: &str, four_char_continents: bool) -> Option<Self> {
+    pub fn of_message(at: &str, continents: Continents) -> Option<Self> {
         let mut said = areas(at);
         let last = said.pop()?;
-        let (widest, local) = match names(&last, four_char_continents) {
+        let (widest, local) = match names(&last, continents) {
             Names::World => (Vec::new(), false),
             Names::Continent(continent) => (vec![continent], false),
             Names::Country(continent) => (vec![continent, last], false),
@@ -64,10 +78,10 @@ impl Address {
         Some(Self::of(said, widest, local))
     }
 
-    pub fn of_route(text: &str, four_char_continents: bool) -> Option<Self> {
+    pub fn of_route(text: &str, continents: Continents) -> Option<Self> {
         let mut said = areas(text);
         let last = said.pop()?;
-        let widest = match names(&last, four_char_continents) {
+        let widest = match names(&last, continents) {
             Names::World => Vec::new(),
             Names::Continent(continent) => vec![continent],
             Names::Country(continent) => vec![continent, last],

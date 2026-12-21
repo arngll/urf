@@ -106,7 +106,7 @@ impl Forwarding {
                     local,
                     routing::Settings {
                         hierarchical_address: mail.hierarchical_address.clone(),
-                        four_char_continents: mail.four_char_continents,
+                        continents: mail.continents,
                         forward_personal_to_many: mail.forward_personal_to_many,
                         ..Default::default()
                     },

@@ -522,8 +522,8 @@ fn mail(mail: &MailConfig) -> KdlNode {
     let mut c = vec![value("data_dir", path(&mail.data_dir))];
     c.extend(mail.otp_keyphrase.as_deref().map(|k| value("otp_keyphrase", k)));
     c.extend(mail.operator.as_ref().map(|o| value("operator", o.to_string())));
-    c.push(value("wp_enabled", mail.wp_enabled));
-    c.extend(mail.wp_broadcast_to.iter().map(|to| value("wp_broadcast_to", to.to_string())));
+    c.push(value("wp_enabled", mail.wp.is_some()));
+    c.extend(mail.wp.iter().flat_map(wp_broadcast_to));
     c.push(value("srp", mail.srp));
     let lifetimes_of = &mail.lifetimes;
     c.push(integer("personal_lifetime_days", lifetimes_of.personal));
@@ -535,7 +535,7 @@ fn mail(mail: &MailConfig) -> KdlNode {
     c.extend(lifetimes("lifetime_to", &lifetimes_of.to));
     c.extend(lifetimes("lifetime_at", &lifetimes_of.at));
     c.extend(mail.hierarchical_address.as_ref().map(|a| value("hierarchical_address", route(a))));
-    c.push(value("four_char_continents", mail.four_char_continents));
+    c.push(value("four_char_continents", mail.continents == ha::Continents::FourLetter));
     c.push(value("forward_personal_to_many", mail.forward_personal_to_many));
     c.push(value("sys_messages_to_sysop", mail.sys_messages_to_sysop));
     c.extend(mail.forward_remotes.iter().map(forward_remote));
@@ -553,6 +553,10 @@ fn mail(mail: &MailConfig) -> KdlNode {
     c.extend(mail.beacon.as_ref().map(mail_beacon));
     c.extend(mail.abtp.as_ref().map(|abtp| block("abtp", addresses(&abtp.address))));
     block("bbs", c)
+}
+
+fn wp_broadcast_to(wp: &config::WpConfig) -> Vec<KdlNode> {
+    wp.broadcast_to.iter().map(|to| value("wp_broadcast_to", to.to_string())).collect()
 }
 
 fn listeners(listeners: &config::Listeners) -> Vec<KdlNode> {

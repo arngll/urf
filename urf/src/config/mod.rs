@@ -738,6 +738,12 @@ impl std::fmt::Display for WpAddress {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WpConfig {
+    /// Where the White Pages broadcast goes; nowhere when empty.
+    pub broadcast_to: Vec<WpAddress>,
+}
+
 /// BBS and mail subsystem configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailConfig {
@@ -750,17 +756,14 @@ pub struct MailConfig {
     /// OTP keyphrase for BBS AUTH command (`None` = OTP disabled).
     pub otp_keyphrase: Option<String>,
     /// Enable White Pages directory.
-    pub wp_enabled: bool,
-    /// Where the White Pages broadcast goes; nowhere when empty.
-    pub wp_broadcast_to: Vec<WpAddress>,
+    pub wp: Option<WpConfig>,
     pub lifetimes: Lifetimes,
     pub maint: Option<MaintConfig>,
     pub beacon: Option<MailBeaconConfig>,
     /// This station's own hierarchical address, which says what area a
     /// bulletin has reached.
     pub hierarchical_address: Option<crate::types::ha::Address>,
-    /// Use 4-character continent codes in hierarchical address routing.
-    pub four_char_continents: bool,
+    pub continents: crate::types::ha::Continents,
     /// Allow personal messages to be forwarded to multiple BBSes.
     pub forward_personal_to_many: bool,
     /// Send SYS-type messages to SYSOP callsign.
@@ -785,13 +788,12 @@ impl Default for MailConfig {
             srp: false,
             operator: None,
             otp_keyphrase: None,
-            wp_enabled: false,
-            wp_broadcast_to: Vec::new(),
+            wp: None,
             lifetimes: Lifetimes::default(),
             maint: None,
             beacon: None,
             hierarchical_address: None,
-            four_char_continents: false,
+            continents: crate::types::ha::Continents::TwoLetter,
             forward_personal_to_many: false,
             sys_messages_to_sysop: false,
             forward_remotes: Vec::new(),

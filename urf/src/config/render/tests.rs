@@ -123,10 +123,9 @@ fn any_duration() -> impl Strategy<Value = Duration> {
     (any::<u64>(), 0u32..1_000_000_000).prop_map(|(secs, nanos)| Duration::new(secs, nanos))
 }
 
-fn route(four_char_continents: bool) -> impl Strategy<Value = ha::Address> {
-    vec("[A-Za-z0-9]{1,6}", 1..5).prop_map(move |areas| {
-        ha::Address::of_route(&areas.join("."), four_char_continents).unwrap()
-    })
+fn route(continents: ha::Continents) -> impl Strategy<Value = ha::Address> {
+    vec("[A-Za-z0-9]{1,6}", 1..5)
+        .prop_map(move |areas| ha::Address::of_route(&areas.join("."), continents).unwrap())
 }
 
 fn params() -> impl Strategy<Value = argon2::Params> {
@@ -232,13 +231,13 @@ type ForwardTiming = (
     Vec<String>,
 );
 
-fn forward_timing(four_char_continents: bool) -> impl Strategy<Value = ForwardTiming> {
+fn forward_timing(continents: ha::Continents) -> impl Strategy<Value = ForwardTiming> {
     (
         option::of(nonzero(duration())),
         option::of(reverse_forwarding()),
         duration(),
         vec(time_band(), 0..2),
-        option::of(route(four_char_continents)),
+        option::of(route(continents)),
         texts(),
     )
 }
@@ -252,8 +251,8 @@ fn forward_flags() -> impl Strategy<Value = (usize, Forwarding, bool, bool)> {
     (any::<usize>(), forwarding, any::<bool>(), any::<bool>())
 }
 
-fn forward_remote(four_char_continents: bool) -> BoxedStrategy<ForwardRemoteConfig> {
-    (forward_calls(), forward_timing(four_char_continents), forward_flags())
+fn forward_remote(continents: ha::Continents) -> BoxedStrategy<ForwardRemoteConfig> {
+    (forward_calls(), forward_timing(continents), forward_flags())
         .prop_map(
             |(
                 (id, via, abtp, enabled, to_calls, at_calls, ha_patterns, ha_patterns_personal),
@@ -408,31 +407,33 @@ fn mail_beacon() -> impl Strategy<Value = cfg::MailBeaconConfig> {
     )
 }
 
+fn wp() -> impl Strategy<Value = cfg::WpConfig> {
+    vec(wp_address(), 0..2).prop_map(|broadcast_to| cfg::WpConfig { broadcast_to })
+}
+
 type MailSettings = (
     PathBuf,
     bool,
     Option<station::Id>,
     Option<String>,
-    bool,
-    Vec<cfg::WpAddress>,
+    Option<cfg::WpConfig>,
     cfg::Lifetimes,
     Option<cfg::MaintConfig>,
     Option<cfg::MailBeaconConfig>,
     Option<ha::Address>,
 );
 
-fn mail_settings(four_char_continents: bool) -> impl Strategy<Value = MailSettings> {
+fn mail_settings(continents: ha::Continents) -> impl Strategy<Value = MailSettings> {
     (
         path(),
         any::<bool>(),
         option::of(station::testing::any_id()),
         option::of(text()),
-        any::<bool>(),
-        vec(wp_address(), 0..2),
+        option::of(wp()),
         lifetimes(),
         option::of(maint()),
         option::of(mail_beacon()),
-        option::of(route(four_char_continents)),
+        option::of(route(continents)),
     )
 }
 
@@ -447,11 +448,11 @@ type MailRest = (
     Option<Vec<Address>>,
 );
 
-fn mail_rest(four_char_continents: bool) -> impl Strategy<Value = MailRest> {
+fn mail_rest(continents: ha::Continents) -> impl Strategy<Value = MailRest> {
     (
         any::<bool>(),
         any::<bool>(),
-        vec(forward_remote(four_char_continents), 0..2),
+        vec(forward_remote(continents), 0..2),
         filters(),
         (any::<bool>(), duration()),
         addresses(),
@@ -461,17 +462,16 @@ fn mail_rest(four_char_continents: bool) -> impl Strategy<Value = MailRest> {
 }
 
 fn mail() -> BoxedStrategy<MailConfig> {
-    any::<bool>()
-        .prop_flat_map(|four_char_continents| {
-            (mail_settings(four_char_continents), mail_rest(four_char_continents)).prop_map(
+    prop::sample::select(vec![ha::Continents::TwoLetter, ha::Continents::FourLetter])
+        .prop_flat_map(|continents| {
+            (mail_settings(continents), mail_rest(continents)).prop_map(
                 move |(
                     (
                         data_dir,
                         srp,
                         operator,
                         otp_keyphrase,
-                        wp_enabled,
-                        wp_broadcast_to,
+                        wp,
                         lifetimes,
                         maint,
                         beacon,
@@ -492,13 +492,12 @@ fn mail() -> BoxedStrategy<MailConfig> {
                     srp,
                     operator,
                     otp_keyphrase,
-                    wp_enabled,
-                    wp_broadcast_to,
+                    wp,
                     lifetimes,
                     maint,
                     beacon,
                     hierarchical_address,
-                    four_char_continents,
+                    continents,
                     forward_personal_to_many,
                     sys_messages_to_sysop,
                     forward_remotes,

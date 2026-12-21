@@ -57,8 +57,7 @@ pub struct Setup {
     pub maint_interval: Option<Duration>,
     pub packet: Arc<urf::packetd::Protocol>,
     pub my_id: station::Id,
-    pub wp_enabled: bool,
-    pub wp_broadcast_to: Vec<config::WpAddress>,
+    pub wp_config: Option<config::WpConfig>,
     pub rng: rand::rngs::StdRng,
 }
 
@@ -80,8 +79,7 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> urf::mail:
         maint_interval,
         packet,
         my_id,
-        wp_enabled,
-        wp_broadcast_to,
+        wp_config,
         rng,
     } = setup;
     let urf::store::Stores { messages, profiles, wp, hadr, mheard: _ } = stores;
@@ -94,13 +92,12 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> urf::mail:
         messages,
         profiles,
         wp,
-        wp_enabled,
+        wp_config,
         hadr,
         autofwd,
         packet,
         my_id,
         handle: handle.clone(),
-        wp_broadcast_to,
         sessions: std::collections::HashMap::new(),
         rng,
     };
@@ -115,13 +112,12 @@ struct ForwardTask {
     messages: message_store::Handle,
     profiles: profile::Handle,
     wp: wp::Handle,
-    wp_enabled: bool,
+    wp_config: Option<config::WpConfig>,
     hadr: hadr::Handle,
     autofwd: AutofwdConfig,
     packet: Arc<urf::packetd::Protocol>,
     my_id: station::Id,
     handle: urf::mail::forward::Handle,
-    wp_broadcast_to: Vec<config::WpAddress>,
     sessions: std::collections::HashMap<station::Id, tokio::task::JoinHandle<()>>,
     rng: rand::rngs::StdRng,
 }
@@ -201,7 +197,10 @@ impl ForwardTask {
     }
 
     fn broadcast_white_pages(&mut self, now: Timestamp) {
-        if !self.wp_enabled || self.wp_broadcast_to.is_empty() {
+        let Some(wp_config) = &self.wp_config else {
+            return;
+        };
+        if wp_config.broadcast_to.is_empty() {
             return;
         }
         let body = match self.wp.create_wp_broadcast(logic::BROADCAST_AGE, now) {
@@ -213,7 +212,7 @@ impl ForwardTask {
             }
         };
         let mut created = Vec::new();
-        for to in &self.wp_broadcast_to {
+        for to in &wp_config.broadcast_to {
             let (header, text) = logic::broadcast_message(&self.my_id, to, &body, now);
             match self.messages.create_message(header, &text) {
                 Ok(id) => {
@@ -323,7 +322,7 @@ impl ForwardTask {
             return;
         };
         update_wp_from_message(&self.wp, from, body, self.forwarding.horizon(), now);
-        if self.wp_enabled && to.is("WP") {
+        if self.wp_config.is_some() && to.is("WP") {
             take_wp_updates(&self.wp, body, now);
         }
     }
@@ -668,8 +667,7 @@ mod tests {
                 maint_interval: None,
                 packet: Arc::new(urf::test_util::Double::routing(tables).protocol()),
                 my_id: station::Id::parse("N7LEM").unwrap(),
-                wp_enabled: false,
-                wp_broadcast_to: Vec::new(),
+                wp_config: None,
                 rng: rand::SeedableRng::seed_from_u64(0),
             },
             cancel.clone(),
@@ -728,8 +726,7 @@ mod tests {
                 maint_interval: None,
                 packet,
                 my_id,
-                wp_enabled: false,
-                wp_broadcast_to: Vec::new(),
+                wp_config: None,
                 rng: rand::SeedableRng::seed_from_u64(0),
             },
             cancel,
@@ -836,8 +833,7 @@ mod tests {
                 maint_interval: None,
                 packet: Arc::new(urf::test_util::Double::answering(calls_tx).protocol()),
                 my_id: station::Id::parse("N7LEM").unwrap(),
-                wp_enabled: false,
-                wp_broadcast_to: Vec::new(),
+                wp_config: None,
                 rng: rand::SeedableRng::seed_from_u64(0),
             },
             cancel.clone(),
@@ -1391,8 +1387,9 @@ mod tests {
                 maint_interval: None,
                 packet: Arc::new(urf::packetd::Protocol::none()),
                 my_id: station::Id::parse("N7LEM").unwrap(),
-                wp_enabled,
-                wp_broadcast_to: vec!["WP@W1AW".parse().unwrap(), "WP@VK2DOT".parse().unwrap()],
+                wp_config: wp_enabled.then_some(config::WpConfig {
+                    broadcast_to: vec!["WP@W1AW".parse().unwrap(), "WP@VK2DOT".parse().unwrap()],
+                }),
                 rng: rand::SeedableRng::seed_from_u64(0),
             },
             cancel.clone(),

@@ -253,7 +253,10 @@ fn a_forwarded_body_starts_with_this_bbss_r_line_and_its_size_counts_it() {
         vec![make_partner("W1AW", 60)],
         id("AB8PA"),
         routing::Settings {
-            hierarchical_address: urf::types::ha::Address::of_route("AB8PA.MI.USA.NA", false),
+            hierarchical_address: urf::types::ha::Address::of_route(
+                "AB8PA.MI.USA.NA",
+                urf::types::ha::Continents::TwoLetter,
+            ),
             ..Default::default()
         },
     );
