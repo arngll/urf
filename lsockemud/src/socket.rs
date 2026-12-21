@@ -110,6 +110,7 @@ pub(crate) trait Seqpacket: Sized {
     fn bound(&mut self, hold: Self::Hold) -> Reply;
     fn connected(&mut self) -> ConnectOutcome;
     fn failed(&mut self, errno: Errno) -> ConnectOutcome;
+    fn abandoned(&mut self);
     fn reading(&self) -> Reading;
     fn written(&self, packet: Bytes) -> Written<Qualified<Self>>;
     fn received(&self, packet: Bytes) -> Bytes;

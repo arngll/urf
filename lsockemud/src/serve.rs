@@ -20,7 +20,7 @@ use urf::retry::Backoff;
 use crate::files::Files;
 use crate::interfaces::{Interface, Interfaces, Mtus, Ports};
 use crate::linux::{self, Ifreq, Ioctl};
-use crate::pair::{Cookie, End, Message, Received};
+use crate::pair::{Cookie, End, Incoming, Message, Received};
 use crate::socket::{Handle, Host, Privilege, Socket, Table};
 
 const BACKLOG: i32 = 64;
@@ -140,9 +140,19 @@ impl Service {
             }
         };
         let Message { data, attached } = message;
-        let (kind, Response { reply, attached }) = match Request::read(&data) {
-            Ok(request) => (<&str>::from(&request), self.respond(request, attached, uid).await),
-            Err(_) => ("unreadable", Response::failed(Errno::PROTO)),
+        let asker = &connection.end.incoming;
+        let (kind, response) = match Request::read(&data) {
+            Ok(request) => {
+                (<&str>::from(&request), self.respond(request, attached, uid, asker).await)
+            }
+            Err(_) => ("unreadable", Some(Response::failed(Errno::PROTO))),
+        };
+        let Some(Response { reply, attached }) = response else {
+            tracing::debug!(
+                "uid {}: closed its connection before the reply to its {kind} request",
+                uid.as_raw()
+            );
+            return;
         };
         let attached = attached.as_ref().map(AsFd::as_fd);
         if let Err(why) = connection.end.outgoing.send(&reply.write(), attached).await {
@@ -150,8 +160,14 @@ impl Service {
         }
     }
 
-    async fn respond(&self, request: Request, attached: Option<OwnedFd>, uid: Uid) -> Response {
-        match request {
+    async fn respond(
+        &self,
+        request: Request,
+        attached: Option<OwnedFd>,
+        uid: Uid,
+        asker: &Incoming,
+    ) -> Option<Response> {
+        let response = match request {
             Request::Socket { domain, kind, protocol } => self.create(domain, kind, protocol).await,
             Request::Open { path } => match self.files.open(&path).await {
                 Ok(file) => Response::attaching(file),
@@ -163,8 +179,11 @@ impl Service {
             Request::EmptyRead { peeked, entered } => {
                 Response::replied(self.empty_read(peeked, entered, attached).await)
             }
-            Request::Call(call) => Response::replied(self.forward_call(call, attached, uid).await),
-        }
+            Request::Call(call) => {
+                return self.forward_call(call, attached, uid, asker).await.map(Response::replied);
+            }
+        };
+        Some(response)
     }
 
     async fn create(&self, domain: i32, kind: i32, protocol: i32) -> Response {
@@ -233,12 +252,24 @@ impl Service {
         }
     }
 
-    async fn forward_call(&self, call: Call, attached: Option<OwnedFd>, uid: Uid) -> Reply {
+    async fn forward_call(
+        &self,
+        call: Call,
+        attached: Option<OwnedFd>,
+        uid: Uid,
+        asker: &Incoming,
+    ) -> Option<Reply> {
         let handle = match self.presented(attached).await {
             Ok(handle) => handle,
-            Err(errno) => return Reply::failed(errno),
+            Err(errno) => return Some(Reply::failed(errno)),
         };
-        handle.ask(call, uid).await.unwrap_or_else(|| Reply::failed(Errno::NOTCONN))
+        let Some(replied) = handle.ask(call, uid).await else {
+            return Some(Reply::failed(Errno::NOTCONN));
+        };
+        tokio::select! {
+            reply = replied => Some(reply.unwrap_or_else(|_| Reply::failed(Errno::NOTCONN))),
+            Ok(()) = asker.closed() => None,
+        }
     }
 
     async fn empty_read(

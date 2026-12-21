@@ -219,6 +219,12 @@ impl socket::Seqpacket for Seqpacket {
         }
     }
 
+    fn abandoned(&mut self) {
+        if let Binding::Bound(Bound { stage: Stage::Plain(state), .. }) = &mut self.binding {
+            state.abandoned();
+        }
+    }
+
     fn reading(&self) -> Reading {
         match &self.binding {
             Binding::Bound(Bound { stage: Stage::Plain(state), .. }) => state.reading(),

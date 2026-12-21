@@ -293,8 +293,13 @@ and `SO_ACCEPTCONN`.
 **`connect` on a blocking socket.**  The request is the same, and the
 reply comes when the call has connected or failed, so the program
 waits in `connect` as it did.  A signal that interrupts the wait
-returns `EINTR`, and the call goes on; a second `connect` returns
-what the kernel returned in each state.  lsockemud keeps no copy of
+returns `EINTR`, and the call goes on.  lsockemud learns that the
+program has stopped waiting when the connection the reply was to come
+on closes before the reply is sent, and it then goes on placing the
+call as it does for a non-blocking `connect`: a second `connect`
+returns what the kernel returned in each state, 0 once the call has
+connected, and `ECONNREFUSED` once it has failed, with the call's
+error left for `getsockopt(SO_ERROR)`.  lsockemud keeps no copy of
 the socket that came with the request once it has read its cookie, so
 a program that closes the socket while it waits, or dies, ends the
 call as any other close does.
@@ -1378,9 +1383,6 @@ family, and is the same code for each.
   reads as the kernel's own default, where the kernel read the value
   its device was configured with, since the port's values are
   packetd's.
-* A blocking `connect` whose wait a signal interrupted, and whose call
-  then connected, is connected: a second `connect` fails with
-  `EISCONN`, where the kernel returned 0 once before that.
 * `AX25_T1`, `AX25_T2` and `AX25_T3`, `NETROM_T1`, `NETROM_T2` and
   `NETROM_T4`, and `ROSE_T1`, `ROSE_T2`, `ROSE_T3` and
   `ROSE_HOLDBACK`, take any number of seconds from 1, and

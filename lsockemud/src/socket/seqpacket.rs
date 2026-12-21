@@ -20,6 +20,7 @@ pub(crate) enum State<P> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConnectReply {
     Waiting,
+    Abandoned,
     FillRequested,
     Filled { count: u32 },
 }
@@ -73,6 +74,10 @@ impl<P: Clone> State<P> {
                 *self = Self::Connected { peer };
                 ConnectOutcome::Reply(Reply::done(Vec::new()))
             }
+            Self::Connecting { peer, reply: ConnectReply::Abandoned } => {
+                *self = Self::Established { peer, filler: Filler::Discarded };
+                ConnectOutcome::Nothing
+            }
             Self::Connecting { peer, reply: ConnectReply::FillRequested } => {
                 *self = Self::Established { peer, filler: Filler::Awaited };
                 ConnectOutcome::Nothing
@@ -99,6 +104,11 @@ impl<P: Clone> State<P> {
                 *error = None;
                 ConnectOutcome::Reply(Reply::failed(errno))
             }
+            Self::Connecting { reply: ConnectReply::Abandoned, .. } => {
+                *self = Self::Refused { filler: Filler::Discarded };
+                *error = Some(errno);
+                ConnectOutcome::Nothing
+            }
             Self::Connecting { reply: ConnectReply::FillRequested, .. } => {
                 *self = Self::Refused { filler: Filler::Awaited };
                 *error = Some(errno);
@@ -118,6 +128,12 @@ impl<P: Clone> State<P> {
                 *self = unchanged;
                 ConnectOutcome::Nothing
             }
+        }
+    }
+
+    pub(crate) fn abandoned(&mut self) {
+        if let Self::Connecting { reply: reply @ ConnectReply::Waiting, .. } = self {
+            *reply = ConnectReply::Abandoned;
         }
     }
 

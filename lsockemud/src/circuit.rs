@@ -304,6 +304,7 @@ where
         match self.dial(place).await {
             Ok(dialing) => self.phase = Phase::Placing(Placing { dialing, waiting }),
             Err(errno) => {
+                let waiting = self.still_waiting(waiting);
                 let outcome = self.state.failed(errno);
                 self.complete_connect(outcome, waiting).await;
             }
@@ -318,6 +319,7 @@ where
 
     async fn connected(&mut self, circuit: Circuit<S::Protocol>) {
         let waiting = self.phase.waiting();
+        let waiting = self.still_waiting(waiting);
         self.phase = Phase::Connected(Carried::new(self.cookie, circuit));
         let outcome = self.state.connected();
         self.complete_connect(outcome, waiting).await;
@@ -325,6 +327,7 @@ where
 
     async fn failed(&mut self, why: &NotConnected<S::Protocol>) {
         let waiting = self.phase.waiting();
+        let waiting = self.still_waiting(waiting);
         self.phase = Phase::Idle;
         let outcome = self.state.not_connected(why);
         self.complete_connect(outcome, waiting).await;
@@ -434,6 +437,19 @@ where
             }
             ConnectOutcome::DiscardFiller { count } => self.discard(count).await,
             ConnectOutcome::Nothing => {}
+        }
+    }
+
+    fn still_waiting(
+        &mut self,
+        waiting: Option<oneshot::Sender<Reply>>,
+    ) -> Option<oneshot::Sender<Reply>> {
+        match waiting {
+            Some(waiting) if waiting.is_closed() => {
+                self.state.abandoned();
+                None
+            }
+            waiting => waiting,
         }
     }
 

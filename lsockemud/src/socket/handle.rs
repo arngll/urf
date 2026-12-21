@@ -115,10 +115,10 @@ impl Handle {
         Self { requests, family }
     }
 
-    pub(crate) async fn ask(&self, call: Call, uid: Uid) -> Option<Reply> {
+    pub(crate) async fn ask(&self, call: Call, uid: Uid) -> Option<oneshot::Receiver<Reply>> {
         let (reply, replied) = oneshot::channel();
         self.requests.send(Command::Call(Asking { call, uid, reply })).await.ok()?;
-        replied.await.ok()
+        Some(replied)
     }
 
     pub(crate) async fn empty_read(&self, peeked: bool, entered: Monotonic) -> Option<Reply> {

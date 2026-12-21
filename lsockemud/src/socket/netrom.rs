@@ -193,6 +193,12 @@ impl socket::Seqpacket for Seqpacket {
         bound.state.failed(errno, &mut self.error)
     }
 
+    fn abandoned(&mut self) {
+        if let Binding::Bound(bound) = &mut self.binding {
+            bound.state.abandoned();
+        }
+    }
+
     fn reading(&self) -> Reading {
         let Binding::Bound(bound) = &self.binding else { return Reading::Nothing };
         bound.state.reading()
