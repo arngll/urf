@@ -13,13 +13,18 @@ built for them.
 
 ### Peers no live test covers
 
-`tools/interop.sh` runs packetd against LinBPQ and JNOS2.  Nothing runs
-it against Direwolf's link layer or the Linux kernel's, so what
-the architecture says of those two is read from their source.  The one
-exception is a call placed by hand on 2026-12-21 to a kernel with the
-out-of-tree modules loaded, which answered packetd's XID with DM and
-its SABME with UA, as the source says it would.  Live tests against
-that kernel are urf-ln5.19.13, and against Direwolf urf-73c.1.
+`tools/interop.sh` runs packetd against LinBPQ, JNOS2 and, since
+2026-12-21, the Linux kernel's AX.25, NET/ROM and ROSE: the out-of-tree
+modules in a QEMU guest, linked to packetd over AXUDP
+(`packetd/tests/linux`, urf-ln5.19.13).  Calls cross each way in each of
+the three protocols.  To a callsign with a listening socket the kernel
+leaves packetd's XID unanswered and the link comes up with SABM at
+modulo 8; to its NET/ROM node's callsign it answers the XID with DM and
+packetd's SABME with UA, at modulo 128.  The same tests reproduce the
+kernel's departures that
+[the errata](../design/linux-ax25-errata.md) lists.  Nothing runs
+packetd against Direwolf's link layer, so what the architecture says of
+Direwolf is read from its source; a live test is urf-73c.1.
 
 Direwolf is the gap that matters most.  Among the implementations that
 are not urf's own, Direwolf, the kernel and JNOS2 with VE4KLM's patch
@@ -37,7 +42,7 @@ the tests drive:
 - **INP3**, which LinBPQ also speaks.
 - **AX.25 data compression**, which LinBPQ also negotiates: no live
   test checks that a compressed batch crosses.
-- **ROSE** and **ARNGLL**.
+- **ARNGLL**.
 
 ### A TNC that sends an N(R) nobody can account for
 
