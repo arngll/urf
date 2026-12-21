@@ -17,7 +17,7 @@ use urf::wire::{self, Conflict, Settings};
 use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::netrom::{self, SOL_NETROM, Sockaddr, Sockopt, SockoptName};
-use crate::linux::{self, Backlog, Queue, SocketLength};
+use crate::linux::{Backlog, Queue, SocketLength};
 use crate::names::{self, Take};
 use crate::socket::seqpacket::{self, Mode, Restart, SocketLevel};
 use crate::socket::{
@@ -103,10 +103,6 @@ impl names::Protocol for Netrom {
             advertise: advertise.into_iter().collect(),
         };
         Bind { name, backlog: None, answer_time: None }
-    }
-
-    fn error(why: &packet::Error) -> Errno {
-        linux::error(why)
     }
 
     fn takes(never: &Never, _: &Received) -> Take {

@@ -10,7 +10,8 @@ use tokio::sync::{mpsc, oneshot};
 use urf::packet::{self, Calls, Circuit, Closed, Dialing, NotConnected, Rung, Step, Writer};
 use urf::wire::calls;
 
-use crate::names::{self, Lease, Protocol as _, Rings};
+use crate::linux;
+use crate::names::{self, Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
 use crate::socket::{
     self, Answer, Asking, Decision, Host, Owed, Place, Privilege, Rang, Reading, State, Table,
@@ -214,7 +215,7 @@ where
     async fn dial(&mut self, place: Place<S::Protocol>) -> Result<Dialing<S::Protocol>, Errno> {
         let Place { from, dial } = place;
         self.names.hold_only(&mut self.lease, from.clone()).await?;
-        self.names.dial(from, dial).await.map_err(|why| S::Protocol::error(&why))
+        self.names.dial(from, dial).await.map_err(|why| linux::error(&why))
     }
 
     async fn connected(&mut self, circuit: Circuit<S::Protocol>) {
@@ -235,7 +236,7 @@ where
         let Link::Connected(carried) = &self.link else { return failed(Errno::NOTCONN) };
         match carried.circuit.status().await {
             Ok(status) => self.state.circuit_info(asked, &status),
-            Err(why) => failed(S::Protocol::error(&why)),
+            Err(why) => failed(linux::error(&why)),
         }
     }
 

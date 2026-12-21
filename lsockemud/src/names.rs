@@ -11,6 +11,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 use urf::packet::{self, Calls, Dialing, Gone, Rung};
 use urf::wire::calls::{self, Bind};
 
+use crate::linux;
+
 mod endpoint;
 
 pub(crate) trait Protocol: Calls {
@@ -18,7 +20,6 @@ pub(crate) trait Protocol: Calls {
     type Receiving: fmt::Debug + Clone + Send + Sync + 'static;
 
     fn bind(name: &Self::Key) -> Bind<Self>;
-    fn error(why: &packet::Error) -> Errno;
     fn takes(receiving: &Self::Receiving, packet: &Self::Packet) -> Take;
 }
 
@@ -305,7 +306,7 @@ impl<P: Protocol> Names<P> {
         }
         let Some(packetd) = self.packetd.borrow().clone() else { return Err(Errno::NETDOWN) };
         let endpoint = packetd.bind::<P>(<P as Protocol>::bind(&name)).await;
-        let endpoint = endpoint.map_err(|why| P::error(&why))?;
+        let endpoint = endpoint.map_err(|why| linux::error(&why))?;
         tracing::debug!("{name} held at packetd");
         self.held.bound(name, endpoint::Handle::start(endpoint));
         Ok(())

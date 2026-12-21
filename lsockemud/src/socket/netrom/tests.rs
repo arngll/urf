@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use packet_api::v1::ErrorReason;
 use rax25_wire::{Call, Reply};
 use rustix::io::Errno;
 use urf::packet;
@@ -15,7 +14,7 @@ use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls::{Bind, Cause};
 use urf::wire::link::{Link as Medium, Medium as Wire};
 use urf::wire::netrom::{self as wire, Address, Advertisement, Called, Caller, Dial, Setting};
-use urf::wire::{Bounded, Local, Settings, status};
+use urf::wire::{Bounded, Local, Settings};
 
 use super::*;
 use crate::config::Config;
@@ -659,12 +658,6 @@ fn a_name_is_bound_at_packetd_as_a_station_advertising_its_alias_at_quality_255(
         answer_time: None,
     };
     assert_eq!(Netrom::bind(&user("N0CALL-7")), expected);
-}
-
-#[test]
-fn a_name_packetd_refuses_is_eaddrinuse() {
-    let refused = packet::Error::Refused(status::refused(ErrorReason::AliasInUse, "in use"));
-    assert_eq!(Netrom::error(&refused), Errno::ADDRINUSE);
 }
 
 #[test]
