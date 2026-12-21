@@ -52,8 +52,9 @@ fn neighbor(neighbor: &Neighbor) -> String {
     if let Some(netrom) = neighbor.netrom {
         out.push_str(&netrom_settings(netrom));
     }
-    if neighbor.rose.is_some_and(|rose| rose.linux) {
-        out.push_str(" linux-rose");
+    if !neighbor.options.is_empty() {
+        let options: Vec<String> = neighbor.options.iter().map(ToString::to_string).collect();
+        let _ = write!(out, " options {}", options.join(" "));
     }
     out
 }

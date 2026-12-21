@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use packet_api::v1::ErrorReason;
@@ -26,13 +26,13 @@ fn neighbor(
         via: Path::DIRECT,
         mode: None,
         netrom: None,
-        rose: None,
+        options: BTreeSet::new(),
     };
     let Some(configured) = configured else {
         return learned;
     };
-    let identity::Neighbor { at: _, via, mode, netrom, rose } = configured;
-    Neighbor { via: via.clone(), mode: *mode, netrom: *netrom, rose: *rose, ..learned }
+    let identity::Neighbor { at: _, via, mode, netrom, options } = configured;
+    Neighbor { via: via.clone(), mode: *mode, netrom: *netrom, options: options.clone(), ..learned }
 }
 
 fn status(
@@ -67,7 +67,7 @@ impl Service {
     }
 
     pub(super) fn add_neighbor(&self, neighbor: Neighbor) -> Result<(), Status> {
-        let Neighbor { port, address, via, mode, netrom, rose } = neighbor;
+        let Neighbor { port, address, via, mode, netrom, options } = neighbor;
         let at = self.neighbor_at(address, &port, "neighbor.port")?;
         let mac = self.0.switch.mac(at.port).ok_or_else(|| no_such_port("neighbor.port", &port))?;
         let offers = mac.described().offers;
@@ -76,7 +76,7 @@ impl Service {
             let malformed = Malformed::new("neighbor.mode", "the port does not offer it");
             return Err(refusal::field(ErrorReason::ModeNotOffered, &malformed));
         }
-        Ok(self.0.stack.add_neighbor(identity::Neighbor { at, via, mode, netrom, rose })?)
+        Ok(self.0.stack.add_neighbor(identity::Neighbor { at, via, mode, netrom, options })?)
     }
 
     async fn qualities(&self) -> Result<BTreeMap<Via<port::Num>, u8>, Status> {

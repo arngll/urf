@@ -26,10 +26,6 @@ message Route {
   string port = 4;
 }
 
-message NeighborSettings {
-  bool linux = 1;       // a Linux ROSE node: keep its link up, take 260-octet I fields
-}
-
 // The calling or called station: the X.121 address and the AX.25 one,
 // as a ROSE CALL REQUEST's facilities carry them.
 message Station {

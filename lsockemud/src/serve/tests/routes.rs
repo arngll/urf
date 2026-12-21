@@ -62,7 +62,14 @@ fn vhf() -> port::Name {
 
 fn neighbor(address: &str, via: &[&str]) -> Neighbor {
     let via = Digipeaters::new(via.iter().map(|hop| id(hop)).collect()).unwrap();
-    Neighbor { port: vhf(), address: id(address), via, mode: None, netrom: None, rose: None }
+    Neighbor {
+        port: vhf(),
+        address: id(address),
+        via,
+        mode: None,
+        netrom: None,
+        options: std::collections::BTreeSet::new(),
+    }
 }
 
 fn added(neighbor: Neighbor) -> v1::NeighborAddRequest {

@@ -112,15 +112,16 @@ neighbor "KZ2Y-5" {
 |---|---|---|
 | `drop-first-datagram-octet` | A1 | a datagram socket without `AX25_PIDINCL` loses the first octet of each frame from the neighbor, as the kernel lost it from every station |
 
-This is the design, and urf-ln5.24 is the work to build it.  Today R1's
-longer limit is a flag, `linux-rose`, on the neighbor's line, and the
-same flag keeps the neighbor's link up, which packetd is to do for
-every ROSE neighbor (see "A ROSE neighbor's link stays up" below).
-packetd segments on links where it has negotiated nothing (R2) and
-accepts a ROSE DATA packet of any length (R3) for every station, and
-does not carry INTERRUPT packets at all (R6).  lsockemud loses the
-datagram socket's first octet (A1) and sends each ROSE message as one
-packet (R3) for every program.  Each entry's last paragraph says what
+This is the design, and urf-ln5.24 is the work to build it.  packetd
+reads every option from the identity file, `packetctl` and packet.v1,
+and acts on `long-info-fields` (R1).  It keeps the link up only to a
+neighbor with that option, where it is to keep every ROSE neighbor's up
+(see "A ROSE neighbor's link stays up" below).  packetd segments on
+links where it has negotiated nothing (R2) and accepts a ROSE DATA
+packet of any length (R3) for every station, and does not carry
+INTERRUPT packets at all (R6).  lsockemud loses the datagram socket's
+first octet (A1) and sends each ROSE message as one packet (R3) for
+every program.  Each entry's last paragraph says what
 is true today.
 
 ## Sources
@@ -159,7 +160,7 @@ reproduced here.
 
 | # | What the kernel does | Measured against | What urf does |
 |---|---|---|---|
-| R1 | ROSE sends AX.25 information fields of up to 260 octets when N1 is 256 | AX.25 6.7.2.1, 4.3.3.7 | packetd accepts 260 from a neighbor declared to be a Linux ROSE node (urf-ln5.19.1) |
+| R1 | ROSE sends AX.25 information fields of up to 260 octets when N1 is 256 | AX.25 6.7.2.1, 4.3.3.7 | packetd accepts 260 from a neighbor with `long-info-fields` |
 | R2 | AX.25 segments without negotiating, and for ROSE into pieces longer than N1 | AX.25 6.6, C6 | packetd reassembles segments on any link |
 | R3 | ROSE sends each write as one DATA packet of any length and never sets the M bit | X.25 4.3.2, 4.3.4 | packetd accepts a DATA packet of any length and can send one packet per message (urf-ln5.19.3) |
 | R4 | ROSE ignores the M bit on packets it receives | X.25 4.3.4, 4.3.5 | As R3 |
@@ -219,20 +220,19 @@ accepts the larger of 256 and the link's negotiated N1, and answers
 anything longer with error O.  Against a Linux neighbor this produces
 exactly the failure above.
 
-On a link to a neighbor that the operator has declared to be a Linux
-ROSE node, packetd accepts information fields of up to 260 octets
-(urf-ln5.19.1).  Every other link keeps the standard limit, so the
-departure from AX.25 is confined to the neighbors that require it.
-What packetd sends is unchanged: its I fields are no longer than N1,
-and its XID still names N1 as the length it receives.  The operator
-declares the neighbor with `packetctl neighbor add NEIGHBOR PORT
---linux-rose`, or with `linux-rose=#true` on the neighbor's line in
-the port's block of the identity file that packetctl and stationd
-read.  A neighbor declared while its link is up has the larger limit
-from its next link.  When packetd refuses a field for its length, it
-logs a warning with the field's length, the limit, the neighbor and the
-port, which shows an operator who has not declared a Linux neighbor why
-its link fails.
+On a link to a neighbor with the `long-info-fields` option, packetd
+accepts information fields of up to 260 octets.  Every other link keeps
+the standard limit, so the departure from AX.25 is confined to the
+neighbors that require it.  What packetd sends is unchanged: its I
+fields are no longer than N1, and its XID still names N1 as the length
+it receives.  The operator gives the option with `packetctl neighbor
+add NEIGHBOR PORT --option long-info-fields`, or in the neighbor's
+`options` block in the port's block of the identity file that packetctl
+and stationd read.  A neighbor given the option while its link is up
+has the larger limit from its next link.  When packetd refuses a field
+for its length, it logs a warning with the field's length, the limit,
+the neighbor and the port, which shows an operator who has not given a
+Linux neighbor the option why its link fails.
 
 **To reproduce.**  On a Linux node with a ROSE neighbor reached through
 a port whose packet length is 256, open a ROSE socket, connect it to a
@@ -936,8 +936,8 @@ places it again once the neighbor's out-of-order period has passed (120
 seconds unless the `rose` block's `out-of-order` says otherwise), so a
 neighbor that cannot be reached is not called continuously.
 
-That is the design.  Today packetd does this only for a neighbor
-declared with `linux-rose` (urf-ln5.19.2), and disconnects the link to
+That is the design.  Today packetd does this only for a neighbor with
+the `long-info-fields` option, and disconnects the link to
 any other ROSE neighbor when no call has used it for five minutes.
 Making it the rule for every neighbor is part of urf-ln5.24.
 

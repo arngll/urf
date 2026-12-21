@@ -90,10 +90,11 @@ fn port_neighbor(neighbor: &identity::PortNeighbor) -> KdlNode {
     if let Some(mode) = neighbor.mode {
         line.push(prop("mode", mode.to_string()));
     }
-    if neighbor.linux_rose {
-        line.push(prop("linux-rose", true));
+    if neighbor.options.is_empty() {
+        return line;
     }
-    line
+    let options = neighbor.options.iter().map(|option| KdlNode::new(option.to_string())).collect();
+    with_children(line, vec![block("options", options)])
 }
 
 fn ttylink(port: &ttylink::TtyLink) -> KdlNode {

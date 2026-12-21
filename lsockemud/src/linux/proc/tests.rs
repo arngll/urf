@@ -83,7 +83,7 @@ fn heard(address: &str, on: &str, via: &[&str], quality: Option<u8>) -> Neighbor
             via: Via::new(via.iter().map(|hop| id(hop)).collect()).unwrap(),
             mode: None,
             netrom: None,
-            rose: None,
+            options: std::collections::BTreeSet::new(),
         },
         configured: false,
         heard_in: None,

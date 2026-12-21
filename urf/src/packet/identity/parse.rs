@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use super::{File, FileError, Identity, Netrom, NetromRoute, Port, PortNeighbor, Refused, Rose};
@@ -13,7 +15,7 @@ use crate::types::rose::Address;
 use crate::types::{arngll, port, station};
 use crate::wire::ax25::Path;
 use crate::wire::link::Mode;
-use crate::wire::station::PortIdentity;
+use crate::wire::station::{PortIdentity, Workaround};
 use crate::wire::{Bounded, rose};
 
 const NETROM_ROUTE: Key = with(
@@ -40,11 +42,13 @@ pub(crate) static PORT: Section = Section {
         with("digipeat", Type::Value, some_values()),
         with(
             "neighbor",
-            Type::Values,
-            Args { positional: Positional::Exactly(1), properties: &["via", "mode", "linux-rose"] },
+            Type::Entries(&NEIGHBOR),
+            Args { positional: Positional::Exactly(1), properties: &["via", "mode"] },
         ),
     ],
 };
+
+static NEIGHBOR: Section = Section { keys: &[key("options", Type::Table(values(0)))] };
 
 pub(crate) static NETROM: Section =
     Section { keys: &[key("id", Type::Value), key("alias", Type::Value), NETROM_ROUTE] };
@@ -183,8 +187,23 @@ fn port_neighbor(key: &str, node: &KdlNode) -> Result<PortNeighbor, Refused> {
     let address = station_id_of(key, positional(node, key)?)?;
     let via = parsed(node, key, "via", path)?.unwrap_or(Path::DIRECT);
     let mode = parsed(node, key, "mode", mode)?;
-    let linux_rose = flag(node, key, "linux-rose")?;
-    Ok(PortNeighbor { address, via, mode, linux_rose })
+    let options = match node.children().and_then(|doc| doc.get("options")) {
+        Some(options) => workarounds(key, options)?,
+        None => BTreeSet::new(),
+    };
+    Ok(PortNeighbor { address, via, mode, options })
+}
+
+fn workarounds(key: &str, options: &KdlNode) -> Result<BTreeSet<Workaround>, Refused> {
+    let key = format!("{key} options");
+    let named = options.children().map_or(&[][..], KdlDocument::nodes);
+    named
+        .iter()
+        .map(|node| {
+            let name = node.name().value();
+            name.parse().map_err(|_| invalid(&key, name, "no such option"))
+        })
+        .collect()
 }
 
 fn parsed<T>(

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use urf::packet::identity::File;
 
 use clap::Parser;
+use strum::IntoEnumIterator;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Destination, Quality, Word};
 use urf::types::port;
@@ -255,13 +256,7 @@ fn a_neighbor_is_added_with_its_options_and_shown_with_them() {
 
 #[test]
 fn every_option_is_added_by_its_name() {
-    let options = BTreeSet::from([
-        Workaround::LongInfoFields,
-        Workaround::SegmentUnnegotiated,
-        Workaround::LongDataPackets,
-        Workaround::MessagePerPacket,
-        Workaround::NoInterrupts,
-    ]);
+    let options = Workaround::iter().collect();
     let k2abc = Neighbor { via: Path::DIRECT, mode: None, netrom: None, options, ..w2xyz() };
     assert_eq!(
         changed(

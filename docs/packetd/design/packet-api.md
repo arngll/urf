@@ -1158,16 +1158,21 @@ through digipeaters.  The station configures the neighbors it knows with
 the modulation and framing to use with it, and, if NET/ROM runs to it, a
 fixed route quality and whether to measure the route with INP3.
 
-A neighbor may also be declared a Linux ROSE node.  Linux takes the end
-of the AX.25 link under ROSE as a failure: it clears every call through
-that neighbor, switches no call toward it until the link is up and
-restarted again, and does not bring the link up itself for a call it is
-switching.  So the provider keeps the link to a neighbor declared so up
-for as long as the declaration stands.  It brings the link up and
+A neighbor may also carry options, the `Workaround` values of
+`packet.proto`.  Each is a departure from a standard that another
+implementation's errata make necessary for that neighbor, and the
+provider makes it for that neighbor alone.  A neighbor carries no option
+the station has not named.  With `long-info-fields` the provider takes
+I fields of up to 260 octets on the neighbor's links, whatever their N1.
+`segment-unnegotiated`, `long-data-packets`, `message-per-packet` and
+`nointerrupts` work around the errata of the same names in
+[linux-ax25-errata.md](/docs/design/linux-ax25-errata.md), whose
+"Options" section says what each does.
+
+The provider keeps the link to a neighbor with `long-info-fields` up
+for as long as the neighbor has the option.  It brings the link up and
 restarts it without waiting for a call, and brings it up again after it
-is lost.  Linux's ROSE also sends I fields of up to 260 octets whatever
-the link's N1, and the provider takes them on the link to a neighbor
-declared so, and on no other.
+is lost.
 
 The same station can be a neighbor on two ports with different settings
 on each.

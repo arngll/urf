@@ -112,7 +112,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
         via: Path::DIRECT,
         mode: None,
         netrom: Some(NeighborSettings { quality: Some(Quality::new(200).unwrap()), inp3: false }),
-        rose: None,
+        options: std::collections::BTreeSet::new(),
     };
     let route = rose::Route {
         prefix: Address::parse("3100000000").unwrap(),

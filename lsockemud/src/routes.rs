@@ -40,12 +40,26 @@ impl Change {
     pub(crate) async fn make(self, packetd: &packet::Handle) -> Result<(), Errno> {
         match self {
             Self::AddAx25 { port, address, via } => {
-                let given = Neighbor { port, address, via, mode: None, netrom: None, rose: None };
+                let given = Neighbor {
+                    port,
+                    address,
+                    via,
+                    mode: None,
+                    netrom: None,
+                    options: std::collections::BTreeSet::new(),
+                };
                 add_ax25(packetd, given).await
             }
             Self::AddNetrom { port, address, via, quality } => {
                 let configured = configured(packetd, &port, address).await?;
-                let given = Neighbor { port, address, via, mode: None, netrom: None, rose: None };
+                let given = Neighbor {
+                    port,
+                    address,
+                    via,
+                    mode: None,
+                    netrom: None,
+                    options: std::collections::BTreeSet::new(),
+                };
                 let neighbor = with_quality(configured.unwrap_or(given), quality);
                 packetd.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))
             }
@@ -103,7 +117,7 @@ async fn add_rose(packetd: &packet::Handle, route: Route, via: Path) -> Result<(
             via,
             mode: None,
             netrom: None,
-            rose: None,
+            options: std::collections::BTreeSet::new(),
         };
         packetd.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))?;
     }

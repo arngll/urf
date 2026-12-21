@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
@@ -11,6 +11,7 @@ use urf::types::arngll::HamAddr;
 use urf::types::station;
 use urf::wire::ax25::Path;
 use urf::wire::link::{Mode, Offers};
+use urf::wire::station::Workaround;
 
 use crate::config::{Digipeat, PortArngll, PortConfig};
 use crate::heard;
@@ -72,18 +73,22 @@ pub(crate) fn loopback() -> urf::wire::link::Port {
     }
 }
 
-const LINUX_ROSE_MAX_INFO_LEN: u16 = 260;
+const LONG_INFO_FIELDS_LIMIT: u16 = 260;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Neighbor {
     pub(crate) via: Path,
     pub(crate) mode: Option<Mode>,
-    pub(crate) linux_rose: bool,
+    pub(crate) options: BTreeSet<Workaround>,
 }
 
 impl Neighbor {
     fn is_relayed(&self) -> bool {
         self.via != Path::DIRECT
+    }
+
+    fn has(&self, option: Workaround) -> bool {
+        self.options.contains(&option)
     }
 }
 
@@ -405,8 +410,8 @@ impl Mac {
 
     pub(crate) fn least_receive_limit(&self, neighbor: station::Id) -> u16 {
         let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if neighbors.get(&neighbor).is_some_and(|known| known.linux_rose) {
-            LINUX_ROSE_MAX_INFO_LEN
+        if neighbors.get(&neighbor).is_some_and(|known| known.has(Workaround::LongInfoFields)) {
+            LONG_INFO_FIELDS_LIMIT
         } else {
             protocol::ax25::LEAST_RECEIVE_LIMIT
         }

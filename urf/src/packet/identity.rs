@@ -2,6 +2,8 @@
 
 pub(crate) mod parse;
 
+use std::collections::BTreeSet;
+
 use crate::packet::{Error, Handle};
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
@@ -13,6 +15,7 @@ use crate::wire::netrom::{self, NeighborSettings};
 use crate::wire::rose;
 use crate::wire::station::{
     self, Configure, Neighbor, NeighborRemove, NeighborStatus, PortIdentity, RouteRemove,
+    Workaround,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +44,7 @@ pub struct PortNeighbor {
     pub address: Id,
     pub via: Path,
     pub mode: Option<Mode>,
-    pub linux_rose: bool,
+    pub options: BTreeSet<Workaround>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,7 +140,8 @@ fn same(a: &Neighbor, b: &Neighbor) -> bool {
 }
 
 fn neighbor(address: Id, port: &port::Name, netrom: Option<NeighborSettings>) -> Neighbor {
-    Neighbor { port: port.clone(), address, via: Path::DIRECT, mode: None, netrom, rose: None }
+    let options = BTreeSet::new();
+    Neighbor { port: port.clone(), address, via: Path::DIRECT, mode: None, netrom, options }
 }
 
 fn neighbors(netrom: &[NetromRoute], rose: &[rose::Route], ports: &[Port]) -> Vec<Neighbor> {
@@ -162,10 +166,10 @@ fn neighbors(netrom: &[NetromRoute], rose: &[rose::Route], ports: &[Port]) -> Ve
 }
 
 fn listed(port: &Port) -> impl Iterator<Item = Neighbor> {
-    port.neighbors.iter().map(|PortNeighbor { address, via, mode, linux_rose }| Neighbor {
+    port.neighbors.iter().map(|PortNeighbor { address, via, mode, options }| Neighbor {
         via: via.clone(),
         mode: *mode,
-        rose: linux_rose.then_some(rose::NeighborSettings { linux: true }),
+        options: options.clone(),
         ..neighbor(*address, &port.identity.port, None)
     })
 }

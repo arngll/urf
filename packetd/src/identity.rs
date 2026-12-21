@@ -12,6 +12,7 @@ use urf::types::station;
 use urf::wire::ax25::Path;
 use urf::wire::link::Mode;
 use urf::wire::netrom::NeighborSettings;
+use urf::wire::station::Workaround;
 
 use crate::port;
 
@@ -140,12 +141,12 @@ pub(crate) struct Neighbor {
     pub(crate) via: Path,
     pub(crate) mode: Option<Mode>,
     pub(crate) netrom: Option<NeighborSettings>,
-    pub(crate) rose: Option<urf::wire::rose::NeighborSettings>,
+    pub(crate) options: BTreeSet<Workaround>,
 }
 
 impl Neighbor {
-    pub(crate) fn is_linux_rose(&self) -> bool {
-        self.rose.is_some_and(|rose| rose.linux)
+    pub(crate) fn has(&self, option: Workaround) -> bool {
+        self.options.contains(&option)
     }
 
     pub(crate) fn static_route(&self) -> Option<StaticRoute> {
@@ -193,9 +194,9 @@ impl Routes {
         self.neighbors().filter_map(Neighbor::static_route).collect()
     }
 
-    pub(crate) fn linux_rose_neighbors(&self) -> BTreeSet<Via<port::Num>> {
+    pub(crate) fn long_info_fields_neighbors(&self) -> BTreeSet<Via<port::Num>> {
         self.neighbors()
-            .filter(|neighbor| neighbor.is_linux_rose())
+            .filter(|neighbor| neighbor.has(Workaround::LongInfoFields))
             .map(|neighbor| neighbor.at)
             .collect()
     }

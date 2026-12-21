@@ -38,7 +38,7 @@ fn neighbor(address: &str, via: &[&str]) -> Neighbor {
         via: path(via),
         mode: None,
         netrom: None,
-        rose: None,
+        options: std::collections::BTreeSet::new(),
     }
 }
 
@@ -103,7 +103,7 @@ async fn an_ax25_route_to_a_configured_neighbor_changes_its_digipeaters_and_keep
     let configured = Neighbor {
         mode: Some(g3ruh()),
         netrom: Some(netrom(200, true)),
-        rose: Some(urf::wire::rose::NeighborSettings { linux: true }),
+        options: std::collections::BTreeSet::from([urf::wire::station::Workaround::LongInfoFields]),
         ..neighbor("N0CALL", &[])
     };
     let (packetd, recorder) = packetd(vec![status(configured.clone(), true)]).await;
@@ -142,7 +142,7 @@ async fn a_configured_netrom_neighbor_takes_the_quality_and_keeps_its_digipeater
     let configured = Neighbor {
         mode: Some(g3ruh()),
         netrom: Some(netrom(100, true)),
-        rose: Some(urf::wire::rose::NeighborSettings { linux: true }),
+        options: std::collections::BTreeSet::from([urf::wire::station::Workaround::LongInfoFields]),
         ..neighbor("N0CALL-7", &["RELAY"])
     };
     let (packetd, recorder) = packetd(vec![status(configured.clone(), true)]).await;

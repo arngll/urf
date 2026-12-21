@@ -2,6 +2,8 @@
 
 mod plan;
 
+use std::collections::BTreeSet;
+
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use urf::packet;
@@ -13,7 +15,7 @@ use urf::wire::ax25::Path;
 use urf::wire::link::Mode;
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::rose::Route;
-use urf::wire::station::{Neighbor, NeighborRemove, RouteRemove};
+use urf::wire::station::{Neighbor, NeighborRemove, RouteRemove, Workaround};
 
 const PACKETD: std::net::SocketAddr =
     std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 50052);
@@ -52,26 +54,29 @@ enum Command {
 
 #[derive(Subcommand)]
 enum NeighborChange {
-    Add {
-        #[command(flatten)]
-        neighbor: Named,
-        #[arg(long)]
-        via: Vec<String>,
-        #[arg(long, num_args = 2, value_names = ["MODULATION", "FRAMING"])]
-        mode: Vec<String>,
-        #[arg(long)]
-        netrom: bool,
-        #[arg(long, requires = "netrom")]
-        quality: Option<std::num::NonZeroU8>,
-        #[arg(long, requires = "netrom")]
-        inp3: bool,
-        #[arg(long)]
-        linux_rose: bool,
-    },
+    Add(Settings),
     Remove {
         #[command(flatten)]
         neighbor: Named,
     },
+}
+
+#[derive(clap::Args)]
+struct Settings {
+    #[command(flatten)]
+    neighbor: Named,
+    #[arg(long)]
+    via: Vec<String>,
+    #[arg(long, num_args = 2, value_names = ["MODULATION", "FRAMING"])]
+    mode: Vec<String>,
+    #[arg(long)]
+    netrom: bool,
+    #[arg(long, requires = "netrom")]
+    quality: Option<std::num::NonZeroU8>,
+    #[arg(long, requires = "netrom")]
+    inp3: bool,
+    #[arg(long = "option", value_name = "NAME")]
+    options: Vec<String>,
 }
 
 #[derive(clap::Args)]
@@ -122,6 +127,18 @@ impl Named {
     }
 }
 
+impl Settings {
+    fn parse(&self) -> anyhow::Result<Neighbor> {
+        let Self { neighbor, via, mode: named, netrom, quality, inp3, options } = self;
+        let (address, port) = neighbor.parse()?;
+        let quality = quality.and_then(|quality| Quality::new(quality.get()));
+        let netrom = netrom.then_some(NeighborSettings { quality, inp3: *inp3 });
+        let (via, mode) = (path(via)?, mode(named)?);
+        let options = workarounds(options)?;
+        Ok(Neighbor { port, address, via, mode, netrom, options })
+    }
+}
+
 impl Prefixed {
     fn parse(&self) -> anyhow::Result<Route> {
         let Self { prefix, mask, through } = self;
@@ -147,16 +164,16 @@ fn mode(named: &[String]) -> anyhow::Result<Option<Mode>> {
     Ok(Some(Mode { modulation, framing }))
 }
 
+fn workarounds(named: &[String]) -> anyhow::Result<BTreeSet<Workaround>> {
+    named
+        .iter()
+        .map(|name| name.parse().map_err(|_| anyhow::anyhow!("{name}: no such option")))
+        .collect()
+}
+
 fn neighbor_change(change: NeighborChange) -> anyhow::Result<Change> {
     match change {
-        NeighborChange::Add { neighbor, via, mode: named, netrom, quality, inp3, linux_rose } => {
-            let (address, port) = neighbor.parse()?;
-            let quality = quality.and_then(|quality| Quality::new(quality.get()));
-            let netrom = netrom.then_some(NeighborSettings { quality, inp3 });
-            let rose = linux_rose.then_some(urf::wire::rose::NeighborSettings { linux: true });
-            let (via, mode) = (path(&via)?, mode(&named)?);
-            Ok(Change::NeighborAdd(Neighbor { port, address, via, mode, netrom, rose }))
-        }
+        NeighborChange::Add(settings) => Ok(Change::NeighborAdd(settings.parse()?)),
         NeighborChange::Remove { neighbor } => {
             let (address, port) = neighbor.parse()?;
             Ok(Change::NeighborRemove(NeighborRemove { port, address }))

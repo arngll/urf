@@ -1249,10 +1249,11 @@ longer than both the N1 negotiated and 256 octets.  The link thread
 logs error O at warn with the field's length, the limit, the neighbor
 and the port.
 
-A link to a neighbor the station has declared a Linux ROSE node takes
-an I field of up to 260 octets, whatever its N1, and answers only a
-longer one with error O.  This departs from AX.25, which bounds what a
-station sends by the receiver's N1 (6.7.2.1, 4.3.3.7), and it exists
+A link to a neighbor with the `long-info-fields` option (packet-api.md,
+"Neighbors") takes an I field of up to 260 octets, whatever its N1, and
+answers only a longer one with error O.  This departs from AX.25,
+which bounds what a station sends by the receiver's N1 (6.7.2.1,
+4.3.3.7), and it exists
 only for Linux's ROSE: `rose_send_frame` (`net/rose/rose_link.c`)
 passes AX.25 a packet length of 260 whatever the device's is, so a
 Linux node sends a ROSE packet of up to 260 octets in one I frame and
@@ -1261,10 +1262,10 @@ negotiate, so the neighbor has never been told otherwise.  The limit
 is the link's, given to it when it is made from the neighbor's entry
 in its port's neighbor table (`LinkParams::least_receive_limit`,
 `Mac::least_receive_limit`), whichever end places the link; a
-neighbor declared while its link is up has the limit from its next
-link.  Nothing else changes: N1 still bounds what the link sends, and
-its XID still names N1 as what it receives.  Every other link keeps the
-limit above, so a Linux node that has not been declared has its longer
+neighbor given the option while its link is up has the limit from its
+next link.  Nothing else changes: N1 still bounds what the link sends,
+and its XID still names N1 as what it receives.  Every other link keeps
+the limit above, so a Linux node without the option has its longer
 fields refused, and the warning says how long they were.
 
 A peer's receive limit (PI 6) below AX.25 v2.0's 256 octets is not
@@ -1524,8 +1525,8 @@ A reassembly in progress is `Reassembly { pid, buf, awaiting }`,
 awaiting none is delivered, not held.  Each continuation taken
 lowers `awaiting` by one, so a unit is at most 128 segments of at
 most N1 octets each, or 256 where N1 is less, or 260 on a link to a
-Linux ROSE node (the link refuses a longer I frame, error O); the
-reassembler itself bounds no segment.
+neighbor with `long-info-fields` (the link refuses a longer I frame,
+error O); the reassembler itself bounds no segment.
 - A frame that is not a segment, or a first segment, while a unit
   is being put together: `Abandoned`, the unit lost and the frame
   then taken as it would have been (AX.25 2.2 C6.3.2, error Z)
@@ -3174,9 +3175,9 @@ brings the thread its end of that link by the ROSE tap.  A link
 thread thus has up to two owners besides its text session, the
 router and ROSE, and stays while any of them uses it.  Once a link
 is up it is restarted on channel 0 (`rose::neighbor`), and packets
-for calls wait until it is.  A neighbor the station has declared a
-Linux ROSE node (packet-api.md, "Neighbors") has its link placed
-without a call: when ROSE starts, when the neighbor is declared
+for calls wait until it is.  A neighbor with the `long-info-fields`
+option (packet-api.md, "Neighbors") has its link placed without a
+call: when ROSE starts, when the neighbor is given the option
 (`Rose::begin`, `linux_neighbors_are`), and again after the link is
 lost, once the `out-of-order` period has passed (`Timer::Relink`), so
 that a neighbor nobody can reach is called once a period and not
@@ -4827,14 +4828,14 @@ either way on it for five minutes.  The wait is for the circuits of
 other nodes, whose frames this node passes on without knowing when a
 circuit ends.  ROSE finishes with a link when it has no call on it, its
 own or one switched through, and the link has been as quiet for as long.
-It never finishes with the link to a neighbor the station has declared
-a Linux ROSE node.  Linux takes the end of that link as a failure of
-the neighbor: it clears every call through it, waits out a 120-second
+It never finishes with the link to a neighbor with the
+`long-info-fields` option.  Linux takes the end of that link as a
+failure of the neighbor: it clears every call through it, waits out a 120-second
 failure timer, and switches no call toward the neighbor until the link
 is up and restarted again, which it does not bring about itself for a
 call in transit.  The five quiet minutes are NET/ROM's number, chosen
 for circuits whose ends this node cannot see, and ROSE has no need of
-them; a neighbor that is not declared keeps them because an idle link
+them; a neighbor without the option keeps them because an idle link
 still polls (T3) on a channel that others share.
 A port's `kill-timeout` still ends any idle link, used or not, and ends
 it first where it is the shorter.

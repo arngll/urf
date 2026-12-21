@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use proptest::prelude::*;
 use proptest::sample::Index;
+use strum::IntoEnumIterator;
 
 use super::*;
 use crate::types::rose::Address;
@@ -196,36 +197,31 @@ port "vhf" {
 
 #[test]
 fn a_ports_neighbors_options_are_given_to_packetd() {
-    let file = File::parse(
-        r#"
+    let text = r#"
 rose {
     ax25 "KZ2X-7"
     address "3100123456"
     route "3100" via="K2ABC-7" port="vhf"
 }
 port "vhf" {
+    neighbor "W2XYZ"
     neighbor "K2ABC-7" {
         options {
             nointerrupts
             long-info-fields
         }
     }
-    neighbor "W2XYZ"
 }
-"#,
-    )
-    .unwrap();
+"#;
+    let file = File::parse(text).unwrap();
     let options = BTreeSet::from([Workaround::LongInfoFields, Workaround::NoInterrupts]);
-    assert_eq!(
-        file.identity.neighbors,
-        [Neighbor { options, ..neighbor("K2ABC-7", None) }, neighbor("W2XYZ", None)]
-    );
+    let k2abc = Neighbor { options, ..neighbor("K2ABC-7", None) };
+    assert_eq!(file.identity.neighbors, [k2abc, neighbor("W2XYZ", None)]);
 }
 
 #[test]
 fn every_option_is_read_by_its_name() {
-    let file = File::parse(
-        r#"
+    let text = r#"
 port "vhf" {
     neighbor "K2ABC-7" {
         options {
@@ -237,16 +233,9 @@ port "vhf" {
         }
     }
 }
-"#,
-    )
-    .unwrap();
-    let options = BTreeSet::from([
-        Workaround::LongInfoFields,
-        Workaround::SegmentUnnegotiated,
-        Workaround::LongDataPackets,
-        Workaround::MessagePerPacket,
-        Workaround::NoInterrupts,
-    ]);
+"#;
+    let file = File::parse(text).unwrap();
+    let options = Workaround::iter().collect();
     assert_eq!(file.identity.neighbors, [Neighbor { options, ..neighbor("K2ABC-7", None) }]);
 }
 

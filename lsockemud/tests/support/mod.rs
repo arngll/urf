@@ -164,7 +164,7 @@ pub async fn neighbor_added(at: &Packetd, address: &str, via: &[&str]) {
         via: ax25::Path::new(via).unwrap(),
         mode: None,
         netrom: None,
-        rose: None,
+        options: std::collections::BTreeSet::new(),
     };
     client.neighbor_add(neighbor).await.unwrap_or_else(|why| panic!("{address}: {why}"));
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -215,20 +216,82 @@ pub struct Neighbor {
     pub via: ax25::Path,
     pub mode: Option<Mode>,
     pub netrom: Option<netrom::NeighborSettings>,
-    pub rose: Option<rose::NeighborSettings>,
+    pub options: BTreeSet<Workaround>,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    strum::Display,
+    strum::EnumString,
+    strum::EnumIter,
+)]
+#[strum(serialize_all = "kebab-case")]
+pub enum Workaround {
+    LongInfoFields,
+    SegmentUnnegotiated,
+    LongDataPackets,
+    MessagePerPacket,
+    #[strum(serialize = "nointerrupts")]
+    NoInterrupts,
+}
+
+impl Workaround {
+    fn known(n: i32) -> Option<Self> {
+        match v1::Workaround::try_from(n).ok()? {
+            v1::Workaround::Unspecified => None,
+            v1::Workaround::LongInfoFields => Some(Self::LongInfoFields),
+            v1::Workaround::SegmentUnnegotiated => Some(Self::SegmentUnnegotiated),
+            v1::Workaround::LongDataPackets => Some(Self::LongDataPackets),
+            v1::Workaround::MessagePerPacket => Some(Self::MessagePerPacket),
+            v1::Workaround::NoInterrupts => Some(Self::NoInterrupts),
+        }
+    }
+
+    fn parse(wire: &[i32]) -> Result<BTreeSet<Self>, Malformed> {
+        let mut options = BTreeSet::new();
+        for (at, &n) in wire.iter().enumerate() {
+            let place = format!("options[{at}]");
+            let option = Self::known(n)
+                .ok_or_else(|| Malformed::new(&place, format!("{n} names no option")))?;
+            if !options.insert(option) {
+                return Err(Malformed::new(&place, format!("{option} is listed twice")));
+            }
+        }
+        Ok(options)
+    }
+}
+
+impl From<Workaround> for i32 {
+    fn from(option: Workaround) -> Self {
+        let wire = match option {
+            Workaround::LongInfoFields => v1::Workaround::LongInfoFields,
+            Workaround::SegmentUnnegotiated => v1::Workaround::SegmentUnnegotiated,
+            Workaround::LongDataPackets => v1::Workaround::LongDataPackets,
+            Workaround::MessagePerPacket => v1::Workaround::MessagePerPacket,
+            Workaround::NoInterrupts => v1::Workaround::NoInterrupts,
+        };
+        wire.into()
+    }
 }
 
 impl TryFrom<v1::Neighbor> for Neighbor {
     type Error = Malformed;
 
     fn try_from(neighbor: v1::Neighbor) -> Result<Self, Malformed> {
+        let (port, address) = neighbor_at(&neighbor.port, neighbor.address)?;
         Ok(Self {
-            port: port_name("port", &neighbor.port)?,
-            address: required(neighbor.address, "address")?,
+            port,
+            address,
             via: ax25::Path::parse("via", neighbor.via)?,
             mode: optional(neighbor.mode, "mode")?,
             netrom: optional(neighbor.netrom, "netrom")?,
-            rose: neighbor.rose.map(Into::into),
+            options: Workaround::parse(&neighbor.options)?,
         })
     }
 }
@@ -241,7 +304,7 @@ impl From<Neighbor> for v1::Neighbor {
             via: neighbor.via.wire(),
             mode: neighbor.mode.map(Into::into),
             netrom: neighbor.netrom.map(Into::into),
-            rose: neighbor.rose.map(Into::into),
+            options: neighbor.options.into_iter().map(i32::from).collect(),
         }
     }
 }
@@ -256,11 +319,16 @@ impl TryFrom<v1::NeighborRemoveRequest> for NeighborRemove {
     type Error = Malformed;
 
     fn try_from(request: v1::NeighborRemoveRequest) -> Result<Self, Malformed> {
-        Ok(Self {
-            port: port_name("port", &request.port)?,
-            address: required(request.address, "address")?,
-        })
+        let (port, address) = neighbor_at(&request.port, request.address)?;
+        Ok(Self { port, address })
     }
+}
+
+fn neighbor_at(
+    port: &str,
+    address: Option<v1::ax25::Address>,
+) -> Result<(port::Name, station::Id), Malformed> {
+    Ok((port_name("port", port)?, required(address, "address")?))
 }
 
 impl From<NeighborRemove> for v1::NeighborRemoveRequest {

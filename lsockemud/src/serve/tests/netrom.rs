@@ -574,7 +574,7 @@ fn neighbor_heard(address: &str, port: &str, quality: Option<u8>) -> NeighborSta
             via: Digipeaters::DIRECT,
             mode: None,
             netrom: None,
-            rose: None,
+            options: std::collections::BTreeSet::new(),
         },
         configured: false,
         heard_in: None,

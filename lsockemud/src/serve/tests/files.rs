@@ -21,7 +21,7 @@ fn neighbor_heard(address: &str, port: &str, via: &[&str]) -> NeighborStatus {
             via: Digipeaters::new(via.iter().map(|hop| id(hop)).collect()).unwrap(),
             mode: None,
             netrom: None,
-            rose: None,
+            options: std::collections::BTreeSet::new(),
         },
         configured: false,
         heard_in: None,

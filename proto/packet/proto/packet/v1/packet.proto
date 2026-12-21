@@ -288,7 +288,16 @@ message Neighbor {
   repeated ax25.Address via = 3;
   optional LinkMode mode = 4;
   optional netrom.NeighborSettings netrom = 5;
-  optional rose.NeighborSettings rose = 6;
+  repeated Workaround options = 6;
+}
+
+enum Workaround {
+  WORKAROUND_UNSPECIFIED = 0;
+  WORKAROUND_LONG_INFO_FIELDS = 1;
+  WORKAROUND_SEGMENT_UNNEGOTIATED = 2;
+  WORKAROUND_LONG_DATA_PACKETS = 3;
+  WORKAROUND_MESSAGE_PER_PACKET = 4;
+  WORKAROUND_NO_INTERRUPTS = 5;
 }
 
 message NeighborAddRequest { Neighbor neighbor = 1; }

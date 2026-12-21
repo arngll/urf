@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
 use urf::types::station::testing::id;
 use urf::wire::link::{self, Framing, Modulation, Offers};
 use urf::wire::{Settings, Via};
