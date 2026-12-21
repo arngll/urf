@@ -189,10 +189,8 @@ fn read_proc_ax25_and_find_link_read_a_circuit_through_a_digipeater_and_a_listen
     let _digipeater = Packetd::start(&near.bins, &near.dir, "kz2z", &digipeater);
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let echoed = runtime.block_on(async {
-        let echo = Listener::ax25(&far.sessions.url(), "KZ2Y").await;
-        tokio::spawn(echo.echo())
-    });
+    let echo = runtime.block_on(Listener::ax25(&far.sessions.url(), "KZ2Y"));
+    let echoed = runtime.spawn(echo.echo());
     let output = ran(&near, "proc_ax25");
     let common =
         "t1timer=0 t1=16 t2timer=0 t2=3 t3timer=0 t3=768 idletimer=0 idle=0 n2count=0 n2=10";
