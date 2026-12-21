@@ -140,6 +140,13 @@ fn restarted<T: From<i8> + PartialOrd>(on_signal: OnSignal, mut call: impl FnMut
     }
 }
 
+fn lost(errno: Errno) -> Failure {
+    match errno {
+        Errno(libc::ECONNRESET | libc::EPIPE) => Failure::Absent,
+        errno => Failure::Errno(errno),
+    }
+}
+
 fn service_path() -> OsString {
     let privileged = unsafe { libc::getauxval(libc::AT_SECURE) } != 0;
     let named = if privileged { None } else { std::env::var_os(SOCKET_VARIABLE) };
@@ -198,7 +205,7 @@ fn send(
     let sent =
         || unsafe { kernel::sendmsg(connection.raw(), &raw const header, libc::MSG_NOSIGNAL) };
     if restarted(on_signal, sent) < 0 {
-        return Err(Failure::Errno(Errno::last()));
+        return Err(lost(Errno::last()));
     }
     Ok(())
 }
@@ -223,7 +230,10 @@ fn receive(
         kernel::recvmsg(connection.raw(), &raw mut header, flags)
     });
     if received < 0 {
-        return Err(Failure::Errno(Errno::last()));
+        return Err(lost(Errno::last()));
+    }
+    if received == 0 {
+        return Err(Failure::Absent);
     }
     let attached = rights.attached(&header);
     if header.msg_flags & libc::MSG_TRUNC != 0 {

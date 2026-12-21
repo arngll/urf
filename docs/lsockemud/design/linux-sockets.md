@@ -256,7 +256,9 @@ Every connection carries one exchange: a request, then a reply.  A
 request is one message and a reply is one message, laid out as
 `rax25-wire` defines; the socket's own framing delimits them.  When
 lsockemud is not running, which librax25 learns when the path names
-no socket or nothing accepts on the one it names, `socket()` fails
+no socket, nothing accepts on the one it names, or the connection is
+reset or closed before the reply comes, as it is when lsockemud stops
+in the middle of an exchange, `socket()` fails
 with `EAFNOSUPPORT`, which is what it returned when the kernel had no
 such family, and any other call about one of its sockets fails with
 `ENOTCONN`, as a request about a socket the running lsockemud does not
