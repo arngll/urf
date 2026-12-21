@@ -53,11 +53,19 @@ static void magic(unsigned long number)
 		printf(" magic=%lx", number);
 }
 
-static void owner(unsigned long number)
+static unsigned long read_as_hexadecimal(unsigned long number)
 {
-	if (number == listener_inode)
+	char digits[32];
+
+	snprintf(digits, sizeof digits, "%lu", number);
+	return strtoul(digits, NULL, 16);
+}
+
+static void owner(unsigned long number, unsigned long listener, unsigned long circuit)
+{
+	if (number == listener)
 		printf("inode=listener\n");
-	else if (number == circuit_inode)
+	else if (number == circuit)
 		printf("inode=circuit\n");
 	else
 		printf("inode=%lu\n", number);
@@ -79,7 +87,7 @@ static void file(void)
 		magic(strtoul(line, &rest, 16));
 		last = strrchr(rest, ' ') + 1;
 		printf("%.*s", (int)(last - rest), rest);
-		owner(strtoul(last, NULL, 10));
+		owner(strtoul(last, NULL, 10), listener_inode, circuit_inode);
 	}
 	fclose(stream);
 }
@@ -99,7 +107,7 @@ static void entry(const char *label, const struct proc_ax25 *ap)
 	    ap->n2count, ap->n2, ap->rtt);
 	printf(" window=%u paclen=%u sndq=%u rcvq=%u ", ap->window, ap->paclen, ap->sndq,
 	    ap->rcvq);
-	owner(ap->inode);
+	owner(ap->inode, read_as_hexadecimal(listener_inode), read_as_hexadecimal(circuit_inode));
 }
 
 int main(void)

@@ -407,6 +407,7 @@ fn libax25s_netrom_readers_read_lsockemuds_netrom_files_with_a_circuit_up() {
                      addr2=1 qual3=0 obs3=0 addr3=0";
     let printed = String::from_utf8(output.stdout).unwrap();
     let inode = inode_printed(&printed);
+    let as_hexadecimal = u64::from_str_radix(&inode.to_string(), 16).unwrap();
     assert_eq!(
         printed,
         format!(
@@ -418,7 +419,7 @@ fn libax25s_netrom_readers_read_lsockemuds_netrom_files_with_a_circuit_up() {
              0/05   0/180   0/000  0/03   4     0     0 {inode}\n\
              read_proc_nr user_addr=KZ2X-2 dest_node=KZ2Y-0 src_node=KZ2X-2 dev=nr0 \
              my_circuit=00/00 ur_circuit=00/00 st=3 vs=0 vr=0 va=0 {timers} n2count=0 n2=3 \
-             window=4 sndq=0 rcvq=0 inode={inode}\n\
+             window=4 sndq=0 rcvq=0 inode={as_hexadecimal}\n\
              /proc/net/nr_neigh: addr  callsign  dev  qual lock count failed digipeaters\n\
              /proc/net/nr_neigh: 00001 KZ2Y-0    ax0   200    0     2      0\n\
              /proc/net/nr_neigh: 00002 KZ2Z-0    ax0   200    0     1      0\n\
