@@ -16,6 +16,7 @@ use super::*;
 use crate::config;
 use crate::linux::proc::NeighborNumbers;
 use crate::pair::Cookie;
+use crate::routes::{Absent, Change};
 use crate::socket::State as _;
 use crate::testing::{interfaces, sockaddr_ax25};
 
@@ -1112,7 +1113,7 @@ fn the_info_of_a_circuit_is_the_options_with_its_window_paclen_and_unsent_in_the
 #[test]
 fn any_other_ioctl_on_an_ax25_socket_is_einval_in_every_state() {
     for mut socket in [text(), bound_on_vhf(), connected(), listening(On::EveryPort, 5)] {
-        for request in [0x89e0, 0x89e8, 0x5411, 0x541b, 0x890b] {
+        for request in [0x89e0, 0x89e8, 0x5411, 0x541b, 0x890d] {
             let decided = decide(&mut socket, ioctl(request));
             assert_eq!(decided, refused(Errno::INVAL), "{request:#x}");
         }
@@ -1226,4 +1227,85 @@ fn a_socket_made_for_a_call_that_arrived_is_connected_to_the_caller_on_the_port_
     let Answer { socket, .. } = answered(&listener, "hf");
     let expected = "000000000000002a ax1 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
+}
+
+const SIOCADDRT: u64 = 0x890b;
+const SIOCDELRT: u64 = 0x890c;
+const SIOCAX25OPTRT: u64 = 0x89e7;
+
+fn routes(port: [u8; 7], destination: [u8; 7], digipeaters: &[[u8; 7]]) -> Vec<u8> {
+    let mut octets = [&port[..], &destination, &[digipeaters.len() as u8]].concat();
+    octets.extend(digipeaters.iter().flatten());
+    octets.resize(71, 0);
+    octets
+}
+
+fn ip_mode(port: [u8; 7], mode: u8) -> Vec<u8> {
+    [&port[..], &N0CALL, &[0, 0], &2_i32.to_le_bytes(), &i32::from(mode).to_le_bytes()].concat()
+}
+
+fn as_superuser(socket: &mut Seqpacket, call: Call) -> Decision<Seqpacket> {
+    socket.decide(call, None, Privilege::Privileged, &interfaces())
+}
+
+fn vhf_name() -> port::Name {
+    port::Name::parse("vhf").unwrap()
+}
+
+#[test]
+fn siocaddrt_asks_packetd_to_add_the_neighbor_by_its_digipeaters_on_the_port_its_address_names() {
+    for mut socket in [text(), bound_on_vhf(), connected(), listening(On::EveryPort, 5)] {
+        let added = ioctl_with(SIOCADDRT, routes(KZ2X_1, N0CALL, &[G4KLX]));
+        let change = Change::AddAx25 {
+            port: vhf_name(),
+            address: id("N0CALL"),
+            via: Path::new(vec![id("G4KLX")]).unwrap(),
+        };
+        assert_eq!(as_superuser(&mut socket, added), Decision::Ask(Ask::Route(change)));
+    }
+}
+
+#[test]
+fn siocdelrt_asks_packetd_to_remove_the_neighbor_and_a_neighbor_it_lacks_is_no_error() {
+    let mut socket = text();
+    let deleted = ioctl_with(SIOCDELRT, routes(KZ2X_2, N0CALL, &[]));
+    let change = Change::RemoveNeighbor {
+        port: port::Name::parse("hf").unwrap(),
+        address: id("N0CALL"),
+        absent: Absent::Succeeds,
+    };
+    assert_eq!(as_superuser(&mut socket, deleted), Decision::Ask(Ask::Route(change)));
+}
+
+#[test]
+fn a_route_on_an_address_that_is_no_ax25_interfaces_is_einval() {
+    for port in [KZ2X_7, N0CALL] {
+        for request in [SIOCADDRT, SIOCDELRT] {
+            let asked = ioctl_with(request, routes(port, N0CALL, &[]));
+            assert_eq!(as_superuser(&mut text(), asked), refused(Errno::INVAL), "{request:#x}");
+        }
+        let option = ioctl_with(SIOCAX25OPTRT, ip_mode(port, b' '));
+        assert_eq!(as_superuser(&mut text(), option), refused(Errno::INVAL));
+    }
+}
+
+#[test]
+fn siocax25optrt_takes_the_default_ip_mode_and_refuses_the_others_with_eopnotsupp() {
+    let mut socket = text();
+    let default = ioctl_with(SIOCAX25OPTRT, ip_mode(KZ2X_1, b' '));
+    assert_eq!(as_superuser(&mut socket, default), done(&[]));
+    for mode in *b"DV" {
+        let given = ioctl_with(SIOCAX25OPTRT, ip_mode(KZ2X_1, mode));
+        assert_eq!(as_superuser(&mut socket, given), refused(Errno::OPNOTSUPP), "{mode}");
+    }
+}
+
+#[test]
+fn the_routing_ioctls_from_a_user_other_than_the_superuser_and_lsockemuds_are_eperm() {
+    for request in [SIOCADDRT, SIOCDELRT, SIOCAX25OPTRT] {
+        for argument in [routes(KZ2X_1, N0CALL, &[]), Vec::new()] {
+            let decided = decide(&mut bound_on_vhf(), ioctl_with(request, argument));
+            assert_eq!(decided, refused(Errno::PERM), "{request:#x}");
+        }
+    }
 }

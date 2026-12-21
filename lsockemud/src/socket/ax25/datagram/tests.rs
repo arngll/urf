@@ -13,6 +13,8 @@ use super::*;
 use crate::config;
 use crate::names::Take;
 use crate::pair::Cookie;
+use crate::routes::{Absent, Change};
+use crate::socket::Privilege;
 use crate::socket::ax25::{Hold, On, Port};
 use crate::testing::{interfaces, sockaddr_ax25};
 
@@ -60,7 +62,7 @@ fn raw(pid: u8) -> Datagram {
 }
 
 fn decide(socket: &mut Datagram, call: Call) -> Decision {
-    socket.decide(call, None, &interfaces())
+    socket.decide(call, None, Privilege::Unprivileged, &interfaces())
 }
 
 fn refused(errno: Errno) -> Decision {
@@ -558,4 +560,34 @@ fn a_datagram_socket_line_has_the_options_set_on_it() {
     assert_eq!(decide(&mut socket, setsockopt(2, 7)), done(&[]));
     let expected = "0000000000000007 ax0 KZ2X-7 * 0 0 0 0 0 7 0 3 0 300 0 0 0 10 3 5 256 0 0 0\n";
     assert_eq!(socket.line(Cookie::new(7)).as_deref(), Some(expected));
+}
+
+fn routes(port: [u8; 7], destination: [u8; 7]) -> Vec<u8> {
+    let mut octets = [&port[..], &destination, &[0]].concat();
+    octets.resize(71, 0);
+    octets
+}
+
+#[test]
+fn the_routing_ioctls_on_a_datagram_or_raw_socket_ask_packetd_as_on_a_sequenced_packet_socket() {
+    for mut socket in [dgram(), connected(raw(0xf0))] {
+        let added = Call::Ioctl { request: 0x890b, argument: routes(KZ2X_1, N0CALL) };
+        let decided = socket.decide(added, None, Privilege::Privileged, &interfaces());
+        let change = Change::AddAx25 {
+            port: port::Name::parse("vhf").unwrap(),
+            address: id("N0CALL"),
+            via: Path::new(Vec::new()).unwrap(),
+        };
+        assert_eq!(decided, Decision::Route(change));
+        let deleted = Call::Ioctl { request: 0x890c, argument: routes(KZ2X_1, N0CALL) };
+        let decided = socket.decide(deleted, None, Privilege::Privileged, &interfaces());
+        let change = Change::RemoveNeighbor {
+            port: port::Name::parse("vhf").unwrap(),
+            address: id("N0CALL"),
+            absent: Absent::Succeeds,
+        };
+        assert_eq!(decided, Decision::Route(change));
+        let unprivileged = Call::Ioctl { request: 0x890b, argument: routes(KZ2X_1, N0CALL) };
+        assert_eq!(decide(&mut socket, unprivileged), refused(Errno::PERM));
+    }
 }

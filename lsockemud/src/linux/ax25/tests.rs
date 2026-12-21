@@ -11,7 +11,7 @@ use urf::packet::{self, Gone};
 use urf::test_util::Status;
 use urf::types::ax25::Hop;
 use urf::types::station::testing::{any_id, id};
-use urf::wire::ax25::{Ended, NotConnected, Setting, Version};
+use urf::wire::ax25::{Ended, NotConnected, Path, Setting, Version};
 use urf::wire::calls::Cause;
 use urf::wire::{Bounded, Local, Malformed, status};
 
@@ -785,6 +785,7 @@ proptest! {
             Ok(Ioctl::Info(_)) => prop_assert!([0x89ed, 0x89e9].contains(&request)),
             Ok(Ioctl::Uid(_)) => prop_assert_eq!(request, 0x89e0),
             Ok(Ioctl::ChangeAssociations) => prop_assert!((0x89e1..=0x89e3).contains(&request)),
+            Ok(Ioctl::Admin(_)) => prop_assert!([0x890b, 0x890c, 0x89e7].contains(&request)),
             Err(errno) => prop_assert_eq!(errno, Errno::INVAL),
         }
     }
@@ -820,7 +821,126 @@ fn siocax25adduid_siocax25deluid_and_siocax25nouid_change_the_associations_whate
 fn siocax25getinfo_in_either_form_is_an_ioctl_for_the_info_and_any_other_request_is_einval() {
     assert_eq!(Ioctl::read(0x89ed, &[]), Ok(Ioctl::Info(InfoForm::Present)));
     assert_eq!(Ioctl::read(0x89e9, &[]), Ok(Ioctl::Info(InfoForm::Deprecated)));
-    for request in [0x89e4, 0x89e8, 0x89ea, 0x89ec, 0x89ee, 0x5411, 0x8927, 0, u64::MAX] {
+    for request in [0x89e4, 0x89e8, 0x89ea, 0x89ec, 0x89ee, 0x5411, 0x8927, 0x890d, 0, u64::MAX] {
         assert_eq!(Ioctl::read(request, &[0; 16]), Err(Errno::INVAL), "{request:#x}");
+    }
+}
+
+const N0CALL: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x00];
+const G4KLX: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x00];
+const AX25_SET_RT_IPMODE: i32 = 2;
+
+fn routes(port: [u8; 7], destination: [u8; 7], count: u8, digipeaters: &[[u8; 7]]) -> Vec<u8> {
+    let mut octets = [&port[..], &destination, &[count]].concat();
+    octets.extend(digipeaters.iter().flatten());
+    octets.resize(71, 0);
+    octets
+}
+
+fn route_option(port: [u8; 7], destination: [u8; 7], command: i32, argument: i32) -> Vec<u8> {
+    [&port[..], &destination, &[0, 0], &command.to_le_bytes(), &argument.to_le_bytes()].concat()
+}
+
+fn path(hops: &[&str]) -> Path {
+    Path::new(hops.iter().map(|hop| id(hop)).collect()).unwrap()
+}
+
+#[test]
+fn siocaddrt_siocdelrt_and_siocax25optrt_are_the_superusers_whatever_they_carry() {
+    assert_eq!(Ioctl::read(0x890b, &[]), Ok(Ioctl::Admin(AdminName::AddRoute)));
+    assert_eq!(Ioctl::read(0x890c, &[1, 2]), Ok(Ioctl::Admin(AdminName::DeleteRoute)));
+    assert_eq!(Ioctl::read(0x89e7, &[]), Ok(Ioctl::Admin(AdminName::RouteOption)));
+}
+
+#[test]
+fn an_ax25_routes_struct_added_is_the_ports_address_the_destination_and_its_digipeaters() {
+    let given = routes(KZ2X_1, N0CALL, 2, &[G4KLX, KZ2X_7]);
+    let route = Route {
+        port: id("KZ2X-1"),
+        destination: id("N0CALL"),
+        digipeaters: path(&["G4KLX", "KZ2X-7"]),
+    };
+    assert_eq!(Admin::read(AdminName::AddRoute, &given), Ok(Admin::AddRoute(route)));
+}
+
+#[test]
+fn a_route_added_reads_no_digipeater_past_its_count_and_may_name_eight() {
+    let given = routes(KZ2X_1, N0CALL, 0, &[[0; 7]]);
+    let route = Route { port: id("KZ2X-1"), destination: id("N0CALL"), digipeaters: path(&[]) };
+    assert_eq!(Admin::read(AdminName::AddRoute, &given), Ok(Admin::AddRoute(route)));
+    let eight = routes(KZ2X_1, N0CALL, 8, &[G4KLX; 8]);
+    let Ok(Admin::AddRoute(route)) = Admin::read(AdminName::AddRoute, &eight) else {
+        panic!("eight digipeaters refused");
+    };
+    assert_eq!(route.digipeaters, path(&["G4KLX"; 8]));
+}
+
+#[test]
+fn a_route_added_with_more_than_eight_digipeaters_or_an_address_that_is_no_callsign_is_einval() {
+    let cases = [
+        routes(KZ2X_1, N0CALL, 9, &[G4KLX; 9]),
+        routes([0; 7], N0CALL, 0, &[]),
+        routes(KZ2X_1, [0; 7], 0, &[]),
+        routes(KZ2X_1, N0CALL, 1, &[SPACES]),
+        routes(KZ2X_1, N0CALL, 0, &[])[..70].to_vec(),
+    ];
+    for given in cases {
+        assert_eq!(Admin::read(AdminName::AddRoute, &given), Err(Errno::INVAL), "{given:02x?}");
+    }
+}
+
+#[test]
+fn a_route_deleted_is_the_ports_address_and_the_destination_whatever_its_digipeaters() {
+    let given = routes(KZ2X_1, N0CALL, 9, &[[0; 7]; 8]);
+    let deleted = Admin::DeleteRoute { port: id("KZ2X-1"), destination: id("N0CALL") };
+    assert_eq!(Admin::read(AdminName::DeleteRoute, &given), Ok(deleted));
+    let no_callsign = routes(KZ2X_1, [0; 7], 0, &[]);
+    assert_eq!(Admin::read(AdminName::DeleteRoute, &no_callsign), Err(Errno::INVAL));
+}
+
+#[test]
+fn siocax25optrt_sets_a_routes_ip_mode_to_the_default_datagrams_or_virtual_circuits() {
+    let modes = [(b' ', IpMode::Default), (b'D', IpMode::Datagram), (b'V', IpMode::VirtualCircuit)];
+    for (given, mode) in modes {
+        let option = route_option(KZ2X_1, N0CALL, AX25_SET_RT_IPMODE, i32::from(given));
+        let read = Admin::read(AdminName::RouteOption, &option);
+        let expected = Admin::RouteOption { port: id("KZ2X-1"), destination: id("N0CALL"), mode };
+        assert_eq!(read, Ok(expected), "{given}");
+    }
+}
+
+#[test]
+fn siocax25optrt_with_another_command_or_mode_is_einval() {
+    let cases = [
+        route_option(KZ2X_1, N0CALL, 1, i32::from(b' ')),
+        route_option(KZ2X_1, N0CALL, AX25_SET_RT_IPMODE, i32::from(b'd')),
+        route_option(KZ2X_1, N0CALL, AX25_SET_RT_IPMODE, 0x100 + i32::from(b'D')),
+        route_option([0; 7], N0CALL, AX25_SET_RT_IPMODE, i32::from(b' ')),
+        route_option(KZ2X_1, N0CALL, AX25_SET_RT_IPMODE, i32::from(b' '))[..23].to_vec(),
+    ];
+    for given in cases {
+        assert_eq!(Admin::read(AdminName::RouteOption, &given), Err(Errno::INVAL), "{given:02x?}");
+    }
+}
+
+fn any_admin_name() -> impl Strategy<Value = AdminName> {
+    prop_oneof![
+        Just(AdminName::AddRoute),
+        Just(AdminName::DeleteRoute),
+        Just(AdminName::RouteOption),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn any_argument_is_a_request_of_the_superusers_or_einval(
+        name in any_admin_name(),
+        argument in prop_oneof![vec(any::<u8>(), 0..128), vec(0x40..0x41u8, 71..72)],
+    ) {
+        if let Err(errno) = Admin::read(name, &argument) {
+            prop_assert_eq!(errno, Errno::INVAL);
+        }
     }
 }

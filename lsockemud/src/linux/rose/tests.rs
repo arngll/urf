@@ -10,9 +10,10 @@ use urf::types::rose::testing::rose_address;
 use urf::types::station::testing::{any_id, id};
 use urf::wire::calls::{Cause as Failure, Rose};
 use urf::wire::rose::{Cleared, Setting, Station};
-use urf::wire::{Local, Via};
+use urf::wire::{Bounded, Local, Via};
 
 use super::*;
+use crate::linux::ax25::Device;
 use crate::linux::{Minutes, Seconds, SocketLength};
 
 const ROSE_FAMILY: [u8; 2] = [0x0b, 0x00];
@@ -354,9 +355,16 @@ fn the_ioctls_are_numbered_from_siocprotoprivate_as_the_kernels_header_numbers_t
 }
 
 #[test]
-fn siocrsclrrt_siocrsgfacilities_and_any_other_request_are_einval() {
-    let others = [SIOCRSCLRRT, SIOCRSGFACILITIES, TIOCINQ, 0x890b, 0];
-    assert_eq!(others.map(|request| Ioctl::read(request, &[])), [Err(Errno::INVAL); 5]);
+fn siocaddrt_siocdelrt_and_siocrsclrrt_are_the_superusers_whatever_they_carry() {
+    assert_eq!(Ioctl::read(0x890b, &[]), Ok(Ioctl::Admin(AdminName::AddRoute)));
+    assert_eq!(Ioctl::read(0x890c, &[1]), Ok(Ioctl::Admin(AdminName::DeleteRoute)));
+    assert_eq!(Ioctl::read(SIOCRSCLRRT, &[]), Ok(Ioctl::Admin(AdminName::ClearRoutes)));
+}
+
+#[test]
+fn siocrsgfacilities_and_any_other_request_are_einval() {
+    let others = [SIOCRSGFACILITIES, TIOCINQ, 0x890d, 0];
+    assert_eq!(others.map(|request| Ioctl::read(request, &[])), [Err(Errno::INVAL); 4]);
 }
 
 #[test]
@@ -476,6 +484,99 @@ proptest! {
         match Sockopt::read(number, &value) {
             Ok(_) => prop_assert!(value.len() >= 4),
             Err(errno) => prop_assert!([Errno::INVAL, Errno::NOPROTOOPT].contains(&errno)),
+        }
+    }
+}
+
+fn rose_route(
+    address: [u8; 5],
+    mask: u16,
+    neighbor: [u8; 7],
+    device: &[u8],
+    digipeaters: (u8, &[[u8; 7]]),
+) -> Vec<u8> {
+    let mut named = [0; 16];
+    named[..device.len()].copy_from_slice(device);
+    let (count, digipeaters) = digipeaters;
+    let mut octets =
+        [&address[..], &[0], &mask.to_le_bytes(), &neighbor, &named, &[count]].concat();
+    octets.extend(digipeaters.iter().flatten());
+    octets.resize(88, 0);
+    octets
+}
+
+fn route_to_far(digits: u32) -> Route {
+    Route {
+        address: Address::from_bytes(FAR).unwrap(),
+        digits: Bounded::new(digits).unwrap(),
+        neighbor: id("G4KLX"),
+        device: Device::new(b"ax0"),
+    }
+}
+
+#[test]
+fn a_rose_route_added_is_the_address_its_digits_the_neighbor_its_device_and_digipeaters() {
+    let given = rose_route(FAR, 10, G4KLX, b"ax0", (1, &[N0CALL_7]));
+    let added = Admin::AddRoute {
+        route: route_to_far(10),
+        digipeaters: urf::wire::ax25::Path::new(vec![id("N0CALL-7")]).unwrap(),
+    };
+    assert_eq!(Admin::read(AdminName::AddRoute, &given), Ok(added));
+    let given = rose_route(FAR, 0, G4KLX, b"ax0", (0, &[NOT_A_CALL]));
+    let none = urf::wire::ax25::Path::new(Vec::new()).unwrap();
+    let added = Admin::AddRoute { route: route_to_far(0), digipeaters: none };
+    assert_eq!(Admin::read(AdminName::AddRoute, &given), Ok(added));
+}
+
+#[test]
+fn a_rose_route_deleted_is_read_whatever_its_digipeaters() {
+    let given = rose_route(FAR, 4, G4KLX, b"ax0", (9, &[NOT_A_CALL; 8]));
+    assert_eq!(
+        Admin::read(AdminName::DeleteRoute, &given),
+        Ok(Admin::DeleteRoute(route_to_far(4)))
+    );
+}
+
+#[test]
+fn a_rose_route_of_more_than_ten_digits_eight_digipeaters_or_no_address_or_callsign_is_einval() {
+    let cases = [
+        rose_route(FAR, 11, G4KLX, b"ax0", (0, &[])),
+        rose_route(FAR, 10, G4KLX, b"ax0", (9, &[G4KLX; 9])),
+        rose_route(NOT_DIGITS, 10, G4KLX, b"ax0", (0, &[])),
+        rose_route(FAR, 10, NOT_A_CALL, b"ax0", (0, &[])),
+        rose_route(FAR, 10, G4KLX, b"ax0", (1, &[NOT_A_CALL])),
+        rose_route(FAR, 10, G4KLX, b"ax0", (0, &[]))[..87].to_vec(),
+    ];
+    for given in cases {
+        assert_eq!(Admin::read(AdminName::AddRoute, &given), Err(Errno::INVAL), "{given:02x?}");
+    }
+    let too_many_digits = rose_route(FAR, 11, G4KLX, b"ax0", (0, &[]));
+    assert_eq!(Admin::read(AdminName::DeleteRoute, &too_many_digits), Err(Errno::INVAL));
+}
+
+#[test]
+fn siocrsclrrt_carries_nothing() {
+    assert_eq!(Admin::read(AdminName::ClearRoutes, &[]), Ok(Admin::ClearRoutes));
+}
+
+fn any_admin_name() -> impl Strategy<Value = AdminName> {
+    prop_oneof![
+        Just(AdminName::AddRoute),
+        Just(AdminName::DeleteRoute),
+        Just(AdminName::ClearRoutes),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn any_argument_is_a_request_of_the_superusers_or_einval(
+        name in any_admin_name(),
+        argument in vec(any::<u8>(), 0..100),
+    ) {
+        if let Err(errno) = Admin::read(name, &argument) {
+            prop_assert_eq!(errno, Errno::INVAL);
         }
     }
 }

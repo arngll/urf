@@ -7,12 +7,14 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use rustix::io::Errno;
 use urf::packet::{self, Gone};
+use urf::types::netrom::routing::Quality;
 use urf::types::station::testing::{any_id, id};
 use urf::wire::calls::Cause;
 use urf::wire::netrom::{NotConnected, Setting};
 use urf::wire::{Bounded, Local, status};
 
 use super::*;
+use crate::linux::ax25::Device;
 use crate::linux::{Minutes, Seconds, SocketLength};
 use crate::testing::sockaddr_netrom as full;
 
@@ -317,6 +319,172 @@ proptest! {
         match Sockopt::read(number, &value) {
             Ok(_) => prop_assert!(value.len() >= 4),
             Err(errno) => prop_assert!([Errno::INVAL, Errno::NOPROTOOPT].contains(&errno)),
+        }
+    }
+}
+
+const NETROM_NEIGH: i32 = 0;
+const NETROM_NODE: i32 = 1;
+
+struct NrRoute<'a> {
+    kind: i32,
+    callsign: [u8; 7],
+    device: &'a [u8],
+    quality: u32,
+    ndigis: u32,
+    digipeaters: &'a [[u8; 7]],
+}
+
+fn nr_route(route: &NrRoute<'_>) -> Vec<u8> {
+    let mut device = [0; 16];
+    device[..route.device.len()].copy_from_slice(route.device);
+    let mut octets = [
+        &route.kind.to_le_bytes()[..],
+        &route.callsign,
+        &device,
+        &[0],
+        &route.quality.to_le_bytes(),
+        b"KZNODE\0",
+        &G4KLX,
+        &[0, 0],
+        &6_u32.to_le_bytes(),
+        &route.ndigis.to_le_bytes(),
+    ]
+    .concat();
+    octets.extend(route.digipeaters.iter().flatten());
+    octets.resize(112, 0);
+    octets
+}
+
+fn neighbor_on_ax0() -> NrRoute<'static> {
+    NrRoute {
+        kind: NETROM_NEIGH,
+        callsign: N0CALL_7,
+        device: b"ax0",
+        quality: 192,
+        ndigis: 1,
+        digipeaters: &[G4KLX],
+    }
+}
+
+fn ax0() -> Device {
+    Device::new(b"ax0")
+}
+
+#[test]
+fn siocaddrt_siocdelrt_and_siocnrdecobs_are_the_superusers_and_any_other_request_is_einval() {
+    assert_eq!(AdminName::read(0x890b), Ok(AdminName::AddRoute));
+    assert_eq!(AdminName::read(0x890c), Ok(AdminName::DeleteRoute));
+    assert_eq!(AdminName::read(0x89e2), Ok(AdminName::DecrementObsolescence));
+    for request in [0x89e0, 0x89e1, 0x89e3, 0x890d, 0x5411, 0x541b, 0] {
+        assert_eq!(AdminName::read(request), Err(Errno::INVAL), "{request:#x}");
+    }
+}
+
+#[test]
+fn a_neighbor_added_is_its_callsign_quality_and_digipeaters_on_the_device_named() {
+    let given = nr_route(&neighbor_on_ax0());
+    let neighbor = Neighbor {
+        callsign: id("N0CALL-7"),
+        quality: Quality::new(192).unwrap(),
+        digipeaters: urf::wire::ax25::Path::new(vec![id("G4KLX")]).unwrap(),
+    };
+    let added = Admin::AddRoute { device: ax0(), route: Route::Neighbor(neighbor) };
+    assert_eq!(Admin::read(AdminName::AddRoute, &given), Ok(added));
+}
+
+#[test]
+fn a_node_added_or_deleted_is_a_route_to_a_node_on_the_device_named() {
+    let node = NrRoute { kind: NETROM_NODE, quality: 0, ..neighbor_on_ax0() };
+    let added = Admin::AddRoute { device: ax0(), route: Route::Node };
+    assert_eq!(Admin::read(AdminName::AddRoute, &nr_route(&node)), Ok(added));
+    let deleted = Admin::DeleteRoute { device: ax0(), route: Route::Node };
+    assert_eq!(Admin::read(AdminName::DeleteRoute, &nr_route(&node)), Ok(deleted));
+}
+
+#[test]
+fn a_route_added_with_more_than_eight_digipeaters_is_einval_to_a_node_as_to_a_neighbor() {
+    for kind in [NETROM_NEIGH, NETROM_NODE] {
+        let given = NrRoute { kind, ndigis: 9, digipeaters: &[G4KLX; 9], ..neighbor_on_ax0() };
+        assert_eq!(Admin::read(AdminName::AddRoute, &nr_route(&given)), Err(Errno::INVAL));
+    }
+}
+
+#[test]
+fn a_neighbor_added_with_a_quality_packetd_cannot_take_or_no_callsign_is_einval() {
+    let cases = [
+        NrRoute { quality: 0, ..neighbor_on_ax0() },
+        NrRoute { quality: 256, ..neighbor_on_ax0() },
+        NrRoute { callsign: NOT_A_CALL, ..neighbor_on_ax0() },
+        NrRoute { digipeaters: &[NOT_A_CALL], ..neighbor_on_ax0() },
+        NrRoute { kind: 2, ..neighbor_on_ax0() },
+        NrRoute { kind: -1, ..neighbor_on_ax0() },
+    ];
+    for given in cases {
+        let read = Admin::read(AdminName::AddRoute, &nr_route(&given));
+        assert_eq!(read, Err(Errno::INVAL), "{:?} {}", given.callsign, given.quality);
+    }
+}
+
+#[test]
+fn a_neighbor_deleted_is_its_callsign_on_the_device_whatever_its_quality_and_digipeaters() {
+    let given =
+        NrRoute { quality: 0, ndigis: 9, digipeaters: &[NOT_A_CALL; 8], ..neighbor_on_ax0() };
+    let deleted = Admin::DeleteRoute { device: ax0(), route: Route::Neighbor(id("N0CALL-7")) };
+    assert_eq!(Admin::read(AdminName::DeleteRoute, &nr_route(&given)), Ok(deleted));
+    let other = NrRoute { kind: 2, ..neighbor_on_ax0() };
+    assert_eq!(Admin::read(AdminName::DeleteRoute, &nr_route(&other)), Err(Errno::INVAL));
+}
+
+#[test]
+fn the_device_is_read_to_its_first_nul_and_no_further_than_fifteen_octets() {
+    let long = NrRoute { device: b"abcdefghijklmnop", ..neighbor_on_ax0() };
+    let Ok(Admin::AddRoute { device, .. }) = Admin::read(AdminName::AddRoute, &nr_route(&long))
+    else {
+        panic!("a long device name refused");
+    };
+    assert_eq!(device, Device::new(b"abcdefghijklmno"));
+}
+
+#[test]
+fn siocnrdecobs_carries_nothing_and_a_route_struct_too_short_is_einval() {
+    assert_eq!(
+        Admin::read(AdminName::DecrementObsolescence, &[]),
+        Ok(Admin::DecrementObsolescence)
+    );
+    let short = &nr_route(&neighbor_on_ax0())[..111];
+    assert_eq!(Admin::read(AdminName::AddRoute, short), Err(Errno::INVAL));
+    assert_eq!(Admin::read(AdminName::DeleteRoute, short), Err(Errno::INVAL));
+}
+
+fn any_admin_name() -> impl Strategy<Value = AdminName> {
+    prop_oneof![
+        Just(AdminName::AddRoute),
+        Just(AdminName::DeleteRoute),
+        Just(AdminName::DecrementObsolescence),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn any_request_number_is_a_request_of_the_superusers_or_einval(
+        request in prop_oneof![any::<u64>(), 0x89e0..0x89f0_u64, 0x8900..0x8910_u64],
+    ) {
+        match AdminName::read(request) {
+            Ok(_) => prop_assert!([0x890b, 0x890c, 0x89e2].contains(&request)),
+            Err(errno) => prop_assert_eq!(errno, Errno::INVAL),
+        }
+    }
+
+    #[test]
+    fn any_argument_is_a_request_of_the_superusers_or_einval(
+        name in any_admin_name(),
+        argument in vec(any::<u8>(), 0..128),
+    ) {
+        if let Err(errno) = Admin::read(name, &argument) {
+            prop_assert_eq!(errno, Errno::INVAL);
         }
     }
 }

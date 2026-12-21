@@ -21,6 +21,7 @@ use crate::config::Config;
 use crate::linux::proc::NeighborNumbers;
 use crate::names::Protocol as _;
 use crate::pair::Cookie;
+use crate::routes::{Absent, Change};
 use crate::socket::State as _;
 use crate::testing::{interfaces, sockaddr_netrom as full};
 
@@ -617,10 +618,12 @@ fn only_a_connected_socket_is_read() {
 }
 
 #[test]
-fn an_ioctl_is_einval_and_shutdown_and_sendto_are_eopnotsupp() {
+fn an_ioctl_other_than_the_routing_ioctls_is_einval_and_shutdown_and_sendto_are_eopnotsupp() {
     let mut socket = connected();
-    let ioctl = Call::Ioctl { request: 0x89e2, argument: Vec::new() };
-    assert_eq!(decide(&mut socket, ioctl), refused(Errno::INVAL));
+    for request in [0x89e0, 0x89e3, 0x5411, 0x541b] {
+        let ioctl = Call::Ioctl { request, argument: Vec::new() };
+        assert_eq!(decide(&mut socket, ioctl), refused(Errno::INVAL), "{request:#x}");
+    }
     assert_eq!(decide(&mut socket, Call::Shutdown { how: 1 }), refused(Errno::OPNOTSUPP));
     let sendto = Call::SendTo { flags: 0, address: short(G4KLX), payload: b"x".to_vec() };
     assert_eq!(decide(&mut socket, sendto), refused(Errno::OPNOTSUPP));
@@ -751,4 +754,99 @@ fn a_netrom_socket_made_for_a_call_has_the_callers_user_and_node_and_the_listene
     let Answer { socket, .. } = answered(&listener, 0);
     let expected = "N0CALL-7  G4KLX-0   KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/045  0/02   0/090   0/015  0/07   4     0     0 0\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
+}
+
+const SIOCADDRT: u64 = 0x890b;
+const SIOCDELRT: u64 = 0x890c;
+const SIOCNRDECOBS: u64 = 0x89e2;
+const NETROM_NEIGH: i32 = 0;
+const NETROM_NODE: i32 = 1;
+
+fn nr_route(kind: i32, device: &[u8], quality: u32, digipeaters: &[[u8; 7]]) -> Vec<u8> {
+    let mut named = [0; 16];
+    named[..device.len()].copy_from_slice(device);
+    let count = digipeaters.len() as u32;
+    let mut octets = [
+        &kind.to_le_bytes()[..],
+        &N0CALL_7,
+        &named,
+        &[0],
+        &quality.to_le_bytes(),
+        &[0; 7],
+        &[0; 7],
+        &[0, 0],
+        &0_u32.to_le_bytes(),
+        &count.to_le_bytes(),
+    ]
+    .concat();
+    octets.extend(digipeaters.iter().flatten());
+    octets.resize(112, 0);
+    octets
+}
+
+fn ioctl(request: u64, argument: Vec<u8>) -> Call {
+    Call::Ioctl { request, argument }
+}
+
+fn as_superuser(call: Call) -> Decision<Seqpacket> {
+    decide_for(&mut connected(), call, None, Privilege::Privileged)
+}
+
+fn vhf() -> port::Name {
+    port::Name::parse("vhf").unwrap()
+}
+
+#[test]
+fn siocaddrt_for_a_neighbor_asks_packetd_to_add_it_with_its_quality_on_the_ports_device() {
+    let added = ioctl(SIOCADDRT, nr_route(NETROM_NEIGH, b"ax0", 200, &[G4KLX]));
+    let change = Change::AddNetrom {
+        port: vhf(),
+        address: id("N0CALL-7"),
+        via: urf::wire::ax25::Path::new(vec![id("G4KLX")]).unwrap(),
+        quality: Quality::new(200).unwrap(),
+    };
+    assert_eq!(as_superuser(added), Decision::Ask(Ask::Route(change)));
+}
+
+#[test]
+fn siocdelrt_for_a_neighbor_asks_packetd_to_remove_it_and_one_it_lacks_is_einval() {
+    let deleted = ioctl(SIOCDELRT, nr_route(NETROM_NEIGH, b"ax0", 0, &[]));
+    let change =
+        Change::RemoveNeighbor { port: vhf(), address: id("N0CALL-7"), absent: Absent::Invalid };
+    assert_eq!(as_superuser(deleted), Decision::Ask(Ask::Route(change)));
+}
+
+#[test]
+fn a_route_to_a_node_is_eopnotsupp_added_or_deleted() {
+    for request in [SIOCADDRT, SIOCDELRT] {
+        let node = ioctl(request, nr_route(NETROM_NODE, b"ax0", 200, &[]));
+        assert_eq!(as_superuser(node), refused(Errno::OPNOTSUPP), "{request:#x}");
+    }
+}
+
+#[test]
+fn a_route_on_a_device_that_is_no_ax25_interface_of_lsockemuds_is_einval_before_eopnotsupp() {
+    for device in [&b"nr0"[..], b"rose0", b"ax9", b""] {
+        for kind in [NETROM_NEIGH, NETROM_NODE] {
+            for request in [SIOCADDRT, SIOCDELRT] {
+                let asked = ioctl(request, nr_route(kind, device, 200, &[]));
+                assert_eq!(as_superuser(asked), refused(Errno::INVAL), "{device:?} {kind}");
+            }
+        }
+    }
+}
+
+#[test]
+fn siocnrdecobs_succeeds_and_asks_nothing() {
+    assert_eq!(as_superuser(ioctl(SIOCNRDECOBS, Vec::new())), done(&[]));
+}
+
+#[test]
+fn the_routing_ioctls_from_a_user_other_than_the_superuser_and_lsockemuds_are_eperm() {
+    for request in [SIOCADDRT, SIOCDELRT, SIOCNRDECOBS] {
+        for argument in [nr_route(NETROM_NEIGH, b"ax0", 200, &[]), Vec::new()] {
+            let decided = decide(&mut connected(), ioctl(request, argument));
+            assert_eq!(decided, refused(Errno::PERM), "{request:#x}");
+        }
+    }
 }

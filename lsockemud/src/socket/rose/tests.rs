@@ -20,6 +20,7 @@ use crate::config::Config;
 use crate::linux::proc::NeighborNumbers;
 use crate::names::Protocol as _;
 use crate::pair::Cookie;
+use crate::routes::Change;
 use crate::socket::State as _;
 use crate::testing::interfaces;
 
@@ -711,9 +712,8 @@ fn siocrssl2call_from_another_user_or_naming_the_null_callsign_is_eperm() {
 }
 
 #[test]
-fn siocrsclrrt_and_other_requests_are_einval() {
+fn other_requests_are_einval() {
     let mut socket = bound();
-    assert_eq!(decide(&mut socket, ioctl(SIOCRSCLRRT, &[])), refused(Errno::INVAL));
     assert_eq!(decide(&mut socket, ioctl(SIOCAX25GETINFO, &[])), refused(Errno::INVAL));
     assert_eq!(decide(&mut socket, ioctl(SIOCRSSCAUSE, &[1])), refused(Errno::INVAL));
 }
@@ -933,4 +933,72 @@ fn a_rose_socket_made_for_a_call_has_the_caller_and_the_listeners_options_and_ri
     let Answer { socket, .. } = answered(&listener, 0);
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  5  0  0  0   0  45 180 180   5   0/000     0     0 0\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
+}
+
+const SIOCADDRT: u64 = 0x890b;
+const SIOCDELRT: u64 = 0x890c;
+
+fn rose_route(address: [u8; 5], digits: u16, device: &[u8], digipeaters: &[[u8; 7]]) -> Vec<u8> {
+    let mut named = [0; 16];
+    named[..device.len()].copy_from_slice(device);
+    let count = digipeaters.len() as u8;
+    let mut octets = [&address[..], &[0], &digits.to_le_bytes(), &G4KLX, &named, &[count]].concat();
+    octets.extend(digipeaters.iter().flatten());
+    octets.resize(88, 0);
+    octets
+}
+
+fn as_superuser(call: Call) -> Decision<Seqpacket> {
+    bound().decide(call, None, Privilege::Privileged, &interfaces())
+}
+
+fn route_to_far(digits: u32) -> wire::Route {
+    wire::Route {
+        prefix: rose("3100765432"),
+        digits: urf::wire::Bounded::new(digits).unwrap(),
+        neighbor: id("G4KLX"),
+        port: port::Name::parse("vhf").unwrap(),
+    }
+}
+
+#[test]
+fn siocaddrt_asks_packetd_for_the_route_through_the_neighbor_by_its_digipeaters_on_the_device() {
+    let added = ioctl(SIOCADDRT, &rose_route(FAR, 6, b"ax0", &[N0CALL_7]));
+    let change = Change::AddRose {
+        route: route_to_far(6),
+        via: urf::wire::ax25::Path::new(vec![id("N0CALL-7")]).unwrap(),
+    };
+    assert_eq!(as_superuser(added), Decision::Ask(Ask::Route(change)));
+}
+
+#[test]
+fn siocdelrt_asks_packetd_to_remove_the_route_and_siocrsclrrt_every_route() {
+    let deleted = ioctl(SIOCDELRT, &rose_route(FAR, 10, b"ax0", &[]));
+    assert_eq!(
+        as_superuser(deleted),
+        Decision::Ask(Ask::Route(Change::RemoveRose(route_to_far(10))))
+    );
+    assert_eq!(as_superuser(ioctl(SIOCRSCLRRT, &[])), Decision::Ask(Ask::Route(Change::ClearRose)));
+}
+
+#[test]
+fn a_route_to_a_rose_interfaces_own_address_or_on_a_device_no_ax25_interface_is_einval() {
+    let ourselves = ioctl(SIOCADDRT, &rose_route(ROSE0, 10, b"ax0", &[]));
+    assert_eq!(as_superuser(ourselves), refused(Errno::INVAL));
+    for device in [&b"rose0"[..], b"nr0", b"ax9"] {
+        for request in [SIOCADDRT, SIOCDELRT] {
+            let asked = ioctl(request, &rose_route(FAR, 10, device, &[]));
+            assert_eq!(as_superuser(asked), refused(Errno::INVAL), "{device:?} {request:#x}");
+        }
+    }
+}
+
+#[test]
+fn the_routing_ioctls_from_a_user_other_than_the_superuser_and_lsockemuds_are_eperm() {
+    for request in [SIOCADDRT, SIOCDELRT, SIOCRSCLRRT] {
+        for argument in [rose_route(FAR, 10, b"ax0", &[]), Vec::new()] {
+            let decided = decide(&mut bound(), ioctl(request, &argument));
+            assert_eq!(decided, refused(Errno::PERM), "{request:#x}");
+        }
+    }
 }

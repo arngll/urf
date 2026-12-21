@@ -13,5 +13,6 @@ mod port_loader;
 mod proc;
 mod program;
 mod rose;
+mod routes;
 mod script;
 mod socket;

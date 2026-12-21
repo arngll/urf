@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: ISC
+
+use packet_api::v1;
+use rustix::io::Errno;
+use urf::packet::double::{Double, Recorder, serve_at};
+use urf::types::netrom::routing::Quality;
+use urf::types::port;
+use urf::types::rose::Address;
+use urf::types::station::testing::id;
+use urf::wire::Bounded;
+use urf::wire::ax25::Path;
+use urf::wire::link::{Framing, Mode, Modulation};
+use urf::wire::netrom::NeighborSettings;
+use urf::wire::rose::Route;
+use urf::wire::station::{Neighbor, NeighborRemove, NeighborStatus, RouteRemove, Routes};
+
+use super::*;
+
+async fn packetd(neighbors: Vec<NeighborStatus>) -> (packet::Handle, Recorder) {
+    let (double, recorder) = Double::recording();
+    recorder.neighbors_as(neighbors);
+    let address = serve_at(double).await;
+    (packet::Handle::attach(urf::dial::dial_lazy(&address)).await, recorder)
+}
+
+fn vhf() -> port::Name {
+    port::Name::parse("vhf").unwrap()
+}
+
+fn path(hops: &[&str]) -> Path {
+    Path::new(hops.iter().map(|hop| id(hop)).collect()).unwrap()
+}
+
+fn neighbor(address: &str, via: &[&str]) -> Neighbor {
+    Neighbor { port: vhf(), address: id(address), via: path(via), mode: None, netrom: None }
+}
+
+fn status(neighbor: Neighbor, configured: bool) -> NeighborStatus {
+    NeighborStatus {
+        neighbor,
+        configured,
+        heard_in: None,
+        last_heard: None,
+        frames_sent: 0,
+        frames_received: 0,
+        bytes_sent: 0,
+        bytes_received: 0,
+        conditions: None,
+        quality: None,
+    }
+}
+
+fn netrom(quality: u8, inp3: bool) -> Option<NeighborSettings> {
+    Some(NeighborSettings { quality: Quality::new(quality), inp3 })
+}
+
+fn g3ruh() -> Option<Mode> {
+    Some(Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p })
+}
+
+fn added(neighbor: Neighbor) -> v1::NeighborAddRequest {
+    v1::NeighborAddRequest { neighbor: Some(neighbor.into()) }
+}
+
+fn removed(address: &str) -> v1::NeighborRemoveRequest {
+    NeighborRemove { port: vhf(), address: id(address) }.into()
+}
+
+fn route_to(prefix: &str, neighbor: &str) -> Route {
+    Route {
+        prefix: Address::parse_str(prefix).unwrap(),
+        digits: Bounded::new(6).unwrap(),
+        neighbor: id(neighbor),
+        port: vhf(),
+    }
+}
+
+fn route_added(route: Route) -> v1::RouteAddRequest {
+    v1::RouteAddRequest { rose: Some(route.into()) }
+}
+
+fn route_removed(route: Route) -> v1::RouteRemoveRequest {
+    RouteRemove::Rose(route).into()
+}
+
+#[tokio::test]
+async fn an_ax25_route_to_a_neighbor_packetd_lacks_adds_it_by_its_digipeaters() {
+    let (packetd, recorder) = packetd(Vec::new()).await;
+    let change = Change::AddAx25 { port: vhf(), address: id("N0CALL"), via: path(&["G4KLX"]) };
+    assert_eq!(change.make(&packetd).await, Ok(()));
+    assert_eq!(recorder.neighbors_added(), [added(neighbor("N0CALL", &["G4KLX"]))]);
+}
+
+#[tokio::test]
+async fn an_ax25_route_to_a_configured_neighbor_changes_its_digipeaters_and_keeps_the_rest() {
+    let configured =
+        Neighbor { mode: g3ruh(), netrom: netrom(200, true), ..neighbor("N0CALL", &[]) };
+    let (packetd, recorder) = packetd(vec![status(configured.clone(), true)]).await;
+    let change = Change::AddAx25 { port: vhf(), address: id("N0CALL"), via: path(&["G4KLX"]) };
+    assert_eq!(change.make(&packetd).await, Ok(()));
+    let expected = Neighbor { via: path(&["G4KLX"]), ..configured };
+    assert_eq!(recorder.neighbors_added(), [added(expected)]);
+}
+
+#[tokio::test]
+async fn a_neighbor_packetd_has_only_heard_is_added_as_if_it_lacked_it() {
+    let heard = Neighbor { mode: g3ruh(), ..neighbor("N0CALL", &["RELAY"]) };
+    let (packetd, recorder) = packetd(vec![status(heard, false)]).await;
+    let change = Change::AddAx25 { port: vhf(), address: id("N0CALL"), via: path(&[]) };
+    assert_eq!(change.make(&packetd).await, Ok(()));
+    assert_eq!(recorder.neighbors_added(), [added(neighbor("N0CALL", &[]))]);
+}
+
+#[tokio::test]
+async fn a_netrom_neighbor_packetd_lacks_is_added_with_its_quality_and_digipeaters() {
+    let (packetd, recorder) = packetd(Vec::new()).await;
+    let change = Change::AddNetrom {
+        port: vhf(),
+        address: id("N0CALL-7"),
+        via: path(&["G4KLX"]),
+        quality: Quality::new(192).unwrap(),
+    };
+    assert_eq!(change.make(&packetd).await, Ok(()));
+    let expected = Neighbor { netrom: netrom(192, false), ..neighbor("N0CALL-7", &["G4KLX"]) };
+    assert_eq!(recorder.neighbors_added(), [added(expected)]);
+}
+
+#[tokio::test]
+async fn a_configured_netrom_neighbor_takes_the_quality_and_keeps_its_digipeaters_mode_and_inp3() {
+    let configured =
+        Neighbor { mode: g3ruh(), netrom: netrom(100, true), ..neighbor("N0CALL-7", &["RELAY"]) };
+    let (packetd, recorder) = packetd(vec![status(configured.clone(), true)]).await;
+    let change = Change::AddNetrom {
+        port: vhf(),
+        address: id("N0CALL-7"),
+        via: path(&["G4KLX"]),
+        quality: Quality::new(192).unwrap(),
+    };
+    assert_eq!(change.make(&packetd).await, Ok(()));
+    let expected = Neighbor { netrom: netrom(192, true), ..configured };
+    assert_eq!(recorder.neighbors_added(), [added(expected)]);
+}
+
+#[tokio::test]
+async fn a_neighbor_removed_is_asked_of_packetd_by_its_port_and_address() {
+    let (packetd, recorder) = packetd(vec![status(neighbor("N0CALL", &[]), true)]).await;
+    let change =
+        Change::RemoveNeighbor { port: vhf(), address: id("N0CALL"), absent: Absent::Invalid };
+    assert_eq!(change.make(&packetd).await, Ok(()));
+    assert_eq!(recorder.neighbors_removed(), [removed("N0CALL")]);
+}
+
+#[tokio::test]
+async fn a_neighbor_packetd_lacks_removed_is_nothing_or_einval_as_the_family_answered() {
+    let (packetd, recorder) = packetd(Vec::new()).await;
+    let ax25 =
+        Change::RemoveNeighbor { port: vhf(), address: id("N0CALL"), absent: Absent::Succeeds };
+    assert_eq!(ax25.make(&packetd).await, Ok(()));
+    let netrom =
+        Change::RemoveNeighbor { port: vhf(), address: id("N0CALL"), absent: Absent::Invalid };
+    assert_eq!(netrom.make(&packetd).await, Err(Errno::INVAL));
+    assert_eq!(recorder.neighbors_removed(), [removed("N0CALL"), removed("N0CALL")]);
+}
+
+#[tokio::test]
+async fn a_rose_route_through_a_neighbor_packetd_lacks_adds_the_neighbor_first() {
+    let (packetd, recorder) = packetd(Vec::new()).await;
+    let change = Change::AddRose { route: route_to("3100760000", "G4KLX"), via: path(&["RELAY"]) };
+    assert_eq!(change.make(&packetd).await, Ok(()));
+    assert_eq!(recorder.neighbors_added(), [added(neighbor("G4KLX", &["RELAY"]))]);
+    assert_eq!(recorder.routes_added(), [route_added(route_to("3100760000", "G4KLX"))]);
+}
+
+#[tokio::test]
+async fn a_rose_route_through_a_configured_neighbor_adds_the_route_alone() {
+    let configured = neighbor("G4KLX", &[]);
+    let (packetd, recorder) = packetd(vec![status(configured, true)]).await;
+    let change = Change::AddRose { route: route_to("3100760000", "G4KLX"), via: path(&["RELAY"]) };
+    assert_eq!(change.make(&packetd).await, Ok(()));
+    assert_eq!(recorder.neighbors_added(), []);
+    assert_eq!(recorder.routes_added(), [route_added(route_to("3100760000", "G4KLX"))]);
+}
+
+#[tokio::test]
+async fn a_rose_route_removed_is_asked_of_packetd_and_one_it_lacks_is_einval() {
+    let (packetd, recorder) = packetd(Vec::new()).await;
+    let routes = Routes { rose: vec![route_to("3100760000", "G4KLX")], ..Routes::default() };
+    recorder.routes_as(routes);
+    let present = Change::RemoveRose(route_to("3100760000", "G4KLX"));
+    assert_eq!(present.make(&packetd).await, Ok(()));
+    let absent = Change::RemoveRose(route_to("3100760000", "G4KLX"));
+    assert_eq!(absent.make(&packetd).await, Err(Errno::INVAL));
+    let asked = route_removed(route_to("3100760000", "G4KLX"));
+    assert_eq!(recorder.routes_removed(), [asked.clone(), asked]);
+}
+
+#[tokio::test]
+async fn clearing_the_rose_routes_removes_each_route_packetd_lists() {
+    let (packetd, recorder) = packetd(Vec::new()).await;
+    let listed = vec![route_to("3100760000", "G4KLX"), route_to("2080000000", "N0CALL")];
+    recorder.routes_as(Routes { rose: listed.clone(), ..Routes::default() });
+    assert_eq!(Change::ClearRose.make(&packetd).await, Ok(()));
+    let expected: Vec<_> = listed.into_iter().map(route_removed).collect();
+    assert_eq!(recorder.routes_removed(), expected);
+    assert_eq!(packetd.routes().await.unwrap().rose, []);
+}
+
+#[tokio::test]
+async fn a_change_while_packetd_is_out_of_reach_is_enetdown() {
+    let (attached, packetd) = watch::channel(None);
+    let reply = change(&packetd, Change::ClearRose).await;
+    assert_eq!(reply, rax25_wire::Reply::Failed { errno: libc::ENETDOWN });
+    drop(attached);
+}
