@@ -346,3 +346,29 @@ fn the_first_switched_rose_seeds_hold() {
         assert_eq!(check(seed, &outcome), Ok(()));
     }
 }
+
+fn first_link_down_after_a_call(protocol: Protocol, seconds: u64) -> Option<u64> {
+    let mut run = Run::new(7, Plan { protocol, ..clean(1) }, false);
+    let limit = run.start + TALK;
+    run.call();
+    run.until(limit, Run::talked);
+    run.hang_up();
+    run.until(limit, Run::over);
+    assert!(run.over());
+    let over_at = run.now;
+    (0..=seconds).find(|&second| {
+        run.now = over_at + Duration::from_secs(second);
+        while run.round() {}
+        run.stations.iter().any(|station| station.links.links.is_empty())
+    })
+}
+
+#[test]
+fn the_link_to_a_neighbor_a_rose_route_names_is_kept_past_the_kill_timeout() {
+    assert_eq!(first_link_down_after_a_call(Protocol::Rose, 7200), None);
+}
+
+#[test]
+fn the_link_to_a_netrom_neighbor_with_no_circuits_is_disconnected_after_five_quiet_minutes() {
+    assert_eq!(first_link_down_after_a_call(Protocol::Netrom, 7200), Some(300));
+}

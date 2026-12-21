@@ -1543,6 +1543,141 @@ fn a_link_reaped_for_idleness_says_so() {
     assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Idle)));
 }
 
+const KILL_TIMEOUT: Duration = Duration::from_secs(600);
+
+fn link_rose_and_text_use() -> (
+    LinkThread,
+    FrameTx,
+    crossbeam_channel::Receiver<crate::port::Leaving>,
+    session::Session,
+    session::Session,
+) {
+    let (mut lt, frame_tx, port_rx, mut text) = connected_with_session();
+    assert_eq!(text.try_recv(), Some(up()));
+    let (attachment, mut rose) = session::attach();
+    lt.attach_owner(Owner::Rose, attachment);
+    assert_eq!(rose.try_recv(), Some(up()));
+    (lt, frame_tx, port_rx, text, rose)
+}
+
+#[test]
+fn a_link_a_network_layer_uses_is_not_reaped_however_quiet_it_is() {
+    let (mut lt, _frame_tx, port_rx, text, mut rose) = link_rose_and_text_use();
+    drop(text);
+    stepped(&mut lt, Instant::now());
+
+    lt.reap_if_idle_at(Instant::now() + KILL_TIMEOUT * 12);
+    assert_eq!(controls(&port_rx), vec![]);
+    assert!(matches!(lt.link, Link::Connected(_)));
+    assert_eq!(rose.try_recv(), None);
+    assert_eq!(lt.deadline(), lt.timing.timers.at(TimerId::T3));
+}
+
+#[test]
+fn a_quiet_link_its_network_layer_has_finished_with_is_reaped() {
+    let (mut lt, frame_tx, port_rx, mut text, mut rose) = link_rose_and_text_use();
+    let up_at = lt.timing.last_data.expect("the link came up");
+    rose.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+
+    lt.reap_if_idle_at(up_at + KILL_TIMEOUT - Duration::from_secs(1));
+    assert_eq!(controls(&port_rx), vec![]);
+    lt.reap_if_idle_at(up_at + KILL_TIMEOUT);
+    assert_eq!(controls(&port_rx), vec![disc()]);
+    let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
+    deliver(&mut lt, &frame_tx, &ua);
+    assert_eq!(text.try_recv(), Some(Received::Closed(Closed::Idle)));
+    assert_eq!(rose.try_recv(), Some(Received::Closed(Closed::Idle)));
+}
+
+#[test]
+fn a_quiet_link_accepted_for_layer3_is_reaped_once_layer3_has_finished_with_it() {
+    let (mut lt, frame_tx, port_rx, netrom_rx) = layer3_link();
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
+    let router = netrom_rx.try_recv().expect("tapped").session.expect("the router's end");
+    let quiet = Instant::now() + KILL_TIMEOUT;
+    lt.reap_if_idle_at(quiet);
+    assert_eq!(controls(&port_rx), vec![]);
+
+    router.disconnect().unwrap();
+    stepped(&mut lt, quiet);
+    lt.reap_if_idle_at(quiet);
+    assert_eq!(controls(&port_rx), vec![disc()]);
+}
+
+#[test]
+fn a_quiet_text_session_on_a_link_a_network_layer_uses_ends_as_idle_and_the_link_stays_up() {
+    let (mut lt, _frame_tx, port_rx, mut text, mut rose) = link_rose_and_text_use();
+    let up_at = lt.timing.last_data.expect("the link came up");
+    lt.reap_if_idle_at(up_at + KILL_TIMEOUT - Duration::from_secs(1));
+    assert_eq!(text.try_recv(), None);
+
+    lt.reap_if_idle_at(up_at + KILL_TIMEOUT);
+    assert_eq!(text.try_recv(), Some(Received::Closed(Closed::Idle)));
+    assert_eq!(rose.try_recv(), None);
+    assert_eq!(controls(&port_rx), vec![]);
+    assert!(matches!(lt.link, Link::Connected(_)));
+    assert_eq!(lt.deadline(), lt.timing.timers.at(TimerId::T3));
+}
+
+#[test]
+fn a_session_attached_to_a_link_long_quiet_is_told_it_is_up_and_has_the_whole_idle_time() {
+    let (mut lt, _frame_tx, port_rx, text, _rose) = link_rose_and_text_use();
+    drop(text);
+    stepped(&mut lt, Instant::now());
+    let attached_at = Instant::now() + KILL_TIMEOUT * 12;
+    lt.reap_if_idle_at(attached_at);
+
+    let (attachment, mut later) = session::attach();
+    lt.attach(attachment);
+    assert_eq!(later.try_recv(), Some(up()));
+    lt.reap_if_idle_at(attached_at + KILL_TIMEOUT - Duration::from_secs(1));
+    assert_eq!(later.try_recv(), None);
+    lt.reap_if_idle_at(attached_at + KILL_TIMEOUT);
+    assert_eq!(later.try_recv(), Some(Received::Closed(Closed::Idle)));
+    assert_eq!(controls(&port_rx), vec![]);
+}
+
+#[test]
+fn a_session_text_rings_for_on_a_link_long_quiet_has_the_whole_idle_time() {
+    let (mut lt, frame_tx, _port_rx, netrom_rx) = layer3_link();
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
+    let _router = netrom_rx.try_recv().expect("tapped").session.expect("the router's end");
+    let calls = listening_at_nj7p(&lt);
+    let rang_at = Instant::now() + KILL_TIMEOUT * 12;
+    hear_at(&mut lt, &frame_tx, &i_frame(1, b"hello"), rang_at);
+    let mut session = riding(&calls);
+    let hello = Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"hello") };
+    assert_eq!(rest(&mut session), vec![up(), hello]);
+
+    lt.reap_if_idle_at(rang_at + KILL_TIMEOUT - Duration::from_secs(1));
+    assert_eq!(session.try_recv(), None);
+    lt.reap_if_idle_at(rang_at + KILL_TIMEOUT);
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Idle)));
+}
+
+#[test]
+fn a_quiet_pid_circuit_on_a_link_a_network_layer_uses_ends_as_idle_and_the_link_stays_up() {
+    let (mut lt, _frame_tx, port_rx, mut circuit) = link_with_a_pid_circuit();
+    let (attachment, mut rose) = session::attach();
+    lt.attach_owner(Owner::Rose, attachment);
+    assert_eq!(rose.try_recv(), Some(up()));
+
+    let quiet = Instant::now() + KILL_TIMEOUT;
+    lt.reap_if_idle_at(quiet);
+    assert_eq!(circuit.try_recv(), Some(Received::Closed(Closed::Idle)));
+    assert_eq!(rose.try_recv(), None);
+    assert_eq!(controls(&port_rx), vec![]);
+    assert!(matches!(lt.link, Link::Connected(_)));
+
+    let (attachment, mut later) = session::attach();
+    lt.serve(switch::Served::Circuit(ip(), attachment));
+    lt.reap_if_idle_at(quiet + KILL_TIMEOUT - Duration::from_secs(1));
+    assert_eq!(rest(&mut later), vec![up()]);
+    lt.reap_if_idle_at(quiet + KILL_TIMEOUT);
+    assert_eq!(rest(&mut later), vec![Received::Closed(Closed::Idle)]);
+}
+
 #[test]
 fn a_link_started_over_after_a_frmr_says_so() {
     let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
