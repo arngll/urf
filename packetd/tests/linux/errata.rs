@@ -7,10 +7,10 @@ use urf::packet::Received;
 use urf::types::ax25::Frame;
 use urf::wire::calls::Rose;
 
-use crate::frames::{every, information, reassembled, rose};
+use crate::frames::{described, every, information, reassembled, rose};
 use crate::rose::{ADDRESS, GUEST_ADDRESS, LINUX, NEIGHBOR, rose_call, routed, routed_from};
-use crate::station::{CALL, Linux};
-use crate::support::{Listening, Taken, listening, rose_listen};
+use crate::station::{CALL, Linux, PORT, Station};
+use crate::support::{Listening, Taken, bins, listening, rose_listen, station};
 use crate::vm::Guest;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -424,4 +424,102 @@ fn r3_r4_with_message_per_packet_packetd_sends_263_octets_as_one_packet_that_lin
     };
     assert_eq!(seen, expected, "{}", linux.log());
     assert_eq!(reassembled(&frames, CALL, NEIGHBOR), ["266 octets: data 50 s0 r0 263 octets"]);
+}
+
+fn transmitted(guest: &Guest) -> u64 {
+    let count = guest.run("cat /sys/class/net/rose0/statistics/tx_packets");
+    count.trim().parse().expect("a packet count")
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r7_three_pings_through_rose0_count_as_transmitted_and_none_reaches_the_channel() {
+    let mut linux = Station::new().start(Guest::reset());
+    linux.guest.run("sudo ip addr add 44.128.0.1/24 dev rose0");
+    let before = transmitted(&linux.guest);
+    let pinged = linux.guest.shell("sudo ping -c 3 -i 0.2 -W 1 44.128.0.2");
+    let after = transmitted(&linux.guest);
+    linux.guest.run("sudo beacon -s ax0 'after the pings'");
+    let frames =
+        linux.frames_until(|frames| frames.iter().any(|frame| frame.dst == station("IDENT")));
+
+    assert_eq!(pinged.status.code(), Some(1));
+    assert_eq!(after - before, 3);
+    let described: Vec<String> = frames.iter().map(described).collect();
+    assert_eq!(described, ["VM1LNX-1>IDENT UI pid f0 15 octets"], "{}", linux.log());
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r8_siocrsgfacilities_fails_on_a_rose_socket() {
+    let guest = Guest::reset();
+    let program = guest.spawn("facilities", "sock", &["rose", "socket", "facilities"]);
+    assert_eq!(program.exited(Duration::from_secs(10)), "SIOCRSGFACILITIES: ENOTTY\nclosed\n");
+}
+
+fn ui_to(linux: &Linux, call: &str) {
+    let (sent, _, said) = bins().place_call(&[
+        call,
+        "--from",
+        CALL,
+        "--port",
+        PORT,
+        "--msg",
+        "HELLO",
+        "--sessions",
+        &linux.sessions,
+    ]);
+    assert!(sent, "{said}");
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn a1_only_a_datagram_socket_connected_to_the_sender_gets_the_ui_frame_and_without_pidincl_loses_an_octet()
+ {
+    let mut linux = Station::new().start(Guest::reset());
+    let unconnected = linux.guest.spawn(
+        "unconnected",
+        "sock",
+        &["ax25", "datagram", "VM1LNX-8", "VM1LNX-1", "recv"],
+    );
+    unconnected.wait_for("bound\n");
+    let connected = linux.guest.spawn(
+        "connected",
+        "sock",
+        &["ax25", "datagram", "VM1LNX-1", "VM1LNX-1", "connect", CALL, "recv"],
+    );
+    connected.wait_for("connected\n");
+    ui_to(&linux, "VM1LNX-8");
+    ui_to(&linux, "VM1LNX-1");
+    let outputs = [connected.exited(Duration::from_secs(30)), unconnected.output()];
+
+    let with_pid = linux.guest.spawn(
+        "pidincl",
+        "sock",
+        &["ax25", "datagram", "VM1LNX-1", "VM1LNX-1", "pidincl", "connect", CALL, "recv"],
+    );
+    with_pid.wait_for("connected\n");
+    ui_to(&linux, "VM1LNX-1");
+    let with_pid = with_pid.exited(Duration::from_secs(30));
+
+    let frames = linux.frames();
+    let described: Vec<String> = frames.iter().map(described).collect();
+    assert_eq!(
+        (outputs, with_pid, described),
+        (
+            [
+                "bound\nconnected\nrecvfrom 4 \"ELLO\" from K1URF\nclosed\n".to_owned(),
+                "bound\n".to_owned()
+            ],
+            "bound\nAX25_PIDINCL set\nconnected\nrecvfrom 5 \"HELLO\" from K1URF\nclosed\n"
+                .to_owned(),
+            owned(&[
+                "K1URF>VM1LNX-8 UI pid f0 5 octets",
+                "K1URF>VM1LNX-1 UI pid f0 5 octets",
+                "K1URF>VM1LNX-1 UI pid f0 5 octets",
+            ])
+        ),
+        "{}",
+        linux.log()
+    );
 }

@@ -27,7 +27,8 @@ static void usage(void)
 	    "       sock rose listen ADDRESS CALL [ACTION...]\n"
 	    "       sock rose call ADDRESS CALL REMOTE-ADDRESS REMOTE-CALL [ACTION...]\n"
 	    "       sock rose socket [ACTION...]\n"
-	    "actions: write TEXT, fill LENGTH, read, drain, recv, cause, facilities\n");
+	    "actions: write TEXT, fill LENGTH, read, drain, recv, connect CALL, pidincl,\n"
+	    "         cause, facilities\n");
 	exit(2);
 }
 
@@ -337,6 +338,21 @@ static void act(int fd, int argc, char **argv)
 				;
 		} else if (strcmp(argv[i], "recv") == 0) {
 			one_recv(fd);
+		} else if (strcmp(argv[i], "connect") == 0 && i + 1 < argc) {
+			struct full_sockaddr_ax25 remote = { .fsa_ax25 = { .sax25_family = AF_AX25 } };
+
+			encode(&remote.fsa_ax25.sax25_call, argv[++i]);
+			if (connect(fd, (struct sockaddr *)&remote, sizeof(struct sockaddr_ax25)) < 0)
+				printf("connect: %s\n", strerrorname_np(errno));
+			else
+				printf("connected\n");
+		} else if (strcmp(argv[i], "pidincl") == 0) {
+			int on = 1;
+
+			if (setsockopt(fd, SOL_AX25, AX25_PIDINCL, &on, sizeof on) < 0)
+				printf("AX25_PIDINCL: %s\n", strerrorname_np(errno));
+			else
+				printf("AX25_PIDINCL set\n");
 		} else if (strcmp(argv[i], "cause") == 0) {
 			struct rose_cause_struct cause;
 

@@ -32,8 +32,8 @@ reproduce" were written from the source.  They have since been run
 against the out-of-tree modules at the commit named under Sources, in a
 virtual machine whose AX.25 port is linked to packetd over AXUDP, by
 the tests in `packetd/tests/linux/errata.rs` (urf-ln5.19.13).  The
-kernel did what R2, R3 and R4 say, and each of those entries names the
-test that saw it.  No other kernel entry has been confirmed.  The
+kernel did what R2, R3, R4, R7 and R8 say, and each of those entries
+names the test that saw it.  No other kernel entry has been confirmed.  The
 libax25 entries were seen: urf's tests run the
 unmodified library against files that lsockemud writes in the kernel's
 format, and assert what the library returns.  Of the ax25-tools
@@ -537,7 +537,11 @@ silently discarded.  Two Linux nodes have never exchanged IP this way.
 
 **To reproduce.**  Give `rose0` an IP address, add a route through it
 and `ping` the far address.  The transmit packet count of `rose0` rises
-by one for each datagram, and nothing appears on the channel.
+by one for each datagram, and nothing appears on the channel.  The test
+`r7_three_pings_through_rose0_count_as_transmitted_and_none_reaches_the_channel`
+saw the count rise by three for three pings to an address in the
+prefix given to `rose0`, which the kernel routes there, and nothing
+from the guest on the channel before a beacon sent after them.
 
 **urf.**  ipgated carries IP over ROSE as RFC 1356 describes: a call
 whose user data begins with 0xCC, and each datagram as a complete
@@ -554,7 +558,9 @@ kernel returns for any request it does not know.  A reviewer of FPAC's
 source reports that FPAC issues it.
 
 **To reproduce.**  Call `ioctl(s, SIOCRSGFACILITIES, &facilities)` on
-any ROSE socket.  It fails.
+any ROSE socket.  It fails.  The test
+`r8_siocrsgfacilities_fails_on_a_rose_socket` saw it fail with
+`ENOTTY`.
 
 **urf.**  lsockemud refuses it as well.  A program reads a call's
 addresses and digipeaters with `getpeername`.

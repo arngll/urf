@@ -138,21 +138,21 @@ pub fn information(frames: &[Frame], src: &str, dst: &str) -> Vec<String> {
 }
 
 pub fn every(frames: &[Frame], a: &str, b: &str) -> Vec<String> {
-    frames
-        .iter()
-        .filter(|frame| between(frame, a, b))
-        .map(|frame| match frame.pid {
-            Some(pid) if matches!(frame.control, ControlField::I { .. }) => format!(
-                "{}>{} {} pid {:02x} {} octets",
-                frame.src,
-                frame.dst,
-                frame.control,
-                u8::from(pid),
-                frame.info.len()
-            ),
-            _ => format!("{}>{} {}", frame.src, frame.dst, frame.control),
-        })
-        .collect()
+    frames.iter().filter(|frame| between(frame, a, b)).map(described).collect()
+}
+
+pub fn described(frame: &Frame) -> String {
+    match frame.pid {
+        Some(pid) => format!(
+            "{}>{} {} pid {:02x} {} octets",
+            frame.src,
+            frame.dst,
+            frame.control,
+            u8::from(pid),
+            frame.info.len()
+        ),
+        None => format!("{}>{} {}", frame.src, frame.dst, frame.control),
+    }
 }
 
 pub fn reassembled(frames: &[Frame], src: &str, dst: &str) -> Vec<String> {
