@@ -567,6 +567,20 @@ fn listen_on_a_socket_bound_with_the_null_callsign_holds_its_address_alone_and_l
 }
 
 #[test]
+fn listen_with_the_null_callsign_and_digipeaters_holds_its_address_alone_and_listens() {
+    let mut socket = Seqpacket::new();
+    let octets = full(ROSE0, NULL, &[G4KLX]);
+    decide(&mut socket, bind(octets.clone()));
+    let backlog = Backlog::new(5);
+    let held = Hold {
+        name: every_callsign_at("3100123456"),
+        sockaddr: read(&octets),
+        state: State::Listening { backlog },
+    };
+    assert_eq!(decide(&mut socket, listen(5)), Decision::HoldAndListen(held));
+}
+
+#[test]
 fn a_call_to_a_null_callsign_listener_makes_a_socket_named_by_the_callsign_called() {
     let mut listener = Seqpacket::new();
     decide(&mut listener, bind(short(ROSE0, NULL)));
