@@ -19,6 +19,7 @@ int main(void)
 	CALL("bind(rax25/ax25/seqpacket/<pid>)", named_as_ours(pair[0]));
 	CALL("bind", bind(pair[0], (struct sockaddr *)name, sizeof name));
 	CALL("getsockname", getsockname(pair[0], (struct sockaddr *)name, &length));
+	CALL("accept", accept(pair[0], NULL, NULL));
 	CALL("setsockopt(SOL_SOCKET, SO_RCVTIMEO)",
 	    setsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout));
 	CALL("getsockopt(SOL_SOCKET, SO_TYPE)",

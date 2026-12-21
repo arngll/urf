@@ -4,6 +4,7 @@
 #include <netax25/ax25.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdlib.h>
 #include <sys/wait.h>
 
 #include "programs.h"
@@ -60,6 +61,22 @@ static int bound(void)
 	return fd;
 }
 
+static int listening(void)
+{
+	int fd = bound();
+
+	CALL("listen", listen(fd, 5));
+	return fd;
+}
+
+static void line_of(char *line, ssize_t length)
+{
+	if (length < 0)
+		return;
+	line[length] = '\0';
+	printf("  | %.*s\n", (int)strcspn(line, "\r"), line);
+}
+
 static void converse(int fd)
 {
 	char line[64];
@@ -67,18 +84,26 @@ static void converse(int fd)
 
 	CALL("write", write(fd, "hello\r", 6));
 	CALL("read", length = read(fd, line, sizeof line - 1));
-	if (length < 0)
-		return;
-	line[length] = '\0';
-	printf("  | %.*s\n", (int)strcspn(line, "\r"), line);
+	line_of(line, length);
 }
 
-static void writable(const char *call, int fd, int timeout)
+static void reply(int fd)
 {
-	struct pollfd polled = { .fd = fd, .events = POLLOUT };
+	char line[64];
+	ssize_t length = -1;
+
+	CALL("read", length = read(fd, line, sizeof line - 1));
+	line_of(line, length);
+	CALL("write", write(fd, "welcome\r", 8));
+}
+
+static void ready(const char *call, int fd, short events, int timeout)
+{
+	struct pollfd polled = { .fd = fd, .events = events };
 
 	CALL(call, poll(&polled, 1, timeout));
-	printf("  revents:%s%s%s\n", polled.revents & POLLOUT ? " POLLOUT" : "",
+	printf("  revents:%s%s%s%s\n", polled.revents & POLLIN ? " POLLIN" : "",
+	    polled.revents & POLLOUT ? " POLLOUT" : "",
 	    polled.revents & POLLHUP ? " POLLHUP" : "",
 	    polled.revents & POLLERR ? " POLLERR" : "");
 }
@@ -154,8 +179,8 @@ static void nonblocking(void)
 
 	CALL("fcntl", fcntl(fd, F_SETFL, O_NONBLOCK));
 	connect_n0call(fd);
-	writable("poll(0)", fd, 0);
-	writable("poll", fd, 10000);
+	ready("poll(0)", fd, POLLOUT, 0);
+	ready("poll", fd, POLLOUT, 10000);
 	error_of(fd);
 	CALL("fcntl", fcntl(fd, F_SETFL, 0));
 	converse(fd);
@@ -168,7 +193,7 @@ static void refused(void)
 
 	CALL("fcntl", fcntl(fd, F_SETFL, O_NONBLOCK));
 	connect_n0call(fd);
-	writable("poll", fd, 10000);
+	ready("poll", fd, POLLOUT, 10000);
 	error_of(fd);
 	error_of(fd);
 	CALL("close", close(fd));
@@ -218,29 +243,39 @@ static void peer(void)
 	CALL("recvfrom", received = recvfrom(fd, line, sizeof line - 1, 0,
 	    (struct sockaddr *)&address, &length));
 	path_of(&address, length);
-	if (received >= 0) {
-		line[received] = '\0';
-		printf("  | %.*s\n", (int)strcspn(line, "\r"), line);
-	}
+	line_of(line, received);
 	CALL("close", close(fd));
 }
 
-static void handed_off(const char *copier)
+static pid_t started(const char *copier, int fd)
 {
-	int fd = bound();
-	int status = -1;
-	pid_t child;
+	pid_t child = fork();
 
-	connect_n0call(fd);
-	child = fork();
 	if (child == 0) {
 		dup2(fd, 0);
 		dup2(fd, 1);
 		execl(copier, copier, (char *)NULL);
 		_exit(127);
 	}
+	return child;
+}
+
+static void waited(pid_t child)
+{
+	int status = -1;
+
 	CALL("waitpid", waitpid(child, &status, 0) == child);
 	printf("  exit: %d\n", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+}
+
+static void handed_off(const char *copier)
+{
+	int fd = bound();
+	pid_t child;
+
+	connect_n0call(fd);
+	child = started(copier, fd);
+	waited(child);
 	CALL("close", close(fd));
 }
 
@@ -253,6 +288,119 @@ static void far_end(void)
 	connect_n0call(fd);
 	CALL("read", read(fd, line, sizeof line));
 	CALL("write", write(fd, "late\r", 5));
+	CALL("close", close(fd));
+}
+
+static void answered(int fd, const struct full_sockaddr_ax25 *caller, socklen_t length)
+{
+	if (fd < 0)
+		return;
+	path_of(caller, length);
+	cloexec_of(fd);
+	nonblocking_of(fd);
+	name_of("getpeername", fd, getpeername);
+}
+
+static void answered_on(int fd)
+{
+	int call;
+	struct full_sockaddr_ax25 caller;
+	socklen_t length = sizeof caller;
+
+	ready("poll", fd, POLLIN, 10000);
+	memset(&caller, 0, sizeof caller);
+	OPEN("accept", call, accept(fd, (struct sockaddr *)&caller, &length));
+	answered(call, &caller, length);
+	reply(call);
+	CALL("close", close(call));
+}
+
+static void answer(void)
+{
+	int fd = listening();
+
+	answered_on(fd);
+	CALL("close", close(fd));
+}
+
+static void answer4(void)
+{
+	int fd = listening();
+	int call;
+	struct full_sockaddr_ax25 caller;
+	socklen_t length = sizeof caller;
+
+	ready("poll", fd, POLLIN, 10000);
+	memset(&caller, 0, sizeof caller);
+	OPEN("accept4(SOCK_NONBLOCK | SOCK_CLOEXEC)", call,
+	    accept4(fd, (struct sockaddr *)&caller, &length, SOCK_NONBLOCK | SOCK_CLOEXEC));
+	answered(call, &caller, length);
+	ready("poll", call, POLLIN, 10000);
+	reply(call);
+	CALL("close", close(call));
+	CALL("close", close(fd));
+}
+
+static void no_call(void)
+{
+	int fd = listening();
+
+	CALL("fcntl", fcntl(fd, F_SETFL, O_NONBLOCK));
+	CALL("accept", accept(fd, NULL, NULL));
+	CALL("close", close(fd));
+}
+
+static void flags(void)
+{
+	int fd = listening();
+	int call;
+
+	ready("poll", fd, POLLIN, 10000);
+	CALL("accept4(SOCK_CLOEXEC | 1)", accept4(fd, NULL, NULL, SOCK_CLOEXEC | 1));
+	OPEN("accept", call, accept(fd, NULL, NULL));
+	CALL("close", close(call));
+	CALL("close", close(fd));
+}
+
+static void not_listening(void)
+{
+	int fd = ax25_socket();
+
+	CALL("accept", accept(fd, NULL, NULL));
+	bind_kz2x_7(fd);
+	CALL("accept", accept(fd, NULL, NULL));
+	connect_n0call(fd);
+	ready("poll", fd, POLLIN, 10000);
+	CALL("accept", accept(fd, NULL, NULL));
+	CALL("accept4(SOCK_NONBLOCK)", accept4(fd, NULL, NULL, SOCK_NONBLOCK));
+	converse(fd);
+	CALL("close", close(fd));
+}
+
+static void answer_handed_off(const char *copier)
+{
+	int fd = listening();
+	int call;
+	pid_t child;
+
+	ready("poll", fd, POLLIN, 10000);
+	OPEN("accept", call, accept(fd, NULL, NULL));
+	child = started(copier, call);
+	CALL("close", close(call));
+	waited(child);
+	CALL("close", close(fd));
+}
+
+static void answer_forked(void)
+{
+	int fd = listening();
+	pid_t child = fork();
+
+	if (child == 0) {
+		answered_on(fd);
+		exit(0);
+	}
+	waited(child);
 	CALL("close", close(fd));
 }
 
@@ -275,6 +423,20 @@ int main(int argc, char **argv)
 		handed_off(argv[2]);
 	else if (argc == 2 && strcmp(argv[1], "far-end") == 0)
 		far_end();
+	else if (argc == 2 && strcmp(argv[1], "answer") == 0)
+		answer();
+	else if (argc == 2 && strcmp(argv[1], "answer4") == 0)
+		answer4();
+	else if (argc == 2 && strcmp(argv[1], "no-call") == 0)
+		no_call();
+	else if (argc == 2 && strcmp(argv[1], "flags") == 0)
+		flags();
+	else if (argc == 2 && strcmp(argv[1], "not-listening") == 0)
+		not_listening();
+	else if (argc == 3 && strcmp(argv[1], "answer-handed-off") == 0)
+		answer_handed_off(argv[2]);
+	else if (argc == 2 && strcmp(argv[1], "answer-forked") == 0)
+		answer_forked();
 	else
 		return 2;
 	return 0;

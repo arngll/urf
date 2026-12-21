@@ -121,21 +121,19 @@ impl Asked {
     }
 
     fn send(&self, reply: &Reply, attached: Option<BorrowedFd<'_>>) {
-        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
-        let mut control = SendAncillaryBuffer::new(&mut space);
-        let attached = attached.as_slice();
-        if !attached.is_empty() {
-            assert!(control.push(SendAncillaryMessage::ScmRights(attached)));
-        }
-        let message = reply.write();
-        rustix::net::sendmsg(
-            &self.connection,
-            &[IoSlice::new(&message)],
-            &mut control,
-            SendFlags::NOSIGNAL,
-        )
-        .unwrap();
+        send(self.connection.as_fd(), &reply.write(), attached);
     }
+}
+
+fn send(socket: BorrowedFd<'_>, message: &[u8], attached: Option<BorrowedFd<'_>>) {
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut control = SendAncillaryBuffer::new(&mut space);
+    let attached = attached.as_slice();
+    if !attached.is_empty() {
+        assert!(control.push(SendAncillaryMessage::ScmRights(attached)));
+    }
+    rustix::net::sendmsg(socket, &[IoSlice::new(message)], &mut control, SendFlags::NOSIGNAL)
+        .unwrap();
 }
 
 impl Socket {
@@ -158,6 +156,10 @@ impl Socket {
         let mut ready = [PollFd::new(&self.program, PollFlags::OUT)];
         rustix::event::poll(&mut ready, Some(&Timespec::default())).unwrap();
         ready[0].revents().contains(PollFlags::OUT)
+    }
+
+    pub fn offer(&self, caller: &[u8], accepted: Option<BorrowedFd<'_>>) {
+        send(self.ours.as_fd(), caller, accepted);
     }
 
     pub fn waiting(&self) -> Vec<Vec<u8>> {

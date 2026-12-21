@@ -35,7 +35,7 @@ impl Station {
         Self { lsockemud, recorder, _packetd: packetd }
     }
 
-    fn run(&self, linking: Linking, arguments: &[&Path]) -> Running {
+    pub fn run(&self, linking: Linking, arguments: &[&Path]) -> Running {
         Program::build("calls.c", linking).start(self.lsockemud.path(), arguments)
     }
 }
@@ -48,7 +48,7 @@ pub fn until(check: impl Fn() -> bool) {
     }
 }
 
-fn established() -> Established {
+pub fn established() -> Established {
     Established {
         remote: id("N0CALL"),
         local: id("KZ2X-7"),
@@ -98,7 +98,7 @@ fn placed(options: Vec<v1::ax25::Option>) -> Vec<v1::ax25::ConnectRequest> {
     vec![v1::ax25::ConnectRequest { endpoint, dial: Some(dial) }]
 }
 
-fn text() -> Vec<v1::ax25::Option> {
+pub fn text() -> Vec<v1::ax25::Option> {
     vec![option(v1::ax25::option::Value::Pid(0xf0))]
 }
 

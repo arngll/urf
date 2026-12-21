@@ -42,21 +42,24 @@ static void inet(void)
 static void unix_domain(void)
 {
 	int fd;
+	int client;
+	int accepted;
 	int listening = 0;
 	int window = 4;
 	socklen_t length;
+	socklen_t address_length;
 	struct sockaddr_un address = { .sun_family = AF_UNIX };
 	struct sockaddr_un nowhere = { .sun_family = AF_UNIX, .sun_path = "/nonexistent/socket" };
 	struct sockaddr_un name;
 
 	snprintf(address.sun_path + 1, sizeof address.sun_path - 1, "rax25-kernel/%u",
 	    (unsigned)getpid());
+	address_length = offsetof(struct sockaddr_un, sun_path) + 1 + strlen(address.sun_path + 1);
 	OPEN("socket(AF_UNIX, SOCK_SEQPACKET, 0)", fd, socket(AF_UNIX, SOCK_SEQPACKET, 0));
 	CALL("connect", connect(fd, (struct sockaddr *)&nowhere, sizeof nowhere));
 	length = sizeof name;
 	CALL("getpeername", getpeername(fd, (struct sockaddr *)&name, &length));
-	CALL("bind", bind(fd, (struct sockaddr *)&address,
-	    offsetof(struct sockaddr_un, sun_path) + 1 + strlen(address.sun_path + 1)));
+	CALL("bind", bind(fd, (struct sockaddr *)&address, address_length));
 	length = sizeof name;
 	CALL("getsockname", getsockname(fd, (struct sockaddr *)&name, &length));
 	printf("  %d\n", name.sun_family);
@@ -65,6 +68,13 @@ static void unix_domain(void)
 	CALL("getsockopt(SOL_SOCKET, SO_ACCEPTCONN)",
 	    getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &length));
 	printf("  %u %d\n", (unsigned)length, listening);
+	OPEN("socket(AF_UNIX, SOCK_SEQPACKET, 0)", client, socket(AF_UNIX, SOCK_SEQPACKET, 0));
+	CALL("connect", connect(client, (struct sockaddr *)&address, address_length));
+	length = sizeof name;
+	OPEN("accept4(SOCK_CLOEXEC)", accepted,
+	    accept4(fd, (struct sockaddr *)&name, &length, SOCK_CLOEXEC));
+	printf("  %u %d\n", (unsigned)length, name.sun_family);
+	cloexec_of(accepted);
 	CALL("setsockopt(SOL_AX25, AX25_WINDOW)",
 	    setsockopt(fd, 257, 1, &window, sizeof window));
 	CALL("shutdown", shutdown(fd, SHUT_RDWR));
@@ -199,6 +209,8 @@ static void not_a_socket(void)
 	CALL("getsockname(1)", getsockname(1, (struct sockaddr *)&name, &length));
 	CALL("listen(1)", listen(1, 5));
 	CALL("listen(-1)", listen(-1, 5));
+	CALL("accept(1)", accept(1, NULL, NULL));
+	CALL("accept4(-1)", accept4(-1, NULL, NULL, 0));
 	CALL("recvfrom(1)", recvfrom(1, data, sizeof data, 0, NULL, NULL));
 	CALL("sendto(-1)", sendto(-1, "x", 1, 0, (struct sockaddr *)&name, sizeof name));
 }

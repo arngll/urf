@@ -86,6 +86,11 @@ static inline void cloexec_of(int fd)
 	printf("  close-on-exec: %d\n", (fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0);
 }
 
+static inline void nonblocking_of(int fd)
+{
+	printf("  non-blocking: %d\n", (fcntl(fd, F_GETFL) & O_NONBLOCK) != 0);
+}
+
 static inline void descriptor(const char *call, int fd, int error)
 {
 	opened(call, fd, error);

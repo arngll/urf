@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::thread;
 use std::time::Duration;
 
@@ -8,7 +8,7 @@ use rax25_wire::{Call, Family, Kind, Reply, Request};
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 
 use crate::program::{Linking, Program};
-use crate::script::{Asked, Lsockemud, Socket};
+use crate::script::{Asked, Lsockemud, Socket, text};
 
 const KZ2X_1: [u8; 16] = [
     0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -182,6 +182,61 @@ fn each_forwarded_call_linked_statically_sends_its_request_and_returns_the_reply
     forwarded_program(Linking::Static);
 }
 
+fn accept_program(linking: Linking) {
+    let lsockemud = Lsockemud::new();
+    let program = Program::build("accept.c", linking).start(lsockemud.path(), &[]);
+    let listener = Socket::new(Family::Ax25, Kind::Seqpacket);
+    let name = listener.name.as_str();
+    let first = text("N0CALL\n");
+    let second = text("G4KLX\n");
+    listener.offer(&KZ2X_2, Some(first.as_fd()));
+    listener.offer(&KZ2X_1, Some(second.as_fd()));
+    listener.offer(&KZ2X_2, None);
+    lsockemud.asked(socket(3, 5, 0)).alone().attaching(&done(), &listener.program);
+    let acceptconn = call(Call::GetSockOpt { level: 1, name: 30, length: 4 });
+    lsockemud.asked(acceptconn.clone()).about(name).reply(&done_with(&[0, 0, 0, 0]));
+    lsockemud.asked(acceptconn.clone()).about(name).reply(&failed(107));
+    for _ in 0..3 {
+        lsockemud.asked(acceptconn.clone()).about(name).reply(&done_with(&[1, 0, 0, 0]));
+    }
+    let datagram = Socket::new(Family::Ax25, Kind::Dgram);
+    lsockemud.asked(socket(3, 2, 0)).alone().attaching(&done(), &datagram.program);
+    let expected = "socket(AF_AX25, SOCK_SEQPACKET, 0): descriptor EDOM\n\
+                    accept4(SOCK_NONBLOCK | 1): -1 EINVAL\n\
+                    accept: -1 EINVAL\n\
+                    accept: -1 ENOTCONN\n\
+                    accept: descriptor EDOM\n\
+                    \x20 close-on-exec: 0\n\
+                    \x20 non-blocking: 0\n\
+                    \x20 | N0CALL\n\
+                    \x20 length: 16\n\
+                    \x20 buffer: 03 00 96 b4 64 b0 40 40 ee ee ee ee\n\
+                    accept4(SOCK_NONBLOCK | SOCK_CLOEXEC): descriptor EDOM\n\
+                    \x20 close-on-exec: 1\n\
+                    \x20 non-blocking: 1\n\
+                    \x20 | G4KLX\n\
+                    accept: -1 EPROTO\n\
+                    socket(AF_AX25, SOCK_DGRAM, 0): descriptor EDOM\n\
+                    accept: -1 EOPNOTSUPP\n";
+    assert_eq!(program.output(), expected);
+    lsockemud.heard_nothing();
+}
+
+#[test]
+fn accept_asks_whether_the_socket_listens_then_takes_the_socket_and_caller_lsockemud_offered() {
+    accept_program(Linking::Linked);
+}
+
+#[test]
+fn accept_preloaded_asks_whether_the_socket_listens_then_takes_the_socket_offered() {
+    accept_program(Linking::Preloaded);
+}
+
+#[test]
+fn accept_linked_statically_asks_whether_the_socket_listens_then_takes_the_socket_offered() {
+    accept_program(Linking::Static);
+}
+
 #[test]
 fn the_calls_on_an_inet_or_unix_socket_or_on_no_socket_reach_the_kernel() {
     let lsockemud = Lsockemud::new();
@@ -207,6 +262,11 @@ fn the_calls_on_an_inet_or_unix_socket_or_on_no_socket_reach_the_kernel() {
                     listen: 0 EDOM\n\
                     getsockopt(SOL_SOCKET, SO_ACCEPTCONN): 0 EDOM\n\
                     \x20 4 1\n\
+                    socket(AF_UNIX, SOCK_SEQPACKET, 0): descriptor EDOM\n\
+                    connect: 0 EDOM\n\
+                    accept4(SOCK_CLOEXEC): descriptor EDOM\n\
+                    \x20 2 1\n\
+                    \x20 close-on-exec: 1\n\
                     setsockopt(SOL_AX25, AX25_WINDOW): -1 EOPNOTSUPP\n\
                     shutdown: 0 EDOM\n\
                     socket(AF_INET, SOCK_DGRAM, 0): descriptor EDOM\n\
@@ -228,6 +288,8 @@ fn the_calls_on_an_inet_or_unix_socket_or_on_no_socket_reach_the_kernel() {
                     getsockname(1): -1 ENOTSOCK\n\
                     listen(1): -1 ENOTSOCK\n\
                     listen(-1): -1 EBADF\n\
+                    accept(1): -1 ENOTSOCK\n\
+                    accept4(-1): -1 EBADF\n\
                     recvfrom(1): -1 ENOTSOCK\n\
                     sendto(-1): -1 EBADF\n";
     assert_eq!(program.output(), expected);
@@ -239,6 +301,7 @@ const ABSENT: &str = "socket(AF_AX25, SOCK_SEQPACKET, 0): -1 EAFNOSUPPORT\n\
                       bind(rax25/ax25/seqpacket/<pid>): 0 EDOM\n\
                       bind: -1 ENOTCONN\n\
                       getsockname: -1 ENOTCONN\n\
+                      accept: -1 ENOTCONN\n\
                       setsockopt(SOL_SOCKET, SO_RCVTIMEO): 0 EDOM\n\
                       getsockopt(SOL_SOCKET, SO_TYPE): -1 ENOTCONN\n";
 
