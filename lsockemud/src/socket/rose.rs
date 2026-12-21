@@ -41,7 +41,10 @@ const NOTHING_UNSENT: u32 = 0;
 const ONE_PACKET_EACH: Bounded<1, LARGEST_PACKET> = Bounded::new(LARGEST_PACKET).unwrap();
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct Name(Station);
+pub(crate) enum Name {
+    Station(Station),
+    Address(urf::types::rose::Address),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Hold {
@@ -99,9 +102,21 @@ struct Options {
     qbitincl: Qbitincl,
 }
 
+impl Name {
+    fn of(sockaddr: &Sockaddr) -> Self {
+        match sockaddr.station() {
+            Some(station) => Self::Station(station),
+            None => Self::Address(sockaddr.address()),
+        }
+    }
+}
+
 impl fmt::Display for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} at {}", self.0.ax25, self.0.address)
+        match self {
+            Self::Station(station) => write!(f, "{} at {}", station.ax25, station.address),
+            Self::Address(address) => write!(f, "every callsign at {address}"),
+        }
     }
 }
 
@@ -110,7 +125,11 @@ impl names::Protocol for Rose {
     type Receiving = Never;
 
     fn bind(name: &Name) -> Bind<Rose> {
-        Bind { name: wire::Name::new(name.0), backlog: None, answer_time: None }
+        let name = match *name {
+            Name::Station(station) => wire::Name::new(station),
+            Name::Address(address) => wire::Name { address, ax25: None, identifiers: None },
+        };
+        Bind { name, backlog: None, answer_time: None }
     }
 
     fn takes(never: &Never, _: &Never) -> Take {
@@ -314,18 +333,16 @@ impl Seqpacket {
             Ok(sockaddr) => sockaddr,
             Err(errno) => return refuse(errno),
         };
-        let name = sockaddr.station().map(Name);
-        match (name, unbound) {
-            (None, Unbound::Unconnected) => {
+        match (Name::of(&sockaddr), unbound) {
+            (Name::Address(_), Unbound::Unconnected) => {
                 let stage = Stage::Call(State::Unconnected);
                 self.link = Link::Bound(Bound { sockaddr, stage });
                 Decision::Reply(done(Vec::new()))
             }
-            (None, Unbound::Listening { .. }) => refuse(Errno::ADDRNOTAVAIL),
-            (Some(name), Unbound::Unconnected) => {
+            (name @ Name::Station(_), Unbound::Unconnected) => {
                 Decision::Hold(Hold { name, sockaddr, state: State::Unconnected })
             }
-            (Some(name), Unbound::Listening { backlog }) => {
+            (name, Unbound::Listening { backlog }) => {
                 listen_at(Hold { name, sockaddr, state: State::Listening { backlog } })
             }
         }
@@ -380,7 +397,7 @@ impl Seqpacket {
         let destination = peer.address();
         let called = peer.called();
         let dial = Dial { destination, called, via, options, user_data: UserData::default() };
-        Ok(Place { from: Name(station), dial })
+        Ok(Place { from: Name::Station(station), dial })
     }
 
     fn restart(&mut self) -> Restart<Self> {
@@ -585,8 +602,9 @@ impl Bound {
             | Stage::Ringing { .. }
             | Stage::Answering { .. } => return refuse(Errno::INVAL),
         }
-        if self.sockaddr.station().is_none() {
-            return refuse(Errno::ADDRNOTAVAIL);
+        if let name @ Name::Address(_) = Name::of(&self.sockaddr) {
+            let sockaddr = self.sockaddr.clone();
+            return listen_at(Hold { name, sockaddr, state: State::Listening { backlog } });
         }
         self.stage = Stage::Call(State::Listening { backlog });
         let reply = done(Vec::new());
@@ -628,9 +646,9 @@ impl Options {
 }
 
 fn listen_at(hold: Hold) -> Decision<Seqpacket> {
-    match hold.sockaddr.digipeaters() {
-        [] => Decision::HoldAndListen(hold),
-        [_, ..] => Decision::Hold(hold),
+    match (&hold.name, hold.sockaddr.digipeaters()) {
+        (Name::Station(_), [_, ..]) => Decision::Hold(hold),
+        (Name::Station(_), []) | (Name::Address(_), _) => Decision::HoldAndListen(hold),
     }
 }
 

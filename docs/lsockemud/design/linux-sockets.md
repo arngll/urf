@@ -671,7 +671,7 @@ digipeaters, in `sockaddr_rose` or `full_sockaddr_rose`.
 
 | The program | lsockemud |
 |---|---|
-| `bind` to a ROSE interface's X.121 address and a callsign | Finds the interface by its address (`EADDRNOTAVAIL` when no ROSE interface has it).  The callsign is the caller's association when there is one, as the kernel replaced it, and otherwise the one given.  Holds the address and callsign as a ROSE name, or no name for the null callsign.  A second `bind` is `EINVAL` |
+| `bind` to a ROSE interface's X.121 address and a callsign | Finds the interface by its address (`EADDRNOTAVAIL` when no ROSE interface has it).  The callsign is the caller's association when there is one, as the kernel replaced it, and otherwise the one given.  Holds the address and callsign as a ROSE name; with the null callsign it holds nothing until the socket listens.  A second `bind` is `EINVAL` |
 | `connect` to an X.121 address and a callsign, through digipeaters | Places a call from the name to that address and callsign by those digipeaters, with the options set so far.  A socket that is not bound is first bound as the kernel bound it: to the first ROSE interface (`ENETUNREACH` when there is none) with the caller's association for its callsign (`EINVAL` when the user has none) |
 | `listen`, `accept` | Listens at the name; answers each call as it rings, or with `ROSE_DEFER` leaves it ringing.  A second `listen` is `EOPNOTSUPP`, and `listen` on a socket that is connecting or connected `EINVAL`, as the kernel answered |
 | `write`, `read` | One packet each, as the next paragraph says.  With `ROSE_QBITINCL` the first octet of each says whether it is qualified data, nonzero for qualified on a write and 1 or 0 on a read, and is not part of the data; without it qualified data is read as data |
@@ -728,6 +728,29 @@ as in the kernel.  A `connect` that fails leaves
 the socket bound and usable, so the cause of a refused call can always
 be read.  A socket whose established circuit was cleared is finished,
 as a socket of any family is, and answers nothing more.
+
+A socket bound with the null callsign that listens holds the
+interface's address alone as its name: packet.v1's endpoint for every
+callsign at an address that no other endpoint names.  It is offered
+each call to that address whose callsign no other name takes, as the
+kernel's `rose_find_listener` gave such a call to a listener bound with
+no callsign (rose-spec 7.3), whether or not that socket was bound with
+digipeaters.  The ring says which callsign was called, and the accepted
+socket's `getsockname` gives it, as the kernel's did.  `connect` on such
+a socket is `EADDRNOTAVAIL`, since packet.v1 places no call from an
+address alone.  A caller with an association binds as the
+association's callsign, as with any other callsign, so only a caller
+without one holds this name.  Two sockets that listen with the null
+callsign at one address share the one name, as two sockets bound to one
+address and callsign do, and the one that began to listen last takes
+each call.  The kernel let both listen too, and its search, which began
+at the socket bound most recently, gave each call to that one.
+
+A call to a callsign that some socket holds is that name's, even when
+no socket listens there: packetd gives it to the endpoint naming the
+callsign, which lsockemud holds open for the socket that bound it, and
+lsockemud refuses it.  The kernel's search passed over a socket that
+did not listen, so the call went to the listener with no callsign.
 
 `listen` on a socket that is not bound succeeds and hears nothing, as
 the kernel's did, and a `bind` after it holds the name and listens
@@ -1278,12 +1301,14 @@ family, and is the same code for each.
   and sends none of them: packet.v1 has one path for a call, which is
   the one `connect` names, where the kernel's call request carried the
   source's digipeaters beside the destination's.
-* A ROSE socket cannot listen for every callsign at an address.  The
-  kernel gave a call that no socket's callsign matched to a socket
-  bound with the null callsign; packetd's ROSE names have a callsign,
-  so a socket bound with the null callsign holds no name, and `listen`
-  on it, `connect` from it, and a `bind` after `listen` that names it,
-  fail with `EADDRNOTAVAIL`.
+* A ROSE call to a callsign that a socket holds without listening is
+  refused, where the kernel gave it to the socket listening with the
+  null callsign at that address.  Of two sockets listening with the
+  null callsign at one address, the one that began to listen last takes
+  a call, where the kernel gave it to the one bound last.
+* `connect` from a ROSE socket bound with the null callsign fails with
+  `EADDRNOTAVAIL`, where the kernel placed a call from the null
+  callsign.
 * An X.121 address in a `sockaddr_rose` or a `rose_route_struct` is ten
   decimal digits, and a callsign is an address or the null callsign;
   five or seven octets that are not are refused with `EINVAL`, where
