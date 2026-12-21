@@ -368,7 +368,7 @@ impl Seqpacket {
     fn ioctl(&self, request: u64, argument: &[u8]) -> Decision<Self> {
         match Ioctl::read(request, argument) {
             Ok(Ioctl::Info(form)) => self.info(form),
-            Ok(Ioctl::Uid(id)) => Decision::Uid(id),
+            Ok(Ioctl::Uid(id)) => Decision::Ask(Ask::Uid(id)),
             Ok(Ioctl::ChangeAssociations) => refuse(Errno::PERM),
             Err(errno) => refuse(errno),
         }

@@ -186,9 +186,6 @@ where
                 self.carry(packet).await;
                 let _ = reply.send(replied);
             }
-            Decision::Uid(id) => {
-                let _ = reply.send(socket::uid(self.host.associated(id)));
-            }
             Decision::Ask(ask) => {
                 let _ = reply.send(self.ask(ask).await);
             }
@@ -280,6 +277,7 @@ where
         match ask {
             Ask::Status(asked) => self.status(asked).await,
             Ask::Identity(asked) => self.identity(asked).await,
+            Ask::Uid(id) => socket::uid(self.host.associated(id)),
         }
     }
 

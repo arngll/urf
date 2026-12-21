@@ -151,13 +151,13 @@ pub(crate) enum Decision<S: State> {
     ReplyAndListen { reply: Reply },
     ReplyAndWrite { reply: Reply, packet: Bytes },
     Ask(Ask<S>),
-    Uid(station::Id),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Ask<S: State> {
     Status(S::Status),
     Identity(S::Identity),
+    Uid(station::Id),
 }
 
 #[derive(Debug, Clone, PartialEq)]
