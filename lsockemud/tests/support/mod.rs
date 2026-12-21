@@ -9,14 +9,15 @@ use std::time::Duration;
 use bytes::Bytes;
 use testkit::packetd::{Bins, Ether, Packetd, Station};
 use testkit::process::{ChildGuard, env_path, spawn_with};
+use testkit::wait::tried_async;
 use testkit::{LogDir, log_dir, socket_at, write_file};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 use urf::dial;
-use urf::packet::{Arrival, Circuit, Closed, Endpoint, Handle, Received};
+use urf::packet::{Arrival, Circuit, Closed, Endpoint, Handle, NotConnected, Received};
 use urf::types::{port, station};
-use urf::wire::calls::{Ax25, Bind};
+use urf::wire::calls::{Ax25, Bind, Cause};
 use urf::wire::{Settings, ax25};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
@@ -132,6 +133,21 @@ impl Caller {
         let circuit = timeout(PATIENCE, client.call::<Ax25>(name(from), dial(to)))
             .await
             .expect("the call is answered in time")
+            .unwrap_or_else(|why| panic!("{from} calls {to}: {why}"));
+        Self { _client: client, circuit }
+    }
+
+    pub async fn call_until_answered(far: &Packetd, from: &str, to: &str) -> Self {
+        let client = client(&far.sessions.url()).await;
+        let circuit =
+            tried_async(PATIENCE, async || match client.call::<Ax25>(name(from), dial(to)).await {
+                Err(NotConnected::Failed(Cause::Protocol(ax25::NotConnected::Refused))) => {
+                    Err(format!("{to} refuses the call"))
+                }
+                placed => Ok(placed),
+            })
+            .await
+            .and_then(|placed| placed.map_err(|why| why.to_string()))
             .unwrap_or_else(|why| panic!("{from} calls {to}: {why}"));
         Self { _client: client, circuit }
     }

@@ -951,8 +951,9 @@ input, as `ax25d` starts a service, and is not linked with the library
 at all.
 
 The live tests, under `tools/interop.sh`, build `libax25` at its last
-revision before the kernel's removal (`2355f52`) and `call` and
-`listen` from ax25-apps 0.0.8-rc5, both unmodified.  A program of
+revision before the kernel's removal (`2355f52`), and, at their last
+releases before it, `call` and `listen` from ax25-apps 0.0.8-rc5 and
+`ax25d` from ax25-tools 0.0.10-rc5, all unmodified.  A program of
 ours, linked with that `libax25` and with librax25, lists the ports
 `ax25_config_load_ports` loads from an `axports` the test writes:
 those whose interface lsockemud serves and whose port the live packetd
@@ -961,6 +962,15 @@ another station, over AX.25, NET/ROM and ROSE, and exchanges text with
 it; `listen` shows the frames of that exchange; and a program of ours
 that listens answers a call placed by the other station through its
 own packetd, and prints the caller's address that `accept` gave it.
+
+`ax25d` answers such a call too, and starts the service its
+configuration names for any caller on the near port: a program of ours
+not linked with librax25, which greets the caller and echoes a line,
+reading and writing the accepted socket as its standard input and
+output.  `ax25d` sets the service's groups and user before it starts
+it, which only root may, so the test runs it under `fakeroot`, which
+makes those calls appear to succeed and interposes on no call that
+touches a socket.
 
 ## Order of work
 
