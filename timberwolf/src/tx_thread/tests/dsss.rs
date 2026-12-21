@@ -37,7 +37,7 @@ fn ieee802154_request_spreads_every_byte_before_modulation() {
         .unwrap();
     drop(requests);
     run_tx(
-        Transmitting {
+        &Transmitting {
             channel_id: "dsss-test".into(),
             modulations: vec![modulation],
             sample_rate: 48000,
@@ -45,7 +45,7 @@ fn ieee802154_request_spreads_every_byte_before_modulation() {
             tx_tail: None,
         },
         on_a_clear_channel(output),
-        receiver,
+        &receiver,
     );
     assert!(matches!(response.try_recv().unwrap(), TxResult::Accepted));
     let mut actual = vec![0.0; 4096];

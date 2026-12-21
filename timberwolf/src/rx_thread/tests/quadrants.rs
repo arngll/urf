@@ -40,7 +40,7 @@ fn receive(mode: Mode, rate: f32, chunk: usize, quadrant: usize, corrupt: bool) 
         Mode::Oqpsk => config::ModulationConfig::Oqpsk(psk),
         Mode::Bpsk => panic!("the daemon configures no BPSK channel"),
     };
-    received(modulation, vec![config::Framing::Hdlc], &signal(mode, rate, quadrant, corrupt), chunk)
+    received(&modulation, &[config::Framing::Hdlc], &signal(mode, rate, quadrant, corrupt), chunk)
         .into_iter()
         .map(|frame| frame.payload.to_vec())
         .collect()

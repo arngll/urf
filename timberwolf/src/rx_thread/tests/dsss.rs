@@ -29,7 +29,7 @@ fn receive(signal: &[f32], chunk: usize) -> Vec<Vec<u8>> {
         fec: twmodem::psk::coding::Code::None,
         baseband: twaudio::iq_adapter::IqMode::Direct,
     });
-    received(modulation, vec![config::Framing::Ieee802154], signal, chunk)
+    received(&modulation, &[config::Framing::Ieee802154], signal, chunk)
         .into_iter()
         .map(|frame| {
             assert_eq!(frame.framing, modem_api::Framing::Ieee802154 as i32);

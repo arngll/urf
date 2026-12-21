@@ -26,8 +26,8 @@ fn on_air(modulation: &config::ModulationConfig, iq: IqMode) -> Vec<f32> {
     }
 }
 
-fn heard(modulation: config::ModulationConfig, samples: &[f32]) -> Vec<Vec<u8>> {
-    received(modulation, vec![config::Framing::Hdlc], samples, CHUNK_SIZE)
+fn heard(modulation: &config::ModulationConfig, samples: &[f32]) -> Vec<Vec<u8>> {
+    received(modulation, &[config::Framing::Hdlc], samples, CHUNK_SIZE)
         .into_iter()
         .map(|frame| frame.payload.to_vec())
         .collect()
@@ -43,7 +43,7 @@ fn a_channel_with_an_afsk_path_of_its_own_hears_a_frame() {
         phase_correction: 0.1,
     }]);
     let samples = on_air(&modulation, IqMode::Direct);
-    assert_eq!(heard(modulation, &samples), vec![FRAME.to_vec()]);
+    assert_eq!(heard(&modulation, &samples), vec![FRAME.to_vec()]);
 }
 
 #[test]
@@ -56,5 +56,5 @@ fn a_psk_channel_on_a_carrier_hears_a_frame_sent_on_that_carrier() {
         baseband: carrier,
     });
     let samples = on_air(&modulation, IqMode::Carrier { carrier_hz: 1700.0 });
-    assert_eq!(heard(modulation, &samples), vec![FRAME.to_vec()]);
+    assert_eq!(heard(&modulation, &samples), vec![FRAME.to_vec()]);
 }

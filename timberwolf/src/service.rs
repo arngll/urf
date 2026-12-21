@@ -60,14 +60,11 @@ impl Modem for ModemService {
         let inner = req.into_inner();
 
         let channel = &inner.channel;
-        let handle = match self.channels.get(channel) {
-            Some(h) => h,
-            None => {
-                return Ok(Response::new(modem_api::TransmitResponse {
-                    accepted: false,
-                    error: format!("unknown channel: '{}'", channel),
-                }));
-            }
+        let Some(handle) = self.channels.get(channel) else {
+            return Ok(Response::new(modem_api::TransmitResponse {
+                accepted: false,
+                error: format!("unknown channel: '{}'", channel),
+            }));
         };
 
         let modulation = match modem_api::Modulation::try_from(inner.modulation) {

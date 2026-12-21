@@ -28,7 +28,7 @@ fn receive(mode: Mode, rate: f32, chunk: usize) -> Vec<Vec<u8>> {
         Mode::Oqpsk => config::ModulationConfig::Oqpsk(psk),
         Mode::Bpsk => panic!("the daemon configures no BPSK channel"),
     };
-    received(modulation, vec![config::Framing::Hdlc], &signal(mode, rate), chunk)
+    received(&modulation, &[config::Framing::Hdlc], &signal(mode, rate), chunk)
         .into_iter()
         .map(|frame| frame.payload.to_vec())
         .collect()

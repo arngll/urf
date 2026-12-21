@@ -59,7 +59,7 @@ impl CollisionDetector {
 pub(crate) fn simple_hash(data: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325; // FNV offset basis
     for &b in data {
-        h ^= b as u64;
+        h ^= u64::from(b);
         h = h.wrapping_mul(0x100000001b3); // FNV prime
     }
     h

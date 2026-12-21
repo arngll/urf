@@ -141,11 +141,11 @@ fn ptt_for(ch: &config::ChannelConfig) -> Result<Box<dyn ptt::Ptt>> {
     Ok(match &ch.ptt {
         config::PttConfig::NoOp => Box::new(ptt::NoOpPtt),
         config::PttConfig::SerialRts(path) => Box::new(
-            ptt::SerialRtsPtt::new(path.clone())
+            ptt::SerialRtsPtt::new(path)
                 .map_err(|e| anyhow::anyhow!("channel '{}': RTS PTT: {}", ch.id, e))?,
         ),
         config::PttConfig::SerialDtr(path) => Box::new(
-            ptt::SerialDtrPtt::new(path.clone())
+            ptt::SerialDtrPtt::new(path)
                 .map_err(|e| anyhow::anyhow!("channel '{}': DTR PTT: {}", ch.id, e))?,
         ),
         config::PttConfig::Gpio(pin) => Box::new(
@@ -267,7 +267,7 @@ async fn main() -> Result<()> {
                 .name(format!("{}-tx", ch.id))
                 .spawn(move || {
                     tx_thread::run_tx(
-                        tx_thread::Transmitting {
+                        &tx_thread::Transmitting {
                             channel_id: tx_channel_id,
                             modulations: tx_modulations,
                             sample_rate: tx_sample_rate,
@@ -275,7 +275,7 @@ async fn main() -> Result<()> {
                             tx_tail,
                         },
                         transmitter,
-                        tx_recv,
+                        &tx_recv,
                     );
                 })
                 .with_context(|| format!("spawning TX thread for channel '{}'", ch.id))?;
@@ -358,15 +358,15 @@ async fn main() -> Result<()> {
                 .name(format!("{}-reader", ch.id))
                 .spawn(move || {
                     rx_thread::run_reader(
-                        channel_id,
+                        &channel_id,
                         sample_rate,
                         audio_in,
-                        telem,
-                        dcd_active,
-                        dcd_tx,
-                        audio_txs,
+                        &telem,
+                        &dcd_active,
+                        &dcd_tx,
+                        &audio_txs,
                         audio_channels,
-                        shutdown,
+                        &shutdown,
                         dcd_hold_ms,
                         muted,
                     );
@@ -395,13 +395,13 @@ async fn main() -> Result<()> {
                 .name(format!("{}-{:?}", channel_id, modulation))
                 .spawn(move || {
                     rx_thread::run_channel(
-                        channel_id,
-                        modulation,
-                        framings,
+                        &channel_id,
+                        &modulation,
+                        &framings,
                         sample_rate,
-                        audio_rx,
+                        &audio_rx,
                         frame_broadcast,
-                        telem,
+                        &telem,
                     );
                 })
                 .with_context(|| format!("spawning demod for channel '{}'", ch.id))?;

@@ -201,7 +201,7 @@ fn the_radio_keys_once_per_burst_and_is_always_released() {
         let transmitter = transmitter(&radio, &dcd, &dcd_muted, &ptt_active);
         loom::thread::spawn(move || {
             run_tx(
-                Transmitting {
+                &Transmitting {
                     channel_id: "loom".into(),
                     modulations: vec![ModulationConfig::Afsk1200(vec![])],
                     sample_rate: 48000,
@@ -209,7 +209,7 @@ fn the_radio_keys_once_per_burst_and_is_always_released() {
                     tx_tail: None,
                 },
                 transmitter,
-                queue,
+                &queue,
             );
         })
         .join()

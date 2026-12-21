@@ -55,7 +55,7 @@ fn transmit(requests: &[(&[u8], config::Framing)]) -> Sent {
     let mut transmitter = on_a_clear_channel(output);
     transmitter.ptt = Box::new(Radio(ptt.clone()));
     run_tx(
-        Transmitting {
+        &Transmitting {
             channel_id: "burst-test".into(),
             modulations: vec![ModulationConfig::Afsk1200(vec![])],
             sample_rate: 48000,
@@ -63,7 +63,7 @@ fn transmit(requests: &[(&[u8], config::Framing)]) -> Sent {
             tx_tail: None,
         },
         transmitter,
-        receiver,
+        &receiver,
     );
     let mut audio = vec![0.0; 1 << 21];
     let count = input.read(&mut audio);

@@ -56,15 +56,15 @@ fn spawn_reader(
     let device = Device { samples: (1..=SAMPLES).map(|n| n as f32).collect(), read };
     loom::thread::spawn(move || {
         run_reader(
-            "loom".into(),
+            "loom",
             48000,
             Box::new(device),
-            Arc::new(Mutex::new(ChannelTelemetry::new())),
-            Arc::new(AtomicBool::new(false)),
-            broadcast::channel(1).0,
-            outs,
+            &Mutex::new(ChannelTelemetry::new()),
+            &AtomicBool::new(false),
+            &broadcast::channel(1).0,
+            &outs,
             1,
-            shutdown,
+            &shutdown,
             50.0,
             None,
         );

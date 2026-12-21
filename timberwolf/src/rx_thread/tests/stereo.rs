@@ -23,15 +23,15 @@ fn read_stereo(samples: Vec<f32>) -> (Vec<bool>, Vec<f32>) {
     let (dcd_tx, mut dcd_rx) = broadcast::channel::<modem_api::DcdEvent>(64);
     let (audio_tx, audio_rx) = channel::unbounded::<Arc<[f32]>>();
     run_reader(
-        "test-stereo".into(),
+        "test-stereo",
         48000,
         Box::new(Recording { samples, shutdown: shutdown.clone() }),
-        Arc::new(Mutex::new(ChannelTelemetry::new())),
-        Arc::new(AtomicBool::new(false)),
-        dcd_tx,
-        vec![audio_tx],
+        &Mutex::new(ChannelTelemetry::new()),
+        &AtomicBool::new(false),
+        &dcd_tx,
+        &[audio_tx],
         2,
-        shutdown,
+        &shutdown,
         50.0,
         None,
     );

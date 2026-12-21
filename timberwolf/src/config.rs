@@ -260,9 +260,8 @@ fn parse_server(doc: &KdlDocument) -> Result<ServerConfig> {
 }
 
 fn parse_tls(server_children: &KdlDocument) -> Result<Option<TlsConfig>> {
-    let node = match server_children.get("tls") {
-        Some(n) => n,
-        None => return Ok(None),
+    let Some(node) = server_children.get("tls") else {
+        return Ok(None);
     };
     let children = node.children().context("'tls' must have a body")?;
 
@@ -450,9 +449,8 @@ fn parse_psk_config(node: &kdl::KdlNode) -> Result<PskConfig> {
 const DEFAULT_PHASE_CORRECTION: f32 = 0.07;
 
 fn parse_afsk_paths(node: &kdl::KdlNode) -> Result<Vec<AfskPathConfig>> {
-    let children = match node.children() {
-        None => return Ok(Vec::new()), // bare afsk1200
-        Some(c) => c,
+    let Some(children) = node.children() else {
+        return Ok(Vec::new()); // bare afsk1200
     };
 
     let mut paths = Vec::new();
@@ -531,9 +529,8 @@ fn parse_access(channel_children: &KdlDocument, id: &str) -> Result<Access> {
 }
 
 fn parse_ptt(channel_children: &KdlDocument) -> Result<PttConfig> {
-    let node = match channel_children.get("ptt") {
-        Some(n) => n,
-        None => return Ok(PttConfig::NoOp),
+    let Some(node) = channel_children.get("ptt") else {
+        return Ok(PttConfig::NoOp);
     };
     let children = node.children().context("'ptt' must have a body")?;
 

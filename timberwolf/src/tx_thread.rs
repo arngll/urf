@@ -337,7 +337,7 @@ impl Burst {
         framing::burst(&self.preamble, &self.frames, &self.tail)
     }
 
-    fn answer(self, result: TxResult) {
+    fn answer(self, result: &TxResult) {
         for reply in self.replies {
             let _ = reply.send(result.clone());
         }
@@ -349,23 +349,23 @@ impl Burst {
 /// Blocks forever, processing TX requests from the mpsc receiver.
 /// Returns when the sender is dropped (shutdown).
 pub fn run_tx(
-    channel: Transmitting,
+    channel: &Transmitting,
     mut transmitter: Transmitter,
-    rx: std::sync::mpsc::Receiver<TxRequest>,
+    rx: &std::sync::mpsc::Receiver<TxRequest>,
 ) {
     let mut encoders = build_encoders(&channel.modulations, channel.sample_rate as f32);
     let mut next = None;
     while let Some(request) = next.take().or_else(|| rx.recv().ok()) {
-        let Some(mut burst) = Burst::begin(request, &channel) else {
+        let Some(mut burst) = Burst::begin(request, channel) else {
             continue;
         };
         transmitter.wait_for_clear_channel();
-        next = burst.gather(&rx);
+        next = burst.gather(rx);
         let samples = encoders
             .get_mut(&burst.modulation)
             .expect("every configured modulation has an encoder")
             .burst(&burst.bits(), burst.framing);
-        burst.answer(transmitter.play(&samples, &channel.channel_id));
+        burst.answer(&transmitter.play(&samples, &channel.channel_id));
     }
 
     tracing::debug!(channel = %channel.channel_id, "TX thread exiting");

@@ -136,34 +136,34 @@ fn chunks(audio_rx: &channel::Receiver<Arc<[f32]>>) -> impl Iterator<Item = Arc<
 /// demodulates, decodes, and sends frames to the broadcast channel.
 /// TX is handled by a separate per-channel TX thread.
 pub fn run_channel(
-    channel_id: String,
-    modulation: config::ModulationConfig,
-    framings: Vec<config::Framing>,
+    channel_id: &str,
+    modulation: &config::ModulationConfig,
+    framings: &[config::Framing],
     sample_rate: u32,
-    audio_rx: channel::Receiver<Arc<[f32]>>,
+    audio_rx: &channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<modem_api::Frame>,
-    shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
+    shared_telemetry: &Arc<Mutex<ChannelTelemetry>>,
 ) {
     let start_time = Instant::now();
     let sr = sample_rate as f32;
 
-    let mut receiver = match &modulation {
+    let mut receiver = match modulation {
         config::ModulationConfig::Afsk1200(paths) if !paths.is_empty() => {
-            Receiver::afsk(&afsk_paths_to_specs(paths, sr), sr, &framings)
+            Receiver::afsk(&afsk_paths_to_specs(paths, sr), sr, framings)
         }
-        _ => Receiver::new(modulation.modem(), sr, &framings),
+        _ => Receiver::new(modulation.modem(), sr, framings),
     };
     // I/Q adapter: converts real audio to complex baseband.
-    let mut iq = match &modulation {
+    let mut iq = match modulation {
         config::ModulationConfig::Qpsk(psk) | config::ModulationConfig::Oqpsk(psk) => {
             Some((IqAdapter::new(psk.baseband, sr), vec![Iq::default(); CHUNK_SIZE * 2]))
         }
         _ => None,
     };
     let heard_as = modulation.modulation_type();
-    let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
+    let mut emitter = FrameEmitter::new(channel_id.to_owned(), frame_tx, shared_telemetry.clone());
 
-    for chunk in chunks(&audio_rx) {
+    for chunk in chunks(audio_rx) {
         let events = match &mut iq {
             Some((adapter, baseband)) => {
                 let len = adapter.to_iq(&chunk, baseband);
@@ -182,7 +182,7 @@ pub fn run_channel(
         emit_events(
             events,
             Heard { modulation: heard_as, sig_rms, noise_rms, timestamp_ns },
-            &channel_id,
+            channel_id,
             &mut emitter,
         );
     }
@@ -198,15 +198,15 @@ pub fn run_channel(
 /// which hears its own transmission, passes `None`.
 #[allow(clippy::too_many_arguments)]
 pub fn run_reader(
-    channel_id: String,
+    channel_id: &str,
     sample_rate: u32,
     mut audio_in: Box<dyn AudioInput>,
-    shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
-    dcd_active: Arc<AtomicBool>,
-    dcd_tx: broadcast::Sender<modem_api::DcdEvent>,
-    audio_outs: Vec<channel::Sender<Arc<[f32]>>>,
+    shared_telemetry: &Mutex<ChannelTelemetry>,
+    dcd_active: &AtomicBool,
+    dcd_tx: &broadcast::Sender<modem_api::DcdEvent>,
+    audio_outs: &[channel::Sender<Arc<[f32]>>],
     hw_channels: u16,
-    shutdown: Arc<AtomicBool>,
+    shutdown: &AtomicBool,
     dcd_hold_ms: f64,
     muted: Option<Arc<AtomicBool>>,
 ) {
@@ -254,8 +254,8 @@ pub fn run_reader(
             telemetry.signal_rms = snapshot.signal_rms;
             telemetry.noise_rms = snapshot.noise_rms;
             telemetry.occupancy = snapshot.occupancy;
-            crate::metrics::record_snr(&channel_id, telemetry.snr_db());
-            crate::metrics::record_occupancy(&channel_id, snapshot.occupancy);
+            crate::metrics::record_snr(channel_id, telemetry.snr_db());
+            crate::metrics::record_occupancy(channel_id, snapshot.occupancy);
         }
 
         // Emit DCD event on edge.
@@ -265,7 +265,7 @@ pub fn run_reader(
             // SNR from telemetry (just written with same snapshot values).
             let snr_db = shared_telemetry.lock().unwrap().snr_db();
             let _ = dcd_tx.send(modem_api::DcdEvent {
-                channel: channel_id.clone(),
+                channel: channel_id.to_owned(),
                 carrier_detected,
                 signal_rms: snapshot.signal_rms,
                 noise_rms: snapshot.noise_rms,
@@ -276,7 +276,7 @@ pub fn run_reader(
 
         // Fan out audio to demod threads.
         let chunk: Arc<[f32]> = samples.into();
-        for tx in &audio_outs {
+        for tx in audio_outs {
             let _ = tx.send(chunk.clone());
         }
     }
@@ -400,8 +400,8 @@ mod tests {
     use super::*;
 
     fn received(
-        modulation: config::ModulationConfig,
-        framings: Vec<config::Framing>,
+        modulation: &config::ModulationConfig,
+        framings: &[config::Framing],
         signal: &[f32],
         chunk: usize,
     ) -> Vec<modem_api::Frame> {
@@ -412,13 +412,13 @@ mod tests {
         drop(audio_tx);
         let (frame_tx, mut frame_rx) = broadcast::channel(16);
         run_channel(
-            "test".into(),
+            "test",
             modulation,
             framings,
             48000,
-            audio_rx,
+            &audio_rx,
             frame_tx,
-            Arc::new(Mutex::new(ChannelTelemetry::new())),
+            &Arc::new(Mutex::new(ChannelTelemetry::new())),
         );
         std::iter::from_fn(|| frame_rx.try_recv().ok()).collect()
     }
@@ -436,13 +436,13 @@ mod tests {
 
         // Should exit immediately (channel closed).
         run_channel(
-            "test".into(),
-            config::ModulationConfig::Afsk1200(vec![]),
-            vec![config::Framing::Hdlc],
+            "test",
+            &config::ModulationConfig::Afsk1200(vec![]),
+            &[config::Framing::Hdlc],
             48000,
-            rx,
+            &rx,
             frame_tx,
-            telem.clone(),
+            &telem,
         );
 
         // Signal fields untouched by demod thread.
@@ -525,15 +525,15 @@ mod tests {
         let reader_shutdown = shutdown.clone();
         let reader = std::thread::spawn(move || {
             run_reader(
-                "test-dcd".into(),
+                "test-dcd",
                 48000,
                 Box::new(rx_in),
-                telem,
-                dcd_active,
-                dcd_tx,
-                audio_outs,
+                &telem,
+                &dcd_active,
+                &dcd_tx,
+                &audio_outs,
                 1, // mono
-                reader_shutdown,
+                &reader_shutdown,
                 50.0, // 50ms hold
                 None,
             );
@@ -583,15 +583,15 @@ mod tests {
         let (dcd_tx, mut dcd_rx) = broadcast::channel::<modem_api::DcdEvent>(64);
 
         run_reader(
-            "test-keyed".into(),
+            "test-keyed",
             48000,
             Box::new(Recording { samples, shutdown: shutdown.clone() }),
-            Arc::new(Mutex::new(ChannelTelemetry::new())),
-            dcd_active.clone(),
-            dcd_tx,
-            vec![],
+            &Mutex::new(ChannelTelemetry::new()),
+            &dcd_active,
+            &dcd_tx,
+            &[],
             1,
-            shutdown,
+            &shutdown,
             50.0,
             Some(Arc::new(AtomicBool::new(true))),
         );

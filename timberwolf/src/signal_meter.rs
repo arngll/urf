@@ -59,7 +59,7 @@ pub struct SignalSnapshot {
 impl SignalMeter {
     /// Create a signal meter for the given sample rate.
     pub fn new(sample_rate: f32) -> Self {
-        let sr = sample_rate as f64;
+        let sr = f64::from(sample_rate);
         let noise_alpha = 1.0 / (0.5 * sr);
         Self {
             envelope: Envelope {

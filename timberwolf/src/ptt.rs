@@ -8,7 +8,7 @@
 //! - **SerialDtr**: assert DTR on a serial port via `serialport` crate.
 //! - **Gpio**: assert a GPIO pin via `embedded-hal` OutputPin trait.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use anyhow::{Context, Result};
 
@@ -38,7 +38,7 @@ pub struct SerialRtsPtt {
 }
 
 impl SerialRtsPtt {
-    pub fn new(path: PathBuf) -> Result<Self> {
+    pub fn new(path: &Path) -> Result<Self> {
         let port = serialport::new(path.to_string_lossy(), 9600)
             .open()
             .with_context(|| format!("opening serial port for PTT: {}", path.display()))?;
@@ -62,7 +62,7 @@ pub struct SerialDtrPtt {
 }
 
 impl SerialDtrPtt {
-    pub fn new(path: PathBuf) -> Result<Self> {
+    pub fn new(path: &Path) -> Result<Self> {
         let port = serialport::new(path.to_string_lossy(), 9600)
             .open()
             .with_context(|| format!("opening serial port for PTT: {}", path.display()))?;
@@ -93,7 +93,7 @@ impl GpioPtt {
         use embedded_hal::digital::OutputPin;
         use linux_embedded_hal::SysfsPin;
 
-        let mut pin = SysfsPin::new(pin_num as u64);
+        let mut pin = SysfsPin::new(u64::from(pin_num));
         pin.export().with_context(|| format!("exporting GPIO pin {}", pin_num))?;
         pin.set_direction(linux_embedded_hal::sysfs_gpio::Direction::Out)
             .with_context(|| format!("setting GPIO {} direction", pin_num))?;
