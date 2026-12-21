@@ -329,6 +329,9 @@
   "packetd/src/bin/packetctl/main.rs::Prefixed": {
     "not_a_codec": "parse reads the command line, not bytes from a station or a client"
   },
+  "packetd/src/bin/packetctl/main.rs::Settings": {
+    "not_a_codec": "parse reads the command line, not bytes from a station or a client"
+  },
   "packetd/src/session.rs::Attachment": {
     "not_a_codec": "read hands out the channel that says the session has read; it reads no bytes"
   },
@@ -1127,6 +1130,9 @@
   "urf/src/wire/station.rs::Routes": {
     "round_trip": "urf wire::tests::properties::route_stat_reply::comes_back",
     "never_panics": "urf wire::tests::properties::route_stat_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::Workaround": {
+    "covered_by": "urf/src/wire/station.rs::Neighbor"
   },
   "urf/src/packet/circuit.rs::Attachment<P>": {
     "not_a_codec": "write sends a client's bytes to the circuit; it parses nothing"
