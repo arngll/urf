@@ -9,8 +9,19 @@ use urf::types::netrom::routing::{Destination, Word};
 use urf::types::{port, station};
 use urf::wire::station::{Neighbor, NeighborStatus};
 
+use crate::config::User;
+use crate::linux::ax25::Info;
+use crate::linux::netrom::CircuitState;
+
 const NET: &[u8] = b"/proc/net/";
 
+const NETROM_SOCKETS: &str = "user_addr dest_node src_node  dev    my  your  st  vs  vr  va    t1     t2     t4      idle   n2  wnd Snd-Q Rcv-Q inode\n";
+const AX25_ROUTES: &str = "callsign  dev  mode digipeaters\n";
+const NO_IP_MODE: &str = "    *";
+const DEFAULT_POLICY: u8 = 0;
+const UNREPORTED: u8 = 0;
+const NO_INODE: u8 = 0;
+const NO_DESTINATION: &str = "*";
 const NODES: &str = "callsign  mnemonic w n qual obs neigh qual obs neigh qual obs neigh\n";
 const NEIGHBORS: &str = "addr  callsign  dev  qual lock count failed digipeaters\n";
 const ROUTES: usize = 3;
@@ -22,8 +33,39 @@ const NEVER_FAILED: u8 = 0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum File {
     Dev,
+    Ax25,
+    Ax25Routes,
+    Ax25Calls,
+    Netrom,
     NetromNodes,
     NetromNeighbors,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ax25Socket<'a> {
+    pub(crate) magic: u64,
+    pub(crate) device: Option<&'a str>,
+    pub(crate) source: station::Id,
+    pub(crate) destination: Option<station::Id>,
+    pub(crate) via: &'a [station::Id],
+    pub(crate) info: Info,
+    pub(crate) round_trip: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NetromSocket<'a> {
+    pub(crate) user: station::Id,
+    pub(crate) destination: Option<station::Id>,
+    pub(crate) source: station::Id,
+    pub(crate) device: Option<&'a str>,
+    pub(crate) state: CircuitState,
+    pub(crate) t1: u32,
+    pub(crate) t2: u32,
+    pub(crate) t4: u32,
+    pub(crate) idle: u32,
+    pub(crate) n2: u32,
+    pub(crate) window: u32,
+    pub(crate) snd_q: u32,
 }
 
 #[derive(Debug, Default)]
@@ -38,6 +80,10 @@ impl File {
     pub(crate) fn read(path: &[u8]) -> Option<Self> {
         match path.strip_prefix(NET)? {
             b"dev" => Some(Self::Dev),
+            b"ax25" => Some(Self::Ax25),
+            b"ax25_route" => Some(Self::Ax25Routes),
+            b"ax25_calls" => Some(Self::Ax25Calls),
+            b"nr" => Some(Self::Netrom),
             b"nr_nodes" => Some(Self::NetromNodes),
             b"nr_neigh" => Some(Self::NetromNeighbors),
             _ => None,
@@ -47,10 +93,87 @@ impl File {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Dev => "dev",
+            Self::Ax25 => "ax25",
+            Self::Ax25Routes => "ax25_route",
+            Self::Ax25Calls => "ax25_calls",
+            Self::Netrom => "nr",
             Self::NetromNodes => "nr_nodes",
             Self::NetromNeighbors => "nr_neigh",
         }
     }
+}
+
+impl Ax25Socket<'_> {
+    pub(crate) fn line(&self) -> String {
+        let Info { n2, t1, t2, t3, idle, data_link, snd_q, paclen, window } = self.info;
+        let device = self.device.unwrap_or(NO_DEVICE);
+        let mut text = format!("{:016x} {device} {} ", self.magic, call(self.source));
+        match self.destination {
+            Some(destination) => text.push_str(&call(destination)),
+            None => text.push_str(NO_DESTINATION),
+        }
+        for hop in self.via {
+            let _ = write!(text, ",{}", call(*hop));
+        }
+        let state = data_link as u8;
+        let rtt = self.round_trip;
+        let _ = writeln!(
+            text,
+            " {state} {UNREPORTED} {UNREPORTED} {UNREPORTED} {UNREPORTED} {t1} {UNREPORTED} {t2} \
+             {UNREPORTED} {t3} {UNREPORTED} {idle} {UNREPORTED} {n2} {rtt} {window} {paclen} \
+             {snd_q} {UNREPORTED} {NO_INODE}"
+        );
+        text
+    }
+}
+
+impl NetromSocket<'_> {
+    pub(crate) fn line(&self) -> String {
+        let Self { t1, t2, t4, idle, n2, window, snd_q, .. } = *self;
+        let user = call(self.user);
+        let destination = self.destination.map_or_else(|| NO_DESTINATION.to_owned(), call);
+        let source = call(self.source);
+        let device = self.device.unwrap_or(NO_DEVICE);
+        let state = self.state as u8;
+        let none = UNREPORTED;
+        format!(
+            "{user:<9} {destination:<9} {source:<9} {device:<3}  {none:02X}/{none:02X} \
+             {none:02X}/{none:02X} {state:>2} {none:>3} {none:>3} {none:>3} {none:>3}/{t1:03} \
+             {none:>2}/{t2:02} {none:>3}/{t4:03} {none:>3}/{idle:03} {none:>2}/{n2:02} \
+             {window:>3} {snd_q:>5} {none:>5} {NO_INODE}\n"
+        )
+    }
+}
+
+pub(crate) fn netrom_sockets(lines: &[String]) -> String {
+    let mut text = NETROM_SOCKETS.to_owned();
+    text.extend(lines.iter().map(String::as_str));
+    text
+}
+
+pub(crate) fn ax25_routes<'a>(
+    heard: &[NeighborStatus],
+    device: impl Fn(&port::Name) -> Option<&'a str>,
+) -> String {
+    let mut text = AX25_ROUTES.to_owned();
+    for status in heard {
+        let neighbor = &status.neighbor;
+        let device = device(&neighbor.port).unwrap_or(NO_DEVICE);
+        let _ = write!(text, "{:<9} {device:<4}{NO_IP_MODE}", call(neighbor.address));
+        for hop in neighbor.via.iter() {
+            let _ = write!(text, " {}", call(*hop));
+        }
+        text.push('\n');
+    }
+    text
+}
+
+pub(crate) fn ax25_calls(users: &[User]) -> String {
+    let mut text = format!("Policy: {DEFAULT_POLICY}\n");
+    for user in users {
+        let _ = writeln!(text, "{:>6} {}", user.uid.as_raw(), call(user.id));
+    }
+    text
 }
 
 impl Neighbors {

@@ -54,6 +54,10 @@
     "decode_only": "a request's number comes from the program's ioctl and lsockemud never writes one",
     "never_panics": "lsockemud::bin/lsockemud linux::ax25::tests::any_request_number_is_one_of_the_two_forms_or_einval"
   },
+  "lsockemud/src/linux/ax25.rs::Ioctl": {
+    "decode_only": "a request and its argument come from the program's ioctl and lsockemud never writes one",
+    "never_panics": "lsockemud::bin/lsockemud linux::ax25::tests::any_request_and_argument_are_an_ioctl_of_ours_or_einval"
+  },
   "lsockemud/src/linux/ax25.rs::Sockopt": {
     "round_trip": "lsockemud::bin/lsockemud linux::ax25::tests::an_option_reads_back_as_written",
     "never_panics": "lsockemud::bin/lsockemud linux::ax25::tests::any_option_number_and_value_are_an_option_einval_or_enoprotoopt"

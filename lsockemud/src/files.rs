@@ -4,16 +4,20 @@ use std::io::{self, Seek, Write};
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
+use rax25_wire::Family;
 use rustix::fs::MemfdFlags;
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot, watch};
 use urf::packet;
 use urf::types::netrom::routing::Destination;
+use urf::types::port;
 use urf::wire::station::NeighborStatus;
 
+use crate::config::User;
 use crate::interfaces::Interfaces;
-use crate::linux::proc::{File, Neighbors};
+use crate::linux::proc::{self, File, Neighbors};
 use crate::linux::{self, error};
+use crate::socket::Table;
 
 const QUEUE: usize = 8;
 const PROC_NET_DEV: &str = "/proc/net/dev";
@@ -22,6 +26,8 @@ const PROC_NET_DEV: &str = "/proc/net/dev";
 pub(crate) struct Files {
     tables: mpsc::Sender<Tables>,
     interfaces: Arc<Interfaces>,
+    users: Arc<[User]>,
+    sockets: Table,
     packetd: watch::Receiver<Option<packet::Handle>>,
 }
 
@@ -40,21 +46,34 @@ enum Tables {
 impl Files {
     pub(crate) fn start(
         interfaces: Arc<Interfaces>,
+        users: Arc<[User]>,
+        sockets: Table,
         packetd: watch::Receiver<Option<packet::Handle>>,
     ) -> Self {
         let (tables, asked) = mpsc::channel(QUEUE);
         tokio::spawn(write(interfaces.clone(), asked));
-        Self { tables, interfaces, packetd }
+        Self { tables, interfaces, users, sockets, packetd }
     }
 
     pub(crate) async fn open(&self, path: &[u8]) -> Result<OwnedFd, Errno> {
         let file = File::read(path).ok_or(Errno::NOENT)?;
         let text = match file {
             File::Dev => self.net_dev().map_err(|why| errno(&why))?,
+            File::Ax25 => self.sockets.lines(Family::Ax25).await.concat().into_bytes(),
+            File::Ax25Routes => self.ax25_routes().await?.into_bytes(),
+            File::Ax25Calls => proc::ax25_calls(&self.users).into_bytes(),
+            File::Netrom => {
+                proc::netrom_sockets(&self.sockets.lines(Family::Netrom).await).into_bytes()
+            }
             File::NetromNodes => self.netrom_nodes().await?.into_bytes(),
             File::NetromNeighbors => self.netrom_neighbors().await?.into_bytes(),
         };
         memory(file.name(), &text).map_err(|why| errno(&why))
+    }
+
+    async fn ax25_routes(&self) -> Result<String, Errno> {
+        let heard = self.packetd()?.neighbors().await.map_err(|why| error(&why))?;
+        Ok(proc::ax25_routes(&heard, |port| device(&self.interfaces, port)))
     }
 
     fn net_dev(&self) -> io::Result<Vec<u8>> {
@@ -91,7 +110,7 @@ impl Files {
 
 async fn write(interfaces: Arc<Interfaces>, mut asked: mpsc::Receiver<Tables>) {
     let mut neighbors = Neighbors::default();
-    let device = |port: &_| interfaces.by_port(port).map(|interface| interface.name.as_str());
+    let device = |port: &_| device(&interfaces, port);
     while let Some(tables) = asked.recv().await {
         match tables {
             Tables::Nodes { destinations, written } => {
@@ -102,6 +121,10 @@ async fn write(interfaces: Arc<Interfaces>, mut asked: mpsc::Receiver<Tables>) {
             }
         }
     }
+}
+
+fn device<'a>(interfaces: &'a Interfaces, port: &port::Name) -> Option<&'a str> {
+    interfaces.by_port(port).map(|interface| interface.name.as_str())
 }
 
 fn memory(name: &str, text: &[u8]) -> io::Result<OwnedFd> {

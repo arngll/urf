@@ -30,11 +30,19 @@ const DEFAULT_T2: Seconds = Seconds(NonZeroU32::new(5).unwrap());
 const DEFAULT_N2: Bounded<1, 31> = Bounded::new(3).unwrap();
 const DEFAULT_T4: Seconds = Seconds(NonZeroU32::new(180).unwrap());
 const DEFAULT_IDLE: Minutes = Minutes(0);
+pub(crate) const DEFAULT_WINDOW: u32 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Sockaddr {
     call: station::Id,
     digipeater: Option<station::Id>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CircuitState {
+    Disconnected = 0,
+    AwaitingConnection = 1,
+    Connected = 3,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -162,14 +170,17 @@ impl Sockopt {
     }
 
     pub(crate) fn write(self, length: SocketLength) -> Vec<u8> {
-        let int = match self {
+        length.int(self.int().cast_signed())
+    }
+
+    pub(crate) fn int(self) -> u32 {
+        match self {
             Self::Circuit(Circuit::T1(seconds) | Circuit::T4(seconds)) | Self::T2(seconds) => {
                 seconds.0.get()
             }
             Self::Circuit(Circuit::N2(n2)) => n2.get(),
             Self::Circuit(Circuit::Idle(minutes)) => minutes.0,
-        };
-        length.int(int.cast_signed())
+        }
     }
 
     pub(crate) fn name(self) -> SockoptName {

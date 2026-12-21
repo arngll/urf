@@ -16,14 +16,20 @@ use urf::wire::{self, Conflict, Settings};
 
 use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
-use crate::linux::netrom::{self, SOL_NETROM, Sockaddr, Sockopt, SockoptName};
+use crate::linux::netrom::{
+    self, CircuitState, DEFAULT_WINDOW, SOL_NETROM, Sockaddr, Sockopt, SockoptName,
+};
+use crate::linux::proc::NetromSocket;
 use crate::linux::{Backlog, Queue, SocketLength};
 use crate::names::{self, Take};
+use crate::pair::Cookie;
 use crate::socket::seqpacket::{self, Mode, Restart, SocketLevel};
 use crate::socket::{
     self, Answer, Decision, Owed, Place, Privilege, Rang, Reading, Written, done, failed, refuse,
     replied,
 };
+
+const NOTHING_UNSENT: u32 = 0;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Name {
@@ -202,6 +208,32 @@ impl socket::State for Seqpacket {
 
     fn connect_failed(why: &packet::NotConnected<Netrom>) -> Errno {
         netrom::connect_failed(why)
+    }
+
+    fn line(
+        &self,
+        _: Cookie,
+        status: Option<&CircuitStatus<Netrom>>,
+        interfaces: &Interfaces,
+    ) -> Option<String> {
+        let Link::Bound(bound) = &self.link else { return None };
+        let interface = interfaces.by_address(Address::Netrom(bound.address));
+        let option = |name| self.options.get(name).int();
+        let socket = NetromSocket {
+            user: bound.user,
+            destination: bound.state.destination().copied(),
+            source: bound.address,
+            device: interface.map(|interface| interface.name.as_str()),
+            state: circuit_state(&bound.state),
+            t1: option(SockoptName::T1),
+            t2: option(SockoptName::T2),
+            t4: option(SockoptName::T4),
+            idle: option(SockoptName::Idle),
+            n2: option(SockoptName::N2),
+            window: status.map_or(DEFAULT_WINDOW, |status| status.established.window),
+            snd_q: status.map_or(NOTHING_UNSENT, |status| status.figures.unsent),
+        };
+        Some(socket.line())
     }
 }
 
@@ -390,6 +422,16 @@ fn bound_to(
         (None, _) => association.unwrap_or(address),
     };
     Ok(Bound { address, user, state: State::Unconnected })
+}
+
+fn circuit_state(state: &State) -> CircuitState {
+    match state {
+        State::Connecting { .. } => CircuitState::AwaitingConnection,
+        State::Established { .. } | State::Connected { .. } => CircuitState::Connected,
+        State::Unconnected | State::Refused { .. } | State::Listening { .. } => {
+            CircuitState::Disconnected
+        }
+    }
 }
 
 fn first(association: Option<station::Id>, interfaces: &Interfaces) -> Result<Bound, Errno> {

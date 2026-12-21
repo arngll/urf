@@ -12,7 +12,7 @@ use urf::wire::monitor::{self, Observed};
 use crate::linux;
 use crate::pair::{Cookie, End, Offered};
 use crate::socket::packet::{Decision, Delivery, Packet, Transmit, watch_request};
-use crate::socket::{Asking, Host, failed};
+use crate::socket::{Asking, Command, Host, failed};
 
 pub(crate) struct Socket {
     cookie: Cookie,
@@ -22,7 +22,7 @@ pub(crate) struct Socket {
 }
 
 enum Event {
-    Asked(Option<Asking>),
+    Asked(Option<Command>),
     Watched(Option<monitor::Event>),
     Closed(io::Result<()>),
 }
@@ -32,16 +32,17 @@ impl Socket {
         Self { cookie, state, end, host }
     }
 
-    pub(crate) async fn run(mut self, mut asking: mpsc::Receiver<Asking>) {
+    pub(crate) async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
         let mut watching = self.watch().await;
         loop {
             let event = tokio::select! {
-                asking = asking.recv() => Event::Asked(asking),
+                command = commands.recv() => Event::Asked(command),
                 seen = next(&mut watching) => Event::Watched(seen),
                 closed = self.end.incoming.closed() => Event::Closed(closed),
             };
             match event {
-                Event::Asked(Some(asking)) => self.answer(asking).await,
+                Event::Asked(Some(Command::Call(asking))) => self.answer(asking).await,
+                Event::Asked(Some(Command::Line(_))) => {}
                 Event::Asked(None) => return,
                 Event::Watched(Some(monitor::Event::Observed(observed))) => self.deliver(&observed),
                 Event::Watched(Some(monitor::Event::Dropped(count))) => {

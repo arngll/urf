@@ -72,6 +72,15 @@ impl Cookie {
     pub(crate) fn of(socket: impl AsFd) -> Result<Self, Errno> {
         Ok(Self(sockopt::socket_cookie(socket)?))
     }
+
+    #[cfg(test)]
+    pub(crate) fn new(number: u64) -> Self {
+        Self(number)
+    }
+
+    pub(crate) fn number(self) -> u64 {
+        self.0
+    }
 }
 
 impl fmt::Display for Cookie {

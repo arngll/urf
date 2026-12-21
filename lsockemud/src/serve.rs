@@ -44,9 +44,9 @@ pub(crate) fn start(
     packetd: watch::Receiver<Option<packet::Handle>>,
 ) -> io::Result<Table> {
     let listener = listen(path)?;
-    let interfaces = host.interfaces.clone();
+    let (interfaces, users) = (host.interfaces.clone(), host.users.clone());
     let table = Table::start(host);
-    let files = Files::start(interfaces.clone(), packetd.clone());
+    let files = Files::start(interfaces.clone(), users, table.clone(), packetd.clone());
     let service = Service { table: table.clone(), files, interfaces, packetd };
     tokio::spawn(service.accept(listener));
     Ok(table)

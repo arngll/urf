@@ -13,7 +13,13 @@ const QUEUE: usize = 8;
 
 #[derive(Clone)]
 pub(crate) struct Handle {
-    requests: mpsc::Sender<Asking>,
+    requests: mpsc::Sender<Command>,
+    family: Family,
+}
+
+pub(crate) enum Command {
+    Call(Asking),
+    Line(oneshot::Sender<Option<String>>),
 }
 
 pub(crate) struct Asking {
@@ -57,9 +63,10 @@ impl Handle {
         table: Table,
         running: &mut JoinSet<Cookie>,
     ) -> Self {
-        let (requests, asking) = mpsc::channel(QUEUE);
-        running.spawn(run(cookie, socket, end, host, table, asking));
-        Self { requests }
+        let family = socket.family();
+        let (requests, commands) = mpsc::channel(QUEUE);
+        running.spawn(run(cookie, socket, end, host, table, commands));
+        Self { requests, family }
     }
 
     pub(crate) fn accepted(
@@ -70,26 +77,37 @@ impl Handle {
         table: Table,
         running: &mut JoinSet<Cookie>,
     ) -> Self {
-        let (requests, asking) = mpsc::channel(QUEUE);
+        let family = accepted.family();
+        let (requests, commands) = mpsc::channel(QUEUE);
         match accepted {
             Accepted::Ax25(accepted) => {
                 let names = host.names.clone();
                 let socket = circuit::Socket::accepted(cookie, accepted, names, end, host, table);
-                running.spawn(answered(cookie, socket, asking));
+                running.spawn(answered(cookie, socket, commands));
             }
             Accepted::Netrom(accepted) => {
                 let names = host.netrom.clone();
                 let socket = circuit::Socket::accepted(cookie, accepted, names, end, host, table);
-                running.spawn(answered(cookie, socket, asking));
+                running.spawn(answered(cookie, socket, commands));
             }
         }
-        Self { requests }
+        Self { requests, family }
     }
 
     pub(crate) async fn ask(&self, call: Call, uid: Uid) -> Option<Reply> {
         let (reply, replied) = oneshot::channel();
-        self.requests.send(Asking { call, uid, reply }).await.ok()?;
+        self.requests.send(Command::Call(Asking { call, uid, reply })).await.ok()?;
         replied.await.ok()
+    }
+
+    pub(crate) async fn line(&self) -> Option<String> {
+        let (reply, replied) = oneshot::channel();
+        self.requests.send(Command::Line(reply)).await.ok()?;
+        replied.await.ok()?
+    }
+
+    pub(crate) fn family(&self) -> Family {
+        self.family
     }
 }
 
@@ -99,37 +117,40 @@ async fn run(
     end: End,
     host: Host,
     table: Table,
-    asking: mpsc::Receiver<Asking>,
+    commands: mpsc::Receiver<Command>,
 ) -> Cookie {
     tracing::debug!("socket {cookie}: made, {socket:?}");
     match socket {
         Socket::Ax25(Ax25::Seqpacket(state)) => {
             let names = host.names.clone();
-            circuit::Socket::new(cookie, state, names, end, host, table).run(asking).await;
+            circuit::Socket::new(cookie, state, names, end, host, table).run(commands).await;
         }
         Socket::Ax25(Ax25::Datagram(state)) => {
             let names = host.names.clone();
-            datagram::Socket::new(cookie, state, names, end, host).run(asking).await;
+            datagram::Socket::new(cookie, state, names, end, host).run(commands).await;
         }
         Socket::Netrom(state) => {
             let names = host.netrom.clone();
-            circuit::Socket::new(cookie, state, names, end, host, table).run(asking).await;
+            circuit::Socket::new(cookie, state, names, end, host, table).run(commands).await;
         }
-        Socket::Packet(state) => monitor::Socket::new(cookie, state, end, host).run(asking).await,
+        Socket::Packet(state) => monitor::Socket::new(cookie, state, end, host).run(commands).await,
         Socket::Rose => {
-            unsupported(cookie, end, asking).await;
+            unsupported(cookie, end, commands).await;
         }
     }
     tracing::debug!("socket {cookie}: closed");
     cookie
 }
 
-async fn unsupported(cookie: Cookie, mut end: End, mut asking: mpsc::Receiver<Asking>) {
+async fn unsupported(cookie: Cookie, mut end: End, mut commands: mpsc::Receiver<Command>) {
     loop {
         tokio::select! {
-            Some(Asking { call, reply, .. }) = asking.recv() => {
-                let _ = reply.send(answer(&call));
-            }
+            Some(command) = commands.recv() => match command {
+                Command::Call(Asking { call, reply, .. }) => {
+                    let _ = reply.send(answer(&call));
+                }
+                Command::Line(_) => {}
+            },
             received = end.incoming.receive() => match received {
                 Ok(Received::Message(_)) => {}
                 Ok(Received::Closed) => break,
@@ -145,13 +166,13 @@ async fn unsupported(cookie: Cookie, mut end: End, mut asking: mpsc::Receiver<As
 async fn answered<S: State>(
     cookie: Cookie,
     socket: circuit::Socket<S>,
-    asking: mpsc::Receiver<Asking>,
+    commands: mpsc::Receiver<Command>,
 ) -> Cookie
 where
     Accepted: From<circuit::Accepted<S>>,
 {
     tracing::debug!("socket {cookie}: made for a call that arrived");
-    socket.run(asking).await;
+    socket.run(commands).await;
     tracing::debug!("socket {cookie}: closed");
     cookie
 }

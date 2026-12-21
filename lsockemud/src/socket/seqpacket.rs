@@ -186,6 +186,15 @@ impl<P: Clone> State<P> {
         }
     }
 
+    pub(crate) fn destination(&self) -> Option<&P> {
+        match self {
+            Self::Connecting { peer, .. }
+            | Self::Established { peer, .. }
+            | Self::Connected { peer } => Some(peer),
+            Self::Unconnected | Self::Refused { .. } | Self::Listening { .. } => None,
+        }
+    }
+
     pub(crate) fn backlog(&self) -> Option<Backlog> {
         match self {
             Self::Listening { backlog } => Some(*backlog),

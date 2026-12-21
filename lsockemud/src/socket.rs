@@ -17,7 +17,7 @@ use urf::wire::calls::{self, CircuitStatus, Never};
 use crate::config::User;
 use crate::interfaces::Interfaces;
 use crate::names;
-use crate::pair::Charge;
+use crate::pair::{Charge, Cookie};
 
 pub(crate) mod ax25;
 mod handle;
@@ -26,7 +26,7 @@ pub(crate) mod packet;
 mod seqpacket;
 mod table;
 
-pub(crate) use handle::{Accepted, Asking, Handle};
+pub(crate) use handle::{Accepted, Asking, Command, Handle};
 pub(crate) use table::Table;
 
 const SOCK_TYPE_MASK: i32 = 0xf;
@@ -61,6 +61,10 @@ pub(crate) enum Privilege {
 impl Host {
     pub(crate) fn association(&self, uid: Uid) -> Option<station::Id> {
         self.users.iter().find(|user| user.uid == uid).map(|user| user.id)
+    }
+
+    pub(crate) fn associated(&self, id: station::Id) -> Option<Uid> {
+        self.users.iter().find(|user| user.id == id).map(|user| user.uid)
     }
 }
 
@@ -101,6 +105,12 @@ pub(crate) trait State: Sized {
     ) -> Rang<Self>;
     fn circuit_info(&self, asked: Self::Status, status: &CircuitStatus<Self::Protocol>) -> Reply;
     fn connect_failed(why: &NotConnected<Self::Protocol>) -> Errno;
+    fn line(
+        &self,
+        cookie: Cookie,
+        status: Option<&CircuitStatus<Self::Protocol>>,
+        interfaces: &Interfaces,
+    ) -> Option<String>;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -121,6 +131,7 @@ pub(crate) enum Decision<S: State> {
     ReplyAndListen { reply: Reply },
     ReplyAndWrite { reply: Reply, packet: Bytes },
     Status(S::Status),
+    Uid(station::Id),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -281,6 +292,13 @@ pub(crate) fn done(data: Vec<u8>) -> Reply {
 
 pub(crate) fn refuse<S: State>(errno: Errno) -> Decision<S> {
     Decision::Reply(failed(errno))
+}
+
+pub(crate) fn uid(associated: Option<Uid>) -> Reply {
+    match associated {
+        Some(uid) => Reply::Done { result: i64::from(uid.as_raw()), data: Vec::new() },
+        None => failed(Errno::NOENT),
+    }
 }
 
 pub(crate) fn replied(result: Result<Vec<u8>, Errno>) -> Reply {

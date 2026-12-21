@@ -46,6 +46,10 @@ const WINDOW_MOD128: u32 = 63;
 const PACLEN_LEAST: u32 = 16;
 
 const SIOCPROTOPRIVATE: u64 = 0x89e0;
+const SIOCAX25GETUID: u64 = SIOCPROTOPRIVATE;
+const SIOCAX25ADDUID: u64 = SIOCPROTOPRIVATE + 1;
+const SIOCAX25DELUID: u64 = SIOCPROTOPRIVATE + 2;
+const SIOCAX25NOUID: u64 = SIOCPROTOPRIVATE + 3;
 const SIOCAX25GETINFOOLD: u64 = SIOCPROTOPRIVATE + 9;
 const SIOCAX25GETINFO: u64 = SIOCPROTOPRIVATE + 13;
 const INFO_DEPRECATED_WORDS: usize = 13;
@@ -318,6 +322,13 @@ pub(crate) enum InfoForm {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ioctl {
+    Info(InfoForm),
+    Uid(station::Id),
+    ChangeAssociations,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DataLink {
     Disconnected = 0,
     AwaitingConnection = 1,
@@ -546,8 +557,22 @@ impl Room {
     }
 }
 
+impl Ioctl {
+    pub(crate) fn read(request: u64, argument: &[u8]) -> Result<Self, Errno> {
+        match request {
+            SIOCAX25GETUID => {
+                let call = argument.get(CALL..SOCKADDR).ok_or(Errno::INVAL)?;
+                let call = call.first_chunk::<ADDRESS>().ok_or(Errno::INVAL)?;
+                address(*call).map(Self::Uid)
+            }
+            SIOCAX25ADDUID | SIOCAX25DELUID | SIOCAX25NOUID => Ok(Self::ChangeAssociations),
+            _ => InfoForm::read(request).map(Self::Info),
+        }
+    }
+}
+
 impl InfoForm {
-    pub(crate) fn read(request: u64) -> Result<Self, Errno> {
+    fn read(request: u64) -> Result<Self, Errno> {
         match request {
             SIOCAX25GETINFO => Ok(Self::Present),
             SIOCAX25GETINFOOLD => Ok(Self::Deprecated),

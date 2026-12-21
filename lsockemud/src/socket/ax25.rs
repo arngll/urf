@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::time::Duration;
 
 use bytes::Bytes;
 use rax25_wire::{Call, Reply};
@@ -15,11 +16,13 @@ use urf::wire::{self, Conflict, Settings};
 use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::ax25::{
-    self, Backoff, Circuit, CircuitName, DataLink, Device, Given, Info, InfoForm, Own, OwnName,
-    Pidincl, Room, SOL_AX25, Slot, Sockaddr, SockoptName, Values,
+    self, Backoff, Circuit, CircuitName, DataLink, Device, Given, Info, InfoForm, Ioctl, Own,
+    OwnName, Pidincl, Room, SOL_AX25, Slot, Sockaddr, SockoptName, Values,
 };
+use crate::linux::proc::Ax25Socket;
 use crate::linux::{AX25_MTU, Backlog, Queue, SocketLength};
 use crate::names::{self, Take};
+use crate::pair::Cookie;
 use crate::socket::seqpacket::{self, Filler, Mode, Restart, SocketLevel};
 use crate::socket::{
     self, Answer, Decision, Owed, Place, Privilege, Rang, Reading, Written, done, failed, refuse,
@@ -32,6 +35,7 @@ pub(crate) use datagram::{Datagram, Type};
 
 const LEFT_TO_PACKETD: [CircuitName; 2] = [CircuitName::Window, CircuitName::Extseq];
 const SENDING_FLAGS: i32 = libc::MSG_DONTWAIT | libc::MSG_EOR;
+const ROUND_TRIPS_PER_T1: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Port {
@@ -200,7 +204,7 @@ impl socket::State for Seqpacket {
                 Decision::Reply(replied(self.getsockopt(level, name, length)))
             }
             Call::Listen { backlog } => self.listen(Backlog::new(backlog)),
-            Call::Ioctl { request, .. } => self.ioctl(request),
+            Call::Ioctl { request, argument } => self.ioctl(request, &argument),
             Call::SendTo { flags, address, payload } => self.send_to(flags, &address, payload),
             Call::Shutdown { .. } => refuse(Errno::OPNOTSUPP),
         }
@@ -258,18 +262,26 @@ impl socket::State for Seqpacket {
     }
 
     fn circuit_info(&self, form: InfoForm, status: &CircuitStatus<Ax25>) -> Reply {
-        let effective = &status.established.effective;
-        let info = Info {
-            snd_q: status.figures.unsent,
-            paclen: effective.paclen,
-            window: effective.window,
-            ..Info::new(&self.block.options.values, DataLink::Connected)
-        };
-        done(info.write(form))
+        done(self.connected_info(status).write(form))
     }
 
     fn connect_failed(why: &packet::NotConnected<Ax25>) -> Errno {
         ax25::connect_failed(why)
+    }
+
+    fn line(
+        &self,
+        cookie: Cookie,
+        status: Option<&CircuitStatus<Ax25>>,
+        _: &Interfaces,
+    ) -> Option<String> {
+        let Link::Bound { address, state } = &self.block.link else { return None };
+        let info = match status {
+            Some(status) => self.connected_info(status),
+            None => Info::new(&self.block.options.values, self.data_link()),
+        };
+        let round_trip = status.and_then(|status| status.figures.round_trip);
+        Some(self.block.line(cookie, *address, state.destination(), info, round_trip))
     }
 }
 
@@ -344,19 +356,40 @@ impl Seqpacket {
         Self { pid: self.pid, block, error: None }
     }
 
-    fn ioctl(&self, request: u64) -> Decision<Self> {
-        let form = match InfoForm::read(request) {
-            Ok(form) => form,
-            Err(errno) => return refuse(errno),
-        };
-        let data_link = match &self.block.link {
+    fn ioctl(&self, request: u64, argument: &[u8]) -> Decision<Self> {
+        match Ioctl::read(request, argument) {
+            Ok(Ioctl::Info(form)) => self.info(form),
+            Ok(Ioctl::Uid(id)) => Decision::Uid(id),
+            Ok(Ioctl::ChangeAssociations) => refuse(Errno::PERM),
+            Err(errno) => refuse(errno),
+        }
+    }
+
+    fn info(&self, form: InfoForm) -> Decision<Self> {
+        match self.data_link() {
+            DataLink::Connected => Decision::Status(form),
+            data_link => Decision::Reply(done(self.block.info(data_link, form))),
+        }
+    }
+
+    fn data_link(&self) -> DataLink {
+        match &self.block.link {
             Link::Bound { state: State::Established { .. } | State::Connected { .. }, .. } => {
-                return Decision::Status(form);
+                DataLink::Connected
             }
             Link::Bound { state: State::Connecting { .. }, .. } => DataLink::AwaitingConnection,
             Link::Unbound | Link::Bound { .. } => DataLink::Disconnected,
-        };
-        Decision::Reply(done(self.block.info(data_link, form)))
+        }
+    }
+
+    fn connected_info(&self, status: &CircuitStatus<Ax25>) -> Info {
+        let effective = &status.established.effective;
+        Info {
+            snd_q: status.figures.unsent,
+            paclen: effective.paclen,
+            window: effective.window,
+            ..Info::new(&self.block.options.values, DataLink::Connected)
+        }
     }
 
     fn getname(&self, call: &Call) -> Reply {
@@ -486,6 +519,33 @@ impl<S> ControlBlock<S> {
 
     fn info(&self, data_link: DataLink, form: InfoForm) -> Vec<u8> {
         Info::new(&self.options.values, data_link).write(form)
+    }
+
+    fn line(
+        &self,
+        cookie: Cookie,
+        source: station::Id,
+        peer: Option<&Peer>,
+        info: Info,
+        round_trip: Option<Duration>,
+    ) -> String {
+        let device = match &self.port {
+            On::Port(port) => Some(port.interface.as_str()),
+            On::EveryPort => None,
+        };
+        let round_trip = round_trip.map_or(info.t1 / ROUND_TRIPS_PER_T1, |round_trip| {
+            u32::try_from(round_trip.as_secs()).unwrap_or(u32::MAX)
+        });
+        let socket = Ax25Socket {
+            magic: cookie.number(),
+            device,
+            source,
+            destination: peer.map(|peer| peer.destination),
+            via: peer.map_or(&[][..], |peer| &peer.via[..]),
+            info,
+            round_trip,
+        };
+        socket.line()
     }
 
     fn getsockname(&self) -> Reply {

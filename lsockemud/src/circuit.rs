@@ -14,8 +14,8 @@ use crate::linux;
 use crate::names::{self, Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
 use crate::socket::{
-    self, Answer, Asking, Decision, Host, Owed, Place, Privilege, Rang, Reading, State, Table,
-    Written, failed,
+    self, Answer, Asking, Command, Decision, Host, Owed, Place, Privilege, Rang, Reading, State,
+    Table, Written, failed,
 };
 
 const ROOM: usize = 1;
@@ -68,7 +68,7 @@ struct FromProgram {
 }
 
 enum Event<P: Calls> {
-    Asked(Option<Asking>),
+    Asked(Option<Command>),
     Connected(Circuit<P>),
     Failed(NotConnected<P>),
     Closed(io::Result<()>),
@@ -104,14 +104,17 @@ where
         Self { cookie, state, names, host, end, lease: Some(lease), link, table }
     }
 
-    pub(crate) async fn run(mut self, mut asking: mpsc::Receiver<Asking>) {
+    pub(crate) async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
         loop {
             let event = tokio::select! {
-                asking = asking.recv() => Event::Asked(asking),
+                command = commands.recv() => Event::Asked(command),
                 event = self.link.next(&mut self.end, &self.state) => event,
             };
             match event {
-                Event::Asked(Some(asking)) => self.answer(asking).await,
+                Event::Asked(Some(Command::Call(asking))) => self.answer(asking).await,
+                Event::Asked(Some(Command::Line(reply))) => {
+                    let _ = reply.send(self.line().await);
+                }
                 Event::Asked(None) => return,
                 Event::Connected(circuit) => self.connected(circuit).await,
                 Event::Failed(why) => self.failed(S::connect_failed(&why)).await,
@@ -172,7 +175,22 @@ where
             Decision::Status(asked) => {
                 let _ = reply.send(self.status(asked).await);
             }
+            Decision::Uid(id) => {
+                let _ = reply.send(socket::uid(self.host.associated(id)));
+            }
         }
+    }
+
+    async fn line(&mut self) -> Option<String> {
+        let circuit = match &self.link {
+            Link::Connected(carried) => Some(&carried.circuit),
+            Link::Idle | Link::Placing(_) | Link::Listening(_) => None,
+        };
+        let status = match circuit {
+            Some(circuit) => circuit.status().await.ok(),
+            None => None,
+        };
+        self.state.line(self.cookie, status.as_ref(), &self.host.interfaces)
     }
 
     fn change(&self, setting: <S::Protocol as calls::Protocol>::Setting) {

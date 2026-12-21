@@ -11,9 +11,10 @@ use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 use super::{ControlBlock, Hold, Identity, Link, On, Peer, Port, Sending, sending_flags};
 use crate::config;
 use crate::interfaces::Interfaces;
-use crate::linux::ax25::{self, DataLink, FULL, Given, InfoForm, Pidincl, Sockaddr};
+use crate::linux::ax25::{self, DataLink, FULL, Given, Info, Ioctl, Pidincl, Sockaddr};
 use crate::linux::frame;
 use crate::names::Take;
+use crate::pair::Cookie;
 use crate::socket::{failed, replied};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +35,7 @@ pub(crate) enum Decision {
     Reply(Reply),
     Hold(Hold),
     Send { datagram: Unconnected, written: i64 },
+    Uid(station::Id),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,9 +92,12 @@ impl Datagram {
                 self.block.setsockopt(level, name, &value, interfaces).map(|_| Vec::new())
             }
             Call::GetSockOpt { level, name, length } => self.getsockopt(level, name, length),
-            Call::Ioctl { request, .. } => {
-                InfoForm::read(request).map(|form| self.block.info(DataLink::Disconnected, form))
-            }
+            Call::Ioctl { request, argument } => match Ioctl::read(request, &argument) {
+                Ok(Ioctl::Info(form)) => Ok(self.block.info(DataLink::Disconnected, form)),
+                Ok(Ioctl::Uid(id)) => return Decision::Uid(id),
+                Ok(Ioctl::ChangeAssociations) => Err(Errno::PERM),
+                Err(errno) => Err(errno),
+            },
             Call::Listen { .. } | Call::Shutdown { .. } => Err(Errno::OPNOTSUPP),
             Call::Filled { .. } => Err(Errno::INVAL),
         };
@@ -102,6 +107,12 @@ impl Datagram {
     pub(crate) fn bound(&mut self, hold: Hold) -> Reply {
         self.block.bound(hold, None);
         Reply::Done { result: 0, data: Vec::new() }
+    }
+
+    pub(crate) fn line(&self, cookie: Cookie) -> Option<String> {
+        let Link::Bound { address, state: peer } = &self.block.link else { return None };
+        let info = Info::new(&self.block.options.values, DataLink::Disconnected);
+        Some(self.block.line(cookie, *address, peer.as_ref(), info, None))
     }
 
     pub(crate) fn written(&self, payload: Bytes) -> Result<Unconnected, Errno> {

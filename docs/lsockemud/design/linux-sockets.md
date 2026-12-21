@@ -530,7 +530,8 @@ sorts frames by PID itself.
 | `AX25_WINDOW`, `AX25_T1`, `AX25_T2`, `AX25_T3`, `AX25_N2`, `AX25_IDLE`, `AX25_PACLEN`, `AX25_EXTSEQ` | The circuit's window, timers, retries, idle timeout, paclen and version, in the kernel's units, given with the call or the answer and changed on a live circuit where packetd allows it |
 | `SO_BINDTODEVICE` | The socket's port, by its interface's name |
 | `SIOCAX25GETINFO`, in the kernel's present form and its older, shorter one | T1, T2, T3, the idle timeout and N2 as the socket's options read; the window and paclen as the options read before a call connects, and once connected the window and paclen in effect and what waits unsent, from `CircuitStat`; the state as the kernel numbered it: 0 not connected, 1 connecting, 3 connected |
-| `SIOCAX25GETUID` | The association for a callsign |
+| `SIOCAX25GETUID` | The user id associated with the address the `sockaddr_ax25` names, callsign and SSID, as the call's result, or `ENOENT` when none is, on a socket of any type and in any state |
+| `SIOCAX25ADDUID`, `SIOCAX25DELUID`, `SIOCAX25NOUID` | `EPERM`: the associations and the policy for users without one are the configuration's |
 | `SIOCADDRT`, `SIOCDELRT` | A neighbor on a port with its digipeater path, added and removed |
 | `SIOCAX25CTLCON` | Ends, or changes an option of, a circuit that one of lsockemud's sockets holds |
 
@@ -786,7 +787,43 @@ formats, from packetd's tables: its own sockets and circuits for
 and `rose_neigh`; `RouteStat` for `nr_nodes`, `rose_nodes` and
 `rose_routes`; the configuration's associations for `ax25_calls`.
 Each is asked of packetd when the file is opened, and a file packetd
-cannot be asked for fails to open with `ENETDOWN`.
+cannot be asked for fails to open with `ENETDOWN`.  The files of
+lsockemud's own sockets and of the associations are lsockemud's
+tables, and are served whether packetd is reachable or not.
+
+`ax25` has a line for each AX.25 socket that is bound, of any type,
+and `nr` one for each NET/ROM socket that is bound, as the kernel
+listed a socket from its `bind` on; a socket that listens unbound has
+none.  The table of sockets asks each socket for its line when the
+file is opened, the socket made most recently first, and each socket
+answers for itself through its handle.  A connected socket asks packetd
+for its circuit's `CircuitStat` then, and writes its line from what it
+knows itself when packetd does not answer.  An AX.25 line names the
+socket's interface, or `???` for a socket bound on every port; its
+address; the far end and its digipeaters while a call is placed or
+connected, and `*` otherwise; the kernel's state, 0 not connected, 1
+connecting, 3 connected, as `SIOCAX25GETINFO` gives it; T1, T2, T3,
+the idle timeout and N2 as the socket's options read; the round trip,
+packetd's measure in seconds once connected and otherwise half of T1,
+the kernel's first estimate; the window and paclen, those in effect
+once connected and otherwise the options; and what waits unsent, from
+`CircuitStat`.  Its first column, which the kernel filled with the
+address of its control block, is the socket's cookie in sixteen
+hexadecimal digits, the number in the name of the socket the program
+holds, and its last, the inode, is 0.  A NET/ROM line names the
+socket's user, the node it calls or is connected to or `*`, the
+interface's address and name, the state numbered as the kernel numbered
+it, the socket's T1, T2, T4, idle timeout and N2, the window, the
+circuit's once connected and otherwise the kernel's default of 4, and
+what waits unsent; its inode is 0.
+
+`ax25_route` has a line for each neighbor `NeighborStat` lists, with
+the interface whose port it is heard on, or `???`, and its
+digipeaters, and `*` in the column of the kernel's IP mode, since
+lsockemud carries no IP.  `ax25_calls` gives the policy for
+users without an association as 0, the kernel's default, which lets
+them bind any callsign, and then each association in the order the
+configuration gives it.
 
 `nr_nodes` has a line for each node `RouteStat` names, with the first
 of its aliases, or `*` when it has none, and at most three of its
@@ -817,7 +854,7 @@ agree whichever is read first.
 | `monitor` | The task of a packet socket: packetd's monitor and raw frames |
 | `pair` | A socket pair's end as a task uses it: messages with descriptors attached, in both directions, and the far end's closing |
 | `serve` | The service socket: accepting connections, reading a request, finding its socket, writing the reply |
-| `files` | The files of `/proc/net`: asking packetd for what each holds, and the task that keeps the numbers of NET/ROM neighbors and writes `nr_nodes` and `nr_neigh` with them |
+| `files` | The files of `/proc/net`: asking packetd, or the table of sockets, for what each holds, and the task that keeps the numbers of NET/ROM neighbors and writes `nr_nodes` and `nr_neigh` with them |
 
 `linux` and `socket` are the functional core, with the bookkeeping in
 `names` of who holds which name: each takes what happened and returns
@@ -833,9 +870,10 @@ each with which frames it takes, which a datagram socket's `connect`
 changes, and passes each UI frame to the sockets the rules under "Names
 and dispatch" name.
 Each socket is one task that owns its state and its end of the pair,
-with a `Handle` through which `serve` passes it requests.  A listening
-socket's task decides about each call it is passed, answers it, and
-has the table make the new socket as it makes any other.
+with a `Handle` through which `serve` passes it requests and `files`
+asks it for its line in `ax25` or `nr`, which its state writes.  A
+listening socket's task decides about each call it is passed, answers
+it, and has the table make the new socket as it makes any other.
 
 The three families that carry circuits differ in what a request means,
 which name it needs held, what is dialed, how a call is answered and
@@ -944,7 +982,9 @@ family, and is the same code for each.
   own backoff.  `AX25_IAMDIGI` is refused with `ENOPROTOOPT`: packet.v1
   has no circuit whose own station is a digipeater in its path.
 * The policy for users with no association is the kernel's default,
-  to let them bind any callsign; `SIOCAX25NOUID` is refused.
+  to let them bind any callsign; `SIOCAX25NOUID` is refused with
+  `EPERM`, which the kernel answered only a user without
+  `CAP_NET_ADMIN`.
 * A NET/ROM route to a node (`SIOCADDRT` with `NETROM_NODE`) is
   refused with `EOPNOTSUPP`, since packetd learns nodes from
   broadcasts and takes none from a client.  `SIOCNRDECOBS` succeeds
@@ -1012,6 +1052,19 @@ family, and is the same code for each.
 * `nr_neigh` counts no failures for any neighbor, since packetd reports
   none, and the route `nr_nodes` marks in use is the best by quality,
   where the kernel marked the one it was using.
+* `ax25` and `nr` report 0 for the time left on each timer, for the
+  count of retries, for the three sequence numbers and for what waits
+  to be read, and `nr` for both ends' circuit indices and ids, none of
+  which packet.v1 reports; the kernel's states 2, awaiting release,
+  and 4, timer recovery, are never reported.  A socket's line in either
+  file has no inode, and the socket made most recently comes first,
+  where the kernel put first the socket bound most recently.  A socket
+  whose call failed names no far end, where the kernel kept the address
+  it had called.
+* `ax25_route` lists every neighbor packetd lists, heard or
+  configured, where the kernel listed the routes `SIOCADDRT` had added;
+  `ax25_calls` lists the associations in the configuration's order,
+  where the kernel listed the one added last first.
 * `netromd` has nothing to do.  packetd keeps the NET/ROM routes and
   broadcasts NODES, and an interface's alias is advertised while a
   program listens there, not from `nrbroadcast`.

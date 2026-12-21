@@ -14,7 +14,7 @@ use crate::names::{self, Lease, Packets};
 use crate::pair::{self, Cookie, End, Offered};
 use crate::socket::ax25::Hold;
 use crate::socket::ax25::datagram::{Datagram, Decision, Delivery, Receiving, Unconnected};
-use crate::socket::{Asking, Host, failed};
+use crate::socket::{self, Asking, Command, Host, failed};
 
 pub(crate) struct Socket {
     cookie: Cookie,
@@ -32,7 +32,7 @@ struct Held {
 }
 
 enum Event {
-    Asked(Option<Asking>),
+    Asked(Option<Command>),
     Arrived(Received),
     Written(io::Result<pair::Received>),
 }
@@ -48,15 +48,18 @@ impl Socket {
         Self { cookie, state, names, host, end, held: None }
     }
 
-    pub(crate) async fn run(mut self, mut asking: mpsc::Receiver<Asking>) {
+    pub(crate) async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
         loop {
             let event = tokio::select! {
-                asking = asking.recv() => Event::Asked(asking),
+                command = commands.recv() => Event::Asked(command),
                 packet = arrival(&mut self.held) => Event::Arrived(packet),
                 written = self.end.incoming.receive() => Event::Written(written),
             };
             match event {
-                Event::Asked(Some(asking)) => self.answer(asking).await,
+                Event::Asked(Some(Command::Call(asking))) => self.answer(asking).await,
+                Event::Asked(Some(Command::Line(reply))) => {
+                    let _ = reply.send(self.state.line(self.cookie));
+                }
                 Event::Arrived(packet) => self.deliver(&packet),
                 Event::Written(Ok(pair::Received::Message(message))) => {
                     self.forward(message.data).await;
@@ -80,6 +83,7 @@ impl Socket {
                 Ok(()) => Reply::Done { result: written, data: Vec::new() },
                 Err(errno) => failed(errno),
             },
+            Decision::Uid(id) => socket::uid(self.host.associated(id)),
         };
         self.receive_as_decided().await;
         let _ = asking.reply.send(replied);
