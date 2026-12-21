@@ -225,28 +225,28 @@ fn read(number: i32, value: u32) -> Result<Sockopt, Errno> {
     Sockopt::read(number, &int(value), Version::V2_0)
 }
 
-fn circuit(circuit: Circuit) -> Sockopt {
+fn circuit(circuit: CircuitOption) -> Sockopt {
     Sockopt::Circuit(circuit)
 }
 
-fn own(own: Own) -> Sockopt {
-    Sockopt::Own(own)
+fn socket_option(option: SocketOption) -> Sockopt {
+    Sockopt::Socket(option)
 }
 
-fn window(n: u32) -> Circuit {
-    Circuit::Window(Window(Bounded::new(n).unwrap()))
+fn window(n: u32) -> CircuitOption {
+    CircuitOption::Window(Window(Bounded::new(n).unwrap()))
 }
 
 fn seconds(n: u32) -> Seconds {
     Seconds(NonZeroU32::new(n).unwrap())
 }
 
-fn paclen(n: u32) -> Circuit {
-    Circuit::Paclen(Paclen(Bounded::new(n).unwrap()))
+fn paclen(n: u32) -> CircuitOption {
+    CircuitOption::Paclen(Paclen(Bounded::new(n).unwrap()))
 }
 
-fn device(name: &[u8]) -> Own {
-    Own::BindToDevice(Device(name.to_vec()))
+fn device(name: &[u8]) -> SocketOption {
+    SocketOption::BindToDevice(Device(name.to_vec()))
 }
 
 #[test]
@@ -269,10 +269,10 @@ fn ax25_window_is_1_to_63_with_extended_sequence_numbers() {
 
 #[test]
 fn ax25_t1_t2_and_t3_are_seconds_from_1() {
-    assert_eq!(read(2, 1), Ok(circuit(Circuit::T1(seconds(1)))));
-    assert_eq!(read(5, 1), Ok(circuit(Circuit::T2(seconds(1)))));
-    assert_eq!(read(4, 1), Ok(circuit(Circuit::T3(seconds(1)))));
-    assert_eq!(read(2, 300), Ok(circuit(Circuit::T1(seconds(300)))));
+    assert_eq!(read(2, 1), Ok(circuit(CircuitOption::T1(seconds(1)))));
+    assert_eq!(read(5, 1), Ok(circuit(CircuitOption::T2(seconds(1)))));
+    assert_eq!(read(4, 1), Ok(circuit(CircuitOption::T3(seconds(1)))));
+    assert_eq!(read(2, 300), Ok(circuit(CircuitOption::T1(seconds(300)))));
     for number in [2, 5, 4] {
         assert_eq!(read(number, 0), Err(Errno::INVAL), "{number}");
     }
@@ -280,8 +280,8 @@ fn ax25_t1_t2_and_t3_are_seconds_from_1() {
 
 #[test]
 fn ax25_n2_is_1_to_31() {
-    assert_eq!(read(3, 1), Ok(circuit(Circuit::N2(Bounded::new(1).unwrap()))));
-    assert_eq!(read(3, 31), Ok(circuit(Circuit::N2(Bounded::new(31).unwrap()))));
+    assert_eq!(read(3, 1), Ok(circuit(CircuitOption::N2(Bounded::new(1).unwrap()))));
+    assert_eq!(read(3, 31), Ok(circuit(CircuitOption::N2(Bounded::new(31).unwrap()))));
     assert_eq!(read(3, 0), Err(Errno::INVAL));
     assert_eq!(read(3, 32), Err(Errno::INVAL));
     assert_eq!(read(3, u32::MAX), Err(Errno::INVAL));
@@ -289,37 +289,37 @@ fn ax25_n2_is_1_to_31() {
 
 #[test]
 fn ax25_idle_is_minutes_from_0() {
-    assert_eq!(read(9, 0), Ok(circuit(Circuit::Idle(Minutes(0)))));
-    assert_eq!(read(9, 5), Ok(circuit(Circuit::Idle(Minutes(5)))));
+    assert_eq!(read(9, 0), Ok(circuit(CircuitOption::Idle(Minutes(0)))));
+    assert_eq!(read(9, 5), Ok(circuit(CircuitOption::Idle(Minutes(5)))));
 }
 
 #[test]
 fn ax25_backoff_is_none_linear_or_exponential() {
-    assert_eq!(read(6, 0), Ok(own(Own::Backoff(Backoff::None))));
-    assert_eq!(read(6, 1), Ok(own(Own::Backoff(Backoff::Linear))));
-    assert_eq!(read(6, 2), Ok(own(Own::Backoff(Backoff::Exponential))));
+    assert_eq!(read(6, 0), Ok(socket_option(SocketOption::Backoff(Backoff::None))));
+    assert_eq!(read(6, 1), Ok(socket_option(SocketOption::Backoff(Backoff::Linear))));
+    assert_eq!(read(6, 2), Ok(socket_option(SocketOption::Backoff(Backoff::Exponential))));
     assert_eq!(read(6, 3), Err(Errno::INVAL));
 }
 
 #[test]
 fn ax25_extseq_is_version_2_2_when_it_is_not_0() {
-    assert_eq!(read(7, 0), Ok(circuit(Circuit::Extseq(Version::V2_0))));
-    assert_eq!(read(7, 1), Ok(circuit(Circuit::Extseq(Version::V2_2))));
-    assert_eq!(read(7, 0x100), Ok(circuit(Circuit::Extseq(Version::V2_2))));
+    assert_eq!(read(7, 0), Ok(circuit(CircuitOption::Extseq(Version::V2_0))));
+    assert_eq!(read(7, 1), Ok(circuit(CircuitOption::Extseq(Version::V2_2))));
+    assert_eq!(read(7, 0x100), Ok(circuit(CircuitOption::Extseq(Version::V2_2))));
 }
 
 #[test]
 fn ax25_pidincl_is_on_when_it_is_not_0() {
-    assert_eq!(read(8, 0), Ok(own(Own::Pidincl(Pidincl::Off))));
-    assert_eq!(read(8, 1), Ok(own(Own::Pidincl(Pidincl::On))));
-    assert_eq!(read(8, 2), Ok(own(Own::Pidincl(Pidincl::On))));
+    assert_eq!(read(8, 0), Ok(socket_option(SocketOption::Pidincl(Pidincl::Off))));
+    assert_eq!(read(8, 1), Ok(socket_option(SocketOption::Pidincl(Pidincl::On))));
+    assert_eq!(read(8, 2), Ok(socket_option(SocketOption::Pidincl(Pidincl::On))));
 }
 
 #[test]
 fn ax25_iamdigi_is_on_when_it_is_not_0() {
-    assert_eq!(read(12, 0), Ok(own(Own::Iamdigi(Iamdigi::Off))));
-    assert_eq!(read(12, 1), Ok(own(Own::Iamdigi(Iamdigi::On))));
-    assert_eq!(read(12, 2), Ok(own(Own::Iamdigi(Iamdigi::On))));
+    assert_eq!(read(12, 0), Ok(socket_option(SocketOption::Iamdigi(Iamdigi::Off))));
+    assert_eq!(read(12, 1), Ok(socket_option(SocketOption::Iamdigi(Iamdigi::On))));
+    assert_eq!(read(12, 2), Ok(socket_option(SocketOption::Iamdigi(Iamdigi::On))));
 }
 
 #[test]
@@ -354,30 +354,30 @@ fn numbers_the_kernel_did_not_define_are_enoprotoopt() {
 #[test]
 fn so_bindtodevice_carries_the_name_up_to_its_nul() {
     let read = |value: &[u8]| Sockopt::read(SO_BINDTODEVICE_NUMBER, value, Version::V2_0);
-    assert_eq!(read(b"ax0\0"), Ok(own(device(b"ax0"))));
-    assert_eq!(read(b"ax0\0ax1\0"), Ok(own(device(b"ax0"))));
-    assert_eq!(read(b"ax12"), Ok(own(device(b"ax12"))));
-    assert_eq!(read(b"\0\0\0\0"), Ok(own(device(b""))));
+    assert_eq!(read(b"ax0\0"), Ok(socket_option(device(b"ax0"))));
+    assert_eq!(read(b"ax0\0ax1\0"), Ok(socket_option(device(b"ax0"))));
+    assert_eq!(read(b"ax12"), Ok(socket_option(device(b"ax12"))));
+    assert_eq!(read(b"\0\0\0\0"), Ok(socket_option(device(b""))));
 }
 
 #[test]
 fn so_bindtodevice_reads_no_more_than_fifteen_octets_of_the_name() {
     let read = Sockopt::read(SO_BINDTODEVICE_NUMBER, b"abcdefghijklmnopqrs", Version::V2_0);
-    assert_eq!(read, Ok(own(device(b"abcdefghijklmno"))));
+    assert_eq!(read, Ok(socket_option(device(b"abcdefghijklmno"))));
 }
 
 #[test]
 fn an_option_that_is_a_setting_of_a_circuit_is_that_setting() {
     let cases = [
         (window(4), Setting::Window(Bounded::new(4).unwrap())),
-        (Circuit::T1(seconds(3)), Setting::T1(Duration::from_secs(3))),
-        (Circuit::T2(seconds(2)), Setting::T2(Duration::from_secs(2))),
-        (Circuit::T3(seconds(300)), Setting::T3(Some(Duration::from_secs(300)))),
-        (Circuit::N2(Bounded::new(10).unwrap()), Setting::N2(Bounded::new(10).unwrap())),
-        (Circuit::Idle(Minutes(0)), Setting::Idle(None)),
-        (Circuit::Idle(Minutes(5)), Setting::Idle(Some(Duration::from_secs(300)))),
-        (Circuit::Extseq(Version::V2_0), Setting::Version(Version::V2_0)),
-        (Circuit::Extseq(Version::V2_2), Setting::Version(Version::V2_2)),
+        (CircuitOption::T1(seconds(3)), Setting::T1(Duration::from_secs(3))),
+        (CircuitOption::T2(seconds(2)), Setting::T2(Duration::from_secs(2))),
+        (CircuitOption::T3(seconds(300)), Setting::T3(Some(Duration::from_secs(300)))),
+        (CircuitOption::N2(Bounded::new(10).unwrap()), Setting::N2(Bounded::new(10).unwrap())),
+        (CircuitOption::Idle(Minutes(0)), Setting::Idle(None)),
+        (CircuitOption::Idle(Minutes(5)), Setting::Idle(Some(Duration::from_secs(300)))),
+        (CircuitOption::Extseq(Version::V2_0), Setting::Version(Version::V2_0)),
+        (CircuitOption::Extseq(Version::V2_2), Setting::Version(Version::V2_2)),
         (paclen(256), Setting::Paclen(Bounded::new(256).unwrap())),
     ];
     for (circuit, setting) in cases {
@@ -387,27 +387,30 @@ fn an_option_that_is_a_setting_of_a_circuit_is_that_setting() {
 
 #[test]
 fn backoff_pidincl_iamdigi_and_so_bindtodevice_are_the_sockets_own() {
-    assert!(matches!(read(6, 1), Ok(Sockopt::Own(Own::Backoff(_)))));
-    assert!(matches!(read(8, 1), Ok(Sockopt::Own(Own::Pidincl(_)))));
-    assert!(matches!(read(12, 1), Ok(Sockopt::Own(Own::Iamdigi(_)))));
-    assert!(matches!(read(SO_BINDTODEVICE_NUMBER, 0), Ok(Sockopt::Own(Own::BindToDevice(_)))));
+    assert!(matches!(read(6, 1), Ok(Sockopt::Socket(SocketOption::Backoff(_)))));
+    assert!(matches!(read(8, 1), Ok(Sockopt::Socket(SocketOption::Pidincl(_)))));
+    assert!(matches!(read(12, 1), Ok(Sockopt::Socket(SocketOption::Iamdigi(_)))));
+    assert!(matches!(
+        read(SO_BINDTODEVICE_NUMBER, 0),
+        Ok(Sockopt::Socket(SocketOption::BindToDevice(_)))
+    ));
 }
 
 #[test]
 fn an_option_name_is_read_from_its_number() {
     let cases = [
-        (1, SockoptName::Circuit(CircuitName::Window)),
-        (2, SockoptName::Circuit(CircuitName::T1)),
-        (3, SockoptName::Circuit(CircuitName::N2)),
-        (4, SockoptName::Circuit(CircuitName::T3)),
-        (5, SockoptName::Circuit(CircuitName::T2)),
-        (6, SockoptName::Own(OwnName::Backoff)),
-        (7, SockoptName::Circuit(CircuitName::Extseq)),
-        (8, SockoptName::Own(OwnName::Pidincl)),
-        (9, SockoptName::Circuit(CircuitName::Idle)),
-        (10, SockoptName::Circuit(CircuitName::Paclen)),
-        (12, SockoptName::Own(OwnName::Iamdigi)),
-        (25, SockoptName::Own(OwnName::BindToDevice)),
+        (1, SockoptName::Circuit(CircuitOptionName::Window)),
+        (2, SockoptName::Circuit(CircuitOptionName::T1)),
+        (3, SockoptName::Circuit(CircuitOptionName::N2)),
+        (4, SockoptName::Circuit(CircuitOptionName::T3)),
+        (5, SockoptName::Circuit(CircuitOptionName::T2)),
+        (6, SockoptName::Socket(SocketOptionName::Backoff)),
+        (7, SockoptName::Circuit(CircuitOptionName::Extseq)),
+        (8, SockoptName::Socket(SocketOptionName::Pidincl)),
+        (9, SockoptName::Circuit(CircuitOptionName::Idle)),
+        (10, SockoptName::Circuit(CircuitOptionName::Paclen)),
+        (12, SockoptName::Socket(SocketOptionName::Iamdigi)),
+        (25, SockoptName::Socket(SocketOptionName::BindToDevice)),
     ];
     for (number, name) in cases {
         assert_eq!(SockoptName::read(number), Ok(name), "{number}");
@@ -426,7 +429,7 @@ fn the_room_getsockopt_is_given_is_1_or_more_as_an_int() {
 
 #[test]
 fn an_int_option_is_written_in_at_most_the_room_given_and_no_more_than_an_int() {
-    let t1 = Sockopt::Circuit(Circuit::T1(seconds(10)));
+    let t1 = Sockopt::Circuit(CircuitOption::T1(seconds(10)));
     assert_eq!(t1.write(Room(4)), [10, 0, 0, 0]);
     assert_eq!(t1.write(Room(64)), [10, 0, 0, 0]);
     assert_eq!(t1.write(Room(2)), [10, 0]);
@@ -437,19 +440,19 @@ fn an_int_option_is_written_in_at_most_the_room_given_and_no_more_than_an_int() 
 fn each_option_is_written_as_the_int_the_kernel_kept() {
     let cases = [
         (Sockopt::Circuit(window(32)), [32, 0, 0, 0]),
-        (Sockopt::Circuit(Circuit::T2(seconds(3))), [3, 0, 0, 0]),
-        (Sockopt::Circuit(Circuit::T3(seconds(300))), [0x2c, 0x01, 0, 0]),
-        (Sockopt::Circuit(Circuit::N2(Bounded::new(10).unwrap())), [10, 0, 0, 0]),
-        (Sockopt::Circuit(Circuit::Idle(Minutes(5))), [5, 0, 0, 0]),
-        (Sockopt::Circuit(Circuit::Extseq(Version::V2_0)), [0, 0, 0, 0]),
-        (Sockopt::Circuit(Circuit::Extseq(Version::V2_2)), [1, 0, 0, 0]),
+        (Sockopt::Circuit(CircuitOption::T2(seconds(3))), [3, 0, 0, 0]),
+        (Sockopt::Circuit(CircuitOption::T3(seconds(300))), [0x2c, 0x01, 0, 0]),
+        (Sockopt::Circuit(CircuitOption::N2(Bounded::new(10).unwrap())), [10, 0, 0, 0]),
+        (Sockopt::Circuit(CircuitOption::Idle(Minutes(5))), [5, 0, 0, 0]),
+        (Sockopt::Circuit(CircuitOption::Extseq(Version::V2_0)), [0, 0, 0, 0]),
+        (Sockopt::Circuit(CircuitOption::Extseq(Version::V2_2)), [1, 0, 0, 0]),
         (Sockopt::Circuit(paclen(256)), [0, 1, 0, 0]),
-        (Sockopt::Own(Own::Backoff(Backoff::None)), [0, 0, 0, 0]),
-        (Sockopt::Own(Own::Backoff(Backoff::Exponential)), [2, 0, 0, 0]),
-        (Sockopt::Own(Own::Pidincl(Pidincl::Off)), [0, 0, 0, 0]),
-        (Sockopt::Own(Own::Pidincl(Pidincl::On)), [1, 0, 0, 0]),
-        (Sockopt::Own(Own::Iamdigi(Iamdigi::Off)), [0, 0, 0, 0]),
-        (Sockopt::Own(Own::Iamdigi(Iamdigi::On)), [1, 0, 0, 0]),
+        (Sockopt::Socket(SocketOption::Backoff(Backoff::None)), [0, 0, 0, 0]),
+        (Sockopt::Socket(SocketOption::Backoff(Backoff::Exponential)), [2, 0, 0, 0]),
+        (Sockopt::Socket(SocketOption::Pidincl(Pidincl::Off)), [0, 0, 0, 0]),
+        (Sockopt::Socket(SocketOption::Pidincl(Pidincl::On)), [1, 0, 0, 0]),
+        (Sockopt::Socket(SocketOption::Iamdigi(Iamdigi::Off)), [0, 0, 0, 0]),
+        (Sockopt::Socket(SocketOption::Iamdigi(Iamdigi::On)), [1, 0, 0, 0]),
     ];
     for (option, octets) in cases {
         assert_eq!(option.write(Room(4)), octets, "{option:?}");
@@ -458,9 +461,9 @@ fn each_option_is_written_as_the_int_the_kernel_kept() {
 
 #[test]
 fn so_bindtodevice_is_written_as_the_name_and_its_nul_whatever_the_room() {
-    assert_eq!(Sockopt::Own(device(b"ax0")).write(Room(16)), b"ax0\0");
-    assert_eq!(Sockopt::Own(device(b"ax0")).write(Room(1)), b"ax0\0");
-    assert_eq!(Sockopt::Own(device(b"")).write(Room(16)), b"\0");
+    assert_eq!(Sockopt::Socket(device(b"ax0")).write(Room(16)), b"ax0\0");
+    assert_eq!(Sockopt::Socket(device(b"ax0")).write(Room(1)), b"ax0\0");
+    assert_eq!(Sockopt::Socket(device(b"")).write(Room(16)), b"\0");
 }
 
 #[test]
@@ -610,13 +613,13 @@ fn any_sockaddr() -> impl Strategy<Value = Sockaddr> {
 fn any_circuit() -> impl Strategy<Value = (i32, Sockopt)> {
     prop_oneof![
         (1..=63u32).prop_map(|n| (1, circuit(window(n)))),
-        (1..=u32::MAX).prop_map(|n| (2, circuit(Circuit::T1(seconds(n))))),
-        (1..=31u32).prop_map(|n| (3, circuit(Circuit::N2(Bounded::new(n).unwrap())))),
-        (1..=u32::MAX).prop_map(|n| (4, circuit(Circuit::T3(seconds(n))))),
-        (1..=u32::MAX).prop_map(|n| (5, circuit(Circuit::T2(seconds(n))))),
+        (1..=u32::MAX).prop_map(|n| (2, circuit(CircuitOption::T1(seconds(n))))),
+        (1..=31u32).prop_map(|n| (3, circuit(CircuitOption::N2(Bounded::new(n).unwrap())))),
+        (1..=u32::MAX).prop_map(|n| (4, circuit(CircuitOption::T3(seconds(n))))),
+        (1..=u32::MAX).prop_map(|n| (5, circuit(CircuitOption::T2(seconds(n))))),
         prop_oneof![Just(Version::V2_0), Just(Version::V2_2)]
-            .prop_map(|version| (7, circuit(Circuit::Extseq(version)))),
-        any::<u32>().prop_map(|n| (9, circuit(Circuit::Idle(Minutes(n))))),
+            .prop_map(|version| (7, circuit(CircuitOption::Extseq(version)))),
+        any::<u32>().prop_map(|n| (9, circuit(CircuitOption::Idle(Minutes(n))))),
         (16..=65_535u32).prop_map(|n| (10, circuit(paclen(n)))),
     ]
 }
@@ -624,12 +627,12 @@ fn any_circuit() -> impl Strategy<Value = (i32, Sockopt)> {
 fn any_own() -> impl Strategy<Value = (i32, Sockopt)> {
     prop_oneof![
         prop_oneof![Just(Backoff::None), Just(Backoff::Linear), Just(Backoff::Exponential)]
-            .prop_map(|backoff| (6, own(Own::Backoff(backoff)))),
+            .prop_map(|backoff| (6, socket_option(SocketOption::Backoff(backoff)))),
         prop_oneof![Just(Pidincl::Off), Just(Pidincl::On)]
-            .prop_map(|pidincl| (8, own(Own::Pidincl(pidincl)))),
+            .prop_map(|pidincl| (8, socket_option(SocketOption::Pidincl(pidincl)))),
         prop_oneof![Just(Iamdigi::Off), Just(Iamdigi::On)]
-            .prop_map(|iamdigi| (12, own(Own::Iamdigi(iamdigi)))),
-        "[a-z0-9]{0,15}".prop_map(|name| (25, own(device(name.as_bytes())))),
+            .prop_map(|iamdigi| (12, socket_option(SocketOption::Iamdigi(iamdigi)))),
+        "[a-z0-9]{0,15}".prop_map(|name| (25, socket_option(device(name.as_bytes())))),
     ]
 }
 
@@ -760,19 +763,21 @@ fn the_info_of_options_never_set_is_the_kernels_defaults() {
         paclen: 256,
         window: 2,
     };
-    assert_eq!(Info::new(&Values::default(), DataLink::AwaitingConnection), expected);
+    assert_eq!(Info::new(&CircuitOptions::default(), DataLink::AwaitingConnection), expected);
 }
 
 #[test]
 fn the_info_of_options_set_gives_t1_t2_and_t3_in_seconds_and_idle_in_minutes() {
-    let mut values = Values::default();
-    for (name, int) in [(CircuitName::T1, 7), (CircuitName::T2, 2), (CircuitName::T3, 90)] {
-        values.set(Circuit::new(name, int, Version::V2_0).unwrap());
+    let mut values = CircuitOptions::default();
+    for (name, int) in
+        [(CircuitOptionName::T1, 7), (CircuitOptionName::T2, 2), (CircuitOptionName::T3, 90)]
+    {
+        values.set(CircuitOption::new(name, int, Version::V2_0).unwrap());
     }
-    values.set(Circuit::new(CircuitName::Idle, 20, Version::V2_0).unwrap());
-    values.set(Circuit::new(CircuitName::N2, 15, Version::V2_0).unwrap());
-    values.set(Circuit::new(CircuitName::Paclen, 128, Version::V2_0).unwrap());
-    values.set(Circuit::new(CircuitName::Window, 5, Version::V2_0).unwrap());
+    values.set(CircuitOption::new(CircuitOptionName::Idle, 20, Version::V2_0).unwrap());
+    values.set(CircuitOption::new(CircuitOptionName::N2, 15, Version::V2_0).unwrap());
+    values.set(CircuitOption::new(CircuitOptionName::Paclen, 128, Version::V2_0).unwrap());
+    values.set(CircuitOption::new(CircuitOptionName::Window, 5, Version::V2_0).unwrap());
     let expected = Info {
         n2: 15,
         t1: 7,
@@ -1037,13 +1042,13 @@ fn an_ax25_ctl_struct_names_a_circuit_by_its_port_source_destination_and_digipea
 #[test]
 fn an_ax25_ctl_struct_sets_the_window_timers_retries_idle_timeout_or_paclen() {
     let commands = [
-        (1, CircuitName::Window),
-        (2, CircuitName::T1),
-        (3, CircuitName::N2),
-        (4, CircuitName::T3),
-        (5, CircuitName::T2),
-        (9, CircuitName::Idle),
-        (10, CircuitName::Paclen),
+        (1, CircuitOptionName::Window),
+        (2, CircuitOptionName::T1),
+        (3, CircuitOptionName::N2),
+        (4, CircuitOptionName::T3),
+        (5, CircuitOptionName::T2),
+        (9, CircuitOptionName::Idle),
+        (10, CircuitOptionName::Paclen),
     ];
     for (command, name) in commands {
         let read = Admin::read(AdminName::Control, &ctl(command, 40, 1, &[G4KLX]));

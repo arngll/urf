@@ -72,12 +72,12 @@ pub(crate) enum SockoptName {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Sockopt {
-    Circuit(Circuit),
+    Circuit(CircuitOption),
     T2(Seconds),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Circuit {
+pub(crate) enum CircuitOption {
     T1(Seconds),
     N2(Bounded<1, 31>),
     T4(Seconds),
@@ -264,11 +264,11 @@ impl Sockopt {
     pub(crate) fn read(number: i32, value: &[u8]) -> Result<Self, Errno> {
         let int = option_int(value)?;
         let option = match SockoptName::read(number)? {
-            SockoptName::T1 => Seconds::new(int).map(|t1| Self::Circuit(Circuit::T1(t1))),
+            SockoptName::T1 => Seconds::new(int).map(|t1| Self::Circuit(CircuitOption::T1(t1))),
             SockoptName::T2 => Seconds::new(int).map(Self::T2),
-            SockoptName::N2 => Bounded::new(int).map(|n2| Self::Circuit(Circuit::N2(n2))),
-            SockoptName::T4 => Seconds::new(int).map(|t4| Self::Circuit(Circuit::T4(t4))),
-            SockoptName::Idle => Some(Self::Circuit(Circuit::Idle(Minutes(int)))),
+            SockoptName::N2 => Bounded::new(int).map(|n2| Self::Circuit(CircuitOption::N2(n2))),
+            SockoptName::T4 => Seconds::new(int).map(|t4| Self::Circuit(CircuitOption::T4(t4))),
+            SockoptName::Idle => Some(Self::Circuit(CircuitOption::Idle(Minutes(int)))),
         };
         option.ok_or(Errno::INVAL)
     }
@@ -279,36 +279,35 @@ impl Sockopt {
 
     pub(crate) fn int(self) -> u32 {
         match self {
-            Self::Circuit(Circuit::T1(seconds) | Circuit::T4(seconds)) | Self::T2(seconds) => {
-                seconds.0.get()
-            }
-            Self::Circuit(Circuit::N2(n2)) => n2.get(),
-            Self::Circuit(Circuit::Idle(minutes)) => minutes.0,
+            Self::Circuit(CircuitOption::T1(seconds) | CircuitOption::T4(seconds))
+            | Self::T2(seconds) => seconds.0.get(),
+            Self::Circuit(CircuitOption::N2(n2)) => n2.get(),
+            Self::Circuit(CircuitOption::Idle(minutes)) => minutes.0,
         }
     }
 
     pub(crate) fn name(self) -> SockoptName {
         match self {
-            Self::Circuit(Circuit::T1(_)) => SockoptName::T1,
+            Self::Circuit(CircuitOption::T1(_)) => SockoptName::T1,
             Self::T2(_) => SockoptName::T2,
-            Self::Circuit(Circuit::N2(_)) => SockoptName::N2,
-            Self::Circuit(Circuit::T4(_)) => SockoptName::T4,
-            Self::Circuit(Circuit::Idle(_)) => SockoptName::Idle,
+            Self::Circuit(CircuitOption::N2(_)) => SockoptName::N2,
+            Self::Circuit(CircuitOption::T4(_)) => SockoptName::T4,
+            Self::Circuit(CircuitOption::Idle(_)) => SockoptName::Idle,
         }
     }
 
     pub(crate) fn default_of(name: SockoptName) -> Self {
         match name {
-            SockoptName::T1 => Self::Circuit(Circuit::T1(DEFAULT_T1)),
+            SockoptName::T1 => Self::Circuit(CircuitOption::T1(DEFAULT_T1)),
             SockoptName::T2 => Self::T2(DEFAULT_T2),
-            SockoptName::N2 => Self::Circuit(Circuit::N2(DEFAULT_N2)),
-            SockoptName::T4 => Self::Circuit(Circuit::T4(DEFAULT_T4)),
-            SockoptName::Idle => Self::Circuit(Circuit::Idle(DEFAULT_IDLE)),
+            SockoptName::N2 => Self::Circuit(CircuitOption::N2(DEFAULT_N2)),
+            SockoptName::T4 => Self::Circuit(CircuitOption::T4(DEFAULT_T4)),
+            SockoptName::Idle => Self::Circuit(CircuitOption::Idle(DEFAULT_IDLE)),
         }
     }
 }
 
-impl Circuit {
+impl CircuitOption {
     pub(crate) fn setting(self) -> Setting {
         match self {
             Self::T1(seconds) => Setting::T1(seconds.duration()),

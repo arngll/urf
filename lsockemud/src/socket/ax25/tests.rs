@@ -1400,7 +1400,7 @@ fn a_socket_with_no_circuit_is_never_the_one_a_control_names() {
 #[test]
 fn a_control_that_sets_an_option_changes_the_circuit_and_the_socket_reads_it_back() {
     let mut socket = connected();
-    let paclen = Action::Set { name: CircuitName::Paclen, value: 128 };
+    let paclen = Action::Set { name: CircuitOptionName::Paclen, value: 128 };
     let control = control_of("KZ2X-7", "N0CALL", &["G4KLX"], paclen);
     let setting = Setting::Paclen(Bounded::new(128).unwrap());
     assert_eq!(socket.controlled(&control, at(100)), Controlled::Change(setting));
@@ -1411,10 +1411,10 @@ fn a_control_that_sets_an_option_changes_the_circuit_and_the_socket_reads_it_bac
 #[test]
 fn a_control_that_sets_an_option_out_of_the_kernels_bounds_is_einval() {
     let cases = [
-        Action::Set { name: CircuitName::Window, value: 8 },
-        Action::Set { name: CircuitName::T1, value: 0 },
-        Action::Set { name: CircuitName::N2, value: 32 },
-        Action::Set { name: CircuitName::Paclen, value: 15 },
+        Action::Set { name: CircuitOptionName::Window, value: 8 },
+        Action::Set { name: CircuitOptionName::T1, value: 0 },
+        Action::Set { name: CircuitOptionName::N2, value: 32 },
+        Action::Set { name: CircuitOptionName::Paclen, value: 15 },
     ];
     for action in cases {
         let control = control_of("KZ2X-7", "N0CALL", &["G4KLX"], action);

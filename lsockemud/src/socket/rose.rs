@@ -18,8 +18,8 @@ use crate::interfaces::Interfaces;
 use crate::linux::ax25::Slot;
 use crate::linux::proc::{NeighborNumbers, RoseSocket};
 use crate::linux::rose::{
-    self, Admin, AdminName, Circuit, CircuitState, Defer, Ioctl, Qbitincl, SOL_ROSE, Sockaddr,
-    Sockopt, SockoptName, cause_struct, l2call,
+    self, Admin, AdminName, CircuitOption, CircuitState, Defer, Ioctl, Qbitincl, SOL_ROSE,
+    Sockaddr, Sockopt, SockoptName, cause_struct, l2call,
 };
 use crate::linux::{Backlog, Queue, Seconds, SocketLength};
 use crate::names::{self, Take};
@@ -96,7 +96,7 @@ pub(crate) enum L2Call {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Options {
-    circuit: BTreeMap<SockoptName, Circuit>,
+    circuit: BTreeMap<SockoptName, CircuitOption>,
     holdback: Option<Seconds>,
     defer: Defer,
     qbitincl: Qbitincl,

@@ -79,14 +79,14 @@ pub(crate) enum SockoptName {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Sockopt {
-    Circuit(Circuit),
+    Circuit(CircuitOption),
     Holdback(Seconds),
     Defer(Defer),
     Qbitincl(Qbitincl),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Circuit {
+pub(crate) enum CircuitOption {
     T1(Seconds),
     T2(Seconds),
     T3(Seconds),
@@ -259,10 +259,10 @@ impl Sockopt {
         let int = option_int(value)?;
         let option = match SockoptName::read(number)? {
             SockoptName::Defer => Some(Self::Defer(Defer::of(int))),
-            SockoptName::T1 => Seconds::new(int).map(|t1| Self::Circuit(Circuit::T1(t1))),
-            SockoptName::T2 => Seconds::new(int).map(|t2| Self::Circuit(Circuit::T2(t2))),
-            SockoptName::T3 => Seconds::new(int).map(|t3| Self::Circuit(Circuit::T3(t3))),
-            SockoptName::Idle => Some(Self::Circuit(Circuit::Idle(Minutes(int)))),
+            SockoptName::T1 => Seconds::new(int).map(|t1| Self::Circuit(CircuitOption::T1(t1))),
+            SockoptName::T2 => Seconds::new(int).map(|t2| Self::Circuit(CircuitOption::T2(t2))),
+            SockoptName::T3 => Seconds::new(int).map(|t3| Self::Circuit(CircuitOption::T3(t3))),
+            SockoptName::Idle => Some(Self::Circuit(CircuitOption::Idle(Minutes(int)))),
             SockoptName::Qbitincl => Some(Self::Qbitincl(Qbitincl::of(int))),
             SockoptName::Holdback => Seconds::new(int).map(Self::Holdback),
         };
@@ -275,9 +275,13 @@ impl Sockopt {
 
     pub(crate) fn int(self) -> u32 {
         match self {
-            Self::Circuit(Circuit::T1(seconds) | Circuit::T2(seconds) | Circuit::T3(seconds))
+            Self::Circuit(
+                CircuitOption::T1(seconds)
+                | CircuitOption::T2(seconds)
+                | CircuitOption::T3(seconds),
+            )
             | Self::Holdback(seconds) => seconds.0.get(),
-            Self::Circuit(Circuit::Idle(minutes)) => minutes.0,
+            Self::Circuit(CircuitOption::Idle(minutes)) => minutes.0,
             Self::Defer(defer) => defer as u32,
             Self::Qbitincl(qbitincl) => qbitincl as u32,
         }
@@ -286,10 +290,10 @@ impl Sockopt {
     pub(crate) fn name(self) -> SockoptName {
         match self {
             Self::Defer(_) => SockoptName::Defer,
-            Self::Circuit(Circuit::T1(_)) => SockoptName::T1,
-            Self::Circuit(Circuit::T2(_)) => SockoptName::T2,
-            Self::Circuit(Circuit::T3(_)) => SockoptName::T3,
-            Self::Circuit(Circuit::Idle(_)) => SockoptName::Idle,
+            Self::Circuit(CircuitOption::T1(_)) => SockoptName::T1,
+            Self::Circuit(CircuitOption::T2(_)) => SockoptName::T2,
+            Self::Circuit(CircuitOption::T3(_)) => SockoptName::T3,
+            Self::Circuit(CircuitOption::Idle(_)) => SockoptName::Idle,
             Self::Qbitincl(_) => SockoptName::Qbitincl,
             Self::Holdback(_) => SockoptName::Holdback,
         }
@@ -298,10 +302,10 @@ impl Sockopt {
     pub(crate) fn default_of(name: SockoptName) -> Self {
         match name {
             SockoptName::Defer => Self::Defer(Defer::Off),
-            SockoptName::T1 => Self::Circuit(Circuit::T1(DEFAULT_T1)),
-            SockoptName::T2 => Self::Circuit(Circuit::T2(DEFAULT_T2)),
-            SockoptName::T3 => Self::Circuit(Circuit::T3(DEFAULT_T3)),
-            SockoptName::Idle => Self::Circuit(Circuit::Idle(DEFAULT_IDLE)),
+            SockoptName::T1 => Self::Circuit(CircuitOption::T1(DEFAULT_T1)),
+            SockoptName::T2 => Self::Circuit(CircuitOption::T2(DEFAULT_T2)),
+            SockoptName::T3 => Self::Circuit(CircuitOption::T3(DEFAULT_T3)),
+            SockoptName::Idle => Self::Circuit(CircuitOption::Idle(DEFAULT_IDLE)),
             SockoptName::Qbitincl => Self::Qbitincl(Qbitincl::Off),
             SockoptName::Holdback => Self::Holdback(DEFAULT_HOLDBACK),
         }
@@ -335,13 +339,13 @@ impl Qbitincl {
     }
 }
 
-impl From<Circuit> for Setting {
-    fn from(circuit: Circuit) -> Self {
+impl From<CircuitOption> for Setting {
+    fn from(circuit: CircuitOption) -> Self {
         match circuit {
-            Circuit::T1(seconds) => Self::T1(seconds.duration()),
-            Circuit::T2(seconds) => Self::T2(seconds.duration()),
-            Circuit::T3(seconds) => Self::T3(seconds.duration()),
-            Circuit::Idle(minutes) => Self::Idle(minutes.duration()),
+            CircuitOption::T1(seconds) => Self::T1(seconds.duration()),
+            CircuitOption::T2(seconds) => Self::T2(seconds.duration()),
+            CircuitOption::T3(seconds) => Self::T3(seconds.duration()),
+            CircuitOption::Idle(minutes) => Self::Idle(minutes.duration()),
         }
     }
 }

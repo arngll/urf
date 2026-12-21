@@ -16,9 +16,9 @@ use urf::wire::{self, Conflict, Settings};
 use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::ax25::{
-    self, Action, Admin, AdminName, Backoff, Circuit, CircuitName, Control, DataLink, Device,
-    Given, Iamdigi, Info, InfoForm, Ioctl, IpMode, Own, OwnName, Pidincl, Room, SOL_AX25, Slot,
-    Sockaddr, SockoptName, Values,
+    self, Action, Admin, AdminName, Backoff, CircuitOption, CircuitOptionName, CircuitOptions,
+    Control, DataLink, Device, Given, Iamdigi, Info, InfoForm, Ioctl, IpMode, Pidincl, Room,
+    SOL_AX25, Slot, Sockaddr, SocketOption, SocketOptionName, SockoptName,
 };
 use crate::linux::proc::{Ax25Socket, NeighborNumbers};
 use crate::linux::{self, AX25_MTU, Backlog, Queue, SocketLength};
@@ -35,7 +35,8 @@ pub(crate) mod datagram;
 
 pub(crate) use datagram::{Datagram, Type};
 
-const LEFT_TO_PACKETD: [CircuitName; 2] = [CircuitName::Window, CircuitName::Extseq];
+const LEFT_TO_PACKETD: [CircuitOptionName; 2] =
+    [CircuitOptionName::Window, CircuitOptionName::Extseq];
 const SENDING_FLAGS: i32 = libc::MSG_DONTWAIT | libc::MSG_EOR;
 const ROUND_TRIPS_PER_T1: u32 = 2;
 
@@ -102,8 +103,8 @@ struct ControlBlock<S> {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Options {
-    values: Values,
-    set: BTreeSet<CircuitName>,
+    values: CircuitOptions,
+    set: BTreeSet<CircuitOptionName>,
     backoff: Backoff,
 }
 
@@ -115,8 +116,8 @@ enum Link<S> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Set {
-    Circuit(Circuit),
-    Own,
+    Circuit(CircuitOption),
+    Socket,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -371,7 +372,7 @@ impl socket::Seqpacket for Seqpacket {
             self.end(at, Some(Errno::NETRESET));
             return Controlled::Kill;
         };
-        match Circuit::new(name, value, self.block.options.values.version()) {
+        match CircuitOption::new(name, value, self.block.options.values.version()) {
             Ok(circuit) => {
                 self.block.options.set(circuit);
                 Controlled::Change(circuit.setting())
@@ -557,7 +558,7 @@ impl Seqpacket {
             Ok(Set::Circuit(circuit)) if self.peer().is_some() => {
                 Decision::ReplyAndChange { reply, setting: circuit.setting() }
             }
-            Ok(Set::Circuit(_) | Set::Own) => Decision::Reply(reply),
+            Ok(Set::Circuit(_) | Set::Socket) => Decision::Reply(reply),
             Err(errno) => refuse(errno),
         }
     }
@@ -715,16 +716,22 @@ impl<S> ControlBlock<S> {
                 self.options.set(circuit);
                 Ok(Set::Circuit(circuit))
             }
-            ax25::Sockopt::Own(own) => self.set_own(own, interfaces).map(|()| Set::Own),
+            ax25::Sockopt::Socket(option) => {
+                self.set_socket_option(option, interfaces).map(|()| Set::Socket)
+            }
         }
     }
 
-    fn set_own(&mut self, own: Own, interfaces: &Interfaces) -> Result<(), Errno> {
-        match own {
-            Own::Backoff(backoff) => self.options.backoff = backoff,
-            Own::Pidincl(pidincl) => self.pidincl = pidincl,
-            Own::Iamdigi(iamdigi) => self.iamdigi = iamdigi,
-            Own::BindToDevice(device) => self.bind_to_device(&device, interfaces)?,
+    fn set_socket_option(
+        &mut self,
+        option: SocketOption,
+        interfaces: &Interfaces,
+    ) -> Result<(), Errno> {
+        match option {
+            SocketOption::Backoff(backoff) => self.options.backoff = backoff,
+            SocketOption::Pidincl(pidincl) => self.pidincl = pidincl,
+            SocketOption::Iamdigi(iamdigi) => self.iamdigi = iamdigi,
+            SocketOption::BindToDevice(device) => self.bind_to_device(&device, interfaces)?,
         }
         Ok(())
     }
@@ -761,13 +768,17 @@ impl<S> ControlBlock<S> {
         let room = Room::new(length)?;
         let option = match SockoptName::read(name)? {
             SockoptName::Circuit(name) => ax25::Sockopt::Circuit(self.options.values.get(name)),
-            SockoptName::Own(OwnName::Backoff) => {
-                ax25::Sockopt::Own(Own::Backoff(self.options.backoff))
+            SockoptName::Socket(SocketOptionName::Backoff) => {
+                ax25::Sockopt::Socket(SocketOption::Backoff(self.options.backoff))
             }
-            SockoptName::Own(OwnName::Pidincl) => ax25::Sockopt::Own(Own::Pidincl(self.pidincl)),
-            SockoptName::Own(OwnName::Iamdigi) => ax25::Sockopt::Own(Own::Iamdigi(self.iamdigi)),
-            SockoptName::Own(OwnName::BindToDevice) => {
-                ax25::Sockopt::Own(Own::BindToDevice(self.device()))
+            SockoptName::Socket(SocketOptionName::Pidincl) => {
+                ax25::Sockopt::Socket(SocketOption::Pidincl(self.pidincl))
+            }
+            SockoptName::Socket(SocketOptionName::Iamdigi) => {
+                ax25::Sockopt::Socket(SocketOption::Iamdigi(self.iamdigi))
+            }
+            SockoptName::Socket(SocketOptionName::BindToDevice) => {
+                ax25::Sockopt::Socket(SocketOption::BindToDevice(self.device()))
             }
         };
         Ok(option.write(room))
@@ -794,7 +805,7 @@ impl ControlBlock<State> {
 }
 
 impl Options {
-    fn set(&mut self, circuit: Circuit) {
+    fn set(&mut self, circuit: CircuitOption) {
         self.set.insert(circuit.name());
         self.values.set(circuit);
     }

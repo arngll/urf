@@ -162,11 +162,11 @@ fn the_options_are_numbered_as_the_kernels_header_numbers_them() {
 
 #[test]
 fn the_timers_take_any_number_of_seconds_from_1() {
-    assert_eq!(Sockopt::read(1, &int(1)), Ok(Sockopt::Circuit(Circuit::T1(seconds(1)))));
+    assert_eq!(Sockopt::read(1, &int(1)), Ok(Sockopt::Circuit(CircuitOption::T1(seconds(1)))));
     let most = Sockopt::read(1, &int(u32::MAX));
-    assert_eq!(most, Ok(Sockopt::Circuit(Circuit::T1(seconds(u32::MAX)))));
+    assert_eq!(most, Ok(Sockopt::Circuit(CircuitOption::T1(seconds(u32::MAX)))));
     assert_eq!(Sockopt::read(2, &int(5)), Ok(Sockopt::T2(seconds(5))));
-    assert_eq!(Sockopt::read(6, &int(180)), Ok(Sockopt::Circuit(Circuit::T4(seconds(180)))));
+    assert_eq!(Sockopt::read(6, &int(180)), Ok(Sockopt::Circuit(CircuitOption::T4(seconds(180)))));
     for number in [1, 2, 6] {
         assert_eq!(Sockopt::read(number, &int(0)), Err(Errno::INVAL), "{number}");
     }
@@ -174,7 +174,7 @@ fn the_timers_take_any_number_of_seconds_from_1() {
 
 #[test]
 fn n2_takes_1_to_31() {
-    let n2 = |n| Ok(Sockopt::Circuit(Circuit::N2(Bounded::new(n).unwrap())));
+    let n2 = |n| Ok(Sockopt::Circuit(CircuitOption::N2(Bounded::new(n).unwrap())));
     assert_eq!(Sockopt::read(3, &int(1)), n2(1));
     assert_eq!(Sockopt::read(3, &int(31)), n2(31));
     assert_eq!(Sockopt::read(3, &int(0)), Err(Errno::INVAL));
@@ -183,15 +183,15 @@ fn n2_takes_1_to_31() {
 
 #[test]
 fn the_idle_timeout_takes_any_number_of_minutes_and_0_is_none() {
-    assert_eq!(Sockopt::read(7, &int(0)), Ok(Sockopt::Circuit(Circuit::Idle(Minutes(0)))));
+    assert_eq!(Sockopt::read(7, &int(0)), Ok(Sockopt::Circuit(CircuitOption::Idle(Minutes(0)))));
     let most = Sockopt::read(7, &int(u32::MAX));
-    assert_eq!(most, Ok(Sockopt::Circuit(Circuit::Idle(Minutes(u32::MAX)))));
+    assert_eq!(most, Ok(Sockopt::Circuit(CircuitOption::Idle(Minutes(u32::MAX)))));
 }
 
 #[test]
 fn an_option_reads_its_first_four_octets_and_fewer_are_einval_before_its_number_is_known() {
     let value = [int(30), int(7)].concat();
-    assert_eq!(Sockopt::read(1, &value), Ok(Sockopt::Circuit(Circuit::T1(seconds(30)))));
+    assert_eq!(Sockopt::read(1, &value), Ok(Sockopt::Circuit(CircuitOption::T1(seconds(30)))));
     assert_eq!(Sockopt::read(1, &[30, 0, 0]), Err(Errno::INVAL));
     assert_eq!(Sockopt::read(4, &[30, 0, 0]), Err(Errno::INVAL));
     assert_eq!(Sockopt::read(4, &int(30)), Err(Errno::NOPROTOOPT));
@@ -199,44 +199,56 @@ fn an_option_reads_its_first_four_octets_and_fewer_are_einval_before_its_number_
 
 #[test]
 fn an_option_is_written_as_an_int_cut_to_the_length_asked() {
-    let t1 = Sockopt::Circuit(Circuit::T1(seconds(0x0102_0304)));
+    let t1 = Sockopt::Circuit(CircuitOption::T1(seconds(0x0102_0304)));
     assert_eq!(t1.write(length(16)), [0x04, 0x03, 0x02, 0x01]);
     assert_eq!(t1.write(length(4)), [0x04, 0x03, 0x02, 0x01]);
     assert_eq!(t1.write(length(2)), [0x04, 0x03]);
     assert_eq!(t1.write(length(0)), Vec::<u8>::new());
     assert_eq!(Sockopt::T2(seconds(5)).write(length(4)), [5, 0, 0, 0]);
-    let n2 = Sockopt::Circuit(Circuit::N2(Bounded::new(31).unwrap()));
+    let n2 = Sockopt::Circuit(CircuitOption::N2(Bounded::new(31).unwrap()));
     assert_eq!(n2.write(length(4)), [31, 0, 0, 0]);
-    assert_eq!(Sockopt::Circuit(Circuit::Idle(Minutes(9))).write(length(4)), [9, 0, 0, 0]);
+    assert_eq!(Sockopt::Circuit(CircuitOption::Idle(Minutes(9))).write(length(4)), [9, 0, 0, 0]);
 }
 
 #[test]
 fn an_option_never_set_is_the_kernels_default() {
-    assert_eq!(Sockopt::default_of(SockoptName::T1), Sockopt::Circuit(Circuit::T1(seconds(120))));
+    assert_eq!(
+        Sockopt::default_of(SockoptName::T1),
+        Sockopt::Circuit(CircuitOption::T1(seconds(120)))
+    );
     assert_eq!(Sockopt::default_of(SockoptName::T2), Sockopt::T2(seconds(5)));
-    let n2 = Sockopt::Circuit(Circuit::N2(Bounded::new(3).unwrap()));
+    let n2 = Sockopt::Circuit(CircuitOption::N2(Bounded::new(3).unwrap()));
     assert_eq!(Sockopt::default_of(SockoptName::N2), n2);
-    assert_eq!(Sockopt::default_of(SockoptName::T4), Sockopt::Circuit(Circuit::T4(seconds(180))));
-    assert_eq!(Sockopt::default_of(SockoptName::Idle), Sockopt::Circuit(Circuit::Idle(Minutes(0))));
+    assert_eq!(
+        Sockopt::default_of(SockoptName::T4),
+        Sockopt::Circuit(CircuitOption::T4(seconds(180)))
+    );
+    assert_eq!(
+        Sockopt::default_of(SockoptName::Idle),
+        Sockopt::Circuit(CircuitOption::Idle(Minutes(0)))
+    );
 }
 
 #[test]
 fn each_option_is_named_by_its_number() {
-    assert_eq!(Sockopt::Circuit(Circuit::T1(seconds(1))).name(), SockoptName::T1);
+    assert_eq!(Sockopt::Circuit(CircuitOption::T1(seconds(1))).name(), SockoptName::T1);
     assert_eq!(Sockopt::T2(seconds(1)).name(), SockoptName::T2);
-    assert_eq!(Sockopt::Circuit(Circuit::N2(Bounded::new(1).unwrap())).name(), SockoptName::N2);
-    assert_eq!(Sockopt::Circuit(Circuit::T4(seconds(1))).name(), SockoptName::T4);
-    assert_eq!(Sockopt::Circuit(Circuit::Idle(Minutes(1))).name(), SockoptName::Idle);
+    assert_eq!(
+        Sockopt::Circuit(CircuitOption::N2(Bounded::new(1).unwrap())).name(),
+        SockoptName::N2
+    );
+    assert_eq!(Sockopt::Circuit(CircuitOption::T4(seconds(1))).name(), SockoptName::T4);
+    assert_eq!(Sockopt::Circuit(CircuitOption::Idle(Minutes(1))).name(), SockoptName::Idle);
 }
 
 #[test]
 fn t1_n2_t4_and_the_idle_timeout_are_the_circuits_t1_n2_busy_timer_and_idle_timeout() {
     let cases = [
-        (Circuit::T1(seconds(30)), Setting::T1(Duration::from_secs(30))),
-        (Circuit::N2(Bounded::new(5).unwrap()), Setting::N2(Bounded::new(5).unwrap())),
-        (Circuit::T4(seconds(60)), Setting::Busy(Duration::from_secs(60))),
-        (Circuit::Idle(Minutes(0)), Setting::Idle(None)),
-        (Circuit::Idle(Minutes(5)), Setting::Idle(Some(Duration::from_secs(300)))),
+        (CircuitOption::T1(seconds(30)), Setting::T1(Duration::from_secs(30))),
+        (CircuitOption::N2(Bounded::new(5).unwrap()), Setting::N2(Bounded::new(5).unwrap())),
+        (CircuitOption::T4(seconds(60)), Setting::Busy(Duration::from_secs(60))),
+        (CircuitOption::Idle(Minutes(0)), Setting::Idle(None)),
+        (CircuitOption::Idle(Minutes(5)), Setting::Idle(Some(Duration::from_secs(300)))),
     ];
     for (circuit, setting) in cases {
         assert_eq!(circuit.setting(), setting, "{circuit:?}");
@@ -274,11 +286,12 @@ fn any_sockaddr() -> impl Strategy<Value = Sockaddr> {
 
 fn any_numbered_option() -> impl Strategy<Value = (i32, Sockopt)> {
     prop_oneof![
-        (1..=u32::MAX).prop_map(|n| (1, Sockopt::Circuit(Circuit::T1(seconds(n))))),
+        (1..=u32::MAX).prop_map(|n| (1, Sockopt::Circuit(CircuitOption::T1(seconds(n))))),
         (1..=u32::MAX).prop_map(|n| (2, Sockopt::T2(seconds(n)))),
-        (1..=31u32).prop_map(|n| (3, Sockopt::Circuit(Circuit::N2(Bounded::new(n).unwrap())))),
-        (1..=u32::MAX).prop_map(|n| (6, Sockopt::Circuit(Circuit::T4(seconds(n))))),
-        any::<u32>().prop_map(|n| (7, Sockopt::Circuit(Circuit::Idle(Minutes(n))))),
+        (1..=31u32)
+            .prop_map(|n| (3, Sockopt::Circuit(CircuitOption::N2(Bounded::new(n).unwrap())))),
+        (1..=u32::MAX).prop_map(|n| (6, Sockopt::Circuit(CircuitOption::T4(seconds(n))))),
+        any::<u32>().prop_map(|n| (7, Sockopt::Circuit(CircuitOption::Idle(Minutes(n))))),
     ]
 }
 
