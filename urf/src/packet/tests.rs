@@ -1121,3 +1121,78 @@ mod monitoring {
         assert_eq!(recorder.sent().len(), 1);
     }
 }
+
+#[cfg(feature = "full")]
+mod tables {
+    use crate::packet::double::{Double, serve_at};
+    use crate::packet::{Error, Handle};
+    use crate::types::netrom::Alias;
+    use crate::types::netrom::routing::{Destination, Quality, Word};
+    use crate::types::port;
+    use crate::types::station::testing::id;
+    use crate::wire::Via;
+    use crate::wire::station::{Neighbor, NeighborStatus, Routes};
+
+    async fn client(double: Double) -> Handle {
+        let address = serve_at(double).await;
+        Handle::register(crate::dial::dial(&address).await.unwrap()).await.unwrap()
+    }
+
+    fn vhf() -> port::Name {
+        port::Name::parse("vhf").unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_routes_are_what_the_test_says() {
+        let (double, recorder) = Double::recording();
+        let routes = Routes {
+            destinations: vec![Destination {
+                station: id("KZ2Y"),
+                aliases: vec![Alias::new("KZYNOD").unwrap()],
+                neighbor: id("KZ2Y"),
+                quality: Quality::new(192).unwrap(),
+                word: Word::Netrom { obsolescence: 5 },
+                port: vhf(),
+            }],
+            rose: Vec::new(),
+            loopback: Vec::new(),
+        };
+        recorder.routes_as(routes.clone());
+        let client = client(double).await;
+        assert_eq!(client.routes().await.unwrap(), routes);
+    }
+
+    #[tokio::test]
+    async fn the_neighbors_are_what_the_test_says() {
+        let (double, recorder) = Double::recording();
+        let neighbors = vec![NeighborStatus {
+            neighbor: Neighbor {
+                port: vhf(),
+                address: id("KZ2Y"),
+                via: Via::new(vec![id("RELAY")]).unwrap(),
+                mode: None,
+                netrom: None,
+            },
+            configured: false,
+            heard_in: None,
+            last_heard: None,
+            frames_sent: 3,
+            frames_received: 4,
+            bytes_sent: 30,
+            bytes_received: 40,
+            conditions: None,
+            quality: Some(192),
+        }];
+        recorder.neighbors_as(neighbors.clone());
+        let client = client(double).await;
+        assert_eq!(client.neighbors().await.unwrap(), neighbors);
+    }
+
+    #[tokio::test]
+    async fn the_routes_and_neighbors_are_refused_when_the_test_gives_none() {
+        let (double, _) = Double::recording();
+        let client = client(double).await;
+        assert!(matches!(client.routes().await, Err(Error::Refused(_))));
+        assert!(matches!(client.neighbors().await, Err(Error::Refused(_))));
+    }
+}
