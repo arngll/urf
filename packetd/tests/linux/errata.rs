@@ -5,7 +5,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use tokio::runtime::Runtime;
 use urf::codec::rose::facility::{Facilities, Party};
-use urf::codec::rose::packet::{Cause, Lci, Packet, PacketBody};
+use urf::codec::rose::packet::{Cause, Lci, Packet, PacketBody, RestartCause};
 use urf::packet::Received;
 use urf::types::ax25::Frame;
 use urf::wire::calls::Rose;
@@ -47,11 +47,38 @@ async fn first_delivery(mut taken: Taken<Rose>) -> String {
             Received::Packet(data) => break format!("a packet of {} octets", data.len()),
             Received::Reset(_) => break "a reset".to_owned(),
             Received::Closed(_) => return "closed".to_owned(),
-            Received::Qualified(_) | Received::Lost(_) | Received::Dropped(_) => {}
+            Received::Qualified(_)
+            | Received::Interrupt(_)
+            | Received::Lost(_)
+            | Received::Dropped(_) => {}
         }
     };
     taken.hang_up().await;
     what
+}
+
+fn text(octets: &[u8]) -> String {
+    format!("{:?}", String::from_utf8_lossy(octets))
+}
+
+async fn told(mut taken: Taken<Rose>) -> Vec<String> {
+    let mut told = Vec::new();
+    loop {
+        let Ok(received) = tokio::time::timeout(TOLD, taken.circuit.recv()).await else {
+            told.push("nothing more".to_owned());
+            return told;
+        };
+        match received {
+            Received::Packet(data) => told.push(format!("packet {}", text(&data))),
+            Received::Interrupt(data) => told.push(format!("interrupt {}", text(data.as_bytes()))),
+            Received::Reset(cause) => told.push(format!("reset, {cause}")),
+            Received::Closed(closed) => {
+                told.push(format!("closed: {closed}"));
+                return told;
+            }
+            Received::Qualified(_) | Received::Lost(_) | Received::Dropped(_) => {}
+        }
+    }
 }
 
 async fn answered(listener: Listening<Rose>) -> String {
@@ -223,8 +250,7 @@ fn r2_r3_700_octets_go_as_three_segments_of_one_703_octet_packet_that_packetd_ta
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r3_packetd_resets_a_call_it_answered_for_a_client_for_257_octets_although_the_neighbor_has_long_data_packets()
- {
+fn r1_r3_with_the_options_packetd_takes_257_octets_written_on_a_call_it_answered() {
     let mut linux = routed(&LINUX);
     let (guest, packetd) = guest_calls_and_writes(&linux, &["fill", "257", "drain"]);
     let frames = linux.frames();
@@ -236,12 +262,10 @@ fn r3_packetd_resets_a_call_it_answered_for_a_client_for_257_octets_although_the
     };
     let expected = Seen {
         guest: "connected\nwrote 257\nread: ENOTCONN\nclosed\n".to_owned(),
-        packetd: "a reset".to_owned(),
+        packetd: "a packet of 257 octets".to_owned(),
         fields: owned(&[
             "pid 01 3 octets",
             "pid 01 61 octets",
-            "pid 01 260 octets",
-            "pid 01 3 octets",
             "pid 01 260 octets",
             "pid 01 3 octets",
         ]),
@@ -251,10 +275,7 @@ fn r3_packetd_resets_a_call_it_answered_for_a_client_for_257_octets_although_the
             "VM1LNX-1>K1URF call request 1: VM1LNX-6 at 2080175501 to K1URF-9 at 2080175502",
             "K1URF>VM1LNX-1 call accepted 1",
             "VM1LNX-1>K1URF data 1 s0 r0 257 octets",
-            "K1URF>VM1LNX-1 reset request 1: local procedure error, diagnostic 39",
             "K1URF>VM1LNX-1 clear request 1: DTE originated, diagnostic 0",
-            "VM1LNX-1>K1URF reset confirmation 1",
-            "VM1LNX-1>K1URF data 1 s0 r0 257 octets",
             "VM1LNX-1>K1URF clear confirmation 1",
         ]),
     };
@@ -298,7 +319,7 @@ fn r2_without_segment_unnegotiated_packetd_drops_the_segments_and_resets_on_the_
             "K1URF>VM1LNX-1 call accepted 1",
             "VM1LNX-1>K1URF data 1 s1 r0 6 octets",
             "K1URF>VM1LNX-1 RR 1 r0",
-            "K1URF>VM1LNX-1 reset request 1: DTE originated, diagnostic 0",
+            "K1URF>VM1LNX-1 reset request 1: local procedure error, diagnostic 1",
             "K1URF>VM1LNX-1 clear request 1: DTE originated, diagnostic 0",
             "VM1LNX-1>K1URF reset confirmation 1",
             "VM1LNX-1>K1URF data 1 s1 r0 6 octets",
@@ -488,16 +509,16 @@ fn a1_only_a_datagram_socket_connected_to_the_sender_gets_the_ui_frame_and_witho
     let unconnected = linux.guest.spawn(
         "unconnected",
         "sock",
-        &["ax25", "datagram", "VM1LNX-8", "VM1LNX-1", "recv"],
+        &["ax25", "datagram", "VM1LNX-1", "VM1LNX-1", "recv"],
     );
     unconnected.wait_for("bound\n");
+    ui_to(&linux, "VM1LNX-1");
     let connected = linux.guest.spawn(
         "connected",
         "sock",
         &["ax25", "datagram", "VM1LNX-1", "VM1LNX-1", "connect", CALL, "recv"],
     );
     connected.wait_for("connected\n");
-    ui_to(&linux, "VM1LNX-8");
     ui_to(&linux, "VM1LNX-1");
     let outputs = [connected.exited(Duration::from_secs(30)), unconnected.output()];
 
@@ -522,7 +543,7 @@ fn a1_only_a_datagram_socket_connected_to_the_sender_gets_the_ui_frame_and_witho
             "bound\nAX25_PIDINCL set\nconnected\nrecvfrom 5 \"HELLO\" from K1URF\nclosed\n"
                 .to_owned(),
             owned(&[
-                "K1URF>VM1LNX-8 UI pid f0 5 octets",
+                "K1URF>VM1LNX-1 UI pid f0 5 octets",
                 "K1URF>VM1LNX-1 UI pid f0 5 octets",
                 "K1URF>VM1LNX-1 UI pid f0 5 octets",
             ])
@@ -533,6 +554,7 @@ fn a1_only_a_datagram_socket_connected_to_the_sender_gets_the_ui_frame_and_witho
 }
 
 const PEER: &str = "N0PEER";
+const TOLD: Duration = Duration::from_secs(30);
 const INTERRUPT: u8 = 0x23;
 const UNDEFINED: u8 = 0x03;
 
@@ -570,13 +592,22 @@ fn data(lci: u16, ns: u8, nr: u8, text: &str) -> Vec<u8> {
     packet(lci, body)
 }
 
+fn clear_request(lci: u16) -> Vec<u8> {
+    let body = PacketBody::ClearRequest {
+        cause: Cause::DteOriginated,
+        diagnostic: 0,
+        facilities: Bytes::new(),
+    };
+    packet(lci, body)
+}
+
 fn of_type(lci: u16, packet_type: u8, rest: &[u8]) -> Vec<u8> {
     let header = [0x10 | (lci >> 8) as u8, (lci & 0xff) as u8, packet_type];
     [&header[..], rest].concat()
 }
 
 fn restart_request() -> Vec<u8> {
-    packet(0, PacketBody::RestartRequest { cause: Cause::DteOriginated, diagnostic: 0 })
+    packet(0, PacketBody::RestartRequest { cause: RestartCause::DteOriginated, diagnostic: 0 })
 }
 
 struct Neighbor {
@@ -670,7 +701,8 @@ impl Switched {
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r6_neither_linux_nor_packetd_today_confirms_an_interrupt_and_both_deliver_the_data_after_it() {
+fn r6_linux_does_not_confirm_an_interrupt_and_packetd_confirms_it_and_gives_its_data_to_the_client()
+{
     let mut linux = Neighbor::restarted();
     let listener = linux.guest.spawn(
         "listener",
@@ -694,7 +726,7 @@ fn r6_neither_linux_nor_packetd_today_confirms_an_interrupt_and_both_deliver_the
                 "VM1LNX-1>K1URF restart confirmation",
                 "K1URF>VM1LNX-1 call request 1: K1URF-5 at 2080175502 to VM1LNX-5 at 2080175501",
                 "VM1LNX-1>K1URF call accepted 1",
-                "K1URF>VM1LNX-1 unparsed [10, 01, 23, 55]",
+                "K1URF>VM1LNX-1 interrupt 1 1 octets",
                 "K1URF>VM1LNX-1 data 1 s0 r0 20 octets",
                 "VM1LNX-1>K1URF RR 1 r1",
             ]),
@@ -708,32 +740,42 @@ fn r6_neither_linux_nor_packetd_today_confirms_an_interrupt_and_both_deliver_the
     let server = packetd.listening("K1URF-9");
     packetd.calls(1, "K1URF-9");
     let Switched { runtime, peer, .. } = &mut packetd;
-    let heard = runtime.block_on(async {
+    let told = runtime.block_on(async {
         peer.send(&of_type(1, INTERRUPT, b"U")).await;
+        peer.heard().await;
         peer.send(&data(1, 0, 0, "after the interrupt\r")).await;
         peer.heard().await;
-        server.await.unwrap().hear().await
+        peer.send(&clear_request(1)).await;
+        peer.heard().await;
+        told(server.await.unwrap()).await
     });
     assert_eq!(
-        (packetd.peer.exchange.clone(), heard),
+        (packetd.peer.exchange.clone(), told),
         (
             owned(&[
                 "K1URF>N0PEER restart request: DTE originated, diagnostic 0",
                 "N0PEER>K1URF restart confirmation",
                 "N0PEER>K1URF call request 1: N0PEER-5 at 2080175501 to K1URF-9 at 2080175502",
                 "K1URF>N0PEER call accepted 1",
-                "N0PEER>K1URF unparsed [10, 01, 23, 55]",
+                "N0PEER>K1URF interrupt 1 1 octets",
+                "K1URF>N0PEER interrupt confirmation 1",
                 "N0PEER>K1URF data 1 s0 r0 20 octets",
                 "K1URF>N0PEER RR 1 r1",
+                "N0PEER>K1URF clear request 1: DTE originated, diagnostic 0",
+                "K1URF>N0PEER clear confirmation 1",
             ]),
-            Some(Bytes::from_static(b"after the interrupt\r"))
+            owned(&[
+                "interrupt \"U\"",
+                "packet \"after the interrupt\\r\"",
+                "closed: cleared, cause 0 diagnostic 0",
+            ])
         )
     );
 }
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r9_neither_linux_nor_packetd_today_answers_a_clear_on_a_channel_with_no_call() {
+fn r9_linux_answers_no_clear_on_a_channel_with_no_call_and_packetd_answers_as_table_c3_has_it() {
     let mut linux = Neighbor::restarted();
     let listener = linux.guest.spawn(
         "listener",
@@ -743,12 +785,7 @@ fn r9_neither_linux_nor_packetd_today_answers_a_clear_on_a_channel_with_no_call(
     listener.wait_for("listening\n");
     let Neighbor { runtime, peer, .. } = &mut linux;
     runtime.block_on(async {
-        let clear = PacketBody::ClearRequest {
-            cause: Cause::DteOriginated,
-            diagnostic: 0,
-            facilities: Bytes::new(),
-        };
-        peer.send(&packet(5, clear)).await;
+        peer.send(&clear_request(5)).await;
         peer.send(&packet(6, PacketBody::ClearConfirmation)).await;
         peer.send(&data(7, 0, 0, "on no call\r")).await;
         peer.heard().await;
@@ -772,13 +809,12 @@ fn r9_neither_linux_nor_packetd_today_answers_a_clear_on_a_channel_with_no_call(
     let _server = packetd.listening("K1URF-9");
     let Switched { runtime, peer, .. } = &mut packetd;
     runtime.block_on(async {
-        let clear = PacketBody::ClearRequest {
-            cause: Cause::DteOriginated,
-            diagnostic: 0,
-            facilities: Bytes::new(),
-        };
-        peer.send(&packet(5, clear)).await;
+        peer.send(&clear_request(5)).await;
+        peer.heard().await;
         peer.send(&packet(6, PacketBody::ClearConfirmation)).await;
+        peer.heard().await;
+        peer.send(&data(7, 0, 0, "on no call\r")).await;
+        peer.heard().await;
     });
     packetd.calls(1, "K1URF-9");
     assert_eq!(
@@ -787,7 +823,11 @@ fn r9_neither_linux_nor_packetd_today_answers_a_clear_on_a_channel_with_no_call(
             "K1URF>N0PEER restart request: DTE originated, diagnostic 0",
             "N0PEER>K1URF restart confirmation",
             "N0PEER>K1URF clear request 5: DTE originated, diagnostic 0",
+            "K1URF>N0PEER clear confirmation 5",
             "N0PEER>K1URF clear confirmation 6",
+            "K1URF>N0PEER clear request 6: local procedure error, diagnostic 20",
+            "N0PEER>K1URF data 7 s0 r0 11 octets",
+            "K1URF>N0PEER clear request 7: local procedure error, diagnostic 20",
             "N0PEER>K1URF call request 1: N0PEER-5 at 2080175501 to K1URF-9 at 2080175502",
             "K1URF>N0PEER call accepted 1",
         ]
@@ -796,7 +836,8 @@ fn r9_neither_linux_nor_packetd_today_answers_a_clear_on_a_channel_with_no_call(
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r10_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_in_packetd_today() {
+fn r10_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_clears_it_in_packetd()
+{
     let mut linux = Neighbor::restarted();
     let first = linux.guest.spawn(
         "first",
@@ -835,14 +876,13 @@ fn r10_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_in
     let second = packetd.listening("K1URF-8");
     packetd.calls(1, "K1URF-9");
     packetd.calls(1, "K1URF-8");
-    let Switched { runtime, .. } = &packetd;
-    let ended = runtime.block_on(async {
-        let mut first = first.await.unwrap();
-        let _second = second.await.unwrap();
-        first.hear().await
+    let Switched { runtime, peer, .. } = &mut packetd;
+    let told = runtime.block_on(async {
+        peer.send(&packet(1, PacketBody::ClearConfirmation)).await;
+        told(first.await.unwrap()).await
     });
     assert_eq!(
-        (packetd.peer.exchange.clone(), ended),
+        (packetd.peer.exchange.clone(), told, second.is_finished()),
         (
             owned(&[
                 "K1URF>N0PEER restart request: DTE originated, diagnostic 0",
@@ -850,17 +890,18 @@ fn r10_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_in
                 "N0PEER>K1URF call request 1: N0PEER-5 at 2080175501 to K1URF-9 at 2080175502",
                 "K1URF>N0PEER call accepted 1",
                 "N0PEER>K1URF call request 1: N0PEER-5 at 2080175501 to K1URF-8 at 2080175502",
-                "K1URF>N0PEER call accepted 1",
+                "K1URF>N0PEER clear request 1: local procedure error, diagnostic 23",
+                "N0PEER>K1URF clear confirmation 1",
             ]),
-            None
+            owned(&["closed: cleared, cause 17 diagnostic 23"]),
+            false
         )
     );
 }
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r11_linux_and_packetd_today_reset_for_a_p_r_that_acknowledges_nothing_with_cause_and_diagnostic_0()
- {
+fn r11_for_a_p_r_that_acknowledges_nothing_linux_resets_with_diagnostic_0_and_packetd_with_2() {
     let mut linux = Neighbor::restarted();
     let listener = linux.guest.spawn(
         "listener",
@@ -890,29 +931,40 @@ fn r11_linux_and_packetd_today_reset_for_a_p_r_that_acknowledges_nothing_with_ca
     );
 
     let mut packetd = Switched::restarted();
-    let _server = packetd.listening("K1URF-9");
+    let server = packetd.listening("K1URF-9");
     packetd.calls(1, "K1URF-9");
     let Switched { runtime, peer, .. } = &mut packetd;
-    runtime.block_on(async {
+    let told = runtime.block_on(async {
         peer.send(&data(1, 0, 1, "acknowledging nothing\r")).await;
         peer.heard().await;
+        peer.send(&packet(1, PacketBody::ResetConfirmation)).await;
+        peer.send(&clear_request(1)).await;
+        peer.heard().await;
+        told(server.await.unwrap()).await
     });
     assert_eq!(
-        packetd.peer.exchange,
-        [
-            "K1URF>N0PEER restart request: DTE originated, diagnostic 0",
-            "N0PEER>K1URF restart confirmation",
-            "N0PEER>K1URF call request 1: N0PEER-5 at 2080175501 to K1URF-9 at 2080175502",
-            "K1URF>N0PEER call accepted 1",
-            "N0PEER>K1URF data 1 s0 r1 22 octets",
-            "K1URF>N0PEER reset request 1: DTE originated, diagnostic 0",
-        ]
+        (packetd.peer.exchange.clone(), told),
+        (
+            owned(&[
+                "K1URF>N0PEER restart request: DTE originated, diagnostic 0",
+                "N0PEER>K1URF restart confirmation",
+                "N0PEER>K1URF call request 1: N0PEER-5 at 2080175501 to K1URF-9 at 2080175502",
+                "K1URF>N0PEER call accepted 1",
+                "N0PEER>K1URF data 1 s0 r1 22 octets",
+                "K1URF>N0PEER reset request 1: local procedure error, diagnostic 2",
+                "N0PEER>K1URF reset confirmation 1",
+                "N0PEER>K1URF clear request 1: DTE originated, diagnostic 0",
+                "K1URF>N0PEER clear confirmation 1",
+            ]),
+            owned(&["reset, cause 3 diagnostic 2", "closed: cleared, cause 0 diagnostic 0"])
+        )
     );
 }
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r12_neither_linux_nor_packetd_today_answers_a_packet_of_an_undefined_type() {
+fn r12_linux_ignores_a_packet_of_an_undefined_type_and_packetd_resets_the_call_with_diagnostic_33()
+{
     let mut linux = Neighbor::restarted();
     let listener = linux.guest.spawn(
         "listener",
@@ -950,14 +1002,18 @@ fn r12_neither_linux_nor_packetd_today_answers_a_packet_of_an_undefined_type() {
     let server = packetd.listening("K1URF-9");
     packetd.calls(1, "K1URF-9");
     let Switched { runtime, peer, .. } = &mut packetd;
-    let heard = runtime.block_on(async {
+    let told = runtime.block_on(async {
         peer.send(&of_type(1, UNDEFINED, &[])).await;
+        peer.heard().await;
+        peer.send(&packet(1, PacketBody::ResetConfirmation)).await;
         peer.send(&data(1, 0, 0, "after the undefined packet\r")).await;
         peer.heard().await;
-        server.await.unwrap().hear().await
+        peer.send(&clear_request(1)).await;
+        peer.heard().await;
+        told(server.await.unwrap()).await
     });
     assert_eq!(
-        (packetd.peer.exchange.clone(), heard),
+        (packetd.peer.exchange.clone(), told),
         (
             owned(&[
                 "K1URF>N0PEER restart request: DTE originated, diagnostic 0",
@@ -965,10 +1021,56 @@ fn r12_neither_linux_nor_packetd_today_answers_a_packet_of_an_undefined_type() {
                 "N0PEER>K1URF call request 1: N0PEER-5 at 2080175501 to K1URF-9 at 2080175502",
                 "K1URF>N0PEER call accepted 1",
                 "N0PEER>K1URF unparsed [10, 01, 03]",
+                "K1URF>N0PEER reset request 1: local procedure error, diagnostic 33",
+                "N0PEER>K1URF reset confirmation 1",
                 "N0PEER>K1URF data 1 s0 r0 27 octets",
                 "K1URF>N0PEER RR 1 r1",
+                "N0PEER>K1URF clear request 1: DTE originated, diagnostic 0",
+                "K1URF>N0PEER clear confirmation 1",
             ]),
-            Some(Bytes::from_static(b"after the undefined packet\r"))
+            owned(&[
+                "reset, cause 3 diagnostic 33",
+                "packet \"after the undefined packet\\r\"",
+                "closed: cleared, cause 0 diagnostic 0",
+            ])
+        )
+    );
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r13_after_a_reset_linux_sends_again_the_data_packet_that_was_not_acknowledged() {
+    let mut linux = Neighbor::restarted();
+    let listener = linux.guest.spawn(
+        "listener",
+        "sock",
+        &["rose", "listen", GUEST_ADDRESS, "VM1LNX-5", "write", "held back\\r", "drain"],
+    );
+    listener.wait_for("listening\n");
+    linux.calls(1, "VM1LNX-5");
+    let Neighbor { runtime, peer, .. } = &mut linux;
+    runtime.block_on(async {
+        peer.heard().await;
+        peer.send(&data(1, 0, 2, "acknowledging too much\r")).await;
+        peer.heard().await;
+        peer.send(&packet(1, PacketBody::ResetConfirmation)).await;
+        peer.heard().await;
+    });
+    assert_eq!(
+        (linux.peer.exchange.clone(), listener.stop()),
+        (
+            owned(&[
+                "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+                "VM1LNX-1>K1URF restart confirmation",
+                "K1URF>VM1LNX-1 call request 1: K1URF-5 at 2080175502 to VM1LNX-5 at 2080175501",
+                "VM1LNX-1>K1URF call accepted 1",
+                "VM1LNX-1>K1URF data 1 s0 r0 10 octets",
+                "K1URF>VM1LNX-1 data 1 s0 r2 23 octets",
+                "VM1LNX-1>K1URF reset request 1: DTE originated, diagnostic 0",
+                "K1URF>VM1LNX-1 reset confirmation 1",
+                "VM1LNX-1>K1URF data 1 s0 r0 10 octets",
+            ]),
+            "listening\naccepted from K1URF-5 at 2080175502\nwrote 10\n".to_owned()
         )
     );
 }

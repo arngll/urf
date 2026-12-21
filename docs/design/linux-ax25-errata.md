@@ -32,8 +32,8 @@ reproduce" were written from the source.  They have since been run
 against the out-of-tree modules at the commit named under Sources, in a
 virtual machine whose AX.25 port is linked to packetd over AXUDP, by
 the tests in `packetd/tests/linux/errata.rs` (urf-ln5.19.13).  The
-kernel did what R2, R3, R4, R6, R7, R8, R9, R10, R11, R12 and A1 say,
-and each of those entries names the test that saw it.  R1 was written
+kernel did what R2, R3, R4, R6, R7, R8, R9, R10, R11, R12, R13 and A1
+say, and each of those entries names the test that saw it.  R1 was written
 wrongly from the source and is corrected here from what the kernel did:
 Linux does not give up on the link, it sends the long frame for ever.
 A1's steps left out the `connect` the kernel requires.  R5 concerns the
@@ -548,7 +548,7 @@ ROSE sockets have none, and drops one that packetd delivers to it.
 established call to a Linux program.  No INTERRUPT CONFIRMATION comes
 back, and the kernel log gains a line reading "ROSE: unknown FD in state
 3".  The test
-`r6_neither_linux_nor_packetd_today_confirms_an_interrupt_and_both_deliver_the_data_after_it`
+`r6_linux_does_not_confirm_an_interrupt_and_packetd_confirms_it_and_gives_its_data_to_the_client`
 saw this: the next packet back was the RR for a DATA packet sent after
 the INTERRUPT, and the program read only that packet's data.
 
@@ -644,7 +644,7 @@ packetd sends for a stray confirmation is itself never confirmed.
 
 **To reproduce.**  Send a CLEAR REQUEST to a Linux node on a channel
 that has no call.  Nothing comes back.  The test
-`r9_neither_linux_nor_packetd_today_answers_a_clear_on_a_channel_with_no_call`
+`r9_linux_answers_no_clear_on_a_channel_with_no_call_and_packetd_answers_as_table_c3_has_it`
 saw nothing come back for a CLEAR REQUEST and then a CLEAR CONFIRMATION,
 each on a channel with no call, and a CLEAR REQUEST with local procedure
 error and diagnostic 36 for the DATA packet that followed them on a
@@ -696,7 +696,7 @@ cleared calls again, and by then the channel is free.
 behind a neighbor, send from that neighbor a CALL REQUEST on the call's
 channel.  No CLEAR INDICATION comes back, and the program's call ends.
 The test
-`r10_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_in_packetd_today`
+`r10_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_clears_it_in_packetd`
 saw this with the second CALL REQUEST addressed to another listening
 program: the answer was CALL ACCEPTED on the same channel, the first
 program's next `read` failed with `ENOTCONN`, and `SIOCRSGCAUSE` gave it
@@ -730,7 +730,7 @@ diagnostic.  There is no option, since Linux ignores both octets.
 **To reproduce.**  Send a Linux program a DATA packet whose P(R)
 acknowledges a packet that the program has not sent.  The RESET REQUEST
 that comes back ends with the octets 00 00.  The test
-`r11_linux_and_packetd_today_reset_for_a_p_r_that_acknowledges_nothing_with_cause_and_diagnostic_0`
+`r11_for_a_p_r_that_acknowledges_nothing_linux_resets_with_diagnostic_0_and_packetd_with_2`
 saw this.
 
 ## R12. A packet of a type Linux does not know is ignored
@@ -775,7 +775,7 @@ sends no packet type that packetd would then reject and takes a
 DIAGNOSTIC packet without harm.
 
 **To reproduce.**  As for R6, with any undefined packet type.  The test
-`r12_neither_linux_nor_packetd_today_answers_a_packet_of_an_undefined_type`
+`r12_linux_ignores_a_packet_of_an_undefined_type_and_packetd_resets_the_call_with_diagnostic_33`
 saw this for type 0x03, with the same line in the kernel log.
 
 ## R13. A reset sends again what was unacknowledged
@@ -822,9 +822,11 @@ exception.  A call packetd only switches holds no DATA of its own,
 and the option changes nothing there.
 
 **To reproduce.**  Hold a call with a Linux program and send it a DATA
-packet that acknowledges nothing it has sent, so that it resets the
+packet that acknowledges more than it has sent, so that it resets the
 call, while it has one DATA packet unacknowledged.  After the RESET
-CONFIRMATION the program's packet comes again with P(S) 0.
+CONFIRMATION the program's packet comes again with P(S) 0.  The test
+`r13_after_a_reset_linux_sends_again_the_data_packet_that_was_not_acknowledged`
+saw this for a 10-octet packet that the program had written.
 
 ## A1. An AX.25 datagram socket loses the first octet of each frame
 
@@ -855,8 +857,9 @@ UI frame with PID 0xF0 containing "HELLO" from that station, and
 `recvfrom` it.  The program reads "ELLO"; with `AX25_PIDINCL` set it
 reads "HELLO".
 `a1_only_a_datagram_socket_connected_to_the_sender_gets_the_ui_frame_and_without_pidincl_loses_an_octet`
-saw both, and saw a socket that was bound to another callsign and not
-connected receive nothing.
+saw both, and saw a socket that was bound to the port's callsign and
+not connected receive nothing, from a frame sent before the connected
+socket was made and from the one that socket read.
 
 **urf.**  lsockemud gives a datagram socket the whole information
 field.  For a program written around the loss, the operator names the

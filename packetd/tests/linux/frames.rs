@@ -121,7 +121,11 @@ pub fn rose_packet(bytes: &[u8]) -> String {
         PacketBody::Rr { nr } => format!("RR {lci} r{}", nr.value()),
         PacketBody::Rnr { nr } => format!("RNR {lci} r{}", nr.value()),
         PacketBody::Rej { nr } => format!("REJ {lci} r{}", nr.value()),
-        PacketBody::Diagnostic { code } => format!("diagnostic {code}"),
+        PacketBody::Diagnostic { code, .. } => format!("diagnostic {code}"),
+        PacketBody::Interrupt { data } => {
+            format!("interrupt {lci} {} octets", data.as_bytes().len())
+        }
+        PacketBody::InterruptConfirmation => format!("interrupt confirmation {lci}"),
     }
 }
 
