@@ -1,44 +1,62 @@
 # librax25
 
-The C library that gives a program written for Linux's AX.25, NET/ROM
-and ROSE sockets those sockets without the kernel, by asking
-[lsockemud](../lsockemud) for them.  It is written in Rust and built as
-a shared object, `librax25.so`, and a static archive, `librax25.a`,
-that link with a C program; the library's name is `rax25`.
+librax25 is a C library that lets programs written for Linux's AX.25,
+NET/ROM and ROSE sockets run on a system whose kernel does not
+implement those protocols.  The programs do not need to be changed.
+The library forwards their socket calls to [lsockemud](../lsockemud),
+a daemon that provides the sockets through packetd.
 
-librax25 defines the C library's `socket`, `bind`, `connect`,
-`setsockopt`, `ioctl`, `open`, `fopen` and the other functions a
-program calls to reach the kernel's implementation, as
-[the design](../docs/lsockemud/design/linux-sockets.md) lists them.
-Each decides first whether the call is about one of lsockemud's
-sockets or files, and then either asks lsockemud or makes the real
-call.  A socket of lsockemud's is a Unix-domain socket bound to a name
-that says its family and type, so `getsockname` on a descriptor tells
-whether it is one, in any process that holds it.  The library keeps no
-table and no state, and a descriptor inherited across `fork` and
-`exec`, or passed from another process, works as it did with the
-kernel.  For a call about one of its sockets, librax25 opens a
-connection to lsockemud's service socket, sends one request with the
-socket attached, reads the reply and closes the connection; the reply
-is the call's result or its `errno`.  Every real call is made with the
-C library's `syscall`, since the library has replaced the functions
-that would otherwise make it, so a call that is not lsockemud's leaves
-`errno` as the C library would have.  `read`, `write`, `close`,
-`poll` and the other calls on a connected socket are not defined: they
-act on the descriptor as it is.
+The library is written in Rust.  It builds as a shared object,
+`librax25.so`, and as a static archive, `librax25.a`.  A C program
+links with either one as `-lrax25`.
 
-`wire`, the crate `rax25-wire`, holds the messages librax25 and
-lsockemud exchange and the names of lsockemud's sockets, read from
-bytes and written as them.  It is a crate of its own because lsockemud
-cannot depend on librax25: a program that linked the library would
-have its own `socket` and the rest replaced.
+## How it works
+
+librax25 defines its own versions of the C library functions that a
+program uses to reach the kernel's AX.25, NET/ROM and ROSE code:
+`socket`, `bind`, `connect`, `setsockopt`, `ioctl`, `open`, `fopen`
+and others.  [The design](../docs/lsockemud/design/linux-sockets.md)
+lists all of them.  Each function first checks whether the call is
+about one of lsockemud's sockets, or one of the files under
+`/proc/net` that lsockemud serves.  If it is, the library asks
+lsockemud to carry out the call.  If it is not, the library makes the
+ordinary system call.
+
+Each socket that lsockemud provides is a Unix-domain socket, bound to
+a name that records its family and type.  To find out whether a
+descriptor is one of these sockets, the library calls `getsockname` on
+it and looks at the name.  The library therefore keeps no table of
+descriptors and no other state.  A descriptor that a process inherits
+across `fork` and `exec`, or receives from another process, works the
+same way it did with the kernel.
+
+To carry out a call on one of lsockemud's sockets, librax25 connects
+to lsockemud's service socket, sends one request with the descriptor
+attached, reads the reply and closes the connection.  The reply holds
+either the call's result or the `errno` value it failed with.
+
+librax25 cannot use the C library's wrapper functions to make an
+ordinary system call, because it has replaced them.  It calls the C
+library's `syscall` function instead, which sets `errno` the same way
+the wrappers do.
+
+librax25 does not define `read`, `write`, `close`, `poll` or the other
+functions a program calls on a connected socket.  Those calls go
+straight to the kernel and operate on the Unix-domain socket.
+
+The `wire` directory holds a second crate, `rax25-wire`.  It defines
+the messages that librax25 and lsockemud exchange and the names that
+lsockemud gives its sockets, along with the code that encodes and
+decodes them.  It is a separate crate because lsockemud cannot depend
+on librax25: linking librax25 into lsockemud would replace lsockemud's
+own `socket`, `bind` and the other functions the library defines.
 
 ## Using it
 
-A program uses librax25 in one of three ways, with no change to its
-source.  It may be linked with the library ahead of the C library,
-started with the library preloaded, or linked statically with the
-archive:
+A program can use librax25 in three ways, and none of them needs a
+change to its source.  Link the program with the library ahead of the
+C library, preload the library when the program starts, or link the
+program statically with the archive:
 
 ```sh
 cc -o program program.c -L/path/to/lib -lrax25
@@ -46,18 +64,20 @@ LD_PRELOAD=/path/to/lib/librax25.so program
 cc -static -o program program.c /path/to/lib/librax25.a
 ```
 
-The library finds lsockemud at `/run/lsockemud/lsockemud.sock`, or at
-the path in the environment variable `RAX25_SOCKET`.  When lsockemud
-is not running, `socket()` for one of its families fails with
-`EAFNOSUPPORT`, as it did on a kernel without the family, and any
-other call on one of its sockets fails with `ENOTCONN`.
+The library looks for lsockemud's service socket at
+`/run/lsockemud/lsockemud.sock`.  Set the environment variable
+`RAX25_SOCKET` to use a different path.  When lsockemud is not
+running, `socket()` for one of its families fails with `EAFNOSUPPORT`,
+as it did on a kernel built without that family.  Any other call on
+one of lsockemud's sockets fails with `ENOTCONN`.
 
 The supported targets are x86-64, AArch64 and RISC-V 64 Linux, with
 glibc or musl.
 
 ## Building and testing
 
-The tools emit JSON and exit 0 when clean, 2 when blocked.
+The tools print JSON.  They exit with 0 when the check is clean and 2
+when it is blocked.
 
 ```sh
 cargo build --release -p librax25
@@ -66,11 +86,13 @@ tools/lint.sh -p librax25 -p rax25-wire
 ```
 
 The build leaves `librax25.so` and `librax25.a` in `target/release`.
+
 The tests under `tests/programs` compile the C programs in `tests/c`
-with the system's `cc`, link each with the library, preload it or
-link it statically, and run it against a scripted lsockemud or
-against lsockemud itself on packetd's test double, checking every
-result and `errno` the program sees.
+with the system's `cc`.  A test links its program with the library,
+preloads the library, or links the program statically.  It then runs
+the program against either a scripted stand-in for lsockemud or
+lsockemud itself, connected to packetd's test double, and checks every
+result and `errno` value the program sees.
 
 ## License
 
