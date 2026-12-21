@@ -5,32 +5,48 @@
 # ignored, with a simulation module among them, and a twgpu and a
 # twmodem psk_clean whose ignored tests fail if anything runs them.
 # The fixture's tests check that PACKETD_BIN holds the built packetd and
-# that LINBPQ_BIN and JNOS2_BIN name what they should.  LinBPQ and
-# JNOS2 are stubs: found in the cache, built from a stub LINBPQ_SRC,
-# named by LINBPQ_BIN and JNOS2_BIN, or missing.  No LinBPQ, JNOS2 or
-# packetd is started.
+# that LINBPQ_BIN, JNOS2_BIN and DIREWOLF_BIN name what they should.  LinBPQ,
+# JNOS2 and Direwolf are stubs: found in the cache, built from a stub
+# LINBPQ_SRC or DIREWOLF_SRC, named by LINBPQ_BIN, JNOS2_BIN and
+# DIREWOLF_BIN, or missing.  No LinBPQ, JNOS2, Direwolf or packetd is
+# started.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked, 1 = this
 # script failed.
 cd "$(dirname "$0")/.." || exit 1
 
-unset GIT_DIR GIT_WORK_TREE LINBPQ_BIN LINBPQ_SRC JNOS2_BIN JNOS2_SRC LINUX_VM FIXTURE_VM
+unset GIT_DIR GIT_WORK_TREE LINBPQ_BIN LINBPQ_SRC JNOS2_BIN JNOS2_SRC DIREWOLF_BIN DIREWOLF_SRC \
+  LINUX_VM FIXTURE_VM
 fixture=$(mktemp -d) || exit 1
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 
 f=$fixture
 mkdir -p "$f/tools" "$f/packetd/src" "$f/packetd/tests" "$f/twgpu/src" \
   "$f/twmodem/src" "$f/twmodem/tests" "$f/stubs/linbpq" "$f/stubs/empty" \
-  "$f/stubs/linbpq-src" "$f/stubs/path" "$f/stationd/src" "$f/stationd/tests" \
+  "$f/stubs/linbpq-src" "$f/stubs/direwolf-src/src" "$f/stubs/path" "$f/stationd/src" "$f/stationd/tests" \
   "$f/ipgated/src" "$f/ipgated/tests" || exit 1
 cp tools/interop.sh tools/test-report.jq tools/diagnostics.jq "$f/tools/" || exit 1
 printf '#!/bin/sh\nexit 1\n' >"$f/stubs/linbpq/linbpq"
 printf '#!/bin/sh\nexit 1\n' >"$f/stubs/jnos"
-chmod +x "$f/stubs/linbpq/linbpq" "$f/stubs/jnos"
+printf '#!/bin/sh\nexit 1\n' >"$f/stubs/direwolf"
+chmod +x "$f/stubs/linbpq/linbpq" "$f/stubs/jnos" "$f/stubs/direwolf"
 # LinBPQ's build links the binary, then sets its capabilities through sudo.
 printf 'linbpq:\n\tprintf "#!/bin/sh\\n" >linbpq && chmod +x linbpq\n\tsudo setcap "CAP_NET_RAW=ep" linbpq\n' \
   >"$f/stubs/linbpq-src/makefile"
 printf 'static VOID SendNetFrame(UCHAR * Block, DWORD Len)\r\n{\r\n\tif (Len > MAXDATA)\r\n\t\treturn;\r\n}\r\n' \
   >"$f/stubs/linbpq-src/IPCode.c"
+cat >"$f/stubs/direwolf-src/CMakeLists.txt" <<'EOF'
+cmake_minimum_required(VERSION 3.16)
+project(direwolf NONE)
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/src)
+add_custom_target(direwolf COMMAND cp /bin/true ${CMAKE_BINARY_DIR}/src/direwolf)
+EOF
+direwolf_source() {
+  printf 'if (nchan %s && nchan < 16) {\n' "$1" >"$3/config.c"
+  printf 'if (save_audio_config_p->chan_medium[chan] %s) {\n' "$2" >"$3/server.c"
+  printf '#include "nettnc.h"\n%b\nvoid lm_data_request (int chan)\n{\n%b\tif (chan < 0 || chan >= 6) {\n\t}\n}\nvoid lm_seize_request (int chan)\n{\n%b\tif (chan < 0 || chan >= 6) {\n\t}\n}\n' \
+    "$4" "$5" "$6" >"$3/tq.c"
+}
+direwolf_source '>= MAX_RADIO_CHANS' '== MEDIUM_RADIO' "$f/stubs/direwolf-src/src" '' '' ''
 printf '#!/bin/sh\n: >"%s/sudo-ran"\n' "$f" >"$f/stubs/path/sudo"
 chmod +x "$f/stubs/path/sudo"
 mkdir -p "$f/vm" && : >"$f/vm/ssh_config" || exit 1
@@ -128,7 +144,8 @@ run() {
   tmp="$f/tmp-$1"
   shift
   mkdir -p "$tmp"
-  got=$(cd "$f" && env PATH="$f/stubs/path:$PATH" TMPDIR="$tmp" CARGO_TARGET_DIR="$f/target" "$@" tools/interop.sh 2>/dev/null)
+  got=$(cd "$f" && env PATH="$f/stubs/path:$PATH" TMPDIR="$tmp" CARGO_TARGET_DIR="$f/target" \
+    DIREWOLF_BIN="$f/stubs/direwolf" "$@" tools/interop.sh 2>/dev/null)
   jq -nc --argjson status "$?" --arg got "$got" \
     '{status: $status, report: ($got | fromjson? // {error: $got})}'
 }
@@ -159,8 +176,7 @@ fn stands_the_linux_vm_up() {
     assert!(std::path::Path::new(&dir).join("ssh_config").is_file());
 }
 EOF
-vm() {
-  rm -f "$f/vm-calls"
+stub_libraries() {
   c="$f/tmp-$1"
   mkdir -p "$c/libax25-interop/lib" "$c/ax25-apps-interop/bin" "$c/ax25-tools-interop/sbin" \
     "$c/fpac-interop/sbin" || exit 1
@@ -169,6 +185,10 @@ vm() {
     ax25-tools-interop/sbin/beacon ax25-tools-interop/sbin/rsdwnlnk fpac-interop/sbin/fpad; do
     cp "$f/stubs/jnos" "$c/$b" || exit 1
   done
+}
+vm() {
+  rm -f "$f/vm-calls"
+  stub_libraries "$1"
   got=$(run "$1" LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" FIXTURE_VM="$2" \
     LINUX_VM="$3")
   calls=$(jq -Rsc 'split("\n") | map(select(length > 0))' "$f/vm-calls" 2>/dev/null || echo '[]')
@@ -178,6 +198,43 @@ vm_absent=$(vm vm-absent absent "$f/no-vm")
 vm_cold=$(vm vm-cold cold "$f/vm")
 vm_warm=$(vm vm-warm warm "$f/vm")
 rm "$f/packetd/tests/linux.rs"
+
+cat >"$f/packetd/tests/direwolf.rs" <<'EOF'
+#[test]
+#[ignore]
+fn stands_direwolf_up() {
+    assert!(std::path::Path::new(&std::env::var("DIREWOLF_BIN").unwrap()).is_file());
+}
+EOF
+direwolf() {
+  name=$1
+  shift
+  stub_libraries "$name"
+  run "$name" LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" DIREWOLF_BIN= "$@"
+}
+direwolf_text() {
+  cat "$1/config.c" "$1/server.c" "$1/tq.c"
+}
+mkdir -p "$f/direwolf-want" "$f/tmp-dw-cached/direwolf-interop-build/src" \
+  "$f/tmp-dw-cached/direwolf-interop-build/build/src" \
+  "$f/tmp-dw-stale/direwolf-interop-build/build/src" || exit 1
+direwolf_source '> 0' '!= MEDIUM_NONE' "$f/direwolf-want" '#include "dlq.h"\n' \
+  '\tif (save_audio_config_p->chan_medium[chan] == MEDIUM_NETTNC) { tq_append (chan, prio, pp); return; }\n' \
+  '\tif (save_audio_config_p->chan_medium[chan] == MEDIUM_NETTNC) { dlq_seize_confirm (chan); return; }\n'
+cp "$f/direwolf-want/"*.c "$f/tmp-dw-cached/direwolf-interop-build/src/"
+cp -r "$f/stubs/direwolf-src/src" "$f/tmp-dw-stale/direwolf-interop-build/"
+for c in dw-cached dw-stale; do
+  cp "$f/stubs/direwolf" "$f/tmp-$c/direwolf-interop-build/build/src/"
+done
+dw_cached=$(direwolf dw-cached DIREWOLF_SRC=/nonexistent)
+dw_built=$(direwolf dw-built DIREWOLF_SRC="$f/stubs/direwolf-src")
+dw_stale=$(direwolf dw-stale DIREWOLF_SRC="$f/stubs/direwolf-src")
+dw_absent=$(direwolf dw-absent DIREWOLF_SRC="$f/nonexistent")
+dw_unbuilt=$(direwolf dw-unbuilt DIREWOLF_BIN="$f/stubs/empty/direwolf")
+dw_want=$(direwolf_text "$f/direwolf-want")
+dw_built_source=$(direwolf_text "$f/tmp-dw-built/direwolf-interop-build/src")
+dw_stale_source=$(direwolf_text "$f/tmp-dw-stale/direwolf-interop-build/src")
+rm "$f/packetd/tests/direwolf.rs"
 mkdir "$f/.config"
 printf '[profile.default]\nfail-fast = "sometimes"\n' >"$f/.config/nextest.toml"
 rejected=$(run rejected LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos")
@@ -186,6 +243,9 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
   --argjson no_linbpq "$no_linbpq" --argjson neither "$neither" \
   --argjson killed "$killed" --argjson rejected "$rejected" \
   --argjson vm_absent "$vm_absent" --argjson vm_cold "$vm_cold" --argjson vm_warm "$vm_warm" \
+  --argjson dw_cached "$dw_cached" --argjson dw_built "$dw_built" --argjson dw_stale "$dw_stale" \
+  --argjson dw_absent "$dw_absent" --argjson dw_unbuilt "$dw_unbuilt" --arg dw_want "$dw_want" \
+  --arg dw_built_source "$dw_built_source" --arg dw_stale_source "$dw_stale_source" \
   --argjson stale "$stale" --argjson sudo_ran "$sudo_ran" --arg corrected "$corrected" \
   --arg built_source "$built_source" --arg stale_source "$stale_source" '
   def counts: {status, blocked: .report.blocked,
@@ -205,6 +265,13 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
            linux_vm: .report.linux_vm, missing: .report.missing.linux_vm,
            missing_dependency: [.report.tests.missing_dependency[] | select(.needs == "linux_vm")],
            calls};
+  def direwolf: {status, passed: .report.tests.passed, failed: .report.tests.failed,
+                 direwolf: .report.direwolf, missing: .report.missing.direwolf,
+                 missing_dependency: [.report.tests.missing_dependency[]? | select(.needs == "direwolf")]};
+  def direwolf_runs($bin): {status: 0, passed: 10, failed: 0, direwolf: $bin, missing: null,
+                            missing_dependency: []};
+  def direwolf_waits($why): {status: 2, passed: 9, failed: 0, direwolf: null, missing: $why,
+                             missing_dependency: [needs("packetd::direwolf"; "stands_direwolf_up"; "direwolf")]};
   [
     {name: "every ignored test runs serially but the skipped, which are named",
      got: ($cached | counts + {skipped: .report.tests.skipped}),
@@ -263,7 +330,24 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
     {name: "a Linux VM that was already running is named to its tests and left running",
      got: ($vm_warm | vm),
      want: {status: 0, passed: 10, failed: 0, linux_vm: "\($f)/vm", missing: null,
-            missing_dependency: [], calls: ["start"]}}
+            missing_dependency: [], calls: ["start"]}},
+    {name: "a corrected Direwolf already in the cache is used",
+     got: ($dw_cached | direwolf),
+     want: direwolf_runs("\($f)/tmp-dw-cached/direwolf-interop-build/build/src/direwolf")},
+    {name: "Direwolf is built from DIREWOLF_SRC, corrected to run connected mode on a network channel",
+     got: ($dw_built | direwolf + {source: $dw_built_source}),
+     want: (direwolf_runs("\($f)/tmp-dw-built/direwolf-interop-build/build/src/direwolf")
+            + {source: $dw_want})},
+    {name: "a Direwolf cached without the correction is built again with it",
+     got: ($dw_stale | direwolf + {source: $dw_stale_source}),
+     want: (direwolf_runs("\($f)/tmp-dw-stale/direwolf-interop-build/build/src/direwolf")
+            + {source: $dw_want})},
+    {name: "no Direwolf source leaves its tests unrun, listed with the reason",
+     got: ($dw_absent | direwolf),
+     want: direwolf_waits("no Direwolf source at \($f)/nonexistent (set DIREWOLF_SRC or DIREWOLF_BIN)")},
+    {name: "a DIREWOLF_BIN with nothing built leaves its tests unrun, listed with the reason",
+     got: ($dw_unbuilt | direwolf),
+     want: direwolf_waits("DIREWOLF_BIN=\($f)/stubs/empty/direwolf is no built direwolf")}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,
