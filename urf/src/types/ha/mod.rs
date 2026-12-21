@@ -121,43 +121,53 @@ impl std::fmt::Display for Address {
 mod tests {
     use super::*;
 
-    fn elements(at: &str, four_char_continents: bool) -> Vec<String> {
-        Address::of_message(at, four_char_continents).unwrap().elements().to_vec()
+    fn elements(at: &str, continents: Continents) -> Vec<String> {
+        Address::of_message(at, continents).unwrap().elements().to_vec()
     }
 
     fn route(text: &str) -> Address {
-        Address::of_route(text, false).unwrap()
+        Address::of_route(text, Continents::TwoLetter).unwrap()
     }
 
     #[test]
     fn an_address_that_names_a_country_or_a_continent_reaches_the_world() {
         assert_eq!(
-            elements("VK2DOT.NSW.AUS", false),
+            elements("VK2DOT.NSW.AUS", Continents::TwoLetter),
             ["WW", "OC", "AUS", "NSW", "VK2DOT"],
             "AUS is a country, and its continent and the world complete it"
         );
         assert_eq!(
-            elements("VK2DOT.NSW.AUS.OC", false),
+            elements("VK2DOT.NSW.AUS.OC", Continents::TwoLetter),
             ["WW", "OC", "AUS", "NSW", "VK2DOT"],
             "the same address, said in full but for the world"
         );
-        assert_eq!(elements("GBR", false), ["WW", "EU", "GBR"]);
-        assert_eq!(elements("WW", false), ["WW"]);
-        assert_eq!(elements("ALL.WWW", false), ["WW", "ALL"], "WWW is the world by another name");
-        assert_eq!(Address::of_message("", false), None, "no BBS is no address");
+        assert_eq!(elements("GBR", Continents::TwoLetter), ["WW", "EU", "GBR"]);
+        assert_eq!(elements("WW", Continents::TwoLetter), ["WW"]);
+        assert_eq!(
+            elements("ALL.WWW", Continents::TwoLetter),
+            ["WW", "ALL"],
+            "WWW is the world by another name"
+        );
+        assert_eq!(Address::of_message("", Continents::TwoLetter), None, "no BBS is no address");
     }
 
     #[test]
     fn a_continent_is_said_the_way_the_operator_asks() {
-        assert_eq!(elements("N7LEM.#AZ.USA.NOAM", false), ["WW", "NA", "USA", "#AZ", "N7LEM"]);
-        assert_eq!(elements("N7LEM.#AZ.USA.NOAM", true), ["WW", "NOAM", "USA", "#AZ", "N7LEM"]);
         assert_eq!(
-            elements("N7LEM.#AZ.USA", true),
+            elements("N7LEM.#AZ.USA.NOAM", Continents::TwoLetter),
+            ["WW", "NA", "USA", "#AZ", "N7LEM"]
+        );
+        assert_eq!(
+            elements("N7LEM.#AZ.USA.NOAM", Continents::FourLetter),
+            ["WW", "NOAM", "USA", "#AZ", "N7LEM"]
+        );
+        assert_eq!(
+            elements("N7LEM.#AZ.USA", Continents::FourLetter),
             ["WW", "NOAM", "USA", "#AZ", "N7LEM"],
             "the country's continent in the same form"
         );
         assert_eq!(
-            Address::of_route("USA.NA", true).unwrap().elements(),
+            Address::of_route("USA.NA", Continents::FourLetter).unwrap().elements(),
             ["WW", "NOAM", "USA"],
             "a route says its continent that way too"
         );
@@ -165,12 +175,12 @@ mod tests {
 
     #[test]
     fn an_address_no_table_knows_is_a_local_distribution_list() {
-        let local = Address::of_message("#DEUTSCH", false).unwrap();
+        let local = Address::of_message("#DEUTSCH", Continents::TwoLetter).unwrap();
         assert_eq!(local.elements(), ["#DEUTSCH"]);
         assert_eq!(local.at_bbs(), "#DEUTSCH");
         assert!(local.is_local());
 
-        let known = Address::of_message("VK2DOT.NSW.AUS", false).unwrap();
+        let known = Address::of_message("VK2DOT.NSW.AUS", Continents::TwoLetter).unwrap();
         assert_eq!(known.at_bbs(), "VK2DOT");
         assert!(!known.is_local());
     }
@@ -190,7 +200,7 @@ mod tests {
         assert!(!germany.covers(&britain));
         assert!(!britain.covers(&germany));
 
-        let list = Address::of_message("#DEUTSCH", false).unwrap();
+        let list = Address::of_message("#DEUTSCH", Continents::TwoLetter).unwrap();
         assert!(!europe.covers(&list), "a local list says nowhere it is, so no area holds it");
     }
 
@@ -198,7 +208,7 @@ mod tests {
     fn an_address_is_written_most_specific_first_without_the_world() {
         assert_eq!(route("AB8PA.MI.USA.NA").to_string(), "AB8PA.MI.USA.NA");
         assert_eq!(
-            Address::of_route("AB8PA.MI.USA", true).unwrap().to_string(),
+            Address::of_route("AB8PA.MI.USA", Continents::FourLetter).unwrap().to_string(),
             "AB8PA.MI.USA.NOAM"
         );
         assert_eq!(route("WW").to_string(), "");
@@ -220,7 +230,7 @@ mod tests {
         );
         assert_eq!(route("ww").elements(), ["WW"]);
         assert_eq!(route(" GBR . EU ").elements(), ["WW", "EU", "GBR"]);
-        assert_eq!(Address::of_route("", false), None);
+        assert_eq!(Address::of_route("", Continents::TwoLetter), None);
     }
 
     mod properties {
@@ -240,10 +250,14 @@ mod tests {
             prop::collection::vec(area(), 1..6).prop_map(|areas| areas.join("."))
         }
 
+        fn continents() -> impl Strategy<Value = Continents> {
+            prop::sample::select(vec![Continents::TwoLetter, Continents::FourLetter])
+        }
+
         fn address() -> impl Strategy<Value = Address> {
-            (text(), any::<bool>(), any::<bool>()).prop_map(|(text, four, route)| {
+            (text(), continents(), any::<bool>()).prop_map(|(text, continents, route)| {
                 let read = if route { Address::of_route } else { Address::of_message };
-                read(&text, four).expect("a nonempty area is an address")
+                read(&text, continents).expect("a nonempty area is an address")
             })
         }
 
@@ -267,12 +281,16 @@ mod tests {
                 wide in text(),
                 middle in text(),
                 narrow in text(),
-                four in any::<bool>(),
+                continents in continents(),
                 route in any::<bool>(),
             ) {
                 let read = |text: &str| {
-                    if route { Address::of_route(text, four) } else { Address::of_message(text, four) }
-                        .expect("a nonempty area is an address")
+                    if route {
+                        Address::of_route(text, continents)
+                    } else {
+                        Address::of_message(text, continents)
+                    }
+                    .expect("a nonempty area is an address")
                 };
                 let b = format!("{middle}.{wide}");
                 let c = format!("{narrow}.{b}");

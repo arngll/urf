@@ -1690,19 +1690,29 @@ fn the_ftp_block_is_parsed_on_its_own() {
 
 #[test]
 fn wp_broadcast_to_names_where_the_white_pages_broadcast_goes() {
-    use crate::config::WpAddress;
+    use crate::config::{WpAddress, WpConfig};
     use crate::types::message::At;
 
-    let config =
-        parse("services { bbs { wp_broadcast_to \"WP@W1AW\"; wp_broadcast_to \"WP\" } }").unwrap();
+    let config = parse(
+        "services { bbs { wp_enabled #true; wp_broadcast_to \"WP@W1AW\"; wp_broadcast_to \"WP\" } }",
+    )
+    .unwrap();
 
     assert_eq!(
-        config.mail().unwrap().wp_broadcast_to,
-        [
-            WpAddress { to: "WP".into(), at: At::new("W1AW") },
-            WpAddress { to: "WP".into(), at: None }
-        ]
+        config.mail().unwrap().wp,
+        Some(WpConfig {
+            broadcast_to: vec![
+                WpAddress { to: "WP".into(), at: At::new("W1AW") },
+                WpAddress { to: "WP".into(), at: None }
+            ]
+        })
     );
+}
+
+#[test]
+fn a_station_without_wp_enabled_takes_no_part_in_the_white_pages_wherever_wp_broadcast_to_says() {
+    let config = parse("services { bbs { wp_broadcast_to \"WP@W1AW\" } }").unwrap();
+    assert_eq!(config.mail().unwrap().wp, None);
 }
 
 #[test]
@@ -1725,7 +1735,10 @@ fn a_hierarchical_address_the_routing_tables_cannot_read_is_refused() {
             .mail()
             .unwrap()
             .hierarchical_address,
-        crate::types::ha::Address::of_route("W1AW.CT.USA.NA", false)
+        crate::types::ha::Address::of_route(
+            "W1AW.CT.USA.NA",
+            crate::types::ha::Continents::TwoLetter
+        )
     );
     assert!(parse("services { bbs { hierarchical_address \"\" } }").is_ok());
     assert_eq!(
@@ -1738,7 +1751,15 @@ fn a_hierarchical_address_the_routing_tables_cannot_read_is_refused() {
     .unwrap();
     assert_eq!(
         remote.mail().unwrap().forward_remotes[0].hierarchical_address,
-        crate::types::ha::Address::of_route("VK2DOT.NSW.AUS.OC", true)
+        crate::types::ha::Address::of_route(
+            "VK2DOT.NSW.AUS.OC",
+            crate::types::ha::Continents::FourLetter
+        )
+    );
+    assert_eq!(remote.mail().unwrap().continents, crate::types::ha::Continents::FourLetter);
+    assert_eq!(
+        parse("services { bbs { } }").unwrap().mail().unwrap().continents,
+        crate::types::ha::Continents::TwoLetter
     );
     assert_eq!(
         value_error(
