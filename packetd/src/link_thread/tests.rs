@@ -142,6 +142,14 @@ fn test_link_params() -> LinkParams {
     }
 }
 
+fn segmenting_up() -> Received {
+    up_with(session::Effective { segments: true, ..v20() })
+}
+
+fn segmenting_unnegotiated() -> LinkParams {
+    LinkParams { segment_unnegotiated: true, ..test_link_params() }
+}
+
 /// The port's end of a link's frame channel, taking frames as
 /// tests build them: the link thread reads what came off the wire.
 struct FrameTx(crossbeam_channel::Sender<Addressed>);
@@ -726,7 +734,13 @@ fn test_link_thread_with_session()
 /// A link with a session attached, connected and its UA drained.
 fn connected_with_session()
 -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
-    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+    connected_with_session_speaking(test_link_params())
+}
+
+fn connected_with_session_speaking(
+    params: LinkParams,
+) -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let (attachment, session) = session::attach();
     lt.attach(attachment);
     deliver(&mut lt, &frame_tx, &sabm_frame());
@@ -1886,12 +1900,17 @@ struct Layer3 {
 
 impl Layer3 {
     fn beside_text() -> Self {
-        let (mut lt, frame_tx, port_rx, mut text) = connected_with_session();
-        assert_eq!(text.try_recv(), Some(up()));
+        Self::beside_text_speaking(test_link_params())
+    }
+
+    fn beside_text_speaking(params: LinkParams) -> Self {
+        let up = up_with(session::Effective { segments: params.segment_unnegotiated, ..v20() });
+        let (mut lt, frame_tx, port_rx, mut text) = connected_with_session_speaking(params);
+        assert_eq!(text.try_recv(), Some(up.clone()));
         let mut owned = |owner| {
             let (attachment, mut end) = session::attach();
             lt.attach_owner(owner, attachment);
-            assert_eq!(end.try_recv(), Some(up()));
+            assert_eq!(end.try_recv(), Some(up.clone()));
             end
         };
         let (netrom, rose) = (owned(Owner::Netrom), owned(Owner::Rose));
@@ -1964,7 +1983,7 @@ fn segment(header: &[u8], data: &[u8]) -> (Pid, Bytes) {
 
 #[test]
 fn a_layer_3_write_the_peer_had_part_of_goes_again_whole() {
-    let mut link = Layer3::beside_text();
+    let mut link = Layer3::beside_text_speaking(segmenting_unnegotiated());
     let data = counted_lines(600);
     link.writes(Owner::Netrom, &data);
     let pieces = [
@@ -1979,8 +1998,9 @@ fn a_layer_3_write_the_peer_had_part_of_goes_again_whole() {
 }
 
 #[test]
-fn a_rose_packet_above_the_i_field_goes_down_a_v20_link_in_segments_and_comes_up_whole() {
-    let mut link = Layer3::beside_text();
+fn a_rose_packet_above_the_i_field_goes_down_a_segmenting_v20_link_in_segments_and_comes_up_whole()
+{
+    let mut link = Layer3::beside_text_speaking(segmenting_unnegotiated());
     let packet = counted_lines(703);
     link.writes(Owner::Rose, &packet);
     let segments = vec![
@@ -1990,7 +2010,8 @@ fn a_rose_packet_above_the_i_field_goes_down_a_v20_link_in_segments_and_comes_up
     ];
     assert_eq!(link.sent(), segments);
 
-    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) =
+        test_link_thread_speaking(segmenting_unnegotiated());
     let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
     lt.taps.rose = Some(rose_tx);
     deliver(&mut lt, &frame_tx, &sabm_frame());
@@ -3534,8 +3555,9 @@ fn what_a_pid_circuit_writes_goes_out_under_its_pid() {
 }
 
 #[test]
-fn a_pid_circuits_write_past_n1_goes_out_in_segments_on_a_v20_link() {
-    let (mut lt, frame_tx, port_rx, _text) = connected_with_session();
+fn a_pid_circuits_write_past_n1_goes_out_in_segments_on_a_segmenting_v20_link() {
+    let (mut lt, frame_tx, port_rx, _text) =
+        connected_with_session_speaking(segmenting_unnegotiated());
     let calls = listing_at_nj7p(&lt, &[0xCC]);
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::from(0xCC), b"ip"));
     let (_, circuit) = rung_under(&calls);
@@ -3576,9 +3598,10 @@ fn a_frame_under_a_second_listed_pid_rings_on_a_link_this_station_placed() {
 }
 
 #[test]
-fn a_segmented_packet_under_a_listed_pid_arrives_whole() {
-    let (mut lt, frame_tx, _port_rx, mut text) = connected_with_session();
-    assert_eq!(text.try_recv(), Some(up()));
+fn a_segmented_packet_under_a_listed_pid_arrives_whole_on_a_segmenting_link() {
+    let (mut lt, frame_tx, _port_rx, mut text) =
+        connected_with_session_speaking(segmenting_unnegotiated());
+    assert_eq!(text.try_recv(), Some(segmenting_up()));
     let calls = listing_at_nj7p(&lt, &[0xCC]);
     let packet: Vec<u8> = (0..300).map(|n| n as u8).collect();
     let first = [&[0x81, 0xCC][..], &packet[..150]].concat();
@@ -3586,7 +3609,7 @@ fn a_segmented_packet_under_a_listed_pid_arrives_whole() {
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::SegmentationFragment, &first));
     deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::SegmentationFragment, &second));
     let (_, mut circuit) = rung_under(&calls);
-    assert_eq!(circuit.try_recv(), Some(up()));
+    assert_eq!(circuit.try_recv(), Some(segmenting_up()));
     assert_eq!(
         circuit.try_recv(),
         Some(Received::Data { pid: Pid::from(0xCC), data: packet.into() })

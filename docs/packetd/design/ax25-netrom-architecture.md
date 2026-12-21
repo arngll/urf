@@ -1447,16 +1447,26 @@ decompress or negotiation to gate.
 
 AX.25 v2.2 Section 6.6.  Splits payloads larger than N1
 (`max_info_len`) into multiple I-frames with a 2-byte segment
-header, and reassembles them at the receiver.  Text is segmented
-only when both sides are v2.2; on a v2.0 link it goes in plain
-pieces of N1, since a v2.0 text peer has no reassembler.  packetd's
-own layer 3, NET/ROM and ROSE, and a circuit under a PID a client
-lists are segmented on any link, as IP's implementations segment
-every PID but text whatever the version: the kernel's `ax25_output`,
-LinBPQ's `Send_AX_Connected` and JNOS2's `segmenter` alike.  A piece
-of a layer 3 packet under its own PID would be read as a packet of its
-own.  What arrives in
-segments is reassembled on any link.
+header, and reassembles them at the receiver.  A link segments only
+once the two stations have agreed to it, which an XID exchange
+completed in either direction does (6.3.2, 6.6;
+`LinkContext::segments`); a link made with SABM, or with SABME and no
+XID, has not agreed, and a reset by SABM ends the agreement with the
+old link.  On a link that segments, text is segmented at modulo 128 and
+goes in plain pieces of N1 at modulo 8, and packetd's own layer 3,
+NET/ROM and ROSE, and a circuit under a PID a client lists are
+segmented at either modulus.  On a link that does not, text goes in
+plain pieces of N1, a client's largest packet is N1, so a longer write
+is refused, and a layer 3 packet longer than N1 is not sent and is
+logged; a frame under PID 0x08 is not reassembled, and goes where a
+frame under any PID nothing takes goes.  A neighbor with the
+`segment-unnegotiated` option (packet-api.md, "Neighbors") has links
+that segment and reassemble as though they had agreed
+(`LinkParams::segment_unnegotiated`, `Mac::segments_unnegotiated`), as
+IP's implementations segment every PID but text whatever the version:
+the kernel's `ax25_output`, LinBPQ's `Send_AX_Connected` and JNOS2's
+`segmenter` alike.  A piece of a layer 3 packet under its own PID would
+be read as a packet of its own.
 
 **Wire format (Figure 6.2):**
 
@@ -2454,8 +2464,8 @@ paclen is the client's, longer or shorter than the default, or the
 `rose` block's when the client sets none; one as long as the messages a
 call carries sends each as one DATA packet with no M bit, as Linux
 built without `M_BIT` sends every write.  A DATA packet longer than the
-link's N1 goes down it in AX.25 segments, on a v2.0 link as on a v2.2
-one, since the link segments everything layer 3 writes.  What arrives
+link's N1 goes down it in AX.25 segments where the link segments
+(`ax25::segment`), and is not sent on a link that does not.  What arrives
 does not depend on paclen: a DATA packet of any length, M bit or not,
 is taken, and the pieces of one marked M are put back together, up to
 the largest packet, 32,639 bytes.
@@ -4028,9 +4038,9 @@ free slot, so a session that reads no progress is still told
 `Connected`.
 
 `Connected` says what was established, in the terms of the layer that
-established it: an AX.25 link's modulus, window, N1, compression and
-largest packet, which is N1 at modulo 8 and what 128 segments carry at
-modulo 128; a NET/ROM circuit's window, as accepted, and first
+established it: an AX.25 link's modulus, window, N1, compression,
+whether it segments, and largest packet, which is what 128 segments
+carry at modulo 128 on a link that segments and N1 otherwise; a NET/ROM circuit's window, as accepted, and first
 neighbor; a ROSE call's channel and first neighbor.  A call over the
 loopback established nothing of the kind, and says so.
 

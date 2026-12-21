@@ -186,6 +186,7 @@ pub(crate) struct Effective {
     pub(crate) n1: u16,
     pub(crate) compression: bool,
     pub(crate) largest_packet: usize,
+    pub(crate) segments: bool,
 }
 
 /// Why a link started over.

@@ -286,14 +286,7 @@ impl Station {
 
     fn text_on_a_layer_3_link(&self) -> session::Attachment {
         let (attachment, session) = session::attach();
-        let up = session::Established::Ax25(session::Effective {
-            modulus: Modulus::Mod8,
-            window: 4,
-            n1: 256,
-            compression: false,
-            largest_packet: 256,
-            segments: true,
-        });
+        let up = segmenting_v20();
         attachment.room().unwrap().expect("room").send(session::Received::Connected(up));
         assert!(self.switch.listeners().offer(riding(session)).is_ok());
         attachment
@@ -957,14 +950,7 @@ async fn a_call_under_a_listed_pid_rides_the_link_and_says_its_pid() {
     let bound = station.bind_ax25(&client, listing("KZ2X-7", &[0xCC])).await.unwrap();
     let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
     let (attachment, session) = session::attach();
-    let up = session::Established::Ax25(session::Effective {
-        modulus: Modulus::Mod8,
-        window: 4,
-        n1: 256,
-        compression: false,
-        largest_packet: 256,
-        segments: true,
-    });
+    let up = segmenting_v20();
     let ip = Bytes::from_static(b"ip");
     for said in [
         session::Received::Connected(up),
@@ -992,14 +978,7 @@ async fn a_call_under_a_listed_pid_is_answered_under_that_pid_and_no_other() {
     let bound = station.bind_ax25(&client, listing("KZ2X-7", &[0xCC, 0xCD])).await.unwrap();
     let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
     let (attachment, session) = session::attach();
-    let up = session::Established::Ax25(session::Effective {
-        modulus: Modulus::Mod8,
-        window: 4,
-        n1: 256,
-        compression: false,
-        largest_packet: 256,
-        segments: true,
-    });
+    let up = segmenting_v20();
     attachment.room().unwrap().expect("room").send(session::Received::Connected(up));
     let [ip, arp] = [0xCC, 0xCD].map(|pid| ax25::ClientPid::try_from(pid).unwrap());
     assert!(station.switch.listeners().offer(riding_under(session, ip)).is_ok());
@@ -1027,14 +1006,7 @@ async fn a_pid_circuits_stream_says_how_many_packets_it_lost() {
     let bound = station.bind_ax25(&client, listing("KZ2X-7", &[0xCC])).await.unwrap();
     let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
     let (attachment, session) = session::attach();
-    let up = session::Established::Ax25(session::Effective {
-        modulus: Modulus::Mod8,
-        window: 4,
-        n1: 256,
-        compression: false,
-        largest_packet: 256,
-        segments: true,
-    });
+    let up = segmenting_v20();
     let ip = Bytes::from_static(b"ip");
     for said in [
         session::Received::Connected(up),
@@ -1059,14 +1031,7 @@ async fn answering_text_on_a_layer_3_link_takes_the_link_as_it_is() {
     let bound = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
     let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
     let (attachment, session) = session::attach();
-    let up = session::Established::Ax25(session::Effective {
-        modulus: Modulus::Mod8,
-        window: 4,
-        n1: 256,
-        compression: false,
-        largest_packet: 256,
-        segments: true,
-    });
+    let up = segmenting_v20();
     let text = Bytes::from_static(b"hello");
     for said in [
         session::Received::Connected(up),
@@ -2386,4 +2351,15 @@ async fn a_client_whose_registration_ends_has_its_circuits_disconnected_in_order
     assert_eq!(near.reads().await, closed(Cause::Local(Local::OwnerGone)));
     assert_eq!(near.over().await, None);
     assert_eq!(far.reads().await, closed(Cause::Protocol(ax25::Ended::Disconnected)));
+}
+
+fn segmenting_v20() -> session::Established {
+    session::Established::Ax25(session::Effective {
+        modulus: Modulus::Mod8,
+        window: 4,
+        n1: 256,
+        compression: false,
+        largest_packet: 256,
+        segments: true,
+    })
 }

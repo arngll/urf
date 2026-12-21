@@ -2024,9 +2024,8 @@ impl Connected {
         let agreed = peer
             .as_ref()
             .map(|peer| our_xid.negotiate(peer))
-            .filter(|agreed| agreed.modulus() == modulus)
-            .unwrap_or_else(|| NegotiatedParams::defaults_at(modulus));
-        ctx.settle(agreed);
+            .filter(|agreed| agreed.modulus() == modulus);
+        ctx.settle_proposal(agreed, modulus);
         // Applying them replaces the windows, which starts V(S) and
         // V(R) over and drops what is queued.  That is right for a
         // link coming up and wrong for one that is up, in three ways:
@@ -2303,6 +2302,8 @@ pub struct LinkContext {
     pub(crate) version: Version,
     pub(crate) call: Option<CallTries>,
     pub(crate) least_receive_limit: u16,
+    pub(crate) negotiated: bool,
+    pub(crate) segment_unnegotiated: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2343,7 +2344,19 @@ impl LinkContext {
             version: Version::Auto,
             call: None,
             least_receive_limit: super::xid::LEAST_RECEIVE_LIMIT,
+            negotiated: false,
+            segment_unnegotiated: false,
         }
+    }
+
+    #[must_use]
+    pub fn with_segment_unnegotiated(mut self, segment_unnegotiated: bool) -> Self {
+        self.segment_unnegotiated = segment_unnegotiated;
+        self
+    }
+
+    pub fn segments(&self) -> bool {
+        self.negotiated || self.segment_unnegotiated
     }
 
     #[must_use]
@@ -2375,6 +2388,7 @@ impl LinkContext {
     /// The link starts over at `modulus` from what the port gave it.
     pub(crate) fn start_over(&mut self, modulus: Modulus) {
         self.params = self.configured.at(modulus);
+        self.negotiated = false;
         self.retime();
     }
 
@@ -2384,6 +2398,18 @@ impl LinkContext {
     pub(crate) fn settle(&mut self, agreed: NegotiatedParams) {
         self.params = self.params.settled(agreed);
         self.retime();
+    }
+
+    pub(crate) fn agree(&mut self, agreed: NegotiatedParams) {
+        self.settle(agreed);
+        self.negotiated = true;
+    }
+
+    pub(crate) fn settle_proposal(&mut self, agreed: Option<NegotiatedParams>, modulus: Modulus) {
+        match agreed {
+            Some(agreed) => self.agree(agreed),
+            None => self.settle(NegotiatedParams::defaults_at(modulus)),
+        }
     }
 
     pub fn ask(&mut self, asked: impl Fn(NegotiatedParams) -> NegotiatedParams) {
@@ -2691,7 +2717,7 @@ impl Disconnected {
         let peer = super::xid::XidParams::parse(frame.info()).ok();
         let said = match &peer {
             Some(peer) => {
-                ctx.settle(ours.negotiate(peer));
+                ctx.agree(ours.negotiate(peer));
                 super::xid::XidParams::from_params(&ctx.params)
             }
             // Nothing was offered, so no compression is accepted.
@@ -2961,7 +2987,7 @@ impl XidSent {
             // default set is what a station uses when it does not.
             return no_negotiation(ctx);
         };
-        ctx.settle(ours.negotiate(&peer));
+        ctx.agree(ours.negotiate(&peer));
         let told = |effects: Effects| Effects { indications: doubted(&peer), ..effects };
         match ctx.params.modulus() {
             Modulus::Mod128 => {

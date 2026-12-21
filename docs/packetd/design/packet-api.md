@@ -791,8 +791,9 @@ own.  (PK1, PK2)
 
 Each circuit reports the largest packet it will take as one write.  On an
 AX.25 link without segmentation, that is the largest information field
-the link allows, N1, but for a circuit under a PID its endpoint lists,
-which is segmented on any link.  A larger write ends the stream with
+the link allows, N1, whatever the circuit's PID.  A link segments once
+the two stations have agreed to it with XID, or where the neighbor has
+the `segment-unnegotiated` option (see "Neighbors").  A larger write ends the stream with
 `INVALID_ARGUMENT`, and the circuit is then disconnected as it is
 whenever its stream ends.  A packet arrives whole only at a far end that
 reassembles fragments; one that ignores the continuation marking

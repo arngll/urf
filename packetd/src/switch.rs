@@ -630,6 +630,7 @@ pub(crate) struct LinkParams {
     pub(crate) call_tries: Option<std::num::NonZeroU8>,
     pub(crate) paclen: Option<NonZeroU16>,
     pub(crate) least_receive_limit: u16,
+    pub(crate) segment_unnegotiated: bool,
 }
 
 pub(crate) fn tuned(params: NegotiatedParams, settings: &[Setting]) -> NegotiatedParams {
@@ -694,7 +695,8 @@ impl LinkParams {
         let ctx = LinkContext::new(key.local, key.remote, self.params, self.baud_rate)
             .with_version(self.version)
             .with_call_tries(self.call_tries)
-            .with_least_receive_limit(self.least_receive_limit);
+            .with_least_receive_limit(self.least_receive_limit)
+            .with_segment_unnegotiated(self.segment_unnegotiated);
         let ctx = match self.frame_lifetime {
             Some(lifetime) => ctx.with_frame_lifetime(lifetime),
             None => ctx,
@@ -1961,6 +1963,7 @@ impl Handle {
             call_tries: None,
             paclen: None,
             least_receive_limit: mac.least_receive_limit(key.remote),
+            segment_unnegotiated: mac.segments_unnegotiated(key.remote),
         }
     }
 

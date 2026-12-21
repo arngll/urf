@@ -591,8 +591,10 @@ mod tests;
 fn largest_packet(pid: ax25::ClientPid, up: &session::Effective) -> u32 {
     let largest = if pid == ax25::ClientPid::TEXT {
         up.largest_packet
-    } else {
+    } else if up.segments {
         SegmentSession::largest_unit(up.n1)
+    } else {
+        usize::from(up.n1)
     };
     u32::try_from(largest).unwrap_or(u32::MAX)
 }

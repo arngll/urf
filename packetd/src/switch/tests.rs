@@ -294,6 +294,7 @@ fn test_link_params() -> LinkParams {
         call_tries: None,
         paclen: None,
         least_receive_limit: 256,
+        segment_unnegotiated: false,
     }
 }
 

@@ -114,10 +114,9 @@ neighbor "KZ2Y-5" {
 
 This is the design, and urf-ln5.24 is the work to build it.  packetd
 reads every option from the identity file, `packetctl` and packet.v1,
-and acts on `long-info-fields` (R1).  packetd segments on links where
-it has negotiated nothing (R2) and accepts a ROSE DATA packet of any
-length (R3) for every station, and does not carry INTERRUPT packets at
-all (R6).  lsockemud loses the datagram socket's first octet (A1) and
+and acts on `long-info-fields` (R1) and `segment-unnegotiated` (R2).
+packetd accepts a ROSE DATA packet of any length (R3) for every
+station, and does not carry INTERRUPT packets at all (R6).  lsockemud loses the datagram socket's first octet (A1) and
 sends each ROSE message as one packet (R3) for every program.  Each
 entry's last paragraph says what is true today.
 
@@ -158,7 +157,7 @@ reproduced here.
 | # | What the kernel does | Measured against | What urf does |
 |---|---|---|---|
 | R1 | ROSE sends AX.25 information fields of up to 260 octets when N1 is 256 | AX.25 6.7.2.1, 4.3.3.7 | packetd accepts 260 from a neighbor with `long-info-fields` |
-| R2 | AX.25 segments without negotiating, and for ROSE into pieces longer than N1 | AX.25 6.6, C6 | packetd reassembles segments on any link |
+| R2 | AX.25 segments without negotiating, and for ROSE into pieces longer than N1 | AX.25 6.6, C6 | packetd segments and reassembles only where an XID exchange agreed to it, or toward a neighbor with `segment-unnegotiated` |
 | R3 | ROSE sends each write as one DATA packet of any length and never sets the M bit | X.25 4.3.2, 4.3.4 | packetd accepts a DATA packet of any length and can send one packet per message (urf-ln5.19.3) |
 | R4 | ROSE ignores the M bit on packets it receives | X.25 4.3.4, 4.3.5 | As R3 |
 | R5 | Mainline only: ROSE drops an out-of-sequence DATA packet without resetting | X.25 4.4.1.3 | Nothing needed |
@@ -291,12 +290,19 @@ know.  A
 station with a reassembler that enforces N1 rejects the segments, with
 the result described in R1.
 
-**packetd.**  packetd reassembles PID 0x08 segments on links of either
-version.  It also segments its own layer 3 traffic on version 2.0
-links, as Linux does, because the alternative is to cut one ROSE or
-NET/ROM packet into several I frames that the far end reads as several
-packets.  The segment length on reception falls under the limit in
-R1.
+**packetd.**  packetd segments and reassembles only on a link that has
+agreed to it, one whose XID exchange was completed in either direction
+(6.3.2, 6.6).  On a link made with SABM, or with SABME and no XID, text
+goes in plain I frames, a client's write longer than N1 is refused, a
+layer 3 packet longer than N1 is not sent, and an I frame with PID 0x08
+is not reassembled but handled as one whose PID nothing takes.
+
+With the `segment-unnegotiated` option on a neighbor, packetd segments
+its own layer 3 traffic and a client's packets on that neighbor's links,
+and reassembles segments from it, as Linux does, because the
+alternative is to cut one ROSE or NET/ROM packet into several I frames
+that the far end reads as several packets.  The segment length on
+reception falls under the limit in R1.
 
 **To reproduce.**  As for R1, but `write` 700 octets.  The monitor shows
 three I frames with PID 0x08, the first two with information fields of

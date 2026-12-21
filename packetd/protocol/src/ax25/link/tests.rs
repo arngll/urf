@@ -4085,8 +4085,8 @@ fn a_link_our_xid_was_answered_for_segments() {
 #[test]
 fn a_link_that_answered_the_peers_xid_segments() {
     let mut ctx = link_context();
-    let (link, _) =
-        Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(peers_xid(&ctx)));
+    let xid = peers_xid(&ctx);
+    let (link, _) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(xid));
     assert!(matches!(link, Link::XidAnswered(_)), "{link}");
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
     assert!(matches!(link, Link::Connected(_)), "{link}");
@@ -4121,7 +4121,7 @@ fn a_link_that_answered_a_sabm_does_not_segment() {
 
 #[test]
 fn a_link_that_answered_a_sabm_segments_when_its_neighbor_has_segment_unnegotiated() {
-    let mut ctx = link_context().with_segment_unnegotiated();
+    let mut ctx = link_context().with_segment_unnegotiated(true);
     let (link, _) =
         Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(sabm_command()));
     assert!(matches!(link, Link::Connected(_)), "{link}");
@@ -4142,7 +4142,8 @@ fn a_link_the_peer_resets_with_sabm_no_longer_segments() {
 fn a_link_up_without_xid_segments_once_it_answers_the_peers_xid() {
     let mut ctx = link_context();
     let link = connected_link(&mut ctx);
-    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(peers_xid(&ctx)));
+    let xid = peers_xid(&ctx);
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(xid));
     assert!(matches!(link, Link::Connected(_)), "{link}");
     assert!(ctx.segments());
 }

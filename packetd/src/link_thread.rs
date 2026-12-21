@@ -192,6 +192,14 @@ struct Held {
     pieces: VecDeque<(Pid, Bytes)>,
 }
 
+#[derive(Debug, thiserror::Error)]
+enum Uncut {
+    #[error(transparent)]
+    Segmenter(#[from] segment::Error),
+    #[error("{len} octets is longer than the {n1} of an I field on a link that does not segment")]
+    LongerThanN1 { len: usize, n1: u16 },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Writer {
     Text,
@@ -999,11 +1007,11 @@ impl LinkThread {
         }
     }
 
-    fn cut(&self, written: &Written) -> Result<VecDeque<(Pid, Bytes)>, segment::Error> {
+    fn cut(&self, written: &Written) -> Result<VecDeque<(Pid, Bytes)>, Uncut> {
         let (pid, data) = (written.pid, written.data.clone());
-        // Compressed if agreed, then cut to the I-field: segments at
-        // v2.2, under a client's PID or for layer 3, plain pieces
-        // otherwise at v2.0.
+        // Compressed if agreed, then cut to the I-field: segments where
+        // the link segments, at v2.2 or under a client's PID or for
+        // layer 3, plain pieces otherwise.
         let n1 = self.ctx.max_info_len();
         let longest = written.paclen.map_or(n1, |paclen| paclen.get().min(n1));
         let (pid, data) = if self.ctx.compression() {
@@ -1011,17 +1019,35 @@ impl LinkThread {
         } else {
             (pid, data)
         };
-        match (self.ctx.modulus(), written.by) {
-            (Modulus::Mod128, _) | (Modulus::Mod8, Writer::Client(_) | Writer::Layer3(_)) => {
-                let shortest = u16::try_from(SegmentSession::shortest_piece(data.len()));
-                let longest = longest.max(shortest.unwrap_or(n1)).min(n1);
-                self.segments.segment_outbound(pid, &data, longest).map(VecDeque::from)
-            }
-            (Modulus::Mod8, Writer::Text) => Ok(data
+        if self.cuts_plainly(written.by) {
+            return Ok(data
                 .chunks(usize::from(longest))
                 .map(|piece| (pid, data.slice_ref(piece)))
-                .collect()),
+                .collect());
         }
+        self.segmented(pid, data, longest)
+    }
+
+    fn cuts_plainly(&self, by: Writer) -> bool {
+        by == Writer::Text && (self.ctx.modulus() == Modulus::Mod8 || !self.ctx.segments())
+    }
+
+    fn segmented(
+        &self,
+        pid: Pid,
+        data: Bytes,
+        longest: u16,
+    ) -> Result<VecDeque<(Pid, Bytes)>, Uncut> {
+        let n1 = self.ctx.max_info_len();
+        if self.ctx.segments() {
+            let shortest = u16::try_from(SegmentSession::shortest_piece(data.len()));
+            let longest = longest.max(shortest.unwrap_or(n1)).min(n1);
+            return Ok(self.segments.segment_outbound(pid, &data, longest).map(VecDeque::from)?);
+        }
+        if data.len() > usize::from(n1) {
+            return Err(Uncut::LongerThanN1 { len: data.len(), n1 });
+        }
+        Ok(VecDeque::from([(pid, data)]))
     }
 
     fn next_piece(&mut self) -> Option<(Pid, Bytes)> {
@@ -1033,7 +1059,7 @@ impl LinkThread {
                 Err(e) => {
                     warn!(
                         port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                        error = %e, len = held.written.data.len(), "a write the segmenter cannot cut is dropped"
+                        error = %e, len = held.written.data.len(), "a write the link cannot cut is dropped"
                     );
                     return None;
                 }
@@ -1444,8 +1470,20 @@ impl LinkThread {
         data: Bytes,
         slot: &mut Option<tokio::sync::mpsc::OwnedPermit<session::Received>>,
     ) -> Option<(Pid, Bytes)> {
-        let (pid, data) = self.reassembled(pid, data, slot)?;
+        let (pid, data) = self.reassembled_where_segmenting(pid, data, slot)?;
         self.decompressed(pid, data, slot)
+    }
+
+    fn reassembled_where_segmenting(
+        &mut self,
+        pid: Pid,
+        data: Bytes,
+        slot: &mut Option<tokio::sync::mpsc::OwnedPermit<session::Received>>,
+    ) -> Option<(Pid, Bytes)> {
+        if !self.ctx.segments() {
+            return Some((pid, data));
+        }
+        self.reassembled(pid, data, slot)
     }
 
     /// A frame with its segments put back together, or `None` while
@@ -1778,15 +1816,17 @@ impl LinkThread {
     fn effective(&self) -> session::Effective {
         let modulus = self.ctx.modulus();
         let n1 = self.ctx.max_info_len();
+        let segments = self.ctx.segments();
         session::Effective {
             modulus,
             window: self.link.window(&self.ctx),
             n1,
             compression: self.ctx.compression(),
-            largest_packet: match modulus {
-                Modulus::Mod8 => usize::from(n1),
-                Modulus::Mod128 => SegmentSession::largest_unit(n1),
+            largest_packet: match (modulus, segments) {
+                (Modulus::Mod128, true) => SegmentSession::largest_unit(n1),
+                (Modulus::Mod8, _) | (Modulus::Mod128, false) => usize::from(n1),
             },
+            segments,
         }
     }
 

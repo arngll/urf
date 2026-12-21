@@ -417,6 +417,11 @@ impl Mac {
         }
     }
 
+    pub(crate) fn segments_unnegotiated(&self, neighbor: station::Id) -> bool {
+        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        neighbors.get(&neighbor).is_some_and(|known| known.has(Workaround::SegmentUnnegotiated))
+    }
+
     pub(crate) fn path_to(&self, neighbor: station::Id) -> Path {
         let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         neighbors.get(&neighbor).map_or(Path::DIRECT, |known| known.via.clone())
