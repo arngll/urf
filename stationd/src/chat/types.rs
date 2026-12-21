@@ -281,3 +281,6 @@ impl From<&User> for Joined {
         Self { name: user.name.clone(), qth: user.qth.clone(), topic: user.topic.clone() }
     }
 }
+
+#[cfg(test)]
+mod tests;
