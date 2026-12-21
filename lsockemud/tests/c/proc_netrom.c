@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <netax25/ax25.h>
 #include <netax25/nrconfig.h>
@@ -70,6 +71,7 @@ int main(void)
 	struct full_sockaddr_ax25 remote = { .fsa_ax25 = { .sax25_family = AF_NETROM } };
 	struct proc_nr_neigh *neighbors;
 	struct proc_nr_nodes *nodes;
+	struct stat status;
 	int fd;
 
 	printf("nr_config_load_ports=%d\n", nr_config_load_ports());
@@ -79,6 +81,8 @@ int main(void)
 	checked("bind", bind(fd, (const struct sockaddr *)&local, sizeof local));
 	checked("connect", connect(fd, (const struct sockaddr *)&remote, sizeof remote));
 
+	checked("fstat", fstat(fd, &status));
+	printf("inode=%lu\n", (unsigned long)status.st_ino);
 	file("/proc/net/nr");
 	sockets();
 	file("/proc/net/nr_neigh");

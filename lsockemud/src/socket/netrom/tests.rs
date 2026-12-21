@@ -22,7 +22,7 @@ use super::*;
 use crate::config::Config;
 use crate::linux::proc::NeighborNumbers;
 use crate::names::Protocol as _;
-use crate::pair::Cookie;
+use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::Ask;
 use crate::socket::Seqpacket as _;
@@ -678,7 +678,8 @@ fn a_name_is_shown_with_its_alias() {
 }
 
 fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Netrom>>) -> Option<String> {
-    socket.line(Cookie::new(0x2a), status, &interfaces(), &NeighborNumbers::default())
+    let numbers = NeighborNumbers::default();
+    socket.line(Cookie::new(0x2a), Inode::new(4711), status, &interfaces(), &numbers)
 }
 
 fn circuit_status() -> CircuitStatus<Netrom> {
@@ -713,7 +714,7 @@ fn a_netrom_socket_not_bound_has_no_line_even_listening() {
 #[test]
 fn a_bound_netrom_socket_has_its_user_and_interface_with_no_destination_in_the_state_disconnected()
 {
-    let expected = "KZ2X-2    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n";
+    let expected = "KZ2X-2    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n";
     assert_eq!(line_of(&bound(), None).as_deref(), Some(expected));
     let mut listener = bound();
     listening(&mut listener, 5);
@@ -722,7 +723,7 @@ fn a_bound_netrom_socket_has_its_user_and_interface_with_no_destination_in_the_s
     let bind = bind(short(KZ2X_2));
     let decided = decide_for(&mut associated, bind, Some(id("KZ2X-3")), Privilege::Unprivileged);
     assert_eq!(decided, done(&[]));
-    let expected = "KZ2X-3    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n";
+    let expected = "KZ2X-3    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n";
     assert_eq!(line_of(&associated, None).as_deref(), Some(expected));
 }
 
@@ -733,7 +734,7 @@ fn a_netrom_socket_placing_a_call_has_the_node_called_and_its_options_awaiting_c
         assert_eq!(decide(&mut socket, setsockopt(name, value)), done(&[]));
     }
     decide(&mut socket, connect_nonblocking(short(G4KLX)));
-    let expected = "KZ2X-2    G4KLX-0   KZ2X-2    nr0  00/00 00/00  1   0   0   0   0/030  0/05   0/180   0/000  0/05   4     0     0 0\n";
+    let expected = "KZ2X-2    G4KLX-0   KZ2X-2    nr0  00/00 00/00  1   0   0   0   0/030  0/05   0/180   0/000  0/05   4     0     0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
 }
 
@@ -741,9 +742,9 @@ fn a_netrom_socket_placing_a_call_has_the_node_called_and_its_options_awaiting_c
 fn a_connected_netrom_socket_has_its_circuits_window_and_unsent_from_its_status_or_else_the_default()
  {
     let socket = connected();
-    let expected = "KZ2X-2    G4KLX-0   KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  0/05   0/180   0/000  0/03   7   100     0 0\n";
+    let expected = "KZ2X-2    G4KLX-0   KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  0/05   0/180   0/000  0/03   7   100     0 4711\n";
     assert_eq!(line_of(&socket, Some(&circuit_status())).as_deref(), Some(expected));
-    let expected = "KZ2X-2    G4KLX-0   KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n";
+    let expected = "KZ2X-2    G4KLX-0   KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
 }
 
@@ -754,11 +755,11 @@ fn a_netrom_socket_made_for_a_call_has_the_callers_user_and_node_and_the_listene
         assert_eq!(decide(&mut listener, setsockopt(name, value)), done(&[]));
     }
     assert_eq!(decide(&mut listener, setsockopt(NETROM_IDLE, 15)), done(&[]));
-    let expected = "KZ2X-2    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/045  0/02   0/090   0/015  0/07   4     0     0 0\n";
+    let expected = "KZ2X-2    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/045  0/02   0/090   0/015  0/07   4     0     0 4711\n";
     assert_eq!(line_of(&listener, None).as_deref(), Some(expected));
     listening(&mut listener, 5);
     let Answer { socket, .. } = answered(&listener, 0);
-    let expected = "N0CALL-7  G4KLX-0   KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/045  0/02   0/090   0/015  0/07   4     0     0 0\n";
+    let expected = "N0CALL-7  G4KLX-0   KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/045  0/02   0/090   0/015  0/07   4     0     0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
 }
 

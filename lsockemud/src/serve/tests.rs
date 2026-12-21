@@ -1933,6 +1933,10 @@ async fn an_ioctl_on_an_ax25_socket_other_than_siocax25getinfo_is_einval() {
     }
 }
 
+fn inode(socket: &OwnedFd) -> u64 {
+    rustix::fs::fstat(socket).unwrap().st_ino
+}
+
 mod control;
 mod datagrams;
 mod digipeater;

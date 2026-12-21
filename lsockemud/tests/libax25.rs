@@ -198,19 +198,19 @@ fn read_proc_ax25_and_find_link_read_a_circuit_through_a_digipeater_and_a_listen
         "t1timer=0 t1=16 t2timer=0 t2=3 t3timer=0 t3=768 idletimer=0 idle=0 n2count=0 n2=10";
     let circuit = format!(
         "magic=circuit dev=ax0 src_addr=KZ2X-1 dest_addr=KZ2Y-0 ndigi=1 digi_addr[0]=RELAY-0 \
-         st=3 vs=0 vr=0 va=0 {common} rtt=5 window=7 paclen=256 sndq=0 rcvq=0 inode=0"
+         st=3 vs=0 vr=0 va=0 {common} rtt=5 window=7 paclen=256 sndq=0 rcvq=0 inode=circuit"
     );
     let listener = format!(
         "magic=listener dev=ax0 src_addr=KZ2X-1 dest_addr=* ndigi=0 st=0 vs=0 vr=0 va=0 \
-         {common} rtt=5 window=2 paclen=256 sndq=0 rcvq=0 inode=0"
+         {common} rtt=5 window=2 paclen=256 sndq=0 rcvq=0 inode=listener"
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         format!(
             "/proc/net/ax25 magic=circuit ax0 KZ2X-1 KZ2Y-0,RELAY-0 3 0 0 0 0 10 0 3 0 300 0 0 0 \
-             10 5 7 256 0 0 0\n\
+             10 5 7 256 0 0 inode=circuit\n\
              /proc/net/ax25 magic=listener ax0 KZ2X-1 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 \
-             0 0 0\n\
+             0 0 inode=listener\n\
              read_proc_ax25 {listener}\n\
              read_proc_ax25 {circuit}\n\
              find_link(KZ2X-1, KZ2Y-0, ax0) {circuit}\n\
@@ -315,6 +315,11 @@ async fn printed_line(stdout: &mut BufReader<tokio::process::ChildStdout>) -> St
     line
 }
 
+fn inode_printed(printed: &str) -> u64 {
+    let inode = printed.lines().find_map(|line| line.strip_prefix("inode="));
+    inode.expect("the program prints its socket's inode").parse().unwrap()
+}
+
 #[test]
 #[ignore = "builds libax25: tools/interop.sh"]
 fn libax25s_rose_readers_read_lsockemuds_rose_files_with_a_call_up() {
@@ -330,13 +335,16 @@ fn libax25s_rose_readers_read_lsockemuds_rose_files_with_a_call_up() {
         .expect("the call is cleared")
         .unwrap();
     let lci = far_end.caller.lci;
+    let printed = String::from_utf8(output.stdout).unwrap();
+    let inode = inode_printed(&printed);
     assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
+        printed,
         format!(
-            "/proc/net/rose: dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   \
+            "inode={inode}\n\
+             /proc/net/rose: dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   \
              t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n\
              /proc/net/rose: 3100765432 KZ2Y-9    3100123456 KZ2X-7    rose0 {lci:03X} 00001  3  0  \
-             0  0   0 200 180 180   5   0/000     0     0 0\n\
+             0  0   0 200 180 180   5   0/000     0     0 {inode}\n\
              read_proc_rs dest_addr=3100765432 dest_call=KZ2Y-9 src_addr=3100123456 \
              src_call=KZ2X-7 dev=rose0 lci={lci:03X} neigh=1 st=3 vs=0 vr=0 va=0 t=0 t1=200 t2=180 \
              t3=180 hb=5 sndq=0 rcvq=0\n\
@@ -397,17 +405,20 @@ fn libax25s_netrom_readers_read_lsockemuds_netrom_files_with_a_circuit_up() {
                      addr2=0 qual3=0 obs3=0 addr3=0";
     let kz2z_node = "call=KZ2Z-0 alias=KZZNOD w=1 n=2 qual1=200 obs1=6 addr1=2 qual2=140 obs2=6 \
                      addr2=1 qual3=0 obs3=0 addr3=0";
+    let printed = String::from_utf8(output.stdout).unwrap();
+    let inode = inode_printed(&printed);
     assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
+        printed,
         format!(
             "nr_config_load_ports=1\n\
+             inode={inode}\n\
              /proc/net/nr: user_addr dest_node src_node  dev    my  your  st  vs  vr  va    t1     \
              t2     t4      idle   n2  wnd Snd-Q Rcv-Q inode\n\
              /proc/net/nr: KZ2X-2    KZ2Y-0    KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  \
-             0/05   0/180   0/000  0/03   4     0     0 0\n\
+             0/05   0/180   0/000  0/03   4     0     0 {inode}\n\
              read_proc_nr user_addr=KZ2X-2 dest_node=KZ2Y-0 src_node=KZ2X-2 dev=nr0 \
              my_circuit=00/00 ur_circuit=00/00 st=3 vs=0 vr=0 va=0 {timers} n2count=0 n2=3 \
-             window=4 sndq=0 rcvq=0 inode=0\n\
+             window=4 sndq=0 rcvq=0 inode={inode}\n\
              /proc/net/nr_neigh: addr  callsign  dev  qual lock count failed digipeaters\n\
              /proc/net/nr_neigh: 00001 KZ2Y-0    ax0   200    0     2      0\n\
              /proc/net/nr_neigh: 00002 KZ2Z-0    ax0   200    0     1      0\n\

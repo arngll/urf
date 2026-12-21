@@ -12,7 +12,7 @@ use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 use super::*;
 use crate::config;
 use crate::names::Take;
-use crate::pair::Cookie;
+use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::Privilege;
 use crate::socket::ax25::{Hold, Port, Ports};
@@ -584,18 +584,22 @@ fn siocax25getuid_asks_for_the_uid_of_the_address_and_the_other_uid_ioctls_are_e
 
 #[test]
 fn an_unbound_datagram_socket_has_no_line() {
-    assert_eq!(dgram().line(Cookie::new(7)), None);
+    assert_eq!(dgram().line(Cookie::new(7), Inode::new(4711)), None);
 }
 
 #[test]
 fn a_bound_datagram_or_raw_socket_has_its_address_and_its_peer_once_connected_in_the_state_disconnected()
  {
-    let on_port = "0000000000000007 ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
-    assert_eq!(on_vhf(dgram()).line(Cookie::new(7)).as_deref(), Some(on_port));
-    let peer = "0000000000000007 ax0 KZ2X-7 N0CALL-0,G4KLX-0 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
-    assert_eq!(connected(raw(0xf0)).line(Cookie::new(7)).as_deref(), Some(peer));
-    let every = "0000000000000007 ??? KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
-    assert_eq!(bound(dgram(), Ports::Every).line(Cookie::new(7)).as_deref(), Some(every));
+    let on_port =
+        "0000000000000007 ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
+    assert_eq!(on_vhf(dgram()).line(Cookie::new(7), Inode::new(4711)).as_deref(), Some(on_port));
+    let peer = "0000000000000007 ax0 KZ2X-7 N0CALL-0,G4KLX-0 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
+    assert_eq!(connected(raw(0xf0)).line(Cookie::new(7), Inode::new(4711)).as_deref(), Some(peer));
+    let every = "0000000000000007 ??? KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
+    assert_eq!(
+        bound(dgram(), Ports::Every).line(Cookie::new(7), Inode::new(4711)).as_deref(),
+        Some(every)
+    );
 }
 
 #[test]
@@ -603,8 +607,9 @@ fn a_datagram_socket_line_has_the_options_set_on_it() {
     let mut socket = on_vhf(dgram());
     assert_eq!(decide(&mut socket, setsockopt(AX25_WINDOW, 5)), done(&[]));
     assert_eq!(decide(&mut socket, setsockopt(2, 7)), done(&[]));
-    let expected = "0000000000000007 ax0 KZ2X-7 * 0 0 0 0 0 7 0 3 0 300 0 0 0 10 3 5 256 0 0 0\n";
-    assert_eq!(socket.line(Cookie::new(7)).as_deref(), Some(expected));
+    let expected =
+        "0000000000000007 ax0 KZ2X-7 * 0 0 0 0 0 7 0 3 0 300 0 0 0 10 3 5 256 0 0 4711\n";
+    assert_eq!(socket.line(Cookie::new(7), Inode::new(4711)).as_deref(), Some(expected));
 }
 
 fn routes(port: [u8; 7], destination: [u8; 7]) -> Vec<u8> {

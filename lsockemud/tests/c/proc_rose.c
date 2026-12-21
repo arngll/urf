@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <netax25/ax25.h>
 #include <netrose/rose.h>
@@ -86,12 +87,15 @@ int main(void)
 		.srose_family = AF_ROSE,
 		.srose_addr = { { 0x31, 0x00, 0x76, 0x54, 0x32 } },
 	};
+	struct stat status;
 	int fd = checked("socket", socket(AF_ROSE, SOCK_SEQPACKET, 0));
 
 	encode(&local.srose_call, "KZ2X", 7);
 	encode(&remote.srose_call, "KZ2Y", 9);
 	checked("bind", bind(fd, (const struct sockaddr *)&local, sizeof local));
 	checked("connect", connect(fd, (const struct sockaddr *)&remote, sizeof remote));
+	checked("fstat", fstat(fd, &status));
+	printf("inode=%lu\n", (unsigned long)status.st_ino);
 	file("/proc/net/rose");
 	sockets();
 	file("/proc/net/rose_neigh");

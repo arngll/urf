@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <netax25/ax25.h>
 #include <netax25/procutils.h>
@@ -12,6 +13,8 @@
 
 static unsigned long long listener_cookie;
 static unsigned long long circuit_cookie;
+static unsigned long listener_inode;
+static unsigned long circuit_inode;
 
 static unsigned long long cookie(int fd)
 {
@@ -20,6 +23,14 @@ static unsigned long long cookie(int fd)
 
 	checked("getsockopt", getsockopt(fd, SOL_SOCKET, SO_COOKIE, &number, &length));
 	return number;
+}
+
+static unsigned long inode(int fd)
+{
+	struct stat status;
+
+	checked("fstat", fstat(fd, &status));
+	return status.st_ino;
 }
 
 static int bound(void)
@@ -42,10 +53,21 @@ static void magic(unsigned long number)
 		printf(" magic=%lx", number);
 }
 
+static void owner(unsigned long number)
+{
+	if (number == listener_inode)
+		printf("inode=listener\n");
+	else if (number == circuit_inode)
+		printf("inode=circuit\n");
+	else
+		printf("inode=%lu\n", number);
+}
+
 static void file(void)
 {
 	char line[512];
 	char *rest;
+	char *last;
 	FILE *stream = fopen("/proc/net/ax25", "r");
 
 	if (stream == NULL) {
@@ -55,7 +77,9 @@ static void file(void)
 	while (fgets(line, sizeof line, stream) != NULL) {
 		printf("/proc/net/ax25");
 		magic(strtoul(line, &rest, 16));
-		printf("%s", rest);
+		last = strrchr(rest, ' ') + 1;
+		printf("%.*s", (int)(last - rest), rest);
+		owner(strtoul(last, NULL, 10));
 	}
 	fclose(stream);
 }
@@ -73,8 +97,9 @@ static void entry(const char *label, const struct proc_ax25 *ap)
 	    ap->t2timer, ap->t2, ap->t3timer, ap->t3);
 	printf(" idletimer=%lu idle=%lu n2count=%u n2=%u rtt=%lu", ap->idletimer, ap->idle,
 	    ap->n2count, ap->n2, ap->rtt);
-	printf(" window=%u paclen=%u sndq=%u rcvq=%u inode=%lu\n", ap->window, ap->paclen,
-	    ap->sndq, ap->rcvq, ap->inode);
+	printf(" window=%u paclen=%u sndq=%u rcvq=%u ", ap->window, ap->paclen, ap->sndq,
+	    ap->rcvq);
+	owner(ap->inode);
 }
 
 int main(void)
@@ -91,6 +116,8 @@ int main(void)
 	checked("connect", connect(circuit, (const struct sockaddr *)&remote, sizeof remote));
 	listener_cookie = cookie(listener);
 	circuit_cookie = cookie(circuit);
+	listener_inode = inode(listener);
+	circuit_inode = inode(circuit);
 
 	file();
 	list = read_proc_ax25();

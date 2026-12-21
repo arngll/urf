@@ -60,12 +60,15 @@ async fn proc_net_ax25_has_a_line_for_each_bound_ax25_socket_newest_first() {
     let (_netrom, _) = lsockemud.made(AF_NETROM, SOCK_SEQPACKET, 0).await;
     let (_monitor, _) = lsockemud.made(AF_PACKET, SOCK_PACKET, ETH_P_AX25).await;
     let expected = format!(
-        "{:016x} ??? KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n\
-         {:016x} ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n\
-         {:016x} ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 2 4 256 300 0 0\n",
+        "{:016x} ??? KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 {}\n\
+         {:016x} ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 {}\n\
+         {:016x} ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 2 4 256 300 0 {}\n",
         cookie(&datagram),
+        inode(&datagram),
         cookie(&listener),
+        inode(&listener),
         cookie(&connected),
+        inode(&connected),
     );
     assert_eq!(lsockemud.file(b"/proc/net/ax25").await, expected);
 }
@@ -78,8 +81,9 @@ async fn a_socket_closed_has_no_line_in_proc_net_ax25() {
     let mut live = lsockemud.table.live();
     forgotten(&mut live, closing).await;
     let expected = format!(
-        "{:016x} ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n",
-        cookie(&kept)
+        "{:016x} ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 {}\n",
+        cookie(&kept),
+        inode(&kept),
     );
     assert_eq!(lsockemud.file(b"/proc/net/ax25").await, expected);
 }

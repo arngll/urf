@@ -245,12 +245,14 @@ fn listening_on_ax0() -> Ax25Socket<'static> {
         iamdigi: Iamdigi::Off,
         info: info(DataLink::Disconnected),
         round_trip: 5,
+        inode: 4711,
     }
 }
 
 #[test]
 fn an_ax25_socket_not_connected_is_its_cookie_interface_and_address_with_no_destination() {
-    let expected = "000000000000002a ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
+    let expected =
+        "000000000000002a ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
     assert_eq!(listening_on_ax0().line(), expected);
 }
 
@@ -277,8 +279,9 @@ fn a_connected_ax25_socket_names_its_destination_and_digipeaters_and_its_circuit
             window: 7,
         },
         round_trip: 3,
+        inode: 4711,
     };
-    let expected = "0000001f00000001 ax1 KZ2X-8 N0CALL-0,G4KLX-0,RELAY-3 3 0 0 0 0 20 0 2 0 180 0 5 0 4 3 7 128 512 0 0\n";
+    let expected = "0000001f00000001 ax1 KZ2X-8 N0CALL-0,G4KLX-0,RELAY-3 3 0 0 0 0 20 0 2 0 180 0 5 0 4 3 7 128 512 0 4711\n";
     assert_eq!(socket.line(), expected);
 }
 
@@ -293,7 +296,7 @@ fn a_socket_with_ax25_iamdigi_is_starred_and_so_is_each_digipeater_that_has_repe
         info: info(DataLink::Connected),
         ..listening_on_ax0()
     };
-    let expected = "000000000000002a ax0 KZ2X-7* N0CALL-0,KZ2X-2*,KZ2X-1*,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
+    let expected = "000000000000002a ax0 KZ2X-7* N0CALL-0,KZ2X-2*,KZ2X-1*,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
     assert_eq!(socket.line(), expected);
 }
 
@@ -306,7 +309,8 @@ fn an_ax25_socket_bound_on_every_port_has_no_interface() {
         info: info(DataLink::AwaitingConnection),
         ..listening_on_ax0()
     };
-    let expected = "0000000000000003 ??? KZ2X-9 * 1 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
+    let expected =
+        "0000000000000003 ??? KZ2X-9 * 1 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
     assert_eq!(socket.line(), expected);
 }
 
@@ -324,6 +328,7 @@ fn bound_to_nr0() -> NetromSocket<'static> {
         n2: 3,
         window: 4,
         snd_q: 0,
+        inode: 4711,
     }
 }
 
@@ -359,9 +364,9 @@ fn nr_has_its_header_then_a_line_for_each_netrom_socket_with_its_user_destinatio
     let lines = [bound_to_nr0().line(), connected.line(), connecting.line()];
     let expected = [
         NETROM_SOCKETS,
-        "KZ2X-3    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n",
-        "G4KLX-0   N0CALL-0  KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/030  0/03   0/060   0/010  0/05   7  1024     0 0\n",
-        "KZ2X-2    KZ2Y-0    KZ2X-9    ???  00/00 00/00  1   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n",
+        "KZ2X-3    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n",
+        "G4KLX-0   N0CALL-0  KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/030  0/03   0/060   0/010  0/05   7  1024     0 4711\n",
+        "KZ2X-2    KZ2Y-0    KZ2X-9    ???  00/00 00/00  1   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n",
     ]
     .concat();
     assert_eq!(netrom_sockets(&lines), expected);
@@ -394,6 +399,7 @@ fn listening_on_rose0(source: &rose::Sockaddr) -> RoseSocket<'_> {
         holdback: 5,
         idle: 0,
         snd_q: 0,
+        inode: 4711,
     }
 }
 
@@ -405,7 +411,7 @@ fn rose_with_no_sockets_is_its_header_alone() {
 #[test]
 fn a_listening_rose_socket_has_its_address_callsign_and_interface_and_no_destination_in_state_0() {
     let source = rose0();
-    let expected = "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 0\n";
+    let expected = "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 4711\n";
     assert_eq!(listening_on_rose0(&source).line(), expected);
 }
 
@@ -422,7 +428,7 @@ fn a_rose_socket_placing_a_call_has_the_address_and_callsign_called_and_its_opti
         idle: 10,
         ..listening_on_rose0(&source)
     };
-    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  1  0  0  0   0  30  60  90   9   0/010     0     0 0\n";
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  1  0  0  0   0  30  60  90   9   0/010     0     0 4711\n";
     assert_eq!(connecting.line(), expected);
 }
 
@@ -438,7 +444,7 @@ fn a_connected_rose_socket_has_its_circuits_lci_in_three_hexadecimal_digits_its_
         snd_q: 120,
         ..listening_on_rose0(&source)
     };
-    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 02A 00003  3  0  0  0   0 200 180 180   5   0/000   120     0 0\n";
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 02A 00003  3  0  0  0   0 200 180 180   5   0/000   120     0 4711\n";
     assert_eq!(connected.line(), expected);
 }
 
@@ -450,8 +456,8 @@ fn rose_has_its_header_then_a_line_for_each_rose_socket_and_an_unknown_interface
     let lines = [listening_on_rose0(&source).line(), elsewhere.line()];
     let expected = [
         ROSE_SOCKETS,
-        "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 0\n",
-        "*          *         3100123456 KZ2X-1    ???   000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 0\n",
+        "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 4711\n",
+        "*          *         3100123456 KZ2X-1    ???   000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 4711\n",
     ]
     .concat();
     assert_eq!(rose_sockets(&lines), expected);

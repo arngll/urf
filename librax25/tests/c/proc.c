@@ -4,6 +4,7 @@
 #include <netrose/rose.h>
 #include <stdint.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 
 #include "programs.h"
@@ -16,6 +17,14 @@ static const char *const served[] = {
 	"/proc/net/nr",
 	"/proc/net/rose",
 };
+
+static void inode_of(int fd)
+{
+	struct stat status = { 0 };
+
+	fstat(fd, &status);
+	printf("  inode: %llu\n", (unsigned long long)status.st_ino);
+}
 
 static void cookie_of(int fd)
 {
@@ -33,6 +42,7 @@ static int ax25_bound(const char *call, int ssid)
 
 	OPEN("socket(AF_AX25, SOCK_SEQPACKET, 0)", fd, socket(AF_AX25, SOCK_SEQPACKET, 0));
 	cookie_of(fd);
+	inode_of(fd);
 	CALL("bind", bind(fd, (const struct sockaddr *)&local, sizeof local));
 	return fd;
 }
@@ -43,6 +53,7 @@ static int netrom_bound(void)
 	int fd;
 
 	OPEN("socket(AF_NETROM, SOCK_SEQPACKET, 0)", fd, socket(AF_NETROM, SOCK_SEQPACKET, 0));
+	inode_of(fd);
 	encode(&local.sax25_call, "KZ2X", 2);
 	CALL("bind", bind(fd, (const struct sockaddr *)&local, sizeof local));
 	return fd;
@@ -57,6 +68,7 @@ static int rose_bound(void)
 	int fd;
 
 	OPEN("socket(AF_ROSE, SOCK_SEQPACKET, 0)", fd, socket(AF_ROSE, SOCK_SEQPACKET, 0));
+	inode_of(fd);
 	encode(&local.srose_call, "KZ2X", 9);
 	CALL("bind", bind(fd, (const struct sockaddr *)&local, sizeof local));
 	return fd;

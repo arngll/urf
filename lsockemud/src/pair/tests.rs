@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::io::{Read, Write};
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, AsRawFd};
 use std::time::Duration;
 
 use rax25_wire::{Family, Kind};
@@ -44,6 +44,13 @@ async fn the_cookie_of_a_copy_of_the_programs_end_is_the_pairs() {
     let pair = ax25();
     let copy = pair.program.try_clone().unwrap();
     assert_eq!(Cookie::of(&copy), Ok(pair.cookie));
+}
+
+#[tokio::test]
+async fn a_pairs_inode_is_the_one_proc_shows_for_the_programs_end() {
+    let pair = ax25();
+    let shown = std::fs::read_link(format!("/proc/self/fd/{}", pair.program.as_raw_fd())).unwrap();
+    assert_eq!(shown.to_str(), Some(format!("socket:[{}]", pair.inode.number()).as_str()));
 }
 
 #[tokio::test]

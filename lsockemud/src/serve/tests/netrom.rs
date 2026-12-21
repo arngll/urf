@@ -626,15 +626,22 @@ async fn the_netrom_files_are_enetdown_while_packetd_is_out_of_reach() {
 
 #[tokio::test]
 async fn proc_net_nr_has_its_header_and_a_line_for_each_bound_netrom_socket_newest_first() {
-    let (lsockemud, _recorder, _connected) = on_a_netrom_circuit().await;
-    let _listener = lsockemud.listening_on_nr0(5).await;
+    let (lsockemud, _recorder, connected) = on_a_netrom_circuit().await;
+    let listener = lsockemud.listening_on_nr0(5).await;
     let _unbound = lsockemud.netrom().await;
     let _ax25 = lsockemud.bound_on_vhf().await;
-    let expected = concat!(
+    let expected = [
         "user_addr dest_node src_node  dev    my  your  st  vs  vr  va    t1     t2     t4      idle   n2  wnd Snd-Q Rcv-Q inode\n",
-        "KZ2X-2    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n",
-        "KZ2X-2    N0CALL-0  KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n",
-    );
+        &format!(
+            "KZ2X-2    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 {}\n",
+            inode(&listener)
+        ),
+        &format!(
+            "KZ2X-2    N0CALL-0  KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 {}\n",
+            inode(&connected)
+        ),
+    ]
+    .concat();
     assert_eq!(lsockemud.file(b"/proc/net/nr").await, expected);
 }
 

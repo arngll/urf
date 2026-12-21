@@ -510,8 +510,11 @@ async fn after_the_far_end_clears_siocrsgcause_reads_its_cause_until_the_program
     let sent = rustix::net::send(&socket, b"late\r", SendFlags::NOSIGNAL);
     assert_eq!(sent, Err(rustix::io::Errno::PIPE));
     let header = "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n";
-    let line = "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 0\n";
-    assert_eq!(lsockemud.file(b"/proc/net/rose").await, [header, line].concat());
+    let line = format!(
+        "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 {}\n",
+        inode(&socket)
+    );
+    assert_eq!(lsockemud.file(b"/proc/net/rose").await, [header, &line].concat());
     assert!(live.borrow_and_update().contains(&Cookie::of(&socket).unwrap()));
     forgotten(&mut live, socket).await;
     assert_eq!(lsockemud.file(b"/proc/net/rose").await, header);
@@ -766,16 +769,23 @@ async fn siocrsgl2call_with_packetd_refusing_its_configuration_is_the_errno_of_t
 
 #[tokio::test]
 async fn proc_net_rose_has_its_header_and_a_line_for_each_bound_rose_socket_newest_first() {
-    let (lsockemud, _recorder, _connected) = on_a_rose_circuit().await;
+    let (lsockemud, _recorder, connected) = on_a_rose_circuit().await;
     let listener = lsockemud.listening_on_rose0(5).await;
     assert_eq!(lsockemud.call(&listener, rose_option(ROSE_T1, 30)).await, done(&[]));
     let _unbound = lsockemud.rose().await;
     let _ax25 = lsockemud.bound_on_vhf().await;
-    let expected = concat!(
+    let expected = [
         "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n",
-        "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0  30 180 180   5   0/000     0     0 0\n",
-        "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  3  0  0  0   0 200 180 180   5   0/000     0     0 0\n",
-    );
+        &format!(
+            "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0  30 180 180   5   0/000     0     0 {}\n",
+            inode(&listener)
+        ),
+        &format!(
+            "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  3  0  0  0   0 200 180 180   5   0/000     0     0 {}\n",
+            inode(&connected)
+        ),
+    ]
+    .concat();
     assert_eq!(lsockemud.file(b"/proc/net/rose").await, expected);
 }
 
@@ -857,13 +867,17 @@ async fn proc_net_rose_nodes_and_rose_neigh_are_packetds_rose_routes_and_their_n
 
 #[tokio::test]
 async fn proc_net_rose_names_the_neighbor_a_circuit_runs_through_by_its_number_in_rose_neigh() {
-    let (lsockemud, recorder, _connected) = on_a_rose_circuit().await;
+    let (lsockemud, recorder, connected) = on_a_rose_circuit().await;
     recorder.figures_as(Some(Figures { unsent: 2, ..Figures::default() }));
     recorder.routes_as(rose_routes());
-    let expected = concat!(
+    let expected = [
         "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n",
-        "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 001 00002  3  0  0  0   0 200 180 180   5   0/000     2     0 0\n",
-    );
+        &format!(
+            "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 001 00002  3  0  0  0   0 200 180 180   5   0/000     2     0 {}\n",
+            inode(&connected)
+        ),
+    ]
+    .concat();
     assert_eq!(lsockemud.file(b"/proc/net/rose").await, expected);
 }
 

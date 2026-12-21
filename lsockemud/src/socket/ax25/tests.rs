@@ -19,7 +19,7 @@ use super::*;
 use crate::config;
 use crate::linux::ax25::{Action, Control};
 use crate::linux::proc::NeighborNumbers;
-use crate::pair::Cookie;
+use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::Controlled;
 use crate::socket::Seqpacket as _;
@@ -1171,7 +1171,7 @@ fn cookie() -> Cookie {
 }
 
 fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Ax25>>) -> Option<String> {
-    socket.line(cookie(), status, &interfaces(), &NeighborNumbers::default())
+    socket.line(cookie(), Inode::new(4711), status, &interfaces(), &NeighborNumbers::default())
 }
 
 #[test]
@@ -1181,7 +1181,8 @@ fn an_unbound_ax25_socket_has_no_line() {
 
 #[test]
 fn a_bound_or_listening_ax25_socket_has_its_address_on_its_interface_in_the_state_disconnected() {
-    let expected = "000000000000002a ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
+    let expected =
+        "000000000000002a ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
     for socket in [bound_on_vhf(), listening(Ports::One(vhf()), 5)] {
         assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
     }
@@ -1189,7 +1190,8 @@ fn a_bound_or_listening_ax25_socket_has_its_address_on_its_interface_in_the_stat
 
 #[test]
 fn an_ax25_socket_bound_on_every_port_has_no_interface() {
-    let expected = "000000000000002a ??? KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
+    let expected =
+        "000000000000002a ??? KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
     assert_eq!(line_of(&listening(Ports::Every, 5), None).as_deref(), Some(expected));
 }
 
@@ -1198,7 +1200,7 @@ fn an_ax25_socket_placing_a_call_has_its_destination_and_options_in_the_state_aw
 {
     let mut socket = with_options_set(bound_on_vhf());
     decide(&mut socket, connect_nonblocking(to_n0call()));
-    let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 1 0 0 0 0 5 0 3 0 300 0 2 0 12 2 2 200 0 0 0\n";
+    let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 1 0 0 0 0 5 0 3 0 300 0 2 0 12 2 2 200 0 0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
 }
 
@@ -1208,17 +1210,17 @@ fn a_connected_ax25_socket_has_its_circuits_window_paclen_unsent_and_round_trip_
     decide(&mut socket, connect(to_n0call()));
     socket.connected();
     let mut status = circuit_status();
-    let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 5 0 3 0 300 0 2 0 12 2 4 128 9 0 0\n";
+    let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 5 0 3 0 300 0 2 0 12 2 4 128 9 0 4711\n";
     assert_eq!(line_of(&socket, Some(&status)).as_deref(), Some(expected));
     status.figures.round_trip = Some(Duration::from_millis(3500));
-    let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 5 0 3 0 300 0 2 0 12 3 4 128 9 0 0\n";
+    let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 5 0 3 0 300 0 2 0 12 3 4 128 9 0 4711\n";
     assert_eq!(line_of(&socket, Some(&status)).as_deref(), Some(expected));
 }
 
 #[test]
 fn a_connected_ax25_socket_whose_status_packetd_did_not_give_has_its_options_in_the_state_connected()
  {
-    let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
+    let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
     assert_eq!(line_of(&connected(), None).as_deref(), Some(expected));
     let mut established = bound_on_vhf();
     decide(&mut established, connect_nonblocking(to_n0call()));
@@ -1231,7 +1233,8 @@ fn an_ax25_socket_whose_call_failed_has_no_destination_in_the_state_disconnected
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect_nonblocking(to_n0call()));
     socket.failed(Errno::TIMEDOUT);
-    let expected = "000000000000002a ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
+    let expected =
+        "000000000000002a ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
 }
 
@@ -1239,7 +1242,7 @@ fn an_ax25_socket_whose_call_failed_has_no_destination_in_the_state_disconnected
 fn a_socket_made_for_a_call_that_arrived_is_connected_to_the_caller_on_the_port_it_arrived_on() {
     let listener = listening(Ports::Every, 5);
     let Answer { socket, .. } = answered(&listener, "hf");
-    let expected = "000000000000002a ax1 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
+    let expected = "000000000000002a ax1 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
 }
 

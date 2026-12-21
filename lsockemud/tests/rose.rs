@@ -170,13 +170,16 @@ fn the_rose_files_of_proc_net_show_packetds_route_and_neighbor_and_a_call_answer
         assert_eq!(read(&near, "/proc/net/rose_neigh").await, neighbors);
         let routes = "lci  address     callsign   neigh  <-> lci  address     callsign   neigh\n";
         assert_eq!(read(&near, "/proc/net/rose_routes").await, routes);
+        let [listener, call] = answering.sockets()[..] else { panic!("two sockets open") };
         let sockets = [
             "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n",
             &format!(
-                "3100765432 KZ2Y-5    3100123456 KZ2X-7    rose0 {:03X} 00001  3  0  0  0   0 200 180 180   5   0/000     0     0 0\n",
+                "3100765432 KZ2Y-5    3100123456 KZ2X-7    rose0 {:03X} 00001  3  0  0  0   0 200 180 180   5   0/000     0     0 {call}\n",
                 caller.lci()
             ),
-            "*          *         3100123456 KZ2X-7    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 0\n",
+            &format!(
+                "*          *         3100123456 KZ2X-7    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 {listener}\n"
+            ),
         ]
         .concat();
         assert_eq!(read(&near, "/proc/net/rose").await, sockets);
@@ -266,6 +269,22 @@ impl Answering {
             .unwrap();
         assert_eq!(listening, "listening\n");
         Self { program, stdout }
+    }
+
+    fn sockets(&self) -> Vec<u64> {
+        let descriptors = format!("/proc/{}/fd", self.program.id().expect("the program runs"));
+        let mut sockets: Vec<(u32, u64)> = std::fs::read_dir(descriptors)
+            .unwrap()
+            .filter_map(|entry| {
+                let path = entry.unwrap().path();
+                let shown = std::fs::read_link(&path).ok()?;
+                let inode = shown.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?;
+                let descriptor = path.file_name()?.to_str()?;
+                Some((descriptor.parse().unwrap(), inode.parse().unwrap()))
+            })
+            .collect();
+        sockets.sort_unstable();
+        sockets.into_iter().map(|(_, inode)| inode).collect()
     }
 
     async fn printed(&mut self) -> String {
