@@ -389,8 +389,11 @@ fn a_call_request_on_the_channel_of_a_call_up_clears_it_with_diagnostic_23() {
     let clear = neighbored.vk2dot.next_heard();
     assert_eq!(clear, cleared_here(lci(1), Cause::LocalProcedure, 23, &here()));
     assert_eq!(clear.encode()[..5], [0x10, 0x01, 0x13, 0x13, 0x17]);
-    let closed = testkit::polled(HEARD_WITHIN, || reader.try_recv().ok().flatten())
-        .expect("the session is told");
+    let closed = testkit::polled(HEARD_WITHIN, || {
+        let received = reader.try_recv().ok().flatten();
+        received.filter(|received| matches!(received, crate::session::Received::Closed(_)))
+    })
+    .expect("the session is told");
     let cleared = crate::session::Closed::Cleared {
         cause: 0x11,
         diagnostic: 23,

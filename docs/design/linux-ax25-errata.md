@@ -188,7 +188,7 @@ reproduced here.
 | R7 | IP over the `rose0` device cannot work | its own purpose | ipgated carries IP over ROSE by RFC 1356 |
 | R8 | `SIOCRSGFACILITIES` is defined and not implemented | its own header | lsockemud does not answer it either |
 | R9 | ROSE does not answer a CLEAR REQUEST or a CLEAR CONFIRMATION on a channel that has no call | X.25 table C.3 | packetd confirms the CLEAR REQUEST and clears the CLEAR CONFIRMATION with diagnostic 20 |
-| R10 | A CALL REQUEST on a channel that has a call replaces the call | X.25 table C.3 | packetd does the same today; clearing with diagnostic 23 is urf-ln5.24.8 |
+| R10 | A CALL REQUEST on a channel that has a call replaces the call | X.25 table C.3 | packetd discards the request and clears the call both ways, diagnostic 23 in data transfer |
 | R11 | A ROSE reset never says why | X.25 table C.4 | packetd sends the same today; diagnostics 1 and 2 are urf-ln5.24.9 |
 | R12 | ROSE ignores a packet whose type it does not know, and never sends a DIAGNOSTIC packet | X.25 tables C.1, C.3, C.4 | packetd drops such packets too today; answering them is urf-ln5.24.10 |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, and loses the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
@@ -668,10 +668,21 @@ A CALL REQUEST that reaches the wrong channel through a fault ends
 someone else's call, and in mainline leaves the other half of that call
 open until its own timers end it.
 
-**packetd.**  packetd does as Linux does, for every neighbor: it ends
-the old call and takes the new one.  Clearing with diagnostic 23
-instead is urf-ln5.24.8.  It needs no option, because a Linux program
-whose call is cleared calls again, and by then the channel is free.
+**packetd.**  packetd follows table C.3 for every neighbor.  It
+discards a CALL REQUEST that arrives on a channel that has a call, and
+clears that call: toward the neighbor that sent the request with the
+cause local procedure error, and toward the other end of the call, a
+client of packetd's or the other half of a call it is switching, with
+the cause remote procedure error.  The diagnostic is the table's for
+the state the channel is in: 23 in data transfer, 21 while a call the
+neighbor placed is not yet accepted, and 25 while the neighbor's own
+CLEAR REQUEST awaits its confirmation.  A CALL REQUEST on a channel
+whose call packetd is clearing is discarded, as table C.3 has it in
+state p7.  One on a channel where packetd's own CALL REQUEST awaits an
+answer is a call collision (state p3, which the table takes as normal),
+and packetd gives up its own call there and takes the neighbor's, as it
+did before.  There is no option, because a Linux program whose call is
+cleared calls again, and by then the channel is free.
 
 **To reproduce.**  With a call up between a Linux program and a station
 behind a neighbor, send from that neighbor a CALL REQUEST on the call's

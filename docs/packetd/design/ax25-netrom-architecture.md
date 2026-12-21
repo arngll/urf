@@ -2656,11 +2656,25 @@ next alternative, as W2VY has the preceding switch try one after a
 loop is cleared, and otherwise the partner is cleared not obtainable
 and its channel held (ukza-831.96.92).  Linux forwards that
 confirmation and orphans the caller.  Any other CALL REQUEST on a
-paired channel ends the old pairing first, as F6FBB's kernel patch
-does, but the old pairing's leg on that channel is dead as if its
-link were lost: the partner is told with a clear, or its call moved
-to an alternative, rather than left believing the call live
-(ukza-831.96.92); a neighbor's link going
+paired channel is discarded, and the pairing cleared as X.25 clears a
+call on which a CALL REQUEST arrives (table C.3): the neighbor that
+sent it is sent CLEAR REQUEST, local procedure error, and the other
+side, unless a clear is out there already, remote procedure error,
+each saying the call failed here, both channels held for their
+confirmations.  The diagnostic is the table's for the state: 23 once
+the call is accepted, 21 on the caller's channel before, and 25 on a
+channel whose neighbor's own clear has not yet been confirmed.  On the
+channel a call was sent on to, before it is accepted, the request is a
+call collision instead (state p3), and the old pairing ends as F6FBB's
+kernel patch ends it, its leg on that channel dead as if its link were
+lost: the partner's call is moved to an alternative or the partner is
+told with a clear (ukza-831.96.92), and the new call is placed.  A
+call of this node's own is treated the same way: in data transfer, or
+not yet answered, it is cleared toward the neighbor with local
+procedure error and diagnostic 23 or 21, and its session told remote
+procedure error with the same diagnostic; one being cleared discards
+the request; and one awaiting CALL ACCEPTED gives way to the
+neighbor's call.  A neighbor's link going
 down, or the neighbor restarting its interface, clears the other side
 of every pairing on it as out of order, saying the call failed here,
 but for a call not yet accepted with an alternative left.

@@ -73,6 +73,9 @@ const LINK_HIGH_WATER: usize = 64;
 const CALL_QUEUE: usize = 8;
 
 const INVALID_FOR_STATE_P1: u8 = 20;
+const INVALID_FOR_STATE_P2: u8 = 21;
+const INVALID_FOR_STATE_P4: u8 = 23;
+const INVALID_FOR_STATE_P6: u8 = 25;
 
 const LONGEST_PACLEN: NonZeroUsize = NonZeroUsize::new(LARGEST_PACKET as usize).unwrap();
 
@@ -731,9 +734,40 @@ impl Rose {
             self.transits.entry(key).and_modify(|transit| transit.clearing = Clearing::Refused);
             return None;
         }
-        info!(neighbor = %key.0.id, lci = %key.1, "ROSE: a call on a switched channel");
-        self.transit_lost(key);
-        Some(packet)
+        let Some(diagnostic) = self.invalid_call_on_switched(key) else {
+            info!(neighbor = %key.0.id, lci = %key.1, "ROSE: a call on a switched channel");
+            self.transit_lost(key);
+            return Some(packet);
+        };
+        self.clear_switched_for(key, diagnostic);
+        None
+    }
+
+    fn invalid_call_on_switched(&self, key: CallKey) -> Option<u8> {
+        let transit = self.transits.get(&key)?;
+        if transit.attempt.is_some() {
+            return None;
+        }
+        let other = self.transits.get(&transit.other);
+        if other.is_some_and(|other| other.clearing.out()) {
+            Some(INVALID_FOR_STATE_P6)
+        } else if other.is_some_and(|other| other.attempt.is_some()) {
+            Some(INVALID_FOR_STATE_P2)
+        } else {
+            Some(INVALID_FOR_STATE_P4)
+        }
+    }
+
+    fn clear_switched_for(&mut self, key: CallKey, diagnostic: u8) {
+        info!(neighbor = %key.0.id, lci = %key.1, diagnostic,
+            "ROSE: a call on a switched channel; both halves cleared");
+        let Some(transit) = self.transits.remove(&key) else {
+            return;
+        };
+        self.refuse_with(key, Cause::LocalProcedure, diagnostic);
+        if !self.forget_side(transit.other) {
+            self.refuse_with(transit.other, Cause::RemoteProcedure, diagnostic);
+        }
     }
 
     /// Whether `body` is the CALL REQUEST the pairing on `key` was
@@ -779,12 +813,41 @@ impl Rose {
             return Some(packet);
         }
         if let PacketBody::CallRequest { .. } = packet.body {
-            info!(neighbor = %key.0.id, lci = %key.1, "ROSE: a call on a busy channel");
-            self.end_call(key, session::Closed::Normal);
-            return Some(packet);
+            return self.call_on_busy_channel(key, packet);
         }
         self.on_call_packet(key, &packet);
         None
+    }
+
+    fn call_on_busy_channel(&mut self, key: CallKey, packet: Packet) -> Option<Packet> {
+        let state = self.calls.get(&key).map(|served| served.call.state());
+        match state {
+            Some(state::State::AwaitingCallAccepted) => {
+                info!(neighbor = %key.0.id, lci = %key.1, "ROSE: a call on a busy channel");
+                self.end_call(key, session::Closed::Normal);
+                return Some(packet);
+            }
+            Some(state::State::DeferredCallAcceptance) => {
+                self.clear_call_for(key, INVALID_FOR_STATE_P2);
+            }
+            Some(state::State::DataTransfer | state::State::AwaitingResetConfirmation) => {
+                self.clear_call_for(key, INVALID_FOR_STATE_P4);
+            }
+            Some(state::State::AwaitingClearConfirmation | state::State::Ready) | None => {
+                debug!(neighbor = %key.0.id, lci = %key.1,
+                    "ROSE: a call on the channel of a call being cleared; discarded");
+            }
+        }
+        None
+    }
+
+    fn clear_call_for(&mut self, key: CallKey, diagnostic: u8) {
+        info!(neighbor = %key.0.id, lci = %key.1, diagnostic,
+            "ROSE: a call on the channel of a call; that call cleared");
+        self.refuse_with(key, Cause::LocalProcedure, diagnostic);
+        let cause = u8::from(Cause::RemoteProcedure);
+        let why = session::Closed::Cleared { cause, diagnostic, failed_at: None, local: false };
+        self.end_call(key, why);
     }
 
     /// A packet for a call of ours: a network-level refusal of a call
