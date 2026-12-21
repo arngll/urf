@@ -143,7 +143,6 @@ impl Stack {
         let (at, route) = (neighbor.at, neighbor.static_route());
         let replaced = inner.routes.add_neighbor(neighbor);
         inner.neighbors_changed(at.port);
-        inner.kept_neighbors_changed();
         let was_routed = replaced.is_some_and(|old| old.netrom.is_some());
         match (inner.router(), route) {
             (Some(router), Some(route)) => router.lock(route),
@@ -160,7 +159,6 @@ impl Stack {
             NotRemoved::InUse => Refused::NeighborInUse(at),
         })?;
         inner.neighbors_changed(at.port);
-        inner.kept_neighbors_changed();
         if removed.netrom.is_some()
             && let Some(router) = inner.router()
         {
@@ -241,12 +239,6 @@ impl Inner {
         Ok(())
     }
 
-    fn kept_neighbors_changed(&self) {
-        if let Some((_, Some((handle, _)))) = &self.rose {
-            handle.linux_neighbors_are(self.routes.long_info_fields_neighbors());
-        }
-    }
-
     fn admits(&self, identity: &Identity) -> Result<(), Refused> {
         if identity.netrom.is_some() && self.netrom.is_none() {
             return Err(Refused::NotOffered(NO_NETROM));
@@ -315,7 +307,6 @@ impl Inner {
             params: rose.config.params,
             max_calls: rose.config.max_calls,
             out_of_order: rose.config.out_of_order,
-            linux_neighbors: self.routes.long_info_fields_neighbors(),
             random: rose.random,
             coverage: node.coverage,
             user_port: rose.config.user_port,

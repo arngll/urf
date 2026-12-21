@@ -145,10 +145,6 @@ pub(crate) struct Neighbor {
 }
 
 impl Neighbor {
-    pub(crate) fn has(&self, option: Workaround) -> bool {
-        self.options.contains(&option)
-    }
-
     pub(crate) fn static_route(&self) -> Option<StaticRoute> {
         let NeighborSettings { quality, inp3 } = self.netrom?;
         Some(StaticRoute { neighbor: self.at.id, port: self.at.port, quality, inp3 })
@@ -192,13 +188,6 @@ impl Routes {
 
     pub(crate) fn static_routes(&self) -> Vec<StaticRoute> {
         self.neighbors().filter_map(Neighbor::static_route).collect()
-    }
-
-    pub(crate) fn long_info_fields_neighbors(&self) -> BTreeSet<Via<port::Num>> {
-        self.neighbors()
-            .filter(|neighbor| neighbor.has(Workaround::LongInfoFields))
-            .map(|neighbor| neighbor.at)
-            .collect()
     }
 
     pub(crate) fn add_rose(&mut self, route: RoseRoute) -> Result<(), UnknownNeighbor> {

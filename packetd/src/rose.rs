@@ -90,7 +90,6 @@ pub(crate) struct Handle {
 pub(crate) enum Command {
     Connect { from: Station, dial: Box<Dial>, session: Attachment },
     Routes(Routes<Via<port::Num>>),
-    LinuxNeighbors(BTreeSet<Via<port::Num>>),
     Shutdown,
 }
 
@@ -117,10 +116,6 @@ impl Handle {
     pub(crate) fn route(&self, routes: Routes<Via<port::Num>>) {
         let _ = self.commands.send(Command::Routes(routes));
     }
-
-    pub(crate) fn linux_neighbors_are(&self, neighbors: BTreeSet<Via<port::Num>>) {
-        let _ = self.commands.send(Command::LinuxNeighbors(neighbors));
-    }
 }
 
 /// What the ROSE thread is given at start.
@@ -136,7 +131,6 @@ pub(crate) struct Setup {
     pub(crate) max_calls: MaxCalls,
     /// How long a neighbor that cannot be reached is passed over.
     pub(crate) out_of_order: Duration,
-    pub(crate) linux_neighbors: BTreeSet<Via<port::Num>>,
     /// A random byte, the low half of each call id this node gives
     /// a call it places.
     pub(crate) random: fn() -> u8,
@@ -332,7 +326,6 @@ pub(crate) struct Rose {
     /// call out of order.  Routing passes over them until then or
     /// until the link comes up.
     out_of_order: BTreeMap<Via<port::Num>, Instant>,
-    linux_neighbors: BTreeSet<Via<port::Num>>,
     tap: crossbeam_channel::Receiver<Tapped>,
     coverage: Vec<Address>,
     user_port: Option<port::Num>,
@@ -371,7 +364,6 @@ impl Rose {
             max_calls: setup.max_calls,
             out_of_order_for: setup.out_of_order,
             out_of_order: BTreeMap::new(),
-            linux_neighbors: setup.linux_neighbors,
             tap: setup.tap,
             coverage: setup.coverage,
             user_port: setup.user_port,
@@ -398,7 +390,7 @@ impl Rose {
     }
 
     pub(crate) fn begin(&mut self) {
-        for via in self.linux_neighbors.clone() {
+        for via in routed(&self.routes) {
             self.activate(via);
         }
         self.tend();
@@ -520,8 +512,7 @@ impl Rose {
     fn on_command(&mut self, command: Command) {
         match command {
             Command::Connect { from, dial, session } => self.connect(from, *dial, session),
-            Command::Routes(routes) => self.routes = routes,
-            Command::LinuxNeighbors(neighbors) => self.linux_neighbors_are(neighbors),
+            Command::Routes(routes) => self.routes_are(routes),
             Command::Shutdown => unreachable!("handled by the loop"),
         }
     }
@@ -1590,21 +1581,25 @@ impl Rose {
     }
 
     fn relink_later(&mut self, via: Via<port::Num>) {
-        if self.linux_neighbors.contains(&via) {
+        if self.routes_name(via) {
             self.timers.set(Timer::Relink(via), self.now + self.out_of_order_for);
         }
     }
 
-    fn linux_neighbors_are(&mut self, neighbors: BTreeSet<Via<port::Num>>) {
-        let declared: Vec<Via<port::Num>> =
-            neighbors.difference(&self.linux_neighbors).copied().collect();
-        for withdrawn in self.linux_neighbors.difference(&neighbors) {
+    fn routes_are(&mut self, routes: Routes<Via<port::Num>>) {
+        let before = routed(&self.routes);
+        self.routes = routes;
+        let after = routed(&self.routes);
+        for withdrawn in before.difference(&after) {
             self.timers.cancel(Timer::Relink(*withdrawn));
         }
-        self.linux_neighbors = neighbors;
-        for via in declared {
-            self.activate(via);
+        for &named in after.difference(&before) {
+            self.activate(named);
         }
+    }
+
+    fn routes_name(&self, via: Via<port::Num>) -> bool {
+        self.routes.iter().any(|route| route.neighbors.contains(&via))
     }
 
     fn restart(&mut self, via: Via<port::Num>) {
@@ -1862,9 +1857,13 @@ impl Linked<Neighbor> for Rose {
     }
 
     fn keeps(&self, via: Via<port::Num>) -> bool {
-        self.linux_neighbors.contains(&via)
+        self.routes_name(via)
             || self.calls.keys().chain(self.transits.keys()).any(|key| key.0 == via)
     }
+}
+
+fn routed(routes: &Routes<Via<port::Num>>) -> BTreeSet<Via<port::Num>> {
+    routes.iter().flat_map(|route| route.neighbors.iter().copied()).collect()
 }
 
 #[cfg(test)]

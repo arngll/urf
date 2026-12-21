@@ -2219,9 +2219,10 @@ fn a_session_is_given_the_figures_of_its_call() {
 }
 
 #[test]
-fn a_neighbors_link_is_let_go_once_quiet_unless_a_call_is_on_it() {
+fn a_link_no_route_names_is_let_go_once_quiet_unless_a_call_is_on_it() {
     let (mut rose, l, r) = switching();
     let _call = place_call(&mut rose);
+    rose.routes = protocol::rose::route::Routes::default();
     let start = rose.now;
     let quiet = start + Duration::from_secs(300);
     let lets_go = |link: &Neighbor| {

@@ -1169,10 +1169,12 @@ I fields of up to 260 octets on the neighbor's links, whatever their N1.
 [linux-ax25-errata.md](/docs/design/linux-ax25-errata.md), whose
 "Options" section says what each does.
 
-The provider keeps the link to a neighbor with `long-info-fields` up
-for as long as the neighbor has the option.  It brings the link up and
-restarts it without waiting for a call, and brings it up again after it
-is lost.
+The provider keeps up the link to every neighbor that a ROSE route
+names, as X.25 expects of the link under its packet layer.  It brings
+the link up and restarts it without waiting for a call, never ends it
+for being quiet, and brings it up again after it is lost.  Once no route
+names the neighbor, its link is ended when nothing uses it, as any
+other is.
 
 The same station can be a neighbor on two ports with different settings
 on each.

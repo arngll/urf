@@ -114,15 +114,12 @@ neighbor "KZ2Y-5" {
 
 This is the design, and urf-ln5.24 is the work to build it.  packetd
 reads every option from the identity file, `packetctl` and packet.v1,
-and acts on `long-info-fields` (R1).  It keeps the link up only to a
-neighbor with that option, where it is to keep every ROSE neighbor's up
-(see "A ROSE neighbor's link stays up" below).  packetd segments on
-links where it has negotiated nothing (R2) and accepts a ROSE DATA
-packet of any length (R3) for every station, and does not carry
-INTERRUPT packets at all (R6).  lsockemud loses the datagram socket's
-first octet (A1) and sends each ROSE message as one packet (R3) for
-every program.  Each entry's last paragraph says what
-is true today.
+and acts on `long-info-fields` (R1).  packetd segments on links where
+it has negotiated nothing (R2) and accepts a ROSE DATA packet of any
+length (R3) for every station, and does not carry INTERRUPT packets at
+all (R6).  lsockemud loses the datagram socket's first octet (A1) and
+sends each ROSE message as one packet (R3) for every program.  Each
+entry's last paragraph says what is true today.
 
 ## Sources
 
@@ -929,17 +926,15 @@ up, so a node that disconnects a quiet link to save channel time is the
 one departing from the standard.
 
 packetd follows X.25 here, for every ROSE neighbor and with no option.
-It places and restarts the link to a neighbor without waiting for a
-call, as soon as ROSE starts or the neighbor is added.  It never
+A ROSE neighbor is a station on a port that a ROSE route names.
+packetd places and restarts the link to it without waiting for a call,
+as soon as ROSE starts or a route first names the neighbor.  It never
 disconnects that link for being quiet, and when the link is lost it
 places it again once the neighbor's out-of-order period has passed (120
 seconds unless the `rose` block's `out-of-order` says otherwise), so a
-neighbor that cannot be reached is not called continuously.
-
-That is the design.  Today packetd does this only for a neighbor with
-the `long-info-fields` option, and disconnects the link to
-any other ROSE neighbor when no call has used it for five minutes.
-Making it the rule for every neighbor is part of urf-ln5.24.
+neighbor that cannot be reached is not called continuously.  When the
+last route naming the neighbor goes, packetd stops placing the link
+again.
 
 **Linux's window is 7 and is not negotiated.**  X.25's default window
 is 2, and other values must be agreed for the interface or negotiated
