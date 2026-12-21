@@ -179,7 +179,7 @@ impl fmt::Display for Name {
 
 impl names::Protocol for Ax25 {
     type Key = Name;
-    type Receiving = datagram::Receiving;
+    type Filter = datagram::Filter;
 
     fn bind(name: &Name) -> Bind<Ax25> {
         let ports = match &name.ports {
@@ -193,8 +193,8 @@ impl names::Protocol for Ax25 {
         Bind { name, backlog: None, answer_time: None }
     }
 
-    fn takes(receiving: &datagram::Receiving, packet: &Received) -> Take {
-        receiving.takes(packet)
+    fn takes(filter: &datagram::Filter, packet: &Received) -> Take {
+        filter.takes(packet)
     }
 
     fn fallback(_: &Name) -> Option<Name> {

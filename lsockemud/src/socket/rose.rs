@@ -122,7 +122,7 @@ impl fmt::Display for Name {
 
 impl names::Protocol for Rose {
     type Key = Name;
-    type Receiving = Never;
+    type Filter = Never;
 
     fn bind(name: &Name) -> Bind<Rose> {
         let name = match *name {

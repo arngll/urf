@@ -13,7 +13,7 @@ use crate::linux;
 use crate::names::{self, Lease, Packets};
 use crate::pair::{self, Cookie, End, Offered};
 use crate::routes;
-use crate::socket::ax25::datagram::{Datagram, Decision, Delivery, Receiving, Unconnected};
+use crate::socket::ax25::datagram::{Datagram, Decision, Delivery, Filter, Unconnected};
 use crate::socket::ax25::{Hold, Role};
 use crate::socket::{self, Asking, Command, Host, Privilege, Table, failed};
 
@@ -30,7 +30,7 @@ pub(crate) struct Socket {
 struct Held {
     lease: Lease<Ax25>,
     packets: Packets<Ax25>,
-    receiving: Receiving,
+    filter: Filter,
 }
 
 enum Event {
@@ -95,7 +95,7 @@ impl Socket {
             Decision::Route(change) => routes::change(&self.host.packetd, change).await,
             Decision::Control(control) => return self.table.control(control, asking.reply),
         };
-        self.receive_as_decided().await;
+        self.update_filter().await;
         let _ = asking.reply.send(replied);
     }
 
@@ -105,18 +105,18 @@ impl Socket {
             Err(errno) => return failed(errno),
         };
         let bound = self.state.bound(hold);
-        let receiving = self.state.receiving();
-        let packets = self.names.receive(&lease, receiving).await;
-        self.held = Some(Held { lease, packets, receiving });
+        let filter = self.state.filter();
+        let packets = self.names.receive(&lease, filter).await;
+        self.held = Some(Held { lease, packets, filter });
         bound
     }
 
-    async fn receive_as_decided(&mut self) {
+    async fn update_filter(&mut self) {
         let Some(held) = &mut self.held else { return };
-        let receiving = self.state.receiving();
-        if receiving != held.receiving {
-            self.names.change(&held.lease, receiving).await;
-            held.receiving = receiving;
+        let filter = self.state.filter();
+        if filter != held.filter {
+            self.names.set_filter(&held.lease, filter).await;
+            held.filter = filter;
         }
     }
 

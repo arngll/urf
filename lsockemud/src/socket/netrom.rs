@@ -105,7 +105,7 @@ impl fmt::Display for Name {
 
 impl names::Protocol for Netrom {
     type Key = Name;
-    type Receiving = Never;
+    type Filter = Never;
 
     fn bind(name: &Name) -> Bind<Netrom> {
         let advertise = name.alias.map(|alias| Advertisement { alias, quality: Quality::MAX });

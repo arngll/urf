@@ -17,10 +17,10 @@ mod endpoint;
 
 pub(crate) trait Protocol: Calls {
     type Key: fmt::Display + fmt::Debug + Clone + Eq + Hash + Send + Sync + 'static;
-    type Receiving: fmt::Debug + Clone + Send + Sync + 'static;
+    type Filter: fmt::Debug + Clone + Send + Sync + 'static;
 
     fn bind(name: &Self::Key) -> Bind<Self>;
-    fn takes(receiving: &Self::Receiving, packet: &Self::Packet) -> Take;
+    fn takes(filter: &Self::Filter, packet: &Self::Packet) -> Take;
     fn fallback(name: &Self::Key) -> Option<Self::Key>;
 }
 
@@ -56,7 +56,7 @@ pub(crate) struct Listeners<L>(BTreeMap<Order, L>);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Take {
     Copy,
-    First,
+    Newest,
     Nothing,
 }
 
@@ -109,11 +109,11 @@ impl<L> Default for Listeners<L> {
 }
 
 impl<L> Listeners<L> {
-    pub(crate) fn listen(&mut self, order: Order, listener: L) {
+    pub(crate) fn insert(&mut self, order: Order, listener: L) {
         self.0.insert(order, listener);
     }
 
-    pub(crate) fn taker(&self) -> Option<(Order, &L)> {
+    pub(crate) fn newest(&self) -> Option<(Order, &L)> {
         self.0.last_key_value().map(|(&order, listener)| (order, listener))
     }
 
@@ -129,7 +129,7 @@ impl<R> Default for Receivers<R> {
 }
 
 impl<R> Receivers<R> {
-    pub(crate) fn receive(&mut self, order: Order, receiver: R) {
+    pub(crate) fn insert(&mut self, order: Order, receiver: R) {
         self.0.insert(order, receiver);
     }
 
@@ -147,15 +147,15 @@ impl<R> Receivers<R> {
 
     pub(crate) fn takers(&self, takes: impl Fn(&R) -> Take) -> Vec<Order> {
         let mut takers = Vec::new();
-        let mut first_taken = false;
+        let mut newest_taken = false;
         for (&order, receiver) in self.0.iter().rev() {
             match takes(receiver) {
                 Take::Copy => takers.push(order),
-                Take::First if !first_taken => {
-                    first_taken = true;
+                Take::Newest if !newest_taken => {
+                    newest_taken = true;
                     takers.push(order);
                 }
-                Take::First | Take::Nothing => {}
+                Take::Newest | Take::Nothing => {}
             }
         }
         takers
@@ -180,14 +180,14 @@ pub(crate) type Packets<P> = mpsc::UnboundedReceiver<<P as calls::Protocol>::Pac
 struct Listener<P: Calls>(mpsc::UnboundedSender<Rung<P>>);
 
 struct Receiver<P: Protocol> {
-    receiving: P::Receiving,
+    filter: P::Filter,
     packets: mpsc::UnboundedSender<P::Packet>,
 }
 
 enum Register<P: Protocol> {
     Listener(Listener<P>),
     Receiver(Receiver<P>),
-    Receiving(P::Receiving),
+    Filter(P::Filter),
 }
 
 enum Command<P: Protocol> {
@@ -217,7 +217,7 @@ impl<P: Protocol> Handle<P> {
         Ok(Lease { name, order, commands: self.commands.clone() })
     }
 
-    pub(crate) async fn hold_only(
+    pub(crate) async fn hold_instead(
         &self,
         lease: &mut Option<Lease<P>>,
         name: P::Key,
@@ -240,14 +240,14 @@ impl<P: Protocol> Handle<P> {
         rings
     }
 
-    pub(crate) async fn receive(&self, lease: &Lease<P>, receiving: P::Receiving) -> Packets<P> {
+    pub(crate) async fn receive(&self, lease: &Lease<P>, filter: P::Filter) -> Packets<P> {
         let (packets, received) = mpsc::unbounded_channel();
-        self.register(lease, Register::Receiver(Receiver { receiving, packets })).await;
+        self.register(lease, Register::Receiver(Receiver { filter, packets })).await;
         received
     }
 
-    pub(crate) async fn change(&self, lease: &Lease<P>, receiving: P::Receiving) {
-        self.register(lease, Register::Receiving(receiving)).await;
+    pub(crate) async fn set_filter(&self, lease: &Lease<P>, filter: P::Filter) {
+        self.register(lease, Register::Filter(filter)).await;
     }
 
     async fn register(&self, lease: &Lease<P>, register: Register<P>) {

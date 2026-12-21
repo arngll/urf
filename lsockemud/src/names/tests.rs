@@ -137,41 +137,41 @@ fn releasing_a_name_not_held_keeps_the_names_held() {
 
 #[test]
 fn a_call_to_a_name_no_socket_listens_at_is_taken_by_none() {
-    assert_eq!(Listeners::<&str>::default().taker(), None);
+    assert_eq!(Listeners::<&str>::default().newest(), None);
 }
 
 #[test]
 fn a_call_is_taken_by_the_listener_bound_last_whatever_order_they_listened_in() {
     let mut listeners = Listeners::default();
-    listeners.listen(Order(2), "bound second");
-    listeners.listen(Order(1), "bound first");
-    listeners.listen(Order(3), "bound third");
-    assert_eq!(listeners.taker(), Some((Order(3), &"bound third")));
+    listeners.insert(Order(2), "bound second");
+    listeners.insert(Order(1), "bound first");
+    listeners.insert(Order(3), "bound third");
+    assert_eq!(listeners.newest(), Some((Order(3), &"bound third")));
 }
 
 #[test]
 fn a_listener_that_stopped_is_forgotten_and_the_one_bound_before_it_takes_the_call() {
     let mut listeners = Listeners::default();
-    listeners.listen(Order(1), "bound first");
-    listeners.listen(Order(2), "bound second");
+    listeners.insert(Order(1), "bound first");
+    listeners.insert(Order(2), "bound second");
     listeners.forget(Order(2));
-    assert_eq!(listeners.taker(), Some((Order(1), &"bound first")));
+    assert_eq!(listeners.newest(), Some((Order(1), &"bound first")));
     listeners.forget(Order(1));
-    assert_eq!(listeners.taker(), None);
+    assert_eq!(listeners.newest(), None);
 }
 
 #[test]
 fn forgetting_a_listener_never_heard_of_keeps_the_others() {
     let mut listeners = Listeners::default();
-    listeners.listen(Order(4), "listening");
+    listeners.insert(Order(4), "listening");
     listeners.forget(Order(5));
-    assert_eq!(listeners.taker(), Some((Order(4), &"listening")));
+    assert_eq!(listeners.newest(), Some((Order(4), &"listening")));
 }
 
 fn taking(receivers: &[(u64, Take)]) -> Receivers<Take> {
     let mut taking = Receivers::default();
     for &(order, take) in receivers {
-        taking.receive(Order(order), take);
+        taking.insert(Order(order), take);
     }
     taking
 }
@@ -180,10 +180,10 @@ fn taking(receivers: &[(u64, Take)]) -> Receivers<Take> {
 fn a_frame_goes_to_every_receiver_taking_a_copy_and_to_the_newest_taking_it_first() {
     let receivers = taking(&[
         (1, Take::Copy),
-        (2, Take::First),
+        (2, Take::Newest),
         (3, Take::Nothing),
         (4, Take::Copy),
-        (5, Take::First),
+        (5, Take::Newest),
         (6, Take::Nothing),
     ]);
     assert_eq!(receivers.takers(|take| *take), [Order(5), Order(4), Order(1)]);
@@ -198,8 +198,8 @@ fn a_frame_no_receiver_takes_goes_nowhere() {
 
 #[test]
 fn a_receiver_received_again_takes_as_it_says_now() {
-    let mut receivers = taking(&[(1, Take::First), (2, Take::Copy)]);
-    receivers.receive(Order(2), Take::Nothing);
+    let mut receivers = taking(&[(1, Take::Newest), (2, Take::Copy)]);
+    receivers.insert(Order(2), Take::Nothing);
     assert_eq!(receivers.takers(|take| *take), [Order(1)]);
     if let Some(take) = receivers.get_mut(Order(1)) {
         *take = Take::Copy;
@@ -210,8 +210,8 @@ fn a_receiver_received_again_takes_as_it_says_now() {
 
 #[test]
 fn a_receiver_not_kept_takes_nothing() {
-    let mut receivers = taking(&[(1, Take::Copy), (2, Take::First), (3, Take::Copy)]);
-    receivers.retain(|take| *take != Take::First);
+    let mut receivers = taking(&[(1, Take::Copy), (2, Take::Newest), (3, Take::Copy)]);
+    receivers.retain(|take| *take != Take::Newest);
     assert_eq!(receivers.takers(|take| *take), [Order(3), Order(1)]);
     assert_eq!(receivers.get(Order(2)), None);
 }
@@ -369,7 +369,7 @@ async fn holding_only_a_name_when_none_is_held_binds_it() {
     let (double, recorder) = Double::recording();
     let names = Handle::<Ax25>::start(packetd(double).await);
     let mut lease = None;
-    assert_eq!(names.hold_only(&mut lease, on_vhf("KZ2X-7")).await, Ok(()));
+    assert_eq!(names.hold_instead(&mut lease, on_vhf("KZ2X-7")).await, Ok(()));
     assert_eq!(lease.as_ref().map(|lease| &lease.name), Some(&on_vhf("KZ2X-7")));
     assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"])]);
 }
@@ -379,7 +379,7 @@ async fn holding_only_the_name_held_keeps_its_lease_and_binds_nothing() {
     let (double, recorder) = Double::recording();
     let names = Handle::<Ax25>::start(packetd(double).await);
     let mut lease = Some(names.hold(on_vhf("KZ2X-7")).await.unwrap());
-    assert_eq!(names.hold_only(&mut lease, on_vhf("KZ2X-7")).await, Ok(()));
+    assert_eq!(names.hold_instead(&mut lease, on_vhf("KZ2X-7")).await, Ok(()));
     let held = lease.as_ref().map(|lease| (&lease.name, lease.order));
     assert_eq!(held, Some((&on_vhf("KZ2X-7"), Order(1))));
     assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"])]);
@@ -391,7 +391,7 @@ async fn holding_only_another_name_releases_the_one_held_and_binds_the_other() {
     let (double, recorder) = Double::recording();
     let names = Handle::<Ax25>::start(packetd(double).await);
     let mut lease = Some(names.hold(on_vhf("KZ2X-7")).await.unwrap());
-    assert_eq!(names.hold_only(&mut lease, on_vhf("KZ2X-8")).await, Ok(()));
+    assert_eq!(names.hold_instead(&mut lease, on_vhf("KZ2X-8")).await, Ok(()));
     assert_eq!(lease.as_ref().map(|lease| &lease.name), Some(&on_vhf("KZ2X-8")));
     assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"]), bound("KZ2X", 8, &["vhf"])]);
     let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
@@ -404,7 +404,7 @@ async fn holding_only_a_name_packetd_refuses_is_its_errno_and_leaves_no_name_hel
     recorder.refuse_binds_at(vec![id("KZ2X-8").into()]);
     let names = Handle::<Ax25>::start(packetd(double).await);
     let mut lease = Some(names.hold(on_vhf("KZ2X-7")).await.unwrap());
-    let held = names.hold_only(&mut lease, on_vhf("KZ2X-8")).await;
+    let held = names.hold_instead(&mut lease, on_vhf("KZ2X-8")).await;
     assert_eq!(held, Err(Errno::ADDRINUSE));
     assert!(lease.is_none());
     let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;

@@ -427,25 +427,25 @@ fn listen_and_shutdown_are_eopnotsupp_and_filled_is_einval() {
 
 #[test]
 fn a_raw_socket_receives_under_its_protocol_and_a_datagram_socket_from_its_peer() {
-    assert_eq!(on_vhf(raw(0xcc)).receiving(), Receiving::Raw { pid: 0xcc });
-    assert_eq!(on_vhf(dgram()).receiving(), Receiving::Dgram { peer: None });
-    assert_eq!(connected(dgram()).receiving(), Receiving::Dgram { peer: Some(id("N0CALL")) });
+    assert_eq!(on_vhf(raw(0xcc)).filter(), Filter::Raw { pid: 0xcc });
+    assert_eq!(on_vhf(dgram()).filter(), Filter::Dgram { peer: None });
+    assert_eq!(connected(dgram()).filter(), Filter::Dgram { peer: Some(id("N0CALL")) });
 }
 
 #[test]
 fn every_raw_socket_of_the_frames_pid_takes_a_copy() {
     let text = text_to_kz2x_1(b"hi");
-    assert_eq!(Receiving::Raw { pid: 0xf0 }.takes(&text), Take::Copy);
-    assert_eq!(Receiving::Raw { pid: 0xcc }.takes(&text), Take::Nothing);
+    assert_eq!(Filter::Raw { pid: 0xf0 }.takes(&text), Take::Copy);
+    assert_eq!(Filter::Raw { pid: 0xcc }.takes(&text), Take::Nothing);
 }
 
 #[test]
-fn a_text_frame_is_taken_by_the_first_datagram_socket_connected_to_its_source() {
-    let from_n0call = Receiving::Dgram { peer: Some(id("N0CALL")) };
-    assert_eq!(from_n0call.takes(&text_to_kz2x_1(b"hi")), Take::First);
-    let from_g4klx = Receiving::Dgram { peer: Some(id("G4KLX")) };
+fn a_text_frame_is_taken_by_the_newest_datagram_socket_connected_to_its_source() {
+    let from_n0call = Filter::Dgram { peer: Some(id("N0CALL")) };
+    assert_eq!(from_n0call.takes(&text_to_kz2x_1(b"hi")), Take::Newest);
+    let from_g4klx = Filter::Dgram { peer: Some(id("G4KLX")) };
     assert_eq!(from_g4klx.takes(&text_to_kz2x_1(b"hi")), Take::Nothing);
-    assert_eq!(Receiving::Dgram { peer: None }.takes(&text_to_kz2x_1(b"hi")), Take::Nothing);
+    assert_eq!(Filter::Dgram { peer: None }.takes(&text_to_kz2x_1(b"hi")), Take::Nothing);
     assert_eq!(from_n0call.takes(&received("KZ2X-1", "vhf", 0xcc, b"ip")), Take::Nothing);
 }
 

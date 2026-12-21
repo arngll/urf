@@ -52,7 +52,7 @@ pub(crate) enum Unconnected {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Receiving {
+pub(crate) enum Filter {
     Raw { pid: u8 },
     Dgram { peer: Option<station::Id> },
 }
@@ -124,10 +124,10 @@ impl Datagram {
         self.sent(None, payload)
     }
 
-    pub(crate) fn receiving(&self) -> Receiving {
+    pub(crate) fn filter(&self) -> Filter {
         match self.kind {
-            Type::Raw => Receiving::Raw { pid: self.pid },
-            Type::Dgram => Receiving::Dgram { peer: self.peer().map(|peer| peer.destination) },
+            Type::Raw => Filter::Raw { pid: self.pid },
+            Type::Dgram => Filter::Dgram { peer: self.peer().map(|peer| peer.destination) },
         }
     }
 
@@ -245,14 +245,14 @@ impl Datagram {
     }
 }
 
-impl Receiving {
+impl Filter {
     pub(crate) fn takes(&self, packet: &Received) -> Take {
         match self {
             Self::Raw { pid } if *pid == packet.pid => Take::Copy,
             Self::Dgram { peer: Some(peer) }
                 if packet.pid == u8::from(ClientPid::TEXT) && *peer == packet.source =>
             {
-                Take::First
+                Take::Newest
             }
             Self::Raw { .. } | Self::Dgram { .. } => Take::Nothing,
         }

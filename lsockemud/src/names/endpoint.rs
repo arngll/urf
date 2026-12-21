@@ -101,11 +101,11 @@ impl<P: Protocol> Arrivals<P> {
 
     fn register(&mut self, order: Order, register: Register<P>) {
         match register {
-            Register::Listener(listener) => self.listeners.listen(order, listener),
-            Register::Receiver(receiver) => self.receivers.receive(order, receiver),
-            Register::Receiving(receiving) => {
+            Register::Listener(listener) => self.listeners.insert(order, listener),
+            Register::Receiver(receiver) => self.receivers.insert(order, receiver),
+            Register::Filter(filter) => {
                 if let Some(receiver) = self.receivers.get_mut(order) {
-                    receiver.receiving = receiving;
+                    receiver.filter = filter;
                 }
             }
         }
@@ -135,7 +135,7 @@ impl<P: Protocol> Arrivals<P> {
 
     fn deliver(&mut self, packet: &P::Packet) {
         self.receivers.retain(|receiver| !receiver.packets.is_closed());
-        let takers = self.receivers.takers(|receiver| P::takes(&receiver.receiving, packet));
+        let takers = self.receivers.takers(|receiver| P::takes(&receiver.filter, packet));
         for order in takers {
             if let Some(receiver) = self.receivers.get(order) {
                 let _ = receiver.packets.send(packet.clone());
@@ -145,7 +145,7 @@ impl<P: Protocol> Arrivals<P> {
 }
 
 fn pass_on<P: Calls>(listeners: &mut Listeners<Listener<P>>, mut rung: Rung<P>) -> Option<Rung<P>> {
-    while let Some((order, listener)) = listeners.taker() {
+    while let Some((order, listener)) = listeners.newest() {
         match listener.ring(rung) {
             Ok(()) => return None,
             Err(unheard) => {

@@ -288,7 +288,7 @@ where
     }
 
     async fn hold(&mut self, hold: S::Hold) -> Result<Reply, Errno> {
-        self.names.hold_only(&mut self.lease, S::name(&hold)).await?;
+        self.names.hold_instead(&mut self.lease, S::name(&hold)).await?;
         Ok(self.state.bound(hold))
     }
 
@@ -314,7 +314,7 @@ where
 
     async fn dial(&mut self, place: Place<S::Protocol>) -> Result<Dialing<S::Protocol>, Errno> {
         let Place { from, dial } = place;
-        self.names.hold_only(&mut self.lease, from.clone()).await?;
+        self.names.hold_instead(&mut self.lease, from.clone()).await?;
         self.names.dial(from, dial).await.map_err(|why| linux::errno_of(&why))
     }
 
