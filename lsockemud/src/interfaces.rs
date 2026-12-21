@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::HashMap;
 use std::fmt;
 use std::io;
-use std::sync::{Mutex, PoisonError};
 
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketType, netdevice};
@@ -29,13 +27,11 @@ pub(crate) struct Interface {
     pub(crate) index: Index,
     pub(crate) name: config::Name,
     pub(crate) addressing: Addressing,
+    pub(crate) mtu: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Interfaces(Vec<Interface>);
-
-#[derive(Debug, Default)]
-pub(crate) struct Mtus(Mutex<HashMap<Index, u32>>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ports {
@@ -51,6 +47,7 @@ impl Interfaces {
                 .map(|(interface, index)| Interface {
                     index: Index(index),
                     name: interface.name,
+                    mtu: linux::mtu(&interface.addressing),
                     addressing: interface.addressing,
                 })
                 .collect(),
@@ -67,6 +64,12 @@ impl Interfaces {
 
     pub(crate) fn by_index(&self, index: u32) -> Option<&Interface> {
         self.0.iter().find(|interface| interface.index.get() == index)
+    }
+
+    pub(crate) fn set_mtu(&mut self, index: Index, mtu: u32) {
+        for interface in self.0.iter_mut().filter(|interface| interface.index == index) {
+            interface.mtu = mtu;
+        }
     }
 
     pub(crate) fn for_ioctl(&self, ioctl: Ioctl, ifreq: &Ifreq) -> Option<&Interface> {
@@ -120,24 +123,9 @@ impl Interface {
     }
 }
 
-impl Mtus {
-    pub(crate) fn of(&self, interface: &Interface) -> u32 {
-        let set =
-            self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&interface.index).copied();
-        set.unwrap_or_else(|| linux::mtu(&interface.addressing))
-    }
-
-    pub(crate) fn set(
-        &self,
-        interface: &Interface,
-        ifreq: &Ifreq,
-        privilege: Privilege,
-    ) -> Result<(), Errno> {
-        privilege.admitted()?;
-        let mtu = ifreq.mtu()?;
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(interface.index, mtu);
-        Ok(())
-    }
+pub(crate) fn mtu_given(ifreq: &Ifreq, privilege: Privilege) -> Result<u32, Errno> {
+    privilege.admitted()?;
+    ifreq.mtu()
 }
 
 impl fmt::Display for Index {

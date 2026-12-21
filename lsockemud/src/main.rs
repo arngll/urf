@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context;
+use tokio::sync::watch;
 
 use config::{Config, Neighbor, User};
 use interfaces::Interfaces;
@@ -100,10 +101,11 @@ async fn run(
     let ax25 = names::Handle::start(packetd.clone());
     let netrom = names::Handle::start(packetd.clone());
     let rose = names::Handle::start(packetd.clone());
+    let (interfaces, current) = watch::channel(interfaces);
     let users = users.into();
     let neighbors = neighbors.into();
     let host = Host {
-        interfaces,
+        interfaces: current,
         users,
         neighbors,
         ax25,
@@ -113,7 +115,8 @@ async fn run(
         charge,
         clock: clock::monotonic,
     };
-    let table = serve::start(socket, host, packetd).with_context(|| format!("serving {shown}"))?;
+    let table = serve::start(socket, host, interfaces, packetd)
+        .with_context(|| format!("serving {shown}"))?;
     tracing::info!("lsockemud up: serving {shown} through {daemon}");
     signals.received().await;
     tracing::info!("shutdown signal received; {} socket(s) open", table.live().borrow().len());

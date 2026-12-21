@@ -38,6 +38,8 @@ fn sent(pid: u32, info: &'static [u8]) -> v1::SendPktRequest {
     v1::SendPktRequest { packet: Some(v1::send_pkt_request::Packet::Ax25(send)) }
 }
 
+const OCTETS: &[u8] = &[b'x'; 301];
+
 fn send_to(payload: &[u8]) -> Call {
     Call::SendTo { flags: 0, address: to_n0call(), payload: payload.to_vec() }
 }
@@ -91,11 +93,11 @@ async fn a_datagram_socket_sends_up_to_the_mtu_its_interface_was_last_given() {
     let socket = lsockemud.dgram_on_vhf().await;
     for (count, mtu) in [128, 300].into_iter().enumerate() {
         lsockemud.set_mtu(b"ax0", mtu).await;
-        let longest = vec![b'x'; mtu as usize];
-        let longer = vec![b'x'; mtu as usize + 1];
-        assert_eq!(lsockemud.call(&socket, send_to(&longer)).await, failed(libc::EMSGSIZE));
-        assert_eq!(lsockemud.call(&socket, send_to(&longest)).await, written_out(mtu.into()));
-        assert_eq!(recorder.sent()[count..], [sent(0xf0, &longest)]);
+        let longest = &OCTETS[..mtu as usize];
+        let longer = &OCTETS[..=mtu as usize];
+        assert_eq!(lsockemud.call(&socket, send_to(longer)).await, failed(libc::EMSGSIZE));
+        assert_eq!(lsockemud.call(&socket, send_to(longest)).await, written_out(mtu.into()));
+        assert_eq!(recorder.sent()[count..], [sent(0xf0, longest)]);
     }
 }
 

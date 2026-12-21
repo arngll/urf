@@ -36,7 +36,7 @@ const INT: usize = size_of::<libc::c_int>();
 const SIOCPROTOPRIVATE: u64 = 0x89e0;
 const SOMAXCONN: u32 = 4096;
 
-pub(crate) const AX25_MTU: u32 = 256;
+const AX25_MTU: u32 = 256;
 const NETROM_MTU: u32 = 236;
 const ROSE_MTU: u32 = 249;
 

@@ -20,7 +20,7 @@ use crate::linux::ax25::{
     Sockaddr, SockaddrOctets, SocketOption, SocketOptionName, SockoptName,
 };
 use crate::linux::proc::{Ax25Socket, NeighborNumbers};
-use crate::linux::{self, AX25_MTU, Backlog, OptionLength, Queue};
+use crate::linux::{self, Backlog, OptionLength, Queue};
 use crate::names::{self, Take};
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
@@ -228,7 +228,9 @@ impl socket::Seqpacket for Seqpacket {
             Call::Ioctl { request, argument } => {
                 self.ioctl(request, &argument, privilege, interfaces)
             }
-            Call::SendTo { flags, address, payload } => self.send_to(flags, &address, payload),
+            Call::SendTo { flags, address, payload } => {
+                self.send_to(flags, &address, payload, interfaces)
+            }
             Call::Shutdown { .. } => Err(Errno::OPNOTSUPP),
         };
         decided.unwrap_or_else(refuse)
@@ -564,9 +566,10 @@ impl Seqpacket {
         flags: i32,
         octets: &[u8],
         payload: Vec<u8>,
+        interfaces: &Interfaces,
     ) -> Result<Decision<Self>, Errno> {
         sending_flags(flags)?;
-        let Sending { state, .. } = self.block.sending(payload.len())?;
+        let Sending { state, .. } = self.block.sending(payload.len(), interfaces)?;
         let destination = Sockaddr::read(octets)?.address();
         let reply = Reply::Done { result: payload.len() as i64, data: Vec::new() };
         match state {
@@ -642,12 +645,13 @@ impl<S> ControlBlock<S> {
         self.binding = Binding::Bound { address: hold.address, state };
     }
 
-    fn sending(&self, length: usize) -> Result<Sending<'_, S>, Errno> {
+    fn sending(&self, length: usize, interfaces: &Interfaces) -> Result<Sending<'_, S>, Errno> {
         let Binding::Bound { address, state } = &self.binding else {
             return Err(Errno::ADDRNOTAVAIL);
         };
         let Ports::One(port) = &self.ports else { return Err(Errno::NETUNREACH) };
-        if length > AX25_MTU as usize {
+        let interface = interfaces.by_name(port.interface.as_str()).ok_or(Errno::NETUNREACH)?;
+        if length > interface.mtu as usize {
             return Err(Errno::MSGSIZE);
         }
         Ok(Sending { address: *address, port, state })

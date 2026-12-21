@@ -7,7 +7,7 @@ use urf::types::ax25::Frame;
 use urf::types::station;
 use urf::wire::monitor::Direction;
 
-use super::{AX25_MTU, ax25_address, frame};
+use super::{ax25_address, frame};
 use crate::config;
 
 pub(crate) const AF_PACKET: u16 = libc::AF_PACKET as u16;
@@ -24,7 +24,6 @@ const MREQ_ADDRESS: usize = offset_of!(libc::packet_mreq, mr_address);
 const MAX_ADDR_LEN: usize = 32;
 const KISS_DATA: u8 = 0x00;
 const AX25_MAX_HEADER_LEN: usize = 73;
-const LONGEST_WRITTEN: usize = AX25_MTU as usize + AX25_MAX_HEADER_LEN;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Sockaddr {
@@ -189,9 +188,9 @@ pub(crate) fn carried(frame: &[u8]) -> Vec<u8> {
     [&[KISS_DATA][..], frame].concat()
 }
 
-pub(crate) fn written(octets: &[u8]) -> Result<Frame, Errno> {
+pub(crate) fn written(octets: &[u8], mtu: u32) -> Result<Frame, Errno> {
     let (&command, frame) = octets.split_first().ok_or(Errno::INVAL)?;
-    if octets.len() > LONGEST_WRITTEN {
+    if octets.len() > mtu as usize + AX25_MAX_HEADER_LEN {
         return Err(Errno::MSGSIZE);
     }
     if command != KISS_DATA {

@@ -18,7 +18,7 @@ use urf::packet;
 use urf::retry::Backoff;
 
 use crate::files::Files;
-use crate::interfaces::{Interface, Interfaces, Mtus, Ports};
+use crate::interfaces::{Index, Interface, Interfaces, Ports, mtu_given};
 use crate::linux::{self, Ifreq, Ioctl};
 use crate::pair::{Cookie, End, Incoming, Message, Received};
 use crate::socket::{Handle, Host, Privilege, Socket, Table};
@@ -41,15 +41,15 @@ pub(crate) fn attach(daemon: &urf::dial::Address) -> watch::Receiver<Option<pack
 pub(crate) fn start(
     path: &Path,
     host: Host,
+    interfaces: watch::Sender<Arc<Interfaces>>,
     packetd: watch::Receiver<Option<packet::Handle>>,
 ) -> io::Result<Table> {
     let listener = listen(path)?;
-    let interfaces = host.interfaces.clone();
+    let configured = host.interfaces();
     let users = host.users.clone();
     let table = Table::start(host);
-    let files = Files::start(interfaces.clone(), users, table.clone(), packetd.clone());
-    let mtus = Arc::new(Mtus::default());
-    let service = Service { table: table.clone(), files, interfaces, mtus, packetd };
+    let files = Files::start(configured, users, table.clone(), packetd.clone());
+    let service = Service { table: table.clone(), files, interfaces, packetd };
     tokio::spawn(service.accept(listener));
     Ok(table)
 }
@@ -92,8 +92,7 @@ fn probe(path: &Path) -> Result<(), Errno> {
 struct Service {
     table: Table,
     files: Files,
-    interfaces: Arc<Interfaces>,
-    mtus: Arc<Mtus>,
+    interfaces: watch::Sender<Arc<Interfaces>>,
     packetd: watch::Receiver<Option<packet::Handle>>,
 }
 
@@ -205,7 +204,9 @@ impl Service {
     }
 
     async fn interface_ioctl(&self, request: u64, argument: &[u8], uid: Uid) -> Response {
-        let (ioctl, ifreq, interface) = match self.interface_request(request, argument) {
+        let interfaces = self.interfaces.borrow().clone();
+        let asked = interface_request(&interfaces, request, argument);
+        let (ioctl, ifreq, interface) = match asked {
             Ok(request) => request,
             Err(errno) => return Response::failed(errno),
         };
@@ -216,28 +217,22 @@ impl Service {
             Ioctl::Flags => given(&ifreq.with_flags(self.flags(interface).await)),
             Ioctl::Index => given(&ifreq.with_index(interface.index.get())),
             Ioctl::Name => given(&ifreq.with_name(&interface.name)),
-            Ioctl::Mtu => given(&ifreq.with_mtu(self.mtus.of(interface))),
+            Ioctl::Mtu => given(&ifreq.with_mtu(interface.mtu)),
             Ioctl::SetHardwareAddress => {
                 restated(ifreq.hardware_address() == Some(interface.addressing.address()))
             }
             Ioctl::SetFlags => restated(ifreq.flags() == self.flags(interface).await),
             Ioctl::SetMtu => {
-                let set = self.mtus.set(interface, &ifreq, Privilege::new(uid));
+                let given = mtu_given(&ifreq, Privilege::new(uid));
+                let set = given.map(|mtu| self.set_mtu(interface.index, mtu));
                 Response::replied(Reply::from_result(set.map(|()| Vec::new())))
             }
             Ioctl::SetAddress => Response::failed(Errno::PERM),
         }
     }
 
-    fn interface_request(
-        &self,
-        request: u64,
-        argument: &[u8],
-    ) -> Result<(Ioctl, Ifreq, &Interface), Errno> {
-        let ioctl = Ioctl::read(request)?;
-        let ifreq = Ifreq::read(argument)?;
-        let interface = self.interfaces.for_ioctl(ioctl, &ifreq).ok_or(Errno::NODEV)?;
-        Ok((ioctl, ifreq, interface))
+    fn set_mtu(&self, index: Index, mtu: u32) {
+        self.interfaces.send_modify(|interfaces| Arc::make_mut(interfaces).set_mtu(index, mtu));
     }
 
     async fn flags(&self, interface: &Interface) -> i16 {
@@ -317,6 +312,17 @@ impl Connection {
         let uid = sockopt::socket_peercred(&fd)?.uid;
         Ok(Self { end: End::new(fd)?, uid })
     }
+}
+
+fn interface_request<'a>(
+    interfaces: &'a Interfaces,
+    request: u64,
+    argument: &[u8],
+) -> Result<(Ioctl, Ifreq, &'a Interface), Errno> {
+    let ioctl = Ioctl::read(request)?;
+    let ifreq = Ifreq::read(argument)?;
+    let interface = interfaces.for_ioctl(ioctl, &ifreq).ok_or(Errno::NODEV)?;
+    Ok((ioctl, ifreq, interface))
 }
 
 fn given(ifreq: &Ifreq) -> Response {

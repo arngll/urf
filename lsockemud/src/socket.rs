@@ -49,7 +49,7 @@ const AX25_P_TEXT: u8 = 0xf0;
 
 #[derive(Clone)]
 pub(crate) struct Host {
-    pub(crate) interfaces: Arc<Interfaces>,
+    pub(crate) interfaces: watch::Receiver<Arc<Interfaces>>,
     pub(crate) users: Arc<[User]>,
     pub(crate) neighbors: Arc<[Neighbor]>,
     pub(crate) ax25: names::Handle<calls::Ax25>,
@@ -67,6 +67,10 @@ pub(crate) enum Privilege {
 }
 
 impl Host {
+    pub(crate) fn interfaces(&self) -> Arc<Interfaces> {
+        self.interfaces.borrow().clone()
+    }
+
     pub(crate) fn associated_id(&self, uid: Uid) -> Option<station::Id> {
         self.users.iter().find(|user| user.uid == uid).map(|user| user.id)
     }

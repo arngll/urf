@@ -344,6 +344,7 @@ fn sendto_longer_than_the_interfaces_mtu_is_emsgsize() {
 
 #[test]
 fn sendto_is_bounded_by_the_mtu_of_the_sockets_interface_as_last_set() {
+    const OCTETS: &[u8] = &[b'x'; 301];
     let mut interfaces = interfaces();
     let ax0 = interfaces.by_name("ax0").unwrap().index;
     let ax1 = interfaces.by_name("ax1").unwrap().index;
@@ -352,12 +353,12 @@ fn sendto_is_bounded_by_the_mtu_of_the_sockets_interface_as_last_set() {
     for mtu in [128, 300] {
         interfaces.set_mtu(ax0, mtu);
         let mut sent = |length| {
-            let call = send_to(0, to_n0call(), &vec![b'x'; length]);
+            let call = send_to(0, to_n0call(), &OCTETS[..length]);
             socket.decide(call, None, Privilege::Unprivileged, &interfaces)
         };
         assert_eq!(sent(mtu as usize + 1), refused(Errno::MSGSIZE));
-        let longest = vec![b'x'; mtu as usize];
-        assert_eq!(sent(mtu as usize), sending(packet(ClientPid::TEXT, &longest), i64::from(mtu)));
+        let longest = &OCTETS[..mtu as usize];
+        assert_eq!(sent(mtu as usize), sending(packet(ClientPid::TEXT, longest), i64::from(mtu)));
     }
 }
 

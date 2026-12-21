@@ -194,7 +194,7 @@ where
         let Asking { call, uid, reply } = asking;
         let association = self.host.associated_id(uid);
         let privilege = Privilege::new(uid);
-        match self.state.decide(call, association, privilege, &self.host.interfaces) {
+        match self.state.decide(call, association, privilege, &self.host.interfaces()) {
             Decision::Reply(replied) => {
                 let _ = reply.send(replied);
             }
@@ -293,7 +293,13 @@ where
             Some(circuit) => circuit.status().await.ok(),
             None => None,
         };
-        self.state.line(self.cookie, self.inode, status.as_ref(), &self.host.interfaces, neighbors)
+        self.state.line(
+            self.cookie,
+            self.inode,
+            status.as_ref(),
+            &self.host.interfaces(),
+            neighbors,
+        )
     }
 
     fn change(&self, setting: <S::Protocol as calls::Protocol>::Setting) {
@@ -411,7 +417,7 @@ where
                 return rung.reject(None).await;
             }
         };
-        match self.state.decide_call(rung.caller(), waiting, &self.host.interfaces) {
+        match self.state.decide_call(rung.caller(), waiting, &self.host.interfaces()) {
             CallDecision::Refuse => rung.reject(None).await,
             CallDecision::Answer(answer) => self.accept(rung, *answer).await,
         }

@@ -169,9 +169,7 @@ impl Lsockemud {
         users: Vec<User>,
         neighbors: Vec<Neighbor>,
     ) -> Self {
-        let (interfaces, current) = watch::channel(Arc::new(interfaces()));
-        let host = host(current, packetd.clone(), users, neighbors);
-        let table = start(&path, host, interfaces, packetd).unwrap();
+        let table = started(&path, packetd, users, neighbors).unwrap();
         Self { _directory: directory, path, table }
     }
 
@@ -263,6 +261,17 @@ impl Lsockemud {
         let name = String::from_utf8(name_of(&socket)).unwrap();
         (socket, name)
     }
+}
+
+fn started(
+    path: &Path,
+    packetd: watch::Receiver<Option<packet::Handle>>,
+    users: Vec<User>,
+    neighbors: Vec<Neighbor>,
+) -> io::Result<Table> {
+    let (interfaces, current) = watch::channel(Arc::new(interfaces()));
+    let host = host(current, packetd.clone(), users, neighbors);
+    start(path, host, interfaces, packetd)
 }
 
 fn host(
@@ -940,9 +949,7 @@ async fn lsockemud_takes_the_place_of_a_socket_file_nothing_accepts_on() {
 async fn lsockemud_leaves_a_socket_another_accepts_on_alone() {
     let lsockemud = lsockemud().await;
     let nowhere = watch::channel(None).1;
-    let again = start(&lsockemud.path, host(nowhere.clone(), Vec::new(), Vec::new()), nowhere)
-        .err()
-        .unwrap();
+    let again = started(&lsockemud.path, nowhere, Vec::new(), Vec::new()).err().unwrap();
     assert_eq!(again.kind(), io::ErrorKind::AddrInUse);
     assert_eq!(
         again.to_string(),
@@ -957,7 +964,7 @@ async fn lsockemud_leaves_a_file_that_is_not_a_socket_alone() {
     let (_directory, path) = service_path();
     std::fs::write(&path, "kept").unwrap();
     let nowhere = watch::channel(None).1;
-    assert!(start(&path, host(nowhere.clone(), Vec::new(), Vec::new()), nowhere).is_err());
+    assert!(started(&path, nowhere, Vec::new(), Vec::new()).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
 }
 

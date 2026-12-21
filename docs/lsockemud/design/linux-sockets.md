@@ -1236,12 +1236,17 @@ lsockemud's own user sets the MTU that `SIOCGIFMTU` then gives, a
 negative MTU is `EINVAL`, as `dev_set_mtu` answered, and any other
 caller is `EPERM`.  Each interface starts with the MTU the kernel gave a
 device of its kind, 256 for AX.25, 236 for NET/ROM and 249 for ROSE, and
-keeps what it is given for as long as lsockemud runs.  `serve` alone
-reads and sets the MTUs, and keeps them in one table that its
-connections share.  The MTU of a NET/ROM or ROSE interface changes
-nothing a socket does: lsockemud carries no IP over these interfaces,
-and the kernel's NET/ROM and ROSE sockets did not bound what they sent
-by it.
+keeps what it is given for as long as lsockemud runs.  The MTU is part
+of the interface.  `serve` owns the interfaces and alone changes them,
+and publishes them on a `watch` channel; a socket's task takes them as
+they are when a call reaches it.  An AX.25 interface's MTU bounds
+`sendto` on a socket bound to it, a `write` on a connected datagram
+socket, and what a packet socket sends to it.  packetd still has the
+last word on a packet within the MTU, and refuses one longer than the
+largest frame of the port.  The MTU of a NET/ROM or ROSE interface
+changes nothing a socket does: lsockemud carries no IP over these
+interfaces, and the kernel's NET/ROM and ROSE sockets did not bound what
+they sent by it.
 
 It serves the files of `/proc/net` listed above in the kernel's
 formats, from packetd's tables: its own sockets and circuits for
@@ -1354,7 +1359,7 @@ alone, whether packetd is reachable or not.
 |---|---|
 | `config` | The configuration above, parsed into types that cannot hold an invalid interface or neighbor |
 | `linux` | The kernel's side of the interface without IO: the `sockaddr` forms of each family read from bytes and written as them, the octets of a frame on a packet socket, the option and ioctl structures, the `errno` each failure becomes, the text of each `/proc/net` file |
-| `interfaces` | The interfaces: by name, by index, by address |
+| `interfaces` | The interfaces, each with its MTU: by name, by index, by address |
 | `socket` | One socket's state without IO, for each family and type: what each request does to it and what it answers |
 | `names` | The endpoints lsockemud holds, each with the sockets bound to it, and which socket takes a call or a frame |
 | `circuit` | The task of a socket that carries circuits, written once for AX.25, NET/ROM and ROSE: holding the name its use needs, placing a call, listening and answering, holding a call still ringing, and carrying packets, qualified data among them, between the pair and the circuit |
@@ -1747,10 +1752,6 @@ family, and is the same code for each.
   and change nothing; anything else they give, and `SIOCSIFADDR`
   whatever it gives, is `EPERM`.  The kernel let a privileged caller
   change any of them.
-* An MTU set on an AX.25 interface is read back and bounds nothing: a
-  datagram socket's `sendto` and a packet socket's send are bounded by
-  256 octets, the MTU the kernel gave the device, where the kernel
-  bounded them by the device's MTU as last set.
 * `SIOCRSSL2CALL` succeeds only when it names the callsign packetd's
   identity already gives the station's ROSE node, and then changes
   nothing; any other callsign is refused with `EPERM`.  The kernel let

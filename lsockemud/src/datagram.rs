@@ -91,7 +91,8 @@ impl Socket {
     async fn answer(&mut self, asking: Asking) {
         let association = self.host.associated_id(asking.uid);
         let privilege = Privilege::new(asking.uid);
-        let decided = self.state.decide(asking.call, association, privilege, &self.host.interfaces);
+        let decided =
+            self.state.decide(asking.call, association, privilege, &self.host.interfaces());
         let replied = match decided {
             Decision::Reply(replied) => replied,
             Decision::Hold(hold) => self.hold(hold).await,
@@ -140,7 +141,7 @@ impl Socket {
     }
 
     async fn forward(&self, data: Bytes) {
-        let sent = match self.state.written(data) {
+        let sent = match self.state.written(data, &self.host.interfaces()) {
             Ok(datagram) => self.send(datagram).await,
             Err(errno) => Err(errno),
         };
@@ -160,7 +161,7 @@ impl Socket {
                 FirstOctet::Kept
             };
         let Some(Delivery { datagram, address }) =
-            self.state.delivery(packet, &self.host.interfaces, first_octet)
+            self.state.delivery(packet, &self.host.interfaces(), first_octet)
         else {
             return;
         };

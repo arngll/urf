@@ -261,7 +261,8 @@ impl Packet {
 
     fn send_to(&self, address: &[u8], payload: &[u8], interfaces: &Interfaces) -> Decision {
         let transmit = self.destination(address, interfaces).and_then(|device| {
-            let frame = packet::written(payload)?;
+            let interface = interfaces.by_index(device.index.get()).ok_or(Errno::NODEV)?;
+            let frame = packet::written(payload, interface.mtu)?;
             Ok(Transmit { port: device.port, frame, written: payload.len() as i64 })
         });
         match transmit {

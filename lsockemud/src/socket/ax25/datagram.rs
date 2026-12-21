@@ -95,7 +95,7 @@ impl Datagram {
         let answered = match call {
             Call::Bind { address } => return self.bind(&address, association, interfaces),
             Call::SendTo { flags, address, payload } => {
-                return self.send_to(flags, &address, payload);
+                return self.send_to(flags, &address, payload, interfaces);
             }
             Call::Connect { address, .. } => self.connect(&address).map(|()| Vec::new()),
             Call::GetSockName => return Decision::Reply(self.block.getsockname()),
@@ -124,8 +124,12 @@ impl Datagram {
         Some(self.block.line(cookie, inode, *address, peer.as_ref(), info, None))
     }
 
-    pub(crate) fn written(&self, payload: Bytes) -> Result<Unconnected, Errno> {
-        self.sent(None, payload)
+    pub(crate) fn written(
+        &self,
+        payload: Bytes,
+        interfaces: &Interfaces,
+    ) -> Result<Unconnected, Errno> {
+        self.sent(None, payload, interfaces)
     }
 
     pub(crate) fn filter(&self) -> Filter {
@@ -214,17 +218,29 @@ impl Datagram {
         Ok(())
     }
 
-    fn send_to(&self, flags: i32, octets: &[u8], payload: Vec<u8>) -> Decision {
+    fn send_to(
+        &self,
+        flags: i32,
+        octets: &[u8],
+        payload: Vec<u8>,
+        interfaces: &Interfaces,
+    ) -> Decision {
         let written = payload.len() as i64;
-        let sent = sending_flags(flags).and_then(|()| self.sent(Some(octets), payload.into()));
+        let sent =
+            sending_flags(flags).and_then(|()| self.sent(Some(octets), payload.into(), interfaces));
         match sent {
             Ok(datagram) => Decision::Send { datagram, written },
             Err(errno) => Decision::Reply(Reply::failed(errno)),
         }
     }
 
-    fn sent(&self, octets: Option<&[u8]>, payload: Bytes) -> Result<Unconnected, Errno> {
-        let Sending { address, port, state } = self.block.sending(payload.len())?;
+    fn sent(
+        &self,
+        octets: Option<&[u8]>,
+        payload: Bytes,
+        interfaces: &Interfaces,
+    ) -> Result<Unconnected, Errno> {
+        let Sending { address, port, state } = self.block.sending(payload.len(), interfaces)?;
         let peer = match octets {
             Some(octets) => Peer::of(&Sockaddr::read(octets)?)?,
             None => state.clone().ok_or(Errno::NOTCONN)?,

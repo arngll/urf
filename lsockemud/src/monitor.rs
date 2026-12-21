@@ -69,7 +69,7 @@ impl Socket {
     }
 
     async fn watch(&self) -> Option<Monitor> {
-        let watch = watch_request(&self.host.interfaces)?;
+        let watch = watch_request(&self.host.interfaces())?;
         let packetd = self.host.packetd.borrow().clone()?;
         match packetd.monitor(watch).await {
             Ok(monitor) => {
@@ -98,7 +98,7 @@ impl Socket {
 
     async fn answer(&mut self, asking: Asking) {
         let Asking { call, reply, .. } = asking;
-        let replied = match self.state.decide(call, &self.host.interfaces) {
+        let replied = match self.state.decide(call, &self.host.interfaces()) {
             Decision::Reply(replied) => replied,
             Decision::Transmit(transmit) => self.transmit(transmit).await,
         };
@@ -118,7 +118,7 @@ impl Socket {
 
     fn deliver(&self, observed: &Observed) {
         let Some(Delivery { frame, address }) =
-            self.state.delivery(observed, &self.host.interfaces)
+            self.state.delivery(observed, &self.host.interfaces())
         else {
             return;
         };
