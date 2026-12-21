@@ -33,8 +33,16 @@ impl Agw {
         assert_eq!(self.next(), registered);
     }
 
+    pub fn call(&mut self, local: &str, remote: &str) {
+        self.send('C', local, remote, b"");
+    }
+
     pub fn say(&mut self, local: &str, remote: &str, data: &[u8]) {
         self.send('D', local, remote, data);
+    }
+
+    pub fn hang_up(&mut self, local: &str, remote: &str) {
+        self.send('d', local, remote, b"");
     }
 
     fn send(&mut self, kind: char, from: &str, to: &str, data: &[u8]) {

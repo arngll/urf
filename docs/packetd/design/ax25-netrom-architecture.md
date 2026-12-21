@@ -3900,6 +3900,13 @@ modulo 8, although Direwolf would have taken a SABME.  An operator who
 names Direwolf's callsign as `v20+` gets SABME, UA and modulo 128, with
 no XID in either direction.
 
+Direwolf's own call is SABME first.  Once it has packetd's UA it sends
+its XID command, as C5.3 describes, and packetd answers it on the
+connected link.  The SABME has already settled modulo 128 by then, and
+both XIDs name it.  Direwolf offers REJ, SREJ and SREJ multiframe with a
+window of 32, and packetd's answer settles REJ and its own window of 7,
+with I fields of 256 octets, T1 at 3000 ms and ten retries.
+
 What the JNOS2 tests found.  JNOS2 answers XID only on a link it already
 has, and places its own calls with SABM and no XID; to an XID from a
 station it has no link with it answers DM.  So packetd's call goes XID,

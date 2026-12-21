@@ -34,13 +34,13 @@ unanswered when it has no link with the station that sent it, so
 packetd's call comes up with SABM at modulo 8, or with SABME at modulo
 128 when the operator names Direwolf as `v20+`.
 
-Direwolf is the gap that matters most.  Among the implementations that
-are not urf's own, Direwolf, the kernel and JNOS2 with VE4KLM's patch
-run modulo 128, and only Direwolf arrives there by an XID exchange.
-The kernel and the patched JNOS2 give modulo 128 to a bare SABME and
-exchange no XID, and LinBPQ exchanges XID and stays at modulo 8.  So a
-link whose XID exchange settled on modulo 128, with SREJ, has run only
-between packetd stations.
+Among the implementations that are not urf's own, Direwolf, the kernel
+and JNOS2 with VE4KLM's patch run modulo 128, and all three do so on a
+bare SABME.  Only Direwolf exchanges XID on such a link: when it calls,
+it sends SABME, and sends its XID command after the UA.  LinBPQ
+exchanges XID and stays at modulo 8.  An exchange that comes before the
+SABME and settles on modulo 128, which is how packetd calls, has run
+only between packetd stations.
 
 These have been tested only between packetd stations, or against a peer
 the tests drive:

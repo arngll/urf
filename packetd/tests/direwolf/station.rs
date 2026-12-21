@@ -13,8 +13,8 @@ use urf::wire::monitor::Observed;
 
 use crate::agw::Agw;
 use crate::support::{
-    Axinetd, ChildGuard, LogDir, Packetd, Station, Taken, ax25_dial, ax25_frames, bins, connected,
-    free_ports, log_dir, spawn, tail, watch, write_file,
+    Axinetd, ChildGuard, LogDir, Packetd, Station, Taken, ax25_dial, ax25_frames, ax25_listen,
+    bins, connected, free_ports, listening, log_dir, spawn, tail, watch, write_file,
 };
 
 pub const PACKETD: &str = "K1URF";
@@ -98,6 +98,14 @@ impl Pair {
         let dial = ax25_dial(DIREWOLF, PACKETD, PORT);
         let call = self.within("packetd's call", connected(&self.sessions, dial));
         assert_eq!(self.agw.notice(), ('C', format!("*** CONNECTED To Station {PACKETD}")));
+        call
+    }
+
+    pub fn direwolf_calls(&mut self) -> Taken<Ax25> {
+        let listener = self.within("the bind", listening(&self.sessions, ax25_listen(PACKETD)));
+        self.agw.call(DIREWOLF, PACKETD);
+        let call = self.within("Direwolf's call", listener.accept());
+        assert_eq!(self.agw.notice(), ('C', format!("*** CONNECTED With Station {PACKETD}")));
         call
     }
 

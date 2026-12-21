@@ -11,6 +11,14 @@ const PACKETD_XID: [&str; 6] = [
     "T1 3000 ms",
     "10 retries",
 ];
+const DIREWOLF_XID: [&str; 6] = [
+    "classes 2100",
+    "functions REJ, SREJ, modulo 128, SREJ multiframe",
+    "receives 256 octets",
+    "window 32",
+    "T1 3000 ms",
+    "10 retries",
+];
 
 #[test]
 #[ignore = "stands a real Direwolf up: tools/interop.sh"]
@@ -63,4 +71,40 @@ fn packetd_told_direwolf_takes_sabme_and_answers_no_xid_calls_it_at_modulo_128()
         pair.log()
     );
     assert_eq!(moduli(&frames), [128]);
+}
+
+#[test]
+#[ignore = "stands a real Direwolf up: tools/interop.sh"]
+fn direwolf_calls_packetd_with_sabme_then_xid_and_direwolf_hangs_up() {
+    let mut pair = Setup::default().start();
+    let mut call = pair.direwolf_calls();
+
+    pair.agw.say(DIREWOLF, PACKETD, b"hello from Direwolf\r");
+    let heard = pair.within("Direwolf's line", call.hear());
+    assert_eq!(heard.as_deref(), Some(&b"hello from Direwolf\r"[..]), "{}", pair.log());
+    pair.within("packetd's line", call.say("hello from packetd"));
+    assert_eq!(pair.agw.hear(19), b"hello from packetd\r");
+    pair.agw.hang_up(DIREWOLF, PACKETD);
+    assert_eq!(pair.agw.notice(), ('d', format!("*** DISCONNECTED From Station {PACKETD}")));
+    assert_eq!(pair.within("Direwolf's disconnect", call.hear()), None);
+
+    let frames = pair.frames();
+    assert_eq!(
+        unnumbered(&frames),
+        [
+            "DW1LNK>K1URF SABME p",
+            "K1URF>DW1LNK UA f",
+            "DW1LNK>K1URF XID p",
+            "K1URF>DW1LNK XID f",
+            "DW1LNK>K1URF DISC p",
+            "K1URF>DW1LNK UA f",
+        ],
+        "{}",
+        pair.log()
+    );
+    assert_eq!(xids(&frames, DIREWOLF), [DIREWOLF_XID]);
+    assert_eq!(xids(&frames, PACKETD), [PACKETD_XID]);
+    assert_eq!(moduli(&frames), [128]);
+    assert_eq!(information(&frames, DIREWOLF), ["I s0 r0 pid f0 20 octets"]);
+    assert_eq!(information(&frames, PACKETD), ["I s0 r1 pid f0 19 octets"]);
 }
