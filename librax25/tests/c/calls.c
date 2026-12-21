@@ -8,28 +8,9 @@
 #include <sys/wait.h>
 
 #include "programs.h"
+#include "addresses.h"
 
 #define OPTION(fd, option, value) option_of(fd, #option, option, value)
-
-static void encode(ax25_address *address, const char *call, int ssid)
-{
-	size_t length = strlen(call);
-
-	for (size_t i = 0; i < 6; i++)
-		address->ax25_call[i] = (i < length ? call[i] : ' ') << 1;
-	address->ax25_call[6] = ssid << 1;
-}
-
-static struct full_sockaddr_ax25 path(const char *call, int ssid, const char *via, int via_ssid)
-{
-	struct full_sockaddr_ax25 address = {
-		.fsa_ax25 = { .sax25_family = AF_AX25, .sax25_ndigis = 1 },
-	};
-
-	encode(&address.fsa_ax25.sax25_call, call, ssid);
-	encode(&address.fsa_digipeater[0], via, via_ssid);
-	return address;
-}
 
 static int ax25_socket(void)
 {
@@ -141,17 +122,6 @@ static void device_of(int fd)
 	CALL("getsockopt(SOL_AX25, SO_BINDTODEVICE)",
 	    getsockopt(fd, SOL_AX25, SO_BINDTODEVICE, device, &length));
 	printf("  %s\n", device);
-}
-
-static void path_of(const struct full_sockaddr_ax25 *address, socklen_t length)
-{
-	printf("  length: %u\n  ", (unsigned)length);
-	callsign((const unsigned char *)address->fsa_ax25.sax25_call.ax25_call);
-	for (int i = 0; i < address->fsa_ax25.sax25_ndigis && i < AX25_MAX_DIGIS; i++) {
-		printf(" via ");
-		callsign((const unsigned char *)address->fsa_digipeater[i].ax25_call);
-	}
-	printf("\n");
 }
 
 static void name_of(const char *call, int fd, int (*get)(int, struct sockaddr *, socklen_t *))
