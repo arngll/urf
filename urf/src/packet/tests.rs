@@ -735,6 +735,7 @@ mod rose_calls {
     use bytes::Bytes;
     use packet_api::v1;
 
+    use crate::codec::rose::packet::InterruptData;
     use crate::packet::double::{Double, Recorder, serve_at};
     use crate::packet::{Arrival, Closed, Handle, NotConnected, Received};
     use crate::types::port;
@@ -909,6 +910,25 @@ mod rose_calls {
             recorder.clears(0),
             vec![Some(v1::rose::Clear { cause: 0x09, diagnostic: 0x30 })]
         );
+    }
+
+    fn interrupt_data(octets: &'static [u8]) -> InterruptData {
+        InterruptData::new(Bytes::from_static(octets)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_rose_circuit_sends_interrupts_has_each_answered_and_hears_the_far_ends() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let endpoint = bound(&recorder, &client).await;
+        let mut circuit = endpoint.dial(dial()).await.unwrap().connected().await.unwrap();
+        let interrupting = circuit.writer().interrupt(interrupt_data(b"i"));
+        let interrupted = tokio::time::timeout(WAIT, interrupting).await.unwrap();
+        assert_eq!(interrupted.unwrap(), Ok(()));
+        assert_eq!(recorder.interrupts(0), vec![Bytes::from_static(b"i")]);
+        recorder.interrupts_on(0, Bytes::from_static(b"j"));
+        let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
+        assert_eq!(received, Received::Interrupt(interrupt_data(b"j")));
     }
 
     #[tokio::test]

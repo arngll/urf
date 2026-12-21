@@ -5,6 +5,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use futures_util::FutureExt;
 use tokio_stream::wrappers::UnboundedReceiverStream;
+use urf::codec::rose::packet::InterruptData;
 use urf::types::port;
 use urf::types::rose::Address;
 use urf::types::station::testing::id;
@@ -544,6 +545,34 @@ async fn a_rose_circuit_carries_qualified_data_resets_and_the_causes_of_its_clea
     let cause = rose::Cause { cause: 0, diagnostic: 9 };
     let cleared = rose::Cleared { cause, local: true, failed_at: None };
     client.closes(Cause::Protocol(cleared)).await;
+}
+
+fn interrupt_data(octets: &'static [u8]) -> InterruptData {
+    InterruptData::new(Bytes::from_static(octets)).unwrap()
+}
+
+#[tokio::test]
+async fn a_rose_circuit_carries_interrupts_both_ways_and_answers_each_the_client_asks_for() {
+    let up = rose_up();
+    let mut client = up.attach().await;
+    client.controls(Control::Interrupt(interrupt_data(b"\x01")));
+    client.writes(write("after"));
+    let Request::Interrupt(asked) = up.asked().await else { panic!("not an interrupt") };
+    assert_eq!(asked.data, interrupt_data(b"\x01"));
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(up.link.requests().is_empty(), "the next waits for the answer");
+    asked.answer(Ok(()));
+    assert_eq!(client.reads().await, AttachEvent::Response(Response::Interrupted(Ok(()))));
+    assert_eq!(up.asked().await, sent(0xF0, "after"));
+
+    client.controls(Control::Interrupt(interrupt_data(b"\x02")));
+    let Request::Interrupt(asked) = up.asked().await else { panic!("not an interrupt") };
+    asked.answer(Err(rose::InterruptRefused::NoInterrupts));
+    let refused = Response::Interrupted(Err(rose::InterruptRefused::NoInterrupts));
+    assert_eq!(client.reads().await, AttachEvent::Response(refused));
+
+    up.says(Received::Interrupt(interrupt_data(b"\x03")));
+    assert_eq!(client.reads().await, AttachEvent::Interrupt(interrupt_data(b"\x03")));
 }
 
 #[tokio::test]

@@ -224,6 +224,19 @@ impl Neighbor {
             .collect()
     }
 
+    fn heard_octets(&self) -> Vec<Vec<u8>> {
+        self.link
+            .all_asked()
+            .into_iter()
+            .map(|request| {
+                let crate::session::Request::Data { data, .. } = request else {
+                    panic!("ROSE asked for {request:?}");
+                };
+                data.to_vec()
+            })
+            .collect()
+    }
+
     /// The next packet a running ROSE thread sends this neighbor.
     fn next_heard(&self) -> Packet {
         match self.link.requests().recv_timeout(HEARD_WITHIN).map(crate::session::Request::from) {
@@ -2793,4 +2806,118 @@ fn a_call_through_a_neighbor_with_message_per_packet_sends_each_message_as_one_d
     let _ = r.heard();
     writes(&mut rose, &r, bytes::Bytes::from(vec![b'w'; 600]));
     assert_eq!(data_packets_heard(&r), vec![(600, false)]);
+}
+
+fn switching_between_with(options: &[Workaround]) -> (super::Rose, Neighbor, Neighbor) {
+    let (switch, _mgmt_rx) = switch_on_port_1();
+    let neighbor = || crate::port::Neighbor {
+        via: urf::wire::ax25::Path::DIRECT,
+        mode: None,
+        options: options.iter().copied().collect(),
+    };
+    let mac = switch.mac(crate::port::num(1)).expect("port 1");
+    mac.neighbors_are(std::collections::BTreeMap::from([
+        (id("N0L"), neighbor()),
+        (id("N0R"), neighbor()),
+    ]));
+    let (setup, _, _) = setup_at(HERE);
+    let (_handle, mut rose) = super::build(super::Setup { switch, ..setup }, Instant::now());
+    let l = Neighbor::linked(&mut rose, "N0L");
+    let r = Neighbor::linked(&mut rose, "N0R");
+    let all = protocol::rose::route::Mask::new(10).expect("a mask");
+    rose.routes.add(address(THERE), all, r.via);
+    (rose, l, r)
+}
+
+fn interrupt_data(octets: &'static [u8]) -> urf::codec::rose::packet::InterruptData {
+    urf::codec::rose::packet::InterruptData::new(bytes::Bytes::from_static(octets))
+        .expect("one to thirty-two octets")
+}
+
+fn interrupts(
+    rose: &mut super::Rose,
+    r: &Neighbor,
+    octets: &'static [u8],
+) -> Result<(), urf::wire::rose::InterruptRefused> {
+    let (interrupting, mut answer) = crate::session::Interrupting::new(interrupt_data(octets));
+    let request = crate::session::Request::Interrupt(interrupting);
+    let now = rose.now;
+    assert!(rose.step(Picked::Session((r.via, lci(1)), Ok(request)), now));
+    answer.try_recv().expect("answered at once")
+}
+
+fn call_accepted_through_n0r_with(
+    options: &[Workaround],
+) -> (super::Rose, Neighbor, crate::session::Reader) {
+    let (mut rose, _l, r) = switching_through_n0r_with(options);
+    let (mut reader, _writer) = place_call(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = told(&mut reader);
+    let _ = r.heard();
+    (rose, r, reader)
+}
+
+#[test]
+fn a_sessions_interrupt_goes_to_the_neighbor_as_an_interrupt_packet() {
+    let (mut rose, r, _reader) = call_accepted_through_n0r_with(&[]);
+    assert_eq!(interrupts(&mut rose, &r, b"\x41\x42"), Ok(()));
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x23, 0x41, 0x42]]);
+}
+
+#[test]
+fn a_sessions_interrupt_on_a_call_through_a_neighbor_with_nointerrupts_is_refused_and_not_sent() {
+    let (mut rose, r, _reader) = call_accepted_through_n0r_with(&[Workaround::NoInterrupts]);
+    let refused = Err(urf::wire::rose::InterruptRefused::NoInterrupts);
+    assert_eq!(interrupts(&mut rose, &r, b"\x41"), refused);
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_sessions_interrupt_before_its_call_is_accepted_is_refused_and_not_sent() {
+    let (mut rose, _l, r) = switching_through_n0r_with(&[]);
+    let (_reader, _writer) = place_call(&mut rose);
+    let _ = r.heard();
+    let refused = Err(urf::wire::rose::InterruptRefused::NotReady);
+    assert_eq!(interrupts(&mut rose, &r, b"\x41"), refused);
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+}
+
+fn an_interrupt_arriving_is_confirmed_and_told_to_the_session(options: &[Workaround]) {
+    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(options);
+    r.sends(&mut rose, &Packet::parse(&[0x10, 0x01, 0x23, 0x07]).unwrap());
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x27]]);
+    assert_eq!(
+        told(&mut reader),
+        vec![crate::session::Received::Interrupt(interrupt_data(b"\x07"))]
+    );
+}
+
+#[test]
+fn an_interrupt_for_a_call_is_confirmed_and_told_to_its_session() {
+    an_interrupt_arriving_is_confirmed_and_told_to_the_session(&[]);
+}
+
+#[test]
+fn an_interrupt_for_a_call_through_a_neighbor_with_nointerrupts_is_confirmed_and_told_to_its_session()
+ {
+    an_interrupt_arriving_is_confirmed_and_told_to_the_session(&[Workaround::NoInterrupts]);
+}
+
+#[test]
+fn a_switched_call_forwards_interrupts_and_their_confirmations_unchanged_whatever_the_options() {
+    let (mut rose, l, r) = switching_between_with(&[Workaround::NoInterrupts]);
+    l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = l.heard();
+
+    l.sends(&mut rose, &Packet::parse(&[0x10, 0x07, 0x23, 0x99]).unwrap());
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x23, 0x99]]);
+    r.sends(&mut rose, &Packet::parse(&[0x10, 0x01, 0x27]).unwrap());
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x27]]);
+
+    r.sends(&mut rose, &Packet::parse(&[0x10, 0x01, 0x23, 0x01, 0x02]).unwrap());
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x23, 0x01, 0x02]]);
+    l.sends(&mut rose, &Packet::parse(&[0x10, 0x07, 0x27]).unwrap());
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x27]]);
 }

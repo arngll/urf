@@ -161,6 +161,41 @@ fn qualified_data_stays_qualified_whether_written_before_the_call_is_accepted_or
     assert_eq!(told(&mut callee), Some(Received::Qualified(Bytes::from_static(b"late"))));
 }
 
+fn interrupt_data(octets: &'static [u8]) -> urf::codec::rose::packet::InterruptData {
+    urf::codec::rose::packet::InterruptData::new(Bytes::from_static(octets)).unwrap()
+}
+
+fn interrupts(
+    writer: &session::Writer,
+    octets: &'static [u8],
+) -> Result<(), urf::wire::rose::InterruptRefused> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime to wait on");
+    let room = runtime.block_on(writer.room());
+    let (interrupting, answer) = session::Interrupting::new(interrupt_data(octets));
+    room.unwrap().ask(Request::Interrupt(interrupting)).unwrap();
+    runtime
+        .block_on(async { tokio::time::timeout(Duration::from_secs(5), answer).await })
+        .expect("answered in time")
+        .expect("answered")
+}
+
+#[test]
+fn an_interrupt_is_refused_before_the_call_is_accepted_and_reaches_the_far_end_after() {
+    let (listeners, calls) = answering_at_nj7p_1();
+    let (_caller, to_callee) =
+        serve(&listeners, (id("NJ7P"), id("NJ7P-1")), Settings::default()).split();
+    let held = ringing(&calls);
+    let refused = Err(urf::wire::rose::InterruptRefused::NotReady);
+    assert_eq!(interrupts(&to_callee, b"\x01"), refused);
+    let (mut callee, _to_caller) = accepted(held).expect("the call is still there").split();
+    assert_eq!(told(&mut callee), Some(Received::Connected(Established::Loopback)));
+    assert_eq!(interrupts(&to_callee, b"\x02"), Ok(()));
+    assert_eq!(told(&mut callee), Some(Received::Interrupt(interrupt_data(b"\x02"))));
+}
+
 #[test]
 fn one_end_hanging_up_takes_the_other_down() {
     let ((_caller, to_callee), (mut callee, _to_caller)) = connected();

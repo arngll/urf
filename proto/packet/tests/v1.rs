@@ -95,6 +95,26 @@ fn only_rose_data_has_a_q_bit() {
 }
 
 #[test]
+fn only_rose_carries_interrupts() {
+    let interrupt =
+        rose::Control { request: Some(rose::control::Request::Interrupt(b"\x07"[..].into())) };
+    assert_eq!(interrupt.encode_to_vec(), [0x22, 1, 0x07]);
+    assert_eq!(
+        ax25::Control::decode([0x22, 1, 0x07].as_slice()),
+        Ok(ax25::Control { request: None })
+    );
+    let heard =
+        rose::AttachEvent { event: Some(rose::attach_event::Event::Interrupt(b"\x07"[..].into())) };
+    assert_eq!(heard.encode_to_vec(), [0x3A, 1, 0x07]);
+    let refused =
+        rose::InterruptRefused { reason: rose::interrupt_refused::Reason::NoInterrupts.into() };
+    let answer = rose::ControlResponse {
+        response: Some(rose::control_response::Response::InterruptRefused(refused)),
+    };
+    assert_eq!(answer.encode_to_vec(), [0x2A, 2, 0x08, 1]);
+}
+
+#[test]
 fn an_error_reason_is_named_as_error_info_names_it() {
     assert_eq!(v1::ErrorReason::StaleInstance.as_str_name(), "ERROR_REASON_STALE_INSTANCE");
     assert_eq!(v1::ErrorReason::NeighborInUse.as_str_name(), "ERROR_REASON_NEIGHBOR_IN_USE");

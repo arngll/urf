@@ -936,6 +936,7 @@ mod paired {
         Room(bool, bool),
         /// B's session takes a call it deferred.
         Accept,
+        Interrupt(bool),
     }
 
     fn step() -> impl Strategy<Value = Step> {
@@ -945,6 +946,7 @@ mod paired {
             1 => any::<bool>().prop_map(Step::Expire),
             1 => (any::<bool>(), any::<bool>()).prop_map(|(at_a, room)| Step::Room(at_a, room)),
             1 => Just(Step::Accept),
+            1 => any::<bool>().prop_map(Step::Interrupt),
         ]
     }
 
@@ -955,12 +957,22 @@ mod paired {
         timing: bool,
         written: Vec<u32>,
         delivered: Vec<u32>,
+        interrupted: Vec<u32>,
+        interrupts: Vec<u32>,
         closed: Option<Closed>,
     }
 
     impl End {
         fn new(call: Call) -> Self {
-            Self { call, timing: false, written: Vec::new(), delivered: Vec::new(), closed: None }
+            Self {
+                call,
+                timing: false,
+                written: Vec::new(),
+                delivered: Vec::new(),
+                interrupted: Vec::new(),
+                interrupts: Vec::new(),
+                closed: None,
+            }
         }
 
         fn holding(&self) -> bool {
@@ -981,6 +993,9 @@ mod paired {
                     Indication::Data { data, .. } => self
                         .delivered
                         .push(u32::from_be_bytes(data[..].try_into().expect("four bytes"))),
+                    Indication::Interrupt(data) => self
+                        .interrupts
+                        .push(u32::from_be_bytes(data.as_bytes().try_into().expect("four bytes"))),
                     Indication::Closed(why) => self.closed = Some(why),
                     Indication::Connected | Indication::Reset { .. } => {}
                 }
@@ -1080,7 +1095,23 @@ mod paired {
                 }
                 Step::Room(at_a, has_room) => self.act(at_a, |c| c.room(has_room)),
                 Step::Accept => self.act(false, Call::accept),
+                Step::Interrupt(at_a) => self.interrupt(at_a),
             }
+        }
+
+        fn interrupt(&mut self, at_a: bool) -> Result<(), TestCaseError> {
+            let n = self.next;
+            let Some(end) = self.end(at_a) else {
+                return Ok(());
+            };
+            let data = Bytes::copy_from_slice(&n.to_be_bytes());
+            let data = InterruptData::new(data).expect("four octets");
+            let Ok(effects) = end.call.interrupt(data) else {
+                return Ok(());
+            };
+            end.interrupted.push(n);
+            self.next += 1;
+            self.act(at_a, |_| effects)
         }
 
         fn write(&mut self, at_a: bool) -> Result<(), TestCaseError> {
@@ -1141,6 +1172,8 @@ mod paired {
             };
             prop_assert_eq!(&b.delivered[..], &self.a.written[..b.delivered.len()]);
             prop_assert_eq!(&self.a.delivered[..], &b.written[..self.a.delivered.len()]);
+            prop_assert_eq!(&b.interrupts[..], &self.a.interrupted[..b.interrupts.len()]);
+            prop_assert_eq!(&self.a.interrupts[..], &b.interrupted[..self.a.interrupts.len()]);
             Ok(())
         }
     }
@@ -1172,6 +1205,8 @@ mod paired {
             let b = pair.b.as_ref().expect("B answered");
             prop_assert_eq!(&b.delivered, &pair.a.written);
             prop_assert_eq!(&pair.a.delivered, &b.written);
+            prop_assert_eq!(&b.interrupts, &pair.a.interrupted);
+            prop_assert_eq!(&pair.a.interrupts, &b.interrupted);
             prop_assert_eq!(pair.a.call.state(), State::DataTransfer);
             prop_assert_eq!(b.call.state(), State::DataTransfer);
 
@@ -1658,4 +1693,164 @@ fn a_call_with_message_per_packet_sends_each_message_as_one_data_packet_with_m_c
     assert_eq!(data_sent(&sent), vec![(Bytes::from_static(b"one message"), false, false)]);
     let sent = a.send(Bytes::from_static(b"two"), true);
     assert_eq!(data_sent(&sent), vec![(Bytes::from_static(b"two"), true, false)]);
+}
+
+fn interrupt_of(octets: &'static [u8]) -> InterruptData {
+    InterruptData::new(Bytes::from_static(octets)).unwrap()
+}
+
+fn interrupt_packet(octets: &'static [u8]) -> Packet {
+    Packet { lci: lci(1), body: PacketBody::Interrupt { data: interrupt_of(octets) } }
+}
+
+fn interrupt_confirmation() -> Packet {
+    Packet { lci: lci(1), body: PacketBody::InterruptConfirmation }
+}
+
+#[test]
+fn an_interrupt_that_arrives_is_confirmed_at_once_and_handed_to_the_session() {
+    let (mut a, _b) = connected();
+    let heard = a.on_packet(&interrupt_packet(b"\x03"));
+    assert_eq!(
+        heard,
+        Effects {
+            transmit: vec![interrupt_confirmation()],
+            timers: Timers::default(),
+            indications: vec![Indication::Interrupt(interrupt_of(b"\x03"))],
+        }
+    );
+    assert_eq!(heard.transmit[0].encode(), [0x10, 0x01, 0x27]);
+    assert_eq!(a.state(), State::DataTransfer);
+}
+
+#[test]
+fn a_sessions_interrupt_goes_at_once_past_a_full_window_and_a_busy_far_end() {
+    let params = Params { window: Window::new(1).unwrap(), ..Params::default() };
+    let (mut a, _b) = connected_with(params);
+    let _ = a.send(Bytes::from_static(b"one"), false);
+    let _ = a.send(Bytes::from_static(b"two"), false);
+    assert_eq!(a.queued(), 1);
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rnr { nr: seq(0) } });
+    let sent = a.interrupt(interrupt_of(b"\x7F")).expect("in data transfer");
+    assert_eq!(
+        sent,
+        Effects {
+            transmit: vec![interrupt_packet(b"\x7F")],
+            timers: Timers::default(),
+            indications: vec![]
+        }
+    );
+    assert_eq!(sent.transmit[0].encode(), [0x10, 0x01, 0x23, 0x7F]);
+    assert_eq!(a.queued(), 1);
+}
+
+#[test]
+fn a_sessions_next_interrupt_waits_for_the_confirmation_of_the_last() {
+    let (mut a, _b) = connected();
+    let first = a.interrupt(interrupt_of(b"\x01")).unwrap();
+    assert_eq!(first.transmit, vec![interrupt_packet(b"\x01")]);
+    assert_eq!(a.interrupt(interrupt_of(b"\x02")), Ok(Effects::default()));
+    assert_eq!(a.interrupt(interrupt_of(b"\x03")), Ok(Effects::default()));
+    let confirmed = a.on_packet(&interrupt_confirmation());
+    assert_eq!(
+        confirmed,
+        Effects {
+            transmit: vec![interrupt_packet(b"\x02")],
+            timers: Timers::default(),
+            indications: vec![]
+        }
+    );
+    let confirmed = a.on_packet(&interrupt_confirmation());
+    assert_eq!(confirmed.transmit, vec![interrupt_packet(b"\x03")]);
+    assert_eq!(confirmed.transmit[0].encode(), [0x10, 0x01, 0x23, 0x03]);
+    assert_eq!(a.on_packet(&interrupt_confirmation()).transmit, vec![]);
+}
+
+#[test]
+fn an_interrupt_confirmation_with_no_interrupt_out_resets_the_call_with_diagnostic_43() {
+    let (mut a, _b) = connected();
+    let resetting = a.on_packet(&interrupt_confirmation());
+    let (cause, diagnostic) = (Cause::LocalProcedure, 43);
+    assert_eq!(
+        resetting,
+        Effects {
+            transmit: vec![Packet {
+                lci: lci(1),
+                body: PacketBody::ResetRequest { cause, diagnostic },
+            }],
+            timers: Timers {
+                timer: Some(TimerChange::Start(Duration::from_secs(180))),
+                idle: Some(TimerChange::Stop)
+            },
+            indications: vec![Indication::Reset { cause, diagnostic }],
+        }
+    );
+    assert_eq!(resetting.transmit[0].encode(), [0x10, 0x01, 0x1B, 0x13, 0x2B]);
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+}
+
+#[test]
+fn interrupts_and_their_confirmations_during_a_reset_of_ours_are_discarded() {
+    let (mut a, _b) = connected();
+    let _ = a.interrupt(interrupt_of(b"\x01")).unwrap();
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+    assert_eq!(a.on_packet(&interrupt_packet(b"\x02")), Effects::default());
+    assert_eq!(a.on_packet(&interrupt_confirmation()), Effects::default());
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+}
+
+#[test]
+fn the_far_ends_reset_discards_the_interrupt_out_and_those_waiting() {
+    let (mut a, _b) = connected();
+    let _ = a.interrupt(interrupt_of(b"\x01")).unwrap();
+    let _ = a.interrupt(interrupt_of(b"\x02")).unwrap();
+    let reset = PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 };
+    let confirmed = a.on_packet(&Packet { lci: lci(1), body: reset });
+    assert_eq!(
+        confirmed.transmit,
+        vec![Packet { lci: lci(1), body: PacketBody::ResetConfirmation }]
+    );
+    let again = a.interrupt(interrupt_of(b"\x03")).unwrap();
+    assert_eq!(again.transmit, vec![interrupt_packet(b"\x03")]);
+    assert_eq!(a.on_packet(&interrupt_confirmation()).transmit, vec![]);
+    assert_eq!(a.state(), State::DataTransfer);
+}
+
+#[test]
+fn a_reset_of_ours_discards_the_interrupt_out_and_those_waiting() {
+    let (mut a, _b) = connected();
+    let _ = a.interrupt(interrupt_of(b"\x01")).unwrap();
+    let _ = a.interrupt(interrupt_of(b"\x02")).unwrap();
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
+    let done = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ResetConfirmation });
+    assert_eq!(done.transmit, vec![]);
+    let again = a.interrupt(interrupt_of(b"\x03")).unwrap();
+    assert_eq!(again.transmit, vec![interrupt_packet(b"\x03")]);
+}
+
+#[test]
+fn a_session_cannot_interrupt_a_call_outside_data_transfer() {
+    let (mut waiting, _) = Call::request(lci(1), facilities(), Bytes::new(), Params::default());
+    assert_eq!(waiting.interrupt(interrupt_of(b"\x01")), Err(InterruptRefused::NotReady));
+
+    let (mut deferred, _) = Call::incoming(lci(2), facilities(), Params::default(), true);
+    assert_eq!(deferred.interrupt(interrupt_of(b"\x01")), Err(InterruptRefused::NotReady));
+
+    let (mut a, _b) = connected();
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
+    assert_eq!(a.interrupt(interrupt_of(b"\x01")), Err(InterruptRefused::NotReady));
+
+    let (mut a, _b) = connected();
+    let _ = a.clear(Cause::DteOriginated, 0);
+    assert_eq!(a.interrupt(interrupt_of(b"\x01")), Err(InterruptRefused::NotReady));
+}
+
+#[test]
+fn a_call_with_nointerrupts_refuses_its_sessions_interrupt_and_takes_one_that_arrives() {
+    let (mut a, _b) = connected_with(Params { no_interrupts: true, ..Params::default() });
+    assert_eq!(a.interrupt(interrupt_of(b"\x01")), Err(InterruptRefused::NoInterrupts));
+    let heard = a.on_packet(&interrupt_packet(b"\x02"));
+    assert_eq!(heard.transmit, vec![interrupt_confirmation()]);
+    assert_eq!(heard.indications, vec![Indication::Interrupt(interrupt_of(b"\x02"))]);
 }

@@ -8,6 +8,7 @@ use proptest::strategy::Union;
 use strum::IntoEnumIterator;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, UnnumberedKind};
 
+use crate::codec::rose::packet::InterruptData;
 use crate::types::arngll::Group;
 use crate::types::ax25::Hop;
 use crate::types::ax25::testing::any_frame;
@@ -223,6 +224,14 @@ pub(super) trait Sample: Protocol {
     }
 
     fn drops() -> Vec<BoxedStrategy<Self::Drops>> {
+        Vec::new()
+    }
+
+    fn interrupts() -> Vec<BoxedStrategy<Self::Interrupt>> {
+        Vec::new()
+    }
+
+    fn interrupted() -> Vec<BoxedStrategy<Self::Interrupted>> {
         Vec::new()
     }
 }
@@ -623,6 +632,15 @@ impl Sample for Rose {
     fn qualified() -> Vec<BoxedStrategy<Bytes>> {
         vec![data().boxed()]
     }
+
+    fn interrupts() -> Vec<BoxedStrategy<InterruptData>> {
+        let data = prop::collection::vec(any::<u8>(), 1..=32);
+        vec![data.prop_map(|data| InterruptData::new(data.into()).expect("one to 32")).boxed()]
+    }
+
+    fn interrupted() -> Vec<BoxedStrategy<Result<(), rose::InterruptRefused>>> {
+        vec![prop_oneof![Just(Ok(())), one_of::<rose::InterruptRefused>().prop_map(Err)].boxed()]
+    }
 }
 
 fn any_settings<S: Setting>(setting: BoxedStrategy<S>) -> impl Strategy<Value = Settings<S>> {
@@ -723,11 +741,13 @@ pub(super) fn any_connect_event<P: Sample>() -> impl Strategy<Value = ConnectEve
 pub(super) fn any_attach_request<P: Sample>() -> impl Strategy<Value = AttachRequest<P>> {
     let attach = opaque()
         .prop_map(|circuit| AttachRequest::Attach(Attach { circuit: Circuit::new(circuit) }));
-    let control = prop_oneof![
-        P::setting().prop_map(Control::Set),
-        P::setting().prop_map(|setting| Control::Get(setting.name())),
-        P::clear().prop_map(Control::Disconnect),
+    let mut controls = vec![
+        P::setting().prop_map(Control::Set).boxed(),
+        P::setting().prop_map(|setting| Control::Get(setting.name())).boxed(),
+        P::clear().prop_map(Control::Disconnect).boxed(),
     ];
+    controls.extend(P::interrupts().into_iter().map(|i| i.prop_map(Control::Interrupt).boxed()));
+    let control = Union::new(controls);
     let mut arms = vec![
         attach.boxed(),
         data().prop_map(AttachRequest::Data).boxed(),
@@ -738,11 +758,14 @@ pub(super) fn any_attach_request<P: Sample>() -> impl Strategy<Value = AttachReq
 }
 
 pub(super) fn any_attach_event<P: Sample>() -> impl Strategy<Value = AttachEvent<P>> {
-    let response = prop_oneof![
-        P::setting().prop_map(Response::Option),
-        one_of::<OptionRefused>().prop_map(Response::Refused),
-        Just(Response::Disconnecting),
+    let mut responses = vec![
+        P::setting().prop_map(Response::Option).boxed(),
+        one_of::<OptionRefused>().prop_map(Response::Refused).boxed(),
+        Just(Response::Disconnecting).boxed(),
     ];
+    responses
+        .extend(P::interrupted().into_iter().map(|i| i.prop_map(Response::Interrupted).boxed()));
+    let response = Union::new(responses);
     let mut arms = vec![
         data().prop_map(AttachEvent::Data).boxed(),
         response.prop_map(AttachEvent::Response).boxed(),
@@ -752,6 +775,7 @@ pub(super) fn any_attach_event<P: Sample>() -> impl Strategy<Value = AttachEvent
     arms.extend(P::resets().into_iter().map(|r| r.prop_map(AttachEvent::Reset).boxed()));
     arms.extend(P::qualified().into_iter().map(|q| q.prop_map(AttachEvent::Qualified).boxed()));
     arms.extend(P::drops().into_iter().map(|d| d.prop_map(AttachEvent::Dropped).boxed()));
+    arms.extend(P::interrupts().into_iter().map(|i| i.prop_map(AttachEvent::Interrupt).boxed()));
     Union::new(arms)
 }
 

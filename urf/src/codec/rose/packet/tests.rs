@@ -383,3 +383,41 @@ fn a_cause_reads_as_x25_names_it() {
 fn a_parse_error_is_its_own_inner_error() {
     assert_eq!(<Error as ParserError<Input<'_>>>::into_inner(Error::TooShort), Ok(Error::TooShort));
 }
+
+fn interrupt_data(octets: &[u8]) -> InterruptData {
+    InterruptData::new(Bytes::copy_from_slice(octets)).expect("one to thirty-two octets")
+}
+
+#[test]
+fn an_interrupt_parses_and_encodes_with_its_user_data() {
+    let interrupt = Packet {
+        lci: Lci::try_from(0x123).unwrap(),
+        body: PacketBody::Interrupt { data: interrupt_data(&[0xAB, 0xCD]) },
+    };
+    assert_eq!(interrupt.encode(), vec![0x11, 0x23, 0x23, 0xAB, 0xCD]);
+    assert_eq!(Packet::parse(&[0x11, 0x23, 0x23, 0xAB, 0xCD]), Ok(interrupt));
+}
+
+#[test]
+fn an_interrupt_confirmation_parses_and_encodes_as_its_type_alone() {
+    let confirmation =
+        Packet { lci: Lci::try_from(9).unwrap(), body: PacketBody::InterruptConfirmation };
+    assert_eq!(confirmation.encode(), vec![0x10, 0x09, 0x27]);
+    assert_eq!(Packet::parse(&[0x10, 0x09, 0x27]), Ok(confirmation));
+}
+
+#[test]
+fn interrupt_user_data_is_one_to_thirty_two_octets() {
+    assert_eq!(InterruptData::new(Bytes::new()), None);
+    assert_eq!(interrupt_data(&[0x01]).as_bytes(), &[0x01]);
+    assert_eq!(interrupt_data(&[0x5A; 32]).as_bytes(), &[0x5A; 32]);
+    assert_eq!(InterruptData::new(Bytes::from_static(&[0x5A; 33])), None);
+    assert_eq!(Bytes::from(interrupt_data(&[0x07, 0x08])), Bytes::from_static(&[0x07, 0x08]));
+}
+
+#[test]
+fn an_interrupt_with_no_user_data_or_more_than_thirty_two_octets_is_refused() {
+    assert_eq!(Packet::parse(&[0x10, 0x01, 0x23]), Err(Error::InterruptLength(0)));
+    let long = [&[0x10, 0x01, 0x23][..], &[0x5A; 33]].concat();
+    assert_eq!(Packet::parse(&long), Err(Error::InterruptLength(33)));
+}

@@ -11,7 +11,7 @@ use super::netrom::header::{
 };
 use super::netrom::nodes::{Nodes, NodesEntry};
 use super::rose::facility::{Facilities, Failed, MAX_DIGIS, Party};
-use super::rose::packet::{Cause, Lci, Packet, PacketBody};
+use super::rose::packet::{Cause, InterruptData, Lci, Packet, PacketBody};
 use crate::types::netrom::routing::Quality;
 use crate::types::netrom::testing::alias;
 use crate::types::rose::testing::rose_address;
@@ -119,6 +119,10 @@ fn packet_body() -> impl Strategy<Value = PacketBody> {
         }),
         Just(PacketBody::RestartConfirmation),
         any::<u8>().prop_map(|code| PacketBody::Diagnostic { code }),
+        prop::collection::vec(any::<u8>(), 1..=32).prop_map(|data| PacketBody::Interrupt {
+            data: InterruptData::new(Bytes::from(data)).expect("one to thirty-two octets"),
+        }),
+        Just(PacketBody::InterruptConfirmation),
         (three_bits(), three_bits(), any::<bool>(), any::<bool>(), bytes())
             .prop_map(|(ns, nr, q, more, data)| PacketBody::Data { ns, nr, q, more, data }),
         three_bits().prop_map(|nr| PacketBody::Rr { nr }),

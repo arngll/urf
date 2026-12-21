@@ -458,6 +458,15 @@ async fn a_reset_leaves_the_circuit_carrying_and_the_cause_as_it_was() {
 }
 
 #[tokio::test]
+async fn an_interrupt_the_far_end_sends_is_not_read_and_the_circuit_carries_on() {
+    let (_lsockemud, recorder, socket) = on_a_rose_circuit().await;
+    recorder.interrupts_on(0, Bytes::from_static(b"\x07"));
+    recorder.send_on(0, Bytes::from_static(b"after\r"));
+    assert_eq!(read(&socket, 1).await, [b"after\r"]);
+    assert_eq!(recorder.interrupts(0), Vec::<Bytes>::new());
+}
+
+#[tokio::test]
 async fn the_far_end_clearing_gives_end_of_file() {
     let (lsockemud, recorder, socket) = on_a_rose_circuit().await;
     recorder.close(0);
