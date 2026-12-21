@@ -27,11 +27,16 @@ pub struct Station {
 
 impl Station {
     pub fn start(circuits: Option<Established>) -> Self {
+        let station = Self::serving(INTERFACES, "ax0");
+        station.recorder.circuits_as(circuits);
+        station
+    }
+
+    pub fn serving(interfaces: &str, ready: &str) -> Self {
         let packetd = Runtime::new().unwrap();
         let (double, recorder) = Double::recording();
-        recorder.circuits_as(circuits);
         let address = packetd.block_on(serve_at(double));
-        let lsockemud = Daemon::start(&address, INTERFACES, "ax0");
+        let lsockemud = Daemon::start(&address, interfaces, ready);
         Self { lsockemud, recorder, _packetd: packetd }
     }
 
@@ -102,7 +107,7 @@ pub fn text() -> Vec<v1::ax25::Option> {
     vec![option(v1::ax25::option::Value::Pid(0xf0))]
 }
 
-fn answered(recorder: &Recorder) {
+pub fn answered(recorder: &Recorder) {
     until(|| recorder.written(0) == [Bytes::from_static(b"hello\r")]);
     recorder.send_on(0, Bytes::from_static(b"welcome\r"));
 }

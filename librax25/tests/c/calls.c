@@ -2,6 +2,7 @@
 
 #include <net/if.h>
 #include <netax25/ax25.h>
+#include <netrom/netrom.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -10,7 +11,9 @@
 #include "programs.h"
 #include "addresses.h"
 
-#define OPTION(fd, option, value) option_of(fd, #option, option, value)
+#define OPTION(fd, option, value) option_of(fd, "SOL_AX25", SOL_AX25, #option, option, value)
+#define NETROM_OPTION(fd, option, value) \
+	option_of(fd, "SOL_NETROM", SOL_NETROM, #option, option, value)
 
 static int ax25_socket(void)
 {
@@ -99,16 +102,17 @@ static void error_of(int fd)
 	printf("  error: %s\n", error == 0 ? "0" : strerrorname_np(error));
 }
 
-static void option_of(int fd, const char *name, int option, int value)
+static void option_of(int fd, const char *level_name, int level, const char *name, int option,
+    int value)
 {
 	char call[64];
 	int read_back = -1;
 	socklen_t length = sizeof read_back;
 
-	snprintf(call, sizeof call, "setsockopt(SOL_AX25, %s, %d)", name, value);
-	CALL(call, setsockopt(fd, SOL_AX25, option, &value, sizeof value));
-	snprintf(call, sizeof call, "getsockopt(SOL_AX25, %s)", name);
-	CALL(call, getsockopt(fd, SOL_AX25, option, &read_back, &length));
+	snprintf(call, sizeof call, "setsockopt(%s, %s, %d)", level_name, name, value);
+	CALL(call, setsockopt(fd, level, option, &value, sizeof value));
+	snprintf(call, sizeof call, "getsockopt(%s, %s)", level_name, name);
+	CALL(call, getsockopt(fd, level, option, &read_back, &length));
 	printf("  %d\n", read_back);
 }
 
@@ -200,20 +204,26 @@ static void names(void)
 	CALL("close", close(fd));
 }
 
-static void peer(void)
+static void received_from(int fd)
 {
-	int fd = bound();
 	struct full_sockaddr_ax25 address;
 	socklen_t length = sizeof address;
 	char line[64];
 	ssize_t received = -1;
 
-	connect_n0call(fd);
 	memset(&address, 0, sizeof address);
 	CALL("recvfrom", received = recvfrom(fd, line, sizeof line - 1, 0,
 	    (struct sockaddr *)&address, &length));
 	path_of(&address, length);
 	line_of(line, received);
+}
+
+static void peer(void)
+{
+	int fd = bound();
+
+	connect_n0call(fd);
+	received_from(fd);
 	CALL("close", close(fd));
 }
 
@@ -361,6 +371,59 @@ static void answer_handed_off(const char *copier)
 	CALL("close", close(fd));
 }
 
+static int netrom_socket(void)
+{
+	int fd;
+
+	OPEN("socket", fd, socket(AF_NETROM, SOCK_SEQPACKET, 0));
+	return fd;
+}
+
+static void bind_nr0(int fd)
+{
+	struct sockaddr_ax25 local = { .sax25_family = AF_NETROM };
+
+	encode(&local.sax25_call, "KZ2X", 2);
+	CALL("bind", bind(fd, (const struct sockaddr *)&local, sizeof local));
+}
+
+static void connect_node(int fd)
+{
+	struct sockaddr_ax25 node = { .sax25_family = AF_NETROM };
+
+	encode(&node.sax25_call, "N0CALL", 0);
+	CALL("connect", connect(fd, (const struct sockaddr *)&node, sizeof node));
+}
+
+static void netrom_client(void)
+{
+	int fd = netrom_socket();
+
+	NETROM_OPTION(fd, NETROM_T1, 30);
+	NETROM_OPTION(fd, NETROM_T2, 3);
+	NETROM_OPTION(fd, NETROM_N2, 5);
+	NETROM_OPTION(fd, NETROM_T4, 60);
+	NETROM_OPTION(fd, NETROM_IDLE, 10);
+	NETROM_OPTION(fd, NETROM_PACLEN, 128);
+	bind_nr0(fd);
+	connect_node(fd);
+	name_of("getsockname", fd, getsockname);
+	name_of("getpeername", fd, getpeername);
+	CALL("write", write(fd, "hello\r", 6));
+	received_from(fd);
+	CALL("close", close(fd));
+}
+
+static void netrom_server(void)
+{
+	int fd = netrom_socket();
+
+	bind_nr0(fd);
+	CALL("listen", listen(fd, 5));
+	answered_on(fd);
+	CALL("close", close(fd));
+}
+
 static void answer_forked(void)
 {
 	int fd = listening();
@@ -407,6 +470,10 @@ int main(int argc, char **argv)
 		answer_handed_off(argv[2]);
 	else if (argc == 2 && strcmp(argv[1], "answer-forked") == 0)
 		answer_forked();
+	else if (argc == 2 && strcmp(argv[1], "netrom-client") == 0)
+		netrom_client();
+	else if (argc == 2 && strcmp(argv[1], "netrom-server") == 0)
+		netrom_server();
 	else
 		return 2;
 	return 0;

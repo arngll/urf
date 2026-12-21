@@ -12,7 +12,7 @@ use urf::wire::link::{Link, Medium};
 use crate::calls::{Station, established, text, until};
 use crate::program::{Linking, Program, Running};
 
-const LISTENING: &str = "socket: descriptor EDOM\n\
+pub const LISTENING: &str = "socket: descriptor EDOM\n\
                          bind: 0 EDOM\n\
                          listen: 0 EDOM\n";
 
@@ -49,7 +49,7 @@ fn rung(station: &Station, program: &mut Running) {
     until(|| station.recorder.answers().len() == 1);
 }
 
-fn hello_answered(station: &Station) {
+pub fn hello_answered(station: &Station) {
     station.recorder.send_on(0, Bytes::from_static(b"hello\r"));
     until(|| station.recorder.written(0) == [Bytes::from_static(b"welcome\r")]);
 }

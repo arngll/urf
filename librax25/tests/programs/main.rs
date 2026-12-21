@@ -8,6 +8,7 @@ mod files;
 mod ioctl;
 mod lsockemud;
 mod monitor;
+mod netrom;
 mod port_loader;
 mod program;
 mod script;

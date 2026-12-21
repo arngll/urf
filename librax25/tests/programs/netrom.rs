@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: ISC
+
+use std::path::Path;
+
+use bytes::Bytes;
+use packet_api::v1;
+use urf::types::port;
+use urf::types::station::testing::id;
+use urf::wire::ax25::NeighborLinked;
+use urf::wire::link::{Link, Medium};
+use urf::wire::netrom::{Address, Caller, Established};
+
+use crate::answers::{LISTENING, hello_answered};
+use crate::calls::{Station, answered, until};
+use crate::program::Linking;
+
+const NR0: &str = r#"interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }"#;
+
+const CALLER: &str = "  length: 72\n\
+                      \x20 G4KLX via N0CALL\n";
+
+fn through() -> NeighborLinked {
+    let link = Link {
+        port: port::Name::parse("vhf").unwrap(),
+        medium: Medium::Wire,
+        bit_rate: 1200,
+        largest_frame: 330,
+    };
+    NeighborLinked { neighbor: id("N0CALL"), link }
+}
+
+fn station() -> Station {
+    let station = Station::serving(NR0, "nr0");
+    station.recorder.netrom_circuits_as(Some(Established {
+        remote: Address { node: id("N0CALL"), user: id("N0CALL") },
+        local: Address { node: id("KZ2X"), user: id("KZ2X-2") },
+        window: 4,
+        largest_packet: 32_639,
+        through: through(),
+    }));
+    station
+}
+
+fn nr0_held() -> Vec<v1::BindRequest> {
+    let advertise = v1::netrom::Advertisement {
+        alias: Some(v1::netrom::Alias { alias: "KZNODE".to_owned() }),
+        quality: 255,
+    };
+    let name = v1::netrom::Name {
+        station: Some(v1::ax25::Pattern { callsign: "KZ2X".to_owned(), ssid: Some(2) }),
+        advertise: vec![advertise],
+        families: Vec::new(),
+    };
+    let bind = v1::netrom::Bind { name: Some(name), backlog: None, answer_time: None };
+    vec![v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Netrom(bind)) }]
+}
+
+fn seconds(seconds: i64) -> prost_types::Duration {
+    prost_types::Duration { seconds, nanos: 0 }
+}
+
+fn option(value: v1::netrom::option::Value) -> v1::netrom::Option {
+    v1::netrom::Option { value: Some(value) }
+}
+
+fn node_called() -> Vec<v1::netrom::ConnectRequest> {
+    let descriptor = Bytes::from_static(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1]);
+    let node = v1::ax25::Address { callsign: "N0CALL".to_owned(), ssid: 0 };
+    let dial = v1::netrom::Dial {
+        destination: Some(v1::netrom::dial::Destination::Node(node)),
+        ssid: None,
+        through: None,
+        options: vec![
+            option(v1::netrom::option::Value::T1(seconds(30))),
+            option(v1::netrom::option::Value::N2(5)),
+            option(v1::netrom::option::Value::Busy(seconds(60))),
+            option(v1::netrom::option::Value::Idle(seconds(600))),
+        ],
+    };
+    let endpoint = Some(v1::netrom::Endpoint { descriptor });
+    vec![v1::netrom::ConnectRequest { endpoint, dial: Some(dial) }]
+}
+
+fn client(linking: Linking) {
+    let station = station();
+    let program = station.run(linking, &[Path::new("netrom-client")]);
+    answered(&station.recorder);
+    let expected = "socket: descriptor EDOM\n\
+                    setsockopt(SOL_NETROM, NETROM_T1, 30): 0 EDOM\n\
+                    getsockopt(SOL_NETROM, NETROM_T1): 0 EDOM\n\
+                    \x20 30\n\
+                    setsockopt(SOL_NETROM, NETROM_T2, 3): 0 EDOM\n\
+                    getsockopt(SOL_NETROM, NETROM_T2): 0 EDOM\n\
+                    \x20 3\n\
+                    setsockopt(SOL_NETROM, NETROM_N2, 5): 0 EDOM\n\
+                    getsockopt(SOL_NETROM, NETROM_N2): 0 EDOM\n\
+                    \x20 5\n\
+                    setsockopt(SOL_NETROM, NETROM_T4, 60): 0 EDOM\n\
+                    getsockopt(SOL_NETROM, NETROM_T4): 0 EDOM\n\
+                    \x20 60\n\
+                    setsockopt(SOL_NETROM, NETROM_IDLE, 10): 0 EDOM\n\
+                    getsockopt(SOL_NETROM, NETROM_IDLE): 0 EDOM\n\
+                    \x20 10\n\
+                    setsockopt(SOL_NETROM, NETROM_PACLEN, 128): -1 ENOPROTOOPT\n\
+                    getsockopt(SOL_NETROM, NETROM_PACLEN): -1 ENOPROTOOPT\n\
+                    \x20 -1\n\
+                    bind: 0 EDOM\n\
+                    connect: 0 EDOM\n\
+                    getsockname: 0 EDOM\n\
+                    \x20 length: 16\n\
+                    \x20 KZ2X-2\n\
+                    getpeername: 0 EDOM\n\
+                    \x20 length: 72\n\
+                    \x20 KZ2X-2 via N0CALL\n\
+                    write: 6 EDOM\n\
+                    recvfrom: 8 EDOM\n\
+                    \x20 length: 72\n\
+                    \x20 KZ2X-2 via N0CALL\n\
+                    \x20 | welcome\n\
+                    close: 0 EDOM\n";
+    assert_eq!(program.output(), expected);
+    until(|| station.recorder.disconnects(0) == 1);
+    assert_eq!(station.recorder.binds(), nr0_held());
+    assert_eq!(station.recorder.netrom_connects(), node_called());
+}
+
+#[test]
+fn a_netrom_client_sets_each_option_calls_a_node_from_nr0_and_learns_both_ends_and_the_sender() {
+    client(Linking::Linked);
+}
+
+#[test]
+fn a_netrom_client_preloaded_calls_a_node_from_nr0_and_exchanges_lines() {
+    client(Linking::Preloaded);
+}
+
+#[test]
+fn a_netrom_client_linked_statically_calls_a_node_from_nr0_and_exchanges_lines() {
+    client(Linking::Static);
+}
+
+fn caller() -> Caller {
+    Caller {
+        remote: Address { node: id("N0CALL"), user: id("G4KLX") },
+        local: id("KZ2X-2"),
+        window: 4,
+        through: through(),
+    }
+}
+
+fn answered_plainly() -> Vec<v1::AnswerRequest> {
+    let descriptor = Bytes::from_static(&[b'r', 0, 0, 0, 0, 0, 0, 0, 3]);
+    let ringing = Some(v1::netrom::Ringing { descriptor });
+    let answer = v1::netrom::Answer { ringing, options: Vec::new() };
+    vec![v1::AnswerRequest { protocol: Some(v1::answer_request::Protocol::Netrom(answer)) }]
+}
+
+fn server(linking: Linking) {
+    let station = station();
+    let mut program = station.run(linking, &[Path::new("netrom-server")]);
+    program.printed(LISTENING);
+    station.recorder.rings_netrom(0, caller());
+    until(|| station.recorder.answers().len() == 1);
+    hello_answered(&station);
+    let expected = format!(
+        "{LISTENING}\
+         poll: 1 EDOM\n\
+         \x20 revents: POLLIN\n\
+         accept: descriptor EDOM\n\
+         {CALLER}\
+         \x20 close-on-exec: 0\n\
+         \x20 non-blocking: 0\n\
+         getpeername: 0 EDOM\n\
+         {CALLER}\
+         read: 6 EDOM\n\
+         \x20 | hello\n\
+         write: 8 EDOM\n\
+         close: 0 EDOM\n\
+         close: 0 EDOM\n"
+    );
+    assert_eq!(program.output(), expected);
+    until(|| station.recorder.disconnects(0) == 1);
+    assert_eq!(station.recorder.binds(), nr0_held());
+    assert_eq!(station.recorder.answers(), answered_plainly());
+    assert_eq!(station.recorder.rejects(), Vec::new());
+}
+
+#[test]
+fn a_netrom_server_listens_at_nr0_accepts_a_call_learns_its_user_and_node_and_answers_a_line() {
+    server(Linking::Linked);
+}
+
+#[test]
+fn a_netrom_server_preloaded_accepts_a_call_and_learns_its_user_and_node() {
+    server(Linking::Preloaded);
+}
+
+#[test]
+fn a_netrom_server_linked_statically_accepts_a_call_and_learns_its_user_and_node() {
+    server(Linking::Static);
+}
