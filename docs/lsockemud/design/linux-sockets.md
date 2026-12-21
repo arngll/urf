@@ -215,8 +215,7 @@ socket: it has the mode lsockemud's umask leaves, in a directory the
 operator provides, and the operator decides who may connect with the
 umask and the directory's owner, group and mode, as systemd's
 `RuntimeDirectory`, `RuntimeDirectoryMode` and `UMask` set them, and
-as the README shows.  lsockemud does not choose a mode or a group for
-the operator.  lsockemud reads the peer's
+as the README shows.  lsockemud reads the peer's
 user id from each connection (`SO_PEERCRED`) for the two decisions
 below that depend on it.
 
