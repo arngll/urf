@@ -4,7 +4,7 @@ use rax25_wire::{Call, Kind, Reply};
 use rustix::io::Errno;
 use urf::types::ax25::Frame;
 use urf::types::{port, station};
-use urf::wire::monitor::{Direction, Frame as Monitored, Observed};
+use urf::wire::monitor::{Direction, Frame as Monitored, Observed, Watch, Watched};
 
 use super::{Frames, failed, replied};
 use crate::config::{self, Link};
@@ -105,8 +105,15 @@ impl Device {
     }
 }
 
-pub(crate) fn watched(interfaces: &Interfaces) -> Vec<port::Name> {
-    interfaces.iter().filter_map(Device::of).map(|device| device.port).collect()
+pub(crate) fn watch_request(interfaces: &Interfaces) -> Option<Watch> {
+    let ax25 = interfaces.iter().any(|interface| Device::of(interface).is_some());
+    ax25.then(|| Watch {
+        watched: Watched::Frames,
+        ports: Vec::new(),
+        directions: Vec::new(),
+        ax25: None,
+        arngll: None,
+    })
 }
 
 impl Packet {

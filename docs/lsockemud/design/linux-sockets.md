@@ -575,8 +575,12 @@ the program sends on such a socket goes out as a raw frame on the
 interface it names.
 
 Each packet socket opens a monitor of its own when it is made, asking
-packetd for frames in both directions on the ports of lsockemud's AX.25
-interfaces, and closes it when the program closes the socket.  One
+packetd for frames in both directions on every port, keeps those heard
+on the ports of lsockemud's AX.25 interfaces, and closes the monitor
+when the program closes the socket.  A monitor that named those ports
+would be refused whole while packetd lacked any one of them, and would
+never see a port that packetd gained later, which a socket bound to
+its interface waits for.  One
 monitor shared by every packet socket would save packetd a stream per
 socket, but it would need a register of the sockets watching and a
 task to hand each frame round, and a socket whose program stopped

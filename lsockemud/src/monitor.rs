@@ -10,11 +10,11 @@ use rustix::io::Errno;
 use tokio::sync::mpsc;
 use urf::packet::Monitor;
 use urf::wire::ax25::SendRaw;
-use urf::wire::monitor::{self, Observed, Watch, Watched};
+use urf::wire::monitor::{self, Observed};
 
 use crate::linux;
 use crate::pair::{Cookie, End};
-use crate::socket::packet::{Decision, Delivery, Packet, Transmit, watched};
+use crate::socket::packet::{Decision, Delivery, Packet, Transmit, watch_request};
 use crate::socket::{Asking, Host, failed};
 
 pub(crate) struct Socket {
@@ -69,20 +69,13 @@ impl Socket {
     }
 
     async fn watch(&self) -> Option<Monitor> {
-        let ports = watched(&self.host.interfaces);
-        if ports.is_empty() {
-            return None;
-        }
+        let watch = watch_request(&self.host.interfaces)?;
         let packetd = self.host.packetd.borrow().clone()?;
-        let watch = Watch {
-            watched: Watched::Frames,
-            ports,
-            directions: Vec::new(),
-            ax25: None,
-            arngll: None,
-        };
         match packetd.monitor(watch).await {
-            Ok(monitor) => Some(monitor),
+            Ok(monitor) => {
+                tracing::debug!("socket {}: monitoring packetd", self.cookie);
+                Some(monitor)
+            }
             Err(why) => {
                 tracing::warn!("socket {}: watching packetd's monitor: {why}", self.cookie);
                 None
