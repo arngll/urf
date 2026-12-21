@@ -2,6 +2,7 @@
 
 mod circuit;
 mod config;
+mod datagram;
 mod interfaces;
 mod linux;
 mod monitor;

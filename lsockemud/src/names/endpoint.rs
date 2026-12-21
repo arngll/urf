@@ -4,19 +4,24 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use urf::packet::{self, Arrival, Calls, Rung};
 
-use super::{Listener, Listeners, Order, Placed};
+use super::{Listener, Listeners, Order, Placed, Protocol, Receiver, Receivers, Register};
 
-pub(super) struct Handle<P: Calls> {
+pub(super) struct Handle<P: Protocol> {
     commands: mpsc::UnboundedSender<Command<P>>,
     task: JoinHandle<()>,
 }
 
-enum Command<P: Calls> {
+enum Command<P: Protocol> {
     Dial { dial: P::Dial, reply: oneshot::Sender<Placed<P>> },
-    Listen { order: Order, listener: Listener<P>, listening: oneshot::Sender<()> },
+    Register { order: Order, register: Register<P>, registered: oneshot::Sender<()> },
 }
 
-impl<P: Calls> Handle<P> {
+struct Arrivals<P: Protocol> {
+    listeners: Listeners<Listener<P>>,
+    receivers: Receivers<Receiver<P>>,
+}
+
+impl<P: Protocol> Handle<P> {
     pub(super) fn start(endpoint: packet::Endpoint<P>) -> Self {
         let (commands, received) = mpsc::unbounded_channel();
         let task = tokio::spawn(run(endpoint, received));
@@ -27,13 +32,13 @@ impl<P: Calls> Handle<P> {
         let _ = self.commands.send(Command::Dial { dial, reply });
     }
 
-    pub(super) fn listen(
+    pub(super) fn register(
         &self,
         order: Order,
-        listener: Listener<P>,
-        listening: oneshot::Sender<()>,
+        register: Register<P>,
+        registered: oneshot::Sender<()>,
     ) {
-        let _ = self.commands.send(Command::Listen { order, listener, listening });
+        let _ = self.commands.send(Command::Register { order, register, registered });
     }
 
     pub(super) async fn close(self) {
@@ -45,42 +50,77 @@ impl<P: Calls> Handle<P> {
     }
 }
 
-async fn run<P: Calls>(
+async fn run<P: Protocol>(
     mut endpoint: packet::Endpoint<P>,
     mut commands: mpsc::UnboundedReceiver<Command<P>>,
 ) {
-    let mut listeners = Listeners::default();
+    let mut arrivals =
+        Arrivals { listeners: Listeners::default(), receivers: Receivers::default() };
     loop {
         tokio::select! {
             command = commands.recv() => match command {
-                Some(Command::Dial { dial, reply }) => {
-                    let dialing = endpoint.dial(dial);
-                    tokio::spawn(async move {
-                        let _ = reply.send(dialing.await);
-                    });
-                }
-                Some(Command::Listen { order, listener, listening }) => {
-                    listeners.listen(order, listener);
-                    let _ = listening.send(());
-                }
+                Some(command) => arrivals.obey(command, &endpoint),
                 None => break,
             },
-            Some(arrival) = endpoint.next() => match arrival {
-                Arrival::Ring(rung) => {
-                    if let Some(unheard) = pass_on(&mut listeners, rung) {
-                        unheard.reject(None).await;
-                    }
-                }
-                Arrival::Packet(_)
-                | Arrival::Dropped(_)
-                | Arrival::PortChanged(_)
-                | Arrival::Unanswered(_)
-                | Arrival::Abandoned(..)
-                | Arrival::Refused(_) => {}
-            },
+            Some(arrival) = endpoint.next() => arrivals.arrived(arrival).await,
         }
     }
     endpoint.close().await;
+}
+
+impl<P: Protocol> Arrivals<P> {
+    fn obey(&mut self, command: Command<P>, endpoint: &packet::Endpoint<P>) {
+        match command {
+            Command::Dial { dial, reply } => {
+                let dialing = endpoint.dial(dial);
+                tokio::spawn(async move {
+                    let _ = reply.send(dialing.await);
+                });
+            }
+            Command::Register { order, register, registered } => {
+                self.register(order, register);
+                let _ = registered.send(());
+            }
+        }
+    }
+
+    fn register(&mut self, order: Order, register: Register<P>) {
+        match register {
+            Register::Listener(listener) => self.listeners.listen(order, listener),
+            Register::Receiver(receiver) => self.receivers.receive(order, receiver),
+            Register::Receiving(receiving) => {
+                if let Some(receiver) = self.receivers.get_mut(order) {
+                    receiver.receiving = receiving;
+                }
+            }
+        }
+    }
+
+    async fn arrived(&mut self, arrival: Arrival<P>) {
+        match arrival {
+            Arrival::Ring(rung) => {
+                if let Some(unheard) = pass_on(&mut self.listeners, rung) {
+                    unheard.reject(None).await;
+                }
+            }
+            Arrival::Packet(packet) => self.deliver(&packet),
+            Arrival::Dropped(_)
+            | Arrival::PortChanged(_)
+            | Arrival::Unanswered(_)
+            | Arrival::Abandoned(..)
+            | Arrival::Refused(_) => {}
+        }
+    }
+
+    fn deliver(&mut self, packet: &P::Packet) {
+        self.receivers.retain(|receiver| !receiver.packets.is_closed());
+        let takers = self.receivers.takers(|receiver| P::takes(&receiver.receiving, packet));
+        for order in takers {
+            if let Some(receiver) = self.receivers.get(order) {
+                let _ = receiver.packets.send(packet.clone());
+            }
+        }
+    }
 }
 
 fn pass_on<P: Calls>(listeners: &mut Listeners<Listener<P>>, mut rung: Rung<P>) -> Option<Rung<P>> {

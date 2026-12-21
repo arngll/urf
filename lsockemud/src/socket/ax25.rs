@@ -8,7 +8,7 @@ use rax25_wire::{Call, Reply};
 use rustix::io::Errno;
 use urf::packet;
 use urf::types::{port, station};
-use urf::wire::ax25::{Caller, ClientPid, Dial, Path, Setting};
+use urf::wire::ax25::{Caller, ClientPid, Dial, Path, Received, Setting};
 use urf::wire::calls::{Ax25, Bind, CircuitStatus};
 use urf::wire::{self, Conflict, Settings};
 
@@ -19,10 +19,9 @@ use crate::linux::ax25::{
     Pidincl, Room, SOL_AX25, Slot, Sockaddr, SockoptName, Values,
 };
 use crate::linux::{AX25_MTU, Backlog, Queue, SocketLength};
-use crate::names;
+use crate::names::{self, Take};
 use crate::socket::{self, Answer, Decision, Owed, Place, Rang, Reading, Written, failed};
 
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod datagram;
 
 pub(crate) use datagram::{Datagram, Type};
@@ -167,6 +166,16 @@ impl Port {
     }
 }
 
+impl Hold {
+    pub(crate) fn name(&self) -> Name {
+        let ports = match &self.on {
+            On::Port(port) => Ports::One(port.name.clone()),
+            On::EveryPort => Ports::Every,
+        };
+        Name { address: self.address, ports }
+    }
+}
+
 impl fmt::Display for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.ports {
@@ -178,6 +187,7 @@ impl fmt::Display for Name {
 
 impl names::Protocol for Ax25 {
     type Key = Name;
+    type Receiving = datagram::Receiving;
 
     fn bind(name: &Name) -> Bind<Ax25> {
         let ports = match &name.ports {
@@ -190,6 +200,10 @@ impl names::Protocol for Ax25 {
 
     fn error(why: &packet::Error) -> Errno {
         ax25::error(why)
+    }
+
+    fn takes(receiving: &datagram::Receiving, packet: &Received) -> Take {
+        receiving.takes(packet)
     }
 }
 
@@ -231,11 +245,7 @@ impl socket::State for Seqpacket {
     }
 
     fn name(hold: &Hold) -> Name {
-        let ports = match &hold.on {
-            On::Port(port) => Ports::One(port.name.clone()),
-            On::EveryPort => Ports::Every,
-        };
-        Name { address: hold.address, ports }
+        hold.name()
     }
 
     fn bound(&mut self, hold: Hold) -> Reply {
@@ -717,7 +727,6 @@ impl Identity {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 impl Peer {
     fn of(sockaddr: &Sockaddr) -> Result<Self, Errno> {
         Ok(Self { destination: sockaddr.address(), via: sockaddr.path()? })

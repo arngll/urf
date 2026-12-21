@@ -556,7 +556,10 @@ address or to `QST`, and lsockemud does the same.  The address beside each datag
 frame's source and digipeaters in the 72 octets of a full
 `sockaddr_ax25`, each address with the bits it had in the frame's
 header: the source's command or response bit and the repeated bit of
-each digipeater, and the extension bit on the last.
+each digipeater, and the extension bit on the last.  Each datagram is
+written to the socket's pair with its address beside it, as decision 6
+says, and without waiting: one the pair will not take is dropped, as
+the kernel dropped a frame for a socket whose receive queue was full.
 
 A socket made for a call that arrived is bound to the address that was
 called, on the port the call arrived on, and is connected to the
@@ -760,6 +763,7 @@ and `rose_neigh`; `RouteStat` for `nr_nodes`, `rose_nodes` and
 | `socket` | One socket's state without IO, for each family and type: what each request does to it and what it answers |
 | `names` | The endpoints lsockemud holds, each with the sockets bound to it, and which socket takes a call or a frame |
 | `circuit` | The task of a socket that carries circuits, written once for AX.25, NET/ROM and ROSE: holding the name its use needs, placing a call, listening and answering, and carrying packets between the pair and the circuit |
+| `datagram` | The task of an AX.25 datagram or raw socket: holding its name, sending an unconnected packet for each `sendto` and each `write` once connected, and delivering the UI frames its name's task passes it |
 | `monitor` | The task of a packet socket: packetd's monitor and raw frames |
 | `pair` | A socket pair's end as a task uses it: messages with descriptors attached, in both directions, and the far end's closing |
 | `serve` | The service socket: accepting connections, reading a request, finding its socket, writing the reply |
@@ -773,6 +777,10 @@ held, which owns the name's endpoint, places the calls made from it
 and takes what arrives there.  That task keeps the
 sockets listening at its name, each with the order in which it bound
 the name, and passes a call to the one bound last that still listens.
+It keeps the datagram and raw sockets bound to its name the same way,
+each with which frames it takes, which a datagram socket's `connect`
+changes, and passes each UI frame to the sockets the rules under "Names
+and dispatch" name.
 Each socket is one task that owns its state and its end of the pair,
 with a `Handle` through which `serve` passes it requests.  A listening
 socket's task decides about each call it is passed, answers it, and
@@ -842,6 +850,11 @@ family, and is the same code for each.
   spaces.  `bind` checks
   the count of digipeaters as `connect` did, where the kernel's `bind`
   looked only at whether it was 1.
+* A `write` on a datagram or raw socket that is not connected, or one
+  that cannot be sent, succeeds and is lost: the pair takes it, and
+  lsockemud reads it and sends nothing, where the kernel returned
+  `ENOTCONN`, `EADDRNOTAVAIL`, `EMSGSIZE` or the error of its send.  A
+  `sendto` is a request and gets the kernel's answer.
 * A datagram written with `AX25_PIDINCL` and no octets has no PID,
   and is refused with `EINVAL`, where the kernel sent a UI frame that
   ended at its control field.

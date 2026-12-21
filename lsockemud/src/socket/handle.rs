@@ -7,7 +7,7 @@ use tokio::task::JoinSet;
 
 use super::{Ax25, Host, Socket, Table, answer, ax25};
 use crate::pair::{Cookie, End, Received};
-use crate::{circuit, monitor};
+use crate::{circuit, datagram, monitor};
 
 const QUEUE: usize = 8;
 
@@ -91,8 +91,12 @@ async fn run(
             let names = host.names.clone();
             circuit::Socket::new(cookie, state, names, end, host, table).run(asking).await;
         }
+        Socket::Ax25(Ax25::Datagram(state)) => {
+            let names = host.names.clone();
+            datagram::Socket::new(cookie, state, names, end, host).run(asking).await;
+        }
         Socket::Packet(state) => monitor::Socket::new(cookie, state, end, host).run(asking).await,
-        Socket::Ax25(Ax25::Datagram(_)) | Socket::Netrom | Socket::Rose => {
+        Socket::Netrom | Socket::Rose => {
             unsupported(cookie, end, asking).await;
         }
     }

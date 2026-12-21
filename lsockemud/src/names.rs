@@ -9,15 +9,17 @@ use std::num::NonZeroUsize;
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot, watch};
 use urf::packet::{self, Calls, Dialing, Gone, Rung};
-use urf::wire::calls::Bind;
+use urf::wire::calls::{self, Bind};
 
 mod endpoint;
 
 pub(crate) trait Protocol: Calls {
     type Key: fmt::Display + fmt::Debug + Clone + Eq + Hash + Send + Sync + 'static;
+    type Receiving: fmt::Debug + Clone + Send + Sync + 'static;
 
     fn bind(name: &Self::Key) -> Bind<Self>;
     fn error(why: &packet::Error) -> Errno;
+    fn takes(receiving: &Self::Receiving, packet: &Self::Packet) -> Take;
 }
 
 #[derive(Debug)]
@@ -49,7 +51,6 @@ pub(crate) struct Order(u64);
 #[derive(Debug)]
 pub(crate) struct Listeners<L>(BTreeMap<Order, L>);
 
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Take {
     Copy,
@@ -57,7 +58,6 @@ pub(crate) enum Take {
     Nothing,
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug)]
 pub(crate) struct Receivers<R>(BTreeMap<Order, R>);
 
@@ -126,7 +126,6 @@ impl<R> Default for Receivers<R> {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 impl<R> Receivers<R> {
     pub(crate) fn receive(&mut self, order: Order, receiver: R) {
         self.0.insert(order, receiver);
@@ -140,8 +139,8 @@ impl<R> Receivers<R> {
         self.0.get_mut(&order)
     }
 
-    pub(crate) fn forget(&mut self, order: Order) {
-        self.0.remove(&order);
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&R) -> bool) {
+        self.0.retain(|_, receiver| keep(receiver));
     }
 
     pub(crate) fn takers(&self, takes: impl Fn(&R) -> Take) -> Vec<Order> {
@@ -174,13 +173,26 @@ pub(crate) struct Lease<P: Protocol> {
 
 pub(crate) type Rings<P> = mpsc::UnboundedReceiver<Rung<P>>;
 
+pub(crate) type Packets<P> = mpsc::UnboundedReceiver<<P as calls::Protocol>::Packet>;
+
 struct Listener<P: Calls>(mpsc::UnboundedSender<Rung<P>>);
+
+struct Receiver<P: Protocol> {
+    receiving: P::Receiving,
+    packets: mpsc::UnboundedSender<P::Packet>,
+}
+
+enum Register<P: Protocol> {
+    Listener(Listener<P>),
+    Receiver(Receiver<P>),
+    Receiving(P::Receiving),
+}
 
 enum Command<P: Protocol> {
     Hold { name: P::Key, reply: oneshot::Sender<Result<Order, Errno>> },
     Release { name: P::Key },
     Dial { name: P::Key, dial: P::Dial, reply: oneshot::Sender<Placed<P>> },
-    Listen { name: P::Key, order: Order, listener: Listener<P>, listening: oneshot::Sender<()> },
+    Register { name: P::Key, order: Order, register: Register<P>, registered: oneshot::Sender<()> },
 }
 
 type Placed<P> = Result<Dialing<P>, packet::Error>;
@@ -207,12 +219,26 @@ impl<P: Protocol> Handle<P> {
 
     pub(crate) async fn listen(&self, lease: &Lease<P>) -> Rings<P> {
         let (listener, rings) = mpsc::unbounded_channel();
-        let (listening, listened) = oneshot::channel();
-        let (name, order, listener) = (lease.name.clone(), lease.order, Listener(listener));
-        if self.commands.send(Command::Listen { name, order, listener, listening }).is_ok() {
-            let _ = listened.await;
-        }
+        self.register(lease, Register::Listener(Listener(listener))).await;
         rings
+    }
+
+    pub(crate) async fn receive(&self, lease: &Lease<P>, receiving: P::Receiving) -> Packets<P> {
+        let (packets, received) = mpsc::unbounded_channel();
+        self.register(lease, Register::Receiver(Receiver { receiving, packets })).await;
+        received
+    }
+
+    pub(crate) async fn change(&self, lease: &Lease<P>, receiving: P::Receiving) {
+        self.register(lease, Register::Receiving(receiving)).await;
+    }
+
+    async fn register(&self, lease: &Lease<P>, register: Register<P>) {
+        let (registered, done) = oneshot::channel();
+        let (name, order) = (lease.name.clone(), lease.order);
+        if self.commands.send(Command::Register { name, order, register, registered }).is_ok() {
+            let _ = done.await;
+        }
     }
 
     pub(crate) async fn dial(&self, from: P::Key, dial: P::Dial) -> Placed<P> {
@@ -251,9 +277,9 @@ impl<P: Protocol> Names<P> {
                 }
                 Command::Release { name } => self.release(&name).await,
                 Command::Dial { name, dial, reply } => self.dial(&name, dial, reply),
-                Command::Listen { name, order, listener, listening } => {
+                Command::Register { name, order, register, registered } => {
                     if let Some(endpoint) = self.held.endpoint(&name) {
-                        endpoint.listen(order, listener, listening);
+                        endpoint.register(order, register, registered);
                     }
                 }
             }
