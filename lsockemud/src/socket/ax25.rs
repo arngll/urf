@@ -25,8 +25,8 @@ use crate::names::{self, Take};
 use crate::pair::Cookie;
 use crate::socket::seqpacket::{self, Filler, Mode, Restart, SocketLevel};
 use crate::socket::{
-    self, Answer, Decision, Owed, Place, Privilege, Rang, Reading, Written, done, failed, refuse,
-    replied,
+    self, Answer, Ask, Decision, Owed, Place, Privilege, Rang, Reading, Written, done, failed,
+    refuse, replied,
 };
 
 pub(crate) mod datagram;
@@ -376,7 +376,7 @@ impl Seqpacket {
 
     fn info(&self, form: InfoForm) -> Decision<Self> {
         match self.data_link() {
-            DataLink::Connected => Decision::Status(form),
+            DataLink::Connected => Decision::Ask(Ask::Status(form)),
             data_link => Decision::Reply(done(self.block.info(data_link, form))),
         }
     }

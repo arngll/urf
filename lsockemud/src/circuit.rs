@@ -15,8 +15,8 @@ use crate::linux;
 use crate::names::{self, Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
 use crate::socket::{
-    self, Answer, Asking, Command, Decision, Host, Owed, Place, Privilege, Rang, Reading, Ringing,
-    State, Table, Written, failed,
+    self, Answer, Ask, Asking, Command, Decision, Host, Owed, Place, Privilege, Rang, Reading,
+    Ringing, State, Table, Written, failed,
 };
 
 const ROOM: usize = 1;
@@ -186,14 +186,11 @@ where
                 self.carry(packet).await;
                 let _ = reply.send(replied);
             }
-            Decision::Status(asked) => {
-                let _ = reply.send(self.status(asked).await);
-            }
             Decision::Uid(id) => {
                 let _ = reply.send(socket::uid(self.host.associated(id)));
             }
-            Decision::Identity(asked) => {
-                let _ = reply.send(self.identity(asked).await);
+            Decision::Ask(ask) => {
+                let _ = reply.send(self.ask(ask).await);
             }
         }
         self.answer_ringing().await;
@@ -277,6 +274,13 @@ where
         self.link = Link::Idle;
         let owed = self.state.not_connected(why);
         self.pay(owed, waiting).await;
+    }
+
+    async fn ask(&mut self, ask: Ask<S>) -> Reply {
+        match ask {
+            Ask::Status(asked) => self.status(asked).await,
+            Ask::Identity(asked) => self.identity(asked).await,
+        }
     }
 
     async fn status(&mut self, asked: S::Status) -> Reply {

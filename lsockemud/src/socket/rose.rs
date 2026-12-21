@@ -24,8 +24,8 @@ use crate::names::{self, Take};
 use crate::pair::Cookie;
 use crate::socket::seqpacket::{self, Mode, Restart, SocketLevel};
 use crate::socket::{
-    self, Answer, Decision, Owed, Place, Privilege, Rang, Reading, Ringing, Written, done, failed,
-    refuse, replied,
+    self, Answer, Ask, Decision, Owed, Place, Privilege, Rang, Reading, Ringing, Written, done,
+    failed, refuse, replied,
 };
 
 const MOST_DIGIPEATERS: usize = 6;
@@ -377,7 +377,7 @@ impl Seqpacket {
                 Decision::Reply(done(Vec::new()))
             }
             Ioctl::Accept => self.accept(),
-            Ioctl::GetL2Call => Decision::Identity(()),
+            Ioctl::GetL2Call => Decision::Ask(Ask::Identity(())),
             Ioctl::SetL2Call => refuse(Errno::PERM),
         }
     }

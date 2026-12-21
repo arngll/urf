@@ -150,8 +150,13 @@ pub(crate) enum Decision<S: State> {
     ReplyAndDiscard { reply: Reply, count: u32 },
     ReplyAndListen { reply: Reply },
     ReplyAndWrite { reply: Reply, packet: Bytes },
-    Status(S::Status),
+    Ask(Ask<S>),
     Uid(station::Id),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Ask<S: State> {
+    Status(S::Status),
     Identity(S::Identity),
 }
 
