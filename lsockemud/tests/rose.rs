@@ -2,11 +2,13 @@
 
 use std::process::Stdio;
 
+use testkit::packetd::Packetd;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::time::timeout;
 use urf::types::station;
 use urf::wire::rose::{Cause, Station};
+use urf::wire::station::Workaround;
 
 mod support;
 use support::{Caller, FAR_X121, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};
@@ -37,37 +39,50 @@ fn call_connects_over_rose_through_lsockemud_to_the_far_station_by_its_address_a
 
 #[test]
 #[ignore = "builds libax25: tools/interop.sh"]
-fn a_600_octet_write_on_a_rose_socket_reaches_the_far_station_as_one_packet() {
+fn a_600_octet_write_on_a_rose_socket_reaches_the_far_station_as_one_message_in_three_data_packets()
+{
     let near = support::Lsockemud::rose();
     let far = support::far_rose_node(&near);
-    let program = support::compiled(&near.dir, "rose_call", &[], &[(support::librax25(), "rax25")]);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(write_600_octets(&near, &far, 3));
+}
 
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_600_octet_write_through_a_neighbor_with_message_per_packet_reaches_the_far_station_as_one_data_packet()
+ {
+    let near = support::Lsockemud::rose();
+    let far = support::far_rose_node(&near);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let echo = Listener::rose(&far.sessions.url(), "KZ2Y-9", FAR_X121).await;
-        let echoed = tokio::spawn(echo.echo_counting_frames());
-        let output = timeout(
-            PATIENCE,
-            Command::new(program)
-                .arg("600")
-                .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
-                .stdin(Stdio::null())
-                .output(),
-        )
-        .await
-        .expect("the program exits")
-        .unwrap();
-        assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
-        assert!(output.status.success(), "{}", output.status);
-        assert_eq!(
-            String::from_utf8(output.stdout).unwrap(),
-            "wrote: 600 octets\nread: 600 octets\n"
-        );
-        let (far, frames) = timeout(PATIENCE, echoed).await.expect("the circuit closes").unwrap();
-        let sent = format!("{}\r", "x".repeat(599));
-        assert_eq!(far.heard, [sent.as_bytes()]);
-        assert_eq!(frames, 1);
+        support::neighbor_added(&near.packetd, "KZ2Y", &[], &[Workaround::MessagePerPacket]).await;
+        support::neighbor_added(&far, "KZ2X", &[], &[Workaround::LongDataPackets]).await;
+        write_600_octets(&near, &far, 1).await;
     });
+}
+
+async fn write_600_octets(near: &support::Lsockemud, far: &Packetd, data_packets: u64) {
+    let program = support::compiled(&near.dir, "rose_call", &[], &[(support::librax25(), "rax25")]);
+    let echo = Listener::rose(&far.sessions.url(), "KZ2Y-9", FAR_X121).await;
+    let echoed = tokio::spawn(echo.echo_counting_frames());
+    let output = timeout(
+        PATIENCE,
+        Command::new(program)
+            .arg("600")
+            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .stdin(Stdio::null())
+            .output(),
+    )
+    .await
+    .expect("the program exits")
+    .unwrap();
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+    assert!(output.status.success(), "{}", output.status);
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "wrote: 600 octets\nread: 600 octets\n");
+    let (far_end, frames) = timeout(PATIENCE, echoed).await.expect("the circuit closes").unwrap();
+    let sent = format!("{}\r", "x".repeat(599));
+    assert_eq!(far_end.heard, [sent.as_bytes()]);
+    assert_eq!(frames, data_packets);
 }
 
 #[test]

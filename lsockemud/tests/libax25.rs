@@ -232,8 +232,8 @@ fn read_proc_ax25_route_and_get_call_read_packetds_neighbors_and_the_users_assoc
     let near = support::Lsockemud::associated();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        support::neighbor_added(&near.packetd, "KZ2Z", &["RELAY"]).await;
-        support::neighbor_added(&near.packetd, "KZ2Y", &[]).await;
+        support::neighbor_added(&near.packetd, "KZ2Z", &["RELAY"], &[]).await;
+        support::neighbor_added(&near.packetd, "KZ2Y", &[], &[]).await;
     });
 
     let output = ran(&near, "proc_routes");

@@ -392,6 +392,22 @@ fn connect_to_the_null_callsign_calls_the_address_alone() {
 }
 
 #[test]
+fn a_call_placed_with_no_options_set_carries_no_options() {
+    let mut socket = bound();
+    let decided = decide(&mut socket, connect(short(FAR, G4KLX)));
+    let placed = place(name("3100123456", "KZ2X-1"), Some("G4KLX"), &[], Vec::new());
+    assert_eq!(decided, Decision::Place(placed));
+}
+
+#[test]
+fn a_call_answered_with_no_options_set_carries_no_options() {
+    let mut listener = bound();
+    listening(&mut listener, 5);
+    let Answer { settings, .. } = answered(&listener, 0);
+    assert_eq!(settings, Settings::default());
+}
+
+#[test]
 fn connect_on_an_unbound_socket_binds_it_to_the_first_rose_interface_with_the_association() {
     let interfaces = configured(TWO_ROSE);
     let mut socket = Seqpacket::new();
