@@ -15,6 +15,26 @@ use super::{Service, no_such_port, stopping};
 use crate::heard::Observed;
 use crate::{identity, port, router};
 
+fn neighbor(
+    port: &port::Name,
+    at: Via<port::Num>,
+    configured: Option<&identity::Neighbor>,
+) -> Neighbor {
+    let learned = Neighbor {
+        port: port.clone(),
+        address: at.id,
+        via: Path::DIRECT,
+        mode: None,
+        netrom: None,
+        rose: None,
+    };
+    let Some(configured) = configured else {
+        return learned;
+    };
+    let identity::Neighbor { at: _, via, mode, netrom, rose } = configured;
+    Neighbor { via: via.clone(), mode: *mode, netrom: *netrom, rose: *rose, ..learned }
+}
+
 fn status(
     port: &port::Name,
     at: Via<port::Num>,
@@ -22,15 +42,8 @@ fn status(
     observed: &Observed,
     quality: Option<u8>,
 ) -> NeighborStatus {
-    let neighbor = Neighbor {
-        port: port.clone(),
-        address: at.id,
-        via: configured.map_or(Path::DIRECT, |neighbor| neighbor.via.clone()),
-        mode: configured.and_then(|neighbor| neighbor.mode),
-        netrom: configured.and_then(|neighbor| neighbor.netrom),
-    };
     NeighborStatus {
-        neighbor,
+        neighbor: neighbor(port, at, configured),
         configured: configured.is_some(),
         heard_in: observed.heard_in,
         last_heard: observed.last_heard,
@@ -54,7 +67,7 @@ impl Service {
     }
 
     pub(super) fn add_neighbor(&self, neighbor: Neighbor) -> Result<(), Status> {
-        let Neighbor { port, address, via, mode, netrom } = neighbor;
+        let Neighbor { port, address, via, mode, netrom, rose } = neighbor;
         let at = self.neighbor_at(address, &port, "neighbor.port")?;
         let mac = self.0.switch.mac(at.port).ok_or_else(|| no_such_port("neighbor.port", &port))?;
         let offers = mac.described().offers;
@@ -63,7 +76,7 @@ impl Service {
             let malformed = Malformed::new("neighbor.mode", "the port does not offer it");
             return Err(refusal::field(ErrorReason::ModeNotOffered, malformed));
         }
-        Ok(self.0.stack.add_neighbor(identity::Neighbor { at, via, mode, netrom })?)
+        Ok(self.0.stack.add_neighbor(identity::Neighbor { at, via, mode, netrom, rose })?)
     }
 
     async fn qualities(&self) -> Result<BTreeMap<Via<port::Num>, u8>, Status> {

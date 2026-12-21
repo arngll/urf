@@ -41,6 +41,7 @@ pub struct PortNeighbor {
     pub address: Id,
     pub via: Path,
     pub mode: Option<Mode>,
+    pub linux_rose: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,7 +137,7 @@ fn same(a: &Neighbor, b: &Neighbor) -> bool {
 }
 
 fn neighbor(address: Id, port: &port::Name, netrom: Option<NeighborSettings>) -> Neighbor {
-    Neighbor { port: port.clone(), address, via: Path::DIRECT, mode: None, netrom }
+    Neighbor { port: port.clone(), address, via: Path::DIRECT, mode: None, netrom, rose: None }
 }
 
 fn neighbors(netrom: &[NetromRoute], rose: &[rose::Route], ports: &[Port]) -> Vec<Neighbor> {
@@ -161,9 +162,10 @@ fn neighbors(netrom: &[NetromRoute], rose: &[rose::Route], ports: &[Port]) -> Ve
 }
 
 fn listed(port: &Port) -> impl Iterator<Item = Neighbor> {
-    port.neighbors.iter().map(|PortNeighbor { address, via, mode }| Neighbor {
+    port.neighbors.iter().map(|PortNeighbor { address, via, mode, linux_rose }| Neighbor {
         via: via.clone(),
         mode: *mode,
+        rose: linux_rose.then_some(rose::NeighborSettings { linux: true }),
         ..neighbor(*address, &port.identity.port, None)
     })
 }

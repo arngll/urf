@@ -215,6 +215,7 @@ pub struct Neighbor {
     pub via: ax25::Path,
     pub mode: Option<Mode>,
     pub netrom: Option<netrom::NeighborSettings>,
+    pub rose: Option<rose::NeighborSettings>,
 }
 
 impl TryFrom<v1::Neighbor> for Neighbor {
@@ -227,6 +228,7 @@ impl TryFrom<v1::Neighbor> for Neighbor {
             via: ax25::Path::parse("via", neighbor.via)?,
             mode: optional(neighbor.mode, "mode")?,
             netrom: optional(neighbor.netrom, "netrom")?,
+            rose: neighbor.rose.map(Into::into),
         })
     }
 }
@@ -239,6 +241,7 @@ impl From<Neighbor> for v1::Neighbor {
             via: neighbor.via.wire(),
             mode: neighbor.mode.map(Into::into),
             netrom: neighbor.netrom.map(Into::into),
+            rose: neighbor.rose.map(Into::into),
         }
     }
 }

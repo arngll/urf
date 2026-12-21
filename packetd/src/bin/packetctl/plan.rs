@@ -50,12 +50,20 @@ fn neighbor(neighbor: &Neighbor) -> String {
         let _ = write!(out, " mode {mode}");
     }
     if let Some(netrom) = neighbor.netrom {
-        out.push_str(" netrom");
-        if let Some(quality) = netrom.quality {
-            let _ = write!(out, " quality {}", quality.get());
-        }
-        out.push_str(if netrom.inp3 { " inp3" } else { "" });
+        out.push_str(&netrom_settings(netrom));
     }
+    if neighbor.rose.is_some_and(|rose| rose.linux) {
+        out.push_str(" linux-rose");
+    }
+    out
+}
+
+fn netrom_settings(netrom: netrom::NeighborSettings) -> String {
+    let mut out = String::from(" netrom");
+    if let Some(quality) = netrom.quality {
+        let _ = write!(out, " quality {}", quality.get());
+    }
+    out.push_str(if netrom.inp3 { " inp3" } else { "" });
     out
 }
 

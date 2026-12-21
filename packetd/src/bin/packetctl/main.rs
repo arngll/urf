@@ -65,6 +65,8 @@ enum NeighborChange {
         quality: Option<std::num::NonZeroU8>,
         #[arg(long, requires = "netrom")]
         inp3: bool,
+        #[arg(long)]
+        linux_rose: bool,
     },
     Remove {
         #[command(flatten)]
@@ -147,12 +149,13 @@ fn mode(named: &[String]) -> anyhow::Result<Option<Mode>> {
 
 fn neighbor_change(change: NeighborChange) -> anyhow::Result<Change> {
     match change {
-        NeighborChange::Add { neighbor, via, mode: named, netrom, quality, inp3 } => {
+        NeighborChange::Add { neighbor, via, mode: named, netrom, quality, inp3, linux_rose } => {
             let (address, port) = neighbor.parse()?;
             let quality = quality.and_then(|quality| Quality::new(quality.get()));
             let netrom = netrom.then_some(NeighborSettings { quality, inp3 });
+            let rose = linux_rose.then_some(urf::wire::rose::NeighborSettings { linux: true });
             let (via, mode) = (path(&via)?, mode(&named)?);
-            Ok(Change::NeighborAdd(Neighbor { port, address, via, mode, netrom }))
+            Ok(Change::NeighborAdd(Neighbor { port, address, via, mode, netrom, rose }))
         }
         NeighborChange::Remove { neighbor } => {
             let (address, port) = neighbor.parse()?;

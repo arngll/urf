@@ -3153,8 +3153,15 @@ brings the thread its end of that link by the ROSE tap.  A link
 thread thus has up to two owners besides its text session, the
 router and ROSE, and stays while any of them uses it.  Once a link
 is up it is restarted on channel 0 (`rose::neighbor`), and packets
-for calls wait until it is.  ROSE frames go down the link under PID
-0x01; what the link has no room for waits for it and is never
+for calls wait until it is.  A neighbor the station has declared a
+Linux ROSE node (packet-api.md, "Neighbors") has its link placed
+without a call: when ROSE starts, when the neighbor is declared
+(`Rose::begin`, `linux_neighbors_are`), and again after the link is
+lost, once the `out-of-order` period has passed (`Timer::Relink`), so
+that a neighbor nobody can reach is called once a period and not
+without pause.  That link is never let go for being quiet (DP8).  ROSE
+frames go down the link under PID 0x01; what the link has no room for
+waits for it and is never
 dropped.  What may join the wait is bounded upstream: data by each
 call's window, control by one clear or refusal per call or channel.
 While more than a high-water mark (64) waits for a link, the
@@ -4750,6 +4757,15 @@ either way on it for five minutes.  The wait is for the circuits of
 other nodes, whose frames this node passes on without knowing when a
 circuit ends.  ROSE finishes with a link when it has no call on it, its
 own or one switched through, and the link has been as quiet for as long.
+It never finishes with the link to a neighbor the station has declared
+a Linux ROSE node.  Linux takes the end of that link as a failure of
+the neighbor: it clears every call through it, waits out a 120-second
+failure timer, and switches no call toward the neighbor until the link
+is up and restarted again, which it does not bring about itself for a
+call in transit.  The five quiet minutes are NET/ROM's number, chosen
+for circuits whose ends this node cannot see, and ROSE has no need of
+them; a neighbor that is not declared keeps them because an idle link
+still polls (T3) on a channel that others share.
 A port's `kill-timeout` still ends any idle link, used or not, and ends
 it first where it is the shorter.
 

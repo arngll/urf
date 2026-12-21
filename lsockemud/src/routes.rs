@@ -41,12 +41,12 @@ impl Change {
     pub(crate) async fn make(self, packetd: &packet::Handle) -> Result<(), Errno> {
         match self {
             Self::AddAx25 { port, address, via } => {
-                let given = Neighbor { port, address, via, mode: None, netrom: None };
+                let given = Neighbor { port, address, via, mode: None, netrom: None, rose: None };
                 add_ax25(packetd, given).await
             }
             Self::AddNetrom { port, address, via, quality } => {
                 let configured = configured(packetd, &port, address).await?;
-                let given = Neighbor { port, address, via, mode: None, netrom: None };
+                let given = Neighbor { port, address, via, mode: None, netrom: None, rose: None };
                 let neighbor = with_quality(configured.unwrap_or(given), quality);
                 packetd.neighbor_add(neighbor).await.map_err(|why| linux::error(&why))
             }
@@ -104,6 +104,7 @@ async fn add_rose(packetd: &packet::Handle, route: Route, via: Path) -> Result<(
             via,
             mode: None,
             netrom: None,
+            rose: None,
         };
         packetd.neighbor_add(neighbor).await.map_err(|why| linux::error(&why))?;
     }

@@ -1099,8 +1099,19 @@ A **neighbor** is a station reached on a particular port, directly or
 through digipeaters.  The station configures the neighbors it knows with
 `NeighborAdd`, giving the port and address, the digipeater path if any,
 the modulation and framing to use with it, and, if NET/ROM runs to it, a
-fixed route quality and whether to measure the route with INP3.  The same
-station can be a neighbor on two ports with different settings on each.
+fixed route quality and whether to measure the route with INP3.
+
+A neighbor may also be declared a Linux ROSE node.  Linux takes the end
+of the AX.25 link under ROSE as a failure: it clears every call through
+that neighbor, switches no call toward it until the link is up and
+restarted again, and does not bring the link up itself for a call it is
+switching.  So the provider keeps the link to a neighbor declared so up
+for as long as the declaration stands.  It brings the link up and
+restarts it without waiting for a call, and brings it up again after it
+is lost.
+
+The same station can be a neighbor on two ports with different settings
+on each.
 Adding a neighbor that is already configured replaces its settings.
 `NeighborRemove` removes one, unless a ROSE route still names it, which
 is refused with `NEIGHBOR_IN_USE`.  `NeighborStat` reads the neighbor

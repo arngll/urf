@@ -32,7 +32,7 @@ restarts.
 | `packetctl identity` | Prints the identity in force (`Configuration`). |
 | `packetctl neighbors` | Prints the neighbor table, configured and learned (`NeighborStat`). |
 | `packetctl routes` | Prints the NET/ROM destinations, the ROSE routes, and the names answered at this station (`RouteStat`). |
-| `packetctl neighbor add NEIGHBOR PORT [--via DIGIPEATER]... [--mode MODULATION FRAMING] [--netrom [--quality QUALITY] [--inp3]]` | Adds one neighbor, or replaces its settings. |
+| `packetctl neighbor add NEIGHBOR PORT [--via DIGIPEATER]... [--mode MODULATION FRAMING] [--netrom [--quality QUALITY] [--inp3]] [--linux-rose]` | Adds one neighbor, or replaces its settings.  `--linux-rose` declares it a Linux ROSE node, whose link packetd keeps up (packet-api.md, "Neighbors"). |
 | `packetctl neighbor remove NEIGHBOR PORT` | Removes one. |
 | `packetctl route add PREFIX MASK NEIGHBOR PORT` | Adds one ROSE route, through a neighbor already configured. |
 | `packetctl route remove PREFIX MASK NEIGHBOR PORT` | Removes one. |
@@ -84,7 +84,7 @@ port "vhf1" {
 | `rose { route PREFIX via= port= mask= }` | A static ROSE route: calls for addresses beginning with the prefix, 1 to 10 digits, go to the neighbor on the port.  `mask` counts the digits that match, the prefix's length unless given.  Routes for one prefix are tried in the order the file gives them. |
 | `arngll { address }` | The station's ARNGLL address. |
 | `port NAME { address; digipeat ... }` | The port's address, the NET/ROM node's or else the ROSE node's when unset, and the aliases it repeats for. |
-| `port NAME { neighbor ADDRESS via= mode= }` | How a neighbor on the port is reached: the digipeaters on the way, `via="RELAY,W1XX"`, and the modulation and framing of its links, `mode="G3RUH9600 IL2PC"`.  A neighbor a route names without such a line is reached directly, in the port's default mode. |
+| `port NAME { neighbor ADDRESS via= mode= linux-rose= }` | How a neighbor on the port is reached: the digipeaters on the way, `via="RELAY,W1XX"`, and the modulation and framing of its links, `mode="G3RUH9600 IL2PC"`.  `linux-rose=#true` declares it a Linux ROSE node, whose link packetd keeps up.  A neighbor a route names without such a line is reached directly, in the port's default mode. |
 
 Each block is optional; a station that only repeats needs one `port`
 block (`docs/packetd/stations/n7lem-1`).

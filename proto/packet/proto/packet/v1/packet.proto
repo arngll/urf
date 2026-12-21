@@ -288,6 +288,7 @@ message Neighbor {
   repeated ax25.Address via = 3;
   optional LinkMode mode = 4;
   optional netrom.NeighborSettings netrom = 5;
+  optional rose.NeighborSettings rose = 6;
 }
 
 message NeighborAddRequest { Neighbor neighbor = 1; }

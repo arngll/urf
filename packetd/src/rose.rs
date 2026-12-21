@@ -32,7 +32,7 @@
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), rose.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
@@ -90,6 +90,7 @@ pub(crate) struct Handle {
 pub(crate) enum Command {
     Connect { from: Station, dial: Box<Dial>, session: Attachment },
     Routes(Routes<Via<port::Num>>),
+    LinuxNeighbors(BTreeSet<Via<port::Num>>),
     Shutdown,
 }
 
@@ -116,6 +117,10 @@ impl Handle {
     pub(crate) fn route(&self, routes: Routes<Via<port::Num>>) {
         let _ = self.commands.send(Command::Routes(routes));
     }
+
+    pub(crate) fn linux_neighbors_are(&self, neighbors: BTreeSet<Via<port::Num>>) {
+        let _ = self.commands.send(Command::LinuxNeighbors(neighbors));
+    }
 }
 
 /// What the ROSE thread is given at start.
@@ -131,6 +136,7 @@ pub(crate) struct Setup {
     pub(crate) max_calls: MaxCalls,
     /// How long a neighbor that cannot be reached is passed over.
     pub(crate) out_of_order: Duration,
+    pub(crate) linux_neighbors: BTreeSet<Via<port::Num>>,
     /// A random byte, the low half of each call id this node gives
     /// a call it places.
     pub(crate) random: fn() -> u8,
@@ -272,6 +278,7 @@ enum Timer {
     Idle(CallKey),
     /// A neighbor's restart.
     T0(Via<port::Num>),
+    Relink(Via<port::Num>),
 }
 
 impl Serving<CallKey> for Rose {
@@ -325,6 +332,7 @@ pub(crate) struct Rose {
     /// call out of order.  Routing passes over them until then or
     /// until the link comes up.
     out_of_order: BTreeMap<Via<port::Num>, Instant>,
+    linux_neighbors: BTreeSet<Via<port::Num>>,
     tap: crossbeam_channel::Receiver<Tapped>,
     coverage: Vec<Address>,
     user_port: Option<port::Num>,
@@ -363,6 +371,7 @@ impl Rose {
             max_calls: setup.max_calls,
             out_of_order_for: setup.out_of_order,
             out_of_order: BTreeMap::new(),
+            linux_neighbors: setup.linux_neighbors,
             tap: setup.tap,
             coverage: setup.coverage,
             user_port: setup.user_port,
@@ -383,9 +392,16 @@ impl Rose {
 
     fn run(mut self) {
         info!(address = %self.address.hyphenated(), "rose started");
-        self.tend();
+        self.begin();
         served::run(&mut self);
         info!("rose stopped");
+    }
+
+    pub(crate) fn begin(&mut self) {
+        for via in self.linux_neighbors.clone() {
+            self.activate(via);
+        }
+        self.tend();
     }
 
     /// What the thread polls rather than waits on: the links' readers
@@ -474,10 +490,7 @@ impl served::Thread for Rose {
                 self.shutdown();
                 return false;
             }
-            Picked::Command(Command::Connect { from, dial, session }) => {
-                self.connect(from, *dial, session);
-            }
-            Picked::Command(Command::Routes(routes)) => self.routes = routes,
+            Picked::Command(command) => self.on_command(command),
             Picked::Session(key, Ok(Request::Data { data, .. })) => {
                 self.served_mut(key).into_iter().for_each(served::Served::took);
                 self.drive(key, |c| c.send(data, false));
@@ -504,6 +517,15 @@ impl served::Thread for Rose {
 }
 
 impl Rose {
+    fn on_command(&mut self, command: Command) {
+        match command {
+            Command::Connect { from, dial, session } => self.connect(from, *dial, session),
+            Command::Routes(routes) => self.routes = routes,
+            Command::LinuxNeighbors(neighbors) => self.linux_neighbors_are(neighbors),
+            Command::Shutdown => unreachable!("handled by the loop"),
+        }
+    }
+
     fn tune(&mut self, key: CallKey, tuning: session::Tuning<Setting>) {
         if let (Some(served), session::Ask::Set(setting)) = (self.calls.get(&key), &tuning.ask) {
             let mut params = tuned(served.call.params(), std::slice::from_ref(setting));
@@ -1561,6 +1583,30 @@ impl Rose {
         self.links.open(via, &self.switch, || Neighbor::new(max_calls))
     }
 
+    fn activate(&mut self, via: Via<port::Num>) {
+        if !self.open_link(via) {
+            self.relink_later(via);
+        }
+    }
+
+    fn relink_later(&mut self, via: Via<port::Num>) {
+        if self.linux_neighbors.contains(&via) {
+            self.timers.set(Timer::Relink(via), self.now + self.out_of_order_for);
+        }
+    }
+
+    fn linux_neighbors_are(&mut self, neighbors: BTreeSet<Via<port::Num>>) {
+        let declared: Vec<Via<port::Num>> =
+            neighbors.difference(&self.linux_neighbors).copied().collect();
+        for withdrawn in self.linux_neighbors.difference(&neighbors) {
+            self.timers.cancel(Timer::Relink(*withdrawn));
+        }
+        self.linux_neighbors = neighbors;
+        for via in declared {
+            self.activate(via);
+        }
+    }
+
     fn restart(&mut self, via: Via<port::Num>) {
         if let Some(neighbor) = self.links.own_mut(via) {
             let effects = neighbor.restart();
@@ -1633,13 +1679,16 @@ impl Rose {
             match timer {
                 Timer::Call(key) => self.drive(key, Call::timer_expired),
                 Timer::Idle(key) => self.drive(key, Call::idle_expired),
-                Timer::T0(via) => {
-                    if let Some(neighbor) = self.links.own_mut(via) {
-                        let effects = neighbor.t0_expired();
-                        self.apply_link(via, effects);
-                    }
-                }
+                Timer::T0(via) => self.t0_expired(via),
+                Timer::Relink(via) => self.activate(via),
             }
+        }
+    }
+
+    fn t0_expired(&mut self, via: Via<port::Num>) {
+        if let Some(neighbor) = self.links.own_mut(via) {
+            let effects = neighbor.t0_expired();
+            self.apply_link(via, effects);
         }
     }
 
@@ -1805,6 +1854,7 @@ impl Linked<Neighbor> for Rose {
         self.forget_link(via);
         self.timers.cancel(Timer::T0(via));
         self.calls_lost(via);
+        self.relink_later(via);
     }
 
     fn link_ended(&mut self, via: Via<port::Num>) {
@@ -1812,7 +1862,8 @@ impl Linked<Neighbor> for Rose {
     }
 
     fn keeps(&self, via: Via<port::Num>) -> bool {
-        self.calls.keys().chain(self.transits.keys()).any(|key| key.0 == via)
+        self.linux_neighbors.contains(&via)
+            || self.calls.keys().chain(self.transits.keys()).any(|key| key.0 == via)
     }
 }
 

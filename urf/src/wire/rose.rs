@@ -219,6 +219,23 @@ impl From<Route> for v1::rose::Route {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeighborSettings {
+    pub linux: bool,
+}
+
+impl From<v1::rose::NeighborSettings> for NeighborSettings {
+    fn from(settings: v1::rose::NeighborSettings) -> Self {
+        Self { linux: settings.linux }
+    }
+}
+
+impl From<NeighborSettings> for v1::rose::NeighborSettings {
+    fn from(settings: NeighborSettings) -> Self {
+        Self { linux: settings.linux }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Setting {
     T1(Duration),

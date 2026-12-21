@@ -41,7 +41,7 @@ pub(crate) static PORT: Section = Section {
         with(
             "neighbor",
             Type::Values,
-            Args { positional: Positional::Exactly(1), properties: &["via", "mode"] },
+            Args { positional: Positional::Exactly(1), properties: &["via", "mode", "linux-rose"] },
         ),
     ],
 };
@@ -141,10 +141,7 @@ fn netrom_route(node: &KdlNode) -> Result<NetromRoute, Refused> {
         .and_then(|q| u8::try_from(q).ok())
         .and_then(Quality::new)
         .ok_or_else(|| invalid(KEY, quality, "a quality is 1 to 255"))?;
-    let inp3 = match node.get("inp3") {
-        None => false,
-        Some(v) => v.as_bool().ok_or_else(|| invalid(KEY, v, "inp3 is #true or #false"))?,
-    };
+    let inp3 = flag(node, KEY, "inp3")?;
     Ok(NetromRoute { neighbor, port, quality, inp3 })
 }
 
@@ -184,10 +181,26 @@ fn rose_route(node: &KdlNode) -> Result<rose::Route, Refused> {
 
 fn port_neighbor(key: &str, node: &KdlNode) -> Result<PortNeighbor, Refused> {
     let address = station_id_of(key, positional(node, key)?)?;
-    let named = |name| node.get(name).map(|_| named_string(node, key, name)).transpose();
-    let via = named("via")?.map_or(Ok(Path::DIRECT), |text| path(key, text))?;
-    let mode = named("mode")?.map(|text| mode(key, text)).transpose()?;
-    Ok(PortNeighbor { address, via, mode })
+    let via = parsed(node, key, "via", path)?.unwrap_or(Path::DIRECT);
+    let mode = parsed(node, key, "mode", mode)?;
+    let linux_rose = flag(node, key, "linux-rose")?;
+    Ok(PortNeighbor { address, via, mode, linux_rose })
+}
+
+fn parsed<T>(
+    node: &KdlNode,
+    key: &str,
+    name: &str,
+    parse: fn(&str, &str) -> Result<T, Refused>,
+) -> Result<Option<T>, Refused> {
+    node.get(name).map(|_| parse(key, named_string(node, key, name)?)).transpose()
+}
+
+fn flag(node: &KdlNode, key: &str, name: &str) -> Result<bool, Refused> {
+    let Some(value) = node.get(name) else {
+        return Ok(false);
+    };
+    value.as_bool().ok_or_else(|| invalid(key, value, format!("{name} is #true or #false")))
 }
 
 fn path(key: &str, text: &str) -> Result<Path, Refused> {

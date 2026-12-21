@@ -77,18 +77,23 @@ fn port(identity::Port { identity: port, neighbors }: &identity::Port) -> KdlNod
     if !port.digipeat.is_empty() {
         c.push(node("digipeat", port.digipeat.iter().map(|id| entry(id.to_string()))));
     }
-    c.extend(neighbors.iter().map(|neighbor| {
-        let mut line = node("neighbor", [entry(neighbor.address.to_string())]);
-        if !neighbor.via.is_empty() {
-            let hops: Vec<String> = neighbor.via.iter().map(ToString::to_string).collect();
-            line.push(prop("via", hops.join(",")));
-        }
-        if let Some(mode) = neighbor.mode {
-            line.push(prop("mode", mode.to_string()));
-        }
-        line
-    }));
+    c.extend(neighbors.iter().map(port_neighbor));
     with_children(node("port", [entry(port.port.as_str())]), c)
+}
+
+fn port_neighbor(neighbor: &identity::PortNeighbor) -> KdlNode {
+    let mut line = node("neighbor", [entry(neighbor.address.to_string())]);
+    if !neighbor.via.is_empty() {
+        let hops: Vec<String> = neighbor.via.iter().map(ToString::to_string).collect();
+        line.push(prop("via", hops.join(",")));
+    }
+    if let Some(mode) = neighbor.mode {
+        line.push(prop("mode", mode.to_string()));
+    }
+    if neighbor.linux_rose {
+        line.push(prop("linux-rose", true));
+    }
+    line
 }
 
 fn ttylink(port: &ttylink::TtyLink) -> KdlNode {

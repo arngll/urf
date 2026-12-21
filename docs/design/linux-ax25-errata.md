@@ -392,22 +392,33 @@ whole information field is the owner's decision and is still open.
 
 ## Behaviors that are not defects
 
-**Linux treats a disconnected link as a failed one.**  packetd
-disconnects the AX.25 link to a ROSE neighbor when no call has used it
-for five minutes.  A Linux node responds by marking the neighbor as not
-restarted, starting a 120-second failure timer, and refusing to switch
-calls toward that neighbor until the link is up and restarted again.
-It does not bring the link up itself for a call it is switching.
+**Linux treats a disconnected link as a failed one.**  By default
+packetd disconnects the AX.25 link to a ROSE neighbor when no call has
+used it for five minutes.  A Linux node responds by marking the
+neighbor as not restarted, starting a 120-second failure timer, and
+refusing to switch calls toward that neighbor until the link is up and
+restarted again.  It does not bring the link up itself for a call it is
+switching.
 
 Here Linux follows X.25 and packetd does not.  X.25 says there is an
 out of order condition when "the DCE has received or transmitted a
 DISC command" (4.6.2), and that every call is then cleared with the
 cause "Out of order" (4.6.3).  X.25 expects the link under the packet
 layer to stay up.  packetd lets a quiet link go because it shares a
-radio channel with other traffic.  The decision (urf-ln5.19.2) is to
-keep that as the default and to keep the link up for a neighbor
-declared to be a Linux ROSE node.  This is the same declaration as in
-R1, and it is not implemented yet.
+radio channel with other traffic.
+
+packetd keeps that as the default, and keeps the link up for a neighbor
+the operator has declared to be a Linux ROSE node (urf-ln5.19.2).
+packetd places and restarts the link to such a neighbor without waiting
+for a call, as soon as ROSE starts or the neighbor is declared.  It
+never disconnects that link for being quiet, and when the link is lost
+it places it again once the neighbor's out-of-order period has passed
+(120 seconds unless the `rose` block's `out-of-order` says otherwise),
+so a neighbor that cannot be reached is not called continuously.  The
+operator declares the neighbor with `packetctl neighbor add NEIGHBOR
+PORT --linux-rose`, or with `linux-rose=#true` on the neighbor's line
+in the port's block of the identity file that packetctl and stationd
+read.  This is the same declaration as in R1.
 
 **Linux's window is 7 and is not negotiated.**  X.25's default window
 is 2, and other values must be agreed for the interface or negotiated

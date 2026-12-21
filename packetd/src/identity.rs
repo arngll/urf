@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use protocol::netrom::routing::Via;
 use protocol::rose::route::Mask;
@@ -140,6 +140,7 @@ pub(crate) struct Neighbor {
     pub(crate) via: Path,
     pub(crate) mode: Option<Mode>,
     pub(crate) netrom: Option<NeighborSettings>,
+    pub(crate) rose: Option<urf::wire::rose::NeighborSettings>,
 }
 
 impl Neighbor {
@@ -186,6 +187,13 @@ impl Routes {
 
     pub(crate) fn static_routes(&self) -> Vec<StaticRoute> {
         self.neighbors().filter_map(Neighbor::static_route).collect()
+    }
+
+    pub(crate) fn linux_rose_neighbors(&self) -> BTreeSet<Via<port::Num>> {
+        self.neighbors()
+            .filter(|neighbor| neighbor.rose.is_some_and(|rose| rose.linux))
+            .map(|neighbor| neighbor.at)
+            .collect()
     }
 
     pub(crate) fn add_rose(&mut self, route: RoseRoute) -> Result<(), UnknownNeighbor> {
