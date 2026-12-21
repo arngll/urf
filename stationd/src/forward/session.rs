@@ -29,6 +29,7 @@ use super::dial;
 use super::disconnect;
 use crate::mail::script::Script;
 use crate::mail::script::ScriptFlags;
+use crate::mail::script::executor::Port;
 use crate::mail::script::executor::Running;
 use crate::mail::script::parse_script;
 
@@ -143,13 +144,10 @@ async fn run_script_phase(
             Running::Interlocked { port, then } => {
                 let busy = port_busy(packet, port).await;
                 log::debug!("interlock on port {port}: {}", if busy { "busy" } else { "free" });
-                if busy {
-                    then.busy()
-                } else {
-                    let (sends, next) = then.free();
-                    send_all(l4, sends).await?;
-                    next
-                }
+                let found = if busy { Port::Busy } else { Port::Free };
+                let (sends, next) = then.found(found);
+                send_all(l4, sends).await?;
+                next
             }
             Running::AwaitingLine(waiting) => {
                 let Some(line) = take_line(&mut line_buf) else {

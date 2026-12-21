@@ -39,7 +39,7 @@ pub struct Script {
 pub enum Running {
     AwaitingLine(AwaitingLine),
     Paused { delay: Duration, then: Ready },
-    Interlocked { port: urf::types::port::Num, then: Ready },
+    Interlocked { port: urf::types::port::Num, then: Interlock },
     Done(ScriptFlags),
     Retry { delay: Duration, script: Script },
     Failed(String),
@@ -50,6 +50,17 @@ pub struct AwaitingLine(Run);
 
 #[derive(Debug, PartialEq)]
 pub struct Ready(Run);
+
+#[derive(Debug, PartialEq)]
+pub struct Interlock(Run);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Port {
+    /// The interlocked port is free (no active connections).
+    Free,
+    /// The interlocked port is busy (has active connections).
+    Busy,
+}
 
 #[derive(Debug, PartialEq)]
 struct Run {
@@ -140,15 +151,14 @@ impl Ready {
     pub fn elapsed(self) -> (Vec<Vec<u8>>, Running) {
         self.0.advance()
     }
+}
 
-    /// Called when the interlocked port is free (no active connections).
-    pub fn free(self) -> (Vec<Vec<u8>>, Running) {
-        self.0.advance()
-    }
-
-    /// Called when the interlocked port is busy (has active connections).
-    pub fn busy(self) -> Running {
-        Running::Failed("Interlocked port is busy".into())
+impl Interlock {
+    pub fn found(self, port: Port) -> (Vec<Vec<u8>>, Running) {
+        match port {
+            Port::Free => self.0.advance(),
+            Port::Busy => (Vec::new(), Running::Failed("Interlocked port is busy".into())),
+        }
     }
 }
 
@@ -206,7 +216,7 @@ impl Run {
                 }
 
                 ScriptCommand::Interlock { port } => {
-                    return (sends, Running::Interlocked { port, then: Ready(self) });
+                    return (sends, Running::Interlocked { port, then: Interlock(self) });
                 }
 
                 ScriptCommand::IdleTime { idle } => {
@@ -284,8 +294,8 @@ mod tests {
 
     fn ready(running: Running) -> Ready {
         match running {
-            Running::Paused { then, .. } | Running::Interlocked { then, .. } => then,
-            other => panic!("not paused or interlocked: {other:?}"),
+            Running::Paused { then, .. } => then,
+            other => panic!("not paused: {other:?}"),
         }
     }
 
