@@ -347,7 +347,8 @@ fn the_ioctls_are_numbered_from_siocprotoprivate_as_the_kernels_header_numbers_t
     assert_eq!(Ioctl::read(SIOCRSGCAUSE, &[]), Ok(Ioctl::GetCause));
     let set = Ioctl::read(SIOCRSSCAUSE, &[0x05, 0x78]);
     assert_eq!(set, Ok(Ioctl::SetCause(Cause { cause: 0x05, diagnostic: 0x78 })));
-    assert_eq!(Ioctl::read(SIOCRSSL2CALL, &KZ2X_1), Ok(Ioctl::SetL2Call));
+    let set = Ioctl::read(SIOCRSSL2CALL, &KZ2X_1);
+    assert_eq!(set, Ok(Ioctl::SetL2Call(Slot::Address(id("KZ2X-1")))));
     assert_eq!(Ioctl::read(SIOCRSACCEPT, &[]), Ok(Ioctl::Accept));
     assert_eq!(Ioctl::read(SIOCRSGL2CALL, &[]), Ok(Ioctl::GetL2Call));
 }
@@ -356,6 +357,13 @@ fn the_ioctls_are_numbered_from_siocprotoprivate_as_the_kernels_header_numbers_t
 fn siocrsclrrt_siocrsgfacilities_and_any_other_request_are_einval() {
     let others = [SIOCRSCLRRT, SIOCRSGFACILITIES, TIOCINQ, 0x890b, 0];
     assert_eq!(others.map(|request| Ioctl::read(request, &[])), [Err(Errno::INVAL); 5]);
+}
+
+#[test]
+fn siocrssl2call_reads_the_null_callsign_and_refuses_what_is_no_callsign_with_einval() {
+    assert_eq!(Ioctl::read(SIOCRSSL2CALL, &NULL), Ok(Ioctl::SetL2Call(Slot::Null)));
+    assert_eq!(Ioctl::read(SIOCRSSL2CALL, &NOT_A_CALL), Err(Errno::INVAL));
+    assert_eq!(Ioctl::read(SIOCRSSL2CALL, &KZ2X_1[..6]), Err(Errno::INVAL));
 }
 
 #[test]

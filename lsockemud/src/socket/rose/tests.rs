@@ -653,24 +653,66 @@ fn the_cause_the_sockets_own_clear_carries_is_the_one_siocrsscause_set() {
     assert_eq!(socket.clear(), Some(wire::Cause { cause: 0x09, diagnostic: 0x30 }));
 }
 
-#[test]
-fn siocrsgl2call_asks_packetd_for_the_stations_rose_callsign() {
-    let mut socket = Seqpacket::new();
-    assert_eq!(decide(&mut socket, ioctl(SIOCRSGL2CALL, &[])), Decision::Ask(Ask::Identity(())));
-    let node = Node { ax25: id("KZ2X-1"), address: rose("3100123456"), coverage: Vec::new() };
-    let identity = Identity { netrom: None, rose: Some(node), arngll: None, ports: Vec::new() };
-    assert_eq!(
-        socket.identity_info((), &identity),
-        Reply::Done { result: 0, data: KZ2X_1_WRITTEN.to_vec() }
-    );
-    let none = Identity { rose: None, ..identity };
-    assert_eq!(socket.identity_info((), &none), Reply::Done { result: 0, data: vec![0; 7] });
+fn rose_node(call: &str) -> Identity {
+    let node = Node { ax25: id(call), address: rose("3100123456"), coverage: Vec::new() };
+    Identity { netrom: None, rose: Some(node), arngll: None, ports: Vec::new() }
 }
 
 #[test]
-fn siocrssl2call_is_eperm_and_other_requests_einval() {
+fn siocrsgl2call_asks_packetd_for_the_stations_rose_callsign() {
+    let mut socket = Seqpacket::new();
+    let asked = decide(&mut socket, ioctl(SIOCRSGL2CALL, &[]));
+    assert_eq!(asked, Decision::Ask(Ask::Identity(L2Call::Get)));
+    let identity = rose_node("KZ2X-1");
+    assert_eq!(
+        socket.identity_info(L2Call::Get, &identity),
+        Reply::Done { result: 0, data: KZ2X_1_WRITTEN.to_vec() }
+    );
+    let none = Identity { rose: None, ..identity };
+    assert_eq!(
+        socket.identity_info(L2Call::Get, &none),
+        Reply::Done { result: 0, data: vec![0; 7] }
+    );
+}
+
+#[test]
+fn siocrssl2call_from_the_superuser_or_lsockemuds_user_asks_packetd_for_the_stations_rose_callsign()
+{
     let mut socket = bound();
-    assert_eq!(decide(&mut socket, ioctl(SIOCRSSL2CALL, &KZ2X_1_WRITTEN)), refused(Errno::PERM));
+    let call = ioctl(SIOCRSSL2CALL, &KZ2X_1);
+    let asked = socket.decide(call, None, Privilege::Privileged, &interfaces());
+    assert_eq!(asked, Decision::Ask(Ask::Identity(L2Call::Set(id("KZ2X-1")))));
+}
+
+#[test]
+fn siocrssl2call_succeeds_and_changes_nothing_when_it_names_the_callsign_packetd_gives_the_rose_node()
+ {
+    let socket = bound();
+    let set = socket.identity_info(L2Call::Set(id("KZ2X-1")), &rose_node("KZ2X-1"));
+    assert_eq!(set, Reply::Done { result: 0, data: Vec::new() });
+}
+
+#[test]
+fn siocrssl2call_naming_another_callsign_than_packetds_or_with_no_rose_node_is_eperm() {
+    let socket = bound();
+    let failed = Reply::Failed { errno: Errno::PERM.raw_os_error() };
+    assert_eq!(socket.identity_info(L2Call::Set(id("KZ2X-2")), &rose_node("KZ2X-1")), failed);
+    let none = Identity { rose: None, ..rose_node("KZ2X-1") };
+    assert_eq!(socket.identity_info(L2Call::Set(id("KZ2X-1")), &none), failed);
+}
+
+#[test]
+fn siocrssl2call_from_another_user_or_naming_the_null_callsign_is_eperm() {
+    let mut socket = bound();
+    assert_eq!(decide(&mut socket, ioctl(SIOCRSSL2CALL, &KZ2X_1)), refused(Errno::PERM));
+    let null = ioctl(SIOCRSSL2CALL, &NULL);
+    let decided = socket.decide(null, None, Privilege::Privileged, &interfaces());
+    assert_eq!(decided, refused(Errno::PERM));
+}
+
+#[test]
+fn siocrsclrrt_and_other_requests_are_einval() {
+    let mut socket = bound();
     assert_eq!(decide(&mut socket, ioctl(SIOCRSCLRRT, &[])), refused(Errno::INVAL));
     assert_eq!(decide(&mut socket, ioctl(SIOCAX25GETINFO, &[])), refused(Errno::INVAL));
     assert_eq!(decide(&mut socket, ioctl(SIOCRSSCAUSE, &[1])), refused(Errno::INVAL));

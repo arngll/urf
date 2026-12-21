@@ -27,6 +27,7 @@ const ROSE_HOLDBACK: i32 = 7;
 const SIOCRSGCAUSE: u64 = 0x89e0;
 const SIOCRSSCAUSE: u64 = 0x89e1;
 const SIOCRSACCEPT: u64 = 0x89e3;
+const SIOCRSSL2CALL: u64 = 0x89e2;
 const SIOCRSGL2CALL: u64 = 0x89e5;
 
 impl Lsockemud {
@@ -514,6 +515,28 @@ async fn siocrsgl2call_gives_the_callsign_of_the_stations_rose_node_from_packetd
     assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSGL2CALL, &[])).await, done(&KZ2X_WRITTEN));
     recorder.identity_as(Identity { rose: None, ..identity });
     assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSGL2CALL, &[])).await, done(&[0; 7]));
+}
+
+#[tokio::test]
+async fn siocrssl2call_succeeds_for_the_callsign_of_the_stations_rose_node_and_is_eperm_for_another()
+ {
+    let (lsockemud, recorder) = recorded().await;
+    let node = Node {
+        ax25: id("KZ2X"),
+        address: Address::parse_str("3100123456").unwrap(),
+        coverage: Vec::new(),
+    };
+    recorder.identity_as(Identity {
+        netrom: None,
+        rose: Some(node),
+        arngll: None,
+        ports: Vec::new(),
+    });
+    let socket = lsockemud.rose().await;
+    let kz2x = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x00];
+    assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSSL2CALL, &kz2x)).await, done(&[]));
+    let kz2x_9 = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x12];
+    assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSSL2CALL, &kz2x_9)).await, failed(libc::EPERM));
 }
 
 #[tokio::test]
