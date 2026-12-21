@@ -3,8 +3,8 @@
 use std::{mem, ptr};
 
 use libc::{
-    c_char, c_int, c_long, c_uint, c_ulong, c_void, iovec, mmsghdr, mode_t, msghdr, off_t, size_t,
-    sockaddr, socklen_t, ssize_t, timespec,
+    c_char, c_int, c_long, c_uint, c_ulong, c_void, iovec, mmsghdr, mode_t, msghdr, off_t, pollfd,
+    sigset_t, size_t, sockaddr, socklen_t, ssize_t, timespec,
 };
 
 pub(crate) const UIO_MAXIOV: usize = libc::UIO_MAXIOV as usize;
@@ -281,6 +281,19 @@ pub(crate) unsafe fn sendmsg(fd: c_int, message: *const msghdr, flags: c_int) ->
 pub(crate) unsafe fn recvmsg(fd: c_int, message: *mut msghdr, flags: c_int) -> ssize_t {
     unsafe {
         libc::syscall(libc::SYS_recvmsg, c_long::from(fd), message, c_long::from(flags)) as ssize_t
+    }
+}
+
+pub(crate) fn ppoll(descriptors: &mut [pollfd]) -> c_int {
+    unsafe {
+        libc::syscall(
+            libc::SYS_ppoll,
+            descriptors.as_mut_ptr(),
+            descriptors.len() as c_ulong,
+            ptr::null::<timespec>(),
+            ptr::null::<sigset_t>(),
+            0 as size_t,
+        ) as c_int
     }
 }
 

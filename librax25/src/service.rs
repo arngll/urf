@@ -10,6 +10,7 @@ use rax25_wire::{Call, LONGEST_MESSAGE, Monotonic, Reply, Request, SOCKET_PATH, 
 
 use crate::errno::{Errno, preserving_errno};
 use crate::kernel::{self, Descriptor};
+use crate::signal::Blocked;
 
 const PATH: usize = offset_of!(sockaddr_un, sun_path);
 const RIGHTS: c_uint = unsafe { libc::CMSG_LEN(size_of::<c_int>() as c_uint) };
@@ -24,6 +25,7 @@ pub(crate) enum OnExec {
 enum OnSignal {
     Interrupt,
     Restart,
+    FollowHandler { restarted: Errno },
 }
 
 pub(crate) enum Failure {
@@ -81,6 +83,14 @@ pub(crate) fn call(fd: c_int, call: Call) -> Result<Reply, Errno> {
     ask_about(fd, &Request::Call(call), OnSignal::Interrupt)
 }
 
+pub(crate) fn call_following_handler(
+    fd: c_int,
+    call: Call,
+    restarted: Errno,
+) -> Result<Reply, Errno> {
+    ask_about(fd, &Request::Call(call), OnSignal::FollowHandler { restarted })
+}
+
 pub(crate) fn forward(fd: c_int, call: Call) -> Result<c_int, Errno> {
     result(&self::call(fd, call)?)
 }
@@ -120,9 +130,20 @@ fn exchange(
         if message.len() > LONGEST_MESSAGE {
             return Err(Failure::Errno(Errno(libc::EMSGSIZE)));
         }
-        let connection = connect(on_signal)?;
-        send(&connection, &message, attached, on_signal)?;
-        receive(&connection, on_exec, on_signal)
+        match on_signal {
+            OnSignal::Interrupt | OnSignal::Restart => {
+                let connection = connect(on_signal)?;
+                send(&connection, &message, attached, on_signal)?;
+                receive(&connection, on_exec, on_signal)
+            }
+            OnSignal::FollowHandler { restarted } => {
+                let blocked = Blocked::all().map_err(Failure::Errno)?;
+                let connection = connect(on_signal)?;
+                send(&connection, &message, attached, on_signal)?;
+                blocked.until_readable(connection.raw(), restarted).map_err(Failure::Errno)?;
+                receive(&connection, on_exec, on_signal)
+            }
+        }
     })
 }
 

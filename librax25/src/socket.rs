@@ -2,7 +2,7 @@
 
 use libc::{c_int, c_void, sockaddr, socklen_t};
 use rax25_wire::option::{self, Access, Answerer};
-use rax25_wire::{Call, Reply, Request};
+use rax25_wire::{Call, Family, Reply, Request};
 
 use crate::errno::{Errno, returned};
 use crate::kernel;
@@ -34,7 +34,7 @@ pub unsafe extern "C" fn bind(fd: c_int, address: *const sockaddr, length: sockl
 pub unsafe extern "C" fn connect(fd: c_int, address: *const sockaddr, length: socklen_t) -> c_int {
     match owner::of(fd) {
         Owner::Kernel => unsafe { kernel::connect(fd, address, length) },
-        Owner::Ours(_) => returned(unsafe { connect_ours(fd, address, length) }),
+        Owner::Ours(name) => returned(unsafe { connect_ours(fd, address, length, name.family) }),
     }
 }
 
@@ -150,6 +150,7 @@ unsafe fn connect_ours(
     fd: c_int,
     address: *const sockaddr,
     length: socklen_t,
+    family: Family,
 ) -> Result<c_int, Errno> {
     let address = unsafe { address_octets(address, length) }?.to_vec();
     let flags = kernel::fcntl(fd, libc::F_GETFL, 0);
@@ -157,12 +158,21 @@ unsafe fn connect_ours(
         return Err(Errno::last());
     }
     let nonblocking = flags & libc::O_NONBLOCK != 0;
-    match service::call(fd, Call::Connect { nonblocking, address })? {
+    let restarted = restarted_connect(family);
+    match service::call_following_handler(fd, Call::Connect { nonblocking, address }, restarted)? {
         Reply::Fill => {
             let count = fill(fd)?;
             service::forward_restarting(fd, Call::Filled { count })
         }
         reply => result(&reply),
+    }
+}
+
+fn restarted_connect(family: Family) -> Errno {
+    match family {
+        Family::Ax25 => Errno(libc::EINPROGRESS),
+        Family::Netrom | Family::Rose => Errno(libc::EALREADY),
+        Family::Packet => Errno(libc::EOPNOTSUPP),
     }
 }
 

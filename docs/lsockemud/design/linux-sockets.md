@@ -199,7 +199,12 @@ those files is `open`, and a program may as well use that.
    defines each in the same object as the plain name, so a static link
    works too.  It makes every other real call, and every request to
    lsockemud, with the C library's `syscall`, which sets `errno` as the
-   wrapper would have.
+   wrapper would have.  The signal calls of a blocking `connect`,
+   `pthread_sigmask`, `sigpending`, `sigaction` and `signalfd`, are the
+   exception, made through the C library's own functions: the C library
+   keeps signals for itself, leaves them out of `sigfillset` and will
+   not let `pthread_sigmask` block them, where a mask set with the
+   system call alone would block them too.
    It depends on the `libc` crate for types and numbers and on nothing
    that might itself call an intercepted function.  The one exception
    to `libc` is the clock a receive reads, `CLOCK_MONOTONIC`, which the
@@ -292,17 +297,43 @@ and `SO_ACCEPTCONN`.
 
 **`connect` on a blocking socket.**  The request is the same, and the
 reply comes when the call has connected or failed, so the program
-waits in `connect` as it did.  A signal that interrupts the wait
-returns `EINTR`, and the call goes on.  lsockemud learns that the
-program has stopped waiting when the connection the reply was to come
-on closes before the reply is sent, and it then goes on placing the
-call as it does for a non-blocking `connect`: a second `connect`
-returns what the kernel returned in each state, 0 once the call has
-connected, and `ECONNREFUSED` once it has failed, with the call's
-error left for `getsockopt(SO_ERROR)`.  lsockemud keeps no copy of
-the socket that came with the request once it has read its cookie, so
-a program that closes the socket while it waits, or dies, ends the
-call as any other close does.
+waits in `connect` as it did.  lsockemud keeps no copy of the socket
+that came with the request once it has read its cookie, so a program
+that closes the socket while it waits, or dies, ends the call as any
+other close does.
+
+A signal ends the wait as it ended the kernel's.  The kernel's
+`connect` returned when a handler ran.  For a handler installed
+without `SA_RESTART` it returned `EINTR`; for one installed with it,
+the kernel made the call again, and the second `connect` found the
+socket still connecting and returned `EINPROGRESS` on AX.25 and
+`EALREADY` on NET/ROM and ROSE.  librax25 cannot learn either thing
+from the call it waits in: the kernel restarts a `recvmsg` by itself
+for such a handler, and tells no one that a handler ran.  So while
+librax25 sends the request and waits for the reply, it blocks every
+signal, and it waits in `ppoll` on the connection and on a `signalfd`
+for every signal the program had not blocked, which it never reads
+and uses only to learn that one of them is pending.  When the reply
+comes first, librax25 restores the program's signal mask, any handler
+whose signal arrived meanwhile then runs, and `connect` returns the
+reply.  When a signal comes first, `sigpending` names the signals
+pending and `sigaction` gives each one's handler.  The lowest numbered
+signal that has a handler decides, as the first signal the kernel
+handled decided whether the call was restarted: librax25 closes its
+connection to lsockemud, restores the mask, which runs the handlers,
+and returns `EINTR`, or `EINPROGRESS` or `EALREADY` by the socket's
+family.  A pending signal with no handler, one ignored or left to its
+default action, is unblocked alone, so that the kernel discards it,
+stops the process or ends it, and librax25 blocks it again and goes on
+waiting.  `signalfd` is Linux's, and librax25 makes it in one function
+that another system's equivalent can replace.
+
+lsockemud learns that the program has stopped waiting when the
+connection the reply was to come on closes before the reply is sent,
+and it then goes on placing the call as it does for a non-blocking
+`connect`: a second `connect` returns what the kernel returned in each
+state, 0 once the call has connected, and `ECONNREFUSED` once it has
+failed, with the call's error left for `getsockopt(SO_ERROR)`.
 
 **`connect` on a non-blocking socket.**  The program expects
 `EINPROGRESS`, then to find the socket writable when the call
@@ -1383,6 +1414,15 @@ family, and is the same code for each.
   reads as the kernel's own default, where the kernel read the value
   its device was configured with, since the port's values are
   packetd's.
+* After a blocking `connect` that a signal interrupted, the socket is
+  writable while its call is placed: `poll` reports `POLLOUT`, where
+  the kernel reported no event, and a `write` succeeds, where the
+  kernel returned `ENOTCONN`.  What is written is sent once the call
+  connects.
+* A signal that interrupts a blocking `connect` just as its call
+  connects can come after lsockemud has sent the reply: the program is
+  told `EINTR`, `EINPROGRESS` or `EALREADY`, and its next `connect`
+  fails with `EISCONN`, where the kernel returned 0.
 * `AX25_T1`, `AX25_T2` and `AX25_T3`, `NETROM_T1`, `NETROM_T2` and
   `NETROM_T4`, and `ROSE_T1`, `ROSE_T2`, `ROSE_T3` and
   `ROSE_HOLDBACK`, take any number of seconds from 1, and
