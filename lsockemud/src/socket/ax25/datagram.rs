@@ -114,7 +114,7 @@ impl Datagram {
 
     pub(crate) fn line(&self, cookie: Cookie) -> Option<String> {
         let Binding::Bound { address, state: peer } = &self.block.binding else { return None };
-        let info = Info::new(&self.block.options.values, DataLink::Disconnected);
+        let info = Info::new(&self.block.options.circuit, DataLink::Disconnected);
         Some(self.block.line(cookie, *address, peer.as_ref(), info, None))
     }
 

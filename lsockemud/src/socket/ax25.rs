@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::time::Duration;
 
@@ -97,8 +96,7 @@ struct ControlBlock<S> {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Options {
-    values: CircuitOptions,
-    set: BTreeSet<CircuitOptionName>,
+    circuit: CircuitOptions,
     backoff: Backoff,
 }
 
@@ -344,7 +342,7 @@ impl socket::Seqpacket for Seqpacket {
         let Binding::Bound { address, state } = &self.block.binding else { return None };
         let info = match status {
             Some(status) => self.connected_info(status),
-            None => Info::new(&self.block.options.values, self.data_link()),
+            None => Info::new(&self.block.options.circuit, self.data_link()),
         };
         let round_trip = status.and_then(|status| status.figures.round_trip);
         Some(self.block.line(cookie, *address, state.destination(), info, round_trip))
@@ -369,7 +367,7 @@ impl socket::Seqpacket for Seqpacket {
             self.end(at, Some(Errno::NETRESET));
             return Controlled::Kill;
         };
-        match CircuitOption::new(name, value, self.block.options.values.version()) {
+        match CircuitOption::new(name, value, self.block.options.circuit.version()) {
             Ok(circuit) => {
                 self.block.options.set(circuit);
                 Controlled::Change(circuit.setting())
@@ -513,7 +511,7 @@ impl Seqpacket {
             snd_q: status.figures.unsent,
             paclen: effective.paclen,
             window: effective.window,
-            ..Info::new(&self.block.options.values, DataLink::Connected)
+            ..Info::new(&self.block.options.circuit, DataLink::Connected)
         }
     }
 
@@ -646,7 +644,7 @@ impl<S> ControlBlock<S> {
     }
 
     fn info(&self, data_link: DataLink, form: InfoForm) -> Vec<u8> {
-        Info::new(&self.options.values, data_link).write(form)
+        Info::new(&self.options.circuit, data_link).write(form)
     }
 
     fn line(
@@ -700,7 +698,7 @@ impl<S> ControlBlock<S> {
         if level != SOL_AX25 {
             return Err(Errno::NOPROTOOPT);
         }
-        match ax25::Sockopt::read(name, value, self.options.values.version())? {
+        match ax25::Sockopt::read(name, value, self.options.circuit.version())? {
             ax25::Sockopt::Circuit(circuit) => {
                 self.options.set(circuit);
                 Ok(Set::Circuit(circuit))
@@ -741,7 +739,7 @@ impl<S> ControlBlock<S> {
     fn ax25_option(&self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
         let length = OptionLength::ax25(length)?;
         let option = match SockoptName::read(name)? {
-            SockoptName::Circuit(name) => ax25::Sockopt::Circuit(self.options.values.get(name)),
+            SockoptName::Circuit(name) => ax25::Sockopt::Circuit(self.options.circuit.get(name)),
             SockoptName::Socket(SocketOptionName::Backoff) => {
                 ax25::Sockopt::Socket(SocketOption::Backoff(self.options.backoff))
             }
@@ -780,22 +778,21 @@ impl ControlBlock<State> {
 
 impl Options {
     fn set(&mut self, circuit: CircuitOption) {
-        self.set.insert(circuit.name());
-        self.values.set(circuit);
+        self.circuit.set(circuit);
     }
 
     fn settings(&self, pid: ClientPid) -> Result<Settings<Setting>, Conflict> {
-        let set = self.set.iter().map(|&name| self.values.get(name).setting());
+        let set = self.circuit.iter().map(CircuitOption::setting);
         Settings::new([Setting::Pid(pid)].into_iter().chain(set).collect())
     }
 
     fn through_digipeater(&self) -> Result<Settings<Setting>, Conflict> {
-        Settings::new(self.set.iter().map(|&name| self.values.get(name).setting()).collect())
+        Settings::new(self.circuit.iter().map(CircuitOption::setting).collect())
     }
 
     fn answering(&self, pid: ClientPid) -> Result<Settings<Setting>, Conflict> {
-        let set = self.set.iter().filter(|name| !LEFT_TO_PACKETD.contains(name));
-        let set = set.map(|&name| self.values.get(name).setting());
+        let set = self.circuit.iter().filter(|option| !LEFT_TO_PACKETD.contains(&option.name()));
+        let set = set.map(CircuitOption::setting);
         Settings::new([Setting::Pid(pid)].into_iter().chain(set).collect())
     }
 }

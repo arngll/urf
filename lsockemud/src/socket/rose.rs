@@ -18,10 +18,10 @@ use crate::interfaces::Interfaces;
 use crate::linux::ax25::Slot;
 use crate::linux::proc::{NeighborNumbers, RoseSocket};
 use crate::linux::rose::{
-    self, Admin, AdminName, CircuitOption, CircuitState, Defer, Ioctl, Qbitincl, SOL_ROSE,
-    Sockaddr, Sockopt, SockoptName, cause_struct, l2call,
+    self, Admin, AdminName, CircuitState, Defer, Ioctl, Qbitincl, SOL_ROSE, Sockaddr, Sockopt,
+    SockoptName, cause_struct, l2call,
 };
-use crate::linux::{Backlog, OptionLength, Queue, Seconds};
+use crate::linux::{Backlog, OptionLength, Queue};
 use crate::names::{self, Take};
 use crate::pair::Cookie;
 use crate::routes::Change;
@@ -95,12 +95,7 @@ pub(crate) enum L2Call {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Options {
-    circuit: BTreeMap<SockoptName, CircuitOption>,
-    holdback: Option<Seconds>,
-    defer: Defer,
-    qbitincl: Qbitincl,
-}
+struct Options(BTreeMap<SockoptName, Sockopt>);
 
 impl Name {
     fn of(sockaddr: &Sockaddr) -> Self {
@@ -232,7 +227,7 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn written(&self, packet: Bytes) -> Written<Bytes> {
-        match (self.options.qbitincl, packet.first()) {
+        match (self.options.qbitincl(), packet.first()) {
             (Qbitincl::Off, _) => Written::Send(packet),
             (Qbitincl::On, Some(&DATA)) => Written::Send(packet.slice(1..)),
             (Qbitincl::On, Some(_)) => Written::Qualified(packet.slice(1..)),
@@ -254,7 +249,7 @@ impl socket::Seqpacket for Seqpacket {
         let Ok(settings) = self.options.settings() else { return CallDecision::Refuse };
         let peer = Sockaddr::peer(caller.remote, &caller.via);
         let written = peer.write();
-        let stage = match self.options.defer {
+        let stage = match self.options.defer() {
             Defer::Off => Stage::Plain(State::Connected { peer }),
             Defer::On => Stage::Ringing { peer },
         };
@@ -588,7 +583,7 @@ impl Seqpacket {
     }
 
     fn marked(&self, mark: u8, packet: Bytes) -> Bytes {
-        match self.options.qbitincl {
+        match self.options.qbitincl() {
             Qbitincl::Off => packet,
             Qbitincl::On => Bytes::from([&[mark][..], &packet].concat()),
         }
@@ -647,30 +642,26 @@ impl Bound {
 
 impl Options {
     fn set(&mut self, option: Sockopt) {
-        match option {
-            Sockopt::Circuit(circuit) => {
-                self.circuit.insert(option.name(), circuit);
-            }
-            Sockopt::Holdback(seconds) => self.holdback = Some(seconds),
-            Sockopt::Defer(defer) => self.defer = defer,
-            Sockopt::Qbitincl(qbitincl) => self.qbitincl = qbitincl,
-        }
+        self.0.insert(option.name(), option);
     }
 
     fn get(&self, name: SockoptName) -> Sockopt {
-        let set = match name {
-            SockoptName::Defer => Some(Sockopt::Defer(self.defer)),
-            SockoptName::Qbitincl => Some(Sockopt::Qbitincl(self.qbitincl)),
-            SockoptName::Holdback => self.holdback.map(Sockopt::Holdback),
-            SockoptName::T1 | SockoptName::T2 | SockoptName::T3 | SockoptName::Idle => {
-                self.circuit.get(&name).copied().map(Sockopt::Circuit)
-            }
-        };
-        set.unwrap_or(Sockopt::default_of(name))
+        self.0.get(&name).copied().unwrap_or(Sockopt::default_of(name))
+    }
+
+    fn defer(&self) -> Defer {
+        Defer::of(self.get(SockoptName::Defer).int())
+    }
+
+    fn qbitincl(&self) -> Qbitincl {
+        Qbitincl::of(self.get(SockoptName::Qbitincl).int())
     }
 
     fn settings(&self) -> Result<Settings<Setting>, Conflict> {
-        let circuit = self.circuit.values().copied().map(Setting::from);
+        let circuit = self.0.values().filter_map(|option| match option {
+            Sockopt::Circuit(circuit) => Some(Setting::from(*circuit)),
+            Sockopt::Holdback(_) | Sockopt::Defer(_) | Sockopt::Qbitincl(_) => None,
+        });
         Settings::new(circuit.chain([Setting::Paclen(ONE_PACKET_EACH)]).collect())
     }
 }

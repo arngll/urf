@@ -328,13 +328,13 @@ impl SockoptName {
 }
 
 impl Defer {
-    fn of(int: u32) -> Self {
+    pub(crate) fn of(int: u32) -> Self {
         if int == 0 { Self::Off } else { Self::On }
     }
 }
 
 impl Qbitincl {
-    fn of(int: u32) -> Self {
+    pub(crate) fn of(int: u32) -> Self {
         if int == 0 { Self::Off } else { Self::On }
     }
 }

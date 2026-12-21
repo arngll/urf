@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use rustix::io::Errno;
@@ -79,31 +80,14 @@ const CONTROL_COUNT: usize = CONTROL_ARGUMENT + size_of::<u64>();
 const CONTROL_DIGIPEATERS: usize = CONTROL_COUNT + 1;
 const CONTROL_STRUCT: usize = 104;
 
-const DEFAULTS: CircuitOptions = CircuitOptions {
-    window: Window(Bounded::new(2).unwrap()),
-    t1: Seconds(NonZeroU32::new(10).unwrap()),
-    t2: Seconds(NonZeroU32::new(3).unwrap()),
-    t3: Seconds(NonZeroU32::new(300).unwrap()),
-    n2: Bounded::new(10).unwrap(),
-    idle: Minutes(0),
-    version: Version::V2_0,
-    paclen: Paclen(Bounded::new(256).unwrap()),
-};
-
-const NAMES: [(i32, SockoptName); 12] = [
-    (AX25_WINDOW, SockoptName::Circuit(CircuitOptionName::Window)),
-    (AX25_T1, SockoptName::Circuit(CircuitOptionName::T1)),
-    (AX25_N2, SockoptName::Circuit(CircuitOptionName::N2)),
-    (AX25_T3, SockoptName::Circuit(CircuitOptionName::T3)),
-    (AX25_T2, SockoptName::Circuit(CircuitOptionName::T2)),
-    (AX25_BACKOFF, SockoptName::Socket(SocketOptionName::Backoff)),
-    (AX25_EXTSEQ, SockoptName::Circuit(CircuitOptionName::Extseq)),
-    (AX25_PIDINCL, SockoptName::Socket(SocketOptionName::Pidincl)),
-    (AX25_IDLE, SockoptName::Circuit(CircuitOptionName::Idle)),
-    (AX25_PACLEN, SockoptName::Circuit(CircuitOptionName::Paclen)),
-    (AX25_IAMDIGI, SockoptName::Socket(SocketOptionName::Iamdigi)),
-    (libc::SO_BINDTODEVICE, SockoptName::Socket(SocketOptionName::BindToDevice)),
-];
+const DEFAULT_WINDOW: Window = Window(Bounded::new(2).unwrap());
+const DEFAULT_T1: Seconds = Seconds(NonZeroU32::new(10).unwrap());
+const DEFAULT_T2: Seconds = Seconds(NonZeroU32::new(3).unwrap());
+const DEFAULT_T3: Seconds = Seconds(NonZeroU32::new(300).unwrap());
+const DEFAULT_N2: Bounded<1, 31> = Bounded::new(10).unwrap();
+const DEFAULT_IDLE: Minutes = Minutes(0);
+const DEFAULT_VERSION: Version = Version::V2_0;
+const DEFAULT_PACLEN: Paclen = Paclen(Bounded::new(256).unwrap());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Slot {
@@ -350,17 +334,8 @@ pub(crate) enum Iamdigi {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Device(Vec<u8>);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CircuitOptions {
-    window: Window,
-    t1: Seconds,
-    t2: Seconds,
-    t3: Seconds,
-    n2: Bounded<1, 31>,
-    idle: Minutes,
-    version: Version,
-    paclen: Paclen,
-}
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CircuitOptions(BTreeMap<CircuitOptionName, CircuitOption>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InfoForm {
@@ -443,8 +418,37 @@ pub(crate) struct Info {
 
 impl SockoptName {
     pub(crate) fn read(number: i32) -> Result<Self, Errno> {
-        let named = NAMES.iter().find(|(known, _)| *known == number);
-        named.map(|&(_, name)| name).ok_or(Errno::NOPROTOOPT)
+        let circuit = CircuitOptionName::read(number).map(Self::Circuit);
+        let socket = || SocketOptionName::read(number).map(Self::Socket);
+        circuit.or_else(socket).ok_or(Errno::NOPROTOOPT)
+    }
+}
+
+impl CircuitOptionName {
+    fn read(number: i32) -> Option<Self> {
+        match number {
+            AX25_WINDOW => Some(Self::Window),
+            AX25_T1 => Some(Self::T1),
+            AX25_N2 => Some(Self::N2),
+            AX25_T3 => Some(Self::T3),
+            AX25_T2 => Some(Self::T2),
+            AX25_EXTSEQ => Some(Self::Extseq),
+            AX25_IDLE => Some(Self::Idle),
+            AX25_PACLEN => Some(Self::Paclen),
+            _ => None,
+        }
+    }
+}
+
+impl SocketOptionName {
+    fn read(number: i32) -> Option<Self> {
+        match number {
+            AX25_BACKOFF => Some(Self::Backoff),
+            AX25_PIDINCL => Some(Self::Pidincl),
+            AX25_IAMDIGI => Some(Self::Iamdigi),
+            libc::SO_BINDTODEVICE => Some(Self::BindToDevice),
+            _ => None,
+        }
     }
 }
 
@@ -493,6 +497,19 @@ impl CircuitOption {
             Self::Idle(_) => CircuitOptionName::Idle,
             Self::Extseq(_) => CircuitOptionName::Extseq,
             Self::Paclen(_) => CircuitOptionName::Paclen,
+        }
+    }
+
+    pub(crate) fn default_of(name: CircuitOptionName) -> Self {
+        match name {
+            CircuitOptionName::Window => Self::Window(DEFAULT_WINDOW),
+            CircuitOptionName::T1 => Self::T1(DEFAULT_T1),
+            CircuitOptionName::T2 => Self::T2(DEFAULT_T2),
+            CircuitOptionName::T3 => Self::T3(DEFAULT_T3),
+            CircuitOptionName::N2 => Self::N2(DEFAULT_N2),
+            CircuitOptionName::Idle => Self::Idle(DEFAULT_IDLE),
+            CircuitOptionName::Extseq => Self::Extseq(DEFAULT_VERSION),
+            CircuitOptionName::Paclen => Self::Paclen(DEFAULT_PACLEN),
         }
     }
 
@@ -609,41 +626,21 @@ impl From<&config::Name> for Device {
     }
 }
 
-impl Default for CircuitOptions {
-    fn default() -> Self {
-        DEFAULTS
-    }
-}
-
 impl CircuitOptions {
-    pub(crate) fn set(&mut self, circuit: CircuitOption) {
-        match circuit {
-            CircuitOption::Window(window) => self.window = window,
-            CircuitOption::T1(seconds) => self.t1 = seconds,
-            CircuitOption::T2(seconds) => self.t2 = seconds,
-            CircuitOption::T3(seconds) => self.t3 = seconds,
-            CircuitOption::N2(n2) => self.n2 = n2,
-            CircuitOption::Idle(minutes) => self.idle = minutes,
-            CircuitOption::Extseq(version) => self.version = version,
-            CircuitOption::Paclen(paclen) => self.paclen = paclen,
-        }
+    pub(crate) fn set(&mut self, option: CircuitOption) {
+        self.0.insert(option.name(), option);
     }
 
     pub(crate) fn get(&self, name: CircuitOptionName) -> CircuitOption {
-        match name {
-            CircuitOptionName::Window => CircuitOption::Window(self.window),
-            CircuitOptionName::T1 => CircuitOption::T1(self.t1),
-            CircuitOptionName::T2 => CircuitOption::T2(self.t2),
-            CircuitOptionName::T3 => CircuitOption::T3(self.t3),
-            CircuitOptionName::N2 => CircuitOption::N2(self.n2),
-            CircuitOptionName::Idle => CircuitOption::Idle(self.idle),
-            CircuitOptionName::Extseq => CircuitOption::Extseq(self.version),
-            CircuitOptionName::Paclen => CircuitOption::Paclen(self.paclen),
-        }
+        self.0.get(&name).copied().unwrap_or(CircuitOption::default_of(name))
     }
 
     pub(crate) fn version(&self) -> Version {
-        self.version
+        extseq(self.get(CircuitOptionName::Extseq).int())
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = CircuitOption> {
+        self.0.values().copied()
     }
 }
 
@@ -765,17 +762,17 @@ impl InfoForm {
 }
 
 impl Info {
-    pub(crate) fn new(values: &CircuitOptions, data_link: DataLink) -> Self {
+    pub(crate) fn new(options: &CircuitOptions, data_link: DataLink) -> Self {
         Self {
-            n2: values.n2.get(),
-            t1: values.t1.0.get(),
-            t2: values.t2.0.get(),
-            t3: values.t3.0.get(),
-            idle: values.idle.0,
+            n2: options.get(CircuitOptionName::N2).int(),
+            t1: options.get(CircuitOptionName::T1).int(),
+            t2: options.get(CircuitOptionName::T2).int(),
+            t3: options.get(CircuitOptionName::T3).int(),
+            idle: options.get(CircuitOptionName::Idle).int(),
             data_link,
             snd_q: 0,
-            paclen: values.paclen.0.get(),
-            window: values.window.0.get(),
+            paclen: options.get(CircuitOptionName::Paclen).int(),
+            window: options.get(CircuitOptionName::Window).int(),
         }
     }
 
