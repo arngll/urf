@@ -230,6 +230,24 @@ pub(crate) enum CallRefused {
     AlreadyLinked,
 }
 
+#[derive(Clone, Copy)]
+enum IfLinked {
+    Ride,
+    Refuse,
+}
+
+impl IfLinked {
+    fn join(self, existing: &LinkEntry, served: Served) -> Result<(), CallRefused> {
+        match self {
+            Self::Ride => {
+                existing.attach(served);
+                Ok(())
+            }
+            Self::Refuse => Err(CallRefused::AlreadyLinked),
+        }
+    }
+}
+
 /// Per-link entry in the switch's routing table.
 #[derive(Clone)]
 pub(crate) struct LinkEntry {
@@ -1965,7 +1983,7 @@ impl Handle {
         let key = LinkKey { port: local.port(), remote, local: local.id() };
         let tried = |params| LinkParams { call_tries: tries, ..params };
         let via = self.mac(local.port()).map_or(ax25::Path::DIRECT, |mac| mac.path_to(remote));
-        self.place_on(key, Route::through(via.to_vec()), None, tried, serve)
+        self.place_on(key, Route::through(via.to_vec()), None, tried, serve, IfLinked::Ride)
     }
 
     /// Place a link on `port` to a user as `local`, a station that is
@@ -1980,7 +1998,7 @@ impl Handle {
         route: Route,
     ) -> Result<session::Session, CallRefused> {
         let key = LinkKey { port, remote, local };
-        self.place_on(key, route, None, |params| params, Served::Session)
+        self.place_on(key, route, None, |params| params, Served::Session, IfLinked::Ride)
     }
 
     pub(crate) fn dial(
@@ -1994,7 +2012,7 @@ impl Handle {
             return Err(CallRefused::AlreadyLinked);
         }
         let asked = |params: LinkParams| params.dialing(settings);
-        self.place_on(key, Route::through(via), given, asked, Served::Session)
+        self.place_on(key, Route::through(via), given, asked, Served::Session, IfLinked::Ride)
     }
 
     pub(crate) fn dial_along(
@@ -2004,11 +2022,11 @@ impl Handle {
         given: Option<Mode>,
         settings: &[Setting],
     ) -> Result<session::Session, CallRefused> {
-        if self.is_held(&key) || self.lookup_link(&key).is_some() {
+        if self.is_held(&key) {
             return Err(CallRefused::AlreadyLinked);
         }
         let asked = |params: LinkParams| params.dialing(settings);
-        self.place_on(key, route, given, asked, Served::Session)
+        self.place_on(key, route, given, asked, Served::Session, IfLinked::Refuse)
     }
 
     pub(crate) fn dial_under(
@@ -2024,7 +2042,7 @@ impl Handle {
         }
         let asked = |params: LinkParams| params.dialing(settings);
         let serve = move |attachment| Served::Circuit(pid, attachment);
-        self.place_on(key, Route::through(via), given, asked, serve)
+        self.place_on(key, Route::through(via), given, asked, serve, IfLinked::Ride)
     }
 
     /// Place the link `key` on `port_id` by `route`, and hand
@@ -2041,6 +2059,7 @@ impl Handle {
         given: Option<Mode>,
         tune: impl FnOnce(LinkParams) -> LinkParams,
         serve: impl FnOnce(session::Attachment) -> Served,
+        if_linked: IfLinked,
     ) -> Result<session::Session, CallRefused> {
         let mac = &self.shared.ports[&key.port];
         let mode = mac.mode_to(Some(route.next().unwrap_or(key.remote)), given);
@@ -2050,8 +2069,7 @@ impl Handle {
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Inserted => {}
             InsertOutcome::Existing(existing) => {
-                existing.attach(serve(attachment));
-                return Ok(session);
+                return if_linked.join(&existing, serve(attachment)).and(Ok(session));
             }
             InsertOutcome::AtCapacity => return Err(CallRefused::AtCapacity),
         }
