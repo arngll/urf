@@ -21,6 +21,8 @@ use crate::pair::Charge;
 
 pub(crate) mod ax25;
 mod handle;
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) mod netrom;
 pub(crate) mod packet;
 mod seqpacket;
 mod table;
