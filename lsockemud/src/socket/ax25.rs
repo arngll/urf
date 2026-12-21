@@ -10,7 +10,7 @@ use rustix::io::Errno;
 use urf::packet;
 use urf::types::{port, station};
 use urf::wire::ax25::{Caller, ClientPid, Dial, Path, Received, Setting};
-use urf::wire::calls::{Ax25, Bind, CircuitStatus};
+use urf::wire::calls::{Ax25, Bind, CircuitStatus, Never};
 use urf::wire::{self, Conflict, Settings};
 
 use crate::config::{self, Address};
@@ -182,6 +182,7 @@ impl socket::State for Seqpacket {
     type Protocol = Ax25;
     type Hold = Hold;
     type Status = InfoForm;
+    type Identity = Never;
 
     fn decide(
         &mut self,
@@ -234,7 +235,7 @@ impl socket::State for Seqpacket {
         state.reading()
     }
 
-    fn written(&self, packet: Bytes) -> Written {
+    fn written(&self, packet: Bytes) -> Written<Never> {
         match (self.block.pidincl, packet.first()) {
             (Pidincl::Off, _) => Written::Send(packet),
             (Pidincl::On, Some(&pid)) if pid == u8::from(self.pid) => {
@@ -251,6 +252,10 @@ impl socket::State for Seqpacket {
         }
     }
 
+    fn qualified(&self, data: Never) -> Bytes {
+        match data {}
+    }
+
     fn rang(&self, caller: &Caller, waiting: u32, interfaces: &Interfaces) -> Rang<Self> {
         let Some(backlog) = self.backlog() else { return Rang::Refuse };
         let Queue::Room = backlog.queue(waiting) else { return Rang::Refuse };
@@ -263,6 +268,10 @@ impl socket::State for Seqpacket {
 
     fn circuit_info(&self, form: InfoForm, status: &CircuitStatus<Ax25>) -> Reply {
         done(self.connected_info(status).write(form))
+    }
+
+    fn identity_info(&self, asked: Never, _: &wire::station::Identity) -> Reply {
+        match asked {}
     }
 
     fn connect_failed(why: &packet::NotConnected<Ax25>) -> Errno {

@@ -292,8 +292,8 @@ returns `EAGAIN`.
 **`listen`.**  An AX.25 sequenced-packet socket that is bound, and
 neither connecting nor connected, begins to listen.  Any other socket
 is refused with `EOPNOTSUPP`, the kernel's one answer, and so is a
-second `listen`; a NET/ROM socket answers as the section on NET/ROM
-says.  The backlog is the number given, and a number below zero or
+second `listen`; a NET/ROM or ROSE socket answers as the section on
+its family says.  The backlog is the number given, and a number below zero or
 above 4096, the kernel's limit, is 4096.
 
 **`accept`.**  A listening socket is readable when a call waits, as
@@ -649,16 +649,16 @@ digipeaters, in `sockaddr_rose` or `full_sockaddr_rose`.
 
 | The program | lsockemud |
 |---|---|
-| `bind` to a ROSE interface's X.121 address and a callsign | Finds the interface by its address (`EADDRNOTAVAIL` when no ROSE interface has it).  The callsign is the caller's association when there is one, as the kernel replaced it, and otherwise the one given.  Holds the address and callsign as a ROSE name |
+| `bind` to a ROSE interface's X.121 address and a callsign | Finds the interface by its address (`EADDRNOTAVAIL` when no ROSE interface has it).  The callsign is the caller's association when there is one, as the kernel replaced it, and otherwise the one given.  Holds the address and callsign as a ROSE name, or no name for the null callsign.  A second `bind` is `EINVAL` |
 | `connect` to an X.121 address and a callsign, through digipeaters | Places a call from the name to that address and callsign by those digipeaters, with the options set so far.  A socket that is not bound is first bound as the kernel bound it: to the first ROSE interface (`ENETUNREACH` when there is none) with the caller's association for its callsign (`EINVAL` when the user has none) |
-| `listen`, `accept` | Listens at the name; answers each call as it rings, or with `ROSE_DEFER` leaves it ringing |
-| `write`, `read` | One packet each.  packetd divides a long one and joins the pieces with the M bit, as the kernel did.  With `ROSE_QBITINCL` the first octet of each says whether it is qualified data, nonzero for qualified on a write and 1 or 0 on a read, and is not part of the data |
+| `listen`, `accept` | Listens at the name; answers each call as it rings, or with `ROSE_DEFER` leaves it ringing.  A second `listen` is `EOPNOTSUPP`, and `listen` on a socket that is connecting or connected `EINVAL`, as the kernel answered |
+| `write`, `read` | One packet each.  packetd divides a long one and joins the pieces with the M bit.  With `ROSE_QBITINCL` the first octet of each says whether it is qualified data, nonzero for qualified on a write and 1 or 0 on a read, and is not part of the data; without it qualified data is read as data |
 | `getsockname`, `getpeername` | Always the full form: the socket's address, callsign and digipeaters, or the far end's |
 | `ROSE_T1`, `ROSE_T2`, `ROSE_T3`, `ROSE_IDLE` | The circuit's T1, T2, T3 and idle timeout, in the kernel's units, given with the call or the answer and changed on a live circuit where packetd allows it |
 | `ROSE_HOLDBACK` | Taken and read back |
-| `SIOCRSGCAUSE`, `SIOCRSSCAUSE` | The cause and diagnostic the socket's last call ended with, and those the socket's own clear will carry |
+| `SIOCRSGCAUSE`, `SIOCRSSCAUSE` | The socket's cause and diagnostic, read and set: those its last refused call was cleared with, or those set, which its own clear carries |
 | `SIOCRSACCEPT` | Answers the call a socket accepted under `ROSE_DEFER` still holds ringing; 0 and nothing done on any other socket |
-| `SIOCRSGL2CALL` | The callsign of the station's ROSE node, from packetd's identity |
+| `SIOCRSGL2CALL` | The callsign of the station's ROSE node, from packetd's identity, asked each time; seven octets of zero when the identity names no ROSE node, as the kernel's read before one was set |
 
 With `ROSE_DEFER` set on a listening socket, lsockemud does not answer
 a call when it rings.  It hands the socket to `accept` with the call
@@ -667,14 +667,39 @@ rejects the call, with the cause `SIOCRSSCAUSE` set if any, if the
 program closes the socket instead.  This is the kernel's deferred
 accept, and it is the one case where packet.v1's own answering is what
 the program wanted all along.  Until it is answered such a socket
-reads and writes nothing.
+reads and writes nothing: what the program writes waits in the socket
+and is sent once the call is answered.  `getpeername` names the caller
+from the start, as the kernel's did.  A call that cannot be answered
+when the program asks, because the caller or packetd has cleared it
+meanwhile, finishes the socket as a cleared circuit does.
 
-A call that is refused, or a circuit that is cleared or reset, leaves
-its cause and diagnostic on the socket for `SIOCRSGCAUSE`, as the
-kernel left them.  A `connect` that fails leaves the socket bound and
-usable, so the cause of a refused call can always be read.  A socket
-whose established circuit was cleared is finished, as a socket of any
-family is, and answers nothing more.
+A socket made for a call that arrived has the address and callsign
+that were called for its own name, with no digipeaters, and the
+caller's address and callsign, with the path packetd reports, for its
+peer, as the kernel made it.  It has the listening socket's options,
+`ROSE_DEFER` and `ROSE_QBITINCL` among them, as the kernel copied them,
+and a cause of its own.  It holds the listening socket's name, as an
+AX.25 socket does.
+
+The cause and diagnostic are one pair on the socket, as they were in
+the kernel: `SIOCRSGCAUSE` reads them, `SIOCRSSCAUSE` sets them, a call
+that is refused replaces them with the ones it was refused with, and
+the socket's own clear carries them, when it abandons a call it is
+placing, disconnects its circuit or rejects a call it holds ringing.
+A socket that was never given any clears with cause 0, diagnostic 0.
+A call that fails with no clear, for want of a route or a channel or
+of an answer in time, leaves them as they were, and so does a reset,
+as in the kernel.  A `connect` that fails leaves
+the socket bound and usable, so the cause of a refused call can always
+be read.  A socket whose established circuit was cleared is finished,
+as a socket of any family is, and answers nothing more.
+
+`listen` on a socket that is not bound succeeds and hears nothing, as
+the kernel's did, and a `bind` after it holds the name and listens
+there, as a NET/ROM socket's does.  A socket bound with digipeaters
+listens and hears nothing, since the kernel's search for a listener
+passed over such a socket; lsockemud does not offer it the calls that
+arrive at its name.
 
 The header defines `SIOCRSGFACILITIES` as well, but the kernel never
 answered it, and neither does lsockemud; a program reads a call's
@@ -849,7 +874,7 @@ agree whichever is read first.
 | `interfaces` | The interfaces: by name, by index, by address |
 | `socket` | One socket's state without IO, for each family and type: what each request does to it and what it answers |
 | `names` | The endpoints lsockemud holds, each with the sockets bound to it, and which socket takes a call or a frame |
-| `circuit` | The task of a socket that carries circuits, written once for AX.25, NET/ROM and ROSE: holding the name its use needs, placing a call, listening and answering, and carrying packets between the pair and the circuit |
+| `circuit` | The task of a socket that carries circuits, written once for AX.25, NET/ROM and ROSE: holding the name its use needs, placing a call, listening and answering, holding a call still ringing, and carrying packets, qualified data among them, between the pair and the circuit |
 | `datagram` | The task of an AX.25 datagram or raw socket: holding its name, sending an unconnected packet for each `sendto` and each `write` once connected, and delivering the UI frames its name's task passes it |
 | `monitor` | The task of a packet socket: packetd's monitor and raw frames |
 | `pair` | A socket pair's end as a task uses it: messages with descriptors attached, in both directions, and the far end's closing |
@@ -973,11 +998,12 @@ family, and is the same code for each.
 * A blocking `connect` whose wait a signal interrupted, and whose call
   then connected, is connected: a second `connect` fails with
   `EISCONN`, where the kernel returned 0 once before that.
-* `AX25_T1`, `AX25_T2` and `AX25_T3`, and `NETROM_T1`, `NETROM_T2`
-  and `NETROM_T4`, take any number of seconds from 1, and
-  `NETROM_IDLE` any number of minutes, where the kernel's ceiling
-  depended on the rate of its clock; packetd refuses a timer longer
-  than it allows when the call is placed.
+* `AX25_T1`, `AX25_T2` and `AX25_T3`, `NETROM_T1`, `NETROM_T2` and
+  `NETROM_T4`, and `ROSE_T1`, `ROSE_T2`, `ROSE_T3` and
+  `ROSE_HOLDBACK`, take any number of seconds from 1, and
+  `NETROM_IDLE` and `ROSE_IDLE` any number of minutes, where the
+  kernel's ceiling depended on the rate of its clock; packetd refuses a
+  timer longer than it allows when the call is placed.
 * `AX25_BACKOFF` is accepted and changes nothing; packetd chooses its
   own backoff.  `AX25_IAMDIGI` is refused with `ENOPROTOOPT`: packet.v1
   has no circuit whose own station is a digipeater in its path.
@@ -1075,7 +1101,27 @@ family, and is the same code for each.
 * A ROSE socket cannot listen for every callsign at an address.  The
   kernel gave a call that no socket's callsign matched to a socket
   bound with the null callsign; packetd's ROSE names have a callsign,
-  so `listen` on such a socket fails with `EADDRNOTAVAIL`.
+  so a socket bound with the null callsign holds no name, and `listen`
+  on it, `connect` from it, and a `bind` after `listen` that names it,
+  fail with `EADDRNOTAVAIL`.
+* An X.121 address in a `sockaddr_rose` is ten decimal digits, and a
+  callsign is an address or the null callsign; five or seven octets
+  that are not are refused with `EINVAL`, where the kernel compared
+  any octets with its interfaces and routes.  The null callsign in the
+  path of a `connect` is refused with `EINVAL`.  A `connect` to the
+  null callsign calls the address with no callsign named.
+* A ROSE `write` longer than a packet is divided by packetd and its
+  pieces joined with the M bit.  The kernel's code for that was never
+  compiled, and each write went as one packet, however long.  Qualified
+  data is not divided: a qualified `write` longer than the circuit's
+  largest packet, 32639 octets, is dropped.
+* `sendto` with an address on a ROSE socket is refused with
+  `EOPNOTSUPP`, where the kernel sent the data when the address was
+  the socket's peer's.
+* A call left ringing under `ROSE_DEFER` is cleared by packetd when its
+  answer time passes, 60 seconds, and a `SIOCRSACCEPT` after that
+  finishes the socket.  The kernel waited for `SIOCRSACCEPT` as long as
+  the caller did.
 * `ROSE_HOLDBACK` is taken and read back and changes nothing.
 * `SIOCRSSL2CALL` fails with `EPERM`: the station's ROSE callsign is
   packetd's identity's.

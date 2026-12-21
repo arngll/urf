@@ -12,7 +12,8 @@ use urf::packet::NotConnected;
 use urf::types::station;
 use urf::wire::Settings;
 use urf::wire::ax25::ClientPid;
-use urf::wire::calls::{self, CircuitStatus, Never};
+use urf::wire::calls::{self, CircuitStatus};
+use urf::wire::station::Identity;
 
 use crate::config::User;
 use crate::interfaces::Interfaces;
@@ -81,9 +82,10 @@ impl Privilege {
 }
 
 pub(crate) trait State: Sized {
-    type Protocol: names::Protocol<Qualified = Never, Ended: fmt::Display, NotConnected: fmt::Display>;
+    type Protocol: names::Protocol<Ended: fmt::Display, NotConnected: fmt::Display>;
     type Hold: fmt::Debug + Clone + PartialEq;
     type Status: fmt::Debug + Clone + PartialEq;
+    type Identity: fmt::Debug + Clone + PartialEq;
 
     fn decide(
         &mut self,
@@ -97,8 +99,9 @@ pub(crate) trait State: Sized {
     fn connected(&mut self) -> Owed;
     fn failed(&mut self, errno: Errno) -> Owed;
     fn reading(&self) -> Reading;
-    fn written(&self, packet: Bytes) -> Written;
+    fn written(&self, packet: Bytes) -> Written<Qualified<Self>>;
     fn received(&self, packet: Bytes) -> Bytes;
+    fn qualified(&self, data: Qualified<Self>) -> Bytes;
     fn rang(
         &self,
         caller: &<Self::Protocol as calls::Protocol>::Caller,
@@ -106,6 +109,7 @@ pub(crate) trait State: Sized {
         interfaces: &Interfaces,
     ) -> Rang<Self>;
     fn circuit_info(&self, asked: Self::Status, status: &CircuitStatus<Self::Protocol>) -> Reply;
+    fn identity_info(&self, asked: Self::Identity, identity: &Identity) -> Reply;
     fn connect_failed(why: &NotConnected<Self::Protocol>) -> Errno;
     fn line(
         &self,
@@ -113,7 +117,21 @@ pub(crate) trait State: Sized {
         status: Option<&CircuitStatus<Self::Protocol>>,
         interfaces: &Interfaces,
     ) -> Option<String>;
+
+    fn not_connected(&mut self, why: &NotConnected<Self::Protocol>) -> Owed {
+        self.failed(Self::connect_failed(why))
+    }
+
+    fn clear(&self) -> Option<<Self::Protocol as calls::Protocol>::Clear> {
+        None
+    }
+
+    fn ringing(&self) -> Ringing<<Self::Protocol as calls::Protocol>::Setting> {
+        Ringing::No
+    }
 }
+
+type Qualified<S> = <<S as State>::Protocol as calls::Protocol>::Qualified;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Place<P: names::Protocol> {
@@ -122,6 +140,7 @@ pub(crate) struct Place<P: names::Protocol> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) enum Decision<S: State> {
     Reply(Reply),
     Hold(S::Hold),
@@ -134,6 +153,7 @@ pub(crate) enum Decision<S: State> {
     ReplyAndWrite { reply: Reply, packet: Bytes },
     Status(S::Status),
     Uid(station::Id),
+    Identity(S::Identity),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -157,9 +177,19 @@ pub(crate) enum Owed {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Written {
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) enum Written<Q> {
     Send(Bytes),
+    Qualified(Q),
     Dropped,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) enum Ringing<T> {
+    No,
+    Held,
+    Answer(Settings<T>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

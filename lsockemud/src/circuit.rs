@@ -8,14 +8,15 @@ use rax25_wire::Reply;
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot};
 use urf::packet::{self, Calls, Circuit, Closed, Dialing, NotConnected, Rung, Step, Writer};
+use urf::wire::Settings;
 use urf::wire::calls;
 
 use crate::linux;
 use crate::names::{self, Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
 use crate::socket::{
-    self, Answer, Asking, Command, Decision, Host, Owed, Place, Privilege, Rang, Reading, State,
-    Table, Written, failed,
+    self, Answer, Asking, Command, Decision, Host, Owed, Place, Privilege, Rang, Reading, Ringing,
+    State, Table, Written, failed,
 };
 
 const ROOM: usize = 1;
@@ -33,8 +34,13 @@ pub(crate) struct Socket<S: State> {
 
 pub(crate) struct Accepted<S: State> {
     pub(crate) state: S,
-    pub(crate) circuit: Circuit<S::Protocol>,
+    pub(crate) call: Call<S::Protocol>,
     pub(crate) lease: Lease<S::Protocol>,
+}
+
+pub(crate) enum Call<P: Calls> {
+    Answered(Circuit<P>),
+    Ringing(Rung<P>),
 }
 
 enum Link<S: State> {
@@ -42,6 +48,8 @@ enum Link<S: State> {
     Placing(Placing<S::Protocol>),
     Connected(Carried<S>),
     Listening(Rings<S::Protocol>),
+    Ringing(Rung<S::Protocol>),
+    Unanswered,
 }
 
 struct Placing<P: Calls> {
@@ -56,14 +64,20 @@ struct Carried<S: State> {
 }
 
 struct Upward<P: Calls> {
-    packets: mpsc::Sender<Bytes>,
+    packets: mpsc::Sender<Up<P>>,
     changes: mpsc::UnboundedSender<P::Setting>,
 }
 
-struct Room(Option<mpsc::OwnedPermit<Bytes>>);
+enum Up<P: Calls> {
+    Data(Bytes),
+    Qualified(P::Qualified),
+    Disconnect(Option<P::Clear>),
+}
 
-struct FromProgram {
-    room: Room,
+struct Room<P: Calls>(Option<mpsc::OwnedPermit<Up<P>>>);
+
+struct FromProgram<P: Calls> {
+    room: Room<P>,
     received: io::Result<Received>,
 }
 
@@ -74,6 +88,7 @@ enum Event<P: Calls> {
     Closed(io::Result<()>),
     Ended(Closed<P>),
     Rang(Rung<P>),
+    Unanswered,
 }
 
 impl<S: State> Socket<S>
@@ -99,8 +114,11 @@ where
         host: Host,
         table: Table,
     ) -> Self {
-        let Accepted { state, circuit, lease } = accepted;
-        let link = Link::Connected(Carried::new(circuit));
+        let Accepted { state, call, lease } = accepted;
+        let link = match call {
+            Call::Answered(circuit) => Link::Connected(Carried::new(circuit)),
+            Call::Ringing(rung) => Link::Ringing(rung),
+        };
         Self { cookie, state, names, host, end, lease: Some(lease), link, table }
     }
 
@@ -117,18 +135,14 @@ where
                 }
                 Event::Asked(None) => return,
                 Event::Connected(circuit) => self.connected(circuit).await,
-                Event::Failed(why) => self.failed(S::connect_failed(&why)).await,
-                Event::Closed(closed) => {
-                    if let Err(why) = closed {
-                        tracing::debug!("socket {}: {why}", self.cookie);
-                    }
-                    return self.link.close().await;
-                }
+                Event::Failed(why) => self.failed(&why).await,
+                Event::Closed(closed) => return self.closed(closed).await,
                 Event::Ended(closed) => {
                     tracing::debug!("socket {}: the circuit ended: {closed}", self.cookie);
                     return;
                 }
                 Event::Rang(rung) => self.rang(rung).await,
+                Event::Unanswered => return,
             }
         }
     }
@@ -178,13 +192,28 @@ where
             Decision::Uid(id) => {
                 let _ = reply.send(socket::uid(self.host.associated(id)));
             }
+            Decision::Identity(asked) => {
+                let _ = reply.send(self.identity(asked).await);
+            }
         }
+        self.answer_ringing().await;
+    }
+
+    async fn closed(self, closed: io::Result<()>) {
+        if let Err(why) = closed {
+            tracing::debug!("socket {}: {why}", self.cookie);
+        }
+        self.link.close(self.state.clear()).await;
     }
 
     async fn line(&mut self) -> Option<String> {
         let circuit = match &self.link {
             Link::Connected(carried) => Some(&carried.circuit),
-            Link::Idle | Link::Placing(_) | Link::Listening(_) => None,
+            Link::Idle
+            | Link::Placing(_)
+            | Link::Listening(_)
+            | Link::Ringing(_)
+            | Link::Unanswered => None,
         };
         let status = match circuit {
             Some(circuit) => circuit.status().await.ok(),
@@ -201,7 +230,7 @@ where
 
     async fn carry(&mut self, packet: Bytes) {
         if let Link::Connected(carried) = &self.link {
-            carried.upward.room().await.send(packet);
+            carried.upward.room().await.send(Up::Data(packet));
         }
     }
 
@@ -243,10 +272,10 @@ where
         self.pay(owed, waiting).await;
     }
 
-    async fn failed(&mut self, errno: Errno) {
+    async fn failed(&mut self, why: &NotConnected<S::Protocol>) {
         let waiting = self.link.waiting();
         self.link = Link::Idle;
-        let owed = self.state.failed(errno);
+        let owed = self.state.not_connected(why);
         self.pay(owed, waiting).await;
     }
 
@@ -255,6 +284,28 @@ where
         match carried.circuit.status().await {
             Ok(status) => self.state.circuit_info(asked, &status),
             Err(why) => failed(linux::error(&why)),
+        }
+    }
+
+    async fn identity(&mut self, asked: S::Identity) -> Reply {
+        let Some(packetd) = self.host.packetd.borrow().clone() else {
+            return failed(Errno::NETDOWN);
+        };
+        match packetd.configuration().await {
+            Ok(configuration) => self.state.identity_info(asked, &configuration.identity),
+            Err(why) => failed(linux::error(&why)),
+        }
+    }
+
+    async fn answer_ringing(&mut self) {
+        let Ringing::Answer(settings) = self.state.ringing() else { return };
+        let Link::Ringing(rung) = &mut self.link else { return };
+        match rung.answer(settings).await {
+            Ok(circuit) => self.connected(circuit).await,
+            Err(why) => {
+                tracing::debug!("socket {}: answering its call: {why}", self.cookie);
+                self.link = Link::Unanswered;
+            }
         }
     }
 
@@ -278,7 +329,7 @@ where
         }
     }
 
-    async fn accept(&mut self, mut rung: Rung<S::Protocol>, answer: Answer<S>) {
+    async fn accept(&mut self, rung: Rung<S::Protocol>, answer: Answer<S>) {
         let Answer { settings, socket, caller } = answer;
         let Some(lease) = &self.lease else { return rung.reject(None).await };
         let lease = match self.names.share(lease).await {
@@ -288,14 +339,14 @@ where
                 return rung.reject(None).await;
             }
         };
-        let circuit = match rung.answer(settings).await {
-            Ok(circuit) => circuit,
+        let call = match taken(rung, settings, socket.ringing()).await {
+            Ok(call) => call,
             Err(why) => {
                 tracing::debug!("socket {}: answering a call: {why}", self.cookie);
                 return;
             }
         };
-        let accepted = Accepted { state: socket, circuit, lease };
+        let accepted = Accepted { state: socket, call, lease };
         let program = match self.table.accept(accepted.into()).await {
             Ok(program) => program,
             Err(why) => {
@@ -340,30 +391,48 @@ where
     }
 }
 
+async fn taken<P: Calls>(
+    mut rung: Rung<P>,
+    settings: Settings<P::Setting>,
+    ringing: Ringing<P::Setting>,
+) -> Result<Call<P>, NotConnected<P>> {
+    if let Ringing::Held = ringing {
+        return Ok(Call::Ringing(rung));
+    }
+    rung.answer(settings).await.map(Call::Answered)
+}
+
 impl<S: State> Link<S> {
     async fn next(&mut self, end: &mut End, state: &S) -> Event<S::Protocol> {
         match self {
-            Self::Idle => Event::Closed(end.incoming.closed().await),
+            Self::Idle | Self::Ringing(_) => Event::Closed(end.incoming.closed().await),
             Self::Placing(placing) => placing.next(&end.incoming).await,
             Self::Connected(carried) => carried.next(end, state).await,
             Self::Listening(rings) => tokio::select! {
                 Some(rung) = rings.recv() => Event::Rang(rung),
                 closed = end.incoming.closed() => Event::Closed(closed),
             },
+            Self::Unanswered => Event::Unanswered,
         }
     }
 
-    async fn close(self) {
+    async fn close(self, clear: Option<<S::Protocol as calls::Protocol>::Clear>) {
         match self {
-            Self::Connected(carried) => carried.close().await,
-            Self::Idle | Self::Placing(_) | Self::Listening(_) => {}
+            Self::Connected(carried) => carried.close(clear).await,
+            Self::Placing(placing) => placing.dialing.abandon(clear).await,
+            Self::Ringing(rung) => rung.reject(clear).await,
+            Self::Idle | Self::Listening(_) | Self::Unanswered => {}
         }
     }
 
     fn waiting(&mut self) -> Option<oneshot::Sender<Reply>> {
         match self {
             Self::Placing(placing) => placing.waiting.take(),
-            Self::Idle | Self::Connected(_) | Self::Listening(_) => None,
+            Self::Idle
+            | Self::Connected(_)
+            | Self::Listening(_)
+            | Self::Ringing(_)
+            | Self::Unanswered => None,
         }
     }
 }
@@ -407,11 +476,11 @@ impl<S: State> Carried<S> {
                     self.undelivered = None;
                 }
                 from = from_program(&self.upward, incoming, reading) => match from.received {
-                    Ok(Received::Message(message)) => {
-                        if let Written::Send(packet) = state.written(message.data) {
-                            from.room.send(packet);
-                        }
-                    }
+                    Ok(Received::Message(message)) => match state.written(message.data) {
+                        Written::Send(packet) => from.room.send(Up::Data(packet)),
+                        Written::Qualified(data) => from.room.send(Up::Qualified(data)),
+                        Written::Dropped => {}
+                    },
                     Ok(Received::Closed) => return Event::Closed(Ok(())),
                     Err(why) => return Event::Closed(Err(why)),
                 },
@@ -419,9 +488,9 @@ impl<S: State> Carried<S> {
         }
     }
 
-    async fn close(self) {
+    async fn close(self, clear: Option<<S::Protocol as calls::Protocol>::Clear>) {
         let Self { mut circuit, upward, .. } = self;
-        drop(upward);
+        upward.disconnect(clear).await;
         while !matches!(circuit.recv().await, packet::Received::Closed(_)) {}
     }
 
@@ -436,7 +505,7 @@ impl<S: State> Carried<S> {
             packet::Received::Reset(why) => tracing::debug!("the circuit was reset: {why:?}"),
             packet::Received::Lost(why) => tracing::debug!("the circuit lost data: {why:?}"),
             packet::Received::Dropped(count) => tracing::debug!("the circuit dropped {count:?}"),
-            packet::Received::Qualified(never) => match never {},
+            packet::Received::Qualified(data) => self.undelivered = Some(state.qualified(data)),
         }
         None
     }
@@ -446,7 +515,7 @@ async fn from_program<P: Calls>(
     upward: &Upward<P>,
     incoming: &mut Incoming,
     reading: Reading,
-) -> FromProgram {
+) -> FromProgram<P> {
     match reading {
         Reading::Packets => {
             let room = upward.room().await;
@@ -467,37 +536,47 @@ impl<P: Calls> Upward<P> {
         Self { packets, changes }
     }
 
-    async fn room(&self) -> Room {
+    async fn room(&self) -> Room<P> {
         Room(self.packets.clone().reserve_owned().await.ok())
     }
 
     fn change(&self, setting: P::Setting) {
         let _ = self.changes.send(setting);
     }
+
+    async fn disconnect(self, clear: Option<P::Clear>) {
+        let _ = self.packets.send(Up::Disconnect(clear)).await;
+    }
 }
 
-impl Room {
-    fn send(self, packet: Bytes) {
+impl<P: Calls> Room<P> {
+    fn send(self, up: Up<P>) {
         if let Some(room) = self.0 {
-            room.send(packet);
+            room.send(up);
         }
     }
 }
 
 async fn write<P: Calls>(
     writer: Writer<P>,
-    mut packets: mpsc::Receiver<Bytes>,
+    mut packets: mpsc::Receiver<Up<P>>,
     mut changes: mpsc::UnboundedReceiver<P::Setting>,
 ) {
     let longest = writer.largest_packet();
     loop {
         tokio::select! {
-            packet = packets.recv() => match packet {
-                Some(packet) => {
+            up = packets.recv() => match up {
+                Some(Up::Data(packet)) => {
                     if let Err(why) = writer.write(packet, longest).await {
                         tracing::debug!("writing to a circuit: {why}");
                     }
                 }
+                Some(Up::Qualified(data)) => {
+                    if let Err(why) = writer.send_qualified(data).await {
+                        tracing::debug!("writing qualified data to a circuit: {why}");
+                    }
+                }
+                Some(Up::Disconnect(clear)) => return writer.disconnect(clear).await,
                 None => break,
             },
             Some(setting) = changes.recv() => match writer.set(setting).await {

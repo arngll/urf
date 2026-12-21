@@ -12,6 +12,7 @@ use urf::types::netrom::routing::Quality;
 use urf::types::station;
 use urf::wire::calls::{Bind, CircuitStatus, Netrom, Never};
 use urf::wire::netrom::{Advertisement, Called, Caller, Dial, Received, Setting};
+use urf::wire::station::Identity;
 use urf::wire::{self, Conflict, Settings};
 
 use crate::config::{self, Address};
@@ -126,6 +127,7 @@ impl socket::State for Seqpacket {
     type Protocol = Netrom;
     type Hold = Hold;
     type Status = Never;
+    type Identity = Never;
 
     fn decide(
         &mut self,
@@ -177,12 +179,16 @@ impl socket::State for Seqpacket {
         bound.state.reading()
     }
 
-    fn written(&self, packet: Bytes) -> Written {
+    fn written(&self, packet: Bytes) -> Written<Never> {
         Written::Send(packet)
     }
 
     fn received(&self, packet: Bytes) -> Bytes {
         packet
+    }
+
+    fn qualified(&self, data: Never) -> Bytes {
+        match data {}
     }
 
     fn rang(&self, caller: &Caller, waiting: u32, _: &Interfaces) -> Rang<Self> {
@@ -203,6 +209,10 @@ impl socket::State for Seqpacket {
     }
 
     fn circuit_info(&self, asked: Never, _: &CircuitStatus<Netrom>) -> Reply {
+        match asked {}
+    }
+
+    fn identity_info(&self, asked: Never, _: &Identity) -> Reply {
         match asked {}
     }
 

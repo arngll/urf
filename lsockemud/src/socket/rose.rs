@@ -1,4 +1,583 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeMap;
+use std::fmt;
+
+use bytes::Bytes;
+use rax25_wire::{Call, Reply};
+use rustix::io::Errno;
+use urf::packet;
+use urf::types::station;
+use urf::wire::calls::{Bind, CircuitStatus, Never, Rose};
+use urf::wire::rose::{self as wire, Caller, Cause, Dial, Setting, Station, UserData};
+use urf::wire::station::Identity;
+use urf::wire::{Conflict, Settings};
+
+use crate::config::{self, Address};
+use crate::interfaces::Interfaces;
+use crate::linux::rose::{
+    self, Circuit, Defer, Ioctl, Qbitincl, SOL_ROSE, Sockaddr, Sockopt, SockoptName, cause_struct,
+    l2call,
+};
+use crate::linux::{Backlog, Queue, Seconds, SocketLength};
+use crate::names::{self, Take};
+use crate::pair::Cookie;
+use crate::socket::seqpacket::{self, Mode, Restart, SocketLevel};
+use crate::socket::{
+    self, Answer, Decision, Owed, Place, Privilege, Rang, Reading, Ringing, Written, done, failed,
+    refuse, replied,
+};
+
+const MOST_DIGIPEATERS: usize = 6;
+const QUALIFIED: u8 = 1;
+const DATA: u8 = 0;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Name(Station);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Hold {
+    name: Name,
+    sockaddr: Sockaddr,
+    state: State,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Seqpacket {
+    link: Link,
+    options: Options,
+    cause: Cause,
+    error: Option<Errno>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Link {
+    Unbound(Unbound),
+    Bound(Bound),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unbound {
+    Unconnected,
+    Listening { backlog: Backlog },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Bound {
+    sockaddr: Sockaddr,
+    stage: Stage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Stage {
+    Call(State),
+    Ringing { peer: Sockaddr },
+    Answering { peer: Sockaddr, settings: Settings<Setting> },
+}
+
+type State = seqpacket::State<Sockaddr>;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Options {
+    circuit: BTreeMap<SockoptName, Circuit>,
+    holdback: Option<Seconds>,
+    defer: Defer,
+    qbitincl: Qbitincl,
+}
+
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} at {}", self.0.ax25, self.0.address)
+    }
+}
+
+impl names::Protocol for Rose {
+    type Key = Name;
+    type Receiving = Never;
+
+    fn bind(name: &Name) -> Bind<Rose> {
+        Bind { name: wire::Name::new(name.0), backlog: None, answer_time: None }
+    }
+
+    fn takes(never: &Never, _: &Never) -> Take {
+        match *never {}
+    }
+}
+
+impl Seqpacket {
+    pub(crate) fn new() -> Self {
+        Self {
+            link: Link::Unbound(Unbound::Unconnected),
+            options: Options::default(),
+            cause: Cause { cause: 0, diagnostic: 0 },
+            error: None,
+        }
+    }
+}
+
+impl socket::State for Seqpacket {
+    type Protocol = Rose;
+    type Hold = Hold;
+    type Status = Never;
+    type Identity = ();
+
+    fn decide(
+        &mut self,
+        call: Call,
+        association: Option<station::Id>,
+        _: Privilege,
+        interfaces: &Interfaces,
+    ) -> Decision<Self> {
+        match call {
+            Call::Bind { address } => self.bind(&address, association, interfaces),
+            Call::Connect { nonblocking, address } => {
+                self.connect(&address, Mode::new(nonblocking), association, interfaces)
+            }
+            Call::Filled { count } => self.filled(count),
+            Call::GetSockName => Decision::Reply(self.getsockname()),
+            Call::GetPeerName => Decision::Reply(self.getpeername()),
+            Call::SetSockOpt { level, name, value } => self.setsockopt(level, name, &value),
+            Call::GetSockOpt { level, name, length } => {
+                Decision::Reply(replied(self.getsockopt(level, name, length)))
+            }
+            Call::Listen { backlog } => self.listen(Backlog::new(backlog)),
+            Call::Ioctl { request, argument } => self.ioctl(request, &argument),
+            Call::Shutdown { .. } | Call::SendTo { .. } => refuse(Errno::OPNOTSUPP),
+        }
+    }
+
+    fn name(hold: &Hold) -> Name {
+        hold.name.clone()
+    }
+
+    fn bound(&mut self, hold: Hold) -> Reply {
+        let stage = Stage::Call(hold.state);
+        self.link = Link::Bound(Bound { sockaddr: hold.sockaddr, stage });
+        done(Vec::new())
+    }
+
+    fn connected(&mut self) -> Owed {
+        let Link::Bound(bound) = &mut self.link else { return Owed::Nothing };
+        match &mut bound.stage {
+            Stage::Call(state) => state.connected(),
+            Stage::Answering { peer, .. } => {
+                bound.stage = Stage::Call(State::Connected { peer: peer.clone() });
+                Owed::Nothing
+            }
+            Stage::Ringing { .. } => Owed::Nothing,
+        }
+    }
+
+    fn failed(&mut self, errno: Errno) -> Owed {
+        match &mut self.link {
+            Link::Bound(Bound { stage: Stage::Call(state), .. }) => {
+                state.failed(errno, &mut self.error)
+            }
+            Link::Bound(_) | Link::Unbound(_) => Owed::Nothing,
+        }
+    }
+
+    fn reading(&self) -> Reading {
+        match &self.link {
+            Link::Bound(Bound { stage: Stage::Call(state), .. }) => state.reading(),
+            Link::Bound(_) | Link::Unbound(_) => Reading::Nothing,
+        }
+    }
+
+    fn written(&self, packet: Bytes) -> Written<Bytes> {
+        match (self.options.qbitincl, packet.first()) {
+            (Qbitincl::Off, _) => Written::Send(packet),
+            (Qbitincl::On, Some(&DATA)) => Written::Send(packet.slice(1..)),
+            (Qbitincl::On, Some(_)) => Written::Qualified(packet.slice(1..)),
+            (Qbitincl::On, None) => Written::Dropped,
+        }
+    }
+
+    fn received(&self, packet: Bytes) -> Bytes {
+        self.marked(DATA, packet)
+    }
+
+    fn qualified(&self, data: Bytes) -> Bytes {
+        self.marked(QUALIFIED, data)
+    }
+
+    fn rang(&self, caller: &Caller, waiting: u32, _: &Interfaces) -> Rang<Self> {
+        let Some(backlog) = self.listening() else { return Rang::Refuse };
+        let Queue::Room = backlog.queue(waiting) else { return Rang::Refuse };
+        let Ok(settings) = self.options.settings() else { return Rang::Refuse };
+        let peer = Sockaddr::peer(caller.remote, &caller.via);
+        let written = peer.write();
+        let stage = match self.options.defer {
+            Defer::Off => Stage::Call(State::Connected { peer }),
+            Defer::On => Stage::Ringing { peer },
+        };
+        let mut socket = Self::new();
+        socket.link = Link::Bound(Bound { sockaddr: Sockaddr::name(caller.local), stage });
+        socket.options = self.options.clone();
+        Rang::Answer(Box::new(Answer { settings, socket, caller: written }))
+    }
+
+    fn circuit_info(&self, asked: Never, _: &CircuitStatus<Rose>) -> Reply {
+        match asked {}
+    }
+
+    fn identity_info(&self, (): (), identity: &Identity) -> Reply {
+        done(l2call(identity.rose.as_ref().map(|node| node.ax25)).to_vec())
+    }
+
+    fn connect_failed(why: &packet::NotConnected<Rose>) -> Errno {
+        rose::connect_failed(why)
+    }
+
+    fn line(&self, _: Cookie, _: Option<&CircuitStatus<Rose>>, _: &Interfaces) -> Option<String> {
+        None
+    }
+
+    fn not_connected(&mut self, why: &packet::NotConnected<Rose>) -> Owed {
+        if let packet::NotConnected::Failed(urf::wire::calls::Cause::Protocol(cleared)) = why {
+            self.cause = cleared.cause;
+        }
+        self.failed(rose::connect_failed(why))
+    }
+
+    fn clear(&self) -> Option<Cause> {
+        Some(self.cause)
+    }
+
+    fn ringing(&self) -> Ringing<Setting> {
+        match &self.link {
+            Link::Bound(Bound { stage: Stage::Ringing { .. }, .. }) => Ringing::Held,
+            Link::Bound(Bound { stage: Stage::Answering { settings, .. }, .. }) => {
+                Ringing::Answer(settings.clone())
+            }
+            Link::Bound(Bound { stage: Stage::Call(_), .. }) | Link::Unbound(_) => Ringing::No,
+        }
+    }
+}
+
+impl Seqpacket {
+    fn bind(
+        &mut self,
+        octets: &[u8],
+        association: Option<station::Id>,
+        interfaces: &Interfaces,
+    ) -> Decision<Self> {
+        let Link::Unbound(unbound) = self.link else { return refuse(Errno::INVAL) };
+        let sockaddr = match bound_to(octets, association, interfaces) {
+            Ok(sockaddr) => sockaddr,
+            Err(errno) => return refuse(errno),
+        };
+        let name = sockaddr.station().map(Name);
+        match (name, unbound) {
+            (None, Unbound::Unconnected) => {
+                let stage = Stage::Call(State::Unconnected);
+                self.link = Link::Bound(Bound { sockaddr, stage });
+                Decision::Reply(done(Vec::new()))
+            }
+            (None, Unbound::Listening { .. }) => refuse(Errno::ADDRNOTAVAIL),
+            (Some(name), Unbound::Unconnected) => {
+                Decision::Hold(Hold { name, sockaddr, state: State::Unconnected })
+            }
+            (Some(name), Unbound::Listening { backlog }) => {
+                listen_at(Hold { name, sockaddr, state: State::Listening { backlog } })
+            }
+        }
+    }
+
+    fn connect(
+        &mut self,
+        octets: &[u8],
+        mode: Mode,
+        association: Option<station::Id>,
+        interfaces: &Interfaces,
+    ) -> Decision<Self> {
+        let peer = match Sockaddr::read(octets) {
+            Ok(peer) => peer,
+            Err(errno) => return refuse(errno),
+        };
+        if self.digipeaters() + peer.digipeaters().len() > MOST_DIGIPEATERS {
+            return refuse(Errno::INVAL);
+        }
+        if let Restart::Answered(decision) = self.restart() {
+            return decision;
+        }
+        let sockaddr = match self.source(association, interfaces) {
+            Ok(sockaddr) => sockaddr,
+            Err(errno) => return refuse(errno),
+        };
+        let place = match self.place(&sockaddr, &peer) {
+            Ok(place) => place,
+            Err(errno) => return refuse(errno),
+        };
+        let mut state = State::Unconnected;
+        let decision = state.connecting(peer, place, mode);
+        self.link = Link::Bound(Bound { sockaddr, stage: Stage::Call(state) });
+        decision
+    }
+
+    fn source(
+        &self,
+        association: Option<station::Id>,
+        interfaces: &Interfaces,
+    ) -> Result<Sockaddr, Errno> {
+        match &self.link {
+            Link::Bound(bound) => Ok(bound.sockaddr.clone()),
+            Link::Unbound(_) => first(association, interfaces),
+        }
+    }
+
+    fn place(&self, from: &Sockaddr, peer: &Sockaddr) -> Result<Place<Rose>, Errno> {
+        let station = from.station().ok_or(Errno::ADDRNOTAVAIL)?;
+        let via = peer.path()?;
+        let options = self.options.settings().map_err(|_| Errno::INVAL)?;
+        let destination = peer.address();
+        let called = peer.called();
+        let dial = Dial { destination, called, via, options, user_data: UserData::default() };
+        Ok(Place { from: Name(station), dial })
+    }
+
+    fn restart(&mut self) -> Restart<Self> {
+        match &mut self.link {
+            Link::Bound(Bound { stage: Stage::Call(state), .. }) => state.restart(Errno::ALREADY),
+            Link::Bound(Bound {
+                stage: Stage::Ringing { .. } | Stage::Answering { .. }, ..
+            })
+            | Link::Unbound(Unbound::Listening { .. }) => Restart::Answered(refuse(Errno::ISCONN)),
+            Link::Unbound(Unbound::Unconnected) => Restart::Place,
+        }
+    }
+
+    fn filled(&mut self, count: u32) -> Decision<Self> {
+        match self.state() {
+            Some(state) => state.filled(count),
+            None => refuse(Errno::INVAL),
+        }
+    }
+
+    fn listen(&mut self, backlog: Backlog) -> Decision<Self> {
+        match &mut self.link {
+            Link::Unbound(unbound @ Unbound::Unconnected) => {
+                *unbound = Unbound::Listening { backlog };
+                Decision::Reply(done(Vec::new()))
+            }
+            Link::Unbound(Unbound::Listening { .. }) => refuse(Errno::OPNOTSUPP),
+            Link::Bound(bound) => bound.listen(backlog),
+        }
+    }
+
+    fn ioctl(&mut self, request: u64, argument: &[u8]) -> Decision<Self> {
+        let ioctl = match Ioctl::read(request, argument) {
+            Ok(ioctl) => ioctl,
+            Err(errno) => return refuse(errno),
+        };
+        match ioctl {
+            Ioctl::GetCause => Decision::Reply(done(cause_struct(self.cause).to_vec())),
+            Ioctl::SetCause(cause) => {
+                self.cause = cause;
+                Decision::Reply(done(Vec::new()))
+            }
+            Ioctl::Accept => self.accept(),
+            Ioctl::GetL2Call => Decision::Identity(()),
+            Ioctl::SetL2Call => refuse(Errno::PERM),
+        }
+    }
+
+    fn accept(&mut self) -> Decision<Self> {
+        if let Link::Bound(bound) = &mut self.link
+            && let Stage::Ringing { peer } = &bound.stage
+        {
+            let Ok(settings) = self.options.settings() else { return refuse(Errno::INVAL) };
+            bound.stage = Stage::Answering { peer: peer.clone(), settings };
+        }
+        Decision::Reply(done(Vec::new()))
+    }
+
+    fn state(&mut self) -> Option<&mut State> {
+        match &mut self.link {
+            Link::Bound(Bound { stage: Stage::Call(state), .. }) => Some(state),
+            Link::Bound(_) | Link::Unbound(_) => None,
+        }
+    }
+
+    fn digipeaters(&self) -> usize {
+        match &self.link {
+            Link::Bound(bound) => bound.sockaddr.digipeaters().len(),
+            Link::Unbound(_) => 0,
+        }
+    }
+
+    fn listening(&self) -> Option<Backlog> {
+        match &self.link {
+            Link::Bound(Bound { stage: Stage::Call(state), .. }) => state.backlog(),
+            Link::Bound(_) | Link::Unbound(_) => None,
+        }
+    }
+
+    fn backlog(&self) -> Option<Backlog> {
+        match &self.link {
+            Link::Unbound(Unbound::Listening { backlog }) => Some(*backlog),
+            Link::Unbound(Unbound::Unconnected) => None,
+            Link::Bound(_) => self.listening(),
+        }
+    }
+
+    fn peer(&self) -> Option<&Sockaddr> {
+        let Link::Bound(bound) = &self.link else { return None };
+        match &bound.stage {
+            Stage::Call(state) => state.peer(),
+            Stage::Ringing { peer } | Stage::Answering { peer, .. } => Some(peer),
+        }
+    }
+
+    fn circuit(&self) -> Option<&Sockaddr> {
+        match &self.link {
+            Link::Bound(Bound { stage: Stage::Call(state), .. }) => state.peer(),
+            Link::Bound(_) | Link::Unbound(_) => None,
+        }
+    }
+
+    fn getsockname(&self) -> Reply {
+        match &self.link {
+            Link::Unbound(_) => done(rose::unbound_name().to_vec()),
+            Link::Bound(bound) => done(bound.sockaddr.write()),
+        }
+    }
+
+    fn getpeername(&self) -> Reply {
+        match self.peer() {
+            Some(peer) => done(peer.write()),
+            None => failed(Errno::NOTCONN),
+        }
+    }
+
+    fn setsockopt(&mut self, level: i32, name: i32, value: &[u8]) -> Decision<Self> {
+        if level != SOL_ROSE {
+            return refuse(Errno::NOPROTOOPT);
+        }
+        let option = match Sockopt::read(name, value) {
+            Ok(option) => option,
+            Err(errno) => return refuse(errno),
+        };
+        self.options.set(option);
+        let reply = done(Vec::new());
+        match (option, self.circuit()) {
+            (Sockopt::Circuit(circuit), Some(_)) => {
+                Decision::ReplyAndChange { reply, setting: circuit.into() }
+            }
+            (Sockopt::Circuit(_), None)
+            | (Sockopt::Holdback(_) | Sockopt::Defer(_) | Sockopt::Qbitincl(_), _) => {
+                Decision::Reply(reply)
+            }
+        }
+    }
+
+    fn getsockopt(&mut self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
+        match level {
+            SOL_ROSE => {
+                let length = SocketLength::new(length)?;
+                Ok(self.options.get(SockoptName::read(name)?).write(length))
+            }
+            libc::SOL_SOCKET => {
+                let acceptconn = self.backlog().is_some();
+                let level = SocketLevel { domain: libc::AF_ROSE, protocol: 0, acceptconn };
+                seqpacket::socket_option(name, length, level, &mut self.error)
+            }
+            _ => Err(Errno::NOPROTOOPT),
+        }
+    }
+
+    fn marked(&self, mark: u8, packet: Bytes) -> Bytes {
+        match self.options.qbitincl {
+            Qbitincl::Off => packet,
+            Qbitincl::On => Bytes::from([&[mark][..], &packet].concat()),
+        }
+    }
+}
+
+impl Bound {
+    fn listen(&mut self, backlog: Backlog) -> Decision<Seqpacket> {
+        match self.stage {
+            Stage::Call(State::Unconnected) => {}
+            Stage::Call(State::Listening { .. }) => return refuse(Errno::OPNOTSUPP),
+            Stage::Call(
+                State::Connecting { .. }
+                | State::Refused { .. }
+                | State::Established { .. }
+                | State::Connected { .. },
+            )
+            | Stage::Ringing { .. }
+            | Stage::Answering { .. } => return refuse(Errno::INVAL),
+        }
+        if self.sockaddr.station().is_none() {
+            return refuse(Errno::ADDRNOTAVAIL);
+        }
+        self.stage = Stage::Call(State::Listening { backlog });
+        let reply = done(Vec::new());
+        match self.sockaddr.digipeaters() {
+            [] => Decision::ReplyAndListen { reply },
+            [_, ..] => Decision::Reply(reply),
+        }
+    }
+}
+
+impl Options {
+    fn set(&mut self, option: Sockopt) {
+        match option {
+            Sockopt::Circuit(circuit) => {
+                self.circuit.insert(option.name(), circuit);
+            }
+            Sockopt::Holdback(seconds) => self.holdback = Some(seconds),
+            Sockopt::Defer(defer) => self.defer = defer,
+            Sockopt::Qbitincl(qbitincl) => self.qbitincl = qbitincl,
+        }
+    }
+
+    fn get(&self, name: SockoptName) -> Sockopt {
+        let set = match name {
+            SockoptName::Defer => Some(Sockopt::Defer(self.defer)),
+            SockoptName::Qbitincl => Some(Sockopt::Qbitincl(self.qbitincl)),
+            SockoptName::Holdback => self.holdback.map(Sockopt::Holdback),
+            SockoptName::T1 | SockoptName::T2 | SockoptName::T3 | SockoptName::Idle => {
+                self.circuit.get(&name).copied().map(Sockopt::Circuit)
+            }
+        };
+        set.unwrap_or(Sockopt::default_of(name))
+    }
+
+    fn settings(&self) -> Result<Settings<Setting>, Conflict> {
+        Settings::new(self.circuit.values().copied().map(Setting::from).collect())
+    }
+}
+
+fn listen_at(hold: Hold) -> Decision<Seqpacket> {
+    match hold.sockaddr.digipeaters() {
+        [] => Decision::HoldAndListen(hold),
+        [_, ..] => Decision::Hold(hold),
+    }
+}
+
+fn bound_to(
+    octets: &[u8],
+    association: Option<station::Id>,
+    interfaces: &Interfaces,
+) -> Result<Sockaddr, Errno> {
+    let sockaddr = Sockaddr::read(octets)?;
+    interfaces.by_address(Address::Rose(sockaddr.address())).ok_or(Errno::ADDRNOTAVAIL)?;
+    Ok(match association {
+        Some(call) => sockaddr.with_call(call),
+        None => sockaddr,
+    })
+}
+
+fn first(association: Option<station::Id>, interfaces: &Interfaces) -> Result<Sockaddr, Errno> {
+    let address = interfaces.iter().find_map(|interface| match &interface.link {
+        config::Link::Rose { address } => Some(*address),
+        config::Link::Ax25 { .. } | config::Link::Netrom { .. } => None,
+    });
+    let address = address.ok_or(Errno::NETUNREACH)?;
+    let ax25 = association.ok_or(Errno::INVAL)?;
+    Ok(Sockaddr::name(Station { address, ax25 }))
+}
+
 #[cfg(test)]
 mod tests;

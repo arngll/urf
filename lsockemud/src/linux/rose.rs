@@ -13,6 +13,8 @@ use urf::wire::{Local, Via};
 use super::ax25::{self, ADDRESS, Slot};
 use super::{Minutes, Seconds, SocketLength, ax25_address, error, local, option_int};
 
+pub(crate) const SOL_ROSE: i32 = 260;
+
 const AF_ROSE: u16 = libc::AF_ROSE as u16;
 const FAMILY: usize = 2;
 const ROSE_ADDRESS: usize = 5;
@@ -81,14 +83,16 @@ pub(crate) enum Circuit {
     Idle(Minutes),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Defer {
+    #[default]
     Off = 0,
     On = 1,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Qbitincl {
+    #[default]
     Off = 0,
     On = 1,
 }
@@ -103,9 +107,25 @@ pub(crate) enum Ioctl {
 }
 
 impl Sockaddr {
+    pub(crate) fn name(station: Station) -> Self {
+        Self {
+            address: station.address,
+            call: Slot::Address(station.ax25),
+            digipeaters: Vec::new(),
+        }
+    }
+
     pub(crate) fn peer(station: Station, via: &Path) -> Self {
         let digipeaters = via.iter().copied().map(Slot::Address).collect();
         Self { address: station.address, call: Slot::Address(station.ax25), digipeaters }
+    }
+
+    pub(crate) fn address(&self) -> Address {
+        self.address
+    }
+
+    pub(crate) fn digipeaters(&self) -> &[Slot] {
+        &self.digipeaters
     }
 
     pub(crate) fn station(&self) -> Option<Station> {
