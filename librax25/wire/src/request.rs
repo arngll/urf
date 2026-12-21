@@ -19,7 +19,8 @@ const OPEN: u8 = 13;
 const INTERFACE: u8 = 14;
 const EMPTY_READ: u8 = 15;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
 pub enum Request {
     Socket { domain: i32, kind: i32, protocol: i32 },
     Open { path: Vec<u8> },

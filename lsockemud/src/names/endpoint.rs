@@ -9,6 +9,7 @@ use super::{Listener, Listeners, Order, Placed, Protocol, Receiver, Receivers, R
 type Offers<P> = mpsc::WeakUnboundedSender<super::Command<P>>;
 
 pub(super) struct Handle<P: Protocol> {
+    name: P::Key,
     commands: mpsc::UnboundedSender<Command<P>>,
     task: JoinHandle<()>,
 }
@@ -30,13 +31,13 @@ impl<P: Protocol> Handle<P> {
     pub(super) fn start(name: P::Key, endpoint: packet::Endpoint<P>, offers: Offers<P>) -> Self {
         let (commands, received) = mpsc::unbounded_channel();
         let arrivals = Arrivals {
-            name,
+            name: name.clone(),
             offers,
             listeners: Listeners::default(),
             receivers: Receivers::default(),
         };
         let task = tokio::spawn(run(arrivals, endpoint, received));
-        Self { commands, task }
+        Self { name, commands, task }
     }
 
     pub(super) fn dial(&self, dial: P::Dial, reply: oneshot::Sender<Placed<P>>) {
@@ -57,10 +58,10 @@ impl<P: Protocol> Handle<P> {
     }
 
     pub(super) async fn close(self) {
-        let Self { commands, task } = self;
+        let Self { name, commands, task } = self;
         drop(commands);
         if let Err(why) = task.await {
-            tracing::warn!("an endpoint's task: {why}");
+            tracing::error!("{name}: the endpoint's task panicked: {why}");
         }
     }
 }

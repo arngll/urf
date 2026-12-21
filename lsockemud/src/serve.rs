@@ -130,23 +130,27 @@ impl Service {
     }
 
     async fn exchange(self, mut connection: Connection) {
-        let exchanged: io::Result<()> = async {
-            let Received::Message(message) = connection.end.incoming.receive().await? else {
-                return Ok(());
-            };
-            let Response { reply, attached } = self.respond(message, connection.uid).await;
-            let attached = attached.as_ref().map(AsFd::as_fd);
-            connection.end.outgoing.send(&reply.write(), attached).await
-        }
-        .await;
-        if let Err(why) = exchanged {
-            tracing::debug!("an exchange failed: {why}");
+        let uid = connection.uid;
+        let message = match connection.end.incoming.receive().await {
+            Ok(Received::Message(message)) => message,
+            Ok(Received::Closed) => return,
+            Err(why) => {
+                tracing::debug!("uid {}: reading a request: {why}", uid.as_raw());
+                return;
+            }
+        };
+        let Message { data, attached } = message;
+        let (kind, Response { reply, attached }) = match Request::read(&data) {
+            Ok(request) => (<&str>::from(&request), self.respond(request, attached, uid).await),
+            Err(_) => ("unreadable", Response::failed(Errno::PROTO)),
+        };
+        let attached = attached.as_ref().map(AsFd::as_fd);
+        if let Err(why) = connection.end.outgoing.send(&reply.write(), attached).await {
+            tracing::debug!("uid {}: replying to a {kind} request: {why}", uid.as_raw());
         }
     }
 
-    async fn respond(&self, message: Message, uid: Uid) -> Response {
-        let Message { data, attached } = message;
-        let Ok(request) = Request::read(&data) else { return Response::failed(Errno::PROTO) };
+    async fn respond(&self, request: Request, attached: Option<OwnedFd>, uid: Uid) -> Response {
         match request {
             Request::Socket { domain, kind, protocol } => self.create(domain, kind, protocol).await,
             Request::Open { path } => match self.files.open(&path).await {

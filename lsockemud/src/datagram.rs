@@ -67,7 +67,7 @@ impl Socket {
                 }
                 Event::Asked(None) | Event::Written(Ok(pair::Received::Closed)) => return,
                 Event::Written(Err(why)) => {
-                    tracing::debug!("socket {}: {why}", self.cookie);
+                    tracing::debug!("socket {}: reading the program's end: {why}", self.cookie);
                     return;
                 }
             }

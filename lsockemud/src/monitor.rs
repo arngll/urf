@@ -57,7 +57,10 @@ impl Socket {
                 }
                 Event::Closed(closed) => {
                     if let Err(why) = closed {
-                        tracing::debug!("socket {}: {why}", self.cookie);
+                        tracing::debug!(
+                            "socket {}: watching the program's end: {why}",
+                            self.cookie
+                        );
                     }
                     return;
                 }

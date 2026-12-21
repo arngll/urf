@@ -66,6 +66,7 @@ struct Placing<P: Calls> {
 }
 
 struct Carried<S: Seqpacket> {
+    cookie: Cookie,
     circuit: Circuit<S::Protocol>,
     writer: CircuitWriter<S::Protocol>,
     undelivered: Option<Bytes>,
@@ -118,7 +119,7 @@ where
         let names = S::names(&host).clone();
         let Accepted { state, call, lease } = accepted;
         let phase = match call {
-            Call::Answered(circuit) => Phase::Connected(Carried::new(circuit)),
+            Call::Answered(circuit) => Phase::Connected(Carried::new(cookie, circuit)),
             Call::Ringing(rung) => Phase::Ringing(rung),
         };
         Self { cookie, state, names, host, end, lease: Some(lease), phase, table }
@@ -240,14 +241,17 @@ where
 
     fn clear_link(&mut self) {
         if let Err(why) = self.end.stop_reading() {
-            tracing::warn!("socket {}: {why}", self.cookie);
+            tracing::warn!(
+                "socket {}: shutting down reading of the program's end: {why}",
+                self.cookie
+            );
         }
         self.phase = Phase::Cleared(EndOfFile::Unsent);
     }
 
     async fn closed(self, closed: io::Result<()>) {
         if let Err(why) = closed {
-            tracing::debug!("socket {}: {why}", self.cookie);
+            tracing::debug!("socket {}: reading the program's end: {why}", self.cookie);
         }
         self.phase.close(self.state.clear()).await;
     }
@@ -314,7 +318,7 @@ where
 
     async fn connected(&mut self, circuit: Circuit<S::Protocol>) {
         let waiting = self.phase.waiting();
-        self.phase = Phase::Connected(Carried::new(circuit));
+        self.phase = Phase::Connected(Carried::new(self.cookie, circuit));
         let outcome = self.state.connected();
         self.complete_connect(outcome, waiting).await;
     }
@@ -435,7 +439,7 @@ where
 
     fn discard_waiting(&mut self) {
         if let Err(why) = self.end.incoming.discard_waiting() {
-            tracing::warn!("socket {}: {why}", self.cookie);
+            tracing::warn!("socket {}: discarding what the program wrote: {why}", self.cookie);
         }
     }
 
@@ -445,7 +449,7 @@ where
                 Ok(Received::Message(_)) => {}
                 Ok(Received::Closed) => return,
                 Err(why) => {
-                    tracing::warn!("socket {}: {why}", self.cookie);
+                    tracing::warn!("socket {}: discarding the filler: {why}", self.cookie);
                     return;
                 }
             }
@@ -530,9 +534,9 @@ impl<P: Calls> Placing<P> {
 }
 
 impl<S: Seqpacket> Carried<S> {
-    fn new(circuit: Circuit<S::Protocol>) -> Self {
-        let writer = CircuitWriter::start(circuit.writer());
-        Self { circuit, writer, undelivered: None }
+    fn new(cookie: Cookie, circuit: Circuit<S::Protocol>) -> Self {
+        let writer = CircuitWriter::start(cookie, circuit.writer());
+        Self { cookie, circuit, writer, undelivered: None }
     }
 
     async fn next(&mut self, end: &mut End, state: &S) -> Event<S::Protocol> {
@@ -579,9 +583,15 @@ impl<S: Seqpacket> Carried<S> {
         match received {
             packet::Received::Packet(data) => self.undelivered = Some(state.received(data)),
             packet::Received::Closed(closed) => return Some(Event::Ended(closed)),
-            packet::Received::Reset(why) => tracing::debug!("the circuit was reset: {why:?}"),
-            packet::Received::Lost(why) => tracing::debug!("the circuit lost data: {why:?}"),
-            packet::Received::Dropped(count) => tracing::debug!("the circuit dropped {count:?}"),
+            packet::Received::Reset(why) => {
+                tracing::debug!("socket {}: the circuit was reset: {why:?}", self.cookie);
+            }
+            packet::Received::Lost(why) => {
+                tracing::debug!("socket {}: the circuit lost data: {why:?}", self.cookie);
+            }
+            packet::Received::Dropped(count) => {
+                tracing::debug!("socket {}: the circuit dropped {count:?}", self.cookie);
+            }
             packet::Received::Qualified(data) => self.undelivered = Some(state.qualified(data)),
         }
         None
@@ -606,10 +616,10 @@ async fn from_program<P: Calls>(
 }
 
 impl<P: Calls> CircuitWriter<P> {
-    fn start(writer: Writer<P>) -> Self {
+    fn start(cookie: Cookie, writer: Writer<P>) -> Self {
         let (packets, waiting) = mpsc::channel(WRITE_QUEUE);
         let (changes, changed) = mpsc::unbounded_channel();
-        tokio::spawn(write(writer, waiting, changed));
+        tokio::spawn(write(cookie, writer, waiting, changed));
         Self { packets, changes }
     }
 
@@ -635,6 +645,7 @@ impl<P: Calls> WritePermit<P> {
 }
 
 async fn write<P: Calls>(
+    cookie: Cookie,
     writer: Writer<P>,
     mut packets: mpsc::Receiver<ToCircuit<P>>,
     mut changes: mpsc::UnboundedReceiver<P::Setting>,
@@ -645,12 +656,12 @@ async fn write<P: Calls>(
             message = packets.recv() => match message {
                 Some(ToCircuit::Data(packet)) => {
                     if let Err(why) = writer.write(packet, longest).await {
-                        tracing::debug!("writing to a circuit: {why}");
+                        tracing::debug!("socket {cookie}: writing to the circuit: {why}");
                     }
                 }
                 Some(ToCircuit::Qualified(data)) => {
                     if let Err(why) = writer.send_qualified(data).await {
-                        tracing::debug!("writing qualified data to a circuit: {why}");
+                        tracing::debug!("socket {cookie}: writing qualified data to the circuit: {why}");
                     }
                 }
                 Some(ToCircuit::Disconnect(clear)) => return writer.disconnect(clear).await,
@@ -658,8 +669,10 @@ async fn write<P: Calls>(
             },
             Some(setting) = changes.recv() => match writer.set(setting).await {
                 Ok(Ok(_)) => {}
-                Ok(Err(refused)) => tracing::debug!("packetd refused an option: {refused:?}"),
-                Err(why) => tracing::debug!("setting an option on a circuit: {why}"),
+                Ok(Err(refused)) => {
+                    tracing::debug!("socket {cookie}: packetd refused an option: {refused:?}");
+                }
+                Err(why) => tracing::debug!("socket {cookie}: setting an option on the circuit: {why}"),
             },
         }
     }

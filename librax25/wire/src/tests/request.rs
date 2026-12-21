@@ -13,6 +13,17 @@ fn assert_wire(request: Request, message: &[u8]) {
 }
 
 #[test]
+fn each_kind_of_request_is_named_in_snake_case() {
+    let socket = Request::Socket { domain: 3, kind: 5, protocol: 0 };
+    let open = Request::Open { path: b"/proc/net/ax25".to_vec() };
+    let interface = Request::Interface { request: 0x8927, argument: Vec::new() };
+    let empty_read = Request::EmptyRead { peeked: false, entered: Monotonic { nanoseconds: 1 } };
+    let call = Request::Call(Call::GetSockName);
+    let names = [socket, open, interface, empty_read, call].map(|request| <&str>::from(&request));
+    assert_eq!(names, ["socket", "open", "interface", "empty_read", "call"]);
+}
+
+#[test]
 fn socket_carries_the_domain_the_type_with_its_flags_and_the_protocol() {
     let request = Request::Socket { domain: 3, kind: 0x80805, protocol: 0 };
     let message = [1, 1, 3, 0, 0, 0, 0x05, 0x08, 0x08, 0, 0, 0, 0, 0];
