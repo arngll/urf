@@ -298,6 +298,7 @@ impl Sounding {
 }
 
 /// Whether we need an input or output device.
+#[derive(Clone, Copy)]
 enum DeviceDirection {
     Input,
     Output,

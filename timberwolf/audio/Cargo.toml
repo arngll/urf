@@ -17,5 +17,5 @@ twmodem = { path = "../modem" }
 [target.'cfg(timberwolf_loom)'.dependencies]
 loom = "0.7.2"
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(timberwolf_loom)"] }
+[lints]
+workspace = true
