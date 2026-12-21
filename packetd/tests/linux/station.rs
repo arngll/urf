@@ -9,7 +9,8 @@ use urf::types::ax25::Frame;
 use urf::wire::monitor::Observed;
 
 use crate::support::{
-    Axinetd, ChildGuard, LogDir, Netrom, Packetd, ax25_frames, bins, log_dir, station, tail, watch,
+    Axinetd, ChildGuard, LogDir, Netrom, Packetd, ax25_frames, bins, log_dir, log_says, station,
+    tail, watch,
 };
 use crate::vm::Guest;
 
@@ -19,6 +20,7 @@ pub const PORT: &str = "linux";
 const AXUDP_HOST: u16 = 10294;
 const AXUDP_GUEST: u16 = 10193;
 const QUIET: Duration = Duration::from_secs(2);
+const LONGEST_DRAIN: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 pub struct Station {
@@ -105,12 +107,30 @@ impl Linux {
             .unwrap_or_else(|_| panic!("{what} did not finish within a minute\n{}", self.log()))
     }
 
+    pub fn frames_until(&mut self, enough: impl Fn(&[Frame]) -> bool) -> Vec<Frame> {
+        let mut seen = Vec::new();
+        let frames = &mut self.frames;
+        let drained = self.runtime.block_on(async {
+            tokio::time::timeout(LONGEST_DRAIN, async {
+                while !enough(&seen) {
+                    let observed = frames.recv().await.expect("packetd's monitor");
+                    seen.extend(ax25_frames(std::slice::from_ref(&observed)));
+                }
+            })
+            .await
+        });
+        assert!(drained.is_ok(), "the monitor never saw enough: {seen:?}\n{}", self.log());
+        seen
+    }
+
     pub fn frames(&mut self) -> Vec<Frame> {
         let mut seen = Vec::new();
         let frames = &mut self.frames;
         self.runtime.block_on(async {
+            let latest = Instant::now() + LONGEST_DRAIN;
             let mut quiet_from = Instant::now() + QUIET;
-            while let Ok(Some(observed)) = tokio::time::timeout_at(quiet_from, frames.recv()).await
+            while let Ok(Some(observed)) =
+                tokio::time::timeout_at(quiet_from.min(latest), frames.recv()).await
             {
                 let frame = ax25_frames(std::slice::from_ref(&observed));
                 if !frame.iter().all(|frame| frame.dst == station("NODES")) {
@@ -120,6 +140,10 @@ impl Linux {
             }
         });
         seen
+    }
+
+    pub fn log_says(&self, line: &str) -> bool {
+        log_says(&self.dir.join("k1urf.log"), line, Duration::from_secs(5))
     }
 
     pub fn log(&self) -> String {

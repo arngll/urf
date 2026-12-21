@@ -27,10 +27,14 @@ of those behaviors are defects unless someone marks them.  That is the
 second purpose of this list.
 
 The word "appears" is deliberate.  Every kernel entry comes from
-reading the kernel source beside the standard.  None has been confirmed
-against a running kernel, and the steps under "To reproduce" are
-written from the source and have not been run (urf-ln5.19.13 is the
-task to run them).  The libax25 entries were seen: urf's tests run the
+reading the kernel source beside the standard, and the steps under "To
+reproduce" were written from the source.  They have since been run
+against the out-of-tree modules at the commit named under Sources, in a
+virtual machine whose AX.25 port is linked to packetd over AXUDP, by
+the tests in `packetd/tests/linux/errata.rs` (urf-ln5.19.13).  The
+kernel did what R2, R3 and R4 say, and each of those entries names the
+test that saw it.  No other kernel entry has been confirmed.  The
+libax25 entries were seen: urf's tests run the
 unmodified library against files that lsockemud writes in the kernel's
 format, and assert what the library returns.  Of the ax25-tools
 entries, T1 and T2 were seen in a trace of the system calls the built
@@ -312,7 +316,10 @@ reception falls under the limit in R1.
 
 **To reproduce.**  As for R1, but `write` 700 octets.  The monitor shows
 three I frames with PID 0x08, the first two with information fields of
-259 octets.
+259 octets.  The test
+`r2_r3_700_octets_go_as_three_segments_of_one_703_octet_packet_that_packetd_takes_with_the_options`
+saw these three frames, the third of 189 octets, on a link that Linux
+had taken with SABME after refusing packetd's XID with DM.
 
 ## R3. One DATA packet per write, of any length, with no M bit
 
@@ -380,7 +387,8 @@ divided at the call's paclen unless the call is routed through a
 neighbor with `message-per-packet`.
 
 **To reproduce.**  As for R2.  Reassemble the three segments: they hold
-one ROSE DATA packet of 703 octets whose M bit is clear.
+one ROSE DATA packet of 703 octets whose M bit is clear.  The test
+named under R2 reassembles them and finds that packet.
 
 ## R4. The M bit is ignored on reception
 
@@ -417,6 +425,9 @@ and delivers a complete packet sequence as one message.
 program two DATA packets on one call: 253 octets with the M bit set,
 then 10 octets with it clear.  The program's first `read` returns 253
 octets and its second returns 10, where one message of 263 was sent.
+The test
+`r3_r4_without_message_per_packet_packetd_splits_263_octets_and_linux_reads_253_then_10`
+saw this, with packetd as the station that follows X.25.
 
 ## R5. An out-of-sequence DATA packet is dropped without a reset (mainline)
 

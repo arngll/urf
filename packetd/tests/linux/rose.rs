@@ -23,7 +23,10 @@ pub const LINUX: [&str; 5] = [
 ];
 
 pub fn routed(options: &[&str]) -> Linux {
-    let guest = Guest::reset();
+    routed_from(Guest::reset(), options)
+}
+
+pub fn routed_from(guest: Guest, options: &[&str]) -> Linux {
     guest.run(&format!("sudo rsparms -nodes add {ADDRESS} ax0 {CALL}"));
     let linux = Station::new()
         .neighbor(NEIGHBOR, options)

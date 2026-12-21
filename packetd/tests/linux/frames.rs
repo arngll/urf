@@ -124,3 +124,55 @@ pub fn rose_packet(bytes: &[u8]) -> String {
         PacketBody::Diagnostic { code } => format!("diagnostic {code}"),
     }
 }
+
+pub fn information(frames: &[Frame], src: &str, dst: &str) -> Vec<String> {
+    frames
+        .iter()
+        .filter(|frame| from_to(frame, src, dst))
+        .filter(|frame| matches!(frame.control, ControlField::I { .. }))
+        .map(|frame| {
+            let pid = frame.pid.map_or(0, u8::from);
+            format!("pid {pid:02x} {} octets", frame.info.len())
+        })
+        .collect()
+}
+
+pub fn every(frames: &[Frame], a: &str, b: &str) -> Vec<String> {
+    frames
+        .iter()
+        .filter(|frame| between(frame, a, b))
+        .map(|frame| match frame.pid {
+            Some(pid) if matches!(frame.control, ControlField::I { .. }) => format!(
+                "{}>{} {} pid {:02x} {} octets",
+                frame.src,
+                frame.dst,
+                frame.control,
+                u8::from(pid),
+                frame.info.len()
+            ),
+            _ => format!("{}>{} {}", frame.src, frame.dst, frame.control),
+        })
+        .collect()
+}
+
+pub fn reassembled(frames: &[Frame], src: &str, dst: &str) -> Vec<String> {
+    const FIRST: u8 = 0x80;
+    let mut packets = Vec::new();
+    let mut packet: Vec<u8> = Vec::new();
+    let segments = frames
+        .iter()
+        .filter(|frame| from_to(frame, src, dst))
+        .filter(|frame| frame.pid == Some(Pid::SegmentationFragment));
+    for segment in segments {
+        let header = segment.info[0];
+        packet.extend_from_slice(&segment.info[1..]);
+        if header & FIRST != 0 {
+            packet.drain(..1);
+        }
+        if header & !FIRST == 0 {
+            packets.push(format!("{} octets: {}", packet.len(), rose_packet(&packet)));
+            packet.clear();
+        }
+    }
+    packets
+}
