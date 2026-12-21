@@ -87,7 +87,7 @@ fn an_ax25_socket_of_another_protocol_carries_that_pid() {
 fn netrom_and_rose_sockets_have_no_protocol() {
     assert_created(&[
         ((AF_NETROM, SOCK_SEQPACKET, 0), Socket::Netrom(netrom::Seqpacket::new())),
-        ((AF_ROSE, SOCK_SEQPACKET, 0), Socket::Rose),
+        ((AF_ROSE, SOCK_SEQPACKET, 0), Socket::Rose(rose::Seqpacket::new())),
     ]);
 }
 
@@ -108,7 +108,7 @@ fn a_socket_says_its_family_and_type() {
         (dgram(0xf0), Family::Ax25, Kind::Dgram),
         (raw(0), Family::Ax25, Kind::Raw),
         (Socket::Netrom(netrom::Seqpacket::new()), Family::Netrom, Kind::Seqpacket),
-        (Socket::Rose, Family::Rose, Kind::Seqpacket),
+        (Socket::Rose(rose::Seqpacket::new()), Family::Rose, Kind::Seqpacket),
         (packet(packet::Type::Packet, Frames::All), Family::Packet, Kind::Packet),
         (packet(packet::Type::Raw, Frames::Ax25), Family::Packet, Kind::Raw),
         (packet(packet::Type::Dgram, Frames::Ax25), Family::Packet, Kind::Dgram),
@@ -268,6 +268,20 @@ fn a_netrom_seqpacket_socket_is_carried_by_the_circuit_task_with_the_netrom_name
     ) -> circuit::Socket<netrom::Seqpacket> = circuit::Socket::new;
     let _: fn(circuit::Accepted<netrom::Seqpacket>) -> Accepted = Accepted::from;
     let _: fn(&Host) -> &names::Handle<calls::Netrom> = |host| &host.netrom;
+}
+
+#[test]
+fn a_rose_seqpacket_socket_is_carried_by_the_circuit_task_with_the_rose_names() {
+    let _: fn(
+        Cookie,
+        rose::Seqpacket,
+        names::Handle<calls::Rose>,
+        End,
+        Host,
+        Table,
+    ) -> circuit::Socket<rose::Seqpacket> = circuit::Socket::new;
+    let _: fn(circuit::Accepted<rose::Seqpacket>) -> Accepted = Accepted::from;
+    let _: fn(&Host) -> &names::Handle<calls::Rose> = |host| &host.rose;
 }
 
 #[test]

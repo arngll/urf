@@ -12,5 +12,6 @@ mod netrom;
 mod port_loader;
 mod proc;
 mod program;
+mod rose;
 mod script;
 mod socket;

@@ -208,6 +208,7 @@ fn host(packetd: watch::Receiver<Option<packet::Handle>>, users: Vec<User>) -> H
         users: users.into(),
         names: names::Handle::start(packetd.clone()),
         netrom: names::Handle::start(packetd.clone()),
+        rose: names::Handle::start(packetd.clone()),
         packetd,
         charge: Charge::measure(FULL).unwrap(),
     }
@@ -1539,3 +1540,4 @@ mod datagrams;
 mod files;
 mod netrom;
 mod packet_sockets;
+mod rose;

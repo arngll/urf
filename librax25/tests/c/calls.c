@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: ISC */
 
+#include <linux/sockios.h>
 #include <net/if.h>
 #include <netax25/ax25.h>
 #include <netrom/netrom.h>
+#include <netrose/rose.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <sys/ioctl.h>
 #include <sys/wait.h>
 
 #include "programs.h"
@@ -14,6 +17,7 @@
 #define OPTION(fd, option, value) option_of(fd, "SOL_AX25", SOL_AX25, #option, option, value)
 #define NETROM_OPTION(fd, option, value) \
 	option_of(fd, "SOL_NETROM", SOL_NETROM, #option, option, value)
+#define ROSE_OPTION(fd, option, value) option_of(fd, "SOL_ROSE", SOL_ROSE, #option, option, value)
 
 static int ax25_socket(void)
 {
@@ -424,6 +428,186 @@ static void netrom_server(void)
 	CALL("close", close(fd));
 }
 
+static const rose_address rose0 = { { 0x31, 0x00, 0x12, 0x34, 0x56 } };
+static const rose_address far_switch = { { 0x31, 0x00, 0x76, 0x54, 0x32 } };
+
+static int rose_socket(void)
+{
+	int fd;
+
+	OPEN("socket", fd, socket(AF_ROSE, SOCK_SEQPACKET, 0));
+	return fd;
+}
+
+static void bind_rose0(int fd)
+{
+	struct sockaddr_rose local = { .srose_family = AF_ROSE, .srose_addr = rose0 };
+
+	encode(&local.srose_call, "KZ2X", 7);
+	CALL("bind", bind(fd, (const struct sockaddr *)&local, sizeof local));
+}
+
+static void connect_far(int fd)
+{
+	struct full_sockaddr_rose remote = {
+		.srose_family = AF_ROSE,
+		.srose_addr = far_switch,
+		.srose_ndigis = 1,
+	};
+
+	encode(&remote.srose_call, "G4KLX", 0);
+	encode(&remote.srose_digis[0], "N0CALL", 0);
+	CALL("connect", connect(fd, (const struct sockaddr *)&remote, sizeof remote));
+}
+
+static void rose_path_of(const struct full_sockaddr_rose *address, socklen_t length)
+{
+	const unsigned char *digits = (const unsigned char *)address->srose_addr.rose_addr;
+
+	printf("  length: %u\n  ", (unsigned)length);
+	for (int i = 0; i < 5; i++)
+		printf("%x%x", digits[i] >> 4, digits[i] & 0x0f);
+	putchar(' ');
+	callsign((const unsigned char *)address->srose_call.ax25_call);
+	for (unsigned i = 0; i < address->srose_ndigis && i < ROSE_MAX_DIGIS; i++) {
+		printf(" via ");
+		callsign((const unsigned char *)address->srose_digis[i].ax25_call);
+	}
+	printf("\n");
+}
+
+static void rose_name_of(const char *call, int fd,
+    int (*get)(int, struct sockaddr *, socklen_t *))
+{
+	struct full_sockaddr_rose address;
+	socklen_t length = sizeof address;
+
+	memset(&address, 0, sizeof address);
+	CALL(call, get(fd, (struct sockaddr *)&address, &length));
+	rose_path_of(&address, length);
+}
+
+static void cause_of(int fd)
+{
+	struct rose_cause_struct cause = { 0xff, 0xff };
+
+	CALL("ioctl(SIOCRSGCAUSE)", ioctl(fd, SIOCRSGCAUSE, &cause));
+	printf("  cause: %02x diagnostic: %02x\n", cause.cause, cause.diagnostic);
+}
+
+static void l2call_of(int fd)
+{
+	ax25_address node;
+
+	memset(&node, 0, sizeof node);
+	CALL("ioctl(SIOCRSGL2CALL)", ioctl(fd, SIOCRSGL2CALL, &node));
+	printf("  ");
+	callsign((const unsigned char *)node.ax25_call);
+	printf("\n");
+}
+
+static void qualified_received(int fd)
+{
+	struct full_sockaddr_rose address;
+	socklen_t length = sizeof address;
+	char line[64];
+	ssize_t received = -1;
+
+	memset(&address, 0, sizeof address);
+	CALL("recvfrom", received = recvfrom(fd, line, sizeof line - 1, 0,
+	    (struct sockaddr *)&address, &length));
+	rose_path_of(&address, length);
+	if (received < 1)
+		return;
+	printf("  qualified: %d\n", line[0]);
+	line_of(line + 1, received - 1);
+}
+
+static void rose_client(void)
+{
+	int fd = rose_socket();
+
+	ROSE_OPTION(fd, ROSE_T1, 30);
+	ROSE_OPTION(fd, ROSE_T2, 60);
+	ROSE_OPTION(fd, ROSE_T3, 90);
+	ROSE_OPTION(fd, ROSE_IDLE, 10);
+	ROSE_OPTION(fd, ROSE_HOLDBACK, 9);
+	ROSE_OPTION(fd, ROSE_DEFER, 1);
+	ROSE_OPTION(fd, ROSE_QBITINCL, 1);
+	ROSE_OPTION(fd, 8, 1);
+	l2call_of(fd);
+	bind_rose0(fd);
+	connect_far(fd);
+	rose_name_of("getsockname", fd, getsockname);
+	rose_name_of("getpeername", fd, getpeername);
+	CALL("write", write(fd, "\0hello\r", 7));
+	CALL("write", write(fd, "\1pad\r", 5));
+	qualified_received(fd);
+	qualified_received(fd);
+	cause_of(fd);
+	CALL("close", close(fd));
+}
+
+static void rose_refused(void)
+{
+	int fd = rose_socket();
+
+	bind_rose0(fd);
+	cause_of(fd);
+	connect_far(fd);
+	cause_of(fd);
+	rose_name_of("getsockname", fd, getsockname);
+	CALL("close", close(fd));
+}
+
+static int rose_listening(int defer)
+{
+	int fd = rose_socket();
+
+	bind_rose0(fd);
+	ROSE_OPTION(fd, ROSE_DEFER, defer);
+	CALL("listen", listen(fd, 5));
+	return fd;
+}
+
+static int rose_accepted(int fd)
+{
+	int call;
+	struct full_sockaddr_rose caller;
+	socklen_t length = sizeof caller;
+
+	ready("poll", fd, POLLIN, 10000);
+	memset(&caller, 0, sizeof caller);
+	OPEN("accept", call, accept(fd, (struct sockaddr *)&caller, &length));
+	if (call < 0)
+		return call;
+	rose_path_of(&caller, length);
+	rose_name_of("getsockname", call, getsockname);
+	rose_name_of("getpeername", call, getpeername);
+	return call;
+}
+
+static void rose_server(void)
+{
+	int fd = rose_listening(0);
+	int call = rose_accepted(fd);
+
+	reply(call);
+	CALL("close", close(call));
+	CALL("close", close(fd));
+}
+
+static void rose_deferred(void)
+{
+	int fd = rose_listening(1);
+	int call = rose_accepted(fd);
+
+	CALL("ioctl(SIOCRSACCEPT)", ioctl(call, SIOCRSACCEPT));
+	reply(call);
+	CALL("close", close(call));
+	CALL("close", close(fd));
+}
+
 static void answer_forked(void)
 {
 	int fd = listening();
@@ -474,6 +658,14 @@ int main(int argc, char **argv)
 		netrom_client();
 	else if (argc == 2 && strcmp(argv[1], "netrom-server") == 0)
 		netrom_server();
+	else if (argc == 2 && strcmp(argv[1], "rose-client") == 0)
+		rose_client();
+	else if (argc == 2 && strcmp(argv[1], "rose-refused") == 0)
+		rose_refused();
+	else if (argc == 2 && strcmp(argv[1], "rose-server") == 0)
+		rose_server();
+	else if (argc == 2 && strcmp(argv[1], "rose-deferred") == 0)
+		rose_deferred();
 	else
 		return 2;
 	return 0;

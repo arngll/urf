@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: ISC
+
+use std::path::Path;
+
+use bytes::Bytes;
+use packet_api::v1;
+use urf::types::port;
+use urf::types::rose::Address;
+use urf::types::station::testing::id;
+use urf::wire::ax25::NeighborLinked;
+use urf::wire::link::{Link, Medium};
+use urf::wire::rose::{
+    self as wire, Caller, Cause, Cleared, Established, Node, Path as Digipeaters, UserData,
+};
+use urf::wire::station::Identity;
+
+use crate::answers::hello_answered;
+use crate::calls::{Station, until};
+use crate::program::Linking;
+
+const ROSE0: &str = r#"interface "rose0" { rose { address "3100123456"; }; }"#;
+
+const FAR: &str = "  length: 64\n\
+                   \x20 3100765432 G4KLX via N0CALL\n";
+
+const NEAR: &str = "  length: 64\n\
+                    \x20 3100123456 KZ2X-7\n";
+
+fn station(digits: &str, call: &str) -> wire::Station {
+    wire::Station { address: Address::parse_str(digits).unwrap(), ax25: id(call) }
+}
+
+fn through() -> NeighborLinked {
+    let link = Link {
+        port: port::Name::parse("vhf").unwrap(),
+        medium: Medium::Wire,
+        bit_rate: 1200,
+        largest_frame: 330,
+    };
+    NeighborLinked { neighbor: id("N0CALL"), link }
+}
+
+fn circuit() -> Established {
+    Established {
+        remote: station("3100765432", "G4KLX"),
+        local: station("3100123456", "KZ2X-7"),
+        lci: 1,
+        largest_packet: 32_639,
+        through: through(),
+    }
+}
+
+fn caller() -> Caller {
+    Caller {
+        remote: station("3100765432", "G4KLX"),
+        local: station("3100123456", "KZ2X-7"),
+        via: Digipeaters::new(vec![id("N0CALL")]).unwrap(),
+        through: through(),
+        user_data: UserData::default(),
+    }
+}
+
+fn serving() -> Station {
+    let daemon = Station::serving(ROSE0, "rose0");
+    let node = Node {
+        ax25: id("KZ2X"),
+        address: Address::parse_str("3100123456").unwrap(),
+        coverage: Vec::new(),
+    };
+    daemon.recorder.identity_as(Identity {
+        netrom: None,
+        rose: Some(node),
+        arngll: None,
+        ports: Vec::new(),
+    });
+    daemon
+}
+
+fn x121(dnic: &str, number: &str) -> v1::rose::Address {
+    v1::rose::Address { dnic: dnic.to_owned(), number: number.to_owned() }
+}
+
+fn address(callsign: &str, ssid: u32) -> v1::ax25::Address {
+    v1::ax25::Address { callsign: callsign.to_owned(), ssid }
+}
+
+fn rose0_held() -> Vec<v1::BindRequest> {
+    let name = v1::rose::Name {
+        address: Some(x121("3100", "123456")),
+        ax25: Some(address("KZ2X", 7)),
+        identifiers: Vec::new(),
+    };
+    let bind = v1::rose::Bind { name: Some(name), backlog: None, answer_time: None };
+    vec![v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Rose(bind)) }]
+}
+
+fn seconds(seconds: i64) -> prost_types::Duration {
+    prost_types::Duration { seconds, nanos: 0 }
+}
+
+fn option(value: v1::rose::option::Value) -> v1::rose::Option {
+    v1::rose::Option { value: Some(value) }
+}
+
+fn far_called(options: Vec<v1::rose::Option>) -> Vec<v1::rose::ConnectRequest> {
+    let descriptor = Bytes::from_static(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1]);
+    let dial = v1::rose::Dial {
+        destination: Some(x121("3100", "765432")),
+        called: Some(address("G4KLX", 0)),
+        via: vec![address("N0CALL", 0)],
+        options,
+        user_data: Bytes::new(),
+    };
+    let endpoint = Some(v1::rose::Endpoint { descriptor });
+    vec![v1::rose::ConnectRequest { endpoint, dial: Some(dial) }]
+}
+
+fn client(linking: Linking) {
+    let daemon = serving();
+    daemon.recorder.rose_circuits_as(Some(circuit()));
+    let program = daemon.run(linking, &[Path::new("rose-client")]);
+    until(|| daemon.recorder.written(0) == [Bytes::from_static(b"hello\r")]);
+    until(|| daemon.recorder.qualified(0) == [Bytes::from_static(b"pad\r")]);
+    daemon.recorder.send_on(0, Bytes::from_static(b"welcome\r"));
+    daemon.recorder.qualified_on(0, Bytes::from_static(b"set\r"));
+    let expected = format!(
+        "socket: descriptor EDOM\n\
+         setsockopt(SOL_ROSE, ROSE_T1, 30): 0 EDOM\n\
+         getsockopt(SOL_ROSE, ROSE_T1): 0 EDOM\n\
+         \x20 30\n\
+         setsockopt(SOL_ROSE, ROSE_T2, 60): 0 EDOM\n\
+         getsockopt(SOL_ROSE, ROSE_T2): 0 EDOM\n\
+         \x20 60\n\
+         setsockopt(SOL_ROSE, ROSE_T3, 90): 0 EDOM\n\
+         getsockopt(SOL_ROSE, ROSE_T3): 0 EDOM\n\
+         \x20 90\n\
+         setsockopt(SOL_ROSE, ROSE_IDLE, 10): 0 EDOM\n\
+         getsockopt(SOL_ROSE, ROSE_IDLE): 0 EDOM\n\
+         \x20 10\n\
+         setsockopt(SOL_ROSE, ROSE_HOLDBACK, 9): 0 EDOM\n\
+         getsockopt(SOL_ROSE, ROSE_HOLDBACK): 0 EDOM\n\
+         \x20 9\n\
+         setsockopt(SOL_ROSE, ROSE_DEFER, 1): 0 EDOM\n\
+         getsockopt(SOL_ROSE, ROSE_DEFER): 0 EDOM\n\
+         \x20 1\n\
+         setsockopt(SOL_ROSE, ROSE_QBITINCL, 1): 0 EDOM\n\
+         getsockopt(SOL_ROSE, ROSE_QBITINCL): 0 EDOM\n\
+         \x20 1\n\
+         setsockopt(SOL_ROSE, 8, 1): -1 ENOPROTOOPT\n\
+         getsockopt(SOL_ROSE, 8): -1 ENOPROTOOPT\n\
+         \x20 -1\n\
+         ioctl(SIOCRSGL2CALL): 0 EDOM\n\
+         \x20 KZ2X\n\
+         bind: 0 EDOM\n\
+         connect: 0 EDOM\n\
+         getsockname: 0 EDOM\n\
+         {NEAR}\
+         getpeername: 0 EDOM\n\
+         {FAR}\
+         write: 7 EDOM\n\
+         write: 5 EDOM\n\
+         recvfrom: 9 EDOM\n\
+         {FAR}\
+         \x20 qualified: 0\n\
+         \x20 | welcome\n\
+         recvfrom: 5 EDOM\n\
+         {FAR}\
+         \x20 qualified: 1\n\
+         \x20 | set\n\
+         ioctl(SIOCRSGCAUSE): 0 EDOM\n\
+         \x20 cause: 00 diagnostic: 00\n\
+         close: 0 EDOM\n"
+    );
+    assert_eq!(program.output(), expected);
+    until(|| daemon.recorder.disconnects(0) == 1);
+    assert_eq!(daemon.recorder.clears(0), vec![Some(v1::rose::Clear { cause: 0, diagnostic: 0 })]);
+    assert_eq!(daemon.recorder.binds(), rose0_held());
+    let carried = vec![
+        option(v1::rose::option::Value::T1(seconds(30))),
+        option(v1::rose::option::Value::T2(seconds(60))),
+        option(v1::rose::option::Value::T3(seconds(90))),
+        option(v1::rose::option::Value::Idle(seconds(600))),
+    ];
+    assert_eq!(daemon.recorder.rose_connects(), far_called(carried));
+}
+
+#[test]
+fn a_rose_client_sets_each_option_calls_from_rose0_and_sends_data_and_qualified_data() {
+    client(Linking::Linked);
+}
+
+#[test]
+fn a_rose_client_preloaded_calls_from_rose0_and_sends_data_and_qualified_data() {
+    client(Linking::Preloaded);
+}
+
+#[test]
+fn a_rose_client_linked_statically_calls_from_rose0_and_sends_data_and_qualified_data() {
+    client(Linking::Static);
+}
+
+fn refused(linking: Linking) {
+    let daemon = serving();
+    let cause = Cause { cause: 0x0d, diagnostic: 0x43 };
+    daemon.recorder.rose_clears_with(Cleared { cause, local: false, failed_at: None });
+    let program = daemon.run(linking, &[Path::new("rose-refused")]);
+    let expected = format!(
+        "socket: descriptor EDOM\n\
+         bind: 0 EDOM\n\
+         ioctl(SIOCRSGCAUSE): 0 EDOM\n\
+         \x20 cause: 00 diagnostic: 00\n\
+         connect: -1 ECONNREFUSED\n\
+         ioctl(SIOCRSGCAUSE): 0 EDOM\n\
+         \x20 cause: 0d diagnostic: 43\n\
+         getsockname: 0 EDOM\n\
+         {NEAR}\
+         close: 0 EDOM\n"
+    );
+    assert_eq!(program.output(), expected);
+    assert_eq!(daemon.recorder.rose_connects(), far_called(Vec::new()));
+}
+
+#[test]
+fn a_refused_rose_call_leaves_its_cause_and_diagnostic_for_siocrsgcause() {
+    refused(Linking::Linked);
+}
+
+#[test]
+fn a_refused_rose_call_preloaded_leaves_its_cause_for_siocrsgcause() {
+    refused(Linking::Preloaded);
+}
+
+#[test]
+fn a_refused_rose_call_linked_statically_leaves_its_cause_for_siocrsgcause() {
+    refused(Linking::Static);
+}
+
+fn listening(defer: u32) -> String {
+    format!(
+        "socket: descriptor EDOM\n\
+         bind: 0 EDOM\n\
+         setsockopt(SOL_ROSE, ROSE_DEFER, {defer}): 0 EDOM\n\
+         getsockopt(SOL_ROSE, ROSE_DEFER): 0 EDOM\n\
+         \x20 {defer}\n\
+         listen: 0 EDOM\n"
+    )
+}
+
+fn accepted() -> String {
+    format!(
+        "poll: 1 EDOM\n\
+         \x20 revents: POLLIN\n\
+         accept: descriptor EDOM\n\
+         {FAR}\
+         getsockname: 0 EDOM\n\
+         {NEAR}\
+         getpeername: 0 EDOM\n\
+         {FAR}"
+    )
+}
+
+fn answered() -> Vec<v1::AnswerRequest> {
+    let descriptor = Bytes::from_static(&[b'r', 0, 0, 0, 0, 0, 0, 0, 3]);
+    let answer =
+        v1::rose::Answer { ringing: Some(v1::rose::Ringing { descriptor }), options: Vec::new() };
+    vec![v1::AnswerRequest { protocol: Some(v1::answer_request::Protocol::Rose(answer)) }]
+}
+
+fn conversed() -> &'static str {
+    "read: 6 EDOM\n\
+     \x20 | hello\n\
+     write: 8 EDOM\n\
+     close: 0 EDOM\n\
+     close: 0 EDOM\n"
+}
+
+fn server(linking: Linking) {
+    let daemon = serving();
+    daemon.recorder.rose_circuits_as(Some(circuit()));
+    let mut program = daemon.run(linking, &[Path::new("rose-server")]);
+    program.printed(&listening(0));
+    daemon.recorder.rings_rose(0, caller());
+    until(|| daemon.recorder.answers().len() == 1);
+    hello_answered(&daemon);
+    let expected = format!("{}{}{}", listening(0), accepted(), conversed());
+    assert_eq!(program.output(), expected);
+    until(|| daemon.recorder.disconnects(0) == 1);
+    assert_eq!(daemon.recorder.binds(), rose0_held());
+    assert_eq!(daemon.recorder.answers(), answered());
+    assert_eq!(daemon.recorder.rejects(), Vec::new());
+}
+
+#[test]
+fn a_rose_server_listens_at_rose0_accepts_a_call_learns_both_ends_and_answers_a_line() {
+    server(Linking::Linked);
+}
+
+#[test]
+fn a_rose_server_preloaded_accepts_a_call_and_learns_both_ends() {
+    server(Linking::Preloaded);
+}
+
+#[test]
+fn a_rose_server_linked_statically_accepts_a_call_and_learns_both_ends() {
+    server(Linking::Static);
+}
+
+fn deferred(linking: Linking) {
+    let daemon = serving();
+    daemon.recorder.rose_circuits_as(Some(circuit()));
+    let mut program = daemon.run(linking, &[Path::new("rose-deferred")]);
+    program.printed(&listening(1));
+    daemon.recorder.rings_rose(0, caller());
+    until(|| daemon.recorder.answers().len() == 1);
+    hello_answered(&daemon);
+    let expected =
+        format!("{}{}ioctl(SIOCRSACCEPT): 0 EDOM\n{}", listening(1), accepted(), conversed());
+    assert_eq!(program.output(), expected);
+    until(|| daemon.recorder.disconnects(0) == 1);
+    assert_eq!(daemon.recorder.answers(), answered());
+    assert_eq!(daemon.recorder.rejects(), Vec::new());
+}
+
+#[test]
+fn a_rose_server_with_rose_defer_accepts_a_call_ringing_and_answers_it_with_siocrsaccept() {
+    deferred(Linking::Linked);
+}
+
+#[test]
+fn a_rose_server_with_rose_defer_preloaded_answers_a_call_with_siocrsaccept() {
+    deferred(Linking::Preloaded);
+}
+
+#[test]
+fn a_rose_server_with_rose_defer_linked_statically_answers_a_call_with_siocrsaccept() {
+    deferred(Linking::Static);
+}
