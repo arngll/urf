@@ -61,6 +61,7 @@ impl Files {
             File::Dev => self.net_dev(),
             File::Ax25(file) => self.ax25(file).await,
             File::Netrom(file) => self.netrom(file).await,
+            File::Rose(file) => self.rose(file).await,
         }?;
         memory(file.name(), &text).map_err(|why| errno(&why))
     }
@@ -81,6 +82,13 @@ impl Files {
             }
             proc::Netrom::Nodes => self.netrom_nodes().await?,
             proc::Netrom::Neighbors => self.netrom_neighbors().await?,
+        };
+        Ok(text.into_bytes())
+    }
+
+    async fn rose(&self, file: proc::Rose) -> Result<Vec<u8>, Errno> {
+        let text = match file {
+            proc::Rose::Sockets => proc::rose_sockets(&self.sockets.lines(Family::Rose).await),
         };
         Ok(text.into_bytes())
     }

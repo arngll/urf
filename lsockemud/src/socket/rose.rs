@@ -15,9 +15,10 @@ use urf::wire::{Conflict, Settings};
 
 use crate::config::{self, Address};
 use crate::interfaces::Interfaces;
+use crate::linux::proc::RoseSocket;
 use crate::linux::rose::{
-    self, Circuit, Defer, Ioctl, Qbitincl, SOL_ROSE, Sockaddr, Sockopt, SockoptName, cause_struct,
-    l2call,
+    self, Circuit, CircuitState, Defer, Ioctl, Qbitincl, SOL_ROSE, Sockaddr, Sockopt, SockoptName,
+    cause_struct, l2call,
 };
 use crate::linux::{Backlog, Queue, Seconds, SocketLength};
 use crate::names::{self, Take};
@@ -31,6 +32,8 @@ use crate::socket::{
 const MOST_DIGIPEATERS: usize = 6;
 const QUALIFIED: u8 = 1;
 const DATA: u8 = 0;
+const NO_CIRCUIT: u32 = 0;
+const NOTHING_UNSENT: u32 = 0;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Name(Station);
@@ -229,8 +232,29 @@ impl socket::State for Seqpacket {
         rose::connect_failed(why)
     }
 
-    fn line(&self, _: Cookie, _: Option<&CircuitStatus<Rose>>, _: &Interfaces) -> Option<String> {
-        None
+    fn line(
+        &self,
+        _: Cookie,
+        status: Option<&CircuitStatus<Rose>>,
+        interfaces: &Interfaces,
+    ) -> Option<String> {
+        let Link::Bound(bound) = &self.link else { return None };
+        let interface = interfaces.by_address(Address::Rose(bound.sockaddr.address()));
+        let option = |name| self.options.get(name).int();
+        let socket = RoseSocket {
+            destination: bound.destination(),
+            source: &bound.sockaddr,
+            device: interface.map(|interface| interface.name.as_str()),
+            lci: status.map_or(NO_CIRCUIT, |status| status.established.lci),
+            state: bound.circuit_state(),
+            t1: option(SockoptName::T1),
+            t2: option(SockoptName::T2),
+            t3: option(SockoptName::T3),
+            holdback: option(SockoptName::Holdback),
+            idle: option(SockoptName::Idle),
+            snd_q: status.map_or(NOTHING_UNSENT, |status| status.figures.unsent),
+        };
+        Some(socket.line())
     }
 
     fn not_connected(&mut self, why: &packet::NotConnected<Rose>) -> Owed {
@@ -495,6 +519,25 @@ impl Seqpacket {
 }
 
 impl Bound {
+    fn destination(&self) -> Option<&Sockaddr> {
+        match &self.stage {
+            Stage::Call(state) => state.destination(),
+            Stage::Ringing { peer } | Stage::Answering { peer, .. } => Some(peer),
+        }
+    }
+
+    fn circuit_state(&self) -> CircuitState {
+        match &self.stage {
+            Stage::Call(State::Connecting { .. }) => CircuitState::AwaitingCallAccepted,
+            Stage::Call(State::Established { .. } | State::Connected { .. })
+            | Stage::Answering { .. } => CircuitState::DataTransfer,
+            Stage::Ringing { .. } => CircuitState::DeferredCallAcceptance,
+            Stage::Call(State::Unconnected | State::Refused { .. } | State::Listening { .. }) => {
+                CircuitState::Ready
+            }
+        }
+    }
+
     fn listen(&mut self, backlog: Backlog) -> Decision<Seqpacket> {
         match self.stage {
             Stage::Call(State::Unconnected) => {}

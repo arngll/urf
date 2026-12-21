@@ -12,6 +12,7 @@ use urf::wire::station::{Neighbor, NeighborStatus};
 use crate::config::User;
 use crate::linux::ax25::Info;
 use crate::linux::netrom::CircuitState;
+use crate::linux::rose::{self, Sockaddr};
 
 const NET: &[u8] = b"/proc/net/";
 
@@ -29,12 +30,16 @@ const IN_USE: usize = 1;
 const NO_ALIAS: &str = "*";
 const NO_DEVICE: &str = "???";
 const NEVER_FAILED: u8 = 0;
+const ROSE_SOCKETS: &str = "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n";
+const NULL_CALLSIGN: &str = "??????-?";
+const LCI: u32 = 0x0fff;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum File {
     Dev,
     Ax25(Ax25),
     Netrom(Netrom),
+    Rose(Rose),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +54,11 @@ pub(crate) enum Netrom {
     Sockets,
     Nodes,
     Neighbors,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rose {
+    Sockets,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +88,21 @@ pub(crate) struct NetromSocket<'a> {
     pub(crate) snd_q: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RoseSocket<'a> {
+    pub(crate) destination: Option<&'a Sockaddr>,
+    pub(crate) source: &'a Sockaddr,
+    pub(crate) device: Option<&'a str>,
+    pub(crate) lci: u32,
+    pub(crate) state: rose::CircuitState,
+    pub(crate) t1: u32,
+    pub(crate) t2: u32,
+    pub(crate) t3: u32,
+    pub(crate) holdback: u32,
+    pub(crate) idle: u32,
+    pub(crate) snd_q: u32,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Neighbors(HashMap<(port::Name, station::Id), usize>);
 
@@ -96,6 +121,7 @@ impl File {
             b"nr" => Some(Self::Netrom(Netrom::Sockets)),
             b"nr_nodes" => Some(Self::Netrom(Netrom::Nodes)),
             b"nr_neigh" => Some(Self::Netrom(Netrom::Neighbors)),
+            b"rose" => Some(Self::Rose(Rose::Sockets)),
             _ => None,
         }
     }
@@ -109,6 +135,7 @@ impl File {
             Self::Netrom(Netrom::Sockets) => "nr",
             Self::Netrom(Netrom::Nodes) => "nr_nodes",
             Self::Netrom(Netrom::Neighbors) => "nr_neigh",
+            Self::Rose(Rose::Sockets) => "rose",
         }
     }
 }
@@ -153,6 +180,36 @@ impl NetromSocket<'_> {
              {window:>3} {snd_q:>5} {none:>5} {NO_INODE}\n"
         )
     }
+}
+
+impl RoseSocket<'_> {
+    pub(crate) fn line(&self) -> String {
+        let Self { t1, t2, t3, holdback, idle, snd_q, .. } = *self;
+        let (destination, destination_call) = match self.destination {
+            Some(peer) => (
+                peer.address().to_string(),
+                peer.called().map_or_else(|| NO_DESTINATION.to_owned(), call),
+            ),
+            None => (NO_DESTINATION.to_owned(), NO_DESTINATION.to_owned()),
+        };
+        let source = self.source.address().to_string();
+        let source_call = self.source.called().map_or_else(|| NULL_CALLSIGN.to_owned(), call);
+        let device = self.device.unwrap_or(NO_DEVICE);
+        let lci = self.lci & LCI;
+        let state = self.state as u8;
+        let none = UNREPORTED;
+        format!(
+            "{destination:<10} {destination_call:<9} {source:<10} {source_call:<9} {device:<5} \
+             {lci:03X} {none:05}  {state}  {none}  {none}  {none} {none:>3} {t1:>3} {t2:>3} \
+             {t3:>3} {holdback:>3} {none:>3}/{idle:03} {snd_q:>5} {none:>5} {NO_INODE}\n"
+        )
+    }
+}
+
+pub(crate) fn rose_sockets(lines: &[String]) -> String {
+    let mut text = ROSE_SOCKETS.to_owned();
+    text.extend(lines.iter().map(String::as_str));
+    text
 }
 
 pub(crate) fn netrom_sockets(lines: &[String]) -> String {

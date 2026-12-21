@@ -98,6 +98,14 @@ pub(crate) enum Qbitincl {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CircuitState {
+    Ready = 0,
+    AwaitingCallAccepted = 1,
+    DataTransfer = 3,
+    DeferredCallAcceptance = 5,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ioctl {
     GetCause,
     SetCause(Cause),
@@ -232,7 +240,7 @@ impl Sockopt {
         length.int(self.int().cast_signed())
     }
 
-    fn int(self) -> u32 {
+    pub(crate) fn int(self) -> u32 {
         match self {
             Self::Circuit(Circuit::T1(seconds) | Circuit::T2(seconds) | Circuit::T3(seconds))
             | Self::Holdback(seconds) => seconds.0.get(),

@@ -843,6 +843,25 @@ it, the socket's T1, T2, T4, idle timeout and N2, the window, the
 circuit's once connected and otherwise the kernel's default of 4, and
 what waits unsent; its inode is 0.
 
+`rose` has a line for each ROSE socket that is bound, as `ax25` and
+`nr` do, the socket made most recently first.  A ROSE line names the
+X.121 address and callsign the socket calls, is connected to or holds
+ringing, or `*` for each when it has none; the socket's own address
+and callsign, with `??????-?` for the null callsign, as the kernel
+wrote it; the ROSE interface that has its address, or `???`; the
+circuit's logical channel in three hexadecimal digits, from
+`CircuitStat` once connected and otherwise 0; the state as the kernel
+numbered it, 0 ready, 1 placing a call, 3 connected or answered by
+`SIOCRSACCEPT`, and 5 holding a call ringing under `ROSE_DEFER`; T1,
+T2, T3, the holdback and the idle timeout as the socket's options
+read; and what waits unsent, from `CircuitStat`.  Its inode is 0.  The
+kernel's neighbor column gave the number under which `rose_neigh`
+listed the neighbor the circuit runs through.  packetd's `CircuitStat`
+names that neighbor, by its address and the link it is heard on, but
+the number exists only as `rose_neigh` gives it, and lsockemud does
+not serve `rose_neigh` and keeps no numbers for ROSE neighbors, so the
+column is 0.
+
 `ax25_route` has a line for each neighbor `NeighborStat` lists, with
 the interface whose port it is heard on, or `???`, and its
 digipeaters, and `*` in the column of the kernel's IP mode, since
@@ -897,7 +916,7 @@ changes, and passes each UI frame to the sockets the rules under "Names
 and dispatch" name.
 Each socket is one task that owns its state and its end of the pair,
 with a `Handle` through which `serve` passes it requests and `files`
-asks it for its line in `ax25` or `nr`, which its state writes.  A
+asks it for its line in `ax25`, `nr` or `rose`, which its state writes.  A
 listening socket's task decides about each call it is passed, answers
 it, and has the table make the new socket as it makes any other.
 
@@ -1088,6 +1107,15 @@ family, and is the same code for each.
   where the kernel put first the socket bound most recently.  A socket
   whose call failed names no far end, where the kernel kept the address
   it had called.
+* `rose` reports 0 for the time left on the timer and on the idle
+  timeout, for the three sequence numbers and for what waits to be
+  read, none of which packet.v1 reports; 0 for the neighbor, as
+  "Interfaces and files" says; and 0 for the logical channel of a call
+  still being placed, where the kernel showed the one it had chosen; the
+  kernel's states 2, awaiting clear confirmation, and 4, awaiting reset
+  confirmation, are never reported.  A line has no inode, the socket
+  made most recently comes first, and a socket whose call failed names
+  no far end, as in `ax25` and `nr`.
 * `ax25_route` lists every neighbor packetd lists, heard or
   configured, where the kernel listed the routes `SIOCADDRT` had added;
   `ax25_calls` lists the associations in the configuration's order,
