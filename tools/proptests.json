@@ -48,8 +48,8 @@
     "decode_only": "a route structure comes from the program's ioctl and lsockemud never writes one",
     "never_panics": "lsockemud::bin/lsockemud linux::ax25::tests::any_argument_is_a_request_of_the_superusers_or_einval"
   },
-  "lsockemud/src/linux/ax25.rs::SockaddrOctets<'a>": {
-    "covered_by": "lsockemud/src/linux/ax25.rs::Sockaddr"
+  "lsockemud/src/linux/ax25.rs::CircuitOptionName": {
+    "covered_by": "lsockemud/src/linux/ax25.rs::Sockopt"
   },
   "lsockemud/src/linux/ax25.rs::Info": {
     "not_a_codec": "write lays out the answer to SIOCAX25GETINFO, which nothing reads back, so there is no decoder to round-trip with; linux::ax25::tests write out its bytes in both forms, and the_deprecated_form_is_the_first_52_octets_of_the_present_one holds for any value"
@@ -69,9 +69,15 @@
   "lsockemud/src/linux/ax25.rs::SockoptName": {
     "covered_by": "lsockemud/src/linux/ax25.rs::Sockopt"
   },
+  "lsockemud/src/linux/ax25.rs::SocketOptionName": {
+    "covered_by": "lsockemud/src/linux/ax25.rs::Sockopt"
+  },
   "lsockemud/src/linux/ax25.rs::Sockaddr": {
     "round_trip": "lsockemud::bin/lsockemud linux::ax25::tests::a_sockaddr_reads_back_as_written",
     "never_panics": "lsockemud::bin/lsockemud linux::ax25::tests::any_octets_are_a_sockaddr_or_einval"
+  },
+  "lsockemud/src/linux/ax25.rs::SockaddrOctets<'a>": {
+    "covered_by": "lsockemud/src/linux/ax25.rs::Sockaddr"
   },
   "lsockemud/src/linux/netrom.rs::Admin": {
     "decode_only": "a route structure comes from the program's ioctl and lsockemud never writes one",
