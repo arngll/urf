@@ -155,10 +155,10 @@ fn clear_request(cause: Cause) -> PacketBody {
     PacketBody::ClearRequest { cause, diagnostic: 0, facilities: bytes::Bytes::new() }
 }
 
-fn unassigned_channel() -> PacketBody {
+fn invalid_for_state_p1() -> PacketBody {
     PacketBody::ClearRequest {
         cause: Cause::LocalProcedure,
-        diagnostic: 36,
+        diagnostic: 20,
         facilities: bytes::Bytes::new(),
     }
 }
@@ -367,7 +367,7 @@ fn a_session_that_goes_clears_its_call_and_the_confirmation_ends_it() {
     );
     neighbored.vk2dot_sends(PacketBody::ClearConfirmation);
     neighbored.vk2dot_sends(data(0, 0, b"73"));
-    assert_eq!(neighbored.vk2dot.next_heard(), on(lci(1), unassigned_channel()));
+    assert_eq!(neighbored.vk2dot.next_heard(), on(lci(1), invalid_for_state_p1()));
     let link = neighbored.stop();
     assert_eq!(
         link.asked(),
@@ -523,24 +523,27 @@ fn a_clear_already_out_is_not_sent_again_when_the_link_goes() {
 }
 
 #[test]
-fn a_packet_on_a_free_channel_is_cleared_as_unassigned() {
+fn a_packet_on_a_free_channel_is_cleared_as_invalid_for_state_p1() {
     let nr = urf_protocol::seq::Seq::zero(urf_protocol::seq::Mod8);
     for body in [
         PacketBody::CallAccepted,
+        PacketBody::ClearConfirmation,
         data(0, 0, b"73"),
         PacketBody::Rr { nr },
         PacketBody::Rnr { nr },
         PacketBody::Rej { nr },
         PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 },
         PacketBody::ResetConfirmation,
+        PacketBody::Interrupt { data: interrupt_data(b"\x07") },
+        PacketBody::InterruptConfirmation,
     ] {
         let (mut rose, _l, r) = switching();
         r.sends(&mut rose, &on(lci(9), body));
         let [answer] = &r.heard()[..] else {
             panic!("one CLEAR REQUEST");
         };
-        assert_eq!(*answer, on(lci(9), unassigned_channel()));
-        assert_eq!(answer.encode()[..5], [0x10, 0x09, 0x13, 0x13, 0x24]);
+        assert_eq!(*answer, on(lci(9), invalid_for_state_p1()));
+        assert_eq!(answer.encode(), [0x10, 0x09, 0x13, 0x13, 0x14]);
 
         r.sends(&mut rose, &on(lci(9), data(1, 0, b"73")));
         assert_eq!(r.heard(), vec![], "one clear is out already");
@@ -551,12 +554,22 @@ fn a_packet_on_a_free_channel_is_cleared_as_unassigned() {
 }
 
 #[test]
-fn a_clear_or_its_confirmation_on_a_free_channel_is_not_answered() {
-    let (mut rose, _l, r) = switching();
-    r.sends(&mut rose, &on(lci(9), clear_request(Cause::DteOriginated)));
-    r.sends(&mut rose, &on(lci(9), PacketBody::ClearConfirmation));
-    assert_eq!(r.heard(), vec![]);
+fn a_clear_on_a_free_channel_is_confirmed_and_leaves_the_channel_free() {
+    let (mut rose, l, r) = switching();
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x17]]);
     assert_eq!(rose.pairings(), 0);
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call);
+    assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
+}
+
+#[test]
+fn a_clear_on_a_channel_of_a_link_not_yet_restarted_asks_for_a_restart() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let (r, session) = Neighbor::new("N0R");
+    rose.on_tapped(r.tapped(Some(session), &on(lci(9), clear_request(Cause::DteOriginated))));
+    assert_eq!(r.heard(), vec![restart_request()]);
 }
 
 #[test]
@@ -639,7 +652,7 @@ fn a_call_on_a_channel_whose_clears_crossed_is_taken() {
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
     rose.routes.add(address("2080123456"), all, l.via);
     r.sends(&mut rose, &on(lci(9), data(0, 0, b"73")));
-    assert_eq!(r.heard(), vec![on(lci(9), unassigned_channel())]);
+    assert_eq!(r.heard(), vec![on(lci(9), invalid_for_state_p1())]);
     r.sends(&mut rose, &on(lci(9), clear_request(Cause::DteOriginated)));
     assert_eq!(r.heard(), vec![on(lci(9), PacketBody::ClearConfirmation)]);
 
