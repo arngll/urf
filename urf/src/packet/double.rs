@@ -216,6 +216,13 @@ impl Carriage {
         }
     }
 
+    fn ended_rose(&self, cause: v1::rose::closed::Cause) {
+        if let Self::Rose(to) = self {
+            let closed = v1::rose::Closed { cause: Some(cause) };
+            let _ = to.send(rose_event(v1::rose::attach_event::Event::Closed(closed)));
+        }
+    }
+
     fn closed(&self) {
         match self {
             Self::Ax25(to) => drop(to.send(attach_event(disconnected()))),
@@ -727,6 +734,19 @@ impl Recorder {
             recorded.lines.get_mut(circuit).and_then(|line| line.to_client.take())
         {
             to_client.closed();
+        }
+    }
+
+    pub fn ends_rose(
+        &self,
+        circuit: usize,
+        cause: crate::wire::calls::Cause<crate::wire::rose::Cleared>,
+    ) {
+        let mut recorded = self.recorded();
+        if let Some(to_client) =
+            recorded.lines.get_mut(circuit).and_then(|line| line.to_client.take())
+        {
+            to_client.ended_rose(cause.into());
         }
     }
 

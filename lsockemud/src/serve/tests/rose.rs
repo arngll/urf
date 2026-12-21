@@ -2,10 +2,11 @@
 
 use bytes::Bytes;
 use urf::types::rose::Address;
-use urf::wire::Bounded;
 use urf::wire::ax25::NeighborLinked;
+use urf::wire::calls;
 use urf::wire::rose::{Caller, Cause, Cleared, Established, Node, Path, Route, Station, UserData};
 use urf::wire::station::{Identity, Neighbor, NeighborStatus, Routes};
+use urf::wire::{Bounded, Local};
 
 use super::*;
 
@@ -436,6 +437,40 @@ async fn the_far_end_clearing_gives_end_of_file() {
     recorder.close(0);
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, failed(libc::ENOTCONN));
+}
+
+#[tokio::test]
+async fn after_the_far_end_clears_siocrsgcause_reads_its_cause_until_the_program_closes_the_socket()
+{
+    let (lsockemud, recorder, socket) = on_a_rose_circuit().await;
+    let mut live = lsockemud.table.live();
+    let cleared =
+        Cleared { cause: Cause { cause: 0x01, diagnostic: 0x30 }, local: false, failed_at: None };
+    recorder.ends_rose(0, calls::Cause::Protocol(cleared));
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSGCAUSE, &[])).await, done(&[0x01, 0x30]));
+    assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+    assert_eq!(lsockemud.call(&socket, connect(to_far())).await, failed(libc::ENOTCONN));
+    let sent = rustix::net::send(&socket, b"late\r", SendFlags::NOSIGNAL);
+    assert_eq!(sent, Err(rustix::io::Errno::PIPE));
+    let header = "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n";
+    let line = "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 0\n";
+    assert_eq!(lsockemud.file(b"/proc/net/rose").await, [header, line].concat());
+    assert!(live.borrow_and_update().contains(&Cookie::of(&socket).unwrap()));
+    forgotten(&mut live, socket).await;
+    assert_eq!(lsockemud.file(b"/proc/net/rose").await, header);
+}
+
+#[tokio::test]
+async fn a_circuit_lsockemud_s_packetd_ends_for_want_of_traffic_is_so_error_etimedout_once() {
+    let (lsockemud, recorder, socket) = on_a_rose_circuit().await;
+    recorder.ends_rose(0, calls::Cause::Local(Local::Idle));
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    let timed_out = libc::ETIMEDOUT.to_le_bytes();
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&timed_out));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+    assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSGCAUSE, &[])).await, done(&[0, 0]));
 }
 
 #[tokio::test]

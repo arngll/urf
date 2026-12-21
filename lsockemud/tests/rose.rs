@@ -6,7 +6,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::time::timeout;
 use urf::types::station;
-use urf::wire::rose::Station;
+use urf::wire::rose::{Cause, Station};
 
 mod support;
 use support::{Caller, FAR_X121, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};
@@ -67,6 +67,44 @@ fn a_600_octet_write_on_a_rose_socket_reaches_the_far_station_as_one_packet() {
         let sent = format!("{}\r", "x".repeat(599));
         assert_eq!(far.heard, [sent.as_bytes()]);
         assert_eq!(frames, 1);
+    });
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_program_reads_the_cause_and_diagnostic_the_far_station_cleared_its_call_with() {
+    let near = support::Lsockemud::rose();
+    let far = support::far_rose_node(&near);
+    let program = support::compiled(&near.dir, "rose_call", &[], &[(support::librax25(), "rax25")]);
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let listener = Listener::rose(&far.sessions.url(), "KZ2Y-9", FAR_X121).await;
+        let cause = Cause { cause: 0x01, diagnostic: 0x30 };
+        let cleared = tokio::spawn(listener.clear_after_a_packet(cause));
+        let output = timeout(
+            PATIENCE,
+            Command::new(program)
+                .args(["6", "cleared"])
+                .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+                .stdin(Stdio::null())
+                .output(),
+        )
+        .await
+        .expect("the program exits")
+        .unwrap();
+        assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+        assert!(output.status.success(), "{}", output.status);
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "wrote: 6 octets\n\
+             read: end of file\n\
+             cause: 1 diagnostic: 48\n\
+             getpeername: ENOTCONN\n\
+             write: EPIPE\n"
+        );
+        let heard = timeout(PATIENCE, cleared).await.expect("the far station clears").unwrap();
+        assert_eq!(heard, &b"xxxxx\r"[..]);
     });
 }
 

@@ -21,7 +21,7 @@ use crate::linux::proc::NeighborNumbers;
 use crate::names::Protocol as _;
 use crate::pair::Cookie;
 use crate::routes::Change;
-use crate::socket::State as _;
+use crate::socket::{Ending, State as _};
 use crate::testing::interfaces;
 
 const ROSE_FAMILY: [u8; 2] = [0x0b, 0x00];
@@ -1079,4 +1079,42 @@ fn a_route_whose_device_name_and_unused_digipeaters_are_followed_by_garbage_is_a
     let none = urf::wire::ax25::Path::new(Vec::new()).unwrap();
     let change = Change::AddRose { route: route_to_far(6), via: none };
     assert_eq!(as_superuser(ioctl(SIOCADDRT, &given)), Decision::Ask(Ask::Route(change)));
+}
+
+#[test]
+fn a_circuit_the_far_end_clears_leaves_its_cause_and_a_socket_in_state_0_with_no_peer() {
+    let mut socket = connected();
+    let cause = wire::Cause { cause: 0x01, diagnostic: 0x30 };
+    let cleared = Cleared { cause, local: false, failed_at: None };
+    let ended = socket.ended(&packet::Closed::Ended(Failure::Protocol(cleared)));
+    assert_eq!(ended, Ending::Stay);
+    assert_eq!(decide(&mut socket, ioctl(SIOCRSGCAUSE, &[])), done(&[0x01, 0x30]));
+    assert_eq!(decide(&mut socket, Call::GetPeerName), refused(Errno::NOTCONN));
+    assert_eq!(int(&mut socket, SOL_SOCKET, SO_ERROR), done(&[0, 0, 0, 0]));
+    assert_eq!(decide(&mut socket, connect(short(FAR, G4KLX))), refused(Errno::NOTCONN));
+    assert_eq!(decide(&mut socket, listen(5)), refused(Errno::INVAL));
+    assert_eq!(socket.reading(), Reading::Nothing);
+    let expected = "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 0\n";
+    assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_circuit_packetd_ends_without_a_clear_is_so_error_once_and_leaves_the_cause() {
+    let mut socket = connected();
+    decide(&mut socket, ioctl(SIOCRSSCAUSE, &[0x09, 0x00]));
+    let ended = socket.ended(&packet::Closed::Ended(Failure::Local(Local::Idle)));
+    assert_eq!(ended, Ending::Stay);
+    let timed_out = libc::ETIMEDOUT.to_ne_bytes();
+    assert_eq!(int(&mut socket, SOL_SOCKET, SO_ERROR), done(&timed_out));
+    assert_eq!(int(&mut socket, SOL_SOCKET, SO_ERROR), done(&[0, 0, 0, 0]));
+    assert_eq!(decide(&mut socket, ioctl(SIOCRSGCAUSE, &[])), done(&[0x09, 0x00]));
+}
+
+#[test]
+fn a_circuit_lost_with_packetd_is_so_error_enetdown_once() {
+    let mut socket = connected();
+    assert_eq!(socket.ended(&packet::Closed::Gone(packet::Gone::Ended)), Ending::Stay);
+    let down = libc::ENETDOWN.to_ne_bytes();
+    assert_eq!(int(&mut socket, SOL_SOCKET, SO_ERROR), done(&down));
+    assert_eq!(decide(&mut socket, Call::GetPeerName), refused(Errno::NOTCONN));
 }

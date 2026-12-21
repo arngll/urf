@@ -526,6 +526,22 @@ impl Listener<RoseCalls> {
         let endpoint = client.bind::<RoseCalls>(bind).await.unwrap();
         Self { _client: client, endpoint }
     }
+
+    pub async fn clear_after_a_packet(mut self, cause: rose::Cause) -> Bytes {
+        let mut circuit = self.answered().await;
+        let heard = loop {
+            match circuit.recv().await {
+                Received::Packet(data) => break data,
+                Received::Closed(closed) => panic!("the circuit closed first: {closed:?}"),
+                Received::Qualified(_)
+                | Received::Reset(_)
+                | Received::Lost(_)
+                | Received::Dropped(_) => {}
+            }
+        };
+        circuit.disconnect(Some(cause)).await;
+        heard
+    }
 }
 
 pub fn x121(address: &str) -> urf::types::rose::Address {
@@ -533,11 +549,7 @@ pub fn x121(address: &str) -> urf::types::rose::Address {
 }
 
 impl<P: Calls> Listener<P> {
-    pub async fn echo(self) -> Echoed<P::Established> {
-        self.echo_counting_frames().await.0
-    }
-
-    pub async fn echo_counting_frames(mut self) -> (Echoed<P::Established>, u64) {
+    async fn answered(&mut self) -> Circuit<P> {
         let mut rung = loop {
             match self.endpoint.next().await.expect("a call rings") {
                 Arrival::Ring(rung) => break rung,
@@ -549,7 +561,15 @@ impl<P: Calls> Listener<P> {
                 | Arrival::Refused(_) => {}
             }
         };
-        let mut circuit = rung.answer(Settings::default()).await.expect("the call is answered");
+        rung.answer(Settings::default()).await.expect("the call is answered")
+    }
+
+    pub async fn echo(self) -> Echoed<P::Established> {
+        self.echo_counting_frames().await.0
+    }
+
+    pub async fn echo_counting_frames(mut self) -> (Echoed<P::Established>, u64) {
+        let mut circuit = self.answered().await;
         let caller = circuit.established().clone();
         let mut heard = Vec::new();
         let mut frames = 0;
