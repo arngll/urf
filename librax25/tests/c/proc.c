@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: ISC */
 
 #include <netax25/ax25.h>
+#include <netrose/rose.h>
 #include <stdint.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
@@ -13,6 +14,7 @@ static const char *const served[] = {
 	"/proc/net/ax25_route",
 	"/proc/net/ax25_calls",
 	"/proc/net/nr",
+	"/proc/net/rose",
 };
 
 static void cookie_of(int fd)
@@ -42,6 +44,20 @@ static int netrom_bound(void)
 
 	OPEN("socket(AF_NETROM, SOCK_SEQPACKET, 0)", fd, socket(AF_NETROM, SOCK_SEQPACKET, 0));
 	encode(&local.sax25_call, "KZ2X", 2);
+	CALL("bind", bind(fd, (const struct sockaddr *)&local, sizeof local));
+	return fd;
+}
+
+static int rose_bound(void)
+{
+	struct sockaddr_rose local = {
+		.srose_family = AF_ROSE,
+		.srose_addr = { { 0x31, 0x00, 0x12, 0x34, 0x56 } },
+	};
+	int fd;
+
+	OPEN("socket(AF_ROSE, SOCK_SEQPACKET, 0)", fd, socket(AF_ROSE, SOCK_SEQPACKET, 0));
+	encode(&local.srose_call, "KZ2X", 9);
 	CALL("bind", bind(fd, (const struct sockaddr *)&local, sizeof local));
 	return fd;
 }
@@ -94,6 +110,7 @@ int main(void)
 	caller = ax25_bound("KZ2X", 8);
 	CALL("connect", connect(caller, (const struct sockaddr *)&remote, sizeof remote));
 	netrom_bound();
+	rose_bound();
 	uid_of(listener, "SIOCAX25GETUID", SIOCAX25GETUID, "KZ2X", 0);
 	uid_of(caller, "SIOCAX25GETUID", SIOCAX25GETUID, "KZ2X", 3);
 	uid_of(caller, "SIOCAX25GETUID", SIOCAX25GETUID, "KZ2X", 1);

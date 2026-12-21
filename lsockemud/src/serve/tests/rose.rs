@@ -521,3 +521,25 @@ async fn siocrsgl2call_with_packetd_refusing_its_configuration_is_the_errno_of_t
     let socket = lsockemud.rose().await;
     assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSGL2CALL, &[])).await, failed(libc::EIO));
 }
+
+#[tokio::test]
+async fn proc_net_rose_has_its_header_and_a_line_for_each_bound_rose_socket_newest_first() {
+    let (lsockemud, _recorder, _connected) = on_a_rose_circuit().await;
+    let listener = lsockemud.listening_on_rose0(5).await;
+    assert_eq!(lsockemud.call(&listener, rose_option(ROSE_T1, 30)).await, done(&[]));
+    let _unbound = lsockemud.rose().await;
+    let _ax25 = lsockemud.bound_on_vhf().await;
+    let expected = concat!(
+        "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n",
+        "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0  30 180 180   5   0/000     0     0 0\n",
+        "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  3  0  0  0   0 200 180 180   5   0/000     0     0 0\n",
+    );
+    assert_eq!(lsockemud.file(b"/proc/net/rose").await, expected);
+}
+
+#[tokio::test]
+async fn proc_net_rose_is_served_while_packetd_is_out_of_reach() {
+    let lsockemud = without_packetd().await;
+    let header = "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n";
+    assert_eq!(lsockemud.file(b"/proc/net/rose").await, header);
+}

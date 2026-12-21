@@ -9,15 +9,16 @@ use urf::packet;
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::NeighborLinked;
-use urf::wire::calls::{Bind, Cause as Failure};
+use urf::wire::calls::{Bind, Cause as Failure, CircuitStatus, Figures};
 use urf::wire::link::{Link as Medium, Medium as Wire};
 use urf::wire::rose::{self as wire, Caller, Cleared, Dial, Node, Setting, UserData};
 use urf::wire::station::Identity;
-use urf::wire::{Local, Settings, Via};
+use urf::wire::{Local, Settings, State as CircuitState, Via};
 
 use super::*;
 use crate::config::Config;
 use crate::names::Protocol as _;
+use crate::pair::Cookie;
 use crate::socket::State as _;
 use crate::testing::interfaces;
 
@@ -804,4 +805,89 @@ fn a_failed_call_is_the_errno_linux_rose_gives() {
     let unreachable = packet::NotConnected::Failed(Failure::Local(Local::NoRoute));
     assert_eq!(Seqpacket::connect_failed(&unreachable), Errno::NETUNREACH);
     assert_eq!(Seqpacket::connect_failed(&cleared(0, 0)), Errno::CONNREFUSED);
+}
+
+fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Rose>>) -> Option<String> {
+    socket.line(Cookie::new(0x2a), status, &interfaces())
+}
+
+fn circuit_status() -> CircuitStatus<Rose> {
+    let established = wire::Established {
+        remote: station("3100765432", "G4KLX"),
+        local: station("3100123456", "KZ2X-1"),
+        lci: 0x0123,
+        largest_packet: 128,
+        through: caller().through,
+    };
+    CircuitStatus {
+        number: 3,
+        circuit: None,
+        inbound: false,
+        attached: true,
+        state: CircuitState::Connected,
+        since: Default::default(),
+        established,
+        figures: Figures { unsent: 100, ..Figures::default() },
+    }
+}
+
+#[test]
+fn a_rose_socket_not_bound_has_no_line_even_listening() {
+    let mut listening_unbound = Seqpacket::new();
+    assert_eq!(decide(&mut listening_unbound, listen(5)), done(&[]));
+    for socket in [Seqpacket::new(), listening_unbound] {
+        assert_eq!(line_of(&socket, None), None);
+    }
+}
+
+#[test]
+fn a_bound_rose_socket_has_its_address_callsign_and_interface_with_no_destination_in_state_0() {
+    let expected = "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 0\n";
+    assert_eq!(line_of(&bound(), None).as_deref(), Some(expected));
+    let mut listener = bound();
+    listening(&mut listener, 5);
+    assert_eq!(line_of(&listener, None).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_rose_socket_bound_with_the_null_callsign_shows_its_callsign_as_unknown() {
+    let mut socket = Seqpacket::new();
+    assert_eq!(decide(&mut socket, bind(short(ROSE0, NULL))), done(&[]));
+    let expected = "*          *         3100123456 ??????-?  rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 0\n";
+    assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_rose_socket_placing_a_call_has_the_address_and_callsign_called_and_its_options_in_state_1() {
+    let mut socket = bound();
+    for (name, value) in [(ROSE_T1, 30), (ROSE_T2, 60), (ROSE_T3, 90), (ROSE_IDLE, 10)] {
+        assert_eq!(decide(&mut socket, setsockopt(name, value)), done(&[]));
+    }
+    assert_eq!(decide(&mut socket, setsockopt(ROSE_HOLDBACK, 9)), done(&[]));
+    decide(&mut socket, connect_nonblocking(full(FAR, G4KLX, &[N0CALL_7])));
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  1  0  0  0   0  30  60  90   9   0/010     0     0 0\n";
+    assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_connected_rose_socket_has_its_circuits_lci_and_unsent_from_its_status_or_else_0() {
+    let socket = connected();
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 123 00000  3  0  0  0   0 200 180 180   5   0/000   100     0 0\n";
+    assert_eq!(line_of(&socket, Some(&circuit_status())).as_deref(), Some(expected));
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  3  0  0  0   0 200 180 180   5   0/000     0     0 0\n";
+    assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_rose_socket_made_for_a_call_has_the_caller_and_the_listeners_options_and_ringing_is_state_5() {
+    let mut listener = bound();
+    assert_eq!(decide(&mut listener, setsockopt(ROSE_T1, 45)), done(&[]));
+    listening(&mut listener, 5);
+    let Answer { socket, .. } = answered(&listener, 0);
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  3  0  0  0   0  45 180 180   5   0/000     0     0 0\n";
+    assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
+    decide(&mut listener, setsockopt(ROSE_DEFER, 1));
+    let Answer { socket, .. } = answered(&listener, 0);
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  5  0  0  0   0  45 180 180   5   0/000     0     0 0\n";
+    assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
 }

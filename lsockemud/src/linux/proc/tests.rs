@@ -8,17 +8,20 @@ use proptest::sample::select;
 use rustix::process::Uid;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Quality, Word};
+use urf::types::rose::Address;
 use urf::types::station::testing::id;
 use urf::wire::Via;
 use urf::wire::netrom::NeighborSettings;
+use urf::wire::rose::{Path, Station};
 use urf::wire::station::Neighbor;
 
 use super::*;
 use crate::config::User;
 use crate::linux::ax25::{DataLink, Info};
 use crate::linux::netrom::CircuitState;
+use crate::linux::rose;
 
-const SERVED: [(&str, File); 7] = [
+const SERVED: [(&str, File); 8] = [
     ("/proc/net/dev", File::Dev),
     ("/proc/net/ax25", File::Ax25(Ax25::Sockets)),
     ("/proc/net/ax25_route", File::Ax25(Ax25::Routes)),
@@ -26,10 +29,12 @@ const SERVED: [(&str, File); 7] = [
     ("/proc/net/nr", File::Netrom(Netrom::Sockets)),
     ("/proc/net/nr_nodes", File::Netrom(Netrom::Nodes)),
     ("/proc/net/nr_neigh", File::Netrom(Netrom::Neighbors)),
+    ("/proc/net/rose", File::Rose(Rose::Sockets)),
 ];
 
 const NODES: &str = "callsign  mnemonic w n qual obs neigh qual obs neigh qual obs neigh\n";
 const NEIGHBORS: &str = "addr  callsign  dev  qual lock count failed digipeaters\n";
+const ROSE_SOCKETS: &str = "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n";
 
 fn port(name: &str) -> port::Name {
     port::Name::parse(name).unwrap()
@@ -105,9 +110,9 @@ fn the_files_served_are_read_from_their_paths_and_no_other() {
     assert_eq!(File::read(b"/proc/net/nr"), Some(File::Netrom(Netrom::Sockets)));
     assert_eq!(File::read(b"/proc/net/nr_nodes"), Some(File::Netrom(Netrom::Nodes)));
     assert_eq!(File::read(b"/proc/net/nr_neigh"), Some(File::Netrom(Netrom::Neighbors)));
+    assert_eq!(File::read(b"/proc/net/rose"), Some(File::Rose(Rose::Sockets)));
     for path in [
         &b"/proc/net/rose_nodes"[..],
-        b"/proc/net/rose",
         b"/proc/net/dev2",
         b"/proc/net/ax25_routes",
         b"proc/net/dev",
@@ -128,9 +133,12 @@ fn each_file_is_named_as_the_kernel_named_it() {
         File::Netrom(Netrom::Sockets),
         File::Netrom(Netrom::Nodes),
         File::Netrom(Netrom::Neighbors),
+        File::Rose(Rose::Sockets),
     ];
     let names = files.map(File::name);
-    assert_eq!(names, ["dev", "ax25", "ax25_route", "ax25_calls", "nr", "nr_nodes", "nr_neigh"]);
+    let expected =
+        ["dev", "ax25", "ax25_route", "ax25_calls", "nr", "nr_nodes", "nr_neigh", "rose"];
+    assert_eq!(names, expected);
 }
 
 #[test]
@@ -302,6 +310,94 @@ fn nr_has_its_header_then_a_line_for_each_netrom_socket_with_its_user_destinatio
     ]
     .concat();
     assert_eq!(netrom_sockets(&lines), expected);
+}
+
+fn rose_station(digits: &str, call: &str) -> Station {
+    Station { address: Address::parse_str(digits).unwrap(), ax25: id(call) }
+}
+
+fn rose0() -> rose::Sockaddr {
+    rose::Sockaddr::name(rose_station("3100123456", "KZ2X-1"))
+}
+
+fn far() -> rose::Sockaddr {
+    let via = Path::new(vec![id("N0CALL")]).unwrap();
+    rose::Sockaddr::peer(rose_station("3100765432", "G4KLX"), &via)
+}
+
+fn listening_on_rose0(source: &rose::Sockaddr) -> RoseSocket<'_> {
+    RoseSocket {
+        destination: None,
+        source,
+        device: Some("rose0"),
+        lci: 0,
+        state: rose::CircuitState::Ready,
+        t1: 200,
+        t2: 180,
+        t3: 180,
+        holdback: 5,
+        idle: 0,
+        snd_q: 0,
+    }
+}
+
+#[test]
+fn rose_with_no_sockets_is_its_header_alone() {
+    assert_eq!(rose_sockets(&[]), ROSE_SOCKETS);
+}
+
+#[test]
+fn a_listening_rose_socket_has_its_address_callsign_and_interface_and_no_destination_in_state_0() {
+    let source = rose0();
+    let expected = "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 0\n";
+    assert_eq!(listening_on_rose0(&source).line(), expected);
+}
+
+#[test]
+fn a_rose_socket_placing_a_call_has_the_address_and_callsign_called_and_its_options_in_state_1() {
+    let (source, destination) = (rose0(), far());
+    let connecting = RoseSocket {
+        destination: Some(&destination),
+        state: rose::CircuitState::AwaitingCallAccepted,
+        t1: 30,
+        t2: 60,
+        t3: 90,
+        holdback: 9,
+        idle: 10,
+        ..listening_on_rose0(&source)
+    };
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  1  0  0  0   0  30  60  90   9   0/010     0     0 0\n";
+    assert_eq!(connecting.line(), expected);
+}
+
+#[test]
+fn a_connected_rose_socket_has_its_circuits_lci_in_three_hexadecimal_digits_and_what_waits_unsent()
+{
+    let (source, destination) = (rose0(), far());
+    let connected = RoseSocket {
+        destination: Some(&destination),
+        lci: 0x2a,
+        state: rose::CircuitState::DataTransfer,
+        snd_q: 120,
+        ..listening_on_rose0(&source)
+    };
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 02A 00000  3  0  0  0   0 200 180 180   5   0/000   120     0 0\n";
+    assert_eq!(connected.line(), expected);
+}
+
+#[test]
+fn rose_has_its_header_then_a_line_for_each_rose_socket_and_an_unknown_interface_is_question_marks()
+{
+    let source = rose0();
+    let elsewhere = RoseSocket { device: None, ..listening_on_rose0(&source) };
+    let lines = [listening_on_rose0(&source).line(), elsewhere.line()];
+    let expected = [
+        ROSE_SOCKETS,
+        "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 0\n",
+        "*          *         3100123456 KZ2X-1    ???   000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 0\n",
+    ]
+    .concat();
+    assert_eq!(rose_sockets(&lines), expected);
 }
 
 #[test]

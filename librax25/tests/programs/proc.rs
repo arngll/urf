@@ -13,6 +13,7 @@ use crate::program::{Linking, Program};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
+interface "rose0" { rose { address "3100123456"; }; }
 user 4000 "KZ2X"
 user 17 "KZ2X-3"
 "#;
@@ -27,6 +28,9 @@ const CALLS: &str = "  | Policy: 0\n\
 
 const NETROM: &str = "  | user_addr dest_node src_node  dev    my  your  st  vs  vr  va    t1     t2     t4      idle   n2  wnd Snd-Q Rcv-Q inode\n\
                       \x20 | KZ2X-2    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n";
+
+const ROSE: &str = "  | dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n\
+                    \x20 | *          *         3100123456 KZ2X-9    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 0\n";
 
 fn neighbor(address: &str, port: &str, via: &[&str]) -> NeighborStatus {
     NeighborStatus {
@@ -92,34 +96,37 @@ fn files(linking: Linking) {
          connect: 0 EDOM\n\
          socket(AF_NETROM, SOCK_SEQPACKET, 0): descriptor EDOM\n\
          bind: 0 EDOM\n\
+         socket(AF_ROSE, SOCK_SEQPACKET, 0): descriptor EDOM\n\
+         bind: 0 EDOM\n\
          ioctl(SIOCAX25GETUID, KZ2X-0): 4000 EDOM\n\
          ioctl(SIOCAX25GETUID, KZ2X-3): 17 EDOM\n\
          ioctl(SIOCAX25GETUID, KZ2X-1): -1 ENOENT\n\
          ioctl(SIOCAX25ADDUID, KZ2X-1): -1 EPERM\n\
          ioctl(SIOCAX25DELUID, KZ2X-0): -1 EPERM\n\
          ioctl(SIOCAX25NOUID, 1): -1 EPERM\n\
-         {}{}{}{}\
+         {}{}{}{}{}\
          fopen(/proc/net/unix): stream EDOM\n\
          \x20 | Num       RefCount Protocol Flags    Type St Inode Path\n",
         both_ways("/proc/net/ax25", &sockets),
         both_ways("/proc/net/ax25_route", ROUTES),
         both_ways("/proc/net/ax25_calls", CALLS),
         both_ways("/proc/net/nr", NETROM),
+        both_ways("/proc/net/rose", ROSE),
     );
     assert_eq!(output, expected);
 }
 
 #[test]
-fn a_program_reads_the_ax25_and_netrom_files_and_asks_for_associations_through_lsockemud() {
+fn a_program_reads_the_ax25_netrom_and_rose_files_and_asks_for_associations_through_lsockemud() {
     files(Linking::Linked);
 }
 
 #[test]
-fn a_program_preloaded_reads_the_ax25_and_netrom_files_through_lsockemud() {
+fn a_program_preloaded_reads_the_ax25_netrom_and_rose_files_through_lsockemud() {
     files(Linking::Preloaded);
 }
 
 #[test]
-fn a_program_linked_statically_reads_the_ax25_and_netrom_files_through_lsockemud() {
+fn a_program_linked_statically_reads_the_ax25_netrom_and_rose_files_through_lsockemud() {
     files(Linking::Static);
 }
