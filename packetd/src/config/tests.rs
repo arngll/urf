@@ -522,6 +522,25 @@ fn the_rose_channel_limit_is_one_to_the_lci_fields_top() {
 }
 
 #[test]
+fn the_rose_block_sets_the_paclen_of_a_call_whose_client_sets_none() {
+    let rose = |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n{lines}}}\n");
+    let paclen = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().params.paclen;
+    let refused = |lines: &str| Config::parse(&rose(lines)).unwrap_err().to_string();
+    assert_eq!(paclen("").get(), 253);
+    assert_eq!(paclen("    paclen 1000\n").get(), 1000);
+    assert_eq!(paclen("    paclen 32639\n").get(), 32_639);
+    assert_eq!(paclen("    paclen 1\n").get(), 1);
+    assert_eq!(
+        refused("    paclen 0\n"),
+        "rose paclen = \"0\": expected an integer from 1 to 32639"
+    );
+    assert_eq!(
+        refused("    paclen 32640\n"),
+        "rose paclen = \"32640\": expected an integer from 1 to 32639"
+    );
+}
+
+#[test]
 fn a_rose_neighbor_is_out_of_order_for_one_to_ten_minutes() {
     let rose = |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n{lines}}}\n");
     let period = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().out_of_order;

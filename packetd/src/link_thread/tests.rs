@@ -1914,16 +1914,49 @@ fn what_layer_3_wrote_and_the_peer_had_not_acknowledged_goes_again_when_the_link
     assert_eq!((link.netrom.try_recv(), link.rose.try_recv()), (None, None));
 }
 
+fn segment(header: &[u8], data: &[u8]) -> (Pid, Bytes) {
+    (Pid::SegmentationFragment, [header, data].concat().into())
+}
+
 #[test]
 fn a_layer_3_write_the_peer_had_part_of_goes_again_whole() {
     let mut link = Layer3::beside_text();
     let data = counted_lines(600);
     link.writes(Owner::Netrom, &data);
-    let pieces = [0..256, 256..512, 512..600].map(|piece| (Pid::NetRom, data.slice(piece)));
+    let pieces = [
+        segment(&[0x82, 0xCF], &data[..254]),
+        segment(&[0x01], &data[254..509]),
+        segment(&[0x00], &data[509..]),
+    ];
     assert_eq!(link.sent(), pieces);
     link.hears(&peer_says(SupervisoryKind::Rr, 1));
     link.hears(&sabm_frame());
     assert_eq!(link.sent(), pieces);
+}
+
+#[test]
+fn a_rose_packet_above_the_i_field_goes_down_a_v20_link_in_segments_and_comes_up_whole() {
+    let mut link = Layer3::beside_text();
+    let packet = counted_lines(703);
+    link.writes(Owner::Rose, &packet);
+    let segments = vec![
+        segment(&[0x82, 0x01], &packet[..254]),
+        segment(&[0x01], &packet[254..509]),
+        segment(&[0x00], &packet[509..]),
+    ];
+    assert_eq!(link.sent(), segments);
+
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+    let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
+    lt.taps.rose = Some(rose_tx);
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    port_rx.try_recv().expect("UA for the SABM");
+    for frame in peer_i_frames(&segments, 0, Modulus::Mod8) {
+        deliver(&mut lt, &frame_tx, &frame);
+    }
+    let tapped = rose_rx.try_recv().expect("tapped");
+    assert_eq!(tapped.data, packet);
+    assert!(rose_rx.try_recv().is_err(), "the segments themselves are not tapped");
 }
 
 #[test]

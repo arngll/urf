@@ -379,6 +379,18 @@ fn a_rose_name_lists_an_identifier_once() {
 }
 
 #[test]
+fn a_rose_paclen_is_at_most_the_largest_packet() {
+    let paclen = |n| v1::rose::Option { value: Some(v1::rose::option::Value::Paclen(n)) };
+    let longest = rose::Setting::Paclen(Bounded::new(32_639).unwrap());
+    assert_eq!(rose::Setting::try_from(paclen(32_639)), Ok(longest));
+    assert_eq!(
+        refused::<rose::Setting, _>(paclen(32_640)),
+        named("paclen", "32640 is not 1 to 32639")
+    );
+    assert_eq!(refused::<rose::Setting, _>(paclen(0)), named("paclen", "0 is not 1 to 32639"));
+}
+
+#[test]
 fn a_rose_name_may_leave_its_ax25_address_unset() {
     let address = crate::types::rose::Address::parse_str("2403110100").unwrap();
     let name = |ax25| v1::rose::Name { address: Some(x121()), ax25, identifiers: vec![0xCC] };

@@ -1520,7 +1520,8 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
     let ringing = ringing(held, &mut events).await;
     let lci = urf::codec::rose::packet::Lci::try_from(5).unwrap();
     let through = protocol::netrom::routing::Via { port: VHF, id: id("W7AAA") };
-    let accepting = accepts(decisions, session::Established::Rose { lci, through });
+    let up = session::Established::Rose { lci, through, largest_packet: 32_636 };
+    let accepting = accepts(decisions, up);
     let answer = calls::Answer { ringing, options: Settings::default() };
     let answer = v1::answer_request::Protocol::Rose(answer.into());
     let answered = station.answer(&client, answer).await.unwrap();
@@ -1529,7 +1530,7 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
         remote: rose::Station { address: calling, ax25: id("VK2DOT") },
         local: rose::Station { address, ax25: id("KZ2X-7") },
         lci: 5,
-        largest_packet: 32_639,
+        largest_packet: 32_636,
         through: ax25::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
     };
     assert_eq!(connected::<Rose>(answered.try_into().unwrap()).established, expected);
