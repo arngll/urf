@@ -37,6 +37,7 @@ CONSTANTS
     MaxN,
     MaxDigis,
     PreemptModes,
+    Endpoints,
     Fault           \* The seeded bug, or "None"
 
 Faults == {"None", "ClearsH", "RepeatsAnyHop", "RepeatsPastAHop",
@@ -48,7 +49,8 @@ Faults == {"None", "ClearsH", "RepeatsAnyHop", "RepeatsPastAHop",
            "AliasIgnoresTheSetting", "AliasBeforeExact",
            "AliasPastUserAccess", "PassesAnyCount", "IgnoresDigipeatTo",
            "PreemptsAnAlias", "AliasBeforePreempt", "PreemptsUnasked",
-           "PreemptsAnyOfOurs", "DropsTheRest"}
+           "PreemptsAnyOfOurs", "DropsTheRest", "RepeatsAnEndpointsHop",
+           "UserAccessFirst", "RingsAnyFrame", "LinkPastItsHop"}
 
 ASSUME Ports # {}
 ASSUME PathLens \subseteq Nat
@@ -58,6 +60,7 @@ ASSUME NumAliases >= 0
 ASSUME MaxN >= 1
 ASSUME \A k \in PathLens : k <= MaxDigis
 ASSUME PreemptModes \subseteq {"off", "mark", "drop"} /\ "off" \in PreemptModes
+ASSUME Endpoints \in BOOLEAN
 ASSUME Fault \in Faults
 
 \* Ports and station IDs are model values.  0 is neither.
@@ -107,14 +110,20 @@ VARIABLES
     n_n_at,
     recent,
     preempt,
-    preempt_at
+    preempt_at,
+    listening,
+    request,
+    circuit_at,
+    rung,
+    linked
 
 \* The frame as heard and the station hearing it: no action changes them.
 given == <<heard, dst, id_to_port, our_ids, input_port, digipeat_to,
-           digipeat, ui, answered, rose, local, n_n, preempt>>
+           digipeat, ui, answered, rose, local, n_n, preempt, listening,
+           request, circuit_at>>
 
 decided == <<given, path, last_hop, done, delivered, sent_on, taken, n_n_at,
-             preempt_at>>
+             preempt_at, rung, linked>>
 
 vars == <<decided, recent>>
 
@@ -151,6 +160,12 @@ UserAccess ==
     /\ FirstUnrepeated # 0
     /\ path[FirstUnrepeated].id \in our_ids
     /\ AddressFollows(FirstUnrepeated)
+
+NextHop == IF FirstUnrepeated = 0 THEN NoHop ELSE path[FirstUnrepeated].id
+
+LinkClaims == ~ui /\ NextHop # NoHop /\ NextHop = circuit_at
+
+EndpointClaims == request /\ NextHop \in listening
 
 \* The hops this station repeated: set now, clear as heard.
 Repeated == {i \in 1..Len(heard) : path[i].h /\ ~heard[i].h}
@@ -224,6 +239,11 @@ Init ==
     /\ digipeat_to \in Ports \cup {NoPort}
     /\ digipeat \in Settings
     /\ ui \in BOOLEAN
+    /\ request \in IF Endpoints /\ ~ui THEN BOOLEAN ELSE {FALSE}
+    /\ listening \in IF Endpoints THEN {{}} \cup {{i} : i \in Ids} ELSE {{}}
+    /\ circuit_at \in IF Endpoints THEN Ids \cup {NoHop} ELSE {NoHop}
+    /\ rung = FALSE
+    /\ linked = FALSE
     /\ answered \in BOOLEAN
     /\ rose \in BOOLEAN
     /\ last_hop = NoHop
@@ -259,13 +279,29 @@ Answering ==
     THEN rose /\ FirstUnrepeated # 0 /\ AddressFollows(FirstUnrepeated)
     ELSE UserAccess /\ Fault # "NoUserAccess"
 
+LinkTakes ==
+    IF Fault = "LinkPastItsHop"
+    THEN ~ui /\ NextHop # NoHop /\ circuit_at # NoHop
+    ELSE LinkClaims
+
+EndpointTakes ==
+    IF Fault = "RingsAnyFrame" THEN NextHop \in listening ELSE EndpointClaims
+
+Holds ==
+    IF Fault = "RepeatsAnEndpointsHop"
+    THEN LinkTakes \/ Answering
+    ELSE LinkTakes \/ EndpointTakes \/ Answering
+
+Rings ==
+    EndpointTakes /\ ~LinkTakes /\ ~(Fault = "UserAccessFirst" /\ Answering)
+
 \* Consume the next unrepeated hop if it's ours.
 \* This is one Addressed::digipeat call of Handle::repeat's.
 ConsumeHop ==
     /\ ~done \/ Fault = "ConsumesAfterDeciding"
     /\ n_n_at = 0
     /\ preempt_at = 0
-    /\ ~Answering
+    /\ ~Holds
     /\ \E i \in NextHops :
           /\ path[i].id \in our_ids \/ Fault = "RepeatsAnyHop"
           /\ path' = CASE Fault = "ClearsH" /\ i > 1 ->
@@ -277,7 +313,7 @@ ConsumeHop ==
                          THEN last_hop
                          ELSE path[i].id
     /\ UNCHANGED <<given, done, delivered, sent_on, taken, n_n_at, recent,
-                   preempt_at>>
+                   preempt_at, rung, linked>>
 
 \* The next unrepeated hop is NOT ours (or no unrepeated hops), or
 \* the input port does not repeat the frame, or the switch answers it.
@@ -286,7 +322,7 @@ CannotConsumeMore ==
     \/ ~Repeats
     \/ FirstUnrepeated = 0
     \/ FirstUnrepeated > 0 /\ path[FirstUnrepeated].id \notin our_ids
-    \/ Answering
+    \/ Holds
 
 PortIds ==
     {i \in our_ids : id_to_port[i] = input_port}
@@ -302,7 +338,7 @@ CanPreempt ==
     /\ path = heard /\ CannotConsumeMore
     /\ ui
     /\ Repeats
-    /\ ~Answering
+    /\ ~Holds
     /\ ~recent
     /\ preempt # "off"
     /\ PreemptTargets # {}
@@ -326,7 +362,7 @@ CanPassAlias ==
     /\ path = heard /\ CannotConsumeMore
     /\ ui
     /\ Repeats
-    /\ ~Answering
+    /\ ~Holds
     /\ ~recent
     /\ ~CanPreempt
     /\ AliasNext
@@ -337,7 +373,7 @@ PassAlias ==
     /\ (path = heard /\ CannotConsumeMore) \/ Fault = "AliasBeforeExact"
     /\ ui \/ Fault = "RepeatsConnectedByAlias"
     /\ Repeats \/ Fault = "AliasIgnoresTheSetting"
-    /\ ~Answering \/ Fault = "AliasPastUserAccess"
+    /\ ~Holds \/ Fault = "AliasPastUserAccess"
     /\ ~recent \/ Fault = "RepeatsDuplicates"
     /\ preempt_at = 0
     /\ ~CanPreempt \/ Fault = "AliasBeforePreempt"
@@ -350,7 +386,8 @@ PassAlias ==
                      ELSE [path EXCEPT ![at] = Counted(at)]
           /\ n_n_at' = at
     /\ recent' = (Fault # "Forgets" \/ recent)
-    /\ UNCHANGED <<given, last_hop, done, delivered, sent_on, taken, preempt_at>>
+    /\ UNCHANGED <<given, last_hop, done, delivered, sent_on, taken, preempt_at,
+                   rung, linked>>
 
 PassPreempt ==
     /\ ~done
@@ -360,13 +397,14 @@ PassPreempt ==
        \/ /\ Fault = "PreemptsUnasked"
           /\ preempt = "off"
           /\ path = heard /\ CannotConsumeMore /\ ui /\ Repeats
-          /\ ~Answering /\ ~recent /\ PreemptTargets # {}
+          /\ ~Holds /\ ~recent /\ PreemptTargets # {}
     /\ \E j \in PreemptTargets :
           /\ j = PreemptAt \/ Fault = "PreemptsAnyOfOurs"
           /\ path' = Preempted(j)
           /\ preempt_at' = j
     /\ recent' = TRUE
-    /\ UNCHANGED <<given, last_hop, done, delivered, sent_on, taken, n_n_at>>
+    /\ UNCHANGED <<given, last_hop, done, delivered, sent_on, taken, n_n_at,
+                   rung, linked>>
 
 Expire ==
     /\ recent
@@ -382,11 +420,13 @@ Finalize ==
     /\ delivered' = IF Fault = "DeliversIncomplete" THEN Answers ELSE ForUs
     /\ sent_on' = CASE /\ last_hop # NoHop
                        /\ ~ForUs \/ Fault = "SendsWhenForUs"
-                       /\ ~Answering
+                       /\ ~Holds
                          -> RepeatsTo(last_hop)
-                    [] Passed /\ ~ForUs /\ ~Answering -> AliasLeavesBy
+                    [] Passed /\ ~ForUs /\ ~Holds -> AliasLeavesBy
                     [] OTHER -> NoPort
-    /\ taken' = Answering
+    /\ taken' = (Answering /\ ~LinkTakes /\ (~EndpointTakes \/ Fault = "UserAccessFirst"))
+    /\ rung' = Rings
+    /\ linked' = LinkTakes
     /\ UNCHANGED <<given, path, last_hop, n_n_at, recent, preempt_at>>
 
 Next == ConsumeHop \/ PassAlias \/ PassPreempt \/ Expire \/ Finalize
@@ -415,13 +455,19 @@ DeliveredExactly ==
 \* it, and it is neither for us here nor taken as a user's link.
 RetransmittedExactly ==
     done => ((sent_on # NoPort) <=>
-             ((Passed \/ Repeated # {}) /\ ~ForUs /\ ~taken))
+             ((Passed \/ Repeated # {}) /\ ~ForUs /\ ~taken /\ ~rung /\ ~linked))
 
 \* A ROSE switch takes a frame as a user's link exactly when its own hop
 \* is next with an address after it, whatever the input port's digipeat
 \* setting.
 TakenExactly ==
-    done => (taken <=> UserAccess)
+    done => (taken <=> UserAccess /\ ~LinkClaims /\ ~EndpointClaims)
+
+RungExactly ==
+    done => (rung <=> EndpointClaims /\ ~LinkClaims)
+
+LinkedExactly ==
+    done => (linked <=> LinkClaims)
 
 \* A retransmission leaves by the input port's digipeat-to, else by the
 \* port of the last hop repeated, the station that transmits it.
@@ -445,6 +491,8 @@ SafetyInvariant ==
     /\ RetransmittedExactly
     /\ SentByTheLastHop
     /\ TakenExactly
+    /\ RungExactly
+    /\ LinkedExactly
     /\ SentByTheHearingPort
     /\ AliasesRepeatOnlyUI
     /\ PathFits
@@ -481,6 +529,10 @@ DecisionIsFinal ==
 HopsBeforeAnAddressAreNotRepeated ==
     [][~Preempting => \A i \in 1..Len(path) :
          NewlySet(i) /\ path[i].id \in our_ids => ~(rose /\ AddressFollows(i))]_vars
+
+ClaimedHopsAreNotRepeated ==
+    [][~Preempting => \A i \in 1..Len(path) :
+         NewlySet(i) /\ i = FirstUnrepeated => ~(LinkClaims \/ EndpointClaims)]_vars
 
 ExactMatchFirst ==
     [][Passing => path = heard /\ path[n_n_at'].id \notin our_ids]_vars

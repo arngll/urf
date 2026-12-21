@@ -3297,8 +3297,21 @@ delivered nor retransmitted, and no hop of its own is repeated toward an
 address (`HopsBeforeAnAddressAreNotRepeated`), where a switch without
 the rule (`digipeat_no_user_access.cfg`) repeats it.  The switch's
 routing tests check both rules over every three-hop path
-(`routing_properties_of_user_access`).  The code follows the model in
-these steps:
+(`routing_properties_of_user_access`).  With `Endpoints` set
+(`digipeat_endpoint.cfg`) the model also has a client's digipeater
+endpoint listening at one address and a link whose route was last
+repeated by one: the link takes each frame other than a UI frame whose
+next hop is the one its route was last repeated by (`LinkedExactly`),
+the endpoint rings for a connection request whose next hop is its
+address when no link takes it (`RungExactly`), user access takes a frame
+only when neither does (`TakenExactly`), and no hop that the link or the
+endpoint takes is repeated (`ClaimedHopsAreNotRepeated`).  A switch that
+repeats the endpoint's hop (`digipeat_repeats_an_endpoints_hop.cfg`),
+one that lets user access answer first
+(`digipeat_user_access_first.cfg`), one whose endpoint takes any frame
+(`digipeat_rings_any_frame.cfg`) and one whose link takes frames through
+another hop (`digipeat_link_past_its_hop.cfg`) are each found.  The code
+follows the model in these steps:
 
 | Step | Bead | State |
 |------|------|-------|
