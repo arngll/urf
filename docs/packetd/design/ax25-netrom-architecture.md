@@ -2466,8 +2466,15 @@ a repeat from a new piece; Linux trades the loss for the repeat, and
 packetd follows Linux.  This is X.25's limit, not a fault to fix here;
 `rose_call.tla` checks the loss and not the repeat.  The session is
 told of every reset, whichever end began it, with the cause and
-diagnostic of the RESET REQUEST: those the far end gave, or DTE
-originated for one of ours.  Two that cross are one reset.
+diagnostic of the RESET REQUEST: those the far end gave.  One of ours
+for an error of the far end's goes with local procedure error and the
+diagnostic table C.4 gives it, 1 for a P(S) out of sequence or beyond
+the window, 2 for an N(R) that acknowledges nothing sent, 39 for a
+DATA packet too long and 43 for an INTERRUPT CONFIRMATION that
+confirms nothing, and the session is told remote procedure error with
+the same diagnostic, as X.25 tells the distant DTE.  The reset after a
+reject for every resend goes as DTE originated, diagnostic 0.  Two
+that cross are one reset.
 An INTERRUPT that arrives in Data Transfer is confirmed at once and
 its data handed to the session (`Indication::Interrupt`).  The
 session's own interrupt (`interrupt`) goes as an INTERRUPT whether or

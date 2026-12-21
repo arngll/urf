@@ -70,6 +70,10 @@ const PACKET_TOO_LONG: u8 = 39;
 
 const UNAUTHORIZED_INTERRUPT_CONFIRMATION: u8 = 43;
 
+const INVALID_PS: u8 = 1;
+
+const INVALID_PR: u8 = 2;
+
 /// How many frames a call may have unacknowledged at once: one to
 /// seven, the modulus leaving no room for an eighth.
 pub type Window = crate::seq::Window<{ MODULUS - 1 }>;
@@ -674,7 +678,7 @@ impl Call {
     fn on_interrupt_confirmation(&mut self, out: &mut Effects) {
         match std::mem::replace(&mut self.interrupts, Interrupts::NoneOut) {
             Interrupts::NoneOut => {
-                self.reset_for(Cause::LocalProcedure, UNAUTHORIZED_INTERRUPT_CONFIRMATION, out);
+                self.reset_for_error(UNAUTHORIZED_INTERRUPT_CONFIRMATION, out);
             }
             Interrupts::Out { mut waiting } => {
                 if let Some(next) = waiting.pop_front() {
@@ -695,21 +699,25 @@ impl Call {
     ) {
         self.peer_busy = false;
         if data.len() > self.params.paclen.get() && !self.params.long_data_packets {
-            self.reset_for(Cause::LocalProcedure, PACKET_TOO_LONG, out);
+            self.reset_for_error(PACKET_TOO_LONG, out);
         } else if self.window.acknowledge(nr).is_err() {
-            self.reset(out);
-        } else if ns != self.vr {
+            self.reset_for_error(INVALID_PR, out);
+        } else if !self.takes(ns) {
             self.enquiry_response(out);
-            self.reset(out);
+            self.reset_for_error(INVALID_PS, out);
         } else {
             let data = Indication::Data { data: data.clone(), qualified: q, more };
             self.on_next_data(data, out);
         }
     }
 
+    fn takes(&self, ns: Seq<Mod8>) -> bool {
+        ns == self.vr && ns.distance_from(self.vl) < self.params.window.get()
+    }
+
     fn on_flow_control(&mut self, body: &PacketBody, nr: Seq<Mod8>, out: &mut Effects) {
         match self.window.acknowledge(nr) {
-            Err(_) => return self.reset(out),
+            Err(_) => return self.reset_for_error(INVALID_PR, out),
             Ok(0) => {}
             Ok(_) => self.rejects = 0,
         }
@@ -728,7 +736,8 @@ impl Call {
         // since, the far end is not following the
         // sequence at all (ukza-1nl.27).
         if self.rejects >= MODULUS {
-            self.reset(out);
+            out.tell(Indication::Reset { cause: Cause::DteOriginated, diagnostic: 0 });
+            self.reset(Cause::DteOriginated, 0, out);
             return;
         }
         self.rejects += 1;
@@ -859,12 +868,12 @@ impl Call {
 
     /// An N(R) that acknowledges nothing, or an N(S) out of sequence:
     /// RESET REQUEST, T2.
-    fn reset(&mut self, out: &mut Effects) {
-        self.reset_for(Cause::DteOriginated, 0, out);
+    fn reset_for_error(&mut self, diagnostic: u8, out: &mut Effects) {
+        out.tell(Indication::Reset { cause: Cause::RemoteProcedure, diagnostic });
+        self.reset(Cause::LocalProcedure, diagnostic, out);
     }
 
-    fn reset_for(&mut self, cause: Cause, diagnostic: u8, out: &mut Effects) {
-        out.tell(Indication::Reset { cause, diagnostic });
+    fn reset(&mut self, cause: Cause, diagnostic: u8, out: &mut Effects) {
         out.transmit.push(self.packet(PacketBody::ResetRequest { cause, diagnostic }));
         self.requeue();
         self.zero();

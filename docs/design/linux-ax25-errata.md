@@ -189,7 +189,7 @@ reproduced here.
 | R8 | `SIOCRSGFACILITIES` is defined and not implemented | its own header | lsockemud does not answer it either |
 | R9 | ROSE does not answer a CLEAR REQUEST or a CLEAR CONFIRMATION on a channel that has no call | X.25 table C.3 | packetd confirms the CLEAR REQUEST and clears the CLEAR CONFIRMATION with diagnostic 20 |
 | R10 | A CALL REQUEST on a channel that has a call replaces the call | X.25 table C.3 | packetd discards the request and clears the call both ways, diagnostic 23 in data transfer |
-| R11 | A ROSE reset never says why | X.25 table C.4 | packetd sends the same today; diagnostics 1 and 2 are urf-ln5.24.9 |
+| R11 | A ROSE reset never says why | X.25 table C.4 | packetd resets with local procedure error and diagnostic 1 or 2 |
 | R12 | ROSE ignores a packet whose type it does not know, and never sends a DIAGNOSTIC packet | X.25 tables C.1, C.3, C.4 | packetd drops such packets too today; answering them is urf-ln5.24.10 |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, and loses the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
 | L1 | libax25 reads the timers in `/proc/net/ax25` and `/proc/net/nr` as hexadecimal (corrected upstream in September 2026) | the kernel's format | lsockemud writes the files as the kernel did |
@@ -711,10 +711,13 @@ read the cause or the diagnostic of a reset that it receives.
 **On the air.**  Nothing fails.  A reset from a Linux node cannot be
 told from one that a program asked for.
 
-**packetd.**  packetd sends the same two octets today.  Sending
-diagnostic 1 for a P(S) that is out of sequence or beyond the window,
-and 2 for a P(R) that acknowledges nothing, is urf-ln5.24.9, and needs
-no option since Linux ignores both octets.
+**packetd.**  packetd says why.  A reset for a P(S) that is out of
+sequence or beyond the window has the cause local procedure error and
+diagnostic 1, and one for a P(R) that acknowledges nothing it sent has
+diagnostic 2, as table C.4 has them; a P(S) that is the one expected
+but beyond the window is refused, where packetd took it before.  The
+client of the call is told remote procedure error with the same
+diagnostic.  There is no option, since Linux ignores both octets.
 
 **To reproduce.**  Send a Linux program a DATA packet whose P(R)
 acknowledges a packet that the program has not sent.  The RESET REQUEST

@@ -134,7 +134,6 @@ fn cleared_by_a(a: &mut Call, b: &mut Call) {
 }
 
 const CLEARED: Closed = Closed::Local { cause: Cause::DteOriginated, diagnostic: 0 };
-const RESET: Indication = Indication::Reset { cause: Cause::DteOriginated, diagnostic: 0 };
 const INVALID_PS: Indication = Indication::Reset { cause: Cause::RemoteProcedure, diagnostic: 1 };
 const INVALID_PR: Indication = Indication::Reset { cause: Cause::RemoteProcedure, diagnostic: 2 };
 const RESET_FOR_PS: PacketBody =
