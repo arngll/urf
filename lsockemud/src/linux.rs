@@ -34,9 +34,9 @@ const ROSE_FLAGS: i16 = libc::IFF_NOARP as i16;
 const INT: usize = size_of::<libc::c_int>();
 const SOMAXCONN: u32 = 4096;
 
-pub(crate) const AX25_MTU: i32 = 256;
-const NETROM_MTU: i32 = 236;
-const ROSE_MTU: i32 = 249;
+pub(crate) const AX25_MTU: u32 = 256;
+const NETROM_MTU: u32 = 236;
+const ROSE_MTU: u32 = 249;
 
 const MINUTE: u64 = 60;
 
@@ -113,8 +113,11 @@ impl Ifreq {
     }
 
     pub(crate) fn index(&self) -> u32 {
-        let index = [self.0[UNION], self.0[UNION + 1], self.0[UNION + 2], self.0[UNION + 3]];
-        u32::from_ne_bytes(index)
+        u32::from_ne_bytes(self.union_int())
+    }
+
+    pub(crate) fn mtu(&self) -> Result<u32, Errno> {
+        u32::try_from(i32::from_ne_bytes(self.union_int())).map_err(|_| Errno::INVAL)
     }
 
     pub(crate) fn hardware_address(&self) -> Option<Address> {
@@ -155,7 +158,7 @@ impl Ifreq {
         self.written(0, name).written(name.len(), &[0])
     }
 
-    pub(crate) fn with_mtu(self, mtu: i32) -> Self {
+    pub(crate) fn with_mtu(self, mtu: u32) -> Self {
         self.written(UNION, &mtu.to_ne_bytes())
     }
 
@@ -165,6 +168,10 @@ impl Ifreq {
 
     fn with_sockaddr(self, family: libc::sa_family_t, data: &[u8]) -> Self {
         self.written(UNION, &family.to_ne_bytes()).written(SA_DATA, data)
+    }
+
+    fn union_int(&self) -> [u8; INT] {
+        [self.0[UNION], self.0[UNION + 1], self.0[UNION + 2], self.0[UNION + 3]]
     }
 
     fn callsign(&self) -> Option<station::Id> {
@@ -247,7 +254,7 @@ pub(crate) fn flags(link: &Link, state: State) -> i16 {
     }
 }
 
-pub(crate) fn mtu(link: &Link) -> i32 {
+pub(crate) fn mtu(link: &Link) -> u32 {
     match link {
         Link::Ax25 { .. } => AX25_MTU,
         Link::Netrom { .. } => NETROM_MTU,

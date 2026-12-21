@@ -18,10 +18,10 @@ use urf::packet;
 use urf::retry::Backoff;
 
 use crate::files::Files;
-use crate::interfaces::{Interface, Interfaces, Ports};
+use crate::interfaces::{Interface, Interfaces, Mtus, Ports};
 use crate::linux::{self, Ifreq, Ioctl};
 use crate::pair::{Cookie, End, Message, Received};
-use crate::socket::{Host, Socket, Table, failed};
+use crate::socket::{Host, Privilege, Socket, Table, failed, replied};
 
 const BACKLOG: i32 = 64;
 const FIRST_WAIT: Duration = Duration::from_millis(10);
@@ -47,7 +47,8 @@ pub(crate) fn start(
     let (interfaces, users) = (host.interfaces.clone(), host.users.clone());
     let table = Table::start(host);
     let files = Files::start(interfaces.clone(), users, table.clone(), packetd.clone());
-    let service = Service { table: table.clone(), files, interfaces, packetd };
+    let mtus = Arc::new(Mtus::default());
+    let service = Service { table: table.clone(), files, interfaces, mtus, packetd };
     tokio::spawn(service.accept(listener));
     Ok(table)
 }
@@ -90,6 +91,7 @@ struct Service {
     table: Table,
     files: Files,
     interfaces: Arc<Interfaces>,
+    mtus: Arc<Mtus>,
     packetd: watch::Receiver<Option<packet::Handle>>,
 }
 
@@ -149,7 +151,9 @@ impl Service {
                 Ok(file) => Answer::attaching(file),
                 Err(errno) => Answer::failed(errno),
             },
-            Request::Interface { request, argument } => self.interface(request, &argument).await,
+            Request::Interface { request, argument } => {
+                self.interface(request, &argument, uid).await
+            }
             Request::Call(call) => Answer::replied(self.about(call, attached, uid).await),
         }
     }
@@ -168,7 +172,7 @@ impl Service {
         }
     }
 
-    async fn interface(&self, request: u64, argument: &[u8]) -> Answer {
+    async fn interface(&self, request: u64, argument: &[u8], uid: Uid) -> Answer {
         let ioctl = match Ioctl::read(request) {
             Ok(ioctl) => ioctl,
             Err(errno) => return Answer::failed(errno),
@@ -185,12 +189,16 @@ impl Service {
             Ioctl::Flags => given(&ifreq.with_flags(self.flags(interface).await)),
             Ioctl::Index => given(&ifreq.with_index(interface.index.get())),
             Ioctl::Name => given(&ifreq.with_name(&interface.name)),
-            Ioctl::Mtu => given(&ifreq.with_mtu(linux::mtu(&interface.link))),
+            Ioctl::Mtu => given(&ifreq.with_mtu(self.mtus.of(interface))),
             Ioctl::SetHardwareAddress => {
                 restated(ifreq.hardware_address() == Some(interface.link.address()))
             }
             Ioctl::SetFlags => restated(ifreq.flags() == self.flags(interface).await),
-            Ioctl::SetAddress | Ioctl::SetMtu => Answer::failed(Errno::PERM),
+            Ioctl::SetMtu => {
+                let set = self.mtus.set(interface, &ifreq, Privilege::new(uid));
+                Answer::replied(replied(set.map(|()| Vec::new())))
+            }
+            Ioctl::SetAddress => Answer::failed(Errno::PERM),
         }
     }
 

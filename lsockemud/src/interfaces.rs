@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::HashMap;
 use std::fmt;
+use std::sync::{Mutex, PoisonError};
 
+use rustix::io::Errno;
 use urf::types::port;
 
 use crate::config::{self, Address, Link};
-use crate::linux::{Ifreq, Ioctl, State};
+use crate::linux::{self, Ifreq, Ioctl, State};
+use crate::socket::Privilege;
 
 const INDEX_BASE: u32 = 0x4158_0000;
 
@@ -27,6 +31,9 @@ pub(crate) struct Interface {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Interfaces(Vec<Interface>);
+
+#[derive(Debug, Default)]
+pub(crate) struct Mtus(Mutex<HashMap<Index, u32>>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ports {
@@ -96,6 +103,26 @@ impl Interface {
             }
             (Ports::Listed(_), _) => State::Up,
         }
+    }
+}
+
+impl Mtus {
+    pub(crate) fn of(&self, interface: &Interface) -> u32 {
+        let set =
+            self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&interface.index).copied();
+        set.unwrap_or_else(|| linux::mtu(&interface.link))
+    }
+
+    pub(crate) fn set(
+        &self,
+        interface: &Interface,
+        ifreq: &Ifreq,
+        privilege: Privilege,
+    ) -> Result<(), Errno> {
+        privilege.admitted()?;
+        let mtu = ifreq.mtu()?;
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(interface.index, mtu);
+        Ok(())
     }
 }
 

@@ -844,8 +844,24 @@ succeeds when it gives the interface's own type and address, and
 `SIOCSIFFLAGS` when it gives the flags `SIOCGIFFLAGS` answers, which
 is what a program that attaches an interface already there asks;
 any other address, type or flags is `EPERM`, the kernel's answer to a
-caller without `CAP_NET_ADMIN`.  `SIOCSIFMTU` and `SIOCSIFADDR` are
-`EPERM` whatever they give.
+caller without `CAP_NET_ADMIN`.  `SIOCSIFADDR` is `EPERM` whatever it
+gives.
+
+An interface keeps the MTU it was last given, as the kernel's device
+did.  The kernel made a ROSE device with an MTU of 249,
+`ROSE_MAX_PACKET_SIZE` less 2, and set no bounds on it, so `dev_set_mtu`
+took any MTU of 0 or more: `rsattach` sets 128, `fpad` sets 251, and
+each reads back what it set.  `SIOCSIFMTU` from the superuser or
+lsockemud's own user sets the MTU that `SIOCGIFMTU` then gives, a
+negative MTU is `EINVAL`, as `dev_set_mtu` answered, and any other
+caller is `EPERM`.  Each interface starts with the MTU the kernel gave a
+device of its kind, 256 for AX.25, 236 for NET/ROM and 249 for ROSE, and
+keeps what it is given for as long as lsockemud runs.  `serve` alone
+reads and sets the MTUs, and keeps them in one table that its
+connections share.  The MTU of a NET/ROM or ROSE interface changes
+nothing a socket does: lsockemud carries no IP over these interfaces,
+and the kernel's NET/ROM and ROSE sockets did not bound what they sent
+by it.
 
 It serves the files of `/proc/net` listed above in the kernel's
 formats, from packetd's tables: its own sockets and circuits for
@@ -1279,9 +1295,13 @@ family, and is the same code for each.
 * `ROSE_HOLDBACK` is taken and read back and changes nothing.
 * `SIOCSIFHWADDR` and `SIOCSIFFLAGS` on one of lsockemud's interfaces
   succeed only when they restate its type and address or its flags,
-  and change nothing; `SIOCSIFMTU` and `SIOCSIFADDR` are refused, all
-  with `EPERM`.  The kernel let a privileged caller change any of
-  them.
+  and change nothing; anything else they give, and `SIOCSIFADDR`
+  whatever it gives, is `EPERM`.  The kernel let a privileged caller
+  change any of them.
+* An MTU set on an AX.25 interface is read back and bounds nothing: a
+  datagram socket's `sendto` and a packet socket's send are bounded by
+  256 octets, the MTU the kernel gave the device, where the kernel
+  bounded them by the device's MTU as last set.
 * `SIOCRSSL2CALL` succeeds only when it names the callsign packetd's
   identity already gives the station's ROSE node, and then changes
   nothing; any other callsign is refused with `EPERM`.  The kernel let
