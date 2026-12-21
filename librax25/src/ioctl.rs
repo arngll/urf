@@ -50,14 +50,13 @@ pub(crate) unsafe fn interface(fd: c_int, request: c_ulong, argument: *mut c_voi
 }
 
 unsafe fn kernel_change(fd: c_int, request: c_ulong, argument: *mut c_void) -> c_int {
-    let mut named: ifreq = unsafe { mem::zeroed() };
     let given = match unsafe { memory::octets(argument, INTERFACE.takes) } {
         Ok(given) => given,
         Err(errno) => return returned(Err(errno)),
     };
-    let name = &given[..libc::IFNAMSIZ];
-    unsafe { memory::write(name, (&raw mut named).cast()) }.ok();
-    if unsafe { kernel::ioctl(fd, libc::SIOCGIFINDEX, (&raw mut named).cast()) } < 0 {
+    let mut named = [0u8; size_of::<ifreq>()];
+    named[..libc::IFNAMSIZ].copy_from_slice(&given[..libc::IFNAMSIZ]);
+    if unsafe { kernel::ioctl(fd, libc::SIOCGIFINDEX, named.as_mut_ptr().cast()) } < 0 {
         return -1;
     }
     unsafe { kernel::ioctl(fd, request, argument) }
