@@ -2,6 +2,7 @@
 
 use rax25_wire::{Call, Family, Kind, Reply};
 use rustix::io::Errno;
+use rustix::process::Uid;
 use urf::wire::ax25::ClientPid;
 use urf::wire::calls;
 
@@ -253,4 +254,13 @@ fn an_ax25_seqpacket_socket_is_carried_by_the_circuit_task_with_the_ax25_names()
         Table,
     ) -> circuit::Socket<ax25::Seqpacket> = circuit::Socket::new;
     let _: fn(circuit::Accepted<ax25::Seqpacket>) -> Accepted = Accepted::from;
+}
+
+#[test]
+fn the_superuser_and_the_user_lsockemud_runs_as_are_privileged_and_no_one_else() {
+    let own = Uid::from_raw(1000);
+    assert_eq!(Privilege::of(Uid::ROOT, own), Privilege::Privileged);
+    assert_eq!(Privilege::of(own, own), Privilege::Privileged);
+    assert_eq!(Privilege::of(Uid::from_raw(1001), own), Privilege::Unprivileged);
+    assert_eq!(Privilege::of(Uid::ROOT, Uid::ROOT), Privilege::Privileged);
 }

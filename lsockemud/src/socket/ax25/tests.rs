@@ -44,7 +44,7 @@ fn text() -> Seqpacket {
 }
 
 fn decide(socket: &mut Seqpacket, call: Call) -> Decision<Seqpacket> {
-    socket.decide(call, None, &interfaces())
+    socket.decide(call, None, Privilege::Unprivileged, &interfaces())
 }
 
 fn refused(errno: Errno) -> Decision<Seqpacket> {
@@ -193,11 +193,15 @@ fn bind_to_an_address_that_is_no_ports_is_eaddrnotavail() {
 fn bind_holds_the_users_association_and_finds_the_port_by_the_address_given() {
     let interfaces = interfaces();
     let association = Some(id("KZ2X-3"));
-    let decided = text().decide(bind(short(KZ2X_1)), association, &interfaces);
+    let decided =
+        text().decide(bind(short(KZ2X_1)), association, Privilege::Unprivileged, &interfaces);
     assert_eq!(decided, hold("KZ2X-3", On::Port(vhf())));
-    let decided = text().decide(bind(sockaddr_ax25(G4KLX, 1, &[KZ2X_2])), association, &interfaces);
+    let slot = sockaddr_ax25(G4KLX, 1, &[KZ2X_2]);
+    let decided = text().decide(bind(slot), association, Privilege::Unprivileged, &interfaces);
     assert_eq!(decided, hold("KZ2X-3", On::Port(hf())));
-    let decided = text().decide(bind(short(G4KLX)), Some(id("KZ2X-1")), &interfaces);
+    let association = Some(id("KZ2X-1"));
+    let decided =
+        text().decide(bind(short(G4KLX)), association, Privilege::Unprivileged, &interfaces);
     assert_eq!(decided, refused(Errno::ADDRNOTAVAIL));
 }
 
