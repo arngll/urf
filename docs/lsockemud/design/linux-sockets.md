@@ -1607,8 +1607,17 @@ lsockemud has no association for the test's user here, as a node's
 superuser has none: the kernel would have given every socket `fpad`
 binds the associated callsign, its listener for every callsign at
 `rose0`'s address among them.
-`fpad` must still be running after five seconds, and must have written
-nothing to its standard output or standard error.
+`fpad` logs to syslog, so the test preloads, beside librax25, a library
+of its own that writes each `syslog` line to standard error with its
+priority, for the plain calls and the fortified ones alike, and starts
+`fpacwpd` in the foreground with a database in the test's directory,
+since `fpad` keeps asking for its white pages until one answers.  The
+far station then places a user's AX.25 call to a ROSE listener at the
+far node through the node's `L2call` and the far node's six-digit
+address, and hears `fpad`'s two progress lines and its own line echoed;
+`fpad` logs nothing above information, and writes to its standard
+output only what it prints in the foreground.  A second test has the
+user disconnect and requires `fpad` to clear the ROSE call.
 
 ## Order of work
 

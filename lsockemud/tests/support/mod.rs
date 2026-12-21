@@ -156,6 +156,17 @@ pub fn compiled(
     executable
 }
 
+pub fn shared(dir: &Path, library: &str) -> PathBuf {
+    let shared = dir.join(format!("lib{library}.so"));
+    let mut cc = std::process::Command::new("cc");
+    cc.args(["-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC"]);
+    cc.arg("-o").arg(&shared);
+    cc.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/c/{library}.c")));
+    let output = cc.output().expect("cc runs");
+    assert!(output.status.success(), "cc {library}.c: {}", String::from_utf8_lossy(&output.stderr));
+    shared
+}
+
 async fn client(sessions: &str) -> Handle {
     let channel = dial::dial(&sessions.parse().unwrap()).await.unwrap();
     Handle::register(channel).await.unwrap()

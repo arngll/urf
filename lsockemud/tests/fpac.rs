@@ -2,11 +2,18 @@
 
 use std::time::Duration;
 
-use testkit::process::{env_path, spawn_with};
+use testkit::packetd::Packetd;
+use testkit::process::{ChildGuard, env_path, spawn_with};
 use testkit::write_file;
+use urf::types::station;
+use urf::wire::rose;
 
 mod support;
-use support::PATIENCE;
+use support::{Caller, FAR_X121, Listener, NEAR_X121, PATIENCE, x121};
+
+fn id(callsign: &str) -> station::Id {
+    station::Id::try_from(callsign).unwrap()
+}
 
 const FPAC_CONF: &str = "\
 L2call    = KZ2X-8
@@ -43,34 +50,116 @@ DNIC = 3100
 End
 ";
 
-const STARTING: Duration = Duration::from_secs(5);
+const WP_RETRY: Duration = Duration::from_secs(30);
+
+const USER_CALL: [&str; 2] = ["KZ2X-8", "765432"];
+
+struct Node {
+    near: support::Lsockemud,
+    far: Packetd,
+    fpad: ChildGuard,
+    fpacwpd: ChildGuard,
+}
+
+impl Node {
+    fn start() -> Self {
+        let fpac = env_path("FPAC_PREFIX");
+        let near = support::Lsockemud::rose_without_association();
+        let far = support::far_rose_node(&near);
+        let etc_ax25 = near.libax25.join("etc/ax25");
+        write_file(&etc_ax25, "fpac.conf", FPAC_CONF);
+        write_file(&etc_ax25, "fpac.nodes", FPAC_NODES);
+        write_file(&etc_ax25, "fpac.routes", FPAC_ROUTES);
+
+        let syslog = support::shared(&near.dir, "syslog_stderr");
+        let librax25 = support::librax25().join("librax25.so");
+        let preload = format!("{} {}", librax25.display(), syslog.display());
+        let environment = [
+            ("LD_PRELOAD", preload.as_str()),
+            (rax25_wire::SOCKET_VARIABLE, near.socket.to_str().unwrap()),
+        ];
+        let fpad_log = near.dir.join("fpad.log");
+        let fpad = spawn_with(&fpac.join("sbin/fpad"), &["-d"], &fpad_log, &environment);
+        fpad.says("FPAD runs in foreground", PATIENCE);
+        let database = near.dir.join("fpacwp3.dat");
+        let arguments = ["-d", "-f", database.to_str().unwrap()];
+        let fpacwpd_log = near.dir.join("fpacwpd.log");
+        let fpacwpd =
+            spawn_with(&fpac.join("sbin/fpacwpd"), &arguments, &fpacwpd_log, &environment);
+        fpad.says("FPAD opened WP service", WP_RETRY);
+        Self { near, far, fpad, fpacwpd }
+    }
+}
+
+fn not_information(output: &[u8]) -> Vec<String> {
+    let output = String::from_utf8(output.to_vec()).unwrap();
+    let information = |line: &&str| {
+        line.starts_with("syslog fpad <6>: ") || line.starts_with("syslog fpad <7>: ")
+    };
+    output.lines().filter(|line| !information(line)).map(str::to_owned).collect()
+}
 
 #[test]
 #[ignore = "builds libax25 and FPAC: tools/interop.sh"]
-fn fpad_starts_through_lsockemud_and_stays_up() {
-    let fpac = env_path("FPAC_PREFIX");
-    let near = support::Lsockemud::rose_without_association();
-    let _far = support::far_rose_node(&near);
-    let etc_ax25 = near.libax25.join("etc/ax25");
-    write_file(&etc_ax25, "fpac.conf", FPAC_CONF);
-    write_file(&etc_ax25, "fpac.nodes", FPAC_NODES);
-    write_file(&etc_ax25, "fpac.routes", FPAC_ROUTES);
+fn a_user_calls_through_fpad_to_a_station_at_the_far_rose_address() {
+    let Node { near: _near, far, fpad, fpacwpd } = Node::start();
 
-    let librax25 = support::librax25().join("librax25.so");
-    let mut fpad = spawn_with(
-        &fpac.join("sbin/fpad"),
-        &["-d"],
-        &near.dir.join("fpad.log"),
-        &[
-            ("LD_PRELOAD", librax25.to_str().unwrap()),
-            (rax25_wire::SOCKET_VARIABLE, near.socket.to_str().unwrap()),
-        ],
-    );
-    std::thread::sleep(STARTING);
-    assert_eq!(fpad.try_wait(), None, "fpad stopped: {}", fpad.output_so_far());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (far_end, caller) = runtime.block_on(async {
+        let echo = Listener::rose(&far.sessions.url(), "KZ2Y-7", FAR_X121).await;
+        let echoed = tokio::spawn(echo.echo());
+        let mut caller =
+            Caller::call_through_until_answered(&far, "KZ2Y-5", "KZ2Y-7", &USER_CALL).await;
+        assert_eq!(caller.heard().await, &b"*** Connecting KZ2Y-7 @ 3100,765432\r"[..]);
+        assert_eq!(caller.heard().await, &b"*** Connection done\r"[..]);
+        caller.send(b"hello through fpad\r").await;
+        assert_eq!(caller.heard().await, &b"hello through fpad\r"[..]);
+        fpad.sigterm();
+        let far_end = tokio::time::timeout(PATIENCE, echoed).await.expect("the far call ends");
+        (far_end.unwrap(), caller.closed().await)
+    });
+
+    let caller_at_near = rose::Station { address: x121(NEAR_X121), ax25: id("KZ2Y-5") };
+    assert_eq!(far_end.caller.remote, caller_at_near);
+    assert_eq!(far_end.heard, [&b"hello through fpad\r"[..]]);
+    assert_eq!(caller, b"");
+    let output = fpad.wait_exit(PATIENCE);
+    assert_eq!(not_information(&output.stderr), Vec::<String>::new());
+    let foreground = "Configuring routes :\n\
+                      Route 3100765432 -> KZ2Y (vhf)\n\
+                      \n\
+                      FPAD : ROSE address 3100123456 already bound to device rose0\n\
+                      FPAD runs in foreground\n\
+                      FPAD opened WP service\n";
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), foreground);
+    fpacwpd.sigterm();
+    fpacwpd.wait_exit(PATIENCE);
+}
+
+#[test]
+#[ignore = "builds libax25 and FPAC: tools/interop.sh"]
+fn fpad_clears_the_rose_call_when_the_user_disconnects() {
+    let Node { near: _near, far, fpad, fpacwpd } = Node::start();
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let far_end = runtime.block_on(async {
+        let echo = Listener::rose(&far.sessions.url(), "KZ2Y-7", FAR_X121).await;
+        let echoed = tokio::spawn(echo.echo());
+        let mut caller =
+            Caller::call_through_until_answered(&far, "KZ2Y-5", "KZ2Y-7", &USER_CALL).await;
+        assert_eq!(caller.heard().await, &b"*** Connecting KZ2Y-7 @ 3100,765432\r"[..]);
+        assert_eq!(caller.heard().await, &b"*** Connection done\r"[..]);
+        caller.send(b"goodbye\r").await;
+        assert_eq!(caller.heard().await, &b"goodbye\r"[..]);
+        drop(caller);
+        tokio::time::timeout(PATIENCE, echoed).await
+    });
 
     fpad.sigterm();
     let output = fpad.wait_exit(PATIENCE);
-    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "");
+    fpacwpd.sigterm();
+    fpacwpd.wait_exit(PATIENCE);
+    let far_end = far_end.expect("fpad clears the far call").unwrap();
+    assert_eq!(far_end.heard, [&b"goodbye\r"[..]]);
+    assert_eq!(not_information(&output.stderr), Vec::<String>::new());
 }
