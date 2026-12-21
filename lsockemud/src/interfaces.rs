@@ -9,7 +9,7 @@ use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketType, netdevice};
 use urf::types::port;
 
-use crate::config::{self, Address, Link};
+use crate::config::{self, Address, Addressing};
 use crate::linux::{self, Ifreq, Ioctl, State};
 use crate::socket::Privilege;
 
@@ -28,7 +28,7 @@ impl Index {
 pub(crate) struct Interface {
     pub(crate) index: Index,
     pub(crate) name: config::Name,
-    pub(crate) link: Link,
+    pub(crate) addressing: Addressing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +51,7 @@ impl Interfaces {
                 .map(|(interface, index)| Interface {
                     index: Index(index),
                     name: interface.name,
-                    link: interface.link,
+                    addressing: interface.addressing,
                 })
                 .collect(),
         )
@@ -88,11 +88,11 @@ impl Interfaces {
     pub(crate) fn by_port(&self, port: &port::Name) -> Option<&Interface> {
         self.0
             .iter()
-            .find(|interface| matches!(&interface.link, Link::Ax25 { port: on, .. } if on == port))
+            .find(|interface| matches!(&interface.addressing, Addressing::Ax25 { port: on, .. } if on == port))
     }
 
     pub(crate) fn by_address(&self, address: Address) -> Option<&Interface> {
-        self.0.iter().find(|interface| interface.link.address() == address)
+        self.0.iter().find(|interface| interface.addressing.address() == address)
     }
 
     pub(crate) fn shadowed(&self) -> io::Result<Option<&Interface>> {
@@ -110,9 +110,9 @@ impl Interfaces {
 
 impl Interface {
     pub(crate) fn state(&self, ports: &Ports) -> State {
-        match (ports, &self.link) {
+        match (ports, &self.addressing) {
             (Ports::OutOfReach, _) => State::Down,
-            (Ports::Listed(listed), Link::Ax25 { port, .. }) if !listed.contains(port) => {
+            (Ports::Listed(listed), Addressing::Ax25 { port, .. }) if !listed.contains(port) => {
                 State::Down
             }
             (Ports::Listed(_), _) => State::Up,
@@ -124,7 +124,7 @@ impl Mtus {
     pub(crate) fn of(&self, interface: &Interface) -> u32 {
         let set =
             self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&interface.index).copied();
-        set.unwrap_or_else(|| linux::mtu(&interface.link))
+        set.unwrap_or_else(|| linux::mtu(&interface.addressing))
     }
 
     pub(crate) fn set(
@@ -148,7 +148,7 @@ impl fmt::Display for Index {
 
 impl fmt::Display for Interface {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} {}: {}", self.name, self.index, self.link)
+        write!(f, "{} {}: {}", self.name, self.index, self.addressing)
     }
 }
 

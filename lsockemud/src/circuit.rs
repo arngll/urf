@@ -30,7 +30,7 @@ pub(crate) struct Socket<S: Seqpacket> {
     host: Host,
     end: End,
     lease: Option<Lease<S::Protocol>>,
-    link: Link<S>,
+    phase: Phase<S>,
     table: Table,
 }
 
@@ -45,7 +45,7 @@ pub(crate) enum Call<P: Calls> {
     Ringing(Rung<P>),
 }
 
-enum Link<S: Seqpacket> {
+enum Phase<S: Seqpacket> {
     Idle,
     Placing(Placing<S::Protocol>),
     Connected(Carried<S>),
@@ -111,7 +111,7 @@ where
         host: Host,
         table: Table,
     ) -> Self {
-        Self { cookie, state, names, host, end, lease: None, link: Link::Idle, table }
+        Self { cookie, state, names, host, end, lease: None, phase: Phase::Idle, table }
     }
 
     pub(crate) fn accepted(
@@ -123,18 +123,18 @@ where
         table: Table,
     ) -> Self {
         let Accepted { state, call, lease } = accepted;
-        let link = match call {
-            Call::Answered(circuit) => Link::Connected(Carried::new(circuit)),
-            Call::Ringing(rung) => Link::Ringing(rung),
+        let phase = match call {
+            Call::Answered(circuit) => Phase::Connected(Carried::new(circuit)),
+            Call::Ringing(rung) => Phase::Ringing(rung),
         };
-        Self { cookie, state, names, host, end, lease: Some(lease), link, table }
+        Self { cookie, state, names, host, end, lease: Some(lease), phase, table }
     }
 
     pub(crate) async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
         loop {
             let event = tokio::select! {
                 command = commands.recv() => Event::Asked(command),
-                event = self.link.next(&mut self.end, &self.state) => event,
+                event = self.phase.next(&mut self.end, &self.state) => event,
             };
             match event {
                 Event::Asked(Some(command)) => self.command(command).await,
@@ -176,8 +176,8 @@ where
             }
             Controlled::Kill => {
                 let _ = reply.send(ControlReply::Answered(done(Vec::new())));
-                let link = std::mem::replace(&mut self.link, Link::Finished);
-                link.close(self.state.clear()).await;
+                let phase = std::mem::replace(&mut self.phase, Phase::Finished);
+                phase.close(self.state.clear()).await;
                 self.clear_link();
             }
         }
@@ -230,7 +230,7 @@ where
     fn empty_read(&mut self, peeked: bool, entered: Monotonic) -> Reply {
         let replied = self.state.empty_read(entered);
         if !peeked
-            && let Link::Cleared(_) = self.link
+            && let Phase::Cleared(_) = self.phase
             && let Err(why) = self.end.outgoing.try_send(&[], None)
         {
             tracing::debug!("socket {}: sending end of file again: {why}", self.cookie);
@@ -248,25 +248,25 @@ where
         if let Err(why) = self.end.stop_reading() {
             tracing::warn!("socket {}: {why}", self.cookie);
         }
-        self.link = Link::Cleared(EndOfFile::Unsent);
+        self.phase = Phase::Cleared(EndOfFile::Unsent);
     }
 
     async fn closed(self, closed: io::Result<()>) {
         if let Err(why) = closed {
             tracing::debug!("socket {}: {why}", self.cookie);
         }
-        self.link.close(self.state.clear()).await;
+        self.phase.close(self.state.clear()).await;
     }
 
     async fn line(&mut self, neighbors: &NeighborNumbers) -> Option<String> {
-        let circuit = match &self.link {
-            Link::Connected(carried) => Some(&carried.circuit),
-            Link::Idle
-            | Link::Placing(_)
-            | Link::Listening(_)
-            | Link::Ringing(_)
-            | Link::Cleared(_)
-            | Link::Finished => None,
+        let circuit = match &self.phase {
+            Phase::Connected(carried) => Some(&carried.circuit),
+            Phase::Idle
+            | Phase::Placing(_)
+            | Phase::Listening(_)
+            | Phase::Ringing(_)
+            | Phase::Cleared(_)
+            | Phase::Finished => None,
         };
         let status = match circuit {
             Some(circuit) => circuit.status().await.ok(),
@@ -276,13 +276,13 @@ where
     }
 
     fn change(&self, setting: <S::Protocol as calls::Protocol>::Setting) {
-        if let Link::Connected(carried) = &self.link {
+        if let Phase::Connected(carried) = &self.phase {
             carried.writer.change(setting);
         }
     }
 
     async fn carry(&mut self, packet: Bytes) {
-        if let Link::Connected(carried) = &self.link {
+        if let Phase::Connected(carried) = &self.phase {
             carried.writer.reserve().await.send(ToCircuit::Data(packet));
         }
     }
@@ -304,7 +304,7 @@ where
 
     async fn place(&mut self, place: Place<S::Protocol>, waiting: Option<oneshot::Sender<Reply>>) {
         match self.dial(place).await {
-            Ok(dialing) => self.link = Link::Placing(Placing { dialing, waiting }),
+            Ok(dialing) => self.phase = Phase::Placing(Placing { dialing, waiting }),
             Err(errno) => {
                 let outcome = self.state.failed(errno);
                 self.complete_connect(outcome, waiting).await;
@@ -319,15 +319,15 @@ where
     }
 
     async fn connected(&mut self, circuit: Circuit<S::Protocol>) {
-        let waiting = self.link.waiting();
-        self.link = Link::Connected(Carried::new(circuit));
+        let waiting = self.phase.waiting();
+        self.phase = Phase::Connected(Carried::new(circuit));
         let outcome = self.state.connected();
         self.complete_connect(outcome, waiting).await;
     }
 
     async fn failed(&mut self, why: &NotConnected<S::Protocol>) {
-        let waiting = self.link.waiting();
-        self.link = Link::Idle;
+        let waiting = self.phase.waiting();
+        self.phase = Phase::Idle;
         let outcome = self.state.not_connected(why);
         self.complete_connect(outcome, waiting).await;
     }
@@ -344,7 +344,7 @@ where
     }
 
     async fn status(&mut self, asked: S::Status) -> Reply {
-        let Link::Connected(carried) = &self.link else { return failed(Errno::NOTCONN) };
+        let Phase::Connected(carried) = &self.phase else { return failed(Errno::NOTCONN) };
         match carried.circuit.status().await {
             Ok(status) => self.state.circuit_info(asked, &status),
             Err(why) => failed(linux::errno_of(&why)),
@@ -363,19 +363,19 @@ where
 
     async fn answer_ringing(&mut self) {
         let Ringing::Answer(settings) = self.state.ringing() else { return };
-        let Link::Ringing(rung) = &mut self.link else { return };
+        let Phase::Ringing(rung) = &mut self.phase else { return };
         match rung.answer(settings).await {
             Ok(circuit) => self.connected(circuit).await,
             Err(why) => {
                 tracing::debug!("socket {}: answering its call: {why}", self.cookie);
-                self.link = Link::Finished;
+                self.phase = Phase::Finished;
             }
         }
     }
 
     async fn listen(&mut self) {
         if let Some(lease) = &self.lease {
-            self.link = Link::Listening(self.names.listen(lease).await);
+            self.phase = Phase::Listening(self.names.listen(lease).await);
         }
     }
 
@@ -470,7 +470,7 @@ async fn taken<P: Calls>(
     rung.answer(settings).await.map(Call::Answered)
 }
 
-impl<S: Seqpacket> Link<S> {
+impl<S: Seqpacket> Phase<S> {
     async fn next(&mut self, end: &mut End, state: &S) -> Event<S::Protocol> {
         match self {
             Self::Idle | Self::Ringing(_) => Event::Closed(end.incoming.closed().await),

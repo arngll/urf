@@ -5,7 +5,7 @@ use urf::types::station::testing::id;
 use urf::types::{port, rose};
 
 use super::*;
-use crate::config::{Address, Config, Link};
+use crate::config::{Address, Addressing, Config};
 use crate::linux::{Ifreq, Ioctl, State};
 use crate::socket::Privilege;
 use crate::testing::interfaces;
@@ -46,8 +46,8 @@ fn an_interface_is_found_by_its_name() {
     let interfaces = interfaces();
     assert_eq!(names(interfaces.by_name("rose0")), Some(("rose0", 0x4158_0002)));
     assert_eq!(
-        interfaces.by_name("ax0").map(|interface| &interface.link),
-        Some(&Link::Ax25 { port: port::Name::parse("vhf").unwrap(), id: id("KZ2X-1") })
+        interfaces.by_name("ax0").map(|interface| &interface.addressing),
+        Some(&Addressing::Ax25 { port: port::Name::parse("vhf").unwrap(), id: id("KZ2X-1") })
     );
     assert_eq!(names(interfaces.by_name("ax2")), None);
     assert_eq!(names(interfaces.by_name("AX0")), None);

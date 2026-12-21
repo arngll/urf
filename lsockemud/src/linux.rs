@@ -11,7 +11,7 @@ use urf::types::station;
 use urf::wire::calls::Cause;
 use urf::wire::{Bounded, Local};
 
-use crate::config::{self, Address, Link};
+use crate::config::{self, Address, Addressing};
 
 pub(crate) mod ax25;
 pub(crate) mod frame;
@@ -242,11 +242,11 @@ fn ax25_address(id: station::Id) -> [u8; 7] {
     WireId::new(id, false).encode(false)
 }
 
-pub(crate) fn flags(link: &Link, state: State) -> i16 {
-    let own = match link {
-        Link::Ax25 { .. } => KISS_FLAGS,
-        Link::Netrom { .. } => NETROM_FLAGS,
-        Link::Rose { .. } => ROSE_FLAGS,
+pub(crate) fn flags(addressing: &Addressing, state: State) -> i16 {
+    let own = match addressing {
+        Addressing::Ax25 { .. } => KISS_FLAGS,
+        Addressing::Netrom { .. } => NETROM_FLAGS,
+        Addressing::Rose { .. } => ROSE_FLAGS,
     };
     match state {
         State::Up => own | UP_AND_RUNNING,
@@ -254,11 +254,11 @@ pub(crate) fn flags(link: &Link, state: State) -> i16 {
     }
 }
 
-pub(crate) fn mtu(link: &Link) -> u32 {
-    match link {
-        Link::Ax25 { .. } => AX25_MTU,
-        Link::Netrom { .. } => NETROM_MTU,
-        Link::Rose { .. } => ROSE_MTU,
+pub(crate) fn mtu(addressing: &Addressing) -> u32 {
+    match addressing {
+        Addressing::Ax25 { .. } => AX25_MTU,
+        Addressing::Netrom { .. } => NETROM_MTU,
+        Addressing::Rose { .. } => ROSE_MTU,
     }
 }
 

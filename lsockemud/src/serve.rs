@@ -181,13 +181,15 @@ impl Service {
             Err(errno) => return Answer::failed(errno),
         };
         match ioctl {
-            Ioctl::HardwareAddress => given(&ifreq.with_hardware_address(interface.link.address())),
+            Ioctl::HardwareAddress => {
+                given(&ifreq.with_hardware_address(interface.addressing.address()))
+            }
             Ioctl::Flags => given(&ifreq.with_flags(self.flags(interface).await)),
             Ioctl::Index => given(&ifreq.with_index(interface.index.get())),
             Ioctl::Name => given(&ifreq.with_name(&interface.name)),
             Ioctl::Mtu => given(&ifreq.with_mtu(self.mtus.of(interface))),
             Ioctl::SetHardwareAddress => {
-                restated(ifreq.hardware_address() == Some(interface.link.address()))
+                restated(ifreq.hardware_address() == Some(interface.addressing.address()))
             }
             Ioctl::SetFlags => restated(ifreq.flags() == self.flags(interface).await),
             Ioctl::SetMtu => {
@@ -207,7 +209,7 @@ impl Service {
 
     async fn flags(&self, interface: &Interface) -> i16 {
         let state = interface.state(&self.ports().await);
-        linux::flags(&interface.link, state)
+        linux::flags(&interface.addressing, state)
     }
 
     async fn ports(&self) -> Ports {

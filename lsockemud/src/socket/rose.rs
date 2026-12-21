@@ -55,14 +55,14 @@ pub(crate) struct Hold {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Seqpacket {
-    link: Link,
+    binding: Binding,
     options: Options,
     cause: Cause,
     error: Option<Errno>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Link {
+enum Binding {
     Unbound(Unbound),
     Bound(Bound),
 }
@@ -147,7 +147,7 @@ impl names::Protocol for Rose {
 impl Seqpacket {
     pub(crate) fn new() -> Self {
         Self {
-            link: Link::Unbound(Unbound::Unconnected),
+            binding: Binding::Unbound(Unbound::Unconnected),
             options: Options::default(),
             cause: Cause { cause: 0, diagnostic: 0 },
             error: None,
@@ -194,12 +194,12 @@ impl socket::Seqpacket for Seqpacket {
 
     fn bound(&mut self, hold: Hold) -> Reply {
         let stage = Stage::Call(hold.state);
-        self.link = Link::Bound(Bound { sockaddr: hold.sockaddr, stage });
+        self.binding = Binding::Bound(Bound { sockaddr: hold.sockaddr, stage });
         done(Vec::new())
     }
 
     fn connected(&mut self) -> ConnectOutcome {
-        let Link::Bound(bound) = &mut self.link else { return ConnectOutcome::Nothing };
+        let Binding::Bound(bound) = &mut self.binding else { return ConnectOutcome::Nothing };
         match &mut bound.stage {
             Stage::Call(state) => state.connected(),
             Stage::Answering { peer, .. } => {
@@ -211,18 +211,18 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn failed(&mut self, errno: Errno) -> ConnectOutcome {
-        match &mut self.link {
-            Link::Bound(Bound { stage: Stage::Call(state), .. }) => {
+        match &mut self.binding {
+            Binding::Bound(Bound { stage: Stage::Call(state), .. }) => {
                 state.failed(errno, &mut self.error)
             }
-            Link::Bound(_) | Link::Unbound(_) => ConnectOutcome::Nothing,
+            Binding::Bound(_) | Binding::Unbound(_) => ConnectOutcome::Nothing,
         }
     }
 
     fn reading(&self) -> Reading {
-        match &self.link {
-            Link::Bound(Bound { stage: Stage::Call(state), .. }) => state.reading(),
-            Link::Bound(_) | Link::Unbound(_) => Reading::Nothing,
+        match &self.binding {
+            Binding::Bound(Bound { stage: Stage::Call(state), .. }) => state.reading(),
+            Binding::Bound(_) | Binding::Unbound(_) => Reading::Nothing,
         }
     }
 
@@ -254,7 +254,7 @@ impl socket::Seqpacket for Seqpacket {
             Defer::On => Stage::Ringing { peer },
         };
         let mut socket = Self::new();
-        socket.link = Link::Bound(Bound { sockaddr: Sockaddr::name(caller.local), stage });
+        socket.binding = Binding::Bound(Bound { sockaddr: Sockaddr::name(caller.local), stage });
         socket.options = self.options.clone();
         CallDecision::Answer(Box::new(Answer { settings, socket, caller: written }))
     }
@@ -283,7 +283,7 @@ impl socket::Seqpacket for Seqpacket {
         interfaces: &Interfaces,
         neighbors: &NeighborNumbers,
     ) -> Option<String> {
-        let Link::Bound(bound) = &self.link else { return None };
+        let Binding::Bound(bound) = &self.binding else { return None };
         let interface = interfaces.by_address(Address::Rose(bound.sockaddr.address()));
         let option = |name| self.options.get(name).int();
         let through = status.map(|status| &status.established.through);
@@ -318,7 +318,7 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn ended(&mut self, closed: &packet::Closed<Rose>, at: Monotonic) {
-        if let Link::Bound(bound) = &mut self.link {
+        if let Binding::Bound(bound) = &mut self.binding {
             bound.stage = Stage::Call(State::Ended { at });
         }
         if let packet::Closed::Ended(calls::Cause::Protocol(cleared)) = closed {
@@ -328,24 +328,27 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn empty_read(&mut self, entered: Monotonic) -> Reply {
-        match &self.link {
-            Link::Bound(Bound { stage: Stage::Call(state), .. }) => {
+        match &self.binding {
+            Binding::Bound(Bound { stage: Stage::Call(state), .. }) => {
                 state.empty_read(entered, &mut self.error)
             }
-            Link::Bound(Bound {
-                stage: Stage::Ringing { .. } | Stage::Answering { .. }, ..
+            Binding::Bound(Bound {
+                stage: Stage::Ringing { .. } | Stage::Answering { .. },
+                ..
             }) => done(Vec::new()),
-            Link::Unbound(_) => failed(Errno::NOTCONN),
+            Binding::Unbound(_) => failed(Errno::NOTCONN),
         }
     }
 
     fn ringing(&self) -> Ringing<Setting> {
-        match &self.link {
-            Link::Bound(Bound { stage: Stage::Ringing { .. }, .. }) => Ringing::Held,
-            Link::Bound(Bound { stage: Stage::Answering { settings, .. }, .. }) => {
+        match &self.binding {
+            Binding::Bound(Bound { stage: Stage::Ringing { .. }, .. }) => Ringing::Held,
+            Binding::Bound(Bound { stage: Stage::Answering { settings, .. }, .. }) => {
                 Ringing::Answer(settings.clone())
             }
-            Link::Bound(Bound { stage: Stage::Call(_), .. }) | Link::Unbound(_) => Ringing::No,
+            Binding::Bound(Bound { stage: Stage::Call(_), .. }) | Binding::Unbound(_) => {
+                Ringing::No
+            }
         }
     }
 }
@@ -357,7 +360,7 @@ impl Seqpacket {
         association: Option<station::Id>,
         interfaces: &Interfaces,
     ) -> Decision<Self> {
-        let Link::Unbound(unbound) = self.link else { return refuse(Errno::INVAL) };
+        let Binding::Unbound(unbound) = self.binding else { return refuse(Errno::INVAL) };
         let sockaddr = match bound_to(octets, association, interfaces) {
             Ok(sockaddr) => sockaddr,
             Err(errno) => return refuse(errno),
@@ -365,7 +368,7 @@ impl Seqpacket {
         match (Name::of(&sockaddr), unbound) {
             (Name::Address(_), Unbound::Unconnected) => {
                 let stage = Stage::Call(State::Unconnected);
-                self.link = Link::Bound(Bound { sockaddr, stage });
+                self.binding = Binding::Bound(Bound { sockaddr, stage });
                 Decision::Reply(done(Vec::new()))
             }
             (name @ Name::Station(_), Unbound::Unconnected) => {
@@ -404,7 +407,7 @@ impl Seqpacket {
         };
         let mut state = State::Unconnected;
         let decision = state.connecting(peer, place, mode);
-        self.link = Link::Bound(Bound { sockaddr, stage: Stage::Call(state) });
+        self.binding = Binding::Bound(Bound { sockaddr, stage: Stage::Call(state) });
         decision
     }
 
@@ -413,9 +416,9 @@ impl Seqpacket {
         association: Option<station::Id>,
         interfaces: &Interfaces,
     ) -> Result<Sockaddr, Errno> {
-        match &self.link {
-            Link::Bound(bound) => Ok(bound.sockaddr.clone()),
-            Link::Unbound(_) => first(association, interfaces),
+        match &self.binding {
+            Binding::Bound(bound) => Ok(bound.sockaddr.clone()),
+            Binding::Unbound(_) => first(association, interfaces),
         }
     }
 
@@ -430,13 +433,18 @@ impl Seqpacket {
     }
 
     fn restart(&mut self) -> Restart<Self> {
-        match &mut self.link {
-            Link::Bound(Bound { stage: Stage::Call(state), .. }) => state.restart(Errno::ALREADY),
-            Link::Bound(Bound {
-                stage: Stage::Ringing { .. } | Stage::Answering { .. }, ..
+        match &mut self.binding {
+            Binding::Bound(Bound { stage: Stage::Call(state), .. }) => {
+                state.restart(Errno::ALREADY)
+            }
+            Binding::Bound(Bound {
+                stage: Stage::Ringing { .. } | Stage::Answering { .. },
+                ..
             })
-            | Link::Unbound(Unbound::Listening { .. }) => Restart::Answered(refuse(Errno::ISCONN)),
-            Link::Unbound(Unbound::Unconnected) => Restart::Place,
+            | Binding::Unbound(Unbound::Listening { .. }) => {
+                Restart::Answered(refuse(Errno::ISCONN))
+            }
+            Binding::Unbound(Unbound::Unconnected) => Restart::Place,
         }
     }
 
@@ -448,13 +456,13 @@ impl Seqpacket {
     }
 
     fn listen(&mut self, backlog: Backlog) -> Decision<Self> {
-        match &mut self.link {
-            Link::Unbound(unbound @ Unbound::Unconnected) => {
+        match &mut self.binding {
+            Binding::Unbound(unbound @ Unbound::Unconnected) => {
                 *unbound = Unbound::Listening { backlog };
                 Decision::Reply(done(Vec::new()))
             }
-            Link::Unbound(Unbound::Listening { .. }) => refuse(Errno::OPNOTSUPP),
-            Link::Bound(bound) => bound.listen(backlog),
+            Binding::Unbound(Unbound::Listening { .. }) => refuse(Errno::OPNOTSUPP),
+            Binding::Bound(bound) => bound.listen(backlog),
         }
     }
 
@@ -487,7 +495,7 @@ impl Seqpacket {
     }
 
     fn accept(&mut self) -> Decision<Self> {
-        if let Link::Bound(bound) = &mut self.link
+        if let Binding::Bound(bound) = &mut self.binding
             && let Stage::Ringing { peer } = &bound.stage
         {
             let Ok(settings) = self.options.settings() else { return refuse(Errno::INVAL) };
@@ -497,36 +505,36 @@ impl Seqpacket {
     }
 
     fn state(&mut self) -> Option<&mut State> {
-        match &mut self.link {
-            Link::Bound(Bound { stage: Stage::Call(state), .. }) => Some(state),
-            Link::Bound(_) | Link::Unbound(_) => None,
+        match &mut self.binding {
+            Binding::Bound(Bound { stage: Stage::Call(state), .. }) => Some(state),
+            Binding::Bound(_) | Binding::Unbound(_) => None,
         }
     }
 
     fn digipeaters(&self) -> usize {
-        match &self.link {
-            Link::Bound(bound) => bound.sockaddr.digipeaters().len(),
-            Link::Unbound(_) => 0,
+        match &self.binding {
+            Binding::Bound(bound) => bound.sockaddr.digipeaters().len(),
+            Binding::Unbound(_) => 0,
         }
     }
 
     fn listening(&self) -> Option<Backlog> {
-        match &self.link {
-            Link::Bound(Bound { stage: Stage::Call(state), .. }) => state.backlog(),
-            Link::Bound(_) | Link::Unbound(_) => None,
+        match &self.binding {
+            Binding::Bound(Bound { stage: Stage::Call(state), .. }) => state.backlog(),
+            Binding::Bound(_) | Binding::Unbound(_) => None,
         }
     }
 
     fn backlog(&self) -> Option<Backlog> {
-        match &self.link {
-            Link::Unbound(Unbound::Listening { backlog }) => Some(*backlog),
-            Link::Unbound(Unbound::Unconnected) => None,
-            Link::Bound(_) => self.listening(),
+        match &self.binding {
+            Binding::Unbound(Unbound::Listening { backlog }) => Some(*backlog),
+            Binding::Unbound(Unbound::Unconnected) => None,
+            Binding::Bound(_) => self.listening(),
         }
     }
 
     fn peer(&self) -> Option<&Sockaddr> {
-        let Link::Bound(bound) = &self.link else { return None };
+        let Binding::Bound(bound) = &self.binding else { return None };
         match &bound.stage {
             Stage::Call(state) => state.peer(),
             Stage::Ringing { peer } | Stage::Answering { peer, .. } => Some(peer),
@@ -534,16 +542,16 @@ impl Seqpacket {
     }
 
     fn circuit(&self) -> Option<&Sockaddr> {
-        match &self.link {
-            Link::Bound(Bound { stage: Stage::Call(state), .. }) => state.peer(),
-            Link::Bound(_) | Link::Unbound(_) => None,
+        match &self.binding {
+            Binding::Bound(Bound { stage: Stage::Call(state), .. }) => state.peer(),
+            Binding::Bound(_) | Binding::Unbound(_) => None,
         }
     }
 
     fn getsockname(&self) -> Reply {
-        match &self.link {
-            Link::Unbound(_) => done(rose::unbound_name().to_vec()),
-            Link::Bound(bound) => done(bound.sockaddr.write()),
+        match &self.binding {
+            Binding::Unbound(_) => done(rose::unbound_name().to_vec()),
+            Binding::Bound(bound) => done(bound.sockaddr.write()),
         }
     }
 
@@ -699,9 +707,9 @@ fn bound_to(
 }
 
 fn first(association: Option<station::Id>, interfaces: &Interfaces) -> Result<Sockaddr, Errno> {
-    let address = interfaces.iter().find_map(|interface| match &interface.link {
-        config::Link::Rose { address } => Some(*address),
-        config::Link::Ax25 { .. } | config::Link::Netrom { .. } => None,
+    let address = interfaces.iter().find_map(|interface| match &interface.addressing {
+        config::Addressing::Rose { address } => Some(*address),
+        config::Addressing::Ax25 { .. } | config::Addressing::Netrom { .. } => None,
     });
     let address = address.ok_or(Errno::NETUNREACH)?;
     let ax25 = association.ok_or(Errno::INVAL)?;

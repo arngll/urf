@@ -9,7 +9,7 @@ use urf::types::{port, rose};
 use urf::wire::Bounded;
 
 use super::*;
-use crate::config::{self, Address, Link};
+use crate::config::{self, Address, Addressing};
 
 const NAMED_AX0: [u8; 40] = [
     b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -170,11 +170,11 @@ fn a_hardware_address_leaves_the_octets_after_it_as_the_program_gave_them() {
     assert_eq!(written.as_bytes(), expected);
 }
 
-fn links() -> [Link; 3] {
+fn links() -> [Addressing; 3] {
     [
-        Link::Ax25 { port: port::Name::parse("vhf").unwrap(), id: id("KZ2X-1") },
-        Link::Netrom { id: id("KZ2X-2"), alias: None },
-        Link::Rose { address: rose::Address::parse_str("3100123456").unwrap() },
+        Addressing::Ax25 { port: port::Name::parse("vhf").unwrap(), id: id("KZ2X-1") },
+        Addressing::Netrom { id: id("KZ2X-2"), alias: None },
+        Addressing::Rose { address: rose::Address::parse_str("3100123456").unwrap() },
     ]
 }
 

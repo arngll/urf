@@ -7,7 +7,7 @@ use urf::types::{port, station};
 use urf::wire::monitor::{Direction, Frame as Monitored, Observed, Watch, Watched};
 
 use super::{Frames, failed, replied};
-use crate::config::{self, Link};
+use crate::config::{self, Addressing};
 use crate::interfaces::{Index, Interface, Interfaces};
 use crate::linux::packet::{
     self, AF_PACKET, ETH_P_ALL, ETH_P_AX25, Membership, Sockaddr, SockaddrLl, SockaddrPkt,
@@ -79,14 +79,14 @@ impl Type {
 
 impl Device {
     fn of(interface: &Interface) -> Option<Self> {
-        match &interface.link {
-            Link::Ax25 { port, id } => Some(Self {
+        match &interface.addressing {
+            Addressing::Ax25 { port, id } => Some(Self {
                 index: interface.index,
                 name: interface.name.clone(),
                 port: port.clone(),
                 id: *id,
             }),
-            Link::Netrom { .. } | Link::Rose { .. } => None,
+            Addressing::Netrom { .. } | Addressing::Rose { .. } => None,
         }
     }
 

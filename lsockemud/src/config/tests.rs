@@ -67,15 +67,23 @@ fn the_designs_configuration_parses() {
         interfaces: vec![
             Interface {
                 name: name("ax0"),
-                link: Link::Ax25 { port: port::Name::parse("vhf").unwrap(), id: id("KZ2X-1") },
+                addressing: Addressing::Ax25 {
+                    port: port::Name::parse("vhf").unwrap(),
+                    id: id("KZ2X-1"),
+                },
             },
             Interface {
                 name: name("nr0"),
-                link: Link::Netrom { id: id("KZ2X-2"), alias: Some(Alias::new("KZNODE").unwrap()) },
+                addressing: Addressing::Netrom {
+                    id: id("KZ2X-2"),
+                    alias: Some(Alias::new("KZNODE").unwrap()),
+                },
             },
             Interface {
                 name: name("rose0"),
-                link: Link::Rose { address: rose::Address::parse_str("3100123456").unwrap() },
+                addressing: Addressing::Rose {
+                    address: rose::Address::parse_str("3100123456").unwrap(),
+                },
             },
         ],
         users: vec![User { uid: Uid::from_raw(1000), id: id("KZ2X-0") }],
@@ -115,8 +123,8 @@ fn callsigns_and_aliases_fold_to_uppercase() {
     )
     .unwrap();
     assert_eq!(
-        config.interfaces[0].link,
-        Link::Netrom { id: id("KZ2X-2"), alias: Some(Alias::new("KZNODE").unwrap()) }
+        config.interfaces[0].addressing,
+        Addressing::Netrom { id: id("KZ2X-2"), alias: Some(Alias::new("KZNODE").unwrap()) }
     );
     assert_eq!(config.users[0].id, id("KZ2X"));
 }
@@ -124,7 +132,10 @@ fn callsigns_and_aliases_fold_to_uppercase() {
 #[test]
 fn a_netrom_interface_may_go_without_an_alias() {
     let config = parse(&netrom("nr0", "KZ2X-2")).unwrap();
-    assert_eq!(config.interfaces[0].link, Link::Netrom { id: id("KZ2X-2"), alias: None });
+    assert_eq!(
+        config.interfaces[0].addressing,
+        Addressing::Netrom { id: id("KZ2X-2"), alias: None }
+    );
 }
 
 #[test]
@@ -260,10 +271,10 @@ fn a_user_reads_as_it_is_configured() {
 fn a_link_says_its_family_and_address() {
     let config = Config::parse(DESIGN).unwrap();
     let links: Vec<String> =
-        config.interfaces.iter().map(|interface| interface.link.to_string()).collect();
+        config.interfaces.iter().map(|interface| interface.addressing.to_string()).collect();
     assert_eq!(links, ["ax25 KZ2X-1 on vhf", "netrom KZ2X-2 alias KZNODE", "rose 3100123456"]);
     let bare = parse(&netrom("nr0", "KZ2X-2")).unwrap();
-    assert_eq!(bare.interfaces[0].link.to_string(), "netrom KZ2X-2");
+    assert_eq!(bare.interfaces[0].addressing.to_string(), "netrom KZ2X-2");
 }
 
 fn configuration_like() -> impl Strategy<Value = String> {

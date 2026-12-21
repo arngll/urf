@@ -51,13 +51,13 @@ pub(crate) struct Hold {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Seqpacket {
-    link: Link,
+    binding: Binding,
     options: Options,
     error: Option<Errno>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Link {
+enum Binding {
     Unbound(Unbound),
     Bound(Bound),
 }
@@ -82,9 +82,9 @@ struct Options(BTreeMap<SockoptName, Sockopt>);
 
 impl Name {
     fn of(interface: &Interface) -> Option<Self> {
-        match &interface.link {
-            config::Link::Netrom { id, alias } => Some(Self { address: *id, alias: *alias }),
-            config::Link::Ax25 { .. } | config::Link::Rose { .. } => None,
+        match &interface.addressing {
+            config::Addressing::Netrom { id, alias } => Some(Self { address: *id, alias: *alias }),
+            config::Addressing::Ax25 { .. } | config::Addressing::Rose { .. } => None,
         }
     }
 
@@ -127,7 +127,11 @@ impl names::Protocol for Netrom {
 
 impl Seqpacket {
     pub(crate) fn new() -> Self {
-        Self { link: Link::Unbound(Unbound::Unconnected), options: Options::default(), error: None }
+        Self {
+            binding: Binding::Unbound(Unbound::Unconnected),
+            options: Options::default(),
+            error: None,
+        }
     }
 }
 
@@ -171,22 +175,22 @@ impl socket::Seqpacket for Seqpacket {
 
     fn bound(&mut self, hold: Hold) -> Reply {
         let state = State::Listening { backlog: hold.backlog };
-        self.link = Link::Bound(Bound { address: hold.name.address, user: hold.user, state });
+        self.binding = Binding::Bound(Bound { address: hold.name.address, user: hold.user, state });
         done(Vec::new())
     }
 
     fn connected(&mut self) -> ConnectOutcome {
-        let Link::Bound(bound) = &mut self.link else { return ConnectOutcome::Nothing };
+        let Binding::Bound(bound) = &mut self.binding else { return ConnectOutcome::Nothing };
         bound.state.connected()
     }
 
     fn failed(&mut self, errno: Errno) -> ConnectOutcome {
-        let Link::Bound(bound) = &mut self.link else { return ConnectOutcome::Nothing };
+        let Binding::Bound(bound) = &mut self.binding else { return ConnectOutcome::Nothing };
         bound.state.failed(errno, &mut self.error)
     }
 
     fn reading(&self) -> Reading {
-        let Link::Bound(bound) = &self.link else { return Reading::Nothing };
+        let Binding::Bound(bound) = &self.binding else { return Reading::Nothing };
         bound.state.reading()
     }
 
@@ -203,7 +207,8 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn decide_call(&self, caller: &Caller, waiting: u32, _: &Interfaces) -> CallDecision<Self> {
-        let Link::Bound(Bound { address, state: State::Listening { backlog }, .. }) = self.link
+        let Binding::Bound(Bound { address, state: State::Listening { backlog }, .. }) =
+            self.binding
         else {
             return CallDecision::Refuse;
         };
@@ -211,7 +216,7 @@ impl socket::Seqpacket for Seqpacket {
         let Ok(settings) = self.options.settings() else { return CallDecision::Refuse };
         let state = State::Connected { peer: caller.remote.node };
         let socket = Self {
-            link: Link::Bound(Bound { address, user: caller.remote.user, state }),
+            binding: Binding::Bound(Bound { address, user: caller.remote.user, state }),
             options: self.options.clone(),
             error: None,
         };
@@ -232,16 +237,16 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn ended(&mut self, closed: &packet::Closed<Netrom>, at: Monotonic) {
-        if let Link::Bound(bound) = &mut self.link {
+        if let Binding::Bound(bound) = &mut self.binding {
             bound.state = State::Ended { at };
         }
         self.error = linux::pending_error(closed, |ended| netrom::ended(*ended));
     }
 
     fn empty_read(&mut self, entered: Monotonic) -> Reply {
-        match &self.link {
-            Link::Bound(bound) => bound.state.empty_read(entered, &mut self.error),
-            Link::Unbound(_) => failed(Errno::NOTCONN),
+        match &self.binding {
+            Binding::Bound(bound) => bound.state.empty_read(entered, &mut self.error),
+            Binding::Unbound(_) => failed(Errno::NOTCONN),
         }
     }
 
@@ -252,7 +257,7 @@ impl socket::Seqpacket for Seqpacket {
         interfaces: &Interfaces,
         _: &NeighborNumbers,
     ) -> Option<String> {
-        let Link::Bound(bound) = &self.link else { return None };
+        let Binding::Bound(bound) = &self.binding else { return None };
         let interface = interfaces.by_address(Address::Netrom(bound.address));
         let option = |name| self.options.get(name).int();
         let socket = NetromSocket {
@@ -281,14 +286,14 @@ impl Seqpacket {
         privilege: Privilege,
         interfaces: &Interfaces,
     ) -> Decision<Self> {
-        let Link::Unbound(unbound) = self.link else { return refuse(Errno::INVAL) };
+        let Binding::Unbound(unbound) = self.binding else { return refuse(Errno::INVAL) };
         let bound = match bound_to(octets, association, privilege, interfaces) {
             Ok(bound) => bound,
             Err(errno) => return refuse(errno),
         };
         match unbound {
             Unbound::Unconnected => {
-                self.link = Link::Bound(bound);
+                self.binding = Binding::Bound(bound);
                 Decision::Reply(done(Vec::new()))
             }
             Unbound::Listening { backlog } => Decision::HoldAndListen(Hold {
@@ -313,9 +318,9 @@ impl Seqpacket {
             Ok(called) => called,
             Err(errno) => return refuse(errno),
         };
-        let bound = match self.link {
-            Link::Bound(bound) => Ok(bound),
-            Link::Unbound(_) => first(association, interfaces),
+        let bound = match self.binding {
+            Binding::Bound(bound) => Ok(bound),
+            Binding::Unbound(_) => first(association, interfaces),
         };
         let mut bound = match bound {
             Ok(bound) => bound,
@@ -325,31 +330,31 @@ impl Seqpacket {
         let dial = Dial { destination: Called::Node(called), ssid: None, through: None, options };
         let place = Place { from: Name::at(bound.user, interfaces), dial };
         let decision = bound.state.connecting(called, place, mode);
-        self.link = Link::Bound(bound);
+        self.binding = Binding::Bound(bound);
         decision
     }
 
     fn restart(&mut self) -> Restart<Self> {
-        match &mut self.link {
-            Link::Bound(bound) => bound.state.restart(Errno::ALREADY),
-            Link::Unbound(Unbound::Listening { .. }) => Restart::Answered(refuse(Errno::ISCONN)),
-            Link::Unbound(Unbound::Unconnected) => Restart::Place,
+        match &mut self.binding {
+            Binding::Bound(bound) => bound.state.restart(Errno::ALREADY),
+            Binding::Unbound(Unbound::Listening { .. }) => Restart::Answered(refuse(Errno::ISCONN)),
+            Binding::Unbound(Unbound::Unconnected) => Restart::Place,
         }
     }
 
     fn filled(&mut self, count: u32) -> Decision<Self> {
-        let Link::Bound(bound) = &mut self.link else { return refuse(Errno::INVAL) };
+        let Binding::Bound(bound) = &mut self.binding else { return refuse(Errno::INVAL) };
         bound.state.filled(count)
     }
 
     fn listen(&mut self, backlog: Backlog, interfaces: &Interfaces) -> Decision<Self> {
-        let bound = match &mut self.link {
-            Link::Unbound(unbound @ Unbound::Unconnected) => {
+        let bound = match &mut self.binding {
+            Binding::Unbound(unbound @ Unbound::Unconnected) => {
                 *unbound = Unbound::Listening { backlog };
                 return Decision::Reply(done(Vec::new()));
             }
-            Link::Unbound(Unbound::Listening { .. }) => return refuse(Errno::OPNOTSUPP),
-            Link::Bound(bound) => bound,
+            Binding::Unbound(Unbound::Listening { .. }) => return refuse(Errno::OPNOTSUPP),
+            Binding::Bound(bound) => bound,
         };
         match bound.state {
             State::Unconnected => {
@@ -366,22 +371,22 @@ impl Seqpacket {
     }
 
     fn backlog(&self) -> Option<Backlog> {
-        match &self.link {
-            Link::Unbound(Unbound::Listening { backlog }) => Some(*backlog),
-            Link::Unbound(Unbound::Unconnected) => None,
-            Link::Bound(bound) => bound.state.backlog(),
+        match &self.binding {
+            Binding::Unbound(Unbound::Listening { backlog }) => Some(*backlog),
+            Binding::Unbound(Unbound::Unconnected) => None,
+            Binding::Bound(bound) => bound.state.backlog(),
         }
     }
 
     fn peer(&self) -> Option<Sockaddr> {
-        let Link::Bound(bound) = &self.link else { return None };
+        let Binding::Bound(bound) = &self.binding else { return None };
         bound.state.peer().map(|node| Sockaddr::peer(bound.user, *node))
     }
 
     fn getsockname(&self) -> Reply {
-        match &self.link {
-            Link::Unbound(_) => done(netrom::unbound_name().to_vec()),
-            Link::Bound(bound) => done(Sockaddr::name(bound.address).write()),
+        match &self.binding {
+            Binding::Unbound(_) => done(netrom::unbound_name().to_vec()),
+            Binding::Bound(bound) => done(Sockaddr::name(bound.address).write()),
         }
     }
 

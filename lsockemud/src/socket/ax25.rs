@@ -95,7 +95,7 @@ pub(crate) struct Seqpacket {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ControlBlock<S> {
     port: On,
-    link: Link<S>,
+    binding: Binding<S>,
     options: Options,
     pidincl: Pidincl,
     iamdigi: Iamdigi,
@@ -109,7 +109,7 @@ struct Options {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Link<S> {
+enum Binding<S> {
     Unbound,
     Bound { address: station::Id, state: S },
 }
@@ -145,11 +145,11 @@ struct Peer {
 
 impl Port {
     fn of(interface: &Interface) -> Option<Self> {
-        match &interface.link {
-            config::Link::Ax25 { port, id } => {
+        match &interface.addressing {
+            config::Addressing::Ax25 { port, id } => {
                 Some(Self { interface: interface.name.clone(), name: port.clone(), id: *id })
             }
-            config::Link::Netrom { .. } | config::Link::Rose { .. } => None,
+            config::Addressing::Netrom { .. } | config::Addressing::Rose { .. } => None,
         }
     }
 }
@@ -265,21 +265,21 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn connected(&mut self) -> ConnectOutcome {
-        let Link::Bound { state, .. } = &mut self.block.link else {
+        let Binding::Bound { state, .. } = &mut self.block.binding else {
             return ConnectOutcome::Nothing;
         };
         state.connected()
     }
 
     fn failed(&mut self, errno: Errno) -> ConnectOutcome {
-        let Link::Bound { state, .. } = &mut self.block.link else {
+        let Binding::Bound { state, .. } = &mut self.block.binding else {
             return ConnectOutcome::Nothing;
         };
         state.failed(errno, &mut self.error)
     }
 
     fn reading(&self) -> Reading {
-        let Link::Bound { state, .. } = &self.block.link else { return Reading::Nothing };
+        let Binding::Bound { state, .. } = &self.block.binding else { return Reading::Nothing };
         state.reading()
     }
 
@@ -344,7 +344,7 @@ impl socket::Seqpacket for Seqpacket {
         _: &Interfaces,
         _: &NeighborNumbers,
     ) -> Option<String> {
-        let Link::Bound { address, state } = &self.block.link else { return None };
+        let Binding::Bound { address, state } = &self.block.binding else { return None };
         let info = match status {
             Some(status) => self.connected_info(status),
             None => Info::new(&self.block.options.values, self.data_link()),
@@ -358,9 +358,9 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn empty_read(&mut self, entered: Monotonic) -> Reply {
-        match &self.block.link {
-            Link::Bound { state, .. } => state.empty_read(entered, &mut self.error),
-            Link::Unbound => failed(Errno::NOTCONN),
+        match &self.block.binding {
+            Binding::Bound { state, .. } => state.empty_read(entered, &mut self.error),
+            Binding::Unbound => failed(Errno::NOTCONN),
         }
     }
 
@@ -384,7 +384,7 @@ impl socket::Seqpacket for Seqpacket {
 
 impl Seqpacket {
     fn end(&mut self, at: Monotonic, pending: Option<Errno>) {
-        if let Link::Bound { state, .. } = &mut self.block.link {
+        if let Binding::Bound { state, .. } = &mut self.block.binding {
             *state = State::Ended { at };
         }
         self.error = pending;
@@ -407,8 +407,8 @@ impl Seqpacket {
             Ok(given) => given,
             Err(errno) => return refuse(errno),
         };
-        let ControlBlock { port, link, options, iamdigi, .. } = &mut self.block;
-        let Link::Bound { address, state } = link else { return refuse(Errno::INVAL) };
+        let ControlBlock { port, binding, options, iamdigi, .. } = &mut self.block;
+        let Binding::Bound { address, state } = binding else { return refuse(Errno::INVAL) };
         if let Restart::Answered(decision) = state.restart(Errno::INPROGRESS) {
             return decision;
         }
@@ -424,13 +424,15 @@ impl Seqpacket {
     }
 
     fn filled(&mut self, count: u32) -> Decision<Self> {
-        let Link::Bound { state, .. } = &mut self.block.link else { return refuse(Errno::INVAL) };
+        let Binding::Bound { state, .. } = &mut self.block.binding else {
+            return refuse(Errno::INVAL);
+        };
         state.filled(count)
     }
 
     fn listen(&mut self, backlog: Backlog) -> Decision<Self> {
-        let ControlBlock { port, link, iamdigi, .. } = &mut self.block;
-        let Link::Bound { address, state } = link else {
+        let ControlBlock { port, binding, iamdigi, .. } = &mut self.block;
+        let Binding::Bound { address, state } = binding else {
             return refuse(Errno::OPNOTSUPP);
         };
         match state {
@@ -454,14 +456,14 @@ impl Seqpacket {
     }
 
     fn backlog(&self) -> Option<Backlog> {
-        match &self.block.link {
-            Link::Bound { state, .. } => state.backlog(),
-            Link::Unbound => None,
+        match &self.block.binding {
+            Binding::Bound { state, .. } => state.backlog(),
+            Binding::Unbound => None,
         }
     }
 
     fn peer_of(&self, caller: &Caller) -> Option<Peer> {
-        let Link::Bound { address, .. } = &self.block.link else { return None };
+        let Binding::Bound { address, .. } = &self.block.binding else { return None };
         match self.role {
             Role::Station => {
                 Some(Peer { destination: caller.remote, via: caller.via.clone(), repeated: 0 })
@@ -477,7 +479,7 @@ impl Seqpacket {
     fn accepted(&self, called: station::Id, peer: Peer, port: Port) -> Self {
         let block = ControlBlock {
             port: On::Port(port),
-            link: Link::Bound { address: called, state: State::Connected { peer } },
+            binding: Binding::Bound { address: called, state: State::Connected { peer } },
             options: self.block.options.clone(),
             pidincl: self.block.pidincl,
             iamdigi: self.block.iamdigi,
@@ -510,12 +512,12 @@ impl Seqpacket {
     }
 
     fn data_link(&self) -> DataLink {
-        match &self.block.link {
-            Link::Bound { state: State::Established { .. } | State::Connected { .. }, .. } => {
-                DataLink::Connected
-            }
-            Link::Bound { state: State::Connecting { .. }, .. } => DataLink::AwaitingConnection,
-            Link::Unbound | Link::Bound { .. } => DataLink::Disconnected,
+        match &self.block.binding {
+            Binding::Bound {
+                state: State::Established { .. } | State::Connected { .. }, ..
+            } => DataLink::Connected,
+            Binding::Bound { state: State::Connecting { .. }, .. } => DataLink::AwaitingConnection,
+            Binding::Unbound | Binding::Bound { .. } => DataLink::Disconnected,
         }
     }
 
@@ -540,9 +542,9 @@ impl Seqpacket {
     }
 
     fn peer(&self) -> Option<&Peer> {
-        match &self.block.link {
-            Link::Bound { state, .. } => state.peer(),
-            Link::Unbound => None,
+        match &self.block.binding {
+            Binding::Bound { state, .. } => state.peer(),
+            Binding::Unbound => None,
         }
     }
 
@@ -617,7 +619,7 @@ impl<S> ControlBlock<S> {
     fn new() -> Self {
         Self {
             port: On::EveryPort,
-            link: Link::Unbound,
+            binding: Binding::Unbound,
             options: Options::default(),
             pidincl: Pidincl::default(),
             iamdigi: Iamdigi::default(),
@@ -631,7 +633,7 @@ impl<S> ControlBlock<S> {
         interfaces: &Interfaces,
     ) -> Result<Hold, Errno> {
         let given = Sockaddr::read(octets)?;
-        let Link::Unbound = self.link else { return Err(Errno::INVAL) };
+        let Binding::Unbound = self.binding else { return Err(Errno::INVAL) };
         let on = match &self.port {
             On::Port(port) => On::Port(port.clone()),
             On::EveryPort => found(&given, interfaces)?,
@@ -644,11 +646,13 @@ impl<S> ControlBlock<S> {
             self.options = Options::default();
         }
         self.port = hold.on;
-        self.link = Link::Bound { address: hold.address, state };
+        self.binding = Binding::Bound { address: hold.address, state };
     }
 
     fn sending(&self, length: usize) -> Result<Sending<'_, S>, Errno> {
-        let Link::Bound { address, state } = &self.link else { return Err(Errno::ADDRNOTAVAIL) };
+        let Binding::Bound { address, state } = &self.binding else {
+            return Err(Errno::ADDRNOTAVAIL);
+        };
         let On::Port(port) = &self.port else { return Err(Errno::NETUNREACH) };
         if length > AX25_MTU as usize {
             return Err(Errno::MSGSIZE);
@@ -694,9 +698,9 @@ impl<S> ControlBlock<S> {
             On::Port(port) => Slot::Address(port.id),
             On::EveryPort => Slot::Null,
         };
-        let name = match &self.link {
-            Link::Unbound => ax25::unbound_name(port),
-            Link::Bound { address, .. } => Sockaddr::name(*address, port).write(),
+        let name = match &self.binding {
+            Binding::Unbound => ax25::unbound_name(port),
+            Binding::Bound { address, .. } => Sockaddr::name(*address, port).write(),
         };
         done(name.to_vec())
     }
@@ -737,7 +741,7 @@ impl<S> ControlBlock<S> {
     }
 
     fn bind_to_device(&mut self, device: &Device, interfaces: &Interfaces) -> Result<(), Errno> {
-        let Link::Unbound = self.link else { return Err(Errno::ADDRNOTAVAIL) };
+        let Binding::Unbound = self.binding else { return Err(Errno::ADDRNOTAVAIL) };
         let port = port_named(device, interfaces).ok_or(Errno::NODEV)?;
         if let On::Port(current) = &self.port
             && *current == port
@@ -795,7 +799,7 @@ impl<S> ControlBlock<S> {
 impl ControlBlock<State> {
     fn holds(&self, control: &Control) -> bool {
         let On::Port(port) = &self.port else { return false };
-        let Link::Bound { address, state } = &self.link else { return false };
+        let Binding::Bound { address, state } = &self.binding else { return false };
         let Some(peer) = state.peer() else { return false };
         port.id == control.port
             && *address == control.source

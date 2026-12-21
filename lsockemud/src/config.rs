@@ -25,11 +25,11 @@ pub(crate) struct Config {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Interface {
     pub(crate) name: Name,
-    pub(crate) link: Link,
+    pub(crate) addressing: Addressing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Link {
+pub(crate) enum Addressing {
     Ax25 { port: port::Name, id: station::Id },
     Netrom { id: station::Id, alias: Option<Alias> },
     Rose { address: rose::Address },
@@ -110,8 +110,8 @@ fn admit(interfaces: &[Interface], interface: &Interface) -> Result<(), Invalid>
     if interfaces.iter().any(|known| known.name == *name) {
         return Err(invalid("interface", name, "named twice"));
     }
-    let address = interface.link.address();
-    match interfaces.iter().find(|known| known.link.address() == address) {
+    let address = interface.addressing.address();
+    match interfaces.iter().find(|known| known.addressing.address() == address) {
         Some(known) => {
             Err(invalid("interface", name, format!("has the address of {}", known.name)))
         }
@@ -144,18 +144,18 @@ impl Interface {
         let empty = KdlDocument::new();
         let block = node.children().unwrap_or(&empty);
         let blocks = ["ax25", "netrom", "rose"].map(|key| kdl_children(block, key));
-        let link = match blocks {
-            [Some(ax25), None, None] => Link::ax25(ax25).map_err(|e| e.under("ax25")),
-            [None, Some(netrom), None] => Link::netrom(netrom).map_err(|e| e.under("netrom")),
-            [None, None, Some(rose)] => Link::rose(rose).map_err(|e| e.under("rose")),
+        let addressing = match blocks {
+            [Some(ax25), None, None] => Addressing::ax25(ax25).map_err(|e| e.under("ax25")),
+            [None, Some(netrom), None] => Addressing::netrom(netrom).map_err(|e| e.under("netrom")),
+            [None, None, Some(rose)] => Addressing::rose(rose).map_err(|e| e.under("rose")),
             [None, None, None] => return Err(invalid("interface", &name, "names no family").into()),
             _ => return Err(invalid("interface", &name, "names more than one family").into()),
         };
-        Ok(Self { name, link: link.map_err(|e| e.under("interface"))? })
+        Ok(Self { name, addressing: addressing.map_err(|e| e.under("interface"))? })
     }
 }
 
-impl Link {
+impl Addressing {
     pub(crate) fn address(&self) -> Address {
         match self {
             Self::Ax25 { id, .. } => Address::Ax25(*id),
@@ -211,7 +211,7 @@ impl User {
     }
 }
 
-impl fmt::Display for Link {
+impl fmt::Display for Addressing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Ax25 { port, id } => write!(f, "ax25 {id} on {port}"),

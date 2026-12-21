@@ -9,7 +9,7 @@ use urf::wire::ax25::{ClientPid, Received, Send, SendRaw};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::{
-    ControlBlock, Hold, Identity, Link, On, Peer, Port, Sending, administered, sending_flags,
+    Binding, ControlBlock, Hold, Identity, On, Peer, Port, Sending, administered, sending_flags,
 };
 use crate::config;
 use crate::interfaces::Interfaces;
@@ -115,7 +115,7 @@ impl Datagram {
     }
 
     pub(crate) fn line(&self, cookie: Cookie) -> Option<String> {
-        let Link::Bound { address, state: peer } = &self.block.link else { return None };
+        let Binding::Bound { address, state: peer } = &self.block.binding else { return None };
         let info = Info::new(&self.block.options.values, DataLink::Disconnected);
         Some(self.block.line(cookie, *address, peer.as_ref(), info, None))
     }
@@ -189,11 +189,13 @@ impl Datagram {
 
     fn connect(&mut self, octets: &[u8]) -> Result<(), Errno> {
         let given = SockaddrOctets::read(octets)?;
-        if let Link::Bound { state, .. } = &mut self.block.link {
+        if let Binding::Bound { state, .. } = &mut self.block.binding {
             *state = None;
         }
         let peer = Peer::of(&given.sockaddr()?)?;
-        let Link::Bound { state, .. } = &mut self.block.link else { return Err(Errno::INVAL) };
+        let Binding::Bound { state, .. } = &mut self.block.binding else {
+            return Err(Errno::INVAL);
+        };
         let On::Port(_) = self.block.port else { return Err(Errno::HOSTUNREACH) };
         *state = Some(peer);
         Ok(())
@@ -222,9 +224,9 @@ impl Datagram {
     }
 
     fn peer(&self) -> Option<&Peer> {
-        match &self.block.link {
-            Link::Bound { state: Some(peer), .. } => Some(peer),
-            Link::Unbound | Link::Bound { state: None, .. } => None,
+        match &self.block.binding {
+            Binding::Bound { state: Some(peer), .. } => Some(peer),
+            Binding::Unbound | Binding::Bound { state: None, .. } => None,
         }
     }
 
@@ -280,10 +282,12 @@ fn unconnected(port: &Port, source: station::Id, peer: Peer, pid: u8, info: Byte
 
 fn mine(packet: &Received, interfaces: &Interfaces) -> bool {
     packet.destination == station::Id::QST
-        || interfaces.iter().any(|interface| match &interface.link {
-            config::Link::Ax25 { port, id } => *port == packet.port && *id == packet.destination,
-            config::Link::Netrom { id, .. } => *id == packet.destination,
-            config::Link::Rose { .. } => false,
+        || interfaces.iter().any(|interface| match &interface.addressing {
+            config::Addressing::Ax25 { port, id } => {
+                *port == packet.port && *id == packet.destination
+            }
+            config::Addressing::Netrom { id, .. } => *id == packet.destination,
+            config::Addressing::Rose { .. } => false,
         })
 }
 
