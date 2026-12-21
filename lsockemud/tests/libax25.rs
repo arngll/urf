@@ -108,3 +108,35 @@ fn libax25_loads_the_rsports_port_whose_rose_interface_lsockemud_serves_up_from_
     );
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
 }
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25s_address_functions_work_in_a_program_linked_with_librax25() {
+    let near = support::Lsockemud::start();
+
+    let output = ran(&near, "addresses");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "ax25_aton=72\n\
+         ax25_aton call=KZ2Y-7\n\
+         ax25_aton ndigis=2\n\
+         ax25_aton digipeater 0=RELAY\n\
+         ax25_aton digipeater 1=WIDE2-1\n\
+         ax25_aton_arglist=72\n\
+         ax25_aton_arglist call=KZ2Y-7\n\
+         ax25_aton_arglist ndigis=1\n\
+         ax25_aton_arglist digipeater 0=RELAY\n\
+         ax25_aton_entry=0\n\
+         ax25_aton_entry call=KZ2Y-15\n\
+         ax25_ntoa=KZ2Y-7\n\
+         ax25_cmp=2\n\
+         ax25_validate=1\n\
+         rose_aton=0\n\
+         rose_aton address=3100123456\n\
+         rose_ntoa=3100765432\n\
+         rose_cmp=1\n\
+         strupr=KZ2Y-7\n\
+         strlwr=kz2y-7\n"
+    );
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+}
