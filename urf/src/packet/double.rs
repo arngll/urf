@@ -466,20 +466,28 @@ impl Recorded {
         !to.is_some_and(|to| self.unroutable.contains(&to))
     }
 
-    fn add_neighbor(&mut self, asked: v1::NeighborAddRequest) -> Result<(), Status> {
+    fn add_neighbor(
+        &mut self,
+        asked: v1::NeighborAddRequest,
+    ) -> Result<v1::NeighborAddReply, Status> {
         self.neighbors_added.push(asked.clone());
-        let neighbor: Neighbor = asked
-            .neighbor
-            .ok_or_else(|| Status::invalid_argument("neighbor"))?
-            .try_into()
-            .map_err(|_| Status::invalid_argument("neighbor"))?;
+        let configured = v1::NeighborStatus {
+            neighbor: asked.neighbor,
+            configured: true,
+            ..v1::NeighborStatus::default()
+        };
+        let configured: NeighborStatus =
+            configured.try_into().map_err(|_| Status::invalid_argument("neighbor"))?;
         let neighbors = self.neighbors.get_or_insert_default();
-        neighbors.retain(|status| !same_neighbor(&status.neighbor, &neighbor));
-        neighbors.push(configured_status(neighbor));
-        Ok(())
+        neighbors.retain(|status| !same_neighbor(&status.neighbor, &configured.neighbor));
+        neighbors.push(configured);
+        Ok(v1::NeighborAddReply {})
     }
 
-    fn remove_neighbor(&mut self, asked: v1::NeighborRemoveRequest) -> Result<(), Status> {
+    fn remove_neighbor(
+        &mut self,
+        asked: v1::NeighborRemoveRequest,
+    ) -> Result<v1::NeighborRemoveReply, Status> {
         self.neighbors_removed.push(asked.clone());
         let removed =
             NeighborRemove::try_from(asked).map_err(|_| Status::invalid_argument("neighbor"))?;
@@ -494,10 +502,20 @@ impl Recorded {
             let refusal = "no such neighbor";
             return Err(crate::wire::status::refused(v1::ErrorReason::NeighborNotFound, refusal));
         }
-        Ok(())
+        Ok(v1::NeighborRemoveReply {})
     }
 
-    fn add_route(&mut self, asked: v1::RouteAddRequest) -> Result<(), Status> {
+    fn neighbor_stat(
+        &mut self,
+        _: v1::NeighborStatRequest,
+    ) -> Result<v1::NeighborStatReply, Status> {
+        let neighbors =
+            self.neighbors.clone().ok_or_else(|| Status::unimplemented("neighbor_stat"))?;
+        let neighbors = neighbors.into_iter().map(Into::into).collect();
+        Ok(v1::NeighborStatReply { neighbors })
+    }
+
+    fn add_route(&mut self, asked: v1::RouteAddRequest) -> Result<v1::RouteAddReply, Status> {
         self.routes_added.push(asked.clone());
         let route = asked.rose.ok_or_else(|| Status::invalid_argument("rose"))?;
         let route = route.try_into().map_err(|_| Status::invalid_argument("rose"))?;
@@ -505,10 +523,13 @@ impl Recorded {
         if !routes.rose.contains(&route) {
             routes.rose.push(route);
         }
-        Ok(())
+        Ok(v1::RouteAddReply {})
     }
 
-    fn remove_route(&mut self, asked: v1::RouteRemoveRequest) -> Result<(), Status> {
+    fn remove_route(
+        &mut self,
+        asked: v1::RouteRemoveRequest,
+    ) -> Result<v1::RouteRemoveReply, Status> {
         self.routes_removed.push(asked.clone());
         let RouteRemove::Rose(route) =
             RouteRemove::try_from(asked).map_err(|_| Status::invalid_argument("route"))?
@@ -522,27 +543,17 @@ impl Recorded {
             let refusal = "no such route";
             return Err(crate::wire::status::refused(v1::ErrorReason::RouteNotFound, refusal));
         }
-        Ok(())
+        Ok(v1::RouteRemoveReply {})
+    }
+
+    fn route_stat(&mut self, _: v1::RouteStatRequest) -> Result<v1::RouteStatReply, Status> {
+        let routes = self.routes.clone().ok_or_else(|| Status::unimplemented("route_stat"))?;
+        Ok(routes.into())
     }
 }
 
 fn same_neighbor(listed: &Neighbor, neighbor: &Neighbor) -> bool {
     listed.port == neighbor.port && listed.address == neighbor.address
-}
-
-fn configured_status(neighbor: Neighbor) -> NeighborStatus {
-    NeighborStatus {
-        neighbor,
-        configured: true,
-        heard_in: None,
-        last_heard: None,
-        frames_sent: 0,
-        frames_received: 0,
-        bytes_sent: 0,
-        bytes_received: 0,
-        conditions: None,
-        quality: None,
-    }
 }
 
 impl Recorder {
@@ -1062,6 +1073,16 @@ impl Double {
         Ok(Response::new(self.recorder("circuit_stat")?.circuit_stat(asked)?))
     }
 
+    fn answer_from_recording<A, T>(
+        &self,
+        what: &'static str,
+        asked: A,
+        answer: fn(&mut Recorded, A) -> Result<T, Status>,
+    ) -> Result<Response<T>, Status> {
+        let recorder = self.recorder(what)?;
+        answer(&mut recorder.recorded(), asked).map(Response::new)
+    }
+
     fn configured(&self) -> Result<Response<v1::ConfigurationReply>, Status> {
         let identity =
             self.recording.as_ref().and_then(|recorder| recorder.recorded().identity.clone());
@@ -1200,51 +1221,46 @@ impl Station for Double {
         &self,
         request: Request<v1::NeighborAddRequest>,
     ) -> Result<Response<v1::NeighborAddReply>, Status> {
-        self.recorder("neighbor_add")?.recorded().add_neighbor(request.into_inner())?;
-        Ok(Response::new(v1::NeighborAddReply {}))
+        self.answer_from_recording("neighbor_add", request.into_inner(), Recorded::add_neighbor)
     }
 
     async fn neighbor_remove(
         &self,
         request: Request<v1::NeighborRemoveRequest>,
     ) -> Result<Response<v1::NeighborRemoveReply>, Status> {
-        self.recorder("neighbor_remove")?.recorded().remove_neighbor(request.into_inner())?;
-        Ok(Response::new(v1::NeighborRemoveReply {}))
+        self.answer_from_recording(
+            "neighbor_remove",
+            request.into_inner(),
+            Recorded::remove_neighbor,
+        )
     }
 
     async fn neighbor_stat(
         &self,
-        _: Request<v1::NeighborStatRequest>,
+        request: Request<v1::NeighborStatRequest>,
     ) -> Result<Response<v1::NeighborStatReply>, Status> {
-        let given =
-            self.recording.as_ref().and_then(|recorder| recorder.recorded().neighbors.clone());
-        let neighbors = given.ok_or_else(|| self.refuses("neighbor_stat"))?;
-        let neighbors = neighbors.into_iter().map(Into::into).collect();
-        Ok(Response::new(v1::NeighborStatReply { neighbors }))
+        self.answer_from_recording("neighbor_stat", request.into_inner(), Recorded::neighbor_stat)
     }
 
     async fn route_add(
         &self,
         request: Request<v1::RouteAddRequest>,
     ) -> Result<Response<v1::RouteAddReply>, Status> {
-        self.recorder("route_add")?.recorded().add_route(request.into_inner())?;
-        Ok(Response::new(v1::RouteAddReply {}))
+        self.answer_from_recording("route_add", request.into_inner(), Recorded::add_route)
     }
 
     async fn route_remove(
         &self,
         request: Request<v1::RouteRemoveRequest>,
     ) -> Result<Response<v1::RouteRemoveReply>, Status> {
-        self.recorder("route_remove")?.recorded().remove_route(request.into_inner())?;
-        Ok(Response::new(v1::RouteRemoveReply {}))
+        self.answer_from_recording("route_remove", request.into_inner(), Recorded::remove_route)
     }
 
     async fn route_stat(
         &self,
-        _: Request<v1::RouteStatRequest>,
+        request: Request<v1::RouteStatRequest>,
     ) -> Result<Response<v1::RouteStatReply>, Status> {
-        let given = self.recording.as_ref().and_then(|recorder| recorder.recorded().routes.clone());
-        Ok(Response::new(given.ok_or_else(|| self.refuses("route_stat"))?.into()))
+        self.answer_from_recording("route_stat", request.into_inner(), Recorded::route_stat)
     }
 
     async fn info(&self, _: Request<v1::InfoRequest>) -> Result<Response<v1::InfoReply>, Status> {
