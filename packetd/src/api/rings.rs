@@ -514,21 +514,21 @@ impl Rings for Rose {
         _settings: &[rose::Setting],
         link: impl Fn(Beneath) -> Link,
     ) -> rose::Established {
-        let (lci, through) = match up {
-            session::Established::Rose { lci, through } => {
+        let (lci, through, largest_packet) = match up {
+            session::Established::Rose { lci, through, largest_packet } => {
                 let link = link(Beneath::Neighbor(*through));
                 let through = ax25::NeighborLinked { neighbor: through.id, link };
-                (u32::from(lci.value()), through)
+                (u32::from(lci.value()), through, *largest_packet)
             }
             session::Established::Ax25(_)
             | session::Established::Netrom { .. }
-            | session::Established::Loopback => (0, caller.through.clone()),
+            | session::Established::Loopback => (0, caller.through.clone(), LARGEST_PACKET),
         };
         rose::Established {
             remote: caller.remote,
             local: caller.local,
             lci,
-            largest_packet: LARGEST_PACKET,
+            largest_packet,
             through,
         }
     }

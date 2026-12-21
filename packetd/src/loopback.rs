@@ -38,7 +38,7 @@ use crate::session::{
 };
 use crate::switch::LinkKey;
 
-type Paclen = Bounded<1, 65_535>;
+type Paclen = Bounded<1, LARGEST_PACKET>;
 
 const LONGEST: Paclen = Paclen::new(LARGEST_PACKET).unwrap();
 
@@ -65,7 +65,11 @@ macro_rules! loops {
             }
 
             fn paclen(&self) -> Option<Paclen> {
-                if let Self::Paclen(paclen) = self { Some(*paclen) } else { None }
+                if let Self::Paclen(paclen) = self {
+                    Paclen::new(paclen.get().min(LARGEST_PACKET))
+                } else {
+                    None
+                }
             }
 
             fn idles(idle: Option<Duration>) -> Self {
@@ -73,7 +77,7 @@ macro_rules! loops {
             }
 
             fn cuts(paclen: Paclen) -> Self {
-                Self::Paclen(paclen)
+                Self::Paclen(paclen.into())
             }
         }
     )*};
@@ -255,7 +259,7 @@ impl End {
             self.used = Instant::now();
         }
         if let Some(paclen) = setting.paclen() {
-            self.paclen = paclen.min(LONGEST);
+            self.paclen = paclen;
         }
     }
 

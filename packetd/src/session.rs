@@ -175,7 +175,7 @@ pub(crate) enum Progress {
 pub(crate) enum Established {
     Ax25(Effective),
     Netrom { window: NonZeroU8, through: Option<Via<port::Num>> },
-    Rose { lci: Lci, through: Via<port::Num> },
+    Rose { lci: Lci, through: Via<port::Num>, largest_packet: u32 },
     Loopback,
 }
 

@@ -1251,6 +1251,18 @@ where the call failed.  Causes and diagnostics are numbers from ISO 8208,
 not enums, and a client shows or acts on them as that standard defines
 them.  A reset reports its cause and diagnostic too.  T1, T2 and T3 are
 from one second to one hour, and the idle timeout at most a day.
+Paclen is from 1 to 32,639 octets, the largest packet a ROSE circuit
+carries, and is the most of a packet that one DATA packet carries: a
+packet no longer than paclen goes in one DATA packet without the M bit,
+and a longer one in several of paclen, all but the last marked M, which
+the far end puts back together if it reassembles and otherwise receives
+as separate packets.  A circuit whose client gives no paclen has the
+provider's.  Paclen has no part in what is received: a DATA packet of
+any length is delivered as one packet, and a run of them marked M as
+the one packet they make.  Where the link to the neighbor cannot carry
+a DATA packet as long as paclen, the paclen in force is the longest it
+can carry, and a circuit set up with a longer one reports that as its
+largest packet.
 
 **ARNGLL.**  ARNGLL has endpoints, unconnected packets and the
 monitor, and no calls.  The monitor decodes data frames, whether sent

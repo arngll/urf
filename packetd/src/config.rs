@@ -5,7 +5,7 @@
 //! to enums.
 
 use std::collections::BTreeMap;
-use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
 use protocol::ax25::state::Mod8Window;
@@ -1032,7 +1032,7 @@ fn port_named(
 /// The `rose` block: `address`, `route "<prefix>" via="CALL" port=N`
 /// lines (the mask is the prefix's digits unless `mask=` says), the
 /// call's timers in seconds (`t1`, `t2`, `t3`, `hold-back`, `idle`)
-/// and `window`, `max-calls`, `out-of-order`, `coverage` and
+/// and `window`, `paclen`, `max-calls`, `out-of-order`, `coverage` and
 /// `user-port`.
 fn parse_rose(
     doc: &kdl::KdlDocument,
@@ -1077,7 +1077,7 @@ fn parse_out_of_order(children: &kdl::KdlDocument) -> Result<Duration, Invalid> 
     Err(invalid("out-of-order", format!("{}s", period.as_secs()), "expected 60 to 600 seconds"))
 }
 
-/// The ROSE timers and window: the defaults, with whatever the
+/// The ROSE timers, window and paclen: the defaults, with whatever the
 /// operator set.
 fn parse_rose_params(
     children: &kdl::KdlDocument,
@@ -1096,10 +1096,24 @@ fn parse_rose_params(
     if let Some(idle) = kdl_duration(children, "idle")? {
         params.idle = (!idle.is_zero()).then_some(idle);
     }
+    parse_rose_sizes(children, params)
+}
+
+fn parse_rose_sizes(
+    children: &kdl::KdlDocument,
+    mut params: protocol::rose::state::Params,
+) -> Result<protocol::rose::state::Params, Invalid> {
     if let Some(window) = kdl_bounded(children, "window", "an integer from 1 to 7", |n| {
         u8::try_from(n).ok().and_then(protocol::rose::state::Window::new)
     })? {
         params.window = window;
+    }
+    let longest = urf::wire::LARGEST_PACKET;
+    let range = format!("an integer from 1 to {longest}");
+    if let Some(paclen) = kdl_bounded(children, "paclen", &range, |n| {
+        usize::try_from(n).ok().filter(|_| n <= i128::from(longest)).and_then(NonZeroUsize::new)
+    })? {
+        params.paclen = paclen;
     }
     Ok(params)
 }

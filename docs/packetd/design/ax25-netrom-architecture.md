@@ -1426,13 +1426,15 @@ decompress or negotiation to gate.
 
 AX.25 v2.2 Section 6.6.  Splits payloads larger than N1
 (`max_info_len`) into multiple I-frames with a 2-byte segment
-header, and reassembles them at the receiver.  Text and packetd's
-own layer 3 are segmented only when both sides are v2.2; on a v2.0
-link they go in plain pieces of N1, since a v2.0 text peer has no
-reassembler.  A circuit under a PID a client lists is segmented on
-any link, as IP's implementations segment every PID but text
-whatever the version: the kernel's `ax25_output`, LinBPQ's
-`Send_AX_Connected` and JNOS2's `segmenter` alike.  What arrives in
+header, and reassembles them at the receiver.  Text is segmented
+only when both sides are v2.2; on a v2.0 link it goes in plain
+pieces of N1, since a v2.0 text peer has no reassembler.  packetd's
+own layer 3, NET/ROM and ROSE, and a circuit under a PID a client
+lists are segmented on any link, as IP's implementations segment
+every PID but text whatever the version: the kernel's `ax25_output`,
+LinBPQ's `Send_AX_Connected` and JNOS2's `segmenter` alike.  A piece
+of a layer 3 packet under its own PID would be read as a packet of its
+own.  What arrives in
 segments is reassembled on any link.
 
 **Wire format (Figure 6.2):**
@@ -2425,7 +2427,27 @@ Linux's: T1 200 s, T2 and T3
 bytes, which with the three of the packet header fills an information
 field of 256.  What the session writes goes in one DATA packet when it is
 no longer than paclen, and otherwise in several, all but the last with
-the M bit set, as Linux cuts it when built with `M_BIT`.
+the M bit set, as Linux cuts it when built with `M_BIT`.  A call's
+paclen is the client's, longer or shorter than the default, or the
+`rose` block's when the client sets none; one as long as the messages a
+call carries sends each as one DATA packet with no M bit, as Linux
+built without `M_BIT` sends every write.  A DATA packet longer than the
+link's N1 goes down it in AX.25 segments, on a v2.0 link as on a v2.2
+one, since the link segments everything layer 3 writes.  What arrives
+does not depend on paclen: a DATA packet of any length, M bit or not,
+is taken, and the pieces of one marked M are put back together, up to
+the largest packet, 32,639 bytes.
+
+A DATA packet can be no longer than 128 segments carry at the N1 of
+the neighbor's port (`ax25::segment::SegmentSession::largest_unit`),
+and its data three bytes less than that: 32,636 bytes at an N1 of 256.
+When a call is
+accepted with a paclen longer than that, it reports that as its largest
+packet, so a longer write is refused as too long, and its paclen is
+brought down to it; with a paclen no longer, it reports the largest
+packet, and cuts what is longer at paclen.  A paclen set later goes no
+higher than what the link carries.  A call switched through passes its
+packets on as they came.
 
 The session's goodbye is `goodbye`, not `clear`, and it waits: the
 CLEAR REQUEST goes when the far end has acknowledged everything the
@@ -3182,7 +3204,11 @@ one, `--to-call` naming the callsign called there.
 
 **Config.**  The `rose` block holds the call's timers in seconds,
 `t1`, `t2`, `t3`, `hold-back`, `idle` (0 for none) and `window` (1 to
-7), Linux's defaults when unset; `max-calls`, the calls a neighbor's
+7), Linux's defaults when unset; `paclen`, the paclen of a call whose
+client sets none, placed, answered or made for a user through the
+switch (1 to 32,639, 253 when unset; a node whose neighbors are Linux
+nodes sets it as long as the messages its calls carry, so each goes as
+one packet); `max-calls`, the calls a neighbor's
 link holds (1 to 4095, 4095 when unset); and `out-of-order`, how long
 a neighbor that cannot be reached is passed over, 60 to 600 seconds
 and 120 when unset, Linux's `link_fail_timeout` bounds and default;
@@ -3322,6 +3348,7 @@ route.
 
 ```kdl
 rose {
+    paclen 1024             // a message up to 1024 bytes goes as one DATA packet
     max-calls 50            // calls per neighbor, 1 to 4095; Linux held 50
     out-of-order 120        // seconds a neighbor that cannot be reached is passed over
     user-port "vhf"         // where calls no listener takes reach their users
@@ -4871,8 +4898,9 @@ backed off, it goes no higher than ten minutes or the T1 asked for,
 whichever is longer.  Paclen is never more than the node's own, which is
 what one frame carries.
 
-On a ROSE call, T1, T2, T3 and the idle timeout replace the node's own,
-and paclen is never more than the node's.  An `Answer` gives them as the
+On a ROSE call, T1, T2, T3, the idle timeout and paclen replace the
+node's own, paclen as long as the largest packet but no longer than one
+DATA packet the link to the neighbor carries.  An `Answer` gives them as the
 call is accepted, so T1, which times a CALL REQUEST, has nothing left to
 do there.  The digipeaters a ROSE call names are for the switch at the
 called address to reach the station through.  They go in the CALL REQUEST
@@ -4895,7 +4923,8 @@ turn, by the thread that runs the circuit, and so follows the data
 written before it.  The answer is the value then in effect.  A window
 bounds what we have out and goes no higher than the one agreed; lowered
 below what is out, it waits for acknowledgments.  Paclen goes no higher
-than N1, or than the node's own, and T2 no higher than T1.  A protocol
+than N1, or than the node's own, ROSE's than one DATA packet the
+neighbor's link carries, and T2 no higher than T1.  A protocol
 timer already running runs out as it was started, and the new value times
 the next.  The idle timeout is the exception: it runs from the change.  A
 link that carries NET/ROM or ROSE beside a client's text has one window

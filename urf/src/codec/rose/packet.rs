@@ -24,6 +24,7 @@ use urf_protocol::seq::Seq;
 
 // Wire constants (from Linux kernel include/net/rose.h).
 const ADDR_LEN: usize = 5;
+pub const DATA_HEADER: usize = 3;
 /// The address-lengths byte of a CALL REQUEST: two ten-digit addresses.
 const ADDR_LENGTHS: u8 = 0xAA;
 

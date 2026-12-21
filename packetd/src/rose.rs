@@ -37,6 +37,7 @@ use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use protocol::ax25::segment::SegmentSession;
 use protocol::netrom::routing::Via;
 use protocol::rose::access;
 use protocol::rose::neighbor::{MaxCalls, Neighbor};
@@ -44,7 +45,7 @@ use protocol::rose::route::Routes;
 use protocol::rose::state::{self, Call, Closed, Indication};
 use tracing::{debug, info, warn};
 use urf::codec::rose::facility::{Facilities, Failed, Party};
-use urf::codec::rose::packet::{Cause, Lci, Packet, PacketBody};
+use urf::codec::rose::packet::{Cause, DATA_HEADER, Lci, Packet, PacketBody};
 use urf::types::rose::Address;
 use urf::types::station;
 use urf::wire::Settings;
@@ -53,7 +54,7 @@ use urf::wire::rose::{Dial, OptionName, Setting, Station, UserData};
 use crate::listener::{Incoming, NotTaken};
 use crate::neighbor::{Linked, Links};
 use crate::port;
-use crate::served::{self, Picked, Piece, Serving};
+use crate::served::{self, LARGEST_PACKET, Picked, Piece, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
 use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
@@ -431,7 +432,8 @@ impl Rose {
             c.run_as(params);
             c.accept()
         });
-        self.deliver(key, up(key));
+        let up = self.up(key);
+        self.deliver(key, up);
         Some(session)
     }
 }
@@ -503,11 +505,8 @@ impl served::Thread for Rose {
 impl Rose {
     fn tune(&mut self, key: CallKey, tuning: session::Tuning<Setting>) {
         if let (Some(served), session::Ask::Set(setting)) = (self.calls.get(&key), &tuning.ask) {
-            let mut params = served.call.params();
-            if let Setting::Paclen(_) = setting {
-                params.paclen = self.params.paclen;
-            }
-            let params = tuned(params, std::slice::from_ref(setting));
+            let mut params = tuned(served.call.params(), std::slice::from_ref(setting));
+            params.paclen = params.paclen.min(self.carried(key.0));
             self.drive(key, |c| c.retune(params));
         }
         let name = tuning.ask.name();
@@ -1019,7 +1018,8 @@ impl Rose {
         );
         self.apply(key, effects);
         if !held {
-            self.deliver(key, up(key));
+            let up = self.up(key);
+            self.deliver(key, up);
         }
     }
 
@@ -1281,7 +1281,8 @@ impl Rose {
             match (unanswered, refused) {
                 (Unanswered::Call(key), None) => {
                     self.drive(key, Call::accept);
-                    self.deliver(key, up(key));
+                    let up = self.up(key);
+                    self.deliver(key, up);
                 }
                 (Unanswered::Call(key), Some(cause)) => self.drive(key, |c| c.clear(cause, 0)),
                 (Unanswered::Here(held), None) => drop(held.answer()),
@@ -1476,10 +1477,34 @@ impl Rose {
         }
     }
 
+    fn up(&mut self, key: CallKey) -> Received {
+        let (through, lci) = key;
+        let carried = self.carried(through);
+        let asked = self.calls.get(&key).map(|served| served.call.params());
+        let largest_packet = match asked {
+            Some(params) if params.paclen > carried => {
+                self.drive(key, |c| c.retune(state::Params { paclen: carried, ..params }));
+                u32::try_from(carried.get()).unwrap_or(LARGEST_PACKET)
+            }
+            Some(_) | None => LARGEST_PACKET,
+        };
+        Received::Connected(Established::Rose { lci, through, largest_packet })
+    }
+
+    fn carried(&self, via: Via<port::Num>) -> NonZeroUsize {
+        let longest = LARGEST_PACKET as usize;
+        let carried = self.switch.mac(via.port).map_or(longest, |mac| {
+            let unit = SegmentSession::largest_unit(mac.default_params().max_info_len());
+            unit.saturating_sub(DATA_HEADER).min(longest)
+        });
+        NonZeroUsize::new(carried).unwrap_or(NonZeroUsize::MIN)
+    }
+
     /// The call at `key` is up: its session is told.
     fn call_up(&mut self, key: CallKey) {
         info!(neighbor = %key.0.id, lci = %key.1, "ROSE: call up");
-        self.deliver(key, up(key));
+        let up = self.up(key);
+        self.deliver(key, up);
     }
 
     /// The call at `key` has ended, `why`, and its session is told
@@ -1685,7 +1710,7 @@ fn tuned(mut params: state::Params, settings: &[Setting]) -> state::Params {
             Setting::Idle(idle) => params.idle = idle,
             Setting::Paclen(paclen) => {
                 let paclen = usize::try_from(paclen.get()).ok().and_then(NonZeroUsize::new);
-                params.paclen = paclen.map_or(params.paclen, |paclen| paclen.min(params.paclen));
+                params.paclen = paclen.unwrap_or(params.paclen);
             }
         }
     }
@@ -1713,10 +1738,6 @@ fn sending(call: &Call) -> Sending {
         unsent: call.unsent(),
         unacknowledged: call.outstanding(),
     }
-}
-
-fn up((through, lci): CallKey) -> Received {
-    Received::Connected(Established::Rose { lci, through })
 }
 
 /// Whether a refusal for `cause` before CALL ACCEPTED sends the call to

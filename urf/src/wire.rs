@@ -23,6 +23,8 @@ use packet_api::v1;
 use crate::types::station::Id;
 use crate::types::{port, time};
 
+pub const LARGEST_PACKET: u32 = 32_639;
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{field}: {why}")]
 pub struct Malformed {
@@ -117,6 +119,12 @@ impl<const LEAST: u32, const MOST: u32> Bounded<LEAST, MOST> {
 impl<const LEAST: u32, const MOST: u32> From<Bounded<LEAST, MOST>> for u32 {
     fn from(n: Bounded<LEAST, MOST>) -> Self {
         n.0
+    }
+}
+
+impl From<Bounded<1, LARGEST_PACKET>> for Bounded<1, 65_535> {
+    fn from(n: Bounded<1, LARGEST_PACKET>) -> Self {
+        Self(n.0)
     }
 }
 

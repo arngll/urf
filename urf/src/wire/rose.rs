@@ -8,8 +8,8 @@ use packet_api::v1;
 
 use super::ax25::{NeighborLinked, off_when_zero};
 use super::{
-    Bounded, Malformed, Settings, Via, duration, octet, optional, port_name, reasons, required,
-    required_pair, span,
+    Bounded, LARGEST_PACKET, Malformed, Settings, Via, duration, octet, optional, port_name,
+    reasons, required, required_pair, span,
 };
 use crate::types::rose::{Address, Digit};
 use crate::types::{port, station};
@@ -225,7 +225,7 @@ pub enum Setting {
     T2(Duration),
     T3(Duration),
     Idle(Option<Duration>),
-    Paclen(Bounded<1, 65_535>),
+    Paclen(Bounded<1, LARGEST_PACKET>),
 }
 
 impl super::Setting for Setting {

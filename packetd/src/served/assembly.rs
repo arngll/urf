@@ -5,7 +5,7 @@ use urf_protocol::ax25::Pid;
 
 use crate::session::{Loss, Received};
 
-pub(crate) const LARGEST_PACKET: u32 = 32_639;
+pub(crate) use urf::wire::LARGEST_PACKET;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Piece {
