@@ -9,6 +9,9 @@ description = "urf packet gRPC API"
 [package.metadata.cargo-machete]
 ignored = ["prost", "prost-types", "tonic-prost"]
 
+[lints]
+workspace = true
+
 [dependencies]
 tonic.workspace = true
 prost.workspace = true
