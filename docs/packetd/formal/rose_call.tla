@@ -22,7 +22,7 @@
 \* before its goodbye is never added to: what the CLEAR REQUEST the
 \* goodbye waits on waits for never grows.  That it is reached is not
 \* checked: a far end that stays RNR, or a stalled call with no idle
-\* timer, never gets there.  Requeue is the neighbor's
+\* timer, never gets there.  Requeue is the call's
 \* resend-after-reset option (urf-ln5.24.21).  Without it, as X.25
 \* 4.4.3 has it and rose_call.cfg checks, a reset discards everything
 \* that was out (ResetDiscardsWhatWasOut), and rose_call_unrequeued.cfg

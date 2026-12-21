@@ -1013,11 +1013,12 @@ packet packetd reports for the circuit.
 
 A Linux program at the far end would read each DATA packet of a
 sequence as a record of its own.  An operator whose station has calls
-to such programs gives the neighbor they are routed through the
-`message-per-packet` option in packetd's identity file (errata,
-"Options").  packetd then sends each write on those calls as one DATA
-packet with the M bit clear, and the circuit's largest packet is the
-most one DATA packet carries on the link to that neighbor.
+to such programs gives the `message-per-packet` option, in packetd's
+identity file, to the neighbor they are routed through or to the ROSE
+route to those programs' addresses (errata, "Options").  packetd then
+sends each write on those calls as one DATA packet with the M bit
+clear, and the circuit's largest packet is the most one DATA packet
+carries on the link the call goes over.
 
 The same Linux program sends each of its own writes as one DATA packet,
 however long.  packetd resets a call for a DATA packet longer than the
@@ -1026,10 +1027,10 @@ which is what X.25 asks for.  The packet is not delivered, and a
 program on lsockemud's socket is told nothing of the reset: the call
 goes on, as it did in the kernel after a reset, and what the far
 program wrote is missing.  With the `long-data-packets` option on the
-same neighbor, packetd takes a DATA packet of any length on those
-calls, and the program reads it as one record.  A station that talks to
-Linux programs over ROSE therefore usually wants both options on the
-neighbor.
+same neighbor or route, packetd takes a DATA packet of any length on
+those calls, and the program reads it as one record.  A station that
+talks to Linux programs over ROSE therefore usually wants both options
+on the neighbor or the route.
 
 With `ROSE_DEFER` set on a listening socket, lsockemud does not answer
 a call when it rings.  It hands the socket to `accept` with the call

@@ -381,7 +381,7 @@ By the owner, 2026-10-13 unless dated otherwise.
 | Routing | Every call is routed: the request's route, a configured neighbor or route, a learned route, the port's default; a bound name is a loopback route (RG1, RG2; 2026-10-19). |
 | NET/ROM aliases | A call may name an alias, resolved to the best route, ties by node callsign; a route the request gives outranks it (RG3; 2026-10-19). |
 | Link modes | Per frame: the frame's own, then the configured neighbor's for the next hop, then the port's default; never what was learned; fixed for a circuit's life (LM1 to LM4; 2026-10-19). |
-| Neighbors | A callsign on a port; configured by the station through their own RPCs, learned and tracked by the implementation (NB1 to NB3; 2026-10-19).  A neighbor carries a set of options, each a workaround for another implementation's erratum that the station names for that neighbor alone; none is on by default, because each departs from a standard (NB1; 2026-12-21). |
+| Neighbors | A callsign on a port; configured by the station through their own RPCs, learned and tracked by the implementation (NB1 to NB3; 2026-10-19).  A neighbor carries a set of options, each a workaround for another implementation's erratum that the station names for that neighbor alone; none is on by default, because each departs from a standard (NB1; 2026-12-21).  The options that describe the neighbor's AX.25 are the neighbor's alone; those that describe the ROSE implementation at the far end of a call may be set on a neighbor or on a ROSE route ("Neighbor and route"; 2026-12-21). |
 | Port description | A port reports its medium, bit rate, largest frame, default mode and the modes it offers; a modem's and channel's names stay out ("Information and Statistics"; 2026-10-13, revised 2026-10-19). |
 | Control | In band on a circuit's stream, one `ControlResponse` for each `Control`; options one at a time; circuits only (CO1, CO2; 2026-10-19). |
 | Abort | A request of its own, as XTI's `t_snddis` is, so that it never waits behind data; in place of the message on the stream (LC3; 2026-12-16). |
@@ -464,6 +464,16 @@ NET/ROM's static routing is a property of its neighbors.  Where a first
 hop is a neighbor on two ports and the request names neither, the
 provider refuses rather than guesses, since the wrong choice transmits
 on the wrong channel.
+
+A ROSE route carries call options because the implementation they work
+around may be several nodes past the neighbor, and a route's prefix is
+where a station knows that a range of addresses is served by it.  The
+neighbor keeps the same options, for a station that knows only what its
+neighbor runs, and a call has those of both.  They are looked up by the
+far end's address and not by the route a call takes, since the far end
+is the same whichever neighbor the call goes through.  The two kinds of
+option are separate types, so that a route cannot be given one that
+describes a neighbor's AX.25.
 
 **Holds (HO1 to HO3, BN2).**  Names of different protocols do not
 conflict, because a frame's protocol is known before its address is

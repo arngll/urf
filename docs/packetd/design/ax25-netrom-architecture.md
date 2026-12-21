@@ -2500,7 +2500,7 @@ zeroes the numbers and, as X.25 4.4.3 has it, discards what was sent
 and not acknowledged, with the rest of a message whose piece it
 discarded (`Call::discard`); nothing is sent again, and the session,
 told of the reset, knows that what was in flight may be lost.  On a
-call routed through a neighbor with the `resend-after-reset` option
+call with the `resend-after-reset` option
 (`Workarounds::RESEND_AFTER_RESET`, linux-ax25-errata.md R13) a reset sends
 what was unacknowledged again from zero, as Linux's
 `rose_requeue_frames` does, so that it may repeat a piece and never
@@ -2544,7 +2544,7 @@ Reset Confirmation discards both packet types, as a DCE in X.25's
 state d3 does.  X.25's annex D gives the interrupt no timer, and the
 call runs none.  The session's interrupt is refused
 (`InterruptRefused`), and nothing sent, outside Data Transfer, and on
-a call routed through a neighbor with the `nointerrupts` option
+a call with the `nointerrupts` option
 (`Workarounds::NO_INTERRUPTS`, set by `Rose::params_through`); an INTERRUPT
 that arrives on such a call is confirmed and handed over as on any
 other.
@@ -2568,8 +2568,8 @@ the M bit set, as Linux cuts it when built with `M_BIT`.  A call's
 paclen is the client's, longer or shorter than the default, or the
 `rose` block's when the client sets none; one as long as the messages a
 call carries sends each as one DATA packet with no M bit, as Linux
-built without `M_BIT` sends every write.  A call routed through a
-neighbor with the `message-per-packet` option
+built without `M_BIT` sends every write.  A call with the
+`message-per-packet` option
 (`Workarounds::MESSAGE_PER_PACKET`, set by `Rose::params_through`) sends
 each message as one DATA packet with no M bit whatever its paclen, and
 reports as its largest packet the most one DATA packet carries on the
@@ -2579,16 +2579,28 @@ link's N1 goes down it in AX.25 segments where the link segments
 is held to paclen, the packet size in force, as X.25 holds a DATA
 packet to its packet size (4.3.2): a longer one resets the call with
 cause local procedure error and diagnostic 39 and is not delivered
-(`Call::on_data`).  On a call routed through a neighbor with the
-`long-data-packets` option (`Workarounds::LONG_DATA_PACKETS`, set from the
-neighbor's port table by `Rose::params_through` when the call is placed,
-taken or sent on to the next alternative), a DATA packet of any length
+(`Call::on_data`).  On a call with the `long-data-packets` option
+(`Workarounds::LONG_DATA_PACKETS`), a DATA packet of any length
 is taken.  The pieces of one marked M are put back together, up to the
 largest packet, 32,639 bytes.  A call this node only switches is held
 to the `rose` block's paclen in the same way, with the same option for
 the neighbor the packet came from (`Rose::too_long_to_switch`): a
 longer DATA packet resets both halves of the call, as described with
 the switch below.
+
+These four options work around the ROSE implementation at the far end
+of a call, and an operator sets them on a neighbor or on a route.
+`Rose::params_through` finds a call's options when the call is placed,
+taken or sent on to the next alternative.  It unites those of the
+neighbor the call goes through, from the port's table, with those of
+the longest route prefix that matches the far end's address
+(`Routes::workarounds_for`): the called address of a call this node
+places, and the calling address in the facilities of one it takes.  The
+route's options are found by address alone, so they apply even to a call
+that arrives through another neighbor, or that leaves by a shorter
+prefix because no neighbor of the longer one can take it.  A call keeps
+the options it was given, and a later change to a neighbor or a route
+applies to later calls.
 
 A DATA packet can be no longer than the link to the neighbor carries,
 and its data three bytes less than that.  On a link that segments, its

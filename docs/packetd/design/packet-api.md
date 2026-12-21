@@ -1226,6 +1226,17 @@ its port, so two routes whose prefixes differ only in later digits are
 one route.  Adding a route that is already there replaces its options
 and leaves it where it was in the order.
 
+A circuit's call options are those of the neighbor it goes through
+together with those of the longest route prefix that matches the far
+end's address.  Where several routes have that prefix, the options of
+all of them apply.  The far end's address is the called address of a
+circuit the client places and the calling address of one it answers, and
+only the address selects the route, whichever neighbor the circuit goes
+through.  A route of which no digit must match gives its options to
+every address that no longer prefix matches.  A circuit keeps the
+options it was set up with, so a change to a neighbor's or a route's
+call options applies only to later calls.
+
 `RouteAdd` sets no NET/ROM routes: NET/ROM's static routing is
 given by its neighbors' NET/ROM settings.  `RouteRemove` names a route
 without its options and removes it whatever they are, or makes the provider forget a NET/ROM destination it has learned, which
@@ -1373,15 +1384,15 @@ carries, and is the most of a packet that one DATA packet carries: a
 packet no longer than paclen goes in one DATA packet without the M bit,
 and a longer one in several of paclen, all but the last marked M, which
 the far end puts back together if it reassembles and otherwise receives
-as separate packets.  On a circuit routed through a neighbor with the
+as separate packets.  On a circuit whose neighbor or route has the
 `message-per-packet` option, each packet goes in one DATA packet without
 the M bit, whatever paclen is, and the circuit's largest packet is the
 most one DATA packet carries on the link to the neighbor.  A circuit whose client gives no paclen has the
 provider's.  Paclen is also the packet size in force for what is
 received: a DATA packet longer than paclen resets the call with cause
 local procedure error and diagnostic 39, as X.25 resets one longer than
-its packet size, and is not delivered, unless the call is routed through
-a neighbor with the `long-data-packets` option, on which a DATA packet
+its packet size, and is not delivered, unless the circuit's neighbor or
+route has the `long-data-packets` option, with which a DATA packet
 of any length is delivered.  A run of DATA packets marked M is delivered
 as the one packet they make.  A client sends an X.25 interrupt, one to
 thirty-two octets, with the `interrupt` control.  The provider sends it
@@ -1389,8 +1400,8 @@ outside the flow control of the circuit's data and answers
 `Interrupting`, holding the client's next interrupt until the far end
 has confirmed the last; or it refuses it with `InterruptRefused`, whose
 reason is `NOT_READY` while the call is not yet accepted or is being
-reset or cleared, and `NO_INTERRUPTS` on a circuit routed through a
-neighbor with the `nointerrupts` option.  An interrupt from the far end
+reset or cleared, and `NO_INTERRUPTS` on a circuit whose neighbor or
+route has the `nointerrupts` option.  An interrupt from the far end
 is confirmed by the provider and read as an `Interrupt` event, at or
 before the place among the data where the far end sent it.  A reset
 discards every interrupt not yet sent or not yet confirmed.  Where the link to the neighbor cannot carry

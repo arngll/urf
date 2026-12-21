@@ -1086,7 +1086,8 @@ impl Rose {
         };
         self.timers.cancel(Timer::Call(key));
         self.timers.cancel(Timer::Idle(key));
-        served.call.run_as(self.params_through(next.0, served.call.params()));
+        let remote = served.call.facilities().called.address;
+        served.call.run_as(self.params_through(next.0, &remote, served.call.params()));
         let effects = served.call.redirect(next.1);
         self.calls.insert(next, served);
         self.report_linked(next);
@@ -1282,7 +1283,7 @@ impl Rose {
         attachment: Attachment,
         held: bool,
     ) {
-        let params = self.params_through(key.0, self.params);
+        let params = self.params_through(key.0, &facilities.calling.address, self.params);
         let (call, effects) = Call::incoming(key.1, facilities, params, held);
         self.calls.insert(
             key,
@@ -1622,7 +1623,7 @@ impl Rose {
             failed: None,
         };
         info!(dst = %dst.hyphenated(), %called, %user, neighbor = %via.id, %lci, "ROSE: placing a call");
-        let params = self.params_through(via, tuned(self.params, &placing.options));
+        let params = self.params_through(via, &dst, tuned(self.params, &placing.options));
         let (call, effects) = Call::request(lci, facilities, placing.user_data.into(), params);
         let key = (via, lci);
         self.calls
@@ -1777,8 +1778,17 @@ impl Rose {
         self.deliver(key, Received::Connected(Established::Rose { lci, through, largest_packet }));
     }
 
-    fn params_through(&self, via: Via<port::Num>, params: state::Params) -> state::Params {
-        state::Params { workarounds: self.neighbor_workarounds(via), ..params }
+    fn params_through(
+        &self,
+        via: Via<port::Num>,
+        remote: &Address,
+        params: state::Params,
+    ) -> state::Params {
+        state::Params { workarounds: self.workarounds_through(via, remote), ..params }
+    }
+
+    fn workarounds_through(&self, via: Via<port::Num>, remote: &Address) -> state::Workarounds {
+        self.neighbor_workarounds(via) | self.routes.workarounds_for(remote)
     }
 
     fn neighbor_workarounds(&self, via: Via<port::Num>) -> state::Workarounds {
