@@ -98,6 +98,8 @@ fn placed(options: Vec<v1::ax25::Option>) -> Vec<v1::ax25::ConnectRequest> {
         port: Some("vhf".to_owned()),
         mode: None,
         options,
+        source: None,
+        behind: vec![],
     };
     let endpoint = Some(v1::ax25::Endpoint { descriptor });
     vec![v1::ax25::ConnectRequest { endpoint, dial: Some(dial) }]

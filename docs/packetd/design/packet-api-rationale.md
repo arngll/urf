@@ -76,7 +76,7 @@ with a call to one of them, decided what the station's identity holds
 | | Linux | LinBPQ | JNOS2 |
 |---|---|---|---|
 | Where callsigns come from | Per device: an AX.25 port's address by SIOCSIFHWADDR (kissattach, `ifconfig hw ax25`; `drivers/net/hamradio/mkiss.c:343-349`); nr0's by nrattach (`net/netrom/nr_dev.c:98-117`); rose0's X.121 address by rsattach; one ROSE L2 callsign by SIOCRSSL2CALL (`net/rose/af_rose.c:1466-1475`).  No node callsign exists. | Configuration: NODECALL, NODEALIAS, NETROMCALL (default NODECALL), PORTCALL and PORTALIAS, APPLICATION lines with APPLCALL, APPLALIAS and APPLQUAL (`config.c:299-400,3160-3235`; `cMain.c:747-810`).  At run time only SetApplCall, SetApplAlias and SetApplQual (`Bpq32.c:3827-3880`). | Commands: `ax25 mycall`, `ax25 bbscall`, `ax25 ttycall`, `ax25 alias` (= `netrom alias`), `ifconfig linkaddress`, `netrom call` (`ax25cmd.c:236-262,1616-1710`; `nrcmd.c:919-950`; `iface.c:263-285`). |
-| Which calls are "for us" | A device address, or a callsign on the listen list.  Bringing nr0 up adds its callsign on every port (`nr_dev.c:119-129`); SIOCRSSL2CALL adds the ROSE L2 callsign (`ax25_iface.c:101-187`). | NETROMCALL, port call and alias, NODECALL, NODEALIAS, then each APPLCALL and alias permitted on the port (`L2Code.c:400-489`). | The alias, the NET/ROM call on a NET/ROM port, the interface address, the BBS call, the TTY call (`ax25.c:836-891`). |
+| Which calls are "for us" | A device address, or a callsign on the listen list.  Bringing nr0 up adds its callsign on every port (`nr_dev.c:119-129`); SIOCRSSL2CALL adds the ROSE L2 callsign (`ax25_iface.c:101-187`).  A SABM whose path is not complete goes to a socket listening at its next digipeater with `AX25_IAMDIGI` set, and one whose path is complete only to a socket at its destination without it (`net/ax25/ax25_in.c:336-338`, `af_ax25.c:179` at dd8d4bc28ad7^). | NETROMCALL, port call and alias, NODECALL, NODEALIAS, then each APPLCALL and alias permitted on the port (`L2Code.c:400-489`). | The alias, the NET/ROM call on a NET/ROM port, the interface address, the BBS call, the TTY call (`ax25.c:836-891`). |
 | SABM for none of them | Ignored; no DM (`ax25_in.c:409-410`). | Ignored, or digipeated if the next digipeater is one of ours (`L2Code.c:311-345,493-524`). | Ignored, or digipeated (`ax25.c:780-805,891-897`). |
 | SABM for one of them, nothing listening | Accepted with no socket behind it (`ax25_in.c:408-416`). | UA and CTEXT; the first text frame starts the node prompt (`L2Code.c:1302ff`). | UA (`lapb.c:111-121`). |
 | I frames on that link | By PID: 0xCF to NET/ROM, 0x01 to ROSE; text with no socket is acknowledged and dropped (`ax25_in.c:145-166`). | The first 0xCF frame makes the link an inter-node link for good, ends any user session on it, and text on it is then discarded (`L4Code.c:1394-1450`). | By PID: 0xCF to NET/ROM whatever the link; text starts a mailbox session on that same link (`lapb.c:670-690`; `socket.c:2404-2433`). |
@@ -390,6 +390,32 @@ By the owner, 2026-10-13 unless dated otherwise.
 | Dialing | `Connect` places a call from a bound endpoint, and returns the call's stream: its descriptor, progress, then `Connected` or `Failed`.  Ending the stream abandons the call, as `Reject` does (LC4, LC5; 2026-12-16). |
 | The text | The draft of 2026-10-23, in prose, is the contract, and replaces the 2026-10-19 text; what described one provider's design went to ax25-netrom-architecture.md (2026-12-15). |
 | The review's gaps | All sixteen resolved as proposed, and the smaller points with them (section 7; 2026-12-15). |
+| Digipeater endpoints | An AX.25 endpoint may be bound as a digipeater, named for the digipeater's address; it rings with each connection request whose next digipeater is that address, places calls for other stations through it, and comes before the provider's own repeating and ROSE user access (DG1 to DG4; 2026-12-21).  Mirroring the kernel was rejected, and so was building it from raw frames. |
+
+Linux's `AX25_IAMDIGI` is the precedent for the digipeater endpoint.
+A listening socket with the option set, bound to an address, is given
+each connection request whose next digipeater not yet repeated is that
+address (`net/ax25/ax25_in.c:336-338`); the socket it accepts has the
+station called as its own address, and a path back to the caller on
+which that address and every digipeater after it are marked as having
+repeated (`ax25_digi_invert`, `ax25_addr.c`).  A socket with the option
+set may also place a call whose leading digipeaters are marked as
+repeated (`af_ax25.c:1262`).  FPAC's `fpad`, and `rsuplnk` and
+`rsdwnlnk` under `ax25d`, build a ROSE switch's user access on it.
+
+packet.v1 names the endpoint for the digipeater's address, where the
+kernel binds a socket to the call's source and marks each hop.  The owner
+chose this on 2026-12-21: the name is then always the address the
+endpoint holds on the air, one endpoint serves every call in both
+directions, no far station's callsign is ever bound, and a list of hops
+that carries no marks cannot be marked wrongly.  BN3 already lets a
+client send a raw frame from an endpoint that is a digipeater in the
+frame's path marked as having repeated it, which is how a client repeats
+frames itself.  A raw frame has no link state, so a client could build a
+circuit through itself that way only by running AX.25 in the client.  The
+digipeater endpoint gives the provider's links the same place in the
+path, so that the circuit's state machine, retries and flow control stay
+the provider's.
 
 ## 7. The gaps closed on 2026-12-15
 

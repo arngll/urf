@@ -101,6 +101,7 @@ pub(crate) fn bound(callsign: &str, ssid: u32, ports: &[&str]) -> v1::BindReques
         ports: ports.iter().map(|&port| port.to_owned()).collect(),
         pids: Vec::new(),
         peers: Vec::new(),
+        digipeater: false,
     };
     let bind = v1::ax25::Bind { name: Some(name), backlog: None, answer_time: None };
     v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Ax25(bind)) }

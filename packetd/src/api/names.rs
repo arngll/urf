@@ -19,6 +19,7 @@ pub(crate) enum Lists {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Name {
     Ax25 { port: port::Num, station: Pattern, lists: Lists },
+    Digipeater { port: port::Num, id: station::Id },
     Netrom(Pattern),
     Datagrams { node: station::Id, family: netrom::ClientFamily },
     Rose { address: rose::Address, ax25: Option<station::Id>, identifier: Option<u8> },
@@ -33,7 +34,10 @@ impl Name {
                 Some(Self::Ax25 { port, station: any(station), lists })
             }
             Self::Netrom(station) => Some(Self::Netrom(any(station))),
-            Self::Datagrams { .. } | Self::Rose { .. } | Self::Arngll { .. } => None,
+            Self::Digipeater { .. }
+            | Self::Datagrams { .. }
+            | Self::Rose { .. }
+            | Self::Arngll { .. } => None,
         }
     }
 

@@ -132,6 +132,7 @@ pub fn ax25_dial(dst: &str, src: &str, port: &str) -> (ax25::Name, ax25::Dial) {
         port: Some(port_named(port)),
         mode: None,
         options: Settings::default(),
+        behalf: None,
     };
     (from, dial)
 }

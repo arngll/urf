@@ -27,7 +27,7 @@ use urf::wire::calls::{
 };
 use urf::wire::monitor::Watch;
 use urf::wire::station::{Configuration, Configure, Instance, Registered};
-use urf::wire::{Found, Local, Malformed, each, netrom, required, rose, status};
+use urf::wire::{Found, Local, Malformed, ax25, each, netrom, required, rose, status};
 
 use super::calls::Table;
 use super::circuit;
@@ -434,23 +434,39 @@ impl Service {
         Ok(Ports::named(ports))
     }
 
-    fn ax25_names(&self, ports: &Ports, station: Pattern, lists: &[Lists]) -> Vec<Name> {
-        let on: Vec<port::Num> = match ports {
+    fn on_ports(&self, ports: &Ports) -> Vec<port::Num> {
+        match ports {
             Ports::Every => self.0.switch.port_list().iter().map(|port| port.id).collect(),
             Ports::Only(named) => named.iter().copied().collect(),
-        };
+        }
+    }
+
+    fn ax25_names(&self, ports: &Ports, station: Pattern, lists: &[Lists]) -> Vec<Name> {
+        let on = self.on_ports(ports);
         on.into_iter()
             .flat_map(|port| lists.iter().map(move |&lists| Name::Ax25 { port, station, lists }))
             .collect()
     }
 
+    fn ax25_answers(&self, name: &ax25::Name, ports: Ports) -> Answers<ax25::Name> {
+        match &name.role {
+            ax25::Role::Station { station, lists } => {
+                let names = self.ax25_names(&ports, *station, &ax25_lists(lists.as_ref()));
+                let takes = Takes::from(lists.as_ref());
+                Answers { name: name.clone(), address: pattern(*station), ports, takes, names }
+            }
+            ax25::Role::Digipeater(id) => {
+                let on = self.on_ports(&ports);
+                let names = on.into_iter().map(|port| Name::Digipeater { port, id: *id }).collect();
+                let address = Address::Digipeater(*id);
+                Answers { name: name.clone(), address, ports, takes: Takes::Rest, names }
+            }
+        }
+    }
+
     fn bind_ax25(&self, contact: &Contact, bind: &Bind<Ax25>) -> Result<Bound<Ax25>, Status> {
-        let station = bind.name.station;
         let ports = self.ax25_ports(&bind.name)?;
-        let names = self.ax25_names(&ports, station, &ax25_lists(&bind.name));
-        let name = bind.name.clone();
-        let takes = Takes::from(name.lists.as_ref());
-        let answers = Answers { name, address: pattern(station), ports, takes, names };
+        let answers = self.ax25_answers(&bind.name, ports);
         let asked = (backlog(bind.backlog), bind.answer_time);
         Ok(self.answer_on(contact, &mut self.live(), answers, asked)?.0)
     }
@@ -1142,8 +1158,8 @@ mod watching;
 #[cfg(test)]
 mod tests;
 
-fn ax25_lists(name: &urf::wire::ax25::Name) -> Vec<Lists> {
-    name.lists.as_ref().map_or_else(
+fn ax25_lists(lists: Option<&ax25::Listed>) -> Vec<Lists> {
+    lists.map_or_else(
         || vec![Lists::Nothing],
         |listed| listed.pids.iter().map(|pid| Lists::Pid(pid.into())).collect(),
     )

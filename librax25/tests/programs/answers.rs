@@ -33,6 +33,7 @@ fn caller() -> Caller {
         version: Some(Version::V2_0),
         rides_link: false,
         pid: ClientPid::TEXT,
+        behind: Digipeaters::DIRECT,
     }
 }
 

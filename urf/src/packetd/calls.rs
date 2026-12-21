@@ -269,6 +269,7 @@ impl TryFrom<Endpoint> for Dial {
                     port,
                     mode: None,
                     options: Settings::default(),
+                    behalf: None,
                 },
             },
             Endpoint::Netrom { dst, user } => Self::Netrom { name: dst, user },

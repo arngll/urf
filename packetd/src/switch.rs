@@ -30,7 +30,7 @@ use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::UnnumberedKind;
 
 use crate::heard::Arrival;
-use crate::listener::{Listeners, NotTaken};
+use crate::listener::{Listeners, NotTaken, Through};
 use crate::port;
 use crate::served::Abandoning;
 use crate::session;
@@ -241,6 +241,7 @@ pub(crate) struct LinkEntry {
     polled: Sender<()>,
     modulus: Modulus,
     awaits_call: bool,
+    last_repeated: Option<station::Id>,
 }
 
 /// What the switch tells a link thread besides frames and attachments.
@@ -316,6 +317,7 @@ impl LinkEntry {
             polled,
             modulus: Modulus::Mod8,
             awaits_call: false,
+            last_repeated: None,
         };
         let inbox = Inbox {
             frames,
@@ -384,6 +386,10 @@ impl Route {
         self.hops.iter().filter(|(_, repeated)| !repeated).map(|(id, _)| *id).collect()
     }
 
+    fn last_repeated(&self) -> Option<station::Id> {
+        self.hops.iter().rev().find(|(_, repeated)| *repeated).map(|(id, _)| *id)
+    }
+
     /// Address `frame` by this route, unless it names its own
     /// digipeaters.
     pub(crate) fn address(&self, frame: &mut protocol::ax25::Frame) {
@@ -434,6 +440,20 @@ struct Heard {
     frame: protocol::ax25::Addressed,
 }
 
+enum Claim {
+    Link(Sender<protocol::ax25::Addressed>),
+    Digipeater { at: usize, modulus: Modulus },
+    UserAccess(usize),
+}
+
+struct Ringing {
+    modulus: Modulus,
+    origin: Origin,
+    via: Vec<station::Id>,
+    through: Option<Through>,
+    refusal: Route,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Beneath {
     Port(port::Num, Option<Mode>),
@@ -445,6 +465,7 @@ struct Held {
     key: LinkKey,
     serial: u64,
     call: Option<(Heard, Origin)>,
+    refusal: Route,
 }
 
 impl Held {
@@ -460,7 +481,7 @@ impl Held {
         match self.switch.open_inbound(heard, origin, served, &settings) {
             None => Some(session),
             Some(heard) => {
-                self.switch.answer_disconnected(heard);
+                self.switch.refuse_along(heard, &self.refusal);
                 None
             }
         }
@@ -475,7 +496,7 @@ impl Drop for Held {
         if self.switch.unhold(&self.key, self.serial).is_none() {
             return;
         }
-        self.switch.answer_disconnected(heard);
+        self.switch.refuse_along(heard, &self.refusal);
         if let Some(negotiated) = self.switch.called(&self.key) {
             negotiated.uncalled();
         }
@@ -1163,13 +1184,10 @@ impl Handle {
         {
             self.shared.listeners.deliver(self.received(port_id, &frame, ui, reception), port_id);
         }
-        if let Some(at) = self.user_access(&frame) {
-            if heard.is_none() {
-                let key =
-                    LinkKey { port: port_id, remote: *frame.src_id(), local: *frame.dst_id() };
-                let mode = reception.and_then(|reception| reception.mode);
-                self.answer_user(Heard { key, mode, frame }, at);
-            }
+        if let Some(claim) = self.claimed(port_id, &frame) {
+            let key = LinkKey { port: port_id, remote: *frame.src_id(), local: *frame.dst_id() };
+            let mode = reception.and_then(|reception| reception.mode);
+            self.take_claimed(claim, Heard { key, mode, frame });
             return;
         }
 
@@ -1234,7 +1252,7 @@ impl Handle {
         let mac = &self.shared.ports[&hearing];
         let passed = heard.is_some_and(|heard| {
             mac.digipeat().repeats(true)
-                && self.user_access(frame).is_none()
+                && self.claimed(hearing, frame).is_none()
                 && mac.passes(frame, heard, now)
         });
         passed.then(|| mac.digipeat_to().unwrap_or(hearing))
@@ -1258,12 +1276,71 @@ impl Handle {
             Vec::new()
         };
         std::iter::from_fn(|| {
-            if self.user_access(frame).is_some() {
+            if self.claimed(hearing, frame).is_some() {
                 return None;
             }
             frame.digipeat(&ours)
         })
         .last()
+    }
+
+    fn claimed(&self, port: port::Num, frame: &protocol::ax25::Addressed) -> Option<Claim> {
+        let hops: Vec<(station::Id, bool)> = frame.path().hops().collect();
+        let at = hops.iter().position(|(_, repeated)| !repeated)?;
+        let (hop, _) = hops[at];
+        let key = LinkKey { port, remote: *frame.src_id(), local: *frame.dst_id() };
+        let unconnected = matches!(frame.unnumbered(), Some(UnnumberedKind::Ui));
+        if !unconnected && let Some(link) = self.link_repeated_by(&key, hop) {
+            return Some(Claim::Link(link));
+        }
+        if let Some(modulus) = calls_at(frame)
+            && self.shared.listeners.listens_as_digipeater(hop, port)
+        {
+            return Some(Claim::Digipeater { at, modulus });
+        }
+        self.user_access(frame).map(Claim::UserAccess)
+    }
+
+    fn link_repeated_by(
+        &self,
+        key: &LinkKey,
+        hop: station::Id,
+    ) -> Option<Sender<protocol::ax25::Addressed>> {
+        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = table.get(key).filter(|entry| entry.last_repeated == Some(hop))?;
+        Some(entry.tx.clone())
+    }
+
+    fn take_claimed(&self, claim: Claim, heard: Heard) {
+        match claim {
+            Claim::Link(link) => self.dispatch_to_link(heard, Some(link)),
+            Claim::Digipeater { at, modulus } => self.hold_for_digipeater(heard, at, modulus),
+            Claim::UserAccess(_)
+                if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Ui)) => {}
+            Claim::UserAccess(at) => self.answer_user(heard, at),
+        }
+    }
+
+    fn hold_for_digipeater(&self, heard: Heard, at: usize, modulus: Modulus) {
+        if self.is_held(&heard.key) {
+            return;
+        }
+        let hops = heard.frame.digipeaters();
+        let (before, from_ours) = hops.split_at(at);
+        let Some((&digipeater, after)) = from_ours.split_first() else {
+            return;
+        };
+        let via: Vec<station::Id> = before.iter().rev().copied().collect();
+        let behind: Vec<station::Id> = after.iter().rev().copied().collect();
+        let repeated = behind.iter().copied().chain([digipeater]).collect();
+        let route = Route::along(repeated, via.clone());
+        if self.refuses_v22(&heard) {
+            self.refuse_along(heard, &route);
+            return;
+        }
+        let origin = Origin::Access { route: route.clone() };
+        let through = Some(Through { digipeater, behind });
+        self.ring(heard, Ringing { modulus, origin, via, through, refusal: route });
     }
 
     /// Where in `frame`'s path a user calls a ROSE address through this
@@ -1671,14 +1748,20 @@ impl Handle {
     }
 
     fn hold(&self, heard: Heard, modulus: Modulus) {
-        let key = heard.key;
         let via = heard.frame.digipeaters();
-        let back: Vec<_> = via.iter().rev().copied().collect();
-        let mode = self.mode_to(key.port, back.first().copied().unwrap_or(key.remote), heard.mode);
+        let back = via.iter().rev().copied().collect();
         let origin = Origin::Inbound { via, admitted: Admitted::TextService };
+        let refusal = Route::default();
+        self.ring(heard, Ringing { modulus, origin, via: back, through: None, refusal });
+    }
+
+    fn ring(&self, heard: Heard, ringing: Ringing) {
+        let Ringing { modulus, origin, via, through, refusal } = ringing;
+        let key = heard.key;
+        let mode = self.mode_to(key.port, via.first().copied().unwrap_or(key.remote), heard.mode);
         let serial = self.shared.holds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let call = Some((Heard { mode, ..heard }, origin));
-        let call = Held { switch: self.clone(), key, serial, call };
+        let call = Held { switch: self.clone(), key, serial, call, refusal };
         let (held, abandoning) = crate::served::Held::new(move |decision| {
             if let crate::served::Decision::Accept(reply, settings) = decision {
                 reply.send(call.accept(settings));
@@ -1692,9 +1775,10 @@ impl Handle {
         let offered = self.shared.listeners.offer(crate::listener::Incoming::Held {
             key,
             mode,
-            via: back,
+            via,
             modulus,
             held,
+            through,
         });
         if offered.is_err() {
             tracing::debug!(port = %key.port, remote = %key.remote, local = %key.local, "no listener took the call");
@@ -1772,7 +1856,8 @@ impl Handle {
         let (entry, inbox) = LinkEntry::new();
         let link_tx = entry.tx.clone();
         let awaits_call = origin.admitted_by_a_text_service() && calls_at(&heard.frame).is_none();
-        let entry = LinkEntry { mode, awaits_call, ..entry };
+        let last_repeated = origin.route().last_repeated();
+        let entry = LinkEntry { mode, awaits_call, last_repeated, ..entry };
 
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Existing(existing) => {
@@ -1912,6 +1997,20 @@ impl Handle {
         self.place_on(key, Route::through(via), given, asked, Served::Session)
     }
 
+    pub(crate) fn dial_along(
+        &self,
+        key: LinkKey,
+        route: Route,
+        given: Option<Mode>,
+        settings: &[Setting],
+    ) -> Result<session::Session, CallRefused> {
+        if self.is_held(&key) || self.lookup_link(&key).is_some() {
+            return Err(CallRefused::AlreadyLinked);
+        }
+        let asked = |params: LinkParams| params.dialing(settings);
+        self.place_on(key, route, given, asked, Served::Session)
+    }
+
     pub(crate) fn dial_under(
         &self,
         key: LinkKey,
@@ -1946,7 +2045,7 @@ impl Handle {
         let mac = &self.shared.ports[&key.port];
         let mode = mac.mode_to(Some(route.next().unwrap_or(key.remote)), given);
         let (entry, inbox) = LinkEntry::new();
-        let entry = LinkEntry { mode, ..entry };
+        let entry = LinkEntry { mode, last_repeated: route.last_repeated(), ..entry };
         let (attachment, session) = session::attach();
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Inserted => {}

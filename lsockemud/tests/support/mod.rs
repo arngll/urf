@@ -172,6 +172,7 @@ fn dial(to: &str) -> ax25::Dial {
         port: Some(port::Name::parse("vhf").unwrap()),
         mode: None,
         options: Settings::default(),
+        behalf: None,
     }
 }
 

@@ -47,7 +47,20 @@ fn attempt(number: u16, of: u16) -> Attempt {
 
 impl Dials for Ax25 {
     fn source(name: &ax25::Name, dial: &ax25::Dial) -> Result<station::Id, Malformed> {
-        whole(name.station, dial.ssid)
+        match (&name.role, &dial.behalf, dial.ssid) {
+            (ax25::Role::Station { station, .. }, None, ssid) => whole(*station, ssid),
+            (ax25::Role::Station { .. }, Some(_), _) => {
+                Err(Malformed::new("dial.source", "the endpoint is not a digipeater"))
+            }
+            (ax25::Role::Digipeater(_), None, _) => Err(Malformed::new(
+                "dial.source",
+                "a call from a digipeater endpoint names the station it is placed for",
+            )),
+            (ax25::Role::Digipeater(_), Some(_), Some(_)) => {
+                Err(Malformed::new("dial.ssid", "a call placed for another station names no SSID"))
+            }
+            (ax25::Role::Digipeater(_), Some(behalf), None) => Ok(behalf.source),
+        }
     }
 
     fn progress(

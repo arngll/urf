@@ -11,7 +11,7 @@ use super::{Service, not_offered, stopping};
 use crate::api::Number;
 use crate::api::dialing::{NotPlaced, Placed, Placing};
 use crate::api::names::{Lists, Name};
-use crate::api::rings::{Rings, pid_given};
+use crate::api::rings::{self, Rings, pid_given};
 use crate::api::route::{NotRouted, Port, Route};
 use crate::identity::{Neighbor, RoseNode};
 use crate::listener::{Called, Kind};
@@ -51,7 +51,7 @@ fn listed_pid(
     name: &ax25::Name,
     options: &[ax25::Setting],
 ) -> Result<Option<ax25::ClientPid>, Malformed> {
-    let Some(listed) = &name.lists else { return Ok(None) };
+    let ax25::Role::Station { lists: Some(listed), .. } = &name.role else { return Ok(None) };
     match pid_given(options) {
         Some(pid) if listed.pids.contains(pid) => Ok(Some(pid)),
         Some(pid) => {
@@ -128,6 +128,57 @@ impl Service {
 
     pub(super) fn place_ax25(
         &self,
+        from: &From<'_, Ax25>,
+        dial: &ax25::Dial,
+    ) -> Result<Placing<Ax25>, Status> {
+        match from.name.role {
+            ax25::Role::Station { .. } => self.place_from_station(from, dial),
+            ax25::Role::Digipeater(digipeater) => self.place_through(digipeater, from, dial),
+        }
+    }
+
+    fn place_through(
+        &self,
+        digipeater: station::Id,
+        &From { name, source, .. }: &From<'_, Ax25>,
+        dial: &ax25::Dial,
+    ) -> Result<Placing<Ax25>, Status> {
+        if pid_given(&dial.options).is_some() {
+            let why = "a call placed for another station names no PID";
+            return Err(Malformed::new("dial.options", why).into());
+        }
+        let Some(Route::Port { port, via }) = self.route(digipeater, name, dial)? else {
+            return Ok(ready(Err(NotPlaced::Failed(Local::NoRoute))));
+        };
+        let next = via.first().copied().unwrap_or(dial.destination);
+        let mode = self.0.switch.mode_to(port, next, dial.mode);
+        let behind: Vec<station::Id> =
+            dial.behalf.iter().flat_map(|behalf| behalf.behind.iter().copied()).collect();
+        let repeated = behind.iter().copied().chain([digipeater]).collect();
+        let route = switch::Route::along(repeated, via.to_vec());
+        let link = link_of(&self.0.switch);
+        let caller = ax25::Caller {
+            remote: dial.destination,
+            local: source,
+            via: via.clone(),
+            link: link(Beneath::Port(port, mode)),
+            version: None,
+            rides_link: false,
+            pid: ax25::ClientPid::TEXT,
+            behind: rings::path(behind),
+        };
+        let key = switch::LinkKey { port, remote: dial.destination, local: source };
+        let options = dial.options.clone();
+        let placed =
+            self.0.switch.dial_along(key, route, mode, &dial.options).map(|session| Placed {
+                session,
+                established: Box::new(move |up| Ax25::established(&caller, up, &options, link)),
+            });
+        Ok(ready(placed.map_err(not_placed)))
+    }
+
+    fn place_from_station(
+        &self,
         &From { client, name, source }: &From<'_, Ax25>,
         dial: &ax25::Dial,
     ) -> Result<Placing<Ax25>, Status> {
@@ -155,6 +206,7 @@ impl Service {
             version: None,
             rides_link: false,
             pid,
+            behind: Via::DIRECT,
         };
         let options = dial.options.clone();
         let placed =

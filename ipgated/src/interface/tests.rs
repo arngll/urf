@@ -355,7 +355,8 @@ async fn a_packet_from_the_device_while_detached_is_counted() {
 fn bind_at(call: &str, port: port::Name) -> v1::BindRequest {
     let pids = Pids::new([ClientPid::IP, ClientPid::ARP]).unwrap();
     let listed = Listed { pids, peers: Vec::<station::Id>::new() };
-    let name = wire::Name { lists: Some(listed), ..wire::Name::new(id(call).into(), vec![port]) };
+    let role = wire::Role::Station { station: id(call).into(), lists: Some(listed) };
+    let name = wire::Name { role, ports: vec![port] };
     let bind = Bind::<Ax25> { name, backlog: None, answer_time: None };
     v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Ax25(bind.into())) }
 }
@@ -486,6 +487,7 @@ async fn a_ring_under_0xcc_delivers_to_the_device() {
         version: Some(wire::Version::V2_0),
         rides_link: true,
         pid: ClientPid::IP,
+        behind: wire::Path::DIRECT,
     };
     recorder.rings(0, caller);
     until(|| (recorder.answers().len() == 1).then_some(())).await;

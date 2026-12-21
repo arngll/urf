@@ -56,7 +56,8 @@ fn ipv4(to: Ipv4Addr) -> Bytes {
 
 fn named(call: &str, peers: Vec<urf::types::station::Id>) -> v1::BindRequest {
     let listed = Listed { pids: Pids::new([ClientPid::IP, ClientPid::ARP]).unwrap(), peers };
-    let name = wire::Name { lists: Some(listed), ..wire::Name::new(id(call).into(), vec![vhf()]) };
+    let role = wire::Role::Station { station: id(call).into(), lists: Some(listed) };
+    let name = wire::Name { role, ports: vec![vhf()] };
     let bind = Bind::<Ax25> { name, backlog: None, answer_time: None };
     v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Ax25(bind.into())) }
 }
@@ -272,6 +273,7 @@ async fn a_connect_names_pid_0xcc_and_the_digipeaters_from_the_interfaces_endpoi
         port: Some(vhf()),
         mode: None,
         options: ip_option(),
+        behalf: None,
     };
     let connects = recorder.connects();
     assert_eq!(connects.len(), 1);
@@ -337,6 +339,7 @@ fn caller_from(remote: &str, pid: ClientPid) -> wire::Caller {
         version: Some(wire::Version::V2_0),
         rides_link: true,
         pid,
+        behind: Path::DIRECT,
     }
 }
 

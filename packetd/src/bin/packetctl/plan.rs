@@ -8,7 +8,7 @@ use urf::types::station::{Id, Pattern};
 use urf::wire::station::{
     Configuration, Identity as Station, Loopback, Neighbor, NeighborStatus, PortIdentity, Routes,
 };
-use urf::wire::{netrom, rose};
+use urf::wire::{ax25, netrom, rose};
 
 fn listed(ids: &[Id]) -> String {
     ids.iter().map(|id| format!(" {id}")).collect()
@@ -105,11 +105,18 @@ fn destination(node: &Destination) -> String {
     )
 }
 
+fn ax25_name(role: &ax25::Role) -> String {
+    match role {
+        ax25::Role::Station { station, .. } => station.to_string(),
+        ax25::Role::Digipeater(id) => format!("{id} digipeater"),
+    }
+}
+
 fn loopback(name: &Loopback) -> String {
     match name {
         Loopback::Ax25(name) => {
             let ports: String = name.ports.iter().map(|port| format!(" port {port}")).collect();
-            format!("loopback ax25 {}{ports}", name.station)
+            format!("loopback ax25 {}{ports}", ax25_name(&name.role))
         }
         Loopback::Netrom(
             netrom::Name::Station { id, .. } | netrom::Name::Datagrams { node: id, .. },

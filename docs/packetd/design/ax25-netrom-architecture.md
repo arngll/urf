@@ -3321,10 +3321,12 @@ the link up (`rose_splice_leaves_link.cfg`) is found.
 
 The switch does the uplink's routing (`route_ax25`, `user_access`,
 `answer_user`), and only while a ROSE thread takes users' links, which
-is to say while the node has a `rose` block: the run of its hops next in
-line is repeated as usual up to the hop with an address after it, which
-is not.  A SABM, or an XID before one, on that path builds a link from
-the user to the station called, whose frames go back by a `Route` whose
+is to say while the node has a `rose` block, and no client's digipeater
+endpoint listens at the hop, since one that does is rung instead
+(packet-api.md, DG4): the run of its hops next in line is repeated as
+usual up to the hop with an address after it, which is not.  A SABM, or
+an XID before one, on that path builds a link from the user to the
+station called, whose frames go back by a `Route` whose
 hops from the switch's on are marked repeated already, so that they
 reach the user as though from the station called, and whose hops before
 it, the user's own digipeaters, are still to repeat.  The link's session
@@ -4221,6 +4223,30 @@ forwards them to the modem.
       UI frames only, or none, in which case no hop is marked and a
       frame through us is not repeated (a ROSE user's call through
       our hop is still answered; see User access).
+
+      A hop that something here claims is never marked, and both
+      `repeat` and the n-N pass stop at it (`Handle::claimed`).  The
+      claims are tried in order on the next unrepeated hop.  First, a
+      link on the hearing port between the frame's source and
+      destination whose route has that hop as its last repeated one
+      takes the frame, unless it is a UI frame; that is how the answers
+      to a call placed through a client's digipeater endpoint, and to
+      ROSE's call to a user, reach their links, and the link entry keeps
+      the hop for this test (`LinkEntry::last_repeated`).  Second, a
+      SABM or SABME whose next hop is the address of a digipeater
+      endpoint listening on the port is held and rung there
+      (`hold_for_digipeater`, packet-api.md DG2 and DG4), with the
+      digipeaters before the hop as the path back and those after it,
+      reversed, as `behind`.  Last comes ROSE user access.  A digipeater
+      call that is accepted opens its link with `Origin::Access`, as
+      `answer_user` opens a user's: the route marks `behind` and the
+      endpoint's address as repeated and leaves the path back still to
+      repeat, so the link addresses every frame it sends that way, and
+      a call that is refused or goes unanswered is refused along the
+      same route.  A call placed from a digipeater endpoint
+      (`dial_along`) is `Origin::Outbound` with a route of the same
+      shape, and it fails as already linked rather than ride a link
+      the station has between its two ends.
    b. If digipeated and the frame is not for us: retransmit on the
       port `repeats_to` names.  A UI frame in which no hop of ours
       was marked may instead pass the hearing port's n-N aliases (n-N
@@ -4711,7 +4737,11 @@ destination, by the first of these rules that applies:
 
 Before any of these, a frame of any kind whose next unrepeated
 digipeater is one of the port's digipeat addresses is repeated rather
-than received, in the link mode LM1 gives it.  The identity's NET/ROM
+than received, in the link mode LM1 gives it.  A SABM or SABME whose
+next unrepeated digipeater is the address of a listening digipeater
+endpoint is not repeated but rung there, ahead of that rule and of ROSE
+user access, and the later frames of the circuit it makes go to the
+circuit's link without being repeated (DG2, DG4).  The identity's NET/ROM
 alias is a name in NODES and not an AX.25 address, so a SABM to it falls
 under DP4 unless an endpoint names it.
 

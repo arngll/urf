@@ -141,6 +141,7 @@ fn asked(port: &str, path: &Path, paclen: Option<Paclen>) -> Result<ax25::Dial, 
         mode: None,
         options: Settings::new(paclen.into_iter().collect())
             .map_err(|why| Error::Failed(why.to_string()))?,
+        behalf: None,
     })
 }
 
@@ -231,6 +232,7 @@ mod tests {
                 mode: None,
                 options: Settings::new(vec![ax25::Setting::Paclen(Bounded::new(128).unwrap())])
                     .unwrap(),
+                behalf: None,
             }
         );
         assert_eq!(asked("vhf", &path, None).unwrap().options, Settings::default());

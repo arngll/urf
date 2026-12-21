@@ -6,7 +6,7 @@ use tonic::Status;
 use urf::types::netrom::routing::{self, Word};
 use urf::types::station;
 use urf::wire::station::{Loopback, RouteRemove, Routes};
-use urf::wire::{Bounded, Malformed, rose, status};
+use urf::wire::{Bounded, Malformed, ax25, rose, status};
 
 use super::{Service, not_offered, stopping};
 use crate::identity::RoseRoute;
@@ -82,7 +82,7 @@ impl Service {
 
     fn loopback_routes(&self) -> Vec<Loopback> {
         let live = self.live();
-        let ax25 = live.ax25.all().map(|(_, open)| Loopback::Ax25(open.name.clone()));
+        let ax25 = live.ax25.all().filter_map(|(_, open)| station_loopback(&open.name));
         let netrom = live.netrom.all().map(|(_, open)| Loopback::Netrom(open.name.clone()));
         let rose = live.rose.all().map(|(_, open)| Loopback::Rose(open.name.clone()));
         ax25.chain(netrom).chain(rose).collect()
@@ -100,4 +100,8 @@ impl Service {
             loopback: self.loopback_routes(),
         })
     }
+}
+
+fn station_loopback(name: &ax25::Name) -> Option<Loopback> {
+    matches!(name.role, ax25::Role::Station { .. }).then(|| Loopback::Ax25(name.clone()))
 }

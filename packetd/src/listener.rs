@@ -121,6 +121,12 @@ pub(crate) enum NotTaken {
     Dropped,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Through {
+    pub(crate) digipeater: station::Id,
+    pub(crate) behind: Vec<station::Id>,
+}
+
 /// A call that arrived for a listener and is waiting to be taken.
 pub(crate) enum Incoming {
     Held {
@@ -129,6 +135,7 @@ pub(crate) enum Incoming {
         via: Vec<station::Id>,
         modulus: Modulus,
         held: Held<ax25::Setting>,
+        through: Option<Through>,
     },
     /// An AX.25 link a peer opened, offered when its first text frame
     /// arrived.
@@ -201,6 +208,13 @@ impl Incoming {
         }
     }
 
+    fn called(&self) -> Called {
+        match self {
+            Self::Held { through: Some(through), .. } => Called::Digipeater(through.digipeater),
+            _ => self.dialled(),
+        }
+    }
+
     /// The port a listener is matched on; none for a circuit above
     /// the links, which any listener of its kind answers.
     fn wants(&self) -> Wants {
@@ -257,12 +271,14 @@ pub(crate) enum Address {
         address: rose::Address,
         ax25: Option<station::Id>,
     },
+    Digipeater(station::Id),
 }
 
 impl Address {
     fn is_called(self, dialled: Called) -> bool {
         match (self, dialled) {
-            (Self::Station(own), Called::Station(id)) => own == id,
+            (Self::Station(own), Called::Station(id))
+            | (Self::Digipeater(own), Called::Digipeater(id)) => own == id,
             (Self::Callsign(own), Called::Station(id)) => own == id.callsign(),
             (Self::Rose { address: at, ax25: own }, Called::Rose { address, ax25 }) => {
                 let answers_for = own.unwrap_or(ax25);
@@ -277,6 +293,7 @@ impl Address {
 pub(crate) enum Called {
     Station(station::Id),
     Rose { address: rose::Address, ax25: station::Id },
+    Digipeater(station::Id),
 }
 
 /// The ports a listener answers on.
@@ -514,6 +531,12 @@ impl Listeners {
         })
     }
 
+    pub(crate) fn listens_as_digipeater(&self, digipeater: station::Id, port: port::Num) -> bool {
+        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let called = Called::Digipeater(digipeater);
+        taking(&table, Kind::Ax25, called, Some(port), &Takes::is_rest).is_ok()
+    }
+
     pub(crate) fn listens_at(&self, kind: Kind, dialled: Called) -> bool {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.values().any(|l| l.is_listening() && l.matches(kind, dialled, None))
@@ -530,7 +553,7 @@ impl Listeners {
     pub(crate) fn offer(&self, call: Incoming) -> Result<(), NotTaken> {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let at = |takes: &dyn Fn(&Takes) -> bool| {
-            taking(&table, call.kind(), call.dialled(), call.matched_on(), takes)
+            taking(&table, call.kind(), call.called(), call.matched_on(), takes)
         };
         let waiting = wanted(&call.wants(), &at)?;
         waiting.try_send(Told::Arrived(Arrival::Call(call))).map_err(|_| NotTaken::Refused)
@@ -644,7 +667,7 @@ impl Registered {
     /// than named ports, and either for more than neither.
     fn specificity(&self) -> (u8, bool) {
         let address = match self.address {
-            Address::Station(_) | Address::Rose { ax25: Some(_), .. } => 1,
+            Address::Station(_) | Address::Rose { ax25: Some(_), .. } | Address::Digipeater(_) => 1,
             Address::Callsign(_) | Address::Rose { ax25: None, .. } => 0,
         };
         (address, matches!(self.ports, Ports::Only(_)))

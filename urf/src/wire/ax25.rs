@@ -15,7 +15,9 @@ use super::{
 use crate::types::ax25::{Frame, Hop};
 use crate::types::{port, station};
 
-pub type Path = Via<8>;
+const DIGIPEATERS: usize = 8;
+
+pub type Path = Via<DIGIPEATERS>;
 
 const T1_LEAST: Duration = Duration::from_secs(1);
 const T1_MOST: Duration = Duration::from_secs(300);
@@ -322,18 +324,43 @@ impl Listed {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Name {
-    pub station: station::Pattern,
+    pub role: Role,
     pub ports: Vec<port::Name>,
-    pub lists: Option<Listed>,
 }
 
 impl Name {
     pub fn new(station: station::Pattern, ports: Vec<port::Name>) -> Self {
-        Self { station, ports, lists: None }
+        Self { role: Role::Station { station, lists: None }, ports }
     }
 
-    fn at(station: Option<v1::ax25::Pattern>, ports: &[String]) -> Result<Self, Malformed> {
-        Ok(Self::new(required(station, "station")?, port_names("ports", ports)?))
+    pub fn digipeater(id: station::Id, ports: Vec<port::Name>) -> Self {
+        Self { role: Role::Digipeater(id), ports }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Role {
+    Station { station: station::Pattern, lists: Option<Listed> },
+    Digipeater(station::Id),
+}
+
+impl Role {
+    fn parse(name: v1::ax25::Name) -> Result<Self, Malformed> {
+        let station: station::Pattern = required(name.station, "station")?;
+        if !name.digipeater {
+            let lists = Listed::parse(&name.pids, name.peers)?;
+            return Ok(Self::Station { station, lists });
+        }
+        let Some(ssid) = station.ssid else {
+            return Err(Malformed::new("station.ssid", "a digipeater names a whole address"));
+        };
+        if !name.pids.is_empty() {
+            return Err(Malformed::new("pids", "a digipeater lists no PIDs"));
+        }
+        if !name.peers.is_empty() {
+            return Err(Malformed::new("peers", "a digipeater names no peers"));
+        }
+        Ok(Self::Digipeater(station::Id::new(station.callsign, ssid)))
     }
 }
 
@@ -341,21 +368,67 @@ impl TryFrom<v1::ax25::Name> for Name {
     type Error = Malformed;
 
     fn try_from(name: v1::ax25::Name) -> Result<Self, Malformed> {
-        let lists = Listed::parse(&name.pids, name.peers)?;
-        Ok(Self { lists, ..Self::at(name.station, &name.ports)? })
+        let ports = port_names("ports", &name.ports)?;
+        Ok(Self { role: Role::parse(name)?, ports })
+    }
+}
+
+impl From<Role> for v1::ax25::Name {
+    fn from(role: Role) -> Self {
+        match role {
+            Role::Station { station, lists } => {
+                let (pids, peers) = lists.map_or_else(Default::default, Listed::wire);
+                Self { station: Some(station.into()), pids, peers, ..Self::default() }
+            }
+            Role::Digipeater(id) => {
+                let station = Some(station::Pattern::from(id).into());
+                Self { station, digipeater: true, ..Self::default() }
+            }
+        }
     }
 }
 
 impl From<Name> for v1::ax25::Name {
     fn from(name: Name) -> Self {
-        let (pids, peers) = name.lists.map_or_else(Default::default, Listed::wire);
-        Self {
-            station: Some(name.station.into()),
-            ports: name.ports.into_iter().map(String::from).collect(),
-            pids,
-            peers,
-        }
+        let ports = name.ports.into_iter().map(String::from).collect();
+        Self { ports, ..name.role.into() }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Behalf {
+    pub source: station::Id,
+    pub behind: Vec<station::Id>,
+}
+
+impl Behalf {
+    fn wire(self) -> (Option<v1::ax25::Address>, Vec<v1::ax25::Address>) {
+        (Some(self.source.into()), wires(self.behind))
+    }
+}
+
+fn path_and_behalf(
+    via: Vec<v1::ax25::Address>,
+    source: Option<v1::ax25::Address>,
+    behind: Vec<v1::ax25::Address>,
+) -> Result<(Path, Option<Behalf>), Malformed> {
+    let via = Path::parse("via", via)?;
+    let behind: Vec<station::Id> = each(behind, "behind")?;
+    let Some(source) = optional(source, "source")? else {
+        if behind.is_empty() {
+            return Ok((via, None));
+        }
+        return Err(Malformed::new("behind", "the call names no source"));
+    };
+    let digipeaters = behind.len() + 1 + via.len();
+    if digipeaters > DIGIPEATERS {
+        let why = format!(
+            "behind, the endpoint's address and via are {digipeaters} digipeaters, \
+             more than {DIGIPEATERS}"
+        );
+        return Err(Malformed::new("behind", why));
+    }
+    Ok((via, Some(Behalf { source, behind })))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -366,25 +439,29 @@ pub struct Dial {
     pub port: Option<port::Name>,
     pub mode: Option<Mode>,
     pub options: Settings<Setting>,
+    pub behalf: Option<Behalf>,
 }
 
 impl TryFrom<v1::ax25::Dial> for Dial {
     type Error = Malformed;
 
     fn try_from(dial: v1::ax25::Dial) -> Result<Self, Malformed> {
+        let (via, behalf) = path_and_behalf(dial.via, dial.source, dial.behind)?;
         Ok(Self {
             destination: required(dial.destination, "destination")?,
             ssid: dial.ssid.map(ssid).transpose()?,
-            via: Path::parse("via", dial.via)?,
+            via,
             port: dial.port.map(|port| port_name("port", &port)).transpose()?,
             mode: optional(dial.mode, "mode")?,
             options: Settings::parse("options", dial.options)?,
+            behalf,
         })
     }
 }
 
 impl From<Dial> for v1::ax25::Dial {
     fn from(dial: Dial) -> Self {
+        let (source, behind) = dial.behalf.map_or_else(Default::default, Behalf::wire);
         Self {
             destination: Some(dial.destination.into()),
             ssid: dial.ssid.map(ssid_number),
@@ -392,6 +469,8 @@ impl From<Dial> for v1::ax25::Dial {
             port: dial.port.map(String::from),
             mode: dial.mode.map(Into::into),
             options: dial.options.wire(),
+            source,
+            behind,
         }
     }
 }
@@ -492,6 +571,13 @@ impl From<NeighborLinked> for v1::ax25::NeighborLinked {
     }
 }
 
+fn either_side(
+    via: Vec<v1::ax25::Address>,
+    behind: Vec<v1::ax25::Address>,
+) -> Result<(Path, Path), Malformed> {
+    Ok((Path::parse("via", via)?, Path::parse("behind", behind)?))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
     pub remote: station::Id,
@@ -501,6 +587,7 @@ pub struct Caller {
     pub version: Option<Version>,
     pub rides_link: bool,
     pub pid: ClientPid,
+    pub behind: Path,
 }
 
 impl TryFrom<v1::ax25::Caller> for Caller {
@@ -508,14 +595,16 @@ impl TryFrom<v1::ax25::Caller> for Caller {
 
     fn try_from(caller: v1::ax25::Caller) -> Result<Self, Malformed> {
         let (remote, local) = required_pair(caller.remote, caller.local)?;
+        let (via, behind) = either_side(caller.via, caller.behind)?;
         Ok(Self {
             remote,
             local,
-            via: Path::parse("via", caller.via)?,
+            via,
             link: required(caller.link, "link")?,
             version: Version::known(caller.version),
             rides_link: caller.rides_link,
             pid: ClientPid::parse("pid", caller.pid)?,
+            behind,
         })
     }
 }
@@ -530,6 +619,7 @@ impl From<Caller> for v1::ax25::Caller {
             version: caller.version.map(i32::from).unwrap_or_default(),
             rides_link: caller.rides_link,
             pid: u32::from(caller.pid.0),
+            behind: caller.behind.wire(),
         }
     }
 }

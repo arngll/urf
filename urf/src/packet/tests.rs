@@ -241,6 +241,7 @@ mod calling {
             port: Some(vhf()),
             mode: None,
             options: ip(),
+            behalf: None,
         }
     }
 
@@ -385,6 +386,7 @@ mod calling {
             version: Some(ax25::Version::V2_0),
             rides_link: true,
             pid: ax25::ClientPid::IP,
+            behind: Via::DIRECT,
         }
     }
 

@@ -13,7 +13,7 @@ use urf_protocol::ax25::{Modulus, Pid};
 use super::Refused;
 use super::descriptor::Spoken;
 use super::names::{Lists, Name};
-use crate::listener::{Answer, Incoming, Kind};
+use crate::listener::{Answer, Incoming, Kind, Through};
 use crate::port;
 use crate::served::LARGEST_PACKET;
 use crate::session;
@@ -153,9 +153,13 @@ fn with_ours(mut effective: ax25::Effective, settings: &[ax25::Setting]) -> ax25
     effective
 }
 
-fn path<const MOST: usize>(mut hops: Vec<station::Id>) -> Via<MOST> {
+pub(crate) fn path<const MOST: usize>(mut hops: Vec<station::Id>) -> Via<MOST> {
     hops.truncate(MOST);
     Via::new(hops).unwrap_or(Via::DIRECT)
+}
+
+fn behind(through: Option<Through>) -> Vec<station::Id> {
+    through.map(|through| through.behind).unwrap_or_default()
 }
 
 fn version(modulus: Modulus) -> ax25::Version {
@@ -194,15 +198,16 @@ impl Rings for Ax25 {
         link: impl Fn(Beneath) -> Link,
     ) -> Option<(ax25::Caller, Answer<ax25::Setting>)> {
         let text = ax25::ClientPid::TEXT;
-        let (key, beneath, via, modulus, (rides_link, pid), session) = match call {
-            Incoming::Held { key, mode, via, modulus, held } => {
+        let (key, beneath, (via, behind), modulus, (rides_link, pid), session) = match call {
+            Incoming::Held { key, mode, via, modulus, held, through } => {
                 let ring = (false, text);
-                (key, Beneath::Port(key.port, mode), via, modulus, ring, Answer::Held(held))
+                let sides = (via, behind(through));
+                (key, Beneath::Port(key.port, mode), sides, modulus, ring, Answer::Held(held))
             }
             Incoming::Link { key, mode, via, modulus, session, rides_link, pid } => (
                 key,
                 Beneath::Port(key.port, mode),
-                via,
+                (via, vec![]),
                 modulus,
                 (rides_link, pid),
                 Answer::Up(session),
@@ -217,6 +222,7 @@ impl Rings for Ax25 {
             version: Some(version(modulus)),
             rides_link,
             pid,
+            behind: path(behind),
         };
         Some((caller, session))
     }

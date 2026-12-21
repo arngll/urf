@@ -137,6 +137,7 @@ fn dial(via: Path, port: &str, options: Vec<Setting>) -> Dial {
         port: Some(port::Name::parse(port).unwrap()),
         mode: None,
         options: Settings::new(options).unwrap(),
+        behalf: None,
     }
 }
 
@@ -825,6 +826,7 @@ fn caller(port: &str) -> Caller {
         version: Some(Version::V2_0),
         rides_link: false,
         pid: ClientPid::TEXT,
+        behind: Path::DIRECT,
     }
 }
 

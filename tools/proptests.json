@@ -886,6 +886,10 @@
     "round_trip": "urf wire::tests::properties::ax25_listen_event::comes_back",
     "never_panics": "urf wire::tests::properties::ax25_listen_event::altered_parses_or_is_refused"
   },
+  "urf/src/wire/ax25.rs::Role": {
+    "round_trip": "urf wire::tests::properties::ax25_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_bind::altered_parses_or_is_refused"
+  },
   "urf/src/wire/ax25.rs::Send": {
     "round_trip": "urf wire::tests::properties::ax25_send::comes_back",
     "never_panics": "urf wire::tests::properties::ax25_send::altered_parses_or_is_refused"

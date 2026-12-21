@@ -214,6 +214,7 @@ impl Text {
             port: Some(port),
             mode: None,
             options: Settings::default(),
+            behalf: None,
         };
         Self(handle.call::<Ax25>(name, dial).await.unwrap())
     }

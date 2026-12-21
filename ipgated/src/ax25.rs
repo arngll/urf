@@ -54,10 +54,8 @@ fn ip() -> Settings<ax25::Setting> {
 
 fn named(call: station::Id, port: &port::Name, peers: Vec<station::Id>) -> Bind<Ax25> {
     let pids = Pids::new([ClientPid::IP, ClientPid::ARP]).expect("two PIDs");
-    let name = ax25::Name {
-        lists: Some(Listed { pids, peers }),
-        ..ax25::Name::new(call.into(), vec![port.clone()])
-    };
+    let role = ax25::Role::Station { station: call.into(), lists: Some(Listed { pids, peers }) };
+    let name = ax25::Name { role, ports: vec![port.clone()] };
     Bind { name, backlog: None, answer_time: None }
 }
 
@@ -88,6 +86,7 @@ impl Side {
             port: Some(self.port.clone()),
             mode: None,
             options: ip(),
+            behalf: None,
         };
         let (dialing, told) = (self.here.dial(dial), self.lines.teller());
         tokio::spawn(async move {

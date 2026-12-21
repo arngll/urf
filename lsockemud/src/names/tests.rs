@@ -43,6 +43,7 @@ fn caller() -> ax25::Caller {
         version: Some(ax25::Version::V2_0),
         rides_link: true,
         pid: ax25::ClientPid::TEXT,
+        behind: Via::DIRECT,
     }
 }
 
@@ -61,6 +62,7 @@ fn dial() -> ax25::Dial {
         port: Some(port::Name::parse("vhf").unwrap()),
         mode: None,
         options: Settings::new(vec![ax25::Setting::Pid(ax25::ClientPid::TEXT)]).unwrap(),
+        behalf: None,
     }
 }
 

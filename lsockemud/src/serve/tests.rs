@@ -267,6 +267,8 @@ fn connect_request(options: Vec<v1::ax25::Option>) -> v1::ax25::ConnectRequest {
         port: Some("vhf".to_owned()),
         mode: None,
         options,
+        source: None,
+        behind: vec![],
     };
     v1::ax25::ConnectRequest { endpoint: Some(v1::ax25::Endpoint { descriptor }), dial: Some(dial) }
 }
@@ -1364,6 +1366,7 @@ fn caller() -> wire::Caller {
         version: Some(wire::Version::V2_0),
         rides_link: false,
         pid: wire::ClientPid::TEXT,
+        behind: Digipeaters::DIRECT,
     }
 }
 

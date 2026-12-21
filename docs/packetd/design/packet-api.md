@@ -491,6 +491,17 @@ PID is listed by both and no more than one of them lists none: a
 station can hold `KZ2X-7` for text while another client holds it for
 PIDs 0xCC and 0xCD.  (AN8)
 
+An AX.25 endpoint may instead be bound as a digipeater.  It names one
+whole address, on one or more ports, and stands in the path of calls
+instead of at either end: it answers and places calls for other
+stations, as a ROSE switch's user access does.  It lists no PIDs and no
+peers.  The same address bound as a digipeater and bound as a station
+are two names, so either may be held without the other, by the same
+client or by two, and holding an address as a digipeater does not make
+the provider answer calls addressed to it.  A second client's bind of an
+address already held as a digipeater is refused with `IN_USE`, as it is
+for any other name.  (DG1)
+
 A name may be bound before the station's identity is configured.  A
 NET/ROM or ROSE endpoint bound then takes effect when its protocol
 starts.
@@ -593,12 +604,30 @@ the same way, and `Listen` reports each with a `Refused` event.  A
 client may ask for a backlog of 1 to 1024 when it binds, and gets 16
 if it does not ask.  (AN5)
 
+A digipeater endpoint that listens takes each connection request heard
+on its ports whose next digipeater not yet repeated is the endpoint's
+address, and the call rings like any other, with the same backlog and
+answer time.  Its `Caller` gives the calling station as `remote` and the
+station called as `local`, which is not the endpoint's address.  `via`
+is the path back to the caller, as it is for any call, and `behind` holds
+the digipeaters that followed the endpoint's address in the request,
+nearest `local` first, which is the order in which a reply carries them.
+When the client accepts the call, the provider answers as the station
+called.  The circuit's frames then go from `local` to `remote` by
+`behind`, then the endpoint's address, then `via`, with `behind` and the
+endpoint's address marked as having repeated them, and a frame that
+arrives from `remote` for `local` by the reverse of that path, with the
+endpoint's address next to repeat, belongs to the circuit.  A call that
+the client refuses, or that goes unanswered, is refused by the same
+path.  (DG2)
+
 ## Placing Calls
 
 `Connect` places a call from an endpoint the client has bound, and
 returns a stream on which the client follows it.  The endpoint's address
-is the source of the call: for AX.25 the station calling, and for
-NET/ROM and ROSE the user the call is placed for.  An endpoint that
+is the source of the call: for AX.25 the station calling, unless the
+endpoint is a digipeater, and for NET/ROM and ROSE the user the call is
+placed for.  An endpoint that
 leaves its SSID open does not say which SSID the call comes from, and
 the request then must; for an endpoint that names its SSID, the request
 must not.  A ROSE call comes only from an X.121 address that the
@@ -622,6 +651,22 @@ the circuit's `pid` option, and is a circuit under that PID: it joins
 the link there is to the station, and nothing is sent, or makes one.  A
 call from such an endpoint that names no PID, or one the endpoint does
 not list, is malformed.
+
+A call from a digipeater endpoint is placed for another station.  The
+request names that station as `source`, and may give, in `behind`,
+digipeaters that the call is to appear to have passed already.  The call
+goes from `source` to the destination by `behind`, then the endpoint's
+address, then `via`, with `behind` and the endpoint's address marked as
+having repeated it, and replies that arrive by the reverse path, with the
+endpoint's address next to repeat, belong to it.  `behind`, the
+endpoint's address and `via` together are at most eight digipeaters.
+The request names no SSID and no PID.  A request on a digipeater endpoint
+that names no source is malformed, and so is a request on any other
+endpoint that names one or gives `behind`.  The call makes a link of its
+own and never joins one: if the station already has a link between that
+source and the destination on the port, the call fails with
+`ALREADY_LINKED`.  Its `repeated_by` progress reports only the
+digipeaters in `via`.  (DG3)
 
 A client may place any number of calls from an endpoint, one after another
 or at once, and may listen on the same endpoint meanwhile.
@@ -960,7 +1005,9 @@ Names are held by the objects that use them, and released when those
 objects end.  An AX.25 endpoint holds its address on each port it is
 bound on, or, when its SSID is open, every SSID of the callsign that no
 other endpoint names, for each PID it lists or, if it lists none, for
-every PID that no other endpoint there lists.  A NET/ROM endpoint holds its address, or likewise
+every PID that no other endpoint there lists, and one bound as a
+digipeater holds its address as a digipeater on each port it is bound
+on, which is no station's name.  A NET/ROM endpoint holds its address, or likewise
 every such SSID, and its aliases across all ports; a ROSE endpoint holds
 its X.121 address and AX.25 address, or the X.121 address alone, for
 each identifier it lists; an
@@ -1077,6 +1124,13 @@ that only a link's setup can settle cannot be given with that `Answer`:
 it is refused with `INVALID_ARGUMENT` and the reason `NOT_LIVE`, and the
 call goes on ringing.  A provider also repeats, as a digipeater, frames
 whose next hop is one of the station's digipeat addresses.
+
+A listening digipeater endpoint comes before the provider.  A connection
+request whose next digipeater is the endpoint's address rings on the
+endpoint, where the provider would otherwise have repeated the frame or,
+as a ROSE switch, answered it itself.  Frames through that address that
+belong to none of the endpoint's circuits and are not connection
+requests are handled as though the endpoint were not there.  (DG4)
 
 An endpoint that lists PIDs may name the stations it expects links
 from, its peers.  A peer's request for a link to the endpoint's address
@@ -1235,7 +1289,13 @@ rules they cannot express are noted here.
 
 **AX.25.**  A path given in `Connect` is the caller's choice of
 digipeaters, and the provider follows it as given; the path on a
-`Ring` is the reply path, already reversed.  What a link settles on
+`Ring` is the reply path, already reversed.  On a call through a
+digipeater endpoint, whether it rang or was placed there, `behind`, the
+endpoint's address and `via`, in that order, are the path of the
+circuit's frames as this station sends them: on a `Ring`, `behind` is
+the reverse of what followed the endpoint's address in the request, and
+in `Connect` it is in the order the call is to appear to have come
+through.  What a link settles on
 may differ from what was asked, since XID negotiation can lower values
 and a version 2.0 far end refuses SABME.  A call that is answered has
 the version its caller asked for, with a SABM or a SABME, and the
@@ -1305,6 +1365,25 @@ Had the client given up while the call was still being placed, it
 would have rejected the dialed call, and read `Failed` with the reason
 `ABANDONED`.  If W1AW answered afterwards, the
 provider would disconnect the link at once.
+
+### A Digipeater's Calls
+
+A client gives users ROSE access through N2DSY-3.  It binds an AX.25
+endpoint for N2DSY-3 as a digipeater, and listens on it.  The user W1AW
+calls VE7APU through N2DSY-3 and the X.121 address 3020617385, as
+`C VE7APU V N2DSY-3,3020,617385`.  A `Ring` arrives naming W1AW as
+`remote` and VE7APU as `local`, with no `via`, and with `behind` holding
+617385 and then 3020, from which the client reads the address.  It
+answers, and W1AW hears a UA from VE7APU through `617385*, 3020*,
+N2DSY-3*`; what W1AW sends afterward by its own path reaches the
+circuit.
+
+Later the client is to put a call for W1AW through from VE7APU at
+3020617385.  It calls `Connect` on the same endpoint, naming W1AW as the
+destination, VE7APU as `source`, and 617385 and 3020 as `behind`.  The
+SABM goes from VE7APU to W1AW through `617385*, 3020*, N2DSY-3*`, and
+W1AW's answers, which come back through N2DSY-3, 3020 and 617385, reach
+the call.
 
 ### Answering NET/ROM Calls
 

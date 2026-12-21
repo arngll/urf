@@ -67,6 +67,7 @@ message Name {
   repeated string ports = 2;       // empty: every port
   repeated uint32 pids = 3;
   repeated Address peers = 4;
+  bool digipeater = 5;             // DG1: a whole address, no pids or peers
 }
 
 message Dial {
@@ -76,6 +77,8 @@ message Dial {
   optional string port = 4;        // TY8
   optional packet.v1.LinkMode mode = 5;
   repeated Option options = 6;
+  optional Address source = 7;     // DG3: from a digipeater endpoint only
+  repeated Address behind = 8;     // DG3: marked repeated, in order; needs source
 }
 
 message Progress {
@@ -99,6 +102,7 @@ message Caller {
   Version version = 5;             // SABM: 2.0; SABME: 2.2
   bool rides_link = 6;             // DP6
   uint32 pid = 7;
+  repeated Address behind = 8;     // DG2: after the digipeater, nearest local first
 }
 
 message Established {
