@@ -19,6 +19,7 @@ use crate::wire::State;
 use crate::wire::ax25;
 use crate::wire::calls::{Ax25, CircuitStatus, Figures};
 use crate::wire::link::{Offers, Port};
+use crate::wire::netrom;
 
 type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
@@ -44,7 +45,7 @@ struct Recorded {
     circuits_as: Option<ax25::Established>,
     connects: Vec<v1::ax25::ConnectRequest>,
     holds_calls: bool,
-    held_calls: Vec<mpsc::UnboundedSender<Result<v1::ax25::ConnectEvent, Status>>>,
+    held_calls: Vec<Held>,
     writes: watch::Sender<Writes>,
     rose: Vec<Feed<v1::rose::ListenEvent>>,
     arngll: Vec<Feed<v1::arngll::ListenEvent>>,
@@ -53,6 +54,8 @@ struct Recorded {
     ports: Option<Vec<Port>>,
     rose_circuits_as: Option<crate::wire::rose::Established>,
     rose_connects: Vec<v1::rose::ConnectRequest>,
+    netrom_circuits_as: Option<netrom::Established>,
+    netrom_connects: Vec<v1::netrom::ConnectRequest>,
     answers: Vec<v1::AnswerRequest>,
     rejects: Vec<v1::RejectRequest>,
     lines: Vec<Line>,
@@ -70,14 +73,31 @@ enum Writes {
     Held,
 }
 
+type ToClient<E> = mpsc::UnboundedSender<Result<E, Status>>;
+type FromDouble<E> = mpsc::UnboundedReceiver<Result<E, Status>>;
+
 enum Carriage {
-    Ax25(mpsc::UnboundedSender<Result<v1::ax25::AttachEvent, Status>>),
-    Rose(mpsc::UnboundedSender<Result<v1::rose::AttachEvent, Status>>),
+    Ax25(ToClient<v1::ax25::AttachEvent>),
+    Netrom(ToClient<v1::netrom::AttachEvent>),
+    Rose(ToClient<v1::rose::AttachEvent>),
 }
 
 enum Waiting {
-    Ax25(mpsc::UnboundedReceiver<Result<v1::ax25::AttachEvent, Status>>),
-    Rose(mpsc::UnboundedReceiver<Result<v1::rose::AttachEvent, Status>>),
+    Ax25(FromDouble<v1::ax25::AttachEvent>),
+    Netrom(FromDouble<v1::netrom::AttachEvent>),
+    Rose(FromDouble<v1::rose::AttachEvent>),
+}
+
+#[derive(Clone)]
+enum Held {
+    Ax25(ToClient<v1::ax25::ConnectEvent>),
+    Netrom(ToClient<v1::netrom::ConnectEvent>),
+}
+
+#[derive(Clone, Copy)]
+enum Setting {
+    Ax25(v1::ax25::Option),
+    Netrom(v1::netrom::Option),
 }
 
 fn rose_event(event: v1::rose::attach_event::Event) -> Result<v1::rose::AttachEvent, Status> {
@@ -88,21 +108,68 @@ fn cleared() -> v1::rose::Cleared {
     v1::rose::Cleared { cause: 0, diagnostic: 0, local: false, failed_at: None }
 }
 
+fn netrom_event(event: v1::netrom::attach_event::Event) -> Result<v1::netrom::AttachEvent, Status> {
+    Ok(v1::netrom::AttachEvent { event: Some(event) })
+}
+
+fn netrom_asked(request: v1::netrom::AttachRequest) -> Asked {
+    match request.message {
+        Some(v1::netrom::attach_request::Message::Data(data)) => Asked::Data(data),
+        Some(v1::netrom::attach_request::Message::Control(v1::netrom::Control {
+            request: Some(v1::netrom::control::Request::SetOption(option)),
+        })) => Asked::Set(Setting::Netrom(option)),
+        Some(v1::netrom::attach_request::Message::Control(v1::netrom::Control {
+            request: Some(v1::netrom::control::Request::Disconnect(_)),
+        })) => Asked::Disconnect,
+        _ => Asked::Other,
+    }
+}
+
+fn netrom_disconnected() -> v1::netrom::attach_event::Event {
+    let ended = v1::netrom::Ended { reason: v1::netrom::ended::Reason::Disconnected.into() };
+    let cause = Some(v1::netrom::closed::Cause::Netrom(ended));
+    v1::netrom::attach_event::Event::Closed(v1::netrom::Closed { cause })
+}
+
+fn netrom_refused() -> v1::netrom::Failed {
+    let reason = v1::netrom::not_connected::Reason::Refused.into();
+    let refused = v1::netrom::NotConnected { reason };
+    v1::netrom::Failed { cause: Some(v1::netrom::failed::Cause::Netrom(refused)) }
+}
+
+fn netrom_unrouted() -> v1::netrom::Failed {
+    let local = v1::Local { reason: v1::local::Reason::NoRoute.into() };
+    v1::netrom::Failed { cause: Some(v1::netrom::failed::Cause::Local(local)) }
+}
+
 impl Carriage {
     fn data(&self, data: Bytes) {
         match self {
             Self::Ax25(to) => {
                 drop(to.send(attach_event(v1::ax25::attach_event::Event::Data(data))))
             }
+            Self::Netrom(to) => {
+                drop(to.send(netrom_event(v1::netrom::attach_event::Event::Data(data))))
+            }
             Self::Rose(to) => drop(to.send(rose_event(v1::rose::attach_event::Event::Data(data)))),
         }
     }
 
-    fn set(&self, option: v1::ax25::Option) {
-        if let Self::Ax25(to) = self {
-            let response = v1::ax25::control_response::Response::Option(option);
-            let response = v1::ax25::ControlResponse { response: Some(response) };
-            let _ = to.send(attach_event(v1::ax25::attach_event::Event::Response(response)));
+    fn set(&self, setting: Setting) {
+        match (self, setting) {
+            (Self::Ax25(to), Setting::Ax25(option)) => {
+                let response = v1::ax25::control_response::Response::Option(option);
+                let response = v1::ax25::ControlResponse { response: Some(response) };
+                let _ = to.send(attach_event(v1::ax25::attach_event::Event::Response(response)));
+            }
+            (Self::Netrom(to), Setting::Netrom(option)) => {
+                let response = v1::netrom::control_response::Response::Option(option);
+                let response = v1::netrom::ControlResponse { response: Some(response) };
+                let _ = to.send(netrom_event(v1::netrom::attach_event::Event::Response(response)));
+            }
+            (Self::Rose(_), _)
+            | (Self::Ax25(_), Setting::Netrom(_))
+            | (Self::Netrom(_), Setting::Ax25(_)) => {}
         }
     }
 
@@ -115,6 +182,7 @@ impl Carriage {
     fn closed(&self) {
         match self {
             Self::Ax25(to) => drop(to.send(attach_event(disconnected()))),
+            Self::Netrom(to) => drop(to.send(netrom_event(netrom_disconnected()))),
             Self::Rose(to) => {
                 let cause = Some(v1::rose::closed::Cause::Rose(cleared()));
                 let closed = v1::rose::attach_event::Event::Closed(v1::rose::Closed { cause });
@@ -126,7 +194,7 @@ impl Carriage {
 
 enum Asked {
     Data(Bytes),
-    Set(v1::ax25::Option),
+    Set(Setting),
     Disconnect,
     Other,
 }
@@ -136,7 +204,7 @@ struct Line {
     to_client: Option<Carriage>,
     stream: Option<Waiting>,
     written: Vec<Bytes>,
-    options: Vec<v1::ax25::Option>,
+    options: Vec<Setting>,
     disconnects: usize,
 }
 
@@ -226,6 +294,43 @@ impl Recorded {
         })
     }
 
+    fn netrom_line(&mut self) -> Result<v1::netrom::Connected, v1::netrom::Failed> {
+        let established = self.netrom_circuits_as.clone().ok_or_else(netrom_refused)?;
+        let (to_client, stream) = mpsc::unbounded_channel();
+        let descriptor = self.open(Carriage::Netrom(to_client), Waiting::Netrom(stream));
+        Ok(v1::netrom::Connected {
+            circuit: Some(v1::netrom::Circuit { descriptor }),
+            number: self.number(),
+            established: Some(established.into()),
+        })
+    }
+
+    fn answered(&mut self, asked: &v1::AnswerRequest) -> v1::answer_reply::Protocol {
+        match asked.protocol {
+            Some(v1::answer_request::Protocol::Rose(_)) => {
+                let outcome = match self.rose_line() {
+                    Ok(connected) => v1::rose::answered::Outcome::Connected(Box::new(connected)),
+                    Err(failed) => v1::rose::answered::Outcome::Failed(failed),
+                };
+                v1::answer_reply::Protocol::Rose(v1::rose::Answered { outcome: Some(outcome) })
+            }
+            Some(v1::answer_request::Protocol::Netrom(_)) => {
+                let outcome = match self.netrom_line() {
+                    Ok(connected) => v1::netrom::answered::Outcome::Connected(Box::new(connected)),
+                    Err(failed) => v1::netrom::answered::Outcome::Failed(failed),
+                };
+                v1::answer_reply::Protocol::Netrom(v1::netrom::Answered { outcome: Some(outcome) })
+            }
+            Some(v1::answer_request::Protocol::Ax25(_)) | None => {
+                let outcome = match self.line() {
+                    Ok(connected) => v1::ax25::answered::Outcome::Connected(Box::new(connected)),
+                    Err(failed) => v1::ax25::answered::Outcome::Failed(failed),
+                };
+                v1::answer_reply::Protocol::Ax25(v1::ax25::Answered { outcome: Some(outcome) })
+            }
+        }
+    }
+
     fn line_at(&mut self, descriptor: &Bytes) -> Option<&mut Line> {
         self.lines.iter_mut().find(|line| line.descriptor == *descriptor)
     }
@@ -272,6 +377,16 @@ impl Recorded {
         self.endpoints.push(Feed::new(descriptor.clone()));
         let endpoint = Some(v1::ax25::Endpoint { descriptor });
         v1::bound::Protocol::Ax25(v1::ax25::Bound { endpoint, number, backlog: 16, answer_time })
+    }
+
+    fn routes_to(&self, dial: Option<&v1::netrom::Dial>) -> bool {
+        let Some(v1::netrom::dial::Destination::Node(node)) =
+            dial.and_then(|dial| dial.destination.clone())
+        else {
+            return true;
+        };
+        let node = crate::types::station::Id::try_from(node).ok();
+        !node.is_some_and(|node| self.unroutable.contains(&node))
     }
 
     fn routes(&self, asked: &v1::SendPktRequest) -> bool {
@@ -341,18 +456,20 @@ impl Recorder {
 
     pub fn connects_held(&self, call: usize) {
         let mut recorded = self.recorded();
-        let outcome = match recorded.line() {
-            Ok(connected) => v1::ax25::connect_event::Event::Connected(connected),
-            Err(failed) => v1::ax25::connect_event::Event::Failed(failed),
-        };
-        if let Some(held) = recorded.held_calls.get(call) {
-            let _ = held.send(Ok(v1::ax25::ConnectEvent { event: Some(outcome) }));
+        if let Some(held) = recorded.held_calls.get(call).cloned() {
+            held.connect(&mut recorded);
         }
     }
 
     pub fn tells_held(&self, call: usize, event: v1::ax25::connect_event::Event) {
-        if let Some(held) = self.recorded().held_calls.get(call) {
+        if let Some(Held::Ax25(held)) = self.recorded().held_calls.get(call) {
             let _ = held.send(Ok(v1::ax25::ConnectEvent { event: Some(event) }));
+        }
+    }
+
+    pub fn tells_netrom_held(&self, call: usize, event: v1::netrom::connect_event::Event) {
+        if let Some(Held::Netrom(held)) = self.recorded().held_calls.get(call) {
+            let _ = held.send(Ok(v1::netrom::ConnectEvent { event: Some(event) }));
         }
     }
 
@@ -369,6 +486,26 @@ impl Recorder {
     }
 
     pub fn options(&self, circuit: usize) -> Vec<v1::ax25::Option> {
+        self.set_on(circuit)
+            .into_iter()
+            .filter_map(|setting| match setting {
+                Setting::Ax25(option) => Some(option),
+                Setting::Netrom(_) => None,
+            })
+            .collect()
+    }
+
+    pub fn netrom_options(&self, circuit: usize) -> Vec<v1::netrom::Option> {
+        self.set_on(circuit)
+            .into_iter()
+            .filter_map(|setting| match setting {
+                Setting::Netrom(option) => Some(option),
+                Setting::Ax25(_) => None,
+            })
+            .collect()
+    }
+
+    fn set_on(&self, circuit: usize) -> Vec<Setting> {
         self.recorded().lines.get(circuit).map(|line| line.options.clone()).unwrap_or_default()
     }
 
@@ -449,6 +586,28 @@ impl Recorder {
         if let Some(feed) = recorded.rose.get(endpoint) {
             let event = Some(v1::rose::listen_event::Event::Ring(ring));
             let _ = feed.events.send(Ok(v1::rose::ListenEvent { event }));
+        }
+    }
+
+    pub fn netrom_circuits_as(&self, established: Option<netrom::Established>) {
+        self.recorded().netrom_circuits_as = established;
+    }
+
+    pub fn netrom_connects(&self) -> Vec<v1::netrom::ConnectRequest> {
+        self.recorded().netrom_connects.clone()
+    }
+
+    pub fn rings_netrom(&self, endpoint: usize, caller: netrom::Caller) {
+        let mut recorded = self.recorded();
+        let (descriptor, number) = (recorded.descriptor(b'r'), recorded.number());
+        let ring = v1::netrom::Ring {
+            ringing: Some(v1::netrom::Ringing { descriptor }),
+            number,
+            caller: Some(caller.into()),
+        };
+        if let Some(feed) = recorded.netrom.get(endpoint) {
+            let event = Some(v1::netrom::listen_event::Event::Ring(ring));
+            let _ = feed.events.send(Ok(v1::netrom::ListenEvent { event }));
         }
     }
 
@@ -600,20 +759,8 @@ impl Recorder {
 
     fn answer(&self, asked: v1::AnswerRequest) -> v1::AnswerReply {
         let mut recorded = self.recorded();
-        recorded.answers.push(asked.clone());
-        let protocol = if matches!(asked.protocol, Some(v1::answer_request::Protocol::Rose(_))) {
-            let outcome = match recorded.rose_line() {
-                Ok(connected) => v1::rose::answered::Outcome::Connected(Box::new(connected)),
-                Err(failed) => v1::rose::answered::Outcome::Failed(failed),
-            };
-            v1::answer_reply::Protocol::Rose(v1::rose::Answered { outcome: Some(outcome) })
-        } else {
-            let outcome = match recorded.line() {
-                Ok(connected) => v1::ax25::answered::Outcome::Connected(Box::new(connected)),
-                Err(failed) => v1::ax25::answered::Outcome::Failed(failed),
-            };
-            v1::answer_reply::Protocol::Ax25(v1::ax25::Answered { outcome: Some(outcome) })
-        };
+        let protocol = recorded.answered(&asked);
+        recorded.answers.push(asked);
         v1::AnswerReply { protocol: Some(protocol) }
     }
 
@@ -927,7 +1074,7 @@ impl v1::ax25::ax25_server::Ax25 for Double {
         if recorded.holds_calls {
             let (held, events) = mpsc::unbounded_channel();
             let _ = held.send(Ok(v1::ax25::ConnectEvent { event: Some(dialing) }));
-            recorded.held_calls.push(held);
+            recorded.held_calls.push(Held::Ax25(held));
             return Ok(Response::new(Box::pin(UnboundedReceiverStream::new(events))));
         }
         let outcome = match recorded.line() {
@@ -960,7 +1107,7 @@ impl v1::ax25::ax25_server::Ax25 for Double {
                 Some(v1::ax25::attach_request::Message::Data(data)) => Asked::Data(data),
                 Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
                     request: Some(v1::ax25::control::Request::SetOption(option)),
-                })) => Asked::Set(option),
+                })) => Asked::Set(Setting::Ax25(option)),
                 Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
                     request: Some(v1::ax25::control::Request::Disconnect(_)),
                 })) => Asked::Disconnect,
@@ -1058,16 +1205,75 @@ impl v1::netrom::netrom_server::Netrom for Double {
 
     async fn connect(
         &self,
-        _: Request<v1::netrom::ConnectRequest>,
+        request: Request<v1::netrom::ConnectRequest>,
     ) -> Result<Response<Self::ConnectStream>, Status> {
-        Err(self.refuses("connect"))
+        let Some(recorder) = &self.recording else {
+            return Err(self.refuses("connect"));
+        };
+        let mut recorded = recorder.recorded();
+        let asked = request.into_inner();
+        let routed = recorded.routes_to(asked.dial.as_ref());
+        recorded.netrom_connects.push(asked);
+        let dialing = v1::netrom::Dialing {
+            dialed: Some(v1::netrom::Dialed { descriptor: recorded.descriptor(b'd') }),
+            number: recorded.number(),
+        };
+        let dialing = v1::netrom::connect_event::Event::Dialing(dialing);
+        if routed && recorded.holds_calls {
+            let (held, events) = mpsc::unbounded_channel();
+            let _ = held.send(Ok(v1::netrom::ConnectEvent { event: Some(dialing) }));
+            recorded.held_calls.push(Held::Netrom(held));
+            return Ok(Response::new(Box::pin(UnboundedReceiverStream::new(events))));
+        }
+        let outcome = if routed { recorded.netrom_line() } else { Err(netrom_unrouted()) };
+        let outcome = match outcome {
+            Ok(connected) => v1::netrom::connect_event::Event::Connected(connected),
+            Err(failed) => v1::netrom::connect_event::Event::Failed(failed),
+        };
+        let events =
+            [dialing, outcome].map(|event| Ok(v1::netrom::ConnectEvent { event: Some(event) }));
+        Ok(Response::new(Box::pin(tokio_stream::iter(events))))
     }
 
     async fn attach(
         &self,
-        _: Request<Streaming<v1::netrom::AttachRequest>>,
+        request: Request<Streaming<v1::netrom::AttachRequest>>,
     ) -> Result<Response<Self::AttachStream>, Status> {
-        Err(self.refuses("attach"))
+        let Some(recorder) = &self.recording else {
+            return Err(self.refuses("attach"));
+        };
+        let mut from_client = request.into_inner();
+        let first = from_client.next().await.ok_or_else(|| Status::cancelled("no attach"))??;
+        let Some(v1::netrom::attach_request::Message::Attach(attach)) = first.message else {
+            return Err(Status::invalid_argument("attach first"));
+        };
+        let descriptor = attach.circuit.map(|circuit| circuit.descriptor).unwrap_or_default();
+        let Some(Waiting::Netrom(stream)) = recorder.waiting(&descriptor) else {
+            return Err(Status::not_found("no such circuit"));
+        };
+        recorder.carry(from_client, descriptor, netrom_asked);
+        Ok(Response::new(Box::pin(UnboundedReceiverStream::new(stream))))
+    }
+}
+
+impl Held {
+    fn connect(&self, recorded: &mut Recorded) {
+        match self {
+            Self::Ax25(held) => {
+                let outcome = match recorded.line() {
+                    Ok(connected) => v1::ax25::connect_event::Event::Connected(connected),
+                    Err(failed) => v1::ax25::connect_event::Event::Failed(failed),
+                };
+                let _ = held.send(Ok(v1::ax25::ConnectEvent { event: Some(outcome) }));
+            }
+            Self::Netrom(held) => {
+                let outcome = match recorded.netrom_line() {
+                    Ok(connected) => v1::netrom::connect_event::Event::Connected(connected),
+                    Err(failed) => v1::netrom::connect_event::Event::Failed(failed),
+                };
+                let _ = held.send(Ok(v1::netrom::ConnectEvent { event: Some(outcome) }));
+            }
+        }
     }
 }
 
