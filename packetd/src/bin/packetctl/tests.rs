@@ -177,6 +177,7 @@ fn the_routes_are_the_nodes_the_rose_routes_and_the_names_bound_here() {
             address: to_31().prefix,
             ax25: id("KZ2X"),
         })),
+        Loopback::Rose(rose::Name { address: to_31().prefix, ax25: None, identifiers: None }),
     ];
     let routes =
         Routes { destinations: vec![node, nameless], rose: vec![to_31()], loopback: bound };
@@ -187,7 +188,8 @@ fn the_routes_are_the_nodes_the_rose_routes_and_the_names_bound_here() {
          rose route 3100 mask 4 via K2ABC-7 port vhf\n\
          loopback ax25 KZ2X-7 port vhf\n\
          loopback netrom KZ2X\n\
-         loopback rose KZ2X at 3100-000000\n"
+         loopback rose KZ2X at 3100-000000\n\
+         loopback rose at 3100-000000\n"
     );
 }
 

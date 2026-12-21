@@ -281,6 +281,10 @@ fn open(callsign: &str) -> Address {
 }
 
 fn rose_call(called: &str, callsign: &str) -> Incoming {
+    rose_call_with(called, callsign, &[])
+}
+
+fn rose_call_with(called: &str, callsign: &str, user_data: &[u8]) -> Incoming {
     Incoming::Rose {
         port: port::num(1),
         called: x121(called),
@@ -290,8 +294,27 @@ fn rose_call(called: &str, callsign: &str) -> Incoming {
         via: vec![],
         neighbor: id("VK2DOT"),
         held: crate::served::Held::new(drop).0,
-        user_data: Default::default(),
+        user_data: urf::wire::rose::UserData::new(Bytes::copy_from_slice(user_data)).unwrap(),
     }
+}
+
+fn rose_at(address: &str, callsign: Option<&str>) -> Address {
+    Address::Rose { address: x121(address), ax25: callsign.map(id) }
+}
+
+fn rung_as(calls: &Arrivals) -> Option<station::Id> {
+    match calls.try_take()? {
+        Incoming::Rose { ax25, .. } => Some(ax25),
+        _ => panic!("a ROSE call"),
+    }
+}
+
+fn rung<'a>(endpoints: &[(&'a str, &Arrivals)]) -> Vec<&'a str> {
+    endpoints
+        .iter()
+        .filter(|(_, calls)| calls.try_take().is_some())
+        .map(|(name, _)| *name)
+        .collect()
 }
 
 fn x121(address: &str) -> rose::Address {
@@ -343,13 +366,94 @@ fn a_listener_whose_queue_is_gone_takes_no_call_from_another() {
 #[test]
 fn a_rose_name_is_its_address_and_its_callsign() {
     let listeners = Listeners::new();
-    let name = Address::Rose { address: x121("3100-201555"), ax25: id("NJ7P-3") };
+    let name = Address::Rose { address: x121("3100-201555"), ax25: Some(id("NJ7P-3")) };
     let (_id, calls) = listeners.open(Kind::Rose, name, Ports::Every);
     assert!(listeners.offer(rose_call("3100-201555", "NJ7P-4")).is_err());
     assert!(listeners.offer(rose_call("3100-201556", "NJ7P-3")).is_err());
     assert!(calls.try_take().is_none());
     assert!(listeners.offer(rose_call("3100-201555", "NJ7P-3")).is_ok());
     assert!(calls.try_take().is_some());
+}
+
+#[test]
+fn a_rose_call_to_a_callsign_an_endpoint_names_goes_to_it_though_one_names_the_address_alone() {
+    let listeners = Listeners::new();
+    let (_any, any) = listeners.open(Kind::Rose, rose_at("3100-201555", None), Ports::Every);
+    let named = rose_at("3100-201555", Some("NJ7P-3"));
+    let (_named, named) = listeners.open(Kind::Rose, named, Ports::Every);
+    assert_eq!(listeners.offer(rose_call("3100-201555", "NJ7P-3")), Ok(()));
+    assert_eq!((rung_as(&named), rung_as(&any)), (Some(id("NJ7P-3")), None));
+}
+
+#[test]
+fn a_rose_call_to_any_other_callsign_goes_to_the_endpoint_naming_the_address_alone() {
+    let listeners = Listeners::new();
+    let (_any, any) = listeners.open(Kind::Rose, rose_at("3100-201555", None), Ports::Every);
+    let named = rose_at("3100-201555", Some("NJ7P-3"));
+    let (_named, named) = listeners.open(Kind::Rose, named, Ports::Every);
+    assert_eq!(listeners.offer(rose_call("3100-201555", "W1AW-4")), Ok(()));
+    assert_eq!((rung_as(&any), rung_as(&named)), (Some(id("W1AW-4")), None));
+    let elsewhere = Called::Rose { address: x121("3100-201556"), ax25: id("W1AW-4") };
+    assert!(
+        listeners.answers_at(
+            Kind::Rose,
+            Called::Rose { address: x121("3100-201555"), ax25: id("W1AW-4") }
+        )
+    );
+    assert!(!listeners.answers_at(Kind::Rose, elsewhere));
+    assert_eq!(listeners.offer(rose_call("3100-201556", "W1AW-4")), Err(NotTaken::Refused));
+}
+
+#[test]
+fn a_rose_callsign_outranks_the_identifier_and_the_address_alone_takes_what_no_callsign_does() {
+    let listeners = Listeners::new();
+    let open = |callsign, takes| {
+        let address = rose_at("3100-201555", callsign);
+        listeners.open_taking(Kind::Rose, address, Ports::Every, takes).1
+    };
+    let named_cd = open(Some("NJ7P-3"), only(&[0xCD]));
+    let any_cc = open(None, only(&[0xCC]));
+    let any_rest = open(None, Takes::Rest);
+    let endpoints = [("named 0xCD", &named_cd), ("any 0xCC", &any_cc), ("any rest", &any_rest)];
+    for (callsign, user_data, expected) in [
+        ("NJ7P-3", &[0xCD][..], "named 0xCD"),
+        ("NJ7P-3", &[0xCC], "any 0xCC"),
+        ("NJ7P-3", &[0xCE], "any rest"),
+        ("NJ7P-3", &[], "any rest"),
+        ("W1AW", &[0xCD], "any rest"),
+    ] {
+        assert_eq!(listeners.offer(rose_call_with("3100-201555", callsign, user_data)), Ok(()));
+        assert_eq!(rung(&endpoints), [expected], "{callsign} {user_data:02X?}");
+    }
+
+    let named_rest = open(Some("NJ7P-3"), Takes::Rest);
+    let endpoints = [
+        ("named 0xCD", &named_cd),
+        ("named rest", &named_rest),
+        ("any 0xCC", &any_cc),
+        ("any rest", &any_rest),
+    ];
+    for (callsign, user_data, expected) in [
+        ("NJ7P-3", &[0xCD][..], "named 0xCD"),
+        ("NJ7P-3", &[0xCC], "named rest"),
+        ("NJ7P-3", &[], "named rest"),
+        ("W1AW", &[0xCC], "any 0xCC"),
+        ("W1AW", &[0xCD], "any rest"),
+    ] {
+        assert_eq!(listeners.offer(rose_call_with("3100-201555", callsign, user_data)), Ok(()));
+        assert_eq!(rung(&endpoints), [expected], "{callsign} {user_data:02X?}");
+    }
+}
+
+#[test]
+fn a_rose_call_to_a_callsign_bound_but_not_listened_on_goes_to_no_endpoint_naming_the_address_alone()
+ {
+    let listeners = Listeners::new();
+    let (_any, any) = listeners.open(Kind::Rose, rose_at("3100-201555", None), Ports::Every);
+    let named = rose_at("3100-201555", Some("NJ7P-3"));
+    listeners.bind(Kind::Rose, named, Ports::Every, Takes::Rest);
+    assert_eq!(listeners.offer(rose_call("3100-201555", "NJ7P-3")), Err(NotTaken::Dropped));
+    assert_eq!(rung_as(&any), None);
 }
 
 #[test]

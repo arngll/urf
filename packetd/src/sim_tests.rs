@@ -307,7 +307,7 @@ impl Protocol {
             Self::Ax25 => (Kind::Ax25, Address::Station(id)),
             Self::Netrom => (Kind::Netrom, Address::Station(id)),
             Self::Rose | Self::RoseTransit => {
-                (Kind::Rose, Address::Rose { address: x121(call), ax25: id })
+                (Kind::Rose, Address::Rose { address: x121(call), ax25: Some(id) })
             }
         }
     }

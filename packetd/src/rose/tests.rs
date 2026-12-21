@@ -62,7 +62,7 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
         crate::listener::Kind::Rose,
         crate::listener::Address::Rose {
             address: Address::parse_str(here).expect("an address"),
-            ax25: id("NJ7P-3"),
+            ax25: Some(id("NJ7P-3")),
         },
         crate::listener::Ports::Every,
     );
@@ -276,7 +276,7 @@ impl Neighbored {
         let (setup, switch, tap) = setup_at(HERE);
         let (_listener, calls) = switch.listeners().open(
             crate::listener::Kind::Rose,
-            crate::listener::Address::Rose { address: address(HERE), ax25: id("NJ7P-3") },
+            crate::listener::Address::Rose { address: address(HERE), ax25: Some(id("NJ7P-3")) },
             crate::listener::Ports::Every,
         );
         let (rose, thread) = super::start(setup).expect("the ROSE thread");
@@ -1337,7 +1337,7 @@ fn a_user_whose_call_is_for_this_node_and_not_taken_is_told_why() {
     let (mut rose, switch) = rose_at(HERE);
     let (_listener, calls) = switch.listeners().open(
         crate::listener::Kind::Rose,
-        crate::listener::Address::Rose { address: address(HERE), ax25: id("VE7APU") },
+        crate::listener::Address::Rose { address: address(HERE), ax25: Some(id("VE7APU")) },
         crate::listener::Ports::Every,
     );
     let link = user_calls(&mut rose, &["651001"]);
@@ -1687,7 +1687,7 @@ fn a_call_to_an_address_nobody_listens_on_yet_is_dropped_and_its_channel_freed_b
     let (mut rose, r, mgmt_rx) = user_port_switch();
     let bound = rose.switch.listeners().bind(
         crate::listener::Kind::Rose,
-        crate::listener::Address::Rose { address: address(HERE), ax25: id("W1AW") },
+        crate::listener::Address::Rose { address: address(HERE), ax25: Some(id("W1AW")) },
         crate::listener::Ports::Every,
         crate::listener::Takes::Rest,
     );
@@ -1758,7 +1758,7 @@ fn a_call_over_the_loopback_refused_is_cleared_as_one_off_the_air_is() {
     let (mut rose, switch) = rose_at(HERE);
     let (_listener, calls) = switch.listeners().open(
         crate::listener::Kind::Rose,
-        crate::listener::Address::Rose { address: address(HERE), ax25: id("NJ7P-3") },
+        crate::listener::Address::Rose { address: address(HERE), ax25: Some(id("NJ7P-3")) },
         crate::listener::Ports::Every,
     );
     let (attachment, mut caller) = crate::session::attach();
@@ -1799,7 +1799,8 @@ async fn a_caller_that_clears_a_held_call_abandons_it_with_its_cause() {
 #[test]
 fn a_name_bound_at_another_address_is_called_there() {
     let (mut rose, r, _mgmt_rx) = user_port_switch();
-    let bound = crate::listener::Address::Rose { address: address(ELSEWHERE), ax25: id("NJ7P-5") };
+    let bound =
+        crate::listener::Address::Rose { address: address(ELSEWHERE), ax25: Some(id("NJ7P-5")) };
     let (_listener, calls) = rose.switch.listeners().open(
         crate::listener::Kind::Rose,
         bound,
@@ -1813,6 +1814,46 @@ fn a_name_bound_at_another_address_is_called_there() {
     };
     assert_eq!((called, ax25), (address(ELSEWHERE), id("NJ7P-5")));
     assert_eq!((via, neighbor), (ids(&["W7BBB", "W7AAA"]), r.via.id));
+}
+
+fn address_alone(at: &str) -> crate::listener::Address {
+    crate::listener::Address::Rose { address: address(at), ax25: None }
+}
+
+#[test]
+fn an_endpoint_naming_an_address_alone_is_offered_a_call_to_any_callsign_there() {
+    let (mut rose, r, mgmt_rx) = user_port_switch();
+    let every = crate::listener::Ports::Every;
+    let (_here, here) =
+        rose.switch.listeners().open(crate::listener::Kind::Rose, address_alone(HERE), every);
+    r.sends(&mut rose, &call_for(THERE, HERE, "N0CALL-7"));
+    let Some(crate::listener::Incoming::Rose { called, ax25, .. }) = here.try_take() else {
+        panic!("the call is offered");
+    };
+    assert_eq!((called, ax25), (address(HERE), id("N0CALL-7")));
+    assert!(mgmt_rx.try_recv().is_err(), "the user is not called");
+}
+
+#[test]
+fn an_endpoint_naming_another_address_alone_takes_its_calls_and_leaves_this_nodes_unanswered() {
+    let (mut rose, r, mgmt_rx) = user_port_switch();
+    rose.user_port = None;
+    let every = crate::listener::Ports::Every;
+    let (_elsewhere, elsewhere) =
+        rose.switch.listeners().open(crate::listener::Kind::Rose, address_alone(ELSEWHERE), every);
+    r.sends(&mut rose, &call_for(THERE, ELSEWHERE, "N0CALL-7"));
+    let Some(crate::listener::Incoming::Rose { called, ax25, held: _ringing, .. }) =
+        elsewhere.try_take()
+    else {
+        panic!("the call is offered");
+    };
+    assert_eq!((called, ax25), (address(ELSEWHERE), id("N0CALL-7")));
+
+    r.sends(&mut rose, &Packet { lci: lci(2), ..call_for_a_user(THERE, HERE) });
+    settle(&mut rose);
+    let refused = cleared_here(lci(2), Cause::NetworkCongestion, 120, &here());
+    assert_eq!(r.heard(), vec![refused]);
+    assert!(mgmt_rx.try_recv().is_err(), "no link placed");
 }
 
 /// A call the far end clears tells its session the clear's own cause
@@ -2220,7 +2261,7 @@ fn rose_endpoint(rose: &super::Rose, identifiers: &[u8]) -> crate::listener::Arr
             peers: vec![],
         }),
     };
-    let at = crate::listener::Address::Rose { address: address(HERE), ax25: id("IP") };
+    let at = crate::listener::Address::Rose { address: address(HERE), ax25: Some(id("IP")) };
     let every = crate::listener::Ports::Every;
     rose.switch.listeners().open_taking(crate::listener::Kind::Rose, at, every, takes).1
 }

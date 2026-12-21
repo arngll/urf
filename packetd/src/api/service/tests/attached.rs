@@ -321,10 +321,10 @@ async fn the_station_answers_at_its_services_its_node_and_each_rose_address() {
         .rose
         .endpoints
         .into_iter()
-        .map(|of| (of.name.station.address.to_string(), of.name.station.ax25.to_string()))
+        .map(|of| (of.name.address.to_string(), of.name.ax25.map(|ax25| ax25.to_string())))
         .collect();
     rose.sort();
-    let at = |address: &str, call: &str| (address.to_owned(), call.to_owned());
+    let at = |address: &str, call: &str| (address.to_owned(), Some(call.to_owned()));
     assert_eq!(
         rose,
         [

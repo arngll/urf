@@ -1273,7 +1273,7 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
     let ring: Ring<Rose> = rung(&mut events).await;
     let expected = rose::Caller {
         remote: rose::Station { address: calling, ax25: id("VK2DOT") },
-        local: name.station,
+        local: rose::Station { address, ax25: id("KZ2X-7") },
         via: Via::new(vec![id("W7BBB")]).unwrap(),
         through: ax25::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
         user_data: Default::default(),
@@ -1292,6 +1292,83 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
         failed_at: None,
     });
     assert_eq!(next(&mut events).await, ListenEvent::<Rose>::Abandoned(ring.ringing, cleared));
+}
+
+fn rose_address_alone(address: X121) -> v1::bind_request::Protocol {
+    let name = rose::Name { address, ax25: None, identifiers: None };
+    v1::bind_request::Protocol::Rose(Bind::<Rose> { name, backlog: None, answer_time: None }.into())
+}
+
+#[tokio::test]
+async fn a_rose_endpoint_that_names_no_callsign_rings_with_the_callsign_called() {
+    let station = station_with(false, true);
+    let client = station.registered().await;
+    let address = X121::parse_str("2043651001").unwrap();
+    let bound = station.bind(&client, rose_address_alone(address)).await;
+    let Ok(v1::bound::Protocol::Rose(bound)) = bound else { panic!("bound {bound:?}") };
+    let request = from(&client, v1::rose::ListenRequest { endpoint: bound.endpoint });
+    let listening = rose_server::Rose::listen(&station.service, request);
+    let mut events = listening.await.unwrap().into_inner();
+    let calling = X121::parse_str("3100201002").unwrap();
+    let (held, _abandoning) = held();
+    let call = Incoming::Rose {
+        port: VHF,
+        called: address,
+        ax25: id("KZ2X-9"),
+        calling,
+        user: id("VK2DOT"),
+        via: vec![],
+        neighbor: id("W7AAA"),
+        held,
+        user_data: Default::default(),
+    };
+    assert!(station.switch.listeners().offer(call).is_ok());
+    let ring: Ring<Rose> = rung(&mut events).await;
+    let expected = rose::Caller {
+        remote: rose::Station { address: calling, ax25: id("VK2DOT") },
+        local: rose::Station { address, ax25: id("KZ2X-9") },
+        via: Via::DIRECT,
+        through: ax25::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
+        user_data: Default::default(),
+    };
+    assert_eq!(ring.caller, expected);
+}
+
+#[tokio::test]
+async fn a_rose_address_alone_is_one_clients_and_a_callsign_there_another_clients() {
+    let station = station_with(false, true);
+    let (one, two) = (station.registered().await, station.registered().await);
+    let address = X121::parse_str("2043651001").unwrap();
+    station.bind(&one, rose_address_alone(address)).await.unwrap();
+    let refused = station.bind(&two, rose_address_alone(address)).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::InUse);
+    station.bind_rose(&two, rose::Station { address, ax25: id("KZ2X-7") }).await;
+    let elsewhere = X121::parse_str("2043651002").unwrap();
+    station.bind(&two, rose_address_alone(elsewhere)).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_rose_endpoint_that_names_no_callsign_places_no_calls() {
+    let station = station_with(false, true);
+    let client = station.registered().await;
+    let address = X121::parse_str("2043651001").unwrap();
+    let bound = station.bind(&client, rose_address_alone(address)).await;
+    let Ok(v1::bound::Protocol::Rose(bound)) = bound else { panic!("bound {bound:?}") };
+    let endpoint = Bound::<Rose>::try_from(bound).unwrap().endpoint;
+    let dial = rose::Dial {
+        destination: X121::parse_str("3100201002").unwrap(),
+        called: Some(id("VK2DOT")),
+        via: Via::DIRECT,
+        options: Settings::default(),
+        user_data: Default::default(),
+    };
+    let asked = ConnectRequest::<Rose> { endpoint, dial };
+    let placed = rose_server::Rose::connect(&station.service, from(&client, asked.into())).await;
+    let refused = placed.err().expect("the call was placed");
+    assert_eq!(
+        (reason(&refused), refused.message()),
+        (ErrorReason::Malformed, "endpoint: an endpoint that names no callsign places no calls")
+    );
 }
 
 type Deciding<S> = (Held<S>, Abandoning, crossbeam_channel::Receiver<Decision<S>>);
@@ -1450,7 +1527,7 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
     let v1::answer_reply::Protocol::Rose(answered) = answered else { panic!("{answered:?}") };
     let expected = rose::Established {
         remote: rose::Station { address: calling, ax25: id("VK2DOT") },
-        local: name.station,
+        local: rose::Station { address, ax25: id("KZ2X-7") },
         lci: 5,
         largest_packet: 32_639,
         through: ax25::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },

@@ -757,7 +757,8 @@ mod rose_calls {
     }
 
     fn name() -> rose::Name {
-        rose::Name { station: at("2403110100"), identifiers: Identifiers::new([0xCC]) }
+        let Station { address, ax25 } = at("2403110100");
+        rose::Name { address, ax25: Some(ax25), identifiers: Identifiers::new([0xCC]) }
     }
 
     fn through() -> NeighborLinked {

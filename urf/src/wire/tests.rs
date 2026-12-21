@@ -378,6 +378,24 @@ fn a_rose_name_lists_an_identifier_once() {
     );
 }
 
+#[test]
+fn a_rose_name_may_leave_its_ax25_address_unset() {
+    let address = crate::types::rose::Address::parse_str("2403110100").unwrap();
+    let name = |ax25| v1::rose::Name { address: Some(x121()), ax25, identifiers: vec![0xCC] };
+    let identifiers = rose::Identifiers::new([0xCC]);
+
+    let alone = rose::Name::try_from(name(None)).unwrap();
+    assert_eq!(alone, rose::Name { address, ax25: None, identifiers: identifiers.clone() });
+    assert_eq!(v1::rose::Name::from(alone), name(None));
+
+    let with_callsign = rose::Name::try_from(name(Some(wire_id("IP", 0)))).unwrap();
+    assert_eq!(with_callsign, rose::Name { address, ax25: Some(id("IP")), identifiers });
+    assert_eq!(v1::rose::Name::from(with_callsign), name(Some(wire_id("IP", 0))));
+
+    let unaddressed = v1::rose::Name { address: None, ..name(Some(wire_id("IP", 0))) };
+    assert_eq!(refused::<rose::Name, _>(unaddressed), named("address", "is absent"));
+}
+
 fn arngll_name(protocols: Vec<u32>) -> v1::arngll::Name {
     v1::arngll::Name {
         address: Some(v1::arngll::Address { address: "KZ2X".to_owned() }),

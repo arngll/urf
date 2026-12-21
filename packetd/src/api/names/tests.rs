@@ -118,8 +118,7 @@ fn a_name_is_released_when_the_last_endpoint_holding_it_closes() {
 fn two_clients_hold_one_rose_address_for_different_identifiers() {
     let mut names = Names::default();
     let address = urf::types::rose::Address::parse_str("2043651001").unwrap();
-    let station = rose::Station { address, ax25: id("IP") };
-    let rose = |identifier| Name::Rose { station, identifier };
+    let rose = |identifier| Name::Rose { address, ax25: Some(id("IP")), identifier };
     assert_eq!(names.hold(ONE, &[rose(None)]), Ok(()));
     assert_eq!(names.hold(TWO, &[rose(Some(0xCC))]), Ok(()));
     assert_eq!(names.hold(THREE, &[rose(Some(0xCC))]), Err(InUse));

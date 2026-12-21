@@ -82,7 +82,8 @@ fn ipv4(length: usize) -> Bytes {
 #[tokio::test]
 async fn the_endpoint_is_ip_at_the_interfaces_address_listing_0xcc() {
     let (_side, recorder) = side().await;
-    let name = wire::Name { station: ip_at(here()), identifiers: Identifiers::new([0xCC]) };
+    let name =
+        wire::Name { address: here(), ax25: Some(id("IP")), identifiers: Identifiers::new([0xCC]) };
     let bind = Bind::<Rose> { name, backlog: None, answer_time: None };
     let asked = v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Rose(bind.into())) };
     assert_eq!(recorder.binds(), vec![asked]);

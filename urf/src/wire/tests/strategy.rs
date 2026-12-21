@@ -514,8 +514,8 @@ impl Sample for Rose {
             prop::collection::btree_set(any::<u8>(), 1..4)
                 .prop_map(|listed| rose::Identifiers::new(listed).unwrap()),
         );
-        (rose_station(), identifiers)
-            .prop_map(|(station, identifiers)| rose::Name { station, identifiers })
+        (rose_address(), prop::option::of(any_id()), identifiers)
+            .prop_map(|(address, ax25, identifiers)| rose::Name { address, ax25, identifiers })
             .boxed()
     }
 
