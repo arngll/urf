@@ -50,6 +50,11 @@ fn filled_carries_the_count() {
 }
 
 #[test]
+fn interrupted_carries_nothing() {
+    assert_wire(Request::Call(Call::Interrupted), &[1, 16]);
+}
+
+#[test]
 fn listen_carries_the_backlog() {
     assert_wire(Request::Call(Call::Listen { backlog: 5 }), &[1, 5, 5, 0, 0, 0]);
     assert_wire(Request::Call(Call::Listen { backlog: -1 }), &[1, 5, 0xff, 0xff, 0xff, 0xff]);

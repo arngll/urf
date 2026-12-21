@@ -123,8 +123,8 @@ int main(int argc, char **argv)
 	printf("poll = %d revents 0x%x\n", result, (unsigned)poll_fd.revents);
 	result = getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &error_len);
 	printf("SO_ERROR = %d (%s)\n", error, strerror(error));
-	result = write(fd, "x", 1);
-	report("write", result, start);
+	result = send(fd, "x", 1, MSG_DONTWAIT);
+	report("send", result, start);
 	alarm(3);
 	result = connect(fd, remote, remote_len);
 	report("connect third", result, start);

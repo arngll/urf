@@ -201,6 +201,11 @@ impl Lsockemud {
         assert_eq!(closed.data, bytes::Bytes::new());
     }
 
+    async fn until_answered(&self, socket: &OwnedFd, call: Call, expected: &Reply) {
+        let answered = async { while self.call(socket, call.clone()).await != *expected {} };
+        tokio::time::timeout(PATIENCE, answered).await.unwrap();
+    }
+
     async fn connect_once_placed(&self, socket: &OwnedFd, address: Vec<u8>, placing: i32) -> Reply {
         let answered = async {
             loop {
@@ -1147,6 +1152,77 @@ async fn a_blocking_connect_given_up_on_whose_call_fails_leaves_so_error_and_eco
     assert_eq!(answered, failed(libc::ECONNREFUSED));
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[110, 0, 0, 0]));
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+}
+
+#[tokio::test]
+async fn an_interrupted_blocking_connect_still_placed_is_fill_then_einprogress_and_writable_once_connected()
+ {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    recorder.hold_calls();
+    let socket = lsockemud.bound_on_vhf().await;
+    lsockemud.give_up_on(&socket, connect(to_n0call())).await;
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    assert_eq!(lsockemud.call(&socket, Call::Interrupted).await, Reply::Fill);
+    let count = fill(&socket);
+    let filled = Call::Filled { count };
+    assert_eq!(lsockemud.call(&socket, filled).await, failed(libc::EINPROGRESS));
+    assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, failed(libc::EINPROGRESS));
+    assert!(!writable_within(&socket, Duration::ZERO).await);
+    recorder.connects_held(0);
+    assert!(writable_within(&socket, PATIENCE).await);
+    assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, done(&[]));
+    send(&socket, b"first\r", None);
+    assert_eq!(written(&recorder, 1).await, [&b"first\r"[..]]);
+}
+
+#[tokio::test]
+async fn an_interrupted_blocking_connect_still_placed_that_then_fails_leaves_so_error_and_econnrefused()
+ {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_calls();
+    let socket = lsockemud.bound_on_vhf().await;
+    lsockemud.give_up_on(&socket, connect(to_n0call())).await;
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    assert_eq!(lsockemud.call(&socket, Call::Interrupted).await, Reply::Fill);
+    let count = fill(&socket);
+    let filled = Call::Filled { count };
+    assert_eq!(lsockemud.call(&socket, filled).await, failed(libc::EINPROGRESS));
+    recorder.tells_held(0, timed_out());
+    assert!(writable_within(&socket, PATIENCE).await);
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[110, 0, 0, 0]));
+    assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, failed(libc::ECONNREFUSED));
+}
+
+#[tokio::test]
+async fn an_interrupted_blocking_connect_whose_call_connected_meanwhile_is_0_and_fills_nothing() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    recorder.hold_calls();
+    let socket = lsockemud.bound_on_vhf().await;
+    lsockemud.give_up_on(&socket, connect(to_n0call())).await;
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    recorder.connects_held(0);
+    let peer = done(&sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]));
+    lsockemud.until_answered(&socket, Call::GetPeerName, &peer).await;
+    assert_eq!(lsockemud.call(&socket, Call::Interrupted).await, done(&[]));
+    assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, failed(libc::EISCONN));
+    send(&socket, b"first\r", None);
+    assert_eq!(written(&recorder, 1).await, [&b"first\r"[..]]);
+}
+
+#[tokio::test]
+async fn an_interrupted_blocking_connect_whose_call_failed_meanwhile_is_the_calls_errno_once() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_calls();
+    let socket = lsockemud.bound_on_vhf().await;
+    lsockemud.give_up_on(&socket, connect(to_n0call())).await;
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    recorder.tells_held(0, timed_out());
+    lsockemud.until_answered(&socket, ioctl(SIOCAX25GETINFO), &done(&BOUND_INFO)).await;
+    assert_eq!(lsockemud.call(&socket, Call::Interrupted).await, failed(libc::ETIMEDOUT));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+    assert!(writable_within(&socket, Duration::ZERO).await);
 }
 
 #[tokio::test]

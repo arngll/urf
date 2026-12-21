@@ -265,6 +265,26 @@ async fn a_blocking_connect_given_up_on_whose_call_times_out_leaves_so_error_and
 }
 
 #[tokio::test]
+async fn an_interrupted_blocking_connect_still_placed_is_fill_then_ealready_to_filled_and_to_connect()
+ {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.netrom_circuits_as(Some(circuit()));
+    recorder.hold_calls();
+    let socket = lsockemud.bound_to_nr0().await;
+    lsockemud.give_up_on(&socket, connect(to_node())).await;
+    until(|| (recorder.netrom_connects().len() == 1).then_some(())).await;
+    assert_eq!(lsockemud.call(&socket, Call::Interrupted).await, Reply::Fill);
+    let count = fill(&socket);
+    let filled = Call::Filled { count };
+    assert_eq!(lsockemud.call(&socket, filled).await, failed(libc::EALREADY));
+    assert_eq!(lsockemud.call(&socket, connect(to_node())).await, failed(libc::EALREADY));
+    assert!(!writable_within(&socket, Duration::ZERO).await);
+    recorder.connects_held(0);
+    assert!(writable_within(&socket, PATIENCE).await);
+    assert_eq!(lsockemud.call(&socket, connect(to_node())).await, done(&[]));
+}
+
+#[tokio::test]
 async fn a_blocking_connect_to_a_node_packetd_has_no_route_to_is_enetunreach() {
     let (lsockemud, recorder) = recorded().await;
     recorder.netrom_circuits_as(Some(circuit()));

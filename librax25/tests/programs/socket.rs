@@ -357,7 +357,13 @@ fn a_signal_while_waiting_for_the_reply_is_eintr_unless_the_handler_restarts_the
     lsockemud.heard_nothing();
 }
 
-fn connect_interrupted_program(linking: Linking, family: Family, domain: i32, restarted: &str) {
+fn connect_interrupted_program(
+    linking: Linking,
+    family: Family,
+    domain: i32,
+    placing: i32,
+    printed: &str,
+) {
     let lsockemud = Lsockemud::new();
     let argument = domain.to_string();
     let program = Program::build("connect_signal.c", linking)
@@ -365,25 +371,37 @@ fn connect_interrupted_program(linking: Linking, family: Family, domain: i32, re
     let ours = Socket::new(family, Kind::Seqpacket);
     lsockemud.asked(socket(domain, 5, 0)).alone().attaching(&done(), &ours.program);
     let connect = call(Call::Connect { nonblocking: false, address: KZ2X_2.to_vec() });
-    let restarting = lsockemud.asked(connect.clone()).about(&ours.name);
-    program.signal(libc::SIGUSR1);
-    restarting.closed_by_the_program();
-    let interrupting = lsockemud.asked(connect.clone()).about(&ours.name);
-    program.signal(libc::SIGUSR2);
-    interrupting.closed_by_the_program();
-    let answered = lsockemud.asked(connect).about(&ours.name);
+    let interrupted = call(Call::Interrupted);
+    for signal in [libc::SIGUSR1, libc::SIGUSR2] {
+        let placed = lsockemud.asked(connect.clone()).about(&ours.name);
+        program.signal(signal);
+        placed.closed_by_the_program();
+        lsockemud.asked(interrupted.clone()).about(&ours.name).reply(&Reply::Fill);
+        filled(&lsockemud, &ours).reply(&failed(placing));
+    }
+    let answered = lsockemud.asked(connect.clone()).about(&ours.name);
     program.signal(libc::SIGHUP);
     program.signal(libc::SIGWINCH);
     program.signal(libc::SIGPIPE);
     answered.still_open_after(Duration::from_millis(300)).reply(&done());
+    for (signal, outcome) in [(libc::SIGUSR2, done()), (libc::SIGUSR1, failed(libc::ETIMEDOUT))] {
+        let placed = lsockemud.asked(connect.clone()).about(&ours.name);
+        program.signal(signal);
+        placed.closed_by_the_program();
+        lsockemud.asked(interrupted.clone()).about(&ours.name).reply(&outcome);
+    }
     let expected = format!(
         "socket: descriptor EDOM\n\
-         connect: -1 {restarted}\n\
+         connect: -1 {printed}\n\
          \x20 handled: 1\n\
          connect: -1 EINTR\n\
          \x20 handled: 2\n\
          connect: 0 EDOM\n\
-         \x20 handled: 2\n"
+         \x20 handled: 2\n\
+         connect: 0 EDOM\n\
+         \x20 handled: 3\n\
+         connect: -1 ETIMEDOUT\n\
+         \x20 handled: 4\n"
     );
     assert_eq!(program.output(), expected);
     lsockemud.heard_nothing();
@@ -392,30 +410,36 @@ fn connect_interrupted_program(linking: Linking, family: Family, domain: i32, re
 #[test]
 fn a_blocking_ax25_connect_a_signal_interrupts_is_einprogress_or_eintr_as_its_handler_restarts_or_not()
  {
-    connect_interrupted_program(Linking::Linked, Family::Ax25, 3, "EINPROGRESS");
+    connect_interrupted_program(Linking::Linked, Family::Ax25, 3, libc::EINPROGRESS, "EINPROGRESS");
 }
 
 #[test]
 fn a_blocking_ax25_connect_preloaded_a_signal_interrupts_is_einprogress_or_eintr_as_its_handler_says()
  {
-    connect_interrupted_program(Linking::Preloaded, Family::Ax25, 3, "EINPROGRESS");
+    connect_interrupted_program(
+        Linking::Preloaded,
+        Family::Ax25,
+        3,
+        libc::EINPROGRESS,
+        "EINPROGRESS",
+    );
 }
 
 #[test]
 fn a_blocking_ax25_connect_linked_statically_a_signal_interrupts_is_einprogress_or_eintr() {
-    connect_interrupted_program(Linking::Static, Family::Ax25, 3, "EINPROGRESS");
+    connect_interrupted_program(Linking::Static, Family::Ax25, 3, libc::EINPROGRESS, "EINPROGRESS");
 }
 
 #[test]
 fn a_blocking_netrom_connect_a_signal_interrupts_is_ealready_or_eintr_as_its_handler_restarts_or_not()
  {
-    connect_interrupted_program(Linking::Linked, Family::Netrom, 6, "EALREADY");
+    connect_interrupted_program(Linking::Linked, Family::Netrom, 6, libc::EALREADY, "EALREADY");
 }
 
 #[test]
 fn a_blocking_rose_connect_a_signal_interrupts_is_ealready_or_eintr_as_its_handler_restarts_or_not()
 {
-    connect_interrupted_program(Linking::Linked, Family::Rose, 11, "EALREADY");
+    connect_interrupted_program(Linking::Linked, Family::Rose, 11, libc::EALREADY, "EALREADY");
 }
 
 fn interrupted_fill_program(linking: Linking) {

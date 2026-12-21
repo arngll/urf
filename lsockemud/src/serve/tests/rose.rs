@@ -367,6 +367,26 @@ async fn a_blocking_connect_given_up_on_whose_call_connects_is_0_to_the_next_con
 }
 
 #[tokio::test]
+async fn an_interrupted_blocking_connect_still_placed_is_fill_then_ealready_to_filled_and_to_connect()
+ {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.rose_circuits_as(Some(circuit()));
+    recorder.hold_calls();
+    let socket = lsockemud.bound_to_rose0().await;
+    lsockemud.give_up_on(&socket, connect(to_far())).await;
+    until(|| (recorder.rose_connects().len() == 1).then_some(())).await;
+    assert_eq!(lsockemud.call(&socket, Call::Interrupted).await, Reply::Fill);
+    let count = fill(&socket);
+    let filled = Call::Filled { count };
+    assert_eq!(lsockemud.call(&socket, filled).await, failed(libc::EALREADY));
+    assert_eq!(lsockemud.call(&socket, connect(to_far())).await, failed(libc::EALREADY));
+    assert!(!writable_within(&socket, Duration::ZERO).await);
+    recorder.connects_held(0);
+    assert!(writable_within(&socket, PATIENCE).await);
+    assert_eq!(lsockemud.call(&socket, connect(to_far())).await, done(&[]));
+}
+
+#[tokio::test]
 async fn a_connect_carries_the_rose_options_set_before_it_and_each_reads_back_as_set() {
     let (lsockemud, recorder) = recorded().await;
     recorder.rose_circuits_as(Some(circuit()));

@@ -51,5 +51,7 @@ int main(int argc, char **argv)
 	connect_once(fd);
 	connect_once(fd);
 	connect_once(fd);
+	connect_once(fd);
+	connect_once(fd);
 	return 0;
 }

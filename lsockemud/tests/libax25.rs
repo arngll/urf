@@ -442,7 +442,7 @@ const AX25_RESTARTED: &str = "ax25 restart: SA_RESTART set\n\
      connect again = -1 errno 115 (Operation now in progress) after 2.0s alarms 1\n\
      poll = 0 revents 0x0\n\
      SO_ERROR = 0 (Success)\n\
-     write = -1 errno 107 (Transport endpoint is not connected) after 2.0s alarms 1\n\
+     send = -1 errno 11 (Resource temporarily unavailable) after 2.0s alarms 1\n\
      connect third = -1 errno 115 (Operation now in progress) after 2.0s alarms 1\n";
 
 const AX25_INTERRUPTED: &str = "ax25 norestart: SA_RESTART clear\n\
@@ -450,7 +450,7 @@ const AX25_INTERRUPTED: &str = "ax25 norestart: SA_RESTART clear\n\
      connect again = -1 errno 115 (Operation now in progress) after 2.0s alarms 1\n\
      poll = 0 revents 0x0\n\
      SO_ERROR = 0 (Success)\n\
-     write = -1 errno 107 (Transport endpoint is not connected) after 2.0s alarms 1\n\
+     send = -1 errno 11 (Resource temporarily unavailable) after 2.0s alarms 1\n\
      connect third = -1 errno 115 (Operation now in progress) after 2.0s alarms 1\n";
 
 const NETROM_RESTARTED: &str = "netrom restart: SA_RESTART set\n\
@@ -458,7 +458,7 @@ const NETROM_RESTARTED: &str = "netrom restart: SA_RESTART set\n\
      connect again = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n\
      poll = 0 revents 0x0\n\
      SO_ERROR = 0 (Success)\n\
-     write = -1 errno 107 (Transport endpoint is not connected) after 2.0s alarms 1\n\
+     send = -1 errno 11 (Resource temporarily unavailable) after 2.0s alarms 1\n\
      connect third = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n";
 
 const NETROM_INTERRUPTED: &str = "netrom norestart: SA_RESTART clear\n\
@@ -466,7 +466,7 @@ const NETROM_INTERRUPTED: &str = "netrom norestart: SA_RESTART clear\n\
      connect again = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n\
      poll = 0 revents 0x0\n\
      SO_ERROR = 0 (Success)\n\
-     write = -1 errno 107 (Transport endpoint is not connected) after 2.0s alarms 1\n\
+     send = -1 errno 11 (Resource temporarily unavailable) after 2.0s alarms 1\n\
      connect third = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n";
 
 const ROSE_RESTARTED: &str = "rose restart: SA_RESTART set\n\
@@ -474,7 +474,7 @@ const ROSE_RESTARTED: &str = "rose restart: SA_RESTART set\n\
      connect again = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n\
      poll = 0 revents 0x0\n\
      SO_ERROR = 0 (Success)\n\
-     write = -1 errno 107 (Transport endpoint is not connected) after 2.0s alarms 1\n\
+     send = -1 errno 11 (Resource temporarily unavailable) after 2.0s alarms 1\n\
      connect third = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n";
 
 const ROSE_INTERRUPTED: &str = "rose norestart: SA_RESTART clear\n\
@@ -482,7 +482,7 @@ const ROSE_INTERRUPTED: &str = "rose norestart: SA_RESTART clear\n\
      connect again = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n\
      poll = 0 revents 0x0\n\
      SO_ERROR = 0 (Success)\n\
-     write = -1 errno 107 (Transport endpoint is not connected) after 2.0s alarms 1\n\
+     send = -1 errno 11 (Resource temporarily unavailable) after 2.0s alarms 1\n\
      connect third = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n";
 
 fn connect_interrupted_by_alarm(near: &support::Lsockemud, family: &str, handler: &str) -> String {

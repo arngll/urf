@@ -33,6 +33,7 @@ fn any_fixed_call() -> impl Strategy<Value = Call> {
         any::<i32>().prop_map(|backlog| Call::Listen { backlog }),
         Just(Call::GetSockName),
         Just(Call::GetPeerName),
+        Just(Call::Interrupted),
         any::<(i32, i32, u32)>().prop_map(|(level, name, length)| Call::GetSockOpt {
             level,
             name,
