@@ -4,7 +4,7 @@ What packetd lacks, or has not shown, when it talks to other AX.25 and
 NET/ROM implementations.  First written on 2026-03-24 as an audit
 against JNOS2, the Linux kernel (net/ax25, net/netrom), LinBPQ, rax25,
 ax25ms, PyHam AX.25, ubpq, OpenBCM, Direwolf and UZ7HO/QtSoundModem;
-revised on 2026-12-17.  The ten gaps that audit found (ukza-aqi.14 to
+revised on 2026-12-17 and 2026-12-21.  The ten gaps that audit found (ukza-aqi.14 to
 ukza-aqi.23) are closed, and the
 [architecture](design/ax25-netrom-architecture.md) describes what was
 built for them.
@@ -15,7 +15,19 @@ built for them.
 
 `tools/interop.sh` runs packetd against LinBPQ and JNOS2.  Nothing runs
 it against Direwolf's link layer or the Linux kernel's, so what
-the architecture says of those two is read from their source.
+the architecture says of those two is read from their source.  The one
+exception is a call placed by hand on 2026-12-21 to a kernel with the
+out-of-tree modules loaded, which answered packetd's XID with DM and
+its SABME with UA, as the source says it would.  Live tests against
+that kernel are urf-ln5.19.13, and against Direwolf urf-73c.1.
+
+Direwolf is the gap that matters most.  Among the implementations that
+are not urf's own, Direwolf, the kernel and JNOS2 with VE4KLM's patch
+run modulo 128, and only Direwolf arrives there by an XID exchange.
+The kernel and the patched JNOS2 give modulo 128 to a bare SABME and
+exchange no XID, and LinBPQ exchanges XID and stays at modulo 8.  So a
+link whose XID exchange settled on modulo 128, with SREJ, has run only
+between packetd stations.
 
 These have been tested only between packetd stations, or against a peer
 the tests drive:
@@ -37,18 +49,22 @@ under `peers`, not in the default; the architecture gives the reasons.
 
 ## Comparison
 
-packetd's column is as of 2026-12-17.  The others are as the March 2026
-audit found them.  JNOS2 is the stock release: the live tests build it
-with VE4KLM's AX.25 2.2 patch, and that build takes a SABME.
+packetd's column is as of 2026-12-21.  The others are as the March 2026
+audit found them, except Linux's adaptive T1, JNOS2's INP3 and the ROSE
+row, which were read from the sources on 2026-12-21.  JNOS2 is the
+stock 2.0q release, and "patch" marks what VE4KLM's AX.25 2.2 patch
+adds to it.  The live tests build JNOS2 with that patch: it answers a
+SABME with UA and runs the link at modulo 128, and sends no SABME of
+its own.
 
 | Feature | packetd | ubpq | Direwolf | LinBPQ | JNOS2 | Linux | UZ7HO | OpenBCM |
 |---------|---------|------|----------|--------|-------|-------|-------|---------|
 | Mod-8 | yes | yes | yes | yes | yes | yes | yes | yes |
-| Mod-128 | yes | yes | yes | no | no | buggy | no | no |
-| SABME | yes | yes | yes | rejects | no | yes | no | no |
+| Mod-128 | yes | yes | yes | no | patch | buggy | no | no |
+| SABME | yes | yes | yes | rejects | patch: answers | yes | no | no |
 | XID | yes | yes | yes | yes | no | no | no | no |
 | SREJ | yes | yes | yes | yes | no | no | basic | no |
-| Adaptive T1 | yes | yes | yes | per-port | yes | no | no | no |
+| Adaptive T1 | yes | yes | yes | per-port | yes | crude | no | no |
 | DCD pause | T1 | yes | yes | no | no | no | no | no |
 | RX reseq | yes | yes | yes | yes | no | no | yes | yes |
 | Compression | yes | yes | no | yes | no | no | no | no |
@@ -58,9 +74,25 @@ with VE4KLM's AX.25 2.2 patch, and that build takes a SABME.
 | Per-station version | yes | yes | yes | yes | n/a | n/a | n/a | n/a |
 | NET/ROM routing | yes | yes | no | yes | yes | yes | no | no |
 | NET/ROM transport | yes | yes | no | yes | yes | yes | no | no |
-| INP3 | yes | yes | no | yes | no | no | no | no |
+| INP3 | yes | yes | no | yes | read-only, off | no | no | no |
+| ROSE | yes | no | no | no | no | yes | no | no |
 | WIDEn-N digi | yes | yes | yes | no | no | no | no | no |
 | Cross-port digi | yes | yes | yes | yes | no | no | no | no |
+
+Linux's T1 adapts, crudely.  With `backoff` at its default, linear, or
+at exponential, the kernel keeps a round trip time smoothed nine parts
+old to one part new, sampled only when nothing was retransmitted, and
+sets T1 to twice that time.  Each retry then adds twice the round trip
+time again (linear) or doubles T1 up to eight times the round trip
+time (exponential).  With `backoff` at 0 it measures nothing and T1
+stays where it was set.  This is `ax25_calculate_rtt` and
+`ax25_calculate_t1` in `net/ax25/ax25_subr.c`.
+
+JNOS2's INP3 is partial and compiled out.  `newinp.c` is what its
+author calls a read-only INP: it sends and answers L3RTT, and reads
+the RIFs it receives into its node table, and sends no RIF of its own.
+`config.h.default` has left `INP2011` undefined since 2020, with a
+note that users reported crashes.
 
 ## Techniques worth studying
 
@@ -81,8 +113,11 @@ with VE4KLM's AX.25 2.2 patch, and that build takes a SABME.
 
 ## Sources
 
-- JNOS2: github.com/DigitalHERMES/jnos2
-- Linux kernel: github.com/torvalds/linux/tree/master/net/ax25
+- JNOS2: www.langelaar.net, VE4KLM's site; the source is served by
+  rsync from `www.langelaar.net::development`
+- Linux kernel: `net/ax25`, `net/netrom` and `net/rose` as mainline had
+  them before it removed them (the parent of commit dd8d4bc28ad7), and
+  the same code kept out of tree at github.com/linux-netdev/mod-orphan
 - LinBPQ: github.com/g8bpq/linbpq
 - rax25: github.com/ThomasHabets/rax25
 - ax25ms: github.com/ThomasHabets/ax25ms
