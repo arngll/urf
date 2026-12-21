@@ -34,6 +34,26 @@ fn an_interface_request_carries_an_ifreq_each_way_on_any_socket() {
 }
 
 #[test]
+fn a_change_to_an_interface_carries_an_ifreq_each_way_on_any_socket() {
+    let both = Some(Shape { takes: 40, gives: 40 });
+    let families =
+        [None, Some(Family::Ax25), Some(Family::Netrom), Some(Family::Rose), Some(Family::Packet)];
+    for family in families {
+        for request in [0x8916, 0x8924, 0x8922, 0x8914] {
+            assert_eq!(shape(family, request), both, "{family:?} {request:#x}");
+        }
+    }
+}
+
+#[test]
+fn siocsifaddr_siocsifhwaddr_siocsifmtu_and_siocsifflags_change_an_interface_and_no_other_does() {
+    let changes = [0x8916, 0x8924, 0x8922, 0x8914];
+    assert_eq!(changes.map(changes_interface), [true; 4]);
+    let others = [0x8915, 0x8927, 0x8921, 0x8913, 0x8933, 0x8910, 0x890b, 0x89e2];
+    assert_eq!(others.map(changes_interface), [false; 8]);
+}
+
+#[test]
 fn the_interface_shape_is_an_ifreq_each_way() {
     assert_eq!(INTERFACE, Shape { takes: 40, gives: 40 });
 }
@@ -132,7 +152,7 @@ fn a_packet_socket_has_no_routes() {
 #[test]
 fn a_request_not_named_has_no_shape() {
     for family in OURS {
-        for request in [0x89ec, 0x89ef, 0x8912, 0x8914, 0x5421, 0, u64::MAX] {
+        for request in [0x89ec, 0x89ef, 0x8912, 0x8915, 0x5421, 0, u64::MAX] {
             assert_eq!(shape(Some(family), request), None, "{family} {request:#x}");
         }
     }

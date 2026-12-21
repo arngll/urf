@@ -30,8 +30,16 @@ fn the_five_interface_requests_are_read_from_their_numbers() {
 }
 
 #[test]
+fn the_four_changes_to_an_interface_are_read_from_their_numbers() {
+    assert_eq!(Ioctl::read(0x8916), Ok(Ioctl::SetAddress));
+    assert_eq!(Ioctl::read(0x8924), Ok(Ioctl::SetHardwareAddress));
+    assert_eq!(Ioctl::read(0x8922), Ok(Ioctl::SetMtu));
+    assert_eq!(Ioctl::read(0x8914), Ok(Ioctl::SetFlags));
+}
+
+#[test]
 fn any_other_interface_request_is_enotty() {
-    for request in [0x8915, 0x8924, 0x8912, 0, u64::MAX] {
+    for request in [0x8915, 0x8917, 0x8912, 0, u64::MAX] {
         assert_eq!(Ioctl::read(request), Err(Errno::NOTTY), "{request:#x}");
     }
 }
@@ -39,7 +47,8 @@ fn any_other_interface_request_is_enotty() {
 #[test]
 fn an_ifreq_is_forty_octets_as_the_wires_shape_for_each_interface_request_says() {
     assert_eq!(Ifreq::SIZE, 40);
-    for request in [0x8927, 0x8913, 0x8933, 0x8910, 0x8921] {
+    let requests = [0x8927, 0x8913, 0x8933, 0x8910, 0x8921, 0x8916, 0x8924, 0x8922, 0x8914];
+    for request in requests {
         let both = Some(Shape { takes: Ifreq::SIZE, gives: Ifreq::SIZE });
         assert_eq!(shape(None, request), both, "{request:#x}");
         assert!(Ioctl::read(request).is_ok(), "{request:#x}");
@@ -51,6 +60,39 @@ fn an_ifreq_of_another_length_is_einval() {
     assert_eq!(Ifreq::read(&[0; 39]).err(), Some(Errno::INVAL));
     assert_eq!(Ifreq::read(&[0; 41]).err(), Some(Errno::INVAL));
     assert_eq!(Ifreq::read(&[]).err(), Some(Errno::INVAL));
+}
+
+fn with_union(union: &[u8]) -> Ifreq {
+    let mut bytes = NAMED_AX0;
+    bytes[16..16 + union.len()].copy_from_slice(union);
+    ifreq(bytes)
+}
+
+#[test]
+fn an_ifreqs_hardware_address_is_read_by_its_type() {
+    let ax25 = with_union(&[0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02]);
+    assert_eq!(ax25.hardware_address(), Some(Address::Ax25(id("KZ2X-1"))));
+    let netrom = with_union(&[0x00, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x64]);
+    assert_eq!(netrom.hardware_address(), Some(Address::Netrom(id("KZ2X-2"))));
+    let rose = with_union(&[0x0e, 0x01, 0x31, 0x00, 0x12, 0x34, 0x56]);
+    let address = rose::Address::parse_str("3100123456").unwrap();
+    assert_eq!(rose.hardware_address(), Some(Address::Rose(address)));
+}
+
+#[test]
+fn an_ifreq_of_another_type_or_with_octets_that_are_no_address_has_no_hardware_address() {
+    let ether = with_union(&[0x01, 0x00, 0xb4, 0x2e, 0x99, 0xfe, 0x07, 0x98]);
+    assert_eq!(ether.hardware_address(), None);
+    let ax25 = with_union(&[0x03, 0x00, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(ax25.hardware_address(), None);
+    let rose = with_union(&[0x0e, 0x01, 0x31, 0x00, 0x12, 0x34, 0x5a]);
+    assert_eq!(rose.hardware_address(), None);
+}
+
+#[test]
+fn an_ifreqs_flags_are_the_short_at_the_start_of_its_union() {
+    assert_eq!(with_union(&[0xc1, 0x00]).flags(), 0xc1);
+    assert_eq!(with_union(&[0x43, 0x10]).flags(), 0x1043);
 }
 
 #[test]
@@ -287,8 +329,8 @@ proptest! {
     }
 
     #[test]
-    fn any_request_number_is_one_of_the_five_or_enotty(request in any::<u64>()) {
-        let five = [0x8927, 0x8913, 0x8933, 0x8910, 0x8921];
-        prop_assert_eq!(Ioctl::read(request).is_ok(), five.contains(&request));
+    fn any_request_number_is_one_of_the_nine_or_enotty(request in any::<u64>()) {
+        let nine = [0x8927, 0x8913, 0x8933, 0x8910, 0x8921, 0x8916, 0x8924, 0x8922, 0x8914];
+        prop_assert_eq!(Ioctl::read(request).is_ok(), nine.contains(&request));
     }
 }

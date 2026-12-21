@@ -54,6 +54,10 @@ const SIOCGIFFLAGS: u64 = 0x8913;
 const SIOCGIFMTU: u64 = 0x8921;
 const SIOCGIFHWADDR: u64 = 0x8927;
 const SIOCGIFINDEX: u64 = 0x8933;
+const SIOCSIFFLAGS: u64 = 0x8914;
+const SIOCSIFADDR: u64 = 0x8916;
+const SIOCSIFMTU: u64 = 0x8922;
+const SIOCSIFHWADDR: u64 = 0x8924;
 
 const KZ2X: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x00];
 const KZ2X_1: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];
@@ -722,6 +726,71 @@ async fn siocgifmtu_gives_each_familys_mtu() {
     for (name, mtu) in cases {
         let answer = lsockemud.interface(SIOCGIFMTU, &ifreq(name, &[])).await;
         assert_eq!(answered(&answer), ifreq(name, &mtu), "{name:?}");
+    }
+}
+
+#[tokio::test]
+async fn siocsifhwaddr_restating_an_interfaces_type_and_address_succeeds_and_changes_nothing() {
+    let lsockemud = lsockemud().await;
+    let cases = [
+        (&b"ax0"[..], &[0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02][..]),
+        (b"nr0", &[0x00, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x04]),
+        (b"rose0", &[0x0e, 0x01, 0x31, 0x00, 0x12, 0x34, 0x56]),
+    ];
+    for (name, address) in cases {
+        let answer = lsockemud.interface(SIOCSIFHWADDR, &ifreq(name, address)).await;
+        assert_eq!(Reply::read(&answer.data), Ok(done(&[])), "{name:?}");
+    }
+    let rose0 = lsockemud.interface(SIOCGIFHWADDR, &ifreq(b"rose0", &[])).await;
+    assert_eq!(answered(&rose0), ifreq(b"rose0", &[0x0e, 0x01, 0x31, 0x00, 0x12, 0x34, 0x56]));
+}
+
+#[tokio::test]
+async fn siocsifhwaddr_naming_another_address_or_type_than_the_interfaces_is_eperm() {
+    let lsockemud = lsockemud().await;
+    let cases = [
+        (&b"ax0"[..], &[0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x12][..]),
+        (b"ax0", &[0x00, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02]),
+        (b"rose0", &[0x0e, 0x01, 0x31, 0x00, 0x76, 0x54, 0x32]),
+        (b"rose0", &[0x01, 0x00, 0xb4, 0x2e, 0x99, 0xfe, 0x07, 0x98]),
+    ];
+    for (name, address) in cases {
+        let answer = lsockemud.interface(SIOCSIFHWADDR, &ifreq(name, address)).await;
+        assert_eq!(Reply::read(&answer.data), Ok(failed(libc::EPERM)), "{name:?} {address:x?}");
+    }
+}
+
+#[tokio::test]
+async fn siocsifflags_restating_the_flags_siocgifflags_gives_succeeds_and_any_others_are_eperm() {
+    let lsockemud = lsockemud().await;
+    let up = lsockemud.interface(SIOCSIFFLAGS, &ifreq(b"rose0", &[0xc1, 0x00])).await;
+    assert_eq!(Reply::read(&up.data), Ok(done(&[])));
+    let ax0 = lsockemud.interface(SIOCSIFFLAGS, &ifreq(b"ax0", &[0x43, 0x10])).await;
+    assert_eq!(Reply::read(&ax0.data), Ok(done(&[])));
+    let down = lsockemud.interface(SIOCSIFFLAGS, &ifreq(b"rose0", &[0x80, 0x00])).await;
+    assert_eq!(Reply::read(&down.data), Ok(failed(libc::EPERM)));
+    let promiscuous = lsockemud.interface(SIOCSIFFLAGS, &ifreq(b"ax0", &[0x43, 0x11])).await;
+    assert_eq!(Reply::read(&promiscuous.data), Ok(failed(libc::EPERM)));
+    let after = lsockemud.interface(SIOCGIFFLAGS, &ifreq(b"rose0", &[])).await;
+    assert_eq!(answered(&after), ifreq(b"rose0", &[0xc1, 0x00]));
+}
+
+#[tokio::test]
+async fn siocsifmtu_and_siocsifaddr_are_eperm() {
+    let lsockemud = lsockemud().await;
+    let mtu = lsockemud.interface(SIOCSIFMTU, &ifreq(b"rose0", &[0xfb, 0x00])).await;
+    assert_eq!(Reply::read(&mtu.data), Ok(failed(libc::EPERM)));
+    let inet = [0x02, 0x00, 0x00, 0x00, 44, 128, 0, 1];
+    let address = lsockemud.interface(SIOCSIFADDR, &ifreq(b"rose0", &inet)).await;
+    assert_eq!(Reply::read(&address.data), Ok(failed(libc::EPERM)));
+}
+
+#[tokio::test]
+async fn a_change_to_an_interface_not_ours_is_enodev() {
+    let lsockemud = lsockemud().await;
+    for request in [SIOCSIFADDR, SIOCSIFHWADDR, SIOCSIFMTU, SIOCSIFFLAGS] {
+        let answer = lsockemud.interface(request, &ifreq(b"ax9", &[])).await;
+        assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENODEV)), "{request:#x}");
     }
 }
 

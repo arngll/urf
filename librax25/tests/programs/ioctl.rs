@@ -9,6 +9,9 @@ const SIOCGIFNAME: u64 = 0x8910;
 const SIOCGIFFLAGS: u64 = 0x8913;
 const SIOCGIFHWADDR: u64 = 0x8927;
 const SIOCGIFINDEX: u64 = 0x8933;
+const SIOCSIFFLAGS: u64 = 0x8914;
+const SIOCSIFMTU: u64 = 0x8922;
+const SIOCSIFHWADDR: u64 = 0x8924;
 const SIOCAX25GETINFO: u64 = 0x89ed;
 
 const AX0_ADDRESS: [u8; 9] = [0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62];
@@ -61,6 +64,29 @@ fn a_socket_ioctl_of_ours_is_forwarded_and_an_interface_the_kernel_lacks_is_aske
                     ioctl(SIOCGIFHWADDR, ax9): -1 ENODEV\n\
                     \x20 family: 0\n\
                     \x20 address: 00 00 00 00 00 00 00\n";
+    assert_eq!(program.output(), expected);
+    lsockemud.heard_nothing();
+}
+
+#[test]
+fn a_change_to_an_interface_the_kernel_lacks_is_asked_of_lsockemud_and_one_it_has_is_the_kernels() {
+    let lsockemud = Lsockemud::new();
+    let program = Program::build("attach.c", Linking::Linked).start(lsockemud.path(), &[]);
+    let rose0_address = [0x0e, 0x01, 0x31, 0x00, 0x12, 0x34, 0x56];
+    let hardware = interface(SIOCSIFHWADDR, ifreq(b"rose0", &rose0_address));
+    lsockemud.asked(hardware).alone().reply(&done_with(Vec::new()));
+    let mtu = interface(SIOCSIFMTU, ifreq(b"rose0", &251i32.to_ne_bytes()));
+    lsockemud.asked(mtu).alone().reply(&Reply::Failed { errno: libc::EPERM });
+    let flags = interface(SIOCSIFFLAGS, ifreq(b"rose0", &[0xc1, 0x00]));
+    lsockemud.asked(flags).alone().reply(&done_with(Vec::new()));
+    let ax9 = interface(SIOCSIFMTU, ifreq(b"ax9", &256i32.to_ne_bytes()));
+    lsockemud.asked(ax9).alone().reply(&Reply::Failed { errno: libc::ENODEV });
+    let expected = "socket(AF_INET, SOCK_DGRAM, 0): descriptor EDOM\n\
+                    ioctl(SIOCSIFHWADDR, rose0): 0 EDOM\n\
+                    ioctl(SIOCSIFMTU, rose0): -1 EPERM\n\
+                    ioctl(SIOCSIFFLAGS, rose0): 0 EDOM\n\
+                    ioctl(SIOCSIFFLAGS, lo): -1 EPERM\n\
+                    ioctl(SIOCSIFMTU, ax9): -1 ENODEV\n";
     assert_eq!(program.output(), expected);
     lsockemud.heard_nothing();
 }
