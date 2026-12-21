@@ -1,15 +1,15 @@
 # lsockemud
 
 Linux's AX.25, NET/ROM and ROSE sockets without the kernel.  Linux
-removed its implementation of the three protocols in 2026, and the
-programs written for its sockets, `call` and `listen`, `ax25d` and the
-services it starts, nodes, BBSs and APRS programs, now fail at
-`socket()`.  lsockemud gives them their sockets back with
-[packetd](../packetd) underneath.  It is a client of packetd's session
-interface, beside kissemud and ipgated, and it answers for every
-`AF_AX25`, `AF_NETROM` and `AF_ROSE` socket that a program opens
-through [librax25](../librax25), and for the `AF_PACKET` sockets that
-watch AX.25 traffic.
+removed its implementation of the three protocols in 2026.  Programs
+written for those sockets now fail at `socket()`.  These include `call`,
+`listen`, `ax25d` and the services it starts, and node, BBS and APRS
+programs.  lsockemud gives them their sockets back with
+[packetd](../packetd) underneath.  Like kissemud and ipgated, it is a
+client of packetd's session interface.  It implements every `AF_AX25`,
+`AF_NETROM` and `AF_ROSE` socket that a program opens through
+[librax25](../librax25), and the `AF_PACKET` sockets that watch AX.25
+traffic.
 
 A program needs no change to its source.  librax25 defines the C
 library's `socket`, `bind`, `connect` and the other functions a
@@ -92,18 +92,19 @@ Here the socket is `/run/lsockemud/lsockemud.sock` with mode 0770, and
 only members of the group `ax25` can reach it.  Started another way,
 lsockemud gets the umask of whatever starts it.
 
-Each `interface` is one the kernel would have had, under the name that
-programs and the operator's `axports`, `nrports` and `rsports` know it
-by, with the address that was its hardware address.  An `ax25`
-interface is one of packetd's ports and the station's address on it.
-A `netrom` interface is an address that NET/ROM sockets may bind, with
-the alias advertised for it while a program listens there.  A `rose`
-interface is one of the X.121 addresses the station's identity gives
-it.  lsockemud refuses to start when the kernel has an interface of a
-name the configuration gives, since programs would reach the kernel's.
-`user` associates a user id with an address, as `axparms --assoc`
-did, and lsockemud applies the association when that user binds, as
-the kernel did.
+Each `interface` is one that the kernel would have created.  It has
+the name that programs and the operator's `axports`, `nrports` and
+`rsports` use for it, and the address that the kernel reported as its
+hardware address.  An `ax25` interface is one of packetd's ports and
+the station's address on it.  A `netrom` interface is an address that
+NET/ROM sockets may bind, with the alias advertised for it while a
+program listens there.  A `rose` interface is one of the station's
+X.121 addresses, as packetd's identity configures them.  lsockemud
+refuses to start when the kernel has an interface with a name that the
+configuration gives, since programs would reach the kernel's interface.
+`user` associates a user id with an address, as `axparms --assoc` did,
+and lsockemud applies the association when that user binds, as the
+kernel did.
 
 ## Beside a ROSE node program
 
