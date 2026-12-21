@@ -58,11 +58,16 @@ pub(crate) enum Ports {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Seqpacket {
     pid: ClientPid,
+    block: ControlBlock<State>,
+    error: Option<Errno>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ControlBlock<S> {
     port: On,
-    link: Link,
+    link: Link<S>,
     options: Options,
     pidincl: Pidincl,
-    error: Option<Errno>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -73,9 +78,15 @@ struct Options {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Link {
+enum Link<S> {
     Unbound,
-    Bound { address: station::Id, state: State },
+    Bound { address: station::Id, state: S },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Set {
+    Circuit(Circuit),
+    Own,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,14 +175,7 @@ impl names::Protocol for Ax25 {
 
 impl Seqpacket {
     pub(crate) fn new(pid: ClientPid) -> Self {
-        Self {
-            pid,
-            port: On::EveryPort,
-            link: Link::Unbound,
-            options: Options::default(),
-            pidincl: Pidincl::default(),
-            error: None,
-        }
+        Self { pid, block: ControlBlock::new(), error: None }
     }
 }
 
@@ -192,7 +196,7 @@ impl socket::State for Seqpacket {
                 self.connect(&address, Mode::new(nonblocking))
             }
             Call::Filled { count } => self.filled(count),
-            Call::GetSockName => Decision::Reply(self.getsockname()),
+            Call::GetSockName => Decision::Reply(self.block.getsockname()),
             Call::GetPeerName => Decision::Reply(self.getpeername()),
             Call::SetSockOpt { level, name, value } => {
                 self.setsockopt(level, name, &value, interfaces)
@@ -215,16 +219,12 @@ impl socket::State for Seqpacket {
     }
 
     fn bound(&mut self, hold: Hold) -> Reply {
-        if let (On::EveryPort, On::Port(_)) = (&self.port, &hold.on) {
-            self.options = Options::default();
-        }
-        self.port = hold.on;
-        self.link = Link::Bound { address: hold.address, state: State::Unconnected };
+        self.block.bound(hold, State::Unconnected);
         done(Vec::new())
     }
 
     fn connected(&mut self) -> Owed {
-        let Link::Bound { state, .. } = &mut self.link else { return Owed::Nothing };
+        let Link::Bound { state, .. } = &mut self.block.link else { return Owed::Nothing };
         match std::mem::replace(state, State::Unconnected) {
             State::Connecting { peer, reply: Pending::Reply } => {
                 *state = State::Connected { peer };
@@ -250,7 +250,7 @@ impl socket::State for Seqpacket {
     }
 
     fn failed(&mut self, errno: Errno) -> Owed {
-        let Link::Bound { state, .. } = &mut self.link else { return Owed::Nothing };
+        let Link::Bound { state, .. } = &mut self.block.link else { return Owed::Nothing };
         match std::mem::replace(state, State::Unconnected) {
             State::Connecting { reply: Pending::Reply, .. } => {
                 self.error = None;
@@ -278,7 +278,7 @@ impl socket::State for Seqpacket {
     }
 
     fn reading(&self) -> Reading {
-        let Link::Bound { state, .. } = &self.link else { return Reading::Nothing };
+        let Link::Bound { state, .. } = &self.block.link else { return Reading::Nothing };
         match state {
             State::Connected { .. } | State::Established { filler: Filler::Discarded, .. } => {
                 Reading::Packets
@@ -292,7 +292,7 @@ impl socket::State for Seqpacket {
     }
 
     fn written(&self, packet: Bytes) -> Written {
-        match (self.pidincl, packet.first()) {
+        match (self.block.pidincl, packet.first()) {
             (Pidincl::Off, _) => Written::Send(packet),
             (Pidincl::On, Some(&pid)) if pid == u8::from(self.pid) => {
                 Written::Send(packet.slice(1..))
@@ -302,7 +302,7 @@ impl socket::State for Seqpacket {
     }
 
     fn received(&self, packet: Bytes) -> Bytes {
-        match self.pidincl {
+        match self.block.pidincl {
             Pidincl::Off => packet,
             Pidincl::On => Bytes::from([&[u8::from(self.pid)][..], &packet].concat()),
         }
@@ -312,7 +312,7 @@ impl socket::State for Seqpacket {
         let Some(backlog) = self.backlog() else { return Rang::Refuse };
         let Queue::Room = backlog.queue(waiting) else { return Rang::Refuse };
         let Some(port) = arrived_on(&caller.link.port, interfaces) else { return Rang::Refuse };
-        let Ok(settings) = self.options.answering(self.pid) else { return Rang::Refuse };
+        let Ok(settings) = self.block.options.answering(self.pid) else { return Rang::Refuse };
         let socket = self.accepted(caller, port);
         let caller = Sockaddr::peer(caller.remote, &caller.via).write().to_vec();
         Rang::Answer(Box::new(Answer { settings, socket, caller }))
@@ -324,7 +324,7 @@ impl socket::State for Seqpacket {
             snd_q: status.figures.unsent,
             paclen: effective.paclen,
             window: effective.window,
-            ..Info::new(&self.options.values, DataLink::Connected)
+            ..Info::new(&self.block.options.values, DataLink::Connected)
         };
         done(info.write(form))
     }
@@ -341,25 +341,10 @@ impl Seqpacket {
         association: Option<station::Id>,
         interfaces: &Interfaces,
     ) -> Decision<Self> {
-        match self.hold(octets, association, interfaces) {
+        match self.block.hold(octets, association, interfaces) {
             Ok(hold) => Decision::Hold(hold),
             Err(errno) => refuse(errno),
         }
-    }
-
-    fn hold(
-        &self,
-        octets: &[u8],
-        association: Option<station::Id>,
-        interfaces: &Interfaces,
-    ) -> Result<Hold, Errno> {
-        let given = Sockaddr::read(octets)?;
-        let Link::Unbound = self.link else { return Err(Errno::INVAL) };
-        let on = match &self.port {
-            On::Port(port) => On::Port(port.clone()),
-            On::EveryPort => found(&given, interfaces)?,
-        };
-        Ok(Hold { address: association.unwrap_or(given.address()), on })
     }
 
     fn connect(&mut self, octets: &[u8], mode: Mode) -> Decision<Self> {
@@ -367,11 +352,12 @@ impl Seqpacket {
             Ok(given) => given,
             Err(errno) => return refuse(errno),
         };
-        let Link::Bound { address, state } = &mut self.link else { return refuse(Errno::INVAL) };
+        let ControlBlock { port, link, options, .. } = &mut self.block;
+        let Link::Bound { address, state } = link else { return refuse(Errno::INVAL) };
         if let Restart::Answered(decision) = restart(state) {
             return decision;
         }
-        let place = match place(given, *address, &self.port, self.pid, &self.options) {
+        let place = match place(given, *address, port, self.pid, options) {
             Ok(place) => place,
             Err(errno) => return refuse(errno),
         };
@@ -389,7 +375,7 @@ impl Seqpacket {
     }
 
     fn filled(&mut self, count: u32) -> Decision<Self> {
-        let Link::Bound { state, .. } = &mut self.link else { return refuse(Errno::INVAL) };
+        let Link::Bound { state, .. } = &mut self.block.link else { return refuse(Errno::INVAL) };
         match state {
             State::Connecting { reply: reply @ Pending::Fill, .. } => {
                 *reply = Pending::Filled { count };
@@ -410,7 +396,9 @@ impl Seqpacket {
     }
 
     fn listen(&mut self, backlog: Backlog) -> Decision<Self> {
-        let Link::Bound { state, .. } = &mut self.link else { return refuse(Errno::OPNOTSUPP) };
+        let Link::Bound { state, .. } = &mut self.block.link else {
+            return refuse(Errno::OPNOTSUPP);
+        };
         match state {
             State::Unconnected | State::Refused { filler: Filler::Discarded } => {
                 *state = State::Listening { backlog };
@@ -425,7 +413,7 @@ impl Seqpacket {
     }
 
     fn backlog(&self) -> Option<Backlog> {
-        match &self.link {
+        match &self.block.link {
             Link::Bound { state: State::Listening { backlog }, .. } => Some(*backlog),
             Link::Unbound | Link::Bound { .. } => None,
         }
@@ -433,14 +421,13 @@ impl Seqpacket {
 
     fn accepted(&self, caller: &Caller, port: Port) -> Self {
         let peer = Peer { destination: caller.remote, via: caller.via.clone() };
-        Self {
-            pid: self.pid,
+        let block = ControlBlock {
             port: On::Port(port),
             link: Link::Bound { address: caller.local, state: State::Connected { peer } },
-            options: self.options.clone(),
-            pidincl: self.pidincl,
-            error: None,
-        }
+            options: self.block.options.clone(),
+            pidincl: self.block.pidincl,
+        };
+        Self { pid: self.pid, block, error: None }
     }
 
     fn ioctl(&self, request: u64) -> Decision<Self> {
@@ -448,26 +435,14 @@ impl Seqpacket {
             Ok(form) => form,
             Err(errno) => return refuse(errno),
         };
-        let data_link = match &self.link {
+        let data_link = match &self.block.link {
             Link::Bound { state: State::Established { .. } | State::Connected { .. }, .. } => {
                 return Decision::Status(form);
             }
             Link::Bound { state: State::Connecting { .. }, .. } => DataLink::AwaitingConnection,
             Link::Unbound | Link::Bound { .. } => DataLink::Disconnected,
         };
-        Decision::Reply(done(Info::new(&self.options.values, data_link).write(form)))
-    }
-
-    fn getsockname(&self) -> Reply {
-        let port = match &self.port {
-            On::Port(port) => Slot::Address(port.id),
-            On::EveryPort => Slot::Null,
-        };
-        let name = match &self.link {
-            Link::Unbound => ax25::unbound_name(port),
-            Link::Bound { address, .. } => Sockaddr::name(*address, port).write(),
-        };
-        done(name.to_vec())
+        Decision::Reply(done(self.block.info(data_link, form)))
     }
 
     fn getpeername(&self) -> Reply {
@@ -478,7 +453,7 @@ impl Seqpacket {
     }
 
     fn peer(&self) -> Option<&Peer> {
-        match &self.link {
+        match &self.block.link {
             Link::Bound {
                 state: State::Established { peer, .. } | State::Connected { peer },
                 ..
@@ -494,36 +469,113 @@ impl Seqpacket {
         value: &[u8],
         interfaces: &Interfaces,
     ) -> Decision<Self> {
-        if level != SOL_AX25 {
-            return refuse(Errno::NOPROTOOPT);
-        }
-        match ax25::Sockopt::read(name, value, self.options.values.version()) {
-            Ok(ax25::Sockopt::Circuit(circuit)) => self.set_circuit(circuit),
-            Ok(ax25::Sockopt::Own(own)) => self.set_own(own, interfaces),
+        let reply = done(Vec::new());
+        match self.block.setsockopt(level, name, value, interfaces) {
+            Ok(Set::Circuit(circuit)) if self.peer().is_some() => {
+                Decision::ReplyAndChange { reply, setting: circuit.setting() }
+            }
+            Ok(Set::Circuit(_) | Set::Own) => Decision::Reply(reply),
             Err(errno) => refuse(errno),
         }
     }
 
-    fn set_circuit(&mut self, circuit: Circuit) -> Decision<Self> {
-        self.options.set(circuit);
-        let reply = done(Vec::new());
-        match self.peer() {
-            Some(_) => Decision::ReplyAndChange { reply, setting: circuit.setting() },
-            None => Decision::Reply(reply),
+    fn getsockopt(&mut self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
+        match level {
+            SOL_AX25 => self.block.ax25_option(name, length),
+            libc::SOL_SOCKET => self.socket_option(name, length),
+            _ => Err(Errno::NOPROTOOPT),
         }
     }
 
-    fn set_own(&mut self, own: Own, interfaces: &Interfaces) -> Decision<Self> {
+    fn socket_option(&mut self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
+        let length = SocketLength::new(length)?;
+        let value = match name {
+            libc::SO_TYPE => libc::SOCK_SEQPACKET,
+            libc::SO_DOMAIN => libc::AF_AX25,
+            libc::SO_PROTOCOL => i32::from(u8::from(self.pid)),
+            libc::SO_ACCEPTCONN => i32::from(self.backlog().is_some()),
+            libc::SO_ERROR => self.error.take().map_or(0, Errno::raw_os_error),
+            _ => return Err(Errno::NOPROTOOPT),
+        };
+        Ok(length.int(value))
+    }
+}
+
+impl<S> ControlBlock<S> {
+    fn new() -> Self {
+        Self {
+            port: On::EveryPort,
+            link: Link::Unbound,
+            options: Options::default(),
+            pidincl: Pidincl::default(),
+        }
+    }
+
+    fn hold(
+        &self,
+        octets: &[u8],
+        association: Option<station::Id>,
+        interfaces: &Interfaces,
+    ) -> Result<Hold, Errno> {
+        let given = Sockaddr::read(octets)?;
+        let Link::Unbound = self.link else { return Err(Errno::INVAL) };
+        let on = match &self.port {
+            On::Port(port) => On::Port(port.clone()),
+            On::EveryPort => found(&given, interfaces)?,
+        };
+        Ok(Hold { address: association.unwrap_or(given.address()), on })
+    }
+
+    fn bound(&mut self, hold: Hold, state: S) {
+        if let (On::EveryPort, On::Port(_)) = (&self.port, &hold.on) {
+            self.options = Options::default();
+        }
+        self.port = hold.on;
+        self.link = Link::Bound { address: hold.address, state };
+    }
+
+    fn info(&self, data_link: DataLink, form: InfoForm) -> Vec<u8> {
+        Info::new(&self.options.values, data_link).write(form)
+    }
+
+    fn getsockname(&self) -> Reply {
+        let port = match &self.port {
+            On::Port(port) => Slot::Address(port.id),
+            On::EveryPort => Slot::Null,
+        };
+        let name = match &self.link {
+            Link::Unbound => ax25::unbound_name(port),
+            Link::Bound { address, .. } => Sockaddr::name(*address, port).write(),
+        };
+        done(name.to_vec())
+    }
+
+    fn setsockopt(
+        &mut self,
+        level: i32,
+        name: i32,
+        value: &[u8],
+        interfaces: &Interfaces,
+    ) -> Result<Set, Errno> {
+        if level != SOL_AX25 {
+            return Err(Errno::NOPROTOOPT);
+        }
+        match ax25::Sockopt::read(name, value, self.options.values.version())? {
+            ax25::Sockopt::Circuit(circuit) => {
+                self.options.set(circuit);
+                Ok(Set::Circuit(circuit))
+            }
+            ax25::Sockopt::Own(own) => self.set_own(own, interfaces).map(|()| Set::Own),
+        }
+    }
+
+    fn set_own(&mut self, own: Own, interfaces: &Interfaces) -> Result<(), Errno> {
         match own {
             Own::Backoff(backoff) => self.options.backoff = backoff,
             Own::Pidincl(pidincl) => self.pidincl = pidincl,
-            Own::BindToDevice(device) => {
-                if let Err(errno) = self.bind_to_device(&device, interfaces) {
-                    return refuse(errno);
-                }
-            }
+            Own::BindToDevice(device) => self.bind_to_device(&device, interfaces)?,
         }
-        Decision::Reply(done(Vec::new()))
+        Ok(())
     }
 
     fn bind_to_device(&mut self, device: &Device, interfaces: &Interfaces) -> Result<(), Errno> {
@@ -539,14 +591,6 @@ impl Seqpacket {
         self.options = Options::default();
         self.port = On::Port(port);
         Ok(())
-    }
-
-    fn getsockopt(&mut self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
-        match level {
-            SOL_AX25 => self.ax25_option(name, length),
-            libc::SOL_SOCKET => self.socket_option(name, length),
-            _ => Err(Errno::NOPROTOOPT),
-        }
     }
 
     fn ax25_option(&self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
@@ -569,19 +613,6 @@ impl Seqpacket {
             On::Port(port) => Device::from(&port.interface),
             On::EveryPort => Device::default(),
         }
-    }
-
-    fn socket_option(&mut self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
-        let length = SocketLength::new(length)?;
-        let value = match name {
-            libc::SO_TYPE => libc::SOCK_SEQPACKET,
-            libc::SO_DOMAIN => libc::AF_AX25,
-            libc::SO_PROTOCOL => i32::from(u8::from(self.pid)),
-            libc::SO_ACCEPTCONN => i32::from(self.backlog().is_some()),
-            libc::SO_ERROR => self.error.take().map_or(0, Errno::raw_os_error),
-            _ => return Err(Errno::NOPROTOOPT),
-        };
-        Ok(length.int(value))
     }
 }
 
