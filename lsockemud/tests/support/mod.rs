@@ -70,7 +70,11 @@ impl Lsockemud {
     }
 
     pub fn node() -> Self {
-        let started = Self::start_as(|station| station.block(&Netrom::every(1).kdl()), "");
+        Self::node_with(Netrom::every(1))
+    }
+
+    pub fn node_with(netrom: Netrom) -> Self {
+        let started = Self::start_as(|station| station.block(&netrom.kdl()), "");
         std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
         started.remove_ports_file("rsports");
         started
@@ -472,6 +476,32 @@ pub async fn learned(at: &Packetd, node: &str) {
     })
     .await
     .unwrap_or_else(|why| panic!("the station never learns {node}: {why}"));
+}
+
+pub async fn routed(at: &Packetd, expected: &[(&str, &str, &str, u8)]) {
+    let client = client(&at.sessions.url()).await;
+    let mut expected: Vec<(station::Id, Option<Alias>, station::Id, u8)> = expected
+        .iter()
+        .map(|&(node, alias, neighbor, quality)| {
+            (id(node), Some(Alias::new(alias).unwrap()), id(neighbor), quality)
+        })
+        .collect();
+    expected.sort();
+    tried_async(Duration::from_secs(30), async || {
+        let routes = client.routes().await.map_err(|why| why.to_string())?;
+        let mut known: Vec<_> = routes
+            .destinations
+            .iter()
+            .map(|route| {
+                let alias = route.aliases.first().cloned();
+                (route.station, alias, route.neighbor, route.quality.get())
+            })
+            .collect();
+        known.sort();
+        if known == expected { Ok(()) } else { Err(format!("{known:?}")) }
+    })
+    .await
+    .unwrap_or_else(|why| panic!("the station's routes never become {expected:?}: {why}"));
 }
 
 pub async fn converse_over_netrom(

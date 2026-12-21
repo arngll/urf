@@ -2,7 +2,7 @@
 
 use std::process::{Command, Output, Stdio};
 
-use testkit::packetd::{Packetd, Station};
+use testkit::packetd::{Netrom, Packetd, Station};
 use testkit::wait::polled;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
@@ -357,5 +357,82 @@ fn libax25s_rose_readers_read_lsockemuds_rose_files_with_a_call_up() {
         far_end.caller.remote,
         RoseStation { address: x121(NEAR_X121), ax25: station::Id::try_from(ROSE_USER).unwrap() }
     );
+    assert_eq!(far_end.heard, Vec::<bytes::Bytes>::new());
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25s_netrom_readers_read_lsockemuds_netrom_files_with_a_circuit_up() {
+    let near = support::Lsockemud::node_with(Netrom::every(3600));
+    let kz2y = Station::new("KZ2Y", &near.ether.at)
+        .port("vhf", "2m")
+        .block(&Netrom::every(1).kdl())
+        .netrom_route(r#"route "KZ2X" port="vhf" quality=200"#);
+    let kz2y = Packetd::start(&near.bins, &near.dir, "kz2y", &kz2y);
+    let kz2z = Station::new("KZ2Z", &near.ether.at)
+        .port_with("vhf", "2m", "netrom {\n    quality 10\n}")
+        .block(&Netrom::every(1).kdl());
+    let kz2z = Packetd::start(&near.bins, &near.dir, "kz2z", &kz2z);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let echo = runtime.block_on(Listener::netrom(&kz2y.sessions.url(), "KZ2Y", Some("KZYNOD")));
+    let _kz2z_node =
+        runtime.block_on(Listener::netrom(&kz2z.sessions.url(), "KZ2Z", Some("KZZNOD")));
+    let echoed = runtime.spawn(echo.echo());
+    let expected = [
+        ("KZ2Y", "KZYNOD", "KZ2Y", 200),
+        ("KZ2Z", "KZZNOD", "KZ2Z", 200),
+        ("KZ2Z", "KZZNOD", "KZ2Y", 140),
+    ];
+    runtime.block_on(support::routed(&near.packetd, &expected));
+
+    let output = ran(&near, "proc_netrom");
+    let far_end = runtime
+        .block_on(async { timeout(PATIENCE, echoed).await })
+        .expect("the circuit closes")
+        .unwrap();
+    let timers = "t1timer=0 t1=288 t2timer=0 t2=5 t4timer=0 t4=384 idletimer=0 idle=0";
+    let kz2y_neighbor = "addr=1 call=KZ2Y-0 dev=ax0 qual=200 lock=0 cnt=2";
+    let kz2z_neighbor = "addr=2 call=KZ2Z-0 dev=ax0 qual=200 lock=0 cnt=1";
+    let kz2y_node = "call=KZ2Y-0 alias=KZYNOD w=1 n=1 qual1=200 obs1=6 addr1=1 qual2=0 obs2=0 \
+                     addr2=0 qual3=0 obs3=0 addr3=0";
+    let kz2z_node = "call=KZ2Z-0 alias=KZZNOD w=1 n=2 qual1=200 obs1=6 addr1=2 qual2=140 obs2=6 \
+                     addr2=1 qual3=0 obs3=0 addr3=0";
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!(
+            "nr_config_load_ports=1\n\
+             /proc/net/nr: user_addr dest_node src_node  dev    my  your  st  vs  vr  va    t1     \
+             t2     t4      idle   n2  wnd Snd-Q Rcv-Q inode\n\
+             /proc/net/nr: KZ2X-2    KZ2Y-0    KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  \
+             0/05   0/180   0/000  0/03   4     0     0 0\n\
+             read_proc_nr user_addr=KZ2X-2 dest_node=KZ2Y-0 src_node=KZ2X-2 dev=nr0 \
+             my_circuit=00/00 ur_circuit=00/00 st=3 vs=0 vr=0 va=0 {timers} n2count=0 n2=3 \
+             window=4 sndq=0 rcvq=0 inode=0\n\
+             /proc/net/nr_neigh: addr  callsign  dev  qual lock count failed digipeaters\n\
+             /proc/net/nr_neigh: 00001 KZ2Y-0    ax0   200    0     2      0\n\
+             /proc/net/nr_neigh: 00002 KZ2Z-0    ax0   200    0     1      0\n\
+             read_proc_nr_neigh {kz2z_neighbor}\n\
+             read_proc_nr_neigh {kz2y_neighbor}\n\
+             /proc/net/nr_nodes: callsign  mnemonic w n qual obs neigh qual obs neigh qual obs \
+             neigh\n\
+             /proc/net/nr_nodes: KZ2Y-0    KZYNOD   1 1  200   6 00001\n\
+             /proc/net/nr_nodes: KZ2Z-0    KZZNOD   1 2  200   6 00002  140   6 00001\n\
+             read_proc_nr_nodes call=KZ2X-2 alias=KZNODE w=1 n=0 qual1=255 obs1=6 addr1=0 qual2=0 \
+             obs2=0 addr2=0 qual3=0 obs3=0 addr3=0\n\
+             read_proc_nr_nodes {kz2y_node}\n\
+             read_proc_nr_nodes {kz2z_node}\n\
+             find_neigh(2) {kz2z_neighbor}\n\
+             find_neigh(3)=(null)\n\
+             find_node(KZ2Y-0) {kz2y_node}\n\
+             find_node(KZZNOD) {kz2z_node}\n\
+             find_node(KZ2W-0)=(null)\n"
+        )
+    );
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+    let caller = urf::wire::netrom::Address {
+        node: station::Id::try_from("KZ2X").unwrap(),
+        user: station::Id::try_from("KZ2X-2").unwrap(),
+    };
+    assert_eq!(far_end.caller.remote, caller);
     assert_eq!(far_end.heard, Vec::<bytes::Bytes>::new());
 }
