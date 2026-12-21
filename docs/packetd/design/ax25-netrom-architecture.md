@@ -2583,8 +2583,9 @@ cause local procedure error and diagnostic 39 and is not delivered
 (`Workarounds::LONG_DATA_PACKETS`), a DATA packet of any length
 is taken.  The pieces of one marked M are put back together, up to the
 largest packet, 32,639 bytes.  A call this node only switches is held
-to the `rose` block's paclen in the same way, with the same option for
-the neighbor the packet came from (`Rose::too_long_to_switch`): a
+to the `rose` block's paclen in the same way, unless the half the packet
+came from has the `long-data-packets` option
+(`Rose::too_long_to_switch`): a
 longer DATA packet resets both halves of the call, as described with
 the switch below.
 
@@ -2601,6 +2602,14 @@ that arrives through another neighbor, or that leaves by a shorter
 prefix because no neighbor of the longer one can take it.  A call keeps
 the options it was given, and a later change to a neighbor or a route
 applies to later calls.
+
+Each half of a switched call has its own options, found the same way
+from the neighbor on that half and the address at its far end, as the
+CALL REQUEST's address block gives them: the source address for the
+caller's half and the destination address for the onward half.  They are
+kept in the half's `Transit` from when the call is switched
+(`switch_call`), and the onward half's are found again when the call
+goes to another neighbor (`move_to_next`).
 
 A DATA packet can be no longer than the link to the neighbor carries,
 and its data three bytes less than that.  On a link that segments, its

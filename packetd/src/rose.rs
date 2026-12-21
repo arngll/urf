@@ -235,6 +235,7 @@ struct Transit {
     calling_call: station::Id,
     called_call: station::Id,
     rand: Option<u16>,
+    workarounds: state::Workarounds,
 }
 
 impl Transit {
@@ -784,7 +785,7 @@ impl Rose {
     fn taken_by_switched_reset(&mut self, key: CallKey, body: &PacketBody) -> bool {
         match body {
             PacketBody::Data { data, .. }
-                if self.switches_data(key) && self.too_long_to_switch(key.0, data.len()) =>
+                if self.switches_data(key) && self.too_long_to_switch(key, data.len()) =>
             {
                 self.reset_switched(key, SwitchedReset::for_error(PACKET_TOO_LONG));
                 true
@@ -819,9 +820,10 @@ impl Rose {
         }
     }
 
-    fn too_long_to_switch(&self, from: Via<port::Num>, length: usize) -> bool {
-        let long_data_packets =
-            self.neighbor_workarounds(from).contains(state::Workarounds::LONG_DATA_PACKETS);
+    fn too_long_to_switch(&self, from: CallKey, length: usize) -> bool {
+        let long_data_packets = self.transits.get(&from).is_some_and(|transit| {
+            transit.workarounds.contains(state::Workarounds::LONG_DATA_PACKETS)
+        });
         length > self.params.paclen.get() && !long_data_packets
     }
 
@@ -869,12 +871,12 @@ impl Rose {
                         src,
                         facilities: attempt.facilities.clone(),
                     };
-                    (next, request)
+                    (next, request, self.workarounds_through(next.0, &attempt.dest))
                 })
             }
             _ => None,
         };
-        let Some((next, request)) = asked else {
+        let Some((next, request, workarounds)) = asked else {
             self.transits.insert(key, transit);
             return None;
         };
@@ -882,7 +884,7 @@ impl Rose {
             caller.other = next;
         }
         self.send_on(next.0, Packet { lci: next.1, body: request });
-        self.transits.insert(next, transit);
+        self.transits.insert(next, Transit { workarounds, ..transit });
         Some(next)
     }
 
@@ -1380,10 +1382,12 @@ impl Rose {
             calling_call: facilities.calling.call,
             called_call: facilities.called.call,
             rand: facilities.rand,
+            workarounds: self.workarounds_through(via, &src),
         };
+        let workarounds = self.workarounds_through(there.0, &dest);
         let attempt = Attempt { dest, facilities: raw.clone(), alternatives };
-        self.transits
-            .insert(there, Transit { other: key, attempt: Some(attempt), ..transit.clone() });
+        let onward = Transit { other: key, attempt: Some(attempt), workarounds, ..transit.clone() };
+        self.transits.insert(there, onward);
         self.transits.insert(key, transit);
         self.send_on(
             there.0,

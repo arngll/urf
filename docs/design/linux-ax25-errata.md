@@ -129,7 +129,9 @@ mask of 0 matches every address, so its options apply to every call
 whose far end no longer prefix matches.
 
 For a call that packetd places, the far end's address is the called
-address, and for one it answers it is the calling address.  A call keeps
+address, and for one it answers it is the calling address.  A call that
+packetd switches has two halves, and each has the options of the
+neighbor and the address at its own end.  A call keeps
 the options it began with when the operator later changes them.
 `message-per-packet`, `nointerrupts` and `resend-after-reset` apply only
 to the calls of packetd's own clients, and change nothing in what
@@ -205,7 +207,7 @@ reproduced here.
 |---|---|---|---|
 | R1 | ROSE sends AX.25 information fields of up to 260 octets when N1 is 256 | AX.25 6.7.2.1, 4.3.3.7 | packetd accepts 260 from a neighbor with `long-info-fields` |
 | R2 | AX.25 segments without negotiating, and for ROSE into pieces longer than N1 | AX.25 6.6, C6 | packetd segments and reassembles only where an XID exchange agreed to it, or toward a neighbor with `segment-unnegotiated` |
-| R3 | ROSE sends each write as one DATA packet of any length and never sets the M bit | X.25 4.3.2, 4.3.4 | packetd resets a call, its own or one it switches, for a DATA packet longer than the paclen unless the neighbor it came from has `long-data-packets`, and sends each message as one packet on a call whose neighbor or route has `message-per-packet` |
+| R3 | ROSE sends each write as one DATA packet of any length and never sets the M bit | X.25 4.3.2, 4.3.4 | packetd resets a call, its own or one it switches, for a DATA packet longer than the paclen unless the neighbor it came from, or the route to the station that sent it, has `long-data-packets`, and sends each message as one packet on a call whose neighbor or route has `message-per-packet` |
 | R4 | ROSE ignores the M bit on packets it receives | X.25 4.3.4, 4.3.5 | As R3 |
 | R5 | Mainline only: ROSE drops an out-of-sequence DATA packet without resetting | X.25 4.4.1.3 | Nothing needed |
 | R6 | ROSE neither confirms nor sends INTERRUPT packets | X.25 4.3.7 | packetd confirms and delivers them, sends a client's one at a time, forwards switched ones, and with `nointerrupts` on a call's neighbor or route sends none |
@@ -452,9 +454,11 @@ packetd switches between two neighbors is held to the `rose` block's
 paclen once it has been accepted.  A longer DATA packet from either
 side is not forwarded, and packetd resets both halves of the call with
 diagnostic 39: the half it came from with local procedure error, the
-other with remote procedure error.  From a neighbor with the
-`long-data-packets` option a DATA packet of any length is forwarded as
-it came.
+other with remote procedure error.  Each half is judged by the station
+at its own far end.  Where the neighbor on that half has the
+`long-data-packets` option, or the route to that station's address has
+it, a DATA packet of any length from that half is forwarded as it
+came.
 
 On sending, packetd follows X.25 by default: it splits a message into
 packets of the call's paclen, 253 octets unless the `rose` block or the
@@ -508,9 +512,10 @@ depends on record boundaries does.
 
 **packetd.**  The accommodation is the one in R3: with the
 `message-per-packet` option on the neighbor that a call goes through or
-on the route to the far end's address, packetd sends each message as one packet, for the Linux
-program at the far end.  packetd itself honors the M bit on reception
-and delivers a complete packet sequence as one message.
+on the route to the far end's address, packetd sends each message as one
+packet, for the Linux program at the far end.  packetd itself honors the
+M bit on reception and delivers a complete packet sequence as one
+message.
 
 **To reproduce.**  From a station that follows X.25, send a Linux
 program two DATA packets on one call: 253 octets with the M bit set,
