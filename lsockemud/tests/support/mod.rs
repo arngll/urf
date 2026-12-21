@@ -48,11 +48,17 @@ pub struct Lsockemud {
 
 impl Lsockemud {
     pub fn start() -> Self {
-        Self::start_as(|station| station)
+        let started = Self::start_as(|station| station);
+        match std::fs::remove_file(started.libax25.join("etc/ax25/nrports")) {
+            Err(why) if why.kind() != std::io::ErrorKind::NotFound => panic!("nrports: {why}"),
+            _ => started,
+        }
     }
 
     pub fn node() -> Self {
-        Self::start_as(|station| station.block(&Netrom::every(1).kdl()))
+        let started = Self::start_as(|station| station.block(&Netrom::every(1).kdl()));
+        std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
+        started
     }
 
     fn start_as(configured: impl FnOnce(Station) -> Station) -> Self {
@@ -83,7 +89,6 @@ impl Lsockemud {
         let etc_ax25 = libax25.join("etc/ax25");
         std::fs::create_dir_all(&etc_ax25).unwrap();
         std::fs::write(etc_ax25.join("axports"), AXPORTS).unwrap();
-        std::fs::write(etc_ax25.join("nrports"), NRPORTS).unwrap();
         Self { lsockemud, packetd, ether, socket, libax25, bins, dir }
     }
 }
