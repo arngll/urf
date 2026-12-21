@@ -33,6 +33,7 @@ use crate::session;
 mod attached;
 mod client;
 mod dama;
+mod digipeater;
 mod info;
 mod modes;
 mod monitor;
@@ -325,7 +326,8 @@ fn ax25(call: &str) -> Bind<Ax25> {
 pub(super) fn listing(call: &str, pids: &[u8]) -> Bind<Ax25> {
     let pids = pids.iter().map(|&pid| ax25::ClientPid::try_from(pid).unwrap());
     let listed = ax25::Listed { pids: ax25::Pids::new(pids).unwrap(), peers: vec![] };
-    let name = ax25::Name { lists: Some(listed), ..ax25(call).name };
+    let role = ax25::Role::Station { station: id(call).into(), lists: Some(listed) };
+    let name = ax25::Name { role, ..ax25(call).name };
     Bind { name, ..ax25(call) }
 }
 
@@ -361,6 +363,7 @@ fn caller(remote: &str, local: &str) -> ax25::Caller {
         version: Some(ax25::Version::V2_0),
         rides_link: false,
         pid: ax25::ClientPid::TEXT,
+        behind: Via::DIRECT,
     }
 }
 
@@ -1125,6 +1128,7 @@ async fn a_call_is_placed_by_its_route_with_its_options_and_disconnected_when_gi
         port: Some(port::Name::parse("vhf").unwrap()),
         mode: None,
         options: Settings::new(options).unwrap(),
+        behalf: None,
     };
     let ports = [route::Port {
         num: VHF,
@@ -1779,6 +1783,7 @@ fn to_w1aw() -> ax25::Dial {
         port: Some(port::Name::parse("vhf").unwrap()),
         mode: None,
         options: Settings::new(vec![ax25::Setting::Version(ax25::Version::V2_0)]).unwrap(),
+        behalf: None,
     }
 }
 

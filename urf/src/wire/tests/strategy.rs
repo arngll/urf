@@ -164,6 +164,18 @@ fn listed() -> impl Strategy<Value = ax25::Listed> {
         })
 }
 
+fn behalf() -> impl Strategy<Value = ax25::Behalf> {
+    (any_id(), prop::collection::vec(any_id(), 0..=7))
+        .prop_map(|(source, behind)| ax25::Behalf { source, behind })
+}
+
+fn within_eight(via: ax25::Path, behalf: Option<&ax25::Behalf>) -> ax25::Path {
+    let Some(behalf) = behalf else { return via };
+    let mut hops = via.into_vec();
+    hops.truncate(7 - behalf.behind.len());
+    ax25::Path::new(hops).unwrap()
+}
+
 fn hop() -> impl Strategy<Value = Hop> {
     (any_id(), any::<bool>()).prop_map(|(id, repeated)| Hop { id, repeated })
 }
@@ -217,9 +229,10 @@ pub(super) trait Sample: Protocol {
 
 impl Sample for Ax25 {
     fn name() -> BoxedStrategy<ax25::Name> {
-        (pattern(), few(port_name()), prop::option::of(listed()))
-            .prop_map(|(station, ports, lists)| ax25::Name { station, ports, lists })
-            .boxed()
+        let station = (pattern(), prop::option::of(listed()))
+            .prop_map(|(station, lists)| ax25::Role::Station { station, lists });
+        let role = prop_oneof![station, any_id().prop_map(ax25::Role::Digipeater)];
+        (role, few(port_name())).prop_map(|(role, ports)| ax25::Name { role, ports }).boxed()
     }
 
     fn setting() -> BoxedStrategy<ax25::Setting> {
@@ -252,14 +265,16 @@ impl Sample for Ax25 {
             prop::option::of(port_name()),
             prop::option::of(mode()),
             any_settings(Self::setting()),
+            prop::option::of(behalf()),
         )
-            .prop_map(|(destination, from, via, port, mode, options)| ax25::Dial {
+            .prop_map(|(destination, from, via, port, mode, options, behalf)| ax25::Dial {
                 destination,
                 ssid: from.map(|from| from.ssid()),
-                via,
+                via: within_eight(via, behalf.as_ref()),
                 port,
                 mode,
                 options,
+                behalf,
             })
             .boxed()
     }
@@ -282,8 +297,9 @@ impl Sample for Ax25 {
             prop::option::of(version()),
             any::<bool>(),
             client_pid(),
+            via(),
         )
-            .prop_map(|(remote, local, via, link, version, rides_link, pid)| ax25::Caller {
+            .prop_map(|(remote, local, via, link, version, rides_link, pid, behind)| ax25::Caller {
                 remote,
                 local,
                 via,
@@ -291,6 +307,7 @@ impl Sample for Ax25 {
                 version,
                 rides_link,
                 pid,
+                behind,
             })
             .boxed()
     }

@@ -53,6 +53,8 @@ fn wire_dial() -> v1::ax25::Dial {
             option(v1::ax25::option::Value::Window(4)),
             option(v1::ax25::option::Value::T3(secs(0))),
         ],
+        source: None,
+        behind: vec![],
     }
 }
 
@@ -97,6 +99,7 @@ fn a_connect_request_is_the_call_it_describes_both_ways() {
                 ax25::Setting::T3(None),
             ])
             .unwrap(),
+            behalf: None,
         },
     };
     let message = wire_connect(wire_dial());
@@ -301,6 +304,7 @@ fn a_backlog_is_one_to_a_thousand_and_twenty_four() {
             ports: vec![],
             pids: vec![],
             peers: vec![],
+            digipeater: false,
         }),
         backlog: Some(backlog),
         answer_time: None,
@@ -619,15 +623,23 @@ fn wire_name(pids: Vec<u32>, peers: Vec<v1::ax25::Address>) -> v1::ax25::Name {
         ports: vec![],
         pids,
         peers,
+        digipeater: false,
+    }
+}
+
+fn lists(name: ax25::Name) -> Option<ax25::Listed> {
+    match name.role {
+        ax25::Role::Station { lists, .. } => lists,
+        ax25::Role::Digipeater(id) => panic!("{id} is bound as a digipeater"),
     }
 }
 
 #[test]
 fn a_name_lists_pids_and_never_the_providers() {
     let name = ax25::Name::try_from(wire_name(vec![0xCD, 0xCC], vec![])).unwrap();
-    let pids: Vec<u8> = name.lists.unwrap().pids.iter().map(u8::from).collect();
+    let pids: Vec<u8> = lists(name).unwrap().pids.iter().map(u8::from).collect();
     assert_eq!(pids, [0xCC, 0xCD]);
-    assert_eq!(ax25::Name::try_from(wire_name(vec![], vec![])).unwrap().lists, None);
+    assert_eq!(lists(ax25::Name::try_from(wire_name(vec![], vec![])).unwrap()), None);
     for (pid, owner) in [(0x01, "ROSE"), (0x08, "segmentation"), (0xCF, "NET/ROM")] {
         assert_eq!(
             refused::<ax25::Name, _>(wire_name(vec![pid], vec![])),
@@ -652,7 +664,97 @@ fn peers_are_named_only_with_pids() {
         named("peers", "the name lists no PID")
     );
     let name = ax25::Name::try_from(wire_name(vec![0xCC], vec![w1aw])).unwrap();
-    assert_eq!(name.lists.unwrap().peers, [id("W1AW-5")]);
+    assert_eq!(lists(name).unwrap().peers, [id("W1AW-5")]);
+}
+
+fn wire_digipeater(ssid: Option<u32>) -> v1::ax25::Name {
+    v1::ax25::Name {
+        station: Some(v1::ax25::Pattern { callsign: "NJ7P".to_owned(), ssid }),
+        ports: vec!["vhf".to_owned()],
+        pids: vec![],
+        peers: vec![],
+        digipeater: true,
+    }
+}
+
+#[test]
+fn a_digipeater_is_named_by_a_whole_address_on_its_ports_both_ways() {
+    let name = ax25::Name::digipeater(id("NJ7P"), vec![port::Name::parse("vhf").unwrap()]);
+    assert_eq!(v1::ax25::Name::from(name.clone()), wire_digipeater(Some(0)));
+    assert_eq!(ax25::Name::try_from(wire_digipeater(Some(0))), Ok(name));
+}
+
+#[test]
+fn a_digipeater_names_its_ssid_and_lists_no_pids_and_no_peers() {
+    assert_eq!(
+        refused::<ax25::Name, _>(wire_digipeater(None)),
+        named("station.ssid", "a digipeater names a whole address")
+    );
+    let listing = v1::ax25::Name { pids: vec![0xCC], ..wire_digipeater(Some(0)) };
+    assert_eq!(refused::<ax25::Name, _>(listing), named("pids", "a digipeater lists no PIDs"));
+    let expecting = v1::ax25::Name { peers: vec![wire_id("W1AW", 0)], ..wire_digipeater(Some(0)) };
+    assert_eq!(refused::<ax25::Name, _>(expecting), named("peers", "a digipeater names no peers"));
+}
+
+fn wire_dial_for(source: &str, behind: &[&str], via: &[&str]) -> v1::ax25::Dial {
+    let address = |call: &&str| v1::ax25::Address::from(id(call));
+    v1::ax25::Dial {
+        ssid: None,
+        via: via.iter().map(address).collect(),
+        source: Some(address(&source)),
+        behind: behind.iter().map(address).collect(),
+        ..wire_dial()
+    }
+}
+
+#[test]
+fn a_call_placed_for_another_station_names_it_and_the_digipeaters_behind_both_ways() {
+    let message = wire_dial_for("W2VY", &["617385", "3020"], &["K1ABC"]);
+    let dial = ax25::Dial::try_from(message.clone()).unwrap();
+    let behalf = ax25::Behalf { source: id("W2VY"), behind: vec![id("617385"), id("3020")] };
+    assert_eq!(dial.behalf, Some(behalf));
+    assert_eq!(dial.via, Path::new(vec![id("K1ABC")]).unwrap());
+    assert_eq!(v1::ax25::Dial::from(dial), message);
+}
+
+#[test]
+fn digipeaters_behind_come_only_with_a_source() {
+    let behind = v1::ax25::Dial { source: None, ..wire_dial_for("W2VY", &["3020"], &[]) };
+    assert_eq!(refused::<ax25::Dial, _>(behind), named("behind", "the call names no source"));
+}
+
+#[test]
+fn behind_the_endpoints_address_and_via_are_eight_digipeaters_at_most() {
+    let behind = ["B1", "B2", "B3", "B4"];
+    let eight = wire_dial_for("W2VY", &behind, &["V1", "V2", "V3"]);
+    assert!(ax25::Dial::try_from(eight).is_ok());
+    let nine = wire_dial_for("W2VY", &behind, &["V1", "V2", "V3", "V4"]);
+    assert_eq!(
+        refused::<ax25::Dial, _>(nine),
+        named("behind", "behind, the endpoint's address and via are 9 digipeaters, more than 8")
+    );
+}
+
+#[test]
+fn a_caller_through_a_digipeater_says_what_followed_it_both_ways() {
+    let caller = v1::ax25::Caller {
+        remote: Some(wire_id("W1AW", 0)),
+        local: Some(wire_id("VE7APU", 0)),
+        via: vec![],
+        link: Some(v1::Link {
+            port: "vhf".to_owned(),
+            medium: Some(v1::link::Medium::Wire(v1::Wire {})),
+            bit_rate: 1200,
+            largest_frame: 256,
+        }),
+        version: v1::ax25::Version::Version20.into(),
+        rides_link: false,
+        pid: 0xF0,
+        behind: vec![wire_id("175520", 0), wire_id("2080", 0)],
+    };
+    let typed = ax25::Caller::try_from(caller.clone()).unwrap();
+    assert_eq!(typed.behind, Path::new(vec![id("175520"), id("2080")]).unwrap());
+    assert_eq!(v1::ax25::Caller::from(typed), caller);
 }
 
 #[test]

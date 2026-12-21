@@ -3057,3 +3057,211 @@ fn a_peers_sabm_to_an_address_only_pid_endpoints_hold_is_answered() {
     handle.route_frame(VHF, &sabm_to("KZ2X-9", "N7LEM-1"));
     assert_eq!(admitted_as(&mgmt_rx), Admitted::Peer);
 }
+
+fn digipeater_listening(
+    handle: &Handle,
+    call: &str,
+) -> (crate::listener::Id, crate::listener::Arrivals) {
+    let name = crate::listener::Address::Digipeater(id(call));
+    handle.listeners().open(crate::listener::Kind::Ax25, name, crate::listener::Ports::Every)
+}
+
+fn command_along(kind: Unnumbered, from: &str, to: &str, path: &[(&str, bool)]) -> Frame {
+    let mut frame = Frame::command_u(id(to), id(from), kind, urf_protocol::ax25::Poll::Poll);
+    frame.along(&marked(path));
+    frame
+}
+
+const USER_TO_NJ7P: &[(&str, bool)] = &[("NJ7P", false), ("2080", false), ("175520", false)];
+
+fn marked(path: &[(&str, bool)]) -> Vec<(station::Id, bool)> {
+    path.iter().map(|&(call, repeated)| (id(call), repeated)).collect()
+}
+
+fn held_through(
+    calls: &crate::listener::Arrivals,
+) -> (LinkKey, Vec<station::Id>, crate::listener::Through, crate::served::Held<Setting>) {
+    match calls.try_take() {
+        Some(crate::listener::Incoming::Held {
+            key, via, through: Some(through), held, ..
+        }) => (key, via, through, held),
+        _ => panic!("a call held through the digipeater"),
+    }
+}
+
+#[test]
+fn a_call_through_a_listening_digipeater_rings_it_with_the_path_on_either_side() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (_listener, calls) = digipeater_listening(&handle, "NJ7P");
+    let sabm = command_along(Unnumbered::Sabm, "W1AW", "VE7APU", USER_TO_NJ7P);
+    handle.route_frame(VHF, &sabm.encode());
+
+    assert!(port_rx.try_recv().is_err(), "nothing repeated");
+    let (key, via, through, held) = held_through(&calls);
+    assert_eq!(key, LinkKey::between(VHF, "W1AW", "VE7APU"));
+    assert_eq!(via, vec![]);
+    let behind = test_ids(&["175520", "2080"]);
+    assert_eq!(through, crate::listener::Through { digipeater: id("NJ7P"), behind });
+
+    let _session = held.answer().try_recv().ok().flatten().expect("the call is answered");
+    let born = born(&mgmt_rx);
+    assert_eq!(born.key, LinkKey::between(VHF, "W1AW", "VE7APU"));
+    let route = Route::along(test_ids(&["175520", "2080", "NJ7P"]), vec![]);
+    assert_eq!(born.origin, Origin::Access { route });
+    assert_eq!(born.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(sabm.encode()));
+
+    let disc = command_along(Unnumbered::Disc, "W1AW", "VE7APU", USER_TO_NJ7P);
+    handle.route_frame(VHF, &disc.encode());
+    assert_eq!(born.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(disc.encode()));
+    assert!(port_rx.try_recv().is_err(), "the circuit's frames are not repeated");
+}
+
+#[test]
+fn a_digipeater_that_repeated_before_the_endpoints_address_goes_back_unmarked_after_it() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (_listener, calls) = digipeater_listening(&handle, "NJ7P");
+    let path = [("W1XX", true), ("NJ7P", false), ("2080", false)];
+    let sabm = command_along(Unnumbered::Sabm, "W1AW", "VE7APU", &path);
+    handle.route_frame(VHF, &sabm.encode());
+
+    let (_key, via, through, held) = held_through(&calls);
+    assert_eq!(via, test_ids(&["W1XX"]));
+    assert_eq!(through.behind, test_ids(&["2080"]));
+    let _session = held.answer().try_recv().ok().flatten().expect("the call is answered");
+    let route = Route::along(test_ids(&["2080", "NJ7P"]), test_ids(&["W1XX"]));
+    assert_eq!(born(&mgmt_rx).origin, Origin::Access { route });
+}
+
+#[test]
+fn a_refused_call_through_a_digipeater_is_answered_dm_by_the_marked_path() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (_listener, calls) = digipeater_listening(&handle, "NJ7P");
+    let sabm = command_along(Unnumbered::Sabm, "W1AW", "VE7APU", USER_TO_NJ7P);
+    handle.route_frame(VHF, &sabm.encode());
+    let (_key, _via, _through, held) = held_through(&calls);
+
+    drop(held);
+    let mut dm = Frame::response_u(id("W1AW"), id("VE7APU"), Unnumbered::Dm, Final::Final);
+    dm.along(&marked(&[("175520", true), ("2080", true), ("NJ7P", true)]));
+    assert_eq!(Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap(), dm);
+    assert!(mgmt_rx.try_recv().is_err(), "no link");
+}
+
+#[test]
+fn a_listening_digipeater_comes_before_the_rose_switchs_own_user_access() {
+    let (handle, mgmt_rx, port_rx, users_rx) = rose_switch(crate::config::Digipeat::On);
+    let (listener, calls) = digipeater_listening(&handle, "NJ7P");
+    let sabm = user_sabm(&["NJ7P", "3020", "617385"]);
+    handle.route_frame(VHF, &sabm.encode());
+
+    let (key, _via, through, _held) = held_through(&calls);
+    assert_eq!((key, through.behind), (USER_KEY(), test_ids(&["617385", "3020"])));
+    assert!(users_rx.try_recv().is_err(), "nothing for ROSE");
+    assert!(mgmt_rx.try_recv().is_err(), "no link before the call is answered");
+    assert!(port_rx.try_recv().is_err(), "nothing sent");
+
+    handle.listeners().remove(listener);
+    handle.route_frame(VHF, &sabm.encode());
+    assert_eq!(born(&mgmt_rx).key, USER_KEY());
+    assert!(
+        users_rx.try_recv().is_ok(),
+        "the user's link goes to ROSE once the endpoint is closed"
+    );
+}
+
+#[test]
+fn a_digipeater_bound_and_not_listened_on_leaves_the_user_to_the_rose_switch() {
+    let (handle, mgmt_rx, _port_rx, users_rx) = rose_switch(crate::config::Digipeat::On);
+    let name = crate::listener::Address::Digipeater(id("NJ7P"));
+    let every = crate::listener::Ports::Every;
+    handle.listeners().bind(crate::listener::Kind::Ax25, name, every, crate::listener::Takes::Rest);
+    handle.route_frame(VHF, &user_sabm(&["NJ7P", "3020", "617385"]).encode());
+
+    assert_eq!(born(&mgmt_rx).key, USER_KEY());
+    assert!(users_rx.try_recv().is_ok(), "the user's link goes to ROSE");
+}
+
+#[test]
+fn a_listening_digipeater_takes_calls_through_a_digipeat_address_and_leaves_ui_frames_repeated() {
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
+    let (listener, calls) = digipeater_listening(&handle, "RELAY");
+    let sabm = command_along(Unnumbered::Sabm, "W1AW", "VE7APU", &[("RELAY", false)]);
+    handle.route_frame(VHF, &sabm.encode());
+    assert!(port_rx.try_recv().is_err(), "the call is not repeated");
+    let (key, _via, through, _held) = held_through(&calls);
+    assert_eq!((key.local, through.digipeater), (id("VE7APU"), id("RELAY")));
+
+    let ui = Frame::ui(
+        id("VE7APU"),
+        id("W1AW"),
+        &[id("RELAY")],
+        urf_protocol::ax25::Pid::NoLayer3,
+        b"hi",
+    );
+    handle.route_frame(VHF, &ui.encode());
+    let repeated = Frame::parse(&port_rx.try_recv().expect("the UI frame is repeated")).unwrap();
+    assert_eq!(repeated.path().hops().collect::<Vec<_>>(), vec![(id("RELAY"), true)]);
+
+    handle.listeners().remove(listener);
+    handle.route_frame(VHF, &sabm.encode());
+    let repeated = Frame::parse(&port_rx.try_recv().expect("the call is repeated again")).unwrap();
+    assert_eq!(repeated.path().hops().collect::<Vec<_>>(), vec![(id("RELAY"), true)]);
+}
+
+#[test]
+fn a_call_placed_through_a_digipeater_goes_marked_and_its_answers_reach_its_link_unrepeated() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let key = LinkKey::between(VHF, "VE7APU", "W2VY");
+    let route = Route::along(test_ids(&["617385", "3020", "NJ7P"]), test_ids(&["K1ABC"]));
+
+    let _session = handle.dial_along(key, route.clone(), None, &[]).expect("the call is placed");
+    let born = born(&mgmt_rx);
+    assert_eq!((born.key, born.origin), (key, Origin::Outbound { route: route.clone() }));
+    assert_eq!(handle.dial_along(key, route, None, &[]).err(), Some(CallRefused::AlreadyLinked));
+
+    let mut ua = Frame::response_u(id("W2VY"), id("VE7APU"), Unnumbered::Ua, Final::Final);
+    ua.along(&marked(&[("K1ABC", true), ("NJ7P", false), ("3020", false), ("617385", false)]));
+    handle.route_frame(VHF, &ua.encode());
+    assert_eq!(born.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(ua.encode()));
+    assert!(port_rx.try_recv().is_err(), "nothing repeated");
+}
+
+#[test]
+fn a_station_and_a_digipeater_at_one_address_each_ring_for_their_own_calls() {
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (_station, station_calls) = handle.listeners().open(
+        crate::listener::Kind::Ax25,
+        crate::listener::Address::Station(id("KZ2X-7")),
+        crate::listener::Ports::Every,
+    );
+    let (_digipeater, digipeater_calls) = digipeater_listening(&handle, "KZ2X-7");
+
+    handle.route_frame(VHF, &command_along(Unnumbered::Sabm, "N7LEM", "KZ2X-7", &[]).encode());
+    let Some(crate::listener::Incoming::Held { key, through: None, held: _ringing, .. }) =
+        station_calls.try_take()
+    else {
+        panic!("the direct call rings the station");
+    };
+    assert_eq!(key, LinkKey::between(VHF, "N7LEM", "KZ2X-7"));
+
+    handle.route_frame(
+        VHF,
+        &command_along(Unnumbered::Sabm, "N7LEM", "VE7APU", &[("KZ2X-7", false)]).encode(),
+    );
+    let (key, _via, _through, _held) = held_through(&digipeater_calls);
+    assert_eq!(key, LinkKey::between(VHF, "N7LEM", "VE7APU"));
+    assert!(station_calls.try_take().is_none(), "the station is rung once");
+    assert!(port_rx.try_recv().is_err(), "nothing sent");
+}
+
+#[test]
+fn an_address_held_only_as_a_digipeater_is_not_answered_at() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (_digipeater, calls) = digipeater_listening(&handle, "KZ2X-7");
+
+    handle.route_frame(VHF, &command_along(Unnumbered::Sabm, "N7LEM", "KZ2X-7", &[]).encode());
+    assert!(port_rx.try_recv().is_err(), "the call is ignored, not refused");
+    assert!(calls.try_take().is_none());
+    assert!(mgmt_rx.try_recv().is_err());
+    assert!(!handle.answers_to(VHF, id("KZ2X-7")));
+}
