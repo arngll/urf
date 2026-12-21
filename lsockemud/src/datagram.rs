@@ -81,7 +81,7 @@ impl Socket {
     }
 
     async fn answer(&mut self, asking: Asking) {
-        let association = self.host.association(asking.uid);
+        let association = self.host.associated_id(asking.uid);
         let privilege = Privilege::new(asking.uid);
         let decided = self.state.decide(asking.call, association, privilege, &self.host.interfaces);
         let replied = match decided {
@@ -91,7 +91,7 @@ impl Socket {
                 Ok(()) => Reply::Done { result: written, data: Vec::new() },
                 Err(errno) => failed(errno),
             },
-            Decision::Uid(id) => socket::uid(self.host.associated(id)),
+            Decision::Uid(id) => socket::uid(self.host.associated_uid(id)),
             Decision::Route(change) => routes::change(&self.host.packetd, change).await,
             Decision::Control(control) => return self.table.control(control, asking.reply),
         };

@@ -219,7 +219,7 @@ fn host(packetd: watch::Receiver<Option<packet::Handle>>, users: Vec<User>) -> H
     Host {
         interfaces: Arc::new(interfaces()),
         users: users.into(),
-        names: names::Handle::start(packetd.clone()),
+        ax25: names::Handle::start(packetd.clone()),
         netrom: names::Handle::start(packetd.clone()),
         rose: names::Handle::start(packetd.clone()),
         packetd,

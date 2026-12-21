@@ -51,7 +51,7 @@ const AX25_P_TEXT: u8 = 0xf0;
 pub(crate) struct Host {
     pub(crate) interfaces: Arc<Interfaces>,
     pub(crate) users: Arc<[User]>,
-    pub(crate) names: names::Handle<calls::Ax25>,
+    pub(crate) ax25: names::Handle<calls::Ax25>,
     pub(crate) netrom: names::Handle<calls::Netrom>,
     pub(crate) rose: names::Handle<calls::Rose>,
     pub(crate) packetd: watch::Receiver<Option<urf::packet::Handle>>,
@@ -66,11 +66,11 @@ pub(crate) enum Privilege {
 }
 
 impl Host {
-    pub(crate) fn association(&self, uid: Uid) -> Option<station::Id> {
+    pub(crate) fn associated_id(&self, uid: Uid) -> Option<station::Id> {
         self.users.iter().find(|user| user.uid == uid).map(|user| user.id)
     }
 
-    pub(crate) fn associated(&self, id: station::Id) -> Option<Uid> {
+    pub(crate) fn associated_uid(&self, id: station::Id) -> Option<Uid> {
         self.users.iter().find(|user| user.id == id).map(|user| user.uid)
     }
 }

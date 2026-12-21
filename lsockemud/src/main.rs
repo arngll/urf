@@ -83,14 +83,14 @@ async fn run(
     let packetd = serve::attach(daemon);
     let charge = Charge::measure(linux::ax25::FULL)
         .context("measuring what a socket pair charges for a message")?;
-    let names = names::Handle::start(packetd.clone());
+    let ax25 = names::Handle::start(packetd.clone());
     let netrom = names::Handle::start(packetd.clone());
     let rose = names::Handle::start(packetd.clone());
     let users = users.into();
     let host = Host {
         interfaces,
         users,
-        names,
+        ax25,
         netrom,
         rose,
         packetd: packetd.clone(),

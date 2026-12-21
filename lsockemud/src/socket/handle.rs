@@ -100,7 +100,7 @@ impl Handle {
         let (requests, commands) = mpsc::channel(QUEUE);
         match accepted {
             Accepted::Ax25(accepted) => {
-                let names = host.names.clone();
+                let names = host.ax25.clone();
                 let socket = circuit::Socket::accepted(cookie, accepted, names, end, host, table);
                 running.spawn(answered(cookie, socket, commands));
             }
@@ -161,11 +161,11 @@ async fn run(
     tracing::debug!("socket {cookie}: made, {socket:?}");
     match socket {
         Socket::Ax25(Ax25::Seqpacket(state)) => {
-            let names = host.names.clone();
+            let names = host.ax25.clone();
             circuit::Socket::new(cookie, state, names, end, host, table).run(commands).await;
         }
         Socket::Ax25(Ax25::Datagram(state)) => {
-            let names = host.names.clone();
+            let names = host.ax25.clone();
             datagram::Socket::new(cookie, state, names, end, host, table).run(commands).await;
         }
         Socket::Netrom(state) => {
