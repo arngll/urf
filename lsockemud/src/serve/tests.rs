@@ -1605,6 +1605,7 @@ async fn an_ioctl_on_an_ax25_socket_other_than_siocax25getinfo_is_einval() {
     }
 }
 
+mod control;
 mod datagrams;
 mod files;
 mod netrom;

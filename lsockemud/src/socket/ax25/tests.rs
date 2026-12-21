@@ -14,9 +14,11 @@ use urf::wire::{Bounded, Settings, State as CircuitState};
 
 use super::*;
 use crate::config;
+use crate::linux::ax25::{Action, Control};
 use crate::linux::proc::NeighborNumbers;
 use crate::pair::Cookie;
 use crate::routes::Change;
+use crate::socket::Controlled;
 use crate::socket::State as _;
 use crate::testing::{interfaces, sockaddr_ax25};
 
@@ -1113,7 +1115,7 @@ fn the_info_of_a_circuit_is_the_options_with_its_window_paclen_and_unsent_in_the
 #[test]
 fn any_other_ioctl_on_an_ax25_socket_is_einval_in_every_state() {
     for mut socket in [text(), bound_on_vhf(), connected(), listening(On::EveryPort, 5)] {
-        for request in [0x89e0, 0x89e8, 0x5411, 0x541b, 0x890d] {
+        for request in [0x89e0, 0x5411, 0x541b, 0x890d] {
             let decided = decide(&mut socket, ioctl(request));
             assert_eq!(decided, refused(Errno::INVAL), "{request:#x}");
         }
@@ -1304,5 +1306,106 @@ fn the_routing_ioctls_from_a_user_other_than_the_superuser_and_lsockemuds_are_ep
             let decided = decide(&mut bound_on_vhf(), ioctl_with(request, argument));
             assert_eq!(decided, refused(Errno::PERM), "{request:#x}");
         }
+    }
+}
+
+const SIOCAX25CTLCON: u64 = 0x89e8;
+
+fn ctl(port: [u8; 7], command: u32, argument: u64) -> Vec<u8> {
+    let addresses = [&port[..], &KZ2X_7, &N0CALL, &[0; 3]].concat();
+    let mut octets =
+        [&addresses[..], &command.to_le_bytes(), &[0; 4], &argument.to_le_bytes()].concat();
+    octets.push(1);
+    octets.extend(G4KLX);
+    octets.resize(104, 0);
+    octets
+}
+
+fn control_of(source: &str, destination: &str, via: &[&str], action: Action) -> Control {
+    Control {
+        port: id("KZ2X-1"),
+        source: id(source),
+        destination: id(destination),
+        digipeaters: Path::new(via.iter().map(|hop| id(hop)).collect()).unwrap(),
+        action,
+    }
+}
+
+fn kill_n0call() -> Control {
+    control_of("KZ2X-7", "N0CALL", &["G4KLX"], Action::Kill)
+}
+
+#[test]
+fn siocax25ctlcon_from_the_superuser_asks_the_table_for_the_circuit_it_names() {
+    for mut socket in [text(), bound_on_vhf(), connected()] {
+        let asked = ioctl_with(SIOCAX25CTLCON, ctl(KZ2X_1, 99, 0));
+        assert_eq!(as_superuser(&mut socket, asked), Decision::Ask(Ask::Control(kill_n0call())));
+    }
+}
+
+#[test]
+fn siocax25ctlcon_on_a_port_that_is_no_ax25_interfaces_is_enodev() {
+    let asked = ioctl_with(SIOCAX25CTLCON, ctl(KZ2X_7, 99, 0));
+    assert_eq!(as_superuser(&mut text(), asked), refused(Errno::NODEV));
+}
+
+#[test]
+fn siocax25ctlcon_from_a_user_other_than_the_superuser_and_lsockemuds_is_eperm() {
+    for argument in [ctl(KZ2X_1, 99, 0), Vec::new()] {
+        let asked = ioctl_with(SIOCAX25CTLCON, argument);
+        assert_eq!(decide(&mut connected(), asked), refused(Errno::PERM));
+    }
+}
+
+#[test]
+fn a_connected_socket_is_killed_by_a_control_naming_its_port_addresses_and_digipeaters() {
+    assert_eq!(connected().controlled(&kill_n0call()), Controlled::Kill);
+}
+
+#[test]
+fn a_control_naming_another_circuit_is_for_another_socket() {
+    let others = [
+        control_of("KZ2X-8", "N0CALL", &["G4KLX"], Action::Kill),
+        control_of("KZ2X-7", "G4KLX", &["G4KLX"], Action::Kill),
+        control_of("KZ2X-7", "N0CALL", &[], Action::Kill),
+        control_of("KZ2X-7", "N0CALL", &["G4KLX", "RELAY"], Action::Kill),
+        Control { port: id("KZ2X-2"), ..kill_n0call() },
+    ];
+    for control in others {
+        assert_eq!(connected().controlled(&control), Controlled::Elsewhere, "{control:?}");
+    }
+}
+
+#[test]
+fn a_socket_with_no_circuit_is_never_the_one_a_control_names() {
+    let mut connecting = bound_on_vhf();
+    decide(&mut connecting, connect_nonblocking(to_n0call()));
+    for mut socket in [text(), bound_on_vhf(), connecting, listening(On::Port(vhf()), 5)] {
+        assert_eq!(socket.controlled(&kill_n0call()), Controlled::Elsewhere);
+    }
+}
+
+#[test]
+fn a_control_that_sets_an_option_changes_the_circuit_and_the_socket_reads_it_back() {
+    let mut socket = connected();
+    let paclen = Action::Set { name: CircuitName::Paclen, value: 128 };
+    let control = control_of("KZ2X-7", "N0CALL", &["G4KLX"], paclen);
+    let setting = Setting::Paclen(Bounded::new(128).unwrap());
+    assert_eq!(socket.controlled(&control), Controlled::Change(setting));
+    let read = decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 10, 4));
+    assert_eq!(read, done(&int(128)));
+}
+
+#[test]
+fn a_control_that_sets_an_option_out_of_the_kernels_bounds_is_einval() {
+    let cases = [
+        Action::Set { name: CircuitName::Window, value: 8 },
+        Action::Set { name: CircuitName::T1, value: 0 },
+        Action::Set { name: CircuitName::N2, value: 32 },
+        Action::Set { name: CircuitName::Paclen, value: 15 },
+    ];
+    for action in cases {
+        let control = control_of("KZ2X-7", "N0CALL", &["G4KLX"], action);
+        assert_eq!(connected().controlled(&control), Controlled::Refused(Errno::INVAL));
     }
 }

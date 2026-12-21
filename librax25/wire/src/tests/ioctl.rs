@@ -59,23 +59,10 @@ fn the_interface_shape_is_an_ifreq_each_way() {
 }
 
 #[test]
-fn the_queue_requests_give_an_int_on_ax25_netrom_and_rose_sockets() {
-    for family in [Family::Ax25, Family::Netrom, Family::Rose] {
-        assert_shapes(family, &[(0x5411, Some(gives(4))), (0x541b, Some(gives(4)))]);
+fn the_queue_and_timestamp_requests_have_no_shape_on_any_socket_of_ours() {
+    for family in OURS {
+        assert_shapes(family, &[(0x5411, None), (0x541b, None), (0x8906, None)]);
     }
-}
-
-#[test]
-fn the_queue_requests_have_no_shape_on_a_packet_socket() {
-    assert_shapes(Family::Packet, &[(0x5411, None), (0x541b, None)]);
-}
-
-#[test]
-fn siocgstamp_gives_a_timeval_on_ax25_netrom_and_rose_sockets() {
-    for family in [Family::Ax25, Family::Netrom, Family::Rose] {
-        assert_shapes(family, &[(0x8906, Some(gives(16)))]);
-    }
-    assert_shapes(Family::Packet, &[(0x8906, None)]);
 }
 
 #[test]

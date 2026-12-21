@@ -589,3 +589,23 @@ fn the_routing_ioctls_on_a_datagram_or_raw_socket_ask_packetd_as_on_a_sequenced_
         assert_eq!(decide(&mut socket, unprivileged), refused(Errno::PERM));
     }
 }
+
+#[test]
+fn siocax25ctlcon_on_a_datagram_or_raw_socket_asks_the_table_for_the_circuit() {
+    let kz2x_7 = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x0e];
+    let addresses = [&KZ2X_1[..], &kz2x_7, &N0CALL, &[0; 3]].concat();
+    let mut ctl = [&addresses[..], &99_u32.to_le_bytes(), &[0; 12]].concat();
+    ctl.resize(104, 0);
+    let control = crate::linux::ax25::Control {
+        port: id("KZ2X-1"),
+        source: id("KZ2X-7"),
+        destination: id("N0CALL"),
+        digipeaters: Path::new(Vec::new()).unwrap(),
+        action: crate::linux::ax25::Action::Kill,
+    };
+    for mut socket in [dgram(), connected(raw(0xf0))] {
+        let asked = Call::Ioctl { request: 0x89e8, argument: ctl.clone() };
+        let decided = socket.decide(asked, None, Privilege::Privileged, &interfaces());
+        assert_eq!(decided, Decision::Control(control.clone()));
+    }
+}

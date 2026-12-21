@@ -3,6 +3,7 @@
 mod answers;
 mod build;
 mod calls;
+mod circuit_ioctl;
 mod datagrams;
 mod files;
 mod ioctl;

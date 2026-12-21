@@ -785,7 +785,7 @@ proptest! {
             Ok(Ioctl::Info(_)) => prop_assert!([0x89ed, 0x89e9].contains(&request)),
             Ok(Ioctl::Uid(_)) => prop_assert_eq!(request, 0x89e0),
             Ok(Ioctl::ChangeAssociations) => prop_assert!((0x89e1..=0x89e3).contains(&request)),
-            Ok(Ioctl::Admin(_)) => prop_assert!([0x890b, 0x890c, 0x89e7].contains(&request)),
+            Ok(Ioctl::Admin(_)) => prop_assert!([0x890b, 0x890c, 0x89e7, 0x89e8].contains(&request)),
             Err(errno) => prop_assert_eq!(errno, Errno::INVAL),
         }
     }
@@ -821,7 +821,7 @@ fn siocax25adduid_siocax25deluid_and_siocax25nouid_change_the_associations_whate
 fn siocax25getinfo_in_either_form_is_an_ioctl_for_the_info_and_any_other_request_is_einval() {
     assert_eq!(Ioctl::read(0x89ed, &[]), Ok(Ioctl::Info(InfoForm::Present)));
     assert_eq!(Ioctl::read(0x89e9, &[]), Ok(Ioctl::Info(InfoForm::Deprecated)));
-    for request in [0x89e4, 0x89e8, 0x89ea, 0x89ec, 0x89ee, 0x5411, 0x8927, 0x890d, 0, u64::MAX] {
+    for request in [0x89e4, 0x89ea, 0x89ec, 0x89ee, 0x5411, 0x8927, 0x890d, 0, u64::MAX] {
         assert_eq!(Ioctl::read(request, &[0; 16]), Err(Errno::INVAL), "{request:#x}");
     }
 }
@@ -928,6 +928,7 @@ fn any_admin_name() -> impl Strategy<Value = AdminName> {
         Just(AdminName::AddRoute),
         Just(AdminName::DeleteRoute),
         Just(AdminName::RouteOption),
+        Just(AdminName::Control),
     ]
 }
 
@@ -937,10 +938,81 @@ proptest! {
     #[test]
     fn any_argument_is_a_request_of_the_superusers_or_einval(
         name in any_admin_name(),
-        argument in prop_oneof![vec(any::<u8>(), 0..128), vec(0x40..0x41u8, 71..72)],
+        argument in prop_oneof![
+            vec(any::<u8>(), 0..128),
+            vec(0x40..0x41u8, 71..72),
+            vec(0x40..0x41u8, 104..105),
+        ],
     ) {
         if let Err(errno) = Admin::read(name, &argument) {
             prop_assert_eq!(errno, Errno::INVAL);
         }
+    }
+}
+
+const AX25_KILL: u32 = 99;
+
+fn ctl(command: u32, argument: u64, count: u8, digipeaters: &[[u8; 7]]) -> Vec<u8> {
+    let addresses = [&KZ2X_1[..], &KZ2X_7, &N0CALL, &[0; 3]].concat();
+    let mut octets =
+        [&addresses[..], &command.to_le_bytes(), &[0; 4], &argument.to_le_bytes()].concat();
+    octets.push(count);
+    octets.extend(digipeaters.iter().flatten());
+    octets.resize(104, 0);
+    octets
+}
+
+fn control(action: Action) -> Admin {
+    Admin::Control(Control {
+        port: id("KZ2X-1"),
+        source: id("KZ2X-7"),
+        destination: id("N0CALL"),
+        digipeaters: path(&["G4KLX"]),
+        action,
+    })
+}
+
+#[test]
+fn siocax25ctlcon_is_the_superusers_whatever_it_carries() {
+    assert_eq!(Ioctl::read(0x89e8, &[]), Ok(Ioctl::Admin(AdminName::Control)));
+}
+
+#[test]
+fn an_ax25_ctl_struct_names_a_circuit_by_its_port_source_destination_and_digipeaters() {
+    let killed = Admin::read(AdminName::Control, &ctl(AX25_KILL, u64::MAX, 1, &[G4KLX]));
+    assert_eq!(killed, Ok(control(Action::Kill)));
+}
+
+#[test]
+fn an_ax25_ctl_struct_sets_the_window_timers_retries_idle_timeout_or_paclen() {
+    let commands = [
+        (1, CircuitName::Window),
+        (2, CircuitName::T1),
+        (3, CircuitName::N2),
+        (4, CircuitName::T3),
+        (5, CircuitName::T2),
+        (9, CircuitName::Idle),
+        (10, CircuitName::Paclen),
+    ];
+    for (command, name) in commands {
+        let read = Admin::read(AdminName::Control, &ctl(command, 40, 1, &[G4KLX]));
+        assert_eq!(read, Ok(control(Action::Set { name, value: 40 })), "{command}");
+    }
+}
+
+#[test]
+fn an_ax25_ctl_struct_with_another_command_too_large_a_value_or_more_than_eight_digipeaters_is_einval()
+ {
+    let cases = [
+        ctl(6, 1, 1, &[G4KLX]),
+        ctl(7, 1, 1, &[G4KLX]),
+        ctl(0, 1, 1, &[G4KLX]),
+        ctl(2, u64::from(u32::MAX) + 1, 1, &[G4KLX]),
+        ctl(AX25_KILL, 0, 9, &[G4KLX; 9]),
+        ctl(AX25_KILL, 0, 1, &[[0; 7]]),
+        ctl(AX25_KILL, 0, 1, &[G4KLX])[..103].to_vec(),
+    ];
+    for given in cases {
+        assert_eq!(Admin::read(AdminName::Control, &given), Err(Errno::INVAL), "{given:02x?}");
     }
 }
