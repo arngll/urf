@@ -679,17 +679,87 @@ fn getsockopt_at_another_level_is_enoprotoopt() {
 }
 
 #[test]
-fn sendto_and_shutdown_are_eopnotsupp_and_an_ioctl_is_einval() {
+fn shutdown_is_eopnotsupp_and_an_ioctl_is_einval() {
     let mut socket = bound_on_vhf();
-    let unsupported = [
-        Call::Shutdown { how: 2 },
-        Call::SendTo { flags: 0, address: short(N0CALL), payload: b"hi".to_vec() },
-    ];
-    for call in unsupported {
-        assert_eq!(decide(&mut socket, call), refused(Errno::OPNOTSUPP));
-    }
+    assert_eq!(decide(&mut socket, Call::Shutdown { how: 2 }), refused(Errno::OPNOTSUPP));
     let ioctl = Call::Ioctl { request: 0x89e0, argument: Vec::new() };
     assert_eq!(decide(&mut socket, ioctl), refused(Errno::INVAL));
+}
+
+const MSG_DONTWAIT: i32 = 0x40;
+const MSG_EOR: i32 = 0x80;
+const MSG_NOSIGNAL: i32 = 0x4000;
+
+fn send_to(flags: i32, address: Vec<u8>, payload: &[u8]) -> Call {
+    Call::SendTo { flags, address, payload: payload.to_vec() }
+}
+
+fn writes(packet: &'static [u8], written: i64) -> Decision<Seqpacket> {
+    let reply = Reply::Done { result: written, data: Vec::new() };
+    Decision::ReplyAndWrite { reply, packet: Bytes::from_static(packet) }
+}
+
+fn sent(written: i64) -> Decision<Seqpacket> {
+    Decision::Reply(Reply::Done { result: written, data: Vec::new() })
+}
+
+#[test]
+fn sendto_the_peer_on_a_connected_socket_writes_on_the_circuit() {
+    let mut socket = connected();
+    assert_eq!(decide(&mut socket, send_to(0, to_n0call(), b"hello")), writes(b"hello", 5));
+    let flags = MSG_DONTWAIT | MSG_EOR;
+    assert_eq!(decide(&mut socket, send_to(flags, short(N0CALL), b"hi")), writes(b"hi", 2));
+}
+
+#[test]
+fn sendto_the_peers_callsign_through_other_digipeaters_is_the_peer_as_the_kernel_compared() {
+    let mut socket = connected();
+    let elsewhere = sockaddr_ax25(N0CALL, 1, &[KZ2X_2]);
+    assert_eq!(decide(&mut socket, send_to(0, elsewhere, b"hello")), writes(b"hello", 5));
+}
+
+#[test]
+fn sendto_with_pidincl_writes_as_a_write_does() {
+    let mut socket = connected();
+    assert_eq!(decide(&mut socket, setsockopt(8, &int(1))), done(&[]));
+    assert_eq!(decide(&mut socket, send_to(0, to_n0call(), b"\xf0hi")), writes(b"hi", 3));
+    assert_eq!(decide(&mut socket, send_to(0, to_n0call(), b"\xcchi")), sent(3));
+}
+
+#[test]
+fn sendto_another_address_is_eisconn() {
+    let mut socket = connected();
+    assert_eq!(decide(&mut socket, send_to(0, short(G4KLX), b"hi")), refused(Errno::ISCONN));
+}
+
+#[test]
+fn sendto_on_a_socket_that_is_not_connected_is_eisconn_or_enotconn_to_the_address_called() {
+    let mut socket = bound_on_vhf();
+    assert_eq!(decide(&mut socket, send_to(0, to_n0call(), b"hi")), refused(Errno::ISCONN));
+    let mut listener = listening(On::Port(vhf()), 5);
+    assert_eq!(decide(&mut listener, send_to(0, to_n0call(), b"hi")), refused(Errno::ISCONN));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), placing(Vec::new()));
+    assert_eq!(decide(&mut socket, send_to(0, short(N0CALL), b"hi")), refused(Errno::NOTCONN));
+    assert_eq!(decide(&mut socket, send_to(0, short(G4KLX), b"hi")), refused(Errno::ISCONN));
+}
+
+#[test]
+fn sendto_refuses_as_the_kernel_did_before_it_looks_at_the_peer() {
+    let mut connected = connected();
+    let flags = send_to(MSG_NOSIGNAL, to_n0call(), b"hi");
+    assert_eq!(decide(&mut connected, flags), refused(Errno::INVAL));
+    let long = send_to(0, to_n0call(), &[b'x'; 257]);
+    assert_eq!(decide(&mut connected, long), refused(Errno::MSGSIZE));
+    let mut netrom = to_n0call();
+    netrom[0] = 6;
+    assert_eq!(decide(&mut connected, send_to(0, netrom, b"hi")), refused(Errno::INVAL));
+    let nine = sockaddr_ax25(N0CALL, 9, &[G4KLX; 8]);
+    assert_eq!(decide(&mut connected, send_to(0, nine, b"hi")), refused(Errno::INVAL));
+    let unbound = send_to(0, vec![6, 0], &[b'x'; 300]);
+    assert_eq!(decide(&mut text(), unbound), refused(Errno::ADDRNOTAVAIL));
+    let mut everywhere = bound("KZ2X-7", On::EveryPort);
+    let decided = decide(&mut everywhere, send_to(0, to_n0call(), &[b'x'; 300]));
+    assert_eq!(decided, refused(Errno::NETUNREACH));
 }
 
 #[test]

@@ -33,11 +33,11 @@ fn seqpacket(pid: u8) -> Socket {
 }
 
 fn dgram(pid: u8) -> Socket {
-    Socket::Ax25(Ax25::Dgram { pid })
+    Socket::Ax25(Ax25::Datagram(ax25::Datagram::new(ax25::Type::Dgram, pid)))
 }
 
 fn raw(pid: u8) -> Socket {
-    Socket::Ax25(Ax25::Raw { pid })
+    Socket::Ax25(Ax25::Datagram(ax25::Datagram::new(ax25::Type::Raw, pid)))
 }
 
 fn packet(kind: packet::Type, frames: Frames) -> Socket {

@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: ISC
+
+use bytes::Bytes;
+use rax25_wire::{Call, Reply};
+use rustix::io::Errno;
+use urf::types::ax25::{Frame, Hop};
+use urf::types::port;
+use urf::types::station::testing::id;
+use urf::wire::ax25::{ClientPid, Path, Received, Send, SendRaw};
+use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
+
+use super::*;
+use crate::config;
+use crate::names::Take;
+use crate::socket::ax25::{Hold, On, Port};
+use crate::testing::{interfaces, sockaddr_ax25};
+
+const KZ2X_1: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];
+const KZ2X_1_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62];
+const KZ2X_7_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x6e];
+const N0CALL: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x00];
+const N0CALL_WRITTEN: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x60];
+const N0CALL_HEARD: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x60];
+const N0CALL_HEARD_ALONE_AS_RESPONSE: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0xe1];
+const G4KLX: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x00];
+const G4KLX_WRITTEN: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x60];
+const G4KLX_REPEATED_LAST: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0xe1];
+const KZ2X_1_REPEATED: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0xe2];
+const NULL: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
+const UNBOUND_NAME: [u8; 7] = [0, 0, 0, 0, 0, 0, 0];
+
+const SOL_SOCKET: i32 = 1;
+const SOL_AX25: i32 = 257;
+const SO_TYPE: i32 = 3;
+const SO_ERROR: i32 = 4;
+const SO_BINDTODEVICE: i32 = 25;
+const SO_ACCEPTCONN: i32 = 30;
+const SO_PROTOCOL: i32 = 38;
+const SO_DOMAIN: i32 = 39;
+const AX25_WINDOW: i32 = 1;
+const AX25_PIDINCL: i32 = 8;
+const MSG_DONTWAIT: i32 = 0x40;
+const MSG_EOR: i32 = 0x80;
+const MSG_NOSIGNAL: i32 = 0x4000;
+const SIOCAX25GETINFO: u64 = 0x89ed;
+
+const DEFAULTS_DISCONNECTED: [u8; 76] = [
+    10, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0x2c, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 0,
+];
+
+fn dgram() -> Datagram {
+    Datagram::new(Type::Dgram, 0xf0)
+}
+
+fn raw(pid: u8) -> Datagram {
+    Datagram::new(Type::Raw, pid)
+}
+
+fn decide(socket: &mut Datagram, call: Call) -> Decision {
+    socket.decide(call, None, &interfaces())
+}
+
+fn refused(errno: Errno) -> Decision {
+    Decision::Reply(Reply::Failed { errno: errno.raw_os_error() })
+}
+
+fn done(data: &[u8]) -> Decision {
+    Decision::Reply(Reply::Done { result: 0, data: data.to_vec() })
+}
+
+fn short(call: [u8; 7]) -> Vec<u8> {
+    [&[0x03, 0x00][..], &call, &[0, 0, 0, 0, 0, 0, 0]].concat()
+}
+
+fn vhf() -> Port {
+    Port {
+        interface: config::Name::new("ax0").unwrap(),
+        name: port::Name::parse("vhf").unwrap(),
+        id: id("KZ2X-1"),
+    }
+}
+
+fn bound(mut socket: Datagram, on: On) -> Datagram {
+    let reply = socket.bound(Hold { address: id("KZ2X-7"), on });
+    assert_eq!(reply, Reply::Done { result: 0, data: Vec::new() });
+    socket
+}
+
+fn on_vhf(socket: Datagram) -> Datagram {
+    bound(socket, On::Port(vhf()))
+}
+
+fn connected(socket: Datagram) -> Datagram {
+    let mut socket = on_vhf(socket);
+    assert_eq!(decide(&mut socket, connect(to_n0call())), done(&[]));
+    socket
+}
+
+fn with_pidincl(mut socket: Datagram) -> Datagram {
+    assert_eq!(decide(&mut socket, setsockopt(AX25_PIDINCL, 1)), done(&[]));
+    socket
+}
+
+fn to_n0call() -> Vec<u8> {
+    sockaddr_ax25(N0CALL, 1, &[G4KLX])
+}
+
+fn connect(address: Vec<u8>) -> Call {
+    Call::Connect { nonblocking: false, address }
+}
+
+fn setsockopt(name: i32, value: u32) -> Call {
+    Call::SetSockOpt { level: SOL_AX25, name, value: value.to_le_bytes().to_vec() }
+}
+
+fn getsockopt(level: i32, name: i32) -> Call {
+    Call::GetSockOpt { level, name, length: 4 }
+}
+
+fn send_to(flags: i32, address: Vec<u8>, payload: &[u8]) -> Call {
+    Call::SendTo { flags, address, payload: payload.to_vec() }
+}
+
+fn packet(pid: ClientPid, info: &'static [u8]) -> Unconnected {
+    Unconnected::Packet(Send {
+        port: port::Name::parse("vhf").unwrap(),
+        source: id("KZ2X-7"),
+        destination: id("N0CALL"),
+        via: Path::new(vec![id("G4KLX")]).unwrap(),
+        pid,
+        info: Bytes::from_static(info),
+        mode: None,
+    })
+}
+
+fn sending(datagram: Unconnected, written: i64) -> Decision {
+    Decision::Send { datagram, written }
+}
+
+fn received(destination: &str, port: &str, pid: u8, info: &'static [u8]) -> Received {
+    Received {
+        port: port::Name::parse(port).unwrap(),
+        at: jiff::Timestamp::UNIX_EPOCH,
+        source: id("N0CALL"),
+        destination: id(destination),
+        via: vec![Hop { id: id("G4KLX"), repeated: true }],
+        pid,
+        command: true,
+        poll: false,
+        info: Bytes::from_static(info),
+        reception: None,
+    }
+}
+
+fn text_to_kz2x_1(info: &'static [u8]) -> Received {
+    received("KZ2X-1", "vhf", 0xf0, info)
+}
+
+fn heard_from_n0call_via_g4klx() -> [u8; 72] {
+    sockaddr_ax25(N0CALL_HEARD, 1, &[G4KLX_REPEATED_LAST]).try_into().unwrap()
+}
+
+fn delivery(datagram: &'static [u8]) -> Option<Delivery> {
+    Some(Delivery { datagram: Bytes::from_static(datagram), address: heard_from_n0call_via_g4klx() })
+}
+
+#[test]
+fn a_datagram_or_raw_socket_binds_as_a_seqpacket_socket_does() {
+    for mut socket in [dgram(), raw(0xcc)] {
+        let decided = decide(&mut socket, Call::Bind { address: short(KZ2X_1) });
+        assert_eq!(decided, Decision::Hold(Hold { address: id("KZ2X-1"), on: On::Port(vhf()) }));
+        let everywhere = sockaddr_ax25(N0CALL, 1, &[NULL]);
+        let decided = decide(&mut socket, Call::Bind { address: everywhere });
+        assert_eq!(decided, Decision::Hold(Hold { address: id("N0CALL"), on: On::EveryPort }));
+        let decided = decide(&mut socket, Call::Bind { address: short(G4KLX) });
+        assert_eq!(decided, refused(Errno::ADDRNOTAVAIL));
+    }
+}
+
+#[test]
+fn bind_holds_the_users_association() {
+    let decided = dgram().decide(Call::Bind { address: short(KZ2X_1) }, Some(id("KZ2X-3")), &interfaces());
+    assert_eq!(decided, Decision::Hold(Hold { address: id("KZ2X-3"), on: On::Port(vhf()) }));
+}
+
+#[test]
+fn a_second_bind_is_einval() {
+    let mut socket = on_vhf(dgram());
+    assert_eq!(decide(&mut socket, Call::Bind { address: short(KZ2X_1) }), refused(Errno::INVAL));
+}
+
+#[test]
+fn getsockname_is_the_address_bound_and_its_ports_address() {
+    let mut socket = dgram();
+    let unbound = sockaddr_ax25(UNBOUND_NAME, 1, &[NULL]);
+    assert_eq!(decide(&mut socket, Call::GetSockName), done(&unbound));
+    let mut socket = on_vhf(socket);
+    let name = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
+    assert_eq!(decide(&mut socket, Call::GetSockName), done(&name));
+}
+
+#[test]
+fn connect_sets_the_peer_at_once_without_a_call() {
+    let mut socket = connected(dgram());
+    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
+}
+
+#[test]
+fn connect_again_replaces_the_peer() {
+    let mut socket = connected(raw(0xf0));
+    assert_eq!(decide(&mut socket, connect(short(G4KLX))), done(&[]));
+    let peer = sockaddr_ax25(G4KLX_WRITTEN, 0, &[]);
+    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
+}
+
+#[test]
+fn getpeername_before_connect_is_enotconn() {
+    assert_eq!(decide(&mut on_vhf(dgram()), Call::GetPeerName), refused(Errno::NOTCONN));
+    assert_eq!(decide(&mut dgram(), Call::GetPeerName), refused(Errno::NOTCONN));
+}
+
+#[test]
+fn connect_on_an_unbound_socket_is_einval() {
+    assert_eq!(decide(&mut dgram(), connect(to_n0call())), refused(Errno::INVAL));
+}
+
+#[test]
+fn connect_on_a_socket_bound_on_every_port_is_ehostunreach() {
+    let mut socket = bound(dgram(), On::EveryPort);
+    assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::HOSTUNREACH));
+}
+
+#[test]
+fn connect_through_the_null_address_is_einval() {
+    let mut socket = on_vhf(dgram());
+    let through_null = sockaddr_ax25(N0CALL, 1, &[NULL]);
+    assert_eq!(decide(&mut socket, connect(through_null)), refused(Errno::INVAL));
+}
+
+#[test]
+fn a_connect_refused_for_its_digipeaters_leaves_the_socket_unconnected() {
+    let mut socket = connected(dgram());
+    let nine = sockaddr_ax25(N0CALL, 9, &[G4KLX; 8]);
+    assert_eq!(decide(&mut socket, connect(nine)), refused(Errno::INVAL));
+    assert_eq!(decide(&mut socket, Call::GetPeerName), refused(Errno::NOTCONN));
+}
+
+#[test]
+fn a_connect_refused_for_its_length_or_family_leaves_the_peer() {
+    let mut socket = connected(dgram());
+    assert_eq!(decide(&mut socket, connect(short(N0CALL)[..15].to_vec())), refused(Errno::INVAL));
+    let mut netrom = short(G4KLX);
+    netrom[0] = 6;
+    assert_eq!(decide(&mut socket, connect(netrom)), refused(Errno::INVAL));
+    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
+}
+
+#[test]
+fn sendto_sends_one_unconnected_packet_from_the_bound_address_on_its_port_under_its_pid() {
+    let mut socket = on_vhf(dgram());
+    let decided = decide(&mut socket, send_to(0, to_n0call(), b"hello"));
+    assert_eq!(decided, sending(packet(ClientPid::TEXT, b"hello"), 5));
+}
+
+#[test]
+fn sendto_on_a_raw_socket_sends_under_the_raw_sockets_protocol() {
+    let mut socket = on_vhf(raw(0xcc));
+    let decided = decide(&mut socket, send_to(0, to_n0call(), b"ip"));
+    assert_eq!(decided, sending(packet(ClientPid::IP, b"ip"), 2));
+}
+
+#[test]
+fn sendto_takes_msg_dontwait_and_msg_eor_and_no_other_flag() {
+    let mut socket = on_vhf(dgram());
+    let decided = decide(&mut socket, send_to(MSG_DONTWAIT | MSG_EOR, to_n0call(), b"hello"));
+    assert_eq!(decided, sending(packet(ClientPid::TEXT, b"hello"), 5));
+    let decided = decide(&mut socket, send_to(MSG_NOSIGNAL, to_n0call(), b"hello"));
+    assert_eq!(decided, refused(Errno::INVAL));
+}
+
+#[test]
+fn with_pidincl_the_first_octet_sent_is_the_pid() {
+    let mut socket = with_pidincl(on_vhf(dgram()));
+    let decided = decide(&mut socket, send_to(0, to_n0call(), b"\xcchi"));
+    assert_eq!(decided, sending(packet(ClientPid::IP, b"hi"), 3));
+    let decided = decide(&mut socket, send_to(0, to_n0call(), b""));
+    assert_eq!(decided, refused(Errno::INVAL));
+}
+
+#[test]
+fn a_datagram_under_a_pid_packetd_keeps_for_itself_is_sent_as_a_raw_ui_frame() {
+    let mut socket = on_vhf(Datagram::new(Type::Dgram, 0xcf));
+    let frame = Frame {
+        src: id("KZ2X-7"),
+        dst: id("N0CALL"),
+        via: vec![Hop { id: id("G4KLX"), repeated: false }],
+        control: ControlField::U {
+            kind: UnnumberedKind::Ui,
+            poll_final: PollFinal::Poll(Poll::NoPoll),
+        },
+        pid: Some(Pid::from(0xcf)),
+        info: Bytes::from_static(b"nodes"),
+    };
+    let raw = SendRaw { port: port::Name::parse("vhf").unwrap(), frame, mode: None };
+    let decided = decide(&mut socket, send_to(0, to_n0call(), b"nodes"));
+    assert_eq!(decided, sending(Unconnected::Raw(raw), 5));
+}
+
+#[test]
+fn sendto_on_an_unbound_socket_is_eaddrnotavail_before_anything_but_its_flags() {
+    let mut socket = dgram();
+    let long = [0; 300];
+    assert_eq!(decide(&mut socket, send_to(0, vec![6, 0], &long)), refused(Errno::ADDRNOTAVAIL));
+    assert_eq!(decide(&mut socket, send_to(MSG_NOSIGNAL, to_n0call(), b"")), refused(Errno::INVAL));
+}
+
+#[test]
+fn sendto_on_a_socket_bound_on_every_port_is_enetunreach() {
+    let mut socket = bound(dgram(), On::EveryPort);
+    let decided = decide(&mut socket, send_to(0, to_n0call(), b"hello"));
+    assert_eq!(decided, refused(Errno::NETUNREACH));
+}
+
+#[test]
+fn sendto_longer_than_the_interfaces_mtu_is_emsgsize() {
+    let mut socket = on_vhf(dgram());
+    let decided = decide(&mut socket, send_to(0, to_n0call(), &[b'x'; 257]));
+    assert_eq!(decided, refused(Errno::MSGSIZE));
+    let Decision::Send { written, .. } = decide(&mut socket, send_to(0, to_n0call(), &[b'x'; 256]))
+    else {
+        panic!("256 octets are not sent");
+    };
+    assert_eq!(written, 256);
+}
+
+#[test]
+fn sendto_an_address_of_another_family_length_or_digipeater_count_is_einval() {
+    let mut socket = on_vhf(dgram());
+    let mut netrom = to_n0call();
+    netrom[0] = 6;
+    let six_slots_for_seven = sockaddr_ax25(N0CALL, 7, &[G4KLX; 7])[..58].to_vec();
+    let refused_addresses = [
+        netrom,
+        to_n0call()[..17].to_vec(),
+        sockaddr_ax25(N0CALL, 9, &[G4KLX; 8]),
+        sockaddr_ax25(N0CALL, -1, &[]),
+        six_slots_for_seven,
+        sockaddr_ax25(N0CALL, 1, &[NULL]),
+    ];
+    for address in refused_addresses {
+        let decided = decide(&mut socket, send_to(0, address.clone(), b"hello"));
+        assert_eq!(decided, refused(Errno::INVAL), "{address:02x?}");
+    }
+}
+
+#[test]
+fn a_write_on_a_connected_socket_is_sent_to_the_peer() {
+    let socket = connected(dgram());
+    assert_eq!(socket.written(Bytes::from_static(b"hello")), Ok(packet(ClientPid::TEXT, b"hello")));
+}
+
+#[test]
+fn a_write_on_a_socket_not_connected_is_not_sent() {
+    assert_eq!(on_vhf(dgram()).written(Bytes::from_static(b"hi")), Err(Errno::NOTCONN));
+    assert_eq!(dgram().written(Bytes::from_static(b"hi")), Err(Errno::ADDRNOTAVAIL));
+}
+
+#[test]
+fn the_options_at_sol_ax25_are_taken_and_read_back() {
+    let mut socket = dgram();
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25, AX25_PIDINCL)), done(&[0, 0, 0, 0]));
+    let mut socket = with_pidincl(socket);
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25, AX25_PIDINCL)), done(&[1, 0, 0, 0]));
+    assert_eq!(decide(&mut socket, setsockopt(AX25_WINDOW, 5)), done(&[]));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25, AX25_WINDOW)), done(&[5, 0, 0, 0]));
+    let device = Call::SetSockOpt { level: SOL_AX25, name: SO_BINDTODEVICE, value: b"ax0\0".to_vec() };
+    assert_eq!(decide(&mut socket, device), done(&[]));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25, SO_BINDTODEVICE)), done(b"ax0\0"));
+}
+
+#[test]
+fn the_forwarded_options_at_sol_socket_are_the_sockets_type_family_and_protocol() {
+    let cases = [
+        (dgram(), [(SO_TYPE, 2), (SO_DOMAIN, 3), (SO_PROTOCOL, 0xf0), (SO_ACCEPTCONN, 0), (SO_ERROR, 0)]),
+        (raw(0xcc), [(SO_TYPE, 3), (SO_DOMAIN, 3), (SO_PROTOCOL, 0xcc), (SO_ACCEPTCONN, 0), (SO_ERROR, 0)]),
+    ];
+    for (mut socket, options) in cases {
+        for (name, value) in options {
+            let decided = decide(&mut socket, getsockopt(SOL_SOCKET, name));
+            assert_eq!(decided, done(&i32::to_le_bytes(value)), "{name}");
+        }
+    }
+}
+
+#[test]
+fn siocax25getinfo_is_the_options_read_in_the_state_disconnected() {
+    let ioctl = |request| Call::Ioctl { request, argument: Vec::new() };
+    for mut socket in [dgram(), connected(raw(0xf0))] {
+        assert_eq!(decide(&mut socket, ioctl(SIOCAX25GETINFO)), done(&DEFAULTS_DISCONNECTED));
+        assert_eq!(decide(&mut socket, ioctl(0x89e0)), refused(Errno::INVAL));
+    }
+}
+
+#[test]
+fn listen_and_shutdown_are_eopnotsupp_and_filled_is_einval() {
+    let mut socket = on_vhf(dgram());
+    assert_eq!(decide(&mut socket, Call::Listen { backlog: 5 }), refused(Errno::OPNOTSUPP));
+    assert_eq!(decide(&mut socket, Call::Shutdown { how: 2 }), refused(Errno::OPNOTSUPP));
+    assert_eq!(decide(&mut socket, Call::Filled { count: 3 }), refused(Errno::INVAL));
+}
+
+#[test]
+fn a_raw_socket_receives_under_its_protocol_and_a_datagram_socket_from_its_peer() {
+    assert_eq!(on_vhf(raw(0xcc)).receiving(), Receiving::Raw { pid: 0xcc });
+    assert_eq!(on_vhf(dgram()).receiving(), Receiving::Dgram { peer: None });
+    assert_eq!(connected(dgram()).receiving(), Receiving::Dgram { peer: Some(id("N0CALL")) });
+}
+
+#[test]
+fn every_raw_socket_of_the_frames_pid_takes_a_copy() {
+    let text = text_to_kz2x_1(b"hi");
+    assert_eq!(Receiving::Raw { pid: 0xf0 }.takes(&text), Take::Copy);
+    assert_eq!(Receiving::Raw { pid: 0xcc }.takes(&text), Take::Nothing);
+}
+
+#[test]
+fn a_text_frame_is_taken_by_the_first_datagram_socket_connected_to_its_source() {
+    let from_n0call = Receiving::Dgram { peer: Some(id("N0CALL")) };
+    assert_eq!(from_n0call.takes(&text_to_kz2x_1(b"hi")), Take::First);
+    let from_g4klx = Receiving::Dgram { peer: Some(id("G4KLX")) };
+    assert_eq!(from_g4klx.takes(&text_to_kz2x_1(b"hi")), Take::Nothing);
+    assert_eq!(Receiving::Dgram { peer: None }.takes(&text_to_kz2x_1(b"hi")), Take::Nothing);
+    assert_eq!(from_n0call.takes(&received("KZ2X-1", "vhf", 0xcc, b"ip")), Take::Nothing);
+}
+
+#[test]
+fn a_raw_socket_reads_the_pid_and_the_information() {
+    let socket = on_vhf(raw(0xf0));
+    assert_eq!(socket.delivered(&text_to_kz2x_1(b"hi"), &interfaces()), delivery(b"\xf0hi"));
+}
+
+#[test]
+fn a_raw_socket_with_pidincl_reads_the_control_field_the_pid_and_the_information() {
+    let socket = with_pidincl(on_vhf(raw(0xf0)));
+    assert_eq!(socket.delivered(&text_to_kz2x_1(b"hi"), &interfaces()), delivery(b"\x03\xf0hi"));
+    let polled = Received { poll: true, ..text_to_kz2x_1(b"hi") };
+    assert_eq!(socket.delivered(&polled, &interfaces()), delivery(b"\x13\xf0hi"));
+}
+
+#[test]
+fn a_datagram_socket_reads_the_information_less_its_first_octet_as_the_kernel_did() {
+    let socket = connected(dgram());
+    assert_eq!(socket.delivered(&text_to_kz2x_1(b"hello"), &interfaces()), delivery(b"ello"));
+    assert_eq!(socket.delivered(&text_to_kz2x_1(b""), &interfaces()), delivery(b""));
+}
+
+#[test]
+fn a_datagram_socket_with_pidincl_reads_the_information_whole() {
+    let socket = with_pidincl(connected(dgram()));
+    assert_eq!(socket.delivered(&text_to_kz2x_1(b"hello"), &interfaces()), delivery(b"hello"));
+}
+
+#[test]
+fn a_datagram_socket_reads_a_frame_to_its_ports_address_a_netrom_interfaces_or_qst() {
+    let socket = connected(dgram());
+    let interfaces = interfaces();
+    assert_eq!(socket.delivered(&received("KZ2X-2", "vhf", 0xf0, b"xnr"), &interfaces), delivery(b"nr"));
+    assert_eq!(socket.delivered(&received("QST", "vhf", 0xf0, b"xqst"), &interfaces), delivery(b"qst"));
+    assert_eq!(socket.delivered(&received("KZ2X-7", "vhf", 0xf0, b"xkz2x"), &interfaces), None);
+    assert_eq!(socket.delivered(&received("KZ2X-1", "hf", 0xf0, b"xhf"), &interfaces), None);
+}
+
+#[test]
+fn a_raw_socket_reads_a_frame_to_any_address_it_is_given() {
+    let socket = on_vhf(raw(0xf0));
+    let to_kz2x_7 = received("KZ2X-7", "vhf", 0xf0, b"hi");
+    assert_eq!(socket.delivered(&to_kz2x_7, &interfaces()), delivery(b"\xf0hi"));
+}
+
+#[test]
+fn the_address_beside_a_datagram_is_its_header_as_heard() {
+    let socket = on_vhf(raw(0xf0));
+    let direct = Received { via: vec![], command: false, ..text_to_kz2x_1(b"hi") };
+    let address: [u8; 72] =
+        sockaddr_ax25(N0CALL_HEARD_ALONE_AS_RESPONSE, 0, &[]).try_into().unwrap();
+    let expected = Delivery { datagram: Bytes::from_static(b"\xf0hi"), address };
+    assert_eq!(socket.delivered(&direct, &interfaces()), Some(expected));
+    let two = vec![
+        Hop { id: id("KZ2X-1"), repeated: true },
+        Hop { id: id("G4KLX"), repeated: true },
+    ];
+    let through_two = Received { via: two, ..text_to_kz2x_1(b"hi") };
+    let address: [u8; 72] =
+        sockaddr_ax25(N0CALL_HEARD, 2, &[KZ2X_1_REPEATED, G4KLX_REPEATED_LAST]).try_into().unwrap();
+    let expected = Delivery { datagram: Bytes::from_static(b"\xf0hi"), address };
+    assert_eq!(socket.delivered(&through_two, &interfaces()), Some(expected));
+}

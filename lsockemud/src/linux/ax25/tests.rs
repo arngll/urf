@@ -9,6 +9,7 @@ use proptest::prelude::*;
 use rustix::io::Errno;
 use urf::packet::{self, Gone};
 use urf::test_util::Status;
+use urf::types::ax25::Hop;
 use urf::types::station::testing::{any_id, id};
 use urf::wire::ax25::{Ended, NotConnected, Setting, Version};
 use urf::wire::calls::Cause;
@@ -515,6 +516,41 @@ fn each_reason_packetd_refuses_a_request_for_is_an_errno() {
 
 fn any_slot() -> impl Strategy<Value = Slot> {
     prop_oneof![Just(Slot::Null), any_id().prop_map(Slot::Address)]
+}
+
+#[test]
+fn the_address_heard_beside_a_command_is_its_source_and_digipeaters_with_their_bits() {
+    let via = [Hop { id: id("KZ2X-1"), repeated: true }, Hop { id: id("KZ2X-7"), repeated: false }];
+    let kz2x_1_repeated = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0xe2];
+    let kz2x_7_last = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x6f];
+    let expected = full(N0CALL_WRITTEN, 2, &[kz2x_1_repeated, kz2x_7_last]);
+    assert_eq!(heard(id("N0CALL"), true, &via).to_vec(), expected);
+}
+
+#[test]
+fn the_address_heard_beside_a_response_with_no_digipeaters_ends_at_its_source() {
+    let n0call_response_last = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0xe1];
+    let expected = full(n0call_response_last, 0, &[]);
+    assert_eq!(heard(id("N0CALL"), false, &[]).to_vec(), expected);
+}
+
+fn any_hop() -> impl Strategy<Value = Hop> {
+    (any_id(), any::<bool>()).prop_map(|(id, repeated)| Hop { id, repeated })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn the_address_heard_reads_back_as_its_source_and_digipeaters(
+        source in any_id(),
+        command in any::<bool>(),
+        via in vec(any_hop(), 0..=8),
+    ) {
+        let digipeaters = via.iter().map(|hop| Slot::Address(hop.id)).collect();
+        let expected = Sockaddr { address: source, digipeaters };
+        prop_assert_eq!(Sockaddr::read(&heard(source, command, &via)), Ok(expected));
+    }
 }
 
 fn any_sockaddr() -> impl Strategy<Value = Sockaddr> {
