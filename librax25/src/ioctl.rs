@@ -52,7 +52,7 @@ pub(crate) unsafe fn interface(fd: c_int, request: c_ulong, argument: *mut c_voi
 }
 
 unsafe fn kernel_change(fd: c_int, request: c_ulong, argument: *mut c_void) -> c_int {
-    let given = match unsafe { memory::octets(argument, INTERFACE.takes) } {
+    let given = match unsafe { memory::octets(argument, INTERFACE.copied_in) } {
         Ok(given) => given,
         Err(errno) => return returned(Err(errno)),
     };
@@ -123,7 +123,7 @@ unsafe fn room(fd: c_int, argument: *mut c_void) -> Result<c_int, Errno> {
 }
 
 unsafe fn interface_ours(request: c_ulong, argument: *mut c_void) -> Result<c_int, Errno> {
-    let taken = unsafe { memory::octets(argument, INTERFACE.takes) }?.to_vec();
+    let taken = unsafe { memory::octets(argument, INTERFACE.copied_in) }?.to_vec();
     let asked = Request::Interface { request, argument: taken };
     let Ok(answer) = service::ask(&asked, None, OnExec::Close) else {
         return Err(Errno(libc::ENODEV));
@@ -137,14 +137,14 @@ unsafe fn ioctl_ours(
     shape: Shape,
     argument: *mut c_void,
 ) -> Result<c_int, Errno> {
-    let taken = unsafe { memory::octets(argument, shape.takes) }?.to_vec();
+    let taken = unsafe { memory::octets(argument, shape.copied_in) }?.to_vec();
     let reply = service::call(fd, Call::Ioctl { request, argument: taken })?;
     unsafe { given(&reply, shape, argument) }
 }
 
 unsafe fn given(reply: &Reply, shape: Shape, argument: *mut c_void) -> Result<c_int, Errno> {
     if let Reply::Done { data, .. } = reply {
-        if data.len() > shape.gives {
+        if data.len() > shape.copied_out {
             return Err(Errno(libc::EPROTO));
         }
         unsafe { memory::write(data, argument) }?;

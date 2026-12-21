@@ -3,7 +3,7 @@
 use libc::{IFNAMSIZ, c_char, c_int, c_uint};
 
 use super::ax25::{self, MAX_DIGIS};
-use super::{NOTHING, SIOCPROTOPRIVATE, Shape, takes};
+use super::{NOTHING, SIOCPROTOPRIVATE, Shape, copied_in};
 
 const SIOCNRDECOBS: u64 = SIOCPROTOPRIVATE + 2;
 
@@ -22,7 +22,7 @@ struct Route {
 
 pub(super) fn shape(request: u64) -> Option<Shape> {
     match request {
-        libc::SIOCADDRT | libc::SIOCDELRT => Some(takes::<Route>()),
+        libc::SIOCADDRT | libc::SIOCDELRT => Some(copied_in::<Route>()),
         SIOCNRDECOBS => Some(NOTHING),
         _ => None,
     }

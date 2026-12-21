@@ -17,8 +17,8 @@ pub fn owner(domain: i32, kind: i32, protocol: i32) -> Owner {
     let kind = kind & SOCK_TYPE_MASK;
     match domain {
         libc::AF_AX25 => Owner::Ours { family: Family::Ax25, kind: ax25(kind) },
-        libc::AF_NETROM => Owner::Ours { family: Family::Netrom, kind: sequenced(kind) },
-        libc::AF_ROSE => Owner::Ours { family: Family::Rose, kind: sequenced(kind) },
+        libc::AF_NETROM => Owner::Ours { family: Family::Netrom, kind: seqpacket_only(kind) },
+        libc::AF_ROSE => Owner::Ours { family: Family::Rose, kind: seqpacket_only(kind) },
         libc::AF_PACKET => packet(kind, protocol),
         _ => Owner::Kernel,
     }
@@ -33,7 +33,7 @@ fn ax25(kind: i32) -> Option<Kind> {
     }
 }
 
-fn sequenced(kind: i32) -> Option<Kind> {
+fn seqpacket_only(kind: i32) -> Option<Kind> {
     (kind == libc::SOCK_SEQPACKET).then_some(Kind::Seqpacket)
 }
 

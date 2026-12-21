@@ -2,7 +2,7 @@
 
 use libc::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, sa_family_t};
 
-use super::{SIOCPROTOPRIVATE, Shape, gives, takes};
+use super::{SIOCPROTOPRIVATE, Shape, copied_in, copied_out};
 
 const SIOCAX25GETUID: u64 = SIOCPROTOPRIVATE;
 const SIOCAX25ADDUID: u64 = SIOCPROTOPRIVATE + 1;
@@ -104,14 +104,14 @@ struct Fwd {
 
 pub(super) fn shape(request: u64) -> Option<Shape> {
     match request {
-        SIOCAX25GETINFO => Some(gives::<Info>()),
-        SIOCAX25GETINFOOLD => Some(gives::<InfoDeprecated>()),
-        SIOCAX25GETUID | SIOCAX25ADDUID | SIOCAX25DELUID => Some(takes::<Sockaddr>()),
-        SIOCAX25NOUID => Some(takes::<c_long>()),
-        SIOCAX25OPTRT => Some(takes::<RouteOpt>()),
-        SIOCAX25CTLCON => Some(takes::<Ctl>()),
-        SIOCAX25ADDFWD | SIOCAX25DELFWD => Some(takes::<Fwd>()),
-        libc::SIOCADDRT | libc::SIOCDELRT => Some(takes::<Routes>()),
+        SIOCAX25GETINFO => Some(copied_out::<Info>()),
+        SIOCAX25GETINFOOLD => Some(copied_out::<InfoDeprecated>()),
+        SIOCAX25GETUID | SIOCAX25ADDUID | SIOCAX25DELUID => Some(copied_in::<Sockaddr>()),
+        SIOCAX25NOUID => Some(copied_in::<c_long>()),
+        SIOCAX25OPTRT => Some(copied_in::<RouteOpt>()),
+        SIOCAX25CTLCON => Some(copied_in::<Ctl>()),
+        SIOCAX25ADDFWD | SIOCAX25DELFWD => Some(copied_in::<Fwd>()),
+        libc::SIOCADDRT | libc::SIOCDELRT => Some(copied_in::<Routes>()),
         _ => None,
     }
 }

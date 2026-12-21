@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use libc::{c_int, c_void, sockaddr, socklen_t};
-use rax25_wire::option::{self, Access, Layer};
+use rax25_wire::option::{self, Access, Answerer};
 use rax25_wire::{Call, Reply, Request};
 
 use crate::errno::{Errno, returned};
@@ -82,7 +82,7 @@ pub unsafe extern "C" fn setsockopt(
     value: *const c_void,
     length: socklen_t,
 ) -> c_int {
-    if option::layer(Access::Set, level, name) == Layer::Socket {
+    if option::answerer(Access::Set, level, name) == Answerer::Pair {
         return unsafe { kernel::setsockopt(fd, level, name, value, length) };
     }
     match owner::of(fd) {
@@ -99,7 +99,7 @@ pub unsafe extern "C" fn getsockopt(
     value: *mut c_void,
     length: *mut socklen_t,
 ) -> c_int {
-    if option::layer(Access::Get, level, name) == Layer::Socket {
+    if option::answerer(Access::Get, level, name) == Answerer::Pair {
         return unsafe { kernel::getsockopt(fd, level, name, value, length) };
     }
     match owner::of(fd) {

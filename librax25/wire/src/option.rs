@@ -7,12 +7,12 @@ pub enum Access {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Layer {
-    Socket,
-    Protocol,
+pub enum Answerer {
+    Pair,
+    Lsockemud,
 }
 
-pub fn layer(access: Access, level: i32, name: i32) -> Layer {
+pub fn answerer(access: Access, level: i32, name: i32) -> Answerer {
     match (access, level, name) {
         (
             Access::Get,
@@ -22,8 +22,8 @@ pub fn layer(access: Access, level: i32, name: i32) -> Layer {
             | libc::SO_DOMAIN
             | libc::SO_PROTOCOL
             | libc::SO_ACCEPTCONN,
-        ) => Layer::Protocol,
-        (_, libc::SOL_SOCKET, _) => Layer::Socket,
-        _ => Layer::Protocol,
+        ) => Answerer::Lsockemud,
+        (_, libc::SOL_SOCKET, _) => Answerer::Pair,
+        _ => Answerer::Lsockemud,
     }
 }

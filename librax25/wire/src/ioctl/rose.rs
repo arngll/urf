@@ -3,7 +3,7 @@
 use libc::{IFNAMSIZ, c_char, c_uchar, c_ushort};
 
 use super::ax25;
-use super::{NOTHING, SIOCPROTOPRIVATE, Shape, gives, takes};
+use super::{NOTHING, SIOCPROTOPRIVATE, Shape, copied_in, copied_out};
 
 const SIOCRSGCAUSE: u64 = SIOCPROTOPRIVATE;
 const SIOCRSSCAUSE: u64 = SIOCPROTOPRIVATE + 1;
@@ -35,11 +35,11 @@ struct Cause {
 
 pub(super) fn shape(request: u64) -> Option<Shape> {
     match request {
-        libc::SIOCADDRT | libc::SIOCDELRT => Some(takes::<Route>()),
-        SIOCRSGCAUSE => Some(gives::<Cause>()),
-        SIOCRSSCAUSE => Some(takes::<Cause>()),
-        SIOCRSSL2CALL => Some(takes::<ax25::Address>()),
-        SIOCRSGL2CALL => Some(gives::<ax25::Address>()),
+        libc::SIOCADDRT | libc::SIOCDELRT => Some(copied_in::<Route>()),
+        SIOCRSGCAUSE => Some(copied_out::<Cause>()),
+        SIOCRSSCAUSE => Some(copied_in::<Cause>()),
+        SIOCRSSL2CALL => Some(copied_in::<ax25::Address>()),
+        SIOCRSGL2CALL => Some(copied_out::<ax25::Address>()),
         SIOCRSACCEPT | SIOCRSCLRRT => Some(NOTHING),
         _ => None,
     }

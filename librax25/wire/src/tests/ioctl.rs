@@ -3,16 +3,16 @@
 use crate::Family;
 use crate::ioctl::{INTERFACE, Shape, changes_interface, shape};
 
-const NOTHING: Option<Shape> = Some(Shape { takes: 0, gives: 0 });
+const NOTHING: Option<Shape> = Some(Shape { copied_in: 0, copied_out: 0 });
 
 const OURS: [Family; 4] = [Family::Ax25, Family::Netrom, Family::Rose, Family::Packet];
 
-fn takes(size: usize) -> Shape {
-    Shape { takes: size, gives: 0 }
+fn copied_in(size: usize) -> Shape {
+    Shape { copied_in: size, copied_out: 0 }
 }
 
-fn gives(size: usize) -> Shape {
-    Shape { takes: 0, gives: size }
+fn copied_out(size: usize) -> Shape {
+    Shape { copied_in: 0, copied_out: size }
 }
 
 fn assert_shapes(family: Family, cases: &[(u64, Option<Shape>)]) {
@@ -23,7 +23,7 @@ fn assert_shapes(family: Family, cases: &[(u64, Option<Shape>)]) {
 
 #[test]
 fn an_interface_request_carries_an_ifreq_each_way_on_any_socket() {
-    let both = Some(Shape { takes: 40, gives: 40 });
+    let both = Some(Shape { copied_in: 40, copied_out: 40 });
     let families =
         [None, Some(Family::Ax25), Some(Family::Netrom), Some(Family::Rose), Some(Family::Packet)];
     for family in families {
@@ -35,7 +35,7 @@ fn an_interface_request_carries_an_ifreq_each_way_on_any_socket() {
 
 #[test]
 fn a_change_to_an_interface_carries_an_ifreq_each_way_on_any_socket() {
-    let both = Some(Shape { takes: 40, gives: 40 });
+    let both = Some(Shape { copied_in: 40, copied_out: 40 });
     let families =
         [None, Some(Family::Ax25), Some(Family::Netrom), Some(Family::Rose), Some(Family::Packet)];
     for family in families {
@@ -55,7 +55,7 @@ fn siocsifaddr_siocsifhwaddr_siocsifmtu_and_siocsifflags_change_an_interface_and
 
 #[test]
 fn the_interface_shape_is_an_ifreq_each_way() {
-    assert_eq!(INTERFACE, Shape { takes: 40, gives: 40 });
+    assert_eq!(INTERFACE, Shape { copied_in: 40, copied_out: 40 });
 }
 
 #[test]
@@ -70,18 +70,18 @@ fn the_ax25_requests_carry_their_structures() {
     assert_shapes(
         Family::Ax25,
         &[
-            (0x89ed, Some(gives(76))),
-            (0x89e9, Some(gives(52))),
-            (0x89e0, Some(takes(16))),
-            (0x89e1, Some(takes(16))),
-            (0x89e2, Some(takes(16))),
-            (0x89e3, Some(takes(8))),
-            (0x89e7, Some(takes(24))),
-            (0x89e8, Some(takes(104))),
-            (0x89ea, Some(takes(14))),
-            (0x89eb, Some(takes(14))),
-            (0x890b, Some(takes(71))),
-            (0x890c, Some(takes(71))),
+            (0x89ed, Some(copied_out(76))),
+            (0x89e9, Some(copied_out(52))),
+            (0x89e0, Some(copied_in(16))),
+            (0x89e1, Some(copied_in(16))),
+            (0x89e2, Some(copied_in(16))),
+            (0x89e3, Some(copied_in(8))),
+            (0x89e7, Some(copied_in(24))),
+            (0x89e8, Some(copied_in(104))),
+            (0x89ea, Some(copied_in(14))),
+            (0x89eb, Some(copied_in(14))),
+            (0x890b, Some(copied_in(71))),
+            (0x890c, Some(copied_in(71))),
         ],
     );
 }
@@ -90,7 +90,7 @@ fn the_ax25_requests_carry_their_structures() {
 fn the_netrom_requests_carry_their_structures() {
     assert_shapes(
         Family::Netrom,
-        &[(0x890b, Some(takes(112))), (0x890c, Some(takes(112))), (0x89e2, NOTHING)],
+        &[(0x890b, Some(copied_in(112))), (0x890c, Some(copied_in(112))), (0x89e2, NOTHING)],
     );
 }
 
@@ -99,14 +99,14 @@ fn the_rose_requests_carry_their_structures() {
     assert_shapes(
         Family::Rose,
         &[
-            (0x890b, Some(takes(88))),
-            (0x890c, Some(takes(88))),
-            (0x89e0, Some(gives(2))),
-            (0x89e1, Some(takes(2))),
-            (0x89e2, Some(takes(7))),
+            (0x890b, Some(copied_in(88))),
+            (0x890c, Some(copied_in(88))),
+            (0x89e0, Some(copied_out(2))),
+            (0x89e1, Some(copied_in(2))),
+            (0x89e2, Some(copied_in(7))),
             (0x89e3, NOTHING),
             (0x89e4, NOTHING),
-            (0x89e5, Some(gives(7))),
+            (0x89e5, Some(copied_out(7))),
         ],
     );
 }
@@ -118,9 +118,9 @@ fn siocrsgfacilities_has_no_shape_since_the_kernel_never_answered_it() {
 
 #[test]
 fn a_protocol_private_request_means_what_the_family_says() {
-    assert_shapes(Family::Ax25, &[(0x89e0, Some(takes(16))), (0x89e2, Some(takes(16)))]);
+    assert_shapes(Family::Ax25, &[(0x89e0, Some(copied_in(16))), (0x89e2, Some(copied_in(16)))]);
     assert_shapes(Family::Netrom, &[(0x89e0, None), (0x89e2, NOTHING)]);
-    assert_shapes(Family::Rose, &[(0x89e0, Some(gives(2))), (0x89e2, Some(takes(7)))]);
+    assert_shapes(Family::Rose, &[(0x89e0, Some(copied_out(2))), (0x89e2, Some(copied_in(7)))]);
     assert_shapes(Family::Packet, &[(0x89e0, None), (0x89e2, None)]);
 }
 

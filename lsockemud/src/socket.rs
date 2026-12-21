@@ -280,10 +280,10 @@ impl Socket {
             Owner::Ours { .. } if kind & SOCK_TYPE_MASK >= SOCK_MAX => Err(Errno::INVAL),
             Owner::Ours { family: Family::Ax25, kind } => ax25(kind, protocol),
             Owner::Ours { family: Family::Netrom, kind } => {
-                sequenced(kind, protocol, Socket::Netrom(netrom::Seqpacket::new()))
+                seqpacket_only(kind, protocol, Socket::Netrom(netrom::Seqpacket::new()))
             }
             Owner::Ours { family: Family::Rose, kind } => {
-                sequenced(kind, protocol, Socket::Rose(rose::Seqpacket::new()))
+                seqpacket_only(kind, protocol, Socket::Rose(rose::Seqpacket::new()))
             }
             Owner::Ours { family: Family::Packet, kind } => packet(kind, protocol),
         }
@@ -333,7 +333,7 @@ fn ax25_of(kind: Kind, pid: u8) -> Result<Ax25, Errno> {
     }
 }
 
-fn sequenced(kind: Option<Kind>, protocol: i32, socket: Socket) -> Result<Socket, Errno> {
+fn seqpacket_only(kind: Option<Kind>, protocol: i32, socket: Socket) -> Result<Socket, Errno> {
     match (kind, protocol) {
         (Some(_), 0) => Ok(socket),
         _ => Err(Errno::SOCKTNOSUPPORT),
