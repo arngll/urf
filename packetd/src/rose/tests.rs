@@ -2624,10 +2624,32 @@ struct AcceptedOverVhf {
 }
 
 fn over_vhf() -> (super::Rose, Neighbor) {
+    let (mut rose, r) = over_vhf_not_yet_reported();
+    link_reports(&mut rose, &r, true, 256);
+    (rose, r)
+}
+
+fn over_vhf_not_yet_reported() -> (super::Rose, Neighbor) {
     let (mut rose, r, _mgmt_rx) = user_port_switch();
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
     rose.routes.add(address(THERE), all, r.via);
     (rose, r)
+}
+
+fn link_reports(rose: &mut super::Rose, r: &Neighbor, segments: bool, n1: u16) {
+    let effective = crate::session::Effective {
+        modulus: urf_protocol::ax25::Modulus::Mod8,
+        window: 4,
+        n1,
+        compression: false,
+        largest_packet: usize::from(n1),
+        segments,
+    };
+    let up = crate::session::Received::Connected(crate::session::Established::Ax25(effective));
+    r.link.room().unwrap().expect("room").send(up);
+    let now = rose.now;
+    assert!(rose.step(Picked::Nothing, now));
+    let _ = r.heard();
 }
 
 fn accepted_over_vhf(rose: &mut super::Rose, r: &Neighbor, asked: u32) -> AcceptedOverVhf {
@@ -2932,7 +2954,8 @@ fn data_packets_heard(neighbor: &Neighbor) -> Vec<(usize, bool)> {
 
 #[test]
 fn a_call_through_a_neighbor_with_message_per_packet_sends_each_message_as_one_data_packet() {
-    let (mut rose, _l, r) = switching_through_n0r_with(&[Workaround::MessagePerPacket]);
+    let options = [Workaround::MessagePerPacket, Workaround::SegmentUnnegotiated];
+    let (mut rose, _l, r) = switching_through_n0r_with(&options);
     let (mut reader, _writer) = place_call(&mut rose);
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     let up = crate::session::Received::Connected(crate::session::Established::Rose {
@@ -3212,4 +3235,60 @@ fn a_call_through_a_neighbor_with_resend_after_reset_sends_what_was_unacknowledg
         reset_by_r_after_one_message(&[Workaround::ResendAfterReset]),
         vec![vec![0x10, 0x01, 0x1F], vec![0x10, 0x01, 0x00, b'o', b'n', b'e']]
     );
+}
+
+#[test]
+fn a_call_over_a_link_that_does_not_segment_is_held_to_n1_less_the_packet_header() {
+    let (mut rose, r) = over_vhf_not_yet_reported();
+    link_reports(&mut rose, &r, false, 256);
+    let expected = AcceptedOverVhf {
+        told: connected_with_largest_packet(&r, 253),
+        paclen_in_force: paclen(253),
+    };
+    assert_eq!(accepted_over_vhf(&mut rose, &r, 1000), expected);
+}
+
+#[test]
+fn a_call_over_a_link_with_a_smaller_n1_that_does_not_segment_is_held_to_it() {
+    let (mut rose, r) = over_vhf_not_yet_reported();
+    link_reports(&mut rose, &r, false, 128);
+    let expected = AcceptedOverVhf {
+        told: connected_with_largest_packet(&r, 125),
+        paclen_in_force: paclen(125),
+    };
+    assert_eq!(accepted_over_vhf(&mut rose, &r, 1000), expected);
+}
+
+#[test]
+fn a_paclen_set_on_a_call_over_a_link_that_does_not_segment_goes_no_higher_than_one_frame() {
+    let (mut rose, r) = over_vhf_not_yet_reported();
+    link_reports(&mut rose, &r, false, 256);
+    accepted_over_vhf(&mut rose, &r, 100);
+    let raised = crate::session::Ask::Set(paclen(1000));
+    assert_eq!(tune_call_on_channel_1(&mut rose, &r, raised), paclen(253));
+}
+
+#[test]
+fn a_call_over_a_link_not_yet_heard_from_is_held_to_one_frame_unless_the_neighbor_segments() {
+    let (mut rose, r) = over_vhf_not_yet_reported();
+    let expected = AcceptedOverVhf {
+        told: connected_with_largest_packet(&r, 253),
+        paclen_in_force: paclen(253),
+    };
+    assert_eq!(accepted_over_vhf(&mut rose, &r, 1000), expected);
+
+    let (mut rose, _l, r) = switching_through_n0r_with(&[Workaround::SegmentUnnegotiated]);
+    let call = Dial {
+        options: urf::wire::Settings::new(vec![paclen(1000)]).unwrap(),
+        ..dial(THERE, id("VK2DOT"))
+    };
+    let (mut reader, _writer) = dialed(&mut rose, call);
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let up = crate::session::Received::Connected(crate::session::Established::Rose {
+        lci: lci(1),
+        through: r.via,
+        largest_packet: 32_639,
+    });
+    assert_eq!(told(&mut reader).last(), Some(&up));
 }
