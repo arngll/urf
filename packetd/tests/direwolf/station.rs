@@ -40,11 +40,19 @@ pub struct Pair {
 #[derive(Default)]
 pub struct Setup {
     peers: String,
+    neighbor: Option<String>,
 }
 
 impl Setup {
     pub fn direwolf_is(mut self, version: &str) -> Self {
         self.peers = format!("peers {{\n    \"{DIREWOLF}\" \"{version}\"\n}}");
+        self
+    }
+
+    pub fn neighbor_option(mut self, option: &str) -> Self {
+        self.neighbor = Some(format!(
+            "port \"{PORT}\" {{\n    address \"{PACKETD}\"\n    neighbor \"{DIREWOLF}\" {{\n        options {{\n            {option}\n        }}\n    }}\n}}\n"
+        ));
         self
     }
 
@@ -61,6 +69,9 @@ impl Setup {
         let sessions = packetd.sessions.url();
         let runtime = Runtime::new().unwrap();
         let frames = runtime.block_on(watch(&sessions));
+        if let Some(neighbor) = self.neighbor {
+            packetd.apply(&bins, &dir, "neighbor", &neighbor);
+        }
         Pair {
             sessions,
             runtime,

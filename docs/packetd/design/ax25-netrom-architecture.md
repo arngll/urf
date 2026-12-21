@@ -3907,6 +3907,18 @@ both XIDs name it.  Direwolf offers REJ, SREJ and SREJ multiframe with a
 window of 32, and packetd's answer settles REJ and its own window of 7,
 with I fields of 256 octets, T1 at 3000 ms and ten retries.
 
+Direwolf segments a message longer than N1 on every modulo 128 link,
+whether or not XID was exchanged.  After an exchange packetd reassembles
+the segments, and 600 octets sent in fields of 256, 256 and 92 arrive as
+one packet.  What packetd's client writes on that link still goes in
+plain pieces of N1: the circuit was reported at the UA, before the
+exchange, and its largest packet stays the N1 it had then (urf-73c.6).
+On a `v20+` link there has been no exchange, so packetd acknowledges the
+segments and drops them, and the message is lost with no more than a
+debug line in the log (urf-73c.7).  Direwolf's entry as a neighbor
+therefore needs the `segment-unnegotiated` option wherever it is named
+`v20+`.  With the option, 600 octets cross whole in both directions.
+
 What the JNOS2 tests found.  JNOS2 answers XID only on a link it already
 has, and places its own calls with SABM and no XID; to an XID from a
 station it has no link with it answers DM.  So packetd's call goes XID,
