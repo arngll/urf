@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use strum::IntoEnumIterator;
+use urf::codec::rose::packet::{Packet, PacketBody};
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 
@@ -13,6 +14,7 @@ use urf::wire::{ax25, rose};
 
 use super::*;
 use crate::identity::{NetromNode, PortIdentity};
+use crate::session;
 
 const VHF: port::Num = match port::Num::new(1) {
     Some(id) => id,
@@ -182,14 +184,19 @@ fn a_port_knows_the_path_and_mode_of_the_neighbors_configured_on_it() {
 }
 
 fn rose_station() -> Station {
+    rose_station_with_its_tap().0
+}
+
+fn rose_station_with_its_tap() -> (Station, crossbeam_channel::Sender<switch::Tapped>) {
     let (management_tx, management) = crossbeam_channel::unbounded();
     let (wire_tx, wire) = crossbeam_channel::unbounded();
     let mac = Arc::new(port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx));
     let (tap_tx, tap) = crossbeam_channel::bounded(1024);
     let switch =
         switch::Handle::new(Arc::new(BTreeMap::from([(VHF, mac)])), id("NJ7P"), management_tx)
-            .with_taps(switch::Taps { netrom: None, rose: Some(tap_tx) });
-    Station { stack: Stack::new(switch.clone(), None, Some(rose(tap))), switch, wire, management }
+            .with_taps(switch::Taps { netrom: None, rose: Some(tap_tx.clone()) });
+    let stack = Stack::new(switch.clone(), None, Some(rose(tap)));
+    (Station { stack, switch, wire, management }, tap_tx)
 }
 
 fn rose_node() -> Identity {
@@ -276,4 +283,87 @@ fn a_port_takes_260_octets_only_on_a_link_to_a_neighbor_with_long_info_fields() 
     assert_eq!(mac.least_receive_limit(id("VK2AAA")), 256);
     station.stack.add_neighbor(Neighbor::direct(vk2aaa())).unwrap();
     assert_eq!(mac.least_receive_limit(id("VK2AAA")), 256);
+}
+
+struct RoseNeighbor {
+    link: session::Attachment,
+    tap: crossbeam_channel::Sender<switch::Tapped>,
+}
+
+impl RoseNeighbor {
+    fn up(link: session::Attachment, tap: crossbeam_channel::Sender<switch::Tapped>) -> Self {
+        let effective = session::Effective {
+            modulus: urf_protocol::ax25::Modulus::Mod8,
+            window: 4,
+            n1: 256,
+            compression: false,
+            largest_packet: 256,
+            segments: true,
+        };
+        let up = session::Received::Connected(session::Established::Ax25(effective));
+        link.room().expect("the link is open").expect("room").send(up);
+        let vk2aaa = Self { link, tap };
+        let Packet { lci, body: PacketBody::RestartRequest { .. } } = vk2aaa.next_heard() else {
+            panic!("a RESTART REQUEST");
+        };
+        vk2aaa.sends(&Packet { lci, body: PacketBody::RestartConfirmation });
+        vk2aaa
+    }
+
+    fn sends(&self, packet: &Packet) {
+        let key = switch::LinkKey { port: VHF, remote: id("VK2AAA"), local: id("NJ7P-1") };
+        let tapped = switch::Tapped { key, data: packet.encode().into(), session: None };
+        self.tap.send(tapped).expect("ROSE is running");
+    }
+
+    fn next_heard(&self) -> Packet {
+        let heard = self.link.requests().recv_timeout(Duration::from_secs(5));
+        match heard.map(session::Request::from) {
+            Ok(session::Request::Data { data, .. }) => Packet::parse(&data).expect("ROSE"),
+            other => panic!("a ROSE packet, not {other:?}"),
+        }
+    }
+}
+
+fn dial_5050(station: &Station) -> session::Session {
+    let address = |digits| urf::types::rose::Address::parse_str(digits).expect("an address");
+    let from = rose::Station { address: address("3100123456"), ax25: id("NJ7P-1") };
+    let dial = rose::Dial {
+        destination: address("5050123456"),
+        called: Some(id("VK2DOT")),
+        via: rose::Path::DIRECT,
+        options: urf::wire::Settings::default(),
+        user_data: Default::default(),
+    };
+    station.stack.rose().expect("ROSE is running").connect(from, dial).expect("a call")
+}
+
+#[test]
+fn a_rose_route_added_again_with_other_options_gives_them_to_the_next_call() {
+    let (station, tap) = rose_station_with_its_tap();
+    station.stack.configure(None, rose_node()).expect("configured");
+    station.stack.add_neighbor(Neighbor::direct(vk2aaa())).unwrap();
+    let plain = route_through("VK2AAA");
+    station.stack.add_rose(plain.clone()).unwrap();
+    let Ok(switch::Command::NewLink(born)) =
+        station.management.recv_timeout(Duration::from_secs(5))
+    else {
+        panic!("a link to VK2AAA");
+    };
+    let switch::Served::Rose(link) = born.served else { panic!("a link for ROSE") };
+    let vk2aaa = RoseNeighbor::up(link, tap);
+    let options = BTreeSet::from([rose::Workaround::MessagePerPacket]);
+    station.stack.add_rose(RoseRouteEntry { options, ..plain }).unwrap();
+    let (_reader, writer) = dial_5050(&station).split();
+    let Packet { lci, body: PacketBody::CallRequest { .. } } = vk2aaa.next_heard() else {
+        panic!("a CALL REQUEST");
+    };
+    vk2aaa.sends(&Packet { lci, body: PacketBody::CallAccepted });
+    let message = bytes::Bytes::from(vec![b'w'; 600]);
+    writer.send(urf_protocol::ax25::Pid::NoLayer3, message.clone()).unwrap();
+    let PacketBody::Data { more, data, .. } = vk2aaa.next_heard().body else {
+        panic!("a DATA packet");
+    };
+    assert_eq!((data, more), (message, false));
+    station.stack.shutdown();
 }

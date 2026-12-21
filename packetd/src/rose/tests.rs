@@ -143,6 +143,10 @@ fn address(digits: &str) -> Address {
     Address::parse_str(digits).expect("an address")
 }
 
+fn all_digits() -> protocol::rose::route::Mask {
+    protocol::rose::route::Mask::new(10).expect("a mask")
+}
+
 fn lci(n: u16) -> Lci {
     Lci::try_from(n).expect("a channel")
 }
@@ -325,6 +329,15 @@ impl Neighbored {
         mac.neighbors_are(std::collections::BTreeMap::from([(id("VK2DOT"), vk2dot)]));
         let (setup, _, tap) = setup_at(HERE);
         Self::call_held_by(super::Setup { switch, ..setup }, tap)
+    }
+
+    fn call_held_under_a_route_with(
+        workarounds: Workarounds,
+    ) -> (Self, crate::served::Held<urf::wire::rose::Setting>) {
+        let (mut setup, _switch, tap) = setup_at(HERE);
+        let n0r = super::Via { id: id("N0R"), port: crate::port::num(1) };
+        setup.routes.add(address(THERE), all_digits(), n0r, workarounds);
+        Self::call_held_by(setup, tap)
     }
 
     fn call_held_by(
@@ -3191,7 +3204,12 @@ fn a_diagnostic_packet_that_arrives_gets_no_answer() {
 }
 
 fn answered_through_vk2dot_with(options: NeighborOptions) -> (Neighbored, crate::session::Session) {
-    let (neighbored, held) = Neighbored::call_held_through_vk2dot_with(options);
+    answered(Neighbored::call_held_through_vk2dot_with(options))
+}
+
+fn answered(
+    (neighbored, held): (Neighbored, crate::served::Held<Setting>),
+) -> (Neighbored, crate::session::Session) {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     let session = runtime.block_on(held.accept(urf::wire::Settings::default())).expect("accepted");
     assert_eq!(neighbored.vk2dot.next_heard(), on(lci(1), PacketBody::CallAccepted));
@@ -3200,8 +3218,12 @@ fn answered_through_vk2dot_with(options: NeighborOptions) -> (Neighbored, crate:
 
 #[test]
 fn a_call_held_and_answered_through_a_neighbor_with_long_data_packets_takes_a_long_data_packet() {
-    let (neighbored, session) =
-        answered_through_vk2dot_with(call_option(Workaround::LongDataPackets));
+    takes_a_long_data_packet(answered_through_vk2dot_with(call_option(
+        Workaround::LongDataPackets,
+    )));
+}
+
+fn takes_a_long_data_packet((neighbored, session): (Neighbored, crate::session::Session)) {
     let (mut reader, _writer) = session.split();
     let zero = urf_protocol::seq::Seq::zero(urf_protocol::seq::Mod8);
     let data = bytes::Bytes::from(vec![0x55; 703]);
@@ -3212,6 +3234,55 @@ fn a_call_held_and_answered_through_a_neighbor_with_long_data_packets_takes_a_lo
     });
     assert_eq!(delivered, Some(data_received(bytes::Bytes::from(vec![0x55; 703]))));
     neighbored.stop();
+}
+
+#[test]
+fn a_call_answered_from_an_address_under_a_route_with_long_data_packets_takes_a_long_data_packet() {
+    takes_a_long_data_packet(answered(Neighbored::call_held_under_a_route_with(
+        Workarounds::LONG_DATA_PACKETS,
+    )));
+}
+
+#[test]
+fn a_call_placed_under_a_route_with_message_per_packet_sends_each_message_as_one_data_packet() {
+    let (mut rose, _l, r) = switching();
+    rose.routes.add(address(THERE), all_digits(), r.via, Workarounds::MESSAGE_PER_PACKET);
+    accepted_call_with(&mut rose, &r, vec![]);
+    let message = counted(600);
+    writes(&mut rose, &r, message.clone());
+    assert_eq!(r.heard(), vec![on(lci(1), data_of(0, false, message))]);
+}
+
+#[test]
+fn a_call_has_the_options_of_its_neighbor_and_of_its_route() {
+    let neighbor = NeighborOptions {
+        link: BTreeSet::from([ax25::Workaround::SegmentUnnegotiated]),
+        call: BTreeSet::from([Workaround::LongDataPackets]),
+    };
+    let (mut rose, _l, r) = switching_through_n0r_with(neighbor);
+    rose.routes.add(address(THERE), all_digits(), r.via, Workarounds::MESSAGE_PER_PACKET);
+    let (mut reader, _writer) = place_call(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = (r.heard(), told(&mut reader));
+    let message = counted(600);
+    writes(&mut rose, &r, message.clone());
+    assert_eq!(r.heard(), vec![on(lci(1), data_of(0, false, message))]);
+    r.sends(&mut rose, &data_of_length(703));
+    assert_eq!(told(&mut reader), vec![data_received(bytes::Bytes::from(vec![0x55; 703]))]);
+}
+
+#[test]
+fn a_placed_call_sent_to_the_next_alternative_keeps_the_options_of_its_route() {
+    let (mut rose, _l, r, m) = switching_three();
+    rose.routes.add(address(THERE), all_digits(), r.via, Workarounds::MESSAGE_PER_PACKET);
+    let _session = place_call(&mut rose);
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::NotObtainable)));
+    m.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = m.heard();
+    let message = counted(600);
+    writes(&mut rose, &m, message.clone());
+    assert_eq!(m.heard(), vec![on(lci(1), data_of(0, false, message))]);
 }
 
 #[test]
