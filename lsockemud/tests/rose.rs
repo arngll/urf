@@ -133,6 +133,30 @@ fn the_rose_files_of_proc_net_show_packetds_route_and_neighbor_and_a_call_answer
     });
 }
 
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_program_listening_on_rose0_with_the_null_callsign_answers_a_call_to_a_callsign_nothing_else_holds()
+ {
+    let near = support::Lsockemud::rose_without_association();
+    let far = support::far_rose_node(&near);
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let mut answering = Answering::start_as(&near, "rose-any").await;
+        let mut caller = Caller::rose(&far, "KZ2Y-5", NEAR_X121, "WP").await;
+        assert_eq!(caller.called(), Station { address: x121(NEAR_X121), ax25: id("WP") });
+        assert_eq!(caller.heard().await, &b"hello from the near station\r"[..]);
+        caller.send(b"hello from the far station\r").await;
+        assert_eq!(caller.closed().await, b"");
+        assert_eq!(
+            answering.printed().await,
+            "caller: KZ2Y-5 at 3100765432 (64 octets)\n\
+             called: WP at 3100123456 (64 octets)\n\
+             read: hello from the far station\n"
+        );
+    });
+}
+
 struct Answering {
     program: Child,
     stdout: BufReader<ChildStdout>,
@@ -140,9 +164,13 @@ struct Answering {
 
 impl Answering {
     async fn start(near: &support::Lsockemud) -> Self {
+        Self::start_as(near, "rose").await
+    }
+
+    async fn start_as(near: &support::Lsockemud, family: &str) -> Self {
         let answer = support::compiled(&near.dir, "answer", &[], &[(support::librax25(), "rax25")]);
         let mut program = Command::new(answer)
-            .arg("rose")
+            .arg(family)
             .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

@@ -148,7 +148,11 @@ fn station(digits: &str, call: &str) -> Station {
 }
 
 fn name(digits: &str, call: &str) -> Name {
-    Name(station(digits, call))
+    Name::Station(station(digits, call))
+}
+
+fn every_callsign_at(digits: &str) -> Name {
+    Name::Address(rose(digits))
 }
 
 fn read(octets: &[u8]) -> Sockaddr {
@@ -248,6 +252,14 @@ fn a_rose_name_is_bound_at_packetd_as_its_station_with_no_identifiers() {
     let station = station("3100123456", "KZ2X-1");
     assert_eq!(bound, Bind { name: wire::Name::new(station), backlog: None, answer_time: None });
     assert_eq!(name("3100123456", "KZ2X-1").to_string(), "KZ2X-1 at 3100123456");
+}
+
+#[test]
+fn a_rose_name_of_an_address_alone_is_bound_at_packetd_with_no_callsign() {
+    let bound = Rose::bind(&every_callsign_at("3100123456"));
+    let name = wire::Name { address: rose("3100123456"), ax25: None, identifiers: None };
+    assert_eq!(bound, Bind { name, backlog: None, answer_time: None });
+    assert_eq!(every_callsign_at("3100123456").to_string(), "every callsign at 3100123456");
 }
 
 #[test]
@@ -538,11 +550,34 @@ fn listen_on_a_socket_connecting_or_connected_is_einval() {
 }
 
 #[test]
-fn listen_on_a_socket_bound_with_the_null_callsign_is_eaddrnotavail() {
+fn listen_on_a_socket_bound_with_the_null_callsign_holds_its_address_alone_and_listens() {
     let mut socket = Seqpacket::new();
     decide(&mut socket, bind(short(ROSE0, NULL)));
-    assert_eq!(decide(&mut socket, listen(5)), refused(Errno::ADDRNOTAVAIL));
+    let backlog = Backlog::new(5);
+    let held = Hold {
+        name: every_callsign_at("3100123456"),
+        sockaddr: read(&short(ROSE0, NULL)),
+        state: State::Listening { backlog },
+    };
+    assert_eq!(decide(&mut socket, listen(5)), Decision::HoldAndListen(held.clone()));
     assert_eq!(int(&mut socket, SOL_SOCKET, SO_ACCEPTCONN), done(&[0, 0, 0, 0]));
+    socket.bound(held);
+    assert_eq!(int(&mut socket, SOL_SOCKET, SO_ACCEPTCONN), done(&[1, 0, 0, 0]));
+    assert_eq!(decide(&mut socket, connect(short(FAR, G4KLX))), refused(Errno::ISCONN));
+}
+
+#[test]
+fn a_call_to_a_null_callsign_listener_makes_a_socket_named_by_the_callsign_called() {
+    let mut listener = Seqpacket::new();
+    decide(&mut listener, bind(short(ROSE0, NULL)));
+    let Decision::HoldAndListen(held) = decide(&mut listener, listen(5)) else {
+        panic!("listen held no name");
+    };
+    listener.bound(held);
+    let Answer { mut socket, caller, .. } = answered(&listener, 0);
+    assert_eq!(caller, callers_name());
+    assert_eq!(decide(&mut socket, Call::GetSockName), done(&own_name()));
+    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&callers_name()));
 }
 
 #[test]
@@ -583,10 +618,17 @@ fn bind_after_listening_unbound_with_digipeaters_holds_the_name_and_hears_nothin
 }
 
 #[test]
-fn bind_after_listening_unbound_with_the_null_callsign_is_eaddrnotavail() {
+fn bind_after_listening_unbound_with_the_null_callsign_holds_its_address_alone_and_listens() {
     let mut socket = Seqpacket::new();
     decide(&mut socket, listen(3));
-    assert_eq!(decide(&mut socket, bind(short(ROSE0, NULL))), refused(Errno::ADDRNOTAVAIL));
+    let octets = short(ROSE0, NULL);
+    let backlog = Backlog::new(3);
+    let held = Hold {
+        name: every_callsign_at("3100123456"),
+        sockaddr: read(&octets),
+        state: State::Listening { backlog },
+    };
+    assert_eq!(decide(&mut socket, bind(octets)), Decision::HoldAndListen(held));
 }
 
 #[test]

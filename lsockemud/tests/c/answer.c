@@ -38,7 +38,7 @@ static int ax25_listener(int netrom)
 	return fd;
 }
 
-static int rose_listener(void)
+static int rose_listener(int every_callsign)
 {
 	struct sockaddr_rose local = {
 		.srose_family = AF_ROSE,
@@ -46,7 +46,10 @@ static int rose_listener(void)
 	};
 	int fd;
 
-	encode(&local.srose_call, "KZ2X", 7);
+	if (every_callsign)
+		encode(&local.srose_call, "", 0);
+	else
+		encode(&local.srose_call, "KZ2X", 7);
 	fd = checked("socket", socket(AF_ROSE, SOCK_SEQPACKET, 0));
 	checked("bind", bind(fd, (const struct sockaddr *)&local, sizeof local));
 	return fd;
@@ -55,7 +58,8 @@ static int rose_listener(void)
 int main(int argc, char **argv)
 {
 	const char *family = argc == 2 ? argv[1] : "ax25";
-	int rose = strcmp(family, "rose") == 0;
+	int every_callsign = strcmp(family, "rose-any") == 0;
+	int rose = every_callsign || strcmp(family, "rose") == 0;
 	union {
 		struct full_sockaddr_ax25 ax25;
 		struct full_sockaddr_rose rose;
@@ -68,7 +72,7 @@ int main(int argc, char **argv)
 	int call;
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
-	fd = rose ? rose_listener() : ax25_listener(strcmp(family, "netrom") == 0);
+	fd = rose ? rose_listener(every_callsign) : ax25_listener(strcmp(family, "netrom") == 0);
 	checked("listen", listen(fd, 1));
 	printf("listening\n");
 	memset(&caller, 0, sizeof caller);
@@ -77,6 +81,12 @@ int main(int argc, char **argv)
 		rose_address_of("caller", &caller.rose, length);
 	else
 		address_of("caller", &caller.ax25, length);
+	if (every_callsign) {
+		length = sizeof caller;
+		memset(&caller, 0, sizeof caller);
+		checked("getsockname", getsockname(call, (struct sockaddr *)&caller, &length));
+		rose_address_of("called", &caller.rose, length);
+	}
 	checked("write", write(call, greeting, sizeof greeting - 1));
 	got = checked("read", read(call, line, sizeof line - 1));
 	line[got] = '\0';
