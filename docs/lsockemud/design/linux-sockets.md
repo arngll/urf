@@ -300,17 +300,22 @@ If the program closes the listening socket with calls still queued,
 the kernel closes the descriptors in the queue, lsockemud sees its
 ends closed, and the calls are disconnected.
 
-librax25's `accept` first asks lsockemud whether the socket listens,
-by the request that `getsockopt(SO_ACCEPTCONN)` makes, because a
-`recvmsg` on a connected socket would take a packet.  A socket that
-does not listen is `EINVAL`, and one that is not a sequenced-packet
-socket is `EOPNOTSUPP`, as the kernel answered.  `accept` then
-receives one message with the real `recvmsg`, so the wait, `EAGAIN` on
-a non-blocking socket and `EINTR` are the kernel's own.  The
-descriptor that comes with the message is the new socket, made
-close-on-exec and non-blocking as `accept4`'s flags ask, and the
-payload is the caller's address, copied out by the rule `getsockname`
-follows for a short buffer.
+librax25's `accept4` refuses a flag other than `SOCK_NONBLOCK` and
+`SOCK_CLOEXEC` with `EINVAL` before it looks at the socket, as the
+kernel did, and `accept` is `accept4` without flags.  A socket whose
+name says it is not a sequenced-packet socket is `EOPNOTSUPP`.
+`accept` then asks lsockemud whether the socket listens, by the
+request that `getsockopt(SO_ACCEPTCONN)` makes, because a `recvmsg` on
+a connected socket would take a packet; a socket that does not listen
+is `EINVAL`, as the kernel answered.  `accept` then receives one
+message with the real `recvmsg`, so the wait, `EAGAIN` on a
+non-blocking socket and `EINTR` are the kernel's own.  The descriptor
+that comes with the message is the new socket, received close-on-exec
+when `SOCK_CLOEXEC` is asked and made non-blocking when
+`SOCK_NONBLOCK` is, and a message that comes without one is `EPROTO`.
+The payload is the caller's address, copied out by the rule
+`getsockname` follows for a short buffer, or not at all when the
+program passes no address.
 
 lsockemud knows how many calls wait to be accepted without being told
 of each `accept`.  The kernel reports how much of what lsockemud sent
@@ -357,7 +362,7 @@ or makes the real call, and nothing else.
 | `bind`, `listen`, `getsockname`, `getpeername`, `shutdown` | Forwarded |
 | `setsockopt`, `getsockopt` | Forwarded, except at `SOL_SOCKET`, where only the five options above are |
 | `connect` | Forwarded; fills the socket first when it is non-blocking |
-| `accept`, `accept4` | Reads the next accepted socket from the listening socket |
+| `accept`, `accept4` | Asks lsockemud whether the socket listens, then reads the next accepted socket from it with the real `recvmsg` |
 | `sendto`, `sendmsg`, `sendmmsg` | Forwarded when they name an address; otherwise the real call |
 | `recvfrom`, `__recvfrom_chk`, `recvmsg`, `recvmmsg` | The real call, then the addresses from what came beside the data, or from lsockemud on a connected socket |
 | `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction, and on a packet socket for none: there `TIOCINQ` is the length of the next frame waiting and any other request the real call; an interface request the kernel refuses with `ENODEV` is asked of lsockemud, on a socket of any family |
@@ -772,6 +777,10 @@ family, and is the same code for each.
   listened for itself, to carry IP.
 * A `read` on a listening socket takes the message `accept` would have
   taken, where the kernel returned `ENOTCONN`.
+* `accept` on a connected AX.25 datagram or raw socket is
+  `EOPNOTSUPP`, which librax25 answers from the socket's name alone,
+  where the kernel first found the socket connected and returned
+  `EINVAL`.
 * `connect` on a listening socket fails with `EISCONN`, as it does on
   a listening TCP socket, where the kernel's `connect` stopped
   listening and placed the call.

@@ -60,6 +60,18 @@ pub(crate) fn listen(fd: c_int, backlog: c_int) -> c_int {
     unsafe { libc::syscall(libc::SYS_listen, c_long::from(fd), c_long::from(backlog)) as c_int }
 }
 
+pub(crate) unsafe fn accept4(
+    fd: c_int,
+    address: *mut sockaddr,
+    length: *mut socklen_t,
+    flags: c_int,
+) -> c_int {
+    unsafe {
+        libc::syscall(libc::SYS_accept4, c_long::from(fd), address, length, c_long::from(flags))
+            as c_int
+    }
+}
+
 pub(crate) unsafe fn getsockname(
     fd: c_int,
     address: *mut sockaddr,

@@ -2,6 +2,7 @@
 
 #![cfg(not(test))]
 
+mod accept;
 mod errno;
 mod file;
 mod interface;
