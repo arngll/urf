@@ -58,12 +58,14 @@ struct Heard {
     info: Option<Vec<u8>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct Filter {
-    information: bool,
-    unproto: bool,
-    supervisory: bool,
-    control: bool,
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    struct Filter: u8 {
+        const INFORMATION = 1;
+        const UNPROTO = 1 << 1;
+        const SUPERVISORY = 1 << 2;
+        const CONTROL = 1 << 3;
+    }
 }
 
 pub(crate) struct Session {
@@ -355,13 +357,13 @@ impl Session {
             let shown = match self.filter {
                 None => "N".to_owned(),
                 Some(filter) => [
-                    (filter.information, 'I'),
-                    (filter.unproto, 'U'),
-                    (filter.supervisory, 'S'),
-                    (filter.control, 'C'),
+                    (Filter::INFORMATION, 'I'),
+                    (Filter::UNPROTO, 'U'),
+                    (Filter::SUPERVISORY, 'S'),
+                    (Filter::CONTROL, 'C'),
                 ]
                 .iter()
-                .filter_map(|&(on, letter)| on.then_some(letter))
+                .filter_map(|&(flag, letter)| filter.contains(flag).then_some(letter))
                 .collect(),
             };
             return reply(channel, Code::Message, &shown);
@@ -370,12 +372,12 @@ impl Session {
         self.filter = if args.contains('N') {
             None
         } else {
-            Some(Filter {
-                information: args.contains('I'),
-                unproto: args.contains('U'),
-                supervisory: args.contains('S'),
-                control: args.contains('C'),
-            })
+            let mut filter = Filter::empty();
+            filter.set(Filter::INFORMATION, args.contains('I'));
+            filter.set(Filter::UNPROTO, args.contains('U'));
+            filter.set(Filter::SUPERVISORY, args.contains('S'));
+            filter.set(Filter::CONTROL, args.contains('C'));
+            Some(filter)
         };
         self.watch(channel)
     }
@@ -442,10 +444,10 @@ fn header(frame: &urf::types::ax25::Frame) -> String {
 impl Filter {
     fn admits(self, frame: &urf::types::ax25::Frame) -> bool {
         match frame.control {
-            ControlField::I { .. } => self.information,
-            ControlField::U { kind: UnnumberedKind::Ui, .. } => self.unproto,
-            ControlField::S { .. } => self.supervisory,
-            ControlField::U { .. } => self.control,
+            ControlField::I { .. } => self.contains(Self::INFORMATION),
+            ControlField::U { kind: UnnumberedKind::Ui, .. } => self.contains(Self::UNPROTO),
+            ControlField::S { .. } => self.contains(Self::SUPERVISORY),
+            ControlField::U { .. } => self.contains(Self::CONTROL),
         }
     }
 }

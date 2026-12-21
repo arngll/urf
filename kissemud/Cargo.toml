@@ -6,7 +6,11 @@ edition.workspace = true
 license.workspace = true
 description = "A TNC emulator: TNC2 command mode on a PTY, speaking packetd's session interface"
 
+[lints]
+workspace = true
+
 [dependencies]
+bitflags.workspace = true
 clap.workspace = true
 anyhow.workspace = true
 kdl.workspace = true

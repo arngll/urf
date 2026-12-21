@@ -255,16 +255,12 @@ impl Session {
             let said = format!("PACLEN {}\r\n", self.paclen);
             return vec![Action::Output(said.into_bytes()), prompt];
         }
-        match Paclen::try_from(args) {
-            Ok(paclen) => {
-                self.paclen = paclen;
-                vec![Action::Paclen(paclen), prompt]
-            }
-            Err(()) => {
-                let said = format!("?Bad PACLEN: {args}\r\n");
-                vec![Action::Output(said.into_bytes()), prompt]
-            }
-        }
+        let Ok(paclen) = Paclen::try_from(args) else {
+            let said = format!("?Bad PACLEN: {args}\r\n");
+            return vec![Action::Output(said.into_bytes()), prompt];
+        };
+        self.paclen = paclen;
+        vec![Action::Paclen(paclen), prompt]
     }
 
     fn cmd_unproto(&mut self, args: &str) -> String {
