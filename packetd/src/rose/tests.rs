@@ -2605,8 +2605,8 @@ fn a_data_packet_longer_than_paclen_with_no_m_reaches_the_session_whole_with_lon
 }
 
 #[test]
-fn a_switched_call_forwards_a_long_data_packet_unchanged() {
-    let (mut rose, l, r) = switching();
+fn a_switched_call_from_a_neighbor_with_long_data_packets_forwards_a_long_data_packet_unchanged() {
+    let (mut rose, l, r) = switching_between_with(&[Workaround::LongDataPackets]);
     let call = call_request(lci(7), "2080123456", "N7LEM");
     l.sends(&mut rose, &call);
     assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
@@ -3291,4 +3291,89 @@ fn a_call_over_a_link_not_yet_heard_from_is_held_to_one_frame_unless_the_neighbo
         largest_packet: 32_639,
     });
     assert_eq!(told(&mut reader).last(), Some(&up));
+}
+
+fn switched_and_accepted(options: &[Workaround]) -> (super::Rose, Neighbor, Neighbor) {
+    let (mut rose, l, r) = switching_between_with(options);
+    l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = l.heard();
+    (rose, l, r)
+}
+
+fn reset_both_ways_for_254_octets_from_l() -> (super::Rose, Neighbor, Neighbor) {
+    let (mut rose, l, r) = switched_and_accepted(&[]);
+    l.sends(&mut rose, &on(lci(7), data_of(0, false, counted(254))));
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x1B, 0x05, 0x27]]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x03, 0x27]]);
+    (rose, l, r)
+}
+
+#[test]
+fn a_switched_call_is_reset_both_ways_for_a_data_packet_longer_than_the_paclen_in_force() {
+    let _ = reset_both_ways_for_254_octets_from_l();
+}
+
+#[test]
+fn a_switched_call_holds_the_confirmations_of_its_own_reset_and_drops_data_until_both_come() {
+    let (mut rose, l, r) = reset_both_ways_for_254_octets_from_l();
+    l.sends(&mut rose, &on(lci(7), PacketBody::ResetConfirmation));
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+    l.sends(&mut rose, &on(lci(7), data_of(0, false, counted(10))));
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new(), "the far half is not yet reset");
+    r.sends(&mut rose, &on(lci(1), PacketBody::ResetConfirmation));
+    assert_eq!(l.heard_octets(), Vec::<Vec<u8>>::new());
+    let after = on(lci(7), data_of(0, false, counted(10)));
+    l.sends(&mut rose, &after);
+    assert_eq!(r.heard(), vec![switched(&after, lci(1))]);
+}
+
+#[test]
+fn a_reset_crossing_the_switchs_own_completes_that_half_and_goes_no_further() {
+    let (mut rose, l, r) = reset_both_ways_for_254_octets_from_l();
+    let crossing = PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 };
+    l.sends(&mut rose, &on(lci(7), crossing.clone()));
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+    assert_eq!(l.heard_octets(), Vec::<Vec<u8>>::new());
+    r.sends(&mut rose, &on(lci(1), PacketBody::ResetConfirmation));
+    let after = on(lci(1), data_of(0, false, counted(10)));
+    r.sends(&mut rose, &after);
+    assert_eq!(l.heard(), vec![switched(&after, lci(7))]);
+}
+
+#[test]
+fn a_reset_from_one_half_while_the_other_is_being_reset_is_confirmed_by_the_switch() {
+    let (mut rose, l, r) = reset_both_ways_for_254_octets_from_l();
+    r.sends(&mut rose, &on(lci(1), PacketBody::ResetConfirmation));
+    let reset = PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 };
+    r.sends(&mut rose, &on(lci(1), reset));
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1F]]);
+    assert_eq!(l.heard_octets(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_packet_of_an_unidentifiable_type_on_an_accepted_switched_call_resets_both_halves() {
+    let (mut rose, l, r) = switched_and_accepted(&[]);
+    l.sends_octets(&mut rose, &[0x10, 0x07, 0x07]);
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x1B, 0x05, 0x21]]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x03, 0x21]]);
+}
+
+#[test]
+fn a_data_packet_with_the_d_bit_on_an_accepted_switched_call_resets_both_halves_as_incompatible() {
+    let (mut rose, l, r) = switched_and_accepted(&[]);
+    l.sends_octets(&mut rose, &[0x50, 0x07, 0x00, 0x41]);
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x1B, 0x11, 0x28]]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x11, 0x28]]);
+}
+
+#[test]
+fn a_reset_one_half_sends_still_crosses_a_switched_call_the_switch_is_not_resetting() {
+    let (mut rose, l, r) = switched_and_accepted(&[]);
+    let reset = PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 };
+    l.sends(&mut rose, &on(lci(7), reset.clone()));
+    assert_eq!(r.heard(), vec![on(lci(1), reset)]);
+    r.sends(&mut rose, &on(lci(1), PacketBody::ResetConfirmation));
+    assert_eq!(l.heard(), vec![on(lci(7), PacketBody::ResetConfirmation)]);
 }
