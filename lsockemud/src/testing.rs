@@ -34,6 +34,12 @@ pub(crate) fn sockaddr_ax25(call: [u8; 7], count: i32, slots: &[[u8; 7]]) -> Vec
     octets
 }
 
+pub(crate) fn sockaddr_netrom(call: [u8; 7], count: i32, slots: &[[u8; 7]]) -> Vec<u8> {
+    let mut octets = sockaddr_ax25(call, count, slots);
+    octets[0] = 0x06;
+    octets
+}
+
 pub(crate) fn interfaces() -> Interfaces {
     Interfaces::new(Config::parse(CONFIG).unwrap().interfaces)
 }
