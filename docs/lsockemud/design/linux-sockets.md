@@ -210,7 +210,13 @@ could otherwise point it at a daemon of their own, which would answer
 for every socket it opens.  The file's owner, group and mode
 are the access control: a process that can connect can use every
 callsign lsockemud's configuration allows, as a process on a machine
-with the kernel's implementation could.  lsockemud reads the peer's
+with the kernel's implementation could.  lsockemud sets no mode on the
+socket: it has the mode lsockemud's umask leaves, in a directory the
+operator provides, and the operator decides who may connect with the
+umask and the directory's owner, group and mode, as systemd's
+`RuntimeDirectory`, `RuntimeDirectoryMode` and `UMask` set them, and
+as the README shows.  lsockemud does not choose a mode or a group for
+the operator.  lsockemud reads the peer's
 user id from each connection (`SO_PEERCRED`) for the two decisions
 below that depend on it.
 

@@ -71,6 +71,27 @@ lsockemud: a process that can connect to it can bind any address the
 configuration allows, as any process could with the kernel's
 implementation.
 
+lsockemud sets no mode on the socket.  It is created with the mode the
+umask lsockemud runs with leaves, in a directory the operator provides,
+so whoever starts lsockemud decides who may connect: by the umask, and
+by the owner, group and mode of the directory.  Under systemd, a unit
+can make the directory, give it to a group of users allowed to use
+lsockemud, and set the umask:
+
+```ini
+[Service]
+User=lsockemud
+Group=ax25
+RuntimeDirectory=lsockemud
+RuntimeDirectoryMode=0750
+UMask=0007
+ExecStart=/usr/bin/lsockemud /etc/lsockemud.kdl
+```
+
+Here the socket is `/run/lsockemud/lsockemud.sock` with mode 0770, and
+only members of the group `ax25` can reach it.  Started another way,
+lsockemud gets the umask of whatever starts it.
+
 Each `interface` is one the kernel would have had, under the name that
 programs and the operator's `axports`, `nrports` and `rsports` know it
 by, with the address that was its hardware address.  An `ax25`
