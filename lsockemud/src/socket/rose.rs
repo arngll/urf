@@ -486,7 +486,7 @@ impl Seqpacket {
         if let Binding::Bound(bound) = &mut self.binding
             && let Stage::Ringing { peer } = &bound.stage
         {
-            let settings = self.options.settings().map_err(|_| Errno::INVAL)?;
+            let Ok(settings) = self.options.settings() else { return Err(Errno::INVAL) };
             bound.stage = Stage::Answering { peer: peer.clone(), settings };
         }
         Ok(Decision::Reply(done(Vec::new())))

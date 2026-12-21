@@ -405,7 +405,7 @@ impl Seqpacket {
         if let Restart::Answered(decision) = state.restart(Errno::INPROGRESS) {
             return Ok(decision);
         }
-        let peer = Peer::called(&given.sockaddr()?, *iamdigi)?;
+        let peer = given.sockaddr().and_then(|sockaddr| Peer::called(&sockaddr, *iamdigi))?;
         let place = place(&peer, *address, port, self.pid, options)?;
         Ok(state.connecting(peer, place, mode))
     }

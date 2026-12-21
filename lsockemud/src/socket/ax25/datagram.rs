@@ -87,10 +87,7 @@ impl Datagram {
         interfaces: &Interfaces,
     ) -> Decision {
         let answered = match call {
-            Call::Bind { address } => {
-                let hold = self.block.hold(&address, association, interfaces);
-                return hold.map_or_else(|errno| Decision::Reply(failed(errno)), Decision::Hold);
-            }
+            Call::Bind { address } => return self.bind(&address, association, interfaces),
             Call::SendTo { flags, address, payload } => {
                 return self.send_to(flags, &address, payload);
             }
@@ -138,6 +135,18 @@ impl Datagram {
         }
         let address = ax25::datagram_source(packet.source, packet.command, &packet.via);
         Some(Delivery { datagram: self.received(packet), address })
+    }
+
+    fn bind(
+        &self,
+        octets: &[u8],
+        association: Option<station::Id>,
+        interfaces: &Interfaces,
+    ) -> Decision {
+        match self.block.hold(octets, association, interfaces) {
+            Ok(hold) => Decision::Hold(hold),
+            Err(errno) => Decision::Reply(failed(errno)),
+        }
     }
 
     fn ioctl(

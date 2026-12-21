@@ -320,7 +320,7 @@ impl Seqpacket {
             Binding::Bound(bound) => bound,
             Binding::Unbound(_) => bind_first_interface(association, interfaces)?,
         };
-        let options = self.options.settings().map_err(|_| Errno::INVAL)?;
+        let Ok(options) = self.options.settings() else { return Err(Errno::INVAL) };
         let dial = Dial { destination: Called::Node(called), ssid: None, through: None, options };
         let place = Place { from: Name::at(bound.user, interfaces), dial };
         let decision = bound.state.connecting(called, place, mode);
