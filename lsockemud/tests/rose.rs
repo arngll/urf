@@ -51,12 +51,16 @@ fn a_600_octet_write_on_a_rose_socket_reaches_the_far_station_as_one_message_in_
 #[ignore = "builds libax25: tools/interop.sh"]
 fn a_600_octet_write_through_a_neighbor_with_message_per_packet_reaches_the_far_station_as_one_data_packet()
  {
-    let near = support::Lsockemud::rose();
-    let far = support::far_rose_node(&near);
+    let near = support::Lsockemud::rose_unrouted();
+    let far = support::far_rose_node_unrouted(&near);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        support::neighbor_added(&near.packetd, "KZ2Y", &[], &[Workaround::MessagePerPacket]).await;
-        support::neighbor_added(&far, "KZ2X", &[], &[Workaround::LongDataPackets]).await;
+        let far_options = [Workaround::SegmentUnnegotiated, Workaround::LongDataPackets];
+        support::neighbor_added(&far, "KZ2X", &[], &far_options).await;
+        let near_options = [Workaround::SegmentUnnegotiated, Workaround::MessagePerPacket];
+        support::neighbor_added(&near.packetd, "KZ2Y", &[], &near_options).await;
+        support::rose_route_added(&far, NEAR_X121, "KZ2X").await;
+        support::rose_route_added(&near.packetd, FAR_X121, "KZ2Y").await;
         write_600_octets(&near, &far, 1).await;
     });
 }

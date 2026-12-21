@@ -107,6 +107,17 @@ impl Lsockemud {
         Self::rose_with("")
     }
 
+    pub fn rose_unrouted() -> Self {
+        let user = format!("user {} \"{ROSE_USER}\"\n", rustix::process::getuid().as_raw());
+        let started = Self::start_as(
+            |station| RoseNode::unrouted(station, NEAR_X121),
+            &format!("{ROSE_INTERFACE}{user}"),
+        );
+        std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
+        std::fs::write(started.libax25.join("etc/ax25/rsports"), RSPORTS).unwrap();
+        started
+    }
+
     fn rose_with(users: &str) -> Self {
         let node = RoseNode { address: NEAR_X121, neighbor: "KZ2Y", neighbor_address: FAR_X121 };
         let started =
@@ -463,6 +474,22 @@ pub fn far_rose_node(near: &Lsockemud) -> Packetd {
     Packetd::start(&near.bins, &near.dir, "kz2y", &station)
 }
 
+pub fn far_rose_node_unrouted(near: &Lsockemud) -> Packetd {
+    let station = RoseNode::unrouted(Station::new("KZ2Y", &near.ether.at), FAR_X121);
+    Packetd::start(&near.bins, &near.dir, "kz2y", &station.port("vhf", "2m"))
+}
+
+pub async fn rose_route_added(at: &Packetd, address: &str, neighbor: &str) {
+    let client = client(&at.sessions.url()).await;
+    let route = rose::Route {
+        prefix: x121(address),
+        digits: urf::wire::Bounded::new(10).unwrap(),
+        neighbor: id(neighbor),
+        port: port::Name::parse("vhf").unwrap(),
+    };
+    client.route_add(route).await.unwrap_or_else(|why| panic!("{address} via {neighbor}: {why}"));
+}
+
 struct RoseNode<'a> {
     address: &'a str,
     neighbor: &'a str,
@@ -474,6 +501,10 @@ impl RoseNode<'_> {
         let Self { address, neighbor, neighbor_address } = self;
         let route = format!("route \"{neighbor_address}\" via=\"{neighbor}\" port=\"vhf\"");
         station.block("rose {\n    max-calls 50\n}\n").rose(address, &route)
+    }
+
+    fn unrouted(station: Station, address: &str) -> Station {
+        station.block("rose {\n    max-calls 50\n}\n").rose(address, "")
     }
 }
 

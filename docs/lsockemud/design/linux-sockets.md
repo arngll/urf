@@ -1816,10 +1816,11 @@ that call is up, `cat`, started with librax25 preloaded, reads
 near station's one route, its neighbor numbered 1, and the call's socket
 naming that neighbor. A program of ours writes 600 octets in one
 `write`, and the far station reads one packet of 600 octets, which its
-circuit counts as three DATA packets received.  With
-`message-per-packet` given to the near packetd's neighbor and
-`long-data-packets` to the far packetd's, the same write is one DATA
-packet.  `call` cannot show either, since it writes a ROSE socket 128
+circuit counts as three DATA packets received.  When the near
+packetd's neighbor has `segment-unnegotiated` and `message-per-packet`,
+and the far packetd's has `segment-unnegotiated` and
+`long-data-packets`, each given before the route that names it, the
+same write is one DATA packet.  `call` cannot show either, since it writes a ROSE socket 128
 octets at a time.  The same program reads, after the far station
 clears its call with a cause, `ENOTCONN`, the cause and diagnostic
 from `SIOCRSGCAUSE`, `ENOTCONN` from `getpeername` and `EPIPE` from a
