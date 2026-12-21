@@ -2,10 +2,13 @@
 
 use std::process::{Command, Output};
 
+use testkit::packetd::{Packetd, Station};
 use testkit::wait::polled;
+use tokio::time::timeout;
+use urf::types::station;
 
 mod support;
-use support::PATIENCE;
+use support::{Listener, PATIENCE};
 
 fn ran(near: &support::Lsockemud, program: &str) -> Output {
     ran_with(near, program, &[])
@@ -169,4 +172,56 @@ fn a_program_that_calls_daemon_start_binds_an_ax25_socket_through_librax25_in_th
          getsockname: KZ2X-1 via KZ2X-1 (72 octets)\n\
          close=0\n"
     );
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn read_proc_ax25_and_find_link_read_a_circuit_through_a_digipeater_and_a_listener() {
+    let near = support::Lsockemud::start();
+    let far = Packetd::start(
+        &near.bins,
+        &near.dir,
+        "kz2y",
+        &Station::new("KZ2Y", &near.ether.at).port("vhf", "2m"),
+    );
+    let digipeater =
+        Station::new("KZ2Z", &near.ether.at).port("vhf", "2m").digipeat("vhf", "RELAY");
+    let _digipeater = Packetd::start(&near.bins, &near.dir, "kz2z", &digipeater);
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let echoed = runtime.block_on(async {
+        let echo = Listener::ax25(&far.sessions.url(), "KZ2Y").await;
+        tokio::spawn(echo.echo())
+    });
+    let output = ran(&near, "proc_ax25");
+    let common =
+        "t1timer=0 t1=16 t2timer=0 t2=3 t3timer=0 t3=768 idletimer=0 idle=0 n2count=0 n2=10";
+    let circuit = format!(
+        "magic=circuit dev=ax0 src_addr=KZ2X-1 dest_addr=KZ2Y-0 ndigi=1 digi_addr[0]=RELAY-0 \
+         st=3 vs=0 vr=0 va=0 {common} rtt=5 window=7 paclen=256 sndq=0 rcvq=0 inode=0"
+    );
+    let listener = format!(
+        "magic=listener dev=ax0 src_addr=KZ2X-1 dest_addr=* ndigi=0 st=0 vs=0 vr=0 va=0 \
+         {common} rtt=5 window=2 paclen=256 sndq=0 rcvq=0 inode=0"
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!(
+            "/proc/net/ax25 magic=circuit ax0 KZ2X-1 KZ2Y-0,RELAY-0 3 0 0 0 0 10 0 3 0 300 0 0 0 \
+             10 5 7 256 0 0 0\n\
+             /proc/net/ax25 magic=listener ax0 KZ2X-1 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 \
+             0 0 0\n\
+             read_proc_ax25 {listener}\n\
+             read_proc_ax25 {circuit}\n\
+             find_link(KZ2X-1, KZ2Y-0, ax0) {circuit}\n\
+             find_link(KZ2X-1, KZ2Z-0, ax0)=(null)\n"
+        )
+    );
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+    let far_end = runtime
+        .block_on(async { timeout(PATIENCE, echoed).await })
+        .expect("the circuit closes")
+        .unwrap();
+    assert_eq!(far_end.caller.remote, station::Id::try_from("KZ2X-1").unwrap());
+    assert_eq!(far_end.heard, Vec::<bytes::Bytes>::new());
 }
