@@ -289,6 +289,13 @@ mod tests {
         }
     }
 
+    fn interlocked(running: Running) -> Interlock {
+        match running {
+            Running::Interlocked { then, .. } => then,
+            other => panic!("not interlocked: {other:?}"),
+        }
+    }
+
     #[test]
     fn an_empty_script_is_done_at_once() {
         assert_eq!(started(&[]), (vec![], Running::Done(ScriptFlags::default())));
@@ -488,11 +495,14 @@ mod tests {
         assert!(
             matches!(running, Running::Interlocked { port, .. } if port == urf::types::port::Num::new(2).unwrap())
         );
-        let (sends, running) = ready(running).free();
+        let (sends, running) = interlocked(running).found(Port::Free);
         assert_eq!(sends, [b"C W1AW\r".to_vec()]);
         assert!(matches!(running, Running::AwaitingLine(_)));
 
         let (_, running) = started(&["C RELAY", "INTERLOCK 2", "C W1AW"]);
-        assert_eq!(ready(running).busy(), Running::Failed("Interlocked port is busy".into()));
+        assert_eq!(
+            interlocked(running).found(Port::Busy),
+            (vec![], Running::Failed("Interlocked port is busy".into()))
+        );
     }
 }
