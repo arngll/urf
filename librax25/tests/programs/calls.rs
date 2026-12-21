@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::path::Path;
+use std::process::Command;
 use std::thread;
 use std::time::Instant;
 
@@ -15,7 +16,7 @@ use urf::wire::calls::Figures;
 use urf::wire::link::{Link, Medium};
 
 use crate::lsockemud::{Daemon, PATIENCE, PAUSE};
-use crate::program::{Linking, Program, Running};
+use crate::program::{FORTIFIED, Linking, Program, Running};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }"#;
 
@@ -334,7 +335,7 @@ fn a_program_not_linked_with_the_library_copies_a_line_on_the_connected_socket_a
 }
 
 #[test]
-fn the_far_end_disconnecting_is_end_of_file_and_a_later_write_epipe() {
+fn the_far_end_disconnecting_makes_a_read_enotconn_and_a_later_write_epipe() {
     let station = Station::start(Some(established()));
     let program = station.run(Linking::Linked, &[Path::new("far-end")]);
     until(|| station.recorder.connects().len() == 1);
@@ -342,11 +343,148 @@ fn the_far_end_disconnecting_is_end_of_file_and_a_later_write_epipe() {
     let expected = "socket: descriptor EDOM\n\
                     bind: 0 EDOM\n\
                     connect: 0 EDOM\n\
-                    read: 0 EDOM\n\
+                    read: -1 ENOTCONN\n\
                     write: -1 EPIPE\n\
                     close: 0 EDOM\n";
     assert_eq!(program.output(), expected);
     assert_eq!(station.recorder.written(0), Vec::<Bytes>::new());
+}
+
+pub const ENDED: &str = "socket: descriptor EDOM\n\
+                         bind: 0 EDOM\n\
+                         connect: 0 EDOM\n\
+                         read: 5 EDOM\n\
+                         \x20 | last\n\
+                         read: -1 ENOTCONN\n\
+                         recv: -1 ENOTCONN\n\
+                         recv(MSG_PEEK): -1 ENOTCONN\n\
+                         readv: -1 ENOTCONN\n\
+                         recvfrom: -1 ENOTCONN\n\
+                         recvmsg: -1 ENOTCONN\n\
+                         recvmmsg: -1 ENOTCONN\n\
+                         read: -1 ENOTCONN\n\
+                         close: 0 EDOM\n";
+
+fn ended(program: &Program) -> String {
+    let station = Station::start(Some(established()));
+    let running = program.start(station.lsockemud.path(), &[Path::new("ended")]);
+    until(|| station.recorder.connects().len() == 1);
+    station.recorder.send_on(0, Bytes::from_static(b"last\r"));
+    station.recorder.close(0);
+    running.output()
+}
+
+#[test]
+fn once_the_far_end_disconnects_each_receive_reads_what_came_first_and_then_enotconn() {
+    assert_eq!(ended(&Program::build("calls.c", Linking::Linked)), ENDED);
+}
+
+#[test]
+fn once_the_far_end_disconnects_each_receive_preloaded_is_enotconn() {
+    assert_eq!(ended(&Program::build("calls.c", Linking::Preloaded)), ENDED);
+}
+
+#[test]
+fn once_the_far_end_disconnects_each_receive_linked_statically_is_enotconn() {
+    assert_eq!(ended(&Program::build("calls.c", Linking::Static)), ENDED);
+}
+
+#[test]
+fn once_the_far_end_disconnects_each_fortified_receive_is_enotconn() {
+    assert_eq!(ended(&Program::build_with("calls.c", Linking::Linked, &FORTIFIED)), ENDED);
+}
+
+#[test]
+fn once_the_far_end_disconnects_each_fortified_receive_preloaded_is_enotconn() {
+    assert_eq!(ended(&Program::build_with("calls.c", Linking::Preloaded, &FORTIFIED)), ENDED);
+}
+
+#[test]
+fn once_the_far_end_disconnects_each_fortified_receive_linked_statically_is_enotconn() {
+    assert_eq!(ended(&Program::build_with("calls.c", Linking::Static, &FORTIFIED)), ENDED);
+}
+
+#[test]
+fn a_fortified_read_or_recv_whose_length_is_not_constant_calls_the_checking_forms() {
+    let program = Program::build_with("calls.c", Linking::Linked, &FORTIFIED);
+    let nm = Command::new("nm")
+        .args(["--undefined-only", "--just-symbols"])
+        .arg(program.executable())
+        .env("LC_ALL", "C")
+        .output()
+        .expect("nm runs");
+    let symbols = String::from_utf8(nm.stdout).unwrap();
+    let receives: Vec<&str> = symbols
+        .lines()
+        .filter(|symbol| symbol.contains("read") || symbol.contains("recv"))
+        .collect();
+    let expected = ["__read_chk", "__recv_chk", "read", "readv", "recvfrom", "recvmmsg", "recvmsg"];
+    assert_eq!(receives, expected);
+}
+
+fn overflowing(mode: &str) -> String {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("lsockemud.sock");
+    let program = Program::build_with("calls.c", Linking::Linked, &FORTIFIED);
+    program.start(&missing, &[Path::new(mode)]).aborted()
+}
+
+#[test]
+fn a_fortified_read_longer_than_its_buffer_ends_the_program_as_the_c_library_does() {
+    assert_eq!(overflowing("read-overflow"), "*** buffer overflow detected ***: terminated\n");
+}
+
+#[test]
+fn a_fortified_recv_longer_than_its_buffer_ends_the_program_as_the_c_library_does() {
+    assert_eq!(overflowing("recv-overflow"), "*** buffer overflow detected ***: terminated\n");
+}
+
+const ROUNDS: usize = 50;
+
+#[test]
+fn a_program_reading_while_the_far_end_disconnects_never_reads_0() {
+    let station = Station::start(Some(established()));
+    let rounds = ROUNDS.to_string();
+    let arguments = [Path::new("read-until-ended"), Path::new(&rounds)];
+    let program = station.run(Linking::Linked, &arguments);
+    for round in 0..ROUNDS {
+        until(|| station.recorder.connects().len() == round + 1);
+        for _ in 0..3 {
+            station.recorder.send_on(round, Bytes::from_static(b"data\r"));
+        }
+        station.recorder.close(round);
+    }
+    assert_eq!(program.output(), "packets: 150 zeros: 0 ENOTCONN: 50\n");
+}
+
+#[test]
+fn a_read_of_nothing_once_lsockemud_has_stopped_is_enotconn() {
+    let mut station = Station::start(Some(established()));
+    let program = station.run(Linking::Linked, &[Path::new("lsockemud-stopped")]);
+    until(|| station.recorder.connects().len() == 1);
+    station.lsockemud.stop();
+    let expected = "socket: descriptor EDOM\n\
+                    bind: 0 EDOM\n\
+                    connect: 0 EDOM\n\
+                    read: -1 ENOTCONN\n\
+                    close: 0 EDOM\n";
+    assert_eq!(program.output(), expected);
+}
+
+#[test]
+fn an_empty_packet_on_a_connected_socket_reads_as_0() {
+    let station = Station::start(Some(established()));
+    let program = station.run(Linking::Linked, &[Path::new("empty-packet")]);
+    until(|| station.recorder.connects().len() == 1);
+    station.recorder.send_on(0, Bytes::new());
+    until(|| station.recorder.written(0) == [Bytes::from_static(b"got\r")]);
+    let expected = "socket: descriptor EDOM\n\
+                    bind: 0 EDOM\n\
+                    connect: 0 EDOM\n\
+                    read: 0 EDOM\n\
+                    write: 4 EDOM\n\
+                    close: 0 EDOM\n";
+    assert_eq!(program.output(), expected);
 }
 
 const TIMERS_AND_RETRIES: &str = "  n2 10 n2count 0\n\

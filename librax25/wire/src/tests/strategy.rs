@@ -71,6 +71,7 @@ pub(crate) fn any_request() -> impl Strategy<Value = Request> {
         bytes().prop_map(|path| Request::Open { path }),
         (any::<u64>(), bytes())
             .prop_map(|(request, argument)| Request::Interface { request, argument }),
+        any::<bool>().prop_map(|peeked| Request::EmptyRead { peeked }),
         any_fixed_call().prop_map(Request::Call),
         any_carrying_call().prop_map(Request::Call),
     ]

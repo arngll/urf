@@ -280,6 +280,30 @@ fn a_server_linked_statically_hands_an_accepted_socket_to_a_program_not_linked_w
     handed_off(Linking::Static);
 }
 
+#[test]
+fn a_program_not_linked_with_the_library_reads_end_of_file_once_the_caller_disconnects() {
+    let station = Station::start(Some(established()));
+    let copier = Program::build("copy_to_end.c", Linking::Without);
+    let arguments = [Path::new("answer-handed-off"), copier.executable()];
+    let mut program = station.run(Linking::Linked, &arguments);
+    rung(&station, &mut program);
+    station.recorder.send_on(0, Bytes::from_static(b"ping\r"));
+    until(|| station.recorder.written(0) == [Bytes::from_static(b"ping\r")]);
+    station.recorder.close(0);
+    let expected = format!(
+        "{LISTENING}\
+         poll: 1 EDOM\n\
+         \x20 revents: POLLIN\n\
+         accept: descriptor EDOM\n\
+         close: 0 EDOM\n\
+         waitpid: 1 EDOM\n\
+         \x20 exit: 0\n\
+         close: 0 EDOM\n"
+    );
+    assert_eq!(program.output(), expected);
+    assert_eq!(station.recorder.answers(), vec![answered_as_text()]);
+}
+
 fn forked(linking: Linking) {
     let station = Station::start(Some(established()));
     let mut program = station.run(linking, &[Path::new("answer-forked")]);

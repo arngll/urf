@@ -24,7 +24,7 @@ fn a_program_asks_its_circuit_what_waits_and_how_much_room_and_another_socket_ki
                     socket: descriptor EDOM\n\
                     ioctl(SIOCAX25CTLCON, AX25_KILL): 0 EDOM\n\
                     read: 8 EDOM\n\
-                    read: 0 EDOM\n";
+                    read: -1 ENOTCONN\n";
     assert_eq!(program.output(), expected);
     until(|| station.recorder.disconnects(0) == 1);
 }

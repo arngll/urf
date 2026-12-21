@@ -344,6 +344,15 @@ async fn the_far_end_disconnecting_gives_end_of_file() {
 }
 
 #[tokio::test]
+async fn an_empty_read_on_a_connected_socket_is_an_empty_packet_and_once_it_has_ended_enotconn() {
+    let (lsockemud, recorder, socket) = on_a_netrom_circuit().await;
+    assert_eq!(lsockemud.empty_read(&socket, false).await, done(&[]));
+    recorder.close(0);
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.empty_read(&socket, false).await, failed(libc::ENOTCONN));
+}
+
+#[tokio::test]
 async fn the_programs_close_disconnects_the_circuit_and_releases_the_name() {
     let (lsockemud, recorder, socket) = on_a_netrom_circuit().await;
     let mut live = lsockemud.table.live();

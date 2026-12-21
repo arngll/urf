@@ -11,7 +11,7 @@ use urf::wire::link::{Link, Medium};
 use urf::wire::netrom::{Address, Caller, Established};
 
 use crate::answers::{LISTENING, hello_answered};
-use crate::calls::{Station, answered, until};
+use crate::calls::{ENDED, Station, answered, until};
 use crate::program::Linking;
 
 const NR0: &str = r#"interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }"#;
@@ -198,4 +198,23 @@ fn a_netrom_server_preloaded_accepts_a_call_and_learns_its_user_and_node() {
 #[test]
 fn a_netrom_server_linked_statically_accepts_a_call_and_learns_its_user_and_node() {
     server(Linking::Static);
+}
+
+fn ended(linking: Linking) -> String {
+    let station = station();
+    let program = station.run(linking, &[Path::new("netrom-ended")]);
+    until(|| station.recorder.netrom_connects().len() == 1);
+    station.recorder.send_on(0, Bytes::from_static(b"last\r"));
+    station.recorder.close(0);
+    program.output()
+}
+
+#[test]
+fn once_the_far_node_disconnects_each_receive_reads_what_came_first_and_then_enotconn() {
+    assert_eq!(ended(Linking::Linked), ENDED);
+}
+
+#[test]
+fn once_the_far_node_disconnects_each_receive_preloaded_is_enotconn() {
+    assert_eq!(ended(Linking::Preloaded), ENDED);
 }

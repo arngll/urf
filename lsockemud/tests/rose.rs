@@ -98,7 +98,7 @@ fn a_program_reads_the_cause_and_diagnostic_the_far_station_cleared_its_call_wit
         assert_eq!(
             String::from_utf8(output.stdout).unwrap(),
             "wrote: 6 octets\n\
-             read: end of file\n\
+             read: ENOTCONN\n\
              cause: 1 diagnostic: 48\n\
              getpeername: ENOTCONN\n\
              write: EPIPE\n"

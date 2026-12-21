@@ -51,6 +51,11 @@ impl Daemon {
         &self.path
     }
 
+    pub fn stop(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+    }
+
     fn wait_until_up(&mut self, name: &str) {
         let deadline = Instant::now() + PATIENCE;
         while !self.up(name) {

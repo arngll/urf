@@ -8,6 +8,7 @@ use urf::types::port;
 use urf::types::rose::Address;
 use urf::types::station::testing::id;
 use urf::wire::ax25::NeighborLinked;
+use urf::wire::calls;
 use urf::wire::link::{Link, Medium};
 use urf::wire::rose::{
     self as wire, Caller, Cause, Cleared, Established, Node, Path as Digipeaters, UserData,
@@ -15,7 +16,7 @@ use urf::wire::rose::{
 use urf::wire::station::Identity;
 
 use crate::answers::hello_answered;
-use crate::calls::{Station, until};
+use crate::calls::{ENDED, Station, until};
 use crate::program::Linking;
 
 const ROSE0: &str = r#"interface "rose0" { rose { address "3100123456"; }; }"#;
@@ -339,4 +340,26 @@ fn a_rose_server_with_rose_defer_preloaded_answers_a_call_with_siocrsaccept() {
 #[test]
 fn a_rose_server_with_rose_defer_linked_statically_answers_a_call_with_siocrsaccept() {
     deferred(Linking::Static);
+}
+
+fn ended(linking: Linking) -> String {
+    let daemon = serving();
+    daemon.recorder.rose_circuits_as(Some(circuit()));
+    let program = daemon.run(linking, &[Path::new("rose-ended")]);
+    until(|| daemon.recorder.rose_connects().len() == 1);
+    daemon.recorder.send_on(0, Bytes::from_static(b"last\r"));
+    let cause = Cause { cause: 0x01, diagnostic: 0x30 };
+    let cleared = Cleared { cause, local: false, failed_at: None };
+    daemon.recorder.ends_rose(0, calls::Cause::Protocol(cleared));
+    program.output()
+}
+
+#[test]
+fn once_the_far_end_clears_each_receive_reads_what_came_first_and_then_enotconn_at_once() {
+    assert_eq!(ended(Linking::Linked), ENDED);
+}
+
+#[test]
+fn once_the_far_end_clears_each_receive_preloaded_is_enotconn_at_once() {
+    assert_eq!(ended(Linking::Preloaded), ENDED);
 }

@@ -21,9 +21,12 @@ static void after_the_clear(int fd)
 	char packet[1024];
 	ssize_t got;
 
-	while ((got = checked("read", read(fd, packet, sizeof packet))) > 0)
+	while ((got = read(fd, packet, sizeof packet)) > 0)
 		printf("read: %zd octets\n", got);
-	printf("read: end of file\n");
+	if (got < 0)
+		printf("read: %s\n", strerrorname_np(errno));
+	else
+		printf("read: end of file\n");
 	checked("ioctl(SIOCRSGCAUSE)", ioctl(fd, SIOCRSGCAUSE, &cause));
 	printf("cause: %u diagnostic: %u\n", cause.cause, cause.diagnostic);
 	if (getpeername(fd, (struct sockaddr *)&peer, &length) < 0)

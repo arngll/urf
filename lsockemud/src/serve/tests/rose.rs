@@ -440,6 +440,35 @@ async fn the_far_end_clearing_gives_end_of_file() {
 }
 
 #[tokio::test]
+async fn an_empty_read_that_took_the_end_of_file_once_the_far_end_cleared_is_enotconn_and_another()
+{
+    let (lsockemud, recorder, socket) = on_a_rose_circuit().await;
+    recorder.close(0);
+    for _ in 0..3 {
+        assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+        assert_eq!(lsockemud.empty_read(&socket, false).await, failed(libc::ENOTCONN));
+        assert!(readable_within(&socket, Duration::ZERO).await);
+    }
+}
+
+#[tokio::test]
+async fn an_empty_read_that_only_peeked_once_the_far_end_cleared_is_enotconn_and_nothing_more() {
+    let (lsockemud, recorder, socket) = on_a_rose_circuit().await;
+    recorder.close(0);
+    assert!(readable_within(&socket, PATIENCE).await);
+    assert_eq!(lsockemud.empty_read(&socket, true).await, failed(libc::ENOTCONN));
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert!(!readable_within(&socket, HELD_OFF).await);
+}
+
+#[tokio::test]
+async fn an_empty_read_on_a_socket_holding_a_call_ringing_under_rose_defer_is_an_empty_packet() {
+    let (lsockemud, recorder) = recorded().await;
+    let accepted = accepted_on_rose0(&lsockemud, &recorder, 1).await;
+    assert_eq!(lsockemud.empty_read(&accepted, false).await, done(&[]));
+}
+
+#[tokio::test]
 async fn after_the_far_end_clears_siocrsgcause_reads_its_cause_until_the_program_closes_the_socket()
 {
     let (lsockemud, recorder, socket) = on_a_rose_circuit().await;

@@ -88,6 +88,12 @@ fn sendto_carries_the_flags_the_address_after_its_length_then_the_payload() {
 }
 
 #[test]
+fn empty_read_carries_whether_the_read_only_peeked() {
+    assert_wire(Request::EmptyRead { peeked: false }, &[1, 15, 0]);
+    assert_wire(Request::EmptyRead { peeked: true }, &[1, 15, 1]);
+}
+
+#[test]
 fn open_carries_the_path() {
     let request = Request::Open { path: b"/proc/net/nr_nodes".to_vec() };
     assert_wire(request, &[&[1, 13], &b"/proc/net/nr_nodes"[..]].concat());
@@ -133,7 +139,7 @@ fn another_version_is_refused_before_anything_else() {
 #[test]
 fn an_unknown_operation_is_refused() {
     assert_eq!(Request::read(&[1, 0]), Err(Error::Operation(0)));
-    assert_eq!(Request::read(&[1, 15, 0]), Err(Error::Operation(15)));
+    assert_eq!(Request::read(&[1, 16, 0]), Err(Error::Operation(16)));
     assert_eq!(Request::read(&[1, 0xff]), Err(Error::Operation(0xff)));
 }
 
@@ -150,9 +156,14 @@ fn nonblocking_is_zero_or_one() {
     assert_eq!(Request::read(&message), Err(Error::Bool(2)));
 }
 
+#[test]
+fn peeked_is_zero_or_one() {
+    assert_eq!(Request::read(&[1, 15, 2]), Err(Error::Bool(2)));
+}
+
 fn any_message() -> impl Strategy<Value = Vec<u8>> {
     let version = prop_oneof![Just(1u8), any::<u8>()];
-    (version, 0u8..16, vec(any::<u8>(), 0..48))
+    (version, 0u8..17, vec(any::<u8>(), 0..48))
         .prop_map(|(version, operation, rest)| [&[version, operation][..], &rest].concat())
 }
 

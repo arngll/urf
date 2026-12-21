@@ -9,6 +9,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/ioctl.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 
 #include "programs.h"
@@ -19,6 +20,10 @@
 	option_of(fd, "SOL_NETROM", SOL_NETROM, #option, option, value)
 #define ROSE_OPTION(fd, option, value) option_of(fd, "SOL_ROSE", SOL_ROSE, #option, option, value)
 #define REPEATED 0x80
+#define LINE 64
+
+static volatile size_t room = LINE - 1;
+static volatile size_t too_long = 2 * LINE;
 
 static int ax25_socket(void)
 {
@@ -298,6 +303,103 @@ static void far_end(void)
 	CALL("read", read(fd, line, sizeof line));
 	CALL("write", write(fd, "late\r", 5));
 	CALL("close", close(fd));
+}
+
+static void ended(int fd)
+{
+	char line[LINE];
+	size_t length = room;
+	ssize_t received = -1;
+	struct iovec data = { line, sizeof line };
+	struct msghdr message = { .msg_iov = &data, .msg_iovlen = 1 };
+	struct mmsghdr messages[1] = { { .msg_hdr = message } };
+
+	alarm(10);
+	CALL("read", received = read(fd, line, length));
+	line_of(line, received);
+	CALL("read", read(fd, line, length));
+	CALL("recv", recv(fd, line, length, 0));
+	CALL("recv(MSG_PEEK)", recv(fd, line, length, MSG_PEEK));
+	CALL("readv", readv(fd, &data, 1));
+	CALL("recvfrom", recvfrom(fd, line, sizeof line, 0, NULL, NULL));
+	CALL("recvmsg", recvmsg(fd, &message, 0));
+	CALL("recvmmsg", recvmmsg(fd, messages, 1, 0, NULL));
+	CALL("read", read(fd, line, length));
+	CALL("close", close(fd));
+}
+
+static void ax25_ended(void)
+{
+	int fd = bound();
+
+	connect_n0call(fd);
+	ended(fd);
+}
+
+static void read_until_ended(int rounds)
+{
+	long packets = 0, zeros = 0, ended = 0;
+	char line[LINE];
+
+	for (int round = 0; round < rounds; round++) {
+		int fd = socket(AF_AX25, SOCK_SEQPACKET, 0);
+		struct full_sockaddr_ax25 local = path("KZ2X", 7, "KZ2X", 1);
+		struct full_sockaddr_ax25 remote = path("N0CALL", 0, "G4KLX", 0);
+		ssize_t received;
+
+		if (bind(fd, (const struct sockaddr *)&local, sizeof local) < 0 ||
+		    connect(fd, (const struct sockaddr *)&remote, sizeof remote) < 0) {
+			printf("round %d: %s\n", round, strerrorname_np(errno));
+			return;
+		}
+		while ((received = read(fd, line, sizeof line)) >= 0) {
+			if (received == 0)
+				zeros++;
+			else
+				packets++;
+		}
+		if (errno == ENOTCONN)
+			ended++;
+		else
+			printf("round %d: read: %s\n", round, strerrorname_np(errno));
+		close(fd);
+	}
+	printf("packets: %ld zeros: %ld ENOTCONN: %ld\n", packets, zeros, ended);
+}
+
+static void lsockemud_stopped(void)
+{
+	int fd = bound();
+	char line[LINE];
+
+	connect_n0call(fd);
+	CALL("read", read(fd, line, sizeof line));
+	CALL("close", close(fd));
+}
+
+static void empty_packet(void)
+{
+	int fd = bound();
+	char line[LINE];
+
+	connect_n0call(fd);
+	CALL("read", read(fd, line, room));
+	CALL("write", write(fd, "got\r", 4));
+	CALL("close", close(fd));
+}
+
+static void read_overflow(void)
+{
+	char line[LINE];
+
+	CALL("read", read(0, line, too_long));
+}
+
+static void recv_overflow(void)
+{
+	char line[LINE];
+
+	CALL("recv", recv(0, line, too_long, 0));
 }
 
 static void answered(int fd, const struct full_sockaddr_ax25 *caller, socklen_t length)
@@ -613,6 +715,24 @@ static void rose_client(void)
 	CALL("close", close(fd));
 }
 
+static void netrom_ended(void)
+{
+	int fd = netrom_socket();
+
+	bind_nr0(fd);
+	connect_node(fd);
+	ended(fd);
+}
+
+static void rose_ended(void)
+{
+	int fd = rose_socket();
+
+	bind_rose0(fd);
+	connect_far(fd);
+	ended(fd);
+}
+
 static void rose_refused(void)
 {
 	int fd = rose_socket();
@@ -705,6 +825,22 @@ int main(int argc, char **argv)
 		handed_off(argv[2]);
 	else if (argc == 2 && strcmp(argv[1], "far-end") == 0)
 		far_end();
+	else if (argc == 2 && strcmp(argv[1], "ended") == 0)
+		ax25_ended();
+	else if (argc == 3 && strcmp(argv[1], "read-until-ended") == 0)
+		read_until_ended(atoi(argv[2]));
+	else if (argc == 2 && strcmp(argv[1], "lsockemud-stopped") == 0)
+		lsockemud_stopped();
+	else if (argc == 2 && strcmp(argv[1], "empty-packet") == 0)
+		empty_packet();
+	else if (argc == 2 && strcmp(argv[1], "read-overflow") == 0)
+		read_overflow();
+	else if (argc == 2 && strcmp(argv[1], "recv-overflow") == 0)
+		recv_overflow();
+	else if (argc == 2 && strcmp(argv[1], "netrom-ended") == 0)
+		netrom_ended();
+	else if (argc == 2 && strcmp(argv[1], "rose-ended") == 0)
+		rose_ended();
 	else if (argc == 2 && strcmp(argv[1], "answer") == 0)
 		answer();
 	else if (argc == 2 && strcmp(argv[1], "answer4") == 0)
