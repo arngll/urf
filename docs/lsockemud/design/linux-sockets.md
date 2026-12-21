@@ -1671,6 +1671,23 @@ it; `listen` shows the frames of that exchange; and a program of ours
 that listens answers a call placed by the other station through its
 own packetd, and prints the caller's address that `accept` gave it.
 
+Beside the program that lists the ports, a program of ours for each
+group of `libax25`'s functions that reach the system calls each
+function and prints what it returns, one field to a line, and the test
+compares the whole output with what `libax25` would have read from the
+kernel in the same state.  The
+groups are the three port loaders and every getter of each, with a
+port in each file whose interface lsockemud lacks; each `read_proc_*`
+reader, while lsockemud holds the sockets, circuits, neighbors and
+routes the file lists, printed beside the file's own text, with
+`find_link`, `find_neigh`, `find_node` and `get_call`; a service that
+speaks through `libax25io` and reads `ENOTCONN` once its caller
+disconnects; and `daemon_start`, after which the program makes and
+binds a socket in the process that goes on.  `libax25`'s address
+functions reach nothing of ours, and a program shows that they work
+beside librax25.  The serial line functions act on a device and on lock
+files under `/var/lock`, and have no test.
+
 For NET/ROM both packetd are nodes that broadcast NODES, and each holds
 a listener at its node's callsign, since a node that nothing answers at
 announces nothing; the far one advertises its alias there and echoes
