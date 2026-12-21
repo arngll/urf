@@ -6,13 +6,13 @@ use std::time::Duration;
 use packet_api::v1::ErrorReason;
 use rustix::io::Errno;
 use urf::codec::station::WireId;
-use urf::packet::Error;
+use urf::packet::{Calls, Closed, Error};
 use urf::types::station;
+use urf::wire::calls::Cause;
 use urf::wire::{Bounded, Local};
 
 use crate::config::{self, Address, Link};
 
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod ax25;
 pub(crate) mod frame;
 pub(crate) mod netrom;
@@ -281,6 +281,34 @@ pub(crate) fn local(reason: Local) -> Errno {
         Local::Unanswered | Local::Idle => Errno::TIMEDOUT,
         Local::OwnerGone | Local::Stopping => Errno::NETDOWN,
         Local::PortDown => Errno::NETUNREACH,
+    }
+}
+
+pub(crate) fn ended_locally(reason: Local) -> Option<Errno> {
+    match reason {
+        Local::Idle => None,
+        Local::NoRoute
+        | Local::NoRoom
+        | Local::AlreadyLinked
+        | Local::Abandoned
+        | Local::Unanswered
+        | Local::EndpointClosed
+        | Local::Aborted
+        | Local::OwnerGone
+        | Local::PortDown
+        | Local::Stopping
+        | Local::Unknown => Some(local(reason)),
+    }
+}
+
+pub(crate) fn pending<P: Calls>(
+    closed: &Closed<P>,
+    protocol: impl FnOnce(&P::Ended) -> Option<Errno>,
+) -> Option<Errno> {
+    match closed {
+        Closed::Ended(Cause::Protocol(ended)) => protocol(ended),
+        Closed::Ended(Cause::Local(reason)) => ended_locally(*reason),
+        Closed::Gone(_) => Some(Errno::NETDOWN),
     }
 }
 

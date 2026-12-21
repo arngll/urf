@@ -8,7 +8,7 @@ use urf::types::netrom::routing::Quality;
 use urf::types::station;
 use urf::wire::ax25::Path;
 use urf::wire::calls::{Cause, Netrom};
-use urf::wire::netrom::{NotConnected, Setting};
+use urf::wire::netrom::{Ended, NotConnected, Setting};
 use urf::wire::{Bounded, Local};
 
 use super::ax25::{self, ADDRESS, CALL, Device, FULL, NDIGIS, SOCKADDR, address_at, digipeaters};
@@ -314,6 +314,14 @@ impl Circuit {
             Self::T4(seconds) => Setting::Busy(seconds.duration()),
             Self::Idle(minutes) => Setting::Idle(minutes.duration()),
         }
+    }
+}
+
+pub(crate) fn ended(reason: Ended) -> Option<Errno> {
+    match reason {
+        Ended::Disconnected | Ended::Shutdown => None,
+        Ended::Reset | Ended::Unknown => Some(Errno::CONNRESET),
+        Ended::TimedOut | Ended::ShutdownUnacknowledged => Some(Errno::TIMEDOUT),
     }
 }
 

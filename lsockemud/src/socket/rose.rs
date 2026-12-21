@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use bytes::Bytes;
-use rax25_wire::{Call, Reply};
+use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 use urf::packet;
 use urf::types::station;
@@ -28,8 +28,8 @@ use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart, SocketLevel};
 use crate::socket::{
-    self, Administered, Answer, Ask, Decision, Ending, Owed, Place, Privilege, Rang, Reading,
-    Ringing, Written, done, failed, refuse, replied,
+    self, Administered, Answer, Ask, Decision, Owed, Place, Privilege, Rang, Reading, Ringing,
+    Written, done, failed, refuse, replied,
 };
 
 const MOST_DIGIPEATERS: usize = 6;
@@ -84,7 +84,6 @@ enum Stage {
     Call(State),
     Ringing { peer: Sockaddr },
     Answering { peer: Sockaddr, settings: Settings<Setting> },
-    Cleared,
 }
 
 type State = seqpacket::State<Sockaddr>;
@@ -207,7 +206,7 @@ impl socket::State for Seqpacket {
                 bound.stage = Stage::Call(State::Connected { peer: peer.clone() });
                 Owed::Nothing
             }
-            Stage::Ringing { .. } | Stage::Cleared => Owed::Nothing,
+            Stage::Ringing { .. } => Owed::Nothing,
         }
     }
 
@@ -318,20 +317,26 @@ impl socket::State for Seqpacket {
         Some(self.cause)
     }
 
-    fn ended(&mut self, closed: &packet::Closed<Rose>) -> Ending {
-        let Link::Bound(bound) = &mut self.link else { return Ending::Finish };
-        bound.stage = Stage::Cleared;
-        match closed {
-            packet::Closed::Ended(calls::Cause::Protocol(cleared)) => {
-                self.cause = cleared.cause;
-                self.error = None;
-            }
-            packet::Closed::Ended(calls::Cause::Local(reason)) => {
-                self.error = Some(crate::linux::local(*reason));
-            }
-            packet::Closed::Gone(_) => self.error = Some(Errno::NETDOWN),
+    fn ended(&mut self, closed: &packet::Closed<Rose>, at: Monotonic) {
+        if let Link::Bound(bound) = &mut self.link {
+            bound.stage = Stage::Call(State::Ended { at });
         }
-        Ending::Stay
+        if let packet::Closed::Ended(calls::Cause::Protocol(cleared)) = closed {
+            self.cause = cleared.cause;
+        }
+        self.error = crate::linux::pending(closed, |_| None);
+    }
+
+    fn empty_read(&mut self, entered: Monotonic) -> Reply {
+        match &self.link {
+            Link::Bound(Bound { stage: Stage::Call(state), .. }) => {
+                state.empty_read(entered, &mut self.error)
+            }
+            Link::Bound(Bound {
+                stage: Stage::Ringing { .. } | Stage::Answering { .. }, ..
+            }) => done(Vec::new()),
+            Link::Unbound(_) => failed(Errno::NOTCONN),
+        }
     }
 
     fn ringing(&self) -> Ringing<Setting> {
@@ -340,8 +345,7 @@ impl socket::State for Seqpacket {
             Link::Bound(Bound { stage: Stage::Answering { settings, .. }, .. }) => {
                 Ringing::Answer(settings.clone())
             }
-            Link::Bound(Bound { stage: Stage::Call(_) | Stage::Cleared, .. })
-            | Link::Unbound(_) => Ringing::No,
+            Link::Bound(Bound { stage: Stage::Call(_), .. }) | Link::Unbound(_) => Ringing::No,
         }
     }
 }
@@ -432,9 +436,6 @@ impl Seqpacket {
                 stage: Stage::Ringing { .. } | Stage::Answering { .. }, ..
             })
             | Link::Unbound(Unbound::Listening { .. }) => Restart::Answered(refuse(Errno::ISCONN)),
-            Link::Bound(Bound { stage: Stage::Cleared, .. }) => {
-                Restart::Answered(refuse(Errno::NOTCONN))
-            }
             Link::Unbound(Unbound::Unconnected) => Restart::Place,
         }
     }
@@ -529,7 +530,6 @@ impl Seqpacket {
         match &bound.stage {
             Stage::Call(state) => state.peer(),
             Stage::Ringing { peer } | Stage::Answering { peer, .. } => Some(peer),
-            Stage::Cleared => None,
         }
     }
 
@@ -603,7 +603,6 @@ impl Bound {
         match &self.stage {
             Stage::Call(state) => state.destination(),
             Stage::Ringing { peer } | Stage::Answering { peer, .. } => Some(peer),
-            Stage::Cleared => None,
         }
     }
 
@@ -613,8 +612,12 @@ impl Bound {
             Stage::Call(State::Established { .. } | State::Connected { .. })
             | Stage::Answering { .. } => CircuitState::DataTransfer,
             Stage::Ringing { .. } => CircuitState::DeferredCallAcceptance,
-            Stage::Call(State::Unconnected | State::Refused { .. } | State::Listening { .. })
-            | Stage::Cleared => CircuitState::Ready,
+            Stage::Call(
+                State::Unconnected
+                | State::Refused { .. }
+                | State::Listening { .. }
+                | State::Ended { .. },
+            ) => CircuitState::Ready,
         }
     }
 
@@ -626,11 +629,11 @@ impl Bound {
                 State::Connecting { .. }
                 | State::Refused { .. }
                 | State::Established { .. }
-                | State::Connected { .. },
+                | State::Connected { .. }
+                | State::Ended { .. },
             )
             | Stage::Ringing { .. }
-            | Stage::Answering { .. }
-            | Stage::Cleared => return refuse(Errno::INVAL),
+            | Stage::Answering { .. } => return refuse(Errno::INVAL),
         }
         if let name @ Name::Address(_) = Name::of(&self.sockaddr) {
             let sockaddr = self.sockaddr.clone();

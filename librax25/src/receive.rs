@@ -5,8 +5,9 @@ use std::{mem, ptr};
 use libc::{
     c_int, c_uint, c_void, iovec, mmsghdr, msghdr, size_t, sockaddr, socklen_t, ssize_t, timespec,
 };
-use rax25_wire::{Call, Kind, Reply};
+use rax25_wire::{Call, Kind, Monotonic, Reply};
 
+use crate::clock;
 use crate::errno::{Errno, returned};
 use crate::kernel::{self, Descriptor};
 use crate::memory;
@@ -19,10 +20,18 @@ unsafe extern "C" {
     fn __chk_fail() -> !;
 }
 
+#[derive(Clone, Copy)]
+struct Receive {
+    fd: c_int,
+    flags: c_int,
+    entered: Monotonic,
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn read(fd: c_int, buffer: *mut c_void, length: size_t) -> ssize_t {
+    let receive = Receive::entered(fd, 0);
     let received = unsafe { kernel::read(fd, buffer, length) };
-    after_receiving(fd, length, 0, received)
+    receive.result(length, received)
 }
 
 #[cfg(target_env = "gnu")]
@@ -41,12 +50,13 @@ pub unsafe extern "C" fn __read_chk(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn readv(fd: c_int, buffers: *const iovec, count: c_int) -> ssize_t {
+    let receive = Receive::entered(fd, 0);
     let received = unsafe { kernel::readv(fd, buffers, count) };
     if received != 0 {
         return received;
     }
-    let asked = unsafe { requested(buffers, count as usize) };
-    after_receiving(fd, asked, 0, received)
+    let asked = unsafe { requested(buffers, count) };
+    receive.result(asked, received)
 }
 
 #[unsafe(no_mangle)]
@@ -56,9 +66,10 @@ pub unsafe extern "C" fn recv(
     length: size_t,
     flags: c_int,
 ) -> ssize_t {
+    let receive = Receive::entered(fd, flags);
     let received =
         unsafe { kernel::recvfrom(fd, buffer, length, flags, ptr::null_mut(), ptr::null_mut()) };
-    after_receiving(fd, length, flags, received)
+    receive.result(length, received)
 }
 
 #[cfg(target_env = "gnu")]
@@ -170,13 +181,14 @@ unsafe fn recvmsg_ours(
     let caller = unsafe { message.as_mut() }.ok_or(Errno(libc::EFAULT))?;
     let mut rights = Rights::new();
     let mut ours = carrying(caller, &mut rights);
+    let receive = Receive::entered(fd, flags);
     let received = unsafe { kernel::recvmsg(fd, &raw mut ours, flags | libc::MSG_CMSG_CLOEXEC) };
     if received < 0 {
         return Err(Errno::last());
     }
     let attached = rights.attached(&ours);
     if received == 0 {
-        unsafe { empty_message(fd, kind, flags, &ours) }?;
+        unsafe { receive.empty_message(kind, &ours) }?;
     }
     unsafe { handed_back(fd, flags, caller, &ours, attached) }?;
     Ok(received)
@@ -198,6 +210,7 @@ unsafe fn recvmmsg_ours(
         .map(|(caller, rights)| mmsghdr { msg_hdr: carrying(&caller.msg_hdr, rights), msg_len: 0 })
         .collect();
     let count = ours.len() as c_uint;
+    let receive = Receive::entered(fd, flags);
     let received = unsafe {
         kernel::recvmmsg(fd, ours.as_mut_ptr(), count, flags | libc::MSG_CMSG_CLOEXEC, timeout)
     };
@@ -212,7 +225,7 @@ unsafe fn recvmmsg_ours(
         callers.iter_mut().zip(&ours).zip(attached).enumerate()
     {
         if ours.msg_len == 0
-            && let Err(errno) = unsafe { empty_message(fd, kind, flags, &ours.msg_hdr) }
+            && let Err(errno) = unsafe { receive.empty_message(kind, &ours.msg_hdr) }
         {
             return if delivered == 0 { Err(errno) } else { Ok(delivered as c_int) };
         }
@@ -222,31 +235,39 @@ unsafe fn recvmmsg_ours(
     Ok(received)
 }
 
-fn after_receiving(fd: c_int, asked: usize, flags: c_int, received: ssize_t) -> ssize_t {
-    if received != 0 || asked == 0 {
-        return received;
+impl Receive {
+    fn entered(fd: c_int, flags: c_int) -> Self {
+        Self { fd, flags, entered: clock::monotonic() }
     }
-    match owner::of(fd) {
-        Owner::Kernel => received,
-        Owner::Ours(name) => returned(empty_read(fd, name.kind, flags).map(|()| received)),
+
+    fn result(self, asked: usize, received: ssize_t) -> ssize_t {
+        if received != 0 || asked == 0 {
+            return received;
+        }
+        match owner::of(self.fd) {
+            Owner::Kernel => received,
+            Owner::Ours(name) => returned(self.empty_read(name.kind).map(|()| received)),
+        }
+    }
+
+    unsafe fn empty_message(self, kind: Kind, ours: &msghdr) -> Result<(), Errno> {
+        if unsafe { requested(ours.msg_iov, ours.msg_iovlen) } == 0 {
+            return Ok(());
+        }
+        self.empty_read(kind)
+    }
+
+    fn empty_read(self, kind: Kind) -> Result<(), Errno> {
+        let peeked = self.flags & libc::MSG_PEEK != 0;
+        match kind {
+            Kind::Seqpacket => service::empty_read(self.fd, peeked, self.entered).map(|_| ()),
+            Kind::Dgram | Kind::Raw | Kind::Packet => Ok(()),
+        }
     }
 }
 
-unsafe fn empty_message(fd: c_int, kind: Kind, flags: c_int, ours: &msghdr) -> Result<(), Errno> {
-    if unsafe { requested(ours.msg_iov, ours.msg_iovlen as usize) } == 0 {
-        return Ok(());
-    }
-    empty_read(fd, kind, flags)
-}
-
-fn empty_read(fd: c_int, kind: Kind, flags: c_int) -> Result<(), Errno> {
-    match kind {
-        Kind::Seqpacket => service::empty_read(fd, flags & libc::MSG_PEEK != 0).map(|_| ()),
-        Kind::Dgram | Kind::Raw | Kind::Packet => Ok(()),
-    }
-}
-
-unsafe fn requested(buffers: *const iovec, count: usize) -> usize {
+unsafe fn requested(buffers: *const iovec, count: impl TryInto<usize>) -> usize {
+    let Ok(count) = count.try_into() else { return 0 };
     let Ok(buffers) = (unsafe { memory::entries(buffers.cast_mut(), count) }) else { return 0 };
     buffers.iter().fold(0, |asked, buffer| asked.saturating_add(buffer.iov_len))
 }

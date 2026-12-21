@@ -192,7 +192,20 @@ those files is `open`, and a program may as well use that.
    statically linked program.  It makes each real call with the C
    library's `syscall`, which sets `errno` as the wrapper would have.
    It depends on the `libc` crate for types and numbers and on nothing
-   that might itself call an intercepted function.
+   that might itself call an intercepted function.  The one exception
+   to `libc` is the clock a receive reads, `CLOCK_MONOTONIC`, which the
+   library reads through rustix.  rustix builds with its `linux_raw`
+   backend on each supported target, since nothing in the build asks
+   for its `libc` one, and that backend calls the vDSO's
+   `clock_gettime` itself, so a reading makes no system call and calls
+   nothing of the C library's.  To find the vDSO, rustix reads the
+   auxiliary vector once, with `prctl(PR_GET_AUXV)` or, on a kernel
+   before 6.4, from `/proc/self/auxv`, through system calls of its own,
+   so nothing it does reaches a function librax25 defines.  That first
+   reading may allocate memory, on a kernel before 6.4 or with an
+   auxiliary vector longer than 512 octets, so the library makes it
+   when it is loaded rather than in the first receive, which a program
+   may make in a signal handler.
 
 9. **Linux, 64-bit.**  The interface is Linux's, the abstract
    namespace is Linux's, and the programs are Linux's.  The supported
@@ -387,10 +400,60 @@ returns nothing is either the close or an empty packet, which AX.25
 allows; the two are told apart by what comes beside them: lsockemud
 asks for the sender's credentials on its end (`SO_PASSCRED`), every
 message a program writes arrives with them, and the end of the socket
-arrives with none.  When the far end disconnects first, lsockemud
-closes its end and forgets the socket; a program linked with librax25
-then reads `ENOTCONN`, as the section on librax25 says, and one that is
-not reads end of file.
+arrives with none.  When the far end disconnects first, or packetd
+ends the circuit, the socket stays until the program closes it, as the
+next paragraphs say.
+
+**A circuit that ends.**  A socket whose circuit has ended, by the far
+end, by packetd or by `SIOCAX25CTLCON`, stays until the program closes
+it, as the kernel's did, in a state of its own with no circuit, in all
+three families.  The socket's task records the time the circuit ended,
+on `CLOCK_MONOTONIC`, and the error the kernel's disconnect would have
+left pending on the socket, and it does both before it ends the stream
+on the pair, so that a receive that reads the end of the stream can
+never be told that nothing is wrong.  The pending error comes from the
+reason packetd gives, as the kernel's `ax25_disconnect`,
+`nr_disconnect` and `rose_disconnect` were given theirs:
+
+| packetd's reason | Pending error |
+|---|---|
+| AX.25 or NET/ROM: the far end disconnected, or our own disconnect finished; ROSE: a clear | none |
+| AX.25: DM while connected, or an FRMR the link could not recover from; NET/ROM: the far end reset the circuit | `ECONNRESET` |
+| AX.25: N2 polls unanswered; NET/ROM: timed out; either: our disconnect unanswered; packetd's own: unanswered | `ETIMEDOUT` |
+| packetd's own: idle | none, as the kernels' idle timers left none |
+| packetd's own: the port went down | `ENETUNREACH` |
+| packetd's own: its owner gone, or packetd stopping; packetd lost | `ENETDOWN` |
+| packetd's own: abandoned, endpoint closed, aborted | `ECONNABORTED` |
+| `AX25_KILL` from `SIOCAX25CTLCON` | `ENETRESET` |
+
+In that state `getsockname` gives the socket's name as before,
+`getpeername` and `connect` are `ENOTCONN`, a `sendto` on an AX.25
+socket is `EPIPE`, `listen` is refused as on a connected socket, and
+`SO_ERROR` gives the pending error once and clears it.  `ax25`, `nr`
+and `rose` under `/proc/net` show the socket in state 0 with no far
+end.  The kernel also shut the socket for sending, so that a `write`
+failed with `EPIPE`, and a receive was `ENOTCONN` when it entered after
+the end, while one already waiting when the circuit ended was woken
+with the pending error, which that cleared, or with `ENOTCONN` when none
+was pending (`__skb_wait_for_more_packets`).  The program writes its end
+of the socket pair with the kernel's own `write`, so lsockemud shuts its
+own end for reading, and each `write` fails with `EPIPE`.  lsockemud
+then sends one empty message.  A read that takes it returns nothing,
+librax25 sends an empty read that carries the time the read entered, as
+the section on librax25 says, and lsockemud answers as the kernel
+would have: with the pending error, which it then clears, when the read
+entered before the circuit ended and an error is pending, and with
+`ENOTCONN` otherwise.  When the read took the message rather than
+peeking at it, lsockemud first sends another, so that the next read
+returns at once.  A program that does not link librax25 reads end of
+file once, and its next read waits.
+
+lsockemud learns that the program has closed its end from its own end,
+on which it no longer reads.  An end shut for reading alone reports a
+hang-up only when the other end closes, since the kernel reports one
+when an end is shut both ways, and the program's close shuts
+lsockemud's end both ways.  lsockemud waits for that hang-up, after the
+empty message is sent, and then forgets the socket.
 
 ## librax25
 
@@ -445,45 +508,42 @@ the length is greater.  It is defined only with glibc, which alone has
 `__chk_fail` and whose headers alone make the call.  `__read_chk` and
 `__recv_chk` do the same.
 
-A receiving function whose real call returns 0, when the caller asked
-for at least one octet, on a socket whose name says it is one of ours
-of a sequenced-packet kind, sends lsockemud an empty read: a request of
+A receiving function reads `CLOCK_MONOTONIC` before it makes the real
+call, and when that call returns 0, the caller asked for at least one
+octet and the socket's name says it is one of ours of a
+sequenced-packet kind, it sends lsockemud an empty read: a request of
 its own, with the socket attached, that asks what the kernel's
-`recvmsg` would return for this socket now and says whether the call
-took the message or only looked at it (`MSG_PEEK`).  The reply is
-either that nothing is wrong, and the call returns 0, or an `errno`,
-which the call returns with -1.  lsockemud says nothing is wrong for a
-socket that is connected, whose message was an empty packet, and for
-one that holds a call ringing under `ROSE_DEFER`, which the kernel
-counted as connected.  It answers `ENOTCONN` for a socket whose circuit
-has ended, or that was never connected, as the kernel's three
-`recvmsg` functions did for a sequenced-packet socket not in its
-connected state, and for a socket it no longer knows, which is what an
-AX.25 or NET/ROM socket is once its circuit has ended.  librax25 holds
-no `errno` of its own for this: it returns what lsockemud answers, and
-a request that cannot reach lsockemud at all, because it has stopped or
-its service socket is gone, is `ENOTCONN`, as every request about one
-of its sockets is then.  0 goes to the program only when lsockemud has
-answered that nothing is wrong.
-
-The answer can be trusted only because the socket's task, which owns
-the socket, records that the circuit has ended before it ends the
-stream.  An AX.25 or NET/ROM socket's task stops answering as connected
-before it closes its end of the pair, and a ROSE socket's task takes the
-socket to its state with no circuit before it sends the empty message,
-so a receive that read the end of the stream can never be told that
-nothing is wrong.  An empty packet still unread when the circuit ends is
-therefore `ENOTCONN` too, which the kernel's `recvmsg` agreed with: it
+`recvmsg` would return for this socket now, says whether the call took
+the message or only looked at it (`MSG_PEEK`), and carries the time the
+call entered.  The reply is either that nothing is wrong, and the call
+returns 0, or an `errno`, which the call returns with -1.  lsockemud
+says nothing is wrong for a socket that is connected, whose message was
+an empty packet, and for one that holds a call ringing under
+`ROSE_DEFER`, which the kernel counted as connected.  For a socket whose
+circuit has ended it answers as "A circuit that ends" says, with the
+pending error for a call that entered before the end and `ENOTCONN`
+otherwise; the time is the one fact it needs from the program's process,
+whether the call was already waiting.  It answers `ENOTCONN` for a
+socket that was never connected, as the kernel's three `recvmsg`
+functions did for a sequenced-packet socket not in its connected state,
+and for a socket it does not know.  librax25 holds no `errno` of its own
+for this: it returns what lsockemud answers, and a request that cannot
+reach lsockemud at all, because it has stopped or its service socket is
+gone, is `ENOTCONN`, as every request about one of its sockets is then.
+0 goes to the program only when lsockemud has answered that nothing is
+wrong.  An empty packet still unread when the circuit ends is therefore
+answered as the end is, which the kernel's `recvmsg` agreed with: it
 looked at the state before the queue, and never delivered what was
-unread at a disconnect.  Any other result, and any result on a datagram, raw or packet
-socket, is returned as the real call gave it and nothing is asked.
-The request is made through any signal, as the one that carries the
-filler's count is, because the read has already taken its message, and
-an answer lost to a signal would leave a ROSE socket with nothing more
-to read.  `recvmmsg` asks about each empty message in turn and returns
-the messages before the first that is `ENOTCONN`, or the error when that
-one is the first.  The library's own calls to lsockemud read with the
-real `recvmsg`, as decision 8 says, and never reach its `read`.
+unread at a disconnect.  Any other result, and any result on a datagram,
+raw or packet socket, is returned as the real call gave it and nothing
+is asked.  The request is made through any signal, as the one that
+carries the filler's count is, because the read has already taken its
+message, and an answer lost to a signal would leave the socket with
+nothing more to read.  `recvmmsg` asks about each empty message in turn
+and returns the messages before the first that is an error, or the
+error when that one is the first.  The library's own calls to lsockemud
+read with the real `recvmsg`, as decision 8 says, and never reach its
+`read`.
 
 The sending functions forward a datagram only when the call names an
 address: `sendto` with an address, and `sendmsg` and `sendmmsg` with a
@@ -845,33 +905,11 @@ as in the kernel.  A `connect` that fails leaves
 the socket bound and usable, so the cause of a refused call can always
 be read.
 
-A socket whose circuit has ended, cleared by the far end or ended by
-packetd, stays until the program closes it, as the kernel's did, in a
-state of its own with no circuit.  A clear replaces the socket's cause
-and diagnostic with its own, and `SIOCRSGCAUSE` reads them; a circuit
-that packetd ended without a clear leaves them as they were.  In that
-state `getpeername` and `connect` are `ENOTCONN`, and `SO_ERROR` gives
-once what the kernel's `rose_disconnect` left there: 0 after a clear,
-and the `errno` of packetd's reason for a circuit packetd ended itself,
-such as `ETIMEDOUT` for one idle too long, or `ENETDOWN` when packetd is
-gone.  `/proc/net/rose` shows the socket in state 0 with no far end.
-The kernel also shut the socket for sending, so that a `write` failed
-with `EPIPE`, and its `recvmsg` returned `ENOTCONN` every time.  The
-program writes its end of the socket pair with the kernel's own
-`write`, so lsockemud shuts its own end for reading, and each `write`
-fails with `EPIPE`.  lsockemud then sends one empty message.  A read
-that takes it returns nothing, librax25 sends an empty read, and
-lsockemud answers `ENOTCONN`; when the read took the message rather
-than peeking at it, lsockemud first sends another, so that the next
-read returns at once and is `ENOTCONN` too.  A program that does not
-link librax25 reads end of file once, and its next read waits.
-
-lsockemud learns that the program has closed its end from its own end,
-on which it no longer reads.  An end shut for reading alone reports a
-hang-up only when the other end closes, since the kernel reports one
-when an end is shut both ways, and the program's close shuts
-lsockemud's end both ways.  lsockemud waits for that hang-up, after the
-empty message is sent, and then forgets the socket.
+A socket whose ROSE circuit has ended, cleared by the far end or
+ended by packetd, is in the state that "A circuit that ends" describes.
+A clear replaces the socket's cause and diagnostic with its own, and
+`SIOCRSGCAUSE` reads them; a circuit that packetd ended without a clear
+leaves them as they were.
 
 A socket bound with the null callsign that listens holds the
 interface's address alone as its name: packet.v1's endpoint for every
@@ -1212,31 +1250,29 @@ family, and is the same code for each.
 
 ## Where lsockemud departs from the kernel
 
-* Once the far end has disconnected, a receive first reads whatever
-  had arrived before, and only then is `ENOTCONN`; a kernel `recvmsg`
-  that began after the circuit ended returned `ENOTCONN` at once, and
-  what was waiting was never read.  A receive already waiting when a
-  circuit failed is `ENOTCONN` as well, where the kernel woke it with
-  the failure's error once: `ETIMEDOUT` when the far end stopped
-  answering, `ECONNRESET` when it answered DM or reset the circuit,
-  `ENETUNREACH` when the link went down, `ENETRESET` when
-  `SIOCAX25CTLCON` killed it.  librax25 cannot tell such a receive from
-  one that began after the circuit ended.  An empty packet that arrived just before the disconnect reads
-  as `ENOTCONN`, and a receive of no octets as 0, where the kernel's was
+* Once a circuit has ended, a receive first reads whatever had arrived
+  before, and only then gets the error; a kernel `recvmsg` that entered
+  after the end returned `ENOTCONN` at once, and what was waiting was
+  never read.  A receive of no octets returns 0, where the kernel's was
   `ENOTCONN`.  A program that does not link librax25 reads end of file
   instead, and so does a stdio stream over the socket in one that does,
-  since the C library's stdio reads without calling `read`; on a ROSE
-  socket that end of file is one empty message, and a second read
-  waits, or is `EAGAIN`.  A `write` then fails with `EPIPE`, as the
-  kernel's did, and raises no `SIGPIPE`, which the kernel raised: the
-  socket pair's end raises none for a `SOCK_SEQPACKET` socket.
-* An AX.25 or NET/ROM socket whose circuit has ended is finished.
-  lsockemud has closed its end and forgotten the socket, so every later
-  request about it fails with `ENOTCONN`, a second `connect` included.
-  A ROSE socket whose circuit has ended answers until the program
-  closes it, and `connect` on it is `ENOTCONN`.  The kernel let a
-  socket of any of the three be connected again.  A `connect` that
-  fails leaves the socket bound and usable, as the kernel did.
+  since the C library's stdio reads without calling `read`; that end of
+  file is one empty message, and a second read waits, or is `EAGAIN`.
+  A `write` then fails with `EPIPE`, as the kernel's did, and raises no
+  `SIGPIPE`, which the kernel raised: the socket pair's end raises none
+  for a `SOCK_SEQPACKET` socket.
+* Whether a receive was already waiting when its circuit ended is told
+  from `CLOCK_MONOTONIC`, read by librax25 in the program and by
+  lsockemud.  A Linux time namespace shifts `CLOCK_MONOTONIC`
+  (time_namespaces(7)), so a program that runs in another time
+  namespace than lsockemud's may have its receive taken as waiting when
+  it was not, or the other way, and gets `ENOTCONN` where it should have
+  had the circuit's pending error, or the error where it should have had
+  `ENOTCONN`.
+* A socket whose circuit has ended cannot be connected again:
+  `connect` on it is `ENOTCONN`, where the kernel let a socket of any of
+  the three be connected again.  A `connect` that fails leaves the
+  socket bound and usable, as the kernel did.
 * A `write` on a socket that has never been connected succeeds, since
   the socket pair takes it, and a `read` waits, where the kernel
   returned `ENOTCONN` for both.  What was written is never sent:
@@ -1381,10 +1417,7 @@ family, and is the same code for each.
   kernel disconnected or changed the link it was trying to make.  A
   command other than the eight it names is `EINVAL` before the circuit
   is looked for, where the kernel answered `ENOTCONN` first when no link
-  matched.  The killed circuit's socket reads what was waiting and then
-  `ENOTCONN`, as after any disconnect, and `SO_ERROR` on it is
-  `ENOTCONN`, since lsockemud has forgotten the socket; the kernel left
-  `ENETRESET` there.
+  matched.
 * `SIOCGSTAMP` on an AX.25, NET/ROM or ROSE socket is `ENOTTY`: lsockemud
   keeps no time for the packets it delivers.  The kernel answered with
   the time the last packet was received, or `ENOENT` before the first.
@@ -1457,8 +1490,8 @@ family, and is the same code for each.
   and 4, timer recovery, are never reported.  A socket's line in either
   file has no inode, and the socket made most recently comes first,
   where the kernel put first the socket bound most recently.  A socket
-  whose call failed names no far end, where the kernel kept the address
-  it had called.
+  whose call failed, or whose circuit has ended, names no far end, where
+  the kernel kept the address it had called or was connected to.
 * `rose` reports 0 for the time left on the timer and on the idle
   timeout, for the three sequence numbers and for what waits to be
   read, none of which packet.v1 reports; 0 for the neighbor of a
@@ -1546,11 +1579,8 @@ When packetd is unreachable, `socket()` and every request fail with
 learns that packetd is unreachable by asking it: `socket()` asks for
 packetd's ports before it makes the pair, and every other request that
 needs packetd fails with what packetd's absence returns.  When packetd
-restarts, every circuit has ended: lsockemud closes its end of each
-connected AX.25 or NET/ROM socket, and the program reads `ENOTCONN`, or
-end of file when it does not link librax25; a connected ROSE socket
-stays, as a socket whose circuit has ended does,
-with `ENETDOWN` for `SO_ERROR`.  Listening and
+restarts, every circuit has ended: each connected socket stays, as a
+socket whose circuit has ended does, with `ENETDOWN` pending.  Listening and
 datagram sockets stay, and lsockemud binds their names again when it
 reaches the new instance.
 

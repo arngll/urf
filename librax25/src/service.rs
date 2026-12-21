@@ -6,7 +6,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::ptr;
 
 use libc::{c_char, c_int, c_uint, cmsghdr, iovec, msghdr, sa_family_t, sockaddr_un, socklen_t};
-use rax25_wire::{Call, Reply, Request, SOCKET_PATH, SOCKET_VARIABLE};
+use rax25_wire::{Call, Monotonic, Reply, Request, SOCKET_PATH, SOCKET_VARIABLE};
 
 use crate::errno::Errno;
 use crate::kernel::{self, Descriptor};
@@ -81,8 +81,8 @@ pub(crate) fn forward_restarting(fd: c_int, call: Call) -> Result<c_int, Errno> 
     result(&about(fd, &Request::Call(call), OnSignal::Restart)?)
 }
 
-pub(crate) fn empty_read(fd: c_int, peeked: bool) -> Result<c_int, Errno> {
-    result(&about(fd, &Request::EmptyRead { peeked }, OnSignal::Restart)?)
+pub(crate) fn empty_read(fd: c_int, peeked: bool, entered: Monotonic) -> Result<c_int, Errno> {
+    result(&about(fd, &Request::EmptyRead { peeked, entered }, OnSignal::Restart)?)
 }
 
 pub(crate) fn result(reply: &Reply) -> Result<c_int, Errno> {

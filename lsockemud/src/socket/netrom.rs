@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use bytes::Bytes;
-use rax25_wire::{Call, Reply};
+use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 use urf::packet;
 use urf::types::netrom::Alias;
@@ -23,7 +23,7 @@ use crate::linux::netrom::{
     Sockopt, SockoptName,
 };
 use crate::linux::proc::{NeighborNumbers, NetromSocket};
-use crate::linux::{Backlog, Queue, SocketLength};
+use crate::linux::{self, Backlog, Queue, SocketLength};
 use crate::names::{self, Take};
 use crate::pair::Cookie;
 use crate::routes::Change;
@@ -231,6 +231,20 @@ impl socket::State for Seqpacket {
         netrom::connect_failed(why)
     }
 
+    fn ended(&mut self, closed: &packet::Closed<Netrom>, at: Monotonic) {
+        if let Link::Bound(bound) = &mut self.link {
+            bound.state = State::Ended { at };
+        }
+        self.error = linux::pending(closed, |ended| netrom::ended(*ended));
+    }
+
+    fn empty_read(&mut self, entered: Monotonic) -> Reply {
+        match &self.link {
+            Link::Bound(bound) => bound.state.empty_read(entered, &mut self.error),
+            Link::Unbound(_) => failed(Errno::NOTCONN),
+        }
+    }
+
     fn line(
         &self,
         _: Cookie,
@@ -346,7 +360,8 @@ impl Seqpacket {
             State::Connecting { .. }
             | State::Refused { .. }
             | State::Established { .. }
-            | State::Connected { .. } => refuse(Errno::INVAL),
+            | State::Connected { .. }
+            | State::Ended { .. } => refuse(Errno::INVAL),
         }
     }
 
@@ -450,9 +465,10 @@ fn circuit_state(state: &State) -> CircuitState {
     match state {
         State::Connecting { .. } => CircuitState::AwaitingConnection,
         State::Established { .. } | State::Connected { .. } => CircuitState::Connected,
-        State::Unconnected | State::Refused { .. } | State::Listening { .. } => {
-            CircuitState::Disconnected
-        }
+        State::Unconnected
+        | State::Refused { .. }
+        | State::Listening { .. }
+        | State::Ended { .. } => CircuitState::Disconnected,
     }
 }
 

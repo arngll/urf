@@ -3,6 +3,7 @@
 #![cfg(not(test))]
 
 mod accept;
+mod clock;
 mod errno;
 mod file;
 mod interface;

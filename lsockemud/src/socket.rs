@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use rax25_wire::{Call, Family, Kind, Owner, Reply};
+use rax25_wire::{Call, Family, Kind, Monotonic, Owner, Reply};
 use rustix::io::Errno;
 use rustix::process::{Uid, geteuid};
 use tokio::sync::watch;
@@ -56,12 +56,7 @@ pub(crate) struct Host {
     pub(crate) rose: names::Handle<calls::Rose>,
     pub(crate) packetd: watch::Receiver<Option<urf::packet::Handle>>,
     pub(crate) charge: Charge,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Ending {
-    Finish,
-    Stay,
+    pub(crate) clock: fn() -> Monotonic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +121,8 @@ pub(crate) trait State: Sized {
     ) -> Rang<Self>;
     fn circuit_info(&self, asked: Self::Status, status: &CircuitStatus<Self::Protocol>) -> Reply;
     fn identity_info(&self, asked: Self::Identity, identity: &Identity) -> Reply;
+    fn ended(&mut self, closed: &Closed<Self::Protocol>, at: Monotonic);
+    fn empty_read(&mut self, entered: Monotonic) -> Reply;
     fn connect_failed(why: &NotConnected<Self::Protocol>) -> Errno;
     fn line(
         &self,
@@ -143,10 +140,6 @@ pub(crate) trait State: Sized {
         None
     }
 
-    fn ended(&mut self, _: &Closed<Self::Protocol>) -> Ending {
-        Ending::Finish
-    }
-
     fn ringing(&self) -> Ringing<<Self::Protocol as calls::Protocol>::Setting> {
         Ringing::No
     }
@@ -154,6 +147,7 @@ pub(crate) trait State: Sized {
     fn controlled(
         &mut self,
         _: &Control,
+        _: Monotonic,
     ) -> Controlled<<Self::Protocol as calls::Protocol>::Setting> {
         Controlled::Elsewhere
     }

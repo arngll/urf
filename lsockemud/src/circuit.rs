@@ -4,7 +4,7 @@ use std::io;
 use std::os::fd::AsFd;
 
 use bytes::Bytes;
-use rax25_wire::Reply;
+use rax25_wire::{Monotonic, Reply};
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot};
 use urf::packet::{self, Calls, Circuit, Closed, Dialing, NotConnected, Rung, Step, Writer};
@@ -16,8 +16,8 @@ use crate::linux::proc::NeighborNumbers;
 use crate::names::{self, Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
 use crate::socket::{
-    self, Answer, Ask, Asking, Command, ControlReply, Controlled, Decision, Ending, Host, Owed,
-    Place, Privilege, Rang, Reading, Ringing, State, Table, Written, done, failed,
+    self, Answer, Ask, Asking, Command, ControlReply, Controlled, Decision, Host, Owed, Place,
+    Privilege, Rang, Reading, Ringing, State, Table, Written, done, failed,
 };
 use crate::{linux, routes};
 
@@ -152,8 +152,8 @@ where
     async fn command(&mut self, command: Command) {
         match command {
             Command::Call(asking) => self.answer(asking).await,
-            Command::EmptyRead { peeked, reply } => {
-                let _ = reply.send(self.empty_read(peeked));
+            Command::EmptyRead { peeked, entered, reply } => {
+                let _ = reply.send(self.empty_read(peeked, entered));
             }
             Command::Line { neighbors, reply } => {
                 let _ = reply.send(self.line(&neighbors).await);
@@ -163,7 +163,7 @@ where
     }
 
     async fn control(&mut self, control: &Control, reply: oneshot::Sender<ControlReply>) {
-        match self.state.controlled(control) {
+        match self.state.controlled(control, (self.host.clock)()) {
             Controlled::Elsewhere => {
                 let _ = reply.send(ControlReply::NotThisCircuit);
             }
@@ -178,6 +178,7 @@ where
                 let _ = reply.send(ControlReply::Answered(done(Vec::new())));
                 let link = std::mem::replace(&mut self.link, Link::Finished);
                 link.close(self.state.clear()).await;
+                self.clear_link();
             }
         }
     }
@@ -226,32 +227,28 @@ where
         self.answer_ringing().await;
     }
 
-    fn empty_read(&self, peeked: bool) -> Reply {
-        match &self.link {
-            Link::Connected(_) | Link::Ringing(_) => done(Vec::new()),
-            Link::Cleared(_) => {
-                if !peeked && let Err(why) = self.end.outgoing.try_send(&[], None) {
-                    tracing::debug!("socket {}: sending end of file again: {why}", self.cookie);
-                }
-                failed(Errno::NOTCONN)
-            }
-            Link::Idle | Link::Placing(_) | Link::Listening(_) | Link::Finished => {
-                failed(Errno::NOTCONN)
-            }
+    fn empty_read(&mut self, peeked: bool, entered: Monotonic) -> Reply {
+        let replied = self.state.empty_read(entered);
+        if !peeked
+            && let Link::Cleared(_) = self.link
+            && let Err(why) = self.end.outgoing.try_send(&[], None)
+        {
+            tracing::debug!("socket {}: sending end of file again: {why}", self.cookie);
         }
+        replied
     }
 
     fn ended(&mut self, closed: &Closed<S::Protocol>) {
         tracing::debug!("socket {}: the circuit ended: {closed}", self.cookie);
-        self.link = match self.state.ended(closed) {
-            Ending::Finish => Link::Finished,
-            Ending::Stay => {
-                if let Err(why) = self.end.stop_reading() {
-                    tracing::warn!("socket {}: {why}", self.cookie);
-                }
-                Link::Cleared(EndOfFile::Owed)
-            }
-        };
+        self.state.ended(closed, (self.host.clock)());
+        self.clear_link();
+    }
+
+    fn clear_link(&mut self) {
+        if let Err(why) = self.end.stop_reading() {
+            tracing::warn!("socket {}: {why}", self.cookie);
+        }
+        self.link = Link::Cleared(EndOfFile::Owed);
     }
 
     async fn closed(self, closed: io::Result<()>) {

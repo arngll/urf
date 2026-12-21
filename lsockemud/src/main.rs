@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 mod circuit;
+mod clock;
 mod config;
 mod datagram;
 mod files;
@@ -86,7 +87,16 @@ async fn run(
     let netrom = names::Handle::start(packetd.clone());
     let rose = names::Handle::start(packetd.clone());
     let users = users.into();
-    let host = Host { interfaces, users, names, netrom, rose, packetd: packetd.clone(), charge };
+    let host = Host {
+        interfaces,
+        users,
+        names,
+        netrom,
+        rose,
+        packetd: packetd.clone(),
+        charge,
+        clock: clock::monotonic,
+    };
     let table = serve::start(socket, host, packetd).with_context(|| format!("serving {shown}"))?;
     tracing::info!("lsockemud up: serving {shown} through {daemon}");
     signals.received().await;

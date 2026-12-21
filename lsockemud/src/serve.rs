@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rax25_wire::{Call, Reply, Request};
+use rax25_wire::{Call, Monotonic, Reply, Request};
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
 use rustix::process::Uid;
@@ -154,8 +154,8 @@ impl Service {
             Request::Interface { request, argument } => {
                 self.interface(request, &argument, uid).await
             }
-            Request::EmptyRead { peeked } => {
-                Answer::replied(self.empty_read(peeked, attached).await)
+            Request::EmptyRead { peeked, entered } => {
+                Answer::replied(self.empty_read(peeked, entered, attached).await)
             }
             Request::Call(call) => Answer::replied(self.about(call, attached, uid).await),
         }
@@ -229,12 +229,17 @@ impl Service {
         handle.ask(call, uid).await.unwrap_or_else(|| failed(Errno::NOTCONN))
     }
 
-    async fn empty_read(&self, peeked: bool, attached: Option<OwnedFd>) -> Reply {
+    async fn empty_read(
+        &self,
+        peeked: bool,
+        entered: Monotonic,
+        attached: Option<OwnedFd>,
+    ) -> Reply {
         let handle = match self.presented(attached).await {
             Ok(handle) => handle,
             Err(errno) => return failed(errno),
         };
-        handle.empty_read(peeked).await.unwrap_or_else(|| failed(Errno::NOTCONN))
+        handle.empty_read(peeked, entered).await.unwrap_or_else(|| failed(Errno::NOTCONN))
     }
 
     async fn presented(&self, attached: Option<OwnedFd>) -> Result<Handle, Errno> {

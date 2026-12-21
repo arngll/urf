@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use rax25_wire::{Call, Family, Reply};
+use rax25_wire::{Call, Family, Monotonic, Reply};
 use rustix::process::Uid;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
@@ -23,7 +23,7 @@ pub(crate) struct Handle {
 
 pub(crate) enum Command {
     Call(Asking),
-    EmptyRead { peeked: bool, reply: oneshot::Sender<Reply> },
+    EmptyRead { peeked: bool, entered: Monotonic, reply: oneshot::Sender<Reply> },
     Line { neighbors: Arc<NeighborNumbers>, reply: oneshot::Sender<Option<String>> },
     Control { control: Control, reply: oneshot::Sender<ControlReply> },
 }
@@ -124,9 +124,9 @@ impl Handle {
         replied.await.ok()
     }
 
-    pub(crate) async fn empty_read(&self, peeked: bool) -> Option<Reply> {
+    pub(crate) async fn empty_read(&self, peeked: bool, entered: Monotonic) -> Option<Reply> {
         let (reply, replied) = oneshot::channel();
-        self.requests.send(Command::EmptyRead { peeked, reply }).await.ok()?;
+        self.requests.send(Command::EmptyRead { peeked, entered, reply }).await.ok()?;
         replied.await.ok()
     }
 

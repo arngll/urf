@@ -5,7 +5,7 @@ use std::fmt;
 use std::time::Duration;
 
 use bytes::Bytes;
-use rax25_wire::{Call, Reply};
+use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 use urf::packet;
 use urf::types::{port, station};
@@ -21,7 +21,7 @@ use crate::linux::ax25::{
     Sockaddr, SockoptName, Values,
 };
 use crate::linux::proc::{Ax25Socket, NeighborNumbers};
-use crate::linux::{AX25_MTU, Backlog, Queue, SocketLength};
+use crate::linux::{self, AX25_MTU, Backlog, Queue, SocketLength};
 use crate::names::{self, Take};
 use crate::pair::Cookie;
 use crate::routes::Change;
@@ -339,11 +339,25 @@ impl socket::State for Seqpacket {
         Some(self.block.line(cookie, *address, state.destination(), info, round_trip))
     }
 
-    fn controlled(&mut self, control: &Control) -> Controlled<Setting> {
+    fn ended(&mut self, closed: &packet::Closed<Ax25>, at: Monotonic) {
+        self.end(at, linux::pending(closed, |ended| ax25::ended(*ended)));
+    }
+
+    fn empty_read(&mut self, entered: Monotonic) -> Reply {
+        match &self.block.link {
+            Link::Bound { state, .. } => state.empty_read(entered, &mut self.error),
+            Link::Unbound => failed(Errno::NOTCONN),
+        }
+    }
+
+    fn controlled(&mut self, control: &Control, at: Monotonic) -> Controlled<Setting> {
         if !self.block.holds(control) {
             return Controlled::Elsewhere;
         }
-        let Action::Set { name, value } = control.action else { return Controlled::Kill };
+        let Action::Set { name, value } = control.action else {
+            self.end(at, Some(Errno::NETRESET));
+            return Controlled::Kill;
+        };
         match Circuit::new(name, value, self.block.options.values.version()) {
             Ok(circuit) => {
                 self.block.options.set(circuit);
@@ -355,6 +369,13 @@ impl socket::State for Seqpacket {
 }
 
 impl Seqpacket {
+    fn end(&mut self, at: Monotonic, pending: Option<Errno>) {
+        if let Link::Bound { state, .. } = &mut self.block.link {
+            *state = State::Ended { at };
+        }
+        self.error = pending;
+    }
+
     fn bind(
         &mut self,
         octets: &[u8],
@@ -413,7 +434,8 @@ impl Seqpacket {
             | State::Refused { filler: Filler::Awaited }
             | State::Established { .. }
             | State::Connected { .. }
-            | State::Listening { .. } => refuse(Errno::OPNOTSUPP),
+            | State::Listening { .. }
+            | State::Ended { .. } => refuse(Errno::OPNOTSUPP),
         }
     }
 
@@ -551,6 +573,7 @@ impl Seqpacket {
             State::Connecting { peer, .. } if peer.destination == destination => {
                 Err(Errno::NOTCONN)
             }
+            State::Ended { .. } => Err(Errno::PIPE),
             State::Unconnected
             | State::Connecting { .. }
             | State::Refused { .. }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use crate::Error;
 use crate::message::{Reader, Writer};
+use crate::{Error, Monotonic};
 
 const SOCKET: u8 = 1;
 const BIND: u8 = 2;
@@ -24,7 +24,7 @@ pub enum Request {
     Socket { domain: i32, kind: i32, protocol: i32 },
     Open { path: Vec<u8> },
     Interface { request: u64, argument: Vec<u8> },
-    EmptyRead { peeked: bool },
+    EmptyRead { peeked: bool, entered: Monotonic },
     Call(Call),
 }
 
@@ -61,9 +61,15 @@ impl Request {
             INTERFACE => {
                 Ok(Self::Interface { request: reader.u64()?, argument: reader.rest().to_vec() })
             }
-            EMPTY_READ => reader.bool().map(|peeked| Self::EmptyRead { peeked }),
+            EMPTY_READ => Self::read_empty_read(reader),
             operation => Call::read(operation, reader).map(Self::Call),
         }
+    }
+
+    fn read_empty_read(reader: &mut Reader<'_>) -> Result<Self, Error> {
+        let peeked = reader.bool()?;
+        let entered = Monotonic { nanoseconds: reader.u64()? };
+        Ok(Self::EmptyRead { peeked, entered })
     }
 
     fn read_socket(reader: &mut Reader<'_>) -> Result<Self, Error> {
@@ -90,9 +96,10 @@ impl Request {
                 writer.rest(argument);
                 writer.finish()
             }
-            Self::EmptyRead { peeked } => {
+            Self::EmptyRead { peeked, entered } => {
                 let mut writer = Writer::new(EMPTY_READ);
                 writer.bool(*peeked);
+                writer.u64(entered.nanoseconds);
                 writer.finish()
             }
             Self::Call(call) => call.write(),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use rax25_wire::Reply;
+use rax25_wire::{Monotonic, Reply};
 use rustix::io::Errno;
 
 use crate::linux::{Backlog, SocketLength};
@@ -14,6 +14,7 @@ pub(crate) enum State<P> {
     Established { peer: P, filler: Filler },
     Connected { peer: P },
     Listening { backlog: Backlog },
+    Ended { at: Monotonic },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,7 +92,8 @@ impl<P: Clone> State<P> {
             | Self::Refused { .. }
             | Self::Established { .. }
             | Self::Connected { .. }
-            | Self::Listening { .. }) => {
+            | Self::Listening { .. }
+            | Self::Ended { .. }) => {
                 *self = unchanged;
                 Owed::Nothing
             }
@@ -118,7 +120,8 @@ impl<P: Clone> State<P> {
             | Self::Refused { .. }
             | Self::Established { .. }
             | Self::Connected { .. }
-            | Self::Listening { .. }) => {
+            | Self::Listening { .. }
+            | Self::Ended { .. }) => {
                 *self = unchanged;
                 Owed::Nothing
             }
@@ -141,7 +144,8 @@ impl<P: Clone> State<P> {
             | Self::Refused { .. }
             | Self::Established { .. }
             | Self::Connected { .. }
-            | Self::Listening { .. } => refuse(Errno::INVAL),
+            | Self::Listening { .. }
+            | Self::Ended { .. } => refuse(Errno::INVAL),
         }
     }
 
@@ -159,6 +163,7 @@ impl<P: Clone> State<P> {
             Self::Connected { .. } | Self::Listening { .. } => {
                 Restart::Answered(refuse(Errno::ISCONN))
             }
+            Self::Ended { .. } => Restart::Answered(refuse(Errno::NOTCONN)),
             Self::Unconnected => Restart::Place,
         }
     }
@@ -172,7 +177,8 @@ impl<P: Clone> State<P> {
             | Self::Connecting { .. }
             | Self::Refused { .. }
             | Self::Established { filler: Filler::Awaited, .. }
-            | Self::Listening { .. } => Reading::Nothing,
+            | Self::Listening { .. }
+            | Self::Ended { .. } => Reading::Nothing,
         }
     }
 
@@ -182,7 +188,8 @@ impl<P: Clone> State<P> {
             Self::Unconnected
             | Self::Connecting { .. }
             | Self::Refused { .. }
-            | Self::Listening { .. } => None,
+            | Self::Listening { .. }
+            | Self::Ended { .. } => None,
         }
     }
 
@@ -191,7 +198,10 @@ impl<P: Clone> State<P> {
             Self::Connecting { peer, .. }
             | Self::Established { peer, .. }
             | Self::Connected { peer } => Some(peer),
-            Self::Unconnected | Self::Refused { .. } | Self::Listening { .. } => None,
+            Self::Unconnected
+            | Self::Refused { .. }
+            | Self::Listening { .. }
+            | Self::Ended { .. } => None,
         }
     }
 
@@ -202,7 +212,20 @@ impl<P: Clone> State<P> {
             | Self::Connecting { .. }
             | Self::Refused { .. }
             | Self::Established { .. }
-            | Self::Connected { .. } => None,
+            | Self::Connected { .. }
+            | Self::Ended { .. } => None,
+        }
+    }
+
+    pub(crate) fn empty_read(&self, entered: Monotonic, error: &mut Option<Errno>) -> Reply {
+        match self {
+            Self::Established { .. } | Self::Connected { .. } => done(Vec::new()),
+            Self::Ended { at } if entered < *at => failed(error.take().unwrap_or(Errno::NOTCONN)),
+            Self::Unconnected
+            | Self::Connecting { .. }
+            | Self::Refused { .. }
+            | Self::Listening { .. }
+            | Self::Ended { .. } => failed(Errno::NOTCONN),
         }
     }
 }
