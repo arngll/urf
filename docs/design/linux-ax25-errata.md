@@ -34,8 +34,8 @@ task to run them).  The libax25 entries were seen: urf's tests run the
 unmodified library against files that lsockemud writes in the kernel's
 format, and assert what the library returns.  Of the ax25-tools
 entries, T1 and T2 were seen in a trace of the system calls the built
-programs make, and T3 comes from reading alone.  R9 to R12 and N1 come
-from reading alone as well.
+programs make, and T3 comes from reading alone.  R9 to R12 come from
+reading alone as well.
 
 ## What urf does about them
 
@@ -171,7 +171,6 @@ reproduced here.
 | R10 | A CALL REQUEST on a channel that has a call replaces the call | X.25 table C.3 | packetd does the same today; clearing with diagnostic 23 is urf-ln5.24.8 |
 | R11 | A ROSE reset never says why | X.25 table C.4 | packetd sends the same today; diagnostics 1 and 2 are urf-ln5.24.9 |
 | R12 | ROSE ignores a packet whose type it does not know, and never sends a DIAGNOSTIC packet | X.25 tables C.1, C.3, C.4 | packetd drops such packets too today; answering them is urf-ln5.24.10 |
-| N1 | A NET/ROM connect request is two octets longer than the NET/ROM document's | the NET/ROM document | packetd sends the longer form too; its default is urf-ln5.24.13 |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud does the same today; delivering the whole field, with the loss as a setting, is urf-ln5.24 |
 | L1 | libax25 reads the timers in `/proc/net/ax25` and `/proc/net/nr` as hexadecimal | the kernel's format | lsockemud writes the files as the kernel did |
 | L2 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | As L1 |
@@ -180,7 +179,7 @@ reproduced here.
 | T2 | `rsdwnlnk` and `rsuplnk` are built without their `AX25_IAMDIGI` and `AX25_PIDINCL` calls | their own source | As T1 |
 | T3 | The `connect` timeout of `ax25_call`, `netrom_call`, `rose_call`, `rsdwnlnk` and `rsuplnk` reports an error other than the one it tests for | their own source | librax25 does not yet interrupt the wait as the kernel did (urf-ln5.2.9) |
 
-Four more behaviors are listed after the entries.  They are not
+Five more behaviors are listed after the entries.  They are not
 defects, but urf has to know about them.
 
 ## R1. Information fields longer than N1
@@ -664,38 +663,6 @@ then reject and takes a DIAGNOSTIC packet without harm.
 
 **To reproduce.**  As for R6, with any undefined packet type.
 
-## N1. A connect request is two octets longer than the NET/ROM document's
-
-**Where.**  `net/netrom/nr_subr.c:129`, in `nr_write_internal`, and
-`net/netrom/af_netrom.c:1117` where one is received.
-
-**The document.**  NET/ROM has no standard, and the protocol chapter of
-its manual (`docs/packetd/netrom1.pdf`) is the reference.
-Its connect request carries, after the transport header, the proposed
-window size, the callsign of the originating user and the callsign of
-the originating node: 15 octets.
-
-**Linux.**  Linux adds two octets to every connect request it sends:
-its T1 in seconds, low octet first.  When it receives a connect request
-whose length shows the two octets, it lowers its own T1 to that value
-and marks the circuit as using the extension, which changes the connect
-acknowledgment it sends as well.  The addition is G8BPQ's, and LinBPQ
-sends it too.
-
-**On the air.**  No implementation is known to refuse the longer
-request, and this was not tested against NET/ROM or TheNET firmware.
-It is listed because a node written from the document alone would not
-expect it.
-
-**packetd.**  packetd sends the two octets on every connect request and
-takes the far end's T1 from them.  Whether that is its default is
-urf-ln5.24.13.  The request goes to the destination node, which may be
-several nodes away, so an option on a neighbor does not fit it.
-
-**To reproduce.**  Connect a NET/ROM socket on Linux to a node and
-monitor the channel.  The connect request's information field is 37
-octets, where the document's is 35.
-
 ## A1. An AX.25 datagram socket loses the first octet of each frame
 
 **Where.**  `net/ax25/ax25_in.c:312`, where a UI frame is queued for a
@@ -975,6 +942,25 @@ a packet twice.  This is the practice of ROSE as a whole, not of Linux
 alone, and it is recorded in section 7.7 of the descriptive
 specification.
 
+**NET/ROM as it is spoken has two additions that its manual does not.**
+NET/ROM has no standard, and the protocol chapter of its manual
+(`docs/packetd/netrom1.pdf`) is the reference.  Its connect request
+carries, after the transport header, the proposed window size and the
+callsigns of the originating user and node: 15 octets.  Linux adds two
+more to every connect request it sends, its T1 in seconds with the low
+octet first (`net/netrom/nr_subr.c:129`), and when it receives a
+request with them it lowers its own T1 to that value
+(`net/netrom/af_netrom.c:1117`).  The addition is G8BPQ's, and LinBPQ
+sends it too.  The second addition is a Reset message, opcode 7, which
+a node sends in answer to a frame for a circuit that it does not know.
+Xrouter and LinBPQ send it.  Linux sends and accepts it only when
+`netrom_reset_circuit` is set, which it is not by default.  Both are
+the present practice of NET/ROM, which the manual predates, and neither
+is counted here as a defect.  packetd sends the two octets on every
+connect request, takes the far end's T1 from them, and sends and
+accepts Reset.  No implementation is known to refuse either, though
+neither was tested against NET/ROM or TheNET firmware.
+
 **libax25 returns two of its lists in the reverse of the file's
 order.**  `read_proc_ax25` and `read_proc_nr_neigh` put each line they
 read at the head of the list, so the first entry returned is the last
@@ -992,13 +978,10 @@ transfer, the link below it, and the packets a node receives in a state
 that does not expect them.  Call setup facilities and the restart
 procedure were not compared with the standard clause by clause.  Of
 NET/ROM, only the layout of the network header and of the connect
-request was compared with the NET/ROM document; its routing was not.
-Linux sends and accepts NET/ROM's Reset message, which the document
-does not have, only when `netrom_reset_circuit` is set, and it is not
-by default, so that is not listed as an entry.  Of libax25, only the
-functions that read the kernel's files and the port files were
-exercised, and of ax25-tools and ax25-apps only the calls each program
-makes were read; `listen`'s decoders, `ax25rtd`, `ax25mond`,
-`axgetput`, `axwrapper`, `ttylinkd` and `mheard` were not. FPAC's
-source was not read at all.  The list will grow as lsockemud's live
-tests and FPAC find more.
+request was compared with the NET/ROM manual; its routing was not.  Of
+libax25, only the functions that read the kernel's files and the port
+files were exercised, and of ax25-tools and ax25-apps only the calls
+each program makes were read; `listen`'s decoders, `ax25rtd`,
+`ax25mond`, `axgetput`, `axwrapper`, `ttylinkd` and `mheard` were not.
+FPAC's source was not read at all.  The list will grow as lsockemud's
+live tests and FPAC find more.
