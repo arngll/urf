@@ -7,3 +7,4 @@ mod support;
 mod vm;
 
 mod ax25;
+mod netrom;

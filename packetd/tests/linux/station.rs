@@ -4,11 +4,12 @@ use std::time::Duration;
 
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
+use tokio::time::Instant;
 use urf::types::ax25::Frame;
 use urf::wire::monitor::Observed;
 
 use crate::support::{
-    Axinetd, ChildGuard, LogDir, Packetd, ax25_frames, bins, log_dir, tail, watch,
+    Axinetd, ChildGuard, LogDir, Netrom, Packetd, ax25_frames, bins, log_dir, station, tail, watch,
 };
 use crate::vm::Guest;
 
@@ -17,6 +18,51 @@ pub const PORT: &str = "linux";
 
 const AXUDP_HOST: u16 = 10294;
 const AXUDP_GUEST: u16 = 10193;
+const QUIET: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+pub struct Station {
+    netrom: Option<String>,
+}
+
+impl Station {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn netrom(mut self, lines: &[&str]) -> Self {
+        let lines: String = lines.iter().map(|line| format!("    {line}\n")).collect();
+        self.netrom = Some(format!("\nnetrom {{\n    id \"{CALL}\"\n{lines}}}\n"));
+        self
+    }
+
+    fn identity(&self) -> String {
+        let Self { netrom } = self;
+        format!(
+            "arngll {{\n    address \"{CALL}\"\n}}\n\nport \"{PORT}\" {{\n    address \"{CALL}\"\n}}\n{}",
+            netrom.as_deref().unwrap_or_default(),
+        )
+    }
+
+    pub fn start(self, guest: Guest) -> Linux {
+        let dir = log_dir();
+        let bins = bins();
+        let (axinetd, modem) = Axinetd::serving()
+            .bind(AXUDP_HOST)
+            .peer(PORT, AXUDP_GUEST)
+            .start(&bins, &dir.join("axinetd.log"));
+        let mut config = testkit::packetd::Station::new(CALL, &modem).port(PORT, PORT);
+        if self.netrom.is_some() {
+            config = config.block(&Netrom::every(1).kdl());
+        }
+        let packetd = Packetd::start(&bins, &dir, "k1urf", &config);
+        let sessions = packetd.sessions.url();
+        let runtime = Runtime::new().unwrap();
+        let frames = runtime.block_on(watch(&sessions));
+        packetd.apply(&bins, &dir, "k1urf-identity", &self.identity());
+        Linux { guest, sessions, runtime, frames, dir, _packetd: packetd, _axinetd: axinetd }
+    }
+}
 
 pub struct Linux {
     pub guest: Guest,
@@ -29,32 +75,27 @@ pub struct Linux {
 }
 
 impl Linux {
-    pub fn start(guest: Guest) -> Self {
-        let dir = log_dir();
-        let bins = bins();
-        let (axinetd, modem) = Axinetd::serving()
-            .bind(AXUDP_HOST)
-            .peer(PORT, AXUDP_GUEST)
-            .start(&bins, &dir.join("axinetd.log"));
-        let config = testkit::packetd::Station::new(CALL, &modem).port(PORT, PORT);
-        let packetd = Packetd::start(&bins, &dir, "k1urf", &config);
-        let sessions = packetd.sessions.url();
-        let runtime = Runtime::new().unwrap();
-        let frames = runtime.block_on(watch(&sessions));
-        Self { guest, sessions, runtime, frames, dir, _packetd: packetd, _axinetd: axinetd }
+    pub fn within<T>(&self, what: &str, future: impl Future<Output = T>) -> T {
+        self.runtime
+            .block_on(async { tokio::time::timeout(Duration::from_secs(60), future).await })
+            .unwrap_or_else(|_| panic!("{what} did not finish within a minute\n{}", self.log()))
     }
 
     pub fn frames(&mut self) -> Vec<Frame> {
         let mut seen = Vec::new();
         let frames = &mut self.frames;
         self.runtime.block_on(async {
-            while let Ok(Some(frame)) =
-                tokio::time::timeout(Duration::from_secs(2), frames.recv()).await
+            let mut quiet_from = Instant::now() + QUIET;
+            while let Ok(Some(observed)) = tokio::time::timeout_at(quiet_from, frames.recv()).await
             {
-                seen.push(frame);
+                let frame = ax25_frames(std::slice::from_ref(&observed));
+                if !frame.iter().all(|frame| frame.dst == station("NODES")) {
+                    quiet_from = Instant::now() + QUIET;
+                }
+                seen.extend(frame);
             }
         });
-        ax25_frames(&seen)
+        seen
     }
 
     pub fn log(&self) -> String {

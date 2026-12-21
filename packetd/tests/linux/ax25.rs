@@ -5,7 +5,7 @@ use std::time::Duration;
 use urf::wire::calls::Ax25;
 
 use crate::frames::{texts, unnumbered};
-use crate::station::{CALL, Linux, PORT};
+use crate::station::{CALL, PORT, Station};
 use crate::support::{ax25_dial, ax25_listen, connected, listening};
 use crate::vm::Guest;
 
@@ -13,7 +13,7 @@ use crate::vm::Guest;
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn packetd_calls_a_listener_in_the_guest_each_end_sends_a_line_and_packetd_hangs_up() {
     let guest = Guest::reset();
-    let mut linux = Linux::start(guest);
+    let mut linux = Station::new().start(guest);
     let listener = linux.guest.spawn(
         "listener",
         "sock",
@@ -21,7 +21,7 @@ fn packetd_calls_a_listener_in_the_guest_each_end_sends_a_line_and_packetd_hangs
     );
     listener.wait_for("listening\n");
 
-    let heard = linux.runtime.block_on(async {
+    let heard = linux.within("packetd's call", async {
         let mut call = connected::<Ax25>(&linux.sessions, ax25_dial("VM1LNX-5", CALL, PORT)).await;
         let heard = call.hear().await;
         call.say("hello from packetd").await;
@@ -56,7 +56,7 @@ fn packetd_calls_a_listener_in_the_guest_each_end_sends_a_line_and_packetd_hangs
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn the_guest_calls_a_listener_on_packetd_each_end_sends_a_line_and_the_guest_hangs_up() {
     let guest = Guest::reset();
-    let mut linux = Linux::start(guest);
+    let mut linux = Station::new().start(guest);
     let listener = linux.runtime.block_on(listening(&linux.sessions, ax25_listen("K1URF-9")));
     let server = linux.runtime.spawn(async move {
         let mut taken = listener.accept().await;
@@ -82,11 +82,7 @@ fn the_guest_calls_a_listener_on_packetd_each_end_sends_a_line_and_the_guest_han
         caller.exited(Duration::from_secs(30)),
         "connected\nwrote 17\nread 19 \"hello from packetd\\r\"\nclosed\n"
     );
-    let heard = linux
-        .runtime
-        .block_on(async { tokio::time::timeout(Duration::from_secs(30), server).await })
-        .expect("packetd's listener sees the circuit close")
-        .unwrap();
+    let heard = linux.within("packetd's listener", server).unwrap();
     assert_eq!(heard, b"hello from Linux\r", "{}", linux.log());
 
     let frames = linux.frames();

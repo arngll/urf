@@ -24,6 +24,7 @@ rm -rf /tmp/urf
 mkdir -p /tmp/urf "$here/bin"
 chmod 1777 /tmp/urf
 dmesg -C
+cp "$here/nrbroadcast" /etc/ax25/nrbroadcast
 sh /home/ham/guest/up.sh >/tmp/urf/up.out 2>&1 || { cat /tmp/urf/up.out >&2; exit 1; }
 for _ in 1 2 3 4; do
   beacon -s ax0 reset
