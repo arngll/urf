@@ -6,7 +6,7 @@ use rustix::io::Errno;
 use crate::linux::{Backlog, SocketLength};
 use crate::socket::{self, Decision, Owed, Place, Reading, done, failed, refuse};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum State<P> {
     Unconnected,
     Connecting { peer: P, reply: Pending },

@@ -113,6 +113,7 @@ pub(crate) struct Place<P: names::Protocol> {
 pub(crate) enum Decision<S: State> {
     Reply(Reply),
     Hold(S::Hold),
+    HoldAndListen(S::Hold),
     Place(Place<S::Protocol>),
     ReplyAndPlace { reply: Reply, place: Place<S::Protocol> },
     ReplyAndChange { reply: Reply, setting: <S::Protocol as calls::Protocol>::Setting },

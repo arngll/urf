@@ -12,6 +12,8 @@ use urf::wire::{Bounded, Local};
 use super::ax25::{self, ADDRESS, CALL, FULL, NDIGIS, SOCKADDR};
 use super::{Minutes, Seconds, SocketLength, ax25_address, error, local};
 
+pub(crate) const SOL_NETROM: i32 = 259;
+
 const AF_NETROM: u16 = libc::AF_NETROM as u16;
 const USER: usize = 1;
 
@@ -69,6 +71,10 @@ impl Sockaddr {
 
     pub(crate) fn call(&self) -> station::Id {
         self.call
+    }
+
+    pub(crate) fn digipeater(&self) -> Option<station::Id> {
+        self.digipeater
     }
 
     pub(crate) fn read(octets: &[u8]) -> Result<Self, Errno> {

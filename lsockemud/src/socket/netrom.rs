@@ -1,4 +1,406 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeMap;
+use std::fmt;
+
+use bytes::Bytes;
+use rax25_wire::{Call, Reply};
+use rustix::io::Errno;
+use urf::packet;
+use urf::types::netrom::Alias;
+use urf::types::netrom::routing::Quality;
+use urf::types::station;
+use urf::wire::calls::{Bind, CircuitStatus, Netrom, Never};
+use urf::wire::netrom::{Advertisement, Called, Caller, Dial, Received, Setting};
+use urf::wire::{self, Conflict, Settings};
+
+use crate::config::{self, Address};
+use crate::interfaces::{Interface, Interfaces};
+use crate::linux::netrom::{self, SOL_NETROM, Sockaddr, Sockopt, SockoptName};
+use crate::linux::{self, Backlog, Queue, SocketLength};
+use crate::names::{self, Take};
+use crate::socket::seqpacket::{self, Mode, Restart, SocketLevel};
+use crate::socket::{
+    self, Answer, Decision, Owed, Place, Privilege, Rang, Reading, Written, done, failed, refuse,
+    replied,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Name {
+    pub(crate) address: station::Id,
+    pub(crate) alias: Option<Alias>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Hold {
+    name: Name,
+    user: station::Id,
+    backlog: Backlog,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Seqpacket {
+    link: Link,
+    options: Options,
+    error: Option<Errno>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Link {
+    Unbound(Unbound),
+    Bound(Bound),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Bound {
+    address: station::Id,
+    user: station::Id,
+    state: State,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unbound {
+    Unconnected,
+    Listening { backlog: Backlog },
+}
+
+type State = seqpacket::State<station::Id>;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Options(BTreeMap<SockoptName, Sockopt>);
+
+impl Name {
+    fn of(interface: &Interface) -> Option<Self> {
+        match &interface.link {
+            config::Link::Netrom { id, alias } => Some(Self { address: *id, alias: *alias }),
+            config::Link::Ax25 { .. } | config::Link::Rose { .. } => None,
+        }
+    }
+
+    fn at(address: station::Id, interfaces: &Interfaces) -> Self {
+        let interface = interfaces.by_address(Address::Netrom(address)).and_then(Self::of);
+        interface.unwrap_or(Self { address, alias: None })
+    }
+}
+
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.alias {
+            Some(alias) => write!(f, "{} advertising {alias}", self.address),
+            None => write!(f, "{}", self.address),
+        }
+    }
+}
+
+impl names::Protocol for Netrom {
+    type Key = Name;
+    type Receiving = Never;
+
+    fn bind(name: &Name) -> Bind<Netrom> {
+        let advertise = name.alias.map(|alias| Advertisement { alias, quality: Quality::MAX });
+        let name = wire::netrom::Name::Station {
+            id: name.address,
+            advertise: advertise.into_iter().collect(),
+        };
+        Bind { name, backlog: None, answer_time: None }
+    }
+
+    fn error(why: &packet::Error) -> Errno {
+        linux::error(why)
+    }
+
+    fn takes(never: &Never, _: &Received) -> Take {
+        match *never {}
+    }
+}
+
+impl Seqpacket {
+    pub(crate) fn new() -> Self {
+        Self { link: Link::Unbound(Unbound::Unconnected), options: Options::default(), error: None }
+    }
+}
+
+impl socket::State for Seqpacket {
+    type Protocol = Netrom;
+    type Hold = Hold;
+    type Status = Never;
+
+    fn decide(
+        &mut self,
+        call: Call,
+        association: Option<station::Id>,
+        privilege: Privilege,
+        interfaces: &Interfaces,
+    ) -> Decision<Self> {
+        match call {
+            Call::Bind { address } => self.bind(&address, association, privilege, interfaces),
+            Call::Connect { nonblocking, address } => {
+                self.connect(&address, Mode::new(nonblocking), association, interfaces)
+            }
+            Call::Filled { count } => self.filled(count),
+            Call::GetSockName => Decision::Reply(self.getsockname()),
+            Call::GetPeerName => Decision::Reply(self.getpeername()),
+            Call::SetSockOpt { level, name, value } => self.setsockopt(level, name, &value),
+            Call::GetSockOpt { level, name, length } => {
+                Decision::Reply(replied(self.getsockopt(level, name, length)))
+            }
+            Call::Listen { backlog } => self.listen(Backlog::new(backlog), interfaces),
+            Call::Ioctl { .. } => refuse(Errno::INVAL),
+            Call::Shutdown { .. } | Call::SendTo { .. } => refuse(Errno::OPNOTSUPP),
+        }
+    }
+
+    fn name(hold: &Hold) -> Name {
+        hold.name.clone()
+    }
+
+    fn bound(&mut self, hold: Hold) -> Reply {
+        let state = State::Listening { backlog: hold.backlog };
+        self.link = Link::Bound(Bound { address: hold.name.address, user: hold.user, state });
+        done(Vec::new())
+    }
+
+    fn connected(&mut self) -> Owed {
+        let Link::Bound(bound) = &mut self.link else { return Owed::Nothing };
+        bound.state.connected()
+    }
+
+    fn failed(&mut self, errno: Errno) -> Owed {
+        let Link::Bound(bound) = &mut self.link else { return Owed::Nothing };
+        bound.state.failed(errno, &mut self.error)
+    }
+
+    fn reading(&self) -> Reading {
+        let Link::Bound(bound) = &self.link else { return Reading::Nothing };
+        bound.state.reading()
+    }
+
+    fn written(&self, packet: Bytes) -> Written {
+        Written::Send(packet)
+    }
+
+    fn received(&self, packet: Bytes) -> Bytes {
+        packet
+    }
+
+    fn rang(&self, caller: &Caller, waiting: u32, _: &Interfaces) -> Rang<Self> {
+        let Link::Bound(Bound { address, state: State::Listening { backlog }, .. }) = self.link
+        else {
+            return Rang::Refuse;
+        };
+        let Queue::Room = backlog.queue(waiting) else { return Rang::Refuse };
+        let Ok(settings) = self.options.settings() else { return Rang::Refuse };
+        let state = State::Connected { peer: caller.remote.node };
+        let socket = Self {
+            link: Link::Bound(Bound { address, user: caller.remote.user, state }),
+            options: self.options.clone(),
+            error: None,
+        };
+        let caller = Sockaddr::peer(caller.remote.user, caller.remote.node).write();
+        Rang::Answer(Box::new(Answer { settings, socket, caller }))
+    }
+
+    fn circuit_info(&self, asked: Never, _: &CircuitStatus<Netrom>) -> Reply {
+        match asked {}
+    }
+
+    fn connect_failed(why: &packet::NotConnected<Netrom>) -> Errno {
+        netrom::connect_failed(why)
+    }
+}
+
+impl Seqpacket {
+    fn bind(
+        &mut self,
+        octets: &[u8],
+        association: Option<station::Id>,
+        privilege: Privilege,
+        interfaces: &Interfaces,
+    ) -> Decision<Self> {
+        let Link::Unbound(unbound) = self.link else { return refuse(Errno::INVAL) };
+        let bound = match bound_to(octets, association, privilege, interfaces) {
+            Ok(bound) => bound,
+            Err(errno) => return refuse(errno),
+        };
+        match unbound {
+            Unbound::Unconnected => {
+                self.link = Link::Bound(bound);
+                Decision::Reply(done(Vec::new()))
+            }
+            Unbound::Listening { backlog } => Decision::HoldAndListen(Hold {
+                name: Name::at(bound.address, interfaces),
+                user: bound.user,
+                backlog,
+            }),
+        }
+    }
+
+    fn connect(
+        &mut self,
+        octets: &[u8],
+        mode: Mode,
+        association: Option<station::Id>,
+        interfaces: &Interfaces,
+    ) -> Decision<Self> {
+        if let Restart::Answered(decision) = self.restart() {
+            return decision;
+        }
+        let called = match Sockaddr::called(octets) {
+            Ok(called) => called,
+            Err(errno) => return refuse(errno),
+        };
+        let bound = match self.link {
+            Link::Bound(bound) => Ok(bound),
+            Link::Unbound(_) => first(association, interfaces),
+        };
+        let mut bound = match bound {
+            Ok(bound) => bound,
+            Err(errno) => return refuse(errno),
+        };
+        let Ok(options) = self.options.settings() else { return refuse(Errno::INVAL) };
+        let dial = Dial { destination: Called::Node(called), ssid: None, through: None, options };
+        let place = Place { from: Name::at(bound.user, interfaces), dial };
+        let decision = bound.state.connecting(called, place, mode);
+        self.link = Link::Bound(bound);
+        decision
+    }
+
+    fn restart(&mut self) -> Restart<Self> {
+        match &mut self.link {
+            Link::Bound(bound) => bound.state.restart(Errno::ALREADY),
+            Link::Unbound(Unbound::Listening { .. }) => Restart::Answered(refuse(Errno::ISCONN)),
+            Link::Unbound(Unbound::Unconnected) => Restart::Place,
+        }
+    }
+
+    fn filled(&mut self, count: u32) -> Decision<Self> {
+        let Link::Bound(bound) = &mut self.link else { return refuse(Errno::INVAL) };
+        bound.state.filled(count)
+    }
+
+    fn listen(&mut self, backlog: Backlog, interfaces: &Interfaces) -> Decision<Self> {
+        let bound = match &mut self.link {
+            Link::Unbound(unbound @ Unbound::Unconnected) => {
+                *unbound = Unbound::Listening { backlog };
+                return Decision::Reply(done(Vec::new()));
+            }
+            Link::Unbound(Unbound::Listening { .. }) => return refuse(Errno::OPNOTSUPP),
+            Link::Bound(bound) => bound,
+        };
+        match bound.state {
+            State::Unconnected => {
+                let name = Name::at(bound.address, interfaces);
+                Decision::HoldAndListen(Hold { name, user: bound.user, backlog })
+            }
+            State::Listening { .. } => refuse(Errno::OPNOTSUPP),
+            State::Connecting { .. }
+            | State::Refused { .. }
+            | State::Established { .. }
+            | State::Connected { .. } => refuse(Errno::INVAL),
+        }
+    }
+
+    fn backlog(&self) -> Option<Backlog> {
+        match &self.link {
+            Link::Unbound(Unbound::Listening { backlog }) => Some(*backlog),
+            Link::Unbound(Unbound::Unconnected) => None,
+            Link::Bound(bound) => bound.state.backlog(),
+        }
+    }
+
+    fn peer(&self) -> Option<Sockaddr> {
+        let Link::Bound(bound) = &self.link else { return None };
+        bound.state.peer().map(|node| Sockaddr::peer(bound.user, *node))
+    }
+
+    fn getsockname(&self) -> Reply {
+        match &self.link {
+            Link::Unbound(_) => done(netrom::unbound_name().to_vec()),
+            Link::Bound(bound) => done(Sockaddr::name(bound.address).write()),
+        }
+    }
+
+    fn getpeername(&self) -> Reply {
+        match self.peer() {
+            Some(peer) => done(peer.write()),
+            None => failed(Errno::NOTCONN),
+        }
+    }
+
+    fn setsockopt(&mut self, level: i32, name: i32, value: &[u8]) -> Decision<Self> {
+        if level != SOL_NETROM {
+            return refuse(Errno::NOPROTOOPT);
+        }
+        let option = match Sockopt::read(name, value) {
+            Ok(option) => option,
+            Err(errno) => return refuse(errno),
+        };
+        self.options.set(option);
+        let reply = done(Vec::new());
+        match (option, self.peer()) {
+            (Sockopt::Circuit(circuit), Some(_)) => {
+                Decision::ReplyAndChange { reply, setting: circuit.setting() }
+            }
+            (Sockopt::Circuit(_), None) | (Sockopt::T2(_), _) => Decision::Reply(reply),
+        }
+    }
+
+    fn getsockopt(&mut self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
+        match level {
+            SOL_NETROM => {
+                let length = SocketLength::new(length)?;
+                Ok(self.options.get(SockoptName::read(name)?).write(length))
+            }
+            libc::SOL_SOCKET => {
+                let acceptconn = self.backlog().is_some();
+                let level = SocketLevel { domain: libc::AF_NETROM, protocol: 0, acceptconn };
+                seqpacket::socket_option(name, length, level, &mut self.error)
+            }
+            _ => Err(Errno::NOPROTOOPT),
+        }
+    }
+}
+
+impl Options {
+    fn set(&mut self, option: Sockopt) {
+        self.0.insert(option.name(), option);
+    }
+
+    fn get(&self, name: SockoptName) -> Sockopt {
+        self.0.get(&name).copied().unwrap_or(Sockopt::default_of(name))
+    }
+
+    fn settings(&self) -> Result<Settings<Setting>, Conflict> {
+        let circuit = self.0.values().filter_map(|option| match option {
+            Sockopt::Circuit(circuit) => Some(circuit.setting()),
+            Sockopt::T2(_) => None,
+        });
+        Settings::new(circuit.collect())
+    }
+}
+
+fn bound_to(
+    octets: &[u8],
+    association: Option<station::Id>,
+    privilege: Privilege,
+    interfaces: &Interfaces,
+) -> Result<Bound, Errno> {
+    let sockaddr = Sockaddr::read(octets)?;
+    let address = sockaddr.call();
+    interfaces.by_address(Address::Netrom(address)).ok_or(Errno::ADDRNOTAVAIL)?;
+    let user = match (sockaddr.digipeater(), privilege) {
+        (Some(user), Privilege::Privileged) => user,
+        (Some(_), Privilege::Unprivileged) => return Err(Errno::PERM),
+        (None, _) => association.unwrap_or(address),
+    };
+    Ok(Bound { address, user, state: State::Unconnected })
+}
+
+fn first(association: Option<station::Id>, interfaces: &Interfaces) -> Result<Bound, Errno> {
+    let interface = interfaces.iter().find_map(Name::of).ok_or(Errno::NETUNREACH)?;
+    let user = association.unwrap_or(interface.address);
+    Ok(Bound { address: interface.address, user, state: State::Unconnected })
+}
+
 #[cfg(test)]
 mod tests;

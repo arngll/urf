@@ -140,6 +140,9 @@ where
             Decision::Hold(hold) => {
                 let _ = reply.send(self.hold(hold).await.unwrap_or_else(failed));
             }
+            Decision::HoldAndListen(hold) => {
+                let _ = reply.send(self.hold_and_listen(hold).await);
+            }
             Decision::Place(place) => {
                 self.discard_waiting();
                 self.place(place, Some(reply)).await;
@@ -186,6 +189,16 @@ where
     async fn hold(&mut self, hold: S::Hold) -> Result<Reply, Errno> {
         self.names.hold_only(&mut self.lease, S::name(&hold)).await?;
         Ok(self.state.bound(hold))
+    }
+
+    async fn hold_and_listen(&mut self, hold: S::Hold) -> Reply {
+        match self.hold(hold).await {
+            Ok(replied) => {
+                self.listen().await;
+                replied
+            }
+            Err(errno) => failed(errno),
+        }
     }
 
     async fn place(&mut self, place: Place<S::Protocol>, waiting: Option<oneshot::Sender<Reply>>) {

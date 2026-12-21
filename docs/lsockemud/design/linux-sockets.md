@@ -285,10 +285,11 @@ the far end stops acknowledging, packetd stops taking packets,
 lsockemud stops reading the pair, and the program's `write` blocks or
 returns `EAGAIN`.
 
-**`listen`.**  A sequenced-packet socket that is bound, and neither
-connecting nor connected, begins to listen.  Any other socket is
-refused with `EOPNOTSUPP`, the kernel's one answer, and so is a second
-`listen`.  The backlog is the number given, and a number below zero or
+**`listen`.**  An AX.25 sequenced-packet socket that is bound, and
+neither connecting nor connected, begins to listen.  Any other socket
+is refused with `EOPNOTSUPP`, the kernel's one answer, and so is a
+second `listen`; a NET/ROM socket answers as the section on NET/ROM
+says.  The backlog is the number given, and a number below zero or
 above 4096, the kernel's limit, is 4096.
 
 **`accept`.**  A listening socket is readable when a call waits, as
@@ -585,10 +586,10 @@ the kernel made.
 |---|---|
 | `bind` to a NET/ROM interface's address, with or without a user in the first digipeater slot | Finds the interface by its address (`EADDRNOTAVAIL` when no NET/ROM interface has it).  The user is the one the slot names, which only the superuser and lsockemud's own user may name (`EPERM`); without one, the caller's association; without that, the address itself.  Holds no name at packetd |
 | `connect` to a node's callsign | Holds the user's address as a NET/ROM name and places a call from it to that node, with the options set so far.  A socket that is not bound is first bound as the kernel bound it: to the first NET/ROM interface (`ENETUNREACH` when there is none), for the caller's association or else the interface's address |
-| `listen`, `accept` | Holds the interface's address as a NET/ROM name, with the interface's alias to advertise, and listens there; answers each call as it rings |
+| `listen`, `accept` | Holds the interface's address as a NET/ROM name, with the interface's alias to advertise, and listens there; answers each call as it rings.  A second `listen` is `EOPNOTSUPP`, and `listen` on a socket that is connecting or connected `EINVAL`, as the kernel answered |
 | `write`, `read` | One packet each.  packetd divides a long one and joins the pieces with NET/ROM's more-follows flag, as the kernel did |
 | `getsockname` | The interface's address, in 16 octets |
-| `getpeername` | The user at the far end in `sax25_call` and the far node in the first digipeater slot, in 72 octets, as the kernel wrote them |
+| `getpeername` | The socket's user in `sax25_call`, which is the caller's on a socket made for a call that arrived and the socket's own on one that placed a call, and the far node in the first digipeater slot, in 72 octets, as the kernel wrote them |
 | `NETROM_T1`, `NETROM_N2`, `NETROM_T4`, `NETROM_IDLE` | The circuit's T1, N2, busy timer and idle timeout, in the kernel's units, given with the call or the answer and changed on a live circuit where packetd allows it |
 | `NETROM_T2` | Taken and read back |
 
@@ -600,16 +601,23 @@ arrives, and the node a call comes from is always the station's own.
 lsockemud therefore holds a name only when the socket's use says which
 address is meant: the user's when the socket connects, the interface's
 when it listens.  `bind` holds nothing, and so never fails with
-`EADDRINUSE`, as the kernel's never did.  A station whose node program
+`EADDRINUSE`, as the kernel's never did, but for a socket that listens
+before it is bound, below.  A station whose node program
 holds the node's address at packetd can still place calls through
 lsockemud for any user but that address, which is what an association
 gives.  When packetd refuses the name, because another of its clients
 holds it or advertises the alias, `connect` or `listen` fails with
-`EADDRINUSE`.
+`EADDRINUSE`, which a non-blocking `connect` reports through
+`SO_ERROR`.  A socket's task holds at most one name, the one its last
+`bind`, `connect` or `listen` asked for, and releases a name it held
+before when it holds another.
 
 An interface's alias is advertised at the highest quality, 255, since
-the address is at this station, and only while a socket listens at the
-interface's address.  An interface that has the address of the
+the address is at this station, and only while a socket holds the
+interface's address: while one listens there, or places a call with
+that address for its user.  The same address is always the same name
+at packetd, so that a socket placing calls from it and one listening
+there share one endpoint.  An interface that has the address of the
 station's own node is configured without an alias: packetd advertises
 the node's.
 
@@ -620,7 +628,10 @@ holds the listening socket's name, as an AX.25 socket does.
 
 `listen` on a socket that is not bound succeeds and hears nothing,
 which is what the kernel's did, there being no address for a call to
-match.
+match.  When such a socket is then bound, it listens at the
+interface's address, as the kernel's did: that `bind` holds the
+address as `listen` does, and fails with `EADDRINUSE` when packetd
+refuses it.
 
 `SIOCADDRT` with `NETROM_NEIGH` sets a neighbor's quality.
 
@@ -809,10 +820,10 @@ family, and is the same code for each.
   lsockemud does not read an unconnected socket, and discards what
   waits there when the socket connects.  A program that writes until
   the socket takes no more blocks, or is told `EAGAIN`.
-* `listen` on a socket that is not bound is refused with `EOPNOTSUPP`,
-  where the kernel let it listen at no address, and so is `listen` on
-  a socket that is connecting or connected, which the kernel turned
-  into a listening socket.
+* An AX.25 `listen` on a socket that is not bound is refused with
+  `EOPNOTSUPP`, where the kernel let it listen at no address, and so
+  is `listen` on a socket that is connecting or connected, which the
+  kernel turned into a listening socket.
 * A call to an address lsockemud holds is refused, and the caller
   hears DM, when no socket listens there or when more than the backlog
   wait.  The kernel ignored such a call and left the caller to try
@@ -884,10 +895,11 @@ family, and is the same code for each.
 * A blocking `connect` whose wait a signal interrupted, and whose call
   then connected, is connected: a second `connect` fails with
   `EISCONN`, where the kernel returned 0 once before that.
-* `AX25_T1`, `AX25_T2` and `AX25_T3` take any number of seconds from
-  1, where the kernel's ceiling depended on the rate of its clock;
-  packetd refuses a timer longer than it allows when the call is
-  placed.
+* `AX25_T1`, `AX25_T2` and `AX25_T3`, and `NETROM_T1`, `NETROM_T2`
+  and `NETROM_T4`, take any number of seconds from 1, and
+  `NETROM_IDLE` any number of minutes, where the kernel's ceiling
+  depended on the rate of its clock; packetd refuses a timer longer
+  than it allows when the call is placed.
 * `AX25_BACKOFF` is accepted and changes nothing; packetd chooses its
   own backoff.  `AX25_IAMDIGI` is refused with `ENOPROTOOPT`: packet.v1
   has no circuit whose own station is a digipeater in its path.
