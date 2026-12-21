@@ -1,13 +1,4 @@
 #!/bin/sh
-# linux-vm-test.sh — specification for tools/linux-vm.sh.  It runs the
-# script on a fixture directory with stubs for qemu-system-x86_64 and
-# ssh first on PATH: the QEMU stub records its arguments and directory
-# and leaves a process whose command line names qemu-system behind, its
-# pid in the pid file it was given; the ssh stub records each command,
-# answers only while the fixture says the guest is up, and has ax0 once
-# up.sh has run.  No QEMU is started and no guest is reached.
-# Emits JSON; exit 0 = every case holds, exit 2 = blocked, 1 = this
-# script failed.
 cd "$(dirname "$0")/.." || exit 1
 
 unset LINUX_VM LINUX_VM_BOOT_SECONDS
@@ -45,15 +36,12 @@ esac
 EOF
 chmod +x "$f/bin/qemu-system-x86_64" "$f/bin/ssh"
 
-# run ARGS...: linux-vm.sh with the stubs first on PATH, as JSON with
-# its exit status.
 run() {
   got=$(env PATH="$f/bin:$PATH" LINUX_VM_BOOT_SECONDS=2 "$@" 2>/dev/null)
   jq -nc --argjson status "$?" --arg got "$got" \
     '{status: $status, report: ($got | fromjson? // {error: $got})}'
 }
 
-# commands: what the ssh stub was asked since the last call, and forget it.
 commands() {
   jq -Rsc 'split("\n") | map(select(length > 0))' "$f/ssh-commands" 2>/dev/null || echo '[]'
   rm -f "$f/ssh-commands"

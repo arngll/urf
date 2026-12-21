@@ -1,30 +1,4 @@
 #!/bin/sh
-# linux-vm.sh — the QEMU guest that packetd's live tests against the
-# Linux kernel's AX.25, NET/ROM and ROSE run on (packetd/tests/linux.rs):
-# whether it is up, starting it, and stopping it.
-#
-#   tools/linux-vm.sh status|start|stop
-#
-# The guest is the directory LINUX_VM names, /home/cross/tmp/linux-vm
-# by default.  Its README.txt says how the image was built, how QEMU
-# runs it and how the guest is reached; this script does not build it.
-#
-#   status  whether the directory is there, whether the QEMU that its
-#           qemu.pid names is running, and whether the guest answers ssh.
-#   start   starts QEMU as the README does when none is running, waits
-#           for the guest to answer, and runs the guest's up.sh unless
-#           ax0 is already there.  Safe on a guest that is up.  A guest
-#           that does not answer within LINUX_VM_BOOT_SECONDS (180 by
-#           default) blocks, and the QEMU started for it is stopped.
-#   stop    stops the QEMU that qemu.pid names and waits for it to exit.
-#
-# A pid file naming a process that is not QEMU is not a running guest,
-# and stop leaves that process alone.
-#
-# Emits JSON; exit 0 = done (for status, the guest answers), 2 =
-# blocked (no directory, QEMU did not start, the guest did not answer,
-# up.sh failed, or for status a guest that is not up), 1 = this script
-# failed.
 
 dir=${LINUX_VM:-/home/cross/tmp/linux-vm}
 boot_seconds=${LINUX_VM_BOOT_SECONDS:-180}
@@ -39,7 +13,6 @@ blocked() {
   exit 2
 }
 
-# qemu_pid: the pid in qemu.pid, when a QEMU is running under it.
 qemu_pid() {
   pid=$(cat "$dir/qemu.pid" 2>/dev/null) || return 1
   case $pid in '' | *[!0-9]*) return 1 ;; esac

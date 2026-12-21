@@ -8,9 +8,7 @@
 # that LINBPQ_BIN and JNOS2_BIN name what they should.  LinBPQ and
 # JNOS2 are stubs: found in the cache, built from a stub LINBPQ_SRC,
 # named by LINBPQ_BIN and JNOS2_BIN, or missing.  No LinBPQ, JNOS2 or
-# packetd is started.  tools/linux-vm.sh is a stub that FIXTURE_VM
-# says how to answer, recording each call; a test that needs the Linux
-# VM joins the fixture after the cases that predate it.
+# packetd is started.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked, 1 = this
 # script failed.
 cd "$(dirname "$0")/.." || exit 1

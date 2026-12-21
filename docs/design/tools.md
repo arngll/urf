@@ -83,6 +83,22 @@ that no longer exists is rebased by the daily run, not by hand.
 | `decode.sh`, `channel.sh`, `il2p.sh`, `rs.sh` | the modem decodes its corpora and holds its channel minimums; IL2P and RS agree with their references | timberwolf |
 | `bench.sh` | each receiver's real-time margin holds within 10% of this machine's baseline, measured on a preferred core of a cool, idle machine | timberwolf |
 
+`linux-vm.sh status|start|stop` is not a gate; `interop.sh` calls it.
+The guest is the directory `LINUX_VM` names, `/home/cross/tmp/linux-vm`
+by default, whose README says how the image was built and how QEMU runs
+it; the script does not build it.  `status` reports whether the
+directory is there, whether the QEMU that its `qemu.pid` names is
+running, and whether the guest answers ssh, and exits 0 only when the
+guest answers.  `start` starts QEMU when none is running, waits for the
+guest to answer, and runs the guest's `up.sh` unless `ax0` is already
+there, so it is safe on a guest that is up.  A guest that does not
+answer within `LINUX_VM_BOOT_SECONDS`, 180 by default, blocks, and the
+QEMU started for it is stopped.  `stop` stops the QEMU that `qemu.pid`
+names and waits for it to exit.  A pid file that names a process that
+is not QEMU is not a running guest, and `stop` leaves that process
+alone.  `linux-vm-test.sh` is the script's specification: it runs it on
+a fixture directory with stubs for QEMU and ssh, and starts no guest.
+
 ### Real-time measurement conditions
 
 A margin measured on a hot or busy machine reads low.  On the

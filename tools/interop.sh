@@ -54,14 +54,6 @@
 # are listed under `tests.missing_dependency` with what they need.
 # Everything else still runs, and the gate is blocked.
 #
-# The tests against the Linux kernel's AX.25, NET/ROM and ROSE
-# ($needs_linux_vm) run on the QEMU guest that tools/linux-vm.sh
-# starts, from the directory LINUX_VM names.  A guest that is not
-# there or does not come up is a missing dependency like LinBPQ, under
-# `missing.linux_vm`.  Otherwise LINUX_VM names its directory to the
-# tests; a guest this script started is stopped when it ends, and one
-# that was already running is left running.
-#
 # Serially: each test takes five to seven ports from `free_ports`,
 # which can only probe a port and let it go, so the more at once the
 # wider the window for something else to take one.
