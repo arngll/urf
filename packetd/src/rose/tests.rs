@@ -376,6 +376,56 @@ fn a_session_that_goes_clears_its_call_and_the_confirmation_ends_it() {
     );
 }
 
+fn vk2dot_calls_again(neighbored: &Neighbored) {
+    let Packet { body, .. } = call_for(THERE, HERE, "NJ7P-3");
+    neighbored.vk2dot_sends(body);
+}
+
+#[test]
+fn a_call_request_on_the_channel_of_a_call_up_clears_it_with_diagnostic_23() {
+    let (neighbored, session) = Neighbored::call_taken();
+    let (mut reader, _writer) = session.split();
+    vk2dot_calls_again(&neighbored);
+    let clear = neighbored.vk2dot.next_heard();
+    assert_eq!(clear, cleared_here(lci(1), Cause::LocalProcedure, 23, &here()));
+    assert_eq!(clear.encode()[..5], [0x10, 0x01, 0x13, 0x13, 0x17]);
+    let closed = testkit::polled(HEARD_WITHIN, || reader.try_recv().ok().flatten())
+        .expect("the session is told");
+    let cleared = crate::session::Closed::Cleared {
+        cause: 0x11,
+        diagnostic: 23,
+        failed_at: None,
+        local: false,
+    };
+    assert_eq!(closed, crate::session::Received::Closed(cleared));
+    neighbored.stop();
+}
+
+#[test]
+fn a_call_request_on_the_channel_of_a_call_not_yet_answered_clears_it_with_diagnostic_21() {
+    let (neighbored, _held) = Neighbored::call_held();
+    vk2dot_calls_again(&neighbored);
+    let clear = neighbored.vk2dot.next_heard();
+    assert_eq!(clear, cleared_here(lci(1), Cause::LocalProcedure, 21, &here()));
+    assert_eq!(clear.encode()[..5], [0x10, 0x01, 0x13, 0x13, 0x15]);
+    neighbored.stop();
+}
+
+#[test]
+fn a_call_request_on_the_channel_of_a_call_this_node_is_clearing_is_discarded() {
+    let (neighbored, session) = Neighbored::call_taken();
+    drop(session);
+    assert_eq!(
+        neighbored.vk2dot.next_heard(),
+        Packet { lci: lci(1), body: clear_request(Cause::DteOriginated) }
+    );
+    vk2dot_calls_again(&neighbored);
+    neighbored.vk2dot_sends(PacketBody::ClearConfirmation);
+    neighbored.vk2dot_sends(data(0, 0, b"73"));
+    assert_eq!(neighbored.vk2dot.next_heard(), on(lci(1), invalid_for_state_p1()));
+    neighbored.stop();
+}
+
 /// Shutdown clears a call that is up with VK2DOT and tells its
 /// session packetd is shutting down.
 #[test]
@@ -737,21 +787,62 @@ fn a_call_repeated_by_the_caller_on_its_paired_channel_clears_the_called_side() 
     assert_eq!(l.heard(), vec![]);
 }
 
-#[test]
-fn a_new_call_on_a_paired_channel_clears_the_other_side() {
-    let (mut rose, l, r) = switching();
+fn switched_from_l_to_r(rose: &mut super::Rose, l: &Neighbor, r: &Neighbor) {
     let first = call_request(lci(7), "2080123456", "N7LEM");
-    l.sends(&mut rose, &first);
+    l.sends(rose, &first);
     assert_eq!(r.heard(), vec![switched(&first, lci(1))]);
-    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
-    let _ = l.heard();
+}
 
-    let second = call_request(lci(7), "2080123456", "KE7XO");
-    l.sends(&mut rose, &second);
+fn accepted_from_l_to_r(rose: &mut super::Rose, l: &Neighbor, r: &Neighbor) {
+    switched_from_l_to_r(rose, l, r);
+    r.sends(rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = l.heard();
+}
+
+#[test]
+fn a_new_call_on_the_callers_channel_once_accepted_clears_both_halves_with_diagnostic_23() {
+    let (mut rose, l, r) = switching();
+    accepted_from_l_to_r(&mut rose, &l, &r);
+    l.sends(&mut rose, &call_request(lci(7), "2080123456", "KE7XO"));
+    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::LocalProcedure, 23, &here())]);
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::RemoteProcedure, 23, &here())]);
     assert_eq!(
-        r.heard(),
-        vec![refused_here(lci(1), Cause::OutOfOrder, &here()), switched(&second, lci(2))]
+        cleared_here(lci(7), Cause::LocalProcedure, 23, &here()).encode()[..5],
+        [0x10, 0x07, 0x13, 0x13, 0x17]
     );
+    assert_eq!(
+        cleared_here(lci(1), Cause::RemoteProcedure, 23, &here()).encode()[..5],
+        [0x10, 0x01, 0x13, 0x11, 0x17]
+    );
+}
+
+#[test]
+fn a_new_call_on_the_called_channel_once_accepted_clears_both_halves_with_diagnostic_23() {
+    let (mut rose, l, r) = switching();
+    accepted_from_l_to_r(&mut rose, &l, &r);
+    r.sends(&mut rose, &call_request(lci(1), "3100777777", "W1AW"));
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::LocalProcedure, 23, &here())]);
+    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::RemoteProcedure, 23, &here())]);
+}
+
+#[test]
+fn a_new_call_on_the_callers_channel_before_acceptance_clears_both_halves_with_diagnostic_21() {
+    let (mut rose, l, r) = switching();
+    switched_from_l_to_r(&mut rose, &l, &r);
+    l.sends(&mut rose, &call_request(lci(7), "2080123456", "KE7XO"));
+    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::LocalProcedure, 21, &here())]);
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::RemoteProcedure, 21, &here())]);
+}
+
+#[test]
+fn a_new_call_on_a_channel_whose_clear_is_not_yet_confirmed_is_cleared_with_diagnostic_25() {
+    let (mut rose, l, r) = switching();
+    accepted_from_l_to_r(&mut rose, &l, &r);
+    l.sends(&mut rose, &on(lci(7), clear_request(Cause::DteOriginated)));
+    assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
+    l.sends(&mut rose, &call_request(lci(7), "2080123456", "KE7XO"));
+    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::LocalProcedure, 25, &here())]);
+    assert_eq!(r.heard(), vec![]);
 }
 
 #[test]
