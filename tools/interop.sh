@@ -69,6 +69,7 @@ needs_libax25='binary_id(lsockemud::libax25) | binary_id(lsockemud::answer) | bi
 needs_ax25apps='binary_id(lsockemud::call) | binary_id(lsockemud::listen) | binary_id(lsockemud::netrom) | binary_id(lsockemud::rose)'
 needs_ax25tools='binary_id(lsockemud::ax25d) | binary_id(lsockemud::beacon)'
 needs_fakeroot='binary_id(lsockemud::ax25d)'
+needs_fpac='binary_id(lsockemud::fpac)'
 
 usage() {
   jq -nc '{blocked: true, error: "usage: tools/interop.sh [-p CRATE]..."}'
@@ -236,11 +237,42 @@ else
   }
 fi
 [ -n "$ax25tools_missing" ] || export AX25TOOLS_PREFIX="$prefix"
+
+fpac_missing=
+src=${FPAC_SRC:-/home/cross/reference/fpac}
+build=$cache/fpac-interop-build
+prefix=$cache/fpac-interop
+if [ -n "$libax25_missing" ]; then
+  fpac_missing="FPAC needs libax25, which is missing"
+elif [ -x "$prefix/sbin/fpad" ]; then
+  :
+elif ! git -C "$src" cat-file -e 'v4.2.2^{commit}' 2>/dev/null; then
+  fpac_missing="no FPAC v4.2.2 at $src (set FPAC_SRC)"
+else
+  rm -rf "$build" "$prefix" && mkdir "$build" || exit 1
+  (
+    git -C "$src" archive v4.2.2 | tar x -C "$build" &&
+      cd "$build" &&
+      autoreconf --install --force &&
+      ./configure --prefix="$prefix" --sysconfdir="$LIBAX25_PREFIX/etc" \
+        --localstatedir="$prefix/var" \
+        CPPFLAGS="-I$LIBAX25_PREFIX/include" \
+        LDFLAGS="-L$LIBAX25_PREFIX/lib -Wl,-rpath,$LIBAX25_PREFIX/lib" &&
+      make -j"$(nproc)" &&
+      make install
+  ) >"$build.log" 2>&1
+  [ -x "$prefix/sbin/fpad" ] || {
+    fpac_missing="FPAC did not build; see $build.log"
+    tail -n 20 "$build.log" >&2
+  }
+fi
+[ -n "$fpac_missing" ] || export FPAC_PREFIX="$prefix"
 [ -z "$linbpq_missing" ] || unset LINBPQ_BIN
 [ -z "$jnos2_missing" ] || unset JNOS2_BIN
 [ -z "$libax25_missing" ] || unset LIBAX25_PREFIX
 [ -z "$ax25apps_missing" ] || unset AX25APPS_PREFIX
 [ -z "$ax25tools_missing" ] || unset AX25TOOLS_PREFIX
+[ -z "$fpac_missing" ] || unset FPAC_PREFIX
 
 # The tests to run: everything ignored but what is skipped and what
 # waits on a missing dependency.
@@ -251,6 +283,7 @@ waiting=
 [ -z "$ax25apps_missing" ] || waiting="${waiting:+$waiting | }$needs_ax25apps"
 [ -z "$ax25tools_missing" ] || waiting="${waiting:+$waiting | }$needs_ax25tools"
 [ -z "$fakeroot_missing" ] || waiting="${waiting:+$waiting | }$needs_fakeroot"
+[ -z "$fpac_missing" ] || waiting="${waiting:+$waiting | }$needs_fpac"
 run="not ($skip)${waiting:+ & not ($waiting)}"
 
 target=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory) || exit 1
@@ -287,16 +320,19 @@ list() {
   [ -z "$ax25apps_missing" ] || list "$needs_ax25apps" missing_dependency ax25apps
   [ -z "$ax25tools_missing" ] || list "$needs_ax25tools" missing_dependency ax25tools
   [ -z "$fakeroot_missing" ] || list "$needs_fakeroot" missing_dependency fakeroot
+  [ -z "$fpac_missing" ] || list "$needs_fpac" missing_dependency fpac
 } | jq -s -L tools --arg linbpq "$linbpq_missing" --arg jnos2 "$jnos2_missing" \
   --arg libax25 "$libax25_missing" --arg ax25apps "$ax25apps_missing" \
-  --arg ax25tools "$ax25tools_missing" --arg fakeroot "$fakeroot_missing" '
+  --arg ax25tools "$ax25tools_missing" --arg fakeroot "$fakeroot_missing" \
+  --arg fpac "$fpac_missing" '
   include "test-report";
   . as $in
   | ([.[] | select(.reason == "build")] | first) as $build
   | {packetd: env.PACKETD_BIN, linbpq: env.LINBPQ_BIN, jnos2: env.JNOS2_BIN,
      libax25: env.LIBAX25_PREFIX, ax25apps: env.AX25APPS_PREFIX, ax25tools: env.AX25TOOLS_PREFIX,
+     fpac: env.FPAC_PREFIX,
      missing: ({linbpq: $linbpq, jnos2: $jnos2, libax25: $libax25, ax25apps: $ax25apps,
-                ax25tools: $ax25tools, fakeroot: $fakeroot}
+                ax25tools: $ax25tools, fakeroot: $fakeroot, fpac: $fpac}
        | with_entries(select(.value != "")))}
     + report
   | if $build.status == 0 then . else .build = $build end

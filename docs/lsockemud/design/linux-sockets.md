@@ -1310,6 +1310,17 @@ page) from the address of the port it is given to `IDENT`, which the
 manual page names as its destination, and the other station receives
 it there.
 
+`fpad`, the daemon of FPAC's ROSE node, is built unmodified from
+FPAC's release 4.2.2 against the same `libax25`, configured to keep
+its files in `libax25`'s directory as FPAC's README asks.  The test
+stands up the two ROSE nodes as for `call`, writes a `fpac.conf` that
+gives the node `rose0`'s address and packetd's ROSE callsign, a
+`fpac.nodes` that names the far node as its neighbor and a
+`fpac.routes` with a route to it, beside the `axports` the test
+writes, and starts `fpad` in the foreground with librax25 preloaded.
+`fpad` must still be running after five seconds, and must have written
+nothing to its standard output or standard error.
+
 ## Order of work
 
 One epic, its features in this order.  Each feature's tasks are
