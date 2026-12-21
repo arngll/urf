@@ -402,7 +402,8 @@ async fn holding_only_another_name_releases_the_one_held_and_binds_the_other() {
     let names = Handle::<Ax25>::start(packetd(double).await);
     let mut lease = Some(names.hold(on_vhf("KZ2X-7")).await.unwrap());
     assert_eq!(names.hold_instead(&mut lease, on_vhf("KZ2X-8")).await, Ok(()));
-    assert_eq!(lease.as_ref().map(|lease| &lease.name), Some(&on_vhf("KZ2X-8")));
+    let held = lease.as_ref().map(|lease| (&lease.name, lease.order));
+    assert_eq!(held, Some((&on_vhf("KZ2X-8"), Order(1))));
     assert_eq!(
         recorder.binds(),
         vec![bind_request("KZ2X", 7, &["vhf"]), bind_request("KZ2X", 8, &["vhf"])]
@@ -412,14 +413,14 @@ async fn holding_only_another_name_releases_the_one_held_and_binds_the_other() {
 }
 
 #[tokio::test]
-async fn holding_only_a_name_packetd_refuses_is_its_errno_and_leaves_no_name_held() {
+async fn holding_only_a_name_packetd_refuses_is_its_errno_and_keeps_the_one_held() {
     let (double, recorder) = Double::recording();
     recorder.refuse_binds_at(vec![id("KZ2X-8").into()]);
     let names = Handle::<Ax25>::start(packetd(double).await);
     let mut lease = Some(names.hold(on_vhf("KZ2X-7")).await.unwrap());
-    let held = names.hold_instead(&mut lease, on_vhf("KZ2X-8")).await;
-    assert_eq!(held, Err(Errno::ADDRINUSE));
-    assert!(lease.is_none());
-    let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
-    assert_eq!(closes, vec![close_request(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+    let refused = names.hold_instead(&mut lease, on_vhf("KZ2X-8")).await;
+    assert_eq!(refused, Err(Errno::ADDRINUSE));
+    let held = lease.as_ref().map(|lease| (&lease.name, lease.order));
+    assert_eq!(held, Some((&on_vhf("KZ2X-7"), Order(1))));
+    assert_eq!(recorder.closes(), Vec::new());
 }

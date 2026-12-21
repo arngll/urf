@@ -24,7 +24,7 @@ fn digipeater_on_vhf() -> Hold {
 
 fn listening_as_digipeater() -> Seqpacket {
     let mut socket = with_iamdigi(bound_on_vhf());
-    let holding = Holding::Digipeater { hold: digipeater_on_vhf(), backlog: Backlog::new(5) };
+    let holding = listener(Ports::One(vhf()), Iamdigi::On, 5);
     assert_eq!(decide(&mut socket, listen(5)), Decision::HoldAndListen(holding.clone()));
     assert_eq!(socket.bound(holding), Reply::Done { result: 0, data: Vec::new() });
     socket
@@ -75,7 +75,7 @@ fn ax25_iamdigi_reads_back_as_set_at_any_time() {
 
 #[test]
 fn listen_with_ax25_iamdigi_holds_the_address_bound_as_a_digipeater_on_the_sockets_ports() {
-    let holding = Holding::Digipeater { hold: digipeater_on_vhf(), backlog: Backlog::new(5) };
+    let holding = listener(Ports::One(vhf()), Iamdigi::On, 5);
     let name = Name {
         address: id("KZ2X-7"),
         ports: Ports::One(port::Name::parse("vhf").unwrap()),
@@ -86,8 +86,7 @@ fn listen_with_ax25_iamdigi_holds_the_address_bound_as_a_digipeater_on_the_socke
     let acceptconn = decide(&mut socket.clone(), getsockopt(SOL_SOCKET, SO_ACCEPTCONN, 4));
     assert_eq!(acceptconn, done(&[1, 0, 0, 0]));
     let mut every_port = with_iamdigi(bound("KZ2X-7", Ports::Every));
-    let hold = Hold { address: id("KZ2X-7"), on: Ports::Every };
-    let holding = Holding::Digipeater { hold, backlog: Backlog::new(3) };
+    let holding = listener(Ports::Every, Iamdigi::On, 3);
     assert_eq!(decide(&mut every_port, listen(3)), Decision::HoldAndListen(holding.clone()));
     let everywhere = Name { address: id("KZ2X-7"), ports: Ports::Every, role: Role::Digipeater };
     assert_eq!(Seqpacket::name(&holding), everywhere);
@@ -97,8 +96,8 @@ fn listen_with_ax25_iamdigi_holds_the_address_bound_as_a_digipeater_on_the_socke
 fn listen_without_ax25_iamdigi_holds_the_station_name_as_before() {
     let mut socket = with_iamdigi(bound_on_vhf());
     assert_eq!(decide(&mut socket, setsockopt(AX25_IAMDIGI, &int(0))), done(&[]));
-    assert_eq!(decide(&mut socket, listen(5)), listens());
-    let station = Holding::Station(digipeater_on_vhf());
+    let station = listener(Ports::One(vhf()), Iamdigi::Off, 5);
+    assert_eq!(decide(&mut socket, listen(5)), Decision::HoldAndListen(station.clone()));
     let name = Name {
         address: id("KZ2X-7"),
         ports: Ports::One(port::Name::parse("vhf").unwrap()),
@@ -134,9 +133,42 @@ fn a_call_through_a_digipeater_listener_gives_the_caller_by_the_path_back_marked
 
 #[test]
 fn a_call_to_a_station_listener_gives_the_caller_by_the_path_back_unmarked() {
-    let listener = with_iamdigi(listening(Ports::One(vhf()), 5));
+    let listener = listening(Ports::One(vhf()), 5);
     let Answer { caller, .. } = answered(&listener, "vhf");
     assert_eq!(caller, sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]));
+}
+
+#[test]
+fn ax25_iamdigi_set_on_a_listening_socket_holds_the_address_as_a_digipeater_and_listens_there() {
+    let mut socket = listening(Ports::One(vhf()), 5);
+    let as_digipeater = listener(Ports::One(vhf()), Iamdigi::On, 5);
+    let set = decide(&mut socket, setsockopt(AX25_IAMDIGI, &int(1)));
+    assert_eq!(set, Decision::HoldAndListen(as_digipeater.clone()));
+    let read = getsockopt(SOL_AX25_LEVEL, AX25_IAMDIGI, 4);
+    assert_eq!(decide(&mut socket, read.clone()), done(&[0, 0, 0, 0]));
+    assert_eq!(socket.bound(as_digipeater), Reply::Done { result: 0, data: Vec::new() });
+    assert_eq!(decide(&mut socket, read), done(&[1, 0, 0, 0]));
+    assert_eq!(socket, listening_as_digipeater());
+}
+
+#[test]
+fn ax25_iamdigi_cleared_on_a_listening_socket_holds_the_station_name_and_listens_there() {
+    let mut socket = listening_as_digipeater();
+    let as_station = listener(Ports::One(vhf()), Iamdigi::Off, 5);
+    let cleared = decide(&mut socket, setsockopt(AX25_IAMDIGI, &int(0)));
+    assert_eq!(cleared, Decision::HoldAndListen(as_station.clone()));
+    assert_eq!(socket.bound(as_station), Reply::Done { result: 0, data: Vec::new() });
+    assert_eq!(socket, listening(Ports::One(vhf()), 5));
+}
+
+#[test]
+fn ax25_iamdigi_given_the_value_a_listening_socket_has_changes_nothing() {
+    let mut station = listening(Ports::One(vhf()), 5);
+    assert_eq!(decide(&mut station, setsockopt(AX25_IAMDIGI, &int(0))), done(&[]));
+    assert_eq!(station, listening(Ports::One(vhf()), 5));
+    let mut digipeater = listening_as_digipeater();
+    assert_eq!(decide(&mut digipeater, setsockopt(AX25_IAMDIGI, &int(1))), done(&[]));
+    assert_eq!(digipeater, listening_as_digipeater());
 }
 
 #[test]

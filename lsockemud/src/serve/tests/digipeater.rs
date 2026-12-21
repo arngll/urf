@@ -160,3 +160,82 @@ async fn getpeername_after_a_connect_without_ax25_iamdigi_gives_the_marks_packet
     let text = vec![option(v1::ax25::option::Value::Pid(0xf0))];
     assert_eq!(recorder.connects(), vec![connect_request(text)]);
 }
+
+#[tokio::test]
+async fn ax25_iamdigi_set_on_a_listening_socket_gives_it_the_calls_through_its_address() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let listener = lsockemud.listening(5).await;
+    recorder.rings(0, caller());
+    assert_eq!(answers(&recorder, 1).await.len(), 1);
+    lsockemud.with_iamdigi(&listener).await;
+    assert_eq!(lsockemud.call(&listener, iamdigi()).await, done(&[1, 0, 0, 0]));
+    let binds =
+        vec![bind_request("KZ2X", 7, &["vhf"]), digipeater_bind_request("KZ2X", 7, &["vhf"])];
+    assert_eq!(recorder.binds(), binds);
+    recorder.rings(1, through_kz2x_7());
+    let before = accept(&listener).await;
+    assert_eq!(before.data, sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]));
+    let accepted = before.attached.unwrap();
+    assert_eq!(lsockemud.call(&accepted, iamdigi()).await, done(&[0, 0, 0, 0]));
+    assert_eq!(accept(&listener).await.data, path_back_through_kz2x_7());
+}
+
+#[tokio::test]
+async fn ax25_iamdigi_cleared_on_a_listening_socket_gives_it_the_calls_to_its_address() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let listener = lsockemud.listening_as_digipeater().await;
+    assert_eq!(lsockemud.call(&listener, setsockopt(AX25_IAMDIGI, 0)).await, done(&[]));
+    assert_eq!(lsockemud.call(&listener, iamdigi()).await, done(&[0, 0, 0, 0]));
+    let binds = vec![
+        bind_request("KZ2X", 7, &["vhf"]),
+        digipeater_bind_request("KZ2X", 7, &["vhf"]),
+        bind_request("KZ2X", 7, &["vhf"]),
+    ];
+    assert_eq!(recorder.binds(), binds);
+    recorder.rings(2, caller());
+    let direct = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    assert_eq!(accept(&listener).await.data, direct);
+}
+
+#[tokio::test]
+async fn ax25_iamdigi_whose_name_packetd_refuses_fails_and_the_socket_listens_as_before() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let listener = lsockemud.listening(5).await;
+    recorder.refuse_binds_at(vec![id("KZ2X-7").into()]);
+    let refused = lsockemud.call(&listener, setsockopt(AX25_IAMDIGI, 1)).await;
+    assert_eq!(refused, failed(libc::EADDRINUSE));
+    assert_eq!(lsockemud.call(&listener, iamdigi()).await, done(&[0, 0, 0, 0]));
+    recorder.rings(0, caller());
+    let direct = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    assert_eq!(accept(&listener).await.data, direct);
+}
+
+#[tokio::test]
+async fn listen_after_a_connect_through_a_digipeater_failed_hears_the_calls_to_the_sockets_address()
+{
+    let (lsockemud, recorder) = recorded().await;
+    let socket = lsockemud.bound_on_vhf().await;
+    lsockemud.with_iamdigi(&socket).await;
+    recorder.hold_calls();
+    let through = sockaddr_ax25(N0CALL, 1, &[marked(KZ2X_1)]);
+    let connecting = lsockemud.asking_meanwhile(&socket, connect(through));
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    recorder.tells_held(0, timed_out());
+    let answer = tokio::time::timeout(PATIENCE, connecting).await.unwrap().unwrap();
+    assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ETIMEDOUT)));
+    assert_eq!(lsockemud.call(&socket, setsockopt(AX25_IAMDIGI, 0)).await, done(&[]));
+    recorder.circuits_as(Some(established()));
+    lsockemud.listen(&socket, 5).await;
+    let binds = vec![
+        bind_request("KZ2X", 7, &["vhf"]),
+        digipeater_bind_request("KZ2X", 1, &["vhf"]),
+        bind_request("KZ2X", 7, &["vhf"]),
+    ];
+    assert_eq!(recorder.binds(), binds);
+    recorder.rings(2, caller());
+    let direct = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    assert_eq!(accept(&socket).await.data, direct);
+}

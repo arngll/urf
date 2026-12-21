@@ -812,13 +812,22 @@ fn listen(backlog: i32) -> Call {
     Call::Listen { backlog }
 }
 
-fn listens() -> Decision<Seqpacket> {
-    Decision::ReplyAndListen { reply: Reply::Done { result: 0, data: Vec::new() } }
+fn listener(on: Ports<Port>, iamdigi: Iamdigi, backlog: i32) -> Holding {
+    let hold = Hold { address: id("KZ2X-7"), on };
+    Holding::Listener { hold, iamdigi, backlog: Backlog::new(backlog) }
+}
+
+fn listens(on: Ports<Port>, backlog: i32) -> Decision<Seqpacket> {
+    Decision::HoldAndListen(listener(on, Iamdigi::Off, backlog))
 }
 
 fn listening(on: Ports<Port>, backlog: i32) -> Seqpacket {
-    let mut socket = bound("KZ2X-7", on);
-    assert_eq!(decide(&mut socket, listen(backlog)), listens());
+    let mut socket = bound("KZ2X-7", on.clone());
+    assert_eq!(decide(&mut socket, listen(backlog)), listens(on.clone(), backlog));
+    assert_eq!(
+        socket.bound(listener(on, Iamdigi::Off, backlog)),
+        Reply::Done { result: 0, data: Vec::new() }
+    );
     socket
 }
 
@@ -853,8 +862,7 @@ fn answered(listener: &Seqpacket, port: &str) -> Answer<Seqpacket> {
 
 #[test]
 fn listen_on_a_bound_socket_replies_0_and_the_socket_listens() {
-    let mut socket = bound_on_vhf();
-    assert_eq!(decide(&mut socket, listen(5)), listens());
+    let mut socket = listening(Ports::One(vhf()), 5);
     assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_ACCEPTCONN, 4)), done(&[1, 0, 0, 0]));
 }
 
@@ -864,7 +872,7 @@ fn listen_after_a_nonblocking_connect_failed_and_its_filler_was_discarded_listen
     decide(&mut socket, connect_nonblocking(to_n0call()));
     decide(&mut socket, Call::Filled { count: 2 });
     socket.failed(Errno::TIMEDOUT);
-    assert_eq!(decide(&mut socket, listen(5)), listens());
+    assert_eq!(decide(&mut socket, listen(5)), listens(Ports::One(vhf()), 5));
 }
 
 #[test]
@@ -983,8 +991,11 @@ fn an_accepted_socket_has_the_listeners_options_and_its_call_is_answered_with_al
 fn a_call_to_a_listener_of_another_pid_is_answered_under_that_pid() {
     let pid = ClientPid::try_from(0x06).unwrap();
     let mut listener = Seqpacket::new(pid);
-    listener.bound(Holding::Station(Hold { address: id("KZ2X-7"), on: Ports::One(vhf()) }));
-    assert_eq!(decide(&mut listener, listen(5)), listens());
+    listener.bound(Holding::Listener {
+        hold: Hold { address: id("KZ2X-7"), on: Ports::One(vhf()) },
+        iamdigi: Iamdigi::Off,
+        backlog: Backlog::new(5),
+    });
     let Answer { settings, mut socket, .. } = answered(&listener, "vhf");
     assert_eq!(settings, Settings::new(vec![Setting::Pid(pid)]).unwrap());
     assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_PROTOCOL, 4)), done(&[6, 0, 0, 0]));
