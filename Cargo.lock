@@ -3204,6 +3204,7 @@ dependencies = [
  "prost-types",
  "rax25-wire",
  "rustix 1.1.6",
+ "strum",
  "tempfile",
  "testkit",
  "tokio",

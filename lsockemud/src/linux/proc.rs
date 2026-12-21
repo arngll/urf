@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fmt::Write;
 
+use strum::{EnumIter, IntoEnumIterator, IntoStaticStr};
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Destination, Word};
 use urf::types::{port, station};
@@ -53,42 +54,44 @@ pub(crate) enum File {
     Sysctl(Sysctl),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, IntoStaticStr)]
 pub(crate) enum Sysctl {
+    #[strum(serialize = "netrom/link_fails_count")]
     NetromLinkFailsCount,
+    #[strum(serialize = "netrom/obsolescence_count_initialiser")]
     NetromObsolescenceCountInitialiser,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, IntoStaticStr)]
 pub(crate) enum Ax25 {
+    #[strum(serialize = "ax25")]
     Sockets,
+    #[strum(serialize = "ax25_route")]
     Routes,
+    #[strum(serialize = "ax25_calls")]
     Calls,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, IntoStaticStr)]
 pub(crate) enum Netrom {
+    #[strum(serialize = "nr")]
     Sockets,
+    #[strum(serialize = "nr_nodes")]
     Nodes,
+    #[strum(serialize = "nr_neigh")]
     Neighbors,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, IntoStaticStr)]
 pub(crate) enum Rose {
+    #[strum(serialize = "rose")]
     Sockets,
+    #[strum(serialize = "rose_nodes")]
     Nodes,
+    #[strum(serialize = "rose_neigh")]
     Neighbors,
+    #[strum(serialize = "rose_routes")]
     Routes,
-}
-
-trait Family: Copy + 'static {
-    const FILES: &'static [Self];
-
-    fn name(self) -> &'static str;
-
-    fn read(name: &[u8]) -> Option<Self> {
-        Self::FILES.iter().copied().find(|file| file.name().as_bytes() == name)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,27 +162,31 @@ struct RoseNode<'a> {
 impl File {
     pub(crate) fn read(path: &[u8]) -> Option<Self> {
         if let Some(name) = path.strip_prefix(SYS_NET) {
-            return Sysctl::read(name).map(Self::Sysctl);
+            return named(name).map(Self::Sysctl);
         }
         let name = path.strip_prefix(NET)?;
         if name == b"dev" {
             return Some(Self::Dev);
         }
-        Ax25::read(name)
+        named(name)
             .map(Self::Ax25)
-            .or_else(|| Netrom::read(name).map(Self::Netrom))
-            .or_else(|| Rose::read(name).map(Self::Rose))
+            .or_else(|| named(name).map(Self::Netrom))
+            .or_else(|| named(name).map(Self::Rose))
     }
 
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Dev => "dev",
-            Self::Ax25(file) => file.name(),
-            Self::Netrom(file) => file.name(),
-            Self::Rose(file) => file.name(),
-            Self::Sysctl(file) => file.name(),
+            Self::Ax25(file) => file.into(),
+            Self::Netrom(file) => file.into(),
+            Self::Rose(file) => file.into(),
+            Self::Sysctl(file) => file.into(),
         }
     }
+}
+
+fn named<F: IntoEnumIterator + Into<&'static str> + Copy>(name: &[u8]) -> Option<F> {
+    F::iter().find(|&file| file.into().as_bytes() == name)
 }
 
 impl Sysctl {
@@ -187,55 +194,6 @@ impl Sysctl {
         match self {
             Self::NetromLinkFailsCount => format!("{NR_DEFAULT_FAILS}\n"),
             Self::NetromObsolescenceCountInitialiser => format!("{NR_DEFAULT_OBS}\n"),
-        }
-    }
-}
-
-impl Family for Sysctl {
-    const FILES: &'static [Self] =
-        &[Self::NetromLinkFailsCount, Self::NetromObsolescenceCountInitialiser];
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::NetromLinkFailsCount => "netrom/link_fails_count",
-            Self::NetromObsolescenceCountInitialiser => "netrom/obsolescence_count_initialiser",
-        }
-    }
-}
-
-impl Family for Ax25 {
-    const FILES: &'static [Self] = &[Self::Sockets, Self::Routes, Self::Calls];
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Sockets => "ax25",
-            Self::Routes => "ax25_route",
-            Self::Calls => "ax25_calls",
-        }
-    }
-}
-
-impl Family for Netrom {
-    const FILES: &'static [Self] = &[Self::Sockets, Self::Nodes, Self::Neighbors];
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Sockets => "nr",
-            Self::Nodes => "nr_nodes",
-            Self::Neighbors => "nr_neigh",
-        }
-    }
-}
-
-impl Family for Rose {
-    const FILES: &'static [Self] = &[Self::Sockets, Self::Nodes, Self::Neighbors, Self::Routes];
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Sockets => "rose",
-            Self::Nodes => "rose_nodes",
-            Self::Neighbors => "rose_neigh",
-            Self::Routes => "rose_routes",
         }
     }
 }
