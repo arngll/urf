@@ -3678,6 +3678,31 @@ octets (`main.c`, `nos_logfile`), so it runs from a short link in
 `varaperm` rather than `ax25perm`, since its mailbox falls from the
 AX.25 case into the VARA one.
 
+`tests/linux` puts packetd against the Linux kernel's AX.25, NET/ROM
+and ROSE: the out-of-tree modules at the commit that
+`docs/design/linux-ax25-errata.md` names, in a QEMU guest whose
+directory `LINUX_VM` names, with a README there saying how the image
+was built.  `tools/linux-vm.sh` reports, starts and stops the guest.
+`tools/interop.sh` starts it when it is down, names it to the tests,
+and stops it at the end if it started it; a guest that is not there or
+does not come up is a missing dependency, as LinBPQ is.  The guest's
+ax25ipd sends every frame to `axinetd` on the host at UDP port 10294
+and takes frames at 10193, so packetd reaches the kernel over AXUDP as
+it reaches LinBPQ.  There is one guest with one set of ports, so these
+tests are in nextest's `linux` group and run one at a time.  Each
+begins by reloading the guest's modules through the guest's own
+`up.sh`, which leaves no link, route, node or program from the test
+before.  The first two frames the guest sends after `up.sh` never reach
+the host, for a reason not found, so the reset ends with four beacons.
+The guest's half of each test is `tests/linux/guest/sock.c`, a program
+of ours built in the guest against the kernel's socket interface,
+which prints each `read` on a line of its own so that record boundaries
+show.  The calls cross each way in each protocol, and the errata's
+steps under "To reproduce" are run entry by entry; the entries that
+need packets packetd does not send use a ROSE peer of the test's own,
+an AX.25 station on the channel that sends what it is told.  The
+errata document records what each test saw.
+
 What the tests found.  JNOS2 answers XID only on a link it already
 has, and places its own calls with SABM and no XID; to an XID from a
 station it has no link with it answers DM.  So packetd's call goes XID,

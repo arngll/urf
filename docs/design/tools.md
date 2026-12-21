@@ -70,7 +70,8 @@ that no longer exists is rebased by the daily run, not by hand.
 | `metrics.sh` | function size and complexity ratchet | all three |
 | `tla.sh` | TLC passes every model's configurations; `--traces`, the paired AX.25 tests' traces of the code match `ax25_connected.tla` | all three |
 | `tla-traces.sh` | `tla.sh --traces`, so the daily batch runs it as a gate of its own (urf-ng4) | new |
-| `interop.sh` | live tests against LinBPQ and JNOS2, and between the workspace's daemons | ukza, usrv |
+| `interop.sh` | live tests against LinBPQ, JNOS2 and the Linux kernel's AX.25, NET/ROM and ROSE, and between the workspace's daemons | ukza, usrv |
+| `linux-vm.sh` | the QEMU guest that the live tests against the Linux kernel run on: whether it is up, starting it, stopping it | new |
 | `fuzz.sh` | every fuzz target runs its time box clean | ukza, timberwolf |
 | `kani.sh` | the Kani proofs listed in `kani.json` hold | ukza |
 | `loom.sh` | the loom models listed in `loom.json` pass | ukza |
