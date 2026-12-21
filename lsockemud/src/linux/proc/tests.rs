@@ -2,6 +2,9 @@
 
 use std::time::Duration;
 
+use proptest::collection::vec;
+use proptest::prelude::*;
+use proptest::sample::select;
 use rustix::process::Uid;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Quality, Word};
@@ -14,6 +17,16 @@ use super::*;
 use crate::config::User;
 use crate::linux::ax25::{DataLink, Info};
 use crate::linux::netrom::CircuitState;
+
+const SERVED: [(&str, File); 7] = [
+    ("/proc/net/dev", File::Dev),
+    ("/proc/net/ax25", File::Ax25),
+    ("/proc/net/ax25_route", File::Ax25Routes),
+    ("/proc/net/ax25_calls", File::Ax25Calls),
+    ("/proc/net/nr", File::Netrom),
+    ("/proc/net/nr_nodes", File::NetromNodes),
+    ("/proc/net/nr_neigh", File::NetromNeighbors),
+];
 
 const NODES: &str = "callsign  mnemonic w n qual obs neigh qual obs neigh qual obs neigh\n";
 const NEIGHBORS: &str = "addr  callsign  dev  qual lock count failed digipeaters\n";
@@ -325,4 +338,30 @@ fn ax25_calls_is_the_policy_of_the_kernels_default_then_each_association_as_conf
 #[test]
 fn ax25_calls_with_no_associations_is_the_policy_alone() {
     assert_eq!(ax25_calls(&[]), "Policy: 0\n");
+}
+
+fn any_path() -> impl Strategy<Value = Vec<u8>> {
+    let under_proc_net = vec(any::<u8>(), 0..16).prop_map(|name| [NET, &name].concat());
+    let near_a_name = (select(&SERVED[..]), vec(any::<u8>(), 0..3))
+        .prop_map(|((path, _), tail)| [path.as_bytes(), &tail].concat());
+    prop_oneof![vec(any::<u8>(), 0..32), under_proc_net, near_a_name]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn every_file_served_reads_back_from_the_path_its_name_makes(
+        (path, file) in select(&SERVED[..]),
+    ) {
+        let named = [NET, file.name().as_bytes()].concat();
+        prop_assert_eq!(&named, path.as_bytes());
+        prop_assert_eq!(File::read(&named), Some(file));
+    }
+
+    #[test]
+    fn any_path_is_one_of_the_files_served_or_none(path in any_path()) {
+        let served = SERVED.iter().find(|(known, _)| known.as_bytes() == path.as_slice());
+        prop_assert_eq!(File::read(&path), served.map(|&(_, file)| file));
+    }
 }
