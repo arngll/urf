@@ -2,7 +2,7 @@
 
 use proptest::collection::vec;
 use proptest::prelude::*;
-use rax25_wire::ioctl::{Shape, shape};
+use rax25_wire::ioctl::{Shape, interface};
 use rustix::io::Errno;
 use urf::types::station::testing::id;
 use urf::types::{port, rose};
@@ -50,7 +50,7 @@ fn an_ifreq_is_forty_octets_as_the_wires_shape_for_each_interface_request_says()
     let requests = [0x8927, 0x8913, 0x8933, 0x8910, 0x8921, 0x8916, 0x8924, 0x8922, 0x8914];
     for request in requests {
         let both = Some(Shape { copied_in: Ifreq::SIZE, copied_out: Ifreq::SIZE });
-        assert_eq!(shape(None, request), both, "{request:#x}");
+        assert_eq!(interface(request), both, "{request:#x}");
         assert!(Ioctl::read(request).is_ok(), "{request:#x}");
     }
 }

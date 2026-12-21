@@ -65,10 +65,10 @@ unsafe fn kernel_change(fd: c_int, request: c_ulong, argument: *mut c_void) -> c
 }
 
 fn target(fd: c_int, request: c_ulong) -> Target {
-    if ioctl::shape(None, request).is_some() {
+    if ioctl::interface(request).is_some() {
         return Target::Interface;
     }
-    let shaped = FAMILIES.iter().any(|&family| ioctl::shape(Some(family), request).is_some());
+    let shaped = FAMILIES.iter().any(|&family| ioctl::socket(family, request).is_some());
     if !shaped && request != TIOCINQ && request != TIOCOUTQ {
         return Target::Kernel;
     }
@@ -78,7 +78,7 @@ fn target(fd: c_int, request: c_ulong) -> Target {
             Target::SendBufferSpace
         }
         Owner::Ours(name) => {
-            ioctl::shape(Some(name.family), request).map_or(Target::Kernel, Target::Ours)
+            ioctl::socket(name.family, request).map_or(Target::Kernel, Target::Ours)
         }
         Owner::Kernel => Target::Kernel,
     }

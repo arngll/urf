@@ -34,11 +34,7 @@ const fn copied_in_and_out<T>() -> Shape {
     Shape { copied_in: size_of::<T>(), copied_out: size_of::<T>() }
 }
 
-pub fn shape(family: Option<Family>, request: u64) -> Option<Shape> {
-    interface(request).or_else(|| family.and_then(|family| socket(family, request)))
-}
-
-fn interface(request: u64) -> Option<Shape> {
+pub fn interface(request: u64) -> Option<Shape> {
     match request {
         libc::SIOCGIFHWADDR
         | libc::SIOCGIFFLAGS
@@ -57,7 +53,7 @@ pub fn changes_interface(request: u64) -> bool {
     )
 }
 
-fn socket(family: Family, request: u64) -> Option<Shape> {
+pub fn socket(family: Family, request: u64) -> Option<Shape> {
     match (family, request) {
         (Family::Packet, _) => None,
         (Family::Ax25, _) => ax25::shape(request),

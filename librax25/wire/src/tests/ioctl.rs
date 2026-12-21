@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use crate::Family;
-use crate::ioctl::{INTERFACE, Shape, changes_interface, shape};
+use crate::ioctl::{INTERFACE, Shape, changes_interface, interface, socket};
 
 const NOTHING: Option<Shape> = Some(Shape { copied_in: 0, copied_out: 0 });
 
@@ -17,31 +17,23 @@ fn copied_out(size: usize) -> Shape {
 
 fn assert_shapes(family: Family, cases: &[(u64, Option<Shape>)]) {
     for &(request, expected) in cases {
-        assert_eq!(shape(Some(family), request), expected, "{family} {request:#x}");
+        assert_eq!(socket(family, request), expected, "{family} {request:#x}");
     }
 }
 
 #[test]
 fn an_interface_request_carries_an_ifreq_each_way_on_any_socket() {
     let both = Some(Shape { copied_in: 40, copied_out: 40 });
-    let families =
-        [None, Some(Family::Ax25), Some(Family::Netrom), Some(Family::Rose), Some(Family::Packet)];
-    for family in families {
-        for request in [0x8927, 0x8913, 0x8933, 0x8910, 0x8921] {
-            assert_eq!(shape(family, request), both, "{family:?} {request:#x}");
-        }
+    for request in [0x8927, 0x8913, 0x8933, 0x8910, 0x8921] {
+        assert_eq!(interface(request), both, "{request:#x}");
     }
 }
 
 #[test]
 fn a_change_to_an_interface_carries_an_ifreq_each_way_on_any_socket() {
     let both = Some(Shape { copied_in: 40, copied_out: 40 });
-    let families =
-        [None, Some(Family::Ax25), Some(Family::Netrom), Some(Family::Rose), Some(Family::Packet)];
-    for family in families {
-        for request in [0x8916, 0x8924, 0x8922, 0x8914] {
-            assert_eq!(shape(family, request), both, "{family:?} {request:#x}");
-        }
+    for request in [0x8916, 0x8924, 0x8922, 0x8914] {
+        assert_eq!(interface(request), both, "{request:#x}");
     }
 }
 
@@ -127,7 +119,7 @@ fn a_protocol_private_request_means_what_the_family_says() {
 #[test]
 fn a_socket_not_ours_has_shapes_for_the_interface_requests_alone() {
     for request in [0x5411, 0x541b, 0x8906, 0x890b, 0x890c, 0x89e0, 0x89ed] {
-        assert_eq!(shape(None, request), None, "{request:#x}");
+        assert_eq!(interface(request), None, "{request:#x}");
     }
 }
 
@@ -140,7 +132,8 @@ fn a_packet_socket_has_no_routes() {
 fn a_request_not_named_has_no_shape() {
     for family in OURS {
         for request in [0x89ec, 0x89ef, 0x8912, 0x8915, 0x5421, 0, u64::MAX] {
-            assert_eq!(shape(Some(family), request), None, "{family} {request:#x}");
+            assert_eq!(interface(request), None, "{request:#x}");
+            assert_eq!(socket(family, request), None, "{family} {request:#x}");
         }
     }
     assert_shapes(Family::Ax25, &[(0x89e4, None), (0x89e5, None), (0x89e6, None)]);
