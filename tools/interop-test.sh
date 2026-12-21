@@ -8,12 +8,14 @@
 # that LINBPQ_BIN and JNOS2_BIN name what they should.  LinBPQ and
 # JNOS2 are stubs: found in the cache, built from a stub LINBPQ_SRC,
 # named by LINBPQ_BIN and JNOS2_BIN, or missing.  No LinBPQ, JNOS2 or
-# packetd is started.
+# packetd is started.  tools/linux-vm.sh is a stub that FIXTURE_VM
+# says how to answer, recording each call; a test that needs the Linux
+# VM joins the fixture after the cases that predate it.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked, 1 = this
 # script failed.
 cd "$(dirname "$0")/.." || exit 1
 
-unset GIT_DIR GIT_WORK_TREE LINBPQ_BIN LINBPQ_SRC JNOS2_BIN JNOS2_SRC
+unset GIT_DIR GIT_WORK_TREE LINBPQ_BIN LINBPQ_SRC JNOS2_BIN JNOS2_SRC LINUX_VM FIXTURE_VM
 fixture=$(mktemp -d) || exit 1
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 
@@ -33,6 +35,19 @@ printf 'static VOID SendNetFrame(UCHAR * Block, DWORD Len)\r\n{\r\n\tif (Len > M
   >"$f/stubs/linbpq-src/IPCode.c"
 printf '#!/bin/sh\n: >"%s/sudo-ran"\n' "$f" >"$f/stubs/path/sudo"
 chmod +x "$f/stubs/path/sudo"
+mkdir -p "$f/vm" && : >"$f/vm/ssh_config" || exit 1
+cat >"$f/tools/linux-vm.sh" <<EOF
+#!/bin/sh
+dir=\${LINUX_VM:-$f/default-vm}
+printf '%s\\n' "\$1" >>"$f/vm-calls"
+case \$1:\${FIXTURE_VM:-warm} in
+  start:absent) jq -nc --arg dir "\$dir" '{dir: \$dir, blocked: true, error: "no Linux VM at \\(\$dir) (set LINUX_VM)"}'; exit 2 ;;
+  start:cold) jq -nc --arg dir "\$dir" '{dir: \$dir, started: true, up: true, blocked: false}' ;;
+  start:warm) jq -nc --arg dir "\$dir" '{dir: \$dir, started: false, up: false, blocked: false}' ;;
+  stop:*) jq -nc --arg dir "\$dir" '{dir: \$dir, stopped: true, pid: 1}' ;;
+esac
+EOF
+chmod +x "$f/tools/linux-vm.sh"
 
 cat >"$f/Cargo.toml" <<'EOF'
 [workspace]
@@ -137,6 +152,34 @@ sudo_ran=false
 no_linbpq=$(run no-linbpq LINBPQ_SRC="$f/nonexistent" JNOS2_BIN="$f/stubs/jnos")
 neither=$(run neither LINBPQ_BIN="$f/stubs/empty" JNOS2_SRC="$f/nonexistent")
 killed=$(run killed LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" FIXTURE_KILL=1)
+
+cat >"$f/packetd/tests/linux.rs" <<'EOF'
+#[test]
+#[ignore]
+fn stands_the_linux_vm_up() {
+    let dir = std::env::var("LINUX_VM").unwrap();
+    assert!(std::path::Path::new(&dir).join("ssh_config").is_file());
+}
+EOF
+vm() {
+  rm -f "$f/vm-calls"
+  c="$f/tmp-$1"
+  mkdir -p "$c/libax25-interop/lib" "$c/ax25-apps-interop/bin" "$c/ax25-tools-interop/sbin" \
+    "$c/fpac-interop/sbin" || exit 1
+  : >"$c/libax25-interop/lib/libax25.so"
+  for b in ax25-apps-interop/bin/call ax25-apps-interop/bin/listen ax25-tools-interop/sbin/ax25d \
+    ax25-tools-interop/sbin/beacon ax25-tools-interop/sbin/rsdwnlnk fpac-interop/sbin/fpad; do
+    cp "$f/stubs/jnos" "$c/$b" || exit 1
+  done
+  got=$(run "$1" LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" FIXTURE_VM="$2" \
+    LINUX_VM="$3")
+  calls=$(jq -Rsc 'split("\n") | map(select(length > 0))' "$f/vm-calls" 2>/dev/null || echo '[]')
+  jq -nc --argjson got "$got" --argjson calls "$calls" '$got + {calls: $calls}'
+}
+vm_absent=$(vm vm-absent absent "$f/no-vm")
+vm_cold=$(vm vm-cold cold "$f/vm")
+vm_warm=$(vm vm-warm warm "$f/vm")
+rm "$f/packetd/tests/linux.rs"
 mkdir "$f/.config"
 printf '[profile.default]\nfail-fast = "sometimes"\n' >"$f/.config/nextest.toml"
 rejected=$(run rejected LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos")
@@ -144,6 +187,7 @@ rejected=$(run rejected LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos")
 report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built" \
   --argjson no_linbpq "$no_linbpq" --argjson neither "$neither" \
   --argjson killed "$killed" --argjson rejected "$rejected" \
+  --argjson vm_absent "$vm_absent" --argjson vm_cold "$vm_cold" --argjson vm_warm "$vm_warm" \
   --argjson stale "$stale" --argjson sudo_ran "$sudo_ran" --arg corrected "$corrected" \
   --arg built_source "$built_source" --arg stale_source "$stale_source" '
   def counts: {status, blocked: .report.blocked,
@@ -159,6 +203,10 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
     | map(needs(.; "stands_linbpq_up"; "linbpq"));
   def jnos2_tests: ["ipgated::jnos2", "packetd::jnos2", "stationd::jnos2"]
     | map(needs(.; "stands_jnos2_up"; "jnos2"));
+  def vm: {status, passed: .report.tests.passed, failed: .report.tests.failed,
+           linux_vm: .report.linux_vm, missing: .report.missing.linux_vm,
+           missing_dependency: [.report.tests.missing_dependency[] | select(.needs == "linux_vm")],
+           calls};
   [
     {name: "every ignored test runs serially but the skipped, which are named",
      got: ($cached | counts + {skipped: .report.tests.skipped}),
@@ -203,7 +251,21 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
            + {why: (.report.nextest.stderr // "" | split("\n")
                     | map(select(length > 0)) | last)}),
      want: {status: 2, blocked: true, passed: 0, failed: 0, nextest: 96,
-            why: "  profile.default.fail-fast: invalid type: string \"sometimes\", expected a boolean or { max-fail = ... }"}}
+            why: "  profile.default.fail-fast: invalid type: string \"sometimes\", expected a boolean or { max-fail = ... }"}},
+    {name: "a Linux VM that cannot be brought up leaves its tests unrun, listed with the reason",
+     got: ($vm_absent | vm),
+     want: {status: 2, passed: 9, failed: 0, linux_vm: null,
+            missing: "no Linux VM at \($f)/no-vm (set LINUX_VM)",
+            missing_dependency: [needs("packetd::linux"; "stands_the_linux_vm_up"; "linux_vm")],
+            calls: ["start"]}},
+    {name: "a Linux VM interop.sh starts is named to its tests and stopped at the end",
+     got: ($vm_cold | vm),
+     want: {status: 0, passed: 10, failed: 0, linux_vm: "\($f)/vm", missing: null,
+            missing_dependency: [], calls: ["start", "stop"]}},
+    {name: "a Linux VM that was already running is named to its tests and left running",
+     got: ($vm_warm | vm),
+     want: {status: 0, passed: 10, failed: 0, linux_vm: "\($f)/vm", missing: null,
+            missing_dependency: [], calls: ["start"]}}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,
