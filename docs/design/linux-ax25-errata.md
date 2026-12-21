@@ -121,9 +121,11 @@ and acts on `long-info-fields` (R1), `segment-unnegotiated` (R2) and,
 for the calls of its own clients, `long-data-packets` (R3) and
 `message-per-packet` (R3, R4).  On a call it only switches packetd
 still forwards a DATA packet of any length, and it does not carry
-INTERRUPT packets at all (R6).  lsockemud loses the datagram socket's
-first octet (A1), and asks for no packet length of its own on a ROSE
-socket (R3).  Each entry's last paragraph says what is true today.
+INTERRUPT packets at all (R6).  lsockemud reads its options from its
+configuration and loses a datagram socket's first octet only for a
+neighbor with `drop-first-datagram-octet` (A1), and asks for no packet
+length of its own on a ROSE socket (R3).  Each entry's last paragraph
+says what is true today.
 
 ## Sources
 
@@ -173,7 +175,7 @@ reproduced here.
 | R10 | A CALL REQUEST on a channel that has a call replaces the call | X.25 table C.3 | packetd does the same today; clearing with diagnostic 23 is urf-ln5.24.8 |
 | R11 | A ROSE reset never says why | X.25 table C.4 | packetd sends the same today; diagnostics 1 and 2 are urf-ln5.24.9 |
 | R12 | ROSE ignores a packet whose type it does not know, and never sends a DIAGNOSTIC packet | X.25 tables C.1, C.3, C.4 | packetd drops such packets too today; answering them is urf-ln5.24.10 |
-| A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud does the same today; delivering the whole field, with the loss as a setting, is urf-ln5.24 |
+| A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, and loses the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
 | L1 | libax25 reads the timers in `/proc/net/ax25` and `/proc/net/nr` as hexadecimal | the kernel's format | lsockemud writes the files as the kernel did |
 | L2 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | As L1 |
 | L3 | libax25's `rs_config_get_paclen` answers 128 for any name | its own header | Nothing: it reaches nothing of lsockemud's |
@@ -690,9 +692,12 @@ without `AX25_PIDINCL` never sees the first octet of any frame.  With
 that callsign a UI frame containing "HELLO" from another station, and
 `recvfrom` it.  The program reads "ELLO".
 
-**urf.**  lsockemud reproduces this today.  By urf's rule it is to
-deliver the whole information field, with the kernel's loss of the
-first octet as a setting for a program written around it (urf-ln5.24).
+**urf.**  lsockemud gives a datagram socket the whole information
+field.  For a program written around the loss, the operator names the
+station the program hears from as a `neighbor` in lsockemud's
+configuration, with the `drop-first-datagram-octet` option, and a
+datagram socket without `AX25_PIDINCL` then reads each frame from that
+station without its first octet.
 
 ## L1. libax25 reads the kernel's timers as hexadecimal
 

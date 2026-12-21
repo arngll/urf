@@ -55,6 +55,12 @@ pub(crate) enum Filter {
     Dgram { peer: Option<station::Id> },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FirstOctet {
+    Kept,
+    Dropped,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Delivery {
     pub(crate) datagram: Bytes,
@@ -129,12 +135,17 @@ impl Datagram {
         }
     }
 
-    pub(crate) fn delivery(&self, packet: &Received, interfaces: &Interfaces) -> Option<Delivery> {
+    pub(crate) fn delivery(
+        &self,
+        packet: &Received,
+        interfaces: &Interfaces,
+        first_octet: FirstOctet,
+    ) -> Option<Delivery> {
         if self.kind == Type::Dgram && !mine(packet, interfaces) {
             return None;
         }
         let address = ax25::datagram_source(packet.source, packet.command, &packet.via);
-        Some(Delivery { datagram: self.received(packet), address })
+        Some(Delivery { datagram: self.received(packet, first_octet), address })
     }
 
     fn bind(
@@ -171,17 +182,21 @@ impl Datagram {
         Decision::Reply(Reply::from_result(answered))
     }
 
-    fn received(&self, packet: &Received) -> Bytes {
-        match (self.kind, self.block.pidincl) {
-            (Type::Raw, Pidincl::Off) => Bytes::from([&[packet.pid][..], &packet.info].concat()),
-            (Type::Raw, Pidincl::On) => {
+    fn received(&self, packet: &Received, first_octet: FirstOctet) -> Bytes {
+        match (self.kind, self.block.pidincl, first_octet) {
+            (Type::Raw, Pidincl::Off, _) => Bytes::from([&[packet.pid][..], &packet.info].concat()),
+            (Type::Raw, Pidincl::On, _) => {
                 let poll_final = PollFinal::from_bit(packet.poll, packet.command);
                 let control =
                     frame::control(ControlField::U { kind: UnnumberedKind::Ui, poll_final });
                 Bytes::from([&control[..], &[packet.pid], &packet.info].concat())
             }
-            (Type::Dgram, Pidincl::Off) => packet.info.slice(packet.info.len().min(1)..),
-            (Type::Dgram, Pidincl::On) => packet.info.clone(),
+            (Type::Dgram, Pidincl::Off, FirstOctet::Dropped) => {
+                packet.info.slice(packet.info.len().min(1)..)
+            }
+            (Type::Dgram, Pidincl::Off, FirstOctet::Kept) | (Type::Dgram, Pidincl::On, _) => {
+                packet.info.clone()
+            }
         }
     }
 

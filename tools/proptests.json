@@ -33,6 +33,9 @@
   "lsockemud/src/config.rs::Interface": {
     "covered_by": "lsockemud/src/config.rs::Config"
   },
+  "lsockemud/src/config.rs::Neighbor": {
+    "covered_by": "lsockemud/src/config.rs::Config"
+  },
   "lsockemud/src/config.rs::User": {
     "covered_by": "lsockemud/src/config.rs::Config"
   },

@@ -124,7 +124,7 @@ fn connected(linking: Linking) {
          write: 5 EDOM\n",
     );
     until(|| station.recorder.sent().len() == 1);
-    station.recorder.hears(0, heard("KZ2X-1", b"*reply"));
+    station.recorder.hears(0, heard("KZ2X-1", b"reply"));
     let expected = "socket: descriptor EDOM\n\
                     bind: 0 EDOM\n\
                     connect: 0 EDOM\n\

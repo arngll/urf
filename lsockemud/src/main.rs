@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 
-use config::{Config, User};
+use config::{Config, Neighbor, User};
 use interfaces::Interfaces;
 use pair::Charge;
 use socket::Host;
@@ -42,7 +42,7 @@ fn read(path: &Path) -> anyhow::Result<Config> {
 
 fn main() -> anyhow::Result<()> {
     let args = <Args as clap::Parser>::parse();
-    let Config { daemon, socket, interfaces, users } = read(&args.config)?;
+    let Config { daemon, socket, interfaces, users, neighbors } = read(&args.config)?;
     let interfaces = Interfaces::new(interfaces);
     let shadowed = interfaces.shadowed().context("asking the kernel for its interfaces")?;
     if let Some(interface) = shadowed {
@@ -53,14 +53,7 @@ fn main() -> anyhow::Result<()> {
         );
     }
     if args.check {
-        println!("daemon: {daemon}");
-        println!("socket: {}", socket.display());
-        for interface in interfaces.iter() {
-            println!("interface {interface}");
-        }
-        for user in &users {
-            println!("{user}");
-        }
+        show(&daemon, &socket, &interfaces, &users, &neighbors);
         return Ok(());
     }
 
@@ -68,8 +61,28 @@ fn main() -> anyhow::Result<()> {
     runtime.block_on(async {
         let _telemetry =
             urf::telemetry::init("lsockemud", &urf::telemetry::TelemetryConfig::default())?;
-        run(&daemon, &socket, Arc::new(interfaces), users).await
+        run(&daemon, &socket, Arc::new(interfaces), users, neighbors).await
     })
+}
+
+fn show(
+    daemon: &urf::dial::Address,
+    socket: &Path,
+    interfaces: &Interfaces,
+    users: &[User],
+    neighbors: &[Neighbor],
+) {
+    println!("daemon: {daemon}");
+    println!("socket: {}", socket.display());
+    for interface in interfaces.iter() {
+        println!("interface {interface}");
+    }
+    for user in users {
+        println!("{user}");
+    }
+    for neighbor in neighbors {
+        println!("{neighbor}");
+    }
 }
 
 async fn run(
@@ -77,6 +90,7 @@ async fn run(
     socket: &Path,
     interfaces: Arc<Interfaces>,
     users: Vec<User>,
+    neighbors: Vec<Neighbor>,
 ) -> anyhow::Result<()> {
     let signals = urf::shutdown::Signals::register().context("installing the signal handlers")?;
     let shown = socket.display();
@@ -87,9 +101,11 @@ async fn run(
     let netrom = names::Handle::start(packetd.clone());
     let rose = names::Handle::start(packetd.clone());
     let users = users.into();
+    let neighbors = neighbors.into();
     let host = Host {
         interfaces,
         users,
+        neighbors,
         ax25,
         netrom,
         rose,

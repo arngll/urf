@@ -10,6 +10,8 @@ static NETROM: Section = Section { keys: &[key("id", Type::Value), key("alias", 
 
 static ROSE: Section = Section { keys: &[key("address", Type::Value)] };
 
+static NEIGHBOR: Section = Section { keys: &[key("options", Type::Table(values(0)))] };
+
 static INTERFACE: Section = Section {
     keys: &[
         key("ax25", Type::Block(&AX25)),
@@ -24,6 +26,7 @@ static CONFIG: Section = Section {
         key("socket", Type::Value),
         with("interface", Type::Blocks(&INTERFACE), values(1)),
         with("user", Type::Values, values(2)),
+        with("neighbor", Type::Entries(&NEIGHBOR), values(1)),
     ],
 };
 

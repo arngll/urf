@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -20,6 +21,7 @@ pub(crate) struct Config {
     pub(crate) socket: PathBuf,
     pub(crate) interfaces: Vec<Interface>,
     pub(crate) users: Vec<User>,
+    pub(crate) neighbors: Vec<Neighbor>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +48,18 @@ pub(crate) enum Address {
 pub(crate) struct User {
     pub(crate) uid: Uid,
     pub(crate) id: station::Id,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Neighbor {
+    pub(crate) address: station::Id,
+    pub(crate) options: BTreeSet<Workaround>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, strum::Display, strum::EnumString)]
+#[strum(serialize_all = "kebab-case")]
+pub(crate) enum Workaround {
+    DropFirstDatagramOctet,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -83,6 +97,7 @@ impl Config {
             socket: socket(&doc)?,
             interfaces: interfaces(&doc)?,
             users: users(&doc)?,
+            neighbors: neighbors(&doc)?,
         })
     }
 }
@@ -129,6 +144,18 @@ fn users(doc: &KdlDocument) -> Result<Vec<User>, Invalid> {
         users.push(user);
     }
     Ok(users)
+}
+
+fn neighbors(doc: &KdlDocument) -> Result<Vec<Neighbor>, Invalid> {
+    let mut neighbors: Vec<Neighbor> = Vec::new();
+    for node in nodes_named(doc, "neighbor") {
+        let neighbor = Neighbor::parse(node)?;
+        if neighbors.iter().any(|known| known.address == neighbor.address) {
+            return Err(invalid("neighbor", neighbor.address, "named twice"));
+        }
+        neighbors.push(neighbor);
+    }
+    Ok(neighbors)
 }
 
 impl Interface {
@@ -211,6 +238,31 @@ impl User {
     }
 }
 
+impl Neighbor {
+    fn parse(node: &KdlNode) -> Result<Self, Invalid> {
+        let named = argument(node, "neighbor")?;
+        let address = station::Id::try_from(named.as_str())
+            .map_err(|why| invalid("neighbor", &named, why.to_string()))?;
+        let options = match node.children().and_then(|block| block.get("options")) {
+            Some(options) => workarounds(address, options)?,
+            None => BTreeSet::new(),
+        };
+        Ok(Self { address, options })
+    }
+}
+
+fn workarounds(address: station::Id, options: &KdlNode) -> Result<BTreeSet<Workaround>, Invalid> {
+    let key = format!("neighbor {address} options");
+    let named = options.children().map_or(&[][..], KdlDocument::nodes);
+    named
+        .iter()
+        .map(|node| {
+            let name = node.name().value();
+            name.parse().map_err(|_| invalid(&key, name, "no such option"))
+        })
+        .collect()
+}
+
 impl fmt::Display for Addressing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -225,6 +277,16 @@ impl fmt::Display for Addressing {
 impl fmt::Display for User {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "user {} {}", self.uid.as_raw(), self.id)
+    }
+}
+
+impl fmt::Display for Neighbor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "neighbor {}", self.address)?;
+        for option in &self.options {
+            write!(f, " {option}")?;
+        }
+        Ok(())
     }
 }
 

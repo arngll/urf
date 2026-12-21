@@ -176,8 +176,8 @@ async fn a_text_frame_reaches_the_datagram_socket_connected_to_its_source_and_no
     let g4klx = lsockemud.datagram(SOCK_DGRAM, 0, to_kz2x_1()).await;
     assert_eq!(lsockemud.call(&g4klx, connect(sockaddr_ax25(G4KLX, 0, &[]))).await, done(&[]));
     let unconnected = lsockemud.datagram(SOCK_DGRAM, 0, to_kz2x_1()).await;
-    recorder.hears(0, ui("N0CALL", "KZ2X-1", 0xf0, b"xhello"));
-    recorder.hears(0, ui("G4KLX", "KZ2X-1", 0xf0, b"xgreetings"));
+    recorder.hears(0, ui("N0CALL", "KZ2X-1", 0xf0, b"hello"));
+    recorder.hears(0, ui("G4KLX", "KZ2X-1", 0xf0, b"greetings"));
     recorder.hears(0, ui("N0CALL", "KZ2X-1", 0xcc, b"xip"));
     assert_eq!(heard(&n0call, 1).await, [from_n0call(b"hello")]);
     let from_g4klx = sockaddr_ax25(G4KLX_HEARD, 1, &[G4KLX_REPEATED_LAST]);
@@ -219,7 +219,7 @@ async fn of_two_datagram_sockets_connected_to_the_source_the_one_bound_last_read
         assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, done(&[]));
         sockets.push(socket);
     }
-    recorder.hears(0, ui("N0CALL", "KZ2X-1", 0xf0, b"xhello"));
+    recorder.hears(0, ui("N0CALL", "KZ2X-1", 0xf0, b"hello"));
     assert_eq!(heard(&sockets[1], 1).await, [from_n0call(b"hello")]);
     tokio::time::sleep(HELD_OFF).await;
     assert_eq!(waiting(&sockets[0]), Vec::<Vec<u8>>::new());

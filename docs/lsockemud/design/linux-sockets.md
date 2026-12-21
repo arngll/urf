@@ -674,6 +674,11 @@ interface "rose0" {
     }
 }
 user 1000 "KZ2X"
+neighbor "KZ2Y-5" {
+    options {
+        drop-first-datagram-octet
+    }
+}
 ```
 
 `daemon.address` is packetd's session address, as in kissemud's
@@ -695,6 +700,16 @@ address of a ROSE socket that connects without binding from it;
 lsockemud does the same.  The associations
 are fixed by the configuration: the ioctls that changed them are
 refused with `EPERM`.
+
+`neighbor` names a far station by its AX.25 address, which folds to
+uppercase like every other address, and its `options` block names the
+errata of the kernel's that lsockemud reproduces for that station alone
+(errata, "Options").  The one option is `drop-first-datagram-octet`: a
+datagram socket without `AX25_PIDINCL` reads each frame from the
+station without its first octet, as the kernel read every frame
+(errata A1).  A neighbor without an `options` block has no options.
+The same neighbor named twice, and an option lsockemud does not have,
+are refused.
 
 The kernel required a capability for some operations: `CAP_NET_ADMIN` to
 change routes or end another's connection, `CAP_NET_BIND_SERVICE` to
@@ -768,16 +783,19 @@ its call is being placed to, the kernel having compared the address
 with the one the socket was connecting to before it found the socket
 unconnected.
 
-What a raw or datagram socket reads is what the kernel queued for it. A
-frame reached a raw socket with its control field in front, and
-`recvmsg` removed one octet unless `AX25_PIDINCL` was set; it reached a
-datagram socket with the control field and PID already removed, and
-`recvmsg` removed one octet more in the same way.  A datagram socket
-therefore reads the information without its first octet, or the whole
-information with `AX25_PIDINCL`, and lsockemud keeps that.  The kernel
-gave a datagram socket only the frames addressed to the address of the
-interface they arrived on, to a NET/ROM interface's address or to `QST`,
-and lsockemud does the same.  The address attached to each datagram is
+A raw socket reads what the kernel queued for it.  A frame reached a
+raw socket with its control field in front, and `recvmsg` removed one
+octet unless `AX25_PIDINCL` was set.  It reached a datagram socket with
+the control field and PID already removed, and `recvmsg` removed one
+octet more in the same way, so a datagram socket without `AX25_PIDINCL`
+read the information without its first octet (errata A1).  lsockemud
+gives a datagram socket the whole information, with `AX25_PIDINCL` or
+without it.  The exception is a frame whose source is a neighbor with
+the `drop-first-datagram-octet` option, which a datagram socket without
+`AX25_PIDINCL` reads without its first octet, as the kernel did.  The
+kernel gave a datagram socket only the frames addressed to the address
+of the interface they arrived on, to a NET/ROM interface's address or
+to `QST`, and lsockemud does the same.  The address attached to each datagram is
 the frame's source and digipeaters in the 72 octets of a full
 `sockaddr_ax25`, each address with the bits it had in the frame's
 header: the source's command or response bit and the repeated bit of
@@ -1294,7 +1312,7 @@ alone, whether packetd is reachable or not.
 
 | Module | What it holds |
 |---|---|
-| `config` | The configuration above, parsed into types that cannot hold an invalid interface |
+| `config` | The configuration above, parsed into types that cannot hold an invalid interface or neighbor |
 | `linux` | The kernel's side of the interface without IO: the `sockaddr` forms of each family read from bytes and written as them, the octets of a frame on a packet socket, the option and ioctl structures, the `errno` each failure becomes, the text of each `/proc/net` file |
 | `interfaces` | The interfaces: by name, by index, by address |
 | `socket` | One socket's state without IO, for each family and type: what each request does to it and what it answers |
@@ -1413,6 +1431,10 @@ family, and is the same code for each.
   lsockemud reads it and sends nothing, where the kernel returned
   `ENOTCONN`, `EADDRNOTAVAIL`, `EMSGSIZE` or the error of its send.  A
   `sendto` is a request and gets the kernel's answer.
+* A datagram socket without `AX25_PIDINCL` reads the whole information
+  of a frame, where the kernel removed its first octet; a frame from a
+  neighbor with the `drop-first-datagram-octet` option loses that octet
+  as it did in the kernel.
 * A datagram written with `AX25_PIDINCL` and no octets has no PID,
   and is refused with `EINVAL`, where the kernel sent a UI frame that
   ended at its control field.

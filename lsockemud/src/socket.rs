@@ -15,7 +15,7 @@ use urf::wire::ax25::ClientPid;
 use urf::wire::calls::{self, CircuitStatus};
 use urf::wire::station::Identity;
 
-use crate::config::User;
+use crate::config::{Neighbor, User, Workaround};
 use crate::interfaces::Interfaces;
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
@@ -51,6 +51,7 @@ const AX25_P_TEXT: u8 = 0xf0;
 pub(crate) struct Host {
     pub(crate) interfaces: Arc<Interfaces>,
     pub(crate) users: Arc<[User]>,
+    pub(crate) neighbors: Arc<[Neighbor]>,
     pub(crate) ax25: names::Handle<calls::Ax25>,
     pub(crate) netrom: names::Handle<calls::Netrom>,
     pub(crate) rose: names::Handle<calls::Rose>,
@@ -72,6 +73,12 @@ impl Host {
 
     pub(crate) fn associated_uid(&self, id: station::Id) -> Option<Uid> {
         self.users.iter().find(|user| user.id == id).map(|user| user.uid)
+    }
+
+    pub(crate) fn neighbor_has(&self, address: station::Id, option: Workaround) -> bool {
+        self.neighbors
+            .iter()
+            .any(|neighbor| neighbor.address == address && neighbor.options.contains(&option))
     }
 }
 
