@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use crate::codec::rose::packet::InterruptData;
 use crate::packet::Gone;
 
 fn clear(cause: u8, diagnostic: u8, local: bool) -> rose::Cleared {
@@ -61,6 +62,12 @@ fn a_rose_reset_says_why_and_qualified_data_is_not_the_streams() {
     assert_eq!(received(reset), Some(Received::Reset(told)));
     let qualified = packet::Received::<Rose>::Qualified(bytes::Bytes::from_static(b"x"));
     assert_eq!(received(qualified), None);
+}
+
+#[test]
+fn a_rose_interrupt_is_not_the_streams() {
+    let data = InterruptData::new(bytes::Bytes::from_static(b"x")).unwrap();
+    assert_eq!(received(packet::Received::<Rose>::Interrupt(data)), None);
 }
 
 #[test]

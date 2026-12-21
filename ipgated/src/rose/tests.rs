@@ -153,3 +153,10 @@ async fn qualified_data_and_what_is_not_ipv4_are_unreadable() {
     recorder.send_on(0, Bytes::from_static(&[0x60, 0, 0, 0]));
     assert_eq!(next(&mut side).await, Heard::Unreadable);
 }
+
+#[tokio::test]
+async fn an_interrupt_is_unreadable() {
+    let (mut side, recorder) = connected(32_639).await;
+    recorder.interrupts_on(0, Bytes::from_static(b"\x07"));
+    assert_eq!(next(&mut side).await, Heard::Unreadable);
+}
