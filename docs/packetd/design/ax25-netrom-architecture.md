@@ -3676,6 +3676,7 @@ wire rather than assumed:
 | LinBPQ 6.0.25.39 | FRMR in the figure's order; answers one in its own | FRMR | `auto`: two XIDs to v2.2 at modulo 8.  It sends its own XID before its SABM, which is the 2017 order |
 | Linux `net/ax25` | DM (no XID code exists) | UA at modulo 128, unconditionally | `auto`: XID, DM, then the tentative SABME, at modulo 128; `v20+` skips the XID |
 | JNOS2 2.0q with VE4KLM's 2026 v2.2 work | DM with no link up; on a link that is up, its own fixed values, reading none of ours | UA at modulo 128; never sends one | `auto`: XID, DM, then the tentative SABME, at modulo 128 |
+| Direwolf 1.8.2 | silence with no link up | UA at modulo 128 | `auto`: two XIDs unanswered, then SABM, at modulo 8; `v20+` opens with SABME, at modulo 128 |
 | TM-D710, silent TNCs | silence | silence | `v20`: no exchange, no timeout |
 | Old TNCs | both C-bits 0 | -- | pre-v2.0 compatible mode |
 | ARNGLL nodes | N/A (different protocol) | N/A | ARNGLL relay/bridge only |
@@ -3876,7 +3877,30 @@ need packets packetd does not send use a ROSE peer of the test's own,
 an AX.25 station on the channel that sends what it is told.  The
 errata document records what each test saw.
 
-What the tests found.  JNOS2 answers XID only on a link it already
+`tests/direwolf` puts packetd against Direwolf's link layer,
+`ax25_link.c`.  `tools/interop.sh` builds Direwolf and names it in
+`DIREWOLF_BIN`.  Direwolf's `NCHANNEL` command maps one of its channels
+to a KISS TNC over TCP, and that TNC is `axinetd`'s `--kiss-listen`
+channel, so there is no audio between the two.  Direwolf allows
+connected mode only on the channels of its own modems, so the script
+corrects its copy to allow it on a network channel too;
+[tools.md](/docs/design/tools.md) says what the correction changes.
+`ax25_link.c` is not changed.  The test drives Direwolf from a client
+of its own on Direwolf's AGW port, which places and answers the calls
+and reads and writes the data.  Two of Direwolf's limits shape the
+harness: it takes an AGW port no higher than 49151, and it cuts a
+configuration file's path short at about a hundred characters, so the
+file goes in a short directory in `/tmp`.
+
+What the Direwolf tests found.  Direwolf makes link state only for a
+SABM or a SABME, and it ignores an XID command from a station it has no
+link with, where C4.1 has a station answer DM.  A call packetd places
+under `auto` therefore goes XID, XID, SABM, UA, and the link runs at
+modulo 8, although Direwolf would have taken a SABME.  An operator who
+names Direwolf's callsign as `v20+` gets SABME, UA and modulo 128, with
+no XID in either direction.
+
+What the JNOS2 tests found.  JNOS2 answers XID only on a link it already
 has, and places its own calls with SABM and no XID; to an XID from a
 station it has no link with it answers DM.  So packetd's call goes XID,
 DM, then the tentative SABME, which JNOS2 answers with UA, and that

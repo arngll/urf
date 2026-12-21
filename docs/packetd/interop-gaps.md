@@ -14,17 +14,25 @@ built for them.
 ### Peers no live test covers
 
 `tools/interop.sh` runs packetd against LinBPQ, JNOS2 and, since
-2026-12-21, the Linux kernel's AX.25, NET/ROM and ROSE: the out-of-tree
-modules in a QEMU guest, linked to packetd over AXUDP
-(`packetd/tests/linux`, urf-ln5.19.13).  Calls cross each way in each of
-the three protocols.  To a callsign with a listening socket the kernel
-leaves packetd's XID unanswered and the link comes up with SABM at
-modulo 8; to its NET/ROM node's callsign it answers the XID with DM and
-packetd's SABME with UA, at modulo 128.  The same tests reproduce the
-kernel's departures that
-[the errata](../design/linux-ax25-errata.md) lists.  Nothing runs
-packetd against Direwolf's link layer, so what the architecture says of
-Direwolf is read from its source; a live test is urf-73c.1.
+2026-12-21, Direwolf's link layer and the Linux kernel's AX.25, NET/ROM
+and ROSE: the out-of-tree modules in a QEMU guest, linked to packetd
+over AXUDP (`packetd/tests/linux`, urf-ln5.19.13).  Calls cross each
+way in each of the three protocols.  To a callsign with a listening
+socket the kernel leaves packetd's XID unanswered and the link comes up
+with SABM at modulo 8; to its NET/ROM node's callsign it answers the
+XID with DM and packetd's SABME with UA, at modulo 128.  The same tests
+reproduce the kernel's departures that [the
+errata](../design/linux-ax25-errata.md) lists.
+
+The Direwolf tests (`packetd/tests/direwolf`, urf-73c.1) run against a
+corrected copy of Direwolf 1.8.2, because Direwolf as released runs
+connected mode only on the channels of its own modems, and the tests
+reach it over a network KISS channel.  Its link layer is not changed;
+[tools.md](../design/tools.md) says what is.  A test against an
+unmodified Direwolf, over audio, is urf-73c.4.  Direwolf leaves an XID
+unanswered when it has no link with the station that sent it, so
+packetd's call comes up with SABM at modulo 8, or with SABME at modulo
+128 when the operator names Direwolf as `v20+`.
 
 Direwolf is the gap that matters most.  Among the implementations that
 are not urf's own, Direwolf, the kernel and JNOS2 with VE4KLM's patch
