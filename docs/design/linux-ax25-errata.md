@@ -180,7 +180,7 @@ reproduced here.
 | L3 | libax25's `rs_config_get_paclen` answers 128 for any name | its own header | Nothing: it reaches nothing of lsockemud's |
 | T1 | `ax25d` no longer listens as a digipeater for a callsign marked with an asterisk | ax25d.conf(5) | lsockemud gives a listener with `AX25_IAMDIGI` the calls sent through it; `ax25d` never sets the option |
 | T2 | `rsdwnlnk` and `rsuplnk` are built without their `AX25_IAMDIGI` and `AX25_PIDINCL` calls | their own source | As T1 |
-| T3 | The `connect` timeout of `ax25_call`, `netrom_call`, `rose_call`, `rsdwnlnk` and `rsuplnk` reports an error other than the one it tests for | their own source | librax25 does not yet interrupt the wait as the kernel did (urf-ln5.2.9) |
+| T3 | The `connect` timeout of `ax25_call`, `netrom_call`, `rose_call`, `rsdwnlnk` and `rsuplnk` reports an error other than the one it tests for | their own source | librax25 returns what the kernel returned, so the programs print what they print on Linux |
 
 Five more behaviors are listed after the entries.  They are not
 defects, but urf has to know about them.
@@ -904,11 +904,23 @@ AX.25 callsign, Operation now in progress" and exits with status 1.
 "cannot connect to Rose address, Operation already in progress".  These
 are what the three programs printed on the kernel named above.
 
-**urf.**  librax25 waits for lsockemud's answer in a call the kernel
-restarts by itself for such a handler, so today the program does not
-give up when the alarm goes off but waits until packetd abandons the
-call.  That is a defect in librax25, and urf-ln5.2.9 is the task to
-return what the kernel returned.
+**urf.**  librax25 returns what the kernel returned.  While it waits
+for lsockemud's answer to a blocking `connect` it keeps every signal
+blocked and watches for one to become pending.  When a signal with a
+handler arrives, it asks lsockemud what a second `connect` on the
+socket would find, and returns `EINTR` for a handler installed without
+`SA_RESTART` and lsockemud's answer for one installed with it:
+`EINPROGRESS` on an AX.25 socket, `EALREADY` on a NET/ROM or a ROSE
+socket.  The call goes on being placed, as the kernel's did.  urf's
+live tests run the three `_call` programs through librax25 toward a
+station that never answers, and assert the text quoted above, the exit
+status and the 30 seconds.
+
+One thing differs while the call is still being placed.  A `write` or
+`send` on the socket blocks, or fails with `EAGAIN` when the socket is
+non-blocking, where the kernel fails it with `ENOTCONN`.  `poll` and
+`select` agree with the kernel: the socket is not writable until the
+call connects or fails.
 
 ## Behaviors that are not defects
 
