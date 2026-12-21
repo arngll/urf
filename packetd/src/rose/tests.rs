@@ -4,6 +4,7 @@ use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use urf::codec::rose::facility::{Facilities, Failed, Party};
+use urf::codec::rose::packet::{ResetCause, RestartCause};
 use urf::wire::station::Workaround;
 
 use super::{
@@ -260,7 +261,7 @@ impl Neighbor {
 fn restart_request() -> Packet {
     Packet {
         lci: Lci::ZERO,
-        body: PacketBody::RestartRequest { cause: Cause::DteOriginated, diagnostic: 0 },
+        body: PacketBody::RestartRequest { cause: RestartCause::DteOriginated, diagnostic: 0 },
     }
 }
 
@@ -593,7 +594,7 @@ fn a_packet_on_a_free_channel_is_cleared_as_invalid_for_state_p1() {
         PacketBody::Rr { nr },
         PacketBody::Rnr { nr },
         PacketBody::Rej { nr },
-        PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 },
+        PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 },
         PacketBody::ResetConfirmation,
         PacketBody::Interrupt { data: interrupt_data(b"\x07") },
         PacketBody::InterruptConfirmation,
@@ -2199,7 +2200,7 @@ fn a_call_reads_whole_packets_with_their_q_bit_and_a_reset_with_its_cause() {
     assert_eq!(told(&mut reader), vec![qualified]);
 
     r.sends(&mut rose, &piece(2, false, true, b"cut "));
-    let (cause, diagnostic) = (Cause::NetworkCongestion, 7);
+    let (cause, diagnostic) = (ResetCause::NetworkCongestion, 7);
     r.sends(&mut rose, &on(lci(1), PacketBody::ResetRequest { cause, diagnostic }));
     let reset = Reset::Rose(Clear { cause: u8::from(cause), diagnostic });
     assert_eq!(told(&mut reader), vec![Received::Lost(Loss::Reassembly), Received::Reset(reset)]);
@@ -2861,9 +2862,9 @@ fn a_call_is_reset_for_a_data_packet_longer_than_its_paclen_and_the_packet_is_no
     let _ = told(&mut reader);
     let _ = r.heard();
     r.sends(&mut rose, &data_of_length(254));
-    let (cause, diagnostic) = (Cause::LocalProcedure, 39);
+    let (cause, diagnostic) = (ResetCause::LocalProcedure, 39);
     assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ResetRequest { cause, diagnostic })]);
-    let reset = Reset::Rose(Clear { cause: u8::from(Cause::RemoteProcedure), diagnostic });
+    let reset = Reset::Rose(Clear { cause: u8::from(ResetCause::RemoteProcedure), diagnostic });
     assert_eq!(told(&mut reader), vec![Received::Reset(reset)]);
 }
 
@@ -2892,7 +2893,7 @@ fn a_call_through_a_neighbor_with_other_options_is_reset_for_a_longer_data_packe
     let _ = told(&mut reader);
     let _ = r.heard();
     r.sends(&mut rose, &data_of_length(254));
-    let (cause, diagnostic) = (Cause::LocalProcedure, 39);
+    let (cause, diagnostic) = (ResetCause::LocalProcedure, 39);
     assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ResetRequest { cause, diagnostic })]);
 }
 
@@ -3046,16 +3047,16 @@ fn reset_told(diagnostic: u8, cause: u8) -> crate::session::Received {
 fn a_packet_of_an_unidentifiable_type_on_a_call_up_resets_it_with_diagnostic_33() {
     let (mut rose, r, mut reader) = call_accepted_through_n0r_with(&[]);
     r.sends_octets(&mut rose, &[0x10, 0x01, 0x07]);
-    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x13, 0x21]]);
-    assert_eq!(told(&mut reader), vec![reset_told(33, 0x11)]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x05, 0x21]]);
+    assert_eq!(told(&mut reader), vec![reset_told(33, 0x03)]);
 }
 
 #[test]
 fn a_packet_with_no_type_on_a_call_up_resets_it_with_diagnostic_38() {
     let (mut rose, r, mut reader) = call_accepted_through_n0r_with(&[]);
     r.sends_octets(&mut rose, &[0x10, 0x01]);
-    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x13, 0x26]]);
-    assert_eq!(told(&mut reader), vec![reset_told(38, 0x11)]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x05, 0x26]]);
+    assert_eq!(told(&mut reader), vec![reset_told(38, 0x03)]);
 }
 
 #[test]

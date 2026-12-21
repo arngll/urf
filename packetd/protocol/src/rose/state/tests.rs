@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf::codec::rose::packet::ResetCause;
 use urf::types::rose::Address;
 
 fn seq(value: u8) -> Seq<Mod8> {
@@ -134,12 +135,14 @@ fn cleared_by_a(a: &mut Call, b: &mut Call) {
 }
 
 const CLEARED: Closed = Closed::Local { cause: Cause::DteOriginated, diagnostic: 0 };
-const INVALID_PS: Indication = Indication::Reset { cause: Cause::RemoteProcedure, diagnostic: 1 };
-const INVALID_PR: Indication = Indication::Reset { cause: Cause::RemoteProcedure, diagnostic: 2 };
+const INVALID_PS: Indication =
+    Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic: 1 };
+const INVALID_PR: Indication =
+    Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic: 2 };
 const RESET_FOR_PS: PacketBody =
-    PacketBody::ResetRequest { cause: Cause::LocalProcedure, diagnostic: 1 };
+    PacketBody::ResetRequest { cause: ResetCause::LocalProcedure, diagnostic: 1 };
 const RESET_FOR_PR: PacketBody =
-    PacketBody::ResetRequest { cause: Cause::LocalProcedure, diagnostic: 2 };
+    PacketBody::ResetRequest { cause: ResetCause::LocalProcedure, diagnostic: 2 };
 
 #[test]
 fn a_call_is_placed_taken_spoken_on_and_cleared() {
@@ -525,7 +528,7 @@ fn a_reset_sends_again_from_zero_what_was_not_acknowledged() {
 
     let resetting = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
     assert_eq!(resetting.transmit, vec![Packet { lci: lci(1), body: RESET_FOR_PR }]);
-    assert_eq!(resetting.transmit[0].encode(), [0x10, 0x01, 0x1B, 0x13, 0x02]);
+    assert_eq!(resetting.transmit[0].encode(), [0x10, 0x01, 0x1B, 0x05, 0x02]);
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
 
     let again = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ResetConfirmation });
@@ -559,7 +562,7 @@ fn the_far_ends_reset_sends_again_from_zero_what_was_not_acknowledged() {
 
     let reset = a.on_packet(&Packet {
         lci: lci(1),
-        body: PacketBody::ResetRequest { cause: Cause::NetworkCongestion, diagnostic: 7 },
+        body: PacketBody::ResetRequest { cause: ResetCause::NetworkCongestion, diagnostic: 7 },
     });
     assert_eq!(
         reset,
@@ -581,7 +584,10 @@ fn the_far_ends_reset_sends_again_from_zero_what_was_not_acknowledged() {
                 timer: Some(TimerChange::Stop),
                 idle: Some(TimerChange::Start(Duration::from_secs(60)))
             },
-            indications: vec![Indication::Reset { cause: Cause::NetworkCongestion, diagnostic: 7 }],
+            indications: vec![Indication::Reset {
+                cause: ResetCause::NetworkCongestion,
+                diagnostic: 7
+            }],
         }
     );
     assert_eq!(a.state(), State::DataTransfer);
@@ -829,7 +835,7 @@ fn a_reset_crossing_ours_is_confirmed_into_data_transfer() {
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
     let crossed = a.on_packet(&Packet {
         lci: lci(1),
-        body: PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 },
+        body: PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 },
     });
     assert_eq!(
         crossed,
@@ -1563,7 +1569,7 @@ fn a_call_counts_what_it_sends_again_and_the_packets_whose_last_piece_has_yet_to
     let _ = a.on_packet(&says(PacketBody::Rej { nr: seq(1) }));
     assert_eq!(counts(&a), (1, 2, 1), "one again, and one for the first time");
 
-    let reset = PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 };
+    let reset = PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 };
     let _ = a.on_packet(&says(PacketBody::Rr { nr: seq(5) }));
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
     assert_eq!(counts(&a), (1, 2, 1), "what was out before the reset is still unacknowledged");
@@ -1632,7 +1638,7 @@ fn data_of(len: usize) -> Packet {
 fn a_data_packet_longer_than_the_calls_paclen_resets_it_for_a_local_procedure_error() {
     let (mut a, _b) = connected();
     let resetting = a.on_packet(&data_of(254));
-    let (cause, diagnostic) = (Cause::LocalProcedure, 39);
+    let (cause, diagnostic) = (ResetCause::LocalProcedure, 39);
     assert_eq!(
         resetting,
         Effects {
@@ -1644,7 +1650,7 @@ fn a_data_packet_longer_than_the_calls_paclen_resets_it_for_a_local_procedure_er
                 timer: Some(TimerChange::Start(Duration::from_secs(180))),
                 idle: Some(TimerChange::Stop)
             },
-            indications: vec![Indication::Reset { cause: Cause::RemoteProcedure, diagnostic }],
+            indications: vec![Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic }],
         }
     );
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
@@ -1766,7 +1772,7 @@ fn a_sessions_next_interrupt_waits_for_the_confirmation_of_the_last() {
 fn an_interrupt_confirmation_with_no_interrupt_out_resets_the_call_with_diagnostic_43() {
     let (mut a, _b) = connected();
     let resetting = a.on_packet(&interrupt_confirmation());
-    let (cause, diagnostic) = (Cause::LocalProcedure, 43);
+    let (cause, diagnostic) = (ResetCause::LocalProcedure, 43);
     assert_eq!(
         resetting,
         Effects {
@@ -1778,10 +1784,10 @@ fn an_interrupt_confirmation_with_no_interrupt_out_resets_the_call_with_diagnost
                 timer: Some(TimerChange::Start(Duration::from_secs(180))),
                 idle: Some(TimerChange::Stop)
             },
-            indications: vec![Indication::Reset { cause: Cause::RemoteProcedure, diagnostic }],
+            indications: vec![Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic }],
         }
     );
-    assert_eq!(resetting.transmit[0].encode(), [0x10, 0x01, 0x1B, 0x13, 0x2B]);
+    assert_eq!(resetting.transmit[0].encode(), [0x10, 0x01, 0x1B, 0x05, 0x2B]);
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
 }
 
@@ -1801,7 +1807,7 @@ fn the_far_ends_reset_discards_the_interrupt_out_and_those_waiting() {
     let (mut a, _b) = connected();
     let _ = a.interrupt(interrupt_of(b"\x01")).unwrap();
     let _ = a.interrupt(interrupt_of(b"\x02")).unwrap();
-    let reset = PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 };
+    let reset = PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 };
     let confirmed = a.on_packet(&Packet { lci: lci(1), body: reset });
     assert_eq!(
         confirmed.transmit,
@@ -1869,7 +1875,7 @@ fn data_in_sequence_but_beyond_the_window_resets_the_call_with_diagnostic_1() {
     let _ = b.retune(Params { window: narrower, ..b.params() });
     let resetting = b.on_packet(&data_packet(3, 0));
     assert_eq!(resetting.transmit.last(), Some(&Packet { lci: lci(1), body: RESET_FOR_PS }));
-    assert_eq!(resetting.transmit.last().unwrap().encode(), [0x10, 0x01, 0x1B, 0x13, 0x01]);
+    assert_eq!(resetting.transmit.last().unwrap().encode(), [0x10, 0x01, 0x1B, 0x05, 0x01]);
     assert_eq!(resetting.indications, vec![INVALID_PS]);
 }
 
@@ -1881,10 +1887,10 @@ fn resetting_for(effects: &Effects) -> (Vec<Vec<u8>>, Vec<Indication>) {
 #[test]
 fn a_packet_of_an_unidentifiable_type_in_data_transfer_resets_the_call_with_diagnostic_33() {
     let (mut a, _b) = connected();
-    let told = Indication::Reset { cause: Cause::RemoteProcedure, diagnostic: 33 };
+    let told = Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic: 33 };
     assert_eq!(
         resetting_for(&a.on_unreadable(Unreadable::Unidentifiable)),
-        (vec![vec![0x10, 0x01, 0x1B, 0x13, 0x21]], vec![told])
+        (vec![vec![0x10, 0x01, 0x1B, 0x05, 0x21]], vec![told])
     );
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
 }
@@ -1892,17 +1898,17 @@ fn a_packet_of_an_unidentifiable_type_in_data_transfer_resets_the_call_with_diag
 #[test]
 fn a_packet_with_no_type_in_data_transfer_resets_the_call_with_diagnostic_38() {
     let (mut a, _b) = connected();
-    let told = Indication::Reset { cause: Cause::RemoteProcedure, diagnostic: 38 };
+    let told = Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic: 38 };
     assert_eq!(
         resetting_for(&a.on_unreadable(Unreadable::NoType)),
-        (vec![vec![0x10, 0x01, 0x1B, 0x13, 0x26]], vec![told])
+        (vec![vec![0x10, 0x01, 0x1B, 0x05, 0x26]], vec![told])
     );
 }
 
 #[test]
 fn a_data_packet_asking_for_delivery_confirmation_resets_the_call_as_incompatible_with_40() {
     let (mut a, _b) = connected();
-    let told = Indication::Reset { cause: Cause::from(0x11), diagnostic: 40 };
+    let told = Indication::Reset { cause: ResetCause::IncompatibleDestination, diagnostic: 40 };
     assert_eq!(
         resetting_for(&a.on_unreadable(Unreadable::DeliveryConfirmation)),
         (vec![vec![0x10, 0x01, 0x1B, 0x11, 0x28]], vec![told])

@@ -57,7 +57,10 @@ fn what_rose_does_not_do_is_refused_by_name() {
 fn the_type_bytes_are_x25s_and_linuxs() {
     let of = |body: PacketBody| Packet { lci: Lci::ZERO, body }.encode()[2];
     assert_eq!(of(PacketBody::CallAccepted), 0x0F);
-    assert_eq!(of(PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 }), 0x1B);
+    assert_eq!(
+        of(PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 }),
+        0x1B
+    );
     assert_eq!(of(PacketBody::ResetConfirmation), 0x1F);
     assert_eq!(of(PacketBody::RestartConfirmation), 0xFF);
     assert_eq!(of(PacketBody::Diagnostic { code: 0, explanation: Bytes::new() }), 0xF1);
@@ -73,7 +76,10 @@ fn restart_and_reject_roundtrip() {
     for pkt in [
         Packet {
             lci: Lci::ZERO,
-            body: PacketBody::RestartRequest { cause: Cause::Other(0x07), diagnostic: 0 },
+            body: PacketBody::RestartRequest {
+                cause: RestartCause::NetworkOperational,
+                diagnostic: 0,
+            },
         },
         Packet { lci: Lci::ZERO, body: PacketBody::RestartConfirmation },
         Packet { lci: Lci::try_from(7).unwrap(), body: PacketBody::Rej { nr: seq(6) } },
@@ -84,7 +90,10 @@ fn restart_and_reject_roundtrip() {
     assert_eq!(
         Packet {
             lci: Lci::ZERO,
-            body: PacketBody::RestartRequest { cause: Cause::Other(0x07), diagnostic: 0 }
+            body: PacketBody::RestartRequest {
+                cause: RestartCause::NetworkOperational,
+                diagnostic: 0
+            }
         }
         .encode(),
         vec![0x10, 0x00, 0xFB, 0x07, 0x00]
@@ -196,7 +205,10 @@ fn parse_rnr() {
 fn parse_reset_request() {
     let data = [0x10, 0x01, RESET_REQUEST, 0x00, 0x00];
     let pkt = Packet::parse(&data).unwrap();
-    assert_eq!(pkt.body, PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 });
+    assert_eq!(
+        pkt.body,
+        PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 }
+    );
 }
 
 #[test]
@@ -456,4 +468,39 @@ fn a_diagnostic_packet_carries_its_explanation() {
         Packet { lci: Lci::ZERO, body: PacketBody::Diagnostic { code: 0x21, explanation } };
     assert_eq!(diagnostic.encode(), vec![0x10, 0x00, 0xF1, 0x21, 0x10, 0x01, 0x07]);
     assert_eq!(Packet::parse(&[0x10, 0x00, 0xF1, 0x21, 0x10, 0x01, 0x07]), Ok(diagnostic));
+}
+
+#[test]
+fn a_reset_cause_reads_as_x25s_table_of_resetting_causes_names_it() {
+    assert_eq!(ResetCause::DteOriginated.to_string(), "DTE originated");
+    assert_eq!(ResetCause::from(0x01).to_string(), "out of order");
+    assert_eq!(ResetCause::from(0x03).to_string(), "remote procedure error");
+    assert_eq!(ResetCause::from(0x05).to_string(), "local procedure error");
+    assert_eq!(ResetCause::from(0x07).to_string(), "network congestion");
+    assert_eq!(ResetCause::from(0x09).to_string(), "remote DTE operational");
+    assert_eq!(ResetCause::from(0x0F).to_string(), "network operational");
+    assert_eq!(ResetCause::from(0x11).to_string(), "incompatible destination");
+    assert_eq!(ResetCause::from(0x1D).to_string(), "network out of order");
+    assert_eq!(ResetCause::from(0x13).to_string(), "cause 0x13");
+}
+
+#[test]
+fn a_restart_cause_reads_as_x25s_table_of_restarting_causes_names_it() {
+    assert_eq!(RestartCause::DteOriginated.to_string(), "DTE originated");
+    assert_eq!(RestartCause::from(0x01).to_string(), "local procedure error");
+    assert_eq!(RestartCause::from(0x03).to_string(), "network congestion");
+    assert_eq!(RestartCause::from(0x07).to_string(), "network operational");
+    assert_eq!(RestartCause::from(0x05).to_string(), "cause 0x05");
+}
+
+#[test]
+fn a_reset_and_a_restart_read_their_causes_from_their_own_tables() {
+    let reset = Packet::parse(&[0x10, 0x01, 0x1B, 0x05, 0x21]).unwrap();
+    let local = ResetCause::LocalProcedure;
+    assert_eq!(reset.body, PacketBody::ResetRequest { cause: local, diagnostic: 0x21 });
+    let restart = Packet::parse(&[0x10, 0x00, 0xFB, 0x01, 0x00]).unwrap();
+    let local = RestartCause::LocalProcedure;
+    assert_eq!(restart.body, PacketBody::RestartRequest { cause: local, diagnostic: 0 });
+    assert_eq!(u8::from(ResetCause::IncompatibleDestination), 0x11);
+    assert_eq!(u8::from(RestartCause::NetworkCongestion), 0x03);
 }

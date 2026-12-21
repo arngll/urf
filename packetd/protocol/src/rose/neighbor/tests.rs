@@ -85,7 +85,7 @@ fn what_waits_for_the_restart_is_counted() {
 fn a_restart_of_a_live_interface_clears_its_calls() {
     let restart = Packet {
         lci: Lci::ZERO,
-        body: PacketBody::RestartRequest { cause: Cause::DteOriginated, diagnostic: 0 },
+        body: PacketBody::RestartRequest { cause: RestartCause::DteOriginated, diagnostic: 0 },
     };
     let mut a = Neighbor::default();
     let asked = a.send(call_accepted(1));
@@ -126,7 +126,7 @@ fn the_link_coming_up_asks_for_a_restart_only_once() {
     let mut answered = Neighbor::default();
     let _ = answered.on_channel_zero(&Packet {
         lci: Lci::ZERO,
-        body: PacketBody::RestartRequest { cause: Cause::DteOriginated, diagnostic: 0 },
+        body: PacketBody::RestartRequest { cause: RestartCause::DteOriginated, diagnostic: 0 },
     });
     assert_eq!(answered.restart(), Effects::default(), "restarted already");
     assert!(answered.is_restarted());
