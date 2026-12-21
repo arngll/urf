@@ -63,7 +63,14 @@ impl Interfaces {
     pub(crate) fn asked(&self, ioctl: Ioctl, ifreq: &Ifreq) -> Option<&Interface> {
         match ioctl {
             Ioctl::Name => self.by_index(ifreq.index()),
-            Ioctl::HardwareAddress | Ioctl::Flags | Ioctl::Index | Ioctl::Mtu => {
+            Ioctl::HardwareAddress
+            | Ioctl::Flags
+            | Ioctl::Index
+            | Ioctl::Mtu
+            | Ioctl::SetAddress
+            | Ioctl::SetHardwareAddress
+            | Ioctl::SetMtu
+            | Ioctl::SetFlags => {
                 str::from_utf8(ifreq.name()).ok().and_then(|name| self.by_name(name))
             }
         }

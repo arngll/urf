@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use crate::Family;
-use crate::ioctl::{INTERFACE, Shape, shape};
+use crate::ioctl::{INTERFACE, Shape, changes_interface, shape};
 
 const NOTHING: Option<Shape> = Some(Shape { takes: 0, gives: 0 });
 

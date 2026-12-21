@@ -2,7 +2,7 @@
 
 use std::mem;
 
-use libc::{c_int, c_uint, c_ulong, c_void, msghdr};
+use libc::{c_int, c_uint, c_ulong, c_void, ifreq, msghdr};
 use rax25_wire::ioctl::{self, INTERFACE, Shape, TIOCINQ};
 use rax25_wire::{Call, Family, Reply, Request};
 
@@ -36,13 +36,31 @@ pub unsafe extern "C" fn ioctl(fd: c_int, request: c_ulong, argument: *mut c_voi
 
 pub(crate) unsafe fn interface(fd: c_int, request: c_ulong, argument: *mut c_void) -> c_int {
     let program = Errno::last();
-    let answer = unsafe { kernel::ioctl(fd, request, argument) };
+    let answer = if ioctl::changes_interface(request) {
+        unsafe { kernel_change(fd, request, argument) }
+    } else {
+        unsafe { kernel::ioctl(fd, request, argument) }
+    };
     if answer >= 0 || Errno::last() != Errno(libc::ENODEV) {
         return answer;
     }
     let asked = unsafe { interface_ours(request, argument) };
     program.set();
     returned(asked)
+}
+
+unsafe fn kernel_change(fd: c_int, request: c_ulong, argument: *mut c_void) -> c_int {
+    let mut named: ifreq = unsafe { mem::zeroed() };
+    let given = match unsafe { memory::octets(argument, INTERFACE.takes) } {
+        Ok(given) => given,
+        Err(errno) => return returned(Err(errno)),
+    };
+    let name = &given[..libc::IFNAMSIZ];
+    unsafe { memory::write(name, (&raw mut named).cast()) }.ok();
+    if unsafe { kernel::ioctl(fd, libc::SIOCGIFINDEX, (&raw mut named).cast()) } < 0 {
+        return -1;
+    }
+    unsafe { kernel::ioctl(fd, request, argument) }
 }
 
 fn target(fd: c_int, request: c_ulong) -> Target {

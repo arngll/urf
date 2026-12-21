@@ -46,8 +46,16 @@ fn interface(request: u64) -> Option<Shape> {
         | libc::SIOCGIFINDEX
         | libc::SIOCGIFNAME
         | libc::SIOCGIFMTU => Some(INTERFACE),
+        _ if changes_interface(request) => Some(INTERFACE),
         _ => None,
     }
+}
+
+pub fn changes_interface(request: u64) -> bool {
+    matches!(
+        request,
+        libc::SIOCSIFADDR | libc::SIOCSIFHWADDR | libc::SIOCSIFMTU | libc::SIOCSIFFLAGS
+    )
 }
 
 fn socket(family: Family, request: u64) -> Option<Shape> {

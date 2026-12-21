@@ -370,7 +370,7 @@ or makes the real call, and nothing else.
 | `accept`, `accept4` | Asks lsockemud whether the socket listens, then reads the next accepted socket from it with the real `recvmsg` |
 | `sendto`, `sendmsg`, `sendmmsg` | Forwarded when they name an address; otherwise the real call |
 | `recvfrom`, `__recvfrom_chk`, `recvmsg`, `recvmmsg` | The real call, then the addresses from what came beside the data, or from lsockemud on a connected socket |
-| `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction, and on a packet socket for none: there `TIOCINQ` is the length of the next frame waiting and any other request the real call; an interface request the kernel refuses with `ENODEV` is asked of lsockemud, on a socket of any family |
+| `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction, and on a packet socket for none: there `TIOCINQ` is the length of the next frame waiting and any other request the real call; an interface request the kernel refuses with `ENODEV` is asked of lsockemud, on a socket of any family; a request that changes an interface, which the kernel refuses an unprivileged caller with `EPERM` before it looks for the interface, is asked of lsockemud when `SIOCGIFINDEX` finds no interface of the kernel's by that name |
 | `open`, `open64`, `openat`, `openat64`, `__open_2`, `__open64_2`, `__openat_2`, `__openat64_2` | A file under `/proc/net` that lsockemud serves, opened for reading, is a descriptor from lsockemud; any other path is opened for real |
 | `fopen`, `fopen64` | The same, with the descriptor opened as a stream |
 | `if_nametoindex`, `if_indextoname` | The kernel's answer, or lsockemud's for an interface the kernel does not know |
@@ -808,6 +808,15 @@ number no interface of the kernel's has.  It serves
 `/proc/net/dev` as the kernel's own file with a line for each of its
 interfaces after it.
 
+lsockemud's interfaces are fixed by its configuration, so the
+requests that changed an interface change nothing.  `SIOCSIFHWADDR`
+succeeds when it gives the interface's own type and address, and
+`SIOCSIFFLAGS` when it gives the flags `SIOCGIFFLAGS` answers, which
+is what a program that attaches an interface already there asks;
+any other address, type or flags is `EPERM`, the kernel's answer to a
+caller without `CAP_NET_ADMIN`.  `SIOCSIFMTU` and `SIOCSIFADDR` are
+`EPERM` whatever they give.
+
 It serves the files of `/proc/net` listed above in the kernel's
 formats, from packetd's tables: its own sockets and circuits for
 `ax25`, `nr` and `rose`; `NeighborStat` for `ax25_route`, `nr_neigh`
@@ -1195,6 +1204,11 @@ family, and is the same code for each.
   finishes the socket.  The kernel waited for `SIOCRSACCEPT` as long as
   the caller did.
 * `ROSE_HOLDBACK` is taken and read back and changes nothing.
+* `SIOCSIFHWADDR` and `SIOCSIFFLAGS` on one of lsockemud's interfaces
+  succeed only when they restate its type and address or its flags,
+  and change nothing; `SIOCSIFMTU` and `SIOCSIFADDR` are refused, all
+  with `EPERM`.  The kernel let a privileged caller change any of
+  them.
 * `SIOCRSSL2CALL` succeeds only when it names the callsign packetd's
   identity already gives the station's ROSE node, and then changes
   nothing; any other callsign is refused with `EPERM`.  The kernel let

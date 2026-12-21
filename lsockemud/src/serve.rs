@@ -18,7 +18,7 @@ use urf::packet;
 use urf::retry::Backoff;
 
 use crate::files::Files;
-use crate::interfaces::{Interfaces, Ports};
+use crate::interfaces::{Interface, Interfaces, Ports};
 use crate::linux::{self, Ifreq, Ioctl};
 use crate::pair::{Cookie, End, Message, Received};
 use crate::socket::{Host, Socket, Table, failed};
@@ -180,17 +180,23 @@ impl Service {
         let Some(interface) = self.interfaces.asked(ioctl, &ifreq) else {
             return Answer::failed(Errno::NODEV);
         };
-        let answered = match ioctl {
-            Ioctl::HardwareAddress => ifreq.with_hardware_address(interface.link.address()),
-            Ioctl::Flags => {
-                let state = interface.state(&self.ports().await);
-                ifreq.with_flags(linux::flags(&interface.link, state))
+        match ioctl {
+            Ioctl::HardwareAddress => given(&ifreq.with_hardware_address(interface.link.address())),
+            Ioctl::Flags => given(&ifreq.with_flags(self.flags(interface).await)),
+            Ioctl::Index => given(&ifreq.with_index(interface.index.get())),
+            Ioctl::Name => given(&ifreq.with_name(&interface.name)),
+            Ioctl::Mtu => given(&ifreq.with_mtu(linux::mtu(&interface.link))),
+            Ioctl::SetHardwareAddress => {
+                restated(ifreq.hardware_address() == Some(interface.link.address()))
             }
-            Ioctl::Index => ifreq.with_index(interface.index.get()),
-            Ioctl::Name => ifreq.with_name(&interface.name),
-            Ioctl::Mtu => ifreq.with_mtu(linux::mtu(&interface.link)),
-        };
-        Answer::replied(Reply::Done { result: 0, data: answered.as_bytes().to_vec() })
+            Ioctl::SetFlags => restated(ifreq.flags() == self.flags(interface).await),
+            Ioctl::SetAddress | Ioctl::SetMtu => Answer::failed(Errno::PERM),
+        }
+    }
+
+    async fn flags(&self, interface: &Interface) -> i16 {
+        let state = interface.state(&self.ports().await);
+        linux::flags(&interface.link, state)
     }
 
     async fn ports(&self) -> Ports {
@@ -219,6 +225,18 @@ impl Connection {
     fn new(fd: OwnedFd) -> io::Result<Self> {
         let uid = sockopt::socket_peercred(&fd)?.uid;
         Ok(Self { end: End::new(fd)?, uid })
+    }
+}
+
+fn given(ifreq: &Ifreq) -> Answer {
+    Answer::replied(Reply::Done { result: 0, data: ifreq.as_bytes().to_vec() })
+}
+
+fn restated(restates: bool) -> Answer {
+    if restates {
+        Answer::replied(Reply::Done { result: 0, data: Vec::new() })
+    } else {
+        Answer::failed(Errno::PERM)
     }
 }
 

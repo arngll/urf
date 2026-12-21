@@ -23,6 +23,8 @@ pub(crate) mod rose;
 const NAME_SIZE: usize = libc::IFNAMSIZ;
 const UNION: usize = NAME_SIZE;
 const SA_DATA: usize = UNION + size_of::<libc::sa_family_t>();
+const AX25_ADDRESS: usize = 7;
+const ROSE_ADDRESS: usize = 5;
 
 const UP_AND_RUNNING: i16 = (libc::IFF_UP | libc::IFF_RUNNING) as i16;
 const KISS_FLAGS: i16 = (libc::IFF_BROADCAST | libc::IFF_MULTICAST) as i16;
@@ -45,6 +47,10 @@ pub(crate) enum Ioctl {
     Index,
     Name,
     Mtu,
+    SetAddress,
+    SetHardwareAddress,
+    SetMtu,
+    SetFlags,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +88,10 @@ impl Ioctl {
             libc::SIOCGIFINDEX => Ok(Self::Index),
             libc::SIOCGIFNAME => Ok(Self::Name),
             libc::SIOCGIFMTU => Ok(Self::Mtu),
+            libc::SIOCSIFADDR => Ok(Self::SetAddress),
+            libc::SIOCSIFHWADDR => Ok(Self::SetHardwareAddress),
+            libc::SIOCSIFMTU => Ok(Self::SetMtu),
+            libc::SIOCSIFFLAGS => Ok(Self::SetFlags),
             _ => Err(Errno::NOTTY),
         }
     }
@@ -105,6 +115,23 @@ impl Ifreq {
     pub(crate) fn index(&self) -> u32 {
         let index = [self.0[UNION], self.0[UNION + 1], self.0[UNION + 2], self.0[UNION + 3]];
         u32::from_ne_bytes(index)
+    }
+
+    pub(crate) fn hardware_address(&self) -> Option<Address> {
+        let family = libc::sa_family_t::from_ne_bytes([self.0[UNION], self.0[UNION + 1]]);
+        match family {
+            libc::ARPHRD_AX25 => self.callsign().map(Address::Ax25),
+            libc::ARPHRD_NETROM => self.callsign().map(Address::Netrom),
+            libc::ARPHRD_ROSE => {
+                let digits = self.0[SA_DATA..SA_DATA + ROSE_ADDRESS].try_into().ok()?;
+                urf::types::rose::Address::from_bytes(digits).ok().map(Address::Rose)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn flags(&self) -> i16 {
+        i16::from_ne_bytes([self.0[UNION], self.0[UNION + 1]])
     }
 
     pub(crate) fn with_hardware_address(self, address: Address) -> Self {
@@ -138,6 +165,11 @@ impl Ifreq {
 
     fn with_sockaddr(self, family: libc::sa_family_t, data: &[u8]) -> Self {
         self.written(UNION, &family.to_ne_bytes()).written(SA_DATA, data)
+    }
+
+    fn callsign(&self) -> Option<station::Id> {
+        let octets = self.0[SA_DATA..SA_DATA + AX25_ADDRESS].try_into().ok()?;
+        ax25::address(octets).ok()
     }
 
     fn written(mut self, at: usize, octets: &[u8]) -> Self {
