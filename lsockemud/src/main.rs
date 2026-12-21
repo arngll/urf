@@ -43,6 +43,14 @@ fn main() -> anyhow::Result<()> {
     let args = <Args as clap::Parser>::parse();
     let Config { daemon, socket, interfaces, users } = read(&args.config)?;
     let interfaces = Interfaces::new(interfaces);
+    let shadowed = interfaces.shadowed().context("asking the kernel for its interfaces")?;
+    if let Some(interface) = shadowed {
+        anyhow::bail!(
+            "the kernel has an interface named {}, which the configuration also gives lsockemud; \
+             librax25 asks the kernel first, so programs would never reach lsockemud's",
+            interface.name
+        );
+    }
     if args.check {
         println!("daemon: {daemon}");
         println!("socket: {}", socket.display());

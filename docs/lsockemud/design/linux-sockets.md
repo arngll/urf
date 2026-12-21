@@ -903,9 +903,20 @@ lsockemud answers `SIOCGIFHWADDR`, `SIOCGIFFLAGS`, `SIOCGIFINDEX`,
 `ARPHRD_NETROM` or `ARPHRD_ROSE`, the address from the configuration,
 up while packetd is reachable and the port exists.  An interface's
 index is its place in the configuration counted from 0x41580000, a
-number no interface of the kernel's has.  It serves
-`/proc/net/dev` as the kernel's own file with a line for each of its
-interfaces after it.
+number no interface of the kernel's has.
+
+librax25 asks the kernel about an interface first, and lsockemud only
+when the kernel has none of that name, so that the kernel's own
+interfaces keep working in a program linked with the library.  An
+interface of the kernel's with a name that lsockemud's configuration
+also gives, such as a `rose0` the out-of-tree modules made, would
+silently hide lsockemud's.  lsockemud therefore asks the kernel for each
+configured name when it starts, `--check` included, and refuses to run
+when the kernel has one, naming the interface.  An interface the kernel
+gains later still hides lsockemud's of the same name.
+
+lsockemud serves `/proc/net/dev` as the kernel's own file with a line
+for each of its interfaces after it.
 
 lsockemud's interfaces are fixed by its configuration, so the
 requests that changed an interface change nothing.  `SIOCSIFHWADDR`

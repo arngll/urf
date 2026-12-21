@@ -2,9 +2,11 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::io;
 use std::sync::{Mutex, PoisonError};
 
 use rustix::io::Errno;
+use rustix::net::{AddressFamily, SocketType, netdevice};
 use urf::types::port;
 
 use crate::config::{self, Address, Link};
@@ -91,6 +93,18 @@ impl Interfaces {
 
     pub(crate) fn by_address(&self, address: Address) -> Option<&Interface> {
         self.0.iter().find(|interface| interface.link.address() == address)
+    }
+
+    pub(crate) fn shadowed(&self) -> io::Result<Option<&Interface>> {
+        let probe = rustix::net::socket(AddressFamily::INET, SocketType::DGRAM, None)?;
+        for interface in &self.0 {
+            match netdevice::name_to_index(&probe, interface.name.as_str()) {
+                Ok(_) => return Ok(Some(interface)),
+                Err(Errno::NODEV) => {}
+                Err(errno) => return Err(errno.into()),
+            }
+        }
+        Ok(None)
     }
 }
 

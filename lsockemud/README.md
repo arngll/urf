@@ -99,7 +99,9 @@ interface is one of packetd's ports and the station's address on it.
 A `netrom` interface is an address that NET/ROM sockets may bind, with
 the alias advertised for it while a program listens there.  A `rose`
 interface is one of the X.121 addresses the station's identity gives
-it.  `user` associates a user id with an address, as `axparms --assoc`
+it.  lsockemud refuses to start when the kernel has an interface of a
+name the configuration gives, since programs would reach the kernel's.
+`user` associates a user id with an address, as `axparms --assoc`
 did, and lsockemud applies the association when that user binds, as
 the kernel did.
 
