@@ -243,17 +243,15 @@ impl socket::State for Seqpacket {
         let Link::Bound(bound) = &self.link else { return None };
         let interface = interfaces.by_address(Address::Rose(bound.sockaddr.address()));
         let option = |name| self.options.get(name).int();
+        let through = status.map(|status| &status.established.through);
+        let neighbor =
+            through.and_then(|through| neighbors.of(&through.link.port, through.neighbor));
         let socket = RoseSocket {
             destination: bound.destination(),
             source: &bound.sockaddr,
             device: interface.map(|interface| interface.name.as_str()),
             lci: status.map_or(NO_CIRCUIT, |status| status.established.lci),
-            neighbor: status
-                .and_then(|status| {
-                    let through = &status.established.through;
-                    neighbors.of(&through.link.port, through.neighbor)
-                })
-                .unwrap_or(NO_NEIGHBOR),
+            neighbor: neighbor.unwrap_or(NO_NEIGHBOR),
             state: bound.circuit_state(),
             t1: option(SockoptName::T1),
             t2: option(SockoptName::T2),

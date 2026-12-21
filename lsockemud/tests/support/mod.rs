@@ -58,37 +58,36 @@ pub struct Lsockemud {
 impl Lsockemud {
     pub fn start() -> Self {
         let started = Self::start_as(|station| station, "");
-        started.without("nrports");
-        started.without("rsports");
+        started.remove_ports_file("nrports");
+        started.remove_ports_file("rsports");
         started
     }
 
     pub fn node() -> Self {
         let started = Self::start_as(|station| station.block(&Netrom::every(1).kdl()), "");
         std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
-        started.without("rsports");
+        started.remove_ports_file("rsports");
         started
     }
 
     pub fn rose() -> Self {
         let user = format!("user {} \"{ROSE_USER}\"\n", rustix::process::getuid().as_raw());
-        let started = Self::start_as(
-            |station| rose_node(station, NEAR_X121, "KZ2Y", FAR_X121),
-            &format!("{ROSE_INTERFACE}{user}"),
-        );
+        let node = RoseNode { address: NEAR_X121, neighbor: "KZ2Y", neighbor_address: FAR_X121 };
+        let started =
+            Self::start_as(|station| node.configured(station), &format!("{ROSE_INTERFACE}{user}"));
         std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
         std::fs::write(started.libax25.join("etc/ax25/rsports"), RSPORTS).unwrap();
         started
     }
 
-    fn without(&self, ports: &str) {
-        match std::fs::remove_file(self.libax25.join("etc/ax25").join(ports)) {
-            Err(why) if why.kind() != std::io::ErrorKind::NotFound => panic!("{ports}: {why}"),
+    fn remove_ports_file(&self, name: &str) {
+        match std::fs::remove_file(self.libax25.join("etc/ax25").join(name)) {
+            Err(why) if why.kind() != std::io::ErrorKind::NotFound => panic!("{name}: {why}"),
             _ => {}
         }
     }
 
-    fn start_as(configured: impl FnOnce(Station) -> Station, more: &str) -> Self {
+    fn start_as(configured: impl FnOnce(Station) -> Station, extra_config: &str) -> Self {
         let libax25 = env_path("LIBAX25_PREFIX");
         let bins = Bins::from_env();
         let dir = log_dir();
@@ -99,7 +98,7 @@ impl Lsockemud {
 
         let socket = socket_at(&dir, "lsockemud.sock");
         let config = format!(
-            "daemon {{ address url \"{}\"; }}\nsocket \"{}\"\n{INTERFACES}{more}",
+            "daemon {{ address url \"{}\"; }}\nsocket \"{}\"\n{INTERFACES}{extra_config}",
             packetd.sessions.url(),
             socket.display()
         );
@@ -382,14 +381,23 @@ pub fn far_node(near: &Lsockemud) -> Packetd {
 }
 
 pub fn far_rose_node(near: &Lsockemud) -> Packetd {
-    let station = rose_node(Station::new("KZ2Y", &near.ether.at), FAR_X121, "KZ2X", NEAR_X121)
-        .port("vhf", "2m");
+    let node = RoseNode { address: FAR_X121, neighbor: "KZ2X", neighbor_address: NEAR_X121 };
+    let station = node.configured(Station::new("KZ2Y", &near.ether.at)).port("vhf", "2m");
     Packetd::start(&near.bins, &near.dir, "kz2y", &station)
 }
 
-fn rose_node(station: Station, address: &str, neighbor: &str, reached: &str) -> Station {
-    let route = format!("route \"{reached}\" via=\"{neighbor}\" port=\"vhf\"");
-    station.block("rose {\n    max-calls 50\n}\n").rose(address, &route)
+struct RoseNode<'a> {
+    address: &'a str,
+    neighbor: &'a str,
+    neighbor_address: &'a str,
+}
+
+impl RoseNode<'_> {
+    fn configured(&self, station: Station) -> Station {
+        let Self { address, neighbor, neighbor_address } = self;
+        let route = format!("route \"{neighbor_address}\" via=\"{neighbor}\" port=\"vhf\"");
+        station.block("rose {\n    max-calls 50\n}\n").rose(address, &route)
+    }
 }
 
 pub async fn learned(at: &Packetd, node: &str) {

@@ -859,12 +859,13 @@ read; and what waits unsent, from `CircuitStat`.  Its inode is 0.  The
 neighbor column gives the number under which `rose_neigh` lists the
 neighbor the circuit runs through, which `CircuitStat` names by its
 address and the port of the link it is heard on, and 0 while the
-socket has no circuit or when no route names that neighbor.  The
-number is the files' to keep, not the socket's: when `rose` is opened
-lsockemud numbers the neighbors of packetd's ROSE routes, as either of
-the other two files would, and hands each socket the numbers with the
-request for its line.  The file is still served when packetd cannot be
-asked for its routes, with the numbers already given.
+socket has no circuit or when no route names that neighbor.  The task
+that writes the files keeps the numbers, and a socket does not.  When
+`rose` is opened, that task numbers the neighbors of packetd's ROSE
+routes, as it does for the other two ROSE files, and each socket
+receives the numbers along with the request for its line.  When
+packetd cannot be asked for its routes, the file is still served, with
+the numbers given so far.
 
 `ax25_route` has a line for each neighbor `NeighborStat` lists, with
 the interface whose port it is heard on, or `???`, and its
@@ -899,9 +900,9 @@ first, as the kernel ordered them so that the first match was the
 best.  `rose_neigh` has a line for each neighbor a ROSE route names,
 in the order the routes first name it: its number; its callsign; the
 AX.25 interface whose port the route names, or `???`; the count of
-the nodes in `rose_nodes` that list it, which is 0 for a neighbor
-named only by routes past a node's third; and its digipeaters, from
-`NeighborStat`.  The kernel numbered ROSE neighbors apart from NET/ROM
+the nodes in `rose_nodes` that list it, which is 0 when each of its
+routes goes to a node that already lists three other neighbors; and
+its digipeaters, from `NeighborStat`.  The kernel numbered ROSE neighbors apart from NET/ROM
 ones, and so does lsockemud: from 1, by port and address, in the order
 packetd's ROSE routes name them when any of the three files is
 opened, each number kept while lsockemud runs.  The kernel's
@@ -1281,8 +1282,9 @@ for the test's user, since `call` connects a ROSE socket without
 binding it and the kernel bound such a socket to the association's
 callsign.  `call` is given the port named in an `rsports` the test
 writes, and the far station's callsign and address, where a listener
-echoes what it hears; it reads `nrports` too before `rsports`, and
-complains when there is none, so the test writes both.  The listening
+echoes what it hears.  `call` reads `nrports` before `rsports` and
+complains on its standard error when there is none, so the test writes
+both.  The listening
 program binds `rose0`'s address and the association's callsign, and
 the other station calls it there.  While that call is up, `cat`,
 started with librax25 preloaded, reads `rose_nodes`, `rose_neigh`,

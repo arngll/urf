@@ -142,9 +142,10 @@ impl Files {
             Ok(packetd) => packetd.routes().await.map(|routes| routes.rose).unwrap_or_default(),
             Err(_) => Vec::new(),
         };
-        let (numbered, numbers) = oneshot::channel();
-        let numbers = self.ask(Tables::RoseNumbers { routes, numbered }, numbers).await;
-        let lines = self.sockets.lines(Family::Rose, Arc::new(numbers.unwrap_or_default())).await;
+        let (numbered, answer) = oneshot::channel();
+        let tables = Tables::RoseNumbers { routes, numbered };
+        let numbers = self.ask(tables, answer).await.unwrap_or_default();
+        let lines = self.sockets.lines(Family::Rose, Arc::new(numbers)).await;
         proc::rose_sockets(&lines)
     }
 
