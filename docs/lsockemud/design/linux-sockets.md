@@ -726,8 +726,31 @@ A call that fails with no clear, for want of a route or a channel or
 of an answer in time, leaves them as they were, and so does a reset,
 as in the kernel.  A `connect` that fails leaves
 the socket bound and usable, so the cause of a refused call can always
-be read.  A socket whose established circuit was cleared is finished,
-as a socket of any family is, and answers nothing more.
+be read.
+
+A socket whose circuit has ended, cleared by the far end or ended by
+packetd, stays until the program closes it, as the kernel's did, in a
+state of its own with no circuit.  A clear replaces the socket's cause
+and diagnostic with its own, and `SIOCRSGCAUSE` reads them; a circuit
+that packetd ended without a clear leaves them as they were.  In that
+state `getpeername` and `connect` are `ENOTCONN`, and `SO_ERROR` gives
+once what the kernel's `rose_disconnect` left there: 0 after a clear,
+and the `errno` of packetd's reason for a circuit packetd ended itself,
+such as `ETIMEDOUT` for one idle too long, or `ENETDOWN` when packetd is
+gone.  `/proc/net/rose` shows the socket in state 0 with no far end.
+The kernel also shut the socket for sending, so that a `write` failed
+with `EPIPE`, and its `recvmsg` returned `ENOTCONN`.  The program reads
+and writes its end of the socket pair with the kernel's own calls, so
+lsockemud makes them what that end can give: it shuts its own end for
+reading, so that each `write` fails with `EPIPE`, and sends one empty
+message, which the program reads as end of file.
+
+lsockemud learns that the program has closed its end from its own end,
+on which it no longer reads.  An end shut for reading alone reports a
+hang-up only when the other end closes, since the kernel reports one
+when an end is shut both ways, and the program's close shuts
+lsockemud's end both ways.  lsockemud waits for that hang-up, after the
+empty message is sent, and then forgets the socket.
 
 A socket bound with the null callsign that listens holds the
 interface's address alone as its name: packet.v1's endpoint for every
@@ -1050,13 +1073,18 @@ family, and is the same code for each.
 ## Where lsockemud departs from the kernel
 
 * A `read` after the far end has disconnected returns end of file,
-  where the kernel returned `ENOTCONN`.  A `write` then fails with
-  `EPIPE` and raises `SIGPIPE`, as the kernel's did.
-* A socket whose circuit has ended is finished.  lsockemud has closed
-  its end and forgotten the socket, so every later request about it
-  fails with `ENOTCONN`, a second `connect` included, where the kernel
-  let a socket be connected again.  A `connect` that fails leaves the
-  socket bound and usable, as the kernel did.
+  where the kernel returned `ENOTCONN`; on a ROSE socket the end of
+  file is one empty message, and a second `read` waits, or is `EAGAIN`.
+  A `write` then fails with `EPIPE`, as the kernel's did, and raises no
+  `SIGPIPE`, which the kernel raised: the socket pair's end raises none
+  for a `SOCK_SEQPACKET` socket.
+* An AX.25 or NET/ROM socket whose circuit has ended is finished.
+  lsockemud has closed its end and forgotten the socket, so every later
+  request about it fails with `ENOTCONN`, a second `connect` included.
+  A ROSE socket whose circuit has ended answers until the program
+  closes it, and `connect` on it is `ENOTCONN`.  The kernel let a
+  socket of any of the three be connected again.  A `connect` that
+  fails leaves the socket bound and usable, as the kernel did.
 * A `write` on a socket that has never been connected succeeds, since
   the socket pair takes it, and a `read` waits, where the kernel
   returned `ENOTCONN` for both.  What was written is never sent:
@@ -1272,8 +1300,9 @@ family, and is the same code for each.
   still being placed, where the kernel showed the one it had chosen; the
   kernel's states 2, awaiting clear confirmation, and 4, awaiting reset
   confirmation, are never reported.  A line has no inode, the socket
-  made most recently comes first, and a socket whose call failed names
-  no far end, as in `ax25` and `nr`.
+  made most recently comes first, and a socket whose call failed, or
+  whose circuit has ended, names no far end, where the kernel kept the
+  address it had called or was connected to.
 * `rose_neigh` reports every neighbor as a DTE that has not restarted,
   and 0 for its use count and for the time left on its restart and
   failure timers, none of which packet.v1 reports; the kernel changed
@@ -1344,10 +1373,6 @@ family, and is the same code for each.
   identity already gives the station's ROSE node, and then changes
   nothing; any other callsign is refused with `EPERM`.  The kernel let
   a privileged caller set any callsign, or clear it with the null one.
-* The cause and diagnostic an established ROSE circuit was cleared
-  with cannot be read with `SIOCRSGCAUSE`, since the socket is
-  finished once its circuit ends; the kernel kept them on the socket.
-  Those of a call that was refused can be read.
 
 ## Failure
 
@@ -1357,7 +1382,9 @@ learns that packetd is unreachable by asking it: `socket()` asks for
 packetd's ports before it makes the pair, and every other request that
 needs packetd fails with what packetd's absence returns.  When packetd
 restarts, every circuit has ended: lsockemud closes its end of each
-connected socket, and the program reads end of file.  Listening and
+connected AX.25 or NET/ROM socket, and the program reads end of file; a
+connected ROSE socket stays, as a socket whose circuit has ended does,
+with `ENETDOWN` for `SO_ERROR`.  Listening and
 datagram sockets stay, and lsockemud binds their names again when it
 reaches the new instance.
 
@@ -1438,6 +1465,16 @@ the other station calls it there.  While that call is up, `cat`,
 started with librax25 preloaded, reads `rose_nodes`, `rose_neigh`,
 `rose_routes` and `rose`, which show the near station's one route,
 its neighbor numbered 1, and the call's socket naming that neighbor.
+A program of ours writes 600 octets in one `write`, and the far
+circuit's count of DATA packets received is 1; `call` cannot show
+this, since it writes a ROSE socket 128 octets at a time.  The same
+program reads, after the far station clears its call with a cause, end
+of file, the cause and diagnostic from `SIOCRSGCAUSE`, `ENOTCONN` from
+`getpeername` and `EPIPE` from a `write`.  With no association for the
+test's user, the listening program binds `rose0`'s address and the
+null callsign, the far station calls a callsign nothing else holds
+there, and the program prints that callsign from the accepted socket's
+`getsockname`.
 
 `ax25d` answers such a call too, and starts the service its
 configuration names for any caller on the near port: a program of ours

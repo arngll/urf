@@ -8,7 +8,7 @@ use rax25_wire::{Call, Family, Kind, Owner, Reply};
 use rustix::io::Errno;
 use rustix::process::{Uid, geteuid};
 use tokio::sync::watch;
-use urf::packet::NotConnected;
+use urf::packet::{Closed, NotConnected};
 use urf::types::station;
 use urf::wire::Settings;
 use urf::wire::ax25::ClientPid;
@@ -56,6 +56,12 @@ pub(crate) struct Host {
     pub(crate) rose: names::Handle<calls::Rose>,
     pub(crate) packetd: watch::Receiver<Option<urf::packet::Handle>>,
     pub(crate) charge: Charge,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ending {
+    Finish,
+    Stay,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,6 +141,10 @@ pub(crate) trait State: Sized {
 
     fn clear(&self) -> Option<<Self::Protocol as calls::Protocol>::Clear> {
         None
+    }
+
+    fn ended(&mut self, _: &Closed<Self::Protocol>) -> Ending {
+        Ending::Finish
     }
 
     fn ringing(&self) -> Ringing<<Self::Protocol as calls::Protocol>::Setting> {

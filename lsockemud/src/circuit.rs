@@ -16,8 +16,8 @@ use crate::linux::proc::NeighborNumbers;
 use crate::names::{self, Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
 use crate::socket::{
-    self, Answer, Ask, Asking, Command, ControlReply, Controlled, Decision, Host, Owed, Place,
-    Privilege, Rang, Reading, Ringing, State, Table, Written, done, failed,
+    self, Answer, Ask, Asking, Command, ControlReply, Controlled, Decision, Ending, Host, Owed,
+    Place, Privilege, Rang, Reading, Ringing, State, Table, Written, done, failed,
 };
 use crate::{linux, routes};
 
@@ -51,7 +51,13 @@ enum Link<S: State> {
     Connected(Carried<S>),
     Listening(Rings<S::Protocol>),
     Ringing(Rung<S::Protocol>),
+    Cleared(EndOfFile),
     Finished,
+}
+
+enum EndOfFile {
+    Owed,
+    Sent,
 }
 
 struct Placing<P: Calls> {
@@ -136,10 +142,7 @@ where
                 Event::Connected(circuit) => self.connected(circuit).await,
                 Event::Failed(why) => self.failed(&why).await,
                 Event::Closed(closed) => return self.closed(closed).await,
-                Event::Ended(closed) => {
-                    tracing::debug!("socket {}: the circuit ended: {closed}", self.cookie);
-                    return;
-                }
+                Event::Ended(closed) => self.ended(&closed),
                 Event::Rang(rung) => self.rang(rung).await,
                 Event::Finished => return,
             }
@@ -220,6 +223,19 @@ where
         self.answer_ringing().await;
     }
 
+    fn ended(&mut self, closed: &Closed<S::Protocol>) {
+        tracing::debug!("socket {}: the circuit ended: {closed}", self.cookie);
+        self.link = match self.state.ended(closed) {
+            Ending::Finish => Link::Finished,
+            Ending::Stay => {
+                if let Err(why) = self.end.stop_reading() {
+                    tracing::warn!("socket {}: {why}", self.cookie);
+                }
+                Link::Cleared(EndOfFile::Owed)
+            }
+        };
+    }
+
     async fn closed(self, closed: io::Result<()>) {
         if let Err(why) = closed {
             tracing::debug!("socket {}: {why}", self.cookie);
@@ -234,6 +250,7 @@ where
             | Link::Placing(_)
             | Link::Listening(_)
             | Link::Ringing(_)
+            | Link::Cleared(_)
             | Link::Finished => None,
         };
         let status = match circuit {
@@ -444,6 +461,7 @@ impl<S: State> Link<S> {
                 Some(rung) = rings.recv() => Event::Rang(rung),
                 closed = end.incoming.closed() => Event::Closed(closed),
             },
+            Self::Cleared(end_of_file) => Event::Closed(end_of_file.then_hang_up(end).await),
             Self::Finished => Event::Finished,
         }
     }
@@ -453,7 +471,7 @@ impl<S: State> Link<S> {
             Self::Connected(carried) => carried.close(clear).await,
             Self::Placing(placing) => placing.dialing.abandon(clear).await,
             Self::Ringing(rung) => rung.reject(clear).await,
-            Self::Idle | Self::Listening(_) | Self::Finished => {}
+            Self::Idle | Self::Listening(_) | Self::Cleared(_) | Self::Finished => {}
         }
     }
 
@@ -464,8 +482,22 @@ impl<S: State> Link<S> {
             | Self::Connected(_)
             | Self::Listening(_)
             | Self::Ringing(_)
+            | Self::Cleared(_)
             | Self::Finished => None,
         }
+    }
+}
+
+impl EndOfFile {
+    async fn then_hang_up(&mut self, end: &End) -> io::Result<()> {
+        if let Self::Owed = self {
+            match end.outgoing.send(&[], None).await {
+                Ok(()) => *self = Self::Sent,
+                Err(why) if why.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+                Err(why) => return Err(why),
+            }
+        }
+        end.outgoing.hung_up().await
     }
 }
 

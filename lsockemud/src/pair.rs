@@ -118,6 +118,10 @@ impl End {
         let incoming = Incoming { socket: socket.clone(), buffer: vec![0; LONGEST].into() };
         Ok(Self { incoming, outgoing: Outgoing { socket } })
     }
+
+    pub(crate) fn stop_reading(&self) -> io::Result<()> {
+        Ok(rustix::net::shutdown(self.outgoing.socket.get_ref(), rustix::net::Shutdown::Read)?)
+    }
 }
 
 impl Incoming {
@@ -171,6 +175,16 @@ impl Outgoing {
             Ok(()) => Ok(Offered::Taken),
             Err(why) if why.kind() == io::ErrorKind::WouldBlock => Ok(Offered::Full),
             Err(why) => Err(why),
+        }
+    }
+
+    pub(crate) async fn hung_up(&self) -> io::Result<()> {
+        loop {
+            let mut ready = self.socket.writable().await?;
+            if ready.ready().is_write_closed() {
+                return Ok(());
+            }
+            ready.clear_ready();
         }
     }
 
