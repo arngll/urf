@@ -3265,3 +3265,47 @@ fn an_address_held_only_as_a_digipeater_is_not_answered_at() {
     assert!(mgmt_rx.try_recv().is_err());
     assert!(!handle.answers_to(VHF, id("KZ2X-7")));
 }
+
+#[tokio::test]
+async fn a_caller_that_disconnects_while_held_through_a_digipeater_abandons_the_call() {
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (_listener, calls) = digipeater_listening(&handle, "NJ7P");
+    handle.route_frame(
+        VHF,
+        &command_along(Unnumbered::Sabm, "W1AW", "VE7APU", USER_TO_NJ7P).encode(),
+    );
+    let (_key, _via, _through, mut held) = held_through(&calls);
+
+    handle.route_frame(
+        VHF,
+        &command_along(Unnumbered::Disc, "W1AW", "VE7APU", USER_TO_NJ7P).encode(),
+    );
+    let abandoned = tokio::time::timeout(Duration::from_secs(5), held.abandoned()).await;
+    assert_eq!(abandoned, Ok(crate::session::Closed::Normal));
+    let mut dm = Frame::response_u(id("W1AW"), id("VE7APU"), Unnumbered::Dm, Final::Final);
+    dm.along(&marked(&[("175520", true), ("2080", true), ("NJ7P", true)]));
+    assert_eq!(Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap(), dm);
+    drop(held);
+    assert!(port_rx.try_recv().is_err(), "the abandoned call is answered once");
+}
+
+fn placing_on(
+    handle: &Handle,
+    key: LinkKey,
+    if_linked: IfLinked,
+) -> Result<crate::session::Session, CallRefused> {
+    handle.place_on(key, Route::through(vec![]), None, |params| params, Served::Session, if_linked)
+}
+
+#[test]
+fn placing_a_link_that_is_there_rides_it_or_is_refused_as_already_linked_as_asked() {
+    let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let key = LinkKey::between(VHF, "VE7APU", "W2VY");
+    let (entry, inbox) = LinkEntry::new();
+    handle.insert_link(key, entry);
+
+    assert_eq!(placing_on(&handle, key, IfLinked::Refuse).err(), Some(CallRefused::AlreadyLinked));
+    assert!(inbox.attach.try_recv().is_err(), "nothing rides the link");
+    assert!(placing_on(&handle, key, IfLinked::Ride).is_ok());
+    assert!(matches!(inbox.attach.try_recv(), Ok(Served::Session(_))));
+}

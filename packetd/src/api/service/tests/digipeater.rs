@@ -302,3 +302,16 @@ async fn a_station_and_a_digipeater_at_one_address_ring_for_calls_to_it_and_thro
     assert_eq!(ring.caller, caller("N7LEM", "VE7APU"));
     assert!(station.vhf.is_empty());
 }
+
+#[tokio::test]
+async fn a_caller_that_gives_up_through_a_digipeater_has_abandoned_its_call() {
+    let station = station();
+    let client = station.registered().await;
+    let (mut events, ring) = station.rung_through(&client, USER_TO_SWITCH).await;
+
+    station.hears(&along(disc("W1AW", "VE7APU"), USER_TO_SWITCH));
+    let gave_up = Cause::Protocol(ax25::Ended::Disconnected);
+    assert_eq!(next(&mut events).await, ListenEvent::<Ax25>::Abandoned(ring.ringing, gave_up));
+    let dm = Frame::response_u(id("W1AW"), id("VE7APU"), Unnumbered::Dm, Final::Final);
+    assert_eq!(station.sent_frame().await, along(dm, SWITCH_TO_USER));
+}
