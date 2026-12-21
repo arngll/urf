@@ -466,6 +466,15 @@ static void cancelled_on_a_socket(void)
 	CALL("close", close(fd));
 }
 
+static void answer_lost(void)
+{
+	int fd;
+	char line[LINE];
+
+	OPEN("socket", fd, socket(AF_AX25, SOCK_SEQPACKET, 0));
+	CALL("read", read(fd, line, sizeof line));
+}
+
 static void lsockemud_stopped(void)
 {
 	int fd = bound();
@@ -946,6 +955,8 @@ int main(int argc, char **argv)
 		ax25_ended();
 	else if (argc == 3 && strcmp(argv[1], "read-until-ended") == 0)
 		read_until_ended(atoi(argv[2]));
+	else if (argc == 2 && strcmp(argv[1], "answer-lost") == 0)
+		answer_lost();
 	else if (argc == 2 && strcmp(argv[1], "lsockemud-stopped") == 0)
 		lsockemud_stopped();
 	else if (argc == 2 && strcmp(argv[1], "cancelled-on-a-pipe") == 0)

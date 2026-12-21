@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use bytes::Bytes;
 use packet_api::v1;
+use rax25_wire::{Family, Kind, Reply, Request};
 use tokio::runtime::Runtime;
 use urf::packet::double::{Double, Recorder, serve_at};
 use urf::types::port;
@@ -17,6 +18,7 @@ use urf::wire::link::{Link, Medium};
 
 use crate::lsockemud::{Daemon, PATIENCE, PAUSE};
 use crate::program::{FORTIFIED, Linking, Program, Running};
+use crate::script;
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }"#;
 
@@ -611,6 +613,22 @@ fn a_read_of_nothing_once_lsockemud_has_stopped_is_enotconn() {
                     connect: 0 EDOM\n\
                     read: -1 ENOTCONN\n\
                     close: 0 EDOM\n";
+    assert_eq!(program.output(), expected);
+}
+
+#[test]
+fn a_read_of_nothing_whose_question_lsockemud_never_answers_is_enotconn() {
+    let lsockemud = script::Lsockemud::new();
+    let program = Program::build("calls.c", Linking::Linked)
+        .start(lsockemud.path(), &[Path::new("answer-lost")]);
+    let socket = script::Socket::new(Family::Ax25, Kind::Seqpacket);
+    let created = Request::Socket { domain: 3, kind: 5, protocol: 0 };
+    let done = Reply::Done { result: 0, data: Vec::new() };
+    lsockemud.asked(created).alone().attaching(&done, &socket.program);
+    drop(socket);
+    drop(lsockemud.asked_an_empty_read(false));
+    let expected = "socket: descriptor EDOM\n\
+                    read: -1 ENOTCONN\n";
     assert_eq!(program.output(), expected);
 }
 

@@ -67,8 +67,22 @@ impl Lsockemud {
     }
 
     pub fn asked(&self, expected: Request) -> Asked {
+        let wanted = format!("{expected:?}");
+        self.received(&wanted, move |request| assert_eq!(request, expected))
+    }
+
+    pub fn asked_an_empty_read(&self, peeked: bool) -> Asked {
+        self.received("an empty read", |request| {
+            let Request::EmptyRead { peeked: asked_peeked, .. } = request else {
+                panic!("asked {request:?} where an empty read was wanted");
+            };
+            assert_eq!(asked_peeked, peeked);
+        })
+    }
+
+    fn received(&self, wanted: &str, check: impl FnOnce(Request)) -> Asked {
         let connection = rustix::net::accept_with(&self.listener, SocketFlags::CLOEXEC)
-            .unwrap_or_else(|errno| panic!("waiting for {expected:?}: {errno}"));
+            .unwrap_or_else(|errno| panic!("waiting for {wanted}: {errno}"));
         patient(&connection);
         let mut data = vec![0; LONGEST];
         let mut space =
@@ -82,7 +96,7 @@ impl Lsockemud {
             RecvAncillaryMessage::ScmRights(mut descriptors) => descriptors.next(),
             _ => None,
         });
-        assert_eq!(Request::read(&data[..received.bytes]), Ok(expected));
+        check(Request::read(&data[..received.bytes]).unwrap());
         Asked { connection, attached }
     }
 
