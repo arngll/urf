@@ -67,8 +67,8 @@ needs_linbpq='binary_id(packetd::linbpq) | binary_id(packetd::digipeat) | binary
 needs_jnos2='binary_id(packetd::jnos2) | binary_id(stationd::jnos2) | binary_id(ipgated::jnos2)'
 needs_libax25='binary_id(lsockemud::libax25) | binary_id(lsockemud::answer) | binary_id(lsockemud::datagram)'
 needs_ax25apps='binary_id(lsockemud::call) | binary_id(lsockemud::listen) | binary_id(lsockemud::netrom) | binary_id(lsockemud::rose)'
-needs_ax25tools='binary_id(lsockemud::ax25d) | binary_id(lsockemud::beacon)'
-needs_fakeroot='binary_id(lsockemud::ax25d)'
+needs_ax25tools='binary_id(lsockemud::ax25d) | binary_id(lsockemud::beacon) | binary_id(lsockemud::user_access)'
+needs_fakeroot='binary_id(lsockemud::ax25d) | binary_id(lsockemud::user_access)'
 needs_fpac='binary_id(lsockemud::fpac)'
 
 usage() {
@@ -214,8 +214,9 @@ src=${AX25TOOLS_SRC:-/home/cross/reference/ax25-tools}
 build=$cache/ax25-tools-interop-build
 prefix=$cache/ax25-tools-interop
 if [ -n "$libax25_missing" ]; then
-  ax25tools_missing="ax25d and beacon need libax25, which is missing"
-elif [ -x "$prefix/sbin/ax25d" ] && [ -x "$prefix/sbin/beacon" ]; then
+  ax25tools_missing="ax25d, beacon, rsuplnk and rsdwnlnk need libax25, which is missing"
+elif [ -x "$prefix/sbin/ax25d" ] && [ -x "$prefix/sbin/beacon" ] &&
+  [ -x "$prefix/sbin/rsuplnk" ] && [ -x "$prefix/sbin/rsdwnlnk" ]; then
   :
 elif ! git -C "$src" cat-file -e 'ax25-tools-0.0.10-rc5^{commit}' 2>/dev/null; then
   ax25tools_missing="no ax25-tools 0.0.10-rc5 at $src (set AX25TOOLS_SRC)"
@@ -229,10 +230,12 @@ else
         CPPFLAGS="-I$LIBAX25_PREFIX/include" \
         LDFLAGS="-L$LIBAX25_PREFIX/lib -Wl,-rpath,$LIBAX25_PREFIX/lib" &&
       make scm-version.h &&
-      make -C ax25 -j"$(nproc)" install-sbinPROGRAMS install-man sbin_PROGRAMS="ax25d beacon"
+      make -C ax25 -j"$(nproc)" install-sbinPROGRAMS install-man sbin_PROGRAMS="ax25d beacon" &&
+      make -C rose -j"$(nproc)" install-sbinPROGRAMS sbin_PROGRAMS="rsuplnk rsdwnlnk"
   ) >"$build.log" 2>&1
-  [ -x "$prefix/sbin/ax25d" ] && [ -x "$prefix/sbin/beacon" ] || {
-    ax25tools_missing="ax25d or beacon from ax25-tools did not build; see $build.log"
+  [ -x "$prefix/sbin/ax25d" ] && [ -x "$prefix/sbin/beacon" ] &&
+    [ -x "$prefix/sbin/rsuplnk" ] && [ -x "$prefix/sbin/rsdwnlnk" ] || {
+    ax25tools_missing="ax25d, beacon, rsuplnk or rsdwnlnk from ax25-tools did not build; see $build.log"
     tail -n 20 "$build.log" >&2
   }
 fi

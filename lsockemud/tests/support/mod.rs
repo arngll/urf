@@ -3,13 +3,14 @@
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
-use std::process::{ExitStatus, Stdio};
+use std::process::{ExitStatus, Output, Stdio};
 use std::time::Duration;
 
 use bytes::Bytes;
+use rustix::process::{Pid, Signal, WaitOptions};
 use testkit::packetd::{Bins, Ether, Netrom, Packetd, Station};
 use testkit::process::{ChildGuard, env_path, spawn_with};
-use testkit::wait::tried_async;
+use testkit::wait::{polled, tried_async};
 use testkit::{LogDir, log_dir, socket_at, write_file};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
@@ -165,10 +166,15 @@ fn name(callsign: &str) -> ax25::Name {
 }
 
 fn dial(to: &str) -> ax25::Dial {
+    dial_through(to, &[])
+}
+
+fn dial_through(to: &str, via: &[&str]) -> ax25::Dial {
+    let via = via.iter().map(|&digipeater| id(digipeater)).collect();
     ax25::Dial {
         destination: station::Id::try_from(to).unwrap(),
         ssid: None,
-        via: ax25::Path::DIRECT,
+        via: ax25::Path::new(via).unwrap(),
         port: Some(port::Name::parse("vhf").unwrap()),
         mode: None,
         options: Settings::default(),
@@ -192,17 +198,26 @@ impl Caller {
     }
 
     pub async fn call_until_answered(far: &Packetd, from: &str, to: &str) -> Self {
+        Self::call_through_until_answered(far, from, to, &[]).await
+    }
+
+    pub async fn call_through_until_answered(
+        far: &Packetd,
+        from: &str,
+        to: &str,
+        via: &[&str],
+    ) -> Self {
         let client = client(&far.sessions.url()).await;
-        let circuit =
-            tried_async(PATIENCE, async || match client.call::<Ax25>(name(from), dial(to)).await {
-                Err(NotConnected::Failed(Cause::Protocol(ax25::NotConnected::Refused))) => {
-                    Err(format!("{to} refuses the call"))
-                }
-                placed => Ok(placed),
-            })
-            .await
-            .and_then(|placed| placed.map_err(|why| why.to_string()))
-            .unwrap_or_else(|why| panic!("{from} calls {to}: {why}"));
+        let call = async || client.call::<Ax25>(name(from), dial_through(to, via)).await;
+        let circuit = tried_async(PATIENCE, async || match call().await {
+            Err(NotConnected::Failed(Cause::Protocol(ax25::NotConnected::Refused))) => {
+                Err(format!("{to} refuses the call"))
+            }
+            placed => Ok(placed),
+        })
+        .await
+        .and_then(|placed| placed.map_err(|why| why.to_string()))
+        .unwrap_or_else(|why| panic!("{from} calls {to}: {why}"));
         Self { _client: client, circuit }
     }
 
@@ -494,7 +509,7 @@ fn id(callsign: &str) -> station::Id {
 }
 
 impl Listener<Ax25> {
-    async fn ax25(sessions: &str, callsign: &str) -> Self {
+    pub async fn ax25(sessions: &str, callsign: &str) -> Self {
         let client = client(sessions).await;
         let bind = Bind { name: name(callsign), backlog: None, answer_time: None };
         let endpoint = client.bind::<Ax25>(bind).await.unwrap();
@@ -591,4 +606,86 @@ impl<P: Calls> Listener<P> {
             }
         }
     }
+}
+
+pub fn preloaded(near: &Lsockemud, program: &Path) -> String {
+    format!(
+        "/usr/bin/env env LD_PRELOAD={} {}={} {}",
+        librax25().join("librax25.so").display(),
+        rax25_wire::SOCKET_VARIABLE,
+        near.socket.display(),
+        program.display()
+    )
+}
+
+pub fn user() -> String {
+    let id = std::process::Command::new("id").arg("-un").output().expect("id runs");
+    assert!(id.status.success(), "id -un: {}", String::from_utf8_lossy(&id.stderr));
+    String::from_utf8(id.stdout).unwrap().trim_end().to_owned()
+}
+
+pub struct Ax25d {
+    fakeroot: std::process::Child,
+    daemon: Daemon,
+}
+
+impl Ax25d {
+    pub fn start(near: &Lsockemud, conf: &str) -> Self {
+        let ax25_tools = env_path("AX25TOOLS_PREFIX");
+        let conf = write_file(&near.dir, "ax25d.conf", conf);
+        rustix::process::set_child_subreaper(Some(rustix::process::getpid())).unwrap();
+        let fakeroot = std::process::Command::new("fakeroot")
+            .args(["--", "sh", "-c", "\"$0\" \"$@\" && exec cat"])
+            .arg(ax25_tools.join("sbin/ax25d"))
+            .arg("-c")
+            .arg(&conf)
+            .env("LD_PRELOAD", librax25().join("librax25.so"))
+            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("fakeroot starts");
+        Self { fakeroot, daemon: Daemon::started() }
+    }
+
+    pub fn stop(self) -> Output {
+        let Self { mut fakeroot, daemon } = self;
+        drop(daemon);
+        drop(fakeroot.stdin.take());
+        fakeroot.wait_with_output().unwrap()
+    }
+}
+
+struct Daemon(Pid);
+
+impl Daemon {
+    fn started() -> Self {
+        let ax25d = polled(PATIENCE, || children().into_iter().find(|&pid| comm(pid) == "ax25d\n"));
+        Self(ax25d.expect("ax25d goes into the background"))
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        rustix::process::kill_process(self.0, Signal::TERM).ok();
+        rustix::process::waitpid(Some(self.0), WaitOptions::empty()).ok();
+    }
+}
+
+fn children() -> Vec<Pid> {
+    let tasks = std::fs::read_dir("/proc/self/task").unwrap();
+    let children =
+        tasks.map(|task| std::fs::read_to_string(task.unwrap().path().join("children")).unwrap());
+    children
+        .collect::<Vec<_>>()
+        .iter()
+        .flat_map(|pids| pids.split_whitespace())
+        .map(|pid| Pid::from_raw(pid.parse().unwrap()).unwrap())
+        .collect()
+}
+
+fn comm(pid: Pid) -> String {
+    let comm = Path::new("/proc").join(pid.as_raw_nonzero().to_string()).join("comm");
+    std::fs::read_to_string(comm).unwrap_or_default()
 }

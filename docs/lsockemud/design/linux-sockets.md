@@ -1564,6 +1564,17 @@ it, which only root may, so the test runs it under `fakeroot`, which
 makes those calls appear to succeed and interposes on no call that
 touches a socket.
 
+User access to the ROSE stations of the `call` test is `ax25d` running
+`rsuplnk` and `rsdwnlnk` from the same release.  An entry
+`[KZ2X-9* VIA vhf]` runs `rsuplnk` for a call the far station places to
+a ROSE listener at the far node through `KZ2X-9` and the far node's
+address, and an entry `{* VIA rose}` runs `rsdwnlnk` for a ROSE call the
+far station places to the near node's address for a callsign that only
+an AX.25 listener of the far station answers; each call carries a line
+each way.  `ax25d` starts a service with an empty environment, so these
+entries start theirs through `env` with librax25 preloaded and the
+service socket named.
+
 A program of ours, linked with librax25, sends a UI frame with
 `sendto` on a datagram socket, which the other station receives through
 its own packetd as an unconnected packet, and reads with `recvfrom` on a
