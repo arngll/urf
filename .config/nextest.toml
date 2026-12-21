@@ -33,5 +33,5 @@ filter = 'package(packetd) and kind(test)'
 test-group = 'stations'
 
 [[profile.default.overrides]]
-filter = 'binary_id(lsockemud::libax25) | binary_id(lsockemud::call) | binary_id(lsockemud::listen) | binary_id(lsockemud::answer) | binary_id(lsockemud::ax25d) | binary_id(lsockemud::datagram) | binary_id(lsockemud::beacon)'
+filter = 'package(lsockemud) and kind(test)'
 test-group = 'axports'
