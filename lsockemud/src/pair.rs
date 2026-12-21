@@ -5,10 +5,12 @@ use std::io::{self, IoSlice, IoSliceMut};
 use std::mem::MaybeUninit;
 use std::num::NonZeroU32;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::fs::FileExt;
 use std::sync::Arc;
 
 use bytes::Bytes;
 use rax25_wire::{Family, Kind, Name};
+use rustix::fs::MemfdFlags;
 use rustix::io::Errno;
 use rustix::ioctl::{Getter, Opcode};
 use rustix::net::{
@@ -47,6 +49,12 @@ pub(crate) struct Outgoing {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Charge(NonZeroU32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Offered {
+    Taken,
+    Full,
+}
 
 #[derive(Debug)]
 pub(crate) enum Received {
@@ -148,9 +156,24 @@ impl Outgoing {
         send(self.socket.get_ref().as_fd(), data, attached)
     }
 
+    pub(crate) fn offer(&self, data: &[u8], address: &[u8]) -> io::Result<Offered> {
+        let attached = attachment(address)?;
+        match self.try_send(data, Some(attached.as_fd())) {
+            Ok(()) => Ok(Offered::Taken),
+            Err(why) if why.kind() == io::ErrorKind::WouldBlock => Ok(Offered::Full),
+            Err(why) => Err(why),
+        }
+    }
+
     pub(crate) fn waiting(&self, charge: Charge) -> io::Result<u32> {
         Ok(unreceived(self.socket.get_ref().as_fd())? / charge.0)
     }
+}
+
+fn attachment(address: &[u8]) -> io::Result<OwnedFd> {
+    let file = std::fs::File::from(rustix::fs::memfd_create("address", MemfdFlags::CLOEXEC)?);
+    file.write_all_at(address, 0)?;
+    Ok(file.into())
 }
 
 fn socketpair() -> io::Result<(OwnedFd, OwnedFd)> {

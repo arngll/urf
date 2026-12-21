@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use std::io;
-use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::fs::FileExt;
 
 use rax25_wire::Reply;
-use rustix::fs::MemfdFlags;
 use rustix::io::Errno;
 use tokio::sync::mpsc;
 use urf::packet::Monitor;
@@ -13,7 +10,7 @@ use urf::wire::ax25::SendRaw;
 use urf::wire::monitor::{self, Observed};
 
 use crate::linux;
-use crate::pair::{Cookie, End};
+use crate::pair::{Cookie, End, Offered};
 use crate::socket::packet::{Decision, Delivery, Packet, Transmit, watch_request};
 use crate::socket::{Asking, Host, failed};
 
@@ -109,12 +106,9 @@ impl Socket {
         else {
             return;
         };
-        let attached = attachment(&address);
-        let sent = attached
-            .and_then(|attached| self.end.outgoing.try_send(&frame, Some(attached.as_fd())));
-        match sent {
-            Ok(()) => {}
-            Err(why) if why.kind() == io::ErrorKind::WouldBlock => {
+        match self.end.outgoing.offer(&frame, &address) {
+            Ok(Offered::Taken) => {}
+            Ok(Offered::Full) => {
                 tracing::trace!("socket {}: a frame dropped, the socket being full", self.cookie);
             }
             Err(why) => tracing::debug!("socket {}: a frame dropped: {why}", self.cookie),
@@ -127,10 +121,4 @@ async fn next(watching: &mut Option<Monitor>) -> Option<monitor::Event> {
         Some(monitor) => monitor.next().await,
         None => std::future::pending().await,
     }
-}
-
-fn attachment(address: &[u8]) -> io::Result<OwnedFd> {
-    let file = std::fs::File::from(rustix::fs::memfd_create("address", MemfdFlags::CLOEXEC)?);
-    file.write_all_at(address, 0)?;
-    Ok(file.into())
 }
