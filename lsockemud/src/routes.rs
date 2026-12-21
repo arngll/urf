@@ -41,11 +41,8 @@ impl Change {
     pub(crate) async fn make(self, packetd: &packet::Handle) -> Result<(), Errno> {
         match self {
             Self::AddAx25 { port, address, via } => {
-                let neighbor = match configured(packetd, &port, address).await? {
-                    Some(configured) => Neighbor { via, ..configured },
-                    None => Neighbor { port, address, via, mode: None, netrom: None },
-                };
-                packetd.neighbor_add(neighbor).await.map_err(|why| linux::error(&why))
+                let given = Neighbor { port, address, via, mode: None, netrom: None };
+                add_ax25(packetd, given).await
             }
             Self::AddNetrom { port, address, via, quality } => {
                 let configured = configured(packetd, &port, address).await?;
@@ -54,7 +51,8 @@ impl Change {
                 packetd.neighbor_add(neighbor).await.map_err(|why| linux::error(&why))
             }
             Self::RemoveAx25 { port, address } => {
-                match packetd.neighbor_remove(NeighborRemove { port, address }).await {
+                let removed = packetd.neighbor_remove(NeighborRemove { port, address }).await;
+                match removed {
                     Err(why) if why.reason() == Some(ErrorReason::NeighborNotFound) => Ok(()),
                     removed => removed.map_err(|why| linux::error(&why)),
                 }
@@ -83,6 +81,14 @@ async fn configured(
         status.configured && status.neighbor.port == *port && status.neighbor.address == address
     });
     Ok(found.map(|status| status.neighbor))
+}
+
+async fn add_ax25(packetd: &packet::Handle, given: Neighbor) -> Result<(), Errno> {
+    let neighbor = match configured(packetd, &given.port, given.address).await? {
+        Some(configured) => Neighbor { via: given.via, ..configured },
+        None => given,
+    };
+    packetd.neighbor_add(neighbor).await.map_err(|why| linux::error(&why))
 }
 
 fn with_quality(neighbor: Neighbor, quality: Quality) -> Neighbor {
