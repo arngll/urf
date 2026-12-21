@@ -20,6 +20,7 @@ use crate::wire::ax25;
 use crate::wire::calls::{Ax25, CircuitStatus, Figures};
 use crate::wire::link::{Offers, Port};
 use crate::wire::netrom;
+use crate::wire::station::{NeighborStatus, Routes};
 
 type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
@@ -64,6 +65,8 @@ struct Recorded {
     watchers: Vec<mpsc::UnboundedSender<Result<v1::MonitorEvent, Status>>>,
     refuses_raw: bool,
     figures: Option<Figures>,
+    routes: Option<Routes>,
+    neighbors: Option<Vec<NeighborStatus>>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -567,6 +570,14 @@ impl Recorder {
         self.recorded().ports = Some(ports);
     }
 
+    pub fn routes_as(&self, routes: Routes) {
+        self.recorded().routes = Some(routes);
+    }
+
+    pub fn neighbors_as(&self, neighbors: Vec<NeighborStatus>) {
+        self.recorded().neighbors = Some(neighbors);
+    }
+
     pub fn rose_circuits_as(&self, established: Option<crate::wire::rose::Established>) {
         self.recorded().rose_circuits_as = established;
     }
@@ -1004,7 +1015,11 @@ impl Station for Double {
         &self,
         _: Request<v1::NeighborStatRequest>,
     ) -> Result<Response<v1::NeighborStatReply>, Status> {
-        Err(self.refuses("neighbor_stat"))
+        let given =
+            self.recording.as_ref().and_then(|recorder| recorder.recorded().neighbors.clone());
+        let neighbors = given.ok_or_else(|| self.refuses("neighbor_stat"))?;
+        let neighbors = neighbors.into_iter().map(Into::into).collect();
+        Ok(Response::new(v1::NeighborStatReply { neighbors }))
     }
 
     async fn route_add(
@@ -1025,7 +1040,8 @@ impl Station for Double {
         &self,
         _: Request<v1::RouteStatRequest>,
     ) -> Result<Response<v1::RouteStatReply>, Status> {
-        Err(self.refuses("route_stat"))
+        let given = self.recording.as_ref().and_then(|recorder| recorder.recorded().routes.clone());
+        Ok(Response::new(given.ok_or_else(|| self.refuses("route_stat"))?.into()))
     }
 
     async fn info(&self, _: Request<v1::InfoRequest>) -> Result<Response<v1::InfoReply>, Status> {
