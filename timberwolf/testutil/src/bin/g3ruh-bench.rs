@@ -97,7 +97,7 @@ fn decode_wav(path: &Path) -> Result<serde_json::Value, String> {
         "file": path.display().to_string(),
         "sample_rate": sample_rate,
         "samples": samples.len(),
-        "duration_secs": samples.len() as f64 / sample_rate as f64,
+        "duration_secs": samples.len() as f64 / f64::from(sample_rate),
         "combined_unique_frames": all_unique.len(),
         "configs": per_config,
     }))

@@ -74,7 +74,7 @@ fn case_report(
             Ok(measure::sent(case))
         }
         Samples::Replayed(dir) => {
-            measure::measured(case, &record::read(dir, name, case.profile.modem.iq())?)
+            Ok(measure::measured(case, &record::read(dir, name, case.profile.modem.iq())?))
         }
     }
 }

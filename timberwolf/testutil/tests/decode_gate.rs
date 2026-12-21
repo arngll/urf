@@ -12,34 +12,34 @@ fn input() -> Value {
     })
 }
 
-fn compare(input: Value, status: i32, violations: Value) -> Value {
+fn compare(input: &Value, status: i32, violations: &Value) -> Value {
     let verdict = testutil::gate::compare(
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/decode.sh"),
-        &input,
+        input,
     );
     assert_eq!(verdict.status, Some(status));
     assert_eq!(verdict.report["blocked"], status != 0);
-    assert_eq!(verdict.report["violations"], violations);
+    assert_eq!(&verdict.report["violations"], violations);
     verdict.report
 }
 
 #[test]
 fn unchanged_counts_pass() {
-    compare(input(), 0, json!([]));
+    compare(&input(), 0, &json!([]));
 }
 
 #[test]
 fn duplicate_frames_do_not_hide_a_count_drop() {
     let mut data = input();
     data["current"]["track"]["frames"]["single"] = frames(&["01", "01"]);
-    compare(data, 2, json!(["track/single: count 1 below 2"]));
+    compare(&data, 2, &json!(["track/single: count 1 below 2"]));
 }
 
 #[test]
 fn malformed_frame_blocks_even_when_count_is_unchanged() {
     let mut data = input();
     data["current"]["track"]["frames"]["single"] = frames(&["01", "ff"]);
-    compare(data, 2, json!(["track/single: malformed AX.25 frame ff"]));
+    compare(&data, 2, &json!(["track/single: malformed AX.25 frame ff"]));
 }
 
 #[test]
@@ -47,7 +47,7 @@ fn an_allowed_frame_passes_on_its_track() {
     let mut data = input();
     data["current"]["track"]["frames"]["single"] = frames(&["01", "02", "ff"]);
     data["allowed"] = json!([{"track": "track", "hex": "ff", "reason": "noise"}]);
-    compare(data, 0, json!([]));
+    compare(&data, 0, &json!([]));
 }
 
 #[test]
@@ -57,54 +57,54 @@ fn an_allowed_track_with_a_different_frame_blocks() {
     data["reference"]["track"]["exact"] = json!(true);
     data["current"]["track"]["frames"]["multi"] = frames(&["01", "02", "fe"]);
     data["allowed"] = json!([{"track": "track", "hex": "ff", "reason": "noise"}]);
-    compare(data, 2, json!(["track/multi: frame absent from the reference fe"]));
+    compare(&data, 2, &json!(["track/multi: frame absent from the reference fe"]));
 }
 
 #[test]
 fn an_allowed_frame_no_longer_decoded_blocks() {
     let mut data = input();
     data["allowed"] = json!([{"track": "track", "hex": "ff", "reason": "noise"}]);
-    compare(data, 2, json!(["track: allowed frame ff no longer decoded"]));
+    compare(&data, 2, &json!(["track: allowed frame ff no longer decoded"]));
 }
 
 #[test]
 fn additional_reference_frame_is_allowed() {
     let mut data = input();
     data["current"]["track"]["frames"]["single"] = frames(&["01", "02", "03"]);
-    compare(data, 0, json!([]));
+    compare(&data, 0, &json!([]));
 }
 
 #[test]
 fn missing_configuration_blocks() {
     let mut data = input();
     data["current"]["track"]["frames"].as_object_mut().unwrap().remove("single");
-    compare(data, 2, json!(["track: configuration set changed"]));
+    compare(&data, 2, &json!(["track: configuration set changed"]));
 }
 
 #[test]
 fn missing_track_blocks() {
     let mut data = input();
     data["current"] = json!({});
-    compare(data, 2, json!(["track set changed"]));
+    compare(&data, 2, &json!(["track set changed"]));
 }
 
 #[test]
 fn changed_audio_blocks() {
     let mut data = input();
     data["current"]["track"]["sha256"] = json!("changed");
-    compare(data, 2, json!(["track: audio hash changed"]));
+    compare(&data, 2, &json!(["track: audio hash changed"]));
 }
 
 #[test]
 fn reference_for_different_audio_blocks() {
     let mut data = input();
     data["reference"]["track"]["sha256"] = json!("changed");
-    compare(data, 2, json!(["track: reference audio hash differs"]));
+    compare(&data, 2, &json!(["track: reference audio hash differs"]));
 }
 
 #[test]
 fn malformed_input_blocks() {
-    compare(json!({}), 2, json!(["invalid decode report"]));
+    compare(&json!({}), 2, &json!(["invalid decode report"]));
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn well_formed_extra_is_an_improvement() {
     let frame = "a666aaaab0a860968a6ca4b2b4e0a48a9882b24060ae92888a40406103f0602e5b4a6c21683e2f5d2234507d0d";
     let mut data = input();
     data["current"]["track"]["frames"]["single"] = frames(&["01", frame]);
-    let report = compare(data, 0, json!([]));
+    let report = compare(&data, 0, &json!([]));
     assert_eq!(
         report["improvements"],
         json!([{"track":"track", "configuration":"single", "hex":frame}])
@@ -124,14 +124,14 @@ fn well_formed_extra_is_an_improvement() {
 fn malformed_extra_header_blocks() {
     let mut data = input();
     data["current"]["track"]["frames"]["single"] = frames(&["01", "ff"]);
-    compare(data, 2, json!(["track/single: malformed AX.25 frame ff"]));
+    compare(&data, 2, &json!(["track/single: malformed AX.25 frame ff"]));
 }
 
 #[test]
 fn missing_classification_blocks() {
     let mut data = input();
     data["current"]["track"]["frames"]["single"][0].as_object_mut().unwrap().remove("well_formed");
-    compare(data, 2, json!(["invalid decode report"]));
+    compare(&data, 2, &json!(["invalid decode report"]));
 }
 
 #[test]
@@ -142,5 +142,5 @@ fn conflicting_duplicate_classification_blocks() {
         {"hex":"01", "well_formed":false},
         {"hex":"02", "well_formed":true}
     ]);
-    compare(data, 2, json!(["track/single: malformed AX.25 frame 01"]));
+    compare(&data, 2, &json!(["track/single: malformed AX.25 frame 01"]));
 }

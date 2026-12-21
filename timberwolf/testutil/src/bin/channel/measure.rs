@@ -105,7 +105,7 @@ pub(super) fn sent(case: Case) -> Value {
     json!({"parameters":case.parameters(), "sent":sent})
 }
 
-pub(super) fn measured(case: Case, signal: &Signal) -> Result<Value, String> {
+pub(super) fn measured(case: Case, signal: &Signal) -> Value {
     let mut rx = Receiver::new(modulation(case.profile), 48000.0, &[case.profile.framing]);
     let decoded: BTreeSet<_> = signal
         .chunks(1024)
@@ -117,9 +117,9 @@ pub(super) fn measured(case: Case, signal: &Signal) -> Result<Value, String> {
         .collect();
     let mut report = sent(case);
     report["decoded"] = json!(decoded);
-    Ok(report)
+    report
 }
 
 pub(super) fn run(case: Case, seed: u64) -> Result<Value, String> {
-    measured(case, &received(case, seed)?)
+    Ok(measured(case, &received(case, seed)?))
 }

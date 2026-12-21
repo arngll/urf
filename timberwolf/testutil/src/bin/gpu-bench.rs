@@ -79,12 +79,9 @@ fn bench_gpu(samples: &[f32], sample_rate: f32) -> (f64, usize) {
     let space_sin: Vec<f32> =
         (0..window_len).map(|i| (2.0 * PI * 2200.0 * i as f32 / sample_rate).sin()).collect();
 
-    let gpu = match twgpu::GpuCorrelator::new(&mark_cos, &mark_sin, &space_cos, &space_sin) {
-        Some(g) => g,
-        None => {
-            eprintln!("No GPU available");
-            return (0.0, 0);
-        }
+    let Some(gpu) = twgpu::GpuCorrelator::new(&mark_cos, &mark_sin, &space_cos, &space_sin) else {
+        eprintln!("No GPU available");
+        return (0.0, 0);
     };
 
     // Process in chunks, maintaining the overlap for the sliding window.
@@ -118,7 +115,7 @@ fn main() {
     let path_str = env::args().nth(1).expect("usage: gpu-bench <wav-file>");
     let (samples, sr) = testutil::wav::mono(Path::new(&path_str)).expect("open wav");
 
-    let duration = samples.len() as f64 / sr as f64;
+    let duration = samples.len() as f64 / f64::from(sr);
     println!("Audio: {:.1}s at {} Hz ({} samples)", duration, sr, samples.len());
 
     // Warm up GPU.

@@ -9,17 +9,17 @@ fn report() -> Value {
     })
 }
 
-fn compare(data: Value, status: i32, violations: Value) {
+fn compare(data: &Value, status: i32, violations: &Value) {
     let verdict =
-        testutil::gate::compare(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/rs.sh"), &data);
+        testutil::gate::compare(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/rs.sh"), data);
     assert_eq!(verdict.status, Some(status));
     assert_eq!(verdict.report["blocked"], status != 0);
-    assert_eq!(verdict.report["violations"], violations);
+    assert_eq!(&verdict.report["violations"], violations);
 }
 
 #[test]
 fn agreeing_decoders_pass() {
-    compare(report(), 0, json!([]));
+    compare(&report(), 0, &json!([]));
 }
 
 #[test]
@@ -32,18 +32,18 @@ fn a_mismatch_blocks() {
         "rs_test": "err"
     }]);
     compare(
-        data,
+        &data,
         2,
-        json!(["mismatch: il2p header, 2 errors in 1df9: timberwolf ok 1 1df8, rs-test err"]),
+        &json!(["mismatch: il2p header, 2 errors in 1df9: timberwolf ok 1 1df8, rs-test err"]),
     );
 }
 
 #[test]
 fn a_report_without_codes_blocks() {
-    compare(json!({"codes": []}), 2, json!(["invalid rs report"]));
+    compare(&json!({"codes": []}), 2, &json!(["invalid rs report"]));
 }
 
 #[test]
 fn a_malformed_report_blocks() {
-    compare(json!({}), 2, json!(["invalid rs report"]));
+    compare(&json!({}), 2, &json!(["invalid rs report"]));
 }

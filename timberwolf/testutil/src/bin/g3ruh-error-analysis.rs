@@ -37,7 +37,7 @@ fn decode_with_positions(
             let bit = descrambler.descramble_bit(nrzi_bit);
             match hdlc.push_bit(bit, &mut buf) {
                 Ok(Some(frame)) => {
-                    let time = sample_pos as f64 / sr as f64;
+                    let time = sample_pos as f64 / f64::from(sr);
                     frames.push((time, frame.to_vec()));
                     last_frame_pos = sample_pos;
                 }
