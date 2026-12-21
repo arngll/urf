@@ -904,7 +904,13 @@ const SIOCAX25GETINFOOLD: u64 = 0x89e9;
 const DEFAULTS_DISCONNECTED: [u8; 76] = [
     10, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0x2c, 1, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 0,
+];
+
+const SET_DISCONNECTED: [u8; 76] = [
+    12, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0x2c, 1, 0, 0, 0, 0,
+    0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 200, 0, 0, 0, 6, 0, 0, 0,
 ];
 
 const SET_AWAITING_CONNECTION: [u8; 52] = [
@@ -975,6 +981,13 @@ fn siocax25getinfo_before_a_call_is_the_options_read_in_the_state_disconnected()
     }
     let decided = decide(&mut listener, ioctl(SIOCAX25GETINFOOLD));
     assert_eq!(decided, done(&DEFAULTS_DISCONNECTED[..52]));
+}
+
+#[test]
+fn siocax25getinfo_before_a_call_gives_the_window_and_paclen_the_socket_was_set_to() {
+    let mut socket = with_options_set(bound_on_vhf());
+    assert_eq!(decide(&mut socket, setsockopt(1, &int(6))), done(&[]));
+    assert_eq!(decide(&mut socket, ioctl(SIOCAX25GETINFO)), done(&SET_DISCONNECTED));
 }
 
 #[test]

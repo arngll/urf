@@ -661,7 +661,7 @@ fn each_state_of_the_data_link_is_written_as_the_kernel_numbered_it() {
 }
 
 #[test]
-fn the_info_of_options_never_set_is_the_kernels_defaults_with_nothing_of_a_circuit() {
+fn the_info_of_options_never_set_is_the_kernels_defaults() {
     let expected = Info {
         n2: 10,
         t1: 10,
@@ -670,8 +670,8 @@ fn the_info_of_options_never_set_is_the_kernels_defaults_with_nothing_of_a_circu
         idle: 0,
         data_link: DataLink::AwaitingConnection,
         snd_q: 0,
-        paclen: 0,
-        window: 0,
+        paclen: 256,
+        window: 2,
     };
     assert_eq!(Info::new(&Values::default(), DataLink::AwaitingConnection), expected);
 }
@@ -694,8 +694,8 @@ fn the_info_of_options_set_gives_t1_t2_and_t3_in_seconds_and_idle_in_minutes() {
         idle: 20,
         data_link: DataLink::Disconnected,
         snd_q: 0,
-        paclen: 0,
-        window: 0,
+        paclen: 128,
+        window: 5,
     };
     assert_eq!(Info::new(&values, DataLink::Disconnected), expected);
 }

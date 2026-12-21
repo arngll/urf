@@ -386,8 +386,8 @@ fn siocax25getinfo_with_the_kernels_header_gives_its_nineteen_fields_before_and_
          \x20 state 0\n\
          \x20 rcv_q 0 snd_q 0\n\
          \x20 vs 0 vr 0 va 0 vs_max 0\n\
-         \x20 paclen 0\n\
-         \x20 window 0\n\
+         \x20 paclen 256\n\
+         \x20 window 2\n\
          connect: 0 EDOM\n\
          ioctl(SIOCAX25GETINFO): 0 EDOM\n\
          {TIMERS_AND_RETRIES}\
