@@ -226,7 +226,8 @@ impl Inner {
         let here = self.routes.neighbors().filter(|neighbor| neighbor.at.port == on);
         let known = here.map(|neighbor| {
             let Neighbor { via, mode, .. } = neighbor;
-            (neighbor.at.id, port::Neighbor { via: via.clone(), mode: *mode })
+            let linux_rose = neighbor.is_linux_rose();
+            (neighbor.at.id, port::Neighbor { via: via.clone(), mode: *mode, linux_rose })
         });
         if let Some(mac) = self.switch.mac(on) {
             mac.neighbors_are(known.collect());

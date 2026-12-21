@@ -1108,7 +1108,9 @@ restarted again, and does not bring the link up itself for a call it is
 switching.  So the provider keeps the link to a neighbor declared so up
 for as long as the declaration stands.  It brings the link up and
 restarts it without waiting for a call, and brings it up again after it
-is lost.
+is lost.  Linux's ROSE also sends I fields of up to 260 octets whatever
+the link's N1, and the provider takes them on the link to a neighbor
+declared so, and on no other.
 
 The same station can be a neighbor on two ports with different settings
 on each.

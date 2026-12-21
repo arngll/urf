@@ -27,7 +27,7 @@ message Route {
 }
 
 message NeighborSettings {
-  bool linux = 1;       // a Linux ROSE node: keep its link up
+  bool linux = 1;       // a Linux ROSE node: keep its link up, take 260-octet I fields
 }
 
 // The calling or called station: the X.121 address and the AX.25 one,

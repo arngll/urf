@@ -120,8 +120,8 @@ pub enum ErrorCode {
     #[error("N: frame length incorrect for type")]
     N,
     /// I-frame exceeded maximum allowed length (N1).
-    #[error("O: I-frame exceeded max length")]
-    O,
+    #[error("O: an I field of {octets} octets, longer than the {limit} the link takes")]
+    O { octets: usize, limit: u16 },
     /// N(S) out of the window.
     #[error("P: N(S) out of the window")]
     P,
@@ -1612,9 +1612,11 @@ impl Connected {
         let nr = frame.nr;
 
         // Error O: I-frame exceeds maximum allowed length.
-        if frame.info.len() > usize::from(ctx.receive_limit()) {
+        let limit = ctx.receive_limit();
+        if frame.info.len() > usize::from(limit) {
+            let code = ErrorCode::O { octets: frame.info.len(), limit };
             return WindowEffects {
-                indications: vec![Indication::Error { code: ErrorCode::O }],
+                indications: vec![Indication::Error { code }],
                 ..WindowEffects::NONE
             };
         }
@@ -2300,6 +2302,7 @@ pub struct LinkContext {
     /// Per-peer version override.
     pub(crate) version: Version,
     pub(crate) call: Option<CallTries>,
+    pub(crate) least_receive_limit: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2339,6 +2342,7 @@ impl LinkContext {
             dama: Dama::None,
             version: Version::Auto,
             call: None,
+            least_receive_limit: super::xid::LEAST_RECEIVE_LIMIT,
         }
     }
 
@@ -2451,7 +2455,13 @@ impl LinkContext {
     }
 
     fn receive_limit(&self) -> u16 {
-        self.params.max_info_len.max(super::xid::LEAST_RECEIVE_LIMIT)
+        self.params.max_info_len.max(self.least_receive_limit)
+    }
+
+    #[must_use]
+    pub fn with_least_receive_limit(mut self, octets: u16) -> Self {
+        self.least_receive_limit = octets.max(super::xid::LEAST_RECEIVE_LIMIT);
+        self
     }
 
     pub fn window(&self) -> u8 {

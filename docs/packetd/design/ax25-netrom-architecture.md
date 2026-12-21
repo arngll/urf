@@ -1245,7 +1245,27 @@ set included: a port or a call with an N1 of 128 sends no I field longer
 than that to a peer that never answered an XID.  It does not bound what
 the link takes from such a peer, which was told no limit and may send
 the 256 octets of v2.0.  An I field is too long (error O) when it is
-longer than both the N1 negotiated and 256 octets.
+longer than both the N1 negotiated and 256 octets.  The link thread
+logs error O at warn with the field's length, the limit, the neighbor
+and the port.
+
+A link to a neighbor the station has declared a Linux ROSE node takes
+an I field of up to 260 octets, whatever its N1, and answers only a
+longer one with error O.  This departs from AX.25, which bounds what a
+station sends by the receiver's N1 (6.7.2.1, 4.3.3.7), and it exists
+only for Linux's ROSE: `rose_send_frame` (`net/rose/rose_link.c`)
+passes AX.25 a packet length of 260 whatever the device's is, so a
+Linux node sends a ROSE packet of up to 260 octets in one I frame and
+cuts a longer one into segments of 259 octets.  Linux does not
+negotiate, so the neighbor has never been told otherwise.  The limit
+is the link's, given to it when it is made from the neighbor's entry
+in its port's neighbor table (`LinkParams::least_receive_limit`,
+`Mac::least_receive_limit`), whichever end places the link; a
+neighbor declared while its link is up has the limit from its next
+link.  Nothing else changes: N1 still bounds what the link sends, and
+its XID still names N1 as what it receives.  Every other link keeps the
+limit above, so a Linux node that has not been declared has its longer
+fields refused, and the warning says how long they were.
 
 A peer's receive limit (PI 6) below AX.25 v2.0's 256 octets is not
 credible: the link keeps 256, and the link thread logs the peer's call
@@ -1503,8 +1523,9 @@ A reassembly in progress is `Reassembly { pid, buf, awaiting }`,
 `awaiting` an `Outstanding`, 1 to 127 segments still to come; one
 awaiting none is delivered, not held.  Each continuation taken
 lowers `awaiting` by one, so a unit is at most 128 segments of at
-most N1 octets each, or 256 where N1 is less (the link refuses a longer
-I frame, error O).
+most N1 octets each, or 256 where N1 is less, or 260 on a link to a
+Linux ROSE node (the link refuses a longer I frame, error O); the
+reassembler itself bounds no segment.
 - A frame that is not a segment, or a first segment, while a unit
   is being put together: `Abandoned`, the unit lost and the frame
   then taken as it would have been (AX.25 2.2 C6.3.2, error Z)

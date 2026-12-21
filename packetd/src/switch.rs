@@ -583,6 +583,7 @@ pub(crate) struct LinkParams {
     pub(crate) version: protocol::ax25::Version,
     pub(crate) call_tries: Option<std::num::NonZeroU8>,
     pub(crate) paclen: Option<NonZeroU16>,
+    pub(crate) least_receive_limit: u16,
 }
 
 pub(crate) fn tuned(params: NegotiatedParams, settings: &[Setting]) -> NegotiatedParams {
@@ -646,7 +647,8 @@ impl LinkParams {
     pub(crate) fn context(&self, key: &LinkKey) -> LinkContext {
         let ctx = LinkContext::new(key.local, key.remote, self.params, self.baud_rate)
             .with_version(self.version)
-            .with_call_tries(self.call_tries);
+            .with_call_tries(self.call_tries)
+            .with_least_receive_limit(self.least_receive_limit);
         let ctx = match self.frame_lifetime {
             Some(lifetime) => ctx.with_frame_lifetime(lifetime),
             None => ctx,
@@ -1815,6 +1817,7 @@ impl Handle {
             version: mac.peer_versions().get(&key.remote).copied().unwrap_or_default(),
             call_tries: None,
             paclen: None,
+            least_receive_limit: mac.least_receive_limit(key.remote),
         }
     }
 

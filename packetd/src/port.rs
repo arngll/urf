@@ -72,10 +72,13 @@ pub(crate) fn loopback() -> urf::wire::link::Port {
     }
 }
 
+const LINUX_ROSE_MAX_INFO_LEN: u16 = 260;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Neighbor {
     pub(crate) via: Path,
     pub(crate) mode: Option<Mode>,
+    pub(crate) linux_rose: bool,
 }
 
 impl Neighbor {
@@ -398,6 +401,15 @@ impl Mac {
     pub(crate) fn observed(&self, now: Instant) -> BTreeMap<station::Id, heard::Observed> {
         let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.heard().observed(|id| neighbors.contains_key(&id), now)
+    }
+
+    pub(crate) fn least_receive_limit(&self, neighbor: station::Id) -> u16 {
+        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if neighbors.get(&neighbor).is_some_and(|known| known.linux_rose) {
+            LINUX_ROSE_MAX_INFO_LEN
+        } else {
+            protocol::ax25::LEAST_RECEIVE_LIMIT
+        }
     }
 
     pub(crate) fn path_to(&self, neighbor: station::Id) -> Path {

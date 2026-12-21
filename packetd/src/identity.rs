@@ -144,6 +144,10 @@ pub(crate) struct Neighbor {
 }
 
 impl Neighbor {
+    pub(crate) fn is_linux_rose(&self) -> bool {
+        self.rose.is_some_and(|rose| rose.linux)
+    }
+
     pub(crate) fn static_route(&self) -> Option<StaticRoute> {
         let NeighborSettings { quality, inp3 } = self.netrom?;
         Some(StaticRoute { neighbor: self.at.id, port: self.at.port, quality, inp3 })
@@ -191,7 +195,7 @@ impl Routes {
 
     pub(crate) fn linux_rose_neighbors(&self) -> BTreeSet<Via<port::Num>> {
         self.neighbors()
-            .filter(|neighbor| neighbor.rose.is_some_and(|rose| rose.linux))
+            .filter(|neighbor| neighbor.is_linux_rose())
             .map(|neighbor| neighbor.at)
             .collect()
     }

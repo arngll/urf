@@ -38,7 +38,7 @@ const PI_COMPRESS_OK: u8 = 0x11;
 
 /// AX.25 v2.0's I field, 256 octets: the least receive limit a peer
 /// is believed to have.
-pub(crate) const LEAST_RECEIVE_LIMIT: u16 = 256;
+pub const LEAST_RECEIVE_LIMIT: u16 = 256;
 
 bitflags! {
     /// Classes of Procedures (PI 0x02), two octets, from figure 4.5:

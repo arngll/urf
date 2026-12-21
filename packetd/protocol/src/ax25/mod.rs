@@ -29,3 +29,4 @@ mod property_tests;
 
 pub use frame::{Addressed, CommandResponse, Error, Frame, Path, Ui, Unnumbered};
 pub use state::Version;
+pub use xid::LEAST_RECEIVE_LIMIT;
