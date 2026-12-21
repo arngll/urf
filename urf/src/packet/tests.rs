@@ -1286,6 +1286,7 @@ mod tables {
                 via: Via::new(vec![id("RELAY")]).unwrap(),
                 mode: None,
                 netrom: None,
+                rose: Some(crate::wire::rose::NeighborSettings { linux: true }),
             },
             configured: false,
             heard_in: None,

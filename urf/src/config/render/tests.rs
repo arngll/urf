@@ -788,13 +788,18 @@ fn identity() -> BoxedStrategy<Identity> {
         prop_oneof![Just(Framing::Hdlc), Just(Framing::Il2p), Just(Framing::Il2pc)],
     )
         .prop_map(|(modulation, framing)| Mode { modulation, framing });
-    let neighbor =
-        (station::testing::any_id(), vec(station::testing::any_id(), 0..=8), option::of(mode))
-            .prop_map(|(address, via, mode)| identity::PortNeighbor {
-                address,
-                via: Path::new(via).unwrap(),
-                mode,
-            });
+    let neighbor = (
+        station::testing::any_id(),
+        vec(station::testing::any_id(), 0..=8),
+        option::of(mode),
+        any::<bool>(),
+    )
+        .prop_map(|(address, via, mode, linux_rose)| identity::PortNeighbor {
+            address,
+            via: Path::new(via).unwrap(),
+            mode,
+            linux_rose,
+        });
     let port = (
         port_name(),
         option::of(station::testing::any_id()),

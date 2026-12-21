@@ -401,6 +401,7 @@ fn rose_setup(
         params: protocol::rose::state::Params::default(),
         max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
         out_of_order: crate::config::OUT_OF_ORDER,
+        linux_neighbors: std::collections::BTreeSet::new(),
         random: || 0,
         coverage: vec![],
         user_port: None,

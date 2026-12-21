@@ -622,6 +622,7 @@ fn rose_neighbor_heard(address: &str, port: &str, via: &[&str]) -> NeighborStatu
             via: Digipeaters::new(via.iter().map(|hop| id(hop)).collect()).unwrap(),
             mode: None,
             netrom: None,
+            rose: None,
         },
         configured: true,
         heard_in: None,

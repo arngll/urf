@@ -28,6 +28,7 @@ fn vk2dot(inp3: bool) -> Neighbor {
         via: Path::DIRECT,
         mode: None,
         netrom: Some(NeighborSettings { quality: Quality::new(200), inp3 }),
+        rose: None,
     }
 }
 

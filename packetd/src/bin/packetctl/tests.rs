@@ -36,6 +36,7 @@ fn w2xyz() -> Neighbor {
         via: Path::new(vec![id("RELAY"), id("WIDE1-1")]).unwrap(),
         mode: Some(Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p }),
         netrom: Some(NeighborSettings { quality: Some(quality(192)), inp3: true }),
+        rose: None,
     }
 }
 
@@ -207,6 +208,42 @@ fn a_neighbor_is_added_with_the_settings_given_and_removed_by_name() {
     assert_eq!(
         changed("neighbor remove W2XYZ vhf"),
         Ok(Change::NeighborRemove(NeighborRemove { port: vhf(), address: id("W2XYZ") }))
+    );
+}
+
+#[test]
+fn a_neighbor_declared_a_linux_rose_node_is_added_and_shown_as_one() {
+    let k2abc = Neighbor {
+        address: id("K2ABC-7"),
+        via: Path::DIRECT,
+        mode: None,
+        netrom: None,
+        rose: Some(rose::NeighborSettings { linux: true }),
+        ..w2xyz()
+    };
+    assert_eq!(
+        changed("neighbor add K2ABC-7 vhf --linux-rose"),
+        Ok(Change::NeighborAdd(k2abc.clone()))
+    );
+    let status = NeighborStatus {
+        neighbor: k2abc,
+        configured: true,
+        heard_in: None,
+        last_heard: None,
+        frames_sent: 0,
+        frames_received: 0,
+        bytes_sent: 0,
+        bytes_received: 0,
+        conditions: None,
+        quality: None,
+    };
+    assert_eq!(
+        plan::neighbors(&[status]),
+        "neighbor K2ABC-7 port vhf linux-rose configured sent 0 received 0\n"
+    );
+    assert_eq!(
+        check("port \"vhf\" {\n    neighbor \"K2ABC-7\" linux-rose=#true\n}\n"),
+        "port vhf\nneighbor K2ABC-7 port vhf linux-rose\n"
     );
 }
 

@@ -18,7 +18,14 @@ fn x121(digits: &str) -> Address {
 }
 
 fn neighbor(callsign: &str, netrom: Option<NeighborSettings>) -> Neighbor {
-    Neighbor { port: port("vhf"), address: id(callsign), via: Path::DIRECT, mode: None, netrom }
+    Neighbor {
+        port: port("vhf"),
+        address: id(callsign),
+        via: Path::DIRECT,
+        mode: None,
+        netrom,
+        rose: None,
+    }
 }
 
 fn status(neighbor: Neighbor, configured: bool) -> NeighborStatus {
@@ -186,6 +193,29 @@ port "vhf" {
 }
 
 #[test]
+fn a_ports_neighbor_declared_a_linux_rose_node_is_one_to_packetd() {
+    let file = File::parse(
+        r#"
+rose {
+    ax25 "KZ2X-7"
+    address "3100123456"
+    route "3100" via="K2ABC-7" port="vhf"
+}
+port "vhf" {
+    neighbor "K2ABC-7" linux-rose=#true
+    neighbor "W2XYZ" linux-rose=#false
+}
+"#,
+    )
+    .unwrap();
+    let linux = Some(rose::NeighborSettings { linux: true });
+    assert_eq!(
+        file.identity.neighbors,
+        [Neighbor { rose: linux, ..neighbor("K2ABC-7", None) }, neighbor("W2XYZ", None)]
+    );
+}
+
+#[test]
 fn a_ports_neighbor_that_cannot_be_one_is_refused_naming_it() {
     let refused = |line: &str| {
         File::parse(&format!("port \"vhf\" {{\n    {line}\n}}\n")).unwrap_err().to_string()
@@ -202,6 +232,10 @@ fn a_ports_neighbor_that_cannot_be_one_is_refused_naming_it() {
         refused(r#"neighbor "K2ABC" via="A1A,A2A,A3A,A4A,A5A,A6A,A7A,A8A,A9A""#),
         "invalid value for port vhf neighbor: 'A1A,A2A,A3A,A4A,A5A,A6A,A7A,A8A,A9A' \
          (a path is at most 8 digipeaters)"
+    );
+    assert_eq!(
+        refused(r#"neighbor "K2ABC" linux-rose="yes""#),
+        "invalid value for port vhf neighbor: 'yes' (linux-rose is #true or #false)"
     );
 }
 

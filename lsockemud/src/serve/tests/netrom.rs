@@ -498,6 +498,7 @@ fn neighbor_heard(address: &str, port: &str, quality: Option<u8>) -> NeighborSta
             via: Digipeaters::DIRECT,
             mode: None,
             netrom: None,
+            rose: None,
         },
         configured: false,
         heard_in: None,

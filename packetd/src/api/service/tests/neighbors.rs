@@ -21,6 +21,7 @@ pub(super) fn direct(call: &str) -> Neighbor {
         via: Via::DIRECT,
         mode: None,
         netrom: None,
+        rose: None,
     }
 }
 
@@ -74,6 +75,10 @@ async fn a_neighbor_names_a_port_there_is_a_mode_it_offers_and_a_protocol_the_st
             Neighbor { netrom: Some(NeighborSettings::default()), ..direct("W1AW") },
             ErrorReason::ProtocolNotOffered,
         ),
+        (
+            Neighbor { rose: Some(rose::NeighborSettings { linux: true }), ..direct("W1AW") },
+            ErrorReason::ProtocolNotOffered,
+        ),
     ];
     for (neighbor, why) in refusals {
         let refused = station.adds_neighbor(&client, neighbor).await.unwrap_err();
@@ -105,6 +110,17 @@ async fn a_neighbor_a_rose_route_names_is_not_removed() {
     assert_eq!(reason(&refused), ErrorReason::NeighborInUse);
     station.stack.remove_rose(&route).unwrap();
     station.removes_neighbor(&client, "W1AW").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_neighbor_declared_a_linux_rose_node_is_listed_as_one() {
+    let station = station_with(false, true);
+    let client = station.registered().await;
+    let linux = Neighbor { rose: Some(rose::NeighborSettings { linux: true }), ..direct("W1AW") };
+    station.adds_neighbor(&client, linux.clone()).await.unwrap();
+    assert_eq!(station.neighbors(&client).await, [unobserved(linux)]);
+    station.adds_neighbor(&client, direct("W1AW")).await.unwrap();
+    assert_eq!(station.neighbors(&client).await, [unobserved(direct("W1AW"))]);
 }
 
 #[tokio::test]

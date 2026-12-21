@@ -1059,9 +1059,23 @@ pub(super) fn any_neighbor() -> impl Strategy<Value = Neighbor> {
         let quality = quality.and_then(|worth| Quality::new(worth.get()));
         netrom::NeighborSettings { quality, inp3 }
     });
-    (port_name(), any_id(), via(), prop::option::of(mode()), prop::option::of(settings)).prop_map(
-        |(port, address, via, mode, netrom)| Neighbor { port, address, via, mode, netrom },
+    let rose = any::<bool>().prop_map(|linux| rose::NeighborSettings { linux });
+    (
+        port_name(),
+        any_id(),
+        via(),
+        prop::option::of(mode()),
+        prop::option::of(settings),
+        prop::option::of(rose),
     )
+        .prop_map(|(port, address, via, mode, netrom, rose)| Neighbor {
+            port,
+            address,
+            via,
+            mode,
+            netrom,
+            rose,
+        })
 }
 
 pub(super) fn any_neighbor_remove() -> impl Strategy<Value = NeighborRemove> {

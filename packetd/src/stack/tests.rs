@@ -176,3 +176,62 @@ fn a_port_knows_the_path_and_mode_of_the_neighbors_configured_on_it() {
     station.stack.remove_neighbor(vk2aaa()).unwrap();
     assert_eq!(known(), (urf::wire::ax25::Path::DIRECT, default));
 }
+
+fn rose_station() -> Station {
+    let (management_tx, management) = crossbeam_channel::unbounded();
+    let (wire_tx, wire) = crossbeam_channel::unbounded();
+    let mac = Arc::new(port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx));
+    let (tap_tx, tap) = crossbeam_channel::bounded(1024);
+    let switch =
+        switch::Handle::new(Arc::new(BTreeMap::from([(VHF, mac)])), id("NJ7P"), management_tx)
+            .with_taps(switch::Taps { netrom: None, rose: Some(tap_tx) });
+    Station { stack: Stack::new(switch.clone(), None, Some(rose(tap))), switch, wire, management }
+}
+
+fn rose_node() -> Identity {
+    let address = urf::types::rose::Address::parse_str("3100123456").expect("an address");
+    let node = crate::identity::RoseNode { ax25: id("NJ7P-1"), address, coverage: vec![] };
+    Identity { rose: Some(node), ..answering_on_vhf(None) }
+}
+
+fn linux_rose_vk2aaa() -> Neighbor {
+    let rose = Some(urf::wire::rose::NeighborSettings { linux: true });
+    Neighbor { rose, ..Neighbor::direct(vk2aaa()) }
+}
+
+fn link_placed_by_rose(station: &Station) -> Option<station::Id> {
+    match station.management.recv_timeout(Duration::from_secs(5)) {
+        Ok(switch::Command::NewLink(born)) if matches!(born.served, switch::Served::Rose(_)) => {
+            Some(born.key.remote)
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn a_neighbor_declared_a_linux_rose_node_has_its_link_placed_by_running_rose() {
+    let station = rose_station();
+    station.stack.configure(None, rose_node()).expect("configured");
+    station.stack.add_neighbor(linux_rose_vk2aaa()).expect("the node does ROSE");
+    assert_eq!(link_placed_by_rose(&station), Some(id("VK2AAA")));
+    station.stack.shutdown();
+}
+
+#[test]
+fn a_neighbor_declared_a_linux_rose_node_has_its_link_placed_when_rose_starts() {
+    let station = rose_station();
+    station.stack.add_neighbor(linux_rose_vk2aaa()).expect("the node does ROSE");
+    assert_eq!(new_links(&station), 0, "ROSE is not running");
+    station.stack.configure(None, rose_node()).expect("configured");
+    assert_eq!(link_placed_by_rose(&station), Some(id("VK2AAA")));
+    station.stack.shutdown();
+}
+
+#[test]
+fn a_linux_rose_node_is_refused_by_a_node_that_does_no_rose() {
+    let station = station();
+    assert_eq!(
+        station.stack.add_neighbor(linux_rose_vk2aaa()),
+        Err(Refused::NotOffered("this node does no ROSE"))
+    );
+}

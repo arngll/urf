@@ -5,7 +5,7 @@ use urf::types::station::testing::id;
 
 impl Neighbor {
     pub(crate) fn direct(at: Via<port::Num>) -> Self {
-        Self { at, via: Path::DIRECT, mode: None, netrom: None }
+        Self { at, via: Path::DIRECT, mode: None, netrom: None, rose: None }
     }
 }
 
