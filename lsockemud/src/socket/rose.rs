@@ -32,7 +32,7 @@ use crate::socket::{
     Reading, Ringing, Written, done, failed, refuse, replied,
 };
 
-const MOST_DIGIPEATERS: usize = 6;
+const MAX_DIGIPEATERS: usize = 6;
 const QUALIFIED: u8 = 1;
 const DATA: u8 = 0;
 const NO_CIRCUIT: u32 = 0;
@@ -388,7 +388,7 @@ impl Seqpacket {
             Ok(peer) => peer,
             Err(errno) => return refuse(errno),
         };
-        if self.digipeaters() + peer.digipeaters().len() > MOST_DIGIPEATERS {
+        if self.digipeaters() + peer.digipeaters().len() > MAX_DIGIPEATERS {
             return refuse(Errno::INVAL);
         }
         if let Restart::Answered(decision) = self.restart() {

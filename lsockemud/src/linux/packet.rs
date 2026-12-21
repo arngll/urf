@@ -69,7 +69,7 @@ impl Sockaddr {
 }
 
 impl SockaddrPkt {
-    pub(crate) fn heard(device: &config::Name) -> Self {
+    pub(crate) fn received_on(device: &config::Name) -> Self {
         let device = device.as_str().as_bytes().to_vec();
         Self { hardware: libc::ARPHRD_AX25, device, protocol: ETH_P_AX25 }
     }
@@ -89,7 +89,7 @@ impl SockaddrPkt {
 }
 
 impl SockaddrLl {
-    pub(crate) fn heard(index: u32, direction: Direction) -> Self {
+    pub(crate) fn received_on(index: u32, direction: Direction) -> Self {
         let pkttype = match direction {
             Direction::Received => libc::PACKET_HOST,
             Direction::Transmitted => libc::PACKET_OUTGOING,

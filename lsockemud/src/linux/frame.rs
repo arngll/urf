@@ -10,7 +10,7 @@ use urf_protocol::ax25::{
 };
 
 const ADDRESS: usize = 7;
-const MOST_ADDRESSES: usize = 10;
+const MAX_ADDRESSES: usize = 10;
 const FORMAT: u8 = 0x03;
 const SUPERVISORY: u8 = 0x01;
 const UNNUMBERED: u8 = 0x03;
@@ -91,7 +91,7 @@ fn poll_final_bit(set: bool) -> u8 {
 fn addresses(octets: &[u8]) -> Result<(Vec<WireId>, &[u8]), Errno> {
     let mut read = Vec::new();
     let (subfields, _) = octets.as_chunks::<ADDRESS>();
-    for subfield in subfields.iter().take(MOST_ADDRESSES) {
+    for subfield in subfields.iter().take(MAX_ADDRESSES) {
         let parsed = WireId::parser::<DecodeError>(&mut Input::new(&subfield[..]));
         let (wire, last) = parsed.map_err(|_| Errno::INVAL)?;
         read.push(wire);

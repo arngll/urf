@@ -199,10 +199,10 @@ impl SocketLength {
 }
 
 impl Backlog {
-    const MOST: Bounded<0, SOMAXCONN> = Bounded::new(SOMAXCONN).unwrap();
+    const MAX: Bounded<0, SOMAXCONN> = Bounded::new(SOMAXCONN).unwrap();
 
     pub(crate) fn new(given: i32) -> Self {
-        Self(Bounded::new(given.cast_unsigned()).unwrap_or(Self::MOST))
+        Self(Bounded::new(given.cast_unsigned()).unwrap_or(Self::MAX))
     }
 
     pub(crate) fn queue(self, waiting: u32) -> Queue {

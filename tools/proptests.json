@@ -48,7 +48,7 @@
     "decode_only": "a route structure comes from the program's ioctl and lsockemud never writes one",
     "never_panics": "lsockemud::bin/lsockemud linux::ax25::tests::any_argument_is_a_request_of_the_superusers_or_einval"
   },
-  "lsockemud/src/linux/ax25.rs::Given<'a>": {
+  "lsockemud/src/linux/ax25.rs::SockaddrOctets<'a>": {
     "covered_by": "lsockemud/src/linux/ax25.rs::Sockaddr"
   },
   "lsockemud/src/linux/ax25.rs::Info": {

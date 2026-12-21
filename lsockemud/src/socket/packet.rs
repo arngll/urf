@@ -162,8 +162,10 @@ impl Packet {
             Monitored::Arngll(_) => return None,
         };
         let address = match self.kind {
-            Type::Packet => SockaddrPkt::heard(&device.name).write(),
-            Type::Raw | Type::Dgram => SockaddrLl::heard(device.index.get(), direction).write(),
+            Type::Packet => SockaddrPkt::received_on(&device.name).write(),
+            Type::Raw | Type::Dgram => {
+                SockaddrLl::received_on(device.index.get(), direction).write()
+            }
         };
         Some(Delivery { frame: packet::carried(&octets), address })
     }

@@ -52,10 +52,10 @@ pub(crate) struct User {
 pub(crate) struct Name(String);
 
 impl Name {
-    const MOST: usize = 15;
+    const MAX_LEN: usize = 15;
 
     pub(crate) fn new(name: &str) -> Option<Self> {
-        let fits = (1..=Self::MOST).contains(&name.len());
+        let fits = (1..=Self::MAX_LEN).contains(&name.len());
         let plain = !name.chars().any(|c| matches!(c, '/' | ':') || c.is_whitespace());
         let dots = matches!(name, "." | "..");
         (fits && plain && !dots).then(|| Self(name.to_owned()))
@@ -197,13 +197,13 @@ fn id(block: &KdlDocument) -> Result<station::Id, Error> {
 }
 
 impl User {
-    const MOST: i128 = u32::MAX as i128 - 1;
+    const MAX_UID: i128 = u32::MAX as i128 - 1;
 
     fn parse(node: &KdlNode) -> Result<Self, Invalid> {
         let (Some(uid), Some(address)) = (node.get(0), node.get(1)) else {
             return Err(invalid("user", "", "expected a user id and an address"));
         };
-        let uid: u32 = ranged("user", integer_of("user", uid)?, 0, Self::MOST)?;
+        let uid: u32 = ranged("user", integer_of("user", uid)?, 0, Self::MAX_UID)?;
         let address = string_of("user", address)?;
         let id = station::Id::try_from(address.as_str())
             .map_err(|why| invalid("user", &address, why.to_string()))?;

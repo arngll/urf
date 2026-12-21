@@ -83,7 +83,7 @@ fn a_sockaddr_is_written_as_af_packet_and_the_name_ended_within_fourteen_octets(
 #[test]
 fn a_sockaddr_pkt_heard_is_ax25s_hardware_type_the_interfaces_name_and_eth_p_ax25() {
     let expected = [&ARPHRD_AX25[..], &padded::<14>(b"ax0"), &ETH_P_AX25_WRITTEN].concat();
-    assert_eq!(SockaddrPkt::heard(&name("ax0")).write().to_vec(), expected);
+    assert_eq!(SockaddrPkt::received_on(&name("ax0")).write().to_vec(), expected);
 }
 
 #[test]
@@ -109,11 +109,14 @@ fn a_sockaddr_ll_heard_is_eth_p_ax25_the_index_ax25_and_host_or_outgoing_with_no
     let received =
         [&AF_PACKET[..], &ETH_P_AX25_WRITTEN, &AX1_INDEX, &ARPHRD_AX25, &[0x00, 0x00], &[0; 8]]
             .concat();
-    assert_eq!(SockaddrLl::heard(0x4158_0003, Direction::Received).write().to_vec(), received);
+    assert_eq!(
+        SockaddrLl::received_on(0x4158_0003, Direction::Received).write().to_vec(),
+        received
+    );
     let sent =
         [&AF_PACKET[..], &ETH_P_AX25_WRITTEN, &AX0_INDEX, &ARPHRD_AX25, &[0x04, 0x00], &[0; 8]]
             .concat();
-    assert_eq!(SockaddrLl::heard(0x4158_0000, Direction::Transmitted).write().to_vec(), sent);
+    assert_eq!(SockaddrLl::received_on(0x4158_0000, Direction::Transmitted).write().to_vec(), sent);
 }
 
 #[test]

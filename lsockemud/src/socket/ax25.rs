@@ -17,8 +17,8 @@ use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::ax25::{
     self, Action, Admin, AdminName, Backoff, CircuitOption, CircuitOptionName, CircuitOptions,
-    Control, DataLink, Device, Given, Iamdigi, Info, InfoForm, Ioctl, IpMode, Pidincl, Room,
-    SOL_AX25, Slot, Sockaddr, SocketOption, SocketOptionName, SockoptName,
+    Control, DataLink, Device, Iamdigi, Info, InfoForm, Ioctl, IpMode, Pidincl, Room, SOL_AX25,
+    Slot, Sockaddr, SockaddrOctets, SocketOption, SocketOptionName, SockoptName,
 };
 use crate::linux::proc::{Ax25Socket, NeighborNumbers};
 use crate::linux::{self, AX25_MTU, Backlog, Queue, SocketLength};
@@ -403,7 +403,7 @@ impl Seqpacket {
     }
 
     fn connect(&mut self, octets: &[u8], mode: Mode) -> Decision<Self> {
-        let given = match Given::read(octets) {
+        let given = match SockaddrOctets::read(octets) {
             Ok(given) => given,
             Err(errno) => return refuse(errno),
         };

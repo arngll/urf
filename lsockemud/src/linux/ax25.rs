@@ -46,7 +46,7 @@ const INT: usize = size_of::<libc::c_int>();
 const DEVICE_NAME: usize = libc::IFNAMSIZ - 1;
 const WINDOW_MOD8: u32 = 7;
 const WINDOW_MOD128: u32 = 63;
-const PACLEN_LEAST: u32 = 16;
+const PACLEN_MIN: u32 = 16;
 
 const SIOCPROTOPRIVATE: u64 = 0x89e0;
 const SIOCAX25GETUID: u64 = SIOCPROTOPRIVATE;
@@ -118,7 +118,7 @@ pub(crate) struct Sockaddr {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Given<'a> {
+pub(crate) struct SockaddrOctets<'a> {
     octets: &'a [u8],
 }
 
@@ -131,7 +131,7 @@ impl Slot {
     }
 }
 
-impl<'a> Given<'a> {
+impl<'a> SockaddrOctets<'a> {
     pub(crate) fn read(octets: &'a [u8]) -> Result<Self, Errno> {
         let length = octets.len();
         if length != SOCKADDR && !(OLD_FULL..=FULL).contains(&length) {
@@ -222,7 +222,7 @@ impl Sockaddr {
     }
 
     pub(crate) fn read(octets: &[u8]) -> Result<Self, Errno> {
-        Given::read(octets)?.sockaddr()
+        SockaddrOctets::read(octets)?.sockaddr()
     }
 
     pub(crate) fn write(&self) -> [u8; FULL] {
@@ -233,24 +233,24 @@ impl Sockaddr {
             }
             octets
         });
-        full(AF_AX25, ax25_address(self.address), digipeaters)
+        full_sockaddr(AF_AX25, ax25_address(self.address), digipeaters)
     }
 }
 
 pub(crate) fn unbound_name(port: Slot) -> [u8; FULL] {
-    full(AF_AX25, [0; ADDRESS], [port.octets()].into_iter())
+    full_sockaddr(AF_AX25, [0; ADDRESS], [port.octets()].into_iter())
 }
 
-pub(crate) fn heard(source: station::Id, command: bool, via: &[Hop]) -> [u8; FULL] {
+pub(crate) fn datagram_source(source: station::Id, command: bool, via: &[Hop]) -> [u8; FULL] {
     let source = WireId::new(source, !command).encode(via.is_empty());
     let digipeaters = via
         .iter()
         .enumerate()
         .map(|(at, hop)| WireId::new(hop.id, hop.repeated).encode(at + 1 == via.len()));
-    full(AF_AX25, source, digipeaters)
+    full_sockaddr(AF_AX25, source, digipeaters)
 }
 
-pub(crate) fn full(
+pub(crate) fn full_sockaddr(
     family: u16,
     call: [u8; ADDRESS],
     digipeaters: impl ExactSizeIterator<Item = [u8; ADDRESS]>,
@@ -548,11 +548,11 @@ impl SocketOption {
 
 impl Window {
     fn new(int: u32, version: Version) -> Option<Self> {
-        let most = match version {
+        let max = match version {
             Version::V2_0 => WINDOW_MOD8,
             Version::V2_2 => WINDOW_MOD128,
         };
-        if int > most {
+        if int > max {
             return None;
         }
         Bounded::new(int).map(Self)
@@ -561,7 +561,7 @@ impl Window {
 
 impl Paclen {
     fn new(int: u32) -> Option<Self> {
-        if int < PACLEN_LEAST {
+        if int < PACLEN_MIN {
             return None;
         }
         Bounded::new(int).map(Self)

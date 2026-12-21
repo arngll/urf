@@ -569,14 +569,14 @@ fn the_address_heard_beside_a_command_is_its_source_and_digipeaters_with_their_b
     let kz2x_1_repeated = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0xe2];
     let kz2x_7_last = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x6f];
     let expected = full(N0CALL_WRITTEN, 2, &[kz2x_1_repeated, kz2x_7_last]);
-    assert_eq!(heard(id("N0CALL"), true, &via).to_vec(), expected);
+    assert_eq!(datagram_source(id("N0CALL"), true, &via).to_vec(), expected);
 }
 
 #[test]
 fn the_address_heard_beside_a_response_with_no_digipeaters_ends_at_its_source() {
     let n0call_response_last = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0xe1];
     let expected = full(n0call_response_last, 0, &[]);
-    assert_eq!(heard(id("N0CALL"), false, &[]).to_vec(), expected);
+    assert_eq!(datagram_source(id("N0CALL"), false, &[]).to_vec(), expected);
 }
 
 fn any_hop() -> impl Strategy<Value = Hop> {
@@ -595,7 +595,7 @@ proptest! {
         let digipeaters = via.iter().map(|hop| Slot::Address(hop.id)).collect();
         let repeated = via.iter().rposition(|hop| hop.repeated).map_or(0, |last| last + 1);
         let expected = Sockaddr { address: source, digipeaters, repeated };
-        prop_assert_eq!(Sockaddr::read(&heard(source, command, &via)), Ok(expected));
+        prop_assert_eq!(Sockaddr::read(&datagram_source(source, command, &via)), Ok(expected));
     }
 }
 

@@ -25,7 +25,7 @@ const DIGIPEATERS: usize = 20;
 const SOCKADDR: usize = 28;
 const FULL: usize = 64;
 const SHORT_DIGIS: i32 = 1;
-const MOST_DIGIS: u32 = 6;
+const ROSE_MAX_DIGIS: u32 = 6;
 
 const ROSE_DEFER: i32 = 1;
 const ROSE_T1: i32 = 2;
@@ -236,7 +236,7 @@ fn count(octets: &[u8]) -> Result<usize, Errno> {
         return Err(Errno::INVAL);
     }
     let ndigis = ndigis.cast_unsigned();
-    if ndigis > MOST_DIGIS {
+    if ndigis > ROSE_MAX_DIGIS {
         return Err(Errno::INVAL);
     }
     Ok(ndigis as usize)

@@ -13,7 +13,9 @@ use super::{
 };
 use crate::config;
 use crate::interfaces::Interfaces;
-use crate::linux::ax25::{self, Control, DataLink, FULL, Given, Info, Ioctl, Pidincl, Sockaddr};
+use crate::linux::ax25::{
+    self, Control, DataLink, FULL, Info, Ioctl, Pidincl, Sockaddr, SockaddrOctets,
+};
 use crate::linux::frame;
 use crate::names::Take;
 use crate::pair::Cookie;
@@ -133,7 +135,7 @@ impl Datagram {
         if self.kind == Type::Dgram && !mine(packet, interfaces) {
             return None;
         }
-        let address = ax25::heard(packet.source, packet.command, &packet.via);
+        let address = ax25::datagram_source(packet.source, packet.command, &packet.via);
         Some(Delivery { datagram: self.received(packet), address })
     }
 
@@ -186,7 +188,7 @@ impl Datagram {
     }
 
     fn connect(&mut self, octets: &[u8]) -> Result<(), Errno> {
-        let given = Given::read(octets)?;
+        let given = SockaddrOctets::read(octets)?;
         if let Link::Bound { state, .. } = &mut self.block.link {
             *state = None;
         }

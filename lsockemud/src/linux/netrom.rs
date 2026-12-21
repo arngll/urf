@@ -154,8 +154,10 @@ impl Sockaddr {
     pub(crate) fn write(&self) -> Vec<u8> {
         let call = ax25_address(self.call);
         match self.digipeater {
-            Some(node) => ax25::full(AF_NETROM, call, [ax25_address(node)].into_iter()).to_vec(),
-            None => ax25::full(AF_NETROM, call, [].into_iter())[..SOCKADDR].to_vec(),
+            Some(node) => {
+                ax25::full_sockaddr(AF_NETROM, call, [ax25_address(node)].into_iter()).to_vec()
+            }
+            None => ax25::full_sockaddr(AF_NETROM, call, [].into_iter())[..SOCKADDR].to_vec(),
         }
     }
 }
