@@ -92,12 +92,7 @@ impl Datagram {
                 self.block.setsockopt(level, name, &value, interfaces).map(|_| Vec::new())
             }
             Call::GetSockOpt { level, name, length } => self.getsockopt(level, name, length),
-            Call::Ioctl { request, argument } => match Ioctl::read(request, &argument) {
-                Ok(Ioctl::Info(form)) => Ok(self.block.info(DataLink::Disconnected, form)),
-                Ok(Ioctl::Uid(id)) => return Decision::Uid(id),
-                Ok(Ioctl::ChangeAssociations) => Err(Errno::PERM),
-                Err(errno) => Err(errno),
-            },
+            Call::Ioctl { request, argument } => return self.ioctl(request, &argument),
             Call::Listen { .. } | Call::Shutdown { .. } => Err(Errno::OPNOTSUPP),
             Call::Filled { .. } => Err(Errno::INVAL),
         };
@@ -144,6 +139,16 @@ impl Datagram {
             Ok(hold) => Decision::Hold(hold),
             Err(errno) => Decision::Reply(failed(errno)),
         }
+    }
+
+    fn ioctl(&self, request: u64, argument: &[u8]) -> Decision {
+        let answered = match Ioctl::read(request, argument) {
+            Ok(Ioctl::Info(form)) => Ok(self.block.info(DataLink::Disconnected, form)),
+            Ok(Ioctl::Uid(id)) => return Decision::Uid(id),
+            Ok(Ioctl::ChangeAssociations) => Err(Errno::PERM),
+            Err(errno) => Err(errno),
+        };
+        Decision::Reply(replied(answered))
     }
 
     fn received(&self, packet: &Received) -> Bytes {
