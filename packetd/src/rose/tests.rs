@@ -302,9 +302,30 @@ impl Neighbored {
     fn call_held_with(
         params: protocol::rose::state::Params,
     ) -> (Self, crate::served::Held<urf::wire::rose::Setting>) {
-        let (setup, switch, tap) = setup_at(HERE);
-        let setup = super::Setup { params, ..setup };
-        let (_listener, calls) = switch.listeners().open(
+        let (setup, _switch, tap) = setup_at(HERE);
+        Self::call_held_by(super::Setup { params, ..setup }, tap)
+    }
+
+    fn call_held_through_vk2dot_with(
+        options: &[Workaround],
+    ) -> (Self, crate::served::Held<urf::wire::rose::Setting>) {
+        let (switch, _mgmt_rx) = switch_on_port_1();
+        let vk2dot = crate::port::Neighbor {
+            via: urf::wire::ax25::Path::DIRECT,
+            mode: None,
+            options: options.iter().copied().collect(),
+        };
+        let mac = switch.mac(crate::port::num(1)).expect("port 1");
+        mac.neighbors_are(std::collections::BTreeMap::from([(id("VK2DOT"), vk2dot)]));
+        let (setup, _, tap) = setup_at(HERE);
+        Self::call_held_by(super::Setup { switch, ..setup }, tap)
+    }
+
+    fn call_held_by(
+        setup: super::Setup,
+        tap: crossbeam_channel::Sender<crate::switch::Tapped>,
+    ) -> (Self, crate::served::Held<urf::wire::rose::Setting>) {
+        let (_listener, calls) = setup.switch.listeners().open(
             crate::listener::Kind::Rose,
             crate::listener::Address::Rose { address: address(HERE), ax25: Some(id("NJ7P-3")) },
             crate::listener::Ports::Every,
@@ -3129,4 +3150,40 @@ fn a_diagnostic_packet_that_arrives_gets_no_answer() {
     let (mut rose, _l, r) = switching();
     r.sends_octets(&mut rose, &[0x10, 0x00, 0xF1, 0x26, 0x10]);
     assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+}
+
+fn answered_through_vk2dot_with(options: &[Workaround]) -> (Neighbored, crate::session::Session) {
+    let (neighbored, held) = Neighbored::call_held_through_vk2dot_with(options);
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let session = runtime.block_on(held.accept(urf::wire::Settings::default())).expect("accepted");
+    assert_eq!(neighbored.vk2dot.next_heard(), on(lci(1), PacketBody::CallAccepted));
+    (neighbored, session)
+}
+
+#[test]
+fn a_call_held_and_answered_through_a_neighbor_with_long_data_packets_takes_a_long_data_packet() {
+    let (neighbored, session) = answered_through_vk2dot_with(&[Workaround::LongDataPackets]);
+    let (mut reader, _writer) = session.split();
+    let zero = urf_protocol::seq::Seq::zero(urf_protocol::seq::Mod8);
+    let data = bytes::Bytes::from(vec![0x55; 703]);
+    neighbored.vk2dot_sends(PacketBody::Data { ns: zero, nr: zero, q: false, more: false, data });
+    let delivered = testkit::polled(HEARD_WITHIN, || {
+        let received = reader.try_recv().ok().flatten();
+        received.filter(|received| !matches!(received, crate::session::Received::Connected(_)))
+    });
+    assert_eq!(delivered, Some(data_received(bytes::Bytes::from(vec![0x55; 703]))));
+    neighbored.stop();
+}
+
+#[test]
+fn a_call_held_and_answered_through_a_neighbor_with_message_per_packet_sends_one_data_packet() {
+    let (neighbored, session) = answered_through_vk2dot_with(&[Workaround::MessagePerPacket]);
+    let (_reader, writer) = session.split();
+    let message = bytes::Bytes::from(vec![b'w'; 600]);
+    writer.send(urf_protocol::ax25::Pid::NoLayer3, message.clone()).unwrap();
+    let PacketBody::Data { more, data, .. } = neighbored.vk2dot.next_heard().body else {
+        panic!("a DATA packet");
+    };
+    assert_eq!((data, more), (message, false));
+    neighbored.stop();
 }
