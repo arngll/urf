@@ -9,7 +9,9 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <time.h>
 #include <sys/ioctl.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
 
@@ -405,6 +407,63 @@ static int ax25_connected(void)
 
 	connect_n0call(fd);
 	return fd;
+}
+
+static volatile pid_t reader;
+
+static void *blocked_in_read(void *socket)
+{
+	char line[LINE];
+
+	reader = gettid();
+	return read(*(int *)socket, line, sizeof line) < 0 ? NULL : socket;
+}
+
+static int in_read(pid_t thread)
+{
+	char path[64], syscall_line[64] = "";
+	FILE *state;
+
+	snprintf(path, sizeof path, "/proc/self/task/%d/syscall", (int)thread);
+	state = fopen(path, "r");
+	if (state == NULL)
+		return 0;
+	if (fgets(syscall_line, sizeof syscall_line, state) == NULL)
+		syscall_line[0] = '\0';
+	fclose(state);
+	return atol(syscall_line) == SYS_read;
+}
+
+static void cancelled_in_read(int fd)
+{
+	pthread_t thread;
+	void *result = NULL;
+	const struct timespec pause = { 0, 1000000 };
+
+	alarm(10);
+	pthread_create(&thread, NULL, blocked_in_read, &fd);
+	while (reader == 0 || !in_read(reader))
+		nanosleep(&pause, NULL);
+	pthread_cancel(thread);
+	CALL("pthread_join", pthread_join(thread, &result));
+	printf("  cancelled: %d\n", result == PTHREAD_CANCELED);
+}
+
+static void cancelled_on_a_pipe(void)
+{
+	int ends[2];
+
+	if (pipe(ends) < 0)
+		return;
+	cancelled_in_read(ends[0]);
+}
+
+static void cancelled_on_a_socket(void)
+{
+	int fd = ax25_connected();
+
+	cancelled_in_read(fd);
+	CALL("close", close(fd));
 }
 
 static void lsockemud_stopped(void)
@@ -889,6 +948,10 @@ int main(int argc, char **argv)
 		read_until_ended(atoi(argv[2]));
 	else if (argc == 2 && strcmp(argv[1], "lsockemud-stopped") == 0)
 		lsockemud_stopped();
+	else if (argc == 2 && strcmp(argv[1], "cancelled-on-a-pipe") == 0)
+		cancelled_on_a_pipe();
+	else if (argc == 2 && strcmp(argv[1], "cancelled-on-a-socket") == 0)
+		cancelled_on_a_socket();
 	else if (argc == 2 && strcmp(argv[1], "waiting") == 0)
 		read_while_waiting(ax25_connected());
 	else if (argc == 2 && strcmp(argv[1], "readable") == 0)

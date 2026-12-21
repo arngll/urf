@@ -527,6 +527,61 @@ fn a_circuit_the_far_end_resets_is_econnreset_once_to_a_read_already_waiting() {
     assert_eq!(ended_while_waiting(reset), waited("ECONNRESET"));
 }
 
+const CANCELLED: &str = "pthread_join: 0 EDOM\n\
+                         \x20 cancelled: 1\n";
+
+fn cancelled_on_a_pipe(linking: Linking) -> String {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("lsockemud.sock");
+    let program = Program::build("calls.c", linking);
+    program.start(&missing, &[Path::new("cancelled-on-a-pipe")]).output()
+}
+
+#[test]
+fn a_thread_blocked_in_read_on_a_pipe_is_cancelled_by_pthread_cancel() {
+    assert_eq!(cancelled_on_a_pipe(Linking::Linked), CANCELLED);
+}
+
+#[test]
+fn a_thread_blocked_in_read_on_a_pipe_preloaded_is_cancelled_by_pthread_cancel() {
+    assert_eq!(cancelled_on_a_pipe(Linking::Preloaded), CANCELLED);
+}
+
+#[test]
+fn a_thread_blocked_in_read_on_a_pipe_linked_statically_is_cancelled_by_pthread_cancel() {
+    assert_eq!(cancelled_on_a_pipe(Linking::Static), CANCELLED);
+}
+
+fn cancelled_on_a_socket(linking: Linking) -> String {
+    let station = Station::start(Some(established()));
+    station.run(linking, &[Path::new("cancelled-on-a-socket")]).output()
+}
+
+fn connected_then_cancelled() -> String {
+    format!(
+        "socket: descriptor EDOM\n\
+         bind: 0 EDOM\n\
+         connect: 0 EDOM\n\
+         {CANCELLED}\
+         close: 0 EDOM\n"
+    )
+}
+
+#[test]
+fn a_thread_blocked_in_read_on_a_connected_socket_is_cancelled_by_pthread_cancel() {
+    assert_eq!(cancelled_on_a_socket(Linking::Linked), connected_then_cancelled());
+}
+
+#[test]
+fn a_thread_blocked_in_read_on_a_connected_socket_preloaded_is_cancelled() {
+    assert_eq!(cancelled_on_a_socket(Linking::Preloaded), connected_then_cancelled());
+}
+
+#[test]
+fn a_thread_blocked_in_read_on_a_connected_socket_linked_statically_is_cancelled() {
+    assert_eq!(cancelled_on_a_socket(Linking::Static), connected_then_cancelled());
+}
+
 const ROUNDS: usize = 50;
 
 #[test]
