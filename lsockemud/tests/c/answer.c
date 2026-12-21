@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: ISC */
 
 #include <netax25/ax25.h>
+#include <netrose/rose.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,11 +10,56 @@
 
 #include "programs.h"
 
+static void rose_address_of(const char *label, const struct full_sockaddr_rose *address,
+    socklen_t length)
+{
+	const unsigned char *digits = (const unsigned char *)address->srose_addr.rose_addr;
+
+	printf("%s: ", label);
+	callsign(&address->srose_call);
+	printf(" at ");
+	for (int i = 0; i < 5; i++)
+		printf("%02x", digits[i]);
+	for (unsigned i = 0; i < address->srose_ndigis && i < ROSE_MAX_DIGIS; i++) {
+		printf(" via ");
+		callsign(&address->srose_digis[i]);
+	}
+	printf(" (%u octets)\n", (unsigned)length);
+}
+
+static int ax25_listener(int netrom)
+{
+	struct full_sockaddr_ax25 local = { .fsa_ax25 = { .sax25_family = netrom ? AF_NETROM : AF_AX25 } };
+	int fd;
+
+	encode(&local.fsa_ax25.sax25_call, "KZ2X", netrom ? 2 : 1);
+	fd = checked("socket", socket(local.fsa_ax25.sax25_family, SOCK_SEQPACKET, 0));
+	checked("bind", bind(fd, (const struct sockaddr *)&local, sizeof local));
+	return fd;
+}
+
+static int rose_listener(void)
+{
+	struct sockaddr_rose local = {
+		.srose_family = AF_ROSE,
+		.srose_addr = { { 0x31, 0x00, 0x12, 0x34, 0x56 } },
+	};
+	int fd;
+
+	encode(&local.srose_call, "KZ2X", 7);
+	fd = checked("socket", socket(AF_ROSE, SOCK_SEQPACKET, 0));
+	checked("bind", bind(fd, (const struct sockaddr *)&local, sizeof local));
+	return fd;
+}
+
 int main(int argc, char **argv)
 {
-	int netrom = argc == 2 && strcmp(argv[1], "netrom") == 0;
-	struct full_sockaddr_ax25 local = { .fsa_ax25 = { .sax25_family = netrom ? AF_NETROM : AF_AX25 } };
-	struct full_sockaddr_ax25 caller;
+	const char *family = argc == 2 ? argv[1] : "ax25";
+	int rose = strcmp(family, "rose") == 0;
+	union {
+		struct full_sockaddr_ax25 ax25;
+		struct full_sockaddr_rose rose;
+	} caller;
 	socklen_t length = sizeof caller;
 	static const char greeting[] = "hello from the near station\r";
 	char line[256];
@@ -22,14 +68,15 @@ int main(int argc, char **argv)
 	int call;
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
-	encode(&local.fsa_ax25.sax25_call, "KZ2X", netrom ? 2 : 1);
-	fd = checked("socket", socket(local.fsa_ax25.sax25_family, SOCK_SEQPACKET, 0));
-	checked("bind", bind(fd, (const struct sockaddr *)&local, sizeof local));
+	fd = rose ? rose_listener() : ax25_listener(strcmp(family, "netrom") == 0);
 	checked("listen", listen(fd, 1));
 	printf("listening\n");
 	memset(&caller, 0, sizeof caller);
 	call = checked("accept", accept(fd, (struct sockaddr *)&caller, &length));
-	address_of("caller", &caller, length);
+	if (rose)
+		rose_address_of("caller", &caller.rose, length);
+	else
+		address_of("caller", &caller.ax25, length);
 	checked("write", write(call, greeting, sizeof greeting - 1));
 	got = checked("read", read(call, line, sizeof line - 1));
 	line[got] = '\0';

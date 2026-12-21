@@ -19,8 +19,8 @@ use urf::packet::{Arrival, Calls, Circuit, Closed, Endpoint, Handle, NotConnecte
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::{port, station};
-use urf::wire::calls::{Ax25, Bind, Cause, Netrom as NetromCalls};
-use urf::wire::{Settings, ax25, netrom};
+use urf::wire::calls::{Ax25, Bind, Cause, Netrom as NetromCalls, Rose as RoseCalls};
+use urf::wire::{Settings, ax25, netrom, rose};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
@@ -33,6 +33,15 @@ const AXPORTS: &str = "vhf KZ2X-1 1200 255 2 VHF\n\
                        uhf KZ2X-5 9600 255 7 UHF\n";
 
 const NRPORTS: &str = "netrom KZ2X-2 KZNODE 236 NET/ROM\n";
+
+const ROSE_INTERFACE: &str = r#"interface "rose0" { rose { address "3100123456"; }; }
+"#;
+
+const RSPORTS: &str = "rose 3100123456 ROSE\n";
+
+pub const NEAR_X121: &str = "3100123456";
+pub const FAR_X121: &str = "3100765432";
+pub const ROSE_USER: &str = "KZ2X-7";
 
 pub const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -48,20 +57,38 @@ pub struct Lsockemud {
 
 impl Lsockemud {
     pub fn start() -> Self {
-        let started = Self::start_as(|station| station);
-        match std::fs::remove_file(started.libax25.join("etc/ax25/nrports")) {
-            Err(why) if why.kind() != std::io::ErrorKind::NotFound => panic!("nrports: {why}"),
-            _ => started,
-        }
-    }
-
-    pub fn node() -> Self {
-        let started = Self::start_as(|station| station.block(&Netrom::every(1).kdl()));
-        std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
+        let started = Self::start_as(|station| station, "");
+        started.without("nrports");
+        started.without("rsports");
         started
     }
 
-    fn start_as(configured: impl FnOnce(Station) -> Station) -> Self {
+    pub fn node() -> Self {
+        let started = Self::start_as(|station| station.block(&Netrom::every(1).kdl()), "");
+        std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
+        started.without("rsports");
+        started
+    }
+
+    pub fn rose() -> Self {
+        let user = format!("user {} \"{ROSE_USER}\"\n", rustix::process::getuid().as_raw());
+        let started = Self::start_as(
+            |station| rose_node(station, NEAR_X121, "KZ2Y", FAR_X121),
+            &format!("{ROSE_INTERFACE}{user}"),
+        );
+        std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
+        std::fs::write(started.libax25.join("etc/ax25/rsports"), RSPORTS).unwrap();
+        started
+    }
+
+    fn without(&self, ports: &str) {
+        match std::fs::remove_file(self.libax25.join("etc/ax25").join(ports)) {
+            Err(why) if why.kind() != std::io::ErrorKind::NotFound => panic!("{ports}: {why}"),
+            _ => {}
+        }
+    }
+
+    fn start_as(configured: impl FnOnce(Station) -> Station, more: &str) -> Self {
         let libax25 = env_path("LIBAX25_PREFIX");
         let bins = Bins::from_env();
         let dir = log_dir();
@@ -72,7 +99,7 @@ impl Lsockemud {
 
         let socket = socket_at(&dir, "lsockemud.sock");
         let config = format!(
-            "daemon {{ address url \"{}\"; }}\nsocket \"{}\"\n{INTERFACES}",
+            "daemon {{ address url \"{}\"; }}\nsocket \"{}\"\n{INTERFACES}{more}",
             packetd.sessions.url(),
             socket.display()
         );
@@ -195,6 +222,32 @@ impl Caller<NetromCalls> {
 
     pub fn called(&self) -> netrom::Address {
         self.circuit.established().remote
+    }
+}
+
+impl Caller<RoseCalls> {
+    pub async fn rose(far: &Packetd, user: &str, to: &str, called: &str) -> Self {
+        let client = client(&far.sessions.url()).await;
+        let dial = rose::Dial {
+            destination: x121(to),
+            called: Some(id(called)),
+            via: rose::Path::DIRECT,
+            options: Settings::default(),
+            user_data: rose::UserData::default(),
+        };
+        let circuit = timeout(PATIENCE, client.call_rose(id(user), dial))
+            .await
+            .expect("the call is answered in time")
+            .unwrap_or_else(|why| panic!("{user} calls {called} at {to}: {why}"));
+        Self { _client: client, circuit }
+    }
+
+    pub fn called(&self) -> rose::Station {
+        self.circuit.established().remote
+    }
+
+    pub fn lci(&self) -> u32 {
+        self.circuit.established().lci
     }
 }
 
@@ -328,6 +381,17 @@ pub fn far_node(near: &Lsockemud) -> Packetd {
     Packetd::start(&near.bins, &near.dir, "kz2y", &station)
 }
 
+pub fn far_rose_node(near: &Lsockemud) -> Packetd {
+    let station = rose_node(Station::new("KZ2Y", &near.ether.at), FAR_X121, "KZ2X", NEAR_X121)
+        .port("vhf", "2m");
+    Packetd::start(&near.bins, &near.dir, "kz2y", &station)
+}
+
+fn rose_node(station: Station, address: &str, neighbor: &str, reached: &str) -> Station {
+    let route = format!("route \"{reached}\" via=\"{neighbor}\" port=\"vhf\"");
+    station.block("rose {\n    max-calls 50\n}\n").rose(address, &route)
+}
+
 pub async fn learned(at: &Packetd, node: &str) {
     let client = client(&at.sessions.url()).await;
     let node = id(node);
@@ -350,6 +414,19 @@ pub async fn converse_over_netrom(
         Echoed { caller: caller.remote, heard }
     });
     talk(near, &["-r", "-S", "netrom", called], echoed).await
+}
+
+pub async fn converse_over_rose(
+    near: &Lsockemud,
+    echo: Listener<RoseCalls>,
+    called: &str,
+    address: &str,
+) -> Conversation<rose::Station> {
+    let echoed = tokio::spawn(async move {
+        let Echoed { caller, heard } = echo.echo().await;
+        Echoed { caller: caller.remote, heard }
+    });
+    talk(near, &["-r", "-S", "rose", called, address], echoed).await
 }
 
 async fn talk<C>(
@@ -423,6 +500,20 @@ impl Listener<NetromCalls> {
         let endpoint = client.bind::<NetromCalls>(bind).await.unwrap();
         Self { _client: client, endpoint }
     }
+}
+
+impl Listener<RoseCalls> {
+    pub async fn rose(sessions: &str, callsign: &str, address: &str) -> Self {
+        let client = client(sessions).await;
+        let name = rose::Name::new(rose::Station { address: x121(address), ax25: id(callsign) });
+        let bind = Bind { name, backlog: None, answer_time: None };
+        let endpoint = client.bind::<RoseCalls>(bind).await.unwrap();
+        Self { _client: client, endpoint }
+    }
+}
+
+pub fn x121(address: &str) -> urf::types::rose::Address {
+    urf::types::rose::Address::parse_str(address).unwrap()
 }
 
 impl<P: Calls> Listener<P> {

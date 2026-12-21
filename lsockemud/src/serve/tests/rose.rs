@@ -2,9 +2,10 @@
 
 use bytes::Bytes;
 use urf::types::rose::Address;
+use urf::wire::Bounded;
 use urf::wire::ax25::NeighborLinked;
-use urf::wire::rose::{Caller, Cause, Cleared, Established, Node, Path, Station, UserData};
-use urf::wire::station::Identity;
+use urf::wire::rose::{Caller, Cause, Cleared, Established, Node, Path, Route, Station, UserData};
+use urf::wire::station::{Identity, Neighbor, NeighborStatus, Routes};
 
 use super::*;
 
@@ -542,4 +543,103 @@ async fn proc_net_rose_is_served_while_packetd_is_out_of_reach() {
     let lsockemud = without_packetd().await;
     let header = "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n";
     assert_eq!(lsockemud.file(b"/proc/net/rose").await, header);
+}
+
+fn rose_route(prefix: &str, digits: u32, neighbor: &str, on: &str) -> Route {
+    Route {
+        prefix: Address::parse_str(prefix).unwrap(),
+        digits: Bounded::new(digits).unwrap(),
+        neighbor: id(neighbor),
+        port: port::Name::parse(on).unwrap(),
+    }
+}
+
+fn rose_routes() -> Routes {
+    Routes {
+        destinations: Vec::new(),
+        rose: vec![
+            rose_route("3100765432", 10, "KZ2Y", "vhf"),
+            rose_route("3100765432", 10, "N0CALL", "vhf"),
+            rose_route("3100000000", 4, "N0CALL", "hf"),
+        ],
+        loopback: Vec::new(),
+    }
+}
+
+fn rose_neighbor_heard(address: &str, port: &str, via: &[&str]) -> NeighborStatus {
+    NeighborStatus {
+        neighbor: Neighbor {
+            port: port::Name::parse(port).unwrap(),
+            address: id(address),
+            via: Digipeaters::new(via.iter().map(|hop| id(hop)).collect()).unwrap(),
+            mode: None,
+            netrom: None,
+        },
+        configured: true,
+        heard_in: None,
+        last_heard: None,
+        frames_sent: 0,
+        frames_received: 0,
+        bytes_sent: 0,
+        bytes_received: 0,
+        conditions: None,
+        quality: None,
+    }
+}
+
+#[tokio::test]
+async fn proc_net_rose_nodes_and_rose_neigh_are_packetds_rose_routes_and_their_neighbors_numbered_alike()
+ {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.routes_as(rose_routes());
+    recorder.neighbors_as(vec![
+        rose_neighbor_heard("N0CALL", "hf", &["RELAY"]),
+        rose_neighbor_heard("KZ2Y", "vhf", &[]),
+        rose_neighbor_heard("W1AW", "vhf", &[]),
+    ]);
+    let nodes = concat!(
+        "address    mask n neigh neigh neigh\n",
+        "3100765432 0010 2 00001 00002\n",
+        "3100000000 0004 1 00003\n",
+    );
+    let neighbors = concat!(
+        "addr  callsign  dev  count use mode restart  t0  tf digipeaters\n",
+        "00001 KZ2Y-0    ax0      1   0  DTE      no   0   0\n",
+        "00002 N0CALL-0  ax0      1   0  DTE      no   0   0\n",
+        "00003 N0CALL-0  ax1      1   0  DTE      no   0   0 RELAY-0\n",
+    );
+    assert_eq!(lsockemud.file(b"/proc/net/rose_neigh").await, neighbors);
+    assert_eq!(lsockemud.file(b"/proc/net/rose_nodes").await, nodes);
+    assert_eq!(lsockemud.file(b"/proc/net/rose_neigh").await, neighbors);
+}
+
+#[tokio::test]
+async fn proc_net_rose_names_the_neighbor_a_circuit_runs_through_by_its_number_in_rose_neigh() {
+    let (lsockemud, recorder, _connected) = on_a_rose_circuit().await;
+    recorder.figures_as(Some(Figures { unsent: 2, ..Figures::default() }));
+    recorder.routes_as(rose_routes());
+    let expected = concat!(
+        "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n",
+        "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 001 00002  3  0  0  0   0 200 180 180   5   0/000     2     0 0\n",
+    );
+    assert_eq!(lsockemud.file(b"/proc/net/rose").await, expected);
+}
+
+#[tokio::test]
+async fn proc_net_rose_routes_is_its_header_alone_since_packetd_reports_no_call_it_switches() {
+    let (lsockemud, recorder, _connected) = on_a_rose_circuit().await;
+    recorder.routes_as(rose_routes());
+    let header = "lci  address     callsign   neigh  <-> lci  address     callsign   neigh\n";
+    assert_eq!(lsockemud.file(b"/proc/net/rose_routes").await, header);
+    assert_eq!(without_packetd().await.file(b"/proc/net/rose_routes").await, header);
+}
+
+#[tokio::test]
+async fn rose_nodes_and_rose_neigh_are_enetdown_while_packetd_is_out_of_reach() {
+    let lsockemud = without_packetd().await;
+    for path in [&b"/proc/net/rose_nodes"[..], b"/proc/net/rose_neigh"] {
+        let answer = lsockemud.ask(Request::Open { path: path.to_vec() }, None).await;
+        assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENETDOWN)), "{path:?}");
+        assert!(answer.attached.is_none());
+    }
 }

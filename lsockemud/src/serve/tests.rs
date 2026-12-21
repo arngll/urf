@@ -586,7 +586,7 @@ async fn a_request_about_a_socket_named_for_the_cookie_of_one_of_ours_is_enotcon
 #[tokio::test]
 async fn an_open_request_for_a_file_lsockemud_does_not_serve_is_enoent() {
     let lsockemud = lsockemud().await;
-    for path in [&b"/proc/net/rose_nodes"[..], b"/proc/net/dev2", b"/etc/passwd", b""] {
+    for path in [&b"/proc/net/rose_node"[..], b"/proc/net/dev2", b"/etc/passwd", b""] {
         let answer = lsockemud.ask(Request::Open { path: path.to_vec() }, None).await;
         assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENOENT)), "{path:?}");
         assert!(answer.attached.is_none());

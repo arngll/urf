@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: ISC
+
+use std::process::Stdio;
+
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::process::{Child, ChildStdout, Command};
+use tokio::time::timeout;
+use urf::types::station;
+use urf::wire::rose::Station;
+
+mod support;
+use support::{Caller, FAR_X121, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};
+
+fn id(callsign: &str) -> station::Id {
+    station::Id::try_from(callsign).unwrap()
+}
+
+#[test]
+#[ignore = "builds libax25 and call: tools/interop.sh"]
+fn call_connects_over_rose_through_lsockemud_to_the_far_station_by_its_address_and_callsign_and_exchanges_text()
+ {
+    let near = support::Lsockemud::rose();
+    let far = support::far_rose_node(&near);
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let conversation = runtime.block_on(async {
+        let echo = Listener::rose(&far.sessions.url(), "KZ2Y-9", FAR_X121).await;
+        support::converse_over_rose(&near, echo, "KZ2Y-9", FAR_X121).await
+    });
+    assert_eq!(conversation.echoed, "hello from call\n");
+    assert!(conversation.status.success(), "{}: {}", conversation.status, conversation.stderr);
+    assert_eq!(conversation.rest, "");
+    assert_eq!(conversation.stderr, "");
+    assert_eq!(conversation.far.caller, Station { address: x121(NEAR_X121), ax25: id(ROSE_USER) });
+    assert_eq!(conversation.far.heard, b"hello from call\r");
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_program_that_listens_on_rose0_answers_a_rose_call_the_far_station_places_to_its_address_and_callsign()
+ {
+    let near = support::Lsockemud::rose();
+    let far = support::far_rose_node(&near);
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let mut answering = Answering::start(&near).await;
+        let mut caller = Caller::rose(&far, "KZ2Y-5", NEAR_X121, ROSE_USER).await;
+        assert_eq!(caller.called(), Station { address: x121(NEAR_X121), ax25: id(ROSE_USER) });
+        assert_eq!(caller.heard().await, &b"hello from the near station\r"[..]);
+        caller.send(b"hello from the far station\r").await;
+        assert_eq!(caller.closed().await, b"");
+        assert_eq!(
+            answering.printed().await,
+            "caller: KZ2Y-5 at 3100765432 (64 octets)\nread: hello from the far station\n"
+        );
+    });
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn the_rose_files_of_proc_net_show_packetds_route_and_neighbor_and_a_call_answered_through_it() {
+    let near = support::Lsockemud::rose();
+    let far = support::far_rose_node(&near);
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let mut answering = Answering::start(&near).await;
+        let mut caller = Caller::rose(&far, "KZ2Y-5", NEAR_X121, ROSE_USER).await;
+        assert_eq!(caller.heard().await, &b"hello from the near station\r"[..]);
+
+        let nodes = concat!("address    mask n neigh neigh neigh\n", "3100765432 0010 1 00001\n");
+        assert_eq!(read(&near, "/proc/net/rose_nodes").await, nodes);
+        let neighbors = concat!(
+            "addr  callsign  dev  count use mode restart  t0  tf digipeaters\n",
+            "00001 KZ2Y-0    ax0      1   0  DTE      no   0   0\n",
+        );
+        assert_eq!(read(&near, "/proc/net/rose_neigh").await, neighbors);
+        let routes = "lci  address     callsign   neigh  <-> lci  address     callsign   neigh\n";
+        assert_eq!(read(&near, "/proc/net/rose_routes").await, routes);
+        let sockets = [
+            "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n",
+            &format!(
+                "3100765432 KZ2Y-5    3100123456 KZ2X-7    rose0 {:03X} 00001  3  0  0  0   0 200 180 180   5   0/000     0     0 0\n",
+                caller.lci()
+            ),
+            "*          *         3100123456 KZ2X-7    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 0\n",
+        ]
+        .concat();
+        assert_eq!(read(&near, "/proc/net/rose").await, sockets);
+
+        caller.send(b"hello from the far station\r").await;
+        assert_eq!(caller.closed().await, b"");
+        assert_eq!(
+            answering.printed().await,
+            "caller: KZ2Y-5 at 3100765432 (64 octets)\nread: hello from the far station\n"
+        );
+    });
+}
+
+struct Answering {
+    program: Child,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl Answering {
+    async fn start(near: &support::Lsockemud) -> Self {
+        let answer = support::compiled(&near.dir, "answer", &[], &[(support::librax25(), "rax25")]);
+        let mut program = Command::new(answer)
+            .arg("rose")
+            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("the program starts");
+        let mut stdout = BufReader::new(program.stdout.take().unwrap());
+        let mut listening = String::new();
+        timeout(PATIENCE, stdout.read_line(&mut listening))
+            .await
+            .expect("the program listens")
+            .unwrap();
+        assert_eq!(listening, "listening\n");
+        Self { program, stdout }
+    }
+
+    async fn printed(&mut self) -> String {
+        let mut printed = String::new();
+        timeout(PATIENCE, self.stdout.read_to_string(&mut printed))
+            .await
+            .expect("the program closes its output")
+            .unwrap();
+        let status =
+            timeout(PATIENCE, self.program.wait()).await.expect("the program exits").unwrap();
+        let mut stderr = String::new();
+        self.program.stderr.take().unwrap().read_to_string(&mut stderr).await.unwrap();
+        assert_eq!(stderr, "");
+        assert!(status.success(), "{status}");
+        printed
+    }
+}
+
+async fn read(near: &support::Lsockemud, path: &str) -> String {
+    let output = Command::new("cat")
+        .arg(path)
+        .env("LD_PRELOAD", support::librax25().join("librax25.so"))
+        .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .expect("cat runs");
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+    assert!(output.status.success(), "cat {path}: {}", output.status);
+    String::from_utf8(output.stdout).unwrap()
+}

@@ -10,10 +10,10 @@ use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Quality, Word};
 use urf::types::rose::Address;
 use urf::types::station::testing::id;
-use urf::wire::Via;
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::rose::{Path, Station};
 use urf::wire::station::Neighbor;
+use urf::wire::{Bounded, Via};
 
 use super::*;
 use crate::config::User;
@@ -21,7 +21,7 @@ use crate::linux::ax25::{DataLink, Info};
 use crate::linux::netrom::CircuitState;
 use crate::linux::rose;
 
-const SERVED: [(&str, File); 8] = [
+const SERVED: [(&str, File); 11] = [
     ("/proc/net/dev", File::Dev),
     ("/proc/net/ax25", File::Ax25(Ax25::Sockets)),
     ("/proc/net/ax25_route", File::Ax25(Ax25::Routes)),
@@ -30,10 +30,15 @@ const SERVED: [(&str, File); 8] = [
     ("/proc/net/nr_nodes", File::Netrom(Netrom::Nodes)),
     ("/proc/net/nr_neigh", File::Netrom(Netrom::Neighbors)),
     ("/proc/net/rose", File::Rose(Rose::Sockets)),
+    ("/proc/net/rose_nodes", File::Rose(Rose::Nodes)),
+    ("/proc/net/rose_neigh", File::Rose(Rose::Neighbors)),
+    ("/proc/net/rose_routes", File::Rose(Rose::Routes)),
 ];
 
 const NODES: &str = "callsign  mnemonic w n qual obs neigh qual obs neigh qual obs neigh\n";
 const NEIGHBORS: &str = "addr  callsign  dev  qual lock count failed digipeaters\n";
+const ROSE_NODES: &str = "address    mask n neigh neigh neigh\n";
+const ROSE_NEIGHBORS: &str = "addr  callsign  dev  count use mode restart  t0  tf digipeaters\n";
 const ROSE_SOCKETS: &str = "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n";
 
 fn port(name: &str) -> port::Name {
@@ -111,8 +116,11 @@ fn the_files_served_are_read_from_their_paths_and_no_other() {
     assert_eq!(File::read(b"/proc/net/nr_nodes"), Some(File::Netrom(Netrom::Nodes)));
     assert_eq!(File::read(b"/proc/net/nr_neigh"), Some(File::Netrom(Netrom::Neighbors)));
     assert_eq!(File::read(b"/proc/net/rose"), Some(File::Rose(Rose::Sockets)));
+    assert_eq!(File::read(b"/proc/net/rose_nodes"), Some(File::Rose(Rose::Nodes)));
+    assert_eq!(File::read(b"/proc/net/rose_neigh"), Some(File::Rose(Rose::Neighbors)));
+    assert_eq!(File::read(b"/proc/net/rose_routes"), Some(File::Rose(Rose::Routes)));
     for path in [
-        &b"/proc/net/rose_nodes"[..],
+        &b"/proc/net/rose_node"[..],
         b"/proc/net/dev2",
         b"/proc/net/ax25_routes",
         b"proc/net/dev",
@@ -134,16 +142,30 @@ fn each_file_is_named_as_the_kernel_named_it() {
         File::Netrom(Netrom::Nodes),
         File::Netrom(Netrom::Neighbors),
         File::Rose(Rose::Sockets),
+        File::Rose(Rose::Nodes),
+        File::Rose(Rose::Neighbors),
+        File::Rose(Rose::Routes),
     ];
     let names = files.map(File::name);
-    let expected =
-        ["dev", "ax25", "ax25_route", "ax25_calls", "nr", "nr_nodes", "nr_neigh", "rose"];
+    let expected = [
+        "dev",
+        "ax25",
+        "ax25_route",
+        "ax25_calls",
+        "nr",
+        "nr_nodes",
+        "nr_neigh",
+        "rose",
+        "rose_nodes",
+        "rose_neigh",
+        "rose_routes",
+    ];
     assert_eq!(names, expected);
 }
 
 #[test]
 fn nr_nodes_with_no_routes_is_its_header_alone() {
-    assert_eq!(Neighbors::default().nodes(&[]), NODES);
+    assert_eq!(NetromNeighbors::default().nodes(&[]), NODES);
 }
 
 #[test]
@@ -155,12 +177,12 @@ fn nr_nodes_has_a_line_for_each_node_with_its_three_best_routes_and_numbers_each
         "G4KLX-15  *        1 1  150   6 00002\n",
     ]
     .concat();
-    assert_eq!(Neighbors::default().nodes(&routes()), expected);
+    assert_eq!(NetromNeighbors::default().nodes(&routes()), expected);
 }
 
 #[test]
 fn nr_neigh_with_no_neighbors_is_its_header_alone() {
-    assert_eq!(Neighbors::default().neighbors(&[], &routes(), device), NEIGHBORS);
+    assert_eq!(NetromNeighbors::default().neighbors(&[], &routes(), device), NEIGHBORS);
 }
 
 #[test]
@@ -172,12 +194,15 @@ fn nr_neigh_has_a_line_for_each_netrom_neighbor_with_its_device_quality_lock_rou
         "00002 N0CALL-0  ???   200    1     1      0 RELAY-0\n",
     ]
     .concat();
-    assert_eq!(Neighbors::default().neighbors(&neighbors_heard(), &routes(), device), expected);
+    assert_eq!(
+        NetromNeighbors::default().neighbors(&neighbors_heard(), &routes(), device),
+        expected
+    );
 }
 
 #[test]
 fn a_neighbor_keeps_the_number_it_was_first_given_in_either_file_and_a_new_one_takes_the_next() {
-    let mut neighbors = Neighbors::default();
+    let mut neighbors = NetromNeighbors::default();
     let nodes = neighbors.nodes(&routes());
     let expected = [
         NEIGHBORS,
@@ -331,6 +356,7 @@ fn listening_on_rose0(source: &rose::Sockaddr) -> RoseSocket<'_> {
         source,
         device: Some("rose0"),
         lci: 0,
+        neighbor: 0,
         state: rose::CircuitState::Ready,
         t1: 200,
         t2: 180,
@@ -371,17 +397,18 @@ fn a_rose_socket_placing_a_call_has_the_address_and_callsign_called_and_its_opti
 }
 
 #[test]
-fn a_connected_rose_socket_has_its_circuits_lci_in_three_hexadecimal_digits_and_what_waits_unsent()
-{
+fn a_connected_rose_socket_has_its_circuits_lci_in_three_hexadecimal_digits_its_neighbors_number_and_what_waits_unsent()
+ {
     let (source, destination) = (rose0(), far());
     let connected = RoseSocket {
         destination: Some(&destination),
         lci: 0x2a,
+        neighbor: 3,
         state: rose::CircuitState::DataTransfer,
         snd_q: 120,
         ..listening_on_rose0(&source)
     };
-    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 02A 00000  3  0  0  0   0 200 180 180   5   0/000   120     0 0\n";
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 02A 00003  3  0  0  0   0 200 180 180   5   0/000   120     0 0\n";
     assert_eq!(connected.line(), expected);
 }
 
@@ -398,6 +425,97 @@ fn rose_has_its_header_then_a_line_for_each_rose_socket_and_an_unknown_interface
     ]
     .concat();
     assert_eq!(rose_sockets(&lines), expected);
+}
+
+fn rose_route(prefix: &str, digits: u32, neighbor: &str, on: &str) -> urf::wire::rose::Route {
+    urf::wire::rose::Route {
+        prefix: Address::parse_str(prefix).unwrap(),
+        digits: Bounded::new(digits).unwrap(),
+        neighbor: id(neighbor),
+        port: port(on),
+    }
+}
+
+fn rose_routes() -> Vec<urf::wire::rose::Route> {
+    vec![
+        rose_route("3100765432", 10, "KZ2Y", "vhf"),
+        rose_route("3100000000", 4, "N0CALL", "hf"),
+        rose_route("3100765432", 10, "W1AW", "vhf"),
+        rose_route("3100700000", 5, "KZ2Y", "vhf"),
+        rose_route("3100765432", 10, "VK2DOT", "vhf"),
+        rose_route("3100799999", 5, "W1AW", "vhf"),
+        rose_route("3100765432", 10, "G4KLX", "vhf"),
+    ]
+}
+
+#[test]
+fn rose_nodes_with_no_routes_is_its_header_alone() {
+    assert_eq!(RoseNeighbors::default().nodes(&[]), ROSE_NODES);
+}
+
+#[test]
+fn rose_nodes_has_a_line_for_each_prefix_longest_first_with_at_most_three_neighbors_numbered_as_the_routes_name_them()
+ {
+    let expected = [
+        ROSE_NODES,
+        "3100765432 0010 3 00001 00003 00004\n",
+        "3100700000 0005 2 00001 00003\n",
+        "3100000000 0004 1 00002\n",
+    ]
+    .concat();
+    assert_eq!(RoseNeighbors::default().nodes(&rose_routes()), expected);
+}
+
+#[test]
+fn rose_neigh_with_no_routes_is_its_header_alone() {
+    assert_eq!(RoseNeighbors::default().neighbors(&neighbors_heard(), &[], device), ROSE_NEIGHBORS);
+}
+
+#[test]
+fn rose_neigh_has_a_line_for_each_neighbor_a_route_names_with_its_device_count_of_nodes_and_digipeaters()
+ {
+    let expected = [
+        ROSE_NEIGHBORS,
+        "00001 KZ2Y-0    ax0      2   0  DTE      no   0   0\n",
+        "00002 N0CALL-0  ???      1   0  DTE      no   0   0 RELAY-0\n",
+        "00003 W1AW-0    ax0      2   0  DTE      no   0   0\n",
+        "00004 VK2DOT-0  ax0      1   0  DTE      no   0   0\n",
+        "00005 G4KLX-0   ax0      0   0  DTE      no   0   0\n",
+    ]
+    .concat();
+    let neighbors = RoseNeighbors::default().neighbors(&neighbors_heard(), &rose_routes(), device);
+    assert_eq!(neighbors, expected);
+}
+
+#[test]
+fn a_rose_neighbor_keeps_its_number_as_routes_come_and_go_and_a_new_one_takes_the_next() {
+    let mut neighbors = RoseNeighbors::default();
+    let _ = neighbors.nodes(&rose_routes());
+    let later = vec![
+        rose_route("3100765432", 10, "W1AW", "vhf"),
+        rose_route("2080000000", 4, "N0CALL", "vhf"),
+    ];
+    let expected = [
+        ROSE_NEIGHBORS,
+        "00003 W1AW-0    ax0      1   0  DTE      no   0   0\n",
+        "00006 N0CALL-0  ax0      1   0  DTE      no   0   0\n",
+    ]
+    .concat();
+    assert_eq!(neighbors.neighbors(&neighbors_heard(), &later, device), expected);
+    let numbers = neighbors.numbers(&[]);
+    assert_eq!(numbers.of(&port("vhf"), id("W1AW")), Some(3));
+    assert_eq!(numbers.of(&port("hf"), id("N0CALL")), Some(2));
+    assert_eq!(numbers.of(&port("vhf"), id("N0CALL")), Some(6));
+    assert_eq!(numbers.of(&port("hf"), id("W1AW")), None);
+}
+
+#[test]
+fn the_numbers_a_rose_socket_reads_are_those_of_every_neighbor_the_routes_name() {
+    let numbers = RoseNeighbors::default().numbers(&rose_routes());
+    assert_eq!(numbers.of(&port("vhf"), id("KZ2Y")), Some(1));
+    assert_eq!(numbers.of(&port("hf"), id("N0CALL")), Some(2));
+    assert_eq!(numbers.of(&port("vhf"), id("G4KLX")), Some(5));
+    assert_eq!(numbers.of(&port("vhf"), id("N0CALL")), None);
 }
 
 #[test]

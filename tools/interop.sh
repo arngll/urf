@@ -66,7 +66,7 @@ skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(
 needs_linbpq='binary_id(packetd::linbpq) | binary_id(packetd::digipeat) | binary_id(stationd::linbpq) | binary_id(ipgated::linbpq)'
 needs_jnos2='binary_id(packetd::jnos2) | binary_id(stationd::jnos2) | binary_id(ipgated::jnos2)'
 needs_libax25='binary_id(lsockemud::libax25) | binary_id(lsockemud::answer) | binary_id(lsockemud::datagram)'
-needs_ax25apps='binary_id(lsockemud::call) | binary_id(lsockemud::listen) | binary_id(lsockemud::netrom)'
+needs_ax25apps='binary_id(lsockemud::call) | binary_id(lsockemud::listen) | binary_id(lsockemud::netrom) | binary_id(lsockemud::rose)'
 needs_ax25tools='binary_id(lsockemud::ax25d) | binary_id(lsockemud::beacon)'
 needs_fakeroot='binary_id(lsockemud::ax25d)'
 

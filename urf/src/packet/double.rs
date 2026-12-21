@@ -17,7 +17,7 @@ use tonic::{Request, Response, Status, Streaming};
 use crate::types::port;
 use crate::wire::State;
 use crate::wire::ax25;
-use crate::wire::calls::{Ax25, CircuitStatus, Figures};
+use crate::wire::calls::{Ax25, Circuit, CircuitStatus, Figures, Protocol, Rose};
 use crate::wire::link::{Offers, Port};
 use crate::wire::netrom;
 use crate::wire::station::{NeighborStatus, Routes};
@@ -372,6 +372,29 @@ impl Recorded {
 
     fn line_at(&mut self, descriptor: &Bytes) -> Option<&mut Line> {
         self.lines.iter_mut().find(|line| line.descriptor == *descriptor)
+    }
+
+    fn status<P: Protocol>(
+        &mut self,
+        descriptor: Bytes,
+        established: P::Established,
+        figures: Figures,
+    ) -> Result<CircuitStatus<P>, Status> {
+        if self.line_at(&descriptor).is_none() {
+            let unknown =
+                crate::wire::status::refused(v1::ErrorReason::UnknownDescriptor, "no such circuit");
+            return Err(unknown);
+        }
+        Ok(CircuitStatus {
+            number: 0,
+            circuit: Some(Circuit::new(descriptor)),
+            inbound: false,
+            attached: true,
+            state: State::Connected,
+            since: jiff::Timestamp::UNIX_EPOCH,
+            established,
+            figures,
+        })
     }
 
     fn refuses(&self, asked: &v1::BindRequest) -> bool {
@@ -879,31 +902,29 @@ impl Recorder {
     }
 
     fn circuit_stat(&self, asked: v1::CircuitStatRequest) -> Result<v1::CircuitStatReply, Status> {
+        use v1::circuit_stat_reply::Protocol;
+        use v1::circuit_stat_request::Circuit as Asked;
         let mut recorded = self.recorded();
-        let (Some(figures), Some(established)) = (recorded.figures, recorded.circuits_as.clone())
-        else {
-            return Err(Status::unimplemented("circuit_stat"));
+        let unimplemented = || Status::unimplemented("circuit_stat");
+        let figures = recorded.figures.ok_or_else(unimplemented)?;
+        let protocol = match asked.circuit {
+            Some(Asked::Ax25(circuit)) => {
+                let established = recorded.circuits_as.clone().ok_or_else(unimplemented)?;
+                Protocol::Ax25(
+                    recorded.status::<Ax25>(circuit.descriptor, established, figures)?.into(),
+                )
+            }
+            Some(Asked::Rose(circuit)) => {
+                let established = recorded.rose_circuits_as.clone().ok_or_else(unimplemented)?;
+                Protocol::Rose(
+                    recorded.status::<Rose>(circuit.descriptor, established, figures)?.into(),
+                )
+            }
+            Some(Asked::Netrom(_)) | None => {
+                return Err(Status::invalid_argument("an AX.25 or ROSE circuit"));
+            }
         };
-        let Some(v1::circuit_stat_request::Circuit::Ax25(circuit)) = asked.circuit else {
-            return Err(Status::invalid_argument("an AX.25 circuit"));
-        };
-        if recorded.line_at(&circuit.descriptor).is_none() {
-            let unknown =
-                crate::wire::status::refused(v1::ErrorReason::UnknownDescriptor, "no such circuit");
-            return Err(unknown);
-        }
-        let status = CircuitStatus::<Ax25> {
-            number: 0,
-            circuit: Some(circuit.try_into().map_err(|_| Status::invalid_argument("circuit"))?),
-            inbound: false,
-            attached: true,
-            state: State::Connected,
-            since: jiff::Timestamp::UNIX_EPOCH,
-            established,
-            figures,
-        };
-        let protocol = Some(v1::circuit_stat_reply::Protocol::Ax25(status.into()));
-        Ok(v1::CircuitStatReply { protocol })
+        Ok(v1::CircuitStatReply { protocol: Some(protocol) })
     }
 }
 
