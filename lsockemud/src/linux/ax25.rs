@@ -130,13 +130,20 @@ impl<'a> SockaddrOctets<'a> {
 
     pub(crate) fn sockaddr(self) -> Result<Sockaddr, Errno> {
         let address = address(self.call())?;
-        let (slots, _) = self.octets[SOCKADDR..].as_chunks::<ADDRESS>();
-        let count = self.count(slots.len())?;
-        let digipeaters = slots[..count].iter().map(|&octets| slot(octets));
-        let digipeaters = digipeaters.collect::<Result<_, _>>()?;
-        let marked = slots[..count].iter().rposition(|octets| octets[ADDRESS - 1] & REPEATED != 0);
+        let slots = self.slots()?;
+        let digipeaters = slots.iter().map(|&octets| slot(octets)).collect::<Result<_, _>>()?;
+        let marked = slots.iter().rposition(|octets| octets[ADDRESS - 1] & REPEATED != 0);
         let repeated = marked.map_or(0, |last| last + 1);
         Ok(Sockaddr { address, digipeaters, repeated })
+    }
+
+    pub(crate) fn full(self) -> Result<[u8; FULL], Errno> {
+        Ok(full_sockaddr(AF_AX25, self.call(), self.slots()?.iter().copied()))
+    }
+
+    fn slots(self) -> Result<&'a [[u8; ADDRESS]], Errno> {
+        let (slots, _) = self.octets[SOCKADDR..].as_chunks::<ADDRESS>();
+        Ok(&slots[..self.count(slots.len())?])
     }
 
     fn call(self) -> [u8; ADDRESS] {

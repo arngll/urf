@@ -12,7 +12,7 @@ use super::{Binding, ControlBlock, Hold, Peer, Port, Ports, Sending, administere
 use crate::config;
 use crate::interfaces::Interfaces;
 use crate::linux::ax25::{
-    self, Control, DataLink, FULL, Info, Ioctl, Pidincl, SOL_AX25, Sockaddr, SockaddrOctets,
+    self, Control, DataLink, FULL, Iamdigi, Info, Ioctl, Pidincl, SOL_AX25, SockaddrOctets,
 };
 use crate::linux::frame;
 use crate::names::Take;
@@ -209,7 +209,7 @@ impl Datagram {
         if let Binding::Bound { state, .. } = &mut self.block.binding {
             *state = None;
         }
-        let peer = Peer::of(&given.sockaddr()?)?;
+        let peer = Peer::called(given, Iamdigi::Off)?;
         let Binding::Bound { state, .. } = &mut self.block.binding else {
             return Err(Errno::INVAL);
         };
@@ -242,7 +242,7 @@ impl Datagram {
     ) -> Result<Unconnected, Errno> {
         let Sending { address, port, state } = self.block.sending(payload.len(), interfaces)?;
         let peer = match octets {
-            Some(octets) => Peer::of(&Sockaddr::read(octets)?)?,
+            Some(octets) => Peer::called(SockaddrOctets::read(octets)?, Iamdigi::Off)?,
             None => state.clone().ok_or(Errno::NOTCONN)?,
         };
         let (pid, info) = match self.block.pidincl {
@@ -261,7 +261,7 @@ impl Datagram {
 
     fn getpeername(&self) -> Result<Vec<u8>, Errno> {
         let peer = self.peer().ok_or(Errno::NOTCONN)?;
-        Ok(peer.sockaddr().write().to_vec())
+        Ok(peer.sockaddr.to_vec())
     }
 
     fn getsockopt(&self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
@@ -300,7 +300,7 @@ impl Filter {
 }
 
 fn unconnected(port: &Port, source: station::Id, peer: Peer, pid: u8, info: Bytes) -> Unconnected {
-    let Peer { destination, via, repeated: _ } = peer;
+    let Peer { destination, via, .. } = peer;
     let port = port.name.clone();
     if let Ok(pid) = ClientPid::try_from(pid) {
         Unconnected::Packet(Send { port, source, destination, via, pid, info, mode: None })

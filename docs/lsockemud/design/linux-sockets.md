@@ -883,14 +883,16 @@ S, and places the call from it with S as its source, the digipeaters
 before it as those the call has passed already and those after it as
 its path; the call carries the options set, and no PID, since packetd
 takes none on a call placed for another station.  The socket's own
-name stays S, and its peer is the address called with every digipeater
-up to the last one marked written as repeated.  With no digipeater
-marked, or without the option, the call is the ordinary one from S and
-the marks are ignored, as in the kernel.  One digipeater endpoint
-serves a listener and every call placed through its address, because
-`names` shares a name among the sockets that hold it, and a digipeater
-name is a different name from the station name at the same address.
-Who may do either is decided by what `bind` lets the program bind.
+name stays S.  With no digipeater marked, or without the option, the
+call is the ordinary one from S and the marks are ignored, as in the
+kernel.  In every case, and on a datagram or raw socket too,
+`getpeername` returns the address and each digipeater in the octets
+that `connect` was given, marks included, as the kernel kept them.  One
+digipeater endpoint serves a listener and every call placed through its
+address, because `names` shares a name among the sockets that hold it,
+and a digipeater name is a different name from the station name at the
+same address.  Who may do either is decided by what `bind` lets the
+program bind.
 
 `ax25` marks a socket with the option set with `*` after its address,
 and each digipeater that has repeated with `*` after it, as the

@@ -16,8 +16,8 @@ use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::ax25::{
     self, Action, Admin, AdminName, Backoff, CircuitOption, CircuitOptionName, CircuitOptions,
-    Control, DataLink, Device, Iamdigi, Info, InfoForm, Ioctl, IpMode, Pidincl, SOL_AX25, Slot,
-    Sockaddr, SockaddrOctets, SocketOption, SocketOptionName, SockoptName,
+    Control, DataLink, Device, FULL, Iamdigi, Info, InfoForm, Ioctl, IpMode, Pidincl, SOL_AX25,
+    Slot, Sockaddr, SockaddrOctets, SocketOption, SocketOptionName, SockoptName,
 };
 use crate::linux::proc::{Ax25Socket, NeighborNumbers};
 use crate::linux::{self, Backlog, OptionLength, Queue};
@@ -126,6 +126,7 @@ struct Peer {
     destination: station::Id,
     via: Path,
     repeated: usize,
+    sockaddr: Box<[u8; FULL]>,
 }
 
 impl Port {
@@ -323,7 +324,7 @@ impl socket::Seqpacket for Seqpacket {
         };
         let Some(peer) = self.peer_of(caller) else { return CallDecision::Refuse };
         let called = caller.local;
-        let caller = peer.sockaddr().write().to_vec();
+        let caller = peer.sockaddr.to_vec();
         let socket = self.accepted(called, peer, port);
         CallDecision::Answer(Box::new(Answer { settings, socket, caller }))
     }
@@ -411,7 +412,7 @@ impl Seqpacket {
         if let Restart::Answered(decision) = state.restart(Errno::INPROGRESS) {
             return Ok(decision);
         }
-        let peer = given.sockaddr().and_then(|sockaddr| Peer::called(&sockaddr, *iamdigi))?;
+        let peer = Peer::called(given, *iamdigi)?;
         let place = place(&peer, *address, ports, self.pid, options)?;
         Ok(state.connecting(peer, place, mode))
     }
@@ -461,13 +462,11 @@ impl Seqpacket {
     fn peer_of(&self, caller: &Caller) -> Option<Peer> {
         let Binding::Bound { address, .. } = &self.block.binding else { return None };
         match self.role {
-            Role::Station => {
-                Some(Peer { destination: caller.remote, via: caller.via.clone(), repeated: 0 })
-            }
+            Role::Station => Some(Peer::calling(caller.remote, caller.via.clone(), 0)),
             Role::Digipeater => {
                 let repeated = [&caller.behind[..], &[*address]].concat();
                 let via = Path::new([&repeated[..], &caller.via[..]].concat()).ok()?;
-                Some(Peer { destination: caller.remote, via, repeated: repeated.len() })
+                Some(Peer::calling(caller.remote, via, repeated.len()))
             }
         }
     }
@@ -532,7 +531,7 @@ impl Seqpacket {
             return self.block.getsockname();
         }
         match self.peer() {
-            Some(peer) => Reply::done(peer.sockaddr().write().to_vec()),
+            Some(peer) => Reply::done(peer.sockaddr.to_vec()),
             None => Reply::failed(Errno::NOTCONN),
         }
     }
@@ -814,20 +813,19 @@ impl Options {
 }
 
 impl Peer {
-    fn of(sockaddr: &Sockaddr) -> Result<Self, Errno> {
-        Ok(Self { destination: sockaddr.address(), via: sockaddr.path()?, repeated: 0 })
-    }
-
-    fn called(sockaddr: &Sockaddr, iamdigi: Iamdigi) -> Result<Self, Errno> {
+    fn called(given: SockaddrOctets<'_>, iamdigi: Iamdigi) -> Result<Self, Errno> {
+        let sockaddr = given.sockaddr()?;
         let repeated = match iamdigi {
             Iamdigi::Off => 0,
             Iamdigi::On => sockaddr.repeated(),
         };
-        Ok(Self { repeated, ..Self::of(sockaddr)? })
+        let (destination, via) = (sockaddr.address(), sockaddr.path()?);
+        Ok(Self { destination, via, repeated, sockaddr: Box::new(given.full()?) })
     }
 
-    fn sockaddr(&self) -> Sockaddr {
-        Sockaddr::peer(self.destination, &self.via, self.repeated)
+    fn calling(destination: station::Id, via: Path, repeated: usize) -> Self {
+        let sockaddr = Box::new(Sockaddr::peer(destination, &via, repeated).write());
+        Self { destination, via, repeated, sockaddr }
     }
 }
 
