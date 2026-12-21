@@ -13,7 +13,7 @@ use urf::wire::calls::{Bind, Cause as Failure, CircuitStatus, Figures};
 use urf::wire::link::{Link as Medium, Medium as Wire};
 use urf::wire::rose::{self as wire, Caller, Cleared, Dial, Node, Setting, UserData};
 use urf::wire::station::Identity;
-use urf::wire::{Bounded, Local, Settings, State as CircuitState, Via};
+use urf::wire::{Local, Settings, State as CircuitState, Via};
 
 use super::*;
 use crate::config::Config;
@@ -161,10 +161,6 @@ fn read(octets: &[u8]) -> Sockaddr {
 
 fn hold(octets: &[u8], call: &str, state: State) -> Hold {
     Hold { name: name("3100123456", call), sockaddr: read(octets), state }
-}
-
-fn largest_paclen() -> Setting {
-    Setting::Paclen(Bounded::new(32_639).unwrap())
 }
 
 fn place(from: Name, called: Option<&str>, via: &[&str], options: Vec<Setting>) -> Place<Rose> {
@@ -376,7 +372,6 @@ fn connect_calls_the_address_and_callsign_by_the_digipeaters_with_the_options_se
         Setting::T2(Duration::from_secs(60)),
         Setting::T3(Duration::from_secs(90)),
         Setting::Idle(Some(Duration::from_secs(120))),
-        largest_paclen(),
     ];
     let decided = decide(&mut socket, connect(full(FAR, G4KLX, &[N0CALL_7])));
     let placed = place(name("3100123456", "KZ2X-1"), Some("G4KLX"), &["N0CALL-7"], options);
@@ -387,7 +382,7 @@ fn connect_calls_the_address_and_callsign_by_the_digipeaters_with_the_options_se
 fn connect_to_the_null_callsign_calls_the_address_alone() {
     let mut socket = bound();
     let decided = decide(&mut socket, connect(short(FAR, NULL)));
-    let placed = place(name("3100123456", "KZ2X-1"), None, &[], vec![largest_paclen()]);
+    let placed = place(name("3100123456", "KZ2X-1"), None, &[], Vec::new());
     assert_eq!(decided, Decision::Place(placed));
 }
 
@@ -418,7 +413,7 @@ fn connect_on_an_unbound_socket_binds_it_to_the_first_rose_interface_with_the_as
         Privilege::Unprivileged,
         &interfaces,
     );
-    let placed = place(name("3100999999", "N0CALL-7"), Some("G4KLX"), &[], vec![largest_paclen()]);
+    let placed = place(name("3100999999", "N0CALL-7"), Some("G4KLX"), &[], Vec::new());
     assert_eq!(decided, Decision::Place(placed));
     let first = [0x31, 0x00, 0x99, 0x99, 0x99];
     let expected =
@@ -468,12 +463,7 @@ fn connect_through_more_digipeaters_than_six_with_the_sockets_own_is_einval() {
         refused(Errno::INVAL)
     );
     let decided = decide(&mut socket, connect(full(FAR, G4KLX, &[N0CALL_7; 2])));
-    let placed = place(
-        name("3100123456", "KZ2X-1"),
-        Some("G4KLX"),
-        &["N0CALL-7"; 2],
-        vec![largest_paclen()],
-    );
+    let placed = place(name("3100123456", "KZ2X-1"), Some("G4KLX"), &["N0CALL-7"; 2], Vec::new());
     assert_eq!(decided, Decision::Place(placed));
 }
 
@@ -532,7 +522,7 @@ fn a_refused_call_leaves_its_cause_for_siocrsgcause_and_the_socket_bound() {
     assert_eq!(socket.not_connected(&cleared(0x0d, 0x43)), ConnectOutcome::Reply(econnrefused));
     assert_eq!(decide(&mut socket, ioctl(SIOCRSGCAUSE, &[])), done(&cause(0x0d, 0x43)));
     assert_eq!(decide(&mut socket, Call::GetSockName), done(&own_name()));
-    let placed = place(name("3100123456", "KZ2X-1"), Some("G4KLX"), &[], vec![largest_paclen()]);
+    let placed = place(name("3100123456", "KZ2X-1"), Some("G4KLX"), &[], Vec::new());
     assert_eq!(decide(&mut socket, connect(short(FAR, G4KLX))), Decision::Place(placed));
 }
 
@@ -551,7 +541,7 @@ fn a_call_that_fails_here_leaves_the_cause_as_it_was() {
 fn a_nonblocking_connect_asks_for_the_filler_and_a_refusal_is_so_error_then_econnrefused_once() {
     let mut socket = bound();
     let decided = decide(&mut socket, connect_nonblocking(short(FAR, G4KLX)));
-    let placed = place(name("3100123456", "KZ2X-1"), Some("G4KLX"), &[], vec![largest_paclen()]);
+    let placed = place(name("3100123456", "KZ2X-1"), Some("G4KLX"), &[], Vec::new());
     assert_eq!(decided, Decision::ReplyAndPlace { reply: Reply::Fill, place: placed.clone() });
     assert_eq!(decide(&mut socket, Call::Filled { count: 3 }), refused(Errno::INPROGRESS));
     assert_eq!(
@@ -686,7 +676,7 @@ fn a_call_is_answered_with_the_options_set_and_makes_a_socket_named_as_the_kerne
     decide(&mut listener, ioctl(SIOCRSSCAUSE, &[0x05, 0x01]));
     listening(&mut listener, 5);
     let Answer { settings, mut socket, caller } = answered(&listener, 0);
-    let options = vec![Setting::T1(Duration::from_secs(30)), largest_paclen()];
+    let options = vec![Setting::T1(Duration::from_secs(30))];
     assert_eq!(settings, Settings::new(options).unwrap());
     assert_eq!(caller, callers_name());
     assert_eq!(socket.ringing(), Ringing::No);
@@ -725,7 +715,7 @@ fn with_rose_defer_the_socket_holds_the_call_ringing_until_siocrsaccept_answers_
     assert_eq!(decide(&mut socket, listen(1)), refused(Errno::INVAL));
     assert_eq!(decide(&mut socket, setsockopt(ROSE_T2, 45)), done(&[]));
     assert_eq!(decide(&mut socket, ioctl(SIOCRSACCEPT, &[])), done(&[]));
-    let options = vec![Setting::T2(Duration::from_secs(45)), largest_paclen()];
+    let options = vec![Setting::T2(Duration::from_secs(45))];
     let settings = Settings::new(options).unwrap();
     assert_eq!(socket.ringing(), Ringing::Answer(settings));
     assert_eq!(socket.reading(), Reading::Nothing);

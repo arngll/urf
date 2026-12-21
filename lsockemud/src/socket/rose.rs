@@ -11,7 +11,7 @@ use urf::types::station;
 use urf::wire::calls::{self, Bind, CircuitStatus, Never, Rose};
 use urf::wire::rose::{self as wire, Caller, Cause, Dial, Setting, Station, UserData};
 use urf::wire::station::Identity;
-use urf::wire::{Bounded, Conflict, LARGEST_PACKET, Settings};
+use urf::wire::{Conflict, Settings};
 
 use crate::config::{self, Address};
 use crate::interfaces::Interfaces;
@@ -38,7 +38,6 @@ const DATA: u8 = 0;
 const NO_CIRCUIT: u32 = 0;
 const NO_NEIGHBOR: usize = 0;
 const NOTHING_UNSENT: u32 = 0;
-const ONE_PACKET_EACH: Bounded<1, LARGEST_PACKET> = Bounded::new(LARGEST_PACKET).unwrap();
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Name {
@@ -666,7 +665,7 @@ impl Options {
             Sockopt::Circuit(circuit) => Some(Setting::from(*circuit)),
             Sockopt::Holdback(_) | Sockopt::Defer(_) | Sockopt::Qbitincl(_) => None,
         });
-        Settings::new(circuit.chain([Setting::Paclen(ONE_PACKET_EACH)]).collect())
+        Settings::new(circuit.collect())
     }
 }
 

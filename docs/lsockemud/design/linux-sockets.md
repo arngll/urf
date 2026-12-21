@@ -932,15 +932,23 @@ and a callsign, with digipeaters, in `sockaddr_rose` or
 
 Linux sent each write on a ROSE socket as one DATA packet with the M
 bit clear, however long, and delivered each DATA packet it received as
-one record, ignoring the M bit (errata R3 and R4).  packetd divides a
-packet longer than the circuit's paclen into several marked with the M
-bit, which a Linux program at the far end would read as several
-records.  lsockemud therefore asks for the `paclen` option at its
-largest, 32639 octets, on every ROSE call it places or answers, after
-the options the program set, so that a write of any length up to that
-goes out as one DATA packet.  packetd bounds the paclen it grants by
-what the link to the neighbor can carry, as packet.v1 says, so nothing
-else changes.
+one record, ignoring the M bit (errata R3 and R4).  lsockemud asks for
+no packet length of its own: a ROSE call it places or answers carries
+the options the program set and nothing else, and has the paclen
+packetd gives it.  packetd follows X.25.  It divides a write longer
+than the paclen into DATA packets marked with the M bit, and puts a
+sequence that arrives back together, so a write reaches a program at
+the far end of the call as one record when that end follows X.25 too.
+A write goes as one message when it is no longer than the largest
+packet packetd reports for the circuit.
+
+A Linux program at the far end would read each DATA packet of a
+sequence as a record of its own.  An operator whose station has calls
+to such programs gives the neighbor they are routed through the
+`message-per-packet` option in packetd's identity file (errata,
+"Options").  packetd then sends each write on those calls as one DATA
+packet with the M bit clear, and the circuit's largest packet is the
+most one DATA packet carries on the link to that neighbor.
 
 With `ROSE_DEFER` set on a listening socket, lsockemud does not answer
 a call when it rings.  It hands the socket to `accept` with the call
@@ -1646,12 +1654,15 @@ family, and is the same code for each.
   read the same way.  The null callsign in the
   path of a `connect` is refused with `EINVAL`.  A `connect` to the
   null callsign calls the address with no callsign named.
-* A ROSE `write` longer than 32639 octets, the largest packet a circuit
-  carries, is divided by packetd and its pieces joined with the M bit.
-  The kernel's code for that was never compiled, and each write went as
-  one packet, however long.  Qualified data is not divided: a qualified
-  `write` longer than the circuit's largest packet, 32639 octets, is
-  dropped.
+* A ROSE `write` longer than the call's paclen goes as a sequence of
+  DATA packets joined with the M bit, and a sequence that arrives is
+  read as one record.  The kernel's code for sending a sequence was
+  never compiled, and each write went as one DATA packet of up to 65535
+  octets; the kernel read each DATA packet as a record, whatever its M
+  bit.  A `write` longer than the circuit's largest packet is divided
+  by lsockemud into writes of that length, each a record of its own at
+  the far end.  Qualified data is not divided: a qualified `write`
+  longer than the circuit's largest packet is dropped.
 * `sendto` with an address on a ROSE socket is refused with
   `EOPNOTSUPP`, where the kernel sent the data when the address was
   the socket's peer's.
@@ -1782,11 +1793,15 @@ that call is up, `cat`, started with librax25 preloaded, reads
 `rose_nodes`, `rose_neigh`, `rose_routes` and `rose`, which show the
 near station's one route, its neighbor numbered 1, and the call's socket
 naming that neighbor. A program of ours writes 600 octets in one
-`write`, and the far circuit's count of DATA packets received is 1;
-`call` cannot show this, since it writes a ROSE socket 128 octets at a
-time.  The same program reads, after the far station clears its call
-with a cause, `ENOTCONN`, the cause and diagnostic from `SIOCRSGCAUSE`,
-`ENOTCONN` from `getpeername` and `EPIPE` from a `write`.  With no
+`write`, and the far station reads one packet of 600 octets, which its
+circuit counts as three DATA packets received.  With
+`message-per-packet` given to the near packetd's neighbor and
+`long-data-packets` to the far packetd's, the same write is one DATA
+packet.  `call` cannot show either, since it writes a ROSE socket 128
+octets at a time.  The same program reads, after the far station
+clears its call with a cause, `ENOTCONN`, the cause and diagnostic
+from `SIOCRSGCAUSE`, `ENOTCONN` from `getpeername` and `EPIPE` from a
+`write`.  With no
 association for the test's user, the listening program binds `rose0`'s
 address and the null callsign, the far station calls a callsign nothing
 else holds there, and the program prints that callsign from the accepted

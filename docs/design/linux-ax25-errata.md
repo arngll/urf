@@ -122,9 +122,8 @@ for the calls of its own clients, `long-data-packets` (R3) and
 `message-per-packet` (R3, R4).  On a call it only switches packetd
 still forwards a DATA packet of any length, and it does not carry
 INTERRUPT packets at all (R6).  lsockemud loses the datagram socket's
-first octet (A1) and asks for each ROSE message to go as one packet
-(R3) on every socket.  Each entry's last paragraph says what is true
-today.
+first octet (A1), and asks for no packet length of its own on a ROSE
+socket (R3).  Each entry's last paragraph says what is true today.
 
 ## Sources
 
@@ -373,9 +372,10 @@ packetd's own clients routed through a neighbor with the
 packet with the M bit clear, whatever its length, and the call reports
 as its largest packet the most one DATA packet carries on the link, so
 a longer write is refused.  A client can still raise the call's
-`paclen` option to the same end on any call.  lsockemud sets that
-option on every ROSE socket, since the programs it serves expect
-Linux's behavior (urf-ln5.7.6); urf-ln5.24.5 is to have it stop.
+`paclen` option to the same end on any call.  lsockemud sets no paclen
+of its own on a ROSE socket, so a program it serves has its writes
+divided at the call's paclen unless the call is routed through a
+neighbor with `message-per-packet`.
 
 **To reproduce.**  As for R2.  Reassemble the three segments: they hold
 one ROSE DATA packet of 703 octets whose M bit is clear.

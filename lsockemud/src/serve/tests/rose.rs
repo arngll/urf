@@ -128,10 +128,6 @@ fn setting(value: v1::rose::option::Value) -> v1::rose::Option {
     v1::rose::Option { value: Some(value) }
 }
 
-fn largest_paclen() -> v1::rose::Option {
-    setting(v1::rose::option::Value::Paclen(32_639))
-}
-
 fn far_called(options: Vec<v1::rose::Option>) -> v1::rose::ConnectRequest {
     let descriptor = Bytes::from_static(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1]);
     let dial = v1::rose::Dial {
@@ -278,7 +274,7 @@ async fn a_bind_whose_name_packetd_refuses_is_eaddrinuse_and_leaves_the_socket_u
 async fn a_blocking_connect_calls_the_address_and_callsign_by_the_digipeaters() {
     let (lsockemud, recorder, socket) = on_a_rose_circuit().await;
     assert_eq!(recorder.binds(), vec![held("KZ2X", 1)]);
-    assert_eq!(recorder.rose_connects(), vec![far_called(vec![largest_paclen()])]);
+    assert_eq!(recorder.rose_connects(), vec![far_called(Vec::new())]);
     assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&rose0_name()));
     assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, done(&far_name()));
 }
@@ -290,7 +286,7 @@ async fn a_connect_on_an_unbound_socket_binds_it_to_rose0_with_the_association()
     let socket = lsockemud.rose().await;
     assert_eq!(lsockemud.call(&socket, connect(to_far())).await, done(&[]));
     assert_eq!(recorder.binds(), vec![held("KZ2X", 3)]);
-    assert_eq!(recorder.rose_connects(), vec![far_called(vec![largest_paclen()])]);
+    assert_eq!(recorder.rose_connects(), vec![far_called(Vec::new())]);
     let name = rose_sockaddr(ROSE0, KZ2X_3_WRITTEN, &[]);
     assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&name));
 }
@@ -308,7 +304,7 @@ async fn a_connect_whose_name_packetd_refused_leaves_the_socket_bound_and_holdin
     assert_eq!(lsockemud.call(&socket, connect(to_far())).await, done(&[]));
     assert_eq!(recorder.binds(), vec![held("KZ2X", 3), held("KZ2X", 3)]);
     assert_eq!(recorder.closes(), Vec::new());
-    assert_eq!(recorder.rose_connects(), vec![far_called(vec![largest_paclen()])]);
+    assert_eq!(recorder.rose_connects(), vec![far_called(Vec::new())]);
 }
 
 #[tokio::test]
@@ -409,33 +405,12 @@ async fn a_connect_carries_the_rose_options_set_before_it_and_each_reads_back_as
         setting(v1::rose::option::Value::T2(seconds(60))),
         setting(v1::rose::option::Value::T3(seconds(90))),
         setting(v1::rose::option::Value::Idle(seconds(600))),
-        largest_paclen(),
     ];
     assert_eq!(recorder.rose_connects(), vec![far_called(carried)]);
     for (name, value) in options {
         let read = lsockemud.call(&socket, rose_option_of(name)).await;
         assert_eq!(read, done(&value.to_le_bytes()), "{name}");
     }
-}
-
-#[tokio::test]
-async fn a_placed_call_asks_for_the_largest_paclen_so_each_write_goes_as_one_packet() {
-    let (_lsockemud, recorder, _socket) = on_a_rose_circuit().await;
-    let dial = recorder.rose_connects().remove(0).dial.unwrap();
-    assert_eq!(dial.options, vec![setting(v1::rose::option::Value::Paclen(32_639))]);
-}
-
-#[tokio::test]
-async fn an_answered_call_asks_for_the_largest_paclen_so_each_write_goes_as_one_packet() {
-    let (lsockemud, recorder) = recorded().await;
-    recorder.rose_circuits_as(Some(circuit()));
-    let _listener = lsockemud.listening_on_rose0(5).await;
-    recorder.rings_rose(0, caller());
-    let answer = answers(&recorder, 1).await.remove(0);
-    let Some(v1::answer_request::Protocol::Rose(answer)) = answer.protocol else {
-        panic!("not a ROSE answer: {answer:?}");
-    };
-    assert_eq!(answer.options, vec![setting(v1::rose::option::Value::Paclen(32_639))]);
 }
 
 #[tokio::test]
@@ -618,7 +593,7 @@ async fn a_null_callsign_listener_answers_a_call_and_names_the_accepted_socket_b
     let called = rose_sockaddr(ROSE0, KZ2X_7_WRITTEN, &[]);
     assert_eq!(lsockemud.call(&accepted, Call::GetSockName).await, done(&called));
     assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&far_name()));
-    assert_eq!(answers(&recorder, 1).await, vec![answered_with(3, vec![largest_paclen()])]);
+    assert_eq!(answers(&recorder, 1).await, vec![answered_with(3, Vec::new())]);
 }
 
 #[tokio::test]
@@ -651,7 +626,7 @@ async fn a_call_for_a_callsign_a_socket_holds_without_listening_reaches_the_null
     let called = rose_sockaddr(ROSE0, KZ2X_7_WRITTEN, &[]);
     assert_eq!(lsockemud.call(&accepted, Call::GetSockName).await, done(&called));
     assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&far_name()));
-    assert_eq!(answers(&recorder, 1).await, vec![answered_with(5, vec![largest_paclen()])]);
+    assert_eq!(answers(&recorder, 1).await, vec![answered_with(5, Vec::new())]);
     assert_eq!(recorder.rejects(), Vec::new());
     assert!(!readable_within(&placing, HELD_OFF).await);
 }
@@ -676,7 +651,7 @@ async fn a_call_is_answered_with_the_listeners_options_and_accept_gives_the_call
     assert_eq!(lsockemud.call(&listener, rose_option(ROSE_T1, 30)).await, done(&[]));
     lsockemud.listen(&listener, 5).await;
     recorder.rings_rose(0, caller());
-    let options = vec![setting(v1::rose::option::Value::T1(seconds(30))), largest_paclen()];
+    let options = vec![setting(v1::rose::option::Value::T1(seconds(30)))];
     assert_eq!(answers(&recorder, 1).await, vec![answered_with(3, options)]);
     let Message { data, attached } = accept(&listener).await;
     assert_eq!(data, far_name());
@@ -700,7 +675,7 @@ async fn with_rose_defer_accept_gives_the_call_ringing_and_siocrsaccept_answers_
     send(&accepted, b"early\r", None);
     assert_eq!(recorder.answers(), Vec::new());
     assert_eq!(lsockemud.call(&accepted, ioctl(SIOCRSACCEPT, &[])).await, done(&[]));
-    let options = vec![setting(v1::rose::option::Value::T3(seconds(90))), largest_paclen()];
+    let options = vec![setting(v1::rose::option::Value::T3(seconds(90)))];
     assert_eq!(answers(&recorder, 1).await, vec![answered_with(3, options)]);
     assert_eq!(written(&recorder, 1).await, [&b"early\r"[..]]);
     recorder.send_on(0, Bytes::from_static(b"hello\r"));
@@ -726,7 +701,7 @@ async fn a_deferred_socket_closed_unanswered_rejects_the_call_with_the_cause_sio
 async fn without_rose_defer_siocrsaccept_on_an_accepted_socket_does_nothing() {
     let (lsockemud, recorder) = recorded().await;
     let accepted = accepted_on_rose0(&lsockemud, &recorder, 0).await;
-    assert_eq!(answers(&recorder, 1).await, vec![answered_with(3, vec![largest_paclen()])]);
+    assert_eq!(answers(&recorder, 1).await, vec![answered_with(3, Vec::new())]);
     assert_eq!(lsockemud.call(&accepted, ioctl(SIOCRSACCEPT, &[])).await, done(&[]));
     assert_eq!(recorder.answers().len(), 1);
 }
