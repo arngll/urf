@@ -1135,9 +1135,9 @@ fn ioctl_with(request: u64, argument: Vec<u8>) -> Call {
 fn siocax25getuid_in_every_state_asks_for_the_uid_associated_with_the_address_it_names() {
     for mut socket in [text(), bound_on_vhf(), connected(), listening(On::EveryPort, 5)] {
         let decided = decide(&mut socket, ioctl_with(SIOCAX25GETUID, sixteen(N0CALL)));
-        assert_eq!(decided, Decision::Uid(id("N0CALL")));
+        assert_eq!(decided, Decision::Ask(Ask::Uid(id("N0CALL"))));
         let decided = decide(&mut socket, ioctl_with(SIOCAX25GETUID, sixteen(KZ2X_7)));
-        assert_eq!(decided, Decision::Uid(id("KZ2X-7")));
+        assert_eq!(decided, Decision::Ask(Ask::Uid(id("KZ2X-7"))));
     }
 }
 
