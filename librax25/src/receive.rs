@@ -77,7 +77,7 @@ pub unsafe extern "C" fn recv(
     if received >= 0
         && let Some(attached) = rights.attached(&message)
     {
-        return receive.with_attached(received, attached);
+        return receive.with_attached(received, &attached);
     }
     receive.result(length, received)
 }
@@ -200,7 +200,7 @@ unsafe fn recvmsg_ours(
     if kind == Kind::Seqpacket
         && let Some(call) = attached.take()
     {
-        receive.give_back(call);
+        receive.give_back(&call);
         return Err(Errno(libc::ENOTCONN));
     }
     if received == 0 {
@@ -276,7 +276,7 @@ impl Receive {
         }
     }
 
-    fn with_attached(self, received: ssize_t, attached: Descriptor) -> ssize_t {
+    fn with_attached(self, received: ssize_t, attached: &Descriptor) -> ssize_t {
         match owner::of(self.fd) {
             Owner::Ours(name) if name.kind == Kind::Seqpacket => {
                 self.give_back(attached);
@@ -286,16 +286,16 @@ impl Receive {
         }
     }
 
-    fn give_back(self, call: Descriptor) {
+    fn give_back(self, call: &Descriptor) {
         if self.flags & libc::MSG_PEEK == 0 {
-            service::give_back(self.fd, &call);
+            service::give_back(self.fd, call);
         }
     }
 
     fn give_back_calls(self, attached: &mut Vec<Option<Descriptor>>) -> Option<usize> {
         let first = attached.iter().position(Option::is_some)?;
         for call in attached.drain(first..).flatten() {
-            self.give_back(call);
+            self.give_back(&call);
         }
         Some(first)
     }
