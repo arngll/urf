@@ -7,9 +7,10 @@ use testkit::wait::polled;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
 use urf::types::station;
+use urf::wire::rose::Station as RoseStation;
 
 mod support;
-use support::{Caller, Listener, PATIENCE};
+use support::{Caller, FAR_X121, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};
 
 fn ran(near: &support::Lsockemud, program: &str) -> Output {
     ran_with(near, program, &[])
@@ -312,4 +313,49 @@ async fn printed_line(stdout: &mut BufReader<tokio::process::ChildStdout>) -> St
         .expect("the program prints a line")
         .unwrap();
     line
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25s_rose_readers_read_lsockemuds_rose_files_with_a_call_up() {
+    let near = support::Lsockemud::rose();
+    let far = support::far_rose_node(&near);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let echo = runtime.block_on(Listener::rose(&far.sessions.url(), "KZ2Y-9", FAR_X121));
+    let echoed = runtime.spawn(echo.echo());
+
+    let output = ran(&near, "proc_rose");
+    let far_end = runtime
+        .block_on(async { timeout(PATIENCE, echoed).await })
+        .expect("the call is cleared")
+        .unwrap();
+    let lci = far_end.caller.lci;
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!(
+            "/proc/net/rose: dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   \
+             t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n\
+             /proc/net/rose: 3100765432 KZ2Y-9    3100123456 KZ2X-7    rose0 {lci:03X} 00001  3  0  \
+             0  0   0 200 180 180   5   0/000     0     0 0\n\
+             read_proc_rs dest_addr=3100765432 dest_call=KZ2Y-9 src_addr=3100123456 \
+             src_call=KZ2X-7 dev=rose0 lci={lci:03X} neigh=1 st=3 vs=0 vr=0 va=0 t=0 t1=200 t2=180 \
+             t3=180 hb=5 sndq=0 rcvq=0\n\
+             /proc/net/rose_neigh: addr  callsign  dev  count use mode restart  t0  tf digipeaters\n\
+             /proc/net/rose_neigh: 00001 KZ2Y-0    ax0      1   0  DTE      no   0   0\n\
+             read_proc_rs_neigh addr=1 call=KZ2Y-0 dev=ax0 count=1 use=0 mode=DTE restart=no t0=0 \
+             tf=0\n\
+             /proc/net/rose_nodes: address    mask n neigh neigh neigh\n\
+             /proc/net/rose_nodes: 3100765432 0010 1 00001\n\
+             read_proc_rs_nodes address=3100765432 mask=10 n=1 neigh1=1 neigh2=0 neigh3=0\n\
+             /proc/net/rose_routes: lci  address     callsign   neigh  <-> lci  address     \
+             callsign   neigh\n\
+             read_proc_rs_routes=(null)\n"
+        )
+    );
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+    assert_eq!(
+        far_end.caller.remote,
+        RoseStation { address: x121(NEAR_X121), ax25: station::Id::try_from(ROSE_USER).unwrap() }
+    );
+    assert_eq!(far_end.heard, Vec::<bytes::Bytes>::new());
 }
