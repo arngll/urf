@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
+use strum::IntoEnumIterator;
 use urf::codec::rose::facility::{Facilities, Failed, Party};
 use urf::codec::rose::packet::{ResetCause, RestartCause};
-use urf::wire::station::Workaround;
+use urf::wire::ax25;
+use urf::wire::rose::Workaround;
+use urf::wire::station::NeighborOptions;
 
 use super::{
     Address, Cause, Dial, Lci, Packet, PacketBody, Picked, Setting, cleared_here, refused_here,
@@ -269,6 +273,10 @@ fn restart_confirmation() -> Packet {
     Packet { lci: Lci::ZERO, body: PacketBody::RestartConfirmation }
 }
 
+fn call_option(option: Workaround) -> NeighborOptions {
+    NeighborOptions { call: BTreeSet::from([option]), ..NeighborOptions::default() }
+}
+
 // --- a running thread with one neighbor ---
 
 /// A ROSE thread at [`HERE`], VK2DOT at [`THERE`] its neighbor: the
@@ -307,14 +315,11 @@ impl Neighbored {
     }
 
     fn call_held_through_vk2dot_with(
-        options: &[Workaround],
+        options: NeighborOptions,
     ) -> (Self, crate::served::Held<urf::wire::rose::Setting>) {
         let (switch, _mgmt_rx) = switch_on_port_1();
-        let vk2dot = crate::port::Neighbor {
-            via: urf::wire::ax25::Path::DIRECT,
-            mode: None,
-            options: options.iter().copied().collect(),
-        };
+        let vk2dot =
+            crate::port::Neighbor { via: urf::wire::ax25::Path::DIRECT, mode: None, options };
         let mac = switch.mac(crate::port::num(1)).expect("port 1");
         mac.neighbors_are(std::collections::BTreeMap::from([(id("VK2DOT"), vk2dot)]));
         let (setup, _, tap) = setup_at(HERE);
@@ -2587,7 +2592,7 @@ fn the_configured_paclen_is_an_answered_calls_when_its_client_sets_none() {
 
 #[test]
 fn a_data_packet_longer_than_paclen_with_no_m_reaches_the_session_whole_with_long_data_packets() {
-    let (mut rose, _l, r) = switching_through_n0r_with(&[Workaround::LongDataPackets]);
+    let (mut rose, _l, r) = switching_through_n0r_with(call_option(Workaround::LongDataPackets));
     let (mut reader, _writer) = place_call(&mut rose);
     let _ = r.heard();
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
@@ -2606,7 +2611,7 @@ fn a_data_packet_longer_than_paclen_with_no_m_reaches_the_session_whole_with_lon
 
 #[test]
 fn a_switched_call_from_a_neighbor_with_long_data_packets_forwards_a_long_data_packet_unchanged() {
-    let (mut rose, l, r) = switching_between_with(&[Workaround::LongDataPackets]);
+    let (mut rose, l, r) = switching_between_with(&call_option(Workaround::LongDataPackets));
     let call = call_request(lci(7), "2080123456", "N7LEM");
     l.sends(&mut rose, &call);
     assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
@@ -2877,13 +2882,9 @@ fn data_of_length(len: usize) -> Packet {
     on(lci(1), PacketBody::Data { ns: zero, nr: zero, q: false, more: false, data })
 }
 
-fn switching_through_n0r_with(options: &[Workaround]) -> (super::Rose, Neighbor, Neighbor) {
+fn switching_through_n0r_with(options: NeighborOptions) -> (super::Rose, Neighbor, Neighbor) {
     let (switch, _mgmt_rx) = switch_on_port_1();
-    let n0r = crate::port::Neighbor {
-        via: urf::wire::ax25::Path::DIRECT,
-        mode: None,
-        options: options.iter().copied().collect(),
-    };
+    let n0r = crate::port::Neighbor { via: urf::wire::ax25::Path::DIRECT, mode: None, options };
     let mac = switch.mac(crate::port::num(1)).expect("port 1");
     mac.neighbors_are(std::collections::BTreeMap::from([(id("N0R"), n0r)]));
     let (setup, _, _) = setup_at(HERE);
@@ -2899,7 +2900,7 @@ fn switching_through_n0r_with(options: &[Workaround]) -> (super::Rose, Neighbor,
 #[test]
 fn a_call_is_reset_for_a_data_packet_longer_than_its_paclen_and_the_packet_is_not_delivered() {
     use crate::session::{Clear, Received, Reset};
-    let (mut rose, _l, r) = switching_through_n0r_with(&[]);
+    let (mut rose, _l, r) = switching_through_n0r_with(NeighborOptions::default());
     let (mut reader, _writer) = place_call(&mut rose);
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     let _ = told(&mut reader);
@@ -2913,7 +2914,7 @@ fn a_call_is_reset_for_a_data_packet_longer_than_its_paclen_and_the_packet_is_no
 
 #[test]
 fn a_call_through_a_neighbor_with_long_data_packets_delivers_a_data_packet_of_any_length() {
-    let (mut rose, _l, r) = switching_through_n0r_with(&[Workaround::LongDataPackets]);
+    let (mut rose, _l, r) = switching_through_n0r_with(call_option(Workaround::LongDataPackets));
     let (mut reader, _writer) = place_call(&mut rose);
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     let _ = told(&mut reader);
@@ -2924,14 +2925,15 @@ fn a_call_through_a_neighbor_with_long_data_packets_delivers_a_data_packet_of_an
 
 #[test]
 fn a_call_through_a_neighbor_with_other_options_is_reset_for_a_longer_data_packet() {
-    let others = [
-        Workaround::LongInfoFields,
-        Workaround::SegmentUnnegotiated,
-        Workaround::MessagePerPacket,
-        Workaround::NoInterrupts,
-        Workaround::ResendAfterReset,
-    ];
-    let (mut rose, _l, r) = switching_through_n0r_with(&others);
+    let others = NeighborOptions {
+        link: ax25::Workaround::iter().collect(),
+        call: BTreeSet::from([
+            Workaround::MessagePerPacket,
+            Workaround::NoInterrupts,
+            Workaround::ResendAfterReset,
+        ]),
+    };
+    let (mut rose, _l, r) = switching_through_n0r_with(others);
     let (mut reader, _writer) = place_call(&mut rose);
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     let _ = told(&mut reader);
@@ -2954,8 +2956,11 @@ fn data_packets_heard(neighbor: &Neighbor) -> Vec<(usize, bool)> {
 
 #[test]
 fn a_call_through_a_neighbor_with_message_per_packet_sends_each_message_as_one_data_packet() {
-    let options = [Workaround::MessagePerPacket, Workaround::SegmentUnnegotiated];
-    let (mut rose, _l, r) = switching_through_n0r_with(&options);
+    let options = NeighborOptions {
+        link: BTreeSet::from([ax25::Workaround::SegmentUnnegotiated]),
+        call: BTreeSet::from([Workaround::MessagePerPacket]),
+    };
+    let (mut rose, _l, r) = switching_through_n0r_with(options);
     let (mut reader, _writer) = place_call(&mut rose);
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     let up = crate::session::Received::Connected(crate::session::Established::Rose {
@@ -2969,12 +2974,12 @@ fn a_call_through_a_neighbor_with_message_per_packet_sends_each_message_as_one_d
     assert_eq!(data_packets_heard(&r), vec![(600, false)]);
 }
 
-fn switching_between_with(options: &[Workaround]) -> (super::Rose, Neighbor, Neighbor) {
+fn switching_between_with(options: &NeighborOptions) -> (super::Rose, Neighbor, Neighbor) {
     let (switch, _mgmt_rx) = switch_on_port_1();
     let neighbor = || crate::port::Neighbor {
         via: urf::wire::ax25::Path::DIRECT,
         mode: None,
-        options: options.iter().copied().collect(),
+        options: options.clone(),
     };
     let mac = switch.mac(crate::port::num(1)).expect("port 1");
     mac.neighbors_are(std::collections::BTreeMap::from([
@@ -3008,7 +3013,7 @@ fn interrupts(
 }
 
 fn call_accepted_through_n0r_with(
-    options: &[Workaround],
+    options: NeighborOptions,
 ) -> (super::Rose, Neighbor, crate::session::Reader) {
     let (mut rose, _l, r) = switching_through_n0r_with(options);
     let (mut reader, _writer) = place_call(&mut rose);
@@ -3020,14 +3025,15 @@ fn call_accepted_through_n0r_with(
 
 #[test]
 fn a_sessions_interrupt_goes_to_the_neighbor_as_an_interrupt_packet() {
-    let (mut rose, r, _reader) = call_accepted_through_n0r_with(&[]);
+    let (mut rose, r, _reader) = call_accepted_through_n0r_with(NeighborOptions::default());
     assert_eq!(interrupts(&mut rose, &r, b"\x41\x42"), Ok(()));
     assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x23, 0x41, 0x42]]);
 }
 
 #[test]
 fn a_sessions_interrupt_on_a_call_through_a_neighbor_with_nointerrupts_is_refused_and_not_sent() {
-    let (mut rose, r, _reader) = call_accepted_through_n0r_with(&[Workaround::NoInterrupts]);
+    let (mut rose, r, _reader) =
+        call_accepted_through_n0r_with(call_option(Workaround::NoInterrupts));
     let refused = Err(urf::wire::rose::InterruptRefused::NoInterrupts);
     assert_eq!(interrupts(&mut rose, &r, b"\x41"), refused);
     assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
@@ -3035,7 +3041,7 @@ fn a_sessions_interrupt_on_a_call_through_a_neighbor_with_nointerrupts_is_refuse
 
 #[test]
 fn a_sessions_interrupt_before_its_call_is_accepted_is_refused_and_not_sent() {
-    let (mut rose, _l, r) = switching_through_n0r_with(&[]);
+    let (mut rose, _l, r) = switching_through_n0r_with(NeighborOptions::default());
     let (_reader, _writer) = place_call(&mut rose);
     let _ = r.heard();
     let refused = Err(urf::wire::rose::InterruptRefused::NotReady);
@@ -3043,7 +3049,7 @@ fn a_sessions_interrupt_before_its_call_is_accepted_is_refused_and_not_sent() {
     assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
 }
 
-fn an_interrupt_arriving_is_confirmed_and_told_to_the_session(options: &[Workaround]) {
+fn an_interrupt_arriving_is_confirmed_and_told_to_the_session(options: NeighborOptions) {
     let (mut rose, r, mut reader) = call_accepted_through_n0r_with(options);
     r.sends(&mut rose, &Packet::parse(&[0x10, 0x01, 0x23, 0x07]).unwrap());
     assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x27]]);
@@ -3055,18 +3061,20 @@ fn an_interrupt_arriving_is_confirmed_and_told_to_the_session(options: &[Workaro
 
 #[test]
 fn an_interrupt_for_a_call_is_confirmed_and_told_to_its_session() {
-    an_interrupt_arriving_is_confirmed_and_told_to_the_session(&[]);
+    an_interrupt_arriving_is_confirmed_and_told_to_the_session(NeighborOptions::default());
 }
 
 #[test]
 fn an_interrupt_for_a_call_through_a_neighbor_with_nointerrupts_is_confirmed_and_told_to_its_session()
  {
-    an_interrupt_arriving_is_confirmed_and_told_to_the_session(&[Workaround::NoInterrupts]);
+    an_interrupt_arriving_is_confirmed_and_told_to_the_session(call_option(
+        Workaround::NoInterrupts,
+    ));
 }
 
 #[test]
 fn a_switched_call_forwards_interrupts_and_their_confirmations_unchanged_whatever_the_options() {
-    let (mut rose, l, r) = switching_between_with(&[Workaround::NoInterrupts]);
+    let (mut rose, l, r) = switching_between_with(&call_option(Workaround::NoInterrupts));
     l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
     let _ = r.heard();
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
@@ -3090,7 +3098,7 @@ fn reset_told(diagnostic: u8, cause: u8) -> crate::session::Received {
 
 #[test]
 fn a_packet_of_an_unidentifiable_type_on_a_call_up_resets_it_with_diagnostic_33() {
-    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(&[]);
+    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(NeighborOptions::default());
     r.sends_octets(&mut rose, &[0x10, 0x01, 0x07]);
     assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x05, 0x21]]);
     assert_eq!(told(&mut reader), vec![reset_told(33, 0x03)]);
@@ -3098,7 +3106,7 @@ fn a_packet_of_an_unidentifiable_type_on_a_call_up_resets_it_with_diagnostic_33(
 
 #[test]
 fn a_packet_with_no_type_on_a_call_up_resets_it_with_diagnostic_38() {
-    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(&[]);
+    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(NeighborOptions::default());
     r.sends_octets(&mut rose, &[0x10, 0x01]);
     assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x05, 0x26]]);
     assert_eq!(told(&mut reader), vec![reset_told(38, 0x03)]);
@@ -3106,7 +3114,7 @@ fn a_packet_with_no_type_on_a_call_up_resets_it_with_diagnostic_38() {
 
 #[test]
 fn a_data_packet_with_the_d_bit_on_a_call_up_resets_it_as_incompatible_with_diagnostic_40() {
-    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(&[]);
+    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(NeighborOptions::default());
     r.sends_octets(&mut rose, &[0x50, 0x01, 0x00, 0x41]);
     assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x11, 0x28]]);
     assert_eq!(told(&mut reader), vec![reset_told(40, 0x11)]);
@@ -3176,7 +3184,7 @@ fn a_diagnostic_packet_that_arrives_gets_no_answer() {
     assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
 }
 
-fn answered_through_vk2dot_with(options: &[Workaround]) -> (Neighbored, crate::session::Session) {
+fn answered_through_vk2dot_with(options: NeighborOptions) -> (Neighbored, crate::session::Session) {
     let (neighbored, held) = Neighbored::call_held_through_vk2dot_with(options);
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     let session = runtime.block_on(held.accept(urf::wire::Settings::default())).expect("accepted");
@@ -3186,7 +3194,8 @@ fn answered_through_vk2dot_with(options: &[Workaround]) -> (Neighbored, crate::s
 
 #[test]
 fn a_call_held_and_answered_through_a_neighbor_with_long_data_packets_takes_a_long_data_packet() {
-    let (neighbored, session) = answered_through_vk2dot_with(&[Workaround::LongDataPackets]);
+    let (neighbored, session) =
+        answered_through_vk2dot_with(call_option(Workaround::LongDataPackets));
     let (mut reader, _writer) = session.split();
     let zero = urf_protocol::seq::Seq::zero(urf_protocol::seq::Mod8);
     let data = bytes::Bytes::from(vec![0x55; 703]);
@@ -3201,7 +3210,8 @@ fn a_call_held_and_answered_through_a_neighbor_with_long_data_packets_takes_a_lo
 
 #[test]
 fn a_call_held_and_answered_through_a_neighbor_with_message_per_packet_sends_one_data_packet() {
-    let (neighbored, session) = answered_through_vk2dot_with(&[Workaround::MessagePerPacket]);
+    let (neighbored, session) =
+        answered_through_vk2dot_with(call_option(Workaround::MessagePerPacket));
     let (_reader, writer) = session.split();
     let message = bytes::Bytes::from(vec![b'w'; 600]);
     writer.send(urf_protocol::ax25::Pid::NoLayer3, message.clone()).unwrap();
@@ -3212,7 +3222,7 @@ fn a_call_held_and_answered_through_a_neighbor_with_message_per_packet_sends_one
     neighbored.stop();
 }
 
-fn reset_by_r_after_one_message(options: &[Workaround]) -> Vec<Vec<u8>> {
+fn reset_by_r_after_one_message(options: NeighborOptions) -> Vec<Vec<u8>> {
     let (mut rose, r, mut reader) = call_accepted_through_n0r_with(options);
     writes(&mut rose, &r, bytes::Bytes::from_static(b"one"));
     assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x00, b'o', b'n', b'e']]);
@@ -3226,13 +3236,16 @@ fn reset_by_r_after_one_message(options: &[Workaround]) -> Vec<Vec<u8>> {
 
 #[test]
 fn a_call_reset_by_its_neighbor_sends_nothing_again() {
-    assert_eq!(reset_by_r_after_one_message(&[]), vec![vec![0x10, 0x01, 0x1F]]);
+    assert_eq!(
+        reset_by_r_after_one_message(NeighborOptions::default()),
+        vec![vec![0x10, 0x01, 0x1F]]
+    );
 }
 
 #[test]
 fn a_call_through_a_neighbor_with_resend_after_reset_sends_what_was_unacknowledged_again() {
     assert_eq!(
-        reset_by_r_after_one_message(&[Workaround::ResendAfterReset]),
+        reset_by_r_after_one_message(call_option(Workaround::ResendAfterReset)),
         vec![vec![0x10, 0x01, 0x1F], vec![0x10, 0x01, 0x00, b'o', b'n', b'e']]
     );
 }
@@ -3277,7 +3290,10 @@ fn a_call_over_a_link_not_yet_heard_from_is_held_to_one_frame_unless_the_neighbo
     };
     assert_eq!(accepted_over_vhf(&mut rose, &r, 1000), expected);
 
-    let (mut rose, _l, r) = switching_through_n0r_with(&[Workaround::SegmentUnnegotiated]);
+    let (mut rose, _l, r) = switching_through_n0r_with(NeighborOptions {
+        link: BTreeSet::from([ax25::Workaround::SegmentUnnegotiated]),
+        ..NeighborOptions::default()
+    });
     let call = Dial {
         options: urf::wire::Settings::new(vec![paclen(1000)]).unwrap(),
         ..dial(THERE, id("VK2DOT"))
@@ -3293,7 +3309,7 @@ fn a_call_over_a_link_not_yet_heard_from_is_held_to_one_frame_unless_the_neighbo
     assert_eq!(told(&mut reader).last(), Some(&up));
 }
 
-fn switched_and_accepted(options: &[Workaround]) -> (super::Rose, Neighbor, Neighbor) {
+fn switched_and_accepted(options: &NeighborOptions) -> (super::Rose, Neighbor, Neighbor) {
     let (mut rose, l, r) = switching_between_with(options);
     l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
     let _ = r.heard();
@@ -3303,7 +3319,7 @@ fn switched_and_accepted(options: &[Workaround]) -> (super::Rose, Neighbor, Neig
 }
 
 fn reset_both_ways_for_254_octets_from_l() -> (super::Rose, Neighbor, Neighbor) {
-    let (mut rose, l, r) = switched_and_accepted(&[]);
+    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
     l.sends(&mut rose, &on(lci(7), data_of(0, false, counted(254))));
     assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x1B, 0x05, 0x27]]);
     assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x03, 0x27]]);
@@ -3354,7 +3370,7 @@ fn a_reset_from_one_half_while_the_other_is_being_reset_is_confirmed_by_the_swit
 
 #[test]
 fn a_packet_of_an_unidentifiable_type_on_an_accepted_switched_call_resets_both_halves() {
-    let (mut rose, l, r) = switched_and_accepted(&[]);
+    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
     l.sends_octets(&mut rose, &[0x10, 0x07, 0x07]);
     assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x1B, 0x05, 0x21]]);
     assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x03, 0x21]]);
@@ -3362,7 +3378,7 @@ fn a_packet_of_an_unidentifiable_type_on_an_accepted_switched_call_resets_both_h
 
 #[test]
 fn a_data_packet_with_the_d_bit_on_an_accepted_switched_call_resets_both_halves_as_incompatible() {
-    let (mut rose, l, r) = switched_and_accepted(&[]);
+    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
     l.sends_octets(&mut rose, &[0x50, 0x07, 0x00, 0x41]);
     assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x1B, 0x11, 0x28]]);
     assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x11, 0x28]]);
@@ -3370,7 +3386,7 @@ fn a_data_packet_with_the_d_bit_on_an_accepted_switched_call_resets_both_halves_
 
 #[test]
 fn a_long_data_packet_on_a_switched_call_not_yet_accepted_does_not_reset_it() {
-    let (mut rose, l, r) = switching_between_with(&[]);
+    let (mut rose, l, r) = switching_between_with(&NeighborOptions::default());
     l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
     let _ = r.heard();
     let long = on(lci(7), data_of(0, false, counted(254)));
@@ -3396,7 +3412,7 @@ fn a_reset_from_a_half_that_is_being_cleared_during_the_switchs_reset_is_not_con
 
 #[test]
 fn a_reset_one_half_sends_still_crosses_a_switched_call_the_switch_is_not_resetting() {
-    let (mut rose, l, r) = switched_and_accepted(&[]);
+    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
     let reset = PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 };
     l.sends(&mut rose, &on(lci(7), reset.clone()));
     assert_eq!(r.heard(), vec![on(lci(1), reset)]);

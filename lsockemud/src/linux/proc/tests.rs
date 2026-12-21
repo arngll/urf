@@ -12,7 +12,7 @@ use urf::types::rose::Address;
 use urf::types::station::testing::id;
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::rose::{Path, Station};
-use urf::wire::station::Neighbor;
+use urf::wire::station::{Neighbor, NeighborOptions};
 use urf::wire::{Bounded, Via};
 
 use super::*;
@@ -83,7 +83,7 @@ fn heard(address: &str, on: &str, via: &[&str], quality: Option<u8>) -> Neighbor
             via: Via::new(via.iter().map(|hop| id(hop)).collect()).unwrap(),
             mode: None,
             netrom: None,
-            options: std::collections::BTreeSet::new(),
+            options: NeighborOptions::default(),
         },
         configured: false,
         heard_in: None,

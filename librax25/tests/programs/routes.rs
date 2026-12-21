@@ -4,7 +4,7 @@ use packet_api::v1;
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::Path as Digipeaters;
-use urf::wire::station::{Neighbor, NeighborRemove};
+use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove};
 
 use crate::calls::Station;
 use crate::program::{Linking, Program};
@@ -27,7 +27,7 @@ fn a_program_adds_and_removes_an_ax25_route_through_lsockemud() {
         via: Digipeaters::new(vec![id("G4KLX")]).unwrap(),
         mode: None,
         netrom: None,
-        options: std::collections::BTreeSet::new(),
+        options: NeighborOptions::default(),
     };
     let added = v1::NeighborAddRequest { neighbor: Some(neighbor.into()) };
     assert_eq!(station.recorder.neighbors_added(), [added]);

@@ -1069,6 +1069,10 @@
     "round_trip": "urf wire::tests::properties::route_stat_reply::comes_back",
     "never_panics": "urf wire::tests::properties::route_stat_reply::altered_parses_or_is_refused"
   },
+  "urf/src/wire/rose.rs::RouteEntry": {
+    "round_trip": "urf wire::tests::properties::rose_route_entry::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_route_entry::altered_parses_or_is_refused"
+  },
   "urf/src/wire/rose.rs::Setting": {
     "round_trip": "urf wire::tests::properties::rose_attach_request::comes_back",
     "never_panics": "urf wire::tests::properties::rose_attach_request::altered_parses_or_is_refused"
@@ -1140,9 +1144,6 @@
   "urf/src/wire/station.rs::Routes": {
     "round_trip": "urf wire::tests::properties::route_stat_reply::comes_back",
     "never_panics": "urf wire::tests::properties::route_stat_reply::altered_parses_or_is_refused"
-  },
-  "urf/src/wire/station.rs::Workaround": {
-    "covered_by": "urf/src/wire/station.rs::Neighbor"
   },
   "urf/src/packet/circuit.rs::Attachment<P>": {
     "not_a_codec": "write sends a client's bytes to the circuit; it parses nothing"

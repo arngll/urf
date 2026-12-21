@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::wire::station::{Neighbor, NeighborStatus};
+use urf::wire::station::{Neighbor, NeighborOptions, NeighborStatus};
 
 use super::*;
 
@@ -21,7 +21,7 @@ fn neighbor_heard(address: &str, port: &str, via: &[&str]) -> NeighborStatus {
             via: Digipeaters::new(via.iter().map(|hop| id(hop)).collect()).unwrap(),
             mode: None,
             netrom: None,
-            options: std::collections::BTreeSet::new(),
+            options: NeighborOptions::default(),
         },
         configured: false,
         heard_in: None,

@@ -12,7 +12,7 @@ use urf::wire::Bounded;
 use urf::wire::ax25::Path;
 use urf::wire::netrom::{self, NeighborSettings};
 use urf::wire::rose;
-use urf::wire::station::{Identity, Neighbor, PortIdentity};
+use urf::wire::station::{Identity, Neighbor, NeighborOptions, PortIdentity};
 
 mod support;
 
@@ -63,7 +63,7 @@ async fn configured(handle: &Handle, wanted: &Identity, said: impl Fn() -> Strin
     }
 }
 
-async fn neighbors_and_routes(handle: &Handle) -> (Vec<Neighbor>, Vec<rose::Route>) {
+async fn neighbors_and_routes(handle: &Handle) -> (Vec<Neighbor>, Vec<rose::RouteEntry>) {
     let neighbors = handle.neighbors().await.unwrap().into_iter();
     let configured = neighbors.filter(|status| status.configured).map(|status| status.neighbor);
     (configured.collect(), handle.routes().await.unwrap().rose)
@@ -112,7 +112,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
         via: Path::DIRECT,
         mode: None,
         netrom: Some(NeighborSettings { quality: Some(Quality::new(200).unwrap()), inp3: false }),
-        options: std::collections::BTreeSet::new(),
+        options: NeighborOptions::default(),
     };
     let route = rose::Route {
         prefix: Address::parse("3100000000").unwrap(),
@@ -125,7 +125,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
         let channel = urf::dial::dial(&n7lem.sessions.url().parse().unwrap()).await.unwrap();
         let handle = Handle::register(channel).await.unwrap();
         configured(&handle, &wanted, || stationd.output_so_far()).await;
-        let expected = (vec![vk2dot], vec![route]);
+        let expected = (vec![vk2dot], vec![route.into()]);
         let deadline = Instant::now() + WITHIN;
         while neighbors_and_routes(&handle).await != expected && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(200)).await;

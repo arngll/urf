@@ -10,7 +10,9 @@ use super::*;
 use crate::types::rose::Address;
 use crate::types::station::testing::id;
 use crate::wire::Bounded;
+use crate::wire::ax25;
 use crate::wire::link::{Framing, Modulation};
+use crate::wire::station::NeighborOptions;
 
 fn port(name: &str) -> port::Name {
     port::Name::parse(name).unwrap()
@@ -27,7 +29,7 @@ fn neighbor(callsign: &str, netrom: Option<NeighborSettings>) -> Neighbor {
         via: Path::DIRECT,
         mode: None,
         netrom,
-        options: BTreeSet::new(),
+        options: NeighborOptions::default(),
     }
 }
 
@@ -50,13 +52,14 @@ fn quality(quality: u8) -> NeighborSettings {
     NeighborSettings { quality: Quality::new(quality), inp3: false }
 }
 
-fn route(prefix: &str, neighbor: &str) -> rose::Route {
-    rose::Route {
+fn route(prefix: &str, neighbor: &str) -> rose::RouteEntry {
+    let route = rose::Route {
         prefix: x121(prefix),
         digits: Bounded::new(4).unwrap(),
         neighbor: id(neighbor),
         port: port("vhf"),
-    }
+    };
+    route.into()
 }
 
 #[test]
@@ -75,7 +78,10 @@ fn a_configured_neighbor_the_file_does_not_name_is_stale_and_a_learned_one_is_no
 #[test]
 fn a_rose_route_the_file_does_not_name_is_stale() {
     let (kept, gone) = (route("3100000000", "K2ABC-7"), route("3200000000", "K2ABC-7"));
-    assert_eq!(stale_routes(&[kept.clone(), gone.clone()], &[kept]), [RouteRemove::Rose(gone)]);
+    assert_eq!(
+        stale_routes(&[kept.clone(), gone.clone()], &[kept]),
+        [RouteRemove::Rose(gone.route)]
+    );
 }
 
 const KZ2X: &str = r#"
@@ -214,7 +220,10 @@ port "vhf" {
 }
 "#;
     let file = File::parse(text).unwrap();
-    let options = BTreeSet::from([Workaround::LongInfoFields, Workaround::NoInterrupts]);
+    let options = NeighborOptions {
+        link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
+        call: BTreeSet::from([rose::Workaround::NoInterrupts]),
+    };
     let k2abc = Neighbor { options, ..neighbor("K2ABC-7", None) };
     assert_eq!(file.identity.neighbors, [k2abc, neighbor("W2XYZ", None)]);
 }
@@ -236,7 +245,10 @@ port "vhf" {
 }
 "#;
     let file = File::parse(text).unwrap();
-    let options = Workaround::iter().collect();
+    let options = NeighborOptions {
+        link: ax25::Workaround::iter().collect(),
+        call: rose::Workaround::iter().collect(),
+    };
     assert_eq!(file.identity.neighbors, [Neighbor { options, ..neighbor("K2ABC-7", None) }]);
 }
 

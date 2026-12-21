@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeSet;
 use std::net::SocketAddr;
 
 use tokio::sync::broadcast;
@@ -362,15 +361,18 @@ async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
             via: Via::DIRECT,
             mode: None,
             netrom: None,
-            options: BTreeSet::new(),
+            options: station_wire::NeighborOptions::default(),
         };
         client.neighbor_add(neighbor).await.unwrap();
     }
-    let route = |digits: u32, neighbor: &str| rose::Route {
-        prefix: x121("2043000000"),
-        digits: Bounded::new(digits).unwrap(),
-        neighbor: id(neighbor),
-        port: vhf.clone(),
+    let route = |digits: u32, neighbor: &str| {
+        let route = rose::Route {
+            prefix: x121("2043000000"),
+            digits: Bounded::new(digits).unwrap(),
+            neighbor: id(neighbor),
+            port: vhf.clone(),
+        };
+        rose::RouteEntry::from(route)
     };
     client.route_add(route(3, "W1AW")).await.unwrap();
 

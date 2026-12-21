@@ -22,9 +22,9 @@ use crate::config::{
 use crate::packet::identity;
 use crate::types::netrom::routing::Quality;
 use crate::types::{abtp, ha, message, netrom, port, station};
-use crate::wire::ax25::Path;
+use crate::wire::ax25::{self, Path};
 use crate::wire::link::{Framing, Mode, Modulation};
-use crate::wire::station::{PortIdentity, Workaround};
+use crate::wire::station::{NeighborOptions, PortIdentity};
 use crate::wire::{Bounded, rose};
 
 const SPAN_SECONDS: u64 = 631_107_417_600;
@@ -753,6 +753,13 @@ fn x121() -> impl Strategy<Value = crate::types::rose::Address> {
     "[0-9]{10}".prop_map(|digits| crate::types::rose::Address::parse(&digits).unwrap())
 }
 
+fn some_of<T: IntoEnumIterator + Clone + Ord + std::fmt::Debug + 'static>()
+-> impl Strategy<Value = BTreeSet<T>> {
+    let every: Vec<T> = T::iter().collect();
+    let most = every.len();
+    proptest::collection::btree_set(proptest::sample::select(every), 0..=most)
+}
+
 fn identity() -> BoxedStrategy<Identity> {
     let netrom_route = (station::testing::any_id(), port_name(), 1u8..=255, any::<bool>())
         .prop_map(|(neighbor, port, quality, inp3)| identity::NetromRoute {
@@ -764,11 +771,14 @@ fn identity() -> BoxedStrategy<Identity> {
     let netrom = (station::testing::any_id(), option::of(alias()), vec(netrom_route, 0..3))
         .prop_map(|(id, alias, routes)| identity::Netrom { id, alias, routes });
     let rose_route = ("[0-9]{1,10}", 0u32..=10, station::testing::any_id(), port_name()).prop_map(
-        |(prefix, digits, neighbor, port)| rose::Route {
-            prefix: crate::types::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
-            digits: Bounded::new(digits).unwrap(),
-            neighbor,
-            port,
+        |(prefix, digits, neighbor, port)| {
+            let route = rose::Route {
+                prefix: crate::types::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
+                digits: Bounded::new(digits).unwrap(),
+                neighbor,
+                port,
+            };
+            rose::RouteEntry::from(route)
         },
     );
     let rose = (station::testing::any_id(), x121(), vec(x121(), 0..3), vec(rose_route, 0..3))
@@ -787,10 +797,7 @@ fn identity() -> BoxedStrategy<Identity> {
         station::testing::any_id(),
         vec(station::testing::any_id(), 0..=8),
         option::of(mode),
-        proptest::collection::btree_set(
-            proptest::sample::select(Workaround::iter().collect::<Vec<_>>()),
-            0..=Workaround::iter().len(),
-        ),
+        (some_of(), some_of()).prop_map(|(link, call)| NeighborOptions { link, call }),
     )
         .prop_map(|(address, via, mode, options)| identity::PortNeighbor {
             address,
@@ -895,11 +902,13 @@ fn a_ports_neighbors_options_are_written_in_one_order() {
         address: station::Id::parse("K2ABC-7").unwrap(),
         via: Path::DIRECT,
         mode: None,
-        options: BTreeSet::from([
-            Workaround::NoInterrupts,
-            Workaround::LongInfoFields,
-            Workaround::MessagePerPacket,
-        ]),
+        options: NeighborOptions {
+            link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
+            call: BTreeSet::from([
+                rose::Workaround::NoInterrupts,
+                rose::Workaround::MessagePerPacket,
+            ]),
+        },
     };
     let port = identity::Port {
         identity: PortIdentity {

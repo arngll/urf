@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
 use std::process::Stdio;
 
 use testkit::packetd::Packetd;
@@ -7,8 +8,9 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::time::timeout;
 use urf::types::station;
-use urf::wire::rose::{Cause, Station};
-use urf::wire::station::Workaround;
+use urf::wire::ax25;
+use urf::wire::rose::{Cause, Station, Workaround};
+use urf::wire::station::NeighborOptions;
 
 mod support;
 use support::{Caller, FAR_X121, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};
@@ -55,14 +57,21 @@ fn a_600_octet_write_through_a_neighbor_with_message_per_packet_reaches_the_far_
     let far = support::far_rose_node_unrouted(&near);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let far_options = [Workaround::SegmentUnnegotiated, Workaround::LongDataPackets];
-        support::neighbor_added(&far, "KZ2X", &[], &far_options).await;
-        let near_options = [Workaround::SegmentUnnegotiated, Workaround::MessagePerPacket];
-        support::neighbor_added(&near.packetd, "KZ2Y", &[], &near_options).await;
+        let far_options = segmenting_and(Workaround::LongDataPackets);
+        support::neighbor_added(&far, "KZ2X", &[], far_options).await;
+        let near_options = segmenting_and(Workaround::MessagePerPacket);
+        support::neighbor_added(&near.packetd, "KZ2Y", &[], near_options).await;
         support::rose_route_added(&far, NEAR_X121, "KZ2X").await;
         support::rose_route_added(&near.packetd, FAR_X121, "KZ2Y").await;
         write_600_octets(&near, &far, 1).await;
     });
+}
+
+fn segmenting_and(option: Workaround) -> NeighborOptions {
+    NeighborOptions {
+        link: BTreeSet::from([ax25::Workaround::SegmentUnnegotiated]),
+        call: BTreeSet::from([option]),
+    }
 }
 
 async fn write_600_octets(near: &support::Lsockemud, far: &Packetd, data_packets: u64) {

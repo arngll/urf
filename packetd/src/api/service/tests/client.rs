@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeSet;
 use std::net::SocketAddr;
 
 use tokio::net::{TcpListener, TcpStream};
@@ -630,7 +629,9 @@ async fn packets_are_sent_and_one_packetd_refuses_gives_the_reason() {
 
 #[tokio::test]
 async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
-    use urf::wire::station::{Configuration, Neighbor, NeighborRemove, RouteRemove};
+    use urf::wire::station::{
+        Configuration, Neighbor, NeighborOptions, NeighborRemove, RouteRemove,
+    };
     let station = station_with(true, true);
     let client = station.client().await;
     let configure = Configure { identity: identity(), expected_generation: None };
@@ -645,7 +646,7 @@ async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
         via: Via::DIRECT,
         mode: None,
         netrom: None,
-        options: BTreeSet::new(),
+        options: NeighborOptions::default(),
     };
     client.neighbor_add(neighbor.clone()).await.unwrap();
     let neighbors = client.neighbors().await.unwrap();
@@ -657,8 +658,8 @@ async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
         neighbor: id("N7LEM"),
         port: vhf.clone(),
     };
-    client.route_add(route.clone()).await.unwrap();
-    assert_eq!(client.routes().await.unwrap().rose, std::slice::from_ref(&route));
+    client.route_add(route.clone().into()).await.unwrap();
+    assert_eq!(client.routes().await.unwrap().rose, [route.clone().into()]);
     let remove = NeighborRemove { port: vhf.clone(), address: id("N7LEM") };
     let refused = client.neighbor_remove(remove.clone()).await.unwrap_err();
     assert_eq!(refused.reason(), Some(ErrorReason::NeighborInUse));

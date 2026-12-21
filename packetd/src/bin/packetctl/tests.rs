@@ -14,8 +14,10 @@ use urf::wire::Bounded;
 use urf::wire::ax25::Path;
 use urf::wire::link::{Framing, Mode, Modulation};
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::station::{Configuration, Identity, Neighbor, NeighborRemove, NeighborStatus};
-use urf::wire::station::{Loopback, PortIdentity, RouteRemove, Routes, Workaround};
+use urf::wire::station::{
+    Configuration, Identity, Loopback, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus,
+    PortIdentity, RouteRemove, Routes,
+};
 use urf::wire::{ax25, netrom, rose};
 
 use super::{Args, Asked, Change, plan};
@@ -39,17 +41,18 @@ fn w2xyz() -> Neighbor {
         via: Path::new(vec![id("RELAY"), id("WIDE1-1")]).unwrap(),
         mode: Some(Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p }),
         netrom: Some(NeighborSettings { quality: Some(quality(192)), inp3: true }),
-        options: BTreeSet::new(),
+        options: NeighborOptions::default(),
     }
 }
 
-fn to_31() -> rose::Route {
-    rose::Route {
+fn to_31() -> rose::RouteEntry {
+    let route = rose::Route {
         prefix: urf::types::rose::Address::parse("3100000000").unwrap(),
         digits: Bounded::new(4).unwrap(),
         neighbor: id("K2ABC-7"),
         port: vhf(),
-    }
+    };
+    route.into()
 }
 
 fn changed(words: &str) -> Result<Change, String> {
@@ -178,10 +181,10 @@ fn the_routes_are_the_nodes_the_rose_routes_and_the_names_bound_here() {
         Loopback::Ax25(ax25::Name::new(id("KZ2X-7").into(), vec![vhf()])),
         Loopback::Netrom(netrom::Name::Station { id: id("KZ2X"), advertise: vec![] }),
         Loopback::Rose(rose::Name::new(rose::Station {
-            address: to_31().prefix,
+            address: to_31().route.prefix,
             ax25: id("KZ2X"),
         })),
-        Loopback::Rose(rose::Name { address: to_31().prefix, ax25: None, identifiers: None }),
+        Loopback::Rose(rose::Name { address: to_31().route.prefix, ax25: None, identifiers: None }),
     ];
     let routes =
         Routes { destinations: vec![node, nameless], rose: vec![to_31()], loopback: bound };
@@ -221,7 +224,10 @@ fn a_neighbor_is_added_with_its_options_and_shown_with_them() {
         via: Path::DIRECT,
         mode: None,
         netrom: None,
-        options: BTreeSet::from([Workaround::LongInfoFields, Workaround::NoInterrupts]),
+        options: NeighborOptions {
+            link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
+            call: BTreeSet::from([rose::Workaround::NoInterrupts]),
+        },
         ..w2xyz()
     };
     assert_eq!(
@@ -256,7 +262,10 @@ fn a_neighbor_is_added_with_its_options_and_shown_with_them() {
 
 #[test]
 fn every_option_is_added_by_its_name() {
-    let options = Workaround::iter().collect();
+    let options = NeighborOptions {
+        link: ax25::Workaround::iter().collect(),
+        call: rose::Workaround::iter().collect(),
+    };
     let k2abc = Neighbor { via: Path::DIRECT, mode: None, netrom: None, options, ..w2xyz() };
     assert_eq!(
         changed(
@@ -292,7 +301,7 @@ fn a_rose_route_is_added_and_removed_and_a_node_forgotten() {
     assert_eq!(changed("route add 3100 4 K2ABC-7 vhf"), Ok(Change::RouteAdd(to_31())));
     assert_eq!(
         changed("route remove 3100 4 K2ABC-7 vhf"),
-        Ok(Change::RouteRemove(RouteRemove::Rose(to_31())))
+        Ok(Change::RouteRemove(RouteRemove::Rose(to_31().route)))
     );
     assert_eq!(
         changed("route forget KZ2X"),

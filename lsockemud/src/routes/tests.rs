@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
 use packet_api::v1;
 use rustix::io::Errno;
 use urf::packet::double::{Double, Recorder, serve_at};
@@ -8,11 +10,13 @@ use urf::types::port;
 use urf::types::rose::Address;
 use urf::types::station::testing::id;
 use urf::wire::Bounded;
-use urf::wire::ax25::Path;
+use urf::wire::ax25::{self, Path};
 use urf::wire::link::{Framing, Mode, Modulation};
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::rose::Route;
-use urf::wire::station::{Neighbor, NeighborRemove, NeighborStatus, RouteRemove, Routes};
+use urf::wire::rose::{Route, RouteEntry};
+use urf::wire::station::{
+    Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, RouteRemove, Routes,
+};
 
 use super::*;
 
@@ -38,7 +42,14 @@ fn neighbor(address: &str, via: &[&str]) -> Neighbor {
         via: path(via),
         mode: None,
         netrom: None,
-        options: std::collections::BTreeSet::new(),
+        options: NeighborOptions::default(),
+    }
+}
+
+fn with_long_info_fields() -> NeighborOptions {
+    NeighborOptions {
+        link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
+        ..NeighborOptions::default()
     }
 }
 
@@ -83,7 +94,7 @@ fn route_to(prefix: &str, neighbor: &str) -> Route {
 }
 
 fn route_added(route: Route) -> v1::RouteAddRequest {
-    v1::RouteAddRequest { rose: Some(route.into()) }
+    v1::RouteAddRequest { rose: Some(RouteEntry::from(route).into()) }
 }
 
 fn route_removed(route: Route) -> v1::RouteRemoveRequest {
@@ -103,7 +114,7 @@ async fn an_ax25_route_to_a_configured_neighbor_changes_its_digipeaters_and_keep
     let configured = Neighbor {
         mode: Some(g3ruh()),
         netrom: Some(netrom(200, true)),
-        options: std::collections::BTreeSet::from([urf::wire::station::Workaround::LongInfoFields]),
+        options: with_long_info_fields(),
         ..neighbor("N0CALL", &[])
     };
     let (packetd, recorder) = packetd(vec![status(configured.clone(), true)]).await;
@@ -142,7 +153,7 @@ async fn a_configured_netrom_neighbor_takes_the_quality_and_keeps_its_digipeater
     let configured = Neighbor {
         mode: Some(g3ruh()),
         netrom: Some(netrom(100, true)),
-        options: std::collections::BTreeSet::from([urf::wire::station::Workaround::LongInfoFields]),
+        options: with_long_info_fields(),
         ..neighbor("N0CALL-7", &["RELAY"])
     };
     let (packetd, recorder) = packetd(vec![status(configured.clone(), true)]).await;
@@ -197,7 +208,7 @@ async fn a_rose_route_through_a_configured_neighbor_adds_the_route_alone() {
 #[tokio::test]
 async fn a_rose_route_removed_is_asked_of_packetd_and_one_it_lacks_is_einval() {
     let (packetd, recorder) = packetd(Vec::new()).await;
-    let routes = Routes { rose: vec![route_to("3100760000", "G4KLX")], ..Routes::default() };
+    let routes = Routes { rose: vec![route_to("3100760000", "G4KLX").into()], ..Routes::default() };
     recorder.routes_as(routes);
     let present = Change::RemoveRose(route_to("3100760000", "G4KLX"));
     assert_eq!(present.make(&packetd).await, Ok(()));
@@ -211,7 +222,10 @@ async fn a_rose_route_removed_is_asked_of_packetd_and_one_it_lacks_is_einval() {
 async fn clearing_the_rose_routes_removes_each_route_packetd_lists() {
     let (packetd, recorder) = packetd(Vec::new()).await;
     let listed = vec![route_to("3100760000", "G4KLX"), route_to("2080000000", "N0CALL")];
-    recorder.routes_as(Routes { rose: listed.clone(), ..Routes::default() });
+    recorder.routes_as(Routes {
+        rose: listed.iter().cloned().map(RouteEntry::from).collect(),
+        ..Routes::default()
+    });
     assert_eq!(Change::ClearRose.make(&packetd).await, Ok(()));
     let expected: Vec<_> = listed.into_iter().map(route_removed).collect();
     assert_eq!(recorder.routes_removed(), expected);

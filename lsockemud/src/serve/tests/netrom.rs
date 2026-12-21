@@ -6,7 +6,7 @@ use urf::types::netrom::routing::{Destination, Obsolescence, Quality, Word};
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls;
 use urf::wire::netrom::{self, Caller, Established, NeighborSettings};
-use urf::wire::station::{Neighbor, NeighborStatus, Routes};
+use urf::wire::station::{Neighbor, NeighborOptions, NeighborStatus, Routes};
 
 use super::*;
 use crate::testing::sockaddr_netrom;
@@ -574,7 +574,7 @@ fn neighbor_heard(address: &str, port: &str, quality: Option<u8>) -> NeighborSta
             via: Digipeaters::DIRECT,
             mode: None,
             netrom: None,
-            options: std::collections::BTreeSet::new(),
+            options: NeighborOptions::default(),
         },
         configured: false,
         heard_in: None,

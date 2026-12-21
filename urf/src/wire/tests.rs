@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use packet_api::v1::{self, ErrorReason};
+use strum::IntoEnumIterator;
 use tonic::{Code, Status};
 use tonic_types::StatusExt;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, Seq};
@@ -19,7 +20,7 @@ use super::calls::{
 };
 use super::link::{Framing, Medium, Mode, Modulation};
 use super::monitor::{Seen, Watch};
-use super::station::{Client, Configure, Neighbor, Workaround};
+use super::station::{Client, Configure, Neighbor, NeighborOptions};
 use super::{
     Bounded, Local, Malformed, OptionRefused, Settings, State, arngll, netrom, rose, status,
 };
@@ -384,36 +385,110 @@ fn a_rose_name_lists_an_identifier_once() {
 }
 
 #[test]
-fn resend_after_reset_is_named_and_carried_as_its_own_option() {
-    assert_eq!(Workaround::ResendAfterReset.to_string(), "resend-after-reset");
-    assert_eq!("resend-after-reset".parse(), Ok(Workaround::ResendAfterReset));
-    assert_eq!(i32::from(Workaround::ResendAfterReset), 6);
-    assert_eq!(i32::from(v1::Workaround::ResendAfterReset), 6);
+fn each_ax25_option_has_its_name_and_number() {
+    let options: Vec<_> = ax25::Workaround::iter().map(|o| (o.to_string(), i32::from(o))).collect();
+    assert_eq!(options, [("long-info-fields".into(), 1), ("segment-unnegotiated".into(), 2)]);
 }
 
 #[test]
-fn a_neighbor_lists_each_option_packetd_has_once() {
-    let neighbor = |options| v1::Neighbor {
+fn each_rose_option_has_its_name_and_number() {
+    let options: Vec<_> = rose::Workaround::iter().map(|o| (o.to_string(), i32::from(o))).collect();
+    let expected = [
+        ("long-data-packets".into(), 1),
+        ("message-per-packet".into(), 2),
+        ("nointerrupts".into(), 3),
+        ("resend-after-reset".into(), 4),
+    ];
+    assert_eq!(options, expected);
+}
+
+#[test]
+fn no_ax25_option_has_the_name_of_a_rose_option() {
+    let ax25: BTreeSet<String> = ax25::Workaround::iter().map(|o| o.to_string()).collect();
+    let rose: BTreeSet<String> = rose::Workaround::iter().map(|o| o.to_string()).collect();
+    assert_eq!(ax25.intersection(&rose).collect::<Vec<_>>(), Vec::<&String>::new());
+}
+
+#[test]
+fn a_neighbor_lists_each_option_of_each_kind_once() {
+    let neighbor = |link_options, call_options| v1::Neighbor {
         port: "vhf".into(),
         address: Some(wire_id("K2ABC", 7)),
-        options,
+        link_options,
+        call_options,
         ..v1::Neighbor::default()
     };
-    let long = i32::from(v1::Workaround::LongInfoFields);
-    let nointerrupts = i32::from(v1::Workaround::NoInterrupts);
+    let expected = NeighborOptions {
+        link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
+        call: BTreeSet::from([rose::Workaround::LongDataPackets, rose::Workaround::NoInterrupts]),
+    };
+    let given = Neighbor::try_from(neighbor(vec![1], vec![3, 1])).unwrap();
+    assert_eq!(given.options, expected);
+    assert_eq!(v1::Neighbor::from(given), neighbor(vec![1], vec![1, 3]));
+
+    let refusals = [
+        (neighbor(vec![1, 1], vec![]), "link_options[1]", "long-info-fields is listed twice"),
+        (neighbor(vec![0], vec![]), "link_options[0]", "0 names no option"),
+        (neighbor(vec![1, 3], vec![]), "link_options[1]", "3 names no option"),
+        (neighbor(vec![], vec![3, 3]), "call_options[1]", "nointerrupts is listed twice"),
+        (neighbor(vec![], vec![0]), "call_options[0]", "0 names no option"),
+        (neighbor(vec![], vec![4, 5]), "call_options[1]", "5 names no option"),
+    ];
+    for (given, place, why) in refusals {
+        assert_eq!(refused::<Neighbor, _>(given), named(place, why));
+    }
+}
+
+fn wire_route() -> v1::rose::Route {
+    v1::rose::Route {
+        prefix: Some(x121()),
+        digits: 4,
+        neighbor: Some(wire_id("K2ABC", 7)),
+        port: "vhf".into(),
+    }
+}
+
+#[test]
+fn a_rose_route_is_added_with_each_of_its_options_once() {
+    let entry = |options| v1::rose::RouteEntry { route: Some(wire_route()), options };
+    let given = rose::RouteEntry::try_from(entry(vec![3, 2])).unwrap();
+    let expected = rose::RouteEntry {
+        route: rose::Route::try_from(wire_route()).unwrap(),
+        options: BTreeSet::from([
+            rose::Workaround::MessagePerPacket,
+            rose::Workaround::NoInterrupts,
+        ]),
+    };
+    assert_eq!(given, expected);
+    assert_eq!(v1::rose::RouteEntry::from(given), entry(vec![2, 3]));
     assert_eq!(
-        Neighbor::try_from(neighbor(vec![nointerrupts, long])).unwrap().options,
-        BTreeSet::from([Workaround::LongInfoFields, Workaround::NoInterrupts])
+        refused::<rose::RouteEntry, _>(entry(vec![2, 2])),
+        named("options[1]", "message-per-packet is listed twice")
     );
     assert_eq!(
-        refused::<Neighbor, _>(neighbor(vec![long, long])),
-        named("options[1]", "long-info-fields is listed twice")
+        refused::<rose::RouteEntry, _>(entry(vec![5])),
+        named("options[0]", "5 names no option")
     );
-    assert_eq!(refused::<Neighbor, _>(neighbor(vec![0])), named("options[0]", "0 names no option"));
-    assert_eq!(
-        refused::<Neighbor, _>(neighbor(vec![long, 99])),
-        named("options[1]", "99 names no option")
-    );
+}
+
+#[test]
+fn two_rose_routes_are_the_same_as_far_as_the_mask_through_one_neighbor_and_port() {
+    let route = |prefix: &str, digits: u32, neighbor: &str, port: &str| rose::Route {
+        prefix: crate::types::rose::Address::parse_str(prefix).unwrap(),
+        digits: Bounded::new(digits).unwrap(),
+        neighbor: id(neighbor),
+        port: port::Name::parse(port).unwrap(),
+    };
+    let given = route("3100000000", 2, "K2ABC-7", "vhf");
+    assert!(given.same_as(&route("3199000000", 2, "K2ABC-7", "vhf")));
+    for other in [
+        route("3200000000", 2, "K2ABC-7", "vhf"),
+        route("3100000000", 3, "K2ABC-7", "vhf"),
+        route("3100000000", 2, "K2ABC-8", "vhf"),
+        route("3100000000", 2, "K2ABC-7", "hf"),
+    ] {
+        assert!(!given.same_as(&other), "{other:?}");
+    }
 }
 
 #[test]

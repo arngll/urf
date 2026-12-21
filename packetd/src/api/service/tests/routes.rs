@@ -22,13 +22,14 @@ fn vhf_name() -> port::Name {
     port::Name::parse("vhf").unwrap()
 }
 
-fn rose_route(prefix: &str, digits: u32, neighbor: &str) -> rose::Route {
-    rose::Route {
+fn rose_route(prefix: &str, digits: u32, neighbor: &str) -> rose::RouteEntry {
+    let route = rose::Route {
         prefix: X121::parse_str(prefix).unwrap(),
         digits: Bounded::new(digits).unwrap(),
         neighbor: id(neighbor),
         port: vhf_name(),
-    }
+    };
+    route.into()
 }
 
 fn nodes_from(node: &str) -> Frame {
@@ -54,7 +55,7 @@ fn learned(station: &str, alias: Alias, worth: u8) -> Destination {
 }
 
 impl Station {
-    async fn adds_route(&self, client: &Client, route: &rose::Route) -> Result<(), Status> {
+    async fn adds_route(&self, client: &Client, route: &rose::RouteEntry) -> Result<(), Status> {
         let request = v1::RouteAddRequest { rose: Some(route.clone().into()) };
         self.service.route_add(from(client, request)).await.map(|_| ())
     }
@@ -84,9 +85,9 @@ async fn rose_routes_go_through_configured_neighbors_and_are_kept_in_the_order_a
     }
     assert_eq!(station.routes(&client).await.rose, [first.clone(), second.clone()]);
 
-    station.removes_route(&client, RouteRemove::Rose(first.clone())).await.unwrap();
+    station.removes_route(&client, RouteRemove::Rose(first.route.clone())).await.unwrap();
     assert_eq!(station.routes(&client).await.rose, [second]);
-    let refused = station.removes_route(&client, RouteRemove::Rose(first)).await.unwrap_err();
+    let refused = station.removes_route(&client, RouteRemove::Rose(first.route)).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::RouteNotFound);
 }
 
@@ -98,11 +99,12 @@ async fn a_route_names_a_port_there_is_and_a_protocol_the_station_does() {
     let route = rose_route("3100000000", 4, "W1AW");
     let refused = station.adds_route(&client, &route).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::ProtocolNotOffered);
-    for removed in [RouteRemove::Rose(route.clone()), RouteRemove::Forget(id("N7LEM"))] {
+    for removed in [RouteRemove::Rose(route.route.clone()), RouteRemove::Forget(id("N7LEM"))] {
         let refused = station.removes_route(&client, removed).await.unwrap_err();
         assert_eq!(reason(&refused), ErrorReason::ProtocolNotOffered);
     }
-    let on_hf = rose::Route { port: port::Name::parse("hf").unwrap(), ..route.clone() };
+    let mut on_hf = route.clone();
+    on_hf.route.port = port::Name::parse("hf").unwrap();
     let refused = station.adds_route(&client, &on_hf).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::NoSuchPort);
     assert_eq!(refused.message(), "rose.port: there is no port hf");
@@ -112,7 +114,7 @@ async fn a_route_names_a_port_there_is_and_a_protocol_the_station_does() {
     let unknown = Request::new(v1::RouteAddRequest { rose: Some(route.clone().into()) });
     let refused = station.service.route_add(unknown).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::NotRegistered);
-    let unknown = Request::new(RouteRemove::Rose(route).into());
+    let unknown = Request::new(RouteRemove::Rose(route.route).into());
     let refused = station.service.route_remove(unknown).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::NotRegistered);
     let unknown = Request::new(v1::RouteStatRequest {});

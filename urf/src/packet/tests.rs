@@ -1270,7 +1270,8 @@ mod tables {
     use crate::types::port;
     use crate::types::station::testing::id;
     use crate::wire::Via;
-    use crate::wire::station::{Neighbor, NeighborStatus, Routes, Workaround};
+    use crate::wire::station::{Neighbor, NeighborOptions, NeighborStatus, Routes};
+    use crate::wire::{ax25, rose};
 
     async fn client(double: Double) -> Handle {
         let address = serve_at(double).await;
@@ -1311,7 +1312,10 @@ mod tables {
                 via: Via::new(vec![id("RELAY")]).unwrap(),
                 mode: None,
                 netrom: None,
-                options: BTreeSet::from([Workaround::LongInfoFields, Workaround::MessagePerPacket]),
+                options: NeighborOptions {
+                    link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
+                    call: BTreeSet::from([rose::Workaround::MessagePerPacket]),
+                },
             },
             configured: false,
             heard_in: None,

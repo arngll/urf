@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use urf::wire::link::Reception;
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::station::{Conditions, Neighbor, NeighborRemove, NeighborStatus, Workaround};
+use urf::wire::station::{Conditions, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus};
 
 use super::*;
 
@@ -22,7 +22,7 @@ pub(super) fn direct(call: &str) -> Neighbor {
         via: Via::DIRECT,
         mode: None,
         netrom: None,
-        options: BTreeSet::new(),
+        options: NeighborOptions::default(),
     }
 }
 
@@ -113,7 +113,10 @@ async fn a_neighbor_a_rose_route_names_is_not_removed() {
 async fn a_neighbor_is_listed_with_its_options() {
     let station = station();
     let client = station.registered().await;
-    let options = BTreeSet::from([Workaround::LongInfoFields, Workaround::LongDataPackets]);
+    let options = NeighborOptions {
+        link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
+        call: BTreeSet::from([rose::Workaround::LongDataPackets]),
+    };
     let optioned = Neighbor { options, ..direct("W1AW") };
     station.adds_neighbor(&client, optioned.clone()).await.unwrap();
     assert_eq!(station.neighbors(&client).await, [unobserved(optioned)]);

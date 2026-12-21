@@ -3,11 +3,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use strum::IntoEnumIterator;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 
 use urf::types::station::testing::id;
-use urf::wire::station::Workaround;
+use urf::wire::station::NeighborOptions;
+use urf::wire::{ax25, rose};
 
 use super::*;
 use crate::identity::{NetromNode, PortIdentity};
@@ -196,8 +198,15 @@ fn rose_node() -> Identity {
     Identity { rose: Some(node), ..answering_on_vhf(None) }
 }
 
-fn vk2aaa_with(options: &[Workaround]) -> Neighbor {
-    Neighbor { options: options.iter().copied().collect(), ..Neighbor::direct(vk2aaa()) }
+fn vk2aaa_with(options: NeighborOptions) -> Neighbor {
+    Neighbor { options, ..Neighbor::direct(vk2aaa()) }
+}
+
+fn long_info_fields() -> NeighborOptions {
+    NeighborOptions {
+        link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
+        ..NeighborOptions::default()
+    }
 }
 
 fn link_placed_by_rose(station: &Station) -> Option<station::Id> {
@@ -244,7 +253,7 @@ fn a_neighbor_a_rose_route_names_has_its_link_placed_when_rose_starts() {
 fn a_neighbor_no_rose_route_names_has_no_link_placed_whatever_its_options() {
     let station = rose_station();
     station.stack.configure(None, rose_node()).expect("configured");
-    station.stack.add_neighbor(vk2aaa_with(&[Workaround::LongInfoFields])).unwrap();
+    station.stack.add_neighbor(vk2aaa_with(long_info_fields())).unwrap();
     station.stack.add_neighbor(Neighbor::direct(Via { id: id("VK2BBB"), port: VHF })).unwrap();
     station.stack.add_rose(route_through("VK2BBB")).unwrap();
     assert_eq!(link_placed_by_rose(&station), Some(id("VK2BBB")));
@@ -255,17 +264,14 @@ fn a_neighbor_no_rose_route_names_has_no_link_placed_whatever_its_options() {
 fn a_port_takes_260_octets_only_on_a_link_to_a_neighbor_with_long_info_fields() {
     let station = station();
     let mac = station.switch.mac(VHF).unwrap();
-    station.stack.add_neighbor(vk2aaa_with(&[Workaround::LongInfoFields])).unwrap();
+    station.stack.add_neighbor(vk2aaa_with(long_info_fields())).unwrap();
     assert_eq!(mac.least_receive_limit(id("VK2AAA")), 260);
     assert_eq!(mac.least_receive_limit(id("VK2BBB")), 256);
-    let others = [
-        Workaround::SegmentUnnegotiated,
-        Workaround::LongDataPackets,
-        Workaround::MessagePerPacket,
-        Workaround::NoInterrupts,
-        Workaround::ResendAfterReset,
-    ];
-    station.stack.add_neighbor(vk2aaa_with(&others)).unwrap();
+    let others = NeighborOptions {
+        link: BTreeSet::from([ax25::Workaround::SegmentUnnegotiated]),
+        call: rose::Workaround::iter().collect(),
+    };
+    station.stack.add_neighbor(vk2aaa_with(others)).unwrap();
     assert_eq!(mac.least_receive_limit(id("VK2AAA")), 256);
     station.stack.add_neighbor(Neighbor::direct(vk2aaa())).unwrap();
     assert_eq!(mac.least_receive_limit(id("VK2AAA")), 256);

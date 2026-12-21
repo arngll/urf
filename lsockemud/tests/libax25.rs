@@ -8,6 +8,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
 use urf::types::station;
 use urf::wire::rose::Station as RoseStation;
+use urf::wire::station::NeighborOptions;
 
 mod support;
 use support::{Caller, FAR_X121, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};
@@ -232,8 +233,9 @@ fn read_proc_ax25_route_and_get_call_read_packetds_neighbors_and_the_users_assoc
     let near = support::Lsockemud::associated();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        support::neighbor_added(&near.packetd, "KZ2Z", &["RELAY"], &[]).await;
-        support::neighbor_added(&near.packetd, "KZ2Y", &[], &[]).await;
+        support::neighbor_added(&near.packetd, "KZ2Z", &["RELAY"], NeighborOptions::default())
+            .await;
+        support::neighbor_added(&near.packetd, "KZ2Y", &[], NeighborOptions::default()).await;
     });
 
     let output = ran(&near, "proc_routes");

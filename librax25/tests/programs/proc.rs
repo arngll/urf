@@ -6,7 +6,7 @@ use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::Path as Digipeaters;
 use urf::wire::calls::Figures;
-use urf::wire::station::{Neighbor, NeighborStatus};
+use urf::wire::station::{Neighbor, NeighborOptions, NeighborStatus};
 
 use crate::calls::{Station, established};
 use crate::program::{Linking, Program};
@@ -38,7 +38,7 @@ fn neighbor(address: &str, port: &str, via: &[&str]) -> NeighborStatus {
             via: Digipeaters::new(via.iter().map(|hop| id(hop)).collect()).unwrap(),
             mode: None,
             netrom: None,
-            options: std::collections::BTreeSet::new(),
+            options: NeighborOptions::default(),
         },
         configured: true,
         heard_in: None,

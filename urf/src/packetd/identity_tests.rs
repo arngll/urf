@@ -8,7 +8,7 @@ use crate::types::station::testing::id;
 use crate::types::{arngll, port, rose::Address};
 use crate::wire::ax25::Path;
 use crate::wire::netrom::{self, NeighborSettings};
-use crate::wire::station::{self, Neighbor, PortIdentity};
+use crate::wire::station::{self, Neighbor, NeighborOptions, PortIdentity};
 use crate::wire::{Bounded, rose};
 
 fn config(kdl: &str) -> Config {
@@ -28,7 +28,7 @@ fn vk2dot(inp3: bool) -> Neighbor {
         via: Path::DIRECT,
         mode: None,
         netrom: Some(NeighborSettings { quality: Quality::new(200), inp3 }),
-        options: std::collections::BTreeSet::new(),
+        options: NeighborOptions::default(),
     }
 }
 
@@ -78,12 +78,15 @@ port "vhf" {
             }],
         },
         neighbors: vec![vk2dot(true)],
-        routes: vec![rose::Route {
-            prefix: Address::parse("3100000000").unwrap(),
-            digits: Bounded::new(4).unwrap(),
-            neighbor: id("VK2DOT"),
-            port: vhf(),
-        }],
+        routes: vec![
+            rose::Route {
+                prefix: Address::parse("3100000000").unwrap(),
+                digits: Bounded::new(4).unwrap(),
+                neighbor: id("VK2DOT"),
+                port: vhf(),
+            }
+            .into(),
+        ],
     };
     assert_eq!(identity, Some(expected));
 }

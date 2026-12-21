@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -29,8 +30,8 @@ use crate::wire::link::{
 use crate::wire::monitor::{self, ArngllFilter, Ax25Filter, How, Kind, Observed, Seen, Watch};
 use crate::wire::station::{
     Client, Conditions, Configuration, Configure, Identity, Info, Instance, Loopback, Neighbor,
-    NeighborRemove, NeighborStatus, Objects, PortIdentity, ProtocolObjects, Registered,
-    RouteRemove, Routes, Workaround,
+    NeighborOptions, NeighborRemove, NeighborStatus, Objects, PortIdentity, ProtocolObjects,
+    Registered, RouteRemove, Routes,
 };
 use crate::wire::{Bounded, Local, OptionRefused, Setting, Settings, State, Via, netrom, rose};
 
@@ -1095,12 +1096,17 @@ pub(super) fn any_configuration() -> impl Strategy<Value = Configuration> {
         .prop_map(|(generation, identity)| Configuration { generation, identity })
 }
 
+fn some_of<T: IntoEnumIterator + Clone + Ord + std::fmt::Debug + 'static>()
+-> impl Strategy<Value = BTreeSet<T>> {
+    prop::collection::btree_set(one_of::<T>(), 0..=T::iter().count())
+}
+
 pub(super) fn any_neighbor() -> impl Strategy<Value = Neighbor> {
     let settings = any::<(Option<std::num::NonZeroU8>, bool)>().prop_map(|(quality, inp3)| {
         let quality = quality.and_then(|worth| Quality::new(worth.get()));
         netrom::NeighborSettings { quality, inp3 }
     });
-    let options = prop::collection::btree_set(one_of::<Workaround>(), 0..=Workaround::iter().len());
+    let options = (some_of(), some_of()).prop_map(|(link, call)| NeighborOptions { link, call });
     (port_name(), any_id(), via(), prop::option::of(mode()), prop::option::of(settings), options)
         .prop_map(|(port, address, via, mode, netrom, options)| Neighbor {
             port,
@@ -1152,6 +1158,10 @@ fn rose_route() -> impl Strategy<Value = rose::Route> {
         .prop_map(|(prefix, digits, neighbor, port)| rose::Route { prefix, digits, neighbor, port })
 }
 
+pub(super) fn any_route_entry() -> impl Strategy<Value = rose::RouteEntry> {
+    (rose_route(), some_of()).prop_map(|(route, options)| rose::RouteEntry { route, options })
+}
+
 pub(super) fn any_route_remove() -> impl Strategy<Value = RouteRemove> {
     prop_oneof![any_id().prop_map(RouteRemove::Forget), rose_route().prop_map(RouteRemove::Rose)]
 }
@@ -1182,7 +1192,7 @@ pub(super) fn any_routes() -> impl Strategy<Value = Routes> {
         Netrom::name().prop_map(Loopback::Netrom),
         Rose::name().prop_map(Loopback::Rose),
     ];
-    (few(destination), few(rose_route()), few(loopback))
+    (few(destination), few(any_route_entry()), few(loopback))
         .prop_map(|(destinations, rose, loopback)| Routes { destinations, rose, loopback })
 }
 

@@ -25,7 +25,7 @@ use urf::types::netrom::routing::Quality;
 use urf::types::{port, station};
 use urf::wire::calls::{Ax25, Bind, Cause, Netrom as NetromCalls, Rose as RoseCalls};
 use urf::wire::monitor::{self, Ax25Filter, Direction, Event, Watch, Watched};
-use urf::wire::station::{Neighbor, Workaround};
+use urf::wire::station::{Neighbor, NeighborOptions};
 use urf::wire::{Settings, ax25, netrom, rose};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
@@ -166,7 +166,7 @@ impl Lsockemud {
     }
 }
 
-pub async fn neighbor_added(at: &Packetd, address: &str, via: &[&str], options: &[Workaround]) {
+pub async fn neighbor_added(at: &Packetd, address: &str, via: &[&str], options: NeighborOptions) {
     let client = client(&at.sessions.url()).await;
     let via = via.iter().map(|&digipeater| id(digipeater)).collect();
     let neighbor = Neighbor {
@@ -175,7 +175,7 @@ pub async fn neighbor_added(at: &Packetd, address: &str, via: &[&str], options: 
         via: ax25::Path::new(via).unwrap(),
         mode: None,
         netrom: None,
-        options: options.iter().copied().collect(),
+        options,
     };
     client.neighbor_add(neighbor).await.unwrap_or_else(|why| panic!("{address}: {why}"));
 }
@@ -488,7 +488,10 @@ pub async fn rose_route_added(at: &Packetd, address: &str, neighbor: &str) {
         neighbor: id(neighbor),
         port: port::Name::parse("vhf").unwrap(),
     };
-    client.route_add(route).await.unwrap_or_else(|why| panic!("{address} via {neighbor}: {why}"));
+    client
+        .route_add(route.into())
+        .await
+        .unwrap_or_else(|why| panic!("{address} via {neighbor}: {why}"));
 }
 
 struct RoseNode<'a> {
