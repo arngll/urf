@@ -2377,12 +2377,17 @@ Byte 2: Packet type identifier
     the address-lengths byte must be `0xAA`, two ten-digit
     addresses, and every BCD nibble a digit
   - `CallAccepted` — accept incoming call
-  - `ClearRequest { cause, diagnostic }` — tear down virtual call
+  - `ClearRequest { cause, diagnostic }` — tear down virtual call;
+    `cause` is a `Cause`, X.25's clearing causes (table 5-7)
   - `ClearConfirmation` — acknowledge clear
-  - `ResetRequest { cause, diagnostic }` — reset virtual circuit
+  - `ResetRequest { cause, diagnostic }` — reset virtual circuit;
+    `cause` is a `ResetCause`, X.25's resetting causes (table 5-8),
+    whose codes mean other things than the clearing causes' (0x05 is
+    local procedure error here and network congestion in a clear)
   - `ResetConfirmation`
   - `RestartRequest { cause, diagnostic }` — on LCI 0, every call to
-    the neighbor is cleared
+    the neighbor is cleared; `cause` is a `RestartCause`, X.25's
+    restarting causes (table 5-9)
   - `RestartConfirmation`
   - `Data { ns, nr, q, more, data }` — user data with sequence numbers
   - `Rr { nr }` — receiver ready

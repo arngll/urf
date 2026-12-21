@@ -34,7 +34,7 @@ use bytes::Bytes;
 
 use crate::seq::Unacknowledged;
 use urf::codec::rose::facility::{Facilities, Failed};
-use urf::codec::rose::packet::{Cause, InterruptData, Lci, Packet, PacketBody};
+use urf::codec::rose::packet::{Cause, InterruptData, Lci, Packet, PacketBody, ResetCause};
 use urf_protocol::seq::{Mod8, Seq};
 
 /// Modulo-8 sequence numbers.
@@ -79,8 +79,6 @@ const UNIDENTIFIABLE: u8 = 33;
 const PACKET_TOO_SHORT: u8 = 38;
 
 const INVALID_GENERAL_FORMAT_IDENTIFIER: u8 = 40;
-
-const INCOMPATIBLE_DESTINATION: u8 = 0x11;
 
 /// How many frames a call may have unacknowledged at once: one to
 /// seven, the modulus leaving no room for an eighth.
@@ -224,7 +222,7 @@ pub enum Indication {
         more: bool,
     },
     Reset {
-        cause: Cause,
+        cause: ResetCause,
         diagnostic: u8,
     },
     Interrupt(InterruptData),
@@ -576,7 +574,7 @@ impl Call {
         }
         let diagnostic = unreadable.diagnostic();
         if unreadable == Unreadable::DeliveryConfirmation {
-            let cause = Cause::from(INCOMPATIBLE_DESTINATION);
+            let cause = ResetCause::IncompatibleDestination;
             out.tell(Indication::Reset { cause, diagnostic });
             self.reset(cause, diagnostic, &mut out);
         } else {
@@ -777,8 +775,8 @@ impl Call {
         // since, the far end is not following the
         // sequence at all (ukza-1nl.27).
         if self.rejects >= MODULUS {
-            out.tell(Indication::Reset { cause: Cause::DteOriginated, diagnostic: 0 });
-            self.reset(Cause::DteOriginated, 0, out);
+            out.tell(Indication::Reset { cause: ResetCause::DteOriginated, diagnostic: 0 });
+            self.reset(ResetCause::DteOriginated, 0, out);
             return;
         }
         self.rejects += 1;
@@ -910,11 +908,11 @@ impl Call {
     /// An N(R) that acknowledges nothing, or an N(S) out of sequence:
     /// RESET REQUEST, T2.
     fn reset_for_error(&mut self, diagnostic: u8, out: &mut Effects) {
-        out.tell(Indication::Reset { cause: Cause::RemoteProcedure, diagnostic });
-        self.reset(Cause::LocalProcedure, diagnostic, out);
+        out.tell(Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic });
+        self.reset(ResetCause::LocalProcedure, diagnostic, out);
     }
 
-    fn reset(&mut self, cause: Cause, diagnostic: u8, out: &mut Effects) {
+    fn reset(&mut self, cause: ResetCause, diagnostic: u8, out: &mut Effects) {
         out.transmit.push(self.packet(PacketBody::ResetRequest { cause, diagnostic }));
         self.requeue();
         self.zero();

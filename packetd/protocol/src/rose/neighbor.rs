@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use crate::timers::TimerChange;
-use urf::codec::rose::packet::{Cause, Lci, Packet, PacketBody};
+use urf::codec::rose::packet::{Lci, Packet, PacketBody, RestartCause};
 
 /// Linux's T0: RESTART REQUEST again after this long unanswered.
 pub const T0: Duration = Duration::from_secs(180);
@@ -140,7 +140,7 @@ impl Neighbor {
             PacketBody::RestartRequest { cause, .. } => {
                 out.calls_cleared = self.restarted;
                 self.restarted = true;
-                self.dce = *cause == Cause::DteOriginated;
+                self.dce = *cause == RestartCause::DteOriginated;
                 self.stop_t0(&mut out);
                 out.transmit.push(Packet { lci: Lci::ZERO, body: PacketBody::RestartConfirmation });
             }
@@ -187,7 +187,7 @@ impl Neighbor {
     fn ask(&mut self, out: &mut Effects) {
         out.transmit.push(Packet {
             lci: Lci::ZERO,
-            body: PacketBody::RestartRequest { cause: Cause::DteOriginated, diagnostic: 0 },
+            body: PacketBody::RestartRequest { cause: RestartCause::DteOriginated, diagnostic: 0 },
         });
         self.t0_running = true;
         out.t0 = Some(TimerChange::Start(T0));

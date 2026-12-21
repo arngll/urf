@@ -353,7 +353,7 @@ fn cause_roundtrip() {
         Cause::Other(0x42),
     ];
     for cause in causes {
-        assert_eq!(Cause::from_byte(cause.to_byte()), cause);
+        assert_eq!(Cause::from(cause.to_byte()), cause);
     }
 }
 

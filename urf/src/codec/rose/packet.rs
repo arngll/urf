@@ -172,7 +172,7 @@ impl From<InterruptData> for Bytes {
     }
 }
 
-/// ROSE clear/reset cause codes, each variant its byte and `Other`
+/// ROSE clear cause codes, each variant its byte and `Other`
 /// the rest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::IntoPrimitive, num_enum::FromPrimitive)]
 #[repr(u8)]
@@ -219,21 +219,78 @@ const CAUSE_NAMES: [(u8, &str); 10] = [
 /// A cause as X.25 names it, and one it does not name as its code.
 impl fmt::Display for Cause {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let code = u8::from(*self);
-        match CAUSE_NAMES.iter().find(|(named, _)| *named == code) {
-            Some((_, name)) => f.write_str(name),
-            None => write!(f, "cause {code:#04X}"),
-        }
+        named(f, &CAUSE_NAMES, u8::from(*self))
     }
 }
 
 impl Cause {
-    fn from_byte(b: u8) -> Self {
-        Self::from(b)
-    }
-
     fn to_byte(self) -> u8 {
         u8::from(self)
+    }
+}
+
+fn named(f: &mut fmt::Formatter<'_>, names: &[(u8, &str)], code: u8) -> fmt::Result {
+    match names.iter().find(|(named, _)| *named == code) {
+        Some((_, name)) => f.write_str(name),
+        None => write!(f, "cause {code:#04X}"),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::IntoPrimitive, num_enum::FromPrimitive)]
+#[repr(u8)]
+pub enum ResetCause {
+    DteOriginated = 0x00,
+    OutOfOrder = 0x01,
+    RemoteProcedure = 0x03,
+    LocalProcedure = 0x05,
+    NetworkCongestion = 0x07,
+    RemoteDteOperational = 0x09,
+    NetworkOperational = 0x0F,
+    IncompatibleDestination = 0x11,
+    NetworkOutOfOrder = 0x1D,
+    #[num_enum(catch_all)]
+    Other(u8),
+}
+
+const RESET_CAUSE_NAMES: [(u8, &str); 9] = [
+    (0x00, "DTE originated"),
+    (0x01, "out of order"),
+    (0x03, "remote procedure error"),
+    (0x05, "local procedure error"),
+    (0x07, "network congestion"),
+    (0x09, "remote DTE operational"),
+    (0x0F, "network operational"),
+    (0x11, "incompatible destination"),
+    (0x1D, "network out of order"),
+];
+
+impl fmt::Display for ResetCause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        named(f, &RESET_CAUSE_NAMES, u8::from(*self))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::IntoPrimitive, num_enum::FromPrimitive)]
+#[repr(u8)]
+pub enum RestartCause {
+    DteOriginated = 0x00,
+    LocalProcedure = 0x01,
+    NetworkCongestion = 0x03,
+    NetworkOperational = 0x07,
+    #[num_enum(catch_all)]
+    Other(u8),
+}
+
+const RESTART_CAUSE_NAMES: [(u8, &str); 4] = [
+    (0x00, "DTE originated"),
+    (0x01, "local procedure error"),
+    (0x03, "network congestion"),
+    (0x07, "network operational"),
+];
+
+impl fmt::Display for RestartCause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        named(f, &RESTART_CAUSE_NAMES, u8::from(*self))
     }
 }
 
@@ -281,7 +338,7 @@ pub enum PacketBody {
     #[strum(serialize = "reset request")]
     ResetRequest {
         /// Why.
-        cause: Cause,
+        cause: ResetCause,
         /// The diagnostic code.
         diagnostic: u8,
     },
@@ -293,7 +350,7 @@ pub enum PacketBody {
     #[strum(serialize = "restart request")]
     RestartRequest {
         /// Why.
-        cause: Cause,
+        cause: RestartCause,
         /// The diagnostic code.
         diagnostic: u8,
     },
@@ -420,9 +477,9 @@ fn byte_or<'a>(default: u8) -> impl Parser<Input<'a>, u8, Error> {
     }
 }
 
-/// A clearing cause and its diagnostic, each absent as zero.
-fn cause_and_diagnostic(input: &mut Input<'_>) -> Result<(Cause, u8), Error> {
-    (byte_or(0).map(Cause::from_byte), byte_or(0)).parse_next(input)
+/// A cause and its diagnostic, each absent as zero.
+fn cause_and_diagnostic<C: From<u8>>(input: &mut Input<'_>) -> Result<(C, u8), Error> {
+    (byte_or(0).map(C::from), byte_or(0)).parse_next(input)
 }
 
 /// A CALL REQUEST's body: the address lengths, which must say two of
@@ -578,10 +635,10 @@ impl Packet {
                 }
             }
             PacketBody::ResetRequest { cause, diagnostic } => {
-                out.extend_from_slice(&[RESET_REQUEST, cause.to_byte(), *diagnostic]);
+                out.extend_from_slice(&[RESET_REQUEST, u8::from(*cause), *diagnostic]);
             }
             PacketBody::RestartRequest { cause, diagnostic } => {
-                out.extend_from_slice(&[RESTART_REQUEST, cause.to_byte(), *diagnostic]);
+                out.extend_from_slice(&[RESTART_REQUEST, u8::from(*cause), *diagnostic]);
             }
             confirmation @ (PacketBody::ClearConfirmation
             | PacketBody::ResetConfirmation

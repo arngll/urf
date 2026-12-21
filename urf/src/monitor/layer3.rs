@@ -114,15 +114,17 @@ fn rose(packet: &Packet) -> String {
 fn details(body: &PacketBody) -> String {
     match body {
         PacketBody::CallRequest { dest, src, facilities } => parties(*src, *dest, facilities),
-        PacketBody::ClearRequest { cause, diagnostic, .. }
-        | PacketBody::ResetRequest { cause, diagnostic }
-        | PacketBody::RestartRequest { cause, diagnostic } => {
-            format!(" cause {} diagnostic {diagnostic}", u8::from(*cause))
-        }
+        PacketBody::ClearRequest { cause, diagnostic, .. } => why(u8::from(*cause), *diagnostic),
+        PacketBody::ResetRequest { cause, diagnostic } => why(u8::from(*cause), *diagnostic),
+        PacketBody::RestartRequest { cause, diagnostic } => why(u8::from(*cause), *diagnostic),
         PacketBody::Data { data, .. } if !data.is_empty() => format!(" len {}", data.len()),
         PacketBody::Interrupt { data } => format!(" len {}", data.as_bytes().len()),
         _ => String::new(),
     }
+}
+
+fn why(cause: u8, diagnostic: u8) -> String {
+    format!(" cause {cause} diagnostic {diagnostic}")
 }
 
 fn ip(header: &ip::Header) -> String {
