@@ -367,9 +367,7 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
     fn offer(&mut self, route: Route<P>) {
         if let Some(existing) = self.routes.iter_mut().find(|r| r.via == route.via) {
             existing.quality = route.quality;
-            if !existing.is_locked() {
-                existing.obsolescence = route.obsolescence;
-            }
+            existing.obsolescence = existing.obsolescence.refreshed(route.obsolescence);
         } else if self.routes.len() < ROUTES_PER_DESTINATION {
             self.routes.push(route);
         } else if let Some(worst) = self

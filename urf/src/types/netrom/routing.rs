@@ -103,6 +103,23 @@ impl Obsolescence {
             Self::Count(left) => Self::count(left.get() - 1),
         }
     }
+
+    #[must_use]
+    pub fn refreshed(self, heard: Self) -> Self {
+        match self {
+            Self::Locked => Self::Locked,
+            Self::Count(_) => heard,
+        }
+    }
+}
+
+impl std::fmt::Display for Obsolescence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Locked => f.write_str("locked"),
+            Self::Count(left) => write!(f, "{left}"),
+        }
+    }
 }
 
 #[cfg(feature = "full")]
@@ -149,6 +166,21 @@ mod tests {
         let q = |n| Quality::new(n).unwrap();
         assert_eq!(q(255).derated(), q(170));
         assert_eq!(q(1).derated(), q(1));
+    }
+
+    #[test]
+    fn a_locked_route_heard_again_stays_locked_and_a_counted_one_takes_what_was_heard() {
+        let six = Obsolescence::count(6).unwrap();
+        let two = Obsolescence::count(2).unwrap();
+        assert_eq!(Obsolescence::Locked.refreshed(six), Obsolescence::Locked);
+        assert_eq!(two.refreshed(six), six);
+        assert_eq!(two.refreshed(Obsolescence::Locked), Obsolescence::Locked);
+    }
+
+    #[test]
+    fn an_obsolescence_displays_as_its_count_or_as_locked() {
+        assert_eq!(Obsolescence::count(6).unwrap().to_string(), "6");
+        assert_eq!(Obsolescence::Locked.to_string(), "locked");
     }
 
     #[test]

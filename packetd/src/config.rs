@@ -485,6 +485,14 @@ fn quality(doc: &kdl::KdlDocument, field: &str) -> Result<Option<Quality>, Inval
     })
 }
 
+fn required_field<T>(
+    doc: &kdl::KdlDocument,
+    field: &str,
+    read: fn(&kdl::KdlDocument, &str) -> Result<Option<T>, Invalid>,
+) -> Result<T, Error> {
+    required(read(doc, field)?, field)
+}
+
 fn nonzero_u8(doc: &kdl::KdlDocument, field: &str) -> Result<Option<NonZeroU8>, Invalid> {
     kdl_bounded(doc, field, "an integer from 1 to 255", |n| {
         u8::try_from(n).ok().and_then(NonZeroU8::new)
@@ -1136,21 +1144,12 @@ fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, Error> {
                 .and_then(|n| Ok(ranged(field, n, 0, 255)?))
         };
         Ok(NetromConfig {
-            quality: required(quality(children, "quality")?, "quality")?,
-            broadcast_interval: required(
-                kdl_duration(children, "broadcast-interval")?,
-                "broadcast-interval",
-            )?,
+            quality: required_field(children, "quality", quality)?,
+            broadcast_interval: required_field(children, "broadcast-interval", kdl_duration)?,
             ttl: u8_of("ttl")?,
             min_quality: u8_of("min-quality")?,
-            max_destinations: required(
-                nonzero_u16(children, "max-destinations")?,
-                "max-destinations",
-            )?,
-            obsolescence_init: required(
-                nonzero_u8(children, "obsolescence-init")?,
-                "obsolescence-init",
-            )?,
+            max_destinations: required_field(children, "max-destinations", nonzero_u16)?,
+            obsolescence_init: required_field(children, "obsolescence-init", nonzero_u8)?,
             window: required(
                 kdl_bounded(children, "window-size", "an integer from 1 to 127", |n| {
                     u8::try_from(n).ok().and_then(Window::new)
