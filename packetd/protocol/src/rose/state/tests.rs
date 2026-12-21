@@ -1583,3 +1583,65 @@ fn a_call_with_no_user_data_is_what_it_was() {
     let (_call, asked) = Call::request(lci(1), facilities(), Bytes::new(), Params::default());
     assert_eq!(asked_after_the_addresses(&asked), Bytes::from(facilities().encode()));
 }
+
+fn data_of(len: usize) -> Packet {
+    Packet {
+        lci: lci(1),
+        body: PacketBody::Data {
+            ns: seq(0),
+            nr: seq(0),
+            q: false,
+            more: false,
+            data: Bytes::from(vec![0x55; len]),
+        },
+    }
+}
+
+#[test]
+fn a_data_packet_longer_than_the_calls_paclen_resets_it_for_a_local_procedure_error() {
+    let (mut a, _b) = connected();
+    let resetting = a.on_packet(&data_of(254));
+    let (cause, diagnostic) = (Cause::LocalProcedure, 39);
+    assert_eq!(
+        resetting,
+        Effects {
+            transmit: vec![Packet {
+                lci: lci(1),
+                body: PacketBody::ResetRequest { cause, diagnostic },
+            }],
+            timers: Timers {
+                timer: Some(TimerChange::Start(Duration::from_secs(180))),
+                idle: Some(TimerChange::Stop)
+            },
+            indications: vec![Indication::Reset { cause, diagnostic }],
+        }
+    );
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+}
+
+#[test]
+fn a_data_packet_as_long_as_the_calls_paclen_is_delivered() {
+    let (mut a, _b) = connected();
+    let taken = a.on_packet(&data_of(253));
+    let data = Bytes::from(vec![0x55; 253]);
+    assert_eq!(taken.indications, vec![Indication::Data { data, qualified: false, more: false }]);
+}
+
+#[test]
+fn a_call_with_long_data_packets_delivers_a_data_packet_of_any_length() {
+    let (mut a, _b) = connected_with(Params { long_data_packets: true, ..Params::default() });
+    let taken = a.on_packet(&data_of(703));
+    let data = Bytes::from(vec![0x55; 703]);
+    assert_eq!(taken.indications, vec![Indication::Data { data, qualified: false, more: false }]);
+    assert_eq!(a.state(), State::DataTransfer);
+}
+
+#[test]
+fn the_size_in_force_is_the_paclen_the_call_was_retuned_to() {
+    let (mut a, _b) = connected();
+    let longer = NonZeroUsize::new(700).unwrap();
+    let _ = a.retune(Params { paclen: longer, ..a.params() });
+    let taken = a.on_packet(&data_of(700));
+    assert_eq!(taken.indications.len(), 1);
+    assert_eq!(a.state(), State::DataTransfer);
+}

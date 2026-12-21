@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use std::num::NonZeroUsize;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use urf::codec::rose::facility::{Facilities, Failed, Party};
+use urf::wire::station::Workaround;
 
 use super::{
     Address, Cause, Dial, Lci, Packet, PacketBody, Picked, Setting, cleared_here, refused_here,
@@ -2696,4 +2697,75 @@ fn a_neighbor_no_route_names_any_longer_is_not_placed_again_when_its_link_is_los
     step_at(&mut rose, lost);
     step_at(&mut rose, lost + crate::config::OUT_OF_ORDER * 3);
     assert_eq!(link_placed(&rose, &mgmt_rx).map(|again| again.via), None);
+}
+
+fn data_of_length(len: usize) -> Packet {
+    let zero = urf_protocol::seq::Seq::zero(urf_protocol::seq::Mod8);
+    let data = bytes::Bytes::from(vec![0x55; len]);
+    on(lci(1), PacketBody::Data { ns: zero, nr: zero, q: false, more: false, data })
+}
+
+/// A switching node whose neighbor N0R, which calls go through first,
+/// has `options` in its port's neighbor table.
+fn switching_through_n0r_with(options: &[Workaround]) -> (super::Rose, Neighbor, Neighbor) {
+    let (switch, _mgmt_rx) = switch_on_port_1();
+    let n0r = crate::port::Neighbor {
+        via: urf::wire::ax25::Path::DIRECT,
+        mode: None,
+        options: options.iter().copied().collect(),
+    };
+    let mac = switch.mac(crate::port::num(1)).expect("port 1");
+    mac.neighbors_are(std::collections::BTreeMap::from([(id("N0R"), n0r)]));
+    let (setup, _, _) = setup_at(HERE);
+    let (_handle, mut rose) = super::build(super::Setup { switch, ..setup }, Instant::now());
+    let l = Neighbor::linked(&mut rose, "N0L");
+    let r = Neighbor::linked(&mut rose, "N0R");
+    let all = protocol::rose::route::Mask::new(10).expect("a mask");
+    rose.routes.add(address(THERE), all, r.via);
+    rose.routes.add(address(THERE), all, l.via);
+    (rose, l, r)
+}
+
+#[test]
+fn a_call_is_reset_for_a_data_packet_longer_than_its_paclen_and_the_packet_is_not_delivered() {
+    use crate::session::{Clear, Received, Reset};
+    let (mut rose, _l, r) = switching_through_n0r_with(&[]);
+    let (mut reader, _writer) = place_call(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = told(&mut reader);
+    let _ = r.heard();
+    r.sends(&mut rose, &data_of_length(254));
+    let (cause, diagnostic) = (Cause::LocalProcedure, 39);
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ResetRequest { cause, diagnostic })]);
+    let reset = Reset::Rose(Clear { cause: u8::from(cause), diagnostic });
+    assert_eq!(told(&mut reader), vec![Received::Reset(reset)]);
+}
+
+#[test]
+fn a_call_through_a_neighbor_with_long_data_packets_delivers_a_data_packet_of_any_length() {
+    let (mut rose, _l, r) = switching_through_n0r_with(&[Workaround::LongDataPackets]);
+    let (mut reader, _writer) = place_call(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = told(&mut reader);
+    let _ = r.heard();
+    r.sends(&mut rose, &data_of_length(703));
+    assert_eq!(told(&mut reader), vec![data_received(bytes::Bytes::from(vec![0x55; 703]))]);
+}
+
+#[test]
+fn a_call_through_a_neighbor_with_other_options_is_reset_for_a_longer_data_packet() {
+    let others = [
+        Workaround::LongInfoFields,
+        Workaround::SegmentUnnegotiated,
+        Workaround::MessagePerPacket,
+        Workaround::NoInterrupts,
+    ];
+    let (mut rose, _l, r) = switching_through_n0r_with(&others);
+    let (mut reader, _writer) = place_call(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = told(&mut reader);
+    let _ = r.heard();
+    r.sends(&mut rose, &data_of_length(254));
+    let (cause, diagnostic) = (Cause::LocalProcedure, 39);
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ResetRequest { cause, diagnostic })]);
 }
