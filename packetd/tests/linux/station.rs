@@ -22,7 +22,9 @@ const QUIET: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub struct Station {
+    neighbors: Vec<String>,
     netrom: Option<String>,
+    rose: Option<String>,
 }
 
 impl Station {
@@ -36,11 +38,30 @@ impl Station {
         self
     }
 
+    pub fn neighbor(mut self, call: &str, options: &[&str]) -> Self {
+        let options: String =
+            options.iter().map(|option| format!("            {option}\n")).collect();
+        self.neighbors.push(format!(
+            "    neighbor \"{call}\" {{\n        options {{\n{options}        }}\n    }}\n"
+        ));
+        self
+    }
+
+    pub fn rose(mut self, address: &str, routes: &[&str]) -> Self {
+        let routes: String = routes.iter().map(|route| format!("    {route}\n")).collect();
+        self.rose = Some(format!(
+            "\nrose {{\n    ax25 \"{CALL}\"\n    address \"{address}\"\n{routes}}}\n"
+        ));
+        self
+    }
+
     fn identity(&self) -> String {
-        let Self { netrom } = self;
+        let Self { neighbors, netrom, rose } = self;
         format!(
-            "arngll {{\n    address \"{CALL}\"\n}}\n\nport \"{PORT}\" {{\n    address \"{CALL}\"\n}}\n{}",
+            "arngll {{\n    address \"{CALL}\"\n}}\n\nport \"{PORT}\" {{\n    address \"{CALL}\"\n{}}}\n{}{}",
+            neighbors.concat(),
             netrom.as_deref().unwrap_or_default(),
+            rose.as_deref().unwrap_or_default(),
         )
     }
 
@@ -54,6 +75,9 @@ impl Station {
         let mut config = testkit::packetd::Station::new(CALL, &modem).port(PORT, PORT);
         if self.netrom.is_some() {
             config = config.block(&Netrom::every(1).kdl());
+        }
+        if self.rose.is_some() {
+            config = config.block("rose {\n    max-calls 50\n}\n");
         }
         let packetd = Packetd::start(&bins, &dir, "k1urf", &config);
         let sessions = packetd.sessions.url();

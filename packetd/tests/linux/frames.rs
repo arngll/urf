@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use urf::codec::rose::facility::Facilities;
+use urf::codec::rose::packet::{Packet, PacketBody};
 use urf::types::ax25::Frame;
 use urf_protocol::ax25::{ControlField, Pid};
 
@@ -67,5 +69,58 @@ fn callsign(octets: &[u8]) -> String {
     match (octets[6] >> 1) & 0x0f {
         0 => call.to_owned(),
         ssid => format!("{call}-{ssid}"),
+    }
+}
+
+pub fn rose(frames: &[Frame], a: &str, b: &str) -> Vec<String> {
+    frames
+        .iter()
+        .filter(|frame| between(frame, a, b))
+        .filter(|frame| matches!(frame.control, ControlField::I { .. }))
+        .filter(|frame| frame.pid == Some(Pid::X25Plp))
+        .map(|frame| format!("{}>{} {}", frame.src, frame.dst, rose_packet(&frame.info)))
+        .collect()
+}
+
+pub fn rose_packet(bytes: &[u8]) -> String {
+    let Ok(Packet { lci, body }) = Packet::parse(bytes) else {
+        return format!("unparsed {bytes:02x?}");
+    };
+    match body {
+        PacketBody::CallRequest { dest, src, facilities } => match Facilities::parse(&facilities) {
+            Ok((facilities, _)) => format!(
+                "call request {lci}: {} at {} to {} at {}",
+                facilities.calling.call,
+                src.digits(),
+                facilities.called.call,
+                dest.digits()
+            ),
+            Err(_) => format!("call request {lci}: {} to {}", src.digits(), dest.digits()),
+        },
+        PacketBody::CallAccepted => format!("call accepted {lci}"),
+        PacketBody::ClearRequest { cause, diagnostic, .. } => {
+            format!("clear request {lci}: {cause}, diagnostic {diagnostic}")
+        }
+        PacketBody::ClearConfirmation => format!("clear confirmation {lci}"),
+        PacketBody::ResetRequest { cause, diagnostic } => {
+            format!("reset request {lci}: {cause}, diagnostic {diagnostic}")
+        }
+        PacketBody::ResetConfirmation => format!("reset confirmation {lci}"),
+        PacketBody::RestartRequest { cause, diagnostic } => {
+            format!("restart request: {cause}, diagnostic {diagnostic}")
+        }
+        PacketBody::RestartConfirmation => "restart confirmation".to_owned(),
+        PacketBody::Data { ns, nr, q, more, data } => format!(
+            "data {lci} s{} r{}{}{} {} octets",
+            ns.value(),
+            nr.value(),
+            if more { " M" } else { "" },
+            if q { " Q" } else { "" },
+            data.len()
+        ),
+        PacketBody::Rr { nr } => format!("RR {lci} r{}", nr.value()),
+        PacketBody::Rnr { nr } => format!("RNR {lci} r{}", nr.value()),
+        PacketBody::Rej { nr } => format!("REJ {lci} r{}", nr.value()),
+        PacketBody::Diagnostic { code } => format!("diagnostic {code}"),
     }
 }

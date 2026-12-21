@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: ISC
+
+use std::time::Duration;
+
+use urf::wire::Settings;
+use urf::wire::calls::Rose;
+use urf::wire::rose::{Dial, Name, Path};
+
+use crate::frames::{rose, unnumbered};
+use crate::station::{CALL, Linux, PORT, Station};
+use crate::support::{Taken, client_at, listening, placed, rose_listen, station, until, x121};
+use crate::vm::Guest;
+
+pub const ADDRESS: &str = "2080175502";
+pub const GUEST_ADDRESS: &str = "2080175501";
+pub const NEIGHBOR: &str = "VM1LNX-1";
+pub const LINUX: [&str; 5] = [
+    "long-info-fields",
+    "segment-unnegotiated",
+    "long-data-packets",
+    "message-per-packet",
+    "nointerrupts",
+];
+
+pub fn routed(options: &[&str]) -> Linux {
+    let guest = Guest::reset();
+    guest.run(&format!("sudo rsparms -nodes add {ADDRESS} ax0 {CALL}"));
+    let linux = Station::new()
+        .neighbor(NEIGHBOR, options)
+        .rose(ADDRESS, &[&format!("route \"{GUEST_ADDRESS}\" via=\"{NEIGHBOR}\" port=\"{PORT}\"")])
+        .start(guest);
+    until(
+        Duration::from_secs(30),
+        |neighbors| {
+            format!("packetd never restarted the guest's link: {neighbors}\n{}", linux.log())
+        },
+        || {
+            let neighbors = linux.guest.run("cat /proc/net/rose_neigh");
+            let restarted = neighbors.lines().any(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                fields.get(1) == Some(&"K1URF-0") && fields.get(6) == Some(&"yes")
+            });
+            if restarted { Ok(()) } else { Err(neighbors) }
+        },
+    );
+    linux
+}
+
+pub async fn rose_call(sessions: &str, user: &str, called: &str) -> Taken<Rose> {
+    let client = client_at(sessions).await;
+    let from = client.rose_station(station(user)).await.unwrap();
+    let dial = Dial {
+        destination: x121(GUEST_ADDRESS),
+        called: Some(station(called)),
+        via: Path::DIRECT,
+        options: Settings::default(),
+        user_data: Default::default(),
+    };
+    placed(client, (Name::new(from), dial)).await
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn packetd_calls_a_listener_on_the_guests_rose_address_and_each_end_sends_a_line() {
+    let mut linux = routed(&LINUX);
+    let listener = linux.guest.spawn(
+        "listener",
+        "sock",
+        &["rose", "listen", GUEST_ADDRESS, "VM1LNX-5", "write", "hello from Linux\\r", "drain"],
+    );
+    listener.wait_for("listening\n");
+
+    let heard = linux.within("packetd's call", async {
+        let mut call = rose_call(&linux.sessions, "K1URF-5", "VM1LNX-5").await;
+        let heard = call.hear().await;
+        call.say("hello from packetd").await;
+        call.hang_up().await;
+        heard
+    });
+    assert_eq!(heard.as_deref(), Some(&b"hello from Linux\r"[..]), "{}", linux.log());
+    assert_eq!(
+        listener.exited(Duration::from_secs(30)),
+        "listening\naccepted from K1URF-5 at 2080175502\nwrote 17\nread 19 \"hello from packetd\\r\"\nread: ENOTCONN\nclosed\n"
+    );
+
+    let frames = linux.frames();
+    assert_eq!(
+        unnumbered(&frames, CALL, NEIGHBOR),
+        [
+            "K1URF>VM1LNX-1 XID p",
+            "VM1LNX-1>K1URF DM f",
+            "K1URF>VM1LNX-1 SABME p",
+            "VM1LNX-1>K1URF UA f",
+        ],
+        "{}",
+        linux.log()
+    );
+    assert_eq!(
+        rose(&frames, CALL, NEIGHBOR),
+        [
+            "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF restart confirmation",
+            "K1URF>VM1LNX-1 call request 50: K1URF-5 at 2080175502 to VM1LNX-5 at 2080175501",
+            "VM1LNX-1>K1URF call accepted 50",
+            "VM1LNX-1>K1URF data 50 s0 r0 17 octets",
+            "K1URF>VM1LNX-1 data 50 s0 r1 19 octets",
+            "VM1LNX-1>K1URF RR 50 r1",
+            "K1URF>VM1LNX-1 clear request 50: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF clear confirmation 50",
+        ],
+        "{}",
+        linux.log()
+    );
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn the_guest_calls_a_listener_on_packetds_rose_address_and_each_end_sends_a_line() {
+    let mut linux = routed(&LINUX);
+    let listener =
+        linux.runtime.block_on(listening(&linux.sessions, rose_listen("K1URF-9", ADDRESS)));
+    let server = linux.runtime.spawn(async move {
+        let mut taken = listener.accept().await;
+        let heard = taken.hear().await;
+        taken.say("hello from packetd").await;
+        (heard, taken.read_to_end().await)
+    });
+
+    let caller = linux.guest.spawn(
+        "caller",
+        "sock",
+        &[
+            "rose",
+            "call",
+            GUEST_ADDRESS,
+            "VM1LNX-6",
+            ADDRESS,
+            "K1URF-9",
+            "write",
+            "hello from Linux\\r",
+            "read",
+        ],
+    );
+    assert_eq!(
+        caller.exited(Duration::from_secs(30)),
+        "connected\nwrote 17\nread 19 \"hello from packetd\\r\"\nclosed\n"
+    );
+    let heard = linux.within("packetd's listener", server).unwrap();
+    assert_eq!(heard, (Some(b"hello from Linux\r"[..].into()), vec![]), "{}", linux.log());
+
+    let frames = linux.frames();
+    assert_eq!(
+        unnumbered(&frames, CALL, NEIGHBOR),
+        [
+            "K1URF>VM1LNX-1 XID p",
+            "VM1LNX-1>K1URF DM f",
+            "K1URF>VM1LNX-1 SABME p",
+            "VM1LNX-1>K1URF UA f",
+        ],
+        "{}",
+        linux.log()
+    );
+    assert_eq!(
+        rose(&frames, CALL, NEIGHBOR),
+        [
+            "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF restart confirmation",
+            "VM1LNX-1>K1URF call request 1: VM1LNX-6 at 2080175501 to K1URF-9 at 2080175502",
+            "K1URF>VM1LNX-1 call accepted 1",
+            "VM1LNX-1>K1URF data 1 s0 r0 17 octets",
+            "K1URF>VM1LNX-1 data 1 s0 r1 19 octets",
+            "VM1LNX-1>K1URF clear request 1: DTE originated, diagnostic 0",
+            "K1URF>VM1LNX-1 clear confirmation 1",
+        ],
+        "{}",
+        linux.log()
+    );
+}

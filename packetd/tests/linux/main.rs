@@ -8,3 +8,4 @@ mod vm;
 
 mod ax25;
 mod netrom;
+mod rose;
