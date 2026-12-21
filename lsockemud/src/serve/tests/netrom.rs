@@ -633,7 +633,7 @@ async fn proc_net_nr_has_its_header_and_a_line_for_each_bound_netrom_socket_newe
     let expected = [
         "user_addr dest_node src_node  dev    my  your  st  vs  vr  va    t1     t2     t4      idle   n2  wnd Snd-Q Rcv-Q inode\n",
         &format!(
-            "KZ2X-2    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 {}\n",
+            "*         *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 {}\n",
             inode(&listener)
         ),
         &format!(

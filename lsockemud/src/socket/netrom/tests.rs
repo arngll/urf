@@ -716,15 +716,32 @@ fn a_bound_netrom_socket_has_its_user_and_interface_with_no_destination_in_the_s
 {
     let expected = "KZ2X-2    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n";
     assert_eq!(line_of(&bound(), None).as_deref(), Some(expected));
-    let mut listener = bound();
-    listening(&mut listener, 5);
-    assert_eq!(line_of(&listener, None).as_deref(), Some(expected));
     let mut associated = Seqpacket::new();
     let bind = bind(short(KZ2X_2));
     let decided = decide_for(&mut associated, bind, Some(id("KZ2X-3")), Privilege::Unprivileged);
     assert_eq!(decided, done(&[]));
     let expected = "KZ2X-3    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n";
     assert_eq!(line_of(&associated, None).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_netrom_socket_bound_and_then_set_listening_has_no_user() {
+    let mut listener = bound();
+    listening(&mut listener, 5);
+    let expected = "*         *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n";
+    assert_eq!(line_of(&listener, None).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_netrom_socket_set_listening_and_then_bound_has_its_user() {
+    let mut listener = Seqpacket::new();
+    assert_eq!(decide(&mut listener, listen(5)), done(&[]));
+    let bind = bind(short(KZ2X_2));
+    let decided = decide_for(&mut listener, bind, Some(id("KZ2X-3")), Privilege::Unprivileged);
+    let Decision::HoldAndListen(hold) = decided else { panic!("bind held no name") };
+    assert_eq!(listener.bound(hold), Reply::Done { result: 0, data: Vec::new() });
+    let expected = "KZ2X-3    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n";
+    assert_eq!(line_of(&listener, None).as_deref(), Some(expected));
 }
 
 #[test]

@@ -473,6 +473,19 @@ fn rose_has_its_header_then_a_line_for_each_rose_socket_and_an_unknown_interface
     assert_eq!(rose_sockets(&lines), expected);
 }
 
+#[test]
+fn an_x121_address_of_ten_zeros_is_a_star_in_either_address_column_of_rose() {
+    let source = rose::Sockaddr::name(rose_station("0000000000", "KZ2X-1"));
+    let destination = rose::Sockaddr::name(rose_station("0000000000", "G4KLX"));
+    let connecting = RoseSocket {
+        destination: Some(&destination),
+        state: rose::CircuitState::AwaitingCallAccepted,
+        ..listening_on_rose0(&source)
+    };
+    let expected = "*          G4KLX-0   *          KZ2X-1    rose0 000 00000  1  0  0  0   0 200 180 180   5   0/000     0     0 4711\n";
+    assert_eq!(connecting.line(), expected);
+}
+
 fn rose_route(prefix: &str, digits: u32, neighbor: &str, on: &str) -> urf::wire::rose::Route {
     urf::wire::rose::Route {
         prefix: Address::parse_str(prefix).unwrap(),
@@ -510,6 +523,13 @@ fn rose_nodes_has_a_line_for_each_prefix_longest_first_with_at_most_three_neighb
     ]
     .concat();
     assert_eq!(RoseRouting::default().nodes(&rose_routes()), expected);
+}
+
+#[test]
+fn rose_nodes_writes_a_prefix_of_ten_zeros_as_a_star() {
+    let routes = [rose_route("0000000000", 0, "KZ2Y", "vhf")];
+    let expected = [ROSE_NODES, "*          0000 1 00001\n"].concat();
+    assert_eq!(RoseRouting::default().nodes(&routes), expected);
 }
 
 #[test]
@@ -592,6 +612,22 @@ fn ax25_calls_is_the_policy_of_the_kernels_default_then_each_association_as_conf
     ];
     let expected =
         concat!("Policy: 0\n", "  4000 KZ2X-0\n", "    17 KZ2X-3\n", "1234567 G4KLX-15\n");
+    assert_eq!(ax25_calls(&users), expected);
+}
+
+#[test]
+fn ax25_calls_writes_a_uid_of_2_to_the_31_or_more_as_a_negative_number() {
+    let users = [
+        User { uid: Uid::from_raw(4_294_967_294), id: id("KZ2X") },
+        User { uid: Uid::from_raw(2_147_483_648), id: id("KZ2X-3") },
+        User { uid: Uid::from_raw(2_147_483_647), id: id("G4KLX") },
+    ];
+    let expected = concat!(
+        "Policy: 0\n",
+        "    -2 KZ2X-0\n",
+        "-2147483648 KZ2X-3\n",
+        "2147483647 G4KLX-0\n",
+    );
     assert_eq!(ax25_calls(&users), expected);
 }
 
