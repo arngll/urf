@@ -192,7 +192,7 @@ reproduced here.
 | R9 | ROSE does not answer a CLEAR REQUEST or a CLEAR CONFIRMATION on a channel that has no call | X.25 table C.3 | packetd confirms the CLEAR REQUEST and clears the CLEAR CONFIRMATION with diagnostic 20 |
 | R10 | A CALL REQUEST on a channel that has a call replaces the call | X.25 table C.3 | packetd discards the request and clears the call both ways, diagnostic 23 in data transfer |
 | R11 | A ROSE reset never says why | X.25 table C.4 | packetd resets with local procedure error and diagnostic 1 or 2 |
-| R12 | ROSE ignores a packet whose type it does not know, and never sends a DIAGNOSTIC packet | X.25 tables C.1, C.3, C.4 | packetd resets or clears with diagnostic 33, and answers a short packet or a bad format identifier with a DIAGNOSTIC packet |
+| R12 | ROSE ignores a packet whose type it does not know on a call that ends at a socket and on channel 0, and never sends a DIAGNOSTIC packet | X.25 tables C.1 to C.4 | packetd resets or clears with diagnostic 33, and answers a short packet or a bad format identifier with a DIAGNOSTIC packet |
 | R13 | After a reset ROSE sends again every DATA packet that was unacknowledged, whatever the reset's diagnostic | X.25 4.4.3 | packetd discards them; with `resend-after-reset` it sends them again unless the far end's reset refused the packet |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, and loses the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
 | L1 | libax25 reads the timers in `/proc/net/ax25` and `/proc/net/nr` as hexadecimal (corrected upstream in September 2026) | the kernel's format | lsockemud writes the files as the kernel did |
@@ -202,7 +202,7 @@ reproduced here.
 | T2 | `rsdwnlnk` and `rsuplnk` are built without their `AX25_IAMDIGI` and `AX25_PIDINCL` calls | their own source | As T1 |
 | T3 | The `connect` timeout of `ax25_call`, `netrom_call`, `rose_call`, `rsdwnlnk` and `rsuplnk` reports an error other than the one it tests for (the three `_call` programs were changed upstream in October 2026) | their own source | librax25 returns what the kernel returned, so the programs print what they print on Linux |
 
-Five more behaviors are listed after the entries.  They are not
+Four more behaviors are listed after the entries.  They are not
 defects, but urf has to know about them.
 
 ## R1. Information fields longer than N1
@@ -230,6 +230,14 @@ A ROSE DATA packet is three octets of header and then the user's data.
 So a Linux program that writes between 254 and 257 octets in one call
 produces an I frame whose information field is 257 to 260 octets.
 
+A Linux node that switches a call sends such a frame as well.
+`rose_route_frame` forwards a DATA packet from one neighbor to the
+other without looking at its length, so the long frame can come from a
+node none of whose own programs wrote it.  Linux does not hold what it
+receives to N1 either: `net/ax25/ax25_in.c` tests only for frames that
+are too short.  Two Linux nodes therefore pass these frames between
+them, and the departure shows only against another implementation.
+
 **On the air.**  A receiver that enforces N1 drops the frame and does
 not acknowledge it.  Linux's T1 runs out and it polls.  The receiver
 answers the poll, and its answer still names the long frame as the next
@@ -238,9 +246,11 @@ link works: it sets its retry count back to zero and sends the frame
 again (`ax25_std_state4_machine`, `net/ax25/ax25_std_in.c`).  The count
 never reaches N2, so Linux never gives up on the link, and the same
 frame goes out after every poll for as long as both stations are up.
-AX.25 delivers in order, so nothing Linux has queued for that neighbor
-behind the frame is sent either.  Every call routed through the
-neighbor stops in that direction, and no program is told.  One long
+Frames that Linux has queued for that neighbor behind the long one go
+out again with it each time, as many as the window allows, but AX.25
+delivers in order and the receiver cannot take them ahead of it.  Every
+call routed through the neighbor stops in that direction, and no
+program is told.  One long
 write by one program stalls every call on the link.
 
 A receiver that asks for the link again when it gets such a frame, as
@@ -267,11 +277,12 @@ and stationd read.  A neighbor given the option while its link is up
 has the larger limit from its next link.  When packetd refuses a field
 for its length, it logs a warning with the field's length, the limit,
 the neighbor and the port, which shows an operator who has not given a
-Linux neighbor the option why its link fails.
+Linux neighbor the option why its link carries nothing.
 
-**To reproduce.**  On a Linux node with a ROSE neighbor reached through
-a port whose packet length is 256, open a ROSE socket, connect it to a
-station behind that neighbor, and `write` 257 octets in one call.  A
+**To reproduce.**  On a Linux node with a ROSE neighbor, open a ROSE
+socket, connect it to a station behind that neighbor, and `write` 257
+octets in one call.  The packet length configured for the port does
+not matter, since ROSE does not use it.  A
 monitor on the channel (`listen -a`) shows one I frame with PID 0x01 and
 an information field of 260 octets.
 `r1_without_long_info_fields_packetd_refuses_the_260_octet_i_frame_and_linux_sends_it_for_ever`
@@ -311,10 +322,12 @@ implements AX.25 version 2.0 and does not use XID, so nothing has been
 negotiated.
 
 The segment size is taken from the packet length, and ROSE passes 260
-(R1).  A ROSE packet longer than 260 octets is therefore sent as
-segments that each carry 258 octets of the packet after the one-octet
-segment header.  Each information field is 259 octets, three more than
-the default N1.
+(R1).  A ROSE packet longer than 260 octets is therefore cut, with its
+PID octet in front of it, into pieces of 258 octets, and each piece is
+sent after a one-octet segment header.  The first segment carries the
+PID 0x01 and 257 octets of the packet, each one after it 258 octets,
+and the last whatever remains.  The information field of every segment
+but the last is 259 octets, three more than the default N1.
 
 The scheme itself is older than AX.25 version 2.2 and comes from KA9Q
 NOS.  Measured against version 2.0, which is what Linux implements,
@@ -325,12 +338,11 @@ that has not agreed to it.  The segment length is a departure under
 either version, because both limit the information field to 256
 octets.
 
-**On the air.**  A version 2.0 station with no reassembler would
-deliver each segment to its layer 3 as a separate, garbled packet;
-version 2.0 does not say what a station does with a PID it does not
-know.  A
-station with a reassembler that enforces N1 rejects the segments, with
-the result described in R1.
+**On the air.**  A station with no reassembler receives I frames under
+a PID that it has no use for.  Version 2.0 does not say what a station
+does with those, and one that discards them loses the packet without a
+word to either end.  A station with a reassembler that enforces N1
+rejects the segments, with the result described in R1.
 
 **packetd.**  packetd segments and reassembles only on a link that has
 agreed to it, one whose XID exchange was completed in either direction
@@ -350,8 +362,9 @@ reception falls under the limit in R1.
 three I frames with PID 0x08, the first two with information fields of
 259 octets.  The test
 `r2_r3_700_octets_go_as_three_segments_of_one_703_octet_packet_that_packetd_takes_with_the_options`
-saw these three frames, the third of 189 octets, on a link that Linux
-had taken with SABME after refusing packetd's XID with DM.
+saw these three frames, the third of 189 octets.  The link under them
+was one that packetd made with SABME after Linux had refused its XID
+with DM, which the tests in `packetd/tests/linux/rose.rs` assert.
 
 ## R3. One DATA packet per write, of any length, with no M bit
 
@@ -367,15 +380,21 @@ field in a data packet exceeds the locally permitted maximum user data
 field length, then the DCE will reset the virtual call or permanent
 virtual circuit with the resetting cause 'Local procedure error'"
 (4.3.2).  The diagnostic for that reset is 39, "Packet too long"
-(annex E).
+(table C.4; annex E lists the code).
 
 A message longer than one packet is sent as a sequence of full packets
 with the M bit set, ended by a packet with the M bit clear (4.3.4,
-4.3.5).
+4.3.5).  X.25 does not oblige a sender to use the M bit: the clause is
+for one that "wishes to indicate a sequence of more than one packet".
+The departure in this entry is therefore the length of the packet, and
+the missing M bit is what follows from never dividing a write.
 
-ROSE has no facility in which two nodes negotiate a packet length, so
-the limit is whatever fits the link.  With N1 at 256 and a three-octet
-header, that is 253 octets of user data.
+ROSE has no facility in which two nodes negotiate a packet length, and
+neither its author's paper nor the descriptive specification states a
+limit.  This document takes the limit to be what fits one I frame: with
+N1 at 256 and a three-octet header, 253 octets of user data.  That is
+not one of X.25's lengths, but it is the length at which the kernel's
+own uncompiled code divides a write (below).
 
 **Linux.**  `rose_sendmsg` (`net/rose/af_rose.c`) accepts a write of up
 to 65,535 octets and sends it as a single DATA packet with the M bit
@@ -384,7 +403,8 @@ clear.  That is sixteen times the largest packet X.25 allows.
 The kernel does contain code that splits a write into packets of 253
 octets (256 less the header) and sets the M bit on all but the last.
 It sits under `#ifdef M_BIT`.  Nothing defines `M_BIT`; the header
-defines the bit as `ROSE_M_BIT`.  That code has never been compiled.
+defines the bit as `ROSE_M_BIT`.  That code is not compiled, and has
+not been in any kernel since the history in git begins, in 2005.
 The kernel also defines a "maximum packet size" of 251
 (`ROSE_MAX_PACKET_SIZE`), but uses it only to set the MTU of the
 `rose0` device.
@@ -434,15 +454,22 @@ named under R2 reassembles them and finds that packet.
 
 **The standard.**  "When transmitted by a source DTE, a complete packet
 sequence is always delivered to the destination DTE as a single
-complete packet sequence" (4.3.5).  The receiver uses the M bit to find
-where a message ends.
+complete packet sequence" (4.3.5).  The M bit is what marks such a
+sequence: set in a full DATA packet, "it indicates that more data is to
+follow" (4.3.4).  X.25 specifies the network's side of the interface
+and gives only "a minimum set of requirements" for a DTE, so it does
+not say in so many words what a receiver hands to its user.  This
+document reads the two clauses together: a receiver that gives its user
+one packet at a time has not delivered the sequence as one.
 
 **Linux.**  `rose_decode` (`net/rose/rose_subr.c`) reads the M bit from
 each DATA packet and passes it to the state machine.
 `rose_state3_machine` (`net/rose/rose_in.c`) takes it as a parameter
 and never uses it.  Each DATA packet is queued on the socket as one
 record.  A ROSE socket is `SOCK_SEQPACKET`, so each `read` returns one
-packet.
+packet.  Nothing that a program can read tells it the M bit, since
+`rose_recvmsg` removes the packet's header and no socket option reports
+the bit, so a program cannot put the message together itself.
 
 Calls that Linux switches between two neighbors are not affected.  The
 kernel forwards those packets unchanged, M bit included.
@@ -493,7 +520,11 @@ sequence and then sends a RESET REQUEST.
 **On the air.**  AX.25 delivers in order and without loss, so a gap can
 only come from a switch that dropped a packet or a link that was reset
 underneath the call.  When it does happen, a mainline node leaves the
-call stuck until an idle timeout or a person ends it.
+call stuck.  Linux's no-activity timeout is off by default, so nothing
+in ROSE ends the call unless the operator has set the
+`no_activity_timeout` sysctl or the program has set `ROSE_IDLE`.
+Otherwise the call stays until a program or a person clears it, or the
+AX.25 link under it fails.
 
 **packetd.**  Nothing is needed.  packetd resets on an invalid P(S) and
 answers a reset from the far end.
@@ -516,8 +547,12 @@ the first one is confirmed" (4.3.7).
 packet types, but nothing handles them.  `rose_decode` does not
 recognize either and returns its "illegal" type, 0xFD.  In the data
 transfer state that falls to the default case, which logs a warning
-and does nothing else.  Linux never sends an INTERRUPT.  The RATS
-switch handles both.
+and does nothing else.  The line reads the same for every type that
+`rose_decode` does not recognize, so the log does not say that an
+INTERRUPT arrived.  Linux never originates an INTERRUPT.  A Linux node
+that switches a call forwards both packet types like any other packet
+(`rose_route_frame`), so this entry concerns a call that ends at a
+Linux program.  The RATS switch handles both.
 
 **On the air.**  A station that sends an INTERRUPT to a Linux program
 never gets its confirmation, and so may never send another.
@@ -606,8 +641,9 @@ any ROSE socket.  It fails.  The test
 `r8_siocrsgfacilities_fails_on_a_rose_socket` saw it fail with
 `ENOTTY`.
 
-**urf.**  lsockemud refuses it as well.  A program reads a call's
-addresses and digipeaters with `getpeername`.
+**urf.**  lsockemud refuses it as well.  A program reads the far end's
+address and digipeaters with `getpeername` and the near end's with
+`getsockname`.
 
 ## R9. A clear for a channel with no call is not answered
 
@@ -626,21 +662,40 @@ channel that no socket and no switched call is using.  It answers every
 type with a CLEAR REQUEST (local procedure error, diagnostic 36) except
 the two clears, which it drops.  Mainline, as it is configured by
 default, drops every packet on such a channel, whatever its type, and
-answers none.
+answers none.  Mainline with the `routing_control` sysctl set to 0 does
+the opposite: it answers every packet on such a channel with a CLEAR
+REQUEST whose cause is "not obtainable", a CLEAR REQUEST and a CLEAR
+CONFIRMATION included.
+
+The silence of the maintained tree toward a CLEAR REQUEST is
+deliberate.  That tree confirmed such a request from 20 November 2026
+(commit `7d6fb7e`) until 2 December (commit `841cdb9`).  It stopped
+because a mainline neighbor with `routing_control` at 0 answered each
+confirmation with another CLEAR REQUEST, and the two nodes exchanged
+clears and confirmations without end, as fast as the link carried
+them.  The comment above `rose_unknown_lci` says that X.25 would
+confirm, and why the code does not.
 
 **On the air.**  A node clears a call that Linux no longer has, for
-example one that Linux closed without sending anything (R10).  The node
-gets no CLEAR CONFIRMATION, so it holds the channel in the clearing
-state until its timer runs out, 180 seconds with the usual T3.  A
-channel held this way cannot take a new call.
+example the half of a switched call that mainline removed without
+sending anything (R10), or a call that Linux stopped clearing when its
+own timer ran out.  The node gets no CLEAR CONFIRMATION, so it holds
+the channel in the clearing state until its timer runs out, 180 seconds
+with the usual T3.  A channel held this way cannot take a new call.
 
 **packetd.**  On a channel with no call packetd follows table C.3,
 state p1, for every neighbor.  It confirms a CLEAR REQUEST, and answers
 a CLEAR CONFIRMATION, or any other packet but a CALL REQUEST, with a
 CLEAR REQUEST whose cause is local procedure error and whose diagnostic
 is 20, holding the channel until that clear is confirmed.  There is no
-option: against a Linux neighbor the only cost is that the clear
-packetd sends for a stray confirmation is itself never confirmed.
+option.  Against a neighbor that runs the maintained tree, or mainline
+as it is configured by default, the only cost is that the clear packetd
+sends for a stray confirmation is itself never confirmed.  A mainline
+neighbor with `routing_control` at 0 would answer packetd's
+confirmation of a stray CLEAR REQUEST with another CLEAR REQUEST, and
+the exchange that made the maintained tree stop confirming would then
+run between that neighbor and packetd.  This was not tried, and
+urf-ln5.24.18 records it.
 
 **To reproduce.**  Send a CLEAR REQUEST to a Linux node on a channel
 that has no call.  Nothing comes back.  The test
@@ -674,7 +729,13 @@ half, so the station at the far end of it is not told.
 channels place a call anyway, at the cost of a call that was working.
 A CALL REQUEST that reaches the wrong channel through a fault ends
 someone else's call, and in mainline leaves the other half of that call
-open until its own timers end it.
+open.  The station at the far end is not told, and what it sends on
+that channel afterward is dropped without an answer.  No timer ends
+the call: X.25 has none for the data transfer state, and Linux's
+no-activity timeout is off by default.  The call stays until the
+program there closes it, whose CLEAR REQUEST goes unanswered so that T3
+frees the call 180 seconds later, or until the link fails or the
+channel is used for another call.
 
 **packetd.**  packetd follows table C.3 for every neighbor.  It
 discards a CALL REQUEST that arrives on a channel that has a call, and
@@ -709,15 +770,23 @@ cause 0x05, network congestion, and diagnostic 0.
 **The standard.**  When a P(S) or a P(R) is not valid, the node resets
 the call with diagnostic 1 or 2 respectively (table C.4, item d).  The
 diagnostic is how the other end, and anyone reading a trace, learns
-which side lost count.
+which number was refused: 1 says that data did not arrive in sequence,
+and 2 that an acknowledgment was for something not sent.  These are
+the actions of the network's side of the interface.  A DTE that resets
+a call sets the cause to 0 and need not give a diagnostic (5.4.3.1,
+5.4.3.2); this entry measures a Linux node as a node of the network,
+which is what it is to the stations whose calls it carries.
 
-**Linux.**  Every RESET REQUEST that Linux sends has the cause "DTE
-originated" and a diagnostic of 0, "no additional information",
-whatever the reason was.  The two octets are constants.  Linux does not
-read the cause or the diagnostic of a reset that it receives.
+**Linux.**  Every RESET REQUEST that Linux originates has the cause
+"DTE originated" and a diagnostic of 0, "no additional information",
+whatever the reason was.  The two octets are constants.  Linux
+originates a reset only for a call that ends at a socket; a RESET
+REQUEST on a call that it switches between two neighbors is forwarded
+with the cause and diagnostic it arrived with.  Linux does not read
+the cause or the diagnostic of a reset that it receives.
 
-**On the air.**  Nothing fails.  A reset from a Linux node cannot be
-told from one that a program asked for.
+**On the air.**  Nothing fails.  A reset that a Linux node originates
+cannot be told from one that a program asked for.
 
 **packetd.**  packetd says why.  A reset for a P(S) that is out of
 sequence or beyond the window has the cause local procedure error and
@@ -733,27 +802,38 @@ that comes back ends with the octets 00 00.  The test
 `r11_for_a_p_r_that_acknowledges_nothing_linux_resets_with_diagnostic_0_and_packetd_with_2`
 saw this.
 
-## R12. A packet of a type Linux does not know is ignored
+## R12. On a program's call, a packet of a type Linux does not know is ignored
 
 **Where.**  `net/rose/rose_subr.c:201`, `rose_decode`, and the default
 case of each state's function in `net/rose/rose_in.c`.
 
 **The standard.**  A packet whose type is undefined or not supported
-is an error in every state but one.  During data transfer the node
+is an error except where the node is waiting for the confirmation of
+its own clear, reset or restart, where it is discarded (states p7, d3
+and r3; tables C.3, C.4 and C.2).  During data transfer the node
 resets the call with diagnostic 33, "unidentifiable packet" (table
-C.4), and at other times it clears the call with the same diagnostic
-(table C.3).  A packet too short to have a type, or one with an invalid
-general format identifier, is answered with a DIAGNOSTIC packet, with
-diagnostic 38 or 40 (table C.1).
+C.4), and in the other call states it clears the call with the same
+diagnostic (table C.3).  A packet of two octets, which names a channel
+and has no type, is an error in the same states, with diagnostic 38.
+A packet shorter than two octets, or one with an invalid general format
+identifier, is answered with a DIAGNOSTIC packet, with diagnostic 38 or
+40 (table C.1), and so is a packet of an unknown type or of two octets
+on channel 0 (table C.2).  The DIAGNOSTIC packet is for "networks which
+implement the diagnostic packet", so a node that never sends one has
+not departed from X.25 by that alone.
 
 **Linux.**  `rose_decode` returns its "illegal" type for anything it
 does not recognize, and every state's function ignores that type.  R6
 is the case of this that matters most.  Linux never sends a DIAGNOSTIC
 packet.  It accepts one on channel 0 and logs it.
 
-**On the air.**  A station that sends a Linux node something it does
-not implement gets no answer of any kind, and has only its own timers
-to tell it so.
+**On the air.**  A station that sends a type Linux does not implement
+on a channel whose call ends at a Linux program, or on channel 0, gets
+no answer of any kind, and has only its own timers to tell it so.  On a
+channel with no call Linux answers with a CLEAR REQUEST, local
+procedure error, diagnostic 36, as it does for any packet there but a
+clear (R9); mainline answers nothing by default.  On a call that Linux
+switches, the packet is forwarded to the next node whatever its type.
 
 **packetd.**  packetd answers as the tables say.  A packet of a type it
 does not know resets a call of its own in data transfer with local
@@ -800,7 +880,9 @@ whatever the reset's cause and diagnostic.  Linux does not read the
 diagnostic of a reset it receives (R11), so a reset that a far end
 sent because of that very packet, as too long (diagnostic 39), too
 short (38) or of an unknown type (33), is answered by sending the
-packet again.
+packet again.  The RATS switch also sends unacknowledged data again
+after a reset (section 7.7 of the descriptive specification), so this
+is the practice of ROSE and not of Linux alone.
 
 **On the air.**  A packet the far end refuses for what it is can never
 be taken.  The two ends exchange DATA and RESET REQUEST without end,
@@ -845,10 +927,12 @@ without `AX25_PIDINCL` never sees the first octet of any frame.  With
 `AX25_PIDINCL` it sees the whole information field and no PID.
 
 The kernel gives a UI frame to a datagram socket only when the frame
-is addressed to the port's own callsign, to a callsign a NET/ROM or
-ROSE device has registered, or to the broadcast address, and only to a
-socket that is bound to that address and connected to the frame's
-sender (`ax25_rcv`, `ax25_get_socket`).  A datagram socket that is not
+has PID 0xF0, every digipeater in its path has repeated it, and it is
+addressed to the port's own callsign, to the callsign of a NET/ROM
+device that is up, to the ROSE link callsign set with `SIOCRSSL2CALL`,
+or to the port's broadcast address, and only to a socket that is bound
+to that address and connected to the frame's sender (`ax25_rcv`,
+`ax25_listen_mine`, `ax25_get_socket`).  A datagram socket that is not
 connected receives nothing.
 
 **To reproduce.**  Bind a `SOCK_DGRAM` AX.25 socket to the port's
@@ -1129,9 +1213,10 @@ switching.
 This is what X.25 asks for.  X.25 says there is an out of order
 condition when "the DCE has received or transmitted a DISC command"
 (4.6.2), and that every call is then cleared with the cause "Out of
-order" (4.6.3).  X.25 expects the link under the packet layer to stay
-up, so a node that disconnects a quiet link to save channel time is the
-one departing from the standard.
+order" (4.6.3).  X.25 has no provision for a link that is taken down
+while it is quiet and brought up again for the next call.  A node that
+disconnects a quiet link to save channel time is therefore outside what
+the standard describes, though no clause forbids it.
 
 packetd follows X.25 here, for every ROSE neighbor and with no option.
 A ROSE neighbor is a station on a port that a ROSE route names.
@@ -1154,15 +1239,6 @@ than its Linux neighbor's will see P(S) values outside its window and
 reset the call.  packetd's `rose` block has a `window` setting for this
 reason.
 
-**Both implementations send unacknowledged data again after a reset.**
-X.25 says that data sent before a reset "will either be delivered to
-the remote DTE ... or be discarded by the network" (4.5), and leaves
-recovery to the layers above.  Linux and the RATS switch both resend
-whatever was unacknowledged when the reset happened, which can deliver
-a packet twice.  This is the practice of ROSE as a whole, not of Linux
-alone, and it is recorded in section 7.7 of the descriptive
-specification.
-
 **NET/ROM as it is spoken has two additions that its manual does not.**
 NET/ROM has no standard, and the protocol chapter of its manual
 (`docs/packetd/netrom1.pdf`) is the reference.  Its connect request
@@ -1174,8 +1250,14 @@ request with them it lowers its own T1 to that value
 (`net/netrom/af_netrom.c:1117`).  The addition is G8BPQ's, and LinBPQ
 sends it too.  The second addition is a Reset message, opcode 7, which
 a node sends in answer to a frame for a circuit that it does not know.
-Xrouter and LinBPQ send it.  Linux sends and accepts it only when
-`netrom_reset_circuit` is set, which it is not by default.  Both are
+Xrouter and LinBPQ send it.  Linux sends it only when
+`netrom_reset_circuit` is set, which it is not by default.  Linux has
+code to act on a Reset, but it runs only for a frame whose first two
+transport octets are the index and ID of one of Linux's own circuits
+(`nr_find_socket`).  A Reset as Linux sends it has zeros there, and one
+as LinBPQ sends it repeats the numbers of the frame it answers, which
+name the circuit at LinBPQ's end, so in practice neither reaches a
+socket.  Both are
 the present practice of NET/ROM, which the manual predates, and neither
 is counted here as a defect.  packetd sends the two octets on every
 connect request, takes the far end's T1 from them, and sends and
