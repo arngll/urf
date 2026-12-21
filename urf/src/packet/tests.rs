@@ -542,6 +542,191 @@ mod datagrams {
 }
 
 #[cfg(feature = "full")]
+mod netrom_calls {
+    use std::time::Duration;
+
+    use bytes::Bytes;
+    use packet_api::v1;
+
+    use crate::packet::double::{Double, serve_at};
+    use crate::packet::{Arrival, Closed, Handle, NotConnected, Received};
+    use crate::types::port;
+    use crate::types::station::testing::id;
+    use crate::wire::ax25::NeighborLinked;
+    use crate::wire::calls::{Bind, Cause, Netrom};
+    use crate::wire::link::{Link, Medium};
+    use crate::wire::{Bounded, Local, Settings, netrom};
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    async fn client(double: Double) -> Handle {
+        let address = serve_at(double).await;
+        Handle::register(crate::dial::dial(&address).await.unwrap()).await.unwrap()
+    }
+
+    fn name() -> netrom::Name {
+        netrom::Name::Station { id: id("KZ2X-3"), advertise: Vec::new() }
+    }
+
+    fn n2(n2: u32) -> netrom::Setting {
+        netrom::Setting::N2(Bounded::new(n2).unwrap())
+    }
+
+    fn dial(node: &str) -> netrom::Dial {
+        netrom::Dial {
+            destination: netrom::Called::Node(id(node)),
+            ssid: None,
+            through: None,
+            options: Settings::new(vec![n2(5)]).unwrap(),
+        }
+    }
+
+    fn through() -> NeighborLinked {
+        let link = Link {
+            port: port::Name::parse("vhf").unwrap(),
+            medium: Medium::Wire,
+            bit_rate: 1200,
+            largest_frame: 256,
+        };
+        NeighborLinked { neighbor: id("N0CALL"), link }
+    }
+
+    fn established() -> netrom::Established {
+        netrom::Established {
+            remote: netrom::Address { node: id("N0CALL"), user: id("G4KLX") },
+            local: netrom::Address { node: id("KZ2X"), user: id("KZ2X-3") },
+            window: 4,
+            largest_packet: 32_639,
+            through: through(),
+        }
+    }
+
+    async fn bound(client: &Handle) -> crate::packet::Endpoint<Netrom> {
+        client
+            .bind::<Netrom>(Bind { name: name(), backlog: None, answer_time: None })
+            .await
+            .unwrap()
+    }
+
+    async fn until<T>(what: impl Fn() -> Option<T>) -> T {
+        let polled = async {
+            loop {
+                if let Some(found) = what() {
+                    return found;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(WAIT, polled).await.expect("in time")
+    }
+
+    #[tokio::test]
+    async fn a_netrom_connect_is_recorded_and_its_circuit_carries_takes_options_and_disconnects() {
+        let (double, recorder) = Double::recording();
+        recorder.netrom_circuits_as(Some(established()));
+        let client = client(double).await;
+        let endpoint = bound(&client).await;
+        let dialing = endpoint.dial(dial("N0CALL")).await.unwrap();
+        let mut circuit = dialing.connected().await.unwrap();
+        assert_eq!(circuit.established(), &established());
+        let descriptor = Bytes::from_static(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1]);
+        let connect = v1::netrom::ConnectRequest {
+            endpoint: Some(v1::netrom::Endpoint { descriptor }),
+            dial: Some(dial("N0CALL").into()),
+        };
+        assert_eq!(recorder.netrom_connects(), vec![connect]);
+        circuit.send(Bytes::from_static(b"out")).await.unwrap();
+        let written = until(|| Some(recorder.written(0)).filter(|written| !written.is_empty()));
+        assert_eq!(written.await, [Bytes::from_static(b"out")]);
+        recorder.send_on(0, Bytes::from_static(b"in"));
+        let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
+        assert!(matches!(received, Received::Packet(packet) if packet == "in"));
+        let set = tokio::time::timeout(WAIT, circuit.writer().set(n2(12))).await.unwrap();
+        assert_eq!(set.unwrap(), Ok(n2(12)));
+        assert_eq!(recorder.netrom_options(0), vec![v1::netrom::Option::from(n2(12))]);
+        assert_eq!(recorder.options(0), Vec::new());
+        let closed = tokio::time::timeout(WAIT, circuit.disconnect(None)).await.unwrap();
+        assert_eq!(closed, Closed::Ended(Cause::Protocol(netrom::Ended::Disconnected)));
+        assert_eq!(recorder.disconnects(0), 1);
+    }
+
+    #[tokio::test]
+    async fn a_netrom_connect_with_no_circuit_set_is_refused_and_one_to_a_node_without_a_route_has_no_route()
+     {
+        let (double, recorder) = Double::recording();
+        recorder.no_route_to(vec![id("K1ABC-4")]);
+        let client = client(double).await;
+        let endpoint = bound(&client).await;
+        let refused = endpoint.dial(dial("N0CALL")).await.unwrap().connected().await.err();
+        assert!(matches!(
+            refused,
+            Some(NotConnected::Failed(Cause::Protocol(netrom::NotConnected::Refused)))
+        ));
+        recorder.netrom_circuits_as(Some(established()));
+        let unrouted = endpoint.dial(dial("K1ABC-4")).await.unwrap().connected().await.err();
+        assert!(matches!(unrouted, Some(NotConnected::Failed(Cause::Local(Local::NoRoute)))));
+        assert_eq!(recorder.netrom_connects().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_held_netrom_call_connects_or_fails_when_the_test_says() {
+        let (double, recorder) = Double::recording();
+        recorder.netrom_circuits_as(Some(established()));
+        recorder.hold_calls();
+        let client = client(double).await;
+        let endpoint = bound(&client).await;
+        let first = endpoint.dial(dial("N0CALL")).await.unwrap();
+        let second = endpoint.dial(dial("N0CALL")).await.unwrap();
+        until(|| (recorder.netrom_connects().len() == 2).then_some(())).await;
+        recorder.connects_held(0);
+        let connected = tokio::time::timeout(WAIT, first.connected()).await.unwrap();
+        assert_eq!(connected.unwrap().established(), &established());
+        let reason = v1::netrom::not_connected::Reason::TimedOut.into();
+        let timed_out = v1::netrom::failed::Cause::Netrom(v1::netrom::NotConnected { reason });
+        let failed = v1::netrom::Failed { cause: Some(timed_out) };
+        recorder.tells_netrom_held(1, v1::netrom::connect_event::Event::Failed(failed));
+        let failed = tokio::time::timeout(WAIT, second.connected()).await.unwrap().err();
+        assert!(matches!(
+            failed,
+            Some(NotConnected::Failed(Cause::Protocol(netrom::NotConnected::TimedOut)))
+        ));
+    }
+
+    fn caller() -> netrom::Caller {
+        netrom::Caller {
+            remote: netrom::Address { node: id("N0CALL"), user: id("G4KLX") },
+            local: id("KZ2X-3"),
+            window: 4,
+            through: through(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_netrom_ring_answered_is_recorded_and_its_circuit_carries() {
+        let (double, recorder) = Double::recording();
+        recorder.netrom_circuits_as(Some(established()));
+        let client = client(double).await;
+        let mut endpoint = bound(&client).await;
+        recorder.rings_netrom(0, caller());
+        let arrival = tokio::time::timeout(WAIT, endpoint.next()).await.unwrap();
+        let Some(Arrival::Ring(mut rung)) = arrival else { panic!("a ring") };
+        assert_eq!(rung.caller(), &caller());
+        let mut circuit = rung.answer(Settings::new(vec![n2(7)]).unwrap()).await.unwrap();
+        let ringing = Bytes::from_static(&[b'r', 0, 0, 0, 0, 0, 0, 0, 3]);
+        let answer = v1::netrom::Answer {
+            ringing: Some(v1::netrom::Ringing { descriptor: ringing }),
+            options: vec![n2(7).into()],
+        };
+        let answered =
+            v1::AnswerRequest { protocol: Some(v1::answer_request::Protocol::Netrom(answer)) };
+        assert_eq!(recorder.answers(), vec![answered]);
+        recorder.send_on(0, Bytes::from_static(b"in"));
+        let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
+        assert!(matches!(received, Received::Packet(packet) if packet == "in"));
+    }
+}
+
+#[cfg(feature = "full")]
 mod rose_calls {
     use std::time::Duration;
 
