@@ -836,8 +836,8 @@ pub struct XidSent {
     pub(crate) order: Order,
 }
 
-/// A peer's XID command answered with no link up, awaiting the SABM(E)
-/// that opens the link with what the answer said.
+/// A peer's XID command answered, awaiting the SABM(E) that opens the
+/// link with what the answer said.
 ///
 /// LinBPQ opens every link this way (L2Code.c, ProcessXIDCommand, its
 /// state 1), and the link it makes runs what both agreed: the peer's
@@ -1121,6 +1121,7 @@ pub struct Connected {
     /// this link.  Unlike the conditions, it starts from how the link
     /// came up.
     pub(crate) taken: Taken,
+    pub(crate) xid_answered: Option<XidAnswered>,
 }
 
 /// What the peer has taken of ours on a link that is up, as its
@@ -1226,6 +1227,7 @@ impl Connected {
             flow: Busy::empty(),
             conditions: Conditions::default(),
             taken: Taken::Nothing,
+            xid_answered: None,
         }
     }
 
@@ -1983,31 +1985,39 @@ impl Connected {
 
     /// SABM(E) received while connected: the peer starts the link over
     /// at the modulus it asks for, with what the port gave it, as the
-    /// SDL's "set version" has a reset do; what an XID settled goes
-    /// with the old link.  The reset is reported (error F), after what
-    /// the peer sent on the old link that the session had not taken.
+    /// SDL's "set version" has a reset do; what an XID settled on the
+    /// old link goes with it.  The reset is reported (error F), after
+    /// what the peer sent on the old link that the session had not taken.
     pub(crate) fn on_sabm_while_connected(
-        mut self,
+        self,
         ctx: &mut LinkContext,
         frame: &Frame,
     ) -> (Connected, WindowEffects) {
-        let modulus = match frame.control() {
-            ControlField::U { kind: UnnumberedKind::Sabme, .. } => Modulus::Mod128,
-            _ => Modulus::Mod8,
+        let made = accepted(ctx, frame, modulus_asked_by(frame));
+        self.started_over(made)
+    }
+
+    pub(crate) fn on_sabm_after(
+        self,
+        xid: Option<XidAnswered>,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+    ) -> (Connected, WindowEffects) {
+        let Some(xid) = xid else {
+            return self.on_sabm_while_connected(ctx, frame);
         };
+        let made = xid.on_sabm(ctx, frame, modulus_asked_by(frame));
+        self.started_over(made)
+    }
+
+    fn started_over(
+        mut self,
+        (made, effects): (Connected, WindowEffects),
+    ) -> (Connected, WindowEffects) {
         let mut indications = self.undelivered();
         indications.push(Indication::Error { code: ErrorCode::F });
-        ctx.start_over(modulus);
-        let ua = response_u_echoing(ctx, Unnumbered::Ua, frame);
-        let mut connected = Connected::initial(RejectMode::Rej, ctx.params.window_size);
-        connected.windows.guard_lifetime(ctx);
-        connected.windows.tx.push(ua);
-        let effects = WindowEffects {
-            timers: Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout),
-            indications,
-            round_trip: RoundTrip::None,
-        };
-        (connected, effects)
+        let timers = Timers::stop(TimerId::T1).then(effects.timers);
+        (made, WindowEffects { timers, indications, ..effects })
     }
 
     /// XID command received: the peer proposes parameters, as the
@@ -2025,6 +2035,7 @@ impl Connected {
             .as_ref()
             .map(|peer| our_xid.negotiate(peer))
             .filter(|agreed| agreed.modulus() == modulus);
+        self.xid_answered = agreed.as_ref().map(|_| XidAnswered);
         ctx.settle_proposal(agreed, modulus);
         // Applying them replaces the windows, which starts V(S) and
         // V(R) over and drops what is queued.  That is right for a
@@ -2880,6 +2891,13 @@ fn collided_alike(
     answering(came_up(ctx, modulus, Some(ua)), modulus)
 }
 
+fn modulus_asked_by(frame: &Frame) -> Modulus {
+    match frame.control() {
+        ControlField::U { kind: UnnumberedKind::Sabme, .. } => Modulus::Mod128,
+        _ => Modulus::Mod8,
+    }
+}
+
 /// A connection accepted at `modulus` from the peer's SABM(E), which
 /// the link remembers for a frame lifetime.
 fn accepted(ctx: &mut LinkContext, frame: &Frame, modulus: Modulus) -> (Connected, WindowEffects) {
@@ -2890,7 +2908,7 @@ fn accepted(ctx: &mut LinkContext, frame: &Frame, modulus: Modulus) -> (Connecte
 
 /// A link that answered a SABM(E) at `modulus`, remembering it for a
 /// frame lifetime so that a copy of it is not a reset (ukza-831.49).
-pub(crate) fn answering(
+fn answering(
     (mut connected, mut effects): (Connected, WindowEffects),
     modulus: Modulus,
 ) -> (Connected, WindowEffects) {

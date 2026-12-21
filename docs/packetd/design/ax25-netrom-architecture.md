@@ -789,6 +789,19 @@ or cannot be read, gets the defaults at it.  The 1998 text has
 negotiation occur "at any time", so a peer may well ask, and answering
 is what keeps such a station talking.
 
+An XID command on a connected link may also be a peer calling again.
+Section 6.3.2 has a station negotiate before the connection is made, so
+one that has lost its end of the link, by a restart for instance, sends
+XID and then SABM(E) while our end is still up.  If the SABM(E) is the
+next frame from the peer after an XID command whose proposal was agreed,
+the link starts over with what the XID response said, as it would if no
+link had been up (`Connected::on_sabm_after`), and the stations have
+agreed to segment.  The session is told of the reset as of any other.  A
+SABM(E) that comes without an XID, or after some other frame has followed
+the XID, starts the link over with the port's own parameters.  So does
+one that follows an XID on which nothing was agreed: one that could not
+be read, or one that offered only modulo 8 on a link at modulo 128.
+
 A command with P set, RR or I, is an enquiry, answered at once
 (`Connected::answer_poll`) with RR, or RNR while our receiver is
 busy, as a response with F set at V(R); that is any acknowledgment
@@ -1454,16 +1467,17 @@ header, and reassembles them at the receiver.  A link segments only
 once the two stations have agreed to it, which an XID exchange
 completed in either direction does (6.3.2, 6.6;
 `LinkContext::segments`); a link made with SABM, or with SABME and no
-XID, has not agreed, and a reset by SABM ends the agreement with the
-old link.  On a link that segments, text is segmented at modulo 128 and
-goes in plain pieces of N1 at modulo 8, and packetd's own layer 3,
-NET/ROM and ROSE, and a circuit under a PID a client lists are
-segmented at either modulus.  On a link that does not, text goes in
-plain pieces of N1, a client's largest packet is N1, so a longer write
-is refused, and a layer 3 packet longer than N1 is not sent and is
-logged; a frame under PID 0x08 is not reassembled, and goes where a
-frame under any PID nothing takes goes.  A neighbor with the
-`segment-unnegotiated` option (packet-api.md, "Neighbors") has links
+XID, has not agreed, and a reset by SABM or SABME ends the agreement
+with the old link, unless the peer's XID came just before it.  On a link
+that segments, text is segmented at modulo 128 and goes in plain pieces
+of N1 at modulo 8, and packetd's own layer 3, NET/ROM and ROSE, and a
+circuit under a PID a client lists are segmented at either modulus.  On a
+link that does not, text goes in plain pieces of N1, a client's largest
+packet is N1, so a longer write is refused, and a layer 3 packet longer
+than N1 is not sent and is logged; a frame under PID 0x08 is not
+reassembled, and goes where a frame under any PID nothing takes goes.  A
+neighbor with the `segment-unnegotiated` option (packet-api.md,
+"Neighbors") has links
 that segment and reassemble as though they had agreed
 (`LinkParams::segment_unnegotiated`, `Mac::segments_unnegotiated`), as
 IP's implementations segment every PID but text whatever the version:

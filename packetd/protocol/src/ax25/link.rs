@@ -787,18 +787,21 @@ impl Connected {
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> Transition {
         let mut s = self;
         match event {
-            Event::FrameReceived(frame) => match frame.body {
-                Body::I { ns, nr, pid, ref info, .. } => {
-                    let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
-                    let out = s.on_i_frame(ctx, i);
-                    Transition::Up(Up::Connected(s), out)
+            Event::FrameReceived(frame) => {
+                let xid = s.xid_answered.take();
+                match frame.body {
+                    Body::I { ns, nr, pid, ref info, .. } => {
+                        let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
+                        let out = s.on_i_frame(ctx, i);
+                        Transition::Up(Up::Connected(s), out)
+                    }
+                    Body::S { kind, nr, .. } => {
+                        let out = s.on_s_frame(ctx, SFrame::new(&frame, kind, nr));
+                        Transition::Up(Up::Connected(s), out)
+                    }
+                    Body::U { kind, .. } => unnumbered_on(s, xid, ctx, &frame, kind, Up::Connected),
                 }
-                Body::S { kind, nr, .. } => {
-                    let out = s.on_s_frame(ctx, SFrame::new(&frame, kind, nr));
-                    Transition::Up(Up::Connected(s), out)
-                }
-                Body::U { kind, .. } => unnumbered_on(s, ctx, &frame, kind, Up::Connected),
-            },
+            }
             Event::DataRequest(pid, data) => match s.on_data_request(ctx, pid, data) {
                 Ok(out) => Transition::Up(Up::Connected(s), out),
                 Err(data) => Transition::Up(Up::Connected(s), handed_back(pid, data)),
@@ -866,6 +869,7 @@ impl TimerRecovery {
     }
 
     fn dispatch_frame(mut self, ctx: &mut LinkContext, frame: &Frame) -> Transition {
+        let xid = self.inner.xid_answered.take();
         match frame.body {
             Body::I { ns, nr, pid, ref info, .. } => {
                 let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
@@ -886,7 +890,7 @@ impl TimerRecovery {
             Body::U { kind, .. } => {
                 let requeued = self.requeued;
                 let stay = move |inner| Up::TimerRecovery(TimerRecovery { inner, requeued });
-                unnumbered_on(self.inner, ctx, frame, kind, stay)
+                unnumbered_on(self.inner, xid, ctx, frame, kind, stay)
             }
         }
     }
@@ -906,6 +910,7 @@ fn answered(answer: Answered) -> Transition {
 /// has it.
 fn unnumbered_on(
     mut connected: Connected,
+    xid: Option<XidAnswered>,
     ctx: &mut LinkContext,
     frame: &Frame,
     kind: Unnumbered,
@@ -925,7 +930,9 @@ fn unnumbered_on(
             let (next, out) = connected.refuse_connection(ctx, frame);
             Transition::Disconnected(next, out)
         }
-        Unnumbered::Sabm | Unnumbered::Sabme => sabm_on(connected, ctx, frame, kind.into(), stay),
+        Unnumbered::Sabm | Unnumbered::Sabme => {
+            sabm_on(connected, xid, ctx, frame, kind.into(), stay)
+        }
         Unnumbered::Xid if frame.command_response() == CommandResponse::Command => {
             // The peer's proposal on a live link, answered.
             // Nothing of ours is ever out here: 6.3.2 has
@@ -957,6 +964,7 @@ fn unnumbered_on(
 /// the link over, as 6.3.1 says.
 fn sabm_on(
     mut connected: Connected,
+    xid: Option<XidAnswered>,
     ctx: &mut LinkContext,
     frame: &Frame,
     kind: UnnumberedKind,
@@ -966,8 +974,7 @@ fn sabm_on(
         connected.answer_again(ctx, frame);
         return Transition::Up(stay(connected), WindowEffects::NONE);
     }
-    let reset = connected.on_sabm_while_connected(ctx, frame);
-    let (next, out) = crate::ax25::state::answering(reset, ctx.params.modulus());
+    let (next, out) = connected.on_sabm_after(xid, ctx, frame);
     Transition::Up(Up::Connected(next), out)
 }
 
