@@ -145,7 +145,8 @@ fn placed(from: Name, called: &str, options: Vec<Setting>) -> Place<Netrom> {
 }
 
 fn hold_and_listen(name: Name, user: &str, backlog: i32) -> Decision<Seqpacket> {
-    Decision::HoldAndListen(Hold { name, user: id(user), backlog: Backlog::new(backlog) })
+    let backlog = Backlog::new(backlog);
+    Decision::HoldAndListen(Hold { name, user: id(user), listed_user: None, backlog })
 }
 
 fn bound() -> Seqpacket {
@@ -429,8 +430,11 @@ fn bind_after_listening_unbound_holds_the_interfaces_address_and_listens_there()
     let mut socket = Seqpacket::new();
     decide(&mut socket, listen(5));
     let decided = decide(&mut socket, bind(short(KZ2X_2)));
-    let Decision::HoldAndListen(hold) = decided.clone() else { panic!("bind held no name") };
-    assert_eq!(decided, hold_and_listen(node(), "KZ2X-2", 5));
+    let Decision::HoldAndListen(hold) = decided else { panic!("bind held no name") };
+    let user = id("KZ2X-2");
+    let backlog = Backlog::new(5);
+    let expected = Hold { name: node(), user, listed_user: Some(user), backlog };
+    assert_eq!(hold, expected);
     assert_eq!(socket.bound(hold), Reply::Done { result: 0, data: Vec::new() });
     let name = [&NETROM_FAMILY[..], &KZ2X_2_WRITTEN, &PADDING, &NO_DIGIS].concat();
     assert_eq!(decide(&mut socket, Call::GetSockName), done(&name));

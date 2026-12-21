@@ -46,6 +46,7 @@ pub(crate) struct Name {
 pub(crate) struct Hold {
     name: Name,
     user: station::Id,
+    listed_user: Option<station::Id>,
     backlog: Backlog,
 }
 
@@ -66,6 +67,7 @@ enum Binding {
 struct Bound {
     address: station::Id,
     user: station::Id,
+    listed_user: Option<station::Id>,
     state: State,
 }
 
@@ -178,8 +180,9 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn bound(&mut self, hold: Hold) -> Reply {
-        let state = State::Listening { backlog: hold.backlog };
-        self.binding = Binding::Bound(Bound { address: hold.name.address, user: hold.user, state });
+        let Hold { name, user, listed_user, backlog } = hold;
+        let state = State::Listening { backlog };
+        self.binding = Binding::Bound(Bound { address: name.address, user, listed_user, state });
         Reply::done(Vec::new())
     }
 
@@ -226,7 +229,7 @@ impl socket::Seqpacket for Seqpacket {
         let Ok(settings) = self.options.settings() else { return CallDecision::Refuse };
         let state = State::Connected { peer: caller.remote.node };
         let socket = Self {
-            binding: Binding::Bound(Bound { address, user: caller.remote.user, state }),
+            binding: Binding::Bound(Bound::new(address, caller.remote.user, state)),
             options: self.options.clone(),
             error: None,
         };
@@ -272,7 +275,7 @@ impl socket::Seqpacket for Seqpacket {
         let interface = interfaces.by_address(Address::Netrom(bound.address));
         let option = |name| self.options.get(name).int();
         let socket = NetromSocket {
-            user: bound.user,
+            user: bound.listed_user,
             destination: bound.state.destination().copied(),
             source: bound.address,
             device: interface.map(|interface| interface.name.as_str()),
@@ -308,6 +311,7 @@ impl Seqpacket {
             Unbound::Listening { backlog } => Ok(Decision::HoldAndListen(Hold {
                 name: Name::at(bound.address, interfaces),
                 user: bound.user,
+                listed_user: bound.listed_user,
                 backlog,
             })),
         }
@@ -368,7 +372,12 @@ impl Seqpacket {
         match bound.state {
             State::Unconnected => {
                 let name = Name::at(bound.address, interfaces);
-                Ok(Decision::HoldAndListen(Hold { name, user: bound.user, backlog }))
+                Ok(Decision::HoldAndListen(Hold {
+                    name,
+                    user: bound.user,
+                    listed_user: None,
+                    backlog,
+                }))
             }
             State::Listening { .. } => Err(Errno::OPNOTSUPP),
             State::Connecting { .. }
@@ -441,6 +450,12 @@ impl Seqpacket {
     }
 }
 
+impl Bound {
+    fn new(address: station::Id, user: station::Id, state: State) -> Self {
+        Self { address, user, listed_user: Some(user), state }
+    }
+}
+
 impl Options {
     fn set(&mut self, option: Sockopt) {
         self.0.insert(option.name(), option);
@@ -473,7 +488,7 @@ fn bound_to(
         (Some(_), Privilege::Unprivileged) => return Err(Errno::PERM),
         (None, _) => association.unwrap_or(address),
     };
-    Ok(Bound { address, user, state: State::Unconnected })
+    Ok(Bound::new(address, user, State::Unconnected))
 }
 
 fn circuit_state(state: &State) -> CircuitState {
@@ -493,7 +508,7 @@ fn bind_first_interface(
 ) -> Result<Bound, Errno> {
     let interface = interfaces.iter().find_map(Name::of).ok_or(Errno::NETUNREACH)?;
     let user = association.unwrap_or(interface.address);
-    Ok(Bound { address: interface.address, user, state: State::Unconnected })
+    Ok(Bound::new(interface.address, user, State::Unconnected))
 }
 
 fn administered(

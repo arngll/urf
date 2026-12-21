@@ -1306,9 +1306,11 @@ hexadecimal digits, the number in the name of the socket the program
 holds.  Its last is the inode of the program's end of the pair, taken
 with `fstat` when the pair is made, the number `/proc/<pid>/fd` shows
 for the program's descriptor, so a tool can find the process that has
-the socket.  A NET/ROM line names the socket's user, the node it calls
-or is connected to or `*`, the interface's address and name, the state
-numbered as the kernel numbered it, the socket's T1, T2, T4, idle
+the socket.  A NET/ROM line names the socket's user, or `*` for a
+socket that was bound and then set listening, since the kernel's
+`listen` cleared the user and a later `bind` set it; the node it calls
+or is connected to or `*`; the interface's address and name; the state
+numbered as the kernel numbered it; the socket's T1, T2, T4, idle
 timeout and N2, the window, the circuit's once connected and otherwise
 the kernel's default of 4, what waits unsent, and the inode.
 
@@ -1317,7 +1319,9 @@ the kernel's default of 4, what waits unsent, and the inode.
 X.121 address and callsign the socket calls, is connected to or holds
 ringing, or `*` for each when it has none; the socket's own address
 and callsign, with `??????-?` for the null callsign, as the kernel
-wrote it; the ROSE interface that has its address, or `???`; the
+wrote it; an address of ten zeros, its own or the far one, as `*`,
+which the kernel wrote for it here and in `rose_nodes`; the ROSE
+interface that has its address, or `???`; the
 circuit's logical channel in three hexadecimal digits, from
 `CircuitStat` once connected and otherwise 0; the state as the kernel
 numbered it, 0 ready, 1 placing a call, 3 connected or answered by
@@ -1341,7 +1345,8 @@ digipeaters, and `*` in the column of the kernel's IP mode, since
 lsockemud carries no IP.  `ax25_calls` gives the policy for
 users without an association as 0, the kernel's default, which lets
 them bind any callsign, and then each association in the order the
-configuration gives it.
+configuration gives it, its uid as a signed number, so that a uid of
+2^31 or more is negative, as it was in the kernel's file.
 
 `nr_nodes` has a line for each node `RouteStat` names, with the first
 of its aliases, or `*` when it has none, and at most three of its

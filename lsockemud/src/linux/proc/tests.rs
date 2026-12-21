@@ -326,7 +326,7 @@ fn an_ax25_socket_bound_on_every_port_has_no_interface() {
 
 fn bound_to_nr0() -> NetromSocket<'static> {
     NetromSocket {
-        user: id("KZ2X-3"),
+        user: Some(id("KZ2X-3")),
         destination: None,
         source: id("KZ2X-2"),
         device: Some("nr0"),
@@ -351,7 +351,7 @@ fn nr_with_no_sockets_is_its_header_alone() {
 fn nr_has_its_header_then_a_line_for_each_netrom_socket_with_its_user_destination_node_and_timers()
 {
     let connected = NetromSocket {
-        user: id("G4KLX"),
+        user: Some(id("G4KLX")),
         destination: Some(id("N0CALL")),
         state: CircuitState::Connected,
         t1: 30,
@@ -364,7 +364,7 @@ fn nr_has_its_header_then_a_line_for_each_netrom_socket_with_its_user_destinatio
         ..bound_to_nr0()
     };
     let connecting = NetromSocket {
-        user: id("KZ2X-2"),
+        user: Some(id("KZ2X-2")),
         destination: Some(id("KZ2Y")),
         source: id("KZ2X-9"),
         device: None,
@@ -622,12 +622,8 @@ fn ax25_calls_writes_a_uid_of_2_to_the_31_or_more_as_a_negative_number() {
         User { uid: Uid::from_raw(2_147_483_648), id: id("KZ2X-3") },
         User { uid: Uid::from_raw(2_147_483_647), id: id("G4KLX") },
     ];
-    let expected = concat!(
-        "Policy: 0\n",
-        "    -2 KZ2X-0\n",
-        "-2147483648 KZ2X-3\n",
-        "2147483647 G4KLX-0\n",
-    );
+    let expected =
+        concat!("Policy: 0\n", "    -2 KZ2X-0\n", "-2147483648 KZ2X-3\n", "2147483647 G4KLX-0\n");
     assert_eq!(ax25_calls(&users), expected);
 }
 

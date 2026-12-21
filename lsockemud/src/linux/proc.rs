@@ -7,6 +7,7 @@ use std::fmt::Write;
 use strum::{EnumIter, IntoEnumIterator, IntoStaticStr};
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Destination, Obsolescence, Word};
+use urf::types::rose::Address;
 use urf::types::{port, station};
 use urf::wire::rose::Route;
 use urf::wire::station::{Neighbor, NeighborStatus};
@@ -26,7 +27,8 @@ const AX25_ROUTES: &str = "callsign  dev  mode digipeaters\n";
 const NO_IP_MODE: &str = "    *";
 const DEFAULT_POLICY: u8 = 0;
 const UNREPORTED: u8 = 0;
-const NO_DESTINATION: &str = "*";
+const NULL_ADDRESS: &str = "*";
+const NULL_X121: [u8; 5] = [0; 5];
 const NODES: &str = "callsign  mnemonic w n qual obs neigh qual obs neigh qual obs neigh\n";
 const NEIGHBORS: &str = "addr  callsign  dev  qual lock count failed digipeaters\n";
 const ROUTES: usize = 3;
@@ -109,7 +111,7 @@ pub(crate) struct Ax25Socket<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NetromSocket<'a> {
-    pub(crate) user: station::Id,
+    pub(crate) user: Option<station::Id>,
     pub(crate) destination: Option<station::Id>,
     pub(crate) source: station::Id,
     pub(crate) device: Option<&'a str>,
@@ -207,10 +209,7 @@ impl Ax25Socket<'_> {
         let source = callsign_with_ssid(self.source);
         let digipeating = starred(self.iamdigi == Iamdigi::On);
         let mut text = format!("{:016x} {device} {source}{digipeating} ", self.magic);
-        match self.destination {
-            Some(destination) => text.push_str(&callsign_with_ssid(destination)),
-            None => text.push_str(NO_DESTINATION),
-        }
+        text.push_str(&callsign_or_star(self.destination));
         for (at, hop) in self.via.iter().enumerate() {
             let _ = write!(text, ",{}{}", callsign_with_ssid(*hop), starred(at < self.repeated));
         }
@@ -230,9 +229,8 @@ impl Ax25Socket<'_> {
 impl NetromSocket<'_> {
     pub(crate) fn line(&self) -> String {
         let Self { t1, t2, t4, idle, n2, window, snd_q, inode, .. } = *self;
-        let user = callsign_with_ssid(self.user);
-        let destination =
-            self.destination.map_or_else(|| NO_DESTINATION.to_owned(), callsign_with_ssid);
+        let user = callsign_or_star(self.user);
+        let destination = callsign_or_star(self.destination);
         let source = callsign_with_ssid(self.source);
         let device = self.device.unwrap_or(NO_DEVICE);
         let state = self.state as u8;
@@ -250,13 +248,10 @@ impl RoseSocket<'_> {
     pub(crate) fn line(&self) -> String {
         let Self { t1, t2, t3, holdback, idle, snd_q, inode, .. } = *self;
         let (destination, destination_call) = match self.destination {
-            Some(peer) => (
-                peer.address().to_string(),
-                peer.called().map_or_else(|| NO_DESTINATION.to_owned(), callsign_with_ssid),
-            ),
-            None => (NO_DESTINATION.to_owned(), NO_DESTINATION.to_owned()),
+            Some(peer) => (digits_or_star(peer.address()), callsign_or_star(peer.called())),
+            None => (NULL_ADDRESS.to_owned(), NULL_ADDRESS.to_owned()),
         };
-        let source = self.source.address().to_string();
+        let source = digits_or_star(self.source.address());
         let source_call =
             self.source.called().map_or_else(|| NULL_CALLSIGN.to_owned(), callsign_with_ssid);
         let device = self.device.unwrap_or(NO_DEVICE);
@@ -304,7 +299,8 @@ pub(crate) fn ax25_routes<'a>(
 pub(crate) fn ax25_calls(users: &[User]) -> String {
     let mut text = format!("Policy: {DEFAULT_POLICY}\n");
     for user in users {
-        let _ = writeln!(text, "{:>6} {}", user.uid.as_raw(), callsign_with_ssid(user.id));
+        let uid = user.uid.as_raw().cast_signed();
+        let _ = writeln!(text, "{uid:>6} {}", callsign_with_ssid(user.id));
     }
     text
 }
@@ -401,7 +397,8 @@ impl RoseRouting {
         let mut text = ROSE_NODES.to_owned();
         for node in rose_nodes(routes) {
             let count = node.routes.len();
-            let _ = write!(text, "{:<10} {:04} {count}", node.prefix.digits(), node.digits);
+            let prefix = digits_or_star(*node.prefix);
+            let _ = write!(text, "{prefix:<10} {:04} {count}", node.digits);
             for route in &node.routes {
                 let _ = write!(text, " {:05}", self.0.number(&route.port, route.neighbor));
             }
@@ -512,6 +509,14 @@ fn starred(marked: bool) -> &'static str {
 
 fn callsign_with_ssid(id: station::Id) -> String {
     format!("{}-{}", id.callsign(), u8::from(id.ssid()))
+}
+
+fn callsign_or_star(id: Option<station::Id>) -> String {
+    id.map_or_else(|| NULL_ADDRESS.to_owned(), callsign_with_ssid)
+}
+
+fn digits_or_star(address: Address) -> String {
+    if address.as_bytes() == &NULL_X121 { NULL_ADDRESS.to_owned() } else { address.digits() }
 }
 
 fn obsolescence(word: Word) -> u8 {
