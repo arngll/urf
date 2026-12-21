@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::io;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
@@ -317,6 +318,10 @@ pub(crate) fn pending_error<P: Calls>(
         Closed::Ended(Cause::Local(reason)) => pending_error_of_local(*reason),
         Closed::Gone(_) => Some(Errno::NETDOWN),
     }
+}
+
+pub(crate) fn errno_of_io(why: &io::Error) -> Errno {
+    Errno::from_io_error(why).unwrap_or(Errno::IO)
 }
 
 pub(crate) fn errno_of(why: &Error) -> Errno {

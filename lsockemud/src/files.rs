@@ -78,7 +78,7 @@ impl Files {
             File::Rose(file) => self.rose(file).await,
             File::Sysctl(file) => Ok(file.text().into_bytes()),
         }?;
-        memory_file(file.name(), &text).map_err(|why| errno(&why))
+        memory_file(file.name(), &text).map_err(|why| linux::errno_of_io(&why))
     }
 
     async fn ax25(&self, file: proc::Ax25) -> Result<Vec<u8>, Errno> {
@@ -117,7 +117,7 @@ impl Files {
     }
 
     fn net_dev(&self) -> Result<Vec<u8>, Errno> {
-        let mut text = std::fs::read(PROC_NET_DEV).map_err(|why| errno(&why))?;
+        let mut text = std::fs::read(PROC_NET_DEV).map_err(|why| linux::errno_of_io(&why))?;
         for interface in self.interfaces.iter() {
             text.extend_from_slice(linux::net_dev_line(&interface.name).as_bytes());
         }
@@ -216,8 +216,4 @@ fn memory_file(name: &str, text: &[u8]) -> io::Result<OwnedFd> {
     file.write_all(text)?;
     file.rewind()?;
     Ok(file.into())
-}
-
-fn errno(why: &io::Error) -> Errno {
-    Errno::from_io_error(why).unwrap_or(Errno::IO)
 }

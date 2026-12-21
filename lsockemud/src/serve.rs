@@ -129,18 +129,18 @@ impl Service {
     }
 
     async fn exchange(self, mut connection: Connection) {
-        if let Err(why) = self.exchanged(&mut connection).await {
+        let exchanged: io::Result<()> = async {
+            let Received::Message(message) = connection.end.incoming.receive().await? else {
+                return Ok(());
+            };
+            let Response { reply, attached } = self.respond(message, connection.uid).await;
+            let attached = attached.as_ref().map(AsFd::as_fd);
+            connection.end.outgoing.send(&reply.write(), attached).await
+        }
+        .await;
+        if let Err(why) = exchanged {
             tracing::debug!("an exchange failed: {why}");
         }
-    }
-
-    async fn exchanged(&self, connection: &mut Connection) -> io::Result<()> {
-        let Received::Message(message) = connection.end.incoming.receive().await? else {
-            return Ok(());
-        };
-        let Response { reply, attached } = self.respond(message, connection.uid).await;
-        let attached = attached.as_ref().map(AsFd::as_fd);
-        connection.end.outgoing.send(&reply.write(), attached).await
     }
 
     async fn respond(&self, message: Message, uid: Uid) -> Response {
@@ -172,7 +172,7 @@ impl Service {
         }
         match self.table.open(socket).await {
             Ok(program) => Response::attaching(program),
-            Err(why) => Response::failed(Errno::from_io_error(&why).unwrap_or(Errno::IO)),
+            Err(why) => Response::failed(linux::errno_of_io(&why)),
         }
     }
 
