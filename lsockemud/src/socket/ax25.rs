@@ -16,17 +16,18 @@ use urf::wire::{self, Conflict, Settings};
 use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::ax25::{
-    self, Backoff, Circuit, CircuitName, DataLink, Device, Given, Info, InfoForm, Ioctl, Own,
-    OwnName, Pidincl, Room, SOL_AX25, Slot, Sockaddr, SockoptName, Values,
+    self, Admin, AdminName, Backoff, Circuit, CircuitName, DataLink, Device, Given, Info, InfoForm,
+    Ioctl, IpMode, Own, OwnName, Pidincl, Room, SOL_AX25, Slot, Sockaddr, SockoptName, Values,
 };
 use crate::linux::proc::{Ax25Socket, NeighborNumbers};
 use crate::linux::{AX25_MTU, Backlog, Queue, SocketLength};
 use crate::names::{self, Take};
 use crate::pair::Cookie;
+use crate::routes::Change;
 use crate::socket::seqpacket::{self, Filler, Mode, Restart, SocketLevel};
 use crate::socket::{
-    self, Answer, Ask, Decision, Owed, Place, Privilege, Rang, Reading, Written, done, failed,
-    refuse, replied,
+    self, Administered, Answer, Ask, Decision, Owed, Place, Privilege, Rang, Reading, Written,
+    done, failed, refuse, replied,
 };
 
 pub(crate) mod datagram;
@@ -188,7 +189,7 @@ impl socket::State for Seqpacket {
         &mut self,
         call: Call,
         association: Option<station::Id>,
-        _: Privilege,
+        privilege: Privilege,
         interfaces: &Interfaces,
     ) -> Decision<Self> {
         match call {
@@ -205,7 +206,9 @@ impl socket::State for Seqpacket {
                 Decision::Reply(replied(self.getsockopt(level, name, length)))
             }
             Call::Listen { backlog } => self.listen(Backlog::new(backlog)),
-            Call::Ioctl { request, argument } => self.ioctl(request, &argument),
+            Call::Ioctl { request, argument } => {
+                self.ioctl(request, &argument, privilege, interfaces)
+            }
             Call::SendTo { flags, address, payload } => self.send_to(flags, &address, payload),
             Call::Shutdown { .. } => refuse(Errno::OPNOTSUPP),
         }
@@ -366,11 +369,19 @@ impl Seqpacket {
         Self { pid: self.pid, block, error: None }
     }
 
-    fn ioctl(&self, request: u64, argument: &[u8]) -> Decision<Self> {
+    fn ioctl(
+        &self,
+        request: u64,
+        argument: &[u8],
+        privilege: Privilege,
+        interfaces: &Interfaces,
+    ) -> Decision<Self> {
         match Ioctl::read(request, argument) {
             Ok(Ioctl::Info(form)) => self.info(form),
             Ok(Ioctl::Uid(id)) => Decision::Ask(Ask::Uid(id)),
             Ok(Ioctl::ChangeAssociations) => refuse(Errno::PERM),
+            Ok(Ioctl::Admin(name)) => administered(name, argument, privilege, interfaces)
+                .map_or_else(refuse, Decision::from),
             Err(errno) => refuse(errno),
         }
     }
@@ -600,9 +611,7 @@ impl<S> ControlBlock<S> {
 
     fn bind_to_device(&mut self, device: &Device, interfaces: &Interfaces) -> Result<(), Errno> {
         let Link::Unbound = self.link else { return Err(Errno::ADDRNOTAVAIL) };
-        let named =
-            str::from_utf8(device.as_bytes()).ok().and_then(|name| interfaces.by_name(name));
-        let port = named.and_then(Port::of).ok_or(Errno::NODEV)?;
+        let port = port_named(device, interfaces).ok_or(Errno::NODEV)?;
         if let On::Port(current) = &self.port
             && *current == port
         {
@@ -730,8 +739,54 @@ fn found(given: &Sockaddr, interfaces: &Interfaces) -> Result<On, Errno> {
         [Slot::Address(port)] => *port,
         _ => given.address(),
     };
-    let interface = interfaces.by_address(Address::Ax25(named));
-    interface.and_then(Port::of).map(On::Port).ok_or(Errno::ADDRNOTAVAIL)
+    port_at(named, interfaces).map(On::Port).ok_or(Errno::ADDRNOTAVAIL)
+}
+
+fn port_at(address: station::Id, interfaces: &Interfaces) -> Option<Port> {
+    interfaces.by_address(Address::Ax25(address)).and_then(Port::of)
+}
+
+fn port_named(device: &Device, interfaces: &Interfaces) -> Option<Port> {
+    let named = str::from_utf8(device.as_bytes()).ok().and_then(|name| interfaces.by_name(name));
+    named.and_then(Port::of)
+}
+
+pub(crate) fn route_port_named(
+    device: &Device,
+    interfaces: &Interfaces,
+) -> Result<port::Name, Errno> {
+    port_named(device, interfaces).map(|port| port.name).ok_or(Errno::INVAL)
+}
+
+fn route_port_at(address: station::Id, interfaces: &Interfaces) -> Result<port::Name, Errno> {
+    port_at(address, interfaces).map(|port| port.name).ok_or(Errno::INVAL)
+}
+
+fn administered(
+    name: AdminName,
+    argument: &[u8],
+    privilege: Privilege,
+    interfaces: &Interfaces,
+) -> Result<Administered, Errno> {
+    privilege.admitted()?;
+    match Admin::read(name, argument)? {
+        Admin::AddRoute(route) => {
+            let port = route_port_at(route.port, interfaces)?;
+            let address = route.destination;
+            Ok(Administered::Route(Change::AddAx25 { port, address, via: route.digipeaters }))
+        }
+        Admin::DeleteRoute { port, destination } => {
+            let port = route_port_at(port, interfaces)?;
+            Ok(Administered::Route(Change::RemoveAx25 { port, address: destination }))
+        }
+        Admin::RouteOption { port, mode, .. } => {
+            route_port_at(port, interfaces)?;
+            match mode {
+                IpMode::Default => Ok(Administered::Done),
+                IpMode::Datagram | IpMode::VirtualCircuit => Err(Errno::OPNOTSUPP),
+            }
+        }
+    }
 }
 
 #[cfg(test)]

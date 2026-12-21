@@ -485,8 +485,10 @@ refused with `EPERM`.
 The kernel required a capability for some operations: `CAP_NET_ADMIN`
 to change routes or end another's connection, `CAP_NET_BIND_SERVICE`
 to name a NET/ROM user other than oneself.  lsockemud allows them to
-the superuser and to the user it runs as, and refuses anyone else as
-the kernel did.
+the superuser and to the user it runs as, and refuses anyone else with
+`EPERM`, as the kernel did.  A routing request from anyone else is
+refused before lsockemud reads what it carries, as the kernel checked
+the capability first.
 
 ### Names and dispatch
 
@@ -532,7 +534,8 @@ sorts frames by PID itself.
 | `SIOCAX25GETINFO`, in the kernel's present form and its older, shorter one | T1, T2, T3, the idle timeout and N2 as the socket's options read; the window and paclen as the options read before a call connects, and once connected the window and paclen in effect and what waits unsent, from `CircuitStat`; the state as the kernel numbered it: 0 not connected, 1 connecting, 3 connected |
 | `SIOCAX25GETUID` | The user id associated with the address the `sockaddr_ax25` names, callsign and SSID, as the call's result, or `ENOENT` when none is, on a socket of any type and in any state |
 | `SIOCAX25ADDUID`, `SIOCAX25DELUID`, `SIOCAX25NOUID` | `EPERM`: the associations and the policy for users without one are the configuration's |
-| `SIOCADDRT`, `SIOCDELRT` | A neighbor on a port with its digipeater path, added and removed |
+| `SIOCADDRT`, `SIOCDELRT` | A neighbor on the port whose interface has the address the route names, added with its digipeaters and removed; an address that is no AX.25 interface's is `EINVAL` |
+| `SIOCAX25OPTRT` | The default IP mode is taken and changes nothing; datagram and virtual-circuit modes are `EOPNOTSUPP`, and any other command or mode `EINVAL` |
 | `SIOCAX25CTLCON` | Ends, or changes an option of, a circuit that one of lsockemud's sockets holds |
 
 The kernel took `sendto` and a datagram socket's `connect` apart in
@@ -639,7 +642,14 @@ interface's address, as the kernel's did: that `bind` holds the
 address as `listen` does, and fails with `EADDRINUSE` when packetd
 refuses it.
 
-`SIOCADDRT` with `NETROM_NEIGH` sets a neighbor's quality.
+`SIOCADDRT` with `NETROM_NEIGH` adds a neighbor with a fixed NET/ROM
+quality on the AX.25 interface the route names, or sets the quality of
+one packetd has configured there and keeps its digipeaters, as the
+kernel kept a known neighbor's.  `SIOCDELRT` with `NETROM_NEIGH` removes
+the neighbor, and one packetd lacks is `EINVAL`, as the kernel answered.
+A device that is no AX.25 interface of lsockemud's is `EINVAL`, a route
+to a node `EOPNOTSUPP` (see the departures), and `SIOCNRDECOBS` succeeds
+and does nothing.
 
 ### ROSE
 
@@ -705,9 +715,18 @@ arrive at its name.
 
 The header defines `SIOCRSGFACILITIES` as well, but the kernel never
 answered it, and neither does lsockemud; a program reads a call's
-addresses and digipeaters with `getpeername`.  `SIOCADDRT`,
-`SIOCDELRT` and `SIOCRSCLRRT` add and remove ROSE routes, adding the
-neighbor a route names when it is not configured.
+addresses and digipeaters with `getpeername`.
+
+`SIOCADDRT` adds a ROSE route: the address, the number of its digits
+that must match, and the neighbor on the AX.25 interface the route
+names.  When packetd has not configured that neighbor on the
+interface's port, lsockemud adds it first, with the route's
+digipeaters, as the kernel made a neighbor for a route that named a new
+one; a neighbor that is configured keeps its own digipeaters.
+`SIOCDELRT` removes the route, and a route packetd lacks is `EINVAL`.
+`SIOCRSCLRRT` removes every ROSE route `RouteStat` lists.  A device that
+is no AX.25 interface of lsockemud's, or a route to the address of one
+of lsockemud's ROSE interfaces, is `EINVAL`, as the kernel answered.
 
 ### Packet sockets
 
@@ -935,6 +954,7 @@ header alone, whether packetd is reachable or not.
 | `pair` | A socket pair's end as a task uses it: messages with descriptors attached, in both directions, and the far end's closing |
 | `serve` | The service socket: accepting connections, reading a request, finding its socket, writing the reply |
 | `files` | The files of `/proc/net`: asking packetd, or the table of sockets, for what each holds, and the task that keeps the numbers of NET/ROM and ROSE neighbors, writes `nr_nodes`, `nr_neigh`, `rose_nodes` and `rose_neigh` with them, and gives them to the ROSE sockets for `rose` |
+| `routes` | The changes the routing ioctls ask of packetd's Station service, and making each one: reading `NeighborStat` to keep what packetd has configured for a neighbor, then `NeighborAdd`, `NeighborRemove`, `RouteAdd` or `RouteRemove` |
 
 `linux` and `socket` are the functional core, with the bookkeeping in
 `names` of who holds which name: each takes what happened and returns
@@ -1066,13 +1086,37 @@ family, and is the same code for each.
   to let them bind any callsign; `SIOCAX25NOUID` is refused with
   `EPERM`, which the kernel answered only a user without
   `CAP_NET_ADMIN`.
-* A NET/ROM route to a node (`SIOCADDRT` with `NETROM_NODE`) is
-  refused with `EOPNOTSUPP`, since packetd learns nodes from
-  broadcasts and takes none from a client.  `SIOCNRDECOBS` succeeds
-  and does nothing, since packetd ages its own table.
-* Forwarding between ports (`SIOCAX25ADDFWD`), device parameters
-  (`SIOCAX25DEVCTL`) and everything under `/proc/sys/net` belong to
-  packetd's own configuration and are not offered.
+* A NET/ROM route to a node (`SIOCADDRT` or `SIOCDELRT` with
+  `NETROM_NODE`) is refused with `EOPNOTSUPP`, since packetd learns
+  nodes from broadcasts and takes none from a client.  `SIOCNRDECOBS`
+  succeeds and does nothing, since packetd ages its own table.
+* Forwarding between ports (`SIOCAX25ADDFWD`, `SIOCAX25DELFWD`), device
+  parameters (`SIOCAX25DEVCTL`) and everything under `/proc/sys/net`
+  belong to packetd's own configuration and are not offered.
+* packetd keeps one table of neighbors, where the kernel kept AX.25
+  routes, NET/ROM neighbors and ROSE neighbors apart.  A neighbor added
+  by one family's `SIOCADDRT` keeps what packetd has configured for it
+  otherwise: an AX.25 route changes the digipeaters and keeps the mode
+  and NET/ROM settings, and a NET/ROM neighbor changes the quality and
+  keeps the digipeaters, the mode and whether INP3 measures it.  An
+  AX.25 or NET/ROM `SIOCDELRT` removes the neighbor for every family,
+  and one that a ROSE route still names is refused with `EBUSY`.
+* A NET/ROM neighbor's quality is 1 to 255, the range packet.v1 takes;
+  0 and anything above 255 are `EINVAL`, where the kernel took any
+  number.
+* `SIOCAX25OPTRT` sets nothing, since lsockemud carries no IP and
+  packet.v1's neighbor has no IP mode: the default is taken, and the
+  datagram and virtual-circuit modes are `EOPNOTSUPP`.  It answers
+  whether or not packetd has the neighbor, where the kernel answered 0
+  without reading the command when it had no such route.
+* A ROSE neighbor added for a route stays configured when the route is
+  removed, by `SIOCDELRT` or `SIOCRSCLRRT`; the kernel forgot a neighbor
+  that no route named any more, and `SIOCRSCLRRT` forgot every
+  neighbor.
+* The device a NET/ROM or ROSE route names must be one of lsockemud's
+  AX.25 interfaces, whether or not packetd has its port; packetd then
+  refuses a port it lacks, and the call fails with `EADDRNOTAVAIL`.  The
+  kernel refused a device that was down with `EINVAL`.
 * The library's calls are not cancellation points.
 * A packet socket of lsockemud's knows only lsockemud's AX.25
   interfaces.  Under `ETH_P_ALL` it sees none of the kernel's
@@ -1185,10 +1229,12 @@ family, and is the same code for each.
   so a socket bound with the null callsign holds no name, and `listen`
   on it, `connect` from it, and a `bind` after `listen` that names it,
   fail with `EADDRNOTAVAIL`.
-* An X.121 address in a `sockaddr_rose` is ten decimal digits, and a
-  callsign is an address or the null callsign; five or seven octets
-  that are not are refused with `EINVAL`, where the kernel compared
-  any octets with its interfaces and routes.  The null callsign in the
+* An X.121 address in a `sockaddr_rose` or a `rose_route_struct` is ten
+  decimal digits, and a callsign is an address or the null callsign;
+  five or seven octets that are not are refused with `EINVAL`, where
+  the kernel compared any octets with its interfaces and routes.  The
+  callsigns and digipeaters of an AX.25 or NET/ROM route structure are
+  read the same way.  The null callsign in the
   path of a `connect` is refused with `EINVAL`.  A `connect` to the
   null callsign calls the address with no callsign named.
 * A ROSE `write` longer than a packet is divided by packetd and its

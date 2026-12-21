@@ -20,6 +20,7 @@ use crate::interfaces::Interfaces;
 use crate::linux::proc::NeighborNumbers;
 use crate::names;
 use crate::pair::{Charge, Cookie};
+use crate::routes::Change;
 
 pub(crate) mod ax25;
 mod handle;
@@ -79,6 +80,13 @@ impl Privilege {
 
     fn of(uid: Uid, own: Uid) -> Self {
         if uid.is_root() || uid == own { Self::Privileged } else { Self::Unprivileged }
+    }
+
+    pub(crate) fn admitted(self) -> Result<(), Errno> {
+        match self {
+            Self::Privileged => Ok(()),
+            Self::Unprivileged => Err(Errno::PERM),
+        }
     }
 }
 
@@ -160,6 +168,22 @@ pub(crate) enum Ask<S: State> {
     Status(S::Status),
     Identity(S::Identity),
     Uid(station::Id),
+    Route(Change),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Administered {
+    Route(Change),
+    Done,
+}
+
+impl<S: State> From<Administered> for Decision<S> {
+    fn from(administered: Administered) -> Self {
+        match administered {
+            Administered::Route(change) => Self::Ask(Ask::Route(change)),
+            Administered::Done => Self::Reply(done(Vec::new())),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

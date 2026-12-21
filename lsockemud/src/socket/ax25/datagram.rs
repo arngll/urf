@@ -8,14 +8,17 @@ use urf::types::station;
 use urf::wire::ax25::{ClientPid, Received, Send, SendRaw};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
-use super::{ControlBlock, Hold, Identity, Link, On, Peer, Port, Sending, sending_flags};
+use super::{
+    ControlBlock, Hold, Identity, Link, On, Peer, Port, Sending, administered, sending_flags,
+};
 use crate::config;
 use crate::interfaces::Interfaces;
 use crate::linux::ax25::{self, DataLink, FULL, Given, Info, Ioctl, Pidincl, Sockaddr};
 use crate::linux::frame;
 use crate::names::Take;
 use crate::pair::Cookie;
-use crate::socket::{failed, replied};
+use crate::routes::Change;
+use crate::socket::{Administered, Privilege, failed, replied};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Type {
@@ -36,6 +39,7 @@ pub(crate) enum Decision {
     Hold(Hold),
     Send { datagram: Unconnected, written: i64 },
     Uid(station::Id),
+    Route(Change),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +82,7 @@ impl Datagram {
         &mut self,
         call: Call,
         association: Option<station::Id>,
+        privilege: Privilege,
         interfaces: &Interfaces,
     ) -> Decision {
         let answered = match call {
@@ -92,7 +97,9 @@ impl Datagram {
                 self.block.setsockopt(level, name, &value, interfaces).map(|_| Vec::new())
             }
             Call::GetSockOpt { level, name, length } => self.getsockopt(level, name, length),
-            Call::Ioctl { request, argument } => return self.ioctl(request, &argument),
+            Call::Ioctl { request, argument } => {
+                return self.ioctl(request, &argument, privilege, interfaces);
+            }
             Call::Listen { .. } | Call::Shutdown { .. } => Err(Errno::OPNOTSUPP),
             Call::Filled { .. } => Err(Errno::INVAL),
         };
@@ -141,11 +148,22 @@ impl Datagram {
         }
     }
 
-    fn ioctl(&self, request: u64, argument: &[u8]) -> Decision {
+    fn ioctl(
+        &self,
+        request: u64,
+        argument: &[u8],
+        privilege: Privilege,
+        interfaces: &Interfaces,
+    ) -> Decision {
         let answered = match Ioctl::read(request, argument) {
             Ok(Ioctl::Info(form)) => Ok(self.block.info(DataLink::Disconnected, form)),
             Ok(Ioctl::Uid(id)) => return Decision::Uid(id),
             Ok(Ioctl::ChangeAssociations) => Err(Errno::PERM),
+            Ok(Ioctl::Admin(name)) => match administered(name, argument, privilege, interfaces) {
+                Ok(Administered::Route(change)) => return Decision::Route(change),
+                Ok(Administered::Done) => Ok(Vec::new()),
+                Err(errno) => Err(errno),
+            },
             Err(errno) => Err(errno),
         };
         Decision::Reply(replied(answered))

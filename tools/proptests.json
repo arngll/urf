@@ -44,6 +44,10 @@
     "decode_only": "an interface request's number comes from the program's ioctl and lsockemud never writes one",
     "never_panics": "lsockemud::bin/lsockemud linux::tests::any_request_number_is_one_of_the_nine_or_enotty"
   },
+  "lsockemud/src/linux/ax25.rs::Admin": {
+    "decode_only": "a route structure comes from the program's ioctl and lsockemud never writes one",
+    "never_panics": "lsockemud::bin/lsockemud linux::ax25::tests::any_argument_is_a_request_of_the_superusers_or_einval"
+  },
   "lsockemud/src/linux/ax25.rs::Given<'a>": {
     "covered_by": "lsockemud/src/linux/ax25.rs::Sockaddr"
   },
@@ -69,6 +73,14 @@
     "round_trip": "lsockemud::bin/lsockemud linux::ax25::tests::a_sockaddr_reads_back_as_written",
     "never_panics": "lsockemud::bin/lsockemud linux::ax25::tests::any_octets_are_a_sockaddr_or_einval"
   },
+  "lsockemud/src/linux/netrom.rs::Admin": {
+    "decode_only": "a route structure comes from the program's ioctl and lsockemud never writes one",
+    "never_panics": "lsockemud::bin/lsockemud linux::netrom::tests::any_argument_is_a_request_of_the_superusers_or_einval"
+  },
+  "lsockemud/src/linux/netrom.rs::AdminName": {
+    "decode_only": "a request's number comes from the program's ioctl and lsockemud never writes one",
+    "never_panics": "lsockemud::bin/lsockemud linux::netrom::tests::any_request_number_is_a_request_of_the_superusers_or_einval"
+  },
   "lsockemud/src/linux/netrom.rs::Sockaddr": {
     "round_trip": "lsockemud::bin/lsockemud linux::netrom::tests::a_sockaddr_reads_back_as_written",
     "never_panics": "lsockemud::bin/lsockemud linux::netrom::tests::any_octets_are_a_sockaddr_or_einval"
@@ -83,6 +95,10 @@
   "lsockemud/src/linux/proc.rs::File": {
     "round_trip": "lsockemud::bin/lsockemud linux::proc::tests::every_file_served_reads_back_from_the_path_its_name_makes",
     "never_panics": "lsockemud::bin/lsockemud linux::proc::tests::any_path_is_one_of_the_files_served_or_none"
+  },
+  "lsockemud/src/linux/rose.rs::Admin": {
+    "decode_only": "a route structure comes from the program's ioctl and lsockemud never writes one",
+    "never_panics": "lsockemud::bin/lsockemud linux::rose::tests::any_argument_is_a_request_of_the_superusers_or_einval"
   },
   "lsockemud/src/linux/rose.rs::Ioctl": {
     "round_trip": "lsockemud::bin/lsockemud linux::rose::tests::a_cause_reads_back_as_written",

@@ -18,16 +18,18 @@ use crate::interfaces::Interfaces;
 use crate::linux::ax25::Slot;
 use crate::linux::proc::{NeighborNumbers, RoseSocket};
 use crate::linux::rose::{
-    self, Circuit, CircuitState, Defer, Ioctl, Qbitincl, SOL_ROSE, Sockaddr, Sockopt, SockoptName,
-    cause_struct, l2call,
+    self, Admin, AdminName, Circuit, CircuitState, Defer, Ioctl, Qbitincl, SOL_ROSE, Sockaddr,
+    Sockopt, SockoptName, cause_struct, l2call,
 };
 use crate::linux::{Backlog, Queue, Seconds, SocketLength};
 use crate::names::{self, Take};
 use crate::pair::Cookie;
+use crate::routes::Change;
+use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart, SocketLevel};
 use crate::socket::{
-    self, Answer, Ask, Decision, Owed, Place, Privilege, Rang, Reading, Ringing, Written, done,
-    failed, refuse, replied,
+    self, Administered, Answer, Ask, Decision, Owed, Place, Privilege, Rang, Reading, Ringing,
+    Written, done, failed, refuse, replied,
 };
 
 const MOST_DIGIPEATERS: usize = 6;
@@ -152,7 +154,9 @@ impl socket::State for Seqpacket {
                 Decision::Reply(replied(self.getsockopt(level, name, length)))
             }
             Call::Listen { backlog } => self.listen(Backlog::new(backlog)),
-            Call::Ioctl { request, argument } => self.ioctl(request, &argument, privilege),
+            Call::Ioctl { request, argument } => {
+                self.ioctl(request, &argument, privilege, interfaces)
+            }
             Call::Shutdown { .. } | Call::SendTo { .. } => refuse(Errno::OPNOTSUPP),
         }
     }
@@ -407,7 +411,13 @@ impl Seqpacket {
         }
     }
 
-    fn ioctl(&mut self, request: u64, argument: &[u8], privilege: Privilege) -> Decision<Self> {
+    fn ioctl(
+        &mut self,
+        request: u64,
+        argument: &[u8],
+        privilege: Privilege,
+        interfaces: &Interfaces,
+    ) -> Decision<Self> {
         let ioctl = match Ioctl::read(request, argument) {
             Ok(ioctl) => ioctl,
             Err(errno) => return refuse(errno),
@@ -424,6 +434,8 @@ impl Seqpacket {
                 Decision::Ask(Ask::Identity(L2Call::Set(call)))
             }
             Ioctl::SetL2Call(_) => refuse(Errno::PERM),
+            Ioctl::Admin(name) => administered(name, argument, privilege, interfaces)
+                .map_or_else(refuse, Decision::from),
         }
     }
 
@@ -641,6 +653,35 @@ fn first(association: Option<station::Id>, interfaces: &Interfaces) -> Result<So
     let address = address.ok_or(Errno::NETUNREACH)?;
     let ax25 = association.ok_or(Errno::INVAL)?;
     Ok(Sockaddr::name(Station { address, ax25 }))
+}
+
+fn administered(
+    name: AdminName,
+    argument: &[u8],
+    privilege: Privilege,
+    interfaces: &Interfaces,
+) -> Result<Administered, Errno> {
+    privilege.admitted()?;
+    let change = match Admin::read(name, argument)? {
+        Admin::AddRoute { route, digipeaters: via } => {
+            if interfaces.by_address(Address::Rose(route.address)).is_some() {
+                return Err(Errno::INVAL);
+            }
+            Change::AddRose { route: packetd_route(&route, interfaces)?, via }
+        }
+        Admin::DeleteRoute(route) => Change::RemoveRose(packetd_route(&route, interfaces)?),
+        Admin::ClearRoutes => Change::ClearRose,
+    };
+    Ok(Administered::Route(change))
+}
+
+fn packetd_route(route: &rose::Route, interfaces: &Interfaces) -> Result<wire::Route, Errno> {
+    Ok(wire::Route {
+        prefix: route.address,
+        digits: route.digits,
+        neighbor: route.neighbor,
+        port: route_port_named(&route.device, interfaces)?,
+    })
 }
 
 #[cfg(test)]

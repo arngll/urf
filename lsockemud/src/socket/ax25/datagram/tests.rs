@@ -13,7 +13,7 @@ use super::*;
 use crate::config;
 use crate::names::Take;
 use crate::pair::Cookie;
-use crate::routes::{Absent, Change};
+use crate::routes::Change;
 use crate::socket::Privilege;
 use crate::socket::ax25::{Hold, On, Port};
 use crate::testing::{interfaces, sockaddr_ax25};
@@ -184,8 +184,9 @@ fn a_datagram_or_raw_socket_binds_as_a_seqpacket_socket_does() {
 
 #[test]
 fn bind_holds_the_users_association() {
-    let decided =
-        dgram().decide(Call::Bind { address: short(KZ2X_1) }, Some(id("KZ2X-3")), &interfaces());
+    let bind = Call::Bind { address: short(KZ2X_1) };
+    let association = Some(id("KZ2X-3"));
+    let decided = dgram().decide(bind, association, Privilege::Unprivileged, &interfaces());
     assert_eq!(decided, Decision::Hold(Hold { address: id("KZ2X-3"), on: On::Port(vhf()) }));
 }
 
@@ -581,11 +582,8 @@ fn the_routing_ioctls_on_a_datagram_or_raw_socket_ask_packetd_as_on_a_sequenced_
         assert_eq!(decided, Decision::Route(change));
         let deleted = Call::Ioctl { request: 0x890c, argument: routes(KZ2X_1, N0CALL) };
         let decided = socket.decide(deleted, None, Privilege::Privileged, &interfaces());
-        let change = Change::RemoveNeighbor {
-            port: port::Name::parse("vhf").unwrap(),
-            address: id("N0CALL"),
-            absent: Absent::Succeeds,
-        };
+        let change =
+            Change::RemoveAx25 { port: port::Name::parse("vhf").unwrap(), address: id("N0CALL") };
         assert_eq!(decided, Decision::Route(change));
         let unprivileged = Call::Ioctl { request: 0x890b, argument: routes(KZ2X_1, N0CALL) };
         assert_eq!(decide(&mut socket, unprivileged), refused(Errno::PERM));

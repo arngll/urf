@@ -20,7 +20,7 @@ use crate::wire::ax25;
 use crate::wire::calls::{Ax25, Circuit, CircuitStatus, Figures, Protocol, Rose};
 use crate::wire::link::{Offers, Port};
 use crate::wire::netrom;
-use crate::wire::station::{NeighborStatus, Routes};
+use crate::wire::station::{Neighbor, NeighborRemove, NeighborStatus, RouteRemove, Routes};
 
 type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
@@ -69,6 +69,10 @@ struct Recorded {
     figures: Option<Figures>,
     routes: Option<Routes>,
     neighbors: Option<Vec<NeighborStatus>>,
+    neighbors_added: Vec<v1::NeighborAddRequest>,
+    neighbors_removed: Vec<v1::NeighborRemoveRequest>,
+    routes_added: Vec<v1::RouteAddRequest>,
+    routes_removed: Vec<v1::RouteRemoveRequest>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -461,6 +465,84 @@ impl Recorded {
             .and_then(|to| crate::types::station::Id::try_from(to).ok());
         !to.is_some_and(|to| self.unroutable.contains(&to))
     }
+
+    fn add_neighbor(&mut self, asked: v1::NeighborAddRequest) -> Result<(), Status> {
+        self.neighbors_added.push(asked.clone());
+        let neighbor: Neighbor = asked
+            .neighbor
+            .ok_or_else(|| Status::invalid_argument("neighbor"))?
+            .try_into()
+            .map_err(|_| Status::invalid_argument("neighbor"))?;
+        let neighbors = self.neighbors.get_or_insert_default();
+        neighbors.retain(|status| !same_neighbor(&status.neighbor, &neighbor));
+        neighbors.push(configured_status(neighbor));
+        Ok(())
+    }
+
+    fn remove_neighbor(&mut self, asked: v1::NeighborRemoveRequest) -> Result<(), Status> {
+        self.neighbors_removed.push(asked.clone());
+        let removed =
+            NeighborRemove::try_from(asked).map_err(|_| Status::invalid_argument("neighbor"))?;
+        let neighbors = self.neighbors.get_or_insert_default();
+        let before = neighbors.len();
+        neighbors.retain(|status| {
+            !(status.configured
+                && status.neighbor.port == removed.port
+                && status.neighbor.address == removed.address)
+        });
+        if neighbors.len() == before {
+            let refusal = "no such neighbor";
+            return Err(crate::wire::status::refused(v1::ErrorReason::NeighborNotFound, refusal));
+        }
+        Ok(())
+    }
+
+    fn add_route(&mut self, asked: v1::RouteAddRequest) -> Result<(), Status> {
+        self.routes_added.push(asked.clone());
+        let route = asked.rose.ok_or_else(|| Status::invalid_argument("rose"))?;
+        let route = route.try_into().map_err(|_| Status::invalid_argument("rose"))?;
+        let routes = self.routes.get_or_insert_default();
+        if !routes.rose.contains(&route) {
+            routes.rose.push(route);
+        }
+        Ok(())
+    }
+
+    fn remove_route(&mut self, asked: v1::RouteRemoveRequest) -> Result<(), Status> {
+        self.routes_removed.push(asked.clone());
+        let RouteRemove::Rose(route) =
+            RouteRemove::try_from(asked).map_err(|_| Status::invalid_argument("route"))?
+        else {
+            return Err(Status::unimplemented("forgetting a NET/ROM destination"));
+        };
+        let routes = self.routes.get_or_insert_default();
+        let before = routes.rose.len();
+        routes.rose.retain(|listed| *listed != route);
+        if routes.rose.len() == before {
+            let refusal = "no such route";
+            return Err(crate::wire::status::refused(v1::ErrorReason::RouteNotFound, refusal));
+        }
+        Ok(())
+    }
+}
+
+fn same_neighbor(listed: &Neighbor, neighbor: &Neighbor) -> bool {
+    listed.port == neighbor.port && listed.address == neighbor.address
+}
+
+fn configured_status(neighbor: Neighbor) -> NeighborStatus {
+    NeighborStatus {
+        neighbor,
+        configured: true,
+        heard_in: None,
+        last_heard: None,
+        frames_sent: 0,
+        frames_received: 0,
+        bytes_sent: 0,
+        bytes_received: 0,
+        conditions: None,
+        quality: None,
+    }
 }
 
 impl Recorder {
@@ -670,6 +752,22 @@ impl Recorder {
 
     pub fn neighbors_as(&self, neighbors: Vec<NeighborStatus>) {
         self.recorded().neighbors = Some(neighbors);
+    }
+
+    pub fn neighbors_added(&self) -> Vec<v1::NeighborAddRequest> {
+        self.recorded().neighbors_added.clone()
+    }
+
+    pub fn neighbors_removed(&self) -> Vec<v1::NeighborRemoveRequest> {
+        self.recorded().neighbors_removed.clone()
+    }
+
+    pub fn routes_added(&self) -> Vec<v1::RouteAddRequest> {
+        self.recorded().routes_added.clone()
+    }
+
+    pub fn routes_removed(&self) -> Vec<v1::RouteRemoveRequest> {
+        self.recorded().routes_removed.clone()
     }
 
     pub fn rose_circuits_as(&self, established: Option<crate::wire::rose::Established>) {
@@ -1100,16 +1198,18 @@ impl Station for Double {
 
     async fn neighbor_add(
         &self,
-        _: Request<v1::NeighborAddRequest>,
+        request: Request<v1::NeighborAddRequest>,
     ) -> Result<Response<v1::NeighborAddReply>, Status> {
-        Err(self.refuses("neighbor_add"))
+        self.recorder("neighbor_add")?.recorded().add_neighbor(request.into_inner())?;
+        Ok(Response::new(v1::NeighborAddReply {}))
     }
 
     async fn neighbor_remove(
         &self,
-        _: Request<v1::NeighborRemoveRequest>,
+        request: Request<v1::NeighborRemoveRequest>,
     ) -> Result<Response<v1::NeighborRemoveReply>, Status> {
-        Err(self.refuses("neighbor_remove"))
+        self.recorder("neighbor_remove")?.recorded().remove_neighbor(request.into_inner())?;
+        Ok(Response::new(v1::NeighborRemoveReply {}))
     }
 
     async fn neighbor_stat(
@@ -1125,16 +1225,18 @@ impl Station for Double {
 
     async fn route_add(
         &self,
-        _: Request<v1::RouteAddRequest>,
+        request: Request<v1::RouteAddRequest>,
     ) -> Result<Response<v1::RouteAddReply>, Status> {
-        Err(self.refuses("route_add"))
+        self.recorder("route_add")?.recorded().add_route(request.into_inner())?;
+        Ok(Response::new(v1::RouteAddReply {}))
     }
 
     async fn route_remove(
         &self,
-        _: Request<v1::RouteRemoveRequest>,
+        request: Request<v1::RouteRemoveRequest>,
     ) -> Result<Response<v1::RouteRemoveReply>, Status> {
-        Err(self.refuses("route_remove"))
+        self.recorder("route_remove")?.recorded().remove_route(request.into_inner())?;
+        Ok(Response::new(v1::RouteRemoveReply {}))
     }
 
     async fn route_stat(

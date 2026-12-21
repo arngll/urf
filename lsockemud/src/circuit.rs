@@ -11,7 +11,6 @@ use urf::packet::{self, Calls, Circuit, Closed, Dialing, NotConnected, Rung, Ste
 use urf::wire::Settings;
 use urf::wire::calls;
 
-use crate::linux;
 use crate::linux::proc::NeighborNumbers;
 use crate::names::{self, Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
@@ -19,6 +18,7 @@ use crate::socket::{
     self, Answer, Ask, Asking, Command, Decision, Host, Owed, Place, Privilege, Rang, Reading,
     Ringing, State, Table, Written, failed,
 };
+use crate::{linux, routes};
 
 const ROOM: usize = 1;
 
@@ -285,6 +285,7 @@ where
             Ask::Status(asked) => self.status(asked).await,
             Ask::Identity(asked) => self.identity(asked).await,
             Ask::Uid(id) => socket::uid(self.host.associated(id)),
+            Ask::Route(change) => routes::change(&self.host.packetd, change).await,
         }
     }
 

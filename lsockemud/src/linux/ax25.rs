@@ -12,7 +12,7 @@ use urf::wire::Bounded;
 use urf::wire::ax25::{Ended, NotConnected, Path, Setting, Version};
 use urf::wire::calls::{Ax25, Cause};
 
-use super::{Minutes, Seconds, ax25_address, error, local, option_int};
+use super::{Minutes, Seconds, ax25_address, error, local, option_int, u32_at};
 use crate::config;
 
 pub(crate) const SOL_AX25: i32 = 257;
@@ -50,10 +50,22 @@ const SIOCAX25GETUID: u64 = SIOCPROTOPRIVATE;
 const SIOCAX25ADDUID: u64 = SIOCPROTOPRIVATE + 1;
 const SIOCAX25DELUID: u64 = SIOCPROTOPRIVATE + 2;
 const SIOCAX25NOUID: u64 = SIOCPROTOPRIVATE + 3;
+const SIOCAX25OPTRT: u64 = SIOCPROTOPRIVATE + 7;
 const SIOCAX25GETINFOOLD: u64 = SIOCPROTOPRIVATE + 9;
 const SIOCAX25GETINFO: u64 = SIOCPROTOPRIVATE + 13;
 const INFO_DEPRECATED_WORDS: usize = 13;
 const UNREPORTED: u32 = 0;
+
+pub(crate) const MAX_DIGIS: usize = 8;
+const ROUTE_PORT: usize = 0;
+const ROUTE_DESTINATION: usize = ROUTE_PORT + ADDRESS;
+const ROUTE_COUNT: usize = ROUTE_DESTINATION + ADDRESS;
+const ROUTE_DIGIPEATERS: usize = ROUTE_COUNT + 1;
+const ROUTES_STRUCT: usize = ROUTE_DIGIPEATERS + MAX_DIGIS * ADDRESS;
+const OPTION_COMMAND: usize = 16;
+const OPTION_ARGUMENT: usize = OPTION_COMMAND + INT;
+const ROUTE_OPTION_STRUCT: usize = OPTION_ARGUMENT + INT;
+const AX25_SET_RT_IPMODE: i32 = 2;
 
 const DEFAULTS: Values = Values {
     window: Window(Bounded::new(2).unwrap()),
@@ -326,6 +338,35 @@ pub(crate) enum Ioctl {
     Info(InfoForm),
     Uid(station::Id),
     ChangeAssociations,
+    Admin(AdminName),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AdminName {
+    AddRoute,
+    DeleteRoute,
+    RouteOption,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Admin {
+    AddRoute(Route),
+    DeleteRoute { port: station::Id, destination: station::Id },
+    RouteOption { port: station::Id, destination: station::Id, mode: IpMode },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Route {
+    pub(crate) port: station::Id,
+    pub(crate) destination: station::Id,
+    pub(crate) digipeaters: Path,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IpMode {
+    Default,
+    Datagram,
+    VirtualCircuit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -492,7 +533,7 @@ impl Pidincl {
 }
 
 impl Device {
-    fn new(value: &[u8]) -> Self {
+    pub(super) fn new(value: &[u8]) -> Self {
         let name = &value[..value.len().min(DEVICE_NAME)];
         let end = name.iter().position(|&octet| octet == 0).unwrap_or(name.len());
         Self(name[..end].to_vec())
@@ -565,9 +606,69 @@ impl Ioctl {
                 address(*call).map(Self::Uid)
             }
             SIOCAX25ADDUID | SIOCAX25DELUID | SIOCAX25NOUID => Ok(Self::ChangeAssociations),
+            libc::SIOCADDRT => Ok(Self::Admin(AdminName::AddRoute)),
+            libc::SIOCDELRT => Ok(Self::Admin(AdminName::DeleteRoute)),
+            SIOCAX25OPTRT => Ok(Self::Admin(AdminName::RouteOption)),
             _ => InfoForm::read(request).map(Self::Info),
         }
     }
+}
+
+impl Admin {
+    pub(crate) fn read(name: AdminName, argument: &[u8]) -> Result<Self, Errno> {
+        match name {
+            AdminName::AddRoute => route(argument).map(Self::AddRoute),
+            AdminName::DeleteRoute => deleted_route(argument),
+            AdminName::RouteOption => route_option(argument),
+        }
+    }
+}
+
+fn route(argument: &[u8]) -> Result<Route, Errno> {
+    let routes: &[u8; ROUTES_STRUCT] = argument.try_into().map_err(|_| Errno::INVAL)?;
+    Ok(Route {
+        port: address_at(routes, ROUTE_PORT)?,
+        destination: address_at(routes, ROUTE_DESTINATION)?,
+        digipeaters: digipeaters(&routes[ROUTE_DIGIPEATERS..], routes[ROUTE_COUNT].into())?,
+    })
+}
+
+fn deleted_route(argument: &[u8]) -> Result<Admin, Errno> {
+    let routes: &[u8; ROUTES_STRUCT] = argument.try_into().map_err(|_| Errno::INVAL)?;
+    let port = address_at(routes, ROUTE_PORT)?;
+    Ok(Admin::DeleteRoute { port, destination: address_at(routes, ROUTE_DESTINATION)? })
+}
+
+fn route_option(argument: &[u8]) -> Result<Admin, Errno> {
+    let option: &[u8; ROUTE_OPTION_STRUCT] = argument.try_into().map_err(|_| Errno::INVAL)?;
+    if u32_at(option, OPTION_COMMAND).cast_signed() != AX25_SET_RT_IPMODE {
+        return Err(Errno::INVAL);
+    }
+    let mode = ip_mode(u32_at(option, OPTION_ARGUMENT).cast_signed())?;
+    let port = address_at(option, ROUTE_PORT)?;
+    Ok(Admin::RouteOption { port, destination: address_at(option, ROUTE_DESTINATION)?, mode })
+}
+
+fn ip_mode(argument: i32) -> Result<IpMode, Errno> {
+    match u8::try_from(argument) {
+        Ok(b' ') => Ok(IpMode::Default),
+        Ok(b'D') => Ok(IpMode::Datagram),
+        Ok(b'V') => Ok(IpMode::VirtualCircuit),
+        _ => Err(Errno::INVAL),
+    }
+}
+
+pub(crate) fn address_at(octets: &[u8], at: usize) -> Result<station::Id, Errno> {
+    let octets = octets.get(at..at + ADDRESS).ok_or(Errno::INVAL)?;
+    address(octets.try_into().map_err(|_| Errno::INVAL)?)
+}
+
+pub(crate) fn digipeaters(slots: &[u8], count: usize) -> Result<Path, Errno> {
+    if count > MAX_DIGIS {
+        return Err(Errno::INVAL);
+    }
+    let hops = (0..count).map(|hop| address_at(slots, hop * ADDRESS));
+    Path::new(hops.collect::<Result<_, _>>()?).map_err(|_| Errno::INVAL)
 }
 
 impl InfoForm {

@@ -16,7 +16,7 @@ use super::*;
 use crate::config;
 use crate::linux::proc::NeighborNumbers;
 use crate::pair::Cookie;
-use crate::routes::{Absent, Change};
+use crate::routes::Change;
 use crate::socket::State as _;
 use crate::testing::{interfaces, sockaddr_ax25};
 
@@ -1269,11 +1269,8 @@ fn siocaddrt_asks_packetd_to_add_the_neighbor_by_its_digipeaters_on_the_port_its
 fn siocdelrt_asks_packetd_to_remove_the_neighbor_and_a_neighbor_it_lacks_is_no_error() {
     let mut socket = text();
     let deleted = ioctl_with(SIOCDELRT, routes(KZ2X_2, N0CALL, &[]));
-    let change = Change::RemoveNeighbor {
-        port: port::Name::parse("hf").unwrap(),
-        address: id("N0CALL"),
-        absent: Absent::Succeeds,
-    };
+    let change =
+        Change::RemoveAx25 { port: port::Name::parse("hf").unwrap(), address: id("N0CALL") };
     assert_eq!(as_superuser(&mut socket, deleted), Decision::Ask(Ask::Route(change)));
 }
 

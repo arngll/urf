@@ -50,12 +50,12 @@ fn status(neighbor: Neighbor, configured: bool) -> NeighborStatus {
     }
 }
 
-fn netrom(quality: u8, inp3: bool) -> Option<NeighborSettings> {
-    Some(NeighborSettings { quality: Quality::new(quality), inp3 })
+fn netrom(quality: u8, inp3: bool) -> NeighborSettings {
+    NeighborSettings { quality: Quality::new(quality), inp3 }
 }
 
-fn g3ruh() -> Option<Mode> {
-    Some(Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p })
+fn g3ruh() -> Mode {
+    Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p }
 }
 
 fn added(neighbor: Neighbor) -> v1::NeighborAddRequest {
@@ -93,8 +93,11 @@ async fn an_ax25_route_to_a_neighbor_packetd_lacks_adds_it_by_its_digipeaters() 
 
 #[tokio::test]
 async fn an_ax25_route_to_a_configured_neighbor_changes_its_digipeaters_and_keeps_the_rest() {
-    let configured =
-        Neighbor { mode: g3ruh(), netrom: netrom(200, true), ..neighbor("N0CALL", &[]) };
+    let configured = Neighbor {
+        mode: Some(g3ruh()),
+        netrom: Some(netrom(200, true)),
+        ..neighbor("N0CALL", &[])
+    };
     let (packetd, recorder) = packetd(vec![status(configured.clone(), true)]).await;
     let change = Change::AddAx25 { port: vhf(), address: id("N0CALL"), via: path(&["G4KLX"]) };
     assert_eq!(change.make(&packetd).await, Ok(()));
@@ -104,7 +107,7 @@ async fn an_ax25_route_to_a_configured_neighbor_changes_its_digipeaters_and_keep
 
 #[tokio::test]
 async fn a_neighbor_packetd_has_only_heard_is_added_as_if_it_lacked_it() {
-    let heard = Neighbor { mode: g3ruh(), ..neighbor("N0CALL", &["RELAY"]) };
+    let heard = Neighbor { mode: Some(g3ruh()), ..neighbor("N0CALL", &["RELAY"]) };
     let (packetd, recorder) = packetd(vec![status(heard, false)]).await;
     let change = Change::AddAx25 { port: vhf(), address: id("N0CALL"), via: path(&[]) };
     assert_eq!(change.make(&packetd).await, Ok(()));
@@ -121,14 +124,18 @@ async fn a_netrom_neighbor_packetd_lacks_is_added_with_its_quality_and_digipeate
         quality: Quality::new(192).unwrap(),
     };
     assert_eq!(change.make(&packetd).await, Ok(()));
-    let expected = Neighbor { netrom: netrom(192, false), ..neighbor("N0CALL-7", &["G4KLX"]) };
+    let expected =
+        Neighbor { netrom: Some(netrom(192, false)), ..neighbor("N0CALL-7", &["G4KLX"]) };
     assert_eq!(recorder.neighbors_added(), [added(expected)]);
 }
 
 #[tokio::test]
 async fn a_configured_netrom_neighbor_takes_the_quality_and_keeps_its_digipeaters_mode_and_inp3() {
-    let configured =
-        Neighbor { mode: g3ruh(), netrom: netrom(100, true), ..neighbor("N0CALL-7", &["RELAY"]) };
+    let configured = Neighbor {
+        mode: Some(g3ruh()),
+        netrom: Some(netrom(100, true)),
+        ..neighbor("N0CALL-7", &["RELAY"])
+    };
     let (packetd, recorder) = packetd(vec![status(configured.clone(), true)]).await;
     let change = Change::AddNetrom {
         port: vhf(),
@@ -137,27 +144,24 @@ async fn a_configured_netrom_neighbor_takes_the_quality_and_keeps_its_digipeater
         quality: Quality::new(192).unwrap(),
     };
     assert_eq!(change.make(&packetd).await, Ok(()));
-    let expected = Neighbor { netrom: netrom(192, true), ..configured };
+    let expected = Neighbor { netrom: Some(netrom(192, true)), ..configured };
     assert_eq!(recorder.neighbors_added(), [added(expected)]);
 }
 
 #[tokio::test]
 async fn a_neighbor_removed_is_asked_of_packetd_by_its_port_and_address() {
     let (packetd, recorder) = packetd(vec![status(neighbor("N0CALL", &[]), true)]).await;
-    let change =
-        Change::RemoveNeighbor { port: vhf(), address: id("N0CALL"), absent: Absent::Invalid };
+    let change = Change::RemoveAx25 { port: vhf(), address: id("N0CALL") };
     assert_eq!(change.make(&packetd).await, Ok(()));
     assert_eq!(recorder.neighbors_removed(), [removed("N0CALL")]);
 }
 
 #[tokio::test]
-async fn a_neighbor_packetd_lacks_removed_is_nothing_or_einval_as_the_family_answered() {
+async fn an_ax25_neighbor_packetd_lacks_removed_is_nothing_and_a_netrom_neighbor_einval() {
     let (packetd, recorder) = packetd(Vec::new()).await;
-    let ax25 =
-        Change::RemoveNeighbor { port: vhf(), address: id("N0CALL"), absent: Absent::Succeeds };
+    let ax25 = Change::RemoveAx25 { port: vhf(), address: id("N0CALL") };
     assert_eq!(ax25.make(&packetd).await, Ok(()));
-    let netrom =
-        Change::RemoveNeighbor { port: vhf(), address: id("N0CALL"), absent: Absent::Invalid };
+    let netrom = Change::RemoveNetrom { port: vhf(), address: id("N0CALL") };
     assert_eq!(netrom.make(&packetd).await, Err(Errno::INVAL));
     assert_eq!(recorder.neighbors_removed(), [removed("N0CALL"), removed("N0CALL")]);
 }

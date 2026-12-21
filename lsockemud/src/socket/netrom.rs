@@ -17,17 +17,21 @@ use urf::wire::{self, Conflict, Settings};
 
 use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
+use crate::linux::ax25::Device;
 use crate::linux::netrom::{
-    self, CircuitState, DEFAULT_WINDOW, SOL_NETROM, Sockaddr, Sockopt, SockoptName,
+    self, Admin, AdminName, CircuitState, DEFAULT_WINDOW, Neighbor, Route, SOL_NETROM, Sockaddr,
+    Sockopt, SockoptName,
 };
 use crate::linux::proc::{NeighborNumbers, NetromSocket};
 use crate::linux::{Backlog, Queue, SocketLength};
 use crate::names::{self, Take};
 use crate::pair::Cookie;
+use crate::routes::Change;
+use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart, SocketLevel};
 use crate::socket::{
-    self, Answer, Decision, Owed, Place, Privilege, Rang, Reading, Written, done, failed, refuse,
-    replied,
+    self, Administered, Answer, Decision, Owed, Place, Privilege, Rang, Reading, Written, done,
+    failed, refuse, replied,
 };
 
 const NOTHING_UNSENT: u32 = 0;
@@ -149,7 +153,10 @@ impl socket::State for Seqpacket {
                 Decision::Reply(replied(self.getsockopt(level, name, length)))
             }
             Call::Listen { backlog } => self.listen(Backlog::new(backlog), interfaces),
-            Call::Ioctl { .. } => refuse(Errno::INVAL),
+            Call::Ioctl { request, argument } => {
+                administered(request, &argument, privilege, interfaces)
+                    .map_or_else(refuse, Decision::from)
+            }
             Call::Shutdown { .. } | Call::SendTo { .. } => refuse(Errno::OPNOTSUPP),
         }
     }
@@ -449,6 +456,42 @@ fn first(association: Option<station::Id>, interfaces: &Interfaces) -> Result<Bo
     let interface = interfaces.iter().find_map(Name::of).ok_or(Errno::NETUNREACH)?;
     let user = association.unwrap_or(interface.address);
     Ok(Bound { address: interface.address, user, state: State::Unconnected })
+}
+
+fn administered(
+    request: u64,
+    argument: &[u8],
+    privilege: Privilege,
+    interfaces: &Interfaces,
+) -> Result<Administered, Errno> {
+    let name = AdminName::read(request)?;
+    privilege.admitted()?;
+    match Admin::read(name, argument)? {
+        Admin::AddRoute { device, route } => added(&device, route, interfaces),
+        Admin::DeleteRoute { device, route } => deleted(&device, &route, interfaces),
+        Admin::DecrementObsolescence => Ok(Administered::Done),
+    }
+}
+
+fn added(
+    device: &Device,
+    route: Route<Neighbor>,
+    interfaces: &Interfaces,
+) -> Result<Administered, Errno> {
+    let port = route_port_named(device, interfaces)?;
+    let Route::Neighbor(neighbor) = route else { return Err(Errno::OPNOTSUPP) };
+    let Neighbor { callsign: address, quality, digipeaters: via } = neighbor;
+    Ok(Administered::Route(Change::AddNetrom { port, address, via, quality }))
+}
+
+fn deleted(
+    device: &Device,
+    route: &Route<station::Id>,
+    interfaces: &Interfaces,
+) -> Result<Administered, Errno> {
+    let port = route_port_named(device, interfaces)?;
+    let &Route::Neighbor(address) = route else { return Err(Errno::OPNOTSUPP) };
+    Ok(Administered::Route(Change::RemoveNetrom { port, address }))
 }
 
 #[cfg(test)]

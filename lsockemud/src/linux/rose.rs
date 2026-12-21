@@ -6,11 +6,12 @@ use rustix::io::Errno;
 use urf::packet;
 use urf::types::rose::Address;
 use urf::types::station;
+use urf::wire::ax25::Path as Digipeaters;
 use urf::wire::calls::{Cause as Failure, Rose};
 use urf::wire::rose::{Cause, Path, Setting, Station};
-use urf::wire::{Local, Via};
+use urf::wire::{Bounded, Local, Via};
 
-use super::ax25::{self, ADDRESS, Slot};
+use super::ax25::{self, ADDRESS, Device, Slot, address_at, digipeaters};
 use super::{Minutes, Seconds, SocketLength, ax25_address, error, local, option_int};
 
 pub(crate) const SOL_ROSE: i32 = 260;
@@ -39,9 +40,18 @@ const SIOCRSGCAUSE: u64 = SIOCPROTOPRIVATE;
 const SIOCRSSCAUSE: u64 = SIOCPROTOPRIVATE + 1;
 const SIOCRSSL2CALL: u64 = SIOCPROTOPRIVATE + 2;
 const SIOCRSACCEPT: u64 = SIOCPROTOPRIVATE + 3;
+const SIOCRSCLRRT: u64 = SIOCPROTOPRIVATE + 4;
 const SIOCRSGL2CALL: u64 = SIOCPROTOPRIVATE + 5;
 
 const INT: usize = size_of::<libc::c_int>();
+
+const ROUTE_ADDRESS: usize = 0;
+const ROUTE_MASK: usize = 6;
+const ROUTE_NEIGHBOR: usize = ROUTE_MASK + 2;
+const ROUTE_DEVICE: usize = ROUTE_NEIGHBOR + ADDRESS;
+const ROUTE_NDIGIS: usize = ROUTE_DEVICE + libc::IFNAMSIZ;
+const ROUTE_DIGIPEATERS: usize = ROUTE_NDIGIS + 1;
+const ROUTE_STRUCT: usize = ROUTE_DIGIPEATERS + ax25::MAX_DIGIS * ADDRESS;
 
 const DEFAULT_T1: Seconds = Seconds(NonZeroU32::new(200).unwrap());
 const DEFAULT_T2: Seconds = Seconds(NonZeroU32::new(180).unwrap());
@@ -112,6 +122,29 @@ pub(crate) enum Ioctl {
     SetL2Call(Slot),
     Accept,
     GetL2Call,
+    Admin(AdminName),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AdminName {
+    AddRoute,
+    DeleteRoute,
+    ClearRoutes,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Admin {
+    AddRoute { route: Route, digipeaters: Digipeaters },
+    DeleteRoute(Route),
+    ClearRoutes,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Route {
+    pub(crate) address: Address,
+    pub(crate) digits: Bounded<0, 10>,
+    pub(crate) neighbor: station::Id,
+    pub(crate) device: Device,
 }
 
 impl Sockaddr {
@@ -164,7 +197,7 @@ impl Sockaddr {
         if u16::from_ne_bytes([octets[0], octets[1]]) != AF_ROSE {
             return Err(Errno::INVAL);
         }
-        let address = rose_address(octets)?;
+        let address = rose_address_at(octets, FAMILY)?;
         let call = ax25::slot(callsign_at(octets, CALL))?;
         let slots = octets[DIGIPEATERS..].as_chunks::<ADDRESS>().0;
         let digipeaters = slots[..count].iter().map(|&slot| ax25::slot(slot));
@@ -209,9 +242,9 @@ fn count(octets: &[u8]) -> Result<usize, Errno> {
     Ok(ndigis as usize)
 }
 
-fn rose_address(octets: &[u8]) -> Result<Address, Errno> {
+fn rose_address_at(octets: &[u8], at: usize) -> Result<Address, Errno> {
     let mut address = [0; ROSE_ADDRESS];
-    address.copy_from_slice(&octets[FAMILY..CALL]);
+    address.copy_from_slice(&octets[at..at + ROSE_ADDRESS]);
     Address::from_bytes(address).map_err(|_| Errno::INVAL)
 }
 
@@ -327,9 +360,46 @@ impl Ioctl {
             }
             SIOCRSACCEPT => Ok(Self::Accept),
             SIOCRSGL2CALL => Ok(Self::GetL2Call),
-            _ => Err(Errno::INVAL),
+            _ => admin_name(request).map(Self::Admin).ok_or(Errno::INVAL),
         }
     }
+}
+
+fn admin_name(request: u64) -> Option<AdminName> {
+    match request {
+        libc::SIOCADDRT => Some(AdminName::AddRoute),
+        libc::SIOCDELRT => Some(AdminName::DeleteRoute),
+        SIOCRSCLRRT => Some(AdminName::ClearRoutes),
+        _ => None,
+    }
+}
+
+impl Admin {
+    pub(crate) fn read(name: AdminName, argument: &[u8]) -> Result<Self, Errno> {
+        match name {
+            AdminName::AddRoute => {
+                let given: &[u8; ROUTE_STRUCT] = argument.try_into().map_err(|_| Errno::INVAL)?;
+                let count = usize::from(given[ROUTE_NDIGIS]);
+                let digipeaters = digipeaters(&given[ROUTE_DIGIPEATERS..], count)?;
+                Ok(Self::AddRoute { route: route(given)?, digipeaters })
+            }
+            AdminName::DeleteRoute => {
+                let given: &[u8; ROUTE_STRUCT] = argument.try_into().map_err(|_| Errno::INVAL)?;
+                route(given).map(Self::DeleteRoute)
+            }
+            AdminName::ClearRoutes => Ok(Self::ClearRoutes),
+        }
+    }
+}
+
+fn route(given: &[u8; ROUTE_STRUCT]) -> Result<Route, Errno> {
+    let digits = u16::from_ne_bytes([given[ROUTE_MASK], given[ROUTE_MASK + 1]]);
+    Ok(Route {
+        address: rose_address_at(given, ROUTE_ADDRESS)?,
+        digits: Bounded::new(u32::from(digits)).ok_or(Errno::INVAL)?,
+        neighbor: address_at(given, ROUTE_NEIGHBOR)?,
+        device: Device::new(&given[ROUTE_DEVICE..ROUTE_NDIGIS]),
+    })
 }
 
 pub(crate) fn cause_struct(cause: Cause) -> [u8; 2] {

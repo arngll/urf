@@ -4,13 +4,15 @@ use std::num::NonZeroU32;
 
 use rustix::io::Errno;
 use urf::packet;
+use urf::types::netrom::routing::Quality;
 use urf::types::station;
+use urf::wire::ax25::Path;
 use urf::wire::calls::{Cause, Netrom};
 use urf::wire::netrom::{NotConnected, Setting};
 use urf::wire::{Bounded, Local};
 
-use super::ax25::{self, ADDRESS, CALL, FULL, NDIGIS, SOCKADDR};
-use super::{Minutes, Seconds, SocketLength, ax25_address, error, local, option_int};
+use super::ax25::{self, ADDRESS, CALL, Device, FULL, NDIGIS, SOCKADDR, address_at, digipeaters};
+use super::{Minutes, Seconds, SocketLength, ax25_address, error, local, option_int, u32_at};
 
 pub(crate) const SOL_NETROM: i32 = 259;
 
@@ -31,6 +33,18 @@ const DEFAULT_N2: Bounded<1, 31> = Bounded::new(3).unwrap();
 const DEFAULT_T4: Seconds = Seconds(NonZeroU32::new(180).unwrap());
 const DEFAULT_IDLE: Minutes = Minutes(0);
 pub(crate) const DEFAULT_WINDOW: u32 = 4;
+
+const SIOCPROTOPRIVATE: u64 = 0x89e0;
+const SIOCNRDECOBS: u64 = SIOCPROTOPRIVATE + 2;
+const NETROM_NEIGH: i32 = 0;
+const NETROM_NODE: i32 = 1;
+const ROUTE_KIND: usize = 0;
+const ROUTE_CALLSIGN: usize = ROUTE_KIND + INT;
+const ROUTE_DEVICE: usize = ROUTE_CALLSIGN + ADDRESS;
+const ROUTE_QUALITY: usize = 28;
+const ROUTE_NDIGIS: usize = 52;
+const ROUTE_DIGIPEATERS: usize = ROUTE_NDIGIS + INT;
+const ROUTE_STRUCT: usize = ROUTE_DIGIPEATERS + ax25::MAX_DIGIS * ADDRESS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Sockaddr {
@@ -66,6 +80,33 @@ pub(crate) enum Circuit {
     N2(Bounded<1, 31>),
     T4(Seconds),
     Idle(Minutes),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AdminName {
+    AddRoute,
+    DeleteRoute,
+    DecrementObsolescence,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Admin {
+    AddRoute { device: Device, route: Route<Neighbor> },
+    DeleteRoute { device: Device, route: Route<station::Id> },
+    DecrementObsolescence,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Route<N> {
+    Neighbor(N),
+    Node,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Neighbor {
+    pub(crate) callsign: station::Id,
+    pub(crate) quality: Quality,
+    pub(crate) digipeaters: Path,
 }
 
 impl Sockaddr {
@@ -136,10 +177,72 @@ fn call(octets: &[u8]) -> Result<station::Id, Errno> {
     address_at(octets, CALL)
 }
 
-fn address_at(octets: &[u8], at: usize) -> Result<station::Id, Errno> {
-    let mut address = [0; ADDRESS];
-    address.copy_from_slice(&octets[at..at + ADDRESS]);
-    ax25::address(address)
+impl AdminName {
+    pub(crate) fn read(request: u64) -> Result<Self, Errno> {
+        match request {
+            libc::SIOCADDRT => Ok(Self::AddRoute),
+            libc::SIOCDELRT => Ok(Self::DeleteRoute),
+            SIOCNRDECOBS => Ok(Self::DecrementObsolescence),
+            _ => Err(Errno::INVAL),
+        }
+    }
+}
+
+impl Admin {
+    pub(crate) fn read(name: AdminName, argument: &[u8]) -> Result<Self, Errno> {
+        match name {
+            AdminName::AddRoute => added_route(argument),
+            AdminName::DeleteRoute => deleted_route(argument),
+            AdminName::DecrementObsolescence => Ok(Self::DecrementObsolescence),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Neighbor,
+    Node,
+}
+
+fn added_route(argument: &[u8]) -> Result<Admin, Errno> {
+    let route: &[u8; ROUTE_STRUCT] = argument.try_into().map_err(|_| Errno::INVAL)?;
+    let count = usize::try_from(u32_at(route, ROUTE_NDIGIS)).map_err(|_| Errno::INVAL)?;
+    let digipeaters = digipeaters(&route[ROUTE_DIGIPEATERS..], count)?;
+    let route = match kind(route)? {
+        Kind::Neighbor => Route::Neighbor(neighbor(route, digipeaters)?),
+        Kind::Node => Route::Node,
+    };
+    Ok(Admin::AddRoute { device: device(argument), route })
+}
+
+fn deleted_route(argument: &[u8]) -> Result<Admin, Errno> {
+    let route: &[u8; ROUTE_STRUCT] = argument.try_into().map_err(|_| Errno::INVAL)?;
+    let route = match kind(route)? {
+        Kind::Neighbor => Route::Neighbor(address_at(route, ROUTE_CALLSIGN)?),
+        Kind::Node => Route::Node,
+    };
+    Ok(Admin::DeleteRoute { device: device(argument), route })
+}
+
+fn kind(route: &[u8; ROUTE_STRUCT]) -> Result<Kind, Errno> {
+    match u32_at(route, ROUTE_KIND).cast_signed() {
+        NETROM_NEIGH => Ok(Kind::Neighbor),
+        NETROM_NODE => Ok(Kind::Node),
+        _ => Err(Errno::INVAL),
+    }
+}
+
+fn neighbor(route: &[u8; ROUTE_STRUCT], digipeaters: Path) -> Result<Neighbor, Errno> {
+    let quality = u8::try_from(u32_at(route, ROUTE_QUALITY)).ok().and_then(Quality::new);
+    Ok(Neighbor {
+        callsign: address_at(route, ROUTE_CALLSIGN)?,
+        quality: quality.ok_or(Errno::INVAL)?,
+        digipeaters,
+    })
+}
+
+fn device(route: &[u8]) -> Device {
+    Device::new(&route[ROUTE_DEVICE..ROUTE_DEVICE + libc::IFNAMSIZ])
 }
 
 impl SockoptName {

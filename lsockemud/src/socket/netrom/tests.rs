@@ -21,7 +21,8 @@ use crate::config::Config;
 use crate::linux::proc::NeighborNumbers;
 use crate::names::Protocol as _;
 use crate::pair::Cookie;
-use crate::routes::{Absent, Change};
+use crate::routes::Change;
+use crate::socket::Ask;
 use crate::socket::State as _;
 use crate::testing::{interfaces, sockaddr_netrom as full};
 
@@ -811,8 +812,7 @@ fn siocaddrt_for_a_neighbor_asks_packetd_to_add_it_with_its_quality_on_the_ports
 #[test]
 fn siocdelrt_for_a_neighbor_asks_packetd_to_remove_it_and_one_it_lacks_is_einval() {
     let deleted = ioctl(SIOCDELRT, nr_route(NETROM_NEIGH, b"ax0", 0, &[]));
-    let change =
-        Change::RemoveNeighbor { port: vhf(), address: id("N0CALL-7"), absent: Absent::Invalid };
+    let change = Change::RemoveNetrom { port: vhf(), address: id("N0CALL-7") };
     assert_eq!(as_superuser(deleted), Decision::Ask(Ask::Route(change)));
 }
 

@@ -225,6 +225,12 @@ fn option_int(value: &[u8]) -> Result<u32, Errno> {
     Ok(u32::from_ne_bytes(*int))
 }
 
+fn u32_at<const SIZE: usize>(octets: &[u8; SIZE], at: usize) -> u32 {
+    let mut int = [0; INT];
+    int.copy_from_slice(&octets[at..at + INT]);
+    u32::from_ne_bytes(int)
+}
+
 fn ax25_address(id: station::Id) -> [u8; 7] {
     WireId::new(id, false).encode(false)
 }

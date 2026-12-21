@@ -12,9 +12,10 @@ use urf::wire::calls::Ax25;
 use crate::linux;
 use crate::names::{self, Lease, Packets};
 use crate::pair::{self, Cookie, End, Offered};
+use crate::routes;
 use crate::socket::ax25::Hold;
 use crate::socket::ax25::datagram::{Datagram, Decision, Delivery, Receiving, Unconnected};
-use crate::socket::{self, Asking, Command, Host, failed};
+use crate::socket::{self, Asking, Command, Host, Privilege, failed};
 
 pub(crate) struct Socket {
     cookie: Cookie,
@@ -75,7 +76,8 @@ impl Socket {
 
     async fn answer(&mut self, asking: Asking) {
         let association = self.host.association(asking.uid);
-        let decided = self.state.decide(asking.call, association, &self.host.interfaces);
+        let privilege = Privilege::new(asking.uid);
+        let decided = self.state.decide(asking.call, association, privilege, &self.host.interfaces);
         let replied = match decided {
             Decision::Reply(replied) => replied,
             Decision::Hold(hold) => self.hold(hold).await,
@@ -84,6 +86,7 @@ impl Socket {
                 Err(errno) => failed(errno),
             },
             Decision::Uid(id) => socket::uid(self.host.associated(id)),
+            Decision::Route(change) => routes::change(&self.host.packetd, change).await,
         };
         self.receive_as_decided().await;
         let _ = asking.reply.send(replied);
