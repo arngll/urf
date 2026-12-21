@@ -292,6 +292,7 @@ fn test_link_params() -> LinkParams {
         version: Version::Auto,
         call_tries: None,
         paclen: None,
+        least_receive_limit: 256,
     }
 }
 
@@ -2848,7 +2849,7 @@ fn the_monitor_reads_a_links_frames_by_the_modulus_it_numbers_them_by_each_way()
 fn a_link_to_a_neighbor_is_placed_along_the_path_configured_to_it() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let via = urf::wire::ax25::Path::new(vec![id("K1ABC"), id("K2ABC")]).unwrap();
-    let through = port::Neighbor { via, mode: None };
+    let through = port::Neighbor { via, mode: None, linux_rose: false };
     handle.mac(VHF).unwrap().neighbors_are(BTreeMap::from([(id("W1AW"), through)]));
     let path = |remote: &str| {
         let local = handle.identity_on(VHF).unwrap();
@@ -2968,6 +2969,34 @@ fn peers_of(handle: &Handle, at: &str, peers: &[&str]) -> crate::listener::Arriv
 
 fn sabm_to(to: &str, from: &str) -> Bytes {
     Frame::command_u(id(to), id(from), Unnumbered::Sabm, urf_protocol::ax25::Poll::Poll).encode()
+}
+
+fn least_receive_limit_of_link(mgmt_rx: &crossbeam_channel::Receiver<Command>) -> u16 {
+    match mgmt_rx.try_recv().expect("a link is built") {
+        Command::NewLink(Born { link_params, .. }) => link_params.least_receive_limit,
+        other => panic!("expected a NewLink, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_link_to_a_neighbor_declared_a_linux_rose_node_takes_260_octets_whichever_end_places_it() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (rose, _rose) = crossbeam_channel::bounded(1);
+    let handle = handle.with_taps(Taps { netrom: None, rose: Some(rose) });
+    let neighbors = [Via { id: id("KZ2X"), port: VHF }, Via { id: id("VK2DOT"), port: VHF }];
+    handle.rose_neighbors_are(BTreeSet::from(neighbors));
+    let linux = crate::port::Neighbor { via: ax25::Path::DIRECT, mode: None, linux_rose: true };
+    handle.mac(VHF).unwrap().neighbors_are(BTreeMap::from([(id("KZ2X"), linux)]));
+
+    handle.route_frame(VHF, &sabm_to("NJ7P", "KZ2X"));
+    assert_eq!(least_receive_limit_of_link(&mgmt_rx), 260);
+    let _placed = handle.dial(LinkKey::between(VHF, "KZ2X", "NJ7P-3"), vec![], None, &[]).unwrap();
+    assert_eq!(least_receive_limit_of_link(&mgmt_rx), 260);
+    handle.route_frame(VHF, &sabm_to("NJ7P", "VK2DOT"));
+    assert_eq!(least_receive_limit_of_link(&mgmt_rx), 256);
+    let _placed =
+        handle.dial(LinkKey::between(VHF, "VK2DOT", "NJ7P-3"), vec![], None, &[]).unwrap();
+    assert_eq!(least_receive_limit_of_link(&mgmt_rx), 256);
 }
 
 fn admitted_as(mgmt_rx: &crossbeam_channel::Receiver<Command>) -> Admitted {

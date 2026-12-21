@@ -20,7 +20,7 @@ impl std::ops::Deref for Leaving {
 
 impl Neighbor {
     pub(crate) fn sent_to_in(mode: Mode) -> Self {
-        Self { via: Path::DIRECT, mode: Some(mode) }
+        Self { via: Path::DIRECT, mode: Some(mode), linux_rose: false }
     }
 }
 
@@ -366,8 +366,8 @@ fn a_frame_counts_once_for_a_neighbor_and_through_a_digipeater_only_when_it_is_r
     let mac = Mac::for_tests("vhf", id("NJ7P"), tx);
     let through = Path::new(vec![id("K1ABC")]).unwrap();
     mac.neighbors_are(BTreeMap::from([
-        (id("W1AW"), Neighbor { via: through, mode: None }),
-        (id("N7LEM"), Neighbor { via: Path::DIRECT, mode: None }),
+        (id("W1AW"), Neighbor { via: through, mode: None, linux_rose: false }),
+        (id("N7LEM"), Neighbor { via: Path::DIRECT, mode: None, linux_rose: false }),
     ]));
     let now = Instant::now();
     let at = jiff::Timestamp::UNIX_EPOCH;

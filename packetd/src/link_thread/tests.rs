@@ -137,6 +137,7 @@ fn test_link_params() -> LinkParams {
         version: Version::Auto,
         call_tries: None,
         paclen: None,
+        least_receive_limit: 256,
     }
 }
 
@@ -3866,4 +3867,88 @@ fn a_peers_link_with_a_circuit_on_it_is_not_ended_by_the_quiet_time() {
     let (_, _circuit) = rung_under(&calls);
     assert!(!disc_by(&mut lt, &port_rx, t0 + Duration::from_secs(300)));
     assert!(!disc_by(&mut lt, &port_rx, t0 + Duration::from_secs(599)));
+}
+
+fn rose_link(
+    least_receive_limit: u16,
+) -> (
+    LinkThread,
+    FrameTx,
+    crossbeam_channel::Receiver<crate::port::Leaving>,
+    crossbeam_channel::Receiver<switch::Tapped>,
+) {
+    let params = LinkParams { least_receive_limit, ..test_link_params() };
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
+    let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
+    lt.taps.rose = Some(rose_tx);
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    port_rx.try_recv().expect("UA for the SABM");
+    (lt, frame_tx, port_rx, rose_rx)
+}
+
+fn tapped(rose_rx: &crossbeam_channel::Receiver<switch::Tapped>) -> Vec<Bytes> {
+    rose_rx.try_iter().map(|tapped| tapped.data).collect()
+}
+
+fn acknowledged(
+    lt: &mut LinkThread,
+    port_rx: &crossbeam_channel::Receiver<crate::port::Leaving>,
+) -> Vec<ControlField> {
+    lt.fire_expired_timers_at(Instant::now() + Duration::from_secs(1));
+    controls(port_rx)
+}
+
+#[test]
+fn a_link_to_a_linux_rose_node_takes_a_260_octet_i_frame_where_n1_is_256() {
+    let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(260);
+    let packet = Bytes::from(vec![0x10; 260]);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, &packet));
+    assert_eq!(tapped(&rose_rx), vec![packet]);
+    assert_eq!(acknowledged(&mut lt, &port_rx), vec![rr(1)]);
+}
+
+#[test]
+fn a_link_to_a_linux_rose_node_puts_its_259_octet_segments_back_together() {
+    let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(260);
+    let packet: Bytes = (0..700u32).map(|n| (n % 251) as u8).collect();
+    let pieces = protocol::ax25::segment::SegmentSession::new()
+        .segment_outbound(Pid::X25Plp, &packet, 259)
+        .unwrap();
+    let lengths: Vec<usize> = pieces.iter().map(|(_, info)| info.len()).collect();
+    assert_eq!(lengths, [259, 259, 186]);
+    for frame in peer_i_frames(&pieces, 0, Modulus::Mod8) {
+        deliver(&mut lt, &frame_tx, &frame);
+    }
+    assert_eq!(tapped(&rose_rx), vec![packet]);
+    assert_eq!(acknowledged(&mut lt, &port_rx), vec![rr(3)]);
+}
+
+#[test]
+fn a_link_to_a_linux_rose_node_neither_takes_nor_acknowledges_a_261_octet_i_frame() {
+    let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(260);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, &[0x10; 261]));
+    assert_eq!(tapped(&rose_rx), Vec::<Bytes>::new());
+    assert_eq!(acknowledged(&mut lt, &port_rx), vec![]);
+}
+
+#[test]
+fn a_link_to_any_other_neighbor_neither_takes_nor_acknowledges_a_257_octet_i_frame() {
+    let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(256);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, &[0x10; 257]));
+    assert_eq!(tapped(&rose_rx), Vec::<Bytes>::new());
+    assert_eq!(acknowledged(&mut lt, &port_rx), vec![]);
+}
+
+#[test]
+fn a_link_to_a_linux_rose_node_sends_no_longer_an_i_field_than_n1() {
+    let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(260);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"first"));
+    let _rose = rose_rx.try_recv().expect("tapped").session.expect("ROSE's end");
+    lt.handle_request(
+        session::Request::Data { pid: Pid::X25Plp, data: Bytes::from(vec![0x20; 700]) },
+        Writer::Layer3(Owner::Rose),
+    );
+    lt.offer_held();
+    let lengths: Vec<usize> = i_frames_of(&port_rx).iter().map(|(_, info)| info.len()).collect();
+    assert_eq!(lengths, [256, 256, 192]);
 }

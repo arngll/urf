@@ -383,7 +383,7 @@ fn error_code_display_includes_letter() {
         (ErrorCode::L, "L:"),
         (ErrorCode::M, "M:"),
         (ErrorCode::N, "N:"),
-        (ErrorCode::O, "O:"),
+        (ErrorCode::O { octets: 257, limit: 256 }, "O:"),
         (ErrorCode::P, "P:"),
         (ErrorCode::Q, "Q:"),
         (ErrorCode::R, "R:"),
@@ -431,7 +431,7 @@ fn recoverable_error_codes() {
         ErrorCode::L,
         ErrorCode::M,
         ErrorCode::N,
-        ErrorCode::O,
+        ErrorCode::O { octets: 257, limit: 256 },
         ErrorCode::P,
         ErrorCode::Q,
         ErrorCode::R,
@@ -1355,7 +1355,8 @@ fn i_frame_exceeding_max_info_len_error_o() {
     );
 
     // Error O: exceeds max length. Frame not inserted.
-    assert_eq!(effects.indications, vec![Indication::Error { code: ErrorCode::O }],);
+    let code = ErrorCode::O { octets: 257, limit: 256 };
+    assert_eq!(effects.indications, vec![Indication::Error { code }]);
     assert!(conn.windows.rx.take_next().is_none(), "oversized frame should not be buffered");
 }
 
@@ -3867,7 +3868,8 @@ fn an_n1_asked_for_with_an_answer_bounds_what_is_sent_and_not_what_is_received()
     assert_eq!(effects.indications, vec![]);
     assert_eq!(conn.windows.rx.take_next().map(|(_, info)| info.len()), Some(256));
     let effects = conn.on_i_frame(&ctx, heard(&[0xAA; 257], 1));
-    assert_eq!(effects.indications, vec![Indication::Error { code: ErrorCode::O }]);
+    let code = ErrorCode::O { octets: 257, limit: 256 };
+    assert_eq!(effects.indications, vec![Indication::Error { code }]);
 
     ctx.ask(|params| params.with_max_retries(NonZeroU8::new(4).unwrap()));
     assert_eq!(ctx.max_info_len(), 128, "another option leaves it");
@@ -3894,7 +3896,8 @@ fn a_station_told_no_limit_may_send_256_octets_to_a_link_whose_own_n1_is_less() 
     };
     assert_eq!(conn.on_i_frame(&ctx, heard(256, 0)).indications, vec![]);
     let effects = conn.on_i_frame(&ctx, heard(257, 1));
-    assert_eq!(effects.indications, vec![Indication::Error { code: ErrorCode::O }]);
+    let code = ErrorCode::O { octets: 257, limit: 256 };
+    assert_eq!(effects.indications, vec![Indication::Error { code }]);
     assert_eq!(ctx.max_info_len(), 128);
 }
 
@@ -3924,6 +3927,51 @@ fn an_n1_asked_for_leaves_what_the_link_receives_as_its_port_and_its_xid_have_it
     assert_eq!((ctx.max_info_len(), ctx.receive_limit()), (300, 512));
     ctx.start_over(Modulus::Mod8);
     assert_eq!((ctx.max_info_len(), ctx.receive_limit()), (300, 512));
+}
+
+fn i_frame_of(octets: usize, ns: u8) -> IFrame {
+    let pid = urf_protocol::ax25::Pid::X25Plp;
+    IFrame::of(&inbound_i_frame_with_pid(ns, 0, pid, &vec![0xAA; octets]))
+}
+
+#[test]
+fn a_link_that_takes_260_octets_where_n1_is_256_takes_260_and_answers_261_with_error_o() {
+    let ctx = link_context().with_least_receive_limit(260);
+    let mut conn = default_connected();
+    assert_eq!(conn.on_i_frame(&ctx, i_frame_of(260, 0)).indications, vec![]);
+    assert_eq!(conn.windows.rx.take_next().map(|(_, info)| info.len()), Some(260));
+    let effects = conn.on_i_frame(&ctx, i_frame_of(261, 1));
+    let code = ErrorCode::O { octets: 261, limit: 260 };
+    assert_eq!(effects.indications, vec![Indication::Error { code }]);
+    assert!(conn.windows.rx.take_next().is_none());
+    assert_eq!((ctx.max_info_len(), ctx.receive_limit()), (256, 260));
+}
+
+#[test]
+fn a_least_receive_limit_below_256_leaves_the_link_taking_256() {
+    assert_eq!(link_context().with_least_receive_limit(128).receive_limit(), 256);
+}
+
+#[test]
+fn a_link_that_takes_260_octets_tells_the_peer_in_its_xid_that_it_takes_256() {
+    let asked = |mut ctx: LinkContext| {
+        let ConnectRequestResult::Xid(_, effects) = Disconnected.on_connect_request(&mut ctx)
+        else {
+            panic!("auto negotiates first");
+        };
+        super::super::xid::XidParams::parse(effects.transmit[0].info()).unwrap()
+    };
+    let said = asked(link_context().with_least_receive_limit(260));
+    assert_eq!(said.i_field_length_rx, 256);
+    assert_eq!(said, asked(link_context()));
+}
+
+#[test]
+fn error_o_says_how_long_the_field_was_and_what_the_link_takes() {
+    assert_eq!(
+        ErrorCode::O { octets: 261, limit: 260 }.to_string(),
+        "O: an I field of 261 octets, longer than the 260 the link takes"
+    );
 }
 
 #[test]

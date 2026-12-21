@@ -228,6 +228,17 @@ fn a_neighbor_declared_a_linux_rose_node_has_its_link_placed_when_rose_starts() 
 }
 
 #[test]
+fn a_port_takes_260_octets_on_a_link_to_a_neighbor_declared_a_linux_rose_node() {
+    let station = rose_station();
+    let mac = station.switch.mac(VHF).unwrap();
+    station.stack.add_neighbor(linux_rose_vk2aaa()).unwrap();
+    assert_eq!(mac.least_receive_limit(id("VK2AAA")), 260);
+    assert_eq!(mac.least_receive_limit(id("VK2BBB")), 256);
+    station.stack.add_neighbor(Neighbor::direct(vk2aaa())).unwrap();
+    assert_eq!(mac.least_receive_limit(id("VK2AAA")), 256);
+}
+
+#[test]
 fn a_linux_rose_node_is_refused_by_a_node_that_does_no_rose() {
     let station = station();
     assert_eq!(
