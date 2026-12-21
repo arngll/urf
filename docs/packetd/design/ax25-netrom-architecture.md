@@ -3147,7 +3147,8 @@ with an alternative left, which is asked of that alternative.
 
 **Calls.**  A call is `(Via, Lci)` to a `rose::state::Call` and the
 session it serves.  A CALL REQUEST on a free channel for this node's
-X.121 address, or for an address and callsign a listener names, is
+X.121 address, or for an address a listener names, with the callsign
+called there or alone, is
 offered to the ROSE listeners as `Incoming::Rose` (the called and
 calling addresses and the calling operator from the facilities) before
 it is accepted: taken, CALL ACCEPTED goes and the session is told
@@ -3166,8 +3167,17 @@ call's timer and idle timer, and each neighbor's T0, are kept
 here.
 
 **The session interface.**  An endpoint is bound to one of the node's
-X.121 addresses and the callsign called there, and a call is offered
-to the endpoint bound to both.  `call --protocol rose <x121>` places
+X.121 addresses and the callsign called there, or to the address alone.
+A call is offered to an endpoint bound to its address and callsign that
+takes it, one that lists the first octet of its call user data before
+one that lists none, and only when there is none to an endpoint bound
+to the address alone, by the same rule: in the listener table a ROSE
+address with no callsign is as specific as an AX.25 callsign with its
+SSID open, and among listeners equally specific one that lists the
+octet comes before one that takes the rest (`Listeners::offer`).  The
+call's `Caller` names the callsign called, and an endpoint bound to the
+address alone places no call.  A call nobody takes goes to the user
+port, or is cleared, as before.  `call --protocol rose <x121>` places
 one, `--to-call` naming the callsign called there.
 
 **Config.**  The `rose` block holds the call's timers in seconds,
@@ -4098,14 +4108,15 @@ port (see `config`), not by name strings.  Names are for logs and
   into (`listener`), and the one place a listener's address and ports
   live; the server keeps only which client owns
   which id.  A listener answers an `Address`: a `Station`, a
-  `Callsign` with any SSID, or a ROSE address and the callsign called
-  there, on `Ports` (`Only` a set, or `Every`).
+  `Callsign` with any SSID, or a ROSE address with the callsign called
+  there or alone, on `Ports` (`Only` a set, or `Every`).
   Asked before a call is answered whether anyone listens for the
   address dialled, so a call nobody serves is refused, not connected
   to a node with nothing to say; offered the call while it is held.  A
   call is offered to the most specific: one that names the SSID before
-  one that leaves it open, and then one that names the port before one
-  on every port.  What is offered waits in the listener's `Arrivals`,
+  one that leaves it open, a ROSE callsign before the ROSE address
+  alone, and then one that names the port before one on every port.
+  What is offered waits in the listener's `Arrivals`,
   which the endpoint's task reads, and which enforces the backlog.
 - `mgmt: Sender<Command>` — private; callers use typed methods.
 
@@ -4429,8 +4440,9 @@ is bound but not listened on is neither answered nor refused.  Asked
 about such a call, the table says `NotTaken::Dropped`, where for an
 address nobody has bound it says `NotTaken::Refused`.  It looks for the
 most specific endpoint first, and only among endpoints equally specific
-prefers one that is listening and then the oldest, so that an endpoint
-waiting for its client is not passed over for a catch-all.  What dropping
+prefers one that lists what the call carries to one that takes the
+rest, then one that is listening and then the oldest, so that an
+endpoint waiting for its client is not passed over for a catch-all.  What dropping
 a call means depends on how it came:
 
 - An AX.25 call, or the XID that precedes one, gets no DM, and makes no

@@ -447,14 +447,22 @@ families, each the pair of octets a datagram carries where a circuit's
 frame carries its index and id; such an endpoint advertises no alias,
 takes datagrams of the families it lists, and takes no calls.  The
 families 0x00 0x00 and 0x00 0x01 are the provider's.
-A ROSE endpoint names an X.121 address and an AX.25 address, and may
-list identifiers, each once: the first octet of the call user data of
-the calls it takes.  An ARNGLL
+A ROSE endpoint names an X.121 address and an AX.25 address, the
+callsign called there, and may list identifiers, each once: the first
+octet of the call user data of the calls it takes.  A ROSE endpoint may
+instead name the X.121 address alone.  It then stands for every
+callsign at that address that no other endpoint names, and a call it
+rings says which callsign was called, so that the client learns which
+service was asked for.  Such an endpoint answers calls and places none:
+`Connect` on it is refused with `MALFORMED`.  An ARNGLL
 endpoint names an address on a port, and any multicast groups whose
 packets it wants, and may list protocol numbers, each once and none of
-them zero.  An endpoint always names a callsign; there is no
-endpoint for every callsign at once, since on a shared channel that
-would mean answering other stations' calls.  (BN1)
+them zero.  Every other endpoint names a callsign.  There is no AX.25,
+NET/ROM or ARNGLL endpoint for every callsign at once, since on a
+shared channel that would mean answering other stations' calls.  A ROSE
+call is addressed differently: it names an X.121 address before any
+callsign, and one that arrives for an address bound here is already
+this station's to answer or refuse, whatever callsign it names.  (BN1)
 
 A name belongs to one client at a time.  A second client's attempt to
 bind a name that is already held is refused with `IN_USE`, and an
@@ -466,8 +474,13 @@ node's: the provider stops advertising it for the endpoint, which
 remains bound to its address, and advertises it for the endpoint again
 if a later identity gives it up.  Where endpoints overlap, the more
 specific one wins: an endpoint naming a particular SSID takes
-precedence over one that leaves the SSID open, and one bound on a
-particular port takes precedence over one bound on every port.  A client
+precedence over one that leaves the SSID open, one bound on a
+particular port takes precedence over one bound on every port, and a
+ROSE endpoint naming a callsign takes precedence over one naming the
+address alone.  Among ROSE endpoints naming the callsign called, one
+that lists the call's identifier is preferred to one that lists none;
+only when no endpoint naming the callsign takes the call do the
+endpoints naming the address alone have it, by the same rule.  A client
 may bind one name more than once; what arrives for the name then goes to
 the endpoint it is listening on, and to the oldest if there are several.
 So a station can bind `KZ2X` with any SSID as a catch-all, and still let
@@ -589,7 +602,9 @@ NET/ROM and ROSE the user the call is placed for.  An endpoint that
 leaves its SSID open does not say which SSID the call comes from, and
 the request then must; for an endpoint that names its SSID, the request
 must not.  A ROSE call comes only from an X.121 address that the
-station's identity gives it.  What else the request names depends on the
+station's identity gives it, and only from an endpoint that names a
+callsign there, since that callsign is the user the call is placed
+for.  What else the request names depends on the
 protocol.  An AX.25 call names its destination, and may give a route,
 which is a port and a digipeater path, and a link mode, which is a
 modulation and a framing.  A NET/ROM call names its destination, either a
@@ -947,7 +962,8 @@ bound on, or, when its SSID is open, every SSID of the callsign that no
 other endpoint names, for each PID it lists or, if it lists none, for
 every PID that no other endpoint there lists.  A NET/ROM endpoint holds its address, or likewise
 every such SSID, and its aliases across all ports; a ROSE endpoint holds
-its X.121 address and AX.25 address, for each identifier it lists; an
+its X.121 address and AX.25 address, or the X.121 address alone, for
+each identifier it lists; an
 ARNGLL endpoint holds its address on its port, for each protocol number
 it lists, but not the groups it names, which any number of
 endpoints may share.  Each protocol's names are its own, so a NET/ROM

@@ -1018,6 +1018,10 @@
     "round_trip": "urf wire::tests::properties::rose_answered::comes_back",
     "never_panics": "urf wire::tests::properties::rose_answered::altered_parses_or_is_refused"
   },
+  "urf/src/wire/rose.rs::Name": {
+    "round_trip": "urf wire::tests::properties::rose_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_bind::altered_parses_or_is_refused"
+  },
   "urf/src/wire/rose.rs::Node": {
     "round_trip": "urf wire::tests::properties::configure_request::comes_back",
     "never_panics": "urf wire::tests::properties::configure_request::altered_parses_or_is_refused"
@@ -1035,8 +1039,8 @@
     "never_panics": "urf wire::tests::properties::rose_attach_request::altered_parses_or_is_refused"
   },
   "urf/src/wire/rose.rs::Station": {
-    "round_trip": "urf wire::tests::properties::rose_bind::comes_back",
-    "never_panics": "urf wire::tests::properties::rose_bind::altered_parses_or_is_refused"
+    "round_trip": "urf wire::tests::properties::rose_listen_event::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_listen_event::altered_parses_or_is_refused"
   },
   "urf/src/wire/station.rs::Client": {
     "round_trip": "urf wire::tests::properties::register_reply::comes_back",

@@ -109,9 +109,15 @@ fn loopback(name: &Loopback) -> String {
         Loopback::Netrom(netrom::Name::AnySsid(callsign)) => {
             format!("loopback netrom {}", Pattern { callsign: *callsign, ssid: None })
         }
-        Loopback::Rose(at) => {
-            format!("loopback rose {} at {}", at.station.ax25, at.station.address.hyphenated())
-        }
+        Loopback::Rose(at) => rose_loopback(at),
+    }
+}
+
+fn rose_loopback(name: &rose::Name) -> String {
+    let at = name.address.hyphenated();
+    match name.ax25 {
+        Some(ax25) => format!("loopback rose {ax25} at {at}"),
+        None => format!("loopback rose at {at}"),
     }
 }
 

@@ -7,7 +7,7 @@ use urf::types::rose::Address;
 use urf::types::station;
 use urf::wire::Settings;
 use urf::wire::calls::{Bind, Rose};
-use urf::wire::rose::{self, Identifiers, Path, Station, UserData};
+use urf::wire::rose::{self, Identifiers, Path, UserData};
 
 use crate::lines::{Event, Line, Lines, Told, Unwritten};
 
@@ -52,8 +52,8 @@ fn ipv4(packet: &[u8]) -> bool {
 
 impl Side {
     pub(crate) async fn bind(handle: Handle, address: Address) -> Result<Self, urf::packet::Error> {
-        let station = Station { address, ax25: callsign() };
-        let name = rose::Name { station, identifiers: Identifiers::new([IP]) };
+        let identifiers = Identifiers::new([IP]);
+        let name = rose::Name { address, ax25: Some(callsign()), identifiers };
         let endpoint = handle.bind::<Rose>(Bind { name, backlog: None, answer_time: None }).await?;
         let bound = endpoint.bound();
         Ok(Self { endpoint, bound, lines: Lines::new() })

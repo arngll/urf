@@ -255,7 +255,7 @@ pub(crate) enum Address {
     Callsign(station::Callsign),
     Rose {
         address: rose::Address,
-        ax25: station::Id,
+        ax25: Option<station::Id>,
     },
 }
 
@@ -265,7 +265,7 @@ impl Address {
             (Self::Station(own), Called::Station(id)) => own == id,
             (Self::Callsign(own), Called::Station(id)) => own == id.callsign(),
             (Self::Rose { address: at, ax25: own }, Called::Rose { address, ax25 }) => {
-                (at, own) == (address, ax25)
+                (at, own.unwrap_or(ax25)) == (address, ax25)
             }
             _ => false,
         }
@@ -568,7 +568,7 @@ where
     match *wants {
         Wants::Rest => at(&Takes::is_rest),
         Wants::Only(octet) => at(&|takes| takes.lists(octet)),
-        Wants::First(octet) => listed_or_rest(at, octet),
+        Wants::First(octet) => at(&|takes| takes.lists(octet) || takes.is_rest()),
     }
 }
 
@@ -621,7 +621,8 @@ fn taking<'t>(
     takes: &dyn Fn(&Takes) -> bool,
 ) -> Result<&'t async_channel::Sender<Told<Arrival>>, NotTaken> {
     let bound = table.values().filter(|l| l.matches(kind, dialled, port) && takes(&l.takes));
-    let first = bound.min_by_key(|l| (std::cmp::Reverse(l.specificity()), !l.is_listening()));
+    let first = bound
+        .min_by_key(|l| (std::cmp::Reverse(l.specificity()), l.takes.is_rest(), !l.is_listening()));
     first.ok_or(NotTaken::Refused)?.waiting.as_ref().ok_or(NotTaken::Dropped)
 }
 
@@ -642,8 +643,8 @@ impl Registered {
     /// than named ports, and either for more than neither.
     fn specificity(&self) -> (u8, bool) {
         let address = match self.address {
-            Address::Station(_) | Address::Rose { .. } => 1,
-            Address::Callsign(_) => 0,
+            Address::Station(_) | Address::Rose { ax25: Some(_), .. } => 1,
+            Address::Callsign(_) | Address::Rose { ax25: None, .. } => 0,
         };
         (address, matches!(self.ports, Ports::Only(_)))
     }

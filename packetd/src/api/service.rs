@@ -525,9 +525,8 @@ impl Service {
         if !self.0.stack.offers_rose() {
             return Err(not_offered("ROSE"));
         }
-        let station = bind.name.station;
-        let rose::Station { address, ax25 } = station;
-        let (takes, names) = rose_names(station, bind.name.identifiers.as_ref());
+        let rose::Name { address, ax25, .. } = bind.name;
+        let (takes, names) = rose_names(&bind.name);
         let answers = Answers {
             name: bind.name.clone(),
             address: Address::Rose { address, ax25 },
@@ -1164,17 +1163,15 @@ fn arngll_names(
     }
 }
 
-fn rose_names(
-    station: rose::Station,
-    identifiers: Option<&rose::Identifiers>,
-) -> (Takes, Vec<Name>) {
+fn rose_names(name: &rose::Name) -> (Takes, Vec<Name>) {
+    let rose::Name { address, ax25, ref identifiers } = *name;
     let Some(listed) = identifiers else {
-        return (Takes::Rest, vec![Name::Rose { station, identifier: None }]);
+        return (Takes::Rest, vec![Name::Rose { address, ax25, identifier: None }]);
     };
     let takes = Takes::Only(listener::Listing { octets: listed.iter().collect(), peers: vec![] });
     let names = listed
         .iter()
-        .map(|identifier| Name::Rose { station, identifier: Some(identifier) })
+        .map(|identifier| Name::Rose { address, ax25, identifier: Some(identifier) })
         .collect();
     (takes, names)
 }

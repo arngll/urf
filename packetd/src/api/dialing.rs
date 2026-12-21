@@ -124,7 +124,10 @@ impl Dials for Netrom {
 
 impl Dials for Rose {
     fn source(name: &rose::Name, _dial: &rose::Dial) -> Result<rose::Station, Malformed> {
-        Ok(name.station)
+        let ax25 = name.ax25.ok_or_else(|| {
+            Malformed::new("endpoint", "an endpoint that names no callsign places no calls")
+        })?;
+        Ok(rose::Station { address: name.address, ax25 })
     }
 
     fn progress(

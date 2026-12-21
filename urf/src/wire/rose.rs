@@ -131,13 +131,14 @@ impl Identifiers {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Name {
-    pub station: Station,
+    pub address: Address,
+    pub ax25: Option<station::Id>,
     pub identifiers: Option<Identifiers>,
 }
 
 impl Name {
     pub fn new(station: Station) -> Self {
-        Self { station, identifiers: None }
+        Self { address: station.address, ax25: Some(station.ax25), identifiers: None }
     }
 }
 
@@ -146,10 +147,8 @@ impl TryFrom<v1::rose::Name> for Name {
 
     fn try_from(name: v1::rose::Name) -> Result<Self, Malformed> {
         Ok(Self {
-            station: Station {
-                address: required(name.address, "address")?,
-                ax25: required(name.ax25, "ax25")?,
-            },
+            address: required(name.address, "address")?,
+            ax25: optional(name.ax25, "ax25")?,
             identifiers: Identifiers::parse(&name.identifiers)?,
         })
     }
@@ -159,11 +158,7 @@ impl From<Name> for v1::rose::Name {
     fn from(name: Name) -> Self {
         let identifiers =
             name.identifiers.map_or_else(Vec::new, |listed| listed.iter().map(u32::from).collect());
-        Self {
-            address: Some(name.station.address.into()),
-            ax25: Some(name.station.ax25.into()),
-            identifiers,
-        }
+        Self { address: Some(name.address.into()), ax25: name.ax25.map(Into::into), identifiers }
     }
 }
 

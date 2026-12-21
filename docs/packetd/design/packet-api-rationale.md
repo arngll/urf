@@ -285,6 +285,21 @@ open, since an address is a callsign and an SSID; there is no
 endpoint for every callsign, which on a shared channel would answer
 other stations' calls.
 
+That reason is about AX.25, and about NET/ROM above it, where the
+callsign is the first thing a frame names and the only thing that says
+it is for this station.  A ROSE call is addressed by X.121 address
+first: the network routes it by address, and one that arrives for an
+address bound here is this station's to answer or refuse whatever
+callsign it names.  An endpoint for every callsign at its address then
+answers no other station's call, so a ROSE endpoint may name its
+address alone and take the callsigns no other endpoint names, as Linux
+gives such a call to a listener bound with no callsign (rose-spec 7.3)
+and as FPAC relies on for the calls no program of its own takes.  The
+callsign still comes before the call user data identifier, since the
+callsign is the service asked for and the identifier only what the call
+carries, and the endpoint places no calls, since the callsign of a ROSE
+call is the user it is placed for (BN1; 2026-12-21).
+
 The modem changes modulation and framing per frame.  A circuit keeps
 the mode it was set up in (LM4): no protocol negotiates a mode change,
 the digipeaters in a path must hear it too, the channel is shared,
@@ -358,7 +373,7 @@ By the owner, 2026-10-13 unless dated otherwise.
 | Objects | Full typestate: `Endpoint`, `Dialed`, `Ringing`, `Circuit`, each typed by protocol (DS1; 2026-10-19). |
 | Names | Plan 9's, with `Bind` for announce: `Bind`, `Listen`, `Answer`, `Reject`, with `Connect` in place of `Dial` since 2026-12-16; `Dialed` and `Ringing`; `Unanswered`; `Connected` and `Failed`; `Attach`, `SendPkt`, `CircuitStat`; `Control` and `ControlResponse`; `Port` (2026-10-19). |
 | Answering | Every call rings until answered or rejected; answer times AX.25 5 s, NET/ROM 30 s, ROSE 60 s, longer on request up to a configured maximum (AN4; 2026-10-13, renamed 2026-10-19). |
-| Endpoints | One object for a name, for calls and unconnected packets alike; owned by one client; no endpoint for every callsign, but an open SSID allowed, the most specific winning (BN1, AN8; 2026-10-19). |
+| Endpoints | One object for a name, for calls and unconnected packets alike; owned by one client; no endpoint for every callsign, but an open SSID allowed, the most specific winning (BN1, AN8; 2026-10-19); a ROSE endpoint may name its X.121 address alone and takes the callsigns there no other endpoint names, since a call for an address bound here is already this station's (BN1; 2026-12-21). |
 | Packets | No circuit types; a write is a packet; continuation marking is the implementation's; each circuit reports its largest packet (PK1 to PK3; 2026-10-19). |
 | Unconnected packets | Sent explicitly by `SendPkt`, from an endpoint or an address no other client holds; always one frame; never looped back; link-local (BN4, BN5; 2026-10-19). |
 | Raw transmit | From an endpoint whose address is the source or a repeated digipeater (BN3). |
