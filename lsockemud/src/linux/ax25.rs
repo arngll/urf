@@ -38,6 +38,7 @@ const AX25_EXTSEQ: i32 = 7;
 const AX25_PIDINCL: i32 = 8;
 const AX25_IDLE: i32 = 9;
 const AX25_PACLEN: i32 = 10;
+const AX25_KILL: i32 = 99;
 
 const INT: usize = size_of::<libc::c_int>();
 const DEVICE_NAME: usize = libc::IFNAMSIZ - 1;
@@ -51,6 +52,7 @@ const SIOCAX25ADDUID: u64 = SIOCPROTOPRIVATE + 1;
 const SIOCAX25DELUID: u64 = SIOCPROTOPRIVATE + 2;
 const SIOCAX25NOUID: u64 = SIOCPROTOPRIVATE + 3;
 const SIOCAX25OPTRT: u64 = SIOCPROTOPRIVATE + 7;
+const SIOCAX25CTLCON: u64 = SIOCPROTOPRIVATE + 8;
 const SIOCAX25GETINFOOLD: u64 = SIOCPROTOPRIVATE + 9;
 const SIOCAX25GETINFO: u64 = SIOCPROTOPRIVATE + 13;
 const INFO_DEPRECATED_WORDS: usize = 13;
@@ -66,6 +68,13 @@ const OPTION_COMMAND: usize = 16;
 const OPTION_ARGUMENT: usize = OPTION_COMMAND + INT;
 const ROUTE_OPTION_STRUCT: usize = OPTION_ARGUMENT + INT;
 const AX25_SET_RT_IPMODE: i32 = 2;
+const CONTROL_SOURCE: usize = ADDRESS;
+const CONTROL_DESTINATION: usize = CONTROL_SOURCE + ADDRESS;
+const CONTROL_COMMAND: usize = 24;
+const CONTROL_ARGUMENT: usize = 32;
+const CONTROL_COUNT: usize = CONTROL_ARGUMENT + size_of::<u64>();
+const CONTROL_DIGIPEATERS: usize = CONTROL_COUNT + 1;
+const CONTROL_STRUCT: usize = 104;
 
 const DEFAULTS: Values = Values {
     window: Window(Bounded::new(2).unwrap()),
@@ -346,6 +355,7 @@ pub(crate) enum AdminName {
     AddRoute,
     DeleteRoute,
     RouteOption,
+    Control,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -353,6 +363,22 @@ pub(crate) enum Admin {
     AddRoute(Route),
     DeleteRoute { port: station::Id, destination: station::Id },
     RouteOption { port: station::Id, destination: station::Id, mode: IpMode },
+    Control(Control),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Control {
+    pub(crate) port: station::Id,
+    pub(crate) source: station::Id,
+    pub(crate) destination: station::Id,
+    pub(crate) digipeaters: Path,
+    pub(crate) action: Action,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Action {
+    Kill,
+    Set { name: CircuitName, value: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -420,7 +446,7 @@ fn int(value: u32, room: Room) -> Vec<u8> {
 }
 
 impl Circuit {
-    fn new(name: CircuitName, int: u32, version: Version) -> Result<Self, Errno> {
+    pub(crate) fn new(name: CircuitName, int: u32, version: Version) -> Result<Self, Errno> {
         let circuit = match name {
             CircuitName::Window => Window::new(int, version).map(Self::Window),
             CircuitName::T1 => Seconds::new(int).map(Self::T1),
@@ -609,6 +635,7 @@ impl Ioctl {
             libc::SIOCADDRT => Ok(Self::Admin(AdminName::AddRoute)),
             libc::SIOCDELRT => Ok(Self::Admin(AdminName::DeleteRoute)),
             SIOCAX25OPTRT => Ok(Self::Admin(AdminName::RouteOption)),
+            SIOCAX25CTLCON => Ok(Self::Admin(AdminName::Control)),
             _ => InfoForm::read(request).map(Self::Info),
         }
     }
@@ -620,6 +647,7 @@ impl Admin {
             AdminName::AddRoute => route(argument).map(Self::AddRoute),
             AdminName::DeleteRoute => deleted_route(argument),
             AdminName::RouteOption => route_option(argument),
+            AdminName::Control => control(argument).map(Self::Control),
         }
     }
 }
@@ -647,6 +675,37 @@ fn route_option(argument: &[u8]) -> Result<Admin, Errno> {
     let mode = ip_mode(u32_at(option, OPTION_ARGUMENT).cast_signed())?;
     let port = address_at(option, ROUTE_PORT)?;
     Ok(Admin::RouteOption { port, destination: address_at(option, ROUTE_DESTINATION)?, mode })
+}
+
+fn control(argument: &[u8]) -> Result<Control, Errno> {
+    let control: &[u8; CONTROL_STRUCT] = argument.try_into().map_err(|_| Errno::INVAL)?;
+    let count = control[CONTROL_COUNT].into();
+    let mut value = [0; size_of::<u64>()];
+    value.copy_from_slice(&control[CONTROL_ARGUMENT..CONTROL_COUNT]);
+    let action = action(u32_at(control, CONTROL_COMMAND), u64::from_ne_bytes(value))?;
+    Ok(Control {
+        port: address_at(control, ROUTE_PORT)?,
+        source: address_at(control, CONTROL_SOURCE)?,
+        destination: address_at(control, CONTROL_DESTINATION)?,
+        digipeaters: digipeaters(&control[CONTROL_DIGIPEATERS..], count)?,
+        action,
+    })
+}
+
+fn action(command: u32, argument: u64) -> Result<Action, Errno> {
+    let name = match command.cast_signed() {
+        AX25_KILL => return Ok(Action::Kill),
+        AX25_WINDOW => CircuitName::Window,
+        AX25_T1 => CircuitName::T1,
+        AX25_N2 => CircuitName::N2,
+        AX25_T3 => CircuitName::T3,
+        AX25_T2 => CircuitName::T2,
+        AX25_IDLE => CircuitName::Idle,
+        AX25_PACLEN => CircuitName::Paclen,
+        _ => return Err(Errno::INVAL),
+    };
+    let value = u32::try_from(argument).map_err(|_| Errno::INVAL)?;
+    Ok(Action::Set { name, value })
 }
 
 fn ip_mode(argument: i32) -> Result<IpMode, Errno> {

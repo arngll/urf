@@ -15,7 +15,7 @@ use crate::pair::{self, Cookie, End, Offered};
 use crate::routes;
 use crate::socket::ax25::Hold;
 use crate::socket::ax25::datagram::{Datagram, Decision, Delivery, Receiving, Unconnected};
-use crate::socket::{self, Asking, Command, Host, Privilege, failed};
+use crate::socket::{self, Asking, Command, Host, Privilege, Table, failed};
 
 pub(crate) struct Socket {
     cookie: Cookie,
@@ -24,6 +24,7 @@ pub(crate) struct Socket {
     host: Host,
     end: End,
     held: Option<Held>,
+    table: Table,
 }
 
 struct Held {
@@ -45,8 +46,9 @@ impl Socket {
         names: names::Handle<Ax25>,
         end: End,
         host: Host,
+        table: Table,
     ) -> Self {
-        Self { cookie, state, names, host, end, held: None }
+        Self { cookie, state, names, host, end, held: None, table }
     }
 
     pub(crate) async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
@@ -61,6 +63,7 @@ impl Socket {
                 Event::Asked(Some(Command::Line { reply, .. })) => {
                     let _ = reply.send(self.state.line(self.cookie));
                 }
+                Event::Asked(Some(Command::Control { .. })) => {}
                 Event::Arrived(packet) => self.deliver(&packet),
                 Event::Written(Ok(pair::Received::Message(message))) => {
                     self.forward(message.data).await;
@@ -87,6 +90,7 @@ impl Socket {
             },
             Decision::Uid(id) => socket::uid(self.host.associated(id)),
             Decision::Route(change) => routes::change(&self.host.packetd, change).await,
+            Decision::Control(control) => return self.table.control(control, asking.reply),
         };
         self.receive_as_decided().await;
         let _ = asking.reply.send(replied);

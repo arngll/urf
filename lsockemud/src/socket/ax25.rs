@@ -16,8 +16,9 @@ use urf::wire::{self, Conflict, Settings};
 use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::ax25::{
-    self, Admin, AdminName, Backoff, Circuit, CircuitName, DataLink, Device, Given, Info, InfoForm,
-    Ioctl, IpMode, Own, OwnName, Pidincl, Room, SOL_AX25, Slot, Sockaddr, SockoptName, Values,
+    self, Action, Admin, AdminName, Backoff, Circuit, CircuitName, Control, DataLink, Device,
+    Given, Info, InfoForm, Ioctl, IpMode, Own, OwnName, Pidincl, Room, SOL_AX25, Slot, Sockaddr,
+    SockoptName, Values,
 };
 use crate::linux::proc::{Ax25Socket, NeighborNumbers};
 use crate::linux::{AX25_MTU, Backlog, Queue, SocketLength};
@@ -26,8 +27,8 @@ use crate::pair::Cookie;
 use crate::routes::Change;
 use crate::socket::seqpacket::{self, Filler, Mode, Restart, SocketLevel};
 use crate::socket::{
-    self, Administered, Answer, Ask, Decision, Owed, Place, Privilege, Rang, Reading, Written,
-    done, failed, refuse, replied,
+    self, Administered, Answer, Ask, Controlled, Decision, Owed, Place, Privilege, Rang, Reading,
+    Written, done, failed, refuse, replied,
 };
 
 pub(crate) mod datagram;
@@ -295,6 +296,20 @@ impl socket::State for Seqpacket {
         };
         let round_trip = status.and_then(|status| status.figures.round_trip);
         Some(self.block.line(cookie, *address, state.destination(), info, round_trip))
+    }
+
+    fn controlled(&mut self, control: &Control) -> Controlled<Setting> {
+        if !self.block.holds(control) {
+            return Controlled::Elsewhere;
+        }
+        let Action::Set { name, value } = control.action else { return Controlled::Kill };
+        match Circuit::new(name, value, self.block.options.values.version()) {
+            Ok(circuit) => {
+                self.block.options.set(circuit);
+                Controlled::Change(circuit.setting())
+            }
+            Err(errno) => Controlled::Refused(errno),
+        }
     }
 }
 
@@ -660,6 +675,18 @@ impl<S> ControlBlock<S> {
     }
 }
 
+impl ControlBlock<State> {
+    fn holds(&self, control: &Control) -> bool {
+        let On::Port(port) = &self.port else { return false };
+        let Link::Bound { address, state } = &self.link else { return false };
+        let Some(peer) = state.peer() else { return false };
+        port.id == control.port
+            && *address == control.source
+            && peer.destination == control.destination
+            && peer.via == control.digipeaters
+    }
+}
+
 impl Options {
     fn set(&mut self, circuit: Circuit) {
         self.set.insert(circuit.name());
@@ -779,13 +806,21 @@ fn administered(
             let port = route_port_at(port, interfaces)?;
             Ok(Administered::Route(Change::RemoveAx25 { port, address: destination }))
         }
+        Admin::Control(control) => {
+            port_at(control.port, interfaces).ok_or(Errno::NODEV)?;
+            Ok(Administered::Control(control))
+        }
         Admin::RouteOption { port, mode, .. } => {
             route_port_at(port, interfaces)?;
-            match mode {
-                IpMode::Default => Ok(Administered::Done),
-                IpMode::Datagram | IpMode::VirtualCircuit => Err(Errno::OPNOTSUPP),
-            }
+            ip_mode_taken(mode)
         }
+    }
+}
+
+fn ip_mode_taken(mode: IpMode) -> Result<Administered, Errno> {
+    match mode {
+        IpMode::Default => Ok(Administered::Done),
+        IpMode::Datagram | IpMode::VirtualCircuit => Err(Errno::OPNOTSUPP),
     }
 }
 

@@ -6,11 +6,13 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
-use rax25_wire::{Family, Kind};
+use rax25_wire::{Family, Kind, Reply};
+use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 
-use super::{Accepted, Handle, Host, Socket};
+use super::{Accepted, ControlReply, Handle, Host, Socket, failed};
+use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
 use crate::pair::{Cookie, Pair};
 
@@ -61,14 +63,35 @@ impl Table {
         family: Family,
         neighbors: Arc<NeighborNumbers>,
     ) -> Vec<String> {
-        let (reply, replied) = oneshot::channel();
-        let newest = Command::Newest { family, reply };
-        let Ok(()) = self.commands.send(newest).await else { return Vec::new() };
         let mut lines = Vec::new();
-        for handle in replied.await.unwrap_or_default() {
+        for handle in self.newest(family).await {
             lines.extend(handle.line(Arc::clone(&neighbors)).await);
         }
         lines
+    }
+
+    pub(crate) fn control(&self, control: Control, reply: oneshot::Sender<Reply>) {
+        let table = self.clone();
+        tokio::spawn(async move {
+            let _ = reply.send(table.controlled(control).await);
+        });
+    }
+
+    async fn controlled(&self, control: Control) -> Reply {
+        for handle in self.newest(Family::Ax25).await {
+            if let ControlReply::Answered(reply) = handle.control(control.clone()).await {
+                return reply;
+            }
+        }
+        failed(Errno::NOTCONN)
+    }
+
+    async fn newest(&self, family: Family) -> Vec<Handle> {
+        let (reply, replied) = oneshot::channel();
+        let Ok(()) = self.commands.send(Command::Newest { family, reply }).await else {
+            return Vec::new();
+        };
+        replied.await.unwrap_or_default()
     }
 
     pub(crate) fn live(&self) -> watch::Receiver<HashSet<Cookie>> {

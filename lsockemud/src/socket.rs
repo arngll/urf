@@ -17,6 +17,7 @@ use urf::wire::station::Identity;
 
 use crate::config::User;
 use crate::interfaces::Interfaces;
+use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
 use crate::names;
 use crate::pair::{Charge, Cookie};
@@ -30,7 +31,7 @@ pub(crate) mod rose;
 mod seqpacket;
 mod table;
 
-pub(crate) use handle::{Accepted, Asking, Command, Handle};
+pub(crate) use handle::{Accepted, Asking, Command, ControlReply, Handle};
 pub(crate) use table::Table;
 
 const SOCK_TYPE_MASK: i32 = 0xf;
@@ -139,6 +140,13 @@ pub(crate) trait State: Sized {
     fn ringing(&self) -> Ringing<<Self::Protocol as calls::Protocol>::Setting> {
         Ringing::No
     }
+
+    fn controlled(
+        &mut self,
+        _: &Control,
+    ) -> Controlled<<Self::Protocol as calls::Protocol>::Setting> {
+        Controlled::Elsewhere
+    }
 }
 
 type Qualified<S> = <<S as State>::Protocol as calls::Protocol>::Qualified;
@@ -169,18 +177,29 @@ pub(crate) enum Ask<S: State> {
     Identity(S::Identity),
     Uid(station::Id),
     Route(Change),
+    Control(Control),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Administered {
     Route(Change),
+    Control(Control),
     Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Controlled<T> {
+    Elsewhere,
+    Kill,
+    Change(T),
+    Refused(Errno),
 }
 
 impl<S: State> From<Administered> for Decision<S> {
     fn from(administered: Administered) -> Self {
         match administered {
             Administered::Route(change) => Self::Ask(Ask::Route(change)),
+            Administered::Control(control) => Self::Ask(Ask::Control(control)),
             Administered::Done => Self::Reply(done(Vec::new())),
         }
     }

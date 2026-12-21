@@ -289,6 +289,17 @@ the far end stops acknowledging, packetd stops taking packets,
 lsockemud stops reading the pair, and the program's `write` blocks or
 returns `EAGAIN`.
 
+librax25 answers the queue requests on an AX.25, NET/ROM or ROSE socket
+from the program's end of the pair, and lsockemud never sees them.
+`TIOCINQ` is the length of the next message waiting, which
+librax25 learns by peeking at the end with `MSG_TRUNC`, 0 when none
+waits: the kernel gave the length of the next packet in the socket's
+receive queue.  `TIOCOUTQ` is what the kernel's formula gave, the send
+buffer less what is charged for packets not yet sent: librax25 reads
+the end's `SO_SNDBUF` and its own `TIOCOUTQ`, which counts what the
+program has written and lsockemud has not read, and answers the
+difference, or 0 when that is negative.
+
 **`listen`.**  An AX.25 sequenced-packet socket that is bound, and
 neither connecting nor connected, begins to listen.  Any other socket
 is refused with `EOPNOTSUPP`, the kernel's one answer, and so is a
@@ -370,7 +381,7 @@ or makes the real call, and nothing else.
 | `accept`, `accept4` | Asks lsockemud whether the socket listens, then reads the next accepted socket from it with the real `recvmsg` |
 | `sendto`, `sendmsg`, `sendmmsg` | Forwarded when they name an address; otherwise the real call |
 | `recvfrom`, `__recvfrom_chk`, `recvmsg`, `recvmmsg` | The real call, then the addresses from what came beside the data, or from lsockemud on a connected socket |
-| `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction, and on a packet socket for none: there `TIOCINQ` is the length of the next frame waiting and any other request the real call; an interface request the kernel refuses with `ENODEV` is asked of lsockemud, on a socket of any family; a request that changes an interface, which the kernel refuses an unprivileged caller with `EPERM` before it looks for the interface, is asked of lsockemud when `SIOCGIFINDEX` finds no interface of the kernel's by that name |
+| `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction, and on a packet socket for none.  `TIOCINQ` is the length of the next message waiting, on a socket of any family; `TIOCOUTQ` on an AX.25, NET/ROM or ROSE socket is the room left in the send buffer; any other request outside the table is the real call.  An interface request the kernel refuses with `ENODEV` is asked of lsockemud, on a socket of any family; a request that changes an interface, which the kernel refuses an unprivileged caller with `EPERM` before it looks for the interface, is asked of lsockemud when `SIOCGIFINDEX` finds no interface of the kernel's by that name |
 | `open`, `open64`, `openat`, `openat64`, `__open_2`, `__open64_2`, `__openat_2`, `__openat64_2` | A file under `/proc/net` that lsockemud serves, opened for reading, is a descriptor from lsockemud; any other path is opened for real |
 | `fopen`, `fopen64` | The same, with the descriptor opened as a stream |
 | `if_nametoindex`, `if_indextoname` | The kernel's answer, or lsockemud's for an interface the kernel does not know |
@@ -486,8 +497,8 @@ The kernel required a capability for some operations: `CAP_NET_ADMIN`
 to change routes or end another's connection, `CAP_NET_BIND_SERVICE`
 to name a NET/ROM user other than oneself.  lsockemud allows them to
 the superuser and to the user it runs as, and refuses anyone else with
-`EPERM`, as the kernel did.  A routing request from anyone else is
-refused before lsockemud reads what it carries, as the kernel checked
+`EPERM`, as the kernel did.  A routing request or `SIOCAX25CTLCON` from
+anyone else is refused before lsockemud reads what it carries, as the kernel checked
 the capability first.
 
 ### Names and dispatch
@@ -536,7 +547,7 @@ sorts frames by PID itself.
 | `SIOCAX25ADDUID`, `SIOCAX25DELUID`, `SIOCAX25NOUID` | `EPERM`: the associations and the policy for users without one are the configuration's |
 | `SIOCADDRT`, `SIOCDELRT` | A neighbor on the port whose interface has the address the route names, added with its digipeaters and removed; an address that is no AX.25 interface's is `EINVAL` |
 | `SIOCAX25OPTRT` | The default IP mode is taken and changes nothing; datagram and virtual-circuit modes are `EOPNOTSUPP`, and any other command or mode `EINVAL` |
-| `SIOCAX25CTLCON` | Ends, or changes an option of, a circuit that one of lsockemud's sockets holds |
+| `SIOCAX25CTLCON` | Ends, or changes an option of, the circuit a sequenced-packet socket of lsockemud's holds on the port, from the source to the destination through the digipeaters it names: `ENODEV` when no AX.25 interface has the port's address, `ENOTCONN` when no socket holds such a circuit.  `AX25_KILL` disconnects the circuit as the program's close does, and the program holding its socket reads end of file; `AX25_WINDOW`, `AX25_T1`, `AX25_T2`, `AX25_T3`, `AX25_N2`, `AX25_IDLE` and `AX25_PACLEN` set the option as `setsockopt` does, within the same bounds, `EINVAL` outside them |
 
 The kernel took `sendto` and a datagram socket's `connect` apart in
 the same order, and lsockemud refuses in that order: a flag other than
@@ -971,7 +982,10 @@ changes, and passes each UI frame to the sockets the rules under "Names
 and dispatch" name.
 Each socket is one task that owns its state and its end of the pair,
 with a `Handle` through which `serve` passes it requests and `files`
-asks it for its line in `ax25`, `nr` or `rose`, which its state writes.  A
+asks it for its line in `ax25`, `nr` or `rose`, which its state writes.
+For `SIOCAX25CTLCON` the table asks each AX.25 socket in turn whether it
+holds the circuit named, from a task of its own, so that the socket
+that asked is free to answer when the circuit is its own.  A
 listening socket's task decides about each call it is passed, answers
 it, and has the table make the new socket as it makes any other.
 
@@ -1118,6 +1132,19 @@ family, and is the same code for each.
   refuses a port it lacks, and the call fails with `EADDRNOTAVAIL`.  The
   kernel refused a device that was down with `EINVAL`.
 * The library's calls are not cancellation points.
+* `SIOCAX25CTLCON` finds only a circuit that is connected: a call still
+  being placed is not found, and the request is `ENOTCONN`, where the
+  kernel disconnected or changed the link it was trying to make.  A
+  command other than the eight it names is `EINVAL` before the circuit
+  is looked for, where the kernel answered `ENOTCONN` first when no link
+  matched.  The killed circuit's socket reads end of file, where the
+  kernel's returned `ENETRESET` once its link was gone.
+* `SIOCGSTAMP` on an AX.25, NET/ROM or ROSE socket is `ENOTTY`: lsockemud
+  keeps no time for the packets it delivers.  The kernel answered with
+  the time the last packet was received, or `ENOENT` before the first.
+* `TIOCINQ` on a listening socket is the length of the address the next
+  `accept` would give; the kernel's was the length of the frame that
+  asked for the connection.
 * A packet socket of lsockemud's knows only lsockemud's AX.25
   interfaces.  Under `ETH_P_ALL` it sees none of the kernel's
   interfaces, where the kernel's socket saw every one, and nothing of a

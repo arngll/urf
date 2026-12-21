@@ -11,12 +11,13 @@ use urf::packet::{self, Calls, Circuit, Closed, Dialing, NotConnected, Rung, Ste
 use urf::wire::Settings;
 use urf::wire::calls;
 
+use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
 use crate::names::{self, Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
 use crate::socket::{
-    self, Answer, Ask, Asking, Command, Decision, Host, Owed, Place, Privilege, Rang, Reading,
-    Ringing, State, Table, Written, failed,
+    self, Answer, Ask, Asking, Command, ControlReply, Controlled, Decision, Host, Owed, Place,
+    Privilege, Rang, Reading, Ringing, State, Table, Written, done, failed,
 };
 use crate::{linux, routes};
 
@@ -50,7 +51,7 @@ enum Link<S: State> {
     Connected(Carried<S>),
     Listening(Rings<S::Protocol>),
     Ringing(Rung<S::Protocol>),
-    Unanswered,
+    Finished,
 }
 
 struct Placing<P: Calls> {
@@ -89,7 +90,7 @@ enum Event<P: Calls> {
     Closed(io::Result<()>),
     Ended(Closed<P>),
     Rang(Rung<P>),
-    Unanswered,
+    Finished,
 }
 
 impl<S: State> Socket<S>
@@ -140,7 +141,7 @@ where
                     return;
                 }
                 Event::Rang(rung) => self.rang(rung).await,
-                Event::Unanswered => return,
+                Event::Finished => return,
             }
         }
     }
@@ -150,6 +151,27 @@ where
             Command::Call(asking) => self.answer(asking).await,
             Command::Line { neighbors, reply } => {
                 let _ = reply.send(self.line(&neighbors).await);
+            }
+            Command::Control { control, reply } => self.control(&control, reply).await,
+        }
+    }
+
+    async fn control(&mut self, control: &Control, reply: oneshot::Sender<ControlReply>) {
+        match self.state.controlled(control) {
+            Controlled::Elsewhere => {
+                let _ = reply.send(ControlReply::NotThisCircuit);
+            }
+            Controlled::Refused(errno) => {
+                let _ = reply.send(ControlReply::Answered(failed(errno)));
+            }
+            Controlled::Change(setting) => {
+                self.change(setting);
+                let _ = reply.send(ControlReply::Answered(done(Vec::new())));
+            }
+            Controlled::Kill => {
+                let _ = reply.send(ControlReply::Answered(done(Vec::new())));
+                let link = std::mem::replace(&mut self.link, Link::Finished);
+                link.close(self.state.clear()).await;
             }
         }
     }
@@ -193,9 +215,7 @@ where
                 self.carry(packet).await;
                 let _ = reply.send(replied);
             }
-            Decision::Ask(ask) => {
-                let _ = reply.send(self.ask(ask).await);
-            }
+            Decision::Ask(ask) => self.ask(ask, reply).await,
         }
         self.answer_ringing().await;
     }
@@ -214,7 +234,7 @@ where
             | Link::Placing(_)
             | Link::Listening(_)
             | Link::Ringing(_)
-            | Link::Unanswered => None,
+            | Link::Finished => None,
         };
         let status = match circuit {
             Some(circuit) => circuit.status().await.ok(),
@@ -280,13 +300,15 @@ where
         self.pay(owed, waiting).await;
     }
 
-    async fn ask(&mut self, ask: Ask<S>) -> Reply {
-        match ask {
+    async fn ask(&mut self, ask: Ask<S>, reply: oneshot::Sender<Reply>) {
+        let replied = match ask {
             Ask::Status(asked) => self.status(asked).await,
             Ask::Identity(asked) => self.identity(asked).await,
             Ask::Uid(id) => socket::uid(self.host.associated(id)),
             Ask::Route(change) => routes::change(&self.host.packetd, change).await,
-        }
+            Ask::Control(control) => return self.table.control(control, reply),
+        };
+        let _ = reply.send(replied);
     }
 
     async fn status(&mut self, asked: S::Status) -> Reply {
@@ -314,7 +336,7 @@ where
             Ok(circuit) => self.connected(circuit).await,
             Err(why) => {
                 tracing::debug!("socket {}: answering its call: {why}", self.cookie);
-                self.link = Link::Unanswered;
+                self.link = Link::Finished;
             }
         }
     }
@@ -422,7 +444,7 @@ impl<S: State> Link<S> {
                 Some(rung) = rings.recv() => Event::Rang(rung),
                 closed = end.incoming.closed() => Event::Closed(closed),
             },
-            Self::Unanswered => Event::Unanswered,
+            Self::Finished => Event::Finished,
         }
     }
 
@@ -431,7 +453,7 @@ impl<S: State> Link<S> {
             Self::Connected(carried) => carried.close(clear).await,
             Self::Placing(placing) => placing.dialing.abandon(clear).await,
             Self::Ringing(rung) => rung.reject(clear).await,
-            Self::Idle | Self::Listening(_) | Self::Unanswered => {}
+            Self::Idle | Self::Listening(_) | Self::Finished => {}
         }
     }
 
@@ -442,7 +464,7 @@ impl<S: State> Link<S> {
             | Self::Connected(_)
             | Self::Listening(_)
             | Self::Ringing(_)
-            | Self::Unanswered => None,
+            | Self::Finished => None,
         }
     }
 }

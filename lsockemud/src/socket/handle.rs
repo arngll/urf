@@ -8,6 +8,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
 use super::{Ax25, Host, Socket, State, Table, ax25, netrom, rose};
+use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
 use crate::pair::{Cookie, End};
 use crate::{circuit, datagram, monitor};
@@ -23,6 +24,12 @@ pub(crate) struct Handle {
 pub(crate) enum Command {
     Call(Asking),
     Line { neighbors: Arc<NeighborNumbers>, reply: oneshot::Sender<Option<String>> },
+    Control { control: Control, reply: oneshot::Sender<ControlReply> },
+}
+
+pub(crate) enum ControlReply {
+    Answered(Reply),
+    NotThisCircuit,
 }
 
 pub(crate) struct Asking {
@@ -122,6 +129,15 @@ impl Handle {
         replied.await.ok()?
     }
 
+    pub(crate) async fn control(&self, control: Control) -> ControlReply {
+        let (reply, replied) = oneshot::channel();
+        let asked = self.requests.send(Command::Control { control, reply }).await;
+        match asked {
+            Ok(()) => replied.await.unwrap_or(ControlReply::NotThisCircuit),
+            Err(_) => ControlReply::NotThisCircuit,
+        }
+    }
+
     pub(crate) fn family(&self) -> Family {
         self.family
     }
@@ -143,7 +159,7 @@ async fn run(
         }
         Socket::Ax25(Ax25::Datagram(state)) => {
             let names = host.names.clone();
-            datagram::Socket::new(cookie, state, names, end, host).run(commands).await;
+            datagram::Socket::new(cookie, state, names, end, host, table).run(commands).await;
         }
         Socket::Netrom(state) => {
             let names = host.netrom.clone();

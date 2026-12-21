@@ -13,7 +13,7 @@ use super::{
 };
 use crate::config;
 use crate::interfaces::Interfaces;
-use crate::linux::ax25::{self, DataLink, FULL, Given, Info, Ioctl, Pidincl, Sockaddr};
+use crate::linux::ax25::{self, Control, DataLink, FULL, Given, Info, Ioctl, Pidincl, Sockaddr};
 use crate::linux::frame;
 use crate::names::Take;
 use crate::pair::Cookie;
@@ -40,6 +40,7 @@ pub(crate) enum Decision {
     Send { datagram: Unconnected, written: i64 },
     Uid(station::Id),
     Route(Change),
+    Control(Control),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,6 +162,7 @@ impl Datagram {
             Ok(Ioctl::ChangeAssociations) => Err(Errno::PERM),
             Ok(Ioctl::Admin(name)) => match administered(name, argument, privilege, interfaces) {
                 Ok(Administered::Route(change)) => return Decision::Route(change),
+                Ok(Administered::Control(control)) => return Decision::Control(control),
                 Ok(Administered::Done) => Ok(Vec::new()),
                 Err(errno) => Err(errno),
             },

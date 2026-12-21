@@ -3,7 +3,7 @@
 use std::mem;
 
 use libc::{c_int, c_uint, c_ulong, c_void, ifreq, msghdr};
-use rax25_wire::ioctl::{self, INTERFACE, Shape, TIOCINQ};
+use rax25_wire::ioctl::{self, INTERFACE, Shape, TIOCINQ, TIOCOUTQ};
 use rax25_wire::{Call, Family, Reply, Request};
 
 use crate::errno::{Errno, returned};
@@ -20,6 +20,7 @@ enum Target {
     Kernel,
     Interface,
     Waiting,
+    Room,
     Ours(Shape),
 }
 
@@ -30,6 +31,7 @@ pub unsafe extern "C" fn ioctl(fd: c_int, request: c_ulong, argument: *mut c_voi
         Target::Kernel => unsafe { kernel::ioctl(fd, request, argument) },
         Target::Interface => unsafe { interface(fd, request, argument) },
         Target::Waiting => returned(unsafe { waiting(fd, argument) }),
+        Target::Room => returned(unsafe { room(fd, argument) }),
         Target::Ours(shape) => returned(unsafe { ioctl_ours(fd, request, shape, argument) }),
     }
 }
@@ -67,11 +69,12 @@ fn target(fd: c_int, request: c_ulong) -> Target {
         return Target::Interface;
     }
     let shaped = FAMILIES.iter().any(|&family| ioctl::shape(Some(family), request).is_some());
-    if !shaped {
+    if !shaped && request != TIOCINQ && request != TIOCOUTQ {
         return Target::Kernel;
     }
     match owner::of(fd) {
-        Owner::Ours(name) if name.family == Family::Packet && request == TIOCINQ => Target::Waiting,
+        Owner::Ours(_) if request == TIOCINQ => Target::Waiting,
+        Owner::Ours(name) if name.family != Family::Packet && request == TIOCOUTQ => Target::Room,
         Owner::Ours(name) => {
             ioctl::shape(Some(name.family), request).map_or(Target::Kernel, Target::Ours)
         }
@@ -92,6 +95,30 @@ unsafe fn waiting(fd: c_int, argument: *mut c_void) -> Result<c_int, Errno> {
     program.set();
     let waiting = length.max(0) as c_int;
     unsafe { memory::write(&waiting.to_ne_bytes(), argument) }?;
+    Ok(0)
+}
+
+unsafe fn room(fd: c_int, argument: *mut c_void) -> Result<c_int, Errno> {
+    let mut send_buffer: c_int = 0;
+    let mut length = size_of::<c_int>() as libc::socklen_t;
+    let sized = unsafe {
+        kernel::getsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_SNDBUF,
+            (&raw mut send_buffer).cast(),
+            &raw mut length,
+        )
+    };
+    if sized < 0 {
+        return Err(Errno::last());
+    }
+    let mut unsent: c_int = 0;
+    if unsafe { kernel::ioctl(fd, TIOCOUTQ as c_ulong, (&raw mut unsent).cast()) } < 0 {
+        return Err(Errno::last());
+    }
+    let room = (send_buffer - unsent).max(0);
+    unsafe { memory::write(&room.to_ne_bytes(), argument) }?;
     Ok(0)
 }
 
