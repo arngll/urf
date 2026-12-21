@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-use super::*;
+use protocol::rose::state::Workarounds;
 use urf::types::station::testing::id;
+use urf::wire::rose::Workaround;
+
+use super::*;
 
 impl Neighbor {
     pub(crate) fn direct(at: Via<port::Num>) -> Self {
@@ -81,6 +84,18 @@ fn rose(neighbor: &str) -> RoseRoute {
     }
 }
 
+fn entry(route: RoseRoute, options: &[Workaround]) -> RoseRouteEntry {
+    RoseRouteEntry { route, options: options.iter().copied().collect() }
+}
+
+fn with_neighbors(calls: &[&str]) -> Routes {
+    let mut routes = Routes::default();
+    for call in calls {
+        routes.add_neighbor(Neighbor::direct(at(call)));
+    }
+    routes
+}
+
 #[test]
 fn a_neighbor_added_again_takes_its_new_settings_and_is_not_doubled() {
     let netrom = |quality, inp3| {
@@ -103,9 +118,9 @@ fn a_neighbor_added_again_takes_its_new_settings_and_is_not_doubled() {
 #[test]
 fn a_rose_route_goes_by_a_configured_neighbor_which_stays_while_a_route_names_it() {
     let mut routes = Routes::default();
-    assert_eq!(routes.add_rose(rose("K2ABC-7")), Err(UnknownNeighbor));
+    assert_eq!(routes.add_rose(entry(rose("K2ABC-7"), &[])), Err(UnknownNeighbor));
     routes.add_neighbor(Neighbor::direct(at("K2ABC-7")));
-    assert_eq!(routes.add_rose(rose("K2ABC-7")), Ok(()));
+    assert_eq!(routes.add_rose(entry(rose("K2ABC-7"), &[])), Ok(()));
     assert_eq!(routes.remove_neighbor(at("K2ABC-7")), Err(NotRemoved::InUse));
     assert!(routes.remove_rose(&rose("K2ABC-7")));
     assert!(routes.remove_neighbor(at("K2ABC-7")).is_ok());
@@ -113,14 +128,45 @@ fn a_rose_route_goes_by_a_configured_neighbor_which_stays_while_a_route_names_it
 
 #[test]
 fn rose_routes_keep_the_order_they_were_added_in() {
-    let mut routes = Routes::default();
-    for call in ["K2ABC-7", "W1AW-7"] {
-        routes.add_neighbor(Neighbor::direct(at(call)));
-    }
+    let mut routes = with_neighbors(&["K2ABC-7", "W1AW-7"]);
     for call in ["K2ABC-7", "W1AW-7", "K2ABC-7"] {
-        routes.add_rose(rose(call)).unwrap();
+        routes.add_rose(entry(rose(call), &[])).unwrap();
     }
-    assert_eq!(routes.rose(), &[rose("K2ABC-7"), rose("W1AW-7")]);
+    assert_eq!(routes.rose(), &[entry(rose("K2ABC-7"), &[]), entry(rose("W1AW-7"), &[])]);
     assert!(routes.remove_rose(&rose("K2ABC-7")));
-    assert_eq!(routes.rose(), &[rose("W1AW-7")]);
+    assert_eq!(routes.rose(), &[entry(rose("W1AW-7"), &[])]);
+}
+
+#[test]
+fn a_rose_route_added_again_takes_its_new_options_and_keeps_its_place() {
+    let mut routes = with_neighbors(&["K2ABC-7", "W1AW-7"]);
+    routes.add_rose(entry(rose("K2ABC-7"), &[Workaround::NoInterrupts])).unwrap();
+    routes.add_rose(entry(rose("W1AW-7"), &[])).unwrap();
+    let changed = entry(rose("K2ABC-7"), &[Workaround::MessagePerPacket]);
+    routes.add_rose(changed.clone()).unwrap();
+    assert_eq!(routes.rose(), &[changed, entry(rose("W1AW-7"), &[])]);
+}
+
+#[test]
+fn rose_routes_that_differ_only_past_the_mask_are_one() {
+    let mut routes = with_neighbors(&["K2ABC-7"]);
+    let past_the_mask =
+        RoseRoute { prefix: Address::parse_str("3100999999").unwrap(), ..rose("K2ABC-7") };
+    routes.add_rose(entry(rose("K2ABC-7"), &[])).unwrap();
+    routes.add_rose(entry(past_the_mask.clone(), &[Workaround::NoInterrupts])).unwrap();
+    assert_eq!(routes.rose(), &[entry(rose("K2ABC-7"), &[Workaround::NoInterrupts])]);
+    assert!(routes.remove_rose(&past_the_mask));
+    assert_eq!(routes.rose(), &[]);
+}
+
+#[test]
+fn the_rose_table_has_the_options_of_each_prefix() {
+    let mut routes = with_neighbors(&["K2ABC-7", "W1AW-7"]);
+    routes.add_rose(entry(rose("K2ABC-7"), &[Workaround::NoInterrupts])).unwrap();
+    routes.add_rose(entry(rose("W1AW-7"), &[Workaround::LongDataPackets])).unwrap();
+    let table = routes.rose_table();
+    assert_eq!(
+        table.workarounds_for(&Address::parse_str("3100123456").unwrap()),
+        Workarounds::NO_INTERRUPTS | Workarounds::LONG_DATA_PACKETS
+    );
 }

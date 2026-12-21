@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
+use protocol::rose::state::Workarounds;
 use strum::IntoEnumIterator;
 use urf::codec::rose::facility::{Facilities, Failed, Party};
 use urf::codec::rose::packet::{ResetCause, RestartCause};
@@ -497,8 +498,8 @@ fn switching() -> (super::Rose, Neighbor, Neighbor) {
     let l = Neighbor::linked(&mut rose, "N0L");
     let r = Neighbor::linked(&mut rose, "N0R");
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address(THERE), all, r.via);
-    rose.routes.add(address(THERE), all, l.via);
+    rose.routes.add(address(THERE), all, r.via, Workarounds::empty());
+    rose.routes.add(address(THERE), all, l.via, Workarounds::empty());
     (rose, l, r)
 }
 
@@ -738,7 +739,7 @@ fn a_call_of_ours_whose_clears_cross_leaves_its_channel_until_the_neighbor_confi
 fn a_call_on_a_channel_whose_clears_crossed_is_taken() {
     let (mut rose, l, r) = switching();
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address("2080123456"), all, l.via);
+    rose.routes.add(address("2080123456"), all, l.via, Workarounds::empty());
     r.sends(&mut rose, &on(lci(9), data(0, 0, b"73")));
     assert_eq!(r.heard(), vec![on(lci(9), invalid_for_state_p1())]);
     r.sends(&mut rose, &on(lci(9), clear_request(Cause::DteOriginated)));
@@ -1046,7 +1047,7 @@ fn a_first_restart_leaves_the_calls_that_waited_for_it() {
         r.tapped(Some(session), &Packet { lci: lci(9), body: PacketBody::ClearConfirmation }),
     );
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address(THERE), all, r.via);
+    rose.routes.add(address(THERE), all, r.via, Workarounds::empty());
 
     let (mut reader, _writer) = place_call(&mut rose);
     assert_eq!(r.heard(), vec![restart_request()], "ours, asked for the call");
@@ -1067,9 +1068,9 @@ fn switching_three() -> (super::Rose, Neighbor, Neighbor, Neighbor) {
     let m = Neighbor::linked(&mut rose, "N0M");
     rose.routes = protocol::rose::route::Routes::default();
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address(THERE), all, r.via);
-    rose.routes.add(address(THERE), all, m.via);
-    rose.routes.add(address(THERE), all, l.via);
+    rose.routes.add(address(THERE), all, r.via, Workarounds::empty());
+    rose.routes.add(address(THERE), all, m.via, Workarounds::empty());
+    rose.routes.add(address(THERE), all, l.via, Workarounds::empty());
     (rose, l, r, m)
 }
 
@@ -1316,8 +1317,8 @@ fn a_neighbor_whose_link_cannot_be_placed_is_marked_out_of_order() {
     let unlinked = super::Via { id: id("N0X"), port: crate::port::num(1) };
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
     rose.routes = protocol::rose::route::Routes::default();
-    rose.routes.add(address(THERE), all, unlinked);
-    rose.routes.add(address(THERE), all, r.via);
+    rose.routes.add(address(THERE), all, unlinked, Workarounds::empty());
+    rose.routes.add(address(THERE), all, r.via, Workarounds::empty());
     let call = call_request(lci(7), "2080123456", "N7LEM");
     l.sends(&mut rose, &call);
     assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
@@ -1334,8 +1335,8 @@ fn an_out_of_order_mark_is_reckoned_from_the_step_time() {
     let unlinked = super::Via { id: id("N0X"), port: crate::port::num(1) };
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
     rose.routes = protocol::rose::route::Routes::default();
-    rose.routes.add(address(THERE), all, unlinked);
-    rose.routes.add(address(THERE), all, r.via);
+    rose.routes.add(address(THERE), all, unlinked, Workarounds::empty());
+    rose.routes.add(address(THERE), all, r.via, Workarounds::empty());
     let marked = rose.now;
     l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
     assert!(rose.is_out_of_order(unlinked));
@@ -1755,7 +1756,7 @@ fn a_call_for_an_address_this_switch_covers_is_its_own() {
     let (mut rose, r, mgmt_rx) = user_port_switch();
     rose.coverage = vec![address("2043651009")];
     let all = protocol::rose::route::Mask::new(4).expect("a mask");
-    rose.routes.add(address("2043000000"), all, r.via);
+    rose.routes.add(address("2043000000"), all, r.via, Workarounds::empty());
     r.sends(&mut rose, &call_for_a_user(THERE, "2043651009"));
     settle(&mut rose);
     assert_eq!(r.heard(), vec![], "not switched back");
@@ -1787,7 +1788,7 @@ fn a_call_from_this_node_to_its_own_address_is_put_through_to_the_user_on_the_us
         let (mut rose, r, mgmt_rx) = user_port_switch();
         rose.coverage = vec![address(covered)];
         let all = protocol::rose::route::Mask::new(4).expect("a mask");
-        rose.routes.add(address("2043000000"), all, r.via);
+        rose.routes.add(address("2043000000"), all, r.via, Workarounds::empty());
         let mut caller = connected_here(&mut rose, to);
         let (key, origin, link) = link_to_the_user(&mgmt_rx);
         assert_eq!((key.remote, key.local), (id("W1AW"), id("VK2DOT")));
@@ -2086,7 +2087,7 @@ fn a_call_waiting_on_its_neighbors_link_is_told_when_the_link_comes_up() {
     let (mut rose, _r, _mgmt_rx) = user_port_switch();
     let via = super::Via { id: id("N0L"), port: crate::port::num(1) };
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address(THERE), all, via);
+    rose.routes.add(address(THERE), all, via, Workarounds::empty());
     let (mut reader, _writer) = place_call(&mut rose);
     assert_eq!(told(&mut reader), vec![]);
     rose.link_up(via);
@@ -2637,7 +2638,7 @@ fn over_vhf() -> (super::Rose, Neighbor) {
 fn over_vhf_not_yet_reported() -> (super::Rose, Neighbor) {
     let (mut rose, r, _mgmt_rx) = user_port_switch();
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address(THERE), all, r.via);
+    rose.routes.add(address(THERE), all, r.via, Workarounds::empty());
     (rose, r)
 }
 
@@ -2740,7 +2741,12 @@ fn routes_through(
     let mut routes = protocol::rose::route::Routes::default();
     let mask = protocol::rose::route::Mask::new(4).expect("a mask");
     for &neighbor in neighbors {
-        routes.add(Address::parse_str("5050000000").expect("an address"), mask, neighbor);
+        routes.add(
+            Address::parse_str("5050000000").expect("an address"),
+            mask,
+            neighbor,
+            Workarounds::empty(),
+        );
     }
     routes
 }
@@ -2892,8 +2898,8 @@ fn switching_through_n0r_with(options: NeighborOptions) -> (super::Rose, Neighbo
     let l = Neighbor::linked(&mut rose, "N0L");
     let r = Neighbor::linked(&mut rose, "N0R");
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address(THERE), all, r.via);
-    rose.routes.add(address(THERE), all, l.via);
+    rose.routes.add(address(THERE), all, r.via, Workarounds::empty());
+    rose.routes.add(address(THERE), all, l.via, Workarounds::empty());
     (rose, l, r)
 }
 
@@ -2991,7 +2997,7 @@ fn switching_between_with(options: &NeighborOptions) -> (super::Rose, Neighbor, 
     let l = Neighbor::linked(&mut rose, "N0L");
     let r = Neighbor::linked(&mut rose, "N0R");
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address(THERE), all, r.via);
+    rose.routes.add(address(THERE), all, r.via, Workarounds::empty());
     (rose, l, r)
 }
 

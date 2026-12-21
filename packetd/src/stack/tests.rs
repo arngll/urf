@@ -218,13 +218,14 @@ fn link_placed_by_rose(station: &Station) -> Option<station::Id> {
     }
 }
 
-fn route_through(neighbor: &str) -> RoseRoute {
-    RoseRoute {
+fn route_through(neighbor: &str) -> RoseRouteEntry {
+    let route = RoseRoute {
         prefix: urf::types::rose::Address::parse_str("5050000000").expect("an address"),
         mask: protocol::rose::route::Mask::new(4).expect("a mask"),
         neighbor: id(neighbor),
         port: VHF,
-    }
+    };
+    RoseRouteEntry { route, options: BTreeSet::new() }
 }
 
 #[test]

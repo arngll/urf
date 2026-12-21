@@ -102,7 +102,8 @@ async fn a_neighbor_a_rose_route_names_is_not_removed() {
         neighbor: id("W1AW"),
         port: VHF,
     };
-    station.stack.add_rose(route.clone()).unwrap();
+    let entry = crate::identity::RoseRouteEntry { route: route.clone(), options: BTreeSet::new() };
+    station.stack.add_rose(entry).unwrap();
     let refused = station.removes_neighbor(&client, "W1AW").await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::NeighborInUse);
     station.stack.remove_rose(&route).unwrap();

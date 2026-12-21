@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
 use protocol::netrom::inp3::TargetTime;
 use urf::codec::netrom::nodes::{Nodes, NodesEntry};
 use urf::types::netrom::routing::{Destination, Obsolescence, Word};
@@ -89,6 +91,27 @@ async fn rose_routes_go_through_configured_neighbors_and_are_kept_in_the_order_a
     assert_eq!(station.routes(&client).await.rose, [second]);
     let refused = station.removes_route(&client, RouteRemove::Rose(first.route)).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::RouteNotFound);
+}
+
+#[tokio::test]
+async fn a_rose_route_added_again_is_listed_once_with_its_new_options_and_removed_whatever_they_are()
+ {
+    let station = station_with(false, true);
+    let client = station.registered().await;
+    for neighbor in ["W1AW", "K1ABC"] {
+        station.adds_neighbor(&client, direct(neighbor)).await.unwrap();
+    }
+    let plain = rose_route("3100000000", 4, "W1AW");
+    let alternate = rose_route("3100000000", 4, "K1ABC");
+    let options =
+        BTreeSet::from([rose::Workaround::LongDataPackets, rose::Workaround::MessagePerPacket]);
+    let optioned = rose::RouteEntry { options, ..plain.clone() };
+    for route in [&plain, &alternate, &optioned] {
+        station.adds_route(&client, route).await.unwrap();
+    }
+    assert_eq!(station.routes(&client).await.rose, [optioned, alternate.clone()]);
+    station.removes_route(&client, RouteRemove::Rose(plain.route)).await.unwrap();
+    assert_eq!(station.routes(&client).await.rose, [alternate]);
 }
 
 #[tokio::test]

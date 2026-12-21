@@ -390,6 +390,7 @@ fn rose_setup(
                 x121(to),
                 protocol::rose::route::Mask::new(10).expect("a mask"),
                 via(neighbor),
+                protocol::rose::state::Workarounds::empty(),
             );
         }
     }
