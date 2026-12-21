@@ -54,7 +54,9 @@ struct Recorded {
     groups_set: Vec<v1::SetGroupsRequest>,
     ports: Option<Vec<Port>>,
     rose_circuits_as: Option<crate::wire::rose::Established>,
+    rose_clear: Option<v1::rose::Cleared>,
     rose_connects: Vec<v1::rose::ConnectRequest>,
+    identity: Option<v1::Identity>,
     netrom_circuits_as: Option<netrom::Established>,
     netrom_connects: Vec<v1::netrom::ConnectRequest>,
     answers: Vec<v1::AnswerRequest>,
@@ -95,12 +97,14 @@ enum Waiting {
 enum Held {
     Ax25(ToClient<v1::ax25::ConnectEvent>),
     Netrom(ToClient<v1::netrom::ConnectEvent>),
+    Rose(ToClient<v1::rose::ConnectEvent>),
 }
 
 #[derive(Clone, Copy)]
 enum Setting {
     Ax25(v1::ax25::Option),
     Netrom(v1::netrom::Option),
+    Rose(v1::rose::Option),
 }
 
 fn rose_event(event: v1::rose::attach_event::Event) -> Result<v1::rose::AttachEvent, Status> {
@@ -123,7 +127,21 @@ fn netrom_asked(request: v1::netrom::AttachRequest) -> Asked {
         })) => Asked::Set(Setting::Netrom(option)),
         Some(v1::netrom::attach_request::Message::Control(v1::netrom::Control {
             request: Some(v1::netrom::control::Request::Disconnect(_)),
-        })) => Asked::Disconnect,
+        })) => Asked::Disconnect(None),
+        _ => Asked::Other,
+    }
+}
+
+fn rose_asked(request: v1::rose::AttachRequest) -> Asked {
+    match request.message {
+        Some(v1::rose::attach_request::Message::Data(data)) => Asked::Data(data),
+        Some(v1::rose::attach_request::Message::Qualified(data)) => Asked::Qualified(data),
+        Some(v1::rose::attach_request::Message::Control(v1::rose::Control {
+            request: Some(v1::rose::control::Request::SetOption(option)),
+        })) => Asked::Set(Setting::Rose(option)),
+        Some(v1::rose::attach_request::Message::Control(v1::rose::Control {
+            request: Some(v1::rose::control::Request::Disconnect(disconnect)),
+        })) => Asked::Disconnect(disconnect.clear),
         _ => Asked::Other,
     }
 }
@@ -170,9 +188,21 @@ impl Carriage {
                 let response = v1::netrom::ControlResponse { response: Some(response) };
                 let _ = to.send(netrom_event(v1::netrom::attach_event::Event::Response(response)));
             }
-            (Self::Rose(_), _)
-            | (Self::Ax25(_), Setting::Netrom(_))
-            | (Self::Netrom(_), Setting::Ax25(_)) => {}
+            (Self::Rose(to), Setting::Rose(option)) => {
+                let response = v1::rose::control_response::Response::Option(option);
+                let response = v1::rose::ControlResponse { response: Some(response) };
+                let _ = to.send(rose_event(v1::rose::attach_event::Event::Response(response)));
+            }
+            (Self::Ax25(_), Setting::Netrom(_) | Setting::Rose(_))
+            | (Self::Netrom(_), Setting::Ax25(_) | Setting::Rose(_))
+            | (Self::Rose(_), Setting::Ax25(_) | Setting::Netrom(_)) => {}
+        }
+    }
+
+    fn reset(&self, cause: crate::wire::rose::Cause) {
+        if let Self::Rose(to) = self {
+            let reset = v1::rose::Reset { cause: Some(cause.into()) };
+            let _ = to.send(rose_event(v1::rose::attach_event::Event::Reset(reset)));
         }
     }
 
@@ -197,8 +227,9 @@ impl Carriage {
 
 enum Asked {
     Data(Bytes),
+    Qualified(Bytes),
     Set(Setting),
-    Disconnect,
+    Disconnect(Option<v1::rose::Clear>),
     Other,
 }
 
@@ -207,8 +238,10 @@ struct Line {
     to_client: Option<Carriage>,
     stream: Option<Waiting>,
     written: Vec<Bytes>,
+    qualified: Vec<Bytes>,
     options: Vec<Setting>,
     disconnects: usize,
+    clears: Vec<Option<v1::rose::Clear>>,
 }
 
 fn attach_event(event: v1::ax25::attach_event::Event) -> Result<v1::ax25::AttachEvent, Status> {
@@ -268,14 +301,17 @@ impl Recorded {
             to_client: Some(to_client),
             stream: Some(stream),
             written: Vec::new(),
+            qualified: Vec::new(),
             options: Vec::new(),
             disconnects: 0,
+            clears: Vec::new(),
         });
         descriptor
     }
 
     fn rose_line(&mut self) -> Result<v1::rose::Connected, v1::rose::Failed> {
-        let refused = || v1::rose::Failed { cause: Some(v1::rose::failed::Cause::Rose(cleared())) };
+        let clear = self.rose_clear.clone().unwrap_or_else(cleared);
+        let refused = || v1::rose::Failed { cause: Some(v1::rose::failed::Cause::Rose(clear)) };
         let established = self.rose_circuits_as.clone().ok_or_else(refused)?;
         let (to_client, stream) = mpsc::unbounded_channel();
         let descriptor = self.open(Carriage::Rose(to_client), Waiting::Rose(stream));
@@ -493,7 +529,7 @@ impl Recorder {
             .into_iter()
             .filter_map(|setting| match setting {
                 Setting::Ax25(option) => Some(option),
-                Setting::Netrom(_) => None,
+                Setting::Netrom(_) | Setting::Rose(_) => None,
             })
             .collect()
     }
@@ -503,9 +539,44 @@ impl Recorder {
             .into_iter()
             .filter_map(|setting| match setting {
                 Setting::Netrom(option) => Some(option),
-                Setting::Ax25(_) => None,
+                Setting::Ax25(_) | Setting::Rose(_) => None,
             })
             .collect()
+    }
+
+    pub fn rose_options(&self, circuit: usize) -> Vec<v1::rose::Option> {
+        self.set_on(circuit)
+            .into_iter()
+            .filter_map(|setting| match setting {
+                Setting::Rose(option) => Some(option),
+                Setting::Ax25(_) | Setting::Netrom(_) => None,
+            })
+            .collect()
+    }
+
+    pub fn qualified(&self, circuit: usize) -> Vec<Bytes> {
+        self.recorded().lines.get(circuit).map(|line| line.qualified.clone()).unwrap_or_default()
+    }
+
+    pub fn clears(&self, circuit: usize) -> Vec<Option<v1::rose::Clear>> {
+        self.recorded().lines.get(circuit).map(|line| line.clears.clone()).unwrap_or_default()
+    }
+
+    pub fn resets_rose(&self, circuit: usize, cause: crate::wire::rose::Cause) {
+        let recorded = self.recorded();
+        if let Some(to_client) =
+            recorded.lines.get(circuit).and_then(|line| line.to_client.as_ref())
+        {
+            to_client.reset(cause);
+        }
+    }
+
+    pub fn rose_clears_with(&self, cleared: crate::wire::rose::Cleared) {
+        self.recorded().rose_clear = Some(cleared.into());
+    }
+
+    pub fn identity_as(&self, identity: crate::wire::station::Identity) {
+        self.recorded().identity = Some(identity.into());
     }
 
     fn set_on(&self, circuit: usize) -> Vec<Setting> {
@@ -656,14 +727,16 @@ impl Recorder {
         let Some(line) = recorded.line_at(descriptor) else { return };
         match asked {
             Asked::Data(data) => line.written.push(data),
+            Asked::Qualified(data) => line.qualified.push(data),
             Asked::Set(option) => {
                 line.options.push(option);
                 if let Some(to_client) = &line.to_client {
                     to_client.set(option);
                 }
             }
-            Asked::Disconnect => {
+            Asked::Disconnect(clear) => {
                 line.disconnects += 1;
+                line.clears.push(clear);
                 if let Some(to_client) = line.to_client.take() {
                     to_client.closed();
                 }
@@ -870,6 +943,13 @@ impl Double {
         Ok(Response::new(self.recorder("circuit_stat")?.circuit_stat(asked)?))
     }
 
+    fn configured(&self) -> Result<Response<v1::ConfigurationReply>, Status> {
+        let identity =
+            self.recording.as_ref().and_then(|recorder| recorder.recorded().identity.clone());
+        let Some(identity) = identity else { return Err(self.refuses("configuration")) };
+        Ok(Response::new(v1::ConfigurationReply { generation: 1, identity: Some(identity) }))
+    }
+
     pub fn recording() -> (Self, Recorder) {
         let recorder = Recorder::default();
         (Self { called: None, recording: Some(recorder.clone()) }, recorder)
@@ -994,7 +1074,7 @@ impl Station for Double {
         &self,
         _: Request<v1::ConfigurationRequest>,
     ) -> Result<Response<v1::ConfigurationReply>, Status> {
-        Err(self.refuses("configuration"))
+        self.configured()
     }
 
     async fn neighbor_add(
@@ -1126,7 +1206,7 @@ impl v1::ax25::ax25_server::Ax25 for Double {
                 })) => Asked::Set(Setting::Ax25(option)),
                 Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
                     request: Some(v1::ax25::control::Request::Disconnect(_)),
-                })) => Asked::Disconnect,
+                })) => Asked::Disconnect(None),
                 _ => Asked::Other,
             }
         });
@@ -1164,12 +1244,19 @@ impl v1::rose::rose_server::Rose for Double {
             dialed: Some(v1::rose::Dialed { descriptor: recorded.descriptor(b'd') }),
             number: recorded.number(),
         };
+        let dialing = v1::rose::connect_event::Event::Dialing(dialing);
+        if recorded.holds_calls {
+            let (held, events) = mpsc::unbounded_channel();
+            let _ = held.send(Ok(v1::rose::ConnectEvent { event: Some(dialing) }));
+            recorded.held_calls.push(Held::Rose(held));
+            return Ok(Response::new(Box::pin(UnboundedReceiverStream::new(events))));
+        }
         let outcome = match recorded.rose_line() {
             Ok(connected) => v1::rose::connect_event::Event::Connected(connected),
             Err(failed) => v1::rose::connect_event::Event::Failed(failed),
         };
-        let events = [v1::rose::connect_event::Event::Dialing(dialing), outcome]
-            .map(|event| Ok(v1::rose::ConnectEvent { event: Some(event) }));
+        let events =
+            [dialing, outcome].map(|event| Ok(v1::rose::ConnectEvent { event: Some(event) }));
         Ok(Response::new(Box::pin(tokio_stream::iter(events))))
     }
 
@@ -1189,15 +1276,7 @@ impl v1::rose::rose_server::Rose for Double {
         let Some(Waiting::Rose(stream)) = recorder.waiting(&descriptor) else {
             return Err(Status::not_found("no such circuit"));
         };
-        recorder.carry(from_client, descriptor, |request: v1::rose::AttachRequest| {
-            match request.message {
-                Some(v1::rose::attach_request::Message::Data(data)) => Asked::Data(data),
-                Some(v1::rose::attach_request::Message::Control(v1::rose::Control {
-                    request: Some(v1::rose::control::Request::Disconnect(_)),
-                })) => Asked::Disconnect,
-                _ => Asked::Other,
-            }
-        });
+        recorder.carry(from_client, descriptor, rose_asked);
         Ok(Response::new(Box::pin(UnboundedReceiverStream::new(stream))))
     }
 }
@@ -1288,6 +1367,13 @@ impl Held {
                     Err(failed) => v1::netrom::connect_event::Event::Failed(failed),
                 };
                 let _ = held.send(Ok(v1::netrom::ConnectEvent { event: Some(outcome) }));
+            }
+            Self::Rose(held) => {
+                let outcome = match recorded.rose_line() {
+                    Ok(connected) => v1::rose::connect_event::Event::Connected(connected),
+                    Err(failed) => v1::rose::connect_event::Event::Failed(failed),
+                };
+                let _ = held.send(Ok(v1::rose::ConnectEvent { event: Some(outcome) }));
             }
         }
     }
