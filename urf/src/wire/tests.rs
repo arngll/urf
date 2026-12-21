@@ -384,6 +384,14 @@ fn a_rose_name_lists_an_identifier_once() {
 }
 
 #[test]
+fn resend_after_reset_is_named_and_carried_as_its_own_option() {
+    assert_eq!(Workaround::ResendAfterReset.to_string(), "resend-after-reset");
+    assert_eq!("resend-after-reset".parse(), Ok(Workaround::ResendAfterReset));
+    assert_eq!(i32::from(Workaround::ResendAfterReset), 6);
+    assert_eq!(i32::from(v1::Workaround::ResendAfterReset), 6);
+}
+
+#[test]
 fn a_neighbor_lists_each_option_packetd_has_once() {
     let neighbor = |options| v1::Neighbor {
         port: "vhf".into(),

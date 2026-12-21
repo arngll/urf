@@ -316,7 +316,7 @@ fn a_goodbye_waits_for_the_window_to_hand_over_what_it_holds() {
 /// acknowledged.
 #[test]
 fn a_goodbye_during_a_reset_waits_for_what_the_session_wrote() {
-    let (mut a, _b) = connected();
+    let (mut a, _b) = connected_with(resending());
     let _ = a.send(Bytes::from_static(b"one"), false);
     let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
@@ -520,7 +520,7 @@ fn a_frame_out_of_turn_is_not_taken_and_a_bad_nr_resets_the_call() {
 /// A reset sends again, from zero, what went and was not acknowledged.
 #[test]
 fn a_reset_sends_again_from_zero_what_was_not_acknowledged() {
-    let (mut a, _b) = connected();
+    let (mut a, _b) = connected_with(resending());
     let _ = a.send(Bytes::from_static(b"one"), false);
     let _ = a.send(Bytes::from_static(b"two"), false);
     let acked = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } });
@@ -554,8 +554,7 @@ fn a_reset_sends_again_from_zero_what_was_not_acknowledged() {
 /// what was sent and not acknowledged goes again at once, from zero.
 #[test]
 fn the_far_ends_reset_sends_again_from_zero_what_was_not_acknowledged() {
-    let (mut a, _b) =
-        connected_with(Params { idle: Some(Duration::from_secs(60)), ..Params::default() });
+    let (mut a, _b) = connected_with(Params { idle: Some(Duration::from_secs(60)), ..resending() });
     let _ = a.send(Bytes::from_static(b"one"), false);
     let _ = a.send(Bytes::from_static(b"two"), false);
     let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } });
@@ -599,7 +598,7 @@ fn the_far_ends_reset_sends_again_from_zero_what_was_not_acknowledged() {
 /// transit, and the requeue trades that loss for a repeat.
 #[test]
 fn a_reset_repeats_what_the_far_end_took_and_had_not_acknowledged() {
-    let (mut a, mut b) = connected();
+    let (mut a, mut b) = connected_with(resending());
     let sent = a.send(Bytes::from_static(b"one"), false);
     let taken = deliver(&sent, &mut b);
     assert_eq!(
@@ -1377,7 +1376,7 @@ fn data_out_of_sequence_while_the_session_has_no_room_is_answered_rnr() {
 
 #[test]
 fn a_piece_lost_on_the_way_is_sent_again_and_every_piece_arrives_once_in_order() {
-    let (mut a, mut b) = connected();
+    let (mut a, mut b) = connected_with(resending());
     let pieces: [&'static [u8]; 6] = [b"d0", b"d1", b"d2", b"d3", b"d4", b"d5"];
     let mut sent = Effects::default();
     for piece in pieces {
@@ -1922,4 +1921,119 @@ fn a_packet_that_cannot_be_read_during_a_reset_of_ours_is_discarded() {
     assert_eq!(a.on_unreadable(Unreadable::Unidentifiable), Effects::default());
     assert_eq!(a.on_unreadable(Unreadable::DeliveryConfirmation), Effects::default());
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
+}
+
+fn resending() -> Params {
+    Params { resend_after_reset: true, ..Params::default() }
+}
+
+fn data_of_bytes(ns: u8, more: bool, data: &'static [u8]) -> Packet {
+    Packet {
+        lci: lci(1),
+        body: PacketBody::Data {
+            ns: seq(ns),
+            nr: seq(0),
+            q: false,
+            more,
+            data: Bytes::from_static(data),
+        },
+    }
+}
+
+fn far_end_reset(cause: ResetCause, diagnostic: u8) -> Packet {
+    Packet { lci: lci(1), body: PacketBody::ResetRequest { cause, diagnostic } }
+}
+
+#[test]
+fn the_far_ends_reset_discards_what_was_sent_and_not_acknowledged() {
+    let (mut a, _b) = connected();
+    let _ = a.send(Bytes::from_static(b"one"), false);
+    let _ = a.send(Bytes::from_static(b"two"), false);
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } });
+    let reset = a.on_packet(&far_end_reset(ResetCause::DteOriginated, 0));
+    assert_eq!(reset.transmit, vec![Packet { lci: lci(1), body: PacketBody::ResetConfirmation }]);
+    assert_eq!(
+        reset.indications,
+        vec![Indication::Reset { cause: ResetCause::DteOriginated, diagnostic: 0 }]
+    );
+    assert_eq!(a.outstanding(), 0);
+    let next = a.send(Bytes::from_static(b"three"), false);
+    assert_eq!(next.transmit, vec![data_of_bytes(0, false, b"three")]);
+    assert_eq!(next.transmit[0].encode(), [0x10, 0x01, 0x00, b't', b'h', b'r', b'e', b'e']);
+}
+
+#[test]
+fn a_reset_of_ours_discards_what_was_sent_and_not_acknowledged() {
+    let (mut a, _b) = connected();
+    let _ = a.send(Bytes::from_static(b"one"), false);
+    let _ = a.send(Bytes::from_static(b"two"), false);
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } });
+    let resetting = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
+    assert_eq!(resetting.indications, vec![INVALID_PR]);
+    let confirmed = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ResetConfirmation });
+    assert_eq!(confirmed.transmit, vec![]);
+    assert_eq!(a.outstanding(), 0);
+    assert_eq!(a.state(), State::DataTransfer);
+}
+
+#[test]
+fn a_reset_discards_the_rest_of_a_message_whose_first_piece_it_discarded() {
+    let params = Params {
+        window: Window::new(1).unwrap(),
+        paclen: NonZeroUsize::new(4).unwrap(),
+        ..Params::default()
+    };
+    let (mut a, _b) = connected_with(params);
+    let first = a.send(Bytes::from_static(b"abcdefghij"), false);
+    assert_eq!(first.transmit, vec![data_of_bytes(0, true, b"abcd")]);
+    let _ = a.send(Bytes::from_static(b"xy"), false);
+    let reset = a.on_packet(&far_end_reset(ResetCause::DteOriginated, 0));
+    assert_eq!(
+        reset.transmit,
+        vec![
+            Packet { lci: lci(1), body: PacketBody::ResetConfirmation },
+            data_of_bytes(0, false, b"xy"),
+        ]
+    );
+}
+
+fn with_resend_a_far_end_reset_for_diagnostic_sends_nothing_again(diagnostic: u8) {
+    let (mut a, _b) = connected_with(resending());
+    let _ = a.send(Bytes::from_static(b"one"), false);
+    let reset = a.on_packet(&far_end_reset(ResetCause::LocalProcedure, diagnostic));
+    assert_eq!(reset.transmit, vec![Packet { lci: lci(1), body: PacketBody::ResetConfirmation }]);
+    assert_eq!(
+        reset.indications,
+        vec![Indication::Reset { cause: ResetCause::LocalProcedure, diagnostic }]
+    );
+    assert_eq!(a.outstanding(), 0);
+}
+
+#[test]
+fn with_resend_after_reset_a_far_end_reset_for_a_packet_too_long_sends_nothing_again() {
+    with_resend_a_far_end_reset_for_diagnostic_sends_nothing_again(39);
+}
+
+#[test]
+fn with_resend_after_reset_a_far_end_reset_for_a_packet_too_short_sends_nothing_again() {
+    with_resend_a_far_end_reset_for_diagnostic_sends_nothing_again(38);
+}
+
+#[test]
+fn with_resend_after_reset_a_far_end_reset_for_an_unidentifiable_packet_sends_nothing_again() {
+    with_resend_a_far_end_reset_for_diagnostic_sends_nothing_again(33);
+}
+
+#[test]
+fn with_resend_after_reset_a_far_end_reset_for_another_reason_sends_again_from_zero() {
+    let (mut a, _b) = connected_with(resending());
+    let _ = a.send(Bytes::from_static(b"one"), false);
+    let reset = a.on_packet(&far_end_reset(ResetCause::LocalProcedure, 1));
+    assert_eq!(
+        reset.transmit,
+        vec![
+            Packet { lci: lci(1), body: PacketBody::ResetConfirmation },
+            data_of_bytes(0, false, b"one"),
+        ]
+    );
 }

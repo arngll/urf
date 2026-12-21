@@ -263,6 +263,7 @@ fn a_port_takes_260_octets_only_on_a_link_to_a_neighbor_with_long_info_fields() 
         Workaround::LongDataPackets,
         Workaround::MessagePerPacket,
         Workaround::NoInterrupts,
+        Workaround::ResendAfterReset,
     ];
     station.stack.add_neighbor(vk2aaa_with(&others)).unwrap();
     assert_eq!(mac.least_receive_limit(id("VK2AAA")), 256);

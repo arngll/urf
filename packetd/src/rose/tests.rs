@@ -2907,6 +2907,7 @@ fn a_call_through_a_neighbor_with_other_options_is_reset_for_a_longer_data_packe
         Workaround::SegmentUnnegotiated,
         Workaround::MessagePerPacket,
         Workaround::NoInterrupts,
+        Workaround::ResendAfterReset,
     ];
     let (mut rose, _l, r) = switching_through_n0r_with(&others);
     let (mut reader, _writer) = place_call(&mut rose);
@@ -3186,4 +3187,29 @@ fn a_call_held_and_answered_through_a_neighbor_with_message_per_packet_sends_one
     };
     assert_eq!((data, more), (message, false));
     neighbored.stop();
+}
+
+fn reset_by_r_after_one_message(options: &[Workaround]) -> Vec<Vec<u8>> {
+    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(options);
+    writes(&mut rose, &r, bytes::Bytes::from_static(b"one"));
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x00, b'o', b'n', b'e']]);
+    r.sends(
+        &mut rose,
+        &on(lci(1), PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 }),
+    );
+    assert_eq!(told(&mut reader), vec![reset_told(0, 0x00)]);
+    r.heard_octets()
+}
+
+#[test]
+fn a_call_reset_by_its_neighbor_sends_nothing_again() {
+    assert_eq!(reset_by_r_after_one_message(&[]), vec![vec![0x10, 0x01, 0x1F]]);
+}
+
+#[test]
+fn a_call_through_a_neighbor_with_resend_after_reset_sends_what_was_unacknowledged_again() {
+    assert_eq!(
+        reset_by_r_after_one_message(&[Workaround::ResendAfterReset]),
+        vec![vec![0x10, 0x01, 0x1F], vec![0x10, 0x01, 0x00, b'o', b'n', b'e']]
+    );
 }
