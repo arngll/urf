@@ -24,7 +24,6 @@ pub(crate) mod ax25;
 mod handle;
 pub(crate) mod netrom;
 pub(crate) mod packet;
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod rose;
 mod seqpacket;
 mod table;
@@ -51,6 +50,7 @@ pub(crate) struct Host {
     pub(crate) users: Arc<[User]>,
     pub(crate) names: names::Handle<calls::Ax25>,
     pub(crate) netrom: names::Handle<calls::Netrom>,
+    pub(crate) rose: names::Handle<calls::Rose>,
     pub(crate) packetd: watch::Receiver<Option<urf::packet::Handle>>,
     pub(crate) charge: Charge,
 }
@@ -140,7 +140,6 @@ pub(crate) struct Place<P: names::Protocol> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) enum Decision<S: State> {
     Reply(Reply),
     Hold(S::Hold),
@@ -177,7 +176,6 @@ pub(crate) enum Owed {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) enum Written<Q> {
     Send(Bytes),
     Qualified(Q),
@@ -185,7 +183,6 @@ pub(crate) enum Written<Q> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) enum Ringing<T> {
     No,
     Held,
@@ -202,7 +199,7 @@ pub(crate) enum Reading {
 pub(crate) enum Socket {
     Ax25(Ax25),
     Netrom(netrom::Seqpacket),
-    Rose,
+    Rose(rose::Seqpacket),
     Packet(packet::Packet),
 }
 
@@ -231,7 +228,9 @@ impl Socket {
             Owner::Ours { family: Family::Netrom, kind } => {
                 sequenced(kind, protocol, Socket::Netrom(netrom::Seqpacket::new()))
             }
-            Owner::Ours { family: Family::Rose, kind } => sequenced(kind, protocol, Socket::Rose),
+            Owner::Ours { family: Family::Rose, kind } => {
+                sequenced(kind, protocol, Socket::Rose(rose::Seqpacket::new()))
+            }
             Owner::Ours { family: Family::Packet, kind } => packet(kind, protocol),
         }
     }
@@ -240,14 +239,14 @@ impl Socket {
         match self {
             Self::Ax25(_) => Family::Ax25,
             Self::Netrom(_) => Family::Netrom,
-            Self::Rose => Family::Rose,
+            Self::Rose(_) => Family::Rose,
             Self::Packet(_) => Family::Packet,
         }
     }
 
     pub(crate) fn kind(&self) -> Kind {
         match self {
-            Self::Ax25(Ax25::Seqpacket(_)) | Self::Netrom(_) | Self::Rose => Kind::Seqpacket,
+            Self::Ax25(Ax25::Seqpacket(_)) | Self::Netrom(_) | Self::Rose(_) => Kind::Seqpacket,
             Self::Ax25(Ax25::Datagram(datagram)) => datagram.kind().into(),
             Self::Packet(packet) => packet.kind().into(),
         }
@@ -298,6 +297,7 @@ fn packet(kind: Option<Kind>, protocol: i32) -> Result<Socket, Errno> {
     Ok(Socket::Packet(packet::Packet::new(kind, frames)))
 }
 
+#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn answer(call: &Call) -> Reply {
     match call {
         Call::Bind { .. }

@@ -75,8 +75,9 @@ async fn run(
         .context("measuring what a socket pair charges for a message")?;
     let names = names::Handle::start(packetd.clone());
     let netrom = names::Handle::start(packetd.clone());
-    let host =
-        Host { interfaces, users: users.into(), names, netrom, packetd: packetd.clone(), charge };
+    let rose = names::Handle::start(packetd.clone());
+    let users = users.into();
+    let host = Host { interfaces, users, names, netrom, rose, packetd: packetd.clone(), charge };
     let table = serve::start(socket, host, packetd).with_context(|| format!("serving {shown}"))?;
     tracing::info!("lsockemud up: serving {shown} through {daemon}");
     signals.received().await;

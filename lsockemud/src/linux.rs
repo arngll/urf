@@ -18,7 +18,6 @@ pub(crate) mod frame;
 pub(crate) mod netrom;
 pub(crate) mod packet;
 pub(crate) mod proc;
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod rose;
 
 const NAME_SIZE: usize = libc::IFNAMSIZ;

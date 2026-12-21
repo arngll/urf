@@ -644,7 +644,8 @@ refuses it.
 ### ROSE
 
 A ROSE socket is `SOCK_SEQPACKET` with protocol 0, the only kind the
-kernel made.  Its address is an X.121 address and a callsign, with
+kernel made, and `socket()` refuses any other type or protocol with
+`ESOCKTNOSUPPORT`, as the kernel did.  Its address is an X.121 address and a callsign, with
 digipeaters, in `sockaddr_rose` or `full_sockaddr_rose`.
 
 | The program | lsockemud |

@@ -170,8 +170,8 @@ fn rejected(number: u8, clear: Option<v1::rose::Clear>) -> v1::RejectRequest {
     }
 }
 
-fn clear(cause: u32, diagnostic: u32) -> Option<v1::rose::Clear> {
-    Some(v1::rose::Clear { cause, diagnostic })
+fn clear(cause: u32, diagnostic: u32) -> v1::rose::Clear {
+    v1::rose::Clear { cause, diagnostic }
 }
 
 fn associated() -> Vec<User> {
@@ -397,12 +397,12 @@ async fn the_programs_close_clears_the_circuit_with_cause_0_unless_siocrsscause_
     send(&socket, b"last\r", None);
     forgotten(&mut live, socket).await;
     assert_eq!(recorder.written(0), [&b"last\r"[..]]);
-    assert_eq!(recorder.clears(0), vec![clear(0, 0)]);
+    assert_eq!(recorder.clears(0), vec![Some(clear(0, 0))]);
     let socket = lsockemud.bound_to_rose0().await;
     assert_eq!(lsockemud.call(&socket, connect(to_far())).await, done(&[]));
     assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSSCAUSE, &[0x09, 0x30])).await, done(&[]));
     forgotten(&mut live, socket).await;
-    assert_eq!(recorder.clears(1), vec![clear(0x09, 0x30)]);
+    assert_eq!(recorder.clears(1), vec![Some(clear(0x09, 0x30))]);
 }
 
 #[tokio::test]
@@ -473,7 +473,7 @@ async fn a_deferred_socket_closed_unanswered_rejects_the_call_with_the_cause_sio
     let mut live = lsockemud.table.live();
     forgotten(&mut live, accepted).await;
     let rejects = until(|| Some(recorder.rejects()).filter(|rejects| !rejects.is_empty())).await;
-    assert_eq!(rejects, vec![rejected(3, clear(0x01, 0x02))]);
+    assert_eq!(rejects, vec![rejected(3, Some(clear(0x01, 0x02)))]);
     assert_eq!(recorder.answers(), Vec::new());
 }
 

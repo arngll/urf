@@ -5,8 +5,8 @@ use rustix::process::Uid;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use super::{Ax25, Host, Socket, State, Table, answer, ax25, netrom};
-use crate::pair::{Cookie, End, Received};
+use super::{Ax25, Host, Socket, State, Table, ax25, netrom, rose};
+use crate::pair::{Cookie, End};
 use crate::{circuit, datagram, monitor};
 
 const QUEUE: usize = 8;
@@ -31,6 +31,7 @@ pub(crate) struct Asking {
 pub(crate) enum Accepted {
     Ax25(circuit::Accepted<ax25::Seqpacket>),
     Netrom(circuit::Accepted<netrom::Seqpacket>),
+    Rose(circuit::Accepted<rose::Seqpacket>),
 }
 
 impl Accepted {
@@ -38,6 +39,7 @@ impl Accepted {
         match self {
             Self::Ax25(_) => Family::Ax25,
             Self::Netrom(_) => Family::Netrom,
+            Self::Rose(_) => Family::Rose,
         }
     }
 }
@@ -51,6 +53,12 @@ impl From<circuit::Accepted<ax25::Seqpacket>> for Accepted {
 impl From<circuit::Accepted<netrom::Seqpacket>> for Accepted {
     fn from(accepted: circuit::Accepted<netrom::Seqpacket>) -> Self {
         Self::Netrom(accepted)
+    }
+}
+
+impl From<circuit::Accepted<rose::Seqpacket>> for Accepted {
+    fn from(accepted: circuit::Accepted<rose::Seqpacket>) -> Self {
+        Self::Rose(accepted)
     }
 }
 
@@ -87,6 +95,11 @@ impl Handle {
             }
             Accepted::Netrom(accepted) => {
                 let names = host.netrom.clone();
+                let socket = circuit::Socket::accepted(cookie, accepted, names, end, host, table);
+                running.spawn(answered(cookie, socket, commands));
+            }
+            Accepted::Rose(accepted) => {
+                let names = host.rose.clone();
                 let socket = circuit::Socket::accepted(cookie, accepted, names, end, host, table);
                 running.spawn(answered(cookie, socket, commands));
             }
@@ -133,34 +146,14 @@ async fn run(
             let names = host.netrom.clone();
             circuit::Socket::new(cookie, state, names, end, host, table).run(commands).await;
         }
-        Socket::Packet(state) => monitor::Socket::new(cookie, state, end, host).run(commands).await,
-        Socket::Rose => {
-            unsupported(cookie, end, commands).await;
+        Socket::Rose(state) => {
+            let names = host.rose.clone();
+            circuit::Socket::new(cookie, state, names, end, host, table).run(commands).await;
         }
+        Socket::Packet(state) => monitor::Socket::new(cookie, state, end, host).run(commands).await,
     }
     tracing::debug!("socket {cookie}: closed");
     cookie
-}
-
-async fn unsupported(cookie: Cookie, mut end: End, mut commands: mpsc::Receiver<Command>) {
-    loop {
-        tokio::select! {
-            Some(command) = commands.recv() => match command {
-                Command::Call(Asking { call, reply, .. }) => {
-                    let _ = reply.send(answer(&call));
-                }
-                Command::Line(_) => {}
-            },
-            received = end.incoming.receive() => match received {
-                Ok(Received::Message(_)) => {}
-                Ok(Received::Closed) => break,
-                Err(why) => {
-                    tracing::warn!("socket {cookie}: {why}");
-                    break;
-                }
-            },
-        }
-    }
 }
 
 async fn answered<S: State>(
