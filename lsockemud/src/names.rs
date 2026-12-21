@@ -215,7 +215,7 @@ impl<P: Protocol> Handle<P> {
         if lease.as_ref().is_some_and(|held| held.name == name) {
             return Ok(());
         }
-        *lease = None;
+        drop(lease.take());
         *lease = Some(self.hold(name).await?);
         Ok(())
     }
