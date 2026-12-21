@@ -205,7 +205,7 @@ impl Fx25Decoder {
                     let tag = state.tag;
                     let block = std::mem::take(&mut state.block);
                     self.collecting = None;
-                    return self.decode_block(tag, &block);
+                    return Self::decode_block(tag, &block);
                 }
             }
             return Ok(None);
@@ -229,7 +229,7 @@ impl Fx25Decoder {
     }
 
     /// RS decode a complete block, extract the AX.25 frame.
-    fn decode_block(&self, tag: &TagDef, block: &[u8]) -> Result<Option<Fx25Frame>, Fx25Error> {
+    fn decode_block(tag: &TagDef, block: &[u8]) -> Result<Option<Fx25Frame>, Fx25Error> {
         let nroots = tag.check_bytes;
         let k_full = 255 - nroots;
 
@@ -324,15 +324,9 @@ mod tests {
         block[0] = 0x7E;
         block[1] = 0xFF;
         block.extend(crate::rs::RsCodec::fx25(tag.check_bytes).encode(&block));
-        assert!(matches!(
-            Fx25Decoder::new().decode_block(tag, &block),
-            Err(Fx25Error::NoFrameFound)
-        ));
+        assert!(matches!(Fx25Decoder::decode_block(tag, &block), Err(Fx25Error::NoFrameFound)));
         let silent = [0u8; 255];
-        assert!(matches!(
-            Fx25Decoder::new().decode_block(tag, &silent),
-            Err(Fx25Error::NoFrameFound)
-        ));
+        assert!(matches!(Fx25Decoder::decode_block(tag, &silent), Err(Fx25Error::NoFrameFound)));
     }
 
     #[test]
@@ -343,7 +337,7 @@ mod tests {
         ];
         let wire = crate::fx25_encode::fx25_encode(&hdlc).unwrap();
         let tag = match_tag(u64::from_le_bytes(wire[..8].try_into().unwrap())).unwrap();
-        let frame = Fx25Decoder::new().decode_block(tag, &wire[8..]).unwrap().unwrap();
+        let frame = Fx25Decoder::decode_block(tag, &wire[8..]).unwrap().unwrap();
         assert_eq!(
             (&frame.data[..], frame.rs_corrections),
             (&b"\x86\xa2\x40\x40\x40\x40\xe0\x9c\x60\x86\x82\x98\x98\x61\x03\xf0Hello"[..], 0)
