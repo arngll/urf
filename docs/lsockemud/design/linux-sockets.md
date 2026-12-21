@@ -16,8 +16,9 @@ packet.v1, which none of those programs speak.
 The owner asked for this on 2026-12-20: a library, `librax25`, and a
 daemon, `lsockemud`, that together give unmodified programs written
 for the kernel's interface the sockets they expect, with packetd
-underneath.  Full support for AX.25, NET/ROM and ROSE, for programs
-that place calls and programs that answer them.  The test is that
+underneath.  The owner asked for full support for AX.25, NET/ROM and
+ROSE, both for programs that place calls and for programs that answer
+them.  The test is that
 `call` and `listen` from ax25-apps, built from their last release
 before the removal, connect to a station and show its traffic.  Both
 pieces are written in Rust, and the library links with a C program.
@@ -122,31 +123,31 @@ those files is `open`, and a program may as well use that.
    as the kernel's sockets did and as protocols such as FBB's
    compressed forwarding require.
 
-3. **A socket says what it is.**  lsockemud binds the program's end
-   to a name in the abstract namespace before handing it over, such as
+3. **A socket says what it is.**  lsockemud binds the program's end to a
+   name in the abstract namespace before handing it over, such as
    `@rax25/ax25/seqpacket/1f`: the family, the type and the socket's
    cookie, the number the kernel gives each socket and never gives
    another (`SO_COOKIE`), so no two sockets share a name, whichever
-   lsockemud made them.  Any process that holds the descriptor learns that it is one of ours,
-   and of which family and type, from `getsockname` on it, and the
-   name stays with the socket across `fork`, `exec`, `dup` and being
-   passed to another process.  So librax25 keeps no table and no state
-   at all.  A program started by `ax25d` on an accepted socket finds
-   out who called with `getpeername` like any other, with nothing in
-   its environment.
+   lsockemud made them.  Any process that holds the descriptor learns
+   that it is one of ours, and of which family and type, from
+   `getsockname` on it, and the name stays with the socket across
+   `fork`, `exec`, `dup` and being passed to another process.  So
+   librax25 keeps no table and no state at all.  A program started by
+   `ax25d` on an accepted socket finds out who called with `getpeername`
+   like any other, with nothing in its environment.
 
-4. **A request about a socket carries the socket.**  For each call
-   that the kernel must answer, librax25 opens a connection to
-   lsockemud, sends one request with the socket itself attached as
-   ancillary data (`SCM_RIGHTS`), reads one reply and closes the
-   connection.  lsockemud finds the socket by the cookie of the
-   descriptor it received, which it reads from the kernel and not from
-   the name.  Abstract names are visible to every local user, and any
-   process can bind a name of the same form to a socket of its own, so
-   a name or a number alone would let one user's process act on
-   another's socket; a descriptor can be presented only by a process
-   that holds it, and its cookie cannot be chosen.  A connection per request leaves nothing behind in
-   the process for a `fork` to share or a program that closes every
+4. **A request about a socket carries the socket.**  For each call that
+   the kernel must answer, librax25 opens a connection to lsockemud,
+   sends one request with the socket itself attached as ancillary data
+   (`SCM_RIGHTS`), reads one reply and closes the connection.  lsockemud
+   finds the socket by the cookie of the descriptor it received, which
+   it reads from the kernel and not from the name.  Abstract names are
+   visible to every local user, and any process can bind a name of the
+   same form to a socket of its own, so a name or a number alone would
+   let one user's process act on another's socket; a descriptor can be
+   presented only by a process that holds it, and its cookie cannot be
+   chosen.  A connection per request leaves nothing behind in the
+   process for a `fork` to share or a program that closes every
    descriptor above 2 to close by accident, and these calls are rare.
 
 5. **Connected data is the program's bytes and nothing else.**  On a
@@ -168,7 +169,8 @@ those files is `open`, and a program may as well use that.
    costs one comparison, and a read that returns nothing on a
    descriptor that is not ours costs one `getsockname`.
 
-6. **Addresses of datagrams travel beside them, not in them.**  A
+6. **A datagram's addresses are sent as an attached descriptor, not in
+   the payload.**  A
    datagram or monitored frame that lsockemud delivers has a
    descriptor attached that holds its addresses; librax25's `recvfrom`
    and `recvmsg` read the addresses from it and close it.  A plain
@@ -222,7 +224,7 @@ those files is `open`, and a program may as well use that.
 
 | Crate | What it is |
 |---|---|
-| `librax25` (library `rax25`) | The C library's functions as a program linked with it, or started with it preloaded, calls them: `librax25.so` and `librax25.a` |
+| `librax25` (library `rax25`) | A library, `librax25.so` and `librax25.a`, that defines the C library functions a program calls, for programs linked with it or started with it preloaded |
 | `librax25/wire` (`rax25-wire`) | The messages librax25 and lsockemud exchange and the socket names, read from bytes and written as them |
 | `lsockemud` | The daemon: a client of packet.v1 through `urf::packet`, beside kissemud and ipgated, depending on `urf`, `urf-protocol`, `packet-api` and `rax25-wire` and on no other program |
 
@@ -267,10 +269,10 @@ know does.
 ## The life of a socket
 
 **`socket(AF_AX25, SOCK_SEQPACKET, 0)`.**  librax25 sends the family,
-type and protocol.  lsockemud checks them as the kernel did, makes a
-socket pair, binds one end to its name, and returns that end attached
-to the reply.  librax25 sets close-on-exec and non-blocking on it if
-the type asked for them, and returns it.  A family that is not ours is
+type and protocol.  lsockemud checks them the way the kernel did, makes
+a socket pair, binds one end to its name, and returns that end attached
+to the reply.  librax25 sets close-on-exec and non-blocking on it if the
+type asked for them, and returns it.  A family that is not ours is
 passed to the kernel untouched.
 
 **`bind`, `setsockopt`, `getsockopt`, `getsockname`, `getpeername`,
@@ -291,8 +293,8 @@ and `SO_ACCEPTCONN`.
 **`connect` on a blocking socket.**  The request is the same, and the
 reply comes when the call has connected or failed, so the program
 waits in `connect` as it did.  A signal that interrupts the wait
-returns `EINTR`, and the call goes on; a second `connect` reports
-what the kernel's reported in each state.  lsockemud keeps no copy of
+returns `EINTR`, and the call goes on; a second `connect` returns
+what the kernel returned in each state.  lsockemud keeps no copy of
 the socket that came with the request once it has read its cookie, so
 a program that closes the socket while it waits, or dies, ends the
 call as any other close does.
@@ -306,10 +308,12 @@ the socket takes no more, and tells lsockemud how many it wrote.
 When the call connects or fails, lsockemud reads and discards exactly
 that many, the socket becomes writable, and `getsockopt(SO_ERROR)`,
 which librax25 forwards, gives the outcome.  The call may connect
-before librax25 has said how many it wrote.  lsockemud does not read
-its end from the reply that asks for the filler until it has the
-count, whatever has become of the call by then, so that no filler is
-taken for a packet; it then discards the filler and starts to read.
+before librax25 has said how many it wrote.  After lsockemud replies
+asking librax25 to fill the socket, it stops reading its end until it
+receives the count, even if the call has already connected or failed.
+Otherwise it could read a filler message as a packet.  When the count
+arrives, lsockemud discards that many messages and then starts
+reading.
 
 Before it places a call, for either kind of `connect`, lsockemud
 discards whatever the program had already written to the socket.  The
@@ -318,13 +322,12 @@ filler is then all that the socket holds, and the count is exact.
 A signal does not lose the count.  librax25 sends the filler with
 `MSG_DONTWAIT`, so the kernel answers a full socket with `EAGAIN` and
 never waits, and a send that failed with `EINTR` would have sent
-nothing and is made again.  The request that carries the count is
-made through any signal, as no other request is: each of its steps,
-connecting, sending and waiting for the reply, is made again when a
-signal interrupts it, whether or not the handler asked for calls to be
-restarted, because lsockemud does not read the socket until it has
-the count, and a count lost to a signal would leave the socket
-unwritable for good.
+nothing and is made again.  Unlike every other request, the one that
+carries the count is retried through signals.  If a signal interrupts
+connecting, sending or waiting for the reply, librax25 repeats that
+step, whether or not the handler asked for restarts.  lsockemud will
+not read the socket until it has the count, so a lost count would
+leave the socket unwritable.
 
 **Data.**  Once connected, lsockemud moves packets between the circuit
 and its end of the pair, and flow control passes through in both
@@ -346,11 +349,11 @@ program has written and lsockemud has not read, and answers the
 difference, or 0 when that is negative.
 
 **`listen`.**  An AX.25 sequenced-packet socket that is bound, and
-neither connecting nor connected, begins to listen.  Any other socket
-is refused with `EOPNOTSUPP`, the kernel's one answer, and so is a
-second `listen`; a NET/ROM or ROSE socket answers as the section on
-its family says.  The backlog is the number given, and a number below zero or
-above 4096, the kernel's limit, is 4096.
+neither connecting nor connected, begins to listen.  Any other socket is
+refused with `EOPNOTSUPP`, the kernel's one answer, and so is a second
+`listen`; a NET/ROM or ROSE socket answers as the section on its family
+says.  The backlog is the number given, and a number below zero or above
+4096, the kernel's limit, is 4096.
 
 **`accept`.**  A listening socket is readable when a call waits, as
 the program's `poll` expects.  lsockemud answers each call when it
@@ -368,7 +371,7 @@ name says it is not a sequenced-packet socket is `EOPNOTSUPP`.
 `accept` then asks lsockemud whether the socket listens, by the
 request that `getsockopt(SO_ACCEPTCONN)` makes, because a `recvmsg` on
 a connected socket would take a packet; a socket that does not listen
-is `EINVAL`, as the kernel answered.  `accept` then receives one
+is `EINVAL`, the kernel's answer.  `accept` then receives one
 message with the real `recvmsg`, so the wait, `EAGAIN` on a
 non-blocking socket and `EINTR` are the kernel's own.  The descriptor
 that comes with the message is the new socket, received close-on-exec
@@ -380,8 +383,9 @@ program passes no address.
 
 lsockemud knows how many calls wait to be accepted without being told
 of each `accept`.  The kernel reports how much of what lsockemud sent
-on its end has not yet been received (`SIOCOUTQ`), each of these
-messages is charged the same amount, and the quotient is the number
+on its end has not yet been received (`SIOCOUTQ`).  The kernel counts
+the same number of bytes against each of these messages, so dividing
+the `SIOCOUTQ` value by that number gives the number of calls
 waiting.  lsockemud learns that amount once, when it starts, by
 sending one such message on a pair of its own.  A call that rings
 while more than the backlog wait is refused, which is the test the
@@ -393,20 +397,21 @@ disconnected as soon as it is answered.
 **`sendto` and `recvfrom`.**  A datagram sent to an address is a
 request like `bind`, with the payload in it, so that the errors the
 kernel reported for a bad address or an unbound socket are reported.
-A datagram received arrives on the socket with its addresses beside
-it, as decision 6 says.
+A datagram received arrives on the socket with its addresses attached,
+as decision 6 says.
 
 **`close`.**  librax25 does not see it.  lsockemud sees its end of the
 pair report that the other has closed.  It disconnects the circuit in
 an orderly way, after the last packet the program wrote, and waits for
 the circuit to end; abandons a call still being placed; releases the
 endpoint when no other socket holds it; or stops listening.  While a
-socket is not connected lsockemud does not read its end, but for
-what it discards when a call is placed, and learns of the close from
-the end's readiness alone: the kernel reports the hang-up whether or
-not messages wait unread, and messages waiting are not taken for it.  Once connected, it reads, and a read that
+socket is not connected, lsockemud does not read its end, except to
+discard what is waiting when a call is placed.  It detects the close
+from the end's readiness alone.  The kernel reports the hang-up even
+when messages are waiting unread, and lsockemud does not read those
+messages to find out.  Once connected, it reads, and a read that
 returns nothing is either the close or an empty packet, which AX.25
-allows; the two are told apart by what comes beside them: lsockemud
+allows; the two are told apart by what is attached to them: lsockemud
 asks for the sender's credentials on its end (`SO_PASSCRED`), every
 message a program writes arrives with them, and the end of the socket
 arrives with none.  When the far end disconnects first, or packetd
@@ -415,7 +420,7 @@ next paragraphs say.
 
 **A circuit that ends.**  A socket whose circuit has ended, by the far
 end, by packetd or by `SIOCAX25CTLCON`, stays until the program closes
-it, as the kernel's did, in a state of its own with no circuit, in all
+it, as in the kernel, in a state of its own with no circuit, in all
 three families.  The socket's task records the time the circuit ended,
 on `CLOCK_MONOTONIC`, and the error the kernel's disconnect would have
 left pending on the socket, and it does both before it ends the stream
@@ -478,7 +483,7 @@ or makes the real call, and nothing else.
 | `accept`, `accept4` | Asks lsockemud whether the socket listens, then reads the next accepted socket from it with the real `recvmsg` |
 | `sendto`, `sendmsg`, `sendmmsg` | Forwarded when they name an address; otherwise the real call |
 | `read`, `__read_chk`, `readv`, `recv`, `__recv_chk` | The real call; when it reads nothing on a sequenced-packet socket of ours, lsockemud's answer to an empty read |
-| `recvfrom`, `__recvfrom_chk`, `recvmsg`, `recvmmsg` | The real call, then the addresses from what came beside the data, or from lsockemud on a connected socket; when it reads nothing, as `read` |
+| `recvfrom`, `__recvfrom_chk`, `recvmsg`, `recvmmsg` | The real call, then the addresses from what was attached to the data, or from lsockemud on a connected socket; when it reads nothing, as `read` |
 | `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction, and on a packet socket for none.  `TIOCINQ` is the length of the next message waiting, on a socket of any family; `TIOCOUTQ` on an AX.25, NET/ROM or ROSE socket is the room left in the send buffer; any other request outside the table is the real call.  An interface request the kernel refuses with `ENODEV` is asked of lsockemud, on a socket of any family; a request that changes an interface, which the kernel refuses an unprivileged caller with `EPERM` before it looks for the interface, is asked of lsockemud when `SIOCGIFINDEX` finds no interface of the kernel's by that name |
 | `open`, `open64`, `openat`, `openat64`, `__open_2`, `__open64_2`, `__openat_2`, `__openat64_2` | A file under `/proc/net` or `/proc/sys/net` that lsockemud serves, opened for reading, is a descriptor from lsockemud; any other path is opened for real |
 | `fopen`, `fopen64` | A file under `/proc/net` or `/proc/sys/net` that lsockemud serves, opened for reading, is lsockemud's descriptor opened as a stream; any other path is the C library's own `fopen` |
@@ -496,26 +501,26 @@ no mode.  The C library's versions end the program when the flags
 would create a file; librax25's pass the call on with a mode of 0.
 
 The receiving functions make the real `recvmsg` with room of their own
-for one descriptor in place of the caller's control buffer, and take
-the descriptor close-on-exec, so that none of lsockemud's is left open
-in the program.  When a descriptor comes with the message, it holds
-the address, which is copied out by the rule `getsockname` follows for
-a short buffer, and it is closed whether or not the caller asked for
-the address.  With `MSG_PEEK` the kernel hands over a copy of the
-descriptor and leaves the message, and the copy is closed in the same
-way.  When none comes and the caller asked for an address, the socket
-is a connected one and the address is its peer's, asked of lsockemud
-as `getpeername` asks; a socket that has no peer gives an address of
-length 0, as the kernel's did when a protocol named no sender.  The
+for one descriptor in place of the caller's control buffer, and take the
+descriptor close-on-exec, so that none of lsockemud's is left open in
+the program.  When a descriptor comes with the message, it holds the
+address, which is copied out by the rule `getsockname` follows for a
+short buffer, and it is closed whether or not the caller asked for the
+address.  With `MSG_PEEK` the kernel hands over a copy of the descriptor
+and leaves the message, and the copy is closed in the same way.  When
+none comes and the caller asked for an address, the socket is a
+connected one and the address is its peer's, asked of lsockemud as
+`getpeername` asks; a socket that has no peer gives an address of length
+0, which is what the kernel gave when a protocol named no sender.  The
 caller sees no control data: `msg_controllen` is 0, and neither
 `MSG_CTRUNC` nor `MSG_CMSG_CLOEXEC`, which belong to the library's own
 room, is among the flags returned unless the caller asked for the
-second.  `recvmmsg` treats each message so.  `__recvfrom_chk` first
-compares the length with the size of the buffer, as the C library's
-does, and ends the program through the C library's `__chk_fail` when
-the length is greater.  It is defined only with glibc, which alone has
-`__chk_fail` and whose headers alone make the call.  `__read_chk` and
-`__recv_chk` do the same.
+second.  `recvmmsg` does the same for each message.  `__recvfrom_chk`
+first compares the length with the size of the buffer, as the C
+library's does, and ends the program through the C library's
+`__chk_fail` when the length is greater.  It is defined only with glibc,
+which alone has `__chk_fail` and whose headers alone make the
+call.  `__read_chk` and `__recv_chk` do the same.
 
 A receiving function reads `CLOCK_MONOTONIC` before it makes the real
 call, and when that call returns 0, the caller asked for at least one
@@ -560,8 +565,8 @@ address: `sendto` with an address, and `sendmsg` and `sendmmsg` with a
 one.  The payload, gathered from the caller's buffers, goes in the
 request, and a payload that would make the request longer than the
 65536 octets lsockemud reads as one message is `EMSGSIZE`.  Without an
-address each is the real call.  `sendmmsg` sends message by message,
-as the kernel did, and once one has been sent it returns how many were
+address each is the real call.  Like the kernel, `sendmmsg` sends
+message by message, and once one has been sent it returns how many were
 sent rather than the error that stopped it.
 
 `fopen` is stdio's and not the kernel's, and is defined all the same,
@@ -618,7 +623,8 @@ interface "rose0" {
 user 1000 "KZ2X"
 ```
 
-`daemon.address` is what kissemud's is.  `socket` is the service
+`daemon.address` is packetd's session address, as in kissemud's
+configuration.  `socket` is the service
 socket's path.  Each `interface` is one the kernel would have had,
 under the name programs and `axports` know it by, with the address
 that was its hardware address.  An AX.25 interface is one of
@@ -637,13 +643,13 @@ lsockemud does the same.  The associations
 are fixed by the configuration: the ioctls that changed them are
 refused with `EPERM`.
 
-The kernel required a capability for some operations: `CAP_NET_ADMIN`
-to change routes or end another's connection, `CAP_NET_BIND_SERVICE`
-to name a NET/ROM user other than oneself.  lsockemud allows them to
-the superuser and to the user it runs as, and refuses anyone else with
-`EPERM`, as the kernel did.  A routing request or `SIOCAX25CTLCON` from
-anyone else is refused before lsockemud reads what it carries, as the kernel checked
-the capability first.
+The kernel required a capability for some operations: `CAP_NET_ADMIN` to
+change routes or end another's connection, `CAP_NET_BIND_SERVICE` to
+name a NET/ROM user other than oneself.  lsockemud allows them to the
+superuser and to the user it runs as, and refuses anyone else with
+`EPERM`, which is what the kernel did.  A routing request or
+`SIOCAX25CTLCON` from anyone else is refused before lsockemud reads what
+it carries, as the kernel checked the capability first.
 
 ### Names and dispatch
 
@@ -654,23 +660,23 @@ place calls and one to answer them, as they could before.
 
 lsockemud holds one packet.v1 endpoint for each distinct name its
 sockets have bound, shared by all the sockets bound to it, and decides
-itself which socket gets what arrives there, by the kernel's rules:
-a call goes to the listening socket bound to the address it was made
-to, on the port it arrived on or on any port, to the one bound last
-when several listen there, since the kernel's search found that one
-first, and is refused when there is none, except that a ROSE call goes
-on to the name of its address alone, as the ROSE section says.  A UI frame goes to every
-raw socket bound to its destination whose protocol is the frame's PID,
-and a text frame then to the one datagram socket bound to its
-destination and connected to its source, the one bound last when
-several are, since the kernel's search found that one first.  An endpoint is bound
-when the first socket binds its name and released when the last one
-closes.  The release is complete, packetd having closed the endpoint,
-before lsockemud answers another `bind`, so a program that closes a
-socket and binds its name again finds the name free.  lsockemud's
-endpoints list no PIDs, so each holds every PID
-that no other client of packetd lists at that address, and lsockemud
-sorts frames by PID itself.
+itself which socket gets what arrives there, by the kernel's rules: a
+call goes to the listening socket bound to the address it was made to,
+on the port it arrived on or on any port, to the one bound last when
+several listen there, since the kernel's search found that one first,
+and is refused when there is none, except that a ROSE call goes on to
+the name of its address alone, as the ROSE section says.  A UI frame
+goes to every raw socket bound to its destination whose protocol is the
+frame's PID, and a text frame then to the one datagram socket bound to
+its destination and connected to its source, the one bound last when
+several are, since the kernel's search found that one first.  An
+endpoint is bound when the first socket binds its name and released when
+the last one closes.  The release is complete, packetd having closed the
+endpoint, before lsockemud answers another `bind`, so a program that
+closes a socket and binds its name again finds the name
+free.  lsockemud's endpoints list no PIDs, so each holds every PID that
+no other client of packetd lists at that address, and lsockemud sorts
+frames by PID itself.
 
 ### AX.25
 
@@ -709,38 +715,37 @@ its call is being placed to, the kernel having compared the address
 with the one the socket was connecting to before it found the socket
 unconnected.
 
-What a raw or datagram socket reads is what the kernel queued for it.
-A frame reached a raw socket with its control field in front, and
+What a raw or datagram socket reads is what the kernel queued for it. A
+frame reached a raw socket with its control field in front, and
 `recvmsg` removed one octet unless `AX25_PIDINCL` was set; it reached a
 datagram socket with the control field and PID already removed, and
 `recvmsg` removed one octet more in the same way.  A datagram socket
 therefore reads the information without its first octet, or the whole
-information with `AX25_PIDINCL`, and lsockemud keeps that.  The
-kernel gave a datagram socket only the frames addressed to the
-address of the interface they arrived on, to a NET/ROM interface's
-address or to `QST`, and lsockemud does the same.  The address beside each datagram is the
-frame's source and digipeaters in the 72 octets of a full
+information with `AX25_PIDINCL`, and lsockemud keeps that.  The kernel
+gave a datagram socket only the frames addressed to the address of the
+interface they arrived on, to a NET/ROM interface's address or to `QST`,
+and lsockemud does the same.  The address attached to each datagram is
+the frame's source and digipeaters in the 72 octets of a full
 `sockaddr_ax25`, each address with the bits it had in the frame's
 header: the source's command or response bit and the repeated bit of
 each digipeater, and the extension bit on the last.  Each datagram is
-written to the socket's pair with its address beside it, as decision 6
-says, and without waiting: one the pair will not take is dropped, as
-the kernel dropped a frame for a socket whose receive queue was full.
+written to the socket's pair with its address attached, as decision 6
+says, and without waiting: one the pair will not take is dropped, as the
+kernel dropped a frame for a socket whose receive queue was full.
 
 A socket made for a call that arrived is bound to the address that was
-called, on the port the call arrived on, and is connected to the
-caller by the path packetd reports, which is the caller's reversed.
-It has the listening socket's protocol and the options set on that
-socket, as the kernel copied them, and lsockemud answers the call with
-those options.  The window and the version are the exception: the
-kernel took the window from the device and the version from the
-caller's SABM or SABME, so those two are left to packetd.  The new
-socket holds the name as any bound socket does, and the name therefore
-outlives the listening socket for as long as a call accepted from it
-lasts.  A call that arrives on a port that is no interface of
-lsockemud's, which only a socket bound on every port hears, is refused,
-since the socket made for it would have no interface to name in
-`getsockname`.
+called, on the port the call arrived on, and is connected to the caller
+by the path packetd reports, which is the caller's reversed. It has the
+listening socket's protocol and the options set on that socket, copied
+as the kernel copied them, and lsockemud answers the call with those
+options.  The window and the version are the exception: the kernel took
+the window from the device and the version from the caller's SABM or
+SABME, so those two are left to packetd.  The new socket holds the name
+as any bound socket does, and the name therefore outlives the listening
+socket for as long as a call accepted from it lasts.  A call that
+arrives on a port that is no interface of lsockemud's, which only a
+socket bound on every port hears, is refused, since the socket made for
+it would have no interface to name in `getsockname`.
 
 `AX25_IAMDIGI` is how a program stood in the path of other stations'
 calls, as a ROSE switch's user access does, and packet.v1's digipeater
@@ -758,7 +763,7 @@ the caller by the path back: the digipeaters that followed the
 listener's address in the request, nearest first, then the listener's
 address, then the path back to the caller, with the first two marked as
 having repeated, as the kernel's `ax25_digi_invert` marked them.  It
-keeps the option, as the kernel copied it, and shares the listener's
+keeps the option, which the kernel copied too, and shares the listener's
 name.
 
 A `connect` with the option set, on a socket bound to an address S,
@@ -786,7 +791,7 @@ kernel's lines did.
 
 A NET/ROM socket is `SOCK_SEQPACKET` with protocol 0, the only kind
 the kernel made, and `socket()` refuses any other type or protocol with
-`ESOCKTNOSUPPORT`, as the kernel did.
+`ESOCKTNOSUPPORT`, the kernel's answer too.
 
 | The program | lsockemud |
 |---|---|
@@ -806,9 +811,9 @@ the user when a call is placed from it and the address called when one
 arrives, and the node a call comes from is always the station's own.
 lsockemud therefore holds a name only when the socket's use says which
 address is meant: the user's when the socket connects, the interface's
-when it listens.  `bind` holds nothing, and so never fails with
-`EADDRINUSE`, as the kernel's never did, but for a socket that listens
-before it is bound, below.  A station whose node program
+when it listens.  `bind` holds no name, so it never fails with
+`EADDRINUSE`, as in the kernel.  The exception, described below, is a
+socket that listens before it is bound.  A station whose node program
 holds the node's address at packetd can still place calls through
 lsockemud for any user but that address, which is what an association
 gives.  When packetd refuses the name, because another of its clients
@@ -829,13 +834,14 @@ the node's.
 
 A socket made for a call that arrived has the interface's address for
 its own, the caller's node for its peer and the caller's user for its
-user, as the kernel made it, with the listening socket's options.  It
+user, which is how the kernel made it, with the listening socket's
+options.  It
 holds the listening socket's name, as an AX.25 socket does.
 
-`listen` on a socket that is not bound succeeds and hears nothing,
-which is what the kernel's did, there being no address for a call to
-match.  When such a socket is then bound, it listens at the
-interface's address, as the kernel's did: that `bind` holds the
+`listen` on an unbound socket succeeds but receives no calls, as in
+the kernel, because no call can match a socket without an address.
+When such a socket is then bound, it listens at the
+interface's address, as it did in the kernel: that `bind` holds the
 address as `listen` does, and fails with `EADDRINUSE` when packetd
 refuses it.
 
@@ -843,7 +849,8 @@ refuses it.
 quality on the AX.25 interface the route names, or sets the quality of
 one packetd has configured there and keeps its digipeaters, as the
 kernel kept a known neighbor's.  `SIOCDELRT` with `NETROM_NEIGH` removes
-the neighbor, and one packetd lacks is `EINVAL`, as the kernel answered.
+the neighbor, and one packetd lacks is `EINVAL`, which is what the
+kernel answered.
 A device that is no AX.25 interface of lsockemud's is `EINVAL`, a route
 to a node `EOPNOTSUPP` (see the departures), and `SIOCNRDECOBS` succeeds
 and does nothing.
@@ -852,8 +859,9 @@ and does nothing.
 
 A ROSE socket is `SOCK_SEQPACKET` with protocol 0, the only kind the
 kernel made, and `socket()` refuses any other type or protocol with
-`ESOCKTNOSUPPORT`, as the kernel did.  Its address is an X.121 address and a callsign, with
-digipeaters, in `sockaddr_rose` or `full_sockaddr_rose`.
+`ESOCKTNOSUPPORT`, as the kernel did.  Its address is an X.121 address
+and a callsign, with digipeaters, in `sockaddr_rose` or
+`full_sockaddr_rose`.
 
 | The program | lsockemud |
 |---|---|
@@ -886,11 +894,12 @@ a call when it rings.  It hands the socket to `accept` with the call
 still ringing, answers when the program asks with `SIOCRSACCEPT`, and
 rejects the call, with the cause `SIOCRSSCAUSE` set if any, if the
 program closes the socket instead.  This is the kernel's deferred
-accept, and it is the one case where packet.v1's own answering is what
-the program wanted all along.  Until it is answered such a socket
+accept.  It is the one case where packet.v1's behavior, holding the
+call until the client answers it, is exactly what the program asked
+for.  Until it is answered such a socket
 reads and writes nothing: what the program writes waits in the socket
 and is sent once the call is answered.  `getpeername` names the caller
-from the start, as the kernel's did.  A call that cannot be answered
+from the start, as it did in the kernel.  A call that cannot be answered
 when the program asks, because the caller or packetd has cleared it
 meanwhile, finishes the socket as a cleared circuit does.
 
@@ -927,7 +936,7 @@ each call to that address whose callsign no other name takes, as the
 kernel's `rose_find_listener` gave such a call to a listener bound with
 no callsign (rose-spec 7.3), whether or not that socket was bound with
 digipeaters.  The ring says which callsign was called, and the accepted
-socket's `getsockname` gives it, as the kernel's did.  `connect` on such
+socket's `getsockname` gives it, as in the kernel.  `connect` on such
 a socket is `EADDRNOTAVAIL`, since packet.v1 places no call from an
 address alone.  A caller with an association binds as the
 association's callsign, as with any other callsign, so only a caller
@@ -951,10 +960,10 @@ does this, since it holds every name's endpoint, and packetd sees
 nothing of it.  For AX.25 and NET/ROM no name comes after another, as
 in the kernel.
 
-`listen` on a socket that is not bound succeeds and hears nothing, as
-the kernel's did, and a `bind` after it holds the name and listens
-there, as a NET/ROM socket's does.  A socket bound with digipeaters
-listens and hears nothing, since the kernel's search for a listener
+`listen` on an unbound socket succeeds but receives no calls, as in
+the kernel, and a `bind` after it holds the name and listens there, as
+a NET/ROM socket's does.  A socket bound with digipeaters listens but
+receives no calls, since the kernel's search for a listener
 passed over such a socket; lsockemud does not offer it the calls that
 arrive at its name.
 
@@ -971,22 +980,21 @@ one; a neighbor that is configured keeps its own digipeaters.
 `SIOCDELRT` removes the route, and a route packetd lacks is `EINVAL`.
 `SIOCRSCLRRT` removes every ROSE route `RouteStat` lists.  A device that
 is no AX.25 interface of lsockemud's, or a route to the address of one
-of lsockemud's ROSE interfaces, is `EINVAL`, as the kernel answered.
+of lsockemud's ROSE interfaces, is `EINVAL`, the kernel's answer.
 
 ### Packet sockets
 
-A socket of family `AF_PACKET` is ours when its protocol is
-`ETH_P_AX25` and its type is `SOCK_PACKET`, `SOCK_RAW` or
-`SOCK_DGRAM`, or when its type is `SOCK_PACKET` and its protocol is
-`ETH_P_ALL`; any other goes to the kernel, which still has packet
-sockets and refuses a type they lack as it always did.  lsockemud watches
-packetd's monitor for it: frames received, and frames sent as well
-under `ETH_P_ALL`, on the ports that are interfaces.  Each frame is
-delivered as the kernel delivered it, the KISS data octet and then the
-frame, with the interface it was heard on beside it: its name for a
-`SOCK_PACKET` socket, and its index and type for the others.  A frame
-the program sends on such a socket goes out as a raw frame on the
-interface it names.
+A socket of family `AF_PACKET` is ours when its protocol is `ETH_P_AX25`
+and its type is `SOCK_PACKET`, `SOCK_RAW` or `SOCK_DGRAM`, or when its
+type is `SOCK_PACKET` and its protocol is `ETH_P_ALL`; any other goes to
+the kernel, which still has packet sockets and refuses a type they lack
+as it always did.  lsockemud watches packetd's monitor for it: frames
+received, and frames sent as well under `ETH_P_ALL`, on the ports that
+are interfaces.  Each frame is delivered as the kernel delivered it, the
+KISS data octet and then the frame, with the interface it was heard on
+attached: its name for a `SOCK_PACKET` socket, and its index and type
+for the others.  A frame the program sends on such a socket goes out as
+a raw frame on the interface it names.
 
 Each packet socket opens a monitor of its own when it is made, asking
 packetd for frames in both directions on every port, keeps those heard
@@ -1018,13 +1026,13 @@ the control field in one octet or two as packetd numbered it, the PID
 and the information.  A frame packetd could not decode is delivered as
 the octets it reports.
 
-The address goes beside the frame in a memory file holding exactly the
-address's octets, as decision 6 says.  For a `SOCK_PACKET` socket it is
-the kernel's `sockaddr_pkt` (`packet_rcv_spkt`): the interface's type,
-`ARPHRD_AX25`, its name, and the protocol `ETH_P_AX25`.  For the others
-it is a `sockaddr_ll` (`packet_rcv`): family `AF_PACKET`, protocol
-`ETH_P_AX25`, the interface's index, its type, `PACKET_HOST` for a
-frame received and `PACKET_OUTGOING` for one sent, and no hardware
+The address is attached to the frame in a memory file holding exactly
+the address's octets, as decision 6 says.  For a `SOCK_PACKET` socket it
+is the kernel's `sockaddr_pkt` (`packet_rcv_spkt`): the interface's
+type, `ARPHRD_AX25`, its name, and the protocol `ETH_P_AX25`.  For the
+others it is a `sockaddr_ll` (`packet_rcv`): family `AF_PACKET`,
+protocol `ETH_P_AX25`, the interface's index, its type, `PACKET_HOST`
+for a frame received and `PACKET_OUTGOING` for one sent, and no hardware
 address, since AX.25's header operations could not parse one.
 
 `bind` narrows a socket to one interface.  A `SOCK_PACKET` socket names
@@ -1039,15 +1047,15 @@ of twelve octets and, once bound, the interface's type and its AX.25
 address as the hardware address.
 
 A `SOCK_PACKET` socket had no options of its own, and lsockemud answers
-`EOPNOTSUPP` at every level but `SOL_SOCKET`, as the kernel did.  The
+`EOPNOTSUPP` at every level but `SOL_SOCKET`, like the kernel.  The
 others take `PACKET_ADD_MEMBERSHIP` and `PACKET_DROP_MEMBERSHIP` for one
-of the interfaces and change nothing, since a monitor already sees
-every frame and an AX.25 interface has no promiscuous mode or multicast
-filter to set.  As in the kernel, a request too short is `EINVAL`, then
-an index not one of the interfaces is `ENODEV`, then an address no AX.25
-interface could have is `EINVAL`.  At `SOL_SOCKET`, `SO_TYPE` and `SO_DOMAIN` are the
-socket's own, and `SO_PROTOCOL` reads 0, as it did from the kernel,
-whose `packet_create` never set it.
+of the interfaces and change nothing, since a monitor already sees every
+frame and an AX.25 interface has no promiscuous mode or multicast filter
+to set.  As in the kernel, a request too short is `EINVAL`, then an
+index not one of the interfaces is `ENODEV`, then an address no AX.25
+interface could have is `EINVAL`.  At `SOL_SOCKET`, `SO_TYPE` and
+`SO_DOMAIN` are the socket's own, and `SO_PROTOCOL` reads 0, as it did
+from the kernel, whose `packet_create` never set it.
 
 A frame is sent with `sendto`, written as it would be received, the
 KISS data octet and then the frame, to the interface the address names:
@@ -1206,20 +1214,20 @@ kernel kept them: the routes whose prefixes agree in the number of
 digits they match, and in those digits, are one node, written with the
 first route's prefix, that number of digits as the mask, and the
 neighbors of at most three of its routes, the kernel's limit, in the
-order packetd gives them.  The nodes that match more digits come
-first, as the kernel ordered them so that the first match was the
-best.  `rose_neigh` has a line for each neighbor a ROSE route names,
-in the order the routes first name it: its number; its callsign; the
-AX.25 interface whose port the route names, or `???`; the count of
-the nodes in `rose_nodes` that list it, which is 0 when each of its
-routes goes to a node that already lists three other neighbors; and
-its digipeaters, from `NeighborStat`.  The kernel numbered ROSE neighbors apart from NET/ROM
-ones, and so does lsockemud: from 1, by port and address, in the order
-packetd's ROSE routes name them when any of the three files is
+order packetd gives them.  The nodes that match more digits come first,
+as the kernel ordered them so that the first match was the
+best.  `rose_neigh` has a line for each neighbor a ROSE route names, in
+the order the routes first name it: its number; its callsign; the AX.25
+interface whose port the route names, or `???`; the count of the nodes
+in `rose_nodes` that list it, which is 0 when each of its routes goes to
+a node that already lists three other neighbors; and its digipeaters,
+from `NeighborStat`.  The kernel numbered ROSE neighbors apart from
+NET/ROM ones, and so does lsockemud: from 1, by port and address, in the
+order packetd's ROSE routes name them when any of the three files is
 opened, each number kept while lsockemud runs.  The kernel's
 `rose_routes` listed the calls the node switched from one neighbor to
-another, which packet.v1 does not report, so it is served as its
-header alone, whether packetd is reachable or not.
+another, which packet.v1 does not report, so it is served as its header
+alone, whether packetd is reachable or not.
 
 ### Modules
 
@@ -1240,11 +1248,11 @@ header alone, whether packetd is reachable or not.
 
 `linux` and `socket` are the functional core, with the bookkeeping in
 `names` of who holds which name: each takes what happened and returns
-what to do, and none opens anything.  Around that bookkeeping `names`
-runs, for each family that carries circuits, one task that binds and
-releases that family's names at packetd, and one task for each name
-held, which owns the name's endpoint, places the calls made from it
-and takes what arrives there.  That task keeps the
+what to do, and none opens anything.  For each circuit family, `names`
+runs one task that binds and releases that family's names at packetd.
+It also runs one task for each held name.  That task owns the name's
+endpoint, places the calls made from it, and receives what arrives
+there.  It keeps the
 sockets listening at its name, each with the order in which it bound
 the name, and passes a call to the one bound last that still listens.
 It keeps the datagram and raw sockets bound to its name the same way,
@@ -1276,10 +1284,10 @@ family, and is the same code for each.
   `ENOTCONN`.  A program that does not link librax25 reads end of file
   instead, and so does a stdio stream over the socket in one that does,
   since the C library's stdio reads without calling `read`; that end of
-  file is one empty message, and a second read waits, or is `EAGAIN`.
-  A `write` then fails with `EPIPE`, as the kernel's did, and raises no
-  `SIGPIPE`, which the kernel raised: the socket pair's end raises none
-  for a `SOCK_SEQPACKET` socket.
+  file is one empty message, and a second read waits, or is `EAGAIN`. A
+  `write` then fails with `EPIPE`, as it did in the kernel, and raises
+  no `SIGPIPE`, which the kernel raised: the socket pair's end raises
+  none for a `SOCK_SEQPACKET` socket.
 * Whether a receive was already waiting when its circuit ended is told
   from `CLOCK_MONOTONIC`, read by librax25 in the program and by
   lsockemud.  A Linux time namespace shifts `CLOCK_MONOTONIC`
@@ -1291,7 +1299,7 @@ family, and is the same code for each.
 * A socket whose circuit has ended cannot be connected again:
   `connect` on it is `ENOTCONN`, where the kernel let a socket of any of
   the three be connected again.  A `connect` that fails leaves the
-  socket bound and usable, as the kernel did.
+  socket bound and usable, which the kernel did too.
 * A `write` on a socket that has never been connected succeeds, since
   the socket pair takes it, and a `read` waits, where the kernel
   returned `ENOTCONN` for both.  What was written is never sent:
@@ -1347,7 +1355,7 @@ family, and is the same code for each.
 * A datagram written with `AX25_PIDINCL` and no octets has no PID,
   and is refused with `EINVAL`, where the kernel sent a UI frame that
   ended at its control field.
-* The address beside a datagram is written again from what packetd
+* The address attached to a datagram is written again from what packetd
   decoded, so the reserved bits of each address are set, where the
   kernel copied the octets of the frame's header as they were heard.
 * A raw socket bound on every port receives the frames for its address
@@ -1450,9 +1458,10 @@ family, and is the same code for each.
   command other than the eight it names is `EINVAL` before the circuit
   is looked for, where the kernel answered `ENOTCONN` first when no link
   matched.
-* `SIOCGSTAMP` on an AX.25, NET/ROM or ROSE socket is `ENOTTY`: lsockemud
-  keeps no time for the packets it delivers.  The kernel answered with
-  the time the last packet was received, or `ENOENT` before the first.
+* `SIOCGSTAMP` on an AX.25, NET/ROM or ROSE socket is `ENOTTY`:
+  lsockemud keeps no time for the packets it delivers.  The kernel
+  answered with the time the last packet was received, or `ENOENT`
+  before the first.
 * `TIOCINQ` on a listening socket is the length of the address the next
   `accept` would give; the kernel's was the length of the frame that
   asked for the connection.
@@ -1612,8 +1621,8 @@ learns that packetd is unreachable by asking it: `socket()` asks for
 packetd's ports before it makes the pair, and every other request that
 needs packetd fails with what packetd's absence returns.  When packetd
 restarts, every circuit has ended: each connected socket stays, as a
-socket whose circuit has ended does, with `ENETDOWN` pending.  Listening and
-datagram sockets stay, and lsockemud binds their names again when it
+socket whose circuit has ended does, with `ENETDOWN` pending.  Listening
+and datagram sockets stay, and lsockemud binds their names again when it
 reaches the new instance.
 
 When lsockemud itself stops, every socket's other end closes, and a
@@ -1661,15 +1670,15 @@ at all.
 The live tests, under `tools/interop.sh`, build `libax25` at its last
 revision before the kernel's removal (`2355f52`), and, at their last
 releases before it, `call` and `listen` from ax25-apps 0.0.8-rc5 and
-`ax25d` and `beacon` from ax25-tools 0.0.10-rc5, all unmodified.  A program of
-ours, linked with that `libax25` and with librax25, lists the ports
-`ax25_config_load_ports` loads from an `axports` the test writes:
+`ax25d` and `beacon` from ax25-tools 0.0.10-rc5, all unmodified.  A
+program of ours, linked with that `libax25` and with librax25, lists the
+ports `ax25_config_load_ports` loads from an `axports` the test writes:
 those whose interface lsockemud serves and whose port the live packetd
 has, and no others.  `call` connects through lsockemud and packetd to
 another station, over AX.25, NET/ROM and ROSE, and exchanges text with
 it; `listen` shows the frames of that exchange; and a program of ours
-that listens answers a call placed by the other station through its
-own packetd, and prints the caller's address that `accept` gave it.
+that listens answers a call placed by the other station through its own
+packetd, and prints the caller's address that `accept` gave it.
 
 Beside the program that lists the ports, a program of ours for each
 group of `libax25`'s functions that reach the system calls each
@@ -1699,32 +1708,31 @@ which lsockemud advertises while the program listens.
 
 For ROSE both packetd are ROSE nodes, each with its own X.121 address
 and a route to the other's through the other as its neighbor, and
-lsockemud has `rose0` at the near node's address and an association
-for the test's user, since `call` connects a ROSE socket without
-binding it and the kernel bound such a socket to the association's
+lsockemud has `rose0` at the near node's address and an association for
+the test's user, since `call` connects a ROSE socket without binding it
+and the kernel bound such a socket to the association's
 callsign.  `call` is given the port named in an `rsports` the test
 writes, and the far station's callsign and address, where a listener
 echoes what it hears.  `call` reads `nrports` before `rsports` and
 complains on its standard error when there is none, so the test writes
-both.  The listening
-program binds `rose0`'s address and the association's callsign, and
-the other station calls it there.  While that call is up, `cat`,
-started with librax25 preloaded, reads `rose_nodes`, `rose_neigh`,
-`rose_routes` and `rose`, which show the near station's one route,
-its neighbor numbered 1, and the call's socket naming that neighbor.
-A program of ours writes 600 octets in one `write`, and the far
-circuit's count of DATA packets received is 1; `call` cannot show
-this, since it writes a ROSE socket 128 octets at a time.  The same
-program reads, after the far station clears its call with a cause,
-`ENOTCONN`, the cause and diagnostic from `SIOCRSGCAUSE`, `ENOTCONN` from
-`getpeername` and `EPIPE` from a `write`.  With no association for the
-test's user, the listening program binds `rose0`'s address and the
-null callsign, the far station calls a callsign nothing else holds
-there, and the program prints that callsign from the accepted socket's
-`getsockname`.  In a second test the program also holds a socket bound
-to `rose0`'s address and `FPAD` without listening on it, as `fpad`
-does, and the far station's call to `FPAD` reaches the listener with
-the null callsign all the same.
+both.  The listening program binds `rose0`'s address and the
+association's callsign, and the other station calls it there.  While
+that call is up, `cat`, started with librax25 preloaded, reads
+`rose_nodes`, `rose_neigh`, `rose_routes` and `rose`, which show the
+near station's one route, its neighbor numbered 1, and the call's socket
+naming that neighbor. A program of ours writes 600 octets in one
+`write`, and the far circuit's count of DATA packets received is 1;
+`call` cannot show this, since it writes a ROSE socket 128 octets at a
+time.  The same program reads, after the far station clears its call
+with a cause, `ENOTCONN`, the cause and diagnostic from `SIOCRSGCAUSE`,
+`ENOTCONN` from `getpeername` and `EPIPE` from a `write`.  With no
+association for the test's user, the listening program binds `rose0`'s
+address and the null callsign, the far station calls a callsign nothing
+else holds there, and the program prints that callsign from the accepted
+socket's `getsockname`.  In a second test the program also holds a
+socket bound to `rose0`'s address and `FPAD` without listening on it, as
+`fpad` does, and the far station's call to `FPAD` reaches the listener
+with the null callsign all the same.
 
 `ax25d` answers such a call too, and starts the service its
 configuration names for any caller on the near port: a program of ours
@@ -1752,14 +1760,14 @@ preloaded and the service socket named.  The same `ax25d` sets no
 `[KZ2X-9* VIA vhf]` listens as an ordinary station, which the `ax25d`
 test already shows; the live proof of `AX25_IAMDIGI` is `fpad`.
 
-A program of ours, linked with librax25, sends a UI frame with
-`sendto` on a datagram socket, which the other station receives through
-its own packetd as an unconnected packet, and reads with `recvfrom` on a
-raw socket the one the other station sends back, with its source beside
-it.  `beacon`, started with librax25 preloaded as `ax25d` is, sends its
-text once and stays in the foreground (`-s` and `-f`, from its manual
-page) from the address of the port it is given to `IDENT`, which the
-manual page names as its destination, and the other station receives
+A program of ours, linked with librax25, sends a UI frame with `sendto`
+on a datagram socket, which the other station receives through its own
+packetd as an unconnected packet, and reads with `recvfrom` on a raw
+socket the one the other station sends back, with its source
+attached.  `beacon`, started with librax25 preloaded as `ax25d` is,
+sends its text once and stays in the foreground (`-s` and `-f`, from its
+manual page) from the address of the port it is given to `IDENT`, which
+the manual page names as its destination, and the other station receives
 it there.
 
 `fpad`, the daemon of FPAC's ROSE node, is built unmodified from
