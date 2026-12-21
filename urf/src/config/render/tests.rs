@@ -753,6 +753,20 @@ fn x121() -> impl Strategy<Value = crate::types::rose::Address> {
     "[0-9]{10}".prop_map(|digits| crate::types::rose::Address::parse(&digits).unwrap())
 }
 
+fn rose_route() -> impl Strategy<Value = rose::RouteEntry> {
+    ("[0-9]{1,10}", 0u32..=10, station::testing::any_id(), port_name(), some_of()).prop_map(
+        |(prefix, digits, neighbor, port, options)| {
+            let route = rose::Route {
+                prefix: crate::types::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
+                digits: Bounded::new(digits).unwrap(),
+                neighbor,
+                port,
+            };
+            rose::RouteEntry { route, options }
+        },
+    )
+}
+
 fn some_of<T: IntoEnumIterator + Clone + Ord + std::fmt::Debug + 'static>()
 -> impl Strategy<Value = BTreeSet<T>> {
     let every: Vec<T> = T::iter().collect();
@@ -770,18 +784,7 @@ fn identity() -> BoxedStrategy<Identity> {
         });
     let netrom = (station::testing::any_id(), option::of(alias()), vec(netrom_route, 0..3))
         .prop_map(|(id, alias, routes)| identity::Netrom { id, alias, routes });
-    let rose_route = ("[0-9]{1,10}", 0u32..=10, station::testing::any_id(), port_name()).prop_map(
-        |(prefix, digits, neighbor, port)| {
-            let route = rose::Route {
-                prefix: crate::types::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
-                digits: Bounded::new(digits).unwrap(),
-                neighbor,
-                port,
-            };
-            rose::RouteEntry::from(route)
-        },
-    );
-    let rose = (station::testing::any_id(), x121(), vec(x121(), 0..3), vec(rose_route, 0..3))
+    let rose = (station::testing::any_id(), x121(), vec(x121(), 0..3), vec(rose_route(), 0..3))
         .prop_map(|(ax25, address, coverage, routes)| identity::Rose {
             node: rose::Node { ax25, address, coverage },
             routes,
@@ -894,6 +897,30 @@ fn ttylink() -> BoxedStrategy<ttylink::TtyLink> {
     (answering, operator)
         .prop_map(|(addresses, operator)| ttylink::TtyLink { addresses, operator })
         .boxed()
+}
+
+#[test]
+fn a_rose_routes_options_are_written_in_one_order() {
+    let address = |digits| crate::types::rose::Address::parse(digits).unwrap();
+    let route = rose::Route {
+        prefix: address("2080000000"),
+        digits: Bounded::new(4).unwrap(),
+        neighbor: station::Id::parse("KZ2Y-8").unwrap(),
+        port: port::Name::parse("vhf").unwrap(),
+    };
+    let options =
+        BTreeSet::from([rose::Workaround::NoInterrupts, rose::Workaround::MessagePerPacket]);
+    let ax25 = station::Id::parse("KZ2X").unwrap();
+    let rose = identity::Rose {
+        node: rose::Node { ax25, address: address("3100123456"), coverage: vec![] },
+        routes: vec![rose::RouteEntry { route, options }],
+    };
+    assert_eq!(
+        super::document(vec![super::rose(&rose)]),
+        "rose {\n    ax25 \"KZ2X\"\n    address \"3100123456\"\n    \
+         route \"208\" via=\"KZ2Y-8\" port=\"vhf\" mask=4 {\n        options {\n            \
+         message-per-packet\n            nointerrupts\n        }\n    }\n}\n"
+    );
 }
 
 #[test]

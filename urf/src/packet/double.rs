@@ -1315,9 +1315,11 @@ impl Station for Double {
 
     async fn configure(
         &self,
-        _: Request<v1::ConfigureRequest>,
+        request: Request<v1::ConfigureRequest>,
     ) -> Result<Response<v1::ConfigureReply>, Status> {
-        Err(self.refuses("configure"))
+        let Some(recorder) = &self.recording else { return Err(self.refuses("configure")) };
+        recorder.recorded().identity = request.into_inner().identity;
+        Ok(Response::new(v1::ConfigureReply { generation: 1 }))
     }
 
     async fn configuration(

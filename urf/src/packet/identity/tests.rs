@@ -2,17 +2,19 @@
 
 use std::collections::BTreeSet;
 
+use packet_api::v1;
 use proptest::prelude::*;
 use proptest::sample::Index;
 use strum::IntoEnumIterator;
 
 use super::*;
+use crate::packet::double::{Double, serve_at};
 use crate::types::rose::Address;
 use crate::types::station::testing::id;
 use crate::wire::Bounded;
 use crate::wire::ax25;
 use crate::wire::link::{Framing, Modulation};
-use crate::wire::station::NeighborOptions;
+use crate::wire::station::{NeighborOptions, Routes};
 
 fn port(name: &str) -> port::Name {
     port::Name::parse(name).unwrap()
@@ -250,6 +252,115 @@ port "vhf" {
         call: rose::Workaround::iter().collect(),
     };
     assert_eq!(file.identity.neighbors, [Neighbor { options, ..neighbor("K2ABC-7", None) }]);
+}
+
+fn with_options(entry: rose::RouteEntry, options: &[rose::Workaround]) -> rose::RouteEntry {
+    rose::RouteEntry { options: options.iter().copied().collect(), ..entry }
+}
+
+fn rose_with_a_route_with(option: &str) -> String {
+    format!(
+        r#"
+rose {{
+    ax25 "KZ2X-7"
+    address "3100123456"
+    route "2080" via="K2ABC-7" port="vhf" {{
+        options {{
+            {option}
+        }}
+    }}
+}}
+"#
+    )
+}
+
+#[test]
+fn a_rose_routes_options_are_the_routes_and_not_its_neighbors() {
+    let file = File::parse(&rose_with_a_route_with("message-per-packet; nointerrupts")).unwrap();
+    let options = [rose::Workaround::MessagePerPacket, rose::Workaround::NoInterrupts];
+    assert_eq!(file.identity.routes, [with_options(route("2080000000", "K2ABC-7"), &options)]);
+    assert_eq!(file.identity.neighbors, [neighbor("K2ABC-7", None)]);
+}
+
+#[test]
+fn every_call_option_is_read_on_a_rose_route_by_its_name() {
+    let every = "long-data-packets; message-per-packet; nointerrupts; resend-after-reset";
+    let file = File::parse(&rose_with_a_route_with(every)).unwrap();
+    let options: Vec<_> = rose::Workaround::iter().collect();
+    assert_eq!(file.identity.routes, [with_options(route("2080000000", "K2ABC-7"), &options)]);
+}
+
+#[test]
+fn an_option_a_rose_route_cannot_have_is_refused_saying_why() {
+    let refused = |option| File::parse(&rose_with_a_route_with(option)).unwrap_err().to_string();
+    assert_eq!(
+        refused("long-info-fields"),
+        "invalid value for rose route options: 'long-info-fields' \
+         (a neighbor's option, not a route's)"
+    );
+    assert_eq!(
+        refused("segment-unnegotiated"),
+        "invalid value for rose route options: 'segment-unnegotiated' \
+         (a neighbor's option, not a route's)"
+    );
+    assert_eq!(
+        refused("keep-link-up"),
+        "invalid value for rose route options: 'keep-link-up' (no such option)"
+    );
+}
+
+#[test]
+fn a_rose_route_the_file_gives_twice_is_one_with_the_options_given_last() {
+    let text = r#"
+rose {
+    ax25 "KZ2X-7"
+    address "3100123456"
+    route "2080" via="K2ABC-7" port="vhf" {
+        options {
+            nointerrupts
+        }
+    }
+    route "2080" via="W2XYZ" port="vhf"
+    route "208099" mask=4 via="K2ABC-7" port="vhf" {
+        options {
+            long-data-packets
+        }
+    }
+}
+"#;
+    let options = [rose::Workaround::LongDataPackets];
+    assert_eq!(
+        File::parse(text).unwrap().identity.routes,
+        [with_options(route("2080000000", "K2ABC-7"), &options), route("2080000000", "W2XYZ")]
+    );
+}
+
+#[test]
+fn a_rose_route_whose_options_alone_changed_is_not_stale() {
+    let there = with_options(route("2080000000", "K2ABC-7"), &[rose::Workaround::NoInterrupts]);
+    assert_eq!(stale_routes(&[there], &[route("2080000000", "K2ABC-7")]), []);
+}
+
+#[tokio::test]
+async fn a_rose_route_is_sent_only_when_packetd_lacks_it_or_has_it_with_other_options() {
+    let (double, recorder) = Double::recording();
+    let address = serve_at(double).await;
+    let handle = Handle::attach(crate::dial::dial_lazy(&address)).await;
+    let kept = with_options(route("2080000000", "K2ABC-7"), &[rose::Workaround::NoInterrupts]);
+    let changed = with_options(kept.clone(), &[rose::Workaround::MessagePerPacket]);
+    let alternate = route("2080000000", "W2XYZ");
+    let new = route("3100000000", "W2XYZ");
+    recorder.neighbors_as(Vec::new());
+    recorder.routes_as(Routes { rose: vec![kept, alternate.clone()], ..Routes::default() });
+    let rose = Rose {
+        node: rose::Node { ax25: id("KZ2X-7"), address: x121("3100123456"), coverage: vec![] },
+        routes: vec![changed.clone(), alternate.clone(), new.clone()],
+    };
+    Identity::new(None, Some(&rose), None, &[]).apply(&handle).await.unwrap();
+    let sent = |entry: &rose::RouteEntry| v1::RouteAddRequest { rose: Some(entry.clone().into()) };
+    assert_eq!(recorder.routes_added(), [sent(&changed), sent(&new)]);
+    assert_eq!(recorder.routes_removed(), []);
+    assert_eq!(handle.routes().await.unwrap().rose, [changed, alternate, new]);
 }
 
 #[test]
