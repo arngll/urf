@@ -200,45 +200,53 @@ impl OqpskDemodBuilder {
         }
     }
 
+    #[must_use]
     pub fn mode(mut self, mode: Mode) -> Self {
         self.mode = mode;
         self
     }
 
     /// Set RRC roll-off factor (0.0 to 1.0).
+    #[must_use]
     pub fn rrc_alpha(mut self, alpha: f32) -> Self {
         self.rrc_alpha = alpha;
         self
     }
 
     /// Set RRC filter tap count.
+    #[must_use]
     pub fn rrc_taps(mut self, taps: usize) -> Self {
         self.rrc_taps = taps;
         self
     }
 
     /// Set Costas loop bandwidth.
+    #[must_use]
     pub fn costas_bw(mut self, bw: f32) -> Self {
         self.costas_bw = Some(bw);
         self
     }
 
+    #[must_use]
     pub fn ted_bw(mut self, bw: f32) -> Self {
         self.ted_bw = Some(bw);
         self
     }
 
     /// Set the symbol timing detector in place of the mode's and rate's.
+    #[must_use]
     pub fn detector(mut self, detector: Detector) -> Self {
         self.detector = Some(detector);
         self
     }
 
+    #[must_use]
     pub fn code(mut self, code: coding::Code) -> Self {
         self.code = code;
         self
     }
 
+    #[must_use]
     pub fn preamble_period(mut self, symbols: f32) -> Self {
         self.preamble_period = Some(symbols);
         self

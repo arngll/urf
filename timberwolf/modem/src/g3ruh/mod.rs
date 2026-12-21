@@ -98,24 +98,28 @@ impl G3ruh9600DemodBuilder {
     }
 
     /// Enable RX-side matched RRC filter before timing recovery.
+    #[must_use]
     pub fn matched_rrc(mut self, enable: bool) -> Self {
         self.matched_rrc = enable;
         self
     }
 
     /// Set the DPLL phase correction factor.
+    #[must_use]
     pub fn dpll_correction(mut self, correction: f32) -> Self {
         self.dpll_correction = correction;
         self
     }
 
     /// Set the lowpass filter coefficient.
+    #[must_use]
     pub fn lpf_alpha(mut self, alpha: f32) -> Self {
         self.lpf_alpha = alpha;
         self
     }
 
     /// Set the initial DPLL phase (0.0 to 1.0).
+    #[must_use]
     pub fn start_phase(mut self, phase: f32) -> Self {
         self.start_phase = phase;
         self

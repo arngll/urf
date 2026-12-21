@@ -26,7 +26,7 @@ pub const TAIL: usize = K - 1;
 ///
 /// Returns (g1_out, g2_out) as booleans.
 fn outputs(state: u8, input: bool) -> (bool, bool) {
-    let reg = (state << 1) | (input as u8);
+    let reg = (state << 1) | u8::from(input);
     let g1 = (reg & G1).count_ones() & 1 != 0;
     let g2 = (reg & G2).count_ones() & 1 != 0;
     (g1, g2)
@@ -41,7 +41,7 @@ pub fn encode(bits: &[bool]) -> Vec<(bool, bool)> {
         .chain(&[false; TAIL])
         .map(|&bit| {
             let output = outputs(state, bit);
-            state = (state >> 1) | ((bit as u8) << 5);
+            state = (state >> 1) | (u8::from(bit) << 5);
             output
         })
         .collect()

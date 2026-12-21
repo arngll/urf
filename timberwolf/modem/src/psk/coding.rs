@@ -83,17 +83,13 @@ pub struct Viterbi {
 
 impl Viterbi {
     fn push(&mut self, llr: f32) -> Option<bool> {
-        match self.pending.take() {
-            Some(first) => {
-                let bit = self.stream.push(first, llr);
-                self.agreement.push(self.stream.gain(), first.abs() + llr.abs());
-                bit
-            }
-            None => {
-                self.pending = Some(llr);
-                None
-            }
-        }
+        let Some(first) = self.pending.take() else {
+            self.pending = Some(llr);
+            return None;
+        };
+        let bit = self.stream.push(first, llr);
+        self.agreement.push(self.stream.gain(), first.abs() + llr.abs());
+        bit
     }
 }
 

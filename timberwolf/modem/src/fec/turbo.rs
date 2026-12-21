@@ -26,10 +26,10 @@ fn rsc_step(state: u8, input: bool) -> (u8, bool) {
     // Input to shift register is input XOR feedback.
     let reg_input = input ^ fb;
     // Parity: XOR of (reg_input, state bits) selected by FF_POLY.
-    let augmented = (state << 1) | (reg_input as u8);
+    let augmented = (state << 1) | u8::from(reg_input);
     let parity = (augmented & FF_POLY).count_ones() & 1 != 0;
     // Next state: shift in reg_input.
-    let next = ((state << 1) | (reg_input as u8)) & STATE_MASK;
+    let next = ((state << 1) | u8::from(reg_input)) & STATE_MASK;
     (next, parity)
 }
 

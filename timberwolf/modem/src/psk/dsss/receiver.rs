@@ -56,13 +56,11 @@ impl Receiver {
         }
         let (nibble, _) = despread_soft(&self.chips);
         if self.locked.is_some() {
-            return match self.low.take() {
-                Some(low) => Some(Event::Byte(low | nibble << 4)),
-                None => {
-                    self.low = Some(nibble);
-                    None
-                }
+            let Some(low) = self.low.take() else {
+                self.low = Some(nibble);
+                return None;
             };
+            return Some(Event::Byte(low | nibble << 4));
         }
         if self.acquisition[self.phase].push(nibble) {
             self.locked = Some(self.phase);

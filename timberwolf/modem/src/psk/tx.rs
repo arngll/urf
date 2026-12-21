@@ -48,6 +48,7 @@ impl Tx {
         }
     }
 
+    #[must_use]
     pub fn mode(mut self, mode: Mode) -> Self {
         self.mode = mode;
         self.constellation = mode.constellation();

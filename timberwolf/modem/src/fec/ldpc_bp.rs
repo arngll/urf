@@ -195,7 +195,7 @@ impl BpDecoder {
                 let msg = self.v2c[idx];
                 let sign = if msg < 0.0 { -total_sign } else { total_sign };
                 let min = if idx == min1_idx { min2 } else { min1 };
-                self.c2v[idx] = (sign as f32) * min * self.alpha;
+                self.c2v[idx] = f32::from(sign) * min * self.alpha;
             }
         }
     }

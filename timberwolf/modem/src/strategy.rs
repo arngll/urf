@@ -135,7 +135,7 @@ impl Clock {
     pub(crate) fn raised_cosine(self, levels: &[f32], rolloff: f64) -> Vec<f32> {
         let period = self.samples_per_symbol * (1.0 + self.rate_error);
         (0..)
-            .map(|n| (n as f64 + self.phase * period) / period)
+            .map(|n| (f64::from(n) + self.phase * period) / period)
             .take_while(|&t| t < levels.len() as f64)
             .map(|t| {
                 let nearest = t as isize;
