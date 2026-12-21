@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
 use proptest::collection::vec;
 use proptest::prelude::*;
 use rustix::process::Uid;
@@ -33,6 +35,11 @@ interface "rose0" {
     }
 }
 user 1000 "KZ2X"
+neighbor "KZ2Y-5" {
+    options {
+        drop-first-datagram-octet
+    }
+}
 "#;
 
 fn parse(rest: &str) -> Result<Config, Error> {
@@ -87,6 +94,10 @@ fn the_designs_configuration_parses() {
             },
         ],
         users: vec![User { uid: Uid::from_raw(1000), id: id("KZ2X-0") }],
+        neighbors: vec![Neighbor {
+            address: id("KZ2Y-5"),
+            options: BTreeSet::from([Workaround::DropFirstDatagramOctet]),
+        }],
     };
     assert_eq!(Config::parse(DESIGN), Ok(expected));
 }
@@ -110,10 +121,11 @@ fn packetd_is_required() {
 }
 
 #[test]
-fn a_configuration_may_name_no_interfaces_and_no_users() {
+fn a_configuration_may_name_no_interfaces_no_users_and_no_neighbors() {
     let config = parse("").unwrap();
     assert_eq!(config.interfaces, []);
     assert_eq!(config.users, []);
+    assert_eq!(config.neighbors, []);
 }
 
 #[test]
@@ -277,10 +289,65 @@ fn a_link_says_its_family_and_address() {
     assert_eq!(bare.interfaces[0].addressing.to_string(), "netrom KZ2X-2");
 }
 
+#[test]
+fn a_neighbor_is_an_address_with_its_options() {
+    let config =
+        parse("neighbor \"kz2y-5\" { options { drop-first-datagram-octet; }; }\n").unwrap();
+    let expected = Neighbor {
+        address: id("KZ2Y-5"),
+        options: BTreeSet::from([Workaround::DropFirstDatagramOctet]),
+    };
+    assert_eq!(config.neighbors, [expected]);
+}
+
+#[test]
+fn a_neighbor_with_no_options_block_has_no_options() {
+    let config = parse("neighbor \"KZ2Y-5\"\nneighbor \"KZ2Z\" {}\n").unwrap();
+    let expected = [
+        Neighbor { address: id("KZ2Y-5"), options: BTreeSet::new() },
+        Neighbor { address: id("KZ2Z-0"), options: BTreeSet::new() },
+    ];
+    assert_eq!(config.neighbors, expected);
+}
+
+#[test]
+fn a_neighbor_is_named_once() {
+    assert_eq!(
+        error(
+            "neighbor \"KZ2Y-5\"\nneighbor \"kz2y-5\" { options { drop-first-datagram-octet; }; }\n"
+        ),
+        "neighbor = \"KZ2Y-5\": named twice"
+    );
+}
+
+#[test]
+fn an_option_lsockemud_does_not_have_is_refused() {
+    assert_eq!(
+        error("neighbor \"KZ2Y-5\" { options { message-per-packet; }; }\n"),
+        "neighbor KZ2Y-5 options = \"message-per-packet\": no such option"
+    );
+}
+
+#[test]
+fn a_neighbor_is_an_ax25_address() {
+    assert_eq!(
+        error("neighbor \"KZ2Y-16\"\n"),
+        "neighbor = \"KZ2Y-16\": SSID out of range (0-15): 16"
+    );
+}
+
+#[test]
+fn a_neighbor_reads_as_it_is_configured() {
+    let config = Config::parse(DESIGN).unwrap();
+    assert_eq!(config.neighbors[0].to_string(), "neighbor KZ2Y-5 drop-first-datagram-octet");
+    let bare = parse("neighbor \"kz2z\"\n").unwrap();
+    assert_eq!(bare.neighbors[0].to_string(), "neighbor KZ2Z");
+}
+
 fn configuration_like() -> impl Strategy<Value = String> {
     vec(
         prop_oneof![
-            "(daemon|address|unix|socket|interface|ax25|netrom|rose|port|id|alias|user)",
+            "(daemon|address|unix|socket|interface|ax25|netrom|rose|port|id|alias|user|neighbor|options|drop-first-datagram-octet)",
             "\"[ -~]{0,12}\"",
             "\"[A-Z0-9]{1,6}(-[0-9]{1,2})?\"",
             "[0-9]{1,11}",

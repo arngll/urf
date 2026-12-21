@@ -22,7 +22,7 @@ use urf::wire::link::{Link, Medium, Offers, Port};
 
 use super::*;
 use crate::clock;
-use crate::config::User;
+use crate::config::{Neighbor, User};
 use crate::linux::ax25::FULL;
 use crate::names;
 use crate::pair::{Charge, Message};
@@ -127,6 +127,13 @@ async fn recorded() -> (Lsockemud, Recorder) {
     recorded_for(Vec::new()).await
 }
 
+async fn recorded_with(neighbors: Vec<Neighbor>) -> (Lsockemud, Recorder) {
+    let (double, recorder) = Double::recording();
+    let (directory, path) = service_path();
+    let packetd = attached_to(double).await;
+    (Lsockemud::start_with(directory, path, packetd, Vec::new(), neighbors).await, recorder)
+}
+
 async fn without_packetd() -> Lsockemud {
     let (directory, path) = service_path();
     let nowhere = urf::dial::Address::Unix(directory.path().join("packetd.sock"));
@@ -152,7 +159,17 @@ impl Lsockemud {
         packetd: watch::Receiver<Option<packet::Handle>>,
         users: Vec<User>,
     ) -> Self {
-        let table = start(&path, host(packetd.clone(), users), packetd).unwrap();
+        Self::start_with(directory, path, packetd, users, Vec::new()).await
+    }
+
+    async fn start_with(
+        directory: TempDir,
+        path: PathBuf,
+        packetd: watch::Receiver<Option<packet::Handle>>,
+        users: Vec<User>,
+        neighbors: Vec<Neighbor>,
+    ) -> Self {
+        let table = start(&path, host(packetd.clone(), users, neighbors), packetd).unwrap();
         Self { _directory: directory, path, table }
     }
 
@@ -241,10 +258,15 @@ impl Lsockemud {
     }
 }
 
-fn host(packetd: watch::Receiver<Option<packet::Handle>>, users: Vec<User>) -> Host {
+fn host(
+    packetd: watch::Receiver<Option<packet::Handle>>,
+    users: Vec<User>,
+    neighbors: Vec<Neighbor>,
+) -> Host {
     Host {
         interfaces: Arc::new(interfaces()),
         users: users.into(),
+        neighbors: neighbors.into(),
         ax25: names::Handle::start(packetd.clone()),
         netrom: names::Handle::start(packetd.clone()),
         rose: names::Handle::start(packetd.clone()),

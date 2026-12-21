@@ -474,6 +474,42 @@ fn a_datagram_socket_reads_the_information_less_its_first_octet_as_the_kernel_di
 }
 
 #[test]
+fn a_datagram_socket_reads_the_whole_information_field_of_a_frame_whose_first_octet_is_kept() {
+    let socket = connected(dgram());
+    let hello = text_to_kz2x_1(b"hello");
+    assert_eq!(socket.delivery(&hello, &interfaces(), FirstOctet::Kept), Some(delivery(b"hello")));
+}
+
+#[test]
+fn a_datagram_socket_reads_a_frame_whose_first_octet_is_dropped_without_it() {
+    let socket = connected(dgram());
+    let hello = text_to_kz2x_1(b"hello");
+    assert_eq!(
+        socket.delivery(&hello, &interfaces(), FirstOctet::Dropped),
+        Some(delivery(b"ello"))
+    );
+    let empty = text_to_kz2x_1(b"");
+    assert_eq!(socket.delivery(&empty, &interfaces(), FirstOctet::Dropped), Some(delivery(b"")));
+}
+
+#[test]
+fn with_pidincl_a_datagram_socket_reads_a_frame_whose_first_octet_is_dropped_whole() {
+    let socket = with_pidincl(connected(dgram()));
+    let hello = text_to_kz2x_1(b"hello");
+    assert_eq!(
+        socket.delivery(&hello, &interfaces(), FirstOctet::Dropped),
+        Some(delivery(b"hello"))
+    );
+}
+
+#[test]
+fn a_raw_socket_reads_a_frame_whose_first_octet_is_dropped_whole() {
+    let socket = on_vhf(raw(0xf0));
+    let hi = text_to_kz2x_1(b"hi");
+    assert_eq!(socket.delivery(&hi, &interfaces(), FirstOctet::Dropped), Some(delivery(b"\xf0hi")));
+}
+
+#[test]
 fn a_datagram_socket_with_pidincl_reads_the_information_whole() {
     let socket = with_pidincl(connected(dgram()));
     assert_eq!(socket.delivery(&text_to_kz2x_1(b"hello"), &interfaces()), Some(delivery(b"hello")));

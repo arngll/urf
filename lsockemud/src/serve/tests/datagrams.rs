@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
 use bytes::Bytes;
 use urf::types::ax25::Hop;
 
 use super::*;
+use crate::config::Workaround;
 
 const N0CALL_HEARD: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x60];
 const G4KLX_HEARD: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x60];
@@ -183,6 +186,28 @@ async fn a_text_frame_reaches_the_datagram_socket_connected_to_its_source_and_no
     tokio::time::sleep(HELD_OFF).await;
     assert_eq!(waiting(&n0call), Vec::<Vec<u8>>::new());
     assert_eq!(waiting(&unconnected), Vec::<Vec<u8>>::new());
+}
+
+#[tokio::test]
+async fn a_datagram_socket_reads_a_frame_from_a_neighbor_with_drop_first_datagram_octet_without_it()
+{
+    let dropping = Neighbor {
+        address: id("N0CALL"),
+        options: BTreeSet::from([Workaround::DropFirstDatagramOctet]),
+    };
+    let plain = Neighbor { address: id("G4KLX"), options: BTreeSet::new() };
+    let (lsockemud, recorder) = recorded_with(vec![dropping, plain]).await;
+    let to_kz2x_1 = || sockaddr_ax25(KZ2X_1, 0, &[]);
+    let n0call = lsockemud.datagram(SOCK_DGRAM, 0, to_kz2x_1()).await;
+    assert_eq!(lsockemud.call(&n0call, connect(to_n0call())).await, done(&[]));
+    let g4klx = lsockemud.datagram(SOCK_DGRAM, 0, to_kz2x_1()).await;
+    assert_eq!(lsockemud.call(&g4klx, connect(sockaddr_ax25(G4KLX, 0, &[]))).await, done(&[]));
+    recorder.hears(0, ui("N0CALL", "KZ2X-1", 0xf0, b"xhello"));
+    recorder.hears(0, ui("G4KLX", "KZ2X-1", 0xf0, b"xgreetings"));
+    assert_eq!(heard(&n0call, 1).await, [from_n0call(b"hello")]);
+    let from_g4klx = sockaddr_ax25(G4KLX_HEARD, 1, &[G4KLX_REPEATED_LAST]);
+    let expected = Heard { frame: b"xgreetings".to_vec(), address: from_g4klx };
+    assert_eq!(heard(&g4klx, 1).await, [expected]);
 }
 
 #[tokio::test]
