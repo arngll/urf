@@ -1210,6 +1210,67 @@ fn a_call_held_carries_the_path_back_and_the_version_asked_for() {
     assert_eq!(modulus, Modulus::Mod128);
 }
 
+fn from_n7lem_through_two_digipeaters(kind: Unnumbered) -> Bytes {
+    command_along(kind, "N7LEM", "NJ7P-7", &[("W7AAA", true), ("W7BBB", true)]).encode()
+}
+
+fn dm_to_n7lem_through_two_digipeaters() -> Frame {
+    let mut dm = dm_to_n7lem();
+    dm.along(&marked(&[("W7BBB", false), ("W7AAA", false)]));
+    dm
+}
+
+#[test]
+fn a_held_call_through_digipeaters_that_is_dropped_is_refused_back_along_them() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
+    handle.route_frame(VHF, &from_n7lem_through_two_digipeaters(Unnumbered::Sabm));
+    let Some(crate::listener::Incoming::Held { held, .. }) = calls.try_take() else {
+        panic!("the call is offered held");
+    };
+
+    drop(held);
+    let dm = Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap();
+    assert_eq!(dm, dm_to_n7lem_through_two_digipeaters());
+    assert!(port_rx.try_recv().is_err(), "and nothing else");
+    assert!(mgmt_rx.try_recv().is_err(), "no link");
+}
+
+#[test]
+fn a_held_call_through_digipeaters_with_no_room_for_a_link_is_refused_back_along_them() {
+    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
+    let (port_tx, port_rx) = crossbeam_channel::unbounded();
+    let mut ports = BTreeMap::new();
+    ports.insert(VHF, Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
+    let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
+    let (link_tx, _link_rx) = crossbeam_channel::unbounded();
+    handle.insert_link(LinkKey::between(VHF, "W1AW", "NJ7P"), LinkEntry::fed_by(link_tx));
+    let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
+    handle.route_frame(VHF, &from_n7lem_through_two_digipeaters(Unnumbered::Sabm));
+    let Some(crate::listener::Incoming::Held { held, .. }) = calls.try_take() else {
+        panic!("the call is offered held");
+    };
+
+    assert!(held.answer().try_recv().ok().flatten().is_none(), "no room to answer");
+    let dm = Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap();
+    assert_eq!(dm, dm_to_n7lem_through_two_digipeaters());
+    assert!(port_rx.try_recv().is_err(), "and nothing else");
+    assert!(mgmt_rx.try_recv().is_err(), "no link");
+}
+
+#[test]
+fn a_frame_through_a_digipeater_that_no_link_takes_is_answered_back_along_it() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let disc = command_along(Unnumbered::Disc, "N7LEM", "NJ7P", &[("W7AAA", true)]);
+    handle.route_frame(VHF, &disc.encode());
+
+    let mut dm = Frame::response_u(id("N7LEM"), id("NJ7P"), Unnumbered::Dm, Final::Final);
+    dm.along(&marked(&[("W7AAA", false)]));
+    assert_eq!(Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap(), dm);
+    assert!(port_rx.try_recv().is_err(), "and nothing else");
+    assert!(mgmt_rx.try_recv().is_err(), "no link");
+}
+
 #[tokio::test]
 async fn a_caller_that_disconnects_while_held_abandons_the_call_and_may_call_again() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
