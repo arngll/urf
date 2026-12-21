@@ -4325,7 +4325,7 @@ struct Mac {
     digipeat_ids: Vec<station::Id>,
     default_params: NegotiatedParams,
     baud_rate: NonZeroU32,
-    kill_timeout: Option<Duration>, // idle in both directions this long: DISC; none, never
+    kill_timeout: Option<Duration>, // no data this long: DISC once no network layer uses the link; none, never
     peer_overrides: BTreeMap<station::Id, VersionOverride>,
     tx: Sender<Bytes>,         // hidden behind transmit()
 }
@@ -5040,8 +5040,19 @@ itself for a call in transit.  The five quiet minutes are NET/ROM's
 number, chosen for circuits whose ends this node cannot see; ROSE keeps
 them only for a link to a station no route names, such as one that
 called in.
-A port's `kill-timeout` still ends any idle link, used or not, and ends
-it first where it is the shorter.
+
+A port's `kill-timeout` disconnects a link that has carried no data for
+that long, unless a network layer still uses it.  Until a network layer
+has finished with a link, the timer ends only what clients have on it.
+When a text circuit, or a circuit under a listed PID, is on such a link
+and the link has carried no data for the length of `kill-timeout`, the
+circuit ends as idle, no DISC is sent, and the link stays up for the
+network layer.  A circuit that starts later has the whole of
+`kill-timeout` from its start.  So the link to a neighbor that a ROSE
+route names stays up however quiet it is.  A link that this node placed
+to a NET/ROM neighbor is disconnected as soon as the router has finished
+with it, if no client has a circuit on it.  One that the neighbor placed
+stays up until `kill-timeout` ends it.
 
 A network layer that has finished with a link tells the link so and
 keeps its end of it, since the link may stay up for a text circuit or

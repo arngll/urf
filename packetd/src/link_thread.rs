@@ -400,10 +400,14 @@ impl LinkThread {
     }
 
     /// Whether the kill timer reaps this link when it has been idle: a
-    /// link that is up, or a peer's XID answered whose SABM(E) has not
-    /// come.
+    /// link that is up and no owner uses, or a peer's XID answered whose
+    /// SABM(E) has not come.
     fn reaped_when_idle(&self) -> bool {
-        self.is_up() || matches!(self.link, Link::XidAnswered(_))
+        self.is_up() && !self.an_owner_uses() || matches!(self.link, Link::XidAnswered(_))
+    }
+
+    fn serves_a_client(&self) -> bool {
+        self.is_up() && (self.session.is_some() || !self.circuits.is_empty())
     }
 
     /// Give this link a session to serve.
@@ -415,6 +419,7 @@ impl LinkThread {
         let up = self.is_up();
         self.session = Some(session);
         if up {
+            self.timing.last_data = Some(self.timing.now);
             self.tell_connected();
         }
         self.drain_to_session();
@@ -474,6 +479,7 @@ impl LinkThread {
         let circuit = Circuit { end: attachment, dropped: 0, told_up: false };
         self.circuits.insert(pid, circuit);
         if self.is_up() {
+            self.timing.last_data = Some(self.timing.now);
             self.tell_owners_connected();
         }
         self.call_if_settling();
@@ -721,7 +727,9 @@ impl LinkThread {
     /// again, or the kill timer reaping an idle link.
     fn idle_deadline(&self) -> Option<Instant> {
         match (self.timing.kill_timeout, self.timing.last_data) {
-            (Some(kill_timeout), Some(last)) if self.reaped_when_idle() => {
+            (Some(kill_timeout), Some(last))
+                if self.reaped_when_idle() || self.serves_a_client() =>
+            {
                 Some(last + kill_timeout)
             }
             _ => None,
@@ -1628,6 +1636,7 @@ impl LinkThread {
                     "connection offered"
                 );
                 self.session = Some(attachment);
+                self.timing.last_data = Some(self.timing.now);
                 self.paclen = None;
                 self.session_connected = false;
                 true
@@ -1974,26 +1983,40 @@ impl LinkThread {
         self.close_session(session::Closed::DaemonShutdown);
     }
 
-    /// Kill timer: disconnect if no user data for `kill_timeout`.
+    fn idle_too_long(&self) -> bool {
+        self.idle_deadline().is_some_and(|due| due <= self.timing.now)
+    }
+
+    /// Kill timer: end what is idle if no user data for `kill_timeout`.
     fn reap_if_idle(&mut self) {
-        let Some(kill_timeout) = self.timing.kill_timeout else {
-            return;
-        };
-        if !self.reaped_when_idle() {
+        if !self.idle_too_long() {
             return;
         }
-        let stale = match self.timing.last_data {
-            Some(ts) => self.timing.now.duration_since(ts) >= kill_timeout,
-            None => false,
-        };
-        if stale {
-            info!(
-                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                "kill timer: disconnecting idle link"
-            );
-            self.ends_as = Some(session::Closed::Idle);
-            self.handle_event(Event::DisconnectRequest);
+        if self.reaped_when_idle() {
+            self.disconnect_as_idle();
+        } else {
+            self.end_idle_circuits();
         }
+    }
+
+    fn disconnect_as_idle(&mut self) {
+        info!(
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+            "kill timer: disconnecting idle link"
+        );
+        self.ends_as = Some(session::Closed::Idle);
+        self.handle_event(Event::DisconnectRequest);
+    }
+
+    fn end_idle_circuits(&mut self) {
+        info!(
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+            "kill timer: ending idle circuits; layer 3 keeps the link"
+        );
+        if self.session.is_some() {
+            self.release_session(session::Closed::Idle);
+        }
+        self.close_circuits(session::Closed::Idle);
     }
 }
 
