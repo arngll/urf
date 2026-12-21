@@ -135,6 +135,12 @@ fn cleared_by_a(a: &mut Call, b: &mut Call) {
 
 const CLEARED: Closed = Closed::Local { cause: Cause::DteOriginated, diagnostic: 0 };
 const RESET: Indication = Indication::Reset { cause: Cause::DteOriginated, diagnostic: 0 };
+const INVALID_PS: Indication = Indication::Reset { cause: Cause::RemoteProcedure, diagnostic: 1 };
+const INVALID_PR: Indication = Indication::Reset { cause: Cause::RemoteProcedure, diagnostic: 2 };
+const RESET_FOR_PS: PacketBody =
+    PacketBody::ResetRequest { cause: Cause::LocalProcedure, diagnostic: 1 };
+const RESET_FOR_PR: PacketBody =
+    PacketBody::ResetRequest { cause: Cause::LocalProcedure, diagnostic: 2 };
 
 #[test]
 fn a_call_is_placed_taken_spoken_on_and_cleared() {
@@ -491,7 +497,7 @@ fn a_frame_out_of_turn_is_not_taken_and_a_bad_nr_resets_the_call() {
         },
     };
     let out = b.on_packet(&ahead);
-    assert_eq!(out.indications, vec![RESET]);
+    assert_eq!(out.indications, vec![INVALID_PS]);
     assert_eq!(b.state(), State::AwaitingResetConfirmation);
 
     let (mut a, mut b) = connected();
@@ -519,14 +525,8 @@ fn a_reset_sends_again_from_zero_what_was_not_acknowledged() {
     assert_eq!(acked.transmit, vec![]);
 
     let resetting = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
-    assert_eq!(
-        resetting.transmit,
-        vec![Packet {
-            lci: lci(1),
-            body: PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 }
-        }]
-    );
-    assert_eq!(resetting.transmit[0].encode(), [0x10, 0x01, 0x1B, 0x00, 0x00]);
+    assert_eq!(resetting.transmit, vec![Packet { lci: lci(1), body: RESET_FOR_PR }]);
+    assert_eq!(resetting.transmit[0].encode(), [0x10, 0x01, 0x1B, 0x13, 0x02]);
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
 
     let again = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ResetConfirmation });
@@ -605,7 +605,7 @@ fn a_reset_repeats_what_the_far_end_took_and_had_not_acknowledged() {
 
     let resetting = b.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
     assert_eq!(b.state(), State::AwaitingResetConfirmation);
-    assert_eq!(resetting.indications, vec![RESET]);
+    assert_eq!(resetting.indications, vec![INVALID_PR]);
     let requeued = deliver(&resetting, &mut a);
     let again = deliver(&requeued, &mut b);
     assert_eq!(
@@ -1256,15 +1256,12 @@ fn data_whose_n_r_acknowledges_nothing_sent_resets_the_call() {
     assert_eq!(
         resetting,
         Effects {
-            transmit: vec![Packet {
-                lci: lci(1),
-                body: PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 },
-            }],
+            transmit: vec![Packet { lci: lci(1), body: RESET_FOR_PR }],
             timers: Timers {
                 timer: Some(TimerChange::Start(Duration::from_secs(180))),
                 idle: Some(TimerChange::Stop)
             },
-            indications: vec![RESET],
+            indications: vec![INVALID_PR],
         }
     );
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
@@ -1346,16 +1343,13 @@ fn data_out_of_sequence_is_acknowledged_and_resets_the_call() {
         Effects {
             transmit: vec![
                 Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } },
-                Packet {
-                    lci: lci(1),
-                    body: PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 },
-                },
+                Packet { lci: lci(1), body: RESET_FOR_PS },
             ],
             timers: Timers {
                 timer: Some(TimerChange::Start(Duration::from_secs(180))),
                 idle: Some(TimerChange::Stop)
             },
-            indications: vec![RESET],
+            indications: vec![INVALID_PS],
         }
     );
     assert_eq!(b.state(), State::AwaitingResetConfirmation);
@@ -1371,10 +1365,7 @@ fn data_out_of_sequence_while_the_session_has_no_room_is_answered_rnr() {
         resetting.transmit,
         vec![
             Packet { lci: lci(1), body: PacketBody::Rnr { nr: seq(1) } },
-            Packet {
-                lci: lci(1),
-                body: PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 },
-            },
+            Packet { lci: lci(1), body: RESET_FOR_PS },
         ]
     );
 }
@@ -1405,7 +1396,7 @@ fn a_piece_lost_on_the_way_is_sent_again_and_every_piece_arrives_once_in_order()
             more: false,
         })
         .collect();
-    wanted.insert(2, RESET);
+    wanted.insert(2, INVALID_PS);
     assert_eq!(heard, wanted);
     assert_eq!((a.state(), b.state()), (State::DataTransfer, State::DataTransfer));
 }
@@ -1654,7 +1645,7 @@ fn a_data_packet_longer_than_the_calls_paclen_resets_it_for_a_local_procedure_er
                 timer: Some(TimerChange::Start(Duration::from_secs(180))),
                 idle: Some(TimerChange::Stop)
             },
-            indications: vec![Indication::Reset { cause, diagnostic }],
+            indications: vec![Indication::Reset { cause: Cause::RemoteProcedure, diagnostic }],
         }
     );
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
@@ -1788,7 +1779,7 @@ fn an_interrupt_confirmation_with_no_interrupt_out_resets_the_call_with_diagnost
                 timer: Some(TimerChange::Start(Duration::from_secs(180))),
                 idle: Some(TimerChange::Stop)
             },
-            indications: vec![Indication::Reset { cause, diagnostic }],
+            indications: vec![Indication::Reset { cause: Cause::RemoteProcedure, diagnostic }],
         }
     );
     assert_eq!(resetting.transmit[0].encode(), [0x10, 0x01, 0x1B, 0x13, 0x2B]);
@@ -1859,4 +1850,26 @@ fn a_call_with_nointerrupts_refuses_its_sessions_interrupt_and_takes_one_that_ar
     let heard = a.on_packet(&interrupt_packet(b"\x02"));
     assert_eq!(heard.transmit, vec![interrupt_confirmation()]);
     assert_eq!(heard.indications, vec![Indication::Interrupt(interrupt_of(b"\x02"))]);
+}
+
+#[test]
+fn an_rnr_whose_n_r_acknowledges_nothing_sent_resets_the_call_with_diagnostic_2() {
+    let (mut a, _b) = connected();
+    let resetting = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rnr { nr: seq(3) } });
+    assert_eq!(resetting.transmit, vec![Packet { lci: lci(1), body: RESET_FOR_PR }]);
+    assert_eq!(resetting.indications, vec![INVALID_PR]);
+}
+
+#[test]
+fn data_in_sequence_but_beyond_the_window_resets_the_call_with_diagnostic_1() {
+    let (_a, mut b) = connected();
+    for ns in 0..3 {
+        assert_eq!(b.on_packet(&data_packet(ns, 0)).indications.len(), 1);
+    }
+    let narrower = Window::new(2).unwrap();
+    let _ = b.retune(Params { window: narrower, ..b.params() });
+    let resetting = b.on_packet(&data_packet(3, 0));
+    assert_eq!(resetting.transmit.last(), Some(&Packet { lci: lci(1), body: RESET_FOR_PS }));
+    assert_eq!(resetting.transmit.last().unwrap().encode(), [0x10, 0x01, 0x1B, 0x13, 0x01]);
+    assert_eq!(resetting.indications, vec![INVALID_PS]);
 }

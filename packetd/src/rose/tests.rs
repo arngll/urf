@@ -2855,7 +2855,7 @@ fn a_call_is_reset_for_a_data_packet_longer_than_its_paclen_and_the_packet_is_no
     r.sends(&mut rose, &data_of_length(254));
     let (cause, diagnostic) = (Cause::LocalProcedure, 39);
     assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ResetRequest { cause, diagnostic })]);
-    let reset = Reset::Rose(Clear { cause: u8::from(cause), diagnostic });
+    let reset = Reset::Rose(Clear { cause: u8::from(Cause::RemoteProcedure), diagnostic });
     assert_eq!(told(&mut reader), vec![Received::Reset(reset)]);
 }
 
