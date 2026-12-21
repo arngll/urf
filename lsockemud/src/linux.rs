@@ -270,7 +270,7 @@ pub(crate) fn net_dev_line(name: &config::Name) -> String {
     )
 }
 
-pub(crate) fn local(reason: Local) -> Errno {
+pub(crate) fn errno_of_local(reason: Local) -> Errno {
     match reason {
         Local::NoRoute => Errno::HOSTUNREACH,
         Local::NoRoom => Errno::NOBUFS,
@@ -284,7 +284,7 @@ pub(crate) fn local(reason: Local) -> Errno {
     }
 }
 
-pub(crate) fn ended_locally(reason: Local) -> Option<Errno> {
+pub(crate) fn pending_error_of_local(reason: Local) -> Option<Errno> {
     match reason {
         Local::Idle => None,
         Local::NoRoute
@@ -297,31 +297,31 @@ pub(crate) fn ended_locally(reason: Local) -> Option<Errno> {
         | Local::OwnerGone
         | Local::PortDown
         | Local::Stopping
-        | Local::Unknown => Some(local(reason)),
+        | Local::Unknown => Some(errno_of_local(reason)),
     }
 }
 
-pub(crate) fn pending<P: Calls>(
+pub(crate) fn pending_error<P: Calls>(
     closed: &Closed<P>,
     protocol: impl FnOnce(&P::Ended) -> Option<Errno>,
 ) -> Option<Errno> {
     match closed {
         Closed::Ended(Cause::Protocol(ended)) => protocol(ended),
-        Closed::Ended(Cause::Local(reason)) => ended_locally(*reason),
+        Closed::Ended(Cause::Local(reason)) => pending_error_of_local(*reason),
         Closed::Gone(_) => Some(Errno::NETDOWN),
     }
 }
 
-pub(crate) fn error(why: &Error) -> Errno {
+pub(crate) fn errno_of(why: &Error) -> Errno {
     match (why, why.reason()) {
-        (_, Some(reason)) => refused(reason),
+        (_, Some(reason)) => errno_of_reason(reason),
         (Error::Gone(_), None) => Errno::NETDOWN,
         (Error::Malformed(_), None) => Errno::PROTO,
         (Error::Refused(_), None) => Errno::IO,
     }
 }
 
-fn refused(reason: ErrorReason) -> Errno {
+fn errno_of_reason(reason: ErrorReason) -> Errno {
     use ErrorReason as R;
     match reason {
         R::Malformed | R::NotLive => Errno::INVAL,

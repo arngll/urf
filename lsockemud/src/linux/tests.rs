@@ -359,17 +359,17 @@ fn each_reason_packetd_gives_for_a_netrom_circuit_ending_is_the_error_the_kernel
 #[test]
 fn each_reason_packetd_ends_a_circuit_for_itself_is_the_error_left_pending() {
     use urf::wire::Local;
-    assert_eq!(ended_locally(Local::Idle), None);
-    assert_eq!(ended_locally(Local::Unanswered), Some(Errno::TIMEDOUT));
-    assert_eq!(ended_locally(Local::PortDown), Some(Errno::NETUNREACH));
-    assert_eq!(ended_locally(Local::OwnerGone), Some(Errno::NETDOWN));
-    assert_eq!(ended_locally(Local::Stopping), Some(Errno::NETDOWN));
-    assert_eq!(ended_locally(Local::Abandoned), Some(Errno::CONNABORTED));
-    assert_eq!(ended_locally(Local::EndpointClosed), Some(Errno::CONNABORTED));
-    assert_eq!(ended_locally(Local::Aborted), Some(Errno::CONNABORTED));
-    assert_eq!(ended_locally(Local::NoRoute), Some(Errno::HOSTUNREACH));
-    assert_eq!(ended_locally(Local::NoRoom), Some(Errno::NOBUFS));
-    assert_eq!(ended_locally(Local::AlreadyLinked), Some(Errno::ADDRINUSE));
+    assert_eq!(pending_error_of_local(Local::Idle), None);
+    assert_eq!(pending_error_of_local(Local::Unanswered), Some(Errno::TIMEDOUT));
+    assert_eq!(pending_error_of_local(Local::PortDown), Some(Errno::NETUNREACH));
+    assert_eq!(pending_error_of_local(Local::OwnerGone), Some(Errno::NETDOWN));
+    assert_eq!(pending_error_of_local(Local::Stopping), Some(Errno::NETDOWN));
+    assert_eq!(pending_error_of_local(Local::Abandoned), Some(Errno::CONNABORTED));
+    assert_eq!(pending_error_of_local(Local::EndpointClosed), Some(Errno::CONNABORTED));
+    assert_eq!(pending_error_of_local(Local::Aborted), Some(Errno::CONNABORTED));
+    assert_eq!(pending_error_of_local(Local::NoRoute), Some(Errno::HOSTUNREACH));
+    assert_eq!(pending_error_of_local(Local::NoRoom), Some(Errno::NOBUFS));
+    assert_eq!(pending_error_of_local(Local::AlreadyLinked), Some(Errno::ADDRINUSE));
 }
 
 #[test]
@@ -377,5 +377,5 @@ fn a_circuit_lost_with_packetd_leaves_enetdown_pending() {
     use urf::packet::{Closed, Gone};
     use urf::wire::calls::Rose;
     let lost: Closed<Rose> = Closed::Gone(Gone::Ended);
-    assert_eq!(pending(&lost, |_| None), Some(Errno::NETDOWN));
+    assert_eq!(pending_error(&lost, |_| None), Some(Errno::NETDOWN));
 }

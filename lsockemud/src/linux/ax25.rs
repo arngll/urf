@@ -12,7 +12,7 @@ use urf::wire::Bounded;
 use urf::wire::ax25::{Ended, NotConnected, Path, Setting, Version};
 use urf::wire::calls::{Ax25, Cause};
 
-use super::{Minutes, Seconds, ax25_address, error, local, option_int, u32_at};
+use super::{Minutes, Seconds, ax25_address, errno_of, errno_of_local, option_int, u32_at};
 use crate::config;
 
 pub(crate) const SOL_AX25: i32 = 257;
@@ -844,8 +844,8 @@ pub(crate) fn ended(reason: Ended) -> Option<Errno> {
 pub(crate) fn connect_failed(why: &packet::NotConnected<Ax25>) -> Errno {
     match why {
         packet::NotConnected::Failed(Cause::Protocol(reason)) => not_connected(*reason),
-        packet::NotConnected::Failed(Cause::Local(reason)) => local(*reason),
-        packet::NotConnected::Error(why) => error(why),
+        packet::NotConnected::Failed(Cause::Local(reason)) => errno_of_local(*reason),
+        packet::NotConnected::Error(why) => errno_of(why),
     }
 }
 

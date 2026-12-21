@@ -17,7 +17,7 @@ use urf::wire::station::NeighborStatus;
 use crate::config::User;
 use crate::interfaces::Interfaces;
 use crate::linux::proc::{self, File, NeighborNumbers, NetromNeighbors, RoseNeighbors};
-use crate::linux::{self, error};
+use crate::linux::{self, errno_of};
 use crate::socket::Table;
 
 const QUEUE: usize = 8;
@@ -112,7 +112,7 @@ impl Files {
     }
 
     async fn ax25_routes(&self) -> Result<String, Errno> {
-        let heard = self.packetd()?.neighbors().await.map_err(|why| error(&why))?;
+        let heard = self.packetd()?.neighbors().await.map_err(|why| errno_of(&why))?;
         Ok(proc::ax25_routes(&heard, |port| device(&self.interfaces, port)))
     }
 
@@ -125,15 +125,16 @@ impl Files {
     }
 
     async fn netrom_nodes(&self) -> Result<String, Errno> {
-        let destinations = self.packetd()?.routes().await.map_err(|why| error(&why))?.destinations;
+        let destinations =
+            self.packetd()?.routes().await.map_err(|why| errno_of(&why))?.destinations;
         let (written, text) = oneshot::channel();
         self.ask(Tables::NetromNodes { destinations, written }, text).await
     }
 
     async fn netrom_neighbors(&self) -> Result<String, Errno> {
         let packetd = self.packetd()?;
-        let heard = packetd.neighbors().await.map_err(|why| error(&why))?;
-        let destinations = packetd.routes().await.map_err(|why| error(&why))?.destinations;
+        let heard = packetd.neighbors().await.map_err(|why| errno_of(&why))?;
+        let destinations = packetd.routes().await.map_err(|why| errno_of(&why))?.destinations;
         let (written, text) = oneshot::channel();
         self.ask(Tables::NetromNeighbors { heard, destinations, written }, text).await
     }
@@ -151,15 +152,15 @@ impl Files {
     }
 
     async fn rose_nodes(&self) -> Result<String, Errno> {
-        let routes = self.packetd()?.routes().await.map_err(|why| error(&why))?.rose;
+        let routes = self.packetd()?.routes().await.map_err(|why| errno_of(&why))?.rose;
         let (written, text) = oneshot::channel();
         self.ask(Tables::RoseNodes { routes, written }, text).await
     }
 
     async fn rose_neighbors(&self) -> Result<String, Errno> {
         let packetd = self.packetd()?;
-        let heard = packetd.neighbors().await.map_err(|why| error(&why))?;
-        let routes = packetd.routes().await.map_err(|why| error(&why))?.rose;
+        let heard = packetd.neighbors().await.map_err(|why| errno_of(&why))?;
+        let routes = packetd.routes().await.map_err(|why| errno_of(&why))?.rose;
         let (written, text) = oneshot::channel();
         self.ask(Tables::RoseNeighbors { heard, routes, written }, text).await
     }

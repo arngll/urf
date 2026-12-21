@@ -353,7 +353,7 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn ended(&mut self, closed: &packet::Closed<Ax25>, at: Monotonic) {
-        self.end(at, linux::pending(closed, |ended| ax25::ended(*ended)));
+        self.end(at, linux::pending_error(closed, |ended| ax25::ended(*ended)));
     }
 
     fn empty_read(&mut self, entered: Monotonic) -> Reply {

@@ -314,7 +314,7 @@ impl<P: Protocol> Names<P> {
         }
         let Some(packetd) = self.packetd.borrow().clone() else { return Err(Errno::NETDOWN) };
         let endpoint = packetd.bind::<P>(<P as Protocol>::bind(&name)).await;
-        let endpoint = endpoint.map_err(|why| linux::error(&why))?;
+        let endpoint = endpoint.map_err(|why| linux::errno_of(&why))?;
         tracing::debug!("{name} held at packetd");
         let endpoint = endpoint::Handle::start(name.clone(), endpoint, self.offers.clone());
         self.held.bound(name, endpoint);

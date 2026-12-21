@@ -324,7 +324,7 @@ impl socket::Seqpacket for Seqpacket {
         if let packet::Closed::Ended(calls::Cause::Protocol(cleared)) = closed {
             self.cause = cleared.cause;
         }
-        self.error = crate::linux::pending(closed, |_| None);
+        self.error = crate::linux::pending_error(closed, |_| None);
     }
 
     fn empty_read(&mut self, entered: Monotonic) -> Reply {

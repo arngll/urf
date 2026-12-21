@@ -12,7 +12,9 @@ use urf::wire::netrom::{Ended, NotConnected, Setting};
 use urf::wire::{Bounded, Local};
 
 use super::ax25::{self, ADDRESS, CALL, Device, FULL, NDIGIS, SOCKADDR, address_at, digipeaters};
-use super::{Minutes, Seconds, SocketLength, ax25_address, error, local, option_int, u32_at};
+use super::{
+    Minutes, Seconds, SocketLength, ax25_address, errno_of, errno_of_local, option_int, u32_at,
+};
 
 pub(crate) const SOL_NETROM: i32 = 259;
 
@@ -329,8 +331,8 @@ pub(crate) fn connect_failed(why: &packet::NotConnected<Netrom>) -> Errno {
     match why {
         packet::NotConnected::Failed(Cause::Protocol(reason)) => not_connected(*reason),
         packet::NotConnected::Failed(Cause::Local(Local::NoRoute)) => Errno::NETUNREACH,
-        packet::NotConnected::Failed(Cause::Local(reason)) => local(*reason),
-        packet::NotConnected::Error(why) => error(why),
+        packet::NotConnected::Failed(Cause::Local(reason)) => errno_of_local(*reason),
+        packet::NotConnected::Error(why) => errno_of(why),
     }
 }
 

@@ -48,13 +48,13 @@ impl Change {
                 let configured = configured(packetd, &port, address).await?;
                 let given = Neighbor { port, address, via, mode: None, netrom: None, rose: None };
                 let neighbor = with_quality(configured.unwrap_or(given), quality);
-                packetd.neighbor_add(neighbor).await.map_err(|why| linux::error(&why))
+                packetd.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))
             }
             Self::RemoveAx25 { port, address } => {
                 let removed = packetd.neighbor_remove(NeighborRemove { port, address }).await;
                 match removed {
                     Err(why) if why.reason() == Some(ErrorReason::NeighborNotFound) => Ok(()),
-                    removed => removed.map_err(|why| linux::error(&why)),
+                    removed => removed.map_err(|why| linux::errno_of(&why)),
                 }
             }
             Self::RemoveNetrom { port, address } => {
@@ -76,7 +76,7 @@ async fn configured(
     port: &port::Name,
     address: station::Id,
 ) -> Result<Option<Neighbor>, Errno> {
-    let neighbors = packetd.neighbors().await.map_err(|why| linux::error(&why))?;
+    let neighbors = packetd.neighbors().await.map_err(|why| linux::errno_of(&why))?;
     let found = neighbors.into_iter().find(|status| {
         status.configured && status.neighbor.port == *port && status.neighbor.address == address
     });
@@ -88,7 +88,7 @@ async fn add_ax25(packetd: &packet::Handle, given: Neighbor) -> Result<(), Errno
         Some(configured) => Neighbor { via: given.via, ..configured },
         None => given,
     };
-    packetd.neighbor_add(neighbor).await.map_err(|why| linux::error(&why))
+    packetd.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))
 }
 
 fn with_quality(neighbor: Neighbor, quality: Quality) -> Neighbor {
@@ -106,15 +106,18 @@ async fn add_rose(packetd: &packet::Handle, route: Route, via: Path) -> Result<(
             netrom: None,
             rose: None,
         };
-        packetd.neighbor_add(neighbor).await.map_err(|why| linux::error(&why))?;
+        packetd.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))?;
     }
-    packetd.route_add(route).await.map_err(|why| linux::error(&why))
+    packetd.route_add(route).await.map_err(|why| linux::errno_of(&why))
 }
 
 async fn clear_rose(packetd: &packet::Handle) -> Result<(), Errno> {
-    let routes = packetd.routes().await.map_err(|why| linux::error(&why))?;
+    let routes = packetd.routes().await.map_err(|why| linux::errno_of(&why))?;
     for route in routes.rose {
-        packetd.route_remove(RouteRemove::Rose(route)).await.map_err(|why| linux::error(&why))?;
+        packetd
+            .route_remove(RouteRemove::Rose(route))
+            .await
+            .map_err(|why| linux::errno_of(&why))?;
     }
     Ok(())
 }
@@ -122,7 +125,7 @@ async fn clear_rose(packetd: &packet::Handle) -> Result<(), Errno> {
 fn einval_when_absent(removed: Result<(), Error>, absent: ErrorReason) -> Result<(), Errno> {
     match removed {
         Err(why) if why.reason() == Some(absent) => Err(Errno::INVAL),
-        removed => removed.map_err(|why| linux::error(&why)),
+        removed => removed.map_err(|why| linux::errno_of(&why)),
     }
 }
 

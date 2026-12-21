@@ -12,7 +12,7 @@ use urf::wire::rose::{Cause, Path, Setting, Station};
 use urf::wire::{Bounded, Local, Via};
 
 use super::ax25::{self, ADDRESS, Device, Slot, address_at, digipeaters};
-use super::{Minutes, Seconds, SocketLength, ax25_address, error, local, option_int};
+use super::{Minutes, Seconds, SocketLength, ax25_address, errno_of, errno_of_local, option_int};
 
 pub(crate) const SOL_ROSE: i32 = 260;
 
@@ -416,8 +416,8 @@ pub(crate) fn connect_failed(why: &packet::NotConnected<Rose>) -> Errno {
         packet::NotConnected::Failed(Failure::Local(Local::NoRoute | Local::NoRoom)) => {
             Errno::NETUNREACH
         }
-        packet::NotConnected::Failed(Failure::Local(reason)) => local(*reason),
-        packet::NotConnected::Error(why) => error(why),
+        packet::NotConnected::Failed(Failure::Local(reason)) => errno_of_local(*reason),
+        packet::NotConnected::Error(why) => errno_of(why),
     }
 }
 

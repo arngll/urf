@@ -235,7 +235,7 @@ impl socket::Seqpacket for Seqpacket {
         if let Link::Bound(bound) = &mut self.link {
             bound.state = State::Ended { at };
         }
-        self.error = linux::pending(closed, |ended| netrom::ended(*ended));
+        self.error = linux::pending_error(closed, |ended| netrom::ended(*ended));
     }
 
     fn empty_read(&mut self, entered: Monotonic) -> Reply {

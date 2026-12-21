@@ -499,7 +499,7 @@ fn a_cause_of_packetds_own_is_an_errno() {
         (Local::Unknown, Errno::CONNABORTED),
     ];
     for (cause, errno) in cases {
-        assert_eq!(local(cause), errno, "{cause:?}");
+        assert_eq!(errno_of_local(cause), errno, "{cause:?}");
     }
 }
 
@@ -509,22 +509,22 @@ fn refused(reason: ErrorReason) -> packet::Error {
 
 #[test]
 fn packetd_out_of_reach_is_enetdown() {
-    assert_eq!(error(&packet::Error::Gone(Gone::OutOfReach("gone".into()))), Errno::NETDOWN);
-    assert_eq!(error(&packet::Error::Gone(Gone::Ended)), Errno::NETDOWN);
-    assert_eq!(error(&packet::Error::Gone(Gone::Refused("no".into()))), Errno::NETDOWN);
+    assert_eq!(errno_of(&packet::Error::Gone(Gone::OutOfReach("gone".into()))), Errno::NETDOWN);
+    assert_eq!(errno_of(&packet::Error::Gone(Gone::Ended)), Errno::NETDOWN);
+    assert_eq!(errno_of(&packet::Error::Gone(Gone::Refused("no".into()))), Errno::NETDOWN);
 }
 
 #[test]
 fn a_name_another_client_holds_is_eaddrinuse() {
-    assert_eq!(error(&refused(ErrorReason::InUse)), Errno::ADDRINUSE);
-    assert_eq!(error(&refused(ErrorReason::AliasInUse)), Errno::ADDRINUSE);
+    assert_eq!(errno_of(&refused(ErrorReason::InUse)), Errno::ADDRINUSE);
+    assert_eq!(errno_of(&refused(ErrorReason::AliasInUse)), Errno::ADDRINUSE);
 }
 
 #[test]
 fn an_answer_that_does_not_parse_is_eproto_and_a_refusal_without_a_reason_eio() {
     let malformed = packet::Error::Malformed(Malformed::new("field", "why"));
-    assert_eq!(error(&malformed), Errno::PROTO);
-    assert_eq!(error(&packet::Error::Refused(Status::internal("broken"))), Errno::IO);
+    assert_eq!(errno_of(&malformed), Errno::PROTO);
+    assert_eq!(errno_of(&packet::Error::Refused(Status::internal("broken"))), Errno::IO);
 }
 
 #[test]
@@ -552,7 +552,7 @@ fn each_reason_packetd_refuses_a_request_for_is_an_errno() {
         (ErrorReason::AlreadyOpen, Errno::PROTO),
     ];
     for (reason, errno) in cases {
-        assert_eq!(error(&refused(reason)), errno, "{reason:?}");
+        assert_eq!(errno_of(&refused(reason)), errno, "{reason:?}");
     }
 }
 

@@ -315,7 +315,7 @@ where
     async fn dial(&mut self, place: Place<S::Protocol>) -> Result<Dialing<S::Protocol>, Errno> {
         let Place { from, dial } = place;
         self.names.hold_only(&mut self.lease, from.clone()).await?;
-        self.names.dial(from, dial).await.map_err(|why| linux::error(&why))
+        self.names.dial(from, dial).await.map_err(|why| linux::errno_of(&why))
     }
 
     async fn connected(&mut self, circuit: Circuit<S::Protocol>) {
@@ -347,7 +347,7 @@ where
         let Link::Connected(carried) = &self.link else { return failed(Errno::NOTCONN) };
         match carried.circuit.status().await {
             Ok(status) => self.state.circuit_info(asked, &status),
-            Err(why) => failed(linux::error(&why)),
+            Err(why) => failed(linux::errno_of(&why)),
         }
     }
 
@@ -357,7 +357,7 @@ where
         };
         match packetd.configuration().await {
             Ok(configuration) => self.state.identity_info(asked, &configuration.identity),
-            Err(why) => failed(linux::error(&why)),
+            Err(why) => failed(linux::errno_of(&why)),
         }
     }
 
