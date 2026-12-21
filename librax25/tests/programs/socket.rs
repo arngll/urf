@@ -182,6 +182,41 @@ fn each_forwarded_call_linked_statically_sends_its_request_and_returns_the_reply
     forwarded_program(Linking::Static);
 }
 
+fn reply_length_program(linking: Linking) {
+    let lsockemud = Lsockemud::new();
+    let program = Program::build("reply_length.c", linking).start(lsockemud.path(), &[]);
+    let ours = Socket::new(Family::Ax25, Kind::Seqpacket);
+    lsockemud.asked(socket(3, 5, 0)).alone().attaching(&done(), &ours.program);
+    let window = Call::GetSockOpt { level: 257, name: 1, length: 65_536 };
+    for length in [4, 246, 247, 5000, 65_526, 65_527] {
+        let data: Vec<u8> = (0..=250).cycle().take(length).collect();
+        lsockemud.asked(call(window.clone())).about(&ours.name).reply(&done_with(&data));
+    }
+    let expected = "socket: descriptor EDOM\n\
+         getsockopt: 0 EDOM\n  4 octets, 4 as sent, 0 allocated for the reply\n\
+         getsockopt: 0 EDOM\n  246 octets, 246 as sent, 0 allocated for the reply\n\
+         getsockopt: 0 EDOM\n  247 octets, 247 as sent, 257 allocated for the reply\n\
+         getsockopt: 0 EDOM\n  5000 octets, 5000 as sent, 5010 allocated for the reply\n\
+         getsockopt: 0 EDOM\n  65526 octets, 65526 as sent, 65536 allocated for the reply\n\
+         getsockopt: -1 EPROTO\n  65536 octets, 0 as sent, 0 allocated for the reply\n";
+    assert_eq!(program.output(), expected);
+}
+
+#[test]
+fn a_reply_linked_is_allocated_for_only_when_long_and_at_its_length() {
+    reply_length_program(Linking::Linked);
+}
+
+#[test]
+fn a_reply_preloaded_is_allocated_for_only_when_long_and_at_its_length() {
+    reply_length_program(Linking::Preloaded);
+}
+
+#[test]
+fn a_reply_linked_statically_is_allocated_for_only_when_long_and_at_its_length() {
+    reply_length_program(Linking::Static);
+}
+
 fn accept_program(linking: Linking) {
     let lsockemud = Lsockemud::new();
     let program = Program::build("accept.c", linking).start(lsockemud.path(), &[]);
