@@ -21,7 +21,7 @@ use crate::socket::{
 };
 use crate::{linux, routes};
 
-const ROOM: usize = 1;
+const WRITE_QUEUE: usize = 1;
 
 pub(crate) struct Socket<S: Seqpacket> {
     cookie: Cookie,
@@ -67,25 +67,25 @@ struct Placing<P: Calls> {
 
 struct Carried<S: Seqpacket> {
     circuit: Circuit<S::Protocol>,
-    upward: Upward<S::Protocol>,
+    writer: CircuitWriter<S::Protocol>,
     undelivered: Option<Bytes>,
 }
 
-struct Upward<P: Calls> {
-    packets: mpsc::Sender<Up<P>>,
+struct CircuitWriter<P: Calls> {
+    packets: mpsc::Sender<ToCircuit<P>>,
     changes: mpsc::UnboundedSender<P::Setting>,
 }
 
-enum Up<P: Calls> {
+enum ToCircuit<P: Calls> {
     Data(Bytes),
     Qualified(P::Qualified),
     Disconnect(Option<P::Clear>),
 }
 
-struct Room<P: Calls>(Option<mpsc::OwnedPermit<Up<P>>>);
+struct WritePermit<P: Calls>(Option<mpsc::OwnedPermit<ToCircuit<P>>>);
 
 struct FromProgram<P: Calls> {
-    room: Room<P>,
+    permit: WritePermit<P>,
     received: io::Result<Received>,
 }
 
@@ -277,13 +277,13 @@ where
 
     fn change(&self, setting: <S::Protocol as calls::Protocol>::Setting) {
         if let Link::Connected(carried) = &self.link {
-            carried.upward.change(setting);
+            carried.writer.change(setting);
         }
     }
 
     async fn carry(&mut self, packet: Bytes) {
         if let Link::Connected(carried) = &self.link {
-            carried.upward.room().await.send(Up::Data(packet));
+            carried.writer.reserve().await.send(ToCircuit::Data(packet));
         }
     }
 
@@ -537,8 +537,8 @@ impl<P: Calls> Placing<P> {
 
 impl<S: Seqpacket> Carried<S> {
     fn new(circuit: Circuit<S::Protocol>) -> Self {
-        let upward = Upward::start(circuit.writer());
-        Self { circuit, upward, undelivered: None }
+        let writer = CircuitWriter::start(circuit.writer());
+        Self { circuit, writer, undelivered: None }
     }
 
     async fn next(&mut self, end: &mut End, state: &S) -> Event<S::Protocol> {
@@ -548,7 +548,7 @@ impl<S: Seqpacket> Carried<S> {
             let held = self.undelivered.as_deref();
             tokio::select! {
                 received = self.circuit.recv(), if held.is_none() => {
-                    if let Some(ended) = self.heard(received, state) {
+                    if let Some(ended) = self.take_from_circuit(received, state) {
                         return ended;
                     }
                 }
@@ -558,10 +558,10 @@ impl<S: Seqpacket> Carried<S> {
                     }
                     self.undelivered = None;
                 }
-                from = from_program(&self.upward, incoming, reading) => match from.received {
+                from = from_program(&self.writer, incoming, reading) => match from.received {
                     Ok(Received::Message(message)) => match state.written(message.data) {
-                        Written::Send(packet) => from.room.send(Up::Data(packet)),
-                        Written::Qualified(data) => from.room.send(Up::Qualified(data)),
+                        Written::Send(packet) => from.permit.send(ToCircuit::Data(packet)),
+                        Written::Qualified(data) => from.permit.send(ToCircuit::Qualified(data)),
                         Written::Dropped => {}
                     },
                     Ok(Received::Closed) => return Event::Closed(Ok(())),
@@ -572,12 +572,12 @@ impl<S: Seqpacket> Carried<S> {
     }
 
     async fn close(self, clear: Option<<S::Protocol as calls::Protocol>::Clear>) {
-        let Self { mut circuit, upward, .. } = self;
-        upward.disconnect(clear).await;
+        let Self { mut circuit, writer, .. } = self;
+        writer.disconnect(clear).await;
         while !matches!(circuit.recv().await, packet::Received::Closed(_)) {}
     }
 
-    fn heard(
+    fn take_from_circuit(
         &mut self,
         received: packet::Received<S::Protocol>,
         state: &S,
@@ -595,32 +595,32 @@ impl<S: Seqpacket> Carried<S> {
 }
 
 async fn from_program<P: Calls>(
-    upward: &Upward<P>,
+    writer: &CircuitWriter<P>,
     incoming: &mut Incoming,
     reading: Reading,
 ) -> FromProgram<P> {
     match reading {
         Reading::Packets => {
-            let room = upward.room().await;
-            FromProgram { room, received: incoming.receive().await }
+            let permit = writer.reserve().await;
+            FromProgram { permit, received: incoming.receive().await }
         }
         Reading::Nothing => {
             let closed = incoming.closed().await;
-            FromProgram { room: Room(None), received: closed.map(|()| Received::Closed) }
+            FromProgram { permit: WritePermit(None), received: closed.map(|()| Received::Closed) }
         }
     }
 }
 
-impl<P: Calls> Upward<P> {
+impl<P: Calls> CircuitWriter<P> {
     fn start(writer: Writer<P>) -> Self {
-        let (packets, waiting) = mpsc::channel(ROOM);
+        let (packets, waiting) = mpsc::channel(WRITE_QUEUE);
         let (changes, changed) = mpsc::unbounded_channel();
         tokio::spawn(write(writer, waiting, changed));
         Self { packets, changes }
     }
 
-    async fn room(&self) -> Room<P> {
-        Room(self.packets.clone().reserve_owned().await.ok())
+    async fn reserve(&self) -> WritePermit<P> {
+        WritePermit(self.packets.clone().reserve_owned().await.ok())
     }
 
     fn change(&self, setting: P::Setting) {
@@ -628,38 +628,38 @@ impl<P: Calls> Upward<P> {
     }
 
     async fn disconnect(self, clear: Option<P::Clear>) {
-        let _ = self.packets.send(Up::Disconnect(clear)).await;
+        let _ = self.packets.send(ToCircuit::Disconnect(clear)).await;
     }
 }
 
-impl<P: Calls> Room<P> {
-    fn send(self, up: Up<P>) {
-        if let Some(room) = self.0 {
-            room.send(up);
+impl<P: Calls> WritePermit<P> {
+    fn send(self, message: ToCircuit<P>) {
+        if let Some(permit) = self.0 {
+            permit.send(message);
         }
     }
 }
 
 async fn write<P: Calls>(
     writer: Writer<P>,
-    mut packets: mpsc::Receiver<Up<P>>,
+    mut packets: mpsc::Receiver<ToCircuit<P>>,
     mut changes: mpsc::UnboundedReceiver<P::Setting>,
 ) {
     let longest = writer.largest_packet();
     loop {
         tokio::select! {
-            up = packets.recv() => match up {
-                Some(Up::Data(packet)) => {
+            message = packets.recv() => match message {
+                Some(ToCircuit::Data(packet)) => {
                     if let Err(why) = writer.write(packet, longest).await {
                         tracing::debug!("writing to a circuit: {why}");
                     }
                 }
-                Some(Up::Qualified(data)) => {
+                Some(ToCircuit::Qualified(data)) => {
                     if let Err(why) = writer.send_qualified(data).await {
                         tracing::debug!("writing qualified data to a circuit: {why}");
                     }
                 }
-                Some(Up::Disconnect(clear)) => return writer.disconnect(clear).await,
+                Some(ToCircuit::Disconnect(clear)) => return writer.disconnect(clear).await,
                 None => break,
             },
             Some(setting) = changes.recv() => match writer.set(setting).await {
