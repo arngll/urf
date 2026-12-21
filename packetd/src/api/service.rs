@@ -615,7 +615,7 @@ impl Service {
         calls::Answer { ringing, options }: calls::Answer<P>,
     ) -> Result<Outcome<P>, Status> {
         let call = self.ringing_call::<P>(contact, &ringing)?;
-        self.claim_answer::<P>(contact, call.caller(), &options)?;
+        self.claim_answer(contact, &call, &options)?;
         Ok(call.answer(options).await?)
     }
 
@@ -630,11 +630,12 @@ impl Service {
     fn claim_answer<P: Rung>(
         &self,
         contact: &Contact,
-        caller: &P::Caller,
+        call: &super::ringing::Handle<P>,
         options: &[P::Setting],
     ) -> Result<(), Status> {
+        let endpoint = P::endpoints(&mut self.live()).get(call.endpoint())?.name.clone();
         let port = |name: &port::Name| self.0.switch.port_named(name.as_ref());
-        match P::answering_as(caller, options, port) {
+        match P::answering_as(&endpoint, call.caller(), options, port) {
             Some(name) => self.ours(contact.client(), name),
             None => Ok(()),
         }

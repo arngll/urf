@@ -1386,14 +1386,13 @@ impl Handle {
             return;
         }
         let hops = heard.frame.digipeaters();
-        let (before, from_ours) = hops.split_at(at);
-        let Some((&digipeater, after)) = from_ours.split_first() else {
+        let (callers_side, ours_on) = hops.split_at(self.ours_from(&hops, at));
+        let Some((&digipeater, after)) = hops[at..].split_first() else {
             return;
         };
-        let via: Vec<station::Id> = before.iter().rev().copied().collect();
+        let via: Vec<station::Id> = callers_side.iter().rev().copied().collect();
         let behind: Vec<station::Id> = after.iter().rev().copied().collect();
-        let repeated = behind.iter().copied().chain([digipeater]).collect();
-        let route = Route::along(repeated, via.clone());
+        let route = Route::along(ours_on.iter().rev().copied().collect(), via.clone());
         if self.refuses_v22(&heard) {
             self.refuse_along(heard, &route);
             return;
@@ -1431,11 +1430,7 @@ impl Handle {
             return;
         }
         let hops = heard.frame.digipeaters();
-        let ours_from = hops[..at]
-            .iter()
-            .rposition(|hop| self.port_answering(*hop).is_none())
-            .map_or(0, |last| last + 1);
-        let (users_side, ours_on) = hops.split_at(ours_from);
+        let (users_side, ours_on) = hops.split_at(self.ours_from(&hops, at));
         let route = Route::along(
             ours_on.iter().rev().copied().collect(),
             users_side.iter().rev().copied().collect(),
@@ -1493,6 +1488,13 @@ impl Handle {
 
     pub(crate) fn radio_ports(&self) -> Vec<port::Num> {
         self.shared.ports.keys().copied().collect()
+    }
+
+    fn ours_from(&self, hops: &[station::Id], at: usize) -> usize {
+        hops[..at]
+            .iter()
+            .rposition(|hop| self.port_answering(*hop).is_none())
+            .map_or(0, |last| last + 1)
     }
 
     fn port_answering(&self, id: station::Id) -> Option<port::Num> {

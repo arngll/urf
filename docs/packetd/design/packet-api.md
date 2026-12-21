@@ -612,12 +612,19 @@ station called as `local`, which is not the endpoint's address.  `via`
 is the path back to the caller, as it is for any call, and `behind` holds
 the digipeaters that followed the endpoint's address in the request,
 nearest `local` first, which is the order in which a reply carries them.
-When the client accepts the call, the provider answers as the station
-called.  The circuit's frames then go from `local` to `remote` by
-`behind`, then the endpoint's address, then `via`, with `behind` and the
-endpoint's address marked as having repeated them, and a frame that
-arrives from `remote` for `local` by the reverse of that path, with the
-endpoint's address next to repeat, belongs to the circuit.  While the
+The request may also have named digipeat addresses of the provider's own
+directly before the endpoint's address.  The provider has repeated the
+request at those itself, so they are not part of the way back that is
+still to be repeated, and `via` leaves them out: it holds only the
+digipeaters between those addresses and the caller.  When the client
+accepts the call, the provider answers as the station called.  The
+circuit's frames then go from `local` to `remote` by `behind`, then the
+endpoint's address, then any such addresses of the provider's own, then
+`via`, with all but `via` marked as having repeated them, and a frame
+that arrives from `remote` for `local` by the reverse of that path, with
+none of the marked digipeaters having repeated it yet, belongs to the
+circuit.  A `pid` option in the `Answer` is refused with `IN_USE` if
+another client holds the endpoint's own address under that PID.  While the
 call rings, such a frame belongs to the call: a DISC abandons it, as a
 caller's DISC abandons a call ringing on any endpoint, and the provider
 answers it with a DM by the marked path.  A call that the client

@@ -4323,11 +4323,15 @@ forwards them to the modem.
       endpoint listening on the port is held and rung there
       (`hold_for_digipeater`, packet-api.md DG2 and DG4), with the
       digipeaters before the hop as the path back and those after it,
-      reversed, as `behind`.  Last comes ROSE user access.  A digipeater
+      reversed, as `behind`.  Hops of this station's own directly
+      before the endpoint's are left out of the path back, since
+      nothing would repeat a frame for them (packetd hears none of
+      its own transmissions); `ours_from` finds where they begin, for
+      these calls and for ROSE users' alike.  Last comes ROSE user access.  A digipeater
       call that is accepted opens its link with `Origin::Access`, as
-      `answer_user` opens a user's: the route marks `behind` and the
-      endpoint's address as repeated and leaves the path back still to
-      repeat, so the link addresses every frame it sends that way, and
+      `answer_user` opens a user's: the route marks `behind`, the
+      endpoint's address and this station's hops before it as repeated
+      and leaves the path back still to repeat, so the link addresses every frame it sends that way, and
       a call that is refused or goes unanswered is refused along the
       same route.  A call placed from a digipeater endpoint
       (`dial_along`) is `Origin::Outbound` with a route of the same

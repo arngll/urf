@@ -42,6 +42,7 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
     }
 
     fn answering_as(
+        _endpoint: &Self::Name,
         _caller: &Self::Caller,
         _settings: &[Self::Setting],
         _port: impl Fn(&port::Name) -> Option<port::Num>,
@@ -313,12 +314,17 @@ impl Rings for Ax25 {
     }
 
     fn answering_as(
+        endpoint: &ax25::Name,
         caller: &ax25::Caller,
         settings: &[ax25::Setting],
         port: impl Fn(&port::Name) -> Option<port::Num>,
     ) -> Option<Name> {
         let lists = Lists::Pid(pid_given(settings)?.into());
-        Some(Name::Ax25 { port: port(&caller.link.port)?, station: caller.local.into(), lists })
+        let station = match endpoint.role {
+            ax25::Role::Station { .. } => caller.local,
+            ax25::Role::Digipeater(id) => id,
+        };
+        Some(Name::Ax25 { port: port(&caller.link.port)?, station: station.into(), lists })
     }
 
     fn own(established: &ax25::Established) -> Option<ax25::Setting> {
