@@ -17,11 +17,11 @@ use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::ax25::{
     self, Action, Admin, AdminName, Backoff, CircuitOption, CircuitOptionName, CircuitOptions,
-    Control, DataLink, Device, Iamdigi, Info, InfoForm, Ioctl, IpMode, Pidincl, Room, SOL_AX25,
-    Slot, Sockaddr, SockaddrOctets, SocketOption, SocketOptionName, SockoptName,
+    Control, DataLink, Device, Iamdigi, Info, InfoForm, Ioctl, IpMode, Pidincl, SOL_AX25, Slot,
+    Sockaddr, SockaddrOctets, SocketOption, SocketOptionName, SockoptName,
 };
 use crate::linux::proc::{Ax25Socket, NeighborNumbers};
-use crate::linux::{self, AX25_MTU, Backlog, Queue};
+use crate::linux::{self, AX25_MTU, Backlog, OptionLength, Queue};
 use crate::names::{self, Take};
 use crate::pair::Cookie;
 use crate::routes::Change;
@@ -740,7 +740,7 @@ impl<S> ControlBlock<S> {
     }
 
     fn ax25_option(&self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
-        let room = Room::new(length)?;
+        let length = OptionLength::ax25(length)?;
         let option = match SockoptName::read(name)? {
             SockoptName::Circuit(name) => ax25::Sockopt::Circuit(self.options.values.get(name)),
             SockoptName::Socket(SocketOptionName::Backoff) => {
@@ -756,7 +756,7 @@ impl<S> ControlBlock<S> {
                 ax25::Sockopt::Socket(SocketOption::BindToDevice(self.device()))
             }
         };
-        Ok(option.write(room))
+        Ok(option.write(length))
     }
 
     fn device(&self) -> Device {

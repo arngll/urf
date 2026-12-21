@@ -419,21 +419,21 @@ fn an_option_name_is_read_from_its_number() {
 }
 
 #[test]
-fn the_room_getsockopt_is_given_is_1_or_more_as_an_int() {
-    assert_eq!(Room::new(0), Err(Errno::FAULT));
-    assert_eq!(Room::new(0x8000_0000), Err(Errno::FAULT));
-    assert_eq!(Room::new(u32::MAX), Err(Errno::FAULT));
-    assert_eq!(Room::new(1), Ok(Room(1)));
-    assert_eq!(Room::new(0x7fff_ffff), Ok(Room(0x7fff_ffff)));
+fn the_length_getsockopt_is_given_on_an_ax25_socket_is_1_or_more() {
+    assert_eq!(OptionLength::ax25(0), Err(Errno::FAULT));
+    assert_eq!(OptionLength::ax25(0x8000_0000), Err(Errno::FAULT));
+    assert_eq!(OptionLength::ax25(u32::MAX), Err(Errno::FAULT));
+    assert_eq!(OptionLength::ax25(1), Ok(OptionLength(1)));
+    assert_eq!(OptionLength::ax25(0x7fff_ffff), Ok(OptionLength(0x7fff_ffff)));
 }
 
 #[test]
-fn an_int_option_is_written_in_at_most_the_room_given_and_no_more_than_an_int() {
+fn an_int_option_is_written_in_at_most_the_length_given_and_no_more_than_an_int() {
     let t1 = Sockopt::Circuit(CircuitOption::T1(seconds(10)));
-    assert_eq!(t1.write(Room(4)), [10, 0, 0, 0]);
-    assert_eq!(t1.write(Room(64)), [10, 0, 0, 0]);
-    assert_eq!(t1.write(Room(2)), [10, 0]);
-    assert_eq!(t1.write(Room(1)), [10]);
+    assert_eq!(t1.write(OptionLength(4)), [10, 0, 0, 0]);
+    assert_eq!(t1.write(OptionLength(64)), [10, 0, 0, 0]);
+    assert_eq!(t1.write(OptionLength(2)), [10, 0]);
+    assert_eq!(t1.write(OptionLength(1)), [10]);
 }
 
 #[test]
@@ -455,15 +455,15 @@ fn each_option_is_written_as_the_int_the_kernel_kept() {
         (Sockopt::Socket(SocketOption::Iamdigi(Iamdigi::On)), [1, 0, 0, 0]),
     ];
     for (option, octets) in cases {
-        assert_eq!(option.write(Room(4)), octets, "{option:?}");
+        assert_eq!(option.write(OptionLength(4)), octets, "{option:?}");
     }
 }
 
 #[test]
-fn so_bindtodevice_is_written_as_the_name_and_its_nul_whatever_the_room() {
-    assert_eq!(Sockopt::Socket(device(b"ax0")).write(Room(16)), b"ax0\0");
-    assert_eq!(Sockopt::Socket(device(b"ax0")).write(Room(1)), b"ax0\0");
-    assert_eq!(Sockopt::Socket(device(b"")).write(Room(16)), b"\0");
+fn so_bindtodevice_is_written_as_the_name_and_its_nul_whatever_the_length() {
+    assert_eq!(Sockopt::Socket(device(b"ax0")).write(OptionLength(16)), b"ax0\0");
+    assert_eq!(Sockopt::Socket(device(b"ax0")).write(OptionLength(1)), b"ax0\0");
+    assert_eq!(Sockopt::Socket(device(b"")).write(OptionLength(16)), b"\0");
 }
 
 #[test]
@@ -658,7 +658,7 @@ proptest! {
 
     #[test]
     fn an_option_reads_back_as_written((number, option) in any_numbered_option()) {
-        let mut value = option.write(Room(16));
+        let mut value = option.write(OptionLength(16));
         value.resize(16, 0);
         prop_assert_eq!(Sockopt::read(number, &value, Version::V2_2), Ok(option));
     }

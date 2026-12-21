@@ -15,7 +15,7 @@ use urf::wire::{Bounded, Local, status};
 
 use super::*;
 use crate::linux::ax25::Device;
-use crate::linux::{Minutes, Seconds, SocketLength};
+use crate::linux::{Minutes, OptionLength, Seconds};
 use crate::testing::sockaddr_netrom as full;
 
 const NETROM_FAMILY: [u8; 2] = [0x06, 0x00];
@@ -39,8 +39,8 @@ fn seconds(n: u32) -> Seconds {
     Seconds::new(n).unwrap()
 }
 
-fn length(n: u32) -> SocketLength {
-    SocketLength::new(n).unwrap()
+fn length(n: u32) -> OptionLength {
+    OptionLength::new(n).unwrap()
 }
 
 fn int(n: u32) -> [u8; 4] {

@@ -12,7 +12,9 @@ use urf::wire::Bounded;
 use urf::wire::ax25::{Ended, NotConnected, Path, Setting, Version};
 use urf::wire::calls::{Ax25, Cause};
 
-use super::{Minutes, Seconds, ax25_address, errno_of, errno_of_local, option_int, u32_at};
+use super::{
+    Minutes, OptionLength, Seconds, ax25_address, errno_of, errno_of_local, option_int, u32_at,
+};
 use crate::config;
 
 pub(crate) const SOL_AX25: i32 = 257;
@@ -362,9 +364,6 @@ pub(crate) struct CircuitOptions {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Room(usize);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InfoForm {
     Present,
     Deprecated,
@@ -459,19 +458,15 @@ impl Sockopt {
         }
     }
 
-    pub(crate) fn write(&self, room: Room) -> Vec<u8> {
+    pub(crate) fn write(&self, length: OptionLength) -> Vec<u8> {
         match self {
-            Self::Circuit(circuit) => int(circuit.int(), room),
-            Self::Socket(SocketOption::Backoff(backoff)) => int(*backoff as u32, room),
-            Self::Socket(SocketOption::Pidincl(pidincl)) => int(*pidincl as u32, room),
-            Self::Socket(SocketOption::Iamdigi(iamdigi)) => int(*iamdigi as u32, room),
+            Self::Circuit(circuit) => length.encode_int(circuit.int().cast_signed()),
+            Self::Socket(SocketOption::Backoff(backoff)) => length.encode_int(*backoff as i32),
+            Self::Socket(SocketOption::Pidincl(pidincl)) => length.encode_int(*pidincl as i32),
+            Self::Socket(SocketOption::Iamdigi(iamdigi)) => length.encode_int(*iamdigi as i32),
             Self::Socket(SocketOption::BindToDevice(device)) => [&device.0[..], &[0]].concat(),
         }
     }
-}
-
-fn int(value: u32, room: Room) -> Vec<u8> {
-    value.to_ne_bytes()[..room.0.min(INT)].to_vec()
 }
 
 impl CircuitOption {
@@ -650,15 +645,6 @@ impl CircuitOptions {
 
     pub(crate) fn version(&self) -> Version {
         self.version
-    }
-}
-
-impl Room {
-    pub(crate) fn new(length: u32) -> Result<Self, Errno> {
-        if length.cast_signed() < 1 {
-            return Err(Errno::FAULT);
-        }
-        Ok(Self(length as usize))
     }
 }
 

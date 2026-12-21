@@ -13,7 +13,7 @@ use urf::wire::{Bounded, Local};
 
 use super::ax25::{self, ADDRESS, CALL, Device, FULL, NDIGIS, SOCKADDR, address_at, digipeaters};
 use super::{
-    Minutes, Seconds, SocketLength, ax25_address, errno_of, errno_of_local, option_int, u32_at,
+    Minutes, OptionLength, Seconds, ax25_address, errno_of, errno_of_local, option_int, u32_at,
 };
 
 pub(crate) const SOL_NETROM: i32 = 259;
@@ -275,8 +275,8 @@ impl Sockopt {
         option.ok_or(Errno::INVAL)
     }
 
-    pub(crate) fn write(self, length: SocketLength) -> Vec<u8> {
-        length.int(self.int().cast_signed())
+    pub(crate) fn write(self, length: OptionLength) -> Vec<u8> {
+        length.encode_int(self.int().cast_signed())
     }
 
     pub(crate) fn int(self) -> u32 {

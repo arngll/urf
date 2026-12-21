@@ -12,7 +12,7 @@ use urf::wire::rose::{Cause, Path, Setting, Station};
 use urf::wire::{Bounded, Local, Via};
 
 use super::ax25::{self, ADDRESS, Device, Slot, address_at, digipeaters};
-use super::{Minutes, Seconds, SocketLength, ax25_address, errno_of, errno_of_local, option_int};
+use super::{Minutes, OptionLength, Seconds, ax25_address, errno_of, errno_of_local, option_int};
 
 pub(crate) const SOL_ROSE: i32 = 260;
 
@@ -269,8 +269,8 @@ impl Sockopt {
         option.ok_or(Errno::INVAL)
     }
 
-    pub(crate) fn write(self, length: SocketLength) -> Vec<u8> {
-        length.int(self.int().cast_signed())
+    pub(crate) fn write(self, length: OptionLength) -> Vec<u8> {
+        length.encode_int(self.int().cast_signed())
     }
 
     pub(crate) fn int(self) -> u32 {

@@ -23,7 +23,7 @@ use crate::linux::netrom::{
     Sockopt, SockoptName,
 };
 use crate::linux::proc::{NeighborNumbers, NetromSocket};
-use crate::linux::{self, Backlog, Queue, SocketLength};
+use crate::linux::{self, Backlog, OptionLength, Queue};
 use crate::names::{self, Take};
 use crate::pair::Cookie;
 use crate::routes::Change;
@@ -413,7 +413,7 @@ impl Seqpacket {
     fn getsockopt(&mut self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
         match level {
             SOL_NETROM => {
-                let length = SocketLength::new(length)?;
+                let length = OptionLength::new(length)?;
                 Ok(self.options.get(SockoptName::read(name)?).write(length))
             }
             libc::SOL_SOCKET => {

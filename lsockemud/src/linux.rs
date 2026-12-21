@@ -63,7 +63,7 @@ pub(crate) enum State {
 pub(crate) struct Ifreq([u8; Ifreq::SIZE]);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SocketLength(usize);
+pub(crate) struct OptionLength(usize);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Backlog(Bounded<0, SOMAXCONN>);
@@ -185,16 +185,23 @@ impl Ifreq {
     }
 }
 
-impl SocketLength {
+impl OptionLength {
     pub(crate) fn new(length: u32) -> Result<Self, Errno> {
         if length.cast_signed() < 0 {
             return Err(Errno::INVAL);
         }
-        Ok(Self((length as usize).min(INT)))
+        Ok(Self(length as usize))
     }
 
-    pub(crate) fn int(self, value: i32) -> Vec<u8> {
-        value.to_ne_bytes()[..self.0].to_vec()
+    pub(crate) fn ax25(length: u32) -> Result<Self, Errno> {
+        if length.cast_signed() < 1 {
+            return Err(Errno::FAULT);
+        }
+        Ok(Self(length as usize))
+    }
+
+    pub(crate) fn encode_int(self, value: i32) -> Vec<u8> {
+        value.to_ne_bytes()[..self.0.min(INT)].to_vec()
     }
 }
 

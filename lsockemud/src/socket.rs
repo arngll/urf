@@ -17,7 +17,7 @@ use urf::wire::station::Identity;
 
 use crate::config::User;
 use crate::interfaces::Interfaces;
-use crate::linux::SocketLength;
+use crate::linux::OptionLength;
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
 use crate::names;
@@ -368,7 +368,7 @@ impl SocketLevel {
         length: u32,
         error: &mut Option<Errno>,
     ) -> Result<Vec<u8>, Errno> {
-        let length = SocketLength::new(length)?;
+        let length = OptionLength::new(length)?;
         let value = match name {
             libc::SO_TYPE => self.kind,
             libc::SO_DOMAIN => self.domain,
@@ -377,7 +377,7 @@ impl SocketLevel {
             libc::SO_ERROR => error.take().map_or(0, Errno::raw_os_error),
             _ => return Err(Errno::NOPROTOOPT),
         };
-        Ok(length.int(value))
+        Ok(length.encode_int(value))
     }
 }
 

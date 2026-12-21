@@ -21,7 +21,7 @@ use crate::linux::rose::{
     self, Admin, AdminName, CircuitOption, CircuitState, Defer, Ioctl, Qbitincl, SOL_ROSE,
     Sockaddr, Sockopt, SockoptName, cause_struct, l2call,
 };
-use crate::linux::{Backlog, Queue, Seconds, SocketLength};
+use crate::linux::{Backlog, OptionLength, Queue, Seconds};
 use crate::names::{self, Take};
 use crate::pair::Cookie;
 use crate::routes::Change;
@@ -571,7 +571,7 @@ impl Seqpacket {
     fn getsockopt(&mut self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
         match level {
             SOL_ROSE => {
-                let length = SocketLength::new(length)?;
+                let length = OptionLength::new(length)?;
                 Ok(self.options.get(SockoptName::read(name)?).write(length))
             }
             libc::SOL_SOCKET => {
