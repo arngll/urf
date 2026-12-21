@@ -1002,3 +1002,13 @@ fn the_routing_ioctls_from_a_user_other_than_the_superuser_and_lsockemuds_are_ep
         }
     }
 }
+
+#[test]
+fn a_route_whose_device_name_and_unused_digipeaters_are_followed_by_garbage_is_added() {
+    let mut given = rose_route(FAR, 6, b"ax0", &[]);
+    given[19..31].fill(0xa5);
+    given[32..].fill(0x5a);
+    let none = urf::wire::ax25::Path::new(Vec::new()).unwrap();
+    let change = Change::AddRose { route: route_to_far(6), via: none };
+    assert_eq!(as_superuser(ioctl(SIOCADDRT, &given)), Decision::Ask(Ask::Route(change)));
+}

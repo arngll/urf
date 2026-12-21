@@ -580,3 +580,17 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn a_rose_route_reads_its_device_to_the_first_nul_and_no_digipeater_past_its_count() {
+    let mut given = rose_route(FAR, 10, G4KLX, b"ax0", (0, &[]));
+    given[19..31].fill(0xa5);
+    given[32..].fill(0x5a);
+    let none = urf::wire::ax25::Path::new(Vec::new()).unwrap();
+    let added = Admin::AddRoute { route: route_to_far(10), digipeaters: none };
+    assert_eq!(Admin::read(AdminName::AddRoute, &given), Ok(added));
+    assert_eq!(
+        Admin::read(AdminName::DeleteRoute, &given),
+        Ok(Admin::DeleteRoute(route_to_far(10)))
+    );
+}
