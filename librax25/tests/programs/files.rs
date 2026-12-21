@@ -27,7 +27,10 @@ const MODES: &str = "fopen(ordinary, \"rt\"): stream EDOM\n\
                      fopen(ordinary, \"wxe\"): NULL EEXIST\n\
                      fopen(ordinary, \"z\"): NULL EINVAL\n\
                      fopen(ordinary, \"+r\"): NULL EINVAL\n\
-                     fopen(ordinary, \"\"): NULL EINVAL\n";
+                     fopen(ordinary, \"\"): NULL EINVAL\n\
+                     fopen(utf8, \"r,ccs=UTF-8\"): stream\n\
+                     \x20 wide: 1\n\
+                     \x20 first: U+00E9\n";
 
 fn open(path: &str) -> Request {
     Request::Open { path: path.as_bytes().to_vec() }
@@ -108,6 +111,7 @@ fn a_file_under_proc_net_is_lsockemuds_in_a_program_linked_statically() {
 fn modes_program(linking: Linking) -> String {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("ordinary"), "ordinary text\n").unwrap();
+    std::fs::write(directory.path().join("utf8"), "\u{e9}t\u{e9}\n").unwrap();
     let lsockemud = Lsockemud::new();
     let program = Program::build("modes.c", linking).start(lsockemud.path(), &[directory.path()]);
     let output = program.output();

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: ISC */
 
 #include <fcntl.h>
+#include <wchar.h>
 
 #include "programs.h"
 
@@ -47,6 +48,20 @@ static void opened_with(const char *name, const char *mode)
 	fclose(stream);
 }
 
+static void wide_with(const char *name, const char *mode)
+{
+	FILE *stream = fopen(in_directory(name), mode);
+
+	if (stream == NULL) {
+		printf("fopen(%s, \"%s\"): NULL %s\n", name, mode, strerrorname_np(errno));
+		return;
+	}
+	printf("fopen(%s, \"%s\"): stream\n", name, mode);
+	printf("  wide: %d\n", fwide(stream, 0) > 0);
+	printf("  first: U+%04X\n", (unsigned)fgetwc(stream));
+	fclose(stream);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc != 2)
@@ -61,5 +76,6 @@ int main(int argc, char **argv)
 	opened_with("ordinary", "z");
 	opened_with("ordinary", "+r");
 	opened_with("ordinary", "");
+	wide_with("utf8", "r,ccs=UTF-8");
 	return 0;
 }
