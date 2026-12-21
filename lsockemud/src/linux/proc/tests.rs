@@ -120,7 +120,13 @@ fn the_files_served_are_read_from_their_paths_and_no_other() {
     assert_eq!(File::read(b"/proc/net/rose_nodes"), Some(File::Rose(Rose::Nodes)));
     assert_eq!(File::read(b"/proc/net/rose_neigh"), Some(File::Rose(Rose::Neighbors)));
     assert_eq!(File::read(b"/proc/net/rose_routes"), Some(File::Rose(Rose::Routes)));
+    let link_fails_count = Some(File::Sysctl(Sysctl::NetromLinkFailsCount));
+    assert_eq!(File::read(b"/proc/sys/net/netrom/link_fails_count"), link_fails_count);
     for path in [
+        &b"/proc/sys/net/netrom/default_path_quality"[..],
+        b"/proc/sys/net/link_fails_count",
+        b"/proc/net/netrom/link_fails_count",
+        b"/proc/sys/net/netrom/link_fails_count/",
         &b"/proc/net/rose_node"[..],
         b"/proc/net/dev2",
         b"/proc/net/ax25_routes",
@@ -146,6 +152,7 @@ fn each_file_is_named_as_the_kernel_named_it() {
         File::Rose(Rose::Nodes),
         File::Rose(Rose::Neighbors),
         File::Rose(Rose::Routes),
+        File::Sysctl(Sysctl::NetromLinkFailsCount),
     ];
     let names = files.map(File::name);
     let expected = [
@@ -160,6 +167,7 @@ fn each_file_is_named_as_the_kernel_named_it() {
         "rose_nodes",
         "rose_neigh",
         "rose_routes",
+        "netrom/link_fails_count",
     ];
     assert_eq!(names, expected);
 }

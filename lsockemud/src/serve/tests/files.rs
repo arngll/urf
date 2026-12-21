@@ -149,3 +149,9 @@ async fn siocax25adduid_siocax25deluid_and_siocax25nouid_are_eperm() {
 fn ioctl_with(request: u64, argument: Vec<u8>) -> Call {
     Call::Ioctl { request, argument }
 }
+
+#[tokio::test]
+async fn proc_sys_net_netrom_link_fails_count_is_the_kernels_default_with_no_setting_of_packetds() {
+    let (lsockemud, _recorder) = recorded().await;
+    assert_eq!(lsockemud.file(b"/proc/sys/net/netrom/link_fails_count").await, "2\n");
+}

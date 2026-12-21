@@ -92,5 +92,9 @@ int main(int argc, char **argv)
 	write_with("fresh", "wxe", "fresh\n");
 	STREAM("fopen(fresh, \"rb\")", fopen(in_directory("fresh"), "rb"));
 	update("new");
+	OPENED("open(/proc/sys/net/netrom/link_fails_count, O_RDONLY)",
+	    open("/proc/sys/net/netrom/link_fails_count", O_RDONLY));
+	STREAM("fopen(/proc/sys/net/netrom/link_fails_count, \"r\")",
+	    fopen("/proc/sys/net/netrom/link_fails_count", "r"));
 	return 0;
 }

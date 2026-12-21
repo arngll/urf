@@ -50,6 +50,10 @@ fn files_program(linking: Linking) {
     }
     lsockemud.asked(open("/proc/net/nr_nodes")).alone().reply(&Reply::Failed { errno: 2 });
     lsockemud.asked(open("/proc/net/ax25")).alone().reply(&Reply::Failed { errno: 5 });
+    for _ in 0..2 {
+        let link_fails_count = open("/proc/sys/net/netrom/link_fails_count");
+        lsockemud.asked(link_fails_count).alone().attaching(&done(), text("2\n"));
+    }
     let served = "  | Inter-|   Receive\n  |  face |bytes\n  |    ax0:       0\n";
     let expected = format!(
         "fopen(/proc/net/dev, \"r\"): stream EDOM\n\
@@ -92,7 +96,13 @@ fn files_program(linking: Linking) {
          \x20 close-on-exec: 0\n\
          \x20 | fresh\n\
          fopen(new, \"w+\"): stream\n\
-         \x20 | three\n"
+         \x20 | three\n\
+         open(/proc/sys/net/netrom/link_fails_count, O_RDONLY): descriptor EDOM\n\
+         \x20 close-on-exec: 0\n\
+         \x20 | 2\n\
+         fopen(/proc/sys/net/netrom/link_fails_count, \"r\"): stream EDOM\n\
+         \x20 close-on-exec: 0\n\
+         \x20 | 2\n"
     );
     assert_eq!(program.output(), expected);
     lsockemud.heard_nothing();
