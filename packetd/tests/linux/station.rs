@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::path::Path;
 use std::time::Duration;
 
 use tokio::runtime::Runtime;
@@ -8,9 +9,11 @@ use tokio::time::Instant;
 use urf::types::ax25::Frame;
 use urf::wire::monitor::Observed;
 
+use testkit::packetd::Bins;
+
 use crate::support::{
-    Axinetd, ChildGuard, LogDir, Netrom, Packetd, ax25_frames, bins, log_dir, log_says, station,
-    tail, watch,
+    Address, Axinetd, ChildGuard, LogDir, Netrom, Packetd, ax25_frames, bins, log_dir, log_says,
+    station, tail, watch,
 };
 use crate::vm::Guest;
 
@@ -21,6 +24,13 @@ const AXUDP_HOST: u16 = 10294;
 const AXUDP_GUEST: u16 = 10193;
 const QUIET: Duration = Duration::from_secs(2);
 const LONGEST_DRAIN: Duration = Duration::from_secs(60);
+
+pub fn axudp(bins: &Bins, dir: &Path) -> (ChildGuard, Address) {
+    Axinetd::serving()
+        .bind(AXUDP_HOST)
+        .peer(PORT, AXUDP_GUEST)
+        .start(bins, &dir.join("axinetd.log"))
+}
 
 #[derive(Default)]
 pub struct Station {
@@ -70,10 +80,7 @@ impl Station {
     pub fn start(self, guest: Guest) -> Linux {
         let dir = log_dir();
         let bins = bins();
-        let (axinetd, modem) = Axinetd::serving()
-            .bind(AXUDP_HOST)
-            .peer(PORT, AXUDP_GUEST)
-            .start(&bins, &dir.join("axinetd.log"));
+        let (axinetd, modem) = axudp(&bins, &dir);
         let mut config = testkit::packetd::Station::new(CALL, &modem).port(PORT, PORT);
         if self.netrom.is_some() {
             config = config.block(&Netrom::every(1).kdl());

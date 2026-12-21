@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: ISC
+
+use std::time::Duration;
+
+use bytes::Bytes;
+use modem_api::modem_client::ModemClient;
+use modem_api::{Framing, Modulation, ReceiveRequest, TransmitRequest};
+use protocol::ax25::frame::{Frame, Unnumbered};
+use tokio::sync::mpsc;
+use tonic::transport::Channel;
+use urf::types::station;
+use urf_protocol::ax25::{
+    ControlField, Final, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
+};
+
+use crate::frames::rose_packet;
+use crate::support::Address;
+
+const TRIES: usize = 10;
+const ANSWER: Duration = Duration::from_secs(3);
+const HEARD: Duration = Duration::from_secs(30);
+
+pub struct Peer {
+    modem: ModemClient<Channel>,
+    channel: String,
+    local: station::Id,
+    remote: station::Id,
+    frames: mpsc::Receiver<Frame>,
+    vs: Seq,
+    vr: Seq,
+    pub exchange: Vec<String>,
+}
+
+impl Peer {
+    pub async fn attach(modem: &Address, channel: &str, local: &str, remote: &str) -> Self {
+        let local = station::Id::try_from(local).unwrap();
+        let remote = station::Id::try_from(remote).unwrap();
+        let mut client = ModemClient::connect(modem.url()).await.expect("the modem answers");
+        let mut received =
+            client.receive_frames(ReceiveRequest {}).await.expect("frames").into_inner();
+        let (forward, frames) = mpsc::channel(64);
+        let listened = channel.to_owned();
+        tokio::spawn(async move {
+            while let Ok(Some(heard)) = received.message().await {
+                let Ok(frame) = Frame::parse(&heard.payload) else { continue };
+                let ours = heard.channel == listened
+                    && *frame.dst_id() == local
+                    && *frame.src_id() == remote;
+                if ours && forward.send(frame).await.is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            modem: client,
+            channel: channel.to_owned(),
+            local,
+            remote,
+            frames,
+            vs: Seq::zero(Modulus::Mod8),
+            vr: Seq::zero(Modulus::Mod8),
+            exchange: Vec::new(),
+        }
+    }
+
+    async fn transmit(&mut self, frame: Frame) {
+        let request = TransmitRequest {
+            channel: self.channel.clone(),
+            modulation: Modulation::Afsk1200.into(),
+            framing: Framing::Hdlc.into(),
+            payload: frame.encode(),
+        };
+        let sent = self.modem.transmit(request).await.expect("the modem takes the frame");
+        assert!(sent.get_ref().accepted, "the modem refused a frame: {}", sent.get_ref().error);
+    }
+
+    async fn answer(&mut self, kind: Unnumbered) {
+        self.transmit(Frame::response_u(self.remote, self.local, kind, Final::Final)).await;
+    }
+
+    async fn acknowledge(&mut self, final_bit: Final) {
+        let rr =
+            Frame::response_s(self.remote, self.local, SupervisoryKind::Rr, self.vr, final_bit);
+        self.transmit(rr).await;
+    }
+
+    pub async fn link(&mut self) {
+        for _ in 0..TRIES {
+            let sabm = Frame::command_u(self.remote, self.local, Unnumbered::Sabm, Poll::Poll);
+            self.transmit(sabm).await;
+            if let Ok(Some(frame)) = tokio::time::timeout(ANSWER, self.frames.recv()).await
+                && matches!(frame.control(), ControlField::U { kind: UnnumberedKind::Ua, .. })
+            {
+                self.vs = Seq::zero(Modulus::Mod8);
+                self.vr = Seq::zero(Modulus::Mod8);
+                return;
+            }
+        }
+        panic!("{} never answered {}'s SABM", self.remote, self.local);
+    }
+
+    pub async fn linked(&mut self) {
+        loop {
+            let frame = self.next_frame().await;
+            match frame.control() {
+                ControlField::U { kind: UnnumberedKind::Sabm, .. } => {
+                    self.answer(Unnumbered::Ua).await;
+                    self.vs = Seq::zero(Modulus::Mod8);
+                    self.vr = Seq::zero(Modulus::Mod8);
+                    return;
+                }
+                ControlField::U { kind: UnnumberedKind::Xid | UnnumberedKind::Sabme, .. } => {
+                    self.answer(Unnumbered::Dm).await;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub async fn send(&mut self, packet: &[u8]) {
+        self.exchange.push(format!("{}>{} {}", self.local, self.remote, rose_packet(packet)));
+        let i = Frame::command_i(
+            self.remote,
+            self.local,
+            self.vs,
+            self.vr,
+            Poll::NoPoll,
+            Pid::X25Plp,
+            Bytes::copy_from_slice(packet),
+        );
+        self.vs = self.vs.next();
+        self.transmit(i).await;
+    }
+
+    pub async fn heard(&mut self) -> Vec<u8> {
+        loop {
+            let frame = self.next_frame().await;
+            match frame.control() {
+                ControlField::I { ns, poll, .. } => {
+                    let in_sequence = ns == self.vr;
+                    if in_sequence {
+                        self.vr = self.vr.next();
+                    }
+                    let final_bit = if poll.is_set() { Final::Final } else { Final::NotFinal };
+                    self.acknowledge(final_bit).await;
+                    if in_sequence && frame.pid() == Some(Pid::X25Plp) {
+                        let packet = frame.info().to_vec();
+                        self.exchange.push(format!(
+                            "{}>{} {}",
+                            self.remote,
+                            self.local,
+                            rose_packet(&packet)
+                        ));
+                        return packet;
+                    }
+                }
+                ControlField::S { poll_final: PollFinal::Poll(Poll::Poll), .. } => {
+                    self.acknowledge(Final::Final).await;
+                }
+                ControlField::U { kind: UnnumberedKind::Sabm, .. } => {
+                    self.answer(Unnumbered::Ua).await;
+                    self.vs = Seq::zero(Modulus::Mod8);
+                    self.vr = Seq::zero(Modulus::Mod8);
+                }
+                ControlField::U { kind: UnnumberedKind::Disc, .. } => {
+                    self.answer(Unnumbered::Ua).await;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    async fn next_frame(&mut self) -> Frame {
+        tokio::time::timeout(HEARD, self.frames.recv())
+            .await
+            .unwrap_or_else(|_| panic!("{} said nothing more: {:#?}", self.remote, self.exchange))
+            .expect("the modem's frames")
+    }
+}

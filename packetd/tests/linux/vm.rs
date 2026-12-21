@@ -96,6 +96,14 @@ impl Program {
         );
         self.output()
     }
+
+    pub fn stop(&self) -> String {
+        self.guest.run(&format!(
+            "sudo kill {pid} 2>/dev/null; while sudo kill -0 {pid} 2>/dev/null; do sleep 0.1; done",
+            pid = self.pid
+        ));
+        self.output()
+    }
 }
 
 impl Drop for Program {

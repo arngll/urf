@@ -32,8 +32,8 @@ reproduce" were written from the source.  They have since been run
 against the out-of-tree modules at the commit named under Sources, in a
 virtual machine whose AX.25 port is linked to packetd over AXUDP, by
 the tests in `packetd/tests/linux/errata.rs` (urf-ln5.19.13).  The
-kernel did what R2, R3, R4, R7 and R8 say, and each of those entries
-names the test that saw it.  No other kernel entry has been confirmed.  The
+kernel did what R2, R3, R4, R6, R7, R8, R9, R10, R11 and R12 say, and
+each of those entries names the test that saw it.  No other kernel entry has been confirmed.  The
 libax25 entries were seen: urf's tests run the
 unmodified library against files that lsockemud writes in the kernel's
 format, and assert what the library returns.  Of the ax25-tools
@@ -506,7 +506,10 @@ arrives, as Linux does.
 **To reproduce.**  Send an INTERRUPT packet (type 0x23) on an
 established call to a Linux program.  No INTERRUPT CONFIRMATION comes
 back, and the kernel log gains a line reading "ROSE: unknown FD in state
-3".
+3".  The test
+`r6_neither_linux_nor_packetd_today_confirms_an_interrupt_and_both_deliver_the_data_after_it`
+saw this: the next packet back was the RR for a DATA packet sent after
+the INTERRUPT, and the program read only that packet's data.
 
 ## R7. IP over the `rose0` device cannot work
 
@@ -597,7 +600,12 @@ needs no option: against a Linux neighbor the only cost is that the
 clear packetd sends for a stray confirmation is itself never confirmed.
 
 **To reproduce.**  Send a CLEAR REQUEST to a Linux node on a channel
-that has no call.  Nothing comes back.
+that has no call.  Nothing comes back.  The test
+`r9_neither_linux_nor_packetd_today_answers_a_clear_on_a_channel_with_no_call`
+saw nothing come back for a CLEAR REQUEST and then a CLEAR CONFIRMATION,
+each on a channel with no call, and a CLEAR REQUEST with local procedure
+error and diagnostic 36 for the DATA packet that followed them on a
+third.
 
 ## R10. A CALL REQUEST on a channel that has a call replaces the call
 
@@ -633,6 +641,12 @@ whose call is cleared calls again, and by then the channel is free.
 **To reproduce.**  With a call up between a Linux program and a station
 behind a neighbor, send from that neighbor a CALL REQUEST on the call's
 channel.  No CLEAR INDICATION comes back, and the program's call ends.
+The test
+`r10_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_in_packetd_today`
+saw this with the second CALL REQUEST addressed to another listening
+program: the answer was CALL ACCEPTED on the same channel, the first
+program's next `read` failed with `ENOTCONN`, and `SIOCRSGCAUSE` gave it
+cause 0x05, network congestion, and diagnostic 0.
 
 ## R11. A reset never says why
 
@@ -658,7 +672,9 @@ no option since Linux ignores both octets.
 
 **To reproduce.**  Send a Linux program a DATA packet whose P(R)
 acknowledges a packet that the program has not sent.  The RESET REQUEST
-that comes back ends with the octets 00 00.
+that comes back ends with the octets 00 00.  The test
+`r11_linux_and_packetd_today_reset_for_a_p_r_that_acknowledges_nothing_with_cause_and_diagnostic_0`
+saw this.
 
 ## R12. A packet of a type Linux does not know is ignored
 
@@ -687,7 +703,9 @@ sends no DIAGNOSTIC packets.  Answering as X.25 says is urf-ln5.24.10.
 It needs no option, since Linux sends no packet type that packetd would
 then reject and takes a DIAGNOSTIC packet without harm.
 
-**To reproduce.**  As for R6, with any undefined packet type.
+**To reproduce.**  As for R6, with any undefined packet type.  The test
+`r12_neither_linux_nor_packetd_today_answers_a_packet_of_an_undefined_type`
+saw this for type 0x03, with the same line in the kernel log.
 
 ## A1. An AX.25 datagram socket loses the first octet of each frame
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 mod frames;
+mod peer;
 mod station;
 #[path = "../support/mod.rs"]
 mod support;

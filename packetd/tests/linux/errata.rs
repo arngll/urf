@@ -3,14 +3,22 @@
 use std::time::Duration;
 
 use bytes::Bytes;
+use tokio::runtime::Runtime;
+use urf::codec::rose::facility::{Facilities, Party};
+use urf::codec::rose::packet::{Cause, Lci, Packet, PacketBody};
 use urf::packet::Received;
 use urf::types::ax25::Frame;
 use urf::wire::calls::Rose;
+use urf_protocol::seq::{Mod8, Seq};
 
 use crate::frames::{described, every, information, reassembled, rose};
+use crate::peer::Peer;
 use crate::rose::{ADDRESS, GUEST_ADDRESS, LINUX, NEIGHBOR, rose_call, routed, routed_from};
-use crate::station::{CALL, Linux, PORT, Station};
-use crate::support::{Listening, Taken, bins, listening, rose_listen, station};
+use crate::station::{CALL, Linux, PORT, Station, axudp};
+use crate::support::{
+    ChildGuard, Ether, Listening, LogDir, Packetd, Taken, bins, listening, log_dir, rose_listen,
+    station, x121,
+};
 use crate::vm::Guest;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -521,5 +529,446 @@ fn a1_only_a_datagram_socket_connected_to_the_sender_gets_the_ui_frame_and_witho
         ),
         "{}",
         linux.log()
+    );
+}
+
+const PEER: &str = "N0PEER";
+const INTERRUPT: u8 = 0x23;
+const UNDEFINED: u8 = 0x03;
+
+fn packet(lci: u16, body: PacketBody) -> Vec<u8> {
+    Packet { lci: Lci::try_from(lci).unwrap(), body }.encode()
+}
+
+fn party(call: &str, address: &str) -> Party {
+    Party { address: x121(address), call: station(call), digis: vec![] }
+}
+
+fn call_request(lci: u16, calling: (&str, &str), called: (&str, &str)) -> Vec<u8> {
+    let facilities = Facilities {
+        called: party(called.0, called.1),
+        calling: party(calling.0, calling.1),
+        rand: None,
+        failed: None,
+    };
+    let body = PacketBody::CallRequest {
+        dest: x121(called.1),
+        src: x121(calling.1),
+        facilities: facilities.encode().into(),
+    };
+    packet(lci, body)
+}
+
+fn data(lci: u16, ns: u8, nr: u8, text: &str) -> Vec<u8> {
+    let body = PacketBody::Data {
+        ns: Seq::wrapping(ns, Mod8),
+        nr: Seq::wrapping(nr, Mod8),
+        q: false,
+        more: false,
+        data: Bytes::copy_from_slice(text.as_bytes()),
+    };
+    packet(lci, body)
+}
+
+fn of_type(lci: u16, packet_type: u8, rest: &[u8]) -> Vec<u8> {
+    let header = [0x10 | (lci >> 8) as u8, (lci & 0xff) as u8, packet_type];
+    [&header[..], rest].concat()
+}
+
+fn restart_request() -> Vec<u8> {
+    packet(0, PacketBody::RestartRequest { cause: Cause::DteOriginated, diagnostic: 0 })
+}
+
+struct Neighbor {
+    guest: Guest,
+    runtime: Runtime,
+    peer: Peer,
+    _axinetd: ChildGuard,
+    _dir: LogDir,
+}
+
+impl Neighbor {
+    fn restarted() -> Self {
+        let guest = Guest::reset();
+        guest.run(&format!("sudo rsparms -nodes add {ADDRESS} ax0 {CALL}"));
+        let dir = log_dir();
+        let (axinetd, modem) = axudp(&bins(), &dir);
+        let runtime = Runtime::new().unwrap();
+        let peer = runtime.block_on(async {
+            let mut peer = Peer::attach(&modem, PORT, CALL, NEIGHBOR).await;
+            peer.link().await;
+            peer.send(&restart_request()).await;
+            peer.heard().await;
+            peer
+        });
+        Self { guest, runtime, peer, _axinetd: axinetd, _dir: dir }
+    }
+
+    fn calls(&mut self, lci: u16, called: &str) {
+        let Self { runtime, peer, .. } = self;
+        runtime.block_on(async {
+            peer.send(&call_request(lci, ("K1URF-5", ADDRESS), (called, GUEST_ADDRESS))).await;
+            peer.heard().await;
+        });
+    }
+
+    fn kernel_log(&self) -> String {
+        self.guest.run("sudo dmesg --notime | grep '^ROSE:' || true")
+    }
+}
+
+struct Switched {
+    sessions: String,
+    runtime: Runtime,
+    peer: Peer,
+    _packetd: Packetd,
+    _ether: Ether,
+    _dir: LogDir,
+}
+
+impl Switched {
+    fn restarted() -> Self {
+        let dir = log_dir();
+        let bins = bins();
+        let ether = Ether::start(&bins, &dir, &["2m"]);
+        let config = testkit::packetd::Station::new(CALL, &ether.at)
+            .port("vhf", "2m")
+            .block("rose {\n    max-calls 50\n}\n")
+            .rose(ADDRESS, &format!("route \"{GUEST_ADDRESS}\" via=\"{PEER}\" port=\"vhf\""));
+        let packetd = Packetd::start(&bins, &dir, "k1urf", &config);
+        let runtime = Runtime::new().unwrap();
+        let peer = runtime.block_on(async {
+            let mut peer = Peer::attach(&ether.at, "2m", PEER, CALL).await;
+            peer.linked().await;
+            peer.heard().await;
+            peer.send(&packet(0, PacketBody::RestartConfirmation)).await;
+            peer
+        });
+        Self {
+            sessions: packetd.sessions.url(),
+            runtime,
+            peer,
+            _packetd: packetd,
+            _ether: ether,
+            _dir: dir,
+        }
+    }
+
+    fn listening(&self, call: &str) -> tokio::task::JoinHandle<Taken<Rose>> {
+        let listener = self.runtime.block_on(listening(&self.sessions, rose_listen(call, ADDRESS)));
+        self.runtime.spawn(listener.accept())
+    }
+
+    fn calls(&mut self, lci: u16, called: &str) {
+        let Self { runtime, peer, .. } = self;
+        runtime.block_on(async {
+            peer.send(&call_request(lci, ("N0PEER-5", GUEST_ADDRESS), (called, ADDRESS))).await;
+            peer.heard().await;
+        });
+    }
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r6_neither_linux_nor_packetd_today_confirms_an_interrupt_and_both_deliver_the_data_after_it() {
+    let mut linux = Neighbor::restarted();
+    let listener = linux.guest.spawn(
+        "listener",
+        "sock",
+        &["rose", "listen", GUEST_ADDRESS, "VM1LNX-5", "drain"],
+    );
+    listener.wait_for("listening\n");
+    linux.calls(1, "VM1LNX-5");
+    let Neighbor { runtime, peer, .. } = &mut linux;
+    runtime.block_on(async {
+        peer.send(&of_type(1, INTERRUPT, b"U")).await;
+        peer.send(&data(1, 0, 0, "after the interrupt\r")).await;
+        peer.heard().await;
+    });
+    listener.wait_for("after the interrupt");
+    assert_eq!(
+        (linux.peer.exchange.clone(), listener.stop(), linux.kernel_log()),
+        (
+            owned(&[
+                "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+                "VM1LNX-1>K1URF restart confirmation",
+                "K1URF>VM1LNX-1 call request 1: K1URF-5 at 2080175502 to VM1LNX-5 at 2080175501",
+                "VM1LNX-1>K1URF call accepted 1",
+                "K1URF>VM1LNX-1 unparsed [10, 01, 23, 55]",
+                "K1URF>VM1LNX-1 data 1 s0 r0 20 octets",
+                "VM1LNX-1>K1URF RR 1 r1",
+            ]),
+            "listening\naccepted from K1URF-5 at 2080175502\nread 20 \"after the interrupt\\r\"\n"
+                .to_owned(),
+            "ROSE: unknown FD in state 3\n".to_owned()
+        )
+    );
+
+    let mut packetd = Switched::restarted();
+    let server = packetd.listening("K1URF-9");
+    packetd.calls(1, "K1URF-9");
+    let Switched { runtime, peer, .. } = &mut packetd;
+    let heard = runtime.block_on(async {
+        peer.send(&of_type(1, INTERRUPT, b"U")).await;
+        peer.send(&data(1, 0, 0, "after the interrupt\r")).await;
+        peer.heard().await;
+        server.await.unwrap().hear().await
+    });
+    assert_eq!(
+        (packetd.peer.exchange.clone(), heard),
+        (
+            owned(&[
+                "K1URF>N0PEER restart request: DTE originated, diagnostic 0",
+                "N0PEER>K1URF restart confirmation",
+                "N0PEER>K1URF call request 1: N0PEER-5 at 2080175501 to K1URF-9 at 2080175502",
+                "K1URF>N0PEER call accepted 1",
+                "N0PEER>K1URF unparsed [10, 01, 23, 55]",
+                "N0PEER>K1URF data 1 s0 r0 20 octets",
+                "K1URF>N0PEER RR 1 r1",
+            ]),
+            Some(Bytes::from_static(b"after the interrupt\r"))
+        )
+    );
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r9_neither_linux_nor_packetd_today_answers_a_clear_on_a_channel_with_no_call() {
+    let mut linux = Neighbor::restarted();
+    let listener = linux.guest.spawn(
+        "listener",
+        "sock",
+        &["rose", "listen", GUEST_ADDRESS, "VM1LNX-5", "drain"],
+    );
+    listener.wait_for("listening\n");
+    let Neighbor { runtime, peer, .. } = &mut linux;
+    runtime.block_on(async {
+        let clear = PacketBody::ClearRequest {
+            cause: Cause::DteOriginated,
+            diagnostic: 0,
+            facilities: Bytes::new(),
+        };
+        peer.send(&packet(5, clear)).await;
+        peer.send(&packet(6, PacketBody::ClearConfirmation)).await;
+        peer.send(&data(7, 0, 0, "on no call\r")).await;
+        peer.heard().await;
+    });
+    linux.calls(1, "VM1LNX-5");
+    assert_eq!(
+        linux.peer.exchange,
+        [
+            "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF restart confirmation",
+            "K1URF>VM1LNX-1 clear request 5: DTE originated, diagnostic 0",
+            "K1URF>VM1LNX-1 clear confirmation 6",
+            "K1URF>VM1LNX-1 data 7 s0 r0 11 octets",
+            "VM1LNX-1>K1URF clear request 7: local procedure error, diagnostic 36",
+            "K1URF>VM1LNX-1 call request 1: K1URF-5 at 2080175502 to VM1LNX-5 at 2080175501",
+            "VM1LNX-1>K1URF call accepted 1",
+        ]
+    );
+
+    let mut packetd = Switched::restarted();
+    let _server = packetd.listening("K1URF-9");
+    let Switched { runtime, peer, .. } = &mut packetd;
+    runtime.block_on(async {
+        let clear = PacketBody::ClearRequest {
+            cause: Cause::DteOriginated,
+            diagnostic: 0,
+            facilities: Bytes::new(),
+        };
+        peer.send(&packet(5, clear)).await;
+        peer.send(&packet(6, PacketBody::ClearConfirmation)).await;
+    });
+    packetd.calls(1, "K1URF-9");
+    assert_eq!(
+        packetd.peer.exchange,
+        [
+            "K1URF>N0PEER restart request: DTE originated, diagnostic 0",
+            "N0PEER>K1URF restart confirmation",
+            "N0PEER>K1URF clear request 5: DTE originated, diagnostic 0",
+            "N0PEER>K1URF clear confirmation 6",
+            "N0PEER>K1URF call request 1: N0PEER-5 at 2080175501 to K1URF-9 at 2080175502",
+            "K1URF>N0PEER call accepted 1",
+        ]
+    );
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r10_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_in_packetd_today() {
+    let mut linux = Neighbor::restarted();
+    let first = linux.guest.spawn(
+        "first",
+        "sock",
+        &["rose", "listen", GUEST_ADDRESS, "VM1LNX-5", "drain", "cause"],
+    );
+    first.wait_for("listening\n");
+    let second = linux.guest.spawn(
+        "second",
+        "sock",
+        &["rose", "listen", GUEST_ADDRESS, "VM1LNX-7", "drain"],
+    );
+    second.wait_for("listening\n");
+    linux.calls(1, "VM1LNX-5");
+    linux.calls(1, "VM1LNX-7");
+    let first = first.exited(Duration::from_secs(30));
+    assert_eq!(
+        (linux.peer.exchange.clone(), first, second.stop()),
+        (
+            owned(&[
+                "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+                "VM1LNX-1>K1URF restart confirmation",
+                "K1URF>VM1LNX-1 call request 1: K1URF-5 at 2080175502 to VM1LNX-5 at 2080175501",
+                "VM1LNX-1>K1URF call accepted 1",
+                "K1URF>VM1LNX-1 call request 1: K1URF-5 at 2080175502 to VM1LNX-7 at 2080175501",
+                "VM1LNX-1>K1URF call accepted 1",
+            ]),
+            "listening\naccepted from K1URF-5 at 2080175502\nread: ENOTCONN\ncause 05 diagnostic 00\nclosed\n"
+                .to_owned(),
+            "listening\naccepted from K1URF-5 at 2080175502\n".to_owned()
+        )
+    );
+
+    let mut packetd = Switched::restarted();
+    let first = packetd.listening("K1URF-9");
+    let second = packetd.listening("K1URF-8");
+    packetd.calls(1, "K1URF-9");
+    packetd.calls(1, "K1URF-8");
+    let Switched { runtime, .. } = &packetd;
+    let ended = runtime.block_on(async {
+        let mut first = first.await.unwrap();
+        let _second = second.await.unwrap();
+        first.hear().await
+    });
+    assert_eq!(
+        (packetd.peer.exchange.clone(), ended),
+        (
+            owned(&[
+                "K1URF>N0PEER restart request: DTE originated, diagnostic 0",
+                "N0PEER>K1URF restart confirmation",
+                "N0PEER>K1URF call request 1: N0PEER-5 at 2080175501 to K1URF-9 at 2080175502",
+                "K1URF>N0PEER call accepted 1",
+                "N0PEER>K1URF call request 1: N0PEER-5 at 2080175501 to K1URF-8 at 2080175502",
+                "K1URF>N0PEER call accepted 1",
+            ]),
+            None
+        )
+    );
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r11_linux_and_packetd_today_reset_for_a_p_r_that_acknowledges_nothing_with_cause_and_diagnostic_0()
+ {
+    let mut linux = Neighbor::restarted();
+    let listener = linux.guest.spawn(
+        "listener",
+        "sock",
+        &["rose", "listen", GUEST_ADDRESS, "VM1LNX-5", "drain"],
+    );
+    listener.wait_for("listening\n");
+    linux.calls(1, "VM1LNX-5");
+    let Neighbor { runtime, peer, .. } = &mut linux;
+    runtime.block_on(async {
+        peer.send(&data(1, 0, 1, "acknowledging nothing\r")).await;
+        peer.heard().await;
+    });
+    assert_eq!(
+        (linux.peer.exchange.clone(), listener.stop()),
+        (
+            owned(&[
+                "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+                "VM1LNX-1>K1URF restart confirmation",
+                "K1URF>VM1LNX-1 call request 1: K1URF-5 at 2080175502 to VM1LNX-5 at 2080175501",
+                "VM1LNX-1>K1URF call accepted 1",
+                "K1URF>VM1LNX-1 data 1 s0 r1 22 octets",
+                "VM1LNX-1>K1URF reset request 1: DTE originated, diagnostic 0",
+            ]),
+            "listening\naccepted from K1URF-5 at 2080175502\n".to_owned()
+        )
+    );
+
+    let mut packetd = Switched::restarted();
+    let _server = packetd.listening("K1URF-9");
+    packetd.calls(1, "K1URF-9");
+    let Switched { runtime, peer, .. } = &mut packetd;
+    runtime.block_on(async {
+        peer.send(&data(1, 0, 1, "acknowledging nothing\r")).await;
+        peer.heard().await;
+    });
+    assert_eq!(
+        packetd.peer.exchange,
+        [
+            "K1URF>N0PEER restart request: DTE originated, diagnostic 0",
+            "N0PEER>K1URF restart confirmation",
+            "N0PEER>K1URF call request 1: N0PEER-5 at 2080175501 to K1URF-9 at 2080175502",
+            "K1URF>N0PEER call accepted 1",
+            "N0PEER>K1URF data 1 s0 r1 22 octets",
+            "K1URF>N0PEER reset request 1: DTE originated, diagnostic 0",
+        ]
+    );
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r12_neither_linux_nor_packetd_today_answers_a_packet_of_an_undefined_type() {
+    let mut linux = Neighbor::restarted();
+    let listener = linux.guest.spawn(
+        "listener",
+        "sock",
+        &["rose", "listen", GUEST_ADDRESS, "VM1LNX-5", "drain"],
+    );
+    listener.wait_for("listening\n");
+    linux.calls(1, "VM1LNX-5");
+    let Neighbor { runtime, peer, .. } = &mut linux;
+    runtime.block_on(async {
+        peer.send(&of_type(1, UNDEFINED, &[])).await;
+        peer.send(&data(1, 0, 0, "after the undefined packet\r")).await;
+        peer.heard().await;
+    });
+    listener.wait_for("after the undefined packet");
+    assert_eq!(
+        (linux.peer.exchange.clone(), listener.stop(), linux.kernel_log()),
+        (
+            owned(&[
+                "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+                "VM1LNX-1>K1URF restart confirmation",
+                "K1URF>VM1LNX-1 call request 1: K1URF-5 at 2080175502 to VM1LNX-5 at 2080175501",
+                "VM1LNX-1>K1URF call accepted 1",
+                "K1URF>VM1LNX-1 unparsed [10, 01, 03]",
+                "K1URF>VM1LNX-1 data 1 s0 r0 27 octets",
+                "VM1LNX-1>K1URF RR 1 r1",
+            ]),
+            "listening\naccepted from K1URF-5 at 2080175502\nread 27 \"after the undefined packet\\r\"\n"
+                .to_owned(),
+            "ROSE: unknown FD in state 3\n".to_owned()
+        )
+    );
+
+    let mut packetd = Switched::restarted();
+    let server = packetd.listening("K1URF-9");
+    packetd.calls(1, "K1URF-9");
+    let Switched { runtime, peer, .. } = &mut packetd;
+    let heard = runtime.block_on(async {
+        peer.send(&of_type(1, UNDEFINED, &[])).await;
+        peer.send(&data(1, 0, 0, "after the undefined packet\r")).await;
+        peer.heard().await;
+        server.await.unwrap().hear().await
+    });
+    assert_eq!(
+        (packetd.peer.exchange.clone(), heard),
+        (
+            owned(&[
+                "K1URF>N0PEER restart request: DTE originated, diagnostic 0",
+                "N0PEER>K1URF restart confirmation",
+                "N0PEER>K1URF call request 1: N0PEER-5 at 2080175501 to K1URF-9 at 2080175502",
+                "K1URF>N0PEER call accepted 1",
+                "N0PEER>K1URF unparsed [10, 01, 03]",
+                "N0PEER>K1URF data 1 s0 r0 27 octets",
+                "K1URF>N0PEER RR 1 r1",
+            ]),
+            Some(Bytes::from_static(b"after the undefined packet\r"))
+        )
     );
 }
