@@ -107,10 +107,6 @@ fn option(value: v1::rose::option::Value) -> v1::rose::Option {
     v1::rose::Option { value: Some(value) }
 }
 
-fn largest_paclen() -> v1::rose::Option {
-    option(v1::rose::option::Value::Paclen(32_639))
-}
-
 fn far_called(options: Vec<v1::rose::Option>) -> Vec<v1::rose::ConnectRequest> {
     let descriptor = Bytes::from_static(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1]);
     let dial = v1::rose::Dial {
@@ -189,7 +185,6 @@ fn client(linking: Linking) {
         option(v1::rose::option::Value::T2(seconds(60))),
         option(v1::rose::option::Value::T3(seconds(90))),
         option(v1::rose::option::Value::Idle(seconds(600))),
-        largest_paclen(),
     ];
     assert_eq!(daemon.recorder.rose_connects(), far_called(carried));
 }
@@ -227,7 +222,7 @@ fn refused(linking: Linking) {
          close: 0 EDOM\n"
     );
     assert_eq!(program.output(), expected);
-    assert_eq!(daemon.recorder.rose_connects(), far_called(vec![largest_paclen()]));
+    assert_eq!(daemon.recorder.rose_connects(), far_called(Vec::new()));
 }
 
 #[test]
@@ -272,7 +267,7 @@ fn accepted() -> String {
 fn answered() -> Vec<v1::AnswerRequest> {
     let descriptor = Bytes::from_static(&[b'r', 0, 0, 0, 0, 0, 0, 0, 3]);
     let ringing = Some(v1::rose::Ringing { descriptor });
-    let answer = v1::rose::Answer { ringing, options: vec![largest_paclen()] };
+    let answer = v1::rose::Answer { ringing, options: Vec::new() };
     vec![v1::AnswerRequest { protocol: Some(v1::answer_request::Protocol::Rose(answer)) }]
 }
 
