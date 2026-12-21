@@ -3,7 +3,7 @@
 use std::{mem, ptr};
 
 use libc::{
-    c_char, c_int, c_long, c_uint, c_ulong, c_void, mmsghdr, mode_t, msghdr, off_t, size_t,
+    c_char, c_int, c_long, c_uint, c_ulong, c_void, iovec, mmsghdr, mode_t, msghdr, off_t, size_t,
     sockaddr, socklen_t, ssize_t, timespec,
 };
 
@@ -219,6 +219,16 @@ pub(crate) unsafe fn recvmmsg(
             c_long::from(flags),
             timeout,
         ) as c_int
+    }
+}
+
+pub(crate) unsafe fn read(fd: c_int, buffer: *mut c_void, length: size_t) -> ssize_t {
+    unsafe { libc::syscall(libc::SYS_read, c_long::from(fd), buffer, length) as ssize_t }
+}
+
+pub(crate) unsafe fn readv(fd: c_int, buffers: *const iovec, count: c_int) -> ssize_t {
+    unsafe {
+        libc::syscall(libc::SYS_readv, c_long::from(fd), buffers, c_long::from(count)) as ssize_t
     }
 }
 

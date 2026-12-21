@@ -152,6 +152,9 @@ where
     async fn command(&mut self, command: Command) {
         match command {
             Command::Call(asking) => self.answer(asking).await,
+            Command::EmptyRead { peeked, reply } => {
+                let _ = reply.send(self.empty_read(peeked));
+            }
             Command::Line { neighbors, reply } => {
                 let _ = reply.send(self.line(&neighbors).await);
             }
@@ -221,6 +224,21 @@ where
             Decision::Ask(ask) => self.ask(ask, reply).await,
         }
         self.answer_ringing().await;
+    }
+
+    fn empty_read(&self, peeked: bool) -> Reply {
+        match &self.link {
+            Link::Connected(_) | Link::Ringing(_) => done(Vec::new()),
+            Link::Cleared(_) => {
+                if !peeked && let Err(why) = self.end.outgoing.try_send(&[], None) {
+                    tracing::debug!("socket {}: sending end of file again: {why}", self.cookie);
+                }
+                failed(Errno::NOTCONN)
+            }
+            Link::Idle | Link::Placing(_) | Link::Listening(_) | Link::Finished => {
+                failed(Errno::NOTCONN)
+            }
+        }
     }
 
     fn ended(&mut self, closed: &Closed<S::Protocol>) {

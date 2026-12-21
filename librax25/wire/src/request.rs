@@ -17,12 +17,14 @@ const SHUTDOWN: u8 = 11;
 const SEND_TO: u8 = 12;
 const OPEN: u8 = 13;
 const INTERFACE: u8 = 14;
+const EMPTY_READ: u8 = 15;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Socket { domain: i32, kind: i32, protocol: i32 },
     Open { path: Vec<u8> },
     Interface { request: u64, argument: Vec<u8> },
+    EmptyRead { peeked: bool },
     Call(Call),
 }
 
@@ -46,16 +48,22 @@ pub enum Call {
 impl Request {
     pub fn read(message: &[u8]) -> Result<Self, Error> {
         let mut reader = Reader::new(message)?;
-        let request = match reader.u8()? {
-            SOCKET => Self::read_socket(&mut reader)?,
-            OPEN => Self::Open { path: reader.rest().to_vec() },
-            INTERFACE => {
-                Self::Interface { request: reader.u64()?, argument: reader.rest().to_vec() }
-            }
-            operation => Self::Call(Call::read(operation, &mut reader)?),
-        };
+        let operation = reader.u8()?;
+        let request = Self::read_operation(operation, &mut reader)?;
         reader.end()?;
         Ok(request)
+    }
+
+    fn read_operation(operation: u8, reader: &mut Reader<'_>) -> Result<Self, Error> {
+        match operation {
+            SOCKET => Self::read_socket(reader),
+            OPEN => Ok(Self::Open { path: reader.rest().to_vec() }),
+            INTERFACE => {
+                Ok(Self::Interface { request: reader.u64()?, argument: reader.rest().to_vec() })
+            }
+            EMPTY_READ => reader.bool().map(|peeked| Self::EmptyRead { peeked }),
+            operation => Call::read(operation, reader).map(Self::Call),
+        }
     }
 
     fn read_socket(reader: &mut Reader<'_>) -> Result<Self, Error> {
@@ -80,6 +88,11 @@ impl Request {
                 let mut writer = Writer::new(INTERFACE);
                 writer.u64(*request);
                 writer.rest(argument);
+                writer.finish()
+            }
+            Self::EmptyRead { peeked } => {
+                let mut writer = Writer::new(EMPTY_READ);
+                writer.bool(*peeked);
                 writer.finish()
             }
             Self::Call(call) => call.write(),

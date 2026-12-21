@@ -70,7 +70,7 @@ pub(crate) fn ask(
 }
 
 pub(crate) fn call(fd: c_int, call: Call) -> Result<Reply, Errno> {
-    called(fd, call, OnSignal::Interrupt)
+    about(fd, &Request::Call(call), OnSignal::Interrupt)
 }
 
 pub(crate) fn forward(fd: c_int, call: Call) -> Result<c_int, Errno> {
@@ -78,7 +78,11 @@ pub(crate) fn forward(fd: c_int, call: Call) -> Result<c_int, Errno> {
 }
 
 pub(crate) fn forward_restarting(fd: c_int, call: Call) -> Result<c_int, Errno> {
-    result(&called(fd, call, OnSignal::Restart)?)
+    result(&about(fd, &Request::Call(call), OnSignal::Restart)?)
+}
+
+pub(crate) fn empty_read(fd: c_int, peeked: bool) -> Result<c_int, Errno> {
+    result(&about(fd, &Request::EmptyRead { peeked }, OnSignal::Restart)?)
 }
 
 pub(crate) fn result(reply: &Reply) -> Result<c_int, Errno> {
@@ -101,8 +105,8 @@ fn asked(
     answer
 }
 
-fn called(fd: c_int, call: Call, on_signal: OnSignal) -> Result<Reply, Errno> {
-    match asked(&Request::Call(call), Some(fd), OnExec::Close, on_signal) {
+fn about(fd: c_int, request: &Request, on_signal: OnSignal) -> Result<Reply, Errno> {
+    match asked(request, Some(fd), OnExec::Close, on_signal) {
         Ok(answer) => Ok(answer.reply),
         Err(Failure::Absent) => Err(Errno(libc::ENOTCONN)),
         Err(Failure::Errno(errno)) => Err(errno),

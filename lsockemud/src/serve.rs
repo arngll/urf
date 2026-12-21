@@ -21,7 +21,7 @@ use crate::files::Files;
 use crate::interfaces::{Interface, Interfaces, Mtus, Ports};
 use crate::linux::{self, Ifreq, Ioctl};
 use crate::pair::{Cookie, End, Message, Received};
-use crate::socket::{Host, Privilege, Socket, Table, failed, replied};
+use crate::socket::{Handle, Host, Privilege, Socket, Table, failed, replied};
 
 const BACKLOG: i32 = 64;
 const FIRST_WAIT: Duration = Duration::from_millis(10);
@@ -154,6 +154,9 @@ impl Service {
             Request::Interface { request, argument } => {
                 self.interface(request, &argument, uid).await
             }
+            Request::EmptyRead { peeked } => {
+                Answer::replied(self.empty_read(peeked, attached).await)
+            }
             Request::Call(call) => Answer::replied(self.about(call, attached, uid).await),
         }
     }
@@ -219,13 +222,25 @@ impl Service {
     }
 
     async fn about(&self, call: Call, attached: Option<OwnedFd>, uid: Uid) -> Reply {
-        let Some(presented) = attached else { return failed(Errno::NOTSOCK) };
-        let cookie = match Cookie::of(presented) {
-            Ok(cookie) => cookie,
+        let handle = match self.presented(attached).await {
+            Ok(handle) => handle,
             Err(errno) => return failed(errno),
         };
-        let Some(handle) = self.table.find(cookie).await else { return failed(Errno::NOTCONN) };
         handle.ask(call, uid).await.unwrap_or_else(|| failed(Errno::NOTCONN))
+    }
+
+    async fn empty_read(&self, peeked: bool, attached: Option<OwnedFd>) -> Reply {
+        let handle = match self.presented(attached).await {
+            Ok(handle) => handle,
+            Err(errno) => return failed(errno),
+        };
+        handle.empty_read(peeked).await.unwrap_or_else(|| failed(Errno::NOTCONN))
+    }
+
+    async fn presented(&self, attached: Option<OwnedFd>) -> Result<Handle, Errno> {
+        let presented = attached.ok_or(Errno::NOTSOCK)?;
+        let cookie = Cookie::of(presented)?;
+        self.table.find(cookie).await.ok_or(Errno::NOTCONN)
     }
 }
 

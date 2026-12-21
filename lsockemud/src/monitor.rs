@@ -12,7 +12,7 @@ use urf::wire::monitor::{self, Observed};
 use crate::linux;
 use crate::pair::{Cookie, End, Offered};
 use crate::socket::packet::{Decision, Delivery, Packet, Transmit, watch_request};
-use crate::socket::{Asking, Command, Host, failed};
+use crate::socket::{Asking, Command, Host, done, failed};
 
 pub(crate) struct Socket {
     cookie: Cookie,
@@ -83,6 +83,9 @@ impl Socket {
     async fn command(&mut self, command: Command) {
         match command {
             Command::Call(asking) => self.answer(asking).await,
+            Command::EmptyRead { reply, .. } => {
+                let _ = reply.send(done(Vec::new()));
+            }
             Command::Line { .. } | Command::Control { .. } => {}
         }
     }

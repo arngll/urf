@@ -23,6 +23,7 @@ pub(crate) struct Handle {
 
 pub(crate) enum Command {
     Call(Asking),
+    EmptyRead { peeked: bool, reply: oneshot::Sender<Reply> },
     Line { neighbors: Arc<NeighborNumbers>, reply: oneshot::Sender<Option<String>> },
     Control { control: Control, reply: oneshot::Sender<ControlReply> },
 }
@@ -120,6 +121,12 @@ impl Handle {
     pub(crate) async fn ask(&self, call: Call, uid: Uid) -> Option<Reply> {
         let (reply, replied) = oneshot::channel();
         self.requests.send(Command::Call(Asking { call, uid, reply })).await.ok()?;
+        replied.await.ok()
+    }
+
+    pub(crate) async fn empty_read(&self, peeked: bool) -> Option<Reply> {
+        let (reply, replied) = oneshot::channel();
+        self.requests.send(Command::EmptyRead { peeked, reply }).await.ok()?;
         replied.await.ok()
     }
 

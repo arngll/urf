@@ -63,6 +63,9 @@ impl Socket {
                 Event::Asked(Some(Command::Line { reply, .. })) => {
                     let _ = reply.send(self.state.line(self.cookie));
                 }
+                Event::Asked(Some(Command::EmptyRead { reply, .. })) => {
+                    let _ = reply.send(socket::done(Vec::new()));
+                }
                 Event::Asked(Some(Command::Control { .. })) => {}
                 Event::Arrived(packet) => self.deliver(&packet),
                 Event::Written(Ok(pair::Received::Message(message))) => {
