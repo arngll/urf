@@ -1,29 +1,55 @@
 // SPDX-License-Identifier: ISC
 
-use std::process::Command;
+use std::process::{Command, Output};
 
 mod support;
+
+fn ran(near: &support::Lsockemud, program: &str) -> Output {
+    let include = [near.libax25.join("include")];
+    let libraries = [(near.libax25.join("lib"), "ax25"), (support::librax25(), "rax25")];
+    let program = support::compiled(&near.dir, program, &include, &libraries);
+    let output = Command::new(program)
+        .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+        .output()
+        .expect("the program starts");
+    assert!(output.status.success(), "{}", output.status);
+    output
+}
 
 #[test]
 #[ignore = "builds libax25: tools/interop.sh"]
 fn libax25_loads_the_axports_ports_whose_interfaces_lsockemud_serves_up_from_packetd() {
     let near = support::Lsockemud::start();
+    let axports = format!("{}gone KZ2X-9 1200 255 2 No interface\n", support::AXPORTS);
+    std::fs::write(near.libax25.join("etc/ax25/axports"), axports).unwrap();
 
-    let include = [near.libax25.join("include")];
-    let libraries = [(near.libax25.join("lib"), "ax25"), (support::librax25(), "rax25")];
-    let ports = support::compiled(&near.dir, "ports", &include, &libraries);
-    let output = Command::new(ports)
-        .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
-        .output()
-        .expect("the program starts");
-    assert!(
-        output.status.success(),
-        "{}: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = ran(&near, "ports");
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "ax25_config_load_ports: 2\nvhf KZ2X-1 ax0\nhf KZ2X-3 ax1\n"
+        "ax25_config_load_ports=2\n\
+         vhf addr=KZ2X-1\n\
+         vhf dev=ax0\n\
+         vhf window=2\n\
+         vhf paclen=255\n\
+         vhf baud=1200\n\
+         vhf desc=VHF\n\
+         name(ax0)=vhf\n\
+         hf addr=KZ2X-3\n\
+         hf dev=ax1\n\
+         hf window=1\n\
+         hf paclen=128\n\
+         hf baud=300\n\
+         hf desc=HF\n\
+         name(ax1)=hf\n\
+         port(KZ2X-1)=vhf\n\
+         port(KZ2X-3)=hf\n\
+         port(KZ2X-5)=(null)\n\
+         port(KZ2X-9)=(null)\n\
+         port(*)=*\n\
+         name(ax2)=(null)\n\
+         uhf addr=(null)\n\
+         gone addr=(null)\n\
+         gone window=0\n"
     );
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
 }

@@ -33,7 +33,7 @@ interface "ax1" { ax25 { port "hf"; id "KZ2X-3"; }; }
 interface "ax2" { ax25 { port "uhf"; id "KZ2X-5"; }; }
 "#;
 
-const AXPORTS: &str = "vhf KZ2X-1 1200 255 2 VHF\n\
+pub const AXPORTS: &str = "vhf KZ2X-1 1200 255 2 VHF\n\
                        hf KZ2X-3 300 128 1 HF\n\
                        uhf KZ2X-5 9600 255 7 UHF\n";
 
