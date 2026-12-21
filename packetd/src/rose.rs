@@ -442,9 +442,8 @@ impl Rose {
         if !deferred {
             return None;
         }
-        let params = tuned(self.params, settings);
         self.drive(key, |c| {
-            c.run_as(params);
+            c.run_as(tuned(c.params(), settings));
             c.accept()
         });
         self.deliver_connected(key);
