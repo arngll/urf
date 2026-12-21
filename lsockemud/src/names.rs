@@ -213,6 +213,19 @@ impl<P: Protocol> Handle<P> {
         Ok(Lease { name, order, commands: self.commands.clone() })
     }
 
+    pub(crate) async fn hold_only(
+        &self,
+        lease: &mut Option<Lease<P>>,
+        name: P::Key,
+    ) -> Result<(), Errno> {
+        if lease.as_ref().is_some_and(|held| held.name == name) {
+            return Ok(());
+        }
+        *lease = None;
+        *lease = Some(self.hold(name).await?);
+        Ok(())
+    }
+
     pub(crate) async fn share(&self, lease: &Lease<P>) -> Result<Lease<P>, Errno> {
         self.hold(lease.name.clone()).await
     }

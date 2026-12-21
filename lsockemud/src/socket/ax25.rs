@@ -22,7 +22,8 @@ use crate::linux::{self, AX25_MTU, Backlog, Queue, SocketLength};
 use crate::names::{self, Take};
 use crate::socket::seqpacket::{self, Filler, Mode, Restart, SocketLevel};
 use crate::socket::{
-    self, Answer, Decision, Owed, Place, Rang, Reading, Written, done, failed, refuse, replied,
+    self, Answer, Decision, Owed, Place, Privilege, Rang, Reading, Written, done, failed, refuse,
+    replied,
 };
 
 pub(crate) mod datagram;
@@ -186,6 +187,7 @@ impl socket::State for Seqpacket {
         &mut self,
         call: Call,
         association: Option<station::Id>,
+        _: Privilege,
         interfaces: &Interfaces,
     ) -> Decision<Self> {
         match call {

@@ -13,7 +13,8 @@ use urf::wire::calls;
 use crate::names::{self, Lease, Protocol as _, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
 use crate::socket::{
-    self, Answer, Asking, Decision, Host, Owed, Place, Rang, Reading, State, Table, Written, failed,
+    self, Answer, Asking, Decision, Host, Owed, Place, Privilege, Rang, Reading, State, Table,
+    Written, failed,
 };
 
 const ROOM: usize = 1;
@@ -131,12 +132,13 @@ where
     async fn answer(&mut self, asking: Asking) {
         let Asking { call, uid, reply } = asking;
         let association = self.host.association(uid);
-        match self.state.decide(call, association, &self.host.interfaces) {
+        let privilege = Privilege::new(uid);
+        match self.state.decide(call, association, privilege, &self.host.interfaces) {
             Decision::Reply(replied) => {
                 let _ = reply.send(replied);
             }
             Decision::Hold(hold) => {
-                let _ = reply.send(self.hold(hold).await);
+                let _ = reply.send(self.hold(hold).await.unwrap_or_else(failed));
             }
             Decision::Place(place) => {
                 self.discard_waiting();
@@ -181,25 +183,25 @@ where
         }
     }
 
-    async fn hold(&mut self, hold: S::Hold) -> Reply {
-        match self.names.hold(S::name(&hold)).await {
-            Ok(lease) => {
-                self.lease = Some(lease);
-                self.state.bound(hold)
-            }
-            Err(errno) => failed(errno),
-        }
+    async fn hold(&mut self, hold: S::Hold) -> Result<Reply, Errno> {
+        self.names.hold_only(&mut self.lease, S::name(&hold)).await?;
+        Ok(self.state.bound(hold))
     }
 
     async fn place(&mut self, place: Place<S::Protocol>, waiting: Option<oneshot::Sender<Reply>>) {
-        let Place { from, dial } = place;
-        match self.names.dial(from, dial).await {
+        match self.dial(place).await {
             Ok(dialing) => self.link = Link::Placing(Placing { dialing, waiting }),
-            Err(why) => {
-                let owed = self.state.failed(S::Protocol::error(&why));
+            Err(errno) => {
+                let owed = self.state.failed(errno);
                 self.pay(owed, waiting).await;
             }
         }
+    }
+
+    async fn dial(&mut self, place: Place<S::Protocol>) -> Result<Dialing<S::Protocol>, Errno> {
+        let Place { from, dial } = place;
+        self.names.hold_only(&mut self.lease, from.clone()).await?;
+        self.names.dial(from, dial).await.map_err(|why| S::Protocol::error(&why))
     }
 
     async fn connected(&mut self, circuit: Circuit<S::Protocol>) {

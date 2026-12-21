@@ -6,7 +6,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use rax25_wire::{Call, Family, Kind, Owner, Reply};
 use rustix::io::Errno;
-use rustix::process::Uid;
+use rustix::process::{Uid, geteuid};
 use tokio::sync::watch;
 use urf::packet::NotConnected;
 use urf::types::station;
@@ -50,9 +50,25 @@ pub(crate) struct Host {
     pub(crate) charge: Charge,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Privilege {
+    Privileged,
+    Unprivileged,
+}
+
 impl Host {
     pub(crate) fn association(&self, uid: Uid) -> Option<station::Id> {
         self.users.iter().find(|user| user.uid == uid).map(|user| user.id)
+    }
+}
+
+impl Privilege {
+    pub(crate) fn new(uid: Uid) -> Self {
+        Self::of(uid, geteuid())
+    }
+
+    fn of(uid: Uid, own: Uid) -> Self {
+        if uid.is_root() || uid == own { Self::Privileged } else { Self::Unprivileged }
     }
 }
 
@@ -65,6 +81,7 @@ pub(crate) trait State: Sized {
         &mut self,
         call: Call,
         association: Option<station::Id>,
+        privilege: Privilege,
         interfaces: &Interfaces,
     ) -> Decision<Self>;
     fn name(hold: &Self::Hold) -> <Self::Protocol as names::Protocol>::Key;
