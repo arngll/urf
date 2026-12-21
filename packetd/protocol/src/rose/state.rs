@@ -60,6 +60,7 @@ pub struct Params {
     pub window: Window,
     pub paclen: NonZeroUsize,
     pub long_data_packets: bool,
+    pub message_per_packet: bool,
 }
 
 const PACLEN: NonZeroUsize = NonZeroUsize::new(253).unwrap();
@@ -81,6 +82,16 @@ impl Default for Params {
             window: Window::MAX,
             paclen: PACLEN,
             long_data_packets: false,
+            message_per_packet: false,
+        }
+    }
+}
+
+impl Params {
+    fn longest_piece(&self, message: usize) -> NonZeroUsize {
+        match NonZeroUsize::new(message) {
+            Some(whole) if self.message_per_packet => whole.max(self.paclen),
+            _ => self.paclen,
         }
     }
 }
@@ -479,7 +490,8 @@ impl Call {
         {
             return out;
         }
-        self.outbox.extend(pieces(data, qualified, self.params.paclen));
+        let longest = self.params.longest_piece(data.len());
+        self.outbox.extend(pieces(data, qualified, longest));
         self.kick(&mut out);
         out
     }

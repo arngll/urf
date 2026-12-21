@@ -2463,7 +2463,12 @@ the M bit set, as Linux cuts it when built with `M_BIT`.  A call's
 paclen is the client's, longer or shorter than the default, or the
 `rose` block's when the client sets none; one as long as the messages a
 call carries sends each as one DATA packet with no M bit, as Linux
-built without `M_BIT` sends every write.  A DATA packet longer than the
+built without `M_BIT` sends every write.  A call routed through a
+neighbor with the `message-per-packet` option
+(`Params::message_per_packet`, set by `Rose::params_through`) sends
+each message as one DATA packet with no M bit whatever its paclen, and
+reports as its largest packet the most one DATA packet carries on the
+link (`Rose::paclen_link_carries`), so a longer write is refused.  A DATA packet longer than the
 link's N1 goes down it in AX.25 segments where the link segments
 (`ax25::segment`), and is not sent on a link that does not.  What arrives
 is held to paclen, the packet size in force, as X.25 holds a DATA

@@ -1340,7 +1340,10 @@ carries, and is the most of a packet that one DATA packet carries: a
 packet no longer than paclen goes in one DATA packet without the M bit,
 and a longer one in several of paclen, all but the last marked M, which
 the far end puts back together if it reassembles and otherwise receives
-as separate packets.  A circuit whose client gives no paclen has the
+as separate packets.  On a circuit routed through a neighbor with the
+`message-per-packet` option, each packet goes in one DATA packet without
+the M bit, whatever paclen is, and the circuit's largest packet is the
+most one DATA packet carries on the link to the neighbor.  A circuit whose client gives no paclen has the
 provider's.  Paclen is also the packet size in force for what is
 received: a DATA packet longer than paclen resets the call with cause
 local procedure error and diagnostic 39, as X.25 resets one longer than

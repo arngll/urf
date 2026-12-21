@@ -115,11 +115,13 @@ neighbor "KZ2Y-5" {
 This is the design, and urf-ln5.24 is the work to build it.  packetd
 reads every option from the identity file, `packetctl` and packet.v1,
 and acts on `long-info-fields` (R1), `segment-unnegotiated` (R2) and,
-for the calls of its own clients, `long-data-packets` (R3).  On a call
-it only switches packetd still forwards a DATA packet of any length,
-and it does not carry INTERRUPT packets at all (R6).  lsockemud loses the datagram socket's first octet (A1) and
-sends each ROSE message as one packet (R3) for every program.  Each
-entry's last paragraph says what is true today.
+for the calls of its own clients, `long-data-packets` (R3) and
+`message-per-packet` (R3, R4).  On a call it only switches packetd
+still forwards a DATA packet of any length, and it does not carry
+INTERRUPT packets at all (R6).  lsockemud loses the datagram socket's
+first octet (A1) and asks for each ROSE message to go as one packet
+(R3) on every socket.  Each entry's last paragraph says what is true
+today.
 
 ## Sources
 
@@ -159,7 +161,7 @@ reproduced here.
 |---|---|---|---|
 | R1 | ROSE sends AX.25 information fields of up to 260 octets when N1 is 256 | AX.25 6.7.2.1, 4.3.3.7 | packetd accepts 260 from a neighbor with `long-info-fields` |
 | R2 | AX.25 segments without negotiating, and for ROSE into pieces longer than N1 | AX.25 6.6, C6 | packetd segments and reassembles only where an XID exchange agreed to it, or toward a neighbor with `segment-unnegotiated` |
-| R3 | ROSE sends each write as one DATA packet of any length and never sets the M bit | X.25 4.3.2, 4.3.4 | packetd resets a call of its own for a DATA packet longer than its paclen unless the neighbor has `long-data-packets`, and can send one packet per message (urf-ln5.19.3) |
+| R3 | ROSE sends each write as one DATA packet of any length and never sets the M bit | X.25 4.3.2, 4.3.4 | packetd resets a call of its own for a DATA packet longer than its paclen unless the neighbor has `long-data-packets`, and sends each message as one packet on a call routed through a neighbor with `message-per-packet` |
 | R4 | ROSE ignores the M bit on packets it receives | X.25 4.3.4, 4.3.5 | As R3 |
 | R5 | Mainline only: ROSE drops an out-of-sequence DATA packet without resetting | X.25 4.4.1.3 | Nothing needed |
 | R6 | ROSE neither confirms nor sends INTERRUPT packets | X.25 4.3.7 | packetd drops them too today; carrying them, with `withhold-interrupts` for a Linux neighbor, is urf-ln5.24.14 |
@@ -361,13 +363,17 @@ packetd only switches through is not held to a packet size; it forwards
 what it is given.
 
 On sending, packetd follows X.25 by default: it splits a message into
-packets of 253 octets with the M bit set on all but the last.  A Linux
-program would read those as separate messages (R4).  A client of
-packetd can therefore raise the call's `paclen` option so that each
-message goes out as one packet, and the `rose` configuration block can
-set a default for the node (urf-ln5.19.3).  lsockemud will set it on
-every ROSE socket, since the programs it serves expect Linux's behavior
-(urf-ln5.7.6).
+packets of the call's paclen, 253 octets unless the `rose` block or the
+call says otherwise, with the M bit set on all but the last.  A Linux
+program would read those as separate messages (R4).  On a call of
+packetd's own clients routed through a neighbor with the
+`message-per-packet` option, packetd sends each message as one DATA
+packet with the M bit clear, whatever its length, and the call reports
+as its largest packet the most one DATA packet carries on the link, so
+a longer write is refused.  A client can still raise the call's
+`paclen` option to the same end on any call.  lsockemud sets that
+option on every ROSE socket, since the programs it serves expect
+Linux's behavior (urf-ln5.7.6); urf-ln5.24.5 is to have it stop.
 
 **To reproduce.**  As for R2.  Reassemble the three segments: they hold
 one ROSE DATA packet of 703 octets whose M bit is clear.
@@ -397,10 +403,11 @@ packets arrives at a Linux program as three messages.  A program that
 treats the socket as a stream of bytes does not notice.  A program that
 depends on record boundaries does.
 
-**packetd.**  The accommodation is the one in R3: send each
-message as one packet when the far end is a Linux program.  packetd
-itself honors the M bit on reception and delivers a complete packet
-sequence as one message.
+**packetd.**  The accommodation is the one in R3: with the
+`message-per-packet` option on the neighbor that a call is routed
+through, packetd sends each message as one packet, for the Linux
+program at the far end.  packetd itself honors the M bit on reception
+and delivers a complete packet sequence as one message.
 
 **To reproduce.**  From a station that follows X.25, send a Linux
 program two DATA packets on one call: 253 octets with the M bit set,

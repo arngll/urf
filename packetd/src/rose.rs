@@ -1495,22 +1495,28 @@ impl Rose {
     fn deliver_connected(&mut self, key: CallKey) {
         let (through, lci) = key;
         let carried = self.paclen_link_carries(through);
-        let mut largest_packet = LARGEST_PACKET;
-        if let Some(params) = self.calls.get(&key).map(|served| served.call.params())
-            && params.paclen > carried
-        {
+        let params = self.calls.get(&key).map(|served| served.call.params());
+        let longer = params.filter(|params| params.paclen > carried);
+        if let Some(params) = longer {
             self.drive(key, |c| c.retune(state::Params { paclen: carried, ..params }));
-            largest_packet = u32::try_from(carried.get()).unwrap_or(LARGEST_PACKET);
         }
+        let one_packet = params.is_some_and(|params| params.message_per_packet);
+        let largest_packet = if longer.is_some() || one_packet {
+            u32::try_from(carried.get()).unwrap_or(LARGEST_PACKET)
+        } else {
+            LARGEST_PACKET
+        };
         self.deliver(key, Received::Connected(Established::Rose { lci, through, largest_packet }));
     }
 
     fn params_through(&self, via: Via<port::Num>, params: state::Params) -> state::Params {
-        let long_data_packets = self
-            .switch
-            .mac(via.port)
-            .is_some_and(|mac| mac.neighbor_has(via.id, Workaround::LongDataPackets));
-        state::Params { long_data_packets, ..params }
+        let has =
+            |option| self.switch.mac(via.port).is_some_and(|mac| mac.neighbor_has(via.id, option));
+        state::Params {
+            long_data_packets: has(Workaround::LongDataPackets),
+            message_per_packet: has(Workaround::MessagePerPacket),
+            ..params
+        }
     }
 
     fn paclen_link_carries(&self, via: Via<port::Num>) -> NonZeroUsize {
