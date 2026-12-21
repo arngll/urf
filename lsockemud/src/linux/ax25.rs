@@ -1,29 +1,27 @@
 // SPDX-License-Identifier: ISC
 
 use std::num::NonZeroU32;
-use std::time::Duration;
 
-use packet_api::v1::ErrorReason;
 use rustix::io::Errno;
 use urf::codec::station::{DecodeError, WireId};
 use urf::codec::wire::Input;
 use urf::packet;
 use urf::types::ax25::Hop;
 use urf::types::station;
+use urf::wire::Bounded;
 use urf::wire::ax25::{Ended, NotConnected, Path, Setting, Version};
 use urf::wire::calls::{Ax25, Cause};
-use urf::wire::{Bounded, Local};
 
-use super::ax25_address;
+use super::{Minutes, Seconds, ax25_address, error, local};
 use crate::config;
 
 pub(crate) const SOL_AX25: i32 = 257;
 
 const AF_AX25: u16 = libc::AF_AX25 as u16;
-const ADDRESS: usize = 7;
-const CALL: usize = 2;
-const NDIGIS: usize = 12;
-const SOCKADDR: usize = 16;
+pub(crate) const ADDRESS: usize = 7;
+pub(crate) const CALL: usize = 2;
+pub(crate) const NDIGIS: usize = 12;
+pub(crate) const SOCKADDR: usize = 16;
 const OLD_FULL: usize = SOCKADDR + 6 * ADDRESS;
 pub(crate) const FULL: usize = SOCKADDR + 8 * ADDRESS;
 const NULL: [u8; ADDRESS] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
@@ -46,7 +44,6 @@ const DEVICE_NAME: usize = libc::IFNAMSIZ - 1;
 const WINDOW_MOD8: u32 = 7;
 const WINDOW_MOD128: u32 = 63;
 const PACLEN_LEAST: u32 = 16;
-const MINUTE: u64 = 60;
 
 const SIOCPROTOPRIVATE: u64 = 0x89e0;
 const SIOCAX25GETINFOOLD: u64 = SIOCPROTOPRIVATE + 9;
@@ -154,7 +151,7 @@ fn slot(octets: [u8; ADDRESS]) -> Result<Slot, Errno> {
     address(octets).map(Slot::Address)
 }
 
-fn address(octets: [u8; ADDRESS]) -> Result<station::Id, Errno> {
+pub(crate) fn address(octets: [u8; ADDRESS]) -> Result<station::Id, Errno> {
     let mut input = Input::new(&octets[..]);
     match WireId::parser::<DecodeError>(&mut input) {
         Ok((wire, _)) => Ok(wire.id),
@@ -192,12 +189,12 @@ impl Sockaddr {
     }
 
     pub(crate) fn write(&self) -> [u8; FULL] {
-        full(ax25_address(self.address), self.digipeaters.iter().map(|slot| slot.octets()))
+        full(AF_AX25, ax25_address(self.address), self.digipeaters.iter().map(|slot| slot.octets()))
     }
 }
 
 pub(crate) fn unbound_name(port: Slot) -> [u8; FULL] {
-    full([0; ADDRESS], [port.octets()].into_iter())
+    full(AF_AX25, [0; ADDRESS], [port.octets()].into_iter())
 }
 
 pub(crate) fn heard(source: station::Id, command: bool, via: &[Hop]) -> [u8; FULL] {
@@ -206,15 +203,16 @@ pub(crate) fn heard(source: station::Id, command: bool, via: &[Hop]) -> [u8; FUL
         .iter()
         .enumerate()
         .map(|(at, hop)| WireId::new(hop.id, hop.repeated).encode(at + 1 == via.len()));
-    full(source, digipeaters)
+    full(AF_AX25, source, digipeaters)
 }
 
-fn full(
+pub(crate) fn full(
+    family: u16,
     call: [u8; ADDRESS],
     digipeaters: impl ExactSizeIterator<Item = [u8; ADDRESS]>,
 ) -> [u8; FULL] {
     let mut octets = [0; FULL];
-    octets[..CALL].copy_from_slice(&AF_AX25.to_ne_bytes());
+    octets[..CALL].copy_from_slice(&family.to_ne_bytes());
     octets[CALL..CALL + ADDRESS].copy_from_slice(&call);
     octets[NDIGIS..SOCKADDR].copy_from_slice(&(digipeaters.len() as i32).to_ne_bytes());
     let (slots, _) = octets[SOCKADDR..].as_chunks_mut::<ADDRESS>();
@@ -276,12 +274,6 @@ pub(crate) enum Own {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Window(Bounded<1, 127>);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Seconds(NonZeroU32);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Minutes(u32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Paclen(Bounded<1, 65_535>);
@@ -460,23 +452,6 @@ impl Window {
     }
 }
 
-impl Seconds {
-    fn new(int: u32) -> Option<Self> {
-        NonZeroU32::new(int).map(Self)
-    }
-
-    fn duration(self) -> Duration {
-        Duration::from_secs(u64::from(self.0.get()))
-    }
-}
-
-impl Minutes {
-    fn duration(self) -> Option<Duration> {
-        let seconds = u64::from(self.0) * MINUTE;
-        (seconds > 0).then(|| Duration::from_secs(seconds))
-    }
-}
-
 impl Paclen {
     fn new(int: u32) -> Option<Self> {
         if int < PACLEN_LEAST {
@@ -643,52 +618,11 @@ pub(crate) fn ended(reason: Ended) -> Option<Errno> {
     }
 }
 
-pub(crate) fn local(reason: Local) -> Errno {
-    match reason {
-        Local::NoRoute => Errno::HOSTUNREACH,
-        Local::NoRoom => Errno::NOBUFS,
-        Local::AlreadyLinked => Errno::ADDRINUSE,
-        Local::Abandoned | Local::EndpointClosed | Local::Aborted | Local::Unknown => {
-            Errno::CONNABORTED
-        }
-        Local::Unanswered | Local::Idle => Errno::TIMEDOUT,
-        Local::OwnerGone | Local::Stopping => Errno::NETDOWN,
-        Local::PortDown => Errno::NETUNREACH,
-    }
-}
-
 pub(crate) fn connect_failed(why: &packet::NotConnected<Ax25>) -> Errno {
     match why {
         packet::NotConnected::Failed(Cause::Protocol(reason)) => not_connected(*reason),
         packet::NotConnected::Failed(Cause::Local(reason)) => local(*reason),
         packet::NotConnected::Error(why) => error(why),
-    }
-}
-
-pub(crate) fn error(why: &packet::Error) -> Errno {
-    match (why, why.reason()) {
-        (_, Some(reason)) => refused(reason),
-        (packet::Error::Gone(_), None) => Errno::NETDOWN,
-        (packet::Error::Malformed(_), None) => Errno::PROTO,
-        (packet::Error::Refused(_), None) => Errno::IO,
-    }
-}
-
-fn refused(reason: ErrorReason) -> Errno {
-    use ErrorReason as R;
-    match reason {
-        R::Malformed | R::NotLive => Errno::INVAL,
-        R::Unspecified | R::NotAttachedFirst | R::AlreadyOpen | R::ConfigurationChanged => {
-            Errno::PROTO
-        }
-        R::NoSuchPort | R::SourceNotBound => Errno::ADDRNOTAVAIL,
-        R::InUse | R::AliasInUse => Errno::ADDRINUSE,
-        R::NotRegistered | R::StaleInstance | R::NotConfigured | R::Stopping => Errno::NETDOWN,
-        R::UnknownDescriptor | R::Ended => Errno::NOTCONN,
-        R::NeighborNotFound | R::RouteNotFound => Errno::HOSTUNREACH,
-        R::ModeNotOffered | R::ProtocolNotOffered => Errno::OPNOTSUPP,
-        R::NoRoom => Errno::NOBUFS,
-        R::NeighborInUse => Errno::BUSY,
     }
 }
 

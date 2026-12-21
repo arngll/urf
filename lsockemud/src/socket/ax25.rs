@@ -18,7 +18,7 @@ use crate::linux::ax25::{
     self, Backoff, Circuit, CircuitName, DataLink, Device, Given, Info, InfoForm, Own, OwnName,
     Pidincl, Room, SOL_AX25, Slot, Sockaddr, SockoptName, Values,
 };
-use crate::linux::{AX25_MTU, Backlog, Queue, SocketLength};
+use crate::linux::{self, AX25_MTU, Backlog, Queue, SocketLength};
 use crate::names::{self, Take};
 use crate::socket::{self, Answer, Decision, Owed, Place, Rang, Reading, Written, failed};
 
@@ -199,7 +199,7 @@ impl names::Protocol for Ax25 {
     }
 
     fn error(why: &packet::Error) -> Errno {
-        ax25::error(why)
+        linux::error(why)
     }
 
     fn takes(receiving: &datagram::Receiving, packet: &Received) -> Take {

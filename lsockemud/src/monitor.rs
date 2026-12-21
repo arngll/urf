@@ -96,7 +96,7 @@ impl Socket {
         };
         match packetd.send_raw(SendRaw { port, frame, mode: None }).await {
             Ok(()) => Reply::Done { result: written, data: Vec::new() },
-            Err(why) => failed(linux::ax25::error(&why)),
+            Err(why) => failed(linux::error(&why)),
         }
     }
 

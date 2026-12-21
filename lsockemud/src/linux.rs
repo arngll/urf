@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: ISC
 
+use std::num::NonZeroU32;
+use std::time::Duration;
+
+use packet_api::v1::ErrorReason;
 use rustix::io::Errno;
 use urf::codec::station::WireId;
+use urf::packet::Error;
 use urf::types::station;
-use urf::wire::Bounded;
+use urf::wire::{Bounded, Local};
 
 use crate::config::{self, Address, Link};
 
@@ -27,6 +32,8 @@ const SOMAXCONN: u32 = 4096;
 pub(crate) const AX25_MTU: i32 = 256;
 const NETROM_MTU: i32 = 236;
 const ROSE_MTU: i32 = 249;
+
+const MINUTE: u64 = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ioctl {
@@ -57,6 +64,12 @@ pub(crate) enum Queue {
     Room,
     Full,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Seconds(NonZeroU32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Minutes(u32);
 
 impl Ioctl {
     pub(crate) fn read(request: u64) -> Result<Self, Errno> {
@@ -155,6 +168,23 @@ impl Backlog {
     }
 }
 
+impl Seconds {
+    fn new(int: u32) -> Option<Self> {
+        NonZeroU32::new(int).map(Self)
+    }
+
+    fn duration(self) -> Duration {
+        Duration::from_secs(u64::from(self.0.get()))
+    }
+}
+
+impl Minutes {
+    fn duration(self) -> Option<Duration> {
+        let seconds = u64::from(self.0) * MINUTE;
+        (seconds > 0).then(|| Duration::from_secs(seconds))
+    }
+}
+
 fn ax25_address(id: station::Id) -> [u8; 7] {
     WireId::new(id, false).encode(false)
 }
@@ -185,6 +215,47 @@ pub(crate) fn net_dev_line(name: &config::Name) -> String {
          {0:>8} {0:>7} {0:>4} {0:>4} {0:>4} {0:>5} {0:>7} {0:>10}\n",
         0
     )
+}
+
+pub(crate) fn local(reason: Local) -> Errno {
+    match reason {
+        Local::NoRoute => Errno::HOSTUNREACH,
+        Local::NoRoom => Errno::NOBUFS,
+        Local::AlreadyLinked => Errno::ADDRINUSE,
+        Local::Abandoned | Local::EndpointClosed | Local::Aborted | Local::Unknown => {
+            Errno::CONNABORTED
+        }
+        Local::Unanswered | Local::Idle => Errno::TIMEDOUT,
+        Local::OwnerGone | Local::Stopping => Errno::NETDOWN,
+        Local::PortDown => Errno::NETUNREACH,
+    }
+}
+
+pub(crate) fn error(why: &Error) -> Errno {
+    match (why, why.reason()) {
+        (_, Some(reason)) => refused(reason),
+        (Error::Gone(_), None) => Errno::NETDOWN,
+        (Error::Malformed(_), None) => Errno::PROTO,
+        (Error::Refused(_), None) => Errno::IO,
+    }
+}
+
+fn refused(reason: ErrorReason) -> Errno {
+    use ErrorReason as R;
+    match reason {
+        R::Malformed | R::NotLive => Errno::INVAL,
+        R::Unspecified | R::NotAttachedFirst | R::AlreadyOpen | R::ConfigurationChanged => {
+            Errno::PROTO
+        }
+        R::NoSuchPort | R::SourceNotBound => Errno::ADDRNOTAVAIL,
+        R::InUse | R::AliasInUse => Errno::ADDRINUSE,
+        R::NotRegistered | R::StaleInstance | R::NotConfigured | R::Stopping => Errno::NETDOWN,
+        R::UnknownDescriptor | R::Ended => Errno::NOTCONN,
+        R::NeighborNotFound | R::RouteNotFound => Errno::HOSTUNREACH,
+        R::ModeNotOffered | R::ProtocolNotOffered => Errno::OPNOTSUPP,
+        R::NoRoom => Errno::NOBUFS,
+        R::NeighborInUse => Errno::BUSY,
+    }
 }
 
 #[cfg(test)]

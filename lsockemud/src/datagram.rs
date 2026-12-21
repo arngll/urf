@@ -114,7 +114,7 @@ impl Socket {
             Unconnected::Packet(packet) => packetd.send(packet).await,
             Unconnected::Raw(frame) => packetd.send_raw(frame).await,
         };
-        sent.map_err(|why| linux::ax25::error(&why))
+        sent.map_err(|why| linux::error(&why))
     }
 
     async fn forward(&self, data: Bytes) {
