@@ -136,6 +136,13 @@ impl names::Protocol for Rose {
     fn takes(never: &Never, _: &Never) -> Take {
         match *never {}
     }
+
+    fn fallback(name: &Name) -> Option<Name> {
+        match name {
+            Name::Station(station) => Some(Name::Address(station.address)),
+            Name::Address(_) => None,
+        }
+    }
 }
 
 impl Seqpacket {

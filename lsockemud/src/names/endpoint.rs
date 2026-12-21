@@ -6,6 +6,8 @@ use urf::packet::{self, Arrival, Calls, Rung};
 
 use super::{Listener, Listeners, Order, Placed, Protocol, Receiver, Receivers, Register};
 
+type Offers<P> = mpsc::WeakUnboundedSender<super::Command<P>>;
+
 pub(super) struct Handle<P: Protocol> {
     commands: mpsc::UnboundedSender<Command<P>>,
     task: JoinHandle<()>,
@@ -14,17 +16,26 @@ pub(super) struct Handle<P: Protocol> {
 enum Command<P: Protocol> {
     Dial { dial: P::Dial, reply: oneshot::Sender<Placed<P>> },
     Register { order: Order, register: Register<P>, registered: oneshot::Sender<()> },
+    Offer(Rung<P>),
 }
 
 struct Arrivals<P: Protocol> {
+    name: P::Key,
+    offers: Offers<P>,
     listeners: Listeners<Listener<P>>,
     receivers: Receivers<Receiver<P>>,
 }
 
 impl<P: Protocol> Handle<P> {
-    pub(super) fn start(endpoint: packet::Endpoint<P>) -> Self {
+    pub(super) fn start(name: P::Key, endpoint: packet::Endpoint<P>, offers: Offers<P>) -> Self {
         let (commands, received) = mpsc::unbounded_channel();
-        let task = tokio::spawn(run(endpoint, received));
+        let arrivals = Arrivals {
+            name,
+            offers,
+            listeners: Listeners::default(),
+            receivers: Receivers::default(),
+        };
+        let task = tokio::spawn(run(arrivals, endpoint, received));
         Self { commands, task }
     }
 
@@ -41,6 +52,10 @@ impl<P: Protocol> Handle<P> {
         let _ = self.commands.send(Command::Register { order, register, registered });
     }
 
+    pub(super) fn offer(&self, rung: Rung<P>) {
+        let _ = self.commands.send(Command::Offer(rung));
+    }
+
     pub(super) async fn close(self) {
         let Self { commands, task } = self;
         drop(commands);
@@ -51,15 +66,14 @@ impl<P: Protocol> Handle<P> {
 }
 
 async fn run<P: Protocol>(
+    mut arrivals: Arrivals<P>,
     mut endpoint: packet::Endpoint<P>,
     mut commands: mpsc::UnboundedReceiver<Command<P>>,
 ) {
-    let mut arrivals =
-        Arrivals { listeners: Listeners::default(), receivers: Receivers::default() };
     loop {
         tokio::select! {
             command = commands.recv() => match command {
-                Some(command) => arrivals.obey(command, &endpoint),
+                Some(command) => arrivals.obey(command, &endpoint).await,
                 None => break,
             },
             Some(arrival) = endpoint.next() => arrivals.arrived(arrival).await,
@@ -69,7 +83,7 @@ async fn run<P: Protocol>(
 }
 
 impl<P: Protocol> Arrivals<P> {
-    fn obey(&mut self, command: Command<P>, endpoint: &packet::Endpoint<P>) {
+    async fn obey(&mut self, command: Command<P>, endpoint: &packet::Endpoint<P>) {
         match command {
             Command::Dial { dial, reply } => {
                 let dialing = endpoint.dial(dial);
@@ -81,6 +95,7 @@ impl<P: Protocol> Arrivals<P> {
                 self.register(order, register);
                 let _ = registered.send(());
             }
+            Command::Offer(rung) => self.rang(rung).await,
         }
     }
 
@@ -98,17 +113,23 @@ impl<P: Protocol> Arrivals<P> {
 
     async fn arrived(&mut self, arrival: Arrival<P>) {
         match arrival {
-            Arrival::Ring(rung) => {
-                if let Some(unheard) = pass_on(&mut self.listeners, rung) {
-                    unheard.reject(None).await;
-                }
-            }
+            Arrival::Ring(rung) => self.rang(rung).await,
             Arrival::Packet(packet) => self.deliver(&packet),
             Arrival::Dropped(_)
             | Arrival::PortChanged(_)
             | Arrival::Unanswered(_)
             | Arrival::Abandoned(..)
             | Arrival::Refused(_) => {}
+        }
+    }
+
+    async fn rang(&mut self, rung: Rung<P>) {
+        let Some(unheard) = pass_on(&mut self.listeners, rung) else { return };
+        match P::fallback(&self.name).zip(self.offers.upgrade()) {
+            Some((name, offers)) => {
+                let _ = offers.send(super::Command::Offer { name, rung: unheard });
+            }
+            None => unheard.reject(None).await,
         }
     }
 

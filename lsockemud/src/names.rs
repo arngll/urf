@@ -21,6 +21,7 @@ pub(crate) trait Protocol: Calls {
 
     fn bind(name: &Self::Key) -> Bind<Self>;
     fn takes(receiving: &Self::Receiving, packet: &Self::Packet) -> Take;
+    fn fallback(name: &Self::Key) -> Option<Self::Key>;
 }
 
 #[derive(Debug)]
@@ -194,6 +195,7 @@ enum Command<P: Protocol> {
     Release { name: P::Key },
     Dial { name: P::Key, dial: P::Dial, reply: oneshot::Sender<Placed<P>> },
     Register { name: P::Key, order: Order, register: Register<P>, registered: oneshot::Sender<()> },
+    Offer { name: P::Key, rung: Rung<P> },
 }
 
 type Placed<P> = Result<Dialing<P>, packet::Error>;
@@ -201,7 +203,8 @@ type Placed<P> = Result<Dialing<P>, packet::Error>;
 impl<P: Protocol> Handle<P> {
     pub(crate) fn start(packetd: watch::Receiver<Option<packet::Handle>>) -> Self {
         let (commands, received) = mpsc::unbounded_channel();
-        let names = Names { held: Held::default(), packetd, holds: 0 };
+        let offers = commands.downgrade();
+        let names = Names { held: Held::default(), packetd, holds: 0, offers };
         tokio::spawn(names.run(received));
         Self { commands }
     }
@@ -279,6 +282,7 @@ struct Names<P: Protocol> {
     held: Held<P::Key, endpoint::Handle<P>>,
     packetd: watch::Receiver<Option<packet::Handle>>,
     holds: u64,
+    offers: mpsc::WeakUnboundedSender<Command<P>>,
 }
 
 impl<P: Protocol> Names<P> {
@@ -296,6 +300,10 @@ impl<P: Protocol> Names<P> {
                         endpoint.register(order, register, registered);
                     }
                 }
+                Command::Offer { name, rung } => match self.held.endpoint(&name) {
+                    Some(endpoint) => endpoint.offer(rung),
+                    None => rung.reject(None).await,
+                },
             }
         }
     }
@@ -308,7 +316,8 @@ impl<P: Protocol> Names<P> {
         let endpoint = packetd.bind::<P>(<P as Protocol>::bind(&name)).await;
         let endpoint = endpoint.map_err(|why| linux::error(&why))?;
         tracing::debug!("{name} held at packetd");
-        self.held.bound(name, endpoint::Handle::start(endpoint));
+        let endpoint = endpoint::Handle::start(name.clone(), endpoint, self.offers.clone());
+        self.held.bound(name, endpoint);
         Ok(())
     }
 

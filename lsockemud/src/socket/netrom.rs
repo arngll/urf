@@ -119,6 +119,10 @@ impl names::Protocol for Netrom {
     fn takes(never: &Never, _: &Received) -> Take {
         match *never {}
     }
+
+    fn fallback(_: &Name) -> Option<Name> {
+        None
+    }
 }
 
 impl Seqpacket {

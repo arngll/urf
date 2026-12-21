@@ -195,6 +195,10 @@ impl names::Protocol for Ax25 {
     fn takes(receiving: &datagram::Receiving, packet: &Received) -> Take {
         receiving.takes(packet)
     }
+
+    fn fallback(_: &Name) -> Option<Name> {
+        None
+    }
 }
 
 impl Seqpacket {

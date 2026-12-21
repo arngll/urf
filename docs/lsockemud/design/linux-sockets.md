@@ -531,7 +531,8 @@ itself which socket gets what arrives there, by the kernel's rules:
 a call goes to the listening socket bound to the address it was made
 to, on the port it arrived on or on any port, to the one bound last
 when several listen there, since the kernel's search found that one
-first, and is refused when there is none.  A UI frame goes to every
+first, and is refused when there is none, except that a ROSE call goes
+on to the name of its address alone, as the ROSE section says.  A UI frame goes to every
 raw socket bound to its destination whose protocol is the frame's PID,
 and a text frame then to the one datagram socket bound to its
 destination and connected to its source, the one bound last when
@@ -827,11 +828,19 @@ address and callsign do, and the one that began to listen last takes
 each call.  The kernel let both listen too, and its search, which began
 at the socket bound most recently, gave each call to that one.
 
-A call to a callsign that some socket holds is that name's, even when
-no socket listens there: packetd gives it to the endpoint naming the
-callsign, which lsockemud holds open for the socket that bound it, and
-lsockemud refuses it.  The kernel's search passed over a socket that
-did not listen, so the call went to the listener with no callsign.
+A call to a callsign that some socket holds arrives at that name, even
+when no socket listens there: packetd gives it to the endpoint naming
+the callsign, which lsockemud holds open for the socket that bound it.
+The kernel's `rose_find_listener` looked only at listening sockets,
+first for the address and the callsign called and then for the address
+with the null callsign, so a socket bound to place a call never took
+one.  lsockemud does the same: when no socket listens at a name of an
+address and a callsign, it offers the call to the sockets listening at
+the name of the address alone, which take it as they take any call
+there, and refuses it only when none listens there either.  `names`
+does this, since it holds every name's endpoint, and packetd sees
+nothing of it.  For AX.25 and NET/ROM no name comes after another, as
+in the kernel.
 
 `listen` on a socket that is not bound succeeds and hears nothing, as
 the kernel's did, and a `bind` after it holds the name and listens
@@ -1409,11 +1418,9 @@ family, and is the same code for each.
   and sends none of them: packet.v1 has one path for a call, which is
   the one `connect` names, where the kernel's call request carried the
   source's digipeaters beside the destination's.
-* A ROSE call to a callsign that a socket holds without listening is
-  refused, where the kernel gave it to the socket listening with the
-  null callsign at that address.  Of two sockets listening with the
-  null callsign at one address, the one that began to listen last takes
-  a call, where the kernel gave it to the one bound last.
+* Of two sockets listening with the null callsign at one address, the
+  one that began to listen last takes a call, where the kernel gave it
+  to the one bound last.
 * `connect` from a ROSE socket bound with the null callsign fails with
   `EADDRNOTAVAIL`, where the kernel placed a call from the null
   callsign.
@@ -1553,7 +1560,10 @@ of file, the cause and diagnostic from `SIOCRSGCAUSE`, `ENOTCONN` from
 test's user, the listening program binds `rose0`'s address and the
 null callsign, the far station calls a callsign nothing else holds
 there, and the program prints that callsign from the accepted socket's
-`getsockname`.
+`getsockname`.  In a second test the program also holds a socket bound
+to `rose0`'s address and `FPAD` without listening on it, as `fpad`
+does, and the far station's call to `FPAD` reaches the listener with
+the null callsign all the same.
 
 `ax25d` answers such a call too, and starts the service its
 configuration names for any caller on the near port: a program of ours
