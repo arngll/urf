@@ -15,7 +15,7 @@ use crate::names::Take;
 use crate::pair::Cookie;
 use crate::routes::Change;
 use crate::socket::Privilege;
-use crate::socket::ax25::{Hold, On, Port};
+use crate::socket::ax25::{Hold, Port, Ports};
 use crate::testing::{interfaces, sockaddr_ax25};
 
 const KZ2X_1: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];
@@ -85,14 +85,14 @@ fn vhf() -> Port {
     }
 }
 
-fn bound(mut socket: Datagram, on: On) -> Datagram {
+fn bound(mut socket: Datagram, on: Ports<Port>) -> Datagram {
     let reply = socket.bound(Hold { address: id("KZ2X-7"), on });
     assert_eq!(reply, Reply::Done { result: 0, data: Vec::new() });
     socket
 }
 
 fn on_vhf(socket: Datagram) -> Datagram {
-    bound(socket, On::Port(vhf()))
+    bound(socket, Ports::One(vhf()))
 }
 
 fn connected(socket: Datagram) -> Datagram {
@@ -173,10 +173,10 @@ fn delivery(datagram: &'static [u8]) -> Delivery {
 fn a_datagram_or_raw_socket_binds_as_a_seqpacket_socket_does() {
     for mut socket in [dgram(), raw(0xcc)] {
         let decided = decide(&mut socket, Call::Bind { address: short(KZ2X_1) });
-        assert_eq!(decided, Decision::Hold(Hold { address: id("KZ2X-1"), on: On::Port(vhf()) }));
+        assert_eq!(decided, Decision::Hold(Hold { address: id("KZ2X-1"), on: Ports::One(vhf()) }));
         let everywhere = sockaddr_ax25(N0CALL, 1, &[NULL]);
         let decided = decide(&mut socket, Call::Bind { address: everywhere });
-        assert_eq!(decided, Decision::Hold(Hold { address: id("N0CALL"), on: On::EveryPort }));
+        assert_eq!(decided, Decision::Hold(Hold { address: id("N0CALL"), on: Ports::Every }));
         let decided = decide(&mut socket, Call::Bind { address: short(G4KLX) });
         assert_eq!(decided, refused(Errno::ADDRNOTAVAIL));
     }
@@ -187,7 +187,7 @@ fn bind_holds_the_users_association() {
     let bind = Call::Bind { address: short(KZ2X_1) };
     let association = Some(id("KZ2X-3"));
     let decided = dgram().decide(bind, association, Privilege::Unprivileged, &interfaces());
-    assert_eq!(decided, Decision::Hold(Hold { address: id("KZ2X-3"), on: On::Port(vhf()) }));
+    assert_eq!(decided, Decision::Hold(Hold { address: id("KZ2X-3"), on: Ports::One(vhf()) }));
 }
 
 #[test]
@@ -234,7 +234,7 @@ fn connect_on_an_unbound_socket_is_einval() {
 
 #[test]
 fn connect_on_a_socket_bound_on_every_port_is_ehostunreach() {
-    let mut socket = bound(dgram(), On::EveryPort);
+    let mut socket = bound(dgram(), Ports::Every);
     assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::HOSTUNREACH));
 }
 
@@ -325,7 +325,7 @@ fn sendto_on_an_unbound_socket_is_eaddrnotavail_before_anything_but_its_flags() 
 
 #[test]
 fn sendto_on_a_socket_bound_on_every_port_is_enetunreach() {
-    let mut socket = bound(dgram(), On::EveryPort);
+    let mut socket = bound(dgram(), Ports::Every);
     let decided = decide(&mut socket, send_to(0, to_n0call(), b"hello"));
     assert_eq!(decided, refused(Errno::NETUNREACH));
 }
@@ -548,7 +548,7 @@ fn a_bound_datagram_or_raw_socket_has_its_address_and_its_peer_once_connected_in
     let peer = "0000000000000007 ax0 KZ2X-7 N0CALL-0,G4KLX-0 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
     assert_eq!(connected(raw(0xf0)).line(Cookie::new(7)).as_deref(), Some(peer));
     let every = "0000000000000007 ??? KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
-    assert_eq!(bound(dgram(), On::EveryPort).line(Cookie::new(7)).as_deref(), Some(every));
+    assert_eq!(bound(dgram(), Ports::Every).line(Cookie::new(7)).as_deref(), Some(every));
 }
 
 #[test]

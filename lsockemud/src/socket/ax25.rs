@@ -48,15 +48,9 @@ pub(crate) struct Port {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum On {
-    Port(Port),
-    EveryPort,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Hold {
     pub(crate) address: station::Id,
-    pub(crate) on: On,
+    pub(crate) on: Ports<Port>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +62,7 @@ pub(crate) enum Holding {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Name {
     pub(crate) address: station::Id,
-    pub(crate) ports: Ports,
+    pub(crate) ports: Ports<port::Name>,
     pub(crate) role: Role,
 }
 
@@ -79,8 +73,8 @@ pub(crate) enum Role {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum Ports {
-    One(port::Name),
+pub(crate) enum Ports<P> {
+    One(P),
     Every,
 }
 
@@ -94,7 +88,7 @@ pub(crate) struct Seqpacket {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ControlBlock<S> {
-    port: On,
+    ports: Ports<Port>,
     binding: Binding<S>,
     options: Options,
     pidincl: Pidincl,
@@ -149,11 +143,16 @@ impl Port {
 
 impl Hold {
     pub(crate) fn name(&self, role: Role) -> Name {
-        let ports = match &self.on {
-            On::Port(port) => Ports::One(port.name.clone()),
-            On::EveryPort => Ports::Every,
-        };
-        Name { address: self.address, ports, role }
+        Name { address: self.address, ports: self.on.names(), role }
+    }
+}
+
+impl Ports<Port> {
+    fn names(&self) -> Ports<port::Name> {
+        match self {
+            Self::One(port) => Ports::One(port.name.clone()),
+            Self::Every => Ports::Every,
+        }
     }
 }
 
@@ -400,13 +399,13 @@ impl Seqpacket {
 
     fn connect(&mut self, octets: &[u8], mode: Mode) -> Result<Decision<Self>, Errno> {
         let given = SockaddrOctets::read(octets)?;
-        let ControlBlock { port, binding, options, iamdigi, .. } = &mut self.block;
+        let ControlBlock { ports, binding, options, iamdigi, .. } = &mut self.block;
         let Binding::Bound { address, state } = binding else { return Err(Errno::INVAL) };
         if let Restart::Answered(decision) = state.restart(Errno::INPROGRESS) {
             return Ok(decision);
         }
         let peer = given.sockaddr().and_then(|sockaddr| Peer::called(&sockaddr, *iamdigi))?;
-        let place = place(&peer, *address, port, self.pid, options)?;
+        let place = place(&peer, *address, ports, self.pid, options)?;
         Ok(state.connecting(peer, place, mode))
     }
 
@@ -418,7 +417,7 @@ impl Seqpacket {
     }
 
     fn listen(&mut self, backlog: Backlog) -> Result<Decision<Self>, Errno> {
-        let ControlBlock { port, binding, iamdigi, .. } = &mut self.block;
+        let ControlBlock { ports, binding, iamdigi, .. } = &mut self.block;
         let Binding::Bound { address, state } = binding else {
             return Err(Errno::OPNOTSUPP);
         };
@@ -429,7 +428,7 @@ impl Seqpacket {
                     Ok(Decision::ReplyAndListen { reply: Reply::done(Vec::new()) })
                 }
                 Iamdigi::On => {
-                    let hold = Hold { address: *address, on: port.clone() };
+                    let hold = Hold { address: *address, on: ports.clone() };
                     Ok(Decision::HoldAndListen(Holding::Digipeater { hold, backlog }))
                 }
             },
@@ -465,7 +464,7 @@ impl Seqpacket {
 
     fn accepted(&self, called: station::Id, peer: Peer, port: Port) -> Self {
         let block = ControlBlock {
-            port: On::Port(port),
+            ports: Ports::One(port),
             binding: Binding::Bound { address: called, state: State::Connected { peer } },
             options: self.block.options.clone(),
             pidincl: self.block.pidincl,
@@ -604,7 +603,7 @@ impl Seqpacket {
 impl<S> ControlBlock<S> {
     fn new() -> Self {
         Self {
-            port: On::EveryPort,
+            ports: Ports::Every,
             binding: Binding::Unbound,
             options: Options::default(),
             pidincl: Pidincl::default(),
@@ -620,18 +619,18 @@ impl<S> ControlBlock<S> {
     ) -> Result<Hold, Errno> {
         let given = Sockaddr::read(octets)?;
         let Binding::Unbound = self.binding else { return Err(Errno::INVAL) };
-        let on = match &self.port {
-            On::Port(port) => On::Port(port.clone()),
-            On::EveryPort => port_for_bind(&given, interfaces)?,
+        let on = match &self.ports {
+            Ports::One(port) => Ports::One(port.clone()),
+            Ports::Every => port_for_bind(&given, interfaces)?,
         };
         Ok(Hold { address: association.unwrap_or(given.address()), on })
     }
 
     fn bound(&mut self, hold: Hold, state: S) {
-        if let (On::EveryPort, On::Port(_)) = (&self.port, &hold.on) {
+        if let (Ports::Every, Ports::One(_)) = (&self.ports, &hold.on) {
             self.options = Options::default();
         }
-        self.port = hold.on;
+        self.ports = hold.on;
         self.binding = Binding::Bound { address: hold.address, state };
     }
 
@@ -639,7 +638,7 @@ impl<S> ControlBlock<S> {
         let Binding::Bound { address, state } = &self.binding else {
             return Err(Errno::ADDRNOTAVAIL);
         };
-        let On::Port(port) = &self.port else { return Err(Errno::NETUNREACH) };
+        let Ports::One(port) = &self.ports else { return Err(Errno::NETUNREACH) };
         if length > AX25_MTU as usize {
             return Err(Errno::MSGSIZE);
         }
@@ -658,9 +657,9 @@ impl<S> ControlBlock<S> {
         info: Info,
         round_trip: Option<Duration>,
     ) -> String {
-        let device = match &self.port {
-            On::Port(port) => Some(port.interface.as_str()),
-            On::EveryPort => None,
+        let device = match &self.ports {
+            Ports::One(port) => Some(port.interface.as_str()),
+            Ports::Every => None,
         };
         let round_trip = round_trip.map_or(info.t1 / ROUND_TRIPS_PER_T1, |round_trip| {
             u32::try_from(round_trip.as_secs()).unwrap_or(u32::MAX)
@@ -680,9 +679,9 @@ impl<S> ControlBlock<S> {
     }
 
     fn getsockname(&self) -> Reply {
-        let port = match &self.port {
-            On::Port(port) => Slot::Address(port.id),
-            On::EveryPort => Slot::Null,
+        let port = match &self.ports {
+            Ports::One(port) => Slot::Address(port.id),
+            Ports::Every => Slot::Null,
         };
         let name = match &self.binding {
             Binding::Unbound => ax25::unbound_name(port),
@@ -729,13 +728,13 @@ impl<S> ControlBlock<S> {
     fn bind_to_device(&mut self, device: &Device, interfaces: &Interfaces) -> Result<(), Errno> {
         let Binding::Unbound = self.binding else { return Err(Errno::ADDRNOTAVAIL) };
         let port = port_named(device, interfaces).ok_or(Errno::NODEV)?;
-        if let On::Port(current) = &self.port
+        if let Ports::One(current) = &self.ports
             && *current == port
         {
             return Ok(());
         }
         self.options = Options::default();
-        self.port = On::Port(port);
+        self.ports = Ports::One(port);
         Ok(())
     }
 
@@ -760,16 +759,16 @@ impl<S> ControlBlock<S> {
     }
 
     fn device(&self) -> Device {
-        match &self.port {
-            On::Port(port) => Device::from(&port.interface),
-            On::EveryPort => Device::default(),
+        match &self.ports {
+            Ports::One(port) => Device::from(&port.interface),
+            Ports::Every => Device::default(),
         }
     }
 }
 
 impl ControlBlock<State> {
     fn holds(&self, control: &Control) -> bool {
-        let On::Port(port) = &self.port else { return false };
+        let Ports::One(port) = &self.ports else { return false };
         let Binding::Bound { address, state } = &self.binding else { return false };
         let Some(peer) = state.peer() else { return false };
         port.id == control.port
@@ -829,11 +828,11 @@ fn sending_flags(flags: i32) -> Result<(), Errno> {
 fn place(
     peer: &Peer,
     source: station::Id,
-    port: &On,
+    port: &Ports<Port>,
     pid: ClientPid,
     options: &Options,
 ) -> Result<Place<Ax25>, Errno> {
-    let On::Port(port) = port else { return Err(Errno::HOSTUNREACH) };
+    let Ports::One(port) = port else { return Err(Errno::HOSTUNREACH) };
     let ports = Ports::One(port.name.clone());
     let Some((&digipeater, behind)) = peer.via[..peer.repeated].split_last() else {
         let options = options.settings(pid).map_err(|_| Errno::INVAL)?;
@@ -868,13 +867,13 @@ fn arrived_on(port: &port::Name, interfaces: &Interfaces) -> Option<Port> {
     interfaces.iter().filter_map(Port::of).find(|arrived| arrived.name == *port)
 }
 
-fn port_for_bind(given: &Sockaddr, interfaces: &Interfaces) -> Result<On, Errno> {
+fn port_for_bind(given: &Sockaddr, interfaces: &Interfaces) -> Result<Ports<Port>, Errno> {
     let named = match given.digipeaters() {
-        [Slot::Null] => return Ok(On::EveryPort),
+        [Slot::Null] => return Ok(Ports::Every),
         [Slot::Address(port)] => *port,
         _ => given.address(),
     };
-    port_at(named, interfaces).map(On::Port).ok_or(Errno::ADDRNOTAVAIL)
+    port_at(named, interfaces).map(Ports::One).ok_or(Errno::ADDRNOTAVAIL)
 }
 
 fn port_at(address: station::Id, interfaces: &Interfaces) -> Option<Port> {

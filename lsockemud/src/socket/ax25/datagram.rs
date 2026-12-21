@@ -8,7 +8,7 @@ use urf::types::station;
 use urf::wire::ax25::{ClientPid, Received, Send, SendRaw};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
-use super::{Binding, ControlBlock, Hold, On, Peer, Port, Sending, administered, sending_flags};
+use super::{Binding, ControlBlock, Hold, Peer, Port, Ports, Sending, administered, sending_flags};
 use crate::config;
 use crate::interfaces::Interfaces;
 use crate::linux::ax25::{
@@ -194,7 +194,7 @@ impl Datagram {
         let Binding::Bound { state, .. } = &mut self.block.binding else {
             return Err(Errno::INVAL);
         };
-        let On::Port(_) = self.block.port else { return Err(Errno::HOSTUNREACH) };
+        let Ports::One(_) = self.block.ports else { return Err(Errno::HOSTUNREACH) };
         *state = Some(peer);
         Ok(())
     }

@@ -19,7 +19,7 @@ fn with_iamdigi(mut socket: Seqpacket) -> Seqpacket {
 }
 
 fn digipeater_on_vhf() -> Hold {
-    Hold { address: id("KZ2X-7"), on: On::Port(vhf()) }
+    Hold { address: id("KZ2X-7"), on: Ports::One(vhf()) }
 }
 
 fn listening_as_digipeater() -> Seqpacket {
@@ -85,8 +85,8 @@ fn listen_with_ax25_iamdigi_holds_the_address_bound_as_a_digipeater_on_the_socke
     let socket = listening_as_digipeater();
     let acceptconn = decide(&mut socket.clone(), getsockopt(SOL_SOCKET, SO_ACCEPTCONN, 4));
     assert_eq!(acceptconn, done(&[1, 0, 0, 0]));
-    let mut every_port = with_iamdigi(bound("KZ2X-7", On::EveryPort));
-    let hold = Hold { address: id("KZ2X-7"), on: On::EveryPort };
+    let mut every_port = with_iamdigi(bound("KZ2X-7", Ports::Every));
+    let hold = Hold { address: id("KZ2X-7"), on: Ports::Every };
     let holding = Holding::Digipeater { hold, backlog: Backlog::new(3) };
     assert_eq!(decide(&mut every_port, listen(3)), Decision::HoldAndListen(holding.clone()));
     let everywhere = Name { address: id("KZ2X-7"), ports: Ports::Every, role: Role::Digipeater };
@@ -134,7 +134,7 @@ fn a_call_through_a_digipeater_listener_gives_the_caller_by_the_path_back_marked
 
 #[test]
 fn a_call_to_a_station_listener_gives_the_caller_by_the_path_back_unmarked() {
-    let listener = with_iamdigi(listening(On::Port(vhf()), 5));
+    let listener = with_iamdigi(listening(Ports::One(vhf()), 5));
     let Answer { caller, .. } = answered(&listener, "vhf");
     assert_eq!(caller, sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]));
 }
