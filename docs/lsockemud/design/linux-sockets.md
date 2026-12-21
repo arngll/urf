@@ -149,6 +149,11 @@ those files is `open`, and a program may as well use that.
    chosen.  A connection per request leaves nothing behind in the
    process for a `fork` to share or a program that closes every
    descriptor above 2 to close by accident, and these calls are rare.
+   librax25 asks the kernel for the reply's length before it reads it,
+   which the kernel tells without giving up the message: a reply of up
+   to 256 octets, as all of today's are, is read into a buffer on the
+   stack, small because the call may be running on an alternate signal
+   stack, and memory is allocated only for a longer one.
 
 5. **Connected data is the program's bytes and nothing else.**  On a
    connected socket each message is one packet in each direction, with

@@ -13,6 +13,7 @@ use crate::kernel::{self, Descriptor};
 use crate::signal::{Blocked, Handler, Wait};
 
 const PATH: usize = offset_of!(sockaddr_un, sun_path);
+const SHORT_REPLY: usize = 256;
 const RIGHTS: c_uint = unsafe { libc::CMSG_LEN(size_of::<c_int>() as c_uint) };
 
 #[derive(Clone, Copy)]
@@ -248,7 +249,34 @@ fn receive(
     on_exec: OnExec,
     on_signal: OnSignal,
 ) -> Result<Answer, Failure> {
-    let mut data = vec![0; LONGEST_MESSAGE];
+    let length = waiting_length(connection, on_signal)?;
+    if length <= SHORT_REPLY {
+        receive_into(&mut [0; SHORT_REPLY], connection, on_exec, on_signal)
+    } else if length <= LONGEST_MESSAGE {
+        receive_into(&mut vec![0; length], connection, on_exec, on_signal)
+    } else {
+        Err(Failure::Errno(Errno(libc::EPROTO)))
+    }
+}
+
+fn waiting_length(connection: &Descriptor, on_signal: OnSignal) -> Result<usize, Failure> {
+    let flags = libc::MSG_PEEK | libc::MSG_TRUNC;
+    let length = retry_on_eintr(on_signal, || unsafe {
+        let (data, address) = (ptr::null_mut(), ptr::null_mut());
+        kernel::recvfrom(connection.raw(), data, 0, flags, address, ptr::null_mut())
+    });
+    match length {
+        0 => Err(Failure::Absent),
+        length => usize::try_from(length).map_err(|_| lost(Errno::last())),
+    }
+}
+
+fn receive_into(
+    data: &mut [u8],
+    connection: &Descriptor,
+    on_exec: OnExec,
+    on_signal: OnSignal,
+) -> Result<Answer, Failure> {
     let mut buffer = iovec { iov_base: data.as_mut_ptr().cast(), iov_len: data.len() };
     let mut rights = Rights::new();
     let mut header: msghdr = unsafe { mem::zeroed() };
@@ -262,18 +290,9 @@ fn receive(
     let received = retry_on_eintr(on_signal, || unsafe {
         kernel::recvmsg(connection.raw(), &raw mut header, flags)
     });
-    if received < 0 {
-        return Err(lost(Errno::last()));
-    }
-    if received == 0 {
-        return Err(Failure::Absent);
-    }
+    let received = usize::try_from(received).map_err(|_| lost(Errno::last()))?;
     let attached = rights.attached(&header);
-    if header.msg_flags & libc::MSG_TRUNC != 0 {
-        return Err(Failure::Errno(Errno(libc::EPROTO)));
-    }
-    data.truncate(received as usize);
-    match Reply::read(&data) {
+    match Reply::read(&data[..received]) {
         Ok(reply) => Ok(Answer { reply, attached }),
         Err(_) => Err(Failure::Errno(Errno(libc::EPROTO))),
     }
