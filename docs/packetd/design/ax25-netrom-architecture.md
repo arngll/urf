@@ -2688,17 +2688,19 @@ leaves its channel held in the same way.
 
 A packet on a channel with no call, pairing or clear means the
 neighbor holds a call this node does not.  It is answered as X.25
-answers one on an unassigned logical channel, with CLEAR REQUEST,
-local procedure error, diagnostic 36, and the channel is held for the
-confirmation like any other this node clears.  On a link not yet
+answers a packet on a channel in the ready state (table C.3, state
+p1): a CLEAR REQUEST is confirmed, and anything else but a CALL
+REQUEST, a CLEAR CONFIRMATION included, is answered with CLEAR
+REQUEST, local procedure error, diagnostic 20, the channel held for
+the confirmation like any other this node clears.  On a link not yet
 restarted the answer is the RESTART REQUEST, which clears every such
-call at once.  A CLEAR CONFIRMATION there needs no answer, and a
-CLEAR REQUEST is given none, though X.25 would confirm it: a Linux
-neighbor that does not route, before mod-orphan's 7d6fb7e, answers any
-packet on a channel it does not know with a CLEAR REQUEST, a
-confirmation included, and the two would go on for as long as the
-link lasted.  The neighbor that did have a call to clear frees the
-channel when its T3 runs out.
+call at once.  A Linux neighbor that does not route, before
+mod-orphan's 7d6fb7e, answers any packet on a channel it does not know
+with a CLEAR REQUEST, a confirmation included; a clear this node holds
+a channel for is confirmed once and the next dropped, so that exchange
+ends, but the confirmation of a CLEAR REQUEST on a free channel is
+answered with a clear that is confirmed again, for as long as such a
+neighbor answers (urf-ln5.24.18).
 
 A transit has no timer of its own, as Linux has none: the ends' timers and the links and restarts
 bound it, a held channel included.  What a far end's clear means

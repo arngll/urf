@@ -187,7 +187,7 @@ reproduced here.
 | R6 | ROSE neither confirms nor sends INTERRUPT packets | X.25 4.3.7 | packetd confirms and delivers them, sends a client's one at a time, forwards switched ones, and with `nointerrupts` on a neighbor sends none through it |
 | R7 | IP over the `rose0` device cannot work | its own purpose | ipgated carries IP over ROSE by RFC 1356 |
 | R8 | `SIOCRSGFACILITIES` is defined and not implemented | its own header | lsockemud does not answer it either |
-| R9 | ROSE does not answer a CLEAR REQUEST or a CLEAR CONFIRMATION on a channel that has no call | X.25 table C.3 | packetd drops them too today; confirming and clearing as X.25 says is urf-ln5.24.7 |
+| R9 | ROSE does not answer a CLEAR REQUEST or a CLEAR CONFIRMATION on a channel that has no call | X.25 table C.3 | packetd confirms the CLEAR REQUEST and clears the CLEAR CONFIRMATION with diagnostic 20 |
 | R10 | A CALL REQUEST on a channel that has a call replaces the call | X.25 table C.3 | packetd does the same today; clearing with diagnostic 23 is urf-ln5.24.8 |
 | R11 | A ROSE reset never says why | X.25 table C.4 | packetd sends the same today; diagnostics 1 and 2 are urf-ln5.24.9 |
 | R12 | ROSE ignores a packet whose type it does not know, and never sends a DIAGNOSTIC packet | X.25 tables C.1, C.3, C.4 | packetd drops such packets too today; answering them is urf-ln5.24.10 |
@@ -626,11 +626,13 @@ gets no CLEAR CONFIRMATION, so it holds the channel in the clearing
 state until its timer runs out, 180 seconds with the usual T3.  A
 channel held this way cannot take a new call.
 
-**packetd.**  packetd drops both clears on a channel with no call, as
-Linux does, for every neighbor.  Confirming the CLEAR REQUEST and
-clearing the stray confirmation with diagnostic 20 is urf-ln5.24.7.  It
-needs no option: against a Linux neighbor the only cost is that the
-clear packetd sends for a stray confirmation is itself never confirmed.
+**packetd.**  On a channel with no call packetd follows table C.3,
+state p1, for every neighbor.  It confirms a CLEAR REQUEST, and answers
+a CLEAR CONFIRMATION, or any other packet but a CALL REQUEST, with a
+CLEAR REQUEST whose cause is local procedure error and whose diagnostic
+is 20, holding the channel until that clear is confirmed.  There is no
+option: against a Linux neighbor the only cost is that the clear
+packetd sends for a stray confirmation is itself never confirmed.
 
 **To reproduce.**  Send a CLEAR REQUEST to a Linux node on a channel
 that has no call.  Nothing comes back.  The test

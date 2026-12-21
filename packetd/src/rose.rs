@@ -72,7 +72,7 @@ const LINK_HIGH_WATER: usize = 64;
 /// requests are left waiting.
 const CALL_QUEUE: usize = 8;
 
-const UNASSIGNED_CHANNEL: u8 = 36;
+const INVALID_FOR_STATE_P1: u8 = 20;
 
 const LONGEST_PACLEN: NonZeroUsize = NonZeroUsize::new(LARGEST_PACKET as usize).unwrap();
 
@@ -909,27 +909,33 @@ impl Rose {
         self.send_on(key.0, confirmation(key.1));
     }
 
-    /// A packet on a channel free of calls and clears: a call request
-    /// places one, a clear is dropped (Linux drops it too:
-    /// rose_unknown_lci), and the rest is cleared as unassigned.
     fn for_free_channel(&mut self, key: CallKey, packet: Packet) {
         match packet.body {
             PacketBody::CallRequest { dest, src, facilities } => {
                 self.on_call_request(key, dest, src, facilities)
             }
-            body @ (PacketBody::ClearRequest { .. } | PacketBody::ClearConfirmation) => {
-                debug!(neighbor = %key.0.id, lci = %key.1, ?body, "ROSE: a clear for no call; dropped")
+            PacketBody::ClearRequest { .. } => {
+                debug!(neighbor = %key.0.id, lci = %key.1, "ROSE: a clear for no call; confirmed");
+                self.confirm_on_free_channel(key);
             }
             body => {
                 debug!(neighbor = %key.0.id, lci = %key.1, ?body, "ROSE: packet for no call");
-                self.clear_unassigned(key);
+                self.clear_invalid_for_state_p1(key);
             }
         }
     }
 
-    fn clear_unassigned(&mut self, key: CallKey) {
+    fn confirm_on_free_channel(&mut self, key: CallKey) {
         if self.links.own(key.0).is_some_and(Neighbor::is_restarted) {
-            self.send_on(key.0, clear(key.1, Cause::LocalProcedure, UNASSIGNED_CHANNEL));
+            self.send_on(key.0, confirmation(key.1));
+        } else {
+            self.restart(key.0);
+        }
+    }
+
+    fn clear_invalid_for_state_p1(&mut self, key: CallKey) {
+        if self.links.own(key.0).is_some_and(Neighbor::is_restarted) {
+            self.send_on(key.0, clear(key.1, Cause::LocalProcedure, INVALID_FOR_STATE_P1));
             self.held.insert(key, Held::Clearing);
         } else {
             self.restart(key.0);
