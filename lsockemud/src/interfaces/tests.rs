@@ -5,7 +5,7 @@ use urf::types::station::testing::id;
 use urf::types::{port, rose};
 
 use super::*;
-use crate::config::{Address, Link};
+use crate::config::{Address, Config, Link};
 use crate::linux::{Ifreq, Ioctl, State};
 use crate::socket::Privilege;
 use crate::testing::interfaces;
@@ -221,4 +221,22 @@ fn a_negative_mtu_is_einval_and_changes_nothing() {
     assert_eq!(mtus.set(nr0, &mtu_of(b"nr0", -1), Privilege::Privileged), Err(Errno::INVAL));
     assert_eq!(mtus.set(nr0, &mtu_of(b"nr0", i32::MIN), Privilege::Privileged), Err(Errno::INVAL));
     assert_eq!(mtus.of(nr0), 236);
+}
+
+#[test]
+fn an_interface_named_as_one_of_the_kernels_is_shadowed() {
+    let config = Config::parse(
+        r#"daemon { address unix "/run/packetd/sessions.sock"; }
+interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
+interface "lo" { netrom { id "KZ2X-3"; alias "KZLO"; }; }
+"#,
+    )
+    .unwrap();
+    let interfaces = Interfaces::new(config.interfaces);
+    assert_eq!(names(interfaces.shadowed().unwrap()), Some(("lo", 0x4158_0001)));
+}
+
+#[test]
+fn interfaces_the_kernel_has_none_of_are_not_shadowed() {
+    assert_eq!(names(interfaces().shadowed().unwrap()), None);
 }
