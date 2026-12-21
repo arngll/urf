@@ -787,9 +787,12 @@ station { id "N7LEM" }
     assert_eq!(mail.forward_remotes[0].id.to_string(), "W1AW");
     assert_eq!(mail.forward_remotes[0].to_calls, vec!["N7LEM", "VK2DOT"]);
     assert_eq!(mail.forward_remotes[0].fwd_interval, Some(Duration::from_secs(1800)));
-    assert_eq!(mail.forward_remotes[0].rev_fwd_interval, None);
+    assert_eq!(mail.forward_remotes[0].reverse, None);
     assert_eq!(mail.forward_remotes[0].con_timeout, Duration::from_secs(120));
-    assert!(mail.forward_remotes[0].allow_b1);
+    assert_eq!(
+        mail.forward_remotes[0].forwarding,
+        config::Forwarding::Fbb { allow_b1: true, allow_b2: false }
+    );
 }
 
 #[test]
@@ -1364,12 +1367,14 @@ services {
             id "W1AW"
             fwd_interval 0
             rev_fwd_interval "45m"
+            reverse_flag #true
             con_timeout "90s"
         }
         forward_remote {
             id "VK2DOT"
             fwd_interval "2h"
             rev_fwd_interval 0
+            reverse_flag #true
         }
     }
 }
@@ -1377,10 +1382,30 @@ services {
     );
     let partners = &sc.mail().unwrap().forward_remotes;
     assert_eq!(partners[0].fwd_interval, None);
-    assert_eq!(partners[0].rev_fwd_interval, Some(Duration::from_secs(45 * 60)));
+    assert_eq!(
+        partners[0].reverse,
+        Some(config::ReverseForwarding { interval: Some(Duration::from_secs(45 * 60)) })
+    );
     assert_eq!(partners[0].con_timeout, Duration::from_secs(90));
     assert_eq!(partners[1].fwd_interval, Some(Duration::from_secs(2 * 3600)));
-    assert_eq!(partners[1].rev_fwd_interval, None);
+    assert_eq!(partners[1].reverse, Some(config::ReverseForwarding { interval: None }));
+}
+
+#[test]
+fn a_partner_without_reverse_flag_is_not_called_in_reverse_whatever_its_rev_fwd_interval() {
+    let sc = accept(
+        r#"
+services {
+    bbs {
+        forward_remote {
+            id "W1AW"
+            rev_fwd_interval "45m"
+        }
+    }
+}
+"#,
+    );
+    assert_eq!(sc.mail().unwrap().forward_remotes[0].reverse, None);
 }
 
 #[test]
@@ -1592,7 +1617,15 @@ fn a_partner_that_takes_no_blocks_is_forwarded_mbl_style() {
             .unwrap();
         parse_station_config(&doc).map(|cfg| cfg.mail().unwrap().forward_remotes[0].forwarding)
     };
-    assert_eq!(partner("").unwrap(), config::Forwarding::Fbb, "FBB unless told otherwise");
+    assert_eq!(
+        partner("").unwrap(),
+        config::Forwarding::Fbb { allow_b1: false, allow_b2: false },
+        "FBB unless told otherwise"
+    );
+    assert_eq!(
+        partner("  allow_b2 #true").unwrap(),
+        config::Forwarding::Fbb { allow_b1: false, allow_b2: true }
+    );
     assert_eq!(partner("  mbl").unwrap(), config::Forwarding::Mbl { ctrl_z: false });
     assert_eq!(partner("  mbl ctrl_z=#true").unwrap(), config::Forwarding::Mbl { ctrl_z: true });
     assert_eq!(
