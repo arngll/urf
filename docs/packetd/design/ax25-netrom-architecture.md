@@ -2554,8 +2554,11 @@ cause local procedure error and diagnostic 39 and is not delivered
 neighbor's port table by `Rose::params_through` when the call is placed,
 taken or sent on to the next alternative), a DATA packet of any length
 is taken.  The pieces of one marked M are put back together, up to the
-largest packet, 32,639 bytes.  A call this node only switches is not
-held to a packet size: the switch forwards what it is given.
+largest packet, 32,639 bytes.  A call this node only switches is held
+to the `rose` block's paclen in the same way, with the same option for
+the neighbor the packet came from (`Rose::too_long_to_switch`): a
+longer DATA packet resets both halves of the call, as described with
+the switch below.
 
 A DATA packet can be no longer than the link to the neighbor carries,
 and its data three bytes less than that.  On a link that segments, its
@@ -2571,8 +2574,8 @@ accepted with a paclen longer than that, it reports that as its largest
 packet, so a longer write is refused as too long, and its paclen is
 brought down to it; with a paclen no longer, it reports the largest
 packet, and cuts what is longer at paclen.  A paclen set later goes no
-higher than what the link carries.  A call switched through passes its
-packets on as they came.
+higher than what the link carries.  A call switched through passes on
+the packets it takes as they came.
 
 The session's goodbye is `goodbye`, not `clear`, and it waits: the
 CLEAR REQUEST goes when the far end has acknowledged everything the
@@ -2683,7 +2686,29 @@ it is re-encoded with the other side's channel and handed to that
 neighbor's restart machine, so it waits as any packet does until the
 link is restarted.  INTERRUPT and INTERRUPT CONFIRMATION cross so,
 whatever options either neighbor has, and are left to the stations
-at the ends.  A CLEAR CONFIRMATION crossing ends the pairing;
+at the ends.
+
+A reset that one end asks for crosses the pairing, and so does its
+confirmation.  The switch also resets a call itself, once it has been
+accepted and while no clear is out on either half, when a packet on it
+is one X.25 has a node reset a call for: a DATA packet longer than the
+paclen in force, one with the D bit, or a packet of an unknown type or
+without one (`Rose::reset_switched`).  It sends RESET REQUEST on both
+halves with the same diagnostic.  The cause is local procedure error
+toward the neighbor that sent the packet and remote procedure error
+toward the other, except that the D bit gives incompatible destination
+on both.  Each half is then marked as resetting (`Transit::resetting`)
+until its neighbor sends RESET CONFIRMATION, or a RESET REQUEST that
+crossed this node's and counts as one, and neither is forwarded.  While
+either half is resetting, DATA, RR, RNR, REJ and the two interrupt
+packets from both neighbors are discarded, because P(S) starts again
+from 0 on both halves together.  A RESET REQUEST from the half that has
+finished is confirmed by the switch, since the other half is being
+reset already.  A clear crosses as at any other time.  The switch runs
+no timer on its own reset: a neighbor that never confirms it leaves
+the call passing nothing until an end clears it or a link goes.
+
+A CLEAR CONFIRMATION crossing ends the pairing;
 a CALL REQUEST on a paired channel that is the very call switched
 there is a loop, refused not obtainable with the pairing kept, as
 Linux checks `rose_same_call` first, so that a later copy is caught
@@ -2748,11 +2773,10 @@ unknown type, or with no type, that names a channel is given to the
 call there (`Call::on_unreadable`), clears a call not yet accepted, a
 switched call not yet accepted (both halves, as for a CALL REQUEST on
 it) or a free channel with diagnostic 33 or 38, and is dropped on a
-channel being cleared; on a switched call that has been accepted it is
-dropped too, since resetting both halves needs a reset the switch
-holds itself (urf-ln5.24.16).  A DATA packet with the D bit resets a
-call in Data Transfer (above) and is cleared on a free channel as any
-DATA packet is.  A DIAGNOSTIC packet from a neighbor is logged with
+channel being cleared; on a switched call that has been accepted it
+resets both halves.  A DATA packet with the D bit resets a call in Data
+Transfer (above) and an accepted switched call, and is cleared on a
+free channel as any DATA packet is.  A DIAGNOSTIC packet from a neighbor is logged with
 its code and explanation, and not answered.
 
 A packet on a channel with no call, pairing or clear means the
@@ -3377,7 +3401,8 @@ one, `--to-call` naming the callsign called there.
 `t1`, `t2`, `t3`, `hold-back`, `idle` (0 for none) and `window` (1 to
 7), Linux's defaults when unset; `paclen`, the paclen of a call whose
 client sets none, placed, answered or made for a user through the
-switch (1 to 32,639, 253 when unset; a node whose neighbors are Linux
+switch, and the longest DATA packet a switched call passes on (1 to
+32,639, 253 when unset; a node whose neighbors are Linux
 nodes sets it as long as the messages its calls carry, so each goes as
 one packet); `max-calls`, the calls a neighbor's
 link holds (1 to 4095, 4095 when unset); and `out-of-order`, how long

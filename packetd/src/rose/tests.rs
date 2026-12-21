@@ -3369,6 +3369,32 @@ fn a_data_packet_with_the_d_bit_on_an_accepted_switched_call_resets_both_halves_
 }
 
 #[test]
+fn a_long_data_packet_on_a_switched_call_not_yet_accepted_does_not_reset_it() {
+    let (mut rose, l, r) = switching_between_with(&[]);
+    l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
+    let _ = r.heard();
+    let long = on(lci(7), data_of(0, false, counted(254)));
+    l.sends(&mut rose, &long);
+    assert_eq!(l.heard_octets(), Vec::<Vec<u8>>::new());
+    assert_eq!(r.heard(), vec![switched(&long, lci(1))]);
+}
+
+#[test]
+fn a_reset_from_a_half_that_is_being_cleared_during_the_switchs_reset_is_not_confirmed() {
+    let (mut rose, l, r) = reset_both_ways_for_254_octets_from_l();
+    r.sends(&mut rose, &on(lci(1), PacketBody::ResetConfirmation));
+    let clear = clear_request(Cause::DteOriginated);
+    l.sends(&mut rose, &on(lci(7), clear.clone()));
+    assert_eq!(r.heard(), vec![on(lci(1), clear)]);
+    let reset = PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 };
+    r.sends(&mut rose, &on(lci(1), reset));
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+    assert_eq!(l.heard_octets(), Vec::<Vec<u8>>::new());
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x17]]);
+}
+
+#[test]
 fn a_reset_one_half_sends_still_crosses_a_switched_call_the_switch_is_not_resetting() {
     let (mut rose, l, r) = switched_and_accepted(&[]);
     let reset = PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 };

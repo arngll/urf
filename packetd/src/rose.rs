@@ -45,7 +45,9 @@ use protocol::rose::route::Routes;
 use protocol::rose::state::{self, Call, Closed, Indication, Unreadable};
 use tracing::{debug, info, warn};
 use urf::codec::rose::facility::{Facilities, Failed, Party};
-use urf::codec::rose::packet::{Cause, DATA_HEADER, Error, Lci, Packet, PacketBody, Refused};
+use urf::codec::rose::packet::{
+    Cause, DATA_HEADER, Error, Lci, Packet, PacketBody, Refused, ResetCause,
+};
 use urf::types::rose::Address;
 use urf::types::station;
 use urf::wire::Settings;
@@ -223,10 +225,43 @@ struct Transit {
     /// On the side toward the neighbor a call was sent on to, until
     /// it accepts: what to ask the next alternative should it refuse.
     attempt: Option<Attempt>,
+    resetting: bool,
     calling_address: Address,
     calling_call: station::Id,
     called_call: station::Id,
     rand: Option<u16>,
+}
+
+impl Transit {
+    fn passes_data(&self) -> bool {
+        self.attempt.is_none() && !self.clearing.out() && !self.resetting
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SwitchedReset {
+    here: ResetCause,
+    there: ResetCause,
+    diagnostic: u8,
+}
+
+impl SwitchedReset {
+    fn for_error(diagnostic: u8) -> Self {
+        Self { here: ResetCause::LocalProcedure, there: ResetCause::RemoteProcedure, diagnostic }
+    }
+
+    fn for_unreadable(unreadable: Unreadable) -> Self {
+        match unreadable {
+            Unreadable::DeliveryConfirmation => Self {
+                here: ResetCause::IncompatibleDestination,
+                there: ResetCause::IncompatibleDestination,
+                diagnostic: unreadable.diagnostic(),
+            },
+            Unreadable::Unidentifiable | Unreadable::NoType => {
+                Self::for_error(unreadable.diagnostic())
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -634,12 +669,24 @@ impl Rose {
         };
         let accepted = transit.attempt.is_none()
             && self.transits.get(&transit.other).is_some_and(|other| other.attempt.is_none());
-        if transit.clearing.out() || accepted || unreadable == Unreadable::DeliveryConfirmation {
+        if self.switches_data(key) {
+            self.reset_switched(key, SwitchedReset::for_unreadable(unreadable));
+        } else if transit.clearing.out()
+            || accepted
+            || unreadable == Unreadable::DeliveryConfirmation
+        {
             debug!(neighbor = %key.0.id, lci = %key.1, ?unreadable,
                 "ROSE: a packet on a switched channel that cannot be read; dropped");
-            return;
+        } else {
+            self.clear_switched_for(key, unreadable.diagnostic());
         }
-        self.clear_switched_for(key, unreadable.diagnostic());
+    }
+
+    fn switches_data(&self, key: CallKey) -> bool {
+        let Some(transit) = self.transits.get(&key) else {
+            return false;
+        };
+        transit.passes_data() && self.transits.get(&transit.other).is_some_and(Transit::passes_data)
     }
 
     /// The neighbor a packet came from, whose link is adopted the
@@ -725,7 +772,66 @@ impl Rose {
                 self.refusal_confirmed(key);
                 true
             }
+            _ => self.taken_by_switched_reset(key, body),
+        }
+    }
+
+    fn taken_by_switched_reset(&mut self, key: CallKey, body: &PacketBody) -> bool {
+        match body {
+            PacketBody::Data { data, .. }
+                if self.switches_data(key) && self.too_long_to_switch(key.0, data.len()) =>
+            {
+                self.reset_switched(key, SwitchedReset::for_error(PACKET_TOO_LONG));
+                true
+            }
+            _ => self.held_by_switched_reset(key, body),
+        }
+    }
+
+    fn held_by_switched_reset(&mut self, key: CallKey, body: &PacketBody) -> bool {
+        let Some(transit) = self.transits.get(&key) else {
+            return false;
+        };
+        let (here, clearing) = (transit.resetting, transit.clearing.out());
+        let there = self.transits.get(&transit.other).is_some_and(|other| other.resetting);
+        match body {
+            PacketBody::ResetConfirmation | PacketBody::ResetRequest { .. } if here => {
+                self.transits.entry(key).and_modify(|transit| transit.resetting = false);
+                true
+            }
+            PacketBody::ResetRequest { .. } if there && clearing => true,
+            PacketBody::ResetRequest { .. } if there => {
+                self.send_on(key.0, Packet { lci: key.1, body: PacketBody::ResetConfirmation });
+                true
+            }
+            PacketBody::Data { .. }
+            | PacketBody::Rr { .. }
+            | PacketBody::Rnr { .. }
+            | PacketBody::Rej { .. }
+            | PacketBody::Interrupt { .. }
+            | PacketBody::InterruptConfirmation => here || there,
             _ => false,
+        }
+    }
+
+    fn too_long_to_switch(&self, from: Via<port::Num>, length: usize) -> bool {
+        let long_data_packets = self
+            .switch
+            .mac(from.port)
+            .is_some_and(|mac| mac.neighbor_has(from.id, Workaround::LongDataPackets));
+        length > self.params.paclen.get() && !long_data_packets
+    }
+
+    fn reset_switched(&mut self, key: CallKey, reset: SwitchedReset) {
+        let Some(other) = self.transits.get(&key).map(|transit| transit.other) else {
+            return;
+        };
+        info!(neighbor = %key.0.id, lci = %key.1, diagnostic = reset.diagnostic,
+            "ROSE: a switched call reset both ways");
+        for (side, cause) in [(key, reset.here), (other, reset.there)] {
+            self.transits.entry(side).and_modify(|transit| transit.resetting = true);
+            let body = PacketBody::ResetRequest { cause, diagnostic: reset.diagnostic };
+            self.send_on(side.0, Packet { lci: side.1, body });
         }
     }
 
@@ -1265,6 +1371,7 @@ impl Rose {
             other: there,
             clearing: Clearing::No,
             attempt: None,
+            resetting: false,
             calling_address: src,
             calling_call: facilities.calling.call,
             called_call: facilities.called.call,
