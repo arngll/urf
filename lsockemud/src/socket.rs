@@ -23,6 +23,8 @@ pub(crate) mod ax25;
 mod handle;
 pub(crate) mod netrom;
 pub(crate) mod packet;
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) mod rose;
 mod seqpacket;
 mod table;
 

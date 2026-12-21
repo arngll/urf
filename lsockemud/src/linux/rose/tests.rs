@@ -189,6 +189,12 @@ fn a_peer_is_its_station_and_the_path_the_call_came_by() {
 }
 
 #[test]
+fn a_sockets_own_name_is_its_station_with_no_digipeaters() {
+    let station = Station { address: rose("3100123456"), ax25: id("KZ2X-1") };
+    assert_eq!(Sockaddr::name(station), sockaddr("3100123456", call("KZ2X-1"), &[]));
+}
+
+#[test]
 fn a_sockaddr_names_its_station_when_its_callsign_is_one() {
     let named = sockaddr("3100123456", call("KZ2X-1"), &[call("G4KLX")]);
     let station = Station { address: rose("3100123456"), ax25: id("KZ2X-1") };
