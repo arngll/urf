@@ -65,7 +65,7 @@ export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(twgpu) | binary_id(twmodem::psk_clean)'
 needs_linbpq='binary_id(packetd::linbpq) | binary_id(packetd::digipeat) | binary_id(stationd::linbpq) | binary_id(ipgated::linbpq)'
 needs_jnos2='binary_id(packetd::jnos2) | binary_id(stationd::jnos2) | binary_id(ipgated::jnos2)'
-needs_libax25='binary_id(lsockemud::libax25)'
+needs_libax25='binary_id(lsockemud::libax25) | binary_id(lsockemud::answer)'
 needs_ax25apps='binary_id(lsockemud::call) | binary_id(lsockemud::listen)'
 
 usage() {

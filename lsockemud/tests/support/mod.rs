@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
+use bytes::Bytes;
 use testkit::packetd::{Bins, Ether, Packetd, Station};
 use testkit::process::{ChildGuard, env_path, spawn_with};
 use testkit::{LogDir, log_dir, socket_at, write_file};
@@ -13,8 +14,8 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 use urf::dial;
-use urf::packet::{Arrival, Endpoint, Handle, Received};
-use urf::types::station;
+use urf::packet::{Arrival, Circuit, Closed, Endpoint, Handle, Received};
+use urf::types::{port, station};
 use urf::wire::calls::{Ax25, Bind};
 use urf::wire::{Settings, ax25};
 
@@ -75,6 +76,99 @@ impl Lsockemud {
 pub fn librax25() -> PathBuf {
     let target_tmpdir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     urf::test_util::cargo::build(target_tmpdir, &["--package", "librax25", "--lib"])
+}
+
+pub fn compiled(
+    dir: &Path,
+    program: &str,
+    include: &[PathBuf],
+    libraries: &[(PathBuf, &str)],
+) -> PathBuf {
+    let executable = dir.join(program);
+    let mut cc = std::process::Command::new("cc");
+    cc.args(["-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror"]);
+    for directory in include {
+        cc.arg("-I").arg(directory);
+    }
+    cc.arg("-o").arg(&executable);
+    cc.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/c/{program}.c")));
+    for (directory, library) in libraries {
+        cc.arg("-L").arg(directory).arg(format!("-Wl,-rpath,{}", directory.display()));
+        cc.arg(format!("-l{library}"));
+    }
+    let output = cc.output().expect("cc runs");
+    assert!(output.status.success(), "cc {program}.c: {}", String::from_utf8_lossy(&output.stderr));
+    executable
+}
+
+async fn client(sessions: &str) -> Handle {
+    let channel = dial::dial(&sessions.parse().unwrap()).await.unwrap();
+    Handle::register(channel).await.unwrap()
+}
+
+fn name(callsign: &str) -> ax25::Name {
+    ax25::Name::new(station::Id::try_from(callsign).unwrap().into(), vec![])
+}
+
+fn dial(to: &str) -> ax25::Dial {
+    ax25::Dial {
+        destination: station::Id::try_from(to).unwrap(),
+        ssid: None,
+        via: ax25::Path::DIRECT,
+        port: Some(port::Name::parse("vhf").unwrap()),
+        mode: None,
+        options: Settings::default(),
+    }
+}
+
+pub struct Caller {
+    _client: Handle,
+    circuit: Circuit<Ax25>,
+}
+
+impl Caller {
+    pub async fn call(far: &Packetd, from: &str, to: &str) -> Self {
+        let client = client(&far.sessions.url()).await;
+        let circuit = timeout(PATIENCE, client.call::<Ax25>(name(from), dial(to)))
+            .await
+            .expect("the call is answered in time")
+            .unwrap_or_else(|why| panic!("{from} calls {to}: {why}"));
+        Self { _client: client, circuit }
+    }
+
+    pub fn called(&self) -> station::Id {
+        self.circuit.established().remote
+    }
+
+    pub async fn send(&self, text: &'static [u8]) {
+        self.circuit.send(Bytes::from_static(text)).await.unwrap();
+    }
+
+    pub async fn heard(&mut self) -> Bytes {
+        self.next().await.unwrap_or_else(|closed| panic!("the circuit closed: {closed}"))
+    }
+
+    pub async fn closed(mut self) -> Vec<u8> {
+        let mut heard = Vec::new();
+        while let Ok(data) = self.next().await {
+            heard.extend_from_slice(&data);
+        }
+        heard
+    }
+
+    async fn next(&mut self) -> Result<Bytes, Closed<Ax25>> {
+        loop {
+            match timeout(PATIENCE, self.circuit.recv()).await.expect("the far end sends or closes")
+            {
+                Received::Packet(data) => return Ok(data),
+                Received::Closed(closed) => return Err(closed),
+                Received::Qualified(_)
+                | Received::Reset(_)
+                | Received::Lost(_)
+                | Received::Dropped(_) => {}
+            }
+        }
+    }
 }
 
 pub struct Conversation {
@@ -139,11 +233,9 @@ pub async fn converse(near: &Lsockemud, far: &Packetd) -> Conversation {
 
 impl Echo {
     async fn bind(sessions: &str, callsign: &str) -> Self {
-        let channel = dial::dial(&sessions.parse().unwrap()).await.unwrap();
-        let client = Handle::register(channel).await.unwrap();
-        let name = ax25::Name::new(station::Id::try_from(callsign).unwrap().into(), vec![]);
-        let endpoint =
-            client.bind::<Ax25>(Bind { name, backlog: None, answer_time: None }).await.unwrap();
+        let client = client(sessions).await;
+        let bind = Bind { name: name(callsign), backlog: None, answer_time: None };
+        let endpoint = client.bind::<Ax25>(bind).await.unwrap();
         Self { _client: client, endpoint }
     }
 

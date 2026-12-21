@@ -958,8 +958,9 @@ ours, linked with that `libax25` and with librax25, lists the ports
 those whose interface lsockemud serves and whose port the live packetd
 has, and no others.  `call` connects through lsockemud and packetd to
 another station, over AX.25, NET/ROM and ROSE, and exchanges text with
-it; `listen` shows the frames of that exchange; and a program that
-listens answers a call placed by the other station.
+it; `listen` shows the frames of that exchange; and a program of ours
+that listens answers a call placed by the other station through its
+own packetd, and prints the caller's address that `accept` gave it.
 
 ## Order of work
 
