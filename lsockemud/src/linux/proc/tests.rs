@@ -20,12 +20,12 @@ use crate::linux::netrom::CircuitState;
 
 const SERVED: [(&str, File); 7] = [
     ("/proc/net/dev", File::Dev),
-    ("/proc/net/ax25", File::Ax25),
-    ("/proc/net/ax25_route", File::Ax25Routes),
-    ("/proc/net/ax25_calls", File::Ax25Calls),
-    ("/proc/net/nr", File::Netrom),
-    ("/proc/net/nr_nodes", File::NetromNodes),
-    ("/proc/net/nr_neigh", File::NetromNeighbors),
+    ("/proc/net/ax25", File::Ax25(Ax25::Sockets)),
+    ("/proc/net/ax25_route", File::Ax25(Ax25::Routes)),
+    ("/proc/net/ax25_calls", File::Ax25(Ax25::Calls)),
+    ("/proc/net/nr", File::Netrom(Netrom::Sockets)),
+    ("/proc/net/nr_nodes", File::Netrom(Netrom::Nodes)),
+    ("/proc/net/nr_neigh", File::Netrom(Netrom::Neighbors)),
 ];
 
 const NODES: &str = "callsign  mnemonic w n qual obs neigh qual obs neigh qual obs neigh\n";
@@ -99,12 +99,12 @@ fn device(port: &port::Name) -> Option<&'static str> {
 #[test]
 fn the_files_served_are_read_from_their_paths_and_no_other() {
     assert_eq!(File::read(b"/proc/net/dev"), Some(File::Dev));
-    assert_eq!(File::read(b"/proc/net/ax25"), Some(File::Ax25));
-    assert_eq!(File::read(b"/proc/net/ax25_route"), Some(File::Ax25Routes));
-    assert_eq!(File::read(b"/proc/net/ax25_calls"), Some(File::Ax25Calls));
-    assert_eq!(File::read(b"/proc/net/nr"), Some(File::Netrom));
-    assert_eq!(File::read(b"/proc/net/nr_nodes"), Some(File::NetromNodes));
-    assert_eq!(File::read(b"/proc/net/nr_neigh"), Some(File::NetromNeighbors));
+    assert_eq!(File::read(b"/proc/net/ax25"), Some(File::Ax25(Ax25::Sockets)));
+    assert_eq!(File::read(b"/proc/net/ax25_route"), Some(File::Ax25(Ax25::Routes)));
+    assert_eq!(File::read(b"/proc/net/ax25_calls"), Some(File::Ax25(Ax25::Calls)));
+    assert_eq!(File::read(b"/proc/net/nr"), Some(File::Netrom(Netrom::Sockets)));
+    assert_eq!(File::read(b"/proc/net/nr_nodes"), Some(File::Netrom(Netrom::Nodes)));
+    assert_eq!(File::read(b"/proc/net/nr_neigh"), Some(File::Netrom(Netrom::Neighbors)));
     for path in [
         &b"/proc/net/rose_nodes"[..],
         b"/proc/net/rose",
@@ -122,12 +122,12 @@ fn the_files_served_are_read_from_their_paths_and_no_other() {
 fn each_file_is_named_as_the_kernel_named_it() {
     let files = [
         File::Dev,
-        File::Ax25,
-        File::Ax25Routes,
-        File::Ax25Calls,
-        File::Netrom,
-        File::NetromNodes,
-        File::NetromNeighbors,
+        File::Ax25(Ax25::Sockets),
+        File::Ax25(Ax25::Routes),
+        File::Ax25(Ax25::Calls),
+        File::Netrom(Netrom::Sockets),
+        File::Netrom(Netrom::Nodes),
+        File::Netrom(Netrom::Neighbors),
     ];
     let names = files.map(File::name);
     assert_eq!(names, ["dev", "ax25", "ax25_route", "ax25_calls", "nr", "nr_nodes", "nr_neigh"]);
