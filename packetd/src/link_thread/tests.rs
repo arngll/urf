@@ -4242,3 +4242,48 @@ fn a_link_whose_peers_xid_was_answered_puts_segments_back_together() {
     let packet: Bytes = (0..700u32).map(|n| (n % 251) as u8).collect();
     assert_eq!(tapped(&rose_rx), vec![packet]);
 }
+
+fn redialed_with_xid(modulus: Modulus) -> Peer {
+    let kind = match modulus {
+        Modulus::Mod8 => Unnumbered::Sabm,
+        Modulus::Mod128 => Unnumbered::Sabme,
+    };
+    let call = Frame::command_u(id("NJ7P"), id("N7LEM"), kind, Poll::Poll);
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) =
+        test_link_thread_speaking(params_compressing(false));
+    let (attachment, mut session) = session::attach();
+    lt.attach(attachment);
+    deliver(&mut lt, &frame_tx, &call);
+    let before = peer_i_frames(&[(Pid::NoLayer3, Bytes::from_static(b"x"))], 0, modulus);
+    deliver(&mut lt, &frame_tx, &before[0]);
+    let effective = session::Effective { modulus, ..v20() };
+    assert_eq!(rest(&mut session), vec![up_with(effective), data_x()]);
+
+    deliver(&mut lt, &frame_tx, &xid_offering(&v22_xid(false)));
+    deliver(
+        &mut lt,
+        &frame_tx,
+        &Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabme, Poll::Poll),
+    );
+    assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
+    while port_rx.try_recv().is_ok() {}
+    Peer { lt, frame_tx, port_rx, session, ns: 0 }
+}
+
+#[test]
+fn a_segmented_message_from_a_peer_that_redialed_with_xid_on_a_link_still_up_arrives_whole() {
+    for modulus in [Modulus::Mod8, Modulus::Mod128] {
+        let mut peer = redialed_with_xid(modulus);
+        let (data, pieces) = segments_of(b'z');
+        assert_eq!(peer.sends(&pieces), vec![Received::Data { pid: Pid::NoLayer3, data }]);
+    }
+}
+
+#[test]
+fn a_message_to_a_peer_that_redialed_with_xid_on_a_link_still_up_goes_out_in_segments() {
+    let mut peer = redialed_with_xid(Modulus::Mod128);
+    let (data, pieces) = segments_of(b'z');
+    peer.session.send(Pid::NoLayer3, data).unwrap();
+    peer.lt.process_requests();
+    assert_eq!(i_frames(&peer.port_rx, Modulus::Mod128), pieces);
+}
