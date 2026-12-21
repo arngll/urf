@@ -15,7 +15,7 @@ use urf::wire::{Conflict, Settings};
 
 use crate::config::{self, Address};
 use crate::interfaces::Interfaces;
-use crate::linux::proc::RoseSocket;
+use crate::linux::proc::{NeighborNumbers, RoseSocket};
 use crate::linux::rose::{
     self, Circuit, CircuitState, Defer, Ioctl, Qbitincl, SOL_ROSE, Sockaddr, Sockopt, SockoptName,
     cause_struct, l2call,
@@ -33,6 +33,7 @@ const MOST_DIGIPEATERS: usize = 6;
 const QUALIFIED: u8 = 1;
 const DATA: u8 = 0;
 const NO_CIRCUIT: u32 = 0;
+const NO_NEIGHBOR: usize = 0;
 const NOTHING_UNSENT: u32 = 0;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -237,6 +238,7 @@ impl socket::State for Seqpacket {
         _: Cookie,
         status: Option<&CircuitStatus<Rose>>,
         interfaces: &Interfaces,
+        neighbors: &NeighborNumbers,
     ) -> Option<String> {
         let Link::Bound(bound) = &self.link else { return None };
         let interface = interfaces.by_address(Address::Rose(bound.sockaddr.address()));
@@ -246,6 +248,12 @@ impl socket::State for Seqpacket {
             source: &bound.sockaddr,
             device: interface.map(|interface| interface.name.as_str()),
             lci: status.map_or(NO_CIRCUIT, |status| status.established.lci),
+            neighbor: status
+                .and_then(|status| {
+                    let through = &status.established.through;
+                    neighbors.of(&through.link.port, through.neighbor)
+                })
+                .unwrap_or(NO_NEIGHBOR),
             state: bound.circuit_state(),
             t1: option(SockoptName::T1),
             t2: option(SockoptName::T2),

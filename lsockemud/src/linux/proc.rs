@@ -7,6 +7,7 @@ use std::fmt::Write;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Destination, Word};
 use urf::types::{port, station};
+use urf::wire::rose::Route;
 use urf::wire::station::{Neighbor, NeighborStatus};
 
 use crate::config::User;
@@ -33,6 +34,12 @@ const NEVER_FAILED: u8 = 0;
 const ROSE_SOCKETS: &str = "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n";
 const NULL_CALLSIGN: &str = "??????-?";
 const LCI: u32 = 0x0fff;
+const ROSE_NODES: &str = "address    mask n neigh neigh neigh\n";
+const ROSE_NEIGHBORS: &str = "addr  callsign  dev  count use mode restart  t0  tf digipeaters\n";
+pub(crate) const ROSE_ROUTES: &str =
+    "lci  address     callsign   neigh  <-> lci  address     callsign   neigh\n";
+const DTE: &str = "DTE";
+const NOT_RESTARTED: &str = "no";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum File {
@@ -59,6 +66,19 @@ pub(crate) enum Netrom {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rose {
     Sockets,
+    Nodes,
+    Neighbors,
+    Routes,
+}
+
+trait Family: Copy + 'static {
+    const FILES: &'static [Self];
+
+    fn name(self) -> &'static str;
+
+    fn read(name: &[u8]) -> Option<Self> {
+        Self::FILES.iter().copied().find(|file| file.name().as_bytes() == name)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +114,7 @@ pub(crate) struct RoseSocket<'a> {
     pub(crate) source: &'a Sockaddr,
     pub(crate) device: Option<&'a str>,
     pub(crate) lci: u32,
+    pub(crate) neighbor: usize,
     pub(crate) state: rose::CircuitState,
     pub(crate) t1: u32,
     pub(crate) t2: u32,
@@ -103,39 +124,81 @@ pub(crate) struct RoseSocket<'a> {
     pub(crate) snd_q: u32,
 }
 
+#[derive(Debug, Clone, Default)]
+pub(crate) struct NeighborNumbers(HashMap<(port::Name, station::Id), usize>);
+
 #[derive(Debug, Default)]
-pub(crate) struct Neighbors(HashMap<(port::Name, station::Id), usize>);
+pub(crate) struct NetromNeighbors(NeighborNumbers);
+
+#[derive(Debug, Default)]
+pub(crate) struct RoseNeighbors(NeighborNumbers);
 
 struct Node<'a> {
     station: station::Id,
     routes: Vec<&'a Destination>,
 }
 
+struct RoseNode<'a> {
+    prefix: &'a urf::types::rose::Address,
+    digits: u32,
+    routes: Vec<&'a Route>,
+}
+
 impl File {
     pub(crate) fn read(path: &[u8]) -> Option<Self> {
-        match path.strip_prefix(NET)? {
-            b"dev" => Some(Self::Dev),
-            b"ax25" => Some(Self::Ax25(Ax25::Sockets)),
-            b"ax25_route" => Some(Self::Ax25(Ax25::Routes)),
-            b"ax25_calls" => Some(Self::Ax25(Ax25::Calls)),
-            b"nr" => Some(Self::Netrom(Netrom::Sockets)),
-            b"nr_nodes" => Some(Self::Netrom(Netrom::Nodes)),
-            b"nr_neigh" => Some(Self::Netrom(Netrom::Neighbors)),
-            b"rose" => Some(Self::Rose(Rose::Sockets)),
-            _ => None,
+        let name = path.strip_prefix(NET)?;
+        if name == b"dev" {
+            return Some(Self::Dev);
         }
+        Ax25::read(name)
+            .map(Self::Ax25)
+            .or_else(|| Netrom::read(name).map(Self::Netrom))
+            .or_else(|| Rose::read(name).map(Self::Rose))
     }
 
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Dev => "dev",
-            Self::Ax25(Ax25::Sockets) => "ax25",
-            Self::Ax25(Ax25::Routes) => "ax25_route",
-            Self::Ax25(Ax25::Calls) => "ax25_calls",
-            Self::Netrom(Netrom::Sockets) => "nr",
-            Self::Netrom(Netrom::Nodes) => "nr_nodes",
-            Self::Netrom(Netrom::Neighbors) => "nr_neigh",
-            Self::Rose(Rose::Sockets) => "rose",
+            Self::Ax25(file) => file.name(),
+            Self::Netrom(file) => file.name(),
+            Self::Rose(file) => file.name(),
+        }
+    }
+}
+
+impl Family for Ax25 {
+    const FILES: &'static [Self] = &[Self::Sockets, Self::Routes, Self::Calls];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Sockets => "ax25",
+            Self::Routes => "ax25_route",
+            Self::Calls => "ax25_calls",
+        }
+    }
+}
+
+impl Family for Netrom {
+    const FILES: &'static [Self] = &[Self::Sockets, Self::Nodes, Self::Neighbors];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Sockets => "nr",
+            Self::Nodes => "nr_nodes",
+            Self::Neighbors => "nr_neigh",
+        }
+    }
+}
+
+impl Family for Rose {
+    const FILES: &'static [Self] = &[Self::Sockets, Self::Nodes, Self::Neighbors, Self::Routes];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Sockets => "rose",
+            Self::Nodes => "rose_nodes",
+            Self::Neighbors => "rose_neigh",
+            Self::Routes => "rose_routes",
         }
     }
 }
@@ -196,11 +259,12 @@ impl RoseSocket<'_> {
         let source_call = self.source.called().map_or_else(|| NULL_CALLSIGN.to_owned(), call);
         let device = self.device.unwrap_or(NO_DEVICE);
         let lci = self.lci & LCI;
+        let neighbor = self.neighbor;
         let state = self.state as u8;
         let none = UNREPORTED;
         format!(
             "{destination:<10} {destination_call:<9} {source:<10} {source_call:<9} {device:<5} \
-             {lci:03X} {none:05}  {state}  {none}  {none}  {none} {none:>3} {t1:>3} {t2:>3} \
+             {lci:03X} {neighbor:05}  {state}  {none}  {none}  {none} {none:>3} {t1:>3} {t2:>3} \
              {t3:>3} {holdback:>3} {none:>3}/{idle:03} {snd_q:>5} {none:>5} {NO_INODE}\n"
         )
     }
@@ -243,7 +307,18 @@ pub(crate) fn ax25_calls(users: &[User]) -> String {
     text
 }
 
-impl Neighbors {
+impl NeighborNumbers {
+    pub(crate) fn of(&self, port: &port::Name, neighbor: station::Id) -> Option<usize> {
+        self.0.get(&(port.clone(), neighbor)).copied()
+    }
+
+    fn number(&mut self, port: &port::Name, neighbor: station::Id) -> usize {
+        let next = self.0.len() + 1;
+        *self.0.entry((port.clone(), neighbor)).or_insert(next)
+    }
+}
+
+impl NetromNeighbors {
     pub(crate) fn nodes(&mut self, destinations: &[Destination]) -> String {
         let mut text = NODES.to_owned();
         for node in nodes(destinations) {
@@ -283,7 +358,7 @@ impl Neighbors {
         device: &str,
     ) {
         let locked = u8::from(neighbor.netrom.as_ref().is_some_and(|set| set.quality.is_some()));
-        let number = self.number(&neighbor.port, neighbor.address);
+        let number = self.0.number(&neighbor.port, neighbor.address);
         let _ = write!(
             text,
             "{number:05} {:<9} {device:<4}  {quality:>3}    {locked}   {count:>3}    {NEVER_FAILED:>3}",
@@ -301,16 +376,94 @@ impl Neighbors {
         let count = node.routes.len();
         let _ = write!(text, "{:<9} {alias:<7}  {IN_USE} {count}", call(node.station));
         for route in &node.routes {
-            let number = self.number(&route.port, route.neighbor);
+            let number = self.0.number(&route.port, route.neighbor);
             let quality = route.quality.get();
             let _ = write!(text, "  {quality:>3}   {} {number:05}", obsolescence(route.word));
         }
         text.push('\n');
     }
+}
 
-    fn number(&mut self, port: &port::Name, neighbor: station::Id) -> usize {
-        let next = self.0.len() + 1;
-        *self.0.entry((port.clone(), neighbor)).or_insert(next)
+impl RoseNode<'_> {
+    fn covers(&self, route: &Route) -> bool {
+        let significant = self.digits as usize;
+        self.digits == route.digits.get()
+            && self.prefix.nibbles()[..significant] == route.prefix.nibbles()[..significant]
+    }
+}
+
+impl RoseNeighbors {
+    pub(crate) fn nodes(&mut self, routes: &[Route]) -> String {
+        self.numbered(routes);
+        let mut text = ROSE_NODES.to_owned();
+        for node in rose_nodes(routes) {
+            let count = node.routes.len();
+            let _ = write!(text, "{:<10} {:04} {count}", node.prefix.digits(), node.digits);
+            for route in &node.routes {
+                let _ = write!(text, " {:05}", self.0.number(&route.port, route.neighbor));
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    pub(crate) fn neighbors<'a>(
+        &mut self,
+        heard: &[NeighborStatus],
+        routes: &[Route],
+        device: impl Fn(&port::Name) -> Option<&'a str>,
+    ) -> String {
+        self.numbered(routes);
+        let nodes = rose_nodes(routes);
+        let mut listed: Vec<&Route> = Vec::new();
+        let mut text = ROSE_NEIGHBORS.to_owned();
+        for route in routes {
+            if listed.iter().any(|named| through(named, route)) {
+                continue;
+            }
+            listed.push(route);
+            let in_nodes = nodes.iter().flat_map(|node| &node.routes);
+            let count = in_nodes.filter(|named| through(named, route)).count();
+            let neighbor = heard
+                .iter()
+                .map(|status| &status.neighbor)
+                .find(|neighbor| neighbor.port == route.port && neighbor.address == route.neighbor);
+            let device = device(&route.port).unwrap_or(NO_DEVICE);
+            self.neighbor(&mut text, route, count, device, neighbor);
+        }
+        text
+    }
+
+    pub(crate) fn numbers(&mut self, routes: &[Route]) -> NeighborNumbers {
+        self.numbered(routes);
+        self.0.clone()
+    }
+
+    fn numbered(&mut self, routes: &[Route]) {
+        for route in routes {
+            self.0.number(&route.port, route.neighbor);
+        }
+    }
+
+    fn neighbor(
+        &mut self,
+        text: &mut String,
+        route: &Route,
+        count: usize,
+        device: &str,
+        heard: Option<&Neighbor>,
+    ) {
+        let number = self.0.number(&route.port, route.neighbor);
+        let _ = write!(
+            text,
+            "{number:05} {:<9} {device:<4}   {count:>3} {UNREPORTED:>3}  {DTE:>3}     \
+             {NOT_RESTARTED:>3} {UNREPORTED:>3} {UNREPORTED:>3}",
+            call(route.neighbor)
+        );
+        for hop in heard.iter().flat_map(|neighbor| neighbor.via.iter()) {
+            let _ = write!(text, " {}", call(*hop));
+        }
+        text.push('\n');
     }
 }
 
@@ -327,6 +480,27 @@ fn nodes(destinations: &[Destination]) -> Vec<Node<'_>> {
         node.routes.truncate(ROUTES);
     }
     nodes
+}
+
+fn rose_nodes(routes: &[Route]) -> Vec<RoseNode<'_>> {
+    let mut nodes: Vec<RoseNode<'_>> = Vec::new();
+    for route in routes {
+        match nodes.iter_mut().find(|node| node.covers(route)) {
+            Some(node) if node.routes.len() < ROUTES => node.routes.push(route),
+            Some(_) => {}
+            None => nodes.push(RoseNode {
+                prefix: &route.prefix,
+                digits: route.digits.get(),
+                routes: vec![route],
+            }),
+        }
+    }
+    nodes.sort_by_key(|node| Reverse(node.digits));
+    nodes
+}
+
+fn through(one: &Route, other: &Route) -> bool {
+    one.port == other.port && one.neighbor == other.neighbor
 }
 
 fn call(id: station::Id) -> String {

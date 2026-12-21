@@ -4,12 +4,14 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::os::fd::OwnedFd;
+use std::sync::Arc;
 
 use rax25_wire::{Family, Kind};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 
 use super::{Accepted, Handle, Host, Socket};
+use crate::linux::proc::NeighborNumbers;
 use crate::pair::{Cookie, Pair};
 
 const QUEUE: usize = 32;
@@ -54,13 +56,17 @@ impl Table {
         replied.await.ok()?
     }
 
-    pub(crate) async fn lines(&self, family: Family) -> Vec<String> {
+    pub(crate) async fn lines(
+        &self,
+        family: Family,
+        neighbors: Arc<NeighborNumbers>,
+    ) -> Vec<String> {
         let (reply, replied) = oneshot::channel();
         let newest = Command::Newest { family, reply };
         let Ok(()) = self.commands.send(newest).await else { return Vec::new() };
         let mut lines = Vec::new();
         for handle in replied.await.unwrap_or_default() {
-            lines.extend(handle.line().await);
+            lines.extend(handle.line(Arc::clone(&neighbors)).await);
         }
         lines
     }

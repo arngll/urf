@@ -17,6 +17,7 @@ use urf::wire::station::Identity;
 
 use crate::config::User;
 use crate::interfaces::Interfaces;
+use crate::linux::proc::NeighborNumbers;
 use crate::names;
 use crate::pair::{Charge, Cookie};
 
@@ -116,6 +117,7 @@ pub(crate) trait State: Sized {
         cookie: Cookie,
         status: Option<&CircuitStatus<Self::Protocol>>,
         interfaces: &Interfaces,
+        neighbors: &NeighborNumbers,
     ) -> Option<String>;
 
     fn not_connected(&mut self, why: &NotConnected<Self::Protocol>) -> Owed {

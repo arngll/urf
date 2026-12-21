@@ -811,7 +811,8 @@ It serves the files of `/proc/net` listed above in the kernel's
 formats, from packetd's tables: its own sockets and circuits for
 `ax25`, `nr` and `rose`; `NeighborStat` for `ax25_route`, `nr_neigh`
 and `rose_neigh`; `RouteStat` for `nr_nodes`, `rose_nodes` and
-`rose_routes`; the configuration's associations for `ax25_calls`.
+`rose_neigh`; the configuration's associations for `ax25_calls`.
+`rose_routes` is its header alone.
 Each is asked of packetd when the file is opened, and a file packetd
 cannot be asked for fails to open with `ENETDOWN`.  The files of
 lsockemud's own sockets and of the associations are lsockemud's
@@ -855,12 +856,15 @@ numbered it, 0 ready, 1 placing a call, 3 connected or answered by
 `SIOCRSACCEPT`, and 5 holding a call ringing under `ROSE_DEFER`; T1,
 T2, T3, the holdback and the idle timeout as the socket's options
 read; and what waits unsent, from `CircuitStat`.  Its inode is 0.  The
-kernel's neighbor column gave the number under which `rose_neigh`
-listed the neighbor the circuit runs through.  packetd's `CircuitStat`
-names that neighbor, by its address and the link it is heard on, but
-the number exists only as `rose_neigh` gives it, and lsockemud does
-not serve `rose_neigh` and keeps no numbers for ROSE neighbors, so the
-column is 0.
+neighbor column gives the number under which `rose_neigh` lists the
+neighbor the circuit runs through, which `CircuitStat` names by its
+address and the port of the link it is heard on, and 0 while the
+socket has no circuit or when no route names that neighbor.  The
+number is the files' to keep, not the socket's: when `rose` is opened
+lsockemud numbers the neighbors of packetd's ROSE routes, as either of
+the other two files would, and hands each socket the numbers with the
+request for its line.  The file is still served when packetd cannot be
+asked for its routes, with the numbers already given.
 
 `ax25_route` has a line for each neighbor `NeighborStat` lists, with
 the interface whose port it is heard on, or `???`, and its
@@ -885,6 +889,26 @@ a neighbor, by its port and address, from 1 in the order either file
 first names it, and keeps the number while it runs, so the two files
 agree whichever is read first.
 
+`rose_nodes` has a line for each node of packetd's ROSE routes, as the
+kernel kept them: the routes whose prefixes agree in the number of
+digits they match, and in those digits, are one node, written with the
+first route's prefix, that number of digits as the mask, and the
+neighbors of at most three of its routes, the kernel's limit, in the
+order packetd gives them.  The nodes that match more digits come
+first, as the kernel ordered them so that the first match was the
+best.  `rose_neigh` has a line for each neighbor a ROSE route names,
+in the order the routes first name it: its number; its callsign; the
+AX.25 interface whose port the route names, or `???`; the count of
+the nodes in `rose_nodes` that list it, which is 0 for a neighbor
+named only by routes past a node's third; and its digipeaters, from
+`NeighborStat`.  The kernel numbered ROSE neighbors apart from NET/ROM
+ones, and so does lsockemud: from 1, by port and address, in the order
+packetd's ROSE routes name them when any of the three files is
+opened, each number kept while lsockemud runs.  The kernel's
+`rose_routes` listed the calls the node switched from one neighbor to
+another, which packet.v1 does not report, so it is served as its
+header alone, whether packetd is reachable or not.
+
 ### Modules
 
 | Module | What it holds |
@@ -899,7 +923,7 @@ agree whichever is read first.
 | `monitor` | The task of a packet socket: packetd's monitor and raw frames |
 | `pair` | A socket pair's end as a task uses it: messages with descriptors attached, in both directions, and the far end's closing |
 | `serve` | The service socket: accepting connections, reading a request, finding its socket, writing the reply |
-| `files` | The files of `/proc/net`: asking packetd, or the table of sockets, for what each holds, and the task that keeps the numbers of NET/ROM neighbors and writes `nr_nodes` and `nr_neigh` with them |
+| `files` | The files of `/proc/net`: asking packetd, or the table of sockets, for what each holds, and the task that keeps the numbers of NET/ROM and ROSE neighbors, writes `nr_nodes`, `nr_neigh`, `rose_nodes` and `rose_neigh` with them, and gives them to the ROSE sockets for `rose` |
 
 `linux` and `socket` are the functional core, with the bookkeeping in
 `names` of who holds which name: each takes what happened and returns
@@ -1109,13 +1133,30 @@ family, and is the same code for each.
   it had called.
 * `rose` reports 0 for the time left on the timer and on the idle
   timeout, for the three sequence numbers and for what waits to be
-  read, none of which packet.v1 reports; 0 for the neighbor, as
-  "Interfaces and files" says; and 0 for the logical channel of a call
+  read, none of which packet.v1 reports; 0 for the neighbor of a
+  circuit that runs through a neighbor no ROSE route names, which the
+  kernel could not have; and 0 for the logical channel of a call
   still being placed, where the kernel showed the one it had chosen; the
   kernel's states 2, awaiting clear confirmation, and 4, awaiting reset
   confirmation, are never reported.  A line has no inode, the socket
   made most recently comes first, and a socket whose call failed names
   no far end, as in `ax25` and `nr`.
+* `rose_neigh` reports every neighbor as a DTE that has not restarted,
+  and 0 for its use count and for the time left on its restart and
+  failure timers, none of which packet.v1 reports; the kernel changed
+  the mode and the restarted flag as the link's restart went.  A
+  neighbor's digipeaters are those `NeighborStat` gives it, where the
+  kernel kept those of the route that first named it.  Neighbors are
+  listed in the order packetd's routes first name them, and nodes of
+  the same mask in the order packetd gives their routes, where the
+  kernel put the one added most recently first.
+* `rose_nodes` and `rose_neigh` have no loopback node and no
+  `RSLOOP-0` neighbor.  The kernel made a node of each ROSE
+  interface's address through a neighbor of its own, numbered first,
+  for the calls it answered itself; packetd answers the calls to the
+  station's own addresses, and `RouteStat` reports no route for them.
+* `rose_routes` lists no switched call, since packet.v1 reports none of
+  the calls packetd switches between neighbors.
 * `ax25_route` lists every neighbor packetd lists, heard or
   configured, where the kernel listed the routes `SIOCADDRT` had added;
   `ax25_calls` lists the associations in the configuration's order,
@@ -1232,6 +1273,21 @@ writes and the far node by its alias and, in a second test, by its
 callsign as `nr_nodes` writes it.  The listening program binds `nr0`'s
 address, and the other station calls it there and by `nr0`'s alias,
 which lsockemud advertises while the program listens.
+
+For ROSE both packetd are ROSE nodes, each with its own X.121 address
+and a route to the other's through the other as its neighbor, and
+lsockemud has `rose0` at the near node's address and an association
+for the test's user, since `call` connects a ROSE socket without
+binding it and the kernel bound such a socket to the association's
+callsign.  `call` is given the port named in an `rsports` the test
+writes, and the far station's callsign and address, where a listener
+echoes what it hears; it reads `nrports` too before `rsports`, and
+complains when there is none, so the test writes both.  The listening
+program binds `rose0`'s address and the association's callsign, and
+the other station calls it there.  While that call is up, `cat`,
+started with librax25 preloaded, reads `rose_nodes`, `rose_neigh`,
+`rose_routes` and `rose`, which show the near station's one route,
+its neighbor numbered 1, and the call's socket naming that neighbor.
 
 `ax25d` answers such a call too, and starts the service its
 configuration names for any caller on the near port: a program of ours

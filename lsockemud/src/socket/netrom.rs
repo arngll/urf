@@ -20,7 +20,7 @@ use crate::interfaces::{Interface, Interfaces};
 use crate::linux::netrom::{
     self, CircuitState, DEFAULT_WINDOW, SOL_NETROM, Sockaddr, Sockopt, SockoptName,
 };
-use crate::linux::proc::NetromSocket;
+use crate::linux::proc::{NeighborNumbers, NetromSocket};
 use crate::linux::{Backlog, Queue, SocketLength};
 use crate::names::{self, Take};
 use crate::pair::Cookie;
@@ -225,6 +225,7 @@ impl socket::State for Seqpacket {
         _: Cookie,
         status: Option<&CircuitStatus<Netrom>>,
         interfaces: &Interfaces,
+        _: &NeighborNumbers,
     ) -> Option<String> {
         let Link::Bound(bound) = &self.link else { return None };
         let interface = interfaces.by_address(Address::Netrom(bound.address));

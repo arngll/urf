@@ -12,6 +12,7 @@ use urf::wire::Settings;
 use urf::wire::calls;
 
 use crate::linux;
+use crate::linux::proc::NeighborNumbers;
 use crate::names::{self, Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
 use crate::socket::{
@@ -147,8 +148,8 @@ where
     async fn command(&mut self, command: Command) {
         match command {
             Command::Call(asking) => self.answer(asking).await,
-            Command::Line(reply) => {
-                let _ = reply.send(self.line().await);
+            Command::Line { neighbors, reply } => {
+                let _ = reply.send(self.line(&neighbors).await);
             }
         }
     }
@@ -206,7 +207,7 @@ where
         self.link.close(self.state.clear()).await;
     }
 
-    async fn line(&mut self) -> Option<String> {
+    async fn line(&mut self, neighbors: &NeighborNumbers) -> Option<String> {
         let circuit = match &self.link {
             Link::Connected(carried) => Some(&carried.circuit),
             Link::Idle
@@ -219,7 +220,7 @@ where
             Some(circuit) => circuit.status().await.ok(),
             None => None,
         };
-        self.state.line(self.cookie, status.as_ref(), &self.host.interfaces)
+        self.state.line(self.cookie, status.as_ref(), &self.host.interfaces, neighbors)
     }
 
     fn change(&self, setting: <S::Protocol as calls::Protocol>::Setting) {

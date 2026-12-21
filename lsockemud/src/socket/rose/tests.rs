@@ -17,6 +17,7 @@ use urf::wire::{Local, Settings, State as CircuitState, Via};
 
 use super::*;
 use crate::config::Config;
+use crate::linux::proc::NeighborNumbers;
 use crate::names::Protocol as _;
 use crate::pair::Cookie;
 use crate::socket::State as _;
@@ -808,7 +809,7 @@ fn a_failed_call_is_the_errno_linux_rose_gives() {
 }
 
 fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Rose>>) -> Option<String> {
-    socket.line(Cookie::new(0x2a), status, &interfaces())
+    socket.line(Cookie::new(0x2a), status, &interfaces(), &NeighborNumbers::default())
 }
 
 fn circuit_status() -> CircuitStatus<Rose> {

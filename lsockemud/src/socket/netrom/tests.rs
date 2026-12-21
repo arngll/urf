@@ -18,6 +18,7 @@ use urf::wire::{Bounded, Local, Settings, State as CircuitState};
 
 use super::*;
 use crate::config::Config;
+use crate::linux::proc::NeighborNumbers;
 use crate::names::Protocol as _;
 use crate::pair::Cookie;
 use crate::socket::State as _;
@@ -668,7 +669,7 @@ fn a_name_is_shown_with_its_alias() {
 }
 
 fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Netrom>>) -> Option<String> {
-    socket.line(Cookie::new(0x2a), status, &interfaces())
+    socket.line(Cookie::new(0x2a), status, &interfaces(), &NeighborNumbers::default())
 }
 
 fn circuit_status() -> CircuitStatus<Netrom> {

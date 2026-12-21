@@ -83,7 +83,7 @@ impl Socket {
     async fn command(&mut self, command: Command) {
         match command {
             Command::Call(asking) => self.answer(asking).await,
-            Command::Line(_) => {}
+            Command::Line { .. } => {}
         }
     }
 

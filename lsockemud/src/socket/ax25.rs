@@ -19,7 +19,7 @@ use crate::linux::ax25::{
     self, Backoff, Circuit, CircuitName, DataLink, Device, Given, Info, InfoForm, Ioctl, Own,
     OwnName, Pidincl, Room, SOL_AX25, Slot, Sockaddr, SockoptName, Values,
 };
-use crate::linux::proc::Ax25Socket;
+use crate::linux::proc::{Ax25Socket, NeighborNumbers};
 use crate::linux::{AX25_MTU, Backlog, Queue, SocketLength};
 use crate::names::{self, Take};
 use crate::pair::Cookie;
@@ -283,6 +283,7 @@ impl socket::State for Seqpacket {
         cookie: Cookie,
         status: Option<&CircuitStatus<Ax25>>,
         _: &Interfaces,
+        _: &NeighborNumbers,
     ) -> Option<String> {
         let Link::Bound { address, state } = &self.block.link else { return None };
         let info = match status {

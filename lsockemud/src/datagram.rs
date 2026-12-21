@@ -57,7 +57,7 @@ impl Socket {
             };
             match event {
                 Event::Asked(Some(Command::Call(asking))) => self.answer(asking).await,
-                Event::Asked(Some(Command::Line(reply))) => {
+                Event::Asked(Some(Command::Line { reply, .. })) => {
                     let _ = reply.send(self.state.line(self.cookie));
                 }
                 Event::Arrived(packet) => self.deliver(&packet),

@@ -14,6 +14,7 @@ use urf::wire::{Bounded, Settings, State as CircuitState};
 
 use super::*;
 use crate::config;
+use crate::linux::proc::NeighborNumbers;
 use crate::pair::Cookie;
 use crate::socket::State as _;
 use crate::testing::{interfaces, sockaddr_ax25};
@@ -1155,7 +1156,7 @@ fn cookie() -> Cookie {
 }
 
 fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Ax25>>) -> Option<String> {
-    socket.line(cookie(), status, &interfaces())
+    socket.line(cookie(), status, &interfaces(), &NeighborNumbers::default())
 }
 
 #[test]

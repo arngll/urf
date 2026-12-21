@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: ISC
 
+use std::sync::Arc;
+
 use rax25_wire::{Call, Family, Reply};
 use rustix::process::Uid;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
 use super::{Ax25, Host, Socket, State, Table, ax25, netrom, rose};
+use crate::linux::proc::NeighborNumbers;
 use crate::pair::{Cookie, End};
 use crate::{circuit, datagram, monitor};
 
@@ -19,7 +22,7 @@ pub(crate) struct Handle {
 
 pub(crate) enum Command {
     Call(Asking),
-    Line(oneshot::Sender<Option<String>>),
+    Line { neighbors: Arc<NeighborNumbers>, reply: oneshot::Sender<Option<String>> },
 }
 
 pub(crate) struct Asking {
@@ -113,9 +116,9 @@ impl Handle {
         replied.await.ok()
     }
 
-    pub(crate) async fn line(&self) -> Option<String> {
+    pub(crate) async fn line(&self, neighbors: Arc<NeighborNumbers>) -> Option<String> {
         let (reply, replied) = oneshot::channel();
-        self.requests.send(Command::Line(reply)).await.ok()?;
+        self.requests.send(Command::Line { neighbors, reply }).await.ok()?;
         replied.await.ok()?
     }
 
