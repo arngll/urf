@@ -12,6 +12,7 @@ use urf::wire::calls::Ax25;
 use urf::wire::monitor::Observed;
 
 use crate::agw::Agw;
+use crate::lossy::{self, Lost};
 use crate::support::{
     Axinetd, ChildGuard, LogDir, Packetd, Station, Taken, ax25_dial, ax25_frames, ax25_listen,
     bins, connected, free_ports, listening, log_dir, spawn, tail, watch, write_file,
@@ -41,6 +42,7 @@ pub struct Pair {
 pub struct Setup {
     peers: String,
     neighbor: Option<String>,
+    lost: Option<Lost>,
 }
 
 impl Setup {
@@ -56,13 +58,19 @@ impl Setup {
         self
     }
 
+    pub fn losing(mut self, lost: Lost) -> Self {
+        self.lost = Some(lost);
+        self
+    }
+
     pub fn start(self) -> Pair {
         let dir = log_dir();
         let bins = bins();
         let (mut axinetd, modem) =
             Axinetd::serving().kiss_listen(PORT, 0).start(&bins, &dir.join("axinetd.log"));
         let kiss = axinetd.bound(&format!("channel.{PORT}"), Duration::from_secs(10)).port();
-        let (direwolf, root, agw) = direwolf(&dir, kiss);
+        let tnc = self.lost.map_or(kiss, |lost| lossy::between(kiss, lost));
+        let (direwolf, root, agw) = direwolf(&dir, tnc);
 
         let config = Station::new(PACKETD, &modem).port(PORT, PORT).block(&self.peers);
         let packetd = Packetd::start(&bins, &dir, "packetd", &config);

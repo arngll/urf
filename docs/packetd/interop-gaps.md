@@ -42,6 +42,12 @@ exchanges XID and stays at modulo 8.  An exchange that comes before the
 SABME and settles on modulo 128, which is how packetd calls, has run
 only between packetd stations.
 
+No link has run with packetd as the end that asks with SREJ, except in
+the protocol's own tests, because nothing in packetd's configuration
+offers it (urf-73c.5).  packetd does answer an SREJ, and the Direwolf
+tests show it: on a link opened with a bare SABME, Direwolf asks with
+SREJ for a frame that was lost, and packetd sends that frame alone.
+
 These have been tested only between packetd stations, or against a peer
 the tests drive:
 
@@ -76,7 +82,7 @@ its own.
 | Mod-128 | yes | yes | yes | no | patch | buggy | no | no |
 | SABME | yes | yes | yes | rejects | patch: answers | yes | no | no |
 | XID | yes | yes | yes | yes | no | no | no | no |
-| SREJ | yes | yes | yes | yes | no | no | basic | no |
+| SREJ | answers | yes | yes | yes | no | no | basic | no |
 | Adaptive T1 | yes | yes | yes | per-port | yes | crude | no | no |
 | DCD pause | T1 | yes | yes | no | no | no | no | no |
 | RX reseq | yes | yes | yes | yes | no | no | yes | yes |

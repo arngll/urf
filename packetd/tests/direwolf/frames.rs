@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use urf::types::ax25::Frame;
-use urf_protocol::ax25::{ControlField, UnnumberedKind};
+use urf_protocol::ax25::{ControlField, SupervisoryKind, UnnumberedKind};
 
 use crate::support::station;
 
@@ -78,4 +78,18 @@ fn functions(value: &[u8]) -> String {
     let names: Vec<&str> =
         NAMES.iter().filter(|(bit, _)| set(*bit)).map(|(_, name)| *name).collect();
     names.join(", ")
+}
+
+pub fn rejects(frames: &[Frame], src: &str) -> Vec<String> {
+    frames
+        .iter()
+        .filter(|frame| frame.src == station(src))
+        .filter(|frame| {
+            matches!(
+                frame.control,
+                ControlField::S { kind: SupervisoryKind::Rej | SupervisoryKind::Srej, .. }
+            )
+        })
+        .map(|frame| frame.control.to_string())
+        .collect()
 }

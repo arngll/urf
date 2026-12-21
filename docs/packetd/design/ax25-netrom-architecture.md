@@ -3919,6 +3919,14 @@ debug line in the log (urf-73c.7).  Direwolf's entry as a neighbor
 therefore needs the `segment-unnegotiated` option wherever it is named
 `v20+`.  With the option, 600 octets cross whole in both directions.
 
+The tests lose one I frame of four by putting a relay between Direwolf
+and `axinetd` that drops it once.  After an exchange both ends recover
+with REJ, and the sender goes back to the lost frame and sends it and
+the two after it again.  packetd never offers SREJ, in this exchange or
+in any other: nothing in its configuration selects it (urf-73c.5).  On a
+`v20+` link Direwolf uses SREJ by its own default for version 2.2, and
+packetd answers its SREJ by sending the lost frame alone.
+
 What the JNOS2 tests found.  JNOS2 answers XID only on a link it already
 has, and places its own calls with SABM and no XID; to an XID from a
 station it has no link with it answers DM.  So packetd's call goes XID,
