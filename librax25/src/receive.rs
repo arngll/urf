@@ -29,7 +29,7 @@ struct Receive {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn read(fd: c_int, buffer: *mut c_void, length: size_t) -> ssize_t {
-    let receive = Receive::entered(fd, 0);
+    let receive = Receive::start(fd, 0);
     let received = unsafe { kernel::read(fd, buffer, length) };
     receive.result(length, received)
 }
@@ -40,9 +40,9 @@ pub unsafe extern "C" fn __read_chk(
     fd: c_int,
     buffer: *mut c_void,
     length: size_t,
-    room: size_t,
+    buffer_length: size_t,
 ) -> ssize_t {
-    if length > room {
+    if length > buffer_length {
         unsafe { __chk_fail() }
     }
     unsafe { read(fd, buffer, length) }
@@ -50,12 +50,12 @@ pub unsafe extern "C" fn __read_chk(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn readv(fd: c_int, buffers: *const iovec, count: c_int) -> ssize_t {
-    let receive = Receive::entered(fd, 0);
+    let receive = Receive::start(fd, 0);
     let received = unsafe { kernel::readv(fd, buffers, count) };
     if received != 0 {
         return received;
     }
-    let asked = unsafe { requested(buffers, count) };
+    let asked = unsafe { requested_length(buffers, count) };
     receive.result(asked, received)
 }
 
@@ -66,7 +66,7 @@ pub unsafe extern "C" fn recv(
     length: size_t,
     flags: c_int,
 ) -> ssize_t {
-    let receive = Receive::entered(fd, flags);
+    let receive = Receive::start(fd, flags);
     let received =
         unsafe { kernel::recvfrom(fd, buffer, length, flags, ptr::null_mut(), ptr::null_mut()) };
     receive.result(length, received)
@@ -78,10 +78,10 @@ pub unsafe extern "C" fn __recv_chk(
     fd: c_int,
     buffer: *mut c_void,
     length: size_t,
-    room: size_t,
+    buffer_length: size_t,
     flags: c_int,
 ) -> ssize_t {
-    if length > room {
+    if length > buffer_length {
         unsafe { __chk_fail() }
     }
     unsafe { recv(fd, buffer, length, flags) }
@@ -112,12 +112,12 @@ pub unsafe extern "C" fn __recvfrom_chk(
     fd: c_int,
     buffer: *mut c_void,
     length: size_t,
-    room: size_t,
+    buffer_length: size_t,
     flags: c_int,
     address: *mut sockaddr,
     address_length: *mut socklen_t,
 ) -> ssize_t {
-    if length > room {
+    if length > buffer_length {
         unsafe { __chk_fail() }
     }
     unsafe { recvfrom(fd, buffer, length, flags, address, address_length) }
@@ -161,9 +161,9 @@ unsafe fn recvfrom_ours(
     message.msg_iov = &raw mut data;
     message.msg_iovlen = 1;
     if !address.is_null() {
-        let room = unsafe { address_length.as_ref() }.ok_or(Errno(libc::EFAULT))?;
+        let address_space = unsafe { address_length.as_ref() }.ok_or(Errno(libc::EFAULT))?;
         message.msg_name = address.cast();
-        message.msg_namelen = *room;
+        message.msg_namelen = *address_space;
     }
     let received = unsafe { recvmsg_ours(fd, kind, &raw mut message, flags) }?;
     if !address.is_null() {
@@ -180,8 +180,8 @@ unsafe fn recvmsg_ours(
 ) -> Result<ssize_t, Errno> {
     let caller = unsafe { message.as_mut() }.ok_or(Errno(libc::EFAULT))?;
     let mut rights = Rights::new();
-    let mut ours = carrying(caller, &mut rights);
-    let receive = Receive::entered(fd, flags);
+    let mut ours = with_our_control(caller, &mut rights);
+    let receive = Receive::start(fd, flags);
     let received = unsafe { kernel::recvmsg(fd, &raw mut ours, flags | libc::MSG_CMSG_CLOEXEC) };
     if received < 0 {
         return Err(Errno::last());
@@ -190,7 +190,7 @@ unsafe fn recvmsg_ours(
     if received == 0 {
         unsafe { receive.empty_message(kind, &ours) }?;
     }
-    unsafe { handed_back(fd, flags, caller, &ours, attached) }?;
+    unsafe { copy_back_to_caller(fd, flags, caller, &ours, attached) }?;
     Ok(received)
 }
 
@@ -207,10 +207,13 @@ unsafe fn recvmmsg_ours(
     let mut ours: Vec<mmsghdr> = callers
         .iter()
         .zip(&mut rights)
-        .map(|(caller, rights)| mmsghdr { msg_hdr: carrying(&caller.msg_hdr, rights), msg_len: 0 })
+        .map(|(caller, rights)| mmsghdr {
+            msg_hdr: with_our_control(&caller.msg_hdr, rights),
+            msg_len: 0,
+        })
         .collect();
     let count = ours.len() as c_uint;
-    let receive = Receive::entered(fd, flags);
+    let receive = Receive::start(fd, flags);
     let received = unsafe {
         kernel::recvmmsg(fd, ours.as_mut_ptr(), count, flags | libc::MSG_CMSG_CLOEXEC, timeout)
     };
@@ -230,13 +233,13 @@ unsafe fn recvmmsg_ours(
             return if delivered == 0 { Err(errno) } else { Ok(delivered as c_int) };
         }
         caller.msg_len = ours.msg_len;
-        unsafe { handed_back(fd, flags, &mut caller.msg_hdr, &ours.msg_hdr, attached) }?;
+        unsafe { copy_back_to_caller(fd, flags, &mut caller.msg_hdr, &ours.msg_hdr, attached) }?;
     }
     Ok(received)
 }
 
 impl Receive {
-    fn entered(fd: c_int, flags: c_int) -> Self {
+    fn start(fd: c_int, flags: c_int) -> Self {
         Self { fd, flags, entered: clock::monotonic() }
     }
 
@@ -251,7 +254,7 @@ impl Receive {
     }
 
     unsafe fn empty_message(self, kind: Kind, ours: &msghdr) -> Result<(), Errno> {
-        if unsafe { requested(ours.msg_iov, ours.msg_iovlen) } == 0 {
+        if unsafe { requested_length(ours.msg_iov, ours.msg_iovlen) } == 0 {
             return Ok(());
         }
         self.empty_read(kind)
@@ -266,21 +269,21 @@ impl Receive {
     }
 }
 
-unsafe fn requested(buffers: *const iovec, count: impl TryInto<usize>) -> usize {
+unsafe fn requested_length(buffers: *const iovec, count: impl TryInto<usize>) -> usize {
     let Ok(count) = count.try_into() else { return 0 };
     let Ok(buffers) = (unsafe { memory::entries(buffers.cast_mut(), count) }) else { return 0 };
     buffers.iter().fold(0, |asked, buffer| asked.saturating_add(buffer.iov_len))
 }
 
-fn carrying(caller: &msghdr, rights: &mut Rights) -> msghdr {
+fn with_our_control(caller: &msghdr, rights: &mut Rights) -> msghdr {
     let mut ours: msghdr = unsafe { mem::zeroed() };
     ours.msg_iov = caller.msg_iov;
     ours.msg_iovlen = caller.msg_iovlen;
-    rights.room_in(&mut ours);
+    rights.set_control(&mut ours);
     ours
 }
 
-unsafe fn handed_back(
+unsafe fn copy_back_to_caller(
     fd: c_int,
     flags: c_int,
     caller: &mut msghdr,

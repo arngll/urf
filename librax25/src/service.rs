@@ -48,7 +48,7 @@ impl Rights {
         unsafe { mem::zeroed() }
     }
 
-    pub(crate) fn room_in(&mut self, header: &mut msghdr) {
+    pub(crate) fn set_control(&mut self, header: &mut msghdr) {
         header.msg_control = ptr::from_mut(self).cast();
         header.msg_controllen = size_of::<Self>() as _;
     }
@@ -70,7 +70,7 @@ pub(crate) fn ask(
 }
 
 pub(crate) fn call(fd: c_int, call: Call) -> Result<Reply, Errno> {
-    about(fd, &Request::Call(call), OnSignal::Interrupt)
+    ask_about(fd, &Request::Call(call), OnSignal::Interrupt)
 }
 
 pub(crate) fn forward(fd: c_int, call: Call) -> Result<c_int, Errno> {
@@ -78,11 +78,11 @@ pub(crate) fn forward(fd: c_int, call: Call) -> Result<c_int, Errno> {
 }
 
 pub(crate) fn forward_restarting(fd: c_int, call: Call) -> Result<c_int, Errno> {
-    result(&about(fd, &Request::Call(call), OnSignal::Restart)?)
+    result(&ask_about(fd, &Request::Call(call), OnSignal::Restart)?)
 }
 
 pub(crate) fn empty_read(fd: c_int, peeked: bool, entered: Monotonic) -> Result<c_int, Errno> {
-    result(&about(fd, &Request::EmptyRead { peeked, entered }, OnSignal::Restart)?)
+    result(&ask_about(fd, &Request::EmptyRead { peeked, entered }, OnSignal::Restart)?)
 }
 
 pub(crate) fn result(reply: &Reply) -> Result<c_int, Errno> {
@@ -105,7 +105,7 @@ fn asked(
     answer
 }
 
-fn about(fd: c_int, request: &Request, on_signal: OnSignal) -> Result<Reply, Errno> {
+fn ask_about(fd: c_int, request: &Request, on_signal: OnSignal) -> Result<Reply, Errno> {
     match asked(request, Some(fd), OnExec::Close, on_signal) {
         Ok(answer) => Ok(answer.reply),
         Err(Failure::Absent) => Err(Errno(libc::ENOTCONN)),
@@ -128,7 +128,7 @@ fn exchange(
     receive(&connection, on_exec, on_signal)
 }
 
-fn restarted<T: From<i8> + PartialOrd>(on_signal: OnSignal, mut call: impl FnMut() -> T) -> T {
+fn retry_on_eintr<T: From<i8> + PartialOrd>(on_signal: OnSignal, mut call: impl FnMut() -> T) -> T {
     loop {
         let result = call();
         if result >= T::from(0)
@@ -171,7 +171,7 @@ fn connect(on_signal: OnSignal) -> Result<Descriptor, Failure> {
     }
     let connection = Descriptor::new(fd);
     let address = (&raw const address).cast();
-    if restarted(on_signal, || unsafe {
+    if retry_on_eintr(on_signal, || unsafe {
         kernel::connect_without_cancellation(connection.raw(), address, length)
     }) < 0
     {
@@ -204,7 +204,7 @@ fn send(
     }
     let sent =
         || unsafe { kernel::sendmsg(connection.raw(), &raw const header, libc::MSG_NOSIGNAL) };
-    if restarted(on_signal, sent) < 0 {
+    if retry_on_eintr(on_signal, sent) < 0 {
         return Err(lost(Errno::last()));
     }
     Ok(())
@@ -221,12 +221,12 @@ fn receive(
     let mut header: msghdr = unsafe { mem::zeroed() };
     header.msg_iov = &raw mut buffer;
     header.msg_iovlen = 1;
-    rights.room_in(&mut header);
+    rights.set_control(&mut header);
     let flags = match on_exec {
         OnExec::Close => libc::MSG_CMSG_CLOEXEC,
         OnExec::Keep => 0,
     };
-    let received = restarted(on_signal, || unsafe {
+    let received = retry_on_eintr(on_signal, || unsafe {
         kernel::recvmsg(connection.raw(), &raw mut header, flags)
     });
     if received < 0 {

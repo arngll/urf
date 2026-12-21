@@ -19,8 +19,8 @@ const PEEKING: c_int =
 enum Target {
     Kernel,
     Interface,
-    Waiting,
-    Room,
+    NextFrameLength,
+    SendBufferSpace,
     Ours(Shape),
 }
 
@@ -30,8 +30,8 @@ pub unsafe extern "C" fn ioctl(fd: c_int, request: c_ulong, argument: *mut c_voi
     match target(fd, request) {
         Target::Kernel => unsafe { kernel::ioctl(fd, request, argument) },
         Target::Interface => unsafe { interface(fd, request, argument) },
-        Target::Waiting => returned(unsafe { waiting(fd, argument) }),
-        Target::Room => returned(unsafe { room(fd, argument) }),
+        Target::NextFrameLength => returned(unsafe { next_frame_length(fd, argument) }),
+        Target::SendBufferSpace => returned(unsafe { send_buffer_space(fd, argument) }),
         Target::Ours(shape) => returned(unsafe { ioctl_ours(fd, request, shape, argument) }),
     }
 }
@@ -73,8 +73,10 @@ fn target(fd: c_int, request: c_ulong) -> Target {
         return Target::Kernel;
     }
     match owner::of(fd) {
-        Owner::Ours(_) if request == TIOCINQ => Target::Waiting,
-        Owner::Ours(name) if name.family != Family::Packet && request == TIOCOUTQ => Target::Room,
+        Owner::Ours(_) if request == TIOCINQ => Target::NextFrameLength,
+        Owner::Ours(name) if name.family != Family::Packet && request == TIOCOUTQ => {
+            Target::SendBufferSpace
+        }
         Owner::Ours(name) => {
             ioctl::shape(Some(name.family), request).map_or(Target::Kernel, Target::Ours)
         }
@@ -82,23 +84,23 @@ fn target(fd: c_int, request: c_ulong) -> Target {
     }
 }
 
-unsafe fn waiting(fd: c_int, argument: *mut c_void) -> Result<c_int, Errno> {
+unsafe fn next_frame_length(fd: c_int, argument: *mut c_void) -> Result<c_int, Errno> {
     let program = Errno::last();
     let mut rights = Rights::new();
     let mut message: msghdr = unsafe { mem::zeroed() };
-    rights.room_in(&mut message);
+    rights.set_control(&mut message);
     let length = unsafe { kernel::recvmsg(fd, &raw mut message, PEEKING) };
     drop(rights.attached(&message));
     if length < 0 && Errno::last() != Errno(libc::EAGAIN) {
         return Err(Errno::last());
     }
     program.set();
-    let waiting = length.max(0) as c_int;
-    unsafe { memory::write(&waiting.to_ne_bytes(), argument) }?;
+    let frame_length = length.max(0) as c_int;
+    unsafe { memory::write(&frame_length.to_ne_bytes(), argument) }?;
     Ok(0)
 }
 
-unsafe fn room(fd: c_int, argument: *mut c_void) -> Result<c_int, Errno> {
+unsafe fn send_buffer_space(fd: c_int, argument: *mut c_void) -> Result<c_int, Errno> {
     let mut send_buffer: c_int = 0;
     let mut length = size_of::<c_int>() as libc::socklen_t;
     let sized = unsafe {
@@ -117,8 +119,8 @@ unsafe fn room(fd: c_int, argument: *mut c_void) -> Result<c_int, Errno> {
     if unsafe { kernel::ioctl(fd, TIOCOUTQ as c_ulong, (&raw mut unsent).cast()) } < 0 {
         return Err(Errno::last());
     }
-    let room = (send_buffer - unsent).max(0);
-    unsafe { memory::write(&room.to_ne_bytes(), argument) }?;
+    let space = (send_buffer - unsent).max(0);
+    unsafe { memory::write(&space.to_ne_bytes(), argument) }?;
     Ok(0)
 }
 
@@ -128,7 +130,7 @@ unsafe fn interface_ours(request: c_ulong, argument: *mut c_void) -> Result<c_in
     let Ok(answer) = service::ask(&asked, None, OnExec::Close) else {
         return Err(Errno(libc::ENODEV));
     };
-    unsafe { given(&answer.reply, INTERFACE, argument) }
+    unsafe { copy_out_reply(&answer.reply, INTERFACE, argument) }
 }
 
 unsafe fn ioctl_ours(
@@ -139,10 +141,14 @@ unsafe fn ioctl_ours(
 ) -> Result<c_int, Errno> {
     let taken = unsafe { memory::octets(argument, shape.copied_in) }?.to_vec();
     let reply = service::call(fd, Call::Ioctl { request, argument: taken })?;
-    unsafe { given(&reply, shape, argument) }
+    unsafe { copy_out_reply(&reply, shape, argument) }
 }
 
-unsafe fn given(reply: &Reply, shape: Shape, argument: *mut c_void) -> Result<c_int, Errno> {
+unsafe fn copy_out_reply(
+    reply: &Reply,
+    shape: Shape,
+    argument: *mut c_void,
+) -> Result<c_int, Errno> {
     if let Reply::Done { data, .. } = reply {
         if data.len() > shape.copied_out {
             return Err(Errno(libc::EPROTO));

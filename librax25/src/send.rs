@@ -70,7 +70,7 @@ unsafe fn sendmsg_ours(fd: c_int, message: &msghdr, flags: c_int) -> Result<ssiz
     }
     let named = message.msg_namelen.min(LONGEST_ADDRESS as socklen_t);
     let address = unsafe { address_octets(message.msg_name.cast(), named) }?.to_vec();
-    let payload = unsafe { gathered(message) }?;
+    let payload = unsafe { gather_payload(message) }?;
     service::forward(fd, Call::SendTo { flags, address, payload }).map(|sent| sent as ssize_t)
 }
 
@@ -84,7 +84,7 @@ unsafe fn sendmmsg_ours(
     let entries = unsafe { memory::entries(messages, (count as usize).min(kernel::UIO_MAXIOV)) }?;
     let mut sent = 0;
     for entry in entries {
-        match unsafe { sent_one(fd, &entry.msg_hdr, flags) } {
+        match unsafe { send_one(fd, &entry.msg_hdr, flags) } {
             Ok(length) => entry.msg_len = length as c_uint,
             Err(errno) if sent == 0 => return Err(errno),
             Err(_) => break,
@@ -95,7 +95,7 @@ unsafe fn sendmmsg_ours(
     Ok(sent)
 }
 
-unsafe fn sent_one(fd: c_int, message: &msghdr, flags: c_int) -> Result<ssize_t, Errno> {
+unsafe fn send_one(fd: c_int, message: &msghdr, flags: c_int) -> Result<ssize_t, Errno> {
     if names_address(message) {
         return unsafe { sendmsg_ours(fd, message, flags) };
     }
@@ -110,7 +110,7 @@ fn names_address(message: &msghdr) -> bool {
     !message.msg_name.is_null() && message.msg_namelen != 0
 }
 
-unsafe fn gathered(message: &msghdr) -> Result<Vec<u8>, Errno> {
+unsafe fn gather_payload(message: &msghdr) -> Result<Vec<u8>, Errno> {
     let count: usize = message.msg_iovlen as _;
     if count > kernel::UIO_MAXIOV {
         return Err(Errno(libc::EMSGSIZE));

@@ -245,7 +245,7 @@ fn accept_linked_statically_on_a_socket_that_does_not_listen_is_einval_and_takes
 
 fn handed_off(linking: Linking) {
     let station = Station::start(Some(established()));
-    let copier = Program::build("copy.c", Linking::Without);
+    let copier = Program::build("copy.c", Linking::NotLinked);
     let arguments = [Path::new("answer-handed-off"), copier.executable()];
     let mut program = station.run(linking, &arguments);
     rung(&station, &mut program);
@@ -283,7 +283,7 @@ fn a_server_linked_statically_hands_an_accepted_socket_to_a_program_not_linked_w
 #[test]
 fn a_program_not_linked_with_the_library_reads_end_of_file_once_the_caller_disconnects() {
     let station = Station::start(Some(established()));
-    let copier = Program::build("copy_to_end.c", Linking::Without);
+    let copier = Program::build("copy_to_end.c", Linking::NotLinked);
     let arguments = [Path::new("answer-handed-off"), copier.executable()];
     let mut program = station.run(Linking::Linked, &arguments);
     rung(&station, &mut program);

@@ -14,7 +14,7 @@ pub const FORTIFIED: [&str; 2] = ["-O2", "-D_FORTIFY_SOURCE=2"];
 
 #[derive(Debug, Clone, Copy)]
 pub enum Linking {
-    Without,
+    NotLinked,
     Linked,
     Preloaded,
     Static,
@@ -46,7 +46,7 @@ impl Program {
         cc.arg("-o");
         cc.arg(&executable).arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/c").join(source));
         let preload = match linking {
-            Linking::Without => None,
+            Linking::NotLinked => None,
             Linking::Linked => {
                 cc.arg("-L").arg(library).arg("-lrax25");
                 cc.arg(format!("-Wl,-rpath,{}", library.display()));

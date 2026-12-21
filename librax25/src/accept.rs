@@ -91,7 +91,7 @@ fn next_call(fd: c_int, flags: c_int) -> Result<Accepted, Errno> {
     let mut message: msghdr = unsafe { mem::zeroed() };
     message.msg_iov = &raw mut data;
     message.msg_iovlen = 1;
-    rights.room_in(&mut message);
+    rights.set_control(&mut message);
     let on_exec = if flags & libc::SOCK_CLOEXEC != 0 { libc::MSG_CMSG_CLOEXEC } else { 0 };
     let received = unsafe { kernel::recvmsg(fd, &raw mut message, on_exec) };
     let Ok(received) = usize::try_from(received) else { return Err(Errno::last()) };

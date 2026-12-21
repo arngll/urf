@@ -24,13 +24,13 @@ enum Served {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn open(path: *const c_char, flags: c_int, mut arguments: ...) -> c_int {
     let mode = unsafe { mode(flags, &mut arguments) };
-    unsafe { opened(path, flags, || kernel::open(path, flags, mode)) }
+    unsafe { open_or_serve(path, flags, || kernel::open(path, flags, mode)) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn open64(path: *const c_char, flags: c_int, mut arguments: ...) -> c_int {
     let mode = unsafe { mode(flags, &mut arguments) };
-    unsafe { opened(path, flags, || kernel::open64(path, flags, mode)) }
+    unsafe { open_or_serve(path, flags, || kernel::open64(path, flags, mode)) }
 }
 
 #[unsafe(no_mangle)]
@@ -41,7 +41,7 @@ pub unsafe extern "C" fn openat(
     mut arguments: ...
 ) -> c_int {
     let mode = unsafe { mode(flags, &mut arguments) };
-    unsafe { opened(path, flags, || kernel::openat(directory, path, flags, mode)) }
+    unsafe { open_or_serve(path, flags, || kernel::openat(directory, path, flags, mode)) }
 }
 
 #[unsafe(no_mangle)]
@@ -52,22 +52,22 @@ pub unsafe extern "C" fn openat64(
     mut arguments: ...
 ) -> c_int {
     let mode = unsafe { mode(flags, &mut arguments) };
-    unsafe { opened(path, flags, || kernel::openat(directory, path, flags, mode)) }
+    unsafe { open_or_serve(path, flags, || kernel::openat(directory, path, flags, mode)) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __open_2(path: *const c_char, flags: c_int) -> c_int {
-    unsafe { opened(path, flags, || kernel::open(path, flags, NO_MODE)) }
+    unsafe { open_or_serve(path, flags, || kernel::open(path, flags, NO_MODE)) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __open64_2(path: *const c_char, flags: c_int) -> c_int {
-    unsafe { opened(path, flags, || kernel::open64(path, flags, NO_MODE)) }
+    unsafe { open_or_serve(path, flags, || kernel::open64(path, flags, NO_MODE)) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __openat_2(directory: c_int, path: *const c_char, flags: c_int) -> c_int {
-    unsafe { opened(path, flags, || kernel::openat(directory, path, flags, NO_MODE)) }
+    unsafe { open_or_serve(path, flags, || kernel::openat(directory, path, flags, NO_MODE)) }
 }
 
 #[unsafe(no_mangle)]
@@ -76,17 +76,17 @@ pub unsafe extern "C" fn __openat64_2(
     path: *const c_char,
     flags: c_int,
 ) -> c_int {
-    unsafe { opened(path, flags, || kernel::openat(directory, path, flags, NO_MODE)) }
+    unsafe { open_or_serve(path, flags, || kernel::openat(directory, path, flags, NO_MODE)) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fopen(path: *const c_char, mode: *const c_char) -> *mut FILE {
-    unsafe { stream(path, mode) }
+    unsafe { fopen_or_serve(path, mode) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fopen64(path: *const c_char, mode: *const c_char) -> *mut FILE {
-    unsafe { stream(path, mode) }
+    unsafe { fopen_or_serve(path, mode) }
 }
 
 unsafe fn mode(flags: c_int, arguments: &mut VaList<'_>) -> mode_t {
@@ -94,15 +94,15 @@ unsafe fn mode(flags: c_int, arguments: &mut VaList<'_>) -> mode_t {
     if creates { unsafe { arguments.next_arg::<mode_t>() } } else { NO_MODE }
 }
 
-unsafe fn opened(path: *const c_char, flags: c_int, real: impl FnOnce() -> c_int) -> c_int {
-    match unsafe { served(path, flags) } {
+unsafe fn open_or_serve(path: *const c_char, flags: c_int, real: impl FnOnce() -> c_int) -> c_int {
+    match unsafe { serve(path, flags) } {
         Served::File(file) => file.into_raw(),
         Served::Kernel => real(),
         Served::Failed(errno) => returned(Err(errno)),
     }
 }
 
-unsafe fn stream(path: *const c_char, mode: *const c_char) -> *mut FILE {
+unsafe fn fopen_or_serve(path: *const c_char, mode: *const c_char) -> *mut FILE {
     let flags = match unsafe { flags_of(mode) } {
         Ok(flags) => flags,
         Err(errno) => {
@@ -110,8 +110,8 @@ unsafe fn stream(path: *const c_char, mode: *const c_char) -> *mut FILE {
             return ptr::null_mut();
         }
     };
-    match unsafe { served(path, flags) } {
-        Served::File(file) => unsafe { streamed(file, mode) },
+    match unsafe { serve(path, flags) } {
+        Served::File(file) => unsafe { stream_from(file, mode) },
         Served::Kernel => unsafe { kernel_stream(path, mode, flags) },
         Served::Failed(errno) => {
             errno.set();
@@ -120,7 +120,7 @@ unsafe fn stream(path: *const c_char, mode: *const c_char) -> *mut FILE {
     }
 }
 
-unsafe fn streamed(file: Descriptor, mode: *const c_char) -> *mut FILE {
+unsafe fn stream_from(file: Descriptor, mode: *const c_char) -> *mut FILE {
     let stream = unsafe { libc::fdopen(file.raw(), mode) };
     if !stream.is_null() {
         file.into_raw();
@@ -139,10 +139,10 @@ unsafe fn kernel_stream(path: *const c_char, mode: *const c_char, flags: c_int) 
     if fd < 0 {
         return ptr::null_mut();
     }
-    unsafe { streamed(Descriptor::new(fd), mode) }
+    unsafe { stream_from(Descriptor::new(fd), mode) }
 }
 
-unsafe fn served(path: *const c_char, flags: c_int) -> Served {
+unsafe fn serve(path: *const c_char, flags: c_int) -> Served {
     if path.is_null() {
         return Served::Kernel;
     }

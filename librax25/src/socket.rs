@@ -55,7 +55,7 @@ pub unsafe extern "C" fn getsockname(
     match owner::of(fd) {
         Owner::Kernel => unsafe { kernel::getsockname(fd, address, length) },
         Owner::Ours(_) => {
-            returned(unsafe { copied(fd, Call::GetSockName, address.cast(), length) })
+            returned(unsafe { forward_copying_out(fd, Call::GetSockName, address.cast(), length) })
         }
     }
 }
@@ -69,7 +69,7 @@ pub unsafe extern "C" fn getpeername(
     match owner::of(fd) {
         Owner::Kernel => unsafe { kernel::getpeername(fd, address, length) },
         Owner::Ours(_) => {
-            returned(unsafe { copied(fd, Call::GetPeerName, address.cast(), length) })
+            returned(unsafe { forward_copying_out(fd, Call::GetPeerName, address.cast(), length) })
         }
     }
 }
@@ -202,11 +202,20 @@ unsafe fn getsockopt_ours(
     value: *mut c_void,
     length: *mut socklen_t,
 ) -> Result<c_int, Errno> {
-    let Some(&room) = (unsafe { length.as_ref() }) else { return Err(Errno(libc::EFAULT)) };
-    unsafe { copied(fd, Call::GetSockOpt { level, name, length: room }, value, length) }
+    let Some(&option_length) = (unsafe { length.as_ref() }) else {
+        return Err(Errno(libc::EFAULT));
+    };
+    unsafe {
+        forward_copying_out(
+            fd,
+            Call::GetSockOpt { level, name, length: option_length },
+            value,
+            length,
+        )
+    }
 }
 
-unsafe fn copied(
+unsafe fn forward_copying_out(
     fd: c_int,
     call: Call,
     buffer: *mut c_void,

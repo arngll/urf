@@ -320,7 +320,7 @@ fn recvfrom_on_a_connected_socket_linked_statically_gives_the_peers_callsign_and
 #[test]
 fn a_program_not_linked_with_the_library_copies_a_line_on_the_connected_socket_as_its_stdio() {
     let station = Station::start(Some(established()));
-    let copier = Program::build("copy.c", Linking::Without);
+    let copier = Program::build("copy.c", Linking::NotLinked);
     let arguments = [Path::new("handed-off"), copier.executable()];
     let program = station.run(Linking::Linked, &arguments);
     until(|| station.recorder.connects().len() == 1);

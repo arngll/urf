@@ -131,7 +131,7 @@ fn modes_program(linking: Linking) -> String {
 
 #[test]
 fn fopen_in_a_program_without_the_library_takes_these_modes() {
-    assert_eq!(modes_program(Linking::Without), MODES);
+    assert_eq!(modes_program(Linking::NotLinked), MODES);
 }
 
 #[test]

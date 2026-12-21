@@ -13,8 +13,8 @@ use crate::memory;
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn if_nametoindex(name: *const c_char) -> c_uint {
     let mut request: ifreq = unsafe { mem::zeroed() };
-    let answered =
-        unsafe { named(&mut request, name) }.and_then(|()| asked(libc::SIOCGIFINDEX, &mut request));
+    let answered = unsafe { set_ifr_name(&mut request, name) }
+        .and_then(|()| interface_ioctl(libc::SIOCGIFINDEX, &mut request));
     match answered {
         Ok(()) => unsafe { request.ifr_ifru.ifru_ifindex as c_uint },
         Err(errno) => {
@@ -28,7 +28,7 @@ pub unsafe extern "C" fn if_nametoindex(name: *const c_char) -> c_uint {
 pub unsafe extern "C" fn if_indextoname(index: c_uint, name: *mut c_char) -> *mut c_char {
     let mut request: ifreq = unsafe { mem::zeroed() };
     request.ifr_ifru.ifru_ifindex = index as c_int;
-    let copied = asked(libc::SIOCGIFNAME, &mut request).and_then(|()| {
+    let copied = interface_ioctl(libc::SIOCGIFNAME, &mut request).and_then(|()| {
         let found = request.ifr_name.map(|octet| octet as u8);
         unsafe { memory::write(&found, name.cast()) }
     });
@@ -45,7 +45,7 @@ pub unsafe extern "C" fn if_indextoname(index: c_uint, name: *mut c_char) -> *mu
     }
 }
 
-unsafe fn named(request: &mut ifreq, name: *const c_char) -> Result<(), Errno> {
+unsafe fn set_ifr_name(request: &mut ifreq, name: *const c_char) -> Result<(), Errno> {
     if name.is_null() {
         return Err(Errno(libc::EFAULT));
     }
@@ -59,7 +59,7 @@ unsafe fn named(request: &mut ifreq, name: *const c_char) -> Result<(), Errno> {
     Ok(())
 }
 
-fn asked(number: c_ulong, request: &mut ifreq) -> Result<(), Errno> {
+fn interface_ioctl(number: c_ulong, request: &mut ifreq) -> Result<(), Errno> {
     let fd = kernel::socket(libc::AF_UNIX, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0);
     if fd < 0 {
         return Err(Errno::last());
