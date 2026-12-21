@@ -34,10 +34,9 @@ task to run them).  The libax25 entries were seen: urf's tests run the
 unmodified library against files that lsockemud writes in the kernel's
 format, and assert what the library returns.  Of the ax25-tools
 entries, T1 and T2 were seen in a trace of the system calls the built
-programs make.  T3's kernel side was measured on a running kernel: a
-test program in a virtual machine with the out-of-tree modules loaded,
-at the commit named under Sources.  R9 to R12 come from reading alone
-as well.
+programs make.  T3 was measured on a running kernel: a test program
+and the three `_call` programs themselves, in a virtual machine with
+the out-of-tree modules loaded at the commit named under Sources.
 
 ## What urf does about them
 
@@ -898,8 +897,12 @@ behavior the source expects.
 
 **To reproduce.**  Run `ax25_call` toward a callsign that no station
 answers, with T1 and N2 set so that the link takes longer than 30
-seconds to fail.  After 30 seconds it prints an error naming an
-operation in progress.
+seconds to fail.  After 30 seconds it prints "ERROR: cannot connect to
+AX.25 callsign, Operation now in progress" and exits with status 1.
+`netrom_call` and `rose_call` toward a node that does not answer print
+"cannot connect to NET/ROM node, Operation already in progress" and
+"cannot connect to Rose address, Operation already in progress".  These
+are what the three programs printed on the kernel named above.
 
 **urf.**  librax25 waits for lsockemud's answer in a call the kernel
 restarts by itself for such a handler, so today the program does not
