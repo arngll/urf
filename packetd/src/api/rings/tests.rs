@@ -49,6 +49,7 @@ fn what_was_asked_for_is_in_force_within_what_the_link_settled() {
         n1: 256,
         compression: false,
         largest_packet: 256,
+        segments: true,
     };
     let settings = [
         ax25::Setting::Pid(0xF1.try_into().unwrap()),
@@ -83,4 +84,21 @@ fn a_rose_call_takes_an_option_that_only_its_setup_can_settle() {
     let t1 = rose::Setting::T1(Duration::from_secs(100));
     assert!(!Rose::LIVE.contains(&t1.name()));
     assert_eq!(Rose::takes(&caller, &[t1]), Ok(()));
+}
+
+#[test]
+fn a_clients_largest_packet_is_n1_on_a_link_that_does_not_segment() {
+    let up = session::Effective {
+        modulus: Modulus::Mod8,
+        window: 4,
+        n1: 256,
+        compression: false,
+        largest_packet: 256,
+        segments: false,
+    };
+    let pid = ax25::ClientPid::try_from(0xCC).unwrap();
+    assert_eq!(largest_packet(pid, &up), 256);
+    assert_eq!(largest_packet(ax25::ClientPid::TEXT, &up), 256);
+    let segmenting = session::Effective { segments: true, ..up };
+    assert_eq!(largest_packet(pid, &segmenting), 32_639);
 }

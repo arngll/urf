@@ -3001,6 +3001,32 @@ fn a_link_to_a_neighbor_with_long_info_fields_takes_260_octets_whichever_end_pla
     assert_eq!(least_receive_limit_of_link(&mgmt_rx), 256);
 }
 
+fn segments_unnegotiated_on_link(mgmt_rx: &crossbeam_channel::Receiver<Command>) -> bool {
+    match mgmt_rx.try_recv().expect("a link is built") {
+        Command::NewLink(Born { link_params, .. }) => link_params.segment_unnegotiated,
+        other => panic!("expected a NewLink, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_link_to_a_neighbor_with_segment_unnegotiated_says_so_whichever_end_places_it() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (rose, _rose) = crossbeam_channel::bounded(1);
+    let handle = handle.with_taps(Taps { netrom: None, rose: Some(rose) });
+    let neighbors = [Via { id: id("KZ2X"), port: VHF }, Via { id: id("VK2DOT"), port: VHF }];
+    handle.rose_neighbors_are(BTreeSet::from(neighbors));
+    let options = BTreeSet::from([Workaround::SegmentUnnegotiated]);
+    let segmenting = crate::port::Neighbor { via: ax25::Path::DIRECT, mode: None, options };
+    handle.mac(VHF).unwrap().neighbors_are(BTreeMap::from([(id("KZ2X"), segmenting)]));
+
+    handle.route_frame(VHF, &sabm_to("NJ7P", "KZ2X"));
+    assert!(segments_unnegotiated_on_link(&mgmt_rx));
+    let _placed = handle.dial(LinkKey::between(VHF, "KZ2X", "NJ7P-3"), vec![], None, &[]).unwrap();
+    assert!(segments_unnegotiated_on_link(&mgmt_rx));
+    handle.route_frame(VHF, &sabm_to("NJ7P", "VK2DOT"));
+    assert!(!segments_unnegotiated_on_link(&mgmt_rx));
+}
+
 fn admitted_as(mgmt_rx: &crossbeam_channel::Receiver<Command>) -> Admitted {
     match mgmt_rx.try_recv().expect("a link is built") {
         Command::NewLink(Born { origin: Origin::Inbound { admitted, .. }, .. }) => admitted,

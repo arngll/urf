@@ -4065,3 +4065,84 @@ fn a_recovering_link_asked_to_connect_stays_up_and_does_nothing() {
     };
     assert_eq!(effects, WindowEffects::NONE);
 }
+
+// --- Segmenting: only where XID agreed to it, or the neighbor's option says so ---
+
+fn peers_xid(ctx: &LinkContext) -> Frame {
+    let peer = super::super::xid::XidParams::capabilities(&ctx.params, false);
+    remote_to_local::u_command(Unnumbered::Xid, Poll::Poll).with_info(Bytes::from(peer.encode()))
+}
+
+#[test]
+fn a_link_our_xid_was_answered_for_segments() {
+    let mut ctx = link_context();
+    let link = negotiated_to_sabme(&mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert!(ctx.segments());
+}
+
+#[test]
+fn a_link_that_answered_the_peers_xid_segments() {
+    let mut ctx = link_context();
+    let (link, _) =
+        Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(peers_xid(&ctx)));
+    assert!(matches!(link, Link::XidAnswered(_)), "{link}");
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert!(ctx.segments());
+}
+
+#[test]
+fn a_link_called_with_sabm_after_its_xid_was_refused_does_not_segment() {
+    let mut ctx = link_context();
+    let link = connected_link(&mut ctx);
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert!(!ctx.segments());
+}
+
+#[test]
+fn a_link_made_with_the_tentative_sabme_does_not_segment() {
+    let mut ctx = link_context();
+    let link = trying_sabme(&mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert!(!ctx.segments());
+}
+
+#[test]
+fn a_link_that_answered_a_sabm_does_not_segment() {
+    let mut ctx = link_context();
+    let (link, _) =
+        Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert!(!ctx.segments());
+}
+
+#[test]
+fn a_link_that_answered_a_sabm_segments_when_its_neighbor_has_segment_unnegotiated() {
+    let mut ctx = link_context().with_segment_unnegotiated();
+    let (link, _) =
+        Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert!(ctx.segments());
+}
+
+#[test]
+fn a_link_the_peer_resets_with_sabm_no_longer_segments() {
+    let mut ctx = link_context();
+    let link = negotiated_to_sabme(&mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert!(!ctx.segments());
+}
+
+#[test]
+fn a_link_up_without_xid_segments_once_it_answers_the_peers_xid() {
+    let mut ctx = link_context();
+    let link = connected_link(&mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(peers_xid(&ctx)));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert!(ctx.segments());
+}

@@ -138,6 +138,7 @@ fn test_link_params() -> LinkParams {
         call_tries: None,
         paclen: None,
         least_receive_limit: 256,
+        segment_unnegotiated: false,
     }
 }
 
@@ -796,6 +797,7 @@ fn v20() -> session::Effective {
         n1: 256,
         compression: false,
         largest_packet: 256,
+        segments: false,
     }
 }
 
@@ -1211,8 +1213,21 @@ fn params_compressing(compression: bool) -> LinkParams {
     params
 }
 
+/// A v2.2 peer's XID: modulo 128, a window of 4 and an I field of
+/// 256 octets, offering compression where `compression`.
+fn v22_xid(compression: bool) -> Vec<u8> {
+    let mut offered = vec![
+        0x02, 0x02, 0x21, 0x00, 0x03, 0x03, 0x82, 0xA8, 0x02, 0x06, 0x02, 0x08, 0x00, 0x08, 0x01,
+        0x04,
+    ];
+    if compression {
+        offered.extend_from_slice(&[0x10, 0x00]);
+    }
+    offered
+}
+
 /// A link at `modulus` with a session, connected by the peer's
-/// SABM or SABME and its UA drained.
+/// SABM, or its XID and SABME, and its answers drained.
 fn connected_at(
     modulus: Modulus,
     compression: bool,
@@ -1223,17 +1238,45 @@ fn connected_at(
     lt.attach(attachment);
     let kind = match modulus {
         Modulus::Mod8 => Unnumbered::Sabm,
-        Modulus::Mod128 => Unnumbered::Sabme,
+        Modulus::Mod128 => {
+            deliver(&mut lt, &frame_tx, &xid_offering(&v22_xid(compression)));
+            port_rx.try_recv().expect("the XID answered");
+            Unnumbered::Sabme
+        }
     };
     deliver(&mut lt, &frame_tx, &Frame::command_u(id("NJ7P"), id("N7LEM"), kind, Poll::Poll));
     port_rx.try_recv().expect("UA");
-    let largest_packet = match modulus {
-        Modulus::Mod8 => 256,
-        Modulus::Mod128 => 32_639,
+    let (largest_packet, segments) = match modulus {
+        Modulus::Mod8 => (256, false),
+        Modulus::Mod128 => (32_639, true),
     };
-    let effective = session::Effective { modulus, compression, largest_packet, ..v20() };
+    let effective = session::Effective { modulus, compression, largest_packet, segments, ..v20() };
     assert_eq!(session.try_recv(), Some(up_with(effective)));
     (lt, frame_tx, port_rx, session)
+}
+
+#[test]
+fn text_on_a_link_made_with_sabme_and_no_xid_goes_out_in_plain_i_frames() {
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) =
+        test_link_thread_speaking(params_compressing(false));
+    let (attachment, mut session) = session::attach();
+    lt.attach(attachment);
+    let sabme = Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabme, Poll::Poll);
+    deliver(&mut lt, &frame_tx, &sabme);
+    port_rx.try_recv().expect("UA");
+    let effective = session::Effective { modulus: Modulus::Mod128, ..v20() };
+    assert_eq!(session.try_recv(), Some(up_with(effective)));
+    let data = counted_lines(600);
+    session.send(Pid::NoLayer3, data.clone()).unwrap();
+    lt.process_requests();
+    assert_eq!(
+        i_frames(&port_rx, Modulus::Mod128),
+        vec![
+            (Pid::NoLayer3, data.slice(..256)),
+            (Pid::NoLayer3, data.slice(256..512)),
+            (Pid::NoLayer3, data.slice(512..)),
+        ]
+    );
 }
 
 /// Every I-frame waiting on the wire as (PID, info), in order.
@@ -1566,7 +1609,7 @@ fn a_write_held_across_a_reset_goes_out_uncompressed_on_a_new_link_that_agreed_n
     let (lt, sent) = held_across_a_reset(
         protocol::ax25::state::Configured { compression: true, ..Default::default() },
         &[0x10, 0x00],
-        session::Effective { compression: true, ..v20() },
+        session::Effective { compression: true, segments: true, ..v20() },
         &data,
     );
     assert!(!lt.ctx.compression());
@@ -1583,7 +1626,7 @@ fn a_write_held_across_a_reset_is_cut_at_the_new_links_n1() {
             ..Default::default()
         },
         &[0x06, 0x02, 0x08, 0x00],
-        v20(),
+        session::Effective { segments: true, ..v20() },
         &data,
     );
     assert_eq!(lt.ctx.max_info_len(), 512);
@@ -3877,7 +3920,31 @@ fn rose_link(
     crossbeam_channel::Receiver<crate::port::Leaving>,
     crossbeam_channel::Receiver<switch::Tapped>,
 ) {
-    let params = LinkParams { least_receive_limit, ..test_link_params() };
+    rose_link_speaking(LinkParams { least_receive_limit, ..test_link_params() })
+}
+
+/// The link to a neighbor with long-info-fields and segment-unnegotiated.
+fn linux_rose_link() -> (
+    LinkThread,
+    FrameTx,
+    crossbeam_channel::Receiver<crate::port::Leaving>,
+    crossbeam_channel::Receiver<switch::Tapped>,
+) {
+    rose_link_speaking(LinkParams {
+        least_receive_limit: 260,
+        segment_unnegotiated: true,
+        ..test_link_params()
+    })
+}
+
+fn rose_link_speaking(
+    params: LinkParams,
+) -> (
+    LinkThread,
+    FrameTx,
+    crossbeam_channel::Receiver<crate::port::Leaving>,
+    crossbeam_channel::Receiver<switch::Tapped>,
+) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
     lt.taps.rose = Some(rose_tx);
@@ -3908,8 +3975,8 @@ fn a_link_taking_long_info_fields_takes_a_260_octet_i_frame_where_n1_is_256() {
 }
 
 #[test]
-fn a_link_taking_long_info_fields_puts_259_octet_segments_back_together() {
-    let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(260);
+fn a_link_with_segment_unnegotiated_puts_259_octet_segments_back_together() {
+    let (mut lt, frame_tx, port_rx, rose_rx) = linux_rose_link();
     let packet: Bytes = (0..700u32).map(|n| (n % 251) as u8).collect();
     let pieces = protocol::ax25::segment::SegmentSession::new()
         .segment_outbound(Pid::X25Plp, &packet, 259)
@@ -3940,8 +4007,8 @@ fn a_link_to_any_other_neighbor_neither_takes_nor_acknowledges_a_257_octet_i_fra
 }
 
 #[test]
-fn a_link_taking_long_info_fields_sends_no_longer_an_i_field_than_n1() {
-    let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(260);
+fn a_link_with_segment_unnegotiated_sends_no_longer_an_i_field_than_n1() {
+    let (mut lt, frame_tx, port_rx, rose_rx) = linux_rose_link();
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"first"));
     let _rose = rose_rx.try_recv().expect("tapped").session.expect("ROSE's end");
     lt.handle_request(
@@ -3951,4 +4018,72 @@ fn a_link_taking_long_info_fields_sends_no_longer_an_i_field_than_n1() {
     lt.offer_held();
     let lengths: Vec<usize> = i_frames_of(&port_rx).iter().map(|(_, info)| info.len()).collect();
     assert_eq!(lengths, [256, 256, 192]);
+}
+
+fn segments_of_700_octets() -> Vec<(Pid, Bytes)> {
+    let packet: Bytes = (0..700u32).map(|n| (n % 251) as u8).collect();
+    protocol::ax25::segment::SegmentSession::new()
+        .segment_outbound(Pid::X25Plp, &packet, 256)
+        .unwrap()
+}
+
+#[test]
+fn a_link_made_with_sabm_puts_no_segments_back_together_and_acknowledges_them() {
+    let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(256);
+    for frame in peer_i_frames(&segments_of_700_octets(), 0, Modulus::Mod8) {
+        deliver(&mut lt, &frame_tx, &frame);
+    }
+    assert_eq!(tapped(&rose_rx), Vec::<Bytes>::new());
+    assert_eq!(acknowledged(&mut lt, &port_rx), vec![rr(3)]);
+}
+
+fn rose_writes(lt: &mut LinkThread, len: usize) {
+    lt.handle_request(
+        session::Request::Data { pid: Pid::X25Plp, data: Bytes::from(vec![0x20; len]) },
+        Writer::Layer3(Owner::Rose),
+    );
+    lt.offer_held();
+}
+
+#[test]
+fn a_link_made_with_sabm_sends_nothing_of_a_layer_3_packet_longer_than_n1() {
+    let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(256);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"first"));
+    let _rose = rose_rx.try_recv().expect("tapped").session.expect("ROSE's end");
+    rose_writes(&mut lt, 700);
+    assert_eq!(i_frames_of(&port_rx), vec![]);
+    rose_writes(&mut lt, 200);
+    let lengths: Vec<usize> = i_frames_of(&port_rx).iter().map(|(_, info)| info.len()).collect();
+    assert_eq!(lengths, [200]);
+}
+
+#[test]
+fn a_link_whose_peers_xid_was_answered_segments_a_layer_3_packet_longer_than_n1() {
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(test_link_params());
+    let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
+    lt.taps.rose = Some(rose_tx);
+    deliver(&mut lt, &frame_tx, &xid_offering(&[0x06, 0x02, 0x08, 0x00]));
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    let _answers = controls(&port_rx);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"first"));
+    let _rose = rose_rx.try_recv().expect("tapped").session.expect("ROSE's end");
+    rose_writes(&mut lt, 700);
+    let lengths: Vec<usize> = i_frames_of(&port_rx).iter().map(|(_, info)| info.len()).collect();
+    assert_eq!(lengths, [256, 256, 192]);
+}
+
+#[test]
+fn a_link_whose_peers_xid_was_answered_puts_segments_back_together() {
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(test_link_params());
+    let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
+    lt.taps.rose = Some(rose_tx);
+    deliver(&mut lt, &frame_tx, &xid_offering(&[0x06, 0x02, 0x08, 0x00]));
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    let _answers = controls(&port_rx);
+    let pieces = segments_of_700_octets();
+    for frame in peer_i_frames(&pieces, 0, Modulus::Mod8) {
+        deliver(&mut lt, &frame_tx, &frame);
+    }
+    let packet: Bytes = (0..700u32).map(|n| (n % 251) as u8).collect();
+    assert_eq!(tapped(&rose_rx), vec![packet]);
 }

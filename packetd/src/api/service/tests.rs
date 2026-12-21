@@ -292,6 +292,7 @@ impl Station {
             n1: 256,
             compression: false,
             largest_packet: 256,
+            segments: true,
         });
         attachment.room().unwrap().expect("room").send(session::Received::Connected(up));
         assert!(self.switch.listeners().offer(riding(session)).is_ok());
@@ -962,6 +963,7 @@ async fn a_call_under_a_listed_pid_rides_the_link_and_says_its_pid() {
         n1: 256,
         compression: false,
         largest_packet: 256,
+        segments: true,
     });
     let ip = Bytes::from_static(b"ip");
     for said in [
@@ -996,6 +998,7 @@ async fn a_call_under_a_listed_pid_is_answered_under_that_pid_and_no_other() {
         n1: 256,
         compression: false,
         largest_packet: 256,
+        segments: true,
     });
     attachment.room().unwrap().expect("room").send(session::Received::Connected(up));
     let [ip, arp] = [0xCC, 0xCD].map(|pid| ax25::ClientPid::try_from(pid).unwrap());
@@ -1030,6 +1033,7 @@ async fn a_pid_circuits_stream_says_how_many_packets_it_lost() {
         n1: 256,
         compression: false,
         largest_packet: 256,
+        segments: true,
     });
     let ip = Bytes::from_static(b"ip");
     for said in [
@@ -1061,6 +1065,7 @@ async fn answering_text_on_a_layer_3_link_takes_the_link_as_it_is() {
         n1: 256,
         compression: false,
         largest_packet: 256,
+        segments: true,
     });
     let text = Bytes::from_static(b"hello");
     for said in [
