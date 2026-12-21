@@ -131,7 +131,10 @@ impl Socket {
             Err(errno) => Err(errno),
         };
         if let Err(errno) = sent {
-            tracing::debug!("socket {}: a datagram written was not sent: {errno}", self.cookie);
+            tracing::debug!(
+                "socket {}: dropped a datagram the program wrote: {errno}",
+                self.cookie
+            );
         }
     }
 
@@ -145,11 +148,11 @@ impl Socket {
             Ok(Offered::Taken) => {}
             Ok(Offered::Full) => {
                 tracing::trace!(
-                    "socket {}: a datagram dropped, the socket being full",
+                    "socket {}: dropped a datagram: the program's socket is full",
                     self.cookie
                 );
             }
-            Err(why) => tracing::debug!("socket {}: a datagram dropped: {why}", self.cookie),
+            Err(why) => tracing::debug!("socket {}: dropped a datagram: {why}", self.cookie),
         }
     }
 }

@@ -214,7 +214,7 @@ fn receive(fd: BorrowedFd<'_>, buffer: &mut [u8]) -> io::Result<Received> {
     let mut buffers = [IoSliceMut::new(buffer)];
     let received = rustix::net::recvmsg(fd, &mut buffers, &mut control, RecvFlags::CMSG_CLOEXEC)?;
     if received.flags.contains(ReturnFlags::TRUNC) {
-        let longer = format!("a message longer than {LONGEST_MESSAGE} octets");
+        let longer = format!("the program sent a message longer than {LONGEST_MESSAGE} octets");
         return Err(io::Error::new(io::ErrorKind::InvalidData, longer));
     }
     let mut credentials = false;

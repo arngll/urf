@@ -889,7 +889,7 @@ async fn lsockemud_leaves_a_socket_another_accepts_on_alone() {
     assert_eq!(again.kind(), io::ErrorKind::AddrInUse);
     assert_eq!(
         again.to_string(),
-        format!("{} accepts connections already", lsockemud.path.display())
+        format!("another process is already accepting connections on {}", lsockemud.path.display())
     );
     let (socket, name) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
     assert_eq!(name, named(&socket, "ax25/seqpacket"));

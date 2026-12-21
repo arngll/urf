@@ -119,9 +119,12 @@ impl Socket {
         match self.end.outgoing.offer(&frame, &address) {
             Ok(Offered::Taken) => {}
             Ok(Offered::Full) => {
-                tracing::trace!("socket {}: a frame dropped, the socket being full", self.cookie);
+                tracing::trace!(
+                    "socket {}: dropped a frame: the program's socket is full",
+                    self.cookie
+                );
             }
-            Err(why) => tracing::debug!("socket {}: a frame dropped: {why}", self.cookie),
+            Err(why) => tracing::debug!("socket {}: dropped a frame: {why}", self.cookie),
         }
     }
 }

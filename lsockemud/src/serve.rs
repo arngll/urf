@@ -75,7 +75,8 @@ fn remove_stale(path: &Path) -> io::Result<()> {
         Err(Errno::CONNREFUSED) => std::fs::remove_file(path),
         Err(errno) => Err(errno.into()),
         Ok(()) => {
-            let taken = format!("{} accepts connections already", path.display());
+            let taken =
+                format!("another process is already accepting connections on {}", path.display());
             Err(io::Error::new(io::ErrorKind::AddrInUse, taken))
         }
     }
