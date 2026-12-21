@@ -472,7 +472,7 @@ fn a_name_or_qth_a_member_here_sets_is_told_to_the_links() {
     let mut server = Server::new(test_config_with_link());
     let (link_tx, mut link_rx) = link_queue();
     server.link_txs.insert(LinkId(0), link_tx);
-    server.links[0].life = Life::idle().connecting().session_up().answered();
+    server.links[0].life = Life::Linked;
     server.arrived(&id("W1AW"), &named("Hiram", ""), Room::default());
     drain(&mut link_rx);
 
@@ -500,7 +500,7 @@ fn link_state_machine() {
 fn link_connected_sends_rtl() {
     let mut server = Server::new(test_config_with_link());
     let (tx, mut rx) = link_queue();
-    server.links[0].life = Life::idle().connecting();
+    server.links[0].life = Life::Connecting;
 
     server.link_connected(LinkId(0), tx);
     assert_eq!(server.links[0].life.name(), "Greeting");
@@ -510,7 +510,7 @@ fn link_connected_sends_rtl() {
 #[test]
 fn link_ok_transitions_to_linked() {
     let mut server = Server::new(test_config_with_link());
-    server.links[0].life = Life::idle().connecting().session_up();
+    server.links[0].life = Life::Greeting;
 
     server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
     assert!(server.links[0].life.is_linked());
@@ -519,7 +519,7 @@ fn link_ok_transitions_to_linked() {
 #[test]
 fn link_disconnected_cleanup() {
     let mut server = Server::new(test_config_with_link());
-    server.links[0].life = Life::idle().connecting().session_up().answered();
+    server.links[0].life = Life::Linked;
     let user_key = at("W1AW", "VK2DOT");
     server.users.insert(
         user_key,
@@ -555,25 +555,25 @@ fn a_link_that_drops_and_comes_back_is_linked_again() {
     let (tx, mut rx) = link_queue();
     server.link_connected(LinkId(0), tx);
     server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
-    assert_eq!(server.links[0].life, Life::Linked(Linked));
+    assert_eq!(server.links[0].life, Life::Linked);
     assert_eq!(drain(&mut rx), vec![line("*RTL"), Outbound::Linked]);
 
     server.link_disconnected(LinkId(0));
-    assert_eq!(server.links[0].life, Life::Idle(Idle));
+    assert_eq!(server.links[0].life, Life::Idle);
 
     let (tx, mut rx) = link_queue();
     server.link_connected(LinkId(0), tx);
-    assert_eq!(server.links[0].life, Life::Greeting(Greeting), "greeting again");
+    assert_eq!(server.links[0].life, Life::Greeting, "greeting again");
     assert_eq!(drain(&mut rx), vec![line("*RTL")]);
     server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
-    assert_eq!(server.links[0].life, Life::Linked(Linked));
+    assert_eq!(server.links[0].life, Life::Linked);
 }
 
 #[test]
 fn a_failed_connect_leaves_the_link_idle() {
     let mut server = Server::new(test_config_with_link());
     server.link_connect_failed(LinkId(0));
-    assert_eq!(server.links[0].life, Life::Idle(Idle));
+    assert_eq!(server.links[0].life, Life::Idle);
 }
 
 #[test]
@@ -612,7 +612,7 @@ fn an_answered_link_that_sends_rtl_is_linked_and_told_the_state() {
             )),
         ]
     );
-    assert_eq!(server.links[0].life, Life::Linked(Linked));
+    assert_eq!(server.links[0].life, Life::Linked);
 }
 
 #[test]
@@ -635,7 +635,7 @@ fn an_answered_link_from_a_node_already_known_is_refused() {
         ]
     );
     assert_eq!(drain(&mut rx1), vec![]);
-    assert_eq!(server.links[0].life, Life::Idle(Idle));
+    assert_eq!(server.links[0].life, Life::Idle);
 }
 
 #[test]
@@ -656,7 +656,7 @@ fn an_answered_link_that_says_anything_but_rtl_is_closed() {
             Outbound::Close(Ending::Refused)
         ]
     );
-    assert_eq!(server.links[0].life, Life::Idle(Idle));
+    assert_eq!(server.links[0].life, Life::Idle);
 }
 
 #[test]
@@ -750,7 +750,7 @@ fn a_link_whose_node_is_known_is_not_dialed() {
     drain(&mut rx0);
 
     assert!(!server.may_dial(LinkId(0)));
-    assert_eq!(server.links[0].life, Life::Idle(Idle));
+    assert_eq!(server.links[0].life, Life::Idle);
     assert_eq!(drain(&mut rx0), vec![]);
 }
 
@@ -768,7 +768,7 @@ fn ok_from_a_node_that_became_known_meanwhile_drops_the_link() {
 
     assert_eq!(drain(&mut rx0), vec![Outbound::Close(Ending::Looped)]);
     assert_eq!(drain(&mut rx1), vec![]);
-    assert_eq!(server.links[0].life, Life::Idle(Idle));
+    assert_eq!(server.links[0].life, Life::Idle);
 }
 
 #[test]
@@ -781,7 +781,7 @@ fn rtl_on_a_link_stationd_dialed_is_not_answered() {
     server.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
 
     assert_eq!(drain(&mut rx), vec![]);
-    assert_eq!(server.links[0].life, Life::Greeting(Greeting));
+    assert_eq!(server.links[0].life, Life::Greeting);
 }
 
 #[test]
@@ -810,7 +810,7 @@ fn an_answered_circuit_replaces_the_link_it_had() {
 #[test]
 fn timer_tick_does_not_connect() {
     let mut server = Server::new(test_config_with_link());
-    server.links[0].life = Life::idle();
+    server.links[0].life = Life::Idle;
     server.timer_tick();
     assert!(server.links[0].life.is_idle());
 }

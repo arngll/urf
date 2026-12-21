@@ -117,7 +117,7 @@ mod tests {
     use super::*;
     use urf::test_util::test_call;
 
-    use crate::chat::types::{LinkId, Linked};
+    use crate::chat::types::LinkId;
     use urf::chat::message::Topic;
     use urf::types::station::Id;
 
@@ -160,7 +160,7 @@ mod tests {
     #[test]
     fn a_chat_link_row_says_open_or_its_state() {
         let vk2dot = Id::parse("VK2DOT").unwrap();
-        let links = [(vk2dot, Life::Linked(Linked)), (vk2dot, Life::idle())];
+        let links = [(vk2dot, Life::Linked), (vk2dot, Life::Idle)];
         let html = page_chat_status(&test_call(), &[], &links).into_string();
         assert!(html.contains("<tr><td>VK2DOT</td><td>Open</td></tr>"), "{html}");
         assert!(html.contains("<tr><td>VK2DOT</td><td>Idle</td></tr>"), "{html}");

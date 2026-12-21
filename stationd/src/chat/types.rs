@@ -80,149 +80,41 @@ impl Node {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Idle;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Connecting;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Greeting;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Linked;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Answering;
-
-impl Idle {
-    pub(crate) fn connect(self) -> Connecting {
-        Connecting
-    }
-
-    pub(crate) fn answer(self) -> Answering {
-        Answering
-    }
-}
-
-impl Connecting {
-    pub(crate) fn session_up(self) -> Greeting {
-        Greeting
-    }
-
-    pub(crate) fn failed(self) -> Idle {
-        Idle
-    }
-
-    pub(crate) fn answered(self) -> Linked {
-        Linked
-    }
-}
-
-impl Greeting {
-    pub(crate) fn answered(self) -> Linked {
-        Linked
-    }
-
-    pub(crate) fn lost(self) -> Idle {
-        Idle
-    }
-}
-
-impl Answering {
-    pub(crate) fn answered(self) -> Linked {
-        Linked
-    }
-
-    pub(crate) fn lost(self) -> Idle {
-        Idle
-    }
-}
-
-impl Linked {
-    pub(crate) fn lost(self) -> Idle {
-        Idle
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Life {
-    Idle(Idle),
-    Connecting(Connecting),
-    Greeting(Greeting),
-    Linked(Linked),
-    Answering(Answering),
+    Idle,
+    Connecting,
+    Greeting,
+    Linked,
+    Answering,
 }
 
 impl Life {
-    pub(crate) fn idle() -> Self {
-        Self::Idle(Idle)
-    }
-
     pub(crate) fn is_linked(self) -> bool {
-        matches!(self, Self::Linked(_))
+        matches!(self, Self::Linked)
     }
 
     pub(crate) fn is_idle(self) -> bool {
-        matches!(self, Self::Idle(_))
+        matches!(self, Self::Idle)
     }
 
     pub(crate) fn is_answering(self) -> bool {
-        matches!(self, Self::Answering(_))
-    }
-
-    pub(crate) fn answering(self) -> Self {
-        match self {
-            Self::Idle(idle) => Self::Answering(idle.answer()),
-            other => other,
-        }
-    }
-
-    pub(crate) fn connecting(self) -> Self {
-        match self {
-            Self::Idle(idle) => Self::Connecting(idle.connect()),
-            other => other,
-        }
-    }
-
-    /// The link task's session is up, whatever the server thought:
-    /// a task that reconnected after a drop the server saw is
-    /// greeting again.
-    pub(crate) fn session_up(self) -> Self {
-        match self {
-            Self::Connecting(connecting) => Self::Greeting(connecting.session_up()),
-            Self::Idle(idle) => Self::Greeting(idle.connect().session_up()),
-            Self::Greeting(greeting) => Self::Greeting(greeting),
-            Self::Linked(linked) => Self::Greeting(linked.lost().connect().session_up()),
-            Self::Answering(answering) => Self::Greeting(answering.lost().connect().session_up()),
-        }
+        matches!(self, Self::Answering)
     }
 
     pub(crate) fn answered(self) -> Self {
         match self {
-            Self::Connecting(connecting) => Self::Linked(connecting.answered()),
-            Self::Greeting(greeting) => Self::Linked(greeting.answered()),
-            Self::Answering(answering) => Self::Linked(answering.answered()),
-            other => other,
-        }
-    }
-
-    pub(crate) fn lost(self) -> Self {
-        match self {
-            Self::Connecting(connecting) => Self::Idle(connecting.failed()),
-            Self::Greeting(greeting) => Self::Idle(greeting.lost()),
-            Self::Linked(linked) => Self::Idle(linked.lost()),
-            Self::Answering(answering) => Self::Idle(answering.lost()),
-            Self::Idle(idle) => Self::Idle(idle),
+            Self::Connecting | Self::Greeting | Self::Answering => Self::Linked,
+            Self::Idle | Self::Linked => self,
         }
     }
 
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Self::Idle(_) => "Idle",
-            Self::Connecting(_) => "Connecting",
-            Self::Greeting(_) => "Greeting",
-            Self::Linked(_) => "Linked",
-            Self::Answering(_) => "Answering",
+            Self::Idle => "Idle",
+            Self::Connecting => "Connecting",
+            Self::Greeting => "Greeting",
+            Self::Linked => "Linked",
+            Self::Answering => "Answering",
         }
     }
 }

@@ -111,7 +111,7 @@ impl Server {
             .map(|(i, _)| Link {
                 id: LinkId(u32::try_from(i).expect("a configured link index fits a u32")),
                 config_index: i,
-                life: Life::idle().connecting(),
+                life: Life::Connecting,
                 last_heard: Instant::now(),
                 told: Told::default(),
             })
@@ -332,7 +332,10 @@ impl Server {
     pub(crate) fn link_connected(&mut self, link_id: LinkId, outbound: backlog::Writer<Outbound>) {
         self.link_txs.insert(link_id, outbound);
         if let Some(link) = self.find_link_mut(link_id) {
-            link.life = link.life.session_up();
+            // The link task's session is up, whatever the server thought:
+            // a task that reconnected after a drop the server saw is
+            // greeting again.
+            link.life = Life::Greeting;
             link.last_heard = Instant::now();
 
             // Send *RTL handshake
@@ -349,7 +352,7 @@ impl Server {
             return true;
         }
         if let Some(link) = self.find_link_mut(link_id) {
-            link.life = link.life.lost();
+            link.life = Life::Idle;
         }
         false
     }
@@ -361,7 +364,7 @@ impl Server {
 
     pub(crate) fn may_replace(&self, link_id: LinkId) -> bool {
         self.find_link(link_id).is_none_or(|link| {
-            !matches!(link.life, Life::Greeting(_))
+            link.life != Life::Greeting
                 || self.config.links[link.config_index].id < self.config.node_id
         })
     }
@@ -372,7 +375,7 @@ impl Server {
         }
         self.link_txs.insert(link_id, outbound);
         if let Some(link) = self.find_link_mut(link_id) {
-            link.life = link.life.answering();
+            link.life = Life::Answering;
             link.last_heard = Instant::now();
             self.send_to_link(link_id, format!("[BPQChatServer-{VERSION}]").as_str());
         }
@@ -382,7 +385,7 @@ impl Server {
     pub(crate) fn link_disconnected(&mut self, link_id: LinkId) {
         self.link_txs.remove(&link_id);
         if let Some(link) = self.find_link_mut(link_id) {
-            link.life = link.life.lost();
+            link.life = Life::Idle;
         }
         self.link_drop(link_id);
     }
@@ -435,7 +438,7 @@ impl Server {
     fn hang_up(&mut self, link_id: LinkId, ending: Ending) {
         self.command_link(link_id, Outbound::Close(ending));
         if let Some(link) = self.find_link_mut(link_id) {
-            link.life = link.life.lost();
+            link.life = Life::Idle;
         }
     }
 
@@ -938,7 +941,7 @@ impl Server {
     /// Mark a link connection as failed.
     pub(crate) fn link_connect_failed(&mut self, link_id: LinkId) {
         if let Some(link) = self.find_link_mut(link_id) {
-            link.life = link.life.lost();
+            link.life = Life::Idle;
         }
     }
 }
