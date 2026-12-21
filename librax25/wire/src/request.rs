@@ -116,11 +116,11 @@ impl Call {
             GET_PEER_NAME => Ok(Self::GetPeerName),
             GET_SOCK_OPT => Self::read_get_sock_opt(reader),
             SHUTDOWN => reader.i32().map(|how| Self::Shutdown { how }),
-            _ => Self::read_carrying(operation, reader),
+            _ => Self::read_variable_length(operation, reader),
         }
     }
 
-    fn read_carrying(operation: u8, reader: &mut Reader<'_>) -> Result<Self, Error> {
+    fn read_variable_length(operation: u8, reader: &mut Reader<'_>) -> Result<Self, Error> {
         match operation {
             BIND => Ok(Self::Bind { address: reader.rest().to_vec() }),
             CONNECT => Self::read_connect(reader),
