@@ -141,7 +141,7 @@ impl NetworkHeader {
     pub fn encode(&self) -> [u8; 15] {
         let mut out = [0u8; 15];
         out[0..7].copy_from_slice(&self.origin.encode());
-        out[7..14].copy_from_slice(&self.destination.encode());
+        out[7..14].copy_from_slice(&WireId::new(self.destination.id, false).encode(true));
         out[14] = self.ttl;
         out
     }

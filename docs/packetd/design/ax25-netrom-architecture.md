@@ -1897,7 +1897,7 @@ for the sender that waits on it.
 
 Network header (15 bytes):
 - Origin callsign (7 bytes, AX.25 shifted format)
-- Destination callsign (7 bytes, AX.25 shifted format)
+- Destination callsign (7 bytes, AX.25 shifted format, extension bit set)
 - Time-to-live (1 byte)
 
 Both callsign fields use the same 7-byte encoding as AX.25 address
@@ -1905,6 +1905,18 @@ subfields (6 shifted ASCII bytes + SSID byte), but they are standalone
 fields — the HDLC extension bit (bit 0 of the SSID byte) has no
 chain-termination meaning here.  Parsed with a dedicated `NodeAddress`
 reader, not the AX.25 address-chain parser.
+
+packetd writes the origin with the extension bit clear and the
+destination with it set, as the NET/ROM document's figure gives the
+destination ("AX.25 shifted format w/EOA bit") and as Linux
+(`nr_out.c`) and JNOS2 (`htonnr3`) write it.  LinBPQ writes the
+destination as its tables hold it, with the bit clear, except when it
+turns a frame round to answer it (`L3SWAPADDRESSES`), where it sets
+the bit on the origin instead.  All three compare a header's
+addresses with the bit masked off, and packetd reads either: the
+reader ignores the bit in both fields.  A frame packetd forwards is
+written again, so it leaves with the destination's bit set whatever
+it arrived with.
 
 Transport header (5 bytes):
 - Circuit index (1 byte)
