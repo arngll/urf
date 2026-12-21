@@ -169,8 +169,15 @@ impl Lsockemud {
         users: Vec<User>,
         neighbors: Vec<Neighbor>,
     ) -> Self {
-        let table = start(&path, host(packetd.clone(), users, neighbors), packetd).unwrap();
+        let (interfaces, current) = watch::channel(Arc::new(interfaces()));
+        let host = host(current, packetd.clone(), users, neighbors);
+        let table = start(&path, host, interfaces, packetd).unwrap();
         Self { _directory: directory, path, table }
+    }
+
+    async fn set_mtu(&self, name: &[u8], mtu: i32) {
+        let set = self.interface(SIOCSIFMTU, &ifreq(name, &mtu.to_ne_bytes())).await;
+        assert_eq!(Reply::read(&set.data), Ok(done(&[])));
     }
 
     async fn call(&self, socket: &OwnedFd, call: Call) -> Reply {
@@ -259,12 +266,13 @@ impl Lsockemud {
 }
 
 fn host(
+    interfaces: watch::Receiver<Arc<Interfaces>>,
     packetd: watch::Receiver<Option<packet::Handle>>,
     users: Vec<User>,
     neighbors: Vec<Neighbor>,
 ) -> Host {
     Host {
-        interfaces: Arc::new(interfaces()),
+        interfaces,
         users: users.into(),
         neighbors: neighbors.into(),
         ax25: names::Handle::start(packetd.clone()),

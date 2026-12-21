@@ -212,33 +212,37 @@ fn a_frame_is_carried_after_the_kiss_data_octet() {
 
 #[test]
 fn a_frame_written_is_the_kiss_data_octet_and_an_ax25_frame() {
-    assert_eq!(written(&beacon_written()), Ok(beacon()));
+    assert_eq!(written(&beacon_written(), 256), Ok(beacon()));
 }
 
 #[test]
 fn an_empty_frame_written_is_einval() {
-    assert_eq!(written(&[]), Err(Errno::INVAL));
+    assert_eq!(written(&[], 256), Err(Errno::INVAL));
 }
 
 #[test]
 fn a_frame_written_after_a_kiss_command_other_than_data_is_eopnotsupp() {
-    assert_eq!(written(&[0x01, 0x32]), Err(Errno::OPNOTSUPP));
-    assert_eq!(written(&[0x10, 0x84]), Err(Errno::OPNOTSUPP));
+    assert_eq!(written(&[0x01, 0x32], 256), Err(Errno::OPNOTSUPP));
+    assert_eq!(written(&[0x10, 0x84], 256), Err(Errno::OPNOTSUPP));
 }
 
 #[test]
 fn a_frame_written_longer_than_the_mtu_and_the_longest_header_is_emsgsize() {
     let mut longest = beacon_written();
     longest.resize(329, b'x');
-    assert_eq!(written(&longest).map(|frame| frame.info.len()), Ok(312));
+    assert_eq!(written(&longest, 256).map(|frame| frame.info.len()), Ok(312));
     longest.push(b'x');
-    assert_eq!(written(&longest), Err(Errno::MSGSIZE));
+    assert_eq!(written(&longest, 256), Err(Errno::MSGSIZE));
+    assert_eq!(written(&longest, 257).map(|frame| frame.info.len()), Ok(313));
+    assert_eq!(written(&longest, 128), Err(Errno::MSGSIZE));
+    longest.truncate(201);
+    assert_eq!(written(&longest, 128).map(|frame| frame.info.len()), Ok(184));
 }
 
 #[test]
 fn a_frame_written_that_is_no_ax25_frame_is_einval() {
-    assert_eq!(written(&[0x00]), Err(Errno::INVAL));
-    assert_eq!(written(&[0x00, 0x84, 0x8a, 0x82]), Err(Errno::INVAL));
+    assert_eq!(written(&[0x00], 256), Err(Errno::INVAL));
+    assert_eq!(written(&[0x00, 0x84, 0x8a, 0x82], 256), Err(Errno::INVAL));
 }
 
 fn any_device() -> impl Strategy<Value = Vec<u8>> {
@@ -324,7 +328,7 @@ proptest! {
 
     #[test]
     fn any_octets_written_are_a_frame_or_refused(octets in vec(any::<u8>(), 0..340)) {
-        if let Err(errno) = written(&octets) {
+        if let Err(errno) = written(&octets, 256) {
             prop_assert!([Errno::INVAL, Errno::OPNOTSUPP, Errno::MSGSIZE].contains(&errno));
         }
     }

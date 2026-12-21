@@ -343,6 +343,25 @@ fn sendto_longer_than_the_interfaces_mtu_is_emsgsize() {
 }
 
 #[test]
+fn sendto_is_bounded_by_the_mtu_of_the_sockets_interface_as_last_set() {
+    let mut interfaces = interfaces();
+    let ax0 = interfaces.by_name("ax0").unwrap().index;
+    let ax1 = interfaces.by_name("ax1").unwrap().index;
+    interfaces.set_mtu(ax1, 10);
+    let mut socket = on_vhf(dgram());
+    for mtu in [128, 300] {
+        interfaces.set_mtu(ax0, mtu);
+        let mut sent = |length| {
+            let call = send_to(0, to_n0call(), &vec![b'x'; length]);
+            socket.decide(call, None, Privilege::Unprivileged, &interfaces)
+        };
+        assert_eq!(sent(mtu as usize + 1), refused(Errno::MSGSIZE));
+        let longest = vec![b'x'; mtu as usize];
+        assert_eq!(sent(mtu as usize), sending(packet(ClientPid::TEXT, &longest), i64::from(mtu)));
+    }
+}
+
+#[test]
 fn sendto_an_address_of_another_family_length_or_digipeater_count_is_einval() {
     let mut socket = on_vhf(dgram());
     let mut netrom = to_n0call();
@@ -365,13 +384,19 @@ fn sendto_an_address_of_another_family_length_or_digipeater_count_is_einval() {
 #[test]
 fn a_write_on_a_connected_socket_is_sent_to_the_peer() {
     let socket = connected(dgram());
-    assert_eq!(socket.written(Bytes::from_static(b"hello")), Ok(packet(ClientPid::TEXT, b"hello")));
+    assert_eq!(
+        socket.written(Bytes::from_static(b"hello"), &interfaces()),
+        Ok(packet(ClientPid::TEXT, b"hello"))
+    );
 }
 
 #[test]
 fn a_write_on_a_socket_not_connected_is_not_sent() {
-    assert_eq!(on_vhf(dgram()).written(Bytes::from_static(b"hi")), Err(Errno::NOTCONN));
-    assert_eq!(dgram().written(Bytes::from_static(b"hi")), Err(Errno::ADDRNOTAVAIL));
+    assert_eq!(
+        on_vhf(dgram()).written(Bytes::from_static(b"hi"), &interfaces()),
+        Err(Errno::NOTCONN)
+    );
+    assert_eq!(dgram().written(Bytes::from_static(b"hi"), &interfaces()), Err(Errno::ADDRNOTAVAIL));
 }
 
 #[test]

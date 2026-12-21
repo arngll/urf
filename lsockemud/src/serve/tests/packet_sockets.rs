@@ -210,6 +210,26 @@ async fn a_frame_sent_with_sendto_is_the_raw_frame_packetd_is_asked_to_send() {
 }
 
 #[tokio::test]
+async fn a_packet_socket_sends_up_to_the_mtu_its_interface_was_last_given_and_the_longest_header() {
+    let (lsockemud, recorder) = recorded().await;
+    let socket = lsockemud.packet(ETH_P_AX25).await;
+    for (count, mtu) in [(1, 128), (2, 300)] {
+        lsockemud.set_mtu(b"ax0", mtu).await;
+        let sending = |length| {
+            let mut payload = carried(b"");
+            payload.resize(length, b'x');
+            Call::SendTo { flags: 0, address: SOCKADDR_AX0.to_vec(), payload }
+        };
+        let longest = mtu as usize + 73;
+        let refused = lsockemud.call(&socket, sending(longest + 1)).await;
+        assert_eq!(refused, failed(libc::EMSGSIZE));
+        let taken = lsockemud.call(&socket, sending(longest)).await;
+        assert_eq!(taken, Reply::Done { result: longest as i64, data: Vec::new() });
+        assert_eq!(recorder.sent().len(), count);
+    }
+}
+
+#[tokio::test]
 async fn a_frame_packetd_refuses_for_a_source_lsockemud_does_not_hold_is_eaddrnotavail() {
     let (lsockemud, recorder) = recorded().await;
     recorder.refuse_raw_frames();

@@ -189,41 +189,34 @@ fn mtu_of(name: &[u8], mtu: i32) -> Ifreq {
 #[test]
 fn each_kind_of_interface_starts_with_the_mtu_the_kernel_gave_its_device() {
     let interfaces = interfaces();
-    let mtus = Mtus::default();
     let started: Vec<(&str, u32)> =
-        interfaces.iter().map(|interface| (interface.name.as_str(), mtus.of(interface))).collect();
+        interfaces.iter().map(|interface| (interface.name.as_str(), interface.mtu)).collect();
     assert_eq!(started, [("ax0", 256), ("nr0", 236), ("rose0", 249), ("ax1", 256)]);
 }
 
 #[test]
-fn an_interface_keeps_the_mtu_a_privileged_caller_last_gave_it() {
-    let interfaces = interfaces();
-    let rose0 = interfaces.by_name("rose0").unwrap();
-    let mtus = Mtus::default();
-    assert_eq!(mtus.set(rose0, &mtu_of(b"rose0", 128), Privilege::Privileged), Ok(()));
-    assert_eq!(mtus.set(rose0, &mtu_of(b"rose0", 251), Privilege::Privileged), Ok(()));
-    assert_eq!(mtus.of(rose0), 251);
-    assert_eq!(mtus.of(interfaces.by_name("ax0").unwrap()), 256);
+fn an_interface_keeps_the_mtu_it_was_last_given_and_the_others_keep_theirs() {
+    let mut interfaces = interfaces();
+    let rose0 = interfaces.by_name("rose0").unwrap().index;
+    interfaces.set_mtu(rose0, 128);
+    interfaces.set_mtu(rose0, 251);
+    let kept: Vec<(&str, u32)> =
+        interfaces.iter().map(|interface| (interface.name.as_str(), interface.mtu)).collect();
+    assert_eq!(kept, [("ax0", 256), ("nr0", 236), ("rose0", 251), ("ax1", 256)]);
 }
 
 #[test]
-fn an_mtu_given_by_an_unprivileged_caller_is_eperm_and_changes_nothing() {
-    let interfaces = interfaces();
-    let rose0 = interfaces.by_name("rose0").unwrap();
-    let mtus = Mtus::default();
-    assert_eq!(mtus.set(rose0, &mtu_of(b"rose0", 251), Privilege::Unprivileged), Err(Errno::PERM));
-    assert_eq!(mtus.set(rose0, &mtu_of(b"rose0", -1), Privilege::Unprivileged), Err(Errno::PERM));
-    assert_eq!(mtus.of(rose0), 249);
+fn an_mtu_given_by_a_privileged_caller_is_taken_unless_it_is_negative() {
+    assert_eq!(mtu_given(&mtu_of(b"rose0", 251), Privilege::Privileged), Ok(251));
+    assert_eq!(mtu_given(&mtu_of(b"rose0", 0), Privilege::Privileged), Ok(0));
+    assert_eq!(mtu_given(&mtu_of(b"nr0", -1), Privilege::Privileged), Err(Errno::INVAL));
+    assert_eq!(mtu_given(&mtu_of(b"nr0", i32::MIN), Privilege::Privileged), Err(Errno::INVAL));
 }
 
 #[test]
-fn a_negative_mtu_is_einval_and_changes_nothing() {
-    let interfaces = interfaces();
-    let nr0 = interfaces.by_name("nr0").unwrap();
-    let mtus = Mtus::default();
-    assert_eq!(mtus.set(nr0, &mtu_of(b"nr0", -1), Privilege::Privileged), Err(Errno::INVAL));
-    assert_eq!(mtus.set(nr0, &mtu_of(b"nr0", i32::MIN), Privilege::Privileged), Err(Errno::INVAL));
-    assert_eq!(mtus.of(nr0), 236);
+fn an_mtu_given_by_an_unprivileged_caller_is_eperm_whatever_it_is() {
+    assert_eq!(mtu_given(&mtu_of(b"rose0", 251), Privilege::Unprivileged), Err(Errno::PERM));
+    assert_eq!(mtu_given(&mtu_of(b"rose0", -1), Privilege::Unprivileged), Err(Errno::PERM));
 }
 
 #[test]

@@ -86,6 +86,20 @@ async fn sendto_is_the_unconnected_packet_packetd_is_asked_to_send() {
 }
 
 #[tokio::test]
+async fn a_datagram_socket_sends_up_to_the_mtu_its_interface_was_last_given() {
+    let (lsockemud, recorder) = recorded().await;
+    let socket = lsockemud.dgram_on_vhf().await;
+    for (count, mtu) in [128, 300].into_iter().enumerate() {
+        lsockemud.set_mtu(b"ax0", mtu).await;
+        let longest = vec![b'x'; mtu as usize];
+        let longer = vec![b'x'; mtu as usize + 1];
+        assert_eq!(lsockemud.call(&socket, send_to(&longer)).await, failed(libc::EMSGSIZE));
+        assert_eq!(lsockemud.call(&socket, send_to(&longest)).await, written_out(mtu.into()));
+        assert_eq!(recorder.sent()[count..], [sent(0xf0, &longest)]);
+    }
+}
+
+#[tokio::test]
 async fn sendto_with_ax25_pidincl_sends_under_the_first_octet() {
     let (lsockemud, recorder) = recorded().await;
     let socket = lsockemud.dgram_on_vhf().await;
