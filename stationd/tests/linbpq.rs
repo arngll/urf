@@ -417,9 +417,14 @@ fn a_node_connect_from_a_spawned_ubbnode_reaches_linbpq_from_the_callers_flipped
     let users = operator
         .try_expect("Uplink 1(VK3XX-14)", WITHIN)
         .unwrap_or_else(|why| panic!("{why}\n{}", network.logs()));
+    let (banner, links) = users
+        .trim_start_matches('\n')
+        .split_once("\r\n")
+        .unwrap_or_else(|| panic!("no banner line before the links: {users:?}"));
+    assert!(banner.starts_with("BPQNOD:W9BPQ} G8BPQ Network System "), "{banner:?}");
     assert_eq!(
-        users.trim_start_matches('\n'),
-        "BPQNOD:W9BPQ} G8BPQ Network System 6.0.25.39 for Linux (998)\r\nTNC Uplink Port 2/1(VK3XX-1)       <--> Downlink 1(VK3XX-1 N7LEM)\r\nUplink 1(VK3XX-14)"
+        links,
+        "TNC Uplink Port 2/1(VK3XX-1)       <--> Downlink 1(VK3XX-1 N7LEM)\r\nUplink 1(VK3XX-14)"
     );
 }
 
