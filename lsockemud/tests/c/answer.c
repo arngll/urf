@@ -38,7 +38,7 @@ static int ax25_listener(int netrom)
 	return fd;
 }
 
-static int rose_listener(int every_callsign)
+static int rose_bound(const char *call, int ssid)
 {
 	struct sockaddr_rose local = {
 		.srose_family = AF_ROSE,
@@ -46,19 +46,24 @@ static int rose_listener(int every_callsign)
 	};
 	int fd;
 
-	if (every_callsign)
-		encode(&local.srose_call, "", 0);
-	else
-		encode(&local.srose_call, "KZ2X", 7);
+	encode(&local.srose_call, call, ssid);
 	fd = checked("socket", socket(AF_ROSE, SOCK_SEQPACKET, 0));
 	checked("bind", bind(fd, (const struct sockaddr *)&local, sizeof local));
 	return fd;
 }
 
+static int rose_listener(int every_callsign)
+{
+	if (every_callsign)
+		return rose_bound("", 0);
+	return rose_bound("KZ2X", 7);
+}
+
 int main(int argc, char **argv)
 {
 	const char *family = argc == 2 ? argv[1] : "ax25";
-	int every_callsign = strcmp(family, "rose-any") == 0;
+	int beside_held = strcmp(family, "rose-any-beside-fpad") == 0;
+	int every_callsign = beside_held || strcmp(family, "rose-any") == 0;
 	int rose = every_callsign || strcmp(family, "rose") == 0;
 	union {
 		struct full_sockaddr_ax25 ax25;
@@ -70,8 +75,11 @@ int main(int argc, char **argv)
 	ssize_t got;
 	int fd;
 	int call;
+	int held = -1;
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	if (beside_held)
+		held = rose_bound("FPAD", 0);
 	fd = rose ? rose_listener(every_callsign) : ax25_listener(strcmp(family, "netrom") == 0);
 	checked("listen", listen(fd, 1));
 	printf("listening\n");
@@ -93,5 +101,7 @@ int main(int argc, char **argv)
 	printf("read: %.*s\n", (int)strcspn(line, "\r"), line);
 	checked("close", close(call));
 	checked("close", close(fd));
+	if (held >= 0)
+		checked("close", close(held));
 	return 0;
 }

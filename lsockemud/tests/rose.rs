@@ -195,6 +195,29 @@ fn a_program_listening_on_rose0_with_the_null_callsign_answers_a_call_to_a_calls
     });
 }
 
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_call_to_a_callsign_a_socket_holds_without_listening_reaches_the_null_callsign_listener() {
+    let near = support::Lsockemud::rose_without_association();
+    let far = support::far_rose_node(&near);
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let mut answering = Answering::start_as(&near, "rose-any-beside-fpad").await;
+        let mut caller = Caller::rose(&far, "KZ2Y-5", NEAR_X121, "FPAD").await;
+        assert_eq!(caller.called(), Station { address: x121(NEAR_X121), ax25: id("FPAD") });
+        assert_eq!(caller.heard().await, &b"hello from the near station\r"[..]);
+        caller.send(b"hello from the far station\r").await;
+        assert_eq!(caller.closed().await, b"");
+        assert_eq!(
+            answering.printed().await,
+            "caller: KZ2Y-5 at 3100765432 (64 octets)\n\
+             called: FPAD at 3100123456 (64 octets)\n\
+             read: hello from the far station\n"
+        );
+    });
+}
+
 struct Answering {
     program: Child,
     stdout: BufReader<ChildStdout>,

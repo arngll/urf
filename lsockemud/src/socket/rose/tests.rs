@@ -263,6 +263,13 @@ fn a_rose_name_of_an_address_alone_is_bound_at_packetd_with_no_callsign() {
 }
 
 #[test]
+fn a_call_no_socket_at_a_station_name_listens_for_falls_to_the_name_of_its_address_alone() {
+    let fallen = Rose::fallback(&name("3100123456", "KZ2X-1"));
+    assert_eq!(fallen, Some(every_callsign_at("3100123456")));
+    assert_eq!(Rose::fallback(&every_callsign_at("3100123456")), None);
+}
+
+#[test]
 fn bind_to_a_rose_interfaces_address_and_a_callsign_holds_them_as_a_rose_name() {
     let mut socket = Seqpacket::new();
     let octets = short(ROSE0, KZ2X_1);

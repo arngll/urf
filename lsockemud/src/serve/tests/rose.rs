@@ -538,7 +538,7 @@ async fn two_null_callsign_listeners_at_one_address_share_its_name_and_the_last_
 }
 
 #[tokio::test]
-async fn a_call_for_a_callsign_a_socket_holds_without_listening_does_not_reach_the_null_listener() {
+async fn a_call_for_a_callsign_a_socket_holds_without_listening_reaches_the_null_listener() {
     let (lsockemud, recorder) = recorded().await;
     recorder.rose_circuits_as(Some(circuit()));
     let placing = lsockemud.rose().await;
@@ -547,9 +547,27 @@ async fn a_call_for_a_callsign_a_socket_holds_without_listening_does_not_reach_t
     let listener = lsockemud.listening_on_rose0_for_every_callsign().await;
     assert_eq!(recorder.binds(), vec![held("KZ2X", 7), held_address()]);
     recorder.rings_rose(0, caller_of("KZ2X-7"));
+    let Message { data, attached } = accept(&listener).await;
+    assert_eq!(data, far_name());
+    let accepted = attached.unwrap();
+    let called = rose_sockaddr(ROSE0, KZ2X_7_WRITTEN, &[]);
+    assert_eq!(lsockemud.call(&accepted, Call::GetSockName).await, done(&called));
+    assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&far_name()));
+    assert_eq!(answers(&recorder, 1).await, vec![answered_with(5, vec![largest_paclen()])]);
+    assert_eq!(recorder.rejects(), Vec::new());
+    assert!(!readable_within(&placing, HELD_OFF).await);
+}
+
+#[tokio::test]
+async fn a_call_for_a_callsign_a_socket_holds_with_no_null_listener_is_rejected() {
+    let (lsockemud, recorder) = recorded().await;
+    let placing = lsockemud.rose().await;
+    let named = bind(rose_sockaddr(ROSE0, KZ2X_7, &[]));
+    assert_eq!(lsockemud.call(&placing, named).await, done(&[]));
+    recorder.rings_rose(0, caller_of("KZ2X-7"));
     let rejects = until(|| Some(recorder.rejects()).filter(|rejects| !rejects.is_empty())).await;
-    assert_eq!(rejects, vec![rejected(5, None)]);
-    assert!(!readable_within(&listener, HELD_OFF).await);
+    assert_eq!(rejects, vec![rejected(3, None)]);
+    assert_eq!(recorder.answers(), Vec::new());
 }
 
 #[tokio::test]
