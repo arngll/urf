@@ -654,7 +654,7 @@ fn the_cause_the_sockets_own_clear_carries_is_the_one_siocrsscause_set() {
 #[test]
 fn siocrsgl2call_asks_packetd_for_the_stations_rose_callsign() {
     let mut socket = Seqpacket::new();
-    assert_eq!(decide(&mut socket, ioctl(SIOCRSGL2CALL, &[])), Decision::Identity(()));
+    assert_eq!(decide(&mut socket, ioctl(SIOCRSGL2CALL, &[])), Decision::Ask(Ask::Identity(())));
     let node = Node { ax25: id("KZ2X-1"), address: rose("3100123456"), coverage: Vec::new() };
     let identity = Identity { netrom: None, rose: Some(node), arngll: None, ports: Vec::new() };
     assert_eq!(

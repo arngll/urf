@@ -1087,14 +1087,14 @@ fn siocax25getinfo_after_a_call_failed_is_the_state_disconnected_again() {
 fn siocax25getinfo_on_a_connected_socket_asks_for_the_circuits_status_in_the_form_asked() {
     let mut socket = connected();
     let decided = decide(&mut socket, ioctl(SIOCAX25GETINFO));
-    assert_eq!(decided, Decision::Status(InfoForm::Present));
+    assert_eq!(decided, Decision::Ask(Ask::Status(InfoForm::Present)));
     let decided = decide(&mut socket, ioctl(SIOCAX25GETINFOOLD));
-    assert_eq!(decided, Decision::Status(InfoForm::Deprecated));
+    assert_eq!(decided, Decision::Ask(Ask::Status(InfoForm::Deprecated)));
     let mut established = bound_on_vhf();
     decide(&mut established, connect_nonblocking(to_n0call()));
     established.connected();
     let decided = decide(&mut established, ioctl(SIOCAX25GETINFO));
-    assert_eq!(decided, Decision::Status(InfoForm::Present));
+    assert_eq!(decided, Decision::Ask(Ask::Status(InfoForm::Present)));
 }
 
 #[test]
