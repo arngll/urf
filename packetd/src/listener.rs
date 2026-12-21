@@ -265,7 +265,8 @@ impl Address {
             (Self::Station(own), Called::Station(id)) => own == id,
             (Self::Callsign(own), Called::Station(id)) => own == id.callsign(),
             (Self::Rose { address: at, ax25: own }, Called::Rose { address, ax25 }) => {
-                (at, own.unwrap_or(ax25)) == (address, ax25)
+                let answers_for = own.unwrap_or(ax25);
+                (at, answers_for) == (address, ax25)
             }
             _ => false,
         }

@@ -73,6 +73,8 @@ const CALL_QUEUE: usize = 8;
 
 const UNASSIGNED_CHANNEL: u8 = 36;
 
+const LONGEST_PACLEN: NonZeroUsize = NonZeroUsize::new(LARGEST_PACKET as usize).unwrap();
+
 const GOODBYE: Clear = Clear { cause: 0, diagnostic: 0 };
 
 // ---------------------------------------------------------------------------
@@ -432,8 +434,7 @@ impl Rose {
             c.run_as(params);
             c.accept()
         });
-        let up = self.up(key);
-        self.deliver(key, up);
+        self.deliver_connected(key);
         Some(session)
     }
 }
@@ -506,7 +507,7 @@ impl Rose {
     fn tune(&mut self, key: CallKey, tuning: session::Tuning<Setting>) {
         if let (Some(served), session::Ask::Set(setting)) = (self.calls.get(&key), &tuning.ask) {
             let mut params = tuned(served.call.params(), std::slice::from_ref(setting));
-            params.paclen = params.paclen.min(self.carried(key.0));
+            params.paclen = params.paclen.min(self.paclen_link_carries(key.0));
             self.drive(key, |c| c.retune(params));
         }
         let name = tuning.ask.name();
@@ -1018,8 +1019,7 @@ impl Rose {
         );
         self.apply(key, effects);
         if !held {
-            let up = self.up(key);
-            self.deliver(key, up);
+            self.deliver_connected(key);
         }
     }
 
@@ -1281,8 +1281,7 @@ impl Rose {
             match (unanswered, refused) {
                 (Unanswered::Call(key), None) => {
                     self.drive(key, Call::accept);
-                    let up = self.up(key);
-                    self.deliver(key, up);
+                    self.deliver_connected(key);
                 }
                 (Unanswered::Call(key), Some(cause)) => self.drive(key, |c| c.clear(cause, 0)),
                 (Unanswered::Here(held), None) => drop(held.answer()),
@@ -1477,34 +1476,32 @@ impl Rose {
         }
     }
 
-    fn up(&mut self, key: CallKey) -> Received {
+    fn deliver_connected(&mut self, key: CallKey) {
         let (through, lci) = key;
-        let carried = self.carried(through);
-        let asked = self.calls.get(&key).map(|served| served.call.params());
-        let largest_packet = match asked {
-            Some(params) if params.paclen > carried => {
-                self.drive(key, |c| c.retune(state::Params { paclen: carried, ..params }));
-                u32::try_from(carried.get()).unwrap_or(LARGEST_PACKET)
-            }
-            Some(_) | None => LARGEST_PACKET,
-        };
-        Received::Connected(Established::Rose { lci, through, largest_packet })
+        let carried = self.paclen_link_carries(through);
+        let mut largest_packet = LARGEST_PACKET;
+        if let Some(params) = self.calls.get(&key).map(|served| served.call.params())
+            && params.paclen > carried
+        {
+            self.drive(key, |c| c.retune(state::Params { paclen: carried, ..params }));
+            largest_packet = u32::try_from(carried.get()).unwrap_or(LARGEST_PACKET);
+        }
+        self.deliver(key, Received::Connected(Established::Rose { lci, through, largest_packet }));
     }
 
-    fn carried(&self, via: Via<port::Num>) -> NonZeroUsize {
-        let longest = LARGEST_PACKET as usize;
-        let carried = self.switch.mac(via.port).map_or(longest, |mac| {
-            let unit = SegmentSession::largest_unit(mac.default_params().max_info_len());
-            unit.saturating_sub(DATA_HEADER).min(longest)
-        });
-        NonZeroUsize::new(carried).unwrap_or(NonZeroUsize::MIN)
+    fn paclen_link_carries(&self, via: Via<port::Num>) -> NonZeroUsize {
+        let Some(mac) = self.switch.mac(via.port) else {
+            return LONGEST_PACLEN;
+        };
+        let segmented = SegmentSession::largest_unit(mac.default_params().max_info_len());
+        let data = segmented.saturating_sub(DATA_HEADER);
+        NonZeroUsize::new(data).map_or(NonZeroUsize::MIN, |data| data.min(LONGEST_PACLEN))
     }
 
     /// The call at `key` is up: its session is told.
     fn call_up(&mut self, key: CallKey) {
         info!(neighbor = %key.0.id, lci = %key.1, "ROSE: call up");
-        let up = self.up(key);
-        self.deliver(key, up);
+        self.deliver_connected(key);
     }
 
     /// The call at `key` has ended, `why`, and its session is told

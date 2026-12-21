@@ -2351,7 +2351,7 @@ fn paclen(n: u32) -> Setting {
     Setting::Paclen(urf::wire::Bounded::new(n).unwrap())
 }
 
-fn up_with(rose: &mut super::Rose, r: &Neighbor, options: Vec<Setting>) {
+fn accepted_call_with(rose: &mut super::Rose, r: &Neighbor, options: Vec<Setting>) {
     let options = urf::wire::Settings::new(options).unwrap();
     let call = Dial { options, ..dial(THERE, id("VK2DOT")) };
     let (_reader, _writer) = dialed(rose, call);
@@ -2376,7 +2376,7 @@ fn in_pieces_of_253(message: &bytes::Bytes) -> Vec<Packet> {
 #[test]
 fn a_message_longer_than_the_default_paclen_goes_in_pieces_marked_m_but_for_the_last() {
     let (mut rose, _l, r) = switching();
-    up_with(&mut rose, &r, vec![]);
+    accepted_call_with(&mut rose, &r, vec![]);
     let message = counted(700);
     writes(&mut rose, &r, message.clone());
     assert_eq!(r.heard(), in_pieces_of_253(&message));
@@ -2385,7 +2385,7 @@ fn a_message_longer_than_the_default_paclen_goes_in_pieces_marked_m_but_for_the_
 #[test]
 fn a_call_whose_paclen_is_as_long_as_a_message_sends_it_as_one_packet_with_no_m() {
     let (mut rose, _l, r) = switching();
-    up_with(&mut rose, &r, vec![paclen(1000)]);
+    accepted_call_with(&mut rose, &r, vec![paclen(1000)]);
     let message = counted(700);
     writes(&mut rose, &r, message.clone());
     assert_eq!(r.heard(), vec![on(lci(1), data_of(0, false, message))]);
@@ -2396,13 +2396,13 @@ fn the_configured_paclen_is_a_placed_calls_when_its_client_sets_none_and_the_cli
     let message = counted(700);
     let (mut rose, _l, r) = switching();
     rose.params.paclen = NonZeroUsize::new(1000).unwrap();
-    up_with(&mut rose, &r, vec![]);
+    accepted_call_with(&mut rose, &r, vec![]);
     writes(&mut rose, &r, message.clone());
     assert_eq!(r.heard(), vec![on(lci(1), data_of(0, false, message.clone()))]);
 
     let (mut rose, _l, r) = switching();
     rose.params.paclen = NonZeroUsize::new(1000).unwrap();
-    up_with(&mut rose, &r, vec![paclen(253)]);
+    accepted_call_with(&mut rose, &r, vec![paclen(253)]);
     writes(&mut rose, &r, message.clone());
     assert_eq!(r.heard(), in_pieces_of_253(&message));
 }
@@ -2459,35 +2459,88 @@ fn a_switched_call_forwards_a_long_data_packet_unchanged() {
     assert_eq!(r.heard(), vec![switched(&long, lci(1))]);
 }
 
-#[test]
-fn a_call_whose_paclen_is_longer_than_its_link_carries_in_one_packet_takes_no_longer_write() {
-    use crate::session::{Ask, Established, Received, Request, Tuning};
+#[derive(Debug, PartialEq)]
+struct AcceptedOverVhf {
+    told: Vec<crate::session::Received>,
+    paclen_in_force: Setting,
+}
+
+fn over_vhf() -> (super::Rose, Neighbor) {
     let (mut rose, r, _mgmt_rx) = user_port_switch();
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
     rose.routes.add(address(THERE), all, r.via);
-    for (asked, largest_packet, in_force) in
-        [(32_639, 32_636, 32_636), (32_636, 32_639, 32_636), (1000, 32_639, 1000)]
-    {
-        let options = urf::wire::Settings::new(vec![paclen(asked)]).unwrap();
-        let call = Dial { options, ..dial(THERE, id("VK2DOT")) };
-        let (mut reader, _writer) = dialed(&mut rose, call);
-        let heard = r.heard();
-        let [Packet { lci: on_channel, body: PacketBody::CallRequest { .. } }] = heard[..] else {
-            panic!("a CALL REQUEST, not {heard:?}");
-        };
-        r.sends(&mut rose, &on(on_channel, PacketBody::CallAccepted));
-        let connected = Received::Connected(Established::Rose {
-            lci: on_channel,
-            through: r.via,
-            largest_packet,
-        });
-        assert_eq!(told(&mut reader), vec![linked(r.via), connected], "{asked}");
-        let (tuning, mut replied) = Tuning::new(Ask::Get(urf::wire::rose::OptionName::Paclen));
-        let now = rose.now;
-        rose.step(Picked::Session((r.via, on_channel), Ok(Request::Rose(tuning))), now);
-        assert_eq!(replied.try_recv(), Ok(Some(paclen(in_force))), "{asked}");
-        let (tuning, mut replied) = Tuning::new(Ask::Set(paclen(32_639)));
-        rose.step(Picked::Session((r.via, on_channel), Ok(Request::Rose(tuning))), now);
-        assert_eq!(replied.try_recv(), Ok(Some(paclen(32_636))), "{asked}");
-    }
+    (rose, r)
+}
+
+fn accepted_over_vhf(rose: &mut super::Rose, r: &Neighbor, asked: u32) -> AcceptedOverVhf {
+    let options = urf::wire::Settings::new(vec![paclen(asked)]).unwrap();
+    let call = Dial { options, ..dial(THERE, id("VK2DOT")) };
+    let (mut reader, _writer) = dialed(rose, call);
+    let _ = r.heard();
+    r.sends(rose, &on(lci(1), PacketBody::CallAccepted));
+    let told = told(&mut reader);
+    let paclen_in_force = tune_call_on_channel_1(
+        rose,
+        r,
+        crate::session::Ask::Get(urf::wire::rose::OptionName::Paclen),
+    );
+    AcceptedOverVhf { told, paclen_in_force }
+}
+
+fn tune_call_on_channel_1(
+    rose: &mut super::Rose,
+    r: &Neighbor,
+    ask: crate::session::Ask<Setting>,
+) -> Setting {
+    let (tuning, mut replied) = crate::session::Tuning::new(ask);
+    let request = crate::session::Request::Rose(tuning);
+    let now = rose.now;
+    rose.step(Picked::Session((r.via, lci(1)), Ok(request)), now);
+    replied.try_recv().expect("answered").expect("a paclen")
+}
+
+fn connected_with_largest_packet(
+    r: &Neighbor,
+    largest_packet: u32,
+) -> Vec<crate::session::Received> {
+    let up = crate::session::Established::Rose { lci: lci(1), through: r.via, largest_packet };
+    vec![linked(r.via), crate::session::Received::Connected(up)]
+}
+
+#[test]
+fn a_paclen_longer_than_the_link_carries_in_one_packet_is_brought_down_and_is_the_largest_packet() {
+    let (mut rose, r) = over_vhf();
+    let expected = AcceptedOverVhf {
+        told: connected_with_largest_packet(&r, 32_636),
+        paclen_in_force: paclen(32_636),
+    };
+    assert_eq!(accepted_over_vhf(&mut rose, &r, 32_639), expected);
+}
+
+#[test]
+fn a_paclen_as_long_as_the_link_carries_in_one_packet_leaves_the_largest_packet_whole() {
+    let (mut rose, r) = over_vhf();
+    let expected = AcceptedOverVhf {
+        told: connected_with_largest_packet(&r, 32_639),
+        paclen_in_force: paclen(32_636),
+    };
+    assert_eq!(accepted_over_vhf(&mut rose, &r, 32_636), expected);
+}
+
+#[test]
+fn a_paclen_shorter_than_the_link_carries_in_one_packet_is_in_force_as_asked() {
+    let (mut rose, r) = over_vhf();
+    let expected = AcceptedOverVhf {
+        told: connected_with_largest_packet(&r, 32_639),
+        paclen_in_force: paclen(1000),
+    };
+    assert_eq!(accepted_over_vhf(&mut rose, &r, 1000), expected);
+}
+
+#[test]
+fn a_paclen_set_on_a_live_call_goes_no_higher_than_the_link_carries_in_one_packet() {
+    let (mut rose, r) = over_vhf();
+    accepted_over_vhf(&mut rose, &r, 1000);
+    let raised = crate::session::Ask::Set(paclen(32_639));
+    assert_eq!(tune_call_on_channel_1(&mut rose, &r, raised), paclen(32_636));
 }

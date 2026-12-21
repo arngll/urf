@@ -1096,10 +1096,10 @@ fn parse_rose_params(
     if let Some(idle) = kdl_duration(children, "idle")? {
         params.idle = (!idle.is_zero()).then_some(idle);
     }
-    parse_rose_sizes(children, params)
+    parse_rose_window_and_paclen(children, params)
 }
 
-fn parse_rose_sizes(
+fn parse_rose_window_and_paclen(
     children: &kdl::KdlDocument,
     mut params: protocol::rose::state::Params,
 ) -> Result<protocol::rose::state::Params, Invalid> {
@@ -1111,7 +1111,10 @@ fn parse_rose_sizes(
     let longest = urf::wire::LARGEST_PACKET;
     let range = format!("an integer from 1 to {longest}");
     if let Some(paclen) = kdl_bounded(children, "paclen", &range, |n| {
-        usize::try_from(n).ok().filter(|_| n <= i128::from(longest)).and_then(NonZeroUsize::new)
+        if n > i128::from(longest) {
+            return None;
+        }
+        usize::try_from(n).ok().and_then(NonZeroUsize::new)
     })? {
         params.paclen = paclen;
     }
