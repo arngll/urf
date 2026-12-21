@@ -48,6 +48,15 @@ impl Rights {
         unsafe { mem::zeroed() }
     }
 
+    pub(crate) fn with_fd(fd: c_int) -> Self {
+        let mut rights = Self::new();
+        rights.header.cmsg_len = RIGHTS as _;
+        rights.header.cmsg_level = libc::SOL_SOCKET;
+        rights.header.cmsg_type = libc::SCM_RIGHTS;
+        rights.fd = fd;
+        rights
+    }
+
     pub(crate) fn set_control(&mut self, header: &mut msghdr) {
         header.msg_control = ptr::from_mut(self).cast();
         header.msg_controllen = size_of::<Self>() as _;
@@ -180,17 +189,13 @@ fn send(
     on_signal: OnSignal,
 ) -> Result<(), Failure> {
     let mut buffer = iovec { iov_base: message.as_ptr().cast_mut().cast(), iov_len: message.len() };
-    let mut rights: Rights = unsafe { mem::zeroed() };
+    let mut rights;
     let mut header: msghdr = unsafe { mem::zeroed() };
     header.msg_iov = &raw mut buffer;
     header.msg_iovlen = 1;
     if let Some(fd) = attached {
-        rights.header.cmsg_len = RIGHTS as _;
-        rights.header.cmsg_level = libc::SOL_SOCKET;
-        rights.header.cmsg_type = libc::SCM_RIGHTS;
-        rights.fd = fd;
-        header.msg_control = (&raw mut rights).cast();
-        header.msg_controllen = size_of::<Rights>() as _;
+        rights = Rights::with_fd(fd);
+        rights.set_control(&mut header);
     }
     let sent =
         || unsafe { kernel::sendmsg(connection.raw(), &raw const header, libc::MSG_NOSIGNAL) };
