@@ -59,7 +59,7 @@ use urf::codec::netrom::frame::Frame;
 use urf::codec::netrom::header::{self, NetworkHeader, TransportHeader};
 use urf::codec::netrom::nodes::Nodes;
 use urf::types::netrom::Alias;
-use urf::types::netrom::routing::Quality;
+use urf::types::netrom::routing::{Obsolescence, Quality};
 use urf::types::station;
 use urf::wire::netrom::{self, OptionName, Setting};
 use urf::wire::{Bounded, Settings};
@@ -213,7 +213,7 @@ pub(crate) struct Destination {
 /// forgetting it, INP3 measures it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Word {
-    Netrom { obsolescence: u8 },
+    Netrom { obsolescence: Obsolescence },
     Inp3 { hops: u8, time: TargetTime },
 }
 

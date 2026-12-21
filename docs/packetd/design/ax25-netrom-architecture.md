@@ -2016,7 +2016,13 @@ minimum quality, a route on the same port at 230/256 of itself.
 `Expired`, or `NoRoute`; the frame's origin becomes a destination with
 no routes so what it says later has a home.  `lock(via, quality)` is a
 configured route: neighbor and destination locked, never aged, derated,
-or replaced.  `advertise(address, alias, quality)` is an application of
+or replaced.  A route's `Obsolescence` is one of two things, `Locked`
+or a count of the broadcast intervals it has left, which is never
+zero, since a route is dropped when its count gets there.  NET/ROM
+itself writes a locked route as one with a count of zero, and LinBPQ
+as one with a count of 128 or more; the table keeps the state apart
+from the number, and each reader writes it in its own form.
+`advertise(address, alias, quality)` is an application of
 the node's own: advertised as reached through the node at that quality,
 local to `route`, and never learned about from NODES.  An address may
 have any number of aliases, and each is an entry of its own in a NODES
@@ -3118,8 +3124,8 @@ neighbor was told everything, goes in the next new-node RIF, so a
 name reaches the next hop without waiting for the periodic refresh.
 A RIF off a link, an I-frame starting 0xFF, teaches the table
 (`heard_rif`).  `Routes` reports an INP3 route at `inp3_quality`
-with its hops and round-trip time, and a NET/ROM route with its
-obsolescence count (`router::Word`).  INP3 is routing, not transport:
+with its hops and round-trip time, and a NET/ROM route as locked or
+with its obsolescence count (`router::Word`).  INP3 is routing, not transport:
 a circuit placed by an INP3 route is a NET/ROM circuit at both ends,
 offered to NET/ROM endpoints, and says nothing of how its route was
 learned.
@@ -3157,7 +3163,7 @@ it goes out in the NODES broadcasts, and a neighbor reaches the node
 by placing a link to the callsign it was advertised at, so the
 alternative is telling the whole network to reach us where nothing
 would take a link.  The `netrom` block holds `quality`, `broadcast-interval`, `ttl`, `min-quality`,
-`max-destinations`, `obsolescence-init`, `window-size` (1 to 127),
+`max-destinations`, `obsolescence-init` (1 to 255), `window-size` (1 to 127),
 optional `paclen` (236), `n2` (5) and `ack-delay` (1000 ms).  Its
 configured neighbors, locked, are static routes (`NeighborAdd`,
 packet-api.md, "Neighbors").  Its `inp3` block: `max-hops` (4),

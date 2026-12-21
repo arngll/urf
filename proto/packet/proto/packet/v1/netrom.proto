@@ -154,8 +154,13 @@ message Destination {
 }
 
 message NodesRoute {
-  uint32 obsolescence = 1;
+  oneof obsolescence {
+    Locked locked = 1;
+    uint32 count = 2;
+  }
 }
+
+message Locked {}
 
 message Inp3Route {
   uint32 hops = 1;

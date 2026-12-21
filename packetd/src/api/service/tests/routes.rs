@@ -153,7 +153,7 @@ async fn a_learned_node_is_forgotten_until_a_broadcast_names_it_again_and_a_neig
         assert_eq!(of_salem, [&salem]);
         station.removes_route(&client, RouteRemove::Forget(id("N7LEM"))).await.unwrap();
         let left = station.routes(&client).await.destinations;
-        assert_eq!(left, [configured.clone()]);
+        assert_eq!(left, std::slice::from_ref(&configured));
     }
     for kept in ["N7LEM", "W1AW"] {
         let refused = station.removes_route(&client, RouteRemove::Forget(id(kept))).await;

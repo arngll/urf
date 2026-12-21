@@ -80,8 +80,29 @@ pub struct Destination {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Word {
-    Netrom { obsolescence: u8 },
+    Netrom { obsolescence: Obsolescence },
     Inp3 { hops: u8, rtt: std::time::Duration },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Obsolescence {
+    /// Configured: never aged out, never derated, never replaced.
+    Locked,
+    /// Broadcast intervals left before the route is forgotten.
+    Count(std::num::NonZeroU8),
+}
+
+impl Obsolescence {
+    pub fn count(broadcasts: u8) -> Option<Self> {
+        std::num::NonZeroU8::new(broadcasts).map(Self::Count)
+    }
+
+    pub fn aged(self) -> Option<Self> {
+        match self {
+            Self::Locked => Some(Self::Locked),
+            Self::Count(left) => Self::count(left.get() - 1),
+        }
+    }
 }
 
 #[cfg(feature = "full")]

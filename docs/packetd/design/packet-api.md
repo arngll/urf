@@ -1215,7 +1215,11 @@ or makes the provider forget a NET/ROM destination it has learned, which
 it will learn again from the next broadcast that names it; one that is
 not there is `ROUTE_NOT_FOUND`.  `RouteStat` reads the routing tables,
 including the routes created by binding names, and gives every alias by
-which each NET/ROM destination is known.  (RT1 to RT5)
+which each NET/ROM destination is known.  A NET/ROM route learned from
+broadcasts has an obsolescence count, the number of broadcast intervals
+left before it is dropped if no broadcast names it again.  A route given
+by a neighbor's settings is locked: it does not age, and it is reported
+as locked and has no count.  (RT1 to RT5)
 
 ### Information and Statistics
 

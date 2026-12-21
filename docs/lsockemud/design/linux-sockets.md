@@ -1334,8 +1334,9 @@ configuration gives it.
 `nr_nodes` has a line for each node `RouteStat` names, with the first
 of its aliases, or `*` when it has none, and at most three of its
 routes, the kernel's limit, best first by quality; the route marked in
-use is always the first.  A route that packetd learned by INP3 counts
-no obsolescence.  `nr_neigh` has a line for each neighbor to which
+use is always the first.  A locked route's obsolescence is 0, as the
+kernel wrote it, and so is that of a route packetd learned by INP3,
+which counts none.  `nr_neigh` has a line for each neighbor to which
 `NeighborStat` gives a NET/ROM quality: its AX.25 interface, the one
 whose port it is heard on, or `???` when that port is no interface of
 lsockemud's; its quality; locked when its quality is configured; the

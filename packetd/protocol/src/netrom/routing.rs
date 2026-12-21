@@ -43,12 +43,12 @@ mod aliases;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU8, NonZeroUsize};
 
 use urf::codec::netrom::frame::Frame;
 use urf::codec::netrom::nodes::{Nodes, NodesEntry};
 use urf::types::netrom::Alias;
-use urf::types::netrom::routing::Quality;
+use urf::types::netrom::routing::{Obsolescence, Quality};
 use urf::types::station;
 
 use super::inp3::{Rif, Rip, RipOption, TargetTime};
@@ -218,10 +218,13 @@ pub struct Route<P> {
     pub via: Via<P>,
     /// How good the route is.
     pub quality: Quality,
-    /// Broadcast intervals left before the route is forgotten.
-    pub obsolescence: u8,
-    /// Configured: never aged out, never derated, never replaced.
-    pub locked: bool,
+    pub obsolescence: Obsolescence,
+}
+
+impl<P> Route<P> {
+    fn is_locked(&self) -> bool {
+        self.obsolescence == Obsolescence::Locked
+    }
 }
 
 /// A node we know a way to.
@@ -364,14 +367,15 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
     fn offer(&mut self, route: Route<P>) {
         if let Some(existing) = self.routes.iter_mut().find(|r| r.via == route.via) {
             existing.quality = route.quality;
-            existing.obsolescence = route.obsolescence;
-            existing.locked |= route.locked;
+            if !existing.is_locked() {
+                existing.obsolescence = route.obsolescence;
+            }
         } else if self.routes.len() < ROUTES_PER_DESTINATION {
             self.routes.push(route);
         } else if let Some(worst) = self
             .routes
             .iter_mut()
-            .filter(|r| !r.locked)
+            .filter(|r| !r.is_locked())
             .min_by_key(|r| r.quality)
             .filter(|worst| route.quality > worst.quality)
         {
@@ -384,7 +388,7 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
 
     /// Forget the unlocked route through a neighbor.
     fn withdraw(&mut self, via: Via<P>) {
-        self.routes.retain(|r| r.via != via || r.locked);
+        self.routes.retain(|r| r.via != via || r.is_locked());
     }
 
     fn sort(&mut self) {
@@ -405,7 +409,7 @@ pub struct Params {
     pub alias: Alias,
     /// Broadcast intervals a freshly heard route lives without being
     /// heard again.
-    pub obsolescence_init: u8,
+    pub obsolescence_init: NonZeroU8,
     /// Routes heard at a lower quality are not taken.
     pub min_quality: u8,
     /// How many destinations the table holds; past it the worst
@@ -619,7 +623,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         let destination =
             self.destinations.entry(via.id).or_insert_with(|| Destination::new(via.id));
         destination.locked = true;
-        destination.offer(Route { via, quality, obsolescence: u8::MAX, locked: true });
+        destination.offer(Route { via, quality, obsolescence: Obsolescence::Locked });
     }
 
     pub fn unlock(&mut self, via: Via<P>) -> bool {
@@ -628,7 +632,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         };
         neighbor.locked = false;
         for d in self.destinations.values_mut() {
-            d.routes.retain(|r| !(r.locked && r.via == via));
+            d.routes.retain(|r| !(r.is_locked() && r.via == via));
             if d.id == via.id {
                 d.locked = false;
             }
@@ -657,11 +661,11 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         let neighbor =
             self.neighbors.entry(via).or_insert_with(|| Neighbor::new(via, port.quality));
         let quality = neighbor.quality;
-        let obsolescence = self.params.obsolescence_init;
+        let obsolescence = Obsolescence::Count(self.params.obsolescence_init);
         if let Some(d) = reach(&mut self.destinations, node, self.params.max_destinations)
             && !d.locked
         {
-            d.offer(Route { via, quality, obsolescence, locked: false });
+            d.offer(Route { via, quality, obsolescence });
         }
     }
 
@@ -709,14 +713,13 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             sender.offer(Route {
                 via: from,
                 quality: neighbor_quality,
-                obsolescence: obsolescence_init,
-                locked: false,
+                obsolescence: Obsolescence::Count(obsolescence_init),
             });
         }
         // An alias learned here is learned nowhere else: a
         // RIF that repeats it would find it set and tell no
         // neighbor of it (ukza-33l).
-        sender.called(alias, Heard::Nodes { obsolescence: obsolescence_init });
+        sender.called(alias, Heard::Nodes { obsolescence: obsolescence_init.get() });
     }
 
     /// The other end's entry for us says what it thinks of its link
@@ -784,12 +787,11 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             destination.offer(Route {
                 via: from,
                 quality,
-                obsolescence: obsolescence_init,
-                locked: false,
+                obsolescence: Obsolescence::Count(obsolescence_init),
             });
         }
         if entry.best_neighbor == from.id || destination.believes(from) {
-            destination.called(entry.alias, Heard::Nodes { obsolescence: obsolescence_init });
+            destination.called(entry.alias, Heard::Nodes { obsolescence: obsolescence_init.get() });
         }
     }
 
@@ -1048,12 +1050,12 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     pub fn age(&mut self) {
         for d in self.destinations.values_mut() {
             d.aliases.age();
-            d.routes.retain_mut(|r| {
-                if r.locked {
-                    return true;
+            d.routes.retain_mut(|r| match r.obsolescence.aged() {
+                Some(aged) => {
+                    r.obsolescence = aged;
+                    true
                 }
-                r.obsolescence = r.obsolescence.saturating_sub(1);
-                r.obsolescence > 0
+                None => false,
             });
         }
         self.destinations.retain(|_, d| d.is_kept());
@@ -1076,7 +1078,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         }
         for d in self.destinations.values_mut() {
             let mut changed = false;
-            for r in d.routes.iter_mut().filter(|r| r.via == via && !r.locked) {
+            for r in d.routes.iter_mut().filter(|r| r.via == via && !r.is_locked()) {
                 r.quality = r.quality.derated();
                 changed = true;
             }

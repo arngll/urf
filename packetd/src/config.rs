@@ -381,7 +381,7 @@ pub(crate) struct NetromConfig {
     pub(crate) ttl: u8,
     pub(crate) min_quality: u8,
     pub(crate) max_destinations: NonZeroU16,
-    pub(crate) obsolescence_init: u8,
+    pub(crate) obsolescence_init: NonZeroU8,
     /// The window proposed for a circuit, and the most accepted.
     pub(crate) window: Window,
     /// The most information in one circuit frame.  Default 236.
@@ -482,6 +482,12 @@ fn enum_value<T: std::str::FromStr>(field: &str, text: &str) -> Result<T, Invali
 fn quality(doc: &kdl::KdlDocument, field: &str) -> Result<Option<Quality>, Invalid> {
     kdl_bounded(doc, field, "an integer from 1 to 255", |n| {
         u8::try_from(n).ok().and_then(Quality::new)
+    })
+}
+
+fn nonzero_u8(doc: &kdl::KdlDocument, field: &str) -> Result<Option<NonZeroU8>, Invalid> {
+    kdl_bounded(doc, field, "an integer from 1 to 255", |n| {
+        u8::try_from(n).ok().and_then(NonZeroU8::new)
     })
 }
 
@@ -888,9 +894,7 @@ fn parse_ax25_params(doc: &kdl::KdlDocument) -> Result<Ax25Params, Error> {
     if let Some(d) = kdl_duration(doc, "t3")? {
         params.link.t3 = d;
     }
-    if let Some(n2) = kdl_bounded(doc, "n2", "an integer from 1 to 255", |n| {
-        u8::try_from(n).ok().and_then(NonZeroU8::new)
-    })? {
+    if let Some(n2) = nonzero_u8(doc, "n2")? {
         params.link.n2 = n2;
     }
     if let Some(v) = kdl_integer(doc, "xid-retries")? {
@@ -1143,7 +1147,10 @@ fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, Error> {
                 nonzero_u16(children, "max-destinations")?,
                 "max-destinations",
             )?,
-            obsolescence_init: u8_of("obsolescence-init")?,
+            obsolescence_init: required(
+                nonzero_u8(children, "obsolescence-init")?,
+                "obsolescence-init",
+            )?,
             window: required(
                 kdl_bounded(children, "window-size", "an integer from 1 to 127", |n| {
                     u8::try_from(n).ok().and_then(Window::new)

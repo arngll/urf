@@ -6,7 +6,7 @@ use std::fmt::Write;
 
 use strum::{EnumIter, IntoEnumIterator, IntoStaticStr};
 use urf::types::netrom::Alias;
-use urf::types::netrom::routing::{Destination, Word};
+use urf::types::netrom::routing::{Destination, Obsolescence, Word};
 use urf::types::{port, station};
 use urf::wire::rose::Route;
 use urf::wire::station::{Neighbor, NeighborStatus};
@@ -516,8 +516,8 @@ fn callsign_with_ssid(id: station::Id) -> String {
 
 fn obsolescence(word: Word) -> u8 {
     match word {
-        Word::Netrom { obsolescence } => obsolescence,
-        Word::Inp3 { .. } => 0,
+        Word::Netrom { obsolescence: Obsolescence::Count(left) } => left.get(),
+        Word::Netrom { obsolescence: Obsolescence::Locked } | Word::Inp3 { .. } => 0,
     }
 }
 

@@ -277,14 +277,18 @@ impl ResponseFormat for command::NodesData {
 
 impl ResponseFormat for command::NodeRoutes {
     fn format(&self) -> String {
+        use urf::types::netrom::routing::{Obsolescence, Word};
         let mut out = format!("Routes to {}\n", self.node);
         for (i, route) in self.routes.iter().enumerate() {
             let mark = if i == 0 { '>' } else { ' ' };
             let (count, measured) = match route.word {
-                urf::types::netrom::routing::Word::Netrom { obsolescence } => {
-                    (obsolescence.to_string(), String::new())
+                Word::Netrom { obsolescence: Obsolescence::Locked } => {
+                    ("locked".to_owned(), String::new())
                 }
-                urf::types::netrom::routing::Word::Inp3 { hops, rtt } => {
+                Word::Netrom { obsolescence: Obsolescence::Count(left) } => {
+                    (left.to_string(), String::new())
+                }
+                Word::Inp3 { hops, rtt } => {
                     ("-".to_owned(), format!(" INP3 hops {hops} rtt {} ms", rtt.as_millis()))
                 }
             };

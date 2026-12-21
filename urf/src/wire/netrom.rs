@@ -14,7 +14,7 @@ use super::{
 };
 use crate::codec::netrom::header::Family;
 use crate::types::netrom::Alias;
-use crate::types::netrom::routing::{self, Quality, Word};
+use crate::types::netrom::routing::{self, Obsolescence, Quality, Word};
 use crate::types::{port, station, time};
 
 const TIMER_LEAST: Duration = Duration::from_secs(1);
@@ -592,15 +592,33 @@ impl From<NeighborSettings> for v1::netrom::NeighborSettings {
     }
 }
 
+fn obsolescence(nodes: v1::netrom::NodesRoute) -> Result<Obsolescence, Malformed> {
+    use v1::netrom::nodes_route::Obsolescence as O;
+    match nodes.obsolescence.ok_or_else(|| Malformed::absent("nodes.obsolescence"))? {
+        O::Locked(v1::netrom::Locked {}) => Ok(Obsolescence::Locked),
+        O::Count(n) => Obsolescence::count(octet("nodes.count", n)?)
+            .ok_or_else(|| Malformed::new("nodes.count", format!("{n} is not 1 to 255"))),
+    }
+}
+
+impl From<Obsolescence> for v1::netrom::NodesRoute {
+    fn from(obsolescence: Obsolescence) -> Self {
+        use v1::netrom::nodes_route::Obsolescence as O;
+        let obsolescence = match obsolescence {
+            Obsolescence::Locked => O::Locked(v1::netrom::Locked {}),
+            Obsolescence::Count(left) => O::Count(left.get().into()),
+        };
+        Self { obsolescence: Some(obsolescence) }
+    }
+}
+
 impl TryFrom<v1::netrom::Destination> for routing::Destination {
     type Error = Malformed;
 
     fn try_from(destination: v1::netrom::Destination) -> Result<Self, Malformed> {
         use v1::netrom::destination::Learned as L;
         let word = match destination.learned.ok_or_else(|| Malformed::absent("learned"))? {
-            L::Nodes(nodes) => {
-                Word::Netrom { obsolescence: octet("nodes.obsolescence", nodes.obsolescence)? }
-            }
+            L::Nodes(nodes) => Word::Netrom { obsolescence: obsolescence(nodes)? },
             L::Inp3(inp3) => Word::Inp3 {
                 hops: octet("inp3.hops", inp3.hops)?,
                 rtt: length("inp3.trip", inp3.trip)?,
@@ -621,9 +639,7 @@ impl From<routing::Destination> for v1::netrom::Destination {
     fn from(destination: routing::Destination) -> Self {
         use v1::netrom::destination::Learned as L;
         let learned = match destination.word {
-            Word::Netrom { obsolescence } => {
-                L::Nodes(v1::netrom::NodesRoute { obsolescence: u32::from(obsolescence) })
-            }
+            Word::Netrom { obsolescence } => L::Nodes(obsolescence.into()),
             Word::Inp3 { hops, rtt } => {
                 L::Inp3(v1::netrom::Inp3Route { hops: u32::from(hops), trip: Some(span(rtt)) })
             }
