@@ -21,7 +21,6 @@ use crate::pair::Charge;
 
 pub(crate) mod ax25;
 mod handle;
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod netrom;
 pub(crate) mod packet;
 mod seqpacket;
@@ -48,6 +47,7 @@ pub(crate) struct Host {
     pub(crate) interfaces: Arc<Interfaces>,
     pub(crate) users: Arc<[User]>,
     pub(crate) names: names::Handle<calls::Ax25>,
+    pub(crate) netrom: names::Handle<calls::Netrom>,
     pub(crate) packetd: watch::Receiver<Option<urf::packet::Handle>>,
     pub(crate) charge: Charge,
 }
@@ -158,7 +158,7 @@ pub(crate) enum Reading {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Socket {
     Ax25(Ax25),
-    Netrom,
+    Netrom(netrom::Seqpacket),
     Rose,
     Packet(packet::Packet),
 }
@@ -186,7 +186,7 @@ impl Socket {
             Owner::Ours { .. } if kind & SOCK_TYPE_MASK >= SOCK_MAX => Err(Errno::INVAL),
             Owner::Ours { family: Family::Ax25, kind } => ax25(kind, protocol),
             Owner::Ours { family: Family::Netrom, kind } => {
-                sequenced(kind, protocol, Socket::Netrom)
+                sequenced(kind, protocol, Socket::Netrom(netrom::Seqpacket::new()))
             }
             Owner::Ours { family: Family::Rose, kind } => sequenced(kind, protocol, Socket::Rose),
             Owner::Ours { family: Family::Packet, kind } => packet(kind, protocol),
@@ -196,7 +196,7 @@ impl Socket {
     pub(crate) fn family(&self) -> Family {
         match self {
             Self::Ax25(_) => Family::Ax25,
-            Self::Netrom => Family::Netrom,
+            Self::Netrom(_) => Family::Netrom,
             Self::Rose => Family::Rose,
             Self::Packet(_) => Family::Packet,
         }
@@ -204,7 +204,7 @@ impl Socket {
 
     pub(crate) fn kind(&self) -> Kind {
         match self {
-            Self::Ax25(Ax25::Seqpacket(_)) | Self::Netrom | Self::Rose => Kind::Seqpacket,
+            Self::Ax25(Ax25::Seqpacket(_)) | Self::Netrom(_) | Self::Rose => Kind::Seqpacket,
             Self::Ax25(Ax25::Datagram(datagram)) => datagram.kind().into(),
             Self::Packet(packet) => packet.kind().into(),
         }

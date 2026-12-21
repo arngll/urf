@@ -580,7 +580,8 @@ since the socket made for it would have no interface to name in
 ### NET/ROM
 
 A NET/ROM socket is `SOCK_SEQPACKET` with protocol 0, the only kind
-the kernel made.
+the kernel made, and `socket()` refuses any other type or protocol with
+`ESOCKTNOSUPPORT`, as the kernel did.
 
 | The program | lsockemud |
 |---|---|

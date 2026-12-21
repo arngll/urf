@@ -15,7 +15,6 @@ use crate::config::{self, Address, Link};
 #[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod ax25;
 pub(crate) mod frame;
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod netrom;
 pub(crate) mod packet;
 

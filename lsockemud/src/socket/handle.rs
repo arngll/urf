@@ -5,7 +5,7 @@ use rustix::process::Uid;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use super::{Ax25, Host, Socket, Table, answer, ax25};
+use super::{Ax25, Host, Socket, State, Table, answer, ax25, netrom};
 use crate::pair::{Cookie, End, Received};
 use crate::{circuit, datagram, monitor};
 
@@ -24,12 +24,14 @@ pub(crate) struct Asking {
 
 pub(crate) enum Accepted {
     Ax25(circuit::Accepted<ax25::Seqpacket>),
+    Netrom(circuit::Accepted<netrom::Seqpacket>),
 }
 
 impl Accepted {
     pub(crate) fn family(&self) -> Family {
         match self {
             Self::Ax25(_) => Family::Ax25,
+            Self::Netrom(_) => Family::Netrom,
         }
     }
 }
@@ -37,6 +39,12 @@ impl Accepted {
 impl From<circuit::Accepted<ax25::Seqpacket>> for Accepted {
     fn from(accepted: circuit::Accepted<ax25::Seqpacket>) -> Self {
         Self::Ax25(accepted)
+    }
+}
+
+impl From<circuit::Accepted<netrom::Seqpacket>> for Accepted {
+    fn from(accepted: circuit::Accepted<netrom::Seqpacket>) -> Self {
+        Self::Netrom(accepted)
     }
 }
 
@@ -63,10 +71,18 @@ impl Handle {
         running: &mut JoinSet<Cookie>,
     ) -> Self {
         let (requests, asking) = mpsc::channel(QUEUE);
-        let Accepted::Ax25(accepted) = accepted;
-        let names = host.names.clone();
-        let socket = circuit::Socket::accepted(cookie, accepted, names, end, host, table);
-        running.spawn(answered(cookie, socket, asking));
+        match accepted {
+            Accepted::Ax25(accepted) => {
+                let names = host.names.clone();
+                let socket = circuit::Socket::accepted(cookie, accepted, names, end, host, table);
+                running.spawn(answered(cookie, socket, asking));
+            }
+            Accepted::Netrom(accepted) => {
+                let names = host.netrom.clone();
+                let socket = circuit::Socket::accepted(cookie, accepted, names, end, host, table);
+                running.spawn(answered(cookie, socket, asking));
+            }
+        }
         Self { requests }
     }
 
@@ -95,8 +111,12 @@ async fn run(
             let names = host.names.clone();
             datagram::Socket::new(cookie, state, names, end, host).run(asking).await;
         }
+        Socket::Netrom(state) => {
+            let names = host.netrom.clone();
+            circuit::Socket::new(cookie, state, names, end, host, table).run(asking).await;
+        }
         Socket::Packet(state) => monitor::Socket::new(cookie, state, end, host).run(asking).await,
-        Socket::Netrom | Socket::Rose => {
+        Socket::Rose => {
             unsupported(cookie, end, asking).await;
         }
     }
@@ -122,11 +142,14 @@ async fn unsupported(cookie: Cookie, mut end: End, mut asking: mpsc::Receiver<As
     }
 }
 
-async fn answered(
+async fn answered<S: State>(
     cookie: Cookie,
-    socket: circuit::Socket<ax25::Seqpacket>,
+    socket: circuit::Socket<S>,
     asking: mpsc::Receiver<Asking>,
-) -> Cookie {
+) -> Cookie
+where
+    Accepted: From<circuit::Accepted<S>>,
+{
     tracing::debug!("socket {cookie}: made for a call that arrived");
     socket.run(asking).await;
     tracing::debug!("socket {cookie}: closed");
