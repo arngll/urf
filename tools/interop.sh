@@ -1,15 +1,15 @@
 #!/bin/sh
 # interop.sh — the live tests: build the workspace's binaries, build or
-# find LinBPQ and JNOS2, then run every `#[ignore]`d test that stands
-# them up -- packetd against LinBPQ and JNOS2, and the workspace's
-# daemons (stationd, ubbnode, kissemud, aprsd) against a
+# find LinBPQ, JNOS2 and Direwolf, then run every `#[ignore]`d test that
+# stands them up -- packetd against LinBPQ, JNOS2 and Direwolf, and the
+# workspace's daemons (stationd, ubbnode, kissemud, aprsd) against a
 # live packetd.
 #
 #   tools/interop.sh [-p CRATE]...
 #
-# Emits the same JSON shape as test.sh, nextest's status included,
-# with where it found packetd, LinBPQ and JNOS2.  Exit 0 = clean, 2 =
-# blocked: an error, a failed test, no test run, nextest exiting
+# Emits the same JSON shape as test.sh, nextest's status included, with
+# where it found packetd, LinBPQ, JNOS2 and Direwolf.  Exit 0 = clean,
+# 2 = blocked: an error, a failed test, no test run, nextest exiting
 # nonzero, or a dependency missing; 1 = this script failed.
 #
 # These tests are `#[ignore]`d, so `cargo nextest run` reports them as
@@ -47,12 +47,13 @@
 # serial locks, and it runs headless, with no console to take a
 # terminal.
 #
-# A LinBPQ or JNOS2 that is not there -- no source, a LINBPQ_BIN or
-# JNOS2_BIN that names nothing built, or a build that fails -- is a
-# missing dependency, not a failure: the tests that need it ($needs_*
-# below) are not run, the reason is under `missing`, and the tests
-# are listed under `tests.missing_dependency` with what they need.
-# Everything else still runs, and the gate is blocked.
+# A LinBPQ, JNOS2 or Direwolf that is not there -- no source, a
+# LINBPQ_BIN, JNOS2_BIN or DIREWOLF_BIN that names nothing built, or a
+# build that fails -- is a missing dependency, not a failure: the tests
+# that need it ($needs_* below) are not run, the reason is under
+# `missing`, and the tests are listed under `tests.missing_dependency`
+# with what they need.  Everything else still runs, and the gate is
+# blocked.
 #
 # Serially: each test takes five to seven ports from `free_ports`,
 # which can only probe a port and let it go, so the more at once the
@@ -65,6 +66,7 @@ export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(twgpu) | binary_id(twmodem::psk_clean)'
 needs_linbpq='binary_id(packetd::linbpq) | binary_id(packetd::digipeat) | binary_id(stationd::linbpq) | binary_id(ipgated::linbpq)'
 needs_jnos2='binary_id(packetd::jnos2) | binary_id(stationd::jnos2) | binary_id(ipgated::jnos2)'
+needs_direwolf='binary_id(packetd::direwolf)'
 needs_libax25='binary_id(lsockemud::libax25) | binary_id(lsockemud::answer) | binary_id(lsockemud::datagram)'
 needs_ax25apps='binary_id(lsockemud::call) | binary_id(lsockemud::listen) | binary_id(lsockemud::netrom) | binary_id(lsockemud::rose)'
 needs_ax25tools='binary_id(lsockemud::ax25d) | binary_id(lsockemud::beacon) | binary_id(lsockemud::user_access) | binary_id(lsockemud::user_call)'
@@ -147,6 +149,45 @@ else
     }
   fi
   [ -n "$jnos2_missing" ] || export JNOS2_BIN="$build/jnos"
+fi
+
+direwolf_missing=
+if [ -n "$DIREWOLF_BIN" ]; then
+  [ -x "$DIREWOLF_BIN" ] || direwolf_missing="DIREWOLF_BIN=$DIREWOLF_BIN is no built direwolf"
+else
+  src=${DIREWOLF_SRC:-/home/cross/reference/direwolf}
+  build=$cache/direwolf-interop-build
+  direwolf=$build/build/src/direwolf
+  network='save_audio_config_p->chan_medium[chan] == MEDIUM_NETTNC'
+  send="if ($network) { tq_append (chan, prio, pp); return; }"
+  seize="if ($network) { dlq_seize_confirm (chan); return; }"
+  if [ -x "$direwolf" ] && grep -qsF "$seize" "$build/src/tq.c"; then
+    :
+  elif [ ! -d "$src" ]; then
+    direwolf_missing="no Direwolf source at $src (set DIREWOLF_SRC or DIREWOLF_BIN)"
+  else
+    rm -rf "$build" && cp -r "$src" "$build" || exit 1
+    (
+      cd "$build" &&
+        sed -i 's/nchan >= MAX_RADIO_CHANS/nchan > 0/' src/config.c &&
+        sed -i 's/chan_medium\[chan\] == MEDIUM_RADIO/chan_medium[chan] != MEDIUM_NONE/' src/server.c &&
+        sed -i -e 's/^#include "nettnc.h"/&\n#include "dlq.h"/' \
+          -e "/^void lm_data_request (/,/^}/s/^\tif (chan < 0 /\t$send\n&/" \
+          -e "/^void lm_seize_request (/,/^}/s/^\tif (chan < 0 /\t$seize\n&/" src/tq.c &&
+        grep -F 'nchan > 0' src/config.c &&
+        grep -F 'chan_medium[chan] != MEDIUM_NONE' src/server.c &&
+        grep -F "$send" src/tq.c &&
+        grep -F "$seize" src/tq.c &&
+        cmake -S . -B build -DUNITTEST=OFF -DOPTIONAL_DNSSD=OFF -DCMAKE_DISABLE_FIND_PACKAGE_GPSD=ON \
+          -DCMAKE_DISABLE_FIND_PACKAGE_hamlib=ON -DCMAKE_DISABLE_FIND_PACKAGE_gpiod=ON &&
+        cmake --build build --target direwolf -j "$(nproc)"
+    ) >"$build.log" 2>&1
+    [ -x "$direwolf" ] || {
+      direwolf_missing="Direwolf did not build; see $build.log"
+      tail -n 20 "$build.log" >&2
+    }
+  fi
+  [ -n "$direwolf_missing" ] || export DIREWOLF_BIN="$direwolf"
 fi
 
 libax25_missing=
@@ -290,6 +331,7 @@ fi
 trap '[ "$linux_vm_started" != true ] || tools/linux-vm.sh stop >/dev/null' EXIT HUP INT TERM
 [ -z "$linbpq_missing" ] || unset LINBPQ_BIN
 [ -z "$jnos2_missing" ] || unset JNOS2_BIN
+[ -z "$direwolf_missing" ] || unset DIREWOLF_BIN
 [ -z "$libax25_missing" ] || unset LIBAX25_PREFIX
 [ -z "$ax25apps_missing" ] || unset AX25APPS_PREFIX
 [ -z "$ax25tools_missing" ] || unset AX25TOOLS_PREFIX
@@ -301,6 +343,7 @@ trap '[ "$linux_vm_started" != true ] || tools/linux-vm.sh stop >/dev/null' EXIT
 waiting=
 [ -z "$linbpq_missing" ] || waiting=$needs_linbpq
 [ -z "$jnos2_missing" ] || waiting="${waiting:+$waiting | }$needs_jnos2"
+[ -z "$direwolf_missing" ] || waiting="${waiting:+$waiting | }$needs_direwolf"
 [ -z "$libax25_missing" ] || waiting="${waiting:+$waiting | }$needs_libax25"
 [ -z "$ax25apps_missing" ] || waiting="${waiting:+$waiting | }$needs_ax25apps"
 [ -z "$ax25tools_missing" ] || waiting="${waiting:+$waiting | }$needs_ax25tools"
@@ -339,6 +382,7 @@ list() {
   list "$skip" skipped
   [ -z "$linbpq_missing" ] || list "$needs_linbpq" missing_dependency linbpq
   [ -z "$jnos2_missing" ] || list "$needs_jnos2" missing_dependency jnos2
+  [ -z "$direwolf_missing" ] || list "$needs_direwolf" missing_dependency direwolf
   [ -z "$libax25_missing" ] || list "$needs_libax25" missing_dependency libax25
   [ -z "$ax25apps_missing" ] || list "$needs_ax25apps" missing_dependency ax25apps
   [ -z "$ax25tools_missing" ] || list "$needs_ax25tools" missing_dependency ax25tools
@@ -346,6 +390,7 @@ list() {
   [ -z "$fpac_missing" ] || list "$needs_fpac" missing_dependency fpac
   [ -z "$linux_vm_missing" ] || list "$needs_linux_vm" missing_dependency linux_vm
 } | jq -s -L tools --arg linbpq "$linbpq_missing" --arg jnos2 "$jnos2_missing" \
+  --arg direwolf "$direwolf_missing" \
   --arg libax25 "$libax25_missing" --arg ax25apps "$ax25apps_missing" \
   --arg ax25tools "$ax25tools_missing" --arg fakeroot "$fakeroot_missing" \
   --arg fpac "$fpac_missing" --arg linux_vm "$linux_vm_missing" '
@@ -353,9 +398,11 @@ list() {
   . as $in
   | ([.[] | select(.reason == "build")] | first) as $build
   | {packetd: env.PACKETD_BIN, linbpq: env.LINBPQ_BIN, jnos2: env.JNOS2_BIN,
+     direwolf: env.DIREWOLF_BIN,
      libax25: env.LIBAX25_PREFIX, ax25apps: env.AX25APPS_PREFIX, ax25tools: env.AX25TOOLS_PREFIX,
      fpac: env.FPAC_PREFIX, linux_vm: env.LINUX_VM,
-     missing: ({linbpq: $linbpq, jnos2: $jnos2, libax25: $libax25, ax25apps: $ax25apps,
+     missing: ({linbpq: $linbpq, jnos2: $jnos2, direwolf: $direwolf,
+                libax25: $libax25, ax25apps: $ax25apps,
                 ax25tools: $ax25tools, fakeroot: $fakeroot, fpac: $fpac, linux_vm: $linux_vm}
        | with_entries(select(.value != "")))}
     + report

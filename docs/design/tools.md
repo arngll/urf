@@ -70,7 +70,7 @@ that no longer exists is rebased by the daily run, not by hand.
 | `metrics.sh` | function size and complexity ratchet | all three |
 | `tla.sh` | TLC passes every model's configurations; `--traces`, the paired AX.25 tests' traces of the code match `ax25_connected.tla` | all three |
 | `tla-traces.sh` | `tla.sh --traces`, so the daily batch runs it as a gate of its own (urf-ng4) | new |
-| `interop.sh` | live tests against LinBPQ, JNOS2 and the Linux kernel's AX.25, NET/ROM and ROSE, and between the workspace's daemons | ukza, usrv |
+| `interop.sh` | live tests against LinBPQ, JNOS2, Direwolf and the Linux kernel's AX.25, NET/ROM and ROSE, and between the workspace's daemons | ukza, usrv |
 | `linux-vm.sh` | the QEMU guest that the live tests against the Linux kernel run on: whether it is up, starting it, stopping it | new |
 | `fuzz.sh` | every fuzz target runs its time box clean | ukza, timberwolf |
 | `kani.sh` | the Kani proofs listed in `kani.json` hold | ukza |
@@ -98,6 +98,42 @@ names and waits for it to exit.  A pid file that names a process that
 is not QEMU is not a running guest, and `stop` leaves that process
 alone.  `linux-vm-test.sh` is the script's specification: it runs it on
 a fixture directory with stubs for QEMU and ssh, and starts no guest.
+
+`interop.sh` builds Direwolf with cmake from `DIREWOLF_SRC`,
+`/home/cross/reference/direwolf` by default, in a copy of the source
+under `direwolf-interop-build` in its cache, and leaves the build's
+output in `direwolf-interop-build.log` beside it.  gpsd, hamlib, gpiod
+and DNS-SD are turned off: the tests use none of them, and with DNS-SD
+Direwolf would announce itself on the local network.  `DIREWOLF_BIN`,
+if set, names a built `direwolf` to use instead.  When there is no
+source, or the build fails, or `DIREWOLF_BIN` names nothing that can be
+run, `packetd::direwolf` is not run and is listed under
+`tests.missing_dependency`, with the reason under `missing`, as
+LinBPQ's tests are.
+
+The Direwolf the tests run against is a corrected one.  Its `NCHANNEL`
+command maps a channel to a KISS TNC reached over TCP, which lets
+packetd reach Direwolf through `axinetd` with no audio between them,
+but Direwolf runs connected mode only on the channels of its own
+modems: on a network channel it refuses to register a callsign, and
+stops at an assertion when a client asks it to connect.  So the script
+edits its copy before building it.  `config.c` lets `NCHANNEL` take a
+channel number that Direwolf otherwise keeps for a modem, because the
+arrays and assertions of its connected mode cover only those numbers.
+`server.c` registers a callsign on any channel that is in use.  `tq.c`
+sends a connected-mode frame for a network channel the way it already
+sends a UI frame, to the TNC, and confirms a request to seize such a
+channel at once, since a network channel has no transmitter to wait
+for.  `ax25_link.c`, which holds the link layer the tests are about, is
+built as it comes.
+
+Two things differ from Direwolf on the air because of this.  A seized
+channel is Direwolf's at once, so it acknowledges sooner than it would
+after waiting for a radio channel to clear.  And nothing reports the
+channel busy, so Direwolf never pauses T1.  A `DIREWOLF_BIN` without
+the correction makes the tests fail, because Direwolf refuses the
+callsign they register.  A copy in the cache without the correction is
+built again.
 
 ### Real-time measurement conditions
 

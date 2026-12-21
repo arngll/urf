@@ -182,7 +182,9 @@ stub_libraries() {
     "$c/fpac-interop/sbin" || exit 1
   : >"$c/libax25-interop/lib/libax25.so"
   for b in ax25-apps-interop/bin/call ax25-apps-interop/bin/listen ax25-tools-interop/sbin/ax25d \
-    ax25-tools-interop/sbin/beacon ax25-tools-interop/sbin/rsdwnlnk fpac-interop/sbin/fpad; do
+    ax25-tools-interop/sbin/beacon ax25-tools-interop/sbin/rsdwnlnk \
+    ax25-tools-interop/sbin/ax25_call ax25-tools-interop/sbin/netrom_call \
+    ax25-tools-interop/sbin/rose_call fpac-interop/sbin/fpad; do
     cp "$f/stubs/jnos" "$c/$b" || exit 1
   done
 }
