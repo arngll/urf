@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use protocol::ax25::segment::SegmentSession;
 use protocol::netrom::routing::Via;
 use tracing::{info, warn};
 
@@ -31,6 +32,7 @@ struct Link<T> {
     queued: VecDeque<Bytes>,
     quiet_since: Option<Instant>,
     let_go: bool,
+    largest_unit: Option<usize>,
     own: T,
 }
 
@@ -38,7 +40,16 @@ impl<T> Link<T> {
     fn new(session: session::Session, up: bool, own: T) -> Self {
         let (reader, writer) = session.split();
         let queued = VecDeque::new();
-        Self { reader, writer, up, queued, quiet_since: None, let_go: false, own }
+        Self {
+            reader,
+            writer,
+            up,
+            queued,
+            quiet_since: None,
+            let_go: false,
+            largest_unit: None,
+            own,
+        }
     }
 
     fn used(&mut self) {
@@ -225,6 +236,10 @@ impl<T> Links<T> {
         self.links.get(&via).is_some_and(|link| link.up)
     }
 
+    pub(crate) fn largest_unit(&self, via: Via<port::Num>) -> Option<usize> {
+        self.links.get(&via).and_then(|link| link.largest_unit)
+    }
+
     /// How much waits for the link to `via`.
     pub(crate) fn queued(&self, via: Via<port::Num>) -> usize {
         self.links.get(&via).map_or(0, |link| link.queued.len())
@@ -271,8 +286,9 @@ impl<T> Links<T> {
         for (via, link) in &mut self.links {
             loop {
                 match link.reader.try_recv() {
-                    Ok(Some(Received::Connected(_))) => {
+                    Ok(Some(Received::Connected(up))) => {
                         link.up = true;
+                        link.largest_unit = largest_unit(&up);
                         polled.up.push(*via);
                     }
                     // Neither reaches an owner: data goes by the tap,
@@ -339,3 +355,15 @@ impl<T> Links<T> {
 
 #[cfg(test)]
 mod tests;
+
+fn largest_unit(up: &session::Established) -> Option<usize> {
+    match up {
+        session::Established::Ax25(effective) if effective.segments => {
+            Some(SegmentSession::largest_unit(effective.n1))
+        }
+        session::Established::Ax25(effective) => Some(usize::from(effective.n1)),
+        session::Established::Netrom { .. }
+        | session::Established::Rose { .. }
+        | session::Established::Loopback => None,
+    }
+}

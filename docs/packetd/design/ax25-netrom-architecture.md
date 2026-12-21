@@ -2557,9 +2557,15 @@ is taken.  The pieces of one marked M are put back together, up to the
 largest packet, 32,639 bytes.  A call this node only switches is not
 held to a packet size: the switch forwards what it is given.
 
-A DATA packet can be no longer than 128 segments carry at the N1 of
-the neighbor's port (`ax25::segment::SegmentSession::largest_unit`),
-and its data three bytes less than that: 32,636 bytes at an N1 of 256.
+A DATA packet can be no longer than the link to the neighbor carries,
+and its data three bytes less than that.  On a link that segments, its
+XID exchange having agreed to it or its neighbor having the
+`segment-unnegotiated` option, that is what 128 segments carry at the
+link's N1 (`ax25::segment::SegmentSession::largest_unit`), 32,636
+bytes at an N1 of 256; on one that does not, one frame, 253 bytes at
+an N1 of 256.  The link says which, and its N1, when it comes up
+(`neighbor::Links::largest_unit`); before then the port's N1 is taken,
+segmented only for a neighbor with `segment-unnegotiated`.
 When a call is
 accepted with a paclen longer than that, it reports that as its largest
 packet, so a longer write is refused as too long, and its paclen is

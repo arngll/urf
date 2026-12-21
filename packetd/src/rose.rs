@@ -1684,8 +1684,15 @@ impl Rose {
         let Some(mac) = self.switch.mac(via.port) else {
             return LONGEST_PACLEN;
         };
-        let segmented = SegmentSession::largest_unit(mac.default_params().max_info_len());
-        let data = segmented.saturating_sub(DATA_HEADER);
+        let n1 = mac.default_params().max_info_len();
+        let unit = self.links.largest_unit(via).unwrap_or_else(|| {
+            if mac.neighbor_has(via.id, Workaround::SegmentUnnegotiated) {
+                SegmentSession::largest_unit(n1)
+            } else {
+                usize::from(n1)
+            }
+        });
+        let data = unit.saturating_sub(DATA_HEADER);
         NonZeroUsize::new(data).map_or(NonZeroUsize::MIN, |data| data.min(LONGEST_PACLEN))
     }
 
