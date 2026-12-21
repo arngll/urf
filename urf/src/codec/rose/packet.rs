@@ -25,6 +25,7 @@ use urf_protocol::seq::Seq;
 // Wire constants (from Linux kernel include/net/rose.h).
 const ADDR_LEN: usize = 5;
 pub const DATA_HEADER: usize = 3;
+const HEADER: usize = 3;
 /// The address-lengths byte of a CALL REQUEST: two ten-digit addresses.
 const ADDR_LENGTHS: u8 = 0xAA;
 
@@ -336,6 +337,7 @@ pub enum PacketBody {
     Diagnostic {
         /// The diagnostic code.
         code: u8,
+        explanation: Bytes,
     },
     #[strum(serialize = "interrupt")]
     Interrupt { data: InterruptData },
@@ -374,6 +376,26 @@ pub enum Error {
     UnknownType(u8),
     #[error("ROSE INTERRUPT with {0} octets of user data, not one to {INTERRUPT_DATA_MOST}")]
     InterruptLength(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{error}")]
+pub struct Refused {
+    pub header: Bytes,
+    pub error: Error,
+}
+
+impl Refused {
+    fn with_header_of(data: &[u8]) -> impl FnOnce(Error) -> Self + '_ {
+        |error| Self { header: Bytes::copy_from_slice(&data[..data.len().min(HEADER)]), error }
+    }
+
+    pub fn lci(&self) -> Option<Lci> {
+        match self.header[..] {
+            [byte0, lci_lo, ..] => Some(Lci::from_wire(Byte0::from_bits(byte0).lci_hi(), lci_lo)),
+            _ => None,
+        }
+    }
 }
 
 impl<'a> ParserError<Input<'a>> for Error {
@@ -474,23 +496,26 @@ fn supervisory(kind: u8, nr: Seq<Mod8>) -> u8 {
 
 impl Packet {
     /// Parse a ROSE packet from the info field of a PID 0x01 frame.
-    pub fn parse(data: &[u8]) -> Result<Self, Error> {
-        Self::parser(&mut Input::new(data))
+    pub fn parse(data: &[u8]) -> Result<Self, Refused> {
+        Self::parser(&mut Input::new(data)).map_err(Refused::with_header_of(data))
     }
 
     /// The three-byte header, then the body the type byte says.
     fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
-        let (byte0, lci_lo, type_byte) = (binary::u8, binary::u8, binary::u8).parse_next(input)?;
+        let (byte0, lci_lo) = (binary::u8, binary::u8).parse_next(input)?;
         let byte0 = Byte0::from_bits(byte0);
         // GFI must be 0x10 (mod-8, no D bit) or 0x90 (mod-8 with Q
         // bit); what else it could ask for is refused by name.
-        if byte0.d() {
-            return Err(Error::DeliveryConfirmation);
-        }
         match byte0.modulo() {
             MODULO_8 => {}
             MODULO_128 => return Err(Error::Modulo128),
             _ => return Err(Error::BadGfi(byte0.with_lci_hi(0).into_bits())),
+        }
+        let type_byte = binary::u8.parse_next(input)?;
+        match (byte0.d(), DataByte::from_bits(type_byte).data_marker() == 0) {
+            (true, true) => return Err(Error::DeliveryConfirmation),
+            (true, false) => return Err(Error::BadGfi(byte0.with_lci_hi(0).into_bits())),
+            (false, _) => {}
         }
         let q = byte0.q();
         let lci = Lci::from_wire(byte0.lci_hi(), lci_lo);
@@ -504,9 +529,12 @@ impl Packet {
             RESTART_REQUEST => cause_and_diagnostic
                 .map(|(cause, diagnostic)| PacketBody::RestartRequest { cause, diagnostic })
                 .parse_next(input)?,
-            DIAGNOSTIC => {
-                byte_or(0).map(|code| PacketBody::Diagnostic { code }).parse_next(input)?
-            }
+            DIAGNOSTIC => (byte_or(0), token::rest)
+                .map(|(code, explanation): (u8, &[u8])| PacketBody::Diagnostic {
+                    code,
+                    explanation: Bytes::copy_from_slice(explanation),
+                })
+                .parse_next(input)?,
             INTERRUPT => interrupt.parse_next(input)?,
             // A data packet: bit 0 clear, the sequence numbers in the
             // rest of the byte.
@@ -559,7 +587,10 @@ impl Packet {
             | PacketBody::ResetConfirmation
             | PacketBody::RestartConfirmation
             | PacketBody::InterruptConfirmation) => out.extend(confirmation_type(confirmation)),
-            PacketBody::Diagnostic { code } => out.extend_from_slice(&[DIAGNOSTIC, *code]),
+            PacketBody::Diagnostic { code, explanation } => {
+                out.extend_from_slice(&[DIAGNOSTIC, *code]);
+                out.extend_from_slice(explanation);
+            }
             PacketBody::Interrupt { data } => {
                 out.push(INTERRUPT);
                 out.extend_from_slice(data.as_bytes());

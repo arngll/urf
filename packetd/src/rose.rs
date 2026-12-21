@@ -42,10 +42,10 @@ use protocol::netrom::routing::Via;
 use protocol::rose::access;
 use protocol::rose::neighbor::{MaxCalls, Neighbor};
 use protocol::rose::route::Routes;
-use protocol::rose::state::{self, Call, Closed, Indication};
+use protocol::rose::state::{self, Call, Closed, Indication, Unreadable};
 use tracing::{debug, info, warn};
 use urf::codec::rose::facility::{Facilities, Failed, Party};
-use urf::codec::rose::packet::{Cause, DATA_HEADER, Lci, Packet, PacketBody};
+use urf::codec::rose::packet::{Cause, DATA_HEADER, Error, Lci, Packet, PacketBody, Refused};
 use urf::types::rose::Address;
 use urf::types::station;
 use urf::wire::Settings;
@@ -76,6 +76,7 @@ const INVALID_FOR_STATE_P1: u8 = 20;
 const INVALID_FOR_STATE_P2: u8 = 21;
 const INVALID_FOR_STATE_P4: u8 = 23;
 const INVALID_FOR_STATE_P6: u8 = 25;
+const INVALID_GENERAL_FORMAT_IDENTIFIER: u8 = 40;
 
 const LONGEST_PACLEN: NonZeroUsize = NonZeroUsize::new(LARGEST_PACKET as usize).unwrap();
 
@@ -558,8 +559,9 @@ impl Rose {
         let via = self.neighbor_of(&mut tapped);
         let packet = match Packet::parse(&tapped.data) {
             Ok(packet) => packet,
-            Err(e) => {
-                debug!(from = %via.id, error = %e, "ROSE packet that does not parse");
+            Err(refused) => {
+                debug!(from = %via.id, error = %refused, "ROSE packet that does not parse");
+                self.on_refused(via, &refused);
                 return;
             }
         };
@@ -581,6 +583,59 @@ impl Rose {
         self.for_no_call(key, packet);
     }
 
+    fn on_refused(&mut self, via: Via<port::Num>, refused: &Refused) {
+        match refusal(refused) {
+            Refusal::Diagnostic(code) => {
+                let explanation = refused.header.clone();
+                let diagnostic = PacketBody::Diagnostic { code, explanation };
+                self.send_on(via, Packet { lci: Lci::ZERO, body: diagnostic });
+            }
+            Refusal::OnChannel(lci, unreadable) => self.unreadable_on((via, lci), unreadable),
+            Refusal::Unanswered => {}
+        }
+    }
+
+    fn unreadable_on(&mut self, key: CallKey, unreadable: Unreadable) {
+        if self.transits.contains_key(&key) {
+            self.unreadable_on_switched(key, unreadable);
+        } else if self.calls.contains_key(&key) {
+            self.unreadable_on_call(key, unreadable);
+        } else if !self.held.contains_key(&key) {
+            let diagnostic = match unreadable {
+                Unreadable::DeliveryConfirmation => INVALID_FOR_STATE_P1,
+                Unreadable::Unidentifiable | Unreadable::NoType => unreadable.diagnostic(),
+            };
+            self.clear_free_channel(key, diagnostic);
+        }
+    }
+
+    fn unreadable_on_call(&mut self, key: CallKey, unreadable: Unreadable) {
+        let state = self.calls.get(&key).map(|served| served.call.state());
+        let placing = matches!(
+            state,
+            Some(state::State::AwaitingCallAccepted | state::State::DeferredCallAcceptance)
+        );
+        if placing && unreadable != Unreadable::DeliveryConfirmation {
+            self.clear_call_for(key, unreadable.diagnostic());
+        } else {
+            self.drive(key, |c| c.on_unreadable(unreadable));
+        }
+    }
+
+    fn unreadable_on_switched(&mut self, key: CallKey, unreadable: Unreadable) {
+        let Some(transit) = self.transits.get(&key) else {
+            return;
+        };
+        let accepted = transit.attempt.is_none()
+            && self.transits.get(&transit.other).is_some_and(|other| other.attempt.is_none());
+        if transit.clearing.out() || accepted || unreadable == Unreadable::DeliveryConfirmation {
+            debug!(neighbor = %key.0.id, lci = %key.1, ?unreadable,
+                "ROSE: a packet on a switched channel that cannot be read; dropped");
+            return;
+        }
+        self.clear_switched_for(key, unreadable.diagnostic());
+    }
+
     /// The neighbor a packet came from, whose link is adopted the
     /// first time it is heard from.
     fn neighbor_of(&mut self, tapped: &mut Tapped) -> Via<port::Num> {
@@ -598,6 +653,7 @@ impl Rose {
     /// Channel zero is the neighbor's own: restarts and diagnostics.
     /// A restart of a live interface has cleared every call on it.
     fn on_channel_zero(&mut self, via: Via<port::Num>, packet: &Packet) {
+        log_a_diagnostic(via, &packet.body);
         let Some(neighbor) = self.links.own_mut(via) else {
             debug!(neighbor = %via.id, "ROSE: channel zero from a neighbor with no link");
             return;
@@ -983,7 +1039,7 @@ impl Rose {
             }
             body => {
                 debug!(neighbor = %key.0.id, lci = %key.1, ?body, "ROSE: packet for no call");
-                self.clear_invalid_for_state_p1(key);
+                self.clear_free_channel(key, INVALID_FOR_STATE_P1);
             }
         }
     }
@@ -996,9 +1052,9 @@ impl Rose {
         }
     }
 
-    fn clear_invalid_for_state_p1(&mut self, key: CallKey) {
+    fn clear_free_channel(&mut self, key: CallKey, diagnostic: u8) {
         if self.links.own(key.0).is_some_and(Neighbor::is_restarted) {
-            self.send_on(key.0, clear(key.1, Cause::LocalProcedure, INVALID_FOR_STATE_P1));
+            self.send_on(key.0, clear(key.1, Cause::LocalProcedure, diagnostic));
             self.held.insert(key, Held::Clearing);
         } else {
             self.restart(key.0);
@@ -1836,6 +1892,13 @@ fn log_where_it_failed(key: CallKey, facilities: &[u8]) {
     }
 }
 
+fn log_a_diagnostic(via: Via<port::Num>, body: &PacketBody) {
+    if let PacketBody::Diagnostic { code, explanation } = body {
+        warn!(neighbor = %via.id, port = %via.port, code, ?explanation,
+            "ROSE: the neighbor sent a DIAGNOSTIC packet");
+    }
+}
+
 /// What a far end's clear means to the session: a link out of order
 /// is a link failure, an address not obtainable is no route, a busy
 /// number or a congested network is busy, and the rest is the far
@@ -1910,6 +1973,38 @@ fn out_of_order_if(exhausted: bool, body: PacketBody) -> PacketBody {
             PacketBody::ClearRequest { cause: Cause::OutOfOrder, diagnostic, facilities }
         }
         other => other,
+    }
+}
+
+enum Refusal {
+    Diagnostic(u8),
+    OnChannel(Lci, Unreadable),
+    Unanswered,
+}
+
+fn refusal(refused: &Refused) -> Refusal {
+    let channel = refused.lci().filter(|lci| *lci != Lci::ZERO);
+    match (&refused.error, channel) {
+        (Error::BadGfi(_) | Error::Modulo128, _) => {
+            Refusal::Diagnostic(INVALID_GENERAL_FORMAT_IDENTIFIER)
+        }
+        (Error::TooShort, Some(lci)) => Refusal::OnChannel(lci, Unreadable::NoType),
+        (Error::TooShort, None) => Refusal::Diagnostic(Unreadable::NoType.diagnostic()),
+        (Error::UnknownType(_), Some(lci)) => Refusal::OnChannel(lci, Unreadable::Unidentifiable),
+        (Error::UnknownType(_), None) => {
+            Refusal::Diagnostic(Unreadable::Unidentifiable.diagnostic())
+        }
+        (Error::DeliveryConfirmation, Some(lci)) => {
+            Refusal::OnChannel(lci, Unreadable::DeliveryConfirmation)
+        }
+        (
+            Error::DeliveryConfirmation
+            | Error::CallRequestTruncated
+            | Error::AddressLengths(_)
+            | Error::BadAddress
+            | Error::InterruptLength(_),
+            _,
+        ) => Refusal::Unanswered,
     }
 }
 

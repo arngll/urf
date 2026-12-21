@@ -190,7 +190,7 @@ reproduced here.
 | R9 | ROSE does not answer a CLEAR REQUEST or a CLEAR CONFIRMATION on a channel that has no call | X.25 table C.3 | packetd confirms the CLEAR REQUEST and clears the CLEAR CONFIRMATION with diagnostic 20 |
 | R10 | A CALL REQUEST on a channel that has a call replaces the call | X.25 table C.3 | packetd discards the request and clears the call both ways, diagnostic 23 in data transfer |
 | R11 | A ROSE reset never says why | X.25 table C.4 | packetd resets with local procedure error and diagnostic 1 or 2 |
-| R12 | ROSE ignores a packet whose type it does not know, and never sends a DIAGNOSTIC packet | X.25 tables C.1, C.3, C.4 | packetd drops such packets too today; answering them is urf-ln5.24.10 |
+| R12 | ROSE ignores a packet whose type it does not know, and never sends a DIAGNOSTIC packet | X.25 tables C.1, C.3, C.4 | packetd resets or clears with diagnostic 33, and answers a short packet or a bad format identifier with a DIAGNOSTIC packet |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, and loses the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
 | L1 | libax25 reads the timers in `/proc/net/ax25` and `/proc/net/nr` as hexadecimal (corrected upstream in September 2026) | the kernel's format | lsockemud writes the files as the kernel did |
 | L2 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | As L1 |
@@ -747,10 +747,24 @@ packet.  It accepts one on channel 0 and logs it.
 not implement gets no answer of any kind, and has only its own timers
 to tell it so.
 
-**packetd.**  packetd also drops a packet that it cannot parse, and
-sends no DIAGNOSTIC packets.  Answering as X.25 says is urf-ln5.24.10.
-It needs no option, since Linux sends no packet type that packetd would
-then reject and takes a DIAGNOSTIC packet without harm.
+**packetd.**  packetd answers as the tables say.  A packet of a type it
+does not know resets a call of its own in data transfer with local
+procedure error and diagnostic 33, and clears a call in the other call
+states, a switched call not yet accepted, or a channel with no call,
+with the same diagnostic; a packet that names a channel and has no
+type is handled alike with diagnostic 38.  A packet too short to name a
+channel, one with an invalid general format identifier, and a packet
+of an unknown type or without one on channel zero are answered with a
+DIAGNOSTIC packet with diagnostic 38, 40 or 33, its explanation the
+first three octets received.  A DATA packet with the D bit set resets
+a call in data transfer with the cause incompatible destination and
+diagnostic 40 (table C.4, item g).  A DIAGNOSTIC packet that arrives is
+logged with its code and explanation and not answered.  On a switched
+call that has been accepted packetd still drops a packet it cannot
+read, since resetting both halves of the call needs the switch to hold
+a reset of its own (urf-ln5.24.16).  There is no option, since Linux
+sends no packet type that packetd would then reject and takes a
+DIAGNOSTIC packet without harm.
 
 **To reproduce.**  As for R6, with any undefined packet type.  The test
 `r12_neither_linux_nor_packetd_today_answers_a_packet_of_an_undefined_type`

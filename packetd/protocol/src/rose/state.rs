@@ -74,6 +74,14 @@ const INVALID_PS: u8 = 1;
 
 const INVALID_PR: u8 = 2;
 
+const UNIDENTIFIABLE: u8 = 33;
+
+const PACKET_TOO_SHORT: u8 = 38;
+
+const INVALID_GENERAL_FORMAT_IDENTIFIER: u8 = 40;
+
+const INCOMPATIBLE_DESTINATION: u8 = 0x11;
+
 /// How many frames a call may have unacknowledged at once: one to
 /// seven, the modulus leaving no room for an eighth.
 pub type Window = crate::seq::Window<{ MODULUS - 1 }>;
@@ -228,6 +236,23 @@ pub enum Indication {
 enum Interrupts {
     NoneOut,
     Out { waiting: VecDeque<InterruptData> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unreadable {
+    Unidentifiable,
+    NoType,
+    DeliveryConfirmation,
+}
+
+impl Unreadable {
+    pub fn diagnostic(self) -> u8 {
+        match self {
+            Self::Unidentifiable => UNIDENTIFIABLE,
+            Self::NoType => PACKET_TOO_SHORT,
+            Self::DeliveryConfirmation => INVALID_GENERAL_FORMAT_IDENTIFIER,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -542,6 +567,22 @@ impl Call {
     ) {
         self.interrupts = Interrupts::Out { waiting };
         out.transmit.push(self.packet(PacketBody::Interrupt { data }));
+    }
+
+    pub fn on_unreadable(&mut self, unreadable: Unreadable) -> Effects {
+        let mut out = Effects::default();
+        if self.state != State::DataTransfer {
+            return out;
+        }
+        let diagnostic = unreadable.diagnostic();
+        if unreadable == Unreadable::DeliveryConfirmation {
+            let cause = Cause::from(INCOMPATIBLE_DESTINATION);
+            out.tell(Indication::Reset { cause, diagnostic });
+            self.reset(cause, diagnostic, &mut out);
+        } else {
+            self.reset_for_error(diagnostic, &mut out);
+        }
+        out
     }
 
     /// Whether the session has room: none, and the far end is told

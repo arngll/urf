@@ -2388,7 +2388,8 @@ Byte 2: Packet type identifier
   - `Rr { nr }` — receiver ready
   - `Rnr { nr }` — receiver not ready
   - `Rej { nr }` — send again from N(R)
-  - `Diagnostic { code }` — on LCI 0
+  - `Diagnostic { code, explanation }` — on LCI 0, the explanation
+    the first three octets of the packet it answers
   - `Interrupt { data }` — X.25's interrupt, its one to thirty-two
     octets of user data held by `InterruptData`, which cannot be made
     with fewer or more
@@ -2397,9 +2398,13 @@ Byte 2: Packet type identifier
 ROSE uses modulo-8 sequencing (same as AX.25 mod-8).  N(S) and N(R)
 are embedded in the packet type byte for Data frames, and N(R) is
 embedded for RR/RNR/REJ.  What amateur ROSE does not do is refused
-by name: a GFI asking for delivery confirmation (the D bit) is
+by name: a DATA packet asking for delivery confirmation (the D bit) is
 `Error::DeliveryConfirmation`, one numbered modulo 128 is
-`Error::Modulo128`.
+`Error::Modulo128`, and the D bit on any other packet is
+`Error::BadGfi`.  `Packet::parse` refuses a packet as `Refused`: the
+error, and the first three octets of the packet, or as many as came,
+which name its channel (`Refused::lci`) when there are two and which
+are the explanation of a DIAGNOSTIC packet answering it.
 
 ##### `rose::facility`
 
@@ -2482,7 +2487,13 @@ not the window is full or the far end busy, since X.25 keeps the
 interrupt out of the flow control of data (4.3.7), and while one is
 unconfirmed the session's next waits for the confirmation.  An
 INTERRUPT CONFIRMATION that confirms nothing sent resets the call,
-local procedure error and diagnostic 43 (table C.4, item e).  A reset
+local procedure error and diagnostic 43 (table C.4, item e).
+`on_unreadable` takes a packet that names the call's channel and
+cannot be read (`Unreadable`): in Data Transfer one of an unknown type
+resets the call with diagnostic 33 and one with no type with 38, as an
+error of the far end's, and a DATA packet with the D bit resets it
+with the cause incompatible destination and diagnostic 40 (table C.4,
+item g); in any other state the call does nothing with it.  A reset
 either way discards the interrupt out and those waiting, and Awaiting
 Reset Confirmation discards both packet types, as a DCE in X.25's
 state d3 does.  X.25's annex D gives the interrupt no timer, and the
@@ -2706,6 +2717,22 @@ delivers in order and a neighbor that calls on the channel has done
 with the clear.
 A call of this node's own that ends because the two clears crossed
 leaves its channel held in the same way.
+
+A packet the codec refuses is answered as tables C.1 to C.4 say.  One
+too short to name a channel, one whose general format identifier is
+invalid, and one on channel zero of an unknown type or none are
+answered with a DIAGNOSTIC packet on channel zero, diagnostic 38, 40 or
+33, its explanation the first three octets received.  One of an
+unknown type, or with no type, that names a channel is given to the
+call there (`Call::on_unreadable`), clears a call not yet accepted, a
+switched call not yet accepted (both halves, as for a CALL REQUEST on
+it) or a free channel with diagnostic 33 or 38, and is dropped on a
+channel being cleared; on a switched call that has been accepted it is
+dropped too, since resetting both halves needs a reset the switch
+holds itself (urf-ln5.24.16).  A DATA packet with the D bit resets a
+call in Data Transfer (above) and is cleared on a free channel as any
+DATA packet is.  A DIAGNOSTIC packet from a neighbor is logged with
+its code and explanation, and not answered.
 
 A packet on a channel with no call, pairing or clear means the
 neighbor holds a call this node does not.  It is answered as X.25
