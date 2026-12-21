@@ -12,8 +12,8 @@ use super::calls::{
 };
 use super::link::{Mode, Port};
 use super::{
-    Malformed, ax25, each, known, length, moment, netrom, octet, optional, port_name, required,
-    rose, span, wires,
+    Malformed, ax25, each, known, length, moment, netrom, octet, optional, options, port_name,
+    required, rose, span, wires,
 };
 use crate::types::netrom::routing;
 use crate::types::{arngll, port, station, time};
@@ -216,71 +216,40 @@ pub struct Neighbor {
     pub via: ax25::Path,
     pub mode: Option<Mode>,
     pub netrom: Option<netrom::NeighborSettings>,
-    pub options: BTreeSet<Workaround>,
+    pub options: NeighborOptions,
 }
 
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    strum::Display,
-    strum::EnumString,
-    strum::EnumIter,
-)]
-#[strum(serialize_all = "kebab-case")]
-pub enum Workaround {
-    LongInfoFields,
-    SegmentUnnegotiated,
-    LongDataPackets,
-    MessagePerPacket,
-    #[strum(serialize = "nointerrupts")]
-    NoInterrupts,
-    ResendAfterReset,
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NeighborOptions {
+    pub link: BTreeSet<ax25::Workaround>,
+    pub call: BTreeSet<rose::Workaround>,
 }
 
-impl Workaround {
-    fn known(n: i32) -> Option<Self> {
-        match v1::Workaround::try_from(n).ok()? {
-            v1::Workaround::Unspecified => None,
-            v1::Workaround::LongInfoFields => Some(Self::LongInfoFields),
-            v1::Workaround::SegmentUnnegotiated => Some(Self::SegmentUnnegotiated),
-            v1::Workaround::LongDataPackets => Some(Self::LongDataPackets),
-            v1::Workaround::MessagePerPacket => Some(Self::MessagePerPacket),
-            v1::Workaround::NoInterrupts => Some(Self::NoInterrupts),
-            v1::Workaround::ResendAfterReset => Some(Self::ResendAfterReset),
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("no such option")]
+pub struct NoSuchOption;
+
+impl NeighborOptions {
+    pub fn add_named(&mut self, name: &str) -> Result<(), NoSuchOption> {
+        if let Ok(option) = name.parse() {
+            self.link.insert(option);
+        } else {
+            self.call.insert(name.parse().map_err(|_| NoSuchOption)?);
         }
+        Ok(())
     }
 
-    fn parse(wire: &[i32]) -> Result<BTreeSet<Self>, Malformed> {
-        let mut options = BTreeSet::new();
-        for (at, &n) in wire.iter().enumerate() {
-            let place = format!("options[{at}]");
-            let option = Self::known(n)
-                .ok_or_else(|| Malformed::new(&place, format!("{n} names no option")))?;
-            if !options.insert(option) {
-                return Err(Malformed::new(&place, format!("{option} is listed twice")));
-            }
-        }
-        Ok(options)
+    pub fn names(&self) -> Vec<String> {
+        let link = self.link.iter().map(ToString::to_string);
+        link.chain(self.call.iter().map(ToString::to_string)).collect()
     }
 }
 
-impl From<Workaround> for i32 {
-    fn from(option: Workaround) -> Self {
-        let wire = match option {
-            Workaround::LongInfoFields => v1::Workaround::LongInfoFields,
-            Workaround::SegmentUnnegotiated => v1::Workaround::SegmentUnnegotiated,
-            Workaround::LongDataPackets => v1::Workaround::LongDataPackets,
-            Workaround::MessagePerPacket => v1::Workaround::MessagePerPacket,
-            Workaround::NoInterrupts => v1::Workaround::NoInterrupts,
-            Workaround::ResendAfterReset => v1::Workaround::ResendAfterReset,
-        };
-        wire.into()
-    }
+fn neighbor_options(link: &[i32], call: &[i32]) -> Result<NeighborOptions, Malformed> {
+    Ok(NeighborOptions {
+        link: options("link_options", link, ax25::Workaround::known)?,
+        call: options("call_options", call, rose::Workaround::known)?,
+    })
 }
 
 impl TryFrom<v1::Neighbor> for Neighbor {
@@ -294,7 +263,7 @@ impl TryFrom<v1::Neighbor> for Neighbor {
             via: ax25::Path::parse("via", neighbor.via)?,
             mode: optional(neighbor.mode, "mode")?,
             netrom: optional(neighbor.netrom, "netrom")?,
-            options: Workaround::parse(&neighbor.options)?,
+            options: neighbor_options(&neighbor.link_options, &neighbor.call_options)?,
         })
     }
 }
@@ -307,7 +276,8 @@ impl From<Neighbor> for v1::Neighbor {
             via: neighbor.via.wire(),
             mode: neighbor.mode.map(Into::into),
             netrom: neighbor.netrom.map(Into::into),
-            options: neighbor.options.into_iter().map(i32::from).collect(),
+            link_options: neighbor.options.link.into_iter().map(i32::from).collect(),
+            call_options: neighbor.options.call.into_iter().map(i32::from).collect(),
         }
     }
 }
@@ -496,7 +466,7 @@ impl From<Loopback> for v1::Loopback {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Routes {
     pub destinations: Vec<routing::Destination>,
-    pub rose: Vec<rose::Route>,
+    pub rose: Vec<rose::RouteEntry>,
     pub loopback: Vec<Loopback>,
 }
 

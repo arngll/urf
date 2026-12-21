@@ -9,9 +9,10 @@ use bytes::Bytes;
 use protocol::ax25::state::NegotiatedParams;
 use urf::types::arngll::HamAddr;
 use urf::types::station;
-use urf::wire::ax25::Path;
+use urf::wire::ax25::{self, Path};
 use urf::wire::link::{Mode, Offers};
-use urf::wire::station::Workaround;
+use urf::wire::rose;
+use urf::wire::station::NeighborOptions;
 
 use crate::config::{Digipeat, PortArngll, PortConfig};
 use crate::heard;
@@ -79,7 +80,7 @@ const LONG_INFO_FIELDS_LIMIT: u16 = 260;
 pub(crate) struct Neighbor {
     pub(crate) via: Path,
     pub(crate) mode: Option<Mode>,
-    pub(crate) options: BTreeSet<Workaround>,
+    pub(crate) options: NeighborOptions,
 }
 
 impl Neighbor {
@@ -405,16 +406,21 @@ impl Mac {
     }
 
     pub(crate) fn least_receive_limit(&self, neighbor: station::Id) -> u16 {
-        if self.neighbor_has(neighbor, Workaround::LongInfoFields) {
+        if self.neighbor_has(neighbor, ax25::Workaround::LongInfoFields) {
             LONG_INFO_FIELDS_LIMIT
         } else {
             protocol::ax25::LEAST_RECEIVE_LIMIT
         }
     }
 
-    pub(crate) fn neighbor_has(&self, neighbor: station::Id, option: Workaround) -> bool {
+    pub(crate) fn neighbor_has(&self, neighbor: station::Id, option: ax25::Workaround) -> bool {
         let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        neighbors.get(&neighbor).is_some_and(|known| known.options.contains(&option))
+        neighbors.get(&neighbor).is_some_and(|known| known.options.link.contains(&option))
+    }
+
+    pub(crate) fn call_options(&self, neighbor: station::Id) -> BTreeSet<rose::Workaround> {
+        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        neighbors.get(&neighbor).map(|known| known.options.call.clone()).unwrap_or_default()
     }
 
     pub(crate) fn path_to(&self, neighbor: station::Id) -> Path {

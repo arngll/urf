@@ -67,15 +67,16 @@ impl Service {
         })
     }
 
-    fn rose_routes(&self) -> Vec<rose::Route> {
+    fn rose_routes(&self) -> Vec<rose::RouteEntry> {
         let routes = self.0.stack.routes();
         let given = |route: &RoseRoute| {
-            Some(rose::Route {
+            let route = rose::Route {
                 prefix: route.prefix,
                 digits: Bounded::new(u32::try_from(route.mask.digits()).ok()?)?,
                 neighbor: route.neighbor,
                 port: self.port_name(route.port)?,
-            })
+            };
+            Some(rose::RouteEntry::from(route))
         };
         routes.rose().iter().filter_map(given).collect()
     }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use packet_api::v1::ErrorReason;
@@ -8,7 +8,7 @@ use protocol::netrom::routing::Via;
 use tonic::Status;
 use urf::types::station;
 use urf::wire::ax25::Path;
-use urf::wire::station::{Neighbor, NeighborRemove, NeighborStatus};
+use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove, NeighborStatus};
 use urf::wire::{Malformed, status as refusal};
 
 use super::{Service, no_such_port, stopping};
@@ -26,7 +26,7 @@ fn neighbor(
         via: Path::DIRECT,
         mode: None,
         netrom: None,
-        options: BTreeSet::new(),
+        options: NeighborOptions::default(),
     };
     let Some(configured) = configured else {
         return learned;

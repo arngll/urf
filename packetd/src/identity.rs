@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use protocol::netrom::routing::Via;
 use protocol::rose::route::Mask;
@@ -12,7 +12,7 @@ use urf::types::station;
 use urf::wire::ax25::Path;
 use urf::wire::link::Mode;
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::station::Workaround;
+use urf::wire::station::NeighborOptions;
 
 use crate::port;
 
@@ -141,7 +141,7 @@ pub(crate) struct Neighbor {
     pub(crate) via: Path,
     pub(crate) mode: Option<Mode>,
     pub(crate) netrom: Option<NeighborSettings>,
-    pub(crate) options: BTreeSet<Workaround>,
+    pub(crate) options: NeighborOptions,
 }
 
 impl Neighbor {

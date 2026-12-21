@@ -573,10 +573,12 @@ impl Recorded {
     fn add_route(&mut self, asked: v1::RouteAddRequest) -> Result<v1::RouteAddReply, Status> {
         self.routes_added.push(asked.clone());
         let route = asked.rose.ok_or_else(|| Status::invalid_argument("rose"))?;
-        let route = route.try_into().map_err(|_| Status::invalid_argument("rose"))?;
+        let entry = crate::wire::rose::RouteEntry::try_from(route)
+            .map_err(|_| Status::invalid_argument("rose"))?;
         let routes = self.routes.get_or_insert_default();
-        if !routes.rose.contains(&route) {
-            routes.rose.push(route);
+        match routes.rose.iter_mut().find(|listed| listed.route.same_as(&entry.route)) {
+            Some(listed) => listed.options = entry.options,
+            None => routes.rose.push(entry),
         }
         Ok(v1::RouteAddReply {})
     }
@@ -593,7 +595,7 @@ impl Recorded {
         };
         let routes = self.routes.get_or_insert_default();
         let before = routes.rose.len();
-        routes.rose.retain(|listed| *listed != route);
+        routes.rose.retain(|listed| !listed.route.same_as(&route));
         if routes.rose.len() == before {
             let refusal = "no such route";
             return Err(crate::wire::status::refused(v1::ErrorReason::RouteNotFound, refusal));

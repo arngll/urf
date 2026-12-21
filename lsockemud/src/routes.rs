@@ -10,7 +10,7 @@ use urf::types::{port, station};
 use urf::wire::ax25::Path;
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::rose::Route;
-use urf::wire::station::{Neighbor, NeighborRemove, RouteRemove};
+use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove};
 
 use crate::linux;
 
@@ -46,7 +46,7 @@ impl Change {
                     via,
                     mode: None,
                     netrom: None,
-                    options: std::collections::BTreeSet::new(),
+                    options: NeighborOptions::default(),
                 };
                 add_ax25(packetd, given).await
             }
@@ -58,7 +58,7 @@ impl Change {
                     via,
                     mode: None,
                     netrom: None,
-                    options: std::collections::BTreeSet::new(),
+                    options: NeighborOptions::default(),
                 };
                 let neighbor = with_quality(configured.unwrap_or(given), quality);
                 packetd.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))
@@ -117,18 +117,18 @@ async fn add_rose(packetd: &packet::Handle, route: Route, via: Path) -> Result<(
             via,
             mode: None,
             netrom: None,
-            options: std::collections::BTreeSet::new(),
+            options: NeighborOptions::default(),
         };
         packetd.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))?;
     }
-    packetd.route_add(route).await.map_err(|why| linux::errno_of(&why))
+    packetd.route_add(route.into()).await.map_err(|why| linux::errno_of(&why))
 }
 
 async fn clear_rose(packetd: &packet::Handle) -> Result<(), Errno> {
     let routes = packetd.routes().await.map_err(|why| linux::errno_of(&why))?;
-    for route in routes.rose {
+    for entry in routes.rose {
         packetd
-            .route_remove(RouteRemove::Rose(route))
+            .route_remove(RouteRemove::Rose(entry.route))
             .await
             .map_err(|why| linux::errno_of(&why))?;
     }

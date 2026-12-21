@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeSet;
-
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use super::{File, FileError, Identity, Netrom, NetromRoute, Port, PortNeighbor, Refused, Rose};
@@ -15,7 +13,7 @@ use crate::types::rose::Address;
 use crate::types::{arngll, port, station};
 use crate::wire::ax25::Path;
 use crate::wire::link::Mode;
-use crate::wire::station::{PortIdentity, Workaround};
+use crate::wire::station::{NeighborOptions, PortIdentity};
 use crate::wire::{Bounded, rose};
 
 const NETROM_ROUTE: Key = with(
@@ -159,7 +157,7 @@ pub(crate) fn rose(doc: &KdlDocument) -> Result<Rose, Refused> {
     Ok(Rose { node: rose::Node { ax25, address, coverage }, routes })
 }
 
-fn rose_route(node: &KdlNode) -> Result<rose::Route, Refused> {
+fn rose_route(node: &KdlNode) -> Result<rose::RouteEntry, Refused> {
     const KEY: &str = "rose route";
     let digits = positional(node, KEY)?;
     let length = u8::try_from(digits.len())
@@ -180,7 +178,7 @@ fn rose_route(node: &KdlNode) -> Result<rose::Route, Refused> {
     })?;
     let neighbor = station_id_of(KEY, named_string(node, KEY, "via")?)?;
     let port = port_named(KEY, named_string(node, KEY, "port")?)?;
-    Ok(rose::Route { prefix, digits, neighbor, port })
+    Ok(rose::Route { prefix, digits, neighbor, port }.into())
 }
 
 fn port_neighbor(key: &str, node: &KdlNode) -> Result<PortNeighbor, Refused> {
@@ -188,22 +186,20 @@ fn port_neighbor(key: &str, node: &KdlNode) -> Result<PortNeighbor, Refused> {
     let via = parsed(node, key, "via", path)?.unwrap_or(Path::DIRECT);
     let mode = parsed(node, key, "mode", mode)?;
     let options = match node.children().and_then(|doc| doc.get("options")) {
-        Some(options) => workarounds(key, options)?,
-        None => BTreeSet::new(),
+        Some(options) => neighbor_options(key, options)?,
+        None => NeighborOptions::default(),
     };
     Ok(PortNeighbor { address, via, mode, options })
 }
 
-fn workarounds(key: &str, options: &KdlNode) -> Result<BTreeSet<Workaround>, Refused> {
+fn neighbor_options(key: &str, options: &KdlNode) -> Result<NeighborOptions, Refused> {
     let key = format!("{key} options");
-    let named = options.children().map_or(&[][..], KdlDocument::nodes);
-    named
-        .iter()
-        .map(|node| {
-            let name = node.name().value();
-            name.parse().map_err(|_| invalid(&key, name, "no such option"))
-        })
-        .collect()
+    let mut given = NeighborOptions::default();
+    for node in options.children().map_or(&[][..], KdlDocument::nodes) {
+        let name = node.name().value();
+        given.add_named(name).map_err(|why| invalid(&key, name, why.to_string()))?;
+    }
+    Ok(given)
 }
 
 fn parsed<T>(

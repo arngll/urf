@@ -1168,15 +1168,20 @@ through digipeaters.  The station configures the neighbors it knows with
 the modulation and framing to use with it, and, if NET/ROM runs to it, a
 fixed route quality and whether to measure the route with INP3.
 
-A neighbor may also carry options, the `Workaround` values of
-`packet.proto`.  Each is a departure from a standard that another
-implementation's errata make necessary for that neighbor, and the
-provider makes it for that neighbor alone.  A neighbor carries no option
-the station has not named.  With `long-info-fields` the provider takes
-I fields of up to 260 octets on the neighbor's links, whatever their N1.
-`segment-unnegotiated`, `long-data-packets`, `message-per-packet`,
-`nointerrupts` and `resend-after-reset` work around the errata of the
-same names in
+A neighbor may also carry options, each a departure from a standard that
+another implementation's errata make necessary.  The options are of two
+kinds, and a neighbor carries a set of each.  Its link options, the
+`Workaround` values of `ax25.proto`, describe the neighbor's own AX.25,
+and the provider applies them to its links with that neighbor alone.
+Its call options, the `Workaround` values of `rose.proto`, describe the
+ROSE implementation at the far end of a call, and the provider applies
+them to the calls that go through that neighbor.  A neighbor carries no
+option the station has not named.  With the link option
+`long-info-fields` the provider takes I fields of up to 260 octets on
+the neighbor's links, whatever their N1.  The other link option,
+`segment-unnegotiated`, and the call options `long-data-packets`,
+`message-per-packet`, `nointerrupts` and `resend-after-reset` work
+around the errata of the same names in
 [linux-ax25-errata.md](/docs/design/linux-ax25-errata.md), whose
 "Options" section says what each does.
 

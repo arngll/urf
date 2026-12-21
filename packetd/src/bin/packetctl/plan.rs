@@ -52,8 +52,8 @@ fn neighbor(neighbor: &Neighbor) -> String {
     if let Some(netrom) = neighbor.netrom {
         out.push_str(&netrom_settings(netrom));
     }
-    if !neighbor.options.is_empty() {
-        let options: Vec<String> = neighbor.options.iter().map(ToString::to_string).collect();
+    let options = neighbor.options.names();
+    if !options.is_empty() {
         let _ = write!(out, " options {}", options.join(" "));
     }
     out
@@ -84,7 +84,8 @@ fn observed(status: &NeighborStatus) -> String {
     out
 }
 
-fn rose_route(route: &rose::Route) -> String {
+fn rose_route(entry: &rose::RouteEntry) -> String {
+    let route = &entry.route;
     let shown = usize::try_from(route.digits.get()).unwrap_or(0).max(1);
     let prefix: String = route.prefix.digits().chars().take(shown).collect();
     format!(

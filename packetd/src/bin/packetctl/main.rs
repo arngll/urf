@@ -2,8 +2,6 @@
 
 mod plan;
 
-use std::collections::BTreeSet;
-
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use urf::packet;
@@ -14,8 +12,8 @@ use urf::wire::Bounded;
 use urf::wire::ax25::Path;
 use urf::wire::link::Mode;
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::rose::Route;
-use urf::wire::station::{Neighbor, NeighborRemove, RouteRemove, Workaround};
+use urf::wire::rose::{Route, RouteEntry};
+use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove};
 
 const PACKETD: std::net::SocketAddr =
     std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 50052);
@@ -112,7 +110,7 @@ struct Prefixed {
 enum Change {
     NeighborAdd(Neighbor),
     NeighborRemove(NeighborRemove),
-    RouteAdd(Route),
+    RouteAdd(RouteEntry),
     RouteRemove(RouteRemove),
 }
 
@@ -134,7 +132,7 @@ impl Settings {
         let quality = quality.and_then(|quality| Quality::new(quality.get()));
         let netrom = netrom.then_some(NeighborSettings { quality, inp3: *inp3 });
         let (via, mode) = (path(via)?, mode(named)?);
-        let options = workarounds(options)?;
+        let options = neighbor_options(options)?;
         Ok(Neighbor { port, address, via, mode, netrom, options })
     }
 }
@@ -164,11 +162,12 @@ fn mode(named: &[String]) -> anyhow::Result<Option<Mode>> {
     Ok(Some(Mode { modulation, framing }))
 }
 
-fn workarounds(named: &[String]) -> anyhow::Result<BTreeSet<Workaround>> {
-    named
-        .iter()
-        .map(|name| name.parse().map_err(|_| anyhow::anyhow!("{name}: no such option")))
-        .collect()
+fn neighbor_options(named: &[String]) -> anyhow::Result<NeighborOptions> {
+    let mut options = NeighborOptions::default();
+    for name in named {
+        options.add_named(name).map_err(|why| anyhow::anyhow!("{name}: {why}"))?;
+    }
+    Ok(options)
 }
 
 fn neighbor_change(change: NeighborChange) -> anyhow::Result<Change> {
@@ -183,7 +182,7 @@ fn neighbor_change(change: NeighborChange) -> anyhow::Result<Change> {
 
 fn route_change(change: RouteChange) -> anyhow::Result<Change> {
     Ok(match change {
-        RouteChange::Add { route } => Change::RouteAdd(route.parse()?),
+        RouteChange::Add { route } => Change::RouteAdd(route.parse()?.into()),
         RouteChange::Remove { route } => Change::RouteRemove(RouteRemove::Rose(route.parse()?)),
         RouteChange::Forget { node } => Change::RouteRemove(RouteRemove::Forget(id(&node)?)),
     })

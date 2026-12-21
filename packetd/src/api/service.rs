@@ -1043,8 +1043,8 @@ impl Station for Service {
         request: Request<v1::RouteAddRequest>,
     ) -> Result<Response<v1::RouteAddReply>, Status> {
         let _contact = self.contact(&request)?;
-        let route: rose::Route = required(request.into_inner().rose, "rose")?;
-        self.0.stack.add_rose(self.rose_route(&route)?)?;
+        let entry: rose::RouteEntry = required(request.into_inner().rose, "rose")?;
+        self.0.stack.add_rose(self.rose_route(&entry.route)?)?;
         Ok(Response::new(v1::RouteAddReply {}))
     }
 

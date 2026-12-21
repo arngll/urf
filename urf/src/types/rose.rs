@@ -120,6 +120,10 @@ impl Address {
         digits
     }
 
+    pub fn agrees_with(&self, other: &Self, digits: usize) -> bool {
+        self.nibbles().iter().zip(other.nibbles().iter()).take(digits).all(|(a, b)| a == b)
+    }
+
     /// The ten digits, with nothing between DNIC and node address:
     /// the form the session interface uses.
     pub fn digits(&self) -> String {

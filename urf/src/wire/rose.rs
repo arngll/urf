@@ -8,10 +8,10 @@ use packet_api::v1;
 
 use super::ax25::{NeighborLinked, off_when_zero};
 use super::{
-    Bounded, LARGEST_PACKET, Malformed, Settings, Via, duration, octet, optional, port_name,
-    reasons, required, required_pair, span,
+    Bounded, LARGEST_PACKET, Malformed, Settings, Via, duration, octet, optional, options,
+    port_name, reasons, required, required_pair, span,
 };
-use crate::types::rose::{Address, Digit};
+use crate::types::rose::{Address, DIGITS, Digit};
 use crate::types::{port, station};
 
 pub type Path = Via<6>;
@@ -195,6 +195,15 @@ pub struct Route {
     pub port: port::Name,
 }
 
+impl Route {
+    pub fn same_as(&self, other: &Self) -> bool {
+        let digits = usize::try_from(self.digits.get()).unwrap_or(DIGITS);
+        self.digits == other.digits
+            && self.prefix.agrees_with(&other.prefix, digits)
+            && (self.neighbor, &self.port) == (other.neighbor, &other.port)
+    }
+}
+
 impl TryFrom<v1::rose::Route> for Route {
     type Error = Malformed;
 
@@ -215,6 +224,83 @@ impl From<Route> for v1::rose::Route {
             digits: route.digits.get(),
             neighbor: Some(route.neighbor.into()),
             port: route.port.into(),
+        }
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    strum::Display,
+    strum::EnumString,
+    strum::EnumIter,
+)]
+#[strum(serialize_all = "kebab-case")]
+pub enum Workaround {
+    LongDataPackets,
+    MessagePerPacket,
+    #[strum(serialize = "nointerrupts")]
+    NoInterrupts,
+    ResendAfterReset,
+}
+
+impl Workaround {
+    pub(super) fn known(n: i32) -> Option<Self> {
+        match v1::rose::Workaround::try_from(n).ok()? {
+            v1::rose::Workaround::Unspecified => None,
+            v1::rose::Workaround::LongDataPackets => Some(Self::LongDataPackets),
+            v1::rose::Workaround::MessagePerPacket => Some(Self::MessagePerPacket),
+            v1::rose::Workaround::NoInterrupts => Some(Self::NoInterrupts),
+            v1::rose::Workaround::ResendAfterReset => Some(Self::ResendAfterReset),
+        }
+    }
+}
+
+impl From<Workaround> for i32 {
+    fn from(option: Workaround) -> Self {
+        let wire = match option {
+            Workaround::LongDataPackets => v1::rose::Workaround::LongDataPackets,
+            Workaround::MessagePerPacket => v1::rose::Workaround::MessagePerPacket,
+            Workaround::NoInterrupts => v1::rose::Workaround::NoInterrupts,
+            Workaround::ResendAfterReset => v1::rose::Workaround::ResendAfterReset,
+        };
+        wire.into()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteEntry {
+    pub route: Route,
+    pub options: BTreeSet<Workaround>,
+}
+
+impl From<Route> for RouteEntry {
+    fn from(route: Route) -> Self {
+        Self { route, options: BTreeSet::new() }
+    }
+}
+
+impl TryFrom<v1::rose::RouteEntry> for RouteEntry {
+    type Error = Malformed;
+
+    fn try_from(entry: v1::rose::RouteEntry) -> Result<Self, Malformed> {
+        Ok(Self {
+            route: required(entry.route, "route")?,
+            options: options("options", &entry.options, Workaround::known)?,
+        })
+    }
+}
+
+impl From<RouteEntry> for v1::rose::RouteEntry {
+    fn from(entry: RouteEntry) -> Self {
+        Self {
+            route: Some(entry.route.into()),
+            options: entry.options.into_iter().map(i32::from).collect(),
         }
     }
 }

@@ -125,6 +125,44 @@ impl From<ClientPid> for Pid {
     }
 }
 
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    strum::Display,
+    strum::EnumString,
+    strum::EnumIter,
+)]
+#[strum(serialize_all = "kebab-case")]
+pub enum Workaround {
+    LongInfoFields,
+    SegmentUnnegotiated,
+}
+
+impl Workaround {
+    pub(super) fn known(n: i32) -> Option<Self> {
+        match v1::ax25::Workaround::try_from(n).ok()? {
+            v1::ax25::Workaround::Unspecified => None,
+            v1::ax25::Workaround::LongInfoFields => Some(Self::LongInfoFields),
+            v1::ax25::Workaround::SegmentUnnegotiated => Some(Self::SegmentUnnegotiated),
+        }
+    }
+}
+
+impl From<Workaround> for i32 {
+    fn from(option: Workaround) -> Self {
+        let wire = match option {
+            Workaround::LongInfoFields => v1::ax25::Workaround::LongInfoFields,
+            Workaround::SegmentUnnegotiated => v1::ax25::Workaround::SegmentUnnegotiated,
+        };
+        wire.into()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
 pub enum Version {
     #[strum(serialize = "2.0")]

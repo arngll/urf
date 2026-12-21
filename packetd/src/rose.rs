@@ -50,9 +50,8 @@ use urf::codec::rose::packet::{
 };
 use urf::types::rose::Address;
 use urf::types::station;
-use urf::wire::Settings;
-use urf::wire::rose::{Dial, InterruptRefused, OptionName, Setting, Station, UserData};
-use urf::wire::station::Workaround;
+use urf::wire::rose::{Dial, InterruptRefused, OptionName, Setting, Station, UserData, Workaround};
+use urf::wire::{Settings, ax25};
 
 use crate::listener::{Incoming, NotTaken};
 use crate::neighbor::{Linked, Links};
@@ -84,12 +83,14 @@ const LONGEST_PACLEN: NonZeroUsize = NonZeroUsize::new(LARGEST_PACKET as usize).
 
 const GOODBYE: Clear = Clear { cause: 0, diagnostic: 0 };
 
-const CALL_WORKAROUNDS: [(Workaround, state::Workarounds); 4] = [
-    (Workaround::LongDataPackets, state::Workarounds::LONG_DATA_PACKETS),
-    (Workaround::MessagePerPacket, state::Workarounds::MESSAGE_PER_PACKET),
-    (Workaround::NoInterrupts, state::Workarounds::NO_INTERRUPTS),
-    (Workaround::ResendAfterReset, state::Workarounds::RESEND_AFTER_RESET),
-];
+fn workaround(option: Workaround) -> state::Workarounds {
+    match option {
+        Workaround::LongDataPackets => state::Workarounds::LONG_DATA_PACKETS,
+        Workaround::MessagePerPacket => state::Workarounds::MESSAGE_PER_PACKET,
+        Workaround::NoInterrupts => state::Workarounds::NO_INTERRUPTS,
+        Workaround::ResendAfterReset => state::Workarounds::RESEND_AFTER_RESET,
+    }
+}
 
 // ---------------------------------------------------------------------------
 // The handle
@@ -815,10 +816,8 @@ impl Rose {
     }
 
     fn too_long_to_switch(&self, from: Via<port::Num>, length: usize) -> bool {
-        let long_data_packets = self
-            .switch
-            .mac(from.port)
-            .is_some_and(|mac| mac.neighbor_has(from.id, Workaround::LongDataPackets));
+        let long_data_packets =
+            self.neighbor_workarounds(from).contains(state::Workarounds::LONG_DATA_PACKETS);
         length > self.params.paclen.get() && !long_data_packets
     }
 
@@ -1775,16 +1774,12 @@ impl Rose {
     }
 
     fn params_through(&self, via: Via<port::Num>, params: state::Params) -> state::Params {
-        let has =
-            |option| self.switch.mac(via.port).is_some_and(|mac| mac.neighbor_has(via.id, option));
-        state::Params {
-            workarounds: CALL_WORKAROUNDS
-                .into_iter()
-                .filter(|(option, _)| has(*option))
-                .map(|(_, workaround)| workaround)
-                .collect(),
-            ..params
-        }
+        state::Params { workarounds: self.neighbor_workarounds(via), ..params }
+    }
+
+    fn neighbor_workarounds(&self, via: Via<port::Num>) -> state::Workarounds {
+        let options = self.switch.mac(via.port).map(|mac| mac.call_options(via.id));
+        options.unwrap_or_default().into_iter().map(workaround).collect()
     }
 
     fn paclen_link_carries(&self, via: Via<port::Num>) -> NonZeroUsize {
@@ -1793,7 +1788,7 @@ impl Rose {
         };
         let n1 = mac.default_params().max_info_len();
         let unit = self.links.largest_unit(via).unwrap_or_else(|| {
-            if mac.neighbor_has(via.id, Workaround::SegmentUnnegotiated) {
+            if mac.neighbor_has(via.id, ax25::Workaround::SegmentUnnegotiated) {
                 SegmentSession::largest_unit(n1)
             } else {
                 usize::from(n1)

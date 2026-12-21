@@ -11,6 +11,7 @@ use crate::config::{
 };
 use crate::packet::identity;
 use crate::types::ha;
+use crate::wire::rose;
 
 pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     let mut nodes = vec![station_stanza(cfg)];
@@ -57,18 +58,20 @@ fn rose(rose: &identity::Rose) -> KdlNode {
     let mut c = vec![value("ax25", rose.node.ax25.to_string())];
     let addresses = std::iter::once(&rose.node.address).chain(&rose.node.coverage);
     c.extend(addresses.map(|a| value("address", a.digits())));
-    c.extend(rose.routes.iter().map(|r| {
-        node(
-            "route",
-            [
-                entry(rose_prefix(&r.prefix)),
-                prop("via", r.neighbor.to_string()),
-                prop("port", r.port.as_str()),
-                prop("mask", KdlValue::Integer(i128::from(r.digits.get()))),
-            ],
-        )
-    }));
+    c.extend(rose.routes.iter().map(|entry| rose_route(&entry.route)));
     block("rose", c)
+}
+
+fn rose_route(route: &rose::Route) -> KdlNode {
+    node(
+        "route",
+        [
+            entry(rose_prefix(&route.prefix)),
+            prop("via", route.neighbor.to_string()),
+            prop("port", route.port.as_str()),
+            prop("mask", KdlValue::Integer(i128::from(route.digits.get()))),
+        ],
+    )
 }
 
 fn port(identity::Port { identity: port, neighbors }: &identity::Port) -> KdlNode {
@@ -90,11 +93,11 @@ fn port_neighbor(neighbor: &identity::PortNeighbor) -> KdlNode {
     if let Some(mode) = neighbor.mode {
         line.push(prop("mode", mode.to_string()));
     }
-    if neighbor.options.is_empty() {
+    let options = neighbor.options.names();
+    if options.is_empty() {
         return line;
     }
-    let options = neighbor.options.iter().map(|option| KdlNode::new(option.to_string())).collect();
-    with_children(line, vec![block("options", options)])
+    with_children(line, vec![block("options", options.into_iter().map(KdlNode::new).collect())])
 }
 
 fn ttylink(port: &ttylink::TtyLink) -> KdlNode {

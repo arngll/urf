@@ -288,17 +288,8 @@ message Neighbor {
   repeated ax25.Address via = 3;
   optional LinkMode mode = 4;
   optional netrom.NeighborSettings netrom = 5;
-  repeated Workaround options = 6;
-}
-
-enum Workaround {
-  WORKAROUND_UNSPECIFIED = 0;
-  WORKAROUND_LONG_INFO_FIELDS = 1;
-  WORKAROUND_SEGMENT_UNNEGOTIATED = 2;
-  WORKAROUND_LONG_DATA_PACKETS = 3;
-  WORKAROUND_MESSAGE_PER_PACKET = 4;
-  WORKAROUND_NO_INTERRUPTS = 5;
-  WORKAROUND_RESEND_AFTER_RESET = 6;
+  repeated ax25.Workaround link_options = 6;
+  repeated rose.Workaround call_options = 7;
 }
 
 message NeighborAddRequest { Neighbor neighbor = 1; }
@@ -339,7 +330,7 @@ message NeighborStatReply { repeated NeighborStatus neighbors = 1; }
 
 // ---- Routes ---------------------------------------------------------
 
-message RouteAddRequest { rose.Route rose = 1; }
+message RouteAddRequest { rose.RouteEntry rose = 1; }
 message RouteAddReply {}
 
 message RouteRemoveRequest {
@@ -363,7 +354,7 @@ message Loopback {
 
 message RouteStatReply {
   repeated netrom.Destination destinations = 1;
-  repeated rose.Route rose = 2;
+  repeated rose.RouteEntry rose = 2;
   repeated Loopback loopback = 3;
 }
 

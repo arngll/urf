@@ -95,6 +95,23 @@ where
     message.and_then(|m| T::try_from(m).ok())
 }
 
+fn options<T: Copy + Ord + std::fmt::Display>(
+    field: &str,
+    wire: &[i32],
+    known: fn(i32) -> Option<T>,
+) -> Result<std::collections::BTreeSet<T>, Malformed> {
+    let mut options = std::collections::BTreeSet::new();
+    for (at, &n) in wire.iter().enumerate() {
+        let place = format!("{field}[{at}]");
+        let option =
+            known(n).ok_or_else(|| Malformed::new(&place, format!("{n} names no option")))?;
+        if !options.insert(option) {
+            return Err(Malformed::new(&place, format!("{option} is listed twice")));
+        }
+    }
+    Ok(options)
+}
+
 fn wires<T, M: From<T>>(values: impl IntoIterator<Item = T>) -> Vec<M> {
     values.into_iter().map(M::from).collect()
 }

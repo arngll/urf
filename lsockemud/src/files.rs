@@ -141,7 +141,7 @@ impl Files {
 
     async fn rose_sockets(&self) -> String {
         let routes = match self.packetd() {
-            Ok(packetd) => packetd.routes().await.map(|routes| routes.rose).unwrap_or_default(),
+            Ok(packetd) => rose_routes(&packetd).await.unwrap_or_default(),
             Err(_) => Vec::new(),
         };
         let (numbered, answer) = oneshot::channel();
@@ -152,7 +152,7 @@ impl Files {
     }
 
     async fn rose_nodes(&self) -> Result<String, Errno> {
-        let routes = self.packetd()?.routes().await.map_err(|why| errno_of(&why))?.rose;
+        let routes = rose_routes(&self.packetd()?).await?;
         let (written, text) = oneshot::channel();
         self.ask(NumberingRequest::RoseNodes { routes, written }, text).await
     }
@@ -160,7 +160,7 @@ impl Files {
     async fn rose_neighbors(&self) -> Result<String, Errno> {
         let packetd = self.packetd()?;
         let heard = packetd.neighbors().await.map_err(|why| errno_of(&why))?;
-        let routes = packetd.routes().await.map_err(|why| errno_of(&why))?.rose;
+        let routes = rose_routes(&packetd).await?;
         let (written, text) = oneshot::channel();
         self.ask(NumberingRequest::RoseRouting { heard, routes, written }, text).await
     }
@@ -177,6 +177,11 @@ impl Files {
         self.numbering.send(request).await.map_err(|_| Errno::NETDOWN)?;
         answer.await.map_err(|_| Errno::NETDOWN)
     }
+}
+
+async fn rose_routes(packetd: &packet::Handle) -> Result<Vec<Route>, Errno> {
+    let routes = packetd.routes().await.map_err(|why| errno_of(&why))?.rose;
+    Ok(routes.into_iter().map(|entry| entry.route).collect())
 }
 
 async fn number_neighbors(
