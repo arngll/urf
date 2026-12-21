@@ -3,8 +3,11 @@
 use rax25_wire::{Call, Family, Kind, Reply};
 use rustix::io::Errno;
 use urf::wire::ax25::ClientPid;
+use urf::wire::calls;
 
 use super::*;
+use crate::circuit;
+use crate::pair::{Cookie, End};
 
 const AF_UNIX: i32 = 1;
 const AF_INET: i32 = 2;
@@ -237,4 +240,17 @@ fn a_socket_answers_every_call_with_eopnotsupp_for_now() {
     for call in calls {
         assert_eq!(answer(&call), Reply::Failed { errno: 95 }, "{call:?}");
     }
+}
+
+#[test]
+fn an_ax25_seqpacket_socket_is_carried_by_the_circuit_task_with_the_ax25_names() {
+    let _: fn(
+        Cookie,
+        ax25::Seqpacket,
+        names::Handle<calls::Ax25>,
+        End,
+        Host,
+        Table,
+    ) -> circuit::Socket<ax25::Seqpacket> = circuit::Socket::new;
+    let _: fn(circuit::Accepted<ax25::Seqpacket>) -> Accepted = Accepted::from;
 }
