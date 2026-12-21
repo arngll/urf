@@ -734,15 +734,16 @@ mod rose_calls {
     use packet_api::v1;
 
     use crate::packet::double::{Double, Recorder, serve_at};
-    use crate::packet::{Arrival, Handle, Received};
+    use crate::packet::{Arrival, Closed, Handle, NotConnected, Received};
     use crate::types::port;
     use crate::types::rose::Address;
     use crate::types::station::testing::id;
-    use crate::wire::Settings;
     use crate::wire::ax25::NeighborLinked;
-    use crate::wire::calls::{Bind, Rose};
+    use crate::wire::calls::{Bind, Cause, Rose};
     use crate::wire::link::{Link, Medium};
     use crate::wire::rose::{self, Identifiers, Path, Station, UserData};
+    use crate::wire::station::Identity;
+    use crate::wire::{Settings, rose::Node};
 
     const WAIT: Duration = Duration::from_secs(5);
 
@@ -852,6 +853,118 @@ mod rose_calls {
         recorder.qualified_on(0, Bytes::from_static(b"q"));
         let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
         assert!(matches!(received, Received::Qualified(packet) if packet == "q"));
+    }
+
+    fn dial() -> rose::Dial {
+        rose::Dial {
+            destination: Address::parse_str("2403110200").unwrap(),
+            called: Some(id("IP")),
+            via: Path::DIRECT,
+            options: Settings::default(),
+            user_data: UserData::default(),
+        }
+    }
+
+    fn t2(seconds: u64) -> rose::Setting {
+        rose::Setting::T2(Duration::from_secs(seconds))
+    }
+
+    async fn until<T>(what: impl Fn() -> Option<T>) -> T {
+        let polled = async {
+            loop {
+                if let Some(found) = what() {
+                    return found;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(WAIT, polled).await.expect("in time")
+    }
+
+    #[tokio::test]
+    async fn a_rose_circuit_records_qualified_data_options_and_the_clear_it_is_disconnected_with() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let endpoint = bound(&recorder, &client).await;
+        let circuit = endpoint.dial(dial()).await.unwrap().connected().await.unwrap();
+        circuit.writer().send_qualified(Bytes::from_static(b"q")).await.unwrap();
+        let qualified = until(|| Some(recorder.qualified(0)).filter(|sent| !sent.is_empty()));
+        assert_eq!(qualified.await, [Bytes::from_static(b"q")]);
+        let set = tokio::time::timeout(WAIT, circuit.writer().set(t2(45))).await.unwrap();
+        assert_eq!(set.unwrap(), Ok(t2(45)));
+        assert_eq!(recorder.rose_options(0), vec![v1::rose::Option::from(t2(45))]);
+        let clear = rose::Cause { cause: 0x09, diagnostic: 0x30 };
+        let closed = tokio::time::timeout(WAIT, circuit.disconnect(Some(clear))).await.unwrap();
+        let cleared = rose::Cleared {
+            cause: rose::Cause { cause: 0, diagnostic: 0 },
+            local: false,
+            failed_at: None,
+        };
+        assert_eq!(closed, Closed::Ended(Cause::Protocol(cleared)));
+        assert_eq!(recorder.disconnects(0), 1);
+        assert_eq!(
+            recorder.clears(0),
+            vec![Some(v1::rose::Clear { cause: 0x09, diagnostic: 0x30 })]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rose_call_with_no_circuit_set_is_cleared_with_the_cause_the_test_gives() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let endpoint = client
+            .bind::<Rose>(Bind { name: name(), backlog: None, answer_time: None })
+            .await
+            .unwrap();
+        let cleared = rose::Cleared {
+            cause: rose::Cause { cause: 0x0d, diagnostic: 0x43 },
+            local: false,
+            failed_at: None,
+        };
+        recorder.rose_clears_with(cleared.clone());
+        let refused = endpoint.dial(dial()).await.unwrap().connected().await.err();
+        assert!(
+            matches!(refused, Some(NotConnected::Failed(Cause::Protocol(why))) if why == cleared)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_held_rose_call_connects_when_the_test_says() {
+        let (double, recorder) = Double::recording();
+        recorder.hold_calls();
+        let client = client(double).await;
+        let endpoint = bound(&recorder, &client).await;
+        let dialing = endpoint.dial(dial()).await.unwrap();
+        until(|| (recorder.rose_connects().len() == 1).then_some(())).await;
+        recorder.connects_held(0);
+        let connected = tokio::time::timeout(WAIT, dialing.connected()).await.unwrap();
+        assert_eq!(connected.unwrap().established(), &established());
+    }
+
+    #[tokio::test]
+    async fn a_rose_circuit_is_told_of_a_reset_with_its_cause() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let endpoint = bound(&recorder, &client).await;
+        let mut circuit = endpoint.dial(dial()).await.unwrap().connected().await.unwrap();
+        recorder.resets_rose(0, rose::Cause { cause: 0x07, diagnostic: 0x01 });
+        let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
+        assert_eq!(received, Received::Reset(rose::Cause { cause: 0x07, diagnostic: 0x01 }));
+    }
+
+    #[tokio::test]
+    async fn the_station_identity_set_is_the_configuration_packetd_gives() {
+        let (double, recorder) = Double::recording();
+        let node = Node {
+            ax25: id("KZ2X-1"),
+            address: Address::parse_str("3100123456").unwrap(),
+            coverage: Vec::new(),
+        };
+        let identity = Identity { netrom: None, rose: Some(node), arngll: None, ports: Vec::new() };
+        recorder.identity_as(identity.clone());
+        let client = client(double).await;
+        let configuration = client.configuration().await.unwrap();
+        assert_eq!(configuration.identity, identity);
     }
 }
 
