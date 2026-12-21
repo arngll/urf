@@ -647,13 +647,17 @@ fn forward_remote(r: &ForwardRemoteConfig) -> KdlNode {
     c.extend(items("ha_patterns", r.ha_patterns.iter().cloned()));
     c.extend(items("ha_patterns_personal", r.ha_patterns_personal.iter().cloned()));
     c.push(duration("fwd_interval", r.fwd_interval.unwrap_or(Duration::ZERO)));
-    c.extend(r.rev_fwd_interval.map(|d| duration("rev_fwd_interval", d)));
-    c.push(value("reverse_flag", r.reverse_flag));
+    c.extend(
+        r.reverse.and_then(|reverse| reverse.interval).map(|d| duration("rev_fwd_interval", d)),
+    );
+    c.push(value("reverse_flag", r.reverse.is_some()));
     c.push(integer("max_fbb_block_size", u64::try_from(r.max_fbb_block_size).expect("fits")));
-    c.push(value("allow_b1", r.allow_b1));
-    c.push(value("allow_b2", r.allow_b2));
-    if let Forwarding::Mbl { ctrl_z } = r.forwarding {
-        c.push(node("mbl", [prop("ctrl_z", ctrl_z)]));
+    match r.forwarding {
+        Forwarding::Fbb { allow_b1, allow_b2 } => {
+            c.push(value("allow_b1", allow_b1));
+            c.push(value("allow_b2", allow_b2));
+        }
+        Forwarding::Mbl { ctrl_z } => c.push(node("mbl", [prop("ctrl_z", ctrl_z)])),
     }
     c.push(value("personal_only", r.personal_only));
     c.push(value("send_new", r.send_new));

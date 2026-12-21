@@ -149,9 +149,11 @@ impl Forwarding {
             return false;
         };
         let config = &partner.config;
-        let least = config.rev_fwd_interval.or(config.fwd_interval);
+        let Some(reverse) = config.reverse else {
+            return false;
+        };
+        let least = reverse.interval.or(config.fwd_interval);
         config.enabled
-            && config.reverse_flag
             && match (partner.reached, least) {
                 (Some(at), Some(least)) => at.checked_add(least).is_ok_and(|due| now >= due),
                 _ => true,

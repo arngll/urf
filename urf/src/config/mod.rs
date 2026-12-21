@@ -279,13 +279,23 @@ pub struct FbbFilterConfig {
     pub min_len: Option<usize>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Forwarding {
-    #[default]
-    Fbb,
+    Fbb {
+        /// Whether B1 (LZH) compression is allowed.
+        allow_b1: bool,
+        /// Whether B2 (binary compressed) protocol is allowed.
+        allow_b2: bool,
+    },
     Mbl {
         ctrl_z: bool,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReverseForwarding {
+    /// Reverse forwarding interval (`None` = same as fwd_interval).
+    pub interval: Option<Duration>,
 }
 
 /// How a forwarding session reaches its partner.
@@ -408,17 +418,11 @@ pub struct ForwardRemoteConfig {
     pub ha_patterns_personal: Vec<String>,
     /// Forwarding interval (`None` = never on the timer).
     pub fwd_interval: Option<Duration>,
-    /// Reverse forwarding interval (`None` = same as fwd_interval).
-    pub rev_fwd_interval: Option<Duration>,
     /// Whether this partner initiates reverse forwarding.
-    pub reverse_flag: bool,
+    pub reverse: Option<ReverseForwarding>,
     /// Maximum FBB block size.
     pub max_fbb_block_size: usize,
     pub forwarding: Forwarding,
-    /// Whether B1 (LZH) compression is allowed.
-    pub allow_b1: bool,
-    /// Whether B2 (binary compressed) protocol is allowed.
-    pub allow_b2: bool,
     /// Only forward personal messages to this partner.
     pub personal_only: bool,
     /// Forward new messages immediately (don't wait for interval timer).
@@ -439,7 +443,7 @@ impl ForwardRemoteConfig {
         Self {
             id,
             via: ForwardVia::default(),
-            forwarding: Forwarding::default(),
+            forwarding: Forwarding::Fbb { allow_b1: false, allow_b2: false },
             abtp: None,
             enabled: true,
             to_calls: Vec::new(),
@@ -447,11 +451,8 @@ impl ForwardRemoteConfig {
             ha_patterns: Vec::new(),
             ha_patterns_personal: Vec::new(),
             fwd_interval: Some(Duration::from_secs(3600)),
-            rev_fwd_interval: None,
-            reverse_flag: false,
+            reverse: None,
             max_fbb_block_size: DEFAULT_MAX_FBB_BLOCK_SIZE,
-            allow_b1: false,
-            allow_b2: false,
             personal_only: false,
             send_new: false,
             con_timeout: Duration::from_secs(120),

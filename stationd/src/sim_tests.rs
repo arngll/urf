@@ -358,8 +358,10 @@ fn partner(peer: &station::Id, forwarding: Forwarding) -> ForwardRemoteConfig {
         )],
         fwd_interval: Some(FORWARD_EVERY),
         send_new: true,
-        allow_b1: forwarding == Forwarding::B1,
-        allow_b2: forwarding == Forwarding::B2,
+        forwarding: urf::config::Forwarding::Fbb {
+            allow_b1: forwarding == Forwarding::B1,
+            allow_b2: forwarding == Forwarding::B2,
+        },
         abtp: (forwarding == Forwarding::Abtp).then(|| AbtpPartner {
             password: PASSWORD.to_owned().try_into().unwrap_or_else(|e| panic!("{e:?}")),
             id: Some(abtp_id(peer)),

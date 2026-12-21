@@ -166,7 +166,10 @@ impl Peer {
 }
 
 fn partner(offers: Offers) -> ForwardRemoteConfig {
-    ForwardRemoteConfig { allow_b1: offers.b1, allow_b2: offers.b2, ..w1aw() }
+    ForwardRemoteConfig {
+        forwarding: crate::config::Forwarding::Fbb { allow_b1: offers.b1, allow_b2: offers.b2 },
+        ..w1aw()
+    }
 }
 
 fn decisions(side: char, mails: &[Mail]) -> BTreeMap<String, Disposition> {

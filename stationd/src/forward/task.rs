@@ -746,7 +746,7 @@ mod tests {
             urf::store::open_stores(&test_config()).expect("open test stores");
         let forwarding = crate::mail::Forwarding::new(
             vec![ForwardRemoteConfig {
-                allow_b2: true,
+                forwarding: urf::config::Forwarding::Fbb { allow_b1: false, allow_b2: true },
                 ..ForwardRemoteConfig::new(station::Id::parse("W1AW").unwrap())
             }],
             station::Id::parse("N7LEM").unwrap(),
@@ -845,12 +845,14 @@ mod tests {
         (forward, calls, cancel)
     }
 
-    async fn calls_on_the_first_tick(reverse_flag: bool) -> Option<Endpoint> {
+    async fn calls_on_the_first_tick(
+        reverse: Option<urf::config::ReverseForwarding>,
+    ) -> Option<Endpoint> {
         use urf::config::ForwardRemoteConfig;
 
         let (_forward, mut calls, cancel) = answered_task_for(ForwardRemoteConfig {
             fwd_interval: Some(Duration::from_secs(60)),
-            reverse_flag,
+            reverse,
             ..ForwardRemoteConfig::new(station::Id::parse("W1AW").unwrap())
         });
         let call = tokio::time::timeout(Duration::from_secs(90), calls.recv()).await;
@@ -980,7 +982,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_reverse_partner_is_called_with_nothing_to_send() {
         assert_eq!(
-            calls_on_the_first_tick(true).await,
+            calls_on_the_first_tick(Some(urf::config::ReverseForwarding { interval: None })).await,
             Some(Endpoint::Netrom {
                 dst: urf::types::station::Id::parse("W1AW").unwrap(),
                 user: urf::types::station::Id::parse("N7LEM").unwrap(),
@@ -990,7 +992,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_partner_with_nothing_to_send_and_no_reverse_flag_is_not_called() {
-        assert_eq!(calls_on_the_first_tick(false).await, None);
+        assert_eq!(calls_on_the_first_tick(None).await, None);
     }
 
     fn delivery(

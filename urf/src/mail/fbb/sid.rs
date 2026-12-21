@@ -70,13 +70,13 @@ const LETTERS: [(char, SidFlags); 6] = [
 
 impl SidFlags {
     pub fn offered_to(partner: Option<&ForwardRemoteConfig>) -> Self {
-        let fbb_partner = partner.filter(|p| p.forwarding == Forwarding::Fbb);
-        let fbb = partner.is_none() || fbb_partner.is_some();
+        let forwarding = partner.map(|p| p.forwarding);
+        let fbb = forwarding.is_none_or(|f| matches!(f, Forwarding::Fbb { .. }));
         let mut flags = Self::HIERARCHICAL;
         flags.set(Self::BLOCKED | Self::COMPRESSED, fbb);
-        flags.set(Self::B1, fbb_partner.is_some_and(|p| p.allow_b1));
-        flags.set(Self::B2, fbb_partner.is_some_and(|p| p.allow_b2));
-        flags.set(Self::DIDADIT, fbb_partner.is_some());
+        flags.set(Self::B1, matches!(forwarding, Some(Forwarding::Fbb { allow_b1: true, .. })));
+        flags.set(Self::B2, matches!(forwarding, Some(Forwarding::Fbb { allow_b2: true, .. })));
+        flags.set(Self::DIDADIT, matches!(forwarding, Some(Forwarding::Fbb { .. })));
         flags
     }
 
@@ -220,12 +220,11 @@ mod tests {
         let mut partner =
             ForwardRemoteConfig::new(crate::types::station::Id::parse("W1AW").unwrap());
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHBD$]"));
-        partner.allow_b1 = true;
+        partner.forwarding = Forwarding::Fbb { allow_b1: true, allow_b2: false };
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHB1D$]"));
-        partner.allow_b1 = false;
-        partner.allow_b2 = true;
+        partner.forwarding = Forwarding::Fbb { allow_b1: false, allow_b2: true };
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHB2D$]"));
-        partner.allow_b1 = true;
+        partner.forwarding = Forwarding::Fbb { allow_b1: true, allow_b2: true };
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHB12D$]"));
     }
 
@@ -374,7 +373,7 @@ mod tests {
         assert!(offered.contains(SidFlags::HIERARCHICAL), "a hierarchical address is still read");
 
         let fbb = ForwardRemoteConfig {
-            allow_b1: true,
+            forwarding: Forwarding::Fbb { allow_b1: true, allow_b2: false },
             ..ForwardRemoteConfig::new(crate::types::station::Id::parse("W1AW").unwrap())
         };
         let offered = SidFlags::offered_to(Some(&fbb));

@@ -150,12 +150,18 @@ fn w1aw() -> ForwardRemoteConfig {
 }
 
 fn partner() -> ForwardRemoteConfig {
-    ForwardRemoteConfig { allow_b1: true, allow_b2: true, ..w1aw() }
+    ForwardRemoteConfig {
+        forwarding: crate::config::Forwarding::Fbb { allow_b1: true, allow_b2: true },
+        ..w1aw()
+    }
 }
 
 #[test]
 fn a_forward_session_offers_what_the_partners_block_allows_and_didadit() {
-    let partner = ForwardRemoteConfig { allow_b1: true, ..w1aw() };
+    let partner = ForwardRemoteConfig {
+        forwarding: crate::config::Forwarding::Fbb { allow_b1: true, allow_b2: false },
+        ..w1aw()
+    };
     let session = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(&partner, vec![]));
     let (_, next) = step_line(session, "[FBB-7.0.10-FHB$]");
     let (actions, _) = step_line(expect_line(next), "de W1AW>");

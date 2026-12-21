@@ -919,26 +919,9 @@ fn parse_forward_remote_config(
     if let Some(interval) = kdl_duration(doc, "fwd_interval")? {
         cfg.fwd_interval = (!interval.is_zero()).then_some(interval);
     }
-    if let Some(interval) = kdl_duration(doc, "rev_fwd_interval")? {
-        cfg.rev_fwd_interval = (!interval.is_zero()).then_some(interval);
-    }
-    set_bool!(doc, cfg, reverse_flag);
+    cfg.reverse = parse_reverse_forwarding(doc)?;
     set_usize!(doc, cfg, max_fbb_block_size);
-    set_bool!(doc, cfg, allow_b1);
-    set_bool!(doc, cfg, allow_b2);
-    if let Some(node) = kdl_node(doc, "mbl") {
-        if cfg.allow_b1 || cfg.allow_b2 {
-            return Err(ConfigError::InvalidValue {
-                key: "forward_remote > mbl".to_owned(),
-                value: "mbl".to_owned(),
-                reason: "a partner forwarded MBL style takes no compressed body, \
-                         so it offers neither allow_b1 nor allow_b2"
-                    .to_owned(),
-            });
-        }
-        let ctrl_z = node.get("ctrl_z").and_then(kdl::KdlValue::as_bool).unwrap_or(false);
-        cfg.forwarding = config::Forwarding::Mbl { ctrl_z };
-    }
+    cfg.forwarding = parse_forwarding(doc)?;
     set_bool!(doc, cfg, personal_only);
     set_bool!(doc, cfg, send_new);
     if let Some(timeout) = kdl_duration(doc, "con_timeout")? {
@@ -954,6 +937,33 @@ fn parse_forward_remote_config(
         .collect::<Result<_, _>>()?;
     set_string_list!(doc, cfg, connect_script);
     Ok(cfg)
+}
+
+fn parse_reverse_forwarding(
+    doc: &KdlDocument,
+) -> Result<Option<config::ReverseForwarding>, ConfigError> {
+    let interval = kdl_duration(doc, "rev_fwd_interval")?.filter(|interval| !interval.is_zero());
+    let reverse_flag = kdl_bool(doc, "reverse_flag")?.unwrap_or(false);
+    Ok(reverse_flag.then_some(config::ReverseForwarding { interval }))
+}
+
+fn parse_forwarding(doc: &KdlDocument) -> Result<config::Forwarding, ConfigError> {
+    let allow_b1 = kdl_bool(doc, "allow_b1")?.unwrap_or(false);
+    let allow_b2 = kdl_bool(doc, "allow_b2")?.unwrap_or(false);
+    let Some(node) = kdl_node(doc, "mbl") else {
+        return Ok(config::Forwarding::Fbb { allow_b1, allow_b2 });
+    };
+    if allow_b1 || allow_b2 {
+        return Err(ConfigError::InvalidValue {
+            key: "forward_remote > mbl".to_owned(),
+            value: "mbl".to_owned(),
+            reason: "a partner forwarded MBL style takes no compressed body, \
+                     so it offers neither allow_b1 nor allow_b2"
+                .to_owned(),
+        });
+    }
+    let ctrl_z = node.get("ctrl_z").and_then(kdl::KdlValue::as_bool).unwrap_or(false);
+    Ok(config::Forwarding::Mbl { ctrl_z })
 }
 
 fn parse_fbb_filter_config(doc: &KdlDocument) -> Result<FbbFilterConfig, ConfigError> {

@@ -4,6 +4,7 @@ use super::*;
 use crate::mail::housekeeping::PacketLogs;
 use jiff::SignedDuration;
 use tempfile::TempDir;
+use urf::config::ReverseForwarding;
 use urf::config::TimeBand;
 use urf::store::message as message_store;
 use urf::types::station;
@@ -110,8 +111,7 @@ fn a_time_band_may_pass_midnight() {
 #[test]
 fn a_reverse_partner_is_due_a_call_once_rev_fwd_interval_has_passed_since_one_reached_it() {
     let mut partner = make_partner("W1AW", 60);
-    partner.reverse_flag = true;
-    partner.rev_fwd_interval = Some(Duration::from_secs(3600));
+    partner.reverse = Some(ReverseForwarding { interval: Some(Duration::from_secs(3600)) });
     let mut forwarding = Forwarding::new(vec![partner], id("TEST"));
     let w1aw = id("W1AW");
 
@@ -157,7 +157,7 @@ fn a_disabled_partner_is_neither_called_nor_routed_to_but_still_answered() {
     let partner = ForwardRemoteConfig {
         enabled: false,
         to_calls: vec!["VK2DOT".into()],
-        reverse_flag: true,
+        reverse: Some(ReverseForwarding { interval: None }),
         ..make_partner("W1AW", 60)
     };
     let mut forwarding = Forwarding::new(vec![partner], id("TEST"));

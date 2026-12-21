@@ -219,13 +219,23 @@ fn forward_calls() -> impl Strategy<Value = ForwardCalls> {
     )
 }
 
-type ForwardTiming =
-    (Option<Duration>, Option<Duration>, Duration, Vec<TimeBand>, Option<ha::Address>, Vec<String>);
+fn reverse_forwarding() -> impl Strategy<Value = cfg::ReverseForwarding> {
+    option::of(nonzero(duration())).prop_map(|interval| cfg::ReverseForwarding { interval })
+}
+
+type ForwardTiming = (
+    Option<Duration>,
+    Option<cfg::ReverseForwarding>,
+    Duration,
+    Vec<TimeBand>,
+    Option<ha::Address>,
+    Vec<String>,
+);
 
 fn forward_timing(four_char_continents: bool) -> impl Strategy<Value = ForwardTiming> {
     (
         option::of(nonzero(duration())),
-        option::of(nonzero(duration())),
+        option::of(reverse_forwarding()),
         duration(),
         vec(time_band(), 0..2),
         option::of(route(four_char_continents)),
@@ -233,12 +243,13 @@ fn forward_timing(four_char_continents: bool) -> impl Strategy<Value = ForwardTi
     )
 }
 
-fn forward_flags() -> impl Strategy<Value = (bool, usize, (Forwarding, bool, bool), bool, bool)> {
+fn forward_flags() -> impl Strategy<Value = (usize, Forwarding, bool, bool)> {
     let forwarding = prop_oneof![
-        (any::<bool>(), any::<bool>()).prop_map(|(b1, b2)| (Forwarding::Fbb, b1, b2)),
-        any::<bool>().prop_map(|ctrl_z| (Forwarding::Mbl { ctrl_z }, false, false)),
+        (any::<bool>(), any::<bool>())
+            .prop_map(|(allow_b1, allow_b2)| Forwarding::Fbb { allow_b1, allow_b2 }),
+        any::<bool>().prop_map(|ctrl_z| Forwarding::Mbl { ctrl_z }),
     ];
-    (any::<bool>(), any::<usize>(), forwarding, any::<bool>(), any::<bool>())
+    (any::<usize>(), forwarding, any::<bool>(), any::<bool>())
 }
 
 fn forward_remote(four_char_continents: bool) -> BoxedStrategy<ForwardRemoteConfig> {
@@ -246,21 +257,8 @@ fn forward_remote(four_char_continents: bool) -> BoxedStrategy<ForwardRemoteConf
         .prop_map(
             |(
                 (id, via, abtp, enabled, to_calls, at_calls, ha_patterns, ha_patterns_personal),
-                (
-                    fwd_interval,
-                    rev_fwd_interval,
-                    con_timeout,
-                    fwd_times,
-                    hierarchical_address,
-                    script,
-                ),
-                (
-                    reverse_flag,
-                    max_fbb_block_size,
-                    (forwarding, allow_b1, allow_b2),
-                    personal_only,
-                    send_new,
-                ),
+                (fwd_interval, reverse, con_timeout, fwd_times, hierarchical_address, script),
+                (max_fbb_block_size, forwarding, personal_only, send_new),
             )| ForwardRemoteConfig {
                 id,
                 via,
@@ -271,12 +269,9 @@ fn forward_remote(four_char_continents: bool) -> BoxedStrategy<ForwardRemoteConf
                 ha_patterns,
                 ha_patterns_personal,
                 fwd_interval,
-                rev_fwd_interval,
-                reverse_flag,
+                reverse,
                 max_fbb_block_size,
                 forwarding,
-                allow_b1,
-                allow_b2,
                 personal_only,
                 send_new,
                 con_timeout,
