@@ -42,7 +42,7 @@
   },
   "lsockemud/src/linux.rs::Ioctl": {
     "decode_only": "an interface request's number comes from the program's ioctl and lsockemud never writes one",
-    "never_panics": "lsockemud::bin/lsockemud linux::tests::any_request_number_is_one_of_the_five_or_enotty"
+    "never_panics": "lsockemud::bin/lsockemud linux::tests::any_request_number_is_one_of_the_nine_or_enotty"
   },
   "lsockemud/src/linux/ax25.rs::Given<'a>": {
     "covered_by": "lsockemud/src/linux/ax25.rs::Sockaddr"
