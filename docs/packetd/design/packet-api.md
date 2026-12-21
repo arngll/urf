@@ -1341,9 +1341,13 @@ packet no longer than paclen goes in one DATA packet without the M bit,
 and a longer one in several of paclen, all but the last marked M, which
 the far end puts back together if it reassembles and otherwise receives
 as separate packets.  A circuit whose client gives no paclen has the
-provider's.  Paclen has no part in what is received: a DATA packet of
-any length is delivered as one packet, and a run of them marked M as
-the one packet they make.  Where the link to the neighbor cannot carry
+provider's.  Paclen is also the packet size in force for what is
+received: a DATA packet longer than paclen resets the call with cause
+local procedure error and diagnostic 39, as X.25 resets one longer than
+its packet size, and is not delivered, unless the call is routed through
+a neighbor with the `long-data-packets` option, on which a DATA packet
+of any length is delivered.  A run of DATA packets marked M is delivered
+as the one packet they make.  Where the link to the neighbor cannot carry
 a DATA packet as long as paclen, the paclen in force is the longest it
 can carry, and a circuit set up with a longer one reports that as its
 largest packet.

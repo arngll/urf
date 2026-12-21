@@ -59,9 +59,12 @@ pub struct Params {
     /// Frames unacknowledged at once.
     pub window: Window,
     pub paclen: NonZeroUsize,
+    pub long_data_packets: bool,
 }
 
 const PACLEN: NonZeroUsize = NonZeroUsize::new(253).unwrap();
+
+const PACKET_TOO_LONG: u8 = 39;
 
 /// How many frames a call may have unacknowledged at once: one to
 /// seven, the modulus leaving no room for an eighth.
@@ -77,6 +80,7 @@ impl Default for Params {
             idle: None,
             window: Window::MAX,
             paclen: PACLEN,
+            long_data_packets: false,
         }
     }
 }
@@ -599,18 +603,32 @@ impl Call {
                 self.on_flow_control(&packet.body, *nr, out);
             }
             PacketBody::Data { ns, nr, q, more, data } => {
-                self.peer_busy = false;
-                if self.window.acknowledge(*nr).is_err() {
-                    self.reset(out);
-                } else if *ns != self.vr {
-                    self.enquiry_response(out);
-                    self.reset(out);
-                } else {
-                    let data = Indication::Data { data: data.clone(), qualified: *q, more: *more };
-                    self.on_next_data(data, out);
-                }
+                self.on_data(*ns, *nr, *q, *more, data, out);
             }
             _ => {}
+        }
+    }
+
+    fn on_data(
+        &mut self,
+        ns: Seq<Mod8>,
+        nr: Seq<Mod8>,
+        q: bool,
+        more: bool,
+        data: &Bytes,
+        out: &mut Effects,
+    ) {
+        self.peer_busy = false;
+        if data.len() > self.params.paclen.get() && !self.params.long_data_packets {
+            self.reset_for(Cause::LocalProcedure, PACKET_TOO_LONG, out);
+        } else if self.window.acknowledge(nr).is_err() {
+            self.reset(out);
+        } else if ns != self.vr {
+            self.enquiry_response(out);
+            self.reset(out);
+        } else {
+            let data = Indication::Data { data: data.clone(), qualified: q, more };
+            self.on_next_data(data, out);
         }
     }
 
@@ -767,7 +785,10 @@ impl Call {
     /// An N(R) that acknowledges nothing, or an N(S) out of sequence:
     /// RESET REQUEST, T2.
     fn reset(&mut self, out: &mut Effects) {
-        let (cause, diagnostic) = (Cause::DteOriginated, 0);
+        self.reset_for(Cause::DteOriginated, 0, out);
+    }
+
+    fn reset_for(&mut self, cause: Cause, diagnostic: u8, out: &mut Effects) {
         out.tell(Indication::Reset { cause, diagnostic });
         out.transmit.push(self.packet(PacketBody::ResetRequest { cause, diagnostic }));
         self.requeue();

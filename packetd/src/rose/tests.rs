@@ -2436,8 +2436,8 @@ fn the_configured_paclen_is_an_answered_calls_when_its_client_sets_none() {
 }
 
 #[test]
-fn a_data_packet_longer_than_paclen_with_no_m_reaches_the_session_whole() {
-    let (mut rose, _l, r) = switching();
+fn a_data_packet_longer_than_paclen_with_no_m_reaches_the_session_whole_with_long_data_packets() {
+    let (mut rose, _l, r) = switching_through_n0r_with(&[Workaround::LongDataPackets]);
     let (mut reader, _writer) = place_call(&mut rose);
     let _ = r.heard();
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));

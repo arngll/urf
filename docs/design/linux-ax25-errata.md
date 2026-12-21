@@ -114,9 +114,10 @@ neighbor "KZ2Y-5" {
 
 This is the design, and urf-ln5.24 is the work to build it.  packetd
 reads every option from the identity file, `packetctl` and packet.v1,
-and acts on `long-info-fields` (R1) and `segment-unnegotiated` (R2).
-packetd accepts a ROSE DATA packet of any length (R3) for every
-station, and does not carry INTERRUPT packets at all (R6).  lsockemud loses the datagram socket's first octet (A1) and
+and acts on `long-info-fields` (R1), `segment-unnegotiated` (R2) and,
+for the calls of its own clients, `long-data-packets` (R3).  On a call
+it only switches packetd still forwards a DATA packet of any length,
+and it does not carry INTERRUPT packets at all (R6).  lsockemud loses the datagram socket's first octet (A1) and
 sends each ROSE message as one packet (R3) for every program.  Each
 entry's last paragraph says what is true today.
 
@@ -158,7 +159,7 @@ reproduced here.
 |---|---|---|---|
 | R1 | ROSE sends AX.25 information fields of up to 260 octets when N1 is 256 | AX.25 6.7.2.1, 4.3.3.7 | packetd accepts 260 from a neighbor with `long-info-fields` |
 | R2 | AX.25 segments without negotiating, and for ROSE into pieces longer than N1 | AX.25 6.6, C6 | packetd segments and reassembles only where an XID exchange agreed to it, or toward a neighbor with `segment-unnegotiated` |
-| R3 | ROSE sends each write as one DATA packet of any length and never sets the M bit | X.25 4.3.2, 4.3.4 | packetd accepts a DATA packet of any length and can send one packet per message (urf-ln5.19.3) |
+| R3 | ROSE sends each write as one DATA packet of any length and never sets the M bit | X.25 4.3.2, 4.3.4 | packetd resets a call of its own for a DATA packet longer than its paclen unless the neighbor has `long-data-packets`, and can send one packet per message (urf-ln5.19.3) |
 | R4 | ROSE ignores the M bit on packets it receives | X.25 4.3.4, 4.3.5 | As R3 |
 | R5 | Mainline only: ROSE drops an out-of-sequence DATA packet without resetting | X.25 4.4.1.3 | Nothing needed |
 | R6 | ROSE neither confirms nor sends INTERRUPT packets | X.25 4.3.7 | packetd drops them too today; carrying them, with `withhold-interrupts` for a Linux neighbor, is urf-ln5.24.14 |
@@ -350,8 +351,14 @@ any agreed packet length must reset the call.  Bernard Pidoux's capture
 shows why this is rarely seen: FPAC and the common applications write
 at most 250 octets at a time.
 
-**packetd.**  On reception packetd accepts a DATA packet of any length
-and delivers it whole.  It does not reset the call.
+**packetd.**  On reception packetd holds a call of its own clients to
+the call's paclen, which is the packet size in force since ROSE
+negotiates none: a longer DATA packet resets the call with cause local
+procedure error and diagnostic 39, and is not delivered.  On a call
+routed through a neighbor with the `long-data-packets` option, packetd
+accepts a DATA packet of any length and delivers it whole.  A call
+packetd only switches through is not held to a packet size; it forwards
+what it is given.
 
 On sending, packetd follows X.25 by default: it splits a message into
 packets of 253 octets with the M bit set on all but the last.  A Linux

@@ -26,6 +26,7 @@ use urf::wire::Settings;
 use urf::wire::ax25::{self, Setting};
 use urf::wire::link::{Mode, Reception};
 use urf::wire::monitor::{How, Observed};
+use urf::wire::station::Workaround;
 use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::UnnumberedKind;
 
@@ -1963,7 +1964,7 @@ impl Handle {
             call_tries: None,
             paclen: None,
             least_receive_limit: mac.least_receive_limit(key.remote),
-            segment_unnegotiated: mac.segments_unnegotiated(key.remote),
+            segment_unnegotiated: mac.neighbor_has(key.remote, Workaround::SegmentUnnegotiated),
         }
     }
 

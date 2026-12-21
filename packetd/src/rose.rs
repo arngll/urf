@@ -50,6 +50,7 @@ use urf::types::rose::Address;
 use urf::types::station;
 use urf::wire::Settings;
 use urf::wire::rose::{Dial, OptionName, Setting, Station, UserData};
+use urf::wire::station::Workaround;
 
 use crate::listener::{Incoming, NotTaken};
 use crate::neighbor::{Linked, Links};
@@ -832,6 +833,7 @@ impl Rose {
         };
         self.timers.cancel(Timer::Call(key));
         self.timers.cancel(Timer::Idle(key));
+        served.call.run_as(self.params_through(next.0, served.call.params()));
         let effects = served.call.redirect(next.1);
         self.calls.insert(next, served);
         self.report_linked(next);
@@ -1021,7 +1023,8 @@ impl Rose {
         attachment: Attachment,
         held: bool,
     ) {
-        let (call, effects) = Call::incoming(key.1, facilities, self.params, held);
+        let params = self.params_through(key.0, self.params);
+        let (call, effects) = Call::incoming(key.1, facilities, params, held);
         self.calls.insert(
             key,
             Served {
@@ -1359,7 +1362,7 @@ impl Rose {
             failed: None,
         };
         info!(dst = %dst.hyphenated(), %called, %user, neighbor = %via.id, %lci, "ROSE: placing a call");
-        let params = tuned(self.params, &placing.options);
+        let params = self.params_through(via, tuned(self.params, &placing.options));
         let (call, effects) = Call::request(lci, facilities, placing.user_data.into(), params);
         let key = (via, lci);
         self.calls
@@ -1500,6 +1503,14 @@ impl Rose {
             largest_packet = u32::try_from(carried.get()).unwrap_or(LARGEST_PACKET);
         }
         self.deliver(key, Received::Connected(Established::Rose { lci, through, largest_packet }));
+    }
+
+    fn params_through(&self, via: Via<port::Num>, params: state::Params) -> state::Params {
+        let long_data_packets = self
+            .switch
+            .mac(via.port)
+            .is_some_and(|mac| mac.neighbor_has(via.id, Workaround::LongDataPackets));
+        state::Params { long_data_packets, ..params }
     }
 
     fn paclen_link_carries(&self, via: Via<port::Num>) -> NonZeroUsize {

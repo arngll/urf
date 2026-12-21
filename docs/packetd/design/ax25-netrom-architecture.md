@@ -2466,9 +2466,16 @@ call carries sends each as one DATA packet with no M bit, as Linux
 built without `M_BIT` sends every write.  A DATA packet longer than the
 link's N1 goes down it in AX.25 segments where the link segments
 (`ax25::segment`), and is not sent on a link that does not.  What arrives
-does not depend on paclen: a DATA packet of any length, M bit or not,
-is taken, and the pieces of one marked M are put back together, up to
-the largest packet, 32,639 bytes.
+is held to paclen, the packet size in force, as X.25 holds a DATA
+packet to its packet size (4.3.2): a longer one resets the call with
+cause local procedure error and diagnostic 39 and is not delivered
+(`Call::on_data`).  On a call routed through a neighbor with the
+`long-data-packets` option (`Params::long_data_packets`, set from the
+neighbor's port table by `Rose::params_through` when the call is placed,
+taken or sent on to the next alternative), a DATA packet of any length
+is taken.  The pieces of one marked M are put back together, up to the
+largest packet, 32,639 bytes.  A call this node only switches is not
+held to a packet size: the switch forwards what it is given.
 
 A DATA packet can be no longer than 128 segments carry at the N1 of
 the neighbor's port (`ax25::segment::SegmentSession::largest_unit`),

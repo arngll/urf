@@ -86,10 +86,6 @@ impl Neighbor {
     fn is_relayed(&self) -> bool {
         self.via != Path::DIRECT
     }
-
-    fn has(&self, option: Workaround) -> bool {
-        self.options.contains(&option)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -409,17 +405,16 @@ impl Mac {
     }
 
     pub(crate) fn least_receive_limit(&self, neighbor: station::Id) -> u16 {
-        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if neighbors.get(&neighbor).is_some_and(|known| known.has(Workaround::LongInfoFields)) {
+        if self.neighbor_has(neighbor, Workaround::LongInfoFields) {
             LONG_INFO_FIELDS_LIMIT
         } else {
             protocol::ax25::LEAST_RECEIVE_LIMIT
         }
     }
 
-    pub(crate) fn segments_unnegotiated(&self, neighbor: station::Id) -> bool {
+    pub(crate) fn neighbor_has(&self, neighbor: station::Id, option: Workaround) -> bool {
         let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        neighbors.get(&neighbor).is_some_and(|known| known.has(Workaround::SegmentUnnegotiated))
+        neighbors.get(&neighbor).is_some_and(|known| known.options.contains(&option))
     }
 
     pub(crate) fn path_to(&self, neighbor: station::Id) -> Path {
