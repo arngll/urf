@@ -34,8 +34,10 @@ task to run them).  The libax25 entries were seen: urf's tests run the
 unmodified library against files that lsockemud writes in the kernel's
 format, and assert what the library returns.  Of the ax25-tools
 entries, T1 and T2 were seen in a trace of the system calls the built
-programs make, and T3 comes from reading alone.  R9 to R12 come from
-reading alone as well.
+programs make.  T3's kernel side was measured on a running kernel: a
+test program in a virtual machine with the out-of-tree modules loaded,
+at the commit named under Sources.  R9 to R12 come from reading alone
+as well.
 
 ## What urf does about them
 
@@ -883,7 +885,10 @@ that restarts system calls.  When the alarm goes off the kernel's
 `connect`, which was waiting for the far station, is restarted and not
 failed.  The restarted call finds the socket already connecting and
 returns at once: `EINPROGRESS` from an AX.25 socket, `EALREADY` from a
-NET/ROM or a ROSE socket.
+NET/ROM or a ROSE socket.  A test program that does what these programs
+do got exactly those results from the out-of-tree modules, and `EINTR`
+from all three when it installed its handler with `sigaction` and no
+`SA_RESTART`.
 
 **Effect.**  The program still gives up when the alarm goes off, but it
 never sees `EINTR`.  It reports "cannot connect" with the text of
