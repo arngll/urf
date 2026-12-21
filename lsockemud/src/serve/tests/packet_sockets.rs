@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::io::Read;
-
 use bytes::Bytes;
 use urf::types::ax25::Frame;
 use urf::wire::monitor::{Event, Frame as Monitored, How, Observed, Seen};
@@ -21,12 +19,6 @@ const SOCKADDR_PKT_AX1: [u8; 18] =
 const SOCKADDR_LL_AX1_HOST: [u8; 20] = [
     0x11, 0x00, 0x00, 0x02, 0x03, 0x00, 0x58, 0x41, 0x03, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
-
-#[derive(Debug, PartialEq, Eq)]
-struct Heard {
-    frame: Vec<u8>,
-    address: Vec<u8>,
-}
 
 fn beacon(info: &[u8]) -> Frame {
     Frame {
@@ -58,33 +50,6 @@ fn received_on(port: &str, info: &[u8]) -> Event {
 
 fn sent_on(port: &str, info: &[u8]) -> Event {
     observed(port, How::Transmitted(None), info)
-}
-
-fn heard_from(message: Message) -> Heard {
-    let mut address = Vec::new();
-    let attached = message.attached.expect("an address beside the frame");
-    std::fs::File::from(attached).read_to_end(&mut address).unwrap();
-    Heard { frame: message.data.to_vec(), address }
-}
-
-async fn heard(socket: &OwnedFd, count: usize) -> Vec<Heard> {
-    let socket = socket.try_clone().unwrap();
-    tokio::task::spawn_blocking(move || {
-        patient(&socket);
-        (0..count).map(|_| heard_from(receive(&socket))).collect()
-    })
-    .await
-    .unwrap()
-}
-
-fn waiting(socket: &OwnedFd) -> Vec<Vec<u8>> {
-    let mut frames = Vec::new();
-    let mut buffer = [0; 512];
-    while let Ok(length) = rustix::net::recv(socket, &mut buffer, rustix::net::RecvFlags::DONTWAIT)
-    {
-        frames.push(buffer[..length.0].to_vec());
-    }
-    frames
 }
 
 async fn watching(recorder: &Recorder, count: usize) {

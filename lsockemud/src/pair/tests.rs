@@ -226,3 +226,24 @@ async fn a_message_to_a_program_that_has_closed_its_end_is_refused() {
     let refused = pair.ours.outgoing.try_send(&[0; 72], None).unwrap_err();
     assert_eq!(refused.kind(), io::ErrorKind::BrokenPipe);
 }
+
+#[tokio::test]
+async fn a_datagram_offered_arrives_with_its_address_in_the_descriptor_beside_it() {
+    let pair = ax25();
+    assert_eq!(pair.ours.outgoing.offer(b"datagram", b"address").unwrap(), Offered::Taken);
+    let received = receive(&pair.program);
+    let mut address = Vec::new();
+    let attached = received.attached.expect("a descriptor beside the datagram");
+    std::fs::File::from(attached).read_to_end(&mut address).unwrap();
+    assert_eq!((&received.data[..], &address[..]), (&b"datagram"[..], &b"address"[..]));
+}
+
+#[tokio::test]
+async fn a_datagram_offered_to_a_full_socket_is_not_taken() {
+    let pair = ax25();
+    let offered: Vec<Offered> =
+        (0..1000).map(|_| pair.ours.outgoing.offer(&[0; 1000], b"address").unwrap()).collect();
+    let taken = offered.iter().take_while(|offered| **offered == Offered::Taken).count();
+    assert!(taken > 0 && taken < 1000, "{taken} taken");
+    assert!(offered[taken..].iter().all(|offered| *offered == Offered::Full));
+}

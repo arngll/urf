@@ -338,6 +338,39 @@ async fn on_a_circuit() -> (Lsockemud, Recorder, OwnedFd) {
     (lsockemud, recorder, socket)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct Heard {
+    frame: Vec<u8>,
+    address: Vec<u8>,
+}
+
+fn heard_from(message: Message) -> Heard {
+    let mut address = Vec::new();
+    let attached = message.attached.expect("an address beside the frame");
+    std::fs::File::from(attached).read_to_end(&mut address).unwrap();
+    Heard { frame: message.data.to_vec(), address }
+}
+
+async fn heard(socket: &OwnedFd, count: usize) -> Vec<Heard> {
+    let socket = socket.try_clone().unwrap();
+    tokio::task::spawn_blocking(move || {
+        patient(&socket);
+        (0..count).map(|_| heard_from(receive(&socket))).collect()
+    })
+    .await
+    .unwrap()
+}
+
+fn waiting(socket: &OwnedFd) -> Vec<Vec<u8>> {
+    let mut frames = Vec::new();
+    let mut buffer = [0; 512];
+    while let Ok(length) = rustix::net::recv(socket, &mut buffer, rustix::net::RecvFlags::DONTWAIT)
+    {
+        frames.push(buffer[..length.0].to_vec());
+    }
+    frames
+}
+
 async fn read(socket: &OwnedFd, count: usize) -> Vec<Vec<u8>> {
     let socket = socket.try_clone().unwrap();
     tokio::task::spawn_blocking(move || {
@@ -1497,4 +1530,5 @@ async fn an_ioctl_on_an_ax25_socket_other_than_siocax25getinfo_is_einval() {
     }
 }
 
+mod datagrams;
 mod packet_sockets;

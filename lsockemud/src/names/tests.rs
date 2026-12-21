@@ -189,11 +189,10 @@ fn a_receiver_received_again_takes_as_it_says_now() {
 }
 
 #[test]
-fn a_receiver_forgotten_takes_nothing() {
-    let mut receivers = taking(&[(1, Take::Copy), (2, Take::First)]);
-    receivers.forget(Order(2));
-    receivers.forget(Order(7));
-    assert_eq!(receivers.takers(|take| *take), [Order(1)]);
+fn a_receiver_not_kept_takes_nothing() {
+    let mut receivers = taking(&[(1, Take::Copy), (2, Take::First), (3, Take::Copy)]);
+    receivers.retain(|take| *take != Take::First);
+    assert_eq!(receivers.takers(|take| *take), [Order(3), Order(1)]);
     assert_eq!(receivers.get(Order(2)), None);
 }
 

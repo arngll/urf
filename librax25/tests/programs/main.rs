@@ -3,6 +3,7 @@
 mod answers;
 mod build;
 mod calls;
+mod datagrams;
 mod files;
 mod ioctl;
 mod lsockemud;
