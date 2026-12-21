@@ -865,10 +865,16 @@ listens there.  The kernel gave a listener with the option the calls
 whose next digipeater not yet repeated was its address, and a listener
 without it the calls whose path was complete; packetd rings the two
 names the same way, so a socket of each kind may listen at one address
-and each takes only its own calls.  The name is chosen when the socket
-begins to listen.  The socket made for such a call is bound to the
-station called, which is not the listener's address, and connected to
-the caller by the path back: the digipeaters that followed the
+and each takes only its own calls.  The kernel read the option at each
+call, so setting or clearing it on a socket that already listens makes
+the socket hold its address under the other name and listen there, with
+the same backlog and the same place among the sockets that listen; the
+calls already waiting to be accepted stay.  lsockemud holds the new
+name before it releases the old one, so if packetd refuses it,
+`setsockopt` returns the error, the option keeps its value and the
+socket listens as it did.  The socket made for such a call is bound to
+the station called, which is not the listener's address, and connected
+to the caller by the path back: the digipeaters that followed the
 listener's address in the request, nearest first, then the listener's
 address, then the path back to the caller, with the first two marked as
 having repeated, as the kernel's `ax25_digi_invert` marked them.  It
@@ -1539,14 +1545,14 @@ family, and is the same code for each.
 * A `connect` with `AX25_IAMDIGI` set sends every digipeater up to the
   last one marked as repeated, whether or not its own mark was set,
   where the kernel sent each with the mark it was given.  Setting or
-  clearing the option on a socket that already listens changes nothing
-  that it hears, where the kernel's next search for a listener read the
-  option as it then was.  A sequenced-packet socket of a protocol other
-  than text that connects through a digipeater marked is refused with
-  `EINVAL`, since a call placed for another station carries text; the
-  kernel placed it under the socket's protocol.  A datagram or raw
-  socket ignores the marks, where the kernel sent its frames with
-  them.
+  clearing the option on a socket that already listens can fail, with
+  `EADDRINUSE` when another client of packetd holds the name it would
+  then listen under, where the kernel's `setsockopt` could not.  A
+  sequenced-packet socket of a protocol other than text that connects
+  through a digipeater marked is refused with `EINVAL`, since a call
+  placed for another station carries text; the kernel placed it under
+  the socket's protocol.  A datagram or raw socket ignores the marks,
+  where the kernel sent its frames with them.
 * The policy for users with no association is the kernel's default,
   to let them bind any callsign; `SIOCAX25NOUID` is refused with
   `EPERM`, which the kernel answered only a user without

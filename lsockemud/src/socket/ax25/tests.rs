@@ -940,7 +940,7 @@ fn a_call_to_a_listener_whose_t2_is_longer_than_its_t1_is_refused() {
     let mut listener = bound_on_vhf();
     decide(&mut listener, setsockopt(2, &int(2)));
     decide(&mut listener, setsockopt(5, &int(3)));
-    decide(&mut listener, listen(5));
+    listener.bound(self::listener(Ports::One(vhf()), Iamdigi::Off, 5));
     assert_eq!(decide_call(&listener, "vhf", 0), CallDecision::Refuse);
 }
 
@@ -968,7 +968,7 @@ fn an_accepted_socket_has_the_listeners_options_and_its_call_is_answered_with_al
     for (name, value) in options {
         assert_eq!(decide(&mut listener, setsockopt(name, &int(value))), done(&[]), "{name}");
     }
-    decide(&mut listener, listen(5));
+    listener.bound(self::listener(Ports::One(vhf()), Iamdigi::Off, 5));
     let Answer { settings, mut socket, .. } = answered(&listener, "vhf");
     let answered_with = vec![
         Setting::Pid(ClientPid::TEXT),

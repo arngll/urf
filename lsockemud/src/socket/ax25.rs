@@ -55,7 +55,7 @@ pub(crate) struct Hold {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Holding {
     Station(Hold),
-    Digipeater { hold: Hold, backlog: Backlog },
+    Listener { hold: Hold, iamdigi: Iamdigi, backlog: Backlog },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -82,7 +82,6 @@ pub(crate) struct Seqpacket {
     pid: ClientPid,
     block: ControlBlock<State>,
     error: Option<Errno>,
-    role: Role,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +108,7 @@ enum Binding<S> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Set {
     Circuit(CircuitOption),
+    Iamdigi(Iamdigi),
     Socket,
 }
 
@@ -155,6 +155,15 @@ impl Ports<Port> {
     }
 }
 
+impl From<Iamdigi> for Role {
+    fn from(iamdigi: Iamdigi) -> Self {
+        match iamdigi {
+            Iamdigi::Off => Self::Station,
+            Iamdigi::On => Self::Digipeater,
+        }
+    }
+}
+
 impl fmt::Display for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let role = match self.role {
@@ -195,7 +204,7 @@ impl names::Protocol for Ax25 {
 
 impl Seqpacket {
     pub(crate) fn new(pid: ClientPid) -> Self {
-        Self { pid, block: ControlBlock::new(), error: None, role: Role::Station }
+        Self { pid, block: ControlBlock::new(), error: None }
     }
 }
 
@@ -244,19 +253,16 @@ impl socket::Seqpacket for Seqpacket {
     fn name(holding: &Holding) -> Name {
         match holding {
             Holding::Station(hold) => hold.name(Role::Station),
-            Holding::Digipeater { hold, .. } => hold.name(Role::Digipeater),
+            Holding::Listener { hold, iamdigi, .. } => hold.name(Role::from(*iamdigi)),
         }
     }
 
     fn bound(&mut self, holding: Holding) -> Reply {
         match holding {
-            Holding::Station(hold) => {
-                self.block.bound(hold, State::Unconnected);
-                self.role = Role::Station;
-            }
-            Holding::Digipeater { hold, backlog } => {
+            Holding::Station(hold) => self.block.bound(hold, State::Unconnected),
+            Holding::Listener { hold, iamdigi, backlog } => {
                 self.block.bound(hold, State::Listening { backlog });
-                self.role = Role::Digipeater;
+                self.block.iamdigi = iamdigi;
             }
         }
         Reply::done(Vec::new())
@@ -427,22 +433,14 @@ impl Seqpacket {
         Ok(state.interrupted(Errno::INPROGRESS, &mut self.error))
     }
 
-    fn listen(&mut self, backlog: Backlog) -> Result<Decision<Self>, Errno> {
-        let ControlBlock { ports, binding, iamdigi, .. } = &mut self.block;
-        let Binding::Bound { address, state } = binding else {
+    fn listen(&self, backlog: Backlog) -> Result<Decision<Self>, Errno> {
+        let Binding::Bound { address, state } = &self.block.binding else {
             return Err(Errno::OPNOTSUPP);
         };
         match state {
-            State::Unconnected | State::Refused { filler: Filler::Discarded } => match iamdigi {
-                Iamdigi::Off => {
-                    *state = State::Listening { backlog };
-                    Ok(Decision::ReplyAndListen { reply: Reply::done(Vec::new()) })
-                }
-                Iamdigi::On => {
-                    let hold = Hold { address: *address, on: ports.clone() };
-                    Ok(Decision::HoldAndListen(Holding::Digipeater { hold, backlog }))
-                }
-            },
+            State::Unconnected | State::Refused { filler: Filler::Discarded } => {
+                Ok(self.listening_at(*address, self.block.iamdigi, backlog))
+            }
             State::Connecting { .. }
             | State::Refused { filler: Filler::Awaited { .. } }
             | State::Established { .. }
@@ -450,6 +448,16 @@ impl Seqpacket {
             | State::Listening { .. }
             | State::Ended { .. } => Err(Errno::OPNOTSUPP),
         }
+    }
+
+    fn listening_at(
+        &self,
+        address: station::Id,
+        iamdigi: Iamdigi,
+        backlog: Backlog,
+    ) -> Decision<Self> {
+        let hold = Hold { address, on: self.block.ports.clone() };
+        Decision::HoldAndListen(Holding::Listener { hold, iamdigi, backlog })
     }
 
     fn backlog(&self) -> Option<Backlog> {
@@ -461,7 +469,7 @@ impl Seqpacket {
 
     fn peer_of(&self, caller: &Caller) -> Option<Peer> {
         let Binding::Bound { address, .. } = &self.block.binding else { return None };
-        match self.role {
+        match Role::from(self.block.iamdigi) {
             Role::Station => Some(Peer::calling(caller.remote, caller.via.clone(), 0)),
             Role::Digipeater => {
                 let repeated = [&caller.behind[..], &[*address]].concat();
@@ -479,7 +487,7 @@ impl Seqpacket {
             pidincl: self.block.pidincl,
             iamdigi: self.block.iamdigi,
         };
-        Self { pid: self.pid, block, error: None, role: self.role }
+        Self { pid: self.pid, block, error: None }
     }
 
     fn ioctl(
@@ -556,8 +564,19 @@ impl Seqpacket {
             Set::Circuit(circuit) if self.peer().is_some() => {
                 Ok(Decision::ReplyAndChange { reply, setting: circuit.setting() })
             }
+            Set::Iamdigi(iamdigi) => Ok(self.set_iamdigi(iamdigi)),
             Set::Circuit(_) | Set::Socket => Ok(Decision::Reply(reply)),
         }
+    }
+
+    fn set_iamdigi(&mut self, iamdigi: Iamdigi) -> Decision<Self> {
+        if let Binding::Bound { address, state: State::Listening { backlog } } = self.block.binding
+            && iamdigi != self.block.iamdigi
+        {
+            return self.listening_at(address, iamdigi, backlog);
+        }
+        self.block.iamdigi = iamdigi;
+        Decision::Reply(Reply::done(Vec::new()))
     }
 
     fn send_to(
@@ -718,9 +737,7 @@ impl<S> ControlBlock<S> {
                 self.options.set(circuit);
                 Ok(Set::Circuit(circuit))
             }
-            ax25::Sockopt::Socket(option) => {
-                self.set_socket_option(option, interfaces).map(|()| Set::Socket)
-            }
+            ax25::Sockopt::Socket(option) => self.set_socket_option(option, interfaces),
         }
     }
 
@@ -728,14 +745,14 @@ impl<S> ControlBlock<S> {
         &mut self,
         option: SocketOption,
         interfaces: &Interfaces,
-    ) -> Result<(), Errno> {
+    ) -> Result<Set, Errno> {
         match option {
             SocketOption::Backoff(backoff) => self.options.backoff = backoff,
             SocketOption::Pidincl(pidincl) => self.pidincl = pidincl,
-            SocketOption::Iamdigi(iamdigi) => self.iamdigi = iamdigi,
+            SocketOption::Iamdigi(iamdigi) => return Ok(Set::Iamdigi(iamdigi)),
             SocketOption::BindToDevice(device) => self.bind_to_device(&device, interfaces)?,
         }
-        Ok(())
+        Ok(Set::Socket)
     }
 
     fn bind_to_device(&mut self, device: &Device, interfaces: &Interfaces) -> Result<(), Errno> {

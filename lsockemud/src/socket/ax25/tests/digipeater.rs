@@ -3,7 +3,6 @@
 use urf::wire::ax25::Behalf;
 
 use super::*;
-use crate::linux::Backlog;
 
 const AX25_IAMDIGI: i32 = 12;
 

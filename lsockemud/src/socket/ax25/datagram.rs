@@ -8,7 +8,9 @@ use urf::types::station;
 use urf::wire::ax25::{ClientPid, Received, Send, SendRaw};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
-use super::{Binding, ControlBlock, Hold, Peer, Port, Ports, Sending, administered, sending_flags};
+use super::{
+    Binding, ControlBlock, Hold, Peer, Port, Ports, Sending, Set, administered, sending_flags,
+};
 use crate::config;
 use crate::interfaces::Interfaces;
 use crate::linux::ax25::{
@@ -101,7 +103,7 @@ impl Datagram {
             Call::GetSockName => return Decision::Reply(self.block.getsockname()),
             Call::GetPeerName => self.getpeername(),
             Call::SetSockOpt { level, name, value } => {
-                self.block.setsockopt(level, name, &value, interfaces).map(|_| Vec::new())
+                self.setsockopt(level, name, &value, interfaces).map(|()| Vec::new())
             }
             Call::GetSockOpt { level, name, length } => self.getsockopt(level, name, length),
             Call::Ioctl { request, argument } => {
@@ -257,6 +259,20 @@ impl Datagram {
             Binding::Bound { state: Some(peer), .. } => Some(peer),
             Binding::Unbound | Binding::Bound { state: None, .. } => None,
         }
+    }
+
+    fn setsockopt(
+        &mut self,
+        level: i32,
+        name: i32,
+        value: &[u8],
+        interfaces: &Interfaces,
+    ) -> Result<(), Errno> {
+        match self.block.setsockopt(level, name, value, interfaces)? {
+            Set::Iamdigi(iamdigi) => self.block.iamdigi = iamdigi,
+            Set::Circuit(_) | Set::Socket => {}
+        }
+        Ok(())
     }
 
     fn getpeername(&self) -> Result<Vec<u8>, Errno> {
