@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: ISC
 
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use testkit::packetd::{Packetd, Station};
 use testkit::wait::polled;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
 use urf::types::station;
 
 mod support;
-use support::{Listener, PATIENCE};
+use support::{Caller, Listener, PATIENCE};
 
 fn ran(near: &support::Lsockemud, program: &str) -> Output {
     ran_with(near, program, &[])
@@ -251,4 +252,64 @@ fn read_proc_ax25_route_and_get_call_read_packetds_neighbors_and_the_users_assoc
         )
     );
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_service_speaking_through_libax25io_reads_enotconn_once_its_caller_disconnects() {
+    let near = support::Lsockemud::start();
+    let station = Station::new("KZ2Y", &near.ether.at).port("vhf", "2m");
+    let far = Packetd::start(&near.bins, &near.dir, "kz2y", &station);
+    let include = [near.libax25.join("include")];
+    let libax25 = near.libax25.join("lib");
+    let libraries =
+        [(libax25.clone(), "ax25"), (libax25, "ax25io"), (support::librax25(), "rax25")];
+    let axio = support::compiled(&near.dir, "axio", &include, &libraries);
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let mut program = tokio::process::Command::new(axio)
+            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("the program starts");
+        let mut stdout = BufReader::new(program.stdout.take().unwrap());
+        assert_eq!(printed_line(&mut stdout).await, "listening\n");
+
+        let mut caller = Caller::call(&far, "KZ2Y", "KZ2X-1").await;
+        assert_eq!(caller.heard().await, &b"hello from axio\r"[..]);
+        assert_eq!(printed_line(&mut stdout).await, "axio_printf=16\n");
+        assert_eq!(printed_line(&mut stdout).await, "axio_flush=16\n");
+        caller.send(b"hello from the far station\r").await;
+        assert_eq!(
+            printed_line(&mut stdout).await,
+            "axio_gets=26 line=hello from the far station errno=0\n"
+        );
+        drop(caller);
+
+        let mut rest = String::new();
+        timeout(PATIENCE, stdout.read_to_string(&mut rest))
+            .await
+            .expect("the program closes its output")
+            .unwrap();
+        let output = timeout(PATIENCE, program.wait_with_output())
+            .await
+            .expect("the program exits")
+            .unwrap();
+        assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+        assert!(output.status.success(), "{}", output.status);
+        assert_eq!(rest, "axio_gets=0 line= errno=ENOTCONN\n");
+    });
+}
+
+async fn printed_line(stdout: &mut BufReader<tokio::process::ChildStdout>) -> String {
+    let mut line = String::new();
+    timeout(PATIENCE, stdout.read_line(&mut line))
+        .await
+        .expect("the program prints a line")
+        .unwrap();
+    line
 }
