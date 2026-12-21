@@ -1016,7 +1016,7 @@ at all.
 The live tests, under `tools/interop.sh`, build `libax25` at its last
 revision before the kernel's removal (`2355f52`), and, at their last
 releases before it, `call` and `listen` from ax25-apps 0.0.8-rc5 and
-`ax25d` from ax25-tools 0.0.10-rc5, all unmodified.  A program of
+`ax25d` and `beacon` from ax25-tools 0.0.10-rc5, all unmodified.  A program of
 ours, linked with that `libax25` and with librax25, lists the ports
 `ax25_config_load_ports` loads from an `axports` the test writes:
 those whose interface lsockemud serves and whose port the live packetd
@@ -1034,6 +1034,16 @@ output.  `ax25d` sets the service's groups and user before it starts
 it, which only root may, so the test runs it under `fakeroot`, which
 makes those calls appear to succeed and interposes on no call that
 touches a socket.
+
+A program of ours, linked with librax25, sends a UI frame with
+`sendto` on a datagram socket, which the other station receives through
+its own packetd as an unconnected packet, and reads with `recvfrom` on a
+raw socket the one the other station sends back, with its source beside
+it.  `beacon`, started with librax25 preloaded as `ax25d` is, sends its
+text once and stays in the foreground (`-s` and `-f`, from its manual
+page) from the address of the port it is given to `IDENT`, which the
+manual page names as its destination, and the other station receives
+it there.
 
 ## Order of work
 

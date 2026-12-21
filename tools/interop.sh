@@ -65,9 +65,10 @@ export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(twgpu) | binary_id(twmodem::psk_clean)'
 needs_linbpq='binary_id(packetd::linbpq) | binary_id(packetd::digipeat) | binary_id(stationd::linbpq) | binary_id(ipgated::linbpq)'
 needs_jnos2='binary_id(packetd::jnos2) | binary_id(stationd::jnos2) | binary_id(ipgated::jnos2)'
-needs_libax25='binary_id(lsockemud::libax25) | binary_id(lsockemud::answer)'
+needs_libax25='binary_id(lsockemud::libax25) | binary_id(lsockemud::answer) | binary_id(lsockemud::datagram)'
 needs_ax25apps='binary_id(lsockemud::call) | binary_id(lsockemud::listen)'
-needs_ax25tools='binary_id(lsockemud::ax25d)'
+needs_ax25tools='binary_id(lsockemud::ax25d) | binary_id(lsockemud::beacon)'
+needs_fakeroot='binary_id(lsockemud::ax25d)'
 
 usage() {
   jq -nc '{blocked: true, error: "usage: tools/interop.sh [-p CRATE]..."}'
@@ -203,15 +204,17 @@ else
 fi
 [ -n "$ax25apps_missing" ] || export AX25APPS_PREFIX="$prefix"
 
+fakeroot_missing=
+command -v fakeroot >/dev/null ||
+  fakeroot_missing="ax25d sets its service's groups, which only root may, and there is no fakeroot"
+
 ax25tools_missing=
 src=${AX25TOOLS_SRC:-/home/cross/reference/ax25-tools}
 build=$cache/ax25-tools-interop-build
 prefix=$cache/ax25-tools-interop
 if [ -n "$libax25_missing" ]; then
-  ax25tools_missing="ax25d needs libax25, which is missing"
-elif ! command -v fakeroot >/dev/null; then
-  ax25tools_missing="ax25d sets its service's groups, which only root may, and there is no fakeroot"
-elif [ -x "$prefix/sbin/ax25d" ]; then
+  ax25tools_missing="ax25d and beacon need libax25, which is missing"
+elif [ -x "$prefix/sbin/ax25d" ] && [ -x "$prefix/sbin/beacon" ]; then
   :
 elif ! git -C "$src" cat-file -e 'ax25-tools-0.0.10-rc5^{commit}' 2>/dev/null; then
   ax25tools_missing="no ax25-tools 0.0.10-rc5 at $src (set AX25TOOLS_SRC)"
@@ -225,10 +228,10 @@ else
         CPPFLAGS="-I$LIBAX25_PREFIX/include" \
         LDFLAGS="-L$LIBAX25_PREFIX/lib -Wl,-rpath,$LIBAX25_PREFIX/lib" &&
       make scm-version.h &&
-      make -C ax25 -j"$(nproc)" install-sbinPROGRAMS install-man sbin_PROGRAMS=ax25d
+      make -C ax25 -j"$(nproc)" install-sbinPROGRAMS install-man sbin_PROGRAMS="ax25d beacon"
   ) >"$build.log" 2>&1
-  [ -x "$prefix/sbin/ax25d" ] || {
-    ax25tools_missing="ax25d from ax25-tools did not build; see $build.log"
+  [ -x "$prefix/sbin/ax25d" ] && [ -x "$prefix/sbin/beacon" ] || {
+    ax25tools_missing="ax25d or beacon from ax25-tools did not build; see $build.log"
     tail -n 20 "$build.log" >&2
   }
 fi
@@ -247,6 +250,7 @@ waiting=
 [ -z "$libax25_missing" ] || waiting="${waiting:+$waiting | }$needs_libax25"
 [ -z "$ax25apps_missing" ] || waiting="${waiting:+$waiting | }$needs_ax25apps"
 [ -z "$ax25tools_missing" ] || waiting="${waiting:+$waiting | }$needs_ax25tools"
+[ -z "$fakeroot_missing" ] || waiting="${waiting:+$waiting | }$needs_fakeroot"
 run="not ($skip)${waiting:+ & not ($waiting)}"
 
 target=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory) || exit 1
@@ -282,16 +286,17 @@ list() {
   [ -z "$libax25_missing" ] || list "$needs_libax25" missing_dependency libax25
   [ -z "$ax25apps_missing" ] || list "$needs_ax25apps" missing_dependency ax25apps
   [ -z "$ax25tools_missing" ] || list "$needs_ax25tools" missing_dependency ax25tools
+  [ -z "$fakeroot_missing" ] || list "$needs_fakeroot" missing_dependency fakeroot
 } | jq -s -L tools --arg linbpq "$linbpq_missing" --arg jnos2 "$jnos2_missing" \
   --arg libax25 "$libax25_missing" --arg ax25apps "$ax25apps_missing" \
-  --arg ax25tools "$ax25tools_missing" '
+  --arg ax25tools "$ax25tools_missing" --arg fakeroot "$fakeroot_missing" '
   include "test-report";
   . as $in
   | ([.[] | select(.reason == "build")] | first) as $build
   | {packetd: env.PACKETD_BIN, linbpq: env.LINBPQ_BIN, jnos2: env.JNOS2_BIN,
      libax25: env.LIBAX25_PREFIX, ax25apps: env.AX25APPS_PREFIX, ax25tools: env.AX25TOOLS_PREFIX,
      missing: ({linbpq: $linbpq, jnos2: $jnos2, libax25: $libax25, ax25apps: $ax25apps,
-                ax25tools: $ax25tools}
+                ax25tools: $ax25tools, fakeroot: $fakeroot}
        | with_entries(select(.value != "")))}
     + report
   | if $build.status == 0 then . else .build = $build end
