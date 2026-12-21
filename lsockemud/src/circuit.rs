@@ -16,8 +16,8 @@ use crate::linux::proc::NeighborNumbers;
 use crate::names::{self, Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
 use crate::socket::{
-    self, Answer, Ask, Asking, Command, ControlReply, Controlled, Decision, Host, Owed, Place,
-    Privilege, Rang, Reading, Ringing, Seqpacket, Table, Written, done, failed,
+    self, Answer, Ask, Asking, Command, ConnectOutcome, ControlReply, Controlled, Decision, Host,
+    Place, Privilege, Rang, Reading, Ringing, Seqpacket, Table, Written, done, failed,
 };
 use crate::{linux, routes};
 
@@ -56,7 +56,7 @@ enum Link<S: Seqpacket> {
 }
 
 enum EndOfFile {
-    Owed,
+    Unsent,
     Sent,
 }
 
@@ -248,7 +248,7 @@ where
         if let Err(why) = self.end.stop_reading() {
             tracing::warn!("socket {}: {why}", self.cookie);
         }
-        self.link = Link::Cleared(EndOfFile::Owed);
+        self.link = Link::Cleared(EndOfFile::Unsent);
     }
 
     async fn closed(self, closed: io::Result<()>) {
@@ -306,8 +306,8 @@ where
         match self.dial(place).await {
             Ok(dialing) => self.link = Link::Placing(Placing { dialing, waiting }),
             Err(errno) => {
-                let owed = self.state.failed(errno);
-                self.pay(owed, waiting).await;
+                let outcome = self.state.failed(errno);
+                self.complete_connect(outcome, waiting).await;
             }
         }
     }
@@ -321,15 +321,15 @@ where
     async fn connected(&mut self, circuit: Circuit<S::Protocol>) {
         let waiting = self.link.waiting();
         self.link = Link::Connected(Carried::new(circuit));
-        let owed = self.state.connected();
-        self.pay(owed, waiting).await;
+        let outcome = self.state.connected();
+        self.complete_connect(outcome, waiting).await;
     }
 
     async fn failed(&mut self, why: &NotConnected<S::Protocol>) {
         let waiting = self.link.waiting();
         self.link = Link::Idle;
-        let owed = self.state.not_connected(why);
-        self.pay(owed, waiting).await;
+        let outcome = self.state.not_connected(why);
+        self.complete_connect(outcome, waiting).await;
     }
 
     async fn ask(&mut self, ask: Ask<S>, reply: oneshot::Sender<Reply>) {
@@ -423,15 +423,19 @@ where
         }
     }
 
-    async fn pay(&mut self, owed: Owed, waiting: Option<oneshot::Sender<Reply>>) {
-        match owed {
-            Owed::Reply(reply) => {
+    async fn complete_connect(
+        &mut self,
+        outcome: ConnectOutcome,
+        waiting: Option<oneshot::Sender<Reply>>,
+    ) {
+        match outcome {
+            ConnectOutcome::Reply(reply) => {
                 if let Some(waiting) = waiting {
                     let _ = waiting.send(reply);
                 }
             }
-            Owed::Discard { count } => self.discard(count).await,
-            Owed::Nothing => {}
+            ConnectOutcome::DiscardFiller { count } => self.discard(count).await,
+            ConnectOutcome::Nothing => {}
         }
     }
 
@@ -505,7 +509,7 @@ impl<S: Seqpacket> Link<S> {
 
 impl EndOfFile {
     async fn then_hang_up(&mut self, end: &End) -> io::Result<()> {
-        if let Self::Owed = self {
+        if let Self::Unsent = self {
             match end.outgoing.send(&[], None).await {
                 Ok(()) => *self = Self::Sent,
                 Err(why) if why.kind() == io::ErrorKind::BrokenPipe => return Ok(()),

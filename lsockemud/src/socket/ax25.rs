@@ -27,8 +27,8 @@ use crate::pair::Cookie;
 use crate::routes::Change;
 use crate::socket::seqpacket::{self, Filler, Mode, Restart, SocketLevel};
 use crate::socket::{
-    self, Administered, Answer, Ask, Controlled, Decision, Owed, Place, Privilege, Rang, Reading,
-    Written, done, failed, refuse, replied,
+    self, Administered, Answer, Ask, ConnectOutcome, Controlled, Decision, Place, Privilege, Rang,
+    Reading, Written, done, failed, refuse, replied,
 };
 
 pub(crate) mod datagram;
@@ -263,13 +263,17 @@ impl socket::Seqpacket for Seqpacket {
         done(Vec::new())
     }
 
-    fn connected(&mut self) -> Owed {
-        let Link::Bound { state, .. } = &mut self.block.link else { return Owed::Nothing };
+    fn connected(&mut self) -> ConnectOutcome {
+        let Link::Bound { state, .. } = &mut self.block.link else {
+            return ConnectOutcome::Nothing;
+        };
         state.connected()
     }
 
-    fn failed(&mut self, errno: Errno) -> Owed {
-        let Link::Bound { state, .. } = &mut self.block.link else { return Owed::Nothing };
+    fn failed(&mut self, errno: Errno) -> ConnectOutcome {
+        let Link::Bound { state, .. } = &mut self.block.link else {
+            return ConnectOutcome::Nothing;
+        };
         state.failed(errno, &mut self.error)
     }
 

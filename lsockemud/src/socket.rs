@@ -107,8 +107,8 @@ pub(crate) trait Seqpacket: Sized {
     ) -> Decision<Self>;
     fn name(hold: &Self::Hold) -> <Self::Protocol as names::Protocol>::Key;
     fn bound(&mut self, hold: Self::Hold) -> Reply;
-    fn connected(&mut self) -> Owed;
-    fn failed(&mut self, errno: Errno) -> Owed;
+    fn connected(&mut self) -> ConnectOutcome;
+    fn failed(&mut self, errno: Errno) -> ConnectOutcome;
     fn reading(&self) -> Reading;
     fn written(&self, packet: Bytes) -> Written<Qualified<Self>>;
     fn received(&self, packet: Bytes) -> Bytes;
@@ -132,7 +132,7 @@ pub(crate) trait Seqpacket: Sized {
         neighbors: &NeighborNumbers,
     ) -> Option<String>;
 
-    fn not_connected(&mut self, why: &NotConnected<Self::Protocol>) -> Owed {
+    fn not_connected(&mut self, why: &NotConnected<Self::Protocol>) -> ConnectOutcome {
         self.failed(Self::connect_failed(why))
     }
 
@@ -223,9 +223,9 @@ pub(crate) struct Answer<S: Seqpacket> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Owed {
+pub(crate) enum ConnectOutcome {
     Reply(Reply),
-    Discard { count: u32 },
+    DiscardFiller { count: u32 },
     Nothing,
 }
 

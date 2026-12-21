@@ -157,7 +157,10 @@ fn bound() -> Seqpacket {
 fn connected() -> Seqpacket {
     let mut socket = bound();
     decide(&mut socket, connect(short(G4KLX)));
-    assert_eq!(socket.connected(), Owed::Reply(Reply::Done { result: 0, data: Vec::new() }));
+    assert_eq!(
+        socket.connected(),
+        ConnectOutcome::Reply(Reply::Done { result: 0, data: Vec::new() })
+    );
     socket
 }
 
@@ -353,7 +356,7 @@ fn a_blocking_connect_that_fails_answers_its_errno_and_leaves_the_socket_bound()
     let mut socket = bound();
     decide(&mut socket, connect(short(G4KLX)));
     let errno = Reply::Failed { errno: Errno::ADDRINUSE.raw_os_error() };
-    assert_eq!(socket.failed(Errno::ADDRINUSE), Owed::Reply(errno));
+    assert_eq!(socket.failed(Errno::ADDRINUSE), ConnectOutcome::Reply(errno));
     assert_eq!(int(&mut socket, SOL_SOCKET, SO_ERROR), done(&[0, 0, 0, 0]));
     assert_eq!(decide(&mut socket, connect(short(G4KLX))), place(node(), "G4KLX", Vec::new()));
 }
@@ -366,7 +369,7 @@ fn a_nonblocking_connect_asks_for_the_filler_and_connects_once_it_is_discarded()
     assert_eq!(decided, Decision::ReplyAndPlace { reply: Reply::Fill, place });
     assert_eq!(socket.reading(), Reading::Nothing);
     assert_eq!(decide(&mut socket, Call::Filled { count: 3 }), refused(Errno::INPROGRESS));
-    assert_eq!(socket.connected(), Owed::Discard { count: 3 });
+    assert_eq!(socket.connected(), ConnectOutcome::DiscardFiller { count: 3 });
     assert_eq!(socket.reading(), Reading::Packets);
     assert_eq!(decide(&mut socket, connect(short(G4KLX))), done(&[]));
     assert_eq!(decide(&mut socket, connect(short(G4KLX))), refused(Errno::ISCONN));
@@ -376,7 +379,7 @@ fn a_nonblocking_connect_asks_for_the_filler_and_connects_once_it_is_discarded()
 fn a_nonblocking_connect_refused_reports_so_error_then_econnrefused_once() {
     let mut socket = bound();
     decide(&mut socket, connect_nonblocking(short(G4KLX)));
-    assert_eq!(socket.failed(Errno::CONNREFUSED), Owed::Nothing);
+    assert_eq!(socket.failed(Errno::CONNREFUSED), ConnectOutcome::Nothing);
     let filled = decide(&mut socket, Call::Filled { count: 2 });
     let reply = Reply::Failed { errno: Errno::INPROGRESS.raw_os_error() };
     assert_eq!(filled, Decision::ReplyAndDiscard { reply, count: 2 });

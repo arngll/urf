@@ -28,8 +28,8 @@ use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart, SocketLevel};
 use crate::socket::{
-    self, Administered, Answer, Ask, Decision, Owed, Place, Privilege, Rang, Reading, Ringing,
-    Written, done, failed, refuse, replied,
+    self, Administered, Answer, Ask, ConnectOutcome, Decision, Place, Privilege, Rang, Reading,
+    Ringing, Written, done, failed, refuse, replied,
 };
 
 const MOST_DIGIPEATERS: usize = 6;
@@ -198,24 +198,24 @@ impl socket::Seqpacket for Seqpacket {
         done(Vec::new())
     }
 
-    fn connected(&mut self) -> Owed {
-        let Link::Bound(bound) = &mut self.link else { return Owed::Nothing };
+    fn connected(&mut self) -> ConnectOutcome {
+        let Link::Bound(bound) = &mut self.link else { return ConnectOutcome::Nothing };
         match &mut bound.stage {
             Stage::Call(state) => state.connected(),
             Stage::Answering { peer, .. } => {
                 bound.stage = Stage::Call(State::Connected { peer: peer.clone() });
-                Owed::Nothing
+                ConnectOutcome::Nothing
             }
-            Stage::Ringing { .. } => Owed::Nothing,
+            Stage::Ringing { .. } => ConnectOutcome::Nothing,
         }
     }
 
-    fn failed(&mut self, errno: Errno) -> Owed {
+    fn failed(&mut self, errno: Errno) -> ConnectOutcome {
         match &mut self.link {
             Link::Bound(Bound { stage: Stage::Call(state), .. }) => {
                 state.failed(errno, &mut self.error)
             }
-            Link::Bound(_) | Link::Unbound(_) => Owed::Nothing,
+            Link::Bound(_) | Link::Unbound(_) => ConnectOutcome::Nothing,
         }
     }
 
@@ -306,7 +306,7 @@ impl socket::Seqpacket for Seqpacket {
         Some(socket.line())
     }
 
-    fn not_connected(&mut self, why: &packet::NotConnected<Rose>) -> Owed {
+    fn not_connected(&mut self, why: &packet::NotConnected<Rose>) -> ConnectOutcome {
         if let packet::NotConnected::Failed(urf::wire::calls::Cause::Protocol(cleared)) = why {
             self.cause = cleared.cause;
         }

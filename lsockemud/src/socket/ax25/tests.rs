@@ -161,7 +161,10 @@ fn placing(settings: Vec<Setting>) -> Decision<Seqpacket> {
 fn connected() -> Seqpacket {
     let mut socket = bound_on_vhf();
     assert_eq!(decide(&mut socket, connect(to_n0call())), placing(Vec::new()));
-    assert_eq!(socket.connected(), Owed::Reply(Reply::Done { result: 0, data: Vec::new() }));
+    assert_eq!(
+        socket.connected(),
+        ConnectOutcome::Reply(Reply::Done { result: 0, data: Vec::new() })
+    );
     socket
 }
 
@@ -289,7 +292,7 @@ fn a_blocking_connect_that_fails_is_answered_with_the_errno_and_leaves_the_socke
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect(to_n0call()));
     let failed = Reply::Failed { errno: Errno::TIMEDOUT.raw_os_error() };
-    assert_eq!(socket.failed(Errno::TIMEDOUT), Owed::Reply(failed));
+    assert_eq!(socket.failed(Errno::TIMEDOUT), ConnectOutcome::Reply(failed));
     assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
     assert_eq!(decide(&mut socket, Call::GetPeerName), refused(Errno::NOTCONN));
     assert_eq!(decide(&mut socket, connect(to_n0call())), placing(Vec::new()));
@@ -301,7 +304,7 @@ fn a_nonblocking_connect_is_fill_then_einprogress_and_the_outcome_discards_the_f
     let decided = decide(&mut socket, connect_nonblocking(to_n0call()));
     assert_eq!(decided, Decision::ReplyAndPlace { reply: Reply::Fill, place: place(Vec::new()) });
     assert_eq!(decide(&mut socket, Call::Filled { count: 3 }), refused(Errno::INPROGRESS));
-    assert_eq!(socket.connected(), Owed::Discard { count: 3 });
+    assert_eq!(socket.connected(), ConnectOutcome::DiscardFiller { count: 3 });
     assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
     assert_eq!(decide(&mut socket, connect(to_n0call())), done(&[]));
     assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::ISCONN));
@@ -312,7 +315,7 @@ fn a_nonblocking_connect_that_fails_leaves_its_errno_for_so_error_to_read_once()
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect_nonblocking(to_n0call()));
     decide(&mut socket, Call::Filled { count: 2 });
-    assert_eq!(socket.failed(Errno::TIMEDOUT), Owed::Discard { count: 2 });
+    assert_eq!(socket.failed(Errno::TIMEDOUT), ConnectOutcome::DiscardFiller { count: 2 });
     assert_eq!(so_error(&mut socket), done(&[110, 0, 0, 0]));
     assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
 }
@@ -343,7 +346,7 @@ fn a_blocking_connect_that_fails_clears_an_error_left_unread() {
 fn an_outcome_before_filled_leaves_the_filler_for_filled_to_discard() {
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect_nonblocking(to_n0call()));
-    assert_eq!(socket.connected(), Owed::Nothing);
+    assert_eq!(socket.connected(), ConnectOutcome::Nothing);
     let decided = decide(&mut socket, Call::Filled { count: 4 });
     let einprogress = Reply::Failed { errno: Errno::INPROGRESS.raw_os_error() };
     assert_eq!(decided, Decision::ReplyAndDiscard { reply: einprogress, count: 4 });
@@ -354,7 +357,7 @@ fn an_outcome_before_filled_leaves_the_filler_for_filled_to_discard() {
 fn a_failure_before_filled_leaves_the_filler_for_filled_to_discard() {
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect_nonblocking(to_n0call()));
-    assert_eq!(socket.failed(Errno::CONNREFUSED), Owed::Nothing);
+    assert_eq!(socket.failed(Errno::CONNREFUSED), ConnectOutcome::Nothing);
     let decided = decide(&mut socket, Call::Filled { count: 1 });
     let einprogress = Reply::Failed { errno: Errno::INPROGRESS.raw_os_error() };
     assert_eq!(decided, Decision::ReplyAndDiscard { reply: einprogress, count: 1 });

@@ -4,12 +4,12 @@ use rax25_wire::{Monotonic, Reply};
 use rustix::io::Errno;
 
 use crate::linux::{Backlog, SocketLength};
-use crate::socket::{self, Decision, Owed, Place, Reading, done, failed, refuse};
+use crate::socket::{self, ConnectOutcome, Decision, Place, Reading, done, failed, refuse};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum State<P> {
     Unconnected,
-    Connecting { peer: P, reply: Pending },
+    Connecting { peer: P, reply: ConnectReply },
     Refused { filler: Filler },
     Established { peer: P, filler: Filler },
     Connected { peer: P },
@@ -18,9 +18,9 @@ pub(crate) enum State<P> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Pending {
-    Reply,
-    Fill,
+pub(crate) enum ConnectReply {
+    Waiting,
+    FillRequested,
     Filled { count: u32 },
 }
 
@@ -64,29 +64,29 @@ impl<P: Clone> State<P> {
     ) -> Decision<S> {
         match mode {
             Mode::Blocking => {
-                *self = Self::Connecting { peer, reply: Pending::Reply };
+                *self = Self::Connecting { peer, reply: ConnectReply::Waiting };
                 Decision::Place(place)
             }
             Mode::Nonblocking => {
-                *self = Self::Connecting { peer, reply: Pending::Fill };
+                *self = Self::Connecting { peer, reply: ConnectReply::FillRequested };
                 Decision::ReplyAndPlace { reply: Reply::Fill, place }
             }
         }
     }
 
-    pub(crate) fn connected(&mut self) -> Owed {
+    pub(crate) fn connected(&mut self) -> ConnectOutcome {
         match std::mem::replace(self, Self::Unconnected) {
-            Self::Connecting { peer, reply: Pending::Reply } => {
+            Self::Connecting { peer, reply: ConnectReply::Waiting } => {
                 *self = Self::Connected { peer };
-                Owed::Reply(done(Vec::new()))
+                ConnectOutcome::Reply(done(Vec::new()))
             }
-            Self::Connecting { peer, reply: Pending::Fill } => {
+            Self::Connecting { peer, reply: ConnectReply::FillRequested } => {
                 *self = Self::Established { peer, filler: Filler::Awaited };
-                Owed::Nothing
+                ConnectOutcome::Nothing
             }
-            Self::Connecting { peer, reply: Pending::Filled { count } } => {
+            Self::Connecting { peer, reply: ConnectReply::Filled { count } } => {
                 *self = Self::Established { peer, filler: Filler::Discarded };
-                Owed::Discard { count }
+                ConnectOutcome::DiscardFiller { count }
             }
             unchanged @ (Self::Unconnected
             | Self::Refused { .. }
@@ -95,26 +95,26 @@ impl<P: Clone> State<P> {
             | Self::Listening { .. }
             | Self::Ended { .. }) => {
                 *self = unchanged;
-                Owed::Nothing
+                ConnectOutcome::Nothing
             }
         }
     }
 
-    pub(crate) fn failed(&mut self, errno: Errno, error: &mut Option<Errno>) -> Owed {
+    pub(crate) fn failed(&mut self, errno: Errno, error: &mut Option<Errno>) -> ConnectOutcome {
         match std::mem::replace(self, Self::Unconnected) {
-            Self::Connecting { reply: Pending::Reply, .. } => {
+            Self::Connecting { reply: ConnectReply::Waiting, .. } => {
                 *error = None;
-                Owed::Reply(failed(errno))
+                ConnectOutcome::Reply(failed(errno))
             }
-            Self::Connecting { reply: Pending::Fill, .. } => {
+            Self::Connecting { reply: ConnectReply::FillRequested, .. } => {
                 *self = Self::Refused { filler: Filler::Awaited };
                 *error = Some(errno);
-                Owed::Nothing
+                ConnectOutcome::Nothing
             }
-            Self::Connecting { reply: Pending::Filled { count }, .. } => {
+            Self::Connecting { reply: ConnectReply::Filled { count }, .. } => {
                 *self = Self::Refused { filler: Filler::Discarded };
                 *error = Some(errno);
-                Owed::Discard { count }
+                ConnectOutcome::DiscardFiller { count }
             }
             unchanged @ (Self::Unconnected
             | Self::Refused { .. }
@@ -123,15 +123,15 @@ impl<P: Clone> State<P> {
             | Self::Listening { .. }
             | Self::Ended { .. }) => {
                 *self = unchanged;
-                Owed::Nothing
+                ConnectOutcome::Nothing
             }
         }
     }
 
     pub(crate) fn filled<S: socket::Seqpacket>(&mut self, count: u32) -> Decision<S> {
         match self {
-            Self::Connecting { reply: reply @ Pending::Fill, .. } => {
-                *reply = Pending::Filled { count };
+            Self::Connecting { reply: reply @ ConnectReply::FillRequested, .. } => {
+                *reply = ConnectReply::Filled { count };
                 refuse(Errno::INPROGRESS)
             }
             Self::Refused { filler: filler @ Filler::Awaited }

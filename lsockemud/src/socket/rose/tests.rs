@@ -190,7 +190,10 @@ fn bound() -> Seqpacket {
 fn connected() -> Seqpacket {
     let mut socket = bound();
     decide(&mut socket, connect(short(FAR, G4KLX)));
-    assert_eq!(socket.connected(), Owed::Reply(Reply::Done { result: 0, data: Vec::new() }));
+    assert_eq!(
+        socket.connected(),
+        ConnectOutcome::Reply(Reply::Done { result: 0, data: Vec::new() })
+    );
     socket
 }
 
@@ -497,7 +500,10 @@ fn a_blocking_connect_completes_with_its_reply_and_the_peer_is_the_address_calle
     assert_eq!(socket.reading(), Reading::Nothing);
     decide(&mut socket, connect(full(FAR, G4KLX, &[N0CALL_7])));
     assert_eq!(decide(&mut socket, Call::GetPeerName), refused(Errno::NOTCONN));
-    assert_eq!(socket.connected(), Owed::Reply(Reply::Done { result: 0, data: Vec::new() }));
+    assert_eq!(
+        socket.connected(),
+        ConnectOutcome::Reply(Reply::Done { result: 0, data: Vec::new() })
+    );
     assert_eq!(socket.reading(), Reading::Packets);
     assert_eq!(decide(&mut socket, Call::GetPeerName), done(&callers_name()));
 }
@@ -507,7 +513,7 @@ fn a_refused_call_leaves_its_cause_for_siocrsgcause_and_the_socket_bound() {
     let mut socket = bound();
     decide(&mut socket, connect(short(FAR, G4KLX)));
     let econnrefused = Reply::Failed { errno: Errno::CONNREFUSED.raw_os_error() };
-    assert_eq!(socket.not_connected(&cleared(0x0d, 0x43)), Owed::Reply(econnrefused));
+    assert_eq!(socket.not_connected(&cleared(0x0d, 0x43)), ConnectOutcome::Reply(econnrefused));
     assert_eq!(decide(&mut socket, ioctl(SIOCRSGCAUSE, &[])), done(&cause(0x0d, 0x43)));
     assert_eq!(decide(&mut socket, Call::GetSockName), done(&own_name()));
     let placed = place(name("3100123456", "KZ2X-1"), Some("G4KLX"), &[], vec![largest_paclen()]);
@@ -521,7 +527,7 @@ fn a_call_that_fails_here_leaves_the_cause_as_it_was() {
     decide(&mut socket, connect(short(FAR, G4KLX)));
     let unreachable = packet::NotConnected::Failed(Failure::Local(Local::NoRoute));
     let enetunreach = Reply::Failed { errno: Errno::NETUNREACH.raw_os_error() };
-    assert_eq!(socket.not_connected(&unreachable), Owed::Reply(enetunreach));
+    assert_eq!(socket.not_connected(&unreachable), ConnectOutcome::Reply(enetunreach));
     assert_eq!(decide(&mut socket, ioctl(SIOCRSGCAUSE, &[])), done(&cause(0x01, 0x02)));
 }
 
@@ -532,7 +538,10 @@ fn a_nonblocking_connect_asks_for_the_filler_and_a_refusal_is_so_error_then_econ
     let placed = place(name("3100123456", "KZ2X-1"), Some("G4KLX"), &[], vec![largest_paclen()]);
     assert_eq!(decided, Decision::ReplyAndPlace { reply: Reply::Fill, place: placed.clone() });
     assert_eq!(decide(&mut socket, Call::Filled { count: 3 }), refused(Errno::INPROGRESS));
-    assert_eq!(socket.not_connected(&cleared(0x05, 0x78)), Owed::Discard { count: 3 });
+    assert_eq!(
+        socket.not_connected(&cleared(0x05, 0x78)),
+        ConnectOutcome::DiscardFiller { count: 3 }
+    );
     assert_eq!(int(&mut socket, SOL_SOCKET, SO_ERROR), done(&111i32.to_le_bytes()));
     assert_eq!(decide(&mut socket, ioctl(SIOCRSGCAUSE, &[])), done(&cause(0x05, 0x78)));
     assert_eq!(decide(&mut socket, connect(short(FAR, G4KLX))), refused(Errno::CONNREFUSED));
@@ -704,7 +713,7 @@ fn with_rose_defer_the_socket_holds_the_call_ringing_until_siocrsaccept_answers_
     let settings = Settings::new(options).unwrap();
     assert_eq!(socket.ringing(), Ringing::Answer(settings));
     assert_eq!(socket.reading(), Reading::Nothing);
-    assert_eq!(socket.connected(), Owed::Nothing);
+    assert_eq!(socket.connected(), ConnectOutcome::Nothing);
     assert_eq!(socket.ringing(), Ringing::No);
     assert_eq!(socket.reading(), Reading::Packets);
     assert_eq!(decide(&mut socket, ioctl(SIOCRSACCEPT, &[])), done(&[]));
