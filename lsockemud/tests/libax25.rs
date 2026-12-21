@@ -2,13 +2,21 @@
 
 use std::process::{Command, Output};
 
+use testkit::wait::polled;
+
 mod support;
+use support::PATIENCE;
 
 fn ran(near: &support::Lsockemud, program: &str) -> Output {
+    ran_with(near, program, &[])
+}
+
+fn ran_with(near: &support::Lsockemud, program: &str, arguments: &[&std::ffi::OsStr]) -> Output {
     let include = [near.libax25.join("include")];
     let libraries = [(near.libax25.join("lib"), "ax25"), (support::librax25(), "rax25")];
     let program = support::compiled(&near.dir, program, &include, &libraries);
     let output = Command::new(program)
+        .args(arguments)
         .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
         .output()
         .expect("the program starts");
@@ -139,4 +147,26 @@ fn libax25s_address_functions_work_in_a_program_linked_with_librax25() {
          strlwr=kz2y-7\n"
     );
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_program_that_calls_daemon_start_binds_an_ax25_socket_through_librax25_in_the_child() {
+    let near = support::Lsockemud::start();
+    let written = near.dir.join("daemon.out");
+
+    let output = ran_with(&near, "daemon", &[written.as_os_str()]);
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "");
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+    let child = polled(PATIENCE, || std::fs::read_to_string(&written).ok())
+        .expect("the child writes what it found");
+    assert_eq!(
+        child,
+        "ax25_config_load_ports=2\n\
+         daemon_start=1\n\
+         socket=descriptor\n\
+         bind=0\n\
+         getsockname: KZ2X-1 via KZ2X-1 (72 octets)\n\
+         close=0\n"
+    );
 }
