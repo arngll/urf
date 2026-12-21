@@ -80,6 +80,10 @@
   "lsockemud/src/linux/netrom.rs::SockoptName": {
     "covered_by": "lsockemud/src/linux/netrom.rs::Sockopt"
   },
+  "lsockemud/src/linux/proc.rs::File": {
+    "round_trip": "lsockemud::bin/lsockemud linux::proc::tests::every_file_served_reads_back_from_the_path_its_name_makes",
+    "never_panics": "lsockemud::bin/lsockemud linux::proc::tests::any_path_is_one_of_the_files_served_or_none"
+  },
   "lsockemud/src/linux/frame.rs::decode": {
     "round_trip": "lsockemud::bin/lsockemud linux::frame::tests::a_frame_under_modulus_8_decodes_as_it_was_encoded",
     "never_panics": "lsockemud::bin/lsockemud linux::frame::tests::any_octets_decode_to_a_frame_or_are_einval"
