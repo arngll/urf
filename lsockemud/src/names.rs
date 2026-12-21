@@ -242,7 +242,8 @@ impl<P: Protocol> Handle<P> {
 
     async fn register(&self, lease: &Lease<P>, register: Register<P>) {
         let (registered, done) = oneshot::channel();
-        let (name, order) = (lease.name.clone(), lease.order);
+        let name = lease.name.clone();
+        let order = lease.order;
         if self.commands.send(Command::Register { name, order, register, registered }).is_ok() {
             let _ = done.await;
         }

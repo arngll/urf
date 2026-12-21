@@ -44,7 +44,8 @@ pub(crate) fn start(
     packetd: watch::Receiver<Option<packet::Handle>>,
 ) -> io::Result<Table> {
     let listener = listen(path)?;
-    let (interfaces, users) = (host.interfaces.clone(), host.users.clone());
+    let interfaces = host.interfaces.clone();
+    let users = host.users.clone();
     let table = Table::start(host);
     let files = Files::start(interfaces.clone(), users, table.clone(), packetd.clone());
     let mtus = Arc::new(Mtus::default());

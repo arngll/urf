@@ -280,14 +280,14 @@ pub(crate) enum Frames {
 }
 
 impl Socket {
-    pub(crate) fn create(domain: i32, kind: i32, protocol: i32) -> Result<Self, Errno> {
-        if kind & !SOCK_TYPE_MASK & !SOCK_FLAGS != 0 {
+    pub(crate) fn create(domain: i32, type_flags: i32, protocol: i32) -> Result<Self, Errno> {
+        if type_flags & !SOCK_TYPE_MASK & !SOCK_FLAGS != 0 {
             return Err(Errno::INVAL);
         }
-        match rax25_wire::owner(domain, kind, protocol) {
+        match rax25_wire::owner(domain, type_flags, protocol) {
             Owner::Kernel if domain == libc::AF_PACKET => Err(Errno::PROTONOSUPPORT),
             Owner::Kernel => Err(Errno::AFNOSUPPORT),
-            Owner::Ours { .. } if kind & SOCK_TYPE_MASK >= SOCK_MAX => Err(Errno::INVAL),
+            Owner::Ours { .. } if type_flags & SOCK_TYPE_MASK >= SOCK_MAX => Err(Errno::INVAL),
             Owner::Ours { family: Family::Ax25, kind } => ax25(kind, protocol),
             Owner::Ours { family: Family::Netrom, kind } => {
                 seqpacket_only(kind, protocol, Socket::Netrom(netrom::Seqpacket::new()))
