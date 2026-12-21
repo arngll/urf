@@ -173,16 +173,9 @@ impl Service {
     }
 
     async fn interface(&self, request: u64, argument: &[u8], uid: Uid) -> Answer {
-        let ioctl = match Ioctl::read(request) {
-            Ok(ioctl) => ioctl,
+        let (ioctl, ifreq, interface) = match self.asked(request, argument) {
+            Ok(asked) => asked,
             Err(errno) => return Answer::failed(errno),
-        };
-        let ifreq = match Ifreq::read(argument) {
-            Ok(ifreq) => ifreq,
-            Err(errno) => return Answer::failed(errno),
-        };
-        let Some(interface) = self.interfaces.asked(ioctl, &ifreq) else {
-            return Answer::failed(Errno::NODEV);
         };
         match ioctl {
             Ioctl::HardwareAddress => given(&ifreq.with_hardware_address(interface.link.address())),
@@ -200,6 +193,13 @@ impl Service {
             }
             Ioctl::SetAddress => Answer::failed(Errno::PERM),
         }
+    }
+
+    fn asked(&self, request: u64, argument: &[u8]) -> Result<(Ioctl, Ifreq, &Interface), Errno> {
+        let ioctl = Ioctl::read(request)?;
+        let ifreq = Ifreq::read(argument)?;
+        let interface = self.interfaces.asked(ioctl, &ifreq).ok_or(Errno::NODEV)?;
+        Ok((ioctl, ifreq, interface))
     }
 
     async fn flags(&self, interface: &Interface) -> i16 {
