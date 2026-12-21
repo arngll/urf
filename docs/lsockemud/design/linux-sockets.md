@@ -638,27 +638,44 @@ refuses it.
 
 ### ROSE
 
-A ROSE socket binds the address of a ROSE interface and a callsign,
-or is bound for it at `connect` from the user's association, as the
-kernel did.  `connect` places a call to an X.121 address and callsign,
-through the digipeaters named.  `listen` listens at the address and
-callsign.
+A ROSE socket is `SOCK_SEQPACKET` with protocol 0, the only kind the
+kernel made.  Its address is an X.121 address and a callsign, with
+digipeaters, in `sockaddr_rose` or `full_sockaddr_rose`.
+
+| The program | lsockemud |
+|---|---|
+| `bind` to a ROSE interface's X.121 address and a callsign | Finds the interface by its address (`EADDRNOTAVAIL` when no ROSE interface has it).  The callsign is the caller's association when there is one, as the kernel replaced it, and otherwise the one given.  Holds the address and callsign as a ROSE name |
+| `connect` to an X.121 address and a callsign, through digipeaters | Places a call from the name to that address and callsign by those digipeaters, with the options set so far.  A socket that is not bound is first bound as the kernel bound it: to the first ROSE interface (`ENETUNREACH` when there is none) with the caller's association for its callsign (`EINVAL` when the user has none) |
+| `listen`, `accept` | Listens at the name; answers each call as it rings, or with `ROSE_DEFER` leaves it ringing |
+| `write`, `read` | One packet each.  packetd divides a long one and joins the pieces with the M bit, as the kernel did.  With `ROSE_QBITINCL` the first octet of each says whether it is qualified data, nonzero for qualified on a write and 1 or 0 on a read, and is not part of the data |
+| `getsockname`, `getpeername` | Always the full form: the socket's address, callsign and digipeaters, or the far end's |
+| `ROSE_T1`, `ROSE_T2`, `ROSE_T3`, `ROSE_IDLE` | The circuit's T1, T2, T3 and idle timeout, in the kernel's units, given with the call or the answer and changed on a live circuit where packetd allows it |
+| `ROSE_HOLDBACK` | Taken and read back |
+| `SIOCRSGCAUSE`, `SIOCRSSCAUSE` | The cause and diagnostic the socket's last call ended with, and those the socket's own clear will carry |
+| `SIOCRSACCEPT` | Answers the call a socket accepted under `ROSE_DEFER` still holds ringing; 0 and nothing done on any other socket |
+| `SIOCRSGL2CALL` | The callsign of the station's ROSE node, from packetd's identity |
 
 With `ROSE_DEFER` set on a listening socket, lsockemud does not answer
 a call when it rings.  It hands the socket to `accept` with the call
 still ringing, answers when the program asks with `SIOCRSACCEPT`, and
-rejects the call if the program closes the socket instead.  This is
-the kernel's deferred accept, and it is the one case where packet.v1's
-own answering is what the program wanted all along.
+rejects the call, with the cause `SIOCRSSCAUSE` set if any, if the
+program closes the socket instead.  This is the kernel's deferred
+accept, and it is the one case where packet.v1's own answering is what
+the program wanted all along.  Until it is answered such a socket
+reads and writes nothing.
 
-`SIOCRSGCAUSE` reads the cause and diagnostic a call ended with, and
-`SIOCRSSCAUSE` sets those the socket's own clear carries.  The header
-defines `SIOCRSGFACILITIES` as well, but the kernel never answered it,
-and neither does lsockemud; a program reads a call's addresses and
-digipeaters with `getpeername`.  With `ROSE_QBITINCL` the first octet of each packet
-says whether it is qualified data.  `SIOCADDRT`, `SIOCDELRT` and
-`SIOCRSCLRRT` add and remove ROSE routes, adding the neighbor a route
-names when it is not configured.
+A call that is refused, or a circuit that is cleared or reset, leaves
+its cause and diagnostic on the socket for `SIOCRSGCAUSE`, as the
+kernel left them.  A `connect` that fails leaves the socket bound and
+usable, so the cause of a refused call can always be read.  A socket
+whose established circuit was cleared is finished, as a socket of any
+family is, and answers nothing more.
+
+The header defines `SIOCRSGFACILITIES` as well, but the kernel never
+answered it, and neither does lsockemud; a program reads a call's
+addresses and digipeaters with `getpeername`.  `SIOCADDRT`,
+`SIOCDELRT` and `SIOCRSCLRRT` add and remove ROSE routes, adding the
+neighbor a route names when it is not configured.
 
 ### Packet sockets
 
@@ -973,6 +990,21 @@ family, and is the same code for each.
 * `netromd` has nothing to do.  packetd keeps the NET/ROM routes and
   broadcasts NODES, and an interface's alias is advertised while a
   program listens there, not from `nrbroadcast`.
+* A ROSE socket bound with digipeaters keeps them for `getsockname`
+  and sends none of them: packet.v1 has one path for a call, which is
+  the one `connect` names, where the kernel's call request carried the
+  source's digipeaters beside the destination's.
+* A ROSE socket cannot listen for every callsign at an address.  The
+  kernel gave a call that no socket's callsign matched to a socket
+  bound with the null callsign; packetd's ROSE names have a callsign,
+  so `listen` on such a socket fails with `EADDRNOTAVAIL`.
+* `ROSE_HOLDBACK` is taken and read back and changes nothing.
+* `SIOCRSSL2CALL` fails with `EPERM`: the station's ROSE callsign is
+  packetd's identity's.
+* The cause and diagnostic an established ROSE circuit was cleared
+  with cannot be read with `SIOCRSGCAUSE`, since the socket is
+  finished once its circuit ends; the kernel kept them on the socket.
+  Those of a call that was refused can be read.
 
 ## Failure
 
