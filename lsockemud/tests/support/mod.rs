@@ -187,6 +187,71 @@ impl Caller {
     }
 }
 
+pub struct Unconnected {
+    client: Handle,
+    endpoint: Endpoint<Ax25>,
+}
+
+impl Unconnected {
+    pub async fn bind(far: &Packetd, callsign: &str) -> Self {
+        let client = client(&far.sessions.url()).await;
+        let bind = Bind { name: name(callsign), backlog: None, answer_time: None };
+        let endpoint = client.bind::<Ax25>(bind).await.unwrap();
+        Self { client, endpoint }
+    }
+
+    pub async fn received(&mut self) -> ax25::Received {
+        loop {
+            let arrival = timeout(PATIENCE, self.endpoint.next())
+                .await
+                .expect("an unconnected packet arrives")
+                .expect("the endpoint stays open");
+            match arrival {
+                Arrival::Packet(packet) => return packet,
+                Arrival::Ring(_)
+                | Arrival::Dropped(_)
+                | Arrival::PortChanged(_)
+                | Arrival::Unanswered(_)
+                | Arrival::Abandoned(..)
+                | Arrival::Refused(_) => {}
+            }
+        }
+    }
+
+    pub async fn send(&self, from: &str, to: &str, info: &'static [u8]) {
+        let packet = ax25::Send {
+            port: port::Name::parse("vhf").unwrap(),
+            source: station::Id::try_from(from).unwrap(),
+            destination: station::Id::try_from(to).unwrap(),
+            via: ax25::Path::DIRECT,
+            pid: ax25::ClientPid::TEXT,
+            info: Bytes::from_static(info),
+            mode: None,
+        };
+        self.client.send(packet).await.unwrap();
+    }
+}
+
+pub fn ui(
+    source: &str,
+    destination: &str,
+    info: &'static [u8],
+    heard: &ax25::Received,
+) -> ax25::Received {
+    ax25::Received {
+        port: port::Name::parse("vhf").unwrap(),
+        at: heard.at,
+        source: station::Id::try_from(source).unwrap(),
+        destination: station::Id::try_from(destination).unwrap(),
+        via: Vec::new(),
+        pid: u8::from(ax25::ClientPid::TEXT),
+        command: true,
+        poll: false,
+        info: Bytes::from_static(info),
+        reception: heard.reception,
+    }
+}
+
 pub struct Conversation {
     pub echoed: String,
     pub rest: String,
