@@ -100,19 +100,16 @@ impl Handle {
         let (requests, commands) = mpsc::channel(QUEUE);
         match accepted {
             Accepted::Ax25(accepted) => {
-                let names = host.ax25.clone();
-                let socket = circuit::Socket::accepted(cookie, accepted, names, end, host, table);
-                running.spawn(answered(cookie, socket, commands));
+                let socket = circuit::Socket::accepted(cookie, accepted, end, host, table);
+                running.spawn(run_accepted(cookie, socket, commands));
             }
             Accepted::Netrom(accepted) => {
-                let names = host.netrom.clone();
-                let socket = circuit::Socket::accepted(cookie, accepted, names, end, host, table);
-                running.spawn(answered(cookie, socket, commands));
+                let socket = circuit::Socket::accepted(cookie, accepted, end, host, table);
+                running.spawn(run_accepted(cookie, socket, commands));
             }
             Accepted::Rose(accepted) => {
-                let names = host.rose.clone();
-                let socket = circuit::Socket::accepted(cookie, accepted, names, end, host, table);
-                running.spawn(answered(cookie, socket, commands));
+                let socket = circuit::Socket::accepted(cookie, accepted, end, host, table);
+                running.spawn(run_accepted(cookie, socket, commands));
             }
         }
         Self { requests, family }
@@ -161,20 +158,16 @@ async fn run(
     tracing::debug!("socket {cookie}: made, {socket:?}");
     match socket {
         Socket::Ax25(Ax25::Seqpacket(state)) => {
-            let names = host.ax25.clone();
-            circuit::Socket::new(cookie, state, names, end, host, table).run(commands).await;
+            circuit::Socket::new(cookie, state, end, host, table).run(commands).await;
         }
         Socket::Ax25(Ax25::Datagram(state)) => {
-            let names = host.ax25.clone();
-            datagram::Socket::new(cookie, state, names, end, host, table).run(commands).await;
+            datagram::Socket::new(cookie, state, end, host, table).run(commands).await;
         }
         Socket::Netrom(state) => {
-            let names = host.netrom.clone();
-            circuit::Socket::new(cookie, state, names, end, host, table).run(commands).await;
+            circuit::Socket::new(cookie, state, end, host, table).run(commands).await;
         }
         Socket::Rose(state) => {
-            let names = host.rose.clone();
-            circuit::Socket::new(cookie, state, names, end, host, table).run(commands).await;
+            circuit::Socket::new(cookie, state, end, host, table).run(commands).await;
         }
         Socket::Packet(state) => monitor::Socket::new(cookie, state, end, host).run(commands).await,
     }
@@ -182,7 +175,7 @@ async fn run(
     cookie
 }
 
-async fn answered<S: Seqpacket>(
+async fn run_accepted<S: Seqpacket>(
     cookie: Cookie,
     socket: circuit::Socket<S>,
     commands: mpsc::Receiver<Command>,

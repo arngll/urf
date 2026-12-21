@@ -244,6 +244,10 @@ impl socket::Seqpacket for Seqpacket {
         decided.unwrap_or_else(refuse)
     }
 
+    fn names(host: &socket::Host) -> &names::Handle<Ax25> {
+        &host.ax25
+    }
+
     fn name(holding: &Holding) -> Name {
         match holding {
             Holding::Station(hold) => hold.name(Role::Station),

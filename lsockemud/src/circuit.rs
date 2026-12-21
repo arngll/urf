@@ -103,25 +103,19 @@ impl<S: Seqpacket> Socket<S>
 where
     socket::Accepted: From<Accepted<S>>,
 {
-    pub(crate) fn new(
-        cookie: Cookie,
-        state: S,
-        names: names::Handle<S::Protocol>,
-        end: End,
-        host: Host,
-        table: Table,
-    ) -> Self {
+    pub(crate) fn new(cookie: Cookie, state: S, end: End, host: Host, table: Table) -> Self {
+        let names = S::names(&host).clone();
         Self { cookie, state, names, host, end, lease: None, phase: Phase::Idle, table }
     }
 
     pub(crate) fn accepted(
         cookie: Cookie,
         accepted: Accepted<S>,
-        names: names::Handle<S::Protocol>,
         end: End,
         host: Host,
         table: Table,
     ) -> Self {
+        let names = S::names(&host).clone();
         let Accepted { state, call, lease } = accepted;
         let phase = match call {
             Call::Answered(circuit) => Phase::Connected(Carried::new(circuit)),

@@ -40,14 +40,8 @@ enum Event {
 }
 
 impl Socket {
-    pub(crate) fn new(
-        cookie: Cookie,
-        state: Datagram,
-        names: names::Handle<Ax25>,
-        end: End,
-        host: Host,
-        table: Table,
-    ) -> Self {
+    pub(crate) fn new(cookie: Cookie, state: Datagram, end: End, host: Host, table: Table) -> Self {
+        let names = host.ax25.clone();
         Self { cookie, state, names, host, end, held: None, table }
     }
 
