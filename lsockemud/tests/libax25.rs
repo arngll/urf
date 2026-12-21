@@ -12,7 +12,12 @@ fn ran(near: &support::Lsockemud, program: &str) -> Output {
         .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
         .output()
         .expect("the program starts");
-    assert!(output.status.success(), "{}", output.status);
+    assert!(
+        output.status.success(),
+        "{}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
     output
 }
 
@@ -50,6 +55,32 @@ fn libax25_loads_the_axports_ports_whose_interfaces_lsockemud_serves_up_from_pac
          uhf addr=(null)\n\
          gone addr=(null)\n\
          gone window=0\n"
+    );
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25_loads_the_nrports_port_whose_netrom_interface_lsockemud_serves_up_from_packetd() {
+    let near = support::Lsockemud::start();
+    let nrports = format!("{}gone KZ2X-8 GONE 236 No interface\n", support::NRPORTS);
+    std::fs::write(near.libax25.join("etc/ax25/nrports"), nrports).unwrap();
+
+    let output = ran(&near, "nrports");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "nr_config_load_ports=1\n\
+         netrom addr=KZ2X-2\n\
+         netrom dev=nr0\n\
+         netrom alias=KZNODE\n\
+         netrom paclen=236\n\
+         netrom desc=NET/ROM\n\
+         name(nr0)=netrom\n\
+         port(KZ2X-2)=netrom\n\
+         port(KZ2X-8)=(null)\n\
+         gone addr=(null)\n\
+         gone alias=(null)\n\
+         gone paclen=0\n"
     );
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
 }

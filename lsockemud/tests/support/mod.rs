@@ -34,10 +34,10 @@ interface "ax2" { ax25 { port "uhf"; id "KZ2X-5"; }; }
 "#;
 
 pub const AXPORTS: &str = "vhf KZ2X-1 1200 255 2 VHF\n\
-                       hf KZ2X-3 300 128 1 HF\n\
-                       uhf KZ2X-5 9600 255 7 UHF\n";
+                           hf KZ2X-3 300 128 1 HF\n\
+                           uhf KZ2X-5 9600 255 7 UHF\n";
 
-const NRPORTS: &str = "netrom KZ2X-2 KZNODE 236 NET/ROM\n";
+pub const NRPORTS: &str = "netrom KZ2X-2 KZNODE 236 NET/ROM\n";
 
 const ROSE_INTERFACE: &str = r#"interface "rose0" { rose { address "3100123456"; }; }
 "#;
