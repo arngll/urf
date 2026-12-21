@@ -2636,6 +2636,98 @@ fn a_switched_call_from_a_neighbor_with_long_data_packets_forwards_a_long_data_p
     assert_eq!(r.heard(), vec![switched(&long, lci(1))]);
 }
 
+const CALLER: &str = "2080123456";
+
+fn switching_with_a_route_to(
+    prefix: &str,
+    digits: u8,
+    workarounds: Workarounds,
+) -> (super::Rose, Neighbor, Neighbor) {
+    let (mut rose, l, r) = switching();
+    let mask = protocol::rose::route::Mask::new(digits).expect("a mask");
+    rose.routes.add(address(prefix), mask, l.via, workarounds);
+    (rose, l, r)
+}
+
+fn forwards_a_long_data_packet(
+    rose: &mut super::Rose,
+    (from, on_from): (&Neighbor, Lci),
+    (to, on_to): (&Neighbor, Lci),
+) {
+    let long = on(on_from, data_of(0, false, counted(700)));
+    from.sends(rose, &long);
+    assert_eq!(to.heard(), vec![switched(&long, on_to)]);
+    assert_eq!(from.heard(), vec![]);
+}
+
+fn is_reset_for_a_long_data_packet(
+    rose: &mut super::Rose,
+    (from, on_from): (&Neighbor, Lci),
+    (to, on_to): (&Neighbor, Lci),
+) {
+    from.sends(rose, &on(on_from, data_of(0, false, counted(700))));
+    let reset = |cause| PacketBody::ResetRequest { cause, diagnostic: 39 };
+    assert_eq!(from.heard(), vec![on(on_from, reset(ResetCause::LocalProcedure))]);
+    assert_eq!(to.heard(), vec![on(on_to, reset(ResetCause::RemoteProcedure))]);
+}
+
+#[test]
+fn a_switched_call_forwards_a_long_data_packet_only_from_a_caller_under_a_long_data_packets_route()
+{
+    let (mut rose, l, r) =
+        switching_with_a_route_to("2080000000", 4, Workarounds::LONG_DATA_PACKETS);
+    accepted_from_l_to_r(&mut rose, &l, &r);
+    forwards_a_long_data_packet(&mut rose, (&l, lci(7)), (&r, lci(1)));
+    is_reset_for_a_long_data_packet(&mut rose, (&r, lci(1)), (&l, lci(7)));
+}
+
+#[test]
+fn a_switched_call_forwards_a_long_data_packet_only_from_a_called_end_under_such_a_route() {
+    let (mut rose, l, r) = switching_with_a_route_to(THERE, 10, Workarounds::LONG_DATA_PACKETS);
+    accepted_from_l_to_r(&mut rose, &l, &r);
+    forwards_a_long_data_packet(&mut rose, (&r, lci(1)), (&l, lci(7)));
+    is_reset_for_a_long_data_packet(&mut rose, (&l, lci(7)), (&r, lci(1)));
+}
+
+#[test]
+fn a_switched_call_keeps_the_options_it_was_switched_with_when_its_routes_change() {
+    let (mut rose, l, r) =
+        switching_with_a_route_to("2080000000", 4, Workarounds::LONG_DATA_PACKETS);
+    accepted_from_l_to_r(&mut rose, &l, &r);
+    rose.routes = protocol::rose::route::Routes::default();
+    rose.routes.add(address(THERE), all_digits(), r.via, Workarounds::LONG_DATA_PACKETS);
+    forwards_a_long_data_packet(&mut rose, (&l, lci(7)), (&r, lci(1)));
+    is_reset_for_a_long_data_packet(&mut rose, (&r, lci(1)), (&l, lci(7)));
+}
+
+#[test]
+fn a_switched_call_sent_to_the_next_alternative_keeps_its_routes_options() {
+    let (mut rose, l, r, m) = switching_three();
+    rose.routes.add(address(THERE), all_digits(), r.via, Workarounds::LONG_DATA_PACKETS);
+    moved_from_r_to_m(&mut rose, &l, &r, &m);
+    forwards_a_long_data_packet(&mut rose, (&m, lci(1)), (&l, lci(7)));
+}
+
+#[test]
+fn a_switched_call_sent_to_the_next_alternative_leaves_the_first_neighbors_options_behind() {
+    let (mut rose, l, r) = switching_through_n0r_with(call_option(Workaround::LongDataPackets));
+    let m = Neighbor::linked(&mut rose, "N0M");
+    rose.routes.add(address(THERE), all_digits(), m.via, Workarounds::empty());
+    moved_from_r_to_m(&mut rose, &l, &r, &m);
+    is_reset_for_a_long_data_packet(&mut rose, (&m, lci(1)), (&l, lci(7)));
+}
+
+fn moved_from_r_to_m(rose: &mut super::Rose, l: &Neighbor, r: &Neighbor, m: &Neighbor) {
+    let call = call_request(lci(7), CALLER, "N7LEM");
+    l.sends(rose, &call);
+    assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
+    r.sends(rose, &on(lci(1), clear_request(Cause::NotObtainable)));
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
+    assert_eq!(m.heard(), vec![switched(&call, lci(1))]);
+    m.sends(rose, &on(lci(1), PacketBody::CallAccepted));
+    assert_eq!(l.heard(), vec![on(lci(7), PacketBody::CallAccepted)]);
+}
+
 #[derive(Debug, PartialEq)]
 struct AcceptedOverVhf {
     told: Vec<crate::session::Received>,
