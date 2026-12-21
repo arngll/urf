@@ -87,8 +87,8 @@ fn to_w1aw(src: &str) -> Endpoint {
     }
 }
 
-fn refused(calls: &Calls, caller: Caller) -> Refused {
-    match calls.permitted(&caller) {
+fn refused(calls: &Calls, caller: &Caller) -> Refused {
+    match calls.permitted(caller) {
         Err(refused) => refused,
         Ok(placing) => panic!("{} was permitted as {}", caller.id, placing.src()),
     }
@@ -106,15 +106,15 @@ async fn calls_permit_a_proved_caller_from_its_flipped_ssid_and_refuse_the_rest_
         id("KZ2X-8")
     );
     assert_eq!(
-        refused(&calls, caller("N7LEM-14", Protocol::Telnet, true)),
+        refused(&calls, &caller("N7LEM-14", Protocol::Telnet, true)),
         Refused::OwnCallsign(id("N7LEM-1"))
     );
     assert_eq!(
-        refused(&calls, caller("KZ2X", Protocol::Telnet, false)),
+        refused(&calls, &caller("KZ2X", Protocol::Telnet, false)),
         Refused::NotProved(id("KZ2X"))
     );
     assert_eq!(
-        refused(&Calls::new(None, own), caller("KZ2X-7", Protocol::Http, true)),
+        refused(&Calls::new(None, own), &caller("KZ2X-7", Protocol::Http, true)),
         Refused::NoPacketd
     );
 }

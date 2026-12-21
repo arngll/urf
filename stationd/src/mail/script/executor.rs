@@ -58,12 +58,19 @@ struct Run {
     index: usize,
     /// Whether the first Connect has been seen (L4 target).
     first_connect_seen: bool,
-    /// Whether SKIPCON is active.
-    skip_con: bool,
-    skip_prompt: bool,
-    need_lf: bool,
+    options: Options,
     /// Accumulated flags.
     flags: ScriptFlags,
+}
+
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct Options: u8 {
+        /// Whether SKIPCON is active.
+        const SKIP_CON = 1;
+        const SKIP_PROMPT = 1 << 1;
+        const NEED_LF = 1 << 2;
+    }
 }
 
 impl Script {
@@ -96,9 +103,7 @@ impl Script {
             commands: self.commands,
             index: 0,
             first_connect_seen: false,
-            skip_con: false,
-            skip_prompt: false,
-            need_lf: false,
+            options: Options::empty(),
             flags: ScriptFlags::default(),
         }
         .advance()
@@ -165,7 +170,7 @@ impl Run {
                     if self.first_connect_seen {
                         // Subsequent connect = send as raw text through session
                         sends.push(self.line(&format!("C {call}")));
-                        if self.skip_con {
+                        if self.options.contains(Options::SKIP_CON) {
                             // SKIPCON — don't wait for response
                             continue;
                         }
@@ -189,11 +194,11 @@ impl Run {
                 }
 
                 ScriptCommand::SkipCon => {
-                    self.skip_con = true;
+                    self.options.insert(Options::SKIP_CON);
                 }
 
                 ScriptCommand::SkipPrompt => {
-                    self.skip_prompt = true;
+                    self.options.insert(Options::SKIP_PROMPT);
                 }
 
                 ScriptCommand::TextForwarding => {
@@ -209,13 +214,13 @@ impl Run {
                 }
 
                 ScriptCommand::NeedLf => {
-                    self.need_lf = true;
+                    self.options.insert(Options::NEED_LF);
                 }
 
                 ScriptCommand::Raw { text } => {
                     if !text.is_empty() {
                         sends.push(self.line(&text));
-                        if self.skip_prompt {
+                        if self.options.contains(Options::SKIP_PROMPT) {
                             continue;
                         }
                         // Wait for response after sending raw text
@@ -230,7 +235,7 @@ impl Run {
     }
 
     fn line(&self, text: &str) -> Vec<u8> {
-        let ending = if self.need_lf { "\r\n" } else { "\r" };
+        let ending = if self.options.contains(Options::NEED_LF) { "\r\n" } else { "\r" };
         format!("{text}{ending}").into_bytes()
     }
 

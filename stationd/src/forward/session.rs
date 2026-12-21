@@ -151,18 +151,17 @@ async fn run_script_phase(
                     next
                 }
             }
-            Running::AwaitingLine(waiting) => match take_line(&mut line_buf) {
-                Some(line) => {
-                    log::debug!("Forward[{remote}]: script rx: {line}");
-                    let (sends, next) = waiting.line(&line);
-                    send_all(l4, sends).await?;
-                    next
-                }
-                None => {
+            Running::AwaitingLine(waiting) => {
+                let Some(line) = take_line(&mut line_buf) else {
                     script_heard(l4.recv().await, &mut line_buf)?;
-                    Running::AwaitingLine(waiting)
-                }
-            },
+                    running = Running::AwaitingLine(waiting);
+                    continue;
+                };
+                log::debug!("Forward[{remote}]: script rx: {line}");
+                let (sends, next) = waiting.line(&line);
+                send_all(l4, sends).await?;
+                next
+            }
         };
     }
 }

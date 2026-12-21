@@ -47,6 +47,18 @@ pub struct SftpSession {
     next_handle: u64,
 }
 
+impl From<files::NotServed> for StatusCode {
+    fn from(e: files::NotServed) -> Self {
+        match e {
+            files::NotServed::NoSuchFile | files::NotServed::NotADirectory => {
+                StatusCode::NoSuchFile
+            }
+            files::NotServed::NotYours => StatusCode::PermissionDenied,
+            files::NotServed::Store(_) => StatusCode::Failure,
+        }
+    }
+}
+
 impl SftpSession {
     /// Create a new SFTP session for the given authenticated user.
     pub fn new(
@@ -55,16 +67,6 @@ impl SftpSession {
         operator: station::Callsign,
     ) -> Self {
         Self { messages, node_id, operator, handles: HashMap::new(), next_handle: 0 }
-    }
-
-    fn refused(e: files::NotServed) -> StatusCode {
-        match e {
-            files::NotServed::NoSuchFile | files::NotServed::NotADirectory => {
-                StatusCode::NoSuchFile
-            }
-            files::NotServed::NotYours => StatusCode::PermissionDenied,
-            files::NotServed::Store(_) => StatusCode::Failure,
-        }
     }
 
     fn alloc_handle(&mut self) -> SftpHandle {
@@ -114,7 +116,7 @@ impl SftpSession {
 
     fn build_dir_entries(&self, path: &Path) -> Result<Vec<File>, StatusCode> {
         let listed =
-            files::list(&self.messages, path, Some(&self.operator)).map_err(Self::refused)?;
+            files::list(&self.messages, path, Some(&self.operator)).map_err(StatusCode::from)?;
         let here = [File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
         Ok(here
             .into_iter()
@@ -125,7 +127,7 @@ impl SftpSession {
     fn path_attrs(&self, path: &Path) -> Result<FileAttributes, StatusCode> {
         files::stat(&self.messages, path, Some(&self.operator))
             .map(Self::attrs)
-            .map_err(Self::refused)
+            .map_err(StatusCode::from)
     }
 }
 
@@ -250,7 +252,7 @@ impl russh_sftp::server::Handler for SftpSession {
             Some(&self.operator),
             &self.node_id,
         )
-        .map_err(Self::refused)?;
+        .map_err(StatusCode::from)?;
 
         let handle = self.alloc_handle();
         self.handles.insert(handle.clone(), OpenHandle::File { data });

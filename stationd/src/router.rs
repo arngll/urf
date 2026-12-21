@@ -221,7 +221,7 @@ impl Router {
         }
         let program = match self.answerer(service) {
             Answerer::Program(program) => program,
-            Answerer::TtyLink(port) => return Self::talk(port, arrival, terminal, circuit),
+            Answerer::TtyLink(port) => return Self::talk(port, &arrival, terminal, circuit),
         };
         let manager = self.manager.clone();
         tokio::spawn(async move { manager.run(program, arrival.caller, terminal, circuit).await });
@@ -230,7 +230,7 @@ impl Router {
 
     fn talk(
         port: crate::ttylink::Port,
-        arrival: Arrival,
+        arrival: &Arrival,
         terminal: urf::tty::Config,
         circuit: Circuit,
     ) -> Answered {

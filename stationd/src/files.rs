@@ -95,7 +95,7 @@ pub(crate) fn classify_path(path: &Path) -> VPath<'_> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     Dir,
     File { size: u64, created: jiff::Timestamp },

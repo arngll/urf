@@ -133,7 +133,7 @@ fn unavailable(which: Which) -> Status {
     Status::unavailable(format!("this station runs no {which:?} conference"))
 }
 
-fn malformed(e: urf::station::Error) -> Status {
+fn malformed(e: impl std::fmt::Display) -> Status {
     Status::invalid_argument(e.to_string())
 }
 

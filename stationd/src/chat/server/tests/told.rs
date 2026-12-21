@@ -2,8 +2,8 @@
 
 use super::*;
 
-fn dot() -> Option<netrom::Alias> {
-    Some(netrom::Alias::parse("RAZOR").unwrap())
+fn dot() -> netrom::Alias {
+    netrom::Alias::parse("RAZOR").unwrap()
 }
 
 #[test]
@@ -29,7 +29,7 @@ fn a_new_link_is_told_every_node_and_user_heard_on_the_others_and_they_of_it() {
         vec![
             line("*RTL"),
             framed(protocol::frame_node_link(&id("N7LEM"), &id("KB1XYZ"), None, "")),
-            framed(protocol::frame_node_link(&id("N7LEM"), &id("VK2DOT"), dot().as_ref(), "")),
+            framed(protocol::frame_node_link(&id("N7LEM"), &id("VK2DOT"), Some(&dot()), "")),
             framed(protocol::frame_join(&id("N7LEM"), &id("K1LOC"), "Loc", "")),
             framed(protocol::frame_topic(&id("N7LEM"), &id("K1LOC"), "General")),
             framed(protocol::frame_join(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT")),

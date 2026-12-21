@@ -55,7 +55,7 @@ fn hub() -> Hub {
 fn a_member_joins_speaks_and_leaves_and_each_is_published_to_the_topic_in_order() {
     let mut hub = hub();
     let w1aw = hub.seat(id("W1AW"));
-    let (_, members) = hub.join(w1aw, general(), named("Hiram"));
+    let (_, members) = hub.join(w1aw, &general(), named("Hiram"));
     hub.say(w1aw, general(), Kind::Line, "hello".into(), None);
     hub.leave(w1aw, &general());
     let hiram = here("W1AW", "Hiram");
@@ -79,7 +79,7 @@ fn a_line_is_from_the_seats_caller_and_one_from_a_seat_not_joined_is_refused() {
     let mut hub = hub();
     let w1aw = hub.seat(id("W1AW"));
     assert_eq!(hub.say(w1aw, general(), Kind::Line, "hello".into(), None), None);
-    hub.join(w1aw, general(), named("Hiram"));
+    hub.join(w1aw, &general(), named("Hiram"));
     hub.take_sent();
     let said = hub.say(w1aw, general(), Kind::Line, "hello".into(), None);
     assert_eq!(said, Some(down(2, line(&general(), here("W1AW", "Hiram"), "hello", None))));
@@ -90,8 +90,8 @@ fn a_private_line_goes_to_the_addressee_and_the_sender_and_is_not_kept() {
     let mut hub = hub();
     let w1aw = hub.seat(id("W1AW"));
     let kz2x = hub.seat(id("KZ2X"));
-    hub.join(w1aw, general(), named("Hiram"));
-    hub.join(kz2x, dx(), named("Dan"));
+    hub.join(w1aw, &general(), named("Hiram"));
+    hub.join(kz2x, &dx(), named("Dan"));
     hub.take_sent();
     hub.say(w1aw, general(), Kind::Line, "psst".into(), Some("kz2x".into()));
     let said = down(2, line(&general(), here("W1AW", "Hiram"), "psst", Some("kz2x")));
@@ -103,7 +103,7 @@ fn a_private_line_goes_to_the_addressee_and_the_sender_and_is_not_kept() {
 fn the_history_keeps_the_last_public_lines_up_to_its_bound() {
     let mut hub = hub();
     let w1aw = hub.seat(id("W1AW"));
-    hub.join(w1aw, general(), named("Hiram"));
+    hub.join(w1aw, &general(), named("Hiram"));
     for text in ["one", "two", "three"] {
         hub.say(w1aw, general(), Kind::Line, text.into(), None);
     }
@@ -121,9 +121,9 @@ fn the_history_keeps_the_last_public_lines_up_to_its_bound() {
 fn a_join_while_in_another_topic_is_a_move() {
     let mut hub = hub();
     let w1aw = hub.seat(id("W1AW"));
-    hub.join(w1aw, general(), named("Hiram"));
+    hub.join(w1aw, &general(), named("Hiram"));
     hub.take_sent();
-    let (here_now, _) = hub.join(w1aw, dx(), named("Hiram"));
+    let (here_now, _) = hub.join(w1aw, &dx(), named("Hiram"));
     let hiram = here("W1AW", "Hiram");
     let arrived = down(1, Event::Arrived { topic: dx(), member: hiram.clone() });
     assert!(matches!(here_now.as_slice(), [Here::Moved(moved)] if *moved == arrived));
@@ -141,7 +141,7 @@ fn a_join_to_another_conference_is_refused() {
     let mut hub = hub();
     let w1aw = hub.seat(id("W1AW"));
     let convers = Topic::Convers(urf::convers::protocol::Channel(0));
-    assert_eq!(hub.join(w1aw, convers, named("Hiram")).1, None);
+    assert_eq!(hub.join(w1aw, &convers, named("Hiram")).1, None);
     assert_eq!(hub.take_sent(), []);
 }
 
@@ -149,7 +149,7 @@ fn a_join_to_another_conference_is_refused() {
 fn a_remote_member_is_listed_with_those_here_and_its_lines_are_published() {
     let mut hub = hub();
     let w1aw = hub.seat(id("W1AW"));
-    hub.join(w1aw, general(), named("Hiram"));
+    hub.join(w1aw, &general(), named("Hiram"));
     hub.take_sent();
     let dan = Member {
         callsign: "KZ2X".into(),
@@ -171,8 +171,8 @@ fn the_topics_are_each_room_of_the_conference_with_its_members() {
     let mut hub = hub();
     let w1aw = hub.seat(id("W1AW"));
     let kz2x = hub.seat(id("KZ2X"));
-    hub.join(w1aw, general(), named("Hiram"));
-    hub.join(kz2x, dx(), named("Dan"));
+    hub.join(w1aw, &general(), named("Hiram"));
+    hub.join(kz2x, &dx(), named("Dan"));
     assert_eq!(
         hub.topics(),
         [(dx(), vec![here("KZ2X", "Dan")]), (general(), vec![here("W1AW", "Hiram")])]
@@ -183,7 +183,7 @@ fn the_topics_are_each_room_of_the_conference_with_its_members() {
 fn an_unseated_member_departs_every_topic() {
     let mut hub = hub();
     let w1aw = hub.seat(id("W1AW"));
-    hub.join(w1aw, general(), named("Hiram"));
+    hub.join(w1aw, &general(), named("Hiram"));
     hub.take_sent();
     hub.unseat(w1aw);
     let departed = Event::Departed { topic: general(), member: here("W1AW", "Hiram") };
@@ -195,9 +195,9 @@ fn an_unseated_member_departs_every_topic() {
 fn an_invitation_goes_to_the_station_invited() {
     let mut hub = hub();
     let w1aw = hub.seat(id("W1AW"));
-    hub.join(w1aw, general(), named("Hiram"));
+    hub.join(w1aw, &general(), named("Hiram"));
     hub.take_sent();
-    hub.invite(w1aw, "kz2x".into(), dx());
+    hub.invite(w1aw, "kz2x", &dx());
     let invited = Event::Invited { topic: dx(), from: here("W1AW", "Hiram"), to: "kz2x".into() };
     assert_eq!(hub.take_sent(), [to_station("KZ2X", down(1, invited))]);
 }

@@ -169,7 +169,7 @@ impl Handle {
 
 pub(crate) fn spawn(
     config: Config,
-    packet: Option<Arc<urf::packetd::Protocol>>,
+    packet: Option<&Arc<urf::packetd::Protocol>>,
     publisher: Publisher,
     clock: Clock,
     cancel: tokio_util::sync::CancellationToken,
@@ -191,7 +191,7 @@ pub(crate) fn spawn(
             link_id,
             dst,
             local,
-            packet: packet.clone(),
+            packet: packet.cloned(),
             cmd_tx: cmd_tx.clone(),
             cancel: cancel.clone(),
             relink: Arc::clone(&relink),
@@ -251,7 +251,7 @@ impl Chat {
     fn serve(&mut self, request: Request) {
         for here in self.hub.serve(request) {
             match here {
-                Here::Down(down) => self.heard(down),
+                Here::Down(down) => self.heard(&down),
                 Here::Moved(arrived) => self.moved(&arrived),
             }
         }
@@ -264,7 +264,7 @@ impl Chat {
         }
     }
 
-    fn heard(&mut self, down: Down) {
+    fn heard(&mut self, down: &Down) {
         let here = |member: &Member| {
             (member.node == Where::Here)
                 .then(|| station::Id::parse(&member.callsign).ok())

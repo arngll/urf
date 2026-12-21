@@ -11,11 +11,11 @@ pub(super) struct Forward {
     pub(super) handle: Handle,
 }
 
-fn gone(e: ForwardError) -> Status {
+fn gone(e: impl std::fmt::Display) -> Status {
     Status::unavailable(e.to_string())
 }
 
-fn malformed(e: urf::station::Error) -> Status {
+fn malformed(e: impl std::fmt::Display) -> Status {
     Status::invalid_argument(e.to_string())
 }
 

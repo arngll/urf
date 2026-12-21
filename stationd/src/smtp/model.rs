@@ -169,13 +169,11 @@ impl Model {
         if self.login.is_some() || self.transaction.is_some() {
             return vec![reply("503 Bad sequence of commands")];
         }
-        match initial {
-            Some(user) => self.user(&Op::Encoded(user)),
-            None => {
-                self.mode = Mode::AuthUser;
-                vec![reply("334 VXNlcm5hbWU6")]
-            }
-        }
+        let Some(user) = initial else {
+            self.mode = Mode::AuthUser;
+            return vec![reply("334 VXNlcm5hbWU6")];
+        };
+        self.user(&Op::Encoded(user))
     }
 
     fn mail(&mut self, user: &str) -> Vec<Response> {

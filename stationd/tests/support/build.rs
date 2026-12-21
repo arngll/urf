@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[derive(Clone, Copy)]
 pub enum Artifact<'a> {
     Bin(&'a str),
     Example(&'a str),

@@ -67,7 +67,7 @@ struct Air {
 }
 
 impl Air {
-    fn note(&self, what: String) {
+    fn note(&self, what: &str) {
         let at = self.started.get().map_or(0, |started| started.elapsed().as_millis());
         self.trace
             .lock()
@@ -169,7 +169,7 @@ impl Direction {
                     let _ = self.to.send(Received::Terminal(terminal));
                 }
                 None => {
-                    self.air.note(format!("{} {} hung up", self.call, self.name));
+                    self.air.note(&format!("{} {} hung up", self.call, self.name));
                     let _ = self.to.send(Received::Closed(Close::normal()));
                     self.closed.cancel();
                     return None;
@@ -191,12 +191,12 @@ impl Direction {
                 if self.failed.is_cancelled() {
                     return ControlFlow::Break(());
                 }
-                self.air.note(format!("{what} heard"));
+                self.air.note(&format!("{what} heard"));
                 let _ = self.to.send(Received::Data(data));
             }
             Fate::Reset => self.reset(&what),
             Fate::Lost => {
-                self.air.note(format!("{what} lost"));
+                self.air.note(&format!("{what} lost"));
                 let _ = self.to.send(Received::Lost(urf::types::circuit::Loss::Reassembly));
             }
             Fate::Failed => {
@@ -208,7 +208,7 @@ impl Direction {
     }
 
     fn reset(&self, what: &str) {
-        self.air.note(format!("{what} reset"));
+        self.air.note(&format!("{what} reset"));
         let reset = || {
             Received::Reset(urf::types::circuit::Reset {
                 reason: urf::types::circuit::ResetReason::Remote,
@@ -220,7 +220,7 @@ impl Direction {
     }
 
     fn fail(&self, what: &str) {
-        self.air.note(format!("{what} failed the link"));
+        self.air.note(&format!("{what} failed the link"));
         let failure = || {
             Received::Closed(urf::types::circuit::Close {
                 reason: urf::types::circuit::Reason::LinkFailure,
@@ -305,10 +305,10 @@ impl Line {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .random_ratio(1, 8);
         if refused {
-            self.air.note(format!("{call} {} to {dst} refused", self.me));
+            self.air.note(&format!("{call} {} to {dst} refused", self.me));
             return Err(ProtocolError::Failed(format!("{dst} did not answer")));
         }
-        self.air.note(format!("{call} {} to {dst} answered", self.me));
+        self.air.note(&format!("{call} {} to {dst} answered", self.me));
         let (near, far_end) = circuit_between(&self.air, call);
         let info = Info {
             remote: Address::Station(self.me),
@@ -653,7 +653,7 @@ async fn simulate(seed: u64) -> Result<Vec<String>, String> {
     let _ = b.line.far.set(a.router.clone());
     let started = tokio::time::Instant::now();
     let _ = air.started.set(started);
-    air.note(format!("seed {seed} forwarding {forwarding:?}"));
+    air.note(&format!("seed {seed} forwarding {forwarding:?}"));
 
     let (a_bids, b_bids) = tokio::join!(
         post(&a, &b.id, posts(seed, 0, "K1ABC")),

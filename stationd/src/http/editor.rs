@@ -42,6 +42,7 @@ fn editor_nav(node_id: &station::Id) -> Html {
 }
 
 /// What the last save or load has to say, if anything.
+#[derive(Clone, Copy)]
 pub(crate) enum Notice<'a> {
     Saved(&'a str),
     Failed(&'a str),

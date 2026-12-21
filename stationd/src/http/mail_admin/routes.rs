@@ -287,8 +287,7 @@ async fn handle_user_detail(
         is_expert: p.expert,
         last_connected: p.last_connected,
         last_listed: p.last_listed.0,
-        disabled: flags.contains(identity::Flags::DISABLED),
-        key_only: flags.contains(identity::Flags::KEY_ONLY),
+        flags,
         ssh_keys: state.auth.ssh_keys(&operator),
     };
     Ok(pages::page_user_detail(state.station.bbs_id(), &user))

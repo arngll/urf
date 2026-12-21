@@ -108,15 +108,15 @@ impl Hub {
     pub(crate) fn join(
         &mut self,
         client: ClientId,
-        topic: Topic,
+        topic: &Topic,
         attributes: Attributes,
     ) -> (Vec<Here>, Option<Vec<Member>>) {
         let Some(seat) = self.seats.get(&client) else { return (Vec::new(), None) };
         if topic.conference() != self.conference {
             return (Vec::new(), None);
         }
-        if seat.joined.contains_key(&topic) {
-            return (Vec::new(), Some(self.members(&topic)));
+        if seat.joined.contains_key(topic) {
+            return (Vec::new(), Some(self.members(topic)));
         }
         let before = seat.joined.keys().next().cloned();
         let left = before.and_then(|old| self.leave(client, &old));
@@ -126,7 +126,7 @@ impl Hub {
         self.rooms.entry(topic.clone()).or_default().local.insert(client);
         let arrived = self.here(Event::Arrived { topic: topic.clone(), member });
         self.publish(&arrived);
-        let members = Some(self.members(&topic));
+        let members = Some(self.members(topic));
         match left {
             Some(_) => (vec![Here::Moved(arrived)], members),
             None => (vec![Here::Down(arrived)], members),
@@ -203,21 +203,19 @@ impl Hub {
         Some(down)
     }
 
-    pub(crate) fn invite(&mut self, client: ClientId, to: String, topic: Topic) -> Option<Down> {
+    pub(crate) fn invite(&mut self, client: ClientId, to: &str, topic: &Topic) -> Option<Down> {
         let seat = self.seats.get(&client)?;
-        let from = seat
-            .joined
-            .get(&topic)
-            .or_else(|| seat.joined.values().next())
-            .cloned()
-            .unwrap_or_else(|| Member {
-                callsign: seat.caller.to_string(),
-                node: Node::Here,
-                attributes: Attributes::default(),
-            });
-        let down = self.here(Event::Invited { topic: topic.clone(), from, to: to.clone() });
-        self.send_to(&to, &down);
-        self.forget_if_empty(&topic);
+        let from =
+            seat.joined.get(topic).or_else(|| seat.joined.values().next()).cloned().unwrap_or_else(
+                || Member {
+                    callsign: seat.caller.to_string(),
+                    node: Node::Here,
+                    attributes: Attributes::default(),
+                },
+            );
+        let down = self.here(Event::Invited { topic: topic.clone(), from, to: to.to_owned() });
+        self.send_to(to, &down);
+        self.forget_if_empty(topic);
         Some(down)
     }
 
@@ -406,7 +404,7 @@ impl Hub {
             }
             Request::Unseat { client } => self.unseat(client),
             Request::Join { client, topic, attributes, reply } => {
-                let (here, members) = self.join(client, topic, attributes);
+                let (here, members) = self.join(client, &topic, attributes);
                 let _ = reply.send(members);
                 here
             }
@@ -418,7 +416,7 @@ impl Hub {
                 one(self.change(client, &topic, |member| member.attributes = attributes))
             }
             Request::Rename { client, name } => self.rename(client, &name),
-            Request::Invite { client, to, topic } => one(self.invite(client, to, topic)),
+            Request::Invite { client, to, topic } => one(self.invite(client, &to, &topic)),
             Request::SetTopic { client, topic, text } => one(self.set_topic(client, topic, text)),
             Request::Members { topic, reply } => {
                 let _ = reply.send(self.members(&topic));

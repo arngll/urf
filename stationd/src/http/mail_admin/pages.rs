@@ -9,6 +9,7 @@
 use urf::types::wp;
 
 use std::time::Duration;
+use urf::identity;
 use urf::types::station;
 
 use maud::{Html, html};
@@ -286,8 +287,7 @@ pub(crate) struct UserDetail {
     pub is_expert: bool,
     pub last_connected: Option<jiff::Timestamp>,
     pub last_listed: u32,
-    pub disabled: bool,
-    pub key_only: bool,
+    pub flags: identity::Flags,
     pub ssh_keys: String,
 }
 
@@ -310,8 +310,8 @@ pub(crate) fn page_user_detail(bbs_id: &station::Id, user: &UserDetail) -> Html 
                 h3 { "Settings" }
                 div.field { label { "Sysop:" } input type="checkbox" name="sysop" value="1" checked[user.is_sysop]; }
                 div.field { label { "Expert:" } input type="checkbox" name="expert" value="1" checked[user.is_expert]; }
-                div.field { label { "Disabled:" } input type="checkbox" name="disabled" value="1" checked[user.disabled]; }
-                div.field { label { "Key only:" } input type="checkbox" name="key_only" value="1" checked[user.key_only]; }
+                div.field { label { "Disabled:" } input type="checkbox" name="disabled" value="1" checked[user.flags.contains(identity::Flags::DISABLED)]; }
+                div.field { label { "Key only:" } input type="checkbox" name="key_only" value="1" checked[user.flags.contains(identity::Flags::KEY_ONLY)]; }
             }
             div.section {
                 h3 { "SSH keys" }
@@ -649,8 +649,7 @@ mod tests {
             is_expert: false,
             last_connected: None,
             last_listed: 100,
-            disabled: false,
-            key_only: true,
+            flags: identity::Flags::KEY_ONLY,
             ssh_keys: "ssh-ed25519 AAAAC3 n7lem".into(),
         };
         let html = page_user_detail(&test_call(), &user).into_string();

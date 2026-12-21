@@ -113,16 +113,14 @@ async fn converse(
     let mut calling = BTreeSet::new();
     loop {
         let answers = tokio::select! {
-            text = requests.recv() => match text {
-                Some(text) => {
-                    let asked = Asked { conn: &mut conn, events: &mut events, calling: &mut calling };
-                    process_ws_message(&text, asked, &calls, &caller, &reports).await
-                }
-                None => {
+            text = requests.recv() => {
+                let Some(text) = text else {
                     conn.disconnect_all();
                     return;
-                }
-            },
+                };
+                let asked = Asked { conn: &mut conn, events: &mut events, calling: &mut calling };
+                process_ws_message(&text, asked, &calls, &caller, &reports).await
+            }
             Some(call) = placed.recv() => {
                 calling.remove(&(call.local, call.remote));
                 opened(call, &mut conn, &mut events)

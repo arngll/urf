@@ -190,13 +190,14 @@ impl Model {
                 }
             },
             Fixed::Date => vec![reply("111 20231114221320")],
-            Fixed::Post => match &self.login {
-                None => vec![reply("480 Authentication required")],
-                Some(_) => {
+            Fixed::Post => {
+                if self.login.is_none() {
+                    vec![reply("480 Authentication required")]
+                } else {
                     self.post = Some(Vec::new());
                     vec![reply("340 Send article to be posted")]
                 }
-            },
+            }
             Fixed::Quit => vec![reply("205 Goodbye"), Response::Close],
             Fixed::Dot | Fixed::Unknown => vec![reply("500 Unknown command")],
         }

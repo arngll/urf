@@ -87,13 +87,13 @@ fn own_callsigns(
 
 fn components(
     sc: &urf::config::Config,
-    packetd: Option<Arc<urf::packetd::Protocol>>,
+    packetd: Option<&Arc<urf::packetd::Protocol>>,
     publisher: &hub::Publisher,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> router::Components {
     let clock = urf::types::time::Clock::system();
     let chat = chat::Config::from_station_config(sc).map(|config| {
-        chat::spawn(config, packetd.clone(), publisher.clone(), clock.clone(), cancel.child_token())
+        chat::spawn(config, packetd, publisher.clone(), clock.clone(), cancel.child_token())
     });
     let convers = sc.services.as_ref().and_then(|s| s.convers.as_ref()).map(|config| {
         convers::spawn(
@@ -166,7 +166,7 @@ async fn main() -> anyhow::Result<()> {
         "ipc://{}",
         sc.storage.data_dir.join(CONFERENCES).display()
     ))?;
-    let components = components(sc, packetd.clone(), &publisher, &cancel);
+    let components = components(sc, packetd.as_ref(), &publisher, &cancel);
     let conferencing = session::Conferencing {
         chat: components.chat.clone(),
         convers: components.convers.as_ref().map(|convers| convers.service().clone()),

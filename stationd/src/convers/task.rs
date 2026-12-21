@@ -109,7 +109,7 @@ impl Handle {
 pub(crate) fn spawn(
     config: &ConversConfig,
     local: &station::Id,
-    packet: Option<Arc<urf::packetd::Protocol>>,
+    packet: Option<&Arc<urf::packetd::Protocol>>,
     publisher: Publisher,
     clock: Clock,
     cancel: tokio_util::sync::CancellationToken,
@@ -126,7 +126,7 @@ pub(crate) fn spawn(
             *dst,
             *local,
             cmd_tx.clone(),
-            packet.clone(),
+            packet.cloned(),
             Relink::new(clock.clone()),
             cancel.clone(),
         ));
@@ -217,7 +217,7 @@ impl Convers {
         let mut said = Vec::new();
         for here in self.hub.serve(request) {
             said.extend(match here {
-                Here::Down(down) => self.heard(down).0,
+                Here::Down(down) => self.heard(&down).0,
                 Here::Moved(arrived) => self.moved(&arrived),
             });
         }
@@ -233,7 +233,7 @@ impl Convers {
         }
     }
 
-    fn heard(&mut self, down: Down) -> (Vec<Say>, Option<Id>) {
+    fn heard(&mut self, down: &Down) -> (Vec<Say>, Option<Id>) {
         let here = |member: &Member| (member.node == Where::Here).then(|| member.callsign.clone());
         let said = match &down.event {
             Event::Arrived { topic: Topic::Convers(to), member } => match here(member) {

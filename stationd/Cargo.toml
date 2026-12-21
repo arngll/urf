@@ -81,5 +81,5 @@ testkit = { workspace = true }
 
 
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(stationd_loom)", "cfg(tokio_unstable)"] }
+[lints]
+workspace = true
