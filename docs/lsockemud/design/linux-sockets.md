@@ -1213,9 +1213,15 @@ family, and is the same code for each.
 ## Where lsockemud departs from the kernel
 
 * Once the far end has disconnected, a receive first reads whatever
-  had arrived before, and only then is `ENOTCONN`; the kernel's
-  `recvmsg` returned `ENOTCONN` at once, and what was waiting was never
-  read.  An empty packet that arrived just before the disconnect reads
+  had arrived before, and only then is `ENOTCONN`; a kernel `recvmsg`
+  that began after the circuit ended returned `ENOTCONN` at once, and
+  what was waiting was never read.  A receive already waiting when a
+  circuit failed is `ENOTCONN` as well, where the kernel woke it with
+  the failure's error once: `ETIMEDOUT` when the far end stopped
+  answering, `ECONNRESET` when it answered DM or reset the circuit,
+  `ENETUNREACH` when the link went down, `ENETRESET` when
+  `SIOCAX25CTLCON` killed it.  librax25 cannot tell such a receive from
+  one that began after the circuit ended.  An empty packet that arrived just before the disconnect reads
   as `ENOTCONN`, and a receive of no octets as 0, where the kernel's was
   `ENOTCONN`.  A program that does not link librax25 reads end of file
   instead, and so does a stdio stream over the socket in one that does,
