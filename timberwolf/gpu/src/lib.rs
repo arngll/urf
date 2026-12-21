@@ -134,7 +134,7 @@ impl GpuCorrelator {
 
         let samples_buf = create_f32_buffer(&self.device, "samples", samples);
 
-        let output_size = (num_output as u64) * 4;
+        let output_size = u64::from(num_output) * 4;
         let output_buf = zeroed_buffer(
             &self.device,
             "output",

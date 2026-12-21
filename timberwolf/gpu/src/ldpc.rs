@@ -169,11 +169,11 @@ impl GpuLdpcDecoder {
         let beliefs = crate::zeroed_buffer(
             &self.device,
             "beliefs",
-            (self.num_vars as u64) * 4,
+            u64::from(self.num_vars) * 4,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         );
 
-        let num_words = self.num_vars.div_ceil(32) as u64;
+        let num_words = u64::from(self.num_vars.div_ceil(32));
         let decoded = crate::zeroed_buffer(
             &self.device,
             "decoded",
@@ -222,7 +222,7 @@ impl GpuLdpcDecoder {
     }
 
     fn message_buffers(&self, channel_llr: &[f32]) -> (wgpu::Buffer, wgpu::Buffer) {
-        let edge_size = (self.num_edges as u64) * 4;
+        let edge_size = u64::from(self.num_edges) * 4;
         let c2v_buf =
             crate::zeroed_buffer(&self.device, "c2v", edge_size, wgpu::BufferUsages::STORAGE);
         let v2c_buf = crate::init_buffer(

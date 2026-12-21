@@ -100,7 +100,7 @@ impl GpuViterbi {
             wgpu::BufferUsages::STORAGE,
         );
 
-        let survivor_size = (num_steps as u64) * (NUM_STATES as u64) * 4;
+        let survivor_size = u64::from(num_steps) * u64::from(NUM_STATES) * 4;
         let survivor_buf = crate::zeroed_buffer(
             &self.device,
             "viterbi_survivors",
@@ -108,7 +108,7 @@ impl GpuViterbi {
             wgpu::BufferUsages::STORAGE,
         );
 
-        let num_words = num_steps.div_ceil(32) as u64;
+        let num_words = u64::from(num_steps.div_ceil(32));
         let decoded_size = num_words * 4;
         let decoded_buf = crate::zeroed_buffer(
             &self.device,

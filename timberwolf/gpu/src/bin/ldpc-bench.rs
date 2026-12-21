@@ -61,18 +61,15 @@ fn main() {
 
         // GPU BP decode.
         let h = ParityCheckMatrix::from_code(code);
-        let gpu = match twgpu::ldpc::GpuLdpcDecoder::new(&h) {
-            Some(g) => g,
-            None => {
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "code": name,
-                        "error": "no GPU available"
-                    })
-                );
-                continue;
-            }
+        let Some(gpu) = twgpu::ldpc::GpuLdpcDecoder::new(&h) else {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "code": name,
+                    "error": "no GPU available"
+                })
+            );
+            continue;
         };
 
         // Warm up.

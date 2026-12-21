@@ -25,24 +25,21 @@ fn main() {
             cpu_decoded = dec.decode(&llrs);
         }
         let cpu_elapsed = cpu_start.elapsed();
-        let cpu_us = cpu_elapsed.as_micros() as f64 / iterations as f64;
+        let cpu_us = cpu_elapsed.as_micros() as f64 / f64::from(iterations);
 
         // Verify CPU.
         let cpu_ok = cpu_decoded.len() >= data.len() && cpu_decoded[..data.len()] == data[..];
 
         // GPU decode.
-        let gpu = match twgpu::viterbi::GpuViterbi::new() {
-            Some(g) => g,
-            None => {
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "frame_bits": frame_bits,
-                        "error": "no GPU available"
-                    })
-                );
-                continue;
-            }
+        let Some(gpu) = twgpu::viterbi::GpuViterbi::new() else {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "frame_bits": frame_bits,
+                    "error": "no GPU available"
+                })
+            );
+            continue;
         };
 
         // Warm up GPU pipeline.
@@ -54,7 +51,7 @@ fn main() {
             gpu_decoded = gpu.decode(&llrs);
         }
         let gpu_elapsed = gpu_start.elapsed();
-        let gpu_us = gpu_elapsed.as_micros() as f64 / iterations as f64;
+        let gpu_us = gpu_elapsed.as_micros() as f64 / f64::from(iterations);
 
         // Verify GPU.
         let gpu_ok = gpu_decoded.len() >= data.len() && gpu_decoded[..data.len()] == data[..];
