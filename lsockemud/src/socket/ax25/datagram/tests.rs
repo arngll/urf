@@ -12,6 +12,7 @@ use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 use super::*;
 use crate::config;
 use crate::names::Take;
+use crate::pair::Cookie;
 use crate::socket::ax25::{Hold, On, Port};
 use crate::testing::{interfaces, sockaddr_ax25};
 
@@ -516,4 +517,45 @@ fn the_address_beside_a_datagram_is_its_header_as_heard() {
         sockaddr_ax25(N0CALL_HEARD, 2, &[KZ2X_1_REPEATED, G4KLX_REPEATED_LAST]).try_into().unwrap();
     let expected = Delivery { datagram: Bytes::from_static(b"\xf0hi"), address };
     assert_eq!(socket.delivered(&through_two, &interfaces()), Some(expected));
+}
+
+fn sixteen(call: [u8; 7]) -> Vec<u8> {
+    [&[0x03, 0x00][..], &call, &[0, 0, 0, 0, 0, 0, 0]].concat()
+}
+
+#[test]
+fn siocax25getuid_asks_for_the_uid_of_the_address_and_the_other_uid_ioctls_are_eperm() {
+    for mut socket in [dgram(), connected(raw(0xf0))] {
+        let getuid = Call::Ioctl { request: 0x89e0, argument: sixteen(N0CALL) };
+        assert_eq!(decide(&mut socket, getuid), Decision::Uid(id("N0CALL")));
+        for request in [0x89e1, 0x89e2, 0x89e3] {
+            let changing = Call::Ioctl { request, argument: sixteen(N0CALL) };
+            assert_eq!(decide(&mut socket, changing), refused(Errno::PERM), "{request:#x}");
+        }
+    }
+}
+
+#[test]
+fn an_unbound_datagram_socket_has_no_line() {
+    assert_eq!(dgram().line(Cookie::new(7)), None);
+}
+
+#[test]
+fn a_bound_datagram_or_raw_socket_has_its_address_and_its_peer_once_connected_in_the_state_disconnected()
+ {
+    let on_port = "0000000000000007 ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
+    assert_eq!(on_vhf(dgram()).line(Cookie::new(7)).as_deref(), Some(on_port));
+    let peer = "0000000000000007 ax0 KZ2X-7 N0CALL-0,G4KLX-0 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
+    assert_eq!(connected(raw(0xf0)).line(Cookie::new(7)).as_deref(), Some(peer));
+    let every = "0000000000000007 ??? KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
+    assert_eq!(bound(dgram(), On::EveryPort).line(Cookie::new(7)).as_deref(), Some(every));
+}
+
+#[test]
+fn a_datagram_socket_line_has_the_options_set_on_it() {
+    let mut socket = on_vhf(dgram());
+    assert_eq!(decide(&mut socket, setsockopt(AX25_WINDOW, 5)), done(&[]));
+    assert_eq!(decide(&mut socket, setsockopt(2, 7)), done(&[]));
+    let expected = "0000000000000007 ax0 KZ2X-7 * 0 0 0 0 0 7 0 3 0 300 0 0 0 10 3 5 256 0 0 0\n";
+    assert_eq!(socket.line(Cookie::new(7)).as_deref(), Some(expected));
 }

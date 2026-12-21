@@ -10,6 +10,7 @@ mod lsockemud;
 mod monitor;
 mod netrom;
 mod port_loader;
+mod proc;
 mod program;
 mod script;
 mod socket;

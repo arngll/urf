@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use rustix::process::Uid;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Quality, Word};
 use urf::types::station::testing::id;
@@ -10,6 +11,9 @@ use urf::wire::netrom::NeighborSettings;
 use urf::wire::station::Neighbor;
 
 use super::*;
+use crate::config::User;
+use crate::linux::ax25::{DataLink, Info};
+use crate::linux::netrom::CircuitState;
 
 const NODES: &str = "callsign  mnemonic w n qual obs neigh qual obs neigh qual obs neigh\n";
 const NEIGHBORS: &str = "addr  callsign  dev  qual lock count failed digipeaters\n";
@@ -80,15 +84,40 @@ fn device(port: &port::Name) -> Option<&'static str> {
 }
 
 #[test]
-fn the_three_files_are_read_from_their_paths_and_no_other() {
+fn the_files_served_are_read_from_their_paths_and_no_other() {
     assert_eq!(File::read(b"/proc/net/dev"), Some(File::Dev));
+    assert_eq!(File::read(b"/proc/net/ax25"), Some(File::Ax25));
+    assert_eq!(File::read(b"/proc/net/ax25_route"), Some(File::Ax25Routes));
+    assert_eq!(File::read(b"/proc/net/ax25_calls"), Some(File::Ax25Calls));
+    assert_eq!(File::read(b"/proc/net/nr"), Some(File::Netrom));
     assert_eq!(File::read(b"/proc/net/nr_nodes"), Some(File::NetromNodes));
     assert_eq!(File::read(b"/proc/net/nr_neigh"), Some(File::NetromNeighbors));
-    for path in
-        [&b"/proc/net/rose_nodes"[..], b"/proc/net/dev2", b"proc/net/dev", b"/etc/passwd", b""]
-    {
+    for path in [
+        &b"/proc/net/rose_nodes"[..],
+        b"/proc/net/rose",
+        b"/proc/net/dev2",
+        b"/proc/net/ax25_routes",
+        b"proc/net/dev",
+        b"/etc/passwd",
+        b"",
+    ] {
         assert_eq!(File::read(path), None, "{path:?}");
     }
+}
+
+#[test]
+fn each_file_is_named_as_the_kernel_named_it() {
+    let files = [
+        File::Dev,
+        File::Ax25,
+        File::Ax25Routes,
+        File::Ax25Calls,
+        File::Netrom,
+        File::NetromNodes,
+        File::NetromNeighbors,
+    ];
+    let names = files.map(File::name);
+    assert_eq!(names, ["dev", "ax25", "ax25_route", "ax25_calls", "nr", "nr_nodes", "nr_neigh"]);
 }
 
 #[test]
@@ -140,4 +169,160 @@ fn a_neighbor_keeps_the_number_it_was_first_given_in_either_file_and_a_new_one_t
     listed.push(heard("VK2DOT", "vhf", &[], Some(10)));
     assert_eq!(neighbors.neighbors(&listed, &routes(), device), expected);
     assert_eq!(neighbors.nodes(&routes()), nodes);
+}
+
+const NETROM_SOCKETS: &str = "user_addr dest_node src_node  dev    my  your  st  vs  vr  va    t1     t2     t4      idle   n2  wnd Snd-Q Rcv-Q inode\n";
+
+fn info(data_link: DataLink) -> Info {
+    Info { n2: 10, t1: 10, t2: 3, t3: 300, idle: 0, data_link, snd_q: 0, paclen: 256, window: 2 }
+}
+
+fn listening_on_ax0() -> Ax25Socket<'static> {
+    Ax25Socket {
+        magic: 0x2a,
+        device: Some("ax0"),
+        source: id("KZ2X-7"),
+        destination: None,
+        via: &[],
+        info: info(DataLink::Disconnected),
+        round_trip: 5,
+    }
+}
+
+#[test]
+fn an_ax25_socket_not_connected_is_its_cookie_interface_and_address_with_no_destination() {
+    let expected = "000000000000002a ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
+    assert_eq!(listening_on_ax0().line(), expected);
+}
+
+#[test]
+fn a_connected_ax25_socket_names_its_destination_and_digipeaters_and_its_circuits_figures() {
+    let via = [id("G4KLX"), id("RELAY-3")];
+    let socket = Ax25Socket {
+        magic: 0x1f_0000_0001,
+        device: Some("ax1"),
+        source: id("KZ2X-8"),
+        destination: Some(id("N0CALL")),
+        via: &via,
+        info: Info {
+            n2: 4,
+            t1: 20,
+            t2: 2,
+            t3: 180,
+            idle: 5,
+            data_link: DataLink::Connected,
+            snd_q: 512,
+            paclen: 128,
+            window: 7,
+        },
+        round_trip: 3,
+    };
+    let expected = "0000001f00000001 ax1 KZ2X-8 N0CALL-0,G4KLX-0,RELAY-3 3 0 0 0 0 20 0 2 0 180 0 5 0 4 3 7 128 512 0 0\n";
+    assert_eq!(socket.line(), expected);
+}
+
+#[test]
+fn an_ax25_socket_bound_on_every_port_has_no_interface() {
+    let socket = Ax25Socket {
+        magic: 3,
+        device: None,
+        source: id("KZ2X-9"),
+        info: info(DataLink::AwaitingConnection),
+        ..listening_on_ax0()
+    };
+    let expected = "0000000000000003 ??? KZ2X-9 * 1 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
+    assert_eq!(socket.line(), expected);
+}
+
+fn bound_to_nr0() -> NetromSocket<'static> {
+    NetromSocket {
+        user: id("KZ2X-3"),
+        destination: None,
+        source: id("KZ2X-2"),
+        device: Some("nr0"),
+        state: CircuitState::Disconnected,
+        t1: 120,
+        t2: 5,
+        t4: 180,
+        idle: 0,
+        n2: 3,
+        window: 4,
+        snd_q: 0,
+    }
+}
+
+#[test]
+fn nr_with_no_sockets_is_its_header_alone() {
+    assert_eq!(netrom_sockets(&[]), NETROM_SOCKETS);
+}
+
+#[test]
+fn nr_has_its_header_then_a_line_for_each_netrom_socket_with_its_user_destination_node_and_timers()
+{
+    let connected = NetromSocket {
+        user: id("G4KLX"),
+        destination: Some(id("N0CALL")),
+        state: CircuitState::Connected,
+        t1: 30,
+        t2: 3,
+        t4: 60,
+        idle: 10,
+        n2: 5,
+        window: 7,
+        snd_q: 1024,
+        ..bound_to_nr0()
+    };
+    let connecting = NetromSocket {
+        user: id("KZ2X-2"),
+        destination: Some(id("KZ2Y")),
+        source: id("KZ2X-9"),
+        device: None,
+        state: CircuitState::AwaitingConnection,
+        ..bound_to_nr0()
+    };
+    let lines = [bound_to_nr0().line(), connected.line(), connecting.line()];
+    let expected = [
+        NETROM_SOCKETS,
+        "KZ2X-3    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n",
+        "G4KLX-0   N0CALL-0  KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/030  0/03   0/060   0/010  0/05   7  1024     0 0\n",
+        "KZ2X-2    KZ2Y-0    KZ2X-9    ???  00/00 00/00  1   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n",
+    ]
+    .concat();
+    assert_eq!(netrom_sockets(&lines), expected);
+}
+
+#[test]
+fn ax25_route_with_no_neighbors_is_its_header_alone() {
+    assert_eq!(ax25_routes(&[], device), "callsign  dev  mode digipeaters\n");
+}
+
+#[test]
+fn ax25_route_has_a_line_for_each_neighbor_with_its_interface_no_ip_mode_and_its_digipeaters() {
+    let expected = concat!(
+        "callsign  dev  mode digipeaters\n",
+        "KZ2Y-0    ax0     *\n",
+        "N0CALL-0  ???     * RELAY-0\n",
+        "W1AW-0    ax0     *\n",
+        "VK2DOT-0  ???     * RELAY-0 G4KLX-15\n",
+    );
+    let mut listed = neighbors_heard();
+    listed.push(heard("VK2DOT", "hf", &["RELAY", "G4KLX-15"], None));
+    assert_eq!(ax25_routes(&listed, device), expected);
+}
+
+#[test]
+fn ax25_calls_is_the_policy_of_the_kernels_default_then_each_association_as_configured() {
+    let users = [
+        User { uid: Uid::from_raw(4000), id: id("KZ2X") },
+        User { uid: Uid::from_raw(17), id: id("KZ2X-3") },
+        User { uid: Uid::from_raw(1_234_567), id: id("G4KLX-15") },
+    ];
+    let expected =
+        concat!("Policy: 0\n", "  4000 KZ2X-0\n", "    17 KZ2X-3\n", "1234567 G4KLX-15\n");
+    assert_eq!(ax25_calls(&users), expected);
+}
+
+#[test]
+fn ax25_calls_with_no_associations_is_the_policy_alone() {
+    assert_eq!(ax25_calls(&[]), "Policy: 0\n");
 }

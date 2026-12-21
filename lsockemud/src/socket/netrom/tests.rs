@@ -11,14 +11,15 @@ use urf::types::netrom::routing::Quality;
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::NeighborLinked;
-use urf::wire::calls::{Bind, Cause};
+use urf::wire::calls::{Bind, Cause, CircuitStatus, Figures};
 use urf::wire::link::{Link as Medium, Medium as Wire};
 use urf::wire::netrom::{self as wire, Address, Advertisement, Called, Caller, Dial, Setting};
-use urf::wire::{Bounded, Local, Settings};
+use urf::wire::{Bounded, Local, Settings, State as CircuitState};
 
 use super::*;
 use crate::config::Config;
 use crate::names::Protocol as _;
+use crate::pair::Cookie;
 use crate::socket::State as _;
 use crate::testing::{interfaces, sockaddr_netrom as full};
 
@@ -664,4 +665,89 @@ fn a_name_is_bound_at_packetd_as_a_station_advertising_its_alias_at_quality_255(
 fn a_name_is_shown_with_its_alias() {
     assert_eq!(node().to_string(), "KZ2X-2 advertising KZNODE");
     assert_eq!(user("N0CALL-7").to_string(), "N0CALL-7");
+}
+
+fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Netrom>>) -> Option<String> {
+    socket.line(Cookie::new(0x2a), status, &interfaces())
+}
+
+fn circuit_status() -> CircuitStatus<Netrom> {
+    let established = wire::Established {
+        remote: Address { node: id("G4KLX"), user: id("G4KLX") },
+        local: Address { node: id("KZ2X"), user: id("KZ2X-2") },
+        window: 7,
+        largest_packet: 236,
+        through: caller().through,
+    };
+    CircuitStatus {
+        number: 3,
+        circuit: None,
+        inbound: false,
+        attached: true,
+        state: CircuitState::Connected,
+        since: Default::default(),
+        established,
+        figures: Figures { unsent: 100, ..Figures::default() },
+    }
+}
+
+#[test]
+fn a_netrom_socket_not_bound_has_no_line_even_listening() {
+    let mut listening_unbound = Seqpacket::new();
+    assert_eq!(decide(&mut listening_unbound, listen(5)), done(&[]));
+    for socket in [Seqpacket::new(), listening_unbound] {
+        assert_eq!(line_of(&socket, None), None);
+    }
+}
+
+#[test]
+fn a_bound_netrom_socket_has_its_user_and_interface_with_no_destination_in_the_state_disconnected()
+{
+    let expected = "KZ2X-2    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n";
+    assert_eq!(line_of(&bound(), None).as_deref(), Some(expected));
+    let mut listener = bound();
+    listening(&mut listener, 5);
+    assert_eq!(line_of(&listener, None).as_deref(), Some(expected));
+    let mut associated = Seqpacket::new();
+    let bind = bind(short(KZ2X_2));
+    let decided = decide_for(&mut associated, bind, Some(id("KZ2X-3")), Privilege::Unprivileged);
+    assert_eq!(decided, done(&[]));
+    let expected = "KZ2X-3    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n";
+    assert_eq!(line_of(&associated, None).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_netrom_socket_placing_a_call_has_the_node_called_and_its_options_awaiting_connection() {
+    let mut socket = bound();
+    for (name, value) in [(NETROM_T1, 30), (NETROM_N2, 5)] {
+        assert_eq!(decide(&mut socket, setsockopt(name, value)), done(&[]));
+    }
+    decide(&mut socket, connect_nonblocking(short(G4KLX)));
+    let expected = "KZ2X-2    G4KLX-0   KZ2X-2    nr0  00/00 00/00  1   0   0   0   0/030  0/05   0/180   0/000  0/05   4     0     0 0\n";
+    assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_connected_netrom_socket_has_its_circuits_window_and_unsent_from_its_status_or_else_the_default()
+ {
+    let socket = connected();
+    let expected = "KZ2X-2    G4KLX-0   KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  0/05   0/180   0/000  0/03   7   100     0 0\n";
+    assert_eq!(line_of(&socket, Some(&circuit_status())).as_deref(), Some(expected));
+    let expected = "KZ2X-2    G4KLX-0   KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n";
+    assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_netrom_socket_made_for_a_call_has_the_callers_user_and_node_and_the_listeners_options() {
+    let mut listener = bound();
+    for (name, value) in [(NETROM_T1, 45), (NETROM_T2, 2), (NETROM_N2, 7), (NETROM_T4, 90)] {
+        assert_eq!(decide(&mut listener, setsockopt(name, value)), done(&[]));
+    }
+    assert_eq!(decide(&mut listener, setsockopt(NETROM_IDLE, 15)), done(&[]));
+    let expected = "KZ2X-2    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/045  0/02   0/090   0/015  0/07   4     0     0 0\n";
+    assert_eq!(line_of(&listener, None).as_deref(), Some(expected));
+    listening(&mut listener, 5);
+    let Answer { socket, .. } = answered(&listener, 0);
+    let expected = "N0CALL-7  G4KLX-0   KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/045  0/02   0/090   0/015  0/07   4     0     0 0\n";
+    assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
 }

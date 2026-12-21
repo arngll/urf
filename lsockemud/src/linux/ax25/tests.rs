@@ -775,4 +775,52 @@ proptest! {
     fn any_request_number_is_one_of_the_two_forms_or_einval(request in any::<u64>()) {
         prop_assert_eq!(InfoForm::read(request).is_ok(), [0x89ed, 0x89e9].contains(&request));
     }
+
+    #[test]
+    fn any_request_and_argument_are_an_ioctl_of_ours_or_einval(
+        request in prop_oneof![any::<u64>(), 0x89e0_u64..0x89f0],
+        argument in vec(any::<u8>(), 0..32),
+    ) {
+        match Ioctl::read(request, &argument) {
+            Ok(Ioctl::Info(_)) => prop_assert!([0x89ed, 0x89e9].contains(&request)),
+            Ok(Ioctl::Uid(_)) => prop_assert_eq!(request, 0x89e0),
+            Ok(Ioctl::ChangeAssociations) => prop_assert!((0x89e1..=0x89e3).contains(&request)),
+            Err(errno) => prop_assert_eq!(errno, Errno::INVAL),
+        }
+    }
+}
+
+#[test]
+fn siocax25getuid_asks_for_the_association_of_the_address_its_sockaddr_ax25_names() {
+    let given = [&AX25_FAMILY[..], &KZ2X_7, &PADDING, &NO_DIGIS].concat();
+    assert_eq!(Ioctl::read(0x89e0, &given), Ok(Ioctl::Uid(id("KZ2X-7"))));
+    let of_any_family = [&[0, 0][..], &N0CALL_15, &PADDING, &[1, 0, 0, 0]].concat();
+    assert_eq!(Ioctl::read(0x89e0, &of_any_family), Ok(Ioctl::Uid(id("N0CALL-15"))));
+}
+
+#[test]
+fn siocax25getuid_whose_address_is_no_callsign_or_whose_sockaddr_is_short_is_einval() {
+    let no_callsign = [&AX25_FAMILY[..], &[0; 7], &PADDING, &NO_DIGIS].concat();
+    assert_eq!(Ioctl::read(0x89e0, &no_callsign), Err(Errno::INVAL));
+    let short = [&AX25_FAMILY[..], &KZ2X_7, &PADDING].concat();
+    assert_eq!(Ioctl::read(0x89e0, &short), Err(Errno::INVAL));
+    assert_eq!(Ioctl::read(0x89e0, &[]), Err(Errno::INVAL));
+}
+
+#[test]
+fn siocax25adduid_siocax25deluid_and_siocax25nouid_change_the_associations_whatever_they_carry() {
+    let given = [&AX25_FAMILY[..], &KZ2X_7, &PADDING, &[0xa0, 0x0f, 0, 0]].concat();
+    for request in [0x89e1, 0x89e2, 0x89e3] {
+        assert_eq!(Ioctl::read(request, &given), Ok(Ioctl::ChangeAssociations), "{request:#x}");
+        assert_eq!(Ioctl::read(request, &[]), Ok(Ioctl::ChangeAssociations), "{request:#x}");
+    }
+}
+
+#[test]
+fn siocax25getinfo_in_either_form_is_an_ioctl_for_the_info_and_any_other_request_is_einval() {
+    assert_eq!(Ioctl::read(0x89ed, &[]), Ok(Ioctl::Info(InfoForm::Present)));
+    assert_eq!(Ioctl::read(0x89e9, &[]), Ok(Ioctl::Info(InfoForm::Deprecated)));
+    for request in [0x89e4, 0x89e8, 0x89ea, 0x89ec, 0x89ee, 0x5411, 0x8927, 0, u64::MAX] {
+        assert_eq!(Ioctl::read(request, &[0; 16]), Err(Errno::INVAL), "{request:#x}");
+    }
 }

@@ -1318,6 +1318,14 @@ impl Lsockemud {
         self.listen(&socket, backlog).await;
         socket
     }
+
+    async fn file(&self, path: &[u8]) -> String {
+        let answer = self.ask(Request::Open { path: path.to_vec() }, None).await;
+        assert_eq!(Reply::read(&answer.data), Ok(Reply::Done { result: 0, data: Vec::new() }));
+        let mut text = String::new();
+        std::fs::File::from(answer.attached.unwrap()).read_to_string(&mut text).unwrap();
+        text
+    }
 }
 
 async fn on_an_answered_call() -> (Lsockemud, Recorder, OwnedFd, OwnedFd) {
@@ -1528,5 +1536,6 @@ async fn an_ioctl_on_an_ax25_socket_other_than_siocax25getinfo_is_einval() {
 }
 
 mod datagrams;
+mod files;
 mod netrom;
 mod packet_sockets;

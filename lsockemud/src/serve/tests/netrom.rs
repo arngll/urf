@@ -471,16 +471,6 @@ async fn with_a_backlog_of_1_and_two_calls_waiting_a_third_is_refused_until_one_
     assert_eq!(recorder.rejects().len(), 1);
 }
 
-impl Lsockemud {
-    async fn file(&self, path: &[u8]) -> String {
-        let answer = self.ask(Request::Open { path: path.to_vec() }, None).await;
-        assert_eq!(Reply::read(&answer.data), Ok(Reply::Done { result: 0, data: Vec::new() }));
-        let mut text = String::new();
-        std::fs::File::from(answer.attached.unwrap()).read_to_string(&mut text).unwrap();
-        text
-    }
-}
-
 fn routes() -> Routes {
     let route = |station, aliases: &[&str], neighbor, port, quality, obsolescence| Destination {
         station: id(station),
@@ -555,4 +545,18 @@ async fn the_netrom_files_are_enetdown_while_packetd_is_out_of_reach() {
         assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENETDOWN)), "{path:?}");
         assert!(answer.attached.is_none());
     }
+}
+
+#[tokio::test]
+async fn proc_net_nr_has_its_header_and_a_line_for_each_bound_netrom_socket_newest_first() {
+    let (lsockemud, _recorder, _connected) = on_a_netrom_circuit().await;
+    let _listener = lsockemud.listening_on_nr0(5).await;
+    let _unbound = lsockemud.netrom().await;
+    let _ax25 = lsockemud.bound_on_vhf().await;
+    let expected = concat!(
+        "user_addr dest_node src_node  dev    my  your  st  vs  vr  va    t1     t2     t4      idle   n2  wnd Snd-Q Rcv-Q inode\n",
+        "KZ2X-2    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n",
+        "KZ2X-2    N0CALL-0  KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n",
+    );
+    assert_eq!(lsockemud.file(b"/proc/net/nr").await, expected);
 }
