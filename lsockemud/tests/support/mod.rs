@@ -39,6 +39,8 @@ const ROSE_INTERFACE: &str = r#"interface "rose0" { rose { address "3100123456";
 
 const RSPORTS: &str = "rose 3100123456 ROSE\n";
 
+const HELLO: &str = "hello from call\n";
+
 pub const NEAR_X121: &str = "3100123456";
 pub const FAR_X121: &str = "3100765432";
 pub const ROSE_USER: &str = "KZ2X-7";
@@ -365,7 +367,7 @@ pub struct Conversation<C = station::Id> {
 
 pub struct Echoed<C = station::Id> {
     pub caller: C,
-    pub heard: Vec<u8>,
+    pub heard: Vec<Bytes>,
 }
 
 pub struct Listener<P: Calls> {
@@ -379,7 +381,7 @@ pub async fn converse(near: &Lsockemud, far: &Packetd) -> Conversation {
         let Echoed { caller, heard } = echo.echo().await;
         Echoed { caller: caller.remote, heard }
     });
-    talk(near, &["-r", "-S", "vhf", "KZ2Y"], echoed).await
+    talk(near, &["-r", "-S", "vhf", "KZ2Y"], HELLO, echoed).await
 }
 
 pub fn far_node(near: &Lsockemud) -> Packetd {
@@ -429,7 +431,7 @@ pub async fn converse_over_netrom(
         let Echoed { caller, heard } = echo.echo().await;
         Echoed { caller: caller.remote, heard }
     });
-    talk(near, &["-r", "-S", "netrom", called], echoed).await
+    talk(near, &["-r", "-S", "netrom", called], HELLO, echoed).await
 }
 
 pub async fn converse_over_rose(
@@ -438,16 +440,27 @@ pub async fn converse_over_rose(
     called: &str,
     address: &str,
 ) -> Conversation<rose::Station> {
+    converse_over_rose_saying(near, echo, called, address, HELLO).await
+}
+
+pub async fn converse_over_rose_saying(
+    near: &Lsockemud,
+    echo: Listener<RoseCalls>,
+    called: &str,
+    address: &str,
+    line: &str,
+) -> Conversation<rose::Station> {
     let echoed = tokio::spawn(async move {
         let Echoed { caller, heard } = echo.echo().await;
         Echoed { caller: caller.remote, heard }
     });
-    talk(near, &["-r", "-S", "rose", called, address], echoed).await
+    talk(near, &["-r", "-S", "rose", called, address], line, echoed).await
 }
 
 async fn talk<C>(
     near: &Lsockemud,
     arguments: &[&str],
+    said: &str,
     echoed: tokio::task::JoinHandle<Echoed<C>>,
 ) -> Conversation<C> {
     let ax25_apps = env_path("AX25APPS_PREFIX");
@@ -464,7 +477,7 @@ async fn talk<C>(
     let mut stdin = call.stdin.take().unwrap();
     let mut stdout = BufReader::new(call.stdout.take().unwrap());
 
-    stdin.write_all(b"hello from call\n").await.unwrap();
+    stdin.write_all(said.as_bytes()).await.unwrap();
     let mut line = String::new();
     timeout(PATIENCE, stdout.read_line(&mut line))
         .await
@@ -551,7 +564,7 @@ impl<P: Calls> Listener<P> {
         loop {
             match circuit.recv().await {
                 Received::Packet(data) => {
-                    heard.extend_from_slice(&data);
+                    heard.push(data.clone());
                     circuit.send(data).await.unwrap();
                 }
                 Received::Closed(_) => return Echoed { caller, heard },

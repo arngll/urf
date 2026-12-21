@@ -19,5 +19,5 @@ fn call_connects_through_lsockemud_to_a_station_on_the_ether_and_exchanges_text(
     assert_eq!(conversation.rest, "");
     assert_eq!(conversation.stderr, "");
     assert_eq!(conversation.far.caller, station::Id::try_from("KZ2X-1").unwrap());
-    assert_eq!(conversation.far.heard, b"hello from call\r");
+    assert_eq!(conversation.far.heard, [&b"hello from call\r"[..]]);
 }

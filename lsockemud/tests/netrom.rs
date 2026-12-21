@@ -46,7 +46,7 @@ fn called_over_netrom(called: &str) {
     assert_eq!(conversation.rest, "");
     assert_eq!(conversation.stderr, "");
     assert_eq!(conversation.far.caller, Address { node: id("KZ2X"), user: id("KZ2X-2") });
-    assert_eq!(conversation.far.heard, b"hello from call\r");
+    assert_eq!(conversation.far.heard, [&b"hello from call\r"[..]]);
 }
 
 #[test]

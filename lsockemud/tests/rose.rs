@@ -32,7 +32,25 @@ fn call_connects_over_rose_through_lsockemud_to_the_far_station_by_its_address_a
     assert_eq!(conversation.rest, "");
     assert_eq!(conversation.stderr, "");
     assert_eq!(conversation.far.caller, Station { address: x121(NEAR_X121), ax25: id(ROSE_USER) });
-    assert_eq!(conversation.far.heard, b"hello from call\r");
+    assert_eq!(conversation.far.heard, [&b"hello from call\r"[..]]);
+}
+
+#[test]
+#[ignore = "builds libax25 and call: tools/interop.sh"]
+fn a_600_octet_line_call_writes_on_a_rose_socket_reaches_the_far_station_as_one_packet() {
+    let near = support::Lsockemud::rose();
+    let far = support::far_rose_node(&near);
+    let line = format!("{}\n", "x".repeat(599));
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let conversation = runtime.block_on(async {
+        let echo = Listener::rose(&far.sessions.url(), "KZ2Y-9", FAR_X121).await;
+        support::converse_over_rose_saying(&near, echo, "KZ2Y-9", FAR_X121, &line).await
+    });
+    assert!(conversation.status.success(), "{}: {}", conversation.status, conversation.stderr);
+    assert_eq!(conversation.stderr, "");
+    let sent = format!("{}\r", "x".repeat(599));
+    assert_eq!(conversation.far.heard, [sent.as_bytes()]);
 }
 
 #[test]
