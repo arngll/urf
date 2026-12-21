@@ -28,11 +28,10 @@ use crate::names;
 use crate::pair::{Charge, Message};
 use crate::socket::Host;
 use crate::testing::{
-    bind_request, close_request, interfaces, name_of, pipe, receive, send, set_receive_timeout,
-    sockaddr_ax25, until,
+    PATIENCE, bind_request, close_request, interfaces, name_of, pipe, receive, send,
+    set_receive_timeout, sockaddr_ax25, until,
 };
 
-const PATIENCE: Duration = Duration::from_secs(5);
 const WAITING: Monotonic = Monotonic { nanoseconds: 0 };
 const LATER: Monotonic = Monotonic { nanoseconds: u64::MAX };
 const HELD_OFF: Duration = Duration::from_millis(200);
