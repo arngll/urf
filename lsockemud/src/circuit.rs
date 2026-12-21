@@ -129,10 +129,7 @@ where
                 event = self.link.next(&mut self.end, &self.state) => event,
             };
             match event {
-                Event::Asked(Some(Command::Call(asking))) => self.answer(asking).await,
-                Event::Asked(Some(Command::Line(reply))) => {
-                    let _ = reply.send(self.line().await);
-                }
+                Event::Asked(Some(command)) => self.command(command).await,
                 Event::Asked(None) => return,
                 Event::Connected(circuit) => self.connected(circuit).await,
                 Event::Failed(why) => self.failed(&why).await,
@@ -143,6 +140,15 @@ where
                 }
                 Event::Rang(rung) => self.rang(rung).await,
                 Event::Unanswered => return,
+            }
+        }
+    }
+
+    async fn command(&mut self, command: Command) {
+        match command {
+            Command::Call(asking) => self.answer(asking).await,
+            Command::Line(reply) => {
+                let _ = reply.send(self.line().await);
             }
         }
     }
