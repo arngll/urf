@@ -176,7 +176,7 @@ impl Caller<NetromCalls> {
         let client = client(&far.sessions.url()).await;
         let from = netrom::Name::Station { id: id(user), advertise: Vec::new() };
         let dial = netrom::Dial {
-            destination: to.clone(),
+            destination: to,
             ssid: None,
             through: None,
             options: Settings::default(),

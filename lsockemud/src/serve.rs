@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::io::{self, Seek, Write};
+use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rax25_wire::{Call, Reply, Request};
-use rustix::fs::MemfdFlags;
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
 use rustix::process::Uid;
@@ -18,6 +17,7 @@ use tokio::sync::watch;
 use urf::packet;
 use urf::retry::Backoff;
 
+use crate::files::Files;
 use crate::interfaces::{Interfaces, Ports};
 use crate::linux::{self, Ifreq, Ioctl};
 use crate::pair::{Cookie, End, Message, Received};
@@ -26,7 +26,6 @@ use crate::socket::{Host, Socket, Table, failed};
 const BACKLOG: i32 = 64;
 const FIRST_WAIT: Duration = Duration::from_millis(10);
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
-const PROC_NET_DEV: &str = "/proc/net/dev";
 
 pub(crate) fn attach(daemon: &urf::dial::Address) -> watch::Receiver<Option<packet::Handle>> {
     let (attached, packetd) = watch::channel(None);
@@ -47,7 +46,8 @@ pub(crate) fn start(
     let listener = listen(path)?;
     let interfaces = host.interfaces.clone();
     let table = Table::start(host);
-    let service = Service { table: table.clone(), interfaces, packetd };
+    let files = Files::start(interfaces.clone(), packetd.clone());
+    let service = Service { table: table.clone(), files, interfaces, packetd };
     tokio::spawn(service.accept(listener));
     Ok(table)
 }
@@ -88,6 +88,7 @@ fn probe(path: &Path) -> Result<(), Errno> {
 #[derive(Clone)]
 struct Service {
     table: Table,
+    files: Files,
     interfaces: Arc<Interfaces>,
     packetd: watch::Receiver<Option<packet::Handle>>,
 }
@@ -144,7 +145,10 @@ impl Service {
         let Ok(request) = Request::read(&data) else { return Answer::failed(Errno::PROTO) };
         match request {
             Request::Socket { domain, kind, protocol } => self.create(domain, kind, protocol).await,
-            Request::Open { path } => self.open(&path),
+            Request::Open { path } => match self.files.open(&path).await {
+                Ok(file) => Answer::attaching(file),
+                Err(errno) => Answer::failed(errno),
+            },
             Request::Interface { request, argument } => self.interface(request, &argument).await,
             Request::Call(call) => Answer::replied(self.about(call, attached, uid).await),
         }
@@ -162,27 +166,6 @@ impl Service {
             Ok(program) => Answer::attaching(program),
             Err(why) => Answer::failed(Errno::from_io_error(&why).unwrap_or(Errno::IO)),
         }
-    }
-
-    fn open(&self, path: &[u8]) -> Answer {
-        if path != PROC_NET_DEV.as_bytes() {
-            return Answer::failed(Errno::NOENT);
-        }
-        match self.net_dev() {
-            Ok(file) => Answer::attaching(file),
-            Err(why) => Answer::failed(Errno::from_io_error(&why).unwrap_or(Errno::IO)),
-        }
-    }
-
-    fn net_dev(&self) -> io::Result<OwnedFd> {
-        let mut text = std::fs::read(PROC_NET_DEV)?;
-        for interface in self.interfaces.iter() {
-            text.extend_from_slice(linux::net_dev_line(&interface.name).as_bytes());
-        }
-        let mut file = std::fs::File::from(rustix::fs::memfd_create("dev", MemfdFlags::CLOEXEC)?);
-        file.write_all(&text)?;
-        file.rewind()?;
-        Ok(file.into())
     }
 
     async fn interface(&self, request: u64, argument: &[u8]) -> Answer {

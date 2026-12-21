@@ -93,8 +93,12 @@ of any family; it then matches the addresses against `axports`,
 `nrports` and `rsports`.  A program that cannot find its port this way
 stops before it opens a socket.
 
-**Files under `/proc/net`.**  `call` reads `/proc/net/nr_nodes` to
-turn a NET/ROM alias into a callsign.  `libax25`'s `procutils` and
+**Files under `/proc/net`.**  `call` reads `/proc/net/nr_nodes` before
+every NET/ROM call, to turn an alias into a callsign and to refuse a
+node the file does not list; without the file it reports that the
+kernel has no NET/ROM.  It compares a callsign given to it with the
+file's as text, so the far node is named as the kernel wrote it, with
+its SSID, `KZ2Y-0`.  `libax25`'s `procutils` and
 node programs read `ax25`, `ax25_route`, `ax25_calls`, `nr`,
 `nr_neigh`, `nr_nodes`, `rose`, `rose_neigh`, `rose_nodes` and
 `rose_routes` there, all with `fopen`.  The kernel's own interface to
@@ -781,6 +785,23 @@ formats, from packetd's tables: its own sockets and circuits for
 `ax25`, `nr` and `rose`; `NeighborStat` for `ax25_route`, `nr_neigh`
 and `rose_neigh`; `RouteStat` for `nr_nodes`, `rose_nodes` and
 `rose_routes`; the configuration's associations for `ax25_calls`.
+Each is asked of packetd when the file is opened, and a file packetd
+cannot be asked for fails to open with `ENETDOWN`.
+
+`nr_nodes` has a line for each node `RouteStat` names, with the first
+of its aliases, or `*` when it has none, and at most three of its
+routes, the kernel's limit, best first by quality; the route marked in
+use is always the first.  A route that packetd learned by INP3 counts
+no obsolescence.  `nr_neigh` has a line for each neighbor to which
+`NeighborStat` gives a NET/ROM quality: its AX.25 interface, the one
+whose port it is heard on, or `???` when that port is no interface of
+lsockemud's; its quality; locked when its quality is configured; the
+number of the routes in `nr_nodes` that go through it; and its
+digipeaters.  The kernel numbered each neighbor as it learned it, and
+`nr_nodes` names a route's neighbor by that number.  lsockemud numbers
+a neighbor, by its port and address, from 1 in the order either file
+first names it, and keeps the number while it runs, so the two files
+agree whichever is read first.
 
 ### Modules
 
@@ -796,6 +817,7 @@ and `rose_neigh`; `RouteStat` for `nr_nodes`, `rose_nodes` and
 | `monitor` | The task of a packet socket: packetd's monitor and raw frames |
 | `pair` | A socket pair's end as a task uses it: messages with descriptors attached, in both directions, and the far end's closing |
 | `serve` | The service socket: accepting connections, reading a request, finding its socket, writing the reply |
+| `files` | The files of `/proc/net`: asking packetd for what each holds, and the task that keeps the numbers of NET/ROM neighbors and writes `nr_nodes` and `nr_neigh` with them |
 
 `linux` and `socket` are the functional core, with the bookkeeping in
 `names` of who holds which name: each takes what happened and returns
@@ -987,6 +1009,9 @@ family, and is the same code for each.
   node's no longer changes where a call appears to come from.
 * `NETROM_T2`, the delay before an acknowledgment, is taken and read
   back and changes nothing: packetd has no such setting for a circuit.
+* `nr_neigh` counts no failures for any neighbor, since packetd reports
+  none, and the route `nr_nodes` marks in use is the best by quality,
+  where the kernel marked the one it was using.
 * `netromd` has nothing to do.  packetd keeps the NET/ROM routes and
   broadcasts NODES, and an interface's alias is advertised while a
   program listens there, not from `nrbroadcast`.
@@ -1070,6 +1095,15 @@ another station, over AX.25, NET/ROM and ROSE, and exchanges text with
 it; `listen` shows the frames of that exchange; and a program of ours
 that listens answers a call placed by the other station through its
 own packetd, and prints the caller's address that `accept` gave it.
+
+For NET/ROM both packetd are nodes that broadcast NODES, and each holds
+a listener at its node's callsign, since a node that nothing answers at
+announces nothing; the far one advertises its alias there and echoes
+what it hears.  `call` is given the port named in an `nrports` the test
+writes and the far node by its alias and, in a second test, by its
+callsign as `nr_nodes` writes it.  The listening program binds `nr0`'s
+address, and the other station calls it there and by `nr0`'s alias,
+which lsockemud advertises while the program listens.
 
 `ax25d` answers such a call too, and starts the service its
 configuration names for any caller on the near port: a program of ours

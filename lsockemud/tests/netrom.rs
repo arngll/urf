@@ -20,7 +20,7 @@ fn id(callsign: &str) -> station::Id {
 #[ignore = "builds libax25 and call: tools/interop.sh"]
 fn call_connects_over_netrom_through_lsockemud_to_the_far_node_by_its_callsign_and_exchanges_text()
 {
-    called_over_netrom("KZ2Y");
+    called_over_netrom("KZ2Y-0");
 }
 
 #[test]

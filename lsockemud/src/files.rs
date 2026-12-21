@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: ISC
+
+use std::io::{self, Seek, Write};
+use std::os::fd::OwnedFd;
+use std::sync::Arc;
+
+use rustix::fs::MemfdFlags;
+use rustix::io::Errno;
+use tokio::sync::{mpsc, oneshot, watch};
+use urf::packet;
+use urf::types::netrom::routing::Destination;
+use urf::wire::station::NeighborStatus;
+
+use crate::interfaces::Interfaces;
+use crate::linux::proc::{File, Neighbors};
+use crate::linux::{self, error};
+
+const QUEUE: usize = 8;
+const PROC_NET_DEV: &str = "/proc/net/dev";
+
+#[derive(Clone)]
+pub(crate) struct Files {
+    tables: mpsc::Sender<Tables>,
+    interfaces: Arc<Interfaces>,
+    packetd: watch::Receiver<Option<packet::Handle>>,
+}
+
+enum Tables {
+    Nodes {
+        destinations: Vec<Destination>,
+        written: oneshot::Sender<String>,
+    },
+    Neighbors {
+        heard: Vec<NeighborStatus>,
+        destinations: Vec<Destination>,
+        written: oneshot::Sender<String>,
+    },
+}
+
+impl Files {
+    pub(crate) fn start(
+        interfaces: Arc<Interfaces>,
+        packetd: watch::Receiver<Option<packet::Handle>>,
+    ) -> Self {
+        let (tables, asked) = mpsc::channel(QUEUE);
+        tokio::spawn(write(interfaces.clone(), asked));
+        Self { tables, interfaces, packetd }
+    }
+
+    pub(crate) async fn open(&self, path: &[u8]) -> Result<OwnedFd, Errno> {
+        let file = File::read(path).ok_or(Errno::NOENT)?;
+        let text = match file {
+            File::Dev => self.net_dev().map_err(|why| errno(&why))?,
+            File::NetromNodes => self.netrom_nodes().await?.into_bytes(),
+            File::NetromNeighbors => self.netrom_neighbors().await?.into_bytes(),
+        };
+        memory(file.name(), &text).map_err(|why| errno(&why))
+    }
+
+    fn net_dev(&self) -> io::Result<Vec<u8>> {
+        let mut text = std::fs::read(PROC_NET_DEV)?;
+        for interface in self.interfaces.iter() {
+            text.extend_from_slice(linux::net_dev_line(&interface.name).as_bytes());
+        }
+        Ok(text)
+    }
+
+    async fn netrom_nodes(&self) -> Result<String, Errno> {
+        let destinations = self.packetd()?.routes().await.map_err(|why| error(&why))?.destinations;
+        let (written, text) = oneshot::channel();
+        self.ask(Tables::Nodes { destinations, written }, text).await
+    }
+
+    async fn netrom_neighbors(&self) -> Result<String, Errno> {
+        let packetd = self.packetd()?;
+        let heard = packetd.neighbors().await.map_err(|why| error(&why))?;
+        let destinations = packetd.routes().await.map_err(|why| error(&why))?.destinations;
+        let (written, text) = oneshot::channel();
+        self.ask(Tables::Neighbors { heard, destinations, written }, text).await
+    }
+
+    fn packetd(&self) -> Result<packet::Handle, Errno> {
+        self.packetd.borrow().clone().ok_or(Errno::NETDOWN)
+    }
+
+    async fn ask(&self, tables: Tables, text: oneshot::Receiver<String>) -> Result<String, Errno> {
+        self.tables.send(tables).await.map_err(|_| Errno::NETDOWN)?;
+        text.await.map_err(|_| Errno::NETDOWN)
+    }
+}
+
+async fn write(interfaces: Arc<Interfaces>, mut asked: mpsc::Receiver<Tables>) {
+    let mut neighbors = Neighbors::default();
+    let device = |port: &_| interfaces.by_port(port).map(|interface| interface.name.as_str());
+    while let Some(tables) = asked.recv().await {
+        match tables {
+            Tables::Nodes { destinations, written } => {
+                let _ = written.send(neighbors.nodes(&destinations));
+            }
+            Tables::Neighbors { heard, destinations, written } => {
+                let _ = written.send(neighbors.neighbors(&heard, &destinations, device));
+            }
+        }
+    }
+}
+
+fn memory(name: &str, text: &[u8]) -> io::Result<OwnedFd> {
+    let mut file = std::fs::File::from(rustix::fs::memfd_create(name, MemfdFlags::CLOEXEC)?);
+    file.write_all(text)?;
+    file.rewind()?;
+    Ok(file.into())
+}
+
+fn errno(why: &io::Error) -> Errno {
+    Errno::from_io_error(why).unwrap_or(Errno::IO)
+}

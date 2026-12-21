@@ -69,6 +69,12 @@ impl Interfaces {
         }
     }
 
+    pub(crate) fn by_port(&self, port: &port::Name) -> Option<&Interface> {
+        self.0
+            .iter()
+            .find(|interface| matches!(&interface.link, Link::Ax25 { port: on, .. } if on == port))
+    }
+
     pub(crate) fn by_address(&self, address: Address) -> Option<&Interface> {
         self.0.iter().find(|interface| interface.link.address() == address)
     }

@@ -32,12 +32,18 @@ fn route(station: &str, aliases: &[&str], neighbor: &str, on: &str, quality: u8)
 fn routes() -> Vec<Destination> {
     vec![
         route("KZ2Y", &["KZYNOD"], "KZ2Y", "vhf", 192),
-        Destination { word: Word::Netrom { obsolescence: 6 }, ..route("G4KLX-15", &[], "KZ2Y", "vhf", 150) },
+        Destination {
+            word: Word::Netrom { obsolescence: 6 },
+            ..route("G4KLX-15", &[], "KZ2Y", "vhf", 150)
+        },
         Destination {
             word: Word::Inp3 { hops: 2, rtt: Duration::from_millis(400) },
             ..route("KZ2Y", &["KZYNOD"], "N0CALL", "hf", 200)
         },
-        Destination { word: Word::Netrom { obsolescence: 4 }, ..route("KZ2Y", &["KZYNOD"], "W1AW", "vhf", 100) },
+        Destination {
+            word: Word::Netrom { obsolescence: 4 },
+            ..route("KZ2Y", &["KZYNOD"], "W1AW", "vhf", 100)
+        },
         route("KZ2Y", &["KZYNOD"], "VK2DOT", "vhf", 50),
     ]
 }
@@ -78,7 +84,9 @@ fn the_three_files_are_read_from_their_paths_and_no_other() {
     assert_eq!(File::read(b"/proc/net/dev"), Some(File::Dev));
     assert_eq!(File::read(b"/proc/net/nr_nodes"), Some(File::NetromNodes));
     assert_eq!(File::read(b"/proc/net/nr_neigh"), Some(File::NetromNeighbors));
-    for path in [&b"/proc/net/rose_nodes"[..], b"/proc/net/dev2", b"proc/net/dev", b"/etc/passwd", b""] {
+    for path in
+        [&b"/proc/net/rose_nodes"[..], b"/proc/net/dev2", b"proc/net/dev", b"/etc/passwd", b""]
+    {
         assert_eq!(File::read(path), None, "{path:?}");
     }
 }
@@ -90,7 +98,7 @@ fn nr_nodes_with_no_routes_is_its_header_alone() {
 
 #[test]
 fn nr_nodes_has_a_line_for_each_node_with_its_three_best_routes_and_numbers_each_neighbor_as_first_seen()
-{
+ {
     let expected = [
         NODES,
         "KZ2Y-0    KZYNOD   1 3  200   0 00001  192   5 00002  100   4 00003\n",
@@ -107,7 +115,7 @@ fn nr_neigh_with_no_neighbors_is_its_header_alone() {
 
 #[test]
 fn nr_neigh_has_a_line_for_each_netrom_neighbor_with_its_device_quality_lock_routes_and_digipeaters()
-{
+ {
     let expected = [
         NEIGHBORS,
         "00001 KZ2Y-0    ax0   192    0     2      0\n",
