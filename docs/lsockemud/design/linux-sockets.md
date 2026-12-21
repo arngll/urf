@@ -496,8 +496,11 @@ itself which socket gets what arrives there, by the kernel's rules:
 a call goes to the listening socket bound to the address it was made
 to, on the port it arrived on or on any port, to the one bound last
 when several listen there, since the kernel's search found that one
-first, and is refused when there is none; a UI frame goes to the datagram and raw sockets bound
-to its destination whose PID is the frame's.  An endpoint is bound
+first, and is refused when there is none.  A UI frame goes to every
+raw socket bound to its destination whose protocol is the frame's PID,
+and a text frame then to the one datagram socket bound to its
+destination and connected to its source, the one bound last when
+several are, since the kernel's search found that one first.  An endpoint is bound
 when the first socket binds its name and released when the last one
 closes.  The release is complete, packetd having closed the endpoint,
 before lsockemud answers another `bind`, so a program that closes a
@@ -514,14 +517,46 @@ sorts frames by PID itself.
 | `connect` to an address and digipeaters | Places a call from the endpoint by that path on the socket's port, with the options set so far; the circuit's PID is the socket's protocol |
 | `listen`, `accept` | Listens on the endpoint; answers each call as it rings |
 | `write`, `read` | One packet each; with `AX25_PIDINCL` the first octet of each is the PID |
-| `sendto` on a datagram socket | Sends one unconnected packet from the bound address on the socket's port |
-| A raw socket | Receives the UI frames for its address under its PID, with the PID before the information, as the kernel delivered them |
+| `connect` on a datagram or raw socket | Takes the address and its digipeaters as the socket's peer at once, placing no call |
+| `sendto` on a datagram or raw socket, or `write` on a connected one | Sends one unconnected packet from the bound address on the socket's port to the address through its digipeaters, under the socket's protocol or, with `AX25_PIDINCL`, the first octet written; under a PID that packetd keeps for its own protocols, a raw UI frame |
+| A raw socket | Receives the UI frames for its address under its protocol, the PID and then the information, or with `AX25_PIDINCL` the control field, the PID and the information |
+| A datagram socket | Receives the text frames that come from its peer, as the kernel delivered them |
+| `sendto` on a sequenced-packet socket | Sends a packet on the circuit as a `write` does when the address is the peer's callsign, whatever digipeaters it names; another address is `EISCONN` |
 | `AX25_WINDOW`, `AX25_T1`, `AX25_T2`, `AX25_T3`, `AX25_N2`, `AX25_IDLE`, `AX25_PACLEN`, `AX25_EXTSEQ` | The circuit's window, timers, retries, idle timeout, paclen and version, in the kernel's units, given with the call or the answer and changed on a live circuit where packetd allows it |
 | `SO_BINDTODEVICE` | The socket's port, by its interface's name |
 | `SIOCAX25GETINFO`, in the kernel's present form and its older, shorter one | T1, T2, T3, the idle timeout and N2 as the socket's options read; the window and paclen as the options read before a call connects, and once connected the window and paclen in effect and what waits unsent, from `CircuitStat`; the state as the kernel numbered it: 0 not connected, 1 connecting, 3 connected |
 | `SIOCAX25GETUID` | The association for a callsign |
 | `SIOCADDRT`, `SIOCDELRT` | A neighbor on a port with its digipeater path, added and removed |
 | `SIOCAX25CTLCON` | Ends, or changes an option of, a circuit that one of lsockemud's sockets holds |
+
+The kernel took `sendto` and a datagram socket's `connect` apart in
+the same order, and lsockemud refuses in that order: a flag other than
+`MSG_DONTWAIT` and `MSG_EOR` is `EINVAL`, a socket not bound
+`EADDRNOTAVAIL`, a socket bound on every port `ENETUNREACH` for
+`sendto` and `EHOSTUNREACH` for `connect`, more than the interface's
+MTU `EMSGSIZE`, and an address of another family, length or count of
+digipeaters `EINVAL`.  A `connect` that is refused for its digipeaters
+leaves a datagram socket with no peer, since the kernel forgot the old
+one first.  A sequenced-packet socket that is not connected answers a
+`sendto` with `EISCONN`, or with `ENOTCONN` when the address is the one
+its call is being placed to, the kernel having compared the address
+with the one the socket was connecting to before it found the socket
+unconnected.
+
+What a raw or datagram socket reads is what the kernel queued for it.
+A frame reached a raw socket with its control field in front, and
+`recvmsg` removed one octet unless `AX25_PIDINCL` was set; it reached a
+datagram socket with the control field and PID already removed, and
+`recvmsg` removed one octet more in the same way.  A datagram socket
+therefore reads the information without its first octet, or the whole
+information with `AX25_PIDINCL`, and lsockemud keeps that.  The
+kernel gave a datagram socket only the frames addressed to the
+address of the interface they arrived on, to a NET/ROM interface's
+address or to `QST`, and lsockemud does the same.  The address beside each datagram is the
+frame's source and digipeaters in the 72 octets of a full
+`sockaddr_ax25`, each address with the bits it had in the frame's
+header: the source's command or response bit and the repeated bit of
+each digipeater, and the extension bit on the last.
 
 A socket made for a call that arrived is bound to the address that was
 called, on the port the call arrived on, and is connected to the
@@ -802,10 +837,24 @@ family, and is the same code for each.
   took any seven octets as an address.  The null address in a
   digipeater slot is told apart from an address, since `bind` gives it
   a meaning: alone in the first slot it binds every port, and in the
-  path of a `connect` it is refused with `EINVAL`, where the kernel
-  would have called through a digipeater of all spaces.  `bind` checks
+  path of a `connect` or a `sendto` it is refused with `EINVAL`, where
+  the kernel would have called or sent through a digipeater of all
+  spaces.  `bind` checks
   the count of digipeaters as `connect` did, where the kernel's `bind`
   looked only at whether it was 1.
+* A datagram written with `AX25_PIDINCL` and no octets has no PID,
+  and is refused with `EINVAL`, where the kernel sent a UI frame that
+  ended at its control field.
+* The address beside a datagram is written again from what packetd
+  decoded, so the reserved bits of each address are set, where the
+  kernel copied the octets of the frame's header as they were heard.
+* A raw socket bound on every port receives the frames for its address
+  from every port.  The kernel compared the device of each raw socket
+  with the one the frame arrived on, and a raw socket bound with the
+  null address had no device to compare.
+* A sequenced-packet socket whose call failed answers a `sendto` to
+  the address it called with `EISCONN`, where the kernel, which kept
+  that address, answered `ENOTCONN`.
 * `SO_BINDTODEVICE` on a socket that is bound is refused with
   `EADDRNOTAVAIL`, the kernel's answer once a socket was connecting,
   where the kernel let a bound socket change its device.  lsockemud

@@ -49,6 +49,18 @@ pub(crate) struct Order(u64);
 #[derive(Debug)]
 pub(crate) struct Listeners<L>(BTreeMap<Order, L>);
 
+#[cfg_attr(not(test), expect(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Take {
+    Copy,
+    First,
+    Nothing,
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+#[derive(Debug)]
+pub(crate) struct Receivers<R>(BTreeMap<Order, R>);
+
 impl<K, E> Default for Held<K, E> {
     fn default() -> Self {
         Self { names: HashMap::new() }
@@ -105,6 +117,47 @@ impl<L> Listeners<L> {
 
     pub(crate) fn forget(&mut self, order: Order) {
         self.0.remove(&order);
+    }
+}
+
+impl<R> Default for Receivers<R> {
+    fn default() -> Self {
+        Self(BTreeMap::new())
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+impl<R> Receivers<R> {
+    pub(crate) fn receive(&mut self, order: Order, receiver: R) {
+        self.0.insert(order, receiver);
+    }
+
+    pub(crate) fn get(&self, order: Order) -> Option<&R> {
+        self.0.get(&order)
+    }
+
+    pub(crate) fn get_mut(&mut self, order: Order) -> Option<&mut R> {
+        self.0.get_mut(&order)
+    }
+
+    pub(crate) fn forget(&mut self, order: Order) {
+        self.0.remove(&order);
+    }
+
+    pub(crate) fn takers(&self, takes: impl Fn(&R) -> Take) -> Vec<Order> {
+        let mut takers = Vec::new();
+        let mut first_taken = false;
+        for (&order, receiver) in self.0.iter().rev() {
+            match takes(receiver) {
+                Take::Copy => takers.push(order),
+                Take::First if !first_taken => {
+                    first_taken = true;
+                    takers.push(order);
+                }
+                Take::First | Take::Nothing => {}
+            }
+        }
+        takers
     }
 }
 

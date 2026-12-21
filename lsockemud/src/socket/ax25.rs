@@ -18,11 +18,17 @@ use crate::linux::ax25::{
     self, Backoff, Circuit, CircuitName, DataLink, Device, Given, Info, InfoForm, Own, OwnName,
     Pidincl, Room, SOL_AX25, Slot, Sockaddr, SockoptName, Values,
 };
-use crate::linux::{Backlog, Queue, SocketLength};
+use crate::linux::{AX25_MTU, Backlog, Queue, SocketLength};
 use crate::names;
 use crate::socket::{self, Answer, Decision, Owed, Place, Rang, Reading, Written, failed};
 
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) mod datagram;
+
+pub(crate) use datagram::{Datagram, Type};
+
 const LEFT_TO_PACKETD: [CircuitName; 2] = [CircuitName::Window, CircuitName::Extseq];
+const SENDING_FLAGS: i32 = libc::MSG_DONTWAIT | libc::MSG_EOR;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Port {
@@ -87,6 +93,20 @@ enum Link<S> {
 enum Set {
     Circuit(Circuit),
     Own,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Identity {
+    kind: i32,
+    protocol: u8,
+    accepting: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sending<'a, S> {
+    address: station::Id,
+    port: &'a Port,
+    state: &'a S,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,8 +216,7 @@ impl socket::State for Seqpacket {
                 self.connect(&address, Mode::new(nonblocking))
             }
             Call::Filled { count } => self.filled(count),
-            Call::GetSockName => Decision::Reply(self.block.getsockname()),
-            Call::GetPeerName => Decision::Reply(self.getpeername()),
+            Call::GetSockName | Call::GetPeerName => Decision::Reply(self.getname(&call)),
             Call::SetSockOpt { level, name, value } => {
                 self.setsockopt(level, name, &value, interfaces)
             }
@@ -206,7 +225,8 @@ impl socket::State for Seqpacket {
             }
             Call::Listen { backlog } => self.listen(Backlog::new(backlog)),
             Call::Ioctl { request, .. } => self.ioctl(request),
-            Call::Shutdown { .. } | Call::SendTo { .. } => refuse(Errno::OPNOTSUPP),
+            Call::SendTo { flags, address, payload } => self.send_to(flags, &address, payload),
+            Call::Shutdown { .. } => refuse(Errno::OPNOTSUPP),
         }
     }
 
@@ -445,7 +465,10 @@ impl Seqpacket {
         Decision::Reply(done(self.block.info(data_link, form)))
     }
 
-    fn getpeername(&self) -> Reply {
+    fn getname(&self, call: &Call) -> Reply {
+        if matches!(call, Call::GetSockName) {
+            return self.block.getsockname();
+        }
         match self.peer() {
             Some(peer) => done(Sockaddr::peer(peer.destination, &peer.via).write().to_vec()),
             None => failed(Errno::NOTCONN),
@@ -479,25 +502,46 @@ impl Seqpacket {
         }
     }
 
-    fn getsockopt(&mut self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
-        match level {
-            SOL_AX25 => self.block.ax25_option(name, length),
-            libc::SOL_SOCKET => self.socket_option(name, length),
-            _ => Err(Errno::NOPROTOOPT),
+    fn send_to(&self, flags: i32, octets: &[u8], payload: Vec<u8>) -> Decision<Self> {
+        match self.sent(flags, octets, payload) {
+            Ok(decision) => decision,
+            Err(errno) => refuse(errno),
         }
     }
 
-    fn socket_option(&mut self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
-        let length = SocketLength::new(length)?;
-        let value = match name {
-            libc::SO_TYPE => libc::SOCK_SEQPACKET,
-            libc::SO_DOMAIN => libc::AF_AX25,
-            libc::SO_PROTOCOL => i32::from(u8::from(self.pid)),
-            libc::SO_ACCEPTCONN => i32::from(self.backlog().is_some()),
-            libc::SO_ERROR => self.error.take().map_or(0, Errno::raw_os_error),
-            _ => return Err(Errno::NOPROTOOPT),
+    fn sent(&self, flags: i32, octets: &[u8], payload: Vec<u8>) -> Result<Decision<Self>, Errno> {
+        sending_flags(flags)?;
+        let Sending { state, .. } = self.block.sending(payload.len())?;
+        let destination = Sockaddr::read(octets)?.address();
+        let reply = Reply::Done { result: payload.len() as i64, data: Vec::new() };
+        match state {
+            State::Established { peer, .. } | State::Connected { peer }
+                if peer.destination == destination =>
+            {
+                Ok(match socket::State::written(self, Bytes::from(payload)) {
+                    Written::Send(packet) => Decision::ReplyAndWrite { reply, packet },
+                    Written::Dropped => Decision::Reply(reply),
+                })
+            }
+            State::Connecting { peer, .. } if peer.destination == destination => {
+                Err(Errno::NOTCONN)
+            }
+            State::Unconnected
+            | State::Connecting { .. }
+            | State::Refused { .. }
+            | State::Established { .. }
+            | State::Connected { .. }
+            | State::Listening { .. } => Err(Errno::ISCONN),
+        }
+    }
+
+    fn getsockopt(&mut self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
+        let identity = Identity {
+            kind: libc::SOCK_SEQPACKET,
+            protocol: u8::from(self.pid),
+            accepting: self.backlog().is_some(),
         };
-        Ok(length.int(value))
+        self.block.getsockopt(level, name, length, identity, &mut self.error)
     }
 }
 
@@ -532,6 +576,15 @@ impl<S> ControlBlock<S> {
         }
         self.port = hold.on;
         self.link = Link::Bound { address: hold.address, state };
+    }
+
+    fn sending(&self, length: usize) -> Result<Sending<'_, S>, Errno> {
+        let Link::Bound { address, state } = &self.link else { return Err(Errno::ADDRNOTAVAIL) };
+        let On::Port(port) = &self.port else { return Err(Errno::NETUNREACH) };
+        if length > AX25_MTU as usize {
+            return Err(Errno::MSGSIZE);
+        }
+        Ok(Sending { address: *address, port, state })
     }
 
     fn info(&self, data_link: DataLink, form: InfoForm) -> Vec<u8> {
@@ -593,6 +646,21 @@ impl<S> ControlBlock<S> {
         Ok(())
     }
 
+    fn getsockopt(
+        &self,
+        level: i32,
+        name: i32,
+        length: u32,
+        identity: Identity,
+        error: &mut Option<Errno>,
+    ) -> Result<Vec<u8>, Errno> {
+        match level {
+            SOL_AX25 => self.ax25_option(name, length),
+            libc::SOL_SOCKET => identity.option(name, length, error),
+            _ => Err(Errno::NOPROTOOPT),
+        }
+    }
+
     fn ax25_option(&self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
         let room = Room::new(length)?;
         let option = match SockoptName::read(name)? {
@@ -632,6 +700,35 @@ impl Options {
         let set = set.map(|&name| self.values.get(name).setting());
         Settings::new([Setting::Pid(pid)].into_iter().chain(set).collect())
     }
+}
+
+impl Identity {
+    fn option(self, name: i32, length: u32, error: &mut Option<Errno>) -> Result<Vec<u8>, Errno> {
+        let length = SocketLength::new(length)?;
+        let value = match name {
+            libc::SO_TYPE => self.kind,
+            libc::SO_DOMAIN => libc::AF_AX25,
+            libc::SO_PROTOCOL => i32::from(self.protocol),
+            libc::SO_ACCEPTCONN => i32::from(self.accepting),
+            libc::SO_ERROR => error.take().map_or(0, Errno::raw_os_error),
+            _ => return Err(Errno::NOPROTOOPT),
+        };
+        Ok(length.int(value))
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+impl Peer {
+    fn of(sockaddr: &Sockaddr) -> Result<Self, Errno> {
+        Ok(Self { destination: sockaddr.address(), via: sockaddr.path()? })
+    }
+}
+
+fn sending_flags(flags: i32) -> Result<(), Errno> {
+    if flags & !SENDING_FLAGS != 0 {
+        return Err(Errno::INVAL);
+    }
+    Ok(())
 }
 
 fn restart(state: &mut State) -> Restart {

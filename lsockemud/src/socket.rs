@@ -98,6 +98,7 @@ pub(crate) enum Decision<S: State> {
     ReplyAndChange { reply: Reply, setting: <S::Protocol as calls::Protocol>::Setting },
     ReplyAndDiscard { reply: Reply, count: u32 },
     ReplyAndListen { reply: Reply },
+    ReplyAndWrite { reply: Reply, packet: Bytes },
     Status(S::Status),
 }
 
@@ -144,8 +145,7 @@ pub(crate) enum Socket {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ax25 {
     Seqpacket(ax25::Seqpacket),
-    Dgram { pid: u8 },
-    Raw { pid: u8 },
+    Datagram(ax25::Datagram),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,8 +184,7 @@ impl Socket {
     pub(crate) fn kind(&self) -> Kind {
         match self {
             Self::Ax25(Ax25::Seqpacket(_)) | Self::Netrom | Self::Rose => Kind::Seqpacket,
-            Self::Ax25(Ax25::Dgram { .. }) => Kind::Dgram,
-            Self::Ax25(Ax25::Raw { .. }) => Kind::Raw,
+            Self::Ax25(Ax25::Datagram(datagram)) => datagram.kind().into(),
             Self::Packet(packet) => packet.kind().into(),
         }
     }
@@ -211,8 +210,8 @@ fn ax25_of(kind: Kind, pid: u8) -> Result<Ax25, Errno> {
             let pid = ClientPid::try_from(pid).map_err(|_| Errno::SOCKTNOSUPPORT)?;
             Ok(Ax25::Seqpacket(ax25::Seqpacket::new(pid)))
         }
-        Kind::Dgram => Ok(Ax25::Dgram { pid }),
-        Kind::Raw => Ok(Ax25::Raw { pid }),
+        Kind::Dgram => Ok(Ax25::Datagram(ax25::Datagram::new(ax25::Type::Dgram, pid))),
+        Kind::Raw => Ok(Ax25::Datagram(ax25::Datagram::new(ax25::Type::Raw, pid))),
         Kind::Packet => Err(Errno::SOCKTNOSUPPORT),
     }
 }

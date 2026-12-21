@@ -8,6 +8,7 @@ use rustix::io::Errno;
 use urf::codec::station::{DecodeError, WireId};
 use urf::codec::wire::Input;
 use urf::packet;
+use urf::types::ax25::Hop;
 use urf::types::station;
 use urf::wire::ax25::{Ended, NotConnected, Path, Setting, Version};
 use urf::wire::calls::{Ax25, Cause};
@@ -191,22 +192,34 @@ impl Sockaddr {
     }
 
     pub(crate) fn write(&self) -> [u8; FULL] {
-        full(ax25_address(self.address), &self.digipeaters)
+        full(ax25_address(self.address), self.digipeaters.iter().map(|slot| slot.octets()))
     }
 }
 
 pub(crate) fn unbound_name(port: Slot) -> [u8; FULL] {
-    full([0; ADDRESS], &[port])
+    full([0; ADDRESS], [port.octets()].into_iter())
 }
 
-fn full(call: [u8; ADDRESS], digipeaters: &[Slot]) -> [u8; FULL] {
+pub(crate) fn heard(source: station::Id, command: bool, via: &[Hop]) -> [u8; FULL] {
+    let source = WireId::new(source, !command).encode(via.is_empty());
+    let digipeaters = via
+        .iter()
+        .enumerate()
+        .map(|(at, hop)| WireId::new(hop.id, hop.repeated).encode(at + 1 == via.len()));
+    full(source, digipeaters)
+}
+
+fn full(
+    call: [u8; ADDRESS],
+    digipeaters: impl ExactSizeIterator<Item = [u8; ADDRESS]>,
+) -> [u8; FULL] {
     let mut octets = [0; FULL];
     octets[..CALL].copy_from_slice(&AF_AX25.to_ne_bytes());
     octets[CALL..CALL + ADDRESS].copy_from_slice(&call);
     octets[NDIGIS..SOCKADDR].copy_from_slice(&(digipeaters.len() as i32).to_ne_bytes());
     let (slots, _) = octets[SOCKADDR..].as_chunks_mut::<ADDRESS>();
     for (written, digipeater) in slots.iter_mut().zip(digipeaters) {
-        *written = digipeater.octets();
+        *written = digipeater;
     }
     octets
 }

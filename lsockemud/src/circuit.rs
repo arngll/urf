@@ -8,6 +8,7 @@ use rax25_wire::Reply;
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot};
 use urf::packet::{self, Calls, Circuit, Closed, Dialing, NotConnected, Rung, Step, Writer};
+use urf::wire::calls;
 
 use crate::names::{self, Lease, Protocol as _, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
@@ -148,9 +149,7 @@ where
             }
             Decision::ReplyAndChange { reply: replied, setting } => {
                 let _ = reply.send(replied);
-                if let Link::Connected(carried) = &self.link {
-                    carried.upward.change(setting);
-                }
+                self.change(setting);
             }
             Decision::ReplyAndDiscard { reply: replied, count } => {
                 self.discard(count).await;
@@ -160,9 +159,25 @@ where
                 self.listen().await;
                 let _ = reply.send(replied);
             }
+            Decision::ReplyAndWrite { reply: replied, packet } => {
+                self.carry(packet).await;
+                let _ = reply.send(replied);
+            }
             Decision::Status(asked) => {
                 let _ = reply.send(self.status(asked).await);
             }
+        }
+    }
+
+    fn change(&self, setting: <S::Protocol as calls::Protocol>::Setting) {
+        if let Link::Connected(carried) = &self.link {
+            carried.upward.change(setting);
+        }
+    }
+
+    async fn carry(&mut self, packet: Bytes) {
+        if let Link::Connected(carried) = &self.link {
+            carried.upward.room().await.send(packet);
         }
     }
 

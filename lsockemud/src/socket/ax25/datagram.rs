@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: ISC
+
+use bytes::Bytes;
+use rax25_wire::{Call, Kind, Reply};
+use rustix::io::Errno;
+use urf::types::ax25::{Frame, Hop};
+use urf::types::station;
+use urf::wire::ax25::{ClientPid, Received, Send, SendRaw};
+use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
+
+use super::{ControlBlock, Hold, Identity, Link, On, Peer, Port, Sending, sending_flags};
+use crate::config;
+use crate::interfaces::Interfaces;
+use crate::linux::ax25::{self, DataLink, FULL, Given, InfoForm, Pidincl, Sockaddr};
+use crate::linux::frame;
+use crate::names::Take;
+use crate::socket::{failed, replied};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Type {
+    Dgram,
+    Raw,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Datagram {
+    kind: Type,
+    pid: u8,
+    block: ControlBlock<Option<Peer>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Decision {
+    Reply(Reply),
+    Hold(Hold),
+    Send { datagram: Unconnected, written: i64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Unconnected {
+    Packet(Send),
+    Raw(SendRaw),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Receiving {
+    Raw { pid: u8 },
+    Dgram { peer: Option<station::Id> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Delivery {
+    pub(crate) datagram: Bytes,
+    pub(crate) address: [u8; FULL],
+}
+
+impl From<Type> for Kind {
+    fn from(kind: Type) -> Self {
+        match kind {
+            Type::Dgram => Kind::Dgram,
+            Type::Raw => Kind::Raw,
+        }
+    }
+}
+
+impl Datagram {
+    pub(crate) fn new(kind: Type, pid: u8) -> Self {
+        Self { kind, pid, block: ControlBlock::new() }
+    }
+
+    pub(crate) fn kind(&self) -> Type {
+        self.kind
+    }
+
+    pub(crate) fn decide(
+        &mut self,
+        call: Call,
+        association: Option<station::Id>,
+        interfaces: &Interfaces,
+    ) -> Decision {
+        let answered = match call {
+            Call::Bind { address } => return self.bind(&address, association, interfaces),
+            Call::SendTo { flags, address, payload } => {
+                return self.send_to(flags, &address, payload);
+            }
+            Call::Connect { address, .. } => self.connect(&address).map(|()| Vec::new()),
+            Call::GetSockName => return Decision::Reply(self.block.getsockname()),
+            Call::GetPeerName => self.getpeername(),
+            Call::SetSockOpt { level, name, value } => {
+                self.block.setsockopt(level, name, &value, interfaces).map(|_| Vec::new())
+            }
+            Call::GetSockOpt { level, name, length } => self.getsockopt(level, name, length),
+            Call::Ioctl { request, .. } => {
+                InfoForm::read(request).map(|form| self.block.info(DataLink::Disconnected, form))
+            }
+            Call::Listen { .. } | Call::Shutdown { .. } => Err(Errno::OPNOTSUPP),
+            Call::Filled { .. } => Err(Errno::INVAL),
+        };
+        Decision::Reply(replied(answered))
+    }
+
+    pub(crate) fn bound(&mut self, hold: Hold) -> Reply {
+        self.block.bound(hold, None);
+        Reply::Done { result: 0, data: Vec::new() }
+    }
+
+    pub(crate) fn written(&self, payload: Bytes) -> Result<Unconnected, Errno> {
+        self.sent(None, payload)
+    }
+
+    pub(crate) fn receiving(&self) -> Receiving {
+        match self.kind {
+            Type::Raw => Receiving::Raw { pid: self.pid },
+            Type::Dgram => Receiving::Dgram { peer: self.peer().map(|peer| peer.destination) },
+        }
+    }
+
+    pub(crate) fn delivered(&self, packet: &Received, interfaces: &Interfaces) -> Option<Delivery> {
+        if self.kind == Type::Dgram && !mine(packet, interfaces) {
+            return None;
+        }
+        let address = ax25::heard(packet.source, packet.command, &packet.via);
+        Some(Delivery { datagram: self.received(packet), address })
+    }
+
+    fn bind(
+        &self,
+        octets: &[u8],
+        association: Option<station::Id>,
+        interfaces: &Interfaces,
+    ) -> Decision {
+        match self.block.hold(octets, association, interfaces) {
+            Ok(hold) => Decision::Hold(hold),
+            Err(errno) => Decision::Reply(failed(errno)),
+        }
+    }
+
+    fn received(&self, packet: &Received) -> Bytes {
+        match (self.kind, self.block.pidincl) {
+            (Type::Raw, Pidincl::Off) => Bytes::from([&[packet.pid][..], &packet.info].concat()),
+            (Type::Raw, Pidincl::On) => {
+                let poll_final = PollFinal::from_bit(packet.poll, packet.command);
+                let control =
+                    frame::control(ControlField::U { kind: UnnumberedKind::Ui, poll_final });
+                Bytes::from([&control[..], &[packet.pid], &packet.info].concat())
+            }
+            (Type::Dgram, Pidincl::Off) => packet.info.slice(packet.info.len().min(1)..),
+            (Type::Dgram, Pidincl::On) => packet.info.clone(),
+        }
+    }
+
+    fn connect(&mut self, octets: &[u8]) -> Result<(), Errno> {
+        let given = Given::read(octets)?;
+        if let Link::Bound { state, .. } = &mut self.block.link {
+            *state = None;
+        }
+        let peer = Peer::of(&given.sockaddr()?)?;
+        let Link::Bound { state, .. } = &mut self.block.link else { return Err(Errno::INVAL) };
+        let On::Port(_) = self.block.port else { return Err(Errno::HOSTUNREACH) };
+        *state = Some(peer);
+        Ok(())
+    }
+
+    fn send_to(&self, flags: i32, octets: &[u8], payload: Vec<u8>) -> Decision {
+        let written = payload.len() as i64;
+        let sent = sending_flags(flags).and_then(|()| self.sent(Some(octets), payload.into()));
+        match sent {
+            Ok(datagram) => Decision::Send { datagram, written },
+            Err(errno) => Decision::Reply(failed(errno)),
+        }
+    }
+
+    fn sent(&self, octets: Option<&[u8]>, payload: Bytes) -> Result<Unconnected, Errno> {
+        let Sending { address, port, state } = self.block.sending(payload.len())?;
+        let peer = match octets {
+            Some(octets) => Peer::of(&Sockaddr::read(octets)?)?,
+            None => state.clone().ok_or(Errno::NOTCONN)?,
+        };
+        let (pid, info) = match self.block.pidincl {
+            Pidincl::Off => (self.pid, payload),
+            Pidincl::On => (*payload.first().ok_or(Errno::INVAL)?, payload.slice(1..)),
+        };
+        Ok(unconnected(port, address, peer, pid, info))
+    }
+
+    fn peer(&self) -> Option<&Peer> {
+        match &self.block.link {
+            Link::Bound { state: Some(peer), .. } => Some(peer),
+            Link::Unbound | Link::Bound { state: None, .. } => None,
+        }
+    }
+
+    fn getpeername(&self) -> Result<Vec<u8>, Errno> {
+        let peer = self.peer().ok_or(Errno::NOTCONN)?;
+        Ok(Sockaddr::peer(peer.destination, &peer.via).write().to_vec())
+    }
+
+    fn getsockopt(&self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
+        let kind = match self.kind {
+            Type::Dgram => libc::SOCK_DGRAM,
+            Type::Raw => libc::SOCK_RAW,
+        };
+        let identity = Identity { kind, protocol: self.pid, accepting: false };
+        self.block.getsockopt(level, name, length, identity, &mut None)
+    }
+}
+
+impl Receiving {
+    pub(crate) fn takes(&self, packet: &Received) -> Take {
+        match self {
+            Self::Raw { pid } if *pid == packet.pid => Take::Copy,
+            Self::Dgram { peer: Some(peer) }
+                if packet.pid == u8::from(ClientPid::TEXT) && *peer == packet.source =>
+            {
+                Take::First
+            }
+            Self::Raw { .. } | Self::Dgram { .. } => Take::Nothing,
+        }
+    }
+}
+
+fn unconnected(port: &Port, source: station::Id, peer: Peer, pid: u8, info: Bytes) -> Unconnected {
+    let Peer { destination, via } = peer;
+    let port = port.name.clone();
+    if let Ok(pid) = ClientPid::try_from(pid) {
+        Unconnected::Packet(Send { port, source, destination, via, pid, info, mode: None })
+    } else {
+        let frame = Frame {
+            src: source,
+            dst: destination,
+            via: via.iter().map(|&id| Hop { id, repeated: false }).collect(),
+            control: ControlField::U {
+                kind: UnnumberedKind::Ui,
+                poll_final: PollFinal::Poll(Poll::NoPoll),
+            },
+            pid: Some(Pid::from(pid)),
+            info,
+        };
+        Unconnected::Raw(SendRaw { port, frame, mode: None })
+    }
+}
+
+fn mine(packet: &Received, interfaces: &Interfaces) -> bool {
+    packet.destination == station::Id::QST
+        || interfaces.iter().any(|interface| match &interface.link {
+            config::Link::Ax25 { port, id } => *port == packet.port && *id == packet.destination,
+            config::Link::Netrom { id, .. } => *id == packet.destination,
+            config::Link::Rose { .. } => false,
+        })
+}
+
+#[cfg(test)]
+mod tests;

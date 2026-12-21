@@ -24,7 +24,7 @@ const ROSE_FLAGS: i16 = libc::IFF_NOARP as i16;
 const INT: usize = size_of::<libc::c_int>();
 const SOMAXCONN: u32 = 4096;
 
-const AX25_MTU: i32 = 256;
+pub(crate) const AX25_MTU: i32 = 256;
 const NETROM_MTU: i32 = 236;
 const ROSE_MTU: i32 = 249;
 

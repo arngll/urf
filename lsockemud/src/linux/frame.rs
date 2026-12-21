@@ -65,7 +65,7 @@ fn is_command(control: ControlField) -> bool {
     }
 }
 
-fn control(control: ControlField) -> Vec<u8> {
+pub(crate) fn control(control: ControlField) -> Vec<u8> {
     match control {
         ControlField::I { ns, nr, poll } => numbered(ns.value() << NS, nr, poll.is_set()),
         ControlField::S { kind, nr, poll_final } => {

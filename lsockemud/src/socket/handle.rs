@@ -92,7 +92,7 @@ async fn run(
             circuit::Socket::new(cookie, state, names, end, host, table).run(asking).await;
         }
         Socket::Packet(state) => monitor::Socket::new(cookie, state, end, host).run(asking).await,
-        Socket::Ax25(Ax25::Dgram { .. } | Ax25::Raw { .. }) | Socket::Netrom | Socket::Rose => {
+        Socket::Ax25(Ax25::Datagram(_)) | Socket::Netrom | Socket::Rose => {
             unsupported(cookie, end, asking).await;
         }
     }
