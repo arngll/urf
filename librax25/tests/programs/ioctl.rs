@@ -76,14 +76,14 @@ fn a_change_to_an_interface_the_kernel_lacks_is_asked_of_lsockemud_and_one_it_ha
     let hardware = interface(SIOCSIFHWADDR, ifreq(b"rose0", &rose0_address));
     lsockemud.asked(hardware).alone().reply(&done_with(Vec::new()));
     let mtu = interface(SIOCSIFMTU, ifreq(b"rose0", &251i32.to_ne_bytes()));
-    lsockemud.asked(mtu).alone().reply(&Reply::Failed { errno: libc::EPERM });
+    lsockemud.asked(mtu).alone().reply(&done_with(Vec::new()));
     let flags = interface(SIOCSIFFLAGS, ifreq(b"rose0", &[0xc1, 0x00]));
     lsockemud.asked(flags).alone().reply(&done_with(Vec::new()));
     let ax9 = interface(SIOCSIFMTU, ifreq(b"ax9", &256i32.to_ne_bytes()));
     lsockemud.asked(ax9).alone().reply(&Reply::Failed { errno: libc::ENODEV });
     let expected = "socket(AF_INET, SOCK_DGRAM, 0): descriptor EDOM\n\
                     ioctl(SIOCSIFHWADDR, rose0): 0 EDOM\n\
-                    ioctl(SIOCSIFMTU, rose0): -1 EPERM\n\
+                    ioctl(SIOCSIFMTU, rose0): 0 EDOM\n\
                     ioctl(SIOCSIFFLAGS, rose0): 0 EDOM\n\
                     ioctl(SIOCSIFFLAGS, lo): -1 EPERM\n\
                     ioctl(SIOCSIFMTU, ax9): -1 ENODEV\n";

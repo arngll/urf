@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: ISC
 
+use rustix::io::Errno;
 use urf::types::station::testing::id;
 use urf::types::{port, rose};
 
 use super::*;
 use crate::config::{Address, Link};
 use crate::linux::{Ifreq, Ioctl, State};
+use crate::socket::Privilege;
 use crate::testing::interfaces;
 
 fn names(found: Option<&Interface>) -> Option<(&str, u32)> {
@@ -172,4 +174,51 @@ fn netrom_and_rose_interfaces_are_up_while_packetd_is_in_reach_whatever_ports_it
         states,
         [("ax0", State::Down), ("nr0", State::Up), ("rose0", State::Up), ("ax1", State::Down)]
     );
+}
+
+fn mtu_of(name: &[u8], mtu: i32) -> Ifreq {
+    let mut bytes = [0; 40];
+    bytes[..name.len()].copy_from_slice(name);
+    bytes[16..20].copy_from_slice(&mtu.to_ne_bytes());
+    Ifreq::read(&bytes).unwrap()
+}
+
+#[test]
+fn each_kind_of_interface_starts_with_the_mtu_the_kernel_gave_its_device() {
+    let interfaces = interfaces();
+    let mtus = Mtus::default();
+    let started: Vec<(&str, u32)> =
+        interfaces.iter().map(|interface| (interface.name.as_str(), mtus.of(interface))).collect();
+    assert_eq!(started, [("ax0", 256), ("nr0", 236), ("rose0", 249), ("ax1", 256)]);
+}
+
+#[test]
+fn an_interface_keeps_the_mtu_a_privileged_caller_last_gave_it() {
+    let interfaces = interfaces();
+    let rose0 = interfaces.by_name("rose0").unwrap();
+    let mtus = Mtus::default();
+    assert_eq!(mtus.set(rose0, &mtu_of(b"rose0", 128), Privilege::Privileged), Ok(()));
+    assert_eq!(mtus.set(rose0, &mtu_of(b"rose0", 251), Privilege::Privileged), Ok(()));
+    assert_eq!(mtus.of(rose0), 251);
+    assert_eq!(mtus.of(interfaces.by_name("ax0").unwrap()), 256);
+}
+
+#[test]
+fn an_mtu_given_by_an_unprivileged_caller_is_eperm_and_changes_nothing() {
+    let interfaces = interfaces();
+    let rose0 = interfaces.by_name("rose0").unwrap();
+    let mtus = Mtus::default();
+    assert_eq!(mtus.set(rose0, &mtu_of(b"rose0", 251), Privilege::Unprivileged), Err(Errno::PERM));
+    assert_eq!(mtus.set(rose0, &mtu_of(b"rose0", -1), Privilege::Unprivileged), Err(Errno::PERM));
+    assert_eq!(mtus.of(rose0), 249);
+}
+
+#[test]
+fn a_negative_mtu_is_einval_and_changes_nothing() {
+    let interfaces = interfaces();
+    let nr0 = interfaces.by_name("nr0").unwrap();
+    let mtus = Mtus::default();
+    assert_eq!(mtus.set(nr0, &mtu_of(b"nr0", -1), Privilege::Privileged), Err(Errno::INVAL));
+    assert_eq!(mtus.set(nr0, &mtu_of(b"nr0", i32::MIN), Privilege::Privileged), Err(Errno::INVAL));
+    assert_eq!(mtus.of(nr0), 236);
 }

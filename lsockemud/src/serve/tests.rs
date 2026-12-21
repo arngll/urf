@@ -776,10 +776,33 @@ async fn siocsifflags_restating_the_flags_siocgifflags_gives_succeeds_and_any_ot
 }
 
 #[tokio::test]
-async fn siocsifmtu_and_siocsifaddr_are_eperm() {
+async fn siocsifmtu_sets_the_mtu_siocgifmtu_gives_on_each_kind_of_interface() {
     let lsockemud = lsockemud().await;
-    let mtu = lsockemud.interface(SIOCSIFMTU, &ifreq(b"rose0", &[0xfb, 0x00])).await;
-    assert_eq!(Reply::read(&mtu.data), Ok(failed(libc::EPERM)));
+    let cases = [(&b"ax0"[..], 512i32), (b"nr0", 0), (b"rose0", 128)];
+    for (name, mtu) in cases {
+        let set = lsockemud.interface(SIOCSIFMTU, &ifreq(name, &mtu.to_ne_bytes())).await;
+        assert_eq!(Reply::read(&set.data), Ok(done(&[])), "{name:?}");
+        let answer = lsockemud.interface(SIOCGIFMTU, &ifreq(name, &[])).await;
+        assert_eq!(answered(&answer), ifreq(name, &mtu.to_ne_bytes()), "{name:?}");
+    }
+    let rose0 = lsockemud.interface(SIOCSIFMTU, &ifreq(b"rose0", &251i32.to_ne_bytes())).await;
+    assert_eq!(Reply::read(&rose0.data), Ok(done(&[])));
+    let answer = lsockemud.interface(SIOCGIFMTU, &ifreq(b"rose0", &[])).await;
+    assert_eq!(answered(&answer), ifreq(b"rose0", &[0xfb, 0x00, 0x00, 0x00]));
+}
+
+#[tokio::test]
+async fn siocsifmtu_of_a_negative_mtu_is_einval_and_changes_nothing() {
+    let lsockemud = lsockemud().await;
+    let set = lsockemud.interface(SIOCSIFMTU, &ifreq(b"rose0", &(-1i32).to_ne_bytes())).await;
+    assert_eq!(Reply::read(&set.data), Ok(failed(libc::EINVAL)));
+    let answer = lsockemud.interface(SIOCGIFMTU, &ifreq(b"rose0", &[])).await;
+    assert_eq!(answered(&answer), ifreq(b"rose0", &[0xf9, 0x00]));
+}
+
+#[tokio::test]
+async fn siocsifaddr_is_eperm() {
+    let lsockemud = lsockemud().await;
     let inet = [0x02, 0x00, 0x00, 0x00, 44, 128, 0, 1];
     let address = lsockemud.interface(SIOCSIFADDR, &ifreq(b"rose0", &inet)).await;
     assert_eq!(Reply::read(&address.data), Ok(failed(libc::EPERM)));
