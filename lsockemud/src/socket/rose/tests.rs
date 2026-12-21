@@ -221,9 +221,9 @@ fn caller() -> Caller {
 }
 
 fn answered(socket: &Seqpacket, waiting: u32) -> Answer<Seqpacket> {
-    match socket.rang(&caller(), waiting, &interfaces()) {
-        Rang::Answer(answer) => *answer,
-        Rang::Refuse => panic!("the call was refused"),
+    match socket.decide_call(&caller(), waiting, &interfaces()) {
+        CallDecision::Answer(answer) => *answer,
+        CallDecision::Refuse => panic!("the call was refused"),
     }
 }
 
@@ -634,7 +634,7 @@ fn listen_on_an_unbound_socket_succeeds_and_bind_then_holds_the_name_and_listens
     assert_eq!(decided, Decision::HoldAndListen(held.clone()));
     socket.bound(held);
     assert_eq!(int(&mut socket, SOL_SOCKET, SO_ACCEPTCONN), done(&[1, 0, 0, 0]));
-    assert!(matches!(socket.rang(&caller(), 0, &interfaces()), Rang::Answer(_)));
+    assert!(matches!(socket.decide_call(&caller(), 0, &interfaces()), CallDecision::Answer(_)));
 }
 
 #[test]
@@ -686,12 +686,12 @@ fn a_call_is_answered_with_the_options_set_and_makes_a_socket_named_as_the_kerne
 
 #[test]
 fn a_call_is_refused_by_a_socket_not_listening_or_with_more_than_the_backlog_waiting() {
-    assert_eq!(bound().rang(&caller(), 0, &interfaces()), Rang::Refuse);
-    assert_eq!(connected().rang(&caller(), 0, &interfaces()), Rang::Refuse);
+    assert_eq!(bound().decide_call(&caller(), 0, &interfaces()), CallDecision::Refuse);
+    assert_eq!(connected().decide_call(&caller(), 0, &interfaces()), CallDecision::Refuse);
     let mut socket = bound();
     listening(&mut socket, 2);
-    assert!(matches!(socket.rang(&caller(), 2, &interfaces()), Rang::Answer(_)));
-    assert_eq!(socket.rang(&caller(), 3, &interfaces()), Rang::Refuse);
+    assert!(matches!(socket.decide_call(&caller(), 2, &interfaces()), CallDecision::Answer(_)));
+    assert_eq!(socket.decide_call(&caller(), 3, &interfaces()), CallDecision::Refuse);
 }
 
 #[test]

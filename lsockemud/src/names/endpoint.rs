@@ -95,7 +95,7 @@ impl<P: Protocol> Arrivals<P> {
                 self.register(order, register);
                 let _ = registered.send(());
             }
-            Command::Offer(rung) => self.rang(rung).await,
+            Command::Offer(rung) => self.ring_listeners(rung).await,
         }
     }
 
@@ -113,7 +113,7 @@ impl<P: Protocol> Arrivals<P> {
 
     async fn arrived(&mut self, arrival: Arrival<P>) {
         match arrival {
-            Arrival::Ring(rung) => self.rang(rung).await,
+            Arrival::Ring(rung) => self.ring_listeners(rung).await,
             Arrival::Packet(packet) => self.deliver(&packet),
             Arrival::Dropped(_)
             | Arrival::PortChanged(_)
@@ -123,7 +123,7 @@ impl<P: Protocol> Arrivals<P> {
         }
     }
 
-    async fn rang(&mut self, rung: Rung<P>) {
+    async fn ring_listeners(&mut self, rung: Rung<P>) {
         let Some(unheard) = pass_on(&mut self.listeners, rung) else { return };
         match P::fallback(&self.name).zip(self.offers.upgrade()) {
             Some((name, offers)) => {

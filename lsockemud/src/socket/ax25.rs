@@ -27,8 +27,8 @@ use crate::pair::Cookie;
 use crate::routes::Change;
 use crate::socket::seqpacket::{self, Filler, Mode, Restart, SocketLevel};
 use crate::socket::{
-    self, Administered, Answer, Ask, ConnectOutcome, Controlled, Decision, Place, Privilege, Rang,
-    Reading, Written, done, failed, refuse, replied,
+    self, Administered, Answer, Ask, CallDecision, ConnectOutcome, Controlled, Decision, Place,
+    Privilege, Reading, Written, done, failed, refuse, replied,
 };
 
 pub(crate) mod datagram;
@@ -303,16 +303,25 @@ impl socket::Seqpacket for Seqpacket {
         match data {}
     }
 
-    fn rang(&self, caller: &Caller, waiting: u32, interfaces: &Interfaces) -> Rang<Self> {
-        let Some(backlog) = self.backlog() else { return Rang::Refuse };
-        let Queue::Room = backlog.queue(waiting) else { return Rang::Refuse };
-        let Some(port) = arrived_on(&caller.link.port, interfaces) else { return Rang::Refuse };
-        let Ok(settings) = self.block.options.answering(self.pid) else { return Rang::Refuse };
-        let Some(peer) = self.peer_of(caller) else { return Rang::Refuse };
+    fn decide_call(
+        &self,
+        caller: &Caller,
+        waiting: u32,
+        interfaces: &Interfaces,
+    ) -> CallDecision<Self> {
+        let Some(backlog) = self.backlog() else { return CallDecision::Refuse };
+        let Queue::Room = backlog.queue(waiting) else { return CallDecision::Refuse };
+        let Some(port) = arrived_on(&caller.link.port, interfaces) else {
+            return CallDecision::Refuse;
+        };
+        let Ok(settings) = self.block.options.answering(self.pid) else {
+            return CallDecision::Refuse;
+        };
+        let Some(peer) = self.peer_of(caller) else { return CallDecision::Refuse };
         let called = caller.local;
         let caller = peer.sockaddr().write().to_vec();
         let socket = self.accepted(called, peer, port);
-        Rang::Answer(Box::new(Answer { settings, socket, caller }))
+        CallDecision::Answer(Box::new(Answer { settings, socket, caller }))
     }
 
     fn circuit_info(&self, form: InfoForm, status: &CircuitStatus<Ax25>) -> Reply {

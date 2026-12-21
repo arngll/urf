@@ -113,12 +113,12 @@ pub(crate) trait Seqpacket: Sized {
     fn written(&self, packet: Bytes) -> Written<Qualified<Self>>;
     fn received(&self, packet: Bytes) -> Bytes;
     fn qualified(&self, data: Qualified<Self>) -> Bytes;
-    fn rang(
+    fn decide_call(
         &self,
         caller: &<Self::Protocol as calls::Protocol>::Caller,
         waiting: u32,
         interfaces: &Interfaces,
-    ) -> Rang<Self>;
+    ) -> CallDecision<Self>;
     fn circuit_info(&self, asked: Self::Status, status: &CircuitStatus<Self::Protocol>) -> Reply;
     fn identity_info(&self, asked: Self::Identity, identity: &Identity) -> Reply;
     fn ended(&mut self, closed: &Closed<Self::Protocol>, at: Monotonic);
@@ -210,7 +210,7 @@ impl<S: Seqpacket> From<Administered> for Decision<S> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Rang<S: Seqpacket> {
+pub(crate) enum CallDecision<S: Seqpacket> {
     Refuse,
     Answer(Box<Answer<S>>),
 }

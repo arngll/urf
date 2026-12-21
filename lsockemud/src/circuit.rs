@@ -16,8 +16,8 @@ use crate::linux::proc::NeighborNumbers;
 use crate::names::{self, Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
 use crate::socket::{
-    self, Answer, Ask, Asking, Command, ConnectOutcome, ControlReply, Controlled, Decision, Host,
-    Place, Privilege, Rang, Reading, Ringing, Seqpacket, Table, Written, done, failed,
+    self, Answer, Ask, Asking, CallDecision, Command, ConnectOutcome, ControlReply, Controlled,
+    Decision, Host, Place, Privilege, Reading, Ringing, Seqpacket, Table, Written, done, failed,
 };
 use crate::{linux, routes};
 
@@ -95,7 +95,7 @@ enum Event<P: Calls> {
     Failed(NotConnected<P>),
     Closed(io::Result<()>),
     Ended(Closed<P>),
-    Rang(Rung<P>),
+    Ringing(Rung<P>),
     Finished,
 }
 
@@ -143,7 +143,7 @@ where
                 Event::Failed(why) => self.failed(&why).await,
                 Event::Closed(closed) => return self.closed(closed).await,
                 Event::Ended(closed) => self.ended(&closed),
-                Event::Rang(rung) => self.rang(rung).await,
+                Event::Ringing(rung) => self.answer_or_refuse(rung).await,
                 Event::Finished => return,
             }
         }
@@ -379,7 +379,7 @@ where
         }
     }
 
-    async fn rang(&mut self, rung: Rung<S::Protocol>) {
+    async fn answer_or_refuse(&mut self, rung: Rung<S::Protocol>) {
         let waiting = match self.end.outgoing.waiting(self.host.charge) {
             Ok(waiting) => waiting,
             Err(why) => {
@@ -387,9 +387,9 @@ where
                 return rung.reject(None).await;
             }
         };
-        match self.state.rang(rung.caller(), waiting, &self.host.interfaces) {
-            Rang::Refuse => rung.reject(None).await,
-            Rang::Answer(answer) => self.accept(rung, *answer).await,
+        match self.state.decide_call(rung.caller(), waiting, &self.host.interfaces) {
+            CallDecision::Refuse => rung.reject(None).await,
+            CallDecision::Answer(answer) => self.accept(rung, *answer).await,
         }
     }
 
@@ -477,7 +477,7 @@ impl<S: Seqpacket> Link<S> {
             Self::Placing(placing) => placing.next(&end.incoming).await,
             Self::Connected(carried) => carried.next(end, state).await,
             Self::Listening(rings) => tokio::select! {
-                Some(rung) = rings.recv() => Event::Rang(rung),
+                Some(rung) = rings.recv() => Event::Ringing(rung),
                 closed = end.incoming.closed() => Event::Closed(closed),
             },
             Self::Cleared(end_of_file) => Event::Closed(end_of_file.then_hang_up(end).await),

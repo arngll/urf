@@ -30,8 +30,8 @@ use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart, SocketLevel};
 use crate::socket::{
-    self, Administered, Answer, ConnectOutcome, Decision, Place, Privilege, Rang, Reading, Written,
-    done, failed, refuse, replied,
+    self, Administered, Answer, CallDecision, ConnectOutcome, Decision, Place, Privilege, Reading,
+    Written, done, failed, refuse, replied,
 };
 
 const NOTHING_UNSENT: u32 = 0;
@@ -202,13 +202,13 @@ impl socket::Seqpacket for Seqpacket {
         match data {}
     }
 
-    fn rang(&self, caller: &Caller, waiting: u32, _: &Interfaces) -> Rang<Self> {
+    fn decide_call(&self, caller: &Caller, waiting: u32, _: &Interfaces) -> CallDecision<Self> {
         let Link::Bound(Bound { address, state: State::Listening { backlog }, .. }) = self.link
         else {
-            return Rang::Refuse;
+            return CallDecision::Refuse;
         };
-        let Queue::Room = backlog.queue(waiting) else { return Rang::Refuse };
-        let Ok(settings) = self.options.settings() else { return Rang::Refuse };
+        let Queue::Room = backlog.queue(waiting) else { return CallDecision::Refuse };
+        let Ok(settings) = self.options.settings() else { return CallDecision::Refuse };
         let state = State::Connected { peer: caller.remote.node };
         let socket = Self {
             link: Link::Bound(Bound { address, user: caller.remote.user, state }),
@@ -216,7 +216,7 @@ impl socket::Seqpacket for Seqpacket {
             error: None,
         };
         let caller = Sockaddr::peer(caller.remote.user, caller.remote.node).write();
-        Rang::Answer(Box::new(Answer { settings, socket, caller }))
+        CallDecision::Answer(Box::new(Answer { settings, socket, caller }))
     }
 
     fn circuit_info(&self, asked: Never, _: &CircuitStatus<Netrom>) -> Reply {

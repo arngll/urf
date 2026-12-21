@@ -840,12 +840,12 @@ fn caller(port: &str) -> Caller {
     }
 }
 
-fn rang(listener: &Seqpacket, port: &str, waiting: u32) -> Rang<Seqpacket> {
-    listener.rang(&caller(port), waiting, &interfaces())
+fn decide_call(listener: &Seqpacket, port: &str, waiting: u32) -> CallDecision<Seqpacket> {
+    listener.decide_call(&caller(port), waiting, &interfaces())
 }
 
 fn answered(listener: &Seqpacket, port: &str) -> Answer<Seqpacket> {
-    let Rang::Answer(answer) = rang(listener, port, 0) else {
+    let CallDecision::Answer(answer) = decide_call(listener, port, 0) else {
         panic!("the call was refused");
     };
     *answer
@@ -902,29 +902,29 @@ fn a_listening_socket_keeps_its_name_has_no_peer_and_is_not_read() {
 #[test]
 fn a_listening_socket_answers_calls_until_more_than_its_backlog_wait() {
     let listener = listening(On::Port(vhf()), 1);
-    assert!(matches!(rang(&listener, "vhf", 0), Rang::Answer(_)));
-    assert!(matches!(rang(&listener, "vhf", 1), Rang::Answer(_)));
-    assert_eq!(rang(&listener, "vhf", 2), Rang::Refuse);
+    assert!(matches!(decide_call(&listener, "vhf", 0), CallDecision::Answer(_)));
+    assert!(matches!(decide_call(&listener, "vhf", 1), CallDecision::Answer(_)));
+    assert_eq!(decide_call(&listener, "vhf", 2), CallDecision::Refuse);
 }
 
 #[test]
 fn a_backlog_below_zero_is_4096() {
     let listener = listening(On::Port(vhf()), -1);
-    assert!(matches!(rang(&listener, "vhf", 4096), Rang::Answer(_)));
-    assert_eq!(rang(&listener, "vhf", 4097), Rang::Refuse);
+    assert!(matches!(decide_call(&listener, "vhf", 4096), CallDecision::Answer(_)));
+    assert_eq!(decide_call(&listener, "vhf", 4097), CallDecision::Refuse);
 }
 
 #[test]
 fn a_call_that_rings_a_socket_not_listening_is_refused() {
     for socket in [text(), bound_on_vhf(), connected()] {
-        assert_eq!(rang(&socket, "vhf", 0), Rang::Refuse);
+        assert_eq!(decide_call(&socket, "vhf", 0), CallDecision::Refuse);
     }
 }
 
 #[test]
 fn a_call_that_arrives_on_a_port_no_interface_names_is_refused() {
     let listener = listening(On::EveryPort, 5);
-    assert_eq!(rang(&listener, "uhf", 0), Rang::Refuse);
+    assert_eq!(decide_call(&listener, "uhf", 0), CallDecision::Refuse);
 }
 
 #[test]
@@ -933,7 +933,7 @@ fn a_call_to_a_listener_whose_t2_is_longer_than_its_t1_is_refused() {
     decide(&mut listener, setsockopt(2, &int(2)));
     decide(&mut listener, setsockopt(5, &int(3)));
     decide(&mut listener, listen(5));
-    assert_eq!(rang(&listener, "vhf", 0), Rang::Refuse);
+    assert_eq!(decide_call(&listener, "vhf", 0), CallDecision::Refuse);
 }
 
 #[test]

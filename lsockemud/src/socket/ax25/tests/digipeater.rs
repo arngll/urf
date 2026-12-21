@@ -110,7 +110,9 @@ fn listen_without_ax25_iamdigi_holds_the_station_name_as_before() {
 #[test]
 fn a_call_through_a_digipeater_listener_gives_the_caller_by_the_path_back_marked_up_to_it() {
     let listener = listening_as_digipeater();
-    let Rang::Answer(answer) = listener.rang(&through_the_listener(), 0, &interfaces()) else {
+    let CallDecision::Answer(answer) =
+        listener.decide_call(&through_the_listener(), 0, &interfaces())
+    else {
         panic!("the call was refused");
     };
     let Answer { mut socket, caller, settings } = *answer;

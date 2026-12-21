@@ -28,8 +28,8 @@ use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart, SocketLevel};
 use crate::socket::{
-    self, Administered, Answer, Ask, ConnectOutcome, Decision, Place, Privilege, Rang, Reading,
-    Ringing, Written, done, failed, refuse, replied,
+    self, Administered, Answer, Ask, CallDecision, ConnectOutcome, Decision, Place, Privilege,
+    Reading, Ringing, Written, done, failed, refuse, replied,
 };
 
 const MOST_DIGIPEATERS: usize = 6;
@@ -243,10 +243,10 @@ impl socket::Seqpacket for Seqpacket {
         self.marked(QUALIFIED, data)
     }
 
-    fn rang(&self, caller: &Caller, waiting: u32, _: &Interfaces) -> Rang<Self> {
-        let Some(backlog) = self.listening() else { return Rang::Refuse };
-        let Queue::Room = backlog.queue(waiting) else { return Rang::Refuse };
-        let Ok(settings) = self.options.settings() else { return Rang::Refuse };
+    fn decide_call(&self, caller: &Caller, waiting: u32, _: &Interfaces) -> CallDecision<Self> {
+        let Some(backlog) = self.listening() else { return CallDecision::Refuse };
+        let Queue::Room = backlog.queue(waiting) else { return CallDecision::Refuse };
+        let Ok(settings) = self.options.settings() else { return CallDecision::Refuse };
         let peer = Sockaddr::peer(caller.remote, &caller.via);
         let written = peer.write();
         let stage = match self.options.defer {
@@ -256,7 +256,7 @@ impl socket::Seqpacket for Seqpacket {
         let mut socket = Self::new();
         socket.link = Link::Bound(Bound { sockaddr: Sockaddr::name(caller.local), stage });
         socket.options = self.options.clone();
-        Rang::Answer(Box::new(Answer { settings, socket, caller: written }))
+        CallDecision::Answer(Box::new(Answer { settings, socket, caller: written }))
     }
 
     fn circuit_info(&self, asked: Never, _: &CircuitStatus<Rose>) -> Reply {
