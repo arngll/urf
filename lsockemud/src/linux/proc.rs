@@ -18,6 +18,7 @@ use crate::linux::rose::{self, Sockaddr};
 const NET: &[u8] = b"/proc/net/";
 const SYS_NET: &[u8] = b"/proc/sys/net/";
 const NR_DEFAULT_FAILS: u32 = 2;
+const NR_DEFAULT_OBS: u32 = 6;
 
 const NETROM_SOCKETS: &str = "user_addr dest_node src_node  dev    my  your  st  vs  vr  va    t1     t2     t4      idle   n2  wnd Snd-Q Rcv-Q inode\n";
 const AX25_ROUTES: &str = "callsign  dev  mode digipeaters\n";
@@ -55,6 +56,7 @@ pub(crate) enum File {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Sysctl {
     NetromLinkFailsCount,
+    NetromObsolescenceCountInitialiser,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,16 +186,19 @@ impl Sysctl {
     pub(crate) fn text(self) -> String {
         match self {
             Self::NetromLinkFailsCount => format!("{NR_DEFAULT_FAILS}\n"),
+            Self::NetromObsolescenceCountInitialiser => format!("{NR_DEFAULT_OBS}\n"),
         }
     }
 }
 
 impl Family for Sysctl {
-    const FILES: &'static [Self] = &[Self::NetromLinkFailsCount];
+    const FILES: &'static [Self] =
+        &[Self::NetromLinkFailsCount, Self::NetromObsolescenceCountInitialiser];
 
     fn name(self) -> &'static str {
         match self {
             Self::NetromLinkFailsCount => "netrom/link_fails_count",
+            Self::NetromObsolescenceCountInitialiser => "netrom/obsolescence_count_initialiser",
         }
     }
 }
