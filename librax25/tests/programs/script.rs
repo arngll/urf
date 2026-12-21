@@ -136,6 +136,23 @@ impl Asked {
         self.send(reply, None);
     }
 
+    pub fn still_open_after(self, wait: Duration) -> Self {
+        let mut ready = [PollFd::new(&self.connection, PollFlags::IN)];
+        rustix::event::poll(&mut ready, Some(&Timespec::try_from(wait).unwrap())).unwrap();
+        assert!(
+            ready[0].revents().is_empty(),
+            "the program sent or closed: {:?}",
+            ready[0].revents()
+        );
+        self
+    }
+
+    pub fn closed_by_the_program(self) {
+        let mut data = [0; 1];
+        let received = rustix::net::recv(&self.connection, &mut data, RecvFlags::empty()).unwrap();
+        assert_eq!(received.0, 0, "the program sent more after its request");
+    }
+
     pub fn attaching(self, reply: &Reply, attached: impl AsFd) {
         self.send(reply, Some(attached.as_fd()));
     }

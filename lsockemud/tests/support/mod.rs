@@ -80,6 +80,16 @@ impl Lsockemud {
         started
     }
 
+    pub fn node_neighboring(neighbor: &str) -> Self {
+        let route = format!("route \"{neighbor}\" port=\"vhf\" quality=200");
+        let netrom = Netrom::every(1);
+        let started =
+            Self::start_as(|station| station.block(&netrom.kdl()).netrom_route(&route), "");
+        std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
+        started.remove_ports_file("rsports");
+        started
+    }
+
     pub fn associated() -> Self {
         let user = format!("user {} \"{ROSE_USER}\"\n", rustix::process::getuid().as_raw());
         let started = Self::start_as(|station| station, &user);

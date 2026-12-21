@@ -436,3 +436,119 @@ fn libax25s_netrom_readers_read_lsockemuds_netrom_files_with_a_circuit_up() {
     assert_eq!(far_end.caller.remote, caller);
     assert_eq!(far_end.heard, Vec::<bytes::Bytes>::new());
 }
+
+const AX25_RESTARTED: &str = "ax25 restart: SA_RESTART set\n\
+     connect = -1 errno 115 (Operation now in progress) after 2.0s alarms 1\n\
+     connect again = -1 errno 115 (Operation now in progress) after 2.0s alarms 1\n\
+     poll = 0 revents 0x0\n\
+     SO_ERROR = 0 (Success)\n\
+     write = -1 errno 107 (Transport endpoint is not connected) after 2.0s alarms 1\n\
+     connect third = -1 errno 115 (Operation now in progress) after 2.0s alarms 1\n";
+
+const AX25_INTERRUPTED: &str = "ax25 norestart: SA_RESTART clear\n\
+     connect = -1 errno 4 (Interrupted system call) after 2.0s alarms 1\n\
+     connect again = -1 errno 115 (Operation now in progress) after 2.0s alarms 1\n\
+     poll = 0 revents 0x0\n\
+     SO_ERROR = 0 (Success)\n\
+     write = -1 errno 107 (Transport endpoint is not connected) after 2.0s alarms 1\n\
+     connect third = -1 errno 115 (Operation now in progress) after 2.0s alarms 1\n";
+
+const NETROM_RESTARTED: &str = "netrom restart: SA_RESTART set\n\
+     connect = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n\
+     connect again = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n\
+     poll = 0 revents 0x0\n\
+     SO_ERROR = 0 (Success)\n\
+     write = -1 errno 107 (Transport endpoint is not connected) after 2.0s alarms 1\n\
+     connect third = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n";
+
+const NETROM_INTERRUPTED: &str = "netrom norestart: SA_RESTART clear\n\
+     connect = -1 errno 4 (Interrupted system call) after 2.0s alarms 1\n\
+     connect again = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n\
+     poll = 0 revents 0x0\n\
+     SO_ERROR = 0 (Success)\n\
+     write = -1 errno 107 (Transport endpoint is not connected) after 2.0s alarms 1\n\
+     connect third = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n";
+
+const ROSE_RESTARTED: &str = "rose restart: SA_RESTART set\n\
+     connect = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n\
+     connect again = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n\
+     poll = 0 revents 0x0\n\
+     SO_ERROR = 0 (Success)\n\
+     write = -1 errno 107 (Transport endpoint is not connected) after 2.0s alarms 1\n\
+     connect third = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n";
+
+const ROSE_INTERRUPTED: &str = "rose norestart: SA_RESTART clear\n\
+     connect = -1 errno 4 (Interrupted system call) after 2.0s alarms 1\n\
+     connect again = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n\
+     poll = 0 revents 0x0\n\
+     SO_ERROR = 0 (Success)\n\
+     write = -1 errno 107 (Transport endpoint is not connected) after 2.0s alarms 1\n\
+     connect third = -1 errno 114 (Operation already in progress) after 2.0s alarms 1\n";
+
+fn connect_interrupted_by_alarm(near: &support::Lsockemud, family: &str, handler: &str) -> String {
+    let include = [near.libax25.join("include")];
+    let libraries = [(near.libax25.join("lib"), "ax25"), (support::librax25(), "rax25")];
+    let program = support::compiled(&near.dir, "connsig", &include, &libraries);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let output = runtime.block_on(async {
+        let run = tokio::process::Command::new(program)
+            .args([family, handler])
+            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .kill_on_drop(true)
+            .output();
+        timeout(PATIENCE, run).await.expect("connsig exits in time").unwrap()
+    });
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+    assert!(output.status.success(), "{}", output.status);
+    String::from_utf8(output.stdout).unwrap().lines().map(with_the_elapsed_time_bounded).collect()
+}
+
+fn with_the_elapsed_time_bounded(line: &str) -> String {
+    let Some((before, after)) = line.split_once(" after ") else { return format!("{line}\n") };
+    let (elapsed, rest) = after.split_once("s ").unwrap_or_else(|| panic!("{line}"));
+    let elapsed: f64 = elapsed.parse().unwrap_or_else(|why| panic!("{line}: {why}"));
+    assert!((2.0..3.0).contains(&elapsed), "{line}: not between 2.0 and 3.0 seconds");
+    format!("{before} after 2.0s {rest}\n")
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_blocking_ax25_connect_a_restarting_handler_interrupts_is_einprogress_as_in_the_kernel() {
+    let near = support::Lsockemud::start();
+    assert_eq!(connect_interrupted_by_alarm(&near, "ax25", "restart"), AX25_RESTARTED);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_blocking_ax25_connect_a_handler_without_sa_restart_interrupts_is_eintr_as_in_the_kernel() {
+    let near = support::Lsockemud::start();
+    assert_eq!(connect_interrupted_by_alarm(&near, "ax25", "norestart"), AX25_INTERRUPTED);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_blocking_netrom_connect_a_restarting_handler_interrupts_is_ealready_as_in_the_kernel() {
+    let near = support::Lsockemud::node_neighboring("N0DE-1");
+    assert_eq!(connect_interrupted_by_alarm(&near, "netrom", "restart"), NETROM_RESTARTED);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_blocking_netrom_connect_a_handler_without_sa_restart_interrupts_is_eintr_as_in_the_kernel() {
+    let near = support::Lsockemud::node_neighboring("N0DE-1");
+    assert_eq!(connect_interrupted_by_alarm(&near, "netrom", "norestart"), NETROM_INTERRUPTED);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_blocking_rose_connect_a_restarting_handler_interrupts_is_ealready_as_in_the_kernel() {
+    let near = support::Lsockemud::rose();
+    assert_eq!(connect_interrupted_by_alarm(&near, "rose", "restart"), ROSE_RESTARTED);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_blocking_rose_connect_a_handler_without_sa_restart_interrupts_is_eintr_as_in_the_kernel() {
+    let near = support::Lsockemud::rose();
+    assert_eq!(connect_interrupted_by_alarm(&near, "rose", "norestart"), ROSE_INTERRUPTED);
+}

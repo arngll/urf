@@ -235,6 +235,36 @@ async fn a_blocking_connect_that_times_out_is_etimedout() {
 }
 
 #[tokio::test]
+async fn a_blocking_connect_given_up_on_whose_call_connects_is_0_to_the_next_connect() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.netrom_circuits_as(Some(circuit()));
+    recorder.hold_calls();
+    let socket = lsockemud.bound_to_nr0().await;
+    lsockemud.give_up_on(&socket, connect(to_node())).await;
+    until(|| (recorder.netrom_connects().len() == 1).then_some(())).await;
+    recorder.connects_held(0);
+    let answered = lsockemud.connect_once_placed(&socket, to_node(), libc::EALREADY).await;
+    assert_eq!(answered, done(&[]));
+    assert_eq!(lsockemud.call(&socket, connect(to_node())).await, failed(libc::EISCONN));
+}
+
+#[tokio::test]
+async fn a_blocking_connect_given_up_on_whose_call_times_out_leaves_so_error_and_econnrefused_once()
+{
+    let (lsockemud, recorder) = recorded().await;
+    recorder.netrom_circuits_as(Some(circuit()));
+    recorder.hold_calls();
+    let socket = lsockemud.bound_to_nr0().await;
+    lsockemud.give_up_on(&socket, connect(to_node())).await;
+    until(|| (recorder.netrom_connects().len() == 1).then_some(())).await;
+    recorder.tells_netrom_held(0, timed_out());
+    let answered = lsockemud.connect_once_placed(&socket, to_node(), libc::EALREADY).await;
+    assert_eq!(answered, failed(libc::ECONNREFUSED));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[110, 0, 0, 0]));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+}
+
+#[tokio::test]
 async fn a_blocking_connect_to_a_node_packetd_has_no_route_to_is_enetunreach() {
     let (lsockemud, recorder) = recorded().await;
     recorder.netrom_circuits_as(Some(circuit()));

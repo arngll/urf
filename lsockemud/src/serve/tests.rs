@@ -192,6 +192,27 @@ impl Lsockemud {
         exchange(&self.path, request.write(), attached).await
     }
 
+    async fn give_up_on(&self, socket: &OwnedFd, call: Call) {
+        let gave_up = connected(&self.path);
+        set_receive_timeout(&gave_up);
+        send(&gave_up, &Request::Call(call).write(), Some(socket.as_fd()));
+        rustix::net::shutdown(&gave_up, rustix::net::Shutdown::Write).unwrap();
+        let closed = tokio::task::spawn_blocking(move || receive(&gave_up)).await.unwrap();
+        assert_eq!(closed.data, bytes::Bytes::new());
+    }
+
+    async fn connect_once_placed(&self, socket: &OwnedFd, address: Vec<u8>, placing: i32) -> Reply {
+        let answered = async {
+            loop {
+                let answered = self.call(socket, connect(address.clone())).await;
+                if answered != failed(placing) {
+                    return answered;
+                }
+            }
+        };
+        tokio::time::timeout(PATIENCE, answered).await.unwrap()
+    }
+
     async fn interface(&self, request: u64, argument: &[u8]) -> Message {
         self.ask(Request::Interface { request, argument: argument.to_vec() }, None).await
     }
@@ -1098,21 +1119,34 @@ async fn a_blocking_connect_that_fails_is_the_errno_of_its_cause() {
 }
 
 #[tokio::test]
-async fn a_program_that_gave_up_on_a_blocking_connect_finds_it_connected() {
+async fn a_blocking_connect_given_up_on_whose_call_connects_is_0_to_the_next_connect_and_carries_data()
+ {
     let (lsockemud, recorder) = recorded().await;
     recorder.circuits_as(Some(established()));
     recorder.hold_calls();
     let socket = lsockemud.bound_on_vhf().await;
-    let gave_up = connected(&lsockemud.path);
-    let request = Request::Call(connect(to_n0call())).write();
-    send(&gave_up, &request, Some(socket.as_fd()));
+    lsockemud.give_up_on(&socket, connect(to_n0call())).await;
     until(|| (recorder.connects().len() == 1).then_some(())).await;
-    drop(gave_up);
     recorder.connects_held(0);
-    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
-    let peer = done(&peer);
-    while lsockemud.call(&socket, Call::GetPeerName).await != peer {}
+    let answered = lsockemud.connect_once_placed(&socket, to_n0call(), libc::EINPROGRESS).await;
+    assert_eq!(answered, done(&[]));
     assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, failed(libc::EISCONN));
+    send(&socket, b"first\r", None);
+    assert_eq!(written(&recorder, 1).await, [&b"first\r"[..]]);
+}
+
+#[tokio::test]
+async fn a_blocking_connect_given_up_on_whose_call_fails_leaves_so_error_and_econnrefused_once() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_calls();
+    let socket = lsockemud.bound_on_vhf().await;
+    lsockemud.give_up_on(&socket, connect(to_n0call())).await;
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    recorder.tells_held(0, timed_out());
+    let answered = lsockemud.connect_once_placed(&socket, to_n0call(), libc::EINPROGRESS).await;
+    assert_eq!(answered, failed(libc::ECONNREFUSED));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[110, 0, 0, 0]));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
 }
 
 #[tokio::test]

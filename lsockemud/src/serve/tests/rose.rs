@@ -352,6 +352,21 @@ async fn a_nonblocking_connect_is_fill_then_einprogress_and_writable_once_the_ca
 }
 
 #[tokio::test]
+async fn a_blocking_connect_given_up_on_whose_call_connects_is_0_to_the_next_connect() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.rose_circuits_as(Some(circuit()));
+    recorder.hold_calls();
+    let socket = lsockemud.bound_to_rose0().await;
+    lsockemud.give_up_on(&socket, connect(to_far())).await;
+    until(|| (recorder.rose_connects().len() == 1).then_some(())).await;
+    recorder.connects_held(0);
+    let answered = lsockemud.connect_once_placed(&socket, to_far(), libc::EALREADY).await;
+    assert_eq!(answered, done(&[]));
+    assert_eq!(lsockemud.call(&socket, connect(to_far())).await, failed(libc::EISCONN));
+    assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, done(&far_name()));
+}
+
+#[tokio::test]
 async fn a_connect_carries_the_rose_options_set_before_it_and_each_reads_back_as_set() {
     let (lsockemud, recorder) = recorded().await;
     recorder.rose_circuits_as(Some(circuit()));

@@ -107,6 +107,11 @@ impl Running {
         self.child.id()
     }
 
+    pub fn signal(&self, signal: libc::c_int) {
+        let pid = libc::pid_t::try_from(self.child.id()).unwrap();
+        assert_eq!(unsafe { libc::kill(pid, signal) }, 0, "kill {pid}");
+    }
+
     pub fn printed(&mut self, expected: &str) {
         for _ in expected.lines() {
             self.stdout.read_line(&mut self.printed).unwrap();
