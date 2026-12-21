@@ -35,12 +35,6 @@ struct Holders<E> {
     count: NonZeroUsize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Holding {
-    Shared,
-    Unheld,
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Released<E> {
     Kept,
@@ -70,17 +64,13 @@ impl<K, E> Default for Held<K, E> {
 }
 
 impl<K: Clone + Eq + Hash, E> Held<K, E> {
-    pub(crate) fn hold(&mut self, name: &K) -> Holding {
-        match self.names.get_mut(name) {
-            Some(holders) => {
-                holders.count = holders.count.saturating_add(1);
-                Holding::Shared
-            }
-            None => Holding::Unheld,
-        }
+    pub(crate) fn share(&mut self, name: &K) -> bool {
+        let Some(holders) = self.names.get_mut(name) else { return false };
+        holders.count = holders.count.saturating_add(1);
+        true
     }
 
-    pub(crate) fn bound(&mut self, name: K, endpoint: E) {
+    pub(crate) fn insert(&mut self, name: K, endpoint: E) {
         self.names.insert(name, Holders { endpoint, count: NonZeroUsize::MIN });
     }
 
@@ -309,7 +299,7 @@ impl<P: Protocol> Names<P> {
     }
 
     async fn hold(&mut self, name: P::Key) -> Result<(), Errno> {
-        if self.held.hold(&name) == Holding::Shared {
+        if self.held.share(&name) {
             return Ok(());
         }
         let Some(packetd) = self.packetd.borrow().clone() else { return Err(Errno::NETDOWN) };
@@ -317,7 +307,7 @@ impl<P: Protocol> Names<P> {
         let endpoint = endpoint.map_err(|why| linux::errno_of(&why))?;
         tracing::debug!("{name} held at packetd");
         let endpoint = endpoint::Handle::start(name.clone(), endpoint, self.offers.clone());
-        self.held.bound(name, endpoint);
+        self.held.insert(name, endpoint);
         Ok(())
     }
 

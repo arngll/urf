@@ -83,33 +83,33 @@ async fn packetd(double: Double) -> watch::Receiver<Option<packet::Handle>> {
 #[test]
 fn a_name_never_bound_is_unheld() {
     let mut held = Held::<Name, &str>::default();
-    assert_eq!(held.hold(&on_vhf("KZ2X-7")), Holding::Unheld);
+    assert!(!held.share(&on_vhf("KZ2X-7")));
     assert_eq!(held.endpoint(&on_vhf("KZ2X-7")), None);
 }
 
 #[test]
 fn a_name_bound_is_shared_by_the_next_holder_and_is_its_endpoint() {
     let mut held = Held::default();
-    held.bound(on_vhf("KZ2X-7"), "vhf endpoint");
-    assert_eq!(held.hold(&on_vhf("KZ2X-7")), Holding::Shared);
+    held.insert(on_vhf("KZ2X-7"), "vhf endpoint");
+    assert!(held.share(&on_vhf("KZ2X-7")));
     assert_eq!(held.endpoint(&on_vhf("KZ2X-7")), Some(&"vhf endpoint"));
 }
 
 #[test]
 fn an_address_on_one_port_on_another_port_and_on_every_port_are_three_names() {
     let mut held = Held::default();
-    held.bound(on_vhf("KZ2X-7"), "vhf endpoint");
-    assert_eq!(held.hold(&on("hf", "KZ2X-7")), Holding::Unheld);
-    assert_eq!(held.hold(&everywhere("KZ2X-7")), Holding::Unheld);
-    assert_eq!(held.hold(&on_vhf("KZ2X-8")), Holding::Unheld);
+    held.insert(on_vhf("KZ2X-7"), "vhf endpoint");
+    assert!(!held.share(&on("hf", "KZ2X-7")));
+    assert!(!held.share(&everywhere("KZ2X-7")));
+    assert!(!held.share(&on_vhf("KZ2X-8")));
 }
 
 #[test]
 fn an_address_as_a_station_and_as_a_digipeater_are_two_names() {
     let mut held = Held::default();
-    held.bound(on_vhf("KZ2X-7"), "station endpoint");
-    assert_eq!(held.hold(&digipeater_on_vhf("KZ2X-7")), Holding::Unheld);
-    held.bound(digipeater_on_vhf("KZ2X-7"), "digipeater endpoint");
+    held.insert(on_vhf("KZ2X-7"), "station endpoint");
+    assert!(!held.share(&digipeater_on_vhf("KZ2X-7")));
+    held.insert(digipeater_on_vhf("KZ2X-7"), "digipeater endpoint");
     assert_eq!(held.endpoint(&on_vhf("KZ2X-7")), Some(&"station endpoint"));
     assert_eq!(held.endpoint(&digipeater_on_vhf("KZ2X-7")), Some(&"digipeater endpoint"));
 }
@@ -117,20 +117,20 @@ fn an_address_as_a_station_and_as_a_digipeater_are_two_names() {
 #[test]
 fn the_endpoint_is_given_back_when_the_last_holder_has_gone() {
     let mut held = Held::default();
-    held.bound(everywhere("KZ2X-7"), "endpoint");
-    held.hold(&everywhere("KZ2X-7"));
-    held.hold(&everywhere("KZ2X-7"));
+    held.insert(everywhere("KZ2X-7"), "endpoint");
+    held.share(&everywhere("KZ2X-7"));
+    held.share(&everywhere("KZ2X-7"));
     assert_eq!(held.release(&everywhere("KZ2X-7")), Released::Kept);
     assert_eq!(held.release(&everywhere("KZ2X-7")), Released::Kept);
     assert_eq!(held.release(&everywhere("KZ2X-7")), Released::Last("endpoint"));
     assert_eq!(held.endpoint(&everywhere("KZ2X-7")), None);
-    assert_eq!(held.hold(&everywhere("KZ2X-7")), Holding::Unheld);
+    assert!(!held.share(&everywhere("KZ2X-7")));
 }
 
 #[test]
 fn releasing_a_name_not_held_keeps_the_names_held() {
     let mut held = Held::default();
-    held.bound(on_vhf("KZ2X-7"), "endpoint");
+    held.insert(on_vhf("KZ2X-7"), "endpoint");
     assert_eq!(held.release(&on("hf", "KZ2X-7")), Released::Kept);
     assert_eq!(held.endpoint(&on_vhf("KZ2X-7")), Some(&"endpoint"));
 }
