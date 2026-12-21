@@ -1645,3 +1645,17 @@ fn the_size_in_force_is_the_paclen_the_call_was_retuned_to() {
     assert_eq!(taken.indications.len(), 1);
     assert_eq!(a.state(), State::DataTransfer);
 }
+
+#[test]
+fn a_call_with_message_per_packet_sends_each_message_as_one_data_packet_with_m_clear() {
+    let params = Params {
+        paclen: NonZeroUsize::new(4).unwrap(),
+        message_per_packet: true,
+        ..Params::default()
+    };
+    let (mut a, _b) = connected_with(params);
+    let sent = a.send(Bytes::from_static(b"one message"), false);
+    assert_eq!(data_sent(&sent), vec![(Bytes::from_static(b"one message"), false, false)]);
+    let sent = a.send(Bytes::from_static(b"two"), true);
+    assert_eq!(data_sent(&sent), vec![(Bytes::from_static(b"two"), true, false)]);
+}

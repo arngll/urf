@@ -2769,3 +2769,30 @@ fn a_call_through_a_neighbor_with_other_options_is_reset_for_a_longer_data_packe
     let (cause, diagnostic) = (Cause::LocalProcedure, 39);
     assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ResetRequest { cause, diagnostic })]);
 }
+
+fn data_packets_heard(neighbor: &Neighbor) -> Vec<(usize, bool)> {
+    neighbor
+        .heard()
+        .into_iter()
+        .filter_map(|packet| match packet.body {
+            PacketBody::Data { more, data, .. } => Some((data.len(), more)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_call_through_a_neighbor_with_message_per_packet_sends_each_message_as_one_data_packet() {
+    let (mut rose, _l, r) = switching_through_n0r_with(&[Workaround::MessagePerPacket]);
+    let (mut reader, _writer) = place_call(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let up = crate::session::Received::Connected(crate::session::Established::Rose {
+        lci: lci(1),
+        through: r.via,
+        largest_packet: 32_636,
+    });
+    assert_eq!(told(&mut reader).last(), Some(&up));
+    let _ = r.heard();
+    writes(&mut rose, &r, bytes::Bytes::from(vec![b'w'; 600]));
+    assert_eq!(data_packets_heard(&r), vec![(600, false)]);
+}
