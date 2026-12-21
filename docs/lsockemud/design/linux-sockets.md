@@ -202,7 +202,12 @@ librax25: a program that linked the library would have its own
 lsockemud listens on a Unix-domain `SOCK_SEQPACKET` socket in the file
 system, `/run/lsockemud/lsockemud.sock` unless its configuration says
 otherwise.  librax25 finds it at that path, or at the path in the
-environment variable `RAX25_SOCKET`.  The file's owner, group and mode
+environment variable `RAX25_SOCKET`.  In a process the kernel started
+with `AT_SECURE` set, setuid, setgid or with file capabilities,
+librax25 ignores the variable, as glibc's `secure_getenv` would: such a
+program may hold privileges its caller lacks, and whoever starts it
+could otherwise point it at a daemon of their own, which would answer
+for every socket it opens.  The file's owner, group and mode
 are the access control: a process that can connect can use every
 callsign lsockemud's configuration allows, as a process on a machine
 with the kernel's implementation could.  lsockemud reads the peer's

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::ffi::OsString;
 use std::mem::{self, offset_of};
 use std::os::unix::ffi::OsStrExt;
 use std::ptr;
@@ -135,8 +136,14 @@ fn restarted<T: From<i8> + PartialOrd>(on_signal: OnSignal, mut call: impl FnMut
     }
 }
 
+fn service_path() -> OsString {
+    let privileged = unsafe { libc::getauxval(libc::AT_SECURE) } != 0;
+    let named = if privileged { None } else { std::env::var_os(SOCKET_VARIABLE) };
+    named.unwrap_or_else(|| SOCKET_PATH.into())
+}
+
 fn connect(on_signal: OnSignal) -> Result<Descriptor, Failure> {
-    let path = std::env::var_os(SOCKET_VARIABLE).unwrap_or_else(|| SOCKET_PATH.into());
+    let path = service_path();
     let path = path.as_bytes();
     let mut address: sockaddr_un = unsafe { mem::zeroed() };
     address.sun_family = libc::AF_UNIX as sa_family_t;

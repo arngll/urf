@@ -66,7 +66,10 @@ cc -static -o program program.c /path/to/lib/librax25.a
 
 The library looks for lsockemud's service socket at
 `/run/lsockemud/lsockemud.sock`.  Set the environment variable
-`RAX25_SOCKET` to use a different path.  When lsockemud is not
+`RAX25_SOCKET` to use a different path.  A privileged program, one the
+kernel starts setuid, setgid or with file capabilities, ignores the
+variable, as glibc's `secure_getenv` would, so that whoever starts it
+cannot point it at another daemon.  When lsockemud is not
 running, `socket()` for one of its families fails with `EAFNOSUPPORT`,
 as it did on a kernel built without that family.  Any other call on
 one of lsockemud's sockets fails with `ENOTCONN`.

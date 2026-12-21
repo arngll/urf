@@ -95,7 +95,8 @@ cc -static -o program program.c /path/to/lib/librax25.a
 ```
 
 librax25 finds lsockemud at `/run/lsockemud/lsockemud.sock`, or at the
-path in the environment variable `RAX25_SOCKET`.  When lsockemud is
+path in the environment variable `RAX25_SOCKET`, which a setuid,
+setgid or file-capable program ignores.  When lsockemud is
 not running, `socket()` fails with `EAFNOSUPPORT`, as it did on a
 kernel without the family.
 
