@@ -37,7 +37,7 @@ pub unsafe extern "C" fn ioctl(fd: c_int, request: c_ulong, argument: *mut c_voi
 }
 
 pub(crate) unsafe fn interface(fd: c_int, request: c_ulong, argument: *mut c_void) -> c_int {
-    let program = Errno::last();
+    let saved_errno = Errno::last();
     let answer = if ioctl::changes_interface(request) {
         unsafe { kernel_change(fd, request, argument) }
     } else {
@@ -47,7 +47,7 @@ pub(crate) unsafe fn interface(fd: c_int, request: c_ulong, argument: *mut c_voi
         return answer;
     }
     let asked = unsafe { interface_ours(request, argument) };
-    program.set();
+    saved_errno.set();
     returned(asked)
 }
 
@@ -85,7 +85,7 @@ fn target(fd: c_int, request: c_ulong) -> Target {
 }
 
 unsafe fn next_frame_length(fd: c_int, argument: *mut c_void) -> Result<c_int, Errno> {
-    let program = Errno::last();
+    let saved_errno = Errno::last();
     let mut rights = Rights::new();
     let mut message: msghdr = unsafe { mem::zeroed() };
     rights.set_control(&mut message);
@@ -94,7 +94,7 @@ unsafe fn next_frame_length(fd: c_int, argument: *mut c_void) -> Result<c_int, E
     if length < 0 && Errno::last() != Errno(libc::EAGAIN) {
         return Err(Errno::last());
     }
-    program.set();
+    saved_errno.set();
     let frame_length = length.max(0) as c_int;
     unsafe { memory::write(&frame_length.to_ne_bytes(), argument) }?;
     Ok(0)

@@ -80,7 +80,7 @@ unsafe fn sendmmsg_ours(
     count: c_uint,
     flags: c_int,
 ) -> Result<c_int, Errno> {
-    let program = Errno::last();
+    let saved_errno = Errno::last();
     let entries = unsafe { memory::entries(messages, (count as usize).min(kernel::UIO_MAXIOV)) }?;
     let mut sent = 0;
     for entry in entries {
@@ -91,7 +91,7 @@ unsafe fn sendmmsg_ours(
         }
         sent += 1;
     }
-    program.set();
+    saved_errno.set();
     Ok(sent)
 }
 

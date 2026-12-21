@@ -15,6 +15,13 @@ impl Errno {
     }
 }
 
+pub(crate) fn preserving_errno<T>(call: impl FnOnce() -> T) -> T {
+    let saved = Errno::last();
+    let result = call();
+    saved.set();
+    result
+}
+
 pub(crate) fn returned<T: From<i8>>(result: Result<T, Errno>) -> T {
     match result {
         Ok(value) => value,

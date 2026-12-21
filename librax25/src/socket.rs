@@ -167,7 +167,7 @@ unsafe fn connect_ours(
 }
 
 fn fill(fd: c_int) -> Result<u32, Errno> {
-    let program = Errno::last();
+    let saved_errno = Errno::last();
     let mut count = 0;
     loop {
         if kernel::send(fd, &FILLER, FILLING) >= 0 {
@@ -180,7 +180,7 @@ fn fill(fd: c_int) -> Result<u32, Errno> {
             errno => return Err(errno),
         }
     }
-    program.set();
+    saved_errno.set();
     Ok(count)
 }
 

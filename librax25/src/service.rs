@@ -8,7 +8,7 @@ use std::ptr;
 use libc::{c_char, c_int, c_uint, cmsghdr, iovec, msghdr, sa_family_t, sockaddr_un, socklen_t};
 use rax25_wire::{Call, Monotonic, Reply, Request, SOCKET_PATH, SOCKET_VARIABLE};
 
-use crate::errno::Errno;
+use crate::errno::{Errno, preserving_errno};
 use crate::kernel::{self, Descriptor};
 
 const LONGEST: usize = 65_536;
@@ -66,7 +66,7 @@ pub(crate) fn ask(
     attached: Option<c_int>,
     on_exec: OnExec,
 ) -> Result<Answer, Failure> {
-    asked(request, attached, on_exec, OnSignal::Interrupt)
+    exchange(request, attached, on_exec, OnSignal::Interrupt)
 }
 
 pub(crate) fn call(fd: c_int, call: Call) -> Result<Reply, Errno> {
@@ -93,20 +93,8 @@ pub(crate) fn result(reply: &Reply) -> Result<c_int, Errno> {
     }
 }
 
-fn asked(
-    request: &Request,
-    attached: Option<c_int>,
-    on_exec: OnExec,
-    on_signal: OnSignal,
-) -> Result<Answer, Failure> {
-    let program = Errno::last();
-    let answer = exchange(request, attached, on_exec, on_signal);
-    program.set();
-    answer
-}
-
 fn ask_about(fd: c_int, request: &Request, on_signal: OnSignal) -> Result<Reply, Errno> {
-    match asked(request, Some(fd), OnExec::Close, on_signal) {
+    match exchange(request, Some(fd), OnExec::Close, on_signal) {
         Ok(answer) => Ok(answer.reply),
         Err(Failure::Absent) => Err(Errno(libc::ENOTCONN)),
         Err(Failure::Errno(errno)) => Err(errno),
@@ -119,13 +107,15 @@ fn exchange(
     on_exec: OnExec,
     on_signal: OnSignal,
 ) -> Result<Answer, Failure> {
-    let message = request.write();
-    if message.len() > LONGEST {
-        return Err(Failure::Errno(Errno(libc::EMSGSIZE)));
-    }
-    let connection = connect(on_signal)?;
-    send(&connection, &message, attached, on_signal)?;
-    receive(&connection, on_exec, on_signal)
+    preserving_errno(|| {
+        let message = request.write();
+        if message.len() > LONGEST {
+            return Err(Failure::Errno(Errno(libc::EMSGSIZE)));
+        }
+        let connection = connect(on_signal)?;
+        send(&connection, &message, attached, on_signal)?;
+        receive(&connection, on_exec, on_signal)
+    })
 }
 
 fn retry_on_eintr<T: From<i8> + PartialOrd>(on_signal: OnSignal, mut call: impl FnMut() -> T) -> T {
