@@ -42,7 +42,7 @@ pub const NRPORTS: &str = "netrom KZ2X-2 KZNODE 236 NET/ROM\n";
 const ROSE_INTERFACE: &str = r#"interface "rose0" { rose { address "3100123456"; }; }
 "#;
 
-const RSPORTS: &str = "rose 3100123456 ROSE\n";
+pub const RSPORTS: &str = "rose 3100123456 ROSE\n";
 
 pub const NEAR_X121: &str = "3100123456";
 pub const FAR_X121: &str = "3100765432";

@@ -84,3 +84,27 @@ fn libax25_loads_the_nrports_port_whose_netrom_interface_lsockemud_serves_up_fro
     );
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
 }
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25_loads_the_rsports_port_whose_rose_interface_lsockemud_serves_up_from_packetd() {
+    let near = support::Lsockemud::rose();
+    let rsports = format!("{}gone 3100999999 No interface\n", support::RSPORTS);
+    std::fs::write(near.libax25.join("etc/ax25/rsports"), rsports).unwrap();
+
+    let output = ran(&near, "rsports");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "rs_config_load_ports=1\n\
+         rose addr=3100123456\n\
+         rose dev=rose0\n\
+         rose paclen=128\n\
+         rose desc=ROSE\n\
+         name(rose0)=rose\n\
+         port(3100123456)=rose\n\
+         port(3100999999)=(null)\n\
+         gone addr=(null)\n\
+         gone paclen=128\n"
+    );
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+}
