@@ -105,6 +105,34 @@ name the configuration gives, since programs would reach the kernel's.
 did, and lsockemud applies the association when that user binds, as
 the kernel did.
 
+## Beside a ROSE node program
+
+FPAC's `fpad`, and any program like it, gives a ROSE node its user
+access and keeps the node's routes.  packetd does both itself, so an
+operator who runs such a program through lsockemud decides which of the
+two does each.
+
+While `fpad` listens as a digipeater at its callsigns, a connection
+request sent through one of them comes to it.  When `fpad` is stopped,
+or is starting again, packetd handles those frames as it does when no
+program is there.  A request through one of the station's own callsigns
+with a ROSE address after it is answered by packetd, which places the
+ROSE call for the user itself.  A ROSE call for the station's address
+that no program listens for is put through to a user on the `user-port`
+of packetd's `rose` block, when the block names one.  So while `fpad`
+is down users are served by packetd, differently, and are not refused.
+To leave calls from the network to FPAC alone, leave `user-port` out of
+packetd's configuration.  packetd has no setting that stops it
+answering a user's request through one of its own callsigns; a callsign
+that FPAC alone uses, and that packetd does not hold on the port, is
+answered by nobody while `fpad` is down.
+
+`fpad` clears the ROSE routing table when it starts and then adds the
+routes its own configuration lists.  lsockemud does what it asks: every
+ROSE route packetd holds is removed, whoever added it, a route added
+with `packetctl` included.  With FPAC running, keep the station's ROSE
+routes in FPAC's configuration and nowhere else.
+
 ## Programs
 
 A program uses librax25 in one of three ways.  It may be linked with
