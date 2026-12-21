@@ -109,6 +109,31 @@ async fn a_call_through_a_digipeater_that_is_refused_is_answered_dm_by_the_marke
     assert_eq!(station.sent_frame().await, along(dm, SWITCH_TO_USER));
 }
 
+#[tokio::test]
+async fn an_answer_through_a_digipeater_under_a_pid_another_client_lists_at_its_address_is_refused()
+{
+    let station = station();
+    let (one, two) = (station.registered().await, station.registered().await);
+    let (_events, ring) = station.rung_through(&one, USER_TO_SWITCH).await;
+    station.bind_ax25(&two, listing("NJ7P", &[0xCC])).await.unwrap();
+
+    let ip = ax25::Setting::Pid(ax25::ClientPid::IP);
+    let refused = station.answer_ax25_with(&one, &ring.ringing, vec![ip]).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::InUse);
+}
+
+#[tokio::test]
+async fn an_answer_through_a_digipeater_is_not_refused_for_a_pid_listed_at_the_station_called() {
+    let station = station();
+    let (one, two) = (station.registered().await, station.registered().await);
+    let (_events, ring) = station.rung_through(&one, USER_TO_SWITCH).await;
+    station.bind_ax25(&two, listing("VE7APU", &[0xCC])).await.unwrap();
+
+    let ip = ax25::Setting::Pid(ax25::ClientPid::IP);
+    let answered = station.answer_ax25_with(&one, &ring.ringing, vec![ip]).await.unwrap();
+    assert_eq!(connected(answered).established.effective.pid, 0xCC);
+}
+
 fn for_w2vy() -> ax25::Dial {
     let behalf = ax25::Behalf { source: id("W2VY"), behind: vec![id("617385"), id("3020")] };
     ax25::Dial {

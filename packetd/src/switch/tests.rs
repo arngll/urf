@@ -3222,6 +3222,49 @@ fn a_digipeater_that_repeated_before_the_endpoints_address_goes_back_unmarked_af
     assert_eq!(born(&mgmt_rx).origin, Origin::Access { route });
 }
 
+const THROUGH_RELAY_TO_NJ7P: &[(&str, bool)] =
+    &[("W1XX", true), ("RELAY", false), ("NJ7P", false), ("2080", false)];
+
+#[test]
+fn a_call_through_our_own_hops_before_a_digipeater_endpoint_goes_back_with_them_marked() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
+    let (_listener, calls) = digipeater_listening(&handle, "NJ7P");
+    let sabm = command_along(Unnumbered::Sabm, "W1AW", "VE7APU", THROUGH_RELAY_TO_NJ7P);
+    handle.route_frame(VHF, &sabm.encode());
+
+    let (_key, via, through, held) = held_through(&calls);
+    assert_eq!(via, test_ids(&["W1XX"]));
+    assert_eq!(through.behind, test_ids(&["2080"]));
+    let _session = held.answer().try_recv().ok().flatten().expect("the call is answered");
+    let born = born(&mgmt_rx);
+    let route = Route::along(test_ids(&["2080", "NJ7P", "RELAY"]), test_ids(&["W1XX"]));
+    assert_eq!(born.origin, Origin::Access { route });
+    assert!(born.inbox.frames.try_recv().is_ok(), "the SABM is the link's");
+
+    let disc = command_along(Unnumbered::Disc, "W1AW", "VE7APU", THROUGH_RELAY_TO_NJ7P);
+    handle.route_frame(VHF, &disc.encode());
+    assert_eq!(born.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(disc.encode()));
+    assert!(port_rx.try_recv().is_err(), "the circuit's frames are not repeated");
+}
+
+#[tokio::test]
+async fn a_caller_through_our_own_hops_before_a_digipeater_endpoint_may_abandon_its_call() {
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
+    let (_listener, calls) = digipeater_listening(&handle, "NJ7P");
+    let sabm = command_along(Unnumbered::Sabm, "W1AW", "VE7APU", THROUGH_RELAY_TO_NJ7P);
+    handle.route_frame(VHF, &sabm.encode());
+    let (_key, _via, _through, mut held) = held_through(&calls);
+
+    let disc = command_along(Unnumbered::Disc, "W1AW", "VE7APU", THROUGH_RELAY_TO_NJ7P);
+    handle.route_frame(VHF, &disc.encode());
+    let abandoned = tokio::time::timeout(Duration::from_secs(5), held.abandoned()).await;
+    assert_eq!(abandoned, Ok(crate::session::Closed::Normal));
+    let mut dm = Frame::response_u(id("W1AW"), id("VE7APU"), Unnumbered::Dm, Final::Final);
+    dm.along(&marked(&[("2080", true), ("NJ7P", true), ("RELAY", true), ("W1XX", false)]));
+    assert_eq!(Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap(), dm);
+    assert!(port_rx.try_recv().is_err(), "and nothing else");
+}
+
 #[test]
 fn a_refused_call_through_a_digipeater_is_answered_dm_by_the_marked_path() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
