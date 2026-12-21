@@ -296,6 +296,22 @@ async fn a_connect_on_an_unbound_socket_binds_it_to_rose0_with_the_association()
 }
 
 #[tokio::test]
+async fn a_connect_whose_name_packetd_refused_leaves_the_socket_bound_and_holding_nothing() {
+    let (lsockemud, recorder) = recorded_for(associated()).await;
+    recorder.rose_circuits_as(Some(circuit()));
+    recorder.refuse_binds_at(vec![id("KZ2X-3").into()]);
+    let socket = lsockemud.rose().await;
+    assert_eq!(lsockemud.call(&socket, connect(to_far())).await, failed(libc::EADDRINUSE));
+    let name = rose_sockaddr(ROSE0, KZ2X_3_WRITTEN, &[]);
+    assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&name));
+    recorder.refuse_binds_at(Vec::new());
+    assert_eq!(lsockemud.call(&socket, connect(to_far())).await, done(&[]));
+    assert_eq!(recorder.binds(), vec![held("KZ2X", 3), held("KZ2X", 3)]);
+    assert_eq!(recorder.closes(), Vec::new());
+    assert_eq!(recorder.rose_connects(), vec![far_called(vec![largest_paclen()])]);
+}
+
+#[tokio::test]
 async fn a_connect_on_an_unbound_socket_without_an_association_is_einval() {
     let (lsockemud, recorder) = recorded().await;
     let socket = lsockemud.rose().await;

@@ -256,6 +256,22 @@ async fn a_blocking_connect_whose_name_packetd_refuses_is_eaddrinuse_and_places_
 }
 
 #[tokio::test]
+async fn a_connect_whose_name_packetd_refused_leaves_the_socket_bound_and_holding_nothing() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.netrom_circuits_as(Some(circuit()));
+    recorder.refuse_binds_at(vec![id("KZ2X-2").into()]);
+    let socket = lsockemud.bound_to_nr0().await;
+    assert_eq!(lsockemud.call(&socket, connect(to_node())).await, failed(libc::EADDRINUSE));
+    assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&nr0_name()));
+    recorder.refuse_binds_at(Vec::new());
+    assert_eq!(lsockemud.call(&socket, connect(to_node())).await, done(&[]));
+    let binds = vec![held("KZ2X", 2, &["KZNODE"]), held("KZ2X", 2, &["KZNODE"])];
+    assert_eq!(recorder.binds(), binds);
+    assert_eq!(recorder.closes(), Vec::new());
+    assert_eq!(recorder.netrom_connects(), vec![node_called(Vec::new())]);
+}
+
+#[tokio::test]
 async fn a_nonblocking_connect_is_fill_then_einprogress_and_writable_once_the_call_connects() {
     let (lsockemud, recorder) = recorded().await;
     recorder.netrom_circuits_as(Some(circuit()));
