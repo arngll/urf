@@ -205,6 +205,14 @@ impl Neighbor {
         }
     }
 
+    fn sends_octets(&self, rose: &mut super::Rose, octets: &'static [u8]) {
+        rose.on_tapped(crate::switch::Tapped {
+            key: crate::switch::LinkKey { port: self.via.port, remote: self.via.id, local: node() },
+            data: bytes::Bytes::from_static(octets),
+            session: None,
+        });
+    }
+
     /// The neighbor sends `rose` `packet`.
     fn sends(&self, rose: &mut super::Rose, packet: &Packet) {
         rose.on_tapped(self.tapped(None, packet));
@@ -3027,4 +3035,97 @@ fn a_switched_call_forwards_interrupts_and_their_confirmations_unchanged_whateve
     assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x23, 0x01, 0x02]]);
     l.sends(&mut rose, &Packet::parse(&[0x10, 0x07, 0x27]).unwrap());
     assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x27]]);
+}
+
+fn reset_told(diagnostic: u8, cause: u8) -> crate::session::Received {
+    let clear = crate::session::Clear { cause, diagnostic };
+    crate::session::Received::Reset(crate::session::Reset::Rose(clear))
+}
+
+#[test]
+fn a_packet_of_an_unidentifiable_type_on_a_call_up_resets_it_with_diagnostic_33() {
+    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(&[]);
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x07]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x13, 0x21]]);
+    assert_eq!(told(&mut reader), vec![reset_told(33, 0x11)]);
+}
+
+#[test]
+fn a_packet_with_no_type_on_a_call_up_resets_it_with_diagnostic_38() {
+    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(&[]);
+    r.sends_octets(&mut rose, &[0x10, 0x01]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x13, 0x26]]);
+    assert_eq!(told(&mut reader), vec![reset_told(38, 0x11)]);
+}
+
+#[test]
+fn a_data_packet_with_the_d_bit_on_a_call_up_resets_it_as_incompatible_with_diagnostic_40() {
+    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(&[]);
+    r.sends_octets(&mut rose, &[0x50, 0x01, 0x00, 0x41]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x11, 0x28]]);
+    assert_eq!(told(&mut reader), vec![reset_told(40, 0x11)]);
+}
+
+#[test]
+fn a_packet_of_an_unidentifiable_type_on_a_free_channel_is_cleared_with_diagnostic_33() {
+    let (mut rose, _l, r) = switching();
+    r.sends_octets(&mut rose, &[0x10, 0x09, 0x07]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x09, 0x13, 0x13, 0x21]]);
+    r.sends_octets(&mut rose, &[0x10, 0x09, 0x07]);
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new(), "the channel is held for our clear");
+}
+
+#[test]
+fn a_packet_with_no_type_on_a_free_channel_is_cleared_with_diagnostic_38() {
+    let (mut rose, _l, r) = switching();
+    r.sends_octets(&mut rose, &[0x10, 0x09]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x09, 0x13, 0x13, 0x26]]);
+}
+
+#[test]
+fn a_data_packet_with_the_d_bit_on_a_free_channel_is_cleared_as_data_is_there() {
+    let (mut rose, _l, r) = switching();
+    r.sends_octets(&mut rose, &[0x50, 0x09, 0x00, 0x41]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x09, 0x13, 0x13, 0x14]]);
+}
+
+#[test]
+fn a_packet_of_an_unidentifiable_type_on_a_switched_call_not_yet_accepted_clears_both_halves() {
+    let (mut rose, l, r) = switching();
+    switched_from_l_to_r(&mut rose, &l, &r);
+    l.sends_octets(&mut rose, &[0x10, 0x07, 0x07]);
+    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::LocalProcedure, 33, &here())]);
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::RemoteProcedure, 33, &here())]);
+}
+
+#[test]
+fn a_packet_of_an_unidentifiable_type_on_channel_zero_is_answered_with_a_diagnostic_packet() {
+    let (mut rose, _l, r) = switching();
+    r.sends_octets(&mut rose, &[0x10, 0x00, 0x07]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x00, 0xF1, 0x21, 0x10, 0x00, 0x07]]);
+}
+
+#[test]
+fn a_packet_too_short_for_a_channel_is_answered_with_a_diagnostic_packet() {
+    let (mut rose, _l, r) = switching();
+    r.sends_octets(&mut rose, &[0x10]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x00, 0xF1, 0x26, 0x10]]);
+    r.sends_octets(&mut rose, &[0x10, 0x00]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x00, 0xF1, 0x26, 0x10, 0x00]]);
+}
+
+#[test]
+fn a_packet_with_an_invalid_general_format_identifier_is_answered_with_a_diagnostic_packet() {
+    let (mut rose, _l, r) = switching();
+    r.sends_octets(&mut rose, &[0x30, 0x01, 0x0B, 0xAA]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x00, 0xF1, 0x28, 0x30, 0x01, 0x0B]]);
+    r.sends_octets(&mut rose, &[0x20, 0x05, 0x00]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x00, 0xF1, 0x28, 0x20, 0x05, 0x00]]);
+}
+
+#[test]
+fn a_diagnostic_packet_that_arrives_gets_no_answer() {
+    let (mut rose, _l, r) = switching();
+    r.sends_octets(&mut rose, &[0x10, 0x00, 0xF1, 0x26, 0x10]);
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
 }

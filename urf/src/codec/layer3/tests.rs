@@ -37,7 +37,7 @@ fn a_net_rom_frame_is_a_circuits_or_a_nodes_broadcast_by_its_first_byte() {
 
 #[test]
 fn a_rose_packet_is_read_under_its_pid() {
-    let data = PacketBody::Diagnostic { code: 9 };
+    let data = PacketBody::Diagnostic { code: 9, explanation: bytes::Bytes::new() };
     let packet = Packet { lci: Lci::try_from(5).unwrap(), body: data };
     assert_eq!(Layer3::read(Pid::X25Plp, &packet.encode()), Some(Layer3::Rose(packet)));
 }

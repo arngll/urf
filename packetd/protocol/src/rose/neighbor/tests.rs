@@ -142,7 +142,9 @@ fn a_limit_of_one_to_4095_calls_is_one() {
 fn a_packet_on_channel_zero_that_is_no_restart_does_nothing() {
     let mut a = Neighbor::default();
     let _ = a.send(call_accepted(1));
-    let packet = Packet { lci: Lci::ZERO, body: PacketBody::Diagnostic { code: 0x26 } };
+    let explanation = bytes::Bytes::from_static(&[0x10]);
+    let packet =
+        Packet { lci: Lci::ZERO, body: PacketBody::Diagnostic { code: 0x26, explanation } };
     assert_eq!(a.on_channel_zero(&packet), Effects::default());
     assert!(!a.is_restarted());
 }

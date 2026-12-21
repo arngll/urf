@@ -1872,3 +1872,48 @@ fn data_in_sequence_but_beyond_the_window_resets_the_call_with_diagnostic_1() {
     assert_eq!(resetting.transmit.last().unwrap().encode(), [0x10, 0x01, 0x1B, 0x13, 0x01]);
     assert_eq!(resetting.indications, vec![INVALID_PS]);
 }
+
+fn resetting_for(effects: &Effects) -> (Vec<Vec<u8>>, Vec<Indication>) {
+    let sent = effects.transmit.iter().map(Packet::encode).collect();
+    (sent, effects.indications.clone())
+}
+
+#[test]
+fn a_packet_of_an_unidentifiable_type_in_data_transfer_resets_the_call_with_diagnostic_33() {
+    let (mut a, _b) = connected();
+    let told = Indication::Reset { cause: Cause::RemoteProcedure, diagnostic: 33 };
+    assert_eq!(
+        resetting_for(&a.on_unreadable(Unreadable::Unidentifiable)),
+        (vec![vec![0x10, 0x01, 0x1B, 0x13, 0x21]], vec![told])
+    );
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+}
+
+#[test]
+fn a_packet_with_no_type_in_data_transfer_resets_the_call_with_diagnostic_38() {
+    let (mut a, _b) = connected();
+    let told = Indication::Reset { cause: Cause::RemoteProcedure, diagnostic: 38 };
+    assert_eq!(
+        resetting_for(&a.on_unreadable(Unreadable::NoType)),
+        (vec![vec![0x10, 0x01, 0x1B, 0x13, 0x26]], vec![told])
+    );
+}
+
+#[test]
+fn a_data_packet_asking_for_delivery_confirmation_resets_the_call_as_incompatible_with_40() {
+    let (mut a, _b) = connected();
+    let told = Indication::Reset { cause: Cause::from(0x11), diagnostic: 40 };
+    assert_eq!(
+        resetting_for(&a.on_unreadable(Unreadable::DeliveryConfirmation)),
+        (vec![vec![0x10, 0x01, 0x1B, 0x11, 0x28]], vec![told])
+    );
+}
+
+#[test]
+fn a_packet_that_cannot_be_read_during_a_reset_of_ours_is_discarded() {
+    let (mut a, _b) = connected();
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
+    assert_eq!(a.on_unreadable(Unreadable::Unidentifiable), Effects::default());
+    assert_eq!(a.on_unreadable(Unreadable::DeliveryConfirmation), Effects::default());
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+}

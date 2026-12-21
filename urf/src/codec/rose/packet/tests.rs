@@ -7,6 +7,10 @@ fn seq(value: u8) -> Seq<Mod8> {
     Seq::at(value).unwrap()
 }
 
+fn parsed(data: &[u8]) -> Result<Packet, Error> {
+    Packet::parse(data).map_err(|refused| refused.error)
+}
+
 #[test]
 fn the_header_bytes_lay_out_as_x25_draws_them() {
     let byte0 = Byte0::new().with_lci_hi(0xA).with_modulo(MODULO_8).with_q(true);
@@ -36,16 +40,17 @@ fn lci_too_large() {
 
 #[test]
 fn what_rose_does_not_do_is_refused_by_name() {
-    assert_eq!(Packet::parse(&[0x50, 0x01, 0x0F]), Err(Error::DeliveryConfirmation));
-    assert_eq!(Packet::parse(&[0x20, 0x01, 0x0F]), Err(Error::Modulo128));
-    assert_eq!(Packet::parse(&[0x30, 0x01, 0x0F]), Err(Error::BadGfi(0x30)));
-    assert_eq!(Packet::parse(&[0x00, 0x01, 0x0F]), Err(Error::BadGfi(0x00)));
+    assert_eq!(parsed(&[0x50, 0x01, 0x0F]), Err(Error::BadGfi(0x50)));
+    assert_eq!(parsed(&[0x50, 0x01, 0x00, 0x41]), Err(Error::DeliveryConfirmation));
+    assert_eq!(parsed(&[0x20, 0x01, 0x0F]), Err(Error::Modulo128));
+    assert_eq!(parsed(&[0x30, 0x01, 0x0F]), Err(Error::BadGfi(0x30)));
+    assert_eq!(parsed(&[0x00, 0x01, 0x0F]), Err(Error::BadGfi(0x00)));
     let mut call = vec![0x10, 0x01, CALL_REQUEST, 0xBB];
     call.extend([0x20, 0x80, 0x93, 0x12, 0x14, 0x20, 0x80, 0x12, 0x34, 0x56]);
-    assert_eq!(Packet::parse(&call), Err(Error::AddressLengths(0xBB)));
+    assert_eq!(parsed(&call), Err(Error::AddressLengths(0xBB)));
     call[3] = 0xAA;
     call[5] = 0x8F;
-    assert_eq!(Packet::parse(&call), Err(Error::BadAddress));
+    assert_eq!(parsed(&call), Err(Error::BadAddress));
 }
 
 #[test]
@@ -55,7 +60,7 @@ fn the_type_bytes_are_x25s_and_linuxs() {
     assert_eq!(of(PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 }), 0x1B);
     assert_eq!(of(PacketBody::ResetConfirmation), 0x1F);
     assert_eq!(of(PacketBody::RestartConfirmation), 0xFF);
-    assert_eq!(of(PacketBody::Diagnostic { code: 0 }), 0xF1);
+    assert_eq!(of(PacketBody::Diagnostic { code: 0, explanation: Bytes::new() }), 0xF1);
     // CALL ACCEPTED goes with the empty address and facility
     // lengths Linux writes, and parses without them too.
     let accepted = Packet { lci: Lci::ZERO, body: PacketBody::CallAccepted };
@@ -199,23 +204,23 @@ fn parse_diagnostic() {
     let data = [0x10, 0x00, DIAGNOSTIC, 0x38];
     let pkt = Packet::parse(&data).unwrap();
     assert_eq!(pkt.lci, Lci::ZERO);
-    assert_eq!(pkt.body, PacketBody::Diagnostic { code: 0x38 });
+    assert_eq!(pkt.body, PacketBody::Diagnostic { code: 0x38, explanation: Bytes::new() });
 }
 
 #[test]
 fn too_short() {
-    assert_eq!(Packet::parse(&[0x10, 0x01]), Err(Error::TooShort));
+    assert_eq!(parsed(&[0x10, 0x01]), Err(Error::TooShort));
 }
 
 #[test]
 fn bad_gfi() {
-    assert_eq!(Packet::parse(&[0x30, 0x01, 0x0B]), Err(Error::BadGfi(0x30)));
+    assert_eq!(parsed(&[0x30, 0x01, 0x0B]), Err(Error::BadGfi(0x30)));
 }
 
 #[test]
 fn call_request_truncated() {
     let data = [0x10, 0x01, CALL_REQUEST, 0xAA, 0x20];
-    assert_eq!(Packet::parse(&data), Err(Error::CallRequestTruncated));
+    assert_eq!(parsed(&data), Err(Error::CallRequestTruncated));
 }
 
 #[test]
@@ -344,7 +349,7 @@ fn cause_roundtrip() {
 fn a_call_request_is_truncated_at_thirteen_bytes_and_whole_at_fourteen() {
     let mut call = vec![0x10, 0x01, CALL_REQUEST, 0xAA];
     call.extend([0x20, 0x80, 0x93, 0x12, 0x14, 0x20, 0x80, 0x12, 0x34, 0x56]);
-    assert_eq!(Packet::parse(&call[..13]), Err(Error::CallRequestTruncated));
+    assert_eq!(parsed(&call[..13]), Err(Error::CallRequestTruncated));
     assert_eq!(
         Packet::parse(&call),
         Ok(Packet {
@@ -358,7 +363,7 @@ fn a_call_request_is_truncated_at_thirteen_bytes_and_whole_at_fourteen() {
     );
     // Shortness is seen before the address lengths byte is.
     call[3] = 0xBB;
-    assert_eq!(Packet::parse(&call[..13]), Err(Error::CallRequestTruncated));
+    assert_eq!(parsed(&call[..13]), Err(Error::CallRequestTruncated));
 }
 
 /// A channel displays as its number, and debugs with its type name.
@@ -417,7 +422,38 @@ fn interrupt_user_data_is_one_to_thirty_two_octets() {
 
 #[test]
 fn an_interrupt_with_no_user_data_or_more_than_thirty_two_octets_is_refused() {
-    assert_eq!(Packet::parse(&[0x10, 0x01, 0x23]), Err(Error::InterruptLength(0)));
+    assert_eq!(parsed(&[0x10, 0x01, 0x23]), Err(Error::InterruptLength(0)));
     let long = [&[0x10, 0x01, 0x23][..], &[0x5A; 33]].concat();
-    assert_eq!(Packet::parse(&long), Err(Error::InterruptLength(33)));
+    assert_eq!(parsed(&long), Err(Error::InterruptLength(33)));
+}
+
+#[test]
+fn a_packet_that_cannot_be_taken_is_refused_with_its_first_three_octets() {
+    let unknown = Packet::parse(&[0x10, 0x01, 0x07, 0x55]).unwrap_err();
+    assert_eq!(unknown.header, Bytes::from_static(&[0x10, 0x01, 0x07]));
+    assert_eq!(unknown.error, Error::UnknownType(0x07));
+    assert_eq!(unknown.lci(), Some(Lci::try_from(1).unwrap()));
+
+    let typeless = Packet::parse(&[0x12, 0x34]).unwrap_err();
+    assert_eq!(typeless.header, Bytes::from_static(&[0x12, 0x34]));
+    assert_eq!(typeless.error, Error::TooShort);
+    assert_eq!(typeless.lci(), Some(Lci::try_from(0x234).unwrap()));
+
+    let one = Packet::parse(&[0x10]).unwrap_err();
+    assert_eq!(one.header, Bytes::from_static(&[0x10]));
+    assert_eq!(one.error, Error::TooShort);
+    assert_eq!(one.lci(), None);
+
+    let gfi = Packet::parse(&[0x30, 0x01]).unwrap_err();
+    assert_eq!(gfi.header, Bytes::from_static(&[0x30, 0x01]));
+    assert_eq!(gfi.error, Error::BadGfi(0x30));
+}
+
+#[test]
+fn a_diagnostic_packet_carries_its_explanation() {
+    let explanation = Bytes::from_static(&[0x10, 0x01, 0x07]);
+    let diagnostic =
+        Packet { lci: Lci::ZERO, body: PacketBody::Diagnostic { code: 0x21, explanation } };
+    assert_eq!(diagnostic.encode(), vec![0x10, 0x00, 0xF1, 0x21, 0x10, 0x01, 0x07]);
+    assert_eq!(Packet::parse(&[0x10, 0x00, 0xF1, 0x21, 0x10, 0x01, 0x07]), Ok(diagnostic));
 }

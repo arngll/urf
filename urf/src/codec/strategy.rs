@@ -118,7 +118,8 @@ fn packet_body() -> impl Strategy<Value = PacketBody> {
             diagnostic,
         }),
         Just(PacketBody::RestartConfirmation),
-        any::<u8>().prop_map(|code| PacketBody::Diagnostic { code }),
+        (any::<u8>(), bytes())
+            .prop_map(|(code, explanation)| PacketBody::Diagnostic { code, explanation }),
         prop::collection::vec(any::<u8>(), 1..=32).prop_map(|data| PacketBody::Interrupt {
             data: InterruptData::new(Bytes::from(data)).expect("one to thirty-two octets"),
         }),
