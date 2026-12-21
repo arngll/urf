@@ -76,6 +76,7 @@ impl Files {
             File::Ax25(file) => self.ax25(file).await,
             File::Netrom(file) => self.netrom(file).await,
             File::Rose(file) => self.rose(file).await,
+            File::Sysctl(file) => Ok(file.text().into_bytes()),
         }?;
         memory(file.name(), &text).map_err(|why| errno(&why))
     }

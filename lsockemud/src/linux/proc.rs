@@ -16,6 +16,8 @@ use crate::linux::netrom::CircuitState;
 use crate::linux::rose::{self, Sockaddr};
 
 const NET: &[u8] = b"/proc/net/";
+const SYS_NET: &[u8] = b"/proc/sys/net/";
+const NR_DEFAULT_FAILS: u32 = 2;
 
 const NETROM_SOCKETS: &str = "user_addr dest_node src_node  dev    my  your  st  vs  vr  va    t1     t2     t4      idle   n2  wnd Snd-Q Rcv-Q inode\n";
 const AX25_ROUTES: &str = "callsign  dev  mode digipeaters\n";
@@ -47,6 +49,12 @@ pub(crate) enum File {
     Ax25(Ax25),
     Netrom(Netrom),
     Rose(Rose),
+    Sysctl(Sysctl),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sysctl {
+    NetromLinkFailsCount,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +156,9 @@ struct RoseNode<'a> {
 
 impl File {
     pub(crate) fn read(path: &[u8]) -> Option<Self> {
+        if let Some(name) = path.strip_prefix(SYS_NET) {
+            return Sysctl::read(name).map(Self::Sysctl);
+        }
         let name = path.strip_prefix(NET)?;
         if name == b"dev" {
             return Some(Self::Dev);
@@ -164,6 +175,25 @@ impl File {
             Self::Ax25(file) => file.name(),
             Self::Netrom(file) => file.name(),
             Self::Rose(file) => file.name(),
+            Self::Sysctl(file) => file.name(),
+        }
+    }
+}
+
+impl Sysctl {
+    pub(crate) fn text(self) -> String {
+        match self {
+            Self::NetromLinkFailsCount => format!("{NR_DEFAULT_FAILS}\n"),
+        }
+    }
+}
+
+impl Family for Sysctl {
+    const FILES: &'static [Self] = &[Self::NetromLinkFailsCount];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::NetromLinkFailsCount => "netrom/link_fails_count",
         }
     }
 }

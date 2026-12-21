@@ -10,7 +10,7 @@ use crate::errno::{Errno, returned};
 use crate::kernel::{self, Descriptor};
 use crate::service::{self, OnExec};
 
-const PROC_NET: &[u8] = b"/proc/net/";
+const SERVED: [&[u8]; 2] = [b"/proc/net/", b"/proc/sys/net/"];
 #[cfg(not(target_env = "gnu"))]
 const CREATED: mode_t = 0o666;
 const NO_MODE: mode_t = 0;
@@ -147,7 +147,8 @@ unsafe fn served(path: *const c_char, flags: c_int) -> Served {
         return Served::Kernel;
     }
     let path = unsafe { CStr::from_ptr(path) }.to_bytes();
-    if !path.starts_with(PROC_NET) || flags & libc::O_ACCMODE != libc::O_RDONLY {
+    let served = SERVED.iter().any(|directory| path.starts_with(directory));
+    if !served || flags & libc::O_ACCMODE != libc::O_RDONLY {
         return Served::Kernel;
     }
     let on_exec = if flags & libc::O_CLOEXEC != 0 { OnExec::Close } else { OnExec::Keep };

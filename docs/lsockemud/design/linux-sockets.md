@@ -478,8 +478,8 @@ or makes the real call, and nothing else.
 | `read`, `__read_chk`, `readv`, `recv`, `__recv_chk` | The real call; when it reads nothing on a sequenced-packet socket of ours, lsockemud's answer to an empty read |
 | `recvfrom`, `__recvfrom_chk`, `recvmsg`, `recvmmsg` | The real call, then the addresses from what came beside the data, or from lsockemud on a connected socket; when it reads nothing, as `read` |
 | `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction, and on a packet socket for none.  `TIOCINQ` is the length of the next message waiting, on a socket of any family; `TIOCOUTQ` on an AX.25, NET/ROM or ROSE socket is the room left in the send buffer; any other request outside the table is the real call.  An interface request the kernel refuses with `ENODEV` is asked of lsockemud, on a socket of any family; a request that changes an interface, which the kernel refuses an unprivileged caller with `EPERM` before it looks for the interface, is asked of lsockemud when `SIOCGIFINDEX` finds no interface of the kernel's by that name |
-| `open`, `open64`, `openat`, `openat64`, `__open_2`, `__open64_2`, `__openat_2`, `__openat64_2` | A file under `/proc/net` that lsockemud serves, opened for reading, is a descriptor from lsockemud; any other path is opened for real |
-| `fopen`, `fopen64` | A file under `/proc/net` that lsockemud serves, opened for reading, is lsockemud's descriptor opened as a stream; any other path is the C library's own `fopen` |
+| `open`, `open64`, `openat`, `openat64`, `__open_2`, `__open64_2`, `__openat_2`, `__openat64_2` | A file under `/proc/net` or `/proc/sys/net` that lsockemud serves, opened for reading, is a descriptor from lsockemud; any other path is opened for real |
+| `fopen`, `fopen64` | A file under `/proc/net` or `/proc/sys/net` that lsockemud serves, opened for reading, is lsockemud's descriptor opened as a stream; any other path is the C library's own `fopen` |
 | `if_nametoindex`, `if_indextoname` | The kernel's answer, or lsockemud's for an interface the kernel does not know |
 
 `write`, `send`, `close`, `poll`, `select`, `dup` and `fcntl` are not
@@ -1081,6 +1081,14 @@ gains later still hides lsockemud's of the same name.
 lsockemud serves `/proc/net/dev` as the kernel's own file with a line
 for each of its interfaces after it.
 
+Of the files under `/proc/sys/net`, lsockemud serves, for reading only,
+those a program it serves is seen to read, each with packetd's own
+setting where packetd has one and otherwise the kernel's default, in
+the kernel's form, a decimal number and a newline.  There is one so
+far: `netrom/link_fails_count`, which FPAC's node reads for its NET/ROM
+listings, and which reads 2, the kernel's `NR_DEFAULT_FAILS`, since
+packetd counts no failures of a neighbor.
+
 lsockemud's interfaces are fixed by its configuration, so the
 requests that changed an interface change nothing.  `SIOCSIFHWADDR`
 succeeds when it gives the interface's own type and address, and
@@ -1390,7 +1398,9 @@ family, and is the same code for each.
   succeeds and does nothing, since packetd ages its own table.
 * Forwarding between ports (`SIOCAX25ADDFWD`, `SIOCAX25DELFWD`), device
   parameters (`SIOCAX25DEVCTL`) and everything under `/proc/sys/net`
-  belong to packetd's own configuration and are not offered.
+  but `netrom/link_fails_count` belong to packetd's own configuration
+  and are not offered; that one file is served for reading and cannot
+  be written.
 * packetd keeps one table of neighbors, where the kernel kept AX.25
   routes, NET/ROM neighbors and ROSE neighbors apart.  A neighbor added
   by one family's `SIOCADDRT` keeps what packetd has configured for it
