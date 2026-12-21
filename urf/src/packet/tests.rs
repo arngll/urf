@@ -1240,6 +1240,8 @@ mod monitoring {
 
 #[cfg(feature = "full")]
 mod tables {
+    use std::collections::BTreeSet;
+
     use crate::packet::double::{Double, serve_at};
     use crate::packet::{Error, Handle};
     use crate::types::netrom::Alias;
@@ -1247,7 +1249,7 @@ mod tables {
     use crate::types::port;
     use crate::types::station::testing::id;
     use crate::wire::Via;
-    use crate::wire::station::{Neighbor, NeighborStatus, Routes};
+    use crate::wire::station::{Neighbor, NeighborStatus, Routes, Workaround};
 
     async fn client(double: Double) -> Handle {
         let address = serve_at(double).await;
@@ -1288,7 +1290,7 @@ mod tables {
                 via: Via::new(vec![id("RELAY")]).unwrap(),
                 mode: None,
                 netrom: None,
-                rose: Some(crate::wire::rose::NeighborSettings { linux: true }),
+                options: BTreeSet::from([Workaround::LongInfoFields, Workaround::MessagePerPacket]),
             },
             configured: false,
             heard_in: None,

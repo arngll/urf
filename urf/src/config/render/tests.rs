@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -9,6 +9,7 @@ use std::time::Duration;
 use proptest::collection::vec;
 use proptest::option;
 use proptest::prelude::*;
+use strum::IntoEnumIterator;
 
 use crate::config::parse_kdl_station_config;
 use crate::config::services::{
@@ -23,7 +24,7 @@ use crate::types::netrom::routing::Quality;
 use crate::types::{abtp, ha, message, netrom, port, station};
 use crate::wire::ax25::Path;
 use crate::wire::link::{Framing, Mode, Modulation};
-use crate::wire::station::PortIdentity;
+use crate::wire::station::{PortIdentity, Workaround};
 use crate::wire::{Bounded, rose};
 
 const SPAN_SECONDS: u64 = 631_107_417_600;
@@ -786,13 +787,16 @@ fn identity() -> BoxedStrategy<Identity> {
         station::testing::any_id(),
         vec(station::testing::any_id(), 0..=8),
         option::of(mode),
-        any::<bool>(),
+        proptest::collection::btree_set(
+            proptest::sample::select(Workaround::iter().collect::<Vec<_>>()),
+            0..=Workaround::iter().len(),
+        ),
     )
-        .prop_map(|(address, via, mode, linux_rose)| identity::PortNeighbor {
+        .prop_map(|(address, via, mode, options)| identity::PortNeighbor {
             address,
             via: Path::new(via).unwrap(),
             mode,
-            linux_rose,
+            options,
         });
     let port = (
         port_name(),
@@ -883,6 +887,34 @@ fn ttylink() -> BoxedStrategy<ttylink::TtyLink> {
     (answering, operator)
         .prop_map(|(addresses, operator)| ttylink::TtyLink { addresses, operator })
         .boxed()
+}
+
+#[test]
+fn a_ports_neighbors_options_are_written_in_one_order() {
+    let neighbor = identity::PortNeighbor {
+        address: station::Id::parse("K2ABC-7").unwrap(),
+        via: Path::DIRECT,
+        mode: None,
+        options: BTreeSet::from([
+            Workaround::NoInterrupts,
+            Workaround::LongInfoFields,
+            Workaround::MessagePerPacket,
+        ]),
+    };
+    let port = identity::Port {
+        identity: PortIdentity {
+            port: port::Name::parse("vhf").unwrap(),
+            address: None,
+            digipeat: Vec::new(),
+        },
+        neighbors: vec![neighbor],
+    };
+    assert_eq!(
+        super::document(vec![super::port(&port)]),
+        "port \"vhf\" {\n    neighbor \"K2ABC-7\" {\n        options {\n            \
+         long-info-fields\n            message-per-packet\n            nointerrupts\n        \
+         }\n    }\n}\n"
+    );
 }
 
 proptest! {

@@ -3899,7 +3899,7 @@ fn acknowledged(
 }
 
 #[test]
-fn a_link_to_a_linux_rose_node_takes_a_260_octet_i_frame_where_n1_is_256() {
+fn a_link_taking_long_info_fields_takes_a_260_octet_i_frame_where_n1_is_256() {
     let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(260);
     let packet = Bytes::from(vec![0x10; 260]);
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, &packet));
@@ -3908,7 +3908,7 @@ fn a_link_to_a_linux_rose_node_takes_a_260_octet_i_frame_where_n1_is_256() {
 }
 
 #[test]
-fn a_link_to_a_linux_rose_node_puts_its_259_octet_segments_back_together() {
+fn a_link_taking_long_info_fields_puts_259_octet_segments_back_together() {
     let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(260);
     let packet: Bytes = (0..700u32).map(|n| (n % 251) as u8).collect();
     let pieces = protocol::ax25::segment::SegmentSession::new()
@@ -3924,7 +3924,7 @@ fn a_link_to_a_linux_rose_node_puts_its_259_octet_segments_back_together() {
 }
 
 #[test]
-fn a_link_to_a_linux_rose_node_neither_takes_nor_acknowledges_a_261_octet_i_frame() {
+fn a_link_taking_long_info_fields_neither_takes_nor_acknowledges_a_261_octet_i_frame() {
     let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(260);
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, &[0x10; 261]));
     assert_eq!(tapped(&rose_rx), Vec::<Bytes>::new());
@@ -3940,7 +3940,7 @@ fn a_link_to_any_other_neighbor_neither_takes_nor_acknowledges_a_257_octet_i_fra
 }
 
 #[test]
-fn a_link_to_a_linux_rose_node_sends_no_longer_an_i_field_than_n1() {
+fn a_link_taking_long_info_fields_sends_no_longer_an_i_field_than_n1() {
     let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(260);
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"first"));
     let _rose = rose_rx.try_recv().expect("tapped").session.expect("ROSE's end");

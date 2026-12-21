@@ -29,7 +29,7 @@ use crate::wire::monitor::{self, ArngllFilter, Ax25Filter, How, Kind, Observed, 
 use crate::wire::station::{
     Client, Conditions, Configuration, Configure, Identity, Info, Instance, Loopback, Neighbor,
     NeighborRemove, NeighborStatus, Objects, PortIdentity, ProtocolObjects, Registered,
-    RouteRemove, Routes,
+    RouteRemove, Routes, Workaround,
 };
 use crate::wire::{Bounded, Local, OptionRefused, Setting, Settings, State, Via, netrom, rose};
 
@@ -1076,22 +1076,15 @@ pub(super) fn any_neighbor() -> impl Strategy<Value = Neighbor> {
         let quality = quality.and_then(|worth| Quality::new(worth.get()));
         netrom::NeighborSettings { quality, inp3 }
     });
-    let rose = any::<bool>().prop_map(|linux| rose::NeighborSettings { linux });
-    (
-        port_name(),
-        any_id(),
-        via(),
-        prop::option::of(mode()),
-        prop::option::of(settings),
-        prop::option::of(rose),
-    )
-        .prop_map(|(port, address, via, mode, netrom, rose)| Neighbor {
+    let options = prop::collection::btree_set(one_of::<Workaround>(), 0..=Workaround::iter().len());
+    (port_name(), any_id(), via(), prop::option::of(mode()), prop::option::of(settings), options)
+        .prop_map(|(port, address, via, mode, netrom, options)| Neighbor {
             port,
             address,
             via,
             mode,
             netrom,
-            rose,
+            options,
         })
 }
 

@@ -3,6 +3,7 @@
 mod properties;
 mod strategy;
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -18,7 +19,7 @@ use super::calls::{
 };
 use super::link::{Framing, Medium, Mode, Modulation};
 use super::monitor::{Seen, Watch};
-use super::station::{Client, Configure};
+use super::station::{Client, Configure, Neighbor, Workaround};
 use super::{
     Bounded, Local, Malformed, OptionRefused, Settings, State, arngll, netrom, rose, status,
 };
@@ -379,6 +380,31 @@ fn a_rose_name_lists_an_identifier_once() {
     assert_eq!(
         refused::<rose::Name, _>(name(vec![256])),
         named("identifiers[0]", "256 is not 0 to 255")
+    );
+}
+
+#[test]
+fn a_neighbor_lists_each_option_packetd_has_once() {
+    let neighbor = |options| v1::Neighbor {
+        port: "vhf".into(),
+        address: Some(wire_id("K2ABC", 7)),
+        options,
+        ..v1::Neighbor::default()
+    };
+    let long = i32::from(v1::Workaround::LongInfoFields);
+    let nointerrupts = i32::from(v1::Workaround::NoInterrupts);
+    assert_eq!(
+        Neighbor::try_from(neighbor(vec![nointerrupts, long])).unwrap().options,
+        BTreeSet::from([Workaround::LongInfoFields, Workaround::NoInterrupts])
+    );
+    assert_eq!(
+        refused::<Neighbor, _>(neighbor(vec![long, long])),
+        named("options[1]", "long-info-fields is listed twice")
+    );
+    assert_eq!(refused::<Neighbor, _>(neighbor(vec![0])), named("options[0]", "0 names no option"));
+    assert_eq!(
+        refused::<Neighbor, _>(neighbor(vec![long, 99])),
+        named("options[1]", "99 names no option")
     );
 }
 

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
 use proptest::prelude::*;
 use proptest::sample::Index;
 
@@ -24,7 +26,7 @@ fn neighbor(callsign: &str, netrom: Option<NeighborSettings>) -> Neighbor {
         via: Path::DIRECT,
         mode: None,
         netrom,
-        rose: None,
+        options: BTreeSet::new(),
     }
 }
 
@@ -193,7 +195,7 @@ port "vhf" {
 }
 
 #[test]
-fn a_ports_neighbor_declared_a_linux_rose_node_is_one_to_packetd() {
+fn a_ports_neighbors_options_are_given_to_packetd() {
     let file = File::parse(
         r#"
 rose {
@@ -202,16 +204,61 @@ rose {
     route "3100" via="K2ABC-7" port="vhf"
 }
 port "vhf" {
-    neighbor "K2ABC-7" linux-rose=#true
-    neighbor "W2XYZ" linux-rose=#false
+    neighbor "K2ABC-7" {
+        options {
+            nointerrupts
+            long-info-fields
+        }
+    }
+    neighbor "W2XYZ"
 }
 "#,
     )
     .unwrap();
-    let linux = Some(rose::NeighborSettings { linux: true });
+    let options = BTreeSet::from([Workaround::LongInfoFields, Workaround::NoInterrupts]);
     assert_eq!(
         file.identity.neighbors,
-        [Neighbor { rose: linux, ..neighbor("K2ABC-7", None) }, neighbor("W2XYZ", None)]
+        [Neighbor { options, ..neighbor("K2ABC-7", None) }, neighbor("W2XYZ", None)]
+    );
+}
+
+#[test]
+fn every_option_is_read_by_its_name() {
+    let file = File::parse(
+        r#"
+port "vhf" {
+    neighbor "K2ABC-7" {
+        options {
+            long-info-fields
+            segment-unnegotiated
+            long-data-packets
+            message-per-packet
+            nointerrupts
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let options = BTreeSet::from([
+        Workaround::LongInfoFields,
+        Workaround::SegmentUnnegotiated,
+        Workaround::LongDataPackets,
+        Workaround::MessagePerPacket,
+        Workaround::NoInterrupts,
+    ]);
+    assert_eq!(file.identity.neighbors, [Neighbor { options, ..neighbor("K2ABC-7", None) }]);
+}
+
+#[test]
+fn an_option_packetd_does_not_have_is_refused_naming_it() {
+    let refused = File::parse(
+        "port \"vhf\" {\n    neighbor \"K2ABC\" {\n        options {\n            keep-link-up\n        }\n    }\n}\n",
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "invalid value for port vhf neighbor options: 'keep-link-up' (no such option)"
     );
 }
 
@@ -232,10 +279,6 @@ fn a_ports_neighbor_that_cannot_be_one_is_refused_naming_it() {
         refused(r#"neighbor "K2ABC" via="A1A,A2A,A3A,A4A,A5A,A6A,A7A,A8A,A9A""#),
         "invalid value for port vhf neighbor: 'A1A,A2A,A3A,A4A,A5A,A6A,A7A,A8A,A9A' \
          (a path is at most 8 digipeaters)"
-    );
-    assert_eq!(
-        refused(r#"neighbor "K2ABC" linux-rose="yes""#),
-        "invalid value for port vhf neighbor: 'yes' (linux-rose is #true or #false)"
     );
 }
 

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
 use urf::packet::identity::File;
 
 use clap::Parser;
@@ -12,7 +14,7 @@ use urf::wire::ax25::Path;
 use urf::wire::link::{Framing, Mode, Modulation};
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::station::{Configuration, Identity, Neighbor, NeighborRemove, NeighborStatus};
-use urf::wire::station::{Loopback, PortIdentity, RouteRemove, Routes};
+use urf::wire::station::{Loopback, PortIdentity, RouteRemove, Routes, Workaround};
 use urf::wire::{ax25, netrom, rose};
 
 use super::{Args, Asked, Change, plan};
@@ -36,7 +38,7 @@ fn w2xyz() -> Neighbor {
         via: Path::new(vec![id("RELAY"), id("WIDE1-1")]).unwrap(),
         mode: Some(Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p }),
         netrom: Some(NeighborSettings { quality: Some(quality(192)), inp3: true }),
-        rose: None,
+        options: BTreeSet::new(),
     }
 }
 
@@ -212,17 +214,17 @@ fn a_neighbor_is_added_with_the_settings_given_and_removed_by_name() {
 }
 
 #[test]
-fn a_neighbor_declared_a_linux_rose_node_is_added_and_shown_as_one() {
+fn a_neighbor_is_added_with_its_options_and_shown_with_them() {
     let k2abc = Neighbor {
         address: id("K2ABC-7"),
         via: Path::DIRECT,
         mode: None,
         netrom: None,
-        rose: Some(rose::NeighborSettings { linux: true }),
+        options: BTreeSet::from([Workaround::LongInfoFields, Workaround::NoInterrupts]),
         ..w2xyz()
     };
     assert_eq!(
-        changed("neighbor add K2ABC-7 vhf --linux-rose"),
+        changed("neighbor add K2ABC-7 vhf --option nointerrupts --option long-info-fields"),
         Ok(Change::NeighborAdd(k2abc.clone()))
     );
     let status = NeighborStatus {
@@ -239,11 +241,46 @@ fn a_neighbor_declared_a_linux_rose_node_is_added_and_shown_as_one() {
     };
     assert_eq!(
         plan::neighbors(&[status]),
-        "neighbor K2ABC-7 port vhf linux-rose configured sent 0 received 0\n"
+        "neighbor K2ABC-7 port vhf options long-info-fields nointerrupts configured \
+         sent 0 received 0\n"
     );
     assert_eq!(
-        check("port \"vhf\" {\n    neighbor \"K2ABC-7\" linux-rose=#true\n}\n"),
-        "port vhf\nneighbor K2ABC-7 port vhf linux-rose\n"
+        check(
+            "port \"vhf\" {\n    neighbor \"K2ABC-7\" {\n        options {\n            \
+             nointerrupts\n            long-info-fields\n        }\n    }\n}\n"
+        ),
+        "port vhf\nneighbor K2ABC-7 port vhf options long-info-fields nointerrupts\n"
+    );
+}
+
+#[test]
+fn every_option_is_added_by_its_name() {
+    let options = BTreeSet::from([
+        Workaround::LongInfoFields,
+        Workaround::SegmentUnnegotiated,
+        Workaround::LongDataPackets,
+        Workaround::MessagePerPacket,
+        Workaround::NoInterrupts,
+    ]);
+    let k2abc = Neighbor { via: Path::DIRECT, mode: None, netrom: None, options, ..w2xyz() };
+    assert_eq!(
+        changed(
+            "neighbor add W2XYZ vhf --option long-info-fields --option segment-unnegotiated \
+             --option long-data-packets --option message-per-packet --option nointerrupts"
+        ),
+        Ok(Change::NeighborAdd(k2abc))
+    );
+}
+
+#[test]
+fn an_option_packetd_does_not_have_is_refused_naming_it() {
+    assert_eq!(
+        changed("neighbor add K2ABC-7 vhf --option keep-link-up"),
+        Err("keep-link-up: no such option".into())
+    );
+    assert_eq!(
+        changed("neighbor add K2ABC-7 vhf --linux-rose"),
+        Err("unexpected argument found".into())
     );
 }
 

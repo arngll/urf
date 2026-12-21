@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 use urf::wire::link::Reception;
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::station::{Conditions, Neighbor, NeighborRemove, NeighborStatus};
+use urf::wire::station::{Conditions, Neighbor, NeighborRemove, NeighborStatus, Workaround};
 
 use super::*;
 
@@ -21,7 +22,7 @@ pub(super) fn direct(call: &str) -> Neighbor {
         via: Via::DIRECT,
         mode: None,
         netrom: None,
-        rose: None,
+        options: BTreeSet::new(),
     }
 }
 
@@ -75,10 +76,6 @@ async fn a_neighbor_names_a_port_there_is_a_mode_it_offers_and_a_protocol_the_st
             Neighbor { netrom: Some(NeighborSettings::default()), ..direct("W1AW") },
             ErrorReason::ProtocolNotOffered,
         ),
-        (
-            Neighbor { rose: Some(rose::NeighborSettings { linux: true }), ..direct("W1AW") },
-            ErrorReason::ProtocolNotOffered,
-        ),
     ];
     for (neighbor, why) in refusals {
         let refused = station.adds_neighbor(&client, neighbor).await.unwrap_err();
@@ -113,12 +110,13 @@ async fn a_neighbor_a_rose_route_names_is_not_removed() {
 }
 
 #[tokio::test]
-async fn a_neighbor_declared_a_linux_rose_node_is_listed_as_one() {
-    let station = station_with(false, true);
+async fn a_neighbor_is_listed_with_its_options() {
+    let station = station();
     let client = station.registered().await;
-    let linux = Neighbor { rose: Some(rose::NeighborSettings { linux: true }), ..direct("W1AW") };
-    station.adds_neighbor(&client, linux.clone()).await.unwrap();
-    assert_eq!(station.neighbors(&client).await, [unobserved(linux)]);
+    let options = BTreeSet::from([Workaround::LongInfoFields, Workaround::LongDataPackets]);
+    let optioned = Neighbor { options, ..direct("W1AW") };
+    station.adds_neighbor(&client, optioned.clone()).await.unwrap();
+    assert_eq!(station.neighbors(&client).await, [unobserved(optioned)]);
     station.adds_neighbor(&client, direct("W1AW")).await.unwrap();
     assert_eq!(station.neighbors(&client).await, [unobserved(direct("W1AW"))]);
 }

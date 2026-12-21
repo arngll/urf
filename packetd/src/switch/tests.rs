@@ -13,6 +13,7 @@ use urf::types::arngll::HamAddr;
 use urf::types::arngll::testing::ham;
 use urf::types::station::testing::id;
 use urf::wire::link::{Framing, Modulation};
+use urf::wire::station::Workaround;
 use urf_protocol::ax25::ControlField;
 use urf_protocol::ax25::Final;
 use urf_protocol::ax25::Modulus;
@@ -2849,7 +2850,7 @@ fn the_monitor_reads_a_links_frames_by_the_modulus_it_numbers_them_by_each_way()
 fn a_link_to_a_neighbor_is_placed_along_the_path_configured_to_it() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let via = urf::wire::ax25::Path::new(vec![id("K1ABC"), id("K2ABC")]).unwrap();
-    let through = port::Neighbor { via, mode: None, linux_rose: false };
+    let through = port::Neighbor { via, mode: None, options: BTreeSet::new() };
     handle.mac(VHF).unwrap().neighbors_are(BTreeMap::from([(id("W1AW"), through)]));
     let path = |remote: &str| {
         let local = handle.identity_on(VHF).unwrap();
@@ -2979,14 +2980,15 @@ fn least_receive_limit_of_link(mgmt_rx: &crossbeam_channel::Receiver<Command>) -
 }
 
 #[test]
-fn a_link_to_a_neighbor_declared_a_linux_rose_node_takes_260_octets_whichever_end_places_it() {
+fn a_link_to_a_neighbor_with_long_info_fields_takes_260_octets_whichever_end_places_it() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let (rose, _rose) = crossbeam_channel::bounded(1);
     let handle = handle.with_taps(Taps { netrom: None, rose: Some(rose) });
     let neighbors = [Via { id: id("KZ2X"), port: VHF }, Via { id: id("VK2DOT"), port: VHF }];
     handle.rose_neighbors_are(BTreeSet::from(neighbors));
-    let linux = crate::port::Neighbor { via: ax25::Path::DIRECT, mode: None, linux_rose: true };
-    handle.mac(VHF).unwrap().neighbors_are(BTreeMap::from([(id("KZ2X"), linux)]));
+    let options = BTreeSet::from([Workaround::LongInfoFields]);
+    let long = crate::port::Neighbor { via: ax25::Path::DIRECT, mode: None, options };
+    handle.mac(VHF).unwrap().neighbors_are(BTreeMap::from([(id("KZ2X"), long)]));
 
     handle.route_frame(VHF, &sabm_to("NJ7P", "KZ2X"));
     assert_eq!(least_receive_limit_of_link(&mgmt_rx), 260);

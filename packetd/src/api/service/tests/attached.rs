@@ -361,7 +361,7 @@ async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
             via: Via::DIRECT,
             mode: None,
             netrom: None,
-            rose: None,
+            options: BTreeSet::new(),
         };
         client.neighbor_add(neighbor).await.unwrap();
     }

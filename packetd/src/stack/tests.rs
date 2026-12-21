@@ -6,9 +6,11 @@ use std::time::Duration;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 
+use urf::types::station::testing::id;
+use urf::wire::station::Workaround;
+
 use super::*;
 use crate::identity::{NetromNode, PortIdentity};
-use urf::types::station::testing::id;
 
 const VHF: port::Num = match port::Num::new(1) {
     Some(id) => id,
@@ -194,9 +196,8 @@ fn rose_node() -> Identity {
     Identity { rose: Some(node), ..answering_on_vhf(None) }
 }
 
-fn linux_rose_vk2aaa() -> Neighbor {
-    let rose = Some(urf::wire::rose::NeighborSettings { linux: true });
-    Neighbor { rose, ..Neighbor::direct(vk2aaa()) }
+fn vk2aaa_with(options: &[Workaround]) -> Neighbor {
+    Neighbor { options: options.iter().copied().collect(), ..Neighbor::direct(vk2aaa()) }
 }
 
 fn link_placed_by_rose(station: &Station) -> Option<station::Id> {
@@ -212,7 +213,7 @@ fn link_placed_by_rose(station: &Station) -> Option<station::Id> {
 fn a_neighbor_declared_a_linux_rose_node_has_its_link_placed_by_running_rose() {
     let station = rose_station();
     station.stack.configure(None, rose_node()).expect("configured");
-    station.stack.add_neighbor(linux_rose_vk2aaa()).expect("the node does ROSE");
+    station.stack.add_neighbor(vk2aaa_with(&[Workaround::LongInfoFields])).unwrap();
     assert_eq!(link_placed_by_rose(&station), Some(id("VK2AAA")));
     station.stack.shutdown();
 }
@@ -220,7 +221,7 @@ fn a_neighbor_declared_a_linux_rose_node_has_its_link_placed_by_running_rose() {
 #[test]
 fn a_neighbor_declared_a_linux_rose_node_has_its_link_placed_when_rose_starts() {
     let station = rose_station();
-    station.stack.add_neighbor(linux_rose_vk2aaa()).expect("the node does ROSE");
+    station.stack.add_neighbor(vk2aaa_with(&[Workaround::LongInfoFields])).unwrap();
     assert_eq!(new_links(&station), 0, "ROSE is not running");
     station.stack.configure(None, rose_node()).expect("configured");
     assert_eq!(link_placed_by_rose(&station), Some(id("VK2AAA")));
@@ -228,21 +229,20 @@ fn a_neighbor_declared_a_linux_rose_node_has_its_link_placed_when_rose_starts() 
 }
 
 #[test]
-fn a_port_takes_260_octets_on_a_link_to_a_neighbor_declared_a_linux_rose_node() {
-    let station = rose_station();
+fn a_port_takes_260_octets_only_on_a_link_to_a_neighbor_with_long_info_fields() {
+    let station = station();
     let mac = station.switch.mac(VHF).unwrap();
-    station.stack.add_neighbor(linux_rose_vk2aaa()).unwrap();
+    station.stack.add_neighbor(vk2aaa_with(&[Workaround::LongInfoFields])).unwrap();
     assert_eq!(mac.least_receive_limit(id("VK2AAA")), 260);
     assert_eq!(mac.least_receive_limit(id("VK2BBB")), 256);
+    let others = [
+        Workaround::SegmentUnnegotiated,
+        Workaround::LongDataPackets,
+        Workaround::MessagePerPacket,
+        Workaround::NoInterrupts,
+    ];
+    station.stack.add_neighbor(vk2aaa_with(&others)).unwrap();
+    assert_eq!(mac.least_receive_limit(id("VK2AAA")), 256);
     station.stack.add_neighbor(Neighbor::direct(vk2aaa())).unwrap();
     assert_eq!(mac.least_receive_limit(id("VK2AAA")), 256);
-}
-
-#[test]
-fn a_linux_rose_node_is_refused_by_a_node_that_does_no_rose() {
-    let station = station();
-    assert_eq!(
-        station.stack.add_neighbor(linux_rose_vk2aaa()),
-        Err(Refused::NotOffered("this node does no ROSE"))
-    );
 }

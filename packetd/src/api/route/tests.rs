@@ -44,7 +44,7 @@ fn ports() -> Vec<Port> {
 
 fn neighbor(at: &str, port: port::Num, via: &[&str]) -> Neighbor {
     let at = protocol::netrom::routing::Via { id: id(at), port };
-    Neighbor { at, via: path(via), mode: None, netrom: None, rose: None }
+    Neighbor { at, via: path(via), mode: None, netrom: None, options: BTreeSet::new() }
 }
 
 fn neighbors() -> Vec<Neighbor> {
