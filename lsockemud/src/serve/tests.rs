@@ -166,7 +166,11 @@ impl Lsockemud {
     }
 
     fn connecting(&self, socket: &OwnedFd) -> tokio::task::JoinHandle<Message> {
-        let request = Request::Call(connect(to_n0call())).write();
+        self.asking_meanwhile(socket, connect(to_n0call()))
+    }
+
+    fn asking_meanwhile(&self, socket: &OwnedFd, call: Call) -> tokio::task::JoinHandle<Message> {
+        let request = Request::Call(call).write();
         let (path, attached) = (self.path.clone(), socket.try_clone().unwrap());
         tokio::spawn(async move { exchange(&path, request, Some(attached)).await })
     }
@@ -535,14 +539,6 @@ async fn a_request_about_a_socket_with_none_attached_is_enotsock() {
     let lsockemud = lsockemud().await;
     let answer = lsockemud.ask(Request::Call(Call::GetSockName), None).await;
     assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENOTSOCK)));
-}
-
-#[tokio::test]
-async fn a_request_about_a_netrom_socket_is_eopnotsupp_for_now() {
-    let lsockemud = lsockemud().await;
-    let (socket, _) = lsockemud.made(AF_NETROM, SOCK_SEQPACKET, 0).await;
-    let answer = lsockemud.ask(Request::Call(Call::GetSockName), Some(socket)).await;
-    assert_eq!(Reply::read(&answer.data), Ok(failed(libc::EOPNOTSUPP)));
 }
 
 #[tokio::test]
@@ -1531,4 +1527,5 @@ async fn an_ioctl_on_an_ax25_socket_other_than_siocax25getinfo_is_einval() {
 }
 
 mod datagrams;
+mod netrom;
 mod packet_sockets;

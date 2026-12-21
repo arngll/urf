@@ -28,6 +28,7 @@ urf-protocol.workspace = true
 [dev-dependencies]
 jiff.workspace = true
 proptest.workspace = true
+prost-types.workspace = true
 rustix = { workspace = true, features = ["pipe"] }
 tempfile.workspace = true
 testkit.workspace = true

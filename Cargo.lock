@@ -3200,6 +3200,7 @@ dependencies = [
  "libc",
  "packet",
  "proptest",
+ "prost-types",
  "rax25-wire",
  "rustix 1.1.6",
  "tempfile",
