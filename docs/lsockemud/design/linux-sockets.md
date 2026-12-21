@@ -1650,16 +1650,22 @@ it, which only root may, so the test runs it under `fakeroot`, which
 makes those calls appear to succeed and interposes on no call that
 touches a socket.
 
-User access to the ROSE stations of the `call` test is `ax25d` running
-`rsuplnk` and `rsdwnlnk` from the same release.  An entry
-`[KZ2X-9* VIA vhf]` runs `rsuplnk` for a call the far station places to
-a ROSE listener at the far node through `KZ2X-9` and the far node's
-address, and an entry `{* VIA rose}` runs `rsdwnlnk` for a ROSE call the
-far station places to the near node's address for a callsign that only
-an AX.25 listener of the far station answers; each call carries a line
-each way.  `ax25d` starts a service with an empty environment, so these
-entries start theirs through `env` with librax25 preloaded and the
-service socket named.
+`ax25d` also runs `rsdwnlnk` from the same release for an entry
+`{* VIA rose}`, as a ROSE node's user access does.  The far station
+places a ROSE call to the near node's address for a callsign that no
+other name there takes, and it reaches `rsdwnlnk`, which places an
+AX.25 call on the near port from the ROSE caller to the callsign
+called, through the far node's address and the callsign its command
+line names.  That build marks both digipeaters as repeated and never
+sets `AX25_IAMDIGI`, without which the kernel ignored the marks, as
+lsockemud does: a monitor of the far station's packetd hears the call's
+first frame, packetd's XID, with neither digipeater marked, and the test
+compares the whole frame.  `ax25d` starts a service with an empty
+environment, so the entry starts `rsdwnlnk` through `env` with librax25
+preloaded and the service socket named.  The same `ax25d` sets no
+`AX25_IAMDIGI` on a listener either, so an entry such as
+`[KZ2X-9* VIA vhf]` listens as an ordinary station, which the `ax25d`
+test already shows; the live proof of `AX25_IAMDIGI` is `fpad`.
 
 A program of ours, linked with librax25, sends a UI frame with
 `sendto` on a datagram socket, which the other station receives through

@@ -16,11 +16,15 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 use urf::dial;
-use urf::packet::{Arrival, Calls, Circuit, Closed, Endpoint, Handle, NotConnected, Received};
+use urf::packet::{
+    Arrival, Calls, Circuit, Closed, Endpoint, Handle, Monitor, NotConnected, Received,
+};
+use urf::types::ax25::Frame;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::{port, station};
 use urf::wire::calls::{Ax25, Bind, Cause, Netrom as NetromCalls, Rose as RoseCalls};
+use urf::wire::monitor::{self, Ax25Filter, Direction, Event, Watch, Watched};
 use urf::wire::{Settings, ax25, netrom, rose};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
@@ -614,6 +618,46 @@ impl<P: Calls> Listener<P> {
                 | Received::Reset(_)
                 | Received::Lost(_)
                 | Received::Dropped(_) => {}
+            }
+        }
+    }
+}
+
+pub struct Heard {
+    _client: Handle,
+    monitor: Monitor,
+}
+
+impl Heard {
+    pub async fn on_vhf(at: &Packetd, from: &str, to: &str) -> Self {
+        let client = client(&at.sessions.url()).await;
+        let filter = Ax25Filter {
+            sources: vec![id(from).into()],
+            destinations: vec![id(to).into()],
+            pids: Vec::new(),
+            kinds: Vec::new(),
+        };
+        let watch = Watch {
+            watched: Watched::Frames,
+            ports: vec![port::Name::parse("vhf").unwrap()],
+            directions: vec![Direction::Received],
+            ax25: Some(filter),
+            arngll: None,
+        };
+        let monitor = client.monitor(watch).await.unwrap();
+        Self { _client: client, monitor }
+    }
+
+    pub async fn frame(&mut self) -> Frame {
+        loop {
+            let event = timeout(PATIENCE, self.monitor.next())
+                .await
+                .expect("a frame is heard in time")
+                .expect("packetd goes on monitoring");
+            if let Event::Observed(observed) = event
+                && let monitor::Frame::Ax25(seen) = observed.frame
+            {
+                return seen.frame;
             }
         }
     }
