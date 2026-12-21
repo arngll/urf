@@ -6,6 +6,7 @@ use testkit::packetd::Packetd;
 use testkit::process::{ChildGuard, env_path, spawn_with};
 use testkit::write_file;
 use urf::types::station;
+use urf::wire::calls::Rose as RoseCalls;
 use urf::wire::rose;
 
 mod support;
@@ -74,9 +75,11 @@ impl Node {
         let syslog = support::shared(&near.dir, "syslog_stderr");
         let librax25 = support::librax25().join("librax25.so");
         let preload = format!("{} {}", librax25.display(), syslog.display());
+        let path = format!("{}:/usr/bin:/bin", fpac.join("sbin").display());
         let environment = [
             ("LD_PRELOAD", preload.as_str()),
             (rax25_wire::SOCKET_VARIABLE, near.socket.to_str().unwrap()),
+            ("PATH", path.as_str()),
         ];
         let fpad_log = near.dir.join("fpad.log");
         let fpad = spawn_with(&fpac.join("sbin/fpad"), &["-d"], &fpad_log, &environment);
@@ -94,9 +97,60 @@ impl Node {
 fn not_information(output: &[u8]) -> Vec<String> {
     let output = String::from_utf8(output.to_vec()).unwrap();
     let information = |line: &&str| {
-        line.starts_with("syslog fpad <6>: ") || line.starts_with("syslog fpad <7>: ")
+        let priority = line.strip_prefix("syslog ").and_then(|line| line.split_once(' '));
+        matches!(priority, Some((_, rest)) if rest.starts_with("<6>: ") || rest.starts_with("<7>: "))
     };
     output.lines().filter(|line| !information(line)).map(str::to_owned).collect()
+}
+
+const PROMPT: &str = "KZ2X-8 (Commands = ?) : ";
+
+const COMMANDS: &str = "?, Alias, APplications, Bye, COLor, Connect, Dest, DNic, DOc, Finger\r\
+                        Help, HNodes, HOst, HRD, Info, LAng, Links, Mheard, MRoutes, NEtrom\r\
+                        NNetrom, Nodes, PIng, Ports, QSl, Quit, ROse, Routes, RS_NEigh, RS_NOdes\r\
+                        Status, STHeure, STJour, SYSop, Telnet, Users, Wp\r\
+                        \r";
+
+const PORTS: &str = "Ports:\r\
+                     \x1b[1;93mPort   \x1b[0m \x1b[1;93mCallsign  \x1b[0m \
+                     \x1b[1;93mDev   \x1b[0m \x1b[1;93mDescription\x1b[0m\r\
+                     vhf     KZ2X-1     ax0    VHF\r\
+                     hf      KZ2X-3     ax1    HF\r\
+                     rose0   3100123456 rose0  ROSE port 123456\r\
+                     netrom  KZ2X-2     nr0    NET/ROM\r\
+                     \r";
+
+const NETROM_NEIGHBORS: &str = "NetRom Neighbours:\r\
+                                \x1b[1;93maddr  callsign  dev  qual lock count failed digipeaters\x1b[0m\r\
+                                No NetRom neighbour\r\
+                                \r";
+
+async fn heard_until(caller: &mut Caller<RoseCalls>, last: &str) -> String {
+    let mut text = String::new();
+    while !text.ends_with(last) {
+        text.push_str(std::str::from_utf8(&caller.heard().await).unwrap());
+    }
+    text
+}
+
+async fn command(caller: &mut Caller<RoseCalls>, line: &'static [u8]) -> String {
+    caller.send(line).await;
+    heard_until(caller, PROMPT).await
+}
+
+async fn at_the_node(far: &Packetd) -> Caller<RoseCalls> {
+    let mut caller = Caller::rose(far, "KZ2Y-5", NEAR_X121, "KZ2X-8").await;
+    let greeting = heard_until(&mut caller, PROMPT).await;
+    assert!(greeting.starts_with("User call : \x1b[1;92mKZ2Y-5\x1b[0m\r"), "{greeting:?}");
+    caller
+}
+
+fn stopped(fpad: ChildGuard, fpacwpd: ChildGuard) -> Vec<String> {
+    fpad.sigterm();
+    let output = fpad.wait_exit(PATIENCE);
+    fpacwpd.sigterm();
+    fpacwpd.wait_exit(PATIENCE);
+    not_information(&output.stderr)
 }
 
 #[test]
@@ -162,4 +216,76 @@ fn fpad_clears_the_rose_call_when_the_user_disconnects() {
     let far_end = far_end.expect("fpad clears the far call").unwrap();
     assert_eq!(far_end.heard, [&b"goodbye\r"[..]]);
     assert_eq!(not_information(&output.stderr), Vec::<String>::new());
+}
+
+#[test]
+#[ignore = "builds libax25 and FPAC: tools/interop.sh"]
+fn a_rose_call_to_the_nodes_callsign_is_answered_by_fpacnode_with_a_line_each_way() {
+    let Node { near: _near, far, fpad, fpacwpd } = Node::start();
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (commands, ports, netrom) = runtime.block_on(async {
+        let mut caller = at_the_node(&far).await;
+        let commands = command(&mut caller, b"?\r").await;
+        let ports = command(&mut caller, b"Ports\r").await;
+        let netrom = command(&mut caller, b"NNetrom\r").await;
+        (commands, ports, netrom)
+    });
+
+    assert_eq!(commands, format!("{COMMANDS}{PROMPT}"));
+    assert_eq!(ports, format!("{PORTS}{PROMPT}"));
+    assert_eq!(netrom, format!("{NETROM_NEIGHBORS}{PROMPT}"));
+    assert_eq!(stopped(fpad, fpacwpd), Vec::<String>::new());
+}
+
+#[test]
+#[ignore = "builds libax25 and FPAC: tools/interop.sh"]
+fn a_call_placed_outward_from_fpacnode_reaches_a_station_at_the_far_rose_address() {
+    let Node { near: _near, far, fpad, fpacwpd } = Node::start();
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (progress, far_end) = runtime.block_on(async {
+        let echo = Listener::rose(&far.sessions.url(), "KZ2Y-7", FAR_X121).await;
+        let echoed = tokio::spawn(echo.echo());
+        let mut caller = at_the_node(&far).await;
+        caller.send(b"C KZ2Y-7 3100765432\r").await;
+        let progress = heard_until(&mut caller, "(Escape: ~. )\r").await;
+        caller.send(b"hello outward\r").await;
+        assert_eq!(caller.heard().await, &b"hello outward\r"[..]);
+        drop(caller);
+        let far_end = tokio::time::timeout(PATIENCE, echoed).await.expect("the far call ends");
+        (progress, far_end.unwrap())
+    });
+
+    let expected = "*** Relaying via KZ2Y...\r\
+                    Trying KZ2Y-7 @ 3100,765432... Type <RETURN> to abort\r\
+                    *** Connected to KZ2Y-7 @ 3100,765432 (Escape: ~. )\r";
+    assert_eq!(progress, expected);
+    let caller_at_near = rose::Station { address: x121(NEAR_X121), ax25: id("KZ2Y-5") };
+    assert_eq!(far_end.caller.remote, caller_at_near);
+    assert_eq!(far_end.heard, [&b"hello outward\r"[..]]);
+    assert_eq!(stopped(fpad, fpacwpd), Vec::<String>::new());
+}
+
+#[test]
+#[ignore = "builds libax25 and FPAC: tools/interop.sh"]
+fn a_rose_call_for_a_users_callsign_comes_out_through_fpad_as_an_ax25_call_through_the_node() {
+    let Node { near: _near, far, fpad, fpacwpd } = Node::start();
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let user_end = runtime.block_on(async {
+        let user = Listener::ax25(&far.sessions.url(), "KZ2Y-3").await;
+        let echoed = tokio::spawn(user.echo());
+        let mut caller = Caller::rose(&far, "KZ2Y-5", NEAR_X121, "KZ2Y-3").await;
+        caller.send(b"hello user\r").await;
+        assert_eq!(caller.heard().await, &b"hello user\r"[..]);
+        drop(caller);
+        tokio::time::timeout(PATIENCE, echoed).await.expect("the user's call ends").unwrap()
+    });
+
+    assert_eq!(user_end.caller.remote, id("KZ2Y-5"));
+    let path_back: Vec<station::Id> = ["KZ2X-8", "765432"].map(id).to_vec();
+    assert_eq!(&user_end.caller.via[..], &path_back[..]);
+    assert_eq!(user_end.heard, [&b"hello user\r"[..]]);
+    assert_eq!(stopped(fpad, fpacwpd), Vec::<String>::new());
 }

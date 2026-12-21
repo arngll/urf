@@ -1762,7 +1762,18 @@ far node through the node's `L2call` and the far node's six-digit
 address, and hears `fpad`'s two progress lines and its own line echoed;
 `fpad` logs nothing above information, and writes to its standard
 output only what it prints in the foreground.  A second test has the
-user disconnect and requires `fpad` to clear the ROSE call.
+user disconnect and requires `fpad` to clear the ROSE call.  `fpad`
+starts FPAC's node program, `fpacnode`, by name, so the tests put FPAC's
+`sbin` directory on its `PATH`, as an installed node has it.  The far
+station's ROSE call to the node's `L2call` at the near address is
+answered by `fpacnode`, whose command list, `Ports` and NET/ROM
+neighbors are compared whole; from `fpacnode` the far station places a
+call outward to a ROSE listener at the far address, which hears the user
+as its caller and its line echoed; and a ROSE call for a user's
+callsign at the node comes out through `fpad` as an AX.25 call on the
+near port from the ROSE caller, through the node's `L2call` and the far
+address, to an AX.25 listener of the far station, with a line each
+way.
 
 ## Order of work
 
