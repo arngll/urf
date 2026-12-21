@@ -344,7 +344,7 @@ mod tests {
     };
     use crate::codec::netrom::nodes::{Nodes, NodesEntry};
     use crate::codec::rose::facility::{Facilities, Party};
-    use crate::codec::rose::packet::{Cause, Lci, Packet, PacketBody};
+    use crate::codec::rose::packet::{Cause, InterruptData, Lci, Packet, PacketBody};
     use crate::types::ax25::{Frame, Hop};
     use crate::types::netrom::Alias;
     use crate::types::netrom::routing::Quality;
@@ -607,6 +607,13 @@ mod tests {
         };
         assert_eq!(rose(data), "ROSE lci 5 data len 2");
         assert_eq!(rose(PacketBody::Rej { nr: seq }), "ROSE lci 5 REJ");
+    }
+
+    #[test]
+    fn a_rose_interrupt_says_how_much_it_carries_and_its_confirmation_says_what_it_is() {
+        let data = InterruptData::new(Bytes::from_static(b"abc")).unwrap();
+        assert_eq!(rose(PacketBody::Interrupt { data }), "ROSE lci 5 interrupt len 3");
+        assert_eq!(rose(PacketBody::InterruptConfirmation), "ROSE lci 5 interrupt confirmation");
     }
 
     fn ip(protocol: u8, rest: &[u8]) -> String {
