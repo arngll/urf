@@ -12,7 +12,7 @@ use urf::wire::Bounded;
 use urf::wire::ax25::{Ended, NotConnected, Path, Setting, Version};
 use urf::wire::calls::{Ax25, Cause};
 
-use super::{Minutes, Seconds, ax25_address, error, local};
+use super::{Minutes, Seconds, ax25_address, error, local, option_int};
 use crate::config;
 
 pub(crate) const SOL_AX25: i32 = 257;
@@ -357,8 +357,7 @@ impl SockoptName {
 
 impl Sockopt {
     pub(crate) fn read(number: i32, value: &[u8], version: Version) -> Result<Self, Errno> {
-        let int = value.first_chunk::<INT>().map(|int| u32::from_ne_bytes(*int));
-        let int = int.ok_or(Errno::INVAL)?;
+        let int = option_int(value)?;
         match SockoptName::read(number)? {
             SockoptName::Circuit(name) => Circuit::new(name, int, version).map(Self::Circuit),
             SockoptName::Own(name) => Own::new(name, int, value).map(Self::Own),

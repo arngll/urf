@@ -10,7 +10,7 @@ use urf::wire::netrom::{NotConnected, Setting};
 use urf::wire::{Bounded, Local};
 
 use super::ax25::{self, ADDRESS, CALL, FULL, NDIGIS, SOCKADDR};
-use super::{Minutes, Seconds, SocketLength, ax25_address, error, local};
+use super::{Minutes, Seconds, SocketLength, ax25_address, error, local, option_int};
 
 pub(crate) const SOL_NETROM: i32 = 259;
 
@@ -157,8 +157,7 @@ impl SockoptName {
 
 impl Sockopt {
     pub(crate) fn read(number: i32, value: &[u8]) -> Result<Self, Errno> {
-        let int = value.first_chunk::<INT>().map(|int| u32::from_ne_bytes(*int));
-        let int = int.ok_or(Errno::INVAL)?;
+        let int = option_int(value)?;
         let option = match SockoptName::read(number)? {
             SockoptName::T1 => Seconds::new(int).map(|t1| Self::Circuit(Circuit::T1(t1))),
             SockoptName::T2 => Seconds::new(int).map(Self::T2),

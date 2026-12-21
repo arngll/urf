@@ -187,6 +187,11 @@ impl Minutes {
     }
 }
 
+fn option_int(value: &[u8]) -> Result<u32, Errno> {
+    let int = value.first_chunk::<INT>().ok_or(Errno::INVAL)?;
+    Ok(u32::from_ne_bytes(*int))
+}
+
 fn ax25_address(id: station::Id) -> [u8; 7] {
     WireId::new(id, false).encode(false)
 }
