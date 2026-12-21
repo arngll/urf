@@ -164,7 +164,10 @@ fn connect(on_signal: OnSignal) -> Result<Descriptor, Failure> {
     }
     let connection = Descriptor::new(fd);
     let address = (&raw const address).cast();
-    if restarted(on_signal, || unsafe { kernel::connect(connection.raw(), address, length) }) < 0 {
+    if restarted(on_signal, || unsafe {
+        kernel::connect_without_cancellation(connection.raw(), address, length)
+    }) < 0
+    {
         return match Errno::last() {
             Errno(libc::ENOENT | libc::ECONNREFUSED) => Err(Failure::Absent),
             errno => Err(Failure::Errno(errno)),

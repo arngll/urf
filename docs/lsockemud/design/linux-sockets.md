@@ -186,11 +186,18 @@ those files is `open`, and a program may as well use that.
    enough to read in one sitting, which matters for code that runs
    inside other people's programs.
 
-8. **Real system calls are made with `syscall(2)`.**  librax25 cannot
-   call the C library's `socket` to pass a call through, because it
-   has replaced it, and `dlsym(RTLD_NEXT)` is unavailable in a
-   statically linked program.  It makes each real call with the C
-   library's `syscall`, which sets `errno` as the wrapper would have.
+8. **Real system calls are made with `syscall(2)`, or through glibc's
+   second name for the function.**  librax25 cannot call the C
+   library's `socket` to pass a call through, because it has replaced
+   it, and `dlsym(RTLD_NEXT)` is unavailable in a statically linked
+   program.  Where glibc exports the same function under a second
+   public name, `__read`, `__open`, `__open64` and `__connect`, librax25
+   passes the call through that name, so that it stays the cancellation
+   point it was, as `fopen` passes through `_IO_fopen`; `libc.a`
+   defines each in the same object as the plain name, so a static link
+   works too.  It makes every other real call, and every request to
+   lsockemud, with the C library's `syscall`, which sets `errno` as the
+   wrapper would have.
    It depends on the `libc` crate for types and numbers and on nothing
    that might itself call an intercepted function.  The one exception
    to `libc` is the clock a receive reads, `CLOCK_MONOTONIC`, which the
@@ -1408,10 +1415,20 @@ family, and is the same code for each.
   AX.25 interfaces, whether or not packetd has its port; packetd then
   refuses a port it lacks, and the call fails with `EADDRNOTAVAIL`.  The
   kernel refused a device that was down with `EINVAL`.
-* The library's calls are not cancellation points.  Since it defines
-  `read`, `readv` and `recv`, a thread waiting in one of them, on any
-  descriptor, is not cancelled by a deferred `pthread_cancel` until the
-  call returns.
+* With glibc, `read`, and the pass-through of `open`, `open64` and
+  `connect`, are cancellation points, as the C library's were, since
+  they are made through `__read`, `__open`, `__open64` and `__connect`.
+  The other calls librax25 defines are not: `readv`, `recv`,
+  `recvfrom`, `recvmsg`, `recvmmsg`, `accept`, `accept4`, `sendto`,
+  `sendmsg`, `sendmmsg`, `openat` and `openat64`, for which glibc
+  exports no second public name (its `__recv` and `__sendmmsg` are
+  private), and with musl every call.  A thread waiting in one of them
+  is not cancelled by a deferred `pthread_cancel` until the call
+  returns.  The requests librax25 makes of lsockemud are never
+  cancellation points, on purpose, so that a cancelled thread cannot
+  leave a connection to lsockemud, or a descriptor lsockemud sent, open;
+  a call that waits for lsockemud, such as a blocking `connect` on one
+  of its sockets, is therefore not cancelled while it waits.
 * `SIOCAX25CTLCON` finds only a circuit that is connected: a call still
   being placed is not found, and the request is `ENOTCONN`, where the
   kernel disconnected or changed the link it was trying to make.  A

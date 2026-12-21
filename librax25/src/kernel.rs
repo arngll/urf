@@ -9,6 +9,14 @@ use libc::{
 
 pub(crate) const UIO_MAXIOV: usize = libc::UIO_MAXIOV as usize;
 
+#[cfg(target_env = "gnu")]
+unsafe extern "C" {
+    fn __read(fd: c_int, buffer: *mut c_void, length: size_t) -> ssize_t;
+    fn __open(path: *const c_char, flags: c_int, ...) -> c_int;
+    fn __open64(path: *const c_char, flags: c_int, ...) -> c_int;
+    fn __connect(fd: c_int, address: *const sockaddr, length: socklen_t) -> c_int;
+}
+
 pub(crate) struct Descriptor(c_int);
 
 impl Descriptor {
@@ -50,7 +58,21 @@ pub(crate) unsafe fn bind(fd: c_int, address: *const sockaddr, length: socklen_t
     }
 }
 
+#[cfg(target_env = "gnu")]
 pub(crate) unsafe fn connect(fd: c_int, address: *const sockaddr, length: socklen_t) -> c_int {
+    unsafe { __connect(fd, address, length) }
+}
+
+#[cfg(not(target_env = "gnu"))]
+pub(crate) unsafe fn connect(fd: c_int, address: *const sockaddr, length: socklen_t) -> c_int {
+    unsafe { connect_without_cancellation(fd, address, length) }
+}
+
+pub(crate) unsafe fn connect_without_cancellation(
+    fd: c_int,
+    address: *const sockaddr,
+    length: socklen_t,
+) -> c_int {
     unsafe {
         libc::syscall(libc::SYS_connect, c_long::from(fd), address, c_long::from(length)) as c_int
     }
@@ -222,6 +244,12 @@ pub(crate) unsafe fn recvmmsg(
     }
 }
 
+#[cfg(target_env = "gnu")]
+pub(crate) unsafe fn read(fd: c_int, buffer: *mut c_void, length: size_t) -> ssize_t {
+    unsafe { __read(fd, buffer, length) }
+}
+
+#[cfg(not(target_env = "gnu"))]
 pub(crate) unsafe fn read(fd: c_int, buffer: *mut c_void, length: size_t) -> ssize_t {
     unsafe { libc::syscall(libc::SYS_read, c_long::from(fd), buffer, length) as ssize_t }
 }
@@ -269,6 +297,26 @@ pub(crate) fn fcntl(fd: c_int, command: c_int, argument: c_int) -> c_int {
 
 pub(crate) unsafe fn ioctl(fd: c_int, request: c_ulong, argument: *mut c_void) -> c_int {
     unsafe { libc::syscall(libc::SYS_ioctl, c_long::from(fd), request, argument) as c_int }
+}
+
+#[cfg(target_env = "gnu")]
+pub(crate) unsafe fn open(path: *const c_char, flags: c_int, mode: mode_t) -> c_int {
+    unsafe { __open(path, flags, mode) }
+}
+
+#[cfg(not(target_env = "gnu"))]
+pub(crate) unsafe fn open(path: *const c_char, flags: c_int, mode: mode_t) -> c_int {
+    unsafe { openat(libc::AT_FDCWD, path, flags, mode) }
+}
+
+#[cfg(target_env = "gnu")]
+pub(crate) unsafe fn open64(path: *const c_char, flags: c_int, mode: mode_t) -> c_int {
+    unsafe { __open64(path, flags, mode) }
+}
+
+#[cfg(not(target_env = "gnu"))]
+pub(crate) unsafe fn open64(path: *const c_char, flags: c_int, mode: mode_t) -> c_int {
+    unsafe { openat(libc::AT_FDCWD, path, flags, mode) }
 }
 
 pub(crate) unsafe fn openat(
