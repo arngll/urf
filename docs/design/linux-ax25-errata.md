@@ -46,6 +46,11 @@ programs make.  T3 was measured on a running kernel: a test program
 and the three `_call` programs themselves, in a virtual machine with
 the out-of-tree modules loaded at the commit named under Sources.
 
+The libax25 and ax25-tools entries describe the commits named under
+Sources.  Their maintainers have since corrected L1 and, in the three
+`_call` programs, T3.  Each of those entries ends with a paragraph,
+"Since", that says where the newest source stands.
+
 ## What urf does about them
 
 urf's rule is that its own behavior is the correct one: what the
@@ -149,10 +154,13 @@ says what is true today.
   (`docs/packetd/AX.25.2.2-Sep_2017-1-10Sep2017.pdf`), and version 2.0,
   October 1984 (`docs/packetd/AX25V20.pdf`), where an entry names it.
 - **libax25**: `unix-ax25-stack/libax25` at commit `2355f52`
-  (22 September 2025, 93 commits after the tag `libax25-0.0.11`).
+  (22 September 2025, 93 commits after the tag `libax25-0.0.11`).  Each
+  entry was compared with that repository at commit `a98e2af`
+  (5 November 2026) and says what has changed since.
 - **ax25-tools**: `unix-ax25-stack/ax25-tools` at the tag
-  `ax25-tools-0.0.10-rc5`, and that repository's history.  The two
-  entries about its build are the same at its newest commit.
+  `ax25-tools-0.0.10-rc5`, and that repository's history.  Each entry
+  was compared with the repository at commit `5b4b17b`
+  (3 November 2026) and says what has changed since.
 - **The C library**: glibc, for what `signal` installs (T3).
 - **ROSE**: there is no ROSE standard.  Its author described it in 1989
   as "based on the CCITT X.25 Network Layer, and the ARRL AX.25 Link
@@ -184,12 +192,12 @@ reproduced here.
 | R11 | A ROSE reset never says why | X.25 table C.4 | packetd sends the same today; diagnostics 1 and 2 are urf-ln5.24.9 |
 | R12 | ROSE ignores a packet whose type it does not know, and never sends a DIAGNOSTIC packet | X.25 tables C.1, C.3, C.4 | packetd drops such packets too today; answering them is urf-ln5.24.10 |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, and loses the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
-| L1 | libax25 reads the timers in `/proc/net/ax25` and `/proc/net/nr` as hexadecimal | the kernel's format | lsockemud writes the files as the kernel did |
+| L1 | libax25 reads the timers in `/proc/net/ax25` and `/proc/net/nr` as hexadecimal (corrected upstream in September 2026) | the kernel's format | lsockemud writes the files as the kernel did |
 | L2 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | As L1 |
 | L3 | libax25's `rs_config_get_paclen` answers 128 for any name | its own header | Nothing: it reaches nothing of lsockemud's |
 | T1 | `ax25d` no longer listens as a digipeater for a callsign marked with an asterisk | ax25d.conf(5) | lsockemud gives a listener with `AX25_IAMDIGI` the calls sent through it; `ax25d` never sets the option |
 | T2 | `rsdwnlnk` and `rsuplnk` are built without their `AX25_IAMDIGI` and `AX25_PIDINCL` calls | their own source | As T1 |
-| T3 | The `connect` timeout of `ax25_call`, `netrom_call`, `rose_call`, `rsdwnlnk` and `rsuplnk` reports an error other than the one it tests for | their own source | librax25 returns what the kernel returned, so the programs print what they print on Linux |
+| T3 | The `connect` timeout of `ax25_call`, `netrom_call`, `rose_call`, `rsdwnlnk` and `rsuplnk` reports an error other than the one it tests for (the three `_call` programs were changed upstream in October 2026) | their own source | librax25 returns what the kernel returned, so the programs print what they print on Linux |
 
 Five more behaviors are listed after the entries.  They are not
 defects, but urf has to know about them.
@@ -801,9 +809,14 @@ matched against what `fstat` gives for the socket.
 300 seconds, call `read_proc_ax25` and print the entry's `t3`.  It
 prints 768.
 
+**Since.**  `unix-ax25-stack/libax25` corrected this in commit
+`c2761fa` (24 September 2026), which reads those fields in decimal.
+The entry stands for every libax25 before that commit, which includes
+every release.
+
 **urf.**  lsockemud writes both files as the kernel did.  A test runs
-the unmodified library over them and asserts the values above
-(`lsockemud/tests/libax25.rs`).
+the unmodified library, as it was before the correction, over them and
+asserts the values above (`lsockemud/tests/libax25.rs`).
 
 ## L2. `read_proc_ax25_route` reads columns the file does not have
 
@@ -830,6 +843,8 @@ libax25, and the order of the list means nothing.
 digipeater whose callsign begins with a digit, such as 9A1AAA, call
 `read_proc_ax25_route` and print `t`.  It prints 9.
 
+**Since.**  Unchanged at `a98e2af`.
+
 **urf.**  lsockemud writes the file as the kernel did, and a test
 asserts what the library returns.
 
@@ -851,6 +866,8 @@ name.
 
 **To reproduce.**  Call `rs_config_get_paclen("nosuchport")` without
 loading any ports.  It returns 128.
+
+**Since.**  Unchanged at `a98e2af`.
 
 **urf.**  Nothing to do: the function reaches nothing that lsockemud
 serves.
@@ -899,6 +916,8 @@ trace=network`, and see that no `setsockopt` at level `SOL_AX25` (257)
 follows the socket's creation.  From another station connect to any
 callsign `via KZ2X-9`: the program is not started.
 
+**Since.**  Unchanged at `5b4b17b`.
+
 **urf.**  lsockemud implements the option as the kernel did, and a
 listener that sets it receives the calls sent through its callsign.
 `ax25d` never sets it, so under lsockemud it behaves as it does on a
@@ -935,6 +954,8 @@ to the user.  No station answers it, and the call times out.
 `config.h`: it is not there.  Run `rsdwnlnk` from `ax25d` for an
 incoming ROSE call with a monitor on the channel: the SABM it sends
 has no digipeater marked.
+
+**Since.**  Unchanged at `5b4b17b`.
 
 **urf.**  lsockemud does what the kernel did with the address it is
 given, in both cases.  A test asserts the frame the unmodified
@@ -976,6 +997,14 @@ AX.25 callsign, Operation now in progress" and exits with status 1.
 "cannot connect to NET/ROM node, Operation already in progress" and
 "cannot connect to Rose address, Operation already in progress".  These
 are what the three programs printed on the kernel named above.
+
+**Since.**  `unix-ax25-stack/ax25-tools` changed the three `_call`
+programs on 13 October 2026 (commits `bd90707`, `bdf9133` and
+`f604e9a`).  They set no alarm unless the new option `-T` gives a
+number of seconds, and the handler now prints "Connection timed out"
+and exits by itself, so the message no longer depends on what `connect`
+returns.  `rsdwnlnk` and `rsuplnk` are unchanged at `5b4b17b`, and the
+entry still describes them.
 
 **urf.**  librax25 returns what the kernel returned.  While it waits
 for lsockemud's answer to a blocking `connect` it keeps every signal
