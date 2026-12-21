@@ -148,25 +148,25 @@ impl socket::Seqpacket for Seqpacket {
         privilege: Privilege,
         interfaces: &Interfaces,
     ) -> Decision<Self> {
-        match call {
+        let decided = match call {
             Call::Bind { address } => self.bind(&address, association, privilege, interfaces),
             Call::Connect { nonblocking, address } => {
                 self.connect(&address, Mode::new(nonblocking), association, interfaces)
             }
             Call::Filled { count } => self.filled(count),
-            Call::GetSockName => Decision::Reply(self.getsockname()),
-            Call::GetPeerName => Decision::Reply(self.getpeername()),
+            Call::GetSockName => Ok(Decision::Reply(self.getsockname())),
+            Call::GetPeerName => Ok(Decision::Reply(self.getpeername())),
             Call::SetSockOpt { level, name, value } => self.setsockopt(level, name, &value),
             Call::GetSockOpt { level, name, length } => {
-                Decision::Reply(replied(self.getsockopt(level, name, length)))
+                Ok(Decision::Reply(replied(self.getsockopt(level, name, length))))
             }
             Call::Listen { backlog } => self.listen(Backlog::new(backlog), interfaces),
             Call::Ioctl { request, argument } => {
-                administered(request, &argument, privilege, interfaces)
-                    .map_or_else(refuse, Decision::from)
+                administered(request, &argument, privilege, interfaces).map(Decision::from)
             }
-            Call::Shutdown { .. } | Call::SendTo { .. } => refuse(Errno::OPNOTSUPP),
-        }
+            Call::Shutdown { .. } | Call::SendTo { .. } => Err(Errno::OPNOTSUPP),
+        };
+        decided.unwrap_or_else(refuse)
     }
 
     fn name(hold: &Hold) -> Name {
@@ -285,22 +285,19 @@ impl Seqpacket {
         association: Option<station::Id>,
         privilege: Privilege,
         interfaces: &Interfaces,
-    ) -> Decision<Self> {
-        let Binding::Unbound(unbound) = self.binding else { return refuse(Errno::INVAL) };
-        let bound = match bound_to(octets, association, privilege, interfaces) {
-            Ok(bound) => bound,
-            Err(errno) => return refuse(errno),
-        };
+    ) -> Result<Decision<Self>, Errno> {
+        let Binding::Unbound(unbound) = self.binding else { return Err(Errno::INVAL) };
+        let bound = bound_to(octets, association, privilege, interfaces)?;
         match unbound {
             Unbound::Unconnected => {
                 self.binding = Binding::Bound(bound);
-                Decision::Reply(done(Vec::new()))
+                Ok(Decision::Reply(done(Vec::new())))
             }
-            Unbound::Listening { backlog } => Decision::HoldAndListen(Hold {
+            Unbound::Listening { backlog } => Ok(Decision::HoldAndListen(Hold {
                 name: Name::at(bound.address, interfaces),
                 user: bound.user,
                 backlog,
-            }),
+            })),
         }
     }
 
@@ -310,28 +307,21 @@ impl Seqpacket {
         mode: Mode,
         association: Option<station::Id>,
         interfaces: &Interfaces,
-    ) -> Decision<Self> {
+    ) -> Result<Decision<Self>, Errno> {
         if let Restart::Answered(decision) = self.restart() {
-            return decision;
+            return Ok(decision);
         }
-        let called = match Sockaddr::called(octets) {
-            Ok(called) => called,
-            Err(errno) => return refuse(errno),
+        let called = Sockaddr::called(octets)?;
+        let mut bound = match self.binding {
+            Binding::Bound(bound) => bound,
+            Binding::Unbound(_) => bind_first_interface(association, interfaces)?,
         };
-        let bound = match self.binding {
-            Binding::Bound(bound) => Ok(bound),
-            Binding::Unbound(_) => bind_first_interface(association, interfaces),
-        };
-        let mut bound = match bound {
-            Ok(bound) => bound,
-            Err(errno) => return refuse(errno),
-        };
-        let Ok(options) = self.options.settings() else { return refuse(Errno::INVAL) };
+        let options = self.options.settings().map_err(|_| Errno::INVAL)?;
         let dial = Dial { destination: Called::Node(called), ssid: None, through: None, options };
         let place = Place { from: Name::at(bound.user, interfaces), dial };
         let decision = bound.state.connecting(called, place, mode);
         self.binding = Binding::Bound(bound);
-        decision
+        Ok(decision)
     }
 
     fn restart(&mut self) -> Restart<Self> {
@@ -342,31 +332,35 @@ impl Seqpacket {
         }
     }
 
-    fn filled(&mut self, count: u32) -> Decision<Self> {
-        let Binding::Bound(bound) = &mut self.binding else { return refuse(Errno::INVAL) };
-        bound.state.filled(count)
+    fn filled(&mut self, count: u32) -> Result<Decision<Self>, Errno> {
+        let Binding::Bound(bound) = &mut self.binding else { return Err(Errno::INVAL) };
+        Ok(bound.state.filled(count))
     }
 
-    fn listen(&mut self, backlog: Backlog, interfaces: &Interfaces) -> Decision<Self> {
+    fn listen(
+        &mut self,
+        backlog: Backlog,
+        interfaces: &Interfaces,
+    ) -> Result<Decision<Self>, Errno> {
         let bound = match &mut self.binding {
             Binding::Unbound(unbound @ Unbound::Unconnected) => {
                 *unbound = Unbound::Listening { backlog };
-                return Decision::Reply(done(Vec::new()));
+                return Ok(Decision::Reply(done(Vec::new())));
             }
-            Binding::Unbound(Unbound::Listening { .. }) => return refuse(Errno::OPNOTSUPP),
+            Binding::Unbound(Unbound::Listening { .. }) => return Err(Errno::OPNOTSUPP),
             Binding::Bound(bound) => bound,
         };
         match bound.state {
             State::Unconnected => {
                 let name = Name::at(bound.address, interfaces);
-                Decision::HoldAndListen(Hold { name, user: bound.user, backlog })
+                Ok(Decision::HoldAndListen(Hold { name, user: bound.user, backlog }))
             }
-            State::Listening { .. } => refuse(Errno::OPNOTSUPP),
+            State::Listening { .. } => Err(Errno::OPNOTSUPP),
             State::Connecting { .. }
             | State::Refused { .. }
             | State::Established { .. }
             | State::Connected { .. }
-            | State::Ended { .. } => refuse(Errno::INVAL),
+            | State::Ended { .. } => Err(Errno::INVAL),
         }
     }
 
@@ -397,21 +391,18 @@ impl Seqpacket {
         }
     }
 
-    fn setsockopt(&mut self, level: i32, name: i32, value: &[u8]) -> Decision<Self> {
+    fn setsockopt(&mut self, level: i32, name: i32, value: &[u8]) -> Result<Decision<Self>, Errno> {
         if level != SOL_NETROM {
-            return refuse(Errno::NOPROTOOPT);
+            return Err(Errno::NOPROTOOPT);
         }
-        let option = match Sockopt::read(name, value) {
-            Ok(option) => option,
-            Err(errno) => return refuse(errno),
-        };
+        let option = Sockopt::read(name, value)?;
         self.options.set(option);
         let reply = done(Vec::new());
         match (option, self.peer()) {
             (Sockopt::Circuit(circuit), Some(_)) => {
-                Decision::ReplyAndChange { reply, setting: circuit.setting() }
+                Ok(Decision::ReplyAndChange { reply, setting: circuit.setting() })
             }
-            (Sockopt::Circuit(_), None) | (Sockopt::T2(_), _) => Decision::Reply(reply),
+            (Sockopt::Circuit(_), None) | (Sockopt::T2(_), _) => Ok(Decision::Reply(reply)),
         }
     }
 

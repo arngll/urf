@@ -221,26 +221,27 @@ impl socket::Seqpacket for Seqpacket {
         privilege: Privilege,
         interfaces: &Interfaces,
     ) -> Decision<Self> {
-        match call {
+        let decided = match call {
             Call::Bind { address } => self.bind(&address, association, interfaces),
             Call::Connect { nonblocking, address } => {
                 self.connect(&address, Mode::new(nonblocking))
             }
             Call::Filled { count } => self.filled(count),
-            Call::GetSockName | Call::GetPeerName => Decision::Reply(self.getname(&call)),
+            Call::GetSockName | Call::GetPeerName => Ok(Decision::Reply(self.getname(&call))),
             Call::SetSockOpt { level, name, value } => {
                 self.setsockopt(level, name, &value, interfaces)
             }
             Call::GetSockOpt { level, name, length } => {
-                Decision::Reply(replied(self.getsockopt(level, name, length)))
+                Ok(Decision::Reply(replied(self.getsockopt(level, name, length))))
             }
             Call::Listen { backlog } => self.listen(Backlog::new(backlog)),
             Call::Ioctl { request, argument } => {
                 self.ioctl(request, &argument, privilege, interfaces)
             }
             Call::SendTo { flags, address, payload } => self.send_to(flags, &address, payload),
-            Call::Shutdown { .. } => refuse(Errno::OPNOTSUPP),
-        }
+            Call::Shutdown { .. } => Err(Errno::OPNOTSUPP),
+        };
+        decided.unwrap_or_else(refuse)
     }
 
     fn name(holding: &Holding) -> Name {
@@ -395,55 +396,44 @@ impl Seqpacket {
         octets: &[u8],
         association: Option<station::Id>,
         interfaces: &Interfaces,
-    ) -> Decision<Self> {
-        match self.block.hold(octets, association, interfaces) {
-            Ok(hold) => Decision::Hold(Holding::Station(hold)),
-            Err(errno) => refuse(errno),
-        }
+    ) -> Result<Decision<Self>, Errno> {
+        let hold = self.block.hold(octets, association, interfaces)?;
+        Ok(Decision::Hold(Holding::Station(hold)))
     }
 
-    fn connect(&mut self, octets: &[u8], mode: Mode) -> Decision<Self> {
-        let given = match SockaddrOctets::read(octets) {
-            Ok(given) => given,
-            Err(errno) => return refuse(errno),
-        };
+    fn connect(&mut self, octets: &[u8], mode: Mode) -> Result<Decision<Self>, Errno> {
+        let given = SockaddrOctets::read(octets)?;
         let ControlBlock { port, binding, options, iamdigi, .. } = &mut self.block;
-        let Binding::Bound { address, state } = binding else { return refuse(Errno::INVAL) };
+        let Binding::Bound { address, state } = binding else { return Err(Errno::INVAL) };
         if let Restart::Answered(decision) = state.restart(Errno::INPROGRESS) {
-            return decision;
+            return Ok(decision);
         }
-        let peer = match given.sockaddr().and_then(|sockaddr| Peer::called(&sockaddr, *iamdigi)) {
-            Ok(peer) => peer,
-            Err(errno) => return refuse(errno),
-        };
-        let place = match place(&peer, *address, port, self.pid, options) {
-            Ok(place) => place,
-            Err(errno) => return refuse(errno),
-        };
-        state.connecting(peer, place, mode)
+        let peer = Peer::called(&given.sockaddr()?, *iamdigi)?;
+        let place = place(&peer, *address, port, self.pid, options)?;
+        Ok(state.connecting(peer, place, mode))
     }
 
-    fn filled(&mut self, count: u32) -> Decision<Self> {
+    fn filled(&mut self, count: u32) -> Result<Decision<Self>, Errno> {
         let Binding::Bound { state, .. } = &mut self.block.binding else {
-            return refuse(Errno::INVAL);
+            return Err(Errno::INVAL);
         };
-        state.filled(count)
+        Ok(state.filled(count))
     }
 
-    fn listen(&mut self, backlog: Backlog) -> Decision<Self> {
+    fn listen(&mut self, backlog: Backlog) -> Result<Decision<Self>, Errno> {
         let ControlBlock { port, binding, iamdigi, .. } = &mut self.block;
         let Binding::Bound { address, state } = binding else {
-            return refuse(Errno::OPNOTSUPP);
+            return Err(Errno::OPNOTSUPP);
         };
         match state {
             State::Unconnected | State::Refused { filler: Filler::Discarded } => match iamdigi {
                 Iamdigi::Off => {
                     *state = State::Listening { backlog };
-                    Decision::ReplyAndListen { reply: done(Vec::new()) }
+                    Ok(Decision::ReplyAndListen { reply: done(Vec::new()) })
                 }
                 Iamdigi::On => {
                     let hold = Hold { address: *address, on: port.clone() };
-                    Decision::HoldAndListen(Holding::Digipeater { hold, backlog })
+                    Ok(Decision::HoldAndListen(Holding::Digipeater { hold, backlog }))
                 }
             },
             State::Connecting { .. }
@@ -451,7 +441,7 @@ impl Seqpacket {
             | State::Established { .. }
             | State::Connected { .. }
             | State::Listening { .. }
-            | State::Ended { .. } => refuse(Errno::OPNOTSUPP),
+            | State::Ended { .. } => Err(Errno::OPNOTSUPP),
         }
     }
 
@@ -493,14 +483,14 @@ impl Seqpacket {
         argument: &[u8],
         privilege: Privilege,
         interfaces: &Interfaces,
-    ) -> Decision<Self> {
-        match Ioctl::read(request, argument) {
-            Ok(Ioctl::Info(form)) => self.info(form),
-            Ok(Ioctl::Uid(id)) => Decision::Ask(Ask::Uid(id)),
-            Ok(Ioctl::ChangeAssociations) => refuse(Errno::PERM),
-            Ok(Ioctl::Admin(name)) => administered(name, argument, privilege, interfaces)
-                .map_or_else(refuse, Decision::from),
-            Err(errno) => refuse(errno),
+    ) -> Result<Decision<Self>, Errno> {
+        match Ioctl::read(request, argument)? {
+            Ioctl::Info(form) => Ok(self.info(form)),
+            Ioctl::Uid(id) => Ok(Decision::Ask(Ask::Uid(id))),
+            Ioctl::ChangeAssociations => Err(Errno::PERM),
+            Ioctl::Admin(name) => {
+                administered(name, argument, privilege, interfaces).map(Decision::from)
+            }
         }
     }
 
@@ -554,25 +544,23 @@ impl Seqpacket {
         name: i32,
         value: &[u8],
         interfaces: &Interfaces,
-    ) -> Decision<Self> {
+    ) -> Result<Decision<Self>, Errno> {
+        let set = self.block.setsockopt(level, name, value, interfaces)?;
         let reply = done(Vec::new());
-        match self.block.setsockopt(level, name, value, interfaces) {
-            Ok(Set::Circuit(circuit)) if self.peer().is_some() => {
-                Decision::ReplyAndChange { reply, setting: circuit.setting() }
+        match set {
+            Set::Circuit(circuit) if self.peer().is_some() => {
+                Ok(Decision::ReplyAndChange { reply, setting: circuit.setting() })
             }
-            Ok(Set::Circuit(_) | Set::Socket) => Decision::Reply(reply),
-            Err(errno) => refuse(errno),
+            Set::Circuit(_) | Set::Socket => Ok(Decision::Reply(reply)),
         }
     }
 
-    fn send_to(&self, flags: i32, octets: &[u8], payload: Vec<u8>) -> Decision<Self> {
-        match self.sent(flags, octets, payload) {
-            Ok(decision) => decision,
-            Err(errno) => refuse(errno),
-        }
-    }
-
-    fn sent(&self, flags: i32, octets: &[u8], payload: Vec<u8>) -> Result<Decision<Self>, Errno> {
+    fn send_to(
+        &self,
+        flags: i32,
+        octets: &[u8],
+        payload: Vec<u8>,
+    ) -> Result<Decision<Self>, Errno> {
         sending_flags(flags)?;
         let Sending { state, .. } = self.block.sending(payload.len())?;
         let destination = Sockaddr::read(octets)?.address();
