@@ -1134,7 +1134,7 @@ async fn a_blocking_connect_is_answered_at_the_outcome_and_the_socket_answers_me
     recorder.connects_held(0);
     let answer = tokio::time::timeout(PATIENCE, connecting).await.unwrap().unwrap();
     assert_eq!(Reply::read(&answer.data), Ok(done(&[])));
-    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    let peer = to_n0call();
     assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, done(&peer));
 }
 
@@ -1242,7 +1242,7 @@ async fn an_interrupted_blocking_connect_whose_call_connected_meanwhile_is_0_and
     lsockemud.give_up_on(&socket, connect(to_n0call())).await;
     until(|| (recorder.connects().len() == 1).then_some(())).await;
     recorder.connects_held(0);
-    let peer = done(&sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]));
+    let peer = done(&to_n0call());
     lsockemud.until_answered(&socket, Call::GetPeerName, &peer).await;
     assert_eq!(lsockemud.call(&socket, Call::Interrupted).await, done(&[]));
     assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, failed(libc::EISCONN));
@@ -1280,7 +1280,7 @@ async fn a_nonblocking_connect_is_fill_then_einprogress_and_writable_once_the_ca
     assert!(writable_within(&socket, PATIENCE).await);
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
     assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, done(&[]));
-    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    let peer = to_n0call();
     assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, done(&peer));
 }
 

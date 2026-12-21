@@ -26,7 +26,6 @@ const N0CALL_WRITTEN: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x60];
 const N0CALL_HEARD: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x60];
 const N0CALL_HEARD_ALONE_AS_RESPONSE: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0xe1];
 const G4KLX: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x00];
-const G4KLX_WRITTEN: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x60];
 const G4KLX_REPEATED_LAST: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0xe1];
 const KZ2X_1_REPEATED: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0xe2];
 const NULL: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
@@ -209,7 +208,7 @@ fn getsockname_is_the_address_bound_and_its_ports_address() {
 #[test]
 fn connect_sets_the_peer_at_once_without_a_call() {
     let mut socket = connected(dgram());
-    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    let peer = to_n0call();
     assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
 }
 
@@ -217,7 +216,22 @@ fn connect_sets_the_peer_at_once_without_a_call() {
 fn connect_again_replaces_the_peer() {
     let mut socket = connected(raw(0xf0));
     assert_eq!(decide(&mut socket, connect(short(G4KLX))), done(&[]));
-    let peer = sockaddr_ax25(G4KLX_WRITTEN, 0, &[]);
+    let peer = sockaddr_ax25(G4KLX, 0, &[]);
+    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
+}
+
+#[test]
+fn getpeername_is_the_octets_connect_was_given_marks_included_and_the_frames_go_out_unmarked() {
+    let mut given = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_REPEATED_LAST, KZ2X_1]);
+    let mut peer = given.clone();
+    peer[23..].fill(0);
+    let mut socket = on_vhf(dgram());
+    assert_eq!(decide(&mut socket, connect(given.clone())), done(&[]));
+    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
+    let sent = socket.written(Bytes::from_static(b"hello"), &interfaces());
+    assert_eq!(sent, Ok(packet(ClientPid::TEXT, b"hello")));
+    given.truncate(58);
+    assert_eq!(decide(&mut socket, connect(given)), done(&[]));
     assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
 }
 
@@ -260,7 +274,7 @@ fn a_connect_refused_for_its_length_or_family_leaves_the_peer() {
     let mut netrom = short(G4KLX);
     netrom[0] = 6;
     assert_eq!(decide(&mut socket, connect(netrom)), refused(Errno::INVAL));
-    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    let peer = to_n0call();
     assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
 }
 

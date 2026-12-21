@@ -144,14 +144,9 @@ fn connect_with_ax25_iamdigi_places_the_call_through_the_last_digipeater_marked_
     let mut socket = with_iamdigi(bound_on_vhf());
     let path = sockaddr_ax25(N0CALL, 3, &[marked(KZ2X_2), marked(KZ2X_1), G4KLX]);
     let expected = through("KZ2X-7", &["KZ2X-2"], "KZ2X-1", &["G4KLX"]);
-    assert_eq!(decide(&mut socket, connect(path)), Decision::Place(expected));
+    assert_eq!(decide(&mut socket, connect(path.clone())), Decision::Place(expected));
     socket.connected();
-    let peer = sockaddr_ax25(
-        N0CALL_WRITTEN,
-        3,
-        &[marked(KZ2X_2_WRITTEN), marked(KZ2X_1_WRITTEN), G4KLX_WRITTEN],
-    );
-    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
+    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&path));
     let name = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
     assert_eq!(decide(&mut socket, Call::GetSockName), done(&name));
     let expected = "000000000000002a ax0 KZ2X-7* N0CALL-0,KZ2X-2*,KZ2X-1*,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
@@ -159,14 +154,13 @@ fn connect_with_ax25_iamdigi_places_the_call_through_the_last_digipeater_marked_
 }
 
 #[test]
-fn connect_with_ax25_iamdigi_marks_every_digipeater_before_the_last_one_marked() {
+fn connect_with_ax25_iamdigi_goes_behind_every_digipeater_before_the_last_one_marked() {
     let mut socket = with_iamdigi(bound_on_vhf());
     let path = sockaddr_ax25(N0CALL, 2, &[KZ2X_2, marked(KZ2X_1)]);
     let expected = through("KZ2X-7", &["KZ2X-2"], "KZ2X-1", &[]);
-    assert_eq!(decide(&mut socket, connect(path)), Decision::Place(expected));
+    assert_eq!(decide(&mut socket, connect(path.clone())), Decision::Place(expected));
     socket.connected();
-    let peer = sockaddr_ax25(N0CALL_WRITTEN, 2, &[marked(KZ2X_2_WRITTEN), marked(KZ2X_1_WRITTEN)]);
-    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
+    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&path));
 }
 
 #[test]
@@ -184,13 +178,14 @@ fn connect_with_ax25_iamdigi_and_no_digipeater_marked_is_an_ordinary_call() {
 }
 
 #[test]
-fn connect_without_ax25_iamdigi_ignores_the_marks() {
+fn connect_without_ax25_iamdigi_ignores_the_marks_and_getpeername_gives_them_back() {
     let mut socket = bound_on_vhf();
     let path = sockaddr_ax25(N0CALL, 1, &[marked(G4KLX)]);
-    assert_eq!(decide(&mut socket, connect(path)), placing(Vec::new()));
+    assert_eq!(decide(&mut socket, connect(path.clone())), placing(Vec::new()));
     socket.connected();
-    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
-    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
+    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&path));
+    let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
+    assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
 }
 
 #[test]

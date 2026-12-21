@@ -283,7 +283,7 @@ fn connect_through_the_null_address_is_einval() {
 #[test]
 fn a_blocking_connect_is_answered_when_the_call_connects() {
     let mut socket = connected();
-    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    let peer = to_n0call();
     assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
 }
 
@@ -537,7 +537,7 @@ fn getpeername_is_enotconn_until_the_call_connects() {
     decide(&mut socket, connect_nonblocking(to_n0call()));
     assert_eq!(decide(&mut socket, Call::GetPeerName), refused(Errno::NOTCONN));
     socket.connected();
-    let peer = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]);
+    let peer = to_n0call();
     assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
 }
 

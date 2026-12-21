@@ -114,7 +114,7 @@ async fn a_connect_with_ax25_iamdigi_asks_packetd_for_the_call_through_the_last_
     let socket = lsockemud.bound_on_vhf().await;
     lsockemud.with_iamdigi(&socket).await;
     let through = sockaddr_ax25(N0CALL, 3, &[marked(KZ2X_2), marked(KZ2X_1), G4KLX]);
-    assert_eq!(lsockemud.call(&socket, connect(through)).await, done(&[]));
+    assert_eq!(lsockemud.call(&socket, connect(through.clone())).await, done(&[]));
     let binds =
         vec![bind_request("KZ2X", 7, &["vhf"]), digipeater_bind_request("KZ2X", 1, &["vhf"])];
     assert_eq!(recorder.binds(), binds);
@@ -134,16 +134,7 @@ async fn a_connect_with_ax25_iamdigi_asks_packetd_for_the_call_through_the_last_
     assert_eq!(recorder.connects(), vec![placed]);
     let name = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
     assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&name));
-    let peer = sockaddr_ax25(
-        N0CALL_WRITTEN,
-        3,
-        &[
-            marked([0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x64]),
-            marked(KZ2X_1_WRITTEN),
-            G4KLX_WRITTEN,
-        ],
-    );
-    assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, done(&peer));
+    assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, done(&through));
 }
 
 #[tokio::test]
@@ -154,6 +145,18 @@ async fn a_connect_with_ax25_iamdigi_and_no_digipeater_marked_is_an_ordinary_cal
     lsockemud.with_iamdigi(&socket).await;
     assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, done(&[]));
     assert_eq!(recorder.binds(), vec![bind_request("KZ2X", 7, &["vhf"])]);
+    let text = vec![option(v1::ax25::option::Value::Pid(0xf0))];
+    assert_eq!(recorder.connects(), vec![connect_request(text)]);
+}
+
+#[tokio::test]
+async fn getpeername_after_a_connect_without_ax25_iamdigi_gives_the_marks_packetd_is_not_given() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let socket = lsockemud.bound_on_vhf().await;
+    let through = sockaddr_ax25(N0CALL, 1, &[marked(G4KLX)]);
+    assert_eq!(lsockemud.call(&socket, connect(through.clone())).await, done(&[]));
+    assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, done(&through));
     let text = vec![option(v1::ax25::option::Value::Pid(0xf0))];
     assert_eq!(recorder.connects(), vec![connect_request(text)]);
 }
