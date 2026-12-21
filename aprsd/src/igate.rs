@@ -176,9 +176,8 @@ impl Igate {
         }
 
         // Parse the payload
-        let payload = match parse::parse_aprs_payload(dst.as_bytes(), info) {
-            Ok(p) => p,
-            Err(_) => return actions,
+        let Ok(payload) = parse::parse_aprs_payload(dst.as_bytes(), info) else {
+            return actions;
         };
 
         // Update station database
@@ -354,7 +353,7 @@ impl Igate {
         let Beaconed { object, .. } = self.objects.remove(at);
         let mut actions = Vec::new();
         if !self.config.rx_only {
-            self.announce(&mut actions, object_report(&object, ObjState::Killed, now));
+            self.announce(&mut actions, &object_report(&object, ObjState::Killed, now));
         }
         Some(actions)
     }
@@ -377,7 +376,7 @@ impl Igate {
         if query_type.starts_with("APRS?") {
             if let (Some(beacon), Some(position)) = (&self.config.beacon, &self.position) {
                 let info = beacon::format_position_beacon(beacon, position, self.motion.as_ref());
-                self.transmit_on_all_ports(&mut actions, info.into_bytes());
+                self.transmit_on_all_ports(&mut actions, info.as_bytes());
             }
         } else if query_type.starts_with("WX?") {
             if self.config.weather.is_some() {
@@ -386,7 +385,7 @@ impl Igate {
         } else if query_type.starts_with("IGATE?") {
             let info =
                 format!("<IGATE,MSG_CNT={},LOC_CNT={}", self.msg_gate_count, self.loc_heard_count,);
-            self.transmit_on_all_ports(&mut actions, info.into_bytes());
+            self.transmit_on_all_ports(&mut actions, info.as_bytes());
         }
 
         actions
@@ -412,20 +411,21 @@ impl Igate {
         if self.config.rx_only {
             return actions;
         }
-        let info = match &self.position {
-            Some(position) => weather::format_wx_position(position, report),
-            None => {
-                let Some(at) = moment(now) else {
-                    return actions;
-                };
-                weather::format_positionless_wx(report, at)
-            }
+        let Some(info) = self.weather_info(report, now) else {
+            return actions;
         };
         match wanted {
-            WeatherFor::Beacon => self.announce(&mut actions, info),
-            WeatherFor::Query => self.transmit_on_all_ports(&mut actions, info.into_bytes()),
+            WeatherFor::Beacon => self.announce(&mut actions, &info),
+            WeatherFor::Query => self.transmit_on_all_ports(&mut actions, info.as_bytes()),
         }
         actions
+    }
+
+    fn weather_info(&self, report: &crate::types::WeatherReport, now: u64) -> Option<String> {
+        if let Some(position) = &self.position {
+            return Some(weather::format_wx_position(position, report));
+        }
+        moment(now).map(|at| weather::format_positionless_wx(report, at))
     }
 
     fn hears(&self, port: &port::Name) -> bool {
@@ -433,7 +433,7 @@ impl Igate {
     }
 
     fn beaconed(&self, info: &str) -> String {
-        let path = self.config.beacon.as_ref().map(|b| b.path.as_slice()).unwrap_or(&[]);
+        let path: &[String] = self.config.beacon.as_ref().map_or(&[], |b| &b.path);
         let path = path.iter().map(|call| Hop { call: call.clone(), repeated: false }).collect();
         let line = Tnc2 {
             src: self.config.id.clone(),
@@ -444,15 +444,15 @@ impl Igate {
         line.to_string()
     }
 
-    fn announce(&self, actions: &mut Vec<Action>, info: String) {
-        actions.push(Action::SendToIs { line: self.beaconed(&info) });
-        self.transmit_on_all_ports(actions, info.into_bytes());
+    fn announce(&self, actions: &mut Vec<Action>, info: &str) {
+        actions.push(Action::SendToIs { line: self.beaconed(info) });
+        self.transmit_on_all_ports(actions, info.as_bytes());
     }
 
     /// Transmit data on all configured APRS ports (shared helper).
-    fn transmit_on_all_ports(&self, actions: &mut Vec<Action>, info: Vec<u8>) {
+    fn transmit_on_all_ports(&self, actions: &mut Vec<Action>, info: &[u8]) {
         for port in &self.config.ports {
-            actions.push(Action::TransmitRf { port: port.clone(), info: info.clone() });
+            actions.push(Action::TransmitRf { port: port.clone(), info: info.to_vec() });
         }
     }
 
@@ -467,7 +467,7 @@ impl Igate {
             match ma {
                 MessageAction::SendMessage { addressee, text, msg_no } => {
                     let info = format!(":{}:{}{{{}", pad_addressee(&addressee), text, msg_no);
-                    self.announce(&mut actions, info);
+                    self.announce(&mut actions, &info);
                 }
                 MessageAction::Delivered { msg_no } => {
                     actions.push(Action::MessageDelivered { msg_no });
@@ -501,7 +501,7 @@ impl Igate {
             if now_due {
                 self.beaconed = Some((now, course.unwrap_or_default()));
                 let info = beacon::format_position_beacon(beacon, &position, self.motion.as_ref());
-                self.announce(&mut actions, info);
+                self.announce(&mut actions, &info);
             }
         }
 
@@ -514,7 +514,7 @@ impl Igate {
                 }
             }
             for info in due_now {
-                self.announce(&mut actions, info);
+                self.announce(&mut actions, &info);
             }
         }
 

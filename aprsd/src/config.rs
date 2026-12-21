@@ -19,9 +19,9 @@ pub fn compute_passcode(call: &str) -> Passcode {
 
     let mut i = 0;
     while i < bytes.len() {
-        hash ^= (bytes[i] as u16) << 8;
+        hash ^= u16::from(bytes[i]) << 8;
         if i + 1 < bytes.len() {
-            hash ^= bytes[i + 1] as u16;
+            hash ^= u16::from(bytes[i + 1]);
         }
         i += 2;
     }

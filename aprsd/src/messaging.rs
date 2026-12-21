@@ -130,7 +130,7 @@ impl MessageQueue {
                         msg_no: msg.msg_no.clone(),
                     });
                     msg.retries += 1;
-                    msg.next_send = now + self.retry_interval * msg.retries as u64;
+                    msg.next_send = now + self.retry_interval * u64::from(msg.retries);
                 }
             }
         }

@@ -63,9 +63,9 @@ pub fn calculate_smart_beacon_interval(
     } else {
         // Linear interpolation between slow_rate and fast_rate.
         let speed_range = config.fast_speed - config.slow_speed;
-        let rate_range = config.slow_rate as f64 - config.fast_rate as f64;
+        let rate_range = f64::from(config.slow_rate) - f64::from(config.fast_rate);
         let fraction = (speed - config.slow_speed) / speed_range;
-        (config.slow_rate as f64 - fraction * rate_range) as u32
+        (f64::from(config.slow_rate) - fraction * rate_range) as u32
     };
 
     // Turn detection

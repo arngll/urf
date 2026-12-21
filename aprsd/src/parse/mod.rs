@@ -81,7 +81,7 @@ pub fn parse_aprs_payload(dst: &[u8], info: &[u8]) -> Result<Payload, Error> {
             Ok(Payload::Status { text })
         }
         // Telemetry
-        b'T' => parse_telemetry(payload),
+        b'T' => Ok(parse_telemetry(payload)),
         // Query
         b'?' => {
             let query_type = String::from_utf8_lossy(payload).trim().to_string();
@@ -148,19 +148,19 @@ fn parse_position_report(data: &[u8], messaging: bool) -> Result<Payload, Error>
     }
 }
 
-fn parse_telemetry(data: &[u8]) -> Result<Payload, Error> {
+fn parse_telemetry(data: &[u8]) -> Payload {
     let s = String::from_utf8_lossy(data);
 
     // Format: #seq,val1,val2,...
     if !s.starts_with('#') {
-        return Ok(Payload::UserDefined { raw: format!("T{s}") });
+        return Payload::UserDefined { raw: format!("T{s}") };
     }
 
     let parts: Vec<&str> = s[1..].split(',').collect();
     let sequence = parts.first().unwrap_or(&"").to_string();
     let values: Vec<String> = parts.iter().skip(1).map(|s| s.to_string()).collect();
 
-    Ok(Payload::Telemetry { sequence, values })
+    Payload::Telemetry { sequence, values }
 }
 
 pub(crate) fn digits(bytes: &[u8]) -> Option<u32> {

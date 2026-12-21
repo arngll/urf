@@ -52,20 +52,20 @@ pub fn decode_mic_e(
         }
     }
 
-    let lat_deg = lat_digits[0] as f64 * 10.0 + lat_digits[1] as f64;
-    let lat_min = lat_digits[2] as f64 * 10.0
-        + lat_digits[3] as f64
-        + lat_digits[4] as f64 / 10.0
-        + lat_digits[5] as f64 / 100.0;
+    let lat_deg = f64::from(lat_digits[0]) * 10.0 + f64::from(lat_digits[1]);
+    let lat_min = f64::from(lat_digits[2]) * 10.0
+        + f64::from(lat_digits[3])
+        + f64::from(lat_digits[4]) / 10.0
+        + f64::from(lat_digits[5]) / 100.0;
     let mut lat = lat_deg + lat_min / 60.0;
     if !north {
         lat = -lat;
     }
 
     // Decode longitude from payload bytes 0-2
-    let d = payload[0] as i16 - 28;
-    let m = payload[1] as i16 - 28;
-    let h = payload[2] as i16 - 28;
+    let d = i16::from(payload[0]) - 28;
+    let m = i16::from(payload[1]) - 28;
+    let h = i16::from(payload[2]) - 28;
 
     let mut lon_deg = d + lon_offset;
     if (180..=189).contains(&lon_deg) {
@@ -79,8 +79,8 @@ pub fn decode_mic_e(
         lon_min -= 60;
     }
 
-    let lon_min_frac = h as f64 / 100.0;
-    let mut lon = lon_deg as f64 + (lon_min as f64 + lon_min_frac) / 60.0;
+    let lon_min_frac = f64::from(h) / 100.0;
+    let mut lon = f64::from(lon_deg) + (f64::from(lon_min) + lon_min_frac) / 60.0;
 
     // bit 5 (index 5) of dst determines W/E
     let west = decode_dest_char(dst[5])?.2;
@@ -113,7 +113,7 @@ fn course_speed(payload: &[u8]) -> Result<CourseSpeed, Error> {
     let dc_byte = offset(4)?;
     let se_byte = offset(5)?;
 
-    let mut speed = (sp_byte * 10 + dc_byte / 10) as f64;
+    let mut speed = f64::from(sp_byte * 10 + dc_byte / 10);
     if speed >= 800.0 {
         speed -= 800.0;
     }

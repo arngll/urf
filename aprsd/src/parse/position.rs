@@ -125,10 +125,14 @@ pub fn parse_compressed_position(data: &[u8]) -> Result<(Located, &[u8]), Error>
     let t_byte = data[12];
     let rest = &data[13..];
 
-    let lat_val =
-        y1 as f64 * 91.0 * 91.0 * 91.0 + y2 as f64 * 91.0 * 91.0 + y3 as f64 * 91.0 + y4 as f64;
-    let lon_val =
-        x1 as f64 * 91.0 * 91.0 * 91.0 + x2 as f64 * 91.0 * 91.0 + x3 as f64 * 91.0 + x4 as f64;
+    let lat_val = f64::from(y1) * 91.0 * 91.0 * 91.0
+        + f64::from(y2) * 91.0 * 91.0
+        + f64::from(y3) * 91.0
+        + f64::from(y4);
+    let lon_val = f64::from(x1) * 91.0 * 91.0 * 91.0
+        + f64::from(x2) * 91.0 * 91.0
+        + f64::from(x3) * 91.0
+        + f64::from(x4);
 
     let lat = 90.0 - lat_val / 380926.0;
     let lon = -180.0 + lon_val / 190463.0;
@@ -140,8 +144,8 @@ pub fn parse_compressed_position(data: &[u8]) -> Result<(Located, &[u8]), Error>
     let mut altitude = None;
 
     if cs_byte != b' ' && se_byte != b' ' {
-        let c = cs_byte.wrapping_sub(33) as f64;
-        let s = se_byte.wrapping_sub(33) as f64;
+        let c = f64::from(cs_byte.wrapping_sub(33));
+        let s = f64::from(se_byte.wrapping_sub(33));
 
         if origin >= 3 {
             // Altitude: cs_byte and se_byte encode base-91 altitude
@@ -184,7 +188,7 @@ fn base91_val(b: u8) -> Result<u32, Error> {
     if !(33..=124).contains(&b) {
         return Err(Error::InvalidPosition("base91 out of range"));
     }
-    Ok((b - 33) as u32)
+    Ok(u32::from(b - 33))
 }
 
 /// Parse course/speed extension from comment: `ccc/sss` (7 bytes).
@@ -197,7 +201,7 @@ pub fn parse_course_speed(data: &[u8]) -> Option<(CourseSpeed, &[u8])> {
     }
     let course = Course::try_from(u32::from(parse_3digit(&data[..3])?)).ok()?;
     let speed = parse_3digit(&data[4..7])?;
-    Some((CourseSpeed { course, speed: speed as f64 }, &data[7..]))
+    Some((CourseSpeed { course, speed: f64::from(speed) }, &data[7..]))
 }
 
 fn parse_3digit(s: &[u8]) -> Option<u16> {
@@ -231,7 +235,7 @@ pub fn parse_phg(data: &[u8]) -> Option<(Phg, &[u8])> {
     // Gain in dB
     let gain = g;
     // Directivity: 0=omni, 1=45°NE, 2=90°E, etc.
-    let directivity = if d == 0 { 0 } else { d as u16 * 45 };
+    let directivity = if d == 0 { 0 } else { u16::from(d) * 45 };
 
     Some((Phg { power, height, gain, directivity }, &data[7..]))
 }

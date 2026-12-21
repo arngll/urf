@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "An APRS daemon: IGate, beacons and messaging on packetd's session interface, serving its station database to ubbnode"
 
+[lints]
+workspace = true
+
 [dependencies]
 camino.workspace = true
 clap.workspace = true
