@@ -111,8 +111,8 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "linked", params: &[], quals: &[] },
 ];
 
-fn shown<T: ResponseFormat>(data: &T) -> Result<Evaluated, Diagnostic> {
-    Ok(Evaluated::text(data.format()))
+fn shown<T: ResponseFormat>(data: &T) -> Evaluated {
+    Evaluated::text(data.format())
 }
 
 /// LISTEN's words: OFF, or the ports to listen on, as a mask.
@@ -226,35 +226,35 @@ impl NodeCommands {
                 Ok(Evaluated::text(format!("{}\n", commands::cmd_date(handles.clock.now()))))
             }
             Self::Users => match sessions(handles).await {
-                Ok(listed) => shown(&commands::users(&listed, handles.clock.now())),
+                Ok(listed) => Ok(shown(&commands::users(&listed, handles.clock.now()))),
                 Err(e) => Ok(Evaluated::text(format!("*** USERS: {e}\n"))),
             },
-            Self::Info => shown(&commands::cmd_info(
+            Self::Info => Ok(shown(&commands::cmd_info(
                 &handles.my_id,
                 handles.my_alias.as_ref(),
                 &handles.config.station.info,
                 &sessions(handles).await.unwrap_or_default(),
-            )),
+            ))),
             Self::Stats => {
                 let up = handles.clock.now().duration_since(handles.started_at);
                 let packetd =
                     urf::packetd::Attachment::from(handles.packet.status().await.as_ref());
-                shown(&commands::cmd_stats(
+                Ok(shown(&commands::cmd_stats(
                     up.max(jiff::SignedDuration::ZERO),
                     &sessions(handles).await.unwrap_or_default(),
                     packetd,
-                ))
+                )))
             }
-            Self::Dump => shown(&commands::cmd_dump(
+            Self::Dump => Ok(shown(&commands::cmd_dump(
                 &handles.my_id,
                 handles.my_alias.as_ref(),
                 &handles.monitor_log,
                 &sessions(handles).await.unwrap_or_default(),
                 &handles.mheard,
                 urf::packetd::Attachment::from(handles.packet.status().await.as_ref()),
-            )),
+            ))),
             Self::Linked => match sessions(handles).await {
-                Ok(listed) => shown(&commands::cmd_linked(&listed)),
+                Ok(listed) => Ok(shown(&commands::cmd_linked(&listed))),
                 Err(e) => Ok(Evaluated::text(format!("*** LINKED: {e}\n"))),
             },
         }

@@ -217,11 +217,11 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "upload", params: &[], quals: &[] },
 ];
 
-fn current(what: &str, value: &str) -> Result<Evaluated, Diagnostic> {
+fn current(what: &str, value: &str) -> Evaluated {
     if value.is_empty() {
-        Ok(Evaluated::text(format!("{what} is not set\n")))
+        Evaluated::text(format!("{what} is not set\n"))
     } else {
-        Ok(Evaluated::text(format!("{what} is {value}\n")))
+        Evaluated::text(format!("{what} is {value}\n"))
     }
 }
 
@@ -417,11 +417,9 @@ pub(super) fn each_chosen(
     Ok(Evaluated::text(out))
 }
 
-fn ask_operator(bbs: &Bbs, state: &State) -> Result<Evaluated, Diagnostic> {
+fn ask_operator(bbs: &Bbs, state: &State) -> Evaluated {
     let Some(dst) = bbs.talks_at().cloned() else {
-        return Ok(Evaluated::text(
-            "*** Nobody to talk to here.  Leave mail instead.\n".to_owned(),
-        ));
+        return Evaluated::text("*** Nobody to talk to here.  Leave mail instead.\n".to_owned());
     };
     // The BBS reaches the talk service as a client, over
     // the loopback, rather than keeping a second copy of
@@ -430,10 +428,10 @@ fn ask_operator(bbs: &Bbs, state: &State) -> Result<Evaluated, Diagnostic> {
     // service's to say, not the BBS's to guess.
     let endpoint =
         urf::transport::Endpoint::Ax25 { port: None, dst, via: Vec::new(), src: *state.node_id() };
-    Ok(Evaluated {
+    Evaluated {
         value: Some(Value::Text(format!("Asking for a person at {endpoint}...\n"))),
         control: Control::Transition(Next::Call(endpoint)),
-    })
+    }
 }
 
 fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
@@ -497,7 +495,7 @@ impl BbsCommands {
         match self {
             Self::SetPassword(_) => Ok(Evaluated::text("Password updated.\n".to_owned())),
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
-            Self::Operator => ask_operator(bbs, state),
+            Self::Operator => Ok(ask_operator(bbs, state)),
             Self::Send { kind, dst } => send(bbs, kind, dst),
             Self::Read { which } => each_chosen(bbs, &which, |bbs, id| {
                 Ok(format::format_message(&bbs.read(id).map_err(|e| store_error(&e))?))
@@ -592,33 +590,33 @@ impl BbsCommands {
                 Ok(Evaluated::text("Name updated.\n".to_owned()))
             }
             Self::Name(None) => {
-                current("Name", &bbs.view_profile().map_err(|e| store_error(&e))?.name)
+                Ok(current("Name", &bbs.view_profile().map_err(|e| store_error(&e))?.name))
             }
             Self::HomeBbs(Some(home)) => {
                 bbs.set_homebbs(&home).map_err(|e| store_error(&e))?;
                 Ok(Evaluated::text("HomeBBS updated.\n".to_owned()))
             }
-            Self::HomeBbs(None) => current(
+            Self::HomeBbs(None) => Ok(current(
                 "HomeBBS",
                 bbs.view_profile()
                     .map_err(|e| store_error(&e))?
                     .homebbs
                     .as_deref()
                     .unwrap_or_default(),
-            ),
+            )),
             Self::Qth(Some(qth)) => {
                 bbs.set_qth(&qth).map_err(|e| store_error(&e))?;
                 Ok(Evaluated::text("QTH updated.\n".to_owned()))
             }
             Self::Qth(None) => {
-                current("QTH", &bbs.view_profile().map_err(|e| store_error(&e))?.qth)
+                Ok(current("QTH", &bbs.view_profile().map_err(|e| store_error(&e))?.qth))
             }
             Self::Zip(Some(zip)) => {
                 bbs.set_zip(&zip).map_err(|e| store_error(&e))?;
                 Ok(Evaluated::text("ZIP updated.\n".to_owned()))
             }
             Self::Zip(None) => {
-                current("ZIP", &bbs.view_profile().map_err(|e| store_error(&e))?.zip)
+                Ok(current("ZIP", &bbs.view_profile().map_err(|e| store_error(&e))?.zip))
             }
             Self::Profile => Ok(Evaluated::text(format::format_profile(
                 &bbs.view_profile().map_err(|e| store_error(&e))?,

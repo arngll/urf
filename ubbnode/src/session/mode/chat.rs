@@ -115,12 +115,14 @@ impl Bound for ChatCommands {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Display {
-    echo: bool,
-    bells: bool,
-    names: bool,
-    times: bool,
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    struct Display: u8 {
+        const ECHO = 1;
+        const BELLS = 1 << 1;
+        const NAMES = 1 << 2;
+        const TIMES = 1 << 3;
+    }
 }
 
 pub(crate) struct Joining {
@@ -156,9 +158,9 @@ fn help() -> String {
     out
 }
 
-fn toggle(flag: &mut bool, label: &str) -> String {
-    *flag = !*flag;
-    format!("{label}: {}\n", if *flag { "ON" } else { "OFF" })
+fn toggle(display: &mut Display, flag: Display, label: &str) -> String {
+    display.toggle(flag);
+    format!("{label}: {}\n", if display.contains(flag) { "ON" } else { "OFF" })
 }
 
 fn arrived_or_left(member: &Member, what: &str) -> String {
@@ -271,10 +273,10 @@ impl ChatMode {
                 self.update().await;
                 format!("QTH set to: {qth}\n")
             }
-            ChatCommands::Echo => toggle(&mut self.display.echo, "Echo"),
-            ChatCommands::Alert => toggle(&mut self.display.bells, "Bells"),
-            ChatCommands::ShowNames => toggle(&mut self.display.names, "Show Names"),
-            ChatCommands::Time => toggle(&mut self.display.times, "Show Time"),
+            ChatCommands::Echo => toggle(&mut self.display, Display::ECHO, "Echo"),
+            ChatCommands::Alert => toggle(&mut self.display, Display::BELLS, "Bells"),
+            ChatCommands::ShowNames => toggle(&mut self.display, Display::NAMES, "Show Names"),
+            ChatCommands::Time => toggle(&mut self.display, Display::TIMES, "Show Time"),
             ChatCommands::Known => {
                 let nodes = self.attached.conferences().nodes().await;
                 known_nodes(&self.attached.told(nodes))
@@ -302,14 +304,14 @@ impl ChatMode {
 
     fn line(&self, down: &Down, from: &Member, text: &str) -> String {
         let mut out = String::new();
-        if self.display.bells && !self.attached.mine(from) {
+        if self.display.contains(Display::BELLS) && !self.attached.mine(from) {
             out.push('\x07');
         }
-        if self.display.times {
+        if self.display.contains(Display::TIMES) {
             let _ = write!(out, "{} ", down.at.strftime("%H:%M"));
         }
         out.push_str(&from.callsign);
-        if self.display.names && !from.attributes.name.is_empty() {
+        if self.display.contains(Display::NAMES) && !from.attributes.name.is_empty() {
             let _ = write!(out, " ({})", from.attributes.name);
         }
         let _ = writeln!(out, ": {text}");
@@ -324,7 +326,7 @@ impl ChatMode {
         text: &str,
         to: Option<&str>,
     ) -> Option<String> {
-        let shown = self.display.echo || !self.attached.mine(from);
+        let shown = self.display.contains(Display::ECHO) || !self.attached.mine(from);
         match (kind, to) {
             (_, Some(_)) if self.attached.mine(from) => None,
             (_, Some(_)) => Some(format!("*** Private from {}: {text}\n", from.callsign)),

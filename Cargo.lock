@@ -7029,6 +7029,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "bitflags 2.13.2",
  "bytes",
  "hex",
  "http-body-util",

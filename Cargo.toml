@@ -37,7 +37,7 @@ rust-version = "1.95"
 license = "ISC"
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(packetd_loom)", "cfg(stationd_loom)", "cfg(timberwolf_loom)", "cfg(tokio_unstable)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(packetd_loom)", "cfg(stationd_loom)", "cfg(timberwolf_loom)", "cfg(tokio_unstable)", "cfg(ubbnode_loom)"] }
 
 [workspace.lints.clippy]
 return_self_not_must_use = "warn"

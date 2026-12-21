@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
+bitflags = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
 rand = { workspace = true }
@@ -43,8 +44,8 @@ http-body-util = "0.1"
 proptest.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(tokio_unstable)", "cfg(ubbnode_loom)"] }
+[lints]
+workspace = true
 
 [package.metadata.cargo-machete]
 ignored = ["md-5"]

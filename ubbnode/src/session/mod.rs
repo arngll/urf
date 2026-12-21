@@ -104,13 +104,13 @@ impl Session {
                     trail.went(&next, &to);
                     to
                 }
-                mode::Leave::Back => match trail.back() {
-                    Some(back) => back,
-                    None => {
+                mode::Leave::Back => {
+                    let Some(back) = trail.back() else {
                         log::debug!("session loop: nowhere to go back to → disconnecting");
                         return;
-                    }
-                },
+                    };
+                    back
+                }
             };
         }
     }
