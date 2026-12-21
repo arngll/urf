@@ -11,6 +11,7 @@ use crate::kernel::{self, Descriptor};
 use crate::service::{self, OnExec};
 
 const PROC_NET: &[u8] = b"/proc/net/";
+#[cfg(not(target_env = "gnu"))]
 const CREATED: mode_t = 0o666;
 const NO_MODE: mode_t = 0;
 
@@ -109,19 +110,36 @@ unsafe fn stream(path: *const c_char, mode: *const c_char) -> *mut FILE {
             return ptr::null_mut();
         }
     };
-    let fd = match unsafe { served(path, flags) } {
-        Served::File(file) => file.into_raw(),
-        Served::Kernel => unsafe { kernel::openat(libc::AT_FDCWD, path, flags, CREATED) },
-        Served::Failed(errno) => returned(Err(errno)),
-    };
+    match unsafe { served(path, flags) } {
+        Served::File(file) => unsafe { streamed(file, mode) },
+        Served::Kernel => unsafe { kernel_stream(path, mode, flags) },
+        Served::Failed(errno) => {
+            errno.set();
+            ptr::null_mut()
+        }
+    }
+}
+
+unsafe fn streamed(file: Descriptor, mode: *const c_char) -> *mut FILE {
+    let stream = unsafe { libc::fdopen(file.raw(), mode) };
+    if !stream.is_null() {
+        file.into_raw();
+    }
+    stream
+}
+
+#[cfg(target_env = "gnu")]
+unsafe fn kernel_stream(path: *const c_char, mode: *const c_char, _: c_int) -> *mut FILE {
+    unsafe { kernel::fopen(path, mode) }
+}
+
+#[cfg(not(target_env = "gnu"))]
+unsafe fn kernel_stream(path: *const c_char, mode: *const c_char, flags: c_int) -> *mut FILE {
+    let fd = unsafe { kernel::openat(libc::AT_FDCWD, path, flags, CREATED) };
     if fd < 0 {
         return ptr::null_mut();
     }
-    let stream = unsafe { libc::fdopen(fd, mode) };
-    if stream.is_null() {
-        drop(Descriptor::new(fd));
-    }
-    stream
+    unsafe { streamed(Descriptor::new(fd), mode) }
 }
 
 unsafe fn served(path: *const c_char, flags: c_int) -> Served {

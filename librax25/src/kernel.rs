@@ -277,3 +277,11 @@ pub(crate) unsafe fn openat(
         ) as c_int
     }
 }
+
+#[cfg(target_env = "gnu")]
+pub(crate) unsafe fn fopen(path: *const c_char, mode: *const c_char) -> *mut libc::FILE {
+    unsafe extern "C" {
+        fn _IO_fopen(path: *const c_char, mode: *const c_char) -> *mut libc::FILE;
+    }
+    unsafe { _IO_fopen(path, mode) }
+}

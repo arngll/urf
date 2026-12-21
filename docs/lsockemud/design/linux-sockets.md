@@ -394,7 +394,7 @@ or makes the real call, and nothing else.
 | `recvfrom`, `__recvfrom_chk`, `recvmsg`, `recvmmsg` | The real call, then the addresses from what came beside the data, or from lsockemud on a connected socket |
 | `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction, and on a packet socket for none.  `TIOCINQ` is the length of the next message waiting, on a socket of any family; `TIOCOUTQ` on an AX.25, NET/ROM or ROSE socket is the room left in the send buffer; any other request outside the table is the real call.  An interface request the kernel refuses with `ENODEV` is asked of lsockemud, on a socket of any family; a request that changes an interface, which the kernel refuses an unprivileged caller with `EPERM` before it looks for the interface, is asked of lsockemud when `SIOCGIFINDEX` finds no interface of the kernel's by that name |
 | `open`, `open64`, `openat`, `openat64`, `__open_2`, `__open64_2`, `__openat_2`, `__openat64_2` | A file under `/proc/net` that lsockemud serves, opened for reading, is a descriptor from lsockemud; any other path is opened for real |
-| `fopen`, `fopen64` | The same, with the descriptor opened as a stream |
+| `fopen`, `fopen64` | A file under `/proc/net` that lsockemud serves, opened for reading, is lsockemud's descriptor opened as a stream; any other path is the C library's own `fopen` |
 | `if_nametoindex`, `if_indextoname` | The kernel's answer, or lsockemud's for an interface the kernel does not know |
 
 `read`, `write`, `send`, `recv`, `close`, `poll`, `select`, `dup` and
@@ -442,6 +442,13 @@ sent rather than the error that stopped it.
 because the C library's `fopen` does not reach the system call through
 its `open`: a library that defined `open` alone would see nothing of
 `fopen("/proc/net/dev")`, which is how `libax25` finds its ports.
+Every other file goes to the C library's own `fopen`, so that its mode
+extensions, such as glibc's `,ccs=`, work as they always did.  glibc
+exports it as `_IO_fopen` from `libc.so.6`, and in `libc.a` `fopen`,
+`fopen64` and `_IO_fopen` are weak aliases of one function, so
+librax25 calls `_IO_fopen` from the shared library and the archive
+alike.  musl has no such name, and with musl librax25 opens any other
+file itself and makes it a stream with `fdopen`.
 
 `ioctl`, `open`, `open64`, `openat` and `openat64` are variadic in C.
 librax25 defines `ioctl` with its arguments fixed, which the supported
