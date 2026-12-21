@@ -837,8 +837,6 @@ family, and is the same code for each.
 * Forwarding between ports (`SIOCAX25ADDFWD`), device parameters
   (`SIOCAX25DEVCTL`) and everything under `/proc/sys/net` belong to
   packetd's own configuration and are not offered.
-* A listening socket's backlog is not enforced beyond what the
-  socket's buffer holds; a call that cannot be queued is disconnected.
 * The library's calls are not cancellation points.
 * A packet socket of lsockemud's knows only lsockemud's AX.25
   interfaces.  Under `ETH_P_ALL` it sees none of the kernel's
