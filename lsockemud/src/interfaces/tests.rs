@@ -124,17 +124,20 @@ fn indexed(index: u32) -> Ifreq {
 fn an_interface_request_other_than_siocgifname_asks_for_the_interface_it_names() {
     let interfaces = interfaces();
     for ioctl in [Ioctl::HardwareAddress, Ioctl::Flags, Ioctl::Index, Ioctl::Mtu] {
-        assert_eq!(names(interfaces.asked(ioctl, &named(b"nr0"))), Some(("nr0", 0x4158_0001)));
-        assert_eq!(names(interfaces.asked(ioctl, &named(b"ax1:3"))), Some(("ax1", 0x4158_0003)));
-        assert_eq!(names(interfaces.asked(ioctl, &named(b"eth0"))), None);
-        assert_eq!(names(interfaces.asked(ioctl, &indexed(0x4158_0001))), None);
+        assert_eq!(names(interfaces.for_ioctl(ioctl, &named(b"nr0"))), Some(("nr0", 0x4158_0001)));
+        assert_eq!(
+            names(interfaces.for_ioctl(ioctl, &named(b"ax1:3"))),
+            Some(("ax1", 0x4158_0003))
+        );
+        assert_eq!(names(interfaces.for_ioctl(ioctl, &named(b"eth0"))), None);
+        assert_eq!(names(interfaces.for_ioctl(ioctl, &indexed(0x4158_0001))), None);
     }
 }
 
 #[test]
 fn siocgifname_asks_for_the_interface_at_the_index_it_carries() {
     let interfaces = interfaces();
-    let asked = |ifreq| names(interfaces.asked(Ioctl::Name, &ifreq));
+    let asked = |ifreq| names(interfaces.for_ioctl(Ioctl::Name, &ifreq));
     assert_eq!(asked(indexed(0x4158_0002)), Some(("rose0", 0x4158_0002)));
     assert_eq!(asked(indexed(0x4158_0004)), None);
     assert_eq!(asked(named(b"ax0")), None);

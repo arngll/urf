@@ -69,7 +69,7 @@ impl Interfaces {
         self.0.iter().find(|interface| interface.index.get() == index)
     }
 
-    pub(crate) fn asked(&self, ioctl: Ioctl, ifreq: &Ifreq) -> Option<&Interface> {
+    pub(crate) fn for_ioctl(&self, ioctl: Ioctl, ifreq: &Ifreq) -> Option<&Interface> {
         match ioctl {
             Ioctl::Name => self.by_index(ifreq.index()),
             Ioctl::HardwareAddress

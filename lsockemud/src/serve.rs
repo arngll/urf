@@ -100,7 +100,7 @@ struct Connection {
     uid: Uid,
 }
 
-struct Answer {
+struct Response {
     reply: Reply,
     attached: Option<OwnedFd>,
 }
@@ -137,48 +137,48 @@ impl Service {
         let Received::Message(message) = connection.end.incoming.receive().await? else {
             return Ok(());
         };
-        let Answer { reply, attached } = self.answer(message, connection.uid).await;
+        let Response { reply, attached } = self.respond(message, connection.uid).await;
         let attached = attached.as_ref().map(AsFd::as_fd);
         connection.end.outgoing.send(&reply.write(), attached).await
     }
 
-    async fn answer(&self, message: Message, uid: Uid) -> Answer {
+    async fn respond(&self, message: Message, uid: Uid) -> Response {
         let Message { data, attached } = message;
-        let Ok(request) = Request::read(&data) else { return Answer::failed(Errno::PROTO) };
+        let Ok(request) = Request::read(&data) else { return Response::failed(Errno::PROTO) };
         match request {
             Request::Socket { domain, kind, protocol } => self.create(domain, kind, protocol).await,
             Request::Open { path } => match self.files.open(&path).await {
-                Ok(file) => Answer::attaching(file),
-                Err(errno) => Answer::failed(errno),
+                Ok(file) => Response::attaching(file),
+                Err(errno) => Response::failed(errno),
             },
             Request::Interface { request, argument } => {
-                self.interface(request, &argument, uid).await
+                self.interface_ioctl(request, &argument, uid).await
             }
             Request::EmptyRead { peeked, entered } => {
-                Answer::replied(self.empty_read(peeked, entered, attached).await)
+                Response::replied(self.empty_read(peeked, entered, attached).await)
             }
-            Request::Call(call) => Answer::replied(self.about(call, attached, uid).await),
+            Request::Call(call) => Response::replied(self.forward_call(call, attached, uid).await),
         }
     }
 
-    async fn create(&self, domain: i32, kind: i32, protocol: i32) -> Answer {
+    async fn create(&self, domain: i32, kind: i32, protocol: i32) -> Response {
         let socket = match Socket::create(domain, kind, protocol) {
             Ok(socket) => socket,
-            Err(errno) => return Answer::failed(errno),
+            Err(errno) => return Response::failed(errno),
         };
         if let Ports::OutOfReach = self.ports().await {
-            return Answer::failed(Errno::NETDOWN);
+            return Response::failed(Errno::NETDOWN);
         }
         match self.table.open(socket).await {
-            Ok(program) => Answer::attaching(program),
-            Err(why) => Answer::failed(Errno::from_io_error(&why).unwrap_or(Errno::IO)),
+            Ok(program) => Response::attaching(program),
+            Err(why) => Response::failed(Errno::from_io_error(&why).unwrap_or(Errno::IO)),
         }
     }
 
-    async fn interface(&self, request: u64, argument: &[u8], uid: Uid) -> Answer {
-        let (ioctl, ifreq, interface) = match self.asked(request, argument) {
-            Ok(asked) => asked,
-            Err(errno) => return Answer::failed(errno),
+    async fn interface_ioctl(&self, request: u64, argument: &[u8], uid: Uid) -> Response {
+        let (ioctl, ifreq, interface) = match self.interface_request(request, argument) {
+            Ok(request) => request,
+            Err(errno) => return Response::failed(errno),
         };
         match ioctl {
             Ioctl::HardwareAddress => {
@@ -194,16 +194,20 @@ impl Service {
             Ioctl::SetFlags => restated(ifreq.flags() == self.flags(interface).await),
             Ioctl::SetMtu => {
                 let set = self.mtus.set(interface, &ifreq, Privilege::new(uid));
-                Answer::replied(replied(set.map(|()| Vec::new())))
+                Response::replied(replied(set.map(|()| Vec::new())))
             }
-            Ioctl::SetAddress => Answer::failed(Errno::PERM),
+            Ioctl::SetAddress => Response::failed(Errno::PERM),
         }
     }
 
-    fn asked(&self, request: u64, argument: &[u8]) -> Result<(Ioctl, Ifreq, &Interface), Errno> {
+    fn interface_request(
+        &self,
+        request: u64,
+        argument: &[u8],
+    ) -> Result<(Ioctl, Ifreq, &Interface), Errno> {
         let ioctl = Ioctl::read(request)?;
         let ifreq = Ifreq::read(argument)?;
-        let interface = self.interfaces.asked(ioctl, &ifreq).ok_or(Errno::NODEV)?;
+        let interface = self.interfaces.for_ioctl(ioctl, &ifreq).ok_or(Errno::NODEV)?;
         Ok((ioctl, ifreq, interface))
     }
 
@@ -223,7 +227,7 @@ impl Service {
         }
     }
 
-    async fn about(&self, call: Call, attached: Option<OwnedFd>, uid: Uid) -> Reply {
+    async fn forward_call(&self, call: Call, attached: Option<OwnedFd>, uid: Uid) -> Reply {
         let handle = match self.presented(attached).await {
             Ok(handle) => handle,
             Err(errno) => return failed(errno),
@@ -258,19 +262,19 @@ impl Connection {
     }
 }
 
-fn given(ifreq: &Ifreq) -> Answer {
-    Answer::replied(Reply::Done { result: 0, data: ifreq.as_bytes().to_vec() })
+fn given(ifreq: &Ifreq) -> Response {
+    Response::replied(Reply::Done { result: 0, data: ifreq.as_bytes().to_vec() })
 }
 
-fn restated(restates: bool) -> Answer {
+fn restated(restates: bool) -> Response {
     if restates {
-        Answer::replied(Reply::Done { result: 0, data: Vec::new() })
+        Response::replied(Reply::Done { result: 0, data: Vec::new() })
     } else {
-        Answer::failed(Errno::PERM)
+        Response::failed(Errno::PERM)
     }
 }
 
-impl Answer {
+impl Response {
     fn replied(reply: Reply) -> Self {
         Self { reply, attached: None }
     }
