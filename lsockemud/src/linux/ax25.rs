@@ -98,7 +98,7 @@ pub(crate) struct Given<'a> {
 }
 
 impl Slot {
-    fn octets(self) -> [u8; ADDRESS] {
+    pub(crate) fn octets(self) -> [u8; ADDRESS] {
         match self {
             Self::Null => NULL,
             Self::Address(id) => ax25_address(id),
@@ -146,7 +146,7 @@ impl<'a> Given<'a> {
     }
 }
 
-fn slot(octets: [u8; ADDRESS]) -> Result<Slot, Errno> {
+pub(crate) fn slot(octets: [u8; ADDRESS]) -> Result<Slot, Errno> {
     let (characters, ssid) = octets.split_at(ADDRESS - 1);
     let spaces = characters.iter().zip(&NULL).all(|(&octet, &null)| octet & CHARACTER == null);
     if spaces && ssid[0] & SSID == 0 {

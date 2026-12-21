@@ -84,6 +84,21 @@
     "round_trip": "lsockemud::bin/lsockemud linux::proc::tests::every_file_served_reads_back_from_the_path_its_name_makes",
     "never_panics": "lsockemud::bin/lsockemud linux::proc::tests::any_path_is_one_of_the_files_served_or_none"
   },
+  "lsockemud/src/linux/rose.rs::Ioctl": {
+    "round_trip": "lsockemud::bin/lsockemud linux::rose::tests::a_cause_reads_back_as_written",
+    "never_panics": "lsockemud::bin/lsockemud linux::rose::tests::any_request_and_argument_are_an_ioctl_or_einval"
+  },
+  "lsockemud/src/linux/rose.rs::Sockaddr": {
+    "round_trip": "lsockemud::bin/lsockemud linux::rose::tests::a_sockaddr_reads_back_as_written",
+    "never_panics": "lsockemud::bin/lsockemud linux::rose::tests::any_octets_are_a_sockaddr_or_einval"
+  },
+  "lsockemud/src/linux/rose.rs::Sockopt": {
+    "round_trip": "lsockemud::bin/lsockemud linux::rose::tests::an_option_reads_back_as_written",
+    "never_panics": "lsockemud::bin/lsockemud linux::rose::tests::any_option_number_and_value_are_an_option_einval_or_enoprotoopt"
+  },
+  "lsockemud/src/linux/rose.rs::SockoptName": {
+    "covered_by": "lsockemud/src/linux/rose.rs::Sockopt"
+  },
   "lsockemud/src/linux/frame.rs::decode": {
     "round_trip": "lsockemud::bin/lsockemud linux::frame::tests::a_frame_under_modulus_8_decodes_as_it_was_encoded",
     "never_panics": "lsockemud::bin/lsockemud linux::frame::tests::any_octets_decode_to_a_frame_or_are_einval"

@@ -1,4 +1,324 @@
 // SPDX-License-Identifier: ISC
 
+use std::num::NonZeroU32;
+
+use rustix::io::Errno;
+use urf::packet;
+use urf::types::rose::Address;
+use urf::types::station;
+use urf::wire::calls::{Cause as Failure, Rose};
+use urf::wire::rose::{Cause, Path, Setting, Station};
+use urf::wire::{Local, Via};
+
+use super::ax25::{self, ADDRESS, Slot};
+use super::{Minutes, Seconds, SocketLength, ax25_address, error, local, option_int};
+
+const AF_ROSE: u16 = libc::AF_ROSE as u16;
+const FAMILY: usize = 2;
+const ROSE_ADDRESS: usize = 5;
+const CALL: usize = FAMILY + ROSE_ADDRESS;
+const NDIGIS: usize = 16;
+const DIGIPEATERS: usize = 20;
+const SOCKADDR: usize = 28;
+const FULL: usize = 64;
+const SHORT_DIGIS: i32 = 1;
+const MOST_DIGIS: u32 = 6;
+
+const ROSE_DEFER: i32 = 1;
+const ROSE_T1: i32 = 2;
+const ROSE_T2: i32 = 3;
+const ROSE_T3: i32 = 4;
+const ROSE_IDLE: i32 = 5;
+const ROSE_QBITINCL: i32 = 6;
+const ROSE_HOLDBACK: i32 = 7;
+
+const SIOCPROTOPRIVATE: u64 = 0x89e0;
+const SIOCRSGCAUSE: u64 = SIOCPROTOPRIVATE;
+const SIOCRSSCAUSE: u64 = SIOCPROTOPRIVATE + 1;
+const SIOCRSSL2CALL: u64 = SIOCPROTOPRIVATE + 2;
+const SIOCRSACCEPT: u64 = SIOCPROTOPRIVATE + 3;
+const SIOCRSGL2CALL: u64 = SIOCPROTOPRIVATE + 5;
+
+const INT: usize = size_of::<libc::c_int>();
+
+const DEFAULT_T1: Seconds = Seconds(NonZeroU32::new(200).unwrap());
+const DEFAULT_T2: Seconds = Seconds(NonZeroU32::new(180).unwrap());
+const DEFAULT_T3: Seconds = Seconds(NonZeroU32::new(180).unwrap());
+const DEFAULT_IDLE: Minutes = Minutes(0);
+const DEFAULT_HOLDBACK: Seconds = Seconds(NonZeroU32::new(5).unwrap());
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Sockaddr {
+    address: Address,
+    call: Slot,
+    digipeaters: Vec<Slot>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum SockoptName {
+    Defer,
+    T1,
+    T2,
+    T3,
+    Idle,
+    Qbitincl,
+    Holdback,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sockopt {
+    Circuit(Circuit),
+    Holdback(Seconds),
+    Defer(Defer),
+    Qbitincl(Qbitincl),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Circuit {
+    T1(Seconds),
+    T2(Seconds),
+    T3(Seconds),
+    Idle(Minutes),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Defer {
+    Off = 0,
+    On = 1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Qbitincl {
+    Off = 0,
+    On = 1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ioctl {
+    GetCause,
+    SetCause(Cause),
+    SetL2Call,
+    Accept,
+    GetL2Call,
+}
+
+impl Sockaddr {
+    pub(crate) fn peer(station: Station, via: &Path) -> Self {
+        let digipeaters = via.iter().copied().map(Slot::Address).collect();
+        Self { address: station.address, call: Slot::Address(station.ax25), digipeaters }
+    }
+
+    pub(crate) fn station(&self) -> Option<Station> {
+        match self.call {
+            Slot::Address(ax25) => Some(Station { address: self.address, ax25 }),
+            Slot::Null => None,
+        }
+    }
+
+    pub(crate) fn called(&self) -> Option<station::Id> {
+        self.station().map(|station| station.ax25)
+    }
+
+    pub(crate) fn with_call(self, call: station::Id) -> Self {
+        Self { call: Slot::Address(call), ..self }
+    }
+
+    pub(crate) fn path(&self) -> Result<Path, Errno> {
+        let hops = self.digipeaters.iter().map(|slot| match slot {
+            Slot::Address(id) => Ok(*id),
+            Slot::Null => Err(Errno::INVAL),
+        });
+        Via::new(hops.collect::<Result<_, _>>()?).map_err(|_| Errno::INVAL)
+    }
+
+    pub(crate) fn read(octets: &[u8]) -> Result<Self, Errno> {
+        let count = count(octets)?;
+        if u16::from_ne_bytes([octets[0], octets[1]]) != AF_ROSE {
+            return Err(Errno::INVAL);
+        }
+        let address = rose_address(octets)?;
+        let call = ax25::slot(callsign_at(octets, CALL))?;
+        let slots = octets[DIGIPEATERS..].as_chunks::<ADDRESS>().0;
+        let digipeaters = slots[..count].iter().map(|&slot| ax25::slot(slot));
+        Ok(Self { address, call, digipeaters: digipeaters.collect::<Result<_, _>>()? })
+    }
+
+    pub(crate) fn write(&self) -> Vec<u8> {
+        let mut octets = [0; FULL];
+        octets[..FAMILY].copy_from_slice(&AF_ROSE.to_ne_bytes());
+        octets[FAMILY..CALL].copy_from_slice(self.address.as_bytes());
+        octets[CALL..CALL + ADDRESS].copy_from_slice(&self.call.octets());
+        let count = self.digipeaters.len() as u32;
+        octets[NDIGIS..DIGIPEATERS].copy_from_slice(&count.to_ne_bytes());
+        let slots = octets[DIGIPEATERS..].as_chunks_mut::<ADDRESS>().0;
+        for (written, &digipeater) in slots.iter_mut().zip(&self.digipeaters) {
+            *written = digipeater.octets();
+        }
+        octets.to_vec()
+    }
+}
+
+pub(crate) fn unbound_name() -> [u8; FULL] {
+    let mut name = [0; FULL];
+    name[..FAMILY].copy_from_slice(&AF_ROSE.to_ne_bytes());
+    name
+}
+
+fn count(octets: &[u8]) -> Result<usize, Errno> {
+    if octets.len() != SOCKADDR && octets.len() != FULL {
+        return Err(Errno::INVAL);
+    }
+    let mut ndigis = [0; INT];
+    ndigis.copy_from_slice(&octets[NDIGIS..DIGIPEATERS]);
+    let ndigis = i32::from_ne_bytes(ndigis);
+    if octets.len() == SOCKADDR && ndigis > SHORT_DIGIS {
+        return Err(Errno::INVAL);
+    }
+    let ndigis = ndigis.cast_unsigned();
+    if ndigis > MOST_DIGIS {
+        return Err(Errno::INVAL);
+    }
+    Ok(ndigis as usize)
+}
+
+fn rose_address(octets: &[u8]) -> Result<Address, Errno> {
+    let mut address = [0; ROSE_ADDRESS];
+    address.copy_from_slice(&octets[FAMILY..CALL]);
+    Address::from_bytes(address).map_err(|_| Errno::INVAL)
+}
+
+fn callsign_at(octets: &[u8], at: usize) -> [u8; ADDRESS] {
+    let mut callsign = [0; ADDRESS];
+    callsign.copy_from_slice(&octets[at..at + ADDRESS]);
+    callsign
+}
+
+impl Sockopt {
+    pub(crate) fn read(number: i32, value: &[u8]) -> Result<Self, Errno> {
+        let int = option_int(value)?;
+        let option = match SockoptName::read(number)? {
+            SockoptName::Defer => Some(Self::Defer(Defer::of(int))),
+            SockoptName::T1 => Seconds::new(int).map(|t1| Self::Circuit(Circuit::T1(t1))),
+            SockoptName::T2 => Seconds::new(int).map(|t2| Self::Circuit(Circuit::T2(t2))),
+            SockoptName::T3 => Seconds::new(int).map(|t3| Self::Circuit(Circuit::T3(t3))),
+            SockoptName::Idle => Some(Self::Circuit(Circuit::Idle(Minutes(int)))),
+            SockoptName::Qbitincl => Some(Self::Qbitincl(Qbitincl::of(int))),
+            SockoptName::Holdback => Seconds::new(int).map(Self::Holdback),
+        };
+        option.ok_or(Errno::INVAL)
+    }
+
+    pub(crate) fn write(self, length: SocketLength) -> Vec<u8> {
+        length.int(self.int().cast_signed())
+    }
+
+    fn int(self) -> u32 {
+        match self {
+            Self::Circuit(Circuit::T1(seconds) | Circuit::T2(seconds) | Circuit::T3(seconds))
+            | Self::Holdback(seconds) => seconds.0.get(),
+            Self::Circuit(Circuit::Idle(minutes)) => minutes.0,
+            Self::Defer(defer) => defer as u32,
+            Self::Qbitincl(qbitincl) => qbitincl as u32,
+        }
+    }
+
+    pub(crate) fn name(self) -> SockoptName {
+        match self {
+            Self::Defer(_) => SockoptName::Defer,
+            Self::Circuit(Circuit::T1(_)) => SockoptName::T1,
+            Self::Circuit(Circuit::T2(_)) => SockoptName::T2,
+            Self::Circuit(Circuit::T3(_)) => SockoptName::T3,
+            Self::Circuit(Circuit::Idle(_)) => SockoptName::Idle,
+            Self::Qbitincl(_) => SockoptName::Qbitincl,
+            Self::Holdback(_) => SockoptName::Holdback,
+        }
+    }
+
+    pub(crate) fn default_of(name: SockoptName) -> Self {
+        match name {
+            SockoptName::Defer => Self::Defer(Defer::Off),
+            SockoptName::T1 => Self::Circuit(Circuit::T1(DEFAULT_T1)),
+            SockoptName::T2 => Self::Circuit(Circuit::T2(DEFAULT_T2)),
+            SockoptName::T3 => Self::Circuit(Circuit::T3(DEFAULT_T3)),
+            SockoptName::Idle => Self::Circuit(Circuit::Idle(DEFAULT_IDLE)),
+            SockoptName::Qbitincl => Self::Qbitincl(Qbitincl::Off),
+            SockoptName::Holdback => Self::Holdback(DEFAULT_HOLDBACK),
+        }
+    }
+}
+
+impl SockoptName {
+    pub(crate) fn read(number: i32) -> Result<Self, Errno> {
+        match number {
+            ROSE_DEFER => Ok(Self::Defer),
+            ROSE_T1 => Ok(Self::T1),
+            ROSE_T2 => Ok(Self::T2),
+            ROSE_T3 => Ok(Self::T3),
+            ROSE_IDLE => Ok(Self::Idle),
+            ROSE_QBITINCL => Ok(Self::Qbitincl),
+            ROSE_HOLDBACK => Ok(Self::Holdback),
+            _ => Err(Errno::NOPROTOOPT),
+        }
+    }
+}
+
+impl Defer {
+    fn of(int: u32) -> Self {
+        if int == 0 { Self::Off } else { Self::On }
+    }
+}
+
+impl Qbitincl {
+    fn of(int: u32) -> Self {
+        if int == 0 { Self::Off } else { Self::On }
+    }
+}
+
+impl From<Circuit> for Setting {
+    fn from(circuit: Circuit) -> Self {
+        match circuit {
+            Circuit::T1(seconds) => Self::T1(seconds.duration()),
+            Circuit::T2(seconds) => Self::T2(seconds.duration()),
+            Circuit::T3(seconds) => Self::T3(seconds.duration()),
+            Circuit::Idle(minutes) => Self::Idle(minutes.duration()),
+        }
+    }
+}
+
+impl Ioctl {
+    pub(crate) fn read(request: u64, argument: &[u8]) -> Result<Self, Errno> {
+        match request {
+            SIOCRSGCAUSE => Ok(Self::GetCause),
+            SIOCRSSCAUSE => {
+                let [cause, diagnostic] = argument.try_into().map_err(|_| Errno::INVAL)?;
+                Ok(Self::SetCause(Cause { cause, diagnostic }))
+            }
+            SIOCRSSL2CALL => Ok(Self::SetL2Call),
+            SIOCRSACCEPT => Ok(Self::Accept),
+            SIOCRSGL2CALL => Ok(Self::GetL2Call),
+            _ => Err(Errno::INVAL),
+        }
+    }
+}
+
+pub(crate) fn cause_struct(cause: Cause) -> [u8; 2] {
+    [cause.cause, cause.diagnostic]
+}
+
+pub(crate) fn l2call(node: Option<station::Id>) -> [u8; ADDRESS] {
+    node.map_or([0; ADDRESS], ax25_address)
+}
+
+pub(crate) fn connect_failed(why: &packet::NotConnected<Rose>) -> Errno {
+    match why {
+        packet::NotConnected::Failed(Failure::Protocol(_)) => Errno::CONNREFUSED,
+        packet::NotConnected::Failed(Failure::Local(Local::NoRoute | Local::NoRoom)) => {
+            Errno::NETUNREACH
+        }
+        packet::NotConnected::Failed(Failure::Local(reason)) => local(*reason),
+        packet::NotConnected::Error(why) => error(why),
+    }
+}
+
 #[cfg(test)]
 mod tests;
