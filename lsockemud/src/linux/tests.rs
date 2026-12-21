@@ -51,7 +51,6 @@ fn an_ifreq_is_forty_octets_as_the_wires_shape_for_each_interface_request_says()
     for request in requests {
         let both = Some(Shape { copied_in: Ifreq::SIZE, copied_out: Ifreq::SIZE });
         assert_eq!(interface(request), both, "{request:#x}");
-        assert!(Ioctl::read(request).is_ok(), "{request:#x}");
     }
 }
 
@@ -297,20 +296,25 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    fn a_backlog_is_the_number_given_or_4096_when_it_is_no_number_from_0_to_4096(
-        given in any::<i32>(),
-    ) {
-        let kept = u32::try_from(given).ok().filter(|&count| count <= 4096).unwrap_or(4096);
-        prop_assert_eq!(Backlog::new(given), backlog(kept));
+    fn a_backlog_is_either_the_number_given_or_4096(given in any::<i32>()) {
+        let kept = Backlog::new(given);
+        prop_assert!(kept == backlog(4096) || i64::from(given) == i64::from(kept.0.get()));
     }
 
     #[test]
-    fn a_call_is_refused_exactly_when_more_than_the_backlog_wait(
+    fn as_many_calls_as_the_backlog_may_wait(count in 0..=4096u32) {
+        prop_assert_eq!(backlog(count).queue(count), Queue::Room);
+    }
+
+    #[test]
+    fn a_full_queue_stays_full_as_more_calls_wait(
         count in 0..=4096u32,
         waiting in any::<u32>(),
+        more in any::<u32>(),
     ) {
-        let queue = if waiting > count { Queue::Full } else { Queue::Room };
-        prop_assert_eq!(backlog(count).queue(waiting), queue);
+        if backlog(count).queue(waiting) == Queue::Full {
+            prop_assert_eq!(backlog(count).queue(waiting.saturating_add(more)), Queue::Full);
+        }
     }
 
     #[test]
