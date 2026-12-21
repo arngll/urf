@@ -379,7 +379,7 @@ pub(crate) enum Origin {
 /// The digipeaters a link's frames go by, each with whether they go
 /// out as having repeated it already, as a ROSE switch answering a
 /// user's link as its far end sends them.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Route {
     hops: Vec<(station::Id, bool)>,
 }
@@ -1811,7 +1811,7 @@ impl Handle {
         let via = heard.frame.digipeaters();
         let back = via.iter().rev().copied().collect();
         let origin = Origin::Inbound { via, admitted: Admitted::TextService };
-        let refusal = Route::default();
+        let refusal = origin.route();
         self.ring(heard, Ringing { modulus, origin, via: back, through: None, refusal });
     }
 
@@ -1977,7 +1977,8 @@ impl Handle {
     /// what AX.25 says for "not here", and the peer stops retrying at
     /// once instead of resending SABM until its own N2 runs out.
     fn answer_disconnected(&self, heard: Heard) {
-        self.refuse_along(heard, &Route::default());
+        let back = heard.frame.digipeaters().into_iter().rev().collect();
+        self.refuse_along(heard, &Route::through(back));
     }
 
     /// Answer a frame no link will take as [`Handle::answer_disconnected`]

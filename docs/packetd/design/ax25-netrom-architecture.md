@@ -744,7 +744,10 @@ answers either way), and so does an I, RR, RNR or REJ command; a
 response, or an SREJ, gets nothing.  A UI frame belongs to no link and
 is never sent into one: its poll is answered and its data delivered to
 the endpoint bound to its destination, if there is one.  The switch
-composes no frames itself.
+composes no frames itself.  The answer goes back through the
+digipeaters the frame came by, in reverse and none marked, as the
+frames of a link that frame had opened would, so a caller that cannot
+hear this station directly still hears the refusal.
 
 An XID command with no link is the exception that is answered rather
 than refused (`Disconnected::on_xid_command`).  Negotiating before a
@@ -4372,7 +4375,11 @@ forwards them to the modem.
       until the next router is built.
 
       A SABM for a text service is held unanswered and offered to it,
-      and the link is built when the call is answered.  A link the
+      and the link is built when the call is answered.  A held call
+      that is refused, goes unanswered, or is answered when there is no
+      room for another link, is refused with DM by the way the link
+      would have gone, back through the caller's digipeaters in
+      reverse (`Origin::route`).  A link the
       network layer admitted is nobody's until its first frame says
       whose: a neighbor's NET/ROM goes to the tap, and text on it asks
       the listeners then.  Text with nobody to take it is dropped and
