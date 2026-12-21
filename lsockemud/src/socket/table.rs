@@ -11,7 +11,7 @@ use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 
-use super::{Accepted, ControlReply, Handle, Host, Socket, failed};
+use super::{Accepted, ControlReply, Handle, Host, Socket};
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
 use crate::pair::{Cookie, Pair};
@@ -83,7 +83,7 @@ impl Table {
                 return reply;
             }
         }
-        failed(Errno::NOTCONN)
+        Reply::failed(Errno::NOTCONN)
     }
 
     async fn newest(&self, family: Family) -> Vec<Handle> {

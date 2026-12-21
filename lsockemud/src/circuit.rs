@@ -17,7 +17,7 @@ use crate::names::{self, Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
 use crate::socket::{
     self, Answer, Ask, Asking, CallDecision, Command, ConnectOutcome, ControlReply, Controlled,
-    Decision, Host, Place, Privilege, Reading, Ringing, Seqpacket, Table, Written, done, failed,
+    Decision, Host, Place, Privilege, Reading, Ringing, Seqpacket, Table, Written,
 };
 use crate::{linux, routes};
 
@@ -162,14 +162,14 @@ where
                 let _ = reply.send(ControlReply::NotThisCircuit);
             }
             Controlled::Refused(errno) => {
-                let _ = reply.send(ControlReply::Answered(failed(errno)));
+                let _ = reply.send(ControlReply::Answered(Reply::failed(errno)));
             }
             Controlled::Change(setting) => {
                 self.change(setting);
-                let _ = reply.send(ControlReply::Answered(done(Vec::new())));
+                let _ = reply.send(ControlReply::Answered(Reply::done(Vec::new())));
             }
             Controlled::Kill => {
-                let _ = reply.send(ControlReply::Answered(done(Vec::new())));
+                let _ = reply.send(ControlReply::Answered(Reply::done(Vec::new())));
                 let phase = std::mem::replace(&mut self.phase, Phase::Finished);
                 phase.close(self.state.clear()).await;
                 self.clear_link();
@@ -186,7 +186,7 @@ where
                 let _ = reply.send(replied);
             }
             Decision::Hold(hold) => {
-                let _ = reply.send(self.hold(hold).await.unwrap_or_else(failed));
+                let _ = reply.send(self.hold(hold).await.unwrap_or_else(Reply::failed));
             }
             Decision::HoldAndListen(hold) => {
                 let _ = reply.send(self.hold_and_listen(hold).await);
@@ -292,7 +292,7 @@ where
                 self.listen().await;
                 replied
             }
-            Err(errno) => failed(errno),
+            Err(errno) => Reply::failed(errno),
         }
     }
 
@@ -338,20 +338,20 @@ where
     }
 
     async fn status(&mut self, asked: S::Status) -> Reply {
-        let Phase::Connected(carried) = &self.phase else { return failed(Errno::NOTCONN) };
+        let Phase::Connected(carried) = &self.phase else { return Reply::failed(Errno::NOTCONN) };
         match carried.circuit.status().await {
             Ok(status) => self.state.circuit_info(asked, &status),
-            Err(why) => failed(linux::errno_of(&why)),
+            Err(why) => Reply::failed(linux::errno_of(&why)),
         }
     }
 
     async fn identity(&mut self, asked: S::Identity) -> Reply {
         let Some(packetd) = self.host.packetd.borrow().clone() else {
-            return failed(Errno::NETDOWN);
+            return Reply::failed(Errno::NETDOWN);
         };
         match packetd.configuration().await {
             Ok(configuration) => self.state.identity_info(asked, &configuration.identity),
-            Err(why) => failed(linux::errno_of(&why)),
+            Err(why) => Reply::failed(linux::errno_of(&why)),
         }
     }
 

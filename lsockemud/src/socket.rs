@@ -205,7 +205,7 @@ impl<S: Seqpacket> From<Administered> for Decision<S> {
         match administered {
             Administered::Route(change) => Self::Ask(Ask::Route(change)),
             Administered::Control(control) => Self::Ask(Ask::Control(control)),
-            Administered::Done => Self::Reply(done(Vec::new())),
+            Administered::Done => Self::Reply(Reply::done(Vec::new())),
         }
     }
 }
@@ -381,29 +381,14 @@ impl SocketLevel {
     }
 }
 
-pub(crate) fn failed(errno: Errno) -> Reply {
-    Reply::Failed { errno: errno.raw_os_error() }
-}
-
-pub(crate) fn done(data: Vec<u8>) -> Reply {
-    Reply::Done { result: 0, data }
-}
-
 pub(crate) fn refuse<S: Seqpacket>(errno: Errno) -> Decision<S> {
-    Decision::Reply(failed(errno))
+    Decision::Reply(Reply::failed(errno))
 }
 
 pub(crate) fn uid(associated: Option<Uid>) -> Reply {
     match associated {
         Some(uid) => Reply::Done { result: i64::from(uid.as_raw()), data: Vec::new() },
-        None => failed(Errno::NOENT),
-    }
-}
-
-pub(crate) fn replied(result: Result<Vec<u8>, Errno>) -> Reply {
-    match result {
-        Ok(data) => done(data),
-        Err(errno) => failed(errno),
+        None => Reply::failed(Errno::NOENT),
     }
 }
 

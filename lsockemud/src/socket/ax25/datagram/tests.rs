@@ -66,7 +66,7 @@ fn decide(socket: &mut Datagram, call: Call) -> Decision {
 }
 
 fn refused(errno: Errno) -> Decision {
-    Decision::Reply(failed(errno))
+    Decision::Reply(Reply::failed(errno))
 }
 
 fn done(data: &[u8]) -> Decision {

@@ -29,7 +29,7 @@ use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart};
 use crate::socket::{
     self, Administered, Answer, Ask, CallDecision, ConnectOutcome, Decision, Place, Privilege,
-    Reading, Ringing, SocketLevel, Written, done, failed, refuse, replied,
+    Reading, Ringing, SocketLevel, Written, refuse,
 };
 
 const MAX_DIGIPEATERS: usize = 6;
@@ -178,7 +178,7 @@ impl socket::Seqpacket for Seqpacket {
             Call::GetPeerName => Ok(Decision::Reply(self.getpeername())),
             Call::SetSockOpt { level, name, value } => self.setsockopt(level, name, &value),
             Call::GetSockOpt { level, name, length } => {
-                Ok(Decision::Reply(replied(self.getsockopt(level, name, length))))
+                Ok(Decision::Reply(Reply::from_result(self.getsockopt(level, name, length))))
             }
             Call::Listen { backlog } => self.listen(Backlog::new(backlog)),
             Call::Ioctl { request, argument } => {
@@ -200,7 +200,7 @@ impl socket::Seqpacket for Seqpacket {
     fn bound(&mut self, hold: Hold) -> Reply {
         let stage = Stage::Plain(hold.state);
         self.binding = Binding::Bound(Bound { sockaddr: hold.sockaddr, stage });
-        done(Vec::new())
+        Reply::done(Vec::new())
     }
 
     fn connected(&mut self) -> ConnectOutcome {
@@ -271,9 +271,9 @@ impl socket::Seqpacket for Seqpacket {
     fn identity_info(&self, asked: L2Call, identity: &Identity) -> Reply {
         let node = identity.rose.as_ref().map(|node| node.ax25);
         match asked {
-            L2Call::Get => done(l2call(node).to_vec()),
-            L2Call::Set(call) if node == Some(call) => done(Vec::new()),
-            L2Call::Set(_) => failed(Errno::PERM),
+            L2Call::Get => Reply::done(l2call(node).to_vec()),
+            L2Call::Set(call) if node == Some(call) => Reply::done(Vec::new()),
+            L2Call::Set(_) => Reply::failed(Errno::PERM),
         }
     }
 
@@ -340,8 +340,8 @@ impl socket::Seqpacket for Seqpacket {
             Binding::Bound(Bound {
                 stage: Stage::Ringing { .. } | Stage::Answering { .. },
                 ..
-            }) => done(Vec::new()),
-            Binding::Unbound(_) => failed(Errno::NOTCONN),
+            }) => Reply::done(Vec::new()),
+            Binding::Unbound(_) => Reply::failed(Errno::NOTCONN),
         }
     }
 
@@ -371,7 +371,7 @@ impl Seqpacket {
             (Name::Address(_), Unbound::Unconnected) => {
                 let stage = Stage::Plain(State::Unconnected);
                 self.binding = Binding::Bound(Bound { sockaddr, stage });
-                Ok(Decision::Reply(done(Vec::new())))
+                Ok(Decision::Reply(Reply::done(Vec::new())))
             }
             (name @ Name::Station(_), Unbound::Unconnected) => {
                 Ok(Decision::Hold(Hold { name, sockaddr, state: State::Unconnected }))
@@ -450,7 +450,7 @@ impl Seqpacket {
         match &mut self.binding {
             Binding::Unbound(unbound @ Unbound::Unconnected) => {
                 *unbound = Unbound::Listening { backlog };
-                Ok(Decision::Reply(done(Vec::new())))
+                Ok(Decision::Reply(Reply::done(Vec::new())))
             }
             Binding::Unbound(Unbound::Listening { .. }) => Err(Errno::OPNOTSUPP),
             Binding::Bound(bound) => bound.listen(backlog),
@@ -465,10 +465,10 @@ impl Seqpacket {
         interfaces: &Interfaces,
     ) -> Result<Decision<Self>, Errno> {
         match Ioctl::read(request, argument)? {
-            Ioctl::GetCause => Ok(Decision::Reply(done(cause_struct(self.cause).to_vec()))),
+            Ioctl::GetCause => Ok(Decision::Reply(Reply::done(cause_struct(self.cause).to_vec()))),
             Ioctl::SetCause(cause) => {
                 self.cause = cause;
-                Ok(Decision::Reply(done(Vec::new())))
+                Ok(Decision::Reply(Reply::done(Vec::new())))
             }
             Ioctl::Accept => self.accept(),
             Ioctl::GetL2Call => Ok(Decision::Ask(Ask::Identity(L2Call::Get))),
@@ -489,7 +489,7 @@ impl Seqpacket {
             let Ok(settings) = self.options.settings() else { return Err(Errno::INVAL) };
             bound.stage = Stage::Answering { peer: peer.clone(), settings };
         }
-        Ok(Decision::Reply(done(Vec::new())))
+        Ok(Decision::Reply(Reply::done(Vec::new())))
     }
 
     fn state(&mut self) -> Option<&mut State> {
@@ -538,15 +538,15 @@ impl Seqpacket {
 
     fn getsockname(&self) -> Reply {
         match &self.binding {
-            Binding::Unbound(_) => done(rose::unbound_name().to_vec()),
-            Binding::Bound(bound) => done(bound.sockaddr.write()),
+            Binding::Unbound(_) => Reply::done(rose::unbound_name().to_vec()),
+            Binding::Bound(bound) => Reply::done(bound.sockaddr.write()),
         }
     }
 
     fn getpeername(&self) -> Reply {
         match self.peer() {
-            Some(peer) => done(peer.write()),
-            None => failed(Errno::NOTCONN),
+            Some(peer) => Reply::done(peer.write()),
+            None => Reply::failed(Errno::NOTCONN),
         }
     }
 
@@ -556,7 +556,7 @@ impl Seqpacket {
         }
         let option = Sockopt::read(name, value)?;
         self.options.set(option);
-        let reply = done(Vec::new());
+        let reply = Reply::done(Vec::new());
         match (option, self.connected_peer()) {
             (Sockopt::Circuit(circuit), Some(_)) => {
                 Ok(Decision::ReplyAndChange { reply, setting: circuit.into() })
@@ -637,7 +637,7 @@ impl Bound {
             return Ok(listen_at(Hold { name, sockaddr, state: State::Listening { backlog } }));
         }
         self.stage = Stage::Plain(State::Listening { backlog });
-        let reply = done(Vec::new());
+        let reply = Reply::done(Vec::new());
         match self.sockaddr.digipeaters() {
             [] => Ok(Decision::ReplyAndListen { reply }),
             [_, ..] => Ok(Decision::Reply(reply)),

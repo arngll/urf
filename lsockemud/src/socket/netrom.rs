@@ -31,7 +31,7 @@ use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart};
 use crate::socket::{
     self, Administered, Answer, CallDecision, ConnectOutcome, Decision, Place, Privilege, Reading,
-    SocketLevel, Written, done, failed, refuse, replied,
+    SocketLevel, Written, refuse,
 };
 
 const NOTHING_UNSENT: u32 = 0;
@@ -158,7 +158,7 @@ impl socket::Seqpacket for Seqpacket {
             Call::GetPeerName => Ok(Decision::Reply(self.getpeername())),
             Call::SetSockOpt { level, name, value } => self.setsockopt(level, name, &value),
             Call::GetSockOpt { level, name, length } => {
-                Ok(Decision::Reply(replied(self.getsockopt(level, name, length))))
+                Ok(Decision::Reply(Reply::from_result(self.getsockopt(level, name, length))))
             }
             Call::Listen { backlog } => self.listen(Backlog::new(backlog), interfaces),
             Call::Ioctl { request, argument } => {
@@ -180,7 +180,7 @@ impl socket::Seqpacket for Seqpacket {
     fn bound(&mut self, hold: Hold) -> Reply {
         let state = State::Listening { backlog: hold.backlog };
         self.binding = Binding::Bound(Bound { address: hold.name.address, user: hold.user, state });
-        done(Vec::new())
+        Reply::done(Vec::new())
     }
 
     fn connected(&mut self) -> ConnectOutcome {
@@ -250,7 +250,7 @@ impl socket::Seqpacket for Seqpacket {
     fn empty_read(&mut self, entered: Monotonic) -> Reply {
         match &self.binding {
             Binding::Bound(bound) => bound.state.empty_read(entered, &mut self.error),
-            Binding::Unbound(_) => failed(Errno::NOTCONN),
+            Binding::Unbound(_) => Reply::failed(Errno::NOTCONN),
         }
     }
 
@@ -295,7 +295,7 @@ impl Seqpacket {
         match unbound {
             Unbound::Unconnected => {
                 self.binding = Binding::Bound(bound);
-                Ok(Decision::Reply(done(Vec::new())))
+                Ok(Decision::Reply(Reply::done(Vec::new())))
             }
             Unbound::Listening { backlog } => Ok(Decision::HoldAndListen(Hold {
                 name: Name::at(bound.address, interfaces),
@@ -349,7 +349,7 @@ impl Seqpacket {
         let bound = match &mut self.binding {
             Binding::Unbound(unbound @ Unbound::Unconnected) => {
                 *unbound = Unbound::Listening { backlog };
-                return Ok(Decision::Reply(done(Vec::new())));
+                return Ok(Decision::Reply(Reply::done(Vec::new())));
             }
             Binding::Unbound(Unbound::Listening { .. }) => return Err(Errno::OPNOTSUPP),
             Binding::Bound(bound) => bound,
@@ -383,15 +383,15 @@ impl Seqpacket {
 
     fn getsockname(&self) -> Reply {
         match &self.binding {
-            Binding::Unbound(_) => done(netrom::unbound_name().to_vec()),
-            Binding::Bound(bound) => done(Sockaddr::name(bound.address).write()),
+            Binding::Unbound(_) => Reply::done(netrom::unbound_name().to_vec()),
+            Binding::Bound(bound) => Reply::done(Sockaddr::name(bound.address).write()),
         }
     }
 
     fn getpeername(&self) -> Reply {
         match self.peer() {
-            Some(peer) => done(peer.write()),
-            None => failed(Errno::NOTCONN),
+            Some(peer) => Reply::done(peer.write()),
+            None => Reply::failed(Errno::NOTCONN),
         }
     }
 
@@ -401,7 +401,7 @@ impl Seqpacket {
         }
         let option = Sockopt::read(name, value)?;
         self.options.set(option);
-        let reply = done(Vec::new());
+        let reply = Reply::done(Vec::new());
         match (option, self.peer()) {
             (Sockopt::Circuit(circuit), Some(_)) => {
                 Ok(Decision::ReplyAndChange { reply, setting: circuit.setting() })

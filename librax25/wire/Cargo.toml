@@ -10,6 +10,7 @@ description = "The messages librax25 and lsockemud exchange and the socket names
 
 [dependencies]
 libc.workspace = true
+rustix = { version = "1", default-features = false }
 strum.workspace = true
 thiserror.workspace = true
 

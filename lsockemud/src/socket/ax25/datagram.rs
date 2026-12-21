@@ -18,7 +18,7 @@ use crate::linux::frame;
 use crate::names::Take;
 use crate::pair::Cookie;
 use crate::routes::Change;
-use crate::socket::{Administered, Privilege, SocketLevel, failed, replied};
+use crate::socket::{Administered, Privilege, SocketLevel};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Type {
@@ -104,12 +104,12 @@ impl Datagram {
             Call::Listen { .. } | Call::Shutdown { .. } => Err(Errno::OPNOTSUPP),
             Call::Filled { .. } => Err(Errno::INVAL),
         };
-        Decision::Reply(replied(answered))
+        Decision::Reply(Reply::from_result(answered))
     }
 
     pub(crate) fn bound(&mut self, hold: Hold) -> Reply {
         self.block.bound(hold, None);
-        Reply::Done { result: 0, data: Vec::new() }
+        Reply::done(Vec::new())
     }
 
     pub(crate) fn line(&self, cookie: Cookie) -> Option<String> {
@@ -145,7 +145,7 @@ impl Datagram {
     ) -> Decision {
         match self.block.hold(octets, association, interfaces) {
             Ok(hold) => Decision::Hold(hold),
-            Err(errno) => Decision::Reply(failed(errno)),
+            Err(errno) => Decision::Reply(Reply::failed(errno)),
         }
     }
 
@@ -168,7 +168,7 @@ impl Datagram {
             },
             Err(errno) => Err(errno),
         };
-        Decision::Reply(replied(answered))
+        Decision::Reply(Reply::from_result(answered))
     }
 
     fn received(&self, packet: &Received) -> Bytes {
@@ -204,7 +204,7 @@ impl Datagram {
         let sent = sending_flags(flags).and_then(|()| self.sent(Some(octets), payload.into()));
         match sent {
             Ok(datagram) => Decision::Send { datagram, written },
-            Err(errno) => Decision::Reply(failed(errno)),
+            Err(errno) => Decision::Reply(Reply::failed(errno)),
         }
     }
 

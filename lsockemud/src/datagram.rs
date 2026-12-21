@@ -15,7 +15,7 @@ use crate::pair::{self, Cookie, End, Offered};
 use crate::routes;
 use crate::socket::ax25::datagram::{Datagram, Decision, Delivery, Filter, Unconnected};
 use crate::socket::ax25::{Hold, Role};
-use crate::socket::{self, Asking, Command, Host, Privilege, Table, failed};
+use crate::socket::{self, Asking, Command, Host, Privilege, Table};
 
 pub(crate) struct Socket {
     cookie: Cookie,
@@ -58,7 +58,7 @@ impl Socket {
                     let _ = reply.send(self.state.line(self.cookie));
                 }
                 Event::Asked(Some(Command::EmptyRead { reply, .. })) => {
-                    let _ = reply.send(socket::done(Vec::new()));
+                    let _ = reply.send(Reply::done(Vec::new()));
                 }
                 Event::Asked(Some(Command::Control { .. })) => {}
                 Event::Arrived(packet) => self.deliver(&packet),
@@ -83,7 +83,7 @@ impl Socket {
             Decision::Hold(hold) => self.hold(hold).await,
             Decision::Send { datagram, written } => match self.send(datagram).await {
                 Ok(()) => Reply::Done { result: written, data: Vec::new() },
-                Err(errno) => failed(errno),
+                Err(errno) => Reply::failed(errno),
             },
             Decision::Uid(id) => socket::uid(self.host.associated_uid(id)),
             Decision::Route(change) => routes::change(&self.host.packetd, change).await,
@@ -96,7 +96,7 @@ impl Socket {
     async fn hold(&mut self, hold: Hold) -> Reply {
         let lease = match self.names.hold(hold.name(Role::Station)).await {
             Ok(lease) => lease,
-            Err(errno) => return failed(errno),
+            Err(errno) => return Reply::failed(errno),
         };
         let bound = self.state.bound(hold);
         let filter = self.state.filter();

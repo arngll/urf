@@ -2,6 +2,7 @@
 
 use proptest::collection::vec;
 use proptest::prelude::*;
+use rustix::io::Errno;
 
 use super::KZ2X_1;
 use super::strategy::{self, any_reply};
@@ -94,4 +95,20 @@ proptest! {
             prop_assert_eq!(reply.write(), message);
         }
     }
+}
+
+#[test]
+fn done_is_a_result_of_0_with_the_data() {
+    assert_eq!(Reply::done(KZ2X_1.to_vec()), Reply::Done { result: 0, data: KZ2X_1.to_vec() });
+}
+
+#[test]
+fn failed_carries_the_errno_as_its_number() {
+    assert_eq!(Reply::failed(Errno::NOTCONN), Reply::Failed { errno: 107 });
+}
+
+#[test]
+fn a_result_is_done_with_its_data_or_failed_with_its_errno() {
+    assert_eq!(Reply::from_result(Ok(vec![1, 2])), Reply::Done { result: 0, data: vec![1, 2] });
+    assert_eq!(Reply::from_result(Err(Errno::INVAL)), Reply::Failed { errno: 22 });
 }

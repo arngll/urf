@@ -4,7 +4,7 @@ use rax25_wire::{Monotonic, Reply};
 use rustix::io::Errno;
 
 use crate::linux::Backlog;
-use crate::socket::{self, ConnectOutcome, Decision, Place, Reading, done, failed, refuse};
+use crate::socket::{self, ConnectOutcome, Decision, Place, Reading, refuse};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum State<P> {
@@ -71,7 +71,7 @@ impl<P: Clone> State<P> {
         match std::mem::replace(self, Self::Unconnected) {
             Self::Connecting { peer, reply: ConnectReply::Waiting } => {
                 *self = Self::Connected { peer };
-                ConnectOutcome::Reply(done(Vec::new()))
+                ConnectOutcome::Reply(Reply::done(Vec::new()))
             }
             Self::Connecting { peer, reply: ConnectReply::FillRequested } => {
                 *self = Self::Established { peer, filler: Filler::Awaited };
@@ -97,7 +97,7 @@ impl<P: Clone> State<P> {
         match std::mem::replace(self, Self::Unconnected) {
             Self::Connecting { reply: ConnectReply::Waiting, .. } => {
                 *error = None;
-                ConnectOutcome::Reply(failed(errno))
+                ConnectOutcome::Reply(Reply::failed(errno))
             }
             Self::Connecting { reply: ConnectReply::FillRequested, .. } => {
                 *self = Self::Refused { filler: Filler::Awaited };
@@ -130,7 +130,7 @@ impl<P: Clone> State<P> {
             Self::Refused { filler: filler @ Filler::Awaited }
             | Self::Established { filler: filler @ Filler::Awaited, .. } => {
                 *filler = Filler::Discarded;
-                Decision::ReplyAndDiscard { reply: failed(Errno::INPROGRESS), count }
+                Decision::ReplyAndDiscard { reply: Reply::failed(Errno::INPROGRESS), count }
             }
             Self::Unconnected
             | Self::Connecting { .. }
@@ -147,7 +147,7 @@ impl<P: Clone> State<P> {
             Self::Connecting { .. } => Restart::Answered(refuse(connecting)),
             Self::Established { peer, .. } => {
                 *self = Self::Connected { peer: peer.clone() };
-                Restart::Answered(Decision::Reply(done(Vec::new())))
+                Restart::Answered(Decision::Reply(Reply::done(Vec::new())))
             }
             Self::Refused { .. } => {
                 *self = Self::Unconnected;
@@ -212,13 +212,15 @@ impl<P: Clone> State<P> {
 
     pub(crate) fn empty_read(&self, entered: Monotonic, error: &mut Option<Errno>) -> Reply {
         match self {
-            Self::Established { .. } | Self::Connected { .. } => done(Vec::new()),
-            Self::Ended { at } if entered < *at => failed(error.take().unwrap_or(Errno::NOTCONN)),
+            Self::Established { .. } | Self::Connected { .. } => Reply::done(Vec::new()),
+            Self::Ended { at } if entered < *at => {
+                Reply::failed(error.take().unwrap_or(Errno::NOTCONN))
+            }
             Self::Unconnected
             | Self::Connecting { .. }
             | Self::Refused { .. }
             | Self::Listening { .. }
-            | Self::Ended { .. } => failed(Errno::NOTCONN),
+            | Self::Ended { .. } => Reply::failed(Errno::NOTCONN),
         }
     }
 }

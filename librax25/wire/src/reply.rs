@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use rustix::io::Errno;
+
 use crate::Error;
 use crate::message::{Reader, Writer};
 
@@ -15,6 +17,21 @@ pub enum Reply {
 }
 
 impl Reply {
+    pub fn done(data: Vec<u8>) -> Self {
+        Self::Done { result: 0, data }
+    }
+
+    pub fn failed(errno: Errno) -> Self {
+        Self::Failed { errno: errno.raw_os_error() }
+    }
+
+    pub fn from_result(result: Result<Vec<u8>, Errno>) -> Self {
+        match result {
+            Ok(data) => Self::done(data),
+            Err(errno) => Self::failed(errno),
+        }
+    }
+
     pub fn read(message: &[u8]) -> Result<Self, Error> {
         let mut reader = Reader::new(message)?;
         let reply = match reader.u8()? {

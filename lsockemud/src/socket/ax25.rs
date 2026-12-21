@@ -28,7 +28,7 @@ use crate::routes::Change;
 use crate::socket::seqpacket::{self, Filler, Mode, Restart};
 use crate::socket::{
     self, Administered, Answer, Ask, CallDecision, ConnectOutcome, Controlled, Decision, Place,
-    Privilege, Reading, SocketLevel, Written, done, failed, refuse, replied,
+    Privilege, Reading, SocketLevel, Written, refuse,
 };
 
 pub(crate) mod datagram;
@@ -225,7 +225,7 @@ impl socket::Seqpacket for Seqpacket {
                 self.setsockopt(level, name, &value, interfaces)
             }
             Call::GetSockOpt { level, name, length } => {
-                Ok(Decision::Reply(replied(self.getsockopt(level, name, length))))
+                Ok(Decision::Reply(Reply::from_result(self.getsockopt(level, name, length))))
             }
             Call::Listen { backlog } => self.listen(Backlog::new(backlog)),
             Call::Ioctl { request, argument } => {
@@ -259,7 +259,7 @@ impl socket::Seqpacket for Seqpacket {
                 self.role = Role::Digipeater;
             }
         }
-        done(Vec::new())
+        Reply::done(Vec::new())
     }
 
     fn connected(&mut self) -> ConnectOutcome {
@@ -324,7 +324,7 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn circuit_info(&self, form: InfoForm, status: &CircuitStatus<Ax25>) -> Reply {
-        done(self.connected_info(status).write(form))
+        Reply::done(self.connected_info(status).write(form))
     }
 
     fn identity_info(&self, asked: Never, _: &wire::station::Identity) -> Reply {
@@ -358,7 +358,7 @@ impl socket::Seqpacket for Seqpacket {
     fn empty_read(&mut self, entered: Monotonic) -> Reply {
         match &self.block.binding {
             Binding::Bound { state, .. } => state.empty_read(entered, &mut self.error),
-            Binding::Unbound => failed(Errno::NOTCONN),
+            Binding::Unbound => Reply::failed(Errno::NOTCONN),
         }
     }
 
@@ -426,7 +426,7 @@ impl Seqpacket {
             State::Unconnected | State::Refused { filler: Filler::Discarded } => match iamdigi {
                 Iamdigi::Off => {
                     *state = State::Listening { backlog };
-                    Ok(Decision::ReplyAndListen { reply: done(Vec::new()) })
+                    Ok(Decision::ReplyAndListen { reply: Reply::done(Vec::new()) })
                 }
                 Iamdigi::On => {
                     let hold = Hold { address: *address, on: port.clone() };
@@ -494,7 +494,7 @@ impl Seqpacket {
     fn info(&self, form: InfoForm) -> Decision<Self> {
         match self.data_link() {
             DataLink::Connected => Decision::Ask(Ask::Status(form)),
-            data_link => Decision::Reply(done(self.block.info(data_link, form))),
+            data_link => Decision::Reply(Reply::done(self.block.info(data_link, form))),
         }
     }
 
@@ -523,8 +523,8 @@ impl Seqpacket {
             return self.block.getsockname();
         }
         match self.peer() {
-            Some(peer) => done(peer.sockaddr().write().to_vec()),
-            None => failed(Errno::NOTCONN),
+            Some(peer) => Reply::done(peer.sockaddr().write().to_vec()),
+            None => Reply::failed(Errno::NOTCONN),
         }
     }
 
@@ -543,7 +543,7 @@ impl Seqpacket {
         interfaces: &Interfaces,
     ) -> Result<Decision<Self>, Errno> {
         let set = self.block.setsockopt(level, name, value, interfaces)?;
-        let reply = done(Vec::new());
+        let reply = Reply::done(Vec::new());
         match set {
             Set::Circuit(circuit) if self.peer().is_some() => {
                 Ok(Decision::ReplyAndChange { reply, setting: circuit.setting() })
@@ -688,7 +688,7 @@ impl<S> ControlBlock<S> {
             Binding::Unbound => ax25::unbound_name(port),
             Binding::Bound { address, .. } => Sockaddr::name(*address, port).write(),
         };
-        done(name.to_vec())
+        Reply::done(name.to_vec())
     }
 
     fn setsockopt(

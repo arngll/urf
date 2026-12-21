@@ -6,7 +6,7 @@ use urf::types::ax25::Frame;
 use urf::types::{port, station};
 use urf::wire::monitor::{Direction, Frame as Monitored, Observed, Watch, Watched};
 
-use super::{Frames, SocketLevel, failed, replied};
+use super::{Frames, SocketLevel};
 use crate::config::{self, Addressing};
 use crate::interfaces::{Index, Interface, Interfaces};
 use crate::linux::frame;
@@ -143,7 +143,7 @@ impl Packet {
             | Call::GetPeerName
             | Call::Shutdown { .. } => Err(Errno::OPNOTSUPP),
         };
-        Decision::Reply(replied(answered))
+        Decision::Reply(Reply::from_result(answered))
     }
 
     pub(crate) fn delivery(
@@ -266,7 +266,7 @@ impl Packet {
         });
         match transmit {
             Ok(transmit) => Decision::Transmit(transmit),
-            Err(errno) => Decision::Reply(failed(errno)),
+            Err(errno) => Decision::Reply(Reply::failed(errno)),
         }
     }
 

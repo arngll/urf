@@ -12,7 +12,7 @@ use urf::wire::monitor::{self, Observed};
 use crate::linux;
 use crate::pair::{Cookie, End, Offered};
 use crate::socket::packet::{Decision, Delivery, Packet, Transmit, watch_request};
-use crate::socket::{Asking, Command, Host, done, failed};
+use crate::socket::{Asking, Command, Host};
 
 pub(crate) struct Socket {
     cookie: Cookie,
@@ -84,7 +84,7 @@ impl Socket {
         match command {
             Command::Call(asking) => self.answer(asking).await,
             Command::EmptyRead { reply, .. } => {
-                let _ = reply.send(done(Vec::new()));
+                let _ = reply.send(Reply::done(Vec::new()));
             }
             Command::Line { .. } | Command::Control { .. } => {}
         }
@@ -102,11 +102,11 @@ impl Socket {
     async fn transmit(&self, transmit: Transmit) -> Reply {
         let Transmit { port, frame, written } = transmit;
         let Some(packetd) = self.host.packetd.borrow().clone() else {
-            return failed(Errno::NETDOWN);
+            return Reply::failed(Errno::NETDOWN);
         };
         match packetd.send_raw(SendRaw { port, frame, mode: None }).await {
             Ok(()) => Reply::Done { result: written, data: Vec::new() },
-            Err(why) => failed(linux::errno_of(&why)),
+            Err(why) => Reply::failed(linux::errno_of(&why)),
         }
     }
 

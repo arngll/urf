@@ -13,7 +13,6 @@ use urf::wire::rose::Route;
 use urf::wire::station::{Neighbor, NeighborRemove, RouteRemove};
 
 use crate::linux;
-use crate::socket::{done, failed};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Change {
@@ -30,10 +29,10 @@ pub(crate) async fn change(
     packetd: &watch::Receiver<Option<packet::Handle>>,
     change: Change,
 ) -> Reply {
-    let Some(packetd) = packetd.borrow().clone() else { return failed(Errno::NETDOWN) };
+    let Some(packetd) = packetd.borrow().clone() else { return Reply::failed(Errno::NETDOWN) };
     match change.make(&packetd).await {
-        Ok(()) => done(Vec::new()),
-        Err(errno) => failed(errno),
+        Ok(()) => Reply::done(Vec::new()),
+        Err(errno) => Reply::failed(errno),
     }
 }
 

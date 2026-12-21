@@ -21,7 +21,7 @@ use crate::files::Files;
 use crate::interfaces::{Interface, Interfaces, Mtus, Ports};
 use crate::linux::{self, Ifreq, Ioctl};
 use crate::pair::{Cookie, End, Message, Received};
-use crate::socket::{Handle, Host, Privilege, Socket, Table, failed, replied};
+use crate::socket::{Handle, Host, Privilege, Socket, Table};
 
 const BACKLOG: i32 = 64;
 const FIRST_WAIT: Duration = Duration::from_millis(10);
@@ -195,7 +195,7 @@ impl Service {
             Ioctl::SetFlags => restated(ifreq.flags() == self.flags(interface).await),
             Ioctl::SetMtu => {
                 let set = self.mtus.set(interface, &ifreq, Privilege::new(uid));
-                Response::replied(replied(set.map(|()| Vec::new())))
+                Response::replied(Reply::from_result(set.map(|()| Vec::new())))
             }
             Ioctl::SetAddress => Response::failed(Errno::PERM),
         }
@@ -231,9 +231,9 @@ impl Service {
     async fn forward_call(&self, call: Call, attached: Option<OwnedFd>, uid: Uid) -> Reply {
         let handle = match self.presented(attached).await {
             Ok(handle) => handle,
-            Err(errno) => return failed(errno),
+            Err(errno) => return Reply::failed(errno),
         };
-        handle.ask(call, uid).await.unwrap_or_else(|| failed(Errno::NOTCONN))
+        handle.ask(call, uid).await.unwrap_or_else(|| Reply::failed(Errno::NOTCONN))
     }
 
     async fn empty_read(
@@ -244,9 +244,9 @@ impl Service {
     ) -> Reply {
         let handle = match self.presented(attached).await {
             Ok(handle) => handle,
-            Err(errno) => return failed(errno),
+            Err(errno) => return Reply::failed(errno),
         };
-        handle.empty_read(peeked, entered).await.unwrap_or_else(|| failed(Errno::NOTCONN))
+        handle.empty_read(peeked, entered).await.unwrap_or_else(|| Reply::failed(Errno::NOTCONN))
     }
 
     async fn presented(&self, attached: Option<OwnedFd>) -> Result<Handle, Errno> {
@@ -264,12 +264,12 @@ impl Connection {
 }
 
 fn given(ifreq: &Ifreq) -> Response {
-    Response::replied(Reply::Done { result: 0, data: ifreq.as_bytes().to_vec() })
+    Response::replied(Reply::done(ifreq.as_bytes().to_vec()))
 }
 
 fn restated(restates: bool) -> Response {
     if restates {
-        Response::replied(Reply::Done { result: 0, data: Vec::new() })
+        Response::replied(Reply::done(Vec::new()))
     } else {
         Response::failed(Errno::PERM)
     }
@@ -281,11 +281,11 @@ impl Response {
     }
 
     fn attaching(attached: OwnedFd) -> Self {
-        Self { reply: Reply::Done { result: 0, data: Vec::new() }, attached: Some(attached) }
+        Self { reply: Reply::done(Vec::new()), attached: Some(attached) }
     }
 
     fn failed(errno: Errno) -> Self {
-        Self::replied(failed(errno))
+        Self::replied(Reply::failed(errno))
     }
 }
 
