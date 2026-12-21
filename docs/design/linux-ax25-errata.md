@@ -173,7 +173,7 @@ true today.
   (`/home/cross/reference/rose-spec/rose-spec.md`), which also reports
   a 24-hour capture from a Linux FPAC node.
 
-The kernel, libax25 and ax25-tools were read for facts.  They are
+The kernel, libax25, ax25-tools and FPAC were read for facts.  They are
 licensed under the GPL and the LGPL, and none of their code is
 reproduced here.
 
@@ -413,7 +413,12 @@ The kernel also defines a "maximum packet size" of 251
 AX.25 carries it as three segments (R2).  A receiver that holds to
 any agreed packet length must reset the call.  Bernard Pidoux's capture
 shows why this is rarely seen: FPAC and the common applications write
-at most 250 octets at a time.
+at most 250 octets at a time.  FPAC's source agrees for its own
+programs, which read and write at most 251 octets at a time
+(`ROSE_MTU`), but not for a user's link: `fpad` writes each I frame it
+reads from a user's AX.25 link to the ROSE call as one DATA packet, so
+a user who sends 256 octets in a frame makes a 256-octet DATA packet,
+and a frame whose PID is not text makes one two octets longer.
 
 **packetd.**  On reception packetd holds a call of its own clients to
 the call's paclen, which is the packet size in force since ROSE
@@ -633,8 +638,15 @@ since there is nothing working to match.
 `rose_ioctl` (`net/rose/af_rose.c:1578`) has no case for it.
 
 **Linux.**  A program that issues the request gets the error the
-kernel returns for any request it does not know.  A reviewer of FPAC's
-source reports that FPAC issues it.
+kernel returns for any request it does not know.  FPAC issues it, in
+`fpad` (`pad/fpad.c`) and in its node's gateway (`node/gateway.c`),
+after a call has been cleared.  It wants the callsign and address of
+the node where the call failed, `fail_call` and `fail_addr` of
+`struct rose_facilities_struct`, which the kernel fills in when it
+parses a facilities field (`net/rose/rose_subr.c:298`), and adds them
+to the "Disconnected from" line it shows the user.  When the request
+fails FPAC shows the line without them, so on Linux that line never
+names the failing node.
 
 **To reproduce.**  Call `ioctl(s, SIOCRSGFACILITIES, &facilities)` on
 any ROSE socket.  It fails.  The test
@@ -1286,5 +1298,8 @@ libax25, only the functions that read the kernel's files and the port
 files were exercised, and of ax25-tools and ax25-apps only the calls
 each program makes were read; `listen`'s decoders, `ax25rtd`,
 `ax25mond`, `axgetput`, `axwrapper`, `ttylinkd` and `mheard` were not.
-FPAC's source was not read at all.  The list will grow as lsockemud's
-live tests and FPAC find more.
+Of FPAC's source only what bears on the entries above was read: which
+socket requests and options `fpad` and its node use, and how much they
+read and write at a time.  FPAC's routing daemon and its other tools
+were not.  The list will grow as lsockemud's live tests and FPAC find
+more.
