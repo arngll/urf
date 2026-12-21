@@ -17,7 +17,7 @@ use urf::wire::{Bounded, Via};
 
 use super::*;
 use crate::config::User;
-use crate::linux::ax25::{DataLink, Info};
+use crate::linux::ax25::{DataLink, Iamdigi, Info};
 use crate::linux::netrom::CircuitState;
 use crate::linux::rose;
 
@@ -231,6 +231,8 @@ fn listening_on_ax0() -> Ax25Socket<'static> {
         source: id("KZ2X-7"),
         destination: None,
         via: &[],
+        repeated: 0,
+        iamdigi: Iamdigi::Off,
         info: info(DataLink::Disconnected),
         round_trip: 5,
     }
@@ -251,6 +253,8 @@ fn a_connected_ax25_socket_names_its_destination_and_digipeaters_and_its_circuit
         source: id("KZ2X-8"),
         destination: Some(id("N0CALL")),
         via: &via,
+        repeated: 0,
+        iamdigi: Iamdigi::Off,
         info: Info {
             n2: 4,
             t1: 20,
@@ -265,6 +269,21 @@ fn a_connected_ax25_socket_names_its_destination_and_digipeaters_and_its_circuit
         round_trip: 3,
     };
     let expected = "0000001f00000001 ax1 KZ2X-8 N0CALL-0,G4KLX-0,RELAY-3 3 0 0 0 0 20 0 2 0 180 0 5 0 4 3 7 128 512 0 0\n";
+    assert_eq!(socket.line(), expected);
+}
+
+#[test]
+fn a_socket_with_ax25_iamdigi_is_starred_and_so_is_each_digipeater_that_has_repeated() {
+    let via = [id("KZ2X-2"), id("KZ2X-1"), id("G4KLX")];
+    let socket = Ax25Socket {
+        destination: Some(id("N0CALL")),
+        via: &via,
+        repeated: 2,
+        iamdigi: Iamdigi::On,
+        info: info(DataLink::Connected),
+        ..listening_on_ax0()
+    };
+    let expected = "000000000000002a ax0 KZ2X-7* N0CALL-0,KZ2X-2*,KZ2X-1*,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
     assert_eq!(socket.line(), expected);
 }
 

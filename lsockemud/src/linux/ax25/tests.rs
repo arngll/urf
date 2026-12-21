@@ -31,7 +31,13 @@ const SPACES: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
 const SO_BINDTODEVICE_NUMBER: i32 = 25;
 
 fn sockaddr(address: &str, digipeaters: &[Slot]) -> Sockaddr {
-    Sockaddr { address: id(address), digipeaters: digipeaters.to_vec() }
+    Sockaddr { address: id(address), digipeaters: digipeaters.to_vec(), repeated: 0 }
+}
+
+fn repeated(octets: [u8; 7]) -> [u8; 7] {
+    let mut marked = octets;
+    marked[6] |= 0x80;
+    marked
 }
 
 #[test]
@@ -71,7 +77,8 @@ fn a_slot_holding_the_null_address_is_null_and_not_an_address() {
 #[test]
 fn the_null_address_is_compared_without_its_low_bits_and_the_ssid_octets_others() {
     let given = full(KZ2X_1, 1, &[[0x41, 0x41, 0x40, 0x40, 0x40, 0x41, 0xe1]]);
-    assert_eq!(Sockaddr::read(&given), Ok(sockaddr("KZ2X-1", &[Slot::Null])));
+    let expected = Sockaddr { repeated: 1, ..sockaddr("KZ2X-1", &[Slot::Null]) };
+    assert_eq!(Sockaddr::read(&given), Ok(expected));
 }
 
 #[test]
@@ -154,6 +161,21 @@ fn a_digipeater_past_the_count_is_not_read() {
 }
 
 #[test]
+fn the_digipeaters_up_to_the_last_one_marked_repeated_are_all_repeated() {
+    let given = full(N0CALL_15, 3, &[KZ2X_1, repeated(KZ2X_7), KZ2X_1]);
+    let digipeaters =
+        vec![Slot::Address(id("KZ2X-1")), Slot::Address(id("KZ2X-7")), Slot::Address(id("KZ2X-1"))];
+    let expected = Sockaddr { address: id("N0CALL-15"), digipeaters, repeated: 2 };
+    assert_eq!(Sockaddr::read(&given), Ok(expected));
+}
+
+#[test]
+fn a_digipeater_marked_repeated_past_the_count_is_not_read() {
+    let given = full(KZ2X_1, 1, &[KZ2X_7, repeated(KZ2X_7)]);
+    assert_eq!(Sockaddr::read(&given), Ok(sockaddr("KZ2X-1", &[Slot::Address(id("KZ2X-7"))])));
+}
+
+#[test]
 fn a_lowercase_callsign_folds_to_uppercase() {
     let lowercase = [0xd6, 0xf4, 0x64, 0xf0, 0x40, 0x40, 0x02];
     assert_eq!(Sockaddr::read(&full(lowercase, 0, &[])), Ok(sockaddr("KZ2X-1", &[])));
@@ -176,6 +198,15 @@ fn a_sockaddrs_digipeaters_are_written_in_their_slots_with_their_count() {
     let written = sockaddr("KZ2X-1", &digipeaters).write();
     let expected = full(KZ2X_1_WRITTEN, 3, &[KZ2X_7_WRITTEN, SPACES, N0CALL_WRITTEN]);
     assert_eq!(written.to_vec(), expected);
+}
+
+#[test]
+fn a_sockaddrs_repeated_digipeaters_are_written_marked() {
+    let digipeaters =
+        vec![Slot::Address(id("KZ2X-7")), Slot::Address(id("N0CALL")), Slot::Address(id("KZ2X-1"))];
+    let written = Sockaddr { address: id("KZ2X-1"), digipeaters, repeated: 2 }.write();
+    let marked = [repeated(KZ2X_7_WRITTEN), repeated(N0CALL_WRITTEN), KZ2X_1_WRITTEN];
+    assert_eq!(written.to_vec(), full(KZ2X_1_WRITTEN, 3, &marked));
 }
 
 #[test]
@@ -285,6 +316,13 @@ fn ax25_pidincl_is_on_when_it_is_not_0() {
 }
 
 #[test]
+fn ax25_iamdigi_is_on_when_it_is_not_0() {
+    assert_eq!(read(12, 0), Ok(own(Own::Iamdigi(Iamdigi::Off))));
+    assert_eq!(read(12, 1), Ok(own(Own::Iamdigi(Iamdigi::On))));
+    assert_eq!(read(12, 2), Ok(own(Own::Iamdigi(Iamdigi::On))));
+}
+
+#[test]
 fn ax25_paclen_is_16_to_65535() {
     assert_eq!(read(10, 16), Ok(circuit(paclen(16))));
     assert_eq!(read(10, 65_535), Ok(circuit(paclen(65_535))));
@@ -307,8 +345,8 @@ fn a_value_shorter_than_an_int_is_einval_before_the_number_is_looked_at() {
 }
 
 #[test]
-fn ax25_iamdigi_and_unknown_numbers_are_enoprotoopt() {
-    for number in [12, 0, 11, 13, 99, -1, i32::MAX] {
+fn numbers_the_kernel_did_not_define_are_enoprotoopt() {
+    for number in [0, 11, 13, 99, -1, i32::MAX] {
         assert_eq!(read(number, 1), Err(Errno::NOPROTOOPT), "{number}");
     }
 }
@@ -348,9 +386,10 @@ fn an_option_that_is_a_setting_of_a_circuit_is_that_setting() {
 }
 
 #[test]
-fn backoff_pidincl_and_so_bindtodevice_are_the_sockets_own() {
+fn backoff_pidincl_iamdigi_and_so_bindtodevice_are_the_sockets_own() {
     assert!(matches!(read(6, 1), Ok(Sockopt::Own(Own::Backoff(_)))));
     assert!(matches!(read(8, 1), Ok(Sockopt::Own(Own::Pidincl(_)))));
+    assert!(matches!(read(12, 1), Ok(Sockopt::Own(Own::Iamdigi(_)))));
     assert!(matches!(read(SO_BINDTODEVICE_NUMBER, 0), Ok(Sockopt::Own(Own::BindToDevice(_)))));
 }
 
@@ -367,12 +406,13 @@ fn an_option_name_is_read_from_its_number() {
         (8, SockoptName::Own(OwnName::Pidincl)),
         (9, SockoptName::Circuit(CircuitName::Idle)),
         (10, SockoptName::Circuit(CircuitName::Paclen)),
+        (12, SockoptName::Own(OwnName::Iamdigi)),
         (25, SockoptName::Own(OwnName::BindToDevice)),
     ];
     for (number, name) in cases {
         assert_eq!(SockoptName::read(number), Ok(name), "{number}");
     }
-    assert_eq!(SockoptName::read(12), Err(Errno::NOPROTOOPT));
+    assert_eq!(SockoptName::read(11), Err(Errno::NOPROTOOPT));
 }
 
 #[test]
@@ -408,6 +448,8 @@ fn each_option_is_written_as_the_int_the_kernel_kept() {
         (Sockopt::Own(Own::Backoff(Backoff::Exponential)), [2, 0, 0, 0]),
         (Sockopt::Own(Own::Pidincl(Pidincl::Off)), [0, 0, 0, 0]),
         (Sockopt::Own(Own::Pidincl(Pidincl::On)), [1, 0, 0, 0]),
+        (Sockopt::Own(Own::Iamdigi(Iamdigi::Off)), [0, 0, 0, 0]),
+        (Sockopt::Own(Own::Iamdigi(Iamdigi::On)), [1, 0, 0, 0]),
     ];
     for (option, octets) in cases {
         assert_eq!(option.write(Room(4)), octets, "{option:?}");
@@ -548,14 +590,21 @@ proptest! {
         via in vec(any_hop(), 0..=8),
     ) {
         let digipeaters = via.iter().map(|hop| Slot::Address(hop.id)).collect();
-        let expected = Sockaddr { address: source, digipeaters };
+        let repeated = via.iter().rposition(|hop| hop.repeated).map_or(0, |last| last + 1);
+        let expected = Sockaddr { address: source, digipeaters, repeated };
         prop_assert_eq!(Sockaddr::read(&heard(source, command, &via)), Ok(expected));
     }
 }
 
 fn any_sockaddr() -> impl Strategy<Value = Sockaddr> {
-    (any_id(), vec(any_slot(), 0..=8))
-        .prop_map(|(address, digipeaters)| Sockaddr { address, digipeaters })
+    (any_id(), vec(any_slot(), 0..=8)).prop_flat_map(|(address, digipeaters)| {
+        let count = digipeaters.len();
+        (0..=count).prop_map(move |repeated| Sockaddr {
+            address,
+            digipeaters: digipeaters.clone(),
+            repeated,
+        })
+    })
 }
 
 fn any_circuit() -> impl Strategy<Value = (i32, Sockopt)> {
@@ -578,6 +627,8 @@ fn any_own() -> impl Strategy<Value = (i32, Sockopt)> {
             .prop_map(|backoff| (6, own(Own::Backoff(backoff)))),
         prop_oneof![Just(Pidincl::Off), Just(Pidincl::On)]
             .prop_map(|pidincl| (8, own(Own::Pidincl(pidincl)))),
+        prop_oneof![Just(Iamdigi::Off), Just(Iamdigi::On)]
+            .prop_map(|iamdigi| (12, own(Own::Iamdigi(iamdigi)))),
         "[a-z0-9]{0,15}".prop_map(|name| (25, own(device(name.as_bytes())))),
     ]
 }

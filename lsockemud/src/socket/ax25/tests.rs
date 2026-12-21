@@ -105,13 +105,13 @@ fn hf() -> Port {
 }
 
 fn hold(address: &str, on: On) -> Decision<Seqpacket> {
-    Decision::Hold(Hold { address: id(address), on })
+    Decision::Hold(Holding::Station(Hold { address: id(address), on }))
 }
 
 fn bound(address: &str, on: On) -> Seqpacket {
     let mut socket = text();
     assert_eq!(
-        socket.bound(Hold { address: id(address), on }),
+        socket.bound(Holding::Station(Hold { address: id(address), on })),
         Reply::Done { result: 0, data: Vec::new() }
     );
     socket
@@ -126,7 +126,11 @@ fn to_n0call() -> Vec<u8> {
 }
 
 fn from(address: &str, port: &str) -> Name {
-    Name { address: id(address), ports: Ports::One(port::Name::parse(port).unwrap()) }
+    Name {
+        address: id(address),
+        ports: Ports::One(port::Name::parse(port).unwrap()),
+        role: Role::Station,
+    }
 }
 
 fn dial(via: Path, port: &str, options: Vec<Setting>) -> Dial {
@@ -257,7 +261,7 @@ fn connect_places_a_call_by_its_digipeaters_on_the_sockets_port_under_its_pid() 
 fn a_connect_of_sixteen_octets_places_a_call_with_no_digipeaters() {
     let pid = ClientPid::try_from(0x06).unwrap();
     let mut socket = Seqpacket::new(pid);
-    socket.bound(Hold { address: id("KZ2X-7"), on: On::Port(vhf()) });
+    socket.bound(Holding::Station(Hold { address: id("KZ2X-7"), on: On::Port(vhf()) }));
     let options = vec![Setting::Pid(pid)];
     let expected = Place { from: from("KZ2X-7", "vhf"), dial: dial(Path::DIRECT, "vhf", options) };
     assert_eq!(decide(&mut socket, connect(short(N0CALL))), Decision::Place(expected));
@@ -458,7 +462,7 @@ fn a_bind_that_finds_its_port_puts_the_options_back_to_their_defaults() {
     decide(&mut socket, setsockopt(2, &int(5)));
     decide(&mut socket, setsockopt(6, &int(2)));
     decide(&mut socket, setsockopt(8, &int(1)));
-    socket.bound(Hold { address: id("KZ2X-7"), on: On::Port(vhf()) });
+    socket.bound(Holding::Station(Hold { address: id("KZ2X-7"), on: On::Port(vhf()) }));
     assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 2, 4)), done(&[10, 0, 0, 0]));
     assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 6, 4)), done(&[1, 0, 0, 0]));
     assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 8, 4)), done(&[1, 0, 0, 0]));
@@ -469,7 +473,7 @@ fn a_bind_that_finds_its_port_puts_the_options_back_to_their_defaults() {
 fn a_bind_on_every_port_keeps_the_options() {
     let mut socket = text();
     decide(&mut socket, setsockopt(2, &int(5)));
-    socket.bound(Hold { address: id("KZ2X-7"), on: On::EveryPort });
+    socket.bound(Holding::Station(Hold { address: id("KZ2X-7"), on: On::EveryPort }));
     assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 2, 4)), done(&[5, 0, 0, 0]));
 }
 
@@ -610,7 +614,7 @@ fn setsockopt_at_another_level_is_enoprotoopt() {
 fn setsockopt_carries_the_options_errno() {
     assert_eq!(decide(&mut text(), setsockopt(2, &int(0))), refused(Errno::INVAL));
     assert_eq!(decide(&mut text(), setsockopt(2, &[5, 0])), refused(Errno::INVAL));
-    assert_eq!(decide(&mut text(), setsockopt(12, &int(1))), refused(Errno::NOPROTOOPT));
+    assert_eq!(decide(&mut text(), setsockopt(11, &int(1))), refused(Errno::NOPROTOOPT));
 }
 
 #[test]
@@ -637,7 +641,7 @@ fn getsockopt_at_sol_ax25_writes_what_room_it_is_given() {
     assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 10, 2)), done(&[0, 1]));
     assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 10, 0)), refused(Errno::FAULT));
     assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 99, 0)), refused(Errno::FAULT));
-    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 12, 4)), refused(Errno::NOPROTOOPT));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 11, 4)), refused(Errno::NOPROTOOPT));
     assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 99, 4)), refused(Errno::NOPROTOOPT));
 }
 
@@ -973,7 +977,7 @@ fn an_accepted_socket_has_the_listeners_options_and_its_call_is_answered_with_al
 fn a_call_to_a_listener_of_another_pid_is_answered_under_that_pid() {
     let pid = ClientPid::try_from(0x06).unwrap();
     let mut listener = Seqpacket::new(pid);
-    listener.bound(Hold { address: id("KZ2X-7"), on: On::Port(vhf()) });
+    listener.bound(Holding::Station(Hold { address: id("KZ2X-7"), on: On::Port(vhf()) }));
     assert_eq!(decide(&mut listener, listen(5)), listens());
     let Answer { settings, mut socket, .. } = answered(&listener, "vhf");
     assert_eq!(settings, Settings::new(vec![Setting::Pid(pid)]).unwrap());
@@ -1411,3 +1415,5 @@ fn a_control_that_sets_an_option_out_of_the_kernels_bounds_is_einval() {
         assert_eq!(connected().controlled(&control), Controlled::Refused(Errno::INVAL));
     }
 }
+
+mod digipeater;

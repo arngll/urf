@@ -5,6 +5,7 @@ mod build;
 mod calls;
 mod circuit_ioctl;
 mod datagrams;
+mod digipeater;
 mod files;
 mod ioctl;
 mod lsockemud;

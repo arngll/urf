@@ -14,11 +14,15 @@ use urf::wire::link::{Link, Medium};
 use urf::wire::{Settings, Via};
 
 use super::*;
-use crate::socket::ax25::{Name, Ports};
-use crate::testing::{PATIENCE, bound, closed, until};
+use crate::socket::ax25::{Name, Ports, Role};
+use crate::testing::{PATIENCE, bound, bound_as_digipeater, closed, until};
 
 fn on(port: &str, address: &str) -> Name {
-    Name { address: id(address), ports: Ports::One(port::Name::parse(port).unwrap()) }
+    Name {
+        address: id(address),
+        ports: Ports::One(port::Name::parse(port).unwrap()),
+        role: Role::Station,
+    }
 }
 
 fn on_vhf(address: &str) -> Name {
@@ -26,7 +30,11 @@ fn on_vhf(address: &str) -> Name {
 }
 
 fn everywhere(address: &str) -> Name {
-    Name { address: id(address), ports: Ports::Every }
+    Name { address: id(address), ports: Ports::Every, role: Role::Station }
+}
+
+fn digipeater_on_vhf(address: &str) -> Name {
+    Name { role: Role::Digipeater, ..on_vhf(address) }
 }
 
 fn caller() -> ax25::Caller {
@@ -94,6 +102,16 @@ fn an_address_on_one_port_on_another_port_and_on_every_port_are_three_names() {
     assert_eq!(held.hold(&on("hf", "KZ2X-7")), Holding::Unheld);
     assert_eq!(held.hold(&everywhere("KZ2X-7")), Holding::Unheld);
     assert_eq!(held.hold(&on_vhf("KZ2X-8")), Holding::Unheld);
+}
+
+#[test]
+fn an_address_as_a_station_and_as_a_digipeater_are_two_names() {
+    let mut held = Held::default();
+    held.bound(on_vhf("KZ2X-7"), "station endpoint");
+    assert_eq!(held.hold(&digipeater_on_vhf("KZ2X-7")), Holding::Unheld);
+    held.bound(digipeater_on_vhf("KZ2X-7"), "digipeater endpoint");
+    assert_eq!(held.endpoint(&on_vhf("KZ2X-7")), Some(&"station endpoint"));
+    assert_eq!(held.endpoint(&digipeater_on_vhf("KZ2X-7")), Some(&"digipeater endpoint"));
 }
 
 #[test]
@@ -206,6 +224,17 @@ async fn the_first_holder_binds_the_name_at_packetd_and_the_next_binds_nothing()
     let _second = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     let _everywhere = names.hold(everywhere("KZ2X-7")).await.unwrap();
     assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"]), bound("KZ2X", 7, &[])]);
+}
+
+#[tokio::test]
+async fn a_digipeater_name_is_bound_at_packetd_as_a_digipeater() {
+    let (double, recorder) = Double::recording();
+    let names = Handle::<Ax25>::start(packetd(double).await);
+    let _station = names.hold(on_vhf("KZ2X-7")).await.unwrap();
+    let _digipeater = names.hold(digipeater_on_vhf("KZ2X-7")).await.unwrap();
+    let _shared = names.hold(digipeater_on_vhf("KZ2X-7")).await.unwrap();
+    let expected = vec![bound("KZ2X", 7, &["vhf"]), bound_as_digipeater("KZ2X", 7, &["vhf"])];
+    assert_eq!(recorder.binds(), expected);
 }
 
 #[tokio::test]

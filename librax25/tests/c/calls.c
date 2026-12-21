@@ -18,6 +18,7 @@
 #define NETROM_OPTION(fd, option, value) \
 	option_of(fd, "SOL_NETROM", SOL_NETROM, #option, option, value)
 #define ROSE_OPTION(fd, option, value) option_of(fd, "SOL_ROSE", SOL_ROSE, #option, option, value)
+#define REPEATED 0x80
 
 static int ax25_socket(void)
 {
@@ -140,6 +141,30 @@ static void name_of(const char *call, int fd, int (*get)(int, struct sockaddr *,
 	memset(&address, 0, sizeof address);
 	CALL(call, get(fd, (struct sockaddr *)&address, &length));
 	path_of(&address, length);
+}
+
+static void marked_path_of(const struct full_sockaddr_ax25 *address, socklen_t length)
+{
+	printf("  length: %u\n  ", (unsigned)length);
+	callsign((const unsigned char *)address->fsa_ax25.sax25_call.ax25_call);
+	for (int i = 0; i < address->fsa_ax25.sax25_ndigis && i < AX25_MAX_DIGIS; i++) {
+		printf(" via ");
+		callsign((const unsigned char *)address->fsa_digipeater[i].ax25_call);
+		if (address->fsa_digipeater[i].ax25_call[6] & REPEATED)
+			putchar('*');
+	}
+	printf("\n");
+}
+
+static void marked_name_of(const char *call, int fd,
+    int (*get)(int, struct sockaddr *, socklen_t *))
+{
+	struct full_sockaddr_ax25 address;
+	socklen_t length = sizeof address;
+
+	memset(&address, 0, sizeof address);
+	CALL(call, get(fd, (struct sockaddr *)&address, &length));
+	marked_path_of(&address, length);
 }
 
 static void blocking(void)
@@ -372,6 +397,46 @@ static void answer_handed_off(const char *copier)
 	child = started(copier, call);
 	CALL("close", close(call));
 	waited(child);
+	CALL("close", close(fd));
+}
+
+static void digipeater_answer(void)
+{
+	int fd = ax25_socket();
+	int call;
+	struct full_sockaddr_ax25 caller;
+	socklen_t length = sizeof caller;
+
+	OPTION(fd, AX25_IAMDIGI, 1);
+	bind_kz2x_7(fd);
+	CALL("listen", listen(fd, 5));
+	ready("poll", fd, POLLIN, 10000);
+	memset(&caller, 0, sizeof caller);
+	OPEN("accept", call, accept(fd, (struct sockaddr *)&caller, &length));
+	marked_path_of(&caller, length);
+	marked_name_of("getsockname", call, getsockname);
+	marked_name_of("getpeername", call, getpeername);
+	reply(call);
+	CALL("close", close(call));
+	CALL("close", close(fd));
+}
+
+static void digipeated_call(void)
+{
+	int fd = ax25_socket();
+	struct full_sockaddr_ax25 remote = path("N0CALL", 0, "KZ2X", 2);
+
+	OPTION(fd, AX25_IAMDIGI, 1);
+	bind_kz2x_7(fd);
+	remote.fsa_ax25.sax25_ndigis = 3;
+	encode(&remote.fsa_digipeater[1], "KZ2X", 1);
+	encode(&remote.fsa_digipeater[2], "G4KLX", 0);
+	remote.fsa_digipeater[0].ax25_call[6] |= REPEATED;
+	remote.fsa_digipeater[1].ax25_call[6] |= REPEATED;
+	CALL("connect", connect(fd, (const struct sockaddr *)&remote, sizeof remote));
+	marked_name_of("getsockname", fd, getsockname);
+	marked_name_of("getpeername", fd, getpeername);
+	converse(fd);
 	CALL("close", close(fd));
 }
 
@@ -654,6 +719,10 @@ int main(int argc, char **argv)
 		answer_handed_off(argv[2]);
 	else if (argc == 2 && strcmp(argv[1], "answer-forked") == 0)
 		answer_forked();
+	else if (argc == 2 && strcmp(argv[1], "digipeater-answer") == 0)
+		digipeater_answer();
+	else if (argc == 2 && strcmp(argv[1], "digipeated-call") == 0)
+		digipeated_call();
 	else if (argc == 2 && strcmp(argv[1], "netrom-client") == 0)
 		netrom_client();
 	else if (argc == 2 && strcmp(argv[1], "netrom-server") == 0)

@@ -245,9 +245,9 @@ fn each_sol_ax25_option_reads_back_as_set_and_the_call_carries_the_circuits_sett
                     setsockopt(SOL_AX25, AX25_PACLEN, 128): 0 EDOM\n\
                     getsockopt(SOL_AX25, AX25_PACLEN): 0 EDOM\n\
                     \x20 128\n\
-                    setsockopt(SOL_AX25, AX25_IAMDIGI, 1): -1 ENOPROTOOPT\n\
-                    getsockopt(SOL_AX25, AX25_IAMDIGI): -1 ENOPROTOOPT\n\
-                    \x20 -1\n\
+                    setsockopt(SOL_AX25, AX25_IAMDIGI, 1): 0 EDOM\n\
+                    getsockopt(SOL_AX25, AX25_IAMDIGI): 0 EDOM\n\
+                    \x20 1\n\
                     bind: 0 EDOM\n\
                     connect: 0 EDOM\n\
                     close: 0 EDOM\n";

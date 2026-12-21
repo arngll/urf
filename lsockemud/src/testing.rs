@@ -96,13 +96,24 @@ pub(crate) fn pipe() -> (OwnedFd, OwnedFd) {
 }
 
 pub(crate) fn bound(callsign: &str, ssid: u32, ports: &[&str]) -> v1::BindRequest {
-    let name = v1::ax25::Name {
+    bind_request(ax25_name(callsign, ssid, ports))
+}
+
+pub(crate) fn bound_as_digipeater(callsign: &str, ssid: u32, ports: &[&str]) -> v1::BindRequest {
+    bind_request(v1::ax25::Name { digipeater: true, ..ax25_name(callsign, ssid, ports) })
+}
+
+fn ax25_name(callsign: &str, ssid: u32, ports: &[&str]) -> v1::ax25::Name {
+    v1::ax25::Name {
         station: Some(v1::ax25::Pattern { callsign: callsign.to_owned(), ssid: Some(ssid) }),
         ports: ports.iter().map(|&port| port.to_owned()).collect(),
         pids: Vec::new(),
         peers: Vec::new(),
         digipeater: false,
-    };
+    }
+}
+
+fn bind_request(name: v1::ax25::Name) -> v1::BindRequest {
     let bind = v1::ax25::Bind { name: Some(name), backlog: None, answer_time: None };
     v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Ax25(bind)) }
 }
