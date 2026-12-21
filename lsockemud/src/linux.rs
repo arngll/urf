@@ -17,6 +17,7 @@ pub(crate) mod ax25;
 pub(crate) mod frame;
 pub(crate) mod netrom;
 pub(crate) mod packet;
+pub(crate) mod proc;
 
 const NAME_SIZE: usize = libc::IFNAMSIZ;
 const UNION: usize = NAME_SIZE;

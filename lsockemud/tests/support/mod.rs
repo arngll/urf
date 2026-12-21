@@ -7,7 +7,7 @@ use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use bytes::Bytes;
-use testkit::packetd::{Bins, Ether, Packetd, Station};
+use testkit::packetd::{Bins, Ether, Netrom, Packetd, Station};
 use testkit::process::{ChildGuard, env_path, spawn_with};
 use testkit::wait::tried_async;
 use testkit::{LogDir, log_dir, socket_at, write_file};
@@ -15,10 +15,12 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 use urf::dial;
-use urf::packet::{Arrival, Circuit, Closed, Endpoint, Handle, NotConnected, Received};
+use urf::packet::{Arrival, Calls, Circuit, Closed, Endpoint, Handle, NotConnected, Received};
+use urf::types::netrom::Alias;
+use urf::types::netrom::routing::Quality;
 use urf::types::{port, station};
-use urf::wire::calls::{Ax25, Bind, Cause};
-use urf::wire::{Settings, ax25};
+use urf::wire::calls::{Ax25, Bind, Cause, Netrom as NetromCalls};
+use urf::wire::{Settings, ax25, netrom};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
@@ -30,11 +32,13 @@ const AXPORTS: &str = "vhf KZ2X-1 1200 255 2 VHF\n\
                        hf KZ2X-3 300 128 1 HF\n\
                        uhf KZ2X-5 9600 255 7 UHF\n";
 
+const NRPORTS: &str = "netrom KZ2X-2 KZNODE 236 NET/ROM\n";
+
 pub const PATIENCE: Duration = Duration::from_secs(10);
 
 pub struct Lsockemud {
     pub lsockemud: ChildGuard,
-    _packetd: Packetd,
+    pub packetd: Packetd,
     pub ether: Ether,
     pub socket: PathBuf,
     pub libax25: PathBuf,
@@ -44,11 +48,20 @@ pub struct Lsockemud {
 
 impl Lsockemud {
     pub fn start() -> Self {
+        Self::start_as(|station| station)
+    }
+
+    pub fn node() -> Self {
+        Self::start_as(|station| station.block(&Netrom::every(1).kdl()))
+    }
+
+    fn start_as(configured: impl FnOnce(Station) -> Station) -> Self {
         let libax25 = env_path("LIBAX25_PREFIX");
         let bins = Bins::from_env();
         let dir = log_dir();
         let ether = Ether::start(&bins, &dir, &["2m", "40m"]);
-        let station = Station::new("KZ2X", &ether.at).port("vhf", "2m").port("hf", "40m");
+        let station =
+            configured(Station::new("KZ2X", &ether.at).port("vhf", "2m").port("hf", "40m"));
         let packetd = Packetd::start(&bins, &dir, "kz2x", &station);
 
         let socket = socket_at(&dir, "lsockemud.sock");
@@ -70,7 +83,8 @@ impl Lsockemud {
         let etc_ax25 = libax25.join("etc/ax25");
         std::fs::create_dir_all(&etc_ax25).unwrap();
         std::fs::write(etc_ax25.join("axports"), AXPORTS).unwrap();
-        Self { lsockemud, _packetd: packetd, ether, socket, libax25, bins, dir }
+        std::fs::write(etc_ax25.join("nrports"), NRPORTS).unwrap();
+        Self { lsockemud, packetd, ether, socket, libax25, bins, dir }
     }
 }
 
@@ -122,9 +136,9 @@ fn dial(to: &str) -> ax25::Dial {
     }
 }
 
-pub struct Caller {
+pub struct Caller<P: Calls = Ax25> {
     _client: Handle,
-    circuit: Circuit<Ax25>,
+    circuit: Circuit<P>,
 }
 
 impl Caller {
@@ -155,13 +169,37 @@ impl Caller {
     pub fn called(&self) -> station::Id {
         self.circuit.established().remote
     }
+}
 
+impl Caller<NetromCalls> {
+    pub async fn netrom(far: &Packetd, user: &str, to: netrom::Called) -> Self {
+        let client = client(&far.sessions.url()).await;
+        let from = netrom::Name::Station { id: id(user), advertise: Vec::new() };
+        let dial = netrom::Dial {
+            destination: to.clone(),
+            ssid: None,
+            through: None,
+            options: Settings::default(),
+        };
+        let circuit = timeout(PATIENCE, client.call::<NetromCalls>(from, dial))
+            .await
+            .expect("the call is answered in time")
+            .unwrap_or_else(|why| panic!("{user} calls {to:?}: {why}"));
+        Self { _client: client, circuit }
+    }
+
+    pub fn called(&self) -> netrom::Address {
+        self.circuit.established().remote
+    }
+}
+
+impl<P: Calls> Caller<P> {
     pub async fn send(&self, text: &'static [u8]) {
         self.circuit.send(Bytes::from_static(text)).await.unwrap();
     }
 
     pub async fn heard(&mut self) -> Bytes {
-        self.next().await.unwrap_or_else(|closed| panic!("the circuit closed: {closed}"))
+        self.next().await.unwrap_or_else(|closed| panic!("the circuit closed: {closed:?}"))
     }
 
     pub async fn closed(mut self) -> Vec<u8> {
@@ -172,7 +210,7 @@ impl Caller {
         heard
     }
 
-    async fn next(&mut self) -> Result<Bytes, Closed<Ax25>> {
+    async fn next(&mut self) -> Result<Bytes, Closed<P>> {
         loop {
             match timeout(PATIENCE, self.circuit.recv()).await.expect("the far end sends or closes")
             {
@@ -252,31 +290,71 @@ pub fn ui(
     }
 }
 
-pub struct Conversation {
+pub struct Conversation<C = station::Id> {
     pub echoed: String,
     pub rest: String,
     pub stderr: String,
     pub status: ExitStatus,
-    pub far: Echoed,
+    pub far: Echoed<C>,
 }
 
-pub struct Echoed {
-    pub caller: station::Id,
+pub struct Echoed<C = station::Id> {
+    pub caller: C,
     pub heard: Vec<u8>,
 }
 
-struct Echo {
+pub struct Listener<P: Calls> {
     _client: Handle,
-    endpoint: Endpoint<Ax25>,
+    endpoint: Endpoint<P>,
 }
 
 pub async fn converse(near: &Lsockemud, far: &Packetd) -> Conversation {
-    let ax25_apps = env_path("AX25APPS_PREFIX");
-    let echo = Echo::bind(&far.sessions.url(), "KZ2Y").await;
-    let echoed = tokio::spawn(echo.answer());
+    let echo = Listener::ax25(&far.sessions.url(), "KZ2Y").await;
+    let echoed = tokio::spawn(async move {
+        let Echoed { caller, heard } = echo.echo().await;
+        Echoed { caller: caller.remote, heard }
+    });
+    talk(near, &["-r", "-S", "vhf", "KZ2Y"], echoed).await
+}
 
+pub fn far_node(near: &Lsockemud) -> Packetd {
+    let station =
+        Station::new("KZ2Y", &near.ether.at).port("vhf", "2m").block(&Netrom::every(1).kdl());
+    Packetd::start(&near.bins, &near.dir, "kz2y", &station)
+}
+
+pub async fn learned(at: &Packetd, node: &str) {
+    let client = client(&at.sessions.url()).await;
+    let node = id(node);
+    tried_async(Duration::from_secs(30), async || {
+        let routes = client.routes().await.map_err(|why| why.to_string())?;
+        let known = routes.destinations.iter().any(|destination| destination.station == node);
+        known.then_some(()).ok_or_else(|| format!("{node} is not among {routes:?}"))
+    })
+    .await
+    .unwrap_or_else(|why| panic!("the station never learns {node}: {why}"));
+}
+
+pub async fn converse_over_netrom(
+    near: &Lsockemud,
+    echo: Listener<NetromCalls>,
+    called: &str,
+) -> Conversation<netrom::Address> {
+    let echoed = tokio::spawn(async move {
+        let Echoed { caller, heard } = echo.echo().await;
+        Echoed { caller: caller.remote, heard }
+    });
+    talk(near, &["-r", "-S", "netrom", called], echoed).await
+}
+
+async fn talk<C>(
+    near: &Lsockemud,
+    arguments: &[&str],
+    echoed: tokio::task::JoinHandle<Echoed<C>>,
+) -> Conversation<C> {
+    let ax25_apps = env_path("AX25APPS_PREFIX");
     let mut call = Command::new(ax25_apps.join("bin/call"))
-        .args(["-r", "-S", "vhf", "KZ2Y"])
+        .args(arguments)
         .env("LD_PRELOAD", librax25().join("librax25.so"))
         .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
         .stdin(Stdio::piped())
@@ -312,15 +390,38 @@ pub async fn converse(near: &Lsockemud, far: &Packetd) -> Conversation {
     }
 }
 
-impl Echo {
-    async fn bind(sessions: &str, callsign: &str) -> Self {
+fn id(callsign: &str) -> station::Id {
+    station::Id::try_from(callsign).unwrap()
+}
+
+impl Listener<Ax25> {
+    async fn ax25(sessions: &str, callsign: &str) -> Self {
         let client = client(sessions).await;
         let bind = Bind { name: name(callsign), backlog: None, answer_time: None };
         let endpoint = client.bind::<Ax25>(bind).await.unwrap();
         Self { _client: client, endpoint }
     }
+}
 
-    async fn answer(mut self) -> Echoed {
+impl Listener<NetromCalls> {
+    pub async fn netrom(sessions: &str, callsign: &str, alias: Option<&str>) -> Self {
+        let client = client(sessions).await;
+        let advertise = alias
+            .map(|alias| netrom::Advertisement {
+                alias: Alias::new(alias).unwrap(),
+                quality: Quality::MAX,
+            })
+            .into_iter()
+            .collect();
+        let name = netrom::Name::Station { id: id(callsign), advertise };
+        let bind = Bind { name, backlog: None, answer_time: None };
+        let endpoint = client.bind::<NetromCalls>(bind).await.unwrap();
+        Self { _client: client, endpoint }
+    }
+}
+
+impl<P: Calls> Listener<P> {
+    pub async fn echo(mut self) -> Echoed<P::Established> {
         let mut rung = loop {
             match self.endpoint.next().await.expect("a call rings") {
                 Arrival::Ring(rung) => break rung,
@@ -333,7 +434,7 @@ impl Echo {
             }
         };
         let mut circuit = rung.answer(Settings::default()).await.expect("the call is answered");
-        let caller = circuit.established().remote;
+        let caller = circuit.established().clone();
         let mut heard = Vec::new();
         loop {
             match circuit.recv().await {

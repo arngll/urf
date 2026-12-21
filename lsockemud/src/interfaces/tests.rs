@@ -26,6 +26,20 @@ fn an_interfaces_index_counts_from_0x41580000_in_the_order_configured() {
 }
 
 #[test]
+fn an_ax25_interface_is_found_by_its_port() {
+    let interfaces = interfaces();
+    assert_eq!(
+        names(interfaces.by_port(&port::Name::parse("vhf").unwrap())),
+        Some(("ax0", 0x4158_0000))
+    );
+    assert_eq!(
+        names(interfaces.by_port(&port::Name::parse("hf").unwrap())),
+        Some(("ax1", 0x4158_0003))
+    );
+    assert_eq!(names(interfaces.by_port(&port::Name::parse("uhf").unwrap())), None);
+}
+
+#[test]
 fn an_interface_is_found_by_its_name() {
     let interfaces = interfaces();
     assert_eq!(names(interfaces.by_name("rose0")), Some(("rose0", 0x4158_0002)));

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
+use urf::types::netrom::Alias;
+use urf::types::netrom::routing::{Destination, Quality, Word};
 use urf::wire::ax25::NeighborLinked;
-use urf::wire::netrom::{self, Caller, Established};
+use urf::wire::netrom::{self, Caller, Established, NeighborSettings};
+use urf::wire::station::{Neighbor, NeighborStatus, Routes};
 
 use super::*;
 use crate::testing::sockaddr_netrom;
@@ -466,4 +469,90 @@ async fn with_a_backlog_of_1_and_two_calls_waiting_a_third_is_refused_until_one_
     ];
     assert_eq!(answers(&recorder, 3).await, answered);
     assert_eq!(recorder.rejects().len(), 1);
+}
+
+impl Lsockemud {
+    async fn file(&self, path: &[u8]) -> String {
+        let answer = self.ask(Request::Open { path: path.to_vec() }, None).await;
+        assert_eq!(Reply::read(&answer.data), Ok(Reply::Done { result: 0, data: Vec::new() }));
+        let mut text = String::new();
+        std::fs::File::from(answer.attached.unwrap()).read_to_string(&mut text).unwrap();
+        text
+    }
+}
+
+fn routes() -> Routes {
+    let route = |station, aliases: &[&str], neighbor, port, quality, obsolescence| Destination {
+        station: id(station),
+        aliases: aliases.iter().map(|alias| Alias::new(alias).unwrap()).collect(),
+        neighbor: id(neighbor),
+        quality: Quality::new(quality).unwrap(),
+        word: Word::Netrom { obsolescence },
+        port: port::Name::parse(port).unwrap(),
+    };
+    Routes {
+        destinations: vec![
+            route("KZ2Y", &["KZYNOD"], "KZ2Y", "vhf", 192, 5),
+            route("G4KLX", &[], "N0CALL", "hf", 100, 3),
+        ],
+        rose: Vec::new(),
+        loopback: Vec::new(),
+    }
+}
+
+fn neighbor_heard(address: &str, port: &str, quality: Option<u8>) -> NeighborStatus {
+    NeighborStatus {
+        neighbor: Neighbor {
+            port: port::Name::parse(port).unwrap(),
+            address: id(address),
+            via: Digipeaters::DIRECT,
+            mode: None,
+            netrom: None,
+        },
+        configured: false,
+        heard_in: None,
+        last_heard: None,
+        frames_sent: 0,
+        frames_received: 0,
+        bytes_sent: 0,
+        bytes_received: 0,
+        conditions: None,
+        quality,
+    }
+}
+
+fn neighbors_heard() -> Vec<NeighborStatus> {
+    let mut locked = neighbor_heard("N0CALL", "hf", Some(150));
+    locked.neighbor.netrom = Some(NeighborSettings { quality: Quality::new(150), inp3: false });
+    vec![neighbor_heard("KZ2Y", "vhf", Some(192)), locked, neighbor_heard("W1AW", "vhf", None)]
+}
+
+#[tokio::test]
+async fn proc_net_nr_nodes_and_nr_neigh_are_packetds_routes_and_netrom_neighbors_numbered_alike() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.routes_as(routes());
+    recorder.neighbors_as(neighbors_heard());
+    let nodes = concat!(
+        "callsign  mnemonic w n qual obs neigh qual obs neigh qual obs neigh\n",
+        "KZ2Y-0    KZYNOD   1 1  192   5 00001\n",
+        "G4KLX-0   *        1 1  100   3 00002\n",
+    );
+    let neighbors = concat!(
+        "addr  callsign  dev  qual lock count failed digipeaters\n",
+        "00001 KZ2Y-0    ax0   192    0     1      0\n",
+        "00002 N0CALL-0  ax1   150    1     1      0\n",
+    );
+    assert_eq!(lsockemud.file(b"/proc/net/nr_nodes").await, nodes);
+    assert_eq!(lsockemud.file(b"/proc/net/nr_neigh").await, neighbors);
+    assert_eq!(lsockemud.file(b"/proc/net/nr_nodes").await, nodes);
+}
+
+#[tokio::test]
+async fn the_netrom_files_are_enetdown_while_packetd_is_out_of_reach() {
+    let lsockemud = without_packetd().await;
+    for path in [&b"/proc/net/nr_nodes"[..], b"/proc/net/nr_neigh"] {
+        let answer = lsockemud.ask(Request::Open { path: path.to_vec() }, None).await;
+        assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENETDOWN)), "{path:?}");
+        assert!(answer.attached.is_none());
+    }
 }
