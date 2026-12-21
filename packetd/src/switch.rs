@@ -458,8 +458,15 @@ struct Heard {
     frame: protocol::ax25::Addressed,
 }
 
+struct Holding {
+    serial: u64,
+    abandoning: Abandoning,
+    refusal: Route,
+}
+
 enum Claim {
     Link(Sender<protocol::ax25::Addressed>),
+    Held(Route),
     Digipeater { at: usize, modulus: Modulus },
     UserAccess(usize),
 }
@@ -536,16 +543,16 @@ impl Handle {
 
     fn unhold(&self, key: &LinkKey, serial: u64) -> Option<Abandoning> {
         let mut held = self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if held.get(key)?.0 != serial {
+        if held.get(key)?.serial != serial {
             return None;
         }
-        held.remove(key).map(|(_, abandoning)| abandoning)
+        held.remove(key).map(|holding| holding.abandoning)
     }
 
     fn abandoned(&self, key: &LinkKey) {
         let mut held = self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, abandoning)) = held.remove(key) {
-            abandoning.abandon(crate::session::Closed::Normal);
+        if let Some(holding) = held.remove(key) {
+            holding.abandoning.abandon(crate::session::Closed::Normal);
         }
     }
 }
@@ -789,7 +796,7 @@ struct Shared {
     /// The stations this node knows as neighbors, which a link from
     /// is admitted for the network layer rather than greeted.
     neighbors: Arc<RwLock<Neighbors>>,
-    held: Arc<RwLock<BTreeMap<LinkKey, (u64, Abandoning)>>>,
+    held: Arc<RwLock<BTreeMap<LinkKey, Holding>>>,
     holds: Arc<AtomicU64>,
     discarded: Arc<Discarded>,
 }
@@ -1307,9 +1314,8 @@ impl Handle {
         let at = hops.iter().position(|(_, repeated)| !repeated)?;
         let (hop, _) = hops[at];
         let key = LinkKey { port, remote: *frame.src_id(), local: *frame.dst_id() };
-        let unconnected = matches!(frame.unnumbered(), Some(UnnumberedKind::Ui));
-        if !unconnected && let Some(link) = self.link_repeated_by(&key, hop) {
-            return Some(Claim::Link(link));
+        if let Some(claim) = self.claimed_between(&key, hop, frame) {
+            return Some(claim);
         }
         if let Some(modulus) = calls_at(frame)
             && self.shared.listeners.listens_as_digipeater(hop, port)
@@ -1317,6 +1323,24 @@ impl Handle {
             return Some(Claim::Digipeater { at, modulus });
         }
         self.user_access(frame).map(Claim::UserAccess)
+    }
+
+    fn claimed_between(
+        &self,
+        key: &LinkKey,
+        hop: station::Id,
+        frame: &protocol::ax25::Addressed,
+    ) -> Option<Claim> {
+        if matches!(frame.unnumbered(), Some(UnnumberedKind::Ui)) {
+            return None;
+        }
+        if let Some(link) = self.link_repeated_by(key, hop) {
+            return Some(Claim::Link(link));
+        }
+        if is_connection_request(frame) {
+            return None;
+        }
+        self.held_through(key, hop).map(Claim::Held)
     }
 
     fn link_repeated_by(
@@ -1329,9 +1353,24 @@ impl Handle {
         Some(entry.tx.clone())
     }
 
+    fn held_through(&self, key: &LinkKey, hop: station::Id) -> Option<Route> {
+        let held = self.shared.held.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let holding =
+            held.get(key).filter(|holding| holding.refusal.last_repeated() == Some(hop))?;
+        Some(holding.refusal.clone())
+    }
+
+    fn answer_while_held(&self, heard: Heard, refusal: &Route) {
+        if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Disc)) {
+            self.abandoned(&heard.key);
+        }
+        self.refuse_along(heard, refusal);
+    }
+
     fn take_claimed(&self, claim: Claim, heard: Heard) {
         match claim {
             Claim::Link(link) => self.dispatch_to_link(heard, Some(link)),
+            Claim::Held(refusal) => self.answer_while_held(heard, &refusal),
             Claim::Digipeater { at, modulus } => self.hold_for_digipeater(heard, at, modulus),
             Claim::UserAccess(_)
                 if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Ui)) => {}
@@ -1779,6 +1818,7 @@ impl Handle {
         let mode = self.mode_to(key.port, via.first().copied().unwrap_or(key.remote), heard.mode);
         let serial = self.shared.holds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let call = Some((Heard { mode, ..heard }, origin));
+        let refusal_back = refusal.clone();
         let call = Held { switch: self.clone(), key, serial, call, refusal };
         let (held, abandoning) = crate::served::Held::new(move |decision| {
             if let crate::served::Decision::Accept(reply, settings) = decision {
@@ -1789,7 +1829,7 @@ impl Handle {
             .held
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(key, (serial, abandoning));
+            .insert(key, Holding { serial, abandoning, refusal: refusal_back });
         let offered = self.shared.listeners.offer(crate::listener::Incoming::Held {
             key,
             mode,

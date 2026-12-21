@@ -4245,7 +4245,13 @@ forwards them to the modem.
       takes the frame, unless it is a UI frame; that is how the answers
       to a call placed through a client's digipeater endpoint, and to
       ROSE's call to a user, reach their links, and the link entry keeps
-      the hop for this test (`LinkEntry::last_repeated`).  Second, a
+      the hop for this test (`LinkEntry::last_repeated`).  Next, a frame
+      other than a UI frame or a request to open a link, between the
+      ends of a digipeater call still ringing through that hop, is the
+      call's: the held call's entry keeps its refusal route
+      (`Holding`), a DISC abandons the call as it abandons one ringing
+      on a station endpoint, and the frame is answered DM along that
+      route (`answer_while_held`).  Then a
       SABM or SABME whose next hop is the address of a digipeater
       endpoint listening on the port is held and rung there
       (`hold_for_digipeater`, packet-api.md DG2 and DG4), with the

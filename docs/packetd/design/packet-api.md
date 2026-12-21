@@ -617,9 +617,11 @@ called.  The circuit's frames then go from `local` to `remote` by
 `behind`, then the endpoint's address, then `via`, with `behind` and the
 endpoint's address marked as having repeated them, and a frame that
 arrives from `remote` for `local` by the reverse of that path, with the
-endpoint's address next to repeat, belongs to the circuit.  A call that
-the client refuses, or that goes unanswered, is refused by the same
-path.  (DG2)
+endpoint's address next to repeat, belongs to the circuit.  While the
+call rings, such a frame belongs to the call: a DISC abandons it, as a
+caller's DISC abandons a call ringing on any endpoint, and the provider
+answers it with a DM by the marked path.  A call that the client
+refuses, or that goes unanswered, is refused by the same path.  (DG2)
 
 ## Placing Calls
 
@@ -1129,8 +1131,9 @@ A listening digipeater endpoint comes before the provider.  A connection
 request whose next digipeater is the endpoint's address rings on the
 endpoint, where the provider would otherwise have repeated the frame or,
 as a ROSE switch, answered it itself.  Frames through that address that
-belong to none of the endpoint's circuits and are not connection
-requests are handled as though the endpoint were not there.  (DG4)
+belong to none of the endpoint's calls or circuits and are not
+connection requests are handled as though the endpoint were not there.
+(DG4)
 
 An endpoint that lists PIDs may name the stations it expects links
 from, its peers.  A peer's request for a link to the endpoint's address
