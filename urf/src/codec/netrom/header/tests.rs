@@ -42,6 +42,32 @@ fn network_header_roundtrip() {
 }
 
 #[test]
+fn a_network_header_writes_the_extension_bit_on_the_destination_only() {
+    let hdr = NetworkHeader::new(id("NJ7P").into(), id("N7LEM-2").into(), 7);
+    assert_eq!(
+        hdr.encode(),
+        [
+            0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0x60, //
+            0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x65, //
+            0x07,
+        ]
+    );
+}
+
+#[test]
+fn a_network_header_reads_a_destination_with_the_extension_bit_clear() {
+    let bytes = [
+        0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0x60, //
+        0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x64, //
+        0x07,
+    ];
+    assert_eq!(
+        NetworkHeader::parse(&bytes),
+        Ok(NetworkHeader::new(id("NJ7P").into(), id("N7LEM-2").into(), 7))
+    );
+}
+
+#[test]
 fn network_header_too_short() {
     assert!(NetworkHeader::parse(&[0; 10]).is_err());
 }

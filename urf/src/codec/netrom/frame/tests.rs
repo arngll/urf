@@ -51,6 +51,11 @@ fn layer_three_carries_a_transport_it_does_not_read_byte_for_byte() {
     let forwarded = frame.forwarded().expect("hops left");
     bytes[14] = 4;
     assert_eq!(forwarded.encode(), bytes);
+    bytes[13] &= !0x01;
+    let forwarded = Frame::parse(&bytes).expect("a layer-3 frame").forwarded().expect("hops left");
+    bytes[13] |= 0x01;
+    bytes[14] = 3;
+    assert_eq!(forwarded.encode(), bytes);
     bytes[19] = 0x0f;
     assert_eq!(
         Frame::parse(&bytes).expect("a layer-3 frame").transport(),
