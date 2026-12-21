@@ -2,13 +2,14 @@
 
 use libc::{c_int, c_void, sockaddr, socklen_t};
 use rax25_wire::option::{self, Access, Answerer};
-use rax25_wire::{Call, Family, Reply, Request};
+use rax25_wire::{Call, Reply, Request};
 
 use crate::errno::{Errno, returned};
 use crate::kernel;
 use crate::memory;
 use crate::owner::{self, Owner};
-use crate::service::{self, Failure, OnExec, result};
+use crate::service::{self, Failure, OnExec, Waited, result};
+use crate::signal::{Blocked, Handler};
 
 pub(crate) const LONGEST_ADDRESS: usize = size_of::<libc::sockaddr_storage>();
 const FILLER: [u8; 1] = [0];
@@ -34,7 +35,7 @@ pub unsafe extern "C" fn bind(fd: c_int, address: *const sockaddr, length: sockl
 pub unsafe extern "C" fn connect(fd: c_int, address: *const sockaddr, length: socklen_t) -> c_int {
     match owner::of(fd) {
         Owner::Kernel => unsafe { kernel::connect(fd, address, length) },
-        Owner::Ours(name) => returned(unsafe { connect_ours(fd, address, length, name.family) }),
+        Owner::Ours(_) => returned(unsafe { connect_ours(fd, address, length) }),
     }
 }
 
@@ -150,30 +151,46 @@ unsafe fn connect_ours(
     fd: c_int,
     address: *const sockaddr,
     length: socklen_t,
-    family: Family,
 ) -> Result<c_int, Errno> {
     let address = unsafe { address_octets(address, length) }?.to_vec();
     let flags = kernel::fcntl(fd, libc::F_GETFL, 0);
     if flags < 0 {
         return Err(Errno::last());
     }
-    let nonblocking = flags & libc::O_NONBLOCK != 0;
-    let restarted = restarted_connect(family);
-    match service::call_following_handler(fd, Call::Connect { nonblocking, address }, restarted)? {
-        Reply::Fill => {
-            let count = fill(fd)?;
-            service::forward_restarting(fd, Call::Filled { count })
-        }
+    if flags & libc::O_NONBLOCK != 0 {
+        return connect_nonblocking(fd, address);
+    }
+    connect_blocking(fd, address)
+}
+
+fn connect_nonblocking(fd: c_int, address: Vec<u8>) -> Result<c_int, Errno> {
+    match service::call(fd, Call::Connect { nonblocking: true, address })? {
+        Reply::Fill => fill_and_report(fd),
         reply => result(&reply),
     }
 }
 
-fn restarted_connect(family: Family) -> Errno {
-    match family {
-        Family::Ax25 => Errno(libc::EINPROGRESS),
-        Family::Netrom | Family::Rose => Errno(libc::EALREADY),
-        Family::Packet => Errno(libc::EOPNOTSUPP),
+fn connect_blocking(fd: c_int, address: Vec<u8>) -> Result<c_int, Errno> {
+    let blocked = Blocked::all()?;
+    let call = Call::Connect { nonblocking: false, address };
+    let handler = match service::call_until_signalled(fd, call, &blocked)? {
+        Waited::Answered(reply) => return result(&reply),
+        Waited::Signalled(handler) => handler,
+    };
+    match service::call(fd, Call::Interrupted)? {
+        Reply::Fill => {}
+        outcome => return result(&outcome),
     }
+    let placing = fill_and_report(fd);
+    match handler {
+        Handler::Restarting => placing,
+        Handler::Interrupting => Err(Errno(libc::EINTR)),
+    }
+}
+
+fn fill_and_report(fd: c_int) -> Result<c_int, Errno> {
+    let count = fill(fd)?;
+    service::forward_restarting(fd, Call::Filled { count })
 }
 
 fn fill(fd: c_int) -> Result<u32, Errno> {

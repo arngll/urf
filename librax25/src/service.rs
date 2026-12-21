@@ -10,7 +10,7 @@ use rax25_wire::{Call, LONGEST_MESSAGE, Monotonic, Reply, Request, SOCKET_PATH, 
 
 use crate::errno::{Errno, preserving_errno};
 use crate::kernel::{self, Descriptor};
-use crate::signal::Blocked;
+use crate::signal::{Blocked, Handler, Wait};
 
 const PATH: usize = offset_of!(sockaddr_un, sun_path);
 const RIGHTS: c_uint = unsafe { libc::CMSG_LEN(size_of::<c_int>() as c_uint) };
@@ -25,12 +25,17 @@ pub(crate) enum OnExec {
 enum OnSignal {
     Interrupt,
     Restart,
-    FollowHandler { restarted: Errno },
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum Failure {
     Absent,
     Errno(Errno),
+}
+
+pub(crate) enum Waited {
+    Answered(Reply),
+    Signalled(Handler),
 }
 
 pub(crate) struct Answer {
@@ -83,12 +88,22 @@ pub(crate) fn call(fd: c_int, call: Call) -> Result<Reply, Errno> {
     ask_about(fd, &Request::Call(call), OnSignal::Interrupt)
 }
 
-pub(crate) fn call_following_handler(
+pub(crate) fn call_until_signalled(
     fd: c_int,
     call: Call,
-    restarted: Errno,
-) -> Result<Reply, Errno> {
-    ask_about(fd, &Request::Call(call), OnSignal::FollowHandler { restarted })
+    blocked: &Blocked,
+) -> Result<Waited, Errno> {
+    let exchanged = preserving_errno(|| {
+        let connection = sent(&Request::Call(call), Some(fd), OnSignal::Restart)?;
+        if let Wait::Signalled(handler) =
+            blocked.until_readable(connection.raw()).map_err(Failure::Errno)?
+        {
+            return Ok(Waited::Signalled(handler));
+        }
+        let answer = receive(&connection, OnExec::Close, OnSignal::Restart)?;
+        Ok(Waited::Answered(answer.reply))
+    });
+    exchanged.map_err(errno_of)
 }
 
 pub(crate) fn forward(fd: c_int, call: Call) -> Result<c_int, Errno> {
@@ -112,10 +127,14 @@ pub(crate) fn result(reply: &Reply) -> Result<c_int, Errno> {
 }
 
 fn ask_about(fd: c_int, request: &Request, on_signal: OnSignal) -> Result<Reply, Errno> {
-    match exchange(request, Some(fd), OnExec::Close, on_signal) {
-        Ok(answer) => Ok(answer.reply),
-        Err(Failure::Absent) => Err(Errno(libc::ENOTCONN)),
-        Err(Failure::Errno(errno)) => Err(errno),
+    let answer = exchange(request, Some(fd), OnExec::Close, on_signal).map_err(errno_of)?;
+    Ok(answer.reply)
+}
+
+fn errno_of(failure: Failure) -> Errno {
+    match failure {
+        Failure::Absent => Errno(libc::ENOTCONN),
+        Failure::Errno(errno) => errno,
     }
 }
 
@@ -126,25 +145,23 @@ fn exchange(
     on_signal: OnSignal,
 ) -> Result<Answer, Failure> {
     preserving_errno(|| {
-        let message = request.write();
-        if message.len() > LONGEST_MESSAGE {
-            return Err(Failure::Errno(Errno(libc::EMSGSIZE)));
-        }
-        match on_signal {
-            OnSignal::Interrupt | OnSignal::Restart => {
-                let connection = connect(on_signal)?;
-                send(&connection, &message, attached, on_signal)?;
-                receive(&connection, on_exec, on_signal)
-            }
-            OnSignal::FollowHandler { restarted } => {
-                let blocked = Blocked::all().map_err(Failure::Errno)?;
-                let connection = connect(on_signal)?;
-                send(&connection, &message, attached, on_signal)?;
-                blocked.until_readable(connection.raw(), restarted).map_err(Failure::Errno)?;
-                receive(&connection, on_exec, on_signal)
-            }
-        }
+        let connection = sent(request, attached, on_signal)?;
+        receive(&connection, on_exec, on_signal)
     })
+}
+
+fn sent(
+    request: &Request,
+    attached: Option<c_int>,
+    on_signal: OnSignal,
+) -> Result<Descriptor, Failure> {
+    let message = request.write();
+    if message.len() > LONGEST_MESSAGE {
+        return Err(Failure::Errno(Errno(libc::EMSGSIZE)));
+    }
+    let connection = connect(on_signal)?;
+    send(&connection, &message, attached, on_signal)?;
+    Ok(connection)
 }
 
 fn retry_on_eintr<T: From<i8> + PartialOrd>(on_signal: OnSignal, mut call: impl FnMut() -> T) -> T {

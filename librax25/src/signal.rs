@@ -11,6 +11,16 @@ pub(crate) struct Blocked {
     program: sigset_t,
 }
 
+pub(crate) enum Handler {
+    Restarting,
+    Interrupting,
+}
+
+pub(crate) enum Wait {
+    Readable,
+    Signalled(Handler),
+}
+
 enum Ready {
     Answer,
     Signal,
@@ -23,13 +33,15 @@ impl Blocked {
         Ok(Self { program })
     }
 
-    pub(crate) fn until_readable(&self, fd: c_int, restarted: Errno) -> Result<(), Errno> {
+    pub(crate) fn until_readable(&self, fd: c_int) -> Result<Wait, Errno> {
         let deliverable = self.deliverable();
         let signals = readable_while_pending(&deliverable)?;
         while let Ready::Signal = ready(fd, &signals)? {
-            act_on_pending(&deliverable, restarted)?;
+            if let Some(handler) = act_on_pending(&deliverable)? {
+                return Ok(Wait::Signalled(handler));
+            }
         }
-        Ok(())
+        Ok(Wait::Readable)
     }
 
     fn deliverable(&self) -> sigset_t {
@@ -70,12 +82,13 @@ fn ready(fd: c_int, signals: &Descriptor) -> Result<Ready, Errno> {
     if answer.revents != 0 { Ok(Ready::Answer) } else { Ok(Ready::Signal) }
 }
 
-fn act_on_pending(deliverable: &sigset_t, restarted: Errno) -> Result<(), Errno> {
+fn act_on_pending(deliverable: &sigset_t) -> Result<Option<Handler>, Errno> {
     let pending = pending_among(deliverable)?;
-    if let Some(errno) = interrupted(&pending, restarted)? {
-        return Err(errno);
+    if let Some(handler) = first_handler(&pending)? {
+        return Ok(Some(handler));
     }
-    deliver(&pending)
+    deliver(&pending)?;
+    Ok(None)
 }
 
 fn pending_among(deliverable: &sigset_t) -> Result<sigset_t, Errno> {
@@ -90,7 +103,7 @@ fn pending_among(deliverable: &sigset_t) -> Result<sigset_t, Errno> {
     Ok(among)
 }
 
-fn interrupted(pending: &sigset_t, restarted: Errno) -> Result<Option<Errno>, Errno> {
+fn first_handler(pending: &sigset_t) -> Result<Option<Handler>, Errno> {
     for signal in members(pending) {
         let mut action: libc::sigaction = unsafe { mem::zeroed() };
         if unsafe { libc::sigaction(signal, ptr::null(), &mut action) } < 0 {
@@ -100,9 +113,9 @@ fn interrupted(pending: &sigset_t, restarted: Errno) -> Result<Option<Errno>, Er
             continue;
         }
         if action.sa_flags & libc::SA_RESTART != 0 {
-            return Ok(Some(restarted));
+            return Ok(Some(Handler::Restarting));
         }
-        return Ok(Some(Errno(libc::EINTR)));
+        return Ok(Some(Handler::Interrupting));
     }
     Ok(None)
 }
