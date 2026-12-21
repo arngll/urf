@@ -535,13 +535,51 @@ since the socket made for it would have no interface to name in
 
 ### NET/ROM
 
-A NET/ROM socket binds the address of a NET/ROM interface, and may
-name the user in the first digipeater slot.  `connect` places a call
-to a node's callsign for that user; `listen` listens at the
-interface's address and advertises its alias.  `NETROM_T1`,
-`NETROM_T2`, `NETROM_N2`, `NETROM_T4` and `NETROM_IDLE` are the
-circuit's settings.  `SIOCADDRT` with `NETROM_NEIGH` sets a neighbor's
-quality.
+A NET/ROM socket is `SOCK_SEQPACKET` with protocol 0, the only kind
+the kernel made.
+
+| The program | lsockemud |
+|---|---|
+| `bind` to a NET/ROM interface's address, with or without a user in the first digipeater slot | Finds the interface by its address (`EADDRNOTAVAIL` when no NET/ROM interface has it).  The user is the one the slot names, which only the superuser and lsockemud's own user may name (`EPERM`); without one, the caller's association; without that, the address itself.  Holds no name at packetd |
+| `connect` to a node's callsign | Holds the user's address as a NET/ROM name and places a call from it to that node, with the options set so far.  A socket that is not bound is first bound as the kernel bound it: to the first NET/ROM interface (`ENETUNREACH` when there is none), for the caller's association or else the interface's address |
+| `listen`, `accept` | Holds the interface's address as a NET/ROM name, with the interface's alias to advertise, and listens there; answers each call as it rings |
+| `write`, `read` | One packet each.  packetd divides a long one and joins the pieces with NET/ROM's more-follows flag, as the kernel did |
+| `getsockname` | The interface's address, in 16 octets |
+| `getpeername` | The user at the far end in `sax25_call` and the far node in the first digipeater slot, in 72 octets, as the kernel wrote them |
+| `NETROM_T1`, `NETROM_N2`, `NETROM_T4`, `NETROM_IDLE` | The circuit's T1, N2, busy timer and idle timeout, in the kernel's units, given with the call or the answer and changed on a live circuit where packetd allows it |
+| `NETROM_T2` | Taken and read back |
+
+The kernel's socket named two addresses at once: the interface's was
+the node a call came from or was made to, and the user was a callsign
+beside it.  packet.v1 has one address for a NET/ROM endpoint, which is
+the user when a call is placed from it and the address called when one
+arrives, and the node a call comes from is always the station's own.
+lsockemud therefore holds a name only when the socket's use says which
+address is meant: the user's when the socket connects, the interface's
+when it listens.  `bind` holds nothing, and so never fails with
+`EADDRINUSE`, as the kernel's never did.  A station whose node program
+holds the node's address at packetd can still place calls through
+lsockemud for any user but that address, which is what an association
+gives.  When packetd refuses the name, because another of its clients
+holds it or advertises the alias, `connect` or `listen` fails with
+`EADDRINUSE`.
+
+An interface's alias is advertised at the highest quality, 255, since
+the address is at this station, and only while a socket listens at the
+interface's address.  An interface that has the address of the
+station's own node is configured without an alias: packetd advertises
+the node's.
+
+A socket made for a call that arrived has the interface's address for
+its own, the caller's node for its peer and the caller's user for its
+user, as the kernel made it, with the listening socket's options.  It
+holds the listening socket's name, as an AX.25 socket does.
+
+`listen` on a socket that is not bound succeeds and hears nothing,
+which is what the kernel's did, there being no address for a call to
+match.
+
+`SIOCADDRT` with `NETROM_NEIGH` sets a neighbor's quality.
 
 ### ROSE
 
@@ -681,7 +719,8 @@ and `rose_neigh`; `RouteStat` for `nr_nodes`, `rose_nodes` and
 | `interfaces` | The interfaces: by name, by index, by address |
 | `socket` | One socket's state without IO, for each family and type: what each request does to it and what it answers |
 | `names` | The endpoints lsockemud holds, each with the sockets bound to it, and which socket takes a call or a frame |
-| `ax25`, `netrom`, `rose`, `monitor` | The packet.v1 side of each family: binding, calling, answering, circuits, unconnected packets, the monitor |
+| `circuit` | The task of a socket that carries circuits, written once for AX.25, NET/ROM and ROSE: holding the name its use needs, placing a call, listening and answering, and carrying packets between the pair and the circuit |
+| `monitor` | The task of a packet socket: packetd's monitor and raw frames |
 | `pair` | A socket pair's end as a task uses it: messages with descriptors attached, in both directions, and the far end's closing |
 | `serve` | The service socket: accepting connections, reading a request, finding its socket, writing the reply |
 
@@ -697,6 +736,13 @@ Each socket is one task that owns its state and its end of the pair,
 with a `Handle` through which `serve` passes it requests.  A listening
 socket's task decides about each call it is passed, answers it, and
 has the table make the new socket as it makes any other.
+
+The three families that carry circuits differ in what a request means,
+which name it needs held, what is dialed, how a call is answered and
+how a packet read from the program becomes one on the circuit.  All of
+that is in `socket`'s state for the family, which decides; the task in
+`circuit` does what was decided, with packet.v1's client types for the
+family, and is the same code for each.
 
 ## Where lsockemud departs from the kernel
 
@@ -835,6 +881,15 @@ has the table make the new socket as it makes any other.
 * A packet socket bound to an interface whose port packetd lacks is
   bound, and receives nothing until the port is there; the kernel left
   `ENETDOWN` for `SO_ERROR` when the device was down.
+* A NET/ROM call comes from the station's NET/ROM node as packetd's
+  identity names it.  The kernel sent the address of the interface the
+  socket was bound to, so an interface with another address than the
+  node's no longer changes where a call appears to come from.
+* `NETROM_T2`, the delay before an acknowledgment, is taken and read
+  back and changes nothing: packetd has no such setting for a circuit.
+* `netromd` has nothing to do.  packetd keeps the NET/ROM routes and
+  broadcasts NODES, and an interface's alias is advertised while a
+  program listens there, not from `nrbroadcast`.
 
 ## Failure
 
