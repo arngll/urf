@@ -172,18 +172,23 @@ impl TtyReader {
     pub async fn read(&mut self, max_size: usize) -> Result<Read, Error> {
         let pending = match &mut self.pending {
             Some(pending) => pending,
-            None => {
-                let (tx, rx) = oneshot::channel();
-                self.read_tx
-                    .send(ReadRequest { max_size, reply: tx })
-                    .await
-                    .map_err(|_| Error::Disconnected)?;
-                self.pending.insert(rx)
-            }
+            None => self.pending.insert(self.request_read(max_size).await?),
         };
         let read = pending.await;
         self.pending = None;
         read.map_err(|_| Error::Disconnected)?
+    }
+
+    async fn request_read(
+        &self,
+        max_size: usize,
+    ) -> Result<oneshot::Receiver<Result<Read, Error>>, Error> {
+        let (tx, rx) = oneshot::channel();
+        self.read_tx
+            .send(ReadRequest { max_size, reply: tx })
+            .await
+            .map_err(|_| Error::Disconnected)?;
+        Ok(rx)
     }
 
     /// Push bytes back into the TTY for the next read.

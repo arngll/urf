@@ -116,11 +116,11 @@ impl Service {
                 let named = dial.port.as_ref().map(ToString::to_string).unwrap_or_default();
                 let why = format!("there is no port {named}");
                 let malformed = Malformed::new("dial.port", why);
-                Err(status::field(ErrorReason::NoSuchPort, malformed))
+                Err(status::field(ErrorReason::NoSuchPort, &malformed))
             }
             Err(NotRouted::ModeNotOffered) => {
                 let malformed = Malformed::new("dial.mode", "the port does not offer it");
-                Err(status::field(ErrorReason::ModeNotOffered, malformed))
+                Err(status::field(ErrorReason::ModeNotOffered, &malformed))
             }
             Err(NotRouted::SeveralPorts) => Err(several_ports("dial.port")),
         }

@@ -46,7 +46,7 @@ impl Service {
         let described = mac.described();
         if mode.is_some_and(|mode| !described.offers.offers(mode)) {
             let malformed = Malformed::new(&format!("{field}.mode"), "the port does not offer it");
-            return Err(status::field(ErrorReason::ModeNotOffered, malformed));
+            return Err(status::field(ErrorReason::ModeNotOffered, &malformed));
         }
         fits((field, carried), port, described.largest_frame, length)?;
         Ok(Leaving { port: num, mac: Arc::clone(mac) })

@@ -32,8 +32,8 @@ fn report(kdl: &str) -> Option<String> {
     }
 }
 
-fn refusal(problem: &str) -> Option<String> {
-    Some(format!("configuration does not match the schema:\n  {problem}"))
+fn refusal(problem: &str) -> String {
+    format!("configuration does not match the schema:\n  {problem}")
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn config_nothing_reads_is_not_accepted() {
             "line 1: unknown key \"srp_enable_internode\" in station",
         ),
     ] {
-        assert_eq!(report(kdl), refusal(problem), "{kdl}");
+        assert_eq!(report(kdl), Some(refusal(problem)), "{kdl}");
     }
     assert_eq!(
         report(
@@ -220,7 +220,7 @@ fn the_sections_the_station_stanza_replaced_are_not_accepted() {
         ("location { locator \"FN20xx\" }", "line 1: unknown key \"location\" at the top level"),
         ("storage { sqlite_data_dir \"/x\" }", "line 1: unknown key \"storage\" at the top level"),
     ] {
-        assert_eq!(report(kdl), refusal(problem), "{kdl}");
+        assert_eq!(report(kdl), Some(refusal(problem)), "{kdl}");
     }
     assert_eq!(
         report(
@@ -234,12 +234,14 @@ fn the_sections_the_station_stanza_replaced_are_not_accepted() {
 fn the_bbs_is_one_service_under_services() {
     assert_eq!(
         report("bbs { personal_lifetime_days 60 }"),
-        refusal("line 1: unknown key \"bbs\" at the top level (services belong under `services`)"),
+        Some(refusal(
+            "line 1: unknown key \"bbs\" at the top level (services belong under `services`)"
+        )),
         "the bbs is a service"
     );
     assert_eq!(
         report("services { smtp { address tcp \"*\" 25 } }"),
-        refusal("line 1: unknown key \"smtp\" in services (did you mean \"http\"?)"),
+        Some(refusal("line 1: unknown key \"smtp\" in services (did you mean \"http\"?)")),
         "a protocol is the BBS's"
     );
     assert_eq!(
@@ -320,20 +322,22 @@ tnc {
             "line 1: unknown address kind \"tcp\" in tnc; a tnc address is unix or url",
         ),
     ];
-    assert_eq!(cases.map(|(kdl, _)| report(kdl)), cases.map(|(_, problem)| refusal(problem)));
+    assert_eq!(cases.map(|(kdl, _)| report(kdl)), cases.map(|(_, problem)| Some(refusal(problem))));
 }
 
 #[test]
 fn upnp_is_a_service() {
     assert_eq!(
         report("upnp { enabled #true }"),
-        refusal("line 1: unknown key \"upnp\" at the top level (services belong under `services`)"),
+        Some(refusal(
+            "line 1: unknown key \"upnp\" at the top level (services belong under `services`)"
+        )),
         "upnp is a service"
     );
     assert_eq!(report("services { upnp {} }"), None);
     assert_eq!(
         report("services { upnp { enabled #true } }"),
-        refusal("line 1: unknown key \"enabled\" in services > upnp"),
+        Some(refusal("line 1: unknown key \"enabled\" in services > upnp")),
         "presence is enough"
     );
 }
@@ -342,7 +346,7 @@ fn upnp_is_a_service() {
 fn tls_is_at_the_top_level() {
     assert_eq!(
         report("station { id \"N7LEM\"; tls { auto_cert #true } }"),
-        refusal("line 1: unknown key \"tls\" in station"),
+        Some(refusal("line 1: unknown key \"tls\" in station")),
         "tls left the station stanza"
     );
     assert_eq!(report("tls { auto_cert #true }"), None);
@@ -352,7 +356,7 @@ fn tls_is_at_the_top_level() {
 fn srp_is_the_bbs_s_own() {
     assert_eq!(
         report("station { id \"N7LEM\"; srp_enable_bbs #true }"),
-        refusal("line 1: unknown key \"srp_enable_bbs\" in station"),
+        Some(refusal("line 1: unknown key \"srp_enable_bbs\" in station")),
         "srp_enable_bbs left the station stanza"
     );
     assert_eq!(report("services { bbs { srp #true } }"), None);
@@ -374,7 +378,7 @@ fn config_the_binary_sets_itself_is_not_accepted() {
             "line 1: unknown key \"data_dir\" in station",
         ),
     ] {
-        assert_eq!(report(kdl), refusal(problem), "{kdl}");
+        assert_eq!(report(kdl), Some(refusal(problem)), "{kdl}");
     }
     assert_eq!(report("station { storage \"/var/lib/ubbnode/db\" }"), None);
 }
@@ -446,7 +450,7 @@ telemetryy {
 fn packetd_is_configured_as_the_tnc() {
     assert_eq!(
         report("engine { address \"http://127.0.0.1:9100\" }"),
-        refusal("line 1: unknown key \"engine\" at the top level"),
+        Some(refusal("line 1: unknown key \"engine\" at the top level")),
         "engine is not a key"
     );
     assert_eq!(report("tnc { address url \"http://127.0.0.1:9100\" }"), None);
@@ -465,13 +469,16 @@ fn a_misspelled_tnc_key_is_reported_with_its_line() {
 fn a_value_key_may_not_have_a_block() {
     assert_eq!(
         report("station { id \"N7LEM\" { surprise 1 } }"),
-        refusal("line 1: \"id\" in station takes a value, not a block")
+        Some(refusal("line 1: \"id\" in station takes a value, not a block"))
     );
 }
 
 #[test]
 fn a_block_key_must_have_a_block() {
-    assert_eq!(report("station\n"), refusal("line 1: \"station\" at the top level takes a block"));
+    assert_eq!(
+        report("station\n"),
+        Some(refusal("line 1: \"station\" at the top level takes a block"))
+    );
 }
 
 #[test]
@@ -486,7 +493,7 @@ station {
 }
 "#,
         ),
-        refusal("line 4: \"station\" is already configured at the top level"),
+        Some(refusal("line 4: \"station\" is already configured at the top level")),
         "the inner key is not blamed"
     );
 }
@@ -495,7 +502,7 @@ station {
 fn an_empty_block_does_not_hide_the_next_one() {
     assert_eq!(
         report("isp { }\nisp { enabled #true }\n"),
-        refusal("line 2: \"isp\" is already configured at the top level")
+        Some(refusal("line 2: \"isp\" is already configured at the top level"))
     );
 }
 
@@ -531,7 +538,9 @@ chat {
 }
 "#,
         ),
-        refusal("line 6: unknown key \"chat\" at the top level (services belong under `services`)"),
+        Some(refusal(
+            "line 6: unknown key \"chat\" at the top level (services belong under `services`)"
+        )),
         "a service at the top level"
     );
 }
@@ -540,9 +549,9 @@ chat {
 fn a_dash_list_says_what_it_takes() {
     assert_eq!(
         report("services { bbs { filters { bad_words { call \"N7LEM\" } } } }"),
-        refusal(
+        Some(refusal(
             "line 1: \"call\" in services > bbs > filters > bad_words: this list takes `- \"value\"` items"
-        ),
+        )),
         "named key in a list"
     );
 }
@@ -551,9 +560,9 @@ fn a_dash_list_says_what_it_takes() {
 fn a_block_list_says_what_it_takes() {
     assert_eq!(
         report("services { bbs { lifetime_from { call \"N7LEM\" } } }"),
-        refusal(
+        Some(refusal(
             "line 1: \"call\" in services > bbs > lifetime_from: this list takes `- { … }` items"
-        ),
+        )),
         "named key in a list"
     );
 }
@@ -562,9 +571,9 @@ fn a_block_list_says_what_it_takes() {
 fn junk_inside_a_dash_item_is_reported() {
     assert_eq!(
         report("services { bbs { lifetime_from { - { cal \"N7LEM\" } } } }"),
-        refusal(
+        Some(refusal(
             "line 1: unknown key \"cal\" in services > bbs > lifetime_from (did you mean \"call\"?)"
-        ),
+        )),
         "junk in item"
     );
 }
@@ -579,12 +588,12 @@ fn the_aprs_service_is_the_daemon_and_the_icon_sheet() {
     );
     assert_eq!(
         report("services { aprs { id \"N7LEM-9\" } }"),
-        refusal("line 1: unknown key \"id\" in services > aprs"),
+        Some(refusal("line 1: unknown key \"id\" in services > aprs")),
         "APRS itself is aprsd's"
     );
     assert_eq!(
         report("station { position 47.6 }"),
-        refusal("line 1: \"position\" in station takes 2 values, got 1"),
+        Some(refusal("line 1: \"position\" in station takes 2 values, got 1")),
         "half a position"
     );
 }
@@ -593,7 +602,9 @@ fn the_aprs_service_is_the_daemon_and_the_icon_sheet() {
 fn a_misplaced_service_says_where_services_go() {
     assert_eq!(
         report("bbs { telnet { port 8010 } }"),
-        refusal("line 1: unknown key \"bbs\" at the top level (services belong under `services`)"),
+        Some(refusal(
+            "line 1: unknown key \"bbs\" at the top level (services belong under `services`)"
+        )),
         "service inside the bbs"
     );
 }
@@ -613,9 +624,9 @@ fn tls_inside_a_binding_is_audited() {
 }
 "#,
         ),
-        refusal(
+        Some(refusal(
             "line 5: unknown key \"certt\" in services > telnet > address > tls (did you mean \"cert\"?)"
-        ),
+        )),
         "junk in tls"
     );
 }
@@ -624,7 +635,7 @@ fn tls_inside_a_binding_is_audited() {
 fn a_quoted_key_reads_as_its_bare_spelling() {
     assert_eq!(
         report("\"station\" { callsig \"N7LEM\" }"),
-        refusal("line 1: unknown key \"callsig\" in station"),
+        Some(refusal("line 1: unknown key \"callsig\" in station")),
         "no doubled quotes"
     );
 }

@@ -435,7 +435,7 @@ mod tests {
     fn receive(
         inbound: &mut Inbound,
         frames: &[Vec<u8>],
-        stored: Result<(), String>,
+        stored: &Result<(), String>,
     ) -> (Kept, Vec<Vec<u8>>) {
         let mut kept = Vec::new();
         let mut back = Vec::new();
@@ -470,7 +470,7 @@ mod tests {
 
         let first = outbound.start().unwrap();
         assert_eq!(sends(&first).len(), 2, "INIT and one data frame: {first:?}");
-        let (kept, back) = receive(&mut inbound, &sends(&first), Ok(()));
+        let (kept, back) = receive(&mut inbound, &sends(&first), &Ok(()));
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].bid.as_deref(), Some("1_N7LEM"));
         assert_eq!(kept[0].body, &b"first"[..]);
@@ -478,7 +478,7 @@ mod tests {
         let second = reply(&mut outbound, &back);
         assert_eq!(second[0], outbound::Step::MarkForwarded(message::Id(1)));
         assert_eq!(sends(&second).len(), 2);
-        let (kept, back) = receive(&mut inbound, &sends(&second), Ok(()));
+        let (kept, back) = receive(&mut inbound, &sends(&second), &Ok(()));
         assert_eq!(kept[0].body, &b"second"[..]);
 
         let end = reply(&mut outbound, &back);
@@ -503,10 +503,10 @@ mod tests {
 
         let first = outbound.start().unwrap();
         assert_eq!(outbound.unanswered(), 2);
-        let (_, back) = receive(&mut inbound, &sends(&first), Ok(()));
+        let (_, back) = receive(&mut inbound, &sends(&first), &Ok(()));
         let second = reply(&mut outbound, &back);
         assert_eq!(outbound.unanswered(), 1);
-        let (_, back) = receive(&mut inbound, &sends(&second), Ok(()));
+        let (_, back) = receive(&mut inbound, &sends(&second), &Ok(()));
         reply(&mut outbound, &back);
         assert_eq!(outbound.unanswered(), 0);
     }
@@ -520,7 +520,7 @@ mod tests {
         let mut inbound = Inbound::new(&key());
 
         let first = outbound.start().unwrap();
-        let (_, back) = receive(&mut inbound, &sends(&first), Err("no room".into()));
+        let (_, back) = receive(&mut inbound, &sends(&first), &Err("no room".into()));
 
         let second = reply(&mut outbound, &back);
         assert_eq!(
@@ -567,7 +567,7 @@ mod tests {
         let frames = session::frames(sender.drain_actions());
 
         let mut inbound = Inbound::new(&key());
-        let (kept, back) = receive(&mut inbound, &frames, Ok(()));
+        let (kept, back) = receive(&mut inbound, &frames, &Ok(()));
         assert!(kept.is_empty());
         let nak = Frame::decode(&back[0], &key()).unwrap();
         assert_eq!(nak.header.kind, FrameKind::Nak);
@@ -596,7 +596,7 @@ mod tests {
         let frames = session::frames(sender.drain_actions());
 
         let mut inbound = Inbound::new(&key());
-        let (kept, back) = receive(&mut inbound, &frames, Ok(()));
+        let (kept, back) = receive(&mut inbound, &frames, &Ok(()));
         assert!(kept.is_empty());
         let nak = Frame::decode(&back[0], &key()).unwrap();
         assert_eq!(nak.payload, b"no NUL between the envelope and the body");

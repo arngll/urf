@@ -15,6 +15,7 @@ pub struct Invalid {
 }
 
 impl Invalid {
+    #[must_use]
     pub fn under(self, block: &str) -> Self {
         Self { key: format!("{block} {}", self.key), ..self }
     }
@@ -33,6 +34,7 @@ pub enum Error {
 }
 
 impl Error {
+    #[must_use]
     pub fn under(self, block: &str) -> Self {
         match self {
             Self::Missing(key) => Self::Missing(format!("{block} {key}")),

@@ -180,7 +180,7 @@ impl From<InUse> for Status {
 
 fn no_such_port(field: &str, name: &port::Name) -> Status {
     let why = format!("there is no port {name}");
-    status::field(ErrorReason::NoSuchPort, Malformed::new(field, why))
+    status::field(ErrorReason::NoSuchPort, &Malformed::new(field, why))
 }
 
 fn not_offered(protocol: &str) -> Status {

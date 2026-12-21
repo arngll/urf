@@ -116,10 +116,10 @@ pub async fn dial(address: &Address) -> Result<Channel, Error> {
 }
 
 pub fn dial_lazy(address: &Address) -> Channel {
-    connect_lazy(address, address.endpoint())
+    connect_lazy(address, &address.endpoint())
 }
 
-pub fn connect_lazy(address: &Address, endpoint: Endpoint) -> Channel {
+pub fn connect_lazy(address: &Address, endpoint: &Endpoint) -> Channel {
     match address {
         Address::Tcp { .. } => endpoint.connect_lazy(),
         Address::Unix(path) => endpoint.connect_with_connector_lazy(packet(path.clone())),

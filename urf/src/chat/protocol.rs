@@ -161,11 +161,10 @@ impl LinkMessage {
         if data.is_empty() {
             return None;
         }
-        Some(
-            Frame::parse(data)
-                .map(LinkMessage::Frame)
-                .unwrap_or_else(|| Self::Handshake(String::from_utf8_lossy(data).into_owned())),
-        )
+        Some(Frame::parse(data).map_or_else(
+            || Self::Handshake(String::from_utf8_lossy(data).into_owned()),
+            LinkMessage::Frame,
+        ))
     }
 }
 

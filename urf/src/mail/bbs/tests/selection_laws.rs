@@ -400,25 +400,6 @@ fn odd_header() -> impl Strategy<Value = message::New> {
         })
 }
 
-#[derive(Debug, Clone)]
-struct Flags {
-    read: bool,
-    forwarded: bool,
-    delivered: bool,
-    held: bool,
-    killed: bool,
-}
-
-fn flags() -> impl Strategy<Value = Flags> {
-    any::<[bool; 5]>().prop_map(|[read, forwarded, delivered, held, killed]| Flags {
-        read,
-        forwarded,
-        delivered,
-        held,
-        killed,
-    })
-}
-
 fn odd_leaf() -> impl Strategy<Value = Selection> {
     prop_oneof![
         3 => leaf(),
@@ -518,29 +499,29 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[message::Header]) -> Vec<
 
 #[tokio::test]
 async fn the_bbs_selects_in_the_store_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
-    let messages = (prop::collection::vec((odd_header(), flags()), 0..24), 0u32..26);
+    let messages = (prop::collection::vec((odd_header(), any::<[bool; 5]>()), 0..24), 0u32..26);
     let reader = (prop::sample::select(OPERATORS), any::<bool>());
     runner()
         .run(&(odd_selection(), messages, reader), |(which, (written, listed), (call, sysop))| {
             let mut t = tests_support::bbs(call, sysop, tests_support::bbs_config());
             t.bbs.last_listed = message::Id(listed);
             let partner = station::Id::try_from("W1AW").unwrap();
-            for (new, flags) in written {
+            for (new, [read, forwarded, delivered, held, killed]) in written {
                 let id = t.messages.create_message(new, "").unwrap();
-                if flags.read {
+                if read {
                     t.messages.mark_read(id, tests_support::NOW).unwrap();
                 }
-                if flags.forwarded {
+                if forwarded {
                     t.messages.enqueue_for_remotes(id, vec![partner], tests_support::NOW).unwrap();
                     t.messages.confirm_sent(id, &partner, tests_support::NOW).unwrap();
                 }
-                if flags.delivered {
+                if delivered {
                     t.messages.mark_delivered(id).unwrap();
                 }
-                if flags.held {
+                if held {
                     t.messages.hold_message(id).unwrap();
                 }
-                if flags.killed {
+                if killed {
                     t.messages.kill_message(id).unwrap();
                 }
             }

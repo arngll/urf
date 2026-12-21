@@ -230,7 +230,7 @@ pub fn identity(config: &config::Config) -> Option<Identity> {
 pub fn dial(address: &crate::dial::Address) -> tonic::transport::Channel {
     crate::dial::connect_lazy(
         address,
-        address
+        &address
             .endpoint()
             .connect_timeout(CONNECT_TIMEOUT)
             .initial_stream_window_size(WINDOW)

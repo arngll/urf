@@ -54,6 +54,7 @@ impl Quality {
 
     /// Two thirds of this quality, and never less than 1: what a route
     /// is worth after the link it uses was lost.
+    #[must_use]
     pub fn derated(self) -> Quality {
         Self::new(u8::try_from(u16::from(self.get()) * 2 / 3).unwrap_or(u8::MAX))
             .unwrap_or(Self::MIN)

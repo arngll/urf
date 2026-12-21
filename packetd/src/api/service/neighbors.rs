@@ -74,7 +74,7 @@ impl Service {
         let offered = |mode| offers.offers(mode);
         if mode.is_some_and(|mode| !offered(mode)) {
             let malformed = Malformed::new("neighbor.mode", "the port does not offer it");
-            return Err(refusal::field(ErrorReason::ModeNotOffered, malformed));
+            return Err(refusal::field(ErrorReason::ModeNotOffered, &malformed));
         }
         Ok(self.0.stack.add_neighbor(identity::Neighbor { at, via, mode, netrom, rose })?)
     }

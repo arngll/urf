@@ -180,8 +180,8 @@ proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(urf_loom)"] }
+[lints]
+workspace = true
 
 [package.metadata.cargo-machete]
 ignored = ["md-5"]

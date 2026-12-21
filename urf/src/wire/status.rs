@@ -14,11 +14,11 @@ const PREFIX: &str = "ERROR_REASON_";
 
 impl From<Malformed> for Status {
     fn from(malformed: Malformed) -> Self {
-        field(ErrorReason::Malformed, malformed)
+        field(ErrorReason::Malformed, &malformed)
     }
 }
 
-pub fn field(reason: ErrorReason, malformed: Malformed) -> Status {
+pub fn field(reason: ErrorReason, malformed: &Malformed) -> Status {
     let mut details = ErrorDetails::with_bad_request_violation(malformed.field(), malformed.why());
     details.set_error_info(said(reason), DOMAIN, HashMap::new());
     Status::with_error_details(code(reason), malformed.to_string(), details)

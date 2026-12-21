@@ -130,13 +130,13 @@ impl Peer {
                     self.phase = Phase::Done(end);
                     return;
                 }
-                Phase::Line(lp) => match crate::mail::fbb::take_line(&mut self.heard) {
-                    Some(line) => lp.process_line(&line),
-                    None => {
+                Phase::Line(lp) => {
+                    let Some(line) = crate::mail::fbb::take_line(&mut self.heard) else {
                         self.phase = Phase::Line(lp);
                         return;
-                    }
-                },
+                    };
+                    lp.process_line(&line)
+                }
                 Phase::Binary(bp) if self.heard.is_empty() => {
                     self.phase = Phase::Binary(bp);
                     return;

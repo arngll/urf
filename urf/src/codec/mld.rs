@@ -25,9 +25,10 @@ pub enum Error {
 
 pub fn parse(packet: &Packet<'_>) -> Result<Vec<Membership<Ipv6Addr>>, Error> {
     let message = packet.upper;
-    let kind = match (packet.protocol, message.first()) {
-        (ICMPV6, Some(&kind @ (V1_REPORT | V1_DONE | V2_REPORT))) => kind,
-        _ => return Ok(Vec::new()),
+    let (ICMPV6, Some(&kind @ (V1_REPORT | V1_DONE | V2_REPORT))) =
+        (packet.protocol, message.first())
+    else {
+        return Ok(Vec::new());
     };
     if !packet.sums() {
         return Err(Error::Checksum);

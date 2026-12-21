@@ -111,16 +111,16 @@ enum Setting {
     Rose(v1::rose::Option),
 }
 
-fn rose_event(event: v1::rose::attach_event::Event) -> Result<v1::rose::AttachEvent, Status> {
-    Ok(v1::rose::AttachEvent { event: Some(event) })
+fn rose_event(event: v1::rose::attach_event::Event) -> v1::rose::AttachEvent {
+    v1::rose::AttachEvent { event: Some(event) }
 }
 
 fn cleared() -> v1::rose::Cleared {
     v1::rose::Cleared { cause: 0, diagnostic: 0, local: false, failed_at: None }
 }
 
-fn netrom_event(event: v1::netrom::attach_event::Event) -> Result<v1::netrom::AttachEvent, Status> {
-    Ok(v1::netrom::AttachEvent { event: Some(event) })
+fn netrom_event(event: v1::netrom::attach_event::Event) -> v1::netrom::AttachEvent {
+    v1::netrom::AttachEvent { event: Some(event) }
 }
 
 fn netrom_asked(request: v1::netrom::AttachRequest) -> Asked {
@@ -171,12 +171,14 @@ impl Carriage {
     fn data(&self, data: Bytes) {
         match self {
             Self::Ax25(to) => {
-                drop(to.send(attach_event(v1::ax25::attach_event::Event::Data(data))))
+                drop(to.send(Ok(attach_event(v1::ax25::attach_event::Event::Data(data)))))
             }
             Self::Netrom(to) => {
-                drop(to.send(netrom_event(v1::netrom::attach_event::Event::Data(data))))
+                drop(to.send(Ok(netrom_event(v1::netrom::attach_event::Event::Data(data)))))
             }
-            Self::Rose(to) => drop(to.send(rose_event(v1::rose::attach_event::Event::Data(data)))),
+            Self::Rose(to) => {
+                drop(to.send(Ok(rose_event(v1::rose::attach_event::Event::Data(data)))))
+            }
         }
     }
 
@@ -185,17 +187,19 @@ impl Carriage {
             (Self::Ax25(to), Setting::Ax25(option)) => {
                 let response = v1::ax25::control_response::Response::Option(option);
                 let response = v1::ax25::ControlResponse { response: Some(response) };
-                let _ = to.send(attach_event(v1::ax25::attach_event::Event::Response(response)));
+                let _ =
+                    to.send(Ok(attach_event(v1::ax25::attach_event::Event::Response(response))));
             }
             (Self::Netrom(to), Setting::Netrom(option)) => {
                 let response = v1::netrom::control_response::Response::Option(option);
                 let response = v1::netrom::ControlResponse { response: Some(response) };
-                let _ = to.send(netrom_event(v1::netrom::attach_event::Event::Response(response)));
+                let _ =
+                    to.send(Ok(netrom_event(v1::netrom::attach_event::Event::Response(response))));
             }
             (Self::Rose(to), Setting::Rose(option)) => {
                 let response = v1::rose::control_response::Response::Option(option);
                 let response = v1::rose::ControlResponse { response: Some(response) };
-                let _ = to.send(rose_event(v1::rose::attach_event::Event::Response(response)));
+                let _ = to.send(Ok(rose_event(v1::rose::attach_event::Event::Response(response))));
             }
             (Self::Ax25(_), Setting::Netrom(_) | Setting::Rose(_))
             | (Self::Netrom(_), Setting::Ax25(_) | Setting::Rose(_))
@@ -206,31 +210,31 @@ impl Carriage {
     fn reset(&self, cause: crate::wire::rose::Cause) {
         if let Self::Rose(to) = self {
             let reset = v1::rose::Reset { cause: Some(cause.into()) };
-            let _ = to.send(rose_event(v1::rose::attach_event::Event::Reset(reset)));
+            let _ = to.send(Ok(rose_event(v1::rose::attach_event::Event::Reset(reset))));
         }
     }
 
     fn qualified(&self, data: Bytes) {
         if let Self::Rose(to) = self {
-            let _ = to.send(rose_event(v1::rose::attach_event::Event::Qualified(data)));
+            let _ = to.send(Ok(rose_event(v1::rose::attach_event::Event::Qualified(data))));
         }
     }
 
     fn ended_rose(&self, cause: v1::rose::closed::Cause) {
         if let Self::Rose(to) = self {
             let closed = v1::rose::Closed { cause: Some(cause) };
-            let _ = to.send(rose_event(v1::rose::attach_event::Event::Closed(closed)));
+            let _ = to.send(Ok(rose_event(v1::rose::attach_event::Event::Closed(closed))));
         }
     }
 
     fn closed(&self) {
         match self {
-            Self::Ax25(to) => drop(to.send(attach_event(disconnected()))),
-            Self::Netrom(to) => drop(to.send(netrom_event(netrom_disconnected()))),
+            Self::Ax25(to) => drop(to.send(Ok(attach_event(disconnected())))),
+            Self::Netrom(to) => drop(to.send(Ok(netrom_event(netrom_disconnected())))),
             Self::Rose(to) => {
                 let cause = Some(v1::rose::closed::Cause::Rose(cleared()));
                 let closed = v1::rose::attach_event::Event::Closed(v1::rose::Closed { cause });
-                drop(to.send(rose_event(closed)));
+                drop(to.send(Ok(rose_event(closed))));
             }
         }
     }
@@ -255,8 +259,8 @@ struct Line {
     clears: Vec<Option<v1::rose::Clear>>,
 }
 
-fn attach_event(event: v1::ax25::attach_event::Event) -> Result<v1::ax25::AttachEvent, Status> {
-    Ok(v1::ax25::AttachEvent { event: Some(event) })
+fn attach_event(event: v1::ax25::attach_event::Event) -> v1::ax25::AttachEvent {
+    v1::ax25::AttachEvent { event: Some(event) }
 }
 
 fn disconnected() -> v1::ax25::attach_event::Event {
@@ -286,9 +290,9 @@ impl<E> Feed<E> {
 
 fn listened<E: Send + 'static>(
     feeds: &mut [Feed<E>],
-    descriptor: Option<Bytes>,
+    descriptor: Option<&Bytes>,
 ) -> Result<Response<Events<E>>, Status> {
-    let feed = feeds.iter_mut().find(|feed| Some(&feed.descriptor) == descriptor.as_ref());
+    let feed = feeds.iter_mut().find(|feed| Some(&feed.descriptor) == descriptor);
     let stream = feed.and_then(|feed| feed.stream.take());
     let stream = stream.ok_or_else(|| Status::not_found("no such endpoint"))?;
     Ok(Response::new(Box::pin(UnboundedReceiverStream::new(stream))))
@@ -984,13 +988,13 @@ fn ports(recording: Option<&Recorder>) -> Vec<v1::Port> {
 }
 
 impl Recorder {
-    fn bind(&self, asked: v1::BindRequest) -> Result<v1::Bound, Status> {
+    fn bind(&self, asked: &v1::BindRequest) -> Result<v1::Bound, Status> {
         let mut recorded = self.recorded();
         recorded.binds.push(asked.clone());
-        if recorded.refuses(&asked) {
+        if recorded.refuses(asked) {
             return Err(crate::wire::status::refused(v1::ErrorReason::InUse, "the name is in use"));
         }
-        Ok(v1::Bound { protocol: Some(recorded.bound(&asked)) })
+        Ok(v1::Bound { protocol: Some(recorded.bound(asked)) })
     }
 
     fn answer(&self, asked: v1::AnswerRequest) -> v1::AnswerReply {
@@ -1000,10 +1004,10 @@ impl Recorder {
         v1::AnswerReply { protocol: Some(protocol) }
     }
 
-    fn send_pkt(&self, asked: v1::SendPktRequest) -> Result<v1::SendPktReply, Status> {
+    fn send_pkt(&self, asked: &v1::SendPktRequest) -> Result<v1::SendPktReply, Status> {
         let mut recorded = self.recorded();
         recorded.sent.push(asked.clone());
-        if !recorded.routes(&asked) {
+        if !recorded.routes(asked) {
             return Err(crate::wire::status::refused(v1::ErrorReason::RouteNotFound, "no route"));
         }
         if recorded.refuses_raw
@@ -1062,7 +1066,7 @@ impl Double {
         self.recording.as_ref().ok_or_else(|| self.refuses(what))
     }
 
-    fn binding(&self, asked: v1::BindRequest) -> Result<Response<v1::Bound>, Status> {
+    fn binding(&self, asked: &v1::BindRequest) -> Result<Response<v1::Bound>, Status> {
         Ok(Response::new(self.recorder("bind")?.bind(asked)?))
     }
 
@@ -1075,7 +1079,7 @@ impl Double {
         Ok(Response::new(self.recorder("answer")?.answer(asked)))
     }
 
-    fn sending(&self, asked: v1::SendPktRequest) -> Result<Response<v1::SendPktReply>, Status> {
+    fn sending(&self, asked: &v1::SendPktRequest) -> Result<Response<v1::SendPktReply>, Status> {
         Ok(Response::new(self.recorder("send_pkt")?.send_pkt(asked)?))
     }
 
@@ -1153,7 +1157,7 @@ impl Packet for Double {
     }
 
     async fn bind(&self, request: Request<v1::BindRequest>) -> Result<Response<v1::Bound>, Status> {
-        self.binding(request.into_inner())
+        self.binding(&request.into_inner())
     }
 
     async fn close(
@@ -1203,7 +1207,7 @@ impl Packet for Double {
         &self,
         request: Request<v1::SendPktRequest>,
     ) -> Result<Response<v1::SendPktReply>, Status> {
-        self.sending(request.into_inner())
+        self.sending(&request.into_inner())
     }
 
     async fn circuit_stat(
@@ -1309,7 +1313,7 @@ impl v1::ax25::ax25_server::Ax25 for Double {
             return Err(self.refuses("listen"));
         };
         let descriptor = request.into_inner().endpoint.map(|endpoint| endpoint.descriptor);
-        listened(&mut recorder.recorded().endpoints, descriptor)
+        listened(&mut recorder.recorded().endpoints, descriptor.as_ref())
     }
 
     async fn connect(
@@ -1387,7 +1391,7 @@ impl v1::rose::rose_server::Rose for Double {
             return Err(self.refuses("listen"));
         };
         let descriptor = request.into_inner().endpoint.map(|endpoint| endpoint.descriptor);
-        listened(&mut recorder.recorded().rose, descriptor)
+        listened(&mut recorder.recorded().rose, descriptor.as_ref())
     }
 
     async fn connect(
@@ -1454,7 +1458,7 @@ impl v1::netrom::netrom_server::Netrom for Double {
             return Err(self.refuses("listen"));
         };
         let descriptor = request.into_inner().endpoint.map(|endpoint| endpoint.descriptor);
-        listened(&mut recorder.recorded().netrom, descriptor)
+        listened(&mut recorder.recorded().netrom, descriptor.as_ref())
     }
 
     async fn connect(
@@ -1550,7 +1554,7 @@ impl v1::arngll::arngll_server::Arngll for Double {
             return Err(self.refuses("listen"));
         };
         let descriptor = request.into_inner().endpoint.map(|endpoint| endpoint.descriptor);
-        listened(&mut recorder.recorded().arngll, descriptor)
+        listened(&mut recorder.recorded().arngll, descriptor.as_ref())
     }
 }
 

@@ -201,6 +201,7 @@ pub enum Ssid {
 }
 
 impl Ssid {
+    #[must_use]
     pub fn flipped(self) -> Self {
         match self {
             Self::S0 => Self::S15,
@@ -295,6 +296,7 @@ impl Id {
         self.ssid
     }
 
+    #[must_use]
     pub fn with_ssid(&self, ssid: Ssid) -> Self {
         Self { call: self.call, ssid }
     }

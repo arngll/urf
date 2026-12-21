@@ -65,7 +65,7 @@ fn the_answering_side_takes_the_partners_mail_then_proposes_its_own() {
     assert_eq!(actions, vec![FwdAction::Send(ours)]);
     let (actions, next) = step_line(expect_line(next), "FF");
     assert_eq!(actions, vec![FwdAction::MarkForwarded { msg_id: message::Id(7) }, fq()]);
-    expect_done(next, End::PartnerDisconnects);
+    expect_done(&next, End::PartnerDisconnects);
 }
 
 #[test]
@@ -77,11 +77,11 @@ fn a_partner_with_nothing_to_propose_hears_our_proposals_or_fq() {
 
     let (actions, next) = step_line(answering(vec![]), "FF");
     assert_eq!(actions, vec![fq()]);
-    expect_done(next, End::PartnerDisconnects);
+    expect_done(&next, End::PartnerDisconnects);
 
     let (actions, next) = step_line(answering(vec![]), "FQ");
     assert_eq!(actions, vec![]);
-    expect_done(next, End::Disconnect);
+    expect_done(&next, End::Disconnect);
 }
 
 #[test]
@@ -138,9 +138,9 @@ fn expect_line(transition: Transition) -> LinePhase {
 }
 
 /// Assert that a transition is `Done`.
-fn expect_done(transition: Transition, end: End) {
+fn expect_done(transition: &Transition, end: End) {
     assert!(
-        matches!(transition, Transition::Done(e) if e == end),
+        matches!(transition, Transition::Done(e) if *e == end),
         "expected Done({end:?}), got {transition:?}"
     );
 }
@@ -227,7 +227,7 @@ fn the_partners_next_line_after_the_bodies_confirms_them() {
 
     let (actions, next) = step_line(receiving, "FF");
     assert_eq!(actions, vec![FwdAction::MarkForwarded { msg_id: message::Id(42) }, fq()]);
-    expect_done(next, End::PartnerDisconnects);
+    expect_done(&next, End::PartnerDisconnects);
 }
 
 #[test]
@@ -246,7 +246,7 @@ fn a_partner_that_quits_after_the_bodies_confirms_them_and_we_hang_up() {
 
     let (actions, next) = step_line(expect_line(next), "FQ");
     assert_eq!(actions, vec![FwdAction::MarkForwarded { msg_id: message::Id(42) }]);
-    expect_done(next, End::Disconnect);
+    expect_done(&next, End::Disconnect);
 }
 
 #[test]
@@ -267,7 +267,7 @@ fn a_refused_message_is_settled_and_not_sent() {
 
     let (actions, next) = step_line(expect_line(next), "FF");
     assert_eq!(actions, vec![fq()]);
-    expect_done(next, End::PartnerDisconnects);
+    expect_done(&next, End::PartnerDisconnects);
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn a_deferred_message_is_neither_sent_nor_settled() {
 
     let (actions, next) = step_line(expect_line(next), "FF");
     assert_eq!(actions, vec![fq()]);
-    expect_done(next, End::PartnerDisconnects);
+    expect_done(&next, End::PartnerDisconnects);
 }
 
 #[test]
@@ -295,7 +295,7 @@ fn only_the_accepted_message_goes_out_and_is_confirmed() {
 
     let (actions, next) = step_line(expect_line(next), "FF");
     assert_eq!(actions, vec![FwdAction::MarkForwarded { msg_id: message::Id(1) }, fq()]);
-    expect_done(next, End::PartnerDisconnects);
+    expect_done(&next, End::PartnerDisconnects);
 }
 
 // --- Receiving proposals ---
@@ -307,7 +307,7 @@ fn ff_with_nothing_to_send_is_answered_with_fq_and_the_partner_hangs_up() {
 
     let (actions, next) = step_line(expect_line(next), "FF");
     assert_eq!(actions, vec![fq()]);
-    expect_done(next, End::PartnerDisconnects);
+    expect_done(&next, End::PartnerDisconnects);
 }
 
 #[test]
@@ -317,7 +317,7 @@ fn the_partners_fq_ends_the_session_and_we_hang_up() {
 
     let (actions, next) = step_line(expect_line(next), "FQ");
     assert_eq!(actions, vec![]);
-    expect_done(next, End::Disconnect);
+    expect_done(&next, End::Disconnect);
 }
 
 #[test]
@@ -434,7 +434,7 @@ fn b2_fs_accept_sends_compressed_body() {
 
     let (actions, next) = step_line(expect_line(next), "FF");
     assert_eq!(actions, vec![FwdAction::MarkForwarded { msg_id: message::Id(42) }, fq()]);
-    expect_done(next, End::PartnerDisconnects);
+    expect_done(&next, End::PartnerDisconnects);
 }
 
 #[test]
@@ -611,7 +611,7 @@ fn a_partner_whose_sid_offers_no_compression_is_refused() {
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
     let (actions, next) = greeted(session, "[OLD-1.0-FH$]");
     assert_eq!(actions, vec![FwdAction::Error(Error::NoCompressedForwarding)]);
-    expect_done(next, End::Disconnect);
+    expect_done(&next, End::Disconnect);
 }
 
 #[test]
@@ -702,7 +702,7 @@ fn a_wrong_proposal_checksum_ends_the_session() {
             })),
         ]
     );
-    expect_done(next, End::Disconnect);
+    expect_done(&next, End::Disconnect);
 }
 
 #[test]
@@ -722,7 +722,7 @@ fn a_proposal_short_of_its_bid_ends_the_session() {
             ))),
         ]
     );
-    expect_done(next, End::Disconnect);
+    expect_done(&next, End::Disconnect);
 }
 
 #[test]
@@ -885,7 +885,7 @@ fn five_messages_are_proposed_at_once_and_the_rest_after_the_partners_ff() {
     let mut expected = marked(6..=7);
     expected.push(fq());
     assert_eq!(actions, expected);
-    expect_done(next, End::PartnerDisconnects);
+    expect_done(&next, End::PartnerDisconnects);
 }
 
 #[test]
@@ -933,7 +933,7 @@ fn when_the_partner_quits_the_rest_waits_for_another_session() {
     let (actions, next) = step_line(expect_line(next), "FQ");
 
     assert_eq!(actions, marked(1..=5));
-    expect_done(next, End::Disconnect);
+    expect_done(&next, End::Disconnect);
 }
 
 #[test]
@@ -1024,7 +1024,7 @@ fn b2_mixed_session_flow() {
 
     let (actions, next) = step_line(expect_line(next), "FF");
     assert_eq!(actions, vec![FwdAction::MarkForwarded { msg_id: message::Id(99) }, fq()]);
-    expect_done(next, End::PartnerDisconnects);
+    expect_done(&next, End::PartnerDisconnects);
 }
 
 #[test]
@@ -1545,7 +1545,7 @@ fn didadit_fallback_no_flag() {
 
     let (actions, next) = step_line(expect_line(next), "FF");
     assert_eq!(actions, vec![FwdAction::MarkForwarded { msg_id: message::Id(1) }, fq()]);
-    expect_done(next, End::PartnerDisconnects);
+    expect_done(&next, End::PartnerDisconnects);
 }
 
 fn mbl_partner(ctrl_z: bool) -> ForwardRemoteConfig {
@@ -1634,5 +1634,5 @@ fn an_mbl_message_is_marked_forwarded_on_the_prompt_after_it() {
         actions,
         vec![FwdAction::MarkForwarded { msg_id: message::Id(2) }, FwdAction::Send(b"B\r".to_vec())]
     );
-    expect_done(done, End::Disconnect);
+    expect_done(&done, End::Disconnect);
 }

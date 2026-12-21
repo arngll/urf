@@ -248,8 +248,6 @@ impl Model {
         Outcome::Done(())
     }
 
-    fn reopen(&mut self) {}
-
     fn headers(&self, keep: impl Fn(&message::Header) -> bool) -> Vec<message::Header> {
         self.messages.values().map(|m| &m.header).filter(|h| keep(h)).cloned().collect()
     }
@@ -357,7 +355,6 @@ fn apply(op: &Op, model: &mut Model, subject: &mut Subject) -> Result<(), TestCa
             prop_assert_eq!(outcome(store.set_next_id(id(*n))), model.set_next_id(*n));
         }
         Op::Reopen => {
-            model.reopen();
             subject.reopen();
         }
     }

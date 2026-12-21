@@ -43,8 +43,8 @@ fn status(neighbor: Neighbor, configured: bool) -> NeighborStatus {
     }
 }
 
-fn quality(quality: u8) -> Option<NeighborSettings> {
-    Some(NeighborSettings { quality: Quality::new(quality), inp3: false })
+fn quality(quality: u8) -> NeighborSettings {
+    NeighborSettings { quality: Quality::new(quality), inp3: false }
 }
 
 fn route(prefix: &str, neighbor: &str) -> rose::Route {
@@ -59,12 +59,12 @@ fn route(prefix: &str, neighbor: &str) -> rose::Route {
 #[test]
 fn a_configured_neighbor_the_file_does_not_name_is_stale_and_a_learned_one_is_not() {
     let table = [
-        status(neighbor("VK2DOT", quality(100)), true),
-        status(neighbor("G8BPQ", quality(100)), true),
+        status(neighbor("VK2DOT", Some(quality(100))), true),
+        status(neighbor("G8BPQ", Some(quality(100))), true),
         status(neighbor("W1AW", None), false),
     ];
     assert_eq!(
-        stale_neighbors(&table, &[neighbor("VK2DOT", quality(200))]),
+        stale_neighbors(&table, &[neighbor("VK2DOT", Some(quality(200)))]),
         [NeighborRemove { port: port("vhf"), address: id("G8BPQ") }]
     );
 }
@@ -150,7 +150,7 @@ rose {
 "#,
     )
     .unwrap();
-    assert_eq!(file.identity.neighbors, [neighbor("K2ABC-7", quality(192))]);
+    assert_eq!(file.identity.neighbors, [neighbor("K2ABC-7", Some(quality(192)))]);
 }
 
 #[test]
@@ -183,9 +183,9 @@ port "vhf" {
             Neighbor {
                 via: path(&["RELAY", "WIDE1-1"]),
                 mode: mode(Modulation::G3ruh9600, Framing::Il2pc),
-                ..neighbor("K2ABC-7", quality(192))
+                ..neighbor("K2ABC-7", Some(quality(192)))
             },
-            Neighbor { port: port("hf"), ..neighbor("K2ABC-7", quality(100)) },
+            Neighbor { port: port("hf"), ..neighbor("K2ABC-7", Some(quality(100))) },
             Neighbor { via: path(&["RELAY"]), ..neighbor("W2XYZ", None) },
             Neighbor { mode: mode(Modulation::Afsk1200, Framing::Il2p), ..neighbor("N7LEM", None) },
         ]
