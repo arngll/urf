@@ -21,14 +21,14 @@ use crate::linux::ax25::{
     Slot, Sockaddr, SockaddrOctets, SocketOption, SocketOptionName, SockoptName,
 };
 use crate::linux::proc::{Ax25Socket, NeighborNumbers};
-use crate::linux::{self, AX25_MTU, Backlog, Queue, SocketLength};
+use crate::linux::{self, AX25_MTU, Backlog, Queue};
 use crate::names::{self, Take};
 use crate::pair::Cookie;
 use crate::routes::Change;
-use crate::socket::seqpacket::{self, Filler, Mode, Restart, SocketLevel};
+use crate::socket::seqpacket::{self, Filler, Mode, Restart};
 use crate::socket::{
     self, Administered, Answer, Ask, CallDecision, ConnectOutcome, Controlled, Decision, Place,
-    Privilege, Reading, Written, done, failed, refuse, replied,
+    Privilege, Reading, SocketLevel, Written, done, failed, refuse, replied,
 };
 
 pub(crate) mod datagram;
@@ -118,13 +118,6 @@ enum Binding<S> {
 enum Set {
     Circuit(CircuitOption),
     Socket,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Identity {
-    kind: i32,
-    protocol: u8,
-    accepting: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -596,11 +589,12 @@ impl Seqpacket {
             SOL_AX25 => self.block.ax25_option(name, length),
             libc::SOL_SOCKET => {
                 let level = SocketLevel {
+                    kind: libc::SOCK_SEQPACKET,
                     domain: libc::AF_AX25,
                     protocol: i32::from(u8::from(self.pid)),
-                    acceptconn: self.backlog().is_some(),
+                    listening: self.backlog().is_some(),
                 };
-                seqpacket::socket_option(name, length, level, &mut self.error)
+                level.option(name, length, &mut self.error)
             }
             _ => Err(Errno::NOPROTOOPT),
         }
@@ -745,21 +739,6 @@ impl<S> ControlBlock<S> {
         Ok(())
     }
 
-    fn getsockopt(
-        &self,
-        level: i32,
-        name: i32,
-        length: u32,
-        identity: Identity,
-        error: &mut Option<Errno>,
-    ) -> Result<Vec<u8>, Errno> {
-        match level {
-            SOL_AX25 => self.ax25_option(name, length),
-            libc::SOL_SOCKET => identity.option(name, length, error),
-            _ => Err(Errno::NOPROTOOPT),
-        }
-    }
-
     fn ax25_option(&self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
         let room = Room::new(length)?;
         let option = match SockoptName::read(name)? {
@@ -819,21 +798,6 @@ impl Options {
         let set = self.set.iter().filter(|name| !LEFT_TO_PACKETD.contains(name));
         let set = set.map(|&name| self.values.get(name).setting());
         Settings::new([Setting::Pid(pid)].into_iter().chain(set).collect())
-    }
-}
-
-impl Identity {
-    fn option(self, name: i32, length: u32, error: &mut Option<Errno>) -> Result<Vec<u8>, Errno> {
-        let length = SocketLength::new(length)?;
-        let value = match name {
-            libc::SO_TYPE => self.kind,
-            libc::SO_DOMAIN => libc::AF_AX25,
-            libc::SO_PROTOCOL => i32::from(self.protocol),
-            libc::SO_ACCEPTCONN => i32::from(self.accepting),
-            libc::SO_ERROR => error.take().map_or(0, Errno::raw_os_error),
-            _ => return Err(Errno::NOPROTOOPT),
-        };
-        Ok(length.int(value))
     }
 }
 

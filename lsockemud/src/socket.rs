@@ -17,6 +17,7 @@ use urf::wire::station::Identity;
 
 use crate::config::User;
 use crate::interfaces::Interfaces;
+use crate::linux::SocketLength;
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
 use crate::names;
@@ -230,6 +231,14 @@ pub(crate) enum ConnectOutcome {
     Nothing,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SocketLevel {
+    pub(crate) kind: i32,
+    pub(crate) domain: i32,
+    pub(crate) protocol: i32,
+    pub(crate) listening: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Written<Q> {
     Send(Bytes),
@@ -350,6 +359,26 @@ fn packet(kind: Option<Kind>, protocol: i32) -> Result<Socket, Errno> {
     };
     let frames = if protocol == ETH_P_ALL { Frames::All } else { Frames::Ax25 };
     Ok(Socket::Packet(packet::Packet::new(kind, frames)))
+}
+
+impl SocketLevel {
+    pub(crate) fn option(
+        self,
+        name: i32,
+        length: u32,
+        error: &mut Option<Errno>,
+    ) -> Result<Vec<u8>, Errno> {
+        let length = SocketLength::new(length)?;
+        let value = match name {
+            libc::SO_TYPE => self.kind,
+            libc::SO_DOMAIN => self.domain,
+            libc::SO_PROTOCOL => self.protocol,
+            libc::SO_ACCEPTCONN => i32::from(self.listening),
+            libc::SO_ERROR => error.take().map_or(0, Errno::raw_os_error),
+            _ => return Err(Errno::NOPROTOOPT),
+        };
+        Ok(length.int(value))
+    }
 }
 
 pub(crate) fn failed(errno: Errno) -> Reply {

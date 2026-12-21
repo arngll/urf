@@ -28,10 +28,10 @@ use crate::names::{self, Take};
 use crate::pair::Cookie;
 use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
-use crate::socket::seqpacket::{self, Mode, Restart, SocketLevel};
+use crate::socket::seqpacket::{self, Mode, Restart};
 use crate::socket::{
     self, Administered, Answer, CallDecision, ConnectOutcome, Decision, Place, Privilege, Reading,
-    Written, done, failed, refuse, replied,
+    SocketLevel, Written, done, failed, refuse, replied,
 };
 
 const NOTHING_UNSENT: u32 = 0;
@@ -417,9 +417,13 @@ impl Seqpacket {
                 Ok(self.options.get(SockoptName::read(name)?).write(length))
             }
             libc::SOL_SOCKET => {
-                let acceptconn = self.backlog().is_some();
-                let level = SocketLevel { domain: libc::AF_NETROM, protocol: 0, acceptconn };
-                seqpacket::socket_option(name, length, level, &mut self.error)
+                let level = SocketLevel {
+                    kind: libc::SOCK_SEQPACKET,
+                    domain: libc::AF_NETROM,
+                    protocol: 0,
+                    listening: self.backlog().is_some(),
+                };
+                level.option(name, length, &mut self.error)
             }
             _ => Err(Errno::NOPROTOOPT),
         }

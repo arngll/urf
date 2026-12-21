@@ -3,7 +3,7 @@
 use rax25_wire::{Monotonic, Reply};
 use rustix::io::Errno;
 
-use crate::linux::{Backlog, SocketLength};
+use crate::linux::Backlog;
 use crate::socket::{self, ConnectOutcome, Decision, Place, Reading, done, failed, refuse};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,13 +40,6 @@ pub(crate) enum Mode {
 pub(crate) enum Restart<S: socket::Seqpacket> {
     Answered(Decision<S>),
     Place,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SocketLevel {
-    pub(crate) domain: i32,
-    pub(crate) protocol: i32,
-    pub(crate) acceptconn: bool,
 }
 
 impl Mode {
@@ -228,22 +221,4 @@ impl<P: Clone> State<P> {
             | Self::Ended { .. } => failed(Errno::NOTCONN),
         }
     }
-}
-
-pub(crate) fn socket_option(
-    name: i32,
-    length: u32,
-    level: SocketLevel,
-    error: &mut Option<Errno>,
-) -> Result<Vec<u8>, Errno> {
-    let length = SocketLength::new(length)?;
-    let value = match name {
-        libc::SO_TYPE => libc::SOCK_SEQPACKET,
-        libc::SO_DOMAIN => level.domain,
-        libc::SO_PROTOCOL => level.protocol,
-        libc::SO_ACCEPTCONN => i32::from(level.acceptconn),
-        libc::SO_ERROR => error.take().map_or(0, Errno::raw_os_error),
-        _ => return Err(Errno::NOPROTOOPT),
-    };
-    Ok(length.int(value))
 }

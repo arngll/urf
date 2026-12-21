@@ -8,19 +8,17 @@ use urf::types::station;
 use urf::wire::ax25::{ClientPid, Received, Send, SendRaw};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
-use super::{
-    Binding, ControlBlock, Hold, Identity, On, Peer, Port, Sending, administered, sending_flags,
-};
+use super::{Binding, ControlBlock, Hold, On, Peer, Port, Sending, administered, sending_flags};
 use crate::config;
 use crate::interfaces::Interfaces;
 use crate::linux::ax25::{
-    self, Control, DataLink, FULL, Info, Ioctl, Pidincl, Sockaddr, SockaddrOctets,
+    self, Control, DataLink, FULL, Info, Ioctl, Pidincl, SOL_AX25, Sockaddr, SockaddrOctets,
 };
 use crate::linux::frame;
 use crate::names::Take;
 use crate::pair::Cookie;
 use crate::routes::Change;
-use crate::socket::{Administered, Privilege, failed, replied};
+use crate::socket::{Administered, Privilege, SocketLevel, failed, replied};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Type {
@@ -231,8 +229,19 @@ impl Datagram {
             Type::Dgram => libc::SOCK_DGRAM,
             Type::Raw => libc::SOCK_RAW,
         };
-        let identity = Identity { kind, protocol: self.pid, accepting: false };
-        self.block.getsockopt(level, name, length, identity, &mut None)
+        match level {
+            SOL_AX25 => self.block.ax25_option(name, length),
+            libc::SOL_SOCKET => {
+                let level = SocketLevel {
+                    kind,
+                    domain: libc::AF_AX25,
+                    protocol: i32::from(self.pid),
+                    listening: false,
+                };
+                level.option(name, length, &mut None)
+            }
+            _ => Err(Errno::NOPROTOOPT),
+        }
     }
 }
 

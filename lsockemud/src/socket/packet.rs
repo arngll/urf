@@ -6,13 +6,13 @@ use urf::types::ax25::Frame;
 use urf::types::{port, station};
 use urf::wire::monitor::{Direction, Frame as Monitored, Observed, Watch, Watched};
 
-use super::{Frames, failed, replied};
+use super::{Frames, SocketLevel, failed, replied};
 use crate::config::{self, Addressing};
 use crate::interfaces::{Index, Interface, Interfaces};
+use crate::linux::frame;
 use crate::linux::packet::{
     self, AF_PACKET, ETH_P_ALL, ETH_P_AX25, Membership, Sockaddr, SockaddrLl, SockaddrPkt,
 };
-use crate::linux::{SocketLength, frame};
 
 const SOCK_PACKET: i32 = 10;
 
@@ -250,14 +250,13 @@ impl Packet {
     }
 
     fn socket_option(&self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
-        let length = SocketLength::new(length)?;
-        let value = match name {
-            libc::SO_TYPE => self.kind.number(),
-            libc::SO_DOMAIN => libc::AF_PACKET,
-            libc::SO_PROTOCOL | libc::SO_ACCEPTCONN | libc::SO_ERROR => 0,
-            _ => return Err(Errno::NOPROTOOPT),
+        let level = SocketLevel {
+            kind: self.kind.number(),
+            domain: libc::AF_PACKET,
+            protocol: 0,
+            listening: false,
         };
-        Ok(length.int(value))
+        level.option(name, length, &mut None)
     }
 
     fn send_to(&self, address: &[u8], payload: &[u8], interfaces: &Interfaces) -> Decision {
