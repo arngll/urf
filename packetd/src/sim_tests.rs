@@ -558,8 +558,10 @@ impl End {
             Received::Progress(_) | Received::Connected(_) => {}
             Received::Data { data, .. } => self.heard_piece(&data),
             Received::Reset(_) => self.reset = true,
-            unexpected
-            @ (Received::Qualified(_) | Received::Lost(_) | Received::Dropped { .. }) => {
+            unexpected @ (Received::Qualified(_)
+            | Received::Interrupt(_)
+            | Received::Lost(_)
+            | Received::Dropped { .. }) => {
                 panic!("the link reported what it should not: {unexpected:?}")
             }
             Received::Closed(why) => {

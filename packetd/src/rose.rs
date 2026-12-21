@@ -49,7 +49,7 @@ use urf::codec::rose::packet::{Cause, DATA_HEADER, Lci, Packet, PacketBody};
 use urf::types::rose::Address;
 use urf::types::station;
 use urf::wire::Settings;
-use urf::wire::rose::{Dial, OptionName, Setting, Station, UserData};
+use urf::wire::rose::{Dial, InterruptRefused, OptionName, Setting, Station, UserData};
 use urf::wire::station::Workaround;
 
 use crate::listener::{Incoming, NotTaken};
@@ -489,6 +489,9 @@ impl served::Thread for Rose {
                 self.drive(key, |c| c.send(data, false));
             }
             Picked::Session(key, Ok(Request::Rose(tuning))) => self.tune(key, tuning),
+            Picked::Session(key, Ok(Request::Interrupt(interrupting))) => {
+                self.interrupt(key, interrupting);
+            }
             Picked::Session(key, Ok(request @ (Request::Ax25(_) | Request::Netrom(_)))) => {
                 debug!(via = %key.0.id, lci = %key.1, ?request, "not ROSE's; dropped");
             }
@@ -526,6 +529,22 @@ impl Rose {
         }
         let name = tuning.ask.name();
         tuning.answer(self.calls.get(&key).and_then(|s| value(&s.call.params(), name)));
+    }
+
+    fn interrupt(&mut self, key: CallKey, interrupting: session::Interrupting) {
+        let sent = match self.calls.get_mut(&key) {
+            Some(served) => served.call.interrupt(interrupting.data.clone()),
+            None => Err(state::InterruptRefused::NotReady),
+        };
+        let answer = match sent {
+            Ok(effects) => {
+                self.apply(key, effects);
+                Ok(())
+            }
+            Err(state::InterruptRefused::NoInterrupts) => Err(InterruptRefused::NoInterrupts),
+            Err(state::InterruptRefused::NotReady) => Err(InterruptRefused::NotReady),
+        };
+        interrupting.answer(answer);
     }
 
     // --- inputs ---
@@ -1449,27 +1468,34 @@ impl Rose {
     /// What a call produced: packets to its neighbor, timers, and
     /// word to its session.
     fn apply(&mut self, key: CallKey, effects: state::Effects) {
-        let (via, lci) = key;
         self.report_figures(key, &effects);
         for packet in effects.transmit {
-            self.send_on(via, packet);
+            self.send_on(key.0, packet);
         }
         self.timers.change(Timer::Call(key), effects.timers.timer, self.now);
         self.timers.change(Timer::Idle(key), effects.timers.idle, self.now);
         for indication in effects.indications {
-            match indication {
-                Indication::Connected => self.call_up(key),
-                Indication::Data { data, qualified, more } => {
-                    self.hand(key, |served| served.piece(Piece { data, qualified, more }));
-                }
-                Indication::Reset { cause, diagnostic } => {
-                    let cause = Clear { cause: u8::from(cause), diagnostic };
-                    self.hand(key, |served| served.reset(session::Reset::Rose(cause)));
-                }
-                Indication::Closed(why) => {
-                    info!(neighbor = %via.id, %lci, %why, "ROSE: call closed");
-                    self.call_closed(key, why);
-                }
+            self.indicated(key, indication);
+        }
+    }
+
+    fn indicated(&mut self, key: CallKey, indication: Indication) {
+        match indication {
+            Indication::Connected => self.call_up(key),
+            Indication::Data { data, qualified, more } => {
+                self.hand(key, |served| served.piece(Piece { data, qualified, more }));
+            }
+            Indication::Reset { cause, diagnostic } => {
+                let cause = Clear { cause: u8::from(cause), diagnostic };
+                self.hand(key, |served| served.reset(session::Reset::Rose(cause)));
+            }
+            Indication::Interrupt(data) => {
+                self.hand(key, |served| served.deliver(Received::Interrupt(data)));
+            }
+            Indication::Closed(why) => {
+                let (via, lci) = key;
+                info!(neighbor = %via.id, %lci, %why, "ROSE: call closed");
+                self.call_closed(key, why);
             }
         }
     }
@@ -1515,6 +1541,7 @@ impl Rose {
         state::Params {
             long_data_packets: has(Workaround::LongDataPackets),
             message_per_packet: has(Workaround::MessagePerPacket),
+            no_interrupts: has(Workaround::NoInterrupts),
             ..params
         }
     }

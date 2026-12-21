@@ -328,7 +328,7 @@ async fn a_message_is_read_once_the_last_has_been_taken_and_answered() {
     assert!(reads(more(), true));
     assert!(!reads(more(), false));
     let (_answer, asked) = oneshot::channel();
-    assert!(!reads(Input { asked: Some(asked), ..more() }, true));
+    assert!(!reads(Input { asked: Some(Asked::Option(asked)), ..more() }, true));
     let queue = VecDeque::from([sent(0xF0, "last")]);
     assert!(!reads(Input { queue, ..more() }, true));
 }

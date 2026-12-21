@@ -361,4 +361,5 @@ reason_messages! {
     netrom::Ended = v1::netrom::Ended,
     netrom::Lost = v1::netrom::Lost,
     rose::Lost = v1::rose::Lost,
+    rose::InterruptRefused = v1::rose::InterruptRefused,
 }

@@ -38,6 +38,8 @@ const RESET_CONFIRMATION: u8 = 0x1F;
 const RESTART_REQUEST: u8 = 0xFB;
 const RESTART_CONFIRMATION: u8 = 0xFF;
 const DIAGNOSTIC: u8 = 0xF1;
+const INTERRUPT: u8 = 0x23;
+const INTERRUPT_CONFIRMATION: u8 = 0x27;
 const RR: u8 = 0x01;
 const RNR: u8 = 0x05;
 const REJ: u8 = 0x09;
@@ -148,6 +150,27 @@ impl fmt::Display for Lci {
     }
 }
 
+pub const INTERRUPT_DATA_MOST: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterruptData(Bytes);
+
+impl InterruptData {
+    pub fn new(data: Bytes) -> Option<Self> {
+        (1..=INTERRUPT_DATA_MOST).contains(&data.len()).then_some(Self(data))
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl From<InterruptData> for Bytes {
+    fn from(data: InterruptData) -> Self {
+        data.0
+    }
+}
+
 /// ROSE clear/reset cause codes, each variant its byte and `Other`
 /// the rest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::IntoPrimitive, num_enum::FromPrimitive)]
@@ -223,9 +246,10 @@ pub struct Packet {
 }
 
 /// ROSE packet type variants.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, strum::IntoStaticStr)]
 pub enum PacketBody {
     /// Call Request: establish a virtual call.
+    #[strum(serialize = "call request")]
     CallRequest {
         /// The called address.
         dest: Address,
@@ -235,8 +259,10 @@ pub enum PacketBody {
         facilities: Bytes,
     },
     /// Call Accepted: accept an incoming call.
+    #[strum(serialize = "call accepted")]
     CallAccepted,
     /// Clear Request: tear down a virtual call.
+    #[strum(serialize = "clear request")]
     ClearRequest {
         /// Why.
         cause: Cause,
@@ -248,8 +274,10 @@ pub enum PacketBody {
         facilities: Bytes,
     },
     /// Clear Confirmation: acknowledge clear.
+    #[strum(serialize = "clear confirmation")]
     ClearConfirmation,
     /// Reset Request: reset a virtual circuit.
+    #[strum(serialize = "reset request")]
     ResetRequest {
         /// Why.
         cause: Cause,
@@ -257,9 +285,11 @@ pub enum PacketBody {
         diagnostic: u8,
     },
     /// Reset Confirmation.
+    #[strum(serialize = "reset confirmation")]
     ResetConfirmation,
     /// Restart Request, on LCI 0: every virtual call to the neighbor
     /// is cleared.
+    #[strum(serialize = "restart request")]
     RestartRequest {
         /// Why.
         cause: Cause,
@@ -267,8 +297,10 @@ pub enum PacketBody {
         diagnostic: u8,
     },
     /// Restart Confirmation.
+    #[strum(serialize = "restart confirmation")]
     RestartConfirmation,
     /// Data packet with sequence numbers.
+    #[strum(serialize = "data")]
     Data {
         /// Send sequence number N(S), 0–7.
         ns: Seq<Mod8>,
@@ -282,25 +314,33 @@ pub enum PacketBody {
         data: Bytes,
     },
     /// Receiver Ready.
+    #[strum(serialize = "RR")]
     Rr {
         /// N(R): the sequence number expected next.
         nr: Seq<Mod8>,
     },
     /// Receiver Not Ready.
+    #[strum(serialize = "RNR")]
     Rnr {
         /// N(R): the sequence number expected next.
         nr: Seq<Mod8>,
     },
     /// Reject: send again from N(R).
+    #[strum(serialize = "REJ")]
     Rej {
         /// N(R): the sequence number expected next.
         nr: Seq<Mod8>,
     },
     /// Diagnostic packet (LCI=0).
+    #[strum(serialize = "diagnostic")]
     Diagnostic {
         /// The diagnostic code.
         code: u8,
     },
+    #[strum(serialize = "interrupt")]
+    Interrupt { data: InterruptData },
+    #[strum(serialize = "interrupt confirmation")]
+    InterruptConfirmation,
 }
 
 /// ROSE packet parse error.
@@ -332,6 +372,8 @@ pub enum Error {
     /// Unknown packet type identifier.
     #[error("unknown ROSE packet type: 0x{0:02X}")]
     UnknownType(u8),
+    #[error("ROSE INTERRUPT with {0} octets of user data, not one to {INTERRUPT_DATA_MOST}")]
+    InterruptLength(usize),
 }
 
 impl<'a> ParserError<Input<'a>> for Error {
@@ -392,6 +434,38 @@ fn clear_request(input: &mut Input<'_>) -> Result<PacketBody, Error> {
     })
 }
 
+const CONFIRMATIONS: [(u8, PacketBody); 4] = [
+    (CLEAR_CONFIRMATION, PacketBody::ClearConfirmation),
+    (RESET_CONFIRMATION, PacketBody::ResetConfirmation),
+    (RESTART_CONFIRMATION, PacketBody::RestartConfirmation),
+    (INTERRUPT_CONFIRMATION, PacketBody::InterruptConfirmation),
+];
+
+fn confirmation_or_flow_control(type_byte: u8) -> Result<PacketBody, Error> {
+    if let Some((_, confirmation)) = CONFIRMATIONS.iter().find(|(byte, _)| *byte == type_byte) {
+        return Ok(confirmation.clone());
+    }
+    let supervisory = SupervisoryByte::from_bits(type_byte);
+    let nr = three_bits(supervisory.nr());
+    match supervisory.kind() {
+        RR => Ok(PacketBody::Rr { nr }),
+        RNR => Ok(PacketBody::Rnr { nr }),
+        REJ => Ok(PacketBody::Rej { nr }),
+        _ => Err(Error::UnknownType(type_byte)),
+    }
+}
+
+fn confirmation_type(confirmation: &PacketBody) -> Option<u8> {
+    CONFIRMATIONS.iter().find(|(_, body)| body == confirmation).map(|(byte, _)| *byte)
+}
+
+fn interrupt(input: &mut Input<'_>) -> Result<PacketBody, Error> {
+    let data = token::rest.parse_next(input)?;
+    let data = InterruptData::new(Bytes::copy_from_slice(data))
+        .ok_or(Error::InterruptLength(data.len()))?;
+    Ok(PacketBody::Interrupt { data })
+}
+
 /// The type byte of a supervisory packet of `kind` acknowledging up
 /// to `nr`.
 fn supervisory(kind: u8, nr: Seq<Mod8>) -> u8 {
@@ -420,24 +494,20 @@ impl Packet {
         }
         let q = byte0.q();
         let lci = Lci::from_wire(byte0.lci_hi(), lci_lo);
-        let supervisory = SupervisoryByte::from_bits(type_byte);
-        let nr = || three_bits(supervisory.nr());
         let body = match type_byte {
             CALL_REQUEST => call_request.parse_next(input)?,
             CALL_ACCEPTED => PacketBody::CallAccepted,
             CLEAR_REQUEST => clear_request.parse_next(input)?,
-            CLEAR_CONFIRMATION => PacketBody::ClearConfirmation,
             RESET_REQUEST => cause_and_diagnostic
                 .map(|(cause, diagnostic)| PacketBody::ResetRequest { cause, diagnostic })
                 .parse_next(input)?,
-            RESET_CONFIRMATION => PacketBody::ResetConfirmation,
             RESTART_REQUEST => cause_and_diagnostic
                 .map(|(cause, diagnostic)| PacketBody::RestartRequest { cause, diagnostic })
                 .parse_next(input)?,
-            RESTART_CONFIRMATION => PacketBody::RestartConfirmation,
             DIAGNOSTIC => {
                 byte_or(0).map(|code| PacketBody::Diagnostic { code }).parse_next(input)?
             }
+            INTERRUPT => interrupt.parse_next(input)?,
             // A data packet: bit 0 clear, the sequence numbers in the
             // rest of the byte.
             b if DataByte::from_bits(b).data_marker() == 0 => {
@@ -452,12 +522,7 @@ impl Packet {
                     })
                     .parse_next(input)?
             }
-            b => match supervisory.kind() {
-                RR => PacketBody::Rr { nr: nr() },
-                RNR => PacketBody::Rnr { nr: nr() },
-                REJ => PacketBody::Rej { nr: nr() },
-                _ => return Err(Error::UnknownType(b)),
-            },
+            b => confirmation_or_flow_control(b)?,
         };
         Ok(Packet { lci, body })
     }
@@ -484,16 +549,21 @@ impl Packet {
                     out.extend_from_slice(facilities);
                 }
             }
-            PacketBody::ClearConfirmation => out.push(CLEAR_CONFIRMATION),
             PacketBody::ResetRequest { cause, diagnostic } => {
                 out.extend_from_slice(&[RESET_REQUEST, cause.to_byte(), *diagnostic]);
             }
-            PacketBody::ResetConfirmation => out.push(RESET_CONFIRMATION),
             PacketBody::RestartRequest { cause, diagnostic } => {
                 out.extend_from_slice(&[RESTART_REQUEST, cause.to_byte(), *diagnostic]);
             }
-            PacketBody::RestartConfirmation => out.push(RESTART_CONFIRMATION),
+            confirmation @ (PacketBody::ClearConfirmation
+            | PacketBody::ResetConfirmation
+            | PacketBody::RestartConfirmation
+            | PacketBody::InterruptConfirmation) => out.extend(confirmation_type(confirmation)),
             PacketBody::Diagnostic { code } => out.extend_from_slice(&[DIAGNOSTIC, *code]),
+            PacketBody::Interrupt { data } => {
+                out.push(INTERRUPT);
+                out.extend_from_slice(data.as_bytes());
+            }
             PacketBody::Data { ns, nr, more, data, .. } => {
                 out.push(
                     DataByte::new()

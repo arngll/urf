@@ -329,6 +329,7 @@ impl<P: Dials> Call<P> {
                     Some(
                         Received::Data { .. }
                         | Received::Qualified(_)
+                        | Received::Interrupt(_)
                         | Received::Reset(_)
                         | Received::Lost(_)
                         | Received::Dropped { .. },

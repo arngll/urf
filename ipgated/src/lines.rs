@@ -188,7 +188,7 @@ async fn carry<P: Calls, K: Copy>(
             received = circuit.recv() => {
                 let heard = match received {
                     Received::Packet(packet) => Told::Packet(with, packet),
-                    Received::Qualified(_) => Told::Unreadable(with),
+                    Received::Qualified(_) | Received::Interrupt(_) => Told::Unreadable(with),
                     Received::Reset(_) | Received::Lost(_) | Received::Dropped(_) => Told::Lost(with),
                     Received::Closed(_) => return drop(told.send(Told::Closed(with, number))),
                 };

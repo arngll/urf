@@ -175,6 +175,7 @@ fn event_of(received: packet::Received<Ax25>) -> Event {
     match received {
         packet::Received::Packet(data) => Event::Data(data.to_vec()),
         packet::Received::Qualified(never) => match never {},
+        packet::Received::Interrupt(never) => match never {},
         packet::Received::Reset(why) => Event::Reset(why.to_string()),
         packet::Received::Lost(why) => Event::Lost(why.to_string()),
         packet::Received::Dropped(count) => Event::Lost(format!("{count} packets dropped")),

@@ -281,6 +281,7 @@ impl<T> Links<T> {
                         Received::Progress(_)
                         | Received::Data { .. }
                         | Received::Qualified(_)
+                        | Received::Interrupt(_)
                         | Received::Reset(_)
                         | Received::Lost(_)
                         | Received::Dropped { .. },

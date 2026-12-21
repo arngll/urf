@@ -488,4 +488,8 @@ reasons! {
     Lost = v1::rose::lost::Reason {
         Reassembly = "reassembly failed",
     }
+    InterruptRefused = v1::rose::interrupt_refused::Reason {
+        NoInterrupts = "nointerrupts",
+        NotReady = "not ready",
+    }
 }

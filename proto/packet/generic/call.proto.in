@@ -90,6 +90,7 @@ message Control {
     Option set_option = 1;
     OptionName get_option = 2;
     Disconnect disconnect = 3;             // LC2
+[interrupt]    bytes interrupt = 4;
   }
 }
 
@@ -109,6 +110,8 @@ message ControlResponse {
     Option option = 1;
     packet.v1.OptionRefused refused = 2;
     Disconnecting disconnecting = 3;
+[interrupt]    Interrupting interrupting = 4;
+[interrupt]    InterruptRefused interrupt_refused = 5;
   }
 }
 
@@ -134,6 +137,7 @@ message AttachEvent {
     Closed closed = 5;            // last (LC8)
 [qualified]    bytes qualified = 6;
 [drops]    packet.v1.Dropped dropped = 7;
+[interrupt]    bytes interrupt = 7;
   }
 }
 

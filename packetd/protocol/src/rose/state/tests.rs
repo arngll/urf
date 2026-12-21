@@ -989,18 +989,22 @@ mod paired {
                 self.timing = matches!(change, TimerChange::Start(_));
             }
             for indication in effects.indications {
-                match indication {
-                    Indication::Data { data, .. } => self
-                        .delivered
-                        .push(u32::from_be_bytes(data[..].try_into().expect("four bytes"))),
-                    Indication::Interrupt(data) => self
-                        .interrupts
-                        .push(u32::from_be_bytes(data.as_bytes().try_into().expect("four bytes"))),
-                    Indication::Closed(why) => self.closed = Some(why),
-                    Indication::Connected | Indication::Reset { .. } => {}
-                }
+                self.told(indication);
             }
             effects.transmit
+        }
+
+        fn told(&mut self, indication: Indication) {
+            match indication {
+                Indication::Data { data, .. } => self
+                    .delivered
+                    .push(u32::from_be_bytes(data[..].try_into().expect("four bytes"))),
+                Indication::Interrupt(data) => self
+                    .interrupts
+                    .push(u32::from_be_bytes(data.as_bytes().try_into().expect("four bytes"))),
+                Indication::Closed(why) => self.closed = Some(why),
+                Indication::Connected | Indication::Reset { .. } => {}
+            }
         }
     }
 
@@ -1086,16 +1090,18 @@ mod paired {
             match *step {
                 Step::Write(at_a) => self.write(at_a),
                 Step::Deliver(to_a) => self.deliver(to_a),
-                Step::Expire(at_a) => {
-                    if self.end(at_a).is_some_and(End::take_hold) {
-                        self.act(at_a, Call::timer_expired)
-                    } else {
-                        Ok(())
-                    }
-                }
+                Step::Expire(at_a) => self.expire(at_a),
                 Step::Room(at_a, has_room) => self.act(at_a, |c| c.room(has_room)),
                 Step::Accept => self.act(false, Call::accept),
                 Step::Interrupt(at_a) => self.interrupt(at_a),
+            }
+        }
+
+        fn expire(&mut self, at_a: bool) -> Result<(), TestCaseError> {
+            if self.end(at_a).is_some_and(End::take_hold) {
+                self.act(at_a, Call::timer_expired)
+            } else {
+                Ok(())
             }
         }
 

@@ -107,6 +107,17 @@ message Clear {
   uint32 diagnostic = 2;
 }
 
+message Interrupting {}
+
+message InterruptRefused {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_NO_INTERRUPTS = 1;
+    REASON_NOT_READY = 2;
+  }
+  Reason reason = 1;
+}
+
 service Rose {
   rpc Listen (ListenRequest) returns (stream ListenEvent);
   rpc Connect (ConnectRequest) returns (stream ConnectEvent);
@@ -241,6 +252,7 @@ message Control {
     Option set_option = 1;
     OptionName get_option = 2;
     Disconnect disconnect = 3;             // LC2
+    bytes interrupt = 4;
   }
 }
 
@@ -260,6 +272,8 @@ message ControlResponse {
     Option option = 1;
     packet.v1.OptionRefused refused = 2;
     Disconnecting disconnecting = 3;
+    Interrupting interrupting = 4;
+    InterruptRefused interrupt_refused = 5;
   }
 }
 
@@ -284,6 +298,7 @@ message AttachEvent {
     Loss loss = 4;
     Closed closed = 5;            // last (LC8)
     bytes qualified = 6;
+    bytes interrupt = 7;
   }
 }
 

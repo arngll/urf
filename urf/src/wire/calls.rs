@@ -12,6 +12,7 @@ use super::{
     Bounded, Local, Malformed, OptionRefused, Setting, Settings, State, ax25, duration, length,
     moment, netrom, optional, required, rose, span,
 };
+use crate::codec::rose::packet::{INTERRUPT_DATA_MOST, InterruptData};
 use crate::types::{station, time};
 
 pub trait Value: Clone + fmt::Debug + PartialEq + Send + Sync + 'static {}
@@ -34,6 +35,8 @@ pub trait Protocol: Value + Copy {
     type Clear: Value;
     type Qualified: Value;
     type Drops: Value;
+    type Interrupt: Value;
+    type Interrupted: Value;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +67,8 @@ impl Protocol for Ax25 {
     type Drops = u64;
     type Clear = Never;
     type Qualified = Never;
+    type Interrupt = Never;
+    type Interrupted = Never;
 }
 
 impl Protocol for Netrom {
@@ -82,6 +87,8 @@ impl Protocol for Netrom {
     type Drops = Never;
     type Clear = Never;
     type Qualified = Never;
+    type Interrupt = Never;
+    type Interrupted = Never;
 }
 
 impl Protocol for Rose {
@@ -100,6 +107,8 @@ impl Protocol for Rose {
     type Drops = Never;
     type Clear = rose::Cause;
     type Qualified = Bytes;
+    type Interrupt = InterruptData;
+    type Interrupted = Result<(), rose::InterruptRefused>;
 }
 
 macro_rules! descriptors {
@@ -241,6 +250,7 @@ pub enum Control<P: Protocol> {
     Set(P::Setting),
     Get(<P::Setting as Setting>::Name),
     Disconnect(Option<P::Clear>),
+    Interrupt(P::Interrupt),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -277,6 +287,7 @@ pub enum Response<P: Protocol> {
     Option(P::Setting),
     Refused(OptionRefused),
     Disconnecting,
+    Interrupted(P::Interrupted),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -288,6 +299,7 @@ pub enum AttachEvent<P: Protocol> {
     Lost(P::Lost),
     Dropped(P::Drops),
     Closed(Cause<P::Ended>),
+    Interrupt(P::Interrupt),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -477,6 +489,9 @@ macro_rules! calls {
         reset: { $($sin:pat => $sine:expr)? } $sout:pat => $soute:expr;
         dropped: { $($din:pat => $dine:expr)? } $dout:pat => $doute:expr;
         clear: $cin:pat => $cine:expr; $cout:pat => { $($coute:tt)* };
+        interrupt: { $($iin:pat => $iine:expr)? } $iout:pat => $ioute:expr;
+        interrupted: { $($ain:pat => $aine:expr),* } $aout:pat => $aoute:expr;
+        interrupt_event: { $($vin:pat => $vine:expr)? } $vout:pat => $voute:expr;
     }) => {
         descriptor_messages!($P = $wire: Endpoint, Dialed, Ringing, Circuit);
 
@@ -693,6 +708,7 @@ macro_rules! calls {
                     R::Disconnect($cin) => {
                         Self::Disconnect($cine)
                     }
+                    $($iin => $iine,)?
                 })
             },
             |control| {
@@ -703,6 +719,7 @@ macro_rules! calls {
                     Control::Disconnect($cout) => {
                         R::Disconnect(v1::$wire::Disconnect { $($coute)* })
                     }
+                    Control::Interrupt($iout) => $ioute,
                 };
                 Self { request: Some(request) }
             });
@@ -754,6 +771,7 @@ macro_rules! calls {
                     R::Option(option) => Self::Option(required(Some(option), "option")?),
                     R::Refused(refused) => Self::Refused(OptionRefused::from(refused.reason)),
                     R::Disconnecting(_) => Self::Disconnecting,
+                    $($ain => $aine,)*
                 })
             },
             |response| {
@@ -762,6 +780,7 @@ macro_rules! calls {
                     Response::Option(setting) => R::Option(setting.into()),
                     Response::Refused(refused) => R::Refused(refused.into()),
                     Response::Disconnecting => R::Disconnecting(v1::$wire::Disconnecting {}),
+                    Response::Interrupted($aout) => $aoute,
                 };
                 Self { response: Some(response) }
             });
@@ -777,6 +796,7 @@ macro_rules! calls {
                     $($din => $dine,)?
                     E::Loss(loss) => Self::Lost(required(loss.cause, "loss.cause")?),
                     E::Closed(closed) => Self::Closed(required(closed.cause, "closed.cause")?),
+                    $($vin => $vine,)?
                 })
             },
             |event| {
@@ -793,6 +813,7 @@ macro_rules! calls {
                     AttachEvent::Closed(cause) => {
                         E::Closed(v1::$wire::Closed { cause: Some(cause.into()) })
                     }
+                    AttachEvent::Interrupt($vout) => $voute,
                 };
                 Self { event: Some(event) }
             });
@@ -889,6 +910,9 @@ calls!(Ax25 = ax25::Ax25 {
     dropped: { E::Dropped(dropped) => Self::Dropped(dropped.count) }
         AttachEvent::Dropped(count) => E::Dropped(v1::Dropped { count });
     clear: _ => None; _ => {};
+    interrupt: {} never => match never {};
+    interrupted: {} never => match never {};
+    interrupt_event: {} never => match never {};
 });
 
 calls!(Netrom = netrom::Netrom {
@@ -899,6 +923,9 @@ calls!(Netrom = netrom::Netrom {
     reset: {} AttachEvent::Reset(never) => match never {};
     dropped: {} AttachEvent::Dropped(never) => match never {};
     clear: _ => None; _ => {};
+    interrupt: {} never => match never {};
+    interrupted: {} never => match never {};
+    interrupt_event: {} never => match never {};
 });
 
 calls!(Rose = rose::Rose {
@@ -909,4 +936,24 @@ calls!(Rose = rose::Rose {
         AttachEvent::Reset(cause) => E::Reset(v1::rose::Reset { cause: Some(cause.into()) });
     dropped: {} AttachEvent::Dropped(never) => match never {};
     clear: m => optional(m.clear, "clear")?; clear => { clear: clear.map(Into::into) };
+    interrupt: { R::Interrupt(data) => Self::Interrupt(interrupt_data("interrupt", data)?) }
+        data => R::Interrupt(data.into());
+    interrupted: {
+        R::Interrupting(_) => Self::Interrupted(Ok(())),
+        R::InterruptRefused(refused) => Self::Interrupted(Err(refused.try_into()?))
+    }
+        answer => match answer {
+            Ok(()) => R::Interrupting(v1::rose::Interrupting {}),
+            Err(refused) => R::InterruptRefused(refused.into()),
+        };
+    interrupt_event: { E::Interrupt(data) => Self::Interrupt(interrupt_data("interrupt", data)?) }
+        data => E::Interrupt(data.into());
 });
+
+fn interrupt_data(field: &str, data: Bytes) -> Result<InterruptData, Malformed> {
+    let length = data.len();
+    InterruptData::new(data).ok_or_else(|| {
+        let most = INTERRUPT_DATA_MOST;
+        Malformed::new(field, format!("{length} bytes is not one to {most} of interrupt data"))
+    })
+}

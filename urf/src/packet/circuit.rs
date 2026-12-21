@@ -44,6 +44,7 @@ pub enum Received<P: Calls> {
     Lost(P::Lost),
     Dropped(P::Drops),
     Closed(Closed<P>),
+    Interrupt(P::Interrupt),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -54,7 +55,10 @@ pub enum Unsent {
     Closed,
 }
 
-type Asker<P> = oneshot::Sender<Result<<P as calls::Protocol>::Setting, OptionRefused>>;
+enum Asker<P: Calls> {
+    Option(oneshot::Sender<Result<P::Setting, OptionRefused>>),
+    Interrupt(oneshot::Sender<P::Interrupted>),
+}
 
 enum Packet<P: Calls> {
     Data(Bytes),
@@ -81,7 +85,7 @@ impl<P: Calls> From<Packet<P>> for AttachRequest<P> {
 
 enum Write<P: Calls> {
     Packet(Packet<P>),
-    Option(Control<P>, Asker<P>),
+    Control(Control<P>, Asker<P>),
     Disconnect(Option<P::Clear>),
 }
 
@@ -146,8 +150,18 @@ impl<P: Calls> Writer<P> {
         control: Control<P>,
     ) -> Result<Result<P::Setting, OptionRefused>, Unsent> {
         let (asker, answer) = oneshot::channel();
-        self.writes.send(Write::Option(control, asker)).await.map_err(|_| Unsent::Closed)?;
+        self.control(control, Asker::Option(asker)).await?;
         answer.await.map_err(|_| Unsent::Closed)
+    }
+
+    pub async fn interrupt(&self, data: P::Interrupt) -> Result<P::Interrupted, Unsent> {
+        let (asker, answer) = oneshot::channel();
+        self.control(Control::Interrupt(data), Asker::Interrupt(asker)).await?;
+        answer.await.map_err(|_| Unsent::Closed)
+    }
+
+    async fn control(&self, control: Control<P>, asker: Asker<P>) -> Result<(), Unsent> {
+        self.writes.send(Write::Control(control, asker)).await.map_err(|_| Unsent::Closed)
     }
 
     pub async fn disconnect(&self, clear: Option<P::Clear>) {
@@ -306,6 +320,7 @@ impl<P: Calls> Attachment<P> {
                         AttachEvent::Reset(why) => Received::Reset(why),
                         AttachEvent::Dropped(count) => Received::Dropped(count),
                         AttachEvent::Lost(why) => Received::Lost(why),
+                        AttachEvent::Interrupt(data) => Received::Interrupt(data),
                     };
                     if let Some(room) = room {
                         room.send(received);
@@ -318,7 +333,7 @@ impl<P: Calls> Attachment<P> {
     fn write(&mut self, write: Option<Write<P>>) -> AttachRequest<P> {
         match write {
             Some(Write::Packet(packet)) => packet.into(),
-            Some(Write::Option(control, asker)) => {
+            Some(Write::Control(control, asker)) => {
                 self.asked.push_back(asker);
                 AttachRequest::Control(control)
             }
@@ -349,13 +364,23 @@ impl<P: Calls> Attachment<P> {
     }
 
     fn answered(&mut self, response: Response<P>) {
-        let answer = match response {
-            Response::Option(setting) => Ok(setting),
-            Response::Refused(refused) => Err(refused),
-            Response::Disconnecting => return,
-        };
-        if let Some(asker) = self.asked.pop_front() {
-            let _ = asker.send(answer);
+        if matches!(response, Response::Disconnecting) {
+            return;
+        }
+        match (self.asked.pop_front(), response) {
+            (Some(Asker::Option(asker)), Response::Option(setting)) => {
+                drop(asker.send(Ok(setting)))
+            }
+            (Some(Asker::Option(asker)), Response::Refused(refused)) => {
+                drop(asker.send(Err(refused)));
+            }
+            (Some(Asker::Interrupt(asker)), Response::Interrupted(answer)) => {
+                drop(asker.send(answer));
+            }
+            (asker, response) => {
+                ::log::debug!("a response to nothing asked of its kind: {response:?}");
+                drop(asker);
+            }
         }
     }
 }

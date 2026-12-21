@@ -39,7 +39,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use protocol::netrom::routing::Via;
 use urf::codec::rose::facility::Failed;
-use urf::codec::rose::packet::Lci;
+use urf::codec::rose::packet::{InterruptData, Lci};
 use urf::types::station;
 use urf::wire::{Setting, ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
@@ -71,9 +71,37 @@ pub(crate) enum Request {
     Ax25(Tuning<ax25::Setting>),
     Netrom(Tuning<netrom::Setting>),
     Rose(Tuning<rose::Setting>),
+    Interrupt(Interrupting),
     /// Take the link down.
     Disconnect(Option<Clear>),
 }
+
+#[derive(Debug)]
+pub(crate) struct Interrupting {
+    pub(crate) data: InterruptData,
+    reply: oneshot::Sender<Result<(), rose::InterruptRefused>>,
+}
+
+impl Interrupting {
+    pub(crate) fn new(
+        data: InterruptData,
+    ) -> (Self, oneshot::Receiver<Result<(), rose::InterruptRefused>>) {
+        let (reply, replied) = oneshot::channel();
+        (Self { data, reply }, replied)
+    }
+
+    pub(crate) fn answer(self, answer: Result<(), rose::InterruptRefused>) {
+        let _ = self.reply.send(answer);
+    }
+}
+
+impl PartialEq for Interrupting {
+    fn eq(&self, other: &Self) -> bool {
+        self.data == other.data
+    }
+}
+
+impl Eq for Interrupting {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ask<S: Setting> {
@@ -149,6 +177,7 @@ pub(crate) enum Received {
         data: Bytes,
     },
     Qualified(Bytes),
+    Interrupt(InterruptData),
     /// The link started over under the session.  The session stays;
     /// whatever was in flight in either direction is gone, and
     /// nothing says which bytes those were.

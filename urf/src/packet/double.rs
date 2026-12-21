@@ -146,6 +146,9 @@ fn rose_asked(request: v1::rose::AttachRequest) -> Asked {
         Some(v1::rose::attach_request::Message::Control(v1::rose::Control {
             request: Some(v1::rose::control::Request::Disconnect(disconnect)),
         })) => Asked::Disconnect(disconnect.clear),
+        Some(v1::rose::attach_request::Message::Control(v1::rose::Control {
+            request: Some(v1::rose::control::Request::Interrupt(data)),
+        })) => Asked::Interrupt(data),
         _ => Asked::Other,
     }
 }
@@ -220,6 +223,21 @@ impl Carriage {
         }
     }
 
+    fn interrupt(&self, data: Bytes) {
+        if let Self::Rose(to) = self {
+            let _ = to.send(Ok(rose_event(v1::rose::attach_event::Event::Interrupt(data))));
+        }
+    }
+
+    fn interrupting(&self) {
+        if let Self::Rose(to) = self {
+            let interrupting =
+                v1::rose::control_response::Response::Interrupting(v1::rose::Interrupting {});
+            let response = v1::rose::ControlResponse { response: Some(interrupting) };
+            let _ = to.send(Ok(rose_event(v1::rose::attach_event::Event::Response(response))));
+        }
+    }
+
     fn ended_rose(&self, cause: v1::rose::closed::Cause) {
         if let Self::Rose(to) = self {
             let closed = v1::rose::Closed { cause: Some(cause) };
@@ -257,6 +275,7 @@ impl Carriage {
 enum Asked {
     Data(Bytes),
     Qualified(Bytes),
+    Interrupt(Bytes),
     Set(Setting),
     Disconnect(Option<v1::rose::Clear>),
     Other,
@@ -268,9 +287,19 @@ struct Line {
     stream: Option<Waiting>,
     written: Vec<Bytes>,
     qualified: Vec<Bytes>,
+    interrupts: Vec<Bytes>,
     options: Vec<Setting>,
     disconnects: usize,
     clears: Vec<Option<v1::rose::Clear>>,
+}
+
+impl Line {
+    fn interrupted(&mut self, data: Bytes) {
+        self.interrupts.push(data);
+        if let Some(to_client) = &self.to_client {
+            to_client.interrupting();
+        }
+    }
 }
 
 fn attach_event(event: v1::ax25::attach_event::Event) -> v1::ax25::AttachEvent {
@@ -331,6 +360,7 @@ impl Recorded {
             stream: Some(stream),
             written: Vec::new(),
             qualified: Vec::new(),
+            interrupts: Vec::new(),
             options: Vec::new(),
             disconnects: 0,
             clears: Vec::new(),
@@ -699,6 +729,10 @@ impl Recorder {
         self.recorded().lines.get(circuit).map(|line| line.qualified.clone()).unwrap_or_default()
     }
 
+    pub fn interrupts(&self, circuit: usize) -> Vec<Bytes> {
+        self.recorded().lines.get(circuit).map(|line| line.interrupts.clone()).unwrap_or_default()
+    }
+
     pub fn clears(&self, circuit: usize) -> Vec<Option<v1::rose::Clear>> {
         self.recorded().lines.get(circuit).map(|line| line.clears.clone()).unwrap_or_default()
     }
@@ -743,6 +777,15 @@ impl Recorder {
             recorded.lines.get(circuit).and_then(|line| line.to_client.as_ref())
         {
             to_client.qualified(data);
+        }
+    }
+
+    pub fn interrupts_on(&self, circuit: usize, data: Bytes) {
+        let recorded = self.recorded();
+        if let Some(to_client) =
+            recorded.lines.get(circuit).and_then(|line| line.to_client.as_ref())
+        {
+            to_client.interrupt(data);
         }
     }
 
@@ -924,6 +967,7 @@ impl Recorder {
         match asked {
             Asked::Data(data) => line.written.push(data),
             Asked::Qualified(data) => line.qualified.push(data),
+            Asked::Interrupt(data) => line.interrupted(data),
             Asked::Set(option) => {
                 line.options.push(option);
                 if let Some(to_client) = &line.to_client {

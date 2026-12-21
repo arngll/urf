@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use protocol::ax25::segment::SegmentSession;
+use urf::codec::rose::packet::InterruptData;
 use urf::types::station;
 use urf::wire::calls::{Ax25, Cause, Netrom, Never, Protocol, Rose};
 use urf::wire::link::Link;
@@ -90,6 +91,16 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
     fn qualified(data: Self::Qualified) -> Bytes;
 
     fn qualify(_data: Bytes) -> Option<Self::Qualified> {
+        None
+    }
+
+    fn interrupt(data: Self::Interrupt) -> InterruptData;
+
+    fn interruption(_data: InterruptData) -> Option<Self::Interrupt> {
+        None
+    }
+
+    fn interrupted(_answer: Result<(), rose::InterruptRefused>) -> Option<Self::Interrupted> {
         None
     }
 
@@ -342,6 +353,10 @@ impl Rings for Ax25 {
         match data {}
     }
 
+    fn interrupt(data: Never) -> InterruptData {
+        match data {}
+    }
+
     fn reset(why: session::Reset) -> Option<ax25::Restarted> {
         match why {
             session::Reset::Remote => Some(ax25::Restarted::Remote),
@@ -476,6 +491,10 @@ impl Rings for Netrom {
         match data {}
     }
 
+    fn interrupt(data: Never) -> InterruptData {
+        match data {}
+    }
+
     fn reset(_why: session::Reset) -> Option<Never> {
         None
     }
@@ -559,6 +578,20 @@ impl Rings for Rose {
 
     fn qualify(data: Bytes) -> Option<Bytes> {
         Some(data)
+    }
+
+    fn interrupt(data: InterruptData) -> InterruptData {
+        data
+    }
+
+    fn interruption(data: InterruptData) -> Option<InterruptData> {
+        Some(data)
+    }
+
+    fn interrupted(
+        answer: Result<(), rose::InterruptRefused>,
+    ) -> Option<Result<(), rose::InterruptRefused>> {
+        Some(answer)
     }
 
     fn reset(why: session::Reset) -> Option<rose::Cause> {

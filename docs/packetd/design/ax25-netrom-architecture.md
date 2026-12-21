@@ -2389,6 +2389,10 @@ Byte 2: Packet type identifier
   - `Rnr { nr }` — receiver not ready
   - `Rej { nr }` — send again from N(R)
   - `Diagnostic { code }` — on LCI 0
+  - `Interrupt { data }` — X.25's interrupt, its one to thirty-two
+    octets of user data held by `InterruptData`, which cannot be made
+    with fewer or more
+  - `InterruptConfirmation`
 
 ROSE uses modulo-8 sequencing (same as AX.25 mod-8).  N(S) and N(R)
 are embedded in the packet type byte for Data frames, and N(R) is
@@ -2464,6 +2468,23 @@ packetd follows Linux.  This is X.25's limit, not a fault to fix here;
 told of every reset, whichever end began it, with the cause and
 diagnostic of the RESET REQUEST: those the far end gave, or DTE
 originated for one of ours.  Two that cross are one reset.
+An INTERRUPT that arrives in Data Transfer is confirmed at once and
+its data handed to the session (`Indication::Interrupt`).  The
+session's own interrupt (`interrupt`) goes as an INTERRUPT whether or
+not the window is full or the far end busy, since X.25 keeps the
+interrupt out of the flow control of data (4.3.7), and while one is
+unconfirmed the session's next waits for the confirmation.  An
+INTERRUPT CONFIRMATION that confirms nothing sent resets the call,
+local procedure error and diagnostic 43 (table C.4, item e).  A reset
+either way discards the interrupt out and those waiting, and Awaiting
+Reset Confirmation discards both packet types, as a DCE in X.25's
+state d3 does.  X.25's annex D gives the interrupt no timer, and the
+call runs none.  The session's interrupt is refused
+(`InterruptRefused`), and nothing sent, outside Data Transfer, and on
+a call routed through a neighbor with the `nointerrupts` option
+(`Params::no_interrupts`, set by `Rose::params_through`); an INTERRUPT
+that arrives on such a call is confirmed and handed over as on any
+other.
 REJ, which Linux does not send, is taken as RR plus a resend, and a
 far end that rejects as many times in a row as the modulus has
 numbers with nothing acknowledged since is not following the
@@ -2621,7 +2642,9 @@ between the same two stations are not taken for one looping back.
 A packet on a paired key is not a call of ours:
 it is re-encoded with the other side's channel and handed to that
 neighbor's restart machine, so it waits as any packet does until the
-link is restarted.  A CLEAR CONFIRMATION crossing ends the pairing;
+link is restarted.  INTERRUPT and INTERRUPT CONFIRMATION cross so,
+whatever options either neighbor has, and are left to the stations
+at the ends.  A CLEAR CONFIRMATION crossing ends the pairing;
 a CALL REQUEST on a paired channel that is the very call switched
 there is a loop, refused not obtainable with the pairing kept, as
 Linux checks `rose_same_call` first, so that a later copy is caught

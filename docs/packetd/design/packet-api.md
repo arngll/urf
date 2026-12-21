@@ -767,7 +767,9 @@ the X.25 Q bit set.  The events are `Reset`, when the link or call has
 been reset and carries on; `Loss`, when data has been lost; `Dropped`,
 on an AX.25 circuit that names a PID an endpoint lists, saying how
 many packets were dropped for want of room since the last it read;
-and `Closed`, which is always the last thing the stream carries.
+`Interrupt`, on a ROSE circuit, the data of an X.25 interrupt from the
+far end; and `Closed`, which is always the last thing the stream
+carries.
 
 A circuit is attached once, and lasts as long as the stream.  When the
 client ends the stream before the circuit has closed, or loses the
@@ -1361,7 +1363,17 @@ local procedure error and diagnostic 39, as X.25 resets one longer than
 its packet size, and is not delivered, unless the call is routed through
 a neighbor with the `long-data-packets` option, on which a DATA packet
 of any length is delivered.  A run of DATA packets marked M is delivered
-as the one packet they make.  Where the link to the neighbor cannot carry
+as the one packet they make.  A client sends an X.25 interrupt, one to
+thirty-two octets, with the `interrupt` control.  The provider sends it
+outside the flow control of the circuit's data and answers
+`Interrupting`, holding the client's next interrupt until the far end
+has confirmed the last; or it refuses it with `InterruptRefused`, whose
+reason is `NOT_READY` while the call is not yet accepted or is being
+reset or cleared, and `NO_INTERRUPTS` on a circuit routed through a
+neighbor with the `nointerrupts` option.  An interrupt from the far end
+is confirmed by the provider and read as an `Interrupt` event, at or
+before the place among the data where the far end sent it.  A reset
+discards every interrupt not yet sent or not yet confirmed.  Where the link to the neighbor cannot carry
 a DATA packet as long as paclen, the paclen in force is the longest it
 can carry, and a circuit set up with a longer one reports that as its
 largest packet.

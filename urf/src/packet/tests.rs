@@ -922,7 +922,8 @@ mod rose_calls {
         let client = client(double).await;
         let endpoint = bound(&recorder, &client).await;
         let mut circuit = endpoint.dial(dial()).await.unwrap().connected().await.unwrap();
-        let interrupting = circuit.writer().interrupt(interrupt_data(b"i"));
+        let writer = circuit.writer();
+        let interrupting = writer.interrupt(interrupt_data(b"i"));
         let interrupted = tokio::time::timeout(WAIT, interrupting).await.unwrap();
         assert_eq!(interrupted.unwrap(), Ok(()));
         assert_eq!(recorder.interrupts(0), vec![Bytes::from_static(b"i")]);

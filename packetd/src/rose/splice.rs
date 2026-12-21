@@ -56,6 +56,7 @@ impl End {
             Received::Data { data, .. } | Received::Qualified(data) => self.held = Some(data),
             Received::Connected(_) => self.up = true,
             Received::Progress(_)
+            | Received::Interrupt(_)
             | Received::Reset(_)
             | Received::Lost(_)
             | Received::Dropped { .. } => {}

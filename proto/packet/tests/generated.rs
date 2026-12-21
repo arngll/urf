@@ -36,7 +36,7 @@ const PROTOCOLS: [Protocol; 4] = [
         failure: "Cleared",
         ending: "Cleared",
         source: "Station",
-        parts: &["calls", "clear", "qualified", "reset"],
+        parts: &["calls", "clear", "qualified", "reset", "interrupt"],
     },
     Protocol {
         name: "arngll",

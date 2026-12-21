@@ -10,10 +10,11 @@ use packet_api::v1::ErrorReason;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::{Stream, StreamExt};
 use tonic::Status;
+use urf::codec::rose::packet::InterruptData;
 use urf::wire::calls::{
     Attach, AttachEvent, AttachRequest, Cause, CircuitStatus, Control, Figures, Response, Unfit,
 };
-use urf::wire::{Found, Local, Malformed, OptionRefused, Setting, State, status};
+use urf::wire::{Found, Local, Malformed, OptionRefused, Setting, State, rose, status};
 
 use super::calls::Table;
 use super::outbox::WAITING;
@@ -119,6 +120,31 @@ enum Ending {
 
 type Answer<P> = oneshot::Receiver<Option<<P as urf::wire::calls::Protocol>::Setting>>;
 
+enum Asked<P: Rings> {
+    Option(Answer<P>),
+    Interrupt(oneshot::Receiver<Result<(), rose::InterruptRefused>>),
+}
+
+impl<P: Rings> Asked<P> {
+    async fn answer(&mut self) -> Option<Response<P>> {
+        match self {
+            Self::Option(answer) => answer.await.ok().map(answered),
+            Self::Interrupt(answer) => {
+                answer.await.ok().and_then(P::interrupted).map(Response::Interrupted)
+            }
+        }
+    }
+
+    fn given_up(&self) -> Option<Response<P>> {
+        match self {
+            Self::Option(_) => Some(answered(None)),
+            Self::Interrupt(_) => {
+                P::interrupted(Err(rose::InterruptRefused::NotReady)).map(Response::Interrupted)
+            }
+        }
+    }
+}
+
 struct Open<P: Rings> {
     events: mpsc::Sender<Said<P>>,
     saying: VecDeque<Said<P>>,
@@ -183,12 +209,12 @@ enum Out<P: Rings> {
 struct Input<P: Rings> {
     written: Option<Written<P>>,
     queue: VecDeque<Request>,
-    asked: Option<Answer<P>>,
+    asked: Option<Asked<P>>,
 }
 
 enum In<P: Rings> {
     Read(Option<Result<AttachRequest<P>, Unreadable>>),
-    Answered(Option<Option<P::Setting>>),
+    Answered(Option<Response<P>>),
     Room(Room),
 }
 
@@ -219,7 +245,7 @@ impl<P: Rings> Input<P> {
                     return In::Room(room);
                 }
             }
-            Self { asked: Some(asked), .. } => return In::Answered(asked.await.ok()),
+            Self { asked: Some(asked), .. } => return In::Answered(asked.answer().await),
             Self { written: Some(written), .. } if answerable => {
                 return In::Read(written.next().await);
             }
@@ -406,8 +432,8 @@ impl<P: Rings> Task<P> {
         }
         if self.ending != Some(Ending::Aborted) {
             self.ending = Some(Ending::Aborted);
-            if self.input.asked.is_some() {
-                self.respond(answered(None));
+            if let Some(response) = self.input.asked.as_ref().and_then(Asked::given_up) {
+                self.respond(response);
             }
             self.input = Input::none();
             self.writer.abort(clear);
@@ -477,14 +503,15 @@ impl<P: Rings> Task<P> {
                 Some(AttachEvent::Data(data))
             }
             Received::Qualified(data) => self.qualified(data),
-            Received::Reset(why) => P::reset(why).map(AttachEvent::Reset),
-            Received::Lost(why) => Some(AttachEvent::Lost(P::lost(why))),
-            Received::Dropped { count } => P::dropped(count).map(AttachEvent::Dropped),
             Received::Closed(why) => {
                 self.over = true;
                 Some(AttachEvent::Closed(self.ended(why)))
             }
             Received::Connected(_) | Received::Progress(_) => None,
+            told @ (Received::Interrupt(_)
+            | Received::Reset(_)
+            | Received::Lost(_)
+            | Received::Dropped { .. }) => told_as_event(told),
         }
     }
 
@@ -513,8 +540,8 @@ impl<P: Rings> Task<P> {
             In::Read(Some(Err(why))) => self.unreadable(why),
             In::Answered(answer) => {
                 self.input.asked = None;
-                if let Some(value) = answer {
-                    self.respond(answered(value));
+                if let Some(response) = answer {
+                    self.respond(response);
                 }
             }
             In::Room(room) => self.input.send(room),
@@ -553,7 +580,14 @@ impl<P: Rings> Task<P> {
             }
             AttachRequest::Control(Control::Set(setting)) => self.tune(Ask::Set(setting)),
             AttachRequest::Control(Control::Get(name)) => self.tune(Ask::Get(name)),
+            AttachRequest::Control(Control::Interrupt(data)) => self.interrupt(P::interrupt(data)),
         }
+    }
+
+    fn interrupt(&mut self, data: InterruptData) {
+        let (interrupting, replied) = session::Interrupting::new(data);
+        self.input.queue.push_back(Request::Interrupt(interrupting));
+        self.input.asked = Some(Asked::Interrupt(replied));
     }
 
     fn write(&mut self, length: usize, request: Request) {
@@ -580,7 +614,21 @@ impl<P: Rings> Task<P> {
         }
         let (tuning, replied) = session::Tuning::new(ask);
         self.input.queue.push_back(P::Setting::request(tuning));
-        self.input.asked = Some(replied);
+        self.input.asked = Some(Asked::Option(replied));
+    }
+}
+
+fn told_as_event<P: Rings>(told: Received) -> Option<AttachEvent<P>> {
+    match told {
+        Received::Interrupt(data) => P::interruption(data).map(AttachEvent::Interrupt),
+        Received::Reset(why) => P::reset(why).map(AttachEvent::Reset),
+        Received::Lost(why) => Some(AttachEvent::Lost(P::lost(why))),
+        Received::Dropped { count } => P::dropped(count).map(AttachEvent::Dropped),
+        Received::Progress(_)
+        | Received::Connected(_)
+        | Received::Data { .. }
+        | Received::Qualified(_)
+        | Received::Closed(_) => None,
     }
 }
 

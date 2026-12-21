@@ -942,7 +942,8 @@ impl LinkThread {
             session::Request::Ax25(tuning) => self.tune(tuning),
             session::Request::Qualified(_)
             | session::Request::Netrom(_)
-            | session::Request::Rose(_) => debug!(
+            | session::Request::Rose(_)
+            | session::Request::Interrupt(_) => debug!(
                 port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 ?request, "not AX.25's; dropped"
             ),

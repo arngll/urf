@@ -642,7 +642,12 @@ impl served::Thread for Router {
             Picked::Session(id, Ok(Request::Netrom(tuning))) => self.tune(id, tuning),
             Picked::Session(
                 id,
-                Ok(request @ (Request::Qualified(_) | Request::Ax25(_) | Request::Rose(_))),
+                Ok(
+                    request @ (Request::Qualified(_)
+                    | Request::Ax25(_)
+                    | Request::Rose(_)
+                    | Request::Interrupt(_)),
+                ),
             ) => {
                 debug!(circuit = %id, ?request, "not NET/ROM's; dropped");
             }

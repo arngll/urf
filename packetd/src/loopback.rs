@@ -222,6 +222,9 @@ fn ring<S>(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision<S>>
             recv(requests) -> asked => match asked.map(Request::from) {
                 Ok(Request::Data { pid, data }) => written.push(Received::Data { pid, data }),
                 Ok(Request::Qualified(data)) => written.push(Received::Qualified(data)),
+                Ok(Request::Interrupt(interrupting)) => {
+                    interrupting.answer(Err(urf::wire::rose::InterruptRefused::NotReady));
+                }
                 Ok(Request::Ax25(_) | Request::Netrom(_) | Request::Rose(_)) => {}
                 Ok(Request::Disconnect(clear)) => return Rung::GivenUp(clear),
                 Err(crossbeam_channel::RecvError) => return Rung::GivenUp(None),
@@ -277,6 +280,23 @@ impl End {
         self.unread.push_back(received);
         self.used = Instant::now();
         self.figures.frames.heard = Some(self.used);
+    }
+
+    fn passes(&mut self, to: &mut Self, request: Request) -> Option<Closed> {
+        match request {
+            Request::Data { pid, data } => self.writes(to, Received::Data { pid, data }),
+            Request::Qualified(data) => self.writes(to, Received::Qualified(data)),
+            Request::Interrupt(interrupting) => {
+                let data = interrupting.data.clone();
+                interrupting.answer(Ok(()));
+                to.take(Received::Interrupt(data));
+            }
+            Request::Ax25(tuning) => self.tune(tuning),
+            Request::Netrom(tuning) => self.tune(tuning),
+            Request::Rose(tuning) => self.tune(tuning),
+            Request::Disconnect(clear) => return Some(told(clear)),
+        }
+        None
     }
 
     fn writes(&mut self, to: &mut Self, received: Received) {
@@ -382,17 +402,11 @@ fn carry(
     from: &mut End,
     to: &mut End,
 ) -> Option<Closed> {
-    match asked.map(Request::from) {
-        Ok(Request::Data { pid, data }) => from.writes(to, Received::Data { pid, data }),
-        Ok(Request::Qualified(data)) => from.writes(to, Received::Qualified(data)),
-        Ok(Request::Ax25(tuning)) => from.tune(tuning),
-        Ok(Request::Netrom(tuning)) => from.tune(tuning),
-        Ok(Request::Rose(tuning)) => from.tune(tuning),
-        Ok(Request::Disconnect(clear)) => return Some(told(clear)),
+    match asked {
+        Ok(asked) => from.passes(to, Request::from(asked)),
         // The session dropped its end without saying goodbye.
-        Err(crossbeam_channel::RecvError) => return Some(Closed::Normal),
+        Err(crossbeam_channel::RecvError) => Some(Closed::Normal),
     }
-    None
 }
 
 #[cfg(test)]

@@ -34,7 +34,7 @@ use bytes::Bytes;
 
 use crate::seq::Unacknowledged;
 use urf::codec::rose::facility::{Facilities, Failed};
-use urf::codec::rose::packet::{Cause, Lci, Packet, PacketBody};
+use urf::codec::rose::packet::{Cause, InterruptData, Lci, Packet, PacketBody};
 use urf_protocol::seq::{Mod8, Seq};
 
 /// Modulo-8 sequence numbers.
@@ -61,11 +61,14 @@ pub struct Params {
     pub paclen: NonZeroUsize,
     pub long_data_packets: bool,
     pub message_per_packet: bool,
+    pub no_interrupts: bool,
 }
 
 const PACLEN: NonZeroUsize = NonZeroUsize::new(253).unwrap();
 
 const PACKET_TOO_LONG: u8 = 39;
+
+const UNAUTHORIZED_INTERRUPT_CONFIRMATION: u8 = 43;
 
 /// How many frames a call may have unacknowledged at once: one to
 /// seven, the modulus leaving no room for an eighth.
@@ -83,6 +86,7 @@ impl Default for Params {
             paclen: PACLEN,
             long_data_packets: false,
             message_per_packet: false,
+            no_interrupts: false,
         }
     }
 }
@@ -211,8 +215,21 @@ pub enum Indication {
         cause: Cause,
         diagnostic: u8,
     },
+    Interrupt(InterruptData),
     /// The call is gone.
     Closed(Closed),
+}
+
+#[derive(Debug)]
+enum Interrupts {
+    NoneOut,
+    Out { waiting: VecDeque<InterruptData> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InterruptRefused {
+    NoInterrupts,
+    NotReady,
 }
 
 /// What a transition produces.
@@ -259,6 +276,7 @@ pub struct Call {
     rejects: u8,
     /// Data the window has not yet taken.
     outbox: VecDeque<Piece>,
+    interrupts: Interrupts,
     again: usize,
     sent_again: u64,
     /// The session has said goodbye and the CLEAR REQUEST is waiting
@@ -347,6 +365,7 @@ impl Call {
             own_busy: false,
             taken_while_busy: 0,
             outbox: VecDeque::new(),
+            interrupts: Interrupts::NoneOut,
             again: 0,
             sent_again: 0,
             goodbye: None,
@@ -496,6 +515,31 @@ impl Call {
         out
     }
 
+    pub fn interrupt(&mut self, data: InterruptData) -> Result<Effects, InterruptRefused> {
+        if self.params.no_interrupts {
+            return Err(InterruptRefused::NoInterrupts);
+        }
+        if self.state != State::DataTransfer {
+            return Err(InterruptRefused::NotReady);
+        }
+        let mut out = Effects::default();
+        match &mut self.interrupts {
+            Interrupts::NoneOut => self.send_interrupt(data, VecDeque::new(), &mut out),
+            Interrupts::Out { waiting } => waiting.push_back(data),
+        }
+        Ok(out)
+    }
+
+    fn send_interrupt(
+        &mut self,
+        data: InterruptData,
+        waiting: VecDeque<InterruptData>,
+        out: &mut Effects,
+    ) {
+        self.interrupts = Interrupts::Out { waiting };
+        out.transmit.push(self.packet(PacketBody::Interrupt { data }));
+    }
+
     /// Whether the session has room: none, and the far end is told
     /// RNR; room again, and it is told RR.
     pub fn room(&mut self, has_room: bool) -> Effects {
@@ -617,7 +661,26 @@ impl Call {
             PacketBody::Data { ns, nr, q, more, data } => {
                 self.on_data(*ns, *nr, *q, *more, data, out);
             }
+            PacketBody::Interrupt { data } => {
+                out.transmit.push(self.packet(PacketBody::InterruptConfirmation));
+                out.timers.idle = self.idle_start();
+                out.tell(Indication::Interrupt(data.clone()));
+            }
+            PacketBody::InterruptConfirmation => self.on_interrupt_confirmation(out),
             _ => {}
+        }
+    }
+
+    fn on_interrupt_confirmation(&mut self, out: &mut Effects) {
+        match std::mem::replace(&mut self.interrupts, Interrupts::NoneOut) {
+            Interrupts::NoneOut => {
+                self.reset_for(Cause::LocalProcedure, UNAUTHORIZED_INTERRUPT_CONFIRMATION, out);
+            }
+            Interrupts::Out { mut waiting } => {
+                if let Some(next) = waiting.pop_front() {
+                    self.send_interrupt(next, waiting, out);
+                }
+            }
         }
     }
 
@@ -841,6 +904,7 @@ impl Call {
     }
 
     fn zero(&mut self) {
+        self.interrupts = Interrupts::NoneOut;
         self.rejects = 0;
         self.window.restart();
         self.vr = Seq::zero(Mod8);

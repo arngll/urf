@@ -96,24 +96,6 @@ fn connect_ack(circuit: &str, tx: u8, rx: u8, info: &[u8]) -> String {
     }
 }
 
-fn kind(body: &PacketBody) -> &'static str {
-    match body {
-        PacketBody::CallRequest { .. } => "call request",
-        PacketBody::CallAccepted => "call accepted",
-        PacketBody::ClearRequest { .. } => "clear request",
-        PacketBody::ClearConfirmation => "clear confirmation",
-        PacketBody::ResetRequest { .. } => "reset request",
-        PacketBody::ResetConfirmation => "reset confirmation",
-        PacketBody::RestartRequest { .. } => "restart request",
-        PacketBody::RestartConfirmation => "restart confirmation",
-        PacketBody::Data { .. } => "data",
-        PacketBody::Rr { .. } => "RR",
-        PacketBody::Rnr { .. } => "RNR",
-        PacketBody::Rej { .. } => "REJ",
-        PacketBody::Diagnostic { .. } => "diagnostic",
-    }
-}
-
 fn parties(src: Address, dest: Address, facilities: &[u8]) -> String {
     let party = |party: &Party| format!("{} {}", party.address, party.call);
     match Facilities::parse(facilities) {
@@ -125,22 +107,22 @@ fn parties(src: Address, dest: Address, facilities: &[u8]) -> String {
 }
 
 fn rose(packet: &Packet) -> String {
-    let mut said = format!("ROSE lci {} {}", packet.lci, kind(&packet.body));
-    match &packet.body {
-        PacketBody::CallRequest { dest, src, facilities } => {
-            said.push_str(&parties(*src, *dest, facilities));
-        }
+    let kind: &'static str = (&packet.body).into();
+    format!("ROSE lci {} {kind}{}", packet.lci, details(&packet.body))
+}
+
+fn details(body: &PacketBody) -> String {
+    match body {
+        PacketBody::CallRequest { dest, src, facilities } => parties(*src, *dest, facilities),
         PacketBody::ClearRequest { cause, diagnostic, .. }
         | PacketBody::ResetRequest { cause, diagnostic }
         | PacketBody::RestartRequest { cause, diagnostic } => {
-            let _ = write!(said, " cause {} diagnostic {diagnostic}", u8::from(*cause));
+            format!(" cause {} diagnostic {diagnostic}", u8::from(*cause))
         }
-        PacketBody::Data { data, .. } if !data.is_empty() => {
-            let _ = write!(said, " len {}", data.len());
-        }
-        _ => {}
+        PacketBody::Data { data, .. } if !data.is_empty() => format!(" len {}", data.len()),
+        PacketBody::Interrupt { data } => format!(" len {}", data.as_bytes().len()),
+        _ => String::new(),
     }
-    said
 }
 
 fn ip(header: &ip::Header) -> String {

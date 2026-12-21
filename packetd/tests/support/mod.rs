@@ -276,6 +276,7 @@ impl<P: Spoken> Taken<P> {
                 Received::Packet(data) => return Some(data),
                 Received::Closed(_) => return None,
                 Received::Qualified(_)
+                | Received::Interrupt(_)
                 | Received::Reset(_)
                 | Received::Lost(_)
                 | Received::Dropped(_) => {}
