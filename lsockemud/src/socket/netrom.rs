@@ -169,7 +169,7 @@ impl socket::Seqpacket for Seqpacket {
         decided.unwrap_or_else(refuse)
     }
 
-    fn names(host: &socket::Host) -> &names::Handle<Netrom> {
+    fn names_handle(host: &socket::Host) -> &names::Handle<Netrom> {
         &host.netrom
     }
 

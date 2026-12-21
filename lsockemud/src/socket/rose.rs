@@ -184,7 +184,7 @@ impl socket::Seqpacket for Seqpacket {
         decided.unwrap_or_else(refuse)
     }
 
-    fn names(host: &socket::Host) -> &names::Handle<Rose> {
+    fn names_handle(host: &socket::Host) -> &names::Handle<Rose> {
         &host.rose
     }
 

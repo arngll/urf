@@ -105,7 +105,7 @@ pub(crate) trait Seqpacket: Sized {
         privilege: Privilege,
         interfaces: &Interfaces,
     ) -> Decision<Self>;
-    fn names(host: &Host) -> &names::Handle<Self::Protocol>;
+    fn names_handle(host: &Host) -> &names::Handle<Self::Protocol>;
     fn name(hold: &Self::Hold) -> <Self::Protocol as names::Protocol>::Key;
     fn bound(&mut self, hold: Self::Hold) -> Reply;
     fn connected(&mut self) -> ConnectOutcome;

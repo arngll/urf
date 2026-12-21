@@ -105,7 +105,7 @@ where
     socket::Accepted: From<Accepted<S>>,
 {
     pub(crate) fn new(cookie: Cookie, state: S, end: End, host: Host, table: Table) -> Self {
-        let names = S::names(&host).clone();
+        let names = S::names_handle(&host).clone();
         Self { cookie, state, names, host, end, lease: None, phase: Phase::Idle, table }
     }
 
@@ -116,7 +116,7 @@ where
         host: Host,
         table: Table,
     ) -> Self {
-        let names = S::names(&host).clone();
+        let names = S::names_handle(&host).clone();
         let Accepted { state, call, lease } = accepted;
         let phase = match call {
             Call::Answered(circuit) => Phase::Connected(Carried::new(cookie, circuit)),
@@ -173,7 +173,7 @@ where
                 let _ = reply.send(ControlReply::Answered(Reply::done(Vec::new())));
                 let phase = std::mem::replace(&mut self.phase, Phase::Finished);
                 phase.close(self.state.clear()).await;
-                self.clear_link();
+                self.enter_cleared();
             }
         }
     }
@@ -236,10 +236,10 @@ where
     fn ended(&mut self, closed: &Closed<S::Protocol>) {
         tracing::debug!("socket {}: the circuit ended: {closed}", self.cookie);
         self.state.ended(closed, (self.host.clock)());
-        self.clear_link();
+        self.enter_cleared();
     }
 
-    fn clear_link(&mut self) {
+    fn enter_cleared(&mut self) {
         if let Err(why) = self.end.stop_reading() {
             tracing::warn!(
                 "socket {}: shutting down reading of the program's end: {why}",
