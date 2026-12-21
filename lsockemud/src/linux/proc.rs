@@ -11,7 +11,7 @@ use urf::wire::rose::Route;
 use urf::wire::station::{Neighbor, NeighborStatus};
 
 use crate::config::User;
-use crate::linux::ax25::Info;
+use crate::linux::ax25::{Iamdigi, Info};
 use crate::linux::netrom::CircuitState;
 use crate::linux::rose::{self, Sockaddr};
 
@@ -88,6 +88,8 @@ pub(crate) struct Ax25Socket<'a> {
     pub(crate) source: station::Id,
     pub(crate) destination: Option<station::Id>,
     pub(crate) via: &'a [station::Id],
+    pub(crate) repeated: usize,
+    pub(crate) iamdigi: Iamdigi,
     pub(crate) info: Info,
     pub(crate) round_trip: u32,
 }
@@ -207,13 +209,15 @@ impl Ax25Socket<'_> {
     pub(crate) fn line(&self) -> String {
         let Info { n2, t1, t2, t3, idle, data_link, snd_q, paclen, window } = self.info;
         let device = self.device.unwrap_or(NO_DEVICE);
-        let mut text = format!("{:016x} {device} {} ", self.magic, call(self.source));
+        let source = call(self.source);
+        let digipeating = starred(self.iamdigi == Iamdigi::On);
+        let mut text = format!("{:016x} {device} {source}{digipeating} ", self.magic);
         match self.destination {
             Some(destination) => text.push_str(&call(destination)),
             None => text.push_str(NO_DESTINATION),
         }
-        for hop in self.via {
-            let _ = write!(text, ",{}", call(*hop));
+        for (at, hop) in self.via.iter().enumerate() {
+            let _ = write!(text, ",{}{}", call(*hop), starred(at < self.repeated));
         }
         let state = data_link as u8;
         let rtt = self.round_trip;
@@ -501,6 +505,10 @@ fn rose_nodes(routes: &[Route]) -> Vec<RoseNode<'_>> {
 
 fn through(one: &Route, other: &Route) -> bool {
     one.port == other.port && one.neighbor == other.neighbor
+}
+
+fn starred(marked: bool) -> &'static str {
+    if marked { "*" } else { "" }
 }
 
 fn call(id: station::Id) -> String {

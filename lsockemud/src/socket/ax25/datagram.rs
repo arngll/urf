@@ -228,7 +228,7 @@ impl Datagram {
 
     fn getpeername(&self) -> Result<Vec<u8>, Errno> {
         let peer = self.peer().ok_or(Errno::NOTCONN)?;
-        Ok(Sockaddr::peer(peer.destination, &peer.via).write().to_vec())
+        Ok(peer.sockaddr().write().to_vec())
     }
 
     fn getsockopt(&self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
@@ -256,7 +256,7 @@ impl Receiving {
 }
 
 fn unconnected(port: &Port, source: station::Id, peer: Peer, pid: u8, info: Bytes) -> Unconnected {
-    let Peer { destination, via } = peer;
+    let Peer { destination, via, repeated: _ } = peer;
     let port = port.name.clone();
     if let Ok(pid) = ClientPid::try_from(pid) {
         Unconnected::Packet(Send { port, source, destination, via, pid, info, mode: None })

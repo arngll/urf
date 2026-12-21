@@ -549,8 +549,8 @@ sorts frames by PID itself.
 | The program | lsockemud |
 |---|---|
 | `bind` to an address, with a port's address in the first digipeater slot, or to a port's own address | Applies the user's association, finds the interface as the kernel did (`EADDRNOTAVAIL` when there is none), and binds the name on that port, or on every port when the slot holds the null address |
-| `connect` to an address and digipeaters | Places a call from the endpoint by that path on the socket's port, with the options set so far; the circuit's PID is the socket's protocol |
-| `listen`, `accept` | Listens on the endpoint; answers each call as it rings |
+| `connect` to an address and digipeaters | Places a call from the endpoint by that path on the socket's port, with the options set so far; the circuit's PID is the socket's protocol.  With `AX25_IAMDIGI` set and a digipeater marked as repeated, the call goes through a digipeater endpoint instead, as described below |
+| `listen`, `accept` | Listens on the endpoint; answers each call as it rings.  With `AX25_IAMDIGI` set, listens on the address as a digipeater instead, as described below |
 | `write`, `read` | One packet each; with `AX25_PIDINCL` the first octet of each is the PID |
 | `connect` on a datagram or raw socket | Takes the address and its digipeaters as the socket's peer at once, placing no call |
 | `sendto` on a datagram or raw socket, or `write` on a connected one | Sends one unconnected packet from the bound address on the socket's port to the address through its digipeaters, under the socket's protocol or, with `AX25_PIDINCL`, the first octet written; under a PID that packetd keeps for its own protocols, a raw UI frame |
@@ -559,6 +559,7 @@ sorts frames by PID itself.
 | `sendto` on a sequenced-packet socket | Sends a packet on the circuit as a `write` does when the address is the peer's callsign, whatever digipeaters it names; another address is `EISCONN` |
 | `AX25_WINDOW`, `AX25_T1`, `AX25_T2`, `AX25_T3`, `AX25_N2`, `AX25_IDLE`, `AX25_PACLEN`, `AX25_EXTSEQ` | The circuit's window, timers, retries, idle timeout, paclen and version, in the kernel's units, given with the call or the answer and changed on a live circuit where packetd allows it |
 | `SO_BINDTODEVICE` | The socket's port, by its interface's name |
+| `AX25_IAMDIGI` | Kept on a socket of any type, set and read back at any time; 0 or 1, as the kernel kept it |
 | `SIOCAX25GETINFO`, in the kernel's present form and its older, shorter one | T1, T2, T3, the idle timeout and N2 as the socket's options read; the window and paclen as the options read before a call connects, and once connected the window and paclen in effect and what waits unsent, from `CircuitStat`; the state as the kernel numbered it: 0 not connected, 1 connecting, 3 connected |
 | `SIOCAX25GETUID` | The user id associated with the address the `sockaddr_ax25` names, callsign and SSID, as the call's result, or `ENOENT` when none is, on a socket of any type and in any state |
 | `SIOCAX25ADDUID`, `SIOCAX25DELUID`, `SIOCAX25NOUID` | `EPERM`: the associations and the policy for users without one are the configuration's |
@@ -612,6 +613,46 @@ lasts.  A call that arrives on a port that is no interface of
 lsockemud's, which only a socket bound on every port hears, is refused,
 since the socket made for it would have no interface to name in
 `getsockname`.
+
+`AX25_IAMDIGI` is how a program stood in the path of other stations'
+calls, as a ROSE switch's user access does, and packet.v1's digipeater
+endpoint is the same thing.  A socket that listens with the option set
+holds the address it is bound to as a digipeater, on its port or on
+every port, in place of the station name it held from `bind`, and
+listens there.  The kernel gave a listener with the option the calls
+whose next digipeater not yet repeated was its address, and a listener
+without it the calls whose path was complete; packetd rings the two
+names the same way, so a socket of each kind may listen at one address
+and each takes only its own calls.  The name is chosen when the socket
+begins to listen.  The socket made for such a call is bound to the
+station called, which is not the listener's address, and connected to
+the caller by the path back: the digipeaters that followed the
+listener's address in the request, nearest first, then the listener's
+address, then the path back to the caller, with the first two marked as
+having repeated, as the kernel's `ax25_digi_invert` marked them.  It
+keeps the option, as the kernel copied it, and shares the listener's
+name.
+
+A `connect` with the option set, on a socket bound to an address S,
+whose address marks one or more digipeaters as repeated, is a call
+placed for S through the last digipeater marked.  lsockemud holds that
+digipeater as a digipeater endpoint on the socket's port, in place of
+S, and places the call from it with S as its source, the digipeaters
+before it as those the call has passed already and those after it as
+its path; the call carries the options set, and no PID, since packetd
+takes none on a call placed for another station.  The socket's own
+name stays S, and its peer is the address called with every digipeater
+up to the last one marked written as repeated.  With no digipeater
+marked, or without the option, the call is the ordinary one from S and
+the marks are ignored, as in the kernel.  One digipeater endpoint
+serves a listener and every call placed through its address, because
+`names` shares a name among the sockets that hold it, and a digipeater
+name is a different name from the station name at the same address.
+Who may do either is decided by what `bind` lets the program bind.
+
+`ax25` marks a socket with the option set with `*` after its address,
+and each digipeater that has repeated with `*` after it, as the
+kernel's lines did.
 
 ### NET/ROM
 
@@ -1201,8 +1242,18 @@ family, and is the same code for each.
   kernel's ceiling depended on the rate of its clock; packetd refuses a
   timer longer than it allows when the call is placed.
 * `AX25_BACKOFF` is accepted and changes nothing; packetd chooses its
-  own backoff.  `AX25_IAMDIGI` is refused with `ENOPROTOOPT`: packet.v1
-  has no circuit whose own station is a digipeater in its path.
+  own backoff.
+* A `connect` with `AX25_IAMDIGI` set sends every digipeater up to the
+  last one marked as repeated, whether or not its own mark was set,
+  where the kernel sent each with the mark it was given.  Setting or
+  clearing the option on a socket that already listens changes nothing
+  that it hears, where the kernel's next search for a listener read the
+  option as it then was.  A sequenced-packet socket of a protocol other
+  than text that connects through a digipeater marked is refused with
+  `EINVAL`, since a call placed for another station carries text; the
+  kernel placed it under the socket's protocol.  A datagram or raw
+  socket ignores the marks, where the kernel sent its frames with
+  them.
 * The policy for users with no association is the kernel's default,
   to let them bind any callsign; `SIOCAX25NOUID` is refused with
   `EPERM`, which the kernel answered only a user without

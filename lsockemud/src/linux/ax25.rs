@@ -27,6 +27,7 @@ pub(crate) const FULL: usize = SOCKADDR + 8 * ADDRESS;
 const NULL: [u8; ADDRESS] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
 const CHARACTER: u8 = 0xfe;
 const SSID: u8 = 0x1e;
+const REPEATED: u8 = 0x80;
 
 const AX25_WINDOW: i32 = 1;
 const AX25_T1: i32 = 2;
@@ -38,6 +39,7 @@ const AX25_EXTSEQ: i32 = 7;
 const AX25_PIDINCL: i32 = 8;
 const AX25_IDLE: i32 = 9;
 const AX25_PACLEN: i32 = 10;
+const AX25_IAMDIGI: i32 = 12;
 const AX25_KILL: i32 = 99;
 
 const INT: usize = size_of::<libc::c_int>();
@@ -87,7 +89,7 @@ const DEFAULTS: Values = Values {
     paclen: Paclen(Bounded::new(256).unwrap()),
 };
 
-const NAMES: [(i32, SockoptName); 11] = [
+const NAMES: [(i32, SockoptName); 12] = [
     (AX25_WINDOW, SockoptName::Circuit(CircuitName::Window)),
     (AX25_T1, SockoptName::Circuit(CircuitName::T1)),
     (AX25_N2, SockoptName::Circuit(CircuitName::N2)),
@@ -98,6 +100,7 @@ const NAMES: [(i32, SockoptName); 11] = [
     (AX25_PIDINCL, SockoptName::Own(OwnName::Pidincl)),
     (AX25_IDLE, SockoptName::Circuit(CircuitName::Idle)),
     (AX25_PACLEN, SockoptName::Circuit(CircuitName::Paclen)),
+    (AX25_IAMDIGI, SockoptName::Own(OwnName::Iamdigi)),
     (libc::SO_BINDTODEVICE, SockoptName::Own(OwnName::BindToDevice)),
 ];
 
@@ -111,6 +114,7 @@ pub(crate) enum Slot {
 pub(crate) struct Sockaddr {
     address: station::Id,
     digipeaters: Vec<Slot>,
+    repeated: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -144,7 +148,10 @@ impl<'a> Given<'a> {
         let (slots, _) = self.octets[SOCKADDR..].as_chunks::<ADDRESS>();
         let count = self.count(slots.len())?;
         let digipeaters = slots[..count].iter().map(|&octets| slot(octets));
-        Ok(Sockaddr { address, digipeaters: digipeaters.collect::<Result<_, _>>()? })
+        let digipeaters = digipeaters.collect::<Result<_, _>>()?;
+        let marked = slots[..count].iter().rposition(|octets| octets[ADDRESS - 1] & REPEATED != 0);
+        let repeated = marked.map_or(0, |last| last + 1);
+        Ok(Sockaddr { address, digipeaters, repeated })
     }
 
     fn call(self) -> [u8; ADDRESS] {
@@ -186,11 +193,12 @@ pub(crate) fn address(octets: [u8; ADDRESS]) -> Result<station::Id, Errno> {
 
 impl Sockaddr {
     pub(crate) fn name(address: station::Id, port: Slot) -> Self {
-        Self { address, digipeaters: vec![port] }
+        Self { address, digipeaters: vec![port], repeated: 0 }
     }
 
-    pub(crate) fn peer(address: station::Id, via: &Path) -> Self {
-        Self { address, digipeaters: via.iter().copied().map(Slot::Address).collect() }
+    pub(crate) fn peer(address: station::Id, via: &Path, repeated: usize) -> Self {
+        let digipeaters = via.iter().copied().map(Slot::Address).collect();
+        Self { address, digipeaters, repeated }
     }
 
     pub(crate) fn address(&self) -> station::Id {
@@ -199,6 +207,10 @@ impl Sockaddr {
 
     pub(crate) fn digipeaters(&self) -> &[Slot] {
         &self.digipeaters
+    }
+
+    pub(crate) fn repeated(&self) -> usize {
+        self.repeated
     }
 
     pub(crate) fn path(&self) -> Result<Path, Errno> {
@@ -214,7 +226,14 @@ impl Sockaddr {
     }
 
     pub(crate) fn write(&self) -> [u8; FULL] {
-        full(AF_AX25, ax25_address(self.address), self.digipeaters.iter().map(|slot| slot.octets()))
+        let digipeaters = self.digipeaters.iter().enumerate().map(|(at, slot)| {
+            let mut octets = slot.octets();
+            if at < self.repeated {
+                octets[ADDRESS - 1] |= REPEATED;
+            }
+            octets
+        });
+        full(AF_AX25, ax25_address(self.address), digipeaters)
     }
 }
 
@@ -269,6 +288,7 @@ pub(crate) enum CircuitName {
 pub(crate) enum OwnName {
     Backoff,
     Pidincl,
+    Iamdigi,
     BindToDevice,
 }
 
@@ -294,6 +314,7 @@ pub(crate) enum Circuit {
 pub(crate) enum Own {
     Backoff(Backoff),
     Pidincl(Pidincl),
+    Iamdigi(Iamdigi),
     BindToDevice(Device),
 }
 
@@ -313,6 +334,13 @@ pub(crate) enum Backoff {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Pidincl {
+    #[default]
+    Off = 0,
+    On = 1,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Iamdigi {
     #[default]
     Off = 0,
     On = 1,
@@ -436,6 +464,7 @@ impl Sockopt {
             Self::Circuit(circuit) => int(circuit.int(), room),
             Self::Own(Own::Backoff(backoff)) => int(*backoff as u32, room),
             Self::Own(Own::Pidincl(pidincl)) => int(*pidincl as u32, room),
+            Self::Own(Own::Iamdigi(iamdigi)) => int(*iamdigi as u32, room),
             Self::Own(Own::BindToDevice(device)) => [&device.0[..], &[0]].concat(),
         }
     }
@@ -511,6 +540,7 @@ impl Own {
         match name {
             OwnName::Backoff => Backoff::new(int).map(Self::Backoff),
             OwnName::Pidincl => Ok(Self::Pidincl(Pidincl::new(int))),
+            OwnName::Iamdigi => Ok(Self::Iamdigi(Iamdigi::new(int))),
             OwnName::BindToDevice => Ok(Self::BindToDevice(Device::new(value))),
         }
     }
@@ -550,6 +580,15 @@ impl Backoff {
 }
 
 impl Pidincl {
+    fn new(int: u32) -> Self {
+        match int {
+            0 => Self::Off,
+            _ => Self::On,
+        }
+    }
+}
+
+impl Iamdigi {
     fn new(int: u32) -> Self {
         match int {
             0 => Self::Off,

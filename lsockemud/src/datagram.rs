@@ -13,8 +13,8 @@ use crate::linux;
 use crate::names::{self, Lease, Packets};
 use crate::pair::{self, Cookie, End, Offered};
 use crate::routes;
-use crate::socket::ax25::Hold;
 use crate::socket::ax25::datagram::{Datagram, Decision, Delivery, Receiving, Unconnected};
+use crate::socket::ax25::{Hold, Role};
 use crate::socket::{self, Asking, Command, Host, Privilege, Table, failed};
 
 pub(crate) struct Socket {
@@ -97,7 +97,7 @@ impl Socket {
     }
 
     async fn hold(&mut self, hold: Hold) -> Reply {
-        let lease = match self.names.hold(hold.name()).await {
+        let lease = match self.names.hold(hold.name(Role::Station)).await {
             Ok(lease) => lease,
             Err(errno) => return failed(errno),
         };

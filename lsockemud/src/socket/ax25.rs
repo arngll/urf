@@ -9,7 +9,7 @@ use rax25_wire::{Call, Reply};
 use rustix::io::Errno;
 use urf::packet;
 use urf::types::{port, station};
-use urf::wire::ax25::{Caller, ClientPid, Dial, Path, Received, Setting};
+use urf::wire::ax25::{Behalf, Caller, ClientPid, Dial, Path, Received, Setting};
 use urf::wire::calls::{Ax25, Bind, CircuitStatus, Never};
 use urf::wire::{self, Conflict, Settings};
 
@@ -17,8 +17,8 @@ use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::ax25::{
     self, Action, Admin, AdminName, Backoff, Circuit, CircuitName, Control, DataLink, Device,
-    Given, Info, InfoForm, Ioctl, IpMode, Own, OwnName, Pidincl, Room, SOL_AX25, Slot, Sockaddr,
-    SockoptName, Values,
+    Given, Iamdigi, Info, InfoForm, Ioctl, IpMode, Own, OwnName, Pidincl, Room, SOL_AX25, Slot,
+    Sockaddr, SockoptName, Values,
 };
 use crate::linux::proc::{Ax25Socket, NeighborNumbers};
 use crate::linux::{AX25_MTU, Backlog, Queue, SocketLength};
@@ -58,10 +58,23 @@ pub(crate) struct Hold {
     pub(crate) on: On,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Holding {
+    Station(Hold),
+    Digipeater { hold: Hold, backlog: Backlog },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Name {
     pub(crate) address: station::Id,
     pub(crate) ports: Ports,
+    pub(crate) role: Role,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Role {
+    Station,
+    Digipeater,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -75,6 +88,7 @@ pub(crate) struct Seqpacket {
     pid: ClientPid,
     block: ControlBlock<State>,
     error: Option<Errno>,
+    role: Role,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +97,7 @@ struct ControlBlock<S> {
     link: Link<S>,
     options: Options,
     pidincl: Pidincl,
+    iamdigi: Iamdigi,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -124,6 +139,7 @@ type State = seqpacket::State<Peer>;
 struct Peer {
     destination: station::Id,
     via: Path,
+    repeated: usize,
 }
 
 impl Port {
@@ -138,20 +154,24 @@ impl Port {
 }
 
 impl Hold {
-    pub(crate) fn name(&self) -> Name {
+    pub(crate) fn name(&self, role: Role) -> Name {
         let ports = match &self.on {
             On::Port(port) => Ports::One(port.name.clone()),
             On::EveryPort => Ports::Every,
         };
-        Name { address: self.address, ports }
+        Name { address: self.address, ports, role }
     }
 }
 
 impl fmt::Display for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let role = match self.role {
+            Role::Station => "",
+            Role::Digipeater => " as a digipeater",
+        };
         match &self.ports {
-            Ports::One(port) => write!(f, "{} on {port}", self.address),
-            Ports::Every => write!(f, "{} on every port", self.address),
+            Ports::One(port) => write!(f, "{}{role} on {port}", self.address),
+            Ports::Every => write!(f, "{}{role} on every port", self.address),
         }
     }
 }
@@ -165,7 +185,10 @@ impl names::Protocol for Ax25 {
             Ports::One(port) => vec![port.clone()],
             Ports::Every => Vec::new(),
         };
-        let name = wire::ax25::Name::new(name.address.into(), ports);
+        let name = match name.role {
+            Role::Station => wire::ax25::Name::new(name.address.into(), ports),
+            Role::Digipeater => wire::ax25::Name::digipeater(name.address, ports),
+        };
         Bind { name, backlog: None, answer_time: None }
     }
 
@@ -176,13 +199,13 @@ impl names::Protocol for Ax25 {
 
 impl Seqpacket {
     pub(crate) fn new(pid: ClientPid) -> Self {
-        Self { pid, block: ControlBlock::new(), error: None }
+        Self { pid, block: ControlBlock::new(), error: None, role: Role::Station }
     }
 }
 
 impl socket::State for Seqpacket {
     type Protocol = Ax25;
-    type Hold = Hold;
+    type Hold = Holding;
     type Status = InfoForm;
     type Identity = Never;
 
@@ -215,12 +238,24 @@ impl socket::State for Seqpacket {
         }
     }
 
-    fn name(hold: &Hold) -> Name {
-        hold.name()
+    fn name(holding: &Holding) -> Name {
+        match holding {
+            Holding::Station(hold) => hold.name(Role::Station),
+            Holding::Digipeater { hold, .. } => hold.name(Role::Digipeater),
+        }
     }
 
-    fn bound(&mut self, hold: Hold) -> Reply {
-        self.block.bound(hold, State::Unconnected);
+    fn bound(&mut self, holding: Holding) -> Reply {
+        match holding {
+            Holding::Station(hold) => {
+                self.block.bound(hold, State::Unconnected);
+                self.role = Role::Station;
+            }
+            Holding::Digipeater { hold, backlog } => {
+                self.block.bound(hold, State::Listening { backlog });
+                self.role = Role::Digipeater;
+            }
+        }
         done(Vec::new())
     }
 
@@ -265,8 +300,10 @@ impl socket::State for Seqpacket {
         let Queue::Room = backlog.queue(waiting) else { return Rang::Refuse };
         let Some(port) = arrived_on(&caller.link.port, interfaces) else { return Rang::Refuse };
         let Ok(settings) = self.block.options.answering(self.pid) else { return Rang::Refuse };
-        let socket = self.accepted(caller, port);
-        let caller = Sockaddr::peer(caller.remote, &caller.via).write().to_vec();
+        let Some(peer) = self.peer_of(caller) else { return Rang::Refuse };
+        let called = caller.local;
+        let caller = peer.sockaddr().write().to_vec();
+        let socket = self.accepted(called, peer, port);
         Rang::Answer(Box::new(Answer { settings, socket, caller }))
     }
 
@@ -321,7 +358,7 @@ impl Seqpacket {
         interfaces: &Interfaces,
     ) -> Decision<Self> {
         match self.block.hold(octets, association, interfaces) {
-            Ok(hold) => Decision::Hold(hold),
+            Ok(hold) => Decision::Hold(Holding::Station(hold)),
             Err(errno) => refuse(errno),
         }
     }
@@ -331,16 +368,19 @@ impl Seqpacket {
             Ok(given) => given,
             Err(errno) => return refuse(errno),
         };
-        let ControlBlock { port, link, options, .. } = &mut self.block;
+        let ControlBlock { port, link, options, iamdigi, .. } = &mut self.block;
         let Link::Bound { address, state } = link else { return refuse(Errno::INVAL) };
         if let Restart::Answered(decision) = state.restart(Errno::INPROGRESS) {
             return decision;
         }
-        let place = match place(given, *address, port, self.pid, options) {
+        let peer = match given.sockaddr().and_then(|sockaddr| Peer::called(&sockaddr, *iamdigi)) {
+            Ok(peer) => peer,
+            Err(errno) => return refuse(errno),
+        };
+        let place = match place(&peer, *address, port, self.pid, options) {
             Ok(place) => place,
             Err(errno) => return refuse(errno),
         };
-        let peer = Peer { destination: place.dial.destination, via: place.dial.via.clone() };
         state.connecting(peer, place, mode)
     }
 
@@ -350,14 +390,21 @@ impl Seqpacket {
     }
 
     fn listen(&mut self, backlog: Backlog) -> Decision<Self> {
-        let Link::Bound { state, .. } = &mut self.block.link else {
+        let ControlBlock { port, link, iamdigi, .. } = &mut self.block;
+        let Link::Bound { address, state } = link else {
             return refuse(Errno::OPNOTSUPP);
         };
         match state {
-            State::Unconnected | State::Refused { filler: Filler::Discarded } => {
-                *state = State::Listening { backlog };
-                Decision::ReplyAndListen { reply: done(Vec::new()) }
-            }
+            State::Unconnected | State::Refused { filler: Filler::Discarded } => match iamdigi {
+                Iamdigi::Off => {
+                    *state = State::Listening { backlog };
+                    Decision::ReplyAndListen { reply: done(Vec::new()) }
+                }
+                Iamdigi::On => {
+                    let hold = Hold { address: *address, on: port.clone() };
+                    Decision::HoldAndListen(Holding::Digipeater { hold, backlog })
+                }
+            },
             State::Connecting { .. }
             | State::Refused { filler: Filler::Awaited }
             | State::Established { .. }
@@ -373,15 +420,29 @@ impl Seqpacket {
         }
     }
 
-    fn accepted(&self, caller: &Caller, port: Port) -> Self {
-        let peer = Peer { destination: caller.remote, via: caller.via.clone() };
+    fn peer_of(&self, caller: &Caller) -> Option<Peer> {
+        let Link::Bound { address, .. } = &self.block.link else { return None };
+        match self.role {
+            Role::Station => {
+                Some(Peer { destination: caller.remote, via: caller.via.clone(), repeated: 0 })
+            }
+            Role::Digipeater => {
+                let repeated = [&caller.behind[..], &[*address]].concat();
+                let via = Path::new([&repeated[..], &caller.via[..]].concat()).ok()?;
+                Some(Peer { destination: caller.remote, via, repeated: repeated.len() })
+            }
+        }
+    }
+
+    fn accepted(&self, called: station::Id, peer: Peer, port: Port) -> Self {
         let block = ControlBlock {
             port: On::Port(port),
-            link: Link::Bound { address: caller.local, state: State::Connected { peer } },
+            link: Link::Bound { address: called, state: State::Connected { peer } },
             options: self.block.options.clone(),
             pidincl: self.block.pidincl,
+            iamdigi: self.block.iamdigi,
         };
-        Self { pid: self.pid, block, error: None }
+        Self { pid: self.pid, block, error: None, role: self.role }
     }
 
     fn ioctl(
@@ -433,7 +494,7 @@ impl Seqpacket {
             return self.block.getsockname();
         }
         match self.peer() {
-            Some(peer) => done(Sockaddr::peer(peer.destination, &peer.via).write().to_vec()),
+            Some(peer) => done(peer.sockaddr().write().to_vec()),
             None => failed(Errno::NOTCONN),
         }
     }
@@ -518,6 +579,7 @@ impl<S> ControlBlock<S> {
             link: Link::Unbound,
             options: Options::default(),
             pidincl: Pidincl::default(),
+            iamdigi: Iamdigi::default(),
         }
     }
 
@@ -578,6 +640,8 @@ impl<S> ControlBlock<S> {
             source,
             destination: peer.map(|peer| peer.destination),
             via: peer.map_or(&[][..], |peer| &peer.via[..]),
+            repeated: peer.map_or(0, |peer| peer.repeated),
+            iamdigi: self.iamdigi,
             info,
             round_trip,
         };
@@ -619,6 +683,7 @@ impl<S> ControlBlock<S> {
         match own {
             Own::Backoff(backoff) => self.options.backoff = backoff,
             Own::Pidincl(pidincl) => self.pidincl = pidincl,
+            Own::Iamdigi(iamdigi) => self.iamdigi = iamdigi,
             Own::BindToDevice(device) => self.bind_to_device(&device, interfaces)?,
         }
         Ok(())
@@ -660,6 +725,7 @@ impl<S> ControlBlock<S> {
                 ax25::Sockopt::Own(Own::Backoff(self.options.backoff))
             }
             SockoptName::Own(OwnName::Pidincl) => ax25::Sockopt::Own(Own::Pidincl(self.pidincl)),
+            SockoptName::Own(OwnName::Iamdigi) => ax25::Sockopt::Own(Own::Iamdigi(self.iamdigi)),
             SockoptName::Own(OwnName::BindToDevice) => {
                 ax25::Sockopt::Own(Own::BindToDevice(self.device()))
             }
@@ -698,6 +764,10 @@ impl Options {
         Settings::new([Setting::Pid(pid)].into_iter().chain(set).collect())
     }
 
+    fn through_digipeater(&self) -> Result<Settings<Setting>, Conflict> {
+        Settings::new(self.set.iter().map(|&name| self.values.get(name).setting()).collect())
+    }
+
     fn answering(&self, pid: ClientPid) -> Result<Settings<Setting>, Conflict> {
         let set = self.set.iter().filter(|name| !LEFT_TO_PACKETD.contains(name));
         let set = set.map(|&name| self.values.get(name).setting());
@@ -722,7 +792,19 @@ impl Identity {
 
 impl Peer {
     fn of(sockaddr: &Sockaddr) -> Result<Self, Errno> {
-        Ok(Self { destination: sockaddr.address(), via: sockaddr.path()? })
+        Ok(Self { destination: sockaddr.address(), via: sockaddr.path()?, repeated: 0 })
+    }
+
+    fn called(sockaddr: &Sockaddr, iamdigi: Iamdigi) -> Result<Self, Errno> {
+        let repeated = match iamdigi {
+            Iamdigi::Off => 0,
+            Iamdigi::On => sockaddr.repeated(),
+        };
+        Ok(Self { repeated, ..Self::of(sockaddr)? })
+    }
+
+    fn sockaddr(&self) -> Sockaddr {
+        Sockaddr::peer(self.destination, &self.via, self.repeated)
     }
 }
 
@@ -734,27 +816,41 @@ fn sending_flags(flags: i32) -> Result<(), Errno> {
 }
 
 fn place(
-    given: Given<'_>,
-    from: station::Id,
+    peer: &Peer,
+    source: station::Id,
     port: &On,
     pid: ClientPid,
     options: &Options,
 ) -> Result<Place<Ax25>, Errno> {
-    let sockaddr = given.sockaddr()?;
-    let via = sockaddr.path()?;
     let On::Port(port) = port else { return Err(Errno::HOSTUNREACH) };
-    let options = options.settings(pid).map_err(|_| Errno::INVAL)?;
+    let ports = Ports::One(port.name.clone());
+    let Some((&digipeater, behind)) = peer.via[..peer.repeated].split_last() else {
+        let options = options.settings(pid).map_err(|_| Errno::INVAL)?;
+        let dial = Dial {
+            destination: peer.destination,
+            ssid: None,
+            via: peer.via.clone(),
+            port: Some(port.name.clone()),
+            mode: None,
+            options,
+            behalf: None,
+        };
+        return Ok(Place { from: Name { address: source, ports, role: Role::Station }, dial });
+    };
+    if pid != ClientPid::TEXT {
+        return Err(Errno::INVAL);
+    }
+    let options = options.through_digipeater().map_err(|_| Errno::INVAL)?;
     let dial = Dial {
-        destination: sockaddr.address(),
+        destination: peer.destination,
         ssid: None,
-        via,
+        via: Path::new(peer.via[peer.repeated..].to_vec()).map_err(|_| Errno::INVAL)?,
         port: Some(port.name.clone()),
         mode: None,
         options,
-        behalf: None,
+        behalf: Some(Behalf { source, behind: behind.to_vec() }),
     };
-    let from = Name { address: from, ports: Ports::One(port.name.clone()) };
-    Ok(Place { from, dial })
+    Ok(Place { from: Name { address: digipeater, ports, role: Role::Digipeater }, dial })
 }
 
 fn arrived_on(port: &port::Name, interfaces: &Interfaces) -> Option<Port> {
