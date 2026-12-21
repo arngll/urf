@@ -44,9 +44,9 @@ pub(crate) struct Answer {
 }
 
 #[repr(C)]
-pub(crate) struct Rights {
+pub(crate) struct Rights<const N: usize = 1> {
     header: cmsghdr,
-    fd: c_int,
+    fds: [c_int; N],
 }
 
 impl Rights {
@@ -54,12 +54,21 @@ impl Rights {
         unsafe { mem::zeroed() }
     }
 
-    pub(crate) fn with_fd(fd: c_int) -> Self {
-        let mut rights = Self::new();
-        rights.header.cmsg_len = RIGHTS as _;
+    pub(crate) fn attached(&self, header: &msghdr) -> Option<Descriptor> {
+        let carried = header.msg_controllen >= RIGHTS as _
+            && self.header.cmsg_level == libc::SOL_SOCKET
+            && self.header.cmsg_type == libc::SCM_RIGHTS;
+        carried.then(|| Descriptor::new(self.fds[0]))
+    }
+}
+
+impl<const N: usize> Rights<N> {
+    fn with_fds(fds: [c_int; N]) -> Self {
+        let mut rights: Self = unsafe { mem::zeroed() };
+        rights.header.cmsg_len = unsafe { libc::CMSG_LEN(size_of::<[c_int; N]>() as c_uint) } as _;
         rights.header.cmsg_level = libc::SOL_SOCKET;
         rights.header.cmsg_type = libc::SCM_RIGHTS;
-        rights.fd = fd;
+        rights.fds = fds;
         rights
     }
 
@@ -67,21 +76,10 @@ impl Rights {
         header.msg_control = ptr::from_mut(self).cast();
         header.msg_controllen = size_of::<Self>() as _;
     }
-
-    pub(crate) fn attached(&self, header: &msghdr) -> Option<Descriptor> {
-        let carried = header.msg_controllen >= RIGHTS as _
-            && self.header.cmsg_level == libc::SOL_SOCKET
-            && self.header.cmsg_type == libc::SCM_RIGHTS;
-        carried.then(|| Descriptor::new(self.fd))
-    }
 }
 
-pub(crate) fn ask(
-    request: &Request,
-    attached: Option<c_int>,
-    on_exec: OnExec,
-) -> Result<Answer, Failure> {
-    exchange(request, attached, on_exec, OnSignal::Interrupt)
+pub(crate) fn ask(request: &Request, on_exec: OnExec) -> Result<Answer, Failure> {
+    exchange(request, [], on_exec, OnSignal::Interrupt)
 }
 
 pub(crate) fn call(fd: c_int, call: Call) -> Result<Reply, Errno> {
@@ -94,7 +92,7 @@ pub(crate) fn call_until_signalled(
     blocked: &Blocked,
 ) -> Result<Waited, Errno> {
     let exchanged = preserving_errno(|| {
-        let connection = sent(&Request::Call(call), Some(fd), OnSignal::Restart)?;
+        let connection = sent(&Request::Call(call), [fd], OnSignal::Restart)?;
         if let Wait::Signalled(handler) =
             blocked.until_readable(connection.raw()).map_err(Failure::Errno)?
         {
@@ -118,6 +116,10 @@ pub(crate) fn empty_read(fd: c_int, peeked: bool, entered: Monotonic) -> Result<
     result(&ask_about(fd, &Request::EmptyRead { peeked, entered }, OnSignal::Restart)?)
 }
 
+pub(crate) fn give_back(fd: c_int, call: &Descriptor) {
+    let _ = exchange(&Request::GiveBack, [fd, call.raw()], OnExec::Close, OnSignal::Restart);
+}
+
 pub(crate) fn result(reply: &Reply) -> Result<c_int, Errno> {
     match reply {
         Reply::Done { result, .. } => c_int::try_from(*result).map_err(|_| Errno(libc::EPROTO)),
@@ -127,7 +129,7 @@ pub(crate) fn result(reply: &Reply) -> Result<c_int, Errno> {
 }
 
 fn ask_about(fd: c_int, request: &Request, on_signal: OnSignal) -> Result<Reply, Errno> {
-    let answer = exchange(request, Some(fd), OnExec::Close, on_signal).map_err(errno_of)?;
+    let answer = exchange(request, [fd], OnExec::Close, on_signal).map_err(errno_of)?;
     Ok(answer.reply)
 }
 
@@ -138,9 +140,9 @@ fn errno_of(failure: Failure) -> Errno {
     }
 }
 
-fn exchange(
+fn exchange<const N: usize>(
     request: &Request,
-    attached: Option<c_int>,
+    attached: [c_int; N],
     on_exec: OnExec,
     on_signal: OnSignal,
 ) -> Result<Answer, Failure> {
@@ -150,9 +152,9 @@ fn exchange(
     })
 }
 
-fn sent(
+fn sent<const N: usize>(
     request: &Request,
-    attached: Option<c_int>,
+    attached: [c_int; N],
     on_signal: OnSignal,
 ) -> Result<Descriptor, Failure> {
     let message = request.write();
@@ -219,19 +221,18 @@ fn connect(on_signal: OnSignal) -> Result<Descriptor, Failure> {
     Ok(connection)
 }
 
-fn send(
+fn send<const N: usize>(
     connection: &Descriptor,
     message: &[u8],
-    attached: Option<c_int>,
+    attached: [c_int; N],
     on_signal: OnSignal,
 ) -> Result<(), Failure> {
     let mut buffer = iovec { iov_base: message.as_ptr().cast_mut().cast(), iov_len: message.len() };
-    let mut rights;
+    let mut rights = Rights::with_fds(attached);
     let mut header: msghdr = unsafe { mem::zeroed() };
     header.msg_iov = &raw mut buffer;
     header.msg_iovlen = 1;
-    if let Some(fd) = attached {
-        rights = Rights::with_fd(fd);
+    if N > 0 {
         rights.set_control(&mut header);
     }
     let sent =

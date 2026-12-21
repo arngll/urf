@@ -120,7 +120,7 @@ pub unsafe extern "C" fn shutdown(fd: c_int, how: c_int) -> c_int {
 fn socket_ours(domain: c_int, kind: c_int, protocol: c_int) -> Result<c_int, Errno> {
     let on_exec = if kind & libc::SOCK_CLOEXEC != 0 { OnExec::Close } else { OnExec::Keep };
     let request = Request::Socket { domain, kind, protocol };
-    let answer = match service::ask(&request, None, on_exec) {
+    let answer = match service::ask(&request, on_exec) {
         Ok(answer) => answer,
         Err(Failure::Absent) => return Err(Errno(libc::EAFNOSUPPORT)),
         Err(Failure::Errno(errno)) => return Err(errno),

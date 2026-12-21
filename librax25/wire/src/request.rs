@@ -19,6 +19,7 @@ const OPEN: u8 = 13;
 const INTERFACE: u8 = 14;
 const EMPTY_READ: u8 = 15;
 const INTERRUPTED: u8 = 16;
+const GIVE_BACK: u8 = 17;
 
 #[derive(Debug, Clone, PartialEq, Eq, strum::IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
@@ -27,6 +28,7 @@ pub enum Request {
     Open { path: Vec<u8> },
     Interface { request: u64, argument: Vec<u8> },
     EmptyRead { peeked: bool, entered: Monotonic },
+    GiveBack,
     Call(Call),
 }
 
@@ -65,6 +67,7 @@ impl Request {
                 Ok(Self::Interface { request: reader.u64()?, argument: reader.rest().to_vec() })
             }
             EMPTY_READ => Self::read_empty_read(reader),
+            GIVE_BACK => Ok(Self::GiveBack),
             operation => Call::read(operation, reader).map(Self::Call),
         }
     }
@@ -105,6 +108,7 @@ impl Request {
                 writer.u64(entered.nanoseconds);
                 writer.finish()
             }
+            Self::GiveBack => Writer::new(GIVE_BACK).finish(),
             Self::Call(call) => call.write(),
         }
     }

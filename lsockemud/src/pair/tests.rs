@@ -9,7 +9,7 @@ use rustix::io::{Errno, FdFlags};
 use rustix::net::{SocketType, sockopt};
 
 use super::*;
-use crate::testing::{PATIENCE, name_of, pipe, receive, send, set_receive_timeout};
+use crate::testing::{self, PATIENCE, name_of, pipe, receive, send, set_receive_timeout};
 
 fn message(received: Received) -> Message {
     match received {
@@ -60,7 +60,8 @@ async fn a_message_from_the_program_arrives_with_the_descriptor_attached_to_it()
     drop(write_end);
     let Message { data, attached } = message(pair.ours.incoming.receive().await.unwrap());
     assert_eq!(data, &b"hello"[..]);
-    assert_eq!(through(attached.unwrap(), read_end), "through");
+    let [attached] = <[OwnedFd; 1]>::try_from(attached).unwrap();
+    assert_eq!(through(attached, read_end), "through");
 }
 
 #[tokio::test]
@@ -70,8 +71,8 @@ async fn a_message_from_the_program_without_a_descriptor_arrives_alone() {
     send(&pair.program, b"two\r", None);
     let first = message(pair.ours.incoming.receive().await.unwrap());
     let second = message(pair.ours.incoming.receive().await.unwrap());
-    assert_eq!((first.data, first.attached.is_none()), (Bytes::from_static(b"one\r"), true));
-    assert_eq!((second.data, second.attached.is_none()), (Bytes::from_static(b"two\r"), true));
+    assert_eq!((first.data, first.attached.is_empty()), (Bytes::from_static(b"one\r"), true));
+    assert_eq!((second.data, second.attached.is_empty()), (Bytes::from_static(b"two\r"), true));
 }
 
 #[tokio::test]
@@ -82,7 +83,7 @@ async fn a_message_to_the_program_carries_the_descriptor_attached_to_it() {
     pair.ours.outgoing.send(b"alone", None).await.unwrap();
     drop(write_end);
     set_receive_timeout(&pair.program);
-    let Message { data, attached } = receive(&pair.program);
+    let testing::Message { data, attached } = receive(&pair.program);
     assert_eq!(data, &b"reply"[..]);
     assert_eq!(through(attached.unwrap(), read_end), "through");
     let alone = receive(&pair.program);
@@ -94,7 +95,7 @@ async fn an_empty_message_is_not_the_program_closing_its_end() {
     let mut pair = ax25();
     send(&pair.program, b"", None);
     let empty = message(pair.ours.incoming.receive().await.unwrap());
-    assert_eq!((empty.data, empty.attached.is_none()), (Bytes::new(), true));
+    assert_eq!((empty.data, empty.attached.is_empty()), (Bytes::new(), true));
     drop(pair.program);
     assert!(matches!(pair.ours.incoming.receive().await.unwrap(), Received::Closed));
 }
@@ -105,7 +106,7 @@ async fn an_empty_message_sent_just_before_the_program_closes_its_end_is_a_messa
     send(&pair.program, b"", None);
     drop(pair.program);
     let empty = message(pair.ours.incoming.receive().await.unwrap());
-    assert_eq!((empty.data, empty.attached.is_none()), (Bytes::new(), true));
+    assert_eq!((empty.data, empty.attached.is_empty()), (Bytes::new(), true));
     assert!(matches!(pair.ours.incoming.receive().await.unwrap(), Received::Closed));
 }
 

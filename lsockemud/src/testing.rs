@@ -14,11 +14,16 @@ use rustix::net::{
 
 use crate::config::Config;
 use crate::interfaces::Interfaces;
-use crate::pair::Message;
 
 const LONGEST: usize = 4096;
 pub(crate) const PATIENCE: Duration = Duration::from_secs(5);
 const GLANCE: Duration = Duration::from_millis(5);
+
+#[derive(Debug)]
+pub(crate) struct Message {
+    pub(crate) data: Bytes,
+    pub(crate) attached: Option<OwnedFd>,
+}
 
 const CONFIG: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }
 interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }

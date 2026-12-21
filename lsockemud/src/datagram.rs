@@ -63,6 +63,9 @@ impl Socket {
                 Event::Asked(Some(Command::EmptyRead { reply, .. })) => {
                     let _ = reply.send(Reply::done(Vec::new()));
                 }
+                Event::Asked(Some(Command::GiveBack { reply, .. })) => {
+                    let _ = reply.send(Reply::failed(Errno::INVAL));
+                }
                 Event::Asked(Some(Command::Control { .. })) => {}
                 Event::Arrived(packet) => self.deliver(&packet),
                 Event::Written(Ok(pair::Received::Message(message))) => {

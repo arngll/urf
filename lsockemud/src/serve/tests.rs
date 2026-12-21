@@ -25,10 +25,10 @@ use crate::clock;
 use crate::config::{Neighbor, User};
 use crate::linux::ax25::FULL;
 use crate::names;
-use crate::pair::{Charge, Message};
+use crate::pair::Charge;
 use crate::socket::Host;
 use crate::testing::{
-    PATIENCE, bind_request, close_request, interfaces, name_of, pipe, receive, send,
+    Message, PATIENCE, bind_request, close_request, interfaces, name_of, pipe, receive, send,
     send_attaching, set_receive_timeout, sockaddr_ax25, until,
 };
 

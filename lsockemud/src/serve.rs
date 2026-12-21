@@ -163,7 +163,7 @@ impl Service {
     async fn respond(
         &self,
         request: Request,
-        attached: Option<OwnedFd>,
+        attached: Vec<OwnedFd>,
         uid: Uid,
         asker: &Incoming,
     ) -> Option<Response> {
@@ -177,10 +177,14 @@ impl Service {
                 self.interface_ioctl(request, &argument, uid).await
             }
             Request::EmptyRead { peeked, entered } => {
-                Response::replied(self.empty_read(peeked, entered, attached).await)
+                let presented = attached.into_iter().next();
+                Response::replied(self.empty_read(peeked, entered, presented).await)
             }
+            Request::GiveBack => Response::replied(self.give_back(attached, uid).await),
             Request::Call(call) => {
-                return self.forward_call(call, attached, uid, asker).await.map(Response::replied);
+                let presented = attached.into_iter().next();
+                let replied = self.forward_call(call, presented, uid, asker).await;
+                return replied.map(Response::replied);
             }
         };
         Some(response)
@@ -283,6 +287,22 @@ impl Service {
             Err(errno) => return Reply::failed(errno),
         };
         handle.empty_read(peeked, entered).await.unwrap_or_else(|| Reply::failed(Errno::NOTCONN))
+    }
+
+    async fn give_back(&self, attached: Vec<OwnedFd>, uid: Uid) -> Reply {
+        let Ok([listening, call]) = <[OwnedFd; 2]>::try_from(attached) else {
+            return Reply::failed(Errno::NOTSOCK);
+        };
+        let found = async {
+            let listening = self.presented(Some(listening)).await?;
+            let given = self.table.find(Cookie::of(&call)?).await.ok_or(Errno::NOTCONN)?;
+            let caller = given.peer(uid).await?;
+            Ok((listening, caller))
+        };
+        match found.await {
+            Ok((listening, caller)) => listening.give_back(caller, call).await,
+            Err(errno) => Reply::failed(errno),
+        }
     }
 
     async fn presented(&self, attached: Option<OwnedFd>) -> Result<Handle, Errno> {

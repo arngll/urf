@@ -127,7 +127,7 @@ unsafe fn send_buffer_space(fd: c_int, argument: *mut c_void) -> Result<c_int, E
 unsafe fn interface_ours(request: c_ulong, argument: *mut c_void) -> Result<c_int, Errno> {
     let taken = unsafe { memory::octets(argument, INTERFACE.copied_in) }?.to_vec();
     let asked = Request::Interface { request, argument: taken };
-    let Ok(answer) = service::ask(&asked, None, OnExec::Close) else {
+    let Ok(answer) = service::ask(&asked, OnExec::Close) else {
         return Err(Errno(libc::ENODEV));
     };
     unsafe { copy_out_reply(&answer.reply, INTERFACE, argument) }

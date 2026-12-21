@@ -152,7 +152,7 @@ unsafe fn serve(path: *const c_char, flags: c_int) -> Served {
         return Served::Kernel;
     }
     let on_exec = if flags & libc::O_CLOEXEC != 0 { OnExec::Close } else { OnExec::Keep };
-    let Ok(answer) = service::ask(&Request::Open { path: path.to_vec() }, None, on_exec) else {
+    let Ok(answer) = service::ask(&Request::Open { path: path.to_vec() }, on_exec) else {
         return Served::Kernel;
     };
     match (answer.reply, answer.attached) {

@@ -89,6 +89,9 @@ impl Socket {
             Command::EmptyRead { reply, .. } => {
                 let _ = reply.send(Reply::done(Vec::new()));
             }
+            Command::GiveBack { reply, .. } => {
+                let _ = reply.send(Reply::failed(Errno::INVAL));
+            }
             Command::Line { .. } | Command::Control { .. } => {}
         }
     }

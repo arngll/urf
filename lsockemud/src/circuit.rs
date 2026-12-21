@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::io;
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, OwnedFd};
 
 use bytes::Bytes;
 use rax25_wire::{Monotonic, Reply};
@@ -150,6 +150,9 @@ where
             Command::EmptyRead { peeked, entered, reply } => {
                 let _ = reply.send(self.empty_read(peeked, entered));
             }
+            Command::GiveBack { caller, call, reply } => {
+                let _ = reply.send(self.give_back(&caller, &call));
+            }
             Command::Line { neighbors, reply } => {
                 let _ = reply.send(self.line(&neighbors).await);
             }
@@ -231,6 +234,17 @@ where
             tracing::debug!("socket {}: sending end of file again: {why}", self.cookie);
         }
         replied
+    }
+
+    fn give_back(&self, caller: &[u8], call: &OwnedFd) -> Reply {
+        let Phase::Listening(_) = self.phase else { return Reply::failed(Errno::INVAL) };
+        match self.end.outgoing.try_send(caller, Some(call.as_fd())) {
+            Ok(()) => Reply::done(Vec::new()),
+            Err(why) => {
+                tracing::debug!("socket {}: queueing a call given back: {why}", self.cookie);
+                Reply::failed(linux::errno_of_io(&why))
+            }
+        }
     }
 
     fn ended(&mut self, closed: &Closed<S::Protocol>) {

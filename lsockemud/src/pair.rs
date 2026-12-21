@@ -64,7 +64,7 @@ pub(crate) enum Received {
 #[derive(Debug)]
 pub(crate) struct Message {
     pub(crate) data: Bytes,
-    pub(crate) attached: Option<OwnedFd>,
+    pub(crate) attached: Vec<OwnedFd>,
 }
 
 impl Cookie {
@@ -209,7 +209,7 @@ fn unreceived(fd: BorrowedFd<'_>) -> io::Result<u32> {
 }
 
 fn receive(fd: BorrowedFd<'_>, buffer: &mut [u8]) -> io::Result<Received> {
-    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1), ScmCredentials(1))];
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2), ScmCredentials(1))];
     let mut control = RecvAncillaryBuffer::new(&mut space);
     let mut buffers = [IoSliceMut::new(buffer)];
     let received = rustix::net::recvmsg(fd, &mut buffers, &mut control, RecvFlags::CMSG_CLOEXEC)?;
@@ -218,11 +218,11 @@ fn receive(fd: BorrowedFd<'_>, buffer: &mut [u8]) -> io::Result<Received> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, longer));
     }
     let mut credentials = false;
-    let mut attached = None;
+    let mut attached = Vec::new();
     for message in control.drain() {
         match message {
             RecvAncillaryMessage::ScmCredentials(_) => credentials = true,
-            RecvAncillaryMessage::ScmRights(mut descriptors) => attached = descriptors.next(),
+            RecvAncillaryMessage::ScmRights(descriptors) => attached.extend(descriptors),
             _ => {}
         }
     }

@@ -171,7 +171,7 @@ fn another_version_is_refused_before_anything_else() {
 #[test]
 fn an_unknown_operation_is_refused() {
     assert_eq!(Request::read(&[1, 0]), Err(Error::Operation(0)));
-    assert_eq!(Request::read(&[1, 17, 0]), Err(Error::Operation(17)));
+    assert_eq!(Request::read(&[1, 18, 0]), Err(Error::Operation(18)));
     assert_eq!(Request::read(&[1, 0xff]), Err(Error::Operation(0xff)));
 }
 

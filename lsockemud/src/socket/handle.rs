@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: ISC
 
+use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
 use rax25_wire::{Call, Family, Monotonic, Reply};
+use rustix::io::Errno;
 use rustix::process::Uid;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
@@ -24,6 +26,7 @@ pub(crate) struct Handle {
 pub(crate) enum Command {
     Call(Asking),
     EmptyRead { peeked: bool, entered: Monotonic, reply: oneshot::Sender<Reply> },
+    GiveBack { caller: Vec<u8>, call: OwnedFd, reply: oneshot::Sender<Reply> },
     Line { neighbors: Arc<NeighborNumbers>, reply: oneshot::Sender<Option<String>> },
     Control { control: Control, reply: oneshot::Sender<ControlReply> },
 }
@@ -125,6 +128,22 @@ impl Handle {
         let (reply, replied) = oneshot::channel();
         self.requests.send(Command::EmptyRead { peeked, entered, reply }).await.ok()?;
         replied.await.ok()
+    }
+
+    pub(crate) async fn peer(&self, uid: Uid) -> Result<Vec<u8>, Errno> {
+        let replied = self.ask(Call::GetPeerName, uid).await.ok_or(Errno::NOTCONN)?;
+        match replied.await.map_err(|_| Errno::NOTCONN)? {
+            Reply::Done { data, .. } => Ok(data),
+            Reply::Failed { errno } => Err(Errno::from_raw_os_error(errno)),
+            Reply::Fill => Err(Errno::PROTO),
+        }
+    }
+
+    pub(crate) async fn give_back(&self, caller: Vec<u8>, call: OwnedFd) -> Reply {
+        let (reply, replied) = oneshot::channel();
+        let given = self.requests.send(Command::GiveBack { caller, call, reply }).await;
+        let Ok(()) = given else { return Reply::failed(Errno::NOTCONN) };
+        replied.await.unwrap_or_else(|_| Reply::failed(Errno::NOTCONN))
     }
 
     pub(crate) async fn line(&self, neighbors: Arc<NeighborNumbers>) -> Option<String> {

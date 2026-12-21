@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::{mem, ptr};
+use std::mem;
 
 use libc::{
     c_int, c_uint, c_void, iovec, mmsghdr, msghdr, size_t, sockaddr, socklen_t, ssize_t, timespec,
@@ -67,8 +67,18 @@ pub unsafe extern "C" fn recv(
     flags: c_int,
 ) -> ssize_t {
     let receive = Receive::start(fd, flags);
-    let received =
-        unsafe { kernel::recvfrom(fd, buffer, length, flags, ptr::null_mut(), ptr::null_mut()) };
+    let mut data = iovec { iov_base: buffer, iov_len: length };
+    let mut rights = Rights::new();
+    let mut message: msghdr = unsafe { mem::zeroed() };
+    message.msg_iov = &raw mut data;
+    message.msg_iovlen = 1;
+    rights.set_control(&mut message);
+    let received = unsafe { kernel::recvmsg(fd, &raw mut message, flags | libc::MSG_CMSG_CLOEXEC) };
+    if received >= 0
+        && let Some(attached) = rights.attached(&message)
+    {
+        return receive.with_attached(received, attached);
+    }
     receive.result(length, received)
 }
 
@@ -186,7 +196,13 @@ unsafe fn recvmsg_ours(
     if received < 0 {
         return Err(Errno::last());
     }
-    let attached = rights.attached(&ours);
+    let mut attached = rights.attached(&ours);
+    if kind == Kind::Seqpacket
+        && let Some(call) = attached.take()
+    {
+        receive.give_back(call);
+        return Err(Errno(libc::ENOTCONN));
+    }
     if received == 0 {
         unsafe { receive.empty_message(kind, &ours) }?;
     }
@@ -218,12 +234,19 @@ unsafe fn recvmmsg_ours(
         kernel::recvmmsg(fd, ours.as_mut_ptr(), count, flags | libc::MSG_CMSG_CLOEXEC, timeout)
     };
     let Ok(taken) = usize::try_from(received) else { return Err(Errno::last()) };
-    let attached: Vec<Option<Descriptor>> = ours
+    let mut attached: Vec<Option<Descriptor>> = ours
         .iter()
         .zip(&rights)
         .take(taken)
         .map(|(ours, rights)| rights.attached(&ours.msg_hdr))
         .collect();
+    let before_calls = match kind {
+        Kind::Seqpacket => receive.give_back_calls(&mut attached),
+        Kind::Dgram | Kind::Raw | Kind::Packet => None,
+    };
+    if before_calls == Some(0) {
+        return Err(Errno(libc::ENOTCONN));
+    }
     for (delivered, ((caller, ours), attached)) in
         callers.iter_mut().zip(&ours).zip(attached).enumerate()
     {
@@ -235,7 +258,7 @@ unsafe fn recvmmsg_ours(
         caller.msg_len = ours.msg_len;
         unsafe { copy_back_to_caller(fd, flags, &mut caller.msg_hdr, &ours.msg_hdr, attached) }?;
     }
-    Ok(received)
+    Ok(before_calls.map_or(received, |delivered| delivered as c_int))
 }
 
 impl Receive {
@@ -251,6 +274,30 @@ impl Receive {
             Owner::Kernel => received,
             Owner::Ours(name) => returned(self.empty_read(name.kind).map(|()| received)),
         }
+    }
+
+    fn with_attached(self, received: ssize_t, attached: Descriptor) -> ssize_t {
+        match owner::of(self.fd) {
+            Owner::Ours(name) if name.kind == Kind::Seqpacket => {
+                self.give_back(attached);
+                returned(Err(Errno(libc::ENOTCONN)))
+            }
+            Owner::Ours(_) | Owner::Kernel => received,
+        }
+    }
+
+    fn give_back(self, call: Descriptor) {
+        if self.flags & libc::MSG_PEEK == 0 {
+            service::give_back(self.fd, &call);
+        }
+    }
+
+    fn give_back_calls(self, attached: &mut Vec<Option<Descriptor>>) -> Option<usize> {
+        let first = attached.iter().position(Option::is_some)?;
+        for call in attached.drain(first..).flatten() {
+            self.give_back(call);
+        }
+        Some(first)
     }
 
     unsafe fn empty_message(self, kind: Kind, ours: &msghdr) -> Result<(), Errno> {

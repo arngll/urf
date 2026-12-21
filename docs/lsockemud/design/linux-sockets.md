@@ -535,8 +535,9 @@ or makes the real call, and nothing else.
 | `connect` | Forwarded; fills the socket first when it is non-blocking |
 | `accept`, `accept4` | Asks lsockemud whether the socket listens, then reads the next accepted socket from it with the real `recvmsg` |
 | `sendto`, `sendmsg`, `sendmmsg` | Forwarded when they name an address; otherwise the real call |
-| `read`, `__read_chk`, `readv`, `recv`, `__recv_chk` | The real call; when it reads nothing on a sequenced-packet socket of ours, lsockemud's answer to an empty read |
-| `recvfrom`, `__recvfrom_chk`, `recvmsg`, `recvmmsg` | The real call, then the addresses from what was attached to the data, or from lsockemud on a connected socket; when it reads nothing, as `read` |
+| `read`, `__read_chk`, `readv` | The real call; when it reads nothing on a sequenced-packet socket of ours, lsockemud's answer to an empty read |
+| `recv`, `__recv_chk` | The real `recvmsg`; a call taken from a listening socket of ours is given back to lsockemud and the call is `ENOTCONN`; when it reads nothing, as `read` |
+| `recvfrom`, `__recvfrom_chk`, `recvmsg`, `recvmmsg` | The real call, then the addresses from what was attached to the data, or from lsockemud on a connected socket; a call taken from a listening socket is given back, as `recv` gives it; when it reads nothing, as `read` |
 | `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction, and on a packet socket for none.  `TIOCINQ` is the length of the next message waiting, on a socket of any family; `TIOCOUTQ` on an AX.25, NET/ROM or ROSE socket is the room left in the send buffer; any other request outside the table is the real call.  An interface request the kernel refuses with `ENODEV` is asked of lsockemud, on a socket of any family; a request that changes an interface, which the kernel refuses an unprivileged caller with `EPERM` before it looks for the interface, is asked of lsockemud when `SIOCGIFINDEX` finds no interface of the kernel's by that name |
 | `open`, `open64`, `openat`, `openat64`, `__open_2`, `__open64_2`, `__openat_2`, `__openat64_2` | A file under `/proc/net` or `/proc/sys/net` that lsockemud serves, opened for reading, is a descriptor from lsockemud; any other path is opened for real |
 | `fopen`, `fopen64` | A file under `/proc/net` or `/proc/sys/net` that lsockemud serves, opened for reading, is lsockemud's descriptor opened as a stream; any other path is the C library's own `fopen` |
@@ -574,6 +575,43 @@ library's does, and ends the program through the C library's
 `__chk_fail` when the length is greater.  It is defined only with glibc,
 which alone has `__chk_fail` and whose headers alone make the
 call.  `__read_chk` and `__recv_chk` do the same.
+
+A receive on a listening socket would take the message that carries a
+waiting call, where the kernel's `recvmsg` answered `ENOTCONN` and took
+nothing.  librax25 cannot ask lsockemud before each receive whether the
+socket listens, since that would put a request in front of every read
+of a connected socket, so it finds out from what the receive took and
+undoes it.  On a sequenced-packet socket lsockemud attaches a
+descriptor to a message only when it queues a call, and on a datagram,
+raw or packet socket the descriptor is the memory file of decision 6.
+A descriptor that comes with a message on a socket whose name says it
+is ours and sequenced-packet is therefore the socket of a call that
+was waiting.  librax25 gives the call back: it sends lsockemud a
+request of its own with two descriptors attached, the listening socket
+and the call's socket, closes its copy of the call's socket, and the
+receive fails with `ENOTCONN`.  lsockemud finds both sockets by their
+cookies, asks the call's socket for its peer, which is the caller's
+address the message carried, and sends the message again on the
+listening socket with the call's socket attached.  The call stays up,
+and a later `accept` returns it with the caller's address.  A call
+whose circuit ended while it waited has no peer any more, and lsockemud
+closes it rather than queue it again.  The request is made through any
+signal, as the empty read is, because the receive has already taken the
+message, and a request lost to a signal would lose the call.  With
+`MSG_PEEK` the message is still queued, so nothing is given back: the
+copy of the descriptor the peek installed is closed, and the receive
+fails with `ENOTCONN` all the same.  `recvmmsg` gives back each call it
+took, in order, and returns the messages before the first call, or
+`ENOTCONN` when the first message was one.
+
+`recv` makes the real `recvmsg` with the library's room for one
+descriptor, since the real `recv` would have the kernel discard the
+descriptor, which disconnects the call.  It asks whether the socket is
+ours only when a descriptor came, so a `recv` that returns data costs
+nothing more, and it closes a descriptor that came on any other socket,
+which the kernel would have discarded.  `read` and `readv` cannot
+receive a descriptor, and a call they take is disconnected, as the
+departures say.
 
 A receiving function reads `CLOCK_MONOTONIC` before it makes the real
 call, and when that call returns 0, the caller asked for at least one
@@ -1395,8 +1433,17 @@ family, and is the same code for each.
   again, unless the address was an interface's own: there it refused a
   call the backlog had no room for, and answered a call that no socket
   listened for itself, to carry IP.
-* A `read` on a listening socket takes the message `accept` would have
-  taken, where the kernel returned `ENOTCONN`.
+* A `read` or `readv` on a listening socket takes the message `accept`
+  would have taken, and the call is disconnected, since neither can
+  receive the call's socket; the kernel returned `ENOTCONN`.  Any other
+  receive gives the call back and fails with `ENOTCONN`, but a blocking
+  one waits until a call rings before it fails, and a non-blocking one
+  with no call waiting is `EAGAIN`, where the kernel failed at once, as
+  a receive on a socket that was never connected waits.  A
+  call given back waits behind the calls that were already waiting,
+  where the kernel's receive took nothing and left the calls in their
+  order, and a call whose circuit ended while it waited is not queued
+  again, where the kernel's `accept` still returned it.
 * `accept` on a connected AX.25 datagram or raw socket is
   `EOPNOTSUPP`, which librax25 answers from the socket's name alone,
   where the kernel first found the socket connected and returned

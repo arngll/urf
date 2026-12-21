@@ -423,7 +423,8 @@ fn a_fortified_read_or_recv_whose_length_is_not_constant_calls_the_checking_form
             name.starts_with("read") || name.starts_with("recv")
         })
         .collect();
-    let expected = ["__read_chk", "__recv_chk", "read", "readv", "recvfrom", "recvmmsg", "recvmsg"];
+    let expected =
+        ["__read_chk", "__recv_chk", "read", "readv", "recv", "recvfrom", "recvmmsg", "recvmsg"];
     assert_eq!(receives, expected);
 }
 
