@@ -7,9 +7,8 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    fn capabilities_round_trip(bits in any::<[bool; 6]>(), version in (any::<u16>(), any::<u16>(), any::<u16>())) {
-        let [blocked, hierarchical, compressed, b1, b2, didadit] = bits;
-        let flags = SidFlags { blocked, hierarchical, compressed, b1, b2, didadit };
+    fn capabilities_round_trip(bits in any::<u8>(), version in (any::<u16>(), any::<u16>(), any::<u16>())) {
+        let flags = SidFlags::from_bits_truncate(bits);
         let version = format!("{}.{}.{}", version.0, version.1, version.2);
         prop_assert_eq!(parse_sid(&generate_sid(&version, flags)), Some(flags));
     }

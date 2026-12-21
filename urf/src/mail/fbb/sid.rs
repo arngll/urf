@@ -159,12 +159,7 @@ mod tests {
     fn parse_bpq_sid() {
         assert_eq!(
             parse_sid("[ubb-5.0.0-FHB$]"),
-            Some(SidFlags {
-                blocked: true,
-                hierarchical: true,
-                compressed: true,
-                ..SidFlags::default()
-            })
+            Some(SidFlags::BLOCKED | SidFlags::HIERARCHICAL | SidFlags::COMPRESSED)
         );
     }
 
@@ -172,12 +167,7 @@ mod tests {
     fn parse_fbb_sid() {
         assert_eq!(
             parse_sid("[FBB-7.0.10-FHB$]"),
-            Some(SidFlags {
-                blocked: true,
-                hierarchical: true,
-                compressed: true,
-                ..SidFlags::default()
-            })
+            Some(SidFlags::BLOCKED | SidFlags::HIERARCHICAL | SidFlags::COMPRESSED)
         );
     }
 
@@ -186,13 +176,7 @@ mod tests {
         // B2FHIM$ — B=compressed, 2=B2, F=blocked, H=hierarchical, I/M=unknown (ignored), $=MBL
         assert_eq!(
             parse_sid("[RMS Express-1.5.43.0-B2FHIM$]"),
-            Some(SidFlags {
-                blocked: true,
-                hierarchical: true,
-                compressed: true,
-                b2: true,
-                ..SidFlags::default()
-            })
+            Some(SidFlags::BLOCKED | SidFlags::HIERARCHICAL | SidFlags::COMPRESSED | SidFlags::B2)
         );
     }
 
@@ -201,13 +185,7 @@ mod tests {
         // B2FH$ — B=compressed, 2=B2, F=blocked, H=hierarchical, $=MBL
         assert_eq!(
             parse_sid("[WL2K-4.0-B2FH$]"),
-            Some(SidFlags {
-                blocked: true,
-                hierarchical: true,
-                compressed: true,
-                b2: true,
-                ..SidFlags::default()
-            })
+            Some(SidFlags::BLOCKED | SidFlags::HIERARCHICAL | SidFlags::COMPRESSED | SidFlags::B2)
         );
     }
 
@@ -215,14 +193,13 @@ mod tests {
     fn a_linbpq_sid_offers_blocked_compressed_b1_and_b2_forwarding() {
         assert_eq!(
             parse_sid("[BPQ-6.0.24.1-B12FWIHJM$]"),
-            Some(SidFlags {
-                blocked: true,
-                hierarchical: true,
-                compressed: true,
-                b1: true,
-                b2: true,
-                didadit: false,
-            })
+            Some(
+                SidFlags::BLOCKED
+                    | SidFlags::HIERARCHICAL
+                    | SidFlags::COMPRESSED
+                    | SidFlags::B1
+                    | SidFlags::B2
+            )
         );
     }
 
@@ -230,13 +207,7 @@ mod tests {
     fn parse_b1_sid() {
         assert_eq!(
             parse_sid("[TestBBS-1.0-FHB1$]"),
-            Some(SidFlags {
-                blocked: true,
-                hierarchical: true,
-                compressed: true,
-                b1: true,
-                ..SidFlags::default()
-            })
+            Some(SidFlags::BLOCKED | SidFlags::HIERARCHICAL | SidFlags::COMPRESSED | SidFlags::B1)
         );
     }
 
@@ -273,13 +244,13 @@ mod tests {
     #[test]
     fn a_partner_forwarded_fbb_style_is_offered_didadit_and_no_one_else_is() {
         let fbb = ForwardRemoteConfig::new(crate::types::station::Id::parse("W1AW").unwrap());
-        assert!(SidFlags::offered_to(Some(&fbb)).didadit);
+        assert!(SidFlags::offered_to(Some(&fbb)).contains(SidFlags::DIDADIT));
         let mbl = ForwardRemoteConfig {
             forwarding: Forwarding::Mbl { ctrl_z: true },
             ..ForwardRemoteConfig::new(crate::types::station::Id::parse("W1AW").unwrap())
         };
-        assert!(!SidFlags::offered_to(Some(&mbl)).didadit);
-        assert!(!SidFlags::offered_to(None).didadit);
+        assert!(!SidFlags::offered_to(Some(&mbl)).contains(SidFlags::DIDADIT));
+        assert!(!SidFlags::offered_to(None).contains(SidFlags::DIDADIT));
     }
 
     #[test]
@@ -330,14 +301,7 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        let flags = SidFlags {
-            blocked: true,
-            hierarchical: true,
-            compressed: true,
-            b1: false,
-            b2: false,
-            didadit: false,
-        };
+        let flags = SidFlags::BLOCKED | SidFlags::HIERARCHICAL | SidFlags::COMPRESSED;
         let sid = generate_sid("2.0.0", flags);
         assert_eq!(sid, "[ubb-2.0.0-FHB$]");
 
@@ -347,14 +311,12 @@ mod tests {
 
     #[test]
     fn roundtrip_all_flags() {
-        let flags = SidFlags {
-            blocked: true,
-            hierarchical: true,
-            compressed: true,
-            b1: true,
-            b2: true,
-            didadit: true,
-        };
+        let flags = SidFlags::BLOCKED
+            | SidFlags::HIERARCHICAL
+            | SidFlags::COMPRESSED
+            | SidFlags::B1
+            | SidFlags::B2
+            | SidFlags::DIDADIT;
         let sid = generate_sid("1.0", flags);
         assert_eq!(sid, "[ubb-1.0-FHB12D$]");
 
@@ -373,12 +335,7 @@ mod tests {
     fn parse_with_whitespace() {
         assert_eq!(
             parse_sid("  [FBB-7.0.10-FHB$]  "),
-            Some(SidFlags {
-                blocked: true,
-                hierarchical: true,
-                compressed: true,
-                ..SidFlags::default()
-            })
+            Some(SidFlags::BLOCKED | SidFlags::HIERARCHICAL | SidFlags::COMPRESSED)
         );
     }
 
@@ -386,38 +343,27 @@ mod tests {
     fn parse_didadit_sid() {
         assert_eq!(
             parse_sid("[ubb-1.0-FHBD$]"),
-            Some(SidFlags {
-                blocked: true,
-                hierarchical: true,
-                compressed: true,
-                didadit: true,
-                ..SidFlags::default()
-            })
+            Some(
+                SidFlags::BLOCKED
+                    | SidFlags::HIERARCHICAL
+                    | SidFlags::COMPRESSED
+                    | SidFlags::DIDADIT
+            )
         );
     }
 
     #[test]
     fn generate_didadit_flag() {
-        let flags = SidFlags {
-            blocked: true,
-            hierarchical: true,
-            compressed: true,
-            didadit: true,
-            ..Default::default()
-        };
+        let flags =
+            SidFlags::BLOCKED | SidFlags::HIERARCHICAL | SidFlags::COMPRESSED | SidFlags::DIDADIT;
         let sid = generate_sid("1.0", flags);
         assert_eq!(sid, "[ubb-1.0-FHBD$]");
     }
 
     #[test]
     fn roundtrip_with_didadit() {
-        let flags = SidFlags {
-            blocked: true,
-            hierarchical: true,
-            compressed: true,
-            didadit: true,
-            ..Default::default()
-        };
+        let flags =
+            SidFlags::BLOCKED | SidFlags::HIERARCHICAL | SidFlags::COMPRESSED | SidFlags::DIDADIT;
         let sid = generate_sid("0.1", flags);
         assert_eq!(sid, "[ubb-0.1-FHBD$]");
 
@@ -432,20 +378,20 @@ mod tests {
             ..ForwardRemoteConfig::new(crate::types::station::Id::parse("W1AW").unwrap())
         };
         let offered = SidFlags::offered_to(Some(&mbl));
-        assert!(!offered.blocked, "no F: there are no proposals to block");
-        assert!(!offered.compressed, "no B: a body goes as plain ASCII");
-        assert!(!offered.b1);
-        assert!(!offered.b2);
-        assert!(!offered.didadit, "no D: a body goes as plain ASCII");
-        assert!(offered.hierarchical, "a hierarchical address is still read");
+        assert!(!offered.contains(SidFlags::BLOCKED), "no F: there are no proposals to block");
+        assert!(!offered.contains(SidFlags::COMPRESSED), "no B: a body goes as plain ASCII");
+        assert!(!offered.contains(SidFlags::B1));
+        assert!(!offered.contains(SidFlags::B2));
+        assert!(!offered.contains(SidFlags::DIDADIT), "no D: a body goes as plain ASCII");
+        assert!(offered.contains(SidFlags::HIERARCHICAL), "a hierarchical address is still read");
 
         let fbb = ForwardRemoteConfig {
             allow_b1: true,
             ..ForwardRemoteConfig::new(crate::types::station::Id::parse("W1AW").unwrap())
         };
         let offered = SidFlags::offered_to(Some(&fbb));
-        assert!(offered.blocked);
-        assert!(offered.compressed);
-        assert!(offered.b1);
+        assert!(offered.contains(SidFlags::BLOCKED));
+        assert!(offered.contains(SidFlags::COMPRESSED));
+        assert!(offered.contains(SidFlags::B1));
     }
 }
