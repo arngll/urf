@@ -298,6 +298,7 @@ enum Workaround {
   WORKAROUND_LONG_DATA_PACKETS = 3;
   WORKAROUND_MESSAGE_PER_PACKET = 4;
   WORKAROUND_NO_INTERRUPTS = 5;
+  WORKAROUND_RESEND_AFTER_RESET = 6;
 }
 
 message NeighborAddRequest { Neighbor neighbor = 1; }

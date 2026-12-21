@@ -1174,8 +1174,9 @@ implementation's errata make necessary for that neighbor, and the
 provider makes it for that neighbor alone.  A neighbor carries no option
 the station has not named.  With `long-info-fields` the provider takes
 I fields of up to 260 octets on the neighbor's links, whatever their N1.
-`segment-unnegotiated`, `long-data-packets`, `message-per-packet` and
-`nointerrupts` work around the errata of the same names in
+`segment-unnegotiated`, `long-data-packets`, `message-per-packet`,
+`nointerrupts` and `resend-after-reset` work around the errata of the
+same names in
 [linux-ax25-errata.md](/docs/design/linux-ax25-errata.md), whose
 "Options" section says what each does.
 

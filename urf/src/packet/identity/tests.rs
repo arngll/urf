@@ -230,6 +230,7 @@ port "vhf" {
             long-data-packets
             message-per-packet
             nointerrupts
+            resend-after-reset
         }
     }
 }

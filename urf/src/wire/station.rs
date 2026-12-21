@@ -239,6 +239,7 @@ pub enum Workaround {
     MessagePerPacket,
     #[strum(serialize = "nointerrupts")]
     NoInterrupts,
+    ResendAfterReset,
 }
 
 impl Workaround {
@@ -250,6 +251,7 @@ impl Workaround {
             v1::Workaround::LongDataPackets => Some(Self::LongDataPackets),
             v1::Workaround::MessagePerPacket => Some(Self::MessagePerPacket),
             v1::Workaround::NoInterrupts => Some(Self::NoInterrupts),
+            v1::Workaround::ResendAfterReset => Some(Self::ResendAfterReset),
         }
     }
 
@@ -275,6 +277,7 @@ impl From<Workaround> for i32 {
             Workaround::LongDataPackets => v1::Workaround::LongDataPackets,
             Workaround::MessagePerPacket => v1::Workaround::MessagePerPacket,
             Workaround::NoInterrupts => v1::Workaround::NoInterrupts,
+            Workaround::ResendAfterReset => v1::Workaround::ResendAfterReset,
         };
         wire.into()
     }

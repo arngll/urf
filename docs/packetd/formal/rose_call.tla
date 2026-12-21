@@ -17,21 +17,27 @@
 \* the hold-back exactly while an acknowledgment is owed; the idle
 \* timer runs exactly in Data Transfer when the operator set one;
 \* data goes only in Data Transfer; a closed call has no timer
-\* and nothing queued; a reset loses nothing the session wrote,
-\* sending again what was unacknowledged; and what the session wrote
+\* and nothing queued; what the session wrote is acknowledged, out,
+\* queued or discarded by a reset; and what the session wrote
 \* before its goodbye is never added to: what the CLEAR REQUEST the
 \* goodbye waits on waits for never grows.  That it is reached is not
 \* checked: a far end that stays RNR, or a stalled call with no idle
-\* timer, never gets there.  With Requeue FALSE a reset drops
-\* what was unacknowledged, as the code did before ukza-831.71,
-\* and rose_call_unrequeued.cfg shows ResetLosesNothing fails.
+\* timer, never gets there.  Requeue is the neighbor's
+\* resend-after-reset option (urf-ln5.24.21).  Without it, as X.25
+\* 4.4.3 has it and rose_call.cfg checks, a reset discards everything
+\* that was out (ResetDiscardsWhatWasOut), and rose_call_unrequeued.cfg
+\* shows ResetLosesNothing fails.  With it (rose_call_resend.cfg) a reset
+\* sends again what was unacknowledged and loses nothing, but for what a
+\* far end's reset refusing the packet itself (diagnostic 33, 38 or 39)
+\* discards (ResetLosesNothing).  Message boundaries are not modeled:
+\* the code also discards the rest of a message a reset cut.
 \*
 \* What a reset cannot promise is that nothing is repeated.  A piece
 \* the far end took and had not yet acknowledged when the reset came
 \* is unacknowledged here, so it goes again from zero, and the far end,
 \* its V(R) zeroed too, takes it a second time.  X.25 lets a reset lose
 \* data in transit; Linux's rose_requeue_frames, which the code
-\* follows, trades that loss for this repeat, and nothing in PLP tells
+\* follows with Requeue, trades that loss for this repeat, and nothing in PLP tells
 \* the two apart.  It is X.25's limit and is not checked here: this
 \* model has one end, and what the far end passed up is not in it.
 \*
@@ -59,7 +65,7 @@ CONSTANTS
     Window,     \* frames unacknowledged at once, 1 to 7
     MaxEvents,  \* bound on total events
     MaxRejects, \* REJs in a row with nothing acknowledged before a reset
-    Requeue,    \* whether a reset sends again what was unacknowledged
+    Requeue,    \* resend-after-reset: whether a reset sends again what was unacknowledged
     IdleTimeout \* whether the operator set an idle timeout
 
 ASSUME Window >= 1 /\ Window <= 7
@@ -86,10 +92,13 @@ VARIABLES
     vl,             \* V(L): the last N(R) we sent
     written,        \* pieces the session has written, a ghost
     idle,           \* the idle timer runs
+    lost,           \* pieces resets discarded, a ghost
+    refused,        \* of those, pieces far-end resets refusing the packet discarded
+    resets,         \* resets so far, a ghost
     events
 
 vars == <<state, vs, va, outbox, peer_busy, own_busy, ack_pending, timer,
-          rejects, goodbye, vr, vl, written, idle, events>>
+          rejects, goodbye, vr, vl, written, idle, lost, refused, resets, events>>
 
 Hold == vs - va
 
@@ -104,6 +113,13 @@ Owed == outbox + Hold
 \* Requeue FALSE none.
 Requeued(n) == IF Requeue THEN n ELSE 0
 
+\* A reset of ours, or one for a REJ past the bound, with `n`
+\* unacknowledged: what it puts back is not lost.
+OurReset(n) ==
+    /\ lost' = lost + n - Requeued(n)
+    /\ resets' = resets + 1
+    /\ UNCHANGED refused
+
 Init ==
     /\ state \in {"AwaitingCallAccepted", "DataTransfer", "DeferredCallAcceptance"}
     /\ vs = 0 /\ va = 0 /\ outbox = 0
@@ -114,6 +130,7 @@ Init ==
     /\ vr = 0 /\ vl = 0
     /\ written = 0
     /\ idle = (IdleTimeout /\ state = "DataTransfer")
+    /\ lost = 0 /\ refused = 0 /\ resets = 0
     /\ events = 0
 
 Tick == events' = events + 1 /\ events < MaxEvents
@@ -293,6 +310,7 @@ BadNr ==
     /\ Tick
     /\ state' = "AwaitingResetConfirmation"
     /\ outbox' = outbox + Requeued(Hold) /\ vs' = va
+    /\ OurReset(Hold)
     /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
     /\ timer' = TRUE
     /\ rejects' = 0
@@ -307,6 +325,7 @@ OutOfTurn ==
     /\ \E nr \in va..vs :
         /\ va' = nr /\ vs' = nr
         /\ outbox' = outbox + Requeued(vs - nr)
+        /\ OurReset(vs - nr)
     /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
     /\ timer' = TRUE
     /\ rejects' = 0
@@ -327,6 +346,7 @@ PeerRej ==
         IF r >= MaxRejects
         THEN /\ state' = "AwaitingResetConfirmation"
              /\ va' = nr /\ vs' = nr /\ outbox' = outbox + Requeued(vs - nr)
+             /\ OurReset(vs - nr)
              /\ rejects' = 0
              /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
              /\ timer' = TRUE
@@ -340,19 +360,25 @@ PeerRej ==
              /\ ack_pending' = (ack_pending /\ n = 0)
              /\ timer' = (ack_pending /\ n = 0)
              /\ vl' = IF n > 0 THEN vr ELSE vl
-             /\ UNCHANGED <<state, own_busy, idle>>
+             /\ UNCHANGED <<state, own_busy, idle, lost, refused, resets>>
     /\ UNCHANGED <<goodbye, vr>>
 
 \* The far end's reset while we are in Data Transfer: confirmed,
 \* everything unacknowledged goes again, at once as far as the
-\* window allows.
+\* window allows, with Requeue and unless its diagnostic refuses the
+\* packet itself.
 PeerReset ==
     /\ state = "DataTransfer"
     /\ Tick
-    /\ LET queued == outbox + Requeued(Hold) IN
+    /\ \E refusing \in BOOLEAN :
+       LET back == IF refusing THEN 0 ELSE Requeued(Hold) IN
+       LET queued == outbox + back IN
        LET n == IF queued < Window THEN queued ELSE Window IN
        /\ vs' = va + n
        /\ outbox' = queued - n
+       /\ lost' = lost + Hold - back
+       /\ refused' = refused + (IF refusing THEN Hold ELSE 0)
+       /\ resets' = resets + 1
     /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
     /\ timer' = FALSE
     /\ rejects' = 0
@@ -417,7 +443,12 @@ IdleExpired ==
     /\ UNCHANGED rejects
 
 Next ==
-    \/ SessionSend
+    \/ SessionSend /\ UNCHANGED <<lost, refused, resets>>
+    \/ /\ \/ BadNr
+          \/ OutOfTurn
+          \/ PeerRej
+          \/ PeerReset
+       /\ UNCHANGED written
     \/ /\ \/ Accept
           \/ Clear
           \/ Goodbye
@@ -429,14 +460,10 @@ Next ==
           \/ Lost
           \/ PeerAck
           \/ PeerData
-          \/ PeerRej
-          \/ BadNr
-          \/ OutOfTurn
-          \/ PeerReset
           \/ PeerResetConfirm
           \/ TimerExpired
           \/ IdleExpired
-       /\ UNCHANGED written
+       /\ UNCHANGED <<written, lost, refused, resets>>
 
 Spec == Init /\ [][Next]_vars
 
@@ -453,6 +480,8 @@ TypeOK ==
     /\ rejects \in Nat
     /\ written \in Nat
     /\ idle \in BOOLEAN
+    /\ lost \in Nat /\ refused \in Nat /\ refused <= lost
+    /\ resets \in Nat
 
 WindowHolds == Hold <= Window
 
@@ -489,10 +518,19 @@ GoodbyeOnlyWhereItWaits ==
 NothingIsTakenAfterAGoodbye ==
     [][goodbye => outbox' + (vs' - va') <= Owed]_vars
 
-\* A reset loses nothing: what the session wrote is acknowledged, out
-\* or queued, while the call is up.
-ResetLosesNothing ==
-    state \in {"DataTransfer", "AwaitingResetConfirmation"} => va + Owed = written
+\* What the session wrote is acknowledged, out, queued, or discarded
+\* by a reset, while the call is up.
+ResetAccounted ==
+    state \in {"DataTransfer", "AwaitingResetConfirmation"} => va + Owed + lost = written
+
+\* A reset loses nothing but what a far end's reset refusing the packet
+\* discards: with Requeue.
+ResetLosesNothing == lost = refused
+
+\* Every reset discards what was out after the acknowledgment it came
+\* with: without Requeue.
+ResetDiscardsWhatWasOut ==
+    [][resets' # resets => lost' = lost + (vs - va')]_vars
 
 SafetyInvariant ==
     /\ TypeOK
@@ -503,7 +541,7 @@ SafetyInvariant ==
     /\ QueueOnlyWhenBlocked
     /\ TimerFitsState
     /\ ClosedIsFinal
-    /\ ResetLosesNothing
+    /\ ResetAccounted
     /\ IdleFitsState
 
 ====

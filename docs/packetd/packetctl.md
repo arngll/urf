@@ -32,7 +32,7 @@ restarts.
 | `packetctl identity` | Prints the identity in force (`Configuration`). |
 | `packetctl neighbors` | Prints the neighbor table, configured and learned (`NeighborStat`). |
 | `packetctl routes` | Prints the NET/ROM destinations, the ROSE routes, and the names answered at this station (`RouteStat`). |
-| `packetctl neighbor add NEIGHBOR PORT [--via DIGIPEATER]... [--mode MODULATION FRAMING] [--netrom [--quality QUALITY] [--inp3]] [--option NAME]...` | Adds one neighbor, or replaces its settings.  Each `--option` names a workaround for an erratum of the neighbor's: `long-info-fields`, `segment-unnegotiated`, `long-data-packets`, `message-per-packet` or `nointerrupts` (linux-ax25-errata.md, "Options"). |
+| `packetctl neighbor add NEIGHBOR PORT [--via DIGIPEATER]... [--mode MODULATION FRAMING] [--netrom [--quality QUALITY] [--inp3]] [--option NAME]...` | Adds one neighbor, or replaces its settings.  Each `--option` names a workaround for an erratum of the neighbor's: `long-info-fields`, `segment-unnegotiated`, `long-data-packets`, `message-per-packet`, `nointerrupts` or `resend-after-reset` (linux-ax25-errata.md, "Options"). |
 | `packetctl neighbor remove NEIGHBOR PORT` | Removes one. |
 | `packetctl route add PREFIX MASK NEIGHBOR PORT` | Adds one ROSE route, through a neighbor already configured. |
 | `packetctl route remove PREFIX MASK NEIGHBOR PORT` | Removes one. |
@@ -85,7 +85,7 @@ port "vhf1" {
 | `arngll { address }` | The station's ARNGLL address. |
 | `port NAME { address; digipeat ... }` | The port's address, the NET/ROM node's or else the ROSE node's when unset, and the aliases it repeats for. |
 | `port NAME { neighbor ADDRESS via= mode= }` | How a neighbor on the port is reached: the digipeaters on the way, `via="RELAY,W1XX"`, and the modulation and framing of its links, `mode="G3RUH9600 IL2PC"`.  A neighbor a route names without such a line is reached directly, in the port's default mode. |
-| `port NAME { neighbor ADDRESS { options { NAME ... } } }` | The neighbor's options, one name to a line, each a workaround for an erratum of the neighbor's: `long-info-fields`, `segment-unnegotiated`, `long-data-packets`, `message-per-packet` or `nointerrupts` (linux-ax25-errata.md, "Options").  A name packetd does not know is refused. |
+| `port NAME { neighbor ADDRESS { options { NAME ... } } }` | The neighbor's options, one name to a line, each a workaround for an erratum of the neighbor's: `long-info-fields`, `segment-unnegotiated`, `long-data-packets`, `message-per-packet`, `nointerrupts` or `resend-after-reset` (linux-ax25-errata.md, "Options").  A name packetd does not know is refused. |
 
 Each block is optional; a station that only repeats needs one `port`
 block (`docs/packetd/stations/n7lem-1`).

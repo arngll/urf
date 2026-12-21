@@ -221,7 +221,7 @@ fn a_reject_for_every_resend_is_a_reset_after_a_windowful_of_them() {
     // acknowledges nothing is: after as many rejects as the
     // modulus has numbers with no progress, the far end is not
     // following the sequence at all (ukza-1nl.27).
-    let (mut a, _b) = connected_with(Params::default());
+    let (mut a, _b) = connected_with(resending());
     let _ = a.send(Bytes::from_static(b"one"), false);
     let _ = a.send(Bytes::from_static(b"two"), false);
     let reject = Packet { lci: lci(1), body: PacketBody::Rej { nr: seq(0) } };
@@ -1555,7 +1555,7 @@ fn a_call_counts_what_it_sends_again_and_the_packets_whose_last_piece_has_yet_to
     let in_fours = Params {
         paclen: NonZeroUsize::new(4).unwrap(),
         window: Window::new(2).unwrap(),
-        ..Params::default()
+        ..resending()
     };
     let (mut a, _b) = connected_with(in_fours);
     let counts = |a: &Call| (a.unsent(), a.outstanding(), a.sent_again());
@@ -1583,7 +1583,7 @@ fn a_call_counts_what_it_sends_again_and_the_packets_whose_last_piece_has_yet_to
 
 #[test]
 fn a_call_that_is_cleared_has_nothing_left_to_send_or_to_be_acknowledged() {
-    let (mut a, _b) = connected();
+    let (mut a, _b) = connected_with(resending());
     let _ = a.send(Bytes::from_static(b"one"), false);
     let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
     assert_eq!((a.unsent(), a.outstanding()), (0, 1));
@@ -1665,7 +1665,8 @@ fn a_data_packet_as_long_as_the_calls_paclen_is_delivered() {
 
 #[test]
 fn a_call_with_long_data_packets_delivers_a_data_packet_of_any_length() {
-    let (mut a, _b) = connected_with(Params { long_data_packets: true, ..Params::default() });
+    let (mut a, _b) =
+        connected_with(Params { workarounds: Workarounds::LONG_DATA_PACKETS, ..Params::default() });
     let taken = a.on_packet(&data_of(703));
     let data = Bytes::from(vec![0x55; 703]);
     assert_eq!(taken.indications, vec![Indication::Data { data, qualified: false, more: false }]);
@@ -1686,7 +1687,7 @@ fn the_size_in_force_is_the_paclen_the_call_was_retuned_to() {
 fn a_call_with_message_per_packet_sends_each_message_as_one_data_packet_with_m_clear() {
     let params = Params {
         paclen: NonZeroUsize::new(4).unwrap(),
-        message_per_packet: true,
+        workarounds: Workarounds::MESSAGE_PER_PACKET,
         ..Params::default()
     };
     let (mut a, _b) = connected_with(params);
@@ -1849,7 +1850,8 @@ fn a_session_cannot_interrupt_a_call_outside_data_transfer() {
 
 #[test]
 fn a_call_with_nointerrupts_refuses_its_sessions_interrupt_and_takes_one_that_arrives() {
-    let (mut a, _b) = connected_with(Params { no_interrupts: true, ..Params::default() });
+    let (mut a, _b) =
+        connected_with(Params { workarounds: Workarounds::NO_INTERRUPTS, ..Params::default() });
     assert_eq!(a.interrupt(interrupt_of(b"\x01")), Err(InterruptRefused::NoInterrupts));
     let heard = a.on_packet(&interrupt_packet(b"\x02"));
     assert_eq!(heard.transmit, vec![interrupt_confirmation()]);
@@ -1924,7 +1926,7 @@ fn a_packet_that_cannot_be_read_during_a_reset_of_ours_is_discarded() {
 }
 
 fn resending() -> Params {
-    Params { resend_after_reset: true, ..Params::default() }
+    Params { workarounds: Workarounds::RESEND_AFTER_RESET, ..Params::default() }
 }
 
 fn data_of_bytes(ns: u8, more: bool, data: &'static [u8]) -> Packet {

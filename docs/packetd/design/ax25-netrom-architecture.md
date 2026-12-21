@@ -2465,16 +2465,26 @@ out of turn, as X.25 has it for a P(S) that is not the one expected,
 resets the call, and what came in sequence is acknowledged first, RR
 or RNR, so that the far end does not send that again (mod-orphan's
 `rose_in.c`, state 3).  An N(R) that
-acknowledges nothing we sent resets the call too, and a reset either
-way zeroes the numbers and sends what was unacknowledged again
-(`rose_requeue_frames`).  So a reset may repeat a piece, and never
-loses one: what the far end took and had not yet acknowledged when
-the reset came is unacknowledged here and goes again from zero, and
-the far end, its V(R) zeroed too, takes it a second time.  X.25 lets
-a reset lose data in transit instead, and PLP has nothing that tells
-a repeat from a new piece; Linux trades the loss for the repeat, and
-packetd follows Linux.  This is X.25's limit, not a fault to fix here;
-`rose_call.tla` checks the loss and not the repeat.  The session is
+acknowledges nothing we sent resets the call too.  A reset either way
+zeroes the numbers and, as X.25 4.4.3 has it, discards what was sent
+and not acknowledged, with the rest of a message whose piece it
+discarded (`Call::discard`); nothing is sent again, and the session,
+told of the reset, knows that what was in flight may be lost.  On a
+call routed through a neighbor with the `resend-after-reset` option
+(`Workarounds::RESEND_AFTER_RESET`, linux-ax25-errata.md R13) a reset sends
+what was unacknowledged again from zero, as Linux's
+`rose_requeue_frames` does, so that it may repeat a piece and never
+loses one: what the far end took and had not yet acknowledged when the
+reset came is unacknowledged here and goes again, and the far end, its
+V(R) zeroed too, takes it a second time.  Even with the option, a
+reset from the far end whose diagnostic refuses the packet itself, 39
+for one too long, 38 too short or 33 of an unknown type, discards it,
+since sending it again would draw the same reset for as long as the
+call lasted (urf-ln5.24.21).  `rose_call.tla` checks both: by default
+every reset discards what was out (`ResetDiscardsWhatWasOut`,
+`rose_call.cfg`); with the option nothing is lost but what such a
+refusal discards (`ResetLosesNothing`, `rose_call_resend.cfg`), and
+the repeat is not checked.  The session is
 told of every reset, whichever end began it, with the cause and
 diagnostic of the RESET REQUEST: those the far end gave.  One of ours
 for an error of the far end's goes with local procedure error and the
@@ -2505,7 +2515,7 @@ state d3 does.  X.25's annex D gives the interrupt no timer, and the
 call runs none.  The session's interrupt is refused
 (`InterruptRefused`), and nothing sent, outside Data Transfer, and on
 a call routed through a neighbor with the `nointerrupts` option
-(`Params::no_interrupts`, set by `Rose::params_through`); an INTERRUPT
+(`Workarounds::NO_INTERRUPTS`, set by `Rose::params_through`); an INTERRUPT
 that arrives on such a call is confirmed and handed over as on any
 other.
 REJ, which Linux does not send, is taken as RR plus a resend, and a
@@ -2530,7 +2540,7 @@ paclen is the client's, longer or shorter than the default, or the
 call carries sends each as one DATA packet with no M bit, as Linux
 built without `M_BIT` sends every write.  A call routed through a
 neighbor with the `message-per-packet` option
-(`Params::message_per_packet`, set by `Rose::params_through`) sends
+(`Workarounds::MESSAGE_PER_PACKET`, set by `Rose::params_through`) sends
 each message as one DATA packet with no M bit whatever its paclen, and
 reports as its largest packet the most one DATA packet carries on the
 link (`Rose::paclen_link_carries`), so a longer write is refused.  A DATA packet longer than the
@@ -2540,7 +2550,7 @@ is held to paclen, the packet size in force, as X.25 holds a DATA
 packet to its packet size (4.3.2): a longer one resets the call with
 cause local procedure error and diagnostic 39 and is not delivered
 (`Call::on_data`).  On a call routed through a neighbor with the
-`long-data-packets` option (`Params::long_data_packets`, set from the
+`long-data-packets` option (`Workarounds::LONG_DATA_PACKETS`, set from the
 neighbor's port table by `Rose::params_through` when the call is placed,
 taken or sent on to the next alternative), a DATA packet of any length
 is taken.  The pieces of one marked M are put back together, up to the
@@ -2792,9 +2802,12 @@ full or the far end is busy; the state's timer runs exactly in the
 states that have one, and the hold-back exactly while an
 acknowledgment is owed, and the idle timer exactly in Data Transfer
 when one is set; data goes only in Data Transfer; a closed
-call has no timer and nothing queued; a reset loses nothing the
-session wrote, where with the requeue taken out
-(`rose_call_unrequeued.cfg`) TLC finds a reset that does; a frame out
+call has no timer and nothing queued; everything the session wrote is
+acknowledged, out, queued or discarded by a reset; by default a reset
+discards what was out (`rose_call.cfg`), so that TLC finds one that
+loses data (`rose_call_unrequeued.cfg`), and with `resend-after-reset`
+a reset loses nothing but what a far end's refusal of the packet
+discards (`rose_call_resend.cfg`); a frame out
 of turn is acknowledged up to the last in turn and resets the call; and a
 goodbye waits only while a call is placed or up, taking nothing further from
 the session, so what it waits on only shrinks and the CLEAR REQUEST

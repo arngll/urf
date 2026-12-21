@@ -82,6 +82,13 @@ const LONGEST_PACLEN: NonZeroUsize = NonZeroUsize::new(LARGEST_PACKET as usize).
 
 const GOODBYE: Clear = Clear { cause: 0, diagnostic: 0 };
 
+const CALL_WORKAROUNDS: [(Workaround, state::Workarounds); 4] = [
+    (Workaround::LongDataPackets, state::Workarounds::LONG_DATA_PACKETS),
+    (Workaround::MessagePerPacket, state::Workarounds::MESSAGE_PER_PACKET),
+    (Workaround::NoInterrupts, state::Workarounds::NO_INTERRUPTS),
+    (Workaround::ResendAfterReset, state::Workarounds::RESEND_AFTER_RESET),
+];
+
 // ---------------------------------------------------------------------------
 // The handle
 // ---------------------------------------------------------------------------
@@ -1650,7 +1657,8 @@ impl Rose {
         if let Some(params) = longer {
             self.drive(key, |c| c.retune(state::Params { paclen: carried, ..params }));
         }
-        let one_packet = params.is_some_and(|params| params.message_per_packet);
+        let one_packet =
+            params.is_some_and(|params| params.has(state::Workarounds::MESSAGE_PER_PACKET));
         let largest_packet = if longer.is_some() || one_packet {
             u32::try_from(carried.get()).unwrap_or(LARGEST_PACKET)
         } else {
@@ -1663,9 +1671,11 @@ impl Rose {
         let has =
             |option| self.switch.mac(via.port).is_some_and(|mac| mac.neighbor_has(via.id, option));
         state::Params {
-            long_data_packets: has(Workaround::LongDataPackets),
-            message_per_packet: has(Workaround::MessagePerPacket),
-            no_interrupts: has(Workaround::NoInterrupts),
+            workarounds: CALL_WORKAROUNDS
+                .into_iter()
+                .filter(|(option, _)| has(*option))
+                .map(|(_, workaround)| workaround)
+                .collect(),
             ..params
         }
     }

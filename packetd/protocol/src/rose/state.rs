@@ -59,9 +59,17 @@ pub struct Params {
     /// Frames unacknowledged at once.
     pub window: Window,
     pub paclen: NonZeroUsize,
-    pub long_data_packets: bool,
-    pub message_per_packet: bool,
-    pub no_interrupts: bool,
+    pub workarounds: Workarounds,
+}
+
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Workarounds: u8 {
+        const LONG_DATA_PACKETS = 1;
+        const MESSAGE_PER_PACKET = 1 << 1;
+        const NO_INTERRUPTS = 1 << 2;
+        const RESEND_AFTER_RESET = 1 << 3;
+    }
 }
 
 const PACLEN: NonZeroUsize = NonZeroUsize::new(253).unwrap();
@@ -94,17 +102,23 @@ impl Default for Params {
             idle: None,
             window: Window::MAX,
             paclen: PACLEN,
-            long_data_packets: false,
-            message_per_packet: false,
-            no_interrupts: false,
+            workarounds: Workarounds::empty(),
         }
     }
 }
 
+fn refuses_the_packet(diagnostic: u8) -> bool {
+    matches!(diagnostic, PACKET_TOO_LONG | PACKET_TOO_SHORT | UNIDENTIFIABLE)
+}
+
 impl Params {
+    pub fn has(&self, workaround: Workarounds) -> bool {
+        self.workarounds.contains(workaround)
+    }
+
     fn longest_piece(&self, message: usize) -> NonZeroUsize {
         match NonZeroUsize::new(message) {
-            Some(whole) if self.message_per_packet => whole.max(self.paclen),
+            Some(whole) if self.has(Workarounds::MESSAGE_PER_PACKET) => whole.max(self.paclen),
             _ => self.paclen,
         }
     }
@@ -543,7 +557,7 @@ impl Call {
     }
 
     pub fn interrupt(&mut self, data: InterruptData) -> Result<Effects, InterruptRefused> {
-        if self.params.no_interrupts {
+        if self.params.has(Workarounds::NO_INTERRUPTS) {
             return Err(InterruptRefused::NoInterrupts);
         }
         if self.state != State::DataTransfer {
@@ -682,7 +696,7 @@ impl Call {
             PacketBody::ResetRequest { cause, diagnostic } => {
                 out.tell(Indication::Reset { cause: *cause, diagnostic: *diagnostic });
                 out.transmit.push(self.packet(PacketBody::ResetConfirmation));
-                self.requeue();
+                self.after_reset(refuses_the_packet(*diagnostic));
                 self.zero();
                 out.timers.timer = Some(TimerChange::Stop);
                 out.timers.idle = self.idle_start();
@@ -737,7 +751,8 @@ impl Call {
         out: &mut Effects,
     ) {
         self.peer_busy = false;
-        if data.len() > self.params.paclen.get() && !self.params.long_data_packets {
+        if data.len() > self.params.paclen.get() && !self.params.has(Workarounds::LONG_DATA_PACKETS)
+        {
             self.reset_for_error(PACKET_TOO_LONG, out);
         } else if self.window.acknowledge(nr).is_err() {
             self.reset_for_error(INVALID_PR, out);
@@ -896,6 +911,27 @@ impl Call {
         self.ack_pending = false;
     }
 
+    fn after_reset(&mut self, refused: bool) {
+        if self.params.has(Workarounds::RESEND_AFTER_RESET) && !refused {
+            self.requeue();
+        } else {
+            self.discard();
+        }
+    }
+
+    fn discard(&mut self) {
+        let mut discarded = self.window.withdraw();
+        discarded.extend(self.outbox.drain(..self.again));
+        self.again = 0;
+        if discarded.back().is_some_and(|piece| piece.more) {
+            while let Some(piece) = self.outbox.pop_front() {
+                if !piece.more {
+                    break;
+                }
+            }
+        }
+    }
+
     /// What was sent and not acknowledged goes again from V(A)
     /// (rose_requeue_frames).
     fn requeue(&mut self) {
@@ -914,7 +950,7 @@ impl Call {
 
     fn reset(&mut self, cause: ResetCause, diagnostic: u8, out: &mut Effects) {
         out.transmit.push(self.packet(PacketBody::ResetRequest { cause, diagnostic }));
-        self.requeue();
+        self.after_reset(false);
         self.zero();
         self.state = State::AwaitingResetConfirmation;
         out.timers.timer = Some(TimerChange::Start(self.params.t2));

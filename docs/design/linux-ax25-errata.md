@@ -91,6 +91,7 @@ port "vhf" {
             long-data-packets
             message-per-packet
             nointerrupts
+            resend-after-reset
         }
     }
 }
@@ -103,13 +104,14 @@ port "vhf" {
 | `long-data-packets` | R3 | packetd accepts a ROSE DATA packet of any length |
 | `message-per-packet` | R3, R4 | packetd sends each message of a call routed through the neighbor as one DATA packet with the M bit clear |
 | `nointerrupts` | R6 | packetd originates no INTERRUPT packet on a call routed through the neighbor: it refuses a client's interrupt on such a call |
+| `resend-after-reset` | R13 | after a reset of a call routed through the neighbor, packetd sends again the DATA packets that were unacknowledged, unless the far end's reset refused the packet itself |
 
-`message-per-packet` and `nointerrupts` work around the program at the
-far end of the call, which may be several nodes past the neighbor.  The
-neighbor is the narrowest thing an operator can name for it, so each
-option applies to every call of packetd's own clients that is routed
-through that neighbor.  Neither changes what packetd switches through
-for other stations.
+`message-per-packet`, `nointerrupts` and `resend-after-reset` work
+around the program at the far end of the call, which may be several
+nodes past the neighbor.  The neighbor is the narrowest thing an
+operator can name for it, so each option applies to every call of
+packetd's own clients that is routed through that neighbor.  None
+changes what packetd switches through for other stations.
 
 lsockemud's options are for errata in the kernel's socket interface
 that a program, or the station it talks to, has come to depend on.
@@ -132,7 +134,8 @@ This is the design, and urf-ln5.24 is the work to build it.  packetd
 reads every option from the identity file, `packetctl` and packet.v1,
 and acts on `long-info-fields` (R1), `segment-unnegotiated` (R2) and,
 for the calls of its own clients, `long-data-packets` (R3),
-`message-per-packet` (R3, R4) and `nointerrupts` (R6).  On a call it
+`message-per-packet` (R3, R4), `nointerrupts` (R6) and
+`resend-after-reset` (R13).  On a call it
 only switches packetd still forwards a DATA packet of any length.
 lsockemud reads its options from its configuration and loses a datagram
 socket's first octet only for a neighbor with
@@ -191,6 +194,7 @@ reproduced here.
 | R10 | A CALL REQUEST on a channel that has a call replaces the call | X.25 table C.3 | packetd discards the request and clears the call both ways, diagnostic 23 in data transfer |
 | R11 | A ROSE reset never says why | X.25 table C.4 | packetd resets with local procedure error and diagnostic 1 or 2 |
 | R12 | ROSE ignores a packet whose type it does not know, and never sends a DIAGNOSTIC packet | X.25 tables C.1, C.3, C.4 | packetd resets or clears with diagnostic 33, and answers a short packet or a bad format identifier with a DIAGNOSTIC packet |
+| R13 | After a reset ROSE sends again every DATA packet that was unacknowledged, whatever the reset's diagnostic | X.25 4.4.3 | packetd discards them; with `resend-after-reset` it sends them again unless the far end's reset refused the packet |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, and loses the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
 | L1 | libax25 reads the timers in `/proc/net/ax25` and `/proc/net/nr` as hexadecimal (corrected upstream in September 2026) | the kernel's format | lsockemud writes the files as the kernel did |
 | L2 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | As L1 |
@@ -769,6 +773,54 @@ DIAGNOSTIC packet without harm.
 **To reproduce.**  As for R6, with any undefined packet type.  The test
 `r12_neither_linux_nor_packetd_today_answers_a_packet_of_an_undefined_type`
 saw this for type 0x03, with the same line in the kernel log.
+
+## R13. A reset sends again what was unacknowledged
+
+**Where.**  Mainline `net/rose/rose_in.c:117`, the RESET REQUEST case
+of `rose_state3_machine`, and `net/rose/rose_in.c:230`, the reset
+cases of `rose_state4_machine`; both call `rose_requeue_frames`
+(`net/rose/rose_subr.c:60`).
+
+**The standard.**  "The reset procedure is used to reinitialize the
+virtual call or permanent virtual circuit and in so doing removes in
+each direction all data and interrupt packets which may be in the
+network" (4.4.3).  Numbering starts again from zero in each direction.
+Data lost to a reset is the business of the layer above, which the
+reset indication's cause and diagnostic tell what happened.
+
+**Linux.**  When a reset completes, whichever end began it,
+`rose_requeue_frames` moves every DATA packet the far end has not
+acknowledged from the acknowledgment queue back to the front of the
+write queue, and `rose_kick` sends them again from P(S) 0.  It does so
+whatever the reset's cause and diagnostic.  Linux does not read the
+diagnostic of a reset it receives (R11), so a reset that a far end
+sent because of that very packet, as too long (diagnostic 39), too
+short (38) or of an unknown type (33), is answered by sending the
+packet again.
+
+**On the air.**  A packet the far end refuses for what it is can never
+be taken.  The two ends exchange DATA and RESET REQUEST without end,
+as fast as the link carries them: a 600-octet DATA packet sent to a
+station that holds calls to 253 octets of data was seen to go about
+once a millisecond until the far station cleared the call.  A packet
+the far end did take before the reset, but had not yet acknowledged,
+is delivered twice.
+
+**packetd.**  packetd follows X.25.  A reset, whichever end began it,
+discards the DATA packets that were sent and not acknowledged, and
+the rest of a message whose piece it discarded, and tells the client
+of the reset with its cause and diagnostic; nothing is sent again.
+With the `resend-after-reset` option on a neighbor, a call routed
+through it sends the unacknowledged DATA packets again from P(S) 0 as
+Linux does, except after a reset from the far end whose diagnostic is
+39, 38 or 33, which refuses the packet itself; Linux has no such
+exception.  A call packetd only switches holds no DATA of its own,
+and the option changes nothing there.
+
+**To reproduce.**  Hold a call with a Linux program and send it a DATA
+packet that acknowledges nothing it has sent, so that it resets the
+call, while it has one DATA packet unacknowledged.  After the RESET
+CONFIRMATION the program's packet comes again with P(S) 0.
 
 ## A1. An AX.25 datagram socket loses the first octet of each frame
 
