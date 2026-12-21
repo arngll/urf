@@ -302,23 +302,6 @@ fn packet(kind: Option<Kind>, protocol: i32) -> Result<Socket, Errno> {
     Ok(Socket::Packet(packet::Packet::new(kind, frames)))
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
-pub(crate) fn answer(call: &Call) -> Reply {
-    match call {
-        Call::Bind { .. }
-        | Call::Connect { .. }
-        | Call::Filled { .. }
-        | Call::Listen { .. }
-        | Call::GetSockName
-        | Call::GetPeerName
-        | Call::SetSockOpt { .. }
-        | Call::GetSockOpt { .. }
-        | Call::Ioctl { .. }
-        | Call::Shutdown { .. }
-        | Call::SendTo { .. } => failed(Errno::OPNOTSUPP),
-    }
-}
-
 pub(crate) fn failed(errno: Errno) -> Reply {
     Reply::Failed { errno: errno.raw_os_error() }
 }

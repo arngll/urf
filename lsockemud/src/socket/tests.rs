@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use rax25_wire::{Call, Family, Kind, Reply};
+use rax25_wire::{Family, Kind};
 use rustix::io::Errno;
 use rustix::process::Uid;
 use urf::wire::ax25::ClientPid;
@@ -221,26 +221,6 @@ fn a_family_not_ours_is_eafnosupport() {
         &[(AF_UNIX, SOCK_SEQPACKET, 0), (AF_INET, SOCK_STREAM, 0), (-1, SOCK_DGRAM, 0)],
         Errno::AFNOSUPPORT,
     );
-}
-
-#[test]
-fn a_socket_answers_every_call_with_eopnotsupp_for_now() {
-    let calls = [
-        Call::Bind { address: b"\x03\x00".to_vec() },
-        Call::Connect { nonblocking: true, address: b"\x03\x00".to_vec() },
-        Call::Filled { count: 3 },
-        Call::Listen { backlog: 5 },
-        Call::GetSockName,
-        Call::GetPeerName,
-        Call::SetSockOpt { level: 257, name: 1, value: vec![4, 0, 0, 0] },
-        Call::GetSockOpt { level: 257, name: 1, length: 4 },
-        Call::Ioctl { request: 0x89e9, argument: Vec::new() },
-        Call::Shutdown { how: 2 },
-        Call::SendTo { flags: 0, address: b"\x03\x00".to_vec(), payload: b"hi".to_vec() },
-    ];
-    for call in calls {
-        assert_eq!(answer(&call), Reply::Failed { errno: 95 }, "{call:?}");
-    }
 }
 
 #[test]
