@@ -26,8 +26,12 @@ const SIOCOUTQ: Opcode = libc::TIOCOUTQ as Opcode;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Cookie(u64);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Inode(u64);
+
 pub(crate) struct Pair {
     pub(crate) cookie: Cookie,
+    pub(crate) inode: Inode,
     pub(crate) ours: End,
     pub(crate) program: OwnedFd,
 }
@@ -82,6 +86,21 @@ impl Cookie {
     }
 }
 
+impl Inode {
+    fn of(file: impl AsFd) -> Result<Self, Errno> {
+        Ok(Self(rustix::fs::fstat(file)?.st_ino))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new(number: u64) -> Self {
+        Self(number)
+    }
+
+    pub(crate) fn number(self) -> u64 {
+        self.0
+    }
+}
+
 impl fmt::Display for Cookie {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:x}", self.0)
@@ -92,10 +111,11 @@ impl Pair {
     pub(crate) fn new(family: Family, kind: Kind) -> io::Result<Self> {
         let (ours, program) = socketpair()?;
         let cookie = Cookie::of(&program)?;
+        let inode = Inode::of(&program)?;
         let name = Name { family, kind, cookie: cookie.0 };
         let address = SocketAddrUnix::new_abstract_name(name.to_string().as_bytes())?;
         rustix::net::bind(&program, &address)?;
-        Ok(Self { cookie, ours: End::new(ours)?, program })
+        Ok(Self { cookie, inode, ours: End::new(ours)?, program })
     }
 }
 

@@ -12,7 +12,7 @@ use tokio::task::JoinSet;
 use super::{Ax25, Host, Seqpacket, Socket, Table, ax25, netrom, rose};
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
-use crate::pair::{Cookie, End};
+use crate::pair::{Cookie, End, Inode};
 use crate::{circuit, datagram, monitor};
 
 const QUEUE: usize = 8;
@@ -79,6 +79,7 @@ impl From<circuit::Accepted<rose::Seqpacket>> for Accepted {
 impl Handle {
     pub(crate) fn start(
         cookie: Cookie,
+        inode: Inode,
         socket: Socket,
         end: End,
         host: Host,
@@ -87,12 +88,13 @@ impl Handle {
     ) -> Self {
         let family = socket.family();
         let (requests, commands) = mpsc::channel(QUEUE);
-        running.spawn(run(cookie, socket, end, host, table, commands));
+        running.spawn(run(cookie, inode, socket, end, host, table, commands));
         Self { requests, family }
     }
 
     pub(crate) fn accepted(
         cookie: Cookie,
+        inode: Inode,
         accepted: Accepted,
         end: End,
         host: Host,
@@ -103,15 +105,15 @@ impl Handle {
         let (requests, commands) = mpsc::channel(QUEUE);
         match accepted {
             Accepted::Ax25(accepted) => {
-                let socket = circuit::Socket::accepted(cookie, accepted, end, host, table);
+                let socket = circuit::Socket::accepted(cookie, inode, accepted, end, host, table);
                 running.spawn(run_accepted(cookie, socket, commands));
             }
             Accepted::Netrom(accepted) => {
-                let socket = circuit::Socket::accepted(cookie, accepted, end, host, table);
+                let socket = circuit::Socket::accepted(cookie, inode, accepted, end, host, table);
                 running.spawn(run_accepted(cookie, socket, commands));
             }
             Accepted::Rose(accepted) => {
-                let socket = circuit::Socket::accepted(cookie, accepted, end, host, table);
+                let socket = circuit::Socket::accepted(cookie, inode, accepted, end, host, table);
                 running.spawn(run_accepted(cookie, socket, commands));
             }
         }
@@ -168,6 +170,7 @@ impl Handle {
 
 async fn run(
     cookie: Cookie,
+    inode: Inode,
     socket: Socket,
     end: End,
     host: Host,
@@ -177,16 +180,16 @@ async fn run(
     tracing::debug!("socket {cookie}: made, {socket:?}");
     match socket {
         Socket::Ax25(Ax25::Seqpacket(state)) => {
-            circuit::Socket::new(cookie, state, end, host, table).run(commands).await;
+            circuit::Socket::new(cookie, inode, state, end, host, table).run(commands).await;
         }
         Socket::Ax25(Ax25::Datagram(state)) => {
-            datagram::Socket::new(cookie, state, end, host, table).run(commands).await;
+            datagram::Socket::new(cookie, inode, state, end, host, table).run(commands).await;
         }
         Socket::Netrom(state) => {
-            circuit::Socket::new(cookie, state, end, host, table).run(commands).await;
+            circuit::Socket::new(cookie, inode, state, end, host, table).run(commands).await;
         }
         Socket::Rose(state) => {
-            circuit::Socket::new(cookie, state, end, host, table).run(commands).await;
+            circuit::Socket::new(cookie, inode, state, end, host, table).run(commands).await;
         }
         Socket::Packet(state) => monitor::Socket::new(cookie, state, end, host).run(commands).await,
     }

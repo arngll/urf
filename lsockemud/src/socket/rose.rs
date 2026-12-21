@@ -23,7 +23,7 @@ use crate::linux::rose::{
 };
 use crate::linux::{Backlog, OptionLength, Queue};
 use crate::names::{self, Take};
-use crate::pair::Cookie;
+use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart};
@@ -284,6 +284,7 @@ impl socket::Seqpacket for Seqpacket {
     fn line(
         &self,
         _: Cookie,
+        inode: Inode,
         status: Option<&CircuitStatus<Rose>>,
         interfaces: &Interfaces,
         neighbors: &NeighborNumbers,
@@ -307,6 +308,7 @@ impl socket::Seqpacket for Seqpacket {
             holdback: option(SockoptName::Holdback),
             idle: option(SockoptName::Idle),
             snd_q: status.map_or(NOTHING_UNSENT, |status| status.figures.unsent),
+            inode: inode.number(),
         };
         Some(socket.line())
     }

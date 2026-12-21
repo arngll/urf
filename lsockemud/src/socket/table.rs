@@ -159,19 +159,20 @@ impl Live {
     }
 
     fn open(&mut self, socket: Socket) -> io::Result<OwnedFd> {
-        let Pair { cookie, ours, program } = Pair::new(socket.family(), socket.kind())?;
+        let Pair { cookie, inode, ours, program } = Pair::new(socket.family(), socket.kind())?;
         let host = self.host.clone();
         let table = self.table()?;
-        let handle = Handle::start(cookie, socket, ours, host, table, &mut self.running);
+        let handle = Handle::start(cookie, inode, socket, ours, host, table, &mut self.running);
         self.entered(cookie, handle);
         Ok(program)
     }
 
     fn accept(&mut self, accepted: Accepted) -> io::Result<OwnedFd> {
-        let Pair { cookie, ours, program } = Pair::new(accepted.family(), Kind::Seqpacket)?;
+        let Pair { cookie, inode, ours, program } = Pair::new(accepted.family(), Kind::Seqpacket)?;
         let host = self.host.clone();
         let table = self.table()?;
-        let handle = Handle::accepted(cookie, accepted, ours, host, table, &mut self.running);
+        let handle =
+            Handle::accepted(cookie, inode, accepted, ours, host, table, &mut self.running);
         self.entered(cookie, handle);
         Ok(program)
     }

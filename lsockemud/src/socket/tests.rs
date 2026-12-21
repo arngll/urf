@@ -8,7 +8,7 @@ use urf::wire::calls;
 
 use super::*;
 use crate::circuit;
-use crate::pair::{Cookie, End};
+use crate::pair::{Cookie, End, Inode};
 
 const AF_UNIX: i32 = 1;
 const AF_INET: i32 = 2;
@@ -225,16 +225,28 @@ fn a_family_not_ours_is_eafnosupport() {
 
 #[test]
 fn an_ax25_seqpacket_socket_is_carried_by_the_circuit_task_with_the_ax25_names() {
-    let _: fn(Cookie, ax25::Seqpacket, End, Host, Table) -> circuit::Socket<ax25::Seqpacket> =
-        circuit::Socket::new;
+    let _: fn(
+        Cookie,
+        Inode,
+        ax25::Seqpacket,
+        End,
+        Host,
+        Table,
+    ) -> circuit::Socket<ax25::Seqpacket> = circuit::Socket::new;
     let _: fn(&Host) -> &names::Handle<calls::Ax25> = <ax25::Seqpacket as Seqpacket>::names_handle;
     let _: fn(circuit::Accepted<ax25::Seqpacket>) -> Accepted = Accepted::from;
 }
 
 #[test]
 fn a_netrom_seqpacket_socket_is_carried_by_the_circuit_task_with_the_netrom_names() {
-    let _: fn(Cookie, netrom::Seqpacket, End, Host, Table) -> circuit::Socket<netrom::Seqpacket> =
-        circuit::Socket::new;
+    let _: fn(
+        Cookie,
+        Inode,
+        netrom::Seqpacket,
+        End,
+        Host,
+        Table,
+    ) -> circuit::Socket<netrom::Seqpacket> = circuit::Socket::new;
     let _: fn(&Host) -> &names::Handle<calls::Netrom> =
         <netrom::Seqpacket as Seqpacket>::names_handle;
     let _: fn(circuit::Accepted<netrom::Seqpacket>) -> Accepted = Accepted::from;
@@ -242,8 +254,14 @@ fn a_netrom_seqpacket_socket_is_carried_by_the_circuit_task_with_the_netrom_name
 
 #[test]
 fn a_rose_seqpacket_socket_is_carried_by_the_circuit_task_with_the_rose_names() {
-    let _: fn(Cookie, rose::Seqpacket, End, Host, Table) -> circuit::Socket<rose::Seqpacket> =
-        circuit::Socket::new;
+    let _: fn(
+        Cookie,
+        Inode,
+        rose::Seqpacket,
+        End,
+        Host,
+        Table,
+    ) -> circuit::Socket<rose::Seqpacket> = circuit::Socket::new;
     let _: fn(&Host) -> &names::Handle<calls::Rose> = <rose::Seqpacket as Seqpacket>::names_handle;
     let _: fn(circuit::Accepted<rose::Seqpacket>) -> Accepted = Accepted::from;
 }

@@ -14,7 +14,7 @@ use urf::wire::calls;
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
 use crate::names::{self, Lease, Rings};
-use crate::pair::{Cookie, End, Incoming, Received};
+use crate::pair::{Cookie, End, Incoming, Inode, Received};
 use crate::socket::{
     self, Answer, Ask, Asking, CallDecision, Command, ConnectOutcome, ControlReply, Controlled,
     Decision, Host, Place, Privilege, Reading, Ringing, Seqpacket, Table, Written,
@@ -25,6 +25,7 @@ const WRITE_QUEUE: usize = 1;
 
 pub(crate) struct Socket<S: Seqpacket> {
     cookie: Cookie,
+    inode: Inode,
     state: S,
     names: names::Handle<S::Protocol>,
     host: Host,
@@ -104,13 +105,21 @@ impl<S: Seqpacket> Socket<S>
 where
     socket::Accepted: From<Accepted<S>>,
 {
-    pub(crate) fn new(cookie: Cookie, state: S, end: End, host: Host, table: Table) -> Self {
+    pub(crate) fn new(
+        cookie: Cookie,
+        inode: Inode,
+        state: S,
+        end: End,
+        host: Host,
+        table: Table,
+    ) -> Self {
         let names = S::names_handle(&host).clone();
-        Self { cookie, state, names, host, end, lease: None, phase: Phase::Idle, table }
+        Self { cookie, inode, state, names, host, end, lease: None, phase: Phase::Idle, table }
     }
 
     pub(crate) fn accepted(
         cookie: Cookie,
+        inode: Inode,
         accepted: Accepted<S>,
         end: End,
         host: Host,
@@ -122,7 +131,7 @@ where
             Call::Answered(circuit) => Phase::Connected(Carried::new(cookie, circuit)),
             Call::Ringing(rung) => Phase::Ringing(rung),
         };
-        Self { cookie, state, names, host, end, lease: Some(lease), phase, table }
+        Self { cookie, inode, state, names, host, end, lease: Some(lease), phase, table }
     }
 
     pub(crate) async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
@@ -284,7 +293,7 @@ where
             Some(circuit) => circuit.status().await.ok(),
             None => None,
         };
-        self.state.line(self.cookie, status.as_ref(), &self.host.interfaces, neighbors)
+        self.state.line(self.cookie, self.inode, status.as_ref(), &self.host.interfaces, neighbors)
     }
 
     fn change(&self, setting: <S::Protocol as calls::Protocol>::Setting) {

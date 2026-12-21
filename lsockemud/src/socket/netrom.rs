@@ -25,7 +25,7 @@ use crate::linux::netrom::{
 use crate::linux::proc::{NeighborNumbers, NetromSocket};
 use crate::linux::{self, Backlog, OptionLength, Queue};
 use crate::names::{self, Take};
-use crate::pair::Cookie;
+use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart};
@@ -263,6 +263,7 @@ impl socket::Seqpacket for Seqpacket {
     fn line(
         &self,
         _: Cookie,
+        inode: Inode,
         status: Option<&CircuitStatus<Netrom>>,
         interfaces: &Interfaces,
         _: &NeighborNumbers,
@@ -283,6 +284,7 @@ impl socket::Seqpacket for Seqpacket {
             n2: option(SockoptName::N2),
             window: status.map_or(DEFAULT_WINDOW, |status| status.established.window),
             snd_q: status.map_or(NOTHING_UNSENT, |status| status.figures.unsent),
+            inode: inode.number(),
         };
         Some(socket.line())
     }

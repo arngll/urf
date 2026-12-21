@@ -16,7 +16,7 @@ use crate::linux::ax25::{
 };
 use crate::linux::frame;
 use crate::names::Take;
-use crate::pair::Cookie;
+use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::{Administered, Privilege, SocketLevel};
 
@@ -118,10 +118,10 @@ impl Datagram {
         Reply::done(Vec::new())
     }
 
-    pub(crate) fn line(&self, cookie: Cookie) -> Option<String> {
+    pub(crate) fn line(&self, cookie: Cookie, inode: Inode) -> Option<String> {
         let Binding::Bound { address, state: peer } = &self.block.binding else { return None };
         let info = Info::new(&self.block.options.circuit, DataLink::Disconnected);
-        Some(self.block.line(cookie, *address, peer.as_ref(), info, None))
+        Some(self.block.line(cookie, inode, *address, peer.as_ref(), info, None))
     }
 
     pub(crate) fn written(&self, payload: Bytes) -> Result<Unconnected, Errno> {

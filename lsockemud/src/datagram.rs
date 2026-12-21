@@ -12,7 +12,7 @@ use urf::wire::calls::Ax25;
 use crate::config::Workaround;
 use crate::linux;
 use crate::names::{self, Lease, Packets};
-use crate::pair::{self, Cookie, End, Offered};
+use crate::pair::{self, Cookie, End, Inode, Offered};
 use crate::routes;
 use crate::socket::ax25::datagram::{
     Datagram, Decision, Delivery, Filter, FirstOctet, Unconnected,
@@ -22,6 +22,7 @@ use crate::socket::{self, Asking, Command, Host, Privilege, Table};
 
 pub(crate) struct Socket {
     cookie: Cookie,
+    inode: Inode,
     state: Datagram,
     names: names::Handle<Ax25>,
     host: Host,
@@ -43,9 +44,16 @@ enum Event {
 }
 
 impl Socket {
-    pub(crate) fn new(cookie: Cookie, state: Datagram, end: End, host: Host, table: Table) -> Self {
+    pub(crate) fn new(
+        cookie: Cookie,
+        inode: Inode,
+        state: Datagram,
+        end: End,
+        host: Host,
+        table: Table,
+    ) -> Self {
         let names = host.ax25.clone();
-        Self { cookie, state, names, host, end, held: None, table }
+        Self { cookie, inode, state, names, host, end, held: None, table }
     }
 
     pub(crate) async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
@@ -58,7 +66,7 @@ impl Socket {
             match event {
                 Event::Asked(Some(Command::Call(asking))) => self.answer(asking).await,
                 Event::Asked(Some(Command::Line { reply, .. })) => {
-                    let _ = reply.send(self.state.line(self.cookie));
+                    let _ = reply.send(self.state.line(self.cookie, self.inode));
                 }
                 Event::Asked(Some(Command::EmptyRead { reply, .. })) => {
                     let _ = reply.send(Reply::done(Vec::new()));

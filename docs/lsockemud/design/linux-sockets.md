@@ -1273,12 +1273,14 @@ once connected and otherwise the options; and what waits unsent, from
 `CircuitStat`.  Its first column, which the kernel filled with the
 address of its control block, is the socket's cookie in sixteen
 hexadecimal digits, the number in the name of the socket the program
-holds, and its last, the inode, is 0.  A NET/ROM line names the
-socket's user, the node it calls or is connected to or `*`, the
-interface's address and name, the state numbered as the kernel numbered
-it, the socket's T1, T2, T4, idle timeout and N2, the window, the
-circuit's once connected and otherwise the kernel's default of 4, and
-what waits unsent; its inode is 0.
+holds.  Its last is the inode of the program's end of the pair, taken
+with `fstat` when the pair is made, the number `/proc/<pid>/fd` shows
+for the program's descriptor, so a tool can find the process that has
+the socket.  A NET/ROM line names the socket's user, the node it calls
+or is connected to or `*`, the interface's address and name, the state
+numbered as the kernel numbered it, the socket's T1, T2, T4, idle
+timeout and N2, the window, the circuit's once connected and otherwise
+the kernel's default of 4, what waits unsent, and the inode.
 
 `rose` has a line for each ROSE socket that is bound, as `ax25` and
 `nr` do, the socket made most recently first.  A ROSE line names the
@@ -1291,7 +1293,7 @@ circuit's logical channel in three hexadecimal digits, from
 numbered it, 0 ready, 1 placing a call, 3 connected or answered by
 `SIOCRSACCEPT`, and 5 holding a call ringing under `ROSE_DEFER`; T1,
 T2, T3, the holdback and the idle timeout as the socket's options
-read; and what waits unsent, from `CircuitStat`.  Its inode is 0.  The
+read; what waits unsent, from `CircuitStat`; and the inode.  The
 neighbor column gives the number under which `rose_neigh` lists the
 neighbor the circuit runs through, which `CircuitStat` names by its
 address and the port of the link it is heard on, and 0 while the
@@ -1666,11 +1668,11 @@ family, and is the same code for each.
   count of retries, for the three sequence numbers and for what waits
   to be read, and `nr` for both ends' circuit indices and ids, none of
   which packet.v1 reports; the kernel's states 2, awaiting release,
-  and 4, timer recovery, are never reported.  A socket's line in either
-  file has no inode, and the socket made most recently comes first,
-  where the kernel put first the socket bound most recently.  A socket
-  whose call failed, or whose circuit has ended, names no far end, where
-  the kernel kept the address it had called or was connected to.
+  and 4, timer recovery, are never reported.  The socket made most
+  recently comes first in either file, where the kernel put first the
+  socket bound most recently.  A socket whose call failed, or whose
+  circuit has ended, names no far end, where the kernel kept the address
+  it had called or was connected to.
 * `rose` reports 0 for the time left on the timer and on the idle
   timeout, for the three sequence numbers and for what waits to be
   read, none of which packet.v1 reports; 0 for the neighbor of a
@@ -1678,10 +1680,10 @@ family, and is the same code for each.
   kernel could not have; and 0 for the logical channel of a call
   still being placed, where the kernel showed the one it had chosen; the
   kernel's states 2, awaiting clear confirmation, and 4, awaiting reset
-  confirmation, are never reported.  A line has no inode, the socket
-  made most recently comes first, and a socket whose call failed, or
-  whose circuit has ended, names no far end, where the kernel kept the
-  address it had called or was connected to.
+  confirmation, are never reported.  The socket made most recently
+  comes first, and a socket whose call failed, or whose circuit has
+  ended, names no far end, where the kernel kept the address it had
+  called or was connected to.
 * `rose_neigh` reports every neighbor as a DTE that has not restarted,
   and 0 for its use count and for the time left on its restart and
   failure timers, none of which packet.v1 reports; the kernel changed

@@ -21,7 +21,7 @@ use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
 use crate::linux::{self, OptionLength};
 use crate::names;
-use crate::pair::{Charge, Cookie};
+use crate::pair::{Charge, Cookie, Inode};
 use crate::routes::Change;
 
 pub(crate) mod ax25;
@@ -136,6 +136,7 @@ pub(crate) trait Seqpacket: Sized {
     fn line(
         &self,
         cookie: Cookie,
+        inode: Inode,
         status: Option<&CircuitStatus<Self::Protocol>>,
         interfaces: &Interfaces,
         neighbors: &NeighborNumbers,

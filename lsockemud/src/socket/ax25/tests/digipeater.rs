@@ -128,7 +128,7 @@ fn a_call_through_a_digipeater_listener_gives_the_caller_by_the_path_back_marked
     assert_eq!(decide(&mut socket, Call::GetSockName), done(&called));
     let iamdigi = decide(&mut socket, getsockopt(SOL_AX25_LEVEL, AX25_IAMDIGI, 4));
     assert_eq!(iamdigi, done(&[1, 0, 0, 0]));
-    let expected = "000000000000002a ax0 KZ2X-3* N0CALL-0,KZ2X-1*,KZ2X-2*,KZ2X-7*,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
+    let expected = "000000000000002a ax0 KZ2X-3* N0CALL-0,KZ2X-1*,KZ2X-2*,KZ2X-7*,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
 }
 
@@ -154,7 +154,7 @@ fn connect_with_ax25_iamdigi_places_the_call_through_the_last_digipeater_marked_
     assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
     let name = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
     assert_eq!(decide(&mut socket, Call::GetSockName), done(&name));
-    let expected = "000000000000002a ax0 KZ2X-7* N0CALL-0,KZ2X-2*,KZ2X-1*,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 0\n";
+    let expected = "000000000000002a ax0 KZ2X-7* N0CALL-0,KZ2X-2*,KZ2X-1*,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
 }
 

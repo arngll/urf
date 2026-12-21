@@ -22,7 +22,7 @@ use crate::linux::ax25::{
 use crate::linux::proc::{Ax25Socket, NeighborNumbers};
 use crate::linux::{self, AX25_MTU, Backlog, OptionLength, Queue};
 use crate::names::{self, Take};
-use crate::pair::Cookie;
+use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::seqpacket::{self, Filler, Mode, Restart};
 use crate::socket::{
@@ -341,6 +341,7 @@ impl socket::Seqpacket for Seqpacket {
     fn line(
         &self,
         cookie: Cookie,
+        inode: Inode,
         status: Option<&CircuitStatus<Ax25>>,
         _: &Interfaces,
         _: &NeighborNumbers,
@@ -351,7 +352,7 @@ impl socket::Seqpacket for Seqpacket {
             None => Info::new(&self.block.options.circuit, self.data_link()),
         };
         let round_trip = status.and_then(|status| status.figures.round_trip);
-        Some(self.block.line(cookie, *address, state.destination(), info, round_trip))
+        Some(self.block.line(cookie, inode, *address, state.destination(), info, round_trip))
     }
 
     fn ended(&mut self, closed: &packet::Closed<Ax25>, at: Monotonic) {
@@ -659,6 +660,7 @@ impl<S> ControlBlock<S> {
     fn line(
         &self,
         cookie: Cookie,
+        inode: Inode,
         source: station::Id,
         peer: Option<&Peer>,
         info: Info,
@@ -681,6 +683,7 @@ impl<S> ControlBlock<S> {
             iamdigi: self.iamdigi,
             info,
             round_trip,
+            inode: inode.number(),
         };
         socket.line()
     }

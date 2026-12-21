@@ -26,7 +26,6 @@ const AX25_ROUTES: &str = "callsign  dev  mode digipeaters\n";
 const NO_IP_MODE: &str = "    *";
 const DEFAULT_POLICY: u8 = 0;
 const UNREPORTED: u8 = 0;
-const NO_INODE: u8 = 0;
 const NO_DESTINATION: &str = "*";
 const NODES: &str = "callsign  mnemonic w n qual obs neigh qual obs neigh qual obs neigh\n";
 const NEIGHBORS: &str = "addr  callsign  dev  qual lock count failed digipeaters\n";
@@ -105,6 +104,7 @@ pub(crate) struct Ax25Socket<'a> {
     pub(crate) iamdigi: Iamdigi,
     pub(crate) info: Info,
     pub(crate) round_trip: u32,
+    pub(crate) inode: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +121,7 @@ pub(crate) struct NetromSocket<'a> {
     pub(crate) n2: u32,
     pub(crate) window: u32,
     pub(crate) snd_q: u32,
+    pub(crate) inode: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +138,7 @@ pub(crate) struct RoseSocket<'a> {
     pub(crate) holdback: u32,
     pub(crate) idle: u32,
     pub(crate) snd_q: u32,
+    pub(crate) inode: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -214,11 +216,12 @@ impl Ax25Socket<'_> {
         }
         let state = data_link as u8;
         let rtt = self.round_trip;
+        let inode = self.inode;
         let _ = writeln!(
             text,
             " {state} {UNREPORTED} {UNREPORTED} {UNREPORTED} {UNREPORTED} {t1} {UNREPORTED} {t2} \
              {UNREPORTED} {t3} {UNREPORTED} {idle} {UNREPORTED} {n2} {rtt} {window} {paclen} \
-             {snd_q} {UNREPORTED} {NO_INODE}"
+             {snd_q} {UNREPORTED} {inode}"
         );
         text
     }
@@ -226,7 +229,7 @@ impl Ax25Socket<'_> {
 
 impl NetromSocket<'_> {
     pub(crate) fn line(&self) -> String {
-        let Self { t1, t2, t4, idle, n2, window, snd_q, .. } = *self;
+        let Self { t1, t2, t4, idle, n2, window, snd_q, inode, .. } = *self;
         let user = callsign_with_ssid(self.user);
         let destination =
             self.destination.map_or_else(|| NO_DESTINATION.to_owned(), callsign_with_ssid);
@@ -238,14 +241,14 @@ impl NetromSocket<'_> {
             "{user:<9} {destination:<9} {source:<9} {device:<3}  {none:02X}/{none:02X} \
              {none:02X}/{none:02X} {state:>2} {none:>3} {none:>3} {none:>3} {none:>3}/{t1:03} \
              {none:>2}/{t2:02} {none:>3}/{t4:03} {none:>3}/{idle:03} {none:>2}/{n2:02} \
-             {window:>3} {snd_q:>5} {none:>5} {NO_INODE}\n"
+             {window:>3} {snd_q:>5} {none:>5} {inode}\n"
         )
     }
 }
 
 impl RoseSocket<'_> {
     pub(crate) fn line(&self) -> String {
-        let Self { t1, t2, t3, holdback, idle, snd_q, .. } = *self;
+        let Self { t1, t2, t3, holdback, idle, snd_q, inode, .. } = *self;
         let (destination, destination_call) = match self.destination {
             Some(peer) => (
                 peer.address().to_string(),
@@ -264,7 +267,7 @@ impl RoseSocket<'_> {
         format!(
             "{destination:<10} {destination_call:<9} {source:<10} {source_call:<9} {device:<5} \
              {lci:03X} {neighbor:05}  {state}  {none}  {none}  {none} {none:>3} {t1:>3} {t2:>3} \
-             {t3:>3} {holdback:>3} {none:>3}/{idle:03} {snd_q:>5} {none:>5} {NO_INODE}\n"
+             {t3:>3} {holdback:>3} {none:>3}/{idle:03} {snd_q:>5} {none:>5} {inode}\n"
         )
     }
 }
