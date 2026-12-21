@@ -19,8 +19,9 @@ fn each_kind_of_request_is_named_in_snake_case() {
     let interface = Request::Interface { request: 0x8927, argument: Vec::new() };
     let empty_read = Request::EmptyRead { peeked: false, entered: Monotonic { nanoseconds: 1 } };
     let call = Request::Call(Call::GetSockName);
-    let names = [socket, open, interface, empty_read, call].map(|request| <&str>::from(&request));
-    assert_eq!(names, ["socket", "open", "interface", "empty_read", "call"]);
+    let requests = [socket, open, interface, empty_read, Request::GiveBack, call];
+    let names = requests.map(|request| <&str>::from(&request));
+    assert_eq!(names, ["socket", "open", "interface", "empty_read", "give_back", "call"]);
 }
 
 #[test]
@@ -110,6 +111,11 @@ fn empty_read_carries_whether_the_read_only_peeked_then_when_it_was_entered() {
     assert_wire(taken, &[1, 15, 0, 0x07, 0xf2, 0x05, 0x2a, 0x01, 0, 0, 0]);
     let peeked = Request::EmptyRead { peeked: true, entered };
     assert_wire(peeked, &[1, 15, 1, 0x07, 0xf2, 0x05, 0x2a, 0x01, 0, 0, 0]);
+}
+
+#[test]
+fn give_back_carries_nothing() {
+    assert_wire(Request::GiveBack, &[1, 17]);
 }
 
 #[test]

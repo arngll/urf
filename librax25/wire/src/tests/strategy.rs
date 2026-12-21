@@ -76,6 +76,7 @@ pub(crate) fn any_request() -> impl Strategy<Value = Request> {
             peeked,
             entered: Monotonic { nanoseconds }
         }),
+        Just(Request::GiveBack),
         any_fixed_call().prop_map(Request::Call),
         any_carrying_call().prop_map(Request::Call),
     ]

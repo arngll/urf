@@ -29,7 +29,7 @@ use crate::pair::{Charge, Message};
 use crate::socket::Host;
 use crate::testing::{
     PATIENCE, bind_request, close_request, interfaces, name_of, pipe, receive, send,
-    set_receive_timeout, sockaddr_ax25, until,
+    send_attaching, set_receive_timeout, sockaddr_ax25, until,
 };
 
 const WAITING: Monotonic = Monotonic { nanoseconds: 0 };
@@ -1816,6 +1816,63 @@ async fn closing_a_listening_socket_leaves_an_accepted_call_up_and_its_name_held
     assert_eq!(recorder.disconnects(0), 1);
     let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
     assert_eq!(closes, vec![close_request(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+}
+
+impl Lsockemud {
+    async fn give_back(&self, listener: &OwnedFd, call: OwnedFd) -> Reply {
+        let path = self.path.clone();
+        let listener = listener.try_clone().unwrap();
+        let answer = tokio::task::spawn_blocking(move || {
+            let connection = connected(&path);
+            set_receive_timeout(&connection);
+            let attached = [listener.as_fd(), call.as_fd()];
+            send_attaching(&connection, &Request::GiveBack.write(), &attached);
+            receive(&connection)
+        })
+        .await
+        .unwrap();
+        Reply::read(&answer.data).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_call_given_back_waits_to_be_accepted_again_with_the_callers_address_and_stays_up() {
+    let (lsockemud, recorder, listener, accepted) = on_an_answered_call().await;
+    let cookie = Cookie::of(&accepted).unwrap();
+    assert_eq!(lsockemud.give_back(&listener, accepted).await, done(&[]));
+    let Message { data, attached } = accept(&listener).await;
+    assert_eq!(data, sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]));
+    let accepted = attached.unwrap();
+    assert_eq!(Cookie::of(&accepted).unwrap(), cookie);
+    send(&accepted, b"welcome\r", None);
+    assert_eq!(written(&recorder, 1).await, [&b"welcome\r"[..]]);
+    assert_eq!(recorder.disconnects(0), 0);
+}
+
+#[tokio::test]
+async fn a_call_given_back_waits_behind_the_calls_already_waiting() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    let listener = lsockemud.listening(5).await;
+    recorder.rings(0, caller());
+    recorder.rings(0, caller());
+    answers(&recorder, 2).await;
+    let first = accept(&listener).await.attached.unwrap();
+    let first_cookie = Cookie::of(&first).unwrap();
+    assert_eq!(lsockemud.give_back(&listener, first).await, done(&[]));
+    let second = accept(&listener).await.attached.unwrap();
+    assert_ne!(Cookie::of(&second).unwrap(), first_cookie);
+    let given_back = accept(&listener).await.attached.unwrap();
+    assert_eq!(Cookie::of(&given_back).unwrap(), first_cookie);
+}
+
+#[tokio::test]
+async fn a_call_whose_circuit_ended_is_not_queued_again() {
+    let (lsockemud, recorder, listener, accepted) = on_an_answered_call().await;
+    recorder.close(0);
+    lsockemud.until_answered(&accepted, Call::GetPeerName, &failed(libc::ENOTCONN)).await;
+    assert_eq!(lsockemud.give_back(&listener, accepted).await, failed(libc::ENOTCONN));
+    assert!(!readable_within(&listener, HELD_OFF).await);
 }
 
 const SIOCAX25GETINFO: u64 = 0x89ed;

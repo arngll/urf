@@ -49,9 +49,12 @@ pub(crate) fn set_receive_timeout(socket: impl AsFd) {
 }
 
 pub(crate) fn send(socket: impl AsFd, data: &[u8], attached: Option<BorrowedFd<'_>>) {
-    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    send_attaching(socket, data, attached.as_slice());
+}
+
+pub(crate) fn send_attaching(socket: impl AsFd, data: &[u8], attached: &[BorrowedFd<'_>]) {
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
     let mut control = SendAncillaryBuffer::new(&mut space);
-    let attached = attached.as_slice();
     if !attached.is_empty() {
         assert!(control.push(SendAncillaryMessage::ScmRights(attached)));
     }

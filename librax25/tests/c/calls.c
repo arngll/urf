@@ -560,6 +560,26 @@ static void answer4(void)
 	CALL("close", close(fd));
 }
 
+static void receive_on_listener(void)
+{
+	int fd = listening();
+	char buffer[LINE];
+	struct full_sockaddr_ax25 from;
+	socklen_t length = sizeof from;
+	struct iovec data = { .iov_base = buffer, .iov_len = sizeof buffer };
+	struct msghdr message = { .msg_iov = &data, .msg_iovlen = 1 };
+	struct mmsghdr messages[2] = { { .msg_hdr = message }, { .msg_hdr = message } };
+
+	ready("poll", fd, POLLIN, 10000);
+	CALL("recv", recv(fd, buffer, sizeof buffer, 0));
+	CALL("recvfrom", recvfrom(fd, buffer, sizeof buffer, 0, (struct sockaddr *)&from, &length));
+	CALL("recvmsg", recvmsg(fd, &message, 0));
+	CALL("recvmmsg(MSG_WAITFORONE)", recvmmsg(fd, messages, 2, MSG_WAITFORONE, NULL));
+	CALL("recv(MSG_PEEK)", recv(fd, buffer, sizeof buffer, MSG_PEEK));
+	answered_on(fd);
+	CALL("close", close(fd));
+}
+
 static void no_call(void)
 {
 	int fd = listening();
@@ -989,6 +1009,8 @@ int main(int argc, char **argv)
 		answer();
 	else if (argc == 2 && strcmp(argv[1], "answer4") == 0)
 		answer4();
+	else if (argc == 2 && strcmp(argv[1], "listener-receive") == 0)
+		receive_on_listener();
 	else if (argc == 2 && strcmp(argv[1], "no-call") == 0)
 		no_call();
 	else if (argc == 2 && strcmp(argv[1], "flags") == 0)

@@ -143,6 +143,53 @@ fn accept4_linked_statically_gives_a_socket_non_blocking_and_close_on_exec() {
     answer4(Linking::Static);
 }
 
+fn receive_on_listener(linking: Linking) {
+    let station = Station::start(Some(established()));
+    let mut program = station.run(linking, &[Path::new("listener-receive")]);
+    rung(&station, &mut program);
+    hello_answered(&station);
+    let expected = format!(
+        "{LISTENING}\
+         poll: 1 EDOM\n\
+         \x20 revents: POLLIN\n\
+         recv: -1 ENOTCONN\n\
+         recvfrom: -1 ENOTCONN\n\
+         recvmsg: -1 ENOTCONN\n\
+         recvmmsg(MSG_WAITFORONE): -1 ENOTCONN\n\
+         recv(MSG_PEEK): -1 ENOTCONN\n\
+         poll: 1 EDOM\n\
+         \x20 revents: POLLIN\n\
+         accept: descriptor EDOM\n\
+         {CALLER}\
+         \x20 close-on-exec: 0\n\
+         \x20 non-blocking: 0\n\
+         getpeername: 0 EDOM\n\
+         {CALLER}\
+         read: 6 EDOM\n\
+         \x20 | hello\n\
+         write: 8 EDOM\n\
+         close: 0 EDOM\n\
+         close: 0 EDOM\n"
+    );
+    assert_eq!(program.output(), expected);
+    answered_and_closed(&station);
+}
+
+#[test]
+fn each_receive_on_a_listening_socket_is_enotconn_and_leaves_the_call_for_accept() {
+    receive_on_listener(Linking::Linked);
+}
+
+#[test]
+fn each_receive_preloaded_on_a_listening_socket_is_enotconn_and_leaves_the_call() {
+    receive_on_listener(Linking::Preloaded);
+}
+
+#[test]
+fn each_receive_linked_statically_on_a_listening_socket_is_enotconn_and_leaves_the_call() {
+    receive_on_listener(Linking::Static);
+}
+
 fn no_call(linking: Linking) {
     let station = Station::start(Some(established()));
     let program = station.run(linking, &[Path::new("no-call")]);
