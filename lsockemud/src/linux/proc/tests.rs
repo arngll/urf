@@ -122,6 +122,9 @@ fn the_files_served_are_read_from_their_paths_and_no_other() {
     assert_eq!(File::read(b"/proc/net/rose_routes"), Some(File::Rose(Rose::Routes)));
     let link_fails_count = Some(File::Sysctl(Sysctl::NetromLinkFailsCount));
     assert_eq!(File::read(b"/proc/sys/net/netrom/link_fails_count"), link_fails_count);
+    let obsolescence = Some(File::Sysctl(Sysctl::NetromObsolescenceCountInitialiser));
+    let path = b"/proc/sys/net/netrom/obsolescence_count_initialiser";
+    assert_eq!(File::read(path), obsolescence);
     for path in [
         &b"/proc/sys/net/netrom/default_path_quality"[..],
         b"/proc/sys/net/link_fails_count",
@@ -153,6 +156,7 @@ fn each_file_is_named_as_the_kernel_named_it() {
         File::Rose(Rose::Neighbors),
         File::Rose(Rose::Routes),
         File::Sysctl(Sysctl::NetromLinkFailsCount),
+        File::Sysctl(Sysctl::NetromObsolescenceCountInitialiser),
     ];
     let names = files.map(File::name);
     let expected = [
@@ -168,6 +172,7 @@ fn each_file_is_named_as_the_kernel_named_it() {
         "rose_neigh",
         "rose_routes",
         "netrom/link_fails_count",
+        "netrom/obsolescence_count_initialiser",
     ];
     assert_eq!(names, expected);
 }

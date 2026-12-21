@@ -155,3 +155,10 @@ async fn proc_sys_net_netrom_link_fails_count_is_the_kernels_default_with_no_set
     let (lsockemud, _recorder) = recorded().await;
     assert_eq!(lsockemud.file(b"/proc/sys/net/netrom/link_fails_count").await, "2\n");
 }
+
+#[tokio::test]
+async fn proc_sys_net_netrom_obsolescence_count_initialiser_is_the_kernels_default() {
+    let (lsockemud, _recorder) = recorded().await;
+    let path = b"/proc/sys/net/netrom/obsolescence_count_initialiser";
+    assert_eq!(lsockemud.file(path).await, "6\n");
+}
