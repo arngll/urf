@@ -227,6 +227,20 @@ impl Carriage {
         }
     }
 
+    fn ended_ax25(&self, cause: v1::ax25::closed::Cause) {
+        if let Self::Ax25(to) = self {
+            let closed = v1::ax25::Closed { cause: Some(cause) };
+            let _ = to.send(Ok(attach_event(v1::ax25::attach_event::Event::Closed(closed))));
+        }
+    }
+
+    fn ended_netrom(&self, cause: v1::netrom::closed::Cause) {
+        if let Self::Netrom(to) = self {
+            let closed = v1::netrom::Closed { cause: Some(cause) };
+            let _ = to.send(Ok(netrom_event(v1::netrom::attach_event::Event::Closed(closed))));
+        }
+    }
+
     fn closed(&self) {
         match self {
             Self::Ax25(to) => drop(to.send(Ok(attach_event(disconnected())))),
@@ -738,6 +752,32 @@ impl Recorder {
             recorded.lines.get_mut(circuit).and_then(|line| line.to_client.take())
         {
             to_client.closed();
+        }
+    }
+
+    pub fn ends_ax25(
+        &self,
+        circuit: usize,
+        cause: crate::wire::calls::Cause<crate::wire::ax25::Ended>,
+    ) {
+        let mut recorded = self.recorded();
+        if let Some(to_client) =
+            recorded.lines.get_mut(circuit).and_then(|line| line.to_client.take())
+        {
+            to_client.ended_ax25(cause.into());
+        }
+    }
+
+    pub fn ends_netrom(
+        &self,
+        circuit: usize,
+        cause: crate::wire::calls::Cause<crate::wire::netrom::Ended>,
+    ) {
+        let mut recorded = self.recorded();
+        if let Some(to_client) =
+            recorded.lines.get_mut(circuit).and_then(|line| line.to_client.take())
+        {
+            to_client.ended_netrom(cause.into());
         }
     }
 

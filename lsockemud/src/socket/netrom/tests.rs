@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use rax25_wire::{Call, Reply};
+use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 use urf::packet;
 use urf::types::netrom::Alias;
@@ -13,7 +13,9 @@ use urf::types::station::testing::id;
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls::{Bind, Cause, CircuitStatus, Figures};
 use urf::wire::link::{Link as Medium, Medium as Wire};
-use urf::wire::netrom::{self as wire, Address, Advertisement, Called, Caller, Dial, Setting};
+use urf::wire::netrom::{
+    self as wire, Address, Advertisement, Called, Caller, Dial, Ended, Setting,
+};
 use urf::wire::{Bounded, Local, Settings, State as CircuitState};
 
 use super::*;
@@ -849,4 +851,68 @@ fn the_routing_ioctls_from_a_user_other_than_the_superuser_and_lsockemuds_are_ep
             assert_eq!(decided, refused(Errno::PERM), "{request:#x}");
         }
     }
+}
+
+fn at(nanoseconds: u64) -> Monotonic {
+    Monotonic { nanoseconds }
+}
+
+fn ended_by(reason: Ended) -> packet::Closed<Netrom> {
+    packet::Closed::Ended(Cause::Protocol(reason))
+}
+
+fn failed_with(errno: Errno) -> Reply {
+    Reply::Failed { errno: errno.raw_os_error() }
+}
+
+#[test]
+fn an_empty_read_on_a_connected_socket_is_nothing_wrong() {
+    let mut socket = connected();
+    assert_eq!(socket.empty_read(at(50)), Reply::Done { result: 0, data: Vec::new() });
+}
+
+#[test]
+fn after_an_orderly_disconnect_an_empty_read_is_enotconn_whenever_it_began() {
+    let mut socket = connected();
+    socket.ended(&ended_by(Ended::Disconnected), at(100));
+    assert_eq!(socket.empty_read(at(50)), failed_with(Errno::NOTCONN));
+    assert_eq!(socket.empty_read(at(150)), failed_with(Errno::NOTCONN));
+    assert_eq!(int(&mut socket, SOL_SOCKET, SO_ERROR), done(&[0, 0, 0, 0]));
+}
+
+#[test]
+fn a_read_waiting_when_the_circuit_timed_out_is_etimedout_once_and_then_enotconn() {
+    let mut socket = connected();
+    socket.ended(&ended_by(Ended::TimedOut), at(100));
+    assert_eq!(socket.empty_read(at(50)), failed_with(Errno::TIMEDOUT));
+    assert_eq!(socket.empty_read(at(50)), failed_with(Errno::NOTCONN));
+}
+
+#[test]
+fn a_read_begun_after_the_circuit_timed_out_is_enotconn_and_so_error_is_etimedout_once() {
+    let mut socket = connected();
+    socket.ended(&ended_by(Ended::TimedOut), at(100));
+    assert_eq!(socket.empty_read(at(150)), failed_with(Errno::NOTCONN));
+    assert_eq!(int(&mut socket, SOL_SOCKET, SO_ERROR), done(&[110, 0, 0, 0]));
+    assert_eq!(int(&mut socket, SOL_SOCKET, SO_ERROR), done(&[0, 0, 0, 0]));
+}
+
+#[test]
+fn a_read_waiting_when_the_far_end_reset_the_circuit_is_econnreset_once() {
+    let mut socket = connected();
+    socket.ended(&ended_by(Ended::Reset), at(100));
+    assert_eq!(socket.empty_read(at(50)), failed_with(Errno::CONNRESET));
+    assert_eq!(socket.empty_read(at(50)), failed_with(Errno::NOTCONN));
+}
+
+#[test]
+fn a_socket_whose_circuit_has_ended_keeps_its_name_has_no_peer_and_cannot_listen() {
+    let mut socket = connected();
+    let named = decide(&mut socket, Call::GetSockName);
+    socket.ended(&ended_by(Ended::Disconnected), at(100));
+    assert_eq!(decide(&mut socket, Call::GetSockName), named);
+    assert_eq!(decide(&mut socket, Call::GetPeerName), refused(Errno::NOTCONN));
+    assert_eq!(decide(&mut socket, connect(short(G4KLX))), refused(Errno::NOTCONN));
+    assert_eq!(decide(&mut socket, listen(5)), refused(Errno::INVAL));
+    assert_eq!(socket.reading(), Reading::Nothing);
 }

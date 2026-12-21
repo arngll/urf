@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use packet_api::v1;
-use rax25_wire::{Call, Family, Kind, Name, Reply, Request};
+use rax25_wire::{Call, Family, Kind, Monotonic, Name, Reply, Request};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::net::SendFlags;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
@@ -17,10 +17,11 @@ use urf::packet::double::{Double, Recorder, serve_at};
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::{self as wire, Path as Digipeaters};
-use urf::wire::calls::Figures;
+use urf::wire::calls::{self, Figures};
 use urf::wire::link::{Link, Medium, Offers, Port};
 
 use super::*;
+use crate::clock;
 use crate::config::User;
 use crate::linux::ax25::FULL;
 use crate::names;
@@ -31,6 +32,8 @@ use crate::testing::{
 };
 
 const PATIENCE: Duration = Duration::from_secs(5);
+const WAITING: Monotonic = Monotonic { nanoseconds: 0 };
+const LATER: Monotonic = Monotonic { nanoseconds: u64::MAX };
 const HELD_OFF: Duration = Duration::from_millis(200);
 const CEILING: usize = 100_000;
 
@@ -158,8 +161,8 @@ impl Lsockemud {
         Reply::read(&answer.data).unwrap()
     }
 
-    async fn empty_read(&self, socket: &OwnedFd, peeked: bool) -> Reply {
-        let request = Request::EmptyRead { peeked };
+    async fn empty_read(&self, socket: &OwnedFd, peeked: bool, entered: Monotonic) -> Reply {
+        let request = Request::EmptyRead { peeked, entered };
         let answer = self.ask(request, Some(socket.try_clone().unwrap())).await;
         Reply::read(&answer.data).unwrap()
     }
@@ -221,6 +224,7 @@ fn host(packetd: watch::Receiver<Option<packet::Handle>>, users: Vec<User>) -> H
         rose: names::Handle::start(packetd.clone()),
         packetd,
         charge: Charge::measure(FULL).unwrap(),
+        clock: clock::monotonic,
     }
 }
 
@@ -1340,14 +1344,65 @@ async fn the_programs_close_during_a_blocking_connect_abandons_the_call() {
 }
 
 #[tokio::test]
-async fn the_far_end_disconnecting_gives_end_of_file_and_a_later_request_enotconn() {
+async fn the_far_end_disconnecting_gives_end_of_file_and_leaves_the_socket_until_the_program_closes_it()
+ {
+    let (lsockemud, recorder, socket) = on_a_circuit().await;
+    let mut live = lsockemud.table.live();
+    let named = lsockemud.call(&socket, Call::GetSockName).await;
+    recorder.close(0);
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, named);
+    assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+    let sent = rustix::net::send(&socket, b"late\r", SendFlags::NOSIGNAL);
+    assert_eq!(sent, Err(rustix::io::Errno::PIPE));
+    assert!(live.borrow_and_update().contains(&Cookie::of(&socket).unwrap()));
+    forgotten(&mut live, socket).await;
+    let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
+    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+}
+
+#[tokio::test]
+async fn after_an_orderly_disconnect_an_empty_read_is_enotconn_whenever_it_began_and_ends_again() {
     let (lsockemud, recorder, socket) = on_a_circuit().await;
     recorder.close(0);
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
-    assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, failed(libc::ENOTCONN));
-    assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, failed(libc::ENOTCONN));
-    let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
-    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
+    assert!(readable_within(&socket, Duration::ZERO).await);
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.empty_read(&socket, false, LATER).await, failed(libc::ENOTCONN));
+    assert!(readable_within(&socket, Duration::ZERO).await);
+}
+
+#[tokio::test]
+async fn a_read_waiting_when_the_circuit_timed_out_is_etimedout_once_and_then_enotconn() {
+    let (lsockemud, recorder, socket) = on_a_circuit().await;
+    recorder.ends_ax25(0, calls::Cause::Protocol(wire::Ended::TimedOut));
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ETIMEDOUT));
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+}
+
+#[tokio::test]
+async fn a_read_begun_after_the_circuit_timed_out_is_enotconn_and_so_error_etimedout_once() {
+    let (lsockemud, recorder, socket) = on_a_circuit().await;
+    recorder.ends_ax25(0, calls::Cause::Protocol(wire::Ended::TimedOut));
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.empty_read(&socket, false, LATER).await, failed(libc::ENOTCONN));
+    let timed_out = libc::ETIMEDOUT.to_le_bytes();
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&timed_out));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+}
+
+#[tokio::test]
+async fn a_read_waiting_when_the_far_end_reset_the_circuit_is_econnreset_once() {
+    let (lsockemud, recorder, socket) = on_a_circuit().await;
+    recorder.ends_ax25(0, calls::Cause::Protocol(wire::Ended::Reset));
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ECONNRESET));
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
 }
 
 #[tokio::test]
@@ -1355,8 +1410,8 @@ async fn an_empty_read_on_a_connected_socket_is_an_empty_packet() {
     let (lsockemud, recorder, socket) = on_a_circuit().await;
     recorder.send_on(0, bytes::Bytes::new());
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
-    assert_eq!(lsockemud.empty_read(&socket, false).await, done(&[]));
-    assert_eq!(lsockemud.empty_read(&socket, true).await, done(&[]));
+    assert_eq!(lsockemud.empty_read(&socket, false, LATER).await, done(&[]));
+    assert_eq!(lsockemud.empty_read(&socket, true, LATER).await, done(&[]));
 }
 
 #[tokio::test]
@@ -1364,39 +1419,39 @@ async fn an_empty_read_once_the_far_end_has_disconnected_is_enotconn() {
     let (lsockemud, recorder, socket) = on_a_circuit().await;
     recorder.close(0);
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
-    assert_eq!(lsockemud.empty_read(&socket, false).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.empty_read(&socket, false, LATER).await, failed(libc::ENOTCONN));
 }
 
 #[tokio::test]
 async fn an_empty_read_on_a_socket_that_is_not_connected_is_enotconn() {
     let (lsockemud, _recorder) = recorded().await;
     let unbound = lsockemud.ax25().await;
-    assert_eq!(lsockemud.empty_read(&unbound, false).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.empty_read(&unbound, false, LATER).await, failed(libc::ENOTCONN));
     let bound = lsockemud.bound_on_vhf().await;
-    assert_eq!(lsockemud.empty_read(&bound, false).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.empty_read(&bound, false, LATER).await, failed(libc::ENOTCONN));
     let listener = lsockemud.listening(5).await;
-    assert_eq!(lsockemud.empty_read(&listener, false).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.empty_read(&listener, false, LATER).await, failed(libc::ENOTCONN));
 }
 
 #[tokio::test]
 async fn an_empty_read_on_a_socket_made_for_a_call_that_arrived_is_an_empty_packet() {
     let (lsockemud, _recorder, _listener, accepted) = on_an_answered_call().await;
-    assert_eq!(lsockemud.empty_read(&accepted, false).await, done(&[]));
+    assert_eq!(lsockemud.empty_read(&accepted, false, LATER).await, done(&[]));
 }
 
 #[tokio::test]
 async fn an_empty_read_on_a_datagram_or_packet_socket_is_an_empty_datagram() {
     let (lsockemud, _recorder) = recorded().await;
     let (datagram, _) = lsockemud.made(AF_AX25, SOCK_DGRAM, 0).await;
-    assert_eq!(lsockemud.empty_read(&datagram, false).await, done(&[]));
+    assert_eq!(lsockemud.empty_read(&datagram, false, LATER).await, done(&[]));
     let (packet, _) = lsockemud.made(AF_PACKET, SOCK_PACKET, ETH_P_AX25).await;
-    assert_eq!(lsockemud.empty_read(&packet, false).await, done(&[]));
+    assert_eq!(lsockemud.empty_read(&packet, false, LATER).await, done(&[]));
 }
 
 #[tokio::test]
 async fn an_empty_read_with_no_socket_attached_is_enotsock() {
     let (lsockemud, _recorder) = recorded().await;
-    let answer = lsockemud.ask(Request::EmptyRead { peeked: false }, None).await;
+    let answer = lsockemud.ask(Request::EmptyRead { peeked: false, entered: LATER }, None).await;
     assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENOTSOCK)));
 }
 

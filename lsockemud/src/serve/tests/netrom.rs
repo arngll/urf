@@ -4,6 +4,7 @@ use bytes::Bytes;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Destination, Quality, Word};
 use urf::wire::ax25::NeighborLinked;
+use urf::wire::calls;
 use urf::wire::netrom::{self, Caller, Established, NeighborSettings};
 use urf::wire::station::{Neighbor, NeighborStatus, Routes};
 
@@ -346,10 +347,10 @@ async fn the_far_end_disconnecting_gives_end_of_file() {
 #[tokio::test]
 async fn an_empty_read_on_a_connected_socket_is_an_empty_packet_and_once_it_has_ended_enotconn() {
     let (lsockemud, recorder, socket) = on_a_netrom_circuit().await;
-    assert_eq!(lsockemud.empty_read(&socket, false).await, done(&[]));
+    assert_eq!(lsockemud.empty_read(&socket, false, LATER).await, done(&[]));
     recorder.close(0);
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
-    assert_eq!(lsockemud.empty_read(&socket, false).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.empty_read(&socket, false, LATER).await, failed(libc::ENOTCONN));
 }
 
 #[tokio::test]
@@ -569,4 +570,33 @@ async fn proc_net_nr_has_its_header_and_a_line_for_each_bound_netrom_socket_newe
         "KZ2X-2    N0CALL-0  KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n",
     );
     assert_eq!(lsockemud.file(b"/proc/net/nr").await, expected);
+}
+
+#[tokio::test]
+async fn a_read_waiting_when_the_netrom_circuit_timed_out_is_etimedout_once_and_then_enotconn() {
+    let (lsockemud, recorder, socket) = on_a_netrom_circuit().await;
+    recorder.ends_netrom(0, calls::Cause::Protocol(netrom::Ended::TimedOut));
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ETIMEDOUT));
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
+}
+
+#[tokio::test]
+async fn a_read_begun_after_the_netrom_circuit_timed_out_is_enotconn_and_so_error_etimedout_once() {
+    let (lsockemud, recorder, socket) = on_a_netrom_circuit().await;
+    recorder.ends_netrom(0, calls::Cause::Protocol(netrom::Ended::TimedOut));
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.empty_read(&socket, false, LATER).await, failed(libc::ENOTCONN));
+    let timed_out = libc::ETIMEDOUT.to_le_bytes();
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&timed_out));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+}
+
+#[tokio::test]
+async fn a_read_waiting_when_the_far_end_reset_the_netrom_circuit_is_econnreset_once() {
+    let (lsockemud, recorder, socket) = on_a_netrom_circuit().await;
+    recorder.ends_netrom(0, calls::Cause::Protocol(netrom::Ended::Reset));
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ECONNRESET));
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
 }

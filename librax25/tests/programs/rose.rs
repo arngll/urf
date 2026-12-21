@@ -4,9 +4,11 @@ use std::path::Path;
 
 use bytes::Bytes;
 use packet_api::v1;
+use urf::packet::double::Recorder;
 use urf::types::port;
 use urf::types::rose::Address;
 use urf::types::station::testing::id;
+use urf::wire::Local;
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls;
 use urf::wire::link::{Link, Medium};
@@ -16,7 +18,9 @@ use urf::wire::rose::{
 use urf::wire::station::Identity;
 
 use crate::answers::hello_answered;
-use crate::calls::{ENDED, Station, until};
+use crate::calls::{
+    ENDED, Station, read_once_readable, until, until_a_thread_waits_in_read, waited,
+};
 use crate::program::Linking;
 
 const ROSE0: &str = r#"interface "rose0" { rose { address "3100123456"; }; }"#;
@@ -362,4 +366,36 @@ fn once_the_far_end_clears_each_receive_reads_what_came_first_and_then_enotconn_
 #[test]
 fn once_the_far_end_clears_each_receive_preloaded_is_enotconn_at_once() {
     assert_eq!(ended(Linking::Preloaded), ENDED);
+}
+
+fn ended_while_waiting(end: impl FnOnce(&Recorder)) -> String {
+    let daemon = serving();
+    daemon.recorder.rose_circuits_as(Some(circuit()));
+    let program = daemon.run(Linking::Linked, &[Path::new("rose-waiting")]);
+    until(|| daemon.recorder.rose_connects().len() == 1);
+    until_a_thread_waits_in_read(&program);
+    end(&daemon.recorder);
+    program.output()
+}
+
+#[test]
+fn a_clear_from_the_far_end_is_enotconn_to_a_read_already_waiting() {
+    assert_eq!(ended_while_waiting(|recorder| recorder.close(0)), waited("ENOTCONN"));
+}
+
+#[test]
+fn a_rose_circuit_that_goes_unanswered_is_etimedout_once_to_a_read_already_waiting() {
+    let unanswered =
+        |recorder: &Recorder| recorder.ends_rose(0, calls::Cause::Local(Local::Unanswered));
+    assert_eq!(ended_while_waiting(unanswered), waited("ETIMEDOUT"));
+}
+
+#[test]
+fn a_rose_circuit_that_goes_unanswered_is_enotconn_to_a_read_begun_after_and_so_error_etimedout() {
+    let daemon = serving();
+    daemon.recorder.rose_circuits_as(Some(circuit()));
+    let program = daemon.run(Linking::Linked, &[Path::new("rose-readable")]);
+    until(|| daemon.recorder.rose_connects().len() == 1);
+    daemon.recorder.ends_rose(0, calls::Cause::Local(Local::Unanswered));
+    assert_eq!(program.output(), read_once_readable("ETIMEDOUT"));
 }

@@ -3,12 +3,15 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use rax25_wire::{Call, Reply};
+use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
+use urf::packet;
 use urf::types::port;
 use urf::types::station::testing::id;
-use urf::wire::ax25::{Caller, ClientPid, Dial, Effective, Established, Path, Setting, Version};
-use urf::wire::calls::{Ax25, CircuitStatus, Figures};
+use urf::wire::ax25::{
+    Caller, ClientPid, Dial, Effective, Ended, Established, Path, Setting, Version,
+};
+use urf::wire::calls::{Ax25, Cause, CircuitStatus, Figures};
 use urf::wire::link::{Link, Medium};
 use urf::wire::{Bounded, Settings, State as CircuitState};
 
@@ -1365,7 +1368,7 @@ fn siocax25ctlcon_from_a_user_other_than_the_superuser_and_lsockemuds_is_eperm()
 
 #[test]
 fn a_connected_socket_is_killed_by_a_control_naming_its_port_addresses_and_digipeaters() {
-    assert_eq!(connected().controlled(&kill_n0call()), Controlled::Kill);
+    assert_eq!(connected().controlled(&kill_n0call(), at(100)), Controlled::Kill);
 }
 
 #[test]
@@ -1378,7 +1381,7 @@ fn a_control_naming_another_circuit_is_for_another_socket() {
         Control { port: id("KZ2X-2"), ..kill_n0call() },
     ];
     for control in others {
-        assert_eq!(connected().controlled(&control), Controlled::Elsewhere, "{control:?}");
+        assert_eq!(connected().controlled(&control, at(100)), Controlled::Elsewhere, "{control:?}");
     }
 }
 
@@ -1387,7 +1390,7 @@ fn a_socket_with_no_circuit_is_never_the_one_a_control_names() {
     let mut connecting = bound_on_vhf();
     decide(&mut connecting, connect_nonblocking(to_n0call()));
     for mut socket in [text(), bound_on_vhf(), connecting, listening(On::Port(vhf()), 5)] {
-        assert_eq!(socket.controlled(&kill_n0call()), Controlled::Elsewhere);
+        assert_eq!(socket.controlled(&kill_n0call(), at(100)), Controlled::Elsewhere);
     }
 }
 
@@ -1397,7 +1400,7 @@ fn a_control_that_sets_an_option_changes_the_circuit_and_the_socket_reads_it_bac
     let paclen = Action::Set { name: CircuitName::Paclen, value: 128 };
     let control = control_of("KZ2X-7", "N0CALL", &["G4KLX"], paclen);
     let setting = Setting::Paclen(Bounded::new(128).unwrap());
-    assert_eq!(socket.controlled(&control), Controlled::Change(setting));
+    assert_eq!(socket.controlled(&control, at(100)), Controlled::Change(setting));
     let read = decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 10, 4));
     assert_eq!(read, done(&int(128)));
 }
@@ -1412,8 +1415,89 @@ fn a_control_that_sets_an_option_out_of_the_kernels_bounds_is_einval() {
     ];
     for action in cases {
         let control = control_of("KZ2X-7", "N0CALL", &["G4KLX"], action);
-        assert_eq!(connected().controlled(&control), Controlled::Refused(Errno::INVAL));
+        assert_eq!(connected().controlled(&control, at(100)), Controlled::Refused(Errno::INVAL));
     }
+}
+
+fn at(nanoseconds: u64) -> Monotonic {
+    Monotonic { nanoseconds }
+}
+
+fn ended_by(reason: Ended) -> packet::Closed<Ax25> {
+    packet::Closed::Ended(Cause::Protocol(reason))
+}
+
+fn failed_with(errno: Errno) -> Reply {
+    Reply::Failed { errno: errno.raw_os_error() }
+}
+
+#[test]
+fn an_empty_read_on_a_connected_socket_is_nothing_wrong() {
+    let mut socket = connected();
+    assert_eq!(socket.empty_read(at(50)), Reply::Done { result: 0, data: Vec::new() });
+}
+
+#[test]
+fn an_empty_read_on_a_socket_that_never_connected_is_enotconn() {
+    assert_eq!(text().empty_read(at(50)), failed_with(Errno::NOTCONN));
+    assert_eq!(bound_on_vhf().empty_read(at(50)), failed_with(Errno::NOTCONN));
+}
+
+#[test]
+fn after_an_orderly_disconnect_an_empty_read_is_enotconn_whenever_it_began() {
+    let mut socket = connected();
+    socket.ended(&ended_by(Ended::Disconnected), at(100));
+    assert_eq!(socket.empty_read(at(50)), failed_with(Errno::NOTCONN));
+    assert_eq!(socket.empty_read(at(150)), failed_with(Errno::NOTCONN));
+    assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
+}
+
+#[test]
+fn a_read_waiting_when_the_circuit_timed_out_is_etimedout_once_and_then_enotconn() {
+    let mut socket = connected();
+    socket.ended(&ended_by(Ended::TimedOut), at(100));
+    assert_eq!(socket.empty_read(at(50)), failed_with(Errno::TIMEDOUT));
+    assert_eq!(socket.empty_read(at(50)), failed_with(Errno::NOTCONN));
+    assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
+}
+
+#[test]
+fn a_read_begun_after_the_circuit_timed_out_is_enotconn_and_so_error_is_etimedout_once() {
+    let mut socket = connected();
+    socket.ended(&ended_by(Ended::TimedOut), at(100));
+    assert_eq!(socket.empty_read(at(150)), failed_with(Errno::NOTCONN));
+    assert_eq!(so_error(&mut socket), done(&int(110)));
+    assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
+}
+
+#[test]
+fn a_read_waiting_when_the_far_end_reset_the_circuit_is_econnreset_once() {
+    let mut socket = connected();
+    socket.ended(&ended_by(Ended::Reset), at(100));
+    assert_eq!(socket.empty_read(at(50)), failed_with(Errno::CONNRESET));
+    assert_eq!(socket.empty_read(at(50)), failed_with(Errno::NOTCONN));
+}
+
+#[test]
+fn a_read_waiting_when_another_socket_killed_the_circuit_is_enetreset_once() {
+    let mut socket = connected();
+    assert_eq!(socket.controlled(&kill_n0call(), at(100)), Controlled::Kill);
+    assert_eq!(socket.empty_read(at(50)), failed_with(Errno::NETRESET));
+    assert_eq!(socket.empty_read(at(50)), failed_with(Errno::NOTCONN));
+}
+
+#[test]
+fn a_socket_whose_circuit_has_ended_keeps_its_name_has_no_peer_and_takes_no_call_or_data() {
+    let mut socket = connected();
+    let named = decide(&mut socket, Call::GetSockName);
+    socket.ended(&ended_by(Ended::Disconnected), at(100));
+    assert_eq!(decide(&mut socket, Call::GetSockName), named);
+    assert_eq!(decide(&mut socket, Call::GetPeerName), refused(Errno::NOTCONN));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::NOTCONN));
+    assert_eq!(decide(&mut socket, listen(5)), refused(Errno::OPNOTSUPP));
+    assert_eq!(decide(&mut socket, send_to(0, to_n0call(), b"late")), refused(Errno::PIPE));
+    assert_eq!(socket.reading(), Reading::Nothing);
+    assert_eq!(socket.controlled(&kill_n0call(), at(200)), Controlled::Elsewhere);
 }
 
 mod digipeater;

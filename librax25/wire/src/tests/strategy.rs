@@ -3,7 +3,7 @@
 use proptest::collection::vec;
 use proptest::prelude::*;
 
-use crate::{Call, Family, Kind, Name, Reply, Request};
+use crate::{Call, Family, Kind, Monotonic, Name, Reply, Request};
 
 pub(crate) const CASES: u32 = 1024;
 
@@ -71,7 +71,10 @@ pub(crate) fn any_request() -> impl Strategy<Value = Request> {
         bytes().prop_map(|path| Request::Open { path }),
         (any::<u64>(), bytes())
             .prop_map(|(request, argument)| Request::Interface { request, argument }),
-        any::<bool>().prop_map(|peeked| Request::EmptyRead { peeked }),
+        any::<(bool, u64)>().prop_map(|(peeked, nanoseconds)| Request::EmptyRead {
+            peeked,
+            entered: Monotonic { nanoseconds }
+        }),
         any_fixed_call().prop_map(Request::Call),
         any_carrying_call().prop_map(Request::Call),
     ]

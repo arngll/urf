@@ -4,14 +4,18 @@ use std::path::Path;
 
 use bytes::Bytes;
 use packet_api::v1;
+use urf::packet::double::Recorder;
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::NeighborLinked;
+use urf::wire::calls::Cause;
 use urf::wire::link::{Link, Medium};
-use urf::wire::netrom::{Address, Caller, Established};
+use urf::wire::netrom::{Address, Caller, Ended, Established};
 
 use crate::answers::{LISTENING, hello_answered};
-use crate::calls::{ENDED, Station, answered, until};
+use crate::calls::{
+    ENDED, Station, answered, read_once_readable, until, until_a_thread_waits_in_read, waited,
+};
 use crate::program::Linking;
 
 const NR0: &str = r#"interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }"#;
@@ -217,4 +221,39 @@ fn once_the_far_node_disconnects_each_receive_reads_what_came_first_and_then_eno
 #[test]
 fn once_the_far_node_disconnects_each_receive_preloaded_is_enotconn() {
     assert_eq!(ended(Linking::Preloaded), ENDED);
+}
+
+fn ended_while_waiting(end: impl FnOnce(&Recorder)) -> String {
+    let station = station();
+    let program = station.run(Linking::Linked, &[Path::new("netrom-waiting")]);
+    until(|| station.recorder.netrom_connects().len() == 1);
+    until_a_thread_waits_in_read(&program);
+    end(&station.recorder);
+    program.output()
+}
+
+#[test]
+fn an_orderly_netrom_disconnect_is_enotconn_to_a_read_already_waiting() {
+    assert_eq!(ended_while_waiting(|recorder| recorder.close(0)), waited("ENOTCONN"));
+}
+
+#[test]
+fn a_netrom_circuit_that_times_out_is_etimedout_once_to_a_read_already_waiting() {
+    let timed_out = |recorder: &Recorder| recorder.ends_netrom(0, Cause::Protocol(Ended::TimedOut));
+    assert_eq!(ended_while_waiting(timed_out), waited("ETIMEDOUT"));
+}
+
+#[test]
+fn a_netrom_circuit_that_times_out_is_enotconn_to_a_read_begun_after_and_so_error_etimedout() {
+    let station = station();
+    let program = station.run(Linking::Linked, &[Path::new("netrom-readable")]);
+    until(|| station.recorder.netrom_connects().len() == 1);
+    station.recorder.ends_netrom(0, Cause::Protocol(Ended::TimedOut));
+    assert_eq!(program.output(), read_once_readable("ETIMEDOUT"));
+}
+
+#[test]
+fn a_netrom_circuit_the_far_end_resets_is_econnreset_once_to_a_read_already_waiting() {
+    let reset = |recorder: &Recorder| recorder.ends_netrom(0, Cause::Protocol(Ended::Reset));
+    assert_eq!(ended_while_waiting(reset), waited("ECONNRESET"));
 }

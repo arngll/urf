@@ -11,8 +11,8 @@ use tokio::runtime::Runtime;
 use urf::packet::double::{Double, Recorder, serve_at};
 use urf::types::port;
 use urf::types::station::testing::id;
-use urf::wire::ax25::{Effective, Established, Path as Digipeaters, Version};
-use urf::wire::calls::Figures;
+use urf::wire::ax25::{Effective, Ended, Established, Path as Digipeaters, Version};
+use urf::wire::calls::{Cause, Figures};
 use urf::wire::link::{Link, Medium};
 
 use crate::lsockemud::{Daemon, PATIENCE, PAUSE};
@@ -416,7 +416,10 @@ fn a_fortified_read_or_recv_whose_length_is_not_constant_calls_the_checking_form
     let symbols = String::from_utf8(nm.stdout).unwrap();
     let receives: Vec<&str> = symbols
         .lines()
-        .filter(|symbol| symbol.contains("read") || symbol.contains("recv"))
+        .filter(|symbol| {
+            let name = symbol.trim_start_matches('_');
+            name.starts_with("read") || name.starts_with("recv")
+        })
         .collect();
     let expected = ["__read_chk", "__recv_chk", "read", "readv", "recvfrom", "recvmmsg", "recvmsg"];
     assert_eq!(receives, expected);
@@ -437,6 +440,91 @@ fn a_fortified_read_longer_than_its_buffer_ends_the_program_as_the_c_library_doe
 #[test]
 fn a_fortified_recv_longer_than_its_buffer_ends_the_program_as_the_c_library_does() {
     assert_eq!(overflowing("recv-overflow"), "*** buffer overflow detected ***: terminated\n");
+}
+
+pub fn waited(error: &str) -> String {
+    format!(
+        "socket: descriptor EDOM\n\
+         bind: 0 EDOM\n\
+         connect: 0 EDOM\n\
+         read (waiting): -1 {error}\n\
+         read: -1 ENOTCONN\n\
+         getsockopt(SOL_SOCKET, SO_ERROR): 0 EDOM\n\
+         \x20 error: 0\n\
+         close: 0 EDOM\n"
+    )
+}
+
+pub fn read_once_readable(error: &str) -> String {
+    format!(
+        "socket: descriptor EDOM\n\
+         bind: 0 EDOM\n\
+         connect: 0 EDOM\n\
+         poll: 1 EDOM\n\
+         \x20 revents: POLLIN\n\
+         read: -1 ENOTCONN\n\
+         getsockopt(SOL_SOCKET, SO_ERROR): 0 EDOM\n\
+         \x20 error: {error}\n\
+         getsockopt(SOL_SOCKET, SO_ERROR): 0 EDOM\n\
+         \x20 error: 0\n\
+         close: 0 EDOM\n"
+    )
+}
+
+pub fn until_a_thread_waits_in_read(program: &Running) {
+    let tasks = format!("/proc/{}/task", program.id());
+    let reading = libc::SYS_read.to_string();
+    until(|| {
+        std::fs::read_dir(&tasks).unwrap().any(|task| {
+            let syscall = std::fs::read_to_string(task.unwrap().path().join("syscall"));
+            syscall.is_ok_and(|syscall| syscall.split_whitespace().next() == Some(&reading))
+        })
+    });
+}
+
+fn ended_while_waiting(end: impl FnOnce(&Recorder)) -> String {
+    let station = Station::start(Some(established()));
+    let program = station.run(Linking::Linked, &[Path::new("waiting")]);
+    until(|| station.recorder.connects().len() == 1);
+    until_a_thread_waits_in_read(&program);
+    end(&station.recorder);
+    program.output()
+}
+
+fn ended_before_reading(end: impl FnOnce(&Recorder)) -> String {
+    let station = Station::start(Some(established()));
+    let program = station.run(Linking::Linked, &[Path::new("readable")]);
+    until(|| station.recorder.connects().len() == 1);
+    end(&station.recorder);
+    program.output()
+}
+
+#[test]
+fn an_orderly_disconnect_is_enotconn_to_a_read_already_waiting() {
+    assert_eq!(ended_while_waiting(|recorder| recorder.close(0)), waited("ENOTCONN"));
+}
+
+#[test]
+fn an_orderly_disconnect_is_enotconn_to_a_read_begun_after_it_and_leaves_no_error() {
+    assert_eq!(ended_before_reading(|recorder| recorder.close(0)), read_once_readable("0"));
+}
+
+#[test]
+fn a_circuit_that_times_out_is_etimedout_once_to_a_read_already_waiting() {
+    let timed_out = |recorder: &Recorder| recorder.ends_ax25(0, Cause::Protocol(Ended::TimedOut));
+    assert_eq!(ended_while_waiting(timed_out), waited("ETIMEDOUT"));
+}
+
+#[test]
+fn a_circuit_that_times_out_is_enotconn_to_a_read_begun_after_and_so_error_etimedout_once() {
+    let timed_out = |recorder: &Recorder| recorder.ends_ax25(0, Cause::Protocol(Ended::TimedOut));
+    assert_eq!(ended_before_reading(timed_out), read_once_readable("ETIMEDOUT"));
+}
+
+#[test]
+fn a_circuit_the_far_end_resets_is_econnreset_once_to_a_read_already_waiting() {
+    let reset = |recorder: &Recorder| recorder.ends_ax25(0, Cause::Protocol(Ended::Reset));
+    assert_eq!(ended_while_waiting(reset), waited("ECONNRESET"));
 }
 
 const ROUNDS: usize = 50;

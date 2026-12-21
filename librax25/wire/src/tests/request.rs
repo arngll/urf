@@ -5,7 +5,7 @@ use proptest::prelude::*;
 
 use super::KZ2X_1;
 use super::strategy::{self, any_request};
-use crate::{Call, Error, Request};
+use crate::{Call, Error, Monotonic, Request};
 
 fn assert_wire(request: Request, message: &[u8]) {
     assert_eq!(request.write(), message);
@@ -88,9 +88,19 @@ fn sendto_carries_the_flags_the_address_after_its_length_then_the_payload() {
 }
 
 #[test]
-fn empty_read_carries_whether_the_read_only_peeked() {
-    assert_wire(Request::EmptyRead { peeked: false }, &[1, 15, 0]);
-    assert_wire(Request::EmptyRead { peeked: true }, &[1, 15, 1]);
+fn empty_read_carries_whether_the_read_only_peeked_then_when_it_was_entered() {
+    let entered = Monotonic::from_timespec(5, 7);
+    let taken = Request::EmptyRead { peeked: false, entered };
+    assert_wire(taken, &[1, 15, 0, 0x07, 0xf2, 0x05, 0x2a, 0x01, 0, 0, 0]);
+    let peeked = Request::EmptyRead { peeked: true, entered };
+    assert_wire(peeked, &[1, 15, 1, 0x07, 0xf2, 0x05, 0x2a, 0x01, 0, 0, 0]);
+}
+
+#[test]
+fn a_monotonic_time_is_nanoseconds_and_saturates_outside_them() {
+    assert_eq!(Monotonic::from_timespec(5, 7), Monotonic { nanoseconds: 5_000_000_007 });
+    assert_eq!(Monotonic::from_timespec(-1, 0), Monotonic { nanoseconds: 0 });
+    assert_eq!(Monotonic::from_timespec(i64::MAX, 0), Monotonic { nanoseconds: u64::MAX });
 }
 
 #[test]
@@ -158,7 +168,7 @@ fn nonblocking_is_zero_or_one() {
 
 #[test]
 fn peeked_is_zero_or_one() {
-    assert_eq!(Request::read(&[1, 15, 2]), Err(Error::Bool(2)));
+    assert_eq!(Request::read(&[1, 15, 2, 0, 0, 0, 0, 0, 0, 0, 0]), Err(Error::Bool(2)));
 }
 
 fn any_message() -> impl Strategy<Value = Vec<u8>> {

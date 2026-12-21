@@ -446,7 +446,7 @@ async fn an_empty_read_that_took_the_end_of_file_once_the_far_end_cleared_is_eno
     recorder.close(0);
     for _ in 0..3 {
         assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
-        assert_eq!(lsockemud.empty_read(&socket, false).await, failed(libc::ENOTCONN));
+        assert_eq!(lsockemud.empty_read(&socket, false, LATER).await, failed(libc::ENOTCONN));
         assert!(readable_within(&socket, Duration::ZERO).await);
     }
 }
@@ -456,7 +456,7 @@ async fn an_empty_read_that_only_peeked_once_the_far_end_cleared_is_enotconn_and
     let (lsockemud, recorder, socket) = on_a_rose_circuit().await;
     recorder.close(0);
     assert!(readable_within(&socket, PATIENCE).await);
-    assert_eq!(lsockemud.empty_read(&socket, true).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.empty_read(&socket, true, LATER).await, failed(libc::ENOTCONN));
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert!(!readable_within(&socket, HELD_OFF).await);
 }
@@ -465,7 +465,7 @@ async fn an_empty_read_that_only_peeked_once_the_far_end_cleared_is_enotconn_and
 async fn an_empty_read_on_a_socket_holding_a_call_ringing_under_rose_defer_is_an_empty_packet() {
     let (lsockemud, recorder) = recorded().await;
     let accepted = accepted_on_rose0(&lsockemud, &recorder, 1).await;
-    assert_eq!(lsockemud.empty_read(&accepted, false).await, done(&[]));
+    assert_eq!(lsockemud.empty_read(&accepted, false, LATER).await, done(&[]));
 }
 
 #[tokio::test]
@@ -492,14 +492,32 @@ async fn after_the_far_end_clears_siocrsgcause_reads_its_cause_until_the_program
 }
 
 #[tokio::test]
-async fn a_circuit_lsockemud_s_packetd_ends_for_want_of_traffic_is_so_error_etimedout_once() {
+async fn a_circuit_lsockemud_s_packetd_ends_unanswered_is_so_error_etimedout_once() {
     let (lsockemud, recorder, socket) = on_a_rose_circuit().await;
-    recorder.ends_rose(0, calls::Cause::Local(Local::Idle));
+    recorder.ends_rose(0, calls::Cause::Local(Local::Unanswered));
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     let timed_out = libc::ETIMEDOUT.to_le_bytes();
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&timed_out));
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
     assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSGCAUSE, &[])).await, done(&[0, 0]));
+}
+
+#[tokio::test]
+async fn a_circuit_lsockemud_s_packetd_ends_for_want_of_traffic_leaves_no_error() {
+    let (lsockemud, recorder, socket) = on_a_rose_circuit().await;
+    recorder.ends_rose(0, calls::Cause::Local(Local::Idle));
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
+}
+
+#[tokio::test]
+async fn a_read_waiting_when_the_rose_circuit_went_unanswered_is_etimedout_once() {
+    let (lsockemud, recorder, socket) = on_a_rose_circuit().await;
+    recorder.ends_rose(0, calls::Cause::Local(Local::Unanswered));
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ETIMEDOUT));
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
 }
 
 #[tokio::test]

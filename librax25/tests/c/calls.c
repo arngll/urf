@@ -6,6 +6,7 @@
 #include <netrom/netrom.h>
 #include <netrose/rose.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/ioctl.h>
@@ -365,6 +366,45 @@ static void read_until_ended(int rounds)
 		close(fd);
 	}
 	printf("packets: %ld zeros: %ld ENOTCONN: %ld\n", packets, zeros, ended);
+}
+
+static void *waiting_in_read(void *socket)
+{
+	char line[LINE];
+
+	CALL("read (waiting)", read(*(int *)socket, line, sizeof line));
+	return NULL;
+}
+
+static void read_while_waiting(int fd)
+{
+	pthread_t reader;
+	char line[LINE];
+
+	pthread_create(&reader, NULL, waiting_in_read, &fd);
+	pthread_join(reader, NULL);
+	CALL("read", read(fd, line, sizeof line));
+	error_of(fd);
+	CALL("close", close(fd));
+}
+
+static void read_once_readable(int fd)
+{
+	char line[LINE];
+
+	ready("poll", fd, POLLIN, 10000);
+	CALL("read", read(fd, line, sizeof line));
+	error_of(fd);
+	error_of(fd);
+	CALL("close", close(fd));
+}
+
+static int ax25_connected(void)
+{
+	int fd = bound();
+
+	connect_n0call(fd);
+	return fd;
 }
 
 static void lsockemud_stopped(void)
@@ -733,6 +773,24 @@ static void rose_ended(void)
 	ended(fd);
 }
 
+static int netrom_connected(void)
+{
+	int fd = netrom_socket();
+
+	bind_nr0(fd);
+	connect_node(fd);
+	return fd;
+}
+
+static int rose_connected(void)
+{
+	int fd = rose_socket();
+
+	bind_rose0(fd);
+	connect_far(fd);
+	return fd;
+}
+
 static void rose_refused(void)
 {
 	int fd = rose_socket();
@@ -831,6 +889,18 @@ int main(int argc, char **argv)
 		read_until_ended(atoi(argv[2]));
 	else if (argc == 2 && strcmp(argv[1], "lsockemud-stopped") == 0)
 		lsockemud_stopped();
+	else if (argc == 2 && strcmp(argv[1], "waiting") == 0)
+		read_while_waiting(ax25_connected());
+	else if (argc == 2 && strcmp(argv[1], "readable") == 0)
+		read_once_readable(ax25_connected());
+	else if (argc == 2 && strcmp(argv[1], "netrom-waiting") == 0)
+		read_while_waiting(netrom_connected());
+	else if (argc == 2 && strcmp(argv[1], "netrom-readable") == 0)
+		read_once_readable(netrom_connected());
+	else if (argc == 2 && strcmp(argv[1], "rose-waiting") == 0)
+		read_while_waiting(rose_connected());
+	else if (argc == 2 && strcmp(argv[1], "rose-readable") == 0)
+		read_once_readable(rose_connected());
 	else if (argc == 2 && strcmp(argv[1], "empty-packet") == 0)
 		empty_packet();
 	else if (argc == 2 && strcmp(argv[1], "read-overflow") == 0)
