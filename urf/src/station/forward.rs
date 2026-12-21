@@ -349,12 +349,12 @@ pub fn offer(offer: &Offer) -> v1::Offer {
     let sid = offer.sid;
     v1::Offer {
         sid: Some(v1::SidFlags {
-            blocked: sid.blocked,
-            hierarchical: sid.hierarchical,
-            compressed: sid.compressed,
-            b1: sid.b1,
-            b2: sid.b2,
-            didadit: sid.didadit,
+            blocked: sid.contains(SidFlags::BLOCKED),
+            hierarchical: sid.contains(SidFlags::HIERARCHICAL),
+            compressed: sid.contains(SidFlags::COMPRESSED),
+            b1: sid.contains(SidFlags::B1),
+            b2: sid.contains(SidFlags::B2),
+            didadit: sid.contains(SidFlags::DIDADIT),
         }),
         open_for: Some(duration(offer.open_for)),
     }
@@ -362,17 +362,14 @@ pub fn offer(offer: &Offer) -> v1::Offer {
 
 fn read_offer(offer: v1::Offer) -> Result<Offer, Error> {
     let sid = offer.sid.ok_or(malformed("SID"))?;
-    Ok(Offer {
-        sid: SidFlags {
-            blocked: sid.blocked,
-            hierarchical: sid.hierarchical,
-            compressed: sid.compressed,
-            b1: sid.b1,
-            b2: sid.b2,
-            didadit: sid.didadit,
-        },
-        open_for: read_duration(offer.open_for)?,
-    })
+    let mut flags = SidFlags::empty();
+    flags.set(SidFlags::BLOCKED, sid.blocked);
+    flags.set(SidFlags::HIERARCHICAL, sid.hierarchical);
+    flags.set(SidFlags::COMPRESSED, sid.compressed);
+    flags.set(SidFlags::B1, sid.b1);
+    flags.set(SidFlags::B2, sid.b2);
+    flags.set(SidFlags::DIDADIT, sid.didadit);
+    Ok(Offer { sid: flags, open_for: read_duration(offer.open_for)? })
 }
 
 pub fn rejection(rejection: &Rejection) -> Option<v1::receive_message_reply::Rejection> {

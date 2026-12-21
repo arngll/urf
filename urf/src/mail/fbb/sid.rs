@@ -40,35 +40,44 @@ impl Offer {
     }
 }
 
-/// SID capability flags parsed from the SID string.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SidFlags {
-    /// `F` — FBB blocked forwarding: proposals in batches.
-    pub blocked: bool,
-    /// `H` — hierarchical addresses supported.
-    pub hierarchical: bool,
-    /// `B` — message bodies compressed with LZHUF.
-    pub compressed: bool,
-    /// `1` — B1: a CRC-16 before each compressed body.
-    pub b1: bool,
-    /// `2` — B2 (Winlink) protocol supported.
-    pub b2: bool,
-    /// `D` — DIDADIT block transfer protocol supported.
-    pub didadit: bool,
+bitflags::bitflags! {
+    /// SID capability flags parsed from the SID string.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct SidFlags: u8 {
+        /// `F` — FBB blocked forwarding: proposals in batches.
+        const BLOCKED = 1;
+        /// `H` — hierarchical addresses supported.
+        const HIERARCHICAL = 1 << 1;
+        /// `B` — message bodies compressed with LZHUF.
+        const COMPRESSED = 1 << 2;
+        /// `1` — B1: a CRC-16 before each compressed body.
+        const B1 = 1 << 3;
+        /// `2` — B2 (Winlink) protocol supported.
+        const B2 = 1 << 4;
+        /// `D` — DIDADIT block transfer protocol supported.
+        const DIDADIT = 1 << 5;
+    }
 }
+
+const LETTERS: [(char, SidFlags); 6] = [
+    ('F', SidFlags::BLOCKED),
+    ('H', SidFlags::HIERARCHICAL),
+    ('B', SidFlags::COMPRESSED),
+    ('1', SidFlags::B1),
+    ('2', SidFlags::B2),
+    ('D', SidFlags::DIDADIT),
+];
 
 impl SidFlags {
     pub fn offered_to(partner: Option<&ForwardRemoteConfig>) -> Self {
         let fbb_partner = partner.filter(|p| p.forwarding == Forwarding::Fbb);
         let fbb = partner.is_none() || fbb_partner.is_some();
-        Self {
-            blocked: fbb,
-            hierarchical: true,
-            compressed: fbb,
-            b1: fbb_partner.is_some_and(|p| p.allow_b1),
-            b2: fbb_partner.is_some_and(|p| p.allow_b2),
-            didadit: fbb_partner.is_some(),
-        }
+        let mut flags = Self::HIERARCHICAL;
+        flags.set(Self::BLOCKED | Self::COMPRESSED, fbb);
+        flags.set(Self::B1, fbb_partner.is_some_and(|p| p.allow_b1));
+        flags.set(Self::B2, fbb_partner.is_some_and(|p| p.allow_b2));
+        flags.set(Self::DIDADIT, fbb_partner.is_some());
+        flags
     }
 
     pub fn line(self) -> String {
@@ -76,13 +85,13 @@ impl SidFlags {
     }
 
     fn offers_b1(self) -> bool {
-        self.b1 || self.b2
+        self.intersects(Self::B1 | Self::B2)
     }
 
     pub(crate) fn bodies(self, theirs: Self) -> Option<Bodies> {
-        if self.b2 && theirs.b2 {
+        if self.contains(Self::B2) && theirs.contains(Self::B2) {
             Some(Bodies::B2)
-        } else if !(self.compressed && theirs.compressed) {
+        } else if !(self.contains(Self::COMPRESSED) && theirs.contains(Self::COMPRESSED)) {
             None
         } else if self.offers_b1() && theirs.offers_b1() {
             Some(Bodies::B1)
@@ -109,43 +118,22 @@ fn sid(input: &mut &str) -> ModalResult<SidFlags> {
         .last()
         .and_then(|last| last.strip_suffix('$'))
         .ok_or_else(|| ErrMode::Backtrack(ContextError::new()))?;
-    Ok(flags.chars().fold(SidFlags::default(), |mut flags, c| {
-        match c {
-            'F' => flags.blocked = true,
-            'H' => flags.hierarchical = true,
-            'B' => flags.compressed = true,
-            '1' => flags.b1 = true,
-            '2' => flags.b2 = true,
-            'D' => flags.didadit = true,
-            _ => {}
-        }
-        flags
-    }))
+    Ok(LETTERS
+        .iter()
+        .filter(|(letter, _)| flags.contains(*letter))
+        .map(|(_, flag)| *flag)
+        .collect())
 }
 
 /// Generate a SID string from version and capability flags.
 ///
 /// Returns a bracketed string like `[ubb-2.0.0-FHB$]`.
 pub(crate) fn generate_sid(version: &str, flags: SidFlags) -> String {
-    let mut flag_str = String::new();
-    if flags.blocked {
-        flag_str.push('F');
-    }
-    if flags.hierarchical {
-        flag_str.push('H');
-    }
-    if flags.compressed {
-        flag_str.push('B');
-    }
-    if flags.b1 {
-        flag_str.push('1');
-    }
-    if flags.b2 {
-        flag_str.push('2');
-    }
-    if flags.didadit {
-        flag_str.push('D');
-    }
+    let flag_str: String = LETTERS
+        .iter()
+        .filter(|(_, flag)| flags.contains(*flag))
+        .map(|(letter, _)| *letter)
+        .collect();
     format!("[ubb-{version}-{flag_str}$]")
 }
 

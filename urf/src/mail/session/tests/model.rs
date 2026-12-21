@@ -191,7 +191,7 @@ fn exchange(
     let calling =
         AwaitingSid::new_outgoing(&caller_partner, queue('A', "N7LEM", "VK2DOT", outgoing));
     let mut answer_sid = SidFlags::offered_to(Some(&answer_partner));
-    answer_sid.didadit = answer_offers.didadit;
+    answer_sid.set(SidFlags::DIDADIT, answer_offers.didadit);
     let mut to_answerer = Vec::new();
     let mut caller =
         Peer::new(Phase::Line(LinePhase::AwaitingSid(calling)), decisions('B', incoming));

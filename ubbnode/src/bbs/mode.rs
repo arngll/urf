@@ -349,12 +349,9 @@ mod tests {
             result,
             Some(Leave::To(Next::FbbRelay {
                 ours: sid::SidFlags::offered_to(None),
-                theirs: sid::SidFlags {
-                    blocked: true,
-                    hierarchical: true,
-                    compressed: true,
-                    ..Default::default()
-                }
+                theirs: sid::SidFlags::BLOCKED
+                    | sid::SidFlags::HIERARCHICAL
+                    | sid::SidFlags::COMPRESSED
             }))
         );
     }

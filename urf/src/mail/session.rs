@@ -416,18 +416,19 @@ impl AwaitingSid {
         if let Some(flags) = sid::parse_sid(line) {
             // Negotiate DIDADIT — both sides must advertise.
             // DIDADIT and B2 are mutually exclusive; DIDADIT wins.
-            let agreed = if flags.didadit && self.our_sid.didadit {
-                Agreed::Transfer(Transfer::Didadit)
-            } else if let Some(bodies) = self.our_sid.bodies(flags) {
-                Agreed::Transfer(Transfer::Blocks(bodies))
-            } else if let Forwarding::Mbl { ctrl_z } = self.forwarding {
-                Agreed::Mbl { ctrl_z }
-            } else {
-                return (
-                    vec![FwdAction::Error(Error::NoCompressedForwarding)],
-                    Transition::Done(End::Disconnect),
-                );
-            };
+            let agreed =
+                if flags.contains(SidFlags::DIDADIT) && self.our_sid.contains(SidFlags::DIDADIT) {
+                    Agreed::Transfer(Transfer::Didadit)
+                } else if let Some(bodies) = self.our_sid.bodies(flags) {
+                    Agreed::Transfer(Transfer::Blocks(bodies))
+                } else if let Forwarding::Mbl { ctrl_z } = self.forwarding {
+                    Agreed::Mbl { ctrl_z }
+                } else {
+                    return (
+                        vec![FwdAction::Error(Error::NoCompressedForwarding)],
+                        Transition::Done(End::Disconnect),
+                    );
+                };
             let awaiting =
                 AwaitingPrompt { our_sid: self.our_sid, agreed, tx_queue: self.tx_queue };
             (Vec::new(), Transition::Line(LinePhase::AwaitingPrompt(awaiting)))
@@ -464,7 +465,7 @@ impl LinePhase {
         tx_queue: Vec<TxEntry>,
         partner: Option<&ForwardRemoteConfig>,
     ) -> Result<Self, Error> {
-        let transfer = if theirs.didadit && ours.didadit {
+        let transfer = if theirs.contains(SidFlags::DIDADIT) && ours.contains(SidFlags::DIDADIT) {
             Transfer::Didadit
         } else if let Some(bodies) = ours.bodies(theirs) {
             Transfer::Blocks(bodies)
