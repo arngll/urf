@@ -102,7 +102,7 @@ impl Datagram {
                 return self.ioctl(request, &argument, privilege, interfaces);
             }
             Call::Listen { .. } | Call::Shutdown { .. } => Err(Errno::OPNOTSUPP),
-            Call::Filled { .. } => Err(Errno::INVAL),
+            Call::Filled { .. } | Call::Interrupted => Err(Errno::INVAL),
         };
         Decision::Reply(Reply::from_result(answered))
     }

@@ -334,6 +334,15 @@ and it then goes on placing the call as it does for a non-blocking
 `connect`: a second `connect` returns what the kernel returned in each
 state, 0 once the call has connected, and `ECONNREFUSED` once it has
 failed, with the call's error left for `getsockopt(SO_ERROR)`.
+librax25 then asks again, as the kernel made the call again, with a
+request of its own that lsockemud answers at once from the socket's
+state.  When the call has connected meanwhile the answer is 0, and when
+it has failed the answer is the call's error, which is then no longer
+pending.  While the call is still being placed the answer is to fill
+the socket, as for a non-blocking `connect`, and the count of filler
+is answered with what the kernel's second `connect` returned on a
+socket still connecting, `EINPROGRESS` on AX.25 and `EALREADY` on
+NET/ROM and ROSE.
 
 **`connect` on a non-blocking socket.**  The program expects
 `EINPROGRESS`, then to find the socket writable when the call

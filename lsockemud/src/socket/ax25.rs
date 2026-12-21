@@ -216,7 +216,7 @@ impl socket::Seqpacket for Seqpacket {
             Call::Connect { nonblocking, address } => {
                 self.connect(&address, Mode::new(nonblocking))
             }
-            Call::Filled { count } => self.filled(count),
+            call @ (Call::Filled { .. } | Call::Interrupted) => self.continue_connect(&call),
             Call::GetSockName | Call::GetPeerName => Ok(Decision::Reply(self.getname(&call))),
             Call::SetSockOpt { level, name, value } => {
                 self.setsockopt(level, name, &value, interfaces)
@@ -413,11 +413,14 @@ impl Seqpacket {
         Ok(state.connecting(peer, place, mode))
     }
 
-    fn filled(&mut self, count: u32) -> Result<Decision<Self>, Errno> {
+    fn continue_connect(&mut self, call: &Call) -> Result<Decision<Self>, Errno> {
         let Binding::Bound { state, .. } = &mut self.block.binding else {
             return Err(Errno::INVAL);
         };
-        Ok(state.filled(count))
+        if let Call::Filled { count } = *call {
+            return Ok(state.filled(count));
+        }
+        Ok(state.interrupted(Errno::INPROGRESS, &mut self.error))
     }
 
     fn listen(&mut self, backlog: Backlog) -> Result<Decision<Self>, Errno> {
@@ -437,7 +440,7 @@ impl Seqpacket {
                 }
             },
             State::Connecting { .. }
-            | State::Refused { filler: Filler::Awaited }
+            | State::Refused { filler: Filler::Awaited { .. } }
             | State::Established { .. }
             | State::Connected { .. }
             | State::Listening { .. }

@@ -18,6 +18,7 @@ const SEND_TO: u8 = 12;
 const OPEN: u8 = 13;
 const INTERFACE: u8 = 14;
 const EMPTY_READ: u8 = 15;
+const INTERRUPTED: u8 = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq, strum::IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
@@ -44,6 +45,7 @@ pub enum Call {
     Ioctl { request: u64, argument: Vec<u8> } = IOCTL,
     Shutdown { how: i32 } = SHUTDOWN,
     SendTo { flags: i32, address: Vec<u8>, payload: Vec<u8> } = SEND_TO,
+    Interrupted = INTERRUPTED,
 }
 
 impl Request {
@@ -115,6 +117,7 @@ impl Call {
             LISTEN => reader.i32().map(|backlog| Self::Listen { backlog }),
             GET_SOCK_NAME => Ok(Self::GetSockName),
             GET_PEER_NAME => Ok(Self::GetPeerName),
+            INTERRUPTED => Ok(Self::Interrupted),
             GET_SOCK_OPT => Self::read_get_sock_opt(reader),
             SHUTDOWN => reader.i32().map(|how| Self::Shutdown { how }),
             _ => Self::read_variable_length(operation, reader),
@@ -170,7 +173,7 @@ impl Call {
             }
             Self::Filled { count } => writer.u32(*count),
             Self::Listen { backlog: value } | Self::Shutdown { how: value } => writer.i32(*value),
-            Self::GetSockName | Self::GetPeerName => {}
+            Self::GetSockName | Self::GetPeerName | Self::Interrupted => {}
             Self::SetSockOpt { level, name, value } => {
                 writer.i32(*level);
                 writer.i32(*name);

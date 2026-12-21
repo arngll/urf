@@ -168,7 +168,7 @@ impl socket::Seqpacket for Seqpacket {
             Call::Connect { nonblocking, address } => {
                 self.connect(&address, Mode::new(nonblocking), association, interfaces)
             }
-            Call::Filled { count } => self.filled(count),
+            call @ (Call::Filled { .. } | Call::Interrupted) => self.continue_connect(&call),
             Call::GetSockName => Ok(Decision::Reply(self.getsockname())),
             Call::GetPeerName => Ok(Decision::Reply(self.getpeername())),
             Call::SetSockOpt { level, name, value } => self.setsockopt(level, name, &value),
@@ -442,9 +442,14 @@ impl Seqpacket {
         }
     }
 
-    fn filled(&mut self, count: u32) -> Result<Decision<Self>, Errno> {
-        let state = self.state().ok_or(Errno::INVAL)?;
-        Ok(state.filled(count))
+    fn continue_connect(&mut self, call: &Call) -> Result<Decision<Self>, Errno> {
+        let Binding::Bound(Bound { stage: Stage::Plain(state), .. }) = &mut self.binding else {
+            return Err(Errno::INVAL);
+        };
+        if let Call::Filled { count } = *call {
+            return Ok(state.filled(count));
+        }
+        Ok(state.interrupted(Errno::ALREADY, &mut self.error))
     }
 
     fn listen(&mut self, backlog: Backlog) -> Result<Decision<Self>, Errno> {
@@ -491,13 +496,6 @@ impl Seqpacket {
             bound.stage = Stage::Answering { peer: peer.clone(), settings };
         }
         Ok(Decision::Reply(Reply::done(Vec::new())))
-    }
-
-    fn state(&mut self) -> Option<&mut State> {
-        match &mut self.binding {
-            Binding::Bound(Bound { stage: Stage::Plain(state), .. }) => Some(state),
-            Binding::Bound(_) | Binding::Unbound(_) => None,
-        }
     }
 
     fn digipeaters(&self) -> usize {
