@@ -1245,7 +1245,7 @@ mod tables {
     use crate::packet::double::{Double, serve_at};
     use crate::packet::{Error, Handle};
     use crate::types::netrom::Alias;
-    use crate::types::netrom::routing::{Destination, Quality, Word};
+    use crate::types::netrom::routing::{Destination, Obsolescence, Quality, Word};
     use crate::types::port;
     use crate::types::station::testing::id;
     use crate::wire::Via;
@@ -1269,7 +1269,7 @@ mod tables {
                 aliases: vec![Alias::new("KZYNOD").unwrap()],
                 neighbor: id("KZ2Y"),
                 quality: Quality::new(192).unwrap(),
-                word: Word::Netrom { obsolescence: 5 },
+                word: Word::Netrom { obsolescence: Obsolescence::count(5).unwrap() },
                 port: vhf(),
             }],
             rose: Vec::new(),

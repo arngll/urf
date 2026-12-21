@@ -7,7 +7,7 @@ use urf::packet::identity::File;
 use clap::Parser;
 use strum::IntoEnumIterator;
 use urf::types::netrom::Alias;
-use urf::types::netrom::routing::{Destination, Quality, Word};
+use urf::types::netrom::routing::{Destination, Obsolescence, Quality, Word};
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::Bounded;
@@ -170,7 +170,7 @@ fn the_routes_are_the_nodes_the_rose_routes_and_the_names_bound_here() {
         aliases: vec![Alias::new("KZNODE").unwrap(), Alias::new("KZBBS").unwrap()],
         neighbor: id("W2XYZ"),
         quality: quality(150),
-        word: Word::Netrom { obsolescence: 6 },
+        word: Word::Netrom { obsolescence: Obsolescence::count(6).unwrap() },
         port: vhf(),
     };
     let nameless = Destination { aliases: vec![], ..node.clone() };

@@ -7,7 +7,7 @@ use proptest::prelude::*;
 use proptest::sample::select;
 use rustix::process::Uid;
 use urf::types::netrom::Alias;
-use urf::types::netrom::routing::{Quality, Word};
+use urf::types::netrom::routing::{Obsolescence, Quality, Word};
 use urf::types::rose::Address;
 use urf::types::station::testing::id;
 use urf::wire::netrom::NeighborSettings;
@@ -51,7 +51,7 @@ fn route(station: &str, aliases: &[&str], neighbor: &str, on: &str, quality: u8)
         aliases: aliases.iter().map(|alias| Alias::new(alias).unwrap()).collect(),
         neighbor: id(neighbor),
         quality: Quality::new(quality).unwrap(),
-        word: Word::Netrom { obsolescence: 5 },
+        word: Word::Netrom { obsolescence: Obsolescence::count(5).unwrap() },
         port: port(on),
     }
 }
@@ -60,7 +60,7 @@ fn routes() -> Vec<Destination> {
     vec![
         route("KZ2Y", &["KZYNOD"], "KZ2Y", "vhf", 192),
         Destination {
-            word: Word::Netrom { obsolescence: 6 },
+            word: Word::Netrom { obsolescence: Obsolescence::count(6).unwrap() },
             ..route("G4KLX-15", &[], "KZ2Y", "vhf", 150)
         },
         Destination {
@@ -68,7 +68,7 @@ fn routes() -> Vec<Destination> {
             ..route("KZ2Y", &["KZYNOD"], "N0CALL", "hf", 200)
         },
         Destination {
-            word: Word::Netrom { obsolescence: 4 },
+            word: Word::Netrom { obsolescence: Obsolescence::count(4).unwrap() },
             ..route("KZ2Y", &["KZYNOD"], "W1AW", "vhf", 100)
         },
         route("KZ2Y", &["KZYNOD"], "VK2DOT", "vhf", 50),
@@ -192,6 +192,16 @@ fn nr_nodes_has_a_line_for_each_node_with_its_three_best_routes_and_numbers_each
     ]
     .concat();
     assert_eq!(NetromRouting::default().nodes(&routes()), expected);
+}
+
+#[test]
+fn nr_nodes_counts_a_locked_routes_obsolescence_as_0() {
+    let locked = Destination {
+        word: Word::Netrom { obsolescence: Obsolescence::Locked },
+        ..route("KZ2Y", &["KZYNOD"], "KZ2Y", "vhf", 192)
+    };
+    let expected = [NODES, "KZ2Y-0    KZYNOD   1 1  192   0 00001\n"].concat();
+    assert_eq!(NetromRouting::default().nodes(&[locked]), expected);
 }
 
 #[test]

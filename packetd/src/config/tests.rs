@@ -584,7 +584,7 @@ fn assert_full_netrom(netrom: &NetromConfig) {
     assert_eq!(netrom.ttl, 7);
     assert_eq!(netrom.min_quality, 10);
     assert_eq!(netrom.max_destinations.get(), 200);
-    assert_eq!(netrom.obsolescence_init, 6);
+    assert_eq!(netrom.obsolescence_init.get(), 6);
     assert_eq!(netrom.window, Window::new(4).unwrap());
     assert_eq!(netrom.paclen.get(), 236);
     assert_eq!(netrom.n2, 5);
@@ -974,6 +974,16 @@ fn error_window_size_exceeds_mod8() {
 fn error_n2_zero() {
     let err = Config::parse(&config_with_ax25("n2 0")).unwrap_err();
     assert_eq!(err.to_string(), "port \"vhf\" n2 = \"0\": expected an integer from 1 to 255");
+}
+
+#[test]
+fn an_obsolescence_init_of_zero_is_refused() {
+    let zero = FULL_CONFIG.replace("obsolescence-init 6", "obsolescence-init 0");
+    let err = Config::parse(&zero).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "netrom obsolescence-init = \"0\": expected an integer from 1 to 255"
+    );
 }
 
 #[test]

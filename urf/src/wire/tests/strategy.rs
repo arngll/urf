@@ -11,7 +11,7 @@ use urf_protocol::ax25::{ControlField, Modulus, Pid, UnnumberedKind};
 use crate::types::arngll::Group;
 use crate::types::ax25::Hop;
 use crate::types::ax25::testing::any_frame;
-use crate::types::netrom::routing::{self, Quality, Word};
+use crate::types::netrom::routing::{self, Obsolescence, Quality, Word};
 use crate::types::station::testing::{any_callsign, any_id, any_ssid};
 use crate::types::{arngll as hamaddr, netrom as alias, port, rose as x121, station};
 use crate::wire::arngll;
@@ -1133,8 +1133,12 @@ pub(super) fn any_route_remove() -> impl Strategy<Value = RouteRemove> {
 }
 
 pub(super) fn any_routes() -> impl Strategy<Value = Routes> {
+    let obsolescence = prop_oneof![
+        Just(Obsolescence::Locked),
+        any::<std::num::NonZeroU8>().prop_map(Obsolescence::Count),
+    ];
     let word = prop_oneof![
-        any::<u8>().prop_map(|obsolescence| Word::Netrom { obsolescence }),
+        obsolescence.prop_map(|obsolescence| Word::Netrom { obsolescence }),
         (any::<u8>(), length()).prop_map(|(hops, rtt)| Word::Inp3 { hops, rtt }),
     ];
     let destination =

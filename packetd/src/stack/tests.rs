@@ -32,7 +32,7 @@ pub(crate) fn netrom(tap: crossbeam_channel::Receiver<switch::Tapped>) -> Netrom
             ttl: 7,
             min_quality: 10,
             max_destinations: std::num::NonZeroU16::new(200).expect("some"),
-            obsolescence_init: 6,
+            obsolescence_init: std::num::NonZeroU8::new(6).unwrap(),
             window: protocol::netrom::transport::Window::new(4).expect("a window"),
             paclen: std::num::NonZeroU16::new(236).expect("some"),
             n2: 3,

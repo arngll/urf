@@ -2,7 +2,7 @@
 
 use protocol::netrom::inp3::TargetTime;
 use urf::codec::netrom::nodes::{Nodes, NodesEntry};
-use urf::types::netrom::routing::{Destination, Word};
+use urf::types::netrom::routing::{Destination, Obsolescence, Word};
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::station::{Loopback, Neighbor, RouteRemove, Routes};
 
@@ -48,7 +48,7 @@ fn learned(station: &str, alias: Alias, worth: u8) -> Destination {
         aliases: vec![alias],
         neighbor: id("W1AW"),
         quality: quality(worth),
-        word: Word::Netrom { obsolescence: 6 },
+        word: Word::Netrom { obsolescence: Obsolescence::count(6).unwrap() },
         port: vhf_name(),
     }
 }
@@ -133,6 +133,10 @@ async fn a_learned_node_is_forgotten_until_a_broadcast_names_it_again_and_a_neig
     station.adds_neighbor(&client, gate).await.unwrap();
 
     let salem = learned("N7LEM", alias("SALEM"), 78);
+    let configured = Destination {
+        word: Word::Netrom { obsolescence: Obsolescence::Locked },
+        ..learned("W1AW", alias("GATE"), 200)
+    };
     for _ in 0..2 {
         station.hears(&nodes_from("W1AW"));
         let known = tokio::time::timeout(SOON, async {
@@ -149,7 +153,7 @@ async fn a_learned_node_is_forgotten_until_a_broadcast_names_it_again_and_a_neig
         assert_eq!(of_salem, [&salem]);
         station.removes_route(&client, RouteRemove::Forget(id("N7LEM"))).await.unwrap();
         let left = station.routes(&client).await.destinations;
-        assert_eq!(left.iter().map(|known| known.station).collect::<Vec<_>>(), [id("W1AW")]);
+        assert_eq!(left, [configured.clone()]);
     }
     for kept in ["N7LEM", "W1AW"] {
         let refused = station.removes_route(&client, RouteRemove::Forget(id(kept))).await;

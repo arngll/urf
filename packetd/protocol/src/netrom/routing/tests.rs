@@ -17,6 +17,10 @@ fn q(n: u8) -> Quality {
     Quality::new(n).unwrap()
 }
 
+fn count(n: u8) -> Obsolescence {
+    Obsolescence::count(n).unwrap()
+}
+
 fn via(s: &str, port: u8) -> Via<u8> {
     Via { id: id(s), port }
 }
@@ -25,7 +29,7 @@ fn params() -> Params {
     Params {
         node: id("NJ7P"),
         alias: alias("NJ7P"),
-        obsolescence_init: 6,
+        obsolescence_init: std::num::NonZeroU8::new(6).unwrap(),
         min_quality: 10,
         max_destinations: NonZeroUsize::new(200).unwrap(),
         inp3: Some(Inp3Params::default()),
@@ -151,7 +155,7 @@ fn the_sender_becomes_a_neighbor_and_a_destination_through_itself() {
     let d = t.find("VK2RZA").unwrap();
     assert_eq!(d.aliases().collect::<Vec<_>>(), [alias("RAZOR")]);
     assert_eq!(qualities(&t, "VK2RZA"), vec![(via("VK2RZA", 1), 200)]);
-    assert_eq!(d.best().unwrap().obsolescence, 6);
+    assert_eq!(d.best().unwrap().obsolescence, count(6));
     assert_eq!(t.find("razor").map(|d| d.id), Some(id("VK2RZA")));
 }
 
@@ -167,9 +171,9 @@ fn a_route_heard_is_worth_the_product_rounded_and_refreshes() {
     assert_eq!(t.find("HIRAM").unwrap().id, id("W1AW"));
 
     t.age();
-    assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, 5);
+    assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, count(5));
     t.heard_nodes(from, port, &heard);
-    assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, 6);
+    assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, count(6));
     assert_eq!(qualities(&t, "W1AW").len(), 1, "the same neighbor refreshes, not adds");
 }
 
@@ -497,8 +501,7 @@ fn a_locked_route_is_configured_and_nothing_heard_moves_it() {
     assert_eq!(n.quality, q(220));
     let d = t.find("VK2RZA").unwrap();
     assert!(d.locked);
-    assert!(d.best().unwrap().locked);
-    assert_eq!(d.best().unwrap().obsolescence, 255);
+    assert_eq!(d.best().unwrap().obsolescence, Obsolescence::Locked);
 
     // Its own NODES does not change the locked destination.
     t.heard_nodes(from, port_at(10), &nodes(vec![entry("VK2RZA", "VK2RZA", 5)]));
@@ -536,6 +539,7 @@ fn a_locked_route_is_never_the_one_replaced_and_a_withdrawal_leaves_it() {
     );
     t.heard_nodes(locked, PORT, &nodes(vec![entry("N0X", "N0X", 0)]));
     assert_eq!(qualities(&t, "N0X").last(), Some(&(locked, 50)));
+    assert_eq!(t.find("N0X").unwrap().routes[2].obsolescence, Obsolescence::Locked);
 }
 
 #[test]
@@ -579,12 +583,13 @@ fn eviction_takes_a_destination_with_no_routes_before_any_with() {
 
 #[test]
 fn ageing_forgets_routes_at_zero_and_destinations_not_in_use() {
-    let mut t = Table::new(Params { obsolescence_init: 2, ..params() });
+    let mut t =
+        Table::new(Params { obsolescence_init: std::num::NonZeroU8::new(2).unwrap(), ..params() });
     let from = via("VK2RZA", 1);
     t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
     t.set_active(id("W1AW"), true);
     t.age();
-    assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, 1);
+    assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, count(1));
     t.age();
     assert_eq!(qualities(&t, "W1AW"), vec![]);
     assert!(t.find("W1AW").is_some(), "active: kept with no routes");
@@ -867,7 +872,7 @@ fn a_frame_from_a_node_teaches_the_way_it_came() {
     t.age();
     t.learn(id("W1AW"), from, port_at(10));
     assert_eq!(qualities(&t, "W1AW"), vec![(from, 150)]);
-    assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, 6);
+    assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, count(6));
     // Not ourselves, not our applications, not a locked destination.
     t.learn(id("NJ7P"), from, PORT);
     assert!(t.find("NJ7P").is_none());
@@ -1092,7 +1097,7 @@ fn a_negative_rip_leaves_a_locked_route_alone() {
     t.interlink(a, peer(10), PORT);
     t.heard_rif(a, &rif(vec![rip("N0X", 31, 60_000)]));
     assert_eq!(t.find("N0X").unwrap().routes.len(), 1);
-    assert!(t.find("N0X").unwrap().routes[0].locked);
+    assert!(t.find("N0X").unwrap().routes[0].obsolescence == Obsolescence::Locked);
 }
 
 #[test]
@@ -1608,6 +1613,7 @@ mod theorems {
             prop_assert!(d.locked);
             let r = d.routes().iter().find(|r| r.via == locked).expect("locked route");
             prop_assert_eq!(r.quality, q(200));
+            prop_assert_eq!(r.obsolescence, Obsolescence::Locked);
             prop_assert_eq!(t.neighbors[&locked].quality, q(200));
         }
 

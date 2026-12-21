@@ -259,7 +259,7 @@ mod tests {
             aliases: aliases.iter().map(|a| Alias::parse(a).unwrap()).collect(),
             neighbor: id(via),
             quality: quality(q),
-            word: routing::Word::Netrom { obsolescence: 6 },
+            word: routing::Word::Netrom { obsolescence: routing::Obsolescence::count(6).unwrap() },
             port: port::Name::parse(on).unwrap(),
         }
     }
@@ -555,6 +555,21 @@ mod tests {
             said(
                 "Routes to MELB:VK3XYZ\n> 250 - vhf1 VK2DOT-2 INP3 hops 2 rtt 1230 ms\n  192 6 vhf0 VK2DOT-2\n  100 6 vhf1 VK2ABC\n"
             )
+        );
+    }
+
+    #[tokio::test]
+    async fn nodes_says_a_locked_route_is_locked() {
+        let tables = routing::Tables {
+            destinations: vec![routing::Destination {
+                word: routing::Word::Netrom { obsolescence: routing::Obsolescence::Locked },
+                ..dest("VK3XYZ", &["MELB"], "VK2DOT-2", 192, "vhf0")
+            }],
+            neighbors: vec![],
+        };
+        assert_eq!(
+            ask(Arc::new(knowing(tables, Status::default())), "NODES MELB").await,
+            said("Routes to MELB:VK3XYZ\n> 192 locked vhf0 VK2DOT-2\n")
         );
     }
 

@@ -2,7 +2,7 @@
 
 use bytes::Bytes;
 use urf::types::netrom::Alias;
-use urf::types::netrom::routing::{Destination, Quality, Word};
+use urf::types::netrom::routing::{Destination, Obsolescence, Quality, Word};
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls;
 use urf::wire::netrom::{self, Caller, Established, NeighborSettings};
@@ -553,7 +553,7 @@ fn routes() -> Routes {
         aliases: aliases.iter().map(|alias| Alias::new(alias).unwrap()).collect(),
         neighbor: id(neighbor),
         quality: Quality::new(quality).unwrap(),
-        word: Word::Netrom { obsolescence },
+        word: Word::Netrom { obsolescence: Obsolescence::count(obsolescence).unwrap() },
         port: port::Name::parse(port).unwrap(),
     };
     Routes {

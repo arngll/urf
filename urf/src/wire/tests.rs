@@ -885,3 +885,38 @@ fn a_group_is_three_octets_of_ipv4_or_seven_of_ipv6() {
     assert_eq!(refused(Some(Family::Ipv6(octets(6)))), "ipv6: 6 octets and not 7");
     assert_eq!(read(None), Err(Malformed::absent("family")));
 }
+
+#[test]
+fn a_nodes_route_is_locked_or_counts_its_obsolescence_from_1() {
+    use crate::types::netrom::routing::{Destination, Obsolescence, Quality, Word};
+    use v1::netrom::destination::Learned;
+    use v1::netrom::nodes_route::Obsolescence as Wire;
+
+    let wire = |obsolescence| v1::netrom::Destination {
+        node: Some(wire_id("N7LEM", 0)),
+        aliases: vec![],
+        neighbor: Some(wire_id("W1AW", 0)),
+        quality: 192,
+        port: "vhf".to_owned(),
+        learned: Some(Learned::Nodes(v1::netrom::NodesRoute { obsolescence })),
+    };
+    let route = |obsolescence| Destination {
+        station: id("N7LEM"),
+        aliases: vec![],
+        neighbor: id("W1AW"),
+        quality: Quality::new(192).unwrap(),
+        word: Word::Netrom { obsolescence },
+        port: port::Name::parse("vhf").unwrap(),
+    };
+    let locked = Some(Wire::Locked(v1::netrom::Locked {}));
+    assert_eq!(v1::netrom::Destination::from(route(Obsolescence::Locked)), wire(locked));
+    assert_eq!(Destination::try_from(wire(locked)), Ok(route(Obsolescence::Locked)));
+    let six = Obsolescence::count(6).unwrap();
+    assert_eq!(v1::netrom::Destination::from(route(six)), wire(Some(Wire::Count(6))));
+    assert_eq!(Destination::try_from(wire(Some(Wire::Count(6)))), Ok(route(six)));
+
+    let malformed = |obsolescence| refused::<Destination, _>(wire(obsolescence));
+    assert_eq!(malformed(None), named("nodes.obsolescence", "is absent"));
+    assert_eq!(malformed(Some(Wire::Count(0))), named("nodes.count", "0 is not 1 to 255"));
+    assert_eq!(malformed(Some(Wire::Count(256))), named("nodes.count", "256 is not 0 to 255"));
+}
