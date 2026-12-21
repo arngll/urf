@@ -397,11 +397,12 @@ pub fn ui(
     source: &str,
     destination: &str,
     info: &'static [u8],
-    heard: &ax25::Received,
+    timestamps_from: &ax25::Received,
 ) -> ax25::Received {
+    let ax25::Received { at, reception, .. } = timestamps_from;
     ax25::Received {
         port: port::Name::parse("vhf").unwrap(),
-        at: heard.at,
+        at: *at,
         source: station::Id::try_from(source).unwrap(),
         destination: station::Id::try_from(destination).unwrap(),
         via: Vec::new(),
@@ -409,7 +410,7 @@ pub fn ui(
         command: true,
         poll: false,
         info: Bytes::from_static(info),
-        reception: heard.reception,
+        reception: *reception,
     }
 }
 
