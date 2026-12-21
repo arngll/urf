@@ -131,7 +131,7 @@ impl Datagram {
         }
     }
 
-    pub(crate) fn delivered(&self, packet: &Received, interfaces: &Interfaces) -> Option<Delivery> {
+    pub(crate) fn delivery(&self, packet: &Received, interfaces: &Interfaces) -> Option<Delivery> {
         if self.kind == Type::Dgram && !mine(packet, interfaces) {
             return None;
         }

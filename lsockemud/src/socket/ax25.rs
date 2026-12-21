@@ -636,7 +636,7 @@ impl<S> ControlBlock<S> {
         let Binding::Unbound = self.binding else { return Err(Errno::INVAL) };
         let on = match &self.port {
             On::Port(port) => On::Port(port.clone()),
-            On::EveryPort => found(&given, interfaces)?,
+            On::EveryPort => port_for_bind(&given, interfaces)?,
         };
         Ok(Hold { address: association.unwrap_or(given.address()), on })
     }
@@ -912,7 +912,7 @@ fn arrived_on(port: &port::Name, interfaces: &Interfaces) -> Option<Port> {
     interfaces.iter().filter_map(Port::of).find(|arrived| arrived.name == *port)
 }
 
-fn found(given: &Sockaddr, interfaces: &Interfaces) -> Result<On, Errno> {
+fn port_for_bind(given: &Sockaddr, interfaces: &Interfaces) -> Result<On, Errno> {
     let named = match given.digipeaters() {
         [Slot::Null] => return Ok(On::EveryPort),
         [Slot::Address(port)] => *port,

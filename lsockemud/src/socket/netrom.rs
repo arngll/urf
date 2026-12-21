@@ -320,7 +320,7 @@ impl Seqpacket {
         };
         let bound = match self.binding {
             Binding::Bound(bound) => Ok(bound),
-            Binding::Unbound(_) => first(association, interfaces),
+            Binding::Unbound(_) => bind_first_interface(association, interfaces),
         };
         let mut bound = match bound {
             Ok(bound) => bound,
@@ -477,7 +477,10 @@ fn circuit_state(state: &State) -> CircuitState {
     }
 }
 
-fn first(association: Option<station::Id>, interfaces: &Interfaces) -> Result<Bound, Errno> {
+fn bind_first_interface(
+    association: Option<station::Id>,
+    interfaces: &Interfaces,
+) -> Result<Bound, Errno> {
     let interface = interfaces.iter().find_map(Name::of).ok_or(Errno::NETUNREACH)?;
     let user = association.unwrap_or(interface.address);
     Ok(Bound { address: interface.address, user, state: State::Unconnected })

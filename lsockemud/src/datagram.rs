@@ -143,7 +143,7 @@ impl Socket {
 
     fn deliver(&self, packet: &Received) {
         let Some(Delivery { datagram, address }) =
-            self.state.delivered(packet, &self.host.interfaces)
+            self.state.delivery(packet, &self.host.interfaces)
         else {
             return;
         };

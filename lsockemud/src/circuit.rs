@@ -403,7 +403,7 @@ where
                 return rung.reject(None).await;
             }
         };
-        let call = match taken(rung, settings, socket.ringing()).await {
+        let call = match answer_unless_held(rung, settings, socket.ringing()).await {
             Ok(call) => call,
             Err(why) => {
                 tracing::debug!("socket {}: answering a call: {why}", self.cookie);
@@ -459,7 +459,7 @@ where
     }
 }
 
-async fn taken<P: Calls>(
+async fn answer_unless_held<P: Calls>(
     mut rung: Rung<P>,
     settings: Settings<P::Setting>,
     ringing: Ringing<P::Setting>,

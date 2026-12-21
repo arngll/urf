@@ -452,34 +452,31 @@ fn a_text_frame_is_taken_by_the_first_datagram_socket_connected_to_its_source() 
 #[test]
 fn a_raw_socket_reads_the_pid_and_the_information() {
     let socket = on_vhf(raw(0xf0));
-    assert_eq!(socket.delivered(&text_to_kz2x_1(b"hi"), &interfaces()), Some(delivery(b"\xf0hi")));
+    assert_eq!(socket.delivery(&text_to_kz2x_1(b"hi"), &interfaces()), Some(delivery(b"\xf0hi")));
 }
 
 #[test]
 fn a_raw_socket_with_pidincl_reads_the_control_field_the_pid_and_the_information() {
     let socket = with_pidincl(on_vhf(raw(0xf0)));
     assert_eq!(
-        socket.delivered(&text_to_kz2x_1(b"hi"), &interfaces()),
+        socket.delivery(&text_to_kz2x_1(b"hi"), &interfaces()),
         Some(delivery(b"\x03\xf0hi"))
     );
     let polled = Received { poll: true, ..text_to_kz2x_1(b"hi") };
-    assert_eq!(socket.delivered(&polled, &interfaces()), Some(delivery(b"\x13\xf0hi")));
+    assert_eq!(socket.delivery(&polled, &interfaces()), Some(delivery(b"\x13\xf0hi")));
 }
 
 #[test]
 fn a_datagram_socket_reads_the_information_less_its_first_octet_as_the_kernel_did() {
     let socket = connected(dgram());
-    assert_eq!(socket.delivered(&text_to_kz2x_1(b"hello"), &interfaces()), Some(delivery(b"ello")));
-    assert_eq!(socket.delivered(&text_to_kz2x_1(b""), &interfaces()), Some(delivery(b"")));
+    assert_eq!(socket.delivery(&text_to_kz2x_1(b"hello"), &interfaces()), Some(delivery(b"ello")));
+    assert_eq!(socket.delivery(&text_to_kz2x_1(b""), &interfaces()), Some(delivery(b"")));
 }
 
 #[test]
 fn a_datagram_socket_with_pidincl_reads_the_information_whole() {
     let socket = with_pidincl(connected(dgram()));
-    assert_eq!(
-        socket.delivered(&text_to_kz2x_1(b"hello"), &interfaces()),
-        Some(delivery(b"hello"))
-    );
+    assert_eq!(socket.delivery(&text_to_kz2x_1(b"hello"), &interfaces()), Some(delivery(b"hello")));
 }
 
 #[test]
@@ -487,22 +484,22 @@ fn a_datagram_socket_reads_a_frame_to_its_ports_address_a_netrom_interfaces_or_q
     let socket = connected(dgram());
     let interfaces = interfaces();
     assert_eq!(
-        socket.delivered(&received("KZ2X-2", "vhf", 0xf0, b"xnr"), &interfaces),
+        socket.delivery(&received("KZ2X-2", "vhf", 0xf0, b"xnr"), &interfaces),
         Some(delivery(b"nr"))
     );
     assert_eq!(
-        socket.delivered(&received("QST", "vhf", 0xf0, b"xqst"), &interfaces),
+        socket.delivery(&received("QST", "vhf", 0xf0, b"xqst"), &interfaces),
         Some(delivery(b"qst"))
     );
-    assert_eq!(socket.delivered(&received("KZ2X-7", "vhf", 0xf0, b"xkz2x"), &interfaces), None);
-    assert_eq!(socket.delivered(&received("KZ2X-1", "hf", 0xf0, b"xhf"), &interfaces), None);
+    assert_eq!(socket.delivery(&received("KZ2X-7", "vhf", 0xf0, b"xkz2x"), &interfaces), None);
+    assert_eq!(socket.delivery(&received("KZ2X-1", "hf", 0xf0, b"xhf"), &interfaces), None);
 }
 
 #[test]
 fn a_raw_socket_reads_a_frame_to_any_address_it_is_given() {
     let socket = on_vhf(raw(0xf0));
     let to_kz2x_7 = received("KZ2X-7", "vhf", 0xf0, b"hi");
-    assert_eq!(socket.delivered(&to_kz2x_7, &interfaces()), Some(delivery(b"\xf0hi")));
+    assert_eq!(socket.delivery(&to_kz2x_7, &interfaces()), Some(delivery(b"\xf0hi")));
 }
 
 #[test]
@@ -512,14 +509,14 @@ fn the_address_beside_a_datagram_is_its_header_as_heard() {
     let address: [u8; 72] =
         sockaddr_ax25(N0CALL_HEARD_ALONE_AS_RESPONSE, 0, &[]).try_into().unwrap();
     let expected = Delivery { datagram: Bytes::from_static(b"\xf0hi"), address };
-    assert_eq!(socket.delivered(&direct, &interfaces()), Some(expected));
+    assert_eq!(socket.delivery(&direct, &interfaces()), Some(expected));
     let two =
         vec![Hop { id: id("KZ2X-1"), repeated: true }, Hop { id: id("G4KLX"), repeated: true }];
     let through_two = Received { via: two, ..text_to_kz2x_1(b"hi") };
     let address: [u8; 72] =
         sockaddr_ax25(N0CALL_HEARD, 2, &[KZ2X_1_REPEATED, G4KLX_REPEATED_LAST]).try_into().unwrap();
     let expected = Delivery { datagram: Bytes::from_static(b"\xf0hi"), address };
-    assert_eq!(socket.delivered(&through_two, &interfaces()), Some(expected));
+    assert_eq!(socket.delivery(&through_two, &interfaces()), Some(expected));
 }
 
 fn sixteen(call: [u8; 7]) -> Vec<u8> {
