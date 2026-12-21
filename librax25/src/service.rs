@@ -6,12 +6,11 @@ use std::os::unix::ffi::OsStrExt;
 use std::ptr;
 
 use libc::{c_char, c_int, c_uint, cmsghdr, iovec, msghdr, sa_family_t, sockaddr_un, socklen_t};
-use rax25_wire::{Call, Monotonic, Reply, Request, SOCKET_PATH, SOCKET_VARIABLE};
+use rax25_wire::{Call, LONGEST_MESSAGE, Monotonic, Reply, Request, SOCKET_PATH, SOCKET_VARIABLE};
 
 use crate::errno::{Errno, preserving_errno};
 use crate::kernel::{self, Descriptor};
 
-const LONGEST: usize = 65_536;
 const PATH: usize = offset_of!(sockaddr_un, sun_path);
 const RIGHTS: c_uint = unsafe { libc::CMSG_LEN(size_of::<c_int>() as c_uint) };
 
@@ -118,7 +117,7 @@ fn exchange(
 ) -> Result<Answer, Failure> {
     preserving_errno(|| {
         let message = request.write();
-        if message.len() > LONGEST {
+        if message.len() > LONGEST_MESSAGE {
             return Err(Failure::Errno(Errno(libc::EMSGSIZE)));
         }
         let connection = connect(on_signal)?;
@@ -210,7 +209,7 @@ fn receive(
     on_exec: OnExec,
     on_signal: OnSignal,
 ) -> Result<Answer, Failure> {
-    let mut data = vec![0; LONGEST];
+    let mut data = vec![0; LONGEST_MESSAGE];
     let mut buffer = iovec { iov_base: data.as_mut_ptr().cast(), iov_len: data.len() };
     let mut rights = Rights::new();
     let mut header: msghdr = unsafe { mem::zeroed() };

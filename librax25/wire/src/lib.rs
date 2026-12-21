@@ -22,3 +22,4 @@ pub use time::Monotonic;
 pub const SOCKET_PATH: &str = "/run/lsockemud/lsockemud.sock";
 pub const SOCKET_VARIABLE: &str = "RAX25_SOCKET";
 pub const VERSION: u8 = 1;
+pub const LONGEST_MESSAGE: usize = 65_536;

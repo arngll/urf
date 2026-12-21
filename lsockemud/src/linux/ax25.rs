@@ -13,7 +13,8 @@ use urf::wire::ax25::{Ended, NotConnected, Path, Setting, Version};
 use urf::wire::calls::{Ax25, Cause};
 
 use super::{
-    Minutes, OptionLength, Seconds, ax25_address, errno_of, errno_of_local, option_int, u32_at,
+    INT, Minutes, OptionLength, SIOCPROTOPRIVATE, Seconds, ax25_address, errno_of, errno_of_local,
+    option_int, u32_at,
 };
 use crate::config;
 
@@ -44,13 +45,11 @@ const AX25_PACLEN: i32 = 10;
 const AX25_IAMDIGI: i32 = 12;
 const AX25_KILL: i32 = 99;
 
-const INT: usize = size_of::<libc::c_int>();
 const DEVICE_NAME: usize = libc::IFNAMSIZ - 1;
 const WINDOW_MOD8: u32 = 7;
 const WINDOW_MOD128: u32 = 63;
 const PACLEN_MIN: u32 = 16;
 
-const SIOCPROTOPRIVATE: u64 = 0x89e0;
 const SIOCAX25GETUID: u64 = SIOCPROTOPRIVATE;
 const SIOCAX25ADDUID: u64 = SIOCPROTOPRIVATE + 1;
 const SIOCAX25DELUID: u64 = SIOCPROTOPRIVATE + 2;

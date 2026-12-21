@@ -13,7 +13,8 @@ use urf::wire::{Bounded, Local};
 
 use super::ax25::{self, ADDRESS, CALL, Device, FULL, NDIGIS, SOCKADDR, address_at, digipeaters};
 use super::{
-    Minutes, OptionLength, Seconds, ax25_address, errno_of, errno_of_local, option_int, u32_at,
+    INT, Minutes, OptionLength, SIOCPROTOPRIVATE, Seconds, ax25_address, errno_of, errno_of_local,
+    option_int, u32_at,
 };
 
 pub(crate) const SOL_NETROM: i32 = 259;
@@ -27,8 +28,6 @@ const NETROM_N2: i32 = 3;
 const NETROM_T4: i32 = 6;
 const NETROM_IDLE: i32 = 7;
 
-const INT: usize = size_of::<libc::c_int>();
-
 const DEFAULT_T1: Seconds = Seconds(NonZeroU32::new(120).unwrap());
 const DEFAULT_T2: Seconds = Seconds(NonZeroU32::new(5).unwrap());
 const DEFAULT_N2: Bounded<1, 31> = Bounded::new(3).unwrap();
@@ -36,7 +35,6 @@ const DEFAULT_T4: Seconds = Seconds(NonZeroU32::new(180).unwrap());
 const DEFAULT_IDLE: Minutes = Minutes(0);
 pub(crate) const DEFAULT_WINDOW: u32 = 4;
 
-const SIOCPROTOPRIVATE: u64 = 0x89e0;
 const SIOCNRDECOBS: u64 = SIOCPROTOPRIVATE + 2;
 const NETROM_NEIGH: i32 = 0;
 const NETROM_NODE: i32 = 1;

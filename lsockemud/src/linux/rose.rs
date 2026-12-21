@@ -12,7 +12,10 @@ use urf::wire::rose::{Cause, Path, Setting, Station};
 use urf::wire::{Bounded, Local, Via};
 
 use super::ax25::{self, ADDRESS, Device, Slot, address_at, digipeaters};
-use super::{Minutes, OptionLength, Seconds, ax25_address, errno_of, errno_of_local, option_int};
+use super::{
+    INT, Minutes, OptionLength, SIOCPROTOPRIVATE, Seconds, ax25_address, errno_of, errno_of_local,
+    option_int,
+};
 
 pub(crate) const SOL_ROSE: i32 = 260;
 
@@ -35,15 +38,12 @@ const ROSE_IDLE: i32 = 5;
 const ROSE_QBITINCL: i32 = 6;
 const ROSE_HOLDBACK: i32 = 7;
 
-const SIOCPROTOPRIVATE: u64 = 0x89e0;
 const SIOCRSGCAUSE: u64 = SIOCPROTOPRIVATE;
 const SIOCRSSCAUSE: u64 = SIOCPROTOPRIVATE + 1;
 const SIOCRSSL2CALL: u64 = SIOCPROTOPRIVATE + 2;
 const SIOCRSACCEPT: u64 = SIOCPROTOPRIVATE + 3;
 const SIOCRSCLRRT: u64 = SIOCPROTOPRIVATE + 4;
 const SIOCRSGL2CALL: u64 = SIOCPROTOPRIVATE + 5;
-
-const INT: usize = size_of::<libc::c_int>();
 
 const ROUTE_ADDRESS: usize = 0;
 const ROUTE_MASK: usize = 6;

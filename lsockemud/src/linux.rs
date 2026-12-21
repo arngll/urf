@@ -33,6 +33,7 @@ const NETROM_FLAGS: i16 = libc::IFF_NOARP as i16;
 const ROSE_FLAGS: i16 = libc::IFF_NOARP as i16;
 
 const INT: usize = size_of::<libc::c_int>();
+const SIOCPROTOPRIVATE: u64 = 0x89e0;
 const SOMAXCONN: u32 = 4096;
 
 pub(crate) const AX25_MTU: u32 = 256;

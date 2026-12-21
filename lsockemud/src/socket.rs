@@ -17,9 +17,9 @@ use urf::wire::station::Identity;
 
 use crate::config::User;
 use crate::interfaces::Interfaces;
-use crate::linux::OptionLength;
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
+use crate::linux::{self, OptionLength};
 use crate::names;
 use crate::pair::{Charge, Cookie};
 use crate::routes::Change;
@@ -38,7 +38,6 @@ pub(crate) use table::Table;
 const SOCK_TYPE_MASK: i32 = 0xf;
 const SOCK_MAX: i32 = 11;
 const SOCK_FLAGS: i32 = libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC;
-const ETH_P_ALL: i32 = (libc::ETH_P_ALL as u16).to_be() as i32;
 
 const PF_AX25: u8 = 3;
 const AX25_P_ROSE: u8 = 0x01;
@@ -357,7 +356,8 @@ fn packet(kind: Option<Kind>, protocol: i32) -> Result<Socket, Errno> {
         Kind::Dgram => packet::Type::Dgram,
         Kind::Seqpacket => return Err(Errno::SOCKTNOSUPPORT),
     };
-    let frames = if protocol == ETH_P_ALL { Frames::All } else { Frames::Ax25 };
+    let all = i32::from(linux::packet::ETH_P_ALL.to_be());
+    let frames = if protocol == all { Frames::All } else { Frames::Ax25 };
     Ok(Socket::Packet(packet::Packet::new(kind, frames)))
 }
 

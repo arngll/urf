@@ -9,7 +9,7 @@ use std::os::unix::fs::FileExt;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use rax25_wire::{Family, Kind, Name};
+use rax25_wire::{Family, Kind, LONGEST_MESSAGE, Name};
 use rustix::fs::MemfdFlags;
 use rustix::io::Errno;
 use rustix::ioctl::{Getter, Opcode};
@@ -21,7 +21,6 @@ use rustix::net::{
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 
-const LONGEST: usize = 65_536;
 const SIOCOUTQ: Opcode = libc::TIOCOUTQ as Opcode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -115,7 +114,7 @@ impl End {
         rustix::io::ioctl_fionbio(&fd, true)?;
         sockopt::set_socket_passcred(&fd, true)?;
         let socket = Arc::new(unsafe { AsyncFd::register(fd) }?);
-        let incoming = Incoming { socket: socket.clone(), buffer: vec![0; LONGEST].into() };
+        let incoming = Incoming { socket: socket.clone(), buffer: vec![0; LONGEST_MESSAGE].into() };
         Ok(Self { incoming, outgoing: Outgoing { socket } })
     }
 
@@ -215,10 +214,8 @@ fn receive(fd: BorrowedFd<'_>, buffer: &mut [u8]) -> io::Result<Received> {
     let mut buffers = [IoSliceMut::new(buffer)];
     let received = rustix::net::recvmsg(fd, &mut buffers, &mut control, RecvFlags::CMSG_CLOEXEC)?;
     if received.flags.contains(ReturnFlags::TRUNC) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "a message longer than 65536 octets",
-        ));
+        let longer = format!("a message longer than {LONGEST_MESSAGE} octets");
+        return Err(io::Error::new(io::ErrorKind::InvalidData, longer));
     }
     let mut credentials = false;
     let mut attached = None;
