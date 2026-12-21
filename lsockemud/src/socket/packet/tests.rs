@@ -6,7 +6,7 @@ use rustix::io::Errno;
 use urf::types::ax25::Frame;
 use urf::types::port;
 use urf::types::station::testing::id;
-use urf::wire::monitor::{Frame as Monitored, How, Observed, Seen};
+use urf::wire::monitor::{Frame as Monitored, How, Observed, Seen, Watch, Watched};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::*;
@@ -489,7 +489,18 @@ fn a_frame_sent_that_is_empty_a_kiss_command_too_long_or_no_ax25_frame_is_refuse
 }
 
 #[test]
-fn the_monitor_watches_the_port_of_each_ax25_interface() {
-    let ports = ["vhf", "hf"].map(|port| port::Name::parse(port).unwrap());
-    assert_eq!(watched(&interfaces()), ports);
+fn the_monitor_watches_the_frames_of_every_port() {
+    let expected = Watch {
+        watched: Watched::Frames,
+        ports: vec![],
+        directions: vec![],
+        ax25: None,
+        arngll: None,
+    };
+    assert_eq!(watch_request(&interfaces()), Some(expected));
+}
+
+#[test]
+fn with_no_ax25_interface_there_is_no_monitor() {
+    assert_eq!(watch_request(&Interfaces::new(vec![])), None);
 }

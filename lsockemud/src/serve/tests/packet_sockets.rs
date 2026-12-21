@@ -106,7 +106,7 @@ async fn a_frame_received_on_an_interfaces_port_arrives_after_the_kiss_octet_wit
     let watch = v1::MonitorRequest {
         heard: false,
         frames: true,
-        ports: vec!["vhf".to_owned(), "hf".to_owned()],
+        ports: vec![],
         directions: vec![],
         ax25: None,
         arngll: None,
