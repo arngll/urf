@@ -71,7 +71,7 @@ async fn sent_count(recorder: &Recorder, count: usize) -> Vec<v1::SendPktRequest
 async fn a_datagram_socket_holds_its_name_at_packetd_as_a_sequenced_packet_socket_does() {
     let (lsockemud, recorder) = recorded().await;
     let _socket = lsockemud.dgram_on_vhf().await;
-    assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"])]);
+    assert_eq!(recorder.binds(), vec![bind_request("KZ2X", 7, &["vhf"])]);
 }
 
 #[tokio::test]
@@ -240,7 +240,7 @@ async fn closing_a_datagram_socket_releases_its_name() {
     let socket = lsockemud.dgram_on_vhf().await;
     drop(socket);
     let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
-    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+    assert_eq!(closes, vec![close_request(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
 }
 
 #[tokio::test]

@@ -28,7 +28,8 @@ use crate::names;
 use crate::pair::{Charge, Message};
 use crate::socket::Host;
 use crate::testing::{
-    bound, closed, interfaces, name_of, patient, pipe, receive, send, sockaddr_ax25, until,
+    bind_request, close_request, interfaces, name_of, pipe, receive, send, set_receive_timeout,
+    sockaddr_ax25, until,
 };
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -137,7 +138,7 @@ async fn exchange(path: &Path, message: Vec<u8>, attached: Option<OwnedFd>) -> M
     let path = path.to_owned();
     tokio::task::spawn_blocking(move || {
         let connection = connected(&path);
-        patient(&connection);
+        set_receive_timeout(&connection);
         send(&connection, &message, attached.as_ref().map(AsFd::as_fd));
         receive(&connection)
     })
@@ -376,7 +377,7 @@ fn heard_from(message: Message) -> Heard {
 async fn heard(socket: &OwnedFd, count: usize) -> Vec<Heard> {
     let socket = socket.try_clone().unwrap();
     tokio::task::spawn_blocking(move || {
-        patient(&socket);
+        set_receive_timeout(&socket);
         (0..count).map(|_| heard_from(receive(&socket))).collect()
     })
     .await
@@ -396,7 +397,7 @@ fn waiting(socket: &OwnedFd) -> Vec<Vec<u8>> {
 async fn read(socket: &OwnedFd, count: usize) -> Vec<Vec<u8>> {
     let socket = socket.try_clone().unwrap();
     tokio::task::spawn_blocking(move || {
-        patient(&socket);
+        set_receive_timeout(&socket);
         (0..count).map(|_| receive(&socket).data.to_vec()).collect()
     })
     .await
@@ -945,7 +946,7 @@ async fn a_bind_holds_its_name_at_packetd_on_the_port_it_names() {
     let socket = lsockemud.ax25().await;
     let reply = lsockemud.call(&socket, bind(sockaddr_ax25(KZ2X_7, 1, &[KZ2X_1]))).await;
     assert_eq!(reply, done(&[]));
-    assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"])]);
+    assert_eq!(recorder.binds(), vec![bind_request("KZ2X", 7, &["vhf"])]);
 }
 
 #[tokio::test]
@@ -954,7 +955,7 @@ async fn a_bind_with_the_null_address_holds_its_name_at_packetd_on_every_port() 
     let socket = lsockemud.ax25().await;
     let reply = lsockemud.call(&socket, bind(sockaddr_ax25(KZ2X_7, 1, &[NULL]))).await;
     assert_eq!(reply, done(&[]));
-    assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &[])]);
+    assert_eq!(recorder.binds(), vec![bind_request("KZ2X", 7, &[])]);
 }
 
 #[tokio::test]
@@ -974,7 +975,7 @@ async fn a_second_socket_bound_to_the_same_name_binds_nothing_at_packetd() {
     let address = sockaddr_ax25(KZ2X_7, 1, &[KZ2X_1]);
     assert_eq!(lsockemud.call(&first, bind(address.clone())).await, done(&[]));
     assert_eq!(lsockemud.call(&second, bind(address)).await, done(&[]));
-    assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"])]);
+    assert_eq!(recorder.binds(), vec![bind_request("KZ2X", 7, &["vhf"])]);
 }
 
 #[tokio::test]
@@ -993,7 +994,7 @@ async fn the_name_is_closed_at_packetd_when_the_last_socket_bound_to_it_is_close
     assert_eq!(recorder.closes(), Vec::new());
     drop(second);
     let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
-    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+    assert_eq!(closes, vec![close_request(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
 }
 
 #[tokio::test]
@@ -1031,7 +1032,7 @@ async fn a_bind_holds_the_address_associated_with_the_user_who_asked() {
     let (lsockemud, recorder) = recorded_for(users).await;
     let socket = lsockemud.ax25().await;
     assert_eq!(lsockemud.call(&socket, bind(sockaddr_ax25(KZ2X, 1, &[KZ2X_1]))).await, done(&[]));
-    assert_eq!(recorder.binds(), vec![bound("KZ2X", 3, &["vhf"])]);
+    assert_eq!(recorder.binds(), vec![bind_request("KZ2X", 3, &["vhf"])]);
     let expected = sockaddr_ax25(KZ2X_3_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
     assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&expected));
 }
@@ -1314,7 +1315,7 @@ async fn the_programs_close_disconnects_the_circuit_after_what_it_wrote_and_rele
     assert_eq!(recorder.written(0), [&b"last\r"[..]]);
     assert_eq!(recorder.disconnects(0), 1);
     let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
-    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+    assert_eq!(closes, vec![close_request(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
 }
 
 #[tokio::test]
@@ -1360,7 +1361,7 @@ async fn the_far_end_disconnecting_gives_end_of_file_and_leaves_the_socket_until
     assert!(live.borrow_and_update().contains(&Cookie::of(&socket).unwrap()));
     forgotten(&mut live, socket).await;
     let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
-    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+    assert_eq!(closes, vec![close_request(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
 }
 
 #[tokio::test]
@@ -1500,7 +1501,7 @@ fn rejected_ringing(descriptor: &'static [u8]) -> v1::RejectRequest {
 async fn accept(listener: &OwnedFd) -> Message {
     let listener = listener.try_clone().unwrap();
     tokio::task::spawn_blocking(move || {
-        patient(&listener);
+        set_receive_timeout(&listener);
         receive(&listener)
     })
     .await
@@ -1681,7 +1682,7 @@ async fn closing_a_listening_socket_leaves_an_accepted_call_up_and_its_name_held
     forgotten(&mut live, accepted).await;
     assert_eq!(recorder.disconnects(0), 1);
     let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
-    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+    assert_eq!(closes, vec![close_request(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
 }
 
 const SIOCAX25GETINFO: u64 = 0x89ed;

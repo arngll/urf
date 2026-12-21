@@ -44,7 +44,7 @@ pub(crate) fn interfaces() -> Interfaces {
     Interfaces::new(Config::parse(CONFIG).unwrap().interfaces)
 }
 
-pub(crate) fn patient(socket: impl AsFd) {
+pub(crate) fn set_receive_timeout(socket: impl AsFd) {
     sockopt::set_socket_timeout(&socket, sockopt::Timeout::Recv, Some(PATIENCE)).unwrap();
 }
 
@@ -95,12 +95,16 @@ pub(crate) fn pipe() -> (OwnedFd, OwnedFd) {
     rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC).unwrap()
 }
 
-pub(crate) fn bound(callsign: &str, ssid: u32, ports: &[&str]) -> v1::BindRequest {
-    bind_request(ax25_name(callsign, ssid, ports))
+pub(crate) fn bind_request(callsign: &str, ssid: u32, ports: &[&str]) -> v1::BindRequest {
+    ax25_bind_request(ax25_name(callsign, ssid, ports))
 }
 
-pub(crate) fn bound_as_digipeater(callsign: &str, ssid: u32, ports: &[&str]) -> v1::BindRequest {
-    bind_request(v1::ax25::Name { digipeater: true, ..ax25_name(callsign, ssid, ports) })
+pub(crate) fn digipeater_bind_request(
+    callsign: &str,
+    ssid: u32,
+    ports: &[&str],
+) -> v1::BindRequest {
+    ax25_bind_request(v1::ax25::Name { digipeater: true, ..ax25_name(callsign, ssid, ports) })
 }
 
 fn ax25_name(callsign: &str, ssid: u32, ports: &[&str]) -> v1::ax25::Name {
@@ -113,12 +117,12 @@ fn ax25_name(callsign: &str, ssid: u32, ports: &[&str]) -> v1::ax25::Name {
     }
 }
 
-fn bind_request(name: v1::ax25::Name) -> v1::BindRequest {
+fn ax25_bind_request(name: v1::ax25::Name) -> v1::BindRequest {
     let bind = v1::ax25::Bind { name: Some(name), backlog: None, answer_time: None };
     v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Ax25(bind)) }
 }
 
-pub(crate) fn closed(descriptor: &'static [u8]) -> v1::CloseRequest {
+pub(crate) fn close_request(descriptor: &'static [u8]) -> v1::CloseRequest {
     let endpoint = v1::ax25::Endpoint { descriptor: Bytes::from_static(descriptor) };
     v1::CloseRequest { endpoint: Some(v1::close_request::Endpoint::Ax25(endpoint)) }
 }

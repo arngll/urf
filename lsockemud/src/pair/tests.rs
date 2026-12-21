@@ -9,7 +9,7 @@ use rustix::io::{Errno, FdFlags};
 use rustix::net::{SocketType, sockopt};
 
 use super::*;
-use crate::testing::{PATIENCE, name_of, patient, pipe, receive, send};
+use crate::testing::{PATIENCE, name_of, pipe, receive, send, set_receive_timeout};
 
 fn message(received: Received) -> Message {
     match received {
@@ -81,7 +81,7 @@ async fn a_message_to_the_program_carries_the_descriptor_attached_to_it() {
     pair.ours.outgoing.send(b"reply", Some(write_end.as_fd())).await.unwrap();
     pair.ours.outgoing.send(b"alone", None).await.unwrap();
     drop(write_end);
-    patient(&pair.program);
+    set_receive_timeout(&pair.program);
     let Message { data, attached } = receive(&pair.program);
     assert_eq!(data, &b"reply"[..]);
     assert_eq!(through(attached.unwrap(), read_end), "through");

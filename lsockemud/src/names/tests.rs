@@ -15,7 +15,7 @@ use urf::wire::{Settings, Via};
 
 use super::*;
 use crate::socket::ax25::{Name, Ports, Role};
-use crate::testing::{PATIENCE, bound, bound_as_digipeater, closed, until};
+use crate::testing::{PATIENCE, bind_request, close_request, digipeater_bind_request, until};
 
 fn on(port: &str, address: &str) -> Name {
     Name {
@@ -223,7 +223,10 @@ async fn the_first_holder_binds_the_name_at_packetd_and_the_next_binds_nothing()
     let _first = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     let _second = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     let _everywhere = names.hold(everywhere("KZ2X-7")).await.unwrap();
-    assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"]), bound("KZ2X", 7, &[])]);
+    assert_eq!(
+        recorder.binds(),
+        vec![bind_request("KZ2X", 7, &["vhf"]), bind_request("KZ2X", 7, &[])]
+    );
 }
 
 #[tokio::test]
@@ -233,7 +236,8 @@ async fn a_digipeater_name_is_bound_at_packetd_as_a_digipeater() {
     let _station = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     let _digipeater = names.hold(digipeater_on_vhf("KZ2X-7")).await.unwrap();
     let _shared = names.hold(digipeater_on_vhf("KZ2X-7")).await.unwrap();
-    let expected = vec![bound("KZ2X", 7, &["vhf"]), bound_as_digipeater("KZ2X", 7, &["vhf"])];
+    let expected =
+        vec![bind_request("KZ2X", 7, &["vhf"]), digipeater_bind_request("KZ2X", 7, &["vhf"])];
     assert_eq!(recorder.binds(), expected);
 }
 
@@ -248,7 +252,7 @@ async fn the_name_is_closed_at_packetd_when_the_last_lease_is_dropped() {
     assert_eq!(recorder.closes(), Vec::new());
     drop(second);
     let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
-    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+    assert_eq!(closes, vec![close_request(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
 }
 
 #[tokio::test]
@@ -259,7 +263,10 @@ async fn a_name_packetd_refuses_is_eaddrinuse_and_is_not_held() {
     assert_eq!(names.hold(on_vhf("KZ2X-7")).await.err(), Some(Errno::ADDRINUSE));
     recorder.refuse_binds_at(Vec::new());
     let _held = names.hold(on_vhf("KZ2X-7")).await.unwrap();
-    assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"]), bound("KZ2X", 7, &["vhf"])]);
+    assert_eq!(
+        recorder.binds(),
+        vec![bind_request("KZ2X", 7, &["vhf"]), bind_request("KZ2X", 7, &["vhf"])]
+    );
 }
 
 #[tokio::test]
@@ -357,11 +364,14 @@ async fn a_shared_lease_holds_the_name_until_it_and_the_one_it_was_shared_from_a
     let shared = names.share(&first).await.unwrap();
     drop(first);
     let _other = names.hold(on_vhf("KZ2X-8")).await.unwrap();
-    assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"]), bound("KZ2X", 8, &["vhf"])]);
+    assert_eq!(
+        recorder.binds(),
+        vec![bind_request("KZ2X", 7, &["vhf"]), bind_request("KZ2X", 8, &["vhf"])]
+    );
     assert_eq!(recorder.closes(), Vec::new());
     drop(shared);
     let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
-    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+    assert_eq!(closes, vec![close_request(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
 }
 
 #[tokio::test]
@@ -371,7 +381,7 @@ async fn holding_only_a_name_when_none_is_held_binds_it() {
     let mut lease = None;
     assert_eq!(names.hold_instead(&mut lease, on_vhf("KZ2X-7")).await, Ok(()));
     assert_eq!(lease.as_ref().map(|lease| &lease.name), Some(&on_vhf("KZ2X-7")));
-    assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"])]);
+    assert_eq!(recorder.binds(), vec![bind_request("KZ2X", 7, &["vhf"])]);
 }
 
 #[tokio::test]
@@ -382,7 +392,7 @@ async fn holding_only_the_name_held_keeps_its_lease_and_binds_nothing() {
     assert_eq!(names.hold_instead(&mut lease, on_vhf("KZ2X-7")).await, Ok(()));
     let held = lease.as_ref().map(|lease| (&lease.name, lease.order));
     assert_eq!(held, Some((&on_vhf("KZ2X-7"), Order(1))));
-    assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"])]);
+    assert_eq!(recorder.binds(), vec![bind_request("KZ2X", 7, &["vhf"])]);
     assert_eq!(recorder.closes(), Vec::new());
 }
 
@@ -393,9 +403,12 @@ async fn holding_only_another_name_releases_the_one_held_and_binds_the_other() {
     let mut lease = Some(names.hold(on_vhf("KZ2X-7")).await.unwrap());
     assert_eq!(names.hold_instead(&mut lease, on_vhf("KZ2X-8")).await, Ok(()));
     assert_eq!(lease.as_ref().map(|lease| &lease.name), Some(&on_vhf("KZ2X-8")));
-    assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"]), bound("KZ2X", 8, &["vhf"])]);
+    assert_eq!(
+        recorder.binds(),
+        vec![bind_request("KZ2X", 7, &["vhf"]), bind_request("KZ2X", 8, &["vhf"])]
+    );
     let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
-    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+    assert_eq!(closes, vec![close_request(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
 }
 
 #[tokio::test]
@@ -408,5 +421,5 @@ async fn holding_only_a_name_packetd_refuses_is_its_errno_and_leaves_no_name_hel
     assert_eq!(held, Err(Errno::ADDRINUSE));
     assert!(lease.is_none());
     let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
-    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+    assert_eq!(closes, vec![close_request(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
 }

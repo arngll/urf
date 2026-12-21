@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::testing::{bound, bound_as_digipeater, closed};
+use crate::testing::{bind_request, close_request, digipeater_bind_request};
 
 const AX25_IAMDIGI: i32 = 12;
 const KZ2X_2: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x04];
@@ -61,10 +61,11 @@ async fn ax25_iamdigi_is_taken_on_any_socket_and_reads_back_as_set() {
 async fn a_listener_with_ax25_iamdigi_holds_its_address_as_a_digipeater_in_place_of_the_station() {
     let (lsockemud, recorder) = recorded().await;
     let _listener = lsockemud.listening_as_digipeater().await;
-    let binds = vec![bound("KZ2X", 7, &["vhf"]), bound_as_digipeater("KZ2X", 7, &["vhf"])];
+    let binds =
+        vec![bind_request("KZ2X", 7, &["vhf"]), digipeater_bind_request("KZ2X", 7, &["vhf"])];
     assert_eq!(recorder.binds(), binds);
     let closes = until(|| Some(recorder.closes()).filter(|closes| !closes.is_empty())).await;
-    assert_eq!(closes, vec![closed(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+    assert_eq!(closes, vec![close_request(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
 }
 
 #[tokio::test]
@@ -92,7 +93,8 @@ async fn a_station_listener_and_a_digipeater_listener_at_one_address_each_take_t
     recorder.circuits_as(Some(established()));
     let station = lsockemud.listening(5).await;
     let digipeater = lsockemud.listening_as_digipeater().await;
-    let binds = vec![bound("KZ2X", 7, &["vhf"]), bound_as_digipeater("KZ2X", 7, &["vhf"])];
+    let binds =
+        vec![bind_request("KZ2X", 7, &["vhf"]), digipeater_bind_request("KZ2X", 7, &["vhf"])];
     assert_eq!(recorder.binds(), binds);
     recorder.rings(1, through_kz2x_7());
     assert_eq!(accept(&digipeater).await.data, path_back_through_kz2x_7());
@@ -113,7 +115,8 @@ async fn a_connect_with_ax25_iamdigi_asks_packetd_for_the_call_through_the_last_
     lsockemud.with_iamdigi(&socket).await;
     let through = sockaddr_ax25(N0CALL, 3, &[marked(KZ2X_2), marked(KZ2X_1), G4KLX]);
     assert_eq!(lsockemud.call(&socket, connect(through)).await, done(&[]));
-    let binds = vec![bound("KZ2X", 7, &["vhf"]), bound_as_digipeater("KZ2X", 1, &["vhf"])];
+    let binds =
+        vec![bind_request("KZ2X", 7, &["vhf"]), digipeater_bind_request("KZ2X", 1, &["vhf"])];
     assert_eq!(recorder.binds(), binds);
     let dial = v1::ax25::Dial {
         destination: Some(address("N0CALL")),
@@ -150,7 +153,7 @@ async fn a_connect_with_ax25_iamdigi_and_no_digipeater_marked_is_an_ordinary_cal
     let socket = lsockemud.bound_on_vhf().await;
     lsockemud.with_iamdigi(&socket).await;
     assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, done(&[]));
-    assert_eq!(recorder.binds(), vec![bound("KZ2X", 7, &["vhf"])]);
+    assert_eq!(recorder.binds(), vec![bind_request("KZ2X", 7, &["vhf"])]);
     let text = vec![option(v1::ax25::option::Value::Pid(0xf0))];
     assert_eq!(recorder.connects(), vec![connect_request(text)]);
 }
