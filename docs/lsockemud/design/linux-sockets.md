@@ -513,7 +513,7 @@ sorts frames by PID itself.
 | A raw socket | Receives the UI frames for its address under its PID, with the PID before the information, as the kernel delivered them |
 | `AX25_WINDOW`, `AX25_T1`, `AX25_T2`, `AX25_T3`, `AX25_N2`, `AX25_IDLE`, `AX25_PACLEN`, `AX25_EXTSEQ` | The circuit's window, timers, retries, idle timeout, paclen and version, in the kernel's units, given with the call or the answer and changed on a live circuit where packetd allows it |
 | `SO_BINDTODEVICE` | The socket's port, by its interface's name |
-| `SIOCAX25GETINFO`, in the kernel's present form and its older, shorter one | T1, T2, T3, the idle timeout and N2 as the socket's options read; the window and paclen in effect and what waits unsent, from `CircuitStat`, once connected; the state as the kernel numbered it: 0 not connected, 1 connecting, 3 connected |
+| `SIOCAX25GETINFO`, in the kernel's present form and its older, shorter one | T1, T2, T3, the idle timeout and N2 as the socket's options read; the window and paclen as the options read before a call connects, and once connected the window and paclen in effect and what waits unsent, from `CircuitStat`; the state as the kernel numbered it: 0 not connected, 1 connecting, 3 connected |
 | `SIOCAX25GETUID` | The association for a callsign |
 | `SIOCADDRT`, `SIOCDELRT` | A neighbor on a port with its digipeater path, added and removed |
 | `SIOCAX25CTLCON` | Ends, or changes an option of, a circuit that one of lsockemud's sockets holds |
@@ -733,11 +733,8 @@ has the table make the new socket as it makes any other.
   count of retries, for the three sequence numbers and for what waits
   to be read, none of which packet.v1 reports; the kernel's state 2,
   awaiting release, and state 4, timer recovery, are never reported.
-  Before a call connects it reports 0 for the window and the paclen,
-  which lsockemud takes from the circuit, where the kernel reported
-  the socket's own.  A connected socket's answer asks packetd for the
-  circuit's status each time, and fails with the `errno` packetd's
-  refusal maps to.
+  A connected socket's answer asks packetd for the circuit's status
+  each time, and fails with the `errno` packetd's refusal maps to.
 * A `write` longer than the interface's MTU is cut into packets no
   longer than the circuit's largest, where the kernel refused it with
   `EMSGSIZE`; one longer than 65536 octets ends the socket.

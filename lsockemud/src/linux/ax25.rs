@@ -578,8 +578,8 @@ impl Info {
             idle: values.idle.0,
             data_link,
             snd_q: 0,
-            paclen: 0,
-            window: 0,
+            paclen: values.paclen.0.get(),
+            window: values.window.0.get(),
         }
     }
 
