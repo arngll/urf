@@ -2705,8 +2705,6 @@ fn data_of_length(len: usize) -> Packet {
     on(lci(1), PacketBody::Data { ns: zero, nr: zero, q: false, more: false, data })
 }
 
-/// A switching node whose neighbor N0R, which calls go through first,
-/// has `options` in its port's neighbor table.
 fn switching_through_n0r_with(options: &[Workaround]) -> (super::Rose, Neighbor, Neighbor) {
     let (switch, _mgmt_rx) = switch_on_port_1();
     let n0r = crate::port::Neighbor {

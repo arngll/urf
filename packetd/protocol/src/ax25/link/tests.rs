@@ -4066,8 +4066,6 @@ fn a_recovering_link_asked_to_connect_stays_up_and_does_nothing() {
     assert_eq!(effects, WindowEffects::NONE);
 }
 
-// --- Segmenting: only where XID agreed to it, or the neighbor's option says so ---
-
 fn peers_xid(ctx: &LinkContext) -> Frame {
     let peer = super::super::xid::XidParams::capabilities(&ctx.params, false);
     remote_to_local::u_command(Unnumbered::Xid, Poll::Poll).with_info(Bytes::from(peer.encode()))

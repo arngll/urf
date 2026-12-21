@@ -1227,8 +1227,6 @@ fn params_compressing(compression: bool) -> LinkParams {
     params
 }
 
-/// A v2.2 peer's XID: modulo 128, a window of 4 and an I field of
-/// 256 octets, offering compression where `compression`.
 fn v22_xid(compression: bool) -> Vec<u8> {
     let mut offered = vec![
         0x02, 0x02, 0x21, 0x00, 0x03, 0x03, 0x82, 0xA8, 0x02, 0x06, 0x02, 0x08, 0x00, 0x08, 0x01,
@@ -3946,7 +3944,6 @@ fn rose_link(
     rose_link_speaking(LinkParams { least_receive_limit, ..test_link_params() })
 }
 
-/// The link to a neighbor with long-info-fields and segment-unnegotiated.
 fn linux_rose_link() -> (
     LinkThread,
     FrameTx,
