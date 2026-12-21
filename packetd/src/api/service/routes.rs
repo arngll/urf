@@ -9,7 +9,7 @@ use urf::wire::station::{Loopback, RouteRemove, Routes};
 use urf::wire::{Bounded, Malformed, ax25, rose, status};
 
 use super::{Service, not_offered, stopping};
-use crate::identity::RoseRoute;
+use crate::identity::{RoseRoute, RoseRouteEntry};
 use crate::{port, router};
 
 fn not_found(what: &str) -> Status {
@@ -69,14 +69,14 @@ impl Service {
 
     fn rose_routes(&self) -> Vec<rose::RouteEntry> {
         let routes = self.0.stack.routes();
-        let given = |route: &RoseRoute| {
+        let given = |RoseRouteEntry { route, options }: &RoseRouteEntry| {
             let route = rose::Route {
                 prefix: route.prefix,
                 digits: Bounded::new(u32::try_from(route.mask.digits()).ok()?)?,
                 neighbor: route.neighbor,
                 port: self.port_name(route.port)?,
             };
-            Some(rose::RouteEntry::from(route))
+            Some(rose::RouteEntry { route, options: options.clone() })
         };
         routes.rose().iter().filter_map(given).collect()
     }

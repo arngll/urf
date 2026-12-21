@@ -1215,14 +1215,24 @@ ROSE routes are set with `RouteAdd`: a destination address prefix, the
 number of its digits that must match, and the neighbor to send matching
 calls to.  The neighbor must already be configured on the route's port
 (`NEIGHBOR_NOT_FOUND`).  Routes for the same prefix are tried in the
-order they were added, adding a route twice changes nothing, and routes
-added before the identity names a ROSE node take effect when ROSE
-starts.  `RouteAdd` sets no NET/ROM routes: NET/ROM's static routing is
-given by its neighbors' NET/ROM settings.  `RouteRemove` removes a route,
-or makes the provider forget a NET/ROM destination it has learned, which
+order they were added, and routes added before the identity names a ROSE
+node take effect when ROSE starts.
+
+`RouteAdd` takes a `RouteEntry` of `rose.proto`, which is a route and
+the call options it carries, the same `Workaround` values of
+`rose.proto` that a neighbor may carry.  The route itself is known by
+the digits of its prefix that must match, their number, its neighbor and
+its port, so two routes whose prefixes differ only in later digits are
+one route.  Adding a route that is already there replaces its options
+and leaves it where it was in the order.
+
+`RouteAdd` sets no NET/ROM routes: NET/ROM's static routing is
+given by its neighbors' NET/ROM settings.  `RouteRemove` names a route
+without its options and removes it whatever they are, or makes the provider forget a NET/ROM destination it has learned, which
 it will learn again from the next broadcast that names it; one that is
 not there is `ROUTE_NOT_FOUND`.  `RouteStat` reads the routing tables,
-including the routes created by binding names, and gives every alias by
+including the routes created by binding names.  It lists each ROSE route
+with the options that route was given, and gives every alias by
 which each NET/ROM destination is known.  A NET/ROM route learned from
 broadcasts has an obsolescence count, the number of broadcast intervals
 left before it is dropped if no broadcast names it again.  A route given

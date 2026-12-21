@@ -12,6 +12,8 @@
 
 use urf::types::rose::Address;
 
+use super::state::Workarounds;
+
 /// How many digits of a prefix a route matches on: none, for a
 /// route that takes everything, to all ten of an X.121 address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -39,6 +41,13 @@ pub struct Route<N> {
     pub mask: Mask,
     /// The neighbors that reach them.
     pub neighbors: Vec<N>,
+    pub workarounds: Workarounds,
+}
+
+impl<N> Route<N> {
+    fn matches(&self, address: &Address) -> bool {
+        self.prefix.agrees_with(address, self.mask.digits())
+    }
 }
 
 /// The static routes, longest mask first.
@@ -57,28 +66,31 @@ impl<N: PartialEq> Routes<N> {
     /// Reach `prefix` under `mask` digits through `neighbor`; a
     /// route already there for that prefix and mask gains the
     /// neighbor, after those it has.
-    pub fn add(&mut self, prefix: Address, mask: Mask, neighbor: N) {
-        if let Some(route) = self.routes.iter_mut().find(|r| {
-            r.mask == mask
-                && r.prefix.nibbles()[..mask.digits()] == prefix.nibbles()[..mask.digits()]
-        }) {
+    pub fn add(&mut self, prefix: Address, mask: Mask, neighbor: N, workarounds: Workarounds) {
+        let there = |r: &&mut Route<N>| r.mask == mask && r.matches(&prefix);
+        if let Some(route) = self.routes.iter_mut().find(there) {
+            route.workarounds |= workarounds;
             if !route.neighbors.contains(&neighbor) {
                 route.neighbors.push(neighbor);
             }
             return;
         }
         let at = self.routes.partition_point(|r| r.mask >= mask);
-        self.routes.insert(at, Route { prefix, mask, neighbors: vec![neighbor] });
+        self.routes.insert(at, Route { prefix, mask, neighbors: vec![neighbor], workarounds });
     }
 
     /// The neighbors `address` is reached through, best route first,
     /// each in the order given.
     pub fn neighbors_for(&self, address: &Address) -> impl Iterator<Item = &N> {
-        let digits = address.nibbles();
-        self.routes
-            .iter()
-            .filter(move |r| r.prefix.nibbles()[..r.mask.digits()] == digits[..r.mask.digits()])
-            .flat_map(|r| r.neighbors.iter())
+        self.matching(*address).flat_map(|r| r.neighbors.iter())
+    }
+
+    pub fn workarounds_for(&self, address: &Address) -> Workarounds {
+        self.matching(*address).next().map_or(Workarounds::empty(), |longest| longest.workarounds)
+    }
+
+    fn matching(&self, address: Address) -> impl Iterator<Item = &Route<N>> {
+        self.routes.iter().filter(move |r| r.matches(&address))
     }
 
     /// Every route, longest mask first.

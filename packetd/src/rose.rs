@@ -83,6 +83,10 @@ const LONGEST_PACLEN: NonZeroUsize = NonZeroUsize::new(LARGEST_PACKET as usize).
 
 const GOODBYE: Clear = Clear { cause: 0, diagnostic: 0 };
 
+pub(crate) fn workarounds(options: &BTreeSet<Workaround>) -> state::Workarounds {
+    options.iter().copied().map(workaround).collect()
+}
+
 fn workaround(option: Workaround) -> state::Workarounds {
     match option {
         Workaround::LongDataPackets => state::Workarounds::LONG_DATA_PACKETS,
@@ -1779,7 +1783,7 @@ impl Rose {
 
     fn neighbor_workarounds(&self, via: Via<port::Num>) -> state::Workarounds {
         let options = self.switch.mac(via.port).map(|mac| mac.call_options(via.id));
-        options.unwrap_or_default().into_iter().map(workaround).collect()
+        workarounds(&options.unwrap_or_default())
     }
 
     fn paclen_link_carries(&self, via: Via<port::Num>) -> NonZeroUsize {

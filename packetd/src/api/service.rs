@@ -42,7 +42,7 @@ use super::shelf::Shelf;
 use super::{Number, Refused};
 use crate::acks::Timer;
 use crate::advertised::{Advertised, Advertisement, Change};
-use crate::identity::Applied;
+use crate::identity::{Applied, RoseRouteEntry};
 use crate::listener::{self, Address, Ports, Takes};
 use crate::stack::{self, Stack};
 use crate::switch::Beneath;
@@ -1044,7 +1044,8 @@ impl Station for Service {
     ) -> Result<Response<v1::RouteAddReply>, Status> {
         let _contact = self.contact(&request)?;
         let entry: rose::RouteEntry = required(request.into_inner().rose, "rose")?;
-        self.0.stack.add_rose(self.rose_route(&entry.route)?)?;
+        let route = self.rose_route(&entry.route)?;
+        self.0.stack.add_rose(RoseRouteEntry { route, options: entry.options })?;
         Ok(Response::new(v1::RouteAddReply {}))
     }
 

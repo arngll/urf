@@ -2652,9 +2652,12 @@ not pick the same channel at once.
 ##### `rose::route`
 
 The static routes, `Routes<N>`: an X.121 prefix, its mask in
-digits, and the neighbors it is reached through in the order to
-try them; `neighbors_for` gives them longest mask first
-(`rose_route.c`, `rose_get_neigh`).
+digits, the neighbors it is reached through in the order to
+try them, and the workarounds its routes carry; `neighbors_for` gives
+the neighbors longest mask first (`rose_route.c`, `rose_get_neigh`).
+`workarounds_for` gives an address the workarounds of the longest
+prefix that matches it and no others.  Where several routes share that
+prefix, `add` has already united theirs.
 
 A call for another node is switched, as `rose_route.c` switches it
 (`rose_route_frame`).  The ROSE thread keeps a transit table beside
@@ -3599,7 +3602,7 @@ rose {
 The node's X.121 address, the addresses it covers besides (W2VY's
 COVERAGE, whose exchanges are six-digit national numbers) and its L2
 callsign are the identity's `rose.Node`; its static routes, prefix,
-digits, neighbor and port, are `RouteAdd`'s (packet-api.md, "Routes").
+digits, neighbor, port and options, are `RouteAdd`'s (packet-api.md, "Routes").
 
 ### Data Flow
 
