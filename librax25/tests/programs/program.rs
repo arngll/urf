@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::io::{BufRead, BufReader, Read};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -66,6 +67,16 @@ impl Program {
         Self { _directory: directory, executable, preload }
     }
 
+    pub fn setgid(self) -> Self {
+        let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let executable = directory.path().join(self.executable.file_name().unwrap());
+        std::fs::copy(&self.executable, &executable).unwrap();
+        let group = supplementary_group().expect("the test's user belongs to a second group");
+        std::os::unix::fs::chown(&executable, None, Some(group)).unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o2755)).unwrap();
+        Self { _directory: directory, executable, preload: self.preload }
+    }
+
     pub fn executable(&self) -> &Path {
         &self.executable
     }
@@ -82,6 +93,13 @@ impl Program {
         let stdout = BufReader::new(child.stdout.take().expect("the program's output"));
         Running { child, stdout, printed: String::new() }
     }
+}
+
+fn supplementary_group() -> Option<u32> {
+    let mut groups = [0; 64];
+    let count = unsafe { libc::getgroups(groups.len() as libc::c_int, groups.as_mut_ptr()) };
+    let real = unsafe { libc::getgid() };
+    groups[..usize::try_from(count).ok()?].iter().copied().find(|&group| group != real)
 }
 
 impl Running {

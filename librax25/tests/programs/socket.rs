@@ -314,6 +314,15 @@ fn with_no_service_socket_socket_is_eafnosupport_and_a_call_on_one_of_ours_enotc
 }
 
 #[test]
+fn a_setgid_program_ignores_rax25_socket_and_asks_at_the_compiled_in_path() {
+    let lsockemud = Lsockemud::new();
+    let program = Program::build("absent.c", Linking::Linked).setgid();
+    let running = program.start(lsockemud.path(), &[]);
+    lsockemud.heard_nothing_for(Duration::from_millis(500));
+    assert_eq!(running.output(), ABSENT);
+}
+
+#[test]
 fn a_service_socket_nothing_listens_on_is_as_if_it_were_not_there() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("lsockemud.sock");

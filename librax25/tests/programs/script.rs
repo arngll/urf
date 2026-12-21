@@ -93,6 +93,12 @@ impl Lsockemud {
         assert!(ready[0].revents().contains(PollFlags::IN), "no program connected");
     }
 
+    pub fn heard_nothing_for(&self, wait: Duration) {
+        let mut ready = [PollFd::new(&self.listener, PollFlags::IN)];
+        rustix::event::poll(&mut ready, Some(&Timespec::try_from(wait).unwrap())).unwrap();
+        assert!(!ready[0].revents().contains(PollFlags::IN), "a program connected");
+    }
+
     pub fn heard_nothing(&self) {
         rustix::io::ioctl_fionbio(&self.listener, true).unwrap();
         let heard = rustix::net::accept(&self.listener).map(|_| "a connection");
