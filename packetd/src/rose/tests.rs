@@ -34,7 +34,6 @@ fn setup_at(
         params: protocol::rose::state::Params::default(),
         max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
         out_of_order: crate::config::OUT_OF_ORDER,
-        linux_neighbors: std::collections::BTreeSet::new(),
         random: || 0xA5,
         coverage: vec![],
         user_port: None,
@@ -2556,13 +2555,23 @@ fn n0l() -> super::Via<crate::port::Num> {
     super::Via { id: id("N0L"), port: crate::port::num(1) }
 }
 
-fn with_linux_neighbors(
-    declared: &[super::Via<crate::port::Num>],
+fn routes_through(
+    neighbors: &[super::Via<crate::port::Num>],
+) -> protocol::rose::route::Routes<super::Via<crate::port::Num>> {
+    let mut routes = protocol::rose::route::Routes::default();
+    let mask = protocol::rose::route::Mask::new(4).expect("a mask");
+    for &neighbor in neighbors {
+        routes.add(Address::parse_str("5050000000").expect("an address"), mask, neighbor);
+    }
+    routes
+}
+
+fn with_routes_through(
+    neighbors: &[super::Via<crate::port::Num>],
 ) -> (super::Rose, crossbeam_channel::Receiver<crate::switch::Command>) {
     let (switch, mgmt_rx) = switch_on_port_1();
     let (setup, _, _) = setup_at(HERE);
-    let linux_neighbors = declared.iter().copied().collect();
-    let setup = super::Setup { switch, linux_neighbors, ..setup };
+    let setup = super::Setup { switch, routes: routes_through(neighbors), ..setup };
     let (_handle, rose) = super::build(setup, std::time::Instant::now());
     (rose, mgmt_rx)
 }
@@ -2590,8 +2599,8 @@ fn let_go(neighbor: &Neighbor) -> bool {
 }
 
 #[test]
-fn a_linux_rose_nodes_link_is_placed_at_start_and_restarted_once_up() {
-    let (mut rose, mgmt_rx) = with_linux_neighbors(&[n0l()]);
+fn a_rose_neighbors_link_is_placed_at_start_and_restarted_once_up() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
     let n0l = link_placed(&rose, &mgmt_rx).expect("a link placed without a call");
     assert_eq!(n0l.via, super::Via { id: id("N0L"), port: crate::port::num(1) });
@@ -2602,8 +2611,8 @@ fn a_linux_rose_nodes_link_is_placed_at_start_and_restarted_once_up() {
 }
 
 #[test]
-fn a_linux_rose_nodes_link_is_kept_however_quiet_it_is() {
-    let (mut rose, mgmt_rx) = with_linux_neighbors(&[n0l()]);
+fn a_rose_neighbors_link_is_kept_however_quiet_it_is() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
     let n0l = link_placed(&rose, &mgmt_rx).expect("a link placed");
     n0l.link.say(link_up());
@@ -2617,8 +2626,8 @@ fn a_linux_rose_nodes_link_is_kept_however_quiet_it_is() {
 }
 
 #[test]
-fn a_linux_rose_nodes_link_lost_is_placed_again_once_the_out_of_order_period_passes() {
-    let (mut rose, mgmt_rx) = with_linux_neighbors(&[n0l()]);
+fn a_rose_neighbors_link_lost_is_placed_again_once_the_out_of_order_period_passes() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
     let first = link_placed(&rose, &mgmt_rx).expect("a link placed");
     first.link.say(link_up());
@@ -2634,8 +2643,8 @@ fn a_linux_rose_nodes_link_lost_is_placed_again_once_the_out_of_order_period_pas
 }
 
 #[test]
-fn a_linux_rose_node_that_never_answers_is_called_once_each_out_of_order_period() {
-    let (mut rose, mgmt_rx) = with_linux_neighbors(&[n0l()]);
+fn a_rose_neighbor_that_never_answers_is_called_once_each_out_of_order_period() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
     let unanswered = link_placed(&rose, &mgmt_rx).expect("a link placed");
     unanswered.link.send_closed(crate::session::Closed::Timeout);
@@ -2649,13 +2658,13 @@ fn a_linux_rose_node_that_never_answers_is_called_once_each_out_of_order_period(
 }
 
 #[test]
-fn a_neighbor_declared_a_linux_rose_node_while_rose_runs_has_its_link_placed_and_kept() {
-    let (mut rose, mgmt_rx) = with_linux_neighbors(&[]);
+fn a_neighbor_a_route_first_names_while_rose_runs_has_its_link_placed_and_kept() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[]);
     rose.begin();
     assert_eq!(link_placed(&rose, &mgmt_rx).map(|placed| placed.via), None);
     let start = rose.now;
-    let declared = std::collections::BTreeSet::from([n0l()]);
-    assert!(rose.step(Picked::Command(super::Command::LinuxNeighbors(declared)), start));
+    let named = routes_through(&[n0l()]);
+    assert!(rose.step(Picked::Command(super::Command::Routes(named)), start));
     let n0l = link_placed(&rose, &mgmt_rx).expect("a link placed");
     n0l.link.say(link_up());
     step_at(&mut rose, start);
@@ -2663,11 +2672,27 @@ fn a_neighbor_declared_a_linux_rose_node_while_rose_runs_has_its_link_placed_and
     step_at(&mut rose, start + crate::neighbor::QUIET);
     assert!(!let_go(&n0l));
 
-    let withdrawn = std::collections::BTreeSet::new();
+    let withdrawn = routes_through(&[]);
     let later = start + crate::neighbor::QUIET;
-    assert!(rose.step(Picked::Command(super::Command::LinuxNeighbors(withdrawn)), later));
+    assert!(rose.step(Picked::Command(super::Command::Routes(withdrawn)), later));
     step_at(&mut rose, later + crate::neighbor::QUIET - Duration::from_secs(1));
     assert!(!let_go(&n0l));
     step_at(&mut rose, later + crate::neighbor::QUIET);
     assert!(let_go(&n0l));
+}
+
+#[test]
+fn a_neighbor_no_route_names_any_longer_is_not_placed_again_when_its_link_is_lost() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
+    rose.begin();
+    let first = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    first.link.say(link_up());
+    let start = rose.now;
+    step_at(&mut rose, start);
+    assert!(rose.step(Picked::Command(super::Command::Routes(routes_through(&[]))), start));
+    first.link.send_closed(crate::session::Closed::LinkFailure);
+    let lost = start + Duration::from_secs(1);
+    step_at(&mut rose, lost);
+    step_at(&mut rose, lost + crate::config::OUT_OF_ORDER * 3);
+    assert_eq!(link_placed(&rose, &mgmt_rx).map(|again| again.via), None);
 }

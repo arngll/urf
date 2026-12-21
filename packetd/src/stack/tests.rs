@@ -209,22 +209,45 @@ fn link_placed_by_rose(station: &Station) -> Option<station::Id> {
     }
 }
 
+fn route_through(neighbor: &str) -> RoseRoute {
+    RoseRoute {
+        prefix: urf::types::rose::Address::parse_str("5050000000").expect("an address"),
+        mask: protocol::rose::route::Mask::new(4).expect("a mask"),
+        neighbor: id(neighbor),
+        port: VHF,
+    }
+}
+
 #[test]
-fn a_neighbor_declared_a_linux_rose_node_has_its_link_placed_by_running_rose() {
+fn a_neighbor_a_rose_route_first_names_has_its_link_placed_by_running_rose() {
     let station = rose_station();
     station.stack.configure(None, rose_node()).expect("configured");
-    station.stack.add_neighbor(vk2aaa_with(&[Workaround::LongInfoFields])).unwrap();
+    station.stack.add_neighbor(Neighbor::direct(vk2aaa())).unwrap();
+    assert_eq!(new_links(&station), 0, "no route names it");
+    station.stack.add_rose(route_through("VK2AAA")).unwrap();
     assert_eq!(link_placed_by_rose(&station), Some(id("VK2AAA")));
     station.stack.shutdown();
 }
 
 #[test]
-fn a_neighbor_declared_a_linux_rose_node_has_its_link_placed_when_rose_starts() {
+fn a_neighbor_a_rose_route_names_has_its_link_placed_when_rose_starts() {
     let station = rose_station();
-    station.stack.add_neighbor(vk2aaa_with(&[Workaround::LongInfoFields])).unwrap();
+    station.stack.add_neighbor(Neighbor::direct(vk2aaa())).unwrap();
+    station.stack.add_rose(route_through("VK2AAA")).unwrap();
     assert_eq!(new_links(&station), 0, "ROSE is not running");
     station.stack.configure(None, rose_node()).expect("configured");
     assert_eq!(link_placed_by_rose(&station), Some(id("VK2AAA")));
+    station.stack.shutdown();
+}
+
+#[test]
+fn a_neighbor_no_rose_route_names_has_no_link_placed_whatever_its_options() {
+    let station = rose_station();
+    station.stack.configure(None, rose_node()).expect("configured");
+    station.stack.add_neighbor(vk2aaa_with(&[Workaround::LongInfoFields])).unwrap();
+    station.stack.add_neighbor(Neighbor::direct(Via { id: id("VK2BBB"), port: VHF })).unwrap();
+    station.stack.add_rose(route_through("VK2BBB")).unwrap();
+    assert_eq!(link_placed_by_rose(&station), Some(id("VK2BBB")));
     station.stack.shutdown();
 }
 
