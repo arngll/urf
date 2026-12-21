@@ -207,7 +207,7 @@ impl Seqpacket {
     }
 }
 
-impl socket::State for Seqpacket {
+impl socket::Seqpacket for Seqpacket {
     type Protocol = Ax25;
     type Hold = Holding;
     type Status = InfoForm;
@@ -565,7 +565,7 @@ impl Seqpacket {
             State::Established { peer, .. } | State::Connected { peer }
                 if peer.destination == destination =>
             {
-                Ok(match socket::State::written(self, Bytes::from(payload)) {
+                Ok(match socket::Seqpacket::written(self, Bytes::from(payload)) {
                     Written::Send(packet) => Decision::ReplyAndWrite { reply, packet },
                     Written::Dropped => Decision::Reply(reply),
                 })

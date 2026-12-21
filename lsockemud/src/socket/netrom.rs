@@ -131,7 +131,7 @@ impl Seqpacket {
     }
 }
 
-impl socket::State for Seqpacket {
+impl socket::Seqpacket for Seqpacket {
     type Protocol = Netrom;
     type Hold = Hold;
     type Status = Never;

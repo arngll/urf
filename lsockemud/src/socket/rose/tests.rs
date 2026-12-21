@@ -21,7 +21,7 @@ use crate::linux::proc::NeighborNumbers;
 use crate::names::Protocol as _;
 use crate::pair::Cookie;
 use crate::routes::Change;
-use crate::socket::State as _;
+use crate::socket::Seqpacket as _;
 use crate::testing::interfaces;
 
 const ROSE_FAMILY: [u8; 2] = [0x0b, 0x00];

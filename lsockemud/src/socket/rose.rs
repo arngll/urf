@@ -155,7 +155,7 @@ impl Seqpacket {
     }
 }
 
-impl socket::State for Seqpacket {
+impl socket::Seqpacket for Seqpacket {
     type Protocol = Rose;
     type Hold = Hold;
     type Status = Never;

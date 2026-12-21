@@ -37,7 +37,7 @@ pub(crate) enum Mode {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Restart<S: socket::State> {
+pub(crate) enum Restart<S: socket::Seqpacket> {
     Answered(Decision<S>),
     Place,
 }
@@ -56,7 +56,7 @@ impl Mode {
 }
 
 impl<P: Clone> State<P> {
-    pub(crate) fn connecting<S: socket::State>(
+    pub(crate) fn connecting<S: socket::Seqpacket>(
         &mut self,
         peer: P,
         place: Place<S::Protocol>,
@@ -128,7 +128,7 @@ impl<P: Clone> State<P> {
         }
     }
 
-    pub(crate) fn filled<S: socket::State>(&mut self, count: u32) -> Decision<S> {
+    pub(crate) fn filled<S: socket::Seqpacket>(&mut self, count: u32) -> Decision<S> {
         match self {
             Self::Connecting { reply: reply @ Pending::Fill, .. } => {
                 *reply = Pending::Filled { count };
@@ -149,7 +149,7 @@ impl<P: Clone> State<P> {
         }
     }
 
-    pub(crate) fn restart<S: socket::State>(&mut self, connecting: Errno) -> Restart<S> {
+    pub(crate) fn restart<S: socket::Seqpacket>(&mut self, connecting: Errno) -> Restart<S> {
         match self {
             Self::Connecting { .. } => Restart::Answered(refuse(connecting)),
             Self::Established { peer, .. } => {

@@ -92,7 +92,7 @@ impl Privilege {
     }
 }
 
-pub(crate) trait State: Sized {
+pub(crate) trait Seqpacket: Sized {
     type Protocol: names::Protocol<Ended: fmt::Display, NotConnected: fmt::Display>;
     type Hold: fmt::Debug + Clone + PartialEq;
     type Status: fmt::Debug + Clone + PartialEq;
@@ -153,7 +153,7 @@ pub(crate) trait State: Sized {
     }
 }
 
-type Qualified<S> = <<S as State>::Protocol as calls::Protocol>::Qualified;
+type Qualified<S> = <<S as Seqpacket>::Protocol as calls::Protocol>::Qualified;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Place<P: names::Protocol> {
@@ -162,7 +162,7 @@ pub(crate) struct Place<P: names::Protocol> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Decision<S: State> {
+pub(crate) enum Decision<S: Seqpacket> {
     Reply(Reply),
     Hold(S::Hold),
     HoldAndListen(S::Hold),
@@ -176,7 +176,7 @@ pub(crate) enum Decision<S: State> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Ask<S: State> {
+pub(crate) enum Ask<S: Seqpacket> {
     Status(S::Status),
     Identity(S::Identity),
     Uid(station::Id),
@@ -199,7 +199,7 @@ pub(crate) enum Controlled<T> {
     Refused(Errno),
 }
 
-impl<S: State> From<Administered> for Decision<S> {
+impl<S: Seqpacket> From<Administered> for Decision<S> {
     fn from(administered: Administered) -> Self {
         match administered {
             Administered::Route(change) => Self::Ask(Ask::Route(change)),
@@ -210,13 +210,13 @@ impl<S: State> From<Administered> for Decision<S> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Rang<S: State> {
+pub(crate) enum Rang<S: Seqpacket> {
     Refuse,
     Answer(Box<Answer<S>>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Answer<S: State> {
+pub(crate) struct Answer<S: Seqpacket> {
     pub(crate) settings: Settings<<S::Protocol as calls::Protocol>::Setting>,
     pub(crate) socket: S,
     pub(crate) caller: Vec<u8>,
@@ -359,7 +359,7 @@ pub(crate) fn done(data: Vec<u8>) -> Reply {
     Reply::Done { result: 0, data }
 }
 
-pub(crate) fn refuse<S: State>(errno: Errno) -> Decision<S> {
+pub(crate) fn refuse<S: Seqpacket>(errno: Errno) -> Decision<S> {
     Decision::Reply(failed(errno))
 }
 

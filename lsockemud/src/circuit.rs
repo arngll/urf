@@ -17,13 +17,13 @@ use crate::names::{self, Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Received};
 use crate::socket::{
     self, Answer, Ask, Asking, Command, ControlReply, Controlled, Decision, Host, Owed, Place,
-    Privilege, Rang, Reading, Ringing, State, Table, Written, done, failed,
+    Privilege, Rang, Reading, Ringing, Seqpacket, Table, Written, done, failed,
 };
 use crate::{linux, routes};
 
 const ROOM: usize = 1;
 
-pub(crate) struct Socket<S: State> {
+pub(crate) struct Socket<S: Seqpacket> {
     cookie: Cookie,
     state: S,
     names: names::Handle<S::Protocol>,
@@ -34,7 +34,7 @@ pub(crate) struct Socket<S: State> {
     table: Table,
 }
 
-pub(crate) struct Accepted<S: State> {
+pub(crate) struct Accepted<S: Seqpacket> {
     pub(crate) state: S,
     pub(crate) call: Call<S::Protocol>,
     pub(crate) lease: Lease<S::Protocol>,
@@ -45,7 +45,7 @@ pub(crate) enum Call<P: Calls> {
     Ringing(Rung<P>),
 }
 
-enum Link<S: State> {
+enum Link<S: Seqpacket> {
     Idle,
     Placing(Placing<S::Protocol>),
     Connected(Carried<S>),
@@ -65,7 +65,7 @@ struct Placing<P: Calls> {
     waiting: Option<oneshot::Sender<Reply>>,
 }
 
-struct Carried<S: State> {
+struct Carried<S: Seqpacket> {
     circuit: Circuit<S::Protocol>,
     upward: Upward<S::Protocol>,
     undelivered: Option<Bytes>,
@@ -99,7 +99,7 @@ enum Event<P: Calls> {
     Finished,
 }
 
-impl<S: State> Socket<S>
+impl<S: Seqpacket> Socket<S>
 where
     socket::Accepted: From<Accepted<S>>,
 {
@@ -466,7 +466,7 @@ async fn taken<P: Calls>(
     rung.answer(settings).await.map(Call::Answered)
 }
 
-impl<S: State> Link<S> {
+impl<S: Seqpacket> Link<S> {
     async fn next(&mut self, end: &mut End, state: &S) -> Event<S::Protocol> {
         match self {
             Self::Idle | Self::Ringing(_) => Event::Closed(end.incoming.closed().await),
@@ -531,7 +531,7 @@ impl<P: Calls> Placing<P> {
     }
 }
 
-impl<S: State> Carried<S> {
+impl<S: Seqpacket> Carried<S> {
     fn new(circuit: Circuit<S::Protocol>) -> Self {
         let upward = Upward::start(circuit.writer());
         Self { circuit, upward, undelivered: None }

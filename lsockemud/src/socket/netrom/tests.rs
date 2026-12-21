@@ -25,7 +25,7 @@ use crate::names::Protocol as _;
 use crate::pair::Cookie;
 use crate::routes::Change;
 use crate::socket::Ask;
-use crate::socket::State as _;
+use crate::socket::Seqpacket as _;
 use crate::testing::{interfaces, sockaddr_netrom as full};
 
 const KZ2X_1: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];

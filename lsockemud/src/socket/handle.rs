@@ -7,7 +7,7 @@ use rustix::process::Uid;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use super::{Ax25, Host, Socket, State, Table, ax25, netrom, rose};
+use super::{Ax25, Host, Seqpacket, Socket, Table, ax25, netrom, rose};
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
 use crate::pair::{Cookie, End};
@@ -182,7 +182,7 @@ async fn run(
     cookie
 }
 
-async fn answered<S: State>(
+async fn answered<S: Seqpacket>(
     cookie: Cookie,
     socket: circuit::Socket<S>,
     commands: mpsc::Receiver<Command>,
