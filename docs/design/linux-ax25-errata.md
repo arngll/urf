@@ -32,8 +32,12 @@ reproduce" were written from the source.  They have since been run
 against the out-of-tree modules at the commit named under Sources, in a
 virtual machine whose AX.25 port is linked to packetd over AXUDP, by
 the tests in `packetd/tests/linux/errata.rs` (urf-ln5.19.13).  The
-kernel did what R2, R3, R4, R6, R7, R8, R9, R10, R11 and R12 say, and
-each of those entries names the test that saw it.  No other kernel entry has been confirmed.  The
+kernel did what R2, R3, R4, R6, R7, R8, R9, R10, R11, R12 and A1 say,
+and each of those entries names the test that saw it.  R1 was written
+wrongly from the source and is corrected here from what the kernel did:
+Linux does not give up on the link, it sends the long frame for ever.
+A1's steps left out the `connect` the kernel requires.  R5 concerns the
+mainline source only and was not run.  The
 libax25 entries were seen: urf's tests run the
 unmodified library against files that lsockemud writes in the kernel's
 format, and assert what the library returns.  Of the ax25-tools
@@ -215,16 +219,30 @@ A ROSE DATA packet is three octets of header and then the user's data.
 So a Linux program that writes between 254 and 257 octets in one call
 produces an I frame whose information field is 257 to 260 octets.
 
-**On the air.**  A receiver that enforces N1 rejects the frame and does
-not acknowledge it.  Linux sends it again until it has tried N2 times
-(10 by default), then gives up on the link.  `rose_link_failed` then
-clears every call routed through that neighbor.  One long write by one
-program takes down every call on the link.
+**On the air.**  A receiver that enforces N1 drops the frame and does
+not acknowledge it.  Linux's T1 runs out and it polls.  The receiver
+answers the poll, and its answer still names the long frame as the next
+one it expects.  Linux takes an answer to its poll as proof that the
+link works: it sets its retry count back to zero and sends the frame
+again (`ax25_std_state4_machine`, `net/ax25/ax25_std_in.c`).  The count
+never reaches N2, so Linux never gives up on the link, and the same
+frame goes out after every poll for as long as both stations are up.
+AX.25 delivers in order, so nothing Linux has queued for that neighbor
+behind the frame is sent either.  Every call routed through the
+neighbor stops in that direction, and no program is told.  One long
+write by one program stalls every call on the link.
+
+A receiver that asks for the link again when it gets such a frame, as
+AX.25's state tables have it for error O, would fare no better, going
+by the source: Linux answers the SABM, starts its numbers from zero and
+queues the same frame again (`ax25_std_state3_machine`).  This was not
+tried.
 
 **packetd.**  packetd enforces N1 on reception.  On most links it
-accepts the larger of 256 and the link's negotiated N1, and answers
-anything longer with error O.  Against a Linux neighbor this produces
-exactly the failure above.
+accepts the larger of 256 and the link's negotiated N1.  It drops
+anything longer, reports error O, keeps the link, and answers each poll
+with the sequence number it still expects.  Against a Linux neighbor
+this produces exactly the stall above.
 
 On a link to a neighbor with the `long-info-fields` option, packetd
 accepts information fields of up to 260 octets.  Every other link keeps
@@ -245,6 +263,9 @@ a port whose packet length is 256, open a ROSE socket, connect it to a
 station behind that neighbor, and `write` 257 octets in one call.  A
 monitor on the channel (`listen -a`) shows one I frame with PID 0x01 and
 an information field of 260 octets.
+`r1_without_long_info_fields_packetd_refuses_the_260_octet_i_frame_and_linux_sends_it_for_ever`
+saw the frame, packetd's refusal and Linux's poll, packetd's answer and
+the same frame again, well past N2, with T1 set to 1 s and N2 to 3.
 
 ## R2. Segmentation without negotiation, in pieces longer than N1
 
@@ -723,9 +744,21 @@ information.
 without `AX25_PIDINCL` never sees the first octet of any frame.  With
 `AX25_PIDINCL` it sees the whole information field and no PID.
 
-**To reproduce.**  Bind a `SOCK_DGRAM` AX.25 socket to a callsign, send
-that callsign a UI frame containing "HELLO" from another station, and
-`recvfrom` it.  The program reads "ELLO".
+The kernel gives a UI frame to a datagram socket only when the frame
+is addressed to the port's own callsign, to a callsign a NET/ROM or
+ROSE device has registered, or to the broadcast address, and only to a
+socket that is bound to that address and connected to the frame's
+sender (`ax25_rcv`, `ax25_get_socket`).  A datagram socket that is not
+connected receives nothing.
+
+**To reproduce.**  Bind a `SOCK_DGRAM` AX.25 socket to the port's
+callsign, `connect` it to another station, send the port's callsign a
+UI frame with PID 0xF0 containing "HELLO" from that station, and
+`recvfrom` it.  The program reads "ELLO"; with `AX25_PIDINCL` set it
+reads "HELLO".
+`a1_only_a_datagram_socket_connected_to_the_sender_gets_the_ui_frame_and_without_pidincl_loses_an_octet`
+saw both, and saw a socket that was bound to another callsign and not
+connected receive nothing.
 
 **urf.**  lsockemud gives a datagram socket the whole information
 field.  For a program written around the loss, the operator names the
