@@ -195,29 +195,9 @@
     "round_trip": "protocol ax25::xid::tests::properties::xid_parameters_parse_back",
     "never_panics": "protocol ax25::xid::tests::properties::any_info_parses_or_is_refused"
   },
-  "urf/src/codec/arp.rs::parse_ethernet": {
+  "urf/src/codec/arp.rs::encode_ethernet": {
     "round_trip": "urf codec::arp::tests::arp_in_ethernets_form_parses_back",
     "never_panics": "urf codec::arp::tests::any_bytes_are_ethernet_arp_or_are_refused"
-  },
-  "urf/src/codec/ipv6.rs::Header": {
-    "round_trip": "urf codec::ipv6::tests::a_fixed_header_parses_back",
-    "never_panics": "urf codec::ipv6::tests::any_bytes_have_a_fixed_header_or_are_refused"
-  },
-  "urf/src/codec/ipv6.rs::Packet": {
-    "round_trip": "urf codec::ipv6::tests::a_packet_parses_back",
-    "never_panics": "urf codec::ipv6::tests::any_bytes_parse_or_are_refused"
-  },
-  "urf/src/codec/mld.rs::parse": {
-    "decode_only": "ipgated reads the reports the kernel writes and writes none",
-    "never_panics": "urf codec::mld::tests::any_octets_parse_or_are_refused"
-  },
-  "urf/src/codec/nd.rs::Message": {
-    "round_trip": "urf codec::nd::tests::a_message_parses_back",
-    "never_panics": "urf codec::nd::tests::any_bytes_are_a_message_or_are_refused"
-  },
-  "urf/src/codec/nd.rs::relink": {
-    "round_trip": "urf codec::nd::tests::a_rewrite_and_its_reverse_give_the_packet_back",
-    "never_panics": "urf codec::nd::tests::any_packet_is_relinked_or_refused"
   },
   "urf/src/codec/netrom/frame.rs::Frame": {
     "round_trip": "urf codec::netrom::property_tests::a_frame_parses_back",
@@ -292,17 +272,13 @@
   "packetd/protocol/src/seq.rs::ReceiveWindow<M, T>": {
     "not_a_codec": "read takes a delivered frame out of the window; it decodes no bytes"
   },
-  "urf/src/codec/arp.rs::Packet": {
+  "urf/src/codec/arp.rs::encode": {
     "round_trip": "urf codec::arp::tests::a_packet_parses_to_what_encoded_it",
     "never_panics": "urf codec::arp::tests::any_octets_parse_or_are_refused"
   },
-  "urf/src/codec/arp.rs::Packet<arngll::Address>": {
+  "urf/src/codec/arp.rs::encode_arngll": {
     "round_trip": "urf codec::arp::tests::arngll_form::a_packet_parses_to_what_encoded_it",
     "never_panics": "urf codec::arp::tests::arngll_form::no_input_panics"
-  },
-  "urf/src/codec/igmp.rs::parse": {
-    "decode_only": "ipgated reads the reports the kernel writes and writes none",
-    "never_panics": "urf codec::igmp::tests::any_octets_parse_or_are_refused"
   },
   "urf/src/codec/station.rs::WireId": {
     "round_trip": "urf codec::station::tests::properties::a_subfield_decodes_to_what_encoded_it",
@@ -314,6 +290,9 @@
   },
   "packetd/src/beacon.rs::Beacons": {
     "not_a_codec": "frame builds the UI frames a beacon sends; it reads no bytes"
+  },
+  "packetd/src/carrier.rs::Clock": {
+    "not_a_codec": "read gives the state of a channel's carrier at a time; it reads no bytes"
   },
   "packetd/src/config.rs::Config": {
     "decode_only": "the configuration is read, never written back",
@@ -737,14 +716,6 @@
     "round_trip": "urf types::arngll::tests::proptests::every_string_of_the_alphabet_up_to_twelve_is_an_address",
     "never_panics": "urf types::arngll::tests::proptests::any_text_is_an_address_or_is_refused"
   },
-  "urf/src/types/arngll/eui.rs::Eui48": {
-    "round_trip": "urf types::arngll::eui::tests::a_callsign_of_eight_or_fewer_reads_back_from_its_eui48_padded_in_its_eui64",
-    "never_panics": "urf types::arngll::eui::tests::any_octets_are_a_form_or_are_refused"
-  },
-  "urf/src/types/arngll/eui.rs::Eui64": {
-    "round_trip": "urf types::arngll::eui::tests::a_callsign_with_a_form_reads_back_from_its_eui64",
-    "never_panics": "urf types::arngll::eui::tests::any_octets_are_a_form_or_are_refused"
-  },
   "urf/src/types/arngll/ham_addr.rs::HamAddr": {
     "round_trip": "urf types::arngll::ham_addr::tests::properties::a_callsign_reads_back_from_its_address",
     "never_panics": "urf types::arngll::ham_addr::tests::properties::any_bytes_or_text_are_an_address_or_are_refused"
@@ -843,6 +814,10 @@
     "round_trip": "urf wire::tests::properties::arngll_bind::comes_back",
     "never_panics": "urf wire::tests::properties::arngll_bind::altered_parses_or_is_refused"
   },
+  "urf/src/wire/arngll.rs::Protocols": {
+    "round_trip": "urf wire::tests::properties::arngll_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::arngll_bind::altered_parses_or_is_refused"
+  },
   "urf/src/wire/arngll.rs::Received": {
     "round_trip": "urf wire::tests::properties::arngll_listen_event::comes_back",
     "never_panics": "urf wire::tests::properties::arngll_listen_event::altered_parses_or_is_refused"
@@ -882,6 +857,10 @@
     "round_trip": "urf wire::tests::properties::ax25_listen_event::comes_back",
     "never_panics": "urf wire::tests::properties::ax25_listen_event::altered_parses_or_is_refused"
   },
+  "urf/src/wire/ax25.rs::Listed": {
+    "round_trip": "urf wire::tests::properties::ax25_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_bind::altered_parses_or_is_refused"
+  },
   "urf/src/wire/ax25.rs::Name": {
     "round_trip": "urf wire::tests::properties::ax25_bind::comes_back",
     "never_panics": "urf wire::tests::properties::ax25_bind::altered_parses_or_is_refused"
@@ -889,6 +868,10 @@
   "urf/src/wire/ax25.rs::NeighborLinked": {
     "round_trip": "urf wire::tests::properties::netrom_connect_event::comes_back",
     "never_panics": "urf wire::tests::properties::netrom_connect_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::Pids": {
+    "round_trip": "urf wire::tests::properties::ax25_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_bind::altered_parses_or_is_refused"
   },
   "urf/src/wire/ax25.rs::Progress": {
     "round_trip": "urf wire::tests::properties::ax25_connect_event::comes_back",
@@ -990,6 +973,10 @@
     "round_trip": "urf wire::tests::properties::netrom_listen_event::comes_back",
     "never_panics": "urf wire::tests::properties::netrom_listen_event::altered_parses_or_is_refused"
   },
+  "urf/src/wire/netrom.rs::ClientFamily": {
+    "round_trip": "urf wire::tests::properties::netrom_send::comes_back",
+    "never_panics": "urf wire::tests::properties::netrom_send::altered_parses_or_is_refused"
+  },
   "urf/src/wire/netrom.rs::Dial": {
     "round_trip": "urf wire::tests::properties::netrom_connect_request::comes_back",
     "never_panics": "urf wire::tests::properties::netrom_connect_request::altered_parses_or_is_refused"
@@ -997,6 +984,10 @@
   "urf/src/wire/netrom.rs::Established": {
     "round_trip": "urf wire::tests::properties::netrom_answered::comes_back",
     "never_panics": "urf wire::tests::properties::netrom_answered::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::Families": {
+    "round_trip": "urf wire::tests::properties::netrom_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::netrom_bind::altered_parses_or_is_refused"
   },
   "urf/src/wire/netrom.rs::FirstHop": {
     "round_trip": "urf wire::tests::properties::netrom_connect_request::comes_back",
@@ -1017,6 +1008,14 @@
   "urf/src/wire/netrom.rs::Progress": {
     "round_trip": "urf wire::tests::properties::netrom_connect_event::comes_back",
     "never_panics": "urf wire::tests::properties::netrom_connect_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::Received": {
+    "round_trip": "urf wire::tests::properties::netrom_listen_event::comes_back",
+    "never_panics": "urf wire::tests::properties::netrom_listen_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::Send": {
+    "round_trip": "urf wire::tests::properties::netrom_send::comes_back",
+    "never_panics": "urf wire::tests::properties::netrom_send::altered_parses_or_is_refused"
   },
   "urf/src/wire/netrom.rs::Setting": {
     "round_trip": "urf wire::tests::properties::netrom_attach_request::comes_back",
@@ -1050,6 +1049,10 @@
     "round_trip": "urf wire::tests::properties::rose_answered::comes_back",
     "never_panics": "urf wire::tests::properties::rose_answered::altered_parses_or_is_refused"
   },
+  "urf/src/wire/rose.rs::Identifiers": {
+    "round_trip": "urf wire::tests::properties::rose_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_bind::altered_parses_or_is_refused"
+  },
   "urf/src/wire/rose.rs::Name": {
     "round_trip": "urf wire::tests::properties::rose_bind::comes_back",
     "never_panics": "urf wire::tests::properties::rose_bind::altered_parses_or_is_refused"
@@ -1073,6 +1076,10 @@
   "urf/src/wire/rose.rs::Station": {
     "round_trip": "urf wire::tests::properties::rose_listen_event::comes_back",
     "never_panics": "urf wire::tests::properties::rose_listen_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::UserData": {
+    "round_trip": "urf wire::tests::properties::rose_connect_request::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_connect_request::altered_parses_or_is_refused"
   },
   "urf/src/wire/station.rs::Client": {
     "round_trip": "urf wire::tests::properties::register_reply::comes_back",
