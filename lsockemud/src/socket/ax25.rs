@@ -20,7 +20,10 @@ use crate::linux::ax25::{
 };
 use crate::linux::{self, AX25_MTU, Backlog, Queue, SocketLength};
 use crate::names::{self, Take};
-use crate::socket::{self, Answer, Decision, Owed, Place, Rang, Reading, Written, failed};
+use crate::socket::seqpacket::{self, Filler, Mode, Restart, SocketLevel};
+use crate::socket::{
+    self, Answer, Decision, Owed, Place, Rang, Reading, Written, done, failed, refuse, replied,
+};
 
 pub(crate) mod datagram;
 
@@ -108,51 +111,12 @@ struct Sending<'a, S> {
     state: &'a S,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum State {
-    Unconnected,
-    Connecting { peer: Peer, reply: Pending },
-    Refused { filler: Filler },
-    Established { peer: Peer, filler: Filler },
-    Connected { peer: Peer },
-    Listening { backlog: Backlog },
-}
+type State = seqpacket::State<Peer>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Peer {
     destination: station::Id,
     via: Path,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pending {
-    Reply,
-    Fill,
-    Filled { count: u32 },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Filler {
-    Awaited,
-    Discarded,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Blocking,
-    Nonblocking,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum Restart {
-    Answered(Decision<Seqpacket>),
-    Place,
-}
-
-impl Mode {
-    fn new(nonblocking: bool) -> Self {
-        if nonblocking { Self::Nonblocking } else { Self::Blocking }
-    }
 }
 
 impl Port {
@@ -255,70 +219,17 @@ impl socket::State for Seqpacket {
 
     fn connected(&mut self) -> Owed {
         let Link::Bound { state, .. } = &mut self.block.link else { return Owed::Nothing };
-        match std::mem::replace(state, State::Unconnected) {
-            State::Connecting { peer, reply: Pending::Reply } => {
-                *state = State::Connected { peer };
-                Owed::Reply(done(Vec::new()))
-            }
-            State::Connecting { peer, reply: Pending::Fill } => {
-                *state = State::Established { peer, filler: Filler::Awaited };
-                Owed::Nothing
-            }
-            State::Connecting { peer, reply: Pending::Filled { count } } => {
-                *state = State::Established { peer, filler: Filler::Discarded };
-                Owed::Discard { count }
-            }
-            unchanged @ (State::Unconnected
-            | State::Refused { .. }
-            | State::Established { .. }
-            | State::Connected { .. }
-            | State::Listening { .. }) => {
-                *state = unchanged;
-                Owed::Nothing
-            }
-        }
+        state.connected()
     }
 
     fn failed(&mut self, errno: Errno) -> Owed {
         let Link::Bound { state, .. } = &mut self.block.link else { return Owed::Nothing };
-        match std::mem::replace(state, State::Unconnected) {
-            State::Connecting { reply: Pending::Reply, .. } => {
-                self.error = None;
-                Owed::Reply(failed(errno))
-            }
-            State::Connecting { reply: Pending::Fill, .. } => {
-                *state = State::Refused { filler: Filler::Awaited };
-                self.error = Some(errno);
-                Owed::Nothing
-            }
-            State::Connecting { reply: Pending::Filled { count }, .. } => {
-                *state = State::Refused { filler: Filler::Discarded };
-                self.error = Some(errno);
-                Owed::Discard { count }
-            }
-            unchanged @ (State::Unconnected
-            | State::Refused { .. }
-            | State::Established { .. }
-            | State::Connected { .. }
-            | State::Listening { .. }) => {
-                *state = unchanged;
-                Owed::Nothing
-            }
-        }
+        state.failed(errno, &mut self.error)
     }
 
     fn reading(&self) -> Reading {
         let Link::Bound { state, .. } = &self.block.link else { return Reading::Nothing };
-        match state {
-            State::Connected { .. } | State::Established { filler: Filler::Discarded, .. } => {
-                Reading::Packets
-            }
-            State::Unconnected
-            | State::Connecting { .. }
-            | State::Refused { .. }
-            | State::Established { filler: Filler::Awaited, .. }
-            | State::Listening { .. } => Reading::Nothing,
-        }
+        state.reading()
     }
 
     fn written(&self, packet: Bytes) -> Written {
@@ -384,7 +295,7 @@ impl Seqpacket {
         };
         let ControlBlock { port, link, options, .. } = &mut self.block;
         let Link::Bound { address, state } = link else { return refuse(Errno::INVAL) };
-        if let Restart::Answered(decision) = restart(state) {
+        if let Restart::Answered(decision) = state.restart(Errno::INPROGRESS) {
             return decision;
         }
         let place = match place(given, *address, port, self.pid, options) {
@@ -392,37 +303,12 @@ impl Seqpacket {
             Err(errno) => return refuse(errno),
         };
         let peer = Peer { destination: place.dial.destination, via: place.dial.via.clone() };
-        match mode {
-            Mode::Blocking => {
-                *state = State::Connecting { peer, reply: Pending::Reply };
-                Decision::Place(place)
-            }
-            Mode::Nonblocking => {
-                *state = State::Connecting { peer, reply: Pending::Fill };
-                Decision::ReplyAndPlace { reply: Reply::Fill, place }
-            }
-        }
+        state.connecting(peer, place, mode)
     }
 
     fn filled(&mut self, count: u32) -> Decision<Self> {
         let Link::Bound { state, .. } = &mut self.block.link else { return refuse(Errno::INVAL) };
-        match state {
-            State::Connecting { reply: reply @ Pending::Fill, .. } => {
-                *reply = Pending::Filled { count };
-                refuse(Errno::INPROGRESS)
-            }
-            State::Refused { filler: filler @ Filler::Awaited }
-            | State::Established { filler: filler @ Filler::Awaited, .. } => {
-                *filler = Filler::Discarded;
-                Decision::ReplyAndDiscard { reply: failed(Errno::INPROGRESS), count }
-            }
-            State::Unconnected
-            | State::Connecting { .. }
-            | State::Refused { .. }
-            | State::Established { .. }
-            | State::Connected { .. }
-            | State::Listening { .. } => refuse(Errno::INVAL),
-        }
+        state.filled(count)
     }
 
     fn listen(&mut self, backlog: Backlog) -> Decision<Self> {
@@ -444,8 +330,8 @@ impl Seqpacket {
 
     fn backlog(&self) -> Option<Backlog> {
         match &self.block.link {
-            Link::Bound { state: State::Listening { backlog }, .. } => Some(*backlog),
-            Link::Unbound | Link::Bound { .. } => None,
+            Link::Bound { state, .. } => state.backlog(),
+            Link::Unbound => None,
         }
     }
 
@@ -487,11 +373,8 @@ impl Seqpacket {
 
     fn peer(&self) -> Option<&Peer> {
         match &self.block.link {
-            Link::Bound {
-                state: State::Established { peer, .. } | State::Connected { peer },
-                ..
-            } => Some(peer),
-            Link::Unbound | Link::Bound { .. } => None,
+            Link::Bound { state, .. } => state.peer(),
+            Link::Unbound => None,
         }
     }
 
@@ -546,12 +429,18 @@ impl Seqpacket {
     }
 
     fn getsockopt(&mut self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
-        let identity = Identity {
-            kind: libc::SOCK_SEQPACKET,
-            protocol: u8::from(self.pid),
-            accepting: self.backlog().is_some(),
-        };
-        self.block.getsockopt(level, name, length, identity, &mut self.error)
+        match level {
+            SOL_AX25 => self.block.ax25_option(name, length),
+            libc::SOL_SOCKET => {
+                let level = SocketLevel {
+                    domain: libc::AF_AX25,
+                    protocol: i32::from(u8::from(self.pid)),
+                    acceptconn: self.backlog().is_some(),
+                };
+                seqpacket::socket_option(name, length, level, &mut self.error)
+            }
+            _ => Err(Errno::NOPROTOOPT),
+        }
     }
 }
 
@@ -740,24 +629,6 @@ fn sending_flags(flags: i32) -> Result<(), Errno> {
     Ok(())
 }
 
-fn restart(state: &mut State) -> Restart {
-    match state {
-        State::Connecting { .. } => Restart::Answered(refuse(Errno::INPROGRESS)),
-        State::Established { peer, .. } => {
-            *state = State::Connected { peer: peer.clone() };
-            Restart::Answered(Decision::Reply(done(Vec::new())))
-        }
-        State::Refused { .. } => {
-            *state = State::Unconnected;
-            Restart::Answered(refuse(Errno::CONNREFUSED))
-        }
-        State::Connected { .. } | State::Listening { .. } => {
-            Restart::Answered(refuse(Errno::ISCONN))
-        }
-        State::Unconnected => Restart::Place,
-    }
-}
-
 fn place(
     given: Given<'_>,
     from: station::Id,
@@ -793,21 +664,6 @@ fn found(given: &Sockaddr, interfaces: &Interfaces) -> Result<On, Errno> {
     };
     let interface = interfaces.by_address(Address::Ax25(named));
     interface.and_then(Port::of).map(On::Port).ok_or(Errno::ADDRNOTAVAIL)
-}
-
-fn done(data: Vec<u8>) -> Reply {
-    Reply::Done { result: 0, data }
-}
-
-fn refuse(errno: Errno) -> Decision<Seqpacket> {
-    Decision::Reply(failed(errno))
-}
-
-fn replied(result: Result<Vec<u8>, Errno>) -> Reply {
-    match result {
-        Ok(data) => done(data),
-        Err(errno) => failed(errno),
-    }
 }
 
 #[cfg(test)]

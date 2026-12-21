@@ -22,6 +22,7 @@ use crate::pair::Charge;
 pub(crate) mod ax25;
 mod handle;
 pub(crate) mod packet;
+mod seqpacket;
 mod table;
 
 pub(crate) use handle::{Accepted, Asking, Handle};
@@ -254,9 +255,17 @@ pub(crate) fn failed(errno: Errno) -> Reply {
     Reply::Failed { errno: errno.raw_os_error() }
 }
 
+pub(crate) fn done(data: Vec<u8>) -> Reply {
+    Reply::Done { result: 0, data }
+}
+
+pub(crate) fn refuse<S: State>(errno: Errno) -> Decision<S> {
+    Decision::Reply(failed(errno))
+}
+
 pub(crate) fn replied(result: Result<Vec<u8>, Errno>) -> Reply {
     match result {
-        Ok(data) => Reply::Done { result: 0, data },
+        Ok(data) => done(data),
         Err(errno) => failed(errno),
     }
 }
