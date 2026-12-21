@@ -16,7 +16,7 @@ use urf::wire::station::NeighborStatus;
 
 use crate::config::User;
 use crate::interfaces::Interfaces;
-use crate::linux::proc::{self, File, NeighborNumbers, NetromNeighbors, RoseNeighbors};
+use crate::linux::proc::{self, File, NeighborNumbers, NetromRouting, RoseRouting};
 use crate::linux::{self, errno_of};
 use crate::socket::Table;
 
@@ -25,19 +25,19 @@ const PROC_NET_DEV: &str = "/proc/net/dev";
 
 #[derive(Clone)]
 pub(crate) struct Files {
-    tables: mpsc::Sender<Tables>,
+    numbering: mpsc::Sender<NumberingRequest>,
     interfaces: Arc<Interfaces>,
     users: Arc<[User]>,
     sockets: Table,
     packetd: watch::Receiver<Option<packet::Handle>>,
 }
 
-enum Tables {
+enum NumberingRequest {
     NetromNodes {
         destinations: Vec<Destination>,
         written: oneshot::Sender<String>,
     },
-    NetromNeighbors {
+    NetromRouting {
         heard: Vec<NeighborStatus>,
         destinations: Vec<Destination>,
         written: oneshot::Sender<String>,
@@ -46,7 +46,7 @@ enum Tables {
         routes: Vec<Route>,
         written: oneshot::Sender<String>,
     },
-    RoseNeighbors {
+    RoseRouting {
         heard: Vec<NeighborStatus>,
         routes: Vec<Route>,
         written: oneshot::Sender<String>,
@@ -64,9 +64,9 @@ impl Files {
         sockets: Table,
         packetd: watch::Receiver<Option<packet::Handle>>,
     ) -> Self {
-        let (tables, asked) = mpsc::channel(QUEUE);
-        tokio::spawn(write(interfaces.clone(), asked));
-        Self { tables, interfaces, users, sockets, packetd }
+        let (numbering, asked) = mpsc::channel(QUEUE);
+        tokio::spawn(number_neighbors(interfaces.clone(), asked));
+        Self { numbering, interfaces, users, sockets, packetd }
     }
 
     pub(crate) async fn open(&self, path: &[u8]) -> Result<OwnedFd, Errno> {
@@ -78,7 +78,7 @@ impl Files {
             File::Rose(file) => self.rose(file).await,
             File::Sysctl(file) => Ok(file.text().into_bytes()),
         }?;
-        memory(file.name(), &text).map_err(|why| errno(&why))
+        memory_file(file.name(), &text).map_err(|why| errno(&why))
     }
 
     async fn ax25(&self, file: proc::Ax25) -> Result<Vec<u8>, Errno> {
@@ -128,7 +128,7 @@ impl Files {
         let destinations =
             self.packetd()?.routes().await.map_err(|why| errno_of(&why))?.destinations;
         let (written, text) = oneshot::channel();
-        self.ask(Tables::NetromNodes { destinations, written }, text).await
+        self.ask(NumberingRequest::NetromNodes { destinations, written }, text).await
     }
 
     async fn netrom_neighbors(&self) -> Result<String, Errno> {
@@ -136,7 +136,7 @@ impl Files {
         let heard = packetd.neighbors().await.map_err(|why| errno_of(&why))?;
         let destinations = packetd.routes().await.map_err(|why| errno_of(&why))?.destinations;
         let (written, text) = oneshot::channel();
-        self.ask(Tables::NetromNeighbors { heard, destinations, written }, text).await
+        self.ask(NumberingRequest::NetromRouting { heard, destinations, written }, text).await
     }
 
     async fn rose_sockets(&self) -> String {
@@ -145,8 +145,8 @@ impl Files {
             Err(_) => Vec::new(),
         };
         let (numbered, answer) = oneshot::channel();
-        let tables = Tables::RoseNumbers { routes, numbered };
-        let numbers = self.ask(tables, answer).await.unwrap_or_default();
+        let request = NumberingRequest::RoseNumbers { routes, numbered };
+        let numbers = self.ask(request, answer).await.unwrap_or_default();
         let lines = self.sockets.lines(Family::Rose, Arc::new(numbers)).await;
         proc::rose_sockets(&lines)
     }
@@ -154,7 +154,7 @@ impl Files {
     async fn rose_nodes(&self) -> Result<String, Errno> {
         let routes = self.packetd()?.routes().await.map_err(|why| errno_of(&why))?.rose;
         let (written, text) = oneshot::channel();
-        self.ask(Tables::RoseNodes { routes, written }, text).await
+        self.ask(NumberingRequest::RoseNodes { routes, written }, text).await
     }
 
     async fn rose_neighbors(&self) -> Result<String, Errno> {
@@ -162,38 +162,45 @@ impl Files {
         let heard = packetd.neighbors().await.map_err(|why| errno_of(&why))?;
         let routes = packetd.routes().await.map_err(|why| errno_of(&why))?.rose;
         let (written, text) = oneshot::channel();
-        self.ask(Tables::RoseNeighbors { heard, routes, written }, text).await
+        self.ask(NumberingRequest::RoseRouting { heard, routes, written }, text).await
     }
 
     fn packetd(&self) -> Result<packet::Handle, Errno> {
         self.packetd.borrow().clone().ok_or(Errno::NETDOWN)
     }
 
-    async fn ask<T>(&self, tables: Tables, answer: oneshot::Receiver<T>) -> Result<T, Errno> {
-        self.tables.send(tables).await.map_err(|_| Errno::NETDOWN)?;
+    async fn ask<T>(
+        &self,
+        request: NumberingRequest,
+        answer: oneshot::Receiver<T>,
+    ) -> Result<T, Errno> {
+        self.numbering.send(request).await.map_err(|_| Errno::NETDOWN)?;
         answer.await.map_err(|_| Errno::NETDOWN)
     }
 }
 
-async fn write(interfaces: Arc<Interfaces>, mut asked: mpsc::Receiver<Tables>) {
-    let mut netrom = NetromNeighbors::default();
-    let mut rose = RoseNeighbors::default();
+async fn number_neighbors(
+    interfaces: Arc<Interfaces>,
+    mut asked: mpsc::Receiver<NumberingRequest>,
+) {
+    let mut netrom = NetromRouting::default();
+    let mut rose = RoseRouting::default();
     let device = |port: &_| device(&interfaces, port);
-    while let Some(tables) = asked.recv().await {
-        match tables {
-            Tables::NetromNodes { destinations, written } => {
+    while let Some(request) = asked.recv().await {
+        match request {
+            NumberingRequest::NetromNodes { destinations, written } => {
                 let _ = written.send(netrom.nodes(&destinations));
             }
-            Tables::NetromNeighbors { heard, destinations, written } => {
+            NumberingRequest::NetromRouting { heard, destinations, written } => {
                 let _ = written.send(netrom.neighbors(&heard, &destinations, device));
             }
-            Tables::RoseNodes { routes, written } => {
+            NumberingRequest::RoseNodes { routes, written } => {
                 let _ = written.send(rose.nodes(&routes));
             }
-            Tables::RoseNeighbors { heard, routes, written } => {
+            NumberingRequest::RoseRouting { heard, routes, written } => {
                 let _ = written.send(rose.neighbors(&heard, &routes, device));
             }
-            Tables::RoseNumbers { routes, numbered } => {
+            NumberingRequest::RoseNumbers { routes, numbered } => {
                 let _ = numbered.send(rose.numbers(&routes));
             }
         }
@@ -204,7 +211,7 @@ fn device<'a>(interfaces: &'a Interfaces, port: &port::Name) -> Option<&'a str> 
     interfaces.by_port(port).map(|interface| interface.name.as_str())
 }
 
-fn memory(name: &str, text: &[u8]) -> io::Result<OwnedFd> {
+fn memory_file(name: &str, text: &[u8]) -> io::Result<OwnedFd> {
     let mut file = std::fs::File::from(rustix::fs::memfd_create(name, MemfdFlags::CLOEXEC)?);
     file.write_all(text)?;
     file.rewind()?;

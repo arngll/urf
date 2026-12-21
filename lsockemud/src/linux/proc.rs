@@ -140,10 +140,10 @@ pub(crate) struct RoseSocket<'a> {
 pub(crate) struct NeighborNumbers(HashMap<(port::Name, station::Id), usize>);
 
 #[derive(Debug, Default)]
-pub(crate) struct NetromNeighbors(NeighborNumbers);
+pub(crate) struct NetromRouting(NeighborNumbers);
 
 #[derive(Debug, Default)]
-pub(crate) struct RoseNeighbors(NeighborNumbers);
+pub(crate) struct RoseRouting(NeighborNumbers);
 
 struct Node<'a> {
     station: station::Id,
@@ -244,15 +244,15 @@ impl Ax25Socket<'_> {
     pub(crate) fn line(&self) -> String {
         let Info { n2, t1, t2, t3, idle, data_link, snd_q, paclen, window } = self.info;
         let device = self.device.unwrap_or(NO_DEVICE);
-        let source = call(self.source);
+        let source = callsign_with_ssid(self.source);
         let digipeating = starred(self.iamdigi == Iamdigi::On);
         let mut text = format!("{:016x} {device} {source}{digipeating} ", self.magic);
         match self.destination {
-            Some(destination) => text.push_str(&call(destination)),
+            Some(destination) => text.push_str(&callsign_with_ssid(destination)),
             None => text.push_str(NO_DESTINATION),
         }
         for (at, hop) in self.via.iter().enumerate() {
-            let _ = write!(text, ",{}{}", call(*hop), starred(at < self.repeated));
+            let _ = write!(text, ",{}{}", callsign_with_ssid(*hop), starred(at < self.repeated));
         }
         let state = data_link as u8;
         let rtt = self.round_trip;
@@ -269,9 +269,10 @@ impl Ax25Socket<'_> {
 impl NetromSocket<'_> {
     pub(crate) fn line(&self) -> String {
         let Self { t1, t2, t4, idle, n2, window, snd_q, .. } = *self;
-        let user = call(self.user);
-        let destination = self.destination.map_or_else(|| NO_DESTINATION.to_owned(), call);
-        let source = call(self.source);
+        let user = callsign_with_ssid(self.user);
+        let destination =
+            self.destination.map_or_else(|| NO_DESTINATION.to_owned(), callsign_with_ssid);
+        let source = callsign_with_ssid(self.source);
         let device = self.device.unwrap_or(NO_DEVICE);
         let state = self.state as u8;
         let none = UNREPORTED;
@@ -290,12 +291,13 @@ impl RoseSocket<'_> {
         let (destination, destination_call) = match self.destination {
             Some(peer) => (
                 peer.address().to_string(),
-                peer.called().map_or_else(|| NO_DESTINATION.to_owned(), call),
+                peer.called().map_or_else(|| NO_DESTINATION.to_owned(), callsign_with_ssid),
             ),
             None => (NO_DESTINATION.to_owned(), NO_DESTINATION.to_owned()),
         };
         let source = self.source.address().to_string();
-        let source_call = self.source.called().map_or_else(|| NULL_CALLSIGN.to_owned(), call);
+        let source_call =
+            self.source.called().map_or_else(|| NULL_CALLSIGN.to_owned(), callsign_with_ssid);
         let device = self.device.unwrap_or(NO_DEVICE);
         let lci = self.lci & LCI;
         let neighbor = self.neighbor;
@@ -329,9 +331,9 @@ pub(crate) fn ax25_routes<'a>(
     for status in heard {
         let neighbor = &status.neighbor;
         let device = device(&neighbor.port).unwrap_or(NO_DEVICE);
-        let _ = write!(text, "{:<9} {device:<4}{NO_IP_MODE}", call(neighbor.address));
+        let _ = write!(text, "{:<9} {device:<4}{NO_IP_MODE}", callsign_with_ssid(neighbor.address));
         for hop in neighbor.via.iter() {
-            let _ = write!(text, " {}", call(*hop));
+            let _ = write!(text, " {}", callsign_with_ssid(*hop));
         }
         text.push('\n');
     }
@@ -341,7 +343,7 @@ pub(crate) fn ax25_routes<'a>(
 pub(crate) fn ax25_calls(users: &[User]) -> String {
     let mut text = format!("Policy: {DEFAULT_POLICY}\n");
     for user in users {
-        let _ = writeln!(text, "{:>6} {}", user.uid.as_raw(), call(user.id));
+        let _ = writeln!(text, "{:>6} {}", user.uid.as_raw(), callsign_with_ssid(user.id));
     }
     text
 }
@@ -357,7 +359,7 @@ impl NeighborNumbers {
     }
 }
 
-impl NetromNeighbors {
+impl NetromRouting {
     pub(crate) fn nodes(&mut self, destinations: &[Destination]) -> String {
         let mut text = NODES.to_owned();
         for node in nodes(destinations) {
@@ -401,10 +403,10 @@ impl NetromNeighbors {
         let _ = write!(
             text,
             "{number:05} {:<9} {device:<4}  {quality:>3}    {locked}   {count:>3}    {NEVER_FAILED:>3}",
-            call(neighbor.address)
+            callsign_with_ssid(neighbor.address)
         );
         for hop in neighbor.via.iter() {
-            let _ = write!(text, " {}", call(*hop));
+            let _ = write!(text, " {}", callsign_with_ssid(*hop));
         }
         text.push('\n');
     }
@@ -413,7 +415,8 @@ impl NetromNeighbors {
         let alias = node.routes.first().and_then(|best| best.aliases.first());
         let alias = alias.map_or(NO_ALIAS, Alias::as_str);
         let count = node.routes.len();
-        let _ = write!(text, "{:<9} {alias:<7}  {IN_USE} {count}", call(node.station));
+        let _ =
+            write!(text, "{:<9} {alias:<7}  {IN_USE} {count}", callsign_with_ssid(node.station));
         for route in &node.routes {
             let number = self.0.number(&route.port, route.neighbor);
             let quality = route.quality.get();
@@ -431,9 +434,9 @@ impl RoseNode<'_> {
     }
 }
 
-impl RoseNeighbors {
+impl RoseRouting {
     pub(crate) fn nodes(&mut self, routes: &[Route]) -> String {
-        self.numbered(routes);
+        self.number_routes(routes);
         let mut text = ROSE_NODES.to_owned();
         for node in rose_nodes(routes) {
             let count = node.routes.len();
@@ -452,17 +455,17 @@ impl RoseNeighbors {
         routes: &[Route],
         device: impl Fn(&port::Name) -> Option<&'a str>,
     ) -> String {
-        self.numbered(routes);
+        self.number_routes(routes);
         let nodes = rose_nodes(routes);
         let mut listed: Vec<&Route> = Vec::new();
         let mut text = ROSE_NEIGHBORS.to_owned();
         for route in routes {
-            if listed.iter().any(|named| through(named, route)) {
+            if listed.iter().any(|named| same_neighbor(named, route)) {
                 continue;
             }
             listed.push(route);
             let in_nodes = nodes.iter().flat_map(|node| &node.routes);
-            let count = in_nodes.filter(|named| through(named, route)).count();
+            let count = in_nodes.filter(|named| same_neighbor(named, route)).count();
             let neighbor = heard
                 .iter()
                 .map(|status| &status.neighbor)
@@ -474,11 +477,11 @@ impl RoseNeighbors {
     }
 
     pub(crate) fn numbers(&mut self, routes: &[Route]) -> NeighborNumbers {
-        self.numbered(routes);
+        self.number_routes(routes);
         self.0.clone()
     }
 
-    fn numbered(&mut self, routes: &[Route]) {
+    fn number_routes(&mut self, routes: &[Route]) {
         for route in routes {
             self.0.number(&route.port, route.neighbor);
         }
@@ -497,10 +500,10 @@ impl RoseNeighbors {
             text,
             "{number:05} {:<9} {device:<4}   {count:>3} {UNREPORTED:>3}  {DTE:>3}     \
              {NOT_RESTARTED:>3} {UNREPORTED:>3} {UNREPORTED:>3}",
-            call(route.neighbor)
+            callsign_with_ssid(route.neighbor)
         );
         for hop in heard.iter().flat_map(|neighbor| neighbor.via.iter()) {
-            let _ = write!(text, " {}", call(*hop));
+            let _ = write!(text, " {}", callsign_with_ssid(*hop));
         }
         text.push('\n');
     }
@@ -538,7 +541,7 @@ fn rose_nodes(routes: &[Route]) -> Vec<RoseNode<'_>> {
     nodes
 }
 
-fn through(one: &Route, other: &Route) -> bool {
+fn same_neighbor(one: &Route, other: &Route) -> bool {
     one.port == other.port && one.neighbor == other.neighbor
 }
 
@@ -546,7 +549,7 @@ fn starred(marked: bool) -> &'static str {
     if marked { "*" } else { "" }
 }
 
-fn call(id: station::Id) -> String {
+fn callsign_with_ssid(id: station::Id) -> String {
     format!("{}-{}", id.callsign(), u8::from(id.ssid()))
 }
 
