@@ -164,7 +164,7 @@ unsafe fn connect_ours(
 }
 
 fn connect_nonblocking(fd: c_int, address: Vec<u8>) -> Result<c_int, Errno> {
-    match service::call(fd, Call::Connect { nonblocking: true, address })? {
+    match service::call_restarting(fd, Call::Connect { nonblocking: true, address })? {
         Reply::Fill => {
             let count = fill(fd)?;
             result(&service::call_restarting(fd, Call::Filled { count })?)
