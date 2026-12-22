@@ -1,124 +1,108 @@
-# Unified Transmit Window
+# Transmit Window
 
 ## Problem
 
-The transmit side has two separate structures where the receive side
-has one:
+On the receive side of an AX.25 link, one type, `ReceiveWindow`, owns
+the ring buffer, the sequence numbers that bound it, resequencing and
+gap detection.
 
-| Receive | Transmit (current) |
-|---------|--------------------|
-| `ReceiveWindow` — ring buffer, holds data, tracks low/high | `pending_iframes` — VecDeque, holds data for retransmit |
-| (same) — resequencing, gap detection, take_rx_data | `TransmitWindow` — Vec, output queue with S-frame suppression |
-
-This asymmetry means:
-- Connected has three buffer fields instead of two
-- Send window logic (vs, va, pending count, retransmission) is spread
-  across Connected methods instead of encapsulated
-- `apply_negotiated_params` must remember to reset both structures
-- VecDeque doesn't give O(1) random access for SREJ retransmission
+The transmit side has more to keep.  The payload of every unacknowledged
+I-frame has to be held for retransmission, together with V(A), V(S) and
+the window size.  Frames that are ready to send also wait in an output
+queue, where a newer S-frame can make an older one unnecessary.  If
+these were separate fields of the connected state, the send-window logic
+would be spread across that state's methods, and anything that changes
+the negotiated parameters would have to remember to reset each of them.
 
 ## Decision
 
-Unify `pending_iframes` and `TransmitWindow` into a single
-`TransmitWindow` that mirrors `ReceiveWindow`:
+`TransmitWindow` owns all of it and mirrors `ReceiveWindow`:
 
 | ReceiveWindow | TransmitWindow |
 |---------------|----------------|
-| `pending: Box<[Option<Bytes>]>` ring buffer | `unacked: Unacknowledged<Modulus, (Pid, Bytes)>` |
-| `low: Seq` (V(R) — next expected) | `unacked.va()` (V(A) — oldest unacked) |
-| `high: Seq` (highest received + 1) | `unacked.vs()` (V(S) — next to assign) |
-| `capacity: u8` (window size) | `unacked.at_once()` (window size) |
-| `insert(ns, data)` — store at slot | `send(ctx, data)` — store at high, advance, queue I-frame |
-| `take_rx_data()` — drain from low | `take_frames()` — drain output queue |
-| — | `acknowledge_up_to(nr)` — clear low..nr |
-| — | `retransmit_from(ctx, nr)` — re-queue pending[nr..high] (REJ) |
-| — | `retransmit_one(ctx, nr)` — re-queue pending[nr] (SREJ) |
-| — | `push(frame)` — S/U frames with suppression |
-| — | `outbox: Vec<Frame>` — output queue (no receive analogue) |
+| `buf: Box<[Option<T>]>`, a ring buffer | `unacked: Unacknowledged<Modulus, (Pid, Bytes)>` |
+| `vr: Seq` (V(R), next expected) | `unacked.va()` (V(A), oldest unacknowledged) |
+| `high: Seq` (highest received + 1) | `unacked.vs()` (V(S), next to assign) |
+| `capacity()` (window size) | `unacked.at_once()` (window size) |
+| `insert(ns, item)`: store at its slot | `send(..., data)`: store at V(S), advance, queue the I-frame |
+| `take_next()`: take the next frame in sequence | `take_frames()`: drain the output queue |
+| — | `acknowledge_up_to(nr)`: drop the pieces before `nr` |
+| — | `retransmit_from(..., nr)`: queue the pieces from `nr` up to V(S) again (REJ) |
+| — | `retransmit_one(..., ns)`: queue piece `ns` again (SREJ) |
+| — | `push(frame)`: queue an S- or U-frame, with suppression |
+| — | `outbox: Vec<Frame>`: the output queue |
 
-The `outbox` sub-field has no receive analogue because the receive
-side delivers data to the session one frame at a time (take_rx_data),
-while the transmit side batches frames with suppression before
-draining to the wire.
+The outbox has no counterpart on the receive side.  The receive side
+delivers data to the session one frame at a time, while the transmit
+side collects frames and applies suppression to them before they are
+drained to the air.
 
 ## The Unacknowledged Pieces
 
-The pieces between V(A) and V(S) are a `seq::Unacknowledged<Modulus,
-(Pid, Bytes)>`, the store NET/ROM's circuit and ROSE's call already
-keep theirs in (ukza-ctw.4.1).  It holds the pieces oldest first in a
-deque and the two numbers beside them; a piece's N(S) is V(A) plus
-its place, so there is no ring, no head and no slot arithmetic to
-keep right.  The ring this replaced could only ever have been full
-from `low` to `high` with no holes, since acknowledgment advances
-`low` alone, which is exactly the deque.
+The pieces between V(A) and V(S) are kept in a
+`seq::Unacknowledged<Modulus, (Pid, Bytes)>`, the type that NET/ROM's
+circuits and ROSE's calls also use
+([sequence-windows](sequence-windows.md)).  It is a deque with the
+oldest piece first, and V(A) and V(S) beside it.  The N(S) of a piece is
+V(A) plus the piece's position in the deque.  A deque is enough because
+an acknowledgment only ever removes pieces from the V(A) end, so there
+are never holes between V(A) and V(S), and there is no slot arithmetic
+to get wrong.
 
-- `send` — `Unacknowledged::send`: the piece goes on the back with
-  V(S), which advances; a full window hands the data back
-- `acknowledge_up_to` — `Unacknowledged::acknowledge`: the pieces
-  before N(R) go, V(A) is N(R)
-- `retransmit_one` — the piece whose number is N(S), by `held()`
-- `retransmit_from` — the pieces from N(R) on, by `held()` (REJ)
-- `turn` — a DAMA master's turn: the outbox's answers, then every
-  piece from V(A) in N(S) order in place of any copy queued
+- `send` calls `Unacknowledged::send`: the piece is added at the back
+  with number V(S), which then advances.  If the window is full the data
+  is returned to the caller.
+- `acknowledge_up_to` calls `Unacknowledged::acknowledge`: the pieces
+  before N(R) are dropped and V(A) becomes N(R).
+- `retransmit_one` finds the piece whose number is N(S), using `held()`.
+- `retransmit_from` takes the pieces from N(R) on, also from `held()`
+  (REJ).
+- `turn` is what a link sends when a DAMA master polls it: the answers
+  that are in the outbox, then every piece from V(A) in N(S) order, in
+  place of any copies that were already queued.
 
-## Fields That Move from Connected to TransmitWindow
+## Suppression Rules
 
-| Field | Currently | After |
-|-------|-----------|-------|
-| `vs` | `Connected.vs` | `TransmitWindow.unacked.vs()` |
-| `va` | `Connected.va` | `TransmitWindow.unacked.va()` |
-| `pending_iframes` | `Connected.pending_iframes` | `TransmitWindow.unacked`, an `Unacknowledged` |
-| `tx_window` | `Connected.tx_window` | Subsumed — `TransmitWindow` IS this |
+`push()` applies these rules to the outbox:
 
-Connected retains: `vr`, `flow`, `ack_pending`, `rejected`,
-`retry_count`, `xid_pending`, `reject_mode`, `rx` (the receive window).
-
-Connected accessor methods:
-- `vs()` → `self.tx_window.high()`
-- `va()` → `self.tx_window.low()`
-- `modulus()` → derive from `self.vr.modulus()` (vr stays on Connected)
-
-## Suppression Rules (unchanged)
-
-Applied by the `outbox` portion of TransmitWindow when `push()` is
-called:
-
-1. I-frame supersedes any queued RR.  Each RR was V(R) when it was
-   pushed, V(R) only advances while the outbox holds anything, and an
-   I-frame is built at the current V(R), so no queued RR acknowledges
-   more.  The two N(R)s are not compared: under a DAMA hold an RR can
-   lag by more than half the modulus, which the half-modulus rule
-   reads as ahead (ukza-831.96)
-2. REJ supersedes any queued RR
-3. Later RR supersedes earlier RR
-4. SREJ does not suppress RR (selective retransmit coexists with acks)
-5. RNR is never suppressed.  The link sends one per busy episode,
-   through T2 or as the answer to a poll, not one per frame refused
-   (ukza-831.96.82)
-6. An RR with F set answers a poll and is never suppressed: a later
-   RR, a REJ or an I-frame acknowledges as much but answers nothing,
-   and under a DAMA master the outbox is held across events
-   (ukza-831.96.40).  Nor is an RR command with P set, our own
-   enquiry: suppressed, it would leave the link waiting another T1 in
-   recovery and cost one of its N2 tries (ukza-831.96.80)
+1. An I-frame supersedes any queued RR.  Each RR carried V(R) as it was
+   when the RR was pushed, V(R) only advances while the outbox holds
+   anything, and an I-frame is built with the current V(R), so no queued
+   RR can acknowledge more than the I-frame does.  The two N(R)s are not
+   compared, because while a DAMA master holds the link an RR can lag by
+   more than half the modulus, and a comparison based on half the
+   modulus would then take it to be ahead.
+2. A REJ supersedes any queued RR.
+3. A later RR supersedes an earlier RR.
+4. An SREJ does not suppress an RR (selective retransmission coexists
+   with acknowledgments).
+5. An RNR is never suppressed.  The link sends one RNR per busy episode,
+   through T2 or as the answer to a poll, rather than one for each frame
+   it refuses.
+6. An RR with F set answers a poll and is never suppressed.  A later RR,
+   a REJ or an I-frame acknowledges just as much but does not answer the
+   poll, and under a DAMA master the outbox is held across events, so
+   there is time for one to be queued.  An RR command with P set, which
+   is our own enquiry, is not suppressed either: without it the link
+   would wait another T1 in recovery and use up one of its N2 tries.
 
 ## API
 
 ```rust
 impl TransmitWindow {
-    fn new(capacity: u8, modulus: Modulus) -> Self;
+    fn new(at_once: NonZeroU8, modulus: Modulus) -> Self;
 
     // Send side (mirrors ReceiveWindow insert/take)
-    fn send(&mut self, ctx: &LinkContext, data: Bytes) -> Result<(), Bytes>;
+    fn send(&mut self, local, remote, vr, pid, data: Bytes) -> Result<(), Bytes>;
     fn acknowledge_up_to(&mut self, nr: Seq);
-    fn retransmit_from(&mut self, ctx: &LinkContext, nr: Seq);
-    fn retransmit_one(&mut self, ctx: &LinkContext, ns: Seq);
+    fn retransmit_from(&mut self, local, remote, vr, nr: Seq);
+    fn retransmit_one(&mut self, local, remote, vr, ns: Seq);
 
     // Output queue (S/U frames + drained I-frames)
     fn push(&mut self, frame: Frame);  // sole public entry, internal dispatch
     fn take_frames(&mut self) -> Vec<Frame>;  // Link::handle drains into Effects
 
-    // A DAMA master's turn (ukza-aqi.23)
+    // A DAMA master's turn
     fn turn(&mut self, local, remote, vr) -> (Vec<Frame>, usize);
 
     // Accessors
@@ -127,12 +111,10 @@ impl TransmitWindow {
     fn is_full(&self) -> bool;  // k outstanding, or the lifetime guard's bound
     fn outstanding(&self) -> u8;  // distance(high, low)
     fn hold_at_most(&mut self, at_once: NonZeroU8);  // k changes in place
-    fn capacity(&self) -> usize;
-    fn pending_ns(&self, index: usize) -> Seq;
-    fn pending_data(&self, index: usize) -> Option<&Bytes>;
+    fn at_once(&self) -> NonZeroU8;
 
-    // Frame lifetime guard (ukza-ekp): on a port whose medium may hold
-    // copies, acknowledgments counted in two epochs of a lifetime
+    // Frame lifetime guard: on a port whose medium may hold copies,
+    // acknowledgments counted in two epochs of a lifetime
     fn guard_lifetime(&mut self, lifetime: Duration);
     fn start_lifetime(&mut self) -> Option<Duration>;       // a new frame: start the timer?
     fn turn_lifetime_epoch(&mut self) -> Option<Duration>;  // the timer: run on?
@@ -142,117 +124,96 @@ impl TransmitWindow {
 
 ## Correctness Criteria
 
-`ax25_tx_window.tla` checks, over V(A), V(S) and the queue as counts:
-- `SendWindowBounded`: `outstanding() <= capacity`
-- `AcknowledgmentQueued`: an acknowledgment owed stays queued, as an
-  RR, an I frame or a REJ, until the queue is sent; an SREJ with F
-  clear acknowledges nothing (4.3.2.4) and removes no RR, and the
-  configuration in which it does (`ax25_tx_window_srej.cfg`) fails.
-- `PollAnswered`: an RR with F set, once queued, goes out.  The rule
-  before ukza-831.96.40, a later RR or REJ removing any RR, fails it
-  (`ax25_tx_window_answer_suppressed.cfg`).
+`ax25_tx_window.tla` models V(A), V(S) and the number of frames of each
+type in the queue, and checks:
 
-That distinct sequence numbers name distinct held pieces is the
-deque's by construction: `Unacknowledged` numbers what it holds from
-V(A).  The model's ring, and the two invariants it had about the ring
-(`PendingMatchesOutstanding`, `NoSlotAliasing`), checked a structure
-the code no longer has and are gone (ukza-831.96.52).
+- `SendWindowBounded`: no more than k pieces are outstanding.
+- `AcknowledgmentQueued`: an acknowledgment that is owed stays queued,
+  as an RR, an I frame or a REJ, until the queue is sent.  An SREJ with
+  F clear acknowledges nothing (4.3.2.4), so it removes no RR.
+  `ax25_tx_window_srej.cfg`, a configuration in which it does, fails.
+- `PollAnswered`: an RR with F set, once queued, is sent.
+  `ax25_tx_window_answer_suppressed.cfg`, in which a later RR or REJ
+  removes any RR, fails.
 
-And over a channel that duplicates, reorders and holds copies up to a
-lifetime, `ax25_frame_lifetime.tla` checks `DeliveredInOrder` with the
-guard: the frames outstanding, the window and those acknowledged
-within a lifetime stay below the modulus, over a receiver that keeps
-frames ahead of V(R)
-([architecture](ax25-netrom-architecture.md), "Stale copies and the
-frame lifetime").
+The model does not check that distinct sequence numbers name distinct
+pieces, because `Unacknowledged` guarantees that by construction: it
+numbers what it holds from V(A).
 
-Plus the outbox invariants, in `ax25_outbox.tla`, which models the
-outbox as a sequence and so states what order and membership make
-possible: a DAMA turn, which sends a poll's answer before the data
-and every unacknowledged frame in N(S) order in place of any copy
-already queued, and the F bit that exempts that answer from
-suppression.
-- `AtMostOneRR`: at most one RR that answers no poll in the outbox
+`ax25_frame_lifetime.tla` models a channel that duplicates and reorders
+frames and holds copies of them for up to a lifetime, and a receiver
+that keeps frames ahead of V(R).  With the guard, the sum of the frames
+outstanding, the window and the frames acknowledged within a lifetime
+stays below the modulus, and the model checks that delivery is then in
+order (`DeliveredInOrder`).  See "Stale copies and the frame lifetime"
+in the [architecture](ax25-netrom-architecture.md).
+
+`ax25_outbox.tla` models the outbox as a sequence, so it can check
+properties that depend on order and on which frames are queued.  Two
+parts of the design need that.  A DAMA turn sends the answer to a poll
+before the data, and then every unacknowledged frame in N(S) order in
+place of any copy already queued.  The F bit exempts the answer from
+suppression.  The model's invariants are:
+
+- `AtMostOneRR`: there is at most one RR in the outbox that answers no
+  poll.
 - `NoStaleRR`: no RR in the outbox acknowledges less than a queued
-  I-frame does.  It replaced `NoSupersededRR`, which said the same
-  thing by position — and position stopped meaning push order when
-  a DAMA turn reordered the outbox in place (ukza-48x).
-- `TurnAnswersFirst`: no answer follows an I-frame in a turn
-- `TurnInOrder`: a turn's I-frames go in N(S) order from V(A)
-  (ukza-831.96.45)
-- `NothingToBusyPeer`: a turn sends no I-frame to a peer that said
-  RNR (ukza-831.96.46)
-- `AnswerSurvives`: a queued poll answer is sent, never suppressed
-  (ukza-831.96.40)
-- `HeldUntilPolled`: under a DAMA master nothing is sent outside a
-  turn (ukza-831.96.47)
+  I-frame does.  It compares N(R)s rather than positions, because a DAMA
+  turn reorders the outbox in place, after which position no longer
+  gives the order in which frames were pushed.
+- `TurnAnswersFirst`: in a turn, no answer follows an I-frame.
+- `TurnInOrder`: a turn's I-frames are sent in N(S) order from V(A).
+- `NothingToBusyPeer`: a turn sends no I-frame to a peer that has sent
+  RNR.
+- `AnswerSurvives`: a queued answer to a poll is sent, never suppressed.
+- `HeldUntilPolled`: under a DAMA master nothing is sent outside a turn.
 
-## Implementation Status: COMPLETE
-
-All steps implemented and verified:
-
-1. TLA+ models updated (ax25_tx_window, ax25_connected, ax25_combined)
-2. Property tests derived from models (17 unit + 2 proptest suites)
-3. TransmitWindow implemented as `Unacknowledged` + outbox (a ring buffer until ukza-ctw.4.1)
-4. Connected migrated: vs, va, pending_iframes removed
-5. Windows gathered into one `Windows`, which `Connected` holds
-   boxed (see below; they were briefly caller-owned instead)
-6. Connected is now pure protocol flags (~6 fields) and that box
-7. All 653 tests pass, 0 clippy
-
-### Where the Windows Live
+## Where the Windows Live
 
 ```rust
-pub struct Windows {
-    pub(crate) rx: ReceiveWindow,
+pub(crate) struct Windows {
+    pub(crate) rx: ReceiveWindow<Modulus, (Pid, Bytes)>,
     pub(crate) tx: TransmitWindow,
 }
 ```
 
-`Connected` holds `windows: Box<Windows>`, and `TimerRecovery` through
-its `inner: Connected`.  Those are the only two states either window
-can be non-empty in, which is what `is_up()` tests.  `handle` is
-`(state, event) -> (state, effects)`: nothing is borrowed from the
-caller, which is the sans-IO shape.
+`Connected` holds `windows: Box<Windows>`.  `TimerRecovery` and
+`Negotiating` reach it through their `inner: Connected`.  Those three
+are the states in which a link is up, and the only ones in which either
+window can hold anything.  `Connected`'s own `vs()` and `va()` delegate
+to the transmit window, and its `modulus()` comes from V(R) in the
+receive window.  `handle` takes a state and an event and returns a state
+and its effects.  It borrows no window from the caller, which keeps it
+sans-IO.
 
-They were briefly extracted into a caller-owned struct, threaded into
-every method as `w: &mut Windows`, for four stated reasons: that they
-survive typestate transitions, that replacing them is then
-compiler-checked, that `Connected` stays small enough for
-consume-and-produce, and that no mutation is hidden.  None of them
-held.  Typestate consumes and produces, so a window moves from the old
-state into the new one, and the transitions into `Connected` already
-handed it back by value.  Boxing settles the size argument outright:
-the state moves one word, and one allocation per link buys it.
+The alternative is for the caller to own the windows and pass `&mut
+Windows` to every method, so that `Connected` stays small and the
+windows survive a change of state.  Neither is a reason to do it.  A
+transition consumes the old state and produces the new one, so the
+windows simply move from one to the other, and boxing them means that a
+transition moves one word, at the cost of one allocation per link.  The
+alternative has real costs.  The caller has to keep windows for states
+that have none, and has to invent a throwaway pair even for a stateless
+answer such as `answer_disconnected`.  It could also call
+`Disconnected::handle` with a previous link's unacknowledged frames.
+With the windows inside `Connected`, the types rule that out.
 
-What the extraction cost was paid at the seams.  The link thread kept
-its own `Windows` beside the state, so every place that reached them
-already matched on the variant and passed the buffers redundantly
-alongside; `answer_disconnected` fabricated a throwaway `Windows` to
-satisfy a signature for a stateless answer; and `Disconnected::handle`
-could be called with a previous link's unacknowledged frames, which
-the types now forbid.
+`Effects.transmit` is a `Vec<Frame>`: the frames to put on the air, in
+order.  `Link::handle` drains the window into it.  While a DAMA slave is
+under a master, its frames wait in the outbox, so `transmit` is empty
+until a poll grants the link a turn and then contains the whole batch.
+An empty `transmit` can therefore mean either that the link is holding
+frames or that it has nothing to send, and `Link::holding` tells the two
+apart.
 
-One consequence outlived the extraction and has now gone with it.
-`Transmit::Ready` existed because the caller had to be told to drain
-something it owned; once `Connected` held the windows, it was the
-state telling the caller to drain the state.  `Effects.transmit` is
-`Vec<Frame>`: the frames to put on the air, in order, and
-`Link::handle` is where the window is drained into it.  A DAMA slave
-still holds across events — the outbox is the holding area and it is
-inside the state — so it returns an empty `transmit` while holding
-and the whole batch when a poll grants a turn.  `Link::holding` is
-what tells that apart from having nothing to send, which is the
-distinction `Transmit::Held` was added for (ukza-6tc.3, ukza-6tc).
-The session taking a frame is the one drain outside `Link::handle`:
-the RR that withdraws an RNR goes into the window, and
-`Link::take_rx_data` drains it by the same rule, holding it under a
-master for the turn (ukza-831.93).
+The window is drained outside `Link::handle` in one case, when the
+session takes a frame.  If that makes room in a full receive window, an
+RR that withdraws the RNR is put in the transmit window, and
+`Link::take_rx_data` drains it by the same rule: under a master, the RR
+is held for the turn.
 
-A frame composed in hand rather than through the window is the
-reverse case.  While the windows were caller-owned, the comments on
-`on_disc` and `on_disconnect_request` justifying it — that the state
-and its tx_window are dropped by the transition — were false.  Now
-that `Connected` holds the box, and `Disconnected` and
-`AwaitingRelease` have nowhere to take it, they are true again
-(ukza-5d1).
+`on_disc` and `on_disconnect_request` put their UA or DISC directly into
+the effects instead of going through the window.  Both leave `Connected`
+for a state that has no windows, `Disconnected` or `AwaitingRelease`, so
+the transmit window is dropped by the transition and anything queued in
+it would be lost.
