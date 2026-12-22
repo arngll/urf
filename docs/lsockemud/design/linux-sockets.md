@@ -351,7 +351,9 @@ until the call connects or fails, as the kernel's was, and `connect`
 returns `EINTR` for a handler installed without `SA_RESTART`, and for
 one installed with it what lsockemud answers the count of filler
 with.  librax25 restores the mask, which runs the
-handlers, only once it has that return value.  A pending signal with
+handlers, only once it has that return value and has closed the
+`signalfd`, so a handler finds no descriptor of librax25's open.  A
+pending signal with
 no handler, one ignored or left to its default action, is unblocked
 alone, so that the kernel discards it, stops the process or ends it,
 and librax25 blocks it again and goes on waiting.  `signalfd` is
@@ -1650,18 +1652,17 @@ family, and is the same code for each.
   the request and gone on placing the call, so the socket can still
   connect after that.
 * A handler that leaves by `longjmp` or `siglongjmp` while its signal
-  interrupts a blocking `connect` is not supported.  The handler runs
-  inside librax25's `connect`, with the signals that were not pending
-  still blocked, and a jump out of it passes over the rest of that
-  function.  The descriptor librax25 watches signals with and its
-  connection to lsockemud then stay open until the program exits, and
-  lsockemud goes on placing the call for a reply nobody reads.  A
-  `longjmp` also leaves those signals blocked, and the handler's own
-  with them, where after the kernel's `connect` it left only what the
-  handler ran with; `siglongjmp` to a `sigsetjmp` that saved the mask
-  restores the program's.  The kernel had finished its `connect` before
-  it ran the handler, so a jump lost nothing there.  None of libax25,
-  ax25-apps, ax25-tools and FPAC leaves a handler this way.
+  interrupts a blocking `connect` is not supported.  librax25 runs the
+  handler as the last thing its `connect` does: it has closed the
+  descriptor it watches signals with and both of its connections to
+  lsockemud, and it has restored the mask the program called `connect`
+  with, so a jump out of the handler leaves nothing open and leaves
+  blocked what a jump out of a handler after the kernel's `connect`
+  left.  lsockemud goes on placing the call, as the kernel did.  The
+  jump still passes over frames of librax25's own, and Rust allows that
+  only over a frame with nothing left to drop, which librax25 does not
+  promise of its frames.  None of libax25, ax25-apps, ax25-tools and
+  FPAC leaves a handler this way.
 * `AX25_T1`, `AX25_T2` and `AX25_T3`, `NETROM_T1`, `NETROM_T2` and
   `NETROM_T4`, and `ROSE_T1`, `ROSE_T2`, `ROSE_T3` and
   `ROSE_HOLDBACK`, take any number of seconds from 1, and

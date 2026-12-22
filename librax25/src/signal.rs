@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use std::{mem, ptr};
+use std::mem::{self, ManuallyDrop};
+use std::ptr;
 
 use libc::{c_int, pollfd, sigset_t};
 
@@ -10,7 +11,7 @@ use crate::kernel::{self, Descriptor};
 pub(crate) struct Blocked {
     program: sigset_t,
     deliverable: sigset_t,
-    pending: Descriptor,
+    pending: ManuallyDrop<Descriptor>,
 }
 
 pub(crate) enum Handler {
@@ -24,7 +25,7 @@ impl Blocked {
         let deliverable = every_but(&program);
         let pending = readable_while_pending(&deliverable)?;
         set_mask(&every())?;
-        Ok(Self { program, deliverable, pending })
+        Ok(Self { program, deliverable, pending: ManuallyDrop::new(pending) })
     }
 
     pub(crate) fn interrupted_before_readable(&self, fd: c_int) -> Result<Option<Handler>, Errno> {
@@ -39,6 +40,7 @@ impl Blocked {
 
 impl Drop for Blocked {
     fn drop(&mut self) {
+        unsafe { ManuallyDrop::drop(&mut self.pending) };
         let _ = set_mask(&self.program);
     }
 }
