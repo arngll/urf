@@ -12,8 +12,7 @@ fn what_the_program_writes_crosses_to_the_port_and_back() {
 
     let mut program =
         std::fs::OpenOptions::new().read(true).write(true).open(line.slave()).unwrap();
-    // FEND and a newline, which a line discipline would not pass as
-    // they are.
+    // FEND and a newline, which a line discipline would change.
     program.write_all(b"\xc0to the port\n\xc0").unwrap();
     let mut heard = [0u8; 14];
     far.read_exact(&mut heard).unwrap();

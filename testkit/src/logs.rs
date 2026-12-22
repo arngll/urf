@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: ISC
 
-//! Where a test's processes log, and paths under it.
+//! The directory where a test's processes write their logs, and paths
+//! under it.
 
 use std::path::{Path, PathBuf};
 
-/// Where a test's processes log: gone with the test, unless
-/// `PACKETD_TEST_LOGS` names a directory to keep the logs under, for
-/// reading a whole run after a failure the tail did not explain.
+/// The directory where a test's processes write their logs.
+///
+/// It is removed when the test ends, unless `PACKETD_TEST_LOGS` names a
+/// directory to keep the logs under.  Keeping them lets a person read a
+/// whole run after a failure that the tail of the log did not explain.
 pub struct LogDir {
     path: PathBuf,
     removed_with: Option<tempfile::TempDir>,
@@ -21,7 +24,7 @@ impl std::ops::Deref for LogDir {
 }
 
 impl LogDir {
-    /// Where it is.
+    /// The directory's path.
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -32,8 +35,8 @@ impl LogDir {
     }
 }
 
-/// The log directory for this test: kept if `PACKETD_TEST_LOGS` says so,
-/// gone with the test otherwise.
+/// Create the log directory for this test, which is kept if
+/// `PACKETD_TEST_LOGS` is set and removed with the test otherwise.
 pub fn log_dir() -> LogDir {
     if let Some(under) = std::env::var_os("PACKETD_TEST_LOGS") {
         let path = tempfile::Builder::new().prefix("packetd-").tempdir_in(under).unwrap().keep();
@@ -45,14 +48,14 @@ pub fn log_dir() -> LogDir {
     }
 }
 
-/// A unix socket path under `dir`, checked against what a socket
-/// address can hold.
+/// A unix socket path under `dir`, checked against the length that a
+/// socket address can hold.
 ///
 /// `sun_path` is 108 bytes.  A test that binds a socket in its log
-/// directory works from a temporary directory and stops working the
-/// moment `PACKETD_TEST_LOGS` names a deep one: the bind fails, the
-/// daemon never answers, and the test times out saying nothing about
-/// why.  Said here instead.
+/// directory works from a temporary directory, but fails if
+/// `PACKETD_TEST_LOGS` names a deeply nested one: the bind fails, the
+/// daemon never answers, and the test times out without saying why.  This
+/// function panics with the reason instead.
 pub fn socket_at(dir: &Path, name: &str) -> PathBuf {
     const SUN_PATH: usize = 108;
     let path = dir.join(name);

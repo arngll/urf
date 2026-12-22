@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: ISC
 
-//! JNOS2, as the live tests stand it up and drive it.
+//! Configures JNOS2 for the live tests, and gives the text its mailbox
+//! sends.
 
 use std::path::PathBuf;
 
 use crate::process::env_path;
 
-/// JNOS2's callsign, and so its NET/ROM node's.
+/// JNOS2's callsign, which its NET/ROM node also uses.
 pub const JNOS2: &str = "VE4JN";
 
-/// Where a built JNOS2 is.
+/// The path of the built JNOS2, from `JNOS2_BIN`.
 pub fn jnos2_bin() -> PathBuf {
     let bin = env_path("JNOS2_BIN");
     assert!(bin.is_file(), "JNOS2_BIN={} is no built jnos; run tools/interop.sh", bin.display());
@@ -17,11 +18,12 @@ pub fn jnos2_bin() -> PathBuf {
 }
 
 /// JNOS2's `autoexec.nos` for a TNC at each of `devices`, with its
-/// NET/ROM node up when `netrom` says.
+/// NET/ROM node started if `netrom` is true.
 ///
-/// A link is v2.0's as JNOS2 runs one, 256 octets and seven frames
-/// out.  Its `ax25 window` is what it receives before RNR, and the
-/// default of 2048 is what its XID would send as PI 6.
+/// Links are AX.25 v2.0 as JNOS2 runs it, with a paclen of 256 octets and
+/// up to seven outstanding frames.  JNOS2's `ax25 window` is how much it
+/// receives before it sends RNR, and the default of 2048 is what its XID
+/// would send as PI 6.
 pub fn autoexec(devices: &[String], netrom: bool) -> String {
     let ports: String = devices
         .iter()
@@ -46,14 +48,14 @@ pub fn autoexec(devices: &[String], netrom: bool) -> String {
     )
 }
 
-/// Who may do what at JNOS2's mailbox: anyone may use its gateway.
-/// An AX.25 caller's rights are read from `varaperm` rather than
-/// `ax25perm`, since its mailbox falls from the AX.25 case into the
-/// VARA one (mailbox.c), so both say the same.
+/// JNOS2's `ftpusers` file, which lets anyone use its mailbox's gateway.
+/// JNOS2 reads an AX.25 caller's rights from `varaperm` rather than
+/// `ax25perm`, because the AX.25 case in mailbox.c falls through into the
+/// VARA one, so both have the same value.
 pub const FTPUSERS: &str = "ax25perm * / 0x3f\nvaraperm * / 0x3f\nnrperm * / 0x3f\n";
 
-/// What JNOS2's mailbox says to a caller it has not met, down to its
-/// prompt.
+/// The text that JNOS2's mailbox sends to a caller it does not know, up
+/// to and including its prompt.
 pub fn mailbox_banner(area: &str) -> String {
     format!(
         "[JNOS-2.0q.1-B1FHIM$]\r\rYou have 0 messages.\r\r\u{7}Please type 'REGISTER' at the > prompt.\r{}",
@@ -61,7 +63,7 @@ pub fn mailbox_banner(area: &str) -> String {
     )
 }
 
-/// JNOS2's mailbox prompt, which an empty line draws again.
+/// JNOS2's mailbox prompt, which it sends again after an empty line.
 pub fn mailbox_prompt(area: &str) -> String {
     format!(
         "Area: {area} Current msg# 0.\r?,A,B,C,CONV,D,E,F,H,I,IH,IP,J,K,L,M,N,NR,O,P,PI,R,S,T,U,V,W,X,Z >\r"

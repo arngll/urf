@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: ISC
 
-//! A serial line to a TCP port, for a program that reaches its TNC
-//! only by a serial device.
+//! A serial line connected to a TCP port, for a program that can reach
+//! its TNC only through a serial device.
 //!
-//! JNOS2's own TCP/IP stack is the only one its network interfaces
-//! see, so on a host without a tun device the one way out of it is a
-//! serial port.  A pseudo-terminal is that port: the program opens its
-//! slave as it would a TNC's device, and what it writes is copied from
-//! the master to a TCP connection, and what the connection brings to
-//! the master, both ways, byte for byte.
+//! JNOS2's network interfaces use only its own TCP/IP stack, so on a host
+//! without a tun device its only way out is a serial port.  A
+//! pseudo-terminal stands in for that port.  The program opens the slave
+//! as it would a TNC's device, and bytes are copied unchanged in both
+//! directions between the master and a TCP connection.
 
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
@@ -19,21 +18,21 @@ use rustix::fs::{Mode, OFlags};
 use rustix::pty::OpenptFlags;
 use rustix::termios::OptionalActions;
 
-/// A pseudo-terminal whose master is joined to a TCP connection.
+/// A pseudo-terminal whose master is connected to a TCP connection.
 ///
-/// The slave is held open and raw from the start, so nothing written
-/// to it before the program opens it is echoed back or read as lines;
-/// the copying stops when the connection or the program goes.
+/// The slave is held open in raw mode from the start, so that nothing
+/// written to it before the program opens it is echoed back or read as
+/// lines.  The copying stops when the connection or the program closes.
 pub struct SerialLine {
     slave: PathBuf,
-    /// Held open, since a master whose slave nobody holds reads an
-    /// error rather than waiting for the program to open it.
+    /// Held open because reading a master whose slave nobody has open
+    /// returns an error instead of waiting for the program to open it.
     _held: OwnedFd,
 }
 
 impl SerialLine {
-    /// A line whose far end is the TCP listener on `port`, connected
-    /// to within `timeout`.
+    /// Connect a line to the TCP listener on `port`, retrying for up to
+    /// `timeout`.
     pub fn to_port(port: u16, timeout: Duration) -> Self {
         let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)
             .expect("open a pseudo-terminal");

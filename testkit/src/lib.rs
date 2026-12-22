@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-//! What the live tests share, across packetd and the stations built on
-//! it: a child process that dies with the test and keeps what it
-//! said, ports nothing else holds, a log directory that survives a
-//! failure when asked, a telnet client that shows the whole
-//! conversation, a serial line to a TCP port, and the packetd processes
-//! a station test stands up.
-//!
-//! A test spawns processes and asks them questions; what this crate
-//! holds is the asking, so each suite says only what it is testing.
+//! Shared support for the live tests of packetd and of the stations built
+//! on it: child processes that are killed when the test ends and whose
+//! output is kept, ports that no other test run is using, a log directory
+//! that can be kept after a failure, a telnet client that records the
+//! whole conversation, a serial line connected to a TCP port, and the
+//! packetd processes that a station test starts.
 
 pub mod axinetd;
 pub mod jnos2;

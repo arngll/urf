@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! The packetd processes a station test stands up: an ether, one or
+//! The packetd processes that a station test starts: an ether, one or
 //! more packetd, and `call`.
 
 use std::path::{Path, PathBuf};
@@ -9,19 +9,19 @@ use std::time::Duration;
 
 use crate::process::{ChildGuard, env_path, level, spawn_publishing, write_file};
 
-/// Where the built packetd binaries are.
+/// The directory that holds the built packetd binaries.
 pub struct Bins {
     dir: PathBuf,
 }
 
 impl Bins {
-    /// The directory `PACKETD_BIN` names, which must hold `packetd`, `ether`
-    /// and `call`.
+    /// The directory `PACKETD_BIN` names, which must hold `packetd`,
+    /// `ether`, `call` and `packetctl`.
     pub fn from_env() -> Self {
         Self::at(env_path("PACKETD_BIN"))
     }
 
-    /// The binaries in `dir`, which must hold all three.
+    /// The binaries in `dir`, which must hold all four.
     pub fn at(dir: PathBuf) -> Self {
         for binary in ["packetd", "ether", "call", "packetctl"] {
             assert!(
@@ -53,13 +53,13 @@ impl Bins {
         self.dir.join("packetctl")
     }
 
-    /// Another binary built beside them, `axinetd` say.
+    /// Another binary built beside them, such as `axinetd`.
     pub fn bin(&self, name: &str) -> PathBuf {
         self.dir.join(name)
     }
 
-    /// Run `call` with these arguments: whether it succeeded, and its
-    /// stdout and stderr.
+    /// Run `call` with these arguments, and return whether it succeeded,
+    /// its stdout and its stderr.
     pub fn place_call(&self, args: &[&str]) -> (bool, String, String) {
         let output = Command::new(self.call()).args(args).output().expect("run call");
         (
@@ -70,18 +70,18 @@ impl Bins {
     }
 }
 
-/// Where a gRPC service is: a packetd's session interface, or the modem
-/// a packetd is told to reach.
+/// The address of a gRPC service: a packetd's session interface, or the
+/// modem that a packetd connects to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Address {
-    /// At a TCP address.
+    /// A TCP address.
     Tcp(std::net::SocketAddr),
-    /// At a unix socket.
+    /// A unix socket.
     Unix(PathBuf),
 }
 
 impl Address {
-    /// At `port` on 127.0.0.1, where a test's `axinetd` serves its modem.
+    /// `port` on 127.0.0.1, where a test's `axinetd` serves its modem.
     pub fn loopback(port: u16) -> Self {
         Self::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
     }
@@ -94,8 +94,8 @@ impl Address {
         }
     }
 
-    /// The address as a station's configuration spells it, after
-    /// `address`.
+    /// The address as it is written after `address` in a station's
+    /// configuration.
     pub fn kdl(&self) -> String {
         match self {
             Self::Tcp(addr) => format!("url \"http://{addr}\""),
@@ -103,7 +103,7 @@ impl Address {
         }
     }
 
-    /// The address as a `--listen` argument names it.
+    /// The address as it is written in a `--listen` argument.
     pub fn listen(&self) -> String {
         match self {
             Self::Tcp(addr) => addr.to_string(),
@@ -112,27 +112,28 @@ impl Address {
     }
 }
 
-/// How long a process has to say what it bound.
+/// How long a process has to publish the addresses it bound.
 const TO_BIND: Duration = Duration::from_secs(20);
 
-/// An ether: a modem with no radio in it, on the channels given.
+/// An ether: a modem with no radio in it, serving the channels given.
 pub struct Ether {
     /// The process.
     pub child: ChildGuard,
-    /// Where a packetd reaches it.
+    /// The address where a packetd reaches it.
     pub at: Address,
 }
 
 impl Ether {
-    /// Start an ether listening on a port of its own, logging under
-    /// `dir` as `ether.log`; ready when it has published what it bound.
+    /// Start an ether on a TCP port that the kernel picks, logging to
+    /// `ether.log` under `dir`, and wait until it has published the
+    /// address it bound.
     pub fn start(bins: &Bins, dir: &Path, channels: &[&str]) -> Self {
         Self::start_with(bins, dir, "ether.log", channels, &[])
     }
 
-    /// [`start`](Self::start), logging to `log` under `dir`, with
-    /// `extra` arguments: loss, delay, jitter, as the ether takes
-    /// them.
+    /// Like [`start`](Self::start), but logs to `log` under `dir` and
+    /// passes `extra` arguments to the ether, such as loss, delay or
+    /// jitter.
     pub fn start_with(
         bins: &Bins,
         dir: &Path,
@@ -143,9 +144,9 @@ impl Ether {
         Self::start_at(bins, dir, log, "127.0.0.1:0", channels, extra)
     }
 
-    /// [`start_with`](Self::start_with), listening where `listen`
-    /// says: an address a station was already configured for, or a
-    /// socket path.
+    /// Like [`start_with`](Self::start_with), but listens at `listen`,
+    /// which is an address that a station was already configured for, or
+    /// a socket path.
     pub fn start_at(
         bins: &Bins,
         dir: &Path,
@@ -188,7 +189,7 @@ pub struct Inp3 {
 }
 
 impl Inp3 {
-    /// Timers a test can wait for.
+    /// Timers short enough for a test to wait for.
     pub const FAST: Self = Self {
         rtt_interval: 2,
         rtt_timeout: 2,
@@ -207,28 +208,29 @@ pub struct Netrom {
 }
 
 impl Netrom {
-    /// NODES every `seconds`, so a test need not wait an hour.
+    /// Broadcast NODES every `seconds`, so that a test need not wait an
+    /// hour.
     ///
-    /// The interval is also what `obsolescence-init` counts, so a
-    /// station that broadcasts every second forgets an unrefreshed
-    /// route in six.
+    /// `obsolescence-init` is counted in these intervals, so a station
+    /// that broadcasts every second forgets a route six seconds after it
+    /// was last refreshed.
     pub const fn every(seconds: u64) -> Self {
         Self { broadcast_interval: seconds, obsolescence_init: 6, inp3: None }
     }
 
-    /// An unrefreshed route forgotten after `broadcasts` intervals.
+    /// Forget a route after `broadcasts` intervals without a refresh.
     #[must_use]
     pub const fn forgetting_after(self, broadcasts: u64) -> Self {
         Self { obsolescence_init: broadcasts, ..self }
     }
 
-    /// INP3 to the configured neighbors, on `timers`.
+    /// Run INP3 with the configured neighbors, using `timers`.
     #[must_use]
     pub const fn inp3(self, timers: Inp3) -> Self {
         Self { inp3: Some(timers), ..self }
     }
 
-    /// The block as a station's configuration spells it.
+    /// The block as it is written in a station's configuration.
     pub fn kdl(&self) -> String {
         let Self { broadcast_interval, obsolescence_init, inp3 } = self;
         let inp3 = inp3.map_or_else(String::new, |timers| {
@@ -244,13 +246,13 @@ impl Netrom {
     }
 }
 
-/// A packetd station's configuration: its callsign, where it serves
-/// sessions, its modem, its ports and whatever blocks it runs
-/// besides AX.25.
+/// A packetd station's configuration: its callsign, the address where it
+/// serves sessions, its modem, its ports, and the blocks for any
+/// protocols it runs besides AX.25.
 pub struct Station {
     callsign: String,
-    /// The socket sessions are served at; none for a TCP port the
-    /// kernel picks.
+    /// The socket where sessions are served, or `None` for a TCP port
+    /// that the kernel picks.
     sessions: Option<PathBuf>,
     modem: String,
     ports: Vec<String>,
@@ -278,7 +280,7 @@ impl Station {
         }
     }
 
-    /// Serve sessions at a unix socket instead.
+    /// Serve sessions at a unix socket instead of a TCP port.
     #[must_use]
     pub fn sessions_at(mut self, socket: &Path) -> Self {
         self.sessions = Some(socket.to_path_buf());
@@ -291,8 +293,8 @@ impl Station {
         self.port_with(name, channel, "")
     }
 
-    /// [`port`](Self::port), with `extra` lines in its block: timers,
-    /// a protocol's own settings.
+    /// Like [`port`](Self::port), but adds the `extra` lines to the
+    /// port's block, for timers or a protocol's own settings.
     #[must_use]
     pub fn port_with(mut self, name: &str, channel: &str, extra: &str) -> Self {
         self.identities.push((name.to_owned(), Vec::new()));
@@ -303,7 +305,8 @@ impl Station {
         self
     }
 
-    /// A block of the station's own, `netrom { ... }` and the like.
+    /// Add a block to the station's configuration, such as
+    /// `netrom { ... }`.
     #[must_use]
     pub fn block(mut self, kdl: &str) -> Self {
         self.blocks.push(kdl.to_owned());
@@ -383,7 +386,7 @@ impl Station {
         &self.callsign
     }
 
-    /// The configuration file the station is built with.
+    /// The contents of the station's configuration file.
     pub fn to_kdl(&self) -> String {
         let sessions = match &self.sessions {
             Some(socket) => format!("address unix \"{}\"", socket.display()),
@@ -398,17 +401,18 @@ impl Station {
     }
 }
 
-/// A running packetd and where it serves sessions.
+/// A running packetd and the address where it serves sessions.
 pub struct Packetd {
     /// The process.
     pub child: ChildGuard,
-    /// Where it serves sessions.
+    /// The address where it serves sessions.
     pub sessions: Address,
 }
 
 impl Packetd {
-    /// Start `station`, its config and log under `dir` as `name.kdl`
-    /// and `name.log`; ready when its session interface answers.
+    /// Start `station`, with its configuration in `name.kdl` and its log
+    /// in `name.log` under `dir`, wait until its session interface
+    /// answers, and apply its identity with `packetctl`.
     pub fn start(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
         let packetd = Self::launch(bins, dir, name, &station.to_kdl(), station.sessions.as_deref());
         packetd.apply(bins, dir, name, &station.to_packetctl());

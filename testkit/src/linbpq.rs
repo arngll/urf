@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! LinBPQ, as the live tests stand it up and drive it.
+//! Starts LinBPQ for the live tests, and drives it over telnet.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -9,7 +9,7 @@ use crate::Telnet;
 use crate::process::{ChildGuard, env_path, spawn, write_file};
 use crate::wait::wait_for_port;
 
-/// Where a built LinBPQ lives.
+/// The directory that holds the built LinBPQ, from `LINBPQ_BIN`.
 pub fn linbpq_bin() -> PathBuf {
     let dir = env_path("LINBPQ_BIN");
     assert!(
@@ -20,8 +20,9 @@ pub fn linbpq_bin() -> PathBuf {
     dir
 }
 
-/// LinBPQ from `bin`, run in `dir` on `config` with `args` after its
-/// own, logging to `log`; ready when its telnet port answers.
+/// Start the LinBPQ in `bin` with `dir` as its working directory,
+/// `config` as its configuration and `args` after its own arguments,
+/// logging to `log`, and wait until its telnet port answers.
 pub fn start(
     bin: &Path,
     dir: &Path,
@@ -43,14 +44,15 @@ fn path_str(path: &Path) -> &str {
     path.to_str().expect("a test path is UTF-8")
 }
 
-/// LinBPQ with one AXIP port to packetd and a telnet port to drive it.
+/// A LinBPQ configuration with one AXIP port to packetd and a telnet port
+/// for driving it.
 ///
-/// Every global here is one LinBPQ refuses to start without.  The
-/// AXIP port maps packetd's callsign to the UDP address its `axinetd`
-/// listens on, which is how LinBPQ answers it.  `B` on that entry
-/// and `BROADCAST NODES` are what send its NODES broadcasts there:
-/// a broadcast has no station to resolve to an address, so AXIP
-/// needs telling where one goes.
+/// LinBPQ refuses to start without any of the globals here.  The AXIP
+/// port maps packetd's callsign to the UDP address where its `axinetd`
+/// listens, which is how LinBPQ answers it.  LinBPQ sends its NODES
+/// broadcasts there because of the `B` on that entry and the
+/// `BROADCAST NODES` line: a broadcast has no station to resolve to an
+/// address, so AXIP has to be told where to send one.
 pub fn bpq_config(
     nodecall: &str,
     alias: &str,
@@ -138,9 +140,9 @@ ENDPORT
     )
 }
 
-/// The operator's session on LinBPQ's node, over its telnet port:
-/// the login, then commands at the node prompt, which is how a call
-/// is placed from LinBPQ's side.  The conversation is [`Telnet`]'s.
+/// An operator's session on LinBPQ's node, over its telnet port.  It logs
+/// in and then sends commands at the node prompt, which is how a call is
+/// placed from LinBPQ's side.
 pub struct Node {
     telnet: Telnet,
     /// The port to log in on again if LinBPQ drops the session.
@@ -155,20 +157,21 @@ impl Node {
         telnet.say("test");
         telnet.expect("password:", Duration::from_secs(10));
         telnet.say("test");
-        // The node prompt comes with the answer to the first command,
-        // so the login is over once the server says who it is.
+        // LinBPQ sends the node prompt with the answer to the first
+        // command, so the login is complete once the server identifies
+        // itself.
         telnet.expect("Telnet Server", Duration::from_secs(10));
         Self { telnet, port }
     }
 
-    /// A line to the node, as an operator types it.
+    /// Send a line to the node, as an operator would type it.
     ///
-    /// LinBPQ may have dropped the session -- it closes the operator's
-    /// socket when a session it was serving ends, and it will end one
-    /// of its own accord -- so an operator who finds the line dead logs
-    /// in again and says it, which is what one would do.  Reported, so
-    /// that a test whose failure follows a reconnection can be read
-    /// (ukza-7fy.29).
+    /// LinBPQ may have dropped the session: it closes the operator's
+    /// socket when a session it was serving ends, and it sometimes ends
+    /// one of its own accord.  An operator who found the connection
+    /// closed would log in again and repeat the line, so this does the
+    /// same.  It also prints a message, so that a person reading a later
+    /// failure knows about the reconnection.
     pub fn say(&mut self, line: &str) {
         if self.telnet.try_say(line).is_err() {
             eprintln!("LinBPQ dropped the operator's session; logging in again");
@@ -177,13 +180,14 @@ impl Node {
         }
     }
 
-    /// Read until `needle` arrives, or fail showing what did instead.
+    /// Read until `needle` arrives, or panic with the conversation so
+    /// far.
     pub fn expect(&mut self, needle: &str, within: Duration) -> String {
         self.telnet.expect(needle, within)
     }
 
-    /// [`expect`](Self::expect), with the failure given back rather
-    /// than raised.
+    /// Like [`expect`](Self::expect), but returns the failure as an
+    /// error.
     pub fn try_expect(&mut self, needle: &str, within: Duration) -> Result<String, String> {
         self.telnet.try_expect(needle, within)
     }

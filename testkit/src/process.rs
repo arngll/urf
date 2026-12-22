@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! A child process that dies with the test and keeps what it said.
+//! A child process that is killed when the test ends and whose output is
+//! kept.
 
 use std::io::{Read, Write};
 use std::net::SocketAddr;
@@ -14,17 +15,17 @@ use camino::Utf8PathBuf;
 use rustix::process::{Pid, Signal, kill_process};
 use urf::port_file::Listeners;
 
-/// What one of the child's streams has said so far.
+/// The text that one of the child's streams has produced so far.
 type Said = Arc<Mutex<String>>;
 
-/// A spawned child that is killed on drop, so a failing assertion
-/// never leaks a live process.
+/// A spawned child that is killed on drop, so a failing assertion never
+/// leaks a live process.
 ///
-/// Both of its streams are read as it runs: kept apart, so a test can
-/// ask what went to stdout and what to stderr, and written together
-/// to the log file it was spawned with, so a failure can show the run
-/// in order.  Waiting for it to exit joins the readers, so what it
-/// said last is there when the wait returns.
+/// Both of its streams are read as it runs.  They are kept apart, so that
+/// a test can ask what went to stdout and what to stderr, and are also
+/// written together to the log file, so that a failure can show the run
+/// in order.  Waiting for the child to exit joins the reader threads, so
+/// the last of its output is there when the wait returns.
 pub struct ChildGuard {
     name: String,
     child: Option<Child>,
@@ -34,14 +35,13 @@ pub struct ChildGuard {
     log: PathBuf,
 }
 
-/// The path the environment variable `var` names.
+/// The path in the environment variable `var`.
 ///
-/// The tests that need one are `#[ignore]`d, so reaching here means
-/// somebody asked for them to run: a missing or unbuilt one is then a
-/// failure to report rather than a reason to do nothing quietly.  A
-/// test that decides for itself not to run still reports that it
-/// passed, which is how the whole suite went unrun and a broken test
-/// in it unnoticed (usrv-861).
+/// The tests that need one of these paths are `#[ignore]`d, so if we get
+/// here somebody asked for them to run, and a missing variable is a
+/// failure to report.  A test that skips itself is still reported as
+/// passed, and that once hid a broken test in a suite that was not
+/// running at all.
 pub fn env_path(var: &str) -> PathBuf {
     PathBuf::from(
         std::env::var_os(var)
@@ -49,9 +49,9 @@ pub fn env_path(var: &str) -> PathBuf {
     )
 }
 
-/// Spawn `program` with what it logs kept in `log`, so a failure can
-/// say what the program saw.  `RUST_LOG` is what `PACKETD_TEST_LOG` says,
-/// or packetd and ether at debug.
+/// Spawn `program` with its output kept in `log`, so that a failure can
+/// show it.  `RUST_LOG` is set from `PACKETD_TEST_LOG`, or to debug for
+/// packetd and ether if that is not set.
 pub fn spawn(program: &Path, args: &[&str], log: &Path) -> ChildGuard {
     spawn_with(program, args, log, &[("RUST_LOG", &level())])
 }
@@ -60,7 +60,7 @@ pub(crate) fn level() -> String {
     std::env::var("PACKETD_TEST_LOG").unwrap_or_else(|_| "packetd=debug,ether=debug".into())
 }
 
-/// [`spawn`], with these environment variables instead.
+/// Like [`spawn`], but sets the variables in `env` instead of `RUST_LOG`.
 pub fn spawn_with(program: &Path, args: &[&str], log: &Path, env: &[(&str, &str)]) -> ChildGuard {
     let file =
         std::fs::File::create(log).unwrap_or_else(|e| panic!("create {}: {e}", log.display()));
@@ -85,11 +85,13 @@ pub fn spawn_with(program: &Path, args: &[&str], log: &Path, env: &[(&str, &str)
     ChildGuard { name, child: Some(child), told, said, readers, log: log.to_owned() }
 }
 
-/// A port the kernel hands back is free for whoever asks next, so
-/// a test that picks one and writes it into a configuration can
-/// lose it to another test in the same run.  Writing 0 and reading
-/// back what the child bound cannot race: it holds the port before
-/// it says so.
+/// Spawn `program` with a `--port-file` argument, so that
+/// [`ChildGuard::bound`] can read which ports it bound.
+///
+/// A test could instead ask the kernel for a free port and write it into
+/// a configuration, but the port is free again until the child binds it,
+/// and another test in the same run can take it.  There is no such race
+/// when the child binds port 0 and reports the port it already holds.
 pub fn spawn_publishing(
     program: &Path,
     args: &[&str],
@@ -129,7 +131,8 @@ fn collect(
 }
 
 impl ChildGuard {
-    /// The name the log file gives it.
+    /// The child's name, which is the log file's name without its
+    /// extension.
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -139,7 +142,7 @@ impl ChildGuard {
         self.child.as_ref().expect("child present").id()
     }
 
-    /// Where it logs.
+    /// The path of its log file.
     pub fn log(&self) -> &Path {
         &self.log
     }
@@ -159,13 +162,13 @@ impl ChildGuard {
         self.told() + &self.said()
     }
 
-    /// The last lines it wrote, for a failure to show.
+    /// The last lines it wrote, to show in a failure.
     pub fn tail(&self) -> String {
         last_lines(&self.output_so_far())
     }
 
-    /// Wait for a line holding `what` on either stream, and give back
-    /// the rest of that line.
+    /// Wait for a line containing `what` on either stream, and return the
+    /// rest of that line.
     pub fn says(&self, what: &str, timeout: Duration) -> String {
         let deadline = Instant::now() + timeout;
         loop {
@@ -184,8 +187,8 @@ impl ChildGuard {
         }
     }
 
-    /// The address it reported binding for `service`, from the port
-    /// file it was told to write.
+    /// The address it bound for `service`, read from the port file that
+    /// it was told to write.
     pub fn bound(&mut self, service: &str, timeout: Duration) -> SocketAddr {
         let path = port_file_beside(&self.log);
         let published = port_file::wait_for_blocking::<Listeners>(
@@ -218,8 +221,8 @@ impl ChildGuard {
             .unwrap_or_else(|e| panic!("SIGTERM to {}: {e}", self.name));
     }
 
-    /// Wait for exit, joining the readers so the output is whole;
-    /// kills the child on timeout.
+    /// Wait for the child to exit and return its complete output.  If
+    /// `timeout` passes first, kill the child and panic.
     pub fn wait_exit(mut self, timeout: Duration) -> Output {
         let mut child = self.child.take().expect("child present");
         let deadline = Instant::now() + timeout;
@@ -264,14 +267,14 @@ fn last_lines(text: &str) -> String {
     lines[from..].join("\n")
 }
 
-/// The last lines of a log file, for a failure to show.
+/// The last lines of a log file, to show in a failure.
 pub fn tail(log: &Path) -> String {
     last_lines(&std::fs::read_to_string(log).unwrap_or_default())
 }
 
-/// Whether `log` says `text` within `timeout`, read without its
-/// color codes: a line that follows an event is not on disk the
-/// instant the event is.
+/// Whether `text` appears in `log` within `timeout`, ignoring color
+/// codes.  This polls because a line is not on disk at the instant the
+/// event it reports happens.
 pub fn log_says(log: &Path, text: &str, timeout: Duration) -> bool {
     crate::wait::polled(timeout, || {
         plain(&std::fs::read_to_string(log).unwrap_or_default()).contains(text).then_some(())
@@ -284,7 +287,7 @@ pub fn plain(text: &str) -> String {
     anstream::adapter::strip_str(text).to_string()
 }
 
-/// Write `contents` to `name` under `dir`, and say where.
+/// Write `contents` to `name` under `dir`, and return the path.
 pub fn write_file(dir: &Path, name: &str, contents: &str) -> PathBuf {
     let path = dir.join(name);
     std::fs::File::create(&path).unwrap().write_all(contents.as_bytes()).unwrap();

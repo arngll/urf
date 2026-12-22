@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 /// How long [`tried`] waits between attempts.
 const RETRY: Duration = Duration::from_millis(50);
 
-/// Try `attempt` every 50ms until it succeeds or `timeout` passes:
-/// what it gave last, either way.
+/// Try `attempt` every 50ms until it succeeds or `timeout` passes, and
+/// return the result of the last attempt.
 pub fn tried<T, E>(timeout: Duration, mut attempt: impl FnMut() -> Result<T, E>) -> Result<T, E> {
     let deadline = Instant::now() + timeout;
     loop {
@@ -41,8 +41,9 @@ pub async fn tried_async<T, E>(
     }
 }
 
-/// Try `attempt` every 50ms until it succeeds or `timeout` passes;
-/// then the test fails with what `refused` makes of the last error.
+/// Try `attempt` every 50ms until it succeeds.  If `timeout` passes
+/// first, panic with the message that `refused` makes from the last
+/// error.
 pub fn until<T, E>(
     timeout: Duration,
     refused: impl Fn(E) -> String,
@@ -60,7 +61,7 @@ pub async fn until_async<T, E>(
     tried_async(timeout, attempt).await.unwrap_or_else(|e| panic!("{}", refused(e)))
 }
 
-/// Ask `next` every 5ms until it gives something or `timeout` passes.
+/// Call `next` every 5ms until it returns a value or `timeout` passes.
 pub fn polled<T>(timeout: Duration, mut next: impl FnMut() -> Option<T>) -> Option<T> {
     let deadline = Instant::now() + timeout;
     loop {
@@ -74,7 +75,7 @@ pub fn polled<T>(timeout: Duration, mut next: impl FnMut() -> Option<T>) -> Opti
     }
 }
 
-/// Wait until something answers on `port`.
+/// Wait until a connection to `port` succeeds.
 pub fn wait_for_port(what: &str, port: u16, timeout: Duration) {
     until(
         timeout,
@@ -83,7 +84,7 @@ pub fn wait_for_port(what: &str, port: u16, timeout: Duration) {
     );
 }
 
-/// Wait until something answers at the socket `path`.
+/// Wait until a connection to the socket at `path` succeeds.
 pub fn wait_for_socket(what: &str, path: &Path, timeout: Duration) {
     until(
         timeout,

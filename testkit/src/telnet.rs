@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: ISC
 
-//! A telnet client for a test, keeping the whole conversation.
+//! A telnet client for tests, which records the whole conversation.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
-/// A telnet client that keeps what it has read, less the IAC
-/// negotiation, so a failure shows the whole conversation.
+/// A telnet client that keeps everything it has read, without the IAC
+/// negotiation, so that a failure can show the whole conversation.
 pub struct Telnet {
     stream: TcpStream,
     seen: String,
-    /// Read past the last thing expected and not yet looked at:
-    /// what arrives in one read with an answer is the start of the
-    /// next.
+    /// Text that was read after the last string expected and has not been
+    /// searched yet.  One read can return the end of one answer and the
+    /// start of the next.
     pending: String,
 }
 
@@ -37,13 +37,13 @@ impl Telnet {
         }
     }
 
-    /// Send a line, terminated as telnet wants.
+    /// Send a line, terminated with CR LF.
     pub fn say(&mut self, line: &str) {
         self.try_say(line).expect("write to telnet");
     }
 
-    /// [`say`](Self::say), with a dead line given back rather than
-    /// raised, for an operator who would log in again.
+    /// Like [`say`](Self::say), but returns the error if the connection
+    /// is closed, for a caller that would log in again.
     pub fn try_say(&mut self, line: &str) -> std::io::Result<()> {
         self.stream.write_all(format!("{line}\r\n").as_bytes())
     }
@@ -53,9 +53,9 @@ impl Telnet {
         &self.seen
     }
 
-    /// Read until `needle` has arrived since the last thing expected;
-    /// what arrived up to and including it, as text.  What arrived
-    /// after it waits for the next call.
+    /// Read until `needle` arrives, and return the text up to and
+    /// including it.  The search starts after the last string expected,
+    /// and any text after `needle` is kept for the next call.
     pub fn expect(&mut self, needle: &str, within: Duration) -> String {
         match self.try_expect(needle, within) {
             Ok(got) => got,
@@ -63,8 +63,8 @@ impl Telnet {
         }
     }
 
-    /// [`expect`](Self::expect), with the failure given back rather
-    /// than raised, for a test that wants to add what it knows.
+    /// Like [`expect`](Self::expect), but returns the failure as an
+    /// error, for a test that wants to add what it knows.
     pub fn try_expect(&mut self, needle: &str, within: Duration) -> Result<String, String> {
         let deadline = Instant::now() + within;
         let mut got = std::mem::take(&mut self.pending);
@@ -102,9 +102,9 @@ impl Telnet {
     }
 }
 
-/// The bytes less telnet's negotiations: an IAC followed by WILL,
-/// WONT, DO or DONT takes an option byte; an IAC followed by another
-/// IAC is one literal 0xFF; any other command is the two bytes.
+/// Remove telnet's negotiations from `bytes`.  An IAC followed by WILL,
+/// WONT, DO or DONT is followed by an option byte; an IAC followed by
+/// another IAC is one literal 0xFF; any other command is two bytes.
 pub fn strip_telnet(bytes: &[u8]) -> Vec<u8> {
     const IAC: u8 = 0xFF;
     let mut out = Vec::with_capacity(bytes.len());

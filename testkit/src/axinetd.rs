@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! `axinetd`, as the live tests stand it up.
+//! Starts `axinetd` for the live tests.
 
 use std::path::Path;
 use std::time::Duration;
@@ -8,13 +8,14 @@ use std::time::Duration;
 use crate::packetd::{Address, Bins};
 use crate::process::{ChildGuard, level, spawn_publishing};
 
-/// One `axinetd` for a station.
+/// The arguments for one station's `axinetd`.
 pub struct Axinetd {
     args: Vec<String>,
 }
 
 impl Axinetd {
-    /// The modem interface served on a port the kernel picks at 127.0.0.1.
+    /// Serve the modem interface on a port of 127.0.0.1 that the kernel
+    /// picks.
     pub fn serving() -> Self {
         Self { args: vec!["--listen".to_owned(), loopback(0)] }
     }
@@ -54,8 +55,9 @@ impl Axinetd {
         self.channel("--kiss-listen", channel, port)
     }
 
-    /// Start it, logging to `log`; ready when the modem interface
-    /// listens, at the address given back.
+    /// Start `axinetd`, logging to `log`, and wait until its modem
+    /// interface is listening.  Returns the process and that interface's
+    /// address.
     pub fn start(self, bins: &Bins, log: &Path) -> (ChildGuard, Address) {
         let args: Vec<&str> = self.args.iter().map(String::as_str).collect();
         let mut child =

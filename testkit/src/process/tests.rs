@@ -15,8 +15,8 @@ fn a_child_keeps_its_streams_apart_and_its_log_whole() {
     assert_eq!(child.name(), "sh");
     assert_eq!(child.says("x is", Duration::from_secs(5)), " ready now");
     assert_eq!(child.told(), "told\nx is ready now\n");
-    // stderr has a reader of its own, which may not have taken
-    // "said" by the time stdout's last line is seen.
+    // A separate thread reads stderr, and it may not have read "said" by
+    // the time stdout's last line is seen.
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         std::thread::sleep(Duration::from_millis(10));

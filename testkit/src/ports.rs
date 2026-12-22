@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: ISC
 
-//! Ports a test's processes may bind.
+//! Ports that a test's processes may bind.
 //!
-//! A port is found free by binding it, and then held against the
-//! other test runs on this machine by a lock on a file named for it
-//! under the temp directory, kept until this process exits.  The
-//! lock is testkit's convention: a run that binds ports without
-//! asking here, or any other program, is still only stepped over
-//! when it has already bound the port.
+//! We find a free port by binding it, and then reserve it against other
+//! test runs on this machine by locking a file named for the port under
+//! the temp directory.  The lock is kept until this process exits.  Only
+//! testkit uses these locks, so a port taken by any other program, or by
+//! a run that did not ask here, is skipped only if it is already bound.
 
 use std::fs::File;
 use std::net::{TcpListener, UdpSocket};
@@ -21,13 +20,13 @@ const AFTER: u32 = 49_152;
 const SLICE: u32 = 32;
 const TRIES: usize = 400;
 
-/// A port held for as long as this value lives: the lock on its file.
+/// A port reserved by a lock on its file for as long as this value lives.
 struct Held {
     _lock: File,
 }
 
-/// Hold `port` against the other runs on this machine, or `None` when
-/// one of them already holds it.
+/// Reserve `port` against the other runs on this machine, or return
+/// `None` if one of them already holds it.
 fn hold(port: u16) -> Option<Held> {
     let dir = std::env::temp_dir().join("packetd-testkit-ports");
     std::fs::create_dir_all(&dir)
@@ -39,24 +38,24 @@ fn hold(port: u16) -> Option<Held> {
     Some(Held { _lock: file })
 }
 
-/// `N` distinct ports the test's processes may bind.
+/// `N` distinct ports that the test's processes may bind.
 ///
-/// Not from the ephemeral range.  A port the kernel gives for
-/// `127.0.0.1:0` is free again as soon as this returns, and another
-/// test asking at the same moment is readily given the same one,
-/// which is an address in use at whichever process binds second --
-/// the flake that failed two ether tests in one run and passed on
-/// its own.  Each test is its own process under nextest, so the walk
-/// starts at the slice this process's id names, a slice wider than
-/// any test asks for, since two tests running at once have
-/// neighboring ids and neighboring walks would collide as readily
-/// as the ephemeral range does.  A port something else holds is
-/// stepped over, on UDP as well as TCP, a caller wanting either.
+/// We do not ask the kernel for a port with `127.0.0.1:0`.  Such a port
+/// is free again as soon as this function returns, and another test
+/// asking at the same moment is easily given the same one, so whichever
+/// process binds second fails with an address in use.  Two ether tests
+/// once failed that way in one run and passed on their own.
 ///
-/// The spread is not enough when two runs share the machine, so a
-/// port named here is also held (see the module) until this process
-/// exits, and a port another run holds is stepped over like one
-/// something has bound.
+/// Under nextest each test is its own process, so the search starts at a
+/// slice of the range chosen by this process's id.  A slice is wider than
+/// any test needs, because two tests running at once have neighboring ids
+/// and would otherwise search overlapping ports.  A port that is already
+/// bound on either TCP or UDP is skipped, because the caller may want
+/// either.
+///
+/// The slices are not enough to separate two runs that share the machine,
+/// so each port returned is also locked until this process exits (see the
+/// module), and a port locked by another run is skipped.
 pub fn free_ports<const N: usize>() -> [u16; N] {
     static NEXT: OnceLock<AtomicU32> = OnceLock::new();
     let next = NEXT.get_or_init(|| {
@@ -66,7 +65,7 @@ pub fn free_ports<const N: usize>() -> [u16; N] {
     free_ports_walking(next)
 }
 
-/// The walk `free_ports` makes, from wherever `next` points.
+/// The search made by `free_ports`, starting from `next`.
 fn free_ports_walking<const N: usize>(next: &AtomicU32) -> [u16; N] {
     static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
     let mut ports = [0u16; N];

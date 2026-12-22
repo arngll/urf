@@ -11,8 +11,8 @@ fn negotiations_are_stripped_and_an_escaped_iac_is_kept() {
     assert_eq!(strip_telnet(&[b'a', 0xFF]), b"a");
 }
 
-/// Two lines that arrive in one read are two answers: the second
-/// is not lost with the first.
+/// When two lines arrive in one read, the second is not lost with the
+/// first.
 #[test]
 fn what_arrives_with_an_answer_is_the_start_of_the_next() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
