@@ -1,29 +1,26 @@
-# Config Isomorphism: KDL ≅ station::Config
-
-Epic: ubpq-g9t, Feature: ubpq-g9t.1
+# Config Isomorphism: KDL ≅ config::Config
 
 ## Northstar
 
-The KDL config file and `station::Config` are isomorphic: every
-block in the file is a sub-object on the struct, and the direct
-parser in `config/kdl_parse.rs` is the one mapping between them.
-There is no serde in between.  A JSON intermediary was tried and did
-not work out; the direct parser is the correct shape (Dan,
-2026-09-21).
+The KDL config file and `urf::config::Config` are isomorphic: every
+block in the file is a sub-object on the struct, and the parser in
+`urf/src/config/kdl_parse.rs` is the one mapping between them.  The
+parser reads the KDL document directly.  There is no serde between
+them, and no JSON intermediary, which was tried and did not work out.
 
-- Station-wide data lives at the top level of both the file and
-  the struct.
+- Station-wide data is at the top level of both the file and the
+  struct.
 - Every subsystem that needs independent configuration has a
-  sub-object: a KDL block in the file, an `Option<SubConfig>`
-  field on the struct.
-- **Presence means enabled.**  If the site provides no telnet
-  service, the config file has no `telnet` block and the field is
-  `None`.  If a `telnet` block exists, then the service is
-  configured and all non-optional data must be present (port
-  number, for example).  The `Option` _is_ the enable flag.
-- The parser is the boundary.  Interior code receives parsed,
-  validated, complete config types — never raw port numbers that
-  need assembly with auth/TLS data from elsewhere.
+  sub-object: a KDL block in the file and an `Option<SubConfig>` field
+  on the struct.
+- **Presence means enabled.**  If the site provides no telnet service,
+  the config file has no `telnet` block and the field is `None`.  If
+  there is a `telnet` block, the service is configured, and all its
+  non-optional data (the port number, for example) must be present.
+  The `Option` _is_ the enable flag.
+- The parser is the boundary.  Interior code receives parsed, validated
+  and complete config types.  It never receives a raw port number that
+  it has to combine with auth or TLS data from elsewhere.
 
 ## Current state
 
@@ -127,51 +124,46 @@ pub struct station::Config {
 
 ## Cross-cutting concerns: auth and TLS
 
-Auth and TLS are shared across services — they aren't owned by any
-single server.  The config layer handles this:
+Auth and TLS are shared across services, and no single server owns
+them.
 
-- **Auth**: `SecurityConfig` + `IdentityConfig` + `BeaconConfig`
-  together contain everything needed to produce an `auth::Config`.
-  A method or `From` impl on the config layer produces it.  The
-  resulting `auth::Config` is constructed once in main.rs and
-  passed by reference to server start functions.  No per-server
-  assembly.
+- **Auth**: an `auth::Config` is made from the station's `Config` by a
+  `From` impl.  main.rs constructs it once and passes it to the servers
+  within an `AuthService`, so no server assembles its own.
 
-- **TLS**: `TlsConfig` (cert paths, auto-cert flag) is resolved
-  once to a `TlsState` at startup (runtime work: reading cert
-  files, optional self-signed generation).  The `TlsState` is
-  passed by reference to the servers whose bindings say `tls`;
-  a binding without it is plain.
+- **TLS**: the `tls` section (`config::Tls`: cert paths, or a
+  self-signed certificate) is resolved once to a `TlsState` at startup,
+  because reading or generating a certificate is runtime work.  The
+  `TlsState` is passed to the servers whose bindings say `tls`; a
+  binding without it is plain.
 
-Both are legitimate runtime construction that belongs in main.rs —
-the config layer provides the inputs, main.rs does the IO (file
-reads for TLS certs, SRP registration).  The difference from the
-current state is that main.rs no longer _assembles_ config —
-it only _resolves_ it (IO that can't happen at parse time).
+Both belong in main.rs.  The config layer provides the inputs, and
+main.rs does the IO that cannot happen at parse time.  It _resolves_ the
+config and never _assembles_ it.
 
 ## A finished config from the parser
 
-The parser returns a finished `station::Config`.  Each section
-parser starts from that section's `Default` and overwrites the
-fields the file names; a section that is absent is the default.
-There is no builder type.  Validity that a field's own type does
-not prove (a service name is a `services::Name`, a spawn program a
-`services::Program`) is proven at the parser, so no half-initialized
-`station::Config` is ever visible: parsing either yields a valid
-config or fails with a `ConfigError`.
+The parser returns a finished `config::Config`.  Each section parser
+starts from that section's `Default` and overwrites the fields that the
+file names, and a section that is absent is the default.  There is no
+builder type.  The parser proves whatever a field's value must satisfy,
+as when it makes a service name a `services::Name` or a spawn program a
+`services::Program`.  Parsing therefore either yields a valid config or
+fails with a `ConfigError`, and no half-initialized `Config` is ever
+visible.
 
 ```
-KDL text → parse → station::Config
+KDL text → parse → config::Config
 ```
 
-The file is the only source.  What the mail administration pages show
-of partners and housekeeping is a view of the parsed config; changing
-either is an edit to the file and a restart, so no runtime copy can
+The file is the only source.  What the mail administration pages show of
+partners and housekeeping is a view of the parsed config.  To change
+either, the operator edits the file and restarts, so no runtime copy can
 drift from what the file says.
 
-`ubbnode` owns the parsed config in `main()` as an `Arc<station::Config>`;
-the station view and the command handles share that one copy, and
-everything that runs for the process borrows it.
+ubbnode owns the parsed config, in `program::run`, as an
+`Arc<config::Config>`.  The station view and the command handles share
+that one copy, and everything else in the process borrows it.
 
 ## Subsystem configs
 
