@@ -539,11 +539,7 @@ mod tests {
     #[test]
     fn a_k7_quadrant_takes_no_frame_its_keyings_tail_opened_across_a_keying_half_a_turn_away() {
         let (first, second) = (k7_keying_bits(UI_FRAME), k7_keying_bits(HALF_TURNED_FRAME));
-        let turned_fill = [&[0xc0][..], &[0x60; 32], &[0x20, 0xf8]].concat();
-        assert_eq!(
-            heard_by_each_k7_quadrant(&first, &second, 1),
-            vec![UI_FRAME.to_vec(), turned_fill]
-        );
+        assert_eq!(heard_by_each_k7_quadrant(&first, &second, 1), vec![UI_FRAME.to_vec()]);
         assert_eq!(
             heard_by_each_k7_quadrant(&first, &second, 4),
             vec![UI_FRAME.to_vec(), HALF_TURNED_FRAME.to_vec()]

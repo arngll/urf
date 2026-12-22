@@ -631,6 +631,22 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_that_is_not_a_whole_number_of_octets_is_discarded() {
+        let bits = [&FLAG[..], &stuffed(&[0x41; 16]), &[false], &FLAG].concat();
+        assert_eq!(receive_hard(&bits), Vec::<Vec<u8>>::new());
+        assert_eq!(receive_soft(&bits, None), Vec::<Vec<u8>>::new());
+    }
+
+    #[test]
+    fn the_flag_that_ends_a_discarded_frame_opens_the_next() {
+        let next = [0x82; 20];
+        let discarded = [&FLAG[..], &stuffed(&[0x41; 16]), &[false]].concat();
+        let bits = [discarded, framed(&next)].concat();
+        assert_eq!(receive_hard(&bits), [next]);
+        assert_eq!(receive_soft(&bits, None), [next]);
+    }
+
+    #[test]
     fn six_ones_and_a_zero_with_no_zero_before_them_are_no_flag() {
         assert_eq!(openings(FLAG[1..].iter().copied()), [None; 7]);
         assert_eq!(receive_hard(&framed(&[0x41; 16])[1..]), Vec::<Vec<u8>>::new());
