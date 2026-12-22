@@ -1,7 +1,8 @@
 //! Carrier-detect edge tracker.
 //!
-//! Pure state machine that converts a per-sample squelch decision into
-//! edge-triggered DCD events with configurable deassert hold time.
+//! A pure state machine that converts a squelch decision for each sample
+//! into edge-triggered DCD events, with a configurable deassert hold time.
+//!
 //! Design: [dcd-streaming](/docs/timberwolf/design/dcd-streaming.md)
 
 /// Tracks DCD (Data Carrier Detect) state transitions.
@@ -26,10 +27,10 @@ impl DcdTracker {
         Self { active: false, hold_remaining: 0, hold_samples, muted: false }
     }
 
-    /// Feed one sample's squelch decision.
+    /// Feed the squelch decision for one sample.
     ///
-    /// Returns `Some(true)` on assert edge, `Some(false)` on deassert
-    /// edge, `None` if state unchanged.
+    /// Returns `Some(true)` when DCD is asserted, `Some(false)` when it is
+    /// deasserted, and `None` if it does not change.
     pub fn update(&mut self, heard: bool) -> Option<bool> {
         let signal_present = heard && !self.muted;
         if signal_present {
@@ -64,10 +65,9 @@ impl DcdTracker {
 mod tests {
     use super::*;
 
-    // Hold = 10 samples for easy arithmetic.
+    // The hold time is 10 samples, for easy arithmetic.
     fn tracker() -> DcdTracker {
-        // 10 samples at 1000 Hz = 10ms hold; or equivalently,
-        // hold_time_ms=10.0, sample_rate=1000.0 → 10 samples.
+        // 10 ms at 1000 samples a second is 10 samples.
         DcdTracker::new(10.0, 1000.0)
     }
 

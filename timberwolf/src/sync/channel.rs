@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: ISC
 
-//! crossbeam's bounded channel as the loom models see it: the part of
-//! its contract the daemon relies on — `send` waits while the channel
-//! is full and fails once the receiver is gone, `recv` waits while it
-//! is empty and fails once every sender is gone and it is drained —
-//! built on loom's primitives, which crossbeam's own are not.
+//! A bounded channel for the loom models, in place of crossbeam's.
+//!
+//! Loom can only explore code that uses its own primitives, and crossbeam's
+//! channels do not.  This channel is built on loom's primitives and
+//! implements the part of crossbeam's contract that the daemon relies on.
+//! `send` waits while the channel is full and fails once the receiver is
+//! gone.  `recv` waits while the channel is empty, and fails once every
+//! sender is gone and the queue has been drained.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -29,7 +32,7 @@ pub(crate) struct Sender<T>(Arc<Shared<T>>);
 /// The receiving half.
 pub(crate) struct Receiver<T>(Arc<Shared<T>>);
 
-/// A channel holding at most `capacity` messages.
+/// Creates a channel that holds at most `capacity` messages.
 pub(crate) fn bounded<T>(capacity: usize) -> (Sender<T>, Receiver<T>) {
     let shared = Arc::new(Shared {
         state: Mutex::new(State { queue: VecDeque::new(), capacity, senders: 1, receiving: true }),
@@ -38,7 +41,7 @@ pub(crate) fn bounded<T>(capacity: usize) -> (Sender<T>, Receiver<T>) {
     (Sender(Arc::clone(&shared)), Receiver(shared))
 }
 
-/// A channel holding as many messages as are sent.
+/// Creates a channel with no limit on the number of messages.
 #[cfg(test)]
 pub(crate) fn unbounded<T>() -> (Sender<T>, Receiver<T>) {
     bounded(usize::MAX)
@@ -88,7 +91,7 @@ impl<T> Receiver<T> {
         }
     }
 
-    /// The messages as they arrive, until every sender is gone.
+    /// Returns the messages as they arrive, until every sender is gone.
     pub(crate) fn iter(&self) -> impl Iterator<Item = T> + '_ {
         std::iter::from_fn(|| self.recv().ok())
     }

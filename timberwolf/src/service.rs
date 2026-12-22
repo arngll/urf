@@ -14,7 +14,8 @@ use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status};
 
-/// Wraps a broadcast receiver into gRPC stream, dropping lagged items.
+/// Converts a broadcast receiver into a gRPC stream.  If the client lags,
+/// the items it missed are dropped.
 fn broadcast_to_stream<T: Clone + Send + 'static>(
     rx: broadcast::Receiver<T>,
     label: &'static str,
@@ -105,7 +106,6 @@ impl Modem for ModemService {
             }));
         }
 
-        // Await the processing thread's reply.
         match reply_rx.await {
             Ok(TxResult::Accepted) => Ok(Response::new(modem_api::TransmitResponse {
                 accepted: true,
@@ -154,10 +154,10 @@ impl Modem for ModemService {
             .get(channel)
             .ok_or_else(|| Status::not_found(format!("unknown channel: '{channel}'")))?;
 
-        // Snapshot current state as initial event.
+        // The stream begins with the current state.
         let initial = current_dcd_event(handle, channel);
 
-        // Subscribe to edge broadcasts, prepend initial state.
+        // After that it carries the edges as they are broadcast.
         let rx = handle.dcd_tx.subscribe();
         let edge_stream = broadcast_to_stream(rx, "WatchDcd");
         let stream = tokio_stream::once(Ok(initial)).chain(edge_stream);

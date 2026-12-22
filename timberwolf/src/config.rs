@@ -54,7 +54,7 @@ pub struct ServerConfig {
     /// TLS configuration.  Applies to TCP listeners only.
     /// If absent, TCP listeners are plaintext.
     pub tls: Option<TlsConfig>,
-    /// Enable OpenTelemetry metrics export.  Default false.
+    /// Enable OpenTelemetry metrics export.  The default is false.
     /// Exporter details come from standard OTel env vars.
     pub telemetry: bool,
 }
@@ -74,17 +74,17 @@ pub struct ChannelConfig {
     pub framings: Vec<Framing>,
     /// PTT control method.  Default is NoOp (receive-only).
     pub ptt: PttConfig,
-    /// DCD deassert hold time.  If `None`, derived from the fastest
-    /// modulation's baud rate at channel startup.
+    /// DCD deassert hold time.  If `None`, it is chosen at channel startup
+    /// as the shortest of the default times for the channel's modulations.
     pub dcd_hold: Option<std::time::Duration>,
-    /// How long to key up before the frame, in the framing's idle
-    /// octets.  `None` keeps the 32 flags the TX thread always sent, and
-    /// no zero octets ahead of an IEEE 802.15.4 frame's own preamble.
+    /// How long to key up before the frame.  The time is filled with the
+    /// framing's idle octets.  If `None`, 32 of them are sent, or none for
+    /// IEEE 802.15.4, because its frames have a preamble of their own.
     pub tx_delay: Option<std::time::Duration>,
-    /// How long to hold the key after it.  `None` keeps 4 flags, and
-    /// none for IEEE 802.15.4.
+    /// How long to stay keyed after the frame.  If `None`, 4 idle octets
+    /// are sent, or none for IEEE 802.15.4.
     pub tx_tail: Option<std::time::Duration>,
-    /// How the channel contends for the air.
+    /// How the channel shares the frequency with other stations.
     pub access: Access,
 }
 
@@ -159,7 +159,7 @@ impl From<Modulation> for modem_api::Modulation {
 /// Full modulation configuration for a channel.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModulationConfig {
-    /// AFSK 1200.  Empty vec = use built-in 6-path diversity set.
+    /// AFSK 1200.  An empty vec selects the built-in diversity paths.
     Afsk1200(Vec<AfskPathConfig>),
     G3ruh9600,
     Qpsk(PskConfig),
@@ -332,8 +332,7 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
             id
         );
 
-        // Validate framing/modulation compatibility.
-        // 802.15.4 requires O-QPSK (uses DSSS at the PHY layer).
+        // 802.15.4 requires O-QPSK (it uses DSSS at the PHY layer).
         if framings.contains(&Framing::Ieee802154) {
             let has_oqpsk = modulations.iter().any(|m| matches!(m, ModulationConfig::Oqpsk(_)));
             ensure!(has_oqpsk, "channel '{}': 802.15.4 framing requires O-QPSK modulation", id);
@@ -564,8 +563,8 @@ fn parse_ptt(channel_children: &KdlDocument) -> Result<PttConfig> {
     }
 }
 
-/// Whether `framings` holds IL2P both with and without the trailing CRC,
-/// which one IL2P decoder cannot read.
+/// Returns whether `framings` has IL2P both with and without the trailing
+/// CRC.  One IL2P decoder cannot read both.
 fn mixes_il2p_crc(framings: &[Framing]) -> bool {
     [TrailingCrc::Absent, TrailingCrc::Present]
         .iter()
@@ -1607,9 +1606,10 @@ channel "vhf" {
 
         const EXAMPLE: &str = include_str!("../example.kdl");
 
-        /// The example configuration with one span replaced by text
-        /// drawn from KDL's punctuation and the configuration's words,
-        /// so most of what is drawn parses as KDL and is then judged.
+        /// Generates the example configuration with one span replaced.  The
+        /// replacement is drawn from KDL's punctuation and the
+        /// configuration's own words, so that most of the results parse as
+        /// KDL and reach the configuration checks.
         fn edited_example() -> impl Strategy<Value = String> {
             let piece = prop_oneof![
                 Just("{".to_owned()),

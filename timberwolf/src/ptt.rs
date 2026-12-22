@@ -80,10 +80,8 @@ impl Ptt for SerialDtrPtt {
     }
 }
 
-/// GPIO PTT: asserts a GPIO output pin via embedded-hal OutputPin.
-///
-/// On Linux, use `linux-embedded-hal` to get a pin implementing OutputPin.
-/// Other platforms provide their own embedded-hal implementations.
+/// GPIO PTT: asserts a GPIO output pin through embedded-hal's OutputPin,
+/// using the Linux sysfs pin from `linux-embedded-hal`.
 pub struct GpioPtt {
     pin: linux_embedded_hal::SysfsPin,
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! The daemon's configuration as a library: the daemon parses its KDL
-//! file with it, and the fuzz gate parses arbitrary text with it.
+//! The daemon's configuration, as a library.  The daemon uses it to parse
+//! its KDL file, and the fuzz target for the configuration uses it to parse
+//! arbitrary text.
 //!
 //! Design: [Fuzz gate](/docs/timberwolf/design/fuzz-gate.md)
 

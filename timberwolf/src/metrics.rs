@@ -26,9 +26,10 @@ pub struct Metrics {
 
 /// Initialize the OTel metrics pipeline with an OTLP exporter.
 ///
-/// Call once at startup.  After this, `record_*` functions are available.
-/// Returns the `SdkMeterProvider` which must be kept alive for the
-/// lifetime of the program (dropping it shuts down the pipeline).
+/// Call this once at startup.  The `record_*` functions do nothing until it
+/// has been called.  The returned `SdkMeterProvider` must be kept alive for
+/// the lifetime of the program, because dropping it shuts down the
+/// pipeline.
 pub fn init() -> Result<opentelemetry_sdk::metrics::SdkMeterProvider> {
     if METRICS.get().is_some() {
         anyhow::bail!("metrics already initialized");

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: ISC
 
-//! Channel access: when a channel's transmitter may key.
+//! Channel access: decides when a channel's transmitter may key.
 //!
-//! KISS section 6 p-persistent CSMA, decided once a slot from carrier
-//! detect and a random draw.  A full-duplex channel keys without
-//! looking at the channel.
+//! This is the p-persistent CSMA of KISS section 6.  The decision is made
+//! once per slot from carrier detect and a random draw.  A full-duplex
+//! channel keys without checking for a carrier.
+//!
 //! Design: [channel-access](/docs/timberwolf/design/channel-access.md)
 
 use std::time::Duration;
 
-/// KISS P: a draw from 0 to 255 at or below it keys the transmitter,
-/// so p = (P + 1) / 256.
+/// The KISS P parameter.  The transmitter keys when a random draw from 0 to
+/// 255 is at or below it, so p = (P + 1) / 256.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Persistence(pub u8);
 
@@ -21,8 +22,7 @@ pub enum Duplex {
     Full,
 }
 
-/// How a channel contends for the air: KISS P, SlotTime and
-/// FullDuplex.
+/// The parameters for channel access: KISS P, SlotTime and FullDuplex.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Access {
     pub persistence: Persistence,
@@ -40,15 +40,16 @@ impl Default for Access {
     }
 }
 
-/// What a station with frames queued does at a slot boundary.
+/// What a station with queued frames does at a slot boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
     Key,
     Defer,
 }
 
-/// KISS section 6: key when the channel is clear and the draw is at or
-/// below P; otherwise wait a slot and sense again.
+/// Decides whether to key at a slot boundary, as in KISS section 6.  The
+/// station keys if the channel is clear and the draw is at or below P.
+/// Otherwise it waits for a slot and checks again.
 pub fn contend(dcd: bool, draw: u8, persistence: Persistence) -> Slot {
     if !dcd && draw <= persistence.0 { Slot::Key } else { Slot::Defer }
 }

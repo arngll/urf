@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! Every interleaving of a channel's TX thread with the threads that
-//! read its keying and carrier state: the reader, which sets carrier
-//! detect and mutes it by the mute flag, and the service, which reports
-//! the PTT flag.
+//! Loom models of a channel's TX thread and the threads that read its
+//! state.  The reader sets carrier detect, and mutes it when the mute flag
+//! is set.  The service reports the PTT flag.  The models explore every
+//! interleaving of these threads.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -14,13 +14,13 @@ use loom::sync::atomic::AtomicUsize;
 use super::*;
 use crate::channel_access::Persistence;
 
-// Every thread the model checks runs on a thread of its own: loom 0.7
-// interleaves the model's main thread with the others only after its
-// first access, so a check made there misses interleavings.
+// Every thread that a model checks is one that the model spawns.  Loom 0.7
+// interleaves the model's main thread with the others only after the main
+// thread's first access, so a check made there would miss interleavings.
 
-/// The radio as the air sees it: keyed or not, and how many times it
-/// has been keyed.  Keying publishes everything the TX thread did
-/// before it, as the transmitter going on the air would.
+/// A simulated radio, which records whether it is keyed and how many times
+/// it has been keyed.  Keying uses release ordering, so a thread that sees
+/// the radio keyed also sees everything that the TX thread did before it.
 #[derive(Clone)]
 struct Radio {
     keyed: Arc<AtomicBool>,
@@ -46,8 +46,8 @@ impl crate::ptt::Ptt for Radio {
     }
 }
 
-/// A clock that only moves when the TX thread waits, and lets the
-/// model run the other threads when it does.
+/// A clock that advances only when the TX thread sleeps.  Sleeping also
+/// lets the model run the other threads.
 struct Clock {
     start: Instant,
     elapsed: Duration,
@@ -64,7 +64,7 @@ impl super::Clock for Clock {
     }
 }
 
-/// An output that plays what it is given at once.
+/// An audio output that plays everything immediately.
 struct Speaker;
 
 impl AudioOutput for Speaker {
@@ -77,8 +77,8 @@ impl AudioOutput for Speaker {
     }
 }
 
-/// A half-duplex transmitter keying `radio` that always draws to send
-/// once the channel is clear.
+/// Returns a half-duplex transmitter for `radio`.  Its random draw is
+/// always 0, so it keys as soon as the channel is clear.
 fn transmitter(
     radio: &Radio,
     dcd: &Arc<AtomicBool>,
@@ -101,9 +101,9 @@ fn transmitter(
     }
 }
 
-/// The reader, reading the flag it mutes carrier detect by, as
-/// `run_reader` does, between two looks at the radio: when the radio
-/// is keyed at both, the flag between them is set.
+/// Spawns a thread that stands for the reader.  It reads the mute flag, as
+/// `run_reader` does, between two reads of the radio's state.  If the radio
+/// is keyed at both, the flag must have been set in between.
 fn watch(radio: &Radio, dcd_muted: &Arc<AtomicBool>) -> loom::thread::JoinHandle<()> {
     let (radio, dcd_muted) = (radio.clone(), Arc::clone(dcd_muted));
     loom::thread::spawn(move || {
@@ -114,9 +114,9 @@ fn watch(radio: &Radio, dcd_muted: &Arc<AtomicBool>) -> loom::thread::JoinHandle
     })
 }
 
-/// The service, reading the PTT flag it reports, as `GetChannelStats`
-/// does, between two looks at the radio: when the flag is set at both,
-/// the radio between them is keyed.
+/// Spawns a thread that stands for the service.  It reads the radio's state
+/// between two reads of the PTT flag, which `GetChannelStats` reports.  If
+/// the flag is set at both, the radio must have been keyed in between.
 fn report(radio: &Radio, ptt_active: &Arc<AtomicBool>) -> loom::thread::JoinHandle<()> {
     let (radio, ptt_active) = (radio.clone(), Arc::clone(ptt_active));
     loom::thread::spawn(move || {
@@ -127,14 +127,15 @@ fn report(radio: &Radio, ptt_active: &Arc<AtomicBool>) -> loom::thread::JoinHand
     })
 }
 
-/// The TX thread, keying `transmitter` for one short frame.
+/// Runs a TX thread that sends one short frame with `transmitter`.
 fn play(mut transmitter: Transmitter) -> crate::tx::TxResult {
     loom::thread::spawn(move || transmitter.play(&[0.0; 4], "loom")).join().expect("the TX thread")
 }
 
 const FRAME: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0loom";
 
-/// A frame for `modulation`, and where its answer arrives.
+/// Returns a request to send a frame with `modulation`, and the receiver
+/// for its result.
 fn request(
     modulation: Modulation,
 ) -> (TxRequest, tokio::sync::oneshot::Receiver<crate::tx::TxResult>) {
@@ -148,8 +149,8 @@ fn request(
     (request, answer)
 }
 
-/// The reader never hears its own transmitter: carrier detect is
-/// muted before the radio keys and until after it unkeys.
+/// The reader never hears its own transmitter, because carrier detect is
+/// muted from before the radio keys until after it unkeys.
 #[test]
 fn carrier_detect_is_muted_whenever_the_radio_is_keyed() {
     loom::model(|| {
@@ -164,8 +165,8 @@ fn carrier_detect_is_muted_whenever_the_radio_is_keyed() {
     });
 }
 
-/// The service reports PTT on only while the radio is keyed: the flag
-/// is set once the radio has keyed and cleared before it unkeys.
+/// The service reports PTT on only while the radio is keyed, because the
+/// flag is set after the radio keys and cleared before it unkeys.
 #[test]
 fn ptt_is_reported_on_only_while_the_radio_is_keyed() {
     loom::model(|| {
@@ -180,9 +181,9 @@ fn ptt_is_reported_on_only_while_the_radio_is_keyed() {
     });
 }
 
-/// A TX thread given one frame it can send and one it cannot keys
-/// the radio once, for the frame, and leaves it released with PTT
-/// reported off, while the service looks on.
+/// The TX thread is given one frame that it can send and one that it
+/// cannot.  It keys the radio once, for the first, and leaves it unkeyed
+/// with PTT reported off.  The service reads the flag at the same time.
 #[test]
 fn the_radio_keys_once_per_burst_and_is_always_released() {
     loom::model(|| {
@@ -225,8 +226,9 @@ fn the_radio_keys_once_per_burst_and_is_always_released() {
     });
 }
 
-/// A transmitter deferring to a carrier keys exactly once, after the
-/// reader sees the carrier drop, however the two threads interleave.
+/// A transmitter that is waiting for a carrier to drop keys exactly once,
+/// after the reader has seen the carrier drop, in every interleaving of the
+/// two threads.
 #[test]
 fn a_transmitter_deferring_to_a_carrier_keys_once_it_drops() {
     loom::model(|| {

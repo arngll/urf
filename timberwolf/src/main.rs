@@ -1,8 +1,8 @@
 //! timberwolf — packet radio modem RPC daemon.
 //!
-//! Reads audio from hardware, demodulates packet frames (AFSK 1200,
-//! G3RUH 9600), decodes with multiple L2 framings (HDLC, FX.25, IL2P)
-//! in parallel, and exposes frames via gRPC streaming.
+//! Reads audio from hardware, demodulates it (AFSK 1200, G3RUH 9600, QPSK
+//! and O-QPSK), decodes multiple L2 framings (HDLC, FX.25, IL2P, IEEE
+//! 802.15.4) in parallel, and streams the frames to clients over gRPC.
 
 mod collision;
 pub(crate) mod dcd;
@@ -36,9 +36,9 @@ pub struct ChannelHandle {
     pub config: config::ChannelConfig,
     pub telemetry: Arc<Mutex<ChannelTelemetry>>,
     pub ptt_active: Arc<AtomicBool>,
-    /// Shadow of `DcdTracker::is_active()` for cross-thread reads.
-    /// The tracker lives on the reader thread; this lets gRPC handlers
-    /// read DCD state without touching the broadcast channel.
+    /// A copy of `DcdTracker::is_active()` for other threads to read.  The
+    /// tracker lives on the reader thread, and this lets the gRPC handlers
+    /// read the DCD state without using the broadcast channel.
     pub dcd_active: Arc<AtomicBool>,
     pub dcd_tx: broadcast::Sender<modem_api::DcdEvent>,
     pub tx_sender: std::sync::mpsc::Sender<tx::TxRequest>,
@@ -174,7 +174,6 @@ fn meters(enabled: bool) -> Result<Option<opentelemetry_sdk::metrics::SdkMeterPr
 async fn main() -> Result<()> {
     let args = Args::parse();
 
-    // List audio devices and exit if requested.
     if args.list_devices {
         let backend = CpalBackend::new();
         for dev in backend.list_devices() {
@@ -189,7 +188,6 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
-    // Load configuration.
     let cfg = configured(&args.config)?;
     if args.check {
         println!("{}", cfg.summary().join("\n"));
@@ -202,7 +200,6 @@ async fn main() -> Result<()> {
     };
     let _telemetry = urf::telemetry::init("timberwolf", &telemetry)?;
 
-    // Initialize OTel metrics if enabled.
     let _meter_provider = meters(cfg.server.telemetry)?;
 
     tracing::info!(
@@ -211,28 +208,30 @@ async fn main() -> Result<()> {
         cfg.server.listen.len(),
     );
 
-    // Frame broadcast channel — processing threads send, gRPC streams receive.
+    // The demodulator threads send frames on this channel and the gRPC
+    // streams receive them.
     let (frame_tx, _) = broadcast::channel(256);
 
-    // Per-channel state: config, telemetry, PTT, TX sender.
     let mut channels: ChannelMap = HashMap::new();
 
-    // Processing thread join handles for clean shutdown.
+    // Join handles for the receive threads, for a clean shutdown.
     let mut thread_handles: Vec<std::thread::JoinHandle<()>> = Vec::new();
 
-    // Shutdown flag for RX processing threads.
+    // Tells the reader threads to stop.
     let shutdown_flag = Arc::new(AtomicBool::new(false));
 
     // Open audio devices and spawn processing threads.
     let backend = CpalBackend::new();
     for ch in &cfg.channels {
-        // One shared telemetry per channel (shared across modulation threads).
+        // One telemetry record per channel, shared by the threads for all
+        // of its modulations.
         let telem = Arc::new(Mutex::new(ChannelTelemetry::new()));
 
         let dcd_active = Arc::new(AtomicBool::new(false));
         let dcd_muted = Arc::new(AtomicBool::new(false));
 
-        // Per-channel TX thread: owns audio output, PTT, all TX encoders.
+        // Each channel has one TX thread, which owns the audio output, PTT
+        // and all of the TX encoders.
         let (tx_send, ptt_active) = {
             let audio_out = backend
                 .open_output(
@@ -298,7 +297,7 @@ async fn main() -> Result<()> {
             },
         );
 
-        // Determine widest audio channel count needed by any modulation.
+        // Open as many audio channels as the widest modulation needs.
         let audio_channels: u16 = ch
             .modulations
             .iter()
@@ -313,7 +312,7 @@ async fn main() -> Result<()> {
             .max()
             .unwrap_or(1);
 
-        // Single audio input per channel.
+        // One audio input per channel, shared by its modulations.
         let audio_in = backend
             .open_input(
                 &ch.device,
@@ -321,7 +320,8 @@ async fn main() -> Result<()> {
             )
             .map_err(|e| anyhow::anyhow!("channel '{}': {}", ch.id, e))?;
 
-        // Per-modulation fan-out channels.
+        // The reader sends each chunk of audio to every modulation's
+        // thread, on a channel per modulation.
         let mut audio_txs = Vec::new();
         let mut audio_rxs = Vec::new();
         for _ in &ch.modulations {
@@ -330,7 +330,8 @@ async fn main() -> Result<()> {
             audio_rxs.push(rx);
         }
 
-        // DCD hold time: from config or derived from fastest baud rate.
+        // The DCD hold time comes from the configuration, or else is the
+        // shortest of the default times for the channel's modulations.
         let dcd_hold_ms = match ch.dcd_hold {
             Some(d) => d.as_secs_f64() * 1000.0,
             None => ch
@@ -344,7 +345,6 @@ async fn main() -> Result<()> {
                 .fold(f64::INFINITY, f64::min),
         };
 
-        // Spawn reader thread (one per channel).
         {
             let channel_id = ch.id.clone();
             let telem = telem.clone();
@@ -375,7 +375,6 @@ async fn main() -> Result<()> {
             thread_handles.push(handle);
         }
 
-        // Spawn per-modulation demod threads.
         for (modulation, audio_rx) in ch.modulations.iter().zip(audio_rxs) {
             let channel_id = ch.id.clone();
             let modulation = modulation.clone();
@@ -417,7 +416,6 @@ async fn main() -> Result<()> {
         }
     }
 
-    // Wrap channel map in Arc for sharing across listeners.
     let channels = Arc::new(channels);
 
     // Serve on all configured listeners concurrently.
@@ -442,8 +440,8 @@ async fn main() -> Result<()> {
         anyhow::bail!("no listen addresses configured");
     }
 
-    // Wait for shutdown signal or server exit.
-    // SIGHUP triggers config reload without shutting down.
+    // Wait for a shutdown signal, or for a server to exit.  SIGHUP reloads
+    // the configuration without shutting down.
     let config_path = args.config.clone();
     let mut signals = urf::shutdown::Signals::register_with_reload()
         .context("registering the signal handlers")?;
@@ -471,7 +469,6 @@ async fn main() -> Result<()> {
                         tracing::error!("config reload failed: {:#}", e);
                     }
                 }
-                // Continue running — SIGHUP doesn't shut down.
             }
             (result, _, _) = futures::future::select_all(&mut futures) => {
                 if let Err(e) = result {
@@ -484,18 +481,20 @@ async fn main() -> Result<()> {
 
     tracing::info!("timberwolf shutting down");
 
-    // Abort gRPC listener tasks so they release Arc<ChannelMap>.
+    // Abort the gRPC listener tasks so that they release the
+    // Arc<ChannelMap>.
     for task in &futures {
         task.abort();
     }
 
-    // Signal RX processing threads to stop.
+    // Tell the reader threads to stop.  The demodulator threads exit when
+    // their readers do.
     shutdown_flag.store(true, Ordering::Relaxed);
 
-    // Drop channel map — TX senders drop, TX threads see Disconnected and exit.
+    // Dropping the channel map drops the TX senders, and each TX thread
+    // exits when its sender is gone.
     drop(channels);
 
-    // Join processing threads.
     for handle in thread_handles {
         let name = handle.thread().name().unwrap_or("unnamed").to_string();
         if let Err(e) = handle.join() {

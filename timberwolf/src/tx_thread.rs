@@ -1,9 +1,11 @@
 //! Per-channel TX thread.
 //!
-//! Owns the audio output, PTT, and all TX encoders for a channel's
-//! configured modulations.  Receives TxRequests, selects the matching
-//! encoder, L2 encodes, modulates, waits for a clear channel, keys PTT,
-//! writes audio, and replies.
+//! The thread owns the audio output, PTT, and the TX encoders for all of
+//! the channel's configured modulations.  It receives TxRequests, encodes
+//! their frames and waits for a clear channel.  Requests that can be sent
+//! together are gathered into one burst, which the thread modulates and
+//! plays with PTT keyed.  It then replies to the requests.
+//!
 //! Design: [channel-access](/docs/timberwolf/design/channel-access.md)
 
 use std::collections::HashMap;
@@ -33,13 +35,13 @@ struct PttGuard<'a> {
 
 impl Drop for PttGuard<'_> {
     fn drop(&mut self) {
-        // Report PTT off before the radio unkeys, so that no reader of
-        // the flag sees it on for a released radio.
+        // Clear the PTT flag before unkeying the radio, so that no other
+        // thread sees the flag set when the radio is already unkeyed.
         self.ptt_active.store(false, Ordering::Release);
         match self.ptt.unkey() {
             Ok(()) => self.dcd_muted.store(false, Ordering::Release),
             Err(e) => {
-                // The radio may still be keyed: report it on again.
+                // The radio may still be keyed, so set the flag again.
                 self.ptt_active.store(true, Ordering::Release);
                 tracing::error!(channel = %self.channel_id, error = %e, "PTT guard: failed to unkey — radio may be stuck keyed");
             }
@@ -99,8 +101,8 @@ fn build_encoders(
         .collect()
 }
 
-/// What a channel transmits with: how it is modulated, at what rate,
-/// and how long it keys up around a frame.
+/// A channel's transmit settings: its modulations, sample rate, and how
+/// long it stays keyed before and after a frame.
 pub struct Transmitting {
     pub channel_id: String,
     pub modulations: Vec<ModulationConfig>,
@@ -109,11 +111,11 @@ pub struct Transmitting {
     pub tx_tail: Option<std::time::Duration>,
 }
 
-/// The longest PTT stays keyed for one transmission: AX.25 2.2's T107,
-/// the anti-hogging limit, which gives no value.
+/// The longest time that PTT stays keyed for one transmission.  This is the
+/// anti-hogging limit, T107, of AX.25 2.2, which does not specify a value.
 const ANTI_HOGGING_LIMIT: Duration = Duration::from_secs(5);
 
-/// The time, and a way to let it pass, for the TX thread.
+/// The clock that the TX thread uses to read the time and to sleep.
 pub trait Clock: Send {
     fn now(&self) -> Instant;
     fn sleep(&mut self, duration: Duration);
@@ -132,8 +134,8 @@ impl Clock for SystemClock {
     }
 }
 
-/// What a channel keys and plays through, and how it contends for the
-/// air to do so.
+/// The devices that a channel transmits with, and how it gets access to the
+/// channel.
 pub struct Transmitter {
     pub access: Access,
     pub dcd: Arc<AtomicBool>,
@@ -146,7 +148,8 @@ pub struct Transmitter {
 }
 
 impl Transmitter {
-    /// A transmitter on the host's clock, drawing at random.
+    /// Create a transmitter that uses the host's clock and a random number
+    /// generator.
     pub fn new(
         access: Access,
         dcd: Arc<AtomicBool>,
@@ -179,14 +182,15 @@ impl Transmitter {
         }
     }
 
-    /// Key, play `samples`, and unkey once they have played.
+    /// Key the radio, play `samples`, and unkey once they have played.
     fn play(&mut self, samples: &[f32], channel_id: &str) -> TxResult {
         self.dcd_muted.store(true, Ordering::Release);
         if let Err(e) = self.ptt.key() {
             self.dcd_muted.store(false, Ordering::Release);
             return TxResult::Error(format!("PTT key: {}", e));
         }
-        // Release: a reader that sees PTT on sees the radio keyed.
+        // Release ordering ensures that a thread that sees the flag set
+        // also sees that the radio is keyed.
         self.ptt_active.store(true, Ordering::Release);
         let _guard = PttGuard {
             ptt: self.ptt.as_mut(),
@@ -244,8 +248,9 @@ fn wait_until_played(audio: &dyn AudioOutput, clock: &mut dyn Clock, deadline: I
     }
 }
 
-/// The frames one keying sends: all in its first request's modulation
-/// and framing, and together within the transmission limit.
+/// The frames sent in one transmission.  They all have the modulation and
+/// framing of the first request, and together they fit within the
+/// transmission limit.
 struct Burst {
     modulation: Modulation,
     framing: config::Framing,
@@ -257,7 +262,8 @@ struct Burst {
 }
 
 impl Burst {
-    /// Begin a burst with `request`, or answer it with why it cannot go.
+    /// Begins a burst with `request`.  If the request cannot be sent,
+    /// replies with the reason and returns `None`.
     fn begin(request: TxRequest, channel: &Transmitting) -> Option<Self> {
         let Some(modulation) =
             channel.modulations.iter().find(|m| m.modulation_type() == request.modulation)
@@ -293,8 +299,8 @@ impl Burst {
         }
     }
 
-    /// Take every queued request that joins the burst, and return the
-    /// first that does not.
+    /// Adds queued requests to the burst until one does not belong in it,
+    /// and returns that one.
     fn gather(&mut self, rx: &std::sync::mpsc::Receiver<TxRequest>) -> Option<TxRequest> {
         while let Ok(request) = rx.try_recv() {
             if let Some(next) = self.take(request) {
@@ -304,8 +310,9 @@ impl Burst {
         None
     }
 
-    /// Add `request`'s frame, answer it if it cannot be encoded, or
-    /// return it if it belongs to another keying.
+    /// Adds `request`'s frame to the burst.  Replies with an error if the
+    /// frame cannot be encoded, and returns the request if it has to be
+    /// sent in another burst.
     fn take(&mut self, request: TxRequest) -> Option<TxRequest> {
         if (request.modulation, request.framing) != (self.modulation, self.framing) {
             return Some(request);
@@ -346,8 +353,8 @@ impl Burst {
 
 /// Run the TX thread for one channel.
 ///
-/// Blocks forever, processing TX requests from the mpsc receiver.
-/// Returns when the sender is dropped (shutdown).
+/// Processes TX requests from the mpsc receiver until all of its senders
+/// have been dropped, which happens at shutdown.
 pub fn run_tx(
     channel: &Transmitting,
     mut transmitter: Transmitter,

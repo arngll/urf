@@ -1,8 +1,8 @@
 //! TX request types and frame encoding.
 //!
-//! A TX request arrives via gRPC, gets routed to the correct channel's
-//! TX handler, which selects the encoder matching the requested modulation
-//! from the channel's configured set.
+//! A TX request arrives via gRPC and is routed to the TX thread of its
+//! channel, which uses the encoder for the requested modulation.  The
+//! modulation must be one of those configured on the channel.
 
 use bytes::Bytes;
 
@@ -17,7 +17,8 @@ pub struct TxRequest {
     pub framing: Framing,
     /// Which modulation to use (must be in the channel's configured set).
     pub modulation: Modulation,
-    /// Response channel — signals accepted/error back to gRPC.
+    /// Channel for the result, which the gRPC service returns to the
+    /// client.
     pub reply: tokio::sync::oneshot::Sender<TxResult>,
 }
 

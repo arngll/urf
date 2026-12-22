@@ -45,8 +45,9 @@ fn recovers(modulation: &ModulationConfig, framing: config::Framing) {
     recovers_payload(modulation, framing, PAYLOAD);
 }
 
-/// The framing and payload of every frame a `framing` channel decodes
-/// from `samples`, fed `chunk_size` samples at a time.
+/// Returns the framing and payload of every frame that a channel with
+/// `framing` decodes from `samples`, which are given to it `chunk_size` at
+/// a time.
 fn receive(
     modulation: &ModulationConfig,
     framing: config::Framing,

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! Every interleaving of a channel's reader with its demodulator
-//! threads: the audio chunks it fans out to them, the shutdown that
-//! stops it, and the telemetry they all write and the service reads.
+//! Loom models of a channel's reader thread and its demodulator threads.
+//! They explore every interleaving of the audio chunks that the reader
+//! sends to the demodulators, the shutdown that stops the reader, and the
+//! telemetry that all of these threads write and the service reads.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -10,12 +11,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 
-// Every thread the model checks runs on a thread of its own: loom 0.7
-// interleaves the model's main thread with the others only after its
-// first access, so a check made there misses interleavings.
+// Every thread that a model checks is one that the model spawns.  Loom 0.7
+// interleaves the model's main thread with the others only after the main
+// thread's first access, so a check made there would miss interleavings.
 
-/// A sound card that hands out one sample a read, numbered from 1,
-/// and counts what it has handed out.
+/// A sound card that returns one sample per read, numbered from 1, and
+/// counts the samples it has returned.
 struct Device {
     samples: VecDeque<f32>,
     read: Arc<AtomicUsize>,
@@ -32,8 +33,8 @@ impl AudioInput for Device {
     }
 }
 
-/// Loom's exploration with at most `PREEMPTIONS` preemptions a run:
-/// the reader's idle loop leaves the full search unbounded.
+/// Returns a loom model that explores at most `PREEMPTIONS` preemptions per
+/// run.  The reader's idle loop makes a full search unbounded.
 fn bounded() -> loom::model::Builder {
     let mut builder = loom::model::Builder::new();
     builder.preemption_bound = Some(PREEMPTIONS);
@@ -71,8 +72,8 @@ fn spawn_reader(
     })
 }
 
-/// Every chunk the reader takes from the sound card reaches every
-/// demodulator, once and in order, wherever the shutdown falls.
+/// Every chunk that the reader reads from the sound card reaches every
+/// demodulator once and in order, regardless of when the shutdown happens.
 #[test]
 fn every_chunk_read_reaches_every_demodulator_once_in_order() {
     bounded().check(|| {
@@ -97,8 +98,9 @@ fn decoded(telemetry: &ChannelTelemetry) -> u64 {
     telemetry.frame_counts.values().map(|count| count.decoded).sum()
 }
 
-/// Each demodulator records its batch of frames under one lock: the
-/// service sees all of a batch or none of it, and no count is lost.
+/// Each demodulator records a batch of frames while holding the lock once,
+/// so the service sees either all of a batch or none of it, and no count is
+/// lost.
 #[test]
 fn a_batch_of_frames_is_counted_whole_and_never_lost() {
     loom::model(|| {

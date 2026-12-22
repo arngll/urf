@@ -1,21 +1,22 @@
-//! Per-channel processing thread.
+//! The receive threads of a channel.
 //!
-//! Each channel runs a dedicated OS thread (not async) that reads
-//! audio samples, runs the modem demodulator, fans out to L2 decoders,
-//! and sends decoded frames to the broadcast channel.
+//! Each channel has a dedicated OS thread (not async) that reads audio
+//! samples and sends them to one demodulator thread per modulation.  A
+//! demodulator thread demodulates the samples, runs the L2 decoders and
+//! sends the decoded frames to the broadcast channel.
 //!
 //! AFSK uses pipeline diversity: multiple demod paths with shared
-//! conditioning stages, deduplicating decoded frames across all paths.
+//! conditioning stages.  Decoded frames are deduplicated across all paths.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-/// Bounded sliding-window deduplication set.
+/// A bounded set of recently seen frames, for deduplication.
 ///
-/// Uses a circular buffer + hash set to provide O(1) lookup and bounded
-/// memory.  When the capacity is reached, the oldest entry is evicted.
+/// A circular buffer and a hash set give O(1) lookup with bounded memory.
+/// When the set is full, the oldest entry is evicted.
 struct RecentFrames {
     hashes: Vec<u64>,
     set: HashSet<u64>,
@@ -122,19 +123,20 @@ fn emit_events(
     emitter.flush_telemetry();
 }
 
-/// The audio chunks a demodulator thread takes from the reader: every
-/// one the reader sends, until the reader is gone.  A demodulator does
-/// not stop at shutdown itself; the reader stops, and its demodulators
-/// finish what it sent them.
+/// Returns the audio chunks that a demodulator thread receives from the
+/// reader.  It ends when the reader has gone and everything it sent has
+/// been received.  A demodulator thread does not check for shutdown itself:
+/// the reader stops, and the demodulators finish the chunks that it sent.
 fn chunks(audio_rx: &channel::Receiver<Arc<[f32]>>) -> impl Iterator<Item = Arc<[f32]>> + '_ {
     audio_rx.iter()
 }
 
-/// Run the RX processing loop for one channel and one modulation.
+/// Run the demodulator thread for one channel and one modulation.
 ///
-/// This runs on a dedicated OS thread (not async). It reads audio,
-/// demodulates, decodes, and sends frames to the broadcast channel.
-/// TX is handled by a separate per-channel TX thread.
+/// This runs on a dedicated OS thread (not async).  It receives audio
+/// chunks from the reader, demodulates and decodes them, and sends the
+/// frames to the broadcast channel.  A separate TX thread for the channel
+/// handles transmission.
 pub fn run_channel(
     channel_id: &str,
     modulation: &config::ModulationConfig,
@@ -188,13 +190,13 @@ pub fn run_channel(
     }
 }
 
-/// Channel-level audio reader thread.
+/// Run the audio reader thread for a channel.
 ///
-/// Owns the audio device.  Runs `SignalMeter` and `DcdTracker` once per
-/// channel.  Distributes audio chunks to per-modulation demod threads
-/// via crossbeam channels.
+/// The reader owns the audio device.  It runs one `SignalMeter` and one
+/// `DcdTracker` for the channel, and sends the audio chunks to the
+/// demodulator thread for each modulation via crossbeam channels.
 ///
-/// Mutes carrier detect while `muted` is set; a full-duplex channel,
+/// Carrier detect is muted while `muted` is set.  A full-duplex channel,
 /// which hears its own transmission, passes `None`.
 #[allow(clippy::too_many_arguments)]
 pub fn run_reader(
@@ -234,7 +236,8 @@ pub fn run_reader(
 
         let samples = &audio_buf[..n];
 
-        // Signal meter + DCD: always feed mono (channel 0).
+        // The signal meter and DCD always use one channel of audio (channel
+        // 0).
         let meter_samples = if let Some(ref mut mono) = mono_buf {
             let mono_len = n / hw_channels as usize;
             for i in 0..mono_len {
@@ -247,7 +250,8 @@ pub fn run_reader(
         dcd_tracker.mute(muted.load(Ordering::Acquire));
         let dcd_edge = signal_meter.process_with_dcd(meter_samples, Some(&mut dcd_tracker));
 
-        // Update telemetry (single writer — no race).
+        // Update the telemetry.  This is the only thread that writes these
+        // fields.
         let snapshot = signal_meter.snapshot();
         {
             let mut telemetry = shared_telemetry.lock().unwrap();
@@ -258,11 +262,10 @@ pub fn run_reader(
             crate::metrics::record_occupancy(channel_id, snapshot.occupancy);
         }
 
-        // Emit DCD event on edge.
         if let Some(carrier_detected) = dcd_edge {
             dcd_active.store(carrier_detected, Ordering::Relaxed);
             let timestamp_ns = start_time.elapsed().as_nanos() as i64;
-            // SNR from telemetry (just written with same snapshot values).
+            // The telemetry was just written from the same snapshot.
             let snr_db = shared_telemetry.lock().unwrap().snr_db();
             let _ = dcd_tx.send(modem_api::DcdEvent {
                 channel: channel_id.to_owned(),
@@ -274,7 +277,7 @@ pub fn run_reader(
             });
         }
 
-        // Fan out audio to demod threads.
+        // Send the audio to every demodulator thread.
         let chunk: Arc<[f32]> = samples.into();
         for tx in audio_outs {
             let _ = tx.send(chunk.clone());
@@ -282,8 +285,8 @@ pub fn run_reader(
     }
 }
 
-/// What a frame was heard under: the modulation that carried it, how
-/// it stood against the noise, and when it arrived.
+/// The conditions under which a frame was received: its modulation, the
+/// signal and noise levels, and the time.
 #[derive(Debug, Clone, Copy)]
 struct Heard {
     modulation: config::Modulation,
@@ -292,8 +295,9 @@ struct Heard {
     timestamp_ns: i64,
 }
 
-/// Per-demod-thread state for frame emission: dedup, collision detection,
-/// metrics, telemetry batching, and broadcast.
+/// The state that a demodulator thread needs to emit frames, for
+/// deduplication, collision detection, metrics, telemetry batching and
+/// broadcast.
 struct FrameEmitter {
     channel_id: String,
     frame_tx: broadcast::Sender<modem_api::Frame>,
@@ -369,7 +373,7 @@ impl FrameEmitter {
         });
     }
 
-    /// Flush pending frame/failure counts to telemetry.
+    /// Add the pending frame and failure counts to the telemetry.
     fn flush_telemetry(&mut self) {
         if self.pending_frames.is_empty() && self.pending_failures.is_empty() {
             return;
@@ -425,9 +429,9 @@ mod tests {
 
     #[test]
     fn demod_thread_does_not_write_signal_telemetry() {
-        // Structural proof: run_channel accepts Receiver<Arc<[f32]>>,
-        // not AudioInput.  When the channel is immediately closed,
-        // the demod thread exits without writing signal fields.
+        // run_channel takes a Receiver<Arc<[f32]>> and not an AudioInput.
+        // When the channel is already closed, it exits without writing the
+        // signal fields.
         let (tx, rx) = channel::bounded::<Arc<[f32]>>(1);
         drop(tx); // close immediately
 
@@ -445,7 +449,7 @@ mod tests {
             &telem,
         );
 
-        // Signal fields untouched by demod thread.
+        // The demodulator thread did not write the signal fields.
         let t = telem.lock().unwrap();
         assert_eq!(t.signal_rms, 0.0);
         assert_eq!(t.noise_rms, 0.0);
@@ -470,7 +474,7 @@ mod tests {
 
         assert_eq!(&*received1, &[1.0, 2.0, 3.0, 4.0]);
         assert_eq!(&*received2, &[1.0, 2.0, 3.0, 4.0]);
-        // Same Arc — zero-copy.
+        // Both received the same Arc, so the samples were not copied.
         assert!(Arc::ptr_eq(&received1, &received2));
     }
 
@@ -489,8 +493,8 @@ mod tests {
     }
 
     fn carrier_edges(dcd_rx: &mut broadcast::Receiver<modem_api::DcdEvent>) -> Vec<bool> {
-        // Collect DCD events: poll until the reader finishes
-        // (loopback returns 0 after all data consumed, reader exits).
+        // Collect DCD events until the reader exits and closes the channel,
+        // or for at most 5 seconds.
         let mut events = Vec::new();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while std::time::Instant::now() < deadline {

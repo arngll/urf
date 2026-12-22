@@ -6,29 +6,30 @@
 
 use twmodem::filter::Envelope;
 
-/// How long the meter measures the ambient level from a cold start
-/// before it judges any signal against it, in seconds.
+/// How long the meter measures the ambient level after a cold start before
+/// it judges whether a signal is present, in seconds.
 const SETTLE_SECONDS: f64 = 0.1;
 
-/// How long another station's signal may hold the channel busy before
-/// the noise floor starts to rise under it, in seconds: longer than
-/// any packet burst, so only a lasting change in the receiver's noise
-/// is taken for the ambient level.
+/// How long a signal may be present before the noise floor starts to rise
+/// under it, in seconds.  This is longer than any packet burst, so that
+/// only a lasting change in the receiver's noise is treated as the ambient
+/// level.
 const BUSY_LIMIT_SECONDS: f64 = 60.0;
 
 /// Signal level meter.
 ///
-/// Computes a running RMS envelope with separate signal and noise
-/// tracking.  The noise floor is estimated as the slow minimum of the
-/// envelope; anything significantly above it counts as "signal present"
-/// for occupancy measurement.
+/// Tracks the envelope of the signal's magnitude and a separate estimate of
+/// the noise floor.  The noise floor is a slow minimum of the envelope, and
+/// anything significantly above it counts as "signal present" when
+/// measuring occupancy.
 pub struct SignalMeter {
-    /// Smoothed RMS envelope (fast attack, slow release).
+    /// Smoothed envelope of the signal's magnitude (fast attack, slow
+    /// release).
     envelope: Envelope<f64>,
     /// Noise floor estimate (very slow follower of envelope minimum).
     noise_floor: f64,
-    /// Occupancy: running fraction of samples with signal present.
-    /// Exponentially weighted.
+    /// Occupancy: an exponentially weighted average of the fraction of
+    /// samples with a signal present.
     occupancy: f64,
     /// Noise floor tracking coefficient (very slow).
     noise_alpha: f64,
@@ -38,13 +39,14 @@ pub struct SignalMeter {
     noise_rise_alpha: f64,
     /// Precomputed: occupancy EWA coefficient (`noise_alpha * 2.0`).
     occ_alpha: f64,
-    /// Samples left in which the noise floor follows the envelope
-    /// outright, from a cold start: the ambient level, measured first.
+    /// The number of samples left in the settling period after a cold
+    /// start.  During that period the noise floor is set to the envelope,
+    /// to measure the ambient level.
     settling: usize,
-    /// Consecutive samples with signal present.
+    /// The number of consecutive samples with a signal present.
     busy: usize,
-    /// Consecutive busy samples after which the noise floor may rise
-    /// under the signal again.
+    /// The number of consecutive busy samples after which the noise floor
+    /// may rise again, even though a signal is present.
     busy_limit: usize,
 }
 
@@ -71,7 +73,6 @@ impl SignalMeter {
             occupancy: 0.0,
             noise_alpha,
             squelch_ratio: 6.0,
-            // Precomputed constants derived from noise_alpha.
             noise_rise_alpha: noise_alpha * 0.01,
             occ_alpha: noise_alpha * 2.0,
             settling: (SETTLE_SECONDS * sr) as usize,
@@ -118,12 +119,14 @@ impl SignalMeter {
         first_edge
     }
 
-    /// Move the noise floor after one sample: it follows the envelope
-    /// outright while settling from a cold start, falls toward it
-    /// quickly, and rises toward it slowly, but not under another
-    /// station's signal until that has lasted `busy_limit` samples, the
-    /// longest a channel is taken to be busy rather than a noisier
-    /// receiver.
+    /// Updates the noise floor after one sample.
+    ///
+    /// During the settling period after a cold start, the noise floor
+    /// equals the envelope.  After that it falls toward the envelope
+    /// quickly and rises toward it slowly.  It does not rise while a signal
+    /// is present, until the signal has lasted for more than `busy_limit`
+    /// samples.  A signal that lasts longer than that is taken to be a
+    /// noisier receiver and not a busy channel.
     fn follow_noise(&mut self) {
         if self.settling > 0 {
             self.settling -= 1;
@@ -298,8 +301,8 @@ mod tests {
         assert!(dcd.is_active());
     }
 
-    /// Seeded white noise of peak amplitude `amplitude`: energy across
-    /// the band that no demodulator decodes.
+    /// Returns seeded white noise with a peak amplitude of `amplitude`.  It
+    /// has energy across the band, but no demodulator decodes it.
     fn noise(seed: u64, amplitude: f32, n: usize) -> Vec<f32> {
         let mut state = seed;
         (0..n)
@@ -312,7 +315,8 @@ mod tests {
             .collect()
     }
 
-    /// The DCD state at the end of each 1024-sample chunk of `samples`.
+    /// Returns the DCD state at the end of each 1024-sample chunk of
+    /// `samples`.
     fn busy_by_chunk(
         meter: &mut SignalMeter,
         dcd: &mut crate::dcd::DcdTracker,
