@@ -10,8 +10,6 @@
 //! A test spawns processes and asks them questions; what this crate
 //! holds is the asking, so each suite says only what it is testing.
 
-#![warn(missing_docs)]
-
 pub mod axinetd;
 pub mod jnos2;
 pub mod linbpq;
