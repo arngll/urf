@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::time::Duration;
+use std::num::NonZeroU32;
 
 use rustix::io::Errno;
 use urf::packet;
@@ -8,14 +8,13 @@ use urf::types::rose::Address;
 use urf::types::station;
 use urf::wire::ax25::Path as Digipeaters;
 use urf::wire::calls::{Cause as Failure, Rose};
-use urf::wire::rose::{
-    Cause, IDLE_MOST_MINUTES, Party, Path, Setting, Station, TIMER_MOST_SECONDS,
-};
+use urf::wire::rose::{Cause, IDLE_MOST, Party, Path, Setting, Station, TIMER_MOST};
 use urf::wire::{Bounded, Local, Via};
 
 use super::ax25::{self, ADDRESS, Device, Slot, address_at, digipeaters};
 use super::{
-    INT, MINUTE, OptionLength, SIOCPROTOPRIVATE, ax25_address, errno_of, errno_of_local, option_int,
+    INT, Minutes, OptionLength, SIOCPROTOPRIVATE, Seconds, ax25_address, errno_of, errno_of_local,
+    option_int,
 };
 
 pub(crate) const SOL_ROSE: i32 = 260;
@@ -54,14 +53,11 @@ const ROUTE_NDIGIS: usize = ROUTE_DEVICE + libc::IFNAMSIZ;
 const ROUTE_DIGIPEATERS: usize = ROUTE_NDIGIS + 1;
 const ROUTE_STRUCT: usize = ROUTE_DIGIPEATERS + ax25::MAX_DIGIS * ADDRESS;
 
-const DEFAULT_T1: Timer = Bounded::new(200).unwrap();
-const DEFAULT_T2: Timer = Bounded::new(180).unwrap();
-const DEFAULT_T3: Timer = Bounded::new(180).unwrap();
-const DEFAULT_IDLE: Idle = Bounded::new(0).unwrap();
-const DEFAULT_HOLDBACK: Timer = Bounded::new(5).unwrap();
-
-type Timer = Bounded<1, TIMER_MOST_SECONDS>;
-type Idle = Bounded<0, IDLE_MOST_MINUTES>;
+const DEFAULT_T1: Seconds = Seconds(NonZeroU32::new(200).unwrap());
+const DEFAULT_T2: Seconds = Seconds(NonZeroU32::new(180).unwrap());
+const DEFAULT_T3: Seconds = Seconds(NonZeroU32::new(180).unwrap());
+const DEFAULT_IDLE: Minutes = Minutes(0);
+const DEFAULT_HOLDBACK: Seconds = Seconds(NonZeroU32::new(5).unwrap());
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Sockaddr {
@@ -90,11 +86,11 @@ pub(crate) enum Sockopt {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CircuitOption {
-    T1(Timer),
-    T2(Timer),
-    T3(Timer),
-    Idle(Idle),
-    Holdback(Timer),
+    T1(Seconds),
+    T2(Seconds),
+    T3(Seconds),
+    Idle(Minutes),
+    Holdback(Seconds),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -260,15 +256,13 @@ impl Sockopt {
         let int = option_int(value)?;
         let option = match SockoptName::read(number)? {
             SockoptName::Defer => Some(Self::Defer(Defer::of(int))),
-            SockoptName::T1 => Bounded::new(int).map(|t1| Self::Circuit(CircuitOption::T1(t1))),
-            SockoptName::T2 => Bounded::new(int).map(|t2| Self::Circuit(CircuitOption::T2(t2))),
-            SockoptName::T3 => Bounded::new(int).map(|t3| Self::Circuit(CircuitOption::T3(t3))),
-            SockoptName::Idle => {
-                Bounded::new(int).map(|idle| Self::Circuit(CircuitOption::Idle(idle)))
-            }
+            SockoptName::T1 => Seconds::new(int).map(|t1| Self::Circuit(CircuitOption::T1(t1))),
+            SockoptName::T2 => Seconds::new(int).map(|t2| Self::Circuit(CircuitOption::T2(t2))),
+            SockoptName::T3 => Seconds::new(int).map(|t3| Self::Circuit(CircuitOption::T3(t3))),
+            SockoptName::Idle => Some(Self::Circuit(CircuitOption::Idle(Minutes(int)))),
             SockoptName::Qbitincl => Some(Self::Qbitincl(Qbitincl::of(int))),
             SockoptName::Holdback => {
-                Bounded::new(int).map(|hold| Self::Circuit(CircuitOption::Holdback(hold)))
+                Seconds::new(int).map(|hold| Self::Circuit(CircuitOption::Holdback(hold)))
             }
         };
         option.ok_or(Errno::INVAL)
@@ -285,8 +279,8 @@ impl Sockopt {
                 | CircuitOption::T2(seconds)
                 | CircuitOption::T3(seconds)
                 | CircuitOption::Holdback(seconds),
-            ) => seconds.get(),
-            Self::Circuit(CircuitOption::Idle(minutes)) => minutes.get(),
+            ) => seconds.0.get(),
+            Self::Circuit(CircuitOption::Idle(minutes)) => minutes.0,
             Self::Defer(defer) => defer as u32,
             Self::Qbitincl(qbitincl) => qbitincl as u32,
         }
@@ -344,23 +338,16 @@ impl Qbitincl {
     }
 }
 
-fn duration(seconds: Timer) -> Duration {
-    Duration::from_secs(seconds.get().into())
-}
-
-fn idle_timeout(minutes: Idle) -> Option<Duration> {
-    let seconds = u64::from(minutes.get()) * MINUTE;
-    (seconds > 0).then(|| Duration::from_secs(seconds))
-}
-
 impl From<CircuitOption> for Setting {
     fn from(circuit: CircuitOption) -> Self {
         match circuit {
-            CircuitOption::T1(seconds) => Self::T1(duration(seconds)),
-            CircuitOption::T2(seconds) => Self::T2(duration(seconds)),
-            CircuitOption::T3(seconds) => Self::T3(duration(seconds)),
-            CircuitOption::Idle(minutes) => Self::Idle(idle_timeout(minutes)),
-            CircuitOption::Holdback(seconds) => Self::HoldBack(duration(seconds)),
+            CircuitOption::T1(seconds) => Self::T1(seconds.duration().min(TIMER_MOST)),
+            CircuitOption::T2(seconds) => Self::T2(seconds.duration().min(TIMER_MOST)),
+            CircuitOption::T3(seconds) => Self::T3(seconds.duration().min(TIMER_MOST)),
+            CircuitOption::Idle(minutes) => {
+                Self::Idle(minutes.duration().map(|idle| idle.min(IDLE_MOST)))
+            }
+            CircuitOption::Holdback(seconds) => Self::HoldBack(seconds.duration().min(TIMER_MOST)),
         }
     }
 }

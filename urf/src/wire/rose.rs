@@ -60,14 +60,8 @@ impl Digipeaters {
 
 const DNIC_DIGITS: usize = 4;
 const TIMER_LEAST: Duration = Duration::from_secs(1);
-const CLOCK_HZ: u32 = 1000;
-const MINUTE: u32 = 60;
-
-pub const TIMER_MOST_SECONDS: u32 = u32::MAX / CLOCK_HZ;
-pub const IDLE_MOST_MINUTES: u32 = u32::MAX / (MINUTE * CLOCK_HZ);
-
-const TIMER_MOST: Duration = Duration::from_secs(TIMER_MOST_SECONDS as u64);
-const IDLE_MOST: Duration = Duration::from_secs((IDLE_MOST_MINUTES * MINUTE) as u64);
+pub const TIMER_MOST: Duration = Duration::from_secs(3600);
+pub const IDLE_MOST: Duration = Duration::from_secs(86_400);
 
 impl TryFrom<v1::rose::Address> for Address {
     type Error = Malformed;
