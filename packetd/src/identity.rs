@@ -15,7 +15,7 @@ use urf::wire::netrom::NeighborSettings;
 use urf::wire::rose::{FarEnds, Workaround};
 use urf::wire::station::NeighborOptions;
 
-use crate::{port, rose};
+use crate::port;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NetromNode {
@@ -29,6 +29,12 @@ pub(crate) struct RoseNode {
     pub(crate) address: Address,
     pub(crate) coverage: Vec<Address>,
     pub(crate) far_ends: FarEnds,
+}
+
+impl RoseNode {
+    pub(crate) fn differs_only_in_far_ends(&self, other: &Self) -> bool {
+        *self == Self { far_ends: self.far_ends.clone(), ..other.clone() }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -238,8 +244,8 @@ impl Routes {
     /// The route table the ROSE routes make, longest mask first.
     pub(crate) fn rose_table(&self) -> protocol::rose::route::Routes<Via<port::Num>> {
         let mut routes = protocol::rose::route::Routes::default();
-        for RoseRouteEntry { route, options } in &self.rose {
-            routes.add(route.prefix, route.mask, route.via(), rose::workarounds(options));
+        for RoseRouteEntry { route, .. } in &self.rose {
+            routes.add(route.prefix, route.mask, route.via());
         }
         routes
     }

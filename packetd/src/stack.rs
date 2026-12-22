@@ -8,8 +8,8 @@ use urf::types::station;
 
 use crate::config::{NetromConfig, PortNetrom, RoseConfig};
 use crate::identity::{
-    Applied, Configured, Identity, Neighbor, NotRemoved, RoseRoute, RoseRouteEntry, Routes,
-    UnknownNeighbor,
+    Applied, Configured, Identity, Neighbor, NotRemoved, RoseNode, RoseRoute, RoseRouteEntry,
+    Routes, UnknownNeighbor,
 };
 use crate::port;
 use crate::rose;
@@ -132,9 +132,7 @@ impl Stack {
         if netrom_restarted {
             inner.restart_netrom();
         }
-        if old.rose != new.rose {
-            inner.restart_rose();
-        }
+        inner.rose_changed(old.rose.as_ref(), new.rose.as_ref());
         Ok(Outcome { applied, netrom_restarted })
     }
 
@@ -305,6 +303,7 @@ impl Inner {
             address: node.address,
             node: node.ax25,
             routes,
+            far_ends: rose::far_ends(&node.far_ends),
             params: rose.config.params,
             max_calls: rose.config.max_calls,
             out_of_order: rose.config.out_of_order,
@@ -317,6 +316,22 @@ impl Inner {
         match rose::start(setup) {
             Ok(started) => *running = Some(started),
             Err(e) => tracing::error!(error = %e, "ROSE: the switch did not start"),
+        }
+    }
+
+    fn rose_changed(&mut self, old: Option<&RoseNode>, new: Option<&RoseNode>) {
+        match (old, new) {
+            (old, new) if old == new => {}
+            (Some(old), Some(new)) if new.differs_only_in_far_ends(old) => {
+                self.rose_far_ends_changed(new);
+            }
+            _ => self.restart_rose(),
+        }
+    }
+
+    fn rose_far_ends_changed(&self, node: &RoseNode) {
+        if let Some((_, Some((handle, _)))) = &self.rose {
+            handle.far_ends_are(rose::far_ends(&node.far_ends));
         }
     }
 

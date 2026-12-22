@@ -1094,7 +1094,8 @@ from or relays for comes from somewhere: from a client's `Bind`, from
 the station's identity, or from the neighbors and routes the station
 configures.  The station's identity, set with `Configure`, names the
 NET/ROM node, by address and alias; the ROSE node, by its link-layer
-address and the X.121 addresses it answers for; the station's ARNGLL
+address and the X.121 addresses it answers for, with the call options of
+the far ends it exchanges calls with; the station's ARNGLL
 address; and, for each port, its address and the addresses it repeats
 frames for as a digipeater.  Each part is optional, and a protocol whose
 part is missing does not run: until the identity names a NET/ROM node,
@@ -1112,9 +1113,13 @@ so that two programs configuring the same station cannot overwrite
 each other without noticing (`CONFIGURATION_CHANGED`).
 `Configuration` reads the identity in force.  Changing the NET/ROM or
 ROSE part restarts that protocol, which ends its circuits, and its
-dialed and ringing calls, with the reason `STOPPING`.  The identity,
-like the station's neighbors and routes, belongs to no client and
-outlives them all, lasting until it is replaced or the provider
+dialed and ringing calls, with the reason `STOPPING`.  The one exception
+is the ROSE node's table of far-end options.  A circuit takes its
+options from the table when it is set up and does not consult it again,
+so a `Configure` that changes nothing else in the ROSE node replaces the
+table and ends no circuit; the new options apply to later calls.  The
+identity, like the station's neighbors and routes, belongs to no client
+and outlives them all, lasting until it is replaced or the provider
 restarts.  (SI1, SI2)
 
 What does not name an address, such as the ports themselves, their
@@ -1122,6 +1127,21 @@ modems, timers, broadcast intervals and limits, is the provider's own
 configuration, outside this interface, much as a kernel takes its
 interfaces' addresses and routes from `ifconfig` and `route` but its
 device drivers from elsewhere.
+
+The ROSE node's far-end options are for an implementation several nodes
+past any neighbor.  Each entry of the table is an address prefix, the
+number of its digits that must match, from none to all ten, and a set
+of call options, the `Workaround` values of `rose.proto` that a neighbor
+may also carry.  An address has the options of the longest prefix that
+matches it and of no other, and an entry of which no digit must match
+gives its options to every address that no longer prefix matches.
+
+A circuit's call options are those of the neighbor it goes through
+together with those the table gives the far end's address, which is the
+called address of a circuit the client places and the calling address of
+one it answers.  Routes neither carry these options nor affect them.  A
+circuit keeps the options it was set up with, so a change to a
+neighbor's call options or to the table applies only to later calls.
 
 ### Calls the Provider Handles Itself
 
@@ -1216,35 +1236,19 @@ number of its digits that must match, and the neighbor to send matching
 calls to.  The neighbor must already be configured on the route's port
 (`NEIGHBOR_NOT_FOUND`).  Routes for the same prefix are tried in the
 order they were added, and routes added before the identity names a ROSE
-node take effect when ROSE starts.
-
-`RouteAdd` takes a `RouteEntry` of `rose.proto`, which is a route and
-the call options it carries, the same `Workaround` values of
-`rose.proto` that a neighbor may carry.  The route itself is known by
-the digits of its prefix that must match, their number, its neighbor and
-its port, so two routes whose prefixes differ only in later digits are
-one route.  Adding a route that is already there replaces its options
-and leaves it where it was in the order.
-
-A circuit's call options are those of the neighbor it goes through
-together with those of the longest route prefix that matches the far
-end's address.  Where several routes have that prefix, the options of
-all of them apply.  The far end's address is the called address of a
-circuit the client places and the calling address of one it answers, and
-only the address selects the route, whichever neighbor the circuit goes
-through.  A route of which no digit must match gives its options to
-every address that no longer prefix matches.  A circuit keeps the
-options it was set up with, so a change to a neighbor's or a route's
-call options applies only to later calls.
+node take effect when ROSE starts.  A route is known by the digits of
+its prefix that must match, their number, its neighbor and its port, so
+two routes whose prefixes differ only in later digits are one route.
+Adding a route that is already there changes nothing and leaves it where
+it was in the order.
 
 `RouteAdd` sets no NET/ROM routes: NET/ROM's static routing is
-given by its neighbors' NET/ROM settings.  `RouteRemove` names a route
-without its options and removes it whatever they are, or makes the provider forget a NET/ROM destination it has learned, which
-it will learn again from the next broadcast that names it; one that is
-not there is `ROUTE_NOT_FOUND`.  `RouteStat` reads the routing tables,
-including the routes created by binding names.  It lists each ROSE route
-with the options that route was given, and gives every alias by
-which each NET/ROM destination is known.  A NET/ROM route learned from
+given by its neighbors' NET/ROM settings.  `RouteRemove` removes a
+route, or makes the provider forget a NET/ROM destination it has
+learned, which it will learn again from the next broadcast that names
+it; one that is not there is `ROUTE_NOT_FOUND`.  `RouteStat` reads the
+routing tables, including the routes created by binding names, and gives
+every alias by which each NET/ROM destination is known.  A NET/ROM route learned from
 broadcasts has an obsolescence count, the number of broadcast intervals
 left before it is dropped if no broadcast names it again.  A route given
 by a neighbor's settings is locked: it does not age, and it is reported
@@ -1384,7 +1388,7 @@ carries, and is the most of a packet that one DATA packet carries: a
 packet no longer than paclen goes in one DATA packet without the M bit,
 and a longer one in several of paclen, all but the last marked M, which
 the far end puts back together if it reassembles and otherwise receives
-as separate packets.  On a circuit whose neighbor or route has the
+as separate packets.  On a circuit whose neighbor or far end has the
 `message-per-packet` option, each packet goes in one DATA packet without
 the M bit, whatever paclen is, and the circuit's largest packet is the
 most one DATA packet carries on the link to the neighbor.  A circuit whose client gives no paclen has the
@@ -1392,7 +1396,7 @@ provider's.  Paclen is also the packet size in force for what is
 received: a DATA packet longer than paclen resets the call with cause
 local procedure error and diagnostic 39, as X.25 resets one longer than
 its packet size, and is not delivered, unless the circuit's neighbor or
-route has the `long-data-packets` option, with which a DATA packet
+far end has the `long-data-packets` option, with which a DATA packet
 of any length is delivered.  A run of DATA packets marked M is delivered
 as the one packet they make.  A client sends an X.25 interrupt, one to
 thirty-two octets, with the `interrupt` control.  The provider sends it
@@ -1401,7 +1405,7 @@ outside the flow control of the circuit's data and answers
 has confirmed the last; or it refuses it with `InterruptRefused`, whose
 reason is `NOT_READY` while the call is not yet accepted or is being
 reset or cleared, and `NO_INTERRUPTS` on a circuit whose neighbor or
-route has the `nointerrupts` option.  An interrupt from the far end
+far end has the `nointerrupts` option.  An interrupt from the far end
 is confirmed by the provider and read as an `Interrupt` event, at or
 before the place among the data where the far end sent it.  A reset
 discards every interrupt not yet sent or not yet confirmed.  Where the link to the neighbor cannot carry

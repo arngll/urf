@@ -2633,18 +2633,30 @@ longer DATA packet resets both halves of the call, as described with
 the switch below.
 
 These four options work around the ROSE implementation at the far end
-of a call, and an operator sets them on a neighbor or on a route.
+of a call, and an operator sets them on a neighbor or on a prefix of the
+far end's address.  The prefixes are a table in the identity's
+`rose.Node` (`rose::far_end::Table`), apart from the routes.
 `Rose::params_through` finds a call's options when the call is placed,
 taken or sent on to the next alternative.  It unites those of the
 neighbor the call goes through, from the port's table, with those of
-the longest route prefix that matches the far end's address
-(`Routes::workarounds_for`): the called address of a call this node
-places, and the calling address in the facilities of one it takes.  The
-route's options are found by address alone, so they apply even to a call
-that arrives through another neighbor, or that leaves by a shorter
-prefix because no neighbor of the longer one can take it.  A call keeps
-the options it was given, and a later change to a neighbor or a route
-applies to later calls.
+the longest prefix in the far-end table that matches the far end's
+address (`far_end::Table::workarounds_for`): the called address of a
+call this node places, and the calling address in the facilities of one
+it takes.  Routes have no part in this, so a program that clears the
+routes and adds its own leaves every address with the options the
+operator gave it, whichever neighbor its calls then go through.  A call
+keeps the options it was given, and a later change to a neighbor or to
+the table applies to later calls.
+
+The far-end table is the one part of the ROSE node's configuration that
+changes without a restart.  Anything else in the node, its addresses or
+its callsign, is what its calls were set up with, so `Stack::configure`
+ends them and starts ROSE again.  A call takes its options from the
+table once, when it is set up, and nothing that is running depends on
+the table afterwards.  When the table is all that differs
+(`RoseNode::differs_only_in_far_ends`), the stack hands the new one to
+the running task (`Handle::far_ends_are`), and an operator who corrects
+one prefix does not lose the calls that are up.
 
 Each half of a switched call has its own options, found the same way
 from the neighbor on that half and the address at its far end, as the
@@ -2728,12 +2740,9 @@ every address that no longer prefix does.
 ##### `rose::route`
 
 The static routes, `Routes<N>`: an X.121 prefix, its mask in
-digits, the neighbors it is reached through in the order to
-try them, and the workarounds its routes carry; `neighbors_for` gives
-the neighbors longest mask first (`rose_route.c`, `rose_get_neigh`).
-`workarounds_for` gives an address the workarounds of the longest
-prefix that matches it and no others.  Where several routes share that
-prefix, `add` has already united theirs.
+digits, and the neighbors it is reached through in the order to
+try them; `neighbors_for` gives the neighbors longest mask first
+(`rose_route.c`, `rose_get_neigh`).
 
 A call for another node is switched, as `rose_route.c` switches it
 (`rose_route_frame`).  The ROSE thread keeps a transit table beside
@@ -3676,9 +3685,10 @@ rose {
 ```
 
 The node's X.121 address, the addresses it covers besides (W2VY's
-COVERAGE, whose exchanges are six-digit national numbers) and its L2
-callsign are the identity's `rose.Node`; its static routes, prefix,
-digits, neighbor, port and options, are `RouteAdd`'s (packet-api.md, "Routes").
+COVERAGE, whose exchanges are six-digit national numbers), its L2
+callsign and the options of its far ends, by address prefix, are the
+identity's `rose.Node`; its static routes, prefix, digits, neighbor and
+port, are `RouteAdd`'s (packet-api.md, "Routes").
 
 ### Data Flow
 

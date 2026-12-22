@@ -40,6 +40,7 @@ use bytes::Bytes;
 use protocol::ax25::segment::SegmentSession;
 use protocol::netrom::routing::Via;
 use protocol::rose::access;
+use protocol::rose::far_end;
 use protocol::rose::neighbor::{MaxCalls, Neighbor};
 use protocol::rose::route::Routes;
 use protocol::rose::state::{self, Call, Closed, Indication, Unreadable};
@@ -50,7 +51,9 @@ use urf::codec::rose::packet::{
 };
 use urf::types::rose::Address;
 use urf::types::station;
-use urf::wire::rose::{Dial, InterruptRefused, OptionName, Setting, Station, UserData, Workaround};
+use urf::wire::rose::{
+    Dial, FarEnds, InterruptRefused, OptionName, Setting, Station, UserData, Workaround,
+};
 use urf::wire::{Settings, ax25};
 
 use crate::listener::{Incoming, NotTaken};
@@ -83,7 +86,11 @@ const LONGEST_PACLEN: NonZeroUsize = NonZeroUsize::new(LARGEST_PACKET as usize).
 
 const GOODBYE: Clear = Clear { cause: 0, diagnostic: 0 };
 
-pub(crate) fn workarounds(options: &BTreeSet<Workaround>) -> state::Workarounds {
+pub(crate) fn far_ends(listed: &FarEnds) -> far_end::Table {
+    listed.iter().map(|(prefix, options)| (*prefix, workarounds(options))).collect()
+}
+
+fn workarounds(options: &BTreeSet<Workaround>) -> state::Workarounds {
     options.iter().copied().map(workaround).collect()
 }
 
@@ -109,6 +116,7 @@ pub(crate) struct Handle {
 pub(crate) enum Command {
     Connect { from: Station, dial: Box<Dial>, session: Attachment },
     Routes(Routes<Via<port::Num>>),
+    FarEnds(far_end::Table),
     Shutdown,
 }
 
@@ -135,6 +143,10 @@ impl Handle {
     pub(crate) fn route(&self, routes: Routes<Via<port::Num>>) {
         let _ = self.commands.send(Command::Routes(routes));
     }
+
+    pub(crate) fn far_ends_are(&self, far_ends: far_end::Table) {
+        let _ = self.commands.send(Command::FarEnds(far_ends));
+    }
 }
 
 /// What the ROSE thread is given at start.
@@ -145,6 +157,7 @@ pub(crate) struct Setup {
     /// This node's callsign, which a clear says the call failed at.
     pub(crate) node: station::Id,
     pub(crate) routes: Routes<Via<port::Num>>,
+    pub(crate) far_ends: far_end::Table,
     pub(crate) params: state::Params,
     /// How many calls a neighbor link holds at once.
     pub(crate) max_calls: MaxCalls,
@@ -371,6 +384,7 @@ pub(crate) struct Rose {
     address: Address,
     node: station::Id,
     routes: Routes<Via<port::Num>>,
+    far_ends: far_end::Table,
     params: state::Params,
     max_calls: MaxCalls,
     out_of_order_for: Duration,
@@ -413,6 +427,7 @@ impl Rose {
             address: setup.address,
             node: setup.node,
             routes: setup.routes,
+            far_ends: setup.far_ends,
             params: setup.params,
             max_calls: setup.max_calls,
             out_of_order_for: setup.out_of_order,
@@ -568,6 +583,7 @@ impl Rose {
         match command {
             Command::Connect { from, dial, session } => self.connect(from, *dial, session),
             Command::Routes(routes) => self.routes_are(routes),
+            Command::FarEnds(far_ends) => self.far_ends = far_ends,
             Command::Shutdown => unreachable!("handled by the loop"),
         }
     }
@@ -1792,7 +1808,7 @@ impl Rose {
     }
 
     fn workarounds_through(&self, via: Via<port::Num>, remote: &Address) -> state::Workarounds {
-        self.neighbor_workarounds(via) | self.routes.workarounds_for(remote)
+        self.neighbor_workarounds(via) | self.far_ends.workarounds_for(remote)
     }
 
     fn neighbor_workarounds(&self, via: Via<port::Num>) -> state::Workarounds {
