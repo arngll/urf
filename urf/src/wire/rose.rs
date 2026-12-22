@@ -332,7 +332,7 @@ impl From<Workaround> for i32 {
 pub enum NotForAFarEnd {
     #[error("no such option")]
     Unknown,
-    #[error("a neighbor's option, not a far end's")]
+    #[error("a neighbor's option, not a prefix's")]
     Neighbors,
 }
 

@@ -33,18 +33,18 @@ fn rose_node(node: &rose::Node) -> String {
     format!("rose node {} at{at}", node.ax25)
 }
 
-fn far_end((prefix, options): (&Prefix, &BTreeSet<rose::Workaround>)) -> String {
+fn prefix_block((prefix, options): (&Prefix, &BTreeSet<rose::Workaround>)) -> String {
     let options: Vec<String> = options.iter().map(ToString::to_string).collect();
     let options = options.join("; ");
     if prefix.digits() == 0 {
-        format!("far-end \"0\" mask=0 {{ options {{ {options} }} }}")
+        format!("prefix \"0\" mask=0 {{ options {{ {options} }} }}")
     } else {
-        format!("far-end \"{prefix}\" {{ options {{ {options} }} }}")
+        format!("prefix \"{prefix}\" {{ options {{ {options} }} }}")
     }
 }
 
 fn rose(node: &rose::Node) -> impl Iterator<Item = String> {
-    std::iter::once(rose_node(node)).chain(node.far_ends.iter().map(far_end))
+    std::iter::once(rose_node(node)).chain(node.far_ends.iter().map(prefix_block))
 }
 
 fn station(station: &Station) -> Vec<String> {

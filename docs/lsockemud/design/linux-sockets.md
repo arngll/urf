@@ -1080,11 +1080,11 @@ A Linux program at the far end would read each DATA packet of a
 sequence as a record of its own.  An operator whose station has calls
 to such programs gives the `message-per-packet` option, in packetd's
 identity file, to the neighbor they are routed through or, in a
-`far-end` stanza, to the prefix of those programs' addresses (errata,
-"Options").  Neither is a program's to change: no routing ioctl carries
-an option, and one that clears or adds routes leaves both as the
-operator wrote them.  packetd then
-sends each write on those calls as one DATA packet with the M bit
+`prefix` block, to calls whose far end's address begins with the digits
+those programs' addresses share (errata, "Options").  Neither is a
+program's to change: no routing ioctl carries an option, and one that
+clears or adds routes leaves both as the operator wrote them.  packetd
+then sends each write on those calls as one DATA packet with the M bit
 clear, and the circuit's largest packet is the most one DATA packet
 carries on the link the call goes over.
 

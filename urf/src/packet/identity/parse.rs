@@ -34,8 +34,8 @@ pub(crate) static ROSE: Section = Section {
             Args { positional: Positional::Exactly(1), properties: &["via", "port", "mask"] },
         ),
         with(
-            "far-end",
-            Type::Entries(&FAR_END),
+            "prefix",
+            Type::Entries(&PREFIX),
             Args { positional: Positional::Exactly(1), properties: &["mask"] },
         ),
     ],
@@ -43,7 +43,7 @@ pub(crate) static ROSE: Section = Section {
 
 static ROSE_ROUTE: Section = Section { keys: &[key("options", Type::Table(values(0)))] };
 
-static FAR_END: Section = Section { keys: &[key("options", Type::Table(values(0)))] };
+static PREFIX: Section = Section { keys: &[key("options", Type::Table(values(0)))] };
 
 pub(crate) static PORT: Section = Section {
     keys: &[
@@ -170,15 +170,15 @@ fn rose_node(doc: &KdlDocument) -> Result<rose::Node, Refused> {
         .map(|node| x121("rose address", positional(node, "rose address")?));
     let address = addresses.next().ok_or_else(|| Refused::Missing("rose address".into()))??;
     let coverage = addresses.collect::<Result<Vec<_>, _>>()?;
-    Ok(rose::Node { ax25, address, coverage, far_ends: far_ends(doc)? })
+    Ok(rose::Node { ax25, address, coverage, far_ends: prefix_blocks(doc)? })
 }
 
-fn far_ends(doc: &KdlDocument) -> Result<rose::FarEnds, Refused> {
-    const KEY: &str = "rose far-end";
+fn prefix_blocks(doc: &KdlDocument) -> Result<rose::FarEnds, Refused> {
+    const KEY: &str = "rose prefix";
     let mut far_ends = rose::FarEnds::new();
-    for node in nodes_named(doc, "far-end") {
+    for node in nodes_named(doc, "prefix") {
         let (address, digits) = rose_prefix(KEY, node)?;
-        let options = far_end_options(KEY, node)?;
+        let options = prefix_options(KEY, node)?;
         if far_ends.insert(address.prefix(digits.get()), options).is_some() {
             return Err(invalid(KEY, positional(node, KEY)?, "a prefix is given once"));
         }
@@ -186,7 +186,7 @@ fn far_ends(doc: &KdlDocument) -> Result<rose::FarEnds, Refused> {
     Ok(far_ends)
 }
 
-fn far_end_options(key: &str, node: &KdlNode) -> Result<BTreeSet<rose::Workaround>, Refused> {
+fn prefix_options(key: &str, node: &KdlNode) -> Result<BTreeSet<rose::Workaround>, Refused> {
     let key = format!("{key} {} options", positional(node, key)?);
     let options = named_options(node)
         .map(|name| {
@@ -205,7 +205,7 @@ fn named_options(node: &KdlNode) -> impl Iterator<Item = &str> {
 fn rose_route(node: &KdlNode) -> Result<rose::Route, Refused> {
     const KEY: &str = "rose route";
     if node.children().is_some_and(|doc| doc.get("options").is_some()) {
-        let reason = "a call's options are set by address, in a far-end block";
+        let reason = "a call's options are set by address, in a prefix block";
         return Err(invalid(KEY, "options", reason));
     }
     let (prefix, digits) = rose_prefix(KEY, node)?;

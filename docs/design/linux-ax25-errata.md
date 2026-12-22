@@ -108,14 +108,15 @@ port "vhf" {
 }
 ```
 
-The options of an address prefix go in a block of the same shape under
-a `far-end` line in the `rose` block, which refuses the two AX.25
-options.  The prefix is 1 to 10 digits, and `mask=`, as on a route,
-counts fewer of them:
+A `prefix` block in the `rose` block gives the options of calls whose
+far end's address begins with its digits.  Its `options` block has the
+same shape as a neighbor's, and refuses the two AX.25 options.  The
+prefix is 1 to 10 digits, and `mask=`, as on a route, counts fewer of
+them:
 
 ```kdl
 rose {
-    far-end "2080" {
+    prefix "2080" {
         options {
             message-per-packet
             nointerrupts
@@ -128,17 +129,16 @@ rose {
 |---|---|---|---|
 | `long-info-fields` | neighbor | R1 | packetd accepts information fields of up to 260 octets from the neighbor |
 | `segment-unnegotiated` | neighbor | R2 | packetd segments layer 3 packets longer than N1 and reassembles segments, without having negotiated either |
-| `long-data-packets` | neighbor or far end | R3 | packetd accepts a ROSE DATA packet of any length, on a call of its own clients or one it switches |
-| `message-per-packet` | neighbor or far end | R3, R4 | packetd sends each message of a call as one DATA packet with the M bit clear |
-| `nointerrupts` | neighbor or far end | R6 | packetd originates no INTERRUPT packet on a call: it refuses a client's interrupt |
-| `resend-after-reset` | neighbor or far end | R13 | after a reset of a call, packetd sends again the DATA packets that were unacknowledged, unless the far end's reset refused the packet itself |
+| `long-data-packets` | neighbor or prefix | R3 | packetd accepts a ROSE DATA packet of any length, on a call of its own clients or one it switches |
+| `message-per-packet` | neighbor or prefix | R3, R4 | packetd sends each message of a call as one DATA packet with the M bit clear |
+| `nointerrupts` | neighbor or prefix | R6 | packetd originates no INTERRUPT packet on a call: it refuses a client's interrupt |
+| `resend-after-reset` | neighbor or prefix | R13 | after a reset of a call, packetd sends again the DATA packets that were unacknowledged, unless the far end's reset refused the packet itself |
 
 An operator whose neighbor is a Linux node sets the ROSE options on the
 neighbor, and they apply to every call that goes through it.  A Linux
-node further away is better named by its address.  A `far-end` prefix
-gives a range of addresses, and its options apply to every call whose
-far end is in that range, whichever neighbor the call goes through.  A
-call has the options of its neighbor together with those of the longest
+node further away is better named by its address, in a prefix block,
+whose options apply whichever neighbor the call goes through.  A call
+has the options of its neighbor together with those of the longest
 prefix that matches the far end's address.  The options of a shorter
 prefix that also matches are not added.  A prefix with a mask of 0
 matches every address, so its options apply to every call whose far end
@@ -147,7 +147,7 @@ no longer prefix matches.
 These options are apart from the routes, because the routes are not
 always the operator's.  A program that lsockemud serves may clear every
 ROSE route and add its own, and Linux's route requests have no place for
-an option.  Nothing done to a route changes a far end's options, and an
+an option.  Nothing done to a route changes a prefix block, and an
 `options` block under a `route` line is refused.
 
 For a call that packetd places, the far end's address is the called
@@ -545,7 +545,7 @@ octets and its second returns 10, where one message of 263 was sent.
 The test
 `r3_r4_without_message_per_packet_packetd_splits_263_octets_and_linux_reads_253_then_10`
 saw this, with packetd as the station that follows X.25, and
-`r3_r4_with_message_per_packet_on_the_far_end_alone_linux_reads_263_octets_whole`
+`r3_r4_with_message_per_packet_on_a_prefix_alone_linux_reads_263_octets_whole`
 saw the program read the whole message when the option is on a prefix of
 its address alone.
 
