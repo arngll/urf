@@ -54,10 +54,7 @@ impl Frames {
                     events.push(Event::Decoded { framing: Framing::Hdlc, payload, corrections: 0 })
                 }
                 Ok(None) => {}
-                Err(_) => {
-                    events.push(Event::Rejected(Framing::Hdlc));
-                    *hdlc = HdlcDecoder::new();
-                }
+                Err(_) => events.push(Event::Rejected(Framing::Hdlc)),
             }
         }
         if let Some(fx25) = &mut self.fx25 {

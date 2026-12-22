@@ -24,6 +24,7 @@ const LAST_SEVEN_BITS: u8 = 0b0111_1111;
 const SEVEN_ONES: u8 = 0b0111_1111;
 
 const IDLE_LINE: u8 = 0b1111_1111;
+const ONES_FORGOTTEN: u8 = 0b0000_0000;
 
 const FLAG_BITS_TAKEN_AS_DATA: usize = 6;
 
@@ -189,6 +190,7 @@ impl HdlcDecoder {
         };
         frame.opening.age = frame.opening.age.saturating_add(1);
         if self.last_bits & LAST_SEVEN_BITS == SEVEN_ONES {
+            self.last_bits = ONES_FORGOTTEN;
             self.frame = None;
             return Err(HdlcError::Abort);
         }
