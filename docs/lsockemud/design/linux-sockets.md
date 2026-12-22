@@ -1649,6 +1649,19 @@ family, and is the same code for each.
   The kernel had no such daemon to wait for.  lsockemud may have taken
   the request and gone on placing the call, so the socket can still
   connect after that.
+* A handler that leaves by `longjmp` or `siglongjmp` while its signal
+  interrupts a blocking `connect` is not supported.  The handler runs
+  inside librax25's `connect`, with the signals that were not pending
+  still blocked, and a jump out of it passes over the rest of that
+  function.  The descriptor librax25 watches signals with and its
+  connection to lsockemud then stay open until the program exits, and
+  lsockemud goes on placing the call for a reply nobody reads.  A
+  `longjmp` also leaves those signals blocked, and the handler's own
+  with them, where after the kernel's `connect` it left only what the
+  handler ran with; `siglongjmp` to a `sigsetjmp` that saved the mask
+  restores the program's.  The kernel had finished its `connect` before
+  it ran the handler, so a jump lost nothing there.  None of libax25,
+  ax25-apps, ax25-tools and FPAC leaves a handler this way.
 * `AX25_T1`, `AX25_T2` and `AX25_T3`, `NETROM_T1`, `NETROM_T2` and
   `NETROM_T4`, and `ROSE_T1`, `ROSE_T2`, `ROSE_T3` and
   `ROSE_HOLDBACK`, take any number of seconds from 1, and
