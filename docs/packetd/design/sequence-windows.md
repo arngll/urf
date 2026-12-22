@@ -2,79 +2,98 @@
 
 ## Problem
 
-Four protocols number their frames and keep a window of them
-unacknowledged: AX.25 modulo 8 or 128 as the link negotiates, ROSE
-modulo 8, NET/ROM modulo 256.  AX.25 had `frame::Seq`, a number
-composed with its modulus, with `next`, `advance`, `distance_from`
-and `in_window`, and its two ring-buffer windows on top of it
-(`transmit-window.md`).  ROSE did the same arithmetic on a bare `u8`
-with `% MODULUS` at every step, and NET/ROM with `wrapping_sub` and
-`wrapping_add` on a `u8` whose modulus happened to be the byte's.
-Three copies of the wrap arithmetic, and two more of the send
-window's bookkeeping -- V(A), V(S), the pieces between them, the
-count an acknowledgment covers, whether it names anything at all --
-written inline in the ROSE call and the NET/ROM circuit (review
-items A5, B2, B4, B12, B21; ukza-1nl.61 and .62).
+AX.25, ROSE and NET/ROM all number their frames and limit how many may
+be unacknowledged at once.  AX.25 numbers modulo 8 or 128, as the link
+negotiates, ROSE modulo 8, and NET/ROM modulo 256.
+
+The arithmetic is the same in each: the next number, the distance
+between two numbers, and whether an acknowledgment falls between V(A)
+and V(S), all modulo the size of the space.  So is the send window's
+bookkeeping: V(A), V(S), the pieces between them, how many of them an
+acknowledgment covers, and whether it is valid at all.  Written
+separately for each protocol, that would be three copies of the wrap
+arithmetic and three of the window.
 
 ## Decision
 
-One `protocol::seq` module holds both.
+The sequence number is defined once, in `urf_protocol::seq`, and the
+windows once, in `protocol::seq`.
 
-`Seq<M: Modulo>` is a sequence number composed with its modulus.  The
-modulus is a type: `Mod8` and `Mod256` are unit types, so ROSE's and
-NET/ROM's numbers cost a byte, and AX.25's `Modulus` (8 or 128,
-negotiated at run time) implements `Modulo` too, so `ax25::frame::Seq`
-is `seq::Seq<Modulus>` and nothing in AX.25 changed.  `Seq<Mod256>`
-has `wire(u8)` because every byte is a number in it; `Seq<M>::at(u8)`
-is the constructor for a modulus with one value.
+`Seq<M: Modulo>` is a sequence number together with its modulus, and its
+methods `next`, `advance`, `distance_from` and `in_window` do the
+arithmetic.  The modulus is a type.  `Mod8` and `Mod256` are unit types,
+so a ROSE or NET/ROM sequence number takes one byte.  AX.25's `Modulus`,
+which is 8 or 128 and is negotiated at run time, implements `Modulo`
+too, and AX.25's own `Seq` is an alias for `seq::Seq<Modulus>`.
+`Seq<M>::at(u8)` is the constructor for a modulus that has only one
+value, and returns nothing if the number is out of range.  Every byte is
+a valid number modulo 256, so for NET/ROM `wire(u8)` makes a
+`Seq<Mod256>` from any byte.
 
-`Unacknowledged<M, T>` is the send window: V(A), V(S), the pieces
-out between them oldest first, and how many may be out at once.
-`send(piece)` gives the number it goes out with or the piece back
-when the window is full; `acknowledge(nr)` drops what `nr` names and
-says how many that was, or that `nr` names nothing between V(A) and
-V(S); `held()` walks what is out with its numbers, for a resend;
-`withdraw()` takes everything back to go again from V(A);
-`restart()` is a reset.  A window as wide as the modulus is refused
-at construction, since a number would then name two pieces.
+`Unacknowledged<M, T>` is the send window: V(A), V(S), the pieces sent
+between them, oldest first, and the limit on how many may be outstanding
+at once.  Its operations are:
 
-AX.25's `TransmitWindow` stays as it is: a ring buffer indexed by
-sequence number with an output queue, S-frame suppression and the
-frame-lifetime guard on top, checked by `ax25_tx_window.tla`,
-`ax25_outbox.tla` and `ax25_frame_lifetime.tla`; it shares the
-number, not the buffer.  The receive window is `seq::ReceiveWindow`,
-generic over the modulus and what a slot holds: AX.25 keeps
-`(Pid, Bytes)` at modulo 8 or 128 with the session's read cursor
-behind V(R) when it has not caught up, and NET/ROM keeps its frames
-at modulo 256 with the read cursor at V(R), since it takes each frame
-as it arrives (ukza-tqv.1); `netrom_circuit.tla`'s `reseq` is the set
-the ring holds ahead of V(R).  ROSE keeps its receive side inline: it
-takes frames in order only, a V(R), the last N(R) told, and a
-comparison of distances, which `Seq` says.
+- `send(piece)` returns the number the piece is sent with, or gives the
+  piece back if the window is full.
+- `acknowledge(nr)` drops the pieces that `nr` acknowledges and returns
+  how many there were.  If `nr` is not between V(A) and V(S) it returns
+  an error and changes nothing.
+- `held()` iterates over the outstanding pieces with their numbers, for
+  retransmission.
+- `withdraw()` takes every outstanding piece back, so that they can be
+  sent again from V(A).
+- `restart()` empties the window and sets both numbers to zero, for a
+  reset.
+
+A window as wide as the modulus is refused at construction, because one
+number could then refer to two different pieces.
+
+AX.25's `TransmitWindow` keeps its unacknowledged pieces in an
+`Unacknowledged` and adds what only AX.25 needs: an output queue,
+S-frame suppression and the frame-lifetime guard (`transmit-window.md`).
+It is checked by `ax25_tx_window.tla`, `ax25_outbox.tla` and
+`ax25_frame_lifetime.tla`.
+
+The receive window is `seq::ReceiveWindow`, which is generic over the
+modulus and over what a slot holds.  AX.25 stores `(Pid, Bytes)` at
+modulo 8 or 128, and the session's read cursor falls behind V(R) when
+the session has not caught up.  NET/ROM stores its frames at modulo 256.
+It takes each frame as it arrives, so its read cursor is always at V(R).
+The variable `reseq` in `netrom_circuit.tla` is the set of frames that
+the ring holds ahead of V(R).
+
+ROSE does not use `ReceiveWindow`.  It accepts frames only in order, so
+all it needs is V(R), the last N(R) it sent, and a comparison of the
+distance between them, which `Seq` provides.
 
 ## Correctness
 
-The TLA+ models are unchanged.  `netrom_circuit.tla` and
-`rose_call.tla` count with naturals and reduce modulo the space on
-the wire; what they check of the window -- it holds, a piece waits
-only when it is full, an acknowledgment past V(S) is refused -- is
-what `Unacknowledged` promises.  `seq.rs` checks the promise as a
-theorem under proptest: after any sequence of sends and
-acknowledgments, what is out is exactly V(A) to V(S) and never more
-than the window, and each piece carries the number it went out with.
+`netrom_circuit.tla` and `rose_call.tla` count with natural numbers and
+reduce them modulo the size of the space only on the wire.  What they
+check of the window is that it is never exceeded, that a piece waits
+only when the window is full, and that an acknowledgment past V(S) is
+refused.  `Unacknowledged` makes the same guarantees, and a proptest in
+`seq.rs` checks them: after any sequence of sends and acknowledgments,
+the outstanding pieces are exactly those from V(A) to V(S), there are
+never more of them than the window allows, and each still has the number
+it was sent with.
 
-No AX.25 connected-link configuration at modulus 8 or 128 lets V(S)
-and V(R) travel far enough to act across the wrap, so comparisons not
-taken modulo M, ring slots that alias, and the rules written in terms
-of half the modulus (the RR supersession, the stale-copy test, the
-ambiguous band, N(R) validity across 0) were never checked there.
-`ax25_connected_mod4.cfg`, `ax25_combined_mod4.cfg`,
-`ax25_outbox_mod4.cfg` and `ax25_tx_window_mod4.cfg` run the same
-models at modulus 4, which the code never runs: a window of 2 (3 for
-the transmit window, which has no receive side) and the same event
-bounds reach the wrap with events to spare, as `netrom_circuit.cfg`
-does at modulus 4 and `ax25_frame_lifetime.cfg` does on purpose
-(ukza-831.96.85).  At a window of M/2 the ambiguous band is empty, as
-at the modulus-8 configurations' window of 4.  The code funnels its
-arithmetic through `seq::Seq`, so these check the models; they check
-the code only through trace validation.
+The AX.25 connected-link configurations at modulus 8 and 128 do not run
+long enough for V(S) and V(R) to act across the wrap.  They therefore
+cannot find a comparison that is not taken modulo M, ring slots that
+alias, or a mistake in the rules that are written in terms of half the
+modulus: the RR supersession, the stale-copy test, the ambiguous band,
+and N(R) validity across 0.  `ax25_connected_mod4.cfg`,
+`ax25_combined_mod4.cfg`, `ax25_outbox_mod4.cfg` and
+`ax25_tx_window_mod4.cfg` check those by running the same models at
+modulus 4, which the code never uses.  With a window of 2 (3 for the
+transmit window, which has no receive side) and the same event bounds,
+they reach the wrap with events to spare.  `netrom_circuit.cfg` and
+`ax25_frame_lifetime.cfg` use modulus 4 for the same reason.  At a
+window of M/2 the ambiguous band is empty, as it is in the modulus-8
+configurations, whose window is 4.
+
+These configurations check the models.  They check the code only through
+trace validation, although all of the code's arithmetic goes through
+`seq::Seq`.
