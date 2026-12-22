@@ -37,13 +37,35 @@
 \*   2.2 or higher".  So Auto and V22 send XID and ask with the SABM(E)
 \*   the answer settles, and a station answers the peer's XID with the
 \*   lesser of the two offers and waits in XidAnswered for its SABM(E).
-\*   Silence after XidMaxRetries retries is 6.3.2's default set,
-\*   modulo 8 among it, and the call goes on with SABM.  A DM to the
-\*   XID settles nothing: C5.2 names only FRMR, and a station with no
-\*   link answers any command but SABM(E) with DM, so the call goes on
-\*   with a tentative SABME.  A DM to that marks it refused, since it
-\*   may be a copy of the DM to the XID, and T1 then sends the SABM
-\*   unless a UA came first, as Direwolf falls back (ukza-831.105).
+\*   A DM to the XID settles nothing: C5.2 names only FRMR, and a
+\*   station with no link answers any command but SABM(E) with DM, so
+\*   the call goes on with a tentative SABME.  A DM to that marks it
+\*   refused, since it may be a copy of the DM to the XID, and T1 then
+\*   sends the SABM unless a UA came first, as Direwolf falls back
+\*   (ukza-831.105).
+\*
+\*   Silence after XidMaxRetries retries is 6.3.2's default set, modulo
+\*   8 among it, and read that way it calls for a SABM.  The code does
+\*   not read it that way at first, because some stations that take a
+\*   SABME answer no XID before a link is up.  AfterSilence says what
+\*   the caller sends:
+\*
+\*     "SABM"             a SABM at once, as 6.3.2 reads.
+\*     "SABME"            the tentative SABME, and the call is given up
+\*                        when MaxRetries retries of it go unanswered.
+\*     "SABME then SABM"  the tentative SABME, and a SABM when
+\*                        MaxRetries retries of it go unanswered.  The
+\*                        code (SabmeTried::on_silence).
+\*
+\*   The last SABM reaches a station that ignores a SABME, and it has a
+\*   price.  When a frame can outlive a T1 expiry, the UA to a SABME can
+\*   arrive after the SABM has gone.  The caller takes it for the SABM's
+\*   and runs at modulo 8 while the far end runs at 128.  The code
+\*   accepts that, and ax25_collision_late_ua.cfg records it.  It would
+\*   hide every other way to the same disagreement, so the
+\*   configurations that look for another way use one of the other two
+\*   values; the list below says which.
+\*
 \*   Under V22 a DM or silence fails the call.  The specification has
 \*   no retry count for the XID; the code's is its own.  An FRMR to the
 \*   XID, and the second XID in LinBPQ's order that follows it, are
@@ -101,6 +123,11 @@
 \* What the model leaves out:
 \*   DISC and AwaitingRelease.  A link here ends by DM or not at all;
 \*   ax25_connected has the release.
+\*   The version v22-, and the XID a caller sends on a link that its
+\*   own SABME brought up with nothing negotiated (Negotiating).  That
+\*   XID does not change the link's modulus.
+\*   A port's limit on the tries of one call, which may end the call
+\*   before the SABM is reached.
 \*   FRMR.  Neither station sends one; Asking takes it as it takes DM,
 \*   and XidSent asks once more in LinBPQ's order (ax25_negotiation).
 \*   The frame lifetime's SABM(E) copy rule (tx_window.rs repeats).
@@ -147,7 +174,8 @@
 \*
 \* Configurations, each recorded in manifest.json with what it must
 \* find.  All run at MaxRetries 2, XidMaxRetries 1, MaxEvents 18 and
-\* MaxAir 3.
+\* MaxAir 3, and at AfterSilence "SABME then SABM" unless the entry
+\* names another value.
 \*   ax25_collision_adopt.cfg           the code, MaxDelay 1;
 \*                                      SafetyInvariant and
 \*                                      NoResetWithoutLossOrT1 hold.
@@ -161,39 +189,60 @@
 \*                                      included.
 \*   ax25_collision_v20.cfg             the code, MaxDelay 1, B told A
 \*                                      is v2.0; holds.
-\*   ax25_collision_stale.cfg           the code, MaxDelay 2; AgreeOnModulus
-\*                                      holds, a station that gives up a
-\*                                      call settling for the frame
-\*                                      lifetime before the next
-\*                                      (ukza-831.96.71); it holds at
-\*                                      MaxDelay 3 too.
-\*   ax25_collision_stale_unheld.cfg    the same without Hold;
+\*   ax25_collision_stale.cfg           MaxDelay 2, AfterSilence "SABME";
+\*                                      AgreeOnModulus holds, a station
+\*                                      that gives up a call settling
+\*                                      for the frame lifetime before
+\*                                      the next (ukza-831.96.71); it
+\*                                      holds at MaxDelay 3 too.
+\*   ax25_collision_stale_unheld.cfg    the same without Hold, and with
+\*                                      AfterSilence "SABM";
 \*                                      AgreeOnModulus is violated: a
 \*                                      DM and a UA answering an
 \*                                      abandoned SABME complete the
 \*                                      next call.
-\*   ax25_collision_misread.cfg         the code, MaxDelay 2;
+\*   ax25_collision_stale_one_lifetime.cfg
+\*                                      MaxDelay 3, Lifetimes 1,
+\*                                      AfterSilence "SABM";
+\*                                      AgreeOnModulus is violated: one
+\*                                      lifetime is too short a wait.
+\*   ax25_collision_misread.cfg         MaxDelay 2, AfterSilence "SABME";
 \*                                      NoFrameIsReadAtTheWrongWidth
 \*                                      holds, as above.
-\*   ax25_collision_misread_unheld.cfg  the same without Hold;
+\*   ax25_collision_misread_unheld.cfg  the same without Hold, and with
+\*                                      AfterSilence "SABM";
 \*                                      NoFrameIsReadAtTheWrongWidth
 \*                                      is violated.
-\*   ax25_collision_copies.cfg          the code, MaxDelay 2, Copies;
+\*   ax25_collision_copies.cfg          MaxDelay 2, Copies, AfterSilence
+\*                                      "SABME";
 \*                                      SafetyInvariant holds with Hold,
 \*                                      and at MaxDelay 3 as well.
-\*   ax25_collision_copies_unheld.cfg   as above without Hold;
+\*   ax25_collision_copies_unheld.cfg   the same without Hold, and with
+\*                                      AfterSilence "SABM";
 \*                                      AgreeOnModulus is violated.
 \*   ax25_collision_copies_reset.cfg    Repeats FALSE, MaxDelay 2;
 \*                                      NoStaleReset is violated in eight
 \*                                      states by a SABM(E) sent again
-\*                                      crossing the UA.  The code, with
-\*                                      Repeats and Hold, holds it.
+\*                                      crossing the UA.  With Repeats and
+\*                                      Hold it holds at AfterSilence
+\*                                      "SABME"; in the code the SABM
+\*                                      that follows a late UA still
+\*                                      starts the link over, and both
+\*                                      ends are then at modulo 8.
+\*   ax25_collision_late_ua.cfg         the code, MaxDelay 2;
+\*                                      AgreeOnModulus is violated: the
+\*                                      UA to a SABME outlives a T1
+\*                                      expiry and completes the SABM.
+\* The configurations without Hold, and the one with one lifetime, find
+\* nothing within these bounds at AfterSilence "SABME".
 
 EXTENDS Integers, Sequences
 
 CONSTANTS
     MaxRetries,         \* N2: T1 retries of a SABM(E) before giving up
-    XidMaxRetries,      \* T1 retries of an XID before settling for v2.0
+    XidMaxRetries,      \* T1 retries of an XID before going on without it
+    AfterSilence,       \* what a caller sends after an XID nothing
+                        \* answered: "SABM", "SABME" or "SABME then SABM"
     MaxEvents,          \* bound on total events, for a finite model
     MaxAir,             \* frames one station may have in flight
     MaxDelay,           \* T1 expiries a frame in flight may outlive, 0 for
@@ -215,6 +264,7 @@ Policies == {"Sdl", "Adopt", "AdoptOnT1"}
 
 ASSUME MaxRetries >= 1
 ASSUME XidMaxRetries >= 0
+ASSUME AfterSilence \in {"SABM", "SABME", "SABME then SABM"}
 ASSUME MaxEvents >= 1
 ASSUME MaxAir >= 1
 ASSUME MaxDelay >= 0
@@ -236,8 +286,9 @@ VARIABLES
     state,          \* per station: link state
     attempt,        \* per station: modulus of the SABM(E) out, in Asking
     trial,          \* per station: of the SABM(E) out, "None", or the
-                    \* tentative SABME a DM to our XID drew ("Tentative"),
-                    \* or that SABME refused and T1 awaited ("Refused")
+                    \* tentative SABME a DM or silence to our XID drew
+                    \* ("Tentative"), or that SABME refused and T1
+                    \* awaited ("Refused")
     modulus,        \* per station: the link's modulus, in Connected
     retries,        \* per station: T1 retries of the XID or SABM(E) out
     heard,          \* per station: a sequenced frame was read on this link
@@ -396,7 +447,8 @@ Ask(y, m) ==
     /\ trial' = [trial EXCEPT ![y] = "None"]
     /\ retries' = [retries EXCEPT ![y] = 0]
 
-\* y asks with the tentative SABME a DM to its XID draws (ukza-831.105).
+\* y asks with the tentative SABME that a DM to its XID draws
+\* (ukza-831.105), or silence to it.
 Try(y) ==
     /\ state' = [state EXCEPT ![y] = "Asking"]
     /\ attempt' = [attempt EXCEPT ![y] = 128]
@@ -605,8 +657,8 @@ T1(x) ==
     /\ state[x] \in {"XidSent", "Asking"}
     /\ Tick
     /\ t1s' = t1s + 1
-    /\ \/ \* XidSent: ask again, take silence for v2.0, or, under V22,
-          \* fail the call.
+    /\ \/ \* XidSent: ask again, go on as AfterSilence says, or, under
+          \* V22, fail the call.
           /\ state[x] = "XidSent"
           /\ IF retries[x] < XidMaxRetries
              THEN /\ Room(x)
@@ -617,18 +669,23 @@ T1(x) ==
              THEN /\ GiveUp(x, Aged(air))
                   /\ UNCHANGED <<request, retries>>
              ELSE /\ Room(x)
-                  /\ Ask(x, 8)
-                  /\ air' = [Aged(air) EXCEPT ![x] = Append(@, Sabm(8))]
+                  /\ IF AfterSilence = "SABM" THEN Ask(x, 8) ELSE Try(x)
+                  /\ air' = [Aged(air) EXCEPT ![x] = Append(@,
+                                Sabm(IF AfterSilence = "SABM" THEN 8 ELSE 128))]
           /\ UNCHANGED <<modulus, heard, answered>>
        \/ \* Asking: under AdoptOnT1 the request answered is the link;
-          \* with the tentative SABME refused, the SABM goes; otherwise
-          \* ask again, or give up at N2.
+          \* with the tentative SABME refused, or unanswered at N2 where
+          \* AfterSilence has the SABM follow it, the SABM goes;
+          \* otherwise ask again, or give up at N2.
           /\ state[x] = "Asking"
           /\ IF Policy = "AdoptOnT1" /\ answered[x] # 0
              THEN /\ Up(x, answered[x])
                   /\ air' = Aged(air)
                   /\ UNCHANGED <<request, retries>>
-             ELSE IF trial[x] = "Refused"
+             ELSE IF \/ trial[x] = "Refused"
+                     \/ /\ AfterSilence = "SABME then SABM"
+                        /\ trial[x] = "Tentative"
+                        /\ retries[x] >= MaxRetries
              THEN /\ Room(x)
                   /\ Ask(x, 8)
                   /\ air' = [Aged(air) EXCEPT ![x] = Append(@, Sabm(8))]

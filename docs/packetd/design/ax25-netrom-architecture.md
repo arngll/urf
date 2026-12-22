@@ -720,7 +720,9 @@ the SABME.  The state's type says which command is out.
    answers with FRMR and the link is asked for again.  It takes N2
    SABMEs whose answers are all lost or late, and then the loss of the
    SABM, and the owner accepted it for the sake of the stations that
-   ignore SABME.  `ax25_negotiation_late_ua.cfg` records it.
+   ignore SABME.  `ax25_negotiation_late_ua.cfg` records it for one
+   station, and `ax25_collision_late_ua.cfg` finds it between two
+   packetd when a frame can outlive one T1 expiry.
 
    The XID is repeated once, not three times: section 6.3.2 gives the
    negotiation no retry count, and what asking costs falls on the
@@ -1270,7 +1272,20 @@ completes that SABM, one end up at 128 and the other at 8.  Over a
 channel that holds nothing across a T1 expiry the invariants hold
 (`ax25_collision_adopt.cfg`), and with the hold they hold across one
 (`ax25_collision_stale.cfg`, `ax25_collision_misread.cfg`; see Stale
-copies and the frame lifetime).
+copies and the frame lifetime), apart from the late UA of step 5.
+
+That late UA is a way to the same disagreement within one call, and the
+hold does nothing about it.  The model therefore has a constant,
+`AfterSilence`, for what a caller sends when nothing answers its XID.
+Most configurations set it to what the code does, the SABME and then
+the SABM, and at that setting `ax25_collision_late_ua.cfg` finds the
+late UA.  The configurations that show the hold working
+(`ax25_collision_stale.cfg`, `_misread.cfg` and `_copies.cfg`) give the
+call up after the SABME instead, so they say that nothing but the late
+UA splits the pair, not that the code never does.  Those that show what
+goes wrong without the hold, or with one lifetime of it, send the SABM
+straight after the XID.  When the call is given up after the SABME they
+find nothing within the bounds they run at.
 
 A peer that will not take a SABME says so with DM, and older
 implementations say it with FRMR reporting the control field they

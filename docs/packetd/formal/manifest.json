@@ -6,6 +6,7 @@
   "ax25_collision_copies.cfg": {"spec":"ax25_collision","expect":"holds"},
   "ax25_collision_copies_reset.cfg": {"spec":"ax25_collision","expect":"violates","invariant":"NoStaleReset"},
   "ax25_collision_copies_unheld.cfg": {"spec":"ax25_collision","expect":"violates","invariant":"AgreeOnModulus"},
+  "ax25_collision_late_ua.cfg": {"spec":"ax25_collision","expect":"violates","invariant":"AgreeOnModulus"},
   "ax25_collision_misread.cfg": {"spec":"ax25_collision","expect":"holds"},
   "ax25_collision_misread_unheld.cfg": {"spec":"ax25_collision","expect":"violates","invariant":"NoFrameIsReadAtTheWrongWidth"},
   "ax25_collision_sdl.cfg": {"spec":"ax25_collision","expect":"holds"},
