@@ -1,22 +1,24 @@
 # Configuration reference
 
-`stationd` and `ubbnode` read one station configuration, station.kdl,
-or the path given on the command line.  `stationd --check` and
-`ubbnode --check` read a file and report every error, or else print what
-would run.  `packetd`, `aprsd`, `kissemud` and `timberwolf`
-take `--check` too.  Each holds its file to its own schema.  It names
-every key the schema refuses, or the first value its parser refuses, or
-prints what would run, and exits.  None of them binds, dials, or opens a
-device.
+`stationd` and `ubbnode` read the same station configuration,
+station.kdl by default or else the path given on the command line.
+`stationd --check` and `ubbnode --check` read a file and report every
+error in it, or print what would run if there are none.  `packetd`,
+`aprsd`, `kissemud` and `timberwolf` take `--check` too, each for its
+own file and its own schema.  They list every key that the schema
+refuses.  If the keys are all good, they report the first value that the
+parser refuses, and if there is none, they print what would run.  With
+`--check`, none of these programs binds, dials or opens a device.
 
 `stationd --port-file PATH` and `aprsd --port-file PATH` write the
 addresses they bound to `PATH` once everything is listening, as a JSON
-list of `service` and `address`, which gives the port when the file says
-port 0.  `PATH` must not exist beforehand.  stationd's services are
-`telnet`, `ssh`, `http`, `smtp`, `pop3`, `imap`, `nntp`, `ftp`,
-`finger`, `relay`, `ttylink`, `ttylink.operator`, and each `spawn` block
-by its own name.  A listener that failed to start is logged and left
-out.  aprsd's one service is `aprs`.
+list of `service` and `address`.  This is how to find the port that was
+chosen when the configuration says port 0.  `PATH` must not exist
+beforehand.  stationd's services are `telnet`, `ssh`, `http`, `smtp`,
+`pop3`, `imap`, `nntp`, `ftp`, `finger`, `relay`, `ttylink`,
+`ttylink.operator`, and each `spawn` block by its own name.  A listener
+that failed to start is logged and left out.  aprsd's one service is
+`aprs`.
 
 **Presence means enabled.**  A service runs if its section is present in
 the file, and leaving the section out turns it off.
@@ -107,9 +109,9 @@ ttylink {
 ## How to read the tables
 
 Every key is listed under the section it belongs to, as `section.key`.
-A section that several places share (the listener keys, the address
-kinds, a `duration`) is described once, under the path it is first
-reached on, and the other places name it.
+Some groups of keys are used in several places (the listener keys, the
+address kinds, a `duration`).  Each of these is described once, where it
+first appears, and the other places refer to it.
 
 An `address` names its kind first: `address tcp "127.0.0.1" 8010`,
 `address ax25 "N7LEM-1"`, `address netrom "LEMBBS" quality=200`,
@@ -140,22 +142,22 @@ both.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `station.id` | station ID | required | The station ID: what the node answers at and calls as. |
+| `station.id` | station ID | required | The station ID, at which the node answers and from which it calls. |
 | `station.storage` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing. |
 | `station.ctext` | string | `""` | The connect text sent to a caller (ubbnode). |
 | `station.info` | string | `""` | What the `INFO` command shows (ubbnode). |
 | `station.locator` | string | `""` | The Maidenhead locator (ubbnode). |
 | `station.position` | latitude and longitude | none | Where the station is, in decimal degrees; what the APRS beacon reports (ubbnode). |
-| `station.password_hash` | block | the three below | How hard a new password is to hash: the Argon2id work factor ubbnode hashes passwords and `--add-sysop` with (ubbnode).  A hash keeps the factor it was made with. |
+| `station.password_hash` | block | the three below | How hard a new password is to hash: the Argon2id work factor that ubbnode uses when a password is set, including by `--add-sysop` (ubbnode).  An existing hash keeps the factor it was made with. |
 | `station.password_hash.memory_kib` | integer, 8 × `lanes` or more | `19456` | The memory each hash takes, in KiB. |
 | `station.password_hash.passes` | integer, 1 or more | `2` | The passes over that memory. |
 | `station.password_hash.lanes` | integer, 1 or more | `1` | The lanes the memory is split into. |
-| `station.max_data_wait` | duration | `"20ms"` | How long output to a radio circuit waits for more, from its first byte, so that a burst of lines goes in as few packets as paclen allows.  A full paclen goes at once, and the session's flush or a switch to binary sends what is held.  Telnet and SSH circuits hold nothing (ubbnode). |
+| `station.max_data_wait` | duration | `"20ms"` | How long output to a radio circuit is held, counted from its first byte, in case more follows, so that a burst of lines goes in as few packets as paclen allows.  A full paclen is sent at once, and the session's flush or a switch to binary sends whatever is held.  Output to telnet and SSH circuits is not held (ubbnode). |
 
 ## `tnc` (both)
 
-If this section is present, the binary attaches to packetd, which is to
-the station what a TNC was.  Otherwise it runs unattached.
+Where to reach packetd, which does for the station what a TNC used to
+do.  If the section is absent, the binary runs without packetd.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -163,22 +165,22 @@ the station what a TNC was.  Otherwise it runs unattached.
 
 ## `netrom` (ubbnode)
 
-How this station is reached over NET/ROM.  The block is the NET/ROM
-node's identity, its callsign and its alias, in the grammar
-`packetctl.kdl` shares (`urf::packet::identity::parse`).  A service is
-advertised under its own `address netrom`: a caller asking for `KZPAD`
-gets whichever service claimed it.  The node's alias is only
-`netrom.alias`, and the node service names none.
+How this station is reached over NET/ROM.  The block gives the NET/ROM
+node's identity, which is its callsign and its alias, in the same
+grammar as `packetctl.kdl` (`urf::packet::identity::parse`).  The node's
+alias is set only here, by `netrom.alias`.  Each service is advertised
+under its own `address netrom`, so a caller asking for `KZPAD` gets
+whichever service claimed that alias.
 
 The node answers NET/ROM circuits at `netrom.id`.  If there is no
 `netrom` block, it answers at `station.id`, and its alias is whatever
-`packetctl` gave packetd.  packetd names the node in NODES by its own
-NET/ROM callsign and announces it only while something answers there, so
-the two must agree.  A node at the station callsign needs nothing more
-in packetd.  A node at another ID, say `AB8PA-3`, needs the `netrom`
-block `id "AB8PA-3"` and its NET/ROM ports named `AB8PA-3`.  The station
-callsign is then never advertised, because nothing answers it over
-NET/ROM.
+`packetctl` gave packetd.  packetd names the node in NODES by packetd's
+own NET/ROM callsign, and announces it only while something answers
+there, so the two callsigns must agree.  A node at the station callsign
+needs nothing more in packetd.  A node at another ID, say `AB8PA-3`,
+needs the `netrom` block `id "AB8PA-3"` and its NET/ROM ports named
+`AB8PA-3`.  The station callsign is then never advertised, because
+nothing answers it over NET/ROM.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -189,22 +191,23 @@ NET/ROM.
 If the configuration names any of `netrom`, `rose`, `arngll` or `port`,
 stationd gives packetd the station's identity and static routes, at boot
 and again after packetd restarts.  It uses `Configure` and the `Route*`
-operations (packet-api.md, "The Station").  The NET/ROM node is
-`netrom.id` and `netrom.alias`, and the static routes become exactly the
-ones named here.  Otherwise packetd's identity is left to `packetctl`.
+operations (packet-api.md, "The Station").  The NET/ROM node gets
+`netrom.id` and `netrom.alias`, and the static routes named here replace
+any that packetd had.  Otherwise packetd's identity is left to
+`packetctl`.
 
 ## `rose` (stationd)
 
-The ROSE node, in the grammar `packetctl.kdl` shares.
+The ROSE node, in the same grammar as `packetctl.kdl`.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `rose.ax25` | station ID | required in the block | The AX.25 address of the node's links. |
 | `rose.address` | X.121 address, repeats | required in the block | The node's ten-digit addresses: `address "3100555123"`. |
 | `rose.route` | prefix, `via=`, `port=`, `mask=`, repeats | none | A static ROSE route: `route "3100" via="VK2DOT" port="vhf" mask=4`, the prefix 1 to 10 digits, the mask 0 to 10 significant digits and by default the prefix's length. |
-| `rose.route.options` | refused | none | A route has no options.  The options of a call are set by the far end's address, in `rose.prefix`. |
-| `rose.prefix` | prefix, `mask=`, `options`, repeats | none | A prefix block: the options of calls whose far end's X.121 address begins with the prefix, for the ROSE implementation there: `prefix "2080" { options { message-per-packet } }`.  The prefix is 1 to 10 digits and the mask, 0 to 10, counts the digits that match, by default all that are written.  A prefix is given once.  A call has the options of the longest prefix that matches its far end's address, whatever the routes, together with its neighbor's (packet-api.md, "Identity"). |
-| `rose.prefix.options` | option names, one to a line | required in the block | The options that the prefix block gives those calls, each a workaround for an erratum of the ROSE implementation there.  The names are `long-data-packets`, `message-per-packet`, `nointerrupts` and `resend-after-reset`, which a neighbor may also have; a neighbor's other options are refused here (linux-ax25-errata.md, "Options"). |
+| `rose.route.options` | refused | none | A route has no options.  The options of a call depend on the far end's address, and are set in `rose.prefix`. |
+| `rose.prefix` | prefix, `mask=`, `options`, repeats | none | A prefix block sets the options for calls whose far end has an X.121 address beginning with the prefix: `prefix "2080" { options { message-per-packet } }`.  The prefix is 1 to 10 digits.  The mask, 0 to 10, is the number of digits that must match, by default all that are written.  Each prefix may appear only once.  A call gets the options of the longest prefix that matches its far end's address, whatever route it takes, and also those of its neighbor (packet-api.md, "Identity"). |
+| `rose.prefix.options` | option names, one to a line | required in the block | The options for those calls, each a workaround for an erratum of the ROSE implementation at the far end.  The names are `long-data-packets`, `message-per-packet`, `nointerrupts` and `resend-after-reset`, which a neighbor may also have; a neighbor's other options are refused here (linux-ax25-errata.md, "Options"). |
 
 ## `arngll` (stationd)
 
@@ -214,21 +217,20 @@ The ROSE node, in the grammar `packetctl.kdl` shares.
 
 ## `port` (stationd)
 
-`port "vhf" { … }`, one block for each port whose identity the
-station names.
+`port "vhf" { … }`, one block for each port that the station configures.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `port.address` | station ID | the NET/ROM node's address, else the ROSE node's `ax25` | The port's address. |
 | `port.digipeat` | station IDs | none | The addresses the port repeats for: `digipeat "N7LEM-7" "RELAY"`. |
-| `port.neighbor` | neighbor, `via=`, `mode=`, repeats | none | How a neighbor on the port is reached: `neighbor "VK2DOT" via="RELAY,W1XX" mode="G3RUH9600 IL2PC"`, the digipeaters on the way and the modulation and framing its links use.  A neighbor that a NET/ROM or ROSE route names and no such line describes is reached directly, in the port's default mode. |
+| `port.neighbor` | neighbor, `via=`, `mode=`, repeats | none | How a neighbor on the port is reached: `neighbor "VK2DOT" via="RELAY,W1XX" mode="G3RUH9600 IL2PC"`, the digipeaters on the way and the modulation and framing its links use.  A neighbor that is named by a NET/ROM or ROSE route but has no such line is reached directly, in the port's default mode. |
 | `port.neighbor.options` | option names, one to a line | none | The neighbor's options, each a workaround for an erratum of the neighbor's: `neighbor "VK2DOT" { options { long-info-fields } }`.  The names are `long-info-fields`, `segment-unnegotiated`, `long-data-packets`, `message-per-packet`, `nointerrupts` and `resend-after-reset` (linux-ax25-errata.md, "Options"; packet-api.md, "Neighbors"). |
 
 ## `tls` (ubbnode)
 
-The station's certificate, which a binding presents if it says `tls` and
-names no certificate of its own.  A binding without a `tls` block of its
-own is plain, whatever this section says.
+The station's certificate.  A binding presents it if the binding has a
+`tls` block that names no certificate of its own.  A binding without a
+`tls` block is unencrypted, whatever this section says.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -240,13 +242,14 @@ own is plain, whatever this section says.
 
 Where stationd answers a person calling to talk to the operator, and
 where the operator connects to take the calls (session-manager.md 4.8).
-The operator logs in over SSH, as `operator.callsign`, by the password
-or key `identity.db` holds, and opens one session channel for each call
-they will take, up to `operator.slots`.  If a channel is free, a call
-gets it.  If every channel has a call, the caller is told
-`operator.busy`, and if nothing is connected, `operator.away`.  Both are
-then hung up on.  A NET/ROM alias advertises the first `ax25` address,
-so the block names one with it.
+The operator logs in over SSH as `operator.callsign`, with the password
+or key held in `identity.db`, and opens one session channel for each
+call they will take, up to `operator.slots`.  A call gets a free channel
+if there is one.  If every channel has a call, the caller is sent
+`operator.busy`, and if the operator is not connected, `operator.away`.
+In both cases stationd then disconnects the caller.  A NET/ROM alias
+leads callers to the block's first `ax25` address, so a block with a
+`netrom` address must have an `ax25` one too.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -292,7 +295,7 @@ read the same way when `services` does not also have it.
 ### `services.node`
 
 The node answers at the station ID whatever this says, and the block
-adds addresses of its own.
+adds more addresses.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -308,7 +311,7 @@ Every listening service takes these.
 | `services.telnet.address.tls` | block | none | Serve TLS on this binding.  If empty, `tls {}`, it presents the station's certificate, and the file must have a `tls` section.  With `cert` and `key`, it presents its own.  Without it the binding is plain. |
 | `services.telnet.address.tls.cert` | path | none | The binding's own certificate; given with `key`. |
 | `services.telnet.address.tls.key` | path | none | Its private key; given with `cert`. |
-| `services.telnet.transmit` | `"anyone"`, `"local"` or `"proved"` | `"local"` | Who may connect out over the air from a session here without having proved the callsign they logged in as: anyone who reaches the listener, only a caller who reached a loopback listener, or nobody.  A caller who gave a password or an SRP-6a proof may regardless, and so may a station that arrived over the air, which is transmitting already. |
+| `services.telnet.transmit` | `"anyone"`, `"local"` or `"proved"` | `"local"` | Who may connect out over the air from a session here without having proved the callsign they logged in as: anyone who reaches the listener, only a caller who reached a loopback listener, or nobody.  A caller who gave a password or an SRP-6a proof always may.  So may a station that arrived over the air, because it is transmitting already. |
 
 ### `services.ssh`
 
@@ -316,7 +319,7 @@ Every listening service takes these.
 | --- | --- | --- | --- |
 | `services.ssh.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
 | `services.ssh.host_key` | path | `ssh_host_key` under `station.storage` | The host key stationd presents; generated when the file does not exist. |
-| `services.ssh.transmit` | `"anyone"`, `"local"` or `"proved"` | `"local"` | As `services.telnet.transmit`.  An SSH caller authenticates in the handshake either way, so this bears only on a listener reached without one. |
+| `services.ssh.transmit` | `"anyone"`, `"local"` or `"proved"` | `"local"` | As `services.telnet.transmit`.  An SSH caller always authenticates in the handshake, so this affects only a listener reached without one. |
 
 ### `services.http`
 
@@ -352,7 +355,7 @@ may repeat.
 | Form | Meaning |
 | --- | --- |
 | `address ax25 "N7LEM-1"` | Answer AX.25 calls to this station ID. |
-| `address ax25 "N7LEM-1" ports="vhf0,udp0"` | Answer AX.25 calls to this station ID on those ports only, named as packetd names them, as LinBPQ's PERMITTEDAPPLS keeps a service off a port; a call on another port is not answered at all. |
+| `address ax25 "N7LEM-1" ports="vhf0,udp0"` | Answer AX.25 calls to this station ID on those ports only, named as packetd names them.  A call on another port is not answered at all.  LinBPQ's PERMITTEDAPPLS does the same. |
 | `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255).  Not the node's: its alias is `netrom.alias`. |
 | `address tcp "host" port` | Answer telnet here, through stationd; a `tls` block as under `services.telnet.address`.  A spawn service answering here is a spawn port. |
 
@@ -364,7 +367,7 @@ its listeners.  The BBS runs if this block is present.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.bbs.data_dir` | path | `"./mail"` | Where messages are kept. |
-| `services.bbs.operator` | station ID | none | Where `O` reaches a person: the address the talk service answers at. |
+| `services.bbs.operator` | station ID | none | Where the BBS's `O` command reaches a person: the address at which the talk service answers. |
 | `services.bbs.otp_keyphrase` | string | none | The one-time-password keyphrase for sysop login over radio. |
 | `services.bbs.wp_enabled` | bool | `#false` | Take part in the White Pages: send the broadcast `wp_broadcast_to` names, and take the updates other BBSs send to `WP`.  The station keeps, looks up and shows the White Pages either way. |
 | `services.bbs.wp_broadcast_to` | `"TO@BBS"`, repeats | none | Where the white pages broadcast goes: a bulletin titled `WP Update` to each address at every housekeeping run, saying what changed in the last five days. |
@@ -411,7 +414,7 @@ its listeners.  The BBS runs if this block is present.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.bbs.forward_remote.id` | station ID | required | The partner BBS, as it is called; it is known calling from any SSID of its callsign, and a message @ its callsign is for it, as LinBPQ names a BBS. |
+| `services.bbs.forward_remote.id` | station ID | required | The partner BBS, and the ID to call it at.  As in LinBPQ, it is recognized when it calls from any SSID of its callsign, and a message @ its callsign is for it. |
 | `services.bbs.forward_remote.enabled` | bool | `#true` | `#false` keeps the block: nothing is routed to the partner and the timer does not call it; the partner may still call and is answered. |
 | `services.bbs.forward_remote.to_calls` | list of strings | none | Route messages to these callsigns here. |
 | `services.bbs.forward_remote.at_calls` | list of strings | none | Route messages at these BBSs here. |
@@ -479,12 +482,12 @@ ubbnode reads the database for its `APRS` command and its web pages.
 ### `services.relay`
 
 The FBB relay port.  A caller gives a callsign and a password, and the
-port takes the mail it forwards.  A password of the form
-`password$port$call` is a PAT gateway login, as LinBPQ's is.  The
-station then calls `call` from the caller's callsign, over AX.25 on the
-port `port` names, or by NET/ROM if that is `0`.  It says
-`Connected to call` or why it is not, and joins the caller to the call
-until either end hangs up.
+port accepts the mail that the caller forwards.  A password of the form
+`password$port$call` is a PAT gateway login, as it is in LinBPQ.  In
+that case the station calls `call` from the caller's callsign, over
+AX.25 on the port named by `port`, or by NET/ROM if that is `0`.  It
+reports `Connected to call`, or why the call failed, and joins the
+caller to the call until either end hangs up.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -494,10 +497,10 @@ until either end hangs up.
 
 ### `services.beacons`
 
-Periodic UI frames, one `beacon` node per beacon, with its text as the
-node's own argument.  `KZ2X-1/N` addressed to `ID` is the
-Kantronics node advertisement, and a line addressed to `BEACON` is the
-informational kind.
+Periodic UI frames.  Each beacon is one `beacon` node, whose argument is
+the text to send.  In the example, `KZ2X-1/N` addressed to `ID` is the
+Kantronics node advertisement, and the line addressed to `BEACON` is an
+informational beacon.
 
 ```kdl
 
@@ -515,12 +518,12 @@ services {
 
 ### `services.heard`
 
-What the station remembers of the stations it has heard, which `MHEARD`
-lists.  A station is remembered once per port and per way it was heard,
-so one that both sends frames and connects is two lines.  The list is
-trimmed in the background rather than as a station is heard.  `MHEARD`
-never shows more than `keep` of them, and the rest are deleted on the
-next pass.
+The list of stations heard, which `MHEARD` shows.  A station is listed
+once for each port and each way it was heard, so one that both sends
+frames and connects takes two lines.  The list is trimmed periodically
+in the background, not each time a station is heard.  `MHEARD` never
+shows more than `keep` stations, and the rest are deleted on the next
+pass.
 
 ```kdl
 
@@ -546,10 +549,10 @@ services {
 
 ### `services.gateway`
 
-A caller who reaches a gateway's address is joined to the call it names,
-which is placed as the node's `CONNECT` places one: from the caller's
-callsign, its SSID flipped when the caller came over the air.  When the
-call ends the caller is at the node.
+A gateway places a call for whoever reaches its address, and joins the
+caller to it.  The call is placed as the node's `CONNECT` places one:
+from the caller's callsign, its SSID flipped when the caller came over
+the air.  When the call ends, the caller is at the node.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
