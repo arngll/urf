@@ -72,7 +72,7 @@ fn an_item_that_runs_past_the_group_ends_the_reading_and_what_came_before_counts
 fn from_params_mod128() {
     let xid = v22_params();
     assert!(xid.supports_mod128());
-    assert!(!xid.supports_srej());
+    assert_eq!(xid.reject_mode(), RejectMode::Rej);
     assert_eq!(xid.i_field_length_rx, 256);
     assert_eq!(xid.window_size_rx, 7);
     assert_eq!(xid.ack_timer_ms, 3000);
@@ -133,7 +133,7 @@ fn the_negotiable_fields_are_the_bits_figure_4_5_names() {
     // bit 11 modulo 128, and bit 10 modulo 8 reset.
     assert_eq!(mod128.hdlc_options.bits(), 0x02_A882);
     assert!(mod128.supports_mod128());
-    assert!(!mod128.supports_srej());
+    assert_eq!(mod128.reject_mode(), RejectMode::Rej);
 
     let mod8 = XidParams::from_params(&NegotiatedParams {
         reject_mode: RejectMode::Rej,
@@ -147,7 +147,7 @@ fn the_negotiable_fields_are_the_bits_figure_4_5_names() {
         ..v22_negotiated()
     });
     assert_eq!(srej.hdlc_options.bits(), 0x02_A884, "selective reject is bit 2");
-    assert!(srej.supports_srej());
+    assert_eq!(srej.reject_mode(), RejectMode::Srej);
 
     // Nothing figure 4.5 marks as always zero is ever set.
     let always_zero: u32 = !(0x02_A880 | (1 << 1) | (1 << 2) | (1 << 10)) & 0x00FF_FFFF;
@@ -189,7 +189,7 @@ fn the_octets_go_out_lowest_bits_first() {
     let figure = XidParams::parse(&[0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x86, 0xA8, 0x02])
         .expect("figure 4.6's field");
     assert!(figure.supports_mod128());
-    assert!(figure.supports_srej());
+    assert_eq!(figure.reject_mode(), RejectMode::Srej);
 
     // LinBPQ reverses the octets.  Read either way, since it sends
     // an XID before its SABM and nothing else makes sense of it.

@@ -220,12 +220,17 @@ fn item<'a>(input: &mut &'a [u8]) -> Result<(u8, &'a [u8]), EmptyError> {
     (binary::u8, binary::length_take(binary::u8)).parse_next(input)
 }
 
+fn offered_modulus(v22: bool) -> Modulus {
+    if v22 { Modulus::Mod128 } else { Modulus::Mod8 }
+}
+
 impl XidParams {
     /// Build XID parameters from our negotiated params.
     pub(crate) fn from_params(params: &NegotiatedParams) -> Self {
         let reject = match params.reject_mode {
             RejectMode::Rej => HdlcOptions::REJ,
             RejectMode::Srej => HdlcOptions::SREJ,
+            RejectMode::SrejMultiframe => HdlcOptions::SREJ | HdlcOptions::SREJ_MULTIFRAME,
         };
         let modulus = match params.modulus() {
             Modulus::Mod8 => HdlcOptions::MOD8,
@@ -250,7 +255,15 @@ impl XidParams {
     /// the modulus is not settled until its SABM(E) says so.  `v22`
     /// is whether we would take a v2.2 link with this peer at all.
     pub(crate) fn capabilities(params: &NegotiatedParams, v22: bool) -> Self {
-        Self::from_params(&params.at(if v22 { Modulus::Mod128 } else { Modulus::Mod8 }))
+        Self::offer(&params.at(offered_modulus(v22)))
+    }
+
+    pub(crate) fn offer(params: &NegotiatedParams) -> Self {
+        Self::from_params(&NegotiatedParams { reject_mode: RejectMode::SrejMultiframe, ..*params })
+    }
+
+    pub(crate) fn unsettled(params: &NegotiatedParams, v22: bool) -> Self {
+        Self { can_compress: false, ..Self::from_params(&params.at(offered_modulus(v22))) }
     }
 
     /// Whether this station advertises modulo-128 capability.
@@ -258,9 +271,14 @@ impl XidParams {
         self.hdlc_options.contains(HdlcOptions::MOD128)
     }
 
-    /// Whether this station advertises SREJ capability.
-    pub(crate) fn supports_srej(&self) -> bool {
-        self.hdlc_options.contains(HdlcOptions::SREJ)
+    pub(crate) fn reject_mode(&self) -> RejectMode {
+        if self.hdlc_options.contains(HdlcOptions::SREJ_MULTIFRAME) {
+            RejectMode::SrejMultiframe
+        } else if self.hdlc_options.contains(HdlcOptions::SREJ) {
+            RejectMode::Srej
+        } else {
+            RejectMode::Rej
+        }
     }
 
     /// Whether this station supports data compression.
@@ -372,17 +390,14 @@ impl XidParams {
     }
 
     /// The XID command that asks a peer what it can do, in `order`.
-    /// Written LinBPQ's way it also offers modulo 8 and SREJ
-    /// multiframe, without either of which LinBPQ refuses it.
+    /// Written LinBPQ's way it also offers modulo 8: without that or
+    /// SREJ multiframe LinBPQ refuses it.
     pub(crate) fn command(params: &NegotiatedParams, v22: bool, order: Order) -> Vec<u8> {
         let ours = Self::capabilities(params, v22);
         match order {
             Order::Figure => ours.encode(),
-            Order::Reversed => Self {
-                hdlc_options: ours.hdlc_options | HdlcOptions::MOD8 | HdlcOptions::SREJ_MULTIFRAME,
-                ..ours
-            }
-            .encode_in(order, PI_CAN_COMPRESS),
+            Order::Reversed => Self { hdlc_options: ours.hdlc_options | HdlcOptions::MOD8, ..ours }
+                .encode_in(order, PI_CAN_COMPRESS),
         }
     }
 
@@ -438,9 +453,6 @@ impl XidParams {
         let both_mod128 = self.supports_mod128() && peer.supports_mod128();
         let modulus = if both_mod128 { Modulus::Mod128 } else { Modulus::Mod8 };
 
-        let both_srej = self.supports_srej() && peer.supports_srej();
-        let reject_mode = if both_srej { RejectMode::Srej } else { RejectMode::Rej };
-
         let max_window = modulus.max_window();
         let raw_window = self.window_size_rx.min(peer.window_size_rx).min(max_window);
         // Clamp to 1 if both peers advertised 0 (defensive).
@@ -454,7 +466,7 @@ impl XidParams {
             idle_timeout: Some(Duration::from_secs(180)),
             max_retries: self.retries.max(peer.retries),
             xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
-            reject_mode,
+            reject_mode: self.reject_mode().min(peer.reject_mode()),
             compression: Compression::agreed(self.supports_compress() && peer.supports_compress()),
         }
     }

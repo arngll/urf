@@ -357,7 +357,7 @@ pub struct Connected {
     vr: Seq,                 // V(R): next expected N(S)
     va: Seq,                 // V(A): last acknowledged N(S)
     modulus: Modulus,
-    reject_mode: RejectMode, // srej_enabled derived: reject_mode == Srej
+    reject_mode: RejectMode, // Rej, Srej or SrejMultiframe, as settled
     peer_busy: bool,
     own_busy: bool,
     ack_pending: bool,
@@ -371,8 +371,7 @@ pub struct TimerRecovery {
 }
 ```
 
-`srej_enabled` is derived from `reject_mode` via a method, not stored
-as a separate field.  Fields are `pub(crate)` — the state machine API
+Fields are `pub(crate)` — the state machine API
 is the transition methods, not field access.
 
 `TimerRecovery` wraps `Connected` because they share nearly identical
@@ -771,7 +770,9 @@ it is answered with DM when the call is refused, and the link that was
 waiting goes.  Nothing of ours is out, so nothing times it; the
 port's kill timeout reaps one whose SABM(E) never comes, and sends
 nothing, there being no link to take down.  An XID that cannot be read
-is answered with what this station can do and settles nothing.  Our
+is answered with the modulus, window and I field this station can do and
+settles nothing; the answer names implicit reject, which is what a link
+that settled no reject mode runs.  Our
 own XID crossing the peer's (`XidSent::on_xid_command`) answers it the
 same way and applies nothing, our response being what settles that
 exchange.  Ignoring the XID, as this once did, left LinBPQ asking every
@@ -1220,7 +1221,41 @@ one or zero, and everything else is always zero.  Figure 4.6 says what
 order the octets go in: the lowest-numbered bits first.  So a mod-128 link proposing implicit reject sends
 0x82 0xA8 0x02 -- extended address and reject, then the 16-bit FCS, TEST
 and modulo 128, then synchronous transmit -- and its classes are
-0x21 0x00.
+0x21 0x00.  One proposing selective reject and its multi-frame form sends
+0x84 0xA8 0x22, bit 2 in place of bit 1 and bit 21 beside synchronous
+transmit.
+
+Every station that runs packetd can do selective reject, so every XID it
+proposes with offers it, with the multi-frame form
+(`XidParams::offer`), whatever modulus the XID names, and there is no
+setting for it.  The two are separate functions in 6.3.2, each settling
+on the lesser of the two offers, and nothing there ties selective reject
+to modulo 128.  A link that settled nothing by XID runs implicit reject,
+because that is the version 2.0 default set and nothing has said the peer
+reads an SREJ.  What an exchange settles is `XidParams::negotiate`'s to
+say, before a connection and on a link that is up alike.  The three reject
+modes are ordered, implicit reject, selective reject, selective reject
+with the multi-frame form, and the lesser of the two offers is the one
+settled.
+
+A command may offer several modes, as Direwolf's and LinBPQ's do (0x86
+0xA8 0x22 is Direwolf's, both reject bits and the multi-frame bit), and
+the highest it sets is its offer.  The answer names the one settled:
+selective reject has bit 2 set and bit 1 reset, with bit 21 only where the
+peer set it too, and implicit reject has bit 1 set, as JNOS2's own XID
+does (0x82 0xA8 0x02) and is answered.
+
+Two stations answer with bit 21 set and bits 1 and 2 both reset, which
+4.3.3.7 does not allow: Direwolf, whose response sets exactly one of the
+three bits (`xid.c`, `xid_encode`), and LinBPQ, whose response is always
+the four constant bits, modulo 8 and SREJ multiframe (`L2Code.c`,
+`ProcessXIDCommand`).  Bit 21 says that an SREJ may name several frames,
+and a station that says so of its SREJ frames can only mean that it uses
+them, which is also what both programs go on to do.  So packetd reads bit
+21 from any station as selective reject with the multi-frame form,
+whatever bits 1 and 2 say (`XidParams::reject_mode`).  Reading it as no
+selective reject would leave packetd running implicit reject on a link
+whose other end believes it settled selective reject.
 
 Getting these wrong is invisible between two stations that read the
 same table, which is how packetd ran for months with the modulus in the
@@ -1268,9 +1303,9 @@ when PI 8 is, 256 octets, 3000 ms and ten retries (ukza-831.96.42).
 4.3.3.7 also says an omitted field "assumes the currently negotiated
 value", and the reading here is that before a connection the value
 negotiated is the default set, since an XID answer is what says the
-station is v2.2 at all.  Negotiation takes the lesser, so an XID
-that names nothing still settles REJ with a station that offers only
-REJ.
+station is v2.2 at all.  So an XID that names nothing settles selective reject
+with this station, without the multi-frame form, which the default set
+does not have.
 
 A link's own N1 bounds what it sends whatever was negotiated, the default
 set included: a port or a call with an N1 of 128 sends no I field longer

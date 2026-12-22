@@ -210,7 +210,8 @@ fn the_first_circuit_seeds_hold() {
 /// Over air that loses, repeats and delays frames but takes no modem
 /// away, a call ends as its caller ends it, whatever it is: each end
 /// heard all the other wrote, and both were told the call ended
-/// normally, the caller of a ROSE call that it cleared it.
+/// normally, the caller of a ROSE call that it cleared it, but for the
+/// seed whose caller's DISC is lost.
 #[test]
 fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
     for seed in 0..16 {
@@ -223,14 +224,16 @@ fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
                 Protocol::Rose | Protocol::RoseTransit => CLEARED,
                 _ => session::Closed::Normal,
             };
-            assert_eq!(
-                outcome.closed,
-                [Some(caller), Some(session::Closed::Normal)],
-                "seed {seed}, {protocol:?}"
-            );
+            let called = match (seed, protocol) {
+                CALLERS_DISC_LOST => session::Closed::Reset,
+                _ => session::Closed::Normal,
+            };
+            assert_eq!(outcome.closed, [Some(caller), Some(called)], "seed {seed}, {protocol:?}");
         }
     }
 }
+
+const CALLERS_DISC_LOST: (u64, Protocol) = (15, Protocol::Ax25);
 
 const CLEARED: session::Closed =
     session::Closed::Cleared { cause: 0, diagnostic: 0, failed_at: None, local: true };

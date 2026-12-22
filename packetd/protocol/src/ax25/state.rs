@@ -27,12 +27,13 @@ use urf_protocol::ax25::{
 // ---------------------------------------------------------------------------
 
 /// How a link handles out-of-sequence I-frames.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum RejectMode {
     /// Implicit reject: REJ on sequence error (v2.0 default).
     Rej,
     /// Selective reject: SREJ for specific missing frames (v2.2 option).
     Srej,
+    SrejMultiframe,
 }
 
 // ---------------------------------------------------------------------------
@@ -1798,7 +1799,7 @@ impl Connected {
                     self.reject_out_of_sequence(ctx);
                 }
             }
-            RejectMode::Srej => {
+            RejectMode::Srej | RejectMode::SrejMultiframe => {
                 // Only SREJ for newly revealed gaps (old_high..ns).
                 // If ns didn't extend high, this is a gap-fill — the
                 // missing frame was already requested.
@@ -2040,7 +2041,7 @@ impl Connected {
     /// defaults at it.
     pub(crate) fn on_xid_command(&mut self, ctx: &mut LinkContext, frame: &Frame) -> WindowEffects {
         let modulus = ctx.params.modulus();
-        let our_xid = super::xid::XidParams::from_params(&ctx.params);
+        let our_xid = super::xid::XidParams::offer(&ctx.params);
         let peer = super::xid::XidParams::parse(frame.info()).ok();
         let agreed = peer
             .as_ref()
@@ -2729,7 +2730,8 @@ impl Disconnected {
     /// Section 6.3.2: the answer is what both accept, the lesser of the
     /// two offers, and both set up from it; the context takes it for
     /// the SABM(E) that follows.  One that cannot be read is answered
-    /// with what this station can do, and settles nothing.
+    /// with what this station can do and the reject mode a link that
+    /// settled none runs, and settles nothing.
     pub(crate) fn on_xid_command(
         self,
         ctx: &mut LinkContext,
@@ -2744,7 +2746,7 @@ impl Disconnected {
                 super::xid::XidParams::from_params(&ctx.params)
             }
             // Nothing was offered, so no compression is accepted.
-            None => super::xid::XidParams { can_compress: false, ..ours },
+            None => super::xid::XidParams::unsettled(&ctx.params, ctx.version.speaks_v22()),
         };
         let answer = response_u_echoing(ctx, Unnumbered::Xid, frame)
             .with_info(Bytes::from(said.encode_answer()));
@@ -3082,7 +3084,7 @@ impl XidSent {
         let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
         let said = match super::xid::XidParams::parse(frame.info()) {
             Ok(peer) => super::xid::XidParams::from_params(&ours.negotiate(&peer)),
-            Err(_) => super::xid::XidParams { can_compress: false, ..ours },
+            Err(_) => super::xid::XidParams::unsettled(&ctx.params, ctx.version.speaks_v22()),
         };
         let answer = response_u_echoing(ctx, Unnumbered::Xid, frame)
             .with_info(Bytes::from(said.encode_answer()));
