@@ -904,6 +904,24 @@ fn each_option_reads_back_as_set() {
 }
 
 #[test]
+fn a_timer_longer_than_the_kernel_took_is_einval_and_leaves_the_one_set() {
+    let mut socket = Seqpacket::new();
+    for (option, longest) in [
+        (ROSE_T1, 4_294_967),
+        (ROSE_T2, 4_294_967),
+        (ROSE_T3, 4_294_967),
+        (ROSE_HOLDBACK, 4_294_967),
+        (ROSE_IDLE, 71_582),
+    ] {
+        assert_eq!(decide(&mut socket, setsockopt(option, longest)), done(&[]), "{option}");
+        let longer = decide(&mut socket, setsockopt(option, longest + 1));
+        assert_eq!(longer, refused(Errno::INVAL), "{option}");
+        let expected = done(&longest.to_le_bytes());
+        assert_eq!(int(&mut socket, SOL_ROSE_LEVEL, option), expected, "{option}");
+    }
+}
+
+#[test]
 fn an_option_never_set_reads_as_the_kernels_default() {
     let mut socket = Seqpacket::new();
     let cases = [

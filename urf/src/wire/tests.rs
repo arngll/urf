@@ -994,6 +994,43 @@ fn rose_caller_through(called: &[&str]) -> v1::rose::Caller {
 }
 
 #[test]
+fn a_rose_timer_is_as_long_as_a_32_bit_millisecond_clock_counts() {
+    use v1::rose::option::Value as V;
+    let option = |value| v1::rose::Option { value: Some(value) };
+    let longest = Duration::from_secs(4_294_967);
+    for (value, setting) in [
+        (V::T1(secs(4_294_967)), rose::Setting::T1(longest)),
+        (V::T2(secs(4_294_967)), rose::Setting::T2(longest)),
+        (V::T3(secs(4_294_967)), rose::Setting::T3(longest)),
+        (V::HoldBack(secs(4_294_967)), rose::Setting::HoldBack(longest)),
+    ] {
+        assert_eq!(rose::Setting::try_from(option(value)), Ok(setting));
+    }
+    for (value, field) in [
+        (V::T1(secs(4_294_968)), "t1"),
+        (V::T2(secs(4_294_968)), "t2"),
+        (V::T3(secs(4_294_968)), "t3"),
+        (V::HoldBack(secs(4_294_968)), "hold_back"),
+    ] {
+        let refusal = refused::<rose::Setting, _>(option(value));
+        assert_eq!(refusal, named(field, "4294968s is not 1s to 4294967s"));
+    }
+}
+
+#[test]
+fn a_rose_idle_timeout_is_at_most_71582_minutes_and_zero_is_none() {
+    let idle =
+        |seconds| v1::rose::Option { value: Some(v1::rose::option::Value::Idle(secs(seconds))) };
+    let longest = Some(Duration::from_secs(4_294_920));
+    assert_eq!(rose::Setting::try_from(idle(4_294_920)), Ok(rose::Setting::Idle(longest)));
+    assert_eq!(rose::Setting::try_from(idle(0)), Ok(rose::Setting::Idle(None)));
+    assert_eq!(
+        refused::<rose::Setting, _>(idle(4_294_921)),
+        named("idle", "4294921s is not 0ns to 4294920s")
+    );
+}
+
+#[test]
 fn a_rose_caller_names_the_digipeaters_on_the_side_called_both_ways() {
     let wire = rose_caller_through(&["W7CCC", "W7DDD"]);
     let caller = rose::Caller::try_from(wire.clone()).unwrap();
