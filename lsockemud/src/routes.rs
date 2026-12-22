@@ -110,6 +110,10 @@ fn with_quality(neighbor: Neighbor, quality: Quality) -> Neighbor {
 }
 
 async fn add_rose(packetd: &packet::Handle, route: Route, via: Path) -> Result<(), Errno> {
+    let listed = packetd.routes().await.map_err(|why| linux::errno_of(&why))?.rose;
+    if listed.iter().any(|entry| entry.route.same_as(&route)) {
+        return Ok(());
+    }
     if configured(packetd, &route.port, route.neighbor).await?.is_none() {
         let neighbor = Neighbor {
             port: route.port.clone(),

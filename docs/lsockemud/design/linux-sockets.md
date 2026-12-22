@@ -1119,8 +1119,12 @@ that must match, and the neighbor on the AX.25 interface the route
 names.  When packetd has not configured that neighbor on the
 interface's port, lsockemud adds it first, with the route's
 digipeaters, as the kernel made a neighbor for a route that named a new
-one; a neighbor that is configured keeps its own digipeaters.
-`SIOCDELRT` removes the route, and a route packetd lacks is `EINVAL`.
+one; a neighbor that is configured keeps its own digipeaters.  When
+packetd already lists the route, lsockemud sends nothing, because
+adding the route again without options would take away the ones its
+operator gave it.
+`SIOCDELRT` removes the route, whatever options it has, and a route
+packetd lacks is `EINVAL`.
 `SIOCRSCLRRT` removes every ROSE route `RouteStat` lists.  A device that
 is no AX.25 interface of lsockemud's, or a route to the address of one
 of lsockemud's ROSE interfaces, is `EINVAL`, the kernel's answer.
