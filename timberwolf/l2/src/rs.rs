@@ -161,7 +161,8 @@ impl RsCodec {
             return Err(RsError::TooManyErrors);
         }
 
-        // Step 3: Chien search — evaluate sigma at alpha^(-i) for each position.
+        // Step 3: Chien search.  Find the error positions from the roots of
+        // sigma.
         let error_pos = error_positions(&sigma[..=num_errors], &fill);
 
         if error_pos.len() != num_errors {
@@ -197,7 +198,7 @@ impl RsCodec {
             let mut xi_pow = gf256::new(1);
             for j in (1..=num_errors).step_by(2) {
                 den += sigma[j] * xi_pow;
-                xi_pow *= xi_inv * xi_inv; // x^(j+2-j) = x^2 each step
+                xi_pow *= xi_inv * xi_inv; // the next odd index is two higher
             }
 
             // Error value:
@@ -267,7 +268,8 @@ impl RsCodec {
 /// `sigma` has a root.
 fn error_positions(sigma: &[gf256], fill: &Range<usize>) -> Vec<usize> {
     // In the syndrome computation, block[0] is the highest-degree
-    // coefficient, so index `pos` corresponds to the root alpha^-(pos+1).
+    // coefficient, so an error at index `pos` makes alpha^(pos+1) a root of
+    // sigma.
     (0..255)
         .filter(|pos| !fill.contains(pos))
         .filter(|&pos| {

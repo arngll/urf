@@ -116,9 +116,9 @@ fn translated(header: &[u8; HEADER_DATA_BYTES]) -> Result<Translated, Il2pError>
 /// Returns whether a Type 0 header is valid.  It carries only the byte
 /// count, which must be nonzero.
 ///
-/// il2p-test reads nothing else in the header.  With a trailing CRC to
-/// confirm the corrected packet, the other bits are not checked here
-/// either.  Without one, they must be zero.
+/// il2p-test reads nothing else in the header.  This function also ignores
+/// the other bits if the packet has a trailing CRC, which will confirm the
+/// corrected packet.  If there is no trailing CRC, they must be zero.
 fn transparent(header: &[u8; HEADER_DATA_BYTES], count: usize, crc: TrailingCrc) -> bool {
     let reserved_clear = header[..12].iter().all(|byte| byte & 0x7f == 0) && header[12] == 0;
     count > 0 && (crc == TrailingCrc::Present || reserved_clear)

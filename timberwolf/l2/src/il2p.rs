@@ -15,9 +15,9 @@
 //!
 //! The decoder watches the bit stream for the sync word with a 24-bit shift
 //! register, and accepts a Hamming distance of 1, or of 2 if there is a
-//! trailing CRC. The header's RS code has first_root=0, root_step=1 and
-//! check_symbols=2, and the payload blocks' has first_root=0, root_step=1
-//! and check_symbols=16.
+//! trailing CRC. The RS codes of the header and of the payload blocks both
+//! have first_root=0 and root_step=1. The header has check_symbols=2 and
+//! each payload block has check_symbols=16.
 //!
 //! Design: [IL2P wire decoding](/docs/timberwolf/design/il2p-wire.md)
 
@@ -109,7 +109,7 @@ impl TrailingCrc {
 /// A decoded IL2P frame.
 #[derive(Debug, Clone)]
 pub struct Il2pFrame {
-    /// The decoded payload bytes (AX.25 frame content).
+    /// The decoded AX.25 frame, without an FCS.
     pub data: Bytes,
     /// Total RS symbol corrections across header and payload blocks.
     pub rs_corrections: usize,
@@ -251,8 +251,8 @@ impl Octets {
         Self { bytes: Vec::with_capacity(count), count, current: 0, bits: 0 }
     }
 
-    /// Adds one bit, and returns the bytes if it was the last bit of the
-    /// last one.
+    /// Adds one bit, and returns the bytes if that bit completed the last
+    /// of them.
     fn push(&mut self, bit: bool) -> Option<Vec<u8>> {
         self.current = (self.current << 1) | u8::from(bit);
         self.bits += 1;

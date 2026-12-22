@@ -238,8 +238,6 @@ mod tests {
         Ok(None)
     }
 
-    // -- Round-trip tests --
-
     #[test]
     fn round_trip_single_byte_payload() {
         let payload = [0x42];
@@ -291,8 +289,6 @@ mod tests {
         assert_eq!(frame.as_ref(), &payload);
     }
 
-    // -- Empty payload (error) --
-
     #[test]
     fn encode_empty_payload_errors() {
         let mut wire = [0u8; 64];
@@ -302,8 +298,6 @@ mod tests {
             "expected InvalidLength for empty payload, got {result:?}"
         );
     }
-
-    // -- Payload too large --
 
     #[test]
     fn encode_payload_too_large() {
@@ -315,8 +309,6 @@ mod tests {
             "expected InvalidLength for oversized payload, got {result:?}"
         );
     }
-
-    // -- Invalid length byte in decoder --
 
     #[test]
     fn decoder_invalid_length_too_large() {
@@ -350,8 +342,6 @@ mod tests {
         );
     }
 
-    // -- FCS corruption --
-
     #[test]
     fn fcs_corruption_detected() {
         let payload = b"test data";
@@ -384,8 +374,6 @@ mod tests {
         );
     }
 
-    // -- Multiple frames in sequence --
-
     #[test]
     fn multiple_frames_in_sequence() {
         let payloads: &[&[u8]] = &[b"frame1", b"frame2", b"frame3"];
@@ -412,8 +400,6 @@ mod tests {
             assert_eq!(decoded_frames[i].as_ref(), *payload, "frame {i} mismatch");
         }
     }
-
-    // -- Preamble tolerance --
 
     #[test]
     fn single_preamble_byte_works() {
@@ -448,8 +434,6 @@ mod tests {
         assert_eq!(frame.as_ref(), &[0xCD]);
     }
 
-    // -- SFD rejection --
-
     #[test]
     fn non_sfd_after_preamble_resets() {
         // A wrong SFD after a preamble resets the decoder, which then
@@ -477,8 +461,6 @@ mod tests {
         assert_eq!(frame.as_ref(), &[0xEF]);
     }
 
-    // -- Buffer too small --
-
     #[test]
     fn decode_buffer_too_small() {
         let payload = b"hello";
@@ -503,8 +485,6 @@ mod tests {
         );
     }
 
-    // -- Encoder output structure --
-
     #[test]
     fn encoded_frame_structure() {
         let payload = [0x01, 0x02, 0x03];
@@ -514,16 +494,13 @@ mod tests {
         // Total: 4 preamble + 1 SFD + 1 length + 3 payload + 2 FCS = 11.
         assert_eq!(len, 11);
 
-        // Preamble.
         assert_eq!(&wire[0..4], &[0x00, 0x00, 0x00, 0x00]);
 
-        // SFD.
         assert_eq!(wire[4], SFD);
 
         // Length = 3 payload + 2 FCS = 5.
         assert_eq!(wire[5], 5);
 
-        // Payload.
         assert_eq!(&wire[6..9], &[0x01, 0x02, 0x03]);
 
         // FCS: CRC-16/CCITT-FALSE of [0x01, 0x02, 0x03], big-endian.

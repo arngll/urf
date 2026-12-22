@@ -127,8 +127,8 @@ mod tests {
         let corrections = rs.decode(&mut block255, tag.k_radio..k_full).unwrap();
         assert_eq!(corrections, 0);
 
-        // The recovered bytes are the HDLC frame's with their bits
-        // reversed.
+        // The recovered bytes are those of the HDLC frame, with the bits of
+        // each byte reversed.
         let recovered = &block255[..hdlc_frame.len()];
         assert_eq!(recovered, &[0x7e, 0x80, 0x40, 0xc0, 0x20, 0xa0, 0x7e]);
     }

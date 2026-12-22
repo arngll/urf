@@ -14,9 +14,9 @@ use crate::fcs::check_hdlc_fcs;
 /// Maximum number of bit positions to try flipping.
 const MAX_CHASE_BITS: usize = 3;
 
-/// Returns how much to trust a bit, given its soft magnitude. A magnitude
-/// that is not finite came from a sample that was not audio, so that bit is
-/// trusted least of all.
+/// Returns the confidence of a bit, given its soft magnitude. A magnitude
+/// that is not finite came from an invalid audio sample, so that bit gets
+/// the lowest confidence.
 pub(crate) fn reliability(magnitude: f32) -> f32 {
     if magnitude.is_finite() { magnitude } else { 0.0 }
 }

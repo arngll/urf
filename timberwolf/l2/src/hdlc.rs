@@ -136,7 +136,7 @@ impl HdlcDecoder {
     /// Feed one bit into the decoder.
     ///
     /// # Arguments
-    /// * `bit` — the data bit (MSB-first order per byte).
+    /// * `bit` — the next bit, in the order of transmission.
     /// * `buf` — caller-owned assembly buffer. A complete frame is copied out
     ///   as `Bytes` before resetting, so the buffer can be reused.
     ///
