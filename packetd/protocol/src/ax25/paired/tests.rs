@@ -562,3 +562,40 @@ fn a_clean_channel_opens_the_link_each_pairing_should() {
         assert_eq!(called.delivered, (0..10).collect::<Vec<u32>>(), "{pairing:?}");
     }
 }
+
+#[test]
+fn two_stations_that_negotiate_recover_lost_frames_with_one_srej_before_any_timer() {
+    use urf_protocol::ax25::SupervisoryKind::Srej;
+    for (theirs, written, lost, list) in [
+        (v22(), 5, &[1][..], &[][..]),
+        (v22(), 5, &[1, 2, 3], &[0x04, 0x06]),
+        (v20(), 4, &[1], &[]),
+        (v20(), 4, &[1, 2], &[0x40]),
+    ] {
+        let mut pair = Pair::new(v22(), theirs);
+        pair.connect();
+        pair.settle();
+        for _ in 0..written {
+            pair.write();
+        }
+        pair.offer();
+        let mut n = 0;
+        pair.air.retain(|_| {
+            n += 1;
+            !lost.contains(&(n - 1))
+        });
+        while pair.deliver(false, false) {}
+        let asked: Vec<_> = pair
+            .air
+            .iter()
+            .map(|(to_caller, frame)| (*to_caller, frame.control(), frame.info().to_vec()))
+            .collect();
+        let [(true, ControlField::S { kind: Srej, nr, .. }, info)] = &asked[..] else {
+            panic!("one SREJ to the caller, not {asked:?}");
+        };
+        assert_eq!((nr.value(), &info[..]), (1, list), "{lost:?}");
+        pair.settle();
+        assert_eq!(pair.called.delivered, (0..written).collect::<Vec<u32>>(), "{lost:?}");
+        assert!(!pair.reset());
+    }
+}

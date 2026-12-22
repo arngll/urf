@@ -290,3 +290,43 @@ fn a_frame_in_the_ambiguous_band_at_modulo_8_draws_rej_though_selective_reject_w
     let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
     assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
 }
+
+#[test]
+fn a_gap_of_several_frames_draws_one_srej_that_lists_them_where_both_ends_agreed_to_the_form() {
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 32);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[0, 4]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, vec![0x04, 0x06])]);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[6]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 5, vec![])]);
+    let (mut link, asked) = hears_all_but(link, &mut ctx, &[1, 2, 3, 5]);
+    assert_eq!(asked, []);
+    assert_eq!(taken(&mut link, &ctx), [0, 1, 2, 3, 4, 5, 6]);
+
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 5);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[0, 3]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, vec![0x40])]);
+}
+
+#[test]
+fn a_gap_of_several_frames_draws_an_srej_for_each_where_the_form_was_not_agreed() {
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_128, 32);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[0, 4]);
+    let srej = |nr| (SupervisoryKind::Srej, nr, vec![]);
+    assert_eq!(asked, [srej(1), srej(2), srej(3)]);
+}
+
+#[test]
+fn a_gap_of_more_than_eight_frames_draws_rej_though_the_multiframe_form_was_agreed() {
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 32);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[0, 9]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, vec![4, 6, 8, 10, 12, 14, 16])]);
+
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 32);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[0, 10]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
+}
