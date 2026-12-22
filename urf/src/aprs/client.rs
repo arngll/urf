@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! ubbnode's side of the daemon: the four questions the engine's handle
-//! answers, asked over gRPC.
+//! The client of aprsd, over gRPC.
 
 use tonic::transport::Channel;
 
@@ -14,7 +13,7 @@ use aprs_api::aprs_client::AprsClient;
 #[error("the APRS daemon is gone")]
 pub struct Gone;
 
-/// A client of a aprsd at the address it serves.
+/// A client of aprsd, at the address where it serves.
 #[derive(Clone)]
 pub struct Client {
     inner: AprsClient<Channel>,
@@ -31,7 +30,7 @@ impl Client {
         Self { inner: AprsClient::new(crate::dial::dial_lazy(address)) }
     }
 
-    /// Every station heard, the most recently heard first.
+    /// Every station heard, most recently heard first.
     pub async fn stations(&self) -> Result<Vec<Station>, Gone> {
         let reply = self.inner.clone().stations(pb::StationsRequest {}).await.map_err(|_| Gone)?;
         Ok(reply.into_inner().stations.into_iter().filter_map(readable).collect())
@@ -57,7 +56,7 @@ impl Client {
         Ok(usize::try_from(reply.into_inner().pending).unwrap_or(usize::MAX))
     }
 
-    /// Queue an APRS message to `addressee`; the number it goes out with.
+    /// Queue an APRS message to `addressee` and return its message number.
     pub async fn send_message(&self, addressee: String, text: String) -> Result<String, Gone> {
         let reply = self
             .inner

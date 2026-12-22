@@ -4,16 +4,16 @@
 //!
 //! A [`Message`] is the fundamental unit of the chat pub/sub system.
 //! It has a [`Topic`], the originating station, and a [`MessageBody`]
-//! describing what happened.  The engine produces `Message` values for
-//! local delivery and history; the bridge task converts between
-//! `Message` and wire [`Frame`](crate::chat::protocol::Frame) at the IO boundary.
+//! describing what happened.  The chat server produces `Message` values for
+//! local delivery and history, and builds them from the wire
+//! [`Frame`](crate::chat::protocol::Frame)s it receives.
 
 use crate::types::station;
 
 /// An opaque chat topic.
 ///
-/// Topics partition the chat namespace — users subscribe to a topic and
-/// see only messages in that topic.
+/// Topics partition the chat namespace: users subscribe to a topic and see
+/// only messages in that topic.
 #[derive(Debug, Clone)]
 pub struct Topic(String);
 
@@ -86,11 +86,10 @@ impl PartialEq<&str> for Topic {
     }
 }
 
-/// A semantic chat message — the unit of the pub/sub interface.
+/// A semantic chat message, the unit of the pub/sub interface.
 ///
-/// Produced by the engine for local delivery and history recording.
-/// Consumed by local user output formatting and by the bridge task
-/// for wire encoding.
+/// Produced by the chat server for local delivery and history recording,
+/// and formatted for output to local users.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     /// The station that originated this message.

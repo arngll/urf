@@ -2,10 +2,9 @@
 
 //! SQLite-backed message store using [`DbActor`] closure-dispatch.
 //!
-//! All mutable state — the [`rusqlite::Connection`] — lives on a dedicated
+//! All mutable state (the [`rusqlite::Connection`]) lives on a dedicated
 //! OS thread owned by the [`DbActor`].  Callers interact through [`Handle`],
-//! which dispatches closures to the actor via `call()` (request-reply),
-//! propagating errors structurally.
+//! which sends closures to the actor and returns their results and errors.
 
 use crate::store::actor::Reader;
 use crate::store::column_usize;
@@ -55,14 +54,14 @@ impl Handle {
         Ok(handle)
     }
 
-    /// Give a store written before routing was recorded the column for
-    /// it, with every message in it already considered.
+    /// Add the `routed_at` column to a store written before routing was
+    /// recorded, and mark every message already in it as considered.
     ///
-    /// `CREATE TABLE IF NOT EXISTS` leaves an older table as it found
-    /// it, so the column has to be added on the way past.  Messages
-    /// that predate it were routed or not under the old rules and
-    /// cannot be reconsidered now -- their partners may have had them
-    /// already -- so they count as done.
+    /// `CREATE TABLE IF NOT EXISTS` leaves an older table as it is, so the
+    /// column has to be added here.  Messages older than the column were
+    /// routed, or not, under the old rules.  They cannot be reconsidered
+    /// now, because their partners may already have them, so they count as
+    /// done.
     fn add_routed_at(&self) -> Result<(), StoreError> {
         self.db.write(|conn| {
             let present: bool = conn
@@ -76,9 +75,9 @@ impl Handle {
                      UPDATE message_headers SET routed_at = created WHERE routed_at IS NULL;",
                 )?;
             }
-            // After the column either way: a partial index naming it
-            // cannot be in the schema batch, which runs against a table
-            // that may predate it.
+            // This runs whether or not the column was just added.  A
+            // partial index that names the column cannot be in the schema
+            // batch, which runs against a table that may predate it.
             conn.execute_batch(
                 "CREATE INDEX IF NOT EXISTS message_headers_unrouted \
                      ON message_headers (id) WHERE routed_at IS NULL;",
@@ -161,7 +160,7 @@ impl Handle {
         })
     }
 
-    /// Messages the forward engine has not yet considered, oldest first.
+    /// Messages the forward task has not yet considered, oldest first.
     pub fn unrouted(&self) -> Result<Vec<message::Id>, StoreError> {
         self.db.read(|conn| {
             let mut stmt = conn.prepare_cached(
@@ -176,9 +175,8 @@ impl Handle {
     /// Queue a message for each remote and record that it was
     /// considered, in one transaction.
     ///
-    /// The two together or neither: a message queued but not marked
-    /// would be queued again on the next scan, and one marked but not
-    /// queued would never be sent (usrv-3gx).
+    /// A message queued but not marked would be queued again on the next
+    /// scan, and one marked but not queued would never be sent.
     pub fn enqueue_and_mark_routed(
         &self,
         msg_id: message::Id,

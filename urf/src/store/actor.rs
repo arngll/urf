@@ -3,16 +3,16 @@
 //! Generic closure-dispatch SQLite actor.
 //!
 //! [`DbActor`] owns a [`rusqlite::Connection`] on a dedicated OS thread and
-//! accepts boxed closures via a bounded channel.  This eliminates the
-//! per-store `Request` enum and dispatch loop boilerplate while keeping
-//! all store interactions synchronous.
+//! accepts boxed closures via a bounded channel, so a store needs no
+//! `Request` enum or dispatch loop of its own.  All store interactions are
+//! synchronous.
 //!
 //! # Design
 //!
 //! The actor thread runs a simple loop: receive a boxed closure, execute it
 //! against the owned `Connection`, repeat.  Callers use [`DbActor::read`] to
 //! send a closure and block on a bounded(1) reply channel for the result,
-//! propagating errors structurally.
+//! which carries any error.
 
 use std::path::Path;
 use std::sync::mpsc::{SyncSender, sync_channel};

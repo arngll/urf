@@ -299,7 +299,7 @@ async fn inline_write_during_read() {
     // Yield to let the read start.
     tokio::task::yield_now().await;
 
-    // Writer is independent — can send while read is pending.
+    // The writer is independent, so it can send while a read is pending.
     writer.write_str("prompt> ").await.unwrap();
 
     // Now complete the read by feeding data.
@@ -330,7 +330,7 @@ async fn inline_write_during_raw_read() {
     // Yield to let the read start.
     tokio::task::yield_now().await;
 
-    // Write during raw read — should work now.
+    // Write while the raw read is pending.
     writer.write(Bytes::from_static(b"\x06")).await.unwrap();
 
     // Complete the read.
@@ -739,7 +739,7 @@ async fn input_a_raw_read_left_is_kept_for_the_cooked_read_after_it() {
     feed_tx.send(Bytes::from_static(b"abcdefgh")).await.unwrap();
     assert_eq!(read_within(&mut reader, 3).await, Ok(Read::Raw(Bytes::from_static(b"abc"))));
 
-    // A mode switch discards nothing: the five the raw read left
+    // A mode switch discards nothing: the five bytes the raw read left
     // are the start of the next cooked line.
     writer.set_mode(Mode::Cooked).await.unwrap();
     feed_tx.send(Bytes::from_static(b"test\r")).await.unwrap();
@@ -1000,7 +1000,7 @@ async fn tty_io_unread_raw() {
     let n = io.read_raw_bytes(&mut buf).await.unwrap();
     assert_eq!(&buf[..n], b"\x01\x02");
 
-    // Unread some bytes — they should come back on next raw read.
+    // Unread some bytes; the next raw read should return them.
     io.unread(b"\x03\x04");
     let n = io.read_raw_bytes(&mut buf).await.unwrap();
     assert_eq!(&buf[..n], b"\x03\x04");
@@ -1051,7 +1051,7 @@ async fn tty_io_echo_save_restore() {
 
     let mut io = Tty::new(reader, writer);
 
-    // Switch to raw — echo should be suppressed.
+    // Switch to raw; echo should be suppressed.
     io.set_mode(Mode::Raw);
     feed_tx.send(Bytes::from_static(b"raw")).await.unwrap();
     let mut buf = [0u8; 10];
@@ -1061,7 +1061,7 @@ async fn tty_io_echo_save_restore() {
     // No echo in raw mode.
     assert!(writes.lock().unwrap().is_empty());
 
-    // Switch back to cooked — echo should be restored.
+    // Switch back to cooked; echo should be restored.
     io.set_mode(Mode::Cooked);
     feed_tx.send(Bytes::from_static(b"cooked\r")).await.unwrap();
     let line = io.read_line().await.unwrap();
@@ -1092,8 +1092,8 @@ async fn tty_io_sends_in_the_mode_the_session_asked_for() {
     assert_eq!(*mode_seen.lock().unwrap(), Mode::Raw);
     writes.lock().unwrap().clear();
 
-    // Back to cooked, then written to with no read in between: the
-    // line ending is converted, which it is not in raw mode.
+    // Switch back to cooked and write with no read in between.  The line
+    // ending is converted, which it is not in raw mode.
     io.set_mode(Mode::Cooked);
     io.send("canceled\n").await.unwrap();
     tokio::task::yield_now().await;
@@ -1117,7 +1117,7 @@ async fn tty_io_set_mode_deferred() {
 
     let mut io = Tty::new(reader, writer);
 
-    // set_mode is sync and deferred — the network handle isn't
+    // set_mode is synchronous and deferred: the network handle isn't
     // notified until the next read or write.
     io.set_mode(Mode::Raw);
     assert_eq!(*mode_seen.lock().unwrap(), Mode::Cooked);
@@ -1144,9 +1144,7 @@ async fn canceled_read_does_not_poison_tty() {
         net,
     );
 
-    // Simulate tokio::select! canceling a read — exactly what
-    // happens in GatewayMode::setup when a Connected event wins
-    // the select race against io.read_line().
+    // Cancel a read the way tokio::select! does when another branch wins.
     tokio::select! {
         biased;
         _ = reader.read(4096) => unreachable!("no data fed"),

@@ -2,13 +2,12 @@
 
 //! SQLite-backed MHeard (heard stations) store.
 //!
-//! Uses [`DbActor`] to dispatch SQL operations on a
-//! dedicated thread.  The database is the single source of truth for heard
-//! station data — there is no separate in-memory cache.
+//! Uses [`DbActor`] to dispatch SQL operations on a dedicated thread.  The
+//! database is the single source of truth for heard station data; there is
+//! no separate in-memory cache.
 //!
 //! The [`Handle`] is cloneable and can be shared across components (HTTP
-//! routes, tick loop, driver manager, etc.) without going through the
-//! Node's request dispatch.  All operations are serialized by the actor
+//! pages, node commands, etc.).  All operations are serialized by the actor
 //! thread.
 //!
 //! Timestamps are stored as RFC 3339 strings (e.g. `2026-03-04T14:30:00+00:00`),
@@ -36,8 +35,8 @@ use crate::store::error::StoreError;
 use crate::store::error::corrupt;
 use crate::store::schema;
 
-/// How many stations to remember, and to show, when the station's
-/// configuration says nothing.
+/// How many stations to remember and show if the station's configuration
+/// does not say.
 pub const KEEP: usize = 500;
 
 /// Cloneable handle to the SQLite MHeard store.
@@ -62,9 +61,9 @@ impl Handle {
     ///
     /// If the station (with matching mode) already exists for this port,
     /// increments its count and updates the timestamp, frequency, and
-    /// locator.  Otherwise, inserts a new entry.  Nothing is deleted
-    /// here: a read shows the newest `keep` of them, and
-    /// [`trim`](Handle::trim) deletes the rest in its own time.
+    /// locator.  Otherwise, inserts a new entry.  Nothing is deleted here:
+    /// a read returns only the newest `keep` entries, and
+    /// [`trim`](Handle::trim) deletes the rest later.
     pub fn update(&self, heard: &mheard::Heard) -> Result<(), StoreError> {
         let heard = heard.clone();
         self.db.write(move |conn| do_update(conn, &heard))
@@ -156,7 +155,7 @@ fn port_of(port: &str) -> rusqlite::Result<Option<port::Name>> {
         .transpose()
 }
 
-/// A row of the mheard table, as an entry: every column by name.
+/// Convert a row of the mheard table to an entry, reading columns by name.
 fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<mheard::Entry> {
     let port: String = row.get("port")?;
     let station: String = row.get("station")?;
@@ -176,13 +175,13 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<mheard::Entry> {
     })
 }
 
-/// A text column whose empty value means nothing was said.
+/// A text column's value, or `None` if it is empty, which means unset.
 fn said(text: String) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// The rows a statement yields, as entries; a row that will not read
-/// is an error, not a gap.
+/// The rows a statement returns, as entries.  A row that cannot be read is
+/// an error and is not skipped.
 fn entries(
     stmt: &mut rusqlite::Statement<'_>,
     params: impl rusqlite::Params,

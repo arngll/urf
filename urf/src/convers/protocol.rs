@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: ISC
 
-//! What crosses between CONVERS hosts.
+//! The commands that CONVERS hosts send each other.
 //!
 //! Design: [convers](/docs/ubbnode/design/convers.md)
 //!
-//! A host command is a line beginning `/` then `0xFF 0x80` then a
-//! four-letter verb.  Those two bytes are what separates a host
-//! command from a user typing `/who`: no terminal sends them.
+//! A host command is a line beginning with `/`, then `0xFF 0x80`, then a
+//! four-letter verb.  Those two bytes distinguish a host command from a
+//! user typing `/who`, because no terminal sends them.
 
 use winnow::ascii::multispace0;
 use winnow::combinator::{opt, preceded};
@@ -66,7 +66,7 @@ impl std::fmt::Display for Change {
     }
 }
 
-/// What one host tells another.
+/// A command that one host sends another.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Host {
     /// The greeting: who the peer is.  Only the name is required.
@@ -105,7 +105,7 @@ pub enum Host {
         to: Name,
         channel: Channel,
     },
-    /// A host that sees its own name has found a cycle.
+    /// A host that sees its own name in one has found a cycle.
     Loop {
         host: Name,
         looped: Name,
@@ -137,7 +137,7 @@ pub fn marked(line: &[u8]) -> bool {
     after_mark(line).is_some()
 }
 
-/// Read a line another host sent, if it is one.
+/// Parse a line another host sent, if it is a host command.
 pub fn host(line: &[u8]) -> Option<Host> {
     let rest = after_mark(line)?;
     let text = String::from_utf8_lossy(rest);
@@ -204,8 +204,9 @@ fn after(text: &str, fields: usize) -> &str {
     rest
 }
 
-/// A name or host as the wire holds it: cut to what fits, kept in the
-/// case it was given, and the same name in any case.
+/// A name or host in the form the wire holds it.  It is truncated to the
+/// length limit and keeps the case it was given, but names that differ
+/// only in case are equal.
 #[derive(Debug, Clone, Default)]
 pub struct Name(String);
 
@@ -258,16 +259,16 @@ impl std::fmt::Display for Name {
 }
 
 impl Host {
-    /// As it goes on the wire, terminator and all.
+    /// Encode the command for the wire, including its terminator.
     ///
-    /// Bytes, not text: the mark is 0xFF 0x80, which is no UTF-8, so
-    /// a line cannot be built as a `String` and stay itself.
+    /// The result is bytes because the mark, 0xFF 0x80, is not valid UTF-8
+    /// and so cannot be held in a `String`.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = b"/".to_vec();
         out.extend_from_slice(&MARK);
         out.extend_from_slice(self.body().as_bytes());
-        // CR, which is how a line ends on the air and the only thing
-        // a cooked TTY takes for the end of one.
+        // CR ends a line on the air, and it is the only terminator a
+        // cooked TTY recognizes.
         out.push(b'\r');
         out
     }

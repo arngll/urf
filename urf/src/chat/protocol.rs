@@ -2,9 +2,7 @@
 
 //! Wire protocol codec for the BPQ Chat system.
 //!
-//! Frame format: `\x01` + type byte + `NODE FIELD1 FIELD2...` + `\r`
-//!
-//! Uses the `^A` + type byte wire format.
+//! Frame format: `\x01` (`^A`) + type byte + `NODE FIELD1 FIELD2...` + `\r`
 
 use crate::types::netrom;
 
@@ -103,9 +101,8 @@ impl Frame {
 
 /// A structured message on a chat link (either direction).
 ///
-/// This replaces raw `Vec<u8>` / `Bytes` on link IO channels.
-/// The encoding/decoding boundary (`\r`-delimited wire format) lives
-/// in the bridge task, not in the engine.
+/// Link messages are encoded to and decoded from the `\r`-delimited wire
+/// format in the link task, not in the chat server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkMessage {
     /// A structured chat protocol frame.

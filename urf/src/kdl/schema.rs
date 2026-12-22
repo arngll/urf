@@ -6,16 +6,16 @@ use kdl::{KdlDocument, KdlNode};
 
 /// What a key takes.
 ///
-/// This is the key's structure — a value, a block, a list — not the
-/// type of the value itself, which nothing yet checks (usrv-1ny.5).
+/// This is the key's structure (a value, a block, a list).  The type of
+/// the value itself is not checked here.
 #[derive(Debug, Clone, Copy)]
 pub enum Type {
     /// A value: `key "text"`, `key 10`, `key #true`.
     Value,
     /// A value that may repeat: `ax25 "N7LEM-1"` `ax25 "N7LEM-2"`.
     Values,
-    /// Values, and children that are a section of their own when
-    /// present: the serde spelling of a setting — `interval "24h"`
+    /// Values, or children that form a section of their own.  This is for
+    /// a setting with a serde spelling: `interval "24h"` can also be
     /// written as `interval { secs 86400 }`.
     ValueOrBlock(&'static Section),
     /// A block, which may appear once: `station { … }`.
@@ -99,9 +99,9 @@ pub struct Section {
 }
 
 impl Section {
-    /// The declared key named `key`, if this section accepts it.
-    /// The declaration is returned because it outlives the document
-    /// being validated.
+    /// The declared key named `key`, if this section accepts it.  The
+    /// declaration is returned because it outlives the document being
+    /// validated.
     pub(crate) fn key_named(&self, key: &str) -> Option<&'static Key> {
         self.keys.iter().find(|k| k.name == key)
     }
@@ -383,7 +383,7 @@ impl<'s> Audit<'s> {
     }
 }
 
-/// What an audit names: a key by its name, or a dash item.
+/// The subject of an audit message: a key by its name, or a dash item.
 #[derive(Clone, Copy)]
 enum What<'a> {
     Key(&'a str),
@@ -427,8 +427,8 @@ fn audit_entries(
     audit_properties(line, node, &what, place, args.properties, errors);
 }
 
-/// Refuse each named entry `properties` does not list, suggesting the
-/// nearest one it does.
+/// Report each named entry that `properties` does not list, suggesting
+/// the nearest one that it does.
 fn audit_properties(
     line: usize,
     node: &KdlNode,
@@ -458,8 +458,8 @@ fn audit_properties(
     }
 }
 
-/// The key most plausibly intended: a completion of what was typed,
-/// else the nearest spelling.
+/// The key most likely intended: one that the typed name is a prefix of
+/// (or the reverse), or else the nearest spelling.
 fn nearest_key(name: &str, section: &'static Section) -> Option<&'static str> {
     let candidates: Vec<&'static str> = section.keys.iter().map(|k| k.name).collect();
     nearest(name, &candidates)

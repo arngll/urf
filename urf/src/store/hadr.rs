@@ -55,9 +55,9 @@ impl Handle {
         Ok(store)
     }
 
-    /// A store from before the selection was nullable held '' for no
-    /// selection; its table is rebuilt with the column nullable and
-    /// '' as NULL.
+    /// Rebuild the table of a store that predates the nullable selection.
+    /// Such a store held '' for no selection; the new column is nullable
+    /// and '' becomes NULL.
     fn nullable_selection(&self) -> Result<(), StoreError> {
         self.db.write(|conn| {
             let not_null: bool = conn
@@ -257,7 +257,7 @@ fn do_select_partner(
     now: i64,
     reselect_secs: i64,
 ) -> Result<Option<station::Id>, StoreError> {
-    // A choice already made stands until it is due to be made again.
+    // An existing selection stands until it is due for reselection.
     let meta: Option<(Option<String>, i64)> = conn
         .prepare_cached(
             "SELECT selected_partner, last_auto_select FROM destination_meta WHERE dst = ?1",
@@ -315,8 +315,8 @@ fn do_select_partner(
     Ok(Some(id))
 }
 
-/// A partner's cost for the choice, lower being better; None while it
-/// has too few successes or too poor a rate to be chosen.
+/// A partner's cost, where lower is better, or `None` if it has too few
+/// successes or too low a success rate to be chosen.
 fn score(stats: &PartnerStats) -> Option<f64> {
     if stats.success_count < MIN_SUCCESSES {
         return None;
@@ -326,8 +326,8 @@ fn score(stats: &PartnerStats) -> Option<f64> {
         .then(|| (stats.avg_rtt.as_millis() as f64 + f64::from(stats.hops) * 100.0) / success_rate)
 }
 
-/// A station id read from `column`; one that will not parse is a
-/// corrupt row.
+/// Parse a station ID read from `column`.  A value that does not parse is
+/// reported as a corrupt row.
 fn id_column(column: &str, text: &str) -> rusqlite::Result<station::Id> {
     station::Id::parse(text)
         .map_err(|e| crate::store::error::corrupt(format!("{column} {text:?}: {e}")))

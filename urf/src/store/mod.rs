@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! What every SQLite store runs on: the actor that owns a connection,
-//! the error a store returns, the schema versioning, and where a
-//! store's database file lives.
+//! What the SQLite stores share: the actor that owns a connection, the
+//! error a store returns, the schema versioning, and the location of a
+//! store's database file.
 
 pub mod actor;
 pub mod error;
@@ -18,9 +18,9 @@ mod processes_tests;
 
 pub use error::StoreError;
 
-/// Where the database called `name` lives under the station's
-/// storage, the directory made if it is not there; `:memory:` for
-/// a station that keeps nothing.
+/// The path of the database called `name` under the station's storage, or
+/// `:memory:` if the station keeps its databases in memory.  The directory
+/// is created if it does not exist.
 pub fn db_path(
     config: &crate::config::Config,
     name: &str,
@@ -62,8 +62,8 @@ impl Query {
     }
 }
 
-/// The station's data stores, each a cloneable handle on a channel
-/// to its own [`DbActor`](crate::store::actor::DbActor) thread.
+/// The station's data stores, each a cloneable handle on a channel to a
+/// [`DbActor`](crate::store::actor::DbActor) thread.
 #[derive(Clone)]
 pub struct Stores {
     pub profiles: profile::Handle,

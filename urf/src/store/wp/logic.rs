@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! What the White Pages keep about a station, and what a broadcast says.
+//! What the White Pages keep about a station, and what a broadcast contains.
 //!
 //! Design: [white-pages](/docs/ubbnode/design/white-pages.md)
 
@@ -17,7 +17,7 @@ use crate::types::station;
 pub const PROMOTE_THRESHOLD: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 const BROADCAST_LIMIT: usize = 100_000;
-/// How far back a broadcast reaches: a record that changed longer ago is left out.
+/// The maximum age of a change that a broadcast includes.
 pub const BROADCAST_AGE: SignedDuration = SignedDuration::from_hours(5 * 24);
 
 struct Copies<'a, T> {
@@ -153,7 +153,7 @@ pub fn create_broadcast<'a>(
     (!body.is_empty()).then_some(body)
 }
 
-/// The bulletin that takes a broadcast to one address.
+/// Build the bulletin that carries a broadcast to one address.
 pub fn broadcast_message(
     from: &station::Id,
     to: &config::WpAddress,

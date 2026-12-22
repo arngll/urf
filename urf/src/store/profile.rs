@@ -51,7 +51,7 @@ impl Handle {
         self.db.write(move |conn| upsert_profile(conn, &profile))
     }
 
-    /// Retrieve the profile for `call`, creating a default if absent.
+    /// Retrieve the profile for `operator`, creating a default if absent.
     pub fn get_or_create(
         &self,
         operator: &station::Callsign,
@@ -61,7 +61,7 @@ impl Handle {
         self.db.write(move |conn| do_get_or_create(conn, &operator, now))
     }
 
-    /// Record a login event for `call` (creates the profile if missing).
+    /// Record a login event for `operator` (creates the profile if missing).
     pub fn record_login(
         &self,
         operator: &station::Callsign,
@@ -80,7 +80,7 @@ impl Handle {
         })
     }
 
-    /// Retrieve the profile for `call`, if it exists.
+    /// Retrieve the profile for `operator`, if it exists.
     pub fn get(&self, operator: &station::Callsign) -> Result<Option<user::Profile>, StoreError> {
         let call = operator.to_string();
         self.db.read(move |conn| do_get_profile(conn, &call))
