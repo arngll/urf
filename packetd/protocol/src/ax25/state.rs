@@ -1090,7 +1090,7 @@ impl Windows {
 /// State 3: active data transfer.
 ///
 /// Holds the I/O windows, which exist for exactly as long as this
-/// state and [`TimerRecovery`] do: boxed, so that consume-and-produce
+/// state, [`TimerRecovery`] and [`Negotiating`] do: boxed, so that consume-and-produce
 /// moves one word rather than the windows themselves.
 #[derive(Debug, Clone)]
 pub struct Connected {
@@ -2337,6 +2337,76 @@ impl TimerRecovery {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct Negotiating {
+    pub(crate) inner: Connected,
+    pub(crate) retry_count: u8,
+}
+
+impl Negotiating {
+    fn begin(ctx: &LinkContext, inner: Connected) -> (Self, Timers) {
+        let mut negotiating = Self { inner, retry_count: 0 };
+        let timers = negotiating.ask(ctx);
+        (negotiating, timers)
+    }
+
+    fn ask(&mut self, ctx: &LinkContext) -> Timers {
+        let offer = ctx.configured.at(ctx.params.modulus());
+        let (xid, wait) = xid_command(ctx, &offer, Order::Figure);
+        self.inner.windows.tx.push(xid);
+        Timers::start(TimerId::T1, wait).and_stop(TimerId::T3)
+    }
+
+    pub(crate) fn on_t1_expired(mut self, ctx: &LinkContext) -> Negotiated {
+        if self.retry_count >= ctx.params.xid_max_retries {
+            return self.over(ctx, Vec::new());
+        }
+        self.retry_count += 1;
+        let timers = self.ask(ctx);
+        Negotiated::Asking(self, WindowEffects { timers, ..WindowEffects::NONE })
+    }
+
+    pub(crate) fn on_xid_response(mut self, ctx: &mut LinkContext, frame: &Frame) -> Negotiated {
+        if !frame.poll_final() {
+            let unasked = Indication::Error { code: ErrorCode::D };
+            let out = WindowEffects { indications: vec![unasked], ..WindowEffects::NONE };
+            return Negotiated::Asking(self, out);
+        }
+        let Ok(peer) = super::xid::XidParams::parse(frame.info()) else {
+            return self.over(ctx, Vec::new());
+        };
+        if let Some(agreed) = agreed_with(ctx, &peer) {
+            self.inner.settle(ctx, Some(agreed));
+        }
+        self.over(ctx, doubted(&peer))
+    }
+
+    fn over(self, ctx: &LinkContext, indications: Vec<Indication>) -> Negotiated {
+        let timers = if self.inner.flow.contains(Busy::TX) {
+            Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
+        } else {
+            Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout)
+        };
+        let out = WindowEffects { timers, indications, ..WindowEffects::NONE };
+        Negotiated::Over(self.inner, out)
+    }
+
+    pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: IFrame) -> WindowEffects {
+        let out = self.inner.on_i_frame(ctx, frame);
+        WindowEffects { timers: out.timers.sparing_t1_and_t3(), ..out }
+    }
+
+    pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: SFrame) -> WindowEffects {
+        let out = self.inner.on_s_frame(ctx, frame);
+        WindowEffects { timers: out.timers.sparing_t1_and_t3(), ..out }
+    }
+}
+
+pub(crate) enum Negotiated {
+    Over(Connected, WindowEffects),
+    Asking(Negotiating, WindowEffects),
+}
+
 /// What the peer's final response to our enquiry comes to.
 pub(crate) enum Answered {
     /// Nothing is left unacknowledged: recovery is over.
@@ -2654,6 +2724,8 @@ pub enum Version {
     /// it to negotiate would cost the modulus it would have given.
     #[strum(serialize = "v20+")]
     V20Plus,
+    #[strum(serialize = "v22-")]
+    V22Minus,
     /// A station known to negotiate: XID first, then SABME.
     #[strum(serialize = "v22")]
     V22,
@@ -2718,9 +2790,10 @@ impl Disconnected {
     /// Upper layer requests connection.  Respects `version`:
     /// - `Auto` and `V22`: send XID P=1, and let the answer decide.
     /// - `V20`: send SABM P=1, asking nothing.
-    /// - `V20Plus`: send SABME P=1, asking nothing.
+    /// - `V20Plus` and `V22Minus`: send SABME P=1, asking nothing.
     pub(crate) fn on_connect_request(self, ctx: &mut LinkContext) -> ConnectRequestResult {
         ctx.call_starts();
+        ctx.negotiated = false;
         match ctx.version {
             // Negotiate before the connection is made, which is what
             // the 2017 revision of 6.3.2 has a station do.  What comes
@@ -2732,7 +2805,7 @@ impl Disconnected {
             // The operator has already said what this station speaks,
             // so there is nothing to ask it.
             Version::V20 => ConnectRequestResult::Sabm(SabmSent::new(), ask(ctx, Unnumbered::Sabm)),
-            Version::V20Plus => {
+            Version::V20Plus | Version::V22Minus => {
                 ConnectRequestResult::Sabme(SabmeSent::new(), ask(ctx, Unnumbered::Sabme))
             }
         }
@@ -2904,7 +2977,7 @@ fn accept_connection(
 // ---------------------------------------------------------------------------
 
 /// The link is up at `modulus`.  Nothing is negotiated here: whatever
-/// was to be settled was settled before the request went out, which is
+/// was settled before the request went out stands, which is
 /// what section 6.3.2 has a station do.  `answer` is the UA, for a
 /// link that came up by the peer's request rather than its own.
 fn came_up(
@@ -3032,15 +3105,20 @@ fn asked_again(
 /// The XID command that opens a negotiated call: what this station can
 /// do, rather than what any link is running.
 fn ask_xid(ctx: &LinkContext, order: Order) -> Effects {
+    let (frame, wait) = xid_command(ctx, &ctx.params, order);
+    Effects { transmit: vec![frame], timers: Timers::start(TimerId::T1, wait), ..Effects::EMPTY }
+}
+
+fn xid_command(ctx: &LinkContext, offer: &NegotiatedParams, order: Order) -> (Frame, Duration) {
     let frame = command_u(ctx, Unnumbered::Xid).with_info(Bytes::from(
-        super::xid::XidParams::command(&ctx.params, ctx.version.speaks_v22(), order),
+        super::xid::XidParams::command(offer, ctx.version.speaks_v22(), order),
     ));
     // Timed by its own size rather than by a longest frame's: the
     // answer is an XID too, and what the link allows a peer for
     // answering is its response delay.
     let octets = U_FRAME_OCTETS + u32::try_from(frame.info().len()).unwrap_or(u32::MAX);
     let wait = ctx.timing.t1_for(octets, ctx.params.resp_delay);
-    Effects { transmit: vec![frame], timers: Timers::start(TimerId::T1, wait), ..Effects::EMPTY }
+    (frame, wait)
 }
 
 /// What an unanswered, refused or unreadable negotiation leaves: the
@@ -3191,12 +3269,11 @@ impl XidSent {
             let next = XidSent { retry_count: self.retry_count + 1, order: self.order };
             return XidSentT1Result::Retry(next, ask_xid(ctx, self.order));
         }
-        match ctx.version {
-            Version::V22 => {
-                let (next, effects) = gave_up();
-                XidSentT1Result::GiveUp(next, effects)
-            }
-            _ => XidSentT1Result::Asked(ask_tentatively(ctx)),
+        if ctx.version == Version::V22 {
+            let (next, effects) = gave_up();
+            XidSentT1Result::GiveUp(next, effects)
+        } else {
+            XidSentT1Result::Asked(ask_tentatively(ctx))
         }
     }
 }
@@ -3220,11 +3297,17 @@ fn gave_up() -> (Disconnected, Effects) {
     )
 }
 
+pub(crate) enum Up {
+    Connected(Connected),
+    TimerRecovery(TimerRecovery),
+    Negotiating(Negotiating),
+}
+
 /// What an asking link makes of a UA, or of the peer's request for
 /// the same thing.
 pub(crate) enum Reply<M: Asked> {
     /// The link is up.
-    Up(Connected, WindowEffects),
+    Up(Up, WindowEffects),
     /// The same request is still out.
     Asking(Asking<M>, Effects),
     /// The session hung up while this was asked, and the link the UA
@@ -3245,8 +3328,27 @@ impl<M: Asked> Asking<M> {
             };
             return Reply::Asking(self, out);
         }
-        let (up, out) = collided_alike(ctx, frame, M::MODULUS);
-        Reply::Up(self.bound(up), out)
+        let made = collided_alike(ctx, frame, M::MODULUS);
+        self.up(ctx, made)
+    }
+
+    fn up(&self, ctx: &LinkContext, (up, out): (Connected, WindowEffects)) -> Reply<M> {
+        let up = self.bound(up);
+        if self.negotiates(ctx) {
+            let (negotiating, asked) = Negotiating::begin(ctx, up);
+            let out = WindowEffects { timers: out.timers.then(asked), ..out };
+            Reply::Up(Up::Negotiating(negotiating), out)
+        } else {
+            Reply::Up(Up::Connected(up), out)
+        }
+    }
+
+    fn negotiates(&self, ctx: &LinkContext) -> bool {
+        M::MODULUS == Modulus::Mod128
+            && matches!(ctx.version, Version::Auto | Version::V22Minus)
+            && !ctx.negotiated
+            && !self.after_frmr
+            && !matches!(ctx.dama, Dama::UnderMaster { .. })
     }
 
     /// The link this request brought up, by the peer's UA or its own
@@ -3277,8 +3379,8 @@ impl<M: Asked> Asking<M> {
         if self.disconnect_requested {
             return Reply::Released(AwaitingRelease::new(), ask(ctx, Unnumbered::Disc));
         }
-        let (up, out) = came_up(ctx, M::MODULUS, None);
-        Reply::Up(self.bound(up), out)
+        let made = came_up(ctx, M::MODULUS, None);
+        self.up(ctx, made)
     }
 
     /// The session hangs up while this is asked.  C4.2 requeues the

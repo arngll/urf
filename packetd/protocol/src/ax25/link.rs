@@ -9,10 +9,10 @@
 use super::frame::{Body, Unnumbered};
 use super::state::{
     Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
-    Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Released, Reply, Retry,
-    RoundTrip, SFrame, SabmSent, SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId,
-    TimerRecovery, Timers, WindowEffects, Windows, XidAnswered, XidSent, XidSentT1Result,
-    unasked_ua,
+    Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Negotiated, Negotiating,
+    Released, Reply, Retry, RoundTrip, SFrame, SabmSent, SabmeRefused, SabmeSent, SabmeTried,
+    Settling, TimerId, TimerRecovery, Timers, Up, WindowEffects, Windows, XidAnswered, XidSent,
+    XidSentT1Result, unasked_ua,
 };
 use super::{CommandResponse, Frame};
 use crate::timers::{Attempt, TimerChange};
@@ -68,11 +68,7 @@ pub enum Link {
     Connected(Connected),
     /// Connected, with the peer being asked to acknowledge.
     TimerRecovery(TimerRecovery),
-}
-
-enum Up {
-    Connected(Connected),
-    TimerRecovery(TimerRecovery),
+    Negotiating(Negotiating),
 }
 
 impl From<Up> for Link {
@@ -80,6 +76,7 @@ impl From<Up> for Link {
         match up {
             Up::Connected(s) => Link::Connected(s),
             Up::TimerRecovery(s) => Link::TimerRecovery(s),
+            Up::Negotiating(s) => Link::Negotiating(s),
         }
     }
 }
@@ -128,12 +125,14 @@ pub enum Event {
 }
 
 impl Link {
-    /// The connected state: in Connected, or in recovery, which is
-    /// Connected with the peer being asked; none in any other state.
+    /// The connected state: in Connected, in recovery, which is
+    /// Connected with the peer being asked, or in Negotiating; none in
+    /// any other state.
     pub fn connected(&self) -> Option<&Connected> {
         match self {
             Self::Connected(connected) => Some(connected),
-            Self::TimerRecovery(recovering) => Some(&recovering.inner),
+            Self::TimerRecovery(TimerRecovery { inner, .. })
+            | Self::Negotiating(Negotiating { inner, .. }) => Some(inner),
             Self::Disconnected(_)
             | Self::Settling(_)
             | Self::XidAnswered(_)
@@ -150,7 +149,8 @@ impl Link {
     pub fn connected_mut(&mut self) -> Option<&mut Connected> {
         match self {
             Self::Connected(connected) => Some(connected),
-            Self::TimerRecovery(recovering) => Some(&mut recovering.inner),
+            Self::TimerRecovery(TimerRecovery { inner, .. })
+            | Self::Negotiating(Negotiating { inner, .. }) => Some(inner),
             Self::Disconnected(_)
             | Self::Settling(_)
             | Self::XidAnswered(_)
@@ -228,7 +228,8 @@ impl Link {
             | Self::SabmeRefused(_)
             | Self::AwaitingRelease(_)
             | Self::Connected(_)
-            | Self::TimerRecovery(_) => None,
+            | Self::TimerRecovery(_)
+            | Self::Negotiating(_) => None,
         }
     }
 
@@ -241,36 +242,12 @@ impl Link {
     /// Every other state is one where nothing has been sent that could
     /// be unacknowledged and nothing received that could be waiting.
     fn windows(&self) -> Option<&Windows> {
-        match self {
-            Self::Connected(s) => Some(&s.windows),
-            Self::TimerRecovery(s) => Some(&s.inner.windows),
-            Self::Disconnected(_)
-            | Self::Settling(_)
-            | Self::XidAnswered(_)
-            | Self::XidSent(_)
-            | Self::SabmSent(_)
-            | Self::SabmeSent(_)
-            | Self::SabmeTried(_)
-            | Self::SabmeRefused(_)
-            | Self::AwaitingRelease(_) => None,
-        }
+        self.connected().map(|connected| &*connected.windows)
     }
 
     /// The windows of a link that has them, for writing.
     fn windows_mut(&mut self) -> Option<&mut Windows> {
-        match self {
-            Self::Connected(s) => Some(&mut s.windows),
-            Self::TimerRecovery(s) => Some(&mut s.inner.windows),
-            Self::Disconnected(_)
-            | Self::Settling(_)
-            | Self::XidAnswered(_)
-            | Self::XidSent(_)
-            | Self::SabmSent(_)
-            | Self::SabmeSent(_)
-            | Self::SabmeTried(_)
-            | Self::SabmeRefused(_)
-            | Self::AwaitingRelease(_) => None,
-        }
+        self.connected_mut().map(|connected| &mut *connected.windows)
     }
 
     /// The link after the master's first frame on it, which puts the
@@ -289,7 +266,8 @@ impl Link {
         }
         ctx.dama = Dama::UnderMaster { unanswered: 0 };
         match self {
-            Link::TimerRecovery(tr) => Link::Connected(tr.inner),
+            Link::TimerRecovery(TimerRecovery { inner, .. })
+            | Link::Negotiating(Negotiating { inner, .. }) => Link::Connected(inner),
             link => link,
         }
     }
@@ -482,6 +460,7 @@ impl Link {
             Link::AwaitingRelease(s) => s.dispatch(ctx, event),
             Link::Connected(s) => s.dispatch(ctx, event).into(),
             Link::TimerRecovery(tr) => tr.dispatch(ctx, event).into(),
+            Link::Negotiating(negotiating) => negotiating.dispatch(ctx, event).into(),
         }
     }
 }
@@ -674,7 +653,7 @@ impl SabmeRefused {
 /// same request is still out.
 fn replied<M: Asked>(reply: Reply<M>, stay: fn(Asking<M>) -> Link) -> (Link, Effects) {
     match reply {
-        Reply::Up(next, out) => (Link::Connected(next), out.into()),
+        Reply::Up(next, out) => (next.into(), out.into()),
         Reply::Asking(next, out) => (stay(next), out),
         Reply::Released(next, out) => (Link::AwaitingRelease(next), out),
     }
@@ -820,8 +799,8 @@ impl Connected {
                 Transition::AwaitingRelease(next, out)
             }
             // T1 on a live link is an unanswered I-frame or poll:
-            // recovery.  There is no other kind here, the negotiation
-            // being over before the link was made.
+            // recovery.  There is no other kind here, a negotiation on
+            // the link being `Negotiating`'s to time.
             Event::T1Expired => {
                 let (tr, out) = s.on_t1_expired(ctx);
                 Transition::Up(Up::TimerRecovery(tr), out)
@@ -905,6 +884,60 @@ impl TimerRecovery {
     }
 }
 
+impl Negotiating {
+    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> Transition {
+        let mut s = self;
+        let out = match event {
+            Event::FrameReceived(frame) => return s.dispatch_frame(ctx, &frame),
+            Event::DisconnectRequest => {
+                let (next, out) = s.inner.on_disconnect_request(ctx);
+                return Transition::AwaitingRelease(next, out);
+            }
+            Event::T1Expired => return negotiated(s.on_t1_expired(ctx)),
+            Event::DataRequest(pid, data) => handed_back(pid, data),
+            Event::T2Expired => {
+                s.inner.on_t2_expired(ctx);
+                WindowEffects::NONE
+            }
+            Event::LifetimeExpired => s.inner.on_lifetime_expired(),
+            Event::ConnectRequest | Event::T3Expired | Event::Polled => WindowEffects::NONE,
+        };
+        Transition::Up(Up::Negotiating(s), out)
+    }
+
+    fn dispatch_frame(mut self, ctx: &mut LinkContext, frame: &Frame) -> Transition {
+        let xid = self.inner.xid_answered.take();
+        match frame.body {
+            Body::I { ns, nr, pid, ref info, .. } => {
+                let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
+                let out = self.on_i_frame(ctx, i);
+                Transition::Up(Up::Negotiating(self), out)
+            }
+            Body::S { kind, nr, .. } => {
+                let out = self.on_s_frame(ctx, SFrame::new(frame, kind, nr));
+                Transition::Up(Up::Negotiating(self), out)
+            }
+            Body::U { kind: Unnumbered::Xid, .. }
+                if frame.command_response() == CommandResponse::Response =>
+            {
+                negotiated(self.on_xid_response(ctx, frame))
+            }
+            Body::U { kind, .. } => {
+                let retry_count = self.retry_count;
+                let stay = move |inner| Up::Negotiating(Negotiating { inner, retry_count });
+                unnumbered_on(self.inner, xid, ctx, frame, kind, stay)
+            }
+        }
+    }
+}
+
+fn negotiated(negotiated: Negotiated) -> Transition {
+    match negotiated {
+        Negotiated::Over(connected, out) => Transition::Up(Up::Connected(connected), out),
+        Negotiated::Asking(negotiating, out) => Transition::Up(Up::Negotiating(negotiating), out),
+    }
+}
+
 /// The link the answer to its enquiry leaves: Connected where nothing
 /// is left unacknowledged, still recovering where something is.
 fn answered(answer: Answered) -> Transition {
@@ -944,9 +977,6 @@ fn unnumbered_on(
         }
         Unnumbered::Xid if frame.command_response() == CommandResponse::Command => {
             // The peer's proposal on a live link, answered.
-            // Nothing of ours is ever out here: 6.3.2 has
-            // the negotiation happen before the connection
-            // is made, and XidSent is where it happens.
             let out = connected.on_xid_command(ctx, frame);
             Transition::Up(stay(connected), out)
         }

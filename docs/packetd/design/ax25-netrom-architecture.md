@@ -28,7 +28,7 @@ protocols over ARNGLL are deferred.
 | Protocols | AX.25 (v2.0/v2.2) + ARNGLL | Multi-protocol from day one keeps abstractions honest |
 | Port topology | Multi-port, static config, protocol-agnostic | Ports are the operator's: numbered and named in config, each on one channel of one modem in the `modem` table |
 | Config format | KDL | Consistent with timberwolf |
-| AX.25 version | v2.2, negotiated by XID before connecting; a tentative SABME where the peer answers the XID with DM or not at all; v2.0 where the peer refuses the SABME or ignores that too | 6.3.2 of the 2017 revision and C5.2; Linux, JNOS2 and Direwolf answer no XID without a link and take the SABME at modulo 128 |
+| AX.25 version | v2.2, negotiated by XID before connecting; a tentative SABME where the peer answers the XID with DM or not at all, and the XID again once that brings the link up; v2.0 where the peer refuses the SABME or ignores that too | 6.3.2 of the 2017 revision and C5.2; Linux, JNOS2 and Direwolf answer no XID without a link and take the SABME at modulo 128 |
 | Workspace | Two crates: `protocol` (lib) + `packetd` (bin) | Functional core / imperative shell |
 | Concurrency | OS threads for ports and links; one tokio runtime, owned by `main`, for the modem client and the session server | Simple, debuggable; tonic requires tokio anyway |
 | Digipeat/relay | Pure functions in protocol crate | Stateless frame transformation, per-protocol |
@@ -608,13 +608,30 @@ used with struct update syntax: `Effects { transmit: vec![frame], ..Effects::EMP
 
 ##### Version Negotiation
 
-Negotiation happens **before** the connection is made, which is what
-section 6.3.2 of the 2017 revision says and what LinBPQ does: "It is
-accomplished by sending the XID command frame and receiving the XID
-response frame...  The receipt of an XID response from the other
-station establishes that both stations are using AX.25 version 2.2 or
-higher."  So a call asks first and connects second, and the state's
-type says which of the two is out.
+The two texts of AX.25 2.2 disagree about when stations negotiate.
+Section 6.3.2 of the 2017 revision says "Parameter negotiation occurs
+only before the connection is made.  It is accomplished by sending the
+XID command frame and receiving the XID response frame...  The receipt
+of an XID response from the other station establishes that both stations
+are using AX.25 version 2.2 or higher."  The same section of the 1998
+text says "Parameter negotiation occurs at any time", and appendix C5.3,
+which both have, sends the initiator's XID after the UA.
+
+There are stations of both kinds.  LinBPQ follows the 2017 order: it
+sends its XID before its SABM, answers one from a station it has no link
+with, and drops a session when an XID for it arrives.  Direwolf follows
+the 1998 order: it calls with SABME, sends its XID once it has the UA,
+and answers an XID only on a link that is up.  JNOS2 too answers an XID
+only on a link that is up.
+
+A call to a station nobody has named therefore asks first and connects
+second, in the 2017 order, because an XID on a link would cost the link
+with LinBPQ.  Where the XID settles nothing and a SABME brings the link
+up at modulo 128 all the same, the XID is asked again on the link, in
+the 1998 order (step 7).  LinBPQ never comes that far, since it answers
+the first XID and refuses every SABME.  An operator who knows that a
+station follows the 1998 order names it `v22-`, and the call opens with
+the SABME.  The state's type says which command is out.
 
 1. Send the XID command with what this station can do
    (`XidParams::capabilities`), enter `XidSent`, start T1.  Nothing is
@@ -725,14 +742,82 @@ type says which of the two is out.
    again with a different SABM(E) would put a second modulus into a
    session that has already settled one, which is the hazard
    `ax25_collision.tla` measures.
-7. A UA brings the link up and that is the whole of it.  No XID follows
-   it: whatever was to be settled was settled before the request went
-   out.
+7. A UA brings the link up.  If an XID response settled the SABM(E) that
+   it answers, there is nothing left to ask.  If the link came up at
+   modulo 128 by this station's own SABME with nothing settled, under
+   `auto` or `v22-`, the link asks an XID now and is in `Negotiating`
+   until that is answered or given up.  The same holds where the peer's
+   SABME crossed ours and is what brought the link up.  A link that the
+   peer called, a link at modulo 8, and a link to a station named `v20`,
+   `v20+` or `v22` never ask.
+
+`Negotiating` holds a `Connected` as `TimerRecovery` does, and the link
+is up in it: the session is told so when the UA arrives.  The XID
+command names what the port gives the link and the link's own modulus,
+which the SABME settled and an XID does not reopen.  The peer's I frames
+are taken and acknowledged, its polls are answered, and its DISC, DM,
+SABM(E) or FRMR does what it does on any link that is up.  What the
+session writes is held and goes when the state ends, because an
+agreement can change how the contents of a frame are read, compression
+being the case, and for both ends that has to change at one point in the
+stream.
+
+Since no I frame of ours is out, T1 is free, and it times the XID for as
+long as it does with no link (step 5).  A response with F set settles
+what the two offers agree on (`Connected::settle`) and ends the state.
+A response that cannot be read, or that names only modulo 8, settles
+nothing and ends it too.  A response with F clear answers no command of
+ours, which had P set, and is error D as in C5.2.  When the last of the
+`xid_max_retries` repeats goes unanswered the state ends and the link
+stays up on the parameters it came up with, so a station that ignores
+the XID, as Linux does, costs its two waits and not the link.  A peer
+that said RNR meanwhile is asked how it stands one T1 after the state
+ends, since T1 was timing the XID until then.
+
+A station that answers the XID with FRMR has the link asked for again,
+as after an FRMR on any link that is up, and the link that comes up then
+asks no XID.  Without that exception such a station would be asked,
+refuse and be called again for ever.
+
+Two stations may both ask, where their SABMEs crossed.  Each answers the
+other's command and applies what the two offers agree on, and then
+applies the same again when the response to its own arrives.  Both end
+with the same parameters because both compute them from the same two
+offers, what each port gives its link, and neither offer changes when an
+agreement is applied.
+
+A response lost every time it is sent leaves the two ends apart: the
+peer runs what it agreed to, and this end what the link came up with.
+The peer may then send with SREJ where this end sends REJ, or in larger
+segments.  Both are read by the frame that carries them and not by the
+agreement, except that this end does not reassemble segments on a link
+where it has settled nothing (6.6).
+
+A DAMA slave leaves `Negotiating` when its master first speaks, as it
+leaves timer recovery, because T1 says nothing under a master and the
+wait for the response would have no end.  A link that comes up under a
+master asks nothing.
+
+The cost of an `auto` call is the exchanges that go unanswered.  At 1200
+baud an XID waits 1.14 seconds, 0.64 for the command and its answer on
+the air and 0.5 for the peer's response delay:
+
+| Peer | Before the SABM(E) | After the UA, before the first data |
+|------|--------------------|-------------------------------------|
+| LinBPQ | an FRMR and an answered XID | nothing |
+| JNOS2 | a DM | an answered XID |
+| Direwolf | two waits, 2.28 s | an answered XID |
+| Linux, the port's callsign | a DM | two waits, 2.28 s |
+| Linux, a listening socket's callsign | two waits, 2.28 s | two waits, 2.28 s |
+
+`v22-` takes away what comes before the SABME, which is what Direwolf
+and JNOS2 want.  `v20+` takes away both, and is right for Linux, which
+has no XID to answer with.
 
 What XID has no field for stays the port's whatever the outcome: the
 response delay (T2), the idle timeout (T3) and how often an XID is
 asked again.  An answer, a silent or refusing peer's default set, and
-a peer's XID on a link that is up each replace what is negotiated and
+an XID on a link that is up each replace what is negotiated and
 keep those (`NegotiatedParams::settled`, ukza-buu).  What is settled
 is what the link runs: `LinkContext::settle` takes it and times the
 link afresh, T1 being the greater of the two offered (6.3.2) and N1
@@ -808,10 +893,9 @@ could place no circuit to us at all once it had heard our NODES.
 An XID command received on a connected link is answered the same way
 (`Connected::on_xid_command`): what both proposals agree on is applied
 and the response says what was applied, so the peer applies the same.
-Nothing of ours is ever out there -- the negotiation is over before the
-link is made -- so there is no XID *response* to handle on a live link,
-and none is dispatched.  The modulus is not reopened by a command
-either: the SABM(E) settled it, and a proposal that disagrees with it,
+An XID *response* is taken only in `Negotiating`, where a command of
+ours is out; on any other link that is up it answers nothing and is
+dropped.  The modulus is not reopened by a command: the SABM(E) settled it, and a proposal that disagrees with it,
 or cannot be read, gets the defaults at it.  The 1998 text has
 negotiation occur "at any time", so a peer may well ask, and answering
 is what keeps such a station talking.
@@ -1036,9 +1120,10 @@ fallback necessary -- a station cannot know whether to open with SABME
 or SABM until it has asked -- and the fallback is what put two moduli
 into one session.  Negotiating first removes the question, agrees with
 the body of the 2017 text, and agrees with LinBPQ, which is the most
-common software on the air.  What the older reading bought was one
-fewer exchange against a station that takes a SABME and answers no
-XID, and `v20+` is where the operator says that of a station by name.
+common software on the air.  A link now asks its XID after the UA only
+where the first one settled nothing, or where the operator named the
+station `v22-`.  By then the modulus is settled, and the XID does not
+reopen it.
 
 A duplicate is not an inconsistency, but it is worth saying so out
 loud.  Packet-switched networks duplicate and reorder, so a UA arriving
@@ -3784,15 +3869,20 @@ Version detection and fallback is per-link, handled entirely within
 the state machine types.  The daemon does not need to know which version
 a peer uses; it simply delivers events and executes output actions.
 An operator names the version a station speaks in the `peers` block
-(`peer_versions` on the port's Mac, `protocol::ax25::Version`).  Four
+(`peer_versions` on the port's Mac, `protocol::ax25::Version`).  Five
 values, each with a station behind it:
 
-| value | XID first | opens with | who it is for |
-|-------|-----------|------------|---------------|
-| `auto` | yes | what the answer says | anyone unknown; the default |
-| `v20` | no | SABM | a TNC that ignores or chokes on SABME |
-| `v20+` | no | SABME | a station that takes a SABME and answers no XID |
-| `v22` | yes | SABME | a station known to negotiate |
+| value | XID first | opens with | XID on the link | who it is for |
+|-------|-----------|------------|-----------------|---------------|
+| `auto` | yes | what the answer says, or SABME | where the first settled nothing and the SABME is taken | anyone unknown; the default |
+| `v20` | no | SABM | no | a TNC that ignores or chokes on SABME |
+| `v20+` | no | SABME | no | a station that takes a SABME and answers no XID, as Linux does |
+| `v22-` | no | SABME | yes | a station that answers an XID only on a link that is up, as Direwolf and JNOS2 do |
+| `v22` | yes | what the answer says | no | a station known to negotiate before the connection |
+
+`v22-` changes only how long a call takes to open, because `auto` comes
+to the same link by asking twice.  A station under it that refuses the
+SABME, or never answers it, has refused the call, as under `v20+`.
 
 For part of September 2026 the daemon's default was v2.0 only, because
 v2.2 frames were misread while the switch parsed control fields at a
@@ -3805,9 +3895,9 @@ wire rather than assumed:
 | Peer | XID command | SABME | so |
 |------|-------------|-------|-----|
 | LinBPQ 6.0.25.39 | FRMR in the figure's order; answers one in its own | FRMR | `auto`: two XIDs to v2.2 at modulo 8.  It sends its own XID before its SABM, which is the 2017 order |
-| Linux `net/ax25` | no XID code exists: DM to one for the port's own callsign or a NET/ROM or ROSE node's, silence to one for a listening socket's, and silence on a link that is up | UA at modulo 128, unconditionally | `auto`: XID and DM, or two XIDs unanswered, then the tentative SABME, at modulo 128; `v20+` skips the XID |
-| JNOS2 2.0q with VE4KLM's 2026 v2.2 work | DM with no link up; on a link that is up, its own fixed values, reading none of ours | UA at modulo 128; never sends one | `auto`: XID, DM, then the tentative SABME, at modulo 128 |
-| Direwolf 1.8.2 | silence with no link up | UA at modulo 128 | `auto`: two XIDs unanswered, then the tentative SABME, at modulo 128; `v20+` skips the XIDs |
+| Linux `net/ax25` | no XID code exists: DM to one for the port's own callsign or a NET/ROM or ROSE node's, silence to one for a listening socket's, and silence on a link that is up | UA at modulo 128, unconditionally | `auto`: XID and DM, or two XIDs unanswered, then the tentative SABME, at modulo 128, and two more XIDs unanswered on the link; `v20+` skips them all |
+| JNOS2 2.0q with VE4KLM's 2026 v2.2 work | DM with no link up; on a link that is up, its own fixed values, reading none of ours | UA at modulo 128; never sends one | `auto`: XID, DM, the tentative SABME, at modulo 128, and an XID it answers on the link; `v22-` skips the first |
+| Direwolf 1.8.2 | silence with no link up; the values it accepts on a link that is up | UA at modulo 128 | `auto`: two XIDs unanswered, the tentative SABME, at modulo 128, and an XID it answers on the link; `v22-` skips the first two |
 | TM-D710, silent TNCs | silence | silence | `v20`: no exchange, no timeout; `auto` reaches SABM only after N2 unanswered SABMEs |
 | Old TNCs | both C-bits 0 | -- | pre-v2.0 compatible mode |
 | ARNGLL nodes | N/A (different protocol) | N/A | ARNGLL relay/bridge only |
@@ -3821,7 +3911,8 @@ anything but SABM(E) and DM with a DM, where the frame is for the
 port's callsign or a NET/ROM or ROSE node's, and drops it where the
 callsign is only a listening socket's.  Taking that DM for v2.0 landed us at
 modulo 8 with a station that would have given us 128; the tentative
-SABME that follows it now gets the 128, and `v20+` saves only the XID.
+SABME that follows it now gets the 128, and `v20+` saves only the XIDs,
+the first before the link and the two on it that Linux ignores.
 Its
 window defaults are 2 at modulo 8 and 32 at modulo 128
 (`AX25_DEF_WINDOW`, `AX25_DEF_EWINDOW`).  The second is
@@ -4028,10 +4119,11 @@ file goes in a short directory in `/tmp`.
 What the Direwolf tests found.  Direwolf makes link state only for a
 SABM or a SABME, and it ignores an XID command from a station it has no
 link with, where C4.1 has a station answer DM.  A call packetd places
-under `auto` therefore goes XID, XID, SABME, UA, and the link runs at
-modulo 128.  An operator who
-names Direwolf's callsign as `v20+` gets SABME, UA and modulo 128, with
-no XID in either direction.
+under `auto` therefore goes XID, XID, SABME, UA, XID and Direwolf's XID
+response, and the link runs at modulo 128 with what the two agreed.  An
+operator who names Direwolf's callsign as `v22-` gets the same link
+without the first two XIDs, and one who names it `v20+` gets SABME, UA
+and modulo 128, with no XID in either direction.
 
 Direwolf's own call is SABME first.  Once it has packetd's UA it sends
 its XID command, as C5.3 describes, and packetd answers it on the

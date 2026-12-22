@@ -32,13 +32,16 @@ reach it over a network KISS channel.  Its link layer is not changed;
 [tools.md](../design/tools.md) says what is.  A test against an
 unmodified Direwolf, over audio, is urf-73c.4.  Direwolf leaves an XID
 unanswered when it has no link with the station that sent it, so
-packetd's call waits out two XIDs and then comes up with SABME at modulo
-128; an operator who names Direwolf as `v20+` saves the wait.
+packetd's call waits out two XIDs, comes up with SABME at modulo 128, and
+asks its XID again on the link, where Direwolf answers it.  An operator
+who names Direwolf as `v22-` saves the wait.
 
 Among the implementations that are not urf's own, Direwolf, the kernel
 and JNOS2 with VE4KLM's patch run modulo 128, and all three do so on a
-bare SABME.  Only Direwolf exchanges XID on such a link: when it calls,
-it sends SABME, and sends its XID command after the UA.  LinBPQ
+bare SABME.  Direwolf exchanges XID on such a link whichever end called:
+when it calls, it sends its XID command after the UA, and when packetd
+calls it answers packetd's.  JNOS2 answers packetd's there too, with
+fixed values of its own, and the kernel ignores it.  LinBPQ
 exchanges XID and stays at modulo 8.  An exchange that comes before the
 SABME and settles on modulo 128, which is how packetd calls, has run
 only between packetd stations.

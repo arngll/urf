@@ -996,13 +996,15 @@ fn n_n_alias(
 ///
 /// `auto` negotiates first and is the default for a station with no
 /// entry; `v20` opens with SABM and asks nothing; `v20+` opens with
-/// SABME and asks nothing, which is what Linux `net/ax25` wants; `v22`
-/// negotiates and will not settle for less.
+/// SABME and asks nothing, which is what Linux `net/ax25` wants; `v22-`
+/// opens with SABME and negotiates once the link is up, which is what
+/// Direwolf wants; `v22` negotiates and will not settle for less.
 ///
 /// ```kdl
 /// peers {
 ///     "TM-D710" "v20"
 ///     "LINUX-1" "v20+"
+///     "DW1LNK" "v22-"
 ///     "NJ7P" "v22"
 /// }
 /// ```

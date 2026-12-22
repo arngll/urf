@@ -396,7 +396,7 @@ impl LinkThread {
     /// are in force.  A link still calling, or waiting for the answer
     /// to its DISC, is not up, and nothing may be written into it.
     fn is_up(&self) -> bool {
-        matches!(self.link, Link::Connected(_) | Link::TimerRecovery(_))
+        self.link.connected().is_some()
     }
 
     /// Whether the kill timer reaps this link when it has been idle: a
@@ -889,7 +889,7 @@ impl LinkThread {
         );
 
         let modulus = self.ctx.modulus();
-        if matches!(link, Link::Connected(_) | Link::TimerRecovery(_)) {
+        if link.connected().is_some() {
             self.queued.acknowledged(link.outstanding().into());
         }
         let (new_link, effects) = link.handle(&mut self.ctx, event);
@@ -1616,7 +1616,7 @@ impl LinkThread {
     /// link stays and the first text frame asks again, and it is that
     /// ask which ends a link nothing serves.
     fn offer_connection(&mut self, ends_it: bool) -> bool {
-        if !matches!(self.link, Link::Connected(_) | Link::TimerRecovery(_)) {
+        if !self.is_up() {
             return false;
         }
         let (attachment, session) = session::attach();
