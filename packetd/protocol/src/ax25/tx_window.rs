@@ -369,6 +369,10 @@ impl TransmitWindow {
         self.unacked.held().filter(|(ns, _)| !queued.contains(ns)).count()
     }
 
+    pub(crate) fn withdraw_srejs(&mut self, withdrawn: impl Fn(Seq) -> bool) {
+        self.outbox.retain(|f| !srej_nr(f).is_some_and(&withdrawn));
+    }
+
     /// Drain the output queue — returns all frames for transmission.
     pub(crate) fn take_frames(&mut self) -> Vec<Frame> {
         for ns in self.outbox.iter().filter_map(iframe_ns) {
@@ -446,6 +450,13 @@ fn is_plain_rr(frame: &Frame) -> bool {
             ..
         }
     )
+}
+
+fn srej_nr(frame: &Frame) -> Option<Seq> {
+    match frame.control() {
+        urf_protocol::ax25::ControlField::S { kind: SupervisoryKind::Srej, nr, .. } => Some(nr),
+        _ => None,
+    }
 }
 
 fn iframe_ns(frame: &Frame) -> Option<Seq> {

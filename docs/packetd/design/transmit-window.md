@@ -70,7 +70,7 @@ from `low` to `high` with no holes, since acknowledgment advances
 | `pending_iframes` | `Connected.pending_iframes` | `TransmitWindow.unacked`, an `Unacknowledged` |
 | `tx_window` | `Connected.tx_window` | Subsumed — `TransmitWindow` IS this |
 
-Connected retains: `vr`, `flow`, `ack_pending`, `reject_exception`,
+Connected retains: `vr`, `flow`, `ack_pending`, `rejected`,
 `retry_count`, `xid_pending`, `reject_mode`, `rx` (the receive window).
 
 Connected accessor methods:

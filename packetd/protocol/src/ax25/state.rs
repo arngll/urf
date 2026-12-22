@@ -1154,8 +1154,7 @@ pub(crate) struct Conditions {
     /// The peer is owed N(R) for what the session has taken.  T2 sends
     /// it, unless a frame with N(R) goes out first.
     pub(crate) ack_pending: bool,
-    /// REJ has been sent, awaiting retransmission.
-    pub(crate) reject_exception: bool,
+    pub(crate) rejected: Rejected,
     /// Retransmission attempt count.
     pub(crate) retry_count: u8,
     /// REJ-driven retransmits in a row with nothing acknowledged
@@ -1172,6 +1171,49 @@ pub(crate) struct Conditions {
     /// data and not yet sent any would then have its new link taken
     /// for a copy (ukza-831.96.77).
     pub(crate) heard_numbered: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum Rejected {
+    #[default]
+    Nothing,
+    /// REJ has been sent, awaiting retransmission.
+    Rej,
+    Srej(Vec<Seq>),
+}
+
+impl Rejected {
+    fn rej(&mut self) -> bool {
+        let first = *self == Rejected::Nothing;
+        if first {
+            *self = Rejected::Rej;
+        }
+        first
+    }
+
+    fn srej(&mut self, missing: &[Seq]) {
+        match self {
+            Rejected::Rej => {}
+            Rejected::Nothing => *self = Rejected::Srej(missing.to_vec()),
+            Rejected::Srej(asked) => {
+                asked.retain(|ns| !missing.contains(ns));
+                asked.extend_from_slice(missing);
+            }
+        }
+    }
+
+    fn arrived(&mut self, ns: Seq, in_sequence: bool) {
+        match self {
+            Rejected::Rej if in_sequence => *self = Rejected::Nothing,
+            Rejected::Srej(asked) => {
+                asked.retain(|&missing| missing != ns);
+                if asked.is_empty() {
+                    *self = Rejected::Nothing;
+                }
+            }
+            Rejected::Rej | Rejected::Nothing => {}
+        }
+    }
 }
 
 /// What a link times a round trip of.
@@ -1514,18 +1556,49 @@ impl Connected {
         out
     }
 
-    /// The enquiry response: RR, or RNR while we are busy, as a
+    /// The enquiry response: RR, SREJ, or RNR while we are busy, as a
     /// response with F set at V(R).  It says what any owed
     /// acknowledgment would have, so none is owed.
     fn answer_poll(&mut self, ctx: &LinkContext) {
         self.conditions.ack_pending = false;
-        self.windows.tx.push(Frame::response_s(
-            ctx.remote_id,
-            ctx.local_id,
-            self.receiver(),
-            self.windows.rx.vr(),
-            Final::Final,
-        ));
+        let answer = self.poll_answer(ctx);
+        self.windows.tx.push(answer);
+    }
+
+    fn poll_answer(&mut self, ctx: &LinkContext) -> Frame {
+        let missing = self.missing_at_poll();
+        let Some((&first, others)) = missing.split_first() else {
+            return Frame::response_s(
+                ctx.remote_id,
+                ctx.local_id,
+                self.receiver(),
+                self.windows.rx.vr(),
+                Final::Final,
+            );
+        };
+        let lists_all = self.reject_mode == RejectMode::SrejMultiframe;
+        self.windows.tx.withdraw_srejs(|nr| lists_all || nr == first);
+        self.conditions.rejected.srej(&missing);
+        self.srej(ctx, first, others)
+    }
+
+    fn settle_reject_mode(&mut self, mode: RejectMode) {
+        self.reject_mode = mode;
+        if mode == RejectMode::Rej && self.conditions.rejected != Rejected::Rej {
+            self.conditions.rejected = Rejected::Nothing;
+        }
+    }
+
+    fn missing_at_poll(&self) -> Vec<Seq> {
+        if self.flow.contains(Busy::RX) || self.conditions.rejected == Rejected::Rej {
+            return vec![];
+        }
+        let missing = self.windows.rx.missing();
+        match self.reject_mode {
+            RejectMode::Rej => vec![],
+            RejectMode::Srej => missing.take(1).collect(),
+            RejectMode::SrejMultiframe => missing.collect(),
+        }
     }
 
     fn receiver(&self) -> SupervisoryKind {
@@ -1682,10 +1755,7 @@ impl Connected {
         let modulus = self.modulus().value() as usize;
         let ahead = ns.distance_from(self.windows.rx.vr()) as usize;
         if ahead >= modulus - window_size && ahead < window_size {
-            if !self.conditions.reject_exception {
-                self.conditions.reject_exception = true;
-                self.windows.tx.push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
-            }
+            self.reject_out_of_sequence(ctx);
             return WindowEffects::NONE;
         }
 
@@ -1701,10 +1771,7 @@ impl Connected {
             // Above window — peer skipped sequence numbers (Error P).
             // Sequencing error, not flow control.  Trigger reject
             // recovery (REJ per §4.3.2.4), not RxBusy.
-            if !self.conditions.reject_exception {
-                self.conditions.reject_exception = true;
-                self.windows.tx.push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
-            }
+            self.reject_out_of_sequence(ctx);
             return WindowEffects {
                 indications: vec![Indication::Error { code: ErrorCode::P }],
                 ..WindowEffects::NONE
@@ -1735,9 +1802,7 @@ impl Connected {
 
         // The frame V(R) waited for ends the reject exception, so the
         // next loss is rejected in its turn (4.3.2.3, SDL C4.4c).
-        if in_sequence {
-            self.conditions.reject_exception = false;
-        }
+        self.conditions.rejected.arrived(ns, in_sequence);
 
         // Check for gaps requiring reject.
         self.reject_response(ctx, ns, in_sequence, old_high);
@@ -1807,47 +1872,46 @@ impl Connected {
                 let gap_len =
                     if self.windows.rx.high() != old_high { ns.distance_from(old_high) } else { 0 };
 
-                if gap_len == 0 {
+                if gap_len == 0 || self.conditions.rejected == Rejected::Rej {
                     return;
                 }
 
                 // Large gap → fall back to REJ.
                 let window_size = self.windows.rx.capacity();
-                if usize::from(gap_len) > window_size / 2 || gap_len > 8 {
-                    self.conditions.reject_exception = true;
-                    self.windows.tx.push(response_s(
-                        ctx,
-                        SupervisoryKind::Rej,
-                        self.windows.rx.vr(),
-                    ));
+                let wide = usize::from(gap_len) > window_size / 2 || gap_len > 8;
+                if wide && self.conditions.rejected == Rejected::Nothing {
+                    self.reject_out_of_sequence(ctx);
                     return;
                 }
 
-                self.select(ctx, old_high, gap_len);
+                let gap: Vec<Seq> = (0..gap_len).map(|i| old_high.advance(i)).collect();
+                self.select(ctx, &gap);
             }
         }
     }
 
-    fn select(&mut self, ctx: &LinkContext, first: Seq, count: u8) {
-        let missing = (0..count).map(|i| first.advance(i));
-        let vr = self.windows.rx.vr();
-        let srej = |ns| {
-            let f = Final::from_bit(ns == vr);
-            Frame::response_s(ctx.remote_id, ctx.local_id, SupervisoryKind::Srej, ns, f)
+    fn select(&mut self, ctx: &LinkContext, missing: &[Seq]) {
+        let per_frame = match self.reject_mode {
+            RejectMode::SrejMultiframe => missing.len(),
+            RejectMode::Rej | RejectMode::Srej => 1,
         };
-        if self.reject_mode == RejectMode::SrejMultiframe {
-            let others = Selected::list(missing.skip(1));
-            self.windows.tx.push(srej(first).with_info(others));
-        } else {
-            missing.for_each(|ns| self.windows.tx.push(srej(ns)));
+        for listed in missing.chunks(per_frame) {
+            let srej = self.srej(ctx, listed[0], &listed[1..]);
+            self.windows.tx.push(srej);
         }
+        self.conditions.rejected.srej(missing);
+    }
+
+    fn srej(&self, ctx: &LinkContext, first: Seq, others: &[Seq]) -> Frame {
+        let f = Final::from_bit(first == self.windows.rx.vr());
+        Frame::response_s(ctx.remote_id, ctx.local_id, SupervisoryKind::Srej, first, f)
+            .with_info(Selected::list(others.iter().copied()))
     }
 
     /// A frame out of sequence in REJ mode: REJ(V(R)), unless one
     /// already stands.
     fn reject_out_of_sequence(&mut self, ctx: &LinkContext) {
-        if !self.conditions.reject_exception {
-            self.conditions.reject_exception = true;
+        if self.conditions.rejected.rej() {
             self.windows.tx.push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
         }
     }
@@ -2070,7 +2134,7 @@ impl Connected {
         // The reject mode is the exception: it holds no sequence state
         // and says how the next S-frame is built, so a peer that has
         // just said it does not read SREJ must be believed at once.
-        self.reject_mode = ctx.params.reject_mode;
+        self.settle_reject_mode(ctx.params.reject_mode);
         if self.windows.untouched() {
             self.apply_negotiated_params(ctx);
         }

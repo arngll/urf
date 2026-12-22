@@ -210,8 +210,7 @@ fn the_first_circuit_seeds_hold() {
 /// Over air that loses, repeats and delays frames but takes no modem
 /// away, a call ends as its caller ends it, whatever it is: each end
 /// heard all the other wrote, and both were told the call ended
-/// normally, the caller of a ROSE call that it cleared it, but for the
-/// seed on which the caller's DISC is lost.
+/// normally, the caller of a ROSE call that it cleared it.
 #[test]
 fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
     for seed in 0..16 {
@@ -220,21 +219,18 @@ fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
             let protocol = plan.protocol;
             assert_eq!(outcome.heard[1], outcome.written[0], "seed {seed}, {protocol:?}");
             assert_eq!(outcome.heard[0], outcome.written[1], "seed {seed}, {protocol:?}");
-            let ended = ended(seed, protocol).map(Some);
+            let ended = ended(protocol).map(Some);
             assert_eq!(outcome.closed, ended, "seed {seed}, {protocol:?}");
         }
     }
 }
 
-fn ended(seed: u64, protocol: Protocol) -> [session::Closed; 2] {
-    match (seed, protocol) {
-        DISC_LOST => [session::Closed::Normal, session::Closed::Reset],
-        (_, Protocol::Rose | Protocol::RoseTransit) => [CLEARED, session::Closed::Normal],
-        _ => [session::Closed::Normal; 2],
+fn ended(protocol: Protocol) -> [session::Closed; 2] {
+    match protocol {
+        Protocol::Rose | Protocol::RoseTransit => [CLEARED, session::Closed::Normal],
+        Protocol::Ax25 | Protocol::Netrom => [session::Closed::Normal; 2],
     }
 }
-
-const DISC_LOST: (u64, Protocol) = (5, Protocol::Ax25);
 
 const CLEARED: session::Closed =
     session::Closed::Cleared { cause: 0, diagnostic: 0, failed_at: None, local: true };

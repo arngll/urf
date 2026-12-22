@@ -343,6 +343,12 @@ impl<M: Modulo, T> ReceiveWindow<M, T> {
         (0..len).any(|k| self.buf[(self.head + k) % self.buf.len()].is_none())
     }
 
+    pub fn missing(&self) -> impl Iterator<Item = Seq<M>> + '_ {
+        (0..self.high.distance_from(self.vr))
+            .map(|ahead| self.vr.advance(ahead))
+            .filter(|&ns| self.buf[self.slot(ns)].is_none())
+    }
+
     /// Window size (number of slots).
     pub fn capacity(&self) -> usize {
         self.buf.len()

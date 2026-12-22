@@ -361,7 +361,7 @@ pub struct Connected {
     peer_busy: bool,
     own_busy: bool,
     ack_pending: bool,
-    reject_exception: bool,
+    rejected: Rejected,      // Nothing, Rej, or Srej and the frames asked for
     retry_count: u8,
     pending_iframes: VecDeque<PendingIframe>,
 }
@@ -4107,24 +4107,27 @@ After processing N(R) to acknowledge outgoing frames:
    such a frame as ahead would deliver a stale copy in a later
    frame's place, which the reordering ether showed (ukza-06x): lines
    heard twice and others never.  It is treated as out of sequence
-   and answered with REJ(V(R)) once, whatever reject mode was settled,
-   right either way: the sender
+   and answered with REJ(V(R)) once, whatever reject mode was settled
+   (unless a frame asked for by SREJ is still missing, when it draws
+   nothing), right either way: the sender
    goes back to V(R), and a stale copy's data is acknowledged by the
    N(R).  At k ≤ M/2 the band is empty and nothing changes; at k = 7
    and mod 8 the link is go-back-N, as AX.25 2.0 is.
 3. **Within window** — capture old `high`, call `insert(ns, data)`:
    - **N(S) = V(R):** the frame a REJ asked for, if one stands, so
-     `reject_exception` clears (4.3.2.3, SDL C4.4c) and the next
+     the reject exception clears (4.3.2.3, SDL C4.4c) and the next
      loss is rejected in its turn.  Nothing else clears it; the
      peer's REJ is about our frames, not this one.
    - **REJ mode:** if `ReceiveWindow::has_gap()` (any `None` slot
-     in `[low, high)`) and `!reject_exception`, send REJ(`low`),
-     set `reject_exception`.
+     in `[low, high)`) and no REJ stands, send REJ(`low`), which
+     then stands.
    - **SREJ mode:** if `ns > old_high`, compute the newly revealed
      gap range `old_high..ns` (always contiguous, because nothing
-     above `high` has ever been received).  If the range exceeds
-     half the window size or 8 frames (whichever is smaller), fall
-     back to REJ(`low`) — either threshold alone triggers fallback.
+     above `high` has ever been received).  While a REJ stands, send
+     nothing.  If the range exceeds
+     half the window size or 8 frames (whichever is smaller), and no
+     frame asked for by SREJ is still missing, fall
+     back to REJ(V(R)) — either threshold alone triggers fallback.
      Otherwise, send SREJ for each sequence in the range, or one that
      lists them all where both ends agreed to the multi-frame form.
    - When `high == low`, the window is empty: no gaps possible.
@@ -4145,7 +4148,7 @@ one frame draws one SREJ that lists the whole gap, in order, in place of
 one SREJ for each frame: three frames lost cost one S frame of two octets
 more than the plain one instead of three S frames, each of which has the
 channel to win.  A gap of one frame draws the plain SREJ, and a gap past
-half the window or eight frames still draws REJ.  Where the form was not
+half the window or eight frames draws REJ, unless an SREJ stands.  Where the form was not
 settled each missing frame has an SREJ of its own.
 
 An SREJ has F set when its N(R) is V(R) at the moment it is built, and F
@@ -4208,14 +4211,56 @@ and SREJ(3), both with F clear.  If the second were taken to acknowledge
 frame 1, that frame would leave the send window, and were its second
 copy lost too, nothing could send it a third time.
 
+#### REJ and SREJ kept apart, and the answer to a poll
+
+A REJ has the peer send again everything from its N(R), so an SREJ sent
+while the REJ stands asks for a frame that is already coming, and so does a
+REJ sent while a frame asked for by SREJ is on its way.  4.3.2.4 forbids
+both.  The link therefore records what it has asked for and not yet had, in
+`Conditions::rejected`: nothing, a REJ, or the frames named by SREJ.  One
+value holds all three, so the two cannot stand together.  A frame leaves
+the record when it arrives, and an XID that settles implicit reject empties
+it of selectively rejected frames, since the peer has then said it does not
+read SREJ.
+
+While a REJ stands, a newly revealed gap draws nothing, because the frames
+the REJ has sent again fill it.  While a selectively rejected frame is
+missing, no REJ goes: a gap too wide for SREJ is asked for by SREJ after
+all, since the alternative is to leave every frame of it to a timer, and a
+frame past the window or in the ambiguous band draws nothing.  A frame in
+the band is not kept, so where nothing follows it the peer's T1 is what
+brings it back (urf-73c.20).
+
+A poll heard while a frame is missing, whether it comes in an enquiry or in
+an I frame, is answered with one SREJ whose N(R) is V(R) and whose F bit is
+set.  4.4.4 asks for that: a station about to send a response with F set
+while its SREJs are unanswered sends an SREJ with F set for the oldest of
+them.  It also says what an RR would have said, that everything before V(R)
+has arrived.  In the multi-frame form the SREJ lists every other missing
+frame, and any SREJ still waiting in the transmit queue is withdrawn, since
+the answer names what it named.  In the plain form the answer asks for
+V(R)'s frame alone, and only a waiting SREJ for that frame is withdrawn.
+The others keep the SREJs they drew, and the next poll asks for the oldest
+still missing.  An SREJ for each would have a frame sent twice: the peer
+passes over a repeated SREJ with F set by 4.4.4, and those for the later
+frames have F clear (urf-73c.16).  A busy receiver answers RNR, and one
+with nothing missing, or with a REJ standing, answers RR.
+
+An RR in place of the SREJ costs a peer that sends again on the answer to
+its poll, as LinBPQ and packetd do, everything from V(R) once more
+(urf-73c.14).  The enquiry response of figure C4.7a has an SREJ go when
+frames are held out of sequence and then the RR as well, and calls it an
+error at modulo 8.  packetd follows the text and sends no RR, at either
+modulus.  It departs from the figures in one more place: figure C4.4c has
+the REJ drawn by a polled frame carry F and be the answer, where packetd
+sends the REJ with F clear and then RR with F set (urf-73c.21).
+
 `docs/packetd/formal/ax25_srej_recovery.tla` models this recovery, checked
 with TLC in all three reject modes over a channel that loses and copies
 frames.  It states that no frame leaves the send window before the
-receiver has it, that an SREJ with F set is true, that recovery ends, and
-that where only I frames are lost no more of them go again than were lost.
-The last fails for the answer packetd now gives to a poll while a frame is
-missing, an RR at V(R), which has the peer send everything from there again
-(urf-73c.14).
+receiver has it, that an SREJ with F set is true, that a REJ and an SREJ
+never stand together, that recovery ends, and that where only I frames are
+lost no more of them go again by SREJ than were lost.
 
 #### Stale copies and the frame lifetime
 

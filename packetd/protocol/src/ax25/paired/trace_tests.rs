@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::super::frame::{Body, Frame};
 use super::super::link::{Event, Link};
-use super::super::state::{Busy, LinkContext};
+use super::super::state::{Busy, LinkContext, Rejected};
 use urf_protocol::ax25::ControlField;
 
 /// How many runs of this process have asked to record.
@@ -76,7 +76,7 @@ pub(super) fn observe(link: &Link, event: &str, ns: Option<u8>) -> String {
             rx.capacity(),
             c.flow.contains(Busy::RX),
             c.flow.contains(Busy::TX),
-            c.conditions.reject_exception,
+            c.conditions.rejected == Rejected::Rej,
             c.conditions.retry_count,
         );
     }

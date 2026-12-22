@@ -339,7 +339,7 @@ fn connected_initial_flags_are_clear() {
     assert!(!conn.flow.contains(Busy::TX));
     assert!(!conn.flow.contains(Busy::RX));
     assert!(!conn.conditions.ack_pending);
-    assert!(!conn.conditions.reject_exception);
+    assert_ne!(conn.conditions.rejected, Rejected::Rej);
     assert!(!conn.srej_enabled());
     assert_eq!(conn.conditions.retry_count, 0);
 }
@@ -1412,7 +1412,7 @@ fn recv_window_out_of_order_buffered_rej() {
             poll_final: PollFinal::Final(Final::NotFinal),
         }
     );
-    assert!(conn.conditions.reject_exception);
+    assert_eq!(conn.conditions.rejected, Rejected::Rej);
 }
 
 #[test]
@@ -1433,12 +1433,12 @@ fn the_frame_a_rej_asked_for_clears_the_exception_so_the_next_loss_is_rejected_t
     assert_eq!(conn.take_frames(), vec![rej(0)]);
 
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 0, b"a")));
-    assert!(!conn.conditions.reject_exception);
+    assert_ne!(conn.conditions.rejected, Rejected::Rej);
     assert_eq!(conn.take_frames(), vec![]);
 
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(3, 0, b"d")));
     assert_eq!(conn.take_frames(), vec![rej(2)]);
-    assert!(conn.conditions.reject_exception);
+    assert_eq!(conn.conditions.rejected, Rejected::Rej);
 }
 
 /// The frame V(R) waits for is never answered with REJ, whatever gap
@@ -1464,7 +1464,7 @@ fn a_frame_in_sequence_is_not_rejected_though_a_gap_remains_past_it() {
     assert_eq!(conn.take_frames(), vec![rej(0)]);
 
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 0, b"a")));
-    assert!(!conn.conditions.reject_exception);
+    assert_ne!(conn.conditions.rejected, Rejected::Rej);
     assert_eq!(conn.take_frames(), vec![]);
 }
 
@@ -1490,7 +1490,7 @@ fn a_copy_of_a_buffered_frame_out_of_sequence_is_rejected_when_no_rej_stands() {
 
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(2, 0, b"c")));
     assert_eq!(conn.take_frames(), vec![rej(1)]);
-    assert!(conn.conditions.reject_exception);
+    assert_eq!(conn.conditions.rejected, Rejected::Rej);
 }
 
 #[test]
@@ -1506,7 +1506,7 @@ fn a_copy_below_vr_the_session_has_not_taken_is_answered_rr() {
         conn.take_frames(),
         vec![local_to_remote::s_response(SupervisoryKind::Rr, 2, Final::NotFinal)]
     );
-    assert!(!conn.conditions.reject_exception);
+    assert_ne!(conn.conditions.rejected, Rejected::Rej);
 }
 
 #[test]
@@ -1526,7 +1526,7 @@ fn a_polled_copy_below_vr_the_session_has_not_taken_draws_one_rr_final() {
         conn.take_frames(),
         vec![local_to_remote::s_response(SupervisoryKind::Rr, 1, Final::Final)]
     );
-    assert!(!conn.conditions.reject_exception);
+    assert_ne!(conn.conditions.rejected, Rejected::Rej);
 }
 
 #[test]
@@ -1537,7 +1537,7 @@ fn the_copies_a_go_back_n_burst_resends_below_vr_draw_rr_not_rej() {
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(2, 0, b"c")));
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 0, b"a")));
     let _ = conn.take_frames();
-    assert!(!conn.conditions.reject_exception);
+    assert_ne!(conn.conditions.rejected, Rejected::Rej);
 
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(1, 0, b"b")));
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(2, 0, b"c")));
@@ -1545,7 +1545,7 @@ fn the_copies_a_go_back_n_burst_resends_below_vr_draw_rr_not_rej() {
         conn.take_frames(),
         vec![local_to_remote::s_response(SupervisoryKind::Rr, 3, Final::NotFinal)]
     );
-    assert!(!conn.conditions.reject_exception);
+    assert_ne!(conn.conditions.rejected, Rejected::Rej);
 }
 
 #[test]
@@ -1563,7 +1563,7 @@ fn the_peers_rej_leaves_our_reject_exception_standing() {
         Final::NotFinal,
     );
     let _ = conn.on_s_frame(&ctx, SFrame::of(&peers_rej));
-    assert!(conn.conditions.reject_exception);
+    assert_eq!(conn.conditions.rejected, Rejected::Rej);
 
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(2, 0, b"c")));
     assert_eq!(conn.take_frames(), vec![]);
@@ -1779,7 +1779,7 @@ fn recv_window_above_window_not_full_sends_rej() {
         frame.control()
     );
     assert!(!conn.flow.contains(Busy::RX), "above-window should not enter RxBusy");
-    assert!(conn.conditions.reject_exception, "reject_exception should be set");
+    assert_eq!(conn.conditions.rejected, Rejected::Rej);
     // Error P: N(S) out of window.
     assert_eq!(effects.indications, vec![Indication::Error { code: ErrorCode::P }],);
 
@@ -3557,7 +3557,7 @@ fn a_frame_the_window_ahead_is_a_stale_copy_answered_with_rr() {
         conn.take_frames(),
         vec![local_to_remote::s_response(SupervisoryKind::Rr, 0, Final::NotFinal)]
     );
-    assert!(!conn.conditions.reject_exception);
+    assert_ne!(conn.conditions.rejected, Rejected::Rej);
     assert_eq!(conn.windows.rx.occupancy(), 0);
 }
 
