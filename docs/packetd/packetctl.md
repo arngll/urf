@@ -27,15 +27,15 @@ restarts.
 
 | Command | Does |
 |---|---|
-| `packetctl apply` | Sends `Configure` with the file's whole identity, then makes packetd's configured neighbors and ROSE routes the file's: removes those the file does not list, adds those it does, and gives a route already there the file's options without moving it.  What packetd has learned is left alone.  Prints the generation in force. |
+| `packetctl apply` | Sends `Configure` with the file's whole identity, then makes packetd's configured neighbors and ROSE routes the file's: removes those the file does not list and adds those it does.  A route already there stays where it is.  What packetd has learned is left alone.  Prints the generation in force. |
 | `packetctl --check` | Reads the file and prints what `apply` would send, without reaching packetd. |
-| `packetctl identity` | Prints the identity in force (`Configuration`). |
+| `packetctl identity` | Prints the identity in force (`Configuration`).  The options of the ROSE node's far ends follow the node, a line for each prefix, as the file gives them. |
 | `packetctl neighbors` | Prints the neighbor table, configured and learned (`NeighborStat`). |
-| `packetctl routes` | Prints the NET/ROM destinations, the ROSE routes with their options, and the names answered at this station (`RouteStat`). |
+| `packetctl routes` | Prints the NET/ROM destinations, the ROSE routes, and the names answered at this station (`RouteStat`). |
 | `packetctl neighbor add NEIGHBOR PORT [--via DIGIPEATER]... [--mode MODULATION FRAMING] [--netrom [--quality QUALITY] [--inp3]] [--option NAME]...` | Adds one neighbor, or replaces its settings.  Each `--option` names a workaround for an erratum of the neighbor's: `long-info-fields`, `segment-unnegotiated`, `long-data-packets`, `message-per-packet`, `nointerrupts` or `resend-after-reset` (linux-ax25-errata.md, "Options"). |
 | `packetctl neighbor remove NEIGHBOR PORT` | Removes one. |
-| `packetctl route add PREFIX MASK NEIGHBOR PORT [--option NAME]...` | Adds one ROSE route, through a neighbor already configured, or replaces the options of one that is there.  Each `--option` names a workaround for an erratum of the ROSE implementation at the addresses the prefix matches: `long-data-packets`, `message-per-packet`, `nointerrupts` or `resend-after-reset` (linux-ax25-errata.md, "Options"). |
-| `packetctl route remove PREFIX MASK NEIGHBOR PORT` | Removes one, whatever its options. |
+| `packetctl route add PREFIX MASK NEIGHBOR PORT` | Adds one ROSE route, through a neighbor already configured. |
+| `packetctl route remove PREFIX MASK NEIGHBOR PORT` | Removes one. |
 | `packetctl route forget NODE` | Forgets a learned NET/ROM destination. |
 
 A ROSE route in the file needs no statement for its neighbor: `apply`

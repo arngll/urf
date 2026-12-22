@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use urf::packet::identity::Identity;
 use urf::types::netrom::routing::Destination;
+use urf::types::rose::Prefix;
 use urf::types::station::{Id, Pattern};
 use urf::wire::station::{
     Configuration, Identity as Station, Loopback, Neighbor, NeighborStatus, PortIdentity, Routes,
@@ -31,14 +33,28 @@ fn rose_node(node: &rose::Node) -> String {
     format!("rose node {} at{at}", node.ax25)
 }
 
+fn far_end((prefix, options): (&Prefix, &BTreeSet<rose::Workaround>)) -> String {
+    let options: Vec<String> = options.iter().map(ToString::to_string).collect();
+    let options = options.join("; ");
+    if prefix.digits() == 0 {
+        format!("far-end \"0\" mask=0 {{ options {{ {options} }} }}")
+    } else {
+        format!("far-end \"{prefix}\" {{ options {{ {options} }} }}")
+    }
+}
+
+fn rose(node: &rose::Node) -> impl Iterator<Item = String> {
+    std::iter::once(rose_node(node)).chain(node.far_ends.iter().map(far_end))
+}
+
 fn station(station: &Station) -> Vec<String> {
     let netrom = station.netrom.as_ref().map(|node| {
         let alias = node.alias.map(|alias| format!(" alias {alias}")).unwrap_or_default();
         format!("netrom node {}{alias}", node.address)
     });
-    let rose = station.rose.as_ref().map(rose_node);
+    let rose = station.rose.iter().flat_map(rose);
     let arngll = station.arngll.map(|address| format!("arngll {address}"));
-    [netrom, rose, arngll].into_iter().flatten().chain(station.ports.iter().map(port)).collect()
+    netrom.into_iter().chain(rose).chain(arngll).chain(station.ports.iter().map(port)).collect()
 }
 
 fn neighbor(neighbor: &Neighbor) -> String {
@@ -85,17 +101,14 @@ fn observed(status: &NeighborStatus) -> String {
     out
 }
 
-fn rose_route(entry: &rose::RouteEntry) -> String {
-    let route = &entry.route;
+fn rose_route(rose::RouteEntry { route, .. }: &rose::RouteEntry) -> String {
     let shown = usize::try_from(route.digits.get()).unwrap_or(0).max(1);
     let prefix: String = route.prefix.digits().chars().take(shown).collect();
-    let names: Vec<String> = entry.options.iter().map(ToString::to_string).collect();
     format!(
-        "rose route {prefix} mask {} via {} port {}{}",
+        "rose route {prefix} mask {} via {} port {}",
         route.digits.get(),
         route.neighbor,
         route.port,
-        options(&names)
     )
 }
 
