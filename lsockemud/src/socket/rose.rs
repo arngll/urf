@@ -263,7 +263,7 @@ impl socket::Seqpacket for Seqpacket {
         let Some(backlog) = self.bound_backlog() else { return CallDecision::Refuse };
         let Queue::Room = backlog.queue(waiting) else { return CallDecision::Refuse };
         let Ok(settings) = self.options.settings() else { return CallDecision::Refuse };
-        let peer = Sockaddr::new(caller.remote, caller.via.iter().copied());
+        let peer = Sockaddr::new(caller.remote, caller.via.iter().rev().copied());
         let written = peer.write();
         let stage = match self.options.defer() {
             Defer::Off => Stage::Plain(State::Connected { peer }),
