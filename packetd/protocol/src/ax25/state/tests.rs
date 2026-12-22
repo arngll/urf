@@ -1887,7 +1887,7 @@ fn recv_window_srej_for_newly_revealed_gap() {
         ControlField::S {
             kind: SupervisoryKind::Srej,
             nr: Seq::new(1, Modulus::Mod8).unwrap(),
-            poll_final: PollFinal::Final(Final::NotFinal),
+            poll_final: PollFinal::Final(Final::Final),
         }
     );
 }
@@ -1929,7 +1929,7 @@ fn recv_window_srej_gap_fill_no_spurious_reject() {
                 ctx.local_id,
                 SupervisoryKind::Srej,
                 Seq::new(0, Modulus::Mod8).unwrap(),
-                Final::NotFinal,
+                Final::Final,
             ),
             Frame::response_s(
                 ctx.remote_id,
@@ -1989,7 +1989,7 @@ fn recv_window_srej_window4_gap_fill() {
         ControlField::S {
             kind: SupervisoryKind::Srej,
             nr: Seq::new(1, Modulus::Mod8).unwrap(),
-            poll_final: PollFinal::Final(Final::NotFinal),
+            poll_final: PollFinal::Final(Final::Final),
         }
     );
 
@@ -3519,7 +3519,22 @@ fn a_gap_past_eight_falls_back_to_rej_even_in_a_wide_window() {
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame_128(8, b"8")));
     assert_eq!(
         conn.take_frames(),
-        (0..8).map(|nr| response_s_128(&ctx, SupervisoryKind::Srej, nr)).collect::<Vec<_>>()
+        [
+            Frame::response_s(
+                ctx.remote_id,
+                ctx.local_id,
+                SupervisoryKind::Srej,
+                Seq::zero(Modulus::Mod128),
+                Final::Final,
+            ),
+            response_s_128(&ctx, SupervisoryKind::Srej, 1),
+            response_s_128(&ctx, SupervisoryKind::Srej, 2),
+            response_s_128(&ctx, SupervisoryKind::Srej, 3),
+            response_s_128(&ctx, SupervisoryKind::Srej, 4),
+            response_s_128(&ctx, SupervisoryKind::Srej, 5),
+            response_s_128(&ctx, SupervisoryKind::Srej, 6),
+            response_s_128(&ctx, SupervisoryKind::Srej, 7),
+        ]
     );
 
     let mut conn = wide();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::num::NonZeroU32;
+use std::time::Duration;
 
 use bytes::Bytes;
 use urf_protocol::ax25::{
@@ -8,9 +9,10 @@ use urf_protocol::ax25::{
 };
 
 use super::super::frame::{Frame, Unnumbered};
-use super::super::state::{Disconnected, Indication, LinkContext, NegotiatedParams};
+use super::super::state::{Disconnected, Indication, LinkContext, NegotiatedParams, Timers};
 use super::{Event, Link};
 use crate::tests::fixtures::{local, remote, remote_to_local};
+use crate::timers::TimerChange;
 
 fn station() -> LinkContext {
     LinkContext::new(
@@ -165,15 +167,17 @@ fn peers_i(modulus: Modulus, ns: u8) -> Frame {
     Frame::command_i(local(), remote(), ns, nr, Poll::NoPoll, Pid::NoLayer3, text)
 }
 
-fn asked_for(frames: &[Frame]) -> Vec<(SupervisoryKind, u8, Vec<u8>)> {
+type Asked = (SupervisoryKind, u8, Final, Vec<u8>);
+
+fn asked_for(frames: &[Frame]) -> Vec<Asked> {
     frames
         .iter()
         .map(|frame| {
-            let ControlField::S { kind, nr, poll_final } = frame.control() else {
-                panic!("an S frame, not {frame:?}");
+            let ControlField::S { kind, nr, poll_final: PollFinal::Final(f) } = frame.control()
+            else {
+                panic!("an S frame response, not {frame:?}");
             };
-            assert_eq!(poll_final, PollFinal::Final(Final::NotFinal));
-            (kind, nr.value(), frame.info().to_vec())
+            (kind, nr.value(), f, frame.info().to_vec())
         })
         .collect()
 }
@@ -182,11 +186,7 @@ fn taken(link: &mut Link, ctx: &LinkContext) -> Vec<u8> {
     std::iter::from_fn(|| link.take_rx_data(ctx)).map(|(_, text, _)| text[0]).collect()
 }
 
-fn hears_all_but(
-    link: Link,
-    ctx: &mut LinkContext,
-    numbers: &[u8],
-) -> (Link, Vec<(SupervisoryKind, u8, Vec<u8>)>) {
+fn hears_all_but(link: Link, ctx: &mut LinkContext, numbers: &[u8]) -> (Link, Vec<Asked>) {
     let modulus = ctx.modulus();
     let frames = numbers.iter().map(|&ns| peers_i(modulus, ns)).collect();
     let (link, sent) = hears(link, ctx, frames);
@@ -202,7 +202,7 @@ fn a_link_whose_xids_settled_selective_reject_asks_for_the_lost_frame_and_keeps_
             let mut ctx = station();
             let link = up(&mut ctx);
             let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3]);
-            assert_eq!(asked, [(SupervisoryKind::Srej, 1, vec![])], "{hdlc:02X?}");
+            assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![])], "{hdlc:02X?}");
             let (mut link, asked) = hears_all_but(link, &mut ctx, &[1]);
             assert_eq!(asked, [], "{hdlc:02X?}");
             assert_eq!(taken(&mut link, &ctx), [0, 1, 2, 3], "{hdlc:02X?}");
@@ -215,7 +215,7 @@ fn a_link_whose_xids_settled_implicit_reject_asks_with_rej() {
     let mut ctx = station();
     let link = called(&mut ctx, REJ_128, 32, Unnumbered::Sabme);
     let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3]);
-    assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])]);
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn a_link_made_with_no_xid_asks_with_rej_at_either_modulus() {
         let mut ctx = station();
         let link = up_by(&mut ctx, call);
         let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3]);
-        assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])], "{call:?}");
+        assert_eq!(asked, [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])], "{call:?}");
     }
 }
 
@@ -235,12 +235,12 @@ fn a_peers_xid_on_a_link_that_is_up_changes_how_it_asks_for_a_lost_frame() {
     let (link, answer) = hears(link, &mut ctx, vec![peers_xid(SREJ_MULTIFRAME_128, 32)]);
     assert_eq!(answer[0].info()[8..13], [0x03, 0x03, 0x84, 0xA8, 0x22]);
     let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
-    assert_eq!(asked, [(SupervisoryKind::Srej, 1, vec![])]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![])]);
 
     let (link, answer) = hears(link, &mut ctx, vec![peers_xid(REJ_128, 32)]);
     assert_eq!(answer[0].info()[8..13], [0x03, 0x03, 0x82, 0xA8, 0x02]);
     let (_, asked) = hears_all_but(link, &mut ctx, &[4]);
-    assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])]);
 }
 
 const SREJ_MULTIFRAME_8: [u8; 3] = [0x84, 0xA4, 0x22];
@@ -255,7 +255,7 @@ fn a_modulo_8_link_whose_xids_settled_selective_reject_runs_it_whichever_end_cal
             let link = up(&mut ctx);
             assert_eq!(ctx.modulus(), Modulus::Mod8);
             let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3]);
-            assert_eq!(asked, [(SupervisoryKind::Srej, 1, vec![])], "{hdlc:02X?}");
+            assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![])], "{hdlc:02X?}");
             let (mut link, asked) = hears_all_but(link, &mut ctx, &[1]);
             assert_eq!(asked, [], "{hdlc:02X?}");
             assert_eq!(taken(&mut link, &ctx), [0, 1, 2, 3], "{hdlc:02X?}");
@@ -269,11 +269,11 @@ fn a_modulo_8_link_whose_xids_settled_implicit_reject_asks_with_rej() {
     let mut ctx = station();
     let link = called(&mut ctx, rej, 4, Unnumbered::Sabm);
     let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3]);
-    assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])]);
     let mut ctx = station();
     let link = calling(&mut ctx, rej, 4);
     let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3]);
-    assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])]);
 }
 
 #[test]
@@ -281,14 +281,14 @@ fn a_frame_in_the_ambiguous_band_at_modulo_8_draws_rej_though_selective_reject_w
     let mut ctx = station();
     let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 5);
     let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
-    assert_eq!(asked, [(SupervisoryKind::Srej, 1, vec![])]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![])]);
     let (_, asked) = hears_all_but(link, &mut ctx, &[4]);
-    assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])]);
 
     let mut ctx = station();
     let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 7);
     let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
-    assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])]);
 }
 
 #[test]
@@ -296,9 +296,9 @@ fn a_gap_of_several_frames_draws_one_srej_that_lists_them_where_both_ends_agreed
     let mut ctx = station();
     let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 32);
     let (link, asked) = hears_all_but(link, &mut ctx, &[0, 4]);
-    assert_eq!(asked, [(SupervisoryKind::Srej, 1, vec![0x04, 0x06])]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![0x04, 0x06])]);
     let (link, asked) = hears_all_but(link, &mut ctx, &[6]);
-    assert_eq!(asked, [(SupervisoryKind::Srej, 5, vec![])]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 5, Final::NotFinal, vec![])]);
     let (mut link, asked) = hears_all_but(link, &mut ctx, &[1, 2, 3, 5]);
     assert_eq!(asked, []);
     assert_eq!(taken(&mut link, &ctx), [0, 1, 2, 3, 4, 5, 6]);
@@ -306,7 +306,7 @@ fn a_gap_of_several_frames_draws_one_srej_that_lists_them_where_both_ends_agreed
     let mut ctx = station();
     let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 5);
     let (_, asked) = hears_all_but(link, &mut ctx, &[0, 3]);
-    assert_eq!(asked, [(SupervisoryKind::Srej, 1, vec![0x40])]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![0x40])]);
 }
 
 #[test]
@@ -314,8 +314,8 @@ fn a_gap_of_several_frames_draws_an_srej_for_each_where_the_form_was_not_agreed(
     let mut ctx = station();
     let link = calling(&mut ctx, SREJ_128, 32);
     let (_, asked) = hears_all_but(link, &mut ctx, &[0, 4]);
-    let srej = |nr| (SupervisoryKind::Srej, nr, vec![]);
-    assert_eq!(asked, [srej(1), srej(2), srej(3)]);
+    let srej = |nr, f| (SupervisoryKind::Srej, nr, f, vec![]);
+    assert_eq!(asked, [srej(1, Final::Final), srej(2, Final::NotFinal), srej(3, Final::NotFinal)]);
 }
 
 #[test]
@@ -323,10 +323,138 @@ fn a_gap_of_more_than_eight_frames_draws_rej_though_the_multiframe_form_was_agre
     let mut ctx = station();
     let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 32);
     let (_, asked) = hears_all_but(link, &mut ctx, &[0, 9]);
-    assert_eq!(asked, [(SupervisoryKind::Srej, 1, vec![4, 6, 8, 10, 12, 14, 16])]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![4, 6, 8, 10, 12, 14, 16])]);
 
     let mut ctx = station();
     let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 32);
     let (_, asked) = hears_all_but(link, &mut ctx, &[0, 10]);
-    assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])]);
+}
+
+#[test]
+fn an_srej_has_f_set_where_its_nr_is_vr_and_clear_where_it_is_further_on() {
+    for (hdlc, window, modulus) in [
+        (SREJ_MULTIFRAME_128, 32, Modulus::Mod128),
+        (SREJ_128, 32, Modulus::Mod128),
+        (SREJ_MULTIFRAME_8, 4, Modulus::Mod8),
+        ([0x84, 0xA4, 0x02], 4, Modulus::Mod8),
+    ] {
+        let mut ctx = station();
+        let link = calling(&mut ctx, hdlc, window);
+        assert_eq!(ctx.modulus(), modulus);
+        let (link, asked) = hears_all_but(link, &mut ctx, &[1]);
+        assert_eq!(asked, [(SupervisoryKind::Srej, 0, Final::Final, vec![])], "{hdlc:02X?}");
+        let (link, asked) = hears_all_but(link, &mut ctx, &[3]);
+        assert_eq!(asked, [(SupervisoryKind::Srej, 2, Final::NotFinal, vec![])], "{hdlc:02X?}");
+        let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
+        assert_eq!(asked, [], "{hdlc:02X?}");
+    }
+}
+
+#[test]
+fn an_srej_that_lists_a_gap_past_vr_has_f_clear() {
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 32);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[0, 3]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![0x04])]);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[6]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 4, Final::NotFinal, vec![0x0A])]);
+}
+
+const T1: TimerChange = TimerChange::Start(Duration::from_millis(3680));
+
+fn enquiring(ctx: &mut LinkContext, call: Unnumbered, frames: u8) -> Link {
+    let link = sending(ctx, call, frames);
+    let (link, effects) = link.handle(ctx, Event::T1Expired);
+    assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+    assert_eq!(effects.transmit.len(), 1);
+    link
+}
+
+fn numbers(link: &Link) -> (u8, u8) {
+    let up = link.connected().unwrap();
+    (up.va().value(), up.vs().value())
+}
+
+#[test]
+fn in_timer_recovery_an_srej_with_f_set_acknowledges_what_comes_before_it_and_draws_its_frame_alone()
+ {
+    for (call, modulus, info, again) in [
+        (Unnumbered::Sabme, Modulus::Mod128, &[][..], &[1][..]),
+        (Unnumbered::Sabme, Modulus::Mod128, &[0x06], &[1, 3]),
+        (Unnumbered::Sabm, Modulus::Mod8, &[], &[1]),
+        (Unnumbered::Sabm, Modulus::Mod8, &[0x60], &[1, 3]),
+    ] {
+        let mut ctx = station();
+        let link = enquiring(&mut ctx, call, 4);
+        let srej = peers_srej(modulus, 1, Final::Final, info);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(srej));
+        assert_eq!(sent_again(&effects.transmit), again, "{modulus:?} {info:02X?}");
+        assert_eq!(effects.timers.t1, Some(T1));
+        assert_eq!(effects.timers.t3, Some(TimerChange::Stop));
+        assert_eq!(effects.indications, []);
+        assert_eq!(numbers(&link), (1, 4));
+        assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+    }
+}
+
+#[test]
+fn in_timer_recovery_an_srej_with_f_set_whose_list_cannot_be_read_draws_its_frame_alone() {
+    let mut ctx = station();
+    let link = enquiring(&mut ctx, Unnumbered::Sabme, 4);
+    let srej = peers_srej(Modulus::Mod128, 1, Final::Final, &[0x06, 0x09]);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(srej));
+    assert_eq!(sent_again(&effects.transmit), [1]);
+    let list = Bytes::from_static(&[0x06, 0x09]);
+    assert_eq!(effects.indications, [Indication::SrejListUnreadable { list }]);
+    assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+}
+
+#[test]
+fn timer_recovery_ends_at_an_srej_with_f_set_only_where_that_acknowledges_everything() {
+    let mut ctx = station();
+    let link = enquiring(&mut ctx, Unnumbered::Sabme, 4);
+    let srej = peers_srej(Modulus::Mod128, 4, Final::Final, &[]);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(srej));
+    assert_eq!(effects.transmit, []);
+    assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
+    assert_eq!(effects.timers.t3, Some(TimerChange::Start(Duration::from_secs(180))));
+    assert_eq!(numbers(&link), (4, 4));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+}
+
+#[test]
+fn in_timer_recovery_an_srej_with_f_clear_acknowledges_nothing_and_leaves_t1_running() {
+    let mut ctx = station();
+    let link = enquiring(&mut ctx, Unnumbered::Sabme, 4);
+    let srej = peers_srej(Modulus::Mod128, 2, Final::NotFinal, &[]);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(srej));
+    assert_eq!(sent_again(&effects.transmit), [2]);
+    assert_eq!(effects.timers, Timers::NONE);
+    assert_eq!(numbers(&link), (0, 4));
+    assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+}
+
+#[test]
+fn a_frame_sent_again_since_the_enquiry_is_not_sent_again_for_the_srej_that_answers_it() {
+    let nr = |n| Seq::new(n, Modulus::Mod128).unwrap();
+    let srej = |nr, f| peers_srej(Modulus::Mod128, nr, f, &[]);
+    let enquiry = || Frame::command_s(remote(), local(), SupervisoryKind::Rr, nr(0), Poll::Poll);
+    let mut ctx = station();
+    let link = sending(&mut ctx, Unnumbered::Sabme, 5);
+    let (link, sent) = hears(link, &mut ctx, vec![srej(1, Final::Final)]);
+    assert_eq!(sent_again(&sent), [1]);
+    let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
+    assert_eq!(effects.transmit, [enquiry()]);
+
+    let (link, sent) = hears(link, &mut ctx, vec![srej(3, Final::NotFinal)]);
+    assert_eq!(sent_again(&sent), [3]);
+    let (link, sent) = hears(link, &mut ctx, vec![srej(3, Final::Final)]);
+    assert_eq!(sent_again(&sent), Vec::<u8>::new());
+    assert_eq!(numbers(&link), (3, 5));
+
+    let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
+    assert_eq!(effects.transmit, [enquiry()]);
+    let (_, sent) = hears(link, &mut ctx, vec![srej(3, Final::Final)]);
+    assert_eq!(sent_again(&sent), [3]);
 }

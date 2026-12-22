@@ -55,7 +55,7 @@ fn after_an_xid_exchange_packetd_asks_with_srej_for_the_frame_direwolf_lost() {
             "I s1 r0 pid f0 7 octets",
         ]
     );
-    assert_eq!(rejects(&frames, PACKETD), ["SREJ r1"]);
+    assert_eq!(rejects(&frames, PACKETD), ["SREJ r1 f"]);
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn after_an_xid_exchange_packetd_asks_with_one_srej_for_both_frames_direwolf_los
             "I s2 r0 pid f0 7 octets",
         ]
     );
-    assert_eq!(rejects(&frames, PACKETD), ["SREJ r1, r2"]);
+    assert_eq!(rejects(&frames, PACKETD), ["SREJ r1 f, r2"]);
 }
 
 #[test]

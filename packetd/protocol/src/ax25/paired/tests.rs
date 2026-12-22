@@ -23,7 +23,7 @@ use super::state::{Disconnected, Effects, Indication, LinkContext, NegotiatedPar
 use crate::tests::strategy;
 use crate::timers::TimerChange;
 use urf::types::station;
-use urf_protocol::ax25::{ControlField, Final, Pid, UnnumberedKind};
+use urf_protocol::ax25::{ControlField, Final, Pid, PollFinal, UnnumberedKind};
 
 #[path = "trace_tests.rs"]
 mod trace;
@@ -590,12 +590,41 @@ fn two_stations_that_negotiate_recover_lost_frames_with_one_srej_before_any_time
             .iter()
             .map(|(to_caller, frame)| (*to_caller, frame.control(), frame.info().to_vec()))
             .collect();
-        let [(true, ControlField::S { kind: Srej, nr, .. }, info)] = &asked[..] else {
+        let [(true, ControlField::S { kind: Srej, nr, poll_final }, info)] = &asked[..] else {
             panic!("one SREJ to the caller, not {asked:?}");
         };
         assert_eq!((nr.value(), &info[..]), (1, list), "{lost:?}");
+        assert_eq!(*poll_final, PollFinal::Final(Final::Final), "{lost:?}");
         pair.settle();
         assert_eq!(pair.called.delivered, (0..written).collect::<Vec<u32>>(), "{lost:?}");
         assert!(!pair.reset());
     }
+}
+
+#[test]
+fn the_f_bit_of_an_srej_acknowledges_nothing_the_peer_did_not_receive() {
+    let mut pair = Pair::new(v22(), v22());
+    pair.connect();
+    pair.settle();
+    for _ in 0..5 {
+        pair.write();
+    }
+    pair.offer();
+    pair.air.remove(3);
+    pair.air.remove(1);
+    while pair.deliver(false, false) {}
+    let asked: Vec<_> = pair.air.iter().map(|(_, frame)| frame.control().to_string()).collect();
+    assert_eq!(asked, ["SREJ r1 f", "SREJ r3"]);
+    assert_eq!(pair.called.delivered, [0]);
+
+    while pair.deliver(true, false) {}
+    assert_eq!(pair.caller.link.outstanding(), 4);
+    let again: Vec<_> = pair.air.iter().map(|(_, frame)| frame.control().to_string()).collect();
+    assert_eq!(again, ["I s1 r0", "I s3 r0"]);
+    pair.air.clear();
+
+    pair.run_out();
+    assert_eq!(pair.called.delivered, [0, 1, 2, 3, 4]);
+    assert_eq!(pair.caller.link.outstanding(), 0);
+    assert!(!pair.reset());
 }
