@@ -204,6 +204,35 @@ fn nr_nodes_counts_a_locked_routes_obsolescence_as_0() {
     assert_eq!(NetromRouting::default().nodes(&[locked]), expected);
 }
 
+fn routes_with_an_inp3_route_and_a_netrom_one_through_kz2y() -> Vec<Destination> {
+    vec![
+        route("N0CALL", &["NODE1"], "KZ2Y", "vhf", 180),
+        Destination {
+            word: Word::Inp3 { hops: 2, rtt: Duration::from_millis(400) },
+            ..route("N0CALL", &["NODE1"], "KZ2Y", "vhf", 200)
+        },
+        route("N0CALL", &["NODE1"], "KZ2Y", "hf", 170),
+        route("N0CALL", &["NODE1"], "G4KLX", "vhf", 160),
+        route("N0CALL", &["NODE1"], "W1AW", "vhf", 150),
+    ]
+}
+
+#[test]
+fn nr_nodes_names_a_neighbor_with_two_routes_to_a_node_once_with_the_better_of_them() {
+    let expected =
+        [NODES, "N0CALL-0  NODE1    1 3  200   0 00001  170   5 00002  160   5 00003\n"].concat();
+    let routes = routes_with_an_inp3_route_and_a_netrom_one_through_kz2y();
+    assert_eq!(NetromRouting::default().nodes(&routes), expected);
+}
+
+#[test]
+fn nr_neigh_counts_a_neighbor_with_two_routes_to_a_node_once() {
+    let expected = [NEIGHBORS, "00001 KZ2Y-0    ax0   192    0     1      0\n"].concat();
+    let routes = routes_with_an_inp3_route_and_a_netrom_one_through_kz2y();
+    let heard = [heard("KZ2Y", "vhf", &[], Some(192))];
+    assert_eq!(NetromRouting::default().neighbors(&heard, &routes, device), expected);
+}
+
 #[test]
 fn nr_neigh_with_no_neighbors_is_its_header_alone() {
     assert_eq!(NetromRouting::default().neighbors(&[], &routes(), device), NEIGHBORS);
