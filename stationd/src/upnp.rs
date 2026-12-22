@@ -186,9 +186,8 @@ impl Mapped {
         }
     }
 
-    /// Remove UPnP port mappings (cleanup on shutdown).
-    ///
-    /// Best-effort: logs errors but does not propagate them.
+    /// Remove the port mappings at shutdown.  Errors are logged and not
+    /// returned.
     pub(crate) async fn release(self) {
         for mapping in &self.mappings {
             log::info!(

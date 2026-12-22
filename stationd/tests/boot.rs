@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! Two-process boot test, daemon half.
+//! Tests that run the stationd program: that it boots, shuts down, and
+//! checks its configuration.
 //!
 //! Design: [session-daemon](/docs/stationd/design/session-daemon.md).
 

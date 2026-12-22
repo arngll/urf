@@ -23,7 +23,7 @@ use super::types::*;
 use crate::session::Caller;
 use crate::session::call::{Calls, Refused};
 
-/// Paclen for RHP data splitting.
+/// The most bytes of RHP data that are sent to the remote at once.
 const RHP_PACLEN: usize = 236;
 
 /// Handle a single RHP WebSocket connection.

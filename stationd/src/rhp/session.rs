@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! RHP session manager — tracks active sessions per WebSocket connection.
+//! The RHP sessions that are open on one WebSocket connection.
 
 use std::collections::HashMap;
 
@@ -19,7 +19,7 @@ pub(crate) struct RhpSession {
     pub seqno: u32,
 }
 
-/// Manages RHP sessions for a single WebSocket client.
+/// The RHP sessions of a single WebSocket client.
 pub(crate) struct RhpConnection {
     sessions: HashMap<u32, RhpSession>,
     next_handle: u32,
