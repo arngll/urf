@@ -280,15 +280,26 @@ fn a_modulo_8_link_whose_xids_settled_implicit_reject_asks_with_rej() {
 fn a_frame_in_the_ambiguous_band_at_modulo_8_draws_rej_though_selective_reject_was_settled() {
     let mut ctx = station();
     let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 5);
-    let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
-    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![])]);
-    let (_, asked) = hears_all_but(link, &mut ctx, &[4]);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[0, 4]);
     assert_eq!(asked, [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])]);
 
     let mut ctx = station();
     let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 7);
     let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
     assert_eq!(asked, [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])]);
+}
+
+#[test]
+fn a_frame_in_the_ambiguous_band_draws_nothing_while_a_selectively_rejected_one_is_missing() {
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 5);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![])]);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[4]);
+    assert_eq!(asked, []);
+    let (mut link, asked) = hears_all_but(link, &mut ctx, &[1, 4]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 3, Final::Final, vec![])]);
+    assert_eq!(taken(&mut link, &ctx), [0, 1, 2]);
 }
 
 #[test]
@@ -359,6 +370,162 @@ fn an_srej_that_lists_a_gap_past_vr_has_f_clear() {
     assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![0x04])]);
     let (_, asked) = hears_all_but(link, &mut ctx, &[6]);
     assert_eq!(asked, [(SupervisoryKind::Srej, 4, Final::NotFinal, vec![0x0A])]);
+}
+
+fn polled(link: Link, ctx: &mut LinkContext, ns: u8) -> (Link, Vec<Asked>) {
+    let ns = Seq::new(ns, ctx.modulus()).unwrap();
+    let text = Bytes::copy_from_slice(&[ns.value()]);
+    let nr = Seq::zero(ctx.modulus());
+    let frame = Frame::command_i(local(), remote(), ns, nr, Poll::Poll, Pid::NoLayer3, text);
+    let (link, sent) = hears(link, ctx, vec![frame]);
+    (link, asked_for(&sent))
+}
+
+#[test]
+fn a_poll_heard_once_the_srejs_have_gone_is_answered_with_one_srej_at_vr_where_the_form_is_plain() {
+    let srej = |nr, f| (SupervisoryKind::Srej, nr, f, vec![]);
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_128, 32);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[2]);
+    assert_eq!(asked, [srej(0, Final::Final), srej(1, Final::NotFinal)]);
+    let (link, asked) = polled(link, &mut ctx, 3);
+    assert_eq!(asked, [srej(0, Final::Final)]);
+    let (_, asked) = polled(link, &mut ctx, 5);
+    assert_eq!(asked, [srej(4, Final::NotFinal), srej(0, Final::Final)]);
+}
+
+#[test]
+fn a_poll_is_answered_with_one_srej_that_lists_every_missing_frame_in_the_multiframe_form() {
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 32);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2, 4]);
+    let srej = |nr, f, list| (SupervisoryKind::Srej, nr, f, list);
+    assert_eq!(asked, [srej(1, Final::Final, vec![]), srej(3, Final::NotFinal, vec![])]);
+    let (_, asked) = polled(link, &mut ctx, 6);
+    assert_eq!(asked, [srej(1, Final::Final, vec![0x06, 0x0A])]);
+
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 4);
+    let (link, _) = hears_all_but(link, &mut ctx, &[1]);
+    let (_, asked) = polled(link, &mut ctx, 3);
+    assert_eq!(asked, [srej(0, Final::Final, vec![0x40])]);
+}
+
+#[test]
+fn an_enquiry_heard_while_a_frame_is_missing_is_answered_with_srej() {
+    let nr = Seq::zero(Modulus::Mod128);
+    let enquiry = Frame::command_s(local(), remote(), SupervisoryKind::Rr, nr, Poll::Poll);
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 32);
+    let (link, _) = hears_all_but(link, &mut ctx, &[0, 2]);
+    let (_, sent) = hears(link, &mut ctx, vec![enquiry]);
+    assert_eq!(asked_for(&sent), [(SupervisoryKind::Srej, 1, Final::Final, vec![])]);
+}
+
+#[test]
+fn a_poll_with_nothing_missing_is_answered_rr_on_a_selective_reject_link() {
+    for hdlc in [SREJ_MULTIFRAME_128, SREJ_128] {
+        let mut ctx = station();
+        let link = calling(&mut ctx, hdlc, 32);
+        let (link, asked) = polled(link, &mut ctx, 0);
+        assert_eq!(asked, [(SupervisoryKind::Rr, 1, Final::Final, vec![])], "{hdlc:02X?}");
+        let (link, _) = hears_all_but(link, &mut ctx, &[2]);
+        let (_, asked) = polled(link, &mut ctx, 1);
+        assert_eq!(asked, [(SupervisoryKind::Rr, 3, Final::Final, vec![])], "{hdlc:02X?}");
+    }
+}
+
+#[test]
+fn a_poll_while_busy_is_answered_rnr_on_a_selective_reject_link() {
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 4);
+    let (link, _) = hears_all_but(link, &mut ctx, &[0, 1, 2]);
+    let (_, asked) = polled(link, &mut ctx, 3);
+    assert_eq!(asked, [(SupervisoryKind::Rnr, 4, Final::Final, vec![])]);
+}
+
+#[test]
+fn a_poll_in_timer_recovery_is_answered_with_srej_while_a_frame_is_missing() {
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 32);
+    let text = Bytes::from_static(b"ours");
+    let (link, _) = link.handle(&mut ctx, Event::DataRequest(Pid::NoLayer3, text));
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![])]);
+    let (link, asked) = polled(link, &mut ctx, 4);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![0x06])]);
+    assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+}
+
+#[test]
+fn while_a_rej_stands_a_further_gap_draws_nothing_and_a_poll_is_answered_rr() {
+    for hdlc in [SREJ_MULTIFRAME_128, SREJ_128] {
+        let mut ctx = station();
+        let link = calling(&mut ctx, hdlc, 32);
+        let rej = (SupervisoryKind::Rej, 1, Final::NotFinal, vec![]);
+        let rr = (SupervisoryKind::Rr, 1, Final::Final, vec![]);
+        let (link, _) = hears_all_but(link, &mut ctx, &[0]);
+        let (link, asked) = polled(link, &mut ctx, 10);
+        assert_eq!(asked, [rej, rr.clone()], "{hdlc:02X?}");
+        let (link, asked) = hears_all_but(link, &mut ctx, &[12]);
+        assert_eq!(asked, [], "{hdlc:02X?}");
+        let (link, asked) = polled(link, &mut ctx, 13);
+        assert_eq!(asked, [rr], "{hdlc:02X?}");
+
+        let (link, asked) = hears_all_but(link, &mut ctx, &[1]);
+        assert_eq!(asked, [], "{hdlc:02X?}");
+        let (_, asked) = hears_all_but(link, &mut ctx, &[15]);
+        assert_eq!(asked, [(SupervisoryKind::Srej, 14, Final::NotFinal, vec![])], "{hdlc:02X?}");
+    }
+}
+
+#[test]
+fn a_wide_gap_draws_srej_and_no_rej_while_a_selectively_rejected_frame_is_missing() {
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 32);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![])]);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[13]);
+    let list = vec![8, 10, 12, 14, 16, 18, 20, 22, 24];
+    assert_eq!(asked, [(SupervisoryKind::Srej, 3, Final::NotFinal, list)]);
+}
+
+#[test]
+fn a_wide_gap_draws_rej_once_every_selectively_rejected_frame_has_arrived() {
+    for hdlc in [SREJ_MULTIFRAME_128, SREJ_128] {
+        let mut ctx = station();
+        let link = calling(&mut ctx, hdlc, 32);
+        let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2, 1]);
+        assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![])], "{hdlc:02X?}");
+        let (_, asked) = hears_all_but(link, &mut ctx, &[13]);
+        assert_eq!(asked, [(SupervisoryKind::Rej, 3, Final::NotFinal, vec![])], "{hdlc:02X?}");
+    }
+}
+
+#[test]
+fn a_frame_a_poll_was_answered_with_srej_for_holds_back_the_rej_for_a_wide_gap() {
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_128, 32);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[0, 10, 1]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])]);
+    let (link, asked) = polled(link, &mut ctx, 11);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 2, Final::Final, vec![])]);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[21]);
+    let srej = |nr| (SupervisoryKind::Srej, nr, Final::NotFinal, vec![]);
+    assert_eq!(asked, (12..21).map(srej).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_frame_past_the_window_draws_no_rej_while_a_selectively_rejected_frame_is_missing() {
+    let past = |numbers: &[u8]| {
+        let mut ctx = station();
+        let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 32);
+        let (link, _) = hears_all_but(link, &mut ctx, numbers);
+        hears_all_but(link, &mut ctx, &[40]).1
+    };
+    assert_eq!(past(&[0]), [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])]);
+    assert_eq!(past(&[0, 2]), []);
 }
 
 const T1: TimerChange = TimerChange::Start(Duration::from_millis(3680));

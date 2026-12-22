@@ -1974,6 +1974,52 @@ fn recv_window_srej_large_gap_falls_back_to_rej() {
     );
 }
 
+fn selecting(reject_mode: RejectMode) -> Connected {
+    Connected::initial(reject_mode, WindowSize::new(4, Modulus::Mod8).unwrap())
+}
+
+#[test]
+fn a_poll_heard_before_the_srej_has_gone_draws_one_srej_final_and_no_rr() {
+    let ctx = link_context();
+    for reject_mode in [RejectMode::Srej, RejectMode::SrejMultiframe] {
+        let mut conn = selecting(reject_mode);
+        let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 0, b"a")));
+        let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(2, 0, b"c")));
+        let _ = conn.on_i_frame(&ctx, IFrame::of(&poll_i_frame(3, 0, b"d")));
+        assert_eq!(
+            conn.take_frames(),
+            [local_to_remote::s_response(SupervisoryKind::Srej, 1, Final::Final)],
+            "{reject_mode:?}"
+        );
+        assert!(!conn.conditions.ack_pending);
+    }
+}
+
+#[test]
+fn the_answer_to_a_poll_leaves_a_waiting_srej_for_another_frame_where_the_form_is_plain() {
+    let ctx = link_context();
+    let mut conn = selecting(RejectMode::Srej);
+    let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(2, 0, b"c")));
+    let _ = conn.on_i_frame(&ctx, IFrame::of(&poll_i_frame(3, 0, b"d")));
+    assert_eq!(
+        conn.take_frames(),
+        [
+            local_to_remote::s_response(SupervisoryKind::Srej, 1, Final::NotFinal),
+            local_to_remote::s_response(SupervisoryKind::Srej, 0, Final::Final),
+        ]
+    );
+}
+
+#[test]
+fn the_answer_to_a_poll_takes_the_place_of_every_waiting_srej_in_the_multiframe_form() {
+    let ctx = link_context();
+    let mut conn = selecting(RejectMode::SrejMultiframe);
+    let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(1, 0, b"b")));
+    let _ = conn.on_i_frame(&ctx, IFrame::of(&poll_i_frame(3, 0, b"d")));
+    let srej = local_to_remote::s_response(SupervisoryKind::Srej, 0, Final::Final);
+    assert_eq!(conn.take_frames(), [srej.with_info(Bytes::from_static(&[0x40]))]);
+}
+
 #[test]
 fn recv_window_srej_window4_gap_fill() {
     // SREJ with default window=4 (not 7).

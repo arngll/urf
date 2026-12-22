@@ -539,3 +539,17 @@ fn peek_borrows_the_head_without_consuming_it_across_wrap() {
     assert_eq!(w.read(), seq8(1));
     assert_eq!(w.occupancy(), 0);
 }
+
+#[test]
+fn missing_names_what_lies_between_vr_and_high_and_is_not_held() {
+    let mut w = window(6, seq8(5));
+    let missing = |w: &ReceiveWindow<Mod8, _>| w.missing().collect::<Vec<_>>();
+    assert_eq!(missing(&w), []);
+    w.insert(seq8(5), "five");
+    assert_eq!(missing(&w), []);
+    w.insert(seq8(7), "seven");
+    w.insert(seq8(2), "two");
+    assert_eq!(missing(&w), [seq8(6), seq8(0), seq8(1)]);
+    w.insert(seq8(6), "six");
+    assert_eq!(missing(&w), [seq8(0), seq8(1)]);
+}
