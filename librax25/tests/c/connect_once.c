@@ -25,11 +25,14 @@ int main(int argc, char **argv)
 {
 	int pair[2];
 
-	(void)argv;
 	CALL("socketpair", socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair));
 	CALL("bind(rax25/ax25/seqpacket/<pid>)", named_as_ours(pair[0]));
-	if (argc > 1)
+	if (argc > 1 && strcmp(argv[1], "one-descriptor-left") == 0)
 		CALL("setrlimit", leave_one_descriptor(pair[0]));
+	if (argc > 1 && strcmp(argv[1], "nonblocking") == 0)
+		CALL("fcntl", fcntl(pair[0], F_SETFL, O_NONBLOCK));
+	report_signals(SIGUSR2);
+	fflush(stdout);
 	CALL("connect", connect(pair[0], (const struct sockaddr *)kz2x_2, sizeof kz2x_2));
 	return 0;
 }

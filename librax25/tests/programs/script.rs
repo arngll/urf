@@ -77,6 +77,12 @@ impl Lsockemud {
             .collect()
     }
 
+    pub fn accepting_again(&self, waiting: Vec<OwnedFd>) {
+        for _ in waiting {
+            rustix::net::accept(&self.listener).unwrap();
+        }
+    }
+
     pub fn asked(&self, expected: Request) -> Asked {
         let wanted = format!("{expected:?}");
         self.received(&wanted, move |request| assert_eq!(request, expected))

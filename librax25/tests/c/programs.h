@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -108,6 +109,25 @@ static inline void descriptor(const char *call, int fd, int error)
 		int error_ = errno; \
 		descriptor(call, fd_, error_); \
 	} while (0)
+
+static inline void report_signal(int signal)
+{
+	static const char line[] = "  signaled\n";
+	int saved_errno = errno;
+
+	(void)signal;
+	if (write(STDOUT_FILENO, line, sizeof line - 1) < 0)
+		_exit(1);
+	errno = saved_errno;
+}
+
+static inline void report_signals(int signal)
+{
+	struct sigaction action = { .sa_handler = report_signal };
+
+	sigemptyset(&action.sa_mask);
+	sigaction(signal, &action, NULL);
+}
 
 static inline int named_as_ours(int fd)
 {

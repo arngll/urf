@@ -5,10 +5,15 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
 use crate::build;
+
+const PATIENCE: Duration = Duration::from_secs(15);
+const POLL: Duration = Duration::from_millis(1);
 
 pub const FORTIFIED: [&str; 2] = ["-O2", "-D_FORTIFY_SOURCE=2"];
 
@@ -112,8 +117,22 @@ impl Running {
         assert_eq!(unsafe { libc::kill(pid, signal) }, 0, "kill {pid}");
     }
 
+    pub fn signal_asleep(&self, signal: libc::c_int) {
+        self.until_asleep();
+        self.signal(signal);
+    }
+
+    fn until_asleep(&self) {
+        let stat = format!("/proc/{}/stat", self.id());
+        let deadline = Instant::now() + PATIENCE;
+        while !std::fs::read_to_string(&stat).unwrap().contains(") S ") {
+            assert!(Instant::now() < deadline, "the program never waited");
+            thread::sleep(POLL);
+        }
+    }
+
     pub fn printed(&mut self, expected: &str) {
-        for _ in expected.lines() {
+        for _ in self.printed.lines().count()..expected.lines().count() {
             self.stdout.read_line(&mut self.printed).unwrap();
         }
         assert_eq!(self.printed, expected);

@@ -536,33 +536,58 @@ fn a_blocking_connect_that_cannot_watch_for_signals_is_emfile_before_lsockemud_h
 
 fn interrupted_fill_program(linking: Linking) {
     let lsockemud = Lsockemud::new();
-    let program = Program::build("fill_interrupted.c", linking).start(lsockemud.path(), &[]);
+    let mut program = Program::build("fill_interrupted.c", linking).start(lsockemud.path(), &[]);
     let ours = Socket::new(Family::Ax25, Kind::Seqpacket);
     lsockemud.asked(socket(3, 5, 0)).alone().attaching(&done(), &ours.program);
     let nonblocking = call(Call::Connect { nonblocking: true, address: KZ2X_2.to_vec() });
-    lsockemud.asked(nonblocking).about(&ours.name).reply(&Reply::Fill);
+    let connecting = lsockemud.asked(nonblocking).about(&ours.name);
+    program.signal_asleep(libc::SIGUSR2);
+    let interrupted_once = "socket: descriptor EDOM\n\
+                            fcntl: 0 EDOM\n\
+                            \x20 signaled\n";
+    program.printed(interrupted_once);
+    connecting.reply(&Reply::Fill);
     let filled = filled(&lsockemud, &ours);
-    thread::sleep(Duration::from_millis(300));
+    program.signal_asleep(libc::SIGUSR2);
+    let interrupted_twice = format!("{interrupted_once}  signaled\n");
+    program.printed(&interrupted_twice);
     filled.reply(&failed(115));
-    let expected = "socket: descriptor EDOM\n\
-                    fcntl: 0 EDOM\n\
-                    connect: -1 EINPROGRESS\n\
-                    \x20 alarms: many\n";
-    assert_eq!(program.output(), expected);
+    assert_eq!(program.output(), format!("{interrupted_twice}connect: -1 EINPROGRESS\n"));
     lsockemud.heard_nothing();
 }
 
 #[test]
-fn signals_during_a_nonblocking_connect_lose_no_filler_and_the_reply_to_filled_is_awaited_again() {
+fn a_signal_during_each_wait_of_a_nonblocking_connect_ends_neither_and_sends_nothing_twice() {
     interrupted_fill_program(Linking::Linked);
 }
 
 #[test]
-fn signals_during_a_nonblocking_connect_preloaded_lose_no_filler() {
+fn a_signal_during_each_wait_of_a_nonblocking_connect_preloaded_ends_neither() {
     interrupted_fill_program(Linking::Preloaded);
 }
 
 #[test]
-fn signals_during_a_nonblocking_connect_linked_statically_lose_no_filler() {
+fn a_signal_during_each_wait_of_a_nonblocking_connect_linked_statically_ends_neither() {
     interrupted_fill_program(Linking::Static);
+}
+
+#[test]
+fn a_signal_while_a_nonblocking_connect_waits_to_be_accepted_does_not_end_it() {
+    let lsockemud = Lsockemud::new();
+    let waiting = lsockemud.accepting_no_more();
+    let mut program = Program::build("connect_once.c", Linking::Linked)
+        .start(lsockemud.path(), &[Path::new("nonblocking")]);
+    let name = format!("rax25/ax25/seqpacket/{:x}", program.id());
+    let before = "socketpair: 0 EDOM\n\
+                  bind(rax25/ax25/seqpacket/<pid>): 0 EDOM\n\
+                  fcntl: 0 EDOM\n";
+    program.printed(before);
+    program.signal_asleep(libc::SIGUSR2);
+    let interrupted = format!("{before}  signaled\n");
+    program.printed(&interrupted);
+    lsockemud.accepting_again(waiting);
+    let nonblocking = call(Call::Connect { nonblocking: true, address: KZ2X_2.to_vec() });
+    lsockemud.asked(nonblocking).about(&name).reply(&failed(libc::EISCONN));
+    assert_eq!(program.output(), format!("{interrupted}connect: -1 EISCONN\n"));
+    lsockemud.heard_nothing();
 }
