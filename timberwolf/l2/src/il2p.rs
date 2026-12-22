@@ -33,6 +33,8 @@ use crate::rs::RsCodec;
 /// IL2P sync word: 0xF15E48, transmitted MSB first (24 bits).
 pub(crate) const SYNC_WORD: u32 = 0xF15E48;
 
+const SYNC_WORD_BITS: u32 = 24;
+
 const MAX_CRC_DISTANCE: u32 = 2;
 
 const BOUNDARY_BURSTS: [u8; 5] = [0b0101, 0b0110, 0b1001, 0b1010, 0b1111];
@@ -442,9 +444,10 @@ impl Il2pDecoder {
     /// invert the audio signal.
     fn hunt(&mut self, bit: bool) {
         self.shift_reg = ((self.shift_reg << 1) | u32::from(bit)) & 0xFF_FFFF;
-        let distance = self.crc.sync_distance();
-        let normal = (self.shift_reg ^ SYNC_WORD).count_ones() <= distance;
-        let inverted = ((!self.shift_reg & 0xFF_FFFF) ^ SYNC_WORD).count_ones() <= distance;
+        let distance = (self.shift_reg ^ SYNC_WORD).count_ones();
+        let tolerance = self.crc.sync_distance();
+        let normal = distance <= tolerance;
+        let inverted = distance >= SYNC_WORD_BITS - tolerance;
         if normal || inverted {
             self.candidates.push(Candidate::collecting(
                 inverted,

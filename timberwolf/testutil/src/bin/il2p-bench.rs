@@ -8,6 +8,12 @@ use twmodem::pipeline::{Pipeline, afsk_single_path};
 
 const CHUNK_SIZE: usize = 1024;
 
+const SYNC_WORD: u32 = 0xF15E48;
+
+const SYNC_WORD_BITS: u32 = 24;
+
+const SYNC_TOLERANCE: u32 = 1;
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
@@ -31,8 +37,9 @@ fn main() {
             for &sym in &demod.process(chunk)[0] {
                 total_bits += 1;
                 shift_reg = ((shift_reg << 1) | u32::from(sym)) & 0xFF_FFFF;
-                let normal = (shift_reg ^ 0xF15E48).count_ones() <= 1;
-                let inverted = ((!shift_reg & 0xFF_FFFF) ^ 0xF15E48).count_ones() <= 1;
+                let distance = (shift_reg ^ SYNC_WORD).count_ones();
+                let normal = distance <= SYNC_TOLERANCE;
+                let inverted = distance >= SYNC_WORD_BITS - SYNC_TOLERANCE;
                 if normal || inverted {
                     sync_matches += 1;
                     if sync_matches <= 2 {
