@@ -614,12 +614,19 @@ fn packetd_asks_with_srej_for_the_frame_it_missed_and_linbpq_sends_it_at_once() 
             "G8BPQ-1 I s2 r1",
             "G8BPQ-1 I s3 r1 p",
             "N7LEM SREJ r1 f",
-            "N7LEM RR r1 f",
+            "N7LEM SREJ r1 f",
             "G8BPQ-1 I s1 r1 p",
         ],
         "linbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("packetd.log"))
+    );
+    let from_linbpq: std::vec::Vec<&str> =
+        numbered.iter().filter_map(|frame| frame.strip_prefix("G8BPQ-1 ")).collect();
+    assert_eq!(
+        from_linbpq[..6],
+        ["I s0 r1", "I s2 r1", "I s3 r1 p", "I s1 r1 p", "I s1 r1 p", "I s4 r1 p"],
+        "{numbered:?}"
     );
     let lines: std::vec::Vec<&str> = stdout
         .split(['\r', '\n'])

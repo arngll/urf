@@ -4006,9 +4006,11 @@ XID exchange settled.  LinBPQ asks for it with SREJ, F clear, and
 acknowledges all five once packetd has sent that one again.  They also
 lose the second of four frames LinBPQ sends.  packetd asks for it with
 SREJ, F set, and LinBPQ sends it at once.  LinBPQ had set P in the last of
-the four, though, and packetd's answer to that poll, an RR at the frame
-still missing, then has LinBPQ send all three from there again
-(urf-73c.14).
+the four, and the first SREJ has gone out by the time packetd hears that
+poll, so the answer is a second SREJ for the same frame.  LinBPQ sends a
+copy for every SREJ it hears with F set, so the missing frame goes twice
+and the two after it do not go again.  An RR in answer to the poll had
+LinBPQ send all three from the missing frame once more (urf-73c.14).
 
 What the JNOS2 tests found.  JNOS2 answers XID only on a link it already
 has, and places its own calls with SABM and no XID; to an XID from a
