@@ -481,7 +481,7 @@ fn a_call_that_loops_back_to_a_transit_node_is_refused() {
     );
     let (stdout, stderr) = three.call_from_a("2080000009", "10");
     assert!(
-        stderr.contains("call failed: cleared, cause 9 diagnostic 0"),
+        stderr.contains("call failed: cleared, cause 9 diagnostic 120"),
         "the caller was not refused as out of order:\nstdout: {stdout}\nstderr: {stderr}\n{}",
         three.logs()
     );
@@ -544,7 +544,7 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
 
     let (stdout, stderr) = three.call_from_a("2080000003", "10");
     assert!(
-        stderr.contains("call failed: cleared, cause 5 diagnostic 0"),
+        stderr.contains("call failed: cleared, cause 5 diagnostic 71"),
         "the caller was not refused as busy:\nstdout: {stdout}\nstderr: {stderr}\n{}",
         three.logs()
     );

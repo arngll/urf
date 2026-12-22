@@ -14,8 +14,7 @@ use urf::wire::rose::Workaround;
 use urf::wire::station::NeighborOptions;
 
 use super::{
-    Address, Cause, Dial, Lci, Packet, PacketBody, Picked, Setting, cleared_here, refused_here,
-    station,
+    Address, Cause, Dial, Lci, Packet, PacketBody, Picked, Setting, cleared_here, station,
 };
 use crate::neighbor::Linked as _;
 use crate::served::Thread as _;
@@ -155,6 +154,10 @@ fn far_end(prefix: &str, digits: u32, workarounds: Workarounds) -> protocol::ros
 
 fn lci(n: u16) -> Lci {
     Lci::try_from(n).expect("a channel")
+}
+
+fn refused_here(lci: Lci, cause: Cause, at: &Failed) -> Packet {
+    cleared_here(lci, cause, 0, at)
 }
 
 /// This node's callsign.
@@ -590,7 +593,7 @@ fn a_channel_a_call_was_refused_on_is_not_reused_until_confirmed() {
             },
         },
     );
-    assert_eq!(r.heard(), vec![refused_here(lci(1), Cause::InvalidFacility, &here())]);
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::InvalidFacility, 76, &here())]);
 
     let first = call_request(lci(7), "2080123456", "N7LEM");
     l.sends(&mut rose, &first);
@@ -785,7 +788,7 @@ fn a_call_back_on_its_own_paired_channel_is_refused_and_the_pairing_kept() {
     assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
 
     r.sends(&mut rose, &switched(&call, lci(1)));
-    assert_eq!(r.heard(), vec![refused_here(lci(1), Cause::NotObtainable, &here())]);
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::NotObtainable, 120, &here())]);
     assert_eq!(l.heard(), vec![], "not switched again");
 
     let data = Packet {
@@ -804,7 +807,7 @@ fn a_call_back_on_its_own_paired_channel_is_refused_and_the_pairing_kept() {
     r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
     assert_eq!(
         l.heard(),
-        vec![refused_here(lci(7), Cause::NotObtainable, &here())],
+        vec![cleared_here(lci(7), Cause::NotObtainable, 120, &here())],
         "the caller is cleared, not sent a confirmation it never asked for"
     );
     assert_eq!(r.heard(), vec![]);
@@ -822,7 +825,7 @@ fn a_looped_call_confirmed_goes_to_the_next_alternative() {
     assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
 
     r.sends(&mut rose, &switched(&call, lci(1)));
-    assert_eq!(r.heard(), vec![refused_here(lci(1), Cause::NotObtainable, &here())]);
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::NotObtainable, 120, &here())]);
     r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
     assert_eq!(m.heard(), vec![switched(&call, lci(1))]);
     assert_eq!(l.heard(), vec![]);
@@ -838,9 +841,9 @@ fn a_call_repeated_by_the_caller_on_its_paired_channel_clears_the_called_side() 
     let _ = l.heard();
 
     l.sends(&mut rose, &call);
-    assert_eq!(l.heard(), vec![refused_here(lci(7), Cause::NotObtainable, &here())]);
+    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::NotObtainable, 120, &here())]);
     l.sends(&mut rose, &on(lci(7), PacketBody::ClearConfirmation));
-    assert_eq!(r.heard(), vec![refused_here(lci(1), Cause::NotObtainable, &here())]);
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::NotObtainable, 120, &here())]);
     assert_eq!(l.heard(), vec![]);
 }
 
@@ -1042,7 +1045,7 @@ fn a_neighbors_restart_clears_its_switched_calls_and_frees_its_channels() {
             },
         },
     );
-    assert_eq!(r.heard(), vec![refused_here(lci(2), Cause::InvalidFacility, &here())]);
+    assert_eq!(r.heard(), vec![cleared_here(lci(2), Cause::InvalidFacility, 76, &here())]);
 
     r.sends(&mut rose, &restart_request());
     assert_eq!(r.heard(), vec![restart_confirmation()]);
@@ -3718,4 +3721,125 @@ proptest! {
         prop_assert_eq!(to.heard_octets(), vec![on_channel(leaves_on)]);
         prop_assert_eq!(from.heard_octets(), Vec::<Vec<u8>>::new());
     }
+}
+
+fn refused_at_this_node(channel: u8, cause: u8, diagnostic: u8) -> Vec<u8> {
+    let octets = [
+        0x10, channel, 0x13, cause, diagnostic, 0x00, 0x13, 0x00, 0x00, 0xED, 0x07, 0x9C, 0x94,
+        0x6E, 0xA0, 0x40, 0x40, 0x66, 0xEE, 0x06, 0x0A, 0x20, 0x43, 0x65, 0x10, 0x01,
+    ];
+    octets.to_vec()
+}
+
+fn unlinked() -> super::Via<crate::port::Num> {
+    super::Via { id: id("N0X"), port: crate::port::num(1) }
+}
+
+fn switching_through(
+    neighbors: &[super::Via<crate::port::Num>],
+) -> (super::Rose, Neighbor, Neighbor) {
+    let (mut rose, l, r) = switching();
+    rose.routes = protocol::rose::route::Routes::default();
+    for neighbor in neighbors {
+        rose.routes.add(address(THERE), all_digits(), *neighbor);
+    }
+    (rose, l, r)
+}
+
+fn switching_one_call_at_a_time() -> (super::Rose, Neighbor, Neighbor) {
+    let (mut rose, _switch) = rose_at(HERE);
+    rose.max_calls = protocol::rose::neighbor::MaxCalls::try_from(1).expect("a limit");
+    let l = Neighbor::linked(&mut rose, "N0L");
+    let r = Neighbor::linked(&mut rose, "N0R");
+    rose.routes.add(address(THERE), all_digits(), r.via);
+    (rose, l, r)
+}
+
+#[test]
+fn a_switched_call_no_route_reaches_is_cleared_not_obtainable() {
+    let (mut rose, l, _r) = switching_through(&[]);
+    l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
+    assert_eq!(l.heard_octets(), vec![refused_at_this_node(7, 0x0D, 0)]);
+}
+
+#[test]
+fn a_switched_call_whose_neighbors_have_their_links_down_is_cleared_out_of_order() {
+    let (mut rose, l, _r) = switching_through(&[unlinked()]);
+    l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
+    assert_eq!(l.heard_octets(), vec![refused_at_this_node(7, 0x09, 0)]);
+}
+
+#[test]
+fn a_switched_call_with_no_free_channel_toward_the_next_switch_is_cleared_with_diagnostic_71() {
+    let (mut rose, l, r) = switching_one_call_at_a_time();
+    switched_from_l_to_r(&mut rose, &l, &r);
+    l.sends(&mut rose, &call_request(lci(6), "2080123456", "KE7XO"));
+    assert_eq!(l.heard_octets(), vec![refused_at_this_node(6, 0x05, 71)]);
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_switched_call_come_back_on_another_channel_is_cleared_with_diagnostic_120() {
+    let (mut rose, l, r) = switching();
+    switched_from_l_to_r(&mut rose, &l, &r);
+    r.sends(&mut rose, &call_request(lci(9), "2080123456", "N7LEM"));
+    assert_eq!(r.heard_octets(), vec![refused_at_this_node(9, 0x0D, 120)]);
+    assert_eq!(l.heard_octets(), Vec::<Vec<u8>>::new());
+}
+
+fn a_call_with_facilities_is_cleared_as_invalid(dest: &str, facilities: &'static [u8]) {
+    let (mut rose, l, r) = switching();
+    let facilities = bytes::Bytes::from_static(facilities);
+    let call =
+        PacketBody::CallRequest { dest: address(dest), src: address("2080123456"), facilities };
+    l.sends(&mut rose, &on(lci(7), call));
+    assert_eq!(l.heard_octets(), vec![refused_at_this_node(7, 0x03, 76)]);
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_switched_call_whose_facilities_do_not_decode_is_cleared_with_diagnostic_76() {
+    a_call_with_facilities_is_cleared_as_invalid(THERE, &[0x05, 0x00, 0x0F, 0xC9, 0x10, 0x1E]);
+}
+
+#[test]
+fn a_switched_call_without_its_address_facilities_is_cleared_with_diagnostic_76() {
+    a_call_with_facilities_is_cleared_as_invalid(THERE, &[0x05, 0x00, 0x00, 0x7F, 0xC0, 0x02]);
+}
+
+#[test]
+fn a_call_for_this_node_without_its_address_facilities_is_cleared_with_diagnostic_76() {
+    a_call_with_facilities_is_cleared_as_invalid(HERE, &[0x05, 0x00, 0x00, 0x7F, 0xC0, 0x02]);
+}
+
+#[test]
+fn a_call_for_this_node_nobody_listens_for_is_cleared_with_diagnostic_120() {
+    let (mut rose, _l, r) = switching();
+    r.sends(&mut rose, &call_for(THERE, HERE, "NJ7P-3"));
+    assert_eq!(r.heard_octets(), vec![refused_at_this_node(1, 0x05, 120)]);
+}
+
+fn placing_ends(rose: &mut super::Rose, why: crate::session::Closed) {
+    let (mut reader, _writer) = place_call(rose);
+    assert_eq!(told(&mut reader), vec![crate::session::Received::Closed(why)]);
+}
+
+#[test]
+fn a_call_placed_here_that_no_route_reaches_tells_its_session_there_is_no_route() {
+    let (mut rose, _l, _r) = switching_through(&[]);
+    placing_ends(&mut rose, crate::session::Closed::NoRoute);
+}
+
+#[test]
+fn a_call_placed_here_whose_neighbors_have_their_links_down_tells_its_session_of_a_link_failure() {
+    let (mut rose, _l, _r) = switching_through(&[unlinked()]);
+    placing_ends(&mut rose, crate::session::Closed::LinkFailure);
+}
+
+#[test]
+fn a_call_placed_here_with_no_free_channel_toward_the_next_switch_tells_its_session_it_is_busy() {
+    let (mut rose, l, r) = switching_one_call_at_a_time();
+    switched_from_l_to_r(&mut rose, &l, &r);
+    placing_ends(&mut rose, crate::session::Closed::Busy);
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
 }
