@@ -26,6 +26,7 @@ pub(crate) mod header;
 use bytes::Bytes;
 use header::HeaderInfo;
 
+use crate::bits::msb_first;
 use crate::fcs::X25;
 use crate::rs::RsCodec;
 
@@ -59,6 +60,16 @@ pub(crate) const MAX_PAYLOAD_BYTES: usize = 1023;
 
 /// Maximum data bytes per payload RS block.
 const MAX_BLOCK_DATA: usize = 239;
+
+const TRANSMIT_INITIAL_CONDITIONS: u16 = 0b000001111;
+
+const RECEIVE_INITIAL_CONDITIONS: u16 = 0b111110000;
+
+const FIRST_CELL: u16 = 0b100000000;
+
+const SIXTH_CELL: u16 = 0b000001000;
+
+const TRANSMIT_BIT_DELAY: usize = 5;
 
 /// Errors from IL2P decoding.
 #[derive(Debug, Clone, thiserror::Error)]
@@ -104,13 +115,41 @@ pub struct Il2pFrame {
 /// IL2P transmit scrambler.
 pub(crate) fn scramble_block(input: &[u8], output: &mut [u8]) {
     assert_eq!(input.len(), output.len());
-    todo!()
+    let mut lfsr = TRANSMIT_INITIAL_CONDITIONS;
+    let flush = [false; TRANSMIT_BIT_DELAY];
+    let scrambled = msb_first(input)
+        .chain(flush)
+        .map(|bit| scramble_bit(&mut lfsr, bit))
+        .skip(TRANSMIT_BIT_DELAY);
+    pack_msb_first(scrambled, output);
 }
 
 /// IL2P receive descrambler, the inverse of the transmit scrambler.
 pub(crate) fn descramble_block(input: &[u8], output: &mut [u8]) {
     assert_eq!(input.len(), output.len());
-    todo!()
+    let mut lfsr = RECEIVE_INITIAL_CONDITIONS;
+    let descrambled = msb_first(input).map(|bit| descramble_bit(&mut lfsr, bit));
+    pack_msb_first(descrambled, output);
+}
+
+fn scramble_bit(lfsr: &mut u16, data_in: bool) -> bool {
+    let last_cell = *lfsr & 1;
+    let shifted = *lfsr >> 1;
+    *lfsr = shifted ^ (u16::from(data_in) * FIRST_CELL) ^ (last_cell * (FIRST_CELL | SIXTH_CELL));
+    *lfsr & SIXTH_CELL != 0
+}
+
+fn descramble_bit(lfsr: &mut u16, data_in: bool) -> bool {
+    let last_cell = *lfsr & 1 == 1;
+    let shifted = *lfsr >> 1;
+    *lfsr = shifted ^ (u16::from(data_in) * (FIRST_CELL | SIXTH_CELL));
+    last_cell ^ data_in
+}
+
+fn pack_msb_first(mut bits: impl Iterator<Item = bool>, output: &mut [u8]) {
+    for octet in output {
+        *octet = bits.by_ref().take(8).fold(0, |octet, bit| octet << 1 | u8::from(bit));
+    }
 }
 
 /// How a payload's bytes are divided among RS blocks.

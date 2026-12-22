@@ -13,13 +13,17 @@ implicit leading zero bytes. A correction that changes those implicit
 bytes is invalid, and the RS decoder never makes one. Payload blocks use
 the same order with 16 parity bytes.
 
-The scrambler and descrambler are a bit-level pair, `scramble_bit` and
-`descramble_bit`, which take the same x^9 + x^4 + 1 steps as Direwolf's.
-`scramble_block` and `descramble_block` run them over a block. The
-scrambler starts from the register 0x00F and the descrambler from 0x1F0.
-If any bits, followed by five zero bits, are scrambled, and the first
-five scrambled bits are dropped, the rest descramble to the original
-bits.
+The scrambler and descrambler are the transmit and receive LFSRs that
+page 4 of the specification draws for x^9 + x^4 + 1. `scramble_bit` and
+`descramble_bit` clock a nine-bit register once, and `scramble_block` and
+`descramble_block` run them over a block, each octet's most significant
+bit first. The leftmost cell of each drawing is the register's high bit,
+so the scrambler starts from 0x00F and the descrambler from 0x1F0. A bit
+leaves the scrambler five clocks after it enters. `scramble_block`
+therefore drops the first five bits out and clocks in five zero bits
+after the block to bring out its last five. If any bits, followed by
+five zero bits, are scrambled, and the first five scrambled bits are
+dropped, the rest descramble to the original bits.
 
 The decoder hunts for the sync word on every bit, also while it collects
 a packet. Each sync word starts a candidate packet of its own. An error
