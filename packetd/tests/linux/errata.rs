@@ -13,7 +13,9 @@ use urf_protocol::seq::{Mod8, Seq};
 
 use crate::frames::{described, every, information, reassembled, rose};
 use crate::peer::Peer;
-use crate::rose::{ADDRESS, GUEST_ADDRESS, LINUX, NEIGHBOR, rose_call, routed, routed_from};
+use crate::rose::{
+    ADDRESS, GUEST_ADDRESS, LINUX, NEIGHBOR, rose_call, routed, routed_from, routed_with,
+};
 use crate::station::{CALL, Linux, PORT, Station, axudp};
 use crate::support::{
     ChildGuard, Ether, Listening, LogDir, Packetd, Taken, bins, listening, log_dir, rose_listen,
@@ -119,7 +121,10 @@ fn packetd_calls_and_guest_writes(linux: &Linux, length: &str) -> (String, Strin
 }
 
 fn packetd_sends(options: &[&str]) -> (Linux, String, String) {
-    let linux = routed(options);
+    packetd_sends_on(routed(options))
+}
+
+fn packetd_sends_on(linux: Linux) -> (Linux, String, String) {
     let listener = linux.guest.spawn(
         "listener",
         "sock",
@@ -420,7 +425,18 @@ fn r3_r4_without_message_per_packet_packetd_splits_263_octets_and_linux_reads_25
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r3_r4_with_message_per_packet_packetd_sends_263_octets_as_one_packet_that_linux_reads_whole() {
-    let (mut linux, packetd, guest) = packetd_sends(&LINUX);
+    linux_reads_263_octets_whole(packetd_sends(&LINUX));
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r3_r4_with_message_per_packet_on_the_route_alone_linux_reads_263_octets_whole() {
+    let link = ["long-info-fields", "segment-unnegotiated"];
+    let linux = routed_with(Guest::reset(), &link, &["message-per-packet"]);
+    linux_reads_263_octets_whole(packetd_sends_on(linux));
+}
+
+fn linux_reads_263_octets_whole((mut linux, packetd, guest): (Linux, String, String)) {
     let frames = linux.frames();
     let seen = Seen {
         guest,
