@@ -251,7 +251,7 @@ port "vhf" {
     assert_eq!(file.identity.neighbors, [Neighbor { options, ..neighbor("K2ABC-7", None) }]);
 }
 
-fn far_ends_given(stanzas: &str) -> Result<rose::FarEnds, String> {
+fn prefixes_given(stanzas: &str) -> Result<rose::FarEnds, String> {
     let text =
         format!("rose {{\n    ax25 \"KZ2X-7\"\n    address \"3100123456\"\n    {stanzas}\n}}\n");
     let file = File::parse(&text).map_err(|refused| refused.to_string())?;
@@ -259,24 +259,24 @@ fn far_ends_given(stanzas: &str) -> Result<rose::FarEnds, String> {
 }
 
 #[test]
-fn a_far_end_stanza_gives_the_rose_node_the_options_of_an_address_prefix() {
+fn a_prefix_block_gives_the_rose_node_the_options_of_an_address_prefix() {
     let text = r#"
 rose {
     ax25 "KZ2X-7"
     address "3100123456"
     route "2080" via="K2ABC-7" port="vhf"
-    far-end "2080" {
+    prefix "2080" {
         options {
             message-per-packet
             nointerrupts
         }
     }
-    far-end "310099" mask=4 {
+    prefix "310099" mask=4 {
         options {
             long-data-packets
         }
     }
-    far-end "0" mask=0 {
+    prefix "0" mask=0 {
         options {
             resend-after-reset
         }
@@ -303,10 +303,10 @@ rose {
 }
 
 #[test]
-fn every_call_option_is_read_on_a_far_end_by_its_name() {
+fn every_call_option_is_read_in_a_prefix_block_by_its_name() {
     let every = "long-data-packets; message-per-packet; nointerrupts; resend-after-reset";
     assert_eq!(
-        far_ends_given(&format!("far-end \"2080\" {{ options {{ {every}; }}; }}")),
+        prefixes_given(&format!("prefix \"2080\" {{ options {{ {every}; }}; }}")),
         Ok(rose::FarEnds::from([(
             x121("2080000000").prefix(4),
             rose::Workaround::iter().collect()
@@ -315,61 +315,69 @@ fn every_call_option_is_read_on_a_far_end_by_its_name() {
 }
 
 #[test]
-fn an_option_a_far_end_cannot_have_is_refused_saying_why() {
+fn an_option_a_prefix_cannot_have_is_refused_saying_why() {
     let refused = |option| {
-        far_ends_given(&format!("far-end \"2080\" {{ options {{ {option}; }}; }}")).unwrap_err()
+        prefixes_given(&format!("prefix \"2080\" {{ options {{ {option}; }}; }}")).unwrap_err()
     };
     assert_eq!(
         refused("long-info-fields"),
-        "invalid value for rose far-end 2080 options: 'long-info-fields' \
-         (a neighbor's option, not a far end's)"
+        "invalid value for rose prefix 2080 options: 'long-info-fields' \
+         (a neighbor's option, not a prefix's)"
     );
     assert_eq!(
         refused("segment-unnegotiated"),
-        "invalid value for rose far-end 2080 options: 'segment-unnegotiated' \
-         (a neighbor's option, not a far end's)"
+        "invalid value for rose prefix 2080 options: 'segment-unnegotiated' \
+         (a neighbor's option, not a prefix's)"
     );
     assert_eq!(
         refused("keep-link-up"),
-        "invalid value for rose far-end 2080 options: 'keep-link-up' (no such option)"
+        "invalid value for rose prefix 2080 options: 'keep-link-up' (no such option)"
     );
 }
 
 #[test]
-fn a_far_end_without_options_is_refused() {
-    let missing = "missing required parameter: rose far-end 2080 options";
-    assert_eq!(far_ends_given("far-end \"2080\"").unwrap_err(), missing);
-    assert_eq!(far_ends_given("far-end \"2080\" { options { }; }").unwrap_err(), missing);
+fn a_far_end_block_is_an_unknown_key() {
+    assert_eq!(
+        prefixes_given("far-end \"2080\" { options { nointerrupts; }; }").unwrap_err(),
+        "configuration does not match the schema:\n  line 4: unknown key \"far-end\" in rose"
+    );
 }
 
 #[test]
-fn a_far_ends_prefix_is_1_to_10_digits_given_once_and_its_mask_0_to_10() {
+fn a_prefix_block_without_options_is_refused() {
+    let missing = "missing required parameter: rose prefix 2080 options";
+    assert_eq!(prefixes_given("prefix \"2080\"").unwrap_err(), missing);
+    assert_eq!(prefixes_given("prefix \"2080\" { options { }; }").unwrap_err(), missing);
+}
+
+#[test]
+fn a_prefix_block_is_of_1_to_10_digits_given_once_and_its_mask_0_to_10() {
     let options = "{ options { nointerrupts; }; }";
     assert_eq!(
-        far_ends_given(&format!("far-end \"20x0\" {options}")).unwrap_err(),
-        "invalid value for rose far-end: '20x0' (a prefix is 1 to 10 digits)"
+        prefixes_given(&format!("prefix \"20x0\" {options}")).unwrap_err(),
+        "invalid value for rose prefix: '20x0' (a prefix is 1 to 10 digits)"
     );
     assert_eq!(
-        far_ends_given(&format!("far-end \"2080\" mask=11 {options}")).unwrap_err(),
-        "invalid value for rose far-end: '11' (a mask is 0 to 10 digits)"
+        prefixes_given(&format!("prefix \"2080\" mask=11 {options}")).unwrap_err(),
+        "invalid value for rose prefix: '11' (a mask is 0 to 10 digits)"
     );
     assert_eq!(
-        far_ends_given(&format!(
-            "far-end \"2080\" {options}\n    far-end \"208099\" mask=4 {options}"
+        prefixes_given(&format!(
+            "prefix \"2080\" {options}\n    prefix \"208099\" mask=4 {options}"
         ))
         .unwrap_err(),
-        "invalid value for rose far-end: '208099' (a prefix is given once)"
+        "invalid value for rose prefix: '208099' (a prefix is given once)"
     );
 }
 
 #[test]
 fn options_on_a_rose_route_are_refused_saying_where_they_go() {
     let refused = |options| {
-        far_ends_given(&format!("route \"2080\" via=\"K2ABC-7\" port=\"vhf\" {{ {options}; }}"))
+        prefixes_given(&format!("route \"2080\" via=\"K2ABC-7\" port=\"vhf\" {{ {options}; }}"))
             .unwrap_err()
     };
     let expected = "invalid value for rose route: 'options' \
-                    (a call's options are set by address, in a far-end block)";
+                    (a call's options are set by address, in a prefix block)";
     assert_eq!(refused("options { nointerrupts; }"), expected);
     assert_eq!(refused("options { }"), expected);
 }
@@ -385,7 +393,7 @@ async fn apply_sends_the_far_ends_with_the_rose_node() {
 rose {
     ax25 "KZ2X-7"
     address "3100123456"
-    far-end "2080" {
+    prefix "2080" {
         options {
             message-per-packet
         }

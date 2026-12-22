@@ -339,8 +339,8 @@ fn the_rose_nodes_far_ends_are_shown_one_to_a_line_as_the_file_gives_them() {
         plan::configured(&Configuration { identity: identity.clone(), generation: 7 }),
         "generation 7\n\
          rose node KZ2X-7 at 3100-123456\n\
-         far-end \"0\" mask=0 { options { resend-after-reset } }\n\
-         far-end \"2080\" { options { message-per-packet; nointerrupts } }\n"
+         prefix \"0\" mask=0 { options { resend-after-reset } }\n\
+         prefix \"2080\" { options { message-per-packet; nointerrupts } }\n"
     );
     assert_eq!(
         plan::describe(&urf::packet::identity::Identity {
@@ -349,8 +349,8 @@ fn the_rose_nodes_far_ends_are_shown_one_to_a_line_as_the_file_gives_them() {
             routes: vec![to_31()],
         }),
         "rose node KZ2X-7 at 3100-123456\n\
-         far-end \"0\" mask=0 { options { resend-after-reset } }\n\
-         far-end \"2080\" { options { message-per-packet; nointerrupts } }\n\
+         prefix \"0\" mask=0 { options { resend-after-reset } }\n\
+         prefix \"2080\" { options { message-per-packet; nointerrupts } }\n\
          rose route 3100 mask 4 via K2ABC-7 port vhf\n"
     );
 }
@@ -368,9 +368,9 @@ fn a_rose_route_takes_no_option() {
 }
 
 #[test]
-fn a_far_end_is_shown_in_a_form_the_file_takes() {
-    let shown = "far-end \"0\" mask=0 { options { resend-after-reset } }\n\
-                 far-end \"2080\" { options { message-per-packet; nointerrupts } }\n";
+fn a_prefix_block_is_shown_in_a_form_the_file_takes() {
+    let shown = "prefix \"0\" mask=0 { options { resend-after-reset } }\n\
+                 prefix \"2080\" { options { message-per-packet; nointerrupts } }\n";
     let file = format!("rose {{\nax25 \"KZ2X-7\"\naddress \"3100123456\"\n{shown}}}\n");
     assert_eq!(check(&file), format!("rose node KZ2X-7 at 3100-123456\n{shown}"));
 }

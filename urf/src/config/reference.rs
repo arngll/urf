@@ -61,9 +61,9 @@ mod tests {
             for span in line.split('`').skip(1).step_by(2) {
                 let path = span.split('.').all(|part| {
                     part.starts_with(|c: char| c.is_ascii_lowercase())
-                        && part.chars().all(|c| {
-                            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-'
-                        })
+                        && part
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
                 });
                 if path && roots.contains(span.split('.').next().unwrap_or("")) {
                     out.insert(span.to_string());

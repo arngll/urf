@@ -906,7 +906,7 @@ fn ttylink() -> BoxedStrategy<ttylink::TtyLink> {
 }
 
 #[test]
-fn a_rose_nodes_far_ends_are_written_by_prefix_with_their_options_in_one_order() {
+fn a_rose_nodes_far_ends_are_written_as_prefix_blocks_with_their_options_in_one_order() {
     let address = |digits| crate::types::rose::Address::parse(digits).unwrap();
     let rose = identity::Rose {
         node: rose::Node {
@@ -929,8 +929,8 @@ fn a_rose_nodes_far_ends_are_written_by_prefix_with_their_options_in_one_order()
     assert_eq!(
         super::document(vec![super::rose(&rose)]),
         "rose {\n    ax25 \"KZ2X\"\n    address \"3100123456\"\n    \
-         far-end \"0\" mask=0 {\n        options {\n            nointerrupts\n        }\n    }\n    \
-         far-end \"2080\" {\n        options {\n            \
+         prefix \"0\" mask=0 {\n        options {\n            nointerrupts\n        }\n    }\n    \
+         prefix \"2080\" {\n        options {\n            \
          message-per-packet\n            nointerrupts\n        }\n    }\n}\n"
     );
 }
