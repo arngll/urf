@@ -4,6 +4,7 @@
 
 use super::*;
 
+use protocol::ax25::state::RetriesRestart;
 use urf::types::arngll::testing::ham;
 use urf::types::station::testing::id;
 use urf::wire::link::{Framing, Modulation};
@@ -1252,6 +1253,41 @@ port "vhf" {
 "#;
     let cfg = Config::parse(input).unwrap();
     assert_eq!(cfg.node.max_links, 256);
+}
+
+fn with_node(keys: &str) -> String {
+    FULL_CONFIG.replace("node {\n}", &format!("node {{\n    {keys}\n}}"))
+}
+
+fn retries_restarts(config: &str) -> Vec<RetriesRestart> {
+    let cfg = Config::parse(config).unwrap();
+    cfg.ports.values().map(|port| port.ax25.link.retries_restart).collect()
+}
+
+#[test]
+fn a_links_retry_count_restarts_only_when_it_recovers_unless_the_node_says_otherwise() {
+    assert_eq!(retries_restarts(FULL_CONFIG), [RetriesRestart::WhenRecovered; 2]);
+    let off = with_node("n2-restarts-on-progress #false");
+    assert_eq!(retries_restarts(&off), [RetriesRestart::WhenRecovered; 2]);
+}
+
+#[test]
+fn a_node_whose_retry_counts_restart_on_progress_has_them_do_so_on_every_port() {
+    let on = with_node("n2-restarts-on-progress #true");
+    assert_eq!(retries_restarts(&on), [RetriesRestart::OnProgress; 2]);
+}
+
+#[test]
+fn what_restarts_the_retry_count_is_true_or_false_and_not_a_ports_to_say() {
+    assert_eq!(
+        refusal(&with_node("n2-restarts-on-progress 1")),
+        "node n2-restarts-on-progress = \"1\": expected #true or #false"
+    );
+    assert_eq!(
+        refusal(&config_with_ax25("n2-restarts-on-progress #true")),
+        "configuration does not match the schema:\n  \
+         line 17: unknown key \"n2-restarts-on-progress\" in port"
+    );
 }
 
 // --- Peer overrides ---

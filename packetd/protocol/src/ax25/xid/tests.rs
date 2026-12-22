@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use crate::ax25::state::RetriesRestart;
 
 fn v22_negotiated() -> NegotiatedParams {
     NegotiatedParams {
@@ -10,6 +11,7 @@ fn v22_negotiated() -> NegotiatedParams {
         resp_delay: Duration::from_millis(500),
         idle_timeout: Some(Duration::from_secs(180)),
         max_retries: 10,
+        retries_restart: RetriesRestart::WhenRecovered,
         xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
         reject_mode: RejectMode::Rej,
         compression: Compression::Off,
@@ -338,6 +340,7 @@ fn negotiating_with_jnos2_keeps_our_i_field() {
             resp_delay: Duration::from_millis(500),
             idle_timeout: Some(Duration::from_secs(180)),
             max_retries: 10,
+            retries_restart: RetriesRestart::WhenRecovered,
             xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             reject_mode: RejectMode::Rej,
             compression: Compression::Off,

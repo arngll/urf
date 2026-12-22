@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: ISC
+
+use std::num::NonZeroU32;
+
+use bytes::Bytes;
+use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
+
+use super::super::frame::{Frame, Unnumbered};
+use super::super::state::{
+    Disconnected, ErrorCode, Indication, LinkContext, NegotiatedParams, RetriesRestart,
+};
+use super::{Event, Link};
+use crate::tests::fixtures::{local, remote, remote_to_local};
+
+const N2: u8 = 2;
+
+fn counting(retries_restart: RetriesRestart) -> LinkContext {
+    let params =
+        NegotiatedParams { max_retries: N2, retries_restart, ..NegotiatedParams::v2_0_defaults() };
+    LinkContext::new(local(), remote(), params, NonZeroU32::new(1200).unwrap())
+}
+
+fn hears(link: Link, ctx: &mut LinkContext, frame: Frame) -> Link {
+    link.handle(ctx, Event::FrameReceived(frame)).0
+}
+
+fn sends_another(link: Link, ctx: &mut LinkContext) -> Link {
+    let (link, effects) =
+        link.handle(ctx, Event::DataRequest(Pid::NoLayer3, Bytes::from_static(b"line")));
+    assert_eq!(effects.transmit.len(), 1);
+    link
+}
+
+fn rr(acknowledges: u8, f: Final) -> Frame {
+    remote_to_local::s_response(SupervisoryKind::Rr, acknowledges, f)
+}
+
+fn asked_with_one_out(ctx: &mut LinkContext) -> Link {
+    let sabm = remote_to_local::u_command(Unnumbered::Sabm, Poll::Poll);
+    let link = hears(Link::Disconnected(Disconnected), ctx, sabm);
+    let link = sends_another(link, ctx);
+    expires(link, ctx)
+}
+
+fn expires(link: Link, ctx: &mut LinkContext) -> Link {
+    let (link, effects) = link.handle(ctx, Event::T1Expired);
+    assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+    assert_eq!(effects.transmit.len(), 1);
+    link
+}
+
+fn gives_up(link: Link, ctx: &mut LinkContext) {
+    let (link, effects) = link.handle(ctx, Event::T1Expired);
+    assert!(matches!(link, Link::Disconnected(_)), "{link}");
+    assert_eq!(effects.indications, [Indication::Error { code: ErrorCode::I }]);
+}
+
+fn a_new_frame_crosses_the_answer(link: Link, ctx: &mut LinkContext, acknowledges: u8) -> Link {
+    let link = sends_another(link, ctx);
+    let link = hears(link, ctx, rr(acknowledges, Final::Final));
+    assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+    link
+}
+
+#[test]
+fn a_sender_whose_new_frames_cross_every_answer_gives_up_at_n2_unless_told_otherwise() {
+    let mut ctx = counting(RetriesRestart::WhenRecovered);
+    let link = asked_with_one_out(&mut ctx);
+    let link = a_new_frame_crosses_the_answer(link, &mut ctx, 1);
+    let link = expires(link, &mut ctx);
+    let link = a_new_frame_crosses_the_answer(link, &mut ctx, 2);
+    assert_eq!(link.tries(), 2);
+    gives_up(link, &mut ctx);
+}
+
+#[test]
+fn a_sender_whose_new_frames_cross_every_answer_goes_on_past_n2_where_progress_restarts_the_count()
+{
+    let mut ctx = counting(RetriesRestart::OnProgress);
+    let mut link = asked_with_one_out(&mut ctx);
+    for acknowledges in 1..=6 {
+        assert_eq!(link.tries(), 1);
+        link = a_new_frame_crosses_the_answer(link, &mut ctx, acknowledges);
+        assert_eq!(link.tries(), 0);
+        link = expires(link, &mut ctx);
+    }
+    let link = hears(link, &mut ctx, rr(7, Final::Final));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert_eq!(link.outstanding(), 0);
+}
+
+#[test]
+fn an_answer_that_acknowledges_nothing_new_leaves_the_count_where_progress_restarts_it() {
+    let mut ctx = counting(RetriesRestart::OnProgress);
+    let link = asked_with_one_out(&mut ctx);
+    let link = a_new_frame_crosses_the_answer(link, &mut ctx, 1);
+    let link = expires(link, &mut ctx);
+    let link = hears(link, &mut ctx, rr(1, Final::Final));
+    assert_eq!(link.tries(), 1);
+    let link = expires(link, &mut ctx);
+    let link = hears(link, &mut ctx, rr(1, Final::Final));
+    assert_eq!(link.tries(), 2);
+    gives_up(link, &mut ctx);
+}
+
+#[test]
+fn a_frame_that_is_no_answer_restarts_the_count_too_where_it_acknowledges_something_new() {
+    let nr = Seq::new(1, Modulus::Mod8).unwrap();
+    let i = Frame::command_i(
+        local(),
+        remote(),
+        Seq::zero(Modulus::Mod8),
+        nr,
+        Poll::NoPoll,
+        Pid::NoLayer3,
+        Bytes::from_static(b"theirs"),
+    );
+    for frame in [rr(1, Final::NotFinal), i] {
+        for (retries_restart, tries) in
+            [(RetriesRestart::WhenRecovered, 2), (RetriesRestart::OnProgress, 0)]
+        {
+            let mut ctx = counting(retries_restart);
+            let link = asked_with_one_out(&mut ctx);
+            let link = sends_another(link, &mut ctx);
+            let link = expires(link, &mut ctx);
+            let link = hears(link, &mut ctx, frame.clone());
+            assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+            assert_eq!(link.tries(), tries, "{retries_restart:?} {frame:?}");
+        }
+    }
+}

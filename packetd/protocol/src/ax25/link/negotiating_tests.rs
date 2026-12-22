@@ -8,7 +8,7 @@ use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind, Unnumb
 use super::super::frame::{Frame, Unnumbered};
 use super::super::state::{
     Compression, Dama, Effects, ErrorCode, Indication, LinkContext, NegotiatedParams, RejectMode,
-    RoundTrip, TimerId, Timers, Version, WindowSize,
+    RetriesRestart, RoundTrip, TimerId, Timers, Version, WindowSize,
 };
 use super::opening_tests::{answered, calls, commands, station, unanswered};
 use super::{Disconnected, Event, Link};
@@ -99,6 +99,7 @@ fn settled_with_a_window_of(window: u8) -> NegotiatedParams {
         resp_delay: Duration::from_millis(500),
         idle_timeout: Some(T3),
         max_retries: 10,
+        retries_restart: RetriesRestart::WhenRecovered,
         xid_max_retries: 1,
         reject_mode: RejectMode::SrejMultiframe,
         compression: Compression::Off,

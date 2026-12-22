@@ -1066,6 +1066,8 @@ mod negotiating_tests;
 #[cfg(test)]
 mod opening_tests;
 #[cfg(test)]
+mod retry_tests;
+#[cfg(test)]
 mod settling_tests;
 #[cfg(test)]
 mod srej_tests;

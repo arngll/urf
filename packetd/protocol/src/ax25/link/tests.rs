@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::super::state::{
     Compression, Configured, Effects, Indication, Mod8Window, NegotiatedParams, RejectMode,
-    RoundTrip, TimerId, Timers, Version, WindowEffects, WindowSize,
+    RetriesRestart, RoundTrip, TimerId, Timers, Version, WindowEffects, WindowSize,
 };
 use super::*;
 use crate::tests::fixtures::{link_context, local, remote, remote_to_local};
@@ -4159,6 +4159,7 @@ fn configured_at(modulus: Modulus) -> NegotiatedParams {
         resp_delay: Duration::from_millis(500),
         idle_timeout: Some(Duration::from_secs(180)),
         max_retries: 10,
+        retries_restart: RetriesRestart::WhenRecovered,
         xid_max_retries: 1,
         reject_mode: RejectMode::Rej,
         compression: Compression::Off,

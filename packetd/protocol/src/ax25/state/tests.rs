@@ -252,6 +252,7 @@ fn configured_parameters_start_a_link_at_modulo_8_with_rej_and_no_compression() 
         t2: Duration::from_millis(250),
         t3: Duration::from_secs(60),
         n2: NonZeroU8::new(3).unwrap(),
+        retries_restart: RetriesRestart::OnProgress,
         xid_retries: 2,
         compression: false,
     };
@@ -264,6 +265,7 @@ fn configured_parameters_start_a_link_at_modulo_8_with_rej_and_no_compression() 
             resp_delay: Duration::from_millis(250),
             idle_timeout: Some(Duration::from_secs(60)),
             max_retries: 3,
+            retries_restart: RetriesRestart::OnProgress,
             xid_max_retries: 2,
             reject_mode: RejectMode::Rej,
             compression: Compression::Off,
@@ -3641,6 +3643,18 @@ fn a_settled_negotiation_keeps_our_own_t2_t3_and_xid_retries() {
     assert_eq!(ctx.params.xid_max_retries, 3);
 }
 
+#[test]
+fn a_negotiation_settled_or_not_keeps_what_starts_our_own_retry_count_again() {
+    let configured =
+        Configured { retries_restart: RetriesRestart::OnProgress, ..Default::default() };
+    let mut ctx = ctx_with(NegotiatedParams::from(configured));
+    let answer = xid_response_saying(&NegotiatedParams::v2_0_defaults());
+    let _ = XidSent { retry_count: 0, order: Order::Figure }.on_xid_response(&mut ctx, &answer);
+    assert_eq!(ctx.params.retries_restart, RetriesRestart::OnProgress);
+    ctx.settle_proposal(None, Modulus::Mod128);
+    assert_eq!(ctx.params.retries_restart, RetriesRestart::OnProgress);
+}
+
 /// A peer's XID command on a modulo-128 link that asks for modulo 8
 /// does not reopen the modulus: the link takes the defaults at 128,
 /// whose window is 32.
@@ -3669,6 +3683,7 @@ fn an_xid_command_asking_for_another_modulus_gets_the_defaults_at_the_links_own(
             resp_delay: Duration::from_millis(500),
             idle_timeout: Some(Duration::from_secs(180)),
             max_retries: 10,
+            retries_restart: RetriesRestart::WhenRecovered,
             xid_max_retries: 1,
             reject_mode: RejectMode::Rej,
             compression: Compression::Off,
@@ -3871,6 +3886,7 @@ fn what_a_link_asks_for_replaces_what_its_port_is_configured_with() {
             resp_delay: Duration::from_secs(1),
             idle_timeout: None,
             max_retries: 5,
+            retries_restart: RetriesRestart::WhenRecovered,
             xid_max_retries: 1,
             reject_mode: RejectMode::Rej,
             compression: Compression::Offered,
