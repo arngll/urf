@@ -754,17 +754,23 @@ fn x121() -> impl Strategy<Value = crate::types::rose::Address> {
 }
 
 fn rose_route() -> impl Strategy<Value = rose::RouteEntry> {
-    ("[0-9]{1,10}", 0u32..=10, station::testing::any_id(), port_name(), some_of()).prop_map(
-        |(prefix, digits, neighbor, port, options)| {
+    ("[0-9]{1,10}", 0u32..=10, station::testing::any_id(), port_name()).prop_map(
+        |(prefix, digits, neighbor, port)| {
             let route = rose::Route {
                 prefix: crate::types::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
                 digits: Bounded::new(digits).unwrap(),
                 neighbor,
                 port,
             };
-            rose::RouteEntry { route, options }
+            route.into()
         },
     )
+}
+
+fn far_ends() -> impl Strategy<Value = rose::FarEnds> {
+    let prefix = (x121(), 0u32..=10).prop_map(|(address, digits)| address.prefix(digits));
+    let options = some_of().prop_filter("an option", |options| !options.is_empty());
+    proptest::collection::btree_map(prefix, options, 0..3)
 }
 
 fn some_of<T: IntoEnumIterator + Clone + Ord + std::fmt::Debug + 'static>()
@@ -772,6 +778,12 @@ fn some_of<T: IntoEnumIterator + Clone + Ord + std::fmt::Debug + 'static>()
     let every: Vec<T> = T::iter().collect();
     let most = every.len();
     proptest::collection::btree_set(proptest::sample::select(every), 0..=most)
+}
+
+fn rose_node() -> impl Strategy<Value = rose::Node> {
+    (station::testing::any_id(), x121(), vec(x121(), 0..3), far_ends()).prop_map(
+        |(ax25, address, coverage, far_ends)| rose::Node { ax25, address, coverage, far_ends },
+    )
 }
 
 fn identity() -> BoxedStrategy<Identity> {
@@ -784,11 +796,8 @@ fn identity() -> BoxedStrategy<Identity> {
         });
     let netrom = (station::testing::any_id(), option::of(alias()), vec(netrom_route, 0..3))
         .prop_map(|(id, alias, routes)| identity::Netrom { id, alias, routes });
-    let rose = (station::testing::any_id(), x121(), vec(x121(), 0..3), vec(rose_route(), 0..3))
-        .prop_map(|(ax25, address, coverage, routes)| identity::Rose {
-            node: rose::Node { ax25, address, coverage, far_ends: Default::default() },
-            routes,
-        });
+    let rose = (rose_node(), vec(rose_route(), 0..3))
+        .prop_map(|(node, routes)| identity::Rose { node, routes });
     let arngll =
         "[A-Z][A-Z0-9]{0,5}".prop_map(|text| crate::types::arngll::Address::parse(&text).unwrap());
     let mode = (
@@ -900,30 +909,31 @@ fn ttylink() -> BoxedStrategy<ttylink::TtyLink> {
 }
 
 #[test]
-fn a_rose_routes_options_are_written_in_one_order() {
+fn a_rose_nodes_far_ends_are_written_by_prefix_with_their_options_in_one_order() {
     let address = |digits| crate::types::rose::Address::parse(digits).unwrap();
-    let route = rose::Route {
-        prefix: address("2080000000"),
-        digits: Bounded::new(4).unwrap(),
-        neighbor: station::Id::parse("KZ2Y-8").unwrap(),
-        port: port::Name::parse("vhf").unwrap(),
-    };
-    let options =
-        BTreeSet::from([rose::Workaround::NoInterrupts, rose::Workaround::MessagePerPacket]);
-    let ax25 = station::Id::parse("KZ2X").unwrap();
     let rose = identity::Rose {
         node: rose::Node {
-            ax25,
+            ax25: station::Id::parse("KZ2X").unwrap(),
             address: address("3100123456"),
             coverage: vec![],
-            far_ends: Default::default(),
+            far_ends: rose::FarEnds::from([
+                (
+                    address("2080000000").prefix(4),
+                    BTreeSet::from([
+                        rose::Workaround::NoInterrupts,
+                        rose::Workaround::MessagePerPacket,
+                    ]),
+                ),
+                (address("0000000000").prefix(0), BTreeSet::from([rose::Workaround::NoInterrupts])),
+            ]),
         },
-        routes: vec![rose::RouteEntry { route, options }],
+        routes: vec![],
     };
     assert_eq!(
         super::document(vec![super::rose(&rose)]),
         "rose {\n    ax25 \"KZ2X\"\n    address \"3100123456\"\n    \
-         route \"208\" via=\"KZ2Y-8\" port=\"vhf\" mask=4 {\n        options {\n            \
+         far-end \"0\" mask=0 {\n        options {\n            nointerrupts\n        }\n    }\n    \
+         far-end \"2080\" {\n        options {\n            \
          message-per-packet\n            nointerrupts\n        }\n    }\n}\n"
     );
 }

@@ -367,3 +367,11 @@ fn a_rose_route_takes_no_option() {
         Err("unexpected argument found".into())
     );
 }
+
+#[test]
+fn a_far_end_is_shown_in_a_form_the_file_takes() {
+    let shown = "far-end \"0\" mask=0 { options { resend-after-reset } }\n\
+                 far-end \"2080\" { options { message-per-packet; nointerrupts } }\n";
+    let file = format!("rose {{\nax25 \"KZ2X-7\"\naddress \"3100123456\"\n{shown}}}\n");
+    assert_eq!(check(&file), format!("rose node KZ2X-7 at 3100-123456\n{shown}"));
+}

@@ -259,80 +259,159 @@ fn with_options(entry: rose::RouteEntry, options: &[rose::Workaround]) -> rose::
     rose::RouteEntry { options: options.iter().copied().collect(), ..entry }
 }
 
-fn rose_with_a_route_with(option: &str) -> String {
-    format!(
-        r#"
-rose {{
-    ax25 "KZ2X-7"
-    address "3100123456"
-    route "2080" via="K2ABC-7" port="vhf" {{
-        options {{
-            {option}
-        }}
-    }}
-}}
-"#
-    )
+fn far_ends_given(stanzas: &str) -> Result<rose::FarEnds, String> {
+    let text =
+        format!("rose {{\n    ax25 \"KZ2X-7\"\n    address \"3100123456\"\n    {stanzas}\n}}\n");
+    let file = File::parse(&text).map_err(|refused| refused.to_string())?;
+    Ok(file.identity.station.rose.unwrap().far_ends)
 }
 
 #[test]
-fn a_rose_routes_options_are_the_routes_and_not_its_neighbors() {
-    let file = File::parse(&rose_with_a_route_with("message-per-packet; nointerrupts")).unwrap();
-    let options = [rose::Workaround::MessagePerPacket, rose::Workaround::NoInterrupts];
-    assert_eq!(file.identity.routes, [with_options(route("2080000000", "K2ABC-7"), &options)]);
-    assert_eq!(file.identity.neighbors, [neighbor("K2ABC-7", None)]);
-}
-
-#[test]
-fn every_call_option_is_read_on_a_rose_route_by_its_name() {
-    let every = "long-data-packets; message-per-packet; nointerrupts; resend-after-reset";
-    let file = File::parse(&rose_with_a_route_with(every)).unwrap();
-    let options: Vec<_> = rose::Workaround::iter().collect();
-    assert_eq!(file.identity.routes, [with_options(route("2080000000", "K2ABC-7"), &options)]);
-}
-
-#[test]
-fn an_option_a_rose_route_cannot_have_is_refused_saying_why() {
-    let refused = |option| File::parse(&rose_with_a_route_with(option)).unwrap_err().to_string();
-    assert_eq!(
-        refused("long-info-fields"),
-        "invalid value for rose route options: 'long-info-fields' \
-         (a neighbor's option, not a route's)"
-    );
-    assert_eq!(
-        refused("segment-unnegotiated"),
-        "invalid value for rose route options: 'segment-unnegotiated' \
-         (a neighbor's option, not a route's)"
-    );
-    assert_eq!(
-        refused("keep-link-up"),
-        "invalid value for rose route options: 'keep-link-up' (no such option)"
-    );
-}
-
-#[test]
-fn a_rose_route_the_file_gives_twice_is_one_with_the_options_given_last() {
+fn a_far_end_stanza_gives_the_rose_node_the_options_of_an_address_prefix() {
     let text = r#"
 rose {
     ax25 "KZ2X-7"
     address "3100123456"
-    route "2080" via="K2ABC-7" port="vhf" {
+    route "2080" via="K2ABC-7" port="vhf"
+    far-end "2080" {
         options {
+            message-per-packet
             nointerrupts
         }
     }
-    route "2080" via="W2XYZ" port="vhf"
-    route "208099" mask=4 via="K2ABC-7" port="vhf" {
+    far-end "310099" mask=4 {
         options {
             long-data-packets
         }
     }
+    far-end "0" mask=0 {
+        options {
+            resend-after-reset
+        }
+    }
 }
 "#;
-    let options = [rose::Workaround::LongDataPackets];
+    let identity = File::parse(text).unwrap().identity;
     assert_eq!(
-        File::parse(text).unwrap().identity.routes,
-        [with_options(route("2080000000", "K2ABC-7"), &options), route("2080000000", "W2XYZ")]
+        identity.station.rose.unwrap().far_ends,
+        rose::FarEnds::from([
+            (
+                x121("2080000000").prefix(4),
+                BTreeSet::from([
+                    rose::Workaround::MessagePerPacket,
+                    rose::Workaround::NoInterrupts,
+                ]),
+            ),
+            (x121("3100000000").prefix(4), BTreeSet::from([rose::Workaround::LongDataPackets])),
+            (x121("0000000000").prefix(0), BTreeSet::from([rose::Workaround::ResendAfterReset])),
+        ])
+    );
+    assert_eq!(identity.routes, [route("2080000000", "K2ABC-7")]);
+    assert_eq!(identity.neighbors, [neighbor("K2ABC-7", None)]);
+}
+
+#[test]
+fn every_call_option_is_read_on_a_far_end_by_its_name() {
+    let every = "long-data-packets; message-per-packet; nointerrupts; resend-after-reset";
+    assert_eq!(
+        far_ends_given(&format!("far-end \"2080\" {{ options {{ {every}; }}; }}")),
+        Ok(rose::FarEnds::from([(
+            x121("2080000000").prefix(4),
+            rose::Workaround::iter().collect()
+        )]))
+    );
+}
+
+#[test]
+fn an_option_a_far_end_cannot_have_is_refused_saying_why() {
+    let refused = |option| {
+        far_ends_given(&format!("far-end \"2080\" {{ options {{ {option}; }}; }}")).unwrap_err()
+    };
+    assert_eq!(
+        refused("long-info-fields"),
+        "invalid value for rose far-end 2080 options: 'long-info-fields' \
+         (a neighbor's option, not a far end's)"
+    );
+    assert_eq!(
+        refused("segment-unnegotiated"),
+        "invalid value for rose far-end 2080 options: 'segment-unnegotiated' \
+         (a neighbor's option, not a far end's)"
+    );
+    assert_eq!(
+        refused("keep-link-up"),
+        "invalid value for rose far-end 2080 options: 'keep-link-up' (no such option)"
+    );
+}
+
+#[test]
+fn a_far_end_without_options_is_refused() {
+    let missing = "missing required parameter: rose far-end 2080 options";
+    assert_eq!(far_ends_given("far-end \"2080\"").unwrap_err(), missing);
+    assert_eq!(far_ends_given("far-end \"2080\" { options { }; }").unwrap_err(), missing);
+}
+
+#[test]
+fn a_far_ends_prefix_is_1_to_10_digits_given_once_and_its_mask_0_to_10() {
+    let options = "{ options { nointerrupts; }; }";
+    assert_eq!(
+        far_ends_given(&format!("far-end \"20x0\" {options}")).unwrap_err(),
+        "invalid value for rose far-end: '20x0' (a prefix is 1 to 10 digits)"
+    );
+    assert_eq!(
+        far_ends_given(&format!("far-end \"2080\" mask=11 {options}")).unwrap_err(),
+        "invalid value for rose far-end: '11' (a mask is 0 to 10 digits)"
+    );
+    assert_eq!(
+        far_ends_given(&format!(
+            "far-end \"2080\" {options}\n    far-end \"208099\" mask=4 {options}"
+        ))
+        .unwrap_err(),
+        "invalid value for rose far-end: '208099' (a prefix is given once)"
+    );
+}
+
+#[test]
+fn options_on_a_rose_route_are_refused_saying_where_they_go() {
+    let refused = |options| {
+        far_ends_given(&format!("route \"2080\" via=\"K2ABC-7\" port=\"vhf\" {{ {options}; }}"))
+            .unwrap_err()
+    };
+    let expected = "invalid value for rose route: 'options' \
+                    (a call's options are set by address, in a far-end block)";
+    assert_eq!(refused("options { nointerrupts; }"), expected);
+    assert_eq!(refused("options { }"), expected);
+}
+
+#[tokio::test]
+async fn apply_sends_the_far_ends_with_the_rose_node() {
+    let (double, recorder) = Double::recording();
+    let address = serve_at(double).await;
+    let handle = Handle::attach(crate::dial::dial_lazy(&address)).await;
+    recorder.neighbors_as(Vec::new());
+    recorder.routes_as(Routes::default());
+    let text = r#"
+rose {
+    ax25 "KZ2X-7"
+    address "3100123456"
+    far-end "2080" {
+        options {
+            message-per-packet
+        }
+    }
+}
+"#;
+    File::parse(text).unwrap().identity.apply(&handle).await.unwrap();
+    assert_eq!(
+        handle.configuration().await.unwrap().identity.rose,
+        Some(rose::Node {
+            ax25: id("KZ2X-7"),
+            address: x121("3100123456"),
+            coverage: vec![],
+            far_ends: rose::FarEnds::from([(
+                x121("2080000000").prefix(4),
+                BTreeSet::from([rose::Workaround::MessagePerPacket]),
+            )]),
+        })
     );
 }
 
