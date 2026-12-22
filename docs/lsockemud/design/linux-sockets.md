@@ -1351,23 +1351,23 @@ them bind any callsign, and then each association in the order the
 configuration gives it, its uid as a signed number, so that a uid of
 2^31 or more is negative, as it was in the kernel's file.
 
-`nr_nodes` has a line for each node `RouteStat` names, with the first
-of its aliases, or `*` when it has none, and at most three of its
-routes, the kernel's limit, best first by quality; the route marked in
-use is always the first.  packetd can hold two routes to a node through
-one neighbor, one learned by INP3 and one from a NODES broadcast, where
-the kernel held one, so of the two only the better is listed.  A locked route's obsolescence is 0, as the
-kernel wrote it, and so is that of a route packetd learned by INP3,
-which counts none.  `nr_neigh` has a line for each neighbor to which
-`NeighborStat` gives a NET/ROM quality: its AX.25 interface, the one
-whose port it is heard on, or `???` when that port is no interface of
-lsockemud's; its quality; locked when its quality is configured; the
-number of the routes in `nr_nodes` that go through it; and its
-digipeaters.  The kernel numbered each neighbor as it learned it, and
-`nr_nodes` names a route's neighbor by that number.  lsockemud numbers
-a neighbor, by its port and address, from 1 in the order either file
-first names it, and keeps the number while it runs, so the two files
-agree whichever is read first.
+`nr_nodes` has a line for each node `RouteStat` names, with the first of
+its aliases, or `*` when it has none, and at most three of its routes,
+the kernel's limit, best first by quality; the route marked in use is
+always the first.  packetd can hold two routes to a node through one
+neighbor, one learned by INP3 and one from a NODES broadcast, where the
+kernel held one, so of the two only the better is listed.  A locked
+route's obsolescence is 0, as the kernel wrote it, and so is that of a
+route packetd learned by INP3, which counts none.  `nr_neigh` has a line
+for each neighbor to which `NeighborStat` gives a NET/ROM quality: its
+AX.25 interface, the one whose port it is heard on, or `???` when that
+port is no interface of lsockemud's; its quality; locked when its
+quality is configured; the number of the routes in `nr_nodes` that go
+through it; and its digipeaters.  The kernel numbered each neighbor as
+it learned it, and `nr_nodes` names a route's neighbor by that number.
+lsockemud numbers a neighbor, by its port and address, from 1 in the
+order either file first names it, and keeps the number while it runs, so
+the two files agree whichever is read first.
 
 `rose_nodes` has a line for each node of packetd's ROSE routes, as the
 kernel kept them: the routes whose prefixes agree in the number of
@@ -1702,9 +1702,84 @@ family, and is the same code for each.
   node's no longer changes where a call appears to come from.
 * `NETROM_T2`, the delay before an acknowledgment, is taken and read
   back and changes nothing: packetd has no such setting for a circuit.
+* A file lsockemud serves under `/proc/net` or `/proc/sys/net` holds the
+  text it had when it was opened.  The kernel wrote the text as it was
+  read, so a program that kept the descriptor and went back to the start
+  read the file as it was then; from lsockemud it reads the old text
+  again, and must open the file again to see a change.
+* `ax25_route`, `nr_nodes`, `nr_neigh`, `rose_nodes` and `rose_neigh`
+  fail to open with `ENETDOWN` when packetd cannot be asked, where the
+  kernel's files always opened.  A program that takes a missing file to
+  mean a kernel without the protocol will report that.
+* The device in `ax25_route`, `nr_neigh` and `rose_neigh` is `???` for a
+  neighbor on a port of packetd's that is no interface of lsockemud's.
+  In the kernel each of these had a device, and only `rose_neigh`'s
+  `RSLOOP-0` was written with `???`, so a program that looks the device
+  up finds none for such a neighbor.
+* `ax25` has no line for a link that no socket owns.  The kernel listed
+  every link, among them those it made to a NET/ROM or ROSE neighbor and
+  those that carried IP, with `*` for each of Snd-Q, Rcv-Q and the inode.
+  A program that looks for the link to a neighbor in the file does not
+  find it.  urf-ln5.8.8 is the issue for adding these lines.
+* Snd-Q in `ax25`, `nr` and `rose` counts the packets packetd has not
+  sent on a connected circuit, and is 0 for any other socket.  The
+  kernel's was the memory charged for what the socket had written, in
+  octets with the overhead of each buffer.  Zero means in both that
+  nothing waits to be sent, except that lsockemud does not count what the
+  program has written and lsockemud has not read yet; any other number
+  is of packets and not of octets.
+* The T1 column of `ax25` is the socket's `AX25_T1` option.  The kernel
+  wrote the T1 in use, which it worked out again from the round trip and
+  the count of retries, so there the column fell on a fast link and rose
+  while a frame was sent again, and here it does not move.
+* The first column of `ax25` is the socket's cookie, where the kernel's
+  was the address of its control block in a hashed form.  Either tells
+  one line from another, and neither can be used for anything else.
+* In `ax25`, every digipeater up to the last one marked as repeated has a
+  star, where the kernel starred only those whose own mark was set.  With
+  the second of two digipeaters alone marked, the kernel wrote
+  `A-0,B-0*` and lsockemud writes `A-0*,B-0*`.
+* A socket closed while its circuit is connected has no line in `ax25`,
+  `nr` or `rose`.  The kernel kept its line, in state 2 with the inode 0,
+  until the far end answered the disconnect or the attempts to send it
+  ran out, so a program that watched for the end of the link saw it
+  there.  While lsockemud waits for packetd to end the circuit, opening
+  the file of that family waits with it (urf-ln5.8.9).
+* The T1 in `nr` of a socket made for an arrived call is the
+  listening socket's `NETROM_T1`.  The kernel lowered it to the timeout
+  the caller proposed, when the call proposed one of 5 seconds or more
+  that was below the listener's.
 * `nr_neigh` counts no failures for any neighbor, since packetd reports
   none, and the route `nr_nodes` marks in use is the best by quality,
   where the kernel marked the one it was using.
+* The numbers that `nr_nodes` and `nr_neigh` share, and those that `rose`,
+  `rose_nodes` and `rose_neigh` share, are given when one of the files is
+  first opened with the neighbor in it, and kept while lsockemud runs.
+  The kernel gave a neighbor its number when it learned it, and another
+  if it forgot the neighbor and learned it again.  A greater number
+  therefore does not mean a neighbor learned later, and the numbers start
+  again when lsockemud does.
+* `ax25_route` and `nr_neigh` list neighbors in packetd's order, port by
+  port and by address within a port, and `nr_nodes` lists nodes by their
+  callsigns.  The kernel put the newest first in each, so the first line
+  is no longer the latest route, neighbor or node.
+* `nr_neigh` has a line for a neighbor only while `NeighborStat` lists
+  it, which it does for one that is configured and for a station heard
+  within a day, up to 256 stations on a port.  `nr_nodes` can still name
+  the number of a neighbor that is neither, and a program that looks
+  that number up in `nr_neigh` finds no line; the kernel listed every
+  neighbor a node's route went through.
+* An obsolescence of 0 in `nr_nodes` meant in the kernel a route set by
+  hand, which never aged.  lsockemud writes it for a locked route and
+  also for one packetd learned by INP3, which has no such count and goes
+  when the neighbor withdraws it or the link to the neighbor is lost, so
+  a program that takes 0 to mean permanent is wrong about the second
+  kind.
+* An alias with a space inside it is written so in `nr_nodes`, and a
+  program that splits the line on white space then reads every later
+  column one place off.  The kernel wrote the mnemonic `SIOCADDRT` gave,
+  whose octets it did not check, but lsockemud's come from NODES
+  broadcasts, and packetd takes a space in one.
 * `ax25` and `nr` report 0 for the time left on each timer, for the
   count of retries, for the three sequence numbers and for what waits
   to be read, and `nr` for both ends' circuit indices and ids, none of
@@ -1715,16 +1790,20 @@ family, and is the same code for each.
   circuit has ended, names no far end, where the kernel kept the address
   it had called or was connected to.
 * `rose` reports 0 for the time left on the timer and on the idle
-  timeout, for the three sequence numbers and for what waits to be
-  read, none of which packet.v1 reports; 0 for the neighbor of a
-  circuit that runs through a neighbor no ROSE route names, which the
-  kernel could not have; and 0 for the logical channel of a call
-  still being placed, where the kernel showed the one it had chosen; the
-  kernel's states 2, awaiting clear confirmation, and 4, awaiting reset
-  confirmation, are never reported.  The socket made most recently
-  comes first, and a socket whose call failed, or whose circuit has
-  ended, names no far end, where the kernel kept the address it had
-  called or was connected to.
+  timeout, for the three sequence numbers and for what waits to be read,
+  none of which packet.v1 reports; 0 for the neighbor of a circuit that
+  runs through a neighbor no ROSE route names, which the kernel could
+  not have; 0 for the neighbor of a call being placed until packetd
+  reports that the link to the neighbor is up; and 0 for the logical
+  channel of a call being placed or held ringing under `ROSE_DEFER`,
+  which packetd gives only once the call is answered.  The kernel showed
+  the neighbor and the channel from `connect` or from the call's arrival
+  on, so a program that looks up either finds nothing until the call
+  goes further.  The kernel's states 2, awaiting clear confirmation, and
+  4, awaiting reset confirmation, are never reported.  The socket made
+  most recently comes first, and a socket whose call failed, or whose
+  circuit has ended, names no far end, where the kernel kept the address
+  it had called or was connected to.
 * `rose_neigh` reports every neighbor as a DTE that has not restarted,
   and 0 for its use count and for the time left on its restart and
   failure timers, none of which packet.v1 reports; the kernel changed
@@ -1739,12 +1818,20 @@ family, and is the same code for each.
   interface's address through a neighbor of its own, numbered first,
   for the calls it answered itself; packetd answers the calls to the
   station's own addresses, and `RouteStat` reports no route for them.
+  The kernel's `rose` accordingly gave a call between two sockets of the
+  station the neighbor 00001, and lsockemud's gives it 00000.
 * `rose_routes` lists no switched call, since packet.v1 reports none of
   the calls packetd switches between neighbors.
 * `ax25_route` lists every neighbor packetd lists, heard or
   configured, where the kernel listed the routes `SIOCADDRT` had added;
   `ax25_calls` lists the associations in the configuration's order,
   where the kernel listed the one added last first.
+* `ax25_calls` has a line for uid 0 when the configuration gives it an
+  association, where the kernel refused one with `EINVAL` and never had
+  the line.  Each uid is written as the configuration gives it, where the
+  kernel translated it to the reader's user namespace, so a program in
+  another user namespace reads the uid the configuration means and not
+  its own.
 * `netromd` has nothing to do.  packetd keeps the NET/ROM routes and
   broadcasts NODES, and an interface's alias is advertised while a
   program listens there, not from `nrbroadcast`.
