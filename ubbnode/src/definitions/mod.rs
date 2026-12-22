@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! Command definitions: one KDL `command` node per command, which
+//! Command definitions.  Each command is one KDL `command` node, which
 //! declares its name with its least truncation, what it returns, its
-//! parameters and qualifiers with their types, and the constraints
-//! over them.  One definition drives the reader, the usage line, the
-//! help entry and the short form.
+//! parameters and qualifiers with their types, and the constraints on them.
+//! The reader, the usage line, the help entry and the short form all come
+//! from that one definition.
 //!
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
@@ -22,11 +22,11 @@ pub(crate) mod bind;
 mod listing;
 pub(crate) mod read;
 
-/// The special forms: reserved words the reader evaluates by its own
-/// rules, which no definition and no macro may take as a name.
+/// The special forms: reserved words with their own evaluation rules.  No
+/// definition or macro may use one as its name.
 pub(crate) const SPECIAL_FORMS: &[&str] = &["def", "end", "if", "else", "for", "while", "until"];
 
-/// What a parameter or qualifier takes from the line.
+/// The type of a parameter, a qualifier or a returned value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ValueType {
     Int,
@@ -69,7 +69,7 @@ pub(crate) struct Check {
     pub values: Vec<String>,
 }
 
-/// A positional parameter: `min` to `max` pieces of the line.
+/// A positional parameter, which takes `min` to `max` pieces of the line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Param {
     pub name: String,
@@ -97,8 +97,8 @@ impl Param {
     }
 }
 
-/// A `/qualifier`, with its own least truncation; a `bool` one is
-/// given, denied with `=no`, or negated with a `no` prefix.
+/// A `/qualifier`, with its own least truncation.  A `bool` qualifier is
+/// true when given, and false when given with `=no` or a `no` prefix.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Qual {
     pub name: String,
@@ -111,7 +111,8 @@ pub(crate) struct Qual {
 }
 
 /// One command: its name, what it returns, its arguments and the
-/// constraints over them.  Who may use it is the stack's business.
+/// constraints on them.  Who may use it depends on which definitions are on
+/// the stack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Command {
     pub name: String,
@@ -120,14 +121,14 @@ pub(crate) struct Command {
     pub help: String,
     pub params: Vec<Param>,
     pub quals: Vec<Qual>,
-    /// What evaluating it is worth; none, a statement.
+    /// The type of value it returns, or `None` if it returns nothing.
     pub returns: Option<ValueType>,
-    /// Evaluating it exits the REPL.
+    /// Whether evaluating it exits the REPL.
     pub exits: bool,
     /// Groups of qualifiers of which at most one may be given.
     pub exclusive: Vec<Vec<String>>,
-    /// The operation a call to it is bound to, CLD's ROUTINE: the
-    /// command's name in lower case unless the definition says.
+    /// The operation that a call to it is bound to, as with CLD's ROUTINE.
+    /// The default is the command's name in lower case.
     pub bind: String,
 }
 
@@ -136,20 +137,20 @@ pub(crate) struct Command {
 pub(crate) struct Definitions {
     commands: Vec<Command>,
     abbrevs: Vec<Abbrev>,
-    /// The command set the file binds, `binds "BbsCommands"`.
+    /// The command set the file binds, as in `binds "BbsCommands"`.
     binds: Option<String>,
 }
 
-/// An abbreviation: a word that stands for the start of a line,
-/// `SP` for `send /personal`, matched whole.
+/// An abbreviation: a word that stands for the start of a line, as `SP`
+/// does for `send /personal`.  It is matched whole, never truncated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Abbrev {
     pub name: String,
     pub expansion: String,
 }
 
-/// A line bound to its command: the typed values, defaults filled
-/// in, qualifiers by their full names.
+/// A call bound to its command, with its values typed, its defaults filled
+/// in, and its qualifiers under their full names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Invocation<'t> {
     pub verb: &'t Command,
@@ -159,9 +160,9 @@ pub(crate) struct Invocation<'t> {
 }
 
 impl Invocation<'_> {
-    /// The positional value declared as `name`, when the call gave
-    /// one; reading a name the command does not declare is the
-    /// operation's mistake, and says so.
+    /// The value of the positional parameter `name`, if there is one.  It
+    /// is an error to ask for a parameter that the command does not
+    /// declare.
     pub(crate) fn param(&self, name: &str) -> Result<Option<&Value>, Diagnostic> {
         let at = self
             .verb
@@ -172,8 +173,8 @@ impl Invocation<'_> {
         Ok(self.params.get(at))
     }
 
-    /// Every value from the positional `name` on: the repeating
-    /// parameter at the end of a call.
+    /// The values from the positional parameter `name` on.  This reads a
+    /// repeating parameter, which comes last in a call.
     pub(crate) fn params_from(&self, name: &str) -> Result<&[Value], Diagnostic> {
         let at = self
             .verb
@@ -184,7 +185,7 @@ impl Invocation<'_> {
         Ok(self.params.get(at..).unwrap_or(&[]))
     }
 
-    /// The qualifier declared as `name`, when the call gave one.
+    /// The value of the qualifier `name`, if there is one.
     pub(crate) fn qual(&self, name: &str) -> Result<Option<&Value>, Diagnostic> {
         if !self.verb.quals.iter().any(|q| q.name.eq_ignore_ascii_case(name)) {
             return Err(self.undeclared(&format!("/{name}")));
@@ -204,7 +205,8 @@ impl Invocation<'_> {
         Ok(matches!(self.qual(name)?, Some(Value::Bool(true))))
     }
 
-    /// The positional `name`, which the definition requires.
+    /// The value of the positional parameter `name`, which the definition
+    /// requires.
     pub(crate) fn required(&self, name: &str) -> Result<&Value, Diagnostic> {
         self.param(name)?.ok_or_else(|| Diagnostic::Usage(self.verb.usage()))
     }
@@ -328,7 +330,7 @@ impl Invocation<'_> {
     }
 }
 
-/// Why a definitions file is not one.
+/// Why a definitions file was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum Error {
     #[error("not a definitions file: {0}")]
@@ -364,7 +366,8 @@ impl<C: bind::Bound> Binding<C> {
     }
 }
 
-/// The definitions, parsed once for the binary.
+/// Defines a function that returns the definitions in `$kdl`, parsed once
+/// for the whole program.
 macro_rules! parsed_once {
     ($(#[$meta:meta])* $vis:vis fn $name:ident() -> $ty:ty = $kdl:expr;) => {
         $(#[$meta])*
@@ -385,7 +388,7 @@ impl<C> std::ops::Deref for Binding<C> {
     }
 }
 
-/// What the user is shown for a line that evaluates to nothing.
+/// The error shown to the user for a line that could not be evaluated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Diagnostic {
     Unknown(String),
@@ -456,8 +459,9 @@ impl Value {
         }
     }
 
-    /// This value as `ty` takes it: itself, an int as the one-message
-    /// list, a word as text, or nothing.
+    /// Convert this value to `ty`.  An int becomes a message list of one
+    /// message, and a word becomes text.  Any other value must already have
+    /// that type.
     pub(crate) fn widen(self, ty: ValueType) -> Option<Self> {
         match (self, ty) {
             (Self::Int(n), ValueType::MsgList) => Some(Self::MsgList(message::Selection::Ids(
@@ -530,8 +534,8 @@ impl ValueType {
 }
 
 impl Check {
-    /// What this check wants, in the words of a diagnostic, when it
-    /// wants anything beyond the type.
+    /// What this check requires beyond the type, as worded in a diagnostic,
+    /// or `None` if it requires nothing.
     pub(crate) fn expected(&self) -> Option<String> {
         if let Some((lo, hi)) = self.range {
             return Some(format!("{lo}..{hi}"));
@@ -569,7 +573,8 @@ fn date(text: &str) -> Option<DateSpec> {
     Some(DateSpec { year, month, day })
 }
 
-/// A name with its least truncation marked: `l*ist` is `LIST`, 1.
+/// Split a name at the `*` that marks its least truncation: `l*ist` is
+/// `LIST` and 1.
 pub(crate) fn truncated(name: &str) -> Option<(String, usize)> {
     let (head, tail) = name.split_once('*')?;
     let star = head.len();
@@ -579,7 +584,7 @@ pub(crate) fn truncated(name: &str) -> Option<(String, usize)> {
     Some((name.replace('*', "").to_ascii_uppercase(), star))
 }
 
-/// Whether `word` names `name` under its truncation rule.
+/// Whether `word` is `name` or an accepted truncation of it.
 fn answers(name: &str, least: usize, word: &str) -> bool {
     word.len() >= least
         && word.len() <= name.len()
@@ -589,7 +594,7 @@ fn answers(name: &str, least: usize, word: &str) -> bool {
             .is_some_and(|head| head.eq_ignore_ascii_case(word.as_bytes()))
 }
 
-/// `L[IST]`: the name with what may be left off bracketed.
+/// The name with the part that may be left off in brackets: `L[IST]`.
 fn bracketed(name: &str, least: usize) -> String {
     if least >= name.len() {
         name.to_owned()
@@ -598,7 +603,7 @@ fn bracketed(name: &str, least: usize) -> String {
     }
 }
 
-/// Whether `name` (already uppercased) is a special form.
+/// Whether `name`, in any case, is a special form.
 pub(crate) fn is_special_form(name: &str) -> bool {
     SPECIAL_FORMS.iter().any(|s| s.eq_ignore_ascii_case(name))
 }
@@ -624,7 +629,7 @@ fn default_prop(node: &KdlNode) -> Option<String> {
     }
 }
 
-/// `help="…"` on the node, or a `help "…"` child.
+/// The help text, from a `help="…"` property or a `help "…"` child.
 fn help_of(node: &KdlNode) -> Option<String> {
     string_prop(node, "help").or_else(|| {
         node.children()?
@@ -688,12 +693,13 @@ fn check_of(node: &KdlNode, command: &str, what: &str) -> Result<Check, Error> {
 }
 
 impl Command {
-    /// Whether `word` is this command by its truncation rule.
+    /// Whether `word` is this command's name or an accepted truncation of
+    /// it.
     pub(crate) fn answers_to(&self, word: &str) -> bool {
         answers(&self.name, self.least, word)
     }
 
-    /// The name with what may be left off bracketed: `L[IST]`.
+    /// The name with the part that may be left off in brackets: `L[IST]`.
     pub(crate) fn short(&self) -> String {
         bracketed(&self.name, self.least)
     }
@@ -789,8 +795,8 @@ impl Command {
         Ok(command)
     }
 
-    /// One node inside `args`: a param, a qual, or a constraint over
-    /// the quals inside it.
+    /// Parse one node inside `args`: a param, a qual, or a constraint
+    /// containing quals.
     fn arg(&mut self, node: &KdlNode, inside_exclusive: bool) -> Result<(), Error> {
         match node.name().value() {
             "param" if inside_exclusive => Err(Error::Command(format!(
@@ -893,9 +899,9 @@ impl Qual {
 }
 
 impl Definitions {
-    /// The commands in `kdl`, checked: one `*` in a name, no special
-    /// form as a name, no two commands answering to one word, a
-    /// repeating parameter last.
+    /// Parse the commands in `kdl`, which must be valid: at most one `*` in
+    /// a name, no special form as a name, no word that two commands accept,
+    /// and a repeating parameter last.
     pub(crate) fn compiled_in(kdl: &str) -> Self {
         Self::parse(kdl).expect("checked by their test")
     }
@@ -927,14 +933,14 @@ impl Definitions {
         Ok(definitions)
     }
 
-    /// These commands, checked against each other: no two answer to
-    /// one word.
+    /// Build definitions from these commands.  It is an error if two of
+    /// them accept the same word.
     pub(crate) fn from_commands(commands: Vec<Command>) -> Result<Self, Error> {
         Self::from_parts(commands, Vec::new())
     }
 
-    /// These commands and abbreviations, checked against each other:
-    /// no two answer to one word.
+    /// Build definitions from these commands and abbreviations.  It is an
+    /// error if two of them accept the same word.
     pub(crate) fn from_parts(commands: Vec<Command>, abbrevs: Vec<Abbrev>) -> Result<Self, Error> {
         for (i, abbrev) in abbrevs.iter().enumerate() {
             if abbrevs[..i].iter().any(|a| a.name == abbrev.name) {
@@ -989,10 +995,10 @@ impl Definitions {
         Ok(Binding { definitions: self, set: std::marker::PhantomData })
     }
 
-    /// Whether these commands and `signatures` agree: every command
-    /// names an operation the set has, every parameter and qualifier
-    /// an operation reads is declared with that type and optionality,
-    /// everything declared is read, and every operation is named.
+    /// Check that these commands agree with `signatures`.  Every command
+    /// must bind an operation in the set, and declare exactly the
+    /// parameters and qualifiers that operation reads, with the same types
+    /// and optionality.  Every operation must be bound by a command.
     pub(crate) fn aligned_with(&self, signatures: &[bind::Signature]) -> Result<(), String> {
         use bind::Reads;
         struct Declared {
@@ -1076,13 +1082,13 @@ impl Definitions {
         &self.commands
     }
 
-    /// The command `word` names, by its truncation rule.
+    /// The command that `word` names, in full or truncated.
     pub(crate) fn command(&self, word: &str) -> Option<&Command> {
         self.commands.iter().find(|c| c.answers_to(word))
     }
 
-    /// `line` against the commands, read for its literal values
-    /// alone: a nested call needs the stack to be worth anything.
+    /// Read `line` against these commands, accepting only literal values.
+    /// A nested call is an error, because evaluating it needs the stack.
     pub(crate) fn resolve(&self, line: &str) -> Result<Invocation<'_>, Diagnostic> {
         use read::{Arg, Form, read};
         let call = match read(line, self)? {

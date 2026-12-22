@@ -126,8 +126,6 @@ fn defaults_are_zero() {
     assert_eq!(session.idle_timeout, Duration::from_secs(300));
 }
 
-// ── Session tests ──────────────────────────────────────
-
 use super::mock_io::MockIo;
 use super::mode;
 use crate::test_util::spawn_station;
@@ -139,10 +137,8 @@ fn make_session_parts(io: &mut MockIo) -> Session {
     Session::new(io.take_tty(), state, ts.maker(), ts.app_modes(), mode::Next::Node)
 }
 
-/// The property the split exists for, which `Tty` could not
-/// have: a clone of the writer reaches the session while the
-/// session is blocked reading.  An offered call needs it
-/// (usrv-vpx.4).
+/// A clone of the writer can write to the session while the session is
+/// blocked reading, as an offered call has to.
 #[tokio::test]
 async fn a_writer_clone_reaches_a_session_that_is_blocked_reading() {
     let mut io = MockIo::new();
@@ -160,7 +156,7 @@ async fn a_writer_clone_reaches_a_session_that_is_blocked_reading() {
         () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
     }
 
-    // The clone writes anyway, which is what an offer does.
+    // The clone writes anyway, as an offered call would.
     interrupt.write_str("*** W1AW wants to talk\n").await.unwrap();
     interrupt.flush().await.unwrap();
 
@@ -264,8 +260,6 @@ async fn run_multiple_commands() {
     );
 }
 
-// ── BBS mode tests ──────────────────────────────────────────────
-
 use crate::test_util::spawn_station_with_config;
 use urf::mail::BbsConfig;
 
@@ -289,8 +283,8 @@ fn make_bbs_session(io: &mut MockIo) -> Session {
         ..Default::default()
     };
     let app_modes = ts.app_modes_with(&services);
-    // A Maker with mail, so a partner's SID reaches the
-    // forwarding protocol rather than a refusal.
+    // With mail configured, a partner's SID starts the forwarding protocol
+    // instead of being refused.
     let maker = mode::Maker::with_mail(
         ts.handles(),
         mode::MailHandles {
@@ -436,8 +430,8 @@ async fn a_sid_at_the_bbs_enters_the_forwarding_protocol() {
 
 #[tokio::test]
 async fn maint_requires_sysop_auth() {
-    // MAINT is a sysop-only command — unauthenticated users get
-    // "Unknown command" (structural enforcement via SysopParser).
+    // Only the sysop's definitions have MAINT, so for anyone else it is an
+    // unknown command.
     let mut io = MockIo::with_input(vec!["MAINT"]);
     let mut session = make_session_parts(&mut io);
     let () = session.run().await;
@@ -448,14 +442,10 @@ async fn maint_requires_sysop_auth() {
     );
 }
 
-// ── Gateway survival tests ──────────────────────────────────
-
-/// Session survives a gateway connect with no station socket.
+/// A session survives a gateway connect when there is no station socket.
 ///
-/// The user types `C G8BPQ` → the missing station socket refuses it before
-/// the user's `/B` arrives, so the node reads `/B` as a command →
-/// user types `BYE` → clean disconnect.  The session must NOT die
-/// during the gateway transition.
+/// The connect is refused before the user's `/B` is read, so the node reads
+/// `/B` as a command, and `BYE` then ends the session.
 #[tokio::test]
 async fn session_survives_gateway_abort() {
     let mut io = MockIo::with_input(vec!["C G8BPQ", "/B", "BYE"]);
@@ -477,12 +467,8 @@ async fn session_survives_gateway_abort() {
     );
 }
 
-/// Session survives a failed connect and issues multiple
-/// commands afterwards.
-///
-/// Verifies the full lifecycle: Node → Gateway (refused for want of a
-/// station socket) → Node → commands → clean disconnect.
-/// The session must not die during or after the transition.
+/// A session survives a failed connect, and runs further commands
+/// afterwards.
 #[tokio::test]
 async fn session_survives_gateway_abort_then_commands() {
     let mut io = MockIo::with_input(vec!["C G8BPQ", "PORTS", "BYE"]);

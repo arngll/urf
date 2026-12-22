@@ -5,12 +5,11 @@
 //! Design: [session-modes](/docs/ubbnode/design/session-modes.md),
 //! [session-daemon](/docs/stationd/design/session-daemon.md)
 //!
-//! The node's [`TextUi`] under a [`LineMode`] is the mode for
-//! interactive node command sessions — the default mode entered on
-//! connection.
+//! The mode for interactive node sessions is the node's [`TextUi`] in a
+//! [`LineMode`].  It is the default mode on connection.
 //!
-//! The adapter and its [`factory`] live with the node application;
-//! the session machinery reaches them only through the
+//! The mode and its [`factory`] belong to the node application.  The
+//! session machinery reaches them only through the
 //! [`AppModes`](crate::session::mode::AppModes) registry.
 
 use crate::command::line::LineMode;
@@ -31,17 +30,12 @@ use super::{TextUi, node_commands, service_commands, station_commands};
 use crate::command::definitions_parser::DefinitionsParser;
 use crate::command::stack::{CommandParser, CommandStack};
 
-// ── Factory ─────────────────────────────────────────────────────────
-
 /// Build the node-mode factory for the
 /// [`AppModes`](crate::session::mode::AppModes) registry.
 ///
-/// Node is the mandatory baseline mode; the factory always succeeds.
-/// The parser stack is assembled per session.  Engine-backed command
-/// families (IP, AGW, AXIP) return with the
-/// packetd — their parsers are simply not on the stack until
-/// a backend is attached.  Config-gated parsers (mail, chat, convers, APRS)
-/// are added only when their subsystem is configured.
+/// The factory always succeeds.  Each session gets its own parser stack,
+/// which has the mail, chat, CONVERS and APRS parsers only when those
+/// services are configured.
 pub(crate) fn factory(
     station: &StationView,
     handles: &Handles,
@@ -174,8 +168,6 @@ impl Wired {
         )
     }
 }
-
-// ── Tests ────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
@@ -411,8 +403,8 @@ mod tests {
         let mut mode = make(&state).await.expect("node factory always succeeds");
         let mut io = MockIo::with_input(vec![""]);
 
-        // NodeMode should process empty input and return None
-        // when IO is exhausted.
+        // Empty input is ignored, and the mode returns None when the input
+        // ends.
         let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, None);
         assert_eq!(io.take_output().await, ["N7LEM > ", "N7LEM > "]);

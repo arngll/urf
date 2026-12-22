@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! The service commands, one definitions list and one command set
-//! per subsystem so each is on the stack only when its subsystem
-//! is: CHAT and BBS/MAIL leave for their mode, WP looks a station
-//! up, APRS asks its service, and CMS and FLMSG report their
-//! subsystems absent.
+//! The commands for the station's services.  Each service has its own
+//! definitions and command set, so that they can be left off the stack when
+//! the service is not configured.  CHAT, CONVERS and BBS/MAIL switch to
+//! their mode, WP looks up a station, APRS queries the APRS service, and
+//! CMS and FLMSG report that they are not available.
 //!
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
@@ -301,7 +301,7 @@ pub(crate) struct AprsHandles {
     pub position: Option<urf::types::geo::Position>,
 }
 
-/// What the APRS service knows, as the command shows it.
+/// The APRS service's status, for the APRS command to show.
 async fn status(handles: &AprsHandles) -> command::AprsData {
     let AprsHandles { aprs, position } = handles;
     let (Ok(stations), Ok(messages_pending)) =

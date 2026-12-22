@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! Where CONNECT goes, from the text after it: a callsign is a
-//! NET/ROM circuit packetd routes; a port and a callsign, with
-//! digipeaters after VIA, is an AX.25 link; ten digits, with a
-//! callsign after them or not, is a ROSE circuit.
+//! Parses the text after CONNECT into a destination.  A callsign alone is a
+//! NET/ROM circuit, which packetd routes.  A port and a callsign, with
+//! digipeaters after VIA, is an AX.25 link.  Ten digits, with or without a
+//! callsign after them, is a ROSE circuit.
 
 use crate::definitions::Diagnostic;
 use urf::types::port;
@@ -14,7 +14,7 @@ use winnow::combinator::{delimited, preceded, separated};
 use winnow::prelude::*;
 use winnow::token::{take_till, take_while};
 
-/// The one line of usage CONNECT answers a line it cannot read with.
+/// The usage line shown when CONNECT cannot parse its arguments.
 pub(crate) const USAGE: &str =
     "C[ONNECT] callsign | port callsign [VIA digi,...] | x121 [callsign]";
 
@@ -41,7 +41,7 @@ fn station_id(raw: &str) -> Result<station::Id, Diagnostic> {
 }
 
 impl Target {
-    /// The text after CONNECT, as typed.
+    /// Parse the text after CONNECT.
     pub(crate) fn parse(text: &str) -> Result<Self, Diagnostic> {
         let mut input = text.trim();
         let first = word.parse_next(&mut input).map_err(|_| usage())?;

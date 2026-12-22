@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 //! Command implementations for the node shell.
-//!
-//! Callers invoke these directly; the transport layer handles
-//! presentation (text formatting, HTML rendering).
 
 use jiff::SignedDuration;
 use urf::types::netrom::routing::Destination;

@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: ISC
 
-//! The sysop's commands, `definitions/sysop.kdl` bound to
-//! SysopCommands and pushed onto the stack only after PASSWORD
-//! succeeds, so sysop privilege is the stack's composition, not a
-//! flag.
+//! The sysop's commands, which bind `definitions/sysop.kdl` to
+//! SysopCommands.  They are pushed onto the stack only once the caller has
+//! proved to be the sysop, so nobody else can run them.
 //!
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 //!
-//! Has only the commands that act on session-server state: monitor
-//! capture, mail housekeeping, forwarding statistics, and connect
-//! text.  Engine administration (ports, routes, links, TNC
-//! parameters) returns with packetd's gRPC surface;
-//! the old tree's success-printing stubs for those commands were left
-//! behind deliberately.
+//! These commands act only on the station's sessions and stores: monitor
+//! capture, mail housekeeping, forwarding statistics, connect text, and
+//! messages to a session.  There are none for administering packetd (ports,
+//! routes, links, TNC parameters).
 
 use crate::definitions::Binding;
 use crate::definitions::parsed_once;
@@ -57,7 +54,7 @@ pub(crate) struct SysopHandles {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SysopCommands {
     ConnectText,
-    /// Say something to a session, as USERS numbers them.
+    /// Send text to a session, numbered as in USERS.
     Say {
         which: usize,
         text: String,
@@ -154,9 +151,9 @@ impl Commands for SysopCommands {
                     return Ok(Evaluated::text(no_session()));
                 };
                 let user = session.caller;
-                // A line of its own, so it does not land in the
-                // middle of what they are typing, and named, so
-                // they know who is talking to them.
+                // The notice is on a line of its own, so that it does not
+                // land in the middle of what the user is typing, and names
+                // the station, so that they know who is talking to them.
                 let notice = format!("\n*** {}: {said}\n", context.config.station.id);
                 Ok(Evaluated::text(match sessions.tell(session.number, &notice).await {
                     Ok(()) => format!("Told {user}.\n"),
@@ -186,8 +183,8 @@ mod tests {
         sysop_stack_over(None)
     }
 
-    /// The sysop's stack over the station's session table, so a test
-    /// can see what reaches a session there.
+    /// The sysop's stack with the given session table, so that a test can
+    /// see what reaches a session.
     fn sysop_stack_over(
         sessions: Option<urf::station::sessions::Sessions>,
     ) -> (CommandStack, std::sync::Arc<urf::config::Config>) {
@@ -209,10 +206,7 @@ mod tests {
         (CommandStack::new(vec![Box::new(parser)]), config)
     }
 
-    /// SEND says something to a session, as USERS numbers them.
-    ///
-    /// The adopter of the notice path (usrv-vpx.4): what reaches a
-    /// session here is what an offered call will reach one with.
+    /// SEND sends text to a session, numbered as in USERS.
     #[tokio::test]
     async fn send_says_something_to_a_session_and_names_who_said_it() {
         let (mut stack, _config) = sysop_stack();

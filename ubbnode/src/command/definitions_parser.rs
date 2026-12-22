@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! A parser in the command stack built from command definitions and
-//! the command set they bind: the definitions are what the stack
-//! reads a line against, and the set is what a call is bound to and
-//! run as.
+//! A parser for the command stack, built from command definitions and the
+//! command set they bind.  The stack reads a line against the definitions,
+//! and each call is then bound to an operation in the set and run.
 //!
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
@@ -26,9 +25,8 @@ pub(crate) struct DefinitionsParser<C: Commands> {
 }
 
 impl<C: Commands> DefinitionsParser<C> {
-    /// A parser over `definitions`, whose operations run against
-    /// `context`; the definitions must bind `C` and are held to its
-    /// signatures.
+    /// Create a parser over `definitions`, whose operations run against
+    /// `context`.
     pub(crate) fn new(definitions: Binding<C>, context: C::Context) -> Self {
         Self { definitions, context }
     }

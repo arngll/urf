@@ -1,23 +1,15 @@
 // SPDX-License-Identifier: ISC
 
-//! Transport-agnostic interactive command session.
+//! An interactive session, independent of the transport that carries it.
 //!
 //! Design: [session-modes](/docs/ubbnode/design/session-modes.md)
 //!
-//! Provides two layers of abstraction:
+//! - [`State`] — the session's state (callsign, sysop, idle timeout and
+//!   other settings).
 //!
-//! - [`State`] — per-connection state (callsign, sysop, idle timeout,
-//!   session-local parameters).
-//!
-//! - [`Session`] — a unified command/mode state machine driving a
-//!   [`Tty`]. Owns a [`State`], a [`Maker`](mode::Maker) for machinery
-//!   modes, and an [`AppModes`](mode::AppModes) registry for
-//!   application modes, implementing the full command → chat → BBS →
-//!   connected mode lifecycle. Telnet and radio transports provide
-//!   a [`Tty`] and delegate all mode logic to `Session::run()`.
-//!
-//! Sessions created with `State::open` register in the node's session
-//! table (visible in `USERS` output) and are deregistered when dropped.
+//! - [`Session`] — runs the session's modes over a [`Tty`].  It has a
+//!   [`State`], a [`Maker`](mode::Maker) for ephemeral modes, and an
+//!   [`AppModes`](mode::AppModes) registry for application modes.
 
 pub mod mode;
 
@@ -34,26 +26,18 @@ use urf::types::station;
 
 use urf::tty::Tty;
 
-// ── Unified Session ────────────────────────────────────────────────
-
-/// Transport-agnostic session lifecycle wrapper.
+/// A session on a [`Tty`], with the loop that switches between modes.
 ///
-/// Around a [`Tty`], this struct implements the mode-switching loop.
-/// It owns the TTY, per-session state, a [`Maker`](mode::Maker) for
-/// machinery modes, and an [`AppModes`](mode::AppModes) registry for
-/// application modes.  Individual modes (Node, BBS,
-/// Chat, Gateway) own their own command loops, parsing, and state.
-///
-/// Transports provide a [`Tty`] and call [`Session::run`] to
-/// enter the lifecycle loop.
+/// Each mode (Node, BBS, Chat, Gateway and so on) has its own command loop,
+/// parsing and state.
 pub(crate) struct Session {
-    /// Transport IO adapter.
+    /// The TTY the session runs on.
     pub tty: Tty,
     /// Per-connection session state.
     pub state: State,
-    /// Factory for constructing machinery modes (gateway, spawn, …).
+    /// Builds the ephemeral modes (gateway, FBB, ABTP, DIDADIT).
     maker: mode::Maker,
-    /// Registry of application mode factories (Node, BBS, Chat).
+    /// Registry of application mode factories (Node, BBS, Chat, CONVERS).
     app_modes: Arc<mode::AppModes>,
     /// Which mode to start in.
     initial: mode::Next,
@@ -62,10 +46,7 @@ pub(crate) struct Session {
 impl Session {
     /// Create a new session.
     ///
-    /// `maker` constructs machinery modes; `app_modes` is the
-    /// binary-assembled registry of application modes; `initial`
-    /// selects the starting mode (typically
-    /// [`Next::Node`](mode::Next::Node) for interactive sessions).
+    /// `initial` is the mode it starts in.
     pub(crate) fn new(
         tty: Tty,
         state: State,
@@ -171,8 +152,7 @@ impl PartialEq for Paclen {
         self.get() == other.get()
     }
 }
-/// What IDLETIME sets: the station's default, or a limit of the
-/// session's own.
+/// What IDLETIME sets: the default limit, or one for this session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IdleLimit {
     Default,
@@ -183,7 +163,7 @@ pub(crate) enum IdleLimit {
 pub(crate) struct PortSet(u16);
 
 impl PortSet {
-    /// The bit a port has in the set; ports past 16 have none.
+    /// The port's bit in the set, or `None` for a port above 16.
     fn bit(port: port::Num) -> Option<u16> {
         let n = port.get();
         (1..=16).contains(&n).then(|| 1 << (n - 1))
@@ -213,7 +193,7 @@ pub(crate) struct State {
     pub proven: Proven,
     /// Time of last command activity.
     pub last_activity: Instant,
-    /// Cached node identity (for prompt formatting).
+    /// The address this session reached.
     node_id: station::Id,
     sessions: Option<Sessions>,
     /// Per-session listen mask (bitmask of ports to monitor).
@@ -258,8 +238,8 @@ impl State {
         format!("{} > ", self.node_id)
     }
 
-    /// The station this session reached, which is what a call it
-    /// places on the caller's behalf is placed from.
+    /// The address this session reached, which is also the source of any
+    /// call it places on the caller's behalf.
     pub(crate) fn node_id(&self) -> &station::Id {
         &self.node_id
     }
@@ -272,7 +252,7 @@ impl State {
     /// Default idle timeout when no session-local override is set.
     const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
-    /// When the idle timeout falls due, as a mode's select waits for it.
+    /// When the idle timeout expires.
     pub(crate) fn idle_deadline(&self) -> Instant {
         self.last_activity + self.idle_timeout
     }
@@ -289,7 +269,7 @@ impl State {
         self.listen_status()
     }
 
-    /// The listen mask as the LISTEN command shows it.
+    /// The ports being listened to, as the LISTEN command shows them.
     pub(crate) fn listen_status(&self) -> String {
         if self.listen.is_empty() {
             "Listen mode OFF\n".to_string()
@@ -321,13 +301,11 @@ impl State {
 }
 
 #[cfg(test)]
-/// A real TTY, driven by a test.
+/// A real TTY driven by a test.
 ///
-/// Not a double: `MockIo` was one, and it implemented the trait this
-/// module no longer has.  A session under test runs the TTY every
-/// other session runs, fed through the same channel a transport
-/// feeds, so a test exercises the line discipline rather than a
-/// second implementation of it.
+/// A session under test runs on the same TTY as any other session, and its
+/// input arrives through the channel a transport would use, so a test
+/// exercises the real line discipline.
 pub(crate) mod mock_io {
     use std::sync::{Arc, Mutex};
 
@@ -360,7 +338,7 @@ pub(crate) mod mock_io {
         async fn set_mode(&mut self, _mode: urf::tty::Mode) {}
     }
 
-    /// A TTY and the ends of it a test holds.
+    /// A TTY, with the ends of it that a test uses.
     pub(crate) struct MockIo {
         tty: Option<Tty>,
         feed: Option<mpsc::Sender<Bytes>>,
@@ -379,8 +357,8 @@ pub(crate) mod mock_io {
             })
         }
 
-        /// A TTY set up as a given transport's is: a terminal echoes
-        /// and ends lines CRLF, a radio circuit does neither.
+        /// A TTY with a given transport's settings.  A terminal echoes and
+        /// ends lines with CRLF, and a radio circuit does neither.
         pub(crate) fn shaped(config: Config) -> Self {
             let written: Written = Arc::new(Mutex::new(Vec::new()));
             let (reader, writer, feed) = tty::spawn(config, Loopback(Arc::clone(&written)));
@@ -397,8 +375,8 @@ pub(crate) mod mock_io {
             this
         }
 
-        /// A TTY fed these lines, and closed after them: a read past
-        /// the last one is a disconnect, as a caller hanging up is.
+        /// A TTY fed these lines and then closed, so that a read past the
+        /// last line sees a disconnect.
         pub(crate) fn with_input(lines: Vec<&str>) -> Self {
             let mut this = Self::new();
             for line in lines {
@@ -408,14 +386,13 @@ pub(crate) mod mock_io {
             this
         }
 
-        /// A TTY nothing is ever fed and which is never closed, so a
-        /// read on it waits forever.
+        /// A TTY that is never fed or closed, so that a read on it waits
+        /// forever.
         pub(crate) fn stalling() -> Self {
             Self::new()
         }
 
-        /// Feed exactly these bytes, as a transport delivering them
-        /// would.  What a raw read sees is what was sent.
+        /// Feed exactly these bytes, as a transport would.
         pub(crate) fn push_bytes(&self, bytes: &[u8]) {
             self.feed
                 .as_ref()
@@ -424,7 +401,7 @@ pub(crate) mod mock_io {
                 .expect("the feed has room");
         }
 
-        /// Feed a typed line, terminator and all.
+        /// Feed a typed line, with the CR that ends it.
         pub(crate) fn push_input(&self, line: &str) {
             let mut bytes = line.as_bytes().to_vec();
             bytes.push(b'\r');
@@ -435,11 +412,10 @@ pub(crate) mod mock_io {
                 .expect("the feed has room");
         }
 
-        /// Take the channel a transport feeds, for a test that
-        /// delivers input while the session is already reading.
+        /// Take the channel a transport feeds, for a test that delivers
+        /// input while the session is already reading.
         ///
-        /// The harness keeps no sender of its own afterwards, so
-        /// dropping this one is the caller hanging up.
+        /// No other sender is kept, so dropping this one hangs up.
         pub(crate) fn feed(&mut self) -> mpsc::Sender<Bytes> {
             self.feed.take().expect("the feed is taken once")
         }
@@ -454,21 +430,21 @@ pub(crate) mod mock_io {
             self.tty.as_mut().expect("the TTY is still here")
         }
 
-        /// Give the TTY to a session, keeping the ends a test reads.
+        /// Take the TTY, to give to a session.
         pub(crate) fn take_tty(&mut self) -> Tty {
             self.tty.take().expect("the TTY is taken once")
         }
 
-        /// What was written, once the TTY has written it.
+        /// Take what was written, after flushing the TTY.
         ///
-        /// A real TTY writes on its own task, so a test that reads
-        /// the wire without flushing races the last write.
+        /// The TTY writes from its own task, so reading the output without
+        /// flushing would race with the last write.
         pub(crate) async fn take_output(&self) -> Vec<String> {
             let _ = self.writer.flush().await;
             self.written()
         }
 
-        /// What was written, without waiting.
+        /// Take what has been written so far, without flushing.
         pub(crate) fn written(&self) -> Vec<String> {
             let mut held = self.written.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             std::mem::take(&mut *held)

@@ -68,14 +68,15 @@ impl Evaluated {
 
 pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// A bound set whose operations run on the stack, against a context.
+/// A command set whose operations the stack can run, given a context.
 #[async_trait::async_trait]
 pub(crate) trait Commands: Bound {
     /// What the operations run against: the controller, or the
     /// handles the set needs.
     type Context: Send;
 
-    /// Run, for what the call is worth and what it asks of the session.
+    /// Run the operation, and return its value and its effect on the
+    /// session.
     async fn run(
         self,
         context: &mut Self::Context,

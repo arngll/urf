@@ -5,11 +5,10 @@
 //! Design: [session-modes](/docs/ubbnode/design/session-modes.md),
 //! [session-daemon](/docs/stationd/design/session-daemon.md)
 //!
-//! The BBS's [`TextUi`] under a [`LineMode`] is the mode for BBS
-//! sessions.
+//! The mode for BBS sessions is the BBS's [`TextUi`] in a [`LineMode`].
 //!
-//! The adapter and its [`factory`] live with the BBS application;
-//! the session machinery reaches them only through the
+//! The mode and its [`factory`] belong to the BBS application.  The session
+//! machinery reaches them only through the
 //! [`AppModes`](crate::session::mode::AppModes) registry.
 
 use crate::command::line::LineMode;
@@ -23,14 +22,12 @@ use urf::store::Stores;
 use super::{Bbs, Caller, TextUi};
 use urf::mail::bbs::Mail;
 
-// ── Factory ─────────────────────────────────────────────────────────
-
 /// Build the BBS-mode factory for the
 /// [`AppModes`](crate::session::mode::AppModes) registry.
 ///
-/// Registered only when the BBS is configured — the `config` argument
-/// is the proof.  Each session gets its own [`Bbs`] controller opened
-/// for the authenticated callsign.
+/// It is registered only when the BBS is configured and the forward task is
+/// running.  Each session gets its own [`Bbs`] controller, opened for the
+/// authenticated callsign.
 pub(crate) fn factory(
     stores: &Stores,
     forward: urf::mail::forward::Handle,
@@ -107,8 +104,6 @@ mod tests {
         LineMode::new(make_text_ui())
     }
 
-    // ── Factory test ────────────────────────────────────────────
-
     #[tokio::test]
     async fn factory_creates_mode_when_configured() {
         let (ts, _cancel) = crate::test_util::spawn_station();
@@ -152,8 +147,6 @@ mod tests {
             assert_eq!(io.take_output().await[1], prompt, "{caller}");
         }
     }
-
-    // ── First-entry tests ───────────────────────────────────────
 
     #[tokio::test]
     async fn first_run_sends_welcome_and_prompt() {
@@ -276,8 +269,6 @@ mod tests {
         );
     }
 
-    // ── Mode transition tests ───────────────────────────────────
-
     #[tokio::test]
     async fn go_back_on_slash_b() {
         let mut mode = make_bbs_mode();
@@ -356,8 +347,6 @@ mod tests {
         );
     }
 
-    // ── Command processing tests ────────────────────────────────
-
     #[tokio::test]
     async fn empty_input_re_prompts() {
         let mut mode = make_bbs_mode();
@@ -390,8 +379,6 @@ mod tests {
         assert_eq!(result, None);
     }
 
-    // ── Suspend test ────────────────────────────────────────────
-
     #[tokio::test]
     async fn suspend_is_no_op() {
         let mut mode = make_bbs_mode();
@@ -400,8 +387,6 @@ mod tests {
         // suspend should not panic or modify IO.
         mode.suspend(io.tty());
     }
-
-    // ── State preservation across resume ────────────────────────
 
     #[tokio::test]
     async fn state_preserved_across_resume() {

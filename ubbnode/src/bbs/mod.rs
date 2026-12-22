@@ -2,14 +2,13 @@
 
 //! BBS — Model-View-Controller architecture.
 //!
-//! - **Model**: message and profile stores (`message_store::Handle`,
-//!   `profile::Handle`).
-//! - **Controller**: [`Bbs`] — per-session state, store handles,
-//!   methods that take parsed/validated arguments and return structured
-//!   data.
-//! - **View**: [`TextUi`] — interactive REPL: the FBB command set as
-//!   definitions on a command stack, each an operation over the
-//!   controller, and text rendering.
+//! - **Model**: message and profile stores (`urf::store::message::Handle`,
+//!   `urf::store::profile::Handle`).
+//! - **Controller**: [`Bbs`] — per-session state, store handles, and
+//!   methods that take parsed arguments and return structured data.
+//! - **View**: [`TextUi`] — an interactive REPL.  It reads the FBB
+//!   command set from its definitions, runs each command against the
+//!   controller, and renders the results as text.
 //!
 //! Design: [bbs-mvc](/docs/ubbnode/design/bbs-mvc.md),
 //! [command-definitions](/docs/ubbnode/design/command-definitions.md)
@@ -54,10 +53,11 @@ use urf::mail::fbb::sid::Offer;
 /// Maximum total body size for user-composed messages (1 MiB).
 pub(crate) const MAX_BODY_BYTES: usize = 1024 * 1024;
 
-/// The FBB command set the stack answers to.
+/// The FBB command set, as definitions.
 const BBS: &str = include_str!("definitions/bbs.kdl");
 
-/// The BBS's own list: HELP, which needs the whole stack.
+/// The definition of HELP, which is separate because it needs the whole
+/// stack.
 const OWN: &str = include_str!("definitions/ui.kdl");
 
 parsed_once! {
@@ -70,7 +70,8 @@ parsed_once! {
     fn own_definitions() -> Definitions = OWN;
 }
 
-/// What the BBS text UI does itself, bound from `definitions/ui.kdl`.
+/// The commands the BBS text UI handles itself, bound from
+/// `definitions/ui.kdl`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum BbsUiCommands {
     Help(Option<String>),
@@ -122,8 +123,9 @@ enum Stage {
 
 /// Interactive text UI for BBS sessions.
 ///
-/// Owns a [`Bbs`] controller, shared with the operations on its
-/// command stack.  Reads its own commands first, then the stack.
+/// Owns a [`Bbs`] controller, which it shares with the operations on its
+/// command stack.  A line is matched against the UI's own commands first,
+/// and then against the stack.
 pub(crate) struct TextUi {
     bbs: Arc<Mutex<Bbs>>,
     own: Definitions,
@@ -176,9 +178,9 @@ impl TextUi {
         self.caller.offer()
     }
 
-    /// Generate the BBS prompt string: for a forwarding partner a line
-    /// ending in `>`, which a LinBPQ forwarding partner waits for
-    /// before proposing.
+    /// Generate the BBS prompt.  For a forwarding partner it is a whole
+    /// line ending in `>`, because a LinBPQ forwarding partner waits for
+    /// one before proposing.
     pub(crate) fn prompt(&self) -> String {
         match self.caller {
             Caller::ForwardingPartner(_) => format!("{} BBS>\n", self.bbs().call()),

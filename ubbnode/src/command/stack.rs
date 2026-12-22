@@ -4,10 +4,9 @@
 //!
 //! Design: [composable-commands](/docs/ubbnode/design/composable-commands.md)
 //!
-//! [`CommandParser`] is a trait implemented by each category of commands
-//! (base, NETROM, mail, sysop, etc.).  [`CommandStack`] composes parsers
-//! into an ordered dispatch chain where the first parser to handle a
-//! command wins.
+//! [`CommandParser`] is the interface to a parser for one category of
+//! commands (node, mail, sysop, etc.).  [`CommandStack`] tries its parsers
+//! in order, and the first one that knows a command handles it.
 
 use async_trait::async_trait;
 
@@ -60,7 +59,7 @@ pub(crate) trait CommandParser: Send {
         None
     }
 
-    /// A call bound to one of this parser's commands, evaluated.
+    /// Evaluate a call bound to one of this parser's commands.
     async fn evaluate(
         &mut self,
         bound: &Invocation<'_>,
@@ -73,18 +72,19 @@ pub(crate) trait CommandParser: Send {
 
 /// A composed command parser built from a stack of sub-parsers.
 ///
-/// Dispatch walks top-to-bottom: the first parser that evaluates the
-/// invocation wins, and one no parser knows is `Diagnostic::Unknown`.
+/// Dispatch tries the parsers from top to bottom, and the first that
+/// evaluates the invocation wins.  An invocation that no parser knows is
+/// `Diagnostic::Unknown`.
 pub(crate) struct CommandStack {
     parsers: Vec<Box<dyn CommandParser>>,
     macros: Macros,
     defining: Option<Definition>,
     scopes: Vec<Vec<(Command, Option<Value>)>>,
-    /// Lines run for macros on behalf of the line being dispatched.
+    /// Macro lines run so far for the line being dispatched.
     steps: usize,
 }
 
-/// How many lines the macros behind one typed line may run.
+/// The most macro lines that one typed line may run.
 const STEP_LIMIT: usize = 64;
 
 impl CommandStack {
@@ -108,8 +108,8 @@ impl CommandStack {
         self.defining.is_some()
     }
 
-    /// Read, eval, print: `line` through the stack, to what the
-    /// session sends and does.
+    /// Read and evaluate `line`, and return the responses for the session
+    /// to send and act on.
     pub(crate) async fn dispatch(
         &mut self,
         line: &str,
@@ -265,9 +265,10 @@ impl CommandStack {
         self.scopes.iter().rev().find_map(|scope| scope.iter().find(&is))
     }
 
-    /// An argument's value: as read, or its call evaluated and made
-    /// the type its place takes.  A nested call that asks to leave
-    /// ends the line, which the outer Err says.
+    /// The value of an argument.  A nested call is evaluated, and its value
+    /// is converted to the type expected in that place.  If the call leaves
+    /// the session the line ends there, and the inner `Err` holds its
+    /// result.
     async fn value_of(
         &mut self,
         arg: &Arg,
@@ -306,8 +307,8 @@ impl CommandStack {
         }
     }
 
-    /// A macro's body, each call evaluated: what each says, until one
-    /// asks to leave or the limit is reached.
+    /// Evaluate a macro's body and return the result of each call, stopping
+    /// early if a call fails or leaves the session, or at the limit.
     fn expand<'a>(
         &'a mut self,
         verb: &'a str,
@@ -348,7 +349,7 @@ impl CommandStack {
         names
     }
 
-    /// Collect help entries from all parsers in the stack.
+    /// Collect help entries from the macros and all parsers in the stack.
     pub(crate) fn help_entries(&self) -> Vec<HelpEntry> {
         let mut entries = self.macros.help();
         entries.extend(self.parsers.iter().flat_map(|p| p.help_entries()));
@@ -410,8 +411,6 @@ impl Defined for CommandStack {
     }
 }
 
-// ── Help formatting ─────────────────────────────────────────────────
-
 /// Category display order for help output.
 ///
 /// Categories are displayed in this fixed order, with entries sorted
@@ -431,7 +430,7 @@ const CATEGORY_ORDER: &[&str] = &[
     "Sysop",
 ];
 
-/// A value as Print shows it: its text, ending in one newline.
+/// A value as text ending in one newline, for printing.
 fn printed(value: &Value) -> String {
     let mut text = value.to_string();
     if !text.ends_with('\n') {
@@ -440,21 +439,17 @@ fn printed(value: &Value) -> String {
     text
 }
 
-/// Format help entries into categorized display text.
-///
-/// Groups entries by category, sorts alphabetically within each
-/// category, and formats with category headers.  Categories appear
-/// in a defined order (session/info first, sysop last).
+/// Format help entries for display, grouped by category and sorted
+/// alphabetically within each.  Categories appear in the order given by
+/// [`CATEGORY_ORDER`].
 pub(crate) fn format_help(entries: &[HelpEntry]) -> String {
     use std::collections::BTreeMap;
 
-    // Group entries by category.
     let mut categories: BTreeMap<&str, Vec<&HelpEntry>> = BTreeMap::new();
     for entry in entries {
         categories.entry(entry.category.as_ref()).or_default().push(entry);
     }
 
-    // Sort entries within each category.
     for entries in categories.values_mut() {
         entries.sort_by(|a, b| a.command.cmp(&b.command));
     }
@@ -464,7 +459,6 @@ pub(crate) fn format_help(entries: &[HelpEntry]) -> String {
 
     let mut output = String::new();
 
-    // Emit categories in defined order.
     let mut emitted = std::collections::HashSet::new();
     for &category in CATEGORY_ORDER {
         if let Some(entries) = categories.get(category) {

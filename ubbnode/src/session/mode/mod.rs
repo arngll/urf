@@ -4,24 +4,22 @@
 //!
 //! Design: [session-modes](/docs/ubbnode/design/session-modes.md)
 //!
-//! A session runs one [`Mode`] at a time.  Each mode owns its command
-//! loop, parser, controller, and persistent state.  Modes return
-//! [`Option<Next>`] to request a transition; `None` ends the session.
+//! A session runs one [`Mode`] at a time.  Each mode has its own command
+//! loop, parser, controller and persistent state.  A mode returns
+//! [`Option<Leave>`] to request a transition, and `None` ends the session.
 //!
-//! Resumable modes (Node, BBS, Chat) are cached by [`Cache`] across
-//! transitions — re-entering a mode resumes the existing object with
-//! all state intact.  Ephemeral modes (Gateway, FBB) are
-//! created fresh each time.
+//! Resumable modes (Node, BBS, Chat, CONVERS) are kept in a [`Cache`], so
+//! that re-entering one resumes it with all its state intact.  Ephemeral
+//! modes (Gateway, FBB, ABTP, DIDADIT) are created each time.
 //!
-//! Resumable modes are application-owned: the binary assembles an
-//! [`AppModes`] registry of factories and hands it to each session.
-//! The machinery constructs ephemeral modes itself via [`Maker`].
+//! Resumable modes belong to the applications: the program builds an
+//! [`AppModes`] registry of factories and gives it to the session.
+//! Ephemeral modes are built by [`Maker`].
 //!
-//! Mode transitions are infallible: if no factory is registered for a
-//! kind, or the factory returns `None` (e.g., a chat login rejected
-//! by packetd), [`Cache::get_or_create`] produces an [`ErrorStub`]
-//! that emits an error message and returns a context-appropriate
-//! fallback.
+//! A transition cannot fail.  If no factory is registered for a kind, or
+//! the factory returns `Err` (e.g. because chat could not be joined),
+//! [`Cache::get_or_create`] returns an [`ErrorStub`], which sends an error
+//! message and goes back.
 
 mod abtp;
 pub(crate) mod chat;
@@ -56,14 +54,14 @@ use urf::tty::Tty;
 use urf::types::circuit::Close;
 use urf::types::circuit::Received;
 
-/// A session's [`Tty`] seen as a [`Link`].
+/// Adapts a session's [`Tty`] to a [`Link`].
 ///
-/// Reads raw; the state machine frames lines itself.  A forwarding
-/// partner is not a terminal: its bytes must not be echoed, and a
-/// 0x15 or 0x17 inside a binary block is data, not a line kill, so
-/// none of the TTY's cooked discipline may touch them (usrv-uug).
-/// `read_raw_bytes` puts the TTY in raw mode on its first call and
-/// hands over whatever the line codec still held.
+/// Input is read raw, because the protocol state machine splits it into
+/// lines itself.  A forwarding partner is not a terminal: its bytes must
+/// not be echoed, and a 0x15 or 0x17 inside a binary block is data, not an
+/// editing character, so none of the TTY's cooked processing may be applied
+/// to them.  `read_raw_bytes` puts the TTY in raw mode on its first call
+/// and returns whatever the line codec still held.
 pub(super) struct Bridge<'a> {
     tty: &'a mut Tty,
 }
@@ -94,8 +92,6 @@ impl Link for Bridge<'_> {
     async fn close(&mut self) {}
 }
 
-// ── Next ─────────────────────────────────────────────────────────
-
 /// Which mode to transition to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Next {
@@ -103,14 +99,14 @@ pub(crate) enum Next {
     Node,
     /// Bulletin board system.
     Bbs,
-    /// Chat (converse) mode.
+    /// Chat mode.
     Chat,
     /// The CONVERS conference.
     Convers,
     ConversAddress,
     /// An outbound call, over whichever protocol the endpoint names.
     Call(Endpoint),
-    /// FBB B2F mail relay protocol.
+    /// FBB mail forwarding.
     FbbRelay {
         ours: SidFlags,
         theirs: SidFlags,
@@ -141,13 +137,8 @@ impl Next {
     }
 }
 
-// ── Kind ─────────────────────────────────────────────────────
-
-/// Cache key for resumable modes.
-///
-/// Derived from [`Next`] by discarding parameters.  Only resumable
-/// modes have a `Kind`; ephemeral modes
-/// (Gateway, FBB) are never cached.
+/// Cache key for resumable modes: a [`Next`] without its parameters.
+/// Ephemeral modes are never cached and have no `Kind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
 pub(crate) enum Kind {
     /// Node command mode.
@@ -186,17 +177,13 @@ impl Next {
     }
 }
 
-// ── Mode trait ───────────────────────────────────────────────────
-
 /// A session operating mode.
 ///
-/// Each mode owns its command loop, parsing, dispatch, and any
-/// persistent state.  Resumable modes are cached by the session
-/// and resumed on re-entry.
+/// Each mode has its own command loop, parsing, dispatch and persistent
+/// state.  The session caches resumable modes and resumes them on re-entry.
 ///
-/// Modes are dyn-dispatched via `Box<dyn Mode>`; async_trait boxes
-/// the future `run` returns, the cost of dyn compatibility, while
-/// `suspend` is synchronous and free.
+/// Modes are used as `Box<dyn Mode>`, so async_trait boxes the future that
+/// `run` returns.  `suspend` is synchronous and needs no box.
 #[async_trait]
 pub(crate) trait Mode: Send {
     /// Run this mode until it decides to transition.
@@ -206,23 +193,19 @@ pub(crate) trait Mode: Send {
 
     /// Called by the session after `run` returns `Some`.
     ///
-    /// Push unconsumed bytes back via `tty.unread()`, release
-    /// resources, etc.
+    /// Implementations push unconsumed bytes back with `tty.unread()`,
+    /// release resources, and so on.
     ///
-    /// No default — every mode must implement this explicitly,
-    /// even if the body is empty.  This prevents a new mode from
-    /// silently inheriting a no-op when it should have handled
-    /// cleanup.
+    /// There is no default, so that a new mode which needs to clean up does
+    /// not silently inherit an empty implementation.
     fn suspend(&mut self, tty: &mut Tty);
 }
 
-// ── ErrorStub ────────────────────────────────────────────────────
-
-/// A trivial mode that emits an error message and goes back.
+/// A mode that sends an error message and goes back.
 ///
-/// Produced by [`Cache::get_or_create`] when no [`AppModes`] factory
-/// is registered for a kind, or the factory declines, or a machinery
-/// mode fails to construct (e.g., a refused connect).
+/// [`Cache::get_or_create`] returns one when no [`AppModes`] factory is
+/// registered for a kind, when the factory returns `Err`, or when an
+/// ephemeral mode cannot be built (e.g. because a connect was refused).
 pub(crate) struct ErrorStub {
     /// The error message to send to the user.
     message: String,
@@ -256,29 +239,24 @@ impl Mode for HangUp {
     fn suspend(&mut self, _tty: &mut Tty) {}
 }
 
-// ── Application mode registry ────────────────────────────────────
-
 /// The boxed future returned by an [`AppModeFactory`].
 pub(crate) type AppModeFuture = Pin<Box<dyn Future<Output = Result<Box<dyn Mode>, String>> + Send>>;
 
-/// A factory for an application-owned resumable mode.
+/// A factory for an application's resumable mode.
 ///
-/// Receives the per-connection [`State`] and returns the constructed
-/// mode, or `Err` when the application declines (e.g. a chat login
-/// rejected by packetd).  Construction may be async (channel
-/// setup, engine login).
+/// It takes the session's [`State`] and returns the mode, or an `Err` with
+/// a message for the user if the application cannot provide it.  It is
+/// async because chat and CONVERS join a conference first.
 pub(crate) type AppModeFactory = Box<dyn Fn(&State) -> AppModeFuture + Send + Sync>;
 
 /// Registry of application mode factories, keyed by [`Kind`].
 ///
 /// Design: [session-daemon](/docs/stationd/design/session-daemon.md)
 ///
-/// The binary assembles the registry at startup and hands it to each
-/// [`Session`](super::Session); the machinery consults it for
-/// resumable modes without knowing which applications exist.
-/// Registration is the proof of availability: a kind with no factory
-/// yields an [`ErrorStub`] at transition time, exactly like a factory
-/// that returns `Err`.
+/// The program builds the registry at startup and gives it to the
+/// [`Session`](super::Session), which uses it to create resumable modes
+/// without knowing which applications exist.  A kind with no factory gives
+/// an [`ErrorStub`], as does a factory that returns `Err`.
 #[derive(Default)]
 pub struct AppModes {
     factories: HashMap<Kind, AppModeFactory>,
@@ -297,8 +275,8 @@ impl AppModes {
 
     /// Construct the mode for `kind`.
     ///
-    /// Returns `Err` when no factory is registered or the factory
-    /// declines; both surface as an [`ErrorStub`] in the session.
+    /// Returns `Err` with a message for the user when no factory is
+    /// registered or the factory fails.
     pub(crate) async fn create(&self, kind: Kind, state: &State) -> Result<Box<dyn Mode>, String> {
         let Some(factory) = self.factories.get(&kind) else {
             return Err(format!("{kind} is not available.\n"));
@@ -311,11 +289,8 @@ impl AppModes {
 //
 // Design: [maker-decomposition](/docs/ubbnode/design/maker-decomposition.md)
 
-/// Read-only view of station identity and infrastructure.
-///
-/// Shared by [`Maker`] and stationd's `HttpState`.
-/// Constructed at startup; all fields are cheap to clone
-/// (`Arc`-wrapped or small).
+/// The station's identity and configuration, its monitor log, and when it
+/// started.  It is cheap to clone.
 #[derive(Clone)]
 pub struct StationView {
     pub my_id: station::Id,
@@ -328,7 +303,7 @@ pub struct StationView {
 /// Handles to packetd and shared session state.
 #[derive(Clone)]
 pub struct Handles {
-    /// Control-plane seam to packetd.
+    /// The interface to packetd.
     pub packet: Arc<urf::packetd::Protocol>,
     pub sessions: Option<urf::station::sessions::Sessions>,
     /// Monitor frame broadcast.
@@ -370,31 +345,21 @@ impl ServiceHandles {
     }
 }
 
-// ── Maker ────────────────────────────────────────────────────
-
-/// Constructs machinery session modes from station sub-handles.
+/// Builds the ephemeral session modes.
 ///
 /// Design: [maker-decomposition](/docs/ubbnode/design/maker-decomposition.md)
 ///
-/// Holds the daemon-side sub-structs only: station identity and the
-/// packetd handles.  Application modes are
-/// constructed through [`AppModes`], never the `Maker`.  Factory
-/// methods construct mode controllers and spawn bridge tasks as
-/// needed.  `Clone` is cheap (all fields are `Arc`-wrapped or
-/// small).  Contains no mutable state; purely a factory.
-/// Modes never hold or see the `Maker`.
+/// Application modes are built through [`AppModes`] instead.  A `Maker` is
+/// cheap to clone.
 #[derive(Clone)]
 pub struct Maker {
     handles: Handles,
-    /// The store and the forward task, where mail is configured.
-    ///
-    /// What an FBB relay needs: somewhere to put what arrives, and the
-    /// task that routes it onward.  Absent where mail is not
-    /// configured, and then there is no relay to make.
+    /// The stores and the forward task, which are needed to receive mail
+    /// from a partner.  `None` if mail is not configured.
     mail: Option<MailHandles>,
 }
 
-/// What a mail session needs of the station.
+/// What a mail session needs from the station.
 #[derive(Clone)]
 pub struct MailHandles {
     pub clock: urf::types::time::Clock,
@@ -423,22 +388,21 @@ async fn wait_for_interrupt(tty: &mut Tty, typed: &mut Vec<u8>) {
 }
 
 impl Maker {
-    /// Create a `Maker` from daemon-side sub-structs.
+    /// Create a `Maker` for a station that does not handle mail.
     #[cfg(test)]
     pub(crate) fn new(handles: Handles) -> Self {
         Self { handles, mail: None }
     }
 
-    /// The same, for a station that handles mail.
+    /// Create a `Maker` for a station that handles mail.
     pub fn with_mail(handles: Handles, mail: MailHandles) -> Self {
         Self { handles, mail: Some(mail) }
     }
 
-    /// Construct a Gateway mode for an outbound connect.
+    /// Build a Gateway mode for an outbound connect.
     ///
-    /// Asks stationd to place the call and spawns a bridge task between
-    /// the adapter and the mode's event/command channels.  Returns an
-    /// [`ErrorStub`] if the call fails.
+    /// Asks stationd to place the call.  Returns an [`ErrorStub`] if the
+    /// call fails or the user interrupts it.
     pub(crate) async fn gateway(&self, endpoint: Endpoint, tty: &mut Tty) -> Box<dyn Mode> {
         use self::gateway::GatewayMode;
 
@@ -467,13 +431,11 @@ impl Maker {
         Box::new(GatewayMode::new(established.circuit))
     }
 
-    /// Construct an FBB relay mode for a station offering us mail.
+    /// Build an FBB relay mode for a station offering us mail.
     ///
-    /// Reached when the BBS sees a SID in the first line a caller
-    /// sends, which is how a forwarding partner announces itself.  The
-    /// welcome has already sent ours and the BBS has read theirs, so
-    /// the exchange is over and what remains is the proposal loop
-    /// (usrv-227).
+    /// The BBS switches to this mode when the first line a caller sends is
+    /// a SID, which is how a forwarding partner announces itself.  The SIDs
+    /// have already been exchanged by then.
     pub(crate) fn fbb_relay(&self, ours: SidFlags, theirs: SidFlags) -> Box<dyn Mode> {
         match &self.mail {
             Some(mail) => Box::new(fbb_relay::FbbRelayMode::new(mail.clone(), ours, theirs)),
@@ -508,21 +470,16 @@ impl Maker {
     }
 }
 
-// ── Cache ────────────────────────────────────────────────────
-
 /// Cache of resumable mode objects.
 ///
-/// Resumable modes are created on first entry and
-/// cached — re-entering a mode resumes the existing object with all
-/// state intact.  Ephemeral modes (Gateway, FBB) are created fresh
-/// each time, stored in a separate slot, and overwritten on the next
-/// ephemeral creation.
+/// A resumable mode is created on first entry, and later entries resume it
+/// with all its state intact.  Ephemeral modes are created each time, in a
+/// separate slot.
 #[derive(Default)]
 pub(crate) struct Cache {
     /// Cached resumable modes, keyed by [`Kind`].
     cached: HashMap<Kind, Box<dyn Mode>>,
-    /// Slot for the current ephemeral mode.  Overwritten on each
-    /// ephemeral mode creation.
+    /// The current ephemeral mode, which the next one overwrites.
     ephemeral: Option<Box<dyn Mode>>,
 }
 
@@ -534,18 +491,13 @@ impl Cache {
 
     /// Get an existing cached mode or create a new one.
     ///
-    /// For resumable modes (those with a [`Kind`]), looks up the
-    /// cache first.  On cache miss, asks the [`AppModes`] registry.
+    /// A resumable mode (one with a [`Kind`]) is taken from the cache, or
+    /// created through the [`AppModes`] registry if it is not there.  An
+    /// ephemeral mode is always created, by the [`Maker`].
     ///
-    /// For ephemeral modes (Gateway, FBB), always creates fresh via
-    /// the [`Maker`].
-    ///
-    /// Mode transitions are **infallible**: if no factory is
-    /// registered or the factory returns `Err`, returns an
-    /// [`ErrorStub`] that emits an error message and goes back.
-    ///
-    /// Async because some factories (chat, gateway) perform async
-    /// setup (channel creation, L4 connect).
+    /// This cannot fail.  If no factory is registered or the factory
+    /// returns `Err`, the result is an [`ErrorStub`], which sends an error
+    /// message and goes back.
     pub(crate) async fn get_or_create(
         &mut self,
         next: &Next,
@@ -554,8 +506,6 @@ impl Cache {
         state: &State,
         tty: &mut Tty,
     ) -> &mut dyn Mode {
-        // Ephemeral modes are always created fresh, stored in the
-        // ephemeral slot (overwriting any previous ephemeral).
         let kind = match next {
             Next::Node => Kind::Node,
             Next::Bbs => Kind::Bbs,
@@ -573,8 +523,7 @@ impl Cache {
                 return self.ephemeral(maker.didadit(transfer.clone(), state));
             }
         };
-        // Resumable mode: check cache, create on miss.
-        // Can't use or_insert_with because the factory is async.
+        // The factory is async, so this can't use or_insert_with.
         if let std::collections::hash_map::Entry::Vacant(e) = self.cached.entry(kind) {
             match app_modes.create(kind, state).await {
                 Ok(mode) => {
@@ -599,8 +548,6 @@ pub(crate) fn is_bye(line: &str) -> bool {
     let line = line.trim();
     line.eq_ignore_ascii_case("/B") || line.eq_ignore_ascii_case("/BYE")
 }
-
-// ── Tests ────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
@@ -632,8 +579,6 @@ mod tests {
         (ts.maker(), ts.app_modes())
     }
 
-    // ── ErrorStub tests ──────────────────────────────────────────
-
     #[tokio::test]
     async fn error_stub_writes_message_and_goes_back() {
         let mut stub = ErrorStub::new("BBS is not available.\n".into());
@@ -645,8 +590,6 @@ mod tests {
         assert_eq!(result, Some(Leave::Back));
         assert_eq!(io.take_output().await, vec!["BBS is not available.\n"]);
     }
-
-    // ── Next::kind tests ────────────────────────────────────────
 
     #[test]
     fn next_kind_resumable() {
@@ -686,8 +629,6 @@ mod tests {
         assert_eq!(Next::Abtp.kind(), None);
     }
 
-    // ── AppModes tests ──────────────────────────────────────────
-
     #[tokio::test]
     async fn app_modes_unregistered_kind_returns_none() {
         let modes = AppModes::new();
@@ -721,10 +662,8 @@ mod tests {
         assert!(modes.create(Kind::Chat, &state).await.is_err());
     }
 
-    // ── Maker tests ─────────────────────────────────────────
-
-    /// A station with no mail configured has no relay to offer, and
-    /// says so rather than pretending to speak the protocol.
+    /// A station with no mail configured has no relay, and tells the caller
+    /// so.
     #[tokio::test]
     async fn maker_fbb_relay_without_mail_says_so_and_returns_to_the_node() {
         let (maker, _modes) = make_station();
@@ -737,8 +676,6 @@ mod tests {
         let output = io.take_output().await;
         assert_eq!(output, vec!["Mail is not configured here.\n"]);
     }
-
-    // ── Cache tests ─────────────────────────────────────────
 
     #[tokio::test]
     async fn an_interrupt_ends_the_wait_and_keeps_what_followed_it() {
@@ -847,8 +784,6 @@ mod tests {
             cache.get_or_create(&Next::Bbs, &maker, &modes, &state, MockIo::new().tty()).await;
         assert_eq!(cache.cached.len(), 0);
     }
-
-    // ── ABTP tests ──────────────────────────────────────────────
 
     #[tokio::test]
     async fn abtp_without_mail_ends_the_session() {

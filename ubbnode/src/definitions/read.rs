@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-//! Read: a line to a tree, and nothing else.  The first word names a
-//! command; its definition says what each piece is, which piece is a
-//! `text` parameter taken raw, and what type a nested `[call]` must
-//! give.  A string literal is double-quoted, with `\"` and `\\`
-//! inside it; a literal bracket in a word is written doubled, `[[`.
+//! The reader, which parses a line into a tree and has no other effect.
+//! The first word names a command, whose definition gives the type of each
+//! argument, the `text` parameter that is taken unparsed, and the type that
+//! a nested `[call]` must return.  A string literal is double-quoted, with
+//! `\"` and `\\` inside it.  A literal bracket in a word is written
+//! doubled, as `[[`.
 //!
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
@@ -18,9 +19,9 @@ use winnow::token::{any, none_of, one_of, take_while};
 
 use super::{Check, Command, Diagnostic, Param, Value, ValueType};
 
-/// Where a word is looked up: one definitions file, or every one on
-/// a stack.  A word is a command, by its truncation rule, or an
-/// abbreviation, matched whole.
+/// Where a word is looked up: one definitions file, or all of those on a
+/// stack.  A word names a command, in full or truncated, or an
+/// abbreviation, which is matched whole.
 pub(crate) trait Defined {
     fn named(&self, word: &str) -> Option<Named>;
 }
@@ -32,9 +33,9 @@ pub(crate) enum Named {
     Abbrev(String),
 }
 
-/// A form as read: a call bound to its command, or one whose first
-/// piece is a call that must evaluate to a command, its other pieces
-/// bound once it has.
+/// A form as read.  It is either a call bound to its command, or a call
+/// whose first piece is itself a call that must return a command.  In the
+/// second case the other pieces are bound after the first is evaluated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Form {
     Call(Box<Call>),
@@ -48,7 +49,7 @@ pub(crate) struct Computed {
 }
 
 impl Form {
-    /// What the form is called by, for a diagnostic.
+    /// The name used for the form in a diagnostic.
     pub(crate) fn name(&self) -> String {
         match self {
             Self::Call(call) => call.verb.name.clone(),
@@ -58,7 +59,7 @@ impl Form {
         }
     }
 
-    /// The type a bound call gives; a computed form's is not known
+    /// The type a bound call returns.  A computed form's type is not known
     /// until it is evaluated.
     pub(crate) fn returns(&self) -> Option<ValueType> {
         match self {
@@ -68,9 +69,9 @@ impl Form {
     }
 }
 
-/// A call as read: the command it names, its positional values and
-/// its qualifiers, each a value the definition already typed or a
-/// nested call whose value is for Eval to get.
+/// A call as read: the command it names, its positional arguments and its
+/// qualifiers.  Each argument is either a value of its declared type or a
+/// nested call that has yet to be evaluated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Call {
     pub verb: Command,
@@ -83,15 +84,15 @@ pub(crate) struct Call {
 pub(crate) enum Arg {
     Value(Value),
     Call(Box<Form>),
-    /// A call whose value the place widens: an int to the
-    /// one-message list, a word to text.
+    /// A call whose value is converted to the type expected in its place:
+    /// an int to a list of one message, or a word to text.
     Widened(Box<Form>, ValueType),
 }
 
-/// The pieces of a line.  Whitespace separates; `[` and `]` nest a
-/// call; a qualifier is `/name` or `/name=` with its value the next
-/// piece; a string is double-quoted; anything else is a word, in
-/// which `[[` after its first character stands for a bracket.
+/// The pieces of a line, which whitespace separates.  `[` and `]` enclose a
+/// nested call.  A qualifier is `/name`, or `/name=` with its value as the
+/// next piece.  A string is double-quoted.  Anything else is a word, in
+/// which `[[` after the first character stands for a bracket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Piece {
     Open,
@@ -174,7 +175,7 @@ fn piece(input: &mut &str) -> Result<Option<Piece>, Unread> {
     }
 }
 
-/// `line` as a form, its nested calls read the same way.
+/// Read `line`, and any calls nested in it, as a form.
 pub(crate) fn read(line: &str, defined: &dyn Defined) -> Result<Form, Diagnostic> {
     let mut input = line;
     read_form(&mut input, defined, false, None)
@@ -184,7 +185,7 @@ fn malformed(verb: &str, what: &str) -> Diagnostic {
     Diagnostic::Malformed { verb: verb.to_owned(), what: what.to_owned() }
 }
 
-/// What the lexer gives next, with a stray `"` reported as such.
+/// The next piece of the input, or a diagnostic if it cannot be read.
 fn next_piece(input: &mut &str, verb: &str) -> Result<Option<Piece>, Diagnostic> {
     piece(input).map_err(|unread| match unread {
         Unread::Unterminated => malformed(verb, "a \" without its \""),
@@ -192,9 +193,9 @@ fn next_piece(input: &mut &str, verb: &str) -> Result<Option<Piece>, Diagnostic>
     })
 }
 
-/// The rest of the call, raw: to the end of the line, or to the `]`
-/// that closes the call when it is nested, brackets inside it
-/// balanced.  The lexer is moved past it.
+/// The rest of the call, unparsed: up to the end of the line, or for a
+/// nested call up to the `]` that closes it, with any brackets inside it
+/// balanced.  Advances the input past it.
 fn raw_rest(input: &mut &str, nested: bool, verb: &str) -> Result<String, Diagnostic> {
     let rest = input.trim_start();
     if !nested {
@@ -222,8 +223,9 @@ enum Read {
     Call(Box<Form>),
 }
 
-/// A piece as the value its place takes: a literal parsed to the
-/// type and held to its check, or a call checked to give the type.
+/// Check an argument against the type expected in its place.  A literal is
+/// parsed as that type and must satisfy `check`, and a call must return
+/// that type or one that can be converted to it.
 fn typed(
     read: Read,
     ty: ValueType,
@@ -271,7 +273,7 @@ fn typed(
     }
 }
 
-/// A default, read as anything typed is.
+/// Read a default in the same way as a value on the line.
 fn default(
     text: &str,
     ty: ValueType,
@@ -288,8 +290,8 @@ fn default(
     typed(read, ty, check, verb, place)
 }
 
-/// The next piece as an argument: a literal, or a nested call read
-/// whole.
+/// Read `piece` as an argument.  An opening bracket starts a nested call,
+/// which is read to its end.
 fn read_arg(
     piece: Piece,
     input: &mut &str,
@@ -537,8 +539,8 @@ fn settled(
             None => return Err(usage()),
         }
     }
-    // Of an exclusive group, at most one may be given; when one is,
-    // the others take no default.
+    // At most one qualifier of an exclusive group may be given.  When one
+    // is, the others do not take their defaults.
     let mut settled: Vec<String> = Vec::new();
     for group in &verb.exclusive {
         let chosen: Vec<&String> = group.iter().filter(|q| given.contains(q)).collect();

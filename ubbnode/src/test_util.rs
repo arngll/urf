@@ -10,11 +10,7 @@ use tokio_util::sync::CancellationToken;
 use urf::monitor::MonitorLog;
 use urf::test_util::test_config;
 
-/// Decomposed test station state.
-///
-/// Plain public fields for direct access in tests.  The packet is
-/// [`Unattached`] — engine-backed operations fail honestly, exactly
-/// as a backendless server behaves in production.
+/// A test station, with public fields for tests to use directly.
 pub(crate) struct TestStation {
     pub station: urf::test_util::TestStation,
     /// Node alias.
@@ -23,7 +19,7 @@ pub(crate) struct TestStation {
     pub monitor_log: MonitorLog,
     /// Timestamp when the station was started.
     pub started_at: Timestamp,
-    /// Control-plane seam to the (absent) packetd.
+    /// The interface to packetd, which is a test double.
     pub packet: Arc<urf::packetd::Protocol>,
     pub calls: Option<urf::station::call::Calls>,
     pub monitor_tx: tokio::sync::broadcast::Sender<urf::wire::monitor::Event>,
@@ -39,9 +35,8 @@ impl std::ops::Deref for TestStation {
 
 /// Create a [`TestStation`] with default test configuration.
 ///
-/// The returned [`CancellationToken`] is for symmetry with service
-/// tasks tests spawn themselves; no background tasks are started
-/// here.
+/// The returned [`CancellationToken`] is for tasks that a test spawns
+/// itself.  No background tasks are started here.
 pub(crate) fn spawn_station() -> (TestStation, CancellationToken) {
     spawn_station_with_config(test_config())
 }
@@ -102,9 +97,8 @@ impl TestStation {
         crate::session::mode::Maker::new(self.handles())
     }
 
-    /// Assemble an [`AppModes`](crate::session::mode::AppModes)
-    /// registry with no optional services configured — Node only,
-    /// with no forward/chat/APRS handles and no BBS.
+    /// Build an [`AppModes`](crate::session::mode::AppModes) registry with
+    /// no optional services, which offers only the Node mode.
     pub(crate) fn app_modes(&self) -> Arc<crate::session::mode::AppModes> {
         self.app_modes_with(&crate::session::mode::ServiceHandles::default())
     }

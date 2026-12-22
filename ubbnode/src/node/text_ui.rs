@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: ISC
 
-//! Node text UI: sans-IO command dispatch layer.
+//! The node's text UI, which dispatches commands and does no IO.
 //!
 //! Design: [composable-commands](/docs/ubbnode/design/composable-commands.md)
 //!
-//! [`TextUi`] holds decomposed handles (for sysop authentication)
-//! and a [`CommandStack`](crate::command::stack::CommandStack) of composable
-//! parsers.  The [`process_line`](TextUi::process_line) entry point
-//! parses each input line and returns `Vec<Response>` — the mode's
-//! IO loop sends each response to the user without the TextUi knowing
-//! how IO works.
-//!
-//! This is the same pattern as [`bbs::TextUi`](crate::bbs::TextUi).
+//! [`TextUi`] holds a [`CommandStack`](crate::command::stack::CommandStack)
+//! of parsers, and the handles it needs to authenticate the sysop.
+//! [`process_line`](TextUi::process_line) parses an input line and returns
+//! a `Vec<Response>`, which the mode's IO loop sends to the user.
+//! [`bbs::TextUi`](crate::bbs::TextUi) works the same way.
 
 use std::sync::Arc;
 
@@ -26,8 +23,6 @@ use crate::session::Proven;
 use crate::session::State;
 use urf::wire::monitor::Event;
 
-// ── TextUi ───────────────────────────────────────────────────────
-
 /// The text UI's own commands: HELP and ?, which need the whole stack,
 /// and PASSWORD, which changes the UI's state.
 const OWN: &str = include_str!("definitions/ui.kdl");
@@ -37,7 +32,8 @@ crate::definitions::parsed_once! {
     fn own_definitions() -> crate::definitions::Definitions = OWN;
 }
 
-/// What the text UI does itself, bound from `definitions/ui.kdl`.
+/// The commands the text UI handles itself, bound from
+/// `definitions/ui.kdl`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum UiCommands {
     Help(Option<String>),
@@ -77,13 +73,8 @@ impl crate::definitions::bind::Bound for UiCommands {
 ///
 /// Design: [composable-commands](/docs/ubbnode/design/composable-commands.md)
 ///
-/// Wraps a [`CommandStack`](crate::command::stack::CommandStack) of composable
-/// parsers with decomposed handles for sysop authentication.  Each
-/// call to [`process_line`](Self::process_line) parses one line through
-/// the stack and returns `Vec<Response>` for the mode to send to IO.
-///
-/// PASSWORD is handled directly (it modifies `collect`).  All other
-/// commands dispatch through the stack.
+/// HELP, ? and PASSWORD are handled here.  All other commands are
+/// dispatched through the stack.
 pub(crate) struct TextUi {
     auth: urf::auth::AuthService,
     sysop: super::sysop_commands::SysopHandles,
@@ -142,17 +133,16 @@ impl TextUi {
         self.verify_proof(line, session, token).await
     }
 
-    /// Dispatch a line in normal mode.
+    /// Dispatch a line when no macro is being defined.
     async fn dispatch_normal(&mut self, line: &str, session: &mut State) -> Vec<Response> {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             return Vec::new();
         }
 
-        // PASSWORD is handled directly — it modifies TextUi state
-        // (multi-step challenge/response flow).  HELP is handled
-        // directly — it needs the full stack to collect help entries
-        // from all active parsers.
+        // PASSWORD is handled here because its challenge and response
+        // change the UI's state.  HELP and ? are handled here because they
+        // need the help entries of every parser on the stack.
         use crate::definitions::bind::Bound;
         match self.own.resolve(trimmed) {
             Ok(bound) => match UiCommands::bind(&bound.verb.bind, &bound) {
@@ -171,11 +161,10 @@ impl TextUi {
             Err(shown) => return vec![Response::Output(format!("{shown}\n"))],
         }
 
-        // Dispatch through the composable command stack.
         self.stack.dispatch(trimmed, session).await
     }
 
-    /// Format dynamic categorized help from all parsers in the stack.
+    /// Format the help for every command on the stack, by category.
     fn format_help(&self) -> Vec<Response> {
         let mut entries = self.own.help();
         entries.extend(self.stack.help_entries());
@@ -224,12 +213,11 @@ impl TextUi {
         }
     }
 
-    // ── Sysop password ──────────────────────────────────────────
-
-    /// On success, creates the sysop's definitions parser
-    /// and pushes it to the front of the command stack — this is the
-    /// structural guarantee that sysop commands are only available
-    /// after authentication.
+    /// Check the caller's answer to the SRP challenge.
+    ///
+    /// If the caller is the sysop, this pushes the sysop's definitions onto
+    /// the front of the command stack, so that the sysop's commands are
+    /// only available after authentication.
     async fn verify_proof(
         &mut self,
         line: &str,
@@ -261,8 +249,8 @@ impl TextUi {
         said
     }
 
-    /// A heard frame as LISTEN shows it, when it was heard on a port
-    /// the session listens to.
+    /// The text LISTEN shows for a heard frame, or `None` if the session
+    /// does not listen to the port it was heard on.
     fn listened(packet: &urf::packetd::Protocol, event: &Event, state: &State) -> Option<String> {
         let Event::Observed(seen) = event else {
             return None;
@@ -337,8 +325,6 @@ impl LineUi for TextUi {
         }
     }
 }
-
-// ── Tests ────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests;

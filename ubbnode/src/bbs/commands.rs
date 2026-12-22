@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! The BBS's commands as a typed set: what each definition in
-//! `definitions/bbs.kdl` is bound to, and what running it does to
-//! the controller.  A message list is a `Selection` the controller
-//! answers when a command needs the messages; the selection
-//! commands are worth one, and READ, KILL and LIST take one.
+//! The BBS's commands: the operations that the definitions in
+//! `definitions/bbs.kdl` bind, and what each does to the controller.  A
+//! message list is a `Selection`, which the controller resolves when a
+//! command needs the messages.  The selection commands return one, and
+//! READ, KILL and LIST take one as an argument.
 //!
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
@@ -32,11 +32,11 @@ use urf::types::message;
 use urf::types::message::Selection;
 use urf::types::station;
 
-/// What the BBS does, one variant per operation its definitions bind.
+/// The BBS's operations, one variant for each that its definitions bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BbsCommands {
     Bye,
-    /// O: ask for a person, which is a call to the talk service.
+    /// O: call the talk service to ask for a person.
     Operator,
     Send {
         kind: message::Type,
@@ -71,7 +71,7 @@ pub(crate) enum BbsCommands {
         which: Selection,
         to: station::Id,
     },
-    /// A selection command: worth the selection it names.
+    /// A selection command, which returns the selection it names.
     Select(Selection),
     Since(DateSpec),
     Date {
@@ -258,7 +258,7 @@ fn lookup(bound: &Invocation<'_>) -> Result<Lookup, Diagnostic> {
     }
 }
 
-/// A BBS a selection names, as an AT address reads it.
+/// Parse the BBS named in a selection as an AT address.
 fn at_word(bound: &Invocation<'_>, word: &str) -> Result<message::At, Diagnostic> {
     message::At::new(word).ok_or_else(|| Diagnostic::Malformed {
         verb: bound.verb.name.clone(),
@@ -320,7 +320,8 @@ fn date(bound: &Invocation<'_>, name: &str) -> Result<DateSpec, Diagnostic> {
     Ok(*date)
 }
 
-/// The status a letter names; the definition restricts the letters.
+/// The message status given by a letter.  The definition restricts which
+/// letters are accepted.
 fn status(bound: &Invocation<'_>) -> Result<message::Status, Diagnostic> {
     let code = bound.word("code")?;
     code.chars().next().and_then(message::Status::from_char).ok_or_else(|| Diagnostic::BadValue {
@@ -331,7 +332,7 @@ fn status(bound: &Invocation<'_>) -> Result<message::Status, Diagnostic> {
     })
 }
 
-/// The route after SEND's station: `@ bbs`, or nothing.
+/// The BBS named by `@ bbs` after SEND's station, if there is one.
 fn route(bound: &Invocation<'_>) -> Result<Option<message::At>, Diagnostic> {
     match bound.text_opt("route")? {
         None => Ok(None),
@@ -381,9 +382,9 @@ fn placed_note(placed: &Placed) -> String {
     format!("Address @{} added from {from}\n", placed.at)
 }
 
-/// The messages a selection means, as ids: numbers as given, so a
-/// message that is not there or not the user's is answered for by
-/// number; anything else as the store answers it.
+/// The ids of the messages in a selection.  Numbers are returned as given,
+/// so that the command can report on each one that does not exist or is not
+/// the user's.  The store resolves any other selection.
 pub(super) fn chosen(bbs: &Bbs, which: &Selection) -> Result<Vec<message::Id>, Diagnostic> {
     match which {
         Selection::Ids(ids) => Ok(ids.clone()),
@@ -421,11 +422,10 @@ fn ask_operator(bbs: &Bbs, state: &State) -> Evaluated {
     let Some(dst) = bbs.talks_at().cloned() else {
         return Evaluated::text("*** Nobody to talk to here.  Leave mail instead.\n".to_owned());
     };
-    // The BBS reaches the talk service as a client, over
-    // the loopback, rather than keeping a second copy of
-    // it: naming no port is what says the engine serves
-    // the call here.  Whether anyone answers is the talk
-    // service's to say, not the BBS's to guess.
+    // The BBS calls the talk service as a client rather than keeping a
+    // second copy of it.  Because the endpoint names no port, packetd
+    // serves the call here, over the loopback.  The talk service decides
+    // whether anyone answers.
     let endpoint =
         urf::transport::Endpoint::Ax25 { port: None, dst, via: Vec::new(), src: *state.node_id() };
     Evaluated {

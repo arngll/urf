@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-//! The station's tables, `definitions/station.kdl` bound to
-//! StationCommands: PORTS renders packetd's port set,
-//! empty while no backend is attached; the MHEARD family reads the
-//! heard-stations store; NODES, ROUTES and LINKS read packetd.
-//! The routing tables and the live circuits are packetd's: stationd
-//! reads them and writes nothing back, so the sysop's ROUTES SET,
-//! LOCK and CLEAR have no home here.
+//! The commands that show the station's tables, which bind
+//! `definitions/station.kdl` to StationCommands.  PORTS lists packetd's
+//! ports, and lists none while packetd is not attached.  The MHEARD
+//! commands read the heard-stations store.  NODES, ROUTES and LINKS read
+//! packetd, which owns the routing tables and the live circuits.  The node
+//! only reads those, so the sysop has no ROUTES SET, LOCK or CLEAR here.
 //!
 //! Design: [session-wiring](/docs/stationd/design/session-wiring.md),
 //! [command-definitions](/docs/ubbnode/design/command-definitions.md)
@@ -49,7 +48,7 @@ pub(crate) struct StationHandles {
     pub mheard: urf::store::mheard::Handle,
 }
 
-/// Whose clock a heard list shows.
+/// The timezone in which a heard list is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Clock {
     Utc,
@@ -86,8 +85,8 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "routes", params: &[], quals: &[] },
 ];
 
-/// The PORTS listing: one line per port packetd offers, or a word
-/// on why there are none.
+/// The PORTS listing: one line for each port packetd offers, or a message
+/// if there are none.
 fn ports_listing(ports: &std::collections::BTreeMap<port::Num, urf::transport::Port>) -> String {
     if ports.is_empty() {
         return "No ports — packetd not attached\n".to_string();
@@ -112,8 +111,8 @@ async fn tables(packet: &urf::packetd::Protocol, what: &str) -> Result<routing::
     packet.routes().await.map_err(|e| absent(what, &e))
 }
 
-/// The port a heard-list command was given, when it was; the
-/// definition bounds it.
+/// The port given to a heard-list command, if any.  The definition limits
+/// its range.
 fn port_of(bound: &Invocation<'_>) -> Result<Option<port::Num>, Diagnostic> {
     Ok(bound.int_opt("port")?.and_then(|n| port::Num::new(u16::try_from(n).ok()?)))
 }
@@ -244,7 +243,7 @@ mod tests {
         State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"))
     }
 
-    /// A packetd that knows these tables and has these circuits up.
+    /// A packetd that reports these tables and this status.
     fn knowing(tables: routing::Tables, status: Status) -> urf::packetd::Protocol {
         urf::packetd::Protocol::double(urf::packetd::Scripted {
             routes: Some(tables),
@@ -264,7 +263,7 @@ mod tests {
         }
     }
 
-    /// Two neighbors; MELB reachable through both, LEMBBS and a
+    /// Two neighbors.  MELB is reachable through both, and LEMBBS and a
     /// bare callsign through one.
     fn tables() -> routing::Tables {
         routing::Tables {

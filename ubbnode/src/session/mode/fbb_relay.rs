@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: ISC
 
-//! FBB relay session mode — mail offered to us over a session.
+//! FBB relay session mode, which receives mail offered over a session.
 //!
 //! Design: [forward-session](/docs/ubbnode/design/forward-session.md)
 //!
-//! A forwarding partner announces itself by sending a SID as the first
-//! line it writes.  The BBS sees that and transitions here, so by the
-//! time this mode runs the SIDs have been exchanged: ours went out with
-//! the BBS welcome, followed by the prompt a LinBPQ caller waits for,
-//! and theirs is the line that brought us here.  What remains is the
-//! proposal and receive loop, which
-//! [`answer`](urf::mail::forward::session::answer) drives over a
-//! [`Link`]; this module is the bridge from a session's [`Tty`] to it.
+//! A forwarding partner announces itself by sending a SID as the first line
+//! it writes.  The BBS recognizes the SID and switches to this mode, so the
+//! SIDs have been exchanged by the time it runs: the BBS sent ours with its
+//! welcome, followed by the prompt a LinBPQ caller waits for, and theirs is
+//! the line that caused the switch.  The proposals and messages that follow
+//! are handled by [`answer`](urf::mail::forward::session::answer), which
+//! runs over a [`Link`].  This module connects a session's [`Tty`] to it.
 //!
-//! The same protocol over TCP is stationd's `relay`, which
-//! authenticates a caller first.  A session already knows who called.
+//! stationd's `relay` serves the same protocol over TCP, and authenticates
+//! the caller first.  Here the session has already identified the caller.
 
 use crate::session::State;
 use urf::mail::fbb::sid::SidFlags;
@@ -26,8 +25,8 @@ use async_trait::async_trait;
 
 /// Inbound FBB relay mode.
 ///
-/// Ephemeral — one per session, never cached.  A forwarding session is
-/// over when the partner has nothing left to propose.
+/// A new one is made for each forwarding session, which is over when the
+/// partner has nothing left to propose.
 pub(super) struct FbbRelayMode {
     mail: MailHandles,
     ours: SidFlags,

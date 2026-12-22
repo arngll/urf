@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! How the node's sessions are wired to its stores and services: the
-//! registry of application modes built from them.
+//! Builds the registry of application modes from the node's stores and
+//! services.
 
 use crate::{bbs, node, session};
 use urf::auth;
@@ -16,15 +16,11 @@ use session::mode::{
 //
 // Design: [maker-decomposition](/docs/ubbnode/design/maker-decomposition.md)
 
-// ── Application mode registry assembly ───────────────────────────
-
-/// Assemble the application mode registry.
+/// Build the application mode registry.
 ///
-/// Registers one factory per configured application: Node always
-/// (the mandatory baseline), BBS when it is configured and the forward
-/// task runs, Chat
-/// when the chat engine is running.  The binary hands the result to
-/// every transport that runs sessions.
+/// Node is always registered.  The BBS is registered when it is configured
+/// and the forward task is running, and chat and CONVERS when each is
+/// configured and the conferences are available.
 pub fn app_modes(
     station: &StationView,
     handles: &Handles,

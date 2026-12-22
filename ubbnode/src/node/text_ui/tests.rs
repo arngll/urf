@@ -253,8 +253,7 @@ async fn unknown_command_shows_error() {
 
 #[tokio::test]
 async fn chat_unknown_when_not_configured() {
-    // When chat is not configured, the ChatParser is not in the
-    // stack, so CHAT is an unknown command.
+    // Chat is not configured, so its definitions are not on the stack.
     let mut ui = make_ui();
     let mut state = test_state();
     let responses = ui.process_line("CHAT", &mut state).await;
@@ -263,8 +262,7 @@ async fn chat_unknown_when_not_configured() {
 
 #[tokio::test]
 async fn bbs_unknown_when_not_configured() {
-    // When mail/BBS is not configured, the MailParser is not in
-    // the stack, so BBS is an unknown command.
+    // The BBS is not configured, so its definitions are not on the stack.
     let mut ui = make_ui();
     let mut state = test_state();
     let responses = ui.process_line("BBS", &mut state).await;
@@ -288,8 +286,8 @@ async fn connect_returns_transition() {
     );
 }
 
-/// The one line a station with the caller's password would send
-/// in answer to `challenge`.
+/// The line a station with the caller's password would send in answer to
+/// `challenge`.
 fn prove(challenge: &str, call: &str, password: &str) -> String {
     use urf::types::crypto::srp;
     let mut words = challenge.split_whitespace();
@@ -504,8 +502,6 @@ fn id(s: &str) -> station::Id {
     station::Id::parse(s).unwrap()
 }
 
-// ── Macros ──────────────────────────────────────────────────
-
 const REPL: &str = r#"
 binds "ReplCommands"
 command "b*ye" help="Leave" exits=#true
@@ -526,8 +522,8 @@ command "f*lag" returns="bool" help="Flag" {
 }
 "#;
 
-/// The commands the REPL tests define: what each is worth is the
-/// value it was given, or a command named by a word.
+/// The commands the REPL tests define.  Each returns the value it was
+/// given, or a command named by a word.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ReplCommands {
     Bye,

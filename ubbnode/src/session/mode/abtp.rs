@@ -4,10 +4,10 @@
 //!
 //! Design: [abtp-wiring](/docs/ubbnode/design/abtp-wiring.md)
 //!
-//! Handles inbound ABTP connections.  An ABTP session uses raw binary
-//! transport with COBS framing and HMAC-SHA256 authenticated frames.
-//! The sans-IO [`Inbound`](urf::mail::abtp::Inbound) sequencer drives the protocol;
-//! this module wires it to session IO and the message store.
+//! Handles inbound ABTP connections, which carry COBS-framed binary with
+//! HMAC-SHA256 authenticated frames.  The sans-IO
+//! [`Inbound`](urf::mail::abtp::Inbound) sequencer drives the protocol, and
+//! this module connects it to the session's TTY and the forward task.
 
 use urf::mail::forward::abtp;
 

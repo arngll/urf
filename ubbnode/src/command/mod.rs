@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! Typed command argument and query data types.
+//! Data types for the results of commands (e.g. [`StatsData`]).
 //!
-//! Defines the structured data types used for query results
-//! (e.g. [`StatsData`]).
-//!
-//! Reading (input boundary adapter) lives in [`read`](crate::definitions::read);
-//! formatting (output boundary adapter) lives in `crate::command::format`.
-//! This module owns the core data types that both sides share.
+//! Lines are read in [`read`](crate::definitions::read), and results are
+//! formatted in `crate::command::format`.
 
 pub(crate) mod definitions_parser;
 pub(crate) mod error;
@@ -26,12 +22,10 @@ use urf::types::netrom::routing;
 use urf::types::port;
 use urf::types::station;
 
-// ── Query data types ─────────────────────────────────────────────────
-
 /// A session entry (for the `USERS` command).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct UserEntry {
-    /// Left-hand side session description.
+    /// The caller, protocol, port and remote address of the session.
     pub local: String,
     pub placed: Option<String>,
     pub doing: Option<String>,
@@ -47,12 +41,12 @@ pub(crate) struct InfoData {
     pub alias: Option<urf::types::netrom::Alias>,
     /// Sysop-configured info message.
     pub info_msg: String,
-    /// Number of active L4 sessions.
+    /// Number of active sessions.
     pub session_count: usize,
 }
 
-/// The MHEARD list with the moment it is shown at, so the ages are
-/// the display's to compute.
+/// The MHEARD list, and the time it is shown at, from which the ages are
+/// computed.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MheardDisplay {
     pub entries: Vec<urf::types::mheard::Entry>,
@@ -121,7 +115,7 @@ pub(crate) struct AprsStation {
     pub last_port: Option<port::Name>,
 }
 
-/// System and per-port statistics (for the `STATS` command).
+/// Uptime, session count and packetd attachment (for the `STATS` command).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StatsData {
     /// System-level statistics.

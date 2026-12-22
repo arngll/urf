@@ -2,28 +2,18 @@
 
 //! Text formatting for structured command responses.
 //!
-//! The [`ResponseFormat`] trait provides a uniform `.format()` method on each
-//! response data type produced by [`crate::command`].  This is the
-//! output-side symmetric counterpart to the parser
-//! (`&str → parse() → Command`): structured data flows out of the core and
-//! each type renders itself as plain text for text-based transports (telnet,
-//! SSH, radio).  HTTP pages consume the structured data directly via maud
-//! templates and do not use this trait.
+//! The [`ResponseFormat`] trait gives each response type in
+//! [`crate::command`] a `.format()` method, which renders it as plain text
+//! for text-based transports (telnet, SSH, radio).
 
 use crate::command;
 use std::fmt::Write as _;
 
 /// Render a structured command response as plain text.
-///
-/// Each concrete response type from [`crate::command`] implements this
-/// trait independently, forming the output-side boundary adapter symmetric
-/// to the input-side parser.
 pub(crate) trait ResponseFormat {
     /// Produce a plain-text rendering suitable for BBS/terminal transports.
     fn format(&self) -> String;
 }
-
-// ── Helpers ───────────────────────────────────────────────────────────
 
 /// Format a digipeater path as `" via A,B,C"`, or an empty string if the
 /// path is empty.
@@ -36,7 +26,6 @@ pub(crate) fn format_via(via: &[impl std::fmt::Display]) -> String {
     }
 }
 
-/// Format a `SignedDuration` as a friendly human-readable duration (e.g. `2d 3h 15m`).
 fn heard_at(entry: &urf::types::mheard::Entry, tz: &jiff::tz::TimeZone) -> String {
     entry.last_heard.to_zoned_datetime(tz.clone()).strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
@@ -44,8 +33,6 @@ fn heard_at(entry: &urf::types::mheard::Entry, tz: &jiff::tz::TimeZone) -> Strin
 fn format_uptime(td: jiff::SignedDuration) -> String {
     std::time::Duration::try_from(td).ok().map(urf::types::duration::friendly).unwrap_or_default()
 }
-
-// ── Trait implementations ─────────────────────────────────────────────
 
 impl ResponseFormat for command::InfoData {
     fn format(&self) -> String {
@@ -555,10 +542,6 @@ mod tests {
         );
     }
 
-    // ── StatsData uptime ──────────────────────────────────────────
-
-    // ── format_elapsed ─────────────────────────────────────────────
-
     #[test]
     fn elapsed_zero() {
         assert_eq!(urf::types::duration::elapsed(jiff::SignedDuration::ZERO), "00:00:00");
@@ -587,8 +570,6 @@ mod tests {
             "00:00:00"
         );
     }
-
-    // ── MheardExtDisplay ────────────────────────────────────────────
 
     fn mheard_entry(call: &str, port: &str) -> urf::types::mheard::Entry {
         urf::types::mheard::Entry {

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-//! Macros: a named procedure whose signature is on its `def` line, a
-//! command definition, and whose body is command lines read when the
-//! macro is defined, against the stack and its own parameters, each
-//! a command in the body's scope that `[name]` calls.  A call to a
-//! macro is worth its body evaluated in that scope.
+//! Macros: named procedures that the user defines at the prompt.  The `def`
+//! line gives the macro's signature, and the lines after it are the body.
+//! The body is read when the macro is defined, against the stack and the
+//! macro's own parameters.  Each parameter is a command in the body's
+//! scope, called as `[name]`.  Calling a macro evaluates its body in that
+//! scope.
 //!
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
@@ -17,15 +18,16 @@ use crate::definitions::{
     Check, Command, Definitions, Diagnostic, Invocation, Param, Qual, ValueType, is_special_form,
 };
 
-/// A defined macro: the command its call is resolved by, and its body.
+/// A defined macro: the command that a call to it resolves to, and its
+/// body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Macro {
     pub verb: Command,
     pub body: Vec<Form>,
 }
 
-/// A definition in progress: `def` with the signature, then lines
-/// until `end`.
+/// A definition in progress: the signature from the `def` line, and the
+/// body lines read so far.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Definition {
     verb: Command,
@@ -33,19 +35,19 @@ pub(crate) struct Definition {
     body: Vec<Form>,
 }
 
-/// What a line did to a definition.
+/// The result of adding a line to a definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Step {
     More,
     Done(Box<Macro>),
 }
 
-/// Why a definition line, or a definition, is refused.
+/// Why a definition, or a line of one, was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub(crate) struct Error(pub String);
 
-/// The macros a session has, as definitions and their bodies.
+/// The macros defined in a session.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Macros {
     definitions: Definitions,
@@ -63,7 +65,7 @@ impl Defined for Scoped<'_> {
     }
 }
 
-/// A name with its least truncation marked, as a command takes it.
+/// Split a name at the `*` that marks its least truncation.
 fn named(name: &str) -> Result<(String, usize), Error> {
     if is_special_form(&name.replace('*', "")) {
         return Err(Error(format!("{name} is a special form")));
@@ -73,10 +75,10 @@ fn named(name: &str) -> Result<(String, usize), Error> {
 }
 
 impl Definition {
-    /// `def name signature`: the name with its least truncation
-    /// marked, then `name:type[=default]` per positional parameter
-    /// and `/name[:type][=default]` per qualifier, a bool when it has
-    /// no type.
+    /// Start a definition from the text after `def`: the name with its
+    /// least truncation marked, then `name:type[=default]` for each
+    /// positional parameter and `/name[:type][=default]` for each
+    /// qualifier.  A qualifier with no type is a bool.
     pub(crate) fn start(signature: &str) -> Result<Self, Error> {
         let mut items = signature.split_whitespace();
         let name = items.next().ok_or_else(|| Error("def needs a name".into()))?;
@@ -107,9 +109,10 @@ impl Definition {
         &self.verb.name
     }
 
-    /// One line of the definition: `end` finishes it, the macro worth
-    /// what its last line is; anything else is read now, against
-    /// `outer` beneath the parameters and the macro itself.
+    /// Add one line to the definition.  `end` finishes it, and the macro
+    /// returns what its last line returns.  Any other line is read at once,
+    /// looking names up in the parameters and the macro itself before
+    /// `outer`.
     pub(crate) fn line(&mut self, line: &str, outer: &dyn Defined) -> Result<Step, Diagnostic> {
         let line = line.trim();
         if line.eq_ignore_ascii_case("end") {
@@ -126,9 +129,9 @@ impl Definition {
     }
 }
 
-/// One signature item: `name:type[=default]` is a positional
-/// parameter, `/name[:type][=default]` a qualifier, a bool when it
-/// has no type.
+/// Add one signature item to `verb`.  `name:type[=default]` is a positional
+/// parameter and `/name[:type][=default]` is a qualifier, which is a bool
+/// if it has no type.
 fn arg(verb: &mut Command, item: &str) -> Result<(), Error> {
     let (spec, default) = match item.split_once('=') {
         Some((s, d)) => (s, Some(d.to_owned())),
@@ -178,8 +181,8 @@ fn arg(verb: &mut Command, item: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The parameters of `verb` as commands: each takes nothing and is
-/// worth a value of its type.
+/// The parameters of `verb` as commands.  Each has no arguments and returns
+/// a value of the parameter's type.
 fn parameters(verb: &Command) -> Vec<Command> {
     let params = verb.params.iter().map(|p| (p.name.as_str(), p.ty));
     let quals = verb.quals.iter().map(|q| (q.name.as_str(), q.ty));
@@ -201,7 +204,7 @@ fn parameters(verb: &Command) -> Vec<Command> {
 }
 
 impl Macros {
-    /// Keep `macro_`, in place of one of the same name.
+    /// Add `macro_`, replacing any macro with the same name.
     pub(crate) fn define(&mut self, macro_: Macro) -> Result<(), Error> {
         let mut verbs: Vec<Command> = self
             .definitions
@@ -216,14 +219,14 @@ impl Macros {
         Ok(())
     }
 
-    /// The command `word` names, when it is a macro's.
+    /// The macro that `word` names, if there is one.
     pub(crate) fn command(&self, word: &str) -> Option<&Command> {
         self.definitions.command(word)
     }
 
-    /// What a bound call to a macro is worth: its body, in the scope
-    /// where each parameter is a command worth the value the call
-    /// gave it.
+    /// The body of the macro that `bound` calls, with the scope to evaluate
+    /// it in, where each parameter is a command that returns the value
+    /// given in the call.
     pub(crate) fn expansion(&self, bound: &Invocation<'_>) -> Option<Expansion> {
         let body = self.bodies.get(&bound.verb.name)?;
         let params =
@@ -237,7 +240,7 @@ impl Macros {
         self.definitions.commands().iter().map(|c| c.name.clone()).collect()
     }
 
-    /// The macros as help entries, under Macros.
+    /// Help entries for the macros, in the Macros category.
     pub(crate) fn help(&self) -> Vec<HelpEntry> {
         self.definitions.help()
     }

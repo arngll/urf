@@ -4,9 +4,9 @@
 //!
 //! Design: [session-modes](/docs/ubbnode/design/session-modes.md)
 //!
-//! [`GatewayMode`] implements [`Mode`] for outbound L4 connects.
-//! The mode handles exit commands (`/B`, `/BYE`) locally; all other
-//! input is forwarded as data with a trailing CR.
+//! [`GatewayMode`] implements [`Mode`] for outbound calls.  It handles the
+//! exit commands (`/B`, `/BYE`) itself, and sends all other input to the
+//! remote station with a trailing CR.
 
 use urf::circuit;
 use urf::circuit::Circuit;
@@ -24,12 +24,10 @@ use async_trait::async_trait;
 
 /// Gateway session mode — bidirectional relay to a remote station.
 ///
-/// Ephemeral (not cached) — each outbound connect creates a fresh
-/// instance over the circuit the call placed.
+/// Each outbound call gets a new instance, which is not cached.
 ///
-/// The mode is line-oriented (cooked): user input is read via
-/// `read_line`, and `/B` exits cleanly.  Data sent to the remote
-/// has a trailing CR appended (matching AX.25/NET/ROM convention).
+/// User input is read a line at a time with `read_line`.  The CR added to
+/// each line follows the AX.25 and NET/ROM convention.
 pub(crate) struct GatewayMode {
     circuit: Circuit,
 }
@@ -39,10 +37,9 @@ impl GatewayMode {
         Self { circuit }
     }
 
-    /// Relay phase: bidirectional data relay.
-    ///
-    /// Multiplexes between user input, incoming data, and idle
-    /// timeout.  Returns the mode transition when the relay ends.
+    /// Relay data in both directions until the user leaves, the call ends,
+    /// or the session is idle for too long.  Returns the transition to
+    /// make.
     async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         loop {
             let idle_deadline = state.idle_deadline();
@@ -162,8 +159,6 @@ impl Mode for GatewayMode {
         // Gateway is ephemeral — no state to preserve.
     }
 }
-
-// ── Tests ────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {

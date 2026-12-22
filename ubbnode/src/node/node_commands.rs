@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! The session's own commands, `definitions/node.kdl` bound to
+//! The node's own commands, which bind `definitions/node.kdl` to
 //! NodeCommands: leaving (BYE, QUIT), the session's settings (LISTEN,
 //! PACLEN, IDLETIME), what the node knows about itself (VERSION, DATE,
-//! USERS, INFO, STATS, DUMP, TELSTATUS, LINKED), and CONNECT.
+//! USERS, INFO, STATS, DUMP, LINKED), and CONNECT.
 //!
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
@@ -60,7 +60,7 @@ pub(crate) struct NodeHandles {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NodeCommands {
     Bye,
-    /// LISTEN: show the ports, or set them; OFF is no ports.
+    /// LISTEN: show the ports, or set them.  OFF sets no ports.
     Listen {
         ports: Option<PortSet>,
     },
@@ -115,7 +115,7 @@ fn shown<T: ResponseFormat>(data: &T) -> Evaluated {
     Evaluated::text(data.format())
 }
 
-/// LISTEN's words: OFF, or the ports to listen on, as a mask.
+/// The ports given to LISTEN, if any.  OFF gives an empty set.
 fn listen_ports(bound: &Invocation<'_>) -> Result<Option<PortSet>, Diagnostic> {
     let words = bound.params_from("port")?;
     if words.is_empty() {
@@ -159,11 +159,11 @@ async fn sessions(handles: &NodeHandles) -> Result<Vec<Session>, urf::station::E
     }
 }
 
-/// Whether this station answers at `dst`, by one of its services'
-/// addresses or by the node's own.
+/// Whether this station answers calls to `dst`, which may be the address of
+/// one of its services or of the node itself.
 ///
-/// A call placed to one of them is a call to ourselves, and belongs on
-/// packetd's loopback rather than on the air or in the router.
+/// A call to such an address goes over packetd's loopback, not over the air
+/// or to the router.
 fn answers_here(handles: &NodeHandles, dst: &station::Id) -> bool {
     urf::session::Destinations::from_config(&handles.config)
         .is_ok_and(|answering| answering.answers_at(dst))
@@ -193,14 +193,11 @@ impl NodeCommands {
             }
             Self::Connect(target) => {
                 let endpoint = match target {
-                    // An address this station answers at is reached
-                    // here, whatever protocol would otherwise route
-                    // it: naming no port leaves packetd to serve
-                    // it over the loopback, which is what a call to
-                    // ourselves is.  A NET/ROM circuit would not do —
-                    // packetd offers one only to a NET/ROM
-                    // listener, and most of what a station answers
-                    // for listens on AX.25.
+                    // A call to an address that this station answers goes
+                    // over packetd's loopback, so the endpoint names no
+                    // port.  A NET/ROM circuit would not work, because
+                    // packetd offers one only to a NET/ROM listener, and
+                    // most of the station's services listen on AX.25.
                     Target::Netrom { dst } if answers_here(handles, &dst) => {
                         Endpoint::Ax25 { port: None, dst, via: Vec::new(), src: state.id }
                     }
@@ -584,19 +581,15 @@ mod tests {
         );
     }
 
-    /// A connect to an address this station answers at goes to the
-    /// loopback, not out.
+    /// A connect to an address this station answers goes to the loopback.
     ///
-    /// It used to be a NET/ROM circuit like any other bare callsign,
-    /// which packetd refused as "no route": a station's own
-    /// addresses are not in the routing table, and a NET/ROM circuit
-    /// is offered only to a NET/ROM listener anyway.
+    /// A station's own addresses are not in the routing table, and a
+    /// NET/ROM circuit is offered only to a NET/ROM listener.
     #[tokio::test]
     async fn a_connect_to_an_address_we_answer_at_names_no_port() {
         let id = |s: &str| station::Id::parse(s).unwrap();
         let mut config = urf::test_util::test_config();
-        // A service of ours on its own SSID, as a spawn or an
-        // attached daemon has.
+        // One of our services, on an SSID of its own.
         config.services.get_or_insert_with(Default::default).spawn =
             vec![urf::config::services::SpawnServiceConfig {
                 attach: urf::config::services::Attach::Tty,
@@ -637,7 +630,7 @@ mod tests {
         assert_eq!(*dst, id("N7LEM-4"));
         assert!(via.is_empty());
 
-        // A callsign we do not answer at is still a NET/ROM circuit.
+        // A callsign we do not answer is still a NET/ROM circuit.
         let responses = stack.dispatch("c VK2DOT", &mut state).await;
         let [_, Response::Transition(Next::Call(endpoint))] = responses.as_slice() else {
             panic!("a call, got {responses:?}");

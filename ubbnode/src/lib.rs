@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: ISC
 
-//! ubbnode — the node and BBS program stationd spawns once per
-//! session.
+//! ubbnode is the node and BBS program.  stationd starts one process for
+//! each session.
 //!
 //! stationd starts it with the session on standard input and output,
 //! its station socket on descriptor 3 and the caller in the
 //! environment ([session-manager](/docs/stationd/design/session-manager.md)
 //! 4.2).  It runs that one session in the mode stationd names: node,
-//! BBS, chat, CONVERS, ABTP or gateway.  It opens the stores itself;
-//! places its calls, takes part in the conferences and reaches forwarding and
-//! the session table through the station socket; reads the monitor
-//! and routing tables from packetd; and exits when the session ends.
-//! It runs on [`urf`].  Layering:
+//! BBS, chat, CONVERS, ABTP or gateway.  It opens the stores itself and
+//! reads the monitor and routing tables from packetd.  It uses the
+//! station socket to place calls, to take part in the conferences, and
+//! to reach forwarding and the session table.  It exits when the session
+//! ends.  It is built on [`urf`].  Layering:
 //! [the crate layering](/docs/design/layering.md).  Its modules:
 //!
 //! - [`definitions`] — the command definitions and their reader, which
@@ -25,20 +25,16 @@
 
 #![allow(rustdoc::private_intra_doc_links)]
 
-// The node's own types, its stores, and the ABTP and DIDADIT protocols.
 pub(crate) mod definitions;
 mod sync;
 
-// Sessions: the modes, the command language they read, the bridge from a circuit to a TTY, and routing arrivals to a service.
 pub mod command;
 pub(crate) mod commands;
 pub mod session;
 
-// The applications, and the services that run alongside them.
 pub(crate) mod bbs;
 pub(crate) mod node;
 
-// The registry of application modes the servers share.
 pub mod program;
 pub mod wiring;
 

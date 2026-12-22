@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! What every ubbnode process test needs: a child that dies with the
-//! test and a config on disk.
+//! Helpers for tests that run the ubbnode process.
 
 use std::path::{Path, PathBuf};
 

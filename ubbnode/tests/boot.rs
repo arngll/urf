@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! Two-process boot test, application half.
+//! Tests of what `ubbnode --check` prints.
 //!
 //! Design: [session-daemon](/docs/stationd/design/session-daemon.md).
-//!
 
 use std::time::Duration;
 
