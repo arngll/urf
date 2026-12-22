@@ -18,7 +18,7 @@ use winnow::error::{EmptyError, ParserError};
 use winnow::prelude::*;
 use winnow::{binary, token};
 
-use super::state::{Compression, NegotiatedParams, RejectMode, WindowSize};
+use super::state::{Compression, NegotiatedParams, RejectMode, RetriesRestart, WindowSize};
 use urf::codec::wire::Input;
 use urf_protocol::ax25::Modulus;
 
@@ -469,6 +469,7 @@ impl XidParams {
             resp_delay: Duration::from_millis(500),
             idle_timeout: Some(Duration::from_secs(180)),
             max_retries: self.retries.max(peer.retries),
+            retries_restart: RetriesRestart::default(),
             xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             reject_mode: self.reject_mode().min(peer.reject_mode()),
             compression: Compression::agreed(self.supports_compress() && peer.supports_compress()),

@@ -10,8 +10,13 @@ const fn named(properties: &'static [&'static str]) -> Args {
     Args { positional: Positional::Exactly(1), properties }
 }
 
-static NODE: Section =
-    Section { keys: &[key("telemetry", Type::Value), key("max-links", Type::Value)] };
+static NODE: Section = Section {
+    keys: &[
+        key("telemetry", Type::Value),
+        key("max-links", Type::Value),
+        key("n2-restarts-on-progress", Type::Value),
+    ],
+};
 
 static SESSIONS_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
 

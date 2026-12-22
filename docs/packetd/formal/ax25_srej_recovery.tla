@@ -79,8 +79,12 @@
 \* A sender in timer recovery counts every enquiry until a response
 \* acknowledges everything it has sent, so one whose new frames
 \* cross each answer gives up at N2 with nothing lost at all
-\* (Recovers, urf-73c.11).  The configurations that check anything
-\* else have N2 too large for that to happen.
+\* (Recovers, urf-73c.11).  packetd counts this way by default, as
+\* figures C4.5b and C4.5c of AX.25 2.2 do.  With RestartsOnProgress,
+\* its n2-restarts-on-progress, a frame that acknowledges something
+\* new starts the count again, and the same sender recovers.  The
+\* configurations that check anything else have N2 too large for the
+\* count to matter.
 \*
 \* To check, each with tlc -deadlock -config CONFIG ax25_srej_recovery:
 \*   ax25_srej_recovery.cfg                the multi-frame form
@@ -89,6 +93,7 @@
 \*   ax25_srej_recovery_session_lags.cfg   a session that lags
 \*   ax25_srej_recovery_cost.cfg           the cost, multi-frame form
 \*   ax25_srej_recovery_cost_single.cfg    the cost, an SREJ for each
+\*   ax25_srej_recovery_progress.cfg       a count progress restarts
 \* and these, each of which is expected to violate what it names:
 \*   ax25_srej_recovery_f_clear.cfg        NothingLost
 \*   ax25_srej_recovery_f_past_vr.cfg      FinalSrejIsTrue
@@ -104,6 +109,8 @@ CONSTANTS
     Total,          \* I frames the peer's session writes
     Window,         \* k at both ends: frames outstanding, and room to receive
     N2,             \* T1 expiries, and REJ bursts in a row, before giving up
+    RestartsOnProgress,     \* T1 expiries are counted again from the last
+                            \* frame that acknowledged something new
     MaxFaults,      \* fades and copies the channel makes, in all
     OnlyLosesI,     \* the channel loses I frames and does nothing else wrong
     SessionKeepsUp, \* the session takes each frame as it arrives
@@ -123,6 +130,7 @@ CONSTANTS
 ASSUME Total \in Nat \ {0}
 ASSUME Window \in Nat \ {0}
 ASSUME N2 \in Nat \ {0}
+ASSUME RestartsOnProgress \in BOOLEAN
 ASSUME MaxFaults \in Nat
 ASSUME OnlyLosesI \in BOOLEAN
 ASSUME SessionKeepsUp \in BOOLEAN
@@ -139,7 +147,9 @@ VARIABLES
                 \*   rejects     REJ bursts in a row, nothing acknowledged
                 \*   recovering  in timer recovery: a poll is out, or its
                 \*               answer left something unacknowledged
-                \*   rc          enquiries T1 has sent since it was not
+                \*   rc          enquiries T1 has sent since it was not,
+                \*               or since the last progress where
+                \*               RestartsOnProgress
                 \*   requeued    a final RNR held back what goes again
                 \*   selected    frames an SREJ has had sent again since
                 \*               the last poll
@@ -224,6 +234,7 @@ Acknowledges(fr) == fr.k # "SREJ" \/ fr.f \/ FClearAcknowledges
 Acknowledge(st, nr) ==
     [st EXCEPT !.va = nr,
                !.rejects = IF nr > st.va THEN 0 ELSE @,
+               !.rc = IF RestartsOnProgress /\ nr > st.va THEN 0 ELSE @,
                !.selected = {n \in @ : n >= nr}]
 
 \* What hearing an S frame comes to: the sender after it, the frames

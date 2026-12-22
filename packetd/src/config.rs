@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
-use protocol::ax25::state::Mod8Window;
+use protocol::ax25::state::{Mod8Window, RetriesRestart};
 use protocol::netrom::transport::Window;
 use protocol::rose::neighbor::MaxCalls;
 use urf::types::arngll::HamAddr;
@@ -111,6 +111,7 @@ pub(crate) struct NodeConfig {
     pub(crate) telemetry: bool,
     /// Maximum number of concurrent AX.25 links.  Default 1024.
     pub(crate) max_links: usize,
+    pub(crate) retries_restart: RetriesRestart,
 }
 
 /// A name the operator gave something, shared by reference count so
@@ -515,7 +516,7 @@ impl Config {
         let node = parse_node(doc)?;
         let sessions = parse_sessions(doc)?;
         let modems = parse_modems(doc)?;
-        let ports = parse_ports(doc)?;
+        let ports = parse_ports(doc, node.retries_restart)?;
         check_ports_on_modems(&modems, &ports)?;
         let netrom = parse_netrom(doc)?;
         let mqtt = parse_mqtt(doc)?;
@@ -533,16 +534,24 @@ impl Config {
 
 fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, Error> {
     let Some(node) = kdl_node(doc, "node") else {
-        return Ok(NodeConfig { telemetry: false, max_links: DEFAULT_MAX_LINKS });
+        return Ok(NodeConfig {
+            telemetry: false,
+            max_links: DEFAULT_MAX_LINKS,
+            retries_restart: RetriesRestart::default(),
+        });
     };
-    let children = block(node, "node")?;
-    let read = || -> Result<NodeConfig, Invalid> {
-        Ok(NodeConfig {
-            telemetry: kdl_bool(children, "telemetry")?.unwrap_or(false),
-            max_links: urf::kdl::kdl_usize(children, "max-links")?.unwrap_or(DEFAULT_MAX_LINKS),
-        })
-    };
-    read().map_err(|e| e.under("node").into())
+    parse_node_keys(block(node, "node")?).map_err(|e| e.under("node").into())
+}
+
+fn parse_node_keys(children: &kdl::KdlDocument) -> Result<NodeConfig, Invalid> {
+    Ok(NodeConfig {
+        telemetry: kdl_bool(children, "telemetry")?.unwrap_or(false),
+        max_links: urf::kdl::kdl_usize(children, "max-links")?.unwrap_or(DEFAULT_MAX_LINKS),
+        retries_restart: match kdl_bool(children, "n2-restarts-on-progress")? {
+            Some(true) => RetriesRestart::OnProgress,
+            Some(false) | None => RetriesRestart::WhenRecovered,
+        },
+    })
 }
 
 /// The one `address` node of `children`, whose first argument names
@@ -677,7 +686,10 @@ fn check_ports_on_modems(
     Ok(())
 }
 
-fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<port::Name, PortConfig>, Error> {
+fn parse_ports(
+    doc: &kdl::KdlDocument,
+    retries_restart: RetriesRestart,
+) -> Result<BTreeMap<port::Name, PortConfig>, Error> {
     let mut ports = BTreeMap::new();
 
     for (at, node) in nodes_named(doc, "port").enumerate() {
@@ -687,7 +699,7 @@ fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<port::Name, PortConfig
         let number = bounded("port", at as i128 + 1, "at most 65534 ports", |n| {
             u16::try_from(n).ok().filter(|&n| n <= port::HIGHEST).and_then(port::Num::new)
         })?;
-        let port = parse_port(node, number)?;
+        let port = parse_port(node, number, retries_restart)?;
         if ports.contains_key(&port.name) {
             return Err(invalid("port", &port.name, "duplicate port name").into());
         }
@@ -724,7 +736,11 @@ fn port_name(text: &str) -> Result<port::Name, Invalid> {
     port::Name::parse(text).map_err(|e| invalid("port", text, e.to_string()))
 }
 
-fn parse_port(node: &kdl::KdlNode, number: port::Num) -> Result<PortConfig, Error> {
+fn parse_port(
+    node: &kdl::KdlNode,
+    number: port::Num,
+    retries_restart: RetriesRestart,
+) -> Result<PortConfig, Error> {
     let name = port_name(&argument(node, "port")?)?;
     let label = format!("port \"{name}\"");
     let children = block(node, &label)?;
@@ -734,7 +750,7 @@ fn parse_port(node: &kdl::KdlNode, number: port::Num) -> Result<PortConfig, Erro
             modem: required(kdl_str(children, "modem")?, "modem")?.into(),
             channel: required(kdl_str(children, "channel")?, "channel")?.into(),
             medium: parse_medium(children)?,
-            ax25: parse_ax25_params(children)?,
+            ax25: parse_ax25_params(children, retries_restart)?,
             digipeat_to: kdl_bounded(children, "digipeat-to", "an integer from 1 to 65535", |n| {
                 u16::try_from(n).ok().and_then(port::Num::new)
             })?,
@@ -890,8 +906,12 @@ fn parse_port_netrom(doc: &kdl::KdlDocument) -> Result<PortNetrom, Error> {
     read().map_err(|e| e.under("netrom").into())
 }
 
-fn parse_ax25_params(doc: &kdl::KdlDocument) -> Result<Ax25Params, Error> {
+fn parse_ax25_params(
+    doc: &kdl::KdlDocument,
+    retries_restart: RetriesRestart,
+) -> Result<Ax25Params, Error> {
     let mut params = Ax25Params::default();
+    params.link.retries_restart = retries_restart;
 
     if let Some(d) = kdl_duration(doc, "t1")? {
         params.link.t1 = d;

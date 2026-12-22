@@ -398,6 +398,7 @@ pub struct NegotiatedParams {
     resp_delay: Duration,       // T2
     idle_timeout: Duration,     // T3
     max_retries: u8,            // N2
+    retries_restart: RetriesRestart,  // when the count toward N2 starts over
     reject_mode: RejectMode,
 }
 ```
@@ -993,6 +994,27 @@ Connected answered the request, and the peer's DM to a link we
 thought up was ignored, so the link polled a station that had none
 with us.  Both bring the link down now (`on_disconnect_request` from
 recovery too, `Connected::on_peer_dm`, the SDL's error E).
+
+Because the retry count starts over only when everything is
+acknowledged, a link can be given up on although nothing was lost.  A
+sender that keeps writing during recovery may have a new I frame cross
+each answer, so that no answer ever acknowledges everything, and once
+T1 has run out N2 times the link goes down with the peer answering
+every enquiry and taking every frame (urf-73c.11).  It takes a T1
+that keeps running out early, one shorter than the peer's delay in
+acknowledging for example.  `n2-restarts-on-progress` in the `node`
+block changes the count for every link packetd has: with it on, any
+frame that acknowledges one not acknowledged before starts the count
+over (`RetriesRestart::OnProgress`), and the next T1 to run out is
+the first of N2 again.  N2 then bounds the enquiries sent since the
+last progress instead of those sent since recovery began, and nothing
+sent on the air changes.  A peer that acknowledges what it receives
+but never answers an enquiry then holds the link in recovery for as
+long as the session keeps writing, where the default gives it up.  The
+option is off by default because figures C4.5b and C4.5c of the
+standard count the other way, as Direwolf does.  Linux starts its
+count over at any response with F set, whether or not that
+acknowledges anything.
 
 A link whose DISC is out still answers the peer, as C4.3 has it: the
 peer's DISC with UA (`AwaitingRelease::on_disc`, ukza-831.97), and
@@ -3162,6 +3184,7 @@ determines what was received.
 ```kdl
 node {
     max-links 1024          // optional: the AX.25 links held at once
+    n2-restarts-on-progress #false  // optional: count retries from the last progress
 }
 
 sessions {
@@ -4472,7 +4495,9 @@ with TLC in all three reject modes over a channel that loses and copies
 frames.  It states that no frame leaves the send window before the
 receiver has it, that an SREJ with F set is true, that a REJ and an SREJ
 never stand together, that recovery ends, and that where only I frames are
-lost no more of them go again by SREJ than were lost.
+lost no more of them go again by SREJ than were lost.  With N2 small it also
+shows a sender giving up with nothing lost, and the same sender recovering
+with `n2-restarts-on-progress` on (urf-73c.11).
 
 #### Stale copies and the frame lifetime
 

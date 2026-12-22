@@ -4,7 +4,6 @@
 
 use super::*;
 
-use protocol::ax25::state::RetriesRestart;
 use urf::types::arngll::testing::ham;
 use urf::types::station::testing::id;
 use urf::wire::link::{Framing, Modulation};
@@ -1286,7 +1285,7 @@ fn what_restarts_the_retry_count_is_true_or_false_and_not_a_ports_to_say() {
     assert_eq!(
         refusal(&config_with_ax25("n2-restarts-on-progress #true")),
         "configuration does not match the schema:\n  \
-         line 17: unknown key \"n2-restarts-on-progress\" in port"
+         line 17: unknown key \"n2-restarts-on-progress\" in port (did you mean \"n2\"?)"
     );
 }
 

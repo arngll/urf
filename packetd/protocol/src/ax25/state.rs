@@ -560,6 +560,7 @@ pub struct Configured {
     pub t3: Duration,
     /// N2: maximum retransmission count.
     pub n2: NonZeroU8,
+    pub retries_restart: RetriesRestart,
     /// How many times an unanswered XID command goes again before the
     /// station is taken for v2.0 and the connection made with SABM.
     pub xid_retries: u8,
@@ -577,6 +578,7 @@ impl Default for Configured {
             t2: Duration::from_millis(500),
             t3: Duration::from_secs(180),
             n2: NonZeroU8::new(10).expect("ten"),
+            retries_restart: RetriesRestart::default(),
             xid_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             compression: false,
         }
@@ -595,9 +597,26 @@ impl From<Configured> for NegotiatedParams {
             resp_delay: configured.t2,
             idle_timeout: Some(configured.t3),
             max_retries: configured.n2.get(),
+            retries_restart: configured.retries_restart,
             xid_max_retries: configured.xid_retries,
             reject_mode: RejectMode::Rej,
             compression: Compression::offered(configured.compression),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RetriesRestart {
+    #[default]
+    WhenRecovered,
+    OnProgress,
+}
+
+impl RetriesRestart {
+    fn after_progress(self, retry_count: u8) -> u8 {
+        match self {
+            Self::WhenRecovered => retry_count,
+            Self::OnProgress => 0,
         }
     }
 }
@@ -644,6 +663,7 @@ pub struct NegotiatedParams {
     pub(crate) idle_timeout: Option<Duration>,
     /// N2: maximum retry count.
     pub(crate) max_retries: u8,
+    pub(crate) retries_restart: RetriesRestart,
     /// How many times an unanswered XID command goes again.
     ///
     /// After that, a station that answers none is taken for v2.0 and
@@ -708,6 +728,7 @@ impl NegotiatedParams {
         NegotiatedParams {
             resp_delay: self.resp_delay,
             idle_timeout: self.idle_timeout,
+            retries_restart: self.retries_restart,
             xid_max_retries: self.xid_max_retries,
             ..agreed
         }
@@ -1353,12 +1374,14 @@ impl Connected {
     /// Take the acknowledgment up to `nr`.  The first frame out is
     /// the one being timed, so an acknowledgment that moves V(A) ends
     /// its round trip.
-    fn acknowledge_up_to(&mut self, nr: Seq) -> RoundTrip {
+    fn acknowledge_up_to(&mut self, ctx: &LinkContext, nr: Seq) -> RoundTrip {
         let advanced = nr != self.va();
         if advanced {
             // A frame got through in sequence: not a REJ storm, and
             // the peer has taken something on this link.
             self.conditions.rejects = 0;
+            self.conditions.retry_count =
+                ctx.params.retries_restart.after_progress(self.conditions.retry_count);
             self.taken = Taken::Something;
         }
         self.windows.tx.acknowledge_up_to(nr);
@@ -1528,7 +1551,7 @@ impl Connected {
         }
         let acknowledged = acknowledged.unwrap_or(self.va());
         let advanced = acknowledged != self.va();
-        let ended = self.acknowledge_up_to(acknowledged);
+        let ended = self.acknowledge_up_to(ctx, acknowledged);
 
         let out = self.on_s_kind(ctx, frame, advanced);
         let out = WindowEffects { round_trip: ended.or(out.round_trip), ..out };
@@ -1701,7 +1724,7 @@ impl Connected {
             };
         }
         let advanced = nr != self.va();
-        let ended = self.acknowledge_up_to(nr);
+        let ended = self.acknowledge_up_to(ctx, nr);
         let acknowledged = self.acknowledged(ctx, advanced);
         let out = self.on_i_ns(ctx, frame);
         WindowEffects {
@@ -2217,7 +2240,7 @@ impl TimerRecovery {
             return Answered::Recovering(self, effects);
         }
         let round_trip = self.enquiry_round_trip(ctx);
-        self.inner.acknowledge_up_to(nr);
+        self.inner.acknowledge_up_to(ctx, nr);
         if kind == SupervisoryKind::Rnr {
             self.inner.enter_tx_busy();
         } else {

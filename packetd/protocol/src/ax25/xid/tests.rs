@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::ax25::state::RetriesRestart;
 
 fn v22_negotiated() -> NegotiatedParams {
     NegotiatedParams {
