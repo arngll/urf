@@ -12,8 +12,8 @@ thiserror.workspace = true
 tracing.workspace = true
 twmodem = { path = "../modem" }
 
-# loom stands in for std's atomics when the loom models run
-# (RUSTFLAGS='--cfg timberwolf_loom', tools/loom.sh).
+# The loom models use loom's atomics in place of std's. tools/loom.sh builds
+# them with RUSTFLAGS='--cfg timberwolf_loom'.
 [target.'cfg(timberwolf_loom)'.dependencies]
 loom = "0.7.2"
 

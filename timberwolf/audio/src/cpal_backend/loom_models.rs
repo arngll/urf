@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! Every interleaving of the output callback with the writer asking how
-//! long its transmission has left to play.
+//! A loom model of the output callback running while the writer asks how
+//! much of its transmission is left to play.  Loom checks every
+//! interleaving of the two.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -11,9 +12,9 @@ use loom::sync::atomic::AtomicUsize;
 
 use super::*;
 
-/// The ring buffer as the two threads see it: its count of queued
-/// samples, which ringbuf publishes with release ordering and reads
-/// with acquire ordering.
+/// Models the ring buffer by the one thing both threads read from it, its
+/// count of queued samples. ringbuf publishes that count with release
+/// ordering and reads it with acquire ordering.
 #[derive(Clone)]
 struct Ring(Arc<AtomicUsize>);
 
@@ -34,12 +35,13 @@ impl Drain for Ring {
 
 const RATE: f64 = 48000.0;
 
-/// The last 10 ms of a transmission, queued.
+/// The number of samples queued at the end of a transmission: 10 ms of
+/// audio.
 const LAST: usize = 480;
 
-/// However the callback taking the last samples interleaves with the
-/// writer asking how long they have to play, the writer never counts
-/// less than the 10 ms the device still has to play.
+/// The writer asks how long is left to play while the callback takes the
+/// last samples from the queue.  In every interleaving, the answer is at
+/// least the 10 ms that the device still has to play.
 #[test]
 fn the_writer_never_counts_less_than_the_device_has_to_play() {
     loom::model(|| {
@@ -52,8 +54,8 @@ fn the_writer_never_counts_less_than_the_device_has_to_play() {
                 play(&mut ring, &sounding, &mut out, Duration::ZERO, Duration::ZERO);
             })
         };
-        // The writer runs on a thread of its own, as the TX thread does:
-        // loom 0.7 interleaves the model's main thread with the others
+        // The writer has a thread of its own, as the TX thread does.  In
+        // loom 0.7 the model's main thread is interleaved with the others
         // only after its first access.
         let writer = loom::thread::spawn(move || remaining(&ring, &sounding, Duration::ZERO));
         let left = writer.join().expect("the writer");

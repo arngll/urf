@@ -1,16 +1,18 @@
-//! I/Q audio adapter.
+//! Conversion between hardware audio (real f32 samples) and complex
+//! baseband (`Iq`).
 //!
-//! Converts between hardware audio (real f32 samples) and complex
-//! baseband (`Iq`) at the system boundary.  Two modes:
+//! There are two modes:
 //!
-//! - **Direct**: stereo audio, I=left Q=right.  For SDRs and radios
-//!   with direct modulator/discriminator access.
-//! - **Carrier**: single-channel audio with an NCO that shifts between
-//!   baseband and an audio-frequency carrier.  For standard sound cards.
+//! - **Direct**: stereo audio, with I on the left channel and Q on the
+//!   right.  This is for SDRs and radios that give direct access to the
+//!   modulator and discriminator.
+//! - **Carrier**: single-channel audio, with an NCO that shifts the signal
+//!   between baseband and an audio-frequency carrier.  This is for standard
+//!   sound cards.
 
 use twmodem::iq::{Iq, iq};
 
-/// I/Q adapter configuration.
+/// Selects how I/Q samples are carried in the audio.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum IqMode {
     /// Stereo audio: left channel = I, right channel = Q.
@@ -165,16 +167,15 @@ mod tests {
         let mut out = vec![Iq::default(); n];
         rx.to_iq(&real_in, &mut out);
 
-        // At baseband, a pure carrier becomes DC (re ≈ 0.5, im ≈ 0).
-        // (0.5 because mixing produces sum and difference; the difference
-        // is DC, the sum is at 2*fc which averages out over samples.)
+        // Mixing a carrier down gives a component at DC and one at 2*fc,
+        // each with half the amplitude.  The 2*fc component averages out
+        // over the samples, which leaves re ≈ 0.5 and im ≈ 0.
         let tail = &out[n * 3 / 4..];
         let avg_re: f32 = tail.iter().map(|s| s.re).sum::<f32>() / tail.len() as f32;
         let avg_im: f32 = tail.iter().map(|s| s.im).sum::<f32>() / tail.len() as f32;
         assert!(avg_re.abs() > 0.3, "re should be nonzero for carrier at baseband, got {}", avg_re);
         assert!(avg_im.abs() < 0.1, "im should be near zero for pure carrier, got {}", avg_im);
 
-        // Up-convert back to audio.
         let mut tx = IqAdapter::new(IqMode::Carrier { carrier_hz }, sr);
         let mut real_out = vec![0.0f32; n];
         tx.from_iq(&out, &mut real_out);

@@ -1,10 +1,7 @@
-//! Audio backend abstraction.
+//! The interface between timberwolf and the audio hardware.
 //!
-//! The audio engine is parameterized on an audio backend, not hardcoded
-//! to cpal. This enables:
-//! - `CpalBackend` for real hardware
-//! - `LoopbackBackend` for testing (TX output → RX input in memory)
-//! - Future backends (SDR, network audio, etc.)
+//! `AudioBackend` is a trait so that code using audio does not depend on
+//! cpal. `CpalBackend` implements it for real hardware.
 
 use std::time::Duration;
 
@@ -17,24 +14,25 @@ pub struct StreamConfig {
     pub channels: u16,
 }
 
-/// A producer of audio samples (input/RX side).
+/// A source of audio samples (the RX side).
 pub trait AudioInput: Send + 'static {
-    /// Read samples into the buffer. Returns the number of samples written.
-    /// Non-blocking: returns 0 if no samples are available.
+    /// Reads samples into `buf` without blocking. Returns the number of
+    /// samples read, which is 0 if none are available.
     fn read(&mut self, buf: &mut [f32]) -> usize;
 }
 
-/// A consumer of audio samples (output/TX side).
+/// A sink for audio samples (the TX side).
 pub trait AudioOutput: Send + 'static {
-    /// Write samples from the buffer. Returns the number of samples consumed.
-    /// Non-blocking: returns 0 if the buffer is full.
+    /// Writes samples from `buf` without blocking. Returns the number of
+    /// samples accepted, which is 0 if the output's buffer is full.
     fn write(&mut self, buf: &[f32]) -> usize;
 
-    /// How long the samples already written take to finish playing.
+    /// Returns how long the samples already written will take to finish
+    /// playing.
     fn unplayed(&self) -> Duration;
 }
 
-/// Factory for creating audio input/output pairs.
+/// Opens audio inputs and outputs, and lists the devices they can use.
 pub trait AudioBackend: Send + Sync + 'static {
     /// Open an audio input stream.
     fn open_input(
@@ -78,11 +76,11 @@ pub enum BackendError {
 // Loopback backend for testing
 // ---------------------------------------------------------------------------
 
-/// In-memory loopback: TX output feeds directly into RX input.
+/// A backend that needs no sound card, for tests.
 ///
-/// No sound card needed. The loopback has a fixed-size ring buffer
-/// between the TX and RX sides. This enables full end-to-end testing
-/// of the audio engine without hardware.
+/// Its streams are not connected to each other: an input reads silence and
+/// an output discards what is written to it. [`loopback_pair`] returns an
+/// output and an input that are connected.
 pub struct LoopbackBackend {
     _buffer_size: usize,
 }
@@ -99,8 +97,7 @@ impl AudioBackend for LoopbackBackend {
         _device: &str,
         _config: &StreamConfig,
     ) -> Result<Box<dyn AudioInput>, BackendError> {
-        // The input side will be connected to an output via a shared buffer.
-        // For now, return a placeholder that reads silence.
+        // The input is not connected to any output, so it reads silence.
         Ok(Box::new(SilenceInput))
     }
 
@@ -122,17 +119,19 @@ impl AudioBackend for LoopbackBackend {
     }
 }
 
-/// A loopback pair: TX writes to a shared ring buffer, RX reads from it.
+/// Returns a connected output and input: samples written to the output can
+/// be read from the input. They share a ring buffer of `buffer_size`
+/// samples.
 pub fn loopback_pair(buffer_size: usize) -> (LoopbackOutput, LoopbackInput) {
     let buf = ringbuf::HeapRb::<f32>::new(buffer_size);
     let (prod, cons) = buf.split();
     (LoopbackOutput { prod }, LoopbackInput { cons })
 }
 
-/// TX side of a loopback pair.
+/// The TX side of a loopback pair.
 ///
-/// It plays what it is given at once: the input can read it as soon as
-/// it is written.
+/// A sample counts as played as soon as it is written, because the input
+/// can read it immediately.
 pub struct LoopbackOutput {
     prod: ringbuf::HeapProd<f32>,
 }
@@ -147,7 +146,7 @@ impl AudioOutput for LoopbackOutput {
     }
 }
 
-/// RX side of a loopback pair.
+/// The RX side of a loopback pair.
 pub struct LoopbackInput {
     cons: ringbuf::HeapCons<f32>,
 }
@@ -158,7 +157,7 @@ impl AudioInput for LoopbackInput {
     }
 }
 
-/// Placeholder input that produces silence.
+/// An input that produces silence.
 struct SilenceInput;
 
 impl AudioInput for SilenceInput {
@@ -168,7 +167,7 @@ impl AudioInput for SilenceInput {
     }
 }
 
-/// Placeholder output that discards samples.
+/// An output that discards its samples.
 struct NullOutput;
 
 impl AudioOutput for NullOutput {

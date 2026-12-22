@@ -1,12 +1,11 @@
-//! twaudio — audio device I/O.
+//! Audio device I/O.
 //!
-//! Thin hardware abstraction over audio devices. Opens devices,
-//! manages lockfree ring buffers between real-time callbacks and
-//! processing threads, and provides a loopback backend for testing.
+//! This crate opens audio devices, moves samples between their real-time
+//! callbacks and the processing threads through lock-free ring buffers, and
+//! provides an in-memory loopback for tests.
 //!
-//! Does NOT contain DSP, protocol logic, pipeline composition,
-//! telemetry, or PTT control. Those belong in the daemon or their
-//! own modules.
+//! DSP, protocol logic, pipeline composition, telemetry and PTT control do
+//! not belong here.
 
 pub mod backend;
 pub mod cpal_backend;

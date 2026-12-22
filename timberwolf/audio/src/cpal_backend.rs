@@ -1,8 +1,8 @@
-//! cpal audio backend — real hardware I/O.
+//! Audio backend for real hardware, using cpal.
 //!
-//! Opens audio devices via cpal, runs real-time callbacks that shuttle
-//! samples through lock-free ring buffers, and exposes them via the
-//! `AudioInput`/`AudioOutput` traits.
+//! Each stream has a real-time callback, run by cpal, which exchanges
+//! samples with the processing thread through a lock-free ring buffer. The
+//! processing thread's end is an `AudioInput` or an `AudioOutput`.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 
-// The output callback and the writer share when the device finishes
-// playing: loom's atomic when the loom models run.
+// The output callback and the writer share an atomic that records when the
+// device finishes playing. The loom models need it to be loom's type.
 #[cfg(timberwolf_loom)]
 use loom::sync::atomic::AtomicU64;
 #[cfg(not(timberwolf_loom))]
@@ -22,9 +22,9 @@ use crate::backend::{
     AudioBackend, AudioInput, AudioOutput, BackendError, DeviceInfo, StreamConfig,
 };
 
-/// Ring buffer size in samples between the cpal callback and the consumer.
-/// ~100ms at 48kHz — enough headroom for processing jitter without
-/// adding perceptible latency.
+/// Size in samples of the ring buffer between the cpal callback and the
+/// processing thread. At 48 kHz this is about 100 ms of mono audio, which
+/// absorbs processing jitter without adding perceptible latency.
 const RING_BUFFER_SAMPLES: usize = 4800;
 
 /// Real hardware audio backend via cpal.
@@ -72,8 +72,8 @@ impl AudioBackend for CpalBackend {
                     if let Ok(mut p) = prod_cb.try_lock() {
                         p.push_slice(data);
                     }
-                    // If we can't lock, drop the samples — never block the
-                    // real-time thread.
+                    // If the lock is held, drop the samples, because the
+                    // real-time thread must not block.
                 },
                 |err| {
                     tracing::error!("cpal input stream error: {}", err);
@@ -150,10 +150,11 @@ impl AudioBackend for CpalBackend {
     }
 }
 
-/// RX side: cpal callback pushes samples, processing thread pulls.
+/// The receive side: the cpal callback pushes samples and the processing
+/// thread pulls them.
 struct CpalInput {
     cons: ringbuf::HeapCons<f32>,
-    // Hold the stream alive — dropping it stops audio capture.
+    // Dropping the stream stops audio capture, so it is kept here.
     _stream: cpal::Stream,
 }
 
@@ -168,7 +169,8 @@ impl AudioInput for CpalInput {
     }
 }
 
-/// TX side: processing thread pushes samples, cpal callback pulls.
+/// The transmit side: the processing thread pushes samples and the cpal
+/// callback pulls them.
 struct CpalOutput {
     prod: ringbuf::HeapProd<f32>,
     sounding: Arc<Sounding>,
@@ -198,7 +200,8 @@ trait Queued {
 
 /// The output callback's end of the queue.
 trait Drain: Queued {
-    /// Move up to `out.len()` queued samples into `out`; how many moved.
+    /// Moves up to `out.len()` queued samples into `out` and returns how
+    /// many were moved.
     fn drain(&mut self, out: &mut [f32]) -> usize;
 }
 
@@ -220,9 +223,10 @@ impl Drain for ringbuf::HeapCons<f32> {
     }
 }
 
-/// The output callback's turn at `now`: fill the device's buffer `out`
-/// from `queue`, zero-filling what the queue lacks, and record when
-/// what the device took finishes playing.
+/// Fills the device's buffer `out` from `queue` when the output callback
+/// runs at time `now`. If the queue has too few samples, the rest of `out`
+/// is filled with zeros. Also records when the device will finish playing
+/// the samples it was given.
 fn play(
     queue: &mut impl Drain,
     sounding: &Sounding,
@@ -230,31 +234,34 @@ fn play(
     latency: Duration,
     now: Duration,
 ) {
-    // Record when the device finishes before the samples leave the
-    // queue: a writer that sees them gone then sees when they finish,
-    // and never counts the samples as played while the device holds
-    // them.  Only this callback drains, so the queue holds `taking`.
+    // Record the finish time before removing the samples from the queue. A
+    // writer that sees the samples gone then also sees when they finish, so
+    // it never counts them as played while the device still holds them.
+    // Only this callback removes samples, so the queue still holds at least
+    // `taking` of them when `drain` is called.
     let taking = queue.queued().min(out.len());
     sounding.took(taking, latency, now);
     let taken = queue.drain(&mut out[..taking]);
     out[taken..].fill(0.0);
 }
 
-/// How long the writer's `queue` and the device take, from `now`, to
-/// finish playing.
+/// Returns how long, from `now`, it takes to play everything in the
+/// writer's `queue` and in the device.
 fn remaining(queue: &impl Queued, sounding: &Sounding, now: Duration) -> Duration {
     sounding.unplayed(queue.queued(), now)
 }
 
-/// How far behind the callback the device plays what it is given.
+/// Returns the delay between the callback and the moment the device plays
+/// the samples that the callback gave it.
 fn latency(info: &cpal::OutputCallbackInfo) -> Duration {
     let stamp = info.timestamp();
     stamp.playback.saturating_duration_since(stamp.callback)
 }
 
-/// How long an output takes to finish playing: the samples still
-/// queued for the device, and what the device holds until
-/// `sounding_until`, both measured from the stream's start.
+/// Returns how long an output takes to finish playing. This is the time for
+/// the samples still queued for the device, plus the time left until
+/// `sounding_until`, when the device finishes the samples it already has.
+/// `sounding_until` and `now` are measured from the start of the stream.
 fn unplayed(
     queued_samples: usize,
     samples_per_sec: f64,
@@ -265,8 +272,8 @@ fn unplayed(
         + sounding_until.saturating_sub(now)
 }
 
-/// When the last sample the device took finishes playing, shared
-/// between the output callback and the writer.
+/// The time at which the device finishes playing the last sample it was
+/// given, shared between the output callback and the writer.
 struct Sounding {
     started: Instant,
     samples_per_sec: f64,
@@ -278,7 +285,8 @@ impl Sounding {
         Self { started: Instant::now(), samples_per_sec, until_nanos: AtomicU64::new(0) }
     }
 
-    /// The device took `samples` at `now`, to play `latency` later.
+    /// Records that the device was given `samples` at `now` and starts
+    /// playing them after `latency`.
     fn took(&self, samples: usize, latency: Duration, now: Duration) {
         if samples == 0 {
             return;
@@ -297,15 +305,15 @@ impl Sounding {
     }
 }
 
-/// Whether we need an input or output device.
+/// Whether to look for an input device or an output device.
 #[derive(Clone, Copy)]
 enum DeviceDirection {
     Input,
     Output,
 }
 
-/// Find a device by name.  "default" returns the host's default device
-/// for the requested direction.
+/// Finds a device by its id, or failing that by its name. "default" selects
+/// the host's default device for `direction`.
 fn find_device<H: HostTrait>(
     host: &H,
     host_id: cpal::HostId,
