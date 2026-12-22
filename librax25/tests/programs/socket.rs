@@ -520,6 +520,25 @@ fn a_count_of_filler_lsockemud_never_answers_is_etimedout_and_the_handler_runs()
 }
 
 #[test]
+fn a_handler_runs_under_the_programs_mask_after_connect_has_closed_every_descriptor_it_opened() {
+    let lsockemud = Lsockemud::new();
+    let program = Program::build("connect_handler.c", Linking::Linked).start(lsockemud.path(), &[]);
+    let ours = Socket::new(Family::Ax25, Kind::Seqpacket);
+    lsockemud.asked(socket(3, 5, 0)).alone().attaching(&done(), &ours.program);
+    let connect = call(Call::Connect { nonblocking: false, address: KZ2X_2.to_vec() });
+    let placed = lsockemud.asked(connect).about(&ours.name);
+    program.signal(libc::SIGUSR2);
+    placed.interrupted().reply(&Reply::Fill);
+    filled(&lsockemud, &ours).reply(&failed(libc::EINPROGRESS));
+    let expected = "socket: descriptor EDOM\n\
+                    connect: -1 EINTR\n\
+                    \x20 descriptors open in the handler: 0 more\n\
+                    \x20 blocked in the handler: HUP USR2\n";
+    assert_eq!(program.output(), expected);
+    lsockemud.heard_nothing();
+}
+
+#[test]
 fn a_blocking_connect_lsockemud_never_accepts_is_etimedout() {
     let lsockemud = Lsockemud::new();
     let _waiting = lsockemud.accepting_no_more();
