@@ -2110,15 +2110,22 @@ impl Connected {
     /// proposal that disagrees with it, or cannot be read, gets the
     /// defaults at it.
     pub(crate) fn on_xid_command(&mut self, ctx: &mut LinkContext, frame: &Frame) -> WindowEffects {
-        let modulus = ctx.params.modulus();
-        let our_xid = super::xid::XidParams::offer(&ctx.params);
         let peer = super::xid::XidParams::parse(frame.info()).ok();
-        let agreed = peer
-            .as_ref()
-            .map(|peer| our_xid.negotiate(peer))
-            .filter(|agreed| agreed.modulus() == modulus);
+        let agreed = peer.as_ref().and_then(|peer| agreed_with(ctx, peer));
         self.xid_answered = agreed.as_ref().map(|_| XidAnswered);
-        ctx.settle_proposal(agreed, modulus);
+        self.settle(ctx, agreed);
+        let answer = response_u_echoing(ctx, Unnumbered::Xid, frame).with_info(Bytes::from(
+            super::xid::XidParams::from_params(&ctx.params).encode_answer(),
+        ));
+        self.windows.tx.push(answer);
+        WindowEffects {
+            indications: peer.as_ref().map_or_else(Vec::new, doubted),
+            ..WindowEffects::NONE
+        }
+    }
+
+    fn settle(&mut self, ctx: &mut LinkContext, agreed: Option<NegotiatedParams>) {
+        ctx.settle_proposal(agreed, ctx.params.modulus());
         // Applying them replaces the windows, which starts V(S) and
         // V(R) over and drops what is queued.  That is right for a
         // link coming up and wrong for one that is up, in three ways:
@@ -2138,15 +2145,12 @@ impl Connected {
         if self.windows.untouched() {
             self.apply_negotiated_params(ctx);
         }
-        let answer = response_u_echoing(ctx, Unnumbered::Xid, frame).with_info(Bytes::from(
-            super::xid::XidParams::from_params(&ctx.params).encode_answer(),
-        ));
-        self.windows.tx.push(answer);
-        WindowEffects {
-            indications: peer.as_ref().map_or_else(Vec::new, doubted),
-            ..WindowEffects::NONE
-        }
     }
+}
+
+fn agreed_with(ctx: &LinkContext, peer: &super::xid::XidParams) -> Option<NegotiatedParams> {
+    let agreed = super::xid::XidParams::offer(&ctx.params).negotiate(peer);
+    (agreed.modulus() == ctx.params.modulus()).then_some(agreed)
 }
 
 /// State 4: timer recovery — retransmission after T1 expiry.
