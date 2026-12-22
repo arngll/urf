@@ -218,7 +218,7 @@ fn caller() -> Caller {
     Caller {
         remote: station("3100765432", "G4KLX").into(),
         local: station("3100123456", "KZ2X-1").into(),
-        via: Via::new(vec![id("N0CALL-7")]).unwrap(),
+        via: path(&["KZ2X-1", "N0CALL-7"]),
         called_via: path(&["G4KLX", "N0CALL-7"]),
         through: NeighborLinked {
             neighbor: id("N0CALL-7"),
@@ -264,6 +264,12 @@ fn called_name() -> Vec<u8> {
 }
 
 fn callers_name() -> Vec<u8> {
+    let count = 2u32.to_le_bytes();
+    let digipeaters = [N0CALL_7_WRITTEN, KZ2X_1_WRITTEN].concat();
+    [&ROSE_FAMILY[..], &FAR, &G4KLX_WRITTEN, &PADDING, &count, &digipeaters, &[0; 30]].concat()
+}
+
+fn far_name() -> Vec<u8> {
     let count = 1u32.to_le_bytes();
     [&ROSE_FAMILY[..], &FAR, &G4KLX_WRITTEN, &PADDING, &count, &N0CALL_7_WRITTEN, &[0; 37]].concat()
 }
@@ -567,7 +573,7 @@ fn a_blocking_connect_completes_with_its_reply_and_the_peer_is_the_address_calle
         ConnectOutcome::Reply(Reply::Done { result: 0, data: Vec::new() })
     );
     assert_eq!(socket.reading(), Reading::Packets);
-    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&callers_name()));
+    assert_eq!(decide(&mut socket, Call::GetPeerName), done(&far_name()));
 }
 
 #[test]

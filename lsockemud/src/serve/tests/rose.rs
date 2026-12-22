@@ -78,6 +78,10 @@ fn far_name() -> Vec<u8> {
     rose_sockaddr(FAR, G4KLX_WRITTEN, &[N0CALL_WRITTEN])
 }
 
+fn callers_name() -> Vec<u8> {
+    rose_sockaddr(FAR, G4KLX_WRITTEN, &[N0CALL_WRITTEN, KZ2X_1_WRITTEN])
+}
+
 fn rose_option(name: i32, value: u32) -> Call {
     Call::SetSockOpt { level: SOL_ROSE, name, value: value.to_le_bytes().to_vec() }
 }
@@ -171,7 +175,7 @@ fn caller() -> Caller {
     Caller {
         remote: station("3100765432", "G4KLX").into(),
         local: station("3100123456", "KZ2X-1").into(),
-        via: Path::new(vec![id("N0CALL")]).unwrap(),
+        via: Path::new(vec![id("KZ2X-1"), id("N0CALL")]).unwrap(),
         called_via: Path::new(vec![id("G4KLX"), id("N0CALL")]).unwrap(),
         through: through(),
         user_data: UserData::default(),
@@ -237,7 +241,7 @@ async fn accepted_on_rose0(lsockemud: &Lsockemud, recorder: &Recorder, defer: u3
     lsockemud.listen(&listener, 5).await;
     recorder.rings_rose(0, caller());
     let Message { data, attached } = accept(&listener).await;
-    assert_eq!(data, far_name());
+    assert_eq!(data, callers_name());
     attached.unwrap()
 }
 
@@ -684,11 +688,11 @@ async fn a_null_callsign_listener_answers_a_call_and_names_the_accepted_socket_b
     let listener = lsockemud.listening_on_rose0_for_every_callsign().await;
     recorder.rings_rose(0, caller_of("KZ2X-7"));
     let Message { data, attached } = accept(&listener).await;
-    assert_eq!(data, far_name());
+    assert_eq!(data, callers_name());
     let accepted = attached.unwrap();
     let called = rose_sockaddr(ROSE0, KZ2X_7_WRITTEN, &[G4KLX_WRITTEN, N0CALL_WRITTEN]);
     assert_eq!(lsockemud.call(&accepted, Call::GetSockName).await, done(&called));
-    assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&far_name()));
+    assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&callers_name()));
     assert_eq!(answers(&recorder, 1).await, vec![answered_with(3, Vec::new())]);
 }
 
@@ -701,7 +705,7 @@ async fn a_call_that_gives_no_callsigns_is_accepted_with_the_null_callsign_in_bo
     let call = Caller { remote: unnamed("3100765432"), local: unnamed("3100123456"), ..caller() };
     recorder.rings_rose(0, call);
     let Message { data, attached } = accept(&listener).await;
-    let far = rose_sockaddr(FAR, NULL, &[N0CALL_WRITTEN]);
+    let far = rose_sockaddr(FAR, NULL, &[N0CALL_WRITTEN, KZ2X_1_WRITTEN]);
     assert_eq!(data, far);
     let accepted = attached.unwrap();
     let near = rose_sockaddr(ROSE0, NULL, &[G4KLX_WRITTEN, N0CALL_WRITTEN]);
@@ -719,7 +723,7 @@ async fn two_null_callsign_listeners_at_one_address_share_its_name_and_the_last_
     assert_eq!(recorder.binds(), vec![held_address()]);
     recorder.rings_rose(0, caller_of("KZ2X-7"));
     let Message { data, .. } = accept(&second).await;
-    assert_eq!(data, far_name());
+    assert_eq!(data, callers_name());
     assert!(!readable_within(&first, HELD_OFF).await);
 }
 
@@ -734,11 +738,11 @@ async fn a_call_for_a_callsign_a_socket_holds_without_listening_reaches_the_null
     assert_eq!(recorder.binds(), vec![held("KZ2X", 7), held_address()]);
     recorder.rings_rose(0, caller_of("KZ2X-7"));
     let Message { data, attached } = accept(&listener).await;
-    assert_eq!(data, far_name());
+    assert_eq!(data, callers_name());
     let accepted = attached.unwrap();
     let called = rose_sockaddr(ROSE0, KZ2X_7_WRITTEN, &[G4KLX_WRITTEN, N0CALL_WRITTEN]);
     assert_eq!(lsockemud.call(&accepted, Call::GetSockName).await, done(&called));
-    assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&far_name()));
+    assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&callers_name()));
     assert_eq!(answers(&recorder, 1).await, vec![answered_with(5, Vec::new())]);
     assert_eq!(recorder.rejects(), Vec::new());
     assert!(!readable_within(&placing, HELD_OFF).await);
@@ -767,12 +771,12 @@ async fn a_call_is_answered_with_the_listeners_options_and_accept_gives_the_call
     let options = vec![setting(v1::rose::option::Value::T1(seconds(30)))];
     assert_eq!(answers(&recorder, 1).await, vec![answered_with(3, options)]);
     let Message { data, attached } = accept(&listener).await;
-    assert_eq!(data, far_name());
+    assert_eq!(data, callers_name());
     let accepted = attached.unwrap();
     assert_eq!(String::from_utf8(name_of(&accepted)).unwrap(), named(&accepted, "rose/seqpacket"));
     let called = rose_sockaddr(ROSE0, KZ2X_1_WRITTEN, &[G4KLX_WRITTEN, N0CALL_WRITTEN]);
     assert_eq!(lsockemud.call(&accepted, Call::GetSockName).await, done(&called));
-    assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&far_name()));
+    assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&callers_name()));
     let t1 = lsockemud.call(&accepted, rose_option_of(ROSE_T1)).await;
     assert_eq!(t1, done(&[30, 0, 0, 0]));
     send(&accepted, b"welcome\r", None);
@@ -784,7 +788,7 @@ async fn with_rose_defer_accept_gives_the_call_ringing_and_siocrsaccept_answers_
     let (lsockemud, recorder) = recorded().await;
     let accepted = accepted_on_rose0(&lsockemud, &recorder, 1).await;
     assert_eq!(recorder.answers(), Vec::new());
-    assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&far_name()));
+    assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&callers_name()));
     assert_eq!(lsockemud.call(&accepted, rose_option(ROSE_T3, 90)).await, done(&[]));
     send(&accepted, b"early\r", None);
     assert_eq!(recorder.answers(), Vec::new());

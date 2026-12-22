@@ -29,6 +29,9 @@ const ROSE0: &str = r#"interface "rose0" { rose { address "3100123456"; }; }"#;
 const FAR: &str = "  length: 64\n\
                    \x20 3100765432 G4KLX via N0CALL\n";
 
+const CALLER: &str = "  length: 64\n\
+                      \x20 3100765432 G4KLX via N0CALL via W7CCC\n";
+
 const NEAR: &str = "  length: 64\n\
                     \x20 3100123456 KZ2X-7\n";
 
@@ -60,7 +63,7 @@ fn caller() -> Caller {
     Caller {
         remote: station("3100765432", "G4KLX").into(),
         local: station("3100123456", "KZ2X-7").into(),
-        via: Digipeaters::new(vec![id("N0CALL")]).unwrap(),
+        via: Digipeaters::new(vec![id("W7CCC"), id("N0CALL")]).unwrap(),
         called_via: Digipeaters::new(vec![id("W7AAA"), id("W7BBB")]).unwrap(),
         through: through(),
         user_data: UserData::default(),
@@ -296,12 +299,12 @@ fn accepted() -> String {
         "poll: 1 EDOM\n\
          \x20 revents: POLLIN\n\
          accept: descriptor EDOM\n\
-         {FAR}\
+         {CALLER}\
          getsockname: 0 EDOM\n\
          \x20 length: 64\n\
          \x20 3100123456 KZ2X-7 via W7AAA via W7BBB\n\
          getpeername: 0 EDOM\n\
-         {FAR}"
+         {CALLER}"
     )
 }
 
