@@ -2900,10 +2900,15 @@ fn a_link_negotiating_answers_each_frame_the_peer_may_send() {
         timers: Timers::start(TimerId::T1, t1),
         ..Effects::EMPTY
     };
-    let ours =
-        Frame::response_u(remote(), local(), Unnumbered::Xid, Final::Final).with_info(Bytes::from(
-            super::super::xid::XidParams::capabilities(&link_context().params, true).encode(),
-        ));
+    let ours = xid_answer(&[
+        0x82, 0x80, 0x00, 0x1B, //
+        0x02, 0x02, 0x21, 0x00, //
+        0x03, 0x03, 0x82, 0xA8, 0x02, //
+        0x06, 0x04, 0x00, 0x00, 0x08, 0x00, //
+        0x08, 0x01, 0x04, //
+        0x09, 0x04, 0x00, 0x00, 0x0B, 0xB8, //
+        0x0A, 0x01, 0x0A,
+    ]);
     let answer = Effects { transmit: vec![ours], ..Effects::EMPTY };
     for (frame, expected) in [
         (

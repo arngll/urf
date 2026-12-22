@@ -3,7 +3,9 @@
 use std::num::NonZeroU32;
 
 use bytes::Bytes;
-use urf_protocol::ax25::{ControlField, Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
+use urf_protocol::ax25::{
+    ControlField, Final, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind,
+};
 
 use super::super::frame::{Frame, Unnumbered};
 use super::super::state::{Disconnected, Indication, LinkContext, NegotiatedParams};
@@ -123,4 +125,120 @@ fn an_srej_with_f_set_acknowledges_what_comes_before_its_nr() {
     let (link, sent) = hears(link, &mut ctx, vec![srej]);
     assert_eq!(sent_again(&sent), [2]);
     assert_eq!(link.connected().unwrap().va().value(), 2);
+}
+
+const SREJ_MULTIFRAME_128: [u8; 3] = [0x84, 0xA8, 0x22];
+const SREJ_128: [u8; 3] = [0x84, 0xA8, 0x02];
+const REJ_128: [u8; 3] = [0x82, 0xA8, 0x02];
+
+fn naming([a, b, c]: [u8; 3], window: u8) -> Bytes {
+    let xid = [0x82, 0x80, 0x00, 0x08, 0x03, 0x03, a, b, c, 0x08, 0x01, window];
+    Bytes::copy_from_slice(&xid)
+}
+
+fn peers_xid(hdlc: [u8; 3], window: u8) -> Frame {
+    remote_to_local::u_command(Unnumbered::Xid, Poll::Poll).with_info(naming(hdlc, window))
+}
+
+fn called(ctx: &mut LinkContext, hdlc: [u8; 3], window: u8, call: Unnumbered) -> Link {
+    let call = remote_to_local::u_command(call, Poll::Poll);
+    let frames = vec![peers_xid(hdlc, window), call];
+    let (link, _) = hears(Link::Disconnected(Disconnected), ctx, frames);
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    link
+}
+
+fn calling(ctx: &mut LinkContext, hdlc: [u8; 3], window: u8) -> Link {
+    let (link, _) = Link::Disconnected(Disconnected).handle(ctx, Event::ConnectRequest);
+    let answer = remote_to_local::u_response(Unnumbered::Xid, Final::Final);
+    let ua = remote_to_local::u_response(Unnumbered::Ua, Final::Final);
+    let frames = vec![answer.with_info(naming(hdlc, window)), ua];
+    let (link, _) = hears(link, ctx, frames);
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    link
+}
+
+fn peers_i(modulus: Modulus, ns: u8) -> Frame {
+    let ns = Seq::new(ns, modulus).unwrap();
+    let text = Bytes::copy_from_slice(&[ns.value()]);
+    let nr = Seq::zero(modulus);
+    Frame::command_i(local(), remote(), ns, nr, Poll::NoPoll, Pid::NoLayer3, text)
+}
+
+fn asked_for(frames: &[Frame]) -> Vec<(SupervisoryKind, u8, Vec<u8>)> {
+    frames
+        .iter()
+        .map(|frame| {
+            let ControlField::S { kind, nr, poll_final } = frame.control() else {
+                panic!("an S frame, not {frame:?}");
+            };
+            assert_eq!(poll_final, PollFinal::Final(Final::NotFinal));
+            (kind, nr.value(), frame.info().to_vec())
+        })
+        .collect()
+}
+
+fn taken(link: &mut Link, ctx: &LinkContext) -> Vec<u8> {
+    std::iter::from_fn(|| link.take_rx_data(ctx)).map(|(_, text, _)| text[0]).collect()
+}
+
+fn hears_all_but(
+    link: Link,
+    ctx: &mut LinkContext,
+    numbers: &[u8],
+) -> (Link, Vec<(SupervisoryKind, u8, Vec<u8>)>) {
+    let modulus = ctx.modulus();
+    let frames = numbers.iter().map(|&ns| peers_i(modulus, ns)).collect();
+    let (link, sent) = hears(link, ctx, frames);
+    (link, asked_for(&sent))
+}
+
+#[test]
+fn a_link_whose_xids_settled_selective_reject_asks_for_the_lost_frame_and_keeps_the_others() {
+    for hdlc in [SREJ_MULTIFRAME_128, SREJ_128, [0x86, 0xA8, 0x22], [0x80, 0xA8, 0x22]] {
+        let called = |ctx: &mut _| called(ctx, hdlc, 32, Unnumbered::Sabme);
+        let calling = |ctx: &mut _| calling(ctx, hdlc, 32);
+        for up in [&called as &dyn Fn(&mut LinkContext) -> Link, &calling] {
+            let mut ctx = station();
+            let link = up(&mut ctx);
+            let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3]);
+            assert_eq!(asked, [(SupervisoryKind::Srej, 1, vec![])], "{hdlc:02X?}");
+            let (mut link, asked) = hears_all_but(link, &mut ctx, &[1]);
+            assert_eq!(asked, [], "{hdlc:02X?}");
+            assert_eq!(taken(&mut link, &ctx), [0, 1, 2, 3], "{hdlc:02X?}");
+        }
+    }
+}
+
+#[test]
+fn a_link_whose_xids_settled_implicit_reject_asks_with_rej() {
+    let mut ctx = station();
+    let link = called(&mut ctx, REJ_128, 32, Unnumbered::Sabme);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
+}
+
+#[test]
+fn a_link_made_with_no_xid_asks_with_rej_at_either_modulus() {
+    for call in [Unnumbered::Sabm, Unnumbered::Sabme] {
+        let mut ctx = station();
+        let link = up_by(&mut ctx, call);
+        let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3]);
+        assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])], "{call:?}");
+    }
+}
+
+#[test]
+fn a_peers_xid_on_a_link_that_is_up_changes_how_it_asks_for_a_lost_frame() {
+    let mut ctx = station();
+    let link = up_by(&mut ctx, Unnumbered::Sabme);
+    let (link, answer) = hears(link, &mut ctx, vec![peers_xid(SREJ_MULTIFRAME_128, 32)]);
+    assert_eq!(answer[0].info()[8..13], [0x03, 0x03, 0x84, 0xA8, 0x22]);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, vec![])]);
+
+    let (link, answer) = hears(link, &mut ctx, vec![peers_xid(REJ_128, 32)]);
+    assert_eq!(answer[0].info()[8..13], [0x03, 0x03, 0x82, 0xA8, 0x02]);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[4]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
 }

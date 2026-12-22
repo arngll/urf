@@ -941,7 +941,7 @@ fn frmr() -> Frame {
 /// an XID that does not then offer modulo 8 and SREJ multiframe
 /// (L2Code.c, ProcessXIDCommand), which is every XID in the figure's
 /// order.  So an FRMR to ours is answered with one more, written its
-/// way: 0x22 0xAC 0x82 is the four bits always at one, REJ, modulo 8
+/// way: 0x22 0xAC 0x84 is the four bits always at one, SREJ, modulo 8
 /// and 128 and SREJ multiframe (ukza-831.96.44).
 #[test]
 fn an_frmr_to_our_xid_asks_once_more_in_linbpqs_order() {
@@ -963,7 +963,7 @@ fn an_frmr_to_our_xid_asks_once_more_in_linbpqs_order() {
         [
             0x82, 0x80, 0x00, 0x1B, //
             0x02, 0x02, 0x21, 0x00, //
-            0x03, 0x03, 0x22, 0xAC, 0x82, //
+            0x03, 0x03, 0x22, 0xAC, 0x84, //
             0x06, 0x04, 0x00, 0x00, 0x08, 0x00, //
             0x08, 0x01, 0x04, //
             0x09, 0x04, 0x00, 0x00, 0x0B, 0xB8, //

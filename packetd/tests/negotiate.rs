@@ -149,13 +149,13 @@ fn two_packetd_negotiate_first_and_come_up_at_mod_128() {
     // figure 4.6 what order the octets go in: the lowest-numbered bits
     // first.  So the classes are balanced ABM at bit 0 and half duplex
     // at bit 5, and the HDLC optional functions have extended address
-    // (7) and implicit reject (1) in the first octet, the 16-bit FCS
+    // (7) and selective reject (2) in the first octet, the 16-bit FCS
     // (15), TEST (13) and modulo 128 (11) in the second, and
-    // synchronous transmit (17) in the third.
+    // synchronous transmit (17) and SREJ multiframe (21) in the third.
     let expected: &[u8] = &[
         0x82, 0x80, 0x00, 0x1b, // FI, GI, and the group's length
         0x02, 0x02, 0x21, 0x00, // classes of procedure: ABM, half duplex
-        0x03, 0x03, 0x82, 0xa8, 0x02, // HDLC optional functions, mod 128
+        0x03, 0x03, 0x84, 0xa8, 0x22, // HDLC optional functions, mod 128
         0x06, 0x04, 0x00, 0x00, 0x08, 0x00, // I field length we receive: 2048 bits
         0x08, 0x01, 0x07, // window we receive: 7
         0x09, 0x04, 0x00, 0x00, 0x0b, 0xb8, // acknowledgment timer: 3000 ms

@@ -415,3 +415,79 @@ fn a_number_of_no_octets_or_more_than_four_says_nothing() {
 fn a_parse_error_is_its_own_inner_error() {
     assert_eq!(<Error as ParserError<Input<'_>>>::into_inner(Error::TooShort), Ok(Error::TooShort));
 }
+
+fn offer_at(modulus: Modulus) -> XidParams {
+    XidParams::capabilities(&NegotiatedParams::defaults_at(modulus), modulus == Modulus::Mod128)
+}
+
+fn naming(hdlc: [u8; 3]) -> Vec<u8> {
+    let mut xid = vec![0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3];
+    xid.extend_from_slice(&hdlc);
+    xid
+}
+
+fn saying(hdlc: [u8; 3], window: u8) -> [u8; 31] {
+    let [a, b, c] = hdlc;
+    [
+        0x82, 0x80, 0x00, 0x1B, //
+        0x02, 0x02, 0x21, 0x00, //
+        0x03, 0x03, a, b, c, //
+        0x06, 0x04, 0x00, 0x00, 0x08, 0x00, //
+        0x08, 0x01, window, //
+        0x09, 0x04, 0x00, 0x00, 0x0B, 0xB8, //
+        0x0A, 0x01, 0x0A,
+    ]
+}
+
+#[test]
+fn an_xid_command_offers_selective_reject_with_its_multiframe_form_at_either_modulus() {
+    let params = NegotiatedParams::defaults_at(Modulus::Mod128);
+    let v22 = XidParams::command(&params, true, Order::Figure);
+    assert_eq!(v22, saying([0x84, 0xA8, 0x22], 32));
+    let v20 = XidParams::command(&NegotiatedParams::v2_0_defaults(), false, Order::Figure);
+    assert_eq!(v20, saying([0x84, 0xA4, 0x22], 4));
+    let linbpqs = XidParams::command(&params, true, Order::Reversed);
+    assert_eq!(linbpqs, saying([0x22, 0xAC, 0x84], 32));
+}
+
+#[test]
+fn the_answer_to_a_peers_offer_names_one_reject_mode_and_both_ends_settle_it() {
+    let mod128 = [
+        ([0x84, 0xA8, 0x22], [0x84, 0xA8, 0x22]),
+        ([0x86, 0xA8, 0x22], [0x84, 0xA8, 0x22]),
+        ([0x86, 0xA8, 0x02], [0x84, 0xA8, 0x02]),
+        ([0x84, 0xA8, 0x02], [0x84, 0xA8, 0x02]),
+        ([0x80, 0xA8, 0x22], [0x84, 0xA8, 0x22]),
+        ([0x82, 0xA8, 0x22], [0x84, 0xA8, 0x22]),
+        ([0x82, 0xA8, 0x02], [0x82, 0xA8, 0x02]),
+    ];
+    let mod8 = [
+        ([0x84, 0xA4, 0x22], [0x84, 0xA4, 0x22]),
+        ([0x86, 0xA4, 0x22], [0x84, 0xA4, 0x22]),
+        ([0x86, 0xA4, 0x02], [0x84, 0xA4, 0x02]),
+        ([0x84, 0xA4, 0x02], [0x84, 0xA4, 0x02]),
+        ([0x82, 0xA4, 0x02], [0x82, 0xA4, 0x02]),
+        ([0x22, 0xA4, 0x86], [0x84, 0xA4, 0x22]),
+        ([0x22, 0xA4, 0x80], [0x84, 0xA4, 0x22]),
+    ];
+    let of_window = |cases: &[([u8; 3], [u8; 3])], window| {
+        cases.iter().map(move |&(offer, answer)| (offer, answer, window)).collect::<Vec<_>>()
+    };
+    for (offer, answer, window) in [of_window(&mod128, 32), of_window(&mod8, 4)].concat() {
+        let agreed =
+            offer_at(Modulus::Mod128).negotiate(&XidParams::parse(&naming(offer)).unwrap());
+        let answered = XidParams::from_params(&agreed).encode_answer();
+        assert_eq!(answered, saying(answer, window), "{offer:02X?}");
+        let settled = offer_at(Modulus::Mod128).negotiate(&XidParams::parse(&answered).unwrap());
+        assert_eq!(settled.reject_mode, agreed.reject_mode, "{offer:02X?}");
+        assert_eq!(settled.modulus(), agreed.modulus(), "{offer:02X?}");
+    }
+}
+
+#[test]
+fn an_xid_that_names_no_reject_mode_is_answered_with_selective_reject_alone() {
+    let agreed =
+        offer_at(Modulus::Mod128).negotiate(&XidParams::parse(&[0x82, 0x80, 0x00, 0x00]).unwrap());
+    let answer = XidParams::from_params(&agreed).encode_answer();
+    assert_eq!(answer, saying([0x84, 0xA8, 0x02], 32));
+}
