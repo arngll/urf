@@ -2894,7 +2894,8 @@ placed, and a free channel), sent on with that channel, and the two
 (neighbor, channel) keys are paired both ways.  None can: not
 obtainable when the routes name none, else the cause the last gave,
 out of order for one marked or with no link to be had and network
-congestion for no free channel.  The
+congestion for no free channel, with the diagnostics in the table
+below.  The
 neighbors after it are the call's alternatives, as W2VY's switch
 keeps them (`docs/specs/rose-cnc1989-w2vy.pdf`, Routing): a CLEAR
 REQUEST from the neighbor the call was sent to, before CALL ACCEPTED,
@@ -2937,6 +2938,30 @@ or its link comes up.  A call this node places has a call id, the calls
 placed so far (modulo 256) over a random byte, as W2VY's switch
 numbers them (`docs/specs/rose-cnc1989-w2vy.pdf`), so that two calls
 between the same two stations are not taken for one looping back.
+The clear for a call this node cannot carry says why by its cause and
+diagnostic.  Each pair is the one the descriptive specification, W2VY's
+paper or X.25 gives for the case, and where Linux gives another,
+linux-ax25-errata.md R14 says so:
+
+| Situation | Cause, diagnostic | Source |
+|---|---|---|
+| no route to the called address | 0x0D not obtainable, 0 | specification 7.4 |
+| nobody listening for the called address and callsign | 0x05 network congestion, 120 | specification 7.3 |
+| no free logical channel toward the next switch | 0x05 network congestion, 71 | specification 7.4; X.25 annex E, 71 "No logical channel available" |
+| the call has come back to a switch that relays it | 0x0D not obtainable, 120 | specification 7.5 |
+| facilities that cannot be decoded | 0x03 invalid facility request, 76 | specification 7.4 |
+| no address facilities in the CALL REQUEST | 0x03 invalid facility request, 76 | X.25 annex E, 76 "Facility not provided when expected" |
+| every neighbor the routes name has its link down | 0x09 out of order, 0 | W2VY 1989, Routing: a switch out of alternatives clears with "a cause of 'Out of Order'" |
+| the last neighbor there was to try refused the call, not obtainable or out of order | 0x09 out of order, the neighbor's diagnostic | the same sentence |
+| the next switch cleared the call for any other cause, or after accepting it | as it came | specification 7.4 |
+
+When neighbors could not take the call for different reasons, the clear
+gives the last one's.  A call that comes back on its own paired channel
+is refused there with the loop's pair, and so is its caller once no
+alternative is left.  A client whose call no neighbor could be asked to
+take is told no route for 0x0D, a link failure for 0x09 and busy for
+0x05 (`closed_for`).
+
 A packet on a paired key is not a call of ours.  The pairing is found
 from the packet's header (`packet::Unread`, above) before the rest is
 parsed, and the packet goes to the other side with every octet it
@@ -3680,7 +3705,7 @@ address that is not ours, or nobody listening -- has the national
 family's fail callsign and fail address in its facility field, naming
 this node and this node's X.121 address, after an address-lengths byte
 of zero, where a call request has its facilities after the addresses
-(`refused_here`, `Failed::encode`).  A caller told only a cause learns
+(`cleared_here`, `Failed::encode`).  A caller told only a cause learns
 nothing about how far the call got.  A reader that wants only the
 cause reads the clear's first five bytes and is unbothered, which is
 what Linux does with one, and a clear an end simply hangs up with is

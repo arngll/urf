@@ -35,14 +35,15 @@ which of those behaviors are defects unless someone identifies them, and
 doing so is the second purpose of this list.
 
 The kernel entries were found by reading the kernel source alongside the
-standards.  All of them except R5 were then confirmed on a running
-kernel by the tests in `packetd/tests/linux/errata.rs`, which run the
-out-of-tree modules, at the commit named under Sources, in a virtual
-machine whose AX.25 port is linked to packetd over AXUDP.  The kernel
-did what R1 to R4, R6 to R13 and A1 say, and each of those entries names
-the test that showed it.  R5 concerns only the mainline source and was
-not run.  What R9, R10 and R12 say about mainline also comes from the
-source alone, because the tests ran only the out-of-tree modules.
+standards.  All of them except R5 and R14 were then confirmed on a
+running kernel by the tests in `packetd/tests/linux/errata.rs`, which
+run the out-of-tree modules, at the commit named under Sources, in a
+virtual machine whose AX.25 port is linked to packetd over AXUDP.  The
+kernel did what R1 to R4, R6 to R13 and A1 say, and each of those
+entries names the test that showed it.  R5 concerns only the mainline
+source and was not run, and R14 has not been run yet.  What R9, R10 and
+R12 say about mainline also comes from the source alone, because the
+tests ran only the out-of-tree modules.
 
 The libax25 entries were confirmed by urf's tests, which run the
 unmodified library against files that lsockemud writes in the kernel's
@@ -244,6 +245,7 @@ it is reproduced here.
 | R11 | A ROSE reset never says why | X.25 table C.4 | packetd resets with local procedure error and diagnostic 1 or 2 |
 | R12 | ROSE ignores a packet whose type it does not know on a call that ends at a socket and on channel 0, and never sends a DIAGNOSTIC packet | X.25 tables C.1 to C.4 | packetd resets or clears with diagnostic 33, and answers a short packet or a bad format identifier with a DIAGNOSTIC packet |
 | R13 | After a reset ROSE retransmits every DATA packet that was unacknowledged, whatever the reset's diagnostic | X.25 4.4.3 | packetd discards them; if `resend-after-reset` is set for the call's neighbor or far end, it retransmits them unless the far end's reset refused the packet |
+| R14 | Two refusals of a call do not give the reason: one for a call without its address facilities, and one for a call whose possible neighbors all have their links down | X.25 annex E; W2VY 1989 | packetd clears the first with cause 0x03 and diagnostic 76, and the second with cause 0x09 and diagnostic 0 |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, except that it drops the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
 | L1 | libax25 reads the timers in `/proc/net/ax25` and `/proc/net/nr` as hexadecimal (corrected upstream in September 2026) | the kernel's format | lsockemud writes the files as the kernel did |
 | L2 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | As L1 |
@@ -1003,6 +1005,59 @@ the RESET CONFIRMATION the program's packet comes again with P(S) 0.
 The test
 `r13_after_a_reset_linux_sends_again_the_data_packet_that_was_not_acknowledged`
 saw this for a 10-octet packet that the program had written.
+
+## R14. Two refusals of a call do not give the reason
+
+**Where.**  `net/rose/af_rose.c:1242`, in `rose_rx_call_request`, and
+`net/rose/rose_route.c:815`, in `rose_get_neigh`.
+
+**The standard.**  The cause and diagnostic of a CLEAR REQUEST tell the
+caller why its call failed.  When a facility is missing, X.25 has
+diagnostic 76, "Facility not provided when expected" (annex E), which
+goes with cause 0x03, "Invalid facility request".  A ROSE CALL REQUEST
+always has its two address facilities (section 5.4.2 of the descriptive
+specification), because the called station is found by the callsign in
+one of them.
+
+When a switch cannot reach any of the neighbors a route names, W2VY's
+paper says what the caller is told.  A neighbor with which no network
+level communications can be established is marked out of order and passed
+over, and a switch that "runs out of alternatives" clears the call "with
+a cause of 'Out of Order'", which is cause 0x09.
+
+**Linux.**  `rose_parse_facilities` accepts a facilities field that has
+no address facilities, and leaves the addresses and callsigns zero.
+When the call is for the Linux node's own address, `rose_find_listener`
+then finds no listener for the zero address, and the call is cleared
+with cause 0x05, network congestion, and diagnostic 120, exactly as if
+nobody were listening.  A call that Linux only switches is forwarded
+without its address facilities, since the route is chosen by the address
+block of the CALL REQUEST.
+
+When Linux has to switch a call and no neighbor of a matching route has
+its link up, `rose_get_neigh` gives cause 0x0D, not obtainable, and
+diagnostic 0.  It gives the same pair when no route matches.  It tells
+the two cases apart only for a call placed by one of the node's own
+programs.
+
+**On the air.**  The call fails in either case, but the caller, or
+anyone reading a trace, is misled.  In the first case the network
+appears to be congested when the CALL REQUEST was at fault, and in the
+second the address appears not to exist when a link is down.
+
+**packetd.**  packetd clears a call without its address facilities with
+cause 0x03 and diagnostic 76, both for its own address and for a call it
+would switch.  It clears a call whose possible neighbors all have their
+links down with cause 0x09 and diagnostic 0.  There is no option, since
+a Linux node only passes the two octets to the caller.
+
+**To reproduce.**  These steps were written from the source.  Send a
+Linux node a CALL REQUEST for its own ROSE address whose facilities hold
+only the routing tag, `05 00 00 7F C0 02`.  The CLEAR REQUEST that comes
+back has cause 05 and diagnostic 78 in hexadecimal.  Then give the node a
+route through a neighbor that is not on the air, and send it a CALL
+REQUEST for an address on that route.  The CLEAR REQUEST has cause 0D
+and diagnostic 00.
 
 ## A1. An AX.25 datagram socket loses the first octet of each frame
 

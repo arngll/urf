@@ -85,6 +85,11 @@ const INVALID_GENERAL_FORMAT_IDENTIFIER: u8 = 40;
 const LONGEST_PACLEN: NonZeroUsize = NonZeroUsize::new(LARGEST_PACKET as usize).unwrap();
 
 const GOODBYE: Clear = Clear { cause: 0, diagnostic: 0 };
+const NO_ROUTE: Clear = Clear { cause: 0x0D, diagnostic: 0 };
+const LOOPED: Clear = Clear { cause: 0x0D, diagnostic: 120 };
+const OUT_OF_ORDER: Clear = Clear { cause: 0x09, diagnostic: 0 };
+const NO_CHANNEL: Clear = Clear { cause: 0x05, diagnostic: 71 };
+const BAD_FACILITIES: Clear = Clear { cause: 0x03, diagnostic: 76 };
 
 pub(crate) fn far_ends(listed: &FarEnds) -> far_end::Table {
     listed.iter().map(|(prefix, options)| (*prefix, workarounds(options))).collect()
@@ -890,7 +895,7 @@ impl Rose {
         if self.comes_back(key, &packet.body) {
             info!(neighbor = %key.0.id, lci = %key.1,
                 "ROSE: a call back on its own switched channel; not obtainable");
-            self.send_on(key.0, &self.refusal(key.1, Cause::NotObtainable));
+            self.send_on(key.0, &self.refusal(key.1, LOOPED));
             self.transits.entry(key).and_modify(|transit| transit.clearing = Clearing::Refused);
             return None;
         }
@@ -1168,15 +1173,15 @@ impl Rose {
 
     /// A CLEAR REQUEST that says the call failed here, this node
     /// being the one refusing it.
-    fn refusal(&self, lci: Lci, cause: Cause) -> Packet {
+    fn refusal(&self, lci: Lci, clear: Clear) -> Packet {
         let at = Failed { call: self.node, address: self.address };
-        refused_here(lci, cause, &at)
+        cleared_here(lci, Cause::from(clear.cause), clear.diagnostic, &at)
     }
 
     /// Refuse the call on `key`, and hold the channel until the
     /// neighbor confirms.
-    fn refuse(&mut self, key: CallKey, cause: Cause) {
-        self.refuse_with(key, cause, 0);
+    fn refuse(&mut self, key: CallKey, clear: Clear) {
+        self.refuse_with(key, Cause::from(clear.cause), clear.diagnostic);
     }
 
     fn refuse_with(&mut self, key: CallKey, cause: Cause, diagnostic: u8) {
@@ -1193,7 +1198,7 @@ impl Rose {
             Ok((facilities, user_data)) => (facilities, user_data),
             Err(e) => {
                 warn!(neighbor = %via.id, %lci, error = %e, "ROSE: CALL REQUEST with facilities that do not parse");
-                self.refuse(key, Cause::InvalidFacility);
+                self.refuse(key, BAD_FACILITIES);
                 return;
             }
         };
@@ -1248,10 +1253,7 @@ impl Rose {
             self.put_through_to_user(key, port, facilities);
         } else {
             info!(neighbor = %key.0.id, lci = %key.1, "ROSE: nobody listens; cleared");
-            let at = Failed { call: self.node, address: self.address };
-            let cleared = cleared_here(key.1, Cause::NetworkCongestion, NOBODY_LISTENS, &at);
-            self.send_on(key.0, &cleared);
-            self.held.insert(key, Held::Clearing);
+            self.refuse(key, UNWANTED);
         }
     }
 
@@ -1303,7 +1305,7 @@ impl Rose {
                 self.splices.push(Splice::holding(call, link, Unanswered::Call(key)));
                 self.take_call(key, facilities, attachment, true);
             }
-            Err(cause) => self.refuse(key, cause),
+            Err(cause) => self.refuse_with(key, cause, 0),
         }
     }
 
@@ -1346,15 +1348,15 @@ impl Rose {
         let looping = self.transits.values().any(|t| t.same_call(&src, facilities));
         if looping {
             info!(neighbor = %via.id, %lci, called = %dest.hyphenated(), "ROSE: a call looping back; not obtainable");
-            self.refuse(key, Cause::NotObtainable);
+            self.refuse(key, LOOPED);
             return;
         }
         let mut alternatives = self.alternatives(&dest, Some(via));
         let there = match self.next_leg(&mut alternatives) {
             Ok(there) => there,
-            Err(cause) => {
-                info!(neighbor = %via.id, %lci, called = %dest.hyphenated(), ?cause, "ROSE: a call for another node; refused");
-                self.refuse(key, cause);
+            Err(clear) => {
+                info!(neighbor = %via.id, %lci, called = %dest.hyphenated(), ?clear, "ROSE: a call for another node; refused");
+                self.refuse(key, clear);
                 return;
             }
         };
@@ -1405,23 +1407,23 @@ impl Rose {
     /// the last could not: not obtainable with none to try, out of
     /// order for one marked or with no link to be had, network
     /// congestion for no free channel.
-    fn next_leg(&mut self, alternatives: &mut VecDeque<Via<port::Num>>) -> Result<CallKey, Cause> {
-        let mut why = Cause::NotObtainable;
+    fn next_leg(&mut self, alternatives: &mut VecDeque<Via<port::Num>>) -> Result<CallKey, Clear> {
+        let mut why = NO_ROUTE;
         while let Some(next) = alternatives.pop_front() {
             if self.is_out_of_order(next) {
-                why = Cause::OutOfOrder;
+                why = OUT_OF_ORDER;
                 continue;
             }
             if !self.open_link(next) {
                 self.mark_out_of_order(next);
-                why = Cause::OutOfOrder;
+                why = OUT_OF_ORDER;
                 continue;
             }
             if let Some(lci) = self.new_lci(next) {
                 return Ok((next, lci));
             }
             warn!(neighbor = %next.id, "ROSE: no free channel for a call");
-            why = Cause::NetworkCongestion;
+            why = NO_CHANNEL;
         }
         Err(why)
     }
@@ -1475,7 +1477,7 @@ impl Rose {
     /// other side is held, and refused unless a clear is out on it
     /// already.
     fn transit_lost(&mut self, key: CallKey) {
-        self.dead_leg(key, Cause::OutOfOrder);
+        self.dead_leg(key, OUT_OF_ORDER);
     }
 
     fn refused_here(&self, key: CallKey) -> bool {
@@ -1486,10 +1488,10 @@ impl Rose {
         if let Some(transit) = self.transits.get_mut(&key) {
             transit.clearing = Clearing::No;
         }
-        self.dead_leg(key, Cause::NotObtainable);
+        self.dead_leg(key, LOOPED);
     }
 
-    fn dead_leg(&mut self, key: CallKey, cause: Cause) {
+    fn dead_leg(&mut self, key: CallKey, clear: Clear) {
         if let Some(next) = self.move_to_next(key) {
             info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
                 "ROSE: switched call's leg gone; trying the next alternative");
@@ -1501,7 +1503,7 @@ impl Rose {
         if !self.forget_side(transit.other) {
             info!(neighbor = %transit.other.0.id, lci = %transit.other.1,
                 "ROSE: switched call cleared; its other leg is gone");
-            self.refuse(transit.other, cause);
+            self.refuse(transit.other, clear);
         }
     }
 
@@ -1600,9 +1602,9 @@ impl Rose {
         let mut alternatives = self.alternatives(&dst, None);
         let (via, lci) = match self.next_leg(&mut alternatives) {
             Ok(next) => next,
-            Err(cause) => {
-                warn!(%dst, ?cause, "ROSE: no neighbor can take the call");
-                attachment.send_closed(closed_for(cause));
+            Err(clear) => {
+                warn!(%dst, ?clear, "ROSE: no neighbor can take the call");
+                attachment.send_closed(closed_for(Cause::from(clear.cause)));
                 return;
             }
         };
@@ -2157,17 +2159,13 @@ fn clear(lci: Lci, cause: Cause, diagnostic: u8) -> Packet {
     Packet { lci, body: PacketBody::ClearRequest { cause, diagnostic, facilities: Bytes::new() } }
 }
 
-/// A CLEAR REQUEST that says where the call failed: this node, since
-/// it is this node refusing it.  A caller that hears it knows how far
-/// the call got, which a cause alone does not say.
-fn refused_here(lci: Lci, cause: Cause, at: &Failed) -> Packet {
-    cleared_here(lci, cause, 0, at)
-}
-
 const NOBODY_LISTENS: u8 = 120;
 const PACKET_TOO_LONG: u8 = 39;
 const UNWANTED: Clear = Clear { cause: 0x05, diagnostic: NOBODY_LISTENS };
 
+/// A CLEAR REQUEST that says where the call failed: this node, since
+/// it is this node refusing it.  A caller that hears it knows how far
+/// the call got, which a cause alone does not say.
 fn cleared_here(lci: Lci, cause: Cause, diagnostic: u8, at: &Failed) -> Packet {
     Packet {
         lci,
