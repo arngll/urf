@@ -65,6 +65,8 @@ fn packetd_routed_by_hand_calls_a_listener_on_the_guests_node_which_learned_pack
             "VM1LNX-2>K1URF DM f",
             "K1URF>VM1LNX-2 SABME p",
             "VM1LNX-2>K1URF UA f",
+            "K1URF>VM1LNX-2 XID p",
+            "K1URF>VM1LNX-2 XID p",
         ],
         "{}",
         linux.log()

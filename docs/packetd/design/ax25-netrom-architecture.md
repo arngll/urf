@@ -4177,13 +4177,13 @@ What the JNOS2 tests found.  JNOS2 answers XID only on a link it already
 has, and places its own calls with SABM and no XID; to an XID from a
 station it has no link with it answers DM.  So packetd's call goes XID,
 DM, then the tentative SABME, which JNOS2 answers with UA, and that
-link runs at modulo 128.  JNOS2's call to packetd is SABM with no XID,
-and packetd, called, sends none either, so that link runs at v2.0.  No
-XID is exchanged in either direction, so nothing of v2.2 is negotiated
-between them.  Its PI 6 is `ax25 window`, 2048 octets of
-receive buffer, sent only in answer to an XID on a connected link, so
-packetd never hears it; `xid/tests.rs` holds that packetd would keep its
-own N1, the smaller, and on the air our I fields to JNOS2 are 256.
+link runs at modulo 128.  packetd's XID on that link is answered at once
+with JNOS2's own values, REJ as the only reject mode and a window of 7,
+and the link takes them.  JNOS2's call to packetd is SABM with no XID,
+and packetd, called, sends none either, so that link runs at v2.0.
+JNOS2's PI 6 is `ax25 window`, 2048 octets of
+receive buffer, and `xid/tests.rs` holds that packetd keeps its
+own N1, the smaller; on the air our I fields to JNOS2 are 256.
 Data crosses both ways in full I fields.  A NET/ROM circuit to
 JNOS2's node reaches its mailbox, which over NET/ROM greets at once
 where over AX.25 it waits to be spoken to, and one between two packetd,

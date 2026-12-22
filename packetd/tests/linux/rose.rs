@@ -99,6 +99,8 @@ fn packetd_calls_a_listener_on_the_guests_rose_address_and_each_end_sends_a_line
             "VM1LNX-1>K1URF DM f",
             "K1URF>VM1LNX-1 SABME p",
             "VM1LNX-1>K1URF UA f",
+            "K1URF>VM1LNX-1 XID p",
+            "K1URF>VM1LNX-1 XID p",
         ],
         "{}",
         linux.log()
@@ -164,6 +166,8 @@ fn the_guest_calls_a_listener_on_packetds_rose_address_and_each_end_sends_a_line
             "VM1LNX-1>K1URF DM f",
             "K1URF>VM1LNX-1 SABME p",
             "VM1LNX-1>K1URF UA f",
+            "K1URF>VM1LNX-1 XID p",
+            "K1URF>VM1LNX-1 XID p",
         ],
         "{}",
         linux.log()

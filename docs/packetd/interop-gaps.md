@@ -81,15 +81,15 @@ audit found them, except Linux's adaptive T1, JNOS2's INP3 and the ROSE
 row, which were read from the sources on 2026-12-21.  JNOS2 is the
 stock 2.0q release, and "patch" marks what VE4KLM's AX.25 2.2 patch
 adds to it.  The live tests build JNOS2 with that patch: it answers a
-SABME with UA and runs the link at modulo 128, and sends no SABME of
-its own.
+SABME with UA and runs the link at modulo 128, answers an XID on a link
+that is up, and sends no SABME or XID command of its own.
 
 | Feature | packetd | ubpq | Direwolf | LinBPQ | JNOS2 | Linux | UZ7HO | OpenBCM |
 |---------|---------|------|----------|--------|-------|-------|-------|---------|
 | Mod-8 | yes | yes | yes | yes | yes | yes | yes | yes |
 | Mod-128 | yes | yes | yes | no | patch | buggy | no | no |
 | SABME | yes | yes | yes | rejects | patch: answers | yes | no | no |
-| XID | yes | yes | yes | yes | no | no | no | no |
+| XID | yes | yes | yes | yes | patch: answers on a link | no | no | no |
 | SREJ | yes | yes | yes | yes | no | no | basic | no |
 | Adaptive T1 | yes | yes | yes | per-port | yes | crude | no | no |
 | DCD pause | T1 | yes | yes | no | no | no | no | no |

@@ -239,6 +239,18 @@ fn long_line() -> String {
     (0..20).map(|n| format!("{n:02}{}", "-".repeat(28))).collect()
 }
 
+const JNOS2_XID: [u8; 34] = [
+    0x82, 0x80, 0x00, 0x1E, //
+    0x02, 0x02, 0x21, 0x00, //
+    0x03, 0x03, 0x82, 0xA8, 0x02, //
+    0x05, 0x02, 0x08, 0x00, //
+    0x06, 0x02, 0x40, 0x00, //
+    0x07, 0x01, 0x07, //
+    0x08, 0x01, 0x07, //
+    0x09, 0x02, 0x05, 0xB8, //
+    0x0A, 0x01, 0x0A,
+];
+
 /// A call from packetd to JNOS2's mailbox.
 ///
 /// JNOS2 answers XID only on a link it already has (lapb.c, the
@@ -246,10 +258,10 @@ fn long_line() -> String {
 /// more frame with P set, and that draws DM.  A DM says the station
 /// has no link, not that it has no v2.2, so the call goes on with a
 /// tentative SABME, which JNOS2 takes, and the link is up at modulo
-/// 128 (ukza-831.105).
+/// 128 (ukza-831.105), where it answers the XID (urf-73c.8).
 #[test]
 #[ignore = "stands a real JNOS2 up: tools/interop.sh"]
-fn a_call_from_packetd_has_its_xid_refused_with_dm_and_comes_up_at_v2_2_with_sabme() {
+fn a_call_from_packetd_has_its_xid_answered_with_dm_and_after_the_sabme_on_the_link() {
     let pair = pair(false);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut frames = runtime.block_on(watch(&pair.sessions[0]));
@@ -272,12 +284,21 @@ fn a_call_from_packetd_has_its_xid_refused_with_dm_and_comes_up_at_v2_2_with_sab
             (UnnumberedKind::Dm, false),
             (UnnumberedKind::Sabme, true),
             (UnnumberedKind::Ua, false),
+            (UnnumberedKind::Xid, true),
+            (UnnumberedKind::Xid, false),
             (UnnumberedKind::Disc, true),
             (UnnumberedKind::Ua, false),
         ],
-        "XID, DM, SABME, UA is what JNOS2 gives, and UA to the caller's DISC\n{}",
+        "XID, DM, SABME, UA, XID, XID is what JNOS2 gives, and UA to the caller's DISC\n{}",
         pair.logs()
     );
+    let said: Vec<_> = seen
+        .iter()
+        .filter(|f| from_to(f, JNOS2, "N7LEM"))
+        .filter(|f| matches!(f.control, ControlField::U { kind: UnnumberedKind::Xid, .. }))
+        .map(|f| f.info.to_vec())
+        .collect();
+    assert_eq!(said, [JNOS2_XID], "REJ alone, modulo 128, its window of 7 and 2048 octets");
     assert_eq!(
         (i_fields(&seen, "N7LEM", JNOS2), i_fields(&seen, JNOS2, "N7LEM")),
         (vec![1], vec![mailbox_banner("n7lem").len()]),
@@ -353,14 +374,14 @@ fn a_call_from_jnos2_comes_up_at_v2_0_and_data_crosses_both_ways() {
 
 /// Our frames to JNOS2 are our N1 however much it says it takes.
 ///
-/// JNOS2 would say 2048 octets as its PI 6, its receive buffer, but it
-/// says it only in answer to an XID on a link it already has, which
-/// packetd never sends; `xid/tests.rs` holds what packetd makes of it if it
-/// ever did, min(ours, 2048).  Either way N1 settles at packetd's own
+/// JNOS2 says 2048 octets as its PI 6, its receive buffer, and it
+/// says it only in answer to an XID on a link it already has, as
+/// packetd sends it; `xid/tests.rs` holds what packetd makes of it,
+/// min(ours, 2048).  Either way N1 settles at packetd's own
 /// 256.  The caller's link to JNOS2 is at modulo 128, JNOS2 having
-/// taken our tentative SABME, but no XID exchange agreed to segments
-/// (6.6), so the long line goes in plain I fields: two of 256 and one
-/// of 89, 601 octets, and nothing longer.
+/// taken our tentative SABME, and the caller's largest packet is the N1
+/// it had at the UA (urf-73c.6), so the long line goes in plain I
+/// fields: two of 256 and one of 89, 601 octets, and nothing longer.
 #[test]
 #[ignore = "stands a real JNOS2 up: tools/interop.sh"]
 fn jnos2s_receive_buffer_does_not_raise_our_n1() {

@@ -19,6 +19,14 @@ const PACKETD_ANSWER: [&str; 6] = [
     "T1 3000 ms",
     "10 retries",
 ];
+const DIREWOLF_ANSWER: [&str; 6] = [
+    "classes 2100",
+    "functions modulo 128, SREJ multiframe",
+    "receives 256 octets",
+    "window 7",
+    "T1 3000 ms",
+    "10 retries",
+];
 const DIREWOLF_XID: [&str; 6] = [
     "classes 2100",
     "functions REJ, SREJ, modulo 128, SREJ multiframe",
@@ -30,7 +38,7 @@ const DIREWOLF_XID: [&str; 6] = [
 
 #[test]
 #[ignore = "stands a real Direwolf up: tools/interop.sh"]
-fn packetd_calls_direwolf_whose_silence_to_xid_makes_the_link_v2_0_and_packetd_hangs_up() {
+fn packetd_calls_direwolf_which_answers_no_xid_until_the_sabme_has_made_the_link() {
     let mut pair = Setup::default().start();
     let mut call = pair.packetd_calls();
 
@@ -48,18 +56,50 @@ fn packetd_calls_direwolf_whose_silence_to_xid_makes_the_link_v2_0_and_packetd_h
         [
             "K1URF>DW1LNK XID p",
             "K1URF>DW1LNK XID p",
-            "K1URF>DW1LNK SABM p",
+            "K1URF>DW1LNK SABME p",
             "DW1LNK>K1URF UA f",
+            "K1URF>DW1LNK XID p",
+            "DW1LNK>K1URF XID f",
             "K1URF>DW1LNK DISC p",
             "DW1LNK>K1URF UA f",
         ],
         "{}",
         pair.log()
     );
-    assert_eq!(xids(&frames, PACKETD), [PACKETD_COMMAND, PACKETD_COMMAND]);
-    assert_eq!(moduli(&frames), [8]);
+    assert_eq!(xids(&frames, PACKETD), [PACKETD_COMMAND; 3]);
+    assert_eq!(xids(&frames, DIREWOLF), [DIREWOLF_ANSWER]);
+    assert_eq!(moduli(&frames), [128]);
     assert_eq!(information(&frames, PACKETD), ["I s0 r0 pid f0 19 octets"]);
     assert_eq!(information(&frames, DIREWOLF), ["I s0 r1 pid f0 20 octets"]);
+}
+
+#[test]
+#[ignore = "stands a real Direwolf up: tools/interop.sh"]
+fn packetd_told_direwolf_answers_an_xid_on_a_link_calls_with_sabme_and_asks_one_there() {
+    let mut pair = Setup::default().direwolf_is("v22-").start();
+    let call = pair.packetd_calls();
+    pair.within("packetd's line", call.say("hello from packetd"));
+    assert_eq!(pair.agw.hear(19), b"hello from packetd\r");
+    pair.within("packetd's disconnect", call.hang_up());
+
+    let frames = pair.frames();
+    assert_eq!(
+        unnumbered(&frames),
+        [
+            "K1URF>DW1LNK SABME p",
+            "DW1LNK>K1URF UA f",
+            "K1URF>DW1LNK XID p",
+            "DW1LNK>K1URF XID f",
+            "K1URF>DW1LNK DISC p",
+            "DW1LNK>K1URF UA f",
+        ],
+        "{}",
+        pair.log()
+    );
+    assert_eq!(xids(&frames, PACKETD), [PACKETD_COMMAND]);
+    assert_eq!(xids(&frames, DIREWOLF), [DIREWOLF_ANSWER]);
+    assert_eq!(moduli(&frames), [128]);
+    assert_eq!(information(&frames, PACKETD), ["I s0 r0 pid f0 19 octets"]);
 }
 
 #[test]

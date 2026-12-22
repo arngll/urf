@@ -40,8 +40,10 @@ fn packetd_calls_a_listener_in_the_guest_each_end_sends_a_line_and_packetd_hangs
         [
             "K1URF>VM1LNX-5 XID p",
             "K1URF>VM1LNX-5 XID p",
-            "K1URF>VM1LNX-5 SABM p",
+            "K1URF>VM1LNX-5 SABME p",
             "VM1LNX-5>K1URF UA f",
+            "K1URF>VM1LNX-5 XID p",
+            "K1URF>VM1LNX-5 XID p",
             "K1URF>VM1LNX-5 DISC p",
             "VM1LNX-5>K1URF UA f",
         ],
