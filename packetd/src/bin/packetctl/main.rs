@@ -2,6 +2,8 @@
 
 mod plan;
 
+use std::collections::BTreeSet;
+
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use urf::packet;
@@ -12,7 +14,7 @@ use urf::wire::Bounded;
 use urf::wire::ax25::Path;
 use urf::wire::link::Mode;
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::rose::{Route, RouteEntry};
+use urf::wire::rose::{Route, RouteEntry, Workaround};
 use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove};
 
 const PACKETD: std::net::SocketAddr =
@@ -88,6 +90,8 @@ enum RouteChange {
     Add {
         #[command(flatten)]
         route: Prefixed,
+        #[arg(long = "option", value_name = "NAME")]
+        options: Vec<String>,
     },
     Remove {
         #[command(flatten)]
@@ -170,6 +174,13 @@ fn neighbor_options(named: &[String]) -> anyhow::Result<NeighborOptions> {
     Ok(options)
 }
 
+fn route_options(named: &[String]) -> anyhow::Result<BTreeSet<Workaround>> {
+    let option = |name: &String| {
+        Workaround::for_a_route(name).map_err(|why| anyhow::anyhow!("{name}: {why}"))
+    };
+    named.iter().map(option).collect()
+}
+
 fn neighbor_change(change: NeighborChange) -> anyhow::Result<Change> {
     match change {
         NeighborChange::Add(settings) => Ok(Change::NeighborAdd(settings.parse()?)),
@@ -180,9 +191,13 @@ fn neighbor_change(change: NeighborChange) -> anyhow::Result<Change> {
     }
 }
 
+fn route_entry(route: &Prefixed, options: &[String]) -> anyhow::Result<RouteEntry> {
+    Ok(RouteEntry { route: route.parse()?, options: route_options(options)? })
+}
+
 fn route_change(change: RouteChange) -> anyhow::Result<Change> {
     Ok(match change {
-        RouteChange::Add { route } => Change::RouteAdd(route.parse()?.into()),
+        RouteChange::Add { route, options } => Change::RouteAdd(route_entry(&route, &options)?),
         RouteChange::Remove { route } => Change::RouteRemove(RouteRemove::Rose(route.parse()?)),
         RouteChange::Forget { node } => Change::RouteRemove(RouteRemove::Forget(id(&node)?)),
     })

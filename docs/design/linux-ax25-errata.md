@@ -108,7 +108,8 @@ port "vhf" {
 ```
 
 A route's options go in a block of the same shape under the route's
-line in the `rose` block, which refuses the two AX.25 options:
+line in the `rose` block, and `packetctl route add` takes each as
+`--option NAME`.  Both refuse the two AX.25 options:
 
 ```kdl
 rose {

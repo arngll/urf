@@ -52,11 +52,12 @@ fn neighbor(neighbor: &Neighbor) -> String {
     if let Some(netrom) = neighbor.netrom {
         out.push_str(&netrom_settings(netrom));
     }
-    let options = neighbor.options.names();
-    if !options.is_empty() {
-        let _ = write!(out, " options {}", options.join(" "));
-    }
+    out.push_str(&options(&neighbor.options.names()));
     out
+}
+
+fn options(names: &[String]) -> String {
+    if names.is_empty() { String::new() } else { format!(" options {}", names.join(" ")) }
 }
 
 fn netrom_settings(netrom: netrom::NeighborSettings) -> String {
@@ -88,11 +89,13 @@ fn rose_route(entry: &rose::RouteEntry) -> String {
     let route = &entry.route;
     let shown = usize::try_from(route.digits.get()).unwrap_or(0).max(1);
     let prefix: String = route.prefix.digits().chars().take(shown).collect();
+    let names: Vec<String> = entry.options.iter().map(ToString::to_string).collect();
     format!(
-        "rose route {prefix} mask {} via {} port {}",
+        "rose route {prefix} mask {} via {} port {}{}",
         route.digits.get(),
         route.neighbor,
-        route.port
+        route.port,
+        options(&names)
     )
 }
 
