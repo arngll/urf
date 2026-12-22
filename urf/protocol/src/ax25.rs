@@ -41,7 +41,7 @@ impl Modulus {
 // Poll / Final
 // ---------------------------------------------------------------------------
 
-/// The P bit on a command frame: are we demanding a response?
+/// The P bit on a command frame: whether it demands a response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Poll {
     /// P=1: demanding a response with F=1.
@@ -60,7 +60,7 @@ impl Poll {
     }
 }
 
-/// The F bit on a response frame: are we answering a demand?
+/// The F bit on a response frame: whether it answers a poll.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Final {
     /// F=1: this is the response to a Poll.
@@ -82,8 +82,8 @@ impl Final {
 
 /// The P/F bit, typed by command/response context.
 ///
-/// Preserves the semantic distinction between Poll (command) and
-/// Final (response) that the raw bool erases.
+/// Preserves the distinction between Poll (command) and Final (response),
+/// which a raw bool loses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PollFinal {
     /// Command frame: P bit.
@@ -158,8 +158,8 @@ pub enum SupervisoryKind {
 
 /// The unnumbered-frame sub-type, encoded in the M-bits of U-frame control bytes.
 ///
-/// The M-bits occupy positions 7–5 and 3–2 (5 bits total), with bit 4 being
-/// the P/F bit; each variant is its control byte with bit 4 clear.
+/// The M-bits occupy positions 7–5 and 3–2 (5 bits total), and bit 4 is the
+/// P/F bit.  Each variant's value is its control byte with bit 4 clear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::FromRepr)]
 #[strum(serialize_all = "UPPERCASE")]
 #[repr(u8)]
@@ -240,8 +240,8 @@ impl fmt::Display for ControlField {
 // Pid
 // ---------------------------------------------------------------------------
 
-/// Protocol-identifier octet of I and UI frames (AX.25 spec figure 3.2),
-/// each variant its byte and `Other` the rest.
+/// Protocol-identifier octet of I and UI frames (AX.25 spec figure 3.2).
+/// Each variant's value is its byte, and `Other` holds any other byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::IntoPrimitive, num_enum::FromPrimitive)]
 #[repr(u8)]
 pub enum Pid {
@@ -277,8 +277,8 @@ pub enum Pid {
     CompressedMore = 0xF2,
     /// Escape — the next byte holds further layer-3 info (0xFF).
     Escape = 0xFF,
-    /// An unrecognised PID value.  The discriminant is a placeholder
-    /// the catch-all never reads; the byte is the field.
+    /// An unrecognized PID value, held in the field.  The discriminant is a
+    /// placeholder that nothing reads.
     #[num_enum(catch_all)]
     Other(u8) = 0x00,
 }

@@ -6,8 +6,8 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::FromRepr)]
 #[repr(u8)]
 pub enum Opcode {
-    /// Datagram (0x00): not a circuit's; the index and id bytes name
-    /// a protocol family and id.
+    /// Datagram (0x00).  It belongs to no circuit; the index and id bytes
+    /// name a protocol family and id.
     Datagram = 0x00,
     /// Connect request (0x01).
     ConnectRequest = 0x01,
@@ -21,11 +21,11 @@ pub enum Opcode {
     Information = 0x05,
     /// Information acknowledge (0x06).
     InformationAck = 0x06,
-    /// Reset (0x07): the sender has no circuit by the pair this names.
-    /// Not in the NET/ROM specification: Paula's extension, in G8PZT's
-    /// Xrouter, which LinBPQ sends for a frame naming a circuit it does
-    /// not have (L4RESET, asmstrucs.h) and Linux too, behind
-    /// netrom_reset_circuit.
+    /// Reset (0x07): the sender has no circuit with the index and id this
+    /// names.  Not in the NET/ROM specification: it is Paula's extension,
+    /// in G8PZT's Xrouter.  LinBPQ sends it for a frame naming a circuit it
+    /// does not have (L4RESET, asmstrucs.h), and so does Linux if
+    /// netrom_reset_circuit is set.
     Reset = 0x07,
 }
 

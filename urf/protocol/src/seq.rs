@@ -18,7 +18,7 @@ impl Modulo for Mod8 {
     }
 }
 
-/// A sequence number, composed with its modulus.
+/// A sequence number together with its modulus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Seq<M: Modulo> {
     value: u8,
@@ -26,7 +26,7 @@ pub struct Seq<M: Modulo> {
 }
 
 impl<M: Modulo> Seq<M> {
-    /// `value` as a number in the space, while it is one.
+    /// `value` as a sequence number, or `None` if it is out of range.
     pub fn new(value: u8, modulus: M) -> Option<Self> {
         (u16::from(value) < modulus.count()).then_some(Self { value, modulus })
     }
@@ -90,8 +90,8 @@ impl<M: Modulo> Seq<M> {
 }
 
 impl<M: Modulo + Default> Seq<M> {
-    /// `value` as a number in a space with one modulus, while it is
-    /// one.
+    /// `value` as a sequence number in a space with one modulus, or `None`
+    /// if it is out of range.
     pub fn at(value: u8) -> Option<Self> {
         Self::new(value, M::default())
     }
