@@ -3,10 +3,10 @@
 ## Problem
 
 A session can arrive over AX.25, NET/ROM, ROSE, telnet or SSH.  If each
-connection type has its own channel topology, cancel token hierarchy and
-disconnect sequence, the session wiring becomes a patchwork.  Rigid
-OSI-style layering (L2 → L3 mux → L3 → L4 → session) leads to this,
-because the layers of this stack are not cleanly separable.
+connection type had its own channel topology, cancel token hierarchy and
+disconnect sequence, session code would need a separate case for each.
+Rigid OSI-style layering (L2 → L3 mux → L3 → L4 → session) leads to
+this, because the layers of this stack are not cleanly separable.
 
 ## Architecture
 
@@ -69,13 +69,13 @@ the packet client and the in-process circuits.
   by answering a call that rings at an `Endpoint`.  `adapt`
   (`urf/src/packetd/circuit.rs`) makes it a `circuit::Circuit` with two
   tasks.  One writes what the `Sender` sends to the circuit's `Writer`,
-  in packets of the circuit's paclen.  Once the token is cancelled or
+  in packets of the circuit's paclen.  Once the token is canceled or
   the sender dropped, it finishes what was sent before and ends with
   `Disconnect`.  The other reads the circuit's packets, resets and
   losses into the `Reader`.  The circuit's attachment window is the only
-  queue.  A `Sender` holds at most `QUEUE` chunks ahead of it, so
-  backpressure comes from packetd's RNR or choke and not from a buffer
-  of ours.
+  queue, apart from the `QUEUE` chunks at most that a `Sender` holds
+  ahead of it, so backpressure comes from packetd's RNR or choke and not
+  from a buffer of ours.
 - **The terminals.**  stationd serves telnet, SSH and the web terminal
   itself, and offers each logged-in caller to its router as a circuit.
 - **Tests** use `circuit::pair` directly, or a `Reader` that scripts
@@ -90,11 +90,11 @@ called, and over which protocol and port.  The router resolves the
 called address against the station's `Destinations`, refuses a barred
 caller, and has the session manager spawn the service's program over the
 circuit, with the attachment and environment given in
-[session-manager.md](session-manager.md) 4.1.1 and 4.6.  A caller that
-it cannot name or will not serve is disconnected with a line saying why.
-A program that stationd spawned places its calls through station.v1
-`Call` (session-manager.md 4.5), and stationd places them on its own
-attachment.
+[session-manager.md](session-manager.md) 4.1.1 and 4.6.  If the router
+cannot name a caller or will not serve them, it sends a line saying why
+and disconnects.  A program that stationd spawned asks for its calls
+through station.v1 `Call` (session-manager.md 4.5), and stationd places
+them on its own attachment.
 
 ### CTEXT
 
@@ -110,8 +110,8 @@ has no CTEXT.
 - **Remote disconnect:** the circuit closes, and the session's `recv()`
   returns `Received::Closed` with the reason.
 - **User BYE:** the session calls `circuit.disconnect()`, which cancels
-  the token.  The writer sends `Disconnect`, and packetd takes the link
-  down.
+  the token.  The writer sends `Disconnect`, and packetd disconnects the
+  link.
 - **packetd gone:** the circuit ends without a cause from packetd, and
   `recv()` returns `Received::Closed` with `DaemonFailure`.
 
@@ -121,22 +121,23 @@ disconnect).
 
 ## Calls in and out
 
-This is what urf does with the circuits packetd gives it.
+This is what urf does with the circuits that packetd gives it.
 
 * **A caller is the operator packetd names, else the address.**
   `urf::session::Info` names each end as `packet.v1` does, by a station
-  or an X.121 number, and also names the operator behind the circuit if
-  the caller's `user` reports one.  A NET/ROM or ROSE caller gets a
-  session as that operator, with the node or the X.121 number as the
-  session's remote.
+  or an X.121 number.  If the caller's `user` reports the operator
+  behind the circuit, it names that operator too.  A NET/ROM or ROSE
+  caller gets a session as that operator, with the node or the X.121
+  number as the session's remote.
 
   No service addresses an X.121 number, and a ROSE endpoint always names
   a callsign.  Over ROSE, therefore, the node answers at each of the
   ROSE node's addresses, for calls to the station callsign or to the
   ROSE node's own.  A call to another callsign there is refused.  The
-  addresses are those in the station's configuration.  If it states no
-  identity at all, they are read from packetd's identity, which
-  `packetctl` set, and read again every thirty seconds.
+  addresses are those in the station's configuration.  If the
+  configuration states no identity at all, urf reads them from packetd's
+  identity, which `packetctl` set, and reads them again every thirty
+  seconds.
 * **A link the node places names who placed it.**  `CONNECT` places an
   AX.25 link from the callsign of the user who typed it, as LinBPQ does
   (`Cmd.c`, `CMDC00`), so the far end hears and lists the operator
@@ -172,7 +173,7 @@ This is what urf does with the circuits packetd gives it.
   configured quality.  A service that advertises an alias without
   answering on a callsign is a configuration error
   ([services-config.md](services-config.md)).
-* **A port is its name; its number is the node's.**  urf numbers the
+* **packetd names the ports, and urf numbers them.**  urf numbers the
   ports in the order in which `Ports` reports them, which is the order
   in packetd's configuration, and shows those numbers to operators as a
   node's PORTS command always has.  Within urf, `port::Name` identifies
@@ -182,12 +183,12 @@ This is what urf does with the circuits packetd gives it.
   replies and stored records convert names at their boundaries.
   Sessions, routing, monitoring and beacons keep the type until a wire,
   storage or display boundary needs text.
-* **An X.121 address is dialled as the bare number.**  At the node
+* **An X.121 address is dialed as the bare number.**  At the node
   prompt it is `C 2043651001`, or, with the callsign called there,
   `C 2043651001 VK2DOT-9`, beside `C <callsign>` and
   `C <port> <callsign> [VIA ...]`.  A port is 1-65535 and an address is
-  ten digits, so the two never collide.  Ten digits are an address and
-  fewer are a port.  More than ten are neither, so an address typed with
-  a digit too many is reported as such and not read as a port with
-  leading zeros.  The lexer keeps the digits as typed, so no marker is
-  needed before the address.
+  ten digits, so ten digits are always an address and fewer are a port.
+  More than ten are neither, so an address typed with a digit too many
+  is reported as such and not read as a port with leading zeros.  The
+  lexer keeps the digits as typed, so the operator does not have to mark
+  an address as one.
