@@ -337,6 +337,7 @@ fn libax25s_rose_readers_read_lsockemuds_rose_files_with_a_call_up() {
         .expect("the call is cleared")
         .unwrap();
     let lci = far_end.caller.lci;
+    let role = runtime.block_on(support::rose_role_toward(&near.packetd, "KZ2Y"));
     let printed = String::from_utf8(output.stdout).unwrap();
     let inode = inode_printed(&printed);
     assert_eq!(
@@ -351,8 +352,8 @@ fn libax25s_rose_readers_read_lsockemuds_rose_files_with_a_call_up() {
              src_call=KZ2X-7 dev=rose0 lci={lci:03X} neigh=1 st=3 vs=0 vr=0 va=0 t=0 t1=200 t2=180 \
              t3=180 hb=5 sndq=0 rcvq=0\n\
              /proc/net/rose_neigh: addr  callsign  dev  count use mode restart  t0  tf digipeaters\n\
-             /proc/net/rose_neigh: 00001 KZ2Y-0    ax0      1   0  DTE      no   0   0\n\
-             read_proc_rs_neigh addr=1 call=KZ2Y-0 dev=ax0 count=1 use=0 mode=DTE restart=no t0=0 \
+             /proc/net/rose_neigh: 00001 KZ2Y-0    ax0      1   1  {role}     yes   0   0\n\
+             read_proc_rs_neigh addr=1 call=KZ2Y-0 dev=ax0 count=1 use=1 mode={role} restart=yes t0=0 \
              tf=0\n\
              /proc/net/rose_nodes: address    mask n neigh neigh neigh\n\
              /proc/net/rose_nodes: 3100765432 0010 1 00001\n\

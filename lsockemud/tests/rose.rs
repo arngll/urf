@@ -190,9 +190,10 @@ fn the_rose_files_of_proc_net_show_packetds_route_and_neighbor_and_a_call_answer
 
         let nodes = concat!("address    mask n neigh neigh neigh\n", "3100765432 0010 1 00001\n");
         assert_eq!(read(&near, "/proc/net/rose_nodes").await, nodes);
-        let neighbors = concat!(
-            "addr  callsign  dev  count use mode restart  t0  tf digipeaters\n",
-            "00001 KZ2Y-0    ax0      1   0  DTE      no   0   0\n",
+        let role = support::rose_role_toward(&near.packetd, "KZ2Y").await;
+        let neighbors = format!(
+            "addr  callsign  dev  count use mode restart  t0  tf digipeaters\n\
+             00001 KZ2Y-0    ax0      1   1  {role}     yes   0   0\n"
         );
         assert_eq!(read(&near, "/proc/net/rose_neigh").await, neighbors);
         let routes = "lci  address     callsign   neigh  <-> lci  address     callsign   neigh\n";
@@ -206,7 +207,7 @@ fn the_rose_files_of_proc_net_show_packetds_route_and_neighbor_and_a_call_answer
         let sockets = [
             "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n",
             &format!(
-                "3100765432 KZ2Y-5    3100123456 KZ2X-7    rose0 {:03X} 00001  3  0  0  0   0 200 180 180   5   0/000     0     0 {call}\n",
+                "3100765432 KZ2Y-5    3100123456 KZ2X-7    rose0 {:03X} 00001  3  1  0  0   0 200 180 180   5   0/000     0     0 {call}\n",
                 caller.lci()
             ),
             &format!(

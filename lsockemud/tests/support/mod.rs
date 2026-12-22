@@ -535,6 +535,12 @@ pub fn far_rose_node_unrouted(near: &Lsockemud) -> Packetd {
     Packetd::start(&near.bins, &near.dir, "kz2y", &station.port("vhf", "2m"))
 }
 
+pub async fn rose_role_toward(at: &Packetd, neighbor: &str) -> rose::Role {
+    let neighbors = client(&at.sessions.url()).await.neighbors().await.unwrap();
+    let status = neighbors.into_iter().find(|status| status.neighbor.address == id(neighbor));
+    status.and_then(|status| status.rose).expect("a ROSE neighbor").role
+}
+
 pub async fn rose_route_added(at: &Packetd, address: &str, neighbor: &str) {
     let client = client(&at.sessions.url()).await;
     let route = rose::Route {
