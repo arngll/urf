@@ -826,6 +826,58 @@ mod tests {
         assert_eq!(found, []);
     }
 
+    fn polarities_found(crc: TrailingCrc, word: u32) -> Vec<bool> {
+        let mut decoder = Il2pDecoder::new(crc);
+        for bit in crate::bits::msb_first(&word.to_be_bytes()[1..]) {
+            decoder.push_bit(bit).unwrap();
+        }
+        decoder.candidates.iter().map(|candidate| candidate.inverted).collect()
+    }
+
+    #[test]
+    fn a_sync_word_starts_a_packet_that_is_not_inverted() {
+        assert_eq!(polarities_found(TrailingCrc::Absent, 0b1111_0001_0101_1110_0100_1000), [false]);
+    }
+
+    #[test]
+    fn an_inverted_sync_word_starts_an_inverted_packet() {
+        assert_eq!(polarities_found(TrailingCrc::Absent, 0b0000_1110_1010_0001_1011_0111), [true]);
+    }
+
+    #[test]
+    fn an_inverted_sync_word_one_bit_off_starts_an_inverted_packet() {
+        assert_eq!(polarities_found(TrailingCrc::Absent, 0b0000_1110_1011_0001_1011_0111), [true]);
+    }
+
+    #[test]
+    fn a_sync_word_two_bits_off_starts_nothing_without_the_trailing_crc() {
+        assert_eq!(
+            polarities_found(TrailingCrc::Absent, 0b0111_0001_0101_1110_0100_1001),
+            [false; 0]
+        );
+    }
+
+    #[test]
+    fn an_inverted_sync_word_two_bits_off_starts_nothing_without_the_trailing_crc() {
+        assert_eq!(
+            polarities_found(TrailingCrc::Absent, 0b1000_1110_1010_0001_1011_0110),
+            [false; 0]
+        );
+    }
+
+    #[test]
+    fn an_inverted_sync_word_two_bits_off_starts_an_inverted_packet_with_the_trailing_crc() {
+        assert_eq!(polarities_found(TrailingCrc::Present, 0b1000_1110_1010_0001_1011_0110), [true]);
+    }
+
+    #[test]
+    fn an_inverted_sync_word_three_bits_off_starts_nothing_with_the_trailing_crc() {
+        assert_eq!(
+            polarities_found(TrailingCrc::Present, 0b1000_1110_1011_0001_1011_0110),
+            [false; 0]
+        );
+    }
+
     // -- Scrambler --
 
     #[test]
