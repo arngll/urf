@@ -14,7 +14,7 @@ twl2 = { path = "../l2" }
 twmodem = { path = "../modem" }
 
 # The fuzzers build with a nightly toolchain and sanitizer flags of
-# their own, so they are a workspace apart from the daemon's.
+# their own, so they are in a separate workspace from the daemon's.
 [workspace]
 members = ["."]
 
