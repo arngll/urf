@@ -362,7 +362,7 @@ impl LinkThread {
             circuits: BTreeMap::new(),
             queued: Queued::default(),
             segments: SegmentSession::new(),
-            compression: CompressSession::disabled(),
+            compression: CompressSession::new(),
             pending: Pending::default(),
             session_connected: false,
             ends_as: None,
@@ -1593,7 +1593,6 @@ impl LinkThread {
     /// above the window starts afresh with them.
     fn link_came_up(&mut self) {
         self.cut_short();
-        self.compression = CompressSession::new(self.ctx.compression());
         self.queued.for_a_new_link();
     }
 

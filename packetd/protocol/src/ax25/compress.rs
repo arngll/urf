@@ -97,12 +97,10 @@ const MAX_ACCUMULATE: usize = 65536;
 /// machine is compression-unaware — it just passes PIDs through.
 /// This layer handles compress/decompress, batch assembly, and error
 /// detection (interleaving, overflow, corrupt data).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CompressSession {
     /// Accumulated PID 0xF2 fragment data.
     buf: Vec<u8>,
-    /// Whether compression was negotiated for this link.
-    enabled: bool,
 }
 
 /// Result of feeding a frame to the decompression side.
@@ -129,13 +127,8 @@ pub enum DecompressResult {
 
 impl CompressSession {
     /// Create a new session.
-    pub fn new(enabled: bool) -> Self {
-        Self { buf: Vec::new(), enabled }
-    }
-
-    /// Create a disabled session (no compression).
-    pub fn disabled() -> Self {
-        Self::new(false)
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Whether the session is currently accumulating compressed fragments.
@@ -153,7 +146,7 @@ impl CompressSession {
     /// Returns `(pid, payload)` — the caller passes these to
     /// `on_data_request` or `tx_window.send`.
     pub fn compress_outbound(&self, pid: Pid, data: Bytes, longest: usize) -> (Pid, Bytes) {
-        if !self.compresses(pid) {
+        if pid != Pid::NoLayer3 {
             return (pid, data);
         }
         // Prepend original PID byte before compressing.
@@ -165,10 +158,6 @@ impl CompressSession {
             }
             _ => (pid, data),
         }
-    }
-
-    fn compresses(&self, pid: Pid) -> bool {
-        self.enabled && pid == Pid::NoLayer3
     }
 
     /// RX: process a frame delivered by `take_rx_data`.

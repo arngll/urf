@@ -1070,18 +1070,12 @@ impl Windows {
         }
     }
 
-    /// Reset windows for parameter renegotiation (XID).
-    ///
-    /// The transmit window keeps its lifetime guard's record: an
-    /// answering station takes the caller's XID right after its UA,
-    /// while a copy of the SABM(E) may still arrive, and a link that
-    /// forgot it would take that copy for a reset (ukza-831.96).
-    pub fn reset(&mut self, window_size: WindowSize) {
-        let narrowed = usize::from(self.tx.at_once().get()) < self.rx.at_once();
+    pub(crate) fn resize(&mut self, window_size: WindowSize) {
+        let narrowed = usize::from(self.tx.at_once().get()) < self.rx.capacity();
         let at_once = window_size.at_once();
         let at_once = if narrowed { at_once.min(self.tx.at_once()) } else { at_once };
-        let tx = self.tx.renewed(at_once, window_size.modulus());
-        *self = Self { tx, ..Self::new(window_size) };
+        self.tx.hold_at_most(at_once);
+        self.rx.resize(window_size.get());
     }
 
     /// I frames sent and not yet acknowledged by the peer.
@@ -1090,18 +1084,6 @@ impl Windows {
     /// outstanding loses them, since the peer never said it had them.
     pub fn outstanding(&self) -> u8 {
         self.tx.outstanding()
-    }
-
-    /// True while nothing waits either way and both numberings stand at
-    /// zero, where new windows start them.
-    ///
-    /// New windows start V(S) and V(R) over and drop what is queued
-    /// and what the session has not taken, so this is the one state in
-    /// which replacing them loses nothing.  V(R) back at zero after a
-    /// wrap with a frame not yet taken is not it (ukza-831.96.25).
-    pub(crate) fn untouched(&self) -> bool {
-        let zero = Seq::zero(self.rx.vr().modulus());
-        self.tx.untouched() && self.rx.read() == zero && self.rx.high() == zero
     }
 }
 
@@ -1126,6 +1108,7 @@ pub struct Connected {
     /// came up.
     pub(crate) taken: Taken,
     pub(crate) xid_answered: Option<XidAnswered>,
+    pub(crate) data_crossed: bool,
 }
 
 /// What the peer has taken of ours on a link that is up, as its
@@ -1283,6 +1266,7 @@ impl Connected {
             conditions: Conditions::default(),
             taken: Taken::Nothing,
             xid_answered: None,
+            data_crossed: false,
         }
     }
 
@@ -1299,14 +1283,6 @@ impl Connected {
     /// V(A): oldest unacknowledged sequence number (delegates to tx_window).
     pub(crate) fn va(&self) -> Seq {
         self.windows.tx.va()
-    }
-
-    /// Apply negotiated parameters after XID exchange or FRMR fallback.
-    ///
-    /// Resets windows unconditionally via `Windows::reset`.
-    pub(crate) fn apply_negotiated_params(&mut self, ctx: &LinkContext) {
-        self.windows.reset(ctx.params.window_size);
-        self.reject_mode = ctx.params.reject_mode;
     }
 
     // ---------------------------------------------------------------
@@ -1344,12 +1320,18 @@ impl Connected {
         ctx: &LinkContext,
     ) -> Option<(urf_protocol::ax25::Pid, Bytes)> {
         let taken = self.windows.rx.take_next()?;
-        if self.flow.contains(Busy::RX) && !self.windows.rx.is_full() {
-            self.flow.remove(Busy::RX);
-            self.windows.tx.push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
-            self.conditions.ack_pending = false;
-        }
+        self.room_changed(ctx);
         Some(taken)
+    }
+
+    fn room_changed(&mut self, ctx: &LinkContext) {
+        let full = self.windows.rx.is_full();
+        if full == self.flow.contains(Busy::RX) {
+            return;
+        }
+        self.flow.set(Busy::RX, full);
+        self.windows.tx.push(response_s(ctx, self.receiver(), self.windows.rx.vr()));
+        self.conditions.ack_pending = false;
     }
 
     /// What the session has not taken, in order, as the indications a
@@ -1510,6 +1492,7 @@ impl Connected {
         let was_idle = self.windows.tx.outstanding() == 0;
         self.windows.tx.send(ctx.local_id, ctx.remote_id, self.windows.rx.vr(), pid, data)?;
         self.conditions.ack_pending = false;
+        self.data_crossed = true;
 
         // Start T1 if this is the first outstanding frame, which T3,
         // watching the idle link, gives way to (SDL C4.4, I frame pops
@@ -1685,6 +1668,7 @@ impl Connected {
     /// `WindowEffects` — the session pulls via `ReceiveWindow::take_next()`.
     pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: IFrame) -> WindowEffects {
         self.conditions.heard_numbered = true;
+        self.data_crossed = true;
         let polled = frame.polled;
         let out = self.on_i_content(ctx, frame);
         if polled {
@@ -1733,7 +1717,7 @@ impl Connected {
         // measured from what the session has not taken.
         let read = self.windows.rx.read();
         let distance = ns.distance_from(read) as usize;
-        let window_size = self.windows.rx.capacity();
+        let window_size = self.windows.rx.reach();
 
         // Window full — cannot accept.  Check before the distance
         // heuristic: with window_size >= modulus/2, the frame just
@@ -2111,7 +2095,10 @@ impl Connected {
     /// defaults at it.
     pub(crate) fn on_xid_command(&mut self, ctx: &mut LinkContext, frame: &Frame) -> WindowEffects {
         let peer = super::xid::XidParams::parse(frame.info()).ok();
-        let agreed = peer.as_ref().and_then(|peer| agreed_with(ctx, peer));
+        let agreed = peer
+            .as_ref()
+            .and_then(|peer| agreed_with(ctx, peer))
+            .map(|agreed| self.compressing_as_it_may(ctx, agreed));
         self.xid_answered = agreed.as_ref().map(|_| XidAnswered);
         self.settle(ctx, agreed);
         let answer = response_u_echoing(ctx, Unnumbered::Xid, frame).with_info(Bytes::from(
@@ -2124,33 +2111,30 @@ impl Connected {
         }
     }
 
+    fn compressing_as_it_may(
+        &self,
+        ctx: &LinkContext,
+        agreed: NegotiatedParams,
+    ) -> NegotiatedParams {
+        if self.data_crossed && !ctx.compression() {
+            NegotiatedParams { compression: Compression::Off, ..agreed }
+        } else {
+            agreed
+        }
+    }
+
     fn settle(&mut self, ctx: &mut LinkContext, agreed: Option<NegotiatedParams>) {
         ctx.settle_proposal(agreed, ctx.params.modulus());
-        // Applying them replaces the windows, which starts V(S) and
-        // V(R) over and drops what is queued.  That is right for a
-        // link coming up and wrong for one that is up, in three ways:
-        // our unacknowledged frames go, and the acknowledgment then
-        // arrives naming a frame we no longer own; V(R) starts over
-        // while the peer goes on numbering from where it was, so every
-        // frame it sends after is out of sequence; and anything held
-        // for a turn under a DAMA master is dropped.  So the windows
-        // are replaced only while they hold nothing to lose
-        // (ukza-6tc.4).  What a new frame is built from lives in ctx
-        // and takes effect either way.
-        //
-        // The reject mode is the exception: it holds no sequence state
-        // and says how the next S-frame is built, so a peer that has
-        // just said it does not read SREJ must be believed at once.
         self.settle_reject_mode(ctx.params.reject_mode);
-        if self.windows.untouched() {
-            self.apply_negotiated_params(ctx);
-        }
+        self.windows.resize(ctx.params.window_size);
+        self.room_changed(ctx);
     }
 }
 
 fn agreed_with(ctx: &LinkContext, peer: &super::xid::XidParams) -> Option<NegotiatedParams> {
-    let agreed = super::xid::XidParams::offer(&ctx.params).negotiate(peer);
-    (agreed.modulus() == ctx.params.modulus()).then_some(agreed)
+    let modulus = ctx.params.modulus();
+    let agreed = super::xid::XidParams::offer(&ctx.configured.at(modulus)).negotiate(peer);
+    (agreed.modulus() == modulus).then_some(agreed)
 }
 
 /// State 4: timer recovery — retransmission after T1 expiry.

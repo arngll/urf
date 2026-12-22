@@ -216,8 +216,10 @@ impl<M: Modulo, T> Unacknowledged<M, T> {
 /// is missing, and at the hole when something is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiveWindow<M: Modulo, T> {
-    /// Ring buffer slots, sized to the window.
+    /// Ring buffer slots, sized to the window, or to what was held
+    /// beyond it when it was made smaller.
     buf: Box<[Option<T>]>,
+    size: usize,
     /// Buffer index of the `read` slot.  Increments modulo capacity
     /// independently of the sequence modulus, avoiding aliasing.
     head: usize,
@@ -240,6 +242,7 @@ impl<M: Modulo, T> ReceiveWindow<M, T> {
     pub fn new(window_size: u8, initial_vr: Seq<M>) -> Self {
         Self {
             buf: std::iter::repeat_with(|| None).take(usize::from(window_size)).collect(),
+            size: usize::from(window_size),
             head: 0,
             read: initial_vr,
             vr: initial_vr,
@@ -253,15 +256,29 @@ impl<M: Modulo, T> ReceiveWindow<M, T> {
         (self.head + usize::from(ns.distance_from(self.read))) % self.buf.len()
     }
 
-    pub fn at_once(&self) -> usize {
-        self.buf.len()
+    pub fn resize(&mut self, window_size: u8) {
+        self.size = usize::from(window_size);
+        let len = self.reach();
+        self.buf.rotate_left(self.head);
+        self.head = 0;
+        let mut slots = std::mem::take(&mut self.buf).into_vec();
+        slots.resize_with(len, || None);
+        self.buf = slots.into_boxed_slice();
+    }
+
+    fn extent(&self) -> usize {
+        usize::from(self.high.distance_from(self.read))
+    }
+
+    pub fn reach(&self) -> usize {
+        self.size.max(self.extent())
     }
 
     /// Whether `ns` is within the window: at what the taker is up to
     /// or ahead of it by less than the window.  What is not is behind,
     /// an old copy.
     pub fn in_window(&self, ns: Seq<M>) -> bool {
-        usize::from(ns.distance_from(self.read)) < self.buf.len()
+        usize::from(ns.distance_from(self.read)) < self.reach()
     }
 
     /// Insert a frame at its sequence number.
@@ -309,7 +326,7 @@ impl<M: Modulo, T> ReceiveWindow<M, T> {
     /// True if there is no room for another frame, which is what RNR
     /// tells the peer.
     pub fn is_full(&self) -> bool {
-        self.held == self.buf.len()
+        self.held >= self.size && !self.has_gap()
     }
 
     /// The frame at the head, if the head is occupied: what
@@ -339,8 +356,7 @@ impl<M: Modulo, T> ReceiveWindow<M, T> {
     /// what the taker is up to and the highest frame received has not
     /// arrived.
     pub fn has_gap(&self) -> bool {
-        let len = usize::from(self.high.distance_from(self.read));
-        (0..len).any(|k| self.buf[(self.head + k) % self.buf.len()].is_none())
+        (0..self.extent()).any(|k| self.buf[(self.head + k) % self.buf.len()].is_none())
     }
 
     pub fn missing(&self) -> impl Iterator<Item = Seq<M>> + '_ {
@@ -349,9 +365,9 @@ impl<M: Modulo, T> ReceiveWindow<M, T> {
             .filter(|&ns| self.buf[self.slot(ns)].is_none())
     }
 
-    /// Window size (number of slots).
+    /// Window size.
     pub fn capacity(&self) -> usize {
-        self.buf.len()
+        self.size
     }
 }
 

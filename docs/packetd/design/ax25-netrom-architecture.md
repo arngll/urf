@@ -1105,18 +1105,25 @@ air every later one is suspect.  A dropped stale frame costs nothing
 the peer's own recovery does not put right; a reset storm costs the
 operator the call.
 
-An XID command that arrives on a link with frames outstanding no
-longer applies the parameters, because applying them resizes the
-windows, which starts the sequence numbers over and drops what is
-outstanding; the acknowledgment would then name a frame the link no
-longer owns.  What a new frame is built from lives in the context and
-takes effect either way.  The N(R) that showed this up had been
-tolerated, so the loss was invisible.
-Nor does one on a link whose V(R) has come round to zero with a frame
-received and not yet taken: `Windows::untouched` asks that the receive
-window be empty and read from zero too, which is what
-`ax25_connected.tla`'s `XidNegotiate` requires, and the model now lets
-a link in timer recovery answer one as the code does (ukza-831.96.25).
+An XID settled on a link that is up changes the windows where they
+stand (`Windows::resize`, urf-73c.8).  The transmit window takes the new
+limit and keeps V(S), V(A) and what is outstanding, so where more is
+outstanding than the new limit allows, nothing new goes until the
+acknowledgments bring it below.  The receive window takes the new size
+and keeps V(R), what the session has read up to, and every frame it
+holds.  A frame it holds past a smaller size stays, and a frame missing
+before that one is still taken when it comes.  If the session has
+already left the smaller window full the peer is told RNR at once, and
+RR if a larger one makes room again.  A window the session narrowed for
+itself stays narrowed.  An earlier version replaced both windows, which
+started the numbers over, and so could do it only on a link that had
+moved nothing; on any other it wrote down the window it had agreed and
+went on with the old one.
+
+What this end puts into the agreement is what its port gives it
+(`LinkContext::configured`) at the link's modulus, whether the peer
+asked or this end did, and not what the link is running.  A second XID
+can therefore raise a window that the first one lowered.
 
 The model is where the fallback was measured and where it was decided
 against.  It said the pair could not have agreement on the modulus over
@@ -1400,7 +1407,14 @@ compression is enabled for the link.  `NegotiatedParams::compression`
 is `Off`, `Offered` or `Agreed`, set by `XidParams::negotiate`: a link
 compresses only once it is `Agreed`, so a port that offers it never
 compresses to a station that took a SABM(E) without negotiating
-(ukza-831.96.51).  A bare SABM(E) with no link up starts the
+(ukza-831.96.51).  On a link that is up, compression is agreed only
+while no I frame has crossed it in either direction.  After that the two
+ends have no point in the stream to change at, so the answer to an XID
+that offers it leaves PI 0x11 out and the link goes on without.  A link
+that has already agreed to compress goes on compressing for as long as
+the peer's later XIDs offer it, and an XID that does not ends it
+(`Connected::compressing_as_it_may`).  Receiving needs no agreement,
+since the PID says which frames are compressed.  A bare SABM(E) with no link up starts the
 parameters over from the port's (`Disconnected::on_sabm`, as
 `on_sabm_while_connected` already did, and as SDL C4.1 sets the
 version's defaults), so what an XID agreed for an earlier link,
@@ -1485,8 +1499,10 @@ Cases that are NOT errors:
   `take_rx_data` resumes.  This is normal recovery.
 
 Link reset and disconnect clear `decompress_buf`: every teardown
-resets the link thread's `CompressSession` (ukza-831.96.83), and a
-link that comes up builds a new one.
+resets the link thread's `CompressSession` (ukza-831.96.83), and so
+does a link that comes up.  Whether to compress a write is asked of the
+link's parameters when the write is cut into frames, so an XID that
+settles it on a link that is up takes effect with the next write.
 
 **Why peek-ahead is unsound:**
 
@@ -4424,8 +4440,7 @@ A copy of the SABM(E) that
 brought a link up is answered again and does not start it over, for
 two turns of the lifetime timer (ukza-831.49).  The caller's XID,
 which reaches an answering station right after its UA and resizes the
-windows of a link that is still untouched, keeps that record and the
-acknowledgments counted with it: the medium holds the same copies
+windows, leaves that record and the acknowledgments counted with it: the medium holds the same copies
 whatever window was settled (ukza-831.96).  Whatever the port, a
 SABM(E) of the link's own kind before the peer's first I or
 supervisory frame is the peer asking again because the UA was lost,

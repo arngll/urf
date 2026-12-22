@@ -97,15 +97,6 @@ impl TransmitWindow {
         }
     }
 
-    /// An empty window holding at most `at_once` pieces, as
-    /// [`TransmitWindow::new`] makes it, that keeps what this one's
-    /// lifetime guard knows.  The medium still holds whatever copies it
-    /// held: the acknowledgments counted and the SABM(E) answered are
-    /// no less recent for the window having been renegotiated.
-    pub(crate) fn renewed(&self, at_once: NonZeroU8, modulus: Modulus) -> Self {
-        Self { recent: self.recent, ..Self::new(at_once, modulus) }
-    }
-
     // ---------------------------------------------------------------
     // The unacknowledged: send / ack / retransmit
     // ---------------------------------------------------------------
@@ -281,14 +272,6 @@ impl TransmitWindow {
     /// Number of outstanding (unacknowledged) frames.
     pub(crate) fn outstanding(&self) -> u8 {
         self.unacked.outstanding()
-    }
-
-    /// True while nothing has been sent and nothing waits to go out:
-    /// the window is as [`TransmitWindow::new`] made it, so a new one
-    /// loses nothing.
-    pub(crate) fn untouched(&self) -> bool {
-        let va = self.unacked.va();
-        va == Seq::zero(va.modulus()) && self.unacked.is_empty() && self.outbox.is_empty()
     }
 
     /// True if the send window will take no new frame: k frames are

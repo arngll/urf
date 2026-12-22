@@ -126,7 +126,7 @@ impl TransmitWindow {
     fn va(&self) -> Seq;       // low watermark
     fn is_full(&self) -> bool;  // k outstanding, or the lifetime guard's bound
     fn outstanding(&self) -> u8;  // distance(high, low)
-    fn untouched(&self) -> bool;  // nothing sent, nothing queued
+    fn hold_at_most(&mut self, at_once: NonZeroU8);  // k changes in place
     fn capacity(&self) -> usize;
     fn pending_ns(&self, index: usize) -> Seq;
     fn pending_data(&self, index: usize) -> Option<&Bytes>;
@@ -217,7 +217,7 @@ caller, which is the sans-IO shape.
 
 They were briefly extracted into a caller-owned struct, threaded into
 every method as `w: &mut Windows`, for four stated reasons: that they
-survive typestate transitions, that `Windows::reset` is then
+survive typestate transitions, that replacing them is then
 compiler-checked, that `Connected` stays small enough for
 consume-and-produce, and that no mutation is hidden.  None of them
 held.  Typestate consumes and produces, so a window moves from the old
