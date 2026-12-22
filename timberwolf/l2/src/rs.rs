@@ -1,12 +1,11 @@
 #![allow(clippy::needless_range_loop)]
-//! Reed-Solomon GF(2^8) encoder/decoder with configurable fcr.
+//! Reed-Solomon encoder and decoder over GF(2^8).
 //!
-//! Uses `gf256` for Galois field arithmetic. Implements the systematic
-//! RS encoder and Berlekamp-Massey + Forney decoder with configurable
-//! first consecutive root (fcr) and primitive element step (prim).
-//!
-//! FX.25 and CCSDS use fcr=1, prim=1. IL2P uses fcr=0, prim=1.
-//! All over GF(2^8) with primitive polynomial 0x11d.
+//! The field arithmetic comes from `gf256`, with the primitive polynomial
+//! 0x11d.  The encoder is systematic, and the decoder uses the
+//! Berlekamp-Massey and Forney algorithms.  The first consecutive root
+//! (fcr) and the step between roots (prim) are configurable: FX.25 uses
+//! fcr=1, prim=1, and IL2P uses fcr=0, prim=1.
 //!
 //! Design: [RS correction boundary](/docs/timberwolf/design/rs-boundary.md)
 
@@ -38,7 +37,7 @@ impl RsCodec {
         Self { nroots, genpoly, fcr, prim }
     }
 
-    /// FX.25 / CCSDS standard: fcr=1, prim=1.
+    /// Create the codec that FX.25 uses: fcr=1, prim=1.
     pub fn fx25(nroots: usize) -> Self {
         Self::new(nroots, 1, 1)
     }
@@ -64,29 +63,26 @@ impl RsCodec {
         g
     }
 
-    /// Encode: compute nroots parity bytes for the given data.
+    /// Compute the nroots parity bytes for `data`.
     ///
-    /// `data` can be up to 255-nroots bytes (shortened codes use fewer).
-    /// Returns a Vec of nroots parity bytes.
-    ///
-    /// The full codeword on the wire is: [data | zero_fill | parity],
-    /// 255 bytes total.
+    /// `data` can be up to 255-nroots bytes, and is shorter than that in a
+    /// shortened code.  The full 255-byte codeword is [data | zero fill |
+    /// parity].
     pub fn encode(&self, data: &[u8]) -> Vec<u8> {
         let k = 255 - self.nroots;
         assert!(data.len() <= k, "data too long for RS({}, {})", 255, k);
 
-        // Build the full k-byte data field: [data | zero_fill].
         let mut full_data = vec![0u8; k];
         full_data[..data.len()].copy_from_slice(data);
 
         // Systematic encoding: LFSR division by generator polynomial.
         let mut parity = vec![gf256::new(0); self.nroots];
 
-        // Standard LFSR systematic encoder.
-        // genpoly[nroots] is the leading coefficient (should be 1).
-        // The parity shift register holds the running remainder.
-        // LFSR encoder matching Phil Karn / Direwolf convention:
-        // feedback from bb[0], shift left, genpoly in reverse order.
+        // Systematic LFSR encoder, in the convention of Phil Karn and
+        // Direwolf: the feedback comes from parity[0], the register shifts
+        // left, and genpoly is used in reverse order.  The register holds
+        // the running remainder, and genpoly[nroots] is the leading
+        // coefficient (which should be 1).
         for &d in &full_data {
             let feedback = gf256::new(d) + parity[0];
             if feedback != gf256::new(0) {
@@ -108,12 +104,13 @@ impl RsCodec {
 
     /// Decode a 255-byte codeword in-place.
     ///
-    /// Layout: [data (255-nroots bytes)] [parity (nroots bytes)].
-    /// A shortened code holds zeros at the indices in `fill`, which are
-    /// never sent and so never corrected; a full code passes `0..0`.
+    /// The layout is [data (255-nroots bytes)] [parity (nroots bytes)].  In
+    /// a shortened code, the indices in `fill` hold zeros that are never
+    /// sent, and an error located there makes the decoding fail.  Pass
+    /// `0..0` for a full code.
     ///
-    /// Returns the number of corrected symbol errors, or Err if
-    /// the codeword has too many errors to correct.
+    /// Returns the number of symbols corrected, or an error if the codeword
+    /// has too many errors to correct.
     pub fn decode(&self, block: &mut [u8; 255], fill: Range<usize>) -> Result<usize, RsError> {
         let nn = 255usize;
         let nroots = self.nroots;
@@ -136,7 +133,6 @@ impl RsCodec {
         let mut b_delta = gf256::new(1); // discrepancy when b was last updated
 
         for n in 0..nroots {
-            // Discrepancy.
             let mut delta = syndromes[n];
             for i in 1..=l {
                 delta += sigma[i] * syndromes[n - i];
@@ -150,17 +146,16 @@ impl RsCodec {
                 let scale = delta / b_delta;
 
                 if 2 * l <= n {
-                    // Update both sigma and b.
                     let old_sigma = sigma.clone();
                     for j in 0..=nroots {
                         sigma[j] += scale * b[j];
                     }
-                    // b = old_sigma / delta (will be scaled by next delta)
+                    // Keep the old sigma as b.  It is divided by delta when it
+                    // is next used.
                     b = old_sigma;
                     b_delta = delta;
                     l = n + 1 - l;
                 } else {
-                    // Only update sigma.
                     for j in 0..=nroots {
                         sigma[j] += scale * b[j];
                     }
@@ -194,7 +189,6 @@ impl RsCodec {
             // X_j = alpha^(nn-1-pos), so X_j^{-1} = alpha^(pos+1).
             let xi_inv = gf256::GENERATOR.pow((pos + 1) as u8);
 
-            // Evaluate omega(xi_inv).
             let mut num = omega[0];
             let mut xi_pow = xi_inv;
             for k in 1..nroots {
@@ -202,9 +196,10 @@ impl RsCodec {
                 xi_pow *= xi_inv;
             }
 
-            // Evaluate sigma'(xi_inv) — formal derivative.
+            // Evaluate the formal derivative of sigma at xi_inv.
             // sigma'(x) = sigma_1 + 2*sigma_2*x + 3*sigma_3*x^2 + ...
-            // In GF(2^m), 2=0, so only odd-index terms survive.
+            // In GF(2^m), 2 = 0, so only the terms with an odd index
+            // remain.
             let mut den = gf256::new(0);
             let mut xi_pow = gf256::new(1);
             for j in (1..=num_errors).step_by(2) {
@@ -256,11 +251,13 @@ impl RsCodec {
             .collect()
     }
 
-    /// The block, read as a polynomial whose last symbol is the constant
-    /// term, evaluated at each root of the generator.  Every one is zero
-    /// exactly when the block is a codeword.  Zeros before a block leave
-    /// its syndromes as they are, so a shortened block's are those of the
-    /// symbols sent.
+    /// Returns the syndromes of `block`.  The block is a polynomial whose
+    /// last symbol is the constant term, and the syndromes are its values
+    /// at the roots of the generator.  They are all zero exactly when the
+    /// block is a codeword.
+    ///
+    /// Zeros in front of a block do not change its syndromes, so a
+    /// shortened block can be given without its zero fill.
     fn syndromes(&self, block: &[u8]) -> Vec<gf256> {
         (0..self.nroots)
             .map(|i| {
@@ -272,11 +269,11 @@ impl RsCodec {
     }
 }
 
-/// The codeword indices outside `fill` at which the error locator `sigma`
-/// has a root.
+/// Returns the codeword indices outside `fill` at which the error locator
+/// `sigma` has a root.
 fn error_positions(sigma: &[gf256], fill: &Range<usize>) -> Vec<usize> {
-    // The syndrome evaluation uses Horner form where block[0] is the
-    // highest-degree coefficient, so index `pos` is the root alpha^-(pos+1).
+    // In the syndrome computation, block[0] is the highest-degree
+    // coefficient, so index `pos` corresponds to the root alpha^-(pos+1).
     (0..255)
         .filter(|pos| !fill.contains(pos))
         .filter(|&pos| {
@@ -312,9 +309,10 @@ mod tests {
     /// FX.25's shortest parity: sixteen check symbols, fcr 1.
     const FX25: (usize, u8) = (16, 1);
 
-    /// Syndrome i of a full block, all zero but the symbol e at index p,
-    /// is e times the i-th root to the power 254 - p: the symbol's term of
-    /// the block's polynomial at that root.
+    /// Checks the syndromes of a full block that is zero except for one
+    /// symbol.  If the symbol e is at index p, syndrome i must be e times
+    /// the i-th root to the power 254 - p, which is that symbol's term of
+    /// the block's polynomial evaluated at the root.
     fn a_lone_symbol_has_the_syndromes_of_its_place((nroots, fcr): (usize, u8)) {
         let rs = RsCodec::new(nroots, fcr, 1);
         for place in 0..255 {
@@ -346,11 +344,12 @@ mod tests {
         a_lone_symbol_has_the_syndromes_of_its_place(FX25);
     }
 
-    /// The generator itself has no syndrome: its roots are where the
-    /// syndromes look.
+    /// Checks that the generator polynomial has zero syndromes, because the
+    /// syndromes are its values at its own roots.
     fn the_generator_has_no_syndrome((nroots, fcr): (usize, u8)) {
         let rs = RsCodec::new(nroots, fcr, 1);
-        // genpoly[0] is the constant term; a block holds the highest first.
+        // genpoly[0] is the constant term, but a block starts with the
+        // highest-degree term.
         let generator: Vec<u8> = rs.genpoly.iter().rev().map(|&g| u8::from(g)).collect();
         assert_eq!(rs.syndromes(&generator), vec![gf256::new(0); nroots]);
     }
@@ -403,7 +402,6 @@ mod tests {
     fn encode_decode_no_errors() {
         let rs = RsCodec::fx25(16);
 
-        // Test various data patterns.
         for pattern in [0xAA_u8, 0x55, 0x01, 0x00, 0xFF] {
             let data = [pattern; 239];
             let parity = rs.encode(&data);
@@ -444,7 +442,7 @@ mod tests {
 
     #[test]
     fn mixed_data_pattern() {
-        // Specific pattern that previously failed: non-zero followed by zeros.
+        // Non-zero bytes followed by zeros.
         let rs = RsCodec::fx25(16);
         let mut data = [0u8; 239];
         for i in 0..128 {
@@ -456,10 +454,9 @@ mod tests {
         block[..239].copy_from_slice(&data);
         block[239..].copy_from_slice(&parity);
 
-        // Check syndromes manually.
         eprintln!("parity: {:02x?}", &parity[..4]);
 
-        // Manually compute syndrome 0: evaluate codeword at alpha^1.
+        // Compute syndrome 0 by hand: the codeword evaluated at alpha^1.
         let root = gf256::GENERATOR.pow(1u8);
         let mut s0 = gf256::new(0);
         for j in 0..255 {

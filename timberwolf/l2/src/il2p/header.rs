@@ -2,14 +2,14 @@
 
 use super::{HEADER_DATA_BYTES, Il2pError, TrailingCrc};
 
-/// AX.25 U-frame control bytes, P/F clear, indexed by IL2P opcode.
+/// AX.25 U-frame control bytes with P/F clear, indexed by IL2P opcode.
 const OPCODES: [u8; 8] = [0x2f, 0x43, 0x0f, 0x63, 0x87, 0x03, 0xaf, 0xe3];
 
-/// The IL2P opcode of the UI frame, which alone among U-frames has a PID.
+/// The IL2P opcode for the UI frame, the only U-frame that has a PID.
 const UI_OPCODE: u8 = 5;
 
-/// AX.25 PIDs indexed by IL2P PID, as il2p-test decodes them.  Codes 0 and
-/// 1 mark S- and U-frames, which have no PID byte.
+/// AX.25 PIDs indexed by IL2P PID, as il2p-test decodes them.  IL2P PIDs 0
+/// and 1 mark S-frames and U-frames, which have no PID byte.
 const PIDS: [Option<u8>; 16] = [
     None,
     None,
@@ -29,8 +29,8 @@ const PIDS: [Option<u8>; 16] = [
     Some(0xf0),
 ];
 
-/// IL2P PIDs the encoder sends: those il2p-test and Dire Wolf decode to
-/// the same AX.25 PID.
+/// The IL2P PIDs that the encoder sends, which are those that il2p-test and
+/// Dire Wolf both decode to the same AX.25 PID.
 const SENT_PIDS: [u8; 9] = [3, 4, 5, 6, 11, 12, 13, 14, 15];
 
 #[derive(Debug, Clone, Copy)]
@@ -113,9 +113,12 @@ fn translated(header: &[u8; HEADER_DATA_BYTES]) -> Result<Translated, Il2pError>
     Ok(Translated { addresses, control, pid })
 }
 
-/// Type 0 headers hold only the byte count, which must be nonzero.  il2p-test
-/// reads nothing else, so with a trailing CRC to confirm a corrected packet
-/// the other bits go unchecked; without one they must be zero.
+/// Returns whether a Type 0 header is valid.  It carries only the byte
+/// count, which must be nonzero.
+///
+/// il2p-test reads nothing else in the header.  With a trailing CRC to
+/// confirm the corrected packet, the other bits are not checked here
+/// either.  Without one, they must be zero.
 fn transparent(header: &[u8; HEADER_DATA_BYTES], count: usize, crc: TrailingCrc) -> bool {
     let reserved_clear = header[..12].iter().all(|byte| byte & 0x7f == 0) && header[12] == 0;
     count > 0 && (crc == TrailingCrc::Present || reserved_clear)
@@ -142,7 +145,8 @@ struct Control {
     ui: bool,
     pid: u8,
     code: u8,
-    /// AX.25 header bytes the fields replace: addresses, control and PID.
+    /// Number of AX.25 header bytes that these fields replace: addresses,
+    /// control and PID.
     length: usize,
 }
 
@@ -173,8 +177,9 @@ fn translate_control(control: u8, command: bool, pid: Option<u8>) -> Option<Cont
     }
 }
 
-/// SIXBIT for a callsign that every known decoder reads back unchanged:
-/// uppercase letters and digits, then padding spaces.
+/// Converts a callsign to SIXBIT if every known decoder would read it back
+/// unchanged.  That requires uppercase letters and digits, followed only by
+/// padding spaces.
 fn callsign(shifted: &[u8]) -> Option<[u8; 6]> {
     let characters = shifted.iter().map(|byte| byte >> 1);
     let length =
@@ -183,8 +188,9 @@ fn callsign(shifted: &[u8]) -> Option<[u8; 6]> {
     (length > 0 && padded).then(|| std::array::from_fn(|index| (shifted[index] >> 1) - 0x20))
 }
 
-/// The callsign and SSID bytes of a Type 1 header, and the C bit, for a
-/// two-address AX.25 header the decoder reconstructs unchanged.
+/// Returns the callsign and SSID bytes of a Type 1 header, and the C bit,
+/// for an AX.25 header with two addresses.  Returns `None` if the decoder
+/// would not reconstruct the addresses unchanged.
 fn translate_addresses(addresses: &[u8; 14]) -> Option<([u8; HEADER_DATA_BYTES], bool)> {
     let (destination, source) = (addresses[6], addresses[13]);
     let command = destination & 0x80 != 0;
@@ -214,9 +220,10 @@ fn translate(packet: &[u8]) -> Option<([u8; HEADER_DATA_BYTES], usize)> {
     Some((header, control.length))
 }
 
-/// The header data bytes for `packet` and the bytes its payload blocks
-/// hold.  The header is Type 1 when every known decoder reconstructs the
-/// translation unchanged, and Type 0 otherwise.
+/// Returns the header data bytes for `packet`, and the bytes that its
+/// payload blocks must carry.  The header is Type 1 if every known decoder
+/// reconstructs the packet unchanged from the translation, and Type 0
+/// otherwise.
 pub(crate) fn encode(packet: &[u8]) -> ([u8; HEADER_DATA_BYTES], &[u8]) {
     let (mut header, payload) = translate(packet)
         .map_or(([0; HEADER_DATA_BYTES], packet), |(header, length)| (header, &packet[length..]));

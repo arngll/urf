@@ -1,14 +1,14 @@
-//! IL2P TX encoder.
+//! IL2P encoder.
 //!
 //! Encodes an AX.25 packet into an IL2P frame:
 //! [Sync Word (3 bytes)] [Scrambled Header (15 bytes)] [Scrambled Payload Blocks] [CRC (4 bytes)]
 //!
-//! The header is Type 1, a translation of the AX.25 addresses, control and
-//! PID, when every known decoder reconstructs that translation unchanged;
-//! otherwise it is Type 0 and the payload holds the whole packet.  The
-//! header embeds the payload byte count in bit 7 of bytes 2-11.  The
-//! payload is segmented into near-equal blocks, each scrambled and then
-//! RS-encoded.
+//! The header is Type 1 if every known decoder can reconstruct the packet
+//! from it unchanged.  A Type 1 header is a translation of the AX.25
+//! addresses, control and PID.  Otherwise the header is Type 0, and the
+//! payload holds the whole packet.  The payload byte count is carried in
+//! bit 7 of header bytes 2-11.  The payload is divided into blocks of
+//! nearly equal size, and each block is scrambled and then RS-encoded.
 //!
 //! Design: [IL2P wire decoding](/docs/timberwolf/design/il2p-wire.md)
 
@@ -28,7 +28,7 @@ pub enum Il2pEncodeError {
     PayloadTooLarge(usize),
 }
 
-/// Scramble `data`, then append its RS parity over the scrambled bytes.
+/// Scrambles `data` and appends the RS parity of the scrambled bytes.
 fn rs_block(data: &[u8], nroots: usize) -> Vec<u8> {
     let mut block = vec![0u8; data.len()];
     scramble_block(data, &mut block);
@@ -41,9 +41,8 @@ fn rs_block(data: &[u8], nroots: usize) -> Vec<u8> {
 
 /// Encode an AX.25 packet into a complete IL2P frame (bytes on the wire).
 ///
-/// The output includes the 3-byte sync word, scrambled header, scrambled
-/// payload blocks and, when `crc` is present, the Hamming-coded CRC.
-/// Ready to be converted to bits and modulated.
+/// The output is the 3-byte sync word, the scrambled header, the scrambled
+/// payload blocks and, if `crc` is `Present`, the Hamming-coded CRC.
 pub fn il2p_encode(packet: &[u8], crc: TrailingCrc) -> Result<Vec<u8>, Il2pEncodeError> {
     if packet.is_empty() {
         return Err(Il2pEncodeError::EmptyPayload);
@@ -77,7 +76,6 @@ mod tests {
         let payload = b"Hello, IL2P!";
         let encoded = il2p_encode(payload, TrailingCrc::Absent).unwrap();
 
-        // Should start with sync word.
         assert_eq!(encoded[0], 0xF1);
         assert_eq!(encoded[1], 0x5E);
         assert_eq!(encoded[2], 0x48);
@@ -112,7 +110,6 @@ mod tests {
         let payload = b"Test IL2P round-trip";
         let encoded = il2p_encode(payload, TrailingCrc::Absent).unwrap();
 
-        // Feed the encoded bytes bit-by-bit to the IL2P decoder.
         let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
         let result =
             crate::bits::msb_first(&encoded).find_map(|bit| decoder.push_bit(bit).unwrap());

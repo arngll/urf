@@ -1,7 +1,8 @@
-//! twl2 — link-layer framing: bit stream to/from frames.
+//! Link-layer framing.
 //!
-//! Pluggable frame decoders (HDLC, IEEE 802.15.4, IL2P) that consume
-//! a bit stream and emit validated frame bytes. Payloads are opaque.
+//! Contains encoders and decoders for HDLC, FX.25, IL2P and IEEE 802.15.4.
+//! The decoders take received bits (bytes, for 802.15.4) and return the
+//! contents of valid frames, which this crate does not interpret.
 
 pub mod bits;
 pub mod chase;

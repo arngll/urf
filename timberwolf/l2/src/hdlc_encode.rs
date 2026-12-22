@@ -1,15 +1,15 @@
-//! HDLC encoder: raw frame bytes to bit-stuffed HDLC byte sequence.
+//! HDLC encoder, from raw frame bytes to a bit-stuffed HDLC sequence.
 //!
-//! Computes the CRC-16/ISO-HDLC FCS, bit-reverses each byte (matching the
-//! MSB-first over-the-air convention used by the JS reference encoder),
-//! applies bit stuffing, and wraps the result in opening and closing flags.
+//! The encoder appends the CRC-16/ISO-HDLC FCS, applies bit stuffing and
+//! adds the opening and closing flags. AX.25 sends each byte LSB first and
+//! the output is packed MSB first, so the bits of each byte are reversed.
 
 use crate::fcs::X25;
 use crate::hdlc::{HdlcError, Stuffer};
 
-/// Encode a raw frame into an HDLC bit sequence, as [`hdlc_encode`]
-/// does, and return how many bits it is: the closing flag's last bit
-/// ends it, before the zeros that pad `buf`'s last byte.
+/// Encode a raw frame like [`hdlc_encode`], and return the length of the
+/// result in bits. The last bit counted is the end of the closing flag, so
+/// the zeros that pad the last byte of `buf` are left out.
 ///
 /// # Errors
 /// Returns [`HdlcError::EncodeBufTooSmall`] if `buf` is too small for the
@@ -35,18 +35,16 @@ pub fn hdlc_encode_bits(frame: &[u8], buf: &mut [u8]) -> Result<usize, HdlcError
 pub fn hdlc_encode(frame: &[u8], buf: &mut [u8]) -> Result<usize, HdlcError> {
     let mut writer = BitWriter::new(buf);
 
-    // Opening flag (written as a literal byte, no bit stuffing).
+    // The opening flag is not bit-stuffed.
     writer.write_byte(0x7E)?;
 
-    // Compute FCS on the original (unreversed) frame bytes.
     let fcs = X25.checksum(frame);
 
-    // Build the payload: bit-reversed frame bytes + FCS bytes (also bit-reversed).
-    // The FCS is little-endian in the standard, so low byte first.
+    // The FCS is sent low byte first.
     let fcs_lo = (fcs & 0xFF) as u8;
     let fcs_hi = (fcs >> 8) as u8;
 
-    // Bit-reverse each frame byte and each FCS byte, then bit-stuff MSB-first.
+    // Reverse the bits of each byte, then stuff them MSB first.
     let mut stuffer = Stuffer::default();
     for &orig_byte in frame.iter().chain(&[fcs_lo, fcs_hi]) {
         let reversed = orig_byte.reverse_bits();
@@ -59,9 +57,8 @@ pub fn hdlc_encode(frame: &[u8], buf: &mut [u8]) -> Result<usize, HdlcError> {
         }
     }
 
-    // Closing flag: 0 + 6 ones + 0 = 0x7E.
-    // We need to emit the closing flag bit by bit so it merges with
-    // the partial byte in the writer.
+    // The closing flag is written bit by bit because it usually does not
+    // start on a byte boundary.
     writer.write_bit(false)?;
     for _ in 0..6 {
         writer.write_bit(true)?;
@@ -95,9 +92,8 @@ impl<'a> BitWriter<'a> {
         Ok(())
     }
 
-    /// Write a literal byte (used for the opening flag, bypasses bit stuffing).
+    /// Write a whole byte without bit stuffing. Used for the opening flag.
     fn write_byte(&mut self, byte: u8) -> Result<(), HdlcError> {
-        // The opening flag is always byte-aligned.
         debug_assert_eq!(self.bit_pos, 0, "write_byte called mid-bit");
         if self.byte_pos >= self.buf.len() {
             return Err(HdlcError::EncodeBufTooSmall {
@@ -113,7 +109,6 @@ impl<'a> BitWriter<'a> {
     /// Flush any partial byte and return the total number of bytes written.
     fn flush(mut self) -> Result<usize, HdlcError> {
         if self.bit_pos > 0 {
-            // Pad remaining bits with zeros (shift left to fill the byte).
             self.current_byte <<= 8 - self.bit_pos;
             self.emit_byte()?;
         }
@@ -203,7 +198,8 @@ mod tests {
         }
     }
 
-    /// Encode then decode, assert round-trip equality.
+    /// Encodes `payload`, decodes the result and checks that it is
+    /// unchanged.
     fn round_trip(payload: &[u8]) {
         let mut encode_buf = [0u8; 8192];
         let encoded_len = hdlc_encode(payload, &mut encode_buf).expect("encode failed");
@@ -240,7 +236,7 @@ mod tests {
 
     #[test]
     fn round_trip_hello() {
-        // Use the first test vector's ax25_bytes.
+        // The ax25_bytes of the first test vector.
         let ax25: &[u8] = &[
             134, 162, 64, 64, 64, 64, 224, 156, 96, 134, 130, 152, 152, 97, 3, 240, 72, 101, 108,
             108, 111,
@@ -287,9 +283,10 @@ mod tests {
 
     #[test]
     fn round_trip_all_zeros() {
-        // 32 zero bytes payload — no bit stuffing needed.
+        // 32 zero bytes, which need no bit stuffing.
         let payload = [0u8; 32];
-        // Build a minimal AX.25-like frame (at least MIN_FRAME_LEN = 15 bytes).
+        // A minimal AX.25-like header, so that the frame is long enough for
+        // the decoder.
         let mut frame = vec![0u8; 14];
         frame[13] |= 0x01; // end-of-address marker
         frame.extend_from_slice(&payload);
@@ -298,7 +295,7 @@ mod tests {
 
     #[test]
     fn round_trip_all_ones() {
-        // Maximum bit stuffing.
+        // All ones need the most bit stuffing.
         let mut frame = vec![0xFFu8; 48];
         frame[13] |= 0x01;
         round_trip(&frame);

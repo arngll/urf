@@ -10,20 +10,22 @@
 //! (including HDLC flags and FCS) is padded with zeros to the fixed data
 //! size, then RS check bytes are appended.
 //!
-//! Detection: a 64-bit shift register watches the bit stream for correlation
-//! tags. When found (within a Hamming distance tolerance), the tag identifies
-//! the block size. The receiver then collects that many bytes and runs RS
-//! decoding. The corrected data contains the original AX.25 frame.
+//! The receiver watches the bit stream for a correlation tag with a 64-bit
+//! shift register. A tag is recognized within a Hamming distance tolerance,
+//! and it gives the size of the block that follows. The receiver then
+//! collects that many bytes and RS-decodes them. The corrected data
+//! contains the original AX.25 frame.
 
 use bytes::Bytes;
 
-/// RS field polynomial: GF(2^8) with primitive polynomial 0x11d.
-/// Same as CCSDS and IL2P.
+/// RS field polynomial: GF(2^8) with primitive polynomial 0x11d, as in
+/// IL2P.
 const _GF_POLY: u32 = 0x11d;
 
-/// Correlation tag definitions.
-/// Each tag specifies the block size (n) and data size (k) at the radio
-/// level, plus the parent RS(n,k) code before shortening.
+/// A correlation tag, and the RS code that it stands for.
+///
+/// `n_radio` and `k_radio` are the block and data sizes as transmitted. The
+/// code is a shortened RS(255, 255 - check_bytes).
 #[derive(Debug, Clone, Copy)]
 pub struct TagDef {
     /// Tag number (0x01 - 0x0B).
@@ -32,11 +34,12 @@ pub struct TagDef {
     pub value: u64,
     /// Total block size on the radio (data + check bytes).
     pub n_radio: usize,
-    /// Data bytes (AX.25 frame, padded).
+    /// Number of data bytes (the AX.25 frame and its padding).
     pub k_radio: usize,
     /// Number of RS check bytes (n_radio - k_radio).
     pub check_bytes: usize,
-    /// Maximum correctable byte errors (check_bytes / 2).
+    /// Maximum number of byte errors that can be corrected (check_bytes /
+    /// 2).
     pub correctable: usize,
 }
 
@@ -132,12 +135,12 @@ pub const TAGS: &[TagDef] = &[
     },
 ];
 
-/// Maximum Hamming distance for correlation tag matching.
-/// The tags are Gold codes with good autocorrelation — a few bit errors
-/// in the tag itself are tolerable.
+/// Maximum Hamming distance at which a correlation tag is recognized. The
+/// tags are Gold codes with good autocorrelation, so a few bit errors in
+/// the tag itself can be tolerated.
 const MAX_TAG_HAMMING_DISTANCE: u32 = 5;
 
-/// Look up a tag by its 64-bit value, tolerating bit errors.
+/// Looks up a tag by its 64-bit value, tolerating bit errors.
 pub fn match_tag(value: u64) -> Option<&'static TagDef> {
     TAGS.iter().find(|t| (t.value ^ value).count_ones() <= MAX_TAG_HAMMING_DISTANCE)
 }
@@ -169,7 +172,7 @@ pub enum Fx25Error {
 pub struct Fx25Decoder {
     /// 64-bit shift register for tag detection.
     shift_reg: u64,
-    /// State: None = hunting for tag, Some = collecting block bytes.
+    /// The block being collected, or `None` while looking for a tag.
     collecting: Option<CollectState>,
 }
 
@@ -179,7 +182,7 @@ struct CollectState {
     block: Vec<u8>,
     /// Current byte being assembled.
     current_byte: u8,
-    /// Bits in current_byte (0..8).
+    /// Number of bits in `current_byte` (0..8).
     bit_pos: u8,
 }
 
@@ -190,8 +193,8 @@ impl Fx25Decoder {
 
     pub fn push_bit(&mut self, bit: bool) -> Result<Option<Fx25Frame>, Fx25Error> {
         if let Some(ref mut state) = self.collecting {
-            // Collecting RS codeblock bytes.
-            // Bits arrive LSB-first, so shift right and insert at MSB.
+            // Bits arrive LSB first, so shift right and insert each one at
+            // the MSB.
             state.current_byte = (state.current_byte >> 1) | (u8::from(bit) << 7);
             state.bit_pos += 1;
 
@@ -201,7 +204,6 @@ impl Fx25Decoder {
                 state.bit_pos = 0;
 
                 if state.block.len() == state.tag.n_radio {
-                    // Complete block received. RS decode.
                     let tag = state.tag;
                     let block = std::mem::take(&mut state.block);
                     self.collecting = None;
@@ -211,12 +213,11 @@ impl Fx25Decoder {
             return Ok(None);
         }
 
-        // Hunting for correlation tag. Bits arrive LSB-first, so shift
-        // right and insert at MSB position 63.
+        // Look for a correlation tag. Bits arrive LSB first, so shift right
+        // and insert each one at bit 63.
         self.shift_reg = (self.shift_reg >> 1) | (u64::from(bit) << 63);
 
         if let Some(tag) = match_tag(self.shift_reg) {
-            // Found a tag. Start collecting the RS codeblock.
             self.collecting = Some(CollectState {
                 tag,
                 block: Vec::with_capacity(tag.n_radio),
@@ -228,7 +229,7 @@ impl Fx25Decoder {
         Ok(None)
     }
 
-    /// RS decode a complete block, extract the AX.25 frame.
+    /// RS-decodes a complete block and extracts the AX.25 frame.
     fn decode_block(tag: &TagDef, block: &[u8]) -> Result<Option<Fx25Frame>, Fx25Error> {
         let nroots = tag.check_bytes;
         let k_full = 255 - nroots;
@@ -238,10 +239,9 @@ impl Fx25Decoder {
 
         let mut codeword = [0u8; 255];
         codeword[..tag.k_radio].copy_from_slice(data);
-        // Zero fill in [k_radio..k_full] is implicit (array is zeroed).
+        // The fill in [k_radio..k_full] is already zero.
         codeword[k_full..].copy_from_slice(parity);
 
-        // RS decode with our custom fcr=1 codec.
         let rs = crate::rs::RsCodec::fx25(nroots);
         let corrections =
             rs.decode(&mut codeword, tag.k_radio..k_full).map_err(|_| Fx25Error::RsDecodeFailed)?;

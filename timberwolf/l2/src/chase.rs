@@ -1,10 +1,11 @@
 //! Chase decoder: soft-decision error correction for HDLC frames.
 //!
-//! When an HDLC frame fails FCS, flips the least-confident bits in the
-//! assembled frame bytes and retries FCS. This recovers frames with
-//! 1-3 bit errors at low-confidence positions.
+//! When an HDLC frame fails its FCS, the decoder flips the least confident
+//! bits of the assembled frame and checks the FCS again. This recovers
+//! frames that have 1 to 3 bit errors, if the errors are at the positions
+//! with the lowest confidence.
 //!
-//! Works at the byte level (after HDLC destuffing), not the bit level.
+//! It works on the bytes left after HDLC destuffing, not on the bit stream.
 
 use bytes::Bytes;
 
@@ -13,8 +14,8 @@ use crate::fcs::check_hdlc_fcs;
 /// Maximum number of bit positions to try flipping.
 const MAX_CHASE_BITS: usize = 3;
 
-/// How far a bit's soft magnitude says it can be trusted.  A magnitude
-/// that is not finite came from a sample that was not audio, so it is
+/// Returns how much to trust a bit, given its soft magnitude. A magnitude
+/// that is not finite came from a sample that was not audio, so that bit is
 /// trusted least of all.
 pub(crate) fn reliability(magnitude: f32) -> f32 {
     if magnitude.is_finite() { magnitude } else { 0.0 }
@@ -22,13 +23,14 @@ pub(crate) fn reliability(magnitude: f32) -> f32 {
 
 /// Attempt to correct a frame that failed FCS validation.
 ///
-/// `frame_with_fcs` is the assembled bytes (after HDLC destuffing and
-/// bit-reversal) including the 2-byte FCS. `soft_magnitudes` are the
-/// confidence values for each bit in order (MSB-first per assembled byte,
-/// matching the HDLC decoder's assembly order), length should be
-/// `frame_with_fcs.len() * 8`.
+/// `frame_with_fcs` is the frame after HDLC destuffing and bit-reversal,
+/// including the 2-byte FCS. `soft_magnitudes` holds the confidence of each
+/// bit, MSB first within each byte of `frame_with_fcs`, and needs
+/// `frame_with_fcs.len() * 8` values.
 ///
-/// Returns `Some(frame_bytes)` (without FCS) if correction succeeds.
+/// Returns the frame without its FCS if the correction succeeds. Returns
+/// `None` if it fails, or if the frame is shorter than 3 bytes or has too
+/// few magnitudes.
 pub fn chase_correct(frame_with_fcs: &mut [u8], soft_magnitudes: &[f32]) -> Option<Bytes> {
     let total_bits = frame_with_fcs.len() * 8;
     if soft_magnitudes.len() < total_bits || frame_with_fcs.len() < 3 {
@@ -54,10 +56,8 @@ pub fn chase_correct(frame_with_fcs: &mut [u8], soft_magnitudes: &[f32]) -> Opti
 
     // Try all 2^k - 1 non-trivial combinations.
     for mask in 1..(1u32 << k) {
-        // Flip bits.
         flip(frame_with_fcs, &weak_positions, mask);
 
-        // Check FCS.
         if check_hdlc_fcs(frame_with_fcs) {
             let frame_len = frame_with_fcs.len() - 2;
             return Some(Bytes::copy_from_slice(&frame_with_fcs[..frame_len]));
@@ -184,18 +184,18 @@ mod tests {
         let mut frame = make_frame_with_fcs(&original);
         let total_bits = frame.len() * 8;
 
-        // Flip a bit but mark it HIGH confidence.
         let flip_pos = 42;
         frame[flip_pos / 8] ^= 1 << (7 - flip_pos % 8);
 
-        // All high confidence — chase won't try the right position.
+        // Every bit has the same high confidence, so nothing marks bit 42
+        // as the wrong one.
         let soft = vec![1.0f32; total_bits];
 
         let corrupted = frame.clone();
         let result = chase_correct(&mut frame, &soft);
-        // The point is: if the error is NOT in the weakest K bits, it fails.
-        // With all equal confidence, it picks the first K indices, which
-        // may not include position 42.
+        // With equal confidences, the decoder tries the first
+        // MAX_CHASE_BITS positions, which do not include 42. Correction
+        // fails when the error is not among the least confident bits.
         assert_eq!(result, None);
         assert_eq!(frame, corrupted);
     }

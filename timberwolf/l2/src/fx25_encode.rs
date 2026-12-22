@@ -1,19 +1,19 @@
-//! FX.25 TX encoder.
+//! FX.25 encoder.
 //!
-//! Wraps an HDLC frame in a Reed-Solomon coded FX.25 envelope:
+//! Wraps an HDLC frame in a Reed-Solomon coded FX.25 block:
 //! [Correlation Tag (8 bytes)] [HDLC frame padded to k_radio] [RS check bytes]
 //!
-//! The caller provides the raw HDLC frame (already bit-stuffed with flags
-//! and FCS).  The encoder selects the smallest tag whose k_radio fits the
-//! frame, pads with zeros, RS encodes, and prepends the correlation tag.
+//! The caller provides the raw HDLC frame, already bit-stuffed and with its
+//! flags and FCS.
 
 use crate::fx25::{TAGS, TagDef};
 use crate::rs::RsCodec;
 
-/// Select the best FX.25 tag for a given HDLC frame length.
+/// Select the FX.25 tag for an HDLC frame of `frame_len` bytes.
 ///
-/// Returns the smallest tag whose data capacity (k_radio) is >= frame_len.
-/// Prefers fewer check bytes when multiple tags fit.
+/// Of the tags whose data capacity (k_radio) is at least `frame_len`, this
+/// returns the one with the fewest check bytes, and of those the one with
+/// the smallest block.  Returns `None` if no tag is large enough.
 pub fn select_tag(frame_len: usize) -> Option<&'static TagDef> {
     TAGS.iter().filter(|t| t.k_radio >= frame_len).min_by_key(|t| (t.check_bytes, t.n_radio))
 }
@@ -29,17 +29,17 @@ pub fn fx25_encode(hdlc_frame: &[u8]) -> Result<Vec<u8>, Fx25EncodeError> {
     let tag =
         select_tag(hdlc_frame.len()).ok_or(Fx25EncodeError::FrameTooLarge(hdlc_frame.len()))?;
 
-    // Build the data block: HDLC frame padded with 0x00 to k_radio bytes.
+    // Pad the HDLC frame with zeros to k_radio bytes.  FX.25 packs bits LSB
+    // first and `hdlc_encode` packs them MSB first, so each byte is
+    // reversed.
     let mut data = vec![0u8; tag.k_radio];
     for (radio, packed) in data.iter_mut().zip(hdlc_frame) {
         *radio = packed.reverse_bits();
     }
 
-    // RS encode.  FX.25 uses fcr=1, prim=1.
     let rs = RsCodec::fx25(tag.check_bytes);
     let check = rs.encode(&data);
 
-    // Build the output: correlation tag (8 bytes, little-endian) + data + check.
     let mut output = Vec::with_capacity(8 + tag.n_radio);
     output.extend_from_slice(&tag.value.to_le_bytes());
     output.extend_from_slice(&data);
@@ -66,7 +66,7 @@ mod tests {
         // A 20-byte HDLC frame should fit in the smallest tags.
         let tag = select_tag(20).unwrap();
         assert!(tag.k_radio >= 20);
-        assert_eq!(tag.check_bytes, 16); // should pick 16-check tag
+        assert_eq!(tag.check_bytes, 16); // the tags with the fewest check bytes
     }
 
     #[test]
@@ -78,17 +78,12 @@ mod tests {
 
     #[test]
     fn select_tag_too_large() {
-        // A 240-byte frame won't fit in any 16-check tag but will in a 32-check tag.
-        // The largest k_radio is 239 (tag 0x01), so 240 may not fit.
-        // Actually tag 0x05 has k_radio=223, tag 0x09 has k_radio=191.
-        // Tag 0x01 has k_radio=239, which is the largest.
-        // 240 > 239, so no tag fits.
+        // The largest k_radio is 239 (tag 0x01).
         assert!(select_tag(240).is_none());
     }
 
     #[test]
     fn encode_round_trip() {
-        // Encode a small HDLC frame and verify the output structure.
         let hdlc_frame = vec![0x7E, 0xAA, 0xBB, 0xCC, 0xDD, 0x7E];
         let encoded = fx25_encode(&hdlc_frame).unwrap();
 
@@ -96,7 +91,6 @@ mod tests {
         let tag_bytes = &encoded[..8];
         let tag_value = u64::from_le_bytes(tag_bytes.try_into().unwrap());
 
-        // Should match one of the known tags.
         let tag = crate::fx25::match_tag(tag_value).expect("tag should match");
         assert!(tag.k_radio >= hdlc_frame.len());
 
@@ -111,7 +105,7 @@ mod tests {
         let hdlc_frame = vec![0x7E, 0x01, 0x02, 0x03, 0x04, 0x05, 0x7E];
         let encoded = fx25_encode(&hdlc_frame).unwrap();
 
-        // Extract tag and RS block.
+        // Split the encoded block into its tag and its RS block.
         let tag_value = u64::from_le_bytes(encoded[..8].try_into().unwrap());
         let tag = crate::fx25::match_tag(tag_value).unwrap();
 
@@ -122,18 +116,19 @@ mod tests {
         let parity_bytes = &rs_block[tag.k_radio..];
         let k_full = 255 - tag.check_bytes;
 
-        // Build 255-byte codeword: [data | zero_fill | parity]
-        // (matching the FX.25 decoder convention).
+        // The 255-byte codeword is [data | zero fill | parity], as in the
+        // FX.25 decoder.
         let rs = RsCodec::fx25(tag.check_bytes);
         let mut block255 = [0u8; 255];
         block255[..tag.k_radio].copy_from_slice(data_bytes);
-        // Zero fill in [k_radio..k_full] is implicit.
+        // The fill in [k_radio..k_full] is already zero.
         block255[k_full..].copy_from_slice(parity_bytes);
 
         let corrections = rs.decode(&mut block255, tag.k_radio..k_full).unwrap();
         assert_eq!(corrections, 0);
 
-        // Extract the HDLC frame from the decoded data.
+        // The recovered bytes are the HDLC frame's with their bits
+        // reversed.
         let recovered = &block255[..hdlc_frame.len()];
         assert_eq!(recovered, &[0x7e, 0x80, 0x40, 0xc0, 0x20, 0xa0, 0x7e]);
     }

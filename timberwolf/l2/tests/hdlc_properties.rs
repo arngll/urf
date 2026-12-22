@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! HDLC framing, its FCS and Chase correction as theorems: every frame
-//! the encoder writes decodes to itself, hard or soft, and no bit
-//! stream makes the decoder panic.
+//! Properties of HDLC framing, its FCS and Chase correction.  Every frame
+//! written by the encoder decodes to itself, from hard or soft bits, and no
+//! bit stream makes the decoder panic.
 
 use proptest::prelude::*;
 use twl2::chase::chase_correct;
@@ -10,19 +10,19 @@ use twl2::fcs::{X25, check_hdlc_fcs};
 use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::{hdlc_encode, hdlc_encode_bits};
 
-/// The shortest frame the decoder passes: two addresses and a control
-/// byte, before the FCS.
+/// The shortest frame that the decoder returns, without its FCS.
 const SHORTEST: usize = 13;
 
-/// Room for the longest frame drawn here, stuffed and flagged.
+/// A buffer large enough for the longest frame generated here, with its
+/// stuffing and flags.
 const ROOM: usize = 1024;
 
 fn bits_msb_first(bytes: &[u8]) -> impl Iterator<Item = bool> + '_ {
     twl2::bits::msb_first(bytes)
 }
 
-/// Every frame a decoder returns from `bits`, hard and soft (every bit
-/// equally confident).
+/// Returns every frame decoded from `bits`, first by the hard decoder and
+/// then by the soft one.  All soft bits have the same confidence.
 fn receive(bits: &[bool]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     let mut hard = HdlcDecoder::new();
     let mut soft = HdlcDecoder::new();
@@ -45,7 +45,8 @@ fn frame() -> impl Strategy<Value = Vec<u8>> {
     prop::collection::vec(any::<u8>(), SHORTEST..=400)
 }
 
-/// Octets that are often flags, so the decoder opens and closes frames.
+/// Generates octets that are often flags, so that the decoder opens and
+/// closes frames.
 fn line() -> impl Strategy<Value = Vec<u8>> {
     prop::collection::vec(prop_oneof![Just(0x7e), Just(0xff), any::<u8>()], 0..=300)
 }

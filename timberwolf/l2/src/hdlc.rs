@@ -1,8 +1,7 @@
-//! HDLC decoder: bit-stream to framed byte sequences.
+//! HDLC decoder, from a bit stream to frames.
 //!
-//! Consumes individual bits (MSB-first per byte, matching the over-the-air
-//! encoding used by the JS reference encoder). Detects flag sequences,
-//! removes bit stuffing, validates FCS, and emits complete frames.
+//! The decoder takes one bit at a time. It detects flags, removes bit
+//! stuffing, checks the FCS and returns complete frames.
 
 use std::num::NonZeroU32;
 
@@ -10,35 +9,39 @@ use bytes::Bytes;
 
 use crate::fcs::check_hdlc_fcs;
 
-/// Minimum valid AX.25 frame length in bytes (addresses + control + FCS).
+/// The fewest assembled bytes, including the FCS, that are checked as a
+/// frame. Anything shorter is discarded.
 const MIN_FRAME_LEN: usize = 15;
 
 /// Errors produced by the HDLC decoder and encoder.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum HdlcError {
-    /// Seven or more consecutive ones detected (abort sequence).
+    /// Seven or more consecutive ones, which is the abort sequence.
     #[error("HDLC abort: 7+ consecutive ones")]
     Abort,
 
-    /// Assembled frame exceeds the caller-provided buffer.
+    /// The assembled frame does not fit in the caller's buffer.
     #[error("frame exceeds buffer capacity ({capacity} bytes)")]
     Overflow { capacity: usize },
 
-    /// Encoder output buffer is too small.
+    /// The encoder's output buffer is too small.
     #[error("encode buffer too small: need {needed}, have {available}")]
     EncodeBufTooSmall { needed: usize, available: usize },
 }
 
-/// Bit stuffing: a zero sent after every five ones in a row, so that no
-/// frame shows the six ones of a flag.
+/// Bit stuffing for transmission. A zero is inserted after every five
+/// consecutive ones, so that the six ones of a flag never appear inside a
+/// frame.
 #[derive(Debug, Default)]
 pub(crate) struct Stuffer {
-    /// Ones sent in a row since the last zero, sent or stuffed.
+    /// The number of consecutive ones sent since the last zero, whether
+    /// that zero was data or stuffed.
     ones: u8,
 }
 
 impl Stuffer {
-    /// Count `bit` as sent, and say whether a stuffed zero follows it.
+    /// Counts `bit` as sent, and returns whether a stuffed zero must follow
+    /// it.
     pub(crate) fn zero_after(&mut self, bit: bool) -> bool {
         self.ones = if bit { self.ones + 1 } else { 0 };
         let stuff = self.ones == 5;
@@ -66,15 +69,14 @@ enum State {
 
 /// Bit-level HDLC decoder.
 ///
-/// Feed bits one at a time via [`push_bit`](HdlcDecoder::push_bit). When a
-/// complete, FCS-valid frame is assembled, the method returns `Ok(Some(bytes))`.
-///
-/// The decoder expects bits in MSB-first order per byte, matching the JS
-/// reference encoder used to generate the test vectors.
+/// Feed bits one at a time via [`push_bit`](HdlcDecoder::push_bit), in the
+/// order in which they were transmitted. It returns `Ok(Some(bytes))` when
+/// a complete frame with a valid FCS has been assembled.
 pub struct HdlcDecoder {
-    /// Eight-bit shift register for flag/abort detection.
+    /// The last eight bits received, for detecting flags.
     shift_reg: u8,
-    /// Count of consecutive one-bits (for bit-stuffing and flag detection).
+    /// Number of consecutive ones received, for destuffing and abort
+    /// detection.
     ones_count: u8,
     /// Current decoder state.
     state: State,
@@ -126,12 +128,12 @@ impl HdlcDecoder {
         }
     }
 
-    /// Feed one soft bit. Like `push_bit` but also records confidence
-    /// values. When a frame is assembled but fails FCS, attempts chase
-    /// correction using the recorded soft magnitudes.
+    /// Feed one soft bit.
     ///
-    /// Returns the same as `push_bit` — chase-corrected frames are
-    /// returned as `Ok(Some(frame))`.
+    /// This works like `push_bit`, but also records each data bit's
+    /// confidence in `soft_buf`. If a complete frame fails its FCS, chase
+    /// correction is attempted with the recorded confidences, and a
+    /// corrected frame is returned as `Ok(Some(frame))`.
     pub fn push_bit_soft(
         &mut self,
         bit: bool,
@@ -141,7 +143,6 @@ impl HdlcDecoder {
     ) -> Result<Option<Bytes>, HdlcError> {
         match self.step(bit, buf).inspect_err(|_| soft_buf.clear())? {
             Step::Opened => soft_buf.clear(),
-            // Record confidence for this data bit.
             Step::Data => soft_buf.push(confidence),
             Step::Closed(assembled_len) => {
                 return Ok(handle_flag_soft(buf, assembled_len, soft_buf));
@@ -167,10 +168,11 @@ impl HdlcDecoder {
                 Ok(Step::Hunting)
             }
             State::Receiving => {
-                // Check for flag (six ones bracketed by zeros).
+                // A flag is six ones with a zero on each side.
                 if self.shift_reg == 0x7E {
                     let assembled_len = self.pos;
-                    // Prepare for the next frame (this flag is also a potential opener).
+                    // This flag closes the frame and may also open the next
+                    // one.
                     self.begin_receiving(self.flags_in_a_row_after(assembled_len));
                     return Ok(Step::Closed(assembled_len));
                 }
@@ -180,17 +182,17 @@ impl HdlcDecoder {
     }
 
     fn unstuffed(&mut self, bit: bool, buf: &mut [u8]) -> Result<Step, HdlcError> {
-        // Count consecutive ones for stuffing / abort detection.
+        // Seven ones in a row are an abort. A zero after five ones is
+        // stuffing.
         if bit {
             self.ones_count += 1;
             if self.ones_count >= 7 {
                 self.reset();
                 return Err(HdlcError::Abort);
             }
-            // Accumulate the data bit.
             self.accumulate_bit(1, buf)?;
         } else if self.ones_count == 5 {
-            // Stuffed zero after five ones — discard it.
+            // Discard the stuffed zero.
             self.ones_count = 0;
             return Ok(Step::Stuffed);
         } else {
@@ -204,7 +206,7 @@ impl HdlcDecoder {
         if assembled_len == 0 { self.flags.saturating_add(1) } else { 1 }
     }
 
-    /// Transition to receiving state with clean counters.
+    /// Start receiving a frame, with the per-frame counters cleared.
     fn begin_receiving(&mut self, flags: u32) {
         self.state = State::Receiving;
         self.flags = flags;
@@ -215,7 +217,7 @@ impl HdlcDecoder {
         self.bit_pos = 0;
     }
 
-    /// Shift one data bit (MSB-first) into the current byte under assembly.
+    /// Shift one data bit into the byte being assembled, MSB first.
     fn accumulate_bit(&mut self, bit_val: u8, buf: &mut [u8]) -> Result<(), HdlcError> {
         self.current_byte = (self.current_byte << 1) | bit_val;
         self.bit_pos += 1;
@@ -256,25 +258,21 @@ enum Step {
     Closed(usize),
 }
 
-/// Handle detection of a flag byte (0x7E) while receiving.
-///
-/// If enough data has been assembled and the FCS is valid, return the
-/// frame. Otherwise silently discard (runt or bad FCS) and prepare for
-/// the next frame — the flag we just saw could be the opening flag of
-/// the next frame.
+/// Returns the frame that ends at a flag, if it is long enough and its FCS
+/// is valid. Otherwise the assembled bytes are dropped without an error.
 fn handle_flag(buf: &mut [u8], assembled_len: usize) -> Option<Bytes> {
     assembled(buf, assembled_len).and_then(fcs_checked)
 }
 
 fn assembled(buf: &mut [u8], assembled_len: usize) -> Option<&mut [u8]> {
     if assembled_len < MIN_FRAME_LEN {
-        // Runt frame or back-to-back flags — silently discard.
+        // This is a runt frame, or two flags in a row.
         return None;
     }
 
-    // The assembled bytes are in MSB-first bit order (bit-reversed from
-    // the original AX.25 bytes). Reverse each byte to recover the
-    // original frame + FCS.
+    // The bytes were assembled MSB first, but AX.25 sends each byte LSB
+    // first. Reverse the bits of each byte to recover the original frame
+    // and FCS.
     let frame = &mut buf[..assembled_len];
     for byte in frame.iter_mut() {
         *byte = byte.reverse_bits();
@@ -283,7 +281,6 @@ fn assembled(buf: &mut [u8], assembled_len: usize) -> Option<&mut [u8]> {
 }
 
 fn fcs_checked(frame: &mut [u8]) -> Option<Bytes> {
-    // Validate FCS (last two bytes are FCS in little-endian order).
     if !check_hdlc_fcs(frame) {
         return None;
     }
@@ -293,16 +290,16 @@ fn fcs_checked(frame: &mut [u8]) -> Option<Bytes> {
     Some(Bytes::copy_from_slice(&frame[..frame_len]))
 }
 
-/// Handle flag with soft-decision chase correction.
+/// Like `handle_flag`, but attempts chase correction if the FCS fails.
 fn handle_flag_soft(
     buf: &mut [u8],
     assembled_len: usize,
     soft_buf: &mut Vec<f32>,
 ) -> Option<Bytes> {
     let frame = assembled(buf, assembled_len).and_then(|frame| {
-        // Try normal FCS first.
         fcs_checked(frame).or_else(|| {
-            // FCS failed — try chase correction.
+            // `soft_buf` is in the order the bits were received, which is
+            // LSB first within each byte.
             msb_first(soft_buf);
             crate::chase::chase_correct(frame, soft_buf)
         })
@@ -411,7 +408,7 @@ mod tests {
         assert_eq!(buf[0], 0b1111_1011);
     }
 
-    /// The flag, sent most significant bit first.
+    /// The flag, in the order its bits are sent.
     const FLAG: [bool; 8] = [false, true, true, true, true, true, true, false];
 
     fn in_step(decoder: &HdlcDecoder, stuffer: &Stuffer) -> bool {
@@ -421,9 +418,10 @@ mod tests {
             && decoder.shift_reg.trailing_ones() == u32::from(stuffer.ones)
     }
 
-    /// Every decoder that has heard a stuffer counting `ones` in a row,
-    /// with any partly assembled byte and room for one more whole byte in
-    /// a buffer of two.
+    /// Returns every decoder that agrees with a stuffer that has counted
+    /// `ones` consecutive ones. The decoders cover every partly assembled
+    /// byte, and each has room for at least one more whole byte in a buffer
+    /// of two.
     fn decoders_in_step_with(ones: u8) -> impl Iterator<Item = HdlcDecoder> {
         (0..=u8::MAX)
             .filter(move |shift_reg| shift_reg.trailing_ones() == u32::from(ones))
@@ -591,7 +589,7 @@ mod tests {
         // Feed enough data bytes to overflow the 2-byte buffer.
         let mut got_overflow = false;
         for _ in 0..24 {
-            // Feed zeros (no bit stuffing).
+            // Zeros need no bit stuffing.
             if let Err(HdlcError::Overflow { .. }) = decoder.push_bit(false, &mut buf) {
                 got_overflow = true;
                 break;

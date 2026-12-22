@@ -1,8 +1,9 @@
-//! IEEE 802.15.4 frame decoder and encoder: byte-stream to/from validated frames.
+//! IEEE 802.15.4 frame encoder and decoder.
 //!
-//! Consumes bytes one at a time. The framing is length-delimited (not bit-stuffed):
-//! preamble (4x 0x00) + SFD (0xA7) + length byte + payload + 2-byte FCS.
-//! FCS is CRC-16/CCITT-FALSE over the payload, stored big-endian.
+//! A frame is delimited by its length, not by bit stuffing. It consists of
+//! a preamble (4x 0x00), the SFD (0xA7), a length byte, the payload and a
+//! 2-byte FCS. The FCS is the CRC-16/CCITT-FALSE of the payload, stored
+//! big-endian.
 
 use bytes::Bytes;
 
@@ -57,14 +58,15 @@ enum State {
 
 /// Byte-level IEEE 802.15.4 frame decoder.
 ///
-/// Feed bytes one at a time via [`push_byte`](Ieee802154Decoder::push_byte).
-/// When a complete, FCS-valid frame is assembled, the method returns
-/// `Ok(Some(bytes))` containing the payload with FCS stripped.
+/// Feed bytes one at a time via
+/// [`push_byte`](Ieee802154Decoder::push_byte). It returns the payload,
+/// without its FCS, when a complete frame with a valid FCS has been
+/// assembled.
 pub struct Ieee802154Decoder {
     state: State,
     /// Write position in the caller's buffer.
     pos: usize,
-    /// Total expected bytes (payload + FCS) from the length field.
+    /// Number of bytes in the payload and FCS, from the length field.
     total_len: u8,
 }
 
@@ -83,7 +85,8 @@ impl Ieee802154Decoder {
     /// # Returns
     /// * `Ok(Some(bytes))` -- a complete, FCS-valid frame (payload only, FCS stripped).
     /// * `Ok(None)` -- no complete frame yet; keep feeding bytes.
-    /// * `Err(Ieee802154Error)` -- invalid length or FCS failure.
+    /// * `Err(Ieee802154Error)` -- invalid length, FCS failure, or `buf`
+    ///   too small for the frame.
     pub fn push_byte(
         &mut self,
         byte: u8,
@@ -94,18 +97,18 @@ impl Ieee802154Decoder {
                 if byte == 0x00 {
                     self.state = State::Sfd;
                 }
-                // Non-zero bytes are ignored while hunting for preamble.
+                // Ignore anything before the preamble.
                 Ok(None)
             }
             State::Sfd => {
                 if byte == 0x00 {
-                    // More preamble bytes -- stay in SFD state.
+                    // This is still the preamble.
                     Ok(None)
                 } else if byte == SFD {
                     self.state = State::Length;
                     Ok(None)
                 } else {
-                    // Unexpected byte -- reset to preamble hunt.
+                    // This is not a preamble after all, so look for another.
                     self.state = State::Preamble;
                     Ok(None)
                 }
@@ -171,15 +174,14 @@ impl Default for Ieee802154Decoder {
     }
 }
 
-/// Encode a payload into an IEEE 802.15.4 PHY frame.
-///
-/// Writes into `buf`: 4-byte preamble (0x00) + SFD (0xA7) + length byte +
-/// payload + 2-byte FCS (CRC-16/CCITT-FALSE, big-endian). Returns the total
-/// number of bytes written.
+/// IEEE 802.15.4 PHY frame encoder.
 pub struct Ieee802154Encoder;
 
 impl Ieee802154Encoder {
-    /// Encode `payload` into `buf`.
+    /// Encode `payload` into `buf` and return the number of bytes written.
+    ///
+    /// The frame is a 4-byte preamble (0x00), the SFD (0xA7), a length
+    /// byte, the payload and a 2-byte FCS (CRC-16/CCITT-FALSE, big-endian).
     ///
     /// # Errors
     /// * [`Ieee802154Error::InvalidLength`] if payload is empty or exceeds 125 bytes.
@@ -187,7 +189,8 @@ impl Ieee802154Encoder {
     pub fn encode(payload: &[u8], buf: &mut [u8]) -> Result<usize, Ieee802154Error> {
         let phy_len = payload.len() + FCS_LEN;
         if phy_len < usize::from(MIN_PHY_LEN) || phy_len > usize::from(MAX_PHY_LEN) {
-            // Payload too large or empty (0 payload + 2 FCS = 2 < 3).
+            // The payload is too large, or empty (0 payload + 2 FCS = 2 <
+            // 3).
             return Err(Ieee802154Error::InvalidLength { len: phy_len as u8 });
         }
 
@@ -202,13 +205,11 @@ impl Ieee802154Encoder {
         buf[2] = 0x00;
         buf[3] = 0x00;
 
-        // SFD.
         buf[4] = SFD;
 
         // Length (payload + FCS).
         buf[5] = phy_len as u8;
 
-        // Payload.
         let payload_start = 6;
         buf[payload_start..payload_start + payload.len()].copy_from_slice(payload);
 
@@ -251,7 +252,7 @@ mod tests {
 
     #[test]
     fn round_trip_max_payload() {
-        // Max payload: 127 - 2 = 125 bytes.
+        // The largest payload is 127 - 2 = 125 bytes.
         let payload: Vec<u8> = (0..125).map(|i| (i & 0xFF) as u8).collect();
         let mut wire = [0u8; 256];
         let len = Ieee802154Encoder::encode(&payload, &mut wire).unwrap();
@@ -451,8 +452,8 @@ mod tests {
 
     #[test]
     fn non_sfd_after_preamble_resets() {
-        // Preamble followed by a wrong SFD should reset, then a valid frame
-        // should still decode.
+        // A wrong SFD after a preamble resets the decoder, which then
+        // decodes the valid frame that follows.
         let payload = [0xEF];
         let fcs = CCITT_FALSE.checksum(&payload);
         let wire = [

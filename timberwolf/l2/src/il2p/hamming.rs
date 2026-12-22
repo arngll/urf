@@ -3,8 +3,9 @@
 //! Hamming(7,4) coding of IL2P's optional trailing CRC-16.
 //!
 //! The v0.6 specification (pages 11-12) sends the CRC as four codewords,
-//! high nibble first, each a nibble in the low four bits under three parity
-//! bits and a zero.  Its tables are reproduced here unchanged.
+//! high nibble first.  Each codeword has the nibble in its low four bits,
+//! three parity bits above it, and a zero at the top.  The specification's
+//! tables are reproduced here unchanged.
 
 const ENCODE: [u8; 16] = [
     0x00, 0x71, 0x62, 0x13, 0x54, 0x25, 0x36, 0x47, 0x38, 0x49, 0x5a, 0x2b, 0x6c, 0x1d, 0x0e, 0x7f,
@@ -21,7 +22,7 @@ const DECODE: [u8; 128] = [
     0x1, 0x1, 0x2, 0x1, 0x4, 0x1, 0x6, 0xf, 0x8, 0x1, 0xa, 0xf, 0xc, 0xf, 0xf, 0xf, //
 ];
 
-/// Bytes on the wire after an IL2P packet that carries its CRC.
+/// The number of bytes that the coded CRC adds after an IL2P packet.
 pub(crate) const WIRE_BYTES: usize = 4;
 
 pub(crate) fn encode(crc: u16) -> [u8; WIRE_BYTES] {

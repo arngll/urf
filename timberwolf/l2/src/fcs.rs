@@ -1,8 +1,8 @@
-//! Frame Check Sequence (FCS) implementations for link-layer framing.
+//! Frame check sequences for link-layer framing.
 //!
-//! Provides CRC-16 variants used by AX.25 (ISO-HDLC) and IEEE 802.15.4 (CCITT-FALSE).
-//! Both use the same generator polynomial x^16 + x^12 + x^5 + 1, but differ in
-//! reflection and initialization.
+//! AX.25 uses CRC-16/ISO-HDLC and IEEE 802.15.4 uses CRC-16/CCITT-FALSE.
+//! Both have the generator polynomial x^16 + x^12 + x^5 + 1, but they
+//! differ in reflection and in the XOR applied to the output.
 
 /// CRC-16/ISO-HDLC (AX.25): poly 0x1021, init 0xFFFF, reflected in/out, XOR 0xFFFF.
 ///
@@ -73,15 +73,17 @@ mod tests {
 
     #[test]
     fn crc16_ccitt_false_empty() {
-        // CRC of empty data: init stays 0xFFFF, no XOR out
+        // The register keeps its initial value, 0xFFFF, because nothing is
+        // XORed out.
         assert_eq!(CCITT_FALSE.checksum(&[]), 0xFFFF);
     }
 
-    /// The generator x^16 + x^12 + x^5 + 1, its x^16 term implied.
+    /// The generator x^16 + x^12 + x^5 + 1, without its x^16 term.
     const POLYNOMIAL: u16 = 0x1021;
 
-    /// A shift register dividing by [`POLYNOMIAL`], fed each byte's bits in
-    /// the order `bits` gives, starting from all ones.
+    /// Divides `data` by [`POLYNOMIAL`] in a shift register that starts at
+    /// all ones.  `bits` gives the order in which each byte's bits are
+    /// shifted in.
     fn shift_register(data: &[u8], bits: impl Fn(u8) -> [bool; 8]) -> u16 {
         let mut register: u16 = 0xFFFF;
         for &byte in data {

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: ISC
 
-//! IEEE 802.15.4 framing as theorems: every payload the encoder takes
-//! decodes to itself, and no byte stream makes the decoder panic.
+//! Properties of IEEE 802.15.4 framing.  Every payload accepted by the
+//! encoder decodes to itself, and no byte stream makes the decoder panic.
 
 use proptest::prelude::*;
 use twl2::ieee802154::{Ieee802154Decoder, Ieee802154Encoder, Ieee802154Error};
 
-/// The longest payload a PHY length of 127 leaves room for beside the FCS.
+/// The longest payload: a PHY length of 127 less the 2-byte FCS.
 const LONGEST: usize = 125;
 
-/// Preamble, SFD, length and FCS around a payload.
+/// The bytes added to a payload: preamble, SFD, length and FCS.
 const OVERHEAD: usize = 8;
 
 /// The SFD that ends the preamble.

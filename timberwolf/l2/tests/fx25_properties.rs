@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! FX.25 as theorems: a frame the encoder wraps decodes to itself
-//! through any t symbol errors in its block, more than t errors never
-//! decode to a different frame, and no bit stream makes the decoder
+//! Properties of FX.25.  A frame wrapped by the encoder decodes to itself
+//! with up to t symbol errors in its block.  With more than t errors, it
+//! never decodes to a different frame.  No bit stream makes the decoder
 //! panic.
 
 use proptest::prelude::*;
@@ -11,10 +11,11 @@ use twl2::fx25::{Fx25Decoder, Fx25Frame, TAGS};
 use twl2::fx25_encode::fx25_encode;
 use twl2::hdlc_encode::hdlc_encode;
 
-/// The largest block any tag carries, k_radio.
+/// The most data bytes in any tag's block (k_radio).
 const LARGEST_BLOCK: usize = 239;
 
-/// Every decoder result for `wire`, read LSB first as FX.25 sends it.
+/// Returns every result of decoding `wire`, which is read LSB first as
+/// FX.25 is sent.
 fn receive(wire: &[u8]) -> Vec<Result<Fx25Frame, String>> {
     let mut decoder = Fx25Decoder::new();
     twl2::bits::lsb_first(wire)
@@ -22,7 +23,8 @@ fn receive(wire: &[u8]) -> Vec<Result<Fx25Frame, String>> {
         .collect()
 }
 
-/// A frame whose HDLC encoding fits a tag, with its FX.25 wire bytes.
+/// Generates a frame whose HDLC encoding fits a tag, and its FX.25 wire
+/// bytes.
 fn sent() -> impl Strategy<Value = (Vec<u8>, Vec<u8>)> {
     prop::collection::vec(any::<u8>(), 13..=180).prop_map(|frame| {
         let mut hdlc = [0; 512];
@@ -32,8 +34,8 @@ fn sent() -> impl Strategy<Value = (Vec<u8>, Vec<u8>)> {
     })
 }
 
-/// `wire` with `count(t)` of its block's symbols, after the tag, each
-/// changed to another value.
+/// Generates a frame and its wire bytes, with `count(t)` of the symbols
+/// after the tag each changed to a different value.
 fn corrupted(
     count: impl Fn(usize) -> std::ops::RangeInclusive<usize>,
 ) -> impl Strategy<Value = (Vec<u8>, Vec<u8>, usize)> {
@@ -73,8 +75,9 @@ proptest! {
 
 proptest! {
     // A miscorrected block passes the inner FCS once in 65536, so this
-    // property holds for the cases a fixed seed draws, not for every
-    // case there is: the seed keeps it from failing at random.
+    // property is not true of every possible case.  The fixed seed draws
+    // cases for which it is true, and keeps the test from failing at
+    // random.
     #![proptest_config(ProptestConfig {
         rng_seed: RngSeed::Fixed(0x6678_3235),
         failure_persistence: None,
@@ -115,7 +118,7 @@ proptest! {
         block in prop::collection::vec(any::<u8>(), 0..=300),
     ) {
         let mut wire = before;
-        // A tag with some bits wrong, which the decoder may still match.
+        // The decoder may still match a tag that has some bits wrong.
         wire.extend((tag ^ (flips & flips.rotate_left(17) & flips.rotate_left(41))).to_le_bytes());
         wire.extend(block);
         for decoded in receive(&wire).into_iter().flatten() {
