@@ -141,7 +141,7 @@ pub(crate) trait Seqpacket: Sized {
         &self,
         cookie: Cookie,
         inode: Inode,
-        status: Option<&CircuitStatus<Self::Protocol>>,
+        reported: Reported<'_, Self::Protocol>,
         interfaces: &Interfaces,
         neighbors: &NeighborNumbers,
     ) -> Option<String>;
@@ -164,6 +164,22 @@ pub(crate) trait Seqpacket: Sized {
         _: Monotonic,
     ) -> Controlled<<Self::Protocol as calls::Protocol>::Setting> {
         Controlled::Elsewhere
+    }
+}
+
+pub(crate) enum Reported<'a, P: calls::Protocol> {
+    Nothing,
+    Progress(&'a P::Progress),
+    Caller(&'a P::Caller),
+    Status(&'a CircuitStatus<P>),
+}
+
+impl<'a, P: calls::Protocol> Reported<'a, P> {
+    fn status(&self) -> Option<&'a CircuitStatus<P>> {
+        match self {
+            Self::Status(status) => Some(status),
+            Self::Nothing | Self::Progress(_) | Self::Caller(_) => None,
+        }
     }
 }
 

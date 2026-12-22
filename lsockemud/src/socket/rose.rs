@@ -29,7 +29,7 @@ use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart};
 use crate::socket::{
     self, Administered, Answer, Ask, CallDecision, ConnectOutcome, Decision, Place, Privilege,
-    Reading, Ringing, SocketLevel, Written, refuse,
+    Reading, Reported, Ringing, SocketLevel, Written, refuse,
 };
 
 const MAX_DIGIPEATERS: usize = 6;
@@ -285,14 +285,20 @@ impl socket::Seqpacket for Seqpacket {
         &self,
         _: Cookie,
         inode: Inode,
-        status: Option<&CircuitStatus<Rose>>,
+        reported: Reported<'_, Rose>,
         interfaces: &Interfaces,
         neighbors: &NeighborNumbers,
     ) -> Option<String> {
         let Binding::Bound(bound) = &self.binding else { return None };
         let interface = interfaces.by_address(Address::Rose(bound.sockaddr.address()));
         let option = |name| self.options.get(name).int();
-        let through = status.map(|status| &status.established.through);
+        let status = reported.status();
+        let through = match reported {
+            Reported::Nothing => None,
+            Reported::Progress(wire::Progress::Linked(neighbor)) => Some(neighbor),
+            Reported::Caller(caller) => Some(&caller.through),
+            Reported::Status(status) => Some(&status.established.through),
+        };
         let neighbor =
             through.and_then(|through| neighbors.of(&through.link.port, through.neighbor));
         let socket = RoseSocket {

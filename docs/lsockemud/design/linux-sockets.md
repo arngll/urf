@@ -1329,9 +1329,12 @@ numbered it, 0 ready, 1 placing a call, 3 connected or answered by
 T2, T3, the holdback and the idle timeout as the socket's options
 read; what waits unsent, from `CircuitStat`; and the inode.  The
 neighbor column gives the number under which `rose_neigh` lists the
-neighbor the circuit runs through, which `CircuitStat` names by its
-address and the port of the link it is heard on, and 0 while the
-socket has no circuit or when no route names that neighbor.  The task
+neighbor the call runs through, which packetd names by its address and
+the port of the link it is heard on: in `CircuitStat` for a connected
+socket, in the arrived call for one held ringing, and for a call being
+placed in the progress packetd reports when the link to the neighbor is
+up.  It is 0 before that report, for a socket with no call, and when no
+route names that neighbor.  The task
 that writes the files keeps the numbers, and a socket does not.  When
 `rose` is opened, that task numbers the neighbors of packetd's ROSE
 routes, as it does for the other two ROSE files, and each socket

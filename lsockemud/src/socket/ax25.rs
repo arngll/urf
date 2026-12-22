@@ -27,7 +27,7 @@ use crate::routes::Change;
 use crate::socket::seqpacket::{self, Filler, Mode, Restart};
 use crate::socket::{
     self, Administered, Answer, Ask, CallDecision, ConnectOutcome, Controlled, Decision, Place,
-    Privilege, Reading, SocketLevel, Written, refuse,
+    Privilege, Reading, Reported, SocketLevel, Written, refuse,
 };
 
 pub(crate) mod datagram;
@@ -351,11 +351,12 @@ impl socket::Seqpacket for Seqpacket {
         &self,
         cookie: Cookie,
         inode: Inode,
-        status: Option<&CircuitStatus<Ax25>>,
+        reported: Reported<'_, Ax25>,
         _: &Interfaces,
         _: &NeighborNumbers,
     ) -> Option<String> {
         let Binding::Bound { address, state } = &self.block.binding else { return None };
+        let status = reported.status();
         let info = match status {
             Some(status) => self.connected_info(status),
             None => Info::new(&self.block.options.circuit, self.data_link()),

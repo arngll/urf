@@ -683,7 +683,8 @@ fn a_name_is_shown_with_its_alias() {
 
 fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Netrom>>) -> Option<String> {
     let numbers = NeighborNumbers::default();
-    socket.line(Cookie::new(0x2a), Inode::new(4711), status, &interfaces(), &numbers)
+    let reported = status.map_or(Reported::Nothing, Reported::Status);
+    socket.line(Cookie::new(0x2a), Inode::new(4711), reported, &interfaces(), &numbers)
 }
 
 fn circuit_status() -> CircuitStatus<Netrom> {

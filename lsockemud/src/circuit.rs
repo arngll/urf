@@ -17,7 +17,7 @@ use crate::names::{self, Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Inode, Received};
 use crate::socket::{
     self, Answer, Ask, Asking, CallDecision, Command, ConnectOutcome, ControlReply, Controlled,
-    Decision, Host, Place, Privilege, Reading, Ringing, Seqpacket, Table, Written,
+    Decision, Host, Place, Privilege, Reading, Reported, Ringing, Seqpacket, Table, Written,
 };
 use crate::{linux, routes};
 
@@ -63,6 +63,7 @@ enum EndOfFile {
 
 struct Placing<P: Calls> {
     dialing: Dialing<P>,
+    progress: Option<P::Progress>,
     waiting: Option<oneshot::Sender<Reply>>,
 }
 
@@ -280,26 +281,21 @@ where
     }
 
     async fn line(&mut self, neighbors: &NeighborNumbers) -> Option<String> {
-        let circuit = match &self.phase {
-            Phase::Connected(carried) => Some(&carried.circuit),
-            Phase::Idle
-            | Phase::Placing(_)
-            | Phase::Listening(_)
-            | Phase::Ringing(_)
-            | Phase::Cleared(_)
-            | Phase::Finished => None,
+        let status;
+        let reported = match &self.phase {
+            Phase::Placing(placing) => {
+                placing.progress.as_ref().map_or(Reported::Nothing, Reported::Progress)
+            }
+            Phase::Ringing(rung) => Reported::Caller(rung.caller()),
+            Phase::Connected(carried) => {
+                status = carried.circuit.status().await.ok();
+                status.as_ref().map_or(Reported::Nothing, Reported::Status)
+            }
+            Phase::Idle | Phase::Listening(_) | Phase::Cleared(_) | Phase::Finished => {
+                Reported::Nothing
+            }
         };
-        let status = match circuit {
-            Some(circuit) => circuit.status().await.ok(),
-            None => None,
-        };
-        self.state.line(
-            self.cookie,
-            self.inode,
-            status.as_ref(),
-            &self.host.interfaces(),
-            neighbors,
-        )
+        self.state.line(self.cookie, self.inode, reported, &self.host.interfaces(), neighbors)
     }
 
     fn change(&self, setting: <S::Protocol as calls::Protocol>::Setting) {
@@ -331,7 +327,9 @@ where
 
     async fn place(&mut self, place: Place<S::Protocol>, waiting: Option<oneshot::Sender<Reply>>) {
         match self.dial(place).await {
-            Ok(dialing) => self.phase = Phase::Placing(Placing { dialing, waiting }),
+            Ok(dialing) => {
+                self.phase = Phase::Placing(Placing { dialing, progress: None, waiting })
+            }
             Err(errno) => {
                 let waiting = self.still_waiting(waiting);
                 let outcome = self.state.failed(errno);
@@ -568,7 +566,8 @@ impl<P: Calls> Placing<P> {
         loop {
             tokio::select! {
                 Some(step) = self.dialing.next() => match step {
-                    Step::Dialing { .. } | Step::Progress(_) => {}
+                    Step::Dialing { .. } => {}
+                    Step::Progress(progress) => self.progress = Some(progress),
                     Step::Connected(circuit) => return Event::Connected(circuit),
                     Step::Failed(why) => return Event::Failed(why),
                 },

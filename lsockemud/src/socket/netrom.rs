@@ -31,7 +31,7 @@ use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart};
 use crate::socket::{
     self, Administered, Answer, CallDecision, ConnectOutcome, Decision, Place, Privilege, Reading,
-    SocketLevel, Written, refuse,
+    Reported, SocketLevel, Written, refuse,
 };
 
 const NOTHING_UNSENT: u32 = 0;
@@ -267,13 +267,14 @@ impl socket::Seqpacket for Seqpacket {
         &self,
         _: Cookie,
         inode: Inode,
-        status: Option<&CircuitStatus<Netrom>>,
+        reported: Reported<'_, Netrom>,
         interfaces: &Interfaces,
         _: &NeighborNumbers,
     ) -> Option<String> {
         let Binding::Bound(bound) = &self.binding else { return None };
         let interface = interfaces.by_address(Address::Netrom(bound.address));
         let option = |name| self.options.get(name).int();
+        let status = reported.status();
         let socket = NetromSocket {
             user: bound.listed_user,
             destination: bound.state.destination().copied(),

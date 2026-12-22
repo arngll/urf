@@ -13,11 +13,11 @@ use urf::wire::calls::{Bind, Cause as Failure, CircuitStatus, Figures};
 use urf::wire::link::{Link as Medium, Medium as Wire};
 use urf::wire::rose::{self as wire, Caller, Cleared, Dial, Node, Setting, UserData};
 use urf::wire::station::Identity;
-use urf::wire::{Local, Settings, State as CircuitState, Via};
+use urf::wire::{Bounded, Local, Settings, State as CircuitState, Via};
 
 use super::*;
 use crate::config::Config;
-use crate::linux::proc::NeighborNumbers;
+use crate::linux::proc::{NeighborNumbers, RoseRouting};
 use crate::names::Protocol as _;
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
@@ -942,7 +942,8 @@ fn a_failed_call_is_the_errno_linux_rose_gives() {
 
 fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Rose>>) -> Option<String> {
     let numbers = NeighborNumbers::default();
-    socket.line(Cookie::new(0x2a), Inode::new(4711), status, &interfaces(), &numbers)
+    let reported = status.map_or(Reported::Nothing, Reported::Status);
+    socket.line(Cookie::new(0x2a), Inode::new(4711), reported, &interfaces(), &numbers)
 }
 
 fn circuit_status() -> CircuitStatus<Rose> {
@@ -1001,6 +1002,24 @@ fn a_rose_socket_placing_a_call_has_the_address_and_callsign_called_and_its_opti
     decide(&mut socket, connect_nonblocking(full(FAR, G4KLX, &[N0CALL_7])));
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  1  0  0  0   0  30  60  90   9   0/010     0     0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_rose_socket_placing_a_call_has_its_neighbors_number_once_packetd_reports_the_link_to_it() {
+    let mut socket = bound();
+    decide(&mut socket, connect_nonblocking(full(FAR, G4KLX, &[N0CALL_7])));
+    let route = |neighbor| wire::Route {
+        prefix: rose("3100765432"),
+        digits: Bounded::new(10).unwrap(),
+        neighbor: id(neighbor),
+        port: port::Name::parse("vhf").unwrap(),
+    };
+    let numbers = RoseRouting::default().numbers(&[route("KZ2Y"), route("N0CALL-7")]);
+    let linked = wire::Progress::Linked(caller().through);
+    let reported = Reported::Progress(&linked);
+    let line = socket.line(Cookie::new(0x2a), Inode::new(4711), reported, &interfaces(), &numbers);
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00002  1  0  0  0   0 200 180 180   5   0/000     0     0 4711\n";
+    assert_eq!(line.as_deref(), Some(expected));
 }
 
 #[test]
