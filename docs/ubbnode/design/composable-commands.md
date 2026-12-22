@@ -2,243 +2,196 @@
 
 ## Problem
 
-The node command system has three interrelated design defects:
+The commands a node offers depend on who the caller is and on what the
+node is configured to do.  A single table of commands with a single
+dispatch function handles neither well, for two reasons.
 
 ### 1. Monolithic parser with no access control
 
-All ~74 commands live in a single `Token` enum and a single
-`dispatch()` match.  Help text marks 30+ commands as "(sysop)"
-but dispatch performs **zero sysop checks** — any unauthenticated
-user can invoke RESTART, STOPPORT, KISS, or any other
-administrative command.  This is a security defect.
+In a single table, a sysop's command is protected only if its own code
+checks who is calling.  Help text can mark a command "(sysop)" while
+dispatch performs no check, and then any unauthenticated user can invoke
+it.  One forgotten check is a security defect.
 
 ### 2. Commands for unconfigured subsystems
 
-Every node displays the same help text and accepts the same
-commands regardless of configuration.  A node with no AGW
-interface still shows AGWSTATUS and UZ7HO.  A node that is not
-an IP gateway still shows IPROUTE, ARP, and NAT.  This is
-confusing for users and wasteful over radio links where every
-byte costs airtime.
-
-### 3. StationHandle god-object
-
-`StationHandle` (91 async methods) exists as an intermediary
-between the command parser and the actual implementations in
-`commands.rs`.  The node controller (`Node`) wraps it again with
-29 one-liner delegation methods.  This creates a three-layer
-delegation chain:
-
-```
-TextUi → Node::method() → commands::cmd_*(&shared, &stores...)
-```
-
-where the middle two layers add zero logic — they exist only to
-forward arguments.  Meanwhile, HTTP routes, web UI, metrics, and
-other non-command consumers bypass `StationHandle` entirely via
-`.shared()` (49 call sites).  The handle is an architectural
-fossil.
+In a single table, every node displays the same help text and accepts
+the same commands regardless of its configuration.  A node with no chat
+or APRS would still show CHAT and APRSSEND.  This confuses users, and it
+wastes airtime over radio links, where every byte costs some.
 
 ## Design
 
 ### Composable parser stack
 
-A command parser is a trait.  Each parser owns a category of
-commands and the handles needed to execute them.  Parsers are
-composed into a stack at session construction time, based on
-node configuration and session authentication state.
+A command parser is a trait.  Each parser owns a category of commands
+and the handles needed to execute them.  Parsers are composed into a
+stack when the session is constructed, according to the node's
+configuration and whether the session is the sysop's.
 
 ```rust
-/// A command parser that can attempt to handle a line of input.
-trait CommandParser {
-    /// Try to parse and execute a command line.
-    ///
-    /// Returns `Some(responses)` if this parser handled the
-    /// command, or `None` to delegate to the next parser.
-    async fn dispatch(
-        &mut self,
-        tokens: &[Token],
-        line: &str,
-        state: &mut session::State,
-    ) -> Option<Vec<Response>>;
-
+trait CommandParser: Send {
     /// Help entries contributed by this parser.
     fn help_entries(&self) -> Vec<HelpEntry>;
+
+    fn names(&self) -> Vec<String>;
+
+    /// The command this parser has for `word`.
+    fn command(&self, word: &str) -> Option<Command>;
+
+    /// What `word` abbreviates in this parser's definitions.
+    fn abbrev(&self, word: &str) -> Option<String>;
+
+    /// A call bound to one of this parser's commands, evaluated.
+    async fn evaluate(
+        &mut self,
+        bound: &Invocation<'_>,
+        state: &mut session::State,
+    ) -> Option<Result<Evaluated, Diagnostic>>;
 }
 ```
 
 ### Stack construction
 
-The stack is built once per session (or rebuilt on sysop
-authentication) from configuration and session state:
+The stack is built once per session, by `Wired::stack` in
+`ubbnode/src/node/mode.rs`.  The first parser in the stack is at the
+top:
 
 ```
-Bottom:  BaseParser          — always present
+Top:     AprsSysopCommands   — if the sysop's, and APRS is configured
+         SysopCommands       — if the session is the sysop's
          ┆
-         NetromParser         — if NETROM configured
-         MailParser           — if mail configured
-         ChatParser           — if chat configured
-         AgwParser            — if AGW configured
-         AxipParser           — if AXIP configured
-         IpParser             — if IP gateway configured
-         RadioParser          — if radio/TNC ports configured
+         StationCommands     — always present
+         WpCommands          — always present
+         CmsCommands         — always present
+         Enter (BBS)         — if mail is configured
+         Enter (CHAT)        — if chat is configured
+         Enter (CONVERS)     — if CONVERS is configured
+         AprsCommands        — if APRS is configured
          ┆
-Top:     SysopParser          — if session is sysop-authenticated
+Bottom:  NodeCommands        — always present
 ```
 
-Dispatch walks top-to-bottom: the first parser that returns
-`Some(responses)` wins.  If no parser handles the input, the
-base parser generates an error.
-
-The sysop parser is pushed on sysop authentication and (in
-principle) could be popped on de-authentication.  The
-subsystem parsers are fixed at session start based on which
-services are configured.
+Each name is the command set that the parser binds.  Dispatch walks from
+top to bottom, and the first parser that has the word wins.  The parsers
+for subsystems are fixed at session start, because they depend only on
+the configuration.
 
 ### Categories
 
-Based on analysis of the current 74+ commands:
+These are the commands of each parser.  The definitions are in
+`ubbnode/src/node/definitions/`.
 
-**Base** (always present, no auth required):
-- Session management: BYE, QUIT, LISTEN, PACLEN, IDLETIME
-- Information: HELP, ?, VERSION, INFO, CAL, USERS, STATS
-- Diagnostics: DUMP, FINDBUFFS, TELSTATUS, LINKED
-- Connection: CONNECT, NC
-- Navigation: PASSWORD (the auth flow itself)
+**Node** (always present):
+- Session management: BYE, QUIT, EXIT, LISTEN, PACLEN, IDLETIME
+- Connection: CONNECT
+- Information: VERSION, DATE, USERS, INFO, STATS, DUMP, LINKED
+- Abbreviations: NC, TIME, CAL, WHO
 
-**NETROM** (if NETROM routing configured):
-- NODES, ROUTES, NRR, PING
+**Station** (always present):
+- Ports: PORTS, MHEARD and its variants
+- NET/ROM: NODES, LINKS, ROUTES
 
-**Mail** (if mail/BBS configured):
-- BBS, MAIL (mode transitions)
-- MAINT, FWDSTAT
+**White Pages and CMS** (always present):
+- WP, CMS, FLMSG
 
-**Chat** (if chat configured):
-- CHAT (mode transition)
+**Mail, chat and CONVERS** (each if configured):
+- BBS, CHAT, CONVERS (mode transitions)
 
-**Port/monitoring** (if any ports configured):
-- PORTS, MHEARD (and variants), EXCLUDE, CQ, ATTACH, UNPROTO
+**APRS** (if configured):
+- APRS, APRSSEND
 
-**AGW** (if AGW interface configured):
-- AGWSTATUS, UZ7HO
+**Sysop** (only for a session that has proved it is the sysop's):
+- GETPORTCTEXT, MONTOFILE, MAINT, FWDSTAT, SEND
+- APRS with OBJECT KILL, if APRS is configured
 
-**AXIP** (if AXIP configured):
-- AXMHEARD, AXRESOLVER
-
-**IP** (if IP gateway configured):
-- IPROUTE, ARP, NAT
-
-**WP/APRS** (if respective service configured):
-- WP, APRS
-
-**Sysop** (only after PASSWORD authentication):
-- System lifecycle: RESTART, REBOOT
-- Port management: STARTPORT, STOPPORT, RESTARTTNC, EXTRESTART
-- Service management: STARTCMS, STOPCMS, TELRECONFIG
-- Radio/modem: RADIO, RIGRECONFIG, KISS
-- NETROM backbone: SENDNODES, POLLNODES, SENDRIF, SAVENODES,
-  SAVEMH
-- Configuration: PORTVAL, SWITCHVAL, VALIDCALLS, GETPORTCTEXT,
-  CTEXT, WL2KSYSOP
-- Port shortcuts: TXDELAY, MAXFRAME, FRACK, RESPTIME, RETRIES
-- Route/link admin: ROUTES SET/LOCK/CLEAR, LINKS RESET
-- Monitoring: MONTOFILE
+HELP, `?` and PASSWORD are in none of these.  `TextUi` reads them before
+the stack, because HELP and `?` need the entries of every parser and
+PASSWORD changes the state of `TextUi` itself.
 
 ### Sysop × subsystem intersection
 
-Two cases where sysop and subsystem commands intersect:
+There are two ways in which a sysop's commands meet a subsystem's.
 
-**Sysop commands extended from base queries.**  Some commands
-are queries for normal users but gain mutating sub-commands
-for sysops.  Examples: ROUTES (query) vs ROUTES SET/LOCK/CLEAR
-(sysop); LINKS (query) vs LINKS RESET (sysop); STATS (view)
-vs a hypothetical STATS RESET (sysop).
+**Sysop commands extended from base queries.**  A command may be a query
+for normal users and gain a mutating sub-command for the sysop.  APRS
+shows the status of APRS to anyone, and for the sysop it also takes
+OBJECT KILL.  The order of the stack handles this with no special
+mechanism.  The sysop's definition of APRS is above the user's and
+shadows it, so it defines both the query and the sub-command.
 
-The stack ordering handles this naturally.  The sysop parser
-sits at the top, so it sees every token first.  For ROUTES,
-the sysop parser checks for a SET/LOCK/CLEAR sub-token: if
-present, it handles the mutation; if absent, it returns `None`
-and the NETROM parser handles the base query.  No special
-mechanism needed — this is just the chain-of-responsibility
-pattern.
-
-**Sysop commands specific to a subsystem.**  Some sysop
-commands only make sense when a subsystem is configured:
-SENDNODES (NETROM), KISS (ports), STARTCMS (CMS), etc.
-
-These stay in the sysop parser unconditionally.  If the
-subsystem isn't configured, the sysop gets an error message
-("AGW not configured", "no NETROM routing", etc.) — same as
-today.  Config-gating sysop commands per-subsystem is not
-worth the complexity: the sysop is a single operator who
-knows what they configured.  The value of composable parsers
-is for *users*, who shouldn't see irrelevant commands in
-help or be confused by commands that can never work.
+**Sysop commands specific to a subsystem.**  Some sysop commands only
+make sense when a subsystem is configured, such as MAINT and FWDSTAT,
+which need mail.  These stay in the sysop's parser unconditionally, and
+if the subsystem is not configured the sysop gets an error message.
+Leaving them out according to the configuration is not worth the
+complexity, because the sysop knows what is configured.  Composable
+parsers are of value to users, who should not see irrelevant commands in
+help or be confused by commands that can never work.  The APRS commands
+are the exception, because their parser cannot be built without the APRS
+client.
 
 ### Definitions and operations
 
 Each parser is built from a list of command definitions in KDL
-(`docs/design/command-definitions.md`) and the typed command set
-the list binds, with the handles the set's operations run against:
-no `cmd_*` intermediary, no `StationHandle`, no controller
-pass-through.  A definition drives the reading of a line, the usage
-line, the help entry and the short form; the set's variant it binds
-is what a call to it does, given the context and the session.
+([command-definitions](command-definitions.md)), the typed command set
+that the list binds, and the handles that the set's operations run
+against.  A definition drives the reading of a line, the usage line, the
+help entry and the short form.  It binds a variant of the set, which
+says what a call does, given the handles and the session.
 
 ```rust
-let station = DefinitionsParser::<StationCommands>::new(
-    Definitions::parse(include_str!("definitions/station.kdl"))?,
-    StationHandles { connector, mheard },
-)?;
+let station_tables = DefinitionsParser::<StationCommands>::new(
+    station_commands::definitions().clone(),
+    StationHandles { clock, timezone, packet, mheard },
+);
 ```
 
-The sysop's set has only the commands that act on session-server
-state; packetd administration returns with packetd's
-gRPC surface.
+The sysop's set has only the commands that act on the state of the
+station's sessions, mail and monitoring.  Administration of packetd is
+not among them.
 
 ### Structured help
 
-Help is no longer a static string.  Each parser contributes
-typed entries:
+Help is assembled from the parsers in the stack, each of which
+contributes typed entries:
 
 ```rust
 struct HelpEntry {
-    command: &'static str,
-    description: &'static str,
-    category: &'static str,
+    command: String,
+    description: String,
+    category: String,
 }
 ```
 
-The view collects entries from all parsers in the stack, groups
-by category, sorts alphabetically within each category, and
-formats with category headers:
+The view collects the entries of all the parsers, groups them by
+category, sorts them alphabetically within each category, and formats
+them with category headers:
 
 ```
 NET/ROM:
-  NODES       NET/ROM routing table
-  NRR         NET/ROM record route
-  PING        Ping a station
-  ROUTES      Neighbor routes
-
-Sysop:
-  POLLNODES   Send NODES poll on a port
-  RESTART     Restart node
+  L[INKS]     Live links and circuits
+  N[ODES]     NET/ROM nodes
+  R[OUTES]    NET/ROM neighbors
+Ports:
+  MHL         Heard stations (local time)
   ...
 ```
 
-Categories appear in a defined order (base first, sysop last).
-Over a radio link, a non-sysop user with only NETROM and mail
-configured sees ~20 commands instead of 74.
+Categories appear in a defined order, with the session's first and the
+sysop's last.  A user therefore sees only the commands that this node
+has and that this user may give.
 
 ### Reader
 
 There is no lexer of keywords.  The reader
-(`apps::command::read`) splits a line into pieces with a `logos`
-lexer of the grammar's punctuation, looks the first word up on the
-stack, top down, and binds the rest to the definition it finds by
-its truncation rule.  Abbreviations are declared, `l*ist` for `L`,
-never derived from unique prefixes, so what is pushed later shadows
-what is beneath and adding a command never changes a short form.
+(`ubbnode/src/definitions/read.rs`) looks the first word up on the
+stack, from the top down, and binds the rest of the line to the
+definition it finds.  The definition's truncation rule says how short
+the word may be.  Truncations are declared, as `l*inks` is for `L`, and
+never derived from unique prefixes.  What is pushed later therefore
+shadows what is beneath, and adding a command never changes a short
+form.
 
 ### Parser stack type
 
@@ -247,184 +200,56 @@ what is beneath and adding a command never changes a short form.
 struct CommandStack {
     /// Parsers in lookup order: the first that has the word wins.
     parsers: Vec<Box<dyn CommandParser>>,
+    ..
 }
 
 impl CommandStack {
+    /// Push a parser to the front of the stack (highest priority).
+    fn push_front(&mut self, parser: Box<dyn CommandParser>) { .. }
+
     /// Read, eval, print: `line` through the stack.
     async fn dispatch(&mut self, line: &str, state: &mut State) -> Vec<Response> { .. }
-
-    /// Collect help entries from all parsers.
-    fn help_entries(&self) -> Vec<HelpEntry> {
-        self.parsers.iter().flat_map(|p| p.help_entries()).collect()
-    }
 }
 ```
 
-A word no list has is `*** Unknown command: <word>`; there is no
+The other fields hold the macros of the session, which
+[command-definitions](command-definitions.md) describes.  A word that no
+list has is answered with `*** Unknown command: <word>`, and there is no
 fallback parser.
 
-### Stack construction
+### Sysop authentication extends the stack
 
-The `ModeMaker` (or its successor) builds the stack from
-configuration.  The factory knows which subsystems are configured
-and which handles to inject:
-
-```rust
-fn build_command_stack(
-    config: &NodeCapabilities,
-    handles: &SubsystemHandles,
-    sysop: bool,
-) -> CommandStack {
-    let mut parsers: Vec<Box<dyn CommandParser>> = Vec::new();
-
-    // Top of stack (highest priority)
-    if sysop {
-        parsers.push(Box::new(SysopParser::new(..)));
-    }
-
-    // Subsystem parsers (order doesn't matter for
-    // correctness — each handles disjoint tokens)
-    if config.has_netrom {
-        parsers.push(Box::new(NetromParser::new(..)));
-    }
-    if config.has_mail {
-        parsers.push(Box::new(MailParser::new(..)));
-    }
-    if config.has_agw {
-        parsers.push(Box::new(AgwParser::new(..)));
-    }
-    // ... etc.
-
-    // Bottom of stack (always present)
-    parsers.push(Box::new(BaseParser::new(..)));
-
-    CommandStack { parsers }
-}
-```
-
-### Sysop authentication rebuilds the stack
-
-When a user completes PASSWORD authentication:
+PASSWORD starts an SRP exchange.  When the caller completes it and is
+the sysop, `TextUi` pushes the sysop's parsers to the front of the
+stack:
 
 ```rust
-Token::Password => {
-    // ... challenge/response flow ...
-    if verified {
-        state.set_sysop(true);
-        self.stack = build_command_stack(
-            &self.config,
-            &self.handles,
-            true, // sysop = true
-        );
-        Ok(vec![Output("Sysop access granted.\n"), Prompt])
-    } else { .. }
-}
-```
-
-The stack is rebuilt with the sysop parser added.  No runtime
-`is_sysop` checks anywhere in dispatch — if the parser is in
-the stack, the command exists; if not, it doesn't.
-
-### TextUi becomes thin
-
-With the command stack handling dispatch, `TextUi` becomes:
-
-```rust
-struct TextUi {
-    stack: CommandStack,
-    config: NodeCapabilities,
-    handles: SubsystemHandles,
-    ui_state: UiState,  // Normal | AwaitingSysopPassword
-}
-
-impl TextUi {
-    async fn process_line(
-        &mut self,
-        line: &str,
-        state: &mut session::State,
-    ) -> Vec<Response> {
-        if line.trim().is_empty() {
-            return vec![Response::Prompt];
-        }
-        let tokens = lex::lex(line);
-        self.stack.dispatch(&tokens, line, state).await
+fn admit_sysop(&mut self) {
+    self.stack.push_front(Box::new(sysop));
+    if let Some(aprs) = &self.sysop.aprs {
+        // the sysop's APRS commands
+        self.stack.push_front(Box::new(aprs));
     }
 }
 ```
 
-The 400-line `dispatch()` match evaporates into ~10 focused
-parsers of 30–80 lines each.
+A session that has already proved it is the sysop's at login gets the
+same parsers when it starts.  Dispatch makes no check of its own for the
+sysop.  If the parser is in the stack, the command exists, and if it is
+not, the command does not exist.
 
-## StationHandle elimination
+### TextUi
 
-`StationHandle` goes away entirely.  Its current consumers get
-what they actually need:
-
-| Consumer | Currently uses | Gets instead |
-|----------|---------------|--------------|
-| Node TextUi | `Node` (controller) | `CommandStack` holding handles directly |
-| HTTP routes | `handle.shared()` | `SharedState` directly |
-| Web UI | `handle.shared()` | `SharedState` + store handles |
-| Metrics | `handle.shared()` | `SharedState` |
-| Telnet server | `handle` (for session setup) | `SessionPolicy` + mux handle |
-| SSH server | `handle` (for session setup) | `SessionPolicy` + mux handle |
-| Terminal (WS) | `handle` (for session + tty) | `SessionPolicy` + mux handle |
-| Finger | `handle.users()` | `SessionsView` |
-| AGW server | `handle.shared()` + `handle.ax25()` | `SharedState` + `ax25::Handle` |
-| ModeMaker | `from_handle()` | Constructed from decomposed handles directly |
-| main.rs | constructs handle | constructs decomposed handles |
-
-The `cmd_*` functions in `commands.rs` stay — they are the
-actual implementations.  What goes away is the two layers of
-pass-through wrapping them (`StationHandle::method()` and
-`Node::method()`).
-
-## What goes away
-
-- **`core/src/handle.rs`** — entirely.  91 methods, all
-  pass-throughs or field accessors.
-- **`Node` controller** — as a monolithic type.  Its role is
-  absorbed by the per-parser handle injection.  If a grouping
-  type is still useful (e.g., for `ModeMaker` construction), it
-  becomes a simple bundle of handles — not a 77-method class.
-- **`cmd_help()` static string** — replaced by dynamic
-  `help_entries()` composition.
-- **`Token::to_help_text()`** or similar — help text is owned by
-  parsers, not tokens.
-- **Runtime sysop checks** — structural enforcement replaces
-  them.
-- **`sysop_password` plaintext** — replaced by SRP (see
-  authentication epic ubpq-u03).
+Because the stack handles dispatch, the node's `TextUi` has little left
+to do.  It passes a line to `CommandStack::dispatch` unless the line is
+empty or is one of its own three commands.
 
 ## Relation to other work
 
-- **Node MVC**, which no document survives: this design is the
-  natural successor.  Node MVC separated the controller from
-  the view; composable commands decompose the controller itself
-  and make dispatch structural.
-- **Session modes** (`docs/design/session-modes.md`): the
-  `Mode` trait and `Session` loop are unchanged.  `LineMode`
-  drives a `TextUi` that now holds a `CommandStack`.
-- **Authentication** (ubpq-u03): sysop authentication via
-  PASSWORD currently uses a plaintext challenge.  The
-  composable parser architecture pairs with proper SRP auth —
-  verified authentication rebuilds the stack.
-- **BBS mode** (`apps/src/bbs/`): already uses direct dispatch.
-  If BBS wants composable sub-parsers (e.g., message commands
-  only when mail store is present), the same trait applies.
-
-## Migration approach
-
-The migration is incremental.  Each parser can be extracted
-from the existing `dispatch()` match one category at a time:
-
-1. Define the `CommandParser` trait and `CommandStack` type.
-2. Extract `BaseParser` with universal commands.
-3. Extract subsystem parsers one at a time (NETROM, mail, etc.),
-   removing arms from the monolithic `dispatch()` as each moves.
-4. Extract `SysopParser` with all sysop commands.
-5. Delete the monolithic `dispatch()` — it's now empty.
-6. Wire stack construction into `ModeMaker` / session setup.
-7. Delete `Node` controller (handles move to parsers).
-8. Delete `StationHandle` (consumers get decomposed handles).
-9. Delete `cmd_help()` static string.  DONE 2026-09-17 (usrv-h6i.10).
+- **Session modes** ([session-modes](session-modes.md)): `LineMode`
+  drives a `TextUi`, which holds the `CommandStack`.
+- **Authentication**
+  ([authentication](../../stationd/design/authentication.md)): the
+  PASSWORD exchange and what makes a user the sysop.
+- **BBS mode** (`ubbnode/src/bbs/`): the BBS's own `TextUi` holds a
+  `CommandStack` too, built from the BBS's definitions.
