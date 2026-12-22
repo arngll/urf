@@ -140,14 +140,49 @@ async fn siocax25getuid_is_the_uid_associated_with_the_address_as_the_result_and
     assert_eq!(associated, Reply::Done { result: 4000, data: Vec::new() });
 }
 
+fn associating(call: [u8; 7], uid: Uid) -> Vec<u8> {
+    let mut octets = sixteen(call);
+    octets[12..].copy_from_slice(&uid.as_raw().to_ne_bytes());
+    octets
+}
+
 #[tokio::test]
-async fn siocax25adduid_siocax25deluid_and_siocax25nouid_are_eperm() {
-    let (lsockemud, _recorder) = recorded_for(associations()).await;
+async fn an_association_added_through_a_socket_is_bound_and_listed_first_until_it_is_deleted() {
+    let (lsockemud, recorder) = recorded_for(associations()).await;
     let socket = lsockemud.ax25().await;
-    for request in [SIOCAX25ADDUID, SIOCAX25DELUID, SIOCAX25NOUID] {
-        let reply = lsockemud.call(&socket, ioctl_with(request, sixteen(KZ2X))).await;
-        assert_eq!(reply, failed(libc::EPERM), "{request:#x}");
-    }
+    let added = ioctl_with(SIOCAX25ADDUID, associating(G4KLX, getuid()));
+    assert_eq!(lsockemud.call(&socket, added.clone()).await, done(&[]));
+    assert_eq!(lsockemud.call(&socket, added).await, failed(libc::EEXIST));
+    let on_vhf = bind(sockaddr_ax25(KZ2X_7, 1, &[KZ2X_1]));
+    assert_eq!(lsockemud.call(&socket, on_vhf.clone()).await, done(&[]));
+    assert_eq!(recorder.binds(), [bind_request("G4KLX", 0, &["vhf"])]);
+    let uid = getuid().as_raw();
+    let expected = format!("Policy: 0\n{uid:>6} G4KLX-0\n  4000 KZ2X-0\n    17 KZ2X-3\n");
+    assert_eq!(lsockemud.file(b"/proc/net/ax25_calls").await, expected);
+
+    let deleted = ioctl_with(SIOCAX25DELUID, sixteen(G4KLX));
+    assert_eq!(lsockemud.call(&socket, deleted.clone()).await, done(&[]));
+    assert_eq!(lsockemud.call(&socket, deleted).await, failed(libc::ENOENT));
+    let expected = "Policy: 0\n  4000 KZ2X-0\n    17 KZ2X-3\n";
+    assert_eq!(lsockemud.file(b"/proc/net/ax25_calls").await, expected);
+    let after = lsockemud.ax25().await;
+    assert_eq!(lsockemud.call(&after, on_vhf).await, done(&[]));
+    let name = sockaddr_ax25(KZ2X_7_WRITTEN, 1, &[KZ2X_1_WRITTEN]);
+    assert_eq!(lsockemud.call(&after, Call::GetSockName).await, done(&name));
+}
+
+#[tokio::test]
+async fn a_datagram_socket_changes_the_associations_as_a_sequenced_packet_socket_does() {
+    let (lsockemud, _recorder) = recorded_for(associations()).await;
+    let (datagram, _) = lsockemud.made(AF_AX25, SOCK_DGRAM, 0).await;
+    let added = ioctl_with(SIOCAX25ADDUID, associating(G4KLX, Uid::from_raw(1_234_567)));
+    assert_eq!(lsockemud.call(&datagram, added).await, done(&[]));
+    let deleted = ioctl_with(SIOCAX25DELUID, sixteen(KZ2X));
+    assert_eq!(lsockemud.call(&datagram, deleted).await, done(&[]));
+    let blocked = ioctl_with(SIOCAX25NOUID, 1_i64.to_ne_bytes().to_vec());
+    assert_eq!(lsockemud.call(&datagram, blocked).await, done(&[]));
+    let expected = "Policy: 1\n1234567 G4KLX-0\n    17 KZ2X-3\n";
+    assert_eq!(lsockemud.file(b"/proc/net/ax25_calls").await, expected);
 }
 
 fn ioctl_with(request: u64, argument: Vec<u8>) -> Call {

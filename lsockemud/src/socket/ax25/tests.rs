@@ -5,6 +5,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
+use rustix::process::Uid;
 use urf::packet;
 use urf::types::port;
 use urf::types::station::testing::id;
@@ -16,7 +17,8 @@ use urf::wire::link::{Link, Medium};
 use urf::wire::{Bounded, Settings, State as CircuitState};
 
 use super::*;
-use crate::config;
+use crate::associations;
+use crate::config::{self, User};
 use crate::linux::ax25::{Action, Control};
 use crate::linux::proc::NeighborNumbers;
 use crate::pair::{Cookie, Inode};
@@ -52,7 +54,7 @@ fn text() -> Seqpacket {
 }
 
 fn decide(socket: &mut Seqpacket, call: Call) -> Decision<Seqpacket> {
-    socket.decide(call, None, Privilege::Unprivileged, &interfaces())
+    socket.decide(call, Association::AnyAddress, Privilege::Unprivileged, &interfaces())
 }
 
 fn refused(errno: Errno) -> Decision<Seqpacket> {
@@ -208,17 +210,39 @@ fn bind_to_an_address_that_is_no_ports_is_eaddrnotavail() {
 #[test]
 fn bind_holds_the_users_association_and_finds_the_port_by_the_address_given() {
     let interfaces = interfaces();
-    let association = Some(id("KZ2X-3"));
+    let association = Association::Address(id("KZ2X-3"));
     let decided =
         text().decide(bind(short(KZ2X_1)), association, Privilege::Unprivileged, &interfaces);
     assert_eq!(decided, hold("KZ2X-3", Ports::One(vhf())));
     let slot = sockaddr_ax25(G4KLX, 1, &[KZ2X_2]);
     let decided = text().decide(bind(slot), association, Privilege::Unprivileged, &interfaces);
     assert_eq!(decided, hold("KZ2X-3", Ports::One(hf())));
-    let association = Some(id("KZ2X-1"));
+    let association = Association::Address(id("KZ2X-1"));
     let decided =
         text().decide(bind(short(G4KLX)), association, Privilege::Unprivileged, &interfaces);
     assert_eq!(decided, refused(Errno::ADDRNOTAVAIL));
+}
+
+#[test]
+fn bind_for_a_user_the_policy_refuses_is_eacces_before_the_port_or_an_earlier_bind_is_looked_at() {
+    for mut socket in [text(), bound_on_vhf()] {
+        for address in [KZ2X_1, G4KLX] {
+            let decided = socket.decide(
+                bind(short(address)),
+                Association::Refused,
+                Privilege::Unprivileged,
+                &interfaces(),
+            );
+            assert_eq!(decided, refused(Errno::ACCESS));
+        }
+        let no_sockaddr = socket.decide(
+            bind(Vec::new()),
+            Association::Refused,
+            Privilege::Unprivileged,
+            &interfaces(),
+        );
+        assert_eq!(no_sockaddr, refused(Errno::INVAL));
+    }
 }
 
 #[test]
@@ -1201,11 +1225,36 @@ fn siocax25getuid_in_every_state_asks_for_the_uid_associated_with_the_address_it
 }
 
 #[test]
-fn siocax25adduid_siocax25deluid_and_siocax25nouid_are_eperm() {
+fn siocax25adduid_siocax25deluid_and_siocax25nouid_are_eperm_to_a_user_without_the_privilege() {
     let mut socket = bound_on_vhf();
     for request in [SIOCAX25ADDUID, SIOCAX25DELUID, SIOCAX25NOUID] {
-        let decided = decide(&mut socket, ioctl_with(request, sixteen(KZ2X_7)));
-        assert_eq!(decided, refused(Errno::PERM), "{request:#x}");
+        for argument in [sixteen(KZ2X_7), Vec::new()] {
+            let decided = decide(&mut socket, ioctl_with(request, argument));
+            assert_eq!(decided, refused(Errno::PERM), "{request:#x}");
+        }
+    }
+}
+
+#[test]
+fn siocax25adduid_siocax25deluid_and_siocax25nouid_in_every_state_ask_for_the_associations_changed()
+{
+    let mut added = sixteen(KZ2X_7);
+    added[12..].copy_from_slice(&4000_u32.to_ne_bytes());
+    let user = User { uid: Uid::from_raw(4000), id: id("KZ2X-7") };
+    let cases = [
+        (SIOCAX25ADDUID, added, associations::Change::Add(user)),
+        (SIOCAX25DELUID, sixteen(KZ2X_7), associations::Change::Remove(id("KZ2X-7"))),
+        (
+            SIOCAX25NOUID,
+            1_i64.to_ne_bytes().to_vec(),
+            associations::Change::Policy(associations::Policy::Block),
+        ),
+    ];
+    for mut socket in [text(), bound_on_vhf(), connected(), listening(Ports::Every, 5)] {
+        for (request, argument, change) in cases.clone() {
+            let decided = as_superuser(&mut socket, ioctl_with(request, argument));
+            assert_eq!(decided, Decision::Ask(Ask::Associations(change)), "{request:#x}");
+        }
     }
 }
 
@@ -1306,7 +1355,7 @@ fn ip_mode(port: [u8; 7], mode: u8) -> Vec<u8> {
 }
 
 fn as_superuser(socket: &mut Seqpacket, call: Call) -> Decision<Seqpacket> {
-    socket.decide(call, None, Privilege::Privileged, &interfaces())
+    socket.decide(call, Association::AnyAddress, Privilege::Privileged, &interfaces())
 }
 
 fn vhf_name() -> port::Name {

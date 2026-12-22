@@ -21,6 +21,7 @@ use urf::wire::calls::{self, Figures};
 use urf::wire::link::{Link, Medium, Offers, Port};
 
 use super::*;
+use crate::associations;
 use crate::clock;
 use crate::config::{Neighbor, User};
 use crate::linux::ax25::FULL;
@@ -312,7 +313,7 @@ fn host(
 ) -> Host {
     Host {
         interfaces,
-        users: users.into(),
+        associations: associations::Handle::new(users),
         neighbors: neighbors.into(),
         ax25: names::Handle::start(packetd.clone()),
         netrom: names::Handle::start(packetd.clone()),

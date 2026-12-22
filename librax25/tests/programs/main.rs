@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 mod answers;
+mod associations;
 mod build;
 mod calls;
 mod circuit_ioctl;

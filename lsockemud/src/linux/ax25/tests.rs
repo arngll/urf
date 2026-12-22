@@ -7,6 +7,7 @@ use packet_api::v1::ErrorReason;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use rustix::io::Errno;
+use rustix::process::Uid;
 use urf::packet::{self, Gone};
 use urf::test_util::Status;
 use urf::types::ax25::Hop;
@@ -16,6 +17,8 @@ use urf::wire::calls::Cause;
 use urf::wire::{Bounded, Local, Malformed, status};
 
 use super::*;
+use crate::associations::Policy;
+use crate::config::User;
 use crate::testing::sockaddr_ax25 as full;
 
 const AX25_FAMILY: [u8; 2] = [0x03, 0x00];
@@ -818,6 +821,8 @@ fn any_info() -> impl Strategy<Value = Info> {
     )
 }
 
+const ADMIN_REQUESTS: [u64; 7] = [0x890b, 0x890c, 0x89e1, 0x89e2, 0x89e3, 0x89e7, 0x89e8];
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
@@ -841,8 +846,7 @@ proptest! {
         match Ioctl::read(request, &argument) {
             Ok(Ioctl::Info(_)) => prop_assert!([0x89ed, 0x89e9].contains(&request)),
             Ok(Ioctl::Uid(_)) => prop_assert_eq!(request, 0x89e0),
-            Ok(Ioctl::ChangeAssociations) => prop_assert!((0x89e1..=0x89e3).contains(&request)),
-            Ok(Ioctl::Admin(_)) => prop_assert!([0x890b, 0x890c, 0x89e7, 0x89e8].contains(&request)),
+            Ok(Ioctl::Admin(_)) => prop_assert!(ADMIN_REQUESTS.contains(&request)),
             Err(errno) => prop_assert_eq!(errno, Errno::INVAL),
         }
     }
@@ -866,12 +870,58 @@ fn siocax25getuid_whose_address_is_no_callsign_or_whose_sockaddr_is_short_is_ein
 }
 
 #[test]
-fn siocax25adduid_siocax25deluid_and_siocax25nouid_change_the_associations_whatever_they_carry() {
-    let given = [&AX25_FAMILY[..], &KZ2X_7, &PADDING, &[0xa0, 0x0f, 0, 0]].concat();
-    for request in [0x89e1, 0x89e2, 0x89e3] {
-        assert_eq!(Ioctl::read(request, &given), Ok(Ioctl::ChangeAssociations), "{request:#x}");
-        assert_eq!(Ioctl::read(request, &[]), Ok(Ioctl::ChangeAssociations), "{request:#x}");
+fn siocax25adduid_siocax25deluid_and_siocax25nouid_are_the_superusers_whatever_they_carry() {
+    let given = associated(KZ2X_7, 4000);
+    for argument in [&given[..], &[]] {
+        assert_eq!(Ioctl::read(0x89e1, argument), Ok(Ioctl::Admin(AdminName::AddUid)));
+        assert_eq!(Ioctl::read(0x89e2, argument), Ok(Ioctl::Admin(AdminName::DeleteUid)));
+        assert_eq!(Ioctl::read(0x89e3, argument), Ok(Ioctl::Admin(AdminName::NoUid)));
     }
+}
+
+fn associated(call: [u8; 7], uid: u32) -> Vec<u8> {
+    [&AX25_FAMILY[..], &call, &PADDING, &uid.to_ne_bytes()].concat()
+}
+
+#[test]
+fn siocax25adduid_adds_the_address_for_the_uid_where_a_sockaddr_ax25_has_its_digipeater_count() {
+    let user = User { uid: Uid::from_raw(4000), id: id("KZ2X-7") };
+    let added = Admin::Associations(Change::Add(user));
+    assert_eq!(Admin::read(AdminName::AddUid, &associated(KZ2X_7, 4000)), Ok(added));
+}
+
+#[test]
+fn siocax25adduid_of_uid_minus_1_or_no_callsign_or_a_short_sockaddr_is_einval() {
+    let cases = [
+        associated(KZ2X_7, u32::MAX),
+        associated([0; 7], 4000),
+        associated(KZ2X_7, 4000)[..12].to_vec(),
+        Vec::new(),
+    ];
+    for given in cases {
+        assert_eq!(Admin::read(AdminName::AddUid, &given), Err(Errno::INVAL), "{given:02x?}");
+    }
+}
+
+#[test]
+fn siocax25deluid_removes_the_address_whatever_uid_it_carries() {
+    let removed = Admin::Associations(Change::Remove(id("KZ2X-7")));
+    for uid in [0, 4000, u32::MAX] {
+        let given = associated(KZ2X_7, uid);
+        assert_eq!(Admin::read(AdminName::DeleteUid, &given), Ok(removed.clone()), "{uid}");
+    }
+    assert_eq!(Admin::read(AdminName::DeleteUid, &[]), Err(Errno::INVAL));
+}
+
+#[test]
+fn siocax25nouid_of_0_or_1_sets_the_policy_and_any_other_value_is_einval() {
+    let policy = |value: i64| Admin::read(AdminName::NoUid, &value.to_ne_bytes());
+    assert_eq!(policy(0), Ok(Admin::Associations(Change::Policy(Policy::Allow))));
+    assert_eq!(policy(1), Ok(Admin::Associations(Change::Policy(Policy::Block))));
+    for value in [2, -1, i64::MIN, i64::MAX, 1 << 32] {
+        assert_eq!(policy(value), Err(Errno::INVAL), "{value}");
+    }
+    assert_eq!(Admin::read(AdminName::NoUid, &[1, 0, 0, 0]), Err(Errno::INVAL));
 }
 
 #[test]
@@ -986,6 +1036,9 @@ fn any_admin_name() -> impl Strategy<Value = AdminName> {
         Just(AdminName::DeleteRoute),
         Just(AdminName::RouteOption),
         Just(AdminName::Control),
+        Just(AdminName::AddUid),
+        Just(AdminName::DeleteUid),
+        Just(AdminName::NoUid),
     ]
 }
 
@@ -997,6 +1050,7 @@ proptest! {
         name in any_admin_name(),
         argument in prop_oneof![
             vec(any::<u8>(), 0..128),
+            vec(any::<u8>(), 8..17),
             vec(0x40..0x41u8, 71..72),
             vec(0x40..0x41u8, 104..105),
         ],

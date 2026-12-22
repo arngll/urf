@@ -16,6 +16,7 @@ use urf::wire::station::{Neighbor, NeighborOptions};
 use urf::wire::{Bounded, Via};
 
 use super::*;
+use crate::associations::{Policy, Table};
 use crate::config::User;
 use crate::linux::ax25::{DataLink, Iamdigi, Info};
 use crate::linux::netrom::CircuitState;
@@ -633,32 +634,33 @@ fn ax25_route_has_a_line_for_each_neighbor_with_its_interface_no_ip_mode_and_its
 }
 
 #[test]
-fn ax25_calls_is_the_policy_of_the_kernels_default_then_each_association_as_configured() {
-    let users = [
+fn ax25_calls_is_the_policy_then_each_association_in_the_tables_order() {
+    let users = vec![
         User { uid: Uid::from_raw(4000), id: id("KZ2X") },
         User { uid: Uid::from_raw(17), id: id("KZ2X-3") },
         User { uid: Uid::from_raw(1_234_567), id: id("G4KLX-15") },
     ];
     let expected =
         concat!("Policy: 0\n", "  4000 KZ2X-0\n", "    17 KZ2X-3\n", "1234567 G4KLX-15\n");
-    assert_eq!(ax25_calls(&users), expected);
+    assert_eq!(ax25_calls(&Table { users, policy: Policy::Allow }), expected);
 }
 
 #[test]
 fn ax25_calls_writes_a_uid_of_2_to_the_31_or_more_as_a_negative_number() {
-    let users = [
+    let users = vec![
         User { uid: Uid::from_raw(4_294_967_294), id: id("KZ2X") },
         User { uid: Uid::from_raw(2_147_483_648), id: id("KZ2X-3") },
         User { uid: Uid::from_raw(2_147_483_647), id: id("G4KLX") },
     ];
     let expected =
         concat!("Policy: 0\n", "    -2 KZ2X-0\n", "-2147483648 KZ2X-3\n", "2147483647 G4KLX-0\n");
-    assert_eq!(ax25_calls(&users), expected);
+    assert_eq!(ax25_calls(&Table { users, policy: Policy::Allow }), expected);
 }
 
 #[test]
 fn ax25_calls_with_no_associations_is_the_policy_alone() {
-    assert_eq!(ax25_calls(&[]), "Policy: 0\n");
+    assert_eq!(ax25_calls(&Table { users: Vec::new(), policy: Policy::Allow }), "Policy: 0\n");
+    assert_eq!(ax25_calls(&Table { users: Vec::new(), policy: Policy::Block }), "Policy: 1\n");
 }
 
 fn any_path() -> impl Strategy<Value = Vec<u8>> {

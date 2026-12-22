@@ -76,14 +76,10 @@ fn configured(config: &str) -> Interfaces {
 }
 
 fn decide(socket: &mut Seqpacket, call: Call) -> Decision<Seqpacket> {
-    socket.decide(call, None, Privilege::Unprivileged, &interfaces())
+    socket.decide(call, Association::AnyAddress, Privilege::Unprivileged, &interfaces())
 }
 
-fn decide_as(
-    socket: &mut Seqpacket,
-    call: Call,
-    association: Option<station::Id>,
-) -> Decision<Seqpacket> {
+fn decide_as(socket: &mut Seqpacket, call: Call, association: Association) -> Decision<Seqpacket> {
     socket.decide(call, association, Privilege::Unprivileged, &interfaces())
 }
 
@@ -290,13 +286,23 @@ fn bind_to_a_rose_interfaces_address_and_a_callsign_holds_them_as_a_rose_name() 
 #[test]
 fn bind_takes_the_callers_association_for_the_callsign() {
     let mut socket = Seqpacket::new();
-    let decided = decide_as(&mut socket, bind(short(ROSE0, KZ2X_1)), Some(id("N0CALL-7")));
+    let decided =
+        decide_as(&mut socket, bind(short(ROSE0, KZ2X_1)), Association::Address(id("N0CALL-7")));
     let associated = Hold {
         name: name("3100123456", "N0CALL-7"),
         sockaddr: read(&short(ROSE0, N0CALL_7)),
         state: State::Unconnected,
     };
     assert_eq!(decided, Decision::Hold(associated));
+}
+
+#[test]
+fn bind_for_a_user_the_policy_refuses_is_eacces_once_the_interface_is_found() {
+    let mut socket = Seqpacket::new();
+    let decided = decide_as(&mut socket, bind(short(ROSE0, KZ2X_1)), Association::Refused);
+    assert_eq!(decided, refused(Errno::ACCESS));
+    let decided = decide_as(&mut socket, bind(short(FAR, KZ2X_1)), Association::Refused);
+    assert_eq!(decided, refused(Errno::ADDRNOTAVAIL));
 }
 
 #[test]
@@ -406,7 +412,7 @@ fn a_call_answered_with_no_options_set_carries_no_options() {
 fn connect_on_an_unbound_socket_binds_it_to_the_first_rose_interface_with_the_association() {
     let interfaces = configured(TWO_ROSE);
     let mut socket = Seqpacket::new();
-    let association = Some(id("N0CALL-7"));
+    let association = Association::Address(id("N0CALL-7"));
     let decided = socket.decide(
         connect(short(FAR, G4KLX)),
         association,
@@ -426,6 +432,8 @@ fn connect_on_an_unbound_socket_binds_it_to_the_first_rose_interface_with_the_as
 fn connect_on_an_unbound_socket_with_no_association_is_einval() {
     let mut socket = Seqpacket::new();
     assert_eq!(decide(&mut socket, connect(short(FAR, G4KLX))), refused(Errno::INVAL));
+    let blocked = decide_as(&mut socket, connect(short(FAR, G4KLX)), Association::Refused);
+    assert_eq!(blocked, refused(Errno::INVAL));
     let unbound = [&ROSE_FAMILY[..], &[0; 62]].concat();
     assert_eq!(decide(&mut socket, Call::GetSockName), done(&unbound));
 }
@@ -434,7 +442,7 @@ fn connect_on_an_unbound_socket_with_no_association_is_einval() {
 fn connect_on_an_unbound_socket_with_no_rose_interface_is_enetunreach() {
     let interfaces = configured(NO_ROSE);
     let mut socket = Seqpacket::new();
-    let association = Some(id("N0CALL-7"));
+    let association = Association::Address(id("N0CALL-7"));
     let decided = socket.decide(
         connect(short(FAR, G4KLX)),
         association,
@@ -782,7 +790,7 @@ fn siocrssl2call_from_the_superuser_or_lsockemuds_user_asks_packetd_for_the_stat
 {
     let mut socket = bound();
     let call = ioctl(SIOCRSSL2CALL, &KZ2X_1);
-    let asked = socket.decide(call, None, Privilege::Privileged, &interfaces());
+    let asked = socket.decide(call, Association::AnyAddress, Privilege::Privileged, &interfaces());
     assert_eq!(asked, Decision::Ask(Ask::Identity(L2Call::Set(id("KZ2X-1")))));
 }
 
@@ -808,7 +816,8 @@ fn siocrssl2call_from_another_user_or_naming_the_null_callsign_is_eperm() {
     let mut socket = bound();
     assert_eq!(decide(&mut socket, ioctl(SIOCRSSL2CALL, &KZ2X_1)), refused(Errno::PERM));
     let null = ioctl(SIOCRSSL2CALL, &NULL);
-    let decided = socket.decide(null, None, Privilege::Privileged, &interfaces());
+    let decided =
+        socket.decide(null, Association::AnyAddress, Privilege::Privileged, &interfaces());
     assert_eq!(decided, refused(Errno::PERM));
 }
 
@@ -1070,7 +1079,7 @@ fn rose_route(address: [u8; 5], digits: u16, device: &[u8], digipeaters: &[[u8; 
 }
 
 fn as_superuser(call: Call) -> Decision<Seqpacket> {
-    bound().decide(call, None, Privilege::Privileged, &interfaces())
+    bound().decide(call, Association::AnyAddress, Privilege::Privileged, &interfaces())
 }
 
 fn route_to_far(digits: u32) -> wire::Route {

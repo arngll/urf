@@ -22,8 +22,8 @@ const ROUTES: &str = "  | callsign  dev  mode digipeaters\n\
                       \x20 | KZ2Y-0    ax0     *\n\
                       \x20 | N0CALL-0  ???     * RELAY-0\n";
 
-const CALLS: &str = "  | Policy: 0\n\
-                     \x20 |   4000 KZ2X-0\n\
+const CALLS: &str = "  | Policy: 1\n\
+                     \x20 |   4001 KZ2X-1\n\
                      \x20 |     17 KZ2X-3\n";
 
 const NETROM_HEADER: &str = "  | user_addr dest_node src_node  dev    my  your  st  vs  vr  va    t1     t2     t4      idle   n2  wnd Snd-Q Rcv-Q inode\n";
@@ -118,9 +118,9 @@ fn files(linking: Linking) {
          ioctl(SIOCAX25GETUID, KZ2X-0): 4000 EDOM\n\
          ioctl(SIOCAX25GETUID, KZ2X-3): 17 EDOM\n\
          ioctl(SIOCAX25GETUID, KZ2X-1): -1 ENOENT\n\
-         ioctl(SIOCAX25ADDUID, KZ2X-1): -1 EPERM\n\
-         ioctl(SIOCAX25DELUID, KZ2X-0): -1 EPERM\n\
-         ioctl(SIOCAX25NOUID, 1): -1 EPERM\n\
+         ioctl(SIOCAX25ADDUID, KZ2X-1): 0 EDOM\n\
+         ioctl(SIOCAX25DELUID, KZ2X-0): 0 EDOM\n\
+         ioctl(SIOCAX25NOUID, 1): 0 EDOM\n\
          {}{}{}{}{}\
          fopen(/proc/net/unix): stream EDOM\n\
          \x20 | Num       RefCount Protocol Flags    Type St Inode Path\n",
@@ -134,7 +134,7 @@ fn files(linking: Linking) {
 }
 
 #[test]
-fn a_program_reads_the_ax25_netrom_and_rose_files_and_asks_for_associations_through_lsockemud() {
+fn a_program_reads_the_ax25_netrom_and_rose_files_and_changes_the_associations_through_lsockemud() {
     files(Linking::Linked);
 }
 

@@ -61,7 +61,7 @@ fn raw(pid: u8) -> Datagram {
 }
 
 fn decide(socket: &mut Datagram, call: Call) -> Decision {
-    socket.decide(call, None, Privilege::Unprivileged, &interfaces())
+    socket.decide(call, Association::AnyAddress, Privilege::Unprivileged, &interfaces())
 }
 
 fn refused(errno: Errno) -> Decision {
@@ -182,9 +182,17 @@ fn a_datagram_or_raw_socket_binds_as_a_seqpacket_socket_does() {
 }
 
 #[test]
+fn bind_for_a_user_the_policy_refuses_is_eacces() {
+    let bind = Call::Bind { address: short(KZ2X_1) };
+    let decided =
+        dgram().decide(bind, Association::Refused, Privilege::Unprivileged, &interfaces());
+    assert_eq!(decided, refused(Errno::ACCESS));
+}
+
+#[test]
 fn bind_holds_the_users_association() {
     let bind = Call::Bind { address: short(KZ2X_1) };
-    let association = Some(id("KZ2X-3"));
+    let association = Association::Address(id("KZ2X-3"));
     let decided = dgram().decide(bind, association, Privilege::Unprivileged, &interfaces());
     assert_eq!(decided, Decision::Hold(Hold { address: id("KZ2X-3"), on: Ports::One(vhf()) }));
 }
@@ -368,7 +376,7 @@ fn sendto_is_bounded_by_the_mtu_of_the_sockets_interface_as_last_set() {
         interfaces.set_mtu(ax0, mtu);
         let mut sent = |length| {
             let call = send_to(0, to_n0call(), &OCTETS[..length]);
-            socket.decide(call, None, Privilege::Unprivileged, &interfaces)
+            socket.decide(call, Association::AnyAddress, Privilege::Unprivileged, &interfaces)
         };
         assert_eq!(sent(mtu as usize + 1), refused(Errno::MSGSIZE));
         let longest = &OCTETS[..mtu as usize];
@@ -662,7 +670,8 @@ fn routes(port: [u8; 7], destination: [u8; 7]) -> Vec<u8> {
 fn the_routing_ioctls_on_a_datagram_or_raw_socket_ask_packetd_as_on_a_sequenced_packet_socket() {
     for mut socket in [dgram(), connected(raw(0xf0))] {
         let added = Call::Ioctl { request: 0x890b, argument: routes(KZ2X_1, N0CALL) };
-        let decided = socket.decide(added, None, Privilege::Privileged, &interfaces());
+        let decided =
+            socket.decide(added, Association::AnyAddress, Privilege::Privileged, &interfaces());
         let change = Change::AddAx25 {
             port: port::Name::parse("vhf").unwrap(),
             address: id("N0CALL"),
@@ -670,7 +679,8 @@ fn the_routing_ioctls_on_a_datagram_or_raw_socket_ask_packetd_as_on_a_sequenced_
         };
         assert_eq!(decided, Decision::Route(change));
         let deleted = Call::Ioctl { request: 0x890c, argument: routes(KZ2X_1, N0CALL) };
-        let decided = socket.decide(deleted, None, Privilege::Privileged, &interfaces());
+        let decided =
+            socket.decide(deleted, Association::AnyAddress, Privilege::Privileged, &interfaces());
         let change =
             Change::RemoveAx25 { port: port::Name::parse("vhf").unwrap(), address: id("N0CALL") };
         assert_eq!(decided, Decision::Route(change));
@@ -694,7 +704,8 @@ fn siocax25ctlcon_on_a_datagram_or_raw_socket_asks_the_table_for_the_circuit() {
     };
     for mut socket in [dgram(), connected(raw(0xf0))] {
         let asked = Call::Ioctl { request: 0x89e8, argument: ctl.clone() };
-        let decided = socket.decide(asked, None, Privilege::Privileged, &interfaces());
+        let decided =
+            socket.decide(asked, Association::AnyAddress, Privilege::Privileged, &interfaces());
         assert_eq!(decided, Decision::Control(control.clone()));
     }
 }

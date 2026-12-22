@@ -74,13 +74,13 @@ fn configured(config: &str) -> Interfaces {
 }
 
 fn decide(socket: &mut Seqpacket, call: Call) -> Decision<Seqpacket> {
-    socket.decide(call, None, Privilege::Unprivileged, &interfaces())
+    socket.decide(call, Association::AnyAddress, Privilege::Unprivileged, &interfaces())
 }
 
 fn decide_for(
     socket: &mut Seqpacket,
     call: Call,
-    association: Option<station::Id>,
+    association: Association,
     privilege: Privilege,
 ) -> Decision<Seqpacket> {
     socket.decide(call, association, privilege, &interfaces())
@@ -212,7 +212,7 @@ fn bind_to_a_netrom_interfaces_address_holds_no_name_and_its_user_is_that_addres
 #[test]
 fn bind_takes_the_callers_association_for_the_user() {
     let mut socket = Seqpacket::new();
-    let association = Some(id("N0CALL-7"));
+    let association = Association::Address(id("N0CALL-7"));
     let decided =
         decide_for(&mut socket, bind(short(KZ2X_2)), association, Privilege::Unprivileged);
     assert_eq!(decided, done(&[]));
@@ -225,7 +225,7 @@ fn bind_takes_the_callers_association_for_the_user() {
 #[test]
 fn a_user_in_the_first_digipeater_is_the_sockets_user_for_the_privileged_alone() {
     let named = full(KZ2X_2, 1, &[N0CALL_7]);
-    let association = Some(id("KZ2X-9"));
+    let association = Association::Address(id("KZ2X-9"));
     let mut socket = Seqpacket::new();
     let decided =
         decide_for(&mut socket, bind(named.clone()), association, Privilege::Unprivileged);
@@ -291,16 +291,33 @@ fn connect_reads_the_node_from_72_octets_and_ignores_the_digipeaters() {
 fn connect_on_an_unbound_socket_binds_it_to_the_first_netrom_interface() {
     let interfaces = configured(TWO_NODES);
     let mut socket = Seqpacket::new();
-    let decided = socket.decide(connect(short(G4KLX)), None, Privilege::Unprivileged, &interfaces);
+    let decided = socket.decide(
+        connect(short(G4KLX)),
+        Association::AnyAddress,
+        Privilege::Unprivileged,
+        &interfaces,
+    );
     assert_eq!(decided, place(user("KZ2X-3"), "G4KLX", Vec::new()));
     let name = [&NETROM_FAMILY[..], &KZ2X_3_WRITTEN, &PADDING, &NO_DIGIS].concat();
     assert_eq!(decide(&mut socket, Call::GetSockName), done(&name));
 }
 
 #[test]
+fn bind_and_an_unbound_connect_for_a_user_the_policy_refuses_are_eperm() {
+    let mut socket = Seqpacket::new();
+    for call in [bind(short(KZ2X_2)), connect(short(G4KLX))] {
+        let decided = decide_for(&mut socket, call, Association::Refused, Privilege::Unprivileged);
+        assert_eq!(decided, refused(Errno::PERM));
+    }
+    let nowhere =
+        decide_for(&mut socket, bind(short(G4KLX)), Association::Refused, Privilege::Unprivileged);
+    assert_eq!(nowhere, refused(Errno::ADDRNOTAVAIL));
+}
+
+#[test]
 fn connect_on_an_unbound_socket_takes_the_callers_association_for_the_user() {
     let mut socket = Seqpacket::new();
-    let association = Some(id("N0CALL-7"));
+    let association = Association::Address(id("N0CALL-7"));
     let called = connect(short(G4KLX));
     let decided = decide_for(&mut socket, called, association, Privilege::Unprivileged);
     assert_eq!(decided, place(user("N0CALL-7"), "G4KLX", Vec::new()));
@@ -312,7 +329,12 @@ fn connect_on_an_unbound_socket_takes_the_callers_association_for_the_user() {
 fn connect_on_an_unbound_socket_with_no_netrom_interface_is_enetunreach_and_leaves_it_unbound() {
     let interfaces = configured(NO_NODE);
     let mut socket = Seqpacket::new();
-    let decided = socket.decide(connect(short(G4KLX)), None, Privilege::Unprivileged, &interfaces);
+    let decided = socket.decide(
+        connect(short(G4KLX)),
+        Association::AnyAddress,
+        Privilege::Unprivileged,
+        &interfaces,
+    );
     assert_eq!(decided, refused(Errno::NETUNREACH));
     assert_eq!(decide(&mut socket, bind(short(KZ2X_2))), done(&[]));
 }
@@ -403,7 +425,10 @@ fn listen_holds_the_interfaces_address_with_its_alias_and_listens_once_it_is_hel
 fn listen_with_a_user_holds_the_interfaces_address_not_the_users() {
     let mut socket = Seqpacket::new();
     let named = bind(full(KZ2X_2, 1, &[N0CALL_7]));
-    assert_eq!(decide_for(&mut socket, named, None, Privilege::Privileged), done(&[]));
+    assert_eq!(
+        decide_for(&mut socket, named, Association::AnyAddress, Privilege::Privileged),
+        done(&[])
+    );
     assert_eq!(decide(&mut socket, listen(3)), hold_and_listen(node(), "N0CALL-7", 3));
 }
 
@@ -411,9 +436,15 @@ fn listen_with_a_user_holds_the_interfaces_address_not_the_users() {
 fn listen_at_an_interface_with_no_alias_advertises_nothing() {
     let interfaces = configured(TWO_NODES);
     let mut socket = Seqpacket::new();
-    let decided = socket.decide(bind(short(KZ2X_3)), None, Privilege::Unprivileged, &interfaces);
+    let decided = socket.decide(
+        bind(short(KZ2X_3)),
+        Association::AnyAddress,
+        Privilege::Unprivileged,
+        &interfaces,
+    );
     assert_eq!(decided, done(&[]));
-    let decided = socket.decide(listen(1), None, Privilege::Unprivileged, &interfaces);
+    let decided =
+        socket.decide(listen(1), Association::AnyAddress, Privilege::Unprivileged, &interfaces);
     assert_eq!(decided, hold_and_listen(user("KZ2X-3"), "KZ2X-3", 1));
 }
 
@@ -523,7 +554,12 @@ fn getpeername_of_a_call_placed_is_the_sockets_own_user_with_the_node_called() {
         .concat();
     assert_eq!(decide(&mut connected(), Call::GetPeerName), done(&peer));
     let mut socket = Seqpacket::new();
-    decide_for(&mut socket, bind(short(KZ2X_2)), Some(id("N0CALL-7")), Privilege::Unprivileged);
+    decide_for(
+        &mut socket,
+        bind(short(KZ2X_2)),
+        Association::Address(id("N0CALL-7")),
+        Privilege::Unprivileged,
+    );
     decide(&mut socket, connect_nonblocking(short(G4KLX)));
     socket.connected(Asker::Waiting);
     let peer =
@@ -723,7 +759,12 @@ fn a_bound_netrom_socket_has_its_user_and_interface_with_no_destination_in_the_s
     assert_eq!(line_of(&bound(), None).as_deref(), Some(expected));
     let mut associated = Seqpacket::new();
     let bind = bind(short(KZ2X_2));
-    let decided = decide_for(&mut associated, bind, Some(id("KZ2X-3")), Privilege::Unprivileged);
+    let decided = decide_for(
+        &mut associated,
+        bind,
+        Association::Address(id("KZ2X-3")),
+        Privilege::Unprivileged,
+    );
     assert_eq!(decided, done(&[]));
     let expected = "KZ2X-3    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n";
     assert_eq!(line_of(&associated, None).as_deref(), Some(expected));
@@ -742,7 +783,12 @@ fn a_netrom_socket_set_listening_and_then_bound_has_its_user() {
     let mut listener = Seqpacket::new();
     assert_eq!(decide(&mut listener, listen(5)), done(&[]));
     let bind = bind(short(KZ2X_2));
-    let decided = decide_for(&mut listener, bind, Some(id("KZ2X-3")), Privilege::Unprivileged);
+    let decided = decide_for(
+        &mut listener,
+        bind,
+        Association::Address(id("KZ2X-3")),
+        Privilege::Unprivileged,
+    );
     let Decision::HoldAndListen(hold) = decided else { panic!("bind held no name") };
     assert_eq!(listener.bound(hold), Reply::Done { result: 0, data: Vec::new() });
     let expected = "KZ2X-3    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n";
@@ -818,7 +864,7 @@ fn ioctl(request: u64, argument: Vec<u8>) -> Call {
 }
 
 fn as_superuser(call: Call) -> Decision<Seqpacket> {
-    decide_for(&mut connected(), call, None, Privilege::Privileged)
+    decide_for(&mut connected(), call, Association::AnyAddress, Privilege::Privileged)
 }
 
 fn vhf() -> port::Name {
