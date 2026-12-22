@@ -98,26 +98,35 @@ impl Service {
         rose.neighbors().await.map_err(|NoRose| stopping())
     }
 
+    fn neighbors_seen_on(
+        &self,
+        port: &port::Description,
+        qualities: &BTreeMap<Via<port::Num>, u8>,
+        rose_states: &NeighborStates,
+        now: Instant,
+    ) -> Option<Vec<NeighborStatus>> {
+        let routes = self.0.stack.routes();
+        let mut known = self.0.switch.mac(port.id)?.observed(now);
+        let configured = routes.neighbors().filter(|neighbor| neighbor.at.port == port.id);
+        for neighbor in configured {
+            known.entry(neighbor.at.id).or_default();
+        }
+        let status = |(id, observed)| {
+            let at = Via { id, port: port.id };
+            let quality = qualities.get(&at).copied();
+            let rose = rose_states.get(&at).map(|state| state.at(now));
+            status(&port.name, at, routes.neighbor(at), &observed, quality, rose)
+        };
+        Some(known.into_iter().map(status).collect())
+    }
+
     pub(super) async fn neighbors(&self) -> Result<Vec<NeighborStatus>, Status> {
         let qualities = self.qualities().await?;
         let rose_states = self.rose_states().await?;
-        let routes = self.0.stack.routes();
         let now = Instant::now();
-        let on_port = |port: &port::Description| {
-            let mut known = self.0.switch.mac(port.id)?.observed(now);
-            let configured = routes.neighbors().filter(|neighbor| neighbor.at.port == port.id);
-            for neighbor in configured {
-                known.entry(neighbor.at.id).or_default();
-            }
-            let status = |(id, observed)| {
-                let at = Via { id, port: port.id };
-                let quality = qualities.get(&at).copied();
-                let rose = rose_states.get(&at).map(|state| state.at(now));
-                status(&port.name, at, routes.neighbor(at), &observed, quality, rose)
-            };
-            Some(known.into_iter().map(status).collect::<Vec<_>>())
-        };
-        Ok(self.0.switch.port_list().iter().filter_map(on_port).flatten().collect())
+        let ports = self.0.switch.port_list();
+        let on_port = |port| self.neighbors_seen_on(port, &qualities, &rose_states, now);
+        Ok(ports.iter().filter_map(on_port).flatten().collect())
     }
 
     pub(super) fn remove_neighbor(&self, named: &NeighborRemove) -> Result<(), Status> {

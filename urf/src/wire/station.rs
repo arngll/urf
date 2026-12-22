@@ -363,16 +363,19 @@ pub struct NeighborStatus {
     pub rose: Option<rose::NeighborState>,
 }
 
+fn neighbor_in_known_mode(neighbor: Option<v1::Neighbor>) -> Result<Neighbor, Malformed> {
+    let neighbor = neighbor.ok_or_else(|| Malformed::absent("neighbor"))?;
+    let mode = known(neighbor.mode);
+    let neighbor: Neighbor = required(Some(v1::Neighbor { mode: None, ..neighbor }), "neighbor")?;
+    Ok(Neighbor { mode, ..neighbor })
+}
+
 impl TryFrom<v1::NeighborStatus> for NeighborStatus {
     type Error = Malformed;
 
     fn try_from(status: v1::NeighborStatus) -> Result<Self, Malformed> {
-        let neighbor = status.neighbor.ok_or_else(|| Malformed::absent("neighbor"))?;
-        let mode = known(neighbor.mode);
-        let neighbor: Neighbor =
-            required(Some(v1::Neighbor { mode: None, ..neighbor }), "neighbor")?;
         Ok(Self {
-            neighbor: Neighbor { mode, ..neighbor },
+            neighbor: neighbor_in_known_mode(status.neighbor)?,
             configured: status.configured,
             heard_in: known(status.heard_in),
             last_heard: status.last_heard.map(|at| moment("last_heard", Some(at))).transpose()?,

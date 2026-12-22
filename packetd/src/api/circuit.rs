@@ -376,7 +376,6 @@ impl<P: Rings> Task<P> {
     }
 
     fn status(&self) -> CircuitStatus<P> {
-        let now = Instant::now();
         CircuitStatus {
             number: self.number.0,
             circuit: None,
@@ -386,8 +385,12 @@ impl<P: Rings> Task<P> {
             since: self.since,
             established: self.established.clone(),
             figures: self.figures(),
-            call: self.reader.figures().call.and_then(|call| P::call_status(call, now)),
+            call: self.call_status(),
         }
+    }
+
+    fn call_status(&self) -> Option<P::CallStatus> {
+        P::call_status(self.reader.figures().call?, Instant::now())
     }
 
     fn figures(&self) -> Figures {

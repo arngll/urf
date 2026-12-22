@@ -1046,9 +1046,7 @@ impl Rose {
             return;
         };
         self.refuse_switched(key, transit.switched, Cause::LocalProcedure, diagnostic);
-        if let Some(other) = self.forget_side(transit.other) {
-            self.refuse_switched(transit.other, other, Cause::RemoteProcedure, diagnostic);
-        }
+        self.clear_side(transit.other, Cause::RemoteProcedure, diagnostic);
     }
 
     /// Whether `body` is the CALL REQUEST the pairing on `key` was
@@ -1703,12 +1701,19 @@ impl Rose {
         let Some(transit) = self.transits.remove(&key) else {
             return;
         };
-        if let Some(other) = self.forget_side(transit.other) {
+        let Clear { cause, diagnostic } = clear;
+        if self.clear_side(transit.other, Cause::from(cause), diagnostic) {
             info!(neighbor = %transit.other.0.id, lci = %transit.other.1,
                 "ROSE: switched call cleared; its other leg is gone");
-            let Clear { cause, diagnostic } = clear;
-            self.refuse_switched(transit.other, other, Cause::from(cause), diagnostic);
         }
+    }
+
+    fn clear_side(&mut self, key: CallKey, cause: Cause, diagnostic: u8) -> bool {
+        let Some(switched) = self.forget_side(key) else {
+            return false;
+        };
+        self.refuse_switched(key, switched, cause, diagnostic);
+        true
     }
 
     /// Place a call for the session server, from this node under the
@@ -1943,11 +1948,7 @@ impl Rose {
         for packet in &effects.transmit {
             session.sent(matches!(packet.body, PacketBody::Rej { .. }));
         }
-        session.report_call(call_state(call.state()).map(|state| session::RoseCall {
-            state,
-            timer: self.timers.deadline(Timer::Call(key)),
-            idle: self.timers.deadline(Timer::Idle(key)),
-        }));
+        session.report_call(reported_call(call.state(), key, &self.timers));
         session.report(call.sent_again(), sending(call));
     }
 
@@ -2297,6 +2298,18 @@ fn call_state(state: state::State) -> Option<wire::CallState> {
         state::State::AwaitingResetConfirmation => Some(wire::CallState::AwaitingResetConfirmation),
         state::State::Ready | state::State::DeferredCallAcceptance => None,
     }
+}
+
+fn reported_call(
+    state: state::State,
+    key: CallKey,
+    timers: &Timers<Timer>,
+) -> Option<session::RoseCall> {
+    Some(session::RoseCall {
+        state: call_state(state)?,
+        timer: timers.deadline(Timer::Call(key)),
+        idle: timers.deadline(Timer::Idle(key)),
+    })
 }
 
 fn sending(call: &Call) -> Sending {

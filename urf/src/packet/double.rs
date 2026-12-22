@@ -436,6 +436,16 @@ impl Recorded {
         self.lines.iter_mut().find(|line| line.descriptor == *descriptor)
     }
 
+    fn stat<P: Protocol>(
+        &mut self,
+        descriptor: Bytes,
+        established: Option<P::Established>,
+    ) -> Result<CircuitStatus<P>, Status> {
+        let unimplemented = || Status::unimplemented("circuit_stat");
+        let figures = self.figures.ok_or_else(unimplemented)?;
+        self.status(descriptor, established.ok_or_else(unimplemented)?, figures)
+    }
+
     fn status<P: Protocol>(
         &mut self,
         descriptor: Bytes,
@@ -1147,25 +1157,19 @@ impl Recorder {
         use v1::circuit_stat_reply::Protocol;
         use v1::circuit_stat_request::Circuit as Asked;
         let mut recorded = self.recorded();
-        let unimplemented = || Status::unimplemented("circuit_stat");
-        let figures = recorded.figures.ok_or_else(unimplemented)?;
         let protocol = match asked.circuit {
             Some(Asked::Ax25(circuit)) => {
-                let established = recorded.circuits_as.clone().ok_or_else(unimplemented)?;
-                Protocol::Ax25(
-                    recorded.status::<Ax25>(circuit.descriptor, established, figures)?.into(),
-                )
+                let established = recorded.circuits_as.clone();
+                Protocol::Ax25(recorded.stat::<Ax25>(circuit.descriptor, established)?.into())
             }
             Some(Asked::Rose(circuit)) => {
-                let established = recorded.rose_circuits_as.clone().ok_or_else(unimplemented)?;
-                let status = recorded.status::<Rose>(circuit.descriptor, established, figures)?;
+                let established = recorded.rose_circuits_as.clone();
+                let status = recorded.stat::<Rose>(circuit.descriptor, established)?;
                 Protocol::Rose(CircuitStatus { call: recorded.call, ..status }.into())
             }
             Some(Asked::Netrom(circuit)) => {
-                let established = recorded.netrom_circuits_as.clone().ok_or_else(unimplemented)?;
-                Protocol::Netrom(
-                    recorded.status::<Netrom>(circuit.descriptor, established, figures)?.into(),
-                )
+                let established = recorded.netrom_circuits_as.clone();
+                Protocol::Netrom(recorded.stat::<Netrom>(circuit.descriptor, established)?.into())
             }
             None => return Err(Status::invalid_argument("a circuit")),
         };

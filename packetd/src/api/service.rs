@@ -1087,7 +1087,7 @@ impl Station for Service {
         request: Request<v1::ObjectsRequest>,
     ) -> Result<Response<v1::ObjectsReply>, Status> {
         let contact = self.contact(&request)?;
-        Ok(Response::new(self.held(contact.client()).await?.into()))
+        self.held(contact.client()).await.map(v1::ObjectsReply::from).map(Response::new)
     }
 }
 

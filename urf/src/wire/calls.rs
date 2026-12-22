@@ -371,10 +371,19 @@ pub struct Figures {
     pub sequence: SequenceNumbers,
 }
 
+fn sequence_numbers(figures: &v1::Figures) -> Result<SequenceNumbers, Malformed> {
+    Ok(SequenceNumbers {
+        send: octet("send_sequence", figures.send_sequence)?,
+        receive: octet("receive_sequence", figures.receive_sequence)?,
+        acknowledged: octet("acknowledged_sequence", figures.acknowledged_sequence)?,
+    })
+}
+
 impl TryFrom<v1::Figures> for Figures {
     type Error = Malformed;
 
     fn try_from(figures: v1::Figures) -> Result<Self, Malformed> {
+        let sequence = sequence_numbers(&figures)?;
         Ok(Self {
             packets_sent: figures.packets_sent,
             packets_received: figures.packets_received,
@@ -392,11 +401,7 @@ impl TryFrom<v1::Figures> for Figures {
             unsent: figures.unsent,
             unacknowledged: figures.unacknowledged,
             since_heard: length("since_heard", figures.since_heard)?,
-            sequence: SequenceNumbers {
-                send: octet("send_sequence", figures.send_sequence)?,
-                receive: octet("receive_sequence", figures.receive_sequence)?,
-                acknowledged: octet("acknowledged_sequence", figures.acknowledged_sequence)?,
-            },
+            sequence,
         })
     }
 }
