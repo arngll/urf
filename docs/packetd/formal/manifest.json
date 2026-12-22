@@ -55,6 +55,7 @@
   "ax25_srej_recovery_gives_up.cfg": {"spec":"ax25_srej_recovery","expect":"violates","invariant":"Recovers"},
   "ax25_srej_recovery_poll_rr.cfg": {"spec":"ax25_srej_recovery","expect":"violates","invariant":"AgainPerLoss"},
   "ax25_srej_recovery_rej.cfg": {"spec":"ax25_srej_recovery","expect":"holds"},
+  "ax25_srej_recovery_rejects_together.cfg": {"spec":"ax25_srej_recovery","expect":"violates","invariant":"RejectsApart"},
   "ax25_srej_recovery_session_lags.cfg": {"spec":"ax25_srej_recovery","expect":"holds"},
   "ax25_srej_recovery_single.cfg": {"spec":"ax25_srej_recovery","expect":"holds"},
   "ax25_tx_window.cfg": {"spec":"ax25_tx_window","expect":"holds"},

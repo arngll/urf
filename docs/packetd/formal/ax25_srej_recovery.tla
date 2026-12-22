@@ -47,23 +47,34 @@
 \* P clear, where LinBPQ sets it.  No window here reaches the limit
 \* of eight frames to a gap.
 \*
-\* As in the code, a REJ drawn by a wide gap does not hold back an
-\* SREJ for the same frames, which 4.3.2.4 says it should
-\* (urf-73c.17).  What the REJ has sent again is not counted in
-\* AgainPerLoss.
+\* A REJ has everything from its N(R) sent again, received or not,
+\* so no bound by what was lost holds for it.  What bounds go-back-N
+\* is one REJ for each fault (RejectsPerFault), in every reject
+\* mode.  AgainPerLoss therefore counts what SREJs have sent again,
+\* and what the answer to a poll has sent again while a frame is
+\* missing and no REJ stands.
 \*
 \* What it found.  An SREJ with F clear that acknowledges what comes
 \* before its N(R), as packetd once read it, has the sender drop a
-\* frame that has not arrived (NothingLost).  A poll answered RR at
-\* V(R) while a frame is missing has every frame from there sent
-\* again, after the SREJ had drawn the one that was lost
-\* (AgainPerLoss, urf-73c.14).
+\* frame that has not arrived (NothingLost, urf-73c.9).
 \*
-\* Answered with SREJ instead, the bound holds in the multi-frame
-\* form.  With an SREJ for each frame it fails when two frames are
-\* lost and the SREJs the gap drew have gone before the poll is
-\* heard: 4.4.4 has the sender pass over a second SREJ with F set,
-\* and the one for the second frame has F clear (urf-73c.16).
+\* A poll answered RR at V(R) while a frame is missing has every
+\* frame from there sent again, after the SREJ had drawn the one
+\* that was lost (AgainPerLoss, urf-73c.14).  An SREJ for each
+\* missing frame is no answer either where the form is plain: when
+\* two frames are lost and the SREJs the gap drew have gone before
+\* the poll is heard, 4.4.4 has the sender pass over a second SREJ
+\* with F set, but the one for the second frame has F clear, and
+\* that frame goes twice (urf-73c.16).  One SREJ at V(R) with F set
+\* is what 4.4.4 asks for, and the bound holds with it in both
+\* forms.
+\*
+\* A REJ and an SREJ for the same frames have them sent twice, so
+\* 4.3.2.4 lets neither go while the other stands (RejectsApart,
+\* urf-73c.17).  A poll heard while a REJ stands is then answered
+\* RR, and the sender, which takes that as reason to go back too,
+\* sends the same frames again a second time, as it does in REJ
+\* mode.
 \*
 \* A sender in timer recovery counts every enquiry until a response
 \* acknowledges everything it has sent, so one whose new frames
@@ -83,6 +94,8 @@
 \*   ax25_srej_recovery_f_past_vr.cfg      FinalSrejIsTrue
 \*   ax25_srej_recovery_poll_rr.cfg        AgainPerLoss (urf-73c.14)
 \*   ax25_srej_recovery_answer_repeats.cfg AgainPerLoss (urf-73c.16)
+\*   ax25_srej_recovery_rejects_together.cfg
+\*                                         RejectsApart (urf-73c.17)
 \*   ax25_srej_recovery_gives_up.cfg       Recovers (urf-73c.11)
 
 EXTENDS Integers, Sequences, FiniteSets
@@ -95,8 +108,14 @@ CONSTANTS
     OnlyLosesI,     \* the channel loses I frames and does nothing else wrong
     SessionKeepsUp, \* the session takes each frame as it arrives
     RejectMode,     \* "REJ", "SREJ" or "SREJ multiframe", as XID settled it
-    AnswersWithSrej,        \* a poll heard while a frame is missing is
-                            \* answered with SREJ, and not with RR at V(R)
+    PollAnswer,     \* what answers a poll heard while a frame is missing:
+                    \*   "RR"        RR at V(R)
+                    \*   "all SREJ"  an SREJ for each missing frame, or one
+                    \*               that lists them all
+                    \*   "SREJ"      one SREJ at V(R), which lists the rest
+                    \*               in the multi-frame form alone
+    KeepsApart,     \* no SREJ goes while a REJ stands, and no REJ while a
+                    \* selectively rejected frame is still missing
     FClearAcknowledges,     \* the rule before urf-73c.9: an SREJ
                             \* acknowledges up to its N(R) with F clear too
     SetsFPastVr             \* every SREJ has F set, wherever its N(R) is
@@ -108,7 +127,8 @@ ASSUME MaxFaults \in Nat
 ASSUME OnlyLosesI \in BOOLEAN
 ASSUME SessionKeepsUp \in BOOLEAN
 ASSUME RejectMode \in {"REJ", "SREJ", "SREJ multiframe"}
-ASSUME AnswersWithSrej \in BOOLEAN
+ASSUME PollAnswer \in {"RR", "all SREJ", "SREJ"}
+ASSUME KeepsApart \in BOOLEAN
 ASSUME FClearAcknowledges \in BOOLEAN
 ASSUME SetsFPastVr \in BOOLEAN
 
@@ -128,7 +148,8 @@ VARIABLES
                 \*   read        the next frame the session takes
                 \*   vr          V(R)
                 \*   buf         what it holds and the session has not taken
-                \*   rej         the reject exception
+                \*   rej         the reject exception: a REJ stands
+                \*   asked       frames asked for by SREJ and still missing
                 \*   ack         an acknowledgment is owed, which T2 sends
                 \*   busy        its buffer filled, and has had no room since
                 \*   out         frames waiting to be sent
@@ -147,8 +168,9 @@ Enquiry == [k |-> "Poll", n |-> 0, p |-> TRUE]
 
 \* A supervisory response.  `names` is what an SREJ asks for, N(R)'s
 \* frame first.  `gap` is no part of the frame: it marks an RR that
-\* answered a poll while the receiver held a frame past V(R), so that
-\* what the RR has sent again is counted as the cost of that gap.
+\* answered a poll while the receiver held a frame past V(R) and no REJ
+\* stood, so that what the RR has sent again is counted as the cost of
+\* that gap.
 S(kind, nr, f) == [k |-> kind, n |-> nr, f |-> f, names |-> <<>>, gap |-> FALSE]
 Srej(names, f) ==
     [k |-> "SREJ", n |-> Head(names), f |-> f, names |-> names, gap |-> FALSE]
@@ -164,7 +186,7 @@ Init ==
     /\ s = [va |-> 0, vs |-> 0, busy |-> FALSE, rejects |-> 0,
             recovering |-> FALSE, rc |-> 0, requeued |-> FALSE,
             selected |-> {}, gaveup |-> FALSE]
-    /\ r = [read |-> 0, vr |-> 0, buf |-> {}, rej |-> FALSE,
+    /\ r = [read |-> 0, vr |-> 0, buf |-> {}, rej |-> FALSE, asked |-> {},
             ack |-> FALSE, busy |-> FALSE, out |-> <<>>]
     /\ given = <<>>
     /\ to_r = <<>> /\ to_s = <<>>
@@ -307,32 +329,40 @@ VrOf(rx, buf) ==
 
 \* Ask for each frame of `missing`, in order: one SREJ that lists them
 \* where the multi-frame form was settled, and otherwise one for each.
-\* F is set where N(R) is V(R).
+\* F is set where N(R) is V(R).  The frames are asked for until they
+\* arrive.
 Select(rx, missing) ==
     LET ns == InOrder(missing)
         f(n) == n = rx.vr \/ SetsFPastVr
-        each == [i \in 1..Len(ns) |-> Srej(<<ns[i]>>, f(ns[i]))]
-    IN IF RejectMode = "SREJ multiframe"
-       THEN Say(rx, Srej(ns, f(ns[1])))
-       ELSE [rx EXCEPT !.out = @ \o each]
+        srejs == IF RejectMode = "SREJ multiframe"
+                 THEN <<Srej(ns, f(ns[1]))>>
+                 ELSE [i \in 1..Len(ns) |-> Srej(<<ns[i]>>, f(ns[i]))]
+    IN [rx EXCEPT !.out = @ \o srejs, !.asked = @ \cup missing]
 
 SayRej(rx) == Say([rx EXCEPT !.rej = TRUE], S("REJ", rx.vr, FALSE))
 
 \* What a frame out of sequence calls for where REJ is the answer: REJ
-\* at V(R), unless one stands.
-OutOfSequence(rx) == IF rx.rej THEN rx ELSE SayRej(rx)
+\* at V(R), unless one stands or a frame asked for by SREJ is missing.
+OutOfSequence(rx) ==
+    IF rx.rej \/ (KeepsApart /\ rx.asked # {}) THEN rx ELSE SayRej(rx)
 
 \* What frame `ns`, now held, calls for.  Under selective reject that
 \* is the gap it revealed between the last frame held before it, `high`
-\* being one past that, and itself; a gap of more than half the window
-\* draws REJ, and a frame that fills a gap draws nothing.
+\* being one past that, and itself; a frame that fills a gap draws
+\* nothing.  While a REJ stands the gap draws nothing either, since
+\* what the REJ has sent again fills it.  A gap of more than half the
+\* window draws REJ if no frame asked for by SREJ is missing, and
+\* otherwise it is asked for as a narrower one is.
 Reject(rx, ns, inseq, high) ==
+    LET wide == ns - high > Window \div 2
+    IN
     CASE ~Selective -> IF inseq THEN rx ELSE OutOfSequence(rx)
       [] Selective /\ ns <= high -> rx
       [] Selective /\ ns > high ->
-            IF ns - high > Window \div 2
-            THEN SayRej(rx)
-            ELSE Select(rx, high..(ns - 1))
+            CASE KeepsApart /\ rx.rej -> rx
+              [] ~(KeepsApart /\ rx.rej) /\ wide
+                    /\ ~(KeepsApart /\ rx.asked # {}) -> SayRej(rx)
+              [] OTHER -> Select(rx, high..(ns - 1))
 
 \* An I frame arrives.  A full receiver drops it.  One taken already is
 \* answered RR at V(R), one above the window is out of sequence, and a
@@ -342,7 +372,7 @@ Hear(rx, ns) ==
     LET buf == rx.buf \cup {ns}
         inseq == ns = rx.vr
         held == [rx EXCEPT !.buf = buf, !.vr = VrOf(rx, buf), !.ack = TRUE,
-                           !.rej = @ /\ ~inseq]
+                           !.rej = @ /\ ~inseq, !.asked = @ \ {ns}]
         asked == Reject(held, ns, inseq, High(rx))
     IN
     CASE Full(rx) -> rx
@@ -353,23 +383,23 @@ Hear(rx, ns) ==
       [] OTHER -> [asked EXCEPT !.busy = @ \/ Full(asked)]
 
 \* A poll is answered at once with F set, and says all that an owed
-\* acknowledgment would.  A busy receiver answers RNR at V(R).  Under
-\* the design of urf-73c.14, which answer_poll does not have yet
-\* (AnswersWithSrej), one that holds a frame past V(R) asks again
-\* for every frame missing among those it holds, and the SREJs still
-\* waiting to be sent, which ask for some of the same, are withdrawn;
-\* the first SREJ has N(R) at V(R) and so has F set.  Otherwise the
-\* answer is RR at V(R).
+\* acknowledgment would.  A busy receiver answers RNR at V(R).  One
+\* that holds a frame past V(R), with no REJ standing, asks again with
+\* an SREJ at V(R), as 4.4.4 has it.  In the multi-frame form that SREJ
+\* lists every other missing frame, and so takes the place of every
+\* SREJ still waiting to be sent; in the plain form it takes the place
+\* of one for the same frame.  Otherwise the answer is RR at V(R).
 Answer(rx) ==
     LET told == [rx EXCEPT !.ack = FALSE]
-        gap == Selective /\ Missing(rx) # {}
-        rr == [S("RR", rx.vr, TRUE) EXCEPT !.gap = gap]
+        gap == Selective /\ Missing(rx) # {} /\ ~(KeepsApart /\ rx.rej)
+        listed == PollAnswer = "all SREJ" \/ RejectMode = "SREJ multiframe"
+        waiting(fr) == fr.k = "SREJ" /\ (listed \/ fr.n = rx.vr)
+        others == [told EXCEPT !.out = SelectSeq(@, LAMBDA q : ~waiting(q))]
     IN
     IF rx.busy THEN Say(told, S("RNR", rx.vr, TRUE))
-    ELSE IF gap /\ AnswersWithSrej
-    THEN Select([told EXCEPT !.out = SelectSeq(@, LAMBDA q : q.k # "SREJ")],
-                Missing(rx))
-    ELSE Say(told, rr)
+    ELSE IF gap /\ PollAnswer # "RR"
+    THEN Select(others, IF listed THEN Missing(rx) ELSE {rx.vr})
+    ELSE Say(told, [S("RR", rx.vr, TRUE) EXCEPT !.gap = gap])
 
 \* The session takes the frames before `upto`.  Where that makes room
 \* in a buffer that was full, RR withdraws the RNR.
@@ -471,6 +501,7 @@ TypeOK ==
     /\ s.selected \subseteq s.va..(s.vs - 1)
     /\ r.read \in 0..r.vr /\ r.vr \in 0..s.vs
     /\ r.buf \subseteq r.read..(r.read + Window - 1)
+    /\ r.asked \subseteq Missing(r)
     /\ r.read = Len(given)
     /\ s.vs - s.va <= Window
     /\ faults \in 0..MaxFaults
@@ -494,6 +525,12 @@ FinalSrejIsTrue ==
         ch[i].k = "SREJ" /\ ch[i].f =>
             \A n \in 0..(ch[i].n - 1) : n < r.read \/ n \in r.buf
 
+\* A REJ and an SREJ never stand together (4.3.2.4): no SREJ is made
+\* while a REJ stands, and no REJ while a frame asked for by SREJ is
+\* missing.  Were this to fail, the sender would go back for a frame
+\* and everything after it, and send the same frame for the SREJ too.
+RejectsApart == ~(r.rej /\ r.asked # {})
+
 \* Selective reject sends again no more I frames than the channel lost,
 \* where I frames are all it loses.  What counts is each frame an SREJ
 \* has sent again and each frame sent again on the answer to a poll
@@ -504,8 +541,11 @@ FinalSrejIsTrue ==
 \* past it, are go-back-N's and are not counted.
 AgainPerLoss == Selective => again <= lost
 
-\* ax25_rej_recovery.tla's bound in REJ mode: one REJ for each fault.
-RejectsPerFault == ~Selective => rejected <= faults
+\* ax25_rej_recovery.tla's bound: one REJ for each fault.  It holds
+\* under selective reject too, where only a wide gap draws REJ.  Were
+\* this to fail, one fade would have the sender go back again and
+\* again, each time with up to a window of frames.
+RejectsPerFault == rejected <= faults
 
 \* With the channel's faults bounded, recovery ends: every frame
 \* written is acknowledged and read, and nothing is in flight.  Were
