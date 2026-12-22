@@ -200,13 +200,13 @@ fn rose_station_with_its_tap() -> (Station, crossbeam_channel::Sender<switch::Ta
 }
 
 fn rose_node() -> Identity {
+    rose_node_with(rose::FarEnds::new())
+}
+
+fn rose_node_with(far_ends: rose::FarEnds) -> Identity {
     let address = urf::types::rose::Address::parse_str("3100123456").expect("an address");
-    let node = crate::identity::RoseNode {
-        ax25: id("NJ7P-1"),
-        address,
-        coverage: vec![],
-        far_ends: Default::default(),
-    };
+    let node =
+        crate::identity::RoseNode { ax25: id("NJ7P-1"), address, coverage: vec![], far_ends };
     Identity { rose: Some(node), ..answering_on_vhf(None) }
 }
 
@@ -343,32 +343,100 @@ fn dial_5050(station: &Station) -> session::Session {
     station.stack.rose().expect("ROSE is running").connect(from, dial).expect("a call")
 }
 
-#[test]
-fn a_rose_route_added_again_with_other_options_gives_them_to_the_next_call() {
+fn routed_to_vk2aaa(identity: Identity) -> (Station, RoseNeighbor) {
     let (station, tap) = rose_station_with_its_tap();
-    station.stack.configure(None, rose_node()).expect("configured");
+    station.stack.configure(None, identity).expect("configured");
     station.stack.add_neighbor(Neighbor::direct(vk2aaa())).unwrap();
-    let plain = route_through("VK2AAA");
-    station.stack.add_rose(plain.clone()).unwrap();
-    let Ok(switch::Command::NewLink(born)) =
-        station.management.recv_timeout(Duration::from_secs(5))
-    else {
-        panic!("a link to VK2AAA");
-    };
+    station.stack.add_rose(route_through("VK2AAA")).unwrap();
+    let placed = station.management.recv_timeout(Duration::from_secs(5));
+    let Ok(switch::Command::NewLink(born)) = placed else { panic!("a link to VK2AAA") };
     let switch::Served::Rose(link) = born.served else { panic!("a link for ROSE") };
-    let vk2aaa = RoseNeighbor::up(link, tap);
-    let options = BTreeSet::from([rose::Workaround::MessagePerPacket]);
-    station.stack.add_rose(RoseRouteEntry { options, ..plain }).unwrap();
-    let (_reader, writer) = dial_5050(&station).split();
+    (station, RoseNeighbor::up(link, tap))
+}
+
+struct Up {
+    lci: urf::codec::rose::packet::Lci,
+    reader: session::Reader,
+    writer: session::Writer,
+}
+
+fn call_up(station: &Station, vk2aaa: &RoseNeighbor) -> Up {
+    let (reader, writer) = dial_5050(station).split();
     let Packet { lci, body: PacketBody::CallRequest { .. } } = vk2aaa.next_heard() else {
         panic!("a CALL REQUEST");
     };
     vk2aaa.sends(&Packet { lci, body: PacketBody::CallAccepted });
+    Up { lci, reader, writer }
+}
+
+fn lengths_of_600_octets_sent(call: &Up, vk2aaa: &RoseNeighbor) -> Vec<usize> {
     let message = bytes::Bytes::from(vec![b'w'; 600]);
-    writer.send(urf_protocol::ax25::Pid::NoLayer3, message.clone()).unwrap();
-    let PacketBody::Data { more, data, .. } = vk2aaa.next_heard().body else {
-        panic!("a DATA packet");
-    };
-    assert_eq!((data, more), (message, false));
+    call.writer.send(urf_protocol::ax25::Pid::NoLayer3, message).unwrap();
+    let mut lengths = Vec::new();
+    loop {
+        let Packet { lci, body: PacketBody::Data { more, data, .. } } = vk2aaa.next_heard() else {
+            panic!("a DATA packet");
+        };
+        assert_eq!(lci, call.lci);
+        lengths.push(data.len());
+        if !more {
+            return lengths;
+        }
+    }
+}
+
+fn message_per_packet_at_5050() -> rose::FarEnds {
+    let address = urf::types::rose::Address::parse_str("5050000000").expect("an address");
+    let options = BTreeSet::from([rose::Workaround::MessagePerPacket]);
+    rose::FarEnds::from([(address.prefix(4), options)])
+}
+
+#[test]
+fn a_far_ends_options_outlast_the_removal_of_every_route_and_apply_to_a_route_added_after() {
+    let (station, vk2aaa) = routed_to_vk2aaa(rose_node_with(message_per_packet_at_5050()));
+    let routes: Vec<RoseRoute> =
+        station.stack.routes().rose().iter().map(|entry| entry.route.clone()).collect();
+    for route in &routes {
+        assert_eq!(station.stack.remove_rose(route), Ok(true));
+    }
+    assert_eq!(station.stack.routes().rose(), &[]);
+    station.stack.add_rose(route_through("VK2AAA")).unwrap();
+    let call = call_up(&station, &vk2aaa);
+    assert_eq!(lengths_of_600_octets_sent(&call, &vk2aaa), [600]);
+    station.stack.shutdown();
+}
+
+#[test]
+fn a_configure_that_gives_a_far_end_an_option_leaves_a_call_that_is_up_without_it() {
+    let (station, vk2aaa) = routed_to_vk2aaa(rose_node());
+    let before = call_up(&station, &vk2aaa);
+    station.stack.configure(None, rose_node_with(message_per_packet_at_5050())).unwrap();
+    let after = call_up(&station, &vk2aaa);
+    assert_eq!(lengths_of_600_octets_sent(&after, &vk2aaa), [600]);
+    assert_eq!(lengths_of_600_octets_sent(&before, &vk2aaa), [253, 253, 94]);
+    station.stack.shutdown();
+}
+
+#[test]
+fn a_configure_that_takes_a_far_ends_option_away_leaves_it_to_a_call_that_is_up() {
+    let (station, vk2aaa) = routed_to_vk2aaa(rose_node_with(message_per_packet_at_5050()));
+    let before = call_up(&station, &vk2aaa);
+    station.stack.configure(None, rose_node()).unwrap();
+    let after = call_up(&station, &vk2aaa);
+    assert_eq!(lengths_of_600_octets_sent(&after, &vk2aaa), [253, 253, 94]);
+    assert_eq!(lengths_of_600_octets_sent(&before, &vk2aaa), [600]);
+    station.stack.shutdown();
+}
+
+#[test]
+fn a_configure_that_changes_more_of_the_rose_node_than_its_far_ends_ends_its_calls() {
+    let (station, vk2aaa) = routed_to_vk2aaa(rose_node());
+    let mut call = call_up(&station, &vk2aaa);
+    let mut identity = rose_node_with(message_per_packet_at_5050());
+    let covered = urf::types::rose::Address::parse_str("3100123457").expect("an address");
+    identity.rose.as_mut().expect("a ROSE node").coverage.push(covered);
+    station.stack.configure(None, identity).unwrap();
+    let told = std::iter::from_fn(|| call.reader.try_recv().ok().flatten());
+    assert_eq!(told.last(), Some(session::Received::Closed(session::Closed::DaemonShutdown)));
     station.stack.shutdown();
 }

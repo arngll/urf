@@ -390,7 +390,6 @@ fn rose_setup(
                 x121(to),
                 protocol::rose::route::Mask::new(10).expect("a mask"),
                 via(neighbor),
-                protocol::rose::state::Workarounds::empty(),
             );
         }
     }
@@ -399,6 +398,7 @@ fn rose_setup(
         address: x121(call),
         node: station::Id::try_from(call).expect("a callsign"),
         routes: table,
+        far_ends: Default::default(),
         params: protocol::rose::state::Params::default(),
         max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
         out_of_order: crate::config::OUT_OF_ORDER,

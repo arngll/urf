@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use protocol::rose::state::Workarounds;
 use urf::types::station::testing::id;
 use urf::wire::rose::Workaround;
 
@@ -157,16 +156,4 @@ fn rose_routes_that_differ_only_past_the_mask_are_one() {
     assert_eq!(routes.rose(), &[entry(rose("K2ABC-7"), &[Workaround::NoInterrupts])]);
     assert!(routes.remove_rose(&past_the_mask));
     assert_eq!(routes.rose(), &[]);
-}
-
-#[test]
-fn the_rose_table_has_the_options_of_each_prefix() {
-    let mut routes = with_neighbors(&["K2ABC-7", "W1AW-7"]);
-    routes.add_rose(entry(rose("K2ABC-7"), &[Workaround::NoInterrupts])).unwrap();
-    routes.add_rose(entry(rose("W1AW-7"), &[Workaround::LongDataPackets])).unwrap();
-    let table = routes.rose_table();
-    assert_eq!(
-        table.workarounds_for(&Address::parse_str("3100123456").unwrap()),
-        Workarounds::NO_INTERRUPTS | Workarounds::LONG_DATA_PACKETS
-    );
 }
