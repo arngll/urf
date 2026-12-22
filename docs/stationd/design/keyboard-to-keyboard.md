@@ -3,9 +3,10 @@
 ttylink is stationd's operator port, described in
 [session-manager.md](session-manager.md) 4.8.  The operator logs in to
 stationd over SSH, each SSH channel is a slot, and stationd relays a
-call to a free slot itself.  The configuration is 4.8's `ttylink` block
-in the station configuration.  This document explains where the design
-comes from and the choices behind it.  If the two differ, 4.8 governs.
+call to a free slot itself.  It is configured by the `ttylink` block of
+the station configuration, which 4.8 also describes.  This document
+explains where the design comes from and the choices behind it.  If the
+two differ, 4.8 governs.
 
 ## Problem
 
@@ -14,27 +15,25 @@ reference implementation is KA9Q NOS, and through it JNOS: a `TTYLINK`
 server that answers a call on its own address and puts the caller in
 front of whoever is at the station's console.
 
-Without such a server, a station has no equivalent at all.  A caller
-reaching the node gets a command prompt, and the only conversation
-between people is `services.chat`, which is a room.
+Without such a server, a caller who reaches the node gets a command
+prompt, and the only way for people to talk to each other is
+`services.chat`, which is a room.
 
 The station is meant to replace the Linux daemon suite
-([scope](scope.md)), so this is a gap rather than a new feature.  The
-on-air surface should therefore follow ham convention rather than invent
-one, and the convention here is NOS's.
+([scope](scope.md)), so it needs this service.  What callers see on the
+air should follow ham convention, and the convention here is NOS's.
 
 ## Placing a call and answering one
 
-The node already places the call.  `C KZ2X-4` at the node prompt is an
-outbound call: `Next::Call(Endpoint)` into `GatewayMode`, which is a
-bidirectional line relay between the session's IO and a circuit.  A
-station that answers keyboard-to-keyboard on some SSID is reachable from
-here this way, and the operator typing at this end sees exactly what a
-keyboard-to-keyboard conversation looks like.
+Placing a call needs nothing beyond the node.  `C KZ2X-4` at the node
+prompt is an outbound call: `Next::Call(Endpoint)` into `GatewayMode`,
+which is a bidirectional line relay between the session's IO and a
+circuit.  Any station that answers keyboard-to-keyboard on some SSID can
+be reached from here this way, and the operator typing at this end sees
+an ordinary keyboard-to-keyboard conversation.
 
-The other direction needs something that will put a person on the far
-end when a caller reaches *this* station.  The whole of the talk service
-is answering.
+Answering a call needs something that connects a caller who reaches
+*this* station to a person.  That is all the talk service does.
 
 ## What JNOS does
 
@@ -44,9 +43,9 @@ Its own comment is the design statement:
 > This function handles all incoming "chat" sessions, be they TCP,
 > NET/ROM or AX.25
 
-`ttylhandle(s, type, p)` takes an accepted socket and a session type
-and does not care which of the three brought it.  The three
-listeners hand it the same thing:
+`ttylhandle(s, type, p)` is given an accepted socket and a session type,
+and works the same whichever of the three the call came in on.  Each of
+the three listeners calls it:
 
 * **TCP**: `ttylstart` listens on `IPPORT_TTYLINK`, 87
   (`socket.h:46`), and `ttylink_tcp` calls `ttylhandle` with type
@@ -60,38 +59,37 @@ listeners hand it the same thing:
 * **NET/ROM**: `nr4mail.c:51` spawns `ttylhandle` on an accepted
   NET/ROM circuit.
 
-`Ttycall` is an ordinary AX.25 address, set with `ax25 ttycall
-<call>` and unset by default (`ax25.c:91`).  It sits beside
-`Bbscall` and `Ccall` in the same dispatch.  In JNOS a service is
-reached by *being called at its address*, and the transport is not
-part of the question.
+`Ttycall` is an ordinary AX.25 address, set with `ax25 ttycall <call>`
+and unset by default (`ax25.c:91`).  The same dispatch compares it along
+with `Bbscall` and `Ccall`.  In JNOS a caller chooses a service by *the
+address they call*, whatever the transport.
 
-With `TTYCALL_CONNECT`, an outbound AX.25 ttylink call uses
-`Ttycall` as its *source* address (`socket.c:709-715`), so the far
-end sees the call arrive from a ttylink SSID.  The SSID names the
-service at both ends of the circuit.
+With `TTYCALL_CONNECT`, an outbound AX.25 ttylink call uses `Ttycall` as
+its *source* address (`socket.c:709-715`), so the far end sees the call
+arrive from a ttylink SSID.  The SSID therefore identifies the service
+at both ends of the circuit.
 
 ### Attended
 
 One station-wide flag decides whether a call is answered.  `Attended`
 defaults to true (`main.c:153`), the sysop sets it with `attended
 on|off`, and `status` prints "The station is currently Attended."  There
-is no roster of operators and no per-call accept: an unattended station
-refuses, and an attended one answers.
+is no list of operators, and the sysop does not accept each call.  An
+unattended station refuses every call, and an attended one answers.
 
 A refused caller is sent `SysopBusy`:
 
 > The sysop is unavailable just now. Try again later.
 
-Unless `TTYLINK_NO_INTERRUPTIONS` is set, the console gets
-`"\nWhile you were busy %s called on %s"` with the peer and the time,
-plus `log(s,"TTYLINK while unattended")`.  A missed call is therefore
-not silent at either end.
+Unless `TTYLINK_NO_INTERRUPTIONS` is set, the console gets `"\nWhile you
+were busy %s called on %s"` with the peer and the time, plus
+`log(s,"TTYLINK while unattended")`.  Both the caller and the sysop
+therefore learn of a missed call.
 
-`waitmsgtx` then waits up to twenty half-seconds for `socklen(s,1)`
-to drain before closing, so the refusal reaches the caller ahead of
-the disconnect.  packetd already does this for us, because a session's
-goodbye waits.
+`waitmsgtx` then waits up to twenty half-seconds for `socklen(s,1)` to
+drain before closing, so the refusal reaches the caller ahead of the
+disconnect.  Here packetd does this, because it sends the data still
+queued on a session before it disconnects.
 
 The mailbox has a second flag of its own, `MAttended` (`mboxcmd.c`),
 so a sysop can be available to BBS users and not to raw ttylink
@@ -107,12 +105,12 @@ or not anyone is looking at it.  The operator is *told*, not asked:
 \007Incoming %s session %u from %s on %s
 ```
 
-This is a bell, the session number, the peer and the time.  Under UNIX
-or `TTYLINK_AUTOSWAP` the third argument is 1 and the console switches
-to the new session.  Otherwise it is 3, which is `MASK_SPLIT` plus
-`MASK_NOSWAP`: the screen is split, but the sysop stays where they are.
-Either way the conversation is a separate session, so it never has to
-reach a console that is in the middle of something.
+This is a bell, the session type and number, the peer and the time.
+Under UNIX or `TTYLINK_AUTOSWAP` the third argument is 1 and the console
+switches to the new session.  Otherwise it is 3, which is `MASK_SPLIT`
+plus `MASK_NOSWAP`: the screen is split, but the console stays on the
+session the sysop was using.  Either way the conversation is a separate
+session, so it does not interrupt whatever that session was doing.
 
 The caller is sent a banner and the message of the day:
 
@@ -155,11 +153,11 @@ sees what anyone says, and `ChatLinkConfig` joins this room to rooms
 on other nodes.  Its implementation is about a thousand lines, most of
 it for user lists, join and part notices, link tasks and reconnection.
 
-A keyboard-to-keyboard conversation is two parties on one circuit.
-Modeling it as a chat room of size two means suppressing the room (no
-join notices, no links, no user list) rather than using it.  The two are
-separate services, and as the next section says, talk does not belong
-inside the node at all.
+A keyboard-to-keyboard conversation is two parties on one circuit.  To
+model it as a chat room of size two, we would have to turn off nearly
+everything that makes it a room: the join notices, the links and the
+user list.  The two are therefore separate services, and as the next
+section says, talk does not belong inside the node at all.
 
 JNOS separates them too: `Ccall` and `Ttycall` are different addresses
 dispatched to different servers, and the conference is `convers.c`,
@@ -168,56 +166,53 @@ which shares nothing with `ttylink.c`.
 ## A service reached by address, outside the node
 
 The session interface works as JNOS's dispatch does.  A listener is
-registered by address, and once a circuit is taken it is the same
-whatever brought it.  A talk service listening there answers over AX.25,
-NET/ROM or ROSE without knowing which, which is `ttylhandle`'s "be they
-TCP, NET/ROM or AX.25" with the `#ifdef`s removed.
+registered by address, and an accepted circuit is the same whatever
+transport it came over.  A talk service listening there answers over
+AX.25, NET/ROM or ROSE without knowing which, which is `ttylhandle`'s
+"be they TCP, NET/ROM or AX.25" with the `#ifdef`s removed.
 
-So talk is not a mode inside ubbnode.  It is stationd's operator port,
-which keeps the operator's terminal in the daemon rather than in the
-node.  NOS has always had it there.  ubbnode therefore does not gain a
-`Next` variant or a mode.  A station that wants talk writes a `ttylink`
-block, and one that does not leaves it out.
+Talk is therefore stationd's operator port, and ubbnode has no `Next`
+variant or mode for it.  This keeps the operator's terminal in the
+daemon, outside the node, where NOS has always had it.  A station that
+wants talk writes a `ttylink` block, and one that does not leaves it
+out.
 
-Answering has four outcomes, and the design is in the difference between
-them:
+A call has one of four outcomes:
 
 1. **Someone can answer.**  stationd gives the call to a free slot of
    the operator's and relays: what the caller sends goes to the
    operator's terminal, and what the operator types goes back on the
    circuit.
-2. **Nobody can answer.**  Either the operator is not attached, or
-   every slot has a call.  The caller is told which, that the operator
-   is away or is busy, and told to leave mail.  JNOS has one text for
-   both, `SysopBusy`, because it has one flag.  We distinguish them
-   because we know more.
+2. **Nobody can answer.**  If the operator is not attached, the caller
+   is told that the operator is away.  If every slot has a call, the
+   caller is told that the operator is busy.  In both cases they are
+   told to leave mail.  JNOS has one text for both, `SysopBusy`, because
+   it has one flag.  stationd can tell the two cases apart, so it does.
 3. **The service is not configured.**  Nothing registered that listener,
    so nothing answers at the address and packetd refuses the call as it
    does any unclaimed one.  This is JNOS with no `ax25 ttycall` set.
-4. **The service is full.**  A station says how many conversations it
-   will hold at once, and past that a caller is refused rather than
-   queued.  JNOS's equivalent is the console session table running out,
-   which is a station-wide resource rather than a setting.  `slots` is a
-   deliberate difference.
+4. **The service is full.**  The configuration sets how many
+   conversations the station will hold at once, and past that a caller
+   is refused, not queued.  JNOS's equivalent is the console session
+   table running out, which is a station-wide resource.  `slots` is a
+   deliberate difference: it is a setting of this service alone.
 
 ### Who can answer
 
-The operator is named in the service's own configuration.  It is not the
-sysop role, and not everyone the identity database knows.
+The operator is named in the service's own configuration.  Having the
+sysop role, or an entry in the identity database, does not make someone
+the operator.
 
-This is more than JNOS has.  `Attended` is one boolean for the whole
-station, and the operator is whoever is sitting at the console.  Because
-there is one console, the question of which operator does not arise.  A
-station that answers over the network has to name who may, and the
-service's own block does it.  An operator connecting logs in under that
-name, with the password or SSH key the identity database holds.
+JNOS does not need to name one.  `Attended` is one boolean for the whole
+station, and the operator is whoever is sitting at its one console.  A
+station whose operator connects over the network has to say who may do
+so, and the `ttylink` block does.  The operator logs in under that name,
+with the password or SSH key held in the identity database.
 
-Whether the operator *can* answer right now is stationd's question too,
+stationd also decides whether the operator *can* answer right now,
 because it knows which slots are open and which are already in a
-conversation.  A caller who arrives when they are all busy is told so,
-which is a different answer from nobody being there, and the caller
-should be able to tell them apart.  Nobody attached is our `Attended`
-off.
+conversation.  Having no operator attached corresponds to turning
+`Attended` off in JNOS.
 
 ### Being asked
 
@@ -226,34 +221,32 @@ takes it.  JNOS rings a bell and prints one line naming the peer and the
 time, and the operator switches to the session, or the console switches
 for them.  stationd sends the same bell and line.
 
-Reaching an operator already logged in to the node would be harder, in a
-way JNOS does not meet.  In JNOS the console session and the ttylink
-session are separate, so a notice never has to reach a session that is
-blocked reading a line.  Ours would.  The TTY provides for it:
-`TtyWriter` is cloneable while `TtyReader` is uniquely owned, precisely
-so output can reach a session while a read is pending ([tty](tty.md)).
-The offer can be written without disturbing the read, and the answer is
-the next line typed.  Every session uses that split.
+A call is not offered to an operator who is logged in to the node.  That
+would be harder, because the notice would have to reach a session that
+is blocked reading a line.  In JNOS this does not arise, because the
+console session and the ttylink session are separate.  The TTY does
+allow for it: `TtyWriter` is cloneable while `TtyReader` is uniquely
+owned, so output can reach a session while a read is pending
+([tty](tty.md)).  The offer could be written without disturbing the
+read, and the answer would be the next line typed.
 
 ## Line discipline
 
-ttylink works a line at a time, as the node already does and as JNOS's
-session defaults do.  Over AX.25 at PACLEN 236 with multi-second round
-trips, character-at-a-time is the wrong trade, and nothing in the path
-is built for it.
+ttylink works a line at a time, as the node does and as JNOS's session
+defaults do.  Over AX.25 at PACLEN 236, where a round trip takes several
+seconds, sending each character as it is typed would cost too much, and
+nothing in the path is built for it.
 
-On radio, echo is the job of the caller's own terminal, and on telnet
-and SSH it is the TTY's, which [tty](tty.md) settles.  A talk mode adds
-nothing.  Lines from the far end interleave with the local operator's
-typing.
+On radio, the caller's own terminal echoes what they type.  On telnet
+and SSH, the TTY does ([tty](tty.md)).  Talk adds nothing to this.
+Lines from the far end interleave with the local operator's typing.
 
-The split screen is the part of NOS's answer that does not belong here.
-It is a property of the terminal the operator types at, not of the
-station.  What crosses the circuit is the interleaved stream, and a
-terminal program that wants two panes can make them.  JNOS could put it
-in the session manager because the session manager was the operator's
-terminal.  Ours is across a socket, so the operator's client owns the
-panes and the daemon owns the stream.
+NOS's split screen does not belong here, because it is a property of the
+terminal the operator types at.  JNOS could put it in the session
+manager because the session manager was the operator's terminal.  Our
+operator's terminal is at the other end of a socket.  stationd sends it
+the interleaved stream, and a terminal program that wants two panes can
+make them.
 
 ## The SSID is already spoken for
 
@@ -262,11 +255,10 @@ keyboard-to-keyboard answers there, and an operator calling one knows to
 try it without being told.
 
 The reference configuration, `docs/stationd/stations/kz2x/station.kdl`,
-answers there: its `ttylink` block has `KZ2X-4`.  This is not the node's
-chat, which is a room several callers share.  That station runs no
+follows the convention: its `ttylink` block has `KZ2X-4`.  A chat room
+should therefore not use that SSID.  The reference station runs no
 `services.chat` at all, and the example in [config](../config.md) puts
-chat on `-2`.  [scope](scope.md) says to bias toward convention on the
-on-air surface, and the reference already does.
+chat on `-2`.
 
 ## Configuration
 
@@ -288,33 +280,29 @@ ttylink {
 }
 ```
 
-The addresses are the same kinds every listener takes, so talk is
-reachable over AX.25 and NET/ROM alike: `ax25 ttycall` and the NET/ROM
-listener are in one list.  `slots` is how many conversations it will
-hold, and past that a caller is refused rather than queued.  `busy` and
-`away` are `SysopBusy` split in two.
+The addresses are the same kinds as for every listener, so one list
+covers what JNOS sets with `ax25 ttycall` and with its NET/ROM listener.
+`slots` is the number of conversations it will hold at once.  `busy` and
+`away` are the two texts that take the place of `SysopBusy`.
 
 ## The conference next door
 
 Talk is two people; a conference is many.  JNOS provides the conference
 with `convers.c` at `Ccall`, dispatched exactly as `Ttycall` is.  That
 is the conference packet operators expect: channels joined by name or
-number, slash commands, and an inter-host protocol that makes a
-conference a *network* rather than one node's room
-([convers](../../ubbnode/design/convers.md)).  The station's other
-answer is `services.chat`, a BPQ-style room with bespoke links between
-nodes. It follows LinBPQ's CHATLINK, which is BPQ's alternative to
-CONVERS.
+number, slash commands, and an inter-host protocol that joins the
+conferences of many nodes into a *network*
+([convers](../../ubbnode/design/convers.md)).  The station also has
+`services.chat`, a BPQ-style room with links of its own kind between
+nodes.  It follows LinBPQ's CHATLINK, which is BPQ's alternative to
+CONVERS.  The two are separate networks that do the same job, and a
+station can run both and reach operators on either.
 
-CONVERS does not displace the chat that is here.  CHATLINK reaches BPQ
-neighbors and works, and the two are separate conference networks that
-happen to do the same job.  A station can run both and reach operators
-on either.
-
-It matters here only for the address.  Both conferences are reached by
-command from the node prompt, and `ChatConfig` already allows an empty
-address list for exactly that.  A conference therefore does not need an
-SSID of its own, and `-4` can go to the service the convention names.
+The conferences matter to talk only because of the address.  Both are
+reached by command from the node prompt, and `ChatConfig` allows an
+empty address list for that reason.  A conference therefore does not
+need an SSID of its own, and `-4` can go to talk, as the convention has
+it.
 
 ## What this is not
 
@@ -323,46 +311,25 @@ SSID of its own, and `-4` can go to the service the convention names.
   panes belong to the terminal the operator types at.
 * Not a terminal multiplexer: one conversation per circuit, with as
   many circuits as the station's limits allow.
-* Not a replacement for mail.  A caller who finds nobody home is
-  told to leave mail, which the BBS already takes.
-
-## What was ruled
-
-Owner, 2026-09-19:
-
-1. **Who may answer.**  The operators are configured with the
-   service.  Not the sysop role, and not everyone the identity
-   database knows: the block names them.
-2. **What a missed call leaves.**  Mail.  The BBS already takes it,
-   and the operator already reads it.
-3. **Interruptibility.**  No.  A session in the middle of something
-   is not asked; the caller is told the operator is busy.  So the
-   answer a session gives about itself is one a caller sees, which
-   makes the refusal text part of the service rather than a log line.
-4. **Naming.**  `ttylink`.
-5. **Where chat goes.**  It does not much matter, since only the
-   playground put chat on `-4`; `-6` or another SSID that is not the
-   ttylink one.
-
-Owner, 2026-09-19, on the reference: JNOS, not LinBPQ.
+* Not a replacement for mail.  A caller who finds nobody home is told to
+  leave mail, which the BBS accepts and the operator reads.
 
 ## What LinBPQ does
 
-LinBPQ places the call and does not answer it, and it uses NOS's number
-for it.  Its NET/ROM service table reserves 87 as `NTTY`, "Netrom TTY -
-Keyboard to keyboard chat", 87 being `IPPORT_TTYLINK`, so an operator
-types `C NTTY <node>`.  Nothing in the source answers service 87, which
-sits among the other reserved-for entries.
+The reference for this service is JNOS and not LinBPQ.  LinBPQ places
+such a call but does not answer one.  It uses NOS's number for it.  Its
+NET/ROM service table reserves 87 as `NTTY`, "Netrom TTY - Keyboard to
+keyboard chat", 87 being `IPPORT_TTYLINK`, so an operator types
+`C NTTY <node>`.  Nothing in the source answers service 87, which is
+listed with the other reserved entries.
 
-A connect naming a service is not a NET/ROM connect request.  LinBPQ
-sends `L4CREQX`, opcode 8, "Paula's extension", with the service number
-in the sequence bytes a plain request leaves zero.  Our `Opcode` knows
-0x00 through 0x06, so if a LinBPQ operator types `C NTTY` at this
-station, the stack refuses the request before any service is reached,
-whatever answers at `-4`.
+A connect that names a service is not a standard NET/ROM connect
+request.  LinBPQ sends `L4CREQX`, opcode 8, "Paula's extension", with
+the service number in the sequence bytes, which are zero in a plain
+request.  Our `Opcode` knows 0x00 through 0x06, so if a LinBPQ operator
+types `C NTTY` at this station, the stack refuses the request before any
+service is reached, whatever answers at `-4`.
 
-This is an interop question about one neighbor's private extension, not
-a question about what ttylink is.  packetd does not speak the extension
-LinBPQ invented.  A caller reaches talk by its SSID and its alias, the
-way JNOS and every other station does, and `NTTY` stays unanswered
-between the two stacks.
+packetd does not implement this extension, which is private to LinBPQ.
+A caller reaches talk by its SSID or its alias, as at a JNOS station,
+and `NTTY` is not answered.
