@@ -223,10 +223,7 @@ fn hdlc(bits: impl Iterator<Item = bool>) -> (u32, u32) {
         match hdlc.push_bit(bit, &mut buf) {
             Ok(Some(_)) => frames += 1,
             Ok(None) => {}
-            Err(_) => {
-                aborts += 1;
-                hdlc = HdlcDecoder::new();
-            }
+            Err(_) => aborts += 1,
         }
     }
     (frames, aborts)
@@ -368,7 +365,6 @@ fn chase(track: Track) -> Result<Value, Box<dyn Error>> {
                 Err(_) => {
                     aborts += 1;
                     soft.clear();
-                    hdlc = HdlcDecoder::new();
                 }
             }
         }
