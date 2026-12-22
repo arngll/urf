@@ -15,6 +15,7 @@ use urf::wire::netrom::{Advertisement, Called, Caller, Dial, Received, Setting};
 use urf::wire::station::Identity;
 use urf::wire::{self, Conflict, Settings};
 
+use crate::associations::Association;
 use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::ax25::Device;
@@ -147,7 +148,7 @@ impl socket::Seqpacket for Seqpacket {
     fn decide(
         &mut self,
         call: Call,
-        association: Option<station::Id>,
+        association: Association,
         privilege: Privilege,
         interfaces: &Interfaces,
     ) -> Decision<Self> {
@@ -307,7 +308,7 @@ impl Seqpacket {
     fn bind(
         &mut self,
         octets: &[u8],
-        association: Option<station::Id>,
+        association: Association,
         privilege: Privilege,
         interfaces: &Interfaces,
     ) -> Result<Decision<Self>, Errno> {
@@ -331,7 +332,7 @@ impl Seqpacket {
         &mut self,
         octets: &[u8],
         mode: Mode,
-        association: Option<station::Id>,
+        association: Association,
         interfaces: &Interfaces,
     ) -> Result<Decision<Self>, Errno> {
         if let Restart::Answered(decision) = self.restart() {
@@ -484,7 +485,7 @@ impl Options {
 
 fn bound_to(
     octets: &[u8],
-    association: Option<station::Id>,
+    association: Association,
     privilege: Privilege,
     interfaces: &Interfaces,
 ) -> Result<Bound, Errno> {
@@ -494,7 +495,7 @@ fn bound_to(
     let user = match (sockaddr.digipeater(), privilege) {
         (Some(user), Privilege::Privileged) => user,
         (Some(_), Privilege::Unprivileged) => return Err(Errno::PERM),
-        (None, _) => association.unwrap_or(address),
+        (None, _) => association.address_for(address, Errno::PERM)?,
     };
     Ok(Bound::new(address, user, State::Unconnected))
 }
@@ -511,12 +512,9 @@ fn circuit_state(state: &State) -> CircuitState {
     }
 }
 
-fn bind_first_interface(
-    association: Option<station::Id>,
-    interfaces: &Interfaces,
-) -> Result<Bound, Errno> {
+fn bind_first_interface(association: Association, interfaces: &Interfaces) -> Result<Bound, Errno> {
     let interface = interfaces.iter().find_map(Name::of).ok_or(Errno::NETUNREACH)?;
-    let user = association.unwrap_or(interface.address);
+    let user = association.address_for(interface.address, Errno::PERM)?;
     Ok(Bound::new(interface.address, user, State::Unconnected))
 }
 

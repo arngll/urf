@@ -12,6 +12,7 @@ use urf::wire::ax25::{Behalf, Caller, ClientPid, Dial, Path, Received, Setting};
 use urf::wire::calls::{Ax25, Bind, CircuitStatus, Never};
 use urf::wire::{self, Conflict, Settings};
 
+use crate::associations::Association;
 use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::ax25::{
@@ -218,7 +219,7 @@ impl socket::Seqpacket for Seqpacket {
     fn decide(
         &mut self,
         call: Call,
-        association: Option<station::Id>,
+        association: Association,
         privilege: Privilege,
         interfaces: &Interfaces,
     ) -> Decision<Self> {
@@ -414,7 +415,7 @@ impl Seqpacket {
     fn bind(
         &mut self,
         octets: &[u8],
-        association: Option<station::Id>,
+        association: Association,
         interfaces: &Interfaces,
     ) -> Result<Decision<Self>, Errno> {
         let hold = self.block.hold(octets, association, interfaces)?;
@@ -508,7 +509,6 @@ impl Seqpacket {
         match Ioctl::read(request, argument)? {
             Ioctl::Info(form) => Ok(self.info(form)),
             Ioctl::Uid(id) => Ok(Decision::Ask(Ask::Uid(id))),
-            Ioctl::ChangeAssociations => Err(Errno::PERM),
             Ioctl::Admin(name) => {
                 administered(name, argument, privilege, interfaces).map(Decision::from)
             }
@@ -652,16 +652,17 @@ impl<S> ControlBlock<S> {
     fn hold(
         &self,
         octets: &[u8],
-        association: Option<station::Id>,
+        association: Association,
         interfaces: &Interfaces,
     ) -> Result<Hold, Errno> {
         let given = Sockaddr::read(octets)?;
+        let address = association.address_for(given.address(), Errno::ACCESS)?;
         let Binding::Unbound = self.binding else { return Err(Errno::INVAL) };
         let on = match &self.ports {
             Ports::One(port) => Ports::One(port.clone()),
             Ports::Every => port_for_bind(&given, interfaces)?,
         };
-        Ok(Hold { address: association.unwrap_or(given.address()), on })
+        Ok(Hold { address, on })
     }
 
     fn bound(&mut self, hold: Hold, state: S) {
@@ -950,18 +951,21 @@ fn administered(
             let port = route_port_at(port, interfaces)?;
             Ok(Administered::Route(Change::RemoveAx25 { port, address: destination }))
         }
+        Admin::Associations(change) => Ok(Administered::Associations(change)),
         Admin::Control(control) => {
             port_at(control.port, interfaces).ok_or(Errno::NODEV)?;
             Ok(Administered::Control(control))
         }
-        Admin::RouteOption { port, mode, .. } => {
-            route_port_at(port, interfaces)?;
-            ip_mode_taken(mode)
-        }
+        Admin::RouteOption { port, mode, .. } => ip_mode_set(port, mode, interfaces),
     }
 }
 
-fn ip_mode_taken(mode: IpMode) -> Result<Administered, Errno> {
+fn ip_mode_set(
+    port: station::Id,
+    mode: IpMode,
+    interfaces: &Interfaces,
+) -> Result<Administered, Errno> {
+    route_port_at(port, interfaces)?;
     match mode {
         IpMode::Default => Ok(Administered::Done),
         IpMode::Datagram | IpMode::VirtualCircuit => Err(Errno::OPNOTSUPP),

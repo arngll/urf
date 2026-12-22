@@ -11,6 +11,7 @@ use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 use super::{
     Binding, ControlBlock, Hold, Peer, Port, Ports, Sending, Set, administered, sending_flags,
 };
+use crate::associations::{self, Association};
 use crate::config;
 use crate::interfaces::Interfaces;
 use crate::linux::ax25::{
@@ -42,6 +43,7 @@ pub(crate) enum Decision {
     Send { datagram: Unconnected, written: i64 },
     Uid(station::Id),
     Route(Change),
+    Associations(associations::Change),
     Control(Control),
 }
 
@@ -90,7 +92,7 @@ impl Datagram {
     pub(crate) fn decide(
         &mut self,
         call: Call,
-        association: Option<station::Id>,
+        association: Association,
         privilege: Privilege,
         interfaces: &Interfaces,
     ) -> Decision {
@@ -154,12 +156,7 @@ impl Datagram {
         Some(Delivery { datagram: self.received(packet, first_octet), address })
     }
 
-    fn bind(
-        &self,
-        octets: &[u8],
-        association: Option<station::Id>,
-        interfaces: &Interfaces,
-    ) -> Decision {
+    fn bind(&self, octets: &[u8], association: Association, interfaces: &Interfaces) -> Decision {
         match self.block.hold(octets, association, interfaces) {
             Ok(hold) => Decision::Hold(hold),
             Err(errno) => Decision::Reply(Reply::failed(errno)),
@@ -176,9 +173,9 @@ impl Datagram {
         let answered = match Ioctl::read(request, argument) {
             Ok(Ioctl::Info(form)) => Ok(self.block.info(DataLink::Disconnected, form)),
             Ok(Ioctl::Uid(id)) => return Decision::Uid(id),
-            Ok(Ioctl::ChangeAssociations) => Err(Errno::PERM),
             Ok(Ioctl::Admin(name)) => match administered(name, argument, privilege, interfaces) {
                 Ok(Administered::Route(change)) => return Decision::Route(change),
+                Ok(Administered::Associations(change)) => return Decision::Associations(change),
                 Ok(Administered::Control(control)) => return Decision::Control(control),
                 Ok(Administered::Done) => Ok(Vec::new()),
                 Err(errno) => Err(errno),

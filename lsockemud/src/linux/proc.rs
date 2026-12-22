@@ -12,7 +12,7 @@ use urf::types::{port, station};
 use urf::wire::rose::Route;
 use urf::wire::station::{Neighbor, NeighborStatus};
 
-use crate::config::User;
+use crate::associations::Table;
 use crate::linux::ax25::{Iamdigi, Info};
 use crate::linux::netrom::CircuitState;
 use crate::linux::rose::{self, Sockaddr};
@@ -25,7 +25,6 @@ const NR_DEFAULT_OBS: u32 = 6;
 const NETROM_SOCKETS: &str = "user_addr dest_node src_node  dev    my  your  st  vs  vr  va    t1     t2     t4      idle   n2  wnd Snd-Q Rcv-Q inode\n";
 const AX25_ROUTES: &str = "callsign  dev  mode digipeaters\n";
 const NO_IP_MODE: &str = "    *";
-const DEFAULT_POLICY: u8 = 0;
 const UNREPORTED: u8 = 0;
 const NULL_ADDRESS: &str = "*";
 const NULL_X121: [u8; 5] = [0; 5];
@@ -296,9 +295,9 @@ pub(crate) fn ax25_routes<'a>(
     text
 }
 
-pub(crate) fn ax25_calls(users: &[User]) -> String {
-    let mut text = format!("Policy: {DEFAULT_POLICY}\n");
-    for user in users {
+pub(crate) fn ax25_calls(associations: &Table) -> String {
+    let mut text = format!("Policy: {}\n", associations.policy as u8);
+    for user in &associations.users {
         let uid = user.uid.as_raw().cast_signed();
         let _ = writeln!(text, "{uid:>6} {}", callsign_with_ssid(user.id));
     }

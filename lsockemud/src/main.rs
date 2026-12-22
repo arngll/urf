@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+mod associations;
 mod circuit;
 mod clock;
 mod config;
@@ -102,11 +103,10 @@ async fn run(
     let netrom = names::Handle::start(packetd.clone());
     let rose = names::Handle::start(packetd.clone());
     let (interfaces, current) = watch::channel(interfaces);
-    let users = users.into();
     let neighbors = neighbors.into();
     let host = Host {
         interfaces: current,
-        users,
+        associations: associations::Handle::new(users),
         neighbors,
         ax25,
         netrom,

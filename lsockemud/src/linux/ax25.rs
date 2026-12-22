@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
+use libc::c_long;
 use rustix::io::Errno;
+use rustix::process::Uid;
 use urf::codec::station::{DecodeError, WireId};
 use urf::codec::wire::Input;
 use urf::packet;
@@ -17,7 +19,8 @@ use super::{
     INT, Minutes, OptionLength, SIOCPROTOPRIVATE, Seconds, ax25_address, errno_of, errno_of_local,
     option_int, u32_at,
 };
-use crate::config;
+use crate::associations::{Change, Policy};
+use crate::config::{self, User};
 
 pub(crate) const SOL_AX25: i32 = 257;
 
@@ -63,6 +66,7 @@ const INFO_DEPRECATED_WORDS: usize = 13;
 const UNREPORTED: u32 = 0;
 
 pub(crate) const MAX_DIGIS: usize = 8;
+const NO_UID: u32 = u32::MAX;
 const ROUTE_PORT: usize = 0;
 const ROUTE_DESTINATION: usize = ROUTE_PORT + ADDRESS;
 const ROUTE_COUNT: usize = ROUTE_DESTINATION + ADDRESS;
@@ -354,7 +358,6 @@ pub(crate) enum InfoForm {
 pub(crate) enum Ioctl {
     Info(InfoForm),
     Uid(station::Id),
-    ChangeAssociations,
     Admin(AdminName),
 }
 
@@ -363,6 +366,9 @@ pub(crate) enum AdminName {
     AddRoute,
     DeleteRoute,
     RouteOption,
+    AddUid,
+    DeleteUid,
+    NoUid,
     Control,
 }
 
@@ -371,6 +377,7 @@ pub(crate) enum Admin {
     AddRoute(Route),
     DeleteRoute { port: station::Id, destination: station::Id },
     RouteOption { port: station::Id, destination: station::Id, mode: IpMode },
+    Associations(Change),
     Control(Control),
 }
 
@@ -656,14 +663,15 @@ impl Ioctl {
     pub(crate) fn read(request: u64, argument: &[u8]) -> Result<Self, Errno> {
         match request {
             SIOCAX25GETUID => {
-                let call = argument.get(CALL..SOCKADDR).ok_or(Errno::INVAL)?;
-                let call = call.first_chunk::<ADDRESS>().ok_or(Errno::INVAL)?;
-                address(*call).map(Self::Uid)
+                let sockaddr = associated_sockaddr(argument)?;
+                address_at(sockaddr, CALL).map(Self::Uid)
             }
-            SIOCAX25ADDUID | SIOCAX25DELUID | SIOCAX25NOUID => Ok(Self::ChangeAssociations),
             libc::SIOCADDRT => Ok(Self::Admin(AdminName::AddRoute)),
             libc::SIOCDELRT => Ok(Self::Admin(AdminName::DeleteRoute)),
             SIOCAX25OPTRT => Ok(Self::Admin(AdminName::RouteOption)),
+            SIOCAX25ADDUID => Ok(Self::Admin(AdminName::AddUid)),
+            SIOCAX25DELUID => Ok(Self::Admin(AdminName::DeleteUid)),
+            SIOCAX25NOUID => Ok(Self::Admin(AdminName::NoUid)),
             SIOCAX25CTLCON => Ok(Self::Admin(AdminName::Control)),
             _ => InfoForm::read(request).map(Self::Info),
         }
@@ -676,8 +684,36 @@ impl Admin {
             AdminName::AddRoute => route(argument).map(Self::AddRoute),
             AdminName::DeleteRoute => deleted_route(argument),
             AdminName::RouteOption => route_option(argument),
+            AdminName::AddUid => added_user(argument).map(Change::Add).map(Self::Associations),
+            AdminName::DeleteUid => {
+                let sockaddr = associated_sockaddr(argument)?;
+                Ok(Self::Associations(Change::Remove(address_at(sockaddr, CALL)?)))
+            }
+            AdminName::NoUid => policy(argument).map(Change::Policy).map(Self::Associations),
             AdminName::Control => control(argument).map(Self::Control),
         }
+    }
+}
+
+fn associated_sockaddr(argument: &[u8]) -> Result<&[u8; SOCKADDR], Errno> {
+    argument.first_chunk().ok_or(Errno::INVAL)
+}
+
+fn added_user(argument: &[u8]) -> Result<User, Errno> {
+    let sockaddr = associated_sockaddr(argument)?;
+    let uid = u32_at(sockaddr, NDIGIS);
+    if uid == NO_UID {
+        return Err(Errno::INVAL);
+    }
+    Ok(User { uid: Uid::from_raw(uid), id: address_at(sockaddr, CALL)? })
+}
+
+fn policy(argument: &[u8]) -> Result<Policy, Errno> {
+    let value = argument.try_into().map_err(|_| Errno::INVAL)?;
+    match c_long::from_ne_bytes(value) {
+        0 => Ok(Policy::Allow),
+        1 => Ok(Policy::Block),
+        _ => Err(Errno::INVAL),
     }
 }
 

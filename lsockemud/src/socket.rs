@@ -15,7 +15,8 @@ use urf::wire::ax25::ClientPid;
 use urf::wire::calls::{self, CircuitStatus};
 use urf::wire::station::Identity;
 
-use crate::config::{Neighbor, User, Workaround};
+use crate::associations::{self, Association};
+use crate::config::{Neighbor, Workaround};
 use crate::interfaces::Interfaces;
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
@@ -50,7 +51,7 @@ const AX25_P_TEXT: u8 = 0xf0;
 #[derive(Clone)]
 pub(crate) struct Host {
     pub(crate) interfaces: watch::Receiver<Arc<Interfaces>>,
-    pub(crate) users: Arc<[User]>,
+    pub(crate) associations: associations::Handle,
     pub(crate) neighbors: Arc<[Neighbor]>,
     pub(crate) ax25: names::Handle<calls::Ax25>,
     pub(crate) netrom: names::Handle<calls::Netrom>,
@@ -69,14 +70,6 @@ pub(crate) enum Privilege {
 impl Host {
     pub(crate) fn interfaces(&self) -> Arc<Interfaces> {
         self.interfaces.borrow().clone()
-    }
-
-    pub(crate) fn associated_id(&self, uid: Uid) -> Option<station::Id> {
-        self.users.iter().find(|user| user.uid == uid).map(|user| user.id)
-    }
-
-    pub(crate) fn associated_uid(&self, id: station::Id) -> Option<Uid> {
-        self.users.iter().find(|user| user.id == id).map(|user| user.uid)
     }
 
     pub(crate) fn neighbor_has(&self, address: station::Id, option: Workaround) -> bool {
@@ -112,7 +105,7 @@ pub(crate) trait Seqpacket: Sized {
     fn decide(
         &mut self,
         call: Call,
-        association: Option<station::Id>,
+        association: Association,
         privilege: Privilege,
         interfaces: &Interfaces,
     ) -> Decision<Self>;
@@ -216,12 +209,14 @@ pub(crate) enum Ask<S: Seqpacket> {
     Identity(S::Identity),
     Uid(station::Id),
     Route(Change),
+    Associations(associations::Change),
     Control(Control),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Administered {
     Route(Change),
+    Associations(associations::Change),
     Control(Control),
     Done,
 }
@@ -238,6 +233,7 @@ impl<S: Seqpacket> From<Administered> for Decision<S> {
     fn from(administered: Administered) -> Self {
         match administered {
             Administered::Route(change) => Self::Ask(Ask::Route(change)),
+            Administered::Associations(change) => Self::Ask(Ask::Associations(change)),
             Administered::Control(control) => Self::Ask(Ask::Control(control)),
             Administered::Done => Self::Reply(Reply::done(Vec::new())),
         }
@@ -423,6 +419,10 @@ impl SocketLevel {
 
 pub(crate) fn refuse<S: Seqpacket>(errno: Errno) -> Decision<S> {
     Decision::Reply(Reply::failed(errno))
+}
+
+pub(crate) fn changed(changed: Result<(), Errno>) -> Reply {
+    Reply::from_result(changed.map(|()| Vec::new()))
 }
 
 pub(crate) fn uid(associated: Option<Uid>) -> Reply {

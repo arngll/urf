@@ -209,8 +209,8 @@ where
 
     async fn answer(&mut self, asking: Asking) {
         let Asking { call, uid, reply, interrupted } = asking;
-        let association = self.host.associated_id(uid);
         let privilege = Privilege::new(uid);
+        let association = self.host.associations.of(uid, privilege);
         match self.state.decide(call, association, privilege, &self.host.interfaces()) {
             Decision::Reply(replied) => {
                 let _ = reply.send(replied);
@@ -438,8 +438,9 @@ where
         let replied = match ask {
             Ask::Status(asked) => self.status(asked).await,
             Ask::Identity(asked) => self.identity(asked).await,
-            Ask::Uid(id) => socket::uid(self.host.associated_uid(id)),
+            Ask::Uid(id) => socket::uid(self.host.associations.uid(id)),
             Ask::Route(change) => routes::change(&self.host.packetd, change).await,
+            Ask::Associations(change) => socket::changed(self.host.associations.change(change)),
             Ask::Control(control) => return self.table.control(control, reply),
         };
         let _ = reply.send(replied);

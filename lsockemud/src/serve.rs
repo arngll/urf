@@ -46,9 +46,9 @@ pub(crate) fn start(
 ) -> io::Result<Table> {
     let listener = listen(path)?;
     let configured = host.interfaces();
-    let users = host.users.clone();
+    let associations = host.associations.clone();
     let table = Table::start(host);
-    let files = Files::start(configured, users, table.clone(), packetd.clone());
+    let files = Files::start(configured, associations, table.clone(), packetd.clone());
     let service = Service { table: table.clone(), files, interfaces, packetd };
     tokio::spawn(service.accept(listener));
     Ok(table)

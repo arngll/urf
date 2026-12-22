@@ -14,7 +14,7 @@ use urf::types::port;
 use urf::wire::rose::Route;
 use urf::wire::station::NeighborStatus;
 
-use crate::config::User;
+use crate::associations;
 use crate::interfaces::Interfaces;
 use crate::linux::proc::{self, File, NeighborNumbers, NetromRouting, RoseRouting};
 use crate::linux::{self, errno_of};
@@ -27,7 +27,7 @@ const PROC_NET_DEV: &str = "/proc/net/dev";
 pub(crate) struct Files {
     numbering: mpsc::Sender<NumberingRequest>,
     interfaces: Arc<Interfaces>,
-    users: Arc<[User]>,
+    associations: associations::Handle,
     sockets: Table,
     packetd: watch::Receiver<Option<packet::Handle>>,
 }
@@ -60,13 +60,13 @@ enum NumberingRequest {
 impl Files {
     pub(crate) fn start(
         interfaces: Arc<Interfaces>,
-        users: Arc<[User]>,
+        associations: associations::Handle,
         sockets: Table,
         packetd: watch::Receiver<Option<packet::Handle>>,
     ) -> Self {
         let (numbering, asked) = mpsc::channel(QUEUE);
         tokio::spawn(number_neighbors(interfaces.clone(), asked));
-        Self { numbering, interfaces, users, sockets, packetd }
+        Self { numbering, interfaces, associations, sockets, packetd }
     }
 
     pub(crate) async fn open(&self, path: &[u8]) -> Result<OwnedFd, Errno> {
@@ -85,7 +85,7 @@ impl Files {
         let text = match file {
             proc::Ax25::Sockets => self.sockets.lines(Family::Ax25, Arc::default()).await.concat(),
             proc::Ax25::Routes => self.ax25_routes().await?,
-            proc::Ax25::Calls => proc::ax25_calls(&self.users),
+            proc::Ax25::Calls => proc::ax25_calls(&self.associations.table()),
         };
         Ok(text.into_bytes())
     }

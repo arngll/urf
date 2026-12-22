@@ -13,6 +13,7 @@ use urf::wire::rose::{self as wire, Caller, Cause, Dial, Party, Setting, Station
 use urf::wire::station::Identity;
 use urf::wire::{Conflict, Settings};
 
+use crate::associations::Association;
 use crate::config::{self, Address};
 use crate::interfaces::Interfaces;
 use crate::linux::ax25::Slot;
@@ -159,7 +160,7 @@ impl socket::Seqpacket for Seqpacket {
     fn decide(
         &mut self,
         call: Call,
-        association: Option<station::Id>,
+        association: Association,
         privilege: Privilege,
         interfaces: &Interfaces,
     ) -> Decision<Self> {
@@ -382,7 +383,7 @@ impl Seqpacket {
     fn bind(
         &mut self,
         octets: &[u8],
-        association: Option<station::Id>,
+        association: Association,
         interfaces: &Interfaces,
     ) -> Result<Decision<Self>, Errno> {
         let Binding::Unbound(unbound) = self.binding else { return Err(Errno::INVAL) };
@@ -406,7 +407,7 @@ impl Seqpacket {
         &mut self,
         octets: &[u8],
         mode: Mode,
-        association: Option<station::Id>,
+        association: Association,
         interfaces: &Interfaces,
     ) -> Result<Decision<Self>, Errno> {
         let peer = Sockaddr::read(octets)?;
@@ -424,11 +425,7 @@ impl Seqpacket {
         Ok(decision)
     }
 
-    fn source(
-        &self,
-        association: Option<station::Id>,
-        interfaces: &Interfaces,
-    ) -> Result<Sockaddr, Errno> {
+    fn source(&self, association: Association, interfaces: &Interfaces) -> Result<Sockaddr, Errno> {
         match &self.binding {
             Binding::Bound(bound) => Ok(bound.sockaddr.clone()),
             Binding::Unbound(_) => bind_first_interface(association, interfaces),
@@ -697,19 +694,20 @@ fn listen_at(hold: Hold) -> Decision<Seqpacket> {
 
 fn bound_to(
     octets: &[u8],
-    association: Option<station::Id>,
+    association: Association,
     interfaces: &Interfaces,
 ) -> Result<Sockaddr, Errno> {
     let sockaddr = Sockaddr::read(octets)?;
     interfaces.by_address(Address::Rose(sockaddr.address())).ok_or(Errno::ADDRNOTAVAIL)?;
-    Ok(match association {
-        Some(call) => sockaddr.with_call(call),
-        None => sockaddr,
-    })
+    match association {
+        Association::Address(call) => Ok(sockaddr.with_call(call)),
+        Association::AnyAddress => Ok(sockaddr),
+        Association::Refused => Err(Errno::ACCESS),
+    }
 }
 
 fn bind_first_interface(
-    association: Option<station::Id>,
+    association: Association,
     interfaces: &Interfaces,
 ) -> Result<Sockaddr, Errno> {
     let address = interfaces.iter().find_map(|interface| match &interface.addressing {
@@ -717,7 +715,7 @@ fn bind_first_interface(
         config::Addressing::Ax25 { .. } | config::Addressing::Netrom { .. } => None,
     });
     let address = address.ok_or(Errno::NETUNREACH)?;
-    let ax25 = association.ok_or(Errno::INVAL)?;
+    let Association::Address(ax25) = association else { return Err(Errno::INVAL) };
     Ok(Sockaddr::name(Party { address, ax25: Some(ax25) }))
 }
 

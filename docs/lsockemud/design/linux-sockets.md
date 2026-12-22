@@ -841,8 +841,21 @@ and `rsports` name the same addresses, as they had to name the addresses
 callsign alone is the address with SSID 0.  The kernel replaced the
 address such a user bound with the associated one, and gave the
 associated one to a ROSE socket the user connected without binding.
-lsockemud does the same.  The associations are fixed by the
-configuration, so the ioctls that changed them are refused with `EPERM`.
+lsockemud does the same.
+
+The configuration gives the associations lsockemud starts with, and
+programs change them while it runs.  `SIOCAX25ADDUID` adds one, which is
+how `axspawn` associates the user it logs in with the caller's callsign.
+`SIOCAX25DELUID` removes one, whether a program added it or the
+configuration gave it, and `SIOCAX25NOUID` sets the policy for users
+with no association.  The policy starts as the kernel's default, which
+lets such a user bind any callsign.  Once a program sets it to
+`AX25_NOUID_BLOCK`, a user with neither an association nor the privilege
+described below can bind no address: `bind` fails with `EACCES` on an
+AX.25 or ROSE socket and with `EPERM` on a NET/ROM one, and so does a
+`connect` on a NET/ROM socket that is not bound.  A change lasts until
+lsockemud stops, as the kernel's lasted until the machine did, and
+nothing is written to the configuration.
 
 `neighbor` names a far station by its AX.25 address, which folds to
 uppercase like every other address.  Its `options` block names the
@@ -856,12 +869,15 @@ no options.  lsockemud refuses a configuration that names the same
 neighbor twice, or an option it does not have.
 
 The kernel required a capability for some operations: `CAP_NET_ADMIN` to
-change routes or end another's connection, `CAP_NET_BIND_SERVICE` to
-name a NET/ROM user other than oneself.  lsockemud allows them to the
+change routes or associations or to end another's connection,
+`CAP_NET_BIND_SERVICE` to name a NET/ROM user other than oneself, and
+one or the other to bind without an association when the policy blocks
+it.  lsockemud allows them to the
 superuser and to the user it runs as, and refuses anyone else with
-`EPERM`, as the kernel did.  The kernel checked the capability first, so
-lsockemud refuses a routing request or `SIOCAX25CTLCON` from anyone else
-before it reads what the request carries.
+`EPERM`, or with the policy's own error, as the kernel did.  The kernel
+checked the capability first, so lsockemud refuses a routing request, a
+change to the associations or `SIOCAX25CTLCON` from anyone else before
+it reads what the request carries.
 
 ### Names and dispatch
 
@@ -911,7 +927,9 @@ that address, and lsockemud sorts frames by PID itself.
 | `AX25_IAMDIGI` | Kept on a socket of any type, set and read back at any time; 0 or 1, as the kernel kept it |
 | `SIOCAX25GETINFO`, in the kernel's present form and its older, shorter one | T1, T2, T3, the idle timeout and N2 as the socket's options read. The window and paclen as the options read before a call connects, and once connected those in effect, with what waits unsent, from `CircuitStat`, packet.v1's report on a circuit. The state as the kernel numbered it: 0 not connected, 1 connecting, 3 connected |
 | `SIOCAX25GETUID` | The user id associated with the address the `sockaddr_ax25` names, callsign and SSID, as the call's result, or `ENOENT` when there is none, on a socket of any type and in any state |
-| `SIOCAX25ADDUID`, `SIOCAX25DELUID`, `SIOCAX25NOUID` | Fail with `EPERM`, because the associations and the policy for users without one are set in the configuration |
+| `SIOCAX25ADDUID` | Associates the user id the `sockaddr_ax25` carries, in the place of its digipeater count, with its address. Fails with `EEXIST` when the user has an association already, and with `EINVAL` for user id 0 or -1. All three requests that change the associations fail with `EPERM` for a caller who is neither the superuser nor lsockemud's own user |
+| `SIOCAX25DELUID` | Removes the association of the address, whatever user id the request carries, and the newest one when several users have the address. Fails with `ENOENT` when no user has it |
+| `SIOCAX25NOUID` | Sets the policy for users with no association from the `long` it points to: 0 lets them bind any address, and 1, `AX25_NOUID_BLOCK`, refuses them. Any other value fails with `EINVAL` |
 | `SIOCADDRT`, `SIOCDELRT` | Add, with its digipeaters, or remove a neighbor on the port whose interface has the address the route names; `EINVAL` for an address that is no AX.25 interface's |
 | `SIOCAX25OPTRT` | The default IP mode is accepted and changes nothing; datagram and virtual-circuit modes fail with `EOPNOTSUPP`, and any other command or mode with `EINVAL` |
 | `SIOCAX25CTLCON` | Ends, or changes an option of, the circuit a sequenced-packet socket of lsockemud's holds on the port, from the source to the destination through the digipeaters it names. Fails with `ENODEV` when no AX.25 interface has the port's address, and with `ENOTCONN` when no socket holds such a circuit. `AX25_KILL` ends the socket's circuit at once with the pending error `ENETRESET`, as "A circuit that ends" says, and packetd then disconnects the circuit as it does after the program's close. `AX25_WINDOW`, `AX25_T1`, `AX25_T2`, `AX25_T3`, `AX25_N2`, `AX25_IDLE` and `AX25_PACLEN` set the option as `setsockopt` does, within the same bounds, and fail with `EINVAL` outside them |
@@ -1406,7 +1424,7 @@ sockets did not limit what they sent by it.
 
 lsockemud serves the files of `/proc/net` listed above in the kernel's
 formats.  `ax25`, `nr` and `rose` come from its own sockets and
-circuits, and `ax25_calls` from the configuration's associations.  The
+circuits, and `ax25_calls` from its table of associations.  The
 others come from packetd's tables: `NeighborStat` for `ax25_route`,
 `nr_neigh` and `rose_neigh`, and `RouteStat` for `nr_nodes`,
 `rose_nodes` and `rose_neigh`.  `rose_routes` is its header alone.
@@ -1478,11 +1496,11 @@ file is still served, with the numbers given so far.
 `ax25_route` has a line for each neighbor `NeighborStat` lists, with the
 interface whose port it is heard on, or `???`, and its digipeaters.  The
 column of the kernel's IP mode is `*`, since lsockemud carries no IP.
-`ax25_calls` gives the policy for users without an association as 0, the
-kernel's default, which lets them bind any callsign.  Each association
-follows in the order the configuration gives it, its uid as a signed
-number, so that a uid of 2^31 or more is negative, as it was in the
-kernel's file.
+`ax25_calls` gives the policy for users without an association, 0 or 1,
+and then each association.  Those programs have added come first, the
+newest before the others, as in the kernel's file, and those of the
+configuration follow in its order.  A uid is written as a signed number,
+so that one of 2^31 or more is negative, as it was in the kernel's file.
 
 `nr_nodes` has a line for each node `RouteStat` names, with the first of
 its aliases, or `*` when it has none, and at most three of its routes,
@@ -1531,6 +1549,7 @@ served as its header alone, whether packetd is reachable or not.
 |---|---|
 | `config` | The configuration above, parsed into types that cannot hold an invalid interface or neighbor |
 | `linux` | The kernel's side of the interface without IO: the `sockaddr` forms of each family read from bytes and written as them, the octets of a frame on a packet socket, the option and ioctl structures, the `errno` each failure becomes, the text of each `/proc/net` file |
+| `associations` | The table of associations and the policy for users with none, which `bind`, the ioctls and `ax25_calls` share under one lock |
 | `interfaces` | The interfaces, each with its MTU: by name, by index, by address |
 | `socket` | One socket's state without IO, for each family and type: what each request does to it and what it answers |
 | `names` | The endpoints lsockemud holds, each with the sockets bound to it, and which socket receives a call or a frame |
@@ -1739,9 +1758,9 @@ is the same code for each.
   `EINVAL`, since a call placed for another station carries text; the
   kernel placed it under the socket's protocol.  A datagram or raw
   socket ignores the marks, where the kernel sent its frames with them.
-* The policy for users with no association is the kernel's default, to
-  let them bind any callsign.  `SIOCAX25NOUID` is refused with `EPERM`,
-  which the kernel answered only to a user without `CAP_NET_ADMIN`.
+* `SIOCAX25GETUID`, `SIOCAX25ADDUID` and `SIOCAX25DELUID` fail with
+  `EINVAL` when the address is not a callsign.  The kernel compared and
+  kept whatever octets the address had.
 * A NET/ROM route to a node (`SIOCADDRT` or `SIOCDELRT` with
   `NETROM_NODE`) is refused with `EOPNOTSUPP`, since packetd learns
   nodes from broadcasts and accepts none from a client.  `SIOCNRDECOBS`
@@ -1992,9 +2011,7 @@ is the same code for each.
 * `rose_routes` lists no switched call, since packet.v1 reports none of
   the calls packetd switches between neighbors.
 * `ax25_route` lists every neighbor packetd lists, heard or
-  configured, where the kernel listed the routes `SIOCADDRT` had added;
-  `ax25_calls` lists the associations in the configuration's order,
-  where the kernel listed the one added last first.
+  configured, where the kernel listed the routes `SIOCADDRT` had added.
 * `ax25_calls` has a line for uid 0 when the configuration gives it an
   association, where the kernel refused one with `EINVAL` and never had
   the line.  Each uid is written as the configuration gives it, where the
