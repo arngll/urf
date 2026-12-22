@@ -12,7 +12,8 @@ use urf::types::message;
 pub enum ScriptCommand {
     /// Time band restriction — only connect during this window.
     Times(TimeBand),
-    /// Connect to a callsign. First occurrence = L4 target; subsequent = sent as text.
+    /// Connect to a callsign.  The first Connect in a script names the L4
+    /// target, and each later one is sent as text.
     Connect { call: String },
     /// On error, delay and retry from the beginning.
     ElseDelay { delay: Duration },

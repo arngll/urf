@@ -12,7 +12,7 @@
 /// SMTP session states.
 #[derive(Debug, PartialEq)]
 pub(crate) enum State {
-    /// Waiting for connection (send greeting).
+    /// Connected, but EHLO has not been received.
     Init,
     /// Ready for commands (post-EHLO).
     Ready,

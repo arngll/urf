@@ -478,7 +478,7 @@ fn seq_or_uid_value(sou: SeqOrUid, max: u32) -> u32 {
 
 // ── FETCH helpers ───────────────────────────────────────────────
 
-/// Simplified fetch item categories.
+/// The kinds of FETCH item that the server can answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FetchItem {
     Flags,

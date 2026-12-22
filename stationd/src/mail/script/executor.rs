@@ -2,8 +2,8 @@
 
 //! Connect script executor, a pure state machine.
 //!
-//! It is driven by external events (a line received, a timer expired).
-//! Each one produces the lines to send and what the script waits for
+//! The caller tells it of each event: a line received, or a timer that
+//! expired.  It returns the lines to send and what the script waits for
 //! next.
 
 use std::time::Duration;
@@ -91,8 +91,8 @@ impl Script {
         Self { commands }
     }
 
-    /// Extract the first Connect callsign from the script (the L4 target).
-    /// Returns None if no Connect command exists.
+    /// Return the callsign in the first Connect command, which is the L4
+    /// target of the script, or `None` if the script has no Connect.
     pub fn first_connect_call(&self) -> Option<&str> {
         self.commands.iter().find_map(|cmd| match cmd {
             ScriptCommand::Connect { call } => Some(call.as_str()),
@@ -143,7 +143,7 @@ impl AwaitingLine {
 }
 
 impl Ready {
-    /// Called when a timer expires (from PAUSE or retry delay).
+    /// Called when the timer for a PAUSE expires.
     pub fn elapsed(self) -> (Vec<Vec<u8>>, Running) {
         self.0.advance()
     }
@@ -169,7 +169,7 @@ impl Run {
 
             match cmd {
                 ScriptCommand::Times(_) => {
-                    // Already checked in start(), skip
+                    // start() has already checked these.
                 }
 
                 ScriptCommand::Connect { call } => {
@@ -189,7 +189,7 @@ impl Run {
                 }
 
                 ScriptCommand::ElseDelay { .. } => {
-                    // ELSE DELAY is only triggered on error, skip during normal flow
+                    // ELSE DELAY applies only after an error.
                 }
 
                 ScriptCommand::Pause { delay } => {

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! IMAP session application state — mailbox selection, message tracking.
+//! IMAP session state: which user is logged in, which mailbox is selected,
+//! and the messages in it.
 //!
-//! Pure state tracking with no protocol dependency.  The server module
-//! drives `imap-next` and calls these methods to manage application state.
+//! This module does not depend on the IMAP protocol.  The server module
+//! drives `imap-next` and calls the functions here.
 //!
 //! ## Mailbox model
 //!
@@ -84,7 +85,8 @@ impl std::fmt::Display for Mailbox {
 #[error("no such mailbox")]
 pub(crate) struct NoSuchMailbox;
 
-/// IMAP session — tracks authenticated user, selected mailbox, messages.
+/// An IMAP session: the authenticated user, the selected mailbox, and its
+/// messages.
 pub(crate) struct Session {
     operator: Option<station::Callsign>,
     mailbox: Option<Mailbox>,

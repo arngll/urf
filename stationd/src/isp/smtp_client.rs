@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! Async SMTP client state machine for outbound email relay.
+//! SMTP client state machine for outbound email relay.
 //!
-//! Pure state machine: no I/O. The caller feeds response lines from the server
-//! and executes the returned [`Action`] values (send data, close socket).
+//! It does no I/O.  The caller feeds it response lines from the server and
+//! executes the [`Action`] values it returns: send data, start TLS, or
+//! close the socket.
 
 use jiff::Timestamp;
 use mail_builder::MessageBuilder;
@@ -94,9 +95,8 @@ impl Client {
         &self.state
     }
 
-    /// Process a response line from the server.
-    ///
-    /// Returns actions for the caller to execute (send data or close).
+    /// Process a response line from the server, and return the actions for
+    /// the caller to execute.
     pub(crate) fn process_line(&mut self, line: &str) -> Vec<Action> {
         let State::Waiting(wait) = self.state else {
             return Vec::new();

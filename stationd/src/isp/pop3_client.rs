@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! Async POP3 client state machine for inbound email retrieval.
+//! POP3 client state machine for inbound email retrieval.
 //!
-//! Pure state machine: no I/O. The caller feeds response lines from the server
-//! and executes the returned [`Action`] values (send commands, process
-//! received emails, close socket).
+//! It does no I/O.  The caller feeds it response lines from the server and
+//! executes the [`Action`] values it returns: send a command, start TLS,
+//! process a received email, or close the socket.
 
 use mail_parser::{AddressList, MessageParser};
 

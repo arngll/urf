@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! White Pages (WP) — distributed callsign → home BBS directory.
+//! White Pages (WP): a distributed directory that gives the home BBS of a
+//! callsign.
 //!
 //! Domain logic (dual-copy update, promotion, broadcast generation) is
 //! in [`logic`](urf::store::wp::logic) as free functions.  The SQLite store is

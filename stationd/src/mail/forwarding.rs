@@ -279,8 +279,9 @@ impl Forwarding {
             .collect()
     }
 
-    /// Receive a message from a forward partner. Creates it in the store.
-    /// Returns the new message ID, or a [`Rejection`] (e.g., BID duplicate, rejected by filter).
+    /// Receive a message from a forward partner and create it in the store.
+    /// Returns the new message ID, or a [`Rejection`] if, for example, its
+    /// BID is a duplicate or a filter rejects it.
     pub(crate) fn receive_message(
         &self,
         delivery: Delivery,
@@ -313,7 +314,8 @@ impl Forwarding {
         self.horizon
     }
 
-    /// Run housekeeping: expire old messages, purge killed, clean BIDs.
+    /// Run housekeeping: expire old messages, purge killed ones, expire old
+    /// BIDs, prune the packet logs, and report to the sysop.
     pub(crate) fn run_housekeeping(
         &self,
         store: &message_store::Handle,
