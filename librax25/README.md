@@ -20,9 +20,9 @@ program uses to reach the kernel's AX.25, NET/ROM and ROSE code:
 and others.  [The design](../docs/lsockemud/design/linux-sockets.md)
 lists all of them.  Each function first checks whether the call is
 about one of lsockemud's sockets, or about one of the files under
-`/proc/net` that lsockemud serves in the kernel's place.  If it is, the
-library asks lsockemud to carry out the call.  If it is not, the library
-makes the ordinary system call.
+`/proc/net` and `/proc/sys/net` that lsockemud serves in the kernel's
+place.  If it is, the library asks lsockemud to carry out the call.  If
+it is not, the library makes the ordinary system call.
 
 Each socket that lsockemud provides is a Unix-domain socket, bound to
 a name that records its family and type.  To find out whether a
@@ -84,7 +84,8 @@ at another daemon.
 
 When lsockemud is not running, `socket()` for one of its families fails
 with `EAFNOSUPPORT`, as it did on a kernel built without that family.
-Any other call on one of lsockemud's sockets fails with `ENOTCONN`.
+Any other call that the library forwards to lsockemud fails with
+`ENOTCONN`.
 
 The supported targets are x86-64, AArch64 and RISC-V 64 Linux, with
 glibc or musl.

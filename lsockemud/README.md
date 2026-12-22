@@ -25,13 +25,15 @@ as the C library would.  lsockemud implements every `AF_AX25`,
 
 The socket that a program holds is one end of a socket pair, and
 lsockemud holds the other end.  Once a call is connected, the program
-therefore reads and writes the socket directly, and a service that
-`ax25d` starts on an accepted socket works without the library at all.
+therefore reads and writes the socket directly.  A service that `ax25d`
+starts on an accepted socket, and that only reads and writes it, works
+without the library.
 
 The kernel also had a network interface for each port, such as `ax0`,
 `nr0` and `rose0`.  lsockemud answers for these interfaces in the
-kernel's place, and serves the files under `/proc/net` that programs
-read, so `libax25` finds its ports as it always did.
+kernel's place, and serves the files under `/proc/net` and
+`/proc/sys/net` that programs read, so `libax25` finds its ports as it
+always did.
 
 [The design](../docs/lsockemud/design/linux-sockets.md) describes what
 each call does, which of packetd's facilities it uses, and where
@@ -44,8 +46,8 @@ lsockemud lsockemud.kdl
 ```
 
 `lsockemud --check lsockemud.kdl` reads the configuration, prints
-packetd's address, the service socket, the interfaces and the user
-associations it would serve, and exits.
+packetd's address, the service socket, the interfaces, the user
+associations and the neighbors it would serve, and exits.
 
 The configuration is a KDL document:
 
@@ -121,6 +123,13 @@ instead.
 `user` associates a user id with an address, as `axparms --assoc` did.
 lsockemud applies the association when that user binds a socket, as the
 kernel did.
+
+A `neighbor` block, which the example leaves out, names a far station
+and sets options for it.  The one option so far,
+`drop-first-datagram-octet`, reproduces a defect of the kernel's
+datagram sockets for a program that depends on it.  [The errata
+document](../docs/design/linux-ax25-errata.md) describes the defect
+under A1 and shows the block.
 
 ## Running alongside a ROSE node program
 
