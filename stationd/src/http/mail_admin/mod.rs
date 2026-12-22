@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! Mail/BBS sysop administration web interface.
+//! Web pages with which the sysop administers the BBS.
 //!
-//! Complete BBS admin web UI with session management,
-//! message administration, user management, forwarding config, and housekeeping.
+//! They list the messages and kill or hold them, edit the users and the
+//! welcome text, and set the next message number.  They also show the
+//! forwarding partners, the White Pages and the housekeeping settings.
 
 pub(crate) mod pages;
 pub(crate) mod routes;

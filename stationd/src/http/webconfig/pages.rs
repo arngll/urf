@@ -2,8 +2,8 @@
 
 //! HTML page generators for the web config interface.
 //!
-//! Each function returns a `maud::Html` value rendered via compile-time maud templates.
-//! Escaping is handled automatically by maud.
+//! Each function returns a [`maud::Html`] value.  The pages are maud
+//! templates, which escape what is put into them.
 
 use maud::{Html, html};
 

@@ -2,9 +2,9 @@
 
 //! HTML page generators for the mail admin interface.
 //!
-//! Each function takes a View struct with just the fields needed for display,
-//! and returns a `Html` value rendered by maud's compile-time templates
-//! with automatic escaping.
+//! Each function takes the data that its page shows, and returns an
+//! [`Html`] value.  The pages are maud templates, which escape what is put
+//! into them.
 
 use urf::types::wp;
 
@@ -368,7 +368,7 @@ fn timer(interval: Option<Duration>) -> String {
     }
 }
 
-/// Format a `Timestamp` into a human-readable date string.
+/// Format a time as a date, or as `(never)` if there is none.
 fn date_or_never(at: Option<jiff::Timestamp>) -> String {
     at.map_or_else(|| "(never)".to_owned(), urf::types::time::shown)
 }

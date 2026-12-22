@@ -189,10 +189,11 @@ pub(crate) fn page_list(
     page_with_refresh("Messages", node_id, &body, true)
 }
 
-/// List content partial: type tabs, filter, table, and pager.
+/// The part of the message list page that changes: the type tabs, the
+/// filter, the table and the pager.
 ///
-/// Returned as the full page body on initial load, and as an htmx
-/// partial on subsequent requests (swapped into `#message-list`).
+/// The first load gets it inside the full page.  Later htmx requests get it
+/// alone, and swap it into `#message-list`.
 pub(crate) fn list_content(
     headers: &[&message::Header],
     page_num: u32,

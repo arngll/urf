@@ -454,9 +454,8 @@ async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -
     }
 }
 
-/// Welcome message editor.
-///
-/// Reads/writes `WelcomeMsg.txt` in the mail data directory.
+/// Show the editor for the welcome message, which is `WelcomeMsg.txt` in
+/// the mail data directory.
 async fn handle_welcome(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
     let welcome_path = mail_data_dir(&state).join("WelcomeMsg.txt");
     let welcome = match tokio::fs::read_to_string(&welcome_path).await {

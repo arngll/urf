@@ -251,9 +251,11 @@ async fn handle_streams(State(state): State<HttpState>) -> Html {
     pages::page_streams(call, &sessions, state.clock.now())
 }
 
-/// APRS data text export.
+/// Export the APRS stations that have a position as text.
 ///
-/// Returns one line per station: call lat lon course speed altitude comment.
+/// Each line holds the call, latitude, longitude, course, speed, altitude
+/// and comment of one station, separated by `|`.  The course, speed and
+/// altitude are always 0.
 async fn handle_aprsdata_txt(State(state): State<HttpState>) -> Result<Response, StatusCode> {
     let Some(ref aprs) = state.aprs else {
         return Ok(Response::builder()
@@ -272,7 +274,8 @@ async fn handle_aprsdata_txt(State(state): State<HttpState>) -> Result<Response,
         .unwrap())
 }
 
-/// AIS data text export.
+/// Export the APRS stations that have a position in the format for AIS
+/// data.
 async fn handle_aisdata_txt(State(state): State<HttpState>) -> Result<Response, StatusCode> {
     let Some(ref aprs) = state.aprs else {
         return Ok(Response::builder()
@@ -283,7 +286,7 @@ async fn handle_aisdata_txt(State(state): State<HttpState>) -> Result<Response, 
     let stations = aprs.stations().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let mut out = String::new();
     for (st, pos) in stations.iter().filter_map(|st| st.pos.map(|pos| (st, pos))) {
-        // AIS format: MMSI|name|lat|lon|course|speed|type|comment
+        // The fields are MMSI|name|lat|lon|course|speed|type|comment.
         let _ = writeln!(
             out,
             "{}|{}|{:.6}|{:.6}|0|0|AIS|{}",

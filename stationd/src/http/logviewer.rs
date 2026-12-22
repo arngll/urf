@@ -35,10 +35,9 @@ const LOG_EXTENSIONS: &[&str] = &["log", "txt", "adif", "adi"];
 pub(crate) async fn discover_log_files(data_dir: &Path) -> Vec<LogFileInfo> {
     let mut files = Vec::new();
 
-    // Check the data directory itself
     scan_dir_for_logs(data_dir, data_dir, &mut files).await;
 
-    // Check common subdirectories
+    // Also look in the common subdirectories.
     for subdir in &["logs", "Logs", "log", "Log"] {
         let sub_path = data_dir.join(subdir);
         if tokio::fs::metadata(&sub_path).await.is_ok_and(|m| m.is_dir()) {
@@ -99,8 +98,8 @@ pub(crate) fn format_size(bytes: u64) -> String {
     }
 }
 
-/// Sanitize a log file name to prevent path traversal.
-/// Returns the safe filename if valid, or None if it contains traversal.
+/// Check a log file name taken from a URL.  Returns `None` if the name is
+/// empty, is an absolute path, or contains `..` or a NUL.
 pub(crate) fn sanitize_log_name(name: &str) -> Option<String> {
     if name.is_empty() {
         return None;

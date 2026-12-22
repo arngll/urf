@@ -2,8 +2,8 @@
 
 //! Shared base CSS for the web UI.
 //!
-//! Provides the common stylesheet rules used by all HTML page modules.
-//! Each module concatenates its own `EXTRA_CSS` for module-specific rules.
+//! These are the rules that all page modules share.  A module that needs
+//! more passes its own `EXTRA_CSS` to the layout.
 
 /// Base CSS rules shared across all page modules.
 pub(crate) const BASE_CSS: &str = r"

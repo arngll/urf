@@ -6,7 +6,7 @@
 //!
 //! The sysop's browser opens a WebSocket connection, and
 //! [`ws_bridge`](super::ws_io::ws_bridge) carries it to a session.  The
-//! session runs as one over telnet does, with the same node commands and
+//! session works as it does over telnet, with the same node commands and
 //! the same modes (BBS, Chat, Gateway).
 
 use std::net::SocketAddr;
@@ -41,7 +41,7 @@ async fn handle_terminal_page(
     client_html(&state.station.my_id)
 }
 
-/// GET /terminal/ws — WebSocket upgrade → session loop.
+/// GET /terminal/ws — upgrade to a WebSocket and run a session on it.
 async fn handle_terminal_ws(
     auth: SysopAuth,
     ws: WebSocketUpgrade,

@@ -543,7 +543,8 @@ fn addressed(to: &str, bbs: &Bbs) -> Result<message::Destination, String> {
 
 fn guessed_kind(dst: &message::Destination) -> message::Type {
     match dst {
-        // Heuristic fallback: short all-alpha → bulletin
+        // If the form did not say, guess that a short name with only
+        // letters is a bulletin category.
         message::Destination::Station { to, .. }
             if to.len() <= 6
                 && to.chars().all(|c| c.is_ascii_uppercase())
@@ -576,7 +577,7 @@ async fn handle_compose_submit(
     let body = fields.body;
     let bid = message::Bid::new(&fields.bid);
 
-    // Use the msg_type from the form, falling back to heuristic
+    // Use the type from the form, or guess it from the recipient.
     let msg_type = fields.msg_type.unwrap_or_else(|| guessed_kind(&dst));
 
     let call = &state.node_id;

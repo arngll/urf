@@ -25,10 +25,6 @@ use urf::wire::monitor::Direction;
 
 use super::layout;
 
-// ---------------------------------------------------------------------------
-// Station pages (accept typed display data)
-// ---------------------------------------------------------------------------
-
 pub(crate) fn page_index(
     id: &urf::types::station::Id,
     alias: Option<&urf::types::netrom::Alias>,
@@ -151,10 +147,6 @@ pub(crate) fn page_streams(call: &station::Id, sessions: &[Session], now: Timest
     };
     layout::page("Streams", call, &body)
 }
-
-// ---------------------------------------------------------------------------
-// Pages accepting typed data from route handlers
-// ---------------------------------------------------------------------------
 
 pub(crate) fn page_mail(node_id: &station::Id, messages: &[&message::Header]) -> Html {
     let body = html! {

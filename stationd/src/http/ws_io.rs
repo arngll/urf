@@ -4,9 +4,9 @@
 //!
 //! Design: [http-terminal](/docs/ubbnode/design/http-terminal.md)
 //!
-//! [`ws_bridge`] reads WebSocket messages and feeds user input into
-//! the session's circuit, converting browser `\n` to `\r` for the
-//! line discipline.
+//! [`ws_bridge`] passes data between a WebSocket and the session's circuit
+//! in both directions.  In what the browser sends as text it converts `\n`
+//! to `\r` for the line discipline.
 
 use axum::extract::ws::{Message, WebSocket};
 use bytes::Bytes;
