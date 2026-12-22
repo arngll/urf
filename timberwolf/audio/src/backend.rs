@@ -72,10 +72,6 @@ pub enum BackendError {
     Other(String),
 }
 
-// ---------------------------------------------------------------------------
-// Loopback backend for testing
-// ---------------------------------------------------------------------------
-
 /// A backend that needs no sound card, for tests.
 ///
 /// Its streams are not connected to each other: an input reads silence and

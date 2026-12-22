@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! A loom model of the output callback running while the writer asks how
-//! much of its transmission is left to play.  Loom checks every
+//! A loom model of the output callback running while the writer computes
+//! how much of its transmission is left to play.  Loom checks every
 //! interleaving of the two.
 
 use std::sync::Arc;
@@ -12,9 +12,9 @@ use loom::sync::atomic::AtomicUsize;
 
 use super::*;
 
-/// Models the ring buffer by the one thing both threads read from it, its
-/// count of queued samples. ringbuf publishes that count with release
-/// ordering and reads it with acquire ordering.
+/// A model of the ring buffer that has only its count of queued samples,
+/// which is all that both threads read. ringbuf publishes that count with
+/// release ordering and reads it with acquire ordering.
 #[derive(Clone)]
 struct Ring(Arc<AtomicUsize>);
 
@@ -39,9 +39,9 @@ const RATE: f64 = 48000.0;
 /// audio.
 const LAST: usize = 480;
 
-/// The writer asks how long is left to play while the callback takes the
-/// last samples from the queue.  In every interleaving, the answer is at
-/// least the 10 ms that the device still has to play.
+/// The writer computes how long is left to play while the callback takes
+/// the last samples from the queue.  In every interleaving, the result is
+/// at least the 10 ms that the device still has to play.
 #[test]
 fn the_writer_never_counts_less_than_the_device_has_to_play() {
     loom::model(|| {
