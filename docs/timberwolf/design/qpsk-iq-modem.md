@@ -301,6 +301,12 @@ a clean burst on carrier from carrier phase 45° never locked within the
 and 40 Hz off from nearly all.  Gardner's detector, and timing taken
 ahead of the Costas loop, fell into the same lock.
 
+A wider Costas loop was tried before the measurement, and so was a
+two-speed one, wide until it locked and narrow after.  Each pulled in
+the 25 Hz offset, which the loop at its own width took up to 150
+symbols over, but each let noise in: at 0.05 and 0.06 the channel check
+lost 168 and 202 cases.
+
 So `psk::preamble` measures the burst over its preamble with no loop,
 and the demodulator sets the loops to the measurement:
 
