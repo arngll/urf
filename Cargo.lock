@@ -6342,6 +6342,7 @@ dependencies = [
 name = "testutil"
 version = "0.1.0"
 dependencies = [
+ "crc",
  "criterion",
  "hex",
  "hound",

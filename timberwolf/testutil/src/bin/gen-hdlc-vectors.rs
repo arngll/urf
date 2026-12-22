@@ -15,18 +15,38 @@ struct TestVector {
     hdlc_bytes: Vec<u8>,
 }
 
+const FCS: crc::Crc<u16> = crc::Crc::<u16>::new(&crc::CRC_16_IBM_SDLC);
+
+const FLAG: [bool; 8] = [false, true, true, true, true, true, true, false];
+
 fn hdlc_encode(frame: &[u8]) -> Vec<u8> {
-    todo!()
+    let fcs = FCS.checksum(frame).to_le_bytes();
+    let mut sent = FLAG.to_vec();
+    let mut ones = 0;
+    for octet in frame.iter().chain(&fcs) {
+        for position in 0..8 {
+            let bit = octet >> position & 1 == 1;
+            sent.push(bit);
+            ones = if bit { ones + 1 } else { 0 };
+            if ones == 5 {
+                sent.push(false);
+                ones = 0;
+            }
+        }
+    }
+    sent.extend(FLAG);
+    sent.chunks(8).map(pack_first_bit_highest).collect()
 }
 
-/// AX.25 control field of a UI frame with the poll/final bit clear.
-const UI: u8 = 0x03;
-/// AX.25 PID for no layer 3 protocol.
-const NO_LAYER3: u8 = 0xF0;
+fn pack_first_bit_highest(bits: &[bool]) -> u8 {
+    bits.iter().enumerate().fold(0, |octet, (index, &bit)| octet | u8::from(bit) << (7 - index))
+}
 
 /// Encodes an AX.25 UI command frame with no layer 3 protocol.
 fn ax25_ui_command(src: &str, src_ssid: u8, dst: &str, dst_ssid: u8, payload: &[u8]) -> Vec<u8> {
-    todo!()
+    let src = format!("{}-{src_ssid}", src.trim_end());
+    let dst = format!("{}-{dst_ssid}", dst.trim_end());
+    testutil::ax25::ui(&src, &dst, payload)
 }
 
 fn make_vector(
