@@ -1328,6 +1328,19 @@ and those the provider has learned of.  It gives what the provider has
 observed of each: the mode it was heard in, the traffic it has carried,
 and recent link conditions.  (NB1 to NB3)
 
+For a neighbor that a ROSE route names, or that has a link carrying
+ROSE, `NeighborStat` also gives the state of the X.25 packet layer
+between the two.  It says whether the restart that must precede any call
+has completed since the link came up, and whether the provider is the
+DTE or the DCE, which decides the end of the range from which each side
+takes the channels of its calls.  While a restart the provider sent is
+unanswered, it gives the time left until the restart is sent again.
+While the neighbor is out of order, so that calls are routed past it, it
+gives the time left until the neighbor is tried again.  It also counts
+the calls that hold a channel to the neighbor: those to and from the
+station, those switched through it, each counted once for each of its
+two channels, and those still being cleared.
+
 When a call or an unconnected packet names no link mode, frames whose
 next hop is a configured neighbor use that neighbor's mode, and other
 frames use the port's default.  A request may always name a mode

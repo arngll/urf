@@ -1535,8 +1535,14 @@ as the kernel ordered them so that the first match was the best.
 `rose_neigh` has a line for each neighbor a ROSE route names, in the
 order the routes first name it.  The line gives its number; its
 callsign; the AX.25 interface whose port the route names, or `???`; the
-count of the nodes in `rose_nodes` that list it; and its digipeaters,
-from `NeighborStat`.  The count is 0 when each of its routes goes to a
+count of the nodes in `rose_nodes` that list it; and, from
+`NeighborStat`, the calls that hold a channel to it, whether packetd is
+the `DTE` or the `DCE`, whether the restart has completed, the whole
+seconds left before the restart is sent again (`t0`) and before the
+neighbor is no longer out of order (`tf`), each 0 while that timer is
+not running, and its digipeaters.  A neighbor for which packetd reports
+no ROSE state is a `DTE` that has not restarted, with no calls.  The
+count of nodes is 0 when each of its routes goes to a
 node that already lists three other neighbors.  The kernel numbered ROSE
 neighbors separately from NET/ROM ones, and so does lsockemud: from 1,
 by port and address, in the order packetd's ROSE routes name them when
@@ -1997,15 +2003,11 @@ is the same code for each.
   most recently comes first, and a socket whose call failed, or whose
   circuit has ended, names no far end, where the kernel kept the address
   it had called or was connected to.
-* `rose_neigh` reports every neighbor as a DTE that has not restarted,
-  and 0 for its use count and for the time left on its restart and
-  failure timers, none of which packet.v1 reports; the kernel changed
-  the mode and the restarted flag as the link's restart went.  A
-  neighbor's digipeaters are those `NeighborStat` gives it, where the
-  kernel kept those of the route that first named it.  Neighbors are
-  listed in the order packetd's routes first name them, and nodes of
-  the same mask in the order packetd gives their routes, where the
-  kernel put the one added most recently first.
+* A neighbor's digipeaters in `rose_neigh` are those `NeighborStat`
+  gives it, where the kernel kept those of the route that first named
+  it.  Neighbors are listed in the order packetd's routes first name
+  them, and nodes of the same mask in the order packetd gives their
+  routes, where the kernel put the one added most recently first.
 * `rose_nodes` and `rose_neigh` have no loopback node and no `RSLOOP-0`
   neighbor.  The kernel made a node of each ROSE interface's address
   through a neighbor of its own, numbered first, for the calls it

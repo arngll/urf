@@ -9,10 +9,11 @@ use tonic::Status;
 use urf::types::station;
 use urf::wire::ax25::Path;
 use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove, NeighborStatus};
-use urf::wire::{Malformed, status as refusal};
+use urf::wire::{Malformed, rose, status as refusal};
 
 use super::{Service, no_such_port, stopping};
 use crate::heard::Observed;
+use crate::rose::{NeighborStates, NoRose};
 use crate::{identity, port, router};
 
 fn neighbor(
@@ -41,6 +42,7 @@ fn status(
     configured: Option<&identity::Neighbor>,
     observed: &Observed,
     quality: Option<u8>,
+    rose: Option<rose::NeighborState>,
 ) -> NeighborStatus {
     NeighborStatus {
         neighbor: neighbor(port, at, configured),
@@ -53,6 +55,7 @@ fn status(
         bytes_received: observed.received.bytes,
         conditions: observed.conditions,
         quality,
+        rose,
     }
 }
 
@@ -88,8 +91,16 @@ impl Service {
         Ok(known.iter().map(|known| (at(known), known.quality.get())).collect())
     }
 
+    async fn rose_states(&self) -> Result<NeighborStates, Status> {
+        let Some(rose) = self.0.stack.rose() else {
+            return Ok(BTreeMap::new());
+        };
+        rose.neighbors().await.map_err(|NoRose| stopping())
+    }
+
     pub(super) async fn neighbors(&self) -> Result<Vec<NeighborStatus>, Status> {
         let qualities = self.qualities().await?;
+        let rose_states = self.rose_states().await?;
         let routes = self.0.stack.routes();
         let now = Instant::now();
         let on_port = |port: &port::Description| {
@@ -100,7 +111,9 @@ impl Service {
             }
             let status = |(id, observed)| {
                 let at = Via { id, port: port.id };
-                status(&port.name, at, routes.neighbor(at), &observed, qualities.get(&at).copied())
+                let quality = qualities.get(&at).copied();
+                let rose = rose_states.get(&at).map(|state| state.at(now));
+                status(&port.name, at, routes.neighbor(at), &observed, quality, rose)
             };
             Some(known.into_iter().map(status).collect::<Vec<_>>())
         };

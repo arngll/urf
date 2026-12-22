@@ -360,6 +360,7 @@ pub struct NeighborStatus {
     pub bytes_received: u64,
     pub conditions: Option<Conditions>,
     pub quality: Option<u8>,
+    pub rose: Option<rose::NeighborState>,
 }
 
 impl TryFrom<v1::NeighborStatus> for NeighborStatus {
@@ -381,6 +382,7 @@ impl TryFrom<v1::NeighborStatus> for NeighborStatus {
             bytes_received: status.bytes_received,
             conditions: optional(status.conditions, "conditions")?,
             quality: status.quality.map(|n| octet("quality", n)).transpose()?,
+            rose: optional(status.rose, "rose")?,
         })
     }
 }
@@ -398,6 +400,7 @@ impl From<NeighborStatus> for v1::NeighborStatus {
             bytes_received: status.bytes_received,
             conditions: status.conditions.map(Into::into),
             quality: status.quality.map(u32::from),
+            rose: status.rose.map(Into::into),
         }
     }
 }

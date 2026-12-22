@@ -33,6 +33,20 @@ message Route {
   string port = 4;
 }
 
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_DTE = 1;
+  ROLE_DCE = 2;
+}
+
+message NeighborState {
+  bool restarted = 1;
+  Role role = 2;
+  optional google.protobuf.Duration restart_again_in = 3;
+  optional google.protobuf.Duration out_of_order_for = 4;
+  uint32 calls = 5;
+}
+
 enum Workaround {
   WORKAROUND_UNSPECIFIED = 0;
   WORKAROUND_LONG_DATA_PACKETS = 1;

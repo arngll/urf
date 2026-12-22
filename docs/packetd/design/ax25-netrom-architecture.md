@@ -5966,7 +5966,14 @@ signal-to-noise ratio are the means over the frames received with a
 reception report, and the retries are the information frames sent again
 to that station.  A station from which no such frame came in that time has no
 conditions, which is always so on a port whose modem reports none.
-The quality is the one NET/ROM gives the neighbor.
+The quality is the one NET/ROM gives the neighbor.  The ROSE thread is
+asked for the state of its neighbors (`rose::Handle::neighbors`), which
+are those its routes name and those it has a link with.  It answers with
+the instants at which the restart timer (T0) runs out and the neighbor
+stops being out of order, and `NeighborStat` turns each into the time
+left as it replies.  Every call that holds a channel to the neighbor is
+counted, whether it is a session's, one side of a switched call, or one
+whose session or other side is gone while its clear is unconfirmed.
 
 #### The circuit specification
 

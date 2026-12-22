@@ -43,6 +43,10 @@ impl<T: Copy + Ord> Timers<T> {
         self.of.insert(timer, (at, self.seq));
     }
 
+    pub(crate) fn deadline(&self, timer: T) -> Option<Instant> {
+        self.of.get(&timer).map(|(at, _)| *at)
+    }
+
     /// Stop `timer`, if it runs.
     pub(crate) fn cancel(&mut self, timer: T) {
         if let Some(key) = self.of.remove(&timer) {

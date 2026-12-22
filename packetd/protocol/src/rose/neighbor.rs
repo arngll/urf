@@ -99,6 +99,10 @@ impl Neighbor {
         self.restarted
     }
 
+    pub fn is_dce(&self) -> bool {
+        self.dce
+    }
+
     /// How many packets wait for the link to be restarted.
     pub fn waiting(&self) -> usize {
         self.waiting.len()

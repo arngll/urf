@@ -44,6 +44,7 @@ use protocol::rose::far_end;
 use protocol::rose::neighbor::{MaxCalls, Neighbor};
 use protocol::rose::route::Routes;
 use protocol::rose::state::{self, Call, Closed, Indication, Unreadable};
+use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
 use urf::codec::rose::facility::{Facilities, Failed, Party};
 use urf::codec::rose::packet::{
@@ -52,7 +53,7 @@ use urf::codec::rose::packet::{
 use urf::types::rose::Address;
 use urf::types::station;
 use urf::wire::rose::{
-    Dial, FarEnds, InterruptRefused, OptionName, Setting, Station, UserData, Workaround,
+    Dial, FarEnds, InterruptRefused, OptionName, Role, Setting, Station, UserData, Workaround,
 };
 use urf::wire::{Settings, ax25};
 
@@ -122,7 +123,32 @@ pub(crate) enum Command {
     Connect { from: Station, dial: Box<Dial>, session: Attachment },
     Routes(Routes<Via<port::Num>>),
     FarEnds(far_end::Table),
+    Neighbors(oneshot::Sender<NeighborStates>),
     Shutdown,
+}
+
+pub(crate) type NeighborStates = BTreeMap<Via<port::Num>, NeighborState>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NeighborState {
+    pub(crate) restarted: bool,
+    pub(crate) role: Role,
+    pub(crate) restart_again_at: Option<Instant>,
+    pub(crate) out_of_order_until: Option<Instant>,
+    pub(crate) calls: usize,
+}
+
+impl NeighborState {
+    pub(crate) fn at(&self, now: Instant) -> urf::wire::rose::NeighborState {
+        let left = |until: Instant| until.saturating_duration_since(now);
+        urf::wire::rose::NeighborState {
+            restarted: self.restarted,
+            role: self.role,
+            restart_again_in: self.restart_again_at.map(left),
+            out_of_order_for: self.out_of_order_until.map(left),
+            calls: u32::try_from(self.calls).unwrap_or(u32::MAX),
+        }
+    }
 }
 
 /// The node does no ROSE, or its thread is gone.
@@ -151,6 +177,12 @@ impl Handle {
 
     pub(crate) fn far_ends_are(&self, far_ends: far_end::Table) {
         let _ = self.commands.send(Command::FarEnds(far_ends));
+    }
+
+    pub(crate) async fn neighbors(&self) -> Result<NeighborStates, NoRose> {
+        let (reply, answer) = oneshot::channel();
+        self.commands.send(Command::Neighbors(reply)).map_err(|_| NoRose)?;
+        answer.await.map_err(|_| NoRose)
     }
 }
 
@@ -564,6 +596,7 @@ impl Rose {
             Command::Connect { from, dial, session } => self.connect(from, *dial, session),
             Command::Routes(routes) => self.routes_are(routes),
             Command::FarEnds(far_ends) => self.far_ends = far_ends,
+            Command::Neighbors(reply) => drop(reply.send(self.neighbor_states())),
             Command::Shutdown => unreachable!("handled by the loop"),
         }
     }
@@ -1452,7 +1485,33 @@ impl Rose {
 
     /// Whether `via` is marked out of order still.
     fn is_out_of_order(&self, via: Via<port::Num>) -> bool {
-        self.out_of_order.get(&via).is_some_and(|until| *until > self.now)
+        self.out_of_order_until(via).is_some()
+    }
+
+    fn out_of_order_until(&self, via: Via<port::Num>) -> Option<Instant> {
+        self.out_of_order.get(&via).copied().filter(|until| *until > self.now)
+    }
+
+    fn neighbor_states(&self) -> NeighborStates {
+        let mut neighbors = routed(&self.routes);
+        neighbors.extend(self.links.owns().map(|(via, _)| via));
+        neighbors.into_iter().map(|via| (via, self.neighbor_state(via))).collect()
+    }
+
+    fn neighbor_state(&self, via: Via<port::Num>) -> NeighborState {
+        let neighbor = self.links.own(via);
+        let dce = neighbor.is_some_and(Neighbor::is_dce);
+        NeighborState {
+            restarted: neighbor.is_some_and(Neighbor::is_restarted),
+            role: if dce { Role::Dce } else { Role::Dte },
+            restart_again_at: self.timers.deadline(Timer::T0(via)),
+            out_of_order_until: self.out_of_order_until(via),
+            calls: self.channels_in_use().filter(|key| key.0 == via).count(),
+        }
+    }
+
+    fn channels_in_use(&self) -> impl Iterator<Item = &CallKey> {
+        self.calls.keys().chain(self.transits.keys()).chain(self.held.keys())
     }
 
     /// A free channel on the link to `via` for a new call: not one of

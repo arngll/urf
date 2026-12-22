@@ -324,6 +324,7 @@ message NeighborStatus {
   uint64 bytes_received = 8;
   optional Conditions conditions = 9;
   optional uint32 quality = 10;
+  optional rose.NeighborState rose = 11;
 }
 
 message NeighborStatReply { repeated NeighborStatus neighbors = 1; }

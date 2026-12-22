@@ -8,7 +8,7 @@ use packet_api::v1;
 
 use super::ax25::NeighborLinked;
 use super::{
-    Bounded, LARGEST_PACKET, Malformed, Settings, Via, duration, octet, optional, options,
+    Bounded, LARGEST_PACKET, Malformed, Settings, Via, duration, length, octet, optional, options,
     port_name, reasons, required, required_pair, span,
 };
 use crate::types::rose::{Address, DIGITS, Digit, Prefix};
@@ -353,6 +353,75 @@ impl From<Route> for v1::rose::Route {
             port: route.port.into(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::EnumIter)]
+#[strum(serialize_all = "UPPERCASE")]
+pub enum Role {
+    Dte,
+    Dce,
+}
+
+impl Role {
+    fn parse(field: &str, role: i32) -> Result<Self, Malformed> {
+        match v1::rose::Role::try_from(role) {
+            Ok(v1::rose::Role::Dte) => Ok(Self::Dte),
+            Ok(v1::rose::Role::Dce) => Ok(Self::Dce),
+            Ok(v1::rose::Role::Unspecified) => Err(Malformed::absent(field)),
+            Err(_) => Err(Malformed::new(field, format!("{role} is no role"))),
+        }
+    }
+}
+
+impl From<Role> for i32 {
+    fn from(role: Role) -> Self {
+        match role {
+            Role::Dte => v1::rose::Role::Dte.into(),
+            Role::Dce => v1::rose::Role::Dce.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeighborState {
+    pub restarted: bool,
+    pub role: Role,
+    pub restart_again_in: Option<Duration>,
+    pub out_of_order_for: Option<Duration>,
+    pub calls: u32,
+}
+
+impl TryFrom<v1::rose::NeighborState> for NeighborState {
+    type Error = Malformed;
+
+    fn try_from(state: v1::rose::NeighborState) -> Result<Self, Malformed> {
+        Ok(Self {
+            restarted: state.restarted,
+            role: Role::parse("role", state.role)?,
+            restart_again_in: time_left("restart_again_in", state.restart_again_in)?,
+            out_of_order_for: time_left("out_of_order_for", state.out_of_order_for)?,
+            calls: state.calls,
+        })
+    }
+}
+
+impl From<NeighborState> for v1::rose::NeighborState {
+    fn from(state: NeighborState) -> Self {
+        Self {
+            restarted: state.restarted,
+            role: state.role.into(),
+            restart_again_in: state.restart_again_in.map(span),
+            out_of_order_for: state.out_of_order_for.map(span),
+            calls: state.calls,
+        }
+    }
+}
+
+fn time_left(
+    field: &str,
+    left: Option<prost_types::Duration>,
+) -> Result<Option<Duration>, Malformed> {
+    left.map(|left| length(field, Some(left))).transpose()
 }
 
 #[derive(

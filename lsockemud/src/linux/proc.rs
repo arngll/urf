@@ -3,13 +3,14 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use std::time::Duration;
 
 use strum::{EnumIter, IntoEnumIterator, IntoStaticStr};
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Destination, Obsolescence, Word};
 use urf::types::rose::Address;
 use urf::types::{port, station};
-use urf::wire::rose::Route;
+use urf::wire::rose::{NeighborState, Role, Route};
 use urf::wire::station::{Neighbor, NeighborStatus};
 
 use crate::associations::Table;
@@ -42,8 +43,13 @@ const ROSE_NODES: &str = "address    mask n neigh neigh neigh\n";
 const ROSE_NEIGHBORS: &str = "addr  callsign  dev  count use mode restart  t0  tf digipeaters\n";
 pub(crate) const ROSE_ROUTES: &str =
     "lci  address     callsign   neigh  <-> lci  address     callsign   neigh\n";
-const DTE: &str = "DTE";
-const NOT_RESTARTED: &str = "no";
+const NOT_RESTARTED: NeighborState = NeighborState {
+    restarted: false,
+    role: Role::Dte,
+    restart_again_in: None,
+    out_of_order_for: None,
+    calls: 0,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum File {
@@ -423,10 +429,10 @@ impl RoseRouting {
             listed.push(route);
             let in_nodes = nodes.iter().flat_map(|node| &node.routes);
             let count = in_nodes.filter(|named| same_neighbor(named, route)).count();
-            let neighbor = heard
-                .iter()
-                .map(|status| &status.neighbor)
-                .find(|neighbor| neighbor.port == route.port && neighbor.address == route.neighbor);
+            let neighbor = heard.iter().find(|status| {
+                let neighbor = &status.neighbor;
+                neighbor.port == route.port && neighbor.address == route.neighbor
+            });
             let device = device(&route.port).unwrap_or(NO_DEVICE);
             self.neighbor(&mut text, route, count, device, neighbor);
         }
@@ -450,16 +456,21 @@ impl RoseRouting {
         route: &Route,
         count: usize,
         device: &str,
-        heard: Option<&Neighbor>,
+        heard: Option<&NeighborStatus>,
     ) {
         let number = self.0.number(&route.port, route.neighbor);
+        let NeighborState { restarted, role, restart_again_in, out_of_order_for, calls } =
+            heard.and_then(|status| status.rose).unwrap_or(NOT_RESTARTED);
+        let restarted = if restarted { "yes" } else { "no" };
+        let t0 = seconds_left(restart_again_in);
+        let tf = seconds_left(out_of_order_for);
         let _ = write!(
             text,
-            "{number:05} {:<9} {device:<4}   {count:>3} {UNREPORTED:>3}  {DTE:>3}     \
-             {NOT_RESTARTED:>3} {UNREPORTED:>3} {UNREPORTED:>3}",
+            "{number:05} {:<9} {device:<4}   {count:>3} {calls:>3}  {role:>3}     \
+             {restarted:>3} {t0:>3} {tf:>3}",
             callsign_with_ssid(route.neighbor)
         );
-        for hop in heard.iter().flat_map(|neighbor| neighbor.via.iter()) {
+        for hop in heard.iter().flat_map(|status| status.neighbor.via.iter()) {
             let _ = write!(text, " {}", callsign_with_ssid(*hop));
         }
         text.push('\n');
@@ -502,6 +513,10 @@ fn rose_nodes(routes: &[Route]) -> Vec<RoseNode<'_>> {
 
 fn same_neighbor(one: &Route, other: &Route) -> bool {
     one.port == other.port && one.neighbor == other.neighbor
+}
+
+fn seconds_left(left: Option<Duration>) -> u64 {
+    left.map_or(0, |left| left.as_secs())
 }
 
 fn starred(marked: bool) -> &'static str {
