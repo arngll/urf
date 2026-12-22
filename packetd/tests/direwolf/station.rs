@@ -12,6 +12,7 @@ use urf::wire::calls::Ax25;
 use urf::wire::monitor::Observed;
 
 use crate::agw::Agw;
+use crate::frames::xids;
 use crate::lossy::{self, Lost};
 use crate::support::{
     Axinetd, ChildGuard, LogDir, Packetd, Station, Taken, ax25_dial, ax25_frames, ax25_listen,
@@ -31,6 +32,7 @@ pub struct Pair {
     runtime: Runtime,
     pub agw: Agw,
     frames: Receiver<Observed>,
+    seen: Vec<Observed>,
     dir: LogDir,
     _root: TempDir,
     _packetd: Packetd,
@@ -85,6 +87,7 @@ impl Setup {
             runtime,
             agw,
             frames,
+            seen: Vec::new(),
             dir,
             _root: root,
             _packetd: packetd,
@@ -134,15 +137,27 @@ impl Pair {
             .unwrap_or_else(|_| panic!("{what} did not finish within a minute\n{}", self.log()))
     }
 
+    pub fn await_packetds_xid(&mut self) {
+        let (seen, frames) = (&mut self.seen, &mut self.frames);
+        let answered = self.runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(60), async {
+                while xids(&ax25_frames(seen), PACKETD).is_empty() {
+                    seen.push(frames.recv().await.expect("packetd's monitor stays open"));
+                }
+            })
+            .await
+        });
+        assert!(answered.is_ok(), "packetd sent no XID within a minute\n{}", self.log());
+    }
+
     pub fn frames(&mut self) -> Vec<Frame> {
-        let mut seen = Vec::new();
-        let frames = &mut self.frames;
+        let (seen, frames) = (&mut self.seen, &mut self.frames);
         self.runtime.block_on(async {
             while let Ok(Some(observed)) = tokio::time::timeout(QUIET, frames.recv()).await {
                 seen.push(observed);
             }
         });
-        ax25_frames(&seen)
+        ax25_frames(&self.seen)
     }
 
     pub fn log(&self) -> String {

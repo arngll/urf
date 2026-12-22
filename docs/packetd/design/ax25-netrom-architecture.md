@@ -3925,7 +3925,10 @@ with REJ, and the sender goes back to the lost frame and sends it and
 the two after it again.  packetd never offers SREJ, in this exchange or
 in any other: nothing in its configuration selects it (urf-73c.5).  On a
 `v20+` link Direwolf uses SREJ by its own default for version 2.2, and
-packetd answers its SREJ by sending the lost frame alone.
+packetd answers its SREJ by sending the lost frame alone.  The same can
+happen early on a link Direwolf called: packetd may send I frames as
+soon as it has sent UA, and Direwolf asks with SREJ for one lost before
+the XID response arrives.  The tests of REJ wait for that response.
 
 What the JNOS2 tests found.  JNOS2 answers XID only on a link it already
 has, and places its own calls with SABM and no XID; to an XID from a

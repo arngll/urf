@@ -11,6 +11,7 @@ const LINES: [&str; 4] = ["line 0\r", "line 1\r", "line 2\r", "line 3\r"];
 fn after_an_xid_exchange_direwolf_asks_with_rej_for_the_frame_packetd_lost() {
     let mut pair = Setup::default().losing(Lost::FromPacketd { ns: 1 }).start();
     let call = pair.direwolf_calls();
+    pair.await_packetds_xid();
     for line in LINES {
         pair.within("packetd's line", call.write(line));
     }
@@ -37,6 +38,7 @@ fn after_an_xid_exchange_direwolf_asks_with_rej_for_the_frame_packetd_lost() {
 fn after_an_xid_exchange_packetd_asks_with_rej_for_the_frame_direwolf_lost() {
     let mut pair = Setup::default().losing(Lost::FromDirewolf { ns: 1 }).start();
     let mut call = pair.direwolf_calls();
+    pair.await_packetds_xid();
     for line in LINES {
         pair.agw.say(DIREWOLF, PACKETD, line.as_bytes());
     }
