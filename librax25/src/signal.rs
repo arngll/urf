@@ -18,16 +18,6 @@ pub(crate) enum Handler {
     Interrupting,
 }
 
-pub(crate) enum Wait {
-    Readable,
-    Signaled(Handler),
-}
-
-enum Ready {
-    Answer,
-    Signal,
-}
-
 impl Blocked {
     pub(crate) fn all() -> Result<Self, Errno> {
         let program = mask()?;
@@ -37,13 +27,13 @@ impl Blocked {
         Ok(Self { program, deliverable, pending })
     }
 
-    pub(crate) fn until_readable(&self, fd: c_int) -> Result<Wait, Errno> {
-        while let Ready::Signal = ready(fd, &self.pending)? {
+    pub(crate) fn interrupted_before_readable(&self, fd: c_int) -> Result<Option<Handler>, Errno> {
+        while !readable_before_signal(fd, &self.pending)? {
             if let Some(handler) = act_on_pending(&self.deliverable)? {
-                return Ok(Wait::Signaled(handler));
+                return Ok(Some(handler));
             }
         }
-        Ok(Wait::Readable)
+        Ok(None)
     }
 }
 
@@ -61,7 +51,7 @@ fn readable_while_pending(signals: &sigset_t) -> Result<Descriptor, Errno> {
     Ok(Descriptor::new(fd))
 }
 
-fn ready(fd: c_int, signals: &Descriptor) -> Result<Ready, Errno> {
+fn readable_before_signal(fd: c_int, signals: &Descriptor) -> Result<bool, Errno> {
     let mut polled = [
         pollfd { fd, events: libc::POLLIN, revents: 0 },
         pollfd { fd: signals.raw(), events: libc::POLLIN, revents: 0 },
@@ -72,8 +62,8 @@ fn ready(fd: c_int, signals: &Descriptor) -> Result<Ready, Errno> {
             return Err(errno);
         }
     }
-    let [answer, _] = polled;
-    if answer.revents != 0 { Ok(Ready::Answer) } else { Ok(Ready::Signal) }
+    let [readable, _] = polled;
+    Ok(readable.revents != 0)
 }
 
 fn act_on_pending(deliverable: &sigset_t) -> Result<Option<Handler>, Errno> {

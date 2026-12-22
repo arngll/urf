@@ -15,7 +15,7 @@ use rax25_wire::{
 
 use crate::errno::{Errno, preserving_errno};
 use crate::kernel::{self, Descriptor};
-use crate::signal::{Blocked, Handler, Wait};
+use crate::signal::{Blocked, Handler};
 
 const PATH: usize = offset_of!(sockaddr_un, sun_path);
 const SHORT_REPLY: usize = 256;
@@ -101,14 +101,11 @@ pub(crate) fn call_until_signaled(
 ) -> Result<Waited, Errno> {
     let exchanged = preserving_errno(|| {
         let connection = sent(&Request::Call(call), [fd], OnSignal::Blocked)?;
-        let waited = blocked.until_readable(connection.raw()).map_err(Failure::Errno)?;
-        let interrupted_by = match waited {
-            Wait::Readable => None,
-            Wait::Signaled(handler) => {
-                send(&connection, &Interrupted.write(), [], OnSignal::Blocked)?;
-                Some(handler)
-            }
-        };
+        let interrupted_by =
+            blocked.interrupted_before_readable(connection.raw()).map_err(Failure::Errno)?;
+        if interrupted_by.is_some() {
+            send(&connection, &Interrupted.write(), [], OnSignal::Blocked)?;
+        }
         let answer = receive(&connection, OnExec::Close, OnSignal::Blocked)?;
         Ok(Waited { reply: answer.reply, interrupted_by })
     });
