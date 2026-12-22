@@ -3,7 +3,7 @@
 use urf::types::netrom::routing::Quality;
 use urf::types::rose::Address;
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::rose::{Route, RouteEntry};
+use urf::wire::rose::Route;
 use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove, Routes};
 
 use super::*;
@@ -127,7 +127,7 @@ async fn siocaddrt_on_a_rose_socket_adds_the_neighbor_and_the_route_and_siocrscl
     let (socket, _) = lsockemud.made(AF_ROSE, SOCK_SEQPACKET, 0).await;
     assert_eq!(lsockemud.call(&socket, ioctl(SIOCADDRT, rose_route())).await, done(&[]));
     assert_eq!(recorder.neighbors_added(), [added(neighbor("G4KLX", &["N0CALL"]))]);
-    let route_added = v1::RouteAddRequest { rose: Some(RouteEntry::from(route_to_far()).into()) };
+    let route_added = v1::RouteAddRequest { rose: Some(route_to_far().into()) };
     assert_eq!(recorder.routes_added(), [route_added]);
     assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSCLRRT, Vec::new())).await, done(&[]));
     let route_removed: v1::RouteRemoveRequest = RouteRemove::Rose(route_to_far()).into();

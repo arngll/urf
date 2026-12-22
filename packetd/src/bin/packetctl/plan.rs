@@ -101,7 +101,7 @@ fn observed(status: &NeighborStatus) -> String {
     out
 }
 
-fn rose_route(rose::RouteEntry { route, .. }: &rose::RouteEntry) -> String {
+fn rose_route(route: &rose::Route) -> String {
     let shown = usize::try_from(route.digits.get()).unwrap_or(0).max(1);
     let prefix: String = route.prefix.digits().chars().take(shown).collect();
     format!(

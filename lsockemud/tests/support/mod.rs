@@ -534,10 +534,7 @@ pub async fn rose_route_added(at: &Packetd, address: &str, neighbor: &str) {
         neighbor: id(neighbor),
         port: port::Name::parse("vhf").unwrap(),
     };
-    client
-        .route_add(route.into())
-        .await
-        .unwrap_or_else(|why| panic!("{address} via {neighbor}: {why}"));
+    client.route_add(route).await.unwrap_or_else(|why| panic!("{address} via {neighbor}: {why}"));
 }
 
 struct RoseNode<'a> {

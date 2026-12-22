@@ -180,8 +180,7 @@ impl Files {
 }
 
 async fn rose_routes(packetd: &packet::Handle) -> Result<Vec<Route>, Errno> {
-    let routes = packetd.routes().await.map_err(|why| errno_of(&why))?.rose;
-    Ok(routes.into_iter().map(|entry| entry.route).collect())
+    Ok(packetd.routes().await.map_err(|why| errno_of(&why))?.rose)
 }
 
 async fn number_neighbors(

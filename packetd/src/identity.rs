@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use protocol::netrom::routing::Via;
 use protocol::rose::route::Mask;
@@ -12,7 +12,7 @@ use urf::types::station;
 use urf::wire::ax25::Path;
 use urf::wire::link::Mode;
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::rose::{FarEnds, Workaround};
+use urf::wire::rose::FarEnds;
 use urf::wire::station::NeighborOptions;
 
 use crate::port;
@@ -150,18 +150,6 @@ impl RoseRoute {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RoseRouteEntry {
-    pub(crate) route: RoseRoute,
-    pub(crate) options: BTreeSet<Workaround>,
-}
-
-impl RoseRouteEntry {
-    pub(crate) fn via(&self) -> Via<port::Num> {
-        self.route.via()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Neighbor {
     pub(crate) at: Via<port::Num>,
     pub(crate) via: Path,
@@ -189,7 +177,7 @@ pub(crate) struct UnknownNeighbor;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Routes {
     neighbors: BTreeMap<Via<port::Num>, Neighbor>,
-    rose: Vec<RoseRouteEntry>,
+    rose: Vec<RoseRoute>,
 }
 
 impl Routes {
@@ -198,7 +186,7 @@ impl Routes {
     }
 
     pub(crate) fn remove_neighbor(&mut self, at: Via<port::Num>) -> Result<Neighbor, NotRemoved> {
-        if self.rose.iter().any(|entry| entry.via() == at) {
+        if self.rose.iter().any(|route| route.via() == at) {
             return Err(NotRemoved::InUse);
         }
         self.neighbors.remove(&at).ok_or(NotRemoved::Unknown)
@@ -216,35 +204,34 @@ impl Routes {
         self.neighbors().filter_map(Neighbor::static_route).collect()
     }
 
-    pub(crate) fn add_rose(&mut self, entry: RoseRouteEntry) -> Result<(), UnknownNeighbor> {
-        if !self.neighbors.contains_key(&entry.via()) {
+    pub(crate) fn add_rose(&mut self, route: RoseRoute) -> Result<(), UnknownNeighbor> {
+        if !self.neighbors.contains_key(&route.via()) {
             return Err(UnknownNeighbor);
         }
-        self.put_rose(entry);
+        if !self.has_rose(&route) {
+            self.rose.push(route);
+        }
         Ok(())
     }
 
-    fn put_rose(&mut self, entry: RoseRouteEntry) {
-        match self.rose.iter_mut().find(|there| there.route.same_as(&entry.route)) {
-            Some(there) => there.options = entry.options,
-            None => self.rose.push(entry),
-        }
+    fn has_rose(&self, route: &RoseRoute) -> bool {
+        self.rose.iter().any(|there| there.same_as(route))
     }
 
     pub(crate) fn remove_rose(&mut self, route: &RoseRoute) -> bool {
         let before = self.rose.len();
-        self.rose.retain(|entry| !entry.route.same_as(route));
+        self.rose.retain(|there| !there.same_as(route));
         self.rose.len() != before
     }
 
-    pub(crate) fn rose(&self) -> &[RoseRouteEntry] {
+    pub(crate) fn rose(&self) -> &[RoseRoute] {
         &self.rose
     }
 
     /// The route table the ROSE routes make, longest mask first.
     pub(crate) fn rose_table(&self) -> protocol::rose::route::Routes<Via<port::Num>> {
         let mut routes = protocol::rose::route::Routes::default();
-        for RoseRouteEntry { route, .. } in &self.rose {
+        for route in &self.rose {
             routes.add(route.prefix, route.mask, route.via());
         }
         routes

@@ -346,38 +346,6 @@ impl Workaround {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RouteEntry {
-    pub route: Route,
-    pub options: BTreeSet<Workaround>,
-}
-
-impl From<Route> for RouteEntry {
-    fn from(route: Route) -> Self {
-        Self { route, options: BTreeSet::new() }
-    }
-}
-
-impl TryFrom<v1::rose::RouteEntry> for RouteEntry {
-    type Error = Malformed;
-
-    fn try_from(entry: v1::rose::RouteEntry) -> Result<Self, Malformed> {
-        Ok(Self {
-            route: required(entry.route, "route")?,
-            options: options("options", &entry.options, Workaround::known)?,
-        })
-    }
-}
-
-impl From<RouteEntry> for v1::rose::RouteEntry {
-    fn from(entry: RouteEntry) -> Self {
-        Self {
-            route: Some(entry.route.into()),
-            options: entry.options.into_iter().map(i32::from).collect(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Setting {
     T1(Duration),
     T2(Duration),

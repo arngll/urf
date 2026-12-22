@@ -65,7 +65,7 @@ fn rose(rose: &identity::Rose) -> KdlNode {
     block("rose", c)
 }
 
-fn rose_route(rose::RouteEntry { route, .. }: &rose::RouteEntry) -> KdlNode {
+fn rose_route(route: &rose::Route) -> KdlNode {
     node(
         "route",
         [

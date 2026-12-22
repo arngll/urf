@@ -466,7 +466,7 @@ impl From<Loopback> for v1::Loopback {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Routes {
     pub destinations: Vec<routing::Destination>,
-    pub rose: Vec<rose::RouteEntry>,
+    pub rose: Vec<rose::Route>,
     pub loopback: Vec<Loopback>,
 }
 

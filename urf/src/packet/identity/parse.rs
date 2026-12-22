@@ -202,7 +202,7 @@ fn named_options(node: &KdlNode) -> impl Iterator<Item = &str> {
     options.map_or(&[][..], KdlDocument::nodes).iter().map(|option| option.name().value())
 }
 
-fn rose_route(node: &KdlNode) -> Result<rose::RouteEntry, Refused> {
+fn rose_route(node: &KdlNode) -> Result<rose::Route, Refused> {
     const KEY: &str = "rose route";
     if node.children().is_some_and(|doc| doc.get("options").is_some()) {
         let reason = "a call's options are set by address, in a far-end block";
@@ -211,7 +211,7 @@ fn rose_route(node: &KdlNode) -> Result<rose::RouteEntry, Refused> {
     let (prefix, digits) = rose_prefix(KEY, node)?;
     let neighbor = station_id_of(KEY, named_string(node, KEY, "via")?)?;
     let port = port_named(KEY, named_string(node, KEY, "port")?)?;
-    Ok(rose::Route { prefix, digits, neighbor, port }.into())
+    Ok(rose::Route { prefix, digits, neighbor, port })
 }
 
 fn rose_prefix(key: &str, node: &KdlNode) -> Result<(Address, Bounded<0, 10>), Refused> {

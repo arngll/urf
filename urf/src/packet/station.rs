@@ -97,7 +97,7 @@ impl Handle {
         Ok(each(reply.await?.neighbors, "neighbors")?)
     }
 
-    pub async fn route_add(&self, route: rose::RouteEntry) -> Result<(), Error> {
+    pub async fn route_add(&self, route: rose::Route) -> Result<(), Error> {
         let request = v1::RouteAddRequest { rose: Some(route.into()) };
         let call = |mut station: StationClient<Line>| {
             let request = request.clone();

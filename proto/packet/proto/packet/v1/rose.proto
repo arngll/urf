@@ -33,11 +33,6 @@ message Route {
   string port = 4;
 }
 
-message RouteEntry {
-  Route route = 1;
-  repeated Workaround options = 2;
-}
-
 enum Workaround {
   WORKAROUND_UNSPECIFIED = 0;
   WORKAROUND_LONG_DATA_PACKETS = 1;

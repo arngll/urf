@@ -330,7 +330,7 @@ message NeighborStatReply { repeated NeighborStatus neighbors = 1; }
 
 // ---- Routes ---------------------------------------------------------
 
-message RouteAddRequest { rose.RouteEntry rose = 1; }
+message RouteAddRequest { rose.Route rose = 1; }
 message RouteAddReply {}
 
 message RouteRemoveRequest {
@@ -354,7 +354,7 @@ message Loopback {
 
 message RouteStatReply {
   repeated netrom.Destination destinations = 1;
-  repeated rose.RouteEntry rose = 2;
+  repeated rose.Route rose = 2;
   repeated Loopback loopback = 3;
 }
 

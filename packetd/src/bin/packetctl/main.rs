@@ -12,7 +12,7 @@ use urf::wire::Bounded;
 use urf::wire::ax25::Path;
 use urf::wire::link::Mode;
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::rose::{Route, RouteEntry};
+use urf::wire::rose::Route;
 use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove};
 
 const PACKETD: std::net::SocketAddr =
@@ -110,7 +110,7 @@ struct Prefixed {
 enum Change {
     NeighborAdd(Neighbor),
     NeighborRemove(NeighborRemove),
-    RouteAdd(RouteEntry),
+    RouteAdd(Route),
     RouteRemove(RouteRemove),
 }
 
@@ -182,7 +182,7 @@ fn neighbor_change(change: NeighborChange) -> anyhow::Result<Change> {
 
 fn route_change(change: RouteChange) -> anyhow::Result<Change> {
     Ok(match change {
-        RouteChange::Add { route } => Change::RouteAdd(route.parse()?.into()),
+        RouteChange::Add { route } => Change::RouteAdd(route.parse()?),
         RouteChange::Remove { route } => Change::RouteRemove(RouteRemove::Rose(route.parse()?)),
         RouteChange::Forget { node } => Change::RouteRemove(RouteRemove::Forget(id(&node)?)),
     })

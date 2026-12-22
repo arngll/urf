@@ -121,14 +121,14 @@ async fn add_rose(packetd: &packet::Handle, route: Route, via: Path) -> Result<(
         };
         packetd.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))?;
     }
-    packetd.route_add(route.into()).await.map_err(|why| linux::errno_of(&why))
+    packetd.route_add(route).await.map_err(|why| linux::errno_of(&why))
 }
 
 async fn clear_rose(packetd: &packet::Handle) -> Result<(), Errno> {
     let routes = packetd.routes().await.map_err(|why| linux::errno_of(&why))?;
-    for entry in routes.rose {
+    for route in routes.rose {
         packetd
-            .route_remove(RouteRemove::Rose(entry.route))
+            .route_remove(RouteRemove::Rose(route))
             .await
             .map_err(|why| linux::errno_of(&why))?;
     }

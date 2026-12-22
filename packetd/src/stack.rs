@@ -8,8 +8,8 @@ use urf::types::station;
 
 use crate::config::{NetromConfig, PortNetrom, RoseConfig};
 use crate::identity::{
-    Applied, Configured, Identity, Neighbor, NotRemoved, RoseNode, RoseRoute, RoseRouteEntry,
-    Routes, UnknownNeighbor,
+    Applied, Configured, Identity, Neighbor, NotRemoved, RoseNode, RoseRoute, Routes,
+    UnknownNeighbor,
 };
 use crate::port;
 use crate::rose;
@@ -166,13 +166,13 @@ impl Stack {
         Ok(())
     }
 
-    pub(crate) fn add_rose(&self, entry: RoseRouteEntry) -> Result<(), Refused> {
+    pub(crate) fn add_rose(&self, route: RoseRoute) -> Result<(), Refused> {
         let mut inner = self.inner();
         if inner.rose.is_none() {
             return Err(Refused::NotOffered(NO_ROSE));
         }
-        let at = entry.via();
-        inner.routes.add_rose(entry).map_err(|UnknownNeighbor| Refused::UnknownNeighbor(at))?;
+        let at = route.via();
+        inner.routes.add_rose(route).map_err(|UnknownNeighbor| Refused::UnknownNeighbor(at))?;
         inner.rose_routes_changed();
         Ok(())
     }
@@ -287,7 +287,7 @@ impl Inner {
         let node = self.configured.identity().rose.clone();
         let routes = self.routes.rose_table();
         let neighbors: BTreeSet<Via<port::Num>> =
-            self.routes.rose().iter().map(RoseRouteEntry::via).collect();
+            self.routes.rose().iter().map(RoseRoute::via).collect();
         let switch = self.switch.clone();
         let Some((rose, running)) = &mut self.rose else {
             return;
@@ -337,7 +337,7 @@ impl Inner {
 
     fn rose_routes_changed(&mut self) {
         let neighbors: BTreeSet<Via<port::Num>> =
-            self.routes.rose().iter().map(RoseRouteEntry::via).collect();
+            self.routes.rose().iter().map(RoseRoute::via).collect();
         let table = self.routes.rose_table();
         let Some((_, Some((handle, _)))) = &self.rose else {
             return;

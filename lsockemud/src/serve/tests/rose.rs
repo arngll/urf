@@ -4,9 +4,7 @@ use bytes::Bytes;
 use urf::types::rose::Address;
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls;
-use urf::wire::rose::{
-    Caller, Cause, Cleared, Established, Node, Path, Route, RouteEntry, Station, UserData,
-};
+use urf::wire::rose::{Caller, Cause, Cleared, Established, Node, Path, Route, Station, UserData};
 use urf::wire::station::{Identity, Neighbor, NeighborOptions, NeighborStatus, Routes};
 use urf::wire::{Bounded, Local};
 
@@ -875,14 +873,13 @@ async fn proc_net_rose_is_served_while_packetd_is_out_of_reach() {
     assert_eq!(lsockemud.file(b"/proc/net/rose").await, header);
 }
 
-fn rose_route(prefix: &str, digits: u32, neighbor: &str, on: &str) -> RouteEntry {
-    let route = Route {
+fn rose_route(prefix: &str, digits: u32, neighbor: &str, on: &str) -> Route {
+    Route {
         prefix: Address::parse_str(prefix).unwrap(),
         digits: Bounded::new(digits).unwrap(),
         neighbor: id(neighbor),
         port: port::Name::parse(on).unwrap(),
-    };
-    route.into()
+    }
 }
 
 fn rose_routes() -> Routes {
