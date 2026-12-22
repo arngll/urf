@@ -374,7 +374,6 @@ impl ResponseFormat for command::FwdStatData {
     }
 }
 
-// Blanket impl: Vec<T> delegates to the slice impl when available.
 impl<T> ResponseFormat for Vec<T>
 where
     [T]: ResponseFormat,

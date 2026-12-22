@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Composable command parser architecture.
+//! A stack of command parsers.
 //!
 //! Design: [composable-commands](/docs/ubbnode/design/composable-commands.md)
 //!
@@ -93,9 +93,7 @@ impl CommandStack {
         Self { parsers, macros: Macros::default(), defining: None, scopes: Vec::new(), steps: 0 }
     }
 
-    /// Push a parser to the front of the stack (highest priority).
-    ///
-    /// Used to add the sysop parser on authentication success.
+    /// Push a parser to the front of the stack, ahead of every other.
     pub(crate) fn push_front(&mut self, parser: Box<dyn CommandParser>) {
         self.parsers.insert(0, parser);
     }
@@ -307,8 +305,9 @@ impl CommandStack {
         }
     }
 
-    /// Evaluate a macro's body and return the result of each call, stopping
-    /// early if a call fails or leaves the session, or at the limit.
+    /// Evaluate a macro's body and return the result of each call.  It
+    /// stops early if a call fails or leaves the session, or when
+    /// [`STEP_LIMIT`] is reached.
     fn expand<'a>(
         &'a mut self,
         verb: &'a str,
@@ -454,7 +453,6 @@ pub(crate) fn format_help(entries: &[HelpEntry]) -> String {
         entries.sort_by(|a, b| a.command.cmp(&b.command));
     }
 
-    // Find the widest command name for alignment.
     let max_cmd_width = entries.iter().map(|e| e.command.len()).max().unwrap_or(0);
 
     let mut output = String::new();
@@ -503,7 +501,6 @@ pub(crate) fn format_names(mut names: Vec<String>) -> String {
     lines.iter().flat_map(|line| [line.as_str(), "\n"]).collect()
 }
 
-/// Format a single category section.
 fn format_category(
     output: &mut String,
     category: &str,
@@ -665,7 +662,7 @@ mod tests {
         }
     }
 
-    /// Two definitions lists on a stack.
+    /// A stack of two parsers, one for each set.
     fn repl() -> CommandStack {
         let info = Definitions::parse(
             "binds \"InfoSet\"\n\

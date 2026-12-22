@@ -25,7 +25,7 @@ use urf::types::station;
 /// A session entry (for the `USERS` command).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct UserEntry {
-    /// The caller, protocol, port and remote address of the session.
+    /// The session's user and how they arrived, as text.
     pub local: String,
     pub placed: Option<String>,
     pub doing: Option<String>,
@@ -223,7 +223,7 @@ pub(crate) struct FwdStatData {
     pub destinations: Vec<fwd_history::DestinationHistory>,
 }
 
-/// Wrapper for extended MHeard display, with display options.
+/// The MHEARD list with the options for displaying it.
 #[derive(Debug, Clone)]
 pub(crate) struct MheardExtDisplay {
     /// The MHeard entries to format.

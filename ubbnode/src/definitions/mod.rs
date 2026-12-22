@@ -47,7 +47,7 @@ pub(crate) struct DateSpec {
     pub day: i8,
 }
 
-/// A value taken from the line, typed by its definition.
+/// A typed value: an argument given on a line, or what a command returned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Value {
     Int(i64),
@@ -367,7 +367,7 @@ impl<C: bind::Bound> Binding<C> {
 }
 
 /// Defines a function that returns the definitions in `$kdl`, parsed once
-/// for the whole program.
+/// per process.
 macro_rules! parsed_once {
     ($(#[$meta:meta])* $vis:vis fn $name:ident() -> $ty:ty = $kdl:expr;) => {
         $(#[$meta])*
@@ -899,9 +899,10 @@ impl Qual {
 }
 
 impl Definitions {
-    /// Parse the commands in `kdl`, which must be valid: at most one `*` in
-    /// a name, no special form as a name, no word that two commands accept,
-    /// and a repeating parameter last.
+    /// Parse definitions that are compiled into the program.  Panics if
+    /// they are invalid: if a name has more than one `*` or is a special
+    /// form, if two commands accept the same word, or if a repeating
+    /// parameter is not the last one.
     pub(crate) fn compiled_in(kdl: &str) -> Self {
         Self::parse(kdl).expect("checked by their test")
     }

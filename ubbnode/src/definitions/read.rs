@@ -89,10 +89,11 @@ pub(crate) enum Arg {
     Widened(Box<Form>, ValueType),
 }
 
-/// The pieces of a line, which whitespace separates.  `[` and `]` enclose a
-/// nested call.  A qualifier is `/name`, or `/name=` with its value as the
-/// next piece.  A string is double-quoted.  Anything else is a word, in
-/// which `[[` after the first character stands for a bracket.
+/// A piece of a line.  Whitespace ends a piece, and so do a bracket and the
+/// start of a string or a qualifier.  `[` and `]` enclose a nested call.  A
+/// qualifier is `/name`, or `/name=` with its value as the next piece.  A
+/// string is double-quoted.  Anything else is a word, in which `[[` after
+/// the first character stands for a bracket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Piece {
     Open,

@@ -113,7 +113,7 @@ pub(crate) fn users(listed: &[Session], now: jiff::Timestamp) -> crate::command:
     crate::command::UsersData { sessions }
 }
 
-/// DUMP command -- returns a diagnostic dump of node state.
+/// Returns a diagnostic dump of node state, for the DUMP command.
 pub(crate) fn cmd_dump(
     node_id: &station::Id,
     alias: Option<&urf::types::netrom::Alias>,
@@ -145,12 +145,12 @@ pub(crate) fn cmd_version(name: &str) -> String {
     format!("{name} {}\n", env!("CARGO_PKG_VERSION"))
 }
 
-/// DATE command -- returns the current UTC date and time as a formatted string.
+/// Returns the current UTC date and time as text, for the DATE command.
 pub(crate) fn cmd_date(now: jiff::Timestamp) -> String {
     urf::types::time::utc(now, "%d %b %Y %H:%M:%S UTC")
 }
 
-/// LINKED command -- returns linked (gateway) session entries.
+/// Returns the sessions that have placed a call, for the LINKED command.
 pub(crate) fn cmd_linked(sessions: &[Session]) -> Vec<LinkedEntry> {
     sessions
         .iter()
@@ -227,7 +227,7 @@ pub(crate) fn cmd_ctext(cfg: &urf::config::Config) -> NodeCtext {
     NodeCtext { ctext: cfg.station.ctext.clone() }
 }
 
-/// FWDSTAT command — returns HADR forwarding statistics.
+/// Returns the HADR forwarding statistics, for the FWDSTAT command.
 pub(crate) fn cmd_fwdstat(
     cfg: &urf::config::Config,
     hadr: &urf::store::hadr::Handle,
