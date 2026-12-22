@@ -177,11 +177,11 @@ pub(crate) enum Incoming {
         port: port::Num,
         /// What was dialled: this node's address.
         called: rose::Address,
-        ax25: station::Id,
+        ax25: Option<station::Id>,
         /// The calling node's address.
         calling: rose::Address,
         /// The operator calling, from the facilities.
-        user: station::Id,
+        user: Option<station::Id>,
         via: Vec<station::Id>,
         neighbor: station::Id,
         /// The session's end of the call.
@@ -281,7 +281,7 @@ impl Address {
             | (Self::Digipeater(own), Called::Digipeater(id)) => own == id,
             (Self::Callsign(own), Called::Station(id)) => own == id.callsign(),
             (Self::Rose { address: at, ax25: own }, Called::Rose { address, ax25 }) => {
-                let answers_for = own.unwrap_or(ax25);
+                let answers_for = own.or(ax25);
                 (at, answers_for) == (address, ax25)
             }
             _ => false,
@@ -292,7 +292,7 @@ impl Address {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Called {
     Station(station::Id),
-    Rose { address: rose::Address, ax25: station::Id },
+    Rose { address: rose::Address, ax25: Option<station::Id> },
     Digipeater(station::Id),
 }
 

@@ -2639,7 +2639,12 @@ when no list was seen; Linux stores what it parses from the
 receiver's side, so its `source` is the wire's called party and its
 `dest` the calling one.  A NSAP item is one byte Linux writes and
 never reads, the wrapper `47 00 11 0A`, the BCD address and the
-callsign; its length must be 10 to 20.  Items are X.25's four
+callsign; its length must be 10 to 20.  The callsign is text with a
+hyphen and the SSID always, `VK2DOT-0` for SSID 0 (specification 5.4.2).
+`callsign_text` writes it, since `station::Id` displays SSID 0 as
+nothing, and a callsign without its SSID is read as SSID 0.  Linux
+writes `*` where a socket's callsign is null, so a `Party`'s callsign
+may be absent, which is read from and written as `*`.  Items are X.25's four
 classes by their top two bits, and unknown items and families are
 stepped over as Linux steps over them.  `parse` returns what follows
 the block, the call user data.  A call placed here writes the user
@@ -2648,7 +2653,12 @@ neighbor it is tried.  A call that arrives for this node rings the ROSE
 endpoint at its called address and callsign that lists the first octet
 of its user data, and failing that the endpoint that lists none; one
 with more than sixteen octets of user data is cleared, local procedure
-error, diagnostic 39.  A call switched onward carries its user data
+error, diagnostic 39.  A call whose called callsign is absent rings
+only an endpoint that names the address alone, and one whose calling
+callsign is absent rings as any other does and is reported without it.
+Neither is put through on a user port, since the link to the user needs
+an address at each end; with no endpoint to ring, such a call is
+cleared as one that nobody listens for.  A call switched onward carries its user data
 unchanged.
 
 ##### `rose::state`

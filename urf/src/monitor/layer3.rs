@@ -96,11 +96,17 @@ fn connect_ack(circuit: &str, tx: u8, rx: u8, info: &[u8]) -> String {
     }
 }
 
+fn named(party: &Party) -> String {
+    match party.call {
+        Some(call) => format!("{} {call}", party.address),
+        None => party.address.to_string(),
+    }
+}
+
 fn parties(src: Address, dest: Address, facilities: &[u8]) -> String {
-    let party = |party: &Party| format!("{} {}", party.address, party.call);
     match Facilities::parse(facilities) {
         Ok((Facilities { calling, called, .. }, _)) => {
-            format!(" from {} to {}", party(&calling), party(&called))
+            format!(" from {} to {}", named(&calling), named(&called))
         }
         Err(_) => format!(" from {src} to {dest}"),
     }

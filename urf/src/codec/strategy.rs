@@ -140,7 +140,8 @@ pub(crate) fn rose_packet() -> impl Strategy<Value = Packet> {
 }
 
 fn party() -> impl Strategy<Value = Party> {
-    (rose_address(), testing::any_id(), prop::collection::vec(testing::any_id(), 0..=MAX_DIGIS))
+    let digis = prop::collection::vec(testing::any_id(), 0..=MAX_DIGIS);
+    (rose_address(), prop::option::of(testing::any_id()), digis)
         .prop_map(|(address, call, digis)| Party { address, call, digis })
 }
 

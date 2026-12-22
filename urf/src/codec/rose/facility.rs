@@ -46,6 +46,8 @@ const CCITT_SRC_NSAP: u8 = 0xCB;
 /// then `00 11`, then the address's digit count.
 const NSAP_PREFIX: [u8; 4] = [0x47, 0x00, 0x11, 0x0A];
 
+const NO_CALLSIGN: &str = "*";
+
 /// The most digipeaters a side may have (Linux ROSE_MAX_DIGIS).
 pub(crate) const MAX_DIGIS: usize = 6;
 
@@ -72,7 +74,7 @@ pub struct Party {
     /// Its X.121 address.
     pub address: Address,
     /// Its AX.25 callsign.
-    pub call: station::Id,
+    pub call: Option<station::Id>,
     /// The digipeaters between it and the ROSE node.
     pub digis: Vec<station::Id>,
 }
@@ -157,8 +159,8 @@ impl Facilities {
         let block = block(&mut input)?;
         let after: &[u8] = *input;
         let mut national = National::default();
-        let mut called: Option<(Address, station::Id)> = None;
-        let mut calling: Option<(Address, station::Id)> = None;
+        let mut called: Option<(Address, Option<station::Id>)> = None;
+        let mut calling: Option<(Address, Option<station::Id>)> = None;
         items(block, |family, code, value| {
             match family {
                 NATIONAL => national.item(code, value)?,
@@ -386,17 +388,30 @@ fn item<'a>(family: u8) -> impl Parser<Input<'a>, (u8, &'a [u8]), Error> {
 
 /// A NSAP item's value: one byte Linux writes and does not read, the
 /// four-byte wrapper, the BCD address, then the callsign.
-fn nsap(value: &[u8]) -> Result<(Address, station::Id), Error> {
+fn nsap(value: &[u8]) -> Result<(Address, Option<station::Id>), Error> {
     let (address, text) =
         preceded(token::take(5usize), (address, token::rest)).parse_next(&mut Input::new(value))?;
     let text = std::str::from_utf8(text)
         .map_err(|_| Error::BadCallsign(String::from_utf8_lossy(text).into_owned()))?;
-    let call = station::Id::try_from(text).map_err(|_| Error::BadCallsign(text.to_owned()))?;
-    Ok((address, call))
+    Ok((address, callsign(text)?))
+}
+
+fn callsign(text: &str) -> Result<Option<station::Id>, Error> {
+    if text == NO_CALLSIGN {
+        return Ok(None);
+    }
+    station::Id::try_from(text).map(Some).map_err(|_| Error::BadCallsign(text.to_owned()))
+}
+
+fn callsign_text(call: Option<station::Id>) -> String {
+    call.map_or_else(
+        || NO_CALLSIGN.to_owned(),
+        |id| format!("{}-{}", id.callsign(), u8::from(id.ssid())),
+    )
 }
 
 fn put_nsap(out: &mut Vec<u8>, code: u8, party: &Party) {
-    let call = party.call.to_string();
+    let call = callsign_text(party.call);
     out.push(code);
     out.push(u8::try_from(call.len() + 10).expect("a facility fits its length byte"));
     out.push(u8::try_from((call.len() + 9) * 2).expect("a facility fits its length byte"));

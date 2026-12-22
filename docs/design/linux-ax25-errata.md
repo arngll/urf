@@ -35,15 +35,15 @@ which of those behaviors are defects unless someone identifies them, and
 doing so is the second purpose of this list.
 
 The kernel entries were found by reading the kernel source alongside the
-standards.  All of them except R5 and R14 were then confirmed on a
+standards.  All of them except R5, R14 and R15 were then confirmed on a
 running kernel by the tests in `packetd/tests/linux/errata.rs`, which
 run the out-of-tree modules, at the commit named under Sources, in a
 virtual machine whose AX.25 port is linked to packetd over AXUDP.  The
 kernel did what R1 to R4, R6 to R13 and A1 say, and each of those
 entries names the test that showed it.  R5 concerns only the mainline
-source and was not run, and R14 has not been run yet.  What R9, R10 and
-R12 say about mainline also comes from the source alone, because the
-tests ran only the out-of-tree modules.
+source and was not run, and R14 and R15 have not been run yet.  What R9,
+R10 and R12 say about mainline also comes from the source alone, because
+the tests ran only the out-of-tree modules.
 
 The libax25 entries were confirmed by urf's tests, which run the
 unmodified library against files that lsockemud writes in the kernel's
@@ -246,6 +246,7 @@ it is reproduced here.
 | R12 | ROSE ignores a packet whose type it does not know on a call that ends at a socket and on channel 0, and never sends a DIAGNOSTIC packet | X.25 tables C.1 to C.4 | packetd resets or clears with diagnostic 33, and answers a short packet or a bad format identifier with a DIAGNOSTIC packet |
 | R13 | After a reset ROSE retransmits every DATA packet that was unacknowledged, whatever the reset's diagnostic | X.25 4.4.3 | packetd discards them; if `resend-after-reset` is set for the call's neighbor or far end, it retransmits them unless the far end's reset refused the packet |
 | R14 | Two refusals of a call do not give the reason: one for a call without its address facilities, and one for a call whose possible neighbors all have their links down | X.25 annex E; W2VY 1989 | packetd clears the first with cause 0x03 and diagnostic 76, and the second with cause 0x09 and diagnostic 0 |
+| R15 | A CALL REQUEST with six digipeaters counts six in its facilities and holds five | the facility's own length octet | packetd refuses the block, and clears the call with cause 0x03 and diagnostic 76 |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, except that it drops the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
 | L1 | libax25 reads the timers in `/proc/net/ax25` and `/proc/net/nr` as hexadecimal (corrected upstream in September 2026) | the kernel's format | lsockemud writes the files as the kernel did |
 | L2 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | As L1 |
@@ -1058,6 +1059,41 @@ back has cause 05 and diagnostic 78 in hexadecimal.  Then give the node a
 route through a neighbor that is not on the air, and send it a CALL
 REQUEST for an address on that route.  The CLEAR REQUEST has cause 0D
 and diagnostic 00.
+
+## R15. A call with six digipeaters has a facilities field that does not add up
+
+**Where.**  `net/rose/rose_subr.c:438`, in `rose_create_facilities`.
+
+**Linux.**  The facilities of a CALL REQUEST list the call's
+digipeaters under code 0xEF, as a length octet and then seven octets for
+each digipeater, first those on the calling side and then those on the
+called side.  A program names the calling side's digipeaters in `bind`
+and the called side's in `connect`, and the kernel accepts six in all
+(`ROSE_MAX_DIGIS`).  `rose_create_facilities` computes the length octet
+from the number that the program gave, but the loops that write the
+addresses stop when their count reaches six, before the sixth address is
+written.  With six digipeaters the length octet therefore says 42, and
+only 35 octets of addresses follow it.
+
+**On the air.**  A switch that trusts the length octet takes the next
+seven octets as the sixth address.  Those octets belong to the older
+facility for a single digipeater, which comes after the list, so the
+switch then goes on reading from the middle of that facility.  The
+called and the calling station come later in the same field, and whether
+the switch still finds them depends on the letters of a digipeater's
+callsign.  The sixth digipeater is lost in every case.  Calls with five
+digipeaters or fewer are not affected.
+
+**packetd.**  packetd refuses such a facilities field, because the
+octets where the sixth address should be are not an address.  It clears
+the call with cause 0x03, invalid facility request, and diagnostic 76.
+packetd's own CALL REQUESTs hold as many addresses as they count.
+
+**To reproduce.**  These steps were written from the source.  `connect`
+a ROSE socket to an address with six digipeaters, using a
+`full_sockaddr_rose`, and look at the CALL REQUEST in a trace.  The
+octet after EF is 2A, and the octets EB 07, which begin the next
+facility, come 35 octets after it instead of 42.
 
 ## A1. An AX.25 datagram socket loses the first octet of each frame
 

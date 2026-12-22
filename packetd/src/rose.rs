@@ -226,7 +226,8 @@ impl Served {
 /// A call to place: whom it is for, and who places it from this node,
 /// with the digipeaters on each side.
 struct Placing {
-    called: Party,
+    called: Station,
+    called_digis: Vec<station::Id>,
     calling: Station,
     calling_digis: Vec<station::Id>,
     options: Settings<Setting>,
@@ -250,8 +251,8 @@ struct Transit {
     attempt: Option<Attempt>,
     resetting: bool,
     calling_address: Address,
-    calling_call: station::Id,
-    called_call: station::Id,
+    calling_call: Option<station::Id>,
+    called_call: Option<station::Id>,
     rand: Option<u16>,
     workarounds: state::Workarounds,
 }
@@ -1228,7 +1229,7 @@ impl Rose {
         match offered {
             Ok(()) => {
                 info!(neighbor = %via.id, %lci, calling = %facilities.calling.address.hyphenated(),
-                    user = %facilities.calling.call, called_call = %facilities.called.call,
+                    user = facilities.calling.call.map(display), called_call = facilities.called.call.map(display),
                     "ROSE: call held");
                 self.take_call(key, facilities, attachment, true);
             }
@@ -1299,28 +1300,41 @@ impl Rose {
     /// is not this switch's (W2VY, Addressing), so the user can call
     /// back the way the call came; the two are spliced.
     fn put_through_to_user(&mut self, key: CallKey, port: port::Num, facilities: Facilities) {
-        match self.link_to_user(port, &facilities.called, &facilities.calling) {
+        match self.link_for_call(port, &facilities) {
             Ok(link) => {
                 let (attachment, call) = session::attach();
                 self.splices.push(Splice::holding(call, link, Unanswered::Call(key)));
                 self.take_call(key, facilities, attachment, true);
             }
-            Err(cause) => self.refuse_with(key, cause, 0),
+            Err(clear) => self.refuse(key, clear),
         }
+    }
+
+    fn link_for_call(
+        &self,
+        port: port::Num,
+        facilities: &Facilities,
+    ) -> Result<session::Session, Clear> {
+        let Facilities { called, calling, .. } = facilities;
+        let (user, ax25) = called.call.zip(calling.call).ok_or(UNWANTED)?;
+        let caller = Station { address: calling.address, ax25 };
+        self.link_to_user(port, user, called.digis.clone(), caller)
+            .map_err(|cause| Clear { cause: cause.into(), diagnostic: 0 })
     }
 
     fn link_to_user(
         &self,
         port: port::Num,
-        called: &Party,
-        calling: &Party,
+        user: station::Id,
+        digis: Vec<station::Id>,
+        calling: Station,
     ) -> Result<session::Session, Cause> {
-        let (user, caller) = (called.call, calling.call);
+        let caller = calling.ax25;
         let me = self.switch.identity_on(port).ok_or(Cause::NotObtainable)?;
         let mut repeated = access::fields(calling.address, self.address);
         repeated.reverse();
         repeated.push(me.id());
-        let route = switch::Route::along(repeated, called.digis.clone());
+        let route = switch::Route::along(repeated, digis);
         let link = self.switch.place_for_user(port, user, caller, route).map_err(|e| {
             warn!(%port, %user, error = ?e, "ROSE: no link to be had to a user");
             Cause::NetworkCongestion
@@ -1513,11 +1527,8 @@ impl Rose {
         let Dial { destination, called, via, options, user_data } = dial;
         self.place(
             Placing {
-                called: Party {
-                    address: destination,
-                    call: called.unwrap_or(from.ax25),
-                    digis: via.into_vec(),
-                },
+                called: Station { address: destination, ax25: called.unwrap_or(from.ax25) },
+                called_digis: via.into_vec(),
                 calling: from,
                 calling_digis: vec![],
                 options,
@@ -1575,7 +1586,8 @@ impl Rose {
             self.splices.push(Splice::new(call, user.session, called));
             self.place(
                 Placing {
-                    called: Party { address: dst, call: called, digis: user.access.digis },
+                    called: Station { address: dst, ax25: called },
+                    called_digis: user.access.digis,
                     calling: Station { address: self.address, ax25: user_call },
                     calling_digis: user.digis,
                     options: Settings::default(),
@@ -1589,9 +1601,9 @@ impl Rose {
     /// Place `placing` for `attachment`.  An address this station
     /// answers at is served here, over the loopback.
     fn place(&mut self, placing: Placing, attachment: Attachment) {
-        let dst = placing.called.address;
+        let Station { address: dst, ax25: called } = placing.called;
         let Station { address, ax25: user } = placing.calling;
-        let bound = self.serves(dst, placing.called.call);
+        let bound = self.serves(dst, Some(called));
         if bound || self.takes_calls_for(dst) {
             match self.user_port.filter(|_| !bound) {
                 Some(port) => self.call_user_here(port, placing, attachment),
@@ -1608,10 +1620,9 @@ impl Rose {
                 return;
             }
         };
-        let called = placing.called.call;
         let facilities = Facilities {
-            called: placing.called,
-            calling: Party { address, call: user, digis: placing.calling_digis },
+            called: Party { address: dst, call: Some(called), digis: placing.called_digis },
+            calling: Party { address, call: Some(user), digis: placing.calling_digis },
             rand: Some(self.next_call_id()),
             failed: None,
         };
@@ -1629,16 +1640,14 @@ impl Rose {
     /// and a call that found one would go out only to come straight
     /// back.  This node's own address is its own to know; anything else
     /// it is called, the switch knows.
-    fn serves(&self, dst: Address, ax25: station::Id) -> bool {
+    fn serves(&self, dst: Address, ax25: Option<station::Id>) -> bool {
         let called = crate::listener::Called::Rose { address: dst, ax25 };
         self.switch.listeners().answers_at(crate::listener::Kind::Rose, called)
     }
 
     fn call_user_here(&mut self, port: port::Num, placing: Placing, attachment: Attachment) {
-        let Placing { called, calling, calling_digis, options, .. } = placing;
-        let Station { address, ax25: call } = calling;
-        let calling = Party { address, call, digis: calling_digis };
-        match self.link_to_user(port, &called, &calling) {
+        let Placing { called, called_digis, calling, options, .. } = placing;
+        match self.link_to_user(port, called.ax25, called_digis, calling) {
             Ok(link) => {
                 let (theirs, call) = session::attach();
                 let held = crate::loopback::hold_for(
@@ -1657,7 +1666,7 @@ impl Rose {
     /// Hand a call to an address served here to the listeners over the
     /// loopback.
     fn over_the_loopback(&self, placing: Placing, attachment: Attachment) {
-        let (dst, ax25) = (placing.called.address, placing.called.call);
+        let Station { address: dst, ax25 } = placing.called;
         let Station { address: calling, ax25: user } = placing.calling;
         info!(%dst, %user, "ROSE: a call to this node, over the loopback");
         let node = self.node;
@@ -1670,9 +1679,9 @@ impl Rose {
             |held| crate::listener::Incoming::Rose {
                 port: crate::port::LOCAL,
                 called: dst,
-                ax25,
+                ax25: Some(ax25),
                 calling,
-                user,
+                user: Some(user),
                 via: vec![],
                 neighbor: node,
                 held,
