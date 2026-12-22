@@ -563,12 +563,12 @@ impl Sample for Rose {
     fn setting() -> BoxedStrategy<rose::Setting> {
         use rose::Setting as S;
         prop_oneof![
-            seconds(1..=4_294_967).prop_map(S::T1),
-            seconds(1..=4_294_967).prop_map(S::T2),
-            seconds(1..=4_294_967).prop_map(S::T3),
-            prop::option::of(seconds(1..=4_294_920)).prop_map(S::Idle),
+            seconds(1..=3600).prop_map(S::T1),
+            seconds(1..=3600).prop_map(S::T2),
+            seconds(1..=3600).prop_map(S::T3),
+            off_or_seconds().prop_map(S::Idle),
             bounded().prop_map(S::Paclen),
-            seconds(1..=4_294_967).prop_map(S::HoldBack),
+            seconds(1..=3600).prop_map(S::HoldBack),
         ]
         .boxed()
     }

@@ -904,20 +904,53 @@ fn each_option_reads_back_as_set() {
 }
 
 #[test]
-fn a_timer_longer_than_the_kernel_took_is_einval_and_leaves_the_one_set() {
+fn a_timer_of_any_length_is_accepted_and_reads_back_as_set() {
     let mut socket = Seqpacket::new();
-    for (option, longest) in [
-        (ROSE_T1, 4_294_967),
-        (ROSE_T2, 4_294_967),
-        (ROSE_T3, 4_294_967),
-        (ROSE_HOLDBACK, 4_294_967),
-        (ROSE_IDLE, 71_582),
-    ] {
-        assert_eq!(decide(&mut socket, setsockopt(option, longest)), done(&[]), "{option}");
-        let longer = decide(&mut socket, setsockopt(option, longest + 1));
-        assert_eq!(longer, refused(Errno::INVAL), "{option}");
-        let expected = done(&longest.to_le_bytes());
-        assert_eq!(int(&mut socket, SOL_ROSE_LEVEL, option), expected, "{option}");
+    for option in [ROSE_T1, ROSE_T2, ROSE_T3, ROSE_HOLDBACK, ROSE_IDLE] {
+        for value in [3_601, 4_294_968, u32::MAX] {
+            assert_eq!(decide(&mut socket, setsockopt(option, value)), done(&[]), "{option}");
+            let expected = done(&value.to_le_bytes());
+            assert_eq!(int(&mut socket, SOL_ROSE_LEVEL, option), expected, "{option}");
+        }
+    }
+}
+
+const TIMERS_AND_WHAT_PACKETD_IS_GIVEN: [(i32, u32, Setting); 9] = [
+    (ROSE_T1, 3_599, Setting::T1(Duration::from_secs(3_599))),
+    (ROSE_T1, 3_600, Setting::T1(Duration::from_secs(3_600))),
+    (ROSE_T1, 3_601, Setting::T1(Duration::from_secs(3_600))),
+    (ROSE_HOLDBACK, 3_599, Setting::HoldBack(Duration::from_secs(3_599))),
+    (ROSE_HOLDBACK, 3_600, Setting::HoldBack(Duration::from_secs(3_600))),
+    (ROSE_HOLDBACK, 3_601, Setting::HoldBack(Duration::from_secs(3_600))),
+    (ROSE_IDLE, 1_439, Setting::Idle(Some(Duration::from_secs(86_340)))),
+    (ROSE_IDLE, 1_440, Setting::Idle(Some(Duration::from_secs(86_400)))),
+    (ROSE_IDLE, 1_441, Setting::Idle(Some(Duration::from_secs(86_400)))),
+];
+
+#[test]
+fn a_call_is_placed_and_answered_with_a_timer_no_longer_than_packetd_allows() {
+    for (option, value, setting) in TIMERS_AND_WHAT_PACKETD_IS_GIVEN {
+        let given = Settings::new(vec![setting]).unwrap();
+        let mut socket = bound();
+        assert_eq!(decide(&mut socket, setsockopt(option, value)), done(&[]));
+        let placed = dialed(decide(&mut socket, connect(short(FAR, G4KLX))));
+        assert_eq!(placed.options, given, "{option} {value}");
+        let mut listener = bound();
+        assert_eq!(decide(&mut listener, setsockopt(option, value)), done(&[]));
+        listening(&mut listener, 5);
+        assert_eq!(answered(&listener, 0).settings, given, "{option} {value}");
+    }
+}
+
+#[test]
+fn a_live_circuit_is_given_a_timer_no_longer_than_packetd_allows() {
+    let mut socket = connected();
+    for (option, value, setting) in TIMERS_AND_WHAT_PACKETD_IS_GIVEN {
+        let reply = Reply::Done { result: 0, data: Vec::new() };
+        let changed = Decision::ReplyAndChange { reply, setting };
+        assert_eq!(decide(&mut socket, setsockopt(option, value)), changed, "{option} {value}");
+        let expected = done(&value.to_le_bytes());
+        assert_eq!(int(&mut socket, SOL_ROSE_LEVEL, option), expected, "{option} {value}");
     }
 }
 
