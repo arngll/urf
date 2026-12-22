@@ -1253,7 +1253,8 @@ kernel made a neighbor for a route that named a new one.  A neighbor
 that is configured keeps its own digipeaters.  Adding a route packetd
 already has changes nothing.  `SIOCDELRT` removes the route, and fails
 with `EINVAL` when packetd does not have it.  `SIOCRSCLRRT` removes
-every ROSE route that `RouteStat`, packet.v1's list of routes, gives.  A
+every ROSE route that `RouteStat`, packet.v1's list of routes, gives,
+and goes on when one of them has gone in the meantime.  A
 device that is no AX.25 interface of lsockemud's, or a route to the
 address of one of lsockemud's ROSE interfaces, fails with `EINVAL`, as
 in the kernel.  FPAC's `fpad` clears the table when it starts and adds
