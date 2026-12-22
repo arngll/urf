@@ -811,7 +811,10 @@ the air and 0.5 for the peer's response delay:
 | Linux, a listening socket's callsign | two waits, 2.28 s | two waits, 2.28 s |
 
 `v22-` takes away what comes before the SABME, which is what Direwolf
-and JNOS2 want.  `v20+` takes away both, and is right for Linux, which
+and JNOS2 want.  When a station that was silent to the XID before the
+link answers the one on it, packetd logs that at info beside the line
+that says the link is up, and says that naming the station `v22-` saves
+the wait (`Indication::XidAnsweredOnlyOnTheLink`).  `v20+` takes away both, and is right for Linux, which
 has no XID to answer with.
 
 What XID has no field for stays the port's whatever the outcome: the

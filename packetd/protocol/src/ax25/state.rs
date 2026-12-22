@@ -257,6 +257,7 @@ pub enum Indication {
     SrejListUnreadable {
         list: Bytes,
     },
+    XidAnsweredOnlyOnTheLink,
 }
 
 impl Indication {
@@ -2372,13 +2373,15 @@ impl Negotiating {
             let out = WindowEffects { indications: vec![unasked], ..WindowEffects::NONE };
             return Negotiated::Asking(self, out);
         }
-        let Ok(peer) = super::xid::XidParams::parse(frame.info()) else {
-            return self.over(ctx, Vec::new());
-        };
-        if let Some(agreed) = agreed_with(ctx, &peer) {
+        let peer = super::xid::XidParams::parse(frame.info()).ok();
+        if let Some(agreed) = peer.as_ref().and_then(|peer| agreed_with(ctx, peer)) {
             self.inner.settle(ctx, Some(agreed));
         }
-        self.over(ctx, doubted(&peer))
+        let mut indications = peer.as_ref().map_or_else(Vec::new, doubted);
+        if ctx.xid_unanswered {
+            indications.push(Indication::XidAnsweredOnlyOnTheLink);
+        }
+        self.over(ctx, indications)
     }
 
     fn over(self, ctx: &LinkContext, indications: Vec<Indication>) -> Negotiated {
@@ -2460,6 +2463,7 @@ pub struct LinkContext {
     pub(crate) call: Option<CallTries>,
     pub(crate) least_receive_limit: u16,
     pub(crate) negotiated: bool,
+    pub(crate) xid_unanswered: bool,
     pub(crate) segment_unnegotiated: bool,
 }
 
@@ -2502,6 +2506,7 @@ impl LinkContext {
             call: None,
             least_receive_limit: super::xid::LEAST_RECEIVE_LIMIT,
             negotiated: false,
+            xid_unanswered: false,
             segment_unnegotiated: false,
         }
     }
@@ -2794,6 +2799,7 @@ impl Disconnected {
     pub(crate) fn on_connect_request(self, ctx: &mut LinkContext) -> ConnectRequestResult {
         ctx.call_starts();
         ctx.negotiated = false;
+        ctx.xid_unanswered = false;
         match ctx.version {
             // Negotiate before the connection is made, which is what
             // the 2017 revision of 6.3.2 has a station do.  What comes
@@ -3273,6 +3279,7 @@ impl XidSent {
             let (next, effects) = gave_up();
             XidSentT1Result::GiveUp(next, effects)
         } else {
+            ctx.xid_unanswered = true;
             XidSentT1Result::Asked(ask_tentatively(ctx))
         }
     }

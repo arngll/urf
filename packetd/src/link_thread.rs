@@ -2184,6 +2184,13 @@ impl LinkThread {
                     "peer's SREJ lists frames in octets that cannot be read; sending its N(R)'s frame alone"
                 );
             }
+            Indication::XidAnsweredOnlyOnTheLink => {
+                info!(
+                    port = %self.port_name, %remote, %local,
+                    "peer left the XID before the link unanswered and answered the one on it; \
+                     naming it v22- under peers saves that wait"
+                );
+            }
             Indication::DataRequestRejected { pid, data } => {
                 // The window is full or the peer is busy.  We keep the
                 // piece and offer it again when the window opens;
