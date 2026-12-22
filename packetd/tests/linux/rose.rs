@@ -2,11 +2,12 @@
 
 use std::time::Duration;
 
+use urf::packet::Arrival;
 use urf::wire::Settings;
 use urf::wire::calls::Rose;
-use urf::wire::rose::{Dial, Digipeaters, Name};
+use urf::wire::rose::{Dial, Digipeaters, Name, Path};
 
-use crate::frames::{rose, unnumbered};
+use crate::frames::{rose, rose_digipeaters, rose_octets, unnumbered};
 use crate::station::{CALL, Linux, PORT, Station};
 use crate::support::{Taken, client_at, listening, placed, rose_listen, station, until, x121};
 use crate::vm::Guest;
@@ -61,12 +62,16 @@ fn routed_to(ax25: &str, guest: Guest, neighbors: &[&str], prefixes: &[&str]) ->
 }
 
 pub async fn rose_call(sessions: &str, user: &str, called: &str) -> Taken<Rose> {
+    rose_call_via(sessions, user, called, Digipeaters::DIRECT).await
+}
+
+async fn rose_call_via(sessions: &str, user: &str, called: &str, via: Digipeaters) -> Taken<Rose> {
     let client = client_at(sessions).await;
     let from = client.rose_station(station(user)).await.unwrap();
     let dial = Dial {
         destination: x121(GUEST_ADDRESS),
         called: Some(station(called)),
-        via: Digipeaters::DIRECT,
+        via,
         options: Settings::default(),
         user_data: Default::default(),
     };
@@ -314,6 +319,100 @@ fn the_guest_calls_packetd_on_a_link_it_places_to_packetds_rose_nodes_address() 
             "VM1LNX-1>K1URF-4 data 50 s0 r0 17 octets",
             "K1URF-4>VM1LNX-1 clear request 50: DTE originated, diagnostic 0",
             "VM1LNX-1>K1URF-4 clear confirmation 50",
+        ],
+        "{}",
+        linux.log()
+    );
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn the_guest_is_given_the_calling_sides_digipeaters_in_the_order_packetd_was_given_them() {
+    let mut linux = routed(&LINUX);
+    let listener = linux.guest.spawn(
+        "listener",
+        "sock",
+        &["rose", "listen", GUEST_ADDRESS, "VM1LNX-5", "write", "hello from Linux\\r", "drain"],
+    );
+    listener.wait_for("listening\n");
+
+    let calling = Path::new(vec![station("KZ2Q-1"), station("KZ2R-2")]).unwrap();
+    let via = Digipeaters::DIRECT.with_calling_side(calling).unwrap();
+    linux.within("packetd's call", async {
+        let mut call = rose_call_via(&linux.sessions, "K1URF-5", "VM1LNX-5", via).await;
+        call.hear().await;
+        call.hang_up().await;
+    });
+    assert_eq!(
+        listener.exited(Duration::from_secs(30)),
+        "listening\naccepted from K1URF-5 at 2080175502 via KZ2Q-1 via KZ2R-2\nwrote 17\nread: ENOTCONN\nclosed\n"
+    );
+
+    let packets = rose_octets(&linux.frames(), CALL, NEIGHBOR);
+    assert_eq!(
+        rose_digipeaters(&packets[1]),
+        [
+            0xef, 14, 0x96, 0xb4, 0x64, 0xa2, 0x40, 0x40, 0xe2, 0x96, 0xb4, 0x64, 0xa4, 0x40, 0x40,
+            0xe4
+        ],
+        "{}",
+        linux.log()
+    );
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn packetd_rings_with_the_calling_sides_digipeaters_in_the_reverse_of_the_guests_order() {
+    let mut linux = routed(&LINUX);
+    let (client, mut endpoint) = linux.runtime.block_on(async {
+        let client = client_at(&linux.sessions).await;
+        let endpoint = client.bind::<Rose>(rose_listen("K1URF-9", ADDRESS)).await.unwrap();
+        (client, endpoint)
+    });
+    let rung = linux.runtime.spawn(async move {
+        let _client = client;
+        loop {
+            if let Arrival::Ring(mut rung) = endpoint.next().await.expect("a call") {
+                let via = rung.caller().via.clone();
+                let circuit = rung.answer(Settings::default()).await.expect("answered");
+                circuit.disconnect(None).await;
+                return via;
+            }
+        }
+    });
+
+    let caller = linux.guest.spawn(
+        "caller",
+        "sock",
+        &[
+            "rose",
+            "call",
+            GUEST_ADDRESS,
+            "VM1LNX-6",
+            "via",
+            "KZ2Q-1",
+            "via",
+            "KZ2R-2",
+            ADDRESS,
+            "K1URF-9",
+            "drain",
+        ],
+    );
+    let via = linux.within("packetd's listener", rung).unwrap();
+    assert_eq!(caller.exited(Duration::from_secs(30)), "connected\nread: ENOTCONN\nclosed\n");
+    assert_eq!(
+        via,
+        Path::new(vec![station("KZ2R-2"), station("KZ2Q-1")]).unwrap(),
+        "{}",
+        linux.log()
+    );
+
+    let packets = rose_octets(&linux.frames(), NEIGHBOR, CALL);
+    assert_eq!(
+        rose_digipeaters(&packets[1]),
+        [
+            0xef, 14, 0x96, 0xb4, 0x64, 0xa2, 0x40, 0x40, 0x82, 0x96, 0xb4, 0x64, 0xa4, 0x40, 0x40,
+            0x84
         ],
         "{}",
         linux.log()

@@ -93,6 +93,13 @@ pub fn rose_octets(frames: &[Frame], src: &str, dst: &str) -> Vec<Vec<u8>> {
         .collect()
 }
 
+pub fn rose_digipeaters(packet: &[u8]) -> &[u8] {
+    const DIGIPEATERS: u8 = 0xef;
+    let at = packet.iter().rposition(|&octet| octet == DIGIPEATERS).expect("the facility");
+    let length = usize::from(packet[at + 1]);
+    &packet[at..at + 2 + length]
+}
+
 fn named(call: Option<Id>) -> String {
     call.map_or_else(|| "no callsign".to_owned(), |call| call.to_string())
 }

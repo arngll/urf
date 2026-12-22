@@ -126,6 +126,10 @@ static void print_peer(int family, const void *address)
 		print_call(&rose->srose_call);
 		printf(" at ");
 		print_rose(&rose->srose_addr);
+		for (unsigned int i = 0; i < rose->srose_ndigis && i < ROSE_MAX_DIGIS; i++) {
+			printf(" via ");
+			print_call(&rose->srose_digis[i]);
+		}
 		return;
 	}
 	const struct full_sockaddr_ax25 *ax25 = address;
