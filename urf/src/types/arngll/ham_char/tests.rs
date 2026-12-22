@@ -132,9 +132,9 @@ fn chunk_encode_rc_nul() {
 
 #[test]
 fn a_nul_with_a_character_after_it_is_no_chunk() {
-    // NUL pads the end of a chunk and nothing else: 1605 would be
-    // ['A', NUL, 'E'], one character long by len(), two by
-    // Display, and a station by HamAddr::parse (ukza-1nl.12).
+    // NUL may only pad the end of a chunk.  1605 would be
+    // ['A', NUL, 'E'], one character long by len() and two by Display,
+    // and HamAddr::parse would take it for a station.
     assert_eq!(Chunk::try_from(1605), Err(InvalidChunk));
     assert_eq!(Chunk::try_from(1600).map(Chunk::len), Ok(1), "'A' padded with two NULs");
     assert_eq!(Chunk::try_from(1640 + 5).map(Chunk::len), Ok(3), "'ABE'");

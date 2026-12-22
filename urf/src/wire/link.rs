@@ -19,19 +19,17 @@ pub enum Modulation {
     Oqpsk,
 }
 
-/// 1200 baud, as a rate rather than a number that might be zero.
+/// 1200 baud.
 const BAUD_1200: NonZeroU32 = NonZeroU32::new(1200).unwrap();
 
-/// 9600 baud, likewise.
+/// 9600 baud.
 const BAUD_9600: NonZeroU32 = NonZeroU32::new(9600).unwrap();
 
 impl Modulation {
     /// Physical baud rate for this modulation type.
     ///
-    /// Never zero, and the type says so: the adaptive T1 estimator
-    /// divides by this rate to derive the physical floor on a frame's
-    /// transit time, and a rate of zero would be a modulation that
-    /// never sends anything.
+    /// The type is non-zero because the adaptive T1 estimator divides by
+    /// this rate to derive the physical floor on a frame's transit time.
     pub const fn baud_rate(self) -> NonZeroU32 {
         match self {
             Self::Afsk1200 => BAUD_1200,

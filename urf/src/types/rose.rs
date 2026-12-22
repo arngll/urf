@@ -78,8 +78,8 @@ impl Address {
         Self::parser(&mut { s })
     }
 
-    /// Ten digits, hyphens between them dropped, to the end of the
-    /// text.
+    /// Ten digits, to the end of the text.  Hyphens between them are
+    /// skipped.
     fn parser(input: &mut &str) -> Result<Self, ParseError> {
         let digit = preceded(take_while(0.., '-'), Digit::parser);
         let digits: Vec<Digit> = repeat(0.., digit).parse_next(input)?;
@@ -202,8 +202,8 @@ impl fmt::Display for Prefix {
 impl<'a> ParserError<&'a str> for ParseError {
     type Inner = Self;
 
-    /// Reached where a digit is wanted and the character there is not
-    /// one, or there is none: the text is over.
+    /// Reached only when a digit is expected and the next character is
+    /// not one, or the text has ended.
     fn from_input(input: &&'a str) -> Self {
         match input.chars().next() {
             Some(c) => Self::BadDigit(c),

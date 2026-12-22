@@ -32,9 +32,9 @@ pub enum Error {
     /// The empty address, which names nobody and must not go on the wire.
     #[error("the empty address names nobody")]
     Empty,
-    /// A special address this link layer does not take: a temporary
-    /// short address, or one the specification reserves.  Names its
-    /// first chunk.
+    /// A special address that this link layer does not accept: a
+    /// temporary short address, or one the specification reserves.  The
+    /// value is its first chunk.
     #[error("reserved HAM-64 address {0:04X}-...")]
     Reserved(u16),
 }
@@ -45,7 +45,8 @@ pub enum Error {
 pub enum Kind {
     /// All zero: an unspecified callsign, never sent.
     Empty,
-    /// A callsign: every chunk a valid encoding, none after a zero one.
+    /// A callsign: every chunk is a valid encoding, and none follows a
+    /// zero chunk.
     Station,
     /// A temporary short address, `0001` to `0639`, leased from a
     /// coordinator; not supported here, so invalid when received.
@@ -136,10 +137,10 @@ impl HamAddr {
         out
     }
 
-    /// An address off the wire: 2, 4, 6 or 8 bytes, a station's
-    /// callsign, the broadcast, or a multicast group.  The empty
-    /// address, a temporary short address and the reserved forms are
-    /// refused, as the specification says a receiver must.
+    /// Parse an address of 2, 4, 6 or 8 bytes: a station's callsign, the
+    /// broadcast address, or a multicast group.  The empty address,
+    /// temporary short addresses and the reserved forms are refused, as
+    /// the specification requires of a receiver.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         if !matches!(bytes.len(), 2 | 4 | 6 | 8) {
             return Err(Error::InvalidLength(bytes.len()));

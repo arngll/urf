@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! NET/ROM routing data types surviving in the session server.
+//! NET/ROM routing data types.
 //!
-//! [`Quality`] is the route-quality newtype used for display and
-//! configuration.  NODES broadcast parsing/encoding lives in the
-//! packetd (packetd), not here.
+//! [`Quality`] is the route-quality newtype.  NODES broadcast parsing and
+//! encoding is in `codec::netrom::nodes`, not here.
 
 #[cfg(any(feature = "full", feature = "packet-api"))]
 use crate::types::{netrom::Alias, port, station};
@@ -24,10 +23,9 @@ impl Quality {
     /// The best there is.
     pub const MAX: Self = Self(std::num::NonZeroU8::new(255).unwrap());
 
-    /// The most a route learned from a neighbor is worth: a route
-    /// told as the best there is came through that neighbor, so it
-    /// is taken one under, and a minimum quality of 255 admits only
-    /// a node's own.
+    /// The highest quality a route learned from a neighbor can have.  A
+    /// route that a neighbor advertises at 255 is taken as 254, so that a
+    /// minimum quality of 255 admits only a node's own routes.
     pub const RELAYED_MAX: Self = Self(std::num::NonZeroU8::new(254).unwrap());
 
     pub const MIN: Self = Self(std::num::NonZeroU8::MIN);

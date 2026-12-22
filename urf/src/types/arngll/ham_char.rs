@@ -113,9 +113,8 @@ impl TryFrom<u16> for Chunk {
             HamChar((v / BASE % BASE) as u8),
             HamChar((v % BASE) as u8),
         ]);
-        // NUL pads the end of a chunk and nothing else: the range
-        // keeps a NUL out of the first place, and this one out of the
-        // middle.
+        // NUL may only pad the end of a chunk.  The range check keeps it
+        // out of the first place, and this check out of the middle.
         if chunk.0[1].is_nul() && !chunk.0[2].is_nul() {
             return Err(InvalidChunk);
         }

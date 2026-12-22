@@ -120,7 +120,7 @@ fn a_digit_is_zero_to_nine() {
     assert_eq!(Digit::try_from(0xA), Err(ParseError::BadNibble(0xA)));
 }
 
-/// Debug names the type round the address as it displays.
+/// Debug shows the type name around the address in its display form.
 #[test]
 fn debug_names_the_type_round_the_displayed_address() {
     assert_eq!(

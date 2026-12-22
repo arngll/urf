@@ -3,9 +3,8 @@
 //! Validated port numbers.
 //!
 //! Defines [`Num`], a validated port number in the range 1..=65535.
-//! In the session server a port number identifies a packetd
-//! channel for display and configuration; packetd itself owns
-//! port semantics.
+//! A port number identifies one of packetd's channels, and packetd
+//! defines what a port does.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -121,8 +120,7 @@ impl fmt::Display for Name {
 /// A validated port number in the range 1..=65535.
 ///
 /// Port numbers identify physical or virtual radio ports in the node.
-/// Zero is not a valid port number, and packetd numbers ports up to 65535
-/// ports.
+/// Zero is not a valid port number.
 ///
 /// # Examples
 ///
@@ -163,25 +161,22 @@ impl Num {
     }
 }
 
-/// The loopback: where a call to an address this station answers at is
-/// served, rather than being put on the air.
+/// The loopback port, where a call to an address this station answers at
+/// is served instead of being put on the air.
 ///
-/// A port number like any other, so a session that arrived this way
-/// says where it came from and a listener can name it in the ports it
-/// answers on.  It has no `Mac`: there is no modem, no channel and
-/// nothing to transmit on, and the switch's accessors know it by name
-/// instead.
+/// It is a port number like any other, so a session that arrived this way
+/// can say where it came from, and a listener can name it among the ports
+/// it answers on.  packetd has no `Mac` for it, because there is no modem
+/// and no channel to transmit on.
 pub const LOCAL: Num = Num(NonZeroU16::MAX);
 
-/// What the loopback is called, in `PORTS` and wherever a port is
-/// named.
+/// The loopback's name, in `PORTS` and wherever a port is named.
 pub const LOCAL_NAME: &str = "LOCAL";
 
 /// The highest number a configured port may take.
 ///
-/// One below [`LOCAL`], so the loopback's number is reserved by
-/// construction: a configuration cannot produce it, and nothing has to
-/// check that it did not.
+/// It is one below [`LOCAL`], so a configuration cannot use the
+/// loopback's number.
 pub const HIGHEST: u16 = u16::MAX - 1;
 
 impl fmt::Display for Num {

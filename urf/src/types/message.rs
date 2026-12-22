@@ -611,10 +611,10 @@ impl Header {
     }
 }
 
-/// Which messages a command means: a query the store answers when
-/// the command needs the messages, so `[and [mine] [older 30]]`
-/// composes and stays true as the store changes; or, once a listing
-/// has been shown, those messages themselves.
+/// Which messages a command acts on.  Most variants are queries that the
+/// store answers when the command needs the messages, so they compose
+/// (`[and [mine] [older 30]]`) and stay correct as the store changes.
+/// [`Listed`](Self::Listed) is instead the messages a listing showed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selection {
     /// Every message the user may see.
