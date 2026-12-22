@@ -17,10 +17,10 @@ pub struct PtyConfig {
     pub symlink_path: std::path::PathBuf,
 }
 
-/// Open a PTY master and create a symlink to the slave device.
+/// Open a PTY, and create a symlink to its slave device at
+/// `config.symlink_path`, where external software can open it.
 ///
-/// Returns the master `OwnedFd` handle. The slave path is symlinked to
-/// `config.symlink_path` so external software can open it.
+/// Returns the PTY's master.
 #[cfg(unix)]
 pub fn open_pty(config: &PtyConfig) -> std::io::Result<OwnedFd> {
     use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};

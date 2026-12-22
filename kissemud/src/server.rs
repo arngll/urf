@@ -2,10 +2,9 @@
 
 //! The event loop of an emulated TNC.
 //!
-//! Opens a PTY, feeds the bytes read from it to the TNC2 or WA8DED state
-//! machine, and carries out the resulting actions (connect, disconnect,
-//! send data) through packetd.  Portable across Unix platforms (Linux,
-//! FreeBSD).
+//! The loop opens a PTY, feeds the bytes read from it to the TNC2 or
+//! WA8DED state machine, and carries out the resulting actions (connect,
+//! disconnect, send data) through packetd.
 
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;

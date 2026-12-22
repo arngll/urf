@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! TNC2 command-mode state machine.
+//! The state machine of a TNC in TNC2 mode.
 //!
-//! Implements the TNC2 command set for external software compatibility.
-//! Pure state machine with no I/O.
+//! It implements the TNC2 command set, for software that was written to
+//! drive a TNC2.  It does no I/O: it is given the program's input and
+//! returns the actions to carry out.
 
 use crate::config::Streams;
 use crate::packetd::{self, Paclen};
@@ -16,11 +17,11 @@ use urf::wire::ax25;
 /// TNC operating mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
-    /// Command mode -- user types TNC commands.
+    /// Command mode: each line of input is a TNC command.
     Command,
-    /// Converse mode -- all input sent as data.
+    /// Converse mode: each line of input is sent as data.
     Converse,
-    /// Transparent mode -- raw binary pass-through.
+    /// Transparent mode: all input is sent as data, unchanged.
     Transparent,
 }
 
@@ -50,9 +51,9 @@ pub struct Session {
     monitor: bool,
     /// UNPROTO destination.
     unproto_dest: Path,
-    /// Per-stream callsign.
+    /// The callsign of each stream, set by `CONNECT` or `STREAMCALL`.
     stream_calls: Vec<Option<station::Id>>,
-    /// Per-stream connected state.
+    /// The state of each stream's link.
     links: Vec<Link>,
     /// Line buffer for command/converse mode.
     line_buf: Vec<u8>,
@@ -124,7 +125,8 @@ impl Session {
         let cmd = parts[0].to_ascii_uppercase();
         let args = if parts.len() > 1 { parts[1].trim() } else { "" };
 
-        // These commands produce their own prompt.
+        // These commands produce their own prompt, or enter a mode that has
+        // none.
         match cmd.as_str() {
             "CONNECT" | "C" => return self.cmd_connect(args),
             "MYCALL" | "MY" => return self.cmd_mycall(args),
@@ -365,7 +367,10 @@ impl FrontEnd for Session {
                 if self.mode == Mode::Command {
                     actions.append(&mut self.process_command(&line));
                 } else {
-                    // Converse mode -- send non-empty lines as data
+                    // In converse mode a line is sent as data unless it is
+                    // empty.  If the first part of the line has already been
+                    // sent because it reached PACLEN, the rest is sent even
+                    // if it is empty.
                     if !line.is_empty() || self.line_sent {
                         let mut data = line.into_bytes();
                         data.push(b'\r');
