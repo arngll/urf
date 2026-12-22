@@ -2025,13 +2025,19 @@ is the same code for each.
   its own.
 * `netromd` has nothing to do.  packetd keeps the NET/ROM routes and
   broadcasts NODES, and an interface's alias is advertised while a
-  program listens there, not from `nrbroadcast`.
+  program listens there, not from `nrbroadcast`.  When it runs, the
+  nodes it hears are refused as any NET/ROM route to a node is, and the
+  broadcasts it sends go out as the UI frames they are, beside
+  packetd's.
 * Of two sockets listening with the null callsign at one address, the
   one that began to listen last receives a call, where the kernel gave
   it to the one bound last.
 * `connect` from a ROSE socket bound with the null callsign fails with
   `EADDRNOTAVAIL`, where the kernel placed a call from the null
   callsign.
+* An AX.25 route to the null callsign, which the kernel kept as the
+  default route for its device, is refused with `EINVAL`, since every
+  neighbor in packetd's table has an address.
 * An X.121 address in a `sockaddr_rose` or a `rose_route_struct` is ten
   decimal digits, and a callsign is an address or the null callsign.
   Five or seven octets that are not are refused with `EINVAL`, where the
@@ -2157,14 +2163,15 @@ before it, all unmodified.  From ax25-apps they are `call`, `listen`,
 that open an AX.25, NET/ROM, ROSE or packet socket or change an
 interface, and those `ax25d` starts on a socket it accepted.  The
 programs that work on kernel devices and line disciplines, such as
-`kissattach`, are left out.  A program of ours, linked with that `libax25` and with librax25, lists the ports
-`ax25_config_load_ports` loads from an `axports` the test writes.  They
-must be those whose interface lsockemud serves and whose port the live
-packetd has, and no others.  `call` connects through lsockemud and
-packetd to another station, over AX.25, NET/ROM and ROSE, and exchanges
-text with it, and `listen` shows the frames of that exchange.  A program
-of ours that listens answers a call placed by the other station through
-its own packetd, and prints the caller's address that `accept` gave it.
+`kissattach`, are left out.  A program of ours, linked with that
+`libax25` and with librax25, lists the ports `ax25_config_load_ports`
+loads from an `axports` the test writes.  They must be those whose
+interface lsockemud serves and whose port the live packetd has, and no
+others.  `call` connects through lsockemud and packetd to another
+station, over AX.25, NET/ROM and ROSE, and exchanges text with it, and
+`listen` shows the frames of that exchange.  A program of ours that
+listens answers a call placed by the other station through its own
+packetd, and prints the caller's address that `accept` gave it.
 
 `libax25`'s functions that reach the system are tested in groups.  For
 each group a program of ours calls each function and prints what it
@@ -2277,6 +2284,31 @@ sends its text once and stays in the foreground (`-s` and `-f`, from its
 manual page).  It sends from the address of the port it is given to
 `IDENT`, which the manual page names as its destination, and the other
 station receives it there.
+
+The programs that set or list something each have a test that runs them
+with librax25 preloaded and compares what they print, their exit status
+and the text of the `/proc/net` file they change.  They are `axparms`,
+`nrparms`, `rsparms`, `nrattach`, `rsattach` and `kissparms`, and the
+same tests hold the refusals the departures give.  `axctl` changes and
+then ends the connection a running `call` has open.
+
+The daemons, `mheardd`, `ax25mond`, `rxecho`, `netromd` and `ax25rtd`,
+are started as they start themselves, in the background, while the far
+station sends what they listen for.  Their system log goes to a file of
+the test's, through the library the `fpad` test uses.  `ax25mond` reads
+its configuration from `/etc/ax25` alone, so its test gives it a mount
+namespace of its own with a directory of the test's there.  `ax25rtd`
+finds its ports with `SIOCGIFCONF`, which the host's kernel answers
+without lsockemud's interfaces, so it learns nothing and `ax25rtctl`
+lists nothing.
+
+`ax25d` also starts `axwrapper`, `axgetput`, `axspawn` and `ttylinkd`,
+and the far station compares what it is sent.  `bget` and `bput`
+transfer a file with the far station on a terminal that `script` gives
+them, since they refuse to run without one.  `axspawn` runs under
+`fakeroot` and gets as far as `login`, which finds that it is not the
+superuser.  No talk daemon answers `ttylinkd`, which waits 30 seconds
+for each of two requests, so its test in each family takes a minute.
 
 `fpad`, the daemon of FPAC's ROSE node, is built unmodified from FPAC's
 release 4.2.2 against the same `libax25`, configured to keep its files
