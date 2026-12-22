@@ -8,7 +8,7 @@ it, and what the scripts have in common.
 ## Design
 
 There is one `tools/` directory, at the top of the workspace.  It is
-flat, and holds one script for each check.
+flat and holds one script for each check.
 
 ### Conventions
 
@@ -20,8 +20,8 @@ Every check script:
   cargo where cargo does the work.
 - Writes JSON to stdout, and nothing else there.
 - Exits 0 when clean, 2 when the check is blocked (it found something,
-  or it could not run what it was asked to), and 1 when the tool itself
-  failed.
+  or it could not run what it was asked to run), and 1 when the tool
+  itself failed.
 - Keeps shared jq in `tools/*.jq`, included with `jq -L tools`.
 - Has a self-test, `tools/NAME-test.sh`, that runs in seconds against
   fixtures in `tools/testdata/NAME/` and touches no cargo build.
@@ -30,17 +30,17 @@ Each check keeps its baseline in one file and its allow-list in another
 (`tools/NAME-baseline.json`, `tools/NAME-allowed.json`).  Entries are
 keyed by workspace-relative path (`ubbnode/src/bbs/mode.rs`), or by
 crate where the check counts per crate.  The real-time check's baseline
-is keyed by machine instead, since a margin is a property of the machine
-as much as of the code.  Its key is the host name, and each entry
-records the CPU and the conditions the margins were measured in.  When a
+is keyed by machine instead, because a margin depends on the machine as
+much as on the code.  Its key is the host name, and each entry records
+the CPU and the conditions in which the margins were measured.  When a
 baseline was recorded under a layout that no longer exists, the daily
 run rebases it; nobody does so by hand.
 
 ### Two loops
 
-- **The edit/compile/test loop** runs `tools/check.sh` (compile and
+- **The edit/compile/test loop** uses `tools/check.sh` (compile and
   clippy diagnostics), `tools/lint.sh` (formatting and clippy) and
-  `tools/test.sh -p CRATE…` (the tests of the crates a change
+  `tools/test.sh -p CRATE…` (the tests of the crates that a change
   touches).  `tools/verify-build.sh -p CRATE…` runs the three, and
   `tools/commit.sh` commits only when it passes.
 - **The daily run**, `tools/daily.sh`, runs everything that takes long,
@@ -79,7 +79,7 @@ run rebases it; nobody does so by hand.
 | `bench.sh` | Each receiver's real-time margin holds within 10% of this machine's baseline, measured on a preferred core of a cool, idle machine. |
 
 `linux-vm.sh status|start|stop` is not a check itself; `interop.sh`
-calls it.  The guest lives in the directory that `LINUX_VM` names,
+calls it.  The guest is kept in the directory that `LINUX_VM` names,
 `/home/cross/tmp/linux-vm` by default.  The README there says how the
 image was built and how QEMU runs it; the script does not build it.
 
@@ -103,14 +103,14 @@ a fixture directory with stubs for QEMU and ssh, and starts no guest.
 `interop.sh` builds Direwolf with cmake from `DIREWOLF_SRC`,
 `/home/cross/reference/direwolf` by default.  It builds in a copy of the
 source under `direwolf-interop-build` in its cache, and leaves the
-build's output in `direwolf-interop-build.log` beside it.  gpsd, hamlib,
-gpiod and DNS-SD are turned off, because the tests use none of them, and
-with DNS-SD Direwolf would announce itself on the local network.
-`DIREWOLF_BIN`, if set, names a built `direwolf` to use instead.  When
-there is no source, or the build fails, or `DIREWOLF_BIN` names nothing
-that can be run, `packetd::direwolf` is not run.  It is then listed
-under `tests.missing_dependency`, with the reason under `missing`, as
-LinBPQ's tests are.
+build's output in `direwolf-interop-build.log` beside it.  The build
+turns off gpsd, hamlib, gpiod and DNS-SD, because the tests use none of
+them, and because with DNS-SD Direwolf would announce itself on the
+local network.  `DIREWOLF_BIN`, if set, names a built `direwolf` to use
+instead.  When there is no source, or the build fails, or `DIREWOLF_BIN`
+names nothing that can be run, the script does not run
+`packetd::direwolf`.  It lists it under `tests.missing_dependency`, with
+the reason under `missing`, as it does for LinBPQ's tests.
 
 The tests run against a corrected Direwolf.  Its `NCHANNEL` command maps
 a channel to a KISS TNC reached over TCP, which lets packetd reach
@@ -132,10 +132,11 @@ its copy before building it:
 `ax25_link.c`, which holds the link layer the tests are about, is not
 changed.
 
-Because of these edits, two things differ from Direwolf on the air.  A
-request to seize a channel is granted at once, so Direwolf acknowledges
-sooner than it would after waiting for a radio channel to clear.  And
-nothing reports the channel busy, so Direwolf never pauses T1.
+Because of these edits, Direwolf in the tests differs in two ways from
+Direwolf on the air.  A request to seize a channel is granted at once,
+so Direwolf acknowledges sooner than it would if it had to wait for a
+radio channel to clear.  Also, nothing reports the channel busy, so
+Direwolf never pauses T1.
 
 A `DIREWOLF_BIN` without the correction makes the tests fail, because
 Direwolf refuses the callsign they register.  If the copy in the cache
@@ -143,31 +144,31 @@ lacks the correction, the script builds it again.
 
 ### Real-time measurement conditions
 
-A margin measured on a hot or busy machine reads low.  On the
-Ryzen 9 5950X (amd-pstate-epp, `powersave` governor, EPP
-`balance_performance`), for example, one single-threaded run takes Tctl
-from 67 to 86 °C and caps the boost clock.  The bench's core ran at a
-median of about 4.3 GHz rather than 5.09, and the code that the baseline
-was recorded from measured 6–11% under that baseline.  `bench.sh`
-therefore controls and records the conditions it measures in.
+A margin measured on a hot or busy machine reads low.  On the Ryzen 9
+5950X (amd-pstate-epp, `powersave` governor, EPP `balance_performance`),
+for example, one single-threaded run takes Tctl from 67 to 86 °C and
+caps the boost clock.  The bench's core then ran at a median of about
+4.3 GHz rather than 5.09, and the same code that the baseline was
+recorded from measured 6–11% under that baseline.  `bench.sh` therefore
+controls and records the conditions it measures in.
 
 - **Build first.**  `cargo bench --no-run` builds the bench before
   anything is checked, so the build's heat and load are not measured.
-- **Pin to a preferred core.**  The run goes under `taskset -c CORE`.
+- **Pin to a preferred core.**  The bench runs under `taskset -c CORE`.
   CORE is the lowest-numbered of the CPUs with the highest
-  `cpufreq/amd_pstate_prefcore_ranking` in sysfs (cores 0, 6, 16 and
-  22 on the 5950X).  On a machine without a ranking, the highest
-  `cpufreq/cpuinfo_max_freq` is used instead, and on one with neither,
+  `cpufreq/amd_pstate_prefcore_ranking` in sysfs (cores 0, 6, 16 and 22
+  on the 5950X).  On a machine without a ranking, the script uses the
+  highest `cpufreq/cpuinfo_max_freq` instead, and on one with neither,
   CORE is `BENCH_CORE`, or 0.
-- **Refuse a busy or hot machine.**  Before the run, the one-minute
-  load average (`/proc/loadavg`) must be at most `MAX_LOAD` (1) and
-  the package temperature at most `MAX_TCTL` (70 °C).  The
-  temperature is hwmon's `k10temp` `Tctl`, or `coretemp`
-  `Package id 0`; a machine with neither is not refused for heat.
-  `BENCH_MAX_LOAD` and `BENCH_MAX_TCTL` override the bounds.
-  `bench.sh` polls every 10 s for up to `BENCH_WAIT` seconds (600 by
-  default) for the machine to settle.  If it does not, the script
-  reports blocked (exit 2) with the conditions it read and the reason,
+- **Refuse a busy or hot machine.**  Before the run, the one-minute load
+  average (`/proc/loadavg`) must be at most `MAX_LOAD` (1) and the
+  package temperature at most `MAX_TCTL` (70 °C).  The temperature is
+  read from hwmon, as `k10temp` `Tctl` or `coretemp` `Package id 0`; a
+  machine with neither is not refused for heat.  `BENCH_MAX_LOAD` and
+  `BENCH_MAX_TCTL` override the bounds.  `bench.sh` polls every 10 s for
+  up to `BENCH_WAIT` seconds (600 by default) for the machine to settle.
+  If it does not, the script reports blocked (exit 2) with the
+  conditions it read and the reason, which is
   `too busy to measure: load 2.5 is above 1` or
   `too hot to measure: k10temp Tctl 75 C is above 70 C`.  Like every
   slow check, it blocks nothing else.
@@ -186,6 +187,6 @@ therefore controls and records the conditions it measures in.
   `--rebaseline` writes the same object into the machine's entry in
   `bench-baseline.json`, beside `cpu` and `margins`.
 
-`BENCH_SYS` and `BENCH_PROC` replace the directories it reads as `/sys`
-and `/proc`; `tools/bench-test.sh` points them at fake trees, with a
-stub `cargo` and `taskset` first on `PATH`.
+`BENCH_SYS` and `BENCH_PROC` name directories for the script to read in
+place of `/sys` and `/proc`.  `tools/bench-test.sh` points them at fake
+trees, and puts a stub `cargo` and `taskset` first on `PATH`.
