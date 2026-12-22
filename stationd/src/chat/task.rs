@@ -8,26 +8,6 @@
 //! values on a channel.  Each configured link also has a **link task**
 //! (`LinkTask::run`), which connects the link, carries its messages, and
 //! retries after a delay when it is lost.
-//!
-//! # Architecture
-//!
-//! ```text
-//!                 ┌──────────────────────┐
-//!   cmd_tx ──────▸│    run_chat_task()    │
-//!                 │                      │
-//!                 │  Server (owned)       │
-//!                 │                      │
-//!                 │  select! {           │
-//!                 │    cmd_rx.recv()      │
-//!                 │    timer.tick()       │
-//!                 │  }                   │
-//!                 └──────────────────────┘
-//!                         │
-//!            ┌────────────┼────────────┐
-//!            ▼            ▼            ▼
-//!     link_task(0)  link_task(1)  link_task(N)
-//!     connect/bridge/backoff per link
-//! ```
 
 use std::collections::HashMap;
 use std::sync::Arc;

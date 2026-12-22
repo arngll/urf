@@ -1277,7 +1277,8 @@ mod tests {
         assert!(!messages.pending_for_remote(&w1aw).unwrap().is_empty());
 
         fwd_handle.confirm_sent(msg_id, w1aw).await.unwrap();
-        // Send a round-trip query to ensure the fire-and-forget has been processed.
+        // confirm_sent does not wait for a reply.  By the time the task
+        // answers this query, it has processed the confirmation.
         let _ = fwd_handle.partners().await;
 
         assert!(messages.pending_for_remote(&w1aw).unwrap().is_empty());

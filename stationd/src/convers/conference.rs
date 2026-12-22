@@ -71,7 +71,7 @@ fn seen(member: &Member) -> Seen {
     }
 }
 
-/// The conference this host holds.
+/// The conference as this host knows it.
 pub(crate) struct Conference {
     /// This host's name, as it goes on the wire.
     host: Name,
@@ -319,11 +319,11 @@ impl Conference {
                 self.looped(link, self.host.clone(), self.host.clone())
             }
             Host::Hello { name, .. } => {
-                // Two stations that each link to the other end up with
-                // two circuits between them, and everything said would
-                // cross both.  We keep the link that the lower-named host
-                // opened.  Both ends reach that answer without asking
-                // each other.
+                // Two stations that each link to the other end up with two
+                // circuits between them, and everything said would cross
+                // both.  We keep the link that the lower-named host opened,
+                // because both ends can work that out without asking each
+                // other.
                 let spare = self.duplicate(link, &name);
                 let known = self.linked.entry(link).or_default();
                 known.name = name.clone();

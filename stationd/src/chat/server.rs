@@ -50,7 +50,8 @@ pub(crate) struct Config {
 }
 
 impl Config {
-    /// Build from station config and node identity.
+    /// Build the chat configuration from the station's, or `None` if chat
+    /// is not configured.
     pub(crate) fn from_station_config(config: &urf::config::Config) -> Option<Self> {
         let chat = config.services.as_ref()?.chat.as_ref()?;
         let call = chat.address.iter().find_map(|a| match a {
@@ -80,13 +81,13 @@ pub(crate) struct Server {
     /// All known remote nodes, keyed by node id.
     nodes: BTreeMap<station::Id, Node>,
     heard_of: BTreeSet<station::Id>,
-    /// Chat links (parallel to config.links).
+    /// The chat links, in the same order as `config.links`.
     links: Vec<Link>,
 
     /// Duplicate suppression cache.
     dup_cache: LruCache<(station::Id, String), Instant>,
 
-    /// Per-link data TX channels for structured IO.
+    /// The queue of messages to send on each link, read by the link's task.
     link_txs: HashMap<LinkId, backlog::Writer<Outbound>>,
 
     published: Vec<(station::Id, Event)>,
@@ -334,9 +335,8 @@ impl Server {
     pub(crate) fn link_connected(&mut self, link_id: LinkId, outbound: backlog::Writer<Outbound>) {
         self.link_txs.insert(link_id, outbound);
         if let Some(link) = self.find_link_mut(link_id) {
-            // The link task has a new session, whatever state we had
-            // recorded for the link.  A task that reconnected after a
-            // drop that we also saw starts again with a greeting.
+            // The link task has a new session, so the link starts again at
+            // the greeting, whatever state we had recorded for it.
             link.life = Life::Greeting;
             link.last_heard = Instant::now();
 
