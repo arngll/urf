@@ -1,22 +1,27 @@
 # aprsd
 
-APRS for a station that runs [packetd](../packetd): aprsd hears the UI
-frames packetd reports over its session interface, keeps the
-station database, gates to and from APRS-IS, beacons, and
-sends and acknowledges messages.  It serves what it has heard to
-[ubbnode](../ubbnode) over a small gRPC service of its own, `proto/aprs`,
-for the node's APRS pages and commands; `ubbnode::aprs::Client` is
-ubbnode's side of it.
+aprsd provides APRS for a station that runs [packetd](../packetd), the
+daemon that implements the packet protocols.  It hears the UI frames
+that packetd reports over its session interface, keeps the station
+database, gates to and from APRS-IS, beacons, and sends and acknowledges
+messages.
 
-It speaks the `usession` protocol directly; it needs nothing of stationd.
-The igate (`src/igate.rs` and the modules around it) is sans-IO and
-is the one that lived in stationd.
+aprsd serves what it has heard over a small gRPC service of its own,
+`proto/aprs`.  [ubbnode](../ubbnode), the node and BBS program, uses it
+for the node's APRS pages and commands, through
+`urf::aprs::client::Client`.
+
+aprsd speaks packetd's gRPC interface, `packet.v1`, directly, and needs
+nothing from stationd, the station daemon.  The igate (`src/igate.rs`
+and the modules around it) is sans-IO.
 
 ## Running
 
 ```sh
 aprsd aprsd.kdl
 ```
+
+The configuration is a KDL document:
 
 ```kdl
 daemon {
@@ -59,51 +64,75 @@ aprs {
 }
 ```
 
-`daemon.address` is packetd's `sessions.address`.  aprsd waits for
-packetd when it starts, asking for its ports until it answers.  When
-packetd ends the stream of frames aprsd hears, or goes away, aprsd
-subscribes again, as it does after a restart of packetd; it retries
-after 100 ms, doubling the wait to at most 30 s, and starts over from
-100 ms once packetd answers.  `serve.address` is
-where ubbnode reaches this daemon.  Under `aprs`: `id` is the station
-APRS transmits as; `dest` the tocall (default `APBPQR`); `ports` the
-packetd ports it hears and sends on, every port when none are named;
-`rx_only #true` sends nothing; `max_stations` (default 5000) bounds
-the database; `position` is needed by `beacon`, unless there is a `gps`; `igate.passcode` must
-be the passcode for `id`, and without one the uplink is receive-only;
-aprsd does not digipeat: packetd's ports do, by `digipeat-trace`,
-`digipeat-flood` and `digipeat-aliases`, and aprsd refuses a
-`digipeat` block.  Each `object "NAME"`
-is an APRS object the station beacons, to APRS-IS and on its ports,
-from when it starts and then every `interval` (default `"30m"`): its
-name is 1 to 9 printable characters, and it needs a `position` and a
-`symbol`; `comment` is optional.  A `symbol` is a table, `/`, `\` or
-an overlay `0`-`9` or `A`-`Z`, and a printable code.
-A sysop's `APRS OBJECT KILL NAME` at
-the node sends the object once as killed and beacons it no more; the
-name is matched exactly, case and all.  `killed_objects` names a file
-each kill is written to, one name a line, and an object it names stays
-killed when aprsd starts again; without it a kill lasts until then.
-`weather.address` is a weather server, `unix "/path"` or `url
-"http://host:port"`, speaking `proto/weather`; aprsd asks it for the
-conditions every `interval` (default `"30m"`) and beacons them, with
-`position` when there is one and positionless when not, and asks it
-again to answer `?WX?`.  With no `weather` block there is no APRS
-weather, and a `weather` block without an `address` is refused.
+`daemon.address` is the address that packetd's own configuration gives
+as `sessions.address`.  When aprsd starts, it waits for packetd by
+asking for its ports until packetd answers.  If packetd later ends the
+stream of frames that aprsd hears, or goes away, as it does when it is
+restarted, aprsd subscribes again.  It retries after 100 ms, doubling
+the wait to at most 30 s, and starts over from 100 ms once packetd
+answers.
+
+`serve.address` is where ubbnode reaches aprsd.
+
+These keys of the `aprs` block describe the station:
+
+* `id` is the station that aprsd transmits as.
+* `dest` is the tocall (default `APBPQR`).
+* `ports` lists the packetd ports that aprsd hears and sends on.  If it
+  names none, aprsd uses every port.
+* `rx_only #true` makes aprsd send nothing.
+* `max_stations` (default 5000) limits the size of the database.
+* `position` is required if there is a `beacon` block, unless there is
+  also a `gps` block.
+* `igate.passcode` must be the passcode for `id`.  Without one, the
+  uplink is receive-only.
+
+aprsd does not digipeat, and refuses a `digipeat` block, because
+packetd's ports do that.  packetd's configuration sets it with
+`digipeat-trace` and `digipeat-flood`, and the station identity that
+packetd is given names further aliases with `digipeat`.
+
+Each `object "NAME"` block is an APRS object that the station beacons,
+both to APRS-IS and on its ports, when aprsd starts and then every
+`interval` (default `"30m"`).  The name is 1 to 9 printable characters.
+A `position` and a `symbol` are required, and `comment` is optional.  A
+`symbol` is a table, which is `/`, `\` or an overlay `0`-`9` or `A`-`Z`,
+and a printable code.
+
+When a sysop gives the command `APRS OBJECT KILL NAME` at the node,
+aprsd sends the object once more, marked as killed, and then stops
+beaconing it.  The name must match exactly, including its case.
+`killed_objects` names a file in which aprsd records each kill, one name
+to a line.  An object named in that file stays killed when aprsd starts
+again; without the file, a kill lasts only until aprsd restarts.
+
+`weather.address` is a weather server that speaks `proto/weather`,
+either `unix "/path"` or `url "http://host:port"`.  aprsd asks it for
+the conditions every `interval` (default `"30m"`) and beacons them, with
+`position` if there is one and as a positionless report if not.  It also
+asks the server when it has to answer `?WX?`.  Without a `weather` block
+there is no APRS weather, and a `weather` block without an `address` is
+refused.
+
 `gps.address` is a TCP source of NMEA sentences, such as BlueNMEA or
-gpsd's NMEA output relayed to a port; aprsd reads the RMC and GGA
-sentences, beacons the fix's position with its course and speed, and
-beacons by smart beaconing, in place of `beacon.interval`: every
-`fast_rate` (default `"1m"`) at `fast_speed` knots (60) and above,
-every `slow_rate` (`"30m"`) at `slow_speed` (2) and below, and between
-the two in proportion, and once `turn_time` (`"15s"`) has passed after
-a turn of more than `turn_min` (20) plus `turn_slope` (240) divided by
-the speed, in degrees.  With `gps`, `beacon` needs no `position`, and
-sends nothing until the first fix.
+gpsd's NMEA output relayed to a port.  aprsd reads the RMC and GGA
+sentences and beacons the position of the fix with its course and speed.
+With `gps`, `beacon` needs no `position`, and sends nothing until the
+first fix.
+
+With `gps`, aprsd also uses smart beaconing in place of
+`beacon.interval`.  At `fast_speed` (60 knots) and above it beacons
+every `fast_rate` (default `"1m"`), and at `slow_speed` (2 knots) and
+below, every `slow_rate` (`"30m"`).  Between the two speeds the interval
+is in proportion.  aprsd also beacons once `turn_time` (`"15s"`) has
+passed after a turn of more than a threshold, which in degrees is
+`turn_min` (20) plus `turn_slope` (240) divided by the speed.
 
 ## Building and testing
 
-The tools emit JSON and exit 0 when clean, 2 when blocked.
+The tools are in the workspace's `tools/` directory, and are run from
+the top of the workspace.  They emit JSON and exit 0 when clean, 2 when
+blocked.
 
 ```sh
 tools/check.sh          # compile
