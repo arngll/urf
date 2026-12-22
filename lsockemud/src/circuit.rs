@@ -198,13 +198,17 @@ where
             }
             Controlled::Kill => {
                 let _ = reply.send(ControlReply::Answered(Reply::done(Vec::new())));
-                let phase = std::mem::replace(&mut self.phase, Phase::Finished);
-                if let Some(mut ending) = phase.ending(self.state.clear()) {
-                    ending.ended().await;
-                }
-                self.enter_cleared();
+                self.kill().await;
             }
         }
+    }
+
+    async fn kill(&mut self) {
+        let phase = std::mem::replace(&mut self.phase, Phase::Finished);
+        if let Some(mut ending) = phase.ending(self.state.clear()) {
+            ending.ended().await;
+        }
+        self.enter_cleared();
     }
 
     async fn answer(&mut self, asking: Asking) {

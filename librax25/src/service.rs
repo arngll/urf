@@ -206,7 +206,7 @@ fn service_path() -> OsString {
     named.unwrap_or_else(|| SOCKET_PATH.into())
 }
 
-fn connect(on_signal: OnSignal) -> Result<Descriptor, Failure> {
+fn service_address() -> Result<(sockaddr_un, socklen_t), Failure> {
     let path = service_path();
     let path = path.as_bytes();
     let mut address: sockaddr_un = unsafe { mem::zeroed() };
@@ -217,7 +217,11 @@ fn connect(on_signal: OnSignal) -> Result<Descriptor, Failure> {
     for (slot, octet) in address.sun_path.iter_mut().zip(path) {
         *slot = *octet as c_char;
     }
-    let length = (PATH + path.len() + 1) as socklen_t;
+    Ok((address, (PATH + path.len() + 1) as socklen_t))
+}
+
+fn connect(on_signal: OnSignal) -> Result<Descriptor, Failure> {
+    let (address, length) = service_address()?;
     let fd = kernel::socket(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0);
     if fd < 0 {
         return Err(Failure::Errno(Errno::last()));
