@@ -11,7 +11,7 @@ use urf::types::netrom::routing::Quality;
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::NeighborLinked;
-use urf::wire::calls::{Bind, Cause, CircuitStatus, Figures};
+use urf::wire::calls::{Bind, Cause, CircuitStatus, Figures, SequenceNumbers};
 use urf::wire::link::{Link as Medium, Medium as Wire};
 use urf::wire::netrom::{
     self as wire, Address, Advertisement, Called, Caller, Dial, Ended, Setting,
@@ -790,7 +790,11 @@ fn circuit_status() -> CircuitStatus<Netrom> {
         state: CircuitState::Connected,
         since: Default::default(),
         established,
-        figures: Figures { unsent: 100, ..Figures::default() },
+        figures: Figures {
+            unsent: 100,
+            sequence: SequenceNumbers { send: 200, receive: 17, acknowledged: 198 },
+            ..Figures::default()
+        },
         call: None,
     }
 }
@@ -862,7 +866,7 @@ fn a_netrom_socket_placing_a_call_has_the_node_called_and_its_options_awaiting_c
 fn a_connected_netrom_socket_has_its_circuits_window_and_unsent_from_its_status_or_else_the_default()
  {
     let socket = connected();
-    let expected = "KZ2X-2    G4KLX-0   KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  0/05   0/180   0/000  0/03   7   100     0 4711\n";
+    let expected = "KZ2X-2    G4KLX-0   KZ2X-2    nr0  00/00 00/00  3 200  17 198   0/120  0/05   0/180   0/000  0/03   7   100     0 4711\n";
     assert_eq!(line_of(&socket, Some(&circuit_status())).as_deref(), Some(expected));
     let expected = "KZ2X-2    G4KLX-0   KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));

@@ -2570,17 +2570,19 @@ fn an_option_set_on_a_call_is_answered_with_what_is_in_effect() {
 
 #[test]
 fn a_session_is_given_the_figures_of_its_call() {
+    use urf::wire::calls::SequenceNumbers;
+
     use crate::session::{Figures, Frames, Request, Sending};
     let nr = urf_protocol::seq::Seq::zero(urf_protocol::seq::Mod8);
     let (mut rose, _l, r) = switching();
     let (reader, _writer) = place_call(&mut rose);
     let start = rose.now;
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
-    let data = |text| bytes::Bytes::from_static(text);
+    let text = |text| bytes::Bytes::from_static(text);
     let written = [
-        Request::Data { pid: urf_protocol::ax25::Pid::NoLayer3, data: data(b"one") },
-        Request::Qualified(data(b"two")),
-        Request::Qualified(data(b"three")),
+        Request::Data { pid: urf_protocol::ax25::Pid::NoLayer3, data: text(b"one") },
+        Request::Qualified(text(b"two")),
+        Request::Qualified(text(b"three")),
     ];
     for request in written {
         assert!(rose.step(Picked::Session((r.via, lci(1)), Ok(request)), start));
@@ -2594,7 +2596,13 @@ fn a_session_is_given_the_figures_of_its_call() {
         taken: 3,
         call: Some(quiet),
         frames: Frames { sent: 4, again: 0, received: 1, rejects: 0, heard: Some(start) },
-        sending: Sending { round_trip: None, window: 7, unsent: 0, unacknowledged: 3 },
+        sending: Sending {
+            round_trip: None,
+            window: 7,
+            unsent: 0,
+            unacknowledged: 3,
+            sequence: SequenceNumbers { send: 3, receive: 0, acknowledged: 0 },
+        },
     };
     assert_eq!(reader.figures(), all_out);
 
@@ -2602,6 +2610,10 @@ fn a_session_is_given_the_figures_of_its_call() {
     r.sends(&mut rose, &on(lci(1), PacketBody::Rej { nr }));
     let frames = Frames { sent: 7, again: 3, received: 2, rejects: 0, heard: Some(rose.now) };
     assert_eq!(reader.figures(), Figures { frames, ..all_out });
+
+    r.sends(&mut rose, &on(lci(1), data(0, 2, b"four")));
+    let numbers = SequenceNumbers { send: 3, receive: 1, acknowledged: 2 };
+    assert_eq!(reader.figures().sending.sequence, numbers);
 }
 
 #[test]

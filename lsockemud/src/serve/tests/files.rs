@@ -50,8 +50,12 @@ fn cookie(socket: &OwnedFd) -> u64 {
 #[tokio::test]
 async fn proc_net_ax25_has_a_line_for_each_bound_ax25_socket_newest_first() {
     let (lsockemud, recorder, connected) = on_a_circuit().await;
-    let figures =
-        Figures { round_trip: Some(Duration::from_secs(2)), unsent: 300, ..Figures::default() };
+    let figures = Figures {
+        round_trip: Some(Duration::from_secs(2)),
+        unsent: 300,
+        sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
+        ..Figures::default()
+    };
     recorder.figures_as(Some(figures));
     let listener = lsockemud.listening(5).await;
     let (datagram, _) = lsockemud.made(AF_AX25, SOCK_DGRAM, 0).await;
@@ -63,7 +67,7 @@ async fn proc_net_ax25_has_a_line_for_each_bound_ax25_socket_newest_first() {
     let expected = format!(
         "{:016x} ??? KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 {}\n\
          {:016x} ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 {}\n\
-         {:016x} ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 2 4 256 300 0 {}\n",
+         {:016x} ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 5 3 2 0 10 0 3 0 300 0 0 0 10 2 4 256 300 0 {}\n",
         cookie(&datagram),
         inode(&datagram),
         cookie(&listener),
@@ -206,13 +210,17 @@ async fn proc_sys_net_netrom_obsolescence_count_initialiser_is_the_kernels_defau
 #[tokio::test]
 async fn a_socket_closed_on_a_circuit_is_in_state_2_with_inode_0_until_packetd_ends_the_circuit() {
     let (lsockemud, recorder, socket) = on_a_circuit_taking_no_writes().await;
-    let figures =
-        Figures { round_trip: Some(Duration::from_secs(2)), unsent: 300, ..Figures::default() };
+    let figures = Figures {
+        round_trip: Some(Duration::from_secs(2)),
+        unsent: 300,
+        sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
+        ..Figures::default()
+    };
     recorder.figures_as(Some(figures));
     let number = cookie(&socket);
     drop(socket);
     let disconnecting = format!(
-        "{number:016x} ax0 KZ2X-7 N0CALL-0,G4KLX-0 2 0 0 0 0 10 0 3 0 300 0 0 0 10 2 4 256 300 0 0\n"
+        "{number:016x} ax0 KZ2X-7 N0CALL-0,G4KLX-0 2 5 3 2 0 10 0 3 0 300 0 0 0 10 2 4 256 300 0 0\n"
     );
     lsockemud.until_file_reads(b"/proc/net/ax25", &disconnecting).await;
     assert_eq!(recorder.disconnects(0), 0);

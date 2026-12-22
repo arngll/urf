@@ -17,7 +17,7 @@ use urf::packet::double::{Double, Recorder, serve_at};
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::{self as wire, Path as Digipeaters};
-use urf::wire::calls::{self, Figures};
+use urf::wire::calls::{self, Figures, SequenceNumbers};
 use urf::wire::link::{Link, Medium, Offers, Port};
 
 use super::*;
@@ -2030,8 +2030,8 @@ const SIOCAX25GETINFOOLD: u64 = 0x89e9;
 
 const CONNECTED_INFO: [u8; 76] = [
     12, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0x2c, 1, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 4, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 3, 0, 0, 0, 2, 0,
+    0, 0, 5, 0, 0, 0, 0, 1, 0, 0, 4, 0, 0, 0,
 ];
 
 const BOUND_INFO: [u8; 76] = [
@@ -2049,7 +2049,8 @@ async fn siocax25getinfo_on_a_connected_socket_is_its_options_and_its_circuits_s
  {
     let (lsockemud, recorder) = recorded().await;
     recorder.circuits_as(Some(established()));
-    recorder.figures_as(Some(Figures { unsent: 2, window: 1, ..Figures::default() }));
+    let sequence = SequenceNumbers { send: 5, receive: 3, acknowledged: 2 };
+    recorder.figures_as(Some(Figures { unsent: 2, window: 1, sequence, ..Figures::default() }));
     let socket = lsockemud.bound_on_vhf().await;
     for (name, value) in [(AX25_T1, 5), (AX25_N2, 12)] {
         assert_eq!(lsockemud.call(&socket, setsockopt(name, value)).await, done(&[]));

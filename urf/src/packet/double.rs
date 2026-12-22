@@ -17,7 +17,7 @@ use tonic::{Request, Response, Status, Streaming};
 use crate::types::port;
 use crate::wire::State;
 use crate::wire::ax25;
-use crate::wire::calls::{Ax25, Circuit, CircuitStatus, Figures, Protocol, Rose};
+use crate::wire::calls::{Ax25, Circuit, CircuitStatus, Figures, Netrom, Protocol, Rose};
 use crate::wire::link::{Offers, Port};
 use crate::wire::netrom;
 use crate::wire::rose::{CallStatus, SwitchedCall};
@@ -1161,9 +1161,13 @@ impl Recorder {
                 let status = recorded.status::<Rose>(circuit.descriptor, established, figures)?;
                 Protocol::Rose(CircuitStatus { call: recorded.call, ..status }.into())
             }
-            Some(Asked::Netrom(_)) | None => {
-                return Err(Status::invalid_argument("an AX.25 or ROSE circuit"));
+            Some(Asked::Netrom(circuit)) => {
+                let established = recorded.netrom_circuits_as.clone().ok_or_else(unimplemented)?;
+                Protocol::Netrom(
+                    recorded.status::<Netrom>(circuit.descriptor, established, figures)?.into(),
+                )
             }
+            None => return Err(Status::invalid_argument("a circuit")),
         };
         Ok(v1::CircuitStatReply { protocol: Some(protocol) })
     }

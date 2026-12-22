@@ -16,7 +16,7 @@ use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, Seq};
 use super::ax25::{self, ClientPid, Path, Version};
 use super::calls::{
     AttachEvent, AttachRequest, Ax25, Bind, Cause, Circuit, ConnectRequest, Control, Endpoint,
-    ListenEvent, Netrom, Outcome, Reject, Rose, Unfit,
+    Figures, ListenEvent, Netrom, Outcome, Reject, Rose, SequenceNumbers, Unfit,
 };
 use super::link::{Framing, Medium, Mode, Modulation};
 use super::monitor::{Seen, Watch};
@@ -697,6 +697,31 @@ fn a_rose_callers_channel_is_the_same_both_ways_and_none_is_above_4095() {
     assert_eq!(v1::rose::Caller::from(caller), wire);
     let beyond = v1::rose::Caller { lci: 4096, ..wire };
     assert_eq!(refused::<rose::Caller, _>(beyond), named("lci", "4096 is not 0 to 4095"));
+}
+
+#[test]
+fn a_circuits_sequence_numbers_are_the_same_both_ways_and_none_is_above_255() {
+    let since_heard = Some(secs(7));
+    let wire = v1::Figures {
+        since_heard,
+        send_sequence: 255,
+        receive_sequence: 3,
+        acknowledged_sequence: 250,
+        ..v1::Figures::default()
+    };
+    let figures = Figures::try_from(wire).unwrap();
+    let expected = SequenceNumbers { send: 255, receive: 3, acknowledged: 250 };
+    assert_eq!(figures.sequence, expected);
+    assert_eq!(v1::Figures::from(figures), wire);
+
+    let cases = [
+        ("send_sequence", v1::Figures { send_sequence: 256, ..wire }),
+        ("receive_sequence", v1::Figures { receive_sequence: 256, ..wire }),
+        ("acknowledged_sequence", v1::Figures { acknowledged_sequence: 256, ..wire }),
+    ];
+    for (field, beyond) in cases {
+        assert_eq!(refused::<Figures, _>(beyond), named(field, "256 is not 0 to 255"));
+    }
 }
 
 fn wire_switched_side() -> v1::rose::SwitchedSide {

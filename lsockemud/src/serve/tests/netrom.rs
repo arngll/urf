@@ -694,7 +694,9 @@ async fn the_netrom_files_are_enetdown_while_packetd_is_out_of_reach() {
 
 #[tokio::test]
 async fn proc_net_nr_has_its_header_and_a_line_for_each_bound_netrom_socket_newest_first() {
-    let (lsockemud, _recorder, connected) = on_a_netrom_circuit().await;
+    let (lsockemud, recorder, connected) = on_a_netrom_circuit().await;
+    let sequence = SequenceNumbers { send: 200, receive: 17, acknowledged: 198 };
+    recorder.figures_as(Some(Figures { sequence, ..Figures::default() }));
     let listener = lsockemud.listening_on_nr0(5).await;
     let _unbound = lsockemud.netrom().await;
     let _ax25 = lsockemud.bound_on_vhf().await;
@@ -705,7 +707,7 @@ async fn proc_net_nr_has_its_header_and_a_line_for_each_bound_netrom_socket_newe
             inode(&listener)
         ),
         &format!(
-            "KZ2X-2    N0CALL-0  KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 {}\n",
+            "KZ2X-2    N0CALL-0  KZ2X-2    nr0  00/00 00/00  3 200  17 198   0/120  0/05   0/180   0/000  0/03   4     0     0 {}\n",
             inode(&connected)
         ),
     ]

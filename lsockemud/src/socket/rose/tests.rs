@@ -10,7 +10,7 @@ use urf::packet;
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::NeighborLinked;
-use urf::wire::calls::{Bind, Cause as Failure, CircuitStatus, Figures};
+use urf::wire::calls::{Bind, Cause as Failure, CircuitStatus, Figures, SequenceNumbers};
 use urf::wire::link::{Link as Medium, Medium as Wire};
 use urf::wire::rose::{self as wire, Caller, Cleared, Dial, Digipeaters, Node, Setting, UserData};
 use urf::wire::station::Identity;
@@ -1099,7 +1099,11 @@ fn circuit_status() -> CircuitStatus<Rose> {
         state: CircuitState::Connected,
         since: Default::default(),
         established,
-        figures: Figures { unsent: 100, ..Figures::default() },
+        figures: Figures {
+            unsent: 100,
+            sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
+            ..Figures::default()
+        },
         call: None,
     }
 }
@@ -1214,7 +1218,7 @@ fn a_rose_socket_holding_a_call_ringing_has_the_neighbor_and_channel_it_came_on(
 #[test]
 fn a_connected_rose_socket_has_its_circuits_lci_and_unsent_from_its_status_or_else_0() {
     let socket = connected();
-    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 123 00000  3  0  0  0   0 200 180 180   5   0/000   100     0 4711\n";
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 123 00000  3  5  3  2   0 200 180 180   5   0/000   100     0 4711\n";
     assert_eq!(line_of(&socket, Some(&circuit_status())).as_deref(), Some(expected));
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  3  0  0  0   0 200 180 180   5   0/000     0     0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
@@ -1240,17 +1244,17 @@ fn a_connected_rose_socket_has_its_calls_state_the_seconds_left_of_its_timer_and
         Some(Duration::from_millis(4_900)),
         Some(Duration::from_secs(599)),
     );
-    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 123 00000  3  0  0  0   4 200 180 180   5   9/010   100     0 4711\n";
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 123 00000  3  5  3  2   4 200 180 180   5   9/010   100     0 4711\n";
     assert_eq!(line_of(&socket, Some(&held_back)).as_deref(), Some(expected));
 
     let resetting =
         with_call(wire::CallState::AwaitingResetConfirmation, Some(Duration::from_secs(179)), None);
-    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 123 00000  4  0  0  0 179 200 180 180   5   0/010   100     0 4711\n";
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 123 00000  4  5  3  2 179 200 180 180   5   0/010   100     0 4711\n";
     assert_eq!(line_of(&socket, Some(&resetting)).as_deref(), Some(expected));
 
     let clearing =
         with_call(wire::CallState::AwaitingClearConfirmation, Some(Duration::from_secs(90)), None);
-    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 123 00000  2  0  0  0  90 200 180 180   5   0/010   100     0 4711\n";
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 123 00000  2  5  3  2  90 200 180 180   5   0/010   100     0 4711\n";
     assert_eq!(line_of(&socket, Some(&clearing)).as_deref(), Some(expected));
 }
 
@@ -1263,12 +1267,12 @@ fn a_closed_rose_socket_is_in_state_2_with_the_time_left_of_t3_once_packetd_send
         Some(Duration::from_secs(4)),
         Some(Duration::from_secs(600)),
     );
-    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    ???   123 00000  2  0  0  0   0 200 180 180   5   0/000   100     0 4711\n";
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    ???   123 00000  2  5  3  2   0 200 180 180   5   0/000   100     0 4711\n";
     assert_eq!(line_of(&socket, Some(&sending)).as_deref(), Some(expected));
 
     let clearing =
         with_call(wire::CallState::AwaitingClearConfirmation, Some(Duration::from_secs(179)), None);
-    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    ???   123 00000  2  0  0  0 179 200 180 180   5   0/000   100     0 4711\n";
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    ???   123 00000  2  5  3  2 179 200 180 180   5   0/000   100     0 4711\n";
     assert_eq!(line_of(&socket, Some(&clearing)).as_deref(), Some(expected));
 }
 

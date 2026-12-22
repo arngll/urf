@@ -191,7 +191,7 @@ mod calling {
     use crate::packet::{Arrival, Closed, Error, Handle, NotConnected, Received};
     use crate::types::port;
     use crate::types::station::testing::id;
-    use crate::wire::calls::{Ax25, Bind, Cause, Figures};
+    use crate::wire::calls::{Ax25, Bind, Cause, Figures, SequenceNumbers};
     use crate::wire::link::{Link, Medium};
     use crate::wire::{Settings, State, Via, ax25};
 
@@ -337,6 +337,7 @@ mod calling {
             unsent: 3,
             unacknowledged: 2,
             since_heard: Duration::from_secs(7),
+            sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
         }
     }
 

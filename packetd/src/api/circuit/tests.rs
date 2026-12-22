@@ -9,7 +9,7 @@ use urf::codec::rose::packet::InterruptData;
 use urf::types::port;
 use urf::types::rose::Address;
 use urf::types::station::testing::id;
-use urf::wire::calls::{Ax25, Circuit, Protocol, Rose};
+use urf::wire::calls::{Ax25, Circuit, Protocol, Rose, SequenceNumbers};
 use urf::wire::link::{Link, Medium};
 use urf::wire::{Bounded, Via, ax25, rose};
 use urf_protocol::ax25::{Modulus, Pid};
@@ -622,6 +622,7 @@ async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_report
             window: 2,
             unsent: 1,
             unacknowledged: 2,
+            sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
         },
         call: None,
     });
@@ -641,6 +642,7 @@ async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_report
         unsent: 2,
         unacknowledged: 2,
         since_heard: figures.since_heard,
+        sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
         ..written
     };
     assert_eq!(figures, expected);

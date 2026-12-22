@@ -1439,6 +1439,8 @@ fn a_static_route_is_worth_what_it_was_given_else_its_ports_quality_else_the_nod
 
 #[test]
 fn a_session_is_given_the_figures_of_its_circuit() {
+    use urf::wire::calls::SequenceNumbers;
+
     use session::{Figures, Frames, Sending};
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
@@ -1466,7 +1468,13 @@ fn a_session_is_given_the_figures_of_its_circuit() {
     let window_full = Figures {
         taken: 3,
         frames: Frames { sent: 3, again: 0, received: 1, rejects: 0, heard: Some(start) },
-        sending: Sending { round_trip: None, window: 2, unsent: 1, unacknowledged: 2 },
+        sending: Sending {
+            round_trip: None,
+            window: 2,
+            unsent: 1,
+            unacknowledged: 2,
+            sequence: SequenceNumbers { send: 2, receive: 0, acknowledged: 0 },
+        },
         call: None,
     };
     assert_eq!(caller.figures(), window_full);
@@ -1479,6 +1487,7 @@ fn a_session_is_given_the_figures_of_its_circuit() {
             round_trip: Some(Duration::from_secs(3)),
             unsent: 0,
             unacknowledged: 1,
+            sequence: SequenceNumbers { send: 3, receive: 0, acknowledged: 2 },
             ..window_full.sending
         },
         ..window_full
@@ -1489,6 +1498,10 @@ fn a_session_is_given_the_figures_of_its_circuit() {
     hears(&mut router, 4, says(0, 2, Opcode::InformationAck).with_flags(false, true, false), &[]);
     let frames = Frames { sent: 6, again: 1, received: 4, rejects: 1, heard: at(4) };
     assert_eq!(caller.figures(), Figures { frames, ..all_out });
+
+    hears(&mut router, 5, says(0, 3, Opcode::Information), b"next");
+    let numbers = SequenceNumbers { send: 3, receive: 2, acknowledged: 3 };
+    assert_eq!(caller.figures().sending.sequence, numbers);
 }
 
 #[test]

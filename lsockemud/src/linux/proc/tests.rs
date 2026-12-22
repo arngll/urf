@@ -273,7 +273,18 @@ fn a_neighbor_keeps_the_number_it_was_first_given_in_either_file_and_a_new_one_t
 const NETROM_SOCKETS: &str = "user_addr dest_node src_node  dev    my  your  st  vs  vr  va    t1     t2     t4      idle   n2  wnd Snd-Q Rcv-Q inode\n";
 
 fn info(data_link: DataLink) -> Info {
-    Info { n2: 10, t1: 10, t2: 3, t3: 300, idle: 0, data_link, snd_q: 0, paclen: 256, window: 2 }
+    Info {
+        n2: 10,
+        t1: 10,
+        t2: 3,
+        t3: 300,
+        idle: 0,
+        data_link,
+        snd_q: 0,
+        sequence: SequenceNumbers::default(),
+        paclen: 256,
+        window: 2,
+    }
 }
 
 fn listening_on_ax0() -> Ax25Socket<'static> {
@@ -317,13 +328,14 @@ fn a_connected_ax25_socket_names_its_destination_and_digipeaters_and_its_circuit
             idle: 5,
             data_link: DataLink::Connected,
             snd_q: 512,
+            sequence: SequenceNumbers { send: 127, receive: 64, acknowledged: 120 },
             paclen: 128,
             window: 7,
         },
         round_trip: 3,
         inode: 4711,
     };
-    let expected = "0000001f00000001 ax1 KZ2X-8 N0CALL-0,G4KLX-0,RELAY-3 3 0 0 0 0 20 0 2 0 180 0 5 0 4 3 7 128 512 0 4711\n";
+    let expected = "0000001f00000001 ax1 KZ2X-8 N0CALL-0,G4KLX-0,RELAY-3 3 127 64 120 0 20 0 2 0 180 0 5 0 4 3 7 128 512 0 4711\n";
     assert_eq!(socket.line(), expected);
 }
 
@@ -335,10 +347,13 @@ fn a_socket_with_ax25_iamdigi_is_starred_and_so_is_each_digipeater_that_has_repe
         via: &via,
         repeated: 2,
         iamdigi: Iamdigi::On,
-        info: info(DataLink::Connected),
+        info: Info {
+            sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
+            ..info(DataLink::Connected)
+        },
         ..listening_on_ax0()
     };
-    let expected = "000000000000002a ax0 KZ2X-7* N0CALL-0,KZ2X-2*,KZ2X-1*,G4KLX-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
+    let expected = "000000000000002a ax0 KZ2X-7* N0CALL-0,KZ2X-2*,KZ2X-1*,G4KLX-0 3 5 3 2 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
     assert_eq!(socket.line(), expected);
 }
 
@@ -370,6 +385,7 @@ fn bound_to_nr0() -> NetromSocket<'static> {
         n2: 3,
         window: 4,
         snd_q: 0,
+        sequence: SequenceNumbers::default(),
         inode: 4711,
     }
 }
@@ -393,6 +409,7 @@ fn nr_has_its_header_then_a_line_for_each_netrom_socket_with_its_user_destinatio
         n2: 5,
         window: 7,
         snd_q: 1024,
+        sequence: SequenceNumbers { send: 200, receive: 17, acknowledged: 198 },
         ..bound_to_nr0()
     };
     let connecting = NetromSocket {
@@ -407,7 +424,7 @@ fn nr_has_its_header_then_a_line_for_each_netrom_socket_with_its_user_destinatio
     let expected = [
         NETROM_SOCKETS,
         "KZ2X-3    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n",
-        "G4KLX-0   N0CALL-0  KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/030  0/03   0/060   0/010  0/05   7  1024     0 4711\n",
+        "G4KLX-0   N0CALL-0  KZ2X-2    nr0  00/00 00/00  3 200  17 198   0/030  0/03   0/060   0/010  0/05   7  1024     0 4711\n",
         "KZ2X-2    KZ2Y-0    KZ2X-9    ???  00/00 00/00  1   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n",
     ]
     .concat();
@@ -443,6 +460,7 @@ fn listening_on_rose0(source: &rose::Sockaddr) -> RoseSocket<'_> {
         holdback: 5,
         idle: 0,
         snd_q: 0,
+        sequence: SequenceNumbers::default(),
         inode: 4711,
     }
 }
@@ -486,9 +504,10 @@ fn a_connected_rose_socket_has_its_circuits_lci_in_three_hexadecimal_digits_its_
         neighbor: 3,
         state: rose::CircuitState::DataTransfer,
         snd_q: 120,
+        sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
         ..listening_on_rose0(&source)
     };
-    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 02A 00003  3  0  0  0   0 200 180 180   5   0/000   120     0 4711\n";
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 02A 00003  3  5  3  2   0 200 180 180   5   0/000   120     0 4711\n";
     assert_eq!(connected.line(), expected);
 }
 

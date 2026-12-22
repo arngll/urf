@@ -12,7 +12,7 @@ use urf::types::station::testing::id;
 use urf::wire::ax25::{
     Caller, ClientPid, Dial, Effective, Ended, Established, Path, Setting, Version,
 };
-use urf::wire::calls::{Ax25, Cause, CircuitStatus, Figures};
+use urf::wire::calls::{Ax25, Cause, CircuitStatus, Figures, SequenceNumbers};
 use urf::wire::link::{Link, Medium};
 use urf::wire::{Bounded, Settings, State as CircuitState};
 
@@ -1148,8 +1148,8 @@ const SET_AWAITING_CONNECTION: [u8; 52] = [
 
 const SET_CONNECTED: [u8; 76] = [
     12, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0x2c, 1, 0, 0, 0, 0,
-    0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0x80, 0, 0, 0, 4, 0, 0, 0,
+    0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 5, 0, 0, 0, 3, 0, 0, 0, 2, 0,
+    0, 0, 5, 0, 0, 0, 0x80, 0, 0, 0, 4, 0, 0, 0,
 ];
 
 fn ioctl(request: u64) -> Call {
@@ -1187,7 +1187,9 @@ fn circuit_status() -> CircuitStatus<Ax25> {
         largest_packet: 128,
         link,
     };
-    let figures = Figures { unsent: 9, window: 3, unacknowledged: 2, ..Figures::default() };
+    let sequence = SequenceNumbers { send: 5, receive: 3, acknowledged: 2 };
+    let figures =
+        Figures { unsent: 9, window: 3, unacknowledged: 3, sequence, ..Figures::default() };
     CircuitStatus {
         number: 8,
         circuit: None,
@@ -1374,10 +1376,10 @@ fn a_connected_ax25_socket_has_its_circuits_window_paclen_unsent_and_round_trip_
     decide(&mut socket, connect(to_n0call()));
     socket.connected(Asker::Waiting);
     let mut status = circuit_status();
-    let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 5 0 3 0 300 0 2 0 12 2 4 128 9 0 4711\n";
+    let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 5 3 2 0 5 0 3 0 300 0 2 0 12 2 4 128 9 0 4711\n";
     assert_eq!(line_of(&socket, Some(&status)).as_deref(), Some(expected));
     status.figures.round_trip = Some(Duration::from_millis(3500));
-    let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 5 0 3 0 300 0 2 0 12 3 4 128 9 0 4711\n";
+    let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 5 3 2 0 5 0 3 0 300 0 2 0 12 3 4 128 9 0 4711\n";
     assert_eq!(line_of(&socket, Some(&status)).as_deref(), Some(expected));
 }
 

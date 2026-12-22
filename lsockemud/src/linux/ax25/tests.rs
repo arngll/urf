@@ -736,14 +736,15 @@ const INFO: Info = Info {
     idle: 3,
     data_link: DataLink::Connected,
     snd_q: 7,
+    sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
     paclen: 256,
     window: 4,
 };
 
 const INFO_WRITTEN: [u8; 76] = [
     12, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0x2c, 1, 0, 0, 0, 0,
-    0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 4, 0, 0, 0,
+    0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 5, 0, 0, 0, 3, 0, 0, 0, 2, 0,
+    0, 0, 5, 0, 0, 0, 0, 1, 0, 0, 4, 0, 0, 0,
 ];
 
 const INFO_DEPRECATED_WRITTEN: [u8; 52] = [
@@ -797,6 +798,7 @@ fn the_info_of_options_never_set_is_the_kernels_defaults() {
         idle: 0,
         data_link: DataLink::AwaitingConnection,
         snd_q: 0,
+        sequence: SequenceNumbers::default(),
         paclen: 256,
         window: 2,
     };
@@ -823,6 +825,7 @@ fn the_info_of_options_set_gives_t1_t2_and_t3_in_seconds_and_idle_in_minutes() {
         idle: 20,
         data_link: DataLink::Disconnected,
         snd_q: 0,
+        sequence: SequenceNumbers::default(),
         paclen: 128,
         window: 5,
     };
@@ -839,8 +842,11 @@ fn any_data_link() -> impl Strategy<Value = DataLink> {
 
 fn any_info() -> impl Strategy<Value = Info> {
     let figures = (any::<u32>(), any::<u32>(), any::<u32>(), any::<u32>(), any::<u32>());
-    (figures, any_data_link(), any::<u32>(), any::<u32>(), any::<u32>()).prop_map(
-        |((n2, t1, t2, t3, idle), data_link, snd_q, paclen, window)| Info {
+    let sequence = any::<(u8, u8, u8)>()
+        .prop_map(|(send, receive, acknowledged)| SequenceNumbers { send, receive, acknowledged });
+    let sizes = (any::<u32>(), any::<u32>(), any::<u32>());
+    (figures, any_data_link(), sizes, sequence).prop_map(
+        |((n2, t1, t2, t3, idle), data_link, (snd_q, paclen, window), sequence)| Info {
             n2,
             t1,
             t2,
@@ -848,6 +854,7 @@ fn any_info() -> impl Strategy<Value = Info> {
             idle,
             data_link,
             snd_q,
+            sequence,
             paclen,
             window,
         },

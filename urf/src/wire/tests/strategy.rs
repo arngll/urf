@@ -22,7 +22,7 @@ use crate::wire::calls::{
     Abort, Answer, Attach, AttachEvent, AttachRequest, Ax25, Bind, Bound, Call, Cause, Circuit,
     CircuitStatus, ConnectEvent, ConnectRequest, Connected, Control, Dialed, DialedStatus,
     Endpoint, EndpointStatus, Figures, ListenEvent, Netrom, Offered, Outcome, Protocol, Reject,
-    Response, Ring, Ringing, RingingStatus, Rose,
+    Response, Ring, Ringing, RingingStatus, Rose, SequenceNumbers,
 };
 use crate::wire::link::{
     Attempt, Framing, Link, Medium, Mode, Modulation, Offers, Port, Reception,
@@ -824,24 +824,29 @@ fn figures() -> impl Strategy<Value = Figures> {
         prop::option::of(length()),
         any::<(u32, u32, u32)>(),
         length(),
+        any::<(u8, u8, u8)>(),
     )
-        .prop_map(|(counts, round_trip, (window, unsent, unacknowledged), since_heard)| {
-            Figures {
-                packets_sent: counts.0,
-                packets_received: counts.1,
-                bytes_sent: counts.2,
-                bytes_received: counts.3,
-                frames_sent: counts.4,
-                frames_received: counts.5,
-                retransmissions: counts.6,
-                rejects: counts.7,
-                round_trip,
-                window,
-                unsent,
-                unacknowledged,
-                since_heard,
-            }
-        })
+        .prop_map(
+            |(counts, round_trip, (window, unsent, unacknowledged), since_heard, numbers)| {
+                let (send, receive, acknowledged) = numbers;
+                Figures {
+                    packets_sent: counts.0,
+                    packets_received: counts.1,
+                    bytes_sent: counts.2,
+                    bytes_received: counts.3,
+                    frames_sent: counts.4,
+                    frames_received: counts.5,
+                    retransmissions: counts.6,
+                    rejects: counts.7,
+                    round_trip,
+                    window,
+                    unsent,
+                    unacknowledged,
+                    since_heard,
+                    sequence: SequenceNumbers { send, receive, acknowledged },
+                }
+            },
+        )
 }
 
 fn protocol_objects<P: Sample>() -> impl Strategy<Value = ProtocolObjects<P>> {

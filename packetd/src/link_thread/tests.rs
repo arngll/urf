@@ -3637,6 +3637,8 @@ fn what_is_sent_again_is_counted_against_the_station_it_goes_to_next() {
 
 #[test]
 fn a_session_is_given_the_figures_of_its_link() {
+    use urf::wire::calls::SequenceNumbers;
+
     use crate::session::{Figures, Frames, Sending};
     let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(up()));
@@ -3652,7 +3654,13 @@ fn a_session_is_given_the_figures_of_its_link() {
     let both_out = Figures {
         taken: 2,
         frames: Frames { sent: 3, again: 0, received: 2, rejects: 0, heard: Some(start) },
-        sending: Sending { round_trip: None, window, unsent: 0, unacknowledged: 2 },
+        sending: Sending {
+            round_trip: None,
+            window,
+            unsent: 0,
+            unacknowledged: 2,
+            sequence: SequenceNumbers { send: 2, receive: 1, acknowledged: 0 },
+        },
         call: None,
     };
     assert_eq!(session.figures(), both_out);
@@ -3662,7 +3670,12 @@ fn a_session_is_given_the_figures_of_its_link() {
     let round_trip = Some(Duration::from_secs(3));
     let one_acknowledged = Figures {
         frames: Frames { received: 3, heard: Some(after(3)), ..both_out.frames },
-        sending: Sending { round_trip, unacknowledged: 1, ..both_out.sending },
+        sending: Sending {
+            round_trip,
+            unacknowledged: 1,
+            sequence: SequenceNumbers { send: 2, receive: 1, acknowledged: 1 },
+            ..both_out.sending
+        },
         ..both_out
     };
     assert_eq!(session.figures(), one_acknowledged);

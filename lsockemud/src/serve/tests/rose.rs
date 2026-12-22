@@ -1008,7 +1008,8 @@ async fn proc_net_rose_nodes_and_rose_neigh_are_packetds_rose_routes_and_their_n
 #[tokio::test]
 async fn proc_net_rose_names_the_neighbor_a_circuit_runs_through_by_its_number_in_rose_neigh() {
     let (lsockemud, recorder, connected) = on_a_rose_circuit().await;
-    recorder.figures_as(Some(Figures { unsent: 2, ..Figures::default() }));
+    let sequence = SequenceNumbers { send: 5, receive: 3, acknowledged: 2 };
+    recorder.figures_as(Some(Figures { unsent: 2, sequence, ..Figures::default() }));
     recorder.call_as(Some(CallStatus {
         state: CallState::AwaitingResetConfirmation,
         timer_left: Some(Duration::from_secs(170)),
@@ -1018,7 +1019,7 @@ async fn proc_net_rose_names_the_neighbor_a_circuit_runs_through_by_its_number_i
     let expected = [
         "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n",
         &format!(
-            "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 001 00002  4  0  0  0 170 200 180 180   5   0/000     2     0 {}\n",
+            "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 001 00002  4  5  3  2 170 200 180 180   5   0/000     2     0 {}\n",
             inode(&connected)
         ),
     ]
