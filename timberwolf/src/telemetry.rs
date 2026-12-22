@@ -1,8 +1,8 @@
-//! L1 ambient state telemetry.
+//! Physical-layer telemetry for each channel.
 //!
-//! Tracks PHY-level operational statistics for remote diagnostics
-//! and adaptive protocol decisions.  Structured to map directly to
-//! the `ChannelStats` proto message.
+//! The statistics are for remote diagnostics and for protocol decisions
+//! that adapt to the channel.  They are structured to map directly to the
+//! `ChannelStats` proto message.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -229,7 +229,6 @@ mod tests {
             t.record_frame(config::Framing::Hdlc, config::Modulation::Afsk1200, 0);
             std::thread::sleep(std::time::Duration::from_micros(100));
         }
-        // p50 <= p95 <= p99.
         assert!(t.inter_frame_p50_ns() <= t.inter_frame_p95_ns());
         assert!(t.inter_frame_p95_ns() <= t.inter_frame_p99_ns());
         assert!(t.inter_frame_window() > 0);

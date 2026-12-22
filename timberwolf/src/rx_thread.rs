@@ -5,7 +5,7 @@
 //! demodulator thread demodulates the samples, runs the L2 decoders and
 //! sends the decoded frames to the broadcast channel.
 //!
-//! AFSK uses pipeline diversity: multiple demod paths with shared
+//! AFSK is demodulated by several paths at once, which share their
 //! conditioning stages.  Decoded frames are deduplicated across all paths.
 
 use std::collections::HashSet;
@@ -429,16 +429,14 @@ mod tests {
 
     #[test]
     fn demod_thread_does_not_write_signal_telemetry() {
-        // run_channel takes a Receiver<Arc<[f32]>> and not an AudioInput.
-        // When the channel is already closed, it exits without writing the
-        // signal fields.
+        // The audio channel is already closed, so run_channel exits without
+        // writing the signal fields.
         let (tx, rx) = channel::bounded::<Arc<[f32]>>(1);
         drop(tx); // close immediately
 
         let telem = Arc::new(Mutex::new(ChannelTelemetry::new()));
         let (frame_tx, _) = broadcast::channel(16);
 
-        // Should exit immediately (channel closed).
         run_channel(
             "test",
             &config::ModulationConfig::Afsk1200(vec![]),
@@ -449,7 +447,6 @@ mod tests {
             &telem,
         );
 
-        // The demodulator thread did not write the signal fields.
         let t = telem.lock().unwrap();
         assert_eq!(t.signal_rms, 0.0);
         assert_eq!(t.noise_rms, 0.0);
@@ -522,7 +519,8 @@ mod tests {
         let (dcd_tx, mut dcd_rx) = broadcast::channel::<modem_api::DcdEvent>(64);
         let shutdown = Arc::new(AtomicBool::new(false));
 
-        // No demod consumers — just testing the reader's DCD output.
+        // There are no demodulators, because this test is only of the
+        // reader's DCD output.
         let audio_outs: Vec<channel::Sender<Arc<[f32]>>> = vec![];
 
         // Run reader in a thread (it blocks on audio_in.read).
@@ -548,11 +546,10 @@ mod tests {
         shutdown.store(true, Ordering::Relaxed);
         let _ = reader.join();
 
-        // Should see at least assert (true) then deassert (false).
+        // There should be at least an assert edge and a deassert edge.
         assert!(events.contains(&true), "expected DCD assert edge, got: {events:?}");
         assert!(events.contains(&false), "expected DCD deassert edge, got: {events:?}");
 
-        // First edge should be assert.
         assert!(events[0], "first DCD edge should be assert");
     }
 

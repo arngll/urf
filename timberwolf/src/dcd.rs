@@ -7,9 +7,8 @@
 
 /// Tracks DCD (Data Carrier Detect) state transitions.
 ///
-/// Asserts immediately when signal is present (zero latency).
-/// Deasserts only after signal has been continuously absent for
-/// `hold_samples` consecutive samples.
+/// DCD is asserted as soon as a signal is present.  It is deasserted only
+/// after the signal has been absent for `hold_samples` consecutive samples.
 pub(crate) struct DcdTracker {
     active: bool,
     hold_remaining: usize,
@@ -20,8 +19,8 @@ pub(crate) struct DcdTracker {
 impl DcdTracker {
     /// Create a new tracker.
     ///
-    /// `hold_time_ms` — minimum time signal must be absent before
-    /// deasserting.  Converted to samples at `sample_rate`.
+    /// `hold_time_ms` is how long the signal must be absent before DCD is
+    /// deasserted.  It is converted to samples at `sample_rate`.
     pub fn new(hold_time_ms: f64, sample_rate: f32) -> Self {
         let hold_samples = ((hold_time_ms / 1000.0) * f64::from(sample_rate)).round() as usize;
         Self { active: false, hold_remaining: 0, hold_samples, muted: false }
@@ -65,7 +64,6 @@ impl DcdTracker {
 mod tests {
     use super::*;
 
-    // The hold time is 10 samples, for easy arithmetic.
     fn tracker() -> DcdTracker {
         // 10 ms at 1000 samples a second is 10 samples.
         DcdTracker::new(10.0, 1000.0)
@@ -88,7 +86,7 @@ mod tests {
     fn no_edge_while_still_active() {
         let mut t = tracker();
         assert_eq!(t.update(true), Some(true));
-        // Subsequent trues produce no edge.
+        // Later samples with a signal produce no edge.
         for _ in 0..20 {
             assert_eq!(t.update(true), None);
         }
@@ -119,16 +117,16 @@ mod tests {
         let mut t = tracker();
         t.update(true); // assert
 
-        // Partially drain hold (5 of 10 samples).
+        // Use up 5 of the 10 hold samples.
         for _ in 0..5 {
             assert_eq!(t.update(false), None);
         }
 
-        // Signal returns — hold resets, DCD stays active.
+        // When the signal returns, the hold restarts and DCD stays active.
         assert_eq!(t.update(true), None); // no edge, already active
         assert!(t.is_active());
 
-        // Now need full 10 samples of silence again to deassert.
+        // It now takes another 10 samples of silence to deassert.
         for i in 0..10 {
             let result = t.update(false);
             if i < 9 {
@@ -144,10 +142,9 @@ mod tests {
         let mut t = tracker();
         t.update(true); // assert
 
-        // Alternate true/false — never stays false long enough.
+        // The signal alternates, so it is never absent for long enough.
         for _ in 0..100 {
             assert_eq!(t.update(false), None);
-            // true during hold resets the counter.
             assert_eq!(t.update(true), None);
         }
         assert!(t.is_active());
@@ -173,16 +170,13 @@ mod tests {
     fn reassert_after_deassert_produces_edge() {
         let mut t = tracker();
 
-        // Assert.
         assert_eq!(t.update(true), Some(true));
 
-        // Deassert after hold.
         for _ in 0..10 {
             t.update(false);
         }
         assert!(!t.is_active());
 
-        // Reassert — should produce a new edge.
         assert_eq!(t.update(true), Some(true));
         assert!(t.is_active());
     }
@@ -202,8 +196,6 @@ mod tests {
 
         // Edge 3: reassert.
         assert_eq!(t.update(true), Some(true));
-
-        // All three edges observed, none suppressed.
     }
 
     #[test]

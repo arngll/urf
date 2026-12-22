@@ -26,7 +26,8 @@ pub struct SignalMeter {
     /// Smoothed envelope of the signal's magnitude (fast attack, slow
     /// release).
     envelope: Envelope<f64>,
-    /// Noise floor estimate (very slow follower of envelope minimum).
+    /// Noise floor estimate, which follows the envelope's minimum very
+    /// slowly.
     noise_floor: f64,
     /// Occupancy: an exponentially weighted average of the fraction of
     /// samples with a signal present.
@@ -69,7 +70,7 @@ impl SignalMeter {
                 release: 1.0 / (0.01 * sr),
                 level: 0.0,
             },
-            noise_floor: 0.0, // start at zero, rises to ambient
+            noise_floor: 0.0,
             occupancy: 0.0,
             noise_alpha,
             squelch_ratio: 6.0,
@@ -167,7 +168,8 @@ mod tests {
         meter.process(&samples);
 
         let snap = meter.snapshot();
-        // Envelope should be near 0.5 (peak) — not exact RMS, but envelope tracks peak-ish.
+        // The envelope is not an exact RMS.  It should be near the peak,
+        // which is 0.5.
         assert!(snap.signal_rms > 0.2 && snap.signal_rms < 0.8, "signal_rms={}", snap.signal_rms);
     }
 
@@ -233,14 +235,14 @@ mod tests {
         let mut meter = SignalMeter::new(sr);
         let mut dcd = DcdTracker::new(50.0, sr); // 50ms hold
 
-        // Settle with silence — envelope stays near 0, below the 1e-6
-        // minimum noise floor, so squelch stays closed.
+        // Settle with silence.  The envelope stays near 0, below the 1e-6
+        // minimum noise floor, so the squelch stays closed.
         let silence = vec![0.0f32; 48000 * 2];
         meter.process_with_dcd(&silence, Some(&mut dcd));
 
         assert!(!dcd.is_active(), "DCD should be idle after silence");
 
-        // 100ms tone burst — should assert DCD.
+        // A 100 ms tone burst should assert DCD.
         let burst = tone(1000.0, 0.5, sr, (sr * 0.1) as usize);
         let edge = meter.process_with_dcd(&burst, Some(&mut dcd));
 
@@ -265,8 +267,8 @@ mod tests {
         meter.process_with_dcd(&signal, Some(&mut dcd));
         assert!(dcd.is_active());
 
-        // Silence — must feed enough to expire hold.
-        // 50ms hold = 2400 samples. Feed 200ms to be safe.
+        // Feed 200 ms of silence, which is well past the end of the 50 ms
+        // hold.
         let silence = vec![0.0f32; (sr * 0.2) as usize];
         let edge = meter.process_with_dcd(&silence, Some(&mut dcd));
 
@@ -289,7 +291,8 @@ mod tests {
         meter.process_with_dcd(&signal, Some(&mut dcd));
         assert!(dcd.is_active());
 
-        // 10ms silence gap (< 50ms hold) — DCD should stay active.
+        // DCD should stay active through a 10 ms gap, which is shorter than
+        // the 50 ms hold.
         let gap = vec![0.0f32; (sr * 0.01) as usize];
         let edge = meter.process_with_dcd(&gap, Some(&mut dcd));
         assert_eq!(edge, None, "DCD should hold through brief gap");

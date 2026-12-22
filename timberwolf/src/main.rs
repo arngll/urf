@@ -238,7 +238,7 @@ async fn main() -> Result<()> {
                     &ch.device,
                     &StreamConfig {
                         sample_rate: ch.sample_rate,
-                        channels: 1, // TX is always mono (modulator produces mono)
+                        channels: 1, // the output is always opened as mono
                     },
                 )
                 .map_err(|e| anyhow::anyhow!("channel '{}' TX output: {}", ch.id, e))?;

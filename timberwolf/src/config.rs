@@ -1,8 +1,8 @@
 //! KDL configuration file parsing.
 //!
 //! Parses the daemon configuration from a KDL document into strongly-typed
-//! Rust structs.  Parse-don't-validate: all validation happens at parse
-//! time so downstream code receives only valid configurations.
+//! Rust structs.  All validation happens at parse time, so the rest of the
+//! daemon receives only valid configurations.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -101,8 +101,9 @@ pub enum PttConfig {
     Gpio(u32),
 }
 
-/// Modulation type tag — used for telemetry keys, proto mapping, and
-/// anywhere a simple identifier suffices.
+/// The type of a modulation, without its parameters.  It is used for
+/// telemetry keys, for the proto mapping, and wherever else the parameters
+/// are not needed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
 #[strum(serialize_all = "lowercase")]
 pub enum Modulation {
@@ -1187,8 +1188,6 @@ channel "zigbee" {
         let cfg = DaemonConfig::parse(input).unwrap();
         assert_eq!(cfg.channels[0].framings, vec![Framing::Ieee802154]);
     }
-
-    // ---- AFSK diversity path config tests ----
 
     #[test]
     fn bare_afsk1200_uses_default_paths() {
