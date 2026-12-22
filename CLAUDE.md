@@ -34,6 +34,8 @@ unless approved by the user.
   yourself is not.  This holds in every crate, whatever a design doc
   or an issue asks.
 * License comments at the top of a file are ok.
+* `// SAFETY:` comments are exempt.  Write one on each `unsafe` block,
+  saying why the block is sound.
 * Leave the comments that are there alone.
 
 ### Self-review
