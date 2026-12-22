@@ -1,15 +1,15 @@
 # ARNGLL Security
 
-ukza-3fe.  The ARNGLL specification (`n6drc-arngll.md`, "Security
-Suite") lets a frame prove who sent it, and optionally hide what it
-says, with AES in OCB mode and a frame counter.  Until this, a frame
-with the `S` bit set was refused as unparseable.
+The ARNGLL specification (`n6drc-arngll.md`, "Security Suite") lets a
+frame prove who sent it, and optionally hide what it says, using AES in
+OCB mode and a frame counter.  This document summarizes what the
+specification says and describes how packetd implements it.
 
 ## What the specification says
 
-A secured frame has the `S` bit of the FCF's second byte set, a
-security header after the addresses, and a message integrity code
-before the FCS:
+A secured frame has the `S` bit of the FCF's second byte set, a security
+header after the addresses, and a message integrity code (MIC) before
+the FCS:
 
 | Field     | Octets      |
 |-----------|-------------|
@@ -23,134 +23,154 @@ before the FCS:
 | `MIC`     | 4/8/12/16   |
 | `FCS`     | 2           |
 
-`SECINFO` is `SCF`, the 32-bit frame counter `FCNT`, and `KID` when the
-key is named by index.  `SCF`, most significant bit first: `E` (the
-payload is encrypted), two bits of `MICLN` (the MIC is 4, 8, 12 or 16
-octets), two bits of `KIM` (0: the key is the one two stations share,
-named by their addresses; 1: the key is `KID` of a set), three reserved.
-Multi-octet fields are big-endian, as `NETID` is and as the reference
-implementation (`arngll-rust`, `SecInfo`) reads `FCNT`.
+`SECINFO` consists of the security control field `SCF`, the 32-bit frame
+counter `FCNT`, and, when the key is named by index, `KID`.  The fields
+of `SCF`, most significant bit first, are:
+
+- `E`, which says that the payload is encrypted.
+- `MICLN`, two bits, which says whether the MIC is 4, 8, 12 or 16
+  octets.
+- `KIM`, two bits.  With 0, the key is the one that two stations share,
+  and their addresses identify it.  With 1, the key is number `KID` of a
+  set.
+- Three reserved bits.
+
+Multi-octet fields are big-endian, as `NETID` is.  The reference
+implementation (`arngll-rust`, `SecInfo`) reads `FCNT` that way too.
 
 AES-OCB (RFC 7253) takes a key, a nonce, associated data *a* and
-plaintext *m*, and gives ciphertext and a tag; the MIC is the tag cut
-to `MICLN` (see below for how packetd reads that).  The nonce is `FULL_SRCADDR` (the source address padded
-with zeros to 8 octets), `SCF`, `FCNT`: 13 octets.  Authenticating
-only (`E` clear), *a* is `FCF || NETID || DSTADDR || SRCADDR || SCF ||
-PAYLOAD` and *m* is empty; encrypting, *a* stops before `PAYLOAD` and
-*m* is `PAYLOAD`, which the frame then holds encrypted.  Neither
-`RLYADDR`, `FCNT` nor `KID` is in *a*; the counter is in the nonce.
+plaintext *m*, and gives ciphertext and a tag.  The MIC is the tag cut
+to `MICLN` (see below for how packetd reads that).  The nonce is 13
+octets: `FULL_SRCADDR` (the source address padded with zeros to 8
+octets), `SCF`, and `FCNT`.  When a frame is only authenticated (`E`
+clear), *a* is `FCF || NETID || DSTADDR || SRCADDR || SCF || PAYLOAD`
+and *m* is empty.  When it is encrypted, *a* stops before `PAYLOAD` and
+*m* is `PAYLOAD`, which the frame then carries in encrypted form.  *a*
+does not include `RLYADDR`, `FCNT` or `KID`, although the counter is in
+the nonce.
 
-With `KIM` 0 the key is the one shared by `SRCADDR` and `DSTADDR`; for
-a frame through a relay, by the source and the relay on the way in
-(`D` clear) and by the relay and the destination on the way out.  A
-relay so opens a frame with one pair's key and seals it again with
-the other's, which the `D` bit it changes in the FCF makes necessary
-in any case.
+With `KIM` 0, the key is the one shared by `SRCADDR` and `DSTADDR`.  If
+the frame goes through a relay, the key is the one shared by the source
+and the relay on the way in (`D` clear), and the one shared by the relay
+and the destination on the way out.  A relay therefore opens a frame
+with one pair's key and seals it again with the other's.  It would have
+to seal the frame again in any case, because it changes the `D` bit in
+the FCF.
 
-The counter never repeats for a key: it goes up with every frame sent
-and, at `0xFFFFFFFF`, secured sending stops until the key changes.  A
-receiver drops a secured frame whose counter is below the one it
-expects from that peer, except a beacon request, or a beacon echoing a
-nonce it sent, which is how a station learns a peer's counter.  A frame
-whose MIC does not check is always dropped.
+The counter never repeats for a key.  It goes up with every frame sent,
+and at `0xFFFFFFFF` secured sending stops until the key changes.  A
+receiver drops a secured frame whose counter is below the one it expects
+from that peer.  There are two exceptions: a beacon request, and a
+beacon that echoes a nonce the receiver sent, which is how a station
+learns a peer's counter.  A frame whose MIC does not check is always
+dropped.
 
-Encryption is against the rules in most amateur service (47 CFR
-97.113).  The specification urges authentication only.
+Encryption is against the rules in most amateur service (47 CFR 97.113),
+and the specification urges stations to use authentication only.
 
 ## Design
 
-**Codec (ukza-3fe.1).**  `arngll::frame::Security` is what `SECINFO`
-says: `encrypted`, the MIC, the key identifier (`KeyId::Pair` or
-`KeyId::Index(u8)`) and the counter.  `FrameInfo` holds
-`Option<Security>`, and parsing takes the MIC off the end of what
-follows the header into `Security`, so the payload a caller sees is
-the payload alone.  Reserved `KIM` values are a parse error.
-Encoding writes `SECINFO` and appends the MIC.
+**Codec.**  `arngll::frame::Security` holds what `SECINFO` says: whether
+the payload is `encrypted`, the MIC, the key identifier (`KeyId::Pair`
+or `KeyId::Index(u8)`) and the counter.  `FrameInfo` holds an
+`Option<Security>`.  Parsing moves the MIC from the end of the frame
+into `Security`, so the payload that a caller sees is the payload alone.
+A reserved `KIM` value is a parse error.  Encoding writes `SECINFO` and
+appends the MIC.
 
-**Sealing (ukza-3fe.2).**  `arngll::security` seals a frame about to be
-sent and opens one heard, with AES-128 in OCB mode (the RustSec `ocb3`
-crate).  Opening builds *a* from the frame as it arrived, octet for
-octet, rather than from `FrameInfo`: a station may send an address
-longer than it needs, and re-encoding would shorten it and fail the
-check.
+**Sealing.**  `arngll::security` seals a frame that is about to be sent
+and opens one that was heard, with AES-128 in OCB mode (the RustSec
+`ocb3` crate).  To open a frame it builds *a* from the octets that
+arrived and not from `FrameInfo`.  A station may send an address longer
+than it needs, and encoding `FrameInfo` again would shorten the address
+and make the check fail.
 
-Two readings of the specification are ours.  OCB is run with its tag
-length set to the MIC's (RFC 7253 folds `TAGLEN` into the nonce, so a
-4-octet tag is not a 16-octet one cut short): the specification lists
-the MIC's length among AES-OCB's inputs.  And, as it lays *a* out,
-neither `RLYADDR` nor `KID` is covered: a changed relay address still
-opens, and a changed key index opens only under the key it now names.
+We had to interpret the specification in two places.  First, packetd
+runs OCB with its tag length set to the length of the MIC, because the
+specification lists that length among the inputs of AES-OCB.  The choice
+matters because RFC 7253 folds `TAGLEN` into the nonce, so a 4-octet tag
+is not the same as a 16-octet tag cut short.  Second, we take the layout
+of *a* literally, so neither `RLYADDR` nor `KID` is covered.  A frame
+whose relay address was changed still opens, and a frame whose key index
+was changed opens only under the key that it now names.
 
-**Counters (ukza-3fe.3).**  A peer table holds the next counter each
-peer may use; a frame below it is a replay.  A station's own counter
-must not repeat across restarts, so it is reserved ahead in a file:
-on start the port reads the reservation, writes one a block further,
-and writes again before the block is used up; a crash loses the rest
-of a block and never repeats one.  A port whose counter reaches
-`0xFFFFFFFF` sends no more secured frames.
+**Counters.**  A peer table holds the next counter that each peer may
+use, and a frame with a counter below it is a replay.  A station's own
+counter must not repeat across restarts, so it is reserved ahead in a
+file.  On start the port reads the reservation and writes one that is a
+block further on, and it writes again before that block is used up.  A
+crash therefore loses the rest of a block and never repeats a counter.
+A port whose counter reaches `0xFFFFFFFF` sends no more secured frames.
 
-**Wiring (ukza-3fe.4).**  A port's `arngll` block may hold a
-`security` block: the keys (by the peer they are shared with, or by
-index), the MIC length, the counter file, and which key a frame to a
-station with no pair key is sealed with.  `security::Port` holds them
-with the port's own counter and its peers' counters, and the `Mac`
-holds it: every ARNGLL frame the port sends goes through
-`Mac::arngll_frame` and every one heard through `Mac::hear_arngll`, so
-a send, an acknowledgment, a relayed frame and a beacon are sealed the
-same way.  A port with no `security` block drops secured frames, since
-it can check none of them.
+**Wiring.**  A port's `arngll` block may contain a `security` block.  It
+gives the keys (by the peer they are shared with, or by index), the MIC
+length, the counter file, and the key to use for a station with which no
+pair key is shared.  `security::Port` holds these together with the
+port's own counter and its peers' counters, and the port's `Mac` holds
+it.  Every ARNGLL frame the port sends goes through `Mac::arngll_frame`,
+and every one it hears goes through `Mac::hear_arngll`, so data,
+acknowledgments, relayed frames and beacons all get the same treatment.
+A port with no `security` block drops secured frames, since it cannot
+check any of them.
 
-On a secured port every frame sent is sealed, authentication only, with
-the key shared with the station it goes to on this hop, and otherwise
-with the index key the port names; a frame with neither is not sent.
-An Ack has no security header to hold a MIC, its frame control field
-being one octet, so it goes and is heard as it is, and a beacon goes
-unsecured when the port names no index key, so that a station with no
-key can still be found.  Every other frame heard must open and be
-fresh: an unsecured data frame or MAC command is dropped, and so is one
-whose MIC does not check or whose counter its sender has used.  A
-beacon request is heard below its sender's counter, as the
-specification says, but nothing it says sets the counter back: were it
-taken, a request replayed would open every frame after it to replay
-too.
+A secured port seals every frame it sends, for authentication only.  It
+uses the key shared with the station that the frame goes to on this hop,
+or, if there is none, the index key that the port names.  If it has
+neither, the frame is not sent.  There are two exceptions.  An Ack has a
+frame control field of only one octet and no security header, so it has
+no room for a MIC, and it is sent and accepted as it is.  A beacon is
+sent unsecured if the port names no index key, so that a station with no
+key can still be found.
 
-The counter a station may be found by is the one a beacon echoing a
-nonce we sent says.  A peer whose frame is refused as a replay — its
-counter file lost, its key set again — is asked for a beacon with a
-nonce of ours, and the beacon answering sets its counter wherever it
-says, below the table or not.  Three things make that safe to take
-where a request's word is not: the beacon is sealed, so only the peer
-can have sent it; it echoes a nonce this station chose, so it cannot
-be a recording of an older exchange; and the nonce is spent on use, so
-the same beacon twice is a replay like any other.  Nonces come from
-past the station's own counter reservation, which no restart repeats,
-and a peer already asked is not asked again until it answers, so a
-station whose counter went back is asked once rather than once a
-frame.  An ask nobody answers within a minute is forgotten, so that
-what is kept is bounded by what was asked lately and not by every
-address a holder of the index key ever sent from.
+Every other frame that is heard must open and must be fresh.  An
+unsecured data frame or MAC command is dropped, and so is a frame whose
+MIC does not check or whose counter its sender has already used.  A
+beacon request is accepted even if its counter is below the one expected
+from its sender, as the specification says, but it never sets the
+expected counter back.  If it did, replaying one request would open the
+way to replaying every frame after it.
 
-An Ack that cannot be sealed cannot be proved either: a station that
-heard the frame it answers can send one, since its checksum is of the
-sealed frame, and a send would then stop early.  A frame is heard with
-the MIC length it says, but no shorter than the port's `mic`: the
-setting is the length the port works at, and a frame sealed with four
-octets where the operator asked for sixteen is not heard, a short MIC
-being that much easier to forge.
+What does set a peer's counter is a beacon that echoes a nonce we sent.
+When a peer's frame is refused as a replay, because the peer lost its
+counter file or its key was set again, packetd asks it for a beacon and
+includes a nonce.  The beacon that answers sets the peer's counter to
+whatever it says, even if that is below the table.  Believing a request
+in this way would not be safe, but believing the beacon is, for three
+reasons.  The beacon is sealed, so only the peer can have sent it.  It
+echoes a nonce that this station chose, so it cannot be a recording of
+an older exchange.  And a nonce can be used only once, so the same
+beacon heard twice is a replay like any other.
 
-A send that asks for an acknowledgment is sealed anew on every try:
-the same counter twice would be a replay to the far end, which would
-then drop a frame it had already acknowledged unheard.  A relay opens
-a frame with the key it shares with the station that sent it and seals
-it again with the key for the next, and acknowledges it only once the
-frame for the next hop is sealed: an acknowledgment says the frame
-goes on.
+Nonces come from past the station's own counter reservation, which no
+restart repeats.  A peer that has been asked is not asked again until it
+answers, so a station whose counter went back is asked once and not once
+per frame.  packetd forgets a request that nobody answers within a
+minute.  What it has to remember is therefore bounded by the requests it
+made recently, and not by every address from which a holder of the index
+key has ever sent.
 
-The counter file holds the first counter no frame has used, as decimal
-text.  A port reads it on start, reserves a block of a thousand past
-it, and stores the reservation before it seals anything; it stores the
-next block before the last counter of the one in hand goes out.  A
-counter whose reservation cannot be stored is not used and the frame
-is not sent, so that a crash loses the rest of a block and never
-repeats a counter.  The file is written beside itself and renamed over
-it, and the directory synced, so a crash finds a whole file.
+Because an Ack cannot be sealed, it does not prove who sent it.  Any
+station that heard the frame can send an Ack for it, since the checksum
+in the Ack is that of the sealed frame, and the sender would then stop
+retrying too early.
+
+A frame may have a longer MIC than the port's `mic` setting, but not a
+shorter one.  A short MIC is much easier to forge, so if the operator
+asked for sixteen octets, a frame sealed with four is dropped.
+
+A frame that asks for an acknowledgment is sealed again for every try.
+If the same counter were sent twice, the far end would take the second
+copy for a replay and drop it unheard, even if it had already
+acknowledged the first.  A relay opens a frame with the key it shares
+with the station that sent it, and seals it again with the key for the
+next hop.  It acknowledges the frame only after that, because its
+acknowledgment says that the frame is going on.
+
+The counter file holds the first counter that no frame has used, as
+decimal text.  A port reads it on start, reserves a block of a thousand
+past it, and stores the reservation before it seals anything.  It stores
+the next block before the last counter of the current one is sent.  If a
+reservation cannot be stored, the counter is not used and the frame is
+not sent.  The file is written beside the old one and renamed over it,
+and the directory is synced, so that after a crash the file is always
+whole.
