@@ -30,18 +30,13 @@ pub fn routed_from(guest: Guest, options: &[&str]) -> Linux {
     routed_with(guest, options, &[])
 }
 
-pub fn routed_with(guest: Guest, neighbors: &[&str], routes: &[&str]) -> Linux {
+pub fn routed_with(guest: Guest, neighbors: &[&str], far_ends: &[&str]) -> Linux {
     guest.run(&format!("sudo rsparms -nodes add {ADDRESS} ax0 {CALL}"));
-    let linux = Station::new()
-        .neighbor(NEIGHBOR, neighbors)
-        .rose(
-            ADDRESS,
-            &[&format!(
-                "route \"{GUEST_ADDRESS}\" via=\"{NEIGHBOR}\" port=\"{PORT}\" {{ options {{ {} }}; }}",
-                routes.join("; ")
-            )],
-        )
-        .start(guest);
+    let route = format!("route \"{GUEST_ADDRESS}\" via=\"{NEIGHBOR}\" port=\"{PORT}\"");
+    let mut statements = vec![route.as_str()];
+    statements.extend(far_ends);
+    let linux =
+        Station::new().neighbor(NEIGHBOR, neighbors).rose(ADDRESS, &statements).start(guest);
     until(
         Duration::from_secs(30),
         |neighbors| {

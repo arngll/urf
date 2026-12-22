@@ -59,10 +59,11 @@ impl Station {
         self
     }
 
-    pub fn rose(mut self, address: &str, routes: &[&str]) -> Self {
-        let routes: String = routes.iter().map(|route| format!("    {route}\n")).collect();
+    pub fn rose(mut self, address: &str, statements: &[&str]) -> Self {
+        let statements: String =
+            statements.iter().map(|statement| format!("    {statement}\n")).collect();
         self.rose = Some(format!(
-            "\nrose {{\n    ax25 \"{CALL}\"\n    address \"{address}\"\n{routes}}}\n"
+            "\nrose {{\n    ax25 \"{CALL}\"\n    address \"{address}\"\n{statements}}}\n"
         ));
         self
     }

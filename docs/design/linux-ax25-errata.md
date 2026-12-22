@@ -533,7 +533,7 @@ depends on record boundaries does.
 
 **packetd.**  The accommodation is the one in R3: with the
 `message-per-packet` option on the neighbor that a call goes through or
-on the route to the far end's address, packetd sends each message as one
+on a prefix of the far end's address, packetd sends each message as one
 packet, for the Linux program at the far end.  packetd itself honors the
 M bit on reception and delivers a complete packet sequence as one
 message.
@@ -545,8 +545,9 @@ octets and its second returns 10, where one message of 263 was sent.
 The test
 `r3_r4_without_message_per_packet_packetd_splits_263_octets_and_linux_reads_253_then_10`
 saw this, with packetd as the station that follows X.25, and
-`r3_r4_with_message_per_packet_on_the_route_alone_linux_reads_263_octets_whole`
-saw the program read the whole message when the option is on the route.
+`r3_r4_with_message_per_packet_on_the_far_end_alone_linux_reads_263_octets_whole`
+saw the program read the whole message when the option is on a prefix of
+its address alone.
 
 ## R5. An out-of-sequence DATA packet is dropped without a reset (mainline)
 

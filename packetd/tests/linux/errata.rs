@@ -430,9 +430,13 @@ fn r3_r4_with_message_per_packet_packetd_sends_263_octets_as_one_packet_that_lin
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r3_r4_with_message_per_packet_on_the_route_alone_linux_reads_263_octets_whole() {
+fn r3_r4_with_message_per_packet_on_the_far_end_alone_linux_reads_263_octets_whole() {
     let link = ["long-info-fields", "segment-unnegotiated"];
-    let linux = routed_with(Guest::reset(), &link, &["message-per-packet"]);
+    let linux = routed_with(
+        Guest::reset(),
+        &link,
+        &["far-end \"2080\" { options { message-per-packet; }; }"],
+    );
     linux_reads_263_octets_whole(packetd_sends_on(linux));
 }
 
