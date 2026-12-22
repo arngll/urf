@@ -38,7 +38,7 @@ fn check(seed: u64, outcome: &Outcome) -> Result<(), String> {
         || outcome
             .closed
             .iter()
-            .any(|closed| closed.is_some_and(|why| why != session::Closed::Normal));
+            .any(|closed| closed.is_some_and(|why| !as_the_caller_ended_it(why)));
     for (to, from) in [(0, 1), (1, 0)] {
         check_heard(&outcome.heard[to], &outcome.written[from], restarted, cut_short)
             .map_err(|failure| format!("seed {seed}: end {to} {failure}"))?;
@@ -213,16 +213,28 @@ fn the_first_circuit_seeds_hold() {
 /// normally, the caller of a ROSE call that it cleared it.
 #[test]
 fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
-    let called_end_polls_a_caller_whose_disc_was_lost = [36, 46, 163, 214];
-    for seed in (0..16).chain(called_end_polls_a_caller_whose_disc_was_lost) {
-        for plan in [faulty(40), faulty_netrom(40), faulty_rose(40), faulty_rose_transit(40)] {
-            let outcome = run(seed, Plan { resets: false, ..plan });
-            let protocol = plan.protocol;
-            assert_eq!(outcome.heard[1], outcome.written[0], "seed {seed}, {protocol:?}");
-            assert_eq!(outcome.heard[0], outcome.written[1], "seed {seed}, {protocol:?}");
-            let ended = ended(protocol).map(Some);
-            assert_eq!(outcome.closed, ended, "seed {seed}, {protocol:?}");
-        }
+    for seed in (0..16).chain([36, 46]) {
+        check_ends_without_a_modem_reset(seed, ended);
+    }
+}
+
+#[test]
+fn a_called_end_that_missed_the_callers_disc_hears_dm_for_all_it_sent_acknowledged() {
+    for seed in [163, 214] {
+        check_ends_without_a_modem_reset(seed, |protocol| match protocol {
+            Protocol::Ax25 => [session::Closed::Normal, session::Closed::DmAllAcknowledged],
+            Protocol::Netrom | Protocol::Rose | Protocol::RoseTransit => ended(protocol),
+        });
+    }
+}
+
+fn check_ends_without_a_modem_reset(seed: u64, ended: fn(Protocol) -> [session::Closed; 2]) {
+    for plan in [faulty(40), faulty_netrom(40), faulty_rose(40), faulty_rose_transit(40)] {
+        let outcome = run(seed, Plan { resets: false, ..plan });
+        let protocol = plan.protocol;
+        assert_eq!(outcome.heard[1], outcome.written[0], "seed {seed}, {protocol:?}");
+        assert_eq!(outcome.heard[0], outcome.written[1], "seed {seed}, {protocol:?}");
+        assert_eq!(outcome.closed, ended(protocol).map(Some), "seed {seed}, {protocol:?}");
     }
 }
 
@@ -235,6 +247,10 @@ fn a_called_end_whose_last_text_was_never_acknowledged_hears_a_reset_where_the_c
         let closed = [session::Closed::Normal, session::Closed::Reset].map(Some);
         assert_eq!(outcome.closed, closed, "seed {seed}");
     }
+}
+
+fn as_the_caller_ended_it(why: session::Closed) -> bool {
+    matches!(why, session::Closed::Normal | session::Closed::DmAllAcknowledged)
 }
 
 fn ended(protocol: Protocol) -> [session::Closed; 2] {

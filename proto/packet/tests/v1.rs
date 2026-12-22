@@ -73,6 +73,14 @@ fn a_closed_event_has_the_protocols_own_reason() {
 }
 
 #[test]
+fn a_dm_with_all_we_sent_acknowledged_has_a_reason_of_its_own() {
+    let ended = ax25::Ended { reason: ax25::ended::Reason::DmAllAcknowledged.into() };
+    assert_eq!(ended.encode_to_vec(), [0x08, 7]);
+    assert_eq!(ax25::Ended::decode([0x08, 7].as_slice()), Ok(ended));
+    assert_eq!(ax25::ended::Reason::DmAllAcknowledged.as_str_name(), "REASON_DM_ALL_ACKNOWLEDGED");
+}
+
+#[test]
 fn an_option_is_named_by_its_own_field_number() {
     let paclen = ax25::Option { value: Some(ax25::option::Value::Paclen(128)) };
     assert_eq!(paclen.encode_to_vec(), [0x08, 0x80, 1]);

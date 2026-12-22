@@ -221,6 +221,7 @@ impl End {
         for indication in &effects.indications {
             match indication {
                 Indication::Disconnect { .. }
+                | Indication::DmAllAcknowledged { .. }
                 | Indication::NoLink { .. }
                 | Indication::Error { .. } => self.reset = true,
                 Indication::Data { data, .. } => self.delivered.push(number(data)),

@@ -2836,7 +2836,7 @@ fn a_peer_with_no_link_to_us_has_hung_up_where_nothing_of_ours_is_unacknowledged
         &frame_tx,
         &Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Dm, Final::NotFinal),
     );
-    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::DmAllAcknowledged)));
 }
 
 #[test]

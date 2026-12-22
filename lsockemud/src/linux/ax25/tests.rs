@@ -478,6 +478,7 @@ fn a_call_that_did_not_connect_is_the_errno_the_kernel_left() {
 fn a_circuit_that_ended_leaves_the_errno_the_kernel_left_or_none() {
     assert_eq!(ended(Ended::Disconnected), None);
     assert_eq!(ended(Ended::Shutdown), None);
+    assert_eq!(ended(Ended::DmAllAcknowledged), Some(Errno::CONNRESET));
     assert_eq!(ended(Ended::Reset), Some(Errno::CONNRESET));
     assert_eq!(ended(Ended::TimedOut), Some(Errno::TIMEDOUT));
     assert_eq!(ended(Ended::ShutdownUnacknowledged), Some(Errno::TIMEDOUT));

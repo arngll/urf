@@ -2,17 +2,23 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use station_api::v1;
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 use tonic::Code;
 
 use super::{Call, Calls, Refused};
 use crate::session::Caller;
+use urf::packet::double::{Double, Recorder, serve_at};
 use urf::packetd::{Dial, NotConnected, Protocol as Packetd, ProtocolError, Scripted};
 use urf::transport::Endpoint;
 use urf::transport::Protocol;
 use urf::types::station;
+use urf::wire::calls::Cause;
+use urf::wire::link::{Link, Medium};
+use urf::wire::station::Routes;
+use urf::wire::{Via, ax25};
 
 fn id(text: &str) -> station::Id {
     station::Id::parse(text).unwrap()
@@ -204,6 +210,68 @@ async fn a_program_calls_through_its_station_socket_and_bytes_cross_both_ways() 
     ));
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert_eq!(table.list().await[0].placed, None, "and leaves it when the call ends");
+}
+
+fn w1aw_on_vhf() -> ax25::Established {
+    let port = urf::types::port::Name::parse("vhf").unwrap();
+    ax25::Established {
+        remote: id("W1AW"),
+        local: id("KZ2X-8"),
+        via: Via::DIRECT,
+        effective: ax25::Effective {
+            version: Some(ax25::Version::V2_0),
+            modulus: None,
+            window: 4,
+            n1: 256,
+            paclen: 256,
+            pid: 0xF0,
+            compression: false,
+        },
+        largest_packet: 256,
+        link: Link { port, medium: Medium::Wire, bit_rate: 1200, largest_frame: 256 },
+    }
+}
+
+async fn attached(double: Double, recorder: &Recorder) -> Packetd {
+    recorder.routes_as(Routes::default());
+    recorder.neighbors_as(Vec::new());
+    let address = serve_at(double).await;
+    let packetd = Packetd::attach(&address, None, None, broadcast::channel(4).0);
+    let attached = async {
+        while packetd.routes().await.is_err() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), attached).await.unwrap();
+    packetd
+}
+
+#[tokio::test]
+async fn a_call_the_far_end_ends_with_dm_when_all_we_sent_is_acknowledged_ends_as_disconnected() {
+    let (double, recorder) = Double::recording();
+    recorder.circuits_as(Some(w1aw_on_vhf()));
+    let packetd = Arc::new(attached(double, &recorder).await);
+    let call = Call {
+        calls: Calls::new(Some(packetd), BTreeSet::new()),
+        caller: caller("KZ2X-7", Protocol::Ax25, true),
+        placed: None,
+    };
+    let socket = urf::test_util::station_socket(
+        tonic::transport::Server::builder().add_service(v1::call_server::CallServer::new(call)),
+    )
+    .await;
+    let mut client = v1::call_client::CallClient::new(socket.channel());
+    let (up, rx) = mpsc::channel(4);
+    up.send(w1aw()).await.unwrap();
+    let up = tokio_stream::wrappers::ReceiverStream::new(rx);
+    let mut down = client.connect(up).await.unwrap().into_inner();
+    assert_eq!(down.message().await.unwrap(), Some(connected("KZ2X-8")));
+    recorder.ends_ax25(0, Cause::Protocol(ax25::Ended::DmAllAcknowledged));
+    let ended = v1::Ended { reason: v1::ended::Reason::Disconnected.into() };
+    assert_eq!(
+        down.message().await.unwrap(),
+        Some(v1::CallDown { message: Some(v1::call_down::Message::Ended(ended)) })
+    );
 }
 
 #[tokio::test]

@@ -27,6 +27,7 @@ fn a_circuit_that_closed_says_why_in_its_protocols_terms() {
     use session::Closed;
     let ax25 = |why| Cause::Protocol(why);
     assert_eq!(Ax25::ended(Closed::Normal), ax25(ax25::Ended::Disconnected));
+    assert_eq!(Ax25::ended(Closed::DmAllAcknowledged), ax25(ax25::Ended::DmAllAcknowledged));
     assert_eq!(Ax25::ended(Closed::Timeout), ax25(ax25::Ended::TimedOut));
     assert_eq!(Ax25::ended(Closed::Reset), ax25(ax25::Ended::Reset));
     assert_eq!(Ax25::ended(Closed::FrameReject), ax25(ax25::Ended::FrameReject));
@@ -37,6 +38,14 @@ fn a_circuit_that_closed_says_why_in_its_protocols_terms() {
     assert_eq!(Netrom::ended(Closed::Timeout), netrom(netrom::Ended::TimedOut));
     assert_eq!(Netrom::ended(Closed::Reset), netrom(netrom::Ended::Reset));
     assert_eq!(Netrom::ended(Closed::LinkFailure), Cause::Local(Local::PortDown));
+}
+
+#[test]
+fn a_circuit_we_were_disconnecting_is_shut_down_whether_the_far_end_answered_ua_disc_or_dm() {
+    use session::Closed;
+    let shut_down = Cause::Protocol(ax25::Ended::Shutdown);
+    assert_eq!(Ax25::shut(Closed::Normal), shut_down);
+    assert_eq!(Ax25::shut(Closed::DmAllAcknowledged), shut_down);
 }
 
 #[test]

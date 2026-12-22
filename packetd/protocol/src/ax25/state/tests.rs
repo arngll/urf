@@ -506,6 +506,7 @@ fn recoverable_error_codes() {
 fn indication_terminal_variants() {
     let id = id("NJ7P");
     assert!(Indication::Disconnect { remote: id }.is_terminal());
+    assert!(Indication::DmAllAcknowledged { remote: id }.is_terminal());
     assert!(Indication::DisconnectConfirm.is_terminal());
     assert!(Indication::ConnectRefused.is_terminal());
     for code in [ErrorCode::G, ErrorCode::H, ErrorCode::I, ErrorCode::T, ErrorCode::U, ErrorCode::V]

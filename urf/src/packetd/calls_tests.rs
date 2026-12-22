@@ -14,6 +14,7 @@ fn how_a_circuit_ended_is_told_by_who_ended_it() {
     let said = |cause: Cause<ax25::Ended>| closed::<Ax25>(Closed::Ended(cause)).to_string();
     let by_protocol = [
         (ax25::Ended::Disconnected, "by remote"),
+        (ax25::Ended::DmAllAcknowledged, "by remote"),
         (ax25::Ended::Shutdown, "by remote"),
         (ax25::Ended::ShutdownUnacknowledged, "by remote"),
         (ax25::Ended::TimedOut, "timeout"),

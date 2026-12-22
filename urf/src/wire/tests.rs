@@ -616,6 +616,18 @@ fn a_rose_clear_carries_its_cause_and_diagnostic() {
 }
 
 #[test]
+fn a_dm_with_all_we_sent_acknowledged_is_a_reason_of_its_own() {
+    let closed = |reason| v1::ax25::AttachEvent {
+        event: Some(v1::ax25::attach_event::Event::Closed(v1::ax25::Closed {
+            cause: Some(v1::ax25::closed::Cause::Ax25(v1::ax25::Ended { reason })),
+        })),
+    };
+    let heard = AttachEvent::<Ax25>::Closed(Cause::Protocol(ax25::Ended::DmAllAcknowledged));
+    assert_eq!(AttachEvent::<Ax25>::try_from(closed(7)), Ok(heard.clone()));
+    assert_eq!(v1::ax25::AttachEvent::from(heard), closed(7));
+}
+
+#[test]
 fn a_numbered_event_keeps_its_number_and_cause() {
     let closed = v1::ax25::AttachEvent {
         event: Some(v1::ax25::attach_event::Event::Closed(v1::ax25::Closed {

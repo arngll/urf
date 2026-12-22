@@ -343,6 +343,7 @@ proptest! {
 fn each_reason_packetd_gives_for_an_ax25_circuit_ending_is_the_error_the_kernel_left_pending() {
     use urf::wire::ax25::Ended;
     assert_eq!(ax25::ended(Ended::Disconnected), None);
+    assert_eq!(ax25::ended(Ended::DmAllAcknowledged), Some(Errno::CONNRESET));
     assert_eq!(ax25::ended(Ended::Reset), Some(Errno::CONNRESET));
     assert_eq!(ax25::ended(Ended::TimedOut), Some(Errno::TIMEDOUT));
     assert_eq!(ax25::ended(Ended::FrameReject), Some(Errno::CONNRESET));

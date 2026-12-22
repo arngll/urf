@@ -1670,6 +1670,25 @@ async fn a_read_waiting_when_the_far_end_reset_the_circuit_is_econnreset_once() 
 }
 
 #[tokio::test]
+async fn a_read_waiting_when_the_far_end_sent_dm_with_all_acknowledged_is_econnreset_once() {
+    let (lsockemud, recorder, socket) = on_a_circuit().await;
+    recorder.ends_ax25(0, calls::Cause::Protocol(wire::Ended::DmAllAcknowledged));
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ECONNRESET));
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+}
+
+#[tokio::test]
+async fn a_read_waiting_when_the_far_end_disconnected_is_enotconn_and_leaves_no_error() {
+    let (lsockemud, recorder, socket) = on_a_circuit().await;
+    recorder.ends_ax25(0, calls::Cause::Protocol(wire::Ended::Disconnected));
+    assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+}
+
+#[tokio::test]
 async fn an_empty_read_on_a_connected_socket_is_an_empty_packet() {
     let (lsockemud, recorder, socket) = on_a_circuit().await;
     recorder.send_on(0, bytes::Bytes::new());

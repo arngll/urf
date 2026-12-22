@@ -346,7 +346,7 @@ fn a_dm_while_our_xid_is_out_ends_the_link_and_so_does_a_disc() {
         effects,
         Effects {
             timers: down,
-            indications: vec![Indication::Disconnect { remote: remote() }],
+            indications: vec![Indication::DmAllAcknowledged { remote: remote() }],
             ..Effects::EMPTY
         }
     );
