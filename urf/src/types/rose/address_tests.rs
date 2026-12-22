@@ -128,3 +128,22 @@ fn debug_names_the_type_round_the_displayed_address() {
         "RoseAddress(2080-931214)"
     );
 }
+
+#[test]
+fn a_prefix_is_as_many_of_an_addresss_digits_as_it_counts() {
+    let address = RoseAddress::parse_str("2080931214").unwrap();
+    let four = address.prefix(4);
+    assert_eq!((four.to_string(), four.digits()), ("2080".into(), 4));
+    assert_eq!(four.address(), RoseAddress::parse_str("2080000000").unwrap());
+    assert_eq!(address.prefix(0).to_string(), "");
+    assert_eq!(address.prefix(10).to_string(), "2080931214");
+    assert_eq!(address.prefix(11), address.prefix(10));
+}
+
+#[test]
+fn prefixes_that_differ_only_in_digits_they_do_not_count_are_one() {
+    let address = |digits| RoseAddress::parse_str(digits).unwrap();
+    assert_eq!(address("2080000000").prefix(4), address("2080999999").prefix(4));
+    assert_ne!(address("2080000000").prefix(4), address("2080000000").prefix(5));
+    assert_ne!(address("2080000000").prefix(4), address("2081000000").prefix(4));
+}
