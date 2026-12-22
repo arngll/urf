@@ -3048,11 +3048,7 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
     assert_eq!(ctx.params.window_size.get(), 2, "the smaller window");
     assert_eq!(ctx.params.max_info_len, 512, "the smaller I-field");
     assert_eq!(ctx.params.modulus(), Modulus::Mod128);
-    assert_eq!(
-        conn.windows.rx.capacity(),
-        2,
-        "windows that held nothing are made again at the window agreed"
-    );
+    assert_eq!(conn.windows.rx.capacity(), 2, "the receive window takes the size agreed");
     let frames = conn.take_frames();
     let [answer] = &frames[..] else {
         panic!("an XID response");
@@ -3132,7 +3128,7 @@ fn tla_trace1_compressed_batch_delivery() {
 
     let ctx = link_context();
     let mut conn = default_connected();
-    let mut cs = CompressSession::new(true);
+    let mut cs = CompressSession::new();
 
     // Prepare the compressed payload: original PID (0xF0) + data.
     let original_data = b"hello world hello world hello world";
@@ -3174,7 +3170,7 @@ fn tla_trace1b_single_frame_compressed() {
 
     let ctx = link_context();
     let mut conn = default_connected();
-    let mut cs = CompressSession::new(true);
+    let mut cs = CompressSession::new();
 
     let original_data = b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     let compressed = compressed_no_layer3(original_data);
@@ -3211,7 +3207,7 @@ fn tla_trace2_interleaving_loses_the_batch() {
 
     let ctx = link_context();
     let mut conn = default_connected();
-    let mut cs = CompressSession::new(true);
+    let mut cs = CompressSession::new();
 
     // Peer sends CompressedMore (N(S)=0) — accumulates.
     let _ = conn.on_i_frame(
@@ -3263,7 +3259,7 @@ fn tla_trace3_accumulation_overflow_loses_the_batch() {
     ctx.params.max_info_len = 8192;
     let mut conn =
         Connected::initial(RejectMode::Rej, WindowSize::new(32, Modulus::Mod128).unwrap());
-    let mut cs = CompressSession::new(true);
+    let mut cs = CompressSession::new();
 
     // Each frame has a large payload to exceed MAX_ACCUMULATE
     // (65536 bytes) in fewer frames.
@@ -3325,7 +3321,7 @@ fn tla_trace5_gap_mid_batch_srej_recovery() {
 
     let ctx = link_context();
     let mut conn = default_connected();
-    let mut cs = CompressSession::new(true);
+    let mut cs = CompressSession::new();
 
     // Prepare compressed data — highly repetitive so zlib compresses.
     let original_data = b"ABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABC";
@@ -3382,7 +3378,7 @@ fn tx_rx_compression_roundtrip() {
         Bytes::from_static(b"hello world hello world hello world hello world hello world!!");
 
     // TX side: compress with CompressSession, send via on_data_request.
-    let tx_cs = CompressSession::new(true);
+    let tx_cs = CompressSession::new();
     let (pid, payload) = tx_cs.compress_outbound(Pid::NoLayer3, original.clone(), 256);
     assert_eq!(pid, Pid::CompressedFinal);
 
@@ -3400,7 +3396,7 @@ fn tx_rx_compression_roundtrip() {
     // RX side: feed the compressed frame, decompress with CompressSession.
     let rx_ctx = link_context();
     let mut rx_conn = default_connected();
-    let mut rx_cs = CompressSession::new(true);
+    let mut rx_cs = CompressSession::new();
     let rx_frame = inbound_i_frame_with_pid(0, 0, Pid::CompressedFinal, frames[0].info());
     let _ = rx_conn.on_i_frame(&rx_ctx, IFrame::of(&rx_frame));
     let (rx_pid, rx_data) = rx_conn.take_rx_data(&rx_ctx).expect("slot 0 occupied");
@@ -3971,20 +3967,20 @@ fn a_station_told_no_limit_may_send_256_octets_to_a_link_whose_own_n1_is_less() 
 }
 
 #[test]
-fn a_window_narrowed_on_a_link_stays_so_when_the_peers_xid_starts_the_windows_over() {
+fn a_window_narrowed_on_a_link_stays_so_when_the_peers_xid_changes_the_windows() {
     let of = |k| WindowSize::new(k, Modulus::Mod8).unwrap();
-    let reset_to_four = |narrowed: Option<u8>| {
+    let resized_to_four = |narrowed: Option<u8>| {
         let mut windows = Windows::new(of(7));
         if let Some(k) = narrowed {
             windows.tx.hold_at_most(NonZeroU8::new(k).unwrap());
         }
-        windows.reset(of(4));
+        windows.resize(of(4));
         windows.tx.at_once().get()
     };
-    assert_eq!([None, Some(2), Some(5)].map(reset_to_four), [4, 2, 4]);
+    assert_eq!([None, Some(2), Some(5)].map(resized_to_four), [4, 2, 4]);
 
     let mut windows = Windows::new(of(4));
-    windows.reset(of(7));
+    windows.resize(of(7));
     assert_eq!(windows.tx.at_once().get(), 7, "one never narrowed takes all the XID allows");
 }
 

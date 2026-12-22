@@ -1374,7 +1374,7 @@ fn a_write_on_a_compressing_link_goes_out_compressed() {
     let data = Bytes::from(vec![b'a'; 300]);
     session.send(Pid::NoLayer3, data.clone()).unwrap();
     lt.process_requests();
-    let (pid, payload) = protocol::ax25::compress::CompressSession::new(true).compress_outbound(
+    let (pid, payload) = protocol::ax25::compress::CompressSession::new().compress_outbound(
         Pid::NoLayer3,
         data.clone(),
         256,
@@ -1387,10 +1387,46 @@ fn a_write_on_a_compressing_link_goes_out_compressed() {
 }
 
 #[test]
+fn a_link_compresses_what_is_written_once_an_xid_on_it_agrees_to_and_not_where_data_has_crossed() {
+    let written = Bytes::from(vec![b'a'; 200]);
+    let plain = vec![(Pid::NoLayer3, written.clone())];
+    for data_first in [false, true] {
+        let mut offering = params_compressing(false);
+        offering.params = offering.params.offering_compression(true);
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(offering);
+        let (attachment, mut session) = session::attach();
+        lt.attach(attachment);
+        let sabme = Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabme, Poll::Poll);
+        deliver(&mut lt, &frame_tx, &sabme);
+        port_rx.try_recv().expect("UA");
+        let effective = session::Effective { modulus: Modulus::Mod128, ..v20() };
+        assert_eq!(session.try_recv(), Some(up_with(effective)));
+        if data_first {
+            session.send(Pid::NoLayer3, written.clone()).unwrap();
+            lt.process_requests();
+            assert_eq!(i_frames(&port_rx, Modulus::Mod128), plain);
+        }
+
+        deliver(&mut lt, &frame_tx, &xid_offering(&v22_xid(true)));
+        port_rx.try_recv().expect("the XID answered");
+        session.send(Pid::NoLayer3, written.clone()).unwrap();
+        lt.process_requests();
+        let sent = i_frames(&port_rx, Modulus::Mod128);
+        let compressed = protocol::ax25::compress::CompressSession::new().compress_outbound(
+            Pid::NoLayer3,
+            written.clone(),
+            256,
+        );
+        assert_eq!(compressed.0, Pid::CompressedFinal);
+        assert_eq!(sent, if data_first { plain.clone() } else { vec![compressed] });
+    }
+}
+
+#[test]
 fn compressed_frames_off_the_wire_reach_the_session_decompressed() {
     let (mut lt, frame_tx, _port_rx, mut session) = connected_at(Modulus::Mod128, true);
     let data = Bytes::from(vec![b'b'; 300]);
-    let (pid, payload) = protocol::ax25::compress::CompressSession::new(true).compress_outbound(
+    let (pid, payload) = protocol::ax25::compress::CompressSession::new().compress_outbound(
         Pid::NoLayer3,
         data.clone(),
         256,

@@ -35,7 +35,7 @@ fn a_final_piece_past_the_accumulate_limit_is_refused() {
     // The pieces before the last are bounded as they accumulate;
     // the last was appended unchecked, so a peer could make the
     // buffer one piece bigger than the limit says (ukza-1nl.4).
-    let mut session = CompressSession::new(true);
+    let mut session = CompressSession::new();
     let up_to_the_limit = Bytes::from(std::vec![0u8; MAX_ACCUMULATE]);
     assert!(matches!(
         session.decompress_inbound(Pid::CompressedMore, up_to_the_limit),
@@ -100,7 +100,7 @@ fn a_compressed_batch_longer_than_the_info_field_is_sent_plain() {
     let mut plaintext = std::vec![u8::from(Pid::NoLayer3)];
     plaintext.extend_from_slice(&data);
     assert_eq!(compress(&plaintext).map(|c| c.len()), Some(23));
-    let session = CompressSession::new(true);
+    let session = CompressSession::new();
     assert_eq!(
         session.compress_outbound(Pid::NoLayer3, Bytes::copy_from_slice(&data), 22),
         (Pid::NoLayer3, Bytes::from_static(&[b'A'; 100]))
@@ -110,7 +110,7 @@ fn a_compressed_batch_longer_than_the_info_field_is_sent_plain() {
 /// A first piece longer than the limit is refused and not kept.
 #[test]
 fn a_first_piece_past_the_accumulate_limit_is_refused() {
-    let mut session = CompressSession::new(true);
+    let mut session = CompressSession::new();
     let past_the_limit = Bytes::from(std::vec![0u8; MAX_ACCUMULATE + 1]);
     assert_eq!(
         session.decompress_inbound(Pid::CompressedMore, past_the_limit),
@@ -122,7 +122,7 @@ fn a_first_piece_past_the_accumulate_limit_is_refused() {
 /// A batch that inflates to nothing lacks its PID byte and is refused.
 #[test]
 fn a_batch_that_inflates_to_nothing_is_refused() {
-    let mut session = CompressSession::new(true);
+    let mut session = CompressSession::new();
     let empty_stream = Bytes::from_static(&[0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
     assert_eq!(
         session.decompress_inbound(Pid::CompressedFinal, empty_stream),
@@ -149,7 +149,7 @@ fn a_batch_of_exactly_the_accumulate_limit_is_decompressed() {
     stream.extend_from_slice(&[b'A'; 65524]);
     stream.extend_from_slice(&[0x05, 0x4A, 0x01, 0xB4]);
     assert_eq!(stream.len(), MAX_ACCUMULATE);
-    let mut session = CompressSession::new(true);
+    let mut session = CompressSession::new();
     assert_eq!(
         session.decompress_inbound(Pid::CompressedFinal, Bytes::from(stream)),
         DecompressResult::Decompressed(Pid::NoLayer3, Bytes::from(std::vec![b'A'; 65524]))
@@ -160,7 +160,7 @@ fn a_batch_of_exactly_the_accumulate_limit_is_decompressed() {
 /// frame is delivered (AX.25 2.2 C6.3.2, as for segments).
 #[test]
 fn a_frame_outside_a_batch_cuts_it_off_and_is_delivered() {
-    let mut session = CompressSession::new(true);
+    let mut session = CompressSession::new();
     assert_eq!(
         session.decompress_inbound(Pid::CompressedMore, Bytes::from_static(b"frag")),
         DecompressResult::Accumulating
@@ -179,17 +179,8 @@ fn a_frame_outside_a_batch_cuts_it_off_and_is_delivered() {
 fn a_write_under_another_pid_goes_out_as_it_came() {
     let data = Bytes::from(std::vec![b'A'; 300]);
     assert_eq!(
-        CompressSession::new(true).compress_outbound(Pid::NetRom, data.clone(), 256),
+        CompressSession::new().compress_outbound(Pid::NetRom, data.clone(), 256),
         (Pid::NetRom, data)
-    );
-}
-
-#[test]
-fn a_write_on_a_link_that_did_not_agree_keeps_its_pid() {
-    let data = Bytes::from(std::vec![b'A'; 300]);
-    assert_eq!(
-        CompressSession::new(false).compress_outbound(Pid::X25Plp, data.clone(), 256),
-        (Pid::X25Plp, data)
     );
 }
 
@@ -199,22 +190,14 @@ fn a_batch_is_read_under_the_pid_its_first_byte_names() {
     plaintext.extend_from_slice(&[b'A'; 300]);
     let compressed = compress(&plaintext).expect("300 of one byte compress");
     assert_eq!(
-        CompressSession::new(true)
-            .decompress_inbound(Pid::CompressedFinal, Bytes::from(compressed)),
+        CompressSession::new().decompress_inbound(Pid::CompressedFinal, Bytes::from(compressed)),
         DecompressResult::Decompressed(Pid::NetRom, Bytes::from(std::vec![b'A'; 300]))
     );
 }
 
 #[test]
-fn a_disabled_session_sends_as_it_was_handed() {
-    let session = CompressSession::disabled();
-    let data = Bytes::from_static(b"hello world hello world hello world hello world");
-    assert_eq!(session.compress_outbound(Pid::NoLayer3, data.clone(), 256), (Pid::NoLayer3, data));
-}
-
-#[test]
 fn a_reset_session_drops_what_it_was_accumulating() {
-    let mut session = CompressSession::new(true);
+    let mut session = CompressSession::new();
     let fragment = compress(b"hello world hello world hello world hello world").unwrap();
     assert_eq!(
         session.decompress_inbound(Pid::CompressedMore, Bytes::from(fragment)),

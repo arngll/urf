@@ -373,32 +373,6 @@ fn a_window_holds_only_what_waits() {
 // Untouched: what a new window may replace without loss
 // =========================================================================
 
-/// A new window is untouched.
-#[test]
-fn a_new_window_is_untouched() {
-    let tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
-    assert!(tw.untouched());
-}
-
-/// A window that has sent is not untouched, outstanding or acknowledged.
-#[test]
-fn a_window_that_has_sent_is_not_untouched() {
-    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
-    tw.send(local(), remote(), mod8(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
-    assert_eq!(tw.take_frames().len(), 1);
-    assert!(!tw.untouched(), "one frame outstanding");
-    tw.acknowledge_up_to(mod8(1));
-    assert!(!tw.untouched(), "V(A) is 1");
-}
-
-/// A window with a frame waiting to go out is not untouched.
-#[test]
-fn a_window_with_a_frame_waiting_is_not_untouched() {
-    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
-    tw.push(remote_to_local::s_response(SupervisoryKind::Rr, 0, Final::NotFinal));
-    assert!(!tw.untouched());
-}
-
 /// Guarding a frame lifetime, a window is full once the frames
 /// outstanding, the window and those acknowledged reach the modulus.
 #[test]

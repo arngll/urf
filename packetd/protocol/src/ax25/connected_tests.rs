@@ -824,7 +824,7 @@ proptest! {
         // XID changes window size.
         let ws = WindowSize::new(new_ws, Modulus::Mod8).unwrap();
         ctx.params.window_size = ws;
-        conn.apply_negotiated_params(&ctx);
+        conn.windows.resize(ctx.params.window_size);
         check_all_invariants(&conn, &ctx);
 
         // Verify recv_window capacity matches negotiated window.

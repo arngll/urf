@@ -124,8 +124,8 @@ proptest! {
     ) {
         let whole = Bytes::from(data);
         let (pid, sent) =
-            CompressSession::new(true).compress_outbound(Pid::NoLayer3, whole.clone(), max_info_len.into());
-        let received = CompressSession::new(true).decompress_inbound(pid, sent);
+            CompressSession::new().compress_outbound(Pid::NoLayer3, whole.clone(), max_info_len.into());
+        let received = CompressSession::new().decompress_inbound(pid, sent);
         prop_assert_eq!(
             received,
             if pid == Pid::CompressedFinal {
@@ -144,7 +144,7 @@ proptest! {
         ),
     ) {
         let mut segments = SegmentSession::new();
-        let mut compressed = CompressSession::new(true);
+        let mut compressed = CompressSession::new();
         for (pid, piece) in pieces {
             let piece = Bytes::from(piece);
             let _ = segments.reassemble_inbound(pid, piece.clone());

@@ -553,3 +553,52 @@ fn missing_names_what_lies_between_vr_and_high_and_is_not_held() {
     w.insert(seq8(6), "six");
     assert_eq!(missing(&w), [seq8(0), seq8(1)]);
 }
+
+#[test]
+fn a_window_made_larger_keeps_its_numbers_and_what_it_holds_and_takes_more() {
+    let mut w = window(2, seq8(6));
+    assert!(w.insert(seq8(6), "a"));
+    assert_eq!(w.take_next(), Some("a"));
+    assert!(w.insert(seq8(0), "c"));
+    assert!(!w.insert(seq8(3), "f"));
+
+    w.resize(5);
+    assert_eq!([w.read(), w.vr(), w.high()], [seq8(7), seq8(7), seq8(1)]);
+    assert_eq!((w.capacity(), w.occupancy()), (5, 1));
+    assert!(w.insert(seq8(3), "f"));
+    assert_eq!(w.missing().collect::<Vec<_>>(), [seq8(7), seq8(1), seq8(2)]);
+    assert!(!w.insert(seq8(4), "g"));
+    for (ns, item) in [(7, "b"), (1, "d"), (2, "e")] {
+        assert!(w.insert(seq8(ns), item));
+    }
+    assert_eq!(drain_all(&mut w), ["b", "c", "d", "e", "f"]);
+    assert_eq!([w.read(), w.vr(), w.high()], [seq8(4); 3]);
+}
+
+#[test]
+fn a_window_made_smaller_keeps_what_it_holds_past_the_new_edge_and_takes_what_is_missing_before_it()
+{
+    let mut w = window(7, seq8(0));
+    for (ns, item) in [(0, "a"), (2, "c"), (4, "e")] {
+        assert!(w.insert(seq8(ns), item));
+    }
+
+    w.resize(2);
+    assert_eq!([w.read(), w.vr(), w.high()], [seq8(0), seq8(1), seq8(5)]);
+    assert_eq!((w.capacity(), w.occupancy()), (2, 3));
+    assert_eq!(w.missing().collect::<Vec<_>>(), [seq8(1), seq8(3)]);
+    assert!(!w.is_full(), "a frame is missing before one held");
+    assert!(!w.insert(seq8(5), "f"));
+    assert!(w.insert(seq8(1), "b"));
+    assert!(w.insert(seq8(3), "d"));
+    assert_eq!(w.vr(), seq8(5));
+    assert!(w.is_full());
+
+    assert_eq!([w.take_next(), w.take_next(), w.take_next()], [Some("a"), Some("b"), Some("c")]);
+    assert!(w.is_full());
+    assert_eq!(w.take_next(), Some("d"));
+    assert!(!w.is_full());
+    assert!(w.insert(seq8(5), "f"));
+    assert!(!w.insert(seq8(6), "g"));
+    assert_eq!(drain_all(&mut w), ["e", "f"]);
+}
