@@ -111,6 +111,7 @@ pub(crate) enum Qbitincl {
 pub(crate) enum CircuitState {
     Ready = 0,
     AwaitingCallAccepted = 1,
+    AwaitingClearConfirmation = 2,
     DataTransfer = 3,
     DeferredCallAcceptance = 5,
 }

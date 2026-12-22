@@ -208,6 +208,14 @@ impl socket::Seqpacket for Seqpacket {
         }
     }
 
+    fn closed(&mut self) {
+        let Binding::Bound(bound) = &mut self.binding else { return };
+        match bound.state.peer().cloned() {
+            Some(peer) => bound.state = State::Closing { peer },
+            None => self.binding = Binding::Unbound(Unbound::Unconnected),
+        }
+    }
+
     fn reading(&self) -> Reading {
         let Binding::Bound(bound) = &self.binding else { return Reading::Nothing };
         bound.state.reading()
@@ -388,6 +396,7 @@ impl Seqpacket {
             | State::Refused { .. }
             | State::Established { .. }
             | State::Connected { .. }
+            | State::Closing { .. }
             | State::Ended { .. } => Err(Errno::INVAL),
         }
     }
@@ -499,6 +508,7 @@ fn circuit_state(state: &State) -> CircuitState {
     match state {
         State::Connecting { .. } => CircuitState::AwaitingConnection,
         State::Established { .. } | State::Connected { .. } => CircuitState::Connected,
+        State::Closing { .. } => CircuitState::AwaitingRelease,
         State::Unconnected
         | State::Refused { .. }
         | State::Listening { .. }

@@ -56,6 +56,7 @@ pub(crate) struct Sockaddr {
 pub(crate) enum CircuitState {
     Disconnected = 0,
     AwaitingConnection = 1,
+    AwaitingRelease = 2,
     Connected = 3,
 }
 

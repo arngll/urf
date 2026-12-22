@@ -500,7 +500,22 @@ as decision 6 says.
 pair report that the other has closed.  It disconnects the circuit in
 an orderly way, after the last packet the program wrote, and waits for
 the circuit to end; abandons a call still being placed; releases the
-endpoint when no other socket holds it; or stops listening.  While a
+endpoint when no other socket holds it; or stops listening.
+
+Against a station that no longer answers, the wait for the circuit to
+end is as long as packetd takes to give up, and in that time another
+program may open a file in `/proc/net` or make `SIOCAX25CTLCON`, which
+ask every socket.  The kernel listed a socket closed on a circuit in
+state 2 of its family's numbering, awaiting release or, on ROSE,
+awaiting clear confirmation, with the inode 0, since no file was open on
+it any more.  The socket's task therefore goes on answering those two
+requests until the circuit has ended, and its line says the same.  The
+kernel had no such state for an AX.25 or NET/ROM socket closed while its
+call was placed, which it forgot at once, so that socket has no line
+while its call is given up.  A ROSE one was in state 2, and so is
+lsockemud's.  Any other request about a closed socket is `ENOTCONN`.
+
+While a
 socket is not connected, lsockemud does not read its end, except to
 discard what is waiting when a call is placed.  It detects the close
 from the end's readiness alone.  The kernel reports the hang-up even
@@ -1802,12 +1817,16 @@ family, and is the same code for each.
   star, where the kernel starred only those whose own mark was set.  With
   the second of two digipeaters alone marked, the kernel wrote
   `A-0,B-0*` and lsockemud writes `A-0*,B-0*`.
-* A socket closed while its circuit is connected has no line in `ax25`,
-  `nr` or `rose`.  The kernel kept its line, in state 2 with the inode 0,
-  until the far end answered the disconnect or the attempts to send it
-  ran out, so a program that watched for the end of the link saw it
-  there.  While lsockemud waits for packetd to end the circuit, opening
-  the file of that family waits with it (urf-ln5.8.9).
+* A socket closed on a circuit keeps its line in `ax25`, `nr` or `rose`,
+  in state 2 with the inode 0, until packetd reports that the circuit has
+  ended, as the kernel's kept it until the far end answered the
+  disconnect or the attempts to send it ran out.  The kernel discarded
+  what the socket had not yet sent when it was closed,
+  where lsockemud sends it before the disconnect, so the line can stay
+  longer, with a Snd-Q that falls as the data is acknowledged.
+  `SIOCAX25CTLCON` finds such a circuit as the kernel's did.  An
+  `AX25_KILL` takes its line away at once, though packetd may still be
+  disconnecting it.
 * The T1 in `nr` of a socket made for an arrived call is the
   listening socket's `NETROM_T1`.  The kernel lowered it to the timeout
   the caller proposed, when the call proposed one of 5 seconds or more
@@ -1846,8 +1865,8 @@ family, and is the same code for each.
 * `ax25` and `nr` report 0 for the time left on each timer, for the
   count of retries, for the three sequence numbers and for what waits
   to be read, and `nr` for both ends' circuit indices and ids, none of
-  which packet.v1 reports; the kernel's states 2, awaiting release,
-  and 4, timer recovery, are never reported.  The socket made most
+  which packet.v1 reports; the kernel's state 4, timer recovery, is
+  never reported.  The socket made most
   recently comes first in either file, where the kernel put first the
   socket bound most recently.  A socket whose call failed, or whose
   circuit has ended, names no far end, where the kernel kept the address
@@ -1862,8 +1881,8 @@ family, and is the same code for each.
   which packetd gives only once the call is answered.  The kernel showed
   the neighbor and the channel from `connect` or from the call's arrival
   on, so a program that looks up either finds nothing until the call
-  goes further.  The kernel's states 2, awaiting clear confirmation, and
-  4, awaiting reset confirmation, are never reported.  The socket made
+  goes further.  The kernel's state 4, awaiting reset confirmation, is
+  never reported.  The socket made
   most recently comes first, and a socket whose call failed, or whose
   circuit has ended, names no far end, where the kernel kept the address
   it had called or was connected to.

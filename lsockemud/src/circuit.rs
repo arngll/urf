@@ -2,6 +2,7 @@
 
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
+use std::pin::Pin;
 
 use bytes::Bytes;
 use rax25_wire::{Monotonic, Reply};
@@ -54,6 +55,11 @@ enum Phase<S: Seqpacket> {
     Ringing(Rung<S::Protocol>),
     Cleared(EndOfFile),
     Finished,
+}
+
+enum Ending<P: Calls> {
+    Circuit { circuit: Box<Circuit<P>>, writer: CircuitWriter<P>, unsent: Option<ToCircuit<P>> },
+    Unanswered { given_up: Pin<Box<dyn Future<Output = ()> + Send>>, progress: Option<P::Progress> },
 }
 
 enum EndOfFile {
@@ -153,7 +159,7 @@ where
                 Event::Connected(circuit) => self.connected(circuit).await,
                 Event::Failed(why) => self.failed(&why).await,
                 Event::Interrupted => self.interrupted(),
-                Event::Closed(closed) => return self.closed(closed).await,
+                Event::Closed(closed) => return self.closed(closed, commands).await,
                 Event::Ended(closed) => self.ended(&closed),
                 Event::Ringing(rung) => self.answer_or_refuse(rung).await,
                 Event::Finished => return,
@@ -192,7 +198,9 @@ where
             Controlled::Kill => {
                 let _ = reply.send(ControlReply::Answered(Reply::done(Vec::new())));
                 let phase = std::mem::replace(&mut self.phase, Phase::Finished);
-                phase.close(self.state.clear()).await;
+                if let Some(mut ending) = phase.ending(self.state.clear()) {
+                    ending.ended().await;
+                }
                 self.enter_cleared();
             }
         }
@@ -280,11 +288,64 @@ where
         self.phase = Phase::Cleared(EndOfFile::Unsent);
     }
 
-    async fn closed(self, closed: io::Result<()>) {
+    async fn closed(mut self, closed: io::Result<()>, mut commands: mpsc::Receiver<Command>) {
         if let Err(why) = closed {
             tracing::debug!("socket {}: reading the program's end: {why}", self.cookie);
         }
-        self.phase.close(self.state.clear()).await;
+        let phase = std::mem::replace(&mut self.phase, Phase::Finished);
+        let Some(mut ending) = phase.ending(self.state.clear()) else { return };
+        self.state.closed();
+        loop {
+            tokio::select! {
+                () = ending.ended() => return,
+                Some(command) = commands.recv() => self.command_once_closed(command, &mut ending).await,
+            }
+        }
+    }
+
+    async fn command_once_closed(&mut self, command: Command, ending: &mut Ending<S::Protocol>) {
+        match command {
+            Command::Line { neighbors, reply } => {
+                let _ = reply.send(self.line_once_closed(&neighbors, ending).await);
+            }
+            Command::Control { control, reply } => {
+                let _ = reply.send(self.control_once_closed(&control, ending));
+            }
+            Command::Call(_) | Command::EmptyRead { .. } | Command::GiveBack { .. } => {}
+        }
+    }
+
+    async fn line_once_closed(
+        &mut self,
+        neighbors: &NeighborNumbers,
+        ending: &mut Ending<S::Protocol>,
+    ) -> Option<String> {
+        let status;
+        let reported = match ending {
+            Ending::Circuit { circuit, .. } => {
+                status = circuit.status().await.ok();
+                status.as_ref().map_or(Reported::Nothing, Reported::Status)
+            }
+            Ending::Unanswered { progress, .. } => {
+                progress.as_ref().map_or(Reported::Nothing, Reported::Progress)
+            }
+        };
+        let interfaces = self.host.interfaces();
+        self.state.line(self.cookie, Inode::NO_FILE, reported, &interfaces, neighbors)
+    }
+
+    fn control_once_closed(
+        &mut self,
+        control: &Control,
+        ending: &Ending<S::Protocol>,
+    ) -> ControlReply {
+        match self.state.controlled(control, (self.host.clock)()) {
+            Controlled::Elsewhere => return ControlReply::NotThisCircuit,
+            Controlled::Refused(errno) => return ControlReply::Answered(Reply::failed(errno)),
+            Controlled::Change(setting) => ending.change(setting),
+            Controlled::Kill => self.state.closed(),
+        }
+        ControlReply::Answered(Reply::done(Vec::new()))
     }
 
     async fn line(&mut self, neighbors: &NeighborNumbers) -> Option<String> {
@@ -534,12 +595,22 @@ impl<S: Seqpacket> Phase<S> {
         }
     }
 
-    async fn close(self, clear: Option<<S::Protocol as calls::Protocol>::Clear>) {
+    fn ending(
+        self,
+        clear: Option<<S::Protocol as calls::Protocol>::Clear>,
+    ) -> Option<Ending<S::Protocol>> {
         match self {
-            Self::Connected(carried) => carried.close(clear).await,
-            Self::Placing(placing) => placing.dialing.abandon(clear).await,
-            Self::Ringing(rung) => rung.reject(clear).await,
-            Self::Idle | Self::Listening(_) | Self::Cleared(_) | Self::Finished => {}
+            Self::Connected(Carried { circuit, writer, .. }) => {
+                let unsent = Some(ToCircuit::Disconnect(clear));
+                Some(Ending::Circuit { circuit: Box::new(circuit), writer, unsent })
+            }
+            Self::Placing(Placing { dialing, progress, .. }) => {
+                Some(Ending::Unanswered { given_up: Box::pin(dialing.abandon(clear)), progress })
+            }
+            Self::Ringing(rung) => {
+                Some(Ending::Unanswered { given_up: Box::pin(rung.reject(clear)), progress: None })
+            }
+            Self::Idle | Self::Listening(_) | Self::Cleared(_) | Self::Finished => None,
         }
     }
 
@@ -552,6 +623,32 @@ impl<S: Seqpacket> Phase<S> {
             | Self::Ringing(_)
             | Self::Cleared(_)
             | Self::Finished => None,
+        }
+    }
+}
+
+impl<P: Calls> Ending<P> {
+    async fn ended(&mut self) {
+        match self {
+            Self::Unanswered { given_up, .. } => given_up.await,
+            Self::Circuit { circuit, writer, unsent } => loop {
+                tokio::select! {
+                    permit = writer.reserve(), if unsent.is_some() => {
+                        if let Some(disconnect) = unsent.take() {
+                            permit.send(disconnect);
+                        }
+                    }
+                    received = circuit.recv() => if let packet::Received::Closed(_) = received {
+                        return;
+                    },
+                }
+            },
+        }
+    }
+
+    fn change(&self, setting: P::Setting) {
+        if let Self::Circuit { writer, .. } = self {
+            writer.change(setting);
         }
     }
 }
@@ -625,12 +722,6 @@ impl<S: Seqpacket> Carried<S> {
         }
     }
 
-    async fn close(self, clear: Option<<S::Protocol as calls::Protocol>::Clear>) {
-        let Self { mut circuit, writer, .. } = self;
-        writer.disconnect(clear).await;
-        while !matches!(circuit.recv().await, packet::Received::Closed(_)) {}
-    }
-
     fn take_from_circuit(
         &mut self,
         received: packet::Received<S::Protocol>,
@@ -688,10 +779,6 @@ impl<P: Calls> CircuitWriter<P> {
 
     fn change(&self, setting: P::Setting) {
         let _ = self.changes.send(setting);
-    }
-
-    async fn disconnect(self, clear: Option<P::Clear>) {
-        let _ = self.packets.send(ToCircuit::Disconnect(clear)).await;
     }
 }
 

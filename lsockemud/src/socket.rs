@@ -123,6 +123,7 @@ pub(crate) trait Seqpacket: Sized {
     fn failed(&mut self, errno: Errno) -> ConnectOutcome;
     fn abandoned(&mut self);
     fn interrupted(&mut self);
+    fn closed(&mut self);
     fn reading(&self) -> Reading;
     fn written(&self, packet: Bytes) -> Written<Qualified<Self>>;
     fn received(&self, packet: Bytes) -> Bytes;

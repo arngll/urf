@@ -407,6 +407,7 @@ pub(crate) enum IpMode {
 pub(crate) enum DataLink {
     Disconnected = 0,
     AwaitingConnection = 1,
+    AwaitingRelease = 2,
     Connected = 3,
 }
 

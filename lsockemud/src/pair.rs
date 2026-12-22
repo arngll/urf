@@ -87,6 +87,8 @@ impl Cookie {
 }
 
 impl Inode {
+    pub(crate) const NO_FILE: Self = Self(0);
+
     fn of(file: impl AsFd) -> Result<Self, Errno> {
         Ok(Self(rustix::fs::fstat(file)?.st_ino))
     }

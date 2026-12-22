@@ -230,6 +230,14 @@ impl socket::Seqpacket for Seqpacket {
         }
     }
 
+    fn closed(&mut self) {
+        let Binding::Bound(bound) = &mut self.binding else { return };
+        match bound.destination().cloned() {
+            Some(peer) => bound.stage = Stage::Plain(State::Closing { peer }),
+            None => self.binding = Binding::Unbound(Unbound::Unconnected),
+        }
+    }
+
     fn reading(&self) -> Reading {
         match &self.binding {
             Binding::Bound(Bound { stage: Stage::Plain(state), .. }) => state.reading(),
@@ -296,7 +304,10 @@ impl socket::Seqpacket for Seqpacket {
         neighbors: &NeighborNumbers,
     ) -> Option<String> {
         let Binding::Bound(bound) = &self.binding else { return None };
-        let interface = interfaces.by_address(Address::Rose(bound.sockaddr.address()));
+        let interface = match bound.stage {
+            Stage::Plain(State::Closing { .. }) => None,
+            _ => interfaces.by_address(Address::Rose(bound.sockaddr.address())),
+        };
         let option = |name| self.options.get(name).int();
         let status = reported.status();
         let through = match reported {
@@ -618,6 +629,7 @@ impl Bound {
             Stage::Plain(State::Established { .. } | State::Connected { .. })
             | Stage::Answering { .. } => CircuitState::DataTransfer,
             Stage::Ringing { .. } => CircuitState::DeferredCallAcceptance,
+            Stage::Plain(State::Closing { .. }) => CircuitState::AwaitingClearConfirmation,
             Stage::Plain(
                 State::Unconnected
                 | State::Refused { .. }
@@ -636,6 +648,7 @@ impl Bound {
                 | State::Refused { .. }
                 | State::Established { .. }
                 | State::Connected { .. }
+                | State::Closing { .. }
                 | State::Ended { .. },
             )
             | Stage::Ringing { .. }

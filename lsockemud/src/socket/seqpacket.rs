@@ -13,6 +13,7 @@ pub(crate) enum State<P> {
     Refused { filler: Filler },
     Established { peer: P, filler: Filler },
     Connected { peer: P },
+    Closing { peer: P },
     Listening { backlog: Backlog },
     Ended { at: Monotonic },
 }
@@ -91,6 +92,7 @@ impl<P: Clone> State<P> {
             | Self::Refused { .. }
             | Self::Established { .. }
             | Self::Connected { .. }
+            | Self::Closing { .. }
             | Self::Listening { .. }
             | Self::Ended { .. }) => {
                 *self = unchanged;
@@ -124,6 +126,7 @@ impl<P: Clone> State<P> {
             | Self::Refused { .. }
             | Self::Established { .. }
             | Self::Connected { .. }
+            | Self::Closing { .. }
             | Self::Listening { .. }
             | Self::Ended { .. }) => {
                 *self = unchanged;
@@ -158,6 +161,7 @@ impl<P: Clone> State<P> {
             },
             Self::Unconnected
             | Self::Connected { .. }
+            | Self::Closing { .. }
             | Self::Listening { .. }
             | Self::Ended { .. } => refuse(Errno::INVAL),
         }
@@ -183,7 +187,7 @@ impl<P: Clone> State<P> {
             Self::Connected { .. } | Self::Listening { .. } => {
                 Restart::Answered(refuse(Errno::ISCONN))
             }
-            Self::Ended { .. } => Restart::Answered(refuse(Errno::NOTCONN)),
+            Self::Closing { .. } | Self::Ended { .. } => Restart::Answered(refuse(Errno::NOTCONN)),
             Self::Unconnected => Restart::Place,
         }
     }
@@ -197,6 +201,7 @@ impl<P: Clone> State<P> {
             | Self::Connecting { .. }
             | Self::Refused { .. }
             | Self::Established { filler: Filler::Awaited { .. }, .. }
+            | Self::Closing { .. }
             | Self::Listening { .. }
             | Self::Ended { .. } => Reading::Nothing,
         }
@@ -204,7 +209,9 @@ impl<P: Clone> State<P> {
 
     pub(crate) fn peer(&self) -> Option<&P> {
         match self {
-            Self::Established { peer, .. } | Self::Connected { peer } => Some(peer),
+            Self::Established { peer, .. } | Self::Connected { peer } | Self::Closing { peer } => {
+                Some(peer)
+            }
             Self::Unconnected
             | Self::Connecting { .. }
             | Self::Refused { .. }
@@ -217,7 +224,8 @@ impl<P: Clone> State<P> {
         match self {
             Self::Connecting { peer, .. }
             | Self::Established { peer, .. }
-            | Self::Connected { peer } => Some(peer),
+            | Self::Connected { peer }
+            | Self::Closing { peer } => Some(peer),
             Self::Unconnected
             | Self::Refused { .. }
             | Self::Listening { .. }
@@ -233,6 +241,7 @@ impl<P: Clone> State<P> {
             | Self::Refused { .. }
             | Self::Established { .. }
             | Self::Connected { .. }
+            | Self::Closing { .. }
             | Self::Ended { .. } => None,
         }
     }
@@ -246,6 +255,7 @@ impl<P: Clone> State<P> {
             Self::Unconnected
             | Self::Connecting { .. }
             | Self::Refused { .. }
+            | Self::Closing { .. }
             | Self::Listening { .. }
             | Self::Ended { .. } => Reply::failed(Errno::NOTCONN),
         }

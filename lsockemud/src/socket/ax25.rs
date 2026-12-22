@@ -294,6 +294,14 @@ impl socket::Seqpacket for Seqpacket {
         }
     }
 
+    fn closed(&mut self) {
+        let Binding::Bound { state, .. } = &mut self.block.binding else { return };
+        match state.peer().cloned() {
+            Some(peer) => *state = State::Closing { peer },
+            None => self.block.binding = Binding::Unbound,
+        }
+    }
+
     fn reading(&self) -> Reading {
         let Binding::Bound { state, .. } = &self.block.binding else { return Reading::Nothing };
         state.reading()
@@ -449,6 +457,7 @@ impl Seqpacket {
             | State::Refused { filler: Filler::Awaited { .. } }
             | State::Established { .. }
             | State::Connected { .. }
+            | State::Closing { .. }
             | State::Listening { .. }
             | State::Ended { .. } => Err(Errno::OPNOTSUPP),
         }
@@ -524,6 +533,7 @@ impl Seqpacket {
                 state: State::Established { .. } | State::Connected { .. }, ..
             } => DataLink::Connected,
             Binding::Bound { state: State::Connecting { .. }, .. } => DataLink::AwaitingConnection,
+            Binding::Bound { state: State::Closing { .. }, .. } => DataLink::AwaitingRelease,
             Binding::Unbound | Binding::Bound { .. } => DataLink::Disconnected,
         }
     }
@@ -534,7 +544,7 @@ impl Seqpacket {
             snd_q: status.figures.unsent,
             paclen: effective.paclen,
             window: effective.window,
-            ..Info::new(&self.block.options.circuit, DataLink::Connected)
+            ..Info::new(&self.block.options.circuit, self.data_link())
         }
     }
 
@@ -606,7 +616,7 @@ impl Seqpacket {
             State::Connecting { peer, .. } if peer.destination == destination => {
                 Err(Errno::NOTCONN)
             }
-            State::Ended { .. } => Err(Errno::PIPE),
+            State::Closing { .. } | State::Ended { .. } => Err(Errno::PIPE),
             State::Unconnected
             | State::Connecting { .. }
             | State::Refused { .. }
