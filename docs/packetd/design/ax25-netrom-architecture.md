@@ -2713,6 +2713,18 @@ side that asked is the DTE and takes new channels from the top
 request is the DCE and takes them from the bottom, so the two do
 not pick the same channel at once.
 
+##### `rose::far_end`
+
+The workarounds a station has for the ROSE implementations at the far
+ends of its calls, `Table`: each entry is an address prefix, as many of
+an X.121 address's digits as it counts, from none to all ten, and the
+workarounds for the addresses that begin with it.  A prefix has one
+entry, and giving it again replaces its workarounds.  `workarounds_for`
+gives an address the workarounds of the longest prefix that matches it
+and no others, so an entry for a longer prefix stands in place of a
+shorter one's and does not add to it.  A prefix of no digits matches
+every address that no longer prefix does.
+
 ##### `rose::route`
 
 The static routes, `Routes<N>`: an X.121 prefix, its mask in

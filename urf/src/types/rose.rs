@@ -47,6 +47,12 @@ pub enum Error {
 #[serde(try_from = "String", into = "String")]
 pub struct Address([u8; 5]);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Prefix {
+    address: Address,
+    digits: u32,
+}
+
 /// One decimal digit of an address: zero to nine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Digit(u8);
@@ -124,6 +130,15 @@ impl Address {
         self.nibbles().iter().zip(other.nibbles().iter()).take(digits).all(|(a, b)| a == b)
     }
 
+    pub fn prefix(&self, digits: u32) -> Prefix {
+        let digits = digits.min(DIGITS as u32);
+        let mut counted = [Digit(0); DIGITS];
+        for ((digit, nibble), _) in counted.iter_mut().zip(self.nibbles()).zip(0..digits) {
+            *digit = Digit(nibble);
+        }
+        Prefix { address: Self::from_nibbles(counted), digits }
+    }
+
     /// The ten digits, with nothing between DNIC and node address:
     /// the form the session interface uses.
     pub fn digits(&self) -> String {
@@ -164,6 +179,23 @@ impl Address {
     /// The 4-digit DNIC (Data Network Identification Code).
     pub fn dnic(&self) -> u16 {
         self.nibbles()[..4].iter().fold(0, |dnic, digit| dnic * 10 + u16::from(*digit))
+    }
+}
+
+impl Prefix {
+    pub fn address(&self) -> Address {
+        self.address
+    }
+
+    pub fn digits(&self) -> u32 {
+        self.digits
+    }
+}
+
+impl fmt::Display for Prefix {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let digits = self.address.digits();
+        digits.chars().zip(0..self.digits).try_for_each(|(digit, _)| write!(f, "{digit}"))
     }
 }
 
