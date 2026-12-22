@@ -843,10 +843,10 @@ fn awaiting_t1_retries_when_under_n2() {
 }
 
 #[test]
-fn a_silent_peer_costs_xid_commands_and_then_a_sabm() {
+fn a_silent_peer_costs_xid_commands_and_then_a_tentative_sabme() {
     // A station that answers nothing is not a station that refuses,
-    // so under auto the connection is made with SABM, which is the
-    // least it could be asked for.  The XIDs are what asking cost.
+    // so under auto it is asked with a tentative SABME, as after a DM.
+    // The XIDs are what asking cost.
     let mut ctx = link_context();
     let mut state = XidSent { retry_count: 0, order: Order::Figure };
     for _ in 0..ctx.params.xid_max_retries {
@@ -863,19 +863,19 @@ fn a_silent_peer_costs_xid_commands_and_then_a_sabm() {
         state = next;
     }
 
-    let XidSentT1Result::Asked(ConnectRequestResult::Sabm(next, effects)) =
+    let XidSentT1Result::Asked(ConnectRequestResult::SabmeTried(next, effects)) =
         state.on_t1_expired(&mut ctx)
     else {
-        panic!("expected the SABM");
+        panic!("expected the tentative SABME");
     };
-    assert_eq!(next, SabmSent::new());
-    assert_eq!(ctx.params.modulus(), Modulus::Mod8, "6.3.2's default set, modulo 8 among it");
+    assert_eq!(next, SabmeTried::new());
+    assert_eq!(ctx.params, NegotiatedParams::defaults_at(Modulus::Mod128));
     let [ref frame] = effects.transmit[..] else {
         panic!("expected Send");
     };
     assert_eq!(
         frame.control(),
-        ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) }
+        ControlField::U { kind: UnnumberedKind::Sabme, poll_final: PollFinal::Poll(Poll::Poll) }
     );
 }
 

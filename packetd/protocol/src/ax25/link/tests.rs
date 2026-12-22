@@ -1564,40 +1564,6 @@ fn awaiting_connection_dm_mod8_disconnects() {
 
 // --- Arm 5: T1 to the retry limit → GiveUp ---
 
-#[test]
-fn a_silent_peer_costs_xid_commands_and_then_sabms_and_then_gives_up() {
-    let mut ctx = link_context();
-    let link = Link::Disconnected(Disconnected);
-    let (mut link, _effects) = link.handle(&mut ctx, Event::ConnectRequest);
-    assert!(matches!(link, Link::XidSent(_)));
-
-    // Phase 1: the XID, asked xid_max_retries times over.
-    for _ in 0..ctx.params.xid_max_retries {
-        let (next, _effects) = link.handle(&mut ctx, Event::T1Expired);
-        assert!(matches!(next, Link::XidSent(_)));
-        link = next;
-    }
-    // Silence is not refusal: the next expiry asks with SABM.
-    let (next, _effects) = link.handle(&mut ctx, Event::T1Expired);
-    assert!(matches!(next, Link::SabmSent(_)));
-    link = next;
-
-    // Phase 2: SABM retries until max_retries.
-    for _ in 0..ctx.params.max_retries {
-        let (next, _effects) = link.handle(&mut ctx, Event::T1Expired);
-        assert!(matches!(next, Link::SabmSent(_)));
-        link = next;
-    }
-
-    // One more T1 → give up.
-    let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
-    assert!(matches!(link, Link::Disconnected(_)));
-    assert_eq!(
-        effects.indications,
-        vec![Indication::Error { code: super::super::state::ErrorCode::G }]
-    );
-}
-
 fn sent_kinds(effects: &Effects) -> Vec<Option<UnnumberedKind>> {
     effects
         .transmit

@@ -1023,6 +1023,8 @@ fn enquired(retry: Retry<TimerRecovery, WindowEffects>) -> Transition {
 }
 
 #[cfg(test)]
+mod opening_tests;
+#[cfg(test)]
 mod srej_tests;
 #[cfg(test)]
 mod tests;

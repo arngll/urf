@@ -2613,10 +2613,14 @@ fn a_call_tells_its_session_each_sabm_it_sends_and_then_what_was_established() {
 }
 
 #[test]
-fn a_call_whose_xid_is_never_answered_says_it_settled_for_v20_before_its_sabm() {
+fn a_call_nothing_answers_counts_its_sabmes_and_says_it_settled_for_v20_before_its_sabm() {
     let (mut lt, _frame_tx, _port_rx, mut session) = calling(Version::Auto, std::vec![]);
     lt.handle_event(Event::T1Expired);
     assert_eq!(heard(&mut session), []);
+    for sabme in 1..=11 {
+        lt.handle_event(Event::T1Expired);
+        assert_eq!(heard(&mut session), [attempt(sabme, 11)]);
+    }
     lt.handle_event(Event::T1Expired);
     assert_eq!(
         heard(&mut session),
