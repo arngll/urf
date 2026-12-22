@@ -18,8 +18,8 @@ use crate::rose::{
 };
 use crate::station::{CALL, Linux, PORT, Station, axudp};
 use crate::support::{
-    ChildGuard, Ether, Listening, LogDir, Packetd, Taken, bins, listening, log_dir, rose_listen,
-    station, x121,
+    Address, ChildGuard, Ether, Listening, LogDir, Packetd, Taken, bins, listening, log_dir,
+    rose_listen, station, x121,
 };
 use crate::vm::Guest;
 
@@ -573,14 +573,14 @@ fn a1_only_a_datagram_socket_connected_to_the_sender_gets_the_ui_frame_and_witho
     );
 }
 
-const PEER: &str = "N0PEER";
-const OFF_THE_AIR: &str = "N0DEAD";
-const BEYOND_OFF_THE_AIR: &str = "2080175599";
+pub const PEER: &str = "N0PEER";
+pub const OFF_THE_AIR: &str = "N0DEAD";
+pub const BEYOND_OFF_THE_AIR: &str = "2080175599";
 const TOLD: Duration = Duration::from_secs(30);
 const INTERRUPT: u8 = 0x23;
 const UNDEFINED: u8 = 0x03;
 
-fn packet(lci: u16, body: PacketBody) -> Vec<u8> {
+pub fn packet(lci: u16, body: PacketBody) -> Vec<u8> {
     Packet { lci: Lci::try_from(lci).unwrap(), body }.encode()
 }
 
@@ -588,7 +588,7 @@ fn party(call: &str, address: &str) -> Party {
     Party { address: x121(address), call: Some(station(call)), digis: vec![] }
 }
 
-fn call_request(lci: u16, calling: (&str, &str), called: (&str, &str)) -> Vec<u8> {
+pub fn call_request(lci: u16, calling: (&str, &str), called: (&str, &str)) -> Vec<u8> {
     let facilities = Facilities {
         called: party(called.0, called.1),
         calling: party(calling.0, calling.1),
@@ -637,20 +637,21 @@ fn of_type(lci: u16, packet_type: u8, rest: &[u8]) -> Vec<u8> {
     [&header[..], rest].concat()
 }
 
-fn restart_request() -> Vec<u8> {
+pub fn restart_request() -> Vec<u8> {
     packet(0, PacketBody::RestartRequest { cause: RestartCause::DteOriginated, diagnostic: 0 })
 }
 
-struct Neighbor {
-    guest: Guest,
-    runtime: Runtime,
-    peer: Peer,
+pub struct Neighbor {
+    pub guest: Guest,
+    pub runtime: Runtime,
+    pub peer: Peer,
+    pub modem: Address,
     _axinetd: ChildGuard,
     _dir: LogDir,
 }
 
 impl Neighbor {
-    fn restarted() -> Self {
+    pub fn restarted() -> Self {
         let guest = Guest::reset();
         guest.run(&format!("sudo rsparms -nodes add {ADDRESS} ax0 {CALL}"));
         let dir = log_dir();
@@ -663,7 +664,7 @@ impl Neighbor {
             peer.heard().await;
             peer
         });
-        Self { guest, runtime, peer, _axinetd: axinetd, _dir: dir }
+        Self { guest, runtime, peer, modem, _axinetd: axinetd, _dir: dir }
     }
 
     fn calls(&mut self, lci: u16, called: &str) {
@@ -679,16 +680,16 @@ impl Neighbor {
     }
 }
 
-struct Switched {
-    sessions: String,
-    runtime: Runtime,
-    peer: Peer,
+pub struct Switched {
+    pub sessions: String,
+    pub runtime: Runtime,
+    pub peer: Peer,
+    pub ether: Ether,
     _packetd: Packetd,
-    _ether: Ether,
     _dir: LogDir,
 }
 
-fn vhf_route(address: &str, neighbor: &str) -> String {
+pub fn vhf_route(address: &str, neighbor: &str) -> String {
     format!("route \"{address}\" via=\"{neighbor}\" port=\"vhf\"")
 }
 
@@ -699,7 +700,16 @@ impl Switched {
         })
     }
 
-    fn restarted_as(
+    pub fn restarted_as(
+        configured: impl FnOnce(testkit::packetd::Station) -> testkit::packetd::Station,
+    ) -> Self {
+        let mut switched = Self::linked(configured);
+        let Self { runtime, peer, .. } = &mut switched;
+        runtime.block_on(peer.send(&packet(0, PacketBody::RestartConfirmation)));
+        switched
+    }
+
+    pub fn linked(
         configured: impl FnOnce(testkit::packetd::Station) -> testkit::packetd::Station,
     ) -> Self {
         let dir = log_dir();
@@ -714,15 +724,14 @@ impl Switched {
             let mut peer = Peer::attach(&ether.at, "2m", PEER, CALL).await;
             peer.linked().await;
             peer.heard().await;
-            peer.send(&packet(0, PacketBody::RestartConfirmation)).await;
             peer
         });
         Self {
             sessions: packetd.sessions.url(),
             runtime,
             peer,
+            ether,
             _packetd: packetd,
-            _ether: ether,
             _dir: dir,
         }
     }

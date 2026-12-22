@@ -24,7 +24,7 @@ static void usage(void)
 	    "       sock ax25 datagram CALL PORT [ACTION...]\n"
 	    "       sock netrom listen NODE [ACTION...]\n"
 	    "       sock netrom call NODE USER REMOTE [ACTION...]\n"
-	    "       sock rose listen ADDRESS CALL [ACTION...]\n"
+	    "       sock rose listen|defer ADDRESS CALL [ACTION...]\n"
 	    "       sock rose call ADDRESS CALL [via DIGI]... REMOTE-ADDRESS REMOTE-CALL\n"
 	    "           [via DIGI]... [ACTION...]\n"
 	    "       sock rose socket [ACTION...]\n"
@@ -141,7 +141,7 @@ static void print_peer(int family, const void *address)
 	}
 }
 
-static int listening(int family, const void *local, socklen_t length)
+static int listening(int family, const void *local, socklen_t length, int defer)
 {
 	union {
 		struct full_sockaddr_ax25 ax25;
@@ -155,6 +155,8 @@ static int listening(int family, const void *local, socklen_t length)
 		failed("socket");
 	if (bind(listener, local, length) < 0)
 		failed("bind");
+	if (defer && setsockopt(listener, SOL_ROSE, ROSE_DEFER, &defer, sizeof defer) < 0)
+		failed("ROSE_DEFER");
 	if (listen(listener, 1) < 0)
 		failed("listen");
 	printf("listening\n");
@@ -197,7 +199,7 @@ static int ax25_socket(int argc, char **argv, int *used)
 	}
 	if (argc >= 3 && strcmp(argv[0], "listen") == 0) {
 		*used = 3;
-		return listening(AF_AX25, &local, sizeof local);
+		return listening(AF_AX25, &local, sizeof local, 0);
 	}
 	if (argc >= 3 && strcmp(argv[0], "datagram") == 0) {
 		*used = 3;
@@ -226,7 +228,7 @@ static int netrom_socket(int argc, char **argv, int *used)
 	if (argc >= 2 && strcmp(argv[0], "listen") == 0) {
 		encode(&local.fsa_ax25.sax25_call, argv[1]);
 		*used = 2;
-		return listening(AF_NETROM, &local, sizeof(struct sockaddr_ax25));
+		return listening(AF_NETROM, &local, sizeof(struct sockaddr_ax25), 0);
 	}
 	if (argc >= 4 && strcmp(argv[0], "call") == 0) {
 		encode(&local.fsa_ax25.sax25_call, argv[1]);
@@ -259,13 +261,14 @@ static int rose_socket(int argc, char **argv, int *used)
 {
 	struct full_sockaddr_rose local = { .srose_family = AF_ROSE };
 	struct full_sockaddr_rose remote = { .srose_family = AF_ROSE };
+	int defer = argc >= 3 && strcmp(argv[0], "defer") == 0;
 	int fd;
 
-	if (argc >= 3 && strcmp(argv[0], "listen") == 0) {
+	if (defer || (argc >= 3 && strcmp(argv[0], "listen") == 0)) {
 		encode_rose(&local.srose_addr, argv[1]);
 		encode(&local.srose_call, argv[2]);
 		*used = 3;
-		return listening(AF_ROSE, &local, sizeof(struct sockaddr_rose));
+		return listening(AF_ROSE, &local, sizeof(struct sockaddr_rose), defer);
 	}
 	if (argc >= 5 && strcmp(argv[0], "call") == 0) {
 		*used = 1;

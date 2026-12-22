@@ -4222,7 +4222,11 @@ show.  The calls cross each way in each protocol, and the errata's
 steps under "To reproduce" are run entry by entry; the entries that
 need packets packetd does not send use a ROSE peer of the test's own,
 an AX.25 station on the channel that sends what it is told.  The
-errata document records what each test saw.
+errata document records what each test saw.  Another set of tests puts
+the guest and packetd in the same situation, such as a neighbor
+restarted, a call in progress or a call switched between two neighbors,
+and compares `/proc/net/rose`, `rose_neigh` and `rose_routes` in the
+guest with what packetd reports.
 
 `tests/direwolf` puts packetd against Direwolf's link layer,
 `ax25_link.c`.  `tools/interop.sh` builds Direwolf and names it in
