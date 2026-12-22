@@ -176,17 +176,22 @@ fn stands_the_linux_vm_up() {
     assert!(std::path::Path::new(&dir).join("ssh_config").is_file());
 }
 EOF
+ax25apps_programs='bin/call bin/listen sbin/ax25mond sbin/ax25rtctl sbin/ax25rtd'
+ax25tools_programs='bin/axgetput bin/bget bin/bput bin/mheard sbin/ax25_call sbin/ax25d sbin/axctl
+  sbin/axparms sbin/axspawn sbin/axwrapper sbin/beacon sbin/kissparms sbin/mheardd
+  sbin/netrom_call sbin/netromd sbin/nrattach sbin/nrparms sbin/rose_call sbin/rsattach
+  sbin/rsdwnlnk sbin/rsparms sbin/rxecho sbin/ttylinkd'
 stub_libraries() {
   c="$f/tmp-$1"
-  mkdir -p "$c/libax25-interop/lib" "$c/ax25-apps-interop/bin" "$c/ax25-tools-interop/sbin" \
-    "$c/fpac-interop/sbin" || exit 1
+  mkdir -p "$c/libax25-interop/lib" || exit 1
   : >"$c/libax25-interop/lib/libax25.so"
-  for b in ax25-apps-interop/bin/call ax25-apps-interop/bin/listen ax25-tools-interop/sbin/ax25d \
-    ax25-tools-interop/sbin/beacon ax25-tools-interop/sbin/rsdwnlnk \
-    ax25-tools-interop/sbin/ax25_call ax25-tools-interop/sbin/netrom_call \
-    ax25-tools-interop/sbin/rose_call fpac-interop/sbin/fpad; do
-    cp "$f/stubs/jnos" "$c/$b" || exit 1
+  for b in $ax25apps_programs; do
+    install -D "$f/stubs/jnos" "$c/ax25-apps-interop/$b" || exit 1
   done
+  for b in $ax25tools_programs; do
+    install -D "$f/stubs/jnos" "$c/ax25-tools-interop/$b" || exit 1
+  done
+  install -D "$f/stubs/jnos" "$c/fpac-interop/sbin/fpad" || exit 1
 }
 vm() {
   rm -f "$f/vm-calls"
@@ -200,6 +205,52 @@ vm_absent=$(vm vm-absent absent "$f/no-vm")
 vm_cold=$(vm vm-cold cold "$f/vm")
 vm_warm=$(vm vm-warm warm "$f/vm")
 rm "$f/packetd/tests/linux.rs"
+
+mkdir -p "$f/stubs/ax25-src" "$f/stubs/autotools" || exit 1
+printf '#!/bin/sh\n' >"$f/stubs/autotools/autoreconf"
+cat >"$f/stubs/ax25-src/configure" <<'EOF'
+#!/bin/sh
+for argument in "$@"; do
+  case $argument in --prefix=*) prefix=${argument#--prefix=} ;; esac
+done
+for directory in . call listen ax25mond ax25rtd ax25 ax25/axgetput kiss netrom rose tcpip user_call; do
+  mkdir -p "$directory"
+  { printf 'prefix = %s\n' "$prefix"; cat rules.mk; } >"$directory/Makefile"
+done
+EOF
+cat >"$f/stubs/ax25-src/rules.mk" <<'EOF'
+call_programs = bin/call
+listen_programs = bin/listen
+ax25mond_programs = sbin/ax25mond
+ax25rtd_programs = sbin/ax25rtd sbin/ax25rtctl
+axgetput_programs = bin/axgetput bin/bget bin/bput
+installed = for p in $(1); do [ $$p = "$(FIXTURE_UNBUILT)" ] || install -D /bin/true $(prefix)/$$p; done
+
+all scm-version.h install-man: ;
+install: ; $(call installed,$($(notdir $(CURDIR))_programs))
+install-binPROGRAMS: ; $(call installed,$(addprefix bin/,$(bin_PROGRAMS)))
+install-sbinPROGRAMS: ; $(call installed,$(addprefix sbin/,$(sbin_PROGRAMS)))
+EOF
+chmod +x "$f/stubs/autotools/autoreconf" "$f/stubs/ax25-src/configure"
+git -C "$f/stubs/ax25-src" init -q && git -C "$f/stubs/ax25-src" add . &&
+  git -C "$f/stubs/ax25-src" -c user.name=fixture -c user.email=fixture@localhost \
+    -c commit.gpgsign=false commit -qm sources &&
+  git -C "$f/stubs/ax25-src" -c tag.gpgsign=false tag ax25-apps-0.0.8-rc5 &&
+  git -C "$f/stubs/ax25-src" -c tag.gpgsign=false tag ax25-tools-0.0.10-rc5 || exit 1
+ax25_programs() {
+  stub_libraries "$1"
+  rm "$f/tmp-$1/ax25-apps-interop/$2" "$f/tmp-$1/ax25-tools-interop/$3" || exit 1
+  got=$(run "$1" LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" \
+    PATH="$f/stubs/autotools:$f/stubs/path:$PATH" AX25APPS_SRC="$f/stubs/ax25-src" \
+    AX25TOOLS_SRC="$f/stubs/ax25-src" FIXTURE_UNBUILT="$4")
+  apps=$(cd "$f/tmp-$1/ax25-apps-interop" && find . -type f | sort | jq -Rn '[inputs[2:]]')
+  tools=$(cd "$f/tmp-$1/ax25-tools-interop" && find . -type f | sort | jq -Rn '[inputs[2:]]')
+  jq -nc --argjson got "$got" --argjson apps "$apps" --argjson tools "$tools" \
+    '$got + {apps: $apps, tools: $tools}'
+}
+ax_stale=$(ax25_programs ax-stale sbin/ax25rtctl sbin/ttylinkd '')
+ax_no_listen=$(ax25_programs ax-no-listen bin/listen sbin/ttylinkd bin/listen)
+ax_no_axctl=$(ax25_programs ax-no-axctl bin/call sbin/axctl sbin/axctl)
 
 cat >"$f/packetd/tests/direwolf.rs" <<'EOF'
 #[test]
@@ -248,6 +299,8 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
   --argjson dw_cached "$dw_cached" --argjson dw_built "$dw_built" --argjson dw_stale "$dw_stale" \
   --argjson dw_absent "$dw_absent" --argjson dw_unbuilt "$dw_unbuilt" --arg dw_want "$dw_want" \
   --arg dw_built_source "$dw_built_source" --arg dw_stale_source "$dw_stale_source" \
+  --argjson ax_stale "$ax_stale" --argjson ax_no_listen "$ax_no_listen" \
+  --argjson ax_no_axctl "$ax_no_axctl" \
   --argjson stale "$stale" --argjson sudo_ran "$sudo_ran" --arg corrected "$corrected" \
   --arg built_source "$built_source" --arg stale_source "$stale_source" '
   def counts: {status, blocked: .report.blocked,
@@ -270,6 +323,13 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
   def direwolf: {status, passed: .report.tests.passed, failed: .report.tests.failed,
                  direwolf: .report.direwolf, missing: .report.missing.direwolf,
                  missing_dependency: [.report.tests.missing_dependency[]? | select(.needs == "direwolf")]};
+  def ax25: {status, missing: .report.missing, apps, tools};
+  def apps: ["bin/call", "bin/listen", "sbin/ax25mond", "sbin/ax25rtctl", "sbin/ax25rtd"];
+  def tools: ["bin/axgetput", "bin/bget", "bin/bput", "bin/mheard", "sbin/ax25_call", "sbin/ax25d",
+              "sbin/axctl", "sbin/axparms", "sbin/axspawn", "sbin/axwrapper", "sbin/beacon",
+              "sbin/kissparms", "sbin/mheardd", "sbin/netrom_call", "sbin/netromd",
+              "sbin/nrattach", "sbin/nrparms", "sbin/rose_call", "sbin/rsattach",
+              "sbin/rsdwnlnk", "sbin/rsparms", "sbin/rxecho", "sbin/ttylinkd"];
   def direwolf_runs($bin): {status: 0, passed: 10, failed: 0, direwolf: $bin, missing: null,
                             missing_dependency: []};
   def direwolf_waits($why): {status: 2, passed: 9, failed: 0, direwolf: null, missing: $why,
@@ -333,6 +393,19 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
      got: ($vm_warm | vm),
      want: {status: 0, passed: 10, failed: 0, linux_vm: "\($f)/vm", missing: null,
             missing_dependency: [], calls: ["start"]}},
+    {name: "ax25-apps and ax25-tools cached without one of their programs are built again with them all",
+     got: ($ax_stale | ax25),
+     want: {status: 0, missing: {}, apps: apps, tools: tools}},
+    {name: "a program ax25-apps does not build is named as what is missing",
+     got: ($ax_no_listen | ax25),
+     want: {status: 2,
+            missing: {ax25apps: "ax25-apps did not build bin/listen; see \($f)/tmp-ax-no-listen/ax25-apps-interop-build.log"},
+            apps: (apps - ["bin/listen"]), tools: tools}},
+    {name: "a program ax25-tools does not build is named as what is missing",
+     got: ($ax_no_axctl | ax25),
+     want: {status: 2,
+            missing: {ax25tools: "ax25-tools did not build sbin/axctl; see \($f)/tmp-ax-no-axctl/ax25-tools-interop-build.log"},
+            apps: apps, tools: (tools - ["sbin/axctl"])}},
     {name: "a corrected Direwolf already in the cache is used",
      got: ($dw_cached | direwolf),
      want: direwolf_runs("\($f)/tmp-dw-cached/direwolf-interop-build/build/src/direwolf")},
