@@ -70,6 +70,37 @@ fn acknowledge_advances_va() {
 }
 
 #[test]
+fn a_piece_sent_again_is_remembered_until_an_enquiry_or_its_acknowledgment() {
+    let enquiry = Frame::command_s(remote(), local(), SupervisoryKind::Rr, mod8(0), Poll::Poll);
+    let mut tw = TransmitWindow::new(NonZeroU8::new(7).unwrap(), Modulus::Mod8);
+    let send = |tw: &mut TransmitWindow, pieces: u8| {
+        for _ in 0..pieces {
+            tw.send(local(), remote(), mod8(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
+        }
+    };
+    let remembered = |tw: &TransmitWindow| {
+        (0..8).filter(|&n| tw.sent_since_enquiry(mod8(n))).collect::<Vec<_>>()
+    };
+    send(&mut tw, 4);
+    for ns in [1, 3, 5] {
+        tw.retransmit_one(local(), remote(), mod8(0), mod8(ns));
+    }
+    assert_eq!(remembered(&tw), [1, 3]);
+
+    tw.acknowledge_up_to(mod8(2));
+    assert_eq!(remembered(&tw), [3]);
+    tw.acknowledge_up_to(mod8(4));
+    send(&mut tw, 7);
+    assert_eq!(tw.vs(), mod8(3));
+    assert_eq!(remembered(&tw), Vec::<u8>::new());
+
+    tw.retransmit_one(local(), remote(), mod8(0), mod8(6));
+    assert_eq!(remembered(&tw), [6]);
+    tw.enquire(enquiry);
+    assert_eq!(remembered(&tw), Vec::<u8>::new());
+}
+
+#[test]
 fn acknowledge_all_clears_window() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
     tw.send(local(), remote(), mod8(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();

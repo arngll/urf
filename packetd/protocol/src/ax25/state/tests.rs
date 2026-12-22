@@ -43,6 +43,10 @@ impl SFrame {
         };
         Self::new(frame, kind, nr)
     }
+
+    pub(crate) fn answering(kind: SupervisoryKind, nr: Seq) -> Self {
+        Self::of(&Frame::response_s(id("NJ7P"), id("N7LEM"), kind, nr, Final::Final))
+    }
 }
 
 /// The link an asking state's answer brought up.
@@ -2410,7 +2414,8 @@ fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
 
     // The peer's RR(F) acknowledges one: two and three go again,
     // and T1 runs on them.
-    let (mut back, effects) = tr.on_final_response(&ctx, SupervisoryKind::Rr, mod8(1)).recovering();
+    let (mut back, effects) =
+        tr.on_final_response(&ctx, SFrame::answering(SupervisoryKind::Rr, mod8(1))).recovering();
     assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3));
     let again: Vec<u8> = back
         .inner
@@ -2430,7 +2435,8 @@ fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
         .expect("room");
     conn.windows.tx.take_frames();
     let tr = TimerRecovery { inner: conn, requeued: false };
-    let (mut back, effects) = tr.on_final_response(&ctx, SupervisoryKind::Rr, mod8(1)).recovered();
+    let (mut back, effects) =
+        tr.on_final_response(&ctx, SFrame::answering(SupervisoryKind::Rr, mod8(1))).recovered();
     assert_eq!(
         effects.timers,
         Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout)
@@ -2601,7 +2607,8 @@ fn timer_recovery_final_response_recovers() {
 
     // RR F=1 with N(R)=1 — acks our frame, recovery complete, and
     // the retry count starts over.
-    let (connected, effects) = tr.on_final_response(&ctx, SupervisoryKind::Rr, mod8(1)).recovered();
+    let (connected, effects) =
+        tr.on_final_response(&ctx, SFrame::answering(SupervisoryKind::Rr, mod8(1))).recovered();
     assert_eq!(connected.va().value(), 1);
     assert_eq!(connected.conditions.retry_count, 0);
     // T1 stopped since all acked, T3 started.
@@ -2643,7 +2650,7 @@ fn timer_recovery_partial_ack_does_not_stop_t1() {
 
     // RR F=1 N(R)=1 — acks frame 0, frame 1 still outstanding.
     let (recovering, effects) =
-        tr.on_final_response(&ctx, SupervisoryKind::Rr, mod8(1)).recovering();
+        tr.on_final_response(&ctx, SFrame::answering(SupervisoryKind::Rr, mod8(1))).recovering();
     assert_eq!(recovering.inner.va().value(), 1);
     assert_eq!(recovering.inner.vs().value(), 2);
     // V(A)=1 ≠ V(S)=2: frame 1 goes again and T1 runs on it.
@@ -2664,7 +2671,7 @@ fn timer_recovery_rnr_final_sets_tx_busy() {
 
     // RNR F=1 N(R)=1 — acks the frame, but peer says "stop sending."
     let (connected, effects) =
-        tr.on_final_response(&ctx, SupervisoryKind::Rnr, mod8(1)).recovered();
+        tr.on_final_response(&ctx, SFrame::answering(SupervisoryKind::Rnr, mod8(1))).recovered();
     assert_eq!(connected.va().value(), 1);
     assert!(connected.flow.contains(Busy::TX), "tx_busy must be set after RNR");
     assert_eq!(connected.conditions.retry_count, 0);
@@ -2680,7 +2687,7 @@ fn t1_polls_a_peer_whose_final_rnr_acknowledged_everything() {
         .expect("room");
     conn.windows.tx.take_frames();
     let (connected, _) = TimerRecovery { inner: conn, requeued: false }
-        .on_final_response(&ctx, SupervisoryKind::Rnr, mod8(1))
+        .on_final_response(&ctx, SFrame::answering(SupervisoryKind::Rnr, mod8(1)))
         .recovered();
 
     let (mut recovering, effects) = connected.on_t1_expired(&ctx);
@@ -2713,7 +2720,7 @@ fn sent_again(frames: &[Frame]) -> Vec<(u8, &[u8])> {
 
 fn busy_after_final_rnr(ctx: &LinkContext) -> TimerRecovery {
     let (tr, _) = recovering_with_three_out(ctx, 1)
-        .on_final_response(ctx, SupervisoryKind::Rnr, mod8(1))
+        .on_final_response(ctx, SFrame::answering(SupervisoryKind::Rnr, mod8(1)))
         .recovering();
     tr
 }
@@ -2800,7 +2807,7 @@ fn a_final_rnr_with_frames_unacknowledged_sends_nothing_to_the_busy_peer() {
     let tr = TimerRecovery { inner: conn, requeued: false };
 
     let (mut back, effects) =
-        tr.on_final_response(&ctx, SupervisoryKind::Rnr, mod8(1)).recovering();
+        tr.on_final_response(&ctx, SFrame::answering(SupervisoryKind::Rnr, mod8(1))).recovering();
     assert!(back.inner.flow.contains(Busy::TX));
     assert_eq!(back.inner.take_frames(), vec![]);
     assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3));
@@ -3475,8 +3482,9 @@ fn an_enquirys_answer_that_leaves_a_frame_outstanding_still_measures_the_channel
     assert_eq!(effects.round_trip, RoundTrip::Begin);
     let _ = recovering.inner.take_frames();
 
-    let (mut recovering, effects) =
-        recovering.on_final_response(&ctx, SupervisoryKind::Rr, mod8(0)).recovering();
+    let (mut recovering, effects) = recovering
+        .on_final_response(&ctx, SFrame::answering(SupervisoryKind::Rr, mod8(0)))
+        .recovering();
     assert_eq!(
         effects,
         WindowEffects {

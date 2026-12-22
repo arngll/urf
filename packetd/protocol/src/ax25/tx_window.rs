@@ -78,6 +78,7 @@ pub(crate) struct TransmitWindow {
     outbox: Vec<Frame>,
     first_unsent: Seq,
     sent_again: u64,
+    selected: Vec<Seq>,
 }
 
 impl TransmitWindow {
@@ -92,6 +93,7 @@ impl TransmitWindow {
             outbox: Vec::new(),
             first_unsent: Seq::zero(modulus),
             sent_again: 0,
+            selected: Vec::new(),
         }
     }
 
@@ -186,7 +188,9 @@ impl TransmitWindow {
     /// lies between V(A) and V(S): those pieces are dropped and V(A)
     /// is `nr`.
     pub(crate) fn acknowledge_up_to(&mut self, nr: Seq) {
+        let va = self.unacked.va();
         let count = self.unacked.acknowledge(nr).unwrap_or(0);
+        self.forget_acknowledged(va, count);
         if let Some(recent) = &mut self.recent {
             recent.epochs[0] += u16::from(count);
         }
@@ -229,7 +233,27 @@ impl TransmitWindow {
             .map(|(ns, piece)| Self::iframe(local, remote, vr, ns, piece));
         if let Some(iframe) = again {
             self.push(iframe);
+            self.remember(ns);
         }
+    }
+
+    fn remember(&mut self, ns: Seq) {
+        if !self.selected.contains(&ns) {
+            self.selected.push(ns);
+        }
+    }
+
+    fn forget_acknowledged(&mut self, va: Seq, count: u8) {
+        self.selected.retain(|ns| ns.distance_from(va) >= count);
+    }
+
+    pub(crate) fn sent_since_enquiry(&self, ns: Seq) -> bool {
+        self.selected.contains(&ns)
+    }
+
+    pub(crate) fn enquire(&mut self, enquiry: Frame) {
+        self.selected.clear();
+        self.push(enquiry);
     }
 
     // ---------------------------------------------------------------

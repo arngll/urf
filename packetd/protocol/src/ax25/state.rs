@@ -1414,7 +1414,7 @@ impl Connected {
     /// RC <- 1), timed as a fresh command.
     fn enquire(mut self, ctx: &LinkContext) -> TimerRecovery {
         let rr = self.enquiry(ctx);
-        self.windows.tx.push(rr);
+        self.windows.tx.enquire(rr);
         self.conditions.retry_count = 1;
         self.conditions.timed = Some(Timed::Poll);
         TimerRecovery { inner: self, requeued: false }
@@ -1830,7 +1830,11 @@ impl Connected {
 
     fn select(&mut self, ctx: &LinkContext, first: Seq, count: u8) {
         let missing = (0..count).map(|i| first.advance(i));
-        let srej = |ns| response_s(ctx, SupervisoryKind::Srej, ns);
+        let vr = self.windows.rx.vr();
+        let srej = |ns| {
+            let f = Final::from_bit(ns == vr);
+            Frame::response_s(ctx.remote_id, ctx.local_id, SupervisoryKind::Srej, ns, f)
+        };
         if self.reject_mode == RejectMode::SrejMultiframe {
             let others = Selected::list(missing.skip(1));
             self.windows.tx.push(srej(first).with_info(others));
@@ -2112,7 +2116,7 @@ impl TimerRecovery {
         }
         self.inner.conditions.retry_count += 1;
         let rr = self.inner.enquiry(ctx);
-        self.inner.windows.tx.push(rr);
+        self.inner.windows.tx.enquire(rr);
         let effects = WindowEffects {
             timers: Timers::start(TimerId::T1, ctx.timing.t1()),
             round_trip: self.inner.sent_again(),
@@ -2149,12 +2153,8 @@ impl TimerRecovery {
     /// RR or RNR response with F=1: the answer to our enquiry, which
     /// ends recovery only where it leaves nothing unacknowledged (SDL
     /// C4.5b).
-    pub(crate) fn on_final_response(
-        mut self,
-        ctx: &LinkContext,
-        kind: SupervisoryKind,
-        nr: Seq,
-    ) -> Answered {
+    pub(crate) fn on_final_response(mut self, ctx: &LinkContext, frame: SFrame) -> Answered {
+        let SFrame { kind, nr, .. } = frame;
         self.inner.conditions.heard_numbered = true;
         if !nr.in_window(self.inner.va(), self.inner.vs()) {
             let effects = WindowEffects {
@@ -2184,13 +2184,29 @@ impl TimerRecovery {
         if self.inner.va() == self.inner.vs() {
             return self.recovered(ctx, kind, round_trip);
         }
-        self.resend_unless_busy(ctx, kind);
+        let indications = self.resend(ctx, frame);
         let effects = WindowEffects {
             timers: Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3),
+            indications,
             round_trip,
-            ..WindowEffects::NONE
         };
         Answered::Recovering(self, effects)
+    }
+
+    fn resend(&mut self, ctx: &LinkContext, frame: SFrame) -> Vec<Indication> {
+        self.requeued = frame.kind == SupervisoryKind::Rnr;
+        match frame.kind {
+            SupervisoryKind::Rnr => vec![],
+            SupervisoryKind::Srej => {
+                let tx = &self.inner.windows.tx;
+                let selected = frame.selected.without(|ns| tx.sent_since_enquiry(ns));
+                self.inner.send_selected(ctx, frame.nr, selected).indications
+            }
+            SupervisoryKind::Rr | SupervisoryKind::Rej => {
+                self.resend_from_va(ctx);
+                vec![]
+            }
+        }
     }
 
     fn recovered(
@@ -2208,13 +2224,6 @@ impl TimerRecovery {
         };
         let effects = WindowEffects { timers, round_trip, ..WindowEffects::NONE };
         Answered::Recovered(self.inner, effects)
-    }
-
-    fn resend_unless_busy(&mut self, ctx: &LinkContext, kind: SupervisoryKind) {
-        self.requeued = kind == SupervisoryKind::Rnr;
-        if !self.requeued {
-            self.resend_from_va(ctx);
-        }
     }
 
     fn resend_from_va(&mut self, ctx: &LinkContext) {

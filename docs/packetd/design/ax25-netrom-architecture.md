@@ -3988,8 +3988,8 @@ Direwolf and `axinetd` that drops each once.  After an exchange both ends
 recover with SREJ, and the sender sends again only what was lost.  Where
 frames 1 and 2 are lost, whichever end missed them asks with one SREJ
 whose N(R) is 1 and whose information field lists 2, and the other sends
-the two in that order.  Direwolf sets F in its SREJ, because its N(R) is
-its V(R), and packetd leaves F clear.  On a `v20+` link there is no
+the two in that order.  Each sets F in its SREJ, because its N(R) is its
+V(R).  On a `v20+` link there is no
 exchange, but Direwolf uses SREJ by its own default for version 2.2, and
 packetd answers it by sending the lost frame alone.  packetd itself asks
 with REJ there, since nothing was settled.  The same holds early on a
@@ -4139,14 +4139,22 @@ channel to win.  A gap of one frame draws the plain SREJ, and a gap past
 half the window or eight frames still draws REJ.  Where the form was not
 settled each missing frame has an SREJ of its own.
 
-Every SREJ packetd sends has F clear, in either form, and so acknowledges
-nothing; T2's RR does that.  LinBPQ acts on an SREJ only when F is set, and
-then sends N(R)'s frame alone, never reading a list (`L2Code.c`,
-`SFRAME`).  So a frame LinBPQ sent and packetd lost comes again when a
-timer runs out rather than when packetd asks (urf-73c.9).  This matters
-only at a window of six or less: at modulo 8 with a window of seven every
-frame out of sequence may be an old one come again, and packetd answers
-it with REJ.
+An SREJ has F set when its N(R) is V(R) at the moment it is built, and F
+clear when its N(R) is further on, in either form.  AX.25 2.2 says two
+things about the bit.  6.4.4.2 has it set on the first SREJ of an
+exception and clear on those sent while one is pending, and 4.3.2.4 makes
+an SREJ with the bit set acknowledge every frame before its N(R).  The two
+agree exactly when N(R) is V(R): it is the first frame missing, and
+everything before it has arrived, so the acknowledgment is true.  An SREJ
+for a later gap names a frame with another still missing before it, and
+with F set it would acknowledge a frame that never came.  Direwolf sends
+by the same rule (`ax25_link.c`, `send_srej_frames`).  LinBPQ acts on an
+SREJ only when F is set, and then sends N(R)'s frame alone, never reading
+a list (`L2Code.c`, `SFRAME`), so the bit is also what has LinBPQ send a
+lost frame when packetd asks rather than when a timer runs out.  This
+matters only at a window of six or less: at modulo 8 with a window of
+seven every frame out of sequence may be an old one come again, and
+packetd answers it with REJ.
 
 A peer's SREJ is read by the frame parser, at the link's modulus, into
 the list of frames it names (`Frame::selected`), and the link sends each
@@ -4158,9 +4166,29 @@ goes again, the link thread logs the field at warn
 (`Indication::SrejListUnreadable`), and T1 recovers whatever else was
 missing.  A list is read whether or not the form was negotiated, since
 reading one costs nothing and an SREJ with an information field has no
-other meaning.  In timer recovery an SREJ response with F set answers the
-enquiry, as any response with F set does, and everything unacknowledged
-goes again, the listed frames among it.
+other meaning.
+
+In timer recovery an SREJ with F set acknowledges what comes before its
+N(R), and N(R)'s frame goes again with any the list names, and no other.
+T1 starts over on them, and the link stays in recovery until a response
+acknowledges everything outstanding.  Figure C4.5e of the 2017 text has it
+this way: where the figure once invoked retransmission, which sends
+everything from V(A), the revision marks that step as removed and pushes
+the one frame onto the queue.  The figure starts T1 over for an SREJ with
+F clear as well.  packetd lets T1 run on there, since such a frame
+acknowledges nothing, and a peer that sent one after another would
+otherwise keep the link from ever reaching N2.
+
+An SREJ sent before the peer heard the enquiry can cross it, and the peer
+then asks for the same frame once more in its answer: Direwolf answers an
+enquiry with SREJ while a frame is missing.  So the send window remembers
+which outstanding frames an SREJ has had sent again since the last enquiry
+went out, and an SREJ with F set in timer recovery passes over them, as
+4.4.4 has it.  What it acknowledges still counts.  4.4.4 speaks of a first
+SREJ with F clear, and packetd applies the rule whatever the first one's F
+bit was, because the frame is on its way either way.  If that copy is lost
+too, T1 runs out, the next enquiry clears the record, and the answer to it
+has the frame sent again.
 
 An SREJ's N(R) acknowledges what comes before it only when F is set; with
 F clear it "does not indicate acknowledgement of I frames" (4.3.2.4), and

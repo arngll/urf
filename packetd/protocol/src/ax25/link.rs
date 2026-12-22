@@ -879,7 +879,7 @@ impl TimerRecovery {
             Body::S { poll_final, kind, nr, .. }
                 if poll_final.is_set() && frame.command_response() == CommandResponse::Response =>
             {
-                answered(self.on_final_response(ctx, kind, nr))
+                answered(self.on_final_response(ctx, SFrame::new(frame, kind, nr)))
             }
             Body::S { kind, nr, .. } => {
                 // Any other S-frame during recovery: process the

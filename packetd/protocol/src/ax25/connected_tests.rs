@@ -638,7 +638,7 @@ fn answer_enquiry(
     nr: u8,
 ) -> LinkTestState {
     let nr = Seq::new(nr, tr.inner.modulus()).expect("drawn within the modulus");
-    match tr.on_final_response(ctx, kind, nr) {
+    match tr.on_final_response(ctx, SFrame::answering(kind, nr)) {
         Answered::Recovered(conn, _) => LinkTestState::Connected(conn),
         Answered::Recovering(tr, _) => LinkTestState::TimerRecovery(tr),
     }
@@ -799,7 +799,7 @@ proptest! {
         // nothing unacknowledged, still recovering where it does not.
         let kind = if is_rnr { SupervisoryKind::Rnr } else { SupervisoryKind::Rr };
         let nr = Seq::new(ack_nr, tr.inner.modulus()).expect("drawn within the modulus");
-        match tr.on_final_response(&ctx, kind, nr) {
+        match tr.on_final_response(&ctx, SFrame::answering(kind, nr)) {
             Answered::Recovered(recovered, _) => {
                 check_all_invariants(&recovered, &ctx);
                 assert_eq!(recovered.va(), recovered.vs(), "recovered with frames out");

@@ -505,6 +505,15 @@ impl Selected {
         Self::Frames(frames)
     }
 
+    pub(crate) fn without(self, sent: impl Fn(Seq) -> bool) -> Self {
+        match self {
+            Self::Frames(frames) => {
+                Self::Frames(frames.into_iter().filter(|&ns| !sent(ns)).collect())
+            }
+            Self::Unreadable(list) => Self::Unreadable(list),
+        }
+    }
+
     pub(crate) fn list(frames: impl Iterator<Item = Seq>) -> Bytes {
         frames.map(|ns| ns.value() << list_shift(ns.modulus())).collect()
     }
