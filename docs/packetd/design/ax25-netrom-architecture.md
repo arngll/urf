@@ -1994,7 +1994,7 @@ The digipeat function only modifies the frame — it does not decide
 where to transmit.  The switch determines the output:
 - **Same-port**: the last hop repeated is the receiving port's.
 - **Cross-port**: transmit on the port the last hop repeated belongs
-  to (`id_to_port`): that is the station that transmits it.
+  to (`port_repeating_as`): that is the station that transmits it.
 
 #### n-N aliases
 
@@ -3306,7 +3306,9 @@ client sets with `Configure` and the `Route*` RPCs
 address the identity gives it, or the NET/ROM node's, or that of the
 ROSE node's links; its digipeat aliases are the identity's for it; and its
 ARNGLL frames, acknowledgments and beacons are from the identity's
-ARNGLL address.  A port with no address repeats nothing and sends
+ARNGLL address.  Every port also answers at the address of the ROSE
+node's links, whatever its own is, but it repeats frames only as its own
+address and its aliases.  A port with no address repeats nothing and sends
 no NODES and no beacon.
 
 Port numbers and modulation/framing are validated as the config is
@@ -3783,18 +3785,19 @@ failed is reported, and `Failed::parse` is what reads it, since a
 clear's block names no parties and the call parser refuses one that
 does not.
 
-There is no ROSE callsign of its own.  A node's ROSE identity is its
-X.121 address; the callsign it is known by at the link layer is the
-port's, set with `port { address }`, and that is what a link to a
-ROSE neighbor goes out as.  The block took an optional `callsign`
-that was parsed, resolved and logged and did nothing else, and there
-was nothing for it to do: a link the node places for itself goes out
-from a callsign its port answers on, so a callsign meant for ROSE has to be a port's
-own, and then it is the port's callsign that says it.  A caller's own
-callsign is a different thing again, and it is the client's: it is the
-calling party of the call, beside this node's address (`connect_rose`,
-`--from`).  NET/ROM's `callsign` is not the same case, since that one
-is advertised to the network rather than only used at the link.
+A node's ROSE identity has two parts: the X.121 addresses it answers
+for, and the AX.25 address its links to ROSE neighbors use
+(`RoseNode::ax25`).  A link packetd places to a ROSE neighbor is from
+that AX.25 address, on whichever port the neighbor is, and a neighbor
+that opens a link to it on any port is answered there, so a neighbor
+knows the node by one address however many ports the node has and
+whatever each port's own address is.  When a `Configure` changes the
+address, the ROSE thread is built again: its calls are cleared, its
+links from the old address are disconnected unless something else uses
+them, and the new thread places its links from the new address.  A
+caller's own callsign is separate from both parts and belongs to the
+client: it is the calling party of the call, beside this node's X.121
+address (`connect_rose`, `--from`).
 
 **User access.**  A user with a plain TNC reaches the network as W2VY's
 switch lets one (`docs/specs/rose-cnc1989-w2vy.pdf`, Addressing and
@@ -4942,15 +4945,21 @@ port (see `config`), not by name strings.  Names are for logs and
   before the caller sends.
   `LinkKey` is the link's port and its `remote` and `local`
   addresses, and `local` is the address the caller dialled: the
-  port's callsign or one of its digipeat aliases.
+  port's callsign, the ROSE node's, one of the port's digipeat aliases,
+  or one a session listens at.
   The link answers as that address, the listener filter is asked
   about it, and `Established` names it, so a service reached through
   an alias is reached as the alias.
 - `ports: Arc<BTreeMap<port::Num, Arc<port::Mac>>>` — frozen at
   startup, no lock needed.
-- `id_to_port`, `all_ids` — every address this station answers to
-  (each port's callsign and digipeat aliases) and the port that owns
-  it; what decides a frame is for us, and what `identity` proves.
+- `all_ids`, `port_repeating_as` — every address this station repeats
+  frames as (each port's callsign and digipeat aliases) and the port
+  that owns it.
+- `answers_to`, `port_answering` — whether a port answers to an address,
+  and the first port that does.  A port answers to the addresses it
+  repeats as and to the ROSE node's; `answers_to` counts those a session
+  listens at there as well.  They decide that a frame is for us, and
+  what `identity` proves.
 - `listeners: Listeners` — the table the session server registers
   into (`listener`), and the one place a listener's address and ports
   live; the server keeps only which client owns
@@ -5006,8 +5015,8 @@ forwards them to the modem.
       `frame.digipeat(all_ids)` until it answers `None`, which marks
       all consecutive hops that belong to any of our ports without
       intermediate RF transmission, and remembers the last hop it
-      marked.  Cross-port digipeating falls out naturally from the
-      precomputed `id_to_port` map.  The port that heard the frame
+      marked.  Cross-port digipeating falls out naturally, since
+      `port_repeating_as` finds the hop's port.  The port that heard the frame
       says whether it is repeated at all (`digipeat`, LinBPQ's
       DIGIFLAG, and AX.25 2.2 C3.2's user parameter): every frame,
       UI frames only, or none, in which case no hop is marked and a
@@ -5068,14 +5077,15 @@ forwards them to the modem.
       link is the transport for whatever runs over it, so that is the
       question the link layer asks: either a text service, which a
       client binds an endpoint for, or the network layer -- NET/ROM,
-      INP3, ROSE -- which this node runs on its own callsign, and
-      which a neighbor reaches by opening a link to it.  The link
+      INP3, ROSE -- which this node runs on the port's callsign and
+      the ROSE node's, and which a neighbor reaches by opening a link to
+      either.  The link
       thread is built with `Origin::Inbound`, the SABM waiting in its
       queue and no session yet; the way the request came is the way
       the link's frames go back, digipeaters and all, in reverse.
 
-      When both are in service on the ID dialled, the node's own
-      callsign with a text service listening there too, the caller
+      When both are in service on the ID dialled, one of those
+      callsigns with a text service listening there too, the caller
       decides, as it does for LinBPQ, which sends its connect text to
       any caller but a node it knows: a neighbor's link is the
       network layer's, and anyone else's the text service's.  The
@@ -5104,7 +5114,7 @@ forwards them to the modem.
 
    Where a repeated frame goes next is the port the operator said
    this one repeats to (`digipeat-to`, BPQ's cross-port
-   digipeating), else the port answering to the last hop repeated,
+   digipeating), else the port repeating as the last hop repeated,
    the station that transmits it, which may be another.  A station
    between two radios, or between two point-to-point links, needs
    the first: what it hears on one it repeats on the other, and the

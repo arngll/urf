@@ -565,7 +565,7 @@ pub(crate) enum Admitted {
     /// link is offered to it as soon as it is up.
     TextService,
     /// The network layer -- NET/ROM, INP3, ROSE -- which this node
-    /// runs on its own callsign.  A neighbor's link arrives this
+    /// runs on its own callsigns.  A neighbor's link arrives this
     /// way, and is nobody's until its first frame says whose.
     NetworkLayer,
     Peer,
@@ -1117,8 +1117,9 @@ impl Handle {
         self.mac(port)?.mode_to(Some(next), given)
     }
 
-    /// Whether the port answers to `id`: its own callsign, one it
-    /// digipeats as, or one a session is listening on there.
+    /// Whether the port answers to `id`: its own callsign, the ROSE
+    /// node's, one it digipeats as, or one a session is listening on
+    /// there.
     ///
     /// A service has a callsign of its own -- a BBS on an SSID, a
     /// chat -- that no port is named for, and the station answers
@@ -1131,7 +1132,7 @@ impl Handle {
     }
 
     /// The identity the port `port` answers as, to place a link to a
-    /// neighbor from: the port's own station, which is what a
+    /// NET/ROM neighbor from: the port's own station, which is what a
     /// neighbor knows this node by on that port.
     pub(crate) fn identity_on(&self, port: port::Num) -> Option<Identity> {
         let id = self.mac(port)?.local_id()?;
@@ -1476,12 +1477,12 @@ impl Handle {
     /// The port a frame heard on `hearing`, whose last hop repeated
     /// was `hop`, leaves by: the port the operator said the hearing
     /// one repeats to, if any, which is what a station between two
-    /// radios wants; else the port answering to `hop`, the station
+    /// radios wants; else the port repeating as `hop`, the station
     /// that transmits it, which may be another.
     fn repeats_to(&self, hearing: port::Num, hop: station::Id) -> port::Num {
         self.shared.ports[&hearing]
             .digipeat_to()
-            .or_else(|| self.port_answering(hop))
+            .or_else(|| self.port_repeating_as(hop))
             .unwrap_or(hearing)
     }
 
@@ -1498,6 +1499,10 @@ impl Handle {
 
     fn port_answering(&self, id: station::Id) -> Option<port::Num> {
         self.shared.ports.iter().find(|(_, mac)| mac.answers_as(id)).map(|(&port, _)| port)
+    }
+
+    fn port_repeating_as(&self, id: station::Id) -> Option<port::Num> {
+        self.shared.ports.iter().find(|(_, mac)| mac.repeats_as(id)).map(|(&port, _)| port)
     }
 
     fn all_ids(&self) -> Vec<station::Id> {
@@ -1857,12 +1862,12 @@ impl Handle {
         // is in service on the station ID dialled: a text service,
         // which a client registers with Listen, or the network layer
         // -- NET/ROM, INP3, ROSE -- which this node runs on its own
-        // callsign, and which a neighbor reaches by opening a link
+        // callsigns, and which a neighbor reaches by opening a link
         // to it.  A caller nothing serves is better refused now than
         // connected to a node with nothing to offer.
         let dialled = key.local;
         let network = self.shared.taps.any()
-            && self.mac(key.port).and_then(|mac| mac.local_id()) == Some(dialled);
+            && self.mac(key.port).is_some_and(|mac| mac.runs_layer3_at(dialled));
         let peer = self.shared.listeners.expects(dialled, key.port, key.remote);
         let text = self.shared.listeners.answers(dialled, key.port);
         let neighbor = self.is_neighbor(&key.far_end());

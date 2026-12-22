@@ -70,7 +70,7 @@ use crate::config::{Inp3Config, NetromConfig, PortNetrom};
 use crate::datagram::{Addressing, Datagram};
 use crate::identity::StaticRoute;
 use crate::listener::{Called, Incoming, Kind, NotTaken};
-use crate::neighbor::{Linked, Links};
+use crate::neighbor::{Linked, Links, Local};
 use crate::port;
 use crate::served::{self, Picked, Piece, Served, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
@@ -526,7 +526,7 @@ impl Router {
             ports: setup.ports,
             table,
             circuits: Circuits::default(),
-            links: Links::new(Owner::Netrom),
+            links: Links::new(Owner::Netrom, Local::Port),
             served: BTreeMap::new(),
             answered_at: BTreeMap::new(),
             first_hops: BTreeMap::new(),

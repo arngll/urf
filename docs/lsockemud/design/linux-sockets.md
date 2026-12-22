@@ -1123,7 +1123,7 @@ and a callsign, with digipeaters, in `sockaddr_rose` or
 | `ROSE_T1`, `ROSE_T2`, `ROSE_T3`, `ROSE_HOLDBACK`, `ROSE_IDLE` | The circuit's T1, T2, T3, hold-back and idle timeout, in the kernel's units: seconds from 1, and minutes for the idle timeout, 0 for none. Any such value is accepted and read back as the kernel's were. packetd is given the value with the call or the answer, and on a live circuit where it allows the change, but at most an hour, or a day for the idle timeout |
 | `SIOCRSGCAUSE`, `SIOCRSSCAUSE` | Read and set the socket's cause and diagnostic: those its last refused call was cleared with, or those set, which its own clear carries |
 | `SIOCRSACCEPT` | Answers the call that a socket accepted under `ROSE_DEFER` still holds ringing; on any other socket returns 0 and does nothing |
-| `SIOCRSGL2CALL` | The callsign of the station's ROSE node, from packetd's identity, asked each time; seven octets of zero when the identity names no ROSE node, as the kernel's read before one was set |
+| `SIOCRSGL2CALL` | The callsign of the station's ROSE node, which its links with ROSE neighbors use at this end, from packetd's identity, asked each time; seven octets of zero when the identity names no ROSE node, as the kernel's read before one was set |
 | `SIOCRSSL2CALL` | Succeeds and changes nothing when the callsign is the one `SIOCRSGL2CALL` gives and the caller is the superuser or lsockemud's own user. Any other callsign, the null callsign, a station with no ROSE node or another caller fails with `EPERM`, the kernel's answer to a caller without `CAP_NET_ADMIN` |
 
 Linux sent each write on a ROSE socket as one DATA packet with the M bit

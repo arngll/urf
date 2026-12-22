@@ -58,12 +58,17 @@ impl Identity {
         port::Answers {
             address,
             digipeat: address.and(named.map(|p| p.digipeat.clone())).unwrap_or_default(),
+            rose: self.rose_address(),
             hamaddr: self.arngll.map(arngll::Address::ham_addr),
         }
     }
 
     fn node_address(&self) -> Option<station::Id> {
-        self.netrom.as_ref().map(|n| n.address).or_else(|| self.rose.as_ref().map(|r| r.ax25))
+        self.netrom.as_ref().map(|n| n.address).or_else(|| self.rose_address())
+    }
+
+    fn rose_address(&self) -> Option<station::Id> {
+        self.rose.as_ref().map(|r| r.ax25)
     }
 }
 

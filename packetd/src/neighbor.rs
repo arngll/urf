@@ -15,6 +15,7 @@ use bytes::Bytes;
 use protocol::ax25::segment::SegmentSession;
 use protocol::netrom::routing::Via;
 use tracing::{info, warn};
+use urf::types::station;
 
 use crate::port;
 use crate::session::{self, NotTaken, Received};
@@ -58,10 +59,17 @@ impl<T> Link<T> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Local {
+    Port,
+    Node(station::Id),
+}
+
 /// The links an owner has to its neighbors, by the neighbor and the
 /// port it is reached on.
 pub(crate) struct Links<T> {
     owner: Owner,
+    local: Local,
     links: BTreeMap<Via<port::Num>, Link<T>>,
 }
 
@@ -127,8 +135,15 @@ pub(crate) trait Linked<T> {
 }
 
 impl<T> Links<T> {
-    pub(crate) fn new(owner: Owner) -> Self {
-        Self { owner, links: BTreeMap::new() }
+    pub(crate) fn new(owner: Owner, local: Local) -> Self {
+        Self { owner, local, links: BTreeMap::new() }
+    }
+
+    fn identity_on(&self, port: port::Num, switch: &switch::Handle) -> Option<switch::Identity> {
+        match self.local {
+            Local::Port => switch.identity_on(port),
+            Local::Node(id) => switch.identity(id, Some(port)),
+        }
     }
 
     /// The link to `via`, placed if there is none, with `own` for what
@@ -153,7 +168,7 @@ impl<T> Links<T> {
         if self.links.contains_key(&via) {
             return true;
         }
-        let Some(local) = switch.identity_on(via.port) else {
+        let Some(local) = self.identity_on(via.port, switch) else {
             warn!(owner = self.owner.name(), port = %via.port, "no port to reach a neighbor on");
             return false;
         };

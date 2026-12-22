@@ -57,7 +57,7 @@ use urf::wire::rose::{
 use urf::wire::{Settings, ax25};
 
 use crate::listener::{Incoming, NotTaken};
-use crate::neighbor::{Linked, Links};
+use crate::neighbor::{Linked, Links, Local};
 use crate::port;
 use crate::served::{self, LARGEST_PACKET, Picked, Piece, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
@@ -419,7 +419,7 @@ impl Rose {
             splices: Vec::new(),
             holding: served::Holding::default(),
             commands,
-            links: Links::new(Owner::Rose),
+            links: Links::new(Owner::Rose, Local::Node(setup.node)),
             calls: BTreeMap::new(),
             transits: BTreeMap::new(),
             held: BTreeMap::new(),
