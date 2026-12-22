@@ -2018,9 +2018,13 @@ fails with `ENOTCONN`.
 | How programs use the interface | ax25-apps and ax25-tools, read as clients of it |
 | The technique | Thomas Osterried's description of his own |
 
-No code is taken from any of them.  `libax25`'s source is not read to
-write librax25 or lsockemud; it is built, unmodified, as the library
-the test programs link.
+No code is taken from any of them.  librax25 and lsockemud were first
+written without reading `libax25`'s source.  Since 21 December 2026 the
+headers `libax25` installs have been read for the structures and
+function signatures a program sees, and its source, with that of
+ax25-apps, ax25-tools and FPAC, has been read for facts about how they
+behave; `docs/design/linux-ax25-errata.md` records what that found.
+`libax25` is built, unmodified, as the library the test programs link.
 
 ## Testing
 
