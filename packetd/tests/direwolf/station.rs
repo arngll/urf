@@ -98,8 +98,8 @@ impl Setup {
 }
 
 fn direwolf(dir: &Path, tnc: u16) -> (ChildGuard, TempDir, Agw) {
-    let agw_port = agw_port();
-    let [audio] = free_ports();
+    let [agw_port, audio] = free_ports();
+    assert!(agw_port <= HIGHEST_AGW_PORT, "Direwolf takes no AGWPORT above {HIGHEST_AGW_PORT}");
     let config = format!(
         "ADEVICE udp:{audio} null\nCHANNEL 0\nAGWPORT {agw_port}\nKISSPORT 0\nNCHANNEL {CHANNEL} 127.0.0.1 {tnc}\n"
     );
@@ -163,14 +163,5 @@ impl Pair {
     pub fn log(&self) -> String {
         let logs = ["packetd.log", "direwolf.log"];
         logs.map(|log| format!("{log}:\n{}", tail(&self.dir.join(log)))).join("\n")
-    }
-}
-
-fn agw_port() -> u16 {
-    loop {
-        let [port] = free_ports();
-        if port <= HIGHEST_AGW_PORT {
-            return port;
-        }
     }
 }

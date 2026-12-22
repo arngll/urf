@@ -17,7 +17,7 @@ use std::sync::{Mutex, OnceLock};
 use rustix::fs::FlockOperation;
 
 const FIRST: u32 = 20_000;
-const AFTER: u32 = 60_000;
+const AFTER: u32 = 49_152;
 const SLICE: u32 = 32;
 const TRIES: usize = 400;
 
