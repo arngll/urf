@@ -842,6 +842,7 @@ mod rose_calls {
             remote: at("2403110200").into(),
             local: at("2403110100").into(),
             via: Path::DIRECT,
+            called_via: Path::DIRECT,
             through: through(),
             user_data: user_data(),
         };

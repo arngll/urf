@@ -219,6 +219,7 @@ fn caller() -> Caller {
         remote: station("3100765432", "G4KLX").into(),
         local: station("3100123456", "KZ2X-1").into(),
         via: Via::new(vec![id("N0CALL-7")]).unwrap(),
+        called_via: path(&["G4KLX", "N0CALL-7"]),
         through: NeighborLinked {
             neighbor: id("N0CALL-7"),
             link: Medium {
@@ -254,6 +255,12 @@ fn cleared(cause: u8, diagnostic: u8) -> packet::NotConnected<Rose> {
 
 fn own_name() -> Vec<u8> {
     [&ROSE_FAMILY[..], &ROSE0, &KZ2X_1_WRITTEN, &PADDING, &[0; 4], &[0; 44]].concat()
+}
+
+fn called_name() -> Vec<u8> {
+    let count = 2u32.to_le_bytes();
+    let digipeaters = [G4KLX_WRITTEN, N0CALL_7_WRITTEN].concat();
+    [&ROSE_FAMILY[..], &ROSE0, &KZ2X_1_WRITTEN, &PADDING, &count, &digipeaters, &[0; 30]].concat()
 }
 
 fn callers_name() -> Vec<u8> {
@@ -667,7 +674,7 @@ fn a_call_to_a_null_callsign_listener_makes_a_socket_named_by_the_callsign_calle
     listener.bound(held);
     let Answer { mut socket, caller, .. } = answered(&listener, 0);
     assert_eq!(caller, callers_name());
-    assert_eq!(decide(&mut socket, Call::GetSockName), done(&own_name()));
+    assert_eq!(decide(&mut socket, Call::GetSockName), done(&called_name()));
     assert_eq!(decide(&mut socket, Call::GetPeerName), done(&callers_name()));
 }
 
@@ -736,7 +743,7 @@ fn a_call_is_answered_with_the_options_set_and_makes_a_socket_named_as_the_kerne
     assert_eq!(caller, callers_name());
     assert_eq!(socket.ringing(), Ringing::No);
     assert_eq!(socket.reading(), Reading::Packets);
-    assert_eq!(decide(&mut socket, Call::GetSockName), done(&own_name()));
+    assert_eq!(decide(&mut socket, Call::GetSockName), done(&called_name()));
     assert_eq!(decide(&mut socket, Call::GetPeerName), done(&callers_name()));
     assert_eq!(int(&mut socket, SOL_ROSE_LEVEL, ROSE_T1), done(&[30, 0, 0, 0]));
     assert_eq!(int(&mut socket, SOL_ROSE_LEVEL, ROSE_HOLDBACK), done(&[9, 0, 0, 0]));

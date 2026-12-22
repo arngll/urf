@@ -296,6 +296,7 @@ fn rose_call_to(called: &str, ax25: Option<station::Id>, user_data: &[u8]) -> In
         calling: x121("5050-294455"),
         user: Some(id("VK2DOT")),
         via: vec![],
+        called_via: vec![],
         neighbor: id("VK2DOT"),
         held: crate::served::Held::new(drop).0,
         user_data: urf::wire::rose::UserData::new(Bytes::copy_from_slice(user_data)).unwrap(),

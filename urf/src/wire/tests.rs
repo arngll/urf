@@ -972,6 +972,46 @@ fn a_caller_through_a_digipeater_says_what_followed_it_both_ways() {
     assert_eq!(v1::ax25::Caller::from(typed), caller);
 }
 
+fn rose_caller_through(called: &[&str]) -> v1::rose::Caller {
+    let party =
+        |callsign| v1::rose::Station { address: Some(x121()), ax25: Some(wire_id(callsign, 0)) };
+    v1::rose::Caller {
+        remote: Some(party("W1AW")),
+        local: Some(party("VE7APU")),
+        via: vec![wire_id("W7AAA", 0)],
+        through: Some(v1::ax25::NeighborLinked {
+            neighbor: Some(wire_id("NJ7P", 0)),
+            link: Some(v1::Link {
+                port: "vhf".to_owned(),
+                medium: Some(v1::link::Medium::Wire(v1::Wire {})),
+                bit_rate: 1200,
+                largest_frame: 256,
+            }),
+        }),
+        user_data: Bytes::new(),
+        called_via: called.iter().map(|hop| wire_id(hop, 0)).collect(),
+    }
+}
+
+#[test]
+fn a_rose_caller_names_the_digipeaters_on_the_side_called_both_ways() {
+    let wire = rose_caller_through(&["W7CCC", "W7DDD"]);
+    let caller = rose::Caller::try_from(wire.clone()).unwrap();
+    assert_eq!(caller.via, rose::Path::new(vec![id("W7AAA")]).unwrap());
+    assert_eq!(caller.called_via, rose::Path::new(vec![id("W7CCC"), id("W7DDD")]).unwrap());
+    assert_eq!(v1::rose::Caller::from(caller), wire);
+}
+
+#[test]
+fn a_rose_caller_has_six_digipeaters_at_most_on_the_side_called() {
+    let hops = ["A1", "A2", "A3", "A4", "A5", "A6", "A7"];
+    assert!(rose::Caller::try_from(rose_caller_through(&hops[..6])).is_ok());
+    assert_eq!(
+        refused::<rose::Caller, _>(rose_caller_through(&hops)),
+        named("called_via", "7 is more than 6")
+    );
+}
+
 #[test]
 fn a_rose_party_without_a_callsign_says_so_both_ways() {
     let wire = v1::rose::Station {

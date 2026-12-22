@@ -10,7 +10,7 @@ use urf::types::rose::testing::rose_address;
 use urf::types::station::testing::{any_id, id};
 use urf::wire::calls::{Cause as Failure, Rose};
 use urf::wire::rose::{Cleared, Party, Setting, Station};
-use urf::wire::{Bounded, Local, Via};
+use urf::wire::{Bounded, Local};
 
 use super::*;
 use crate::linux::ax25::Device;
@@ -184,24 +184,22 @@ fn an_unbound_sockets_name_is_the_full_form_with_nothing_in_it() {
 #[test]
 fn a_peer_is_its_station_and_the_path_the_call_came_by() {
     let station = Station { address: rose("3100765432"), ax25: id("G4KLX") };
-    let path = Via::new(vec![id("N0CALL-7")]).unwrap();
-    let peer = Sockaddr::peer(station.into(), &path);
+    let peer = Sockaddr::new(station.into(), [id("N0CALL-7")]);
     assert_eq!(peer, sockaddr("3100765432", call("G4KLX"), &[call("N0CALL-7")]));
 }
 
 #[test]
-fn a_sockets_own_name_is_its_station_with_no_digipeaters() {
+fn a_name_without_digipeaters_is_its_station() {
     let station = Station { address: rose("3100123456"), ax25: id("KZ2X-1") };
-    assert_eq!(Sockaddr::name(station.into()), sockaddr("3100123456", call("KZ2X-1"), &[]));
+    assert_eq!(Sockaddr::new(station.into(), []), sockaddr("3100123456", call("KZ2X-1"), &[]));
 }
 
 #[test]
 fn a_party_without_a_callsign_is_named_with_the_null_callsign() {
     let party = Party { address: rose("3100765432"), ax25: None };
-    let path = Via::new(vec![id("N0CALL-7")]).unwrap();
     let null = sockaddr("3100765432", Slot::Null, &[call("N0CALL-7")]);
-    assert_eq!(Sockaddr::peer(party, &path), null);
-    assert_eq!(Sockaddr::name(party), sockaddr("3100765432", Slot::Null, &[]));
+    assert_eq!(Sockaddr::new(party, [id("N0CALL-7")]), null);
+    assert_eq!(Sockaddr::new(party, []), sockaddr("3100765432", Slot::Null, &[]));
 }
 
 #[test]

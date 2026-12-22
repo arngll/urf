@@ -601,11 +601,12 @@ impl Sample for Rose {
     }
 
     fn caller() -> BoxedStrategy<rose::Caller> {
-        (rose_party(), rose_party(), via(), neighbor_linked(), user_data())
-            .prop_map(|(remote, local, via, through, user_data)| rose::Caller {
+        (rose_party(), rose_party(), via(), via(), neighbor_linked(), user_data())
+            .prop_map(|(remote, local, via, called_via, through, user_data)| rose::Caller {
                 remote,
                 local,
                 via,
+                called_via,
                 through,
                 user_data,
             })

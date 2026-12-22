@@ -2256,15 +2256,54 @@ fn a_call_request_lists_the_callers_digipeaters_marked_and_then_those_of_the_sta
 }
 
 #[test]
-fn a_call_over_the_loopback_rings_with_the_reply_path_to_its_caller() {
+fn a_call_over_the_loopback_rings_with_the_reply_path_and_the_called_sides_digipeaters() {
     let (mut rose, _switch) = rose_at(HERE);
     let calls = answering(&rose, address_alone(HERE));
-    let via = through(&["W7CCC"], &["W7AAA", "W7BBB"]);
+    let via = through(&["W7CCC", "W7DDD"], &["W7AAA", "W7BBB"]);
     let _session = dialed(&mut rose, Dial { via, ..dial(HERE, id("NJ7P-3")) });
-    let Some(crate::listener::Incoming::Rose { via, held: _ringing, .. }) = calls.try_take() else {
+    let Some(crate::listener::Incoming::Rose { via, called_via, held: _ringing, .. }) =
+        calls.try_take()
+    else {
         panic!("the call is offered");
     };
-    assert_eq!(via, ids(&["W7BBB", "W7AAA"]));
+    assert_eq!((via, called_via), (ids(&["W7BBB", "W7AAA"]), ids(&["W7CCC", "W7DDD"])));
+}
+
+#[test]
+fn a_neighbors_call_rings_with_the_reply_path_and_the_called_sides_digipeaters_as_listed() {
+    let (mut rose, r, _mgmt) = user_port_switch();
+    let calls = answering(&rose, address_alone(HERE));
+    let facilities = Facilities {
+        called: Party {
+            address: address(HERE),
+            call: Some(id("KZ2X-7")),
+            digis: ids(&["W7CCC", "W7DDD"]),
+        },
+        calling: Party {
+            address: address(THERE),
+            call: Some(id("VK2DOT")),
+            digis: ids(&["W7AAA", "W7BBB"]),
+        },
+        rand: None,
+        failed: None,
+    };
+    r.sends(
+        &mut rose,
+        &on(
+            lci(1),
+            PacketBody::CallRequest {
+                dest: address(HERE),
+                src: address(THERE),
+                facilities: facilities.encode().into(),
+            },
+        ),
+    );
+    let Some(crate::listener::Incoming::Rose { via, called_via, held: _ringing, .. }) =
+        calls.try_take()
+    else {
+        panic!("the call is offered");
+    };
+    assert_eq!((via, called_via), (ids(&["W7BBB", "W7AAA"]), ids(&["W7CCC", "W7DDD"])));
 }
 
 #[test]

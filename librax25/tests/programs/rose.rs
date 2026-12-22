@@ -61,6 +61,7 @@ fn caller() -> Caller {
         remote: station("3100765432", "G4KLX").into(),
         local: station("3100123456", "KZ2X-7").into(),
         via: Digipeaters::new(vec![id("N0CALL")]).unwrap(),
+        called_via: Digipeaters::new(vec![id("W7AAA"), id("W7BBB")]).unwrap(),
         through: through(),
         user_data: UserData::default(),
     }
@@ -297,7 +298,8 @@ fn accepted() -> String {
          accept: descriptor EDOM\n\
          {FAR}\
          getsockname: 0 EDOM\n\
-         {NEAR}\
+         \x20 length: 64\n\
+         \x20 3100123456 KZ2X-7 via W7AAA via W7BBB\n\
          getpeername: 0 EDOM\n\
          {FAR}"
     )

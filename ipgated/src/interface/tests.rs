@@ -640,6 +640,7 @@ fn rose_caller(digits: &str) -> urf::wire::rose::Caller {
         remote: ip_at(digits).into(),
         local: ip_at("2403110100").into(),
         via: urf::wire::rose::Path::DIRECT,
+        called_via: urf::wire::rose::Path::DIRECT,
         through: rose_through(),
         user_data: urf::wire::rose::UserData::new(Bytes::from_static(&[0xCC])).unwrap(),
     }

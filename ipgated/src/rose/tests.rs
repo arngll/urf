@@ -136,6 +136,7 @@ async fn a_ring_is_answered_whoever_calls_and_carries() {
         remote: ip_at(there()).into(),
         local: ip_at(here()).into(),
         via: Path::DIRECT,
+        called_via: Path::DIRECT,
         through: through(),
         user_data: ip(),
     };

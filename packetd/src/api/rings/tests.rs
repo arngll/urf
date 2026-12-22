@@ -91,6 +91,7 @@ fn a_rose_call_takes_an_option_that_only_its_setup_can_settle() {
         remote: at("2043651001", "N7LEM").into(),
         local: at("2043651002", "KZ2X").into(),
         via: rose::Path::DIRECT,
+        called_via: rose::Path::DIRECT,
         through: w1aw(),
         user_data: Default::default(),
     };
