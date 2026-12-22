@@ -276,7 +276,7 @@ async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
     let dial = rose::Dial {
         destination: x121("2043651002"),
         called: Some(id("KZ2X")),
-        via: rose::Path::DIRECT,
+        via: rose::Digipeaters::DIRECT,
         options: Settings::default(),
         user_data: Default::default(),
     };

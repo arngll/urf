@@ -11,7 +11,7 @@ use urf::types::station::testing::id;
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls::{Bind, Cause as Failure, CircuitStatus, Figures};
 use urf::wire::link::{Link as Medium, Medium as Wire};
-use urf::wire::rose::{self as wire, Caller, Cleared, Dial, Node, Setting, UserData};
+use urf::wire::rose::{self as wire, Caller, Cleared, Dial, Digipeaters, Node, Setting, UserData};
 use urf::wire::station::Identity;
 use urf::wire::{Bounded, Local, Settings, State as CircuitState, Via};
 
@@ -159,11 +159,15 @@ fn hold(octets: &[u8], call: &str, state: State) -> Hold {
     Hold { name: name("3100123456", call), sockaddr: read(octets), state }
 }
 
+fn path(hops: &[&str]) -> wire::Path {
+    Via::new(hops.iter().copied().map(id).collect()).unwrap()
+}
+
 fn place(from: Name, called: Option<&str>, via: &[&str], options: Vec<Setting>) -> Place<Rose> {
     let dial = Dial {
         destination: rose("3100765432"),
         called: called.map(id),
-        via: Via::new(via.iter().copied().map(id).collect()).unwrap(),
+        via: Digipeaters::called_side(path(via)),
         options: Settings::new(options).unwrap(),
         user_data: UserData::default(),
     };
@@ -177,6 +181,22 @@ fn bound() -> Seqpacket {
     };
     assert_eq!(socket.bound(held), Reply::Done { result: 0, data: Vec::new() });
     socket
+}
+
+fn bound_through(digipeaters: &[[u8; 7]]) -> Seqpacket {
+    let mut socket = Seqpacket::new();
+    let Decision::Hold(held) = decide(&mut socket, bind(full(ROSE0, KZ2X_1, digipeaters))) else {
+        panic!("bind held no name");
+    };
+    assert_eq!(socket.bound(held), Reply::Done { result: 0, data: Vec::new() });
+    socket
+}
+
+fn dialed(decided: Decision<Seqpacket>) -> Dial {
+    match decided {
+        Decision::Place(place) => place.dial,
+        decided => panic!("no call was placed: {decided:?}"),
+    }
 }
 
 fn connected() -> Seqpacket {
@@ -461,18 +481,39 @@ fn connect_from_a_socket_bound_with_the_null_callsign_is_eaddrnotavail() {
 
 #[test]
 fn connect_through_more_digipeaters_than_six_with_the_sockets_own_is_einval() {
-    let mut socket = Seqpacket::new();
-    let Decision::Hold(held) = decide(&mut socket, bind(full(ROSE0, KZ2X_1, &[G4KLX; 4]))) else {
-        panic!("bind held no name");
-    };
-    socket.bound(held);
+    let mut socket = bound_through(&[G4KLX; 4]);
     assert_eq!(
         decide(&mut socket, connect(full(FAR, G4KLX, &[N0CALL_7; 3]))),
         refused(Errno::INVAL)
     );
     let decided = decide(&mut socket, connect(full(FAR, G4KLX, &[N0CALL_7; 2])));
-    let placed = place(name("3100123456", "KZ2X-1"), Some("G4KLX"), &["N0CALL-7"; 2], Vec::new());
+    let via = Digipeaters::called_side(path(&["N0CALL-7"; 2]))
+        .with_calling_side(path(&["G4KLX"; 4]))
+        .unwrap();
+    assert_eq!(dialed(decided).via, via);
+}
+
+#[test]
+fn connect_calls_by_the_digipeaters_bind_gave_and_those_of_the_address_called() {
+    let mut socket = bound_through(&[N0CALL_7, KZ2X_1]);
+    let decided = decide(&mut socket, connect(full(FAR, G4KLX, &[G4KLX, N0CALL_7])));
+    let dial = Dial {
+        destination: rose("3100765432"),
+        called: Some(id("G4KLX")),
+        via: Digipeaters::called_side(path(&["G4KLX", "N0CALL-7"]))
+            .with_calling_side(path(&["N0CALL-7", "KZ2X-1"]))
+            .unwrap(),
+        options: Settings::default(),
+        user_data: UserData::default(),
+    };
+    let placed = Place { from: name("3100123456", "KZ2X-1"), dial };
     assert_eq!(decided, Decision::Place(placed));
+}
+
+#[test]
+fn connect_from_a_socket_bound_through_the_null_callsign_is_einval() {
+    let mut socket = bound_through(&[NULL]);
+    assert_eq!(decide(&mut socket, connect(short(FAR, G4KLX))), refused(Errno::INVAL));
 }
 
 #[test]

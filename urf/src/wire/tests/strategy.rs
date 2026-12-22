@@ -540,6 +540,15 @@ fn user_data() -> impl Strategy<Value = rose::UserData> {
         .prop_map(|data| rose::UserData::new(data.into()).unwrap())
 }
 
+fn rose_digipeaters() -> impl Strategy<Value = rose::Digipeaters> {
+    (prop::collection::vec(any_id(), 0..=6), 0..=6usize).prop_map(|(mut called, at)| {
+        let calling = called.split_off(at.min(called.len()));
+        rose::Digipeaters::called_side(Via::new(called).unwrap())
+            .with_calling_side(Via::new(calling).unwrap())
+            .unwrap()
+    })
+}
+
 impl Sample for Rose {
     fn name() -> BoxedStrategy<rose::Name> {
         let identifiers = prop::option::of(
@@ -573,7 +582,7 @@ impl Sample for Rose {
         (
             rose_address(),
             prop::option::of(any_id()),
-            via(),
+            rose_digipeaters(),
             any_settings(Self::setting()),
             user_data(),
         )

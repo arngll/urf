@@ -891,6 +891,25 @@ static void rose_refused(void)
 	CALL("close", close(fd));
 }
 
+static void rose_digipeated(void)
+{
+	int fd = rose_socket();
+	struct full_sockaddr_rose local = {
+		.srose_family = AF_ROSE,
+		.srose_addr = rose0,
+		.srose_ndigis = 2,
+	};
+
+	encode(&local.srose_call, "KZ2X", 7);
+	encode(&local.srose_digis[0], "W7AAA", 0);
+	encode(&local.srose_digis[1], "W7BBB", 0);
+	CALL("bind", bind(fd, (const struct sockaddr *)&local, sizeof local));
+	connect_far(fd);
+	rose_name_of("getsockname", fd, getsockname);
+	rose_name_of("getpeername", fd, getpeername);
+	CALL("close", close(fd));
+}
+
 static int rose_listening(int defer)
 {
 	int fd = rose_socket();
@@ -1071,6 +1090,8 @@ int main(int argc, char **argv)
 		rose_client();
 	else if (argc == 2 && strcmp(argv[1], "rose-refused") == 0)
 		rose_refused();
+	else if (argc == 2 && strcmp(argv[1], "rose-digipeated") == 0)
+		rose_digipeated();
 	else if (argc == 2 && strcmp(argv[1], "rose-server") == 0)
 		rose_server();
 	else if (argc == 2 && strcmp(argv[1], "rose-deferred") == 0)

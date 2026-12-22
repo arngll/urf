@@ -732,7 +732,7 @@ impl Run {
                 let dial = urf::wire::rose::Dial {
                     destination: x121("NJ7P"),
                     called: Some(nj7p),
-                    via: urf::wire::rose::Path::DIRECT,
+                    via: urf::wire::rose::Digipeaters::DIRECT,
                     options: urf::wire::Settings::default(),
                     user_data: Default::default(),
                 };

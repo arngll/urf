@@ -362,7 +362,7 @@ impl Caller<RoseCalls> {
         let dial = rose::Dial {
             destination: x121(to),
             called: Some(id(called)),
-            via: rose::Path::DIRECT,
+            via: rose::Digipeaters::DIRECT,
             options: Settings::default(),
             user_data: rose::UserData::default(),
         };

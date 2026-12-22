@@ -13,7 +13,7 @@ use std::time::Duration;
 use urf::packet::Closed;
 use urf::wire::ax25;
 use urf::wire::calls::{Bind, Cause, Rose};
-use urf::wire::rose::{Dial, Name, Path};
+use urf::wire::rose::{Dial, Digipeaters, Name};
 use urf::wire::{Bounded, Settings};
 
 mod support;
@@ -31,7 +31,7 @@ async fn place_rose_call(sessions: &str, dst: &str, user: &str, called: &str) ->
     let dial = Dial {
         destination: x121(dst),
         called: Some(station(called)),
-        via: Path::DIRECT,
+        via: Digipeaters::DIRECT,
         options: Settings::default(),
         user_data: Default::default(),
     };

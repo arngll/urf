@@ -744,7 +744,7 @@ mod rose_calls {
     use crate::wire::ax25::NeighborLinked;
     use crate::wire::calls::{Bind, Cause, Rose};
     use crate::wire::link::{Link, Medium};
-    use crate::wire::rose::{self, Identifiers, Path, Station, UserData};
+    use crate::wire::rose::{self, Digipeaters, Identifiers, Path, Station, UserData};
     use crate::wire::station::Identity;
     use crate::wire::{Settings, rose::Node};
 
@@ -812,7 +812,7 @@ mod rose_calls {
         let dial = rose::Dial {
             destination: Address::parse_str("2403110200").unwrap(),
             called: Some(id("IP")),
-            via: Path::DIRECT,
+            via: Digipeaters::DIRECT,
             options: Settings::default(),
             user_data: user_data(),
         };
@@ -863,7 +863,7 @@ mod rose_calls {
         rose::Dial {
             destination: Address::parse_str("2403110200").unwrap(),
             called: Some(id("IP")),
-            via: Path::DIRECT,
+            via: Digipeaters::DIRECT,
             options: Settings::default(),
             user_data: UserData::default(),
         }

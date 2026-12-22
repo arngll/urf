@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use urf::wire::Settings;
 use urf::wire::calls::Rose;
-use urf::wire::rose::{Dial, Name, Path};
+use urf::wire::rose::{Dial, Digipeaters, Name};
 
 use crate::frames::{rose, unnumbered};
 use crate::station::{CALL, Linux, PORT, Station};
@@ -60,7 +60,7 @@ pub async fn rose_call(sessions: &str, user: &str, called: &str) -> Taken<Rose> 
     let dial = Dial {
         destination: x121(GUEST_ADDRESS),
         called: Some(station(called)),
-        via: Path::DIRECT,
+        via: Digipeaters::DIRECT,
         options: Settings::default(),
         user_data: Default::default(),
     };

@@ -12,7 +12,7 @@ use urf::types::station::testing::id;
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls::{Bind, Rose};
 use urf::wire::link::{Link, Medium};
-use urf::wire::rose::{self as wire, Identifiers, Path, Station, UserData};
+use urf::wire::rose::{self as wire, Digipeaters, Identifiers, Path, Station, UserData};
 
 use super::*;
 
@@ -95,7 +95,7 @@ async fn a_connect_calls_ip_at_the_address_with_user_data_0xcc() {
     let dial = wire::Dial {
         destination: there(),
         called: Some(id("IP")),
-        via: Path::DIRECT,
+        via: Digipeaters::DIRECT,
         options: urf::wire::Settings::default(),
         user_data: ip(),
     };

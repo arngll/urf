@@ -134,7 +134,7 @@ fn dial(to: &str, called: station::Id) -> Dial {
     Dial {
         destination: address(to),
         called: Some(called),
-        via: urf::wire::rose::Path::DIRECT,
+        via: urf::wire::rose::Digipeaters::DIRECT,
         options: urf::wire::Settings::default(),
         user_data: Default::default(),
     }
@@ -2209,6 +2209,7 @@ fn a_call_names_its_digipeaters_and_calls_its_own_user_when_it_names_nobody() {
     let (mut rose, _l, r) = switching();
     let digis = ids(&["W7AAA", "W7BBB"]);
     let via = urf::wire::rose::Path::new(digis.clone()).unwrap();
+    let via = urf::wire::rose::Digipeaters::called_side(via);
     let call = Dial { called: None, via, ..dial(THERE, id("VK2DOT")) };
     let _session = dialed(&mut rose, call);
     let heard = r.heard();
@@ -2222,6 +2223,48 @@ fn a_call_names_its_digipeaters_and_calls_its_own_user_when_it_names_nobody() {
     assert_eq!(facilities.called, called);
     let calling = Party { address: address(HERE), call: Some(id("N7LEM")), digis: vec![] };
     assert_eq!(facilities.calling, calling);
+}
+
+fn through(called: &[&str], calling: &[&str]) -> urf::wire::rose::Digipeaters {
+    let path = |hops| urf::wire::rose::Path::new(ids(hops)).unwrap();
+    urf::wire::rose::Digipeaters::called_side(path(called))
+        .with_calling_side(path(calling))
+        .expect("six at most")
+}
+
+#[test]
+fn a_call_request_lists_the_callers_digipeaters_marked_and_then_those_of_the_station_called() {
+    let (mut rose, _l, r) = switching();
+    let via = through(&["W7CCC"], &["W7AAA", "W7BBB"]);
+    let _session = dialed(&mut rose, Dial { via, ..dial(THERE, id("VK2DOT")) });
+    let expected = [
+        &[0x10, 0x01, 0x0B, 0xAA, 0x20, 0x43, 0x65, 0x10, 0x02, 0x20, 0x43, 0x65, 0x10, 0x01][..],
+        &[0x57, 0x00, 0x00, 0x7F, 0x00, 0xA5],
+        &[0xEF, 0x15],
+        &[0xAE, 0x6E, 0x82, 0x82, 0x82, 0x40, 0xE0],
+        &[0xAE, 0x6E, 0x84, 0x84, 0x84, 0x40, 0xE0],
+        &[0xAE, 0x6E, 0x86, 0x86, 0x86, 0x40, 0x60],
+        &[0xEB, 0x07, 0xAE, 0x6E, 0x82, 0x82, 0x82, 0x40, 0x60],
+        &[0xE9, 0x07, 0xAE, 0x6E, 0x86, 0x86, 0x86, 0x40, 0x60],
+        &[0x00, 0x0F],
+        &[0xC9, 0x12, 0x22, 0x47, 0x00, 0x11, 0x0A, 0x20, 0x43, 0x65, 0x10, 0x02],
+        b"VK2DOT-0",
+        &[0xCB, 0x11, 0x20, 0x47, 0x00, 0x11, 0x0A, 0x20, 0x43, 0x65, 0x10, 0x01],
+        b"N7LEM-0",
+    ];
+    assert_eq!(r.heard_octets(), vec![expected.concat()]);
+}
+
+#[test]
+fn a_call_over_the_loopback_rings_with_the_reply_path_to_its_caller() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let calls = answering(&rose, address_alone(HERE));
+    let via = through(&["W7CCC"], &["W7AAA", "W7BBB"]);
+    let _session = dialed(&mut rose, Dial { via, ..dial(HERE, id("NJ7P-3")) });
+    let Some(crate::listener::Incoming::Rose { via, held: _ringing, .. }) = calls.try_take() else {
+        panic!("the call is offered");
+    };
+    assert_eq!(via, ids(&["W7BBB", "W7AAA"]));
 }
 
 #[test]

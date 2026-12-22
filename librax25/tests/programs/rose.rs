@@ -117,6 +117,7 @@ fn far_called(options: Vec<v1::rose::Option>) -> Vec<v1::rose::ConnectRequest> {
         via: vec![address("N0CALL", 0)],
         options,
         user_data: Bytes::new(),
+        calling_via: vec![],
     };
     let endpoint = Some(v1::rose::Endpoint { descriptor });
     vec![v1::rose::ConnectRequest { endpoint, dial: Some(dial) }]
@@ -240,6 +241,42 @@ fn a_refused_rose_call_preloaded_leaves_its_cause_for_siocrsgcause() {
 #[test]
 fn a_refused_rose_call_linked_statically_leaves_its_cause_for_siocrsgcause() {
     refused(Linking::Static);
+}
+
+fn digipeated(linking: Linking) {
+    let daemon = serving();
+    daemon.recorder.rose_circuits_as(Some(circuit()));
+    let program = daemon.run(linking, &[Path::new("rose-digipeated")]);
+    let expected = format!(
+        "socket: descriptor EDOM\n\
+         bind: 0 EDOM\n\
+         connect: 0 EDOM\n\
+         getsockname: 0 EDOM\n\
+         \x20 length: 64\n\
+         \x20 3100123456 KZ2X-7 via W7AAA via W7BBB\n\
+         getpeername: 0 EDOM\n\
+         {FAR}\
+         close: 0 EDOM\n"
+    );
+    assert_eq!(program.output(), expected);
+    let mut called = far_called(Vec::new());
+    called[0].dial.as_mut().unwrap().calling_via = vec![address("W7AAA", 0), address("W7BBB", 0)];
+    assert_eq!(daemon.recorder.rose_connects(), called);
+}
+
+#[test]
+fn a_rose_client_bound_with_digipeaters_calls_by_them_and_by_those_it_connects_through() {
+    digipeated(Linking::Linked);
+}
+
+#[test]
+fn a_rose_client_bound_with_digipeaters_preloaded_calls_by_them_too() {
+    digipeated(Linking::Preloaded);
+}
+
+#[test]
+fn a_rose_client_bound_with_digipeaters_linked_statically_calls_by_them_too() {
+    digipeated(Linking::Static);
 }
 
 fn listening(defer: u32) -> String {

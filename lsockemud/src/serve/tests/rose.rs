@@ -138,6 +138,7 @@ fn far_called(options: Vec<v1::rose::Option>) -> v1::rose::ConnectRequest {
         via: vec![ax25_address("N0CALL", 0)],
         options,
         user_data: Bytes::new(),
+        calling_via: vec![],
     };
     v1::rose::ConnectRequest { endpoint: Some(v1::rose::Endpoint { descriptor }), dial: Some(dial) }
 }
@@ -295,6 +296,20 @@ async fn a_blocking_connect_calls_the_address_and_callsign_by_the_digipeaters() 
     assert_eq!(recorder.rose_connects(), vec![far_called(Vec::new())]);
     assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&rose0_name()));
     assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, done(&far_name()));
+}
+
+#[tokio::test]
+async fn a_connect_from_a_socket_bound_with_digipeaters_calls_by_them_too() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.rose_circuits_as(Some(circuit()));
+    let socket = lsockemud.rose().await;
+    let through_two = rose_sockaddr(ROSE0, KZ2X_1, &[G4KLX, N0CALL]);
+    assert_eq!(lsockemud.call(&socket, bind(through_two)).await, done(&[]));
+    assert_eq!(lsockemud.call(&socket, connect(to_far())).await, done(&[]));
+    let mut asked = far_called(Vec::new());
+    asked.dial.as_mut().unwrap().calling_via =
+        vec![ax25_address("G4KLX", 0), ax25_address("N0CALL", 0)];
+    assert_eq!(recorder.rose_connects(), vec![asked]);
 }
 
 #[tokio::test]

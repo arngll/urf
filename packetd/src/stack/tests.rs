@@ -335,7 +335,7 @@ fn dial_5050(station: &Station) -> session::Session {
     let dial = rose::Dial {
         destination: address("5050123456"),
         called: Some(id("VK2DOT")),
-        via: rose::Path::DIRECT,
+        via: rose::Digipeaters::DIRECT,
         options: urf::wire::Settings::default(),
         user_data: Default::default(),
     };

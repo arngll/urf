@@ -424,11 +424,69 @@ fn call_user_data_is_at_most_sixteen_octets() {
         via: vec![],
         options: vec![],
         user_data: Bytes::from(vec![0xCC; length]),
+        calling_via: vec![],
     };
     assert_eq!(rose::Dial::try_from(dial(16)).unwrap().user_data.len(), 16);
     assert_eq!(
         refused::<rose::Dial, _>(dial(17)),
         named("user_data", "17 bytes is more than the 16 of call user data")
+    );
+}
+
+fn rose_dial_via(called: &[&str], calling: &[&str]) -> v1::rose::Dial {
+    let hops = |hops: &[&str]| hops.iter().map(|hop| wire_id(hop, 0)).collect();
+    v1::rose::Dial {
+        destination: Some(x121()),
+        called: Some(wire_id("G4KLX", 0)),
+        via: hops(called),
+        options: vec![],
+        user_data: Bytes::new(),
+        calling_via: hops(calling),
+    }
+}
+
+#[test]
+fn a_rose_dial_names_the_digipeaters_on_each_side_of_the_call() {
+    let wire = rose_dial_via(&["W7CCC"], &["W7AAA", "W7BBB"]);
+    let dial = rose::Dial::try_from(wire.clone()).unwrap();
+    assert_eq!(dial.via.called()[..], [id("W7CCC")]);
+    assert_eq!(dial.via.calling()[..], [id("W7AAA"), id("W7BBB")]);
+    assert_eq!(v1::rose::Dial::from(dial), wire);
+}
+
+#[test]
+fn a_rose_dial_with_no_digipeaters_is_direct() {
+    let wire = rose_dial_via(&[], &[]);
+    let dial = rose::Dial::try_from(wire.clone()).unwrap();
+    assert_eq!(dial.via, rose::Digipeaters::DIRECT);
+    assert_eq!(v1::rose::Dial::from(dial), wire);
+}
+
+#[test]
+fn a_rose_dial_has_six_digipeaters_at_most_however_its_two_sides_divide_them() {
+    let six = ["W7AAA", "W7BBB", "W7CCC", "W7DDD", "W7EEE", "W7FFF"];
+    for on_the_called_side in [0, 3, 6] {
+        let (called, calling) = six.split_at(on_the_called_side);
+        let wire = rose_dial_via(called, calling);
+        let dial = rose::Dial::try_from(wire.clone()).unwrap();
+        assert_eq!(v1::rose::Dial::from(dial), wire);
+    }
+}
+
+#[test]
+fn a_rose_dial_with_seven_digipeaters_is_refused() {
+    let hops = ["W7AAA"; 7];
+    assert_eq!(
+        refused::<rose::Dial, _>(rose_dial_via(&hops[..4], &hops[..3])),
+        named("calling_via", "3 and the 4 of via are more than 6")
+    );
+    assert_eq!(
+        refused::<rose::Dial, _>(rose_dial_via(&hops, &[])),
+        named("via", "7 is more than 6")
+    );
+    assert_eq!(
+        refused::<rose::Dial, _>(rose_dial_via(&[], &hops)),
+        named("calling_via", "7 is more than 6")
     );
 }
 

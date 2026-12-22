@@ -57,7 +57,7 @@ fn the_first_neighbors_link_coming_up_is_progress_above_ax25() {
     let to_address = rose::Dial {
         destination: urf::types::rose::Address::parse_str("2043651001").unwrap(),
         called: None,
-        via: rose::Path::DIRECT,
+        via: rose::Digipeaters::DIRECT,
         options: Settings::default(),
         user_data: Default::default(),
     };

@@ -1361,7 +1361,7 @@ async fn a_rose_endpoint_that_names_no_callsign_places_no_calls() {
     let dial = rose::Dial {
         destination: X121::parse_str("3100201002").unwrap(),
         called: Some(id("VK2DOT")),
-        via: Via::DIRECT,
+        via: rose::Digipeaters::DIRECT,
         options: Settings::default(),
         user_data: Default::default(),
     };
@@ -2191,7 +2191,7 @@ async fn a_rose_call_given_up_tells_the_called_station_the_cause() {
     let dial = rose::Dial {
         destination: address,
         called: Some(id("KZ2X-7")),
-        via: Via::DIRECT,
+        via: rose::Digipeaters::DIRECT,
         options: Settings::default(),
         user_data: Default::default(),
     };
