@@ -1,7 +1,7 @@
 //! Benchmark: CPU vs GPU Viterbi K=7 decoder.
 //!
-//! Encodes random data with the convolutional encoder, then decodes
-//! on both CPU and GPU, verifying correctness and comparing timing.
+//! Encodes pseudo-random data with the convolutional encoder, decodes it on
+//! both the CPU and the GPU, checks both results and compares their timing.
 
 use std::time::Instant;
 

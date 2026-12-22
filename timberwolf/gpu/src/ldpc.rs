@@ -1,9 +1,8 @@
-//! GPU-accelerated LDPC belief propagation decoder.
+//! GPU decoder for LDPC codes, using min-sum belief propagation.
 //!
-//! Runs min-sum BP on the GPU with one thread per check node (check
-//! node update) and one thread per variable node (variable node update).
-//! The CSR parity check matrix is uploaded once; LLRs are uploaded
-//! per frame.
+//! The check node update uses one thread per check node, and the variable
+//! node update uses one thread per variable node.  The parity check matrix,
+//! in CSR form, is uploaded once, and the LLRs are uploaded for each frame.
 
 use bytemuck::{Pod, Zeroable};
 
@@ -32,11 +31,11 @@ pub struct GpuLdpcDecoder {
     var_pipeline: wgpu::ComputePipeline,
     decision_pipeline: wgpu::ComputePipeline,
     bind_group_layout: wgpu::BindGroupLayout,
-    // Static buffers (uploaded once).
+    // The parity check matrix, uploaded when the decoder is created.
     row_ptr_buf: wgpu::Buffer,
     col_idx_buf: wgpu::Buffer,
-    /// Each edge's variable, kept to send the channel LLRs out along
-    /// the edges before the first round.
+    /// The variable at the end of each edge.  The CPU uses it to build the
+    /// first round's messages, which carry the channel LLRs.
     col_idx: Vec<usize>,
     num_checks: u32,
     num_vars: u32,
@@ -44,7 +43,8 @@ pub struct GpuLdpcDecoder {
 }
 
 impl GpuLdpcDecoder {
-    /// Create a GPU LDPC decoder for the given parity check matrix.
+    /// Create a decoder for the given parity check matrix.  Returns `None`
+    /// if no GPU is available.
     pub fn new(h: &ParityCheckMatrix) -> Option<Self> {
         let (device, queue) = crate::device("timberwolf-ldpc")?;
 
@@ -88,7 +88,6 @@ impl GpuLdpcDecoder {
         let var_pipeline = make_pipeline("variable_node_update", "ldpc_var");
         let decision_pipeline = make_pipeline("hard_decision", "ldpc_decision");
 
-        // Upload static CSR data.
         let row_ptr_u32: Vec<u32> = h.row_ptr.iter().map(|&x| x as u32).collect();
         let col_idx_u32: Vec<u32> = h.col_idx.iter().map(|&x| x as u32).collect();
 
@@ -122,8 +121,8 @@ impl GpuLdpcDecoder {
         })
     }
 
-    /// Decode received LLR values on the GPU: the hard decisions after
-    /// `max_iter` rounds of message passing.
+    /// Decode received LLR values on the GPU.  Returns the hard decisions
+    /// after `max_iter` rounds of message passing.
     pub fn decode(&self, channel_llr: &[f32], max_iter: usize) -> Vec<bool> {
         let mut run = self.iterate(channel_llr, max_iter);
         let num_words = self.num_vars.div_ceil(32);
@@ -142,16 +141,18 @@ impl GpuLdpcDecoder {
         (0..self.num_vars as usize).map(|i| (words[i / 32] >> (i % 32)) & 1 != 0).collect()
     }
 
-    /// Each variable's belief, its channel LLR plus every check's
-    /// message to it, after exactly `iterations` rounds of message
-    /// passing: what `twmodem::fec::ldpc_bp::BpDecoder::beliefs`
-    /// computes on the CPU.
+    /// Returns the belief in each variable after exactly `iterations`
+    /// rounds of message passing.  A belief is the variable's channel LLR
+    /// plus the messages from all of its checks.
+    /// `twmodem::fec::ldpc_bp::BpDecoder::beliefs` computes the same values
+    /// on the CPU.
     pub fn beliefs(&self, channel_llr: &[f32], iterations: usize) -> Vec<f32> {
         let run = self.iterate(channel_llr, iterations);
         crate::read_back(&self.device, &self.queue, run.encoder, &run.beliefs)
     }
 
-    /// Record `iterations` rounds of message passing over `channel_llr`.
+    /// Records the commands for `iterations` rounds of message passing over
+    /// `channel_llr`.
     fn iterate(&self, channel_llr: &[f32], iterations: usize) -> Run {
         assert_eq!(channel_llr.len(), self.num_vars as usize);
 
@@ -243,23 +244,21 @@ impl GpuLdpcDecoder {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ldpc_enc") });
 
         for _ in 0..iterations {
-            // Check node update.
             crate::dispatch(&mut encoder, "check", &self.check_pipeline, bind_group, check_wg);
-            // Variable node update.
             crate::dispatch(&mut encoder, "var", &self.var_pipeline, bind_group, var_wg);
         }
         encoder
     }
 
-    /// The first round's variable-to-check messages: each variable's
-    /// channel LLR, along each of its edges.
+    /// Returns the variable-to-check messages for the first round.  The
+    /// message on each edge is the channel LLR of the edge's variable.
     fn first_v2c(&self, channel_llr: &[f32]) -> Vec<f32> {
         self.col_idx.iter().map(|&var| channel_llr[var]).collect()
     }
 }
 
-/// One decode's iterations, recorded but not yet submitted, and the
-/// buffers its result is read from.
+/// The recorded commands for one decode, not yet submitted, and the buffers
+/// that the result is read from.
 struct Run {
     encoder: wgpu::CommandEncoder,
     bind_group: wgpu::BindGroup,
@@ -311,8 +310,9 @@ mod tests {
     }
 
     fn noisy_bpsk(codeword: &[u8], n: usize, rng: &mut fastrand::Rng) -> Vec<f32> {
-        // BPSK, 0 as +1, in uniform noise up to 1: some symbols
-        // land on the wrong side, so the checks have work to do.
+        // BPSK with 0 sent as +1, in uniform noise of up to 1.  Noise moves
+        // some symbols to the wrong side of zero, so the decoder has errors
+        // to correct.
         (0..n)
             .map(|i| {
                 let symbol = if (codeword[i / 8] >> (7 - i % 8)) & 1 == 0 { 1.0 } else { -1.0 };
@@ -321,14 +321,16 @@ mod tests {
             .collect()
     }
 
-    /// After every number of rounds from 1 to 10, the GPU decoder's
-    /// belief in every variable of a seeded noisy TC128 or TC256
-    /// codeword is the CPU decoder's, within TOLERANCE of it relative to
-    /// its size (or of 1, when it is smaller).  The two add a
-    /// variable's check messages in different orders, so they agree to
-    /// rounding, not bit for bit, and min-sum passes the rounding on, a
-    /// minimum or a difference at a time.  The worst difference on a
-    /// GTX 1650 is under 3ε; TOLERANCE is 16ε.
+    /// The GPU decoder's beliefs agree with the CPU decoder's after every
+    /// number of rounds from 1 to 10, for every variable of seeded noisy
+    /// TC128 and TC256 codewords.
+    ///
+    /// They agree within TOLERANCE, relative to the size of the belief, or
+    /// to 1 if the belief is smaller than that.  They cannot agree bit for
+    /// bit because the two decoders add a variable's check messages in
+    /// different orders, and min-sum carries the rounding error from one
+    /// round to the next.  The worst difference on a GTX 1650 is under 3ε,
+    /// and TOLERANCE is 16ε.
     #[test]
     #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
     fn gpu_bp_agrees_with_the_cpu_decoder() {

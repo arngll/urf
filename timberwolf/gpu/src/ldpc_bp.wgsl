@@ -1,8 +1,8 @@
 // Min-sum belief propagation LDPC decoder.
 //
-// Parallelizes the check node update: one thread per check node.
-// Variable node update and hard decisions run with one thread per variable.
-// The H matrix is in CSR format.
+// The check node update runs one thread per check node, the variable node
+// update runs one per variable, and the hard decision runs one per 32
+// variables.  The H matrix is in CSR format.
 
 struct Params {
     num_checks: u32,
@@ -90,10 +90,9 @@ fn variable_node_update(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    // Sum all incoming c2v messages for this variable.
-    // Since we store edges by check (CSR rows), we need to scan all edges.
-    // This is O(E) per variable — not ideal, but correct.
-    // A production implementation would precompute a column index.
+    // Edges are stored by check (CSR rows), so finding this variable's
+    // edges means scanning all of them, twice, at O(E) per variable.  A
+    // precomputed column index would avoid that.
     var total: f32 = channel_llr[var_id];
     for (var idx = 0u; idx < params.num_edges; idx++) {
         if col_idx[idx] == var_id {

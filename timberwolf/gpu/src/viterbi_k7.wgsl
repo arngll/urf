@@ -3,9 +3,9 @@
 // Generators: G1=0x79 (octal 171), G2=0x5B (octal 133).
 // 64 states, one workgroup of 64 threads.
 //
-// The entire trellis is processed in a single dispatch: each thread
-// handles one state, with workgroupBarrier() between time steps.
-// This avoids per-step CPU dispatch overhead.
+// The entire trellis is processed in a single dispatch: each thread handles
+// one state, with workgroupBarrier() between time steps.  This avoids the
+// overhead of a dispatch from the CPU for every step.
 //
 // Input:  LLR pairs (f32 x 2 per trellis step).
 //         Positive LLR = bit more likely 0.
@@ -25,7 +25,6 @@ const G2: u32 = 0x5Bu;  // octal 133
 @group(0) @binding(0) var<uniform> params: Params;
 // LLR pairs: llrs[2*t] = llr for G1 output, llrs[2*t+1] = llr for G2 output.
 @group(0) @binding(1) var<storage, read> llrs: array<f32>;
-// Path metrics: double-buffered in workgroup shared memory.
 // Survivor paths: survivors[t * 64 + state] = predecessor state.
 @group(0) @binding(2) var<storage, read_write> survivors: array<u32>;
 // Output: decoded bits packed into u32 words.
@@ -34,8 +33,8 @@ const G2: u32 = 0x5Bu;  // octal 133
 // Shared memory for path metrics (double-buffered).
 var<workgroup> metrics: array<f32, 128>; // [0..64) = current, [64..128) = next
 
-// Precompute encoder output for a (state, input_bit) pair.
-// Returns encoded output bits as (g1, g2).
+// Compute the encoder's output bits, as (g1, g2), for a (state, input_bit)
+// pair.
 fn encode(state: u32, input: u32) -> vec2<u32> {
     let reg = (state << 1u) | input;
     let g1 = countOneBits(reg & G1) & 1u;
@@ -69,10 +68,10 @@ fn viterbi_decode(@builtin(local_invocation_id) lid: vec3<u32>) {
 
     workgroupBarrier();
 
-    // Precompute this state's two predecessors and their expected outputs.
-    // State transition: next = (prev >> 1) | (input << 5).
-    // So for this state: input_bit = (state >> 5) & 1.
-    // Predecessors: prev with LSB=0 and LSB=1.
+    // Compute this state's two predecessors and the outputs expected from
+    // them.  A transition is next = (prev >> 1) | (input << 5), so the
+    // input bit that leads to this state is (state >> 5) & 1, and the two
+    // predecessors differ only in their lowest bit.
     let input_bit = (state >> 5u) & 1u;
     let pred0 = (state << 1u) & 0x3Fu;
     let pred1 = pred0 | 1u;
@@ -104,16 +103,15 @@ fn viterbi_decode(@builtin(local_invocation_id) lid: vec3<u32>) {
         workgroupBarrier();
     }
 
-    // The traceback reads survivors every thread wrote to storage;
-    // workgroupBarrier orders workgroup memory only.
+    // The traceback reads survivors that every thread wrote to storage, and
+    // workgroupBarrier() orders only workgroup memory.
     storageBarrier();
 
-    // Traceback (single-threaded by state 0).
+    // Traceback, by the thread for state 0 alone.
     if state != 0u {
         return;
     }
 
-    // Find best final state.
     let final_base = select(curr_base, next_base, params.num_steps % 2u != 0u);
     var best_state = 0u;
     var best_metric = -1e30;

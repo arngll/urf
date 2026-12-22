@@ -1,23 +1,24 @@
 //! GPU soft-decision Viterbi decoder over the G3RUH scrambler trellis.
 //!
-//! The trellis has one state per value of the scrambler's 17-bit
-//! register, 131,072 in all; one dispatch of 512 workgroups advances
-//! every state one bit, and a single thread traces the best path back.
+//! The trellis has one state for each value of the scrambler's 17-bit
+//! register, 131,072 in all.  One dispatch of 512 workgroups advances every
+//! state by one bit, and a single thread traces the best path back at the
+//! end.
 //!
-//! The scrambler is rate 1: every sequence of scrambled bits is a
-//! path, so the most likely path takes each bit as its sign says and
-//! decodes, after the register's first 17 bits, exactly as
-//! `twmodem::g3ruh::descrambler::G3ruhDescrambler` does on the hard
-//! decisions.  It corrects nothing; it is the reference trellis for a
-//! soft decoder of a code with redundancy.
+//! The scrambler is rate 1, so every sequence of scrambled bits is a valid
+//! path.  The most likely path therefore takes each bit according to its
+//! sign, and after the register's first 17 bits the output is exactly what
+//! `twmodem::g3ruh::descrambler::G3ruhDescrambler` produces from the hard
+//! decisions.  This decoder corrects no errors.  It serves as the reference
+//! trellis for a soft decoder of a code that has redundancy.
 
 use bytemuck::{Pod, Zeroable};
 
 /// Bits in the scrambler's shift register.
 const REGISTER_LEN: u32 = 17;
-/// Trellis states: one per register value.
+/// The number of trellis states, one per register value.
 const NUM_STATES: u32 = 1 << REGISTER_LEN;
-/// Threads in one of the shader's workgroups.
+/// The number of threads in one of the shader's workgroups.
 const WORKGROUP: u32 = 256;
 
 #[repr(C)]
@@ -31,7 +32,8 @@ struct Params {
     _pad: [u32; 3],
 }
 
-/// The time step one dispatch advances.
+/// The time step that one dispatch advances the trellis by, as the shader
+/// reads it.
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 struct Step {
@@ -39,11 +41,11 @@ struct Step {
     _pad: [u32; 3],
 }
 
-/// Why a block cannot be decoded.
+/// The reason a block could not be decoded.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {
-    /// The survivors of a block this long do not fit in one storage
-    /// buffer on this device.
+    /// The block is too long for its survivors to fit in one storage buffer
+    /// on this device.
     #[error("{bits} bits need more survivor memory than the device binds; at most {max}")]
     TooLong { bits: usize, max: usize },
 }
@@ -112,16 +114,18 @@ impl GpuScramblerViterbi {
         Some(Self { device, queue, step_pipeline, traceback_pipeline, bind_group_layout })
     }
 
-    /// The longest block this device can decode at once.
+    /// Returns the length of the longest block that this device can decode
+    /// at once.
     pub fn max_bits(&self) -> usize {
         let limits = self.device.limits();
         let bytes = limits.max_storage_buffer_binding_size.min(limits.max_buffer_size);
         (bytes / (u64::from(NUM_STATES) * 4)) as usize
     }
 
-    /// Decode a block of soft scrambled bits, positive for a likely 1,
-    /// into the most likely descrambled bits, one per input bit.  The
-    /// first 17 depend on the register's unknown starting value.
+    /// Decode a block of soft scrambled bits, where a positive value means
+    /// that a 1 is more likely.  Returns the most likely descrambled bits,
+    /// one per input bit.  The first 17 depend on the register's starting
+    /// value, which is unknown.
     pub fn decode(&self, soft_bits: &[f32]) -> Result<Vec<bool>, Error> {
         let num_bits = soft_bits.len();
         if num_bits == 0 {
@@ -197,8 +201,9 @@ impl GpuScramblerViterbi {
 
     fn trellis_buffers(&self, num_bits: u32) -> (wgpu::Buffer, wgpu::Buffer) {
         let device = &self.device;
-        // wgpu zeroes a buffer it creates, which is the metrics'
-        // starting value: every register value equally likely.
+        // wgpu fills a new buffer with zeros.  Equal metrics are what the
+        // decoder should start from, because every register value is
+        // equally likely.
         let metrics_buf = crate::zeroed_buffer(
             device,
             "scrambler_metrics",
@@ -215,7 +220,8 @@ impl GpuScramblerViterbi {
     }
 
     fn steps(&self, num_bits: u32) -> (wgpu::Buffer, u32) {
-        // One Step per time step, each at its own aligned offset.
+        // The buffer holds one `Step` for each time step, at an offset
+        // aligned as the device requires.
         let stride =
             self.device.limits().min_uniform_buffer_offset_alignment.max(size_of::<Step>() as u32)
                 as usize;
@@ -267,12 +273,13 @@ mod tests {
 
     use twmodem::g3ruh::descrambler::G3ruhDescrambler;
 
-    /// The decoder descrambles every seeded block of soft bits as the
-    /// CPU descrambler does its hard decisions, bit for bit, from the
-    /// 18th bit on, once the register holds received bits only.  The
-    /// soft bits' magnitudes stay at or above 0.1 so that no sign is a
-    /// tie and no path that disagrees with a sign can round to the best
-    /// metric.
+    /// From the 18th bit on, the decoder descrambles every seeded block of
+    /// soft bits exactly as the CPU descrambler does the hard decisions.
+    /// Before that, the register still holds bits that were never received.
+    ///
+    /// The soft bits have a magnitude of at least 0.1.  Without that limit,
+    /// a sign could be a tie, or a path that disagrees with a sign could
+    /// round to the best metric.
     #[test]
     #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
     fn gpu_scrambler_viterbi_agrees_with_the_cpu_descrambler() {

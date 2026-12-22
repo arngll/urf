@@ -1,11 +1,8 @@
-// WGSL compute shader for AFSK correlator fan-out.
+// AFSK correlator.
 //
-// For each input sample, computes the sliding-window dot product against
-// mark_cos, mark_sin, space_cos, space_sin coefficients. Outputs the
-// discriminator value (mark_mag - space_mag) per sample.
-//
-// This replaces the per-sample CPU correlator loop with a massively
-// parallel GPU computation over a chunk of samples.
+// For each input sample, this computes the dot products of the sliding
+// window with the mark_cos, mark_sin, space_cos and space_sin coefficients,
+// and outputs the discriminator value (mark_mag - space_mag).
 
 struct Params {
     window_len: u32,
@@ -34,9 +31,9 @@ fn correlate(@builtin(global_invocation_id) id: vec3<u32>) {
     var si: f32 = 0.0;
     var sq: f32 = 0.0;
 
-    // The input buffer has window_len-1 prefix samples for the sliding
-    // window. Sample at index (sample_idx + k) is the k-th oldest in
-    // the window.
+    // The input buffer begins with window_len - 1 samples of prefix, so
+    // sample_idx is the index of the oldest sample in this output's window,
+    // and sample_idx + k is the k-th after it.
     for (var k: u32 = 0u; k < wlen; k = k + 1u) {
         let s = samples[sample_idx + k];
         mi += s * mark_cos[k];

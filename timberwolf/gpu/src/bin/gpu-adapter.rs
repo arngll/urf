@@ -1,7 +1,8 @@
-//! tools/gpu.sh's probe: prints the adapter twgpu's decoders run on,
-//! as JSON, `{name, device_type, backend, gpu}`, or `null` when there
-//! is none.  `gpu` is false for a CPU rasterizer (llvmpipe, lavapipe),
-//! on which the gate skips the GPU tests.
+//! Prints the adapter that twgpu's decoders run on, for tools/gpu.sh.
+//!
+//! The output is a JSON object, `{name, device_type, backend, gpu}`, or
+//! `null` if there is no adapter.  `gpu` is false for a CPU rasterizer
+//! (llvmpipe, lavapipe), on which tools/gpu.sh skips the GPU tests.
 
 fn main() {
     let adapter = twgpu::adapter_info().map(|info| {

@@ -1,9 +1,9 @@
-//! GPU-accelerated Viterbi decoder for rate-1/2 K=7.
+//! GPU Viterbi decoder for the rate-1/2 K=7 code.
 //!
-//! Runs the entire 64-state trellis in a single dispatch using
-//! workgroup-shared memory and barriers between steps.  The ACS
-//! inner loop is 64 threads wide (one per state), and the traceback
-//! runs single-threaded on the GPU.
+//! The entire 64-state trellis runs in a single dispatch, using
+//! workgroup-shared memory with barriers between steps.  The
+//! add-compare-select loop has 64 threads, one per state, and a single GPU
+//! thread does the traceback.
 //!
 //! This is most efficient for frame-sized inputs (hundreds to thousands
 //! of trellis steps) where the compute-to-transfer ratio justifies
@@ -82,10 +82,8 @@ impl GpuViterbi {
 
         let params = Params { num_steps, _pad0: 0, _pad1: 0, _pad2: 0 };
 
-        // Flatten LLR pairs into a contiguous f32 array.
         let llr_flat: Vec<f32> = channel_llrs.iter().flat_map(|&(a, b)| [a, b]).collect();
 
-        // Create buffers.
         let params_buf = crate::init_buffer(
             &self.device,
             "viterbi_params",
@@ -128,17 +126,15 @@ impl GpuViterbi {
             ],
         });
 
-        // Dispatch: single workgroup of 64 threads.
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("viterbi_enc") });
 
-        // single workgroup = 64 threads
+        // One workgroup is 64 threads, one per state.
         crate::dispatch(&mut encoder, "viterbi_pass", &self.pipeline, &bind_group, 1);
 
         let words: Vec<u32> = crate::read_back(&self.device, &self.queue, encoder, &decoded_buf);
 
-        // Unpack bits from u32 words.
         (0..num_steps as usize).map(|t| (words[t / 32] >> (t % 32)) & 1 != 0).collect()
     }
 }
@@ -158,8 +154,6 @@ mod tests {
     fn gpu_viterbi_clean_decode() {
         let gpu = GpuViterbi::new().expect("a GPU adapter");
 
-        // Use the CPU encoder to generate test data.
-        // Encode a known sequence, then decode on GPU.
         let data: Vec<bool> = (0..64).map(|i| (i * 7 + 3) % 5 < 2).collect();
 
         let llrs: Vec<(f32, f32)> =
@@ -186,12 +180,13 @@ mod tests {
         (0..len).map(|_| (rng.f32() * 4.0 - 2.0, rng.f32() * 4.0 - 2.0)).collect()
     }
 
-    /// The GPU decoder decodes every seeded block exactly as the CPU
-    /// decoder does, bit for bit: both add the same branch metrics in
-    /// the same order and break ties toward the predecessor whose low
-    /// bit is 0.  Half the blocks are a coded frame in noise strong
-    /// enough to need correcting, half are noise alone, so that the
-    /// surviving paths are the decoder's choice, not the encoder's.
+    /// The GPU decoder decodes every seeded block bit for bit as the CPU
+    /// decoder does.  Both add the same branch metrics in the same order,
+    /// and both break ties toward the predecessor whose low bit is 0.
+    ///
+    /// Half of the blocks are a coded frame with enough noise that errors
+    /// need correcting.  The other half are noise alone, where the
+    /// surviving paths depend on the decoder and not on any encoder.
     #[test]
     #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
     fn gpu_viterbi_agrees_with_the_cpu_decoder() {

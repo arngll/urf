@@ -18,13 +18,11 @@ fn main() {
         let mut codeword = vec![0u8; code.n() / 8];
         code.copy_encode(&data, &mut codeword);
 
-        // Add some errors.
         codeword[0] ^= 0x55;
         if codeword.len() > 10 {
             codeword[10] ^= 0x03;
         }
 
-        // Convert to LLR.
         let llr: Vec<f32> = (0..code.n())
             .map(|i| {
                 let byte = codeword[i / 8];

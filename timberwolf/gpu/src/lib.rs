@@ -1,13 +1,16 @@
-//! GPU-accelerated DSP via wgpu compute shaders.
+//! Decoders and a correlator that run on the GPU, as wgpu compute shaders.
 //!
-//! - AFSK correlator: parallel sliding window correlation.
-//! - Viterbi K=7: 64-state trellis in a single workgroup with shared memory.
-//! - LDPC BP: min-sum belief propagation with CSR parity check matrix.
-//! - G3RUH scrambler Viterbi: the 131,072-state scrambler trellis, one
-//!   dispatch a bit.
+//! - AFSK correlator: every window of a chunk of samples is correlated in
+//!   parallel.
+//! - Viterbi K=7: the 64-state trellis runs in a single workgroup, with the
+//!   path metrics in shared memory.
+//! - LDPC BP: min-sum belief propagation, with the parity check matrix in
+//!   CSR form.
+//! - G3RUH scrambler Viterbi: the 131,072-state scrambler trellis, with one
+//!   dispatch per bit.
 //!
-//! Each shader has a CPU implementation it is held to; the tests that
-//! show it need a GPU, and tools/gpu.sh runs them.
+//! Each shader has a CPU implementation that its output must agree with.
+//! The tests that compare the two need a GPU, and tools/gpu.sh runs them.
 
 pub mod ldpc;
 pub mod scrambler;
@@ -16,7 +19,7 @@ pub mod viterbi;
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-/// Uniform parameters for the compute shader.
+/// Uniform parameters for the correlator shader.
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 struct Params {
@@ -24,13 +27,13 @@ struct Params {
     num_samples: u32,
 }
 
-/// GPU-accelerated correlator for a single coefficient set.
+/// A correlator that runs on the GPU, for one set of coefficients.
 pub struct GpuCorrelator {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
     bind_group_layout: wgpu::BindGroupLayout,
-    /// Coefficient buffers (uploaded once).
+    /// Coefficient buffers, uploaded when the correlator is created.
     mark_cos_buf: wgpu::Buffer,
     mark_sin_buf: wgpu::Buffer,
     space_cos_buf: wgpu::Buffer,
@@ -39,9 +42,11 @@ pub struct GpuCorrelator {
 }
 
 impl GpuCorrelator {
-    /// Create a new GPU correlator with the given coefficients.
+    /// Create a correlator with the given coefficients.  Returns `None` if
+    /// no GPU is available.
     ///
-    /// This is async internally but we block on it for simplicity.
+    /// Requesting a GPU device is asynchronous, and this function blocks
+    /// until it completes.
     pub fn new(
         mark_cos: &[f32],
         mark_sin: &[f32],
@@ -63,19 +68,12 @@ impl GpuCorrelator {
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("correlator_bgl"),
             entries: &[
-                // params
                 bgl_entry(0, wgpu::BufferBindingType::Uniform),
-                // samples
                 bgl_entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
-                // mark_cos
                 bgl_entry(2, wgpu::BufferBindingType::Storage { read_only: true }),
-                // mark_sin
                 bgl_entry(3, wgpu::BufferBindingType::Storage { read_only: true }),
-                // space_cos
                 bgl_entry(4, wgpu::BufferBindingType::Storage { read_only: true }),
-                // space_sin
                 bgl_entry(5, wgpu::BufferBindingType::Storage { read_only: true }),
-                // output
                 bgl_entry(6, wgpu::BufferBindingType::Storage { read_only: false }),
             ],
         });
@@ -113,11 +111,12 @@ impl GpuCorrelator {
         })
     }
 
-    /// Process a chunk of audio samples, returning discriminator output.
+    /// Process a chunk of audio samples, returning the discriminator
+    /// output.
     ///
-    /// The input must include `window_len - 1` prefix samples from the
-    /// previous chunk for the sliding window. Total input length =
-    /// `num_output_samples + window_len - 1`.
+    /// `samples` must begin with the last `window_len - 1` samples of the
+    /// previous chunk, because the first output needs a full window.  The
+    /// result has `samples.len() - (window_len - 1)` values.
     pub fn process(&self, samples: &[f32]) -> Vec<f32> {
         let prefix = self.window_len as usize - 1;
         assert!(samples.len() > prefix, "Need at least window_len samples");
@@ -227,10 +226,11 @@ fn zeroed_buffer(
     })
 }
 
-/// The backends the decoders run on: the GPU APIs with compute shaders.
+/// The graphics APIs that the decoders may run on.  Both have compute
+/// shaders.
 const BACKENDS: wgpu::Backends = wgpu::Backends::VULKAN.union(wgpu::Backends::METAL);
 
-/// The adapter the decoders run on, if there is one.
+/// Returns the adapter that the decoders run on, if there is one.
 fn adapter() -> Option<wgpu::Adapter> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: BACKENDS,
@@ -243,18 +243,20 @@ fn adapter() -> Option<wgpu::Adapter> {
     .ok()
 }
 
-/// What the decoders' adapter is, if there is one.
+/// Returns a description of the adapter that the decoders run on, if there
+/// is one.
 pub fn adapter_info() -> Option<wgpu::AdapterInfo> {
     adapter().map(|adapter| adapter.get_info())
 }
 
-/// Whether an adapter of this type is a GPU, not a CPU rasterizer
-/// (llvmpipe, lavapipe) on which the GPU tests are skipped.
+/// Returns whether an adapter of this type is a GPU.  A CPU rasterizer
+/// (llvmpipe, lavapipe) is not one, and the GPU tests are skipped on it.
 pub fn is_gpu(device_type: wgpu::DeviceType) -> bool {
     device_type != wgpu::DeviceType::Cpu
 }
 
-/// A device and its queue on the decoders' adapter, if there is one.
+/// Opens the decoders' adapter, if there is one, and returns the device and
+/// its queue.
 fn device(label: &str) -> Option<(wgpu::Device, wgpu::Queue)> {
     pollster::block_on(
         adapter()?
@@ -263,8 +265,8 @@ fn device(label: &str) -> Option<(wgpu::Device, wgpu::Queue)> {
     .ok()
 }
 
-/// Copy `buffer` out once the work `encoder` records is done, and wait
-/// for it.
+/// Submits the work recorded in `encoder`, waits for it to finish, and
+/// returns the contents of `buffer`.
 fn read_back<T: Pod>(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -283,7 +285,8 @@ fn read_back<T: Pod>(
     let slice = readback.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |result| {
-        // The receiver waits below, so it is still there to be told.
+        // `rx.recv()` below is still waiting for the result, so the send
+        // cannot fail.
         let _ = tx.send(result);
     });
     device.poll(wgpu::PollType::wait_indefinitely()).expect("GPU poll failed");
@@ -317,35 +320,36 @@ mod tests {
     #[test]
     #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
     fn gpu_correlator_basic() {
-        // Simple test: constant input × constant coefficients = known result.
+        // A constant input and constant coefficients give a known result.
         let window = 4;
         let coeffs = vec![1.0_f32; window];
         let zeros = vec![0.0_f32; window];
 
         let gpu = GpuCorrelator::new(&coeffs, &zeros, &zeros, &zeros).expect("a GPU adapter");
 
-        // Input: window-1 prefix + 4 actual samples, all 1.0.
+        // The first `window - 1` samples are the prefix.  The other 4 each
+        // produce an output.
         let samples = vec![1.0_f32; window + 3]; // 3 prefix + 4 outputs
         let output = gpu.process(&samples);
 
         assert_eq!(output.len(), 4);
-        // mark_i = sum(1.0 * 1.0, 4 times) = 4.0
-        // mark_mag = 4.0^2 = 16.0, space_mag = 0
-        // output = 16.0
         for &v in &output {
             assert!((v - 16.0).abs() < 0.01, "Expected 16.0, got {v}");
         }
     }
 
-    /// The GPU correlator gives the CPU correlator's discriminator
-    /// output for every window of seeded noise in [-1, 1).  The two sum
-    /// the window's products in different orders (pulp's SIMD lanes
-    /// with fused multiply-adds against the shader's sequential loop),
-    /// so they agree to a tolerance, not bit for bit.  Each correlation
-    /// is a sum of W products of magnitude under 1, so it is under W
-    /// and its two orders differ by about W·ε; a squared magnitude then
-    /// differs by about 2W·Wε.  The tolerance is 2W²ε, some eight times
-    /// the worst difference measured on a GTX 1650.
+    /// The GPU correlator and the CPU correlator give the same
+    /// discriminator output, within a tolerance, for every window of seeded
+    /// noise in [-1, 1).
+    ///
+    /// They cannot agree bit for bit because they sum the window's products
+    /// in different orders: the CPU uses pulp's SIMD lanes with fused
+    /// multiply-adds, and the shader uses a sequential loop.  Each
+    /// correlation is a sum of W products of magnitude under 1, so its
+    /// value is under W and the two orders of summation differ by about
+    /// W·ε.  A squared magnitude then differs by about 2W·Wε.  The
+    /// tolerance is 2W²ε, which is about eight times the worst difference
+    /// measured on a GTX 1650.
     #[test]
     #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
     fn gpu_correlator_agrees_with_the_cpu_correlator() {
@@ -384,8 +388,9 @@ mod shaders {
     use wgpu::naga::front::wgsl;
     use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
 
-    /// Every shader in src/ parses and validates as WGSL, so that a
-    /// broken one is caught without the GPU its agreement test needs.
+    /// Every shader in src/ parses and validates as WGSL.  This catches a
+    /// broken shader on a machine that has no GPU to run the agreement
+    /// tests.
     #[test]
     fn every_shader_validates() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
