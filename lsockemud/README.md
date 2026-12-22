@@ -1,32 +1,41 @@
 # lsockemud
 
-Linux's AX.25, NET/ROM and ROSE sockets without the kernel.  Linux
-removed its implementation of the three protocols in 2026.  Programs
-written for those sockets now fail at `socket()`.  These include `call`,
-`listen`, `ax25d` and the services it starts, and node, BBS and APRS
-programs.  lsockemud gives them their sockets back with
-[packetd](../packetd) underneath.  Like kissemud and ipgated, it is a
-client of packetd's session interface.  It implements every `AF_AX25`,
-`AF_NETROM` and `AF_ROSE` socket that a program opens through
-[librax25](../librax25), and the `AF_PACKET` sockets that watch AX.25
-traffic.
+lsockemud is a daemon that provides Linux's AX.25, NET/ROM and ROSE
+sockets on a system whose kernel does not have them.  Linux removed its
+implementation of the three protocols in 2026, so programs written for
+those sockets now fail at `socket()`.  These include `call`, `listen`,
+`ax25d` and the services it starts, and node, BBS and APRS programs.
+lsockemud lets them run again, with no change to their source.
 
-A program needs no change to its source.  librax25 defines the C
-library's `socket`, `bind`, `connect` and the other functions a
-program calls on such a socket, asks lsockemud about each call on one
-of its sockets over a Unix-domain socket, and makes every other call
-as the C library would.  The socket a program holds is one end of a
-socket pair whose other end lsockemud holds, so once a call is
-connected the program reads and writes it directly, and a service that
+The protocols themselves run in [packetd](../packetd), a daemon that
+speaks AX.25, NET/ROM and ROSE on the station's radio ports and serves
+client programs through a gRPC interface, called its session interface.
+lsockemud is one of those clients, as are kissemud, which emulates a
+TNC, and ipgated, which carries IP over packet radio.
+
+Programs reach lsockemud through [librax25](../librax25), a C library
+that is linked with a program or preloaded when it starts.  librax25
+defines its own versions of `socket`, `bind`, `connect` and the other C
+library functions that a program calls on an AX.25, NET/ROM or ROSE
+socket.  When a call is on one of lsockemud's sockets, the library asks
+lsockemud about it over a Unix-domain socket; it makes every other call
+as the C library would.  lsockemud implements every `AF_AX25`,
+`AF_NETROM` and `AF_ROSE` socket that a program opens this way, and the
+`AF_PACKET` sockets that watch AX.25 traffic.
+
+The socket that a program holds is one end of a socket pair, and
+lsockemud holds the other end.  Once a call is connected, the program
+therefore reads and writes the socket directly, and a service that
 `ax25d` starts on an accepted socket works without the library at all.
-lsockemud also answers for the network interfaces the kernel had for
-each port, such as `ax0`, `nr0` and `rose0`, and serves the files
-under `/proc/net` that programs read, so that `libax25` finds its
-ports as it always did.
 
-[The design](../docs/lsockemud/design/linux-sockets.md) says what each
-call does, which of packetd's facilities answers it, and where
-lsockemud departs from the kernel.
+The kernel also had a network interface for each port, such as `ax0`,
+`nr0` and `rose0`.  lsockemud answers for these interfaces in the
+kernel's place, and serves the files under `/proc/net` that programs
+read, so `libax25` finds its ports as it always did.
+
+[The design](../docs/lsockemud/design/linux-sockets.md) describes what
+each call does, which of packetd's facilities it uses, and where
+lsockemud departs from the kernel's behavior.
 
 ## Running
 
@@ -35,8 +44,10 @@ lsockemud lsockemud.kdl
 ```
 
 `lsockemud --check lsockemud.kdl` reads the configuration, prints
-packetd's address, the service socket, the interfaces and the
+packetd's address, the service socket, the interfaces and the user
 associations it would serve, and exits.
+
+The configuration is a KDL document:
 
 ```kdl
 daemon {
@@ -63,20 +74,22 @@ interface "rose0" {
 user 1000 "KZ2X"
 ```
 
-`daemon.address` is packetd's `sessions.address`, as it is for
-kissemud.  `socket` is the path of the service socket librax25
-connects to, `/run/lsockemud/lsockemud.sock` when the configuration
-does not name one.  Its owner, group and mode decide who may use
-lsockemud: a process that can connect to it can bind any address the
-configuration allows, as any process could with the kernel's
-implementation.
+`daemon.address` is the address of packetd's session interface, which
+packetd's own configuration calls `sessions.address`.  kissemud's
+configuration has the same setting.
 
-lsockemud sets no mode on the socket.  It is created with the mode the
-umask lsockemud runs with leaves, in a directory the operator provides,
-so whoever starts lsockemud decides who may connect: by the umask, and
-by the owner, group and mode of the directory.  Under systemd, a unit
-can make the directory, give it to a group of users allowed to use
-lsockemud, and set the umask:
+`socket` is the path of the service socket, the Unix-domain socket that
+librax25 connects to.  The default is `/run/lsockemud/lsockemud.sock`.
+The owner, group and mode of the socket determine who may use lsockemud.
+A process that can connect to it can bind any address the configuration
+allows, just as any process could with the kernel's implementation.
+
+lsockemud does not set the socket's mode.  The mode comes from the umask
+that lsockemud runs with, and the operator provides the directory, so
+whoever starts lsockemud decides who may connect: through the umask, and
+through the owner, group and mode of the directory.  Under systemd, a
+unit can create the directory, give it to a group of users allowed to
+use lsockemud, and set the umask:
 
 ```ini
 [Service]
@@ -88,63 +101,68 @@ UMask=0007
 ExecStart=/usr/bin/lsockemud /etc/lsockemud.kdl
 ```
 
-Here the socket is `/run/lsockemud/lsockemud.sock` with mode 0770, and
-only members of the group `ax25` can reach it.  Started another way,
-lsockemud gets the umask of whatever starts it.
+With this unit the socket is `/run/lsockemud/lsockemud.sock` with mode
+0770, and only members of the group `ax25` can reach it.  If lsockemud
+is started some other way, it inherits the umask of whatever starts it.
 
-Each `interface` is one that the kernel would have created.  It has
-the name that programs and the operator's `axports`, `nrports` and
-`rsports` use for it, and the address that the kernel reported as its
-hardware address.  An `ax25` interface is one of packetd's ports and
-the station's address on it.  A `netrom` interface is an address that
-NET/ROM sockets may bind, with the alias advertised for it while a
-program listens there.  A `rose` interface is one of the station's
-X.121 addresses, as packetd's identity configures them.  lsockemud
-refuses to start when the kernel has an interface with a name that the
-configuration gives, since programs would reach the kernel's interface.
-`user` associates a user id with an address, as `axparms --assoc` did,
-and lsockemud applies the association when that user binds, as the
+Each `interface` block describes an interface that the kernel would have
+created.  It has the name that programs and the operator's `axports`,
+`nrports` and `rsports` files use for it, and the address that the
+kernel reported as its hardware address.  An `ax25` interface is one of
+packetd's ports, with the station's address on that port.  A `netrom`
+interface is an address that NET/ROM sockets may bind, with the alias
+that is advertised for it while a program listens there.  A `rose`
+interface is one of the station's X.121 addresses, as configured in the
+identity file that gives packetd the station's addresses.  If the kernel
+already has an interface with one of the configured names, lsockemud
+refuses to start, because programs would reach the kernel's interface
+instead.
+
+`user` associates a user id with an address, as `axparms --assoc` did.
+lsockemud applies the association when that user binds a socket, as the
 kernel did.
 
-## Beside a ROSE node program
+## Running alongside a ROSE node program
 
-FPAC's `fpad`, and any program like it, gives a ROSE node its user
-access and keeps the node's routes.  packetd does both itself, so an
-operator who runs such a program through lsockemud decides which of the
-two does each.
+FPAC's `fpad`, and any program like it, gives users access to a ROSE
+node and maintains the node's routes.  packetd can do both of these
+itself, so an operator who runs such a program through lsockemud has to
+decide which of the two does each.
 
-While `fpad` listens as a digipeater at its callsigns, a connection
-request sent through one of them comes to it.  When `fpad` is stopped,
-or is starting again, packetd handles those frames as it does when no
-program is there.  A request through one of the station's own callsigns
-with a ROSE address after it is answered by packetd, which places the
-ROSE call for the user itself.  A ROSE call for the station's address
-that no program listens for is put through to a user on the `user-port`
-of packetd's `rose` block, when the block names one.  So while `fpad`
-is down users are served by packetd, differently, and are not refused.
+While `fpad` is listening as a digipeater at its callsigns, it receives
+the connection requests sent through them.  While it is stopped or
+restarting, packetd handles those requests as it does when there is no
+such program.  If a request goes through one of the station's own
+callsigns followed by a ROSE address, packetd answers it and places the
+ROSE call for the user itself.  If a ROSE call is made to the station's
+address and no program is listening for it, packetd puts it through to a
+user on the port named by `user-port` in the `rose` block of its
+configuration, if that is set.  Users are therefore still served while
+`fpad` is down, but by packetd and in a different way.
+
 To leave calls from the network to FPAC alone, leave `user-port` out of
-packetd's configuration.  packetd has no setting that stops it
-answering a user's request through one of its own callsigns; a callsign
-that FPAC alone uses, and that packetd does not hold on the port, is
-answered by nobody while `fpad` is down.
+packetd's configuration.  packetd has no setting that stops it from
+answering a user's request through one of its own callsigns.  If a
+callsign is used only by FPAC, and packetd does not hold it on the port,
+nothing answers requests through it while `fpad` is down.
 
-`fpad` clears the ROSE routing table when it starts and then adds the
-routes its own configuration lists.  lsockemud does what it asks: every
-ROSE route packetd holds is removed, whoever added it, a route added
-with `packetctl` included.  With FPAC running, keep the station's ROSE
-routes in FPAC's configuration and nowhere else.
+When `fpad` starts, it clears the ROSE routing table and then adds the
+routes listed in its own configuration.  lsockemud does what it asks, so
+every ROSE route that packetd holds is removed, whoever added it,
+including routes added with packetd's control program, `packetctl`.
+When running FPAC, keep the station's ROSE routes in FPAC's
+configuration and nowhere else.
 
-The options that work around the ROSE implementation at the far end of a
-call, such as `message-per-packet` for a Linux node, are not routes and
-stay in packetd's identity file, in a `prefix` block, which gives the
-options of calls whose far end's address begins with its digits.  They
-are not `fpad`'s to change: clearing and adding routes leaves them as
-they are.
+Options that work around the ROSE implementation at the far end of a
+call, such as `message-per-packet` for a Linux node, are not routes.
+They stay in packetd's identity file, in a `prefix` block, and apply to
+calls whose far end has an address beginning with that block's digits.
+`fpad` cannot change them by clearing and adding routes.
 
 ## Programs
 
-A program uses librax25 in one of three ways.  It may be linked with
-the library ahead of the C library, started with the library
+There are three ways for a program to use librax25.  It can be linked
+with the library ahead of the C library, started with the library
 preloaded, or linked statically with the archive:
 
 ```sh
@@ -153,15 +171,16 @@ LD_PRELOAD=/path/to/lib/librax25.so program
 cc -static -o program program.c /path/to/lib/librax25.a
 ```
 
-librax25 finds lsockemud at `/run/lsockemud/lsockemud.sock`, or at the
-path in the environment variable `RAX25_SOCKET`, which a setuid,
-setgid or file-capable program ignores.  When lsockemud is
-not running, `socket()` fails with `EAFNOSUPPORT`, as it did on a
-kernel without the family.
+librax25 looks for lsockemud at `/run/lsockemud/lsockemud.sock`, or at
+the path in the environment variable `RAX25_SOCKET` if that is set.  A
+program that is setuid, setgid or has file capabilities ignores the
+variable.  When lsockemud is not running, `socket()` fails with
+`EAFNOSUPPORT`, as it did on a kernel without the family.
 
 ## Building and testing
 
-The tools emit JSON and exit 0 when clean, 2 when blocked.
+The tools print JSON.  They exit with 0 when the check is clean and 2
+when it is blocked.
 
 ```sh
 cargo build --release -p lsockemud -p librax25
