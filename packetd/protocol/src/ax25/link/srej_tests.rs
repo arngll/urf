@@ -242,3 +242,51 @@ fn a_peers_xid_on_a_link_that_is_up_changes_how_it_asks_for_a_lost_frame() {
     let (_, asked) = hears_all_but(link, &mut ctx, &[4]);
     assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
 }
+
+const SREJ_MULTIFRAME_8: [u8; 3] = [0x84, 0xA4, 0x22];
+
+#[test]
+fn a_modulo_8_link_whose_xids_settled_selective_reject_runs_it_whichever_end_called() {
+    for hdlc in [SREJ_MULTIFRAME_8, [0x84, 0xA4, 0x02], [0x22, 0xA4, 0x86], [0x22, 0xA4, 0x80]] {
+        let called = |ctx: &mut _| called(ctx, hdlc, 4, Unnumbered::Sabm);
+        let calling = |ctx: &mut _| calling(ctx, hdlc, 4);
+        for up in [&called as &dyn Fn(&mut LinkContext) -> Link, &calling] {
+            let mut ctx = station();
+            let link = up(&mut ctx);
+            assert_eq!(ctx.modulus(), Modulus::Mod8);
+            let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3]);
+            assert_eq!(asked, [(SupervisoryKind::Srej, 1, vec![])], "{hdlc:02X?}");
+            let (mut link, asked) = hears_all_but(link, &mut ctx, &[1]);
+            assert_eq!(asked, [], "{hdlc:02X?}");
+            assert_eq!(taken(&mut link, &ctx), [0, 1, 2, 3], "{hdlc:02X?}");
+        }
+    }
+}
+
+#[test]
+fn a_modulo_8_link_whose_xids_settled_implicit_reject_asks_with_rej() {
+    let rej = [0x82, 0xA4, 0x02];
+    let mut ctx = station();
+    let link = called(&mut ctx, rej, 4, Unnumbered::Sabm);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
+    let mut ctx = station();
+    let link = calling(&mut ctx, rej, 4);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
+}
+
+#[test]
+fn a_frame_in_the_ambiguous_band_at_modulo_8_draws_rej_though_selective_reject_was_settled() {
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 5);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, vec![])]);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[4]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
+
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 7);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 1, vec![])]);
+}
