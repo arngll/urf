@@ -2,22 +2,26 @@
 
 ## Problem
 
-The chat system's inter-node link management is tangled into the chat
-task's select loop: bridge spawning, retry scheduling, disconnect
-handling, and data forwarding are all interleaved with engine command
-dispatch.  The timer-based reconnection polls every 10 seconds and
-uses a tick counter for fixed 120-second backoff — wasteful and
-inflexible.
+stationd's chat component keeps a link to each configured BPQ chat node.
+A link has to be dialed, carried, noticed when it drops, and dialed
+again.  If the chat task did that itself, starting links, scheduling
+retries, handling disconnects and forwarding data would all be
+interleaved with command dispatch in one select loop.  Retrying from
+that loop's 10-second timer, with a fixed delay, would also be wasteful
+and inflexible.
 
-The link protocol these tasks speak, and what it must hold to, is
-specified in [chat-link-model.md](chat-link-model.md).
+[chat-link-model.md](chat-link-model.md) specifies the protocol spoken
+on a link, and the properties it must keep.
 
 ## Design
 
-Each configured chat link gets its own **link task** that owns the
-full lifecycle: connect, bridge, disconnect, backoff, retry.  The
-chat task becomes a thin command dispatcher that spawns link tasks
-at startup and communicates with them via channels.
+Each configured chat link has its own **link task** (`LinkTask` in
+`stationd/src/chat/task.rs`), which handles the link's full lifecycle:
+connect, bridge, disconnect, backoff, retry.  The chat task starts the
+link tasks at startup, dispatches commands, and communicates with the
+link tasks over channels.  The chat state itself, including the state of
+each link, is in `Server` (`stationd/src/chat/server.rs`), which the
+chat task owns.
 
 ### Per-link task
 
@@ -25,139 +29,129 @@ The link task runs a loop:
 
 ```
 loop {
-    dial (via the Connector), or take a circuit answered for this link
+    dial (via packetd), or take a circuit answered for this link
     on success:
-        make the circuit's channel; notify engine (LinkTaskUp, or
+        make the circuit's channel; notify the server (LinkTaskUp, or
             LinkAnswered), handing it the sender
         bridge loop: forward data bidirectionally, until the circuit
-            ends, the engine sends Close, or a newer answered circuit
+            ends, the server sends Close, or a newer answered circuit
             replaces it
     on disconnect / failure:
-        notify engine (LinkDisconnected / LinkConnectFailed)
-        sleep(backoff_delay), or wake for an answered circuit
-        increment retry count
+        notify the server (LinkDisconnected / LinkConnectFailed)
+        sleep(backoff_delay), or wake for an answered circuit or /F
 }
 ```
 
 The task owns:
 
-- **Backoff state** (`Backoff`, and the task's `rng`): exponential
-  backoff computed as `min(5s * 2^(n-1), 300s)`, plus a delay drawn
-  from zero to half that, so two ends that failed together do not call
-  together again.  Reset when the engine says the link is linked
-  (`Outbound::Linked`), not when a circuit connects: one that dies
-  before `OK` counts as a failure.  See
+- **Backoff state** (`Backoff`, and the task's `rng`).  The delay is
+  exponential, `min(5s * 2^(n-1), 300s)`, plus a random delay between
+  zero and half of that, so that two ends that failed together do not
+  call together again.  It is reset when the server says the link is
+  linked (`Outbound::Linked`), and not when a circuit connects, so a
+  circuit that dies before `OK` counts as a failure.  See
   [chat-link-model.md](chat-link-model.md) on a simultaneous call.
 
-- **Loop wait** (a second `Backoff`): a link the engine closes as a
-  loop (`Outbound::Close(Ending::Looped)`: a node heard of on two
-  links, or `OK` from a node that became known meanwhile) waits a
-  minute, then twice as long each time, up to ten minutes, as CONVERS
-  does.  It starts over once a link stays linked ten minutes.  On a
-  triangle whose links come up at once, the ends that closed a link
-  wait while the node they cut off calls back after the usual 5
-  seconds, so the triangle settles into a tree rather than coming up
-  together again ([chat-link-model.md](chat-link-model.md), Breaking
-  loops).
+- **Loop wait** (a second `Backoff`).  The server closes a link as a
+  loop (`Outbound::Close(Ending::Looped)`) when a node is heard of on
+  two links, or when `OK` comes from a node that became known meanwhile.
+  The task then waits a minute, and twice as long each further time, up
+  to ten minutes, as CONVERS does.  The wait starts over once a link has
+  stayed linked for ten minutes.  On a triangle whose links come up at
+  once, the ends that closed a link are still waiting when the node they
+  cut off calls back after the usual 5 seconds, so the triangle settles
+  into a tree rather than coming up together again
+  ([chat-link-model.md](chat-link-model.md), Breaking loops).
 
-- **Circuit channel** (`mpsc::Receiver<Outbound>`, 64 slots): one
-  per circuit.  The task makes it when a circuit comes up and hands
-  the sender to the engine with `LinkTaskUp` or `LinkAnswered`; the
-  engine drops it on `LinkDisconnected`.  What the engine sends for a
-  circuit goes only to that circuit: a frame sent for a circuit that
-  has ended is discarded with its channel, and never reaches the next
-  one, which starts from an empty told set at both ends
-  ([chat-link-told.md](chat-link-told.md)).  Nothing is buffered while
-  the link is down.  `Outbound::Close` asks the task to end the
-  circuit once what is queued ahead of it is sent.
+- **Circuit channel** (`backlog::Reader<Outbound>`, from
+  `stationd/src/backlog.rs`), one per circuit.  The task makes it when a
+  circuit comes up and hands the writing end to the server with
+  `LinkTaskUp` or `LinkAnswered`; the server drops it on
+  `LinkDisconnected`.  What the server sends for a circuit goes only to
+  that circuit.  A frame sent for a circuit that has ended is discarded
+  with its channel, and never reaches the next one, which starts from an
+  empty told set at both ends ([chat-link-told.md](chat-link-told.md)).
+  Nothing is buffered while the link is down.  `Outbound::Close` asks
+  the task to end the circuit once what is queued ahead of it is sent.
 
-  The channel stays bounded, so a slow circuit cannot grow the
-  engine's memory.  The engine queues a told-set change, a node link
-  or a join with its topic, only when every frame of it fits
-  (`try_reserve_many`); a change that does not fit is not sent and is
-  not recorded in the link's told set, and neither is any change after
-  it in that comparison.  The next comparison sends the difference
-  again: any change to the node's state runs one, and so does the
-  chat task's 10-second timer (`timer_tick`), so a link whose channel
-  was full catches up even when nothing else changes.
+  The channel is bounded, so a slow circuit cannot grow the server's
+  memory.  A circuit has fallen behind when 64 or more items have been
+  waiting for longer than a minute, or when 1024 are waiting.  What was
+  waiting is then discarded, and the task ends the circuit and dials
+  again after the usual backoff.  The server records a told-set change
+  (a node link, or a join with its topic) in the link's told set only
+  when it could queue every frame of it.  If it could not, it records
+  neither that change nor any after it in the same comparison.
 
-  Told-set changes, keepalives, poll answers and relayed text leave
-  three slots free (`CONTROL_SLOTS`), and are dropped rather than take
-  them.  The handshake lines, a close's reason, `Outbound::Close` and
-  `Outbound::Linked` may use them, so a full channel never loses a
-  close: a circuit sends at most `Linked`, then a reason and `Close`.
+- **Answered channel** (`mpsc::Receiver<Circuit>`), which carries
+  circuits from this link's node that called us.  The router asks
+  `Handle::answer`, which knows each configured link's node; a caller
+  that is not one is handed back and becomes a chat user.  As in
+  LinBPQ's `rtloginl`, a newer circuit replaces the one the task has:
+  the server's `link_answered` drops the old link's users and nodes
+  before it waits for the caller's `*RTL`.  It first sends
+  `[BPQChatServer-` and our version `]`, as LinBPQ's chat server does on
+  every circuit it answers, because a LinBPQ caller sends `*RTL` only
+  once it has read that line.  The caller takes the text after the dash
+  as our version (`ProcessChatConnectScript`, `HanksRT.c` 3807-3826).
 
-- **Answered channel** (`mpsc::Receiver<Circuit>`): a circuit from
-  this link's node, answered by the chat service.  The router asks
-  `Handle::answer`, which knows each configured link's node; a
-  caller that is not one is handed back and becomes a chat user.
-  As in LinBPQ's `rtloginl`, a newer circuit replaces the one the
-  task has: the engine's `link_answered` drops the old link's users
-  and nodes before it waits for the caller's `*RTL`.  It first sends
-  `[BPQChatServer-` and our version `]`, as LinBPQ's chat server does
-  on every circuit it answers: a LinBPQ caller sends `*RTL` only once
-  it has read that line, and takes the text after the dash as our
-  version (`ProcessChatConnectScript`, `HanksRT.c` 3807-3826).
-
-### Chat task simplification
+### Chat task
 
 The chat task:
 
 1. Spawns one link task per configured link at startup.
-2. Holds `mpsc::Sender<Outbound>` per link for outbound data.
+2. Holds, through `Server`, a `backlog::Writer<Outbound>` for each link
+   that is up.
 3. Receives `LinkTaskUp` / `LinkAnswered` / `LinkDisconnected` /
    `LinkConnectFailed` as commands from link tasks.
-4. Forwards those to the engine for state bookkeeping.
-5. No longer manages bridge tasks, retry scheduling, or the
-   `link_data_rx` aggregation channel.
+4. Passes those to the server, which keeps each link's state.
 
-### Engine changes
+### Link state in the server
 
-- `timer_tick()` returns `()` — only sends keepalives, no connect
-  requests.
-- `link_connect_failed()` / `link_disconnected()` return `()`: the
-  link task manages its own retry; the engine only tracks the link's
-  state, and `link_connected()` puts any link into `Greeting`, since
-  the task's word that the session is up is what counts.
-- `/F` sets idle links `Connecting` and raises a flag the chat task
-  reads after every user input (`take_link_wake()`) to wake the link
-  tasks.
-- `make_links()` deleted.
-- `delay_counter` field replaced by `retry_count` on `Link`.
-- `LinkState::Failed` removed — failure transitions to `Idle`.
+The server tracks the state of each link but never retries one, because
+each link task manages its own retries:
+
+- `timer_tick()` compares told sets and sends keepalives.  It never asks
+  for a connection.
+- `link_connect_failed()` and `link_disconnected()` set the link to
+  `Idle`.
+- `link_connected()` puts a link into `Greeting` whatever state it was
+  in, since the task knows for certain that the circuit is up.
 
 ### Data flow
 
 The bridge strips the CR line delimiter before decoding a `LinkMessage`.
-Empty lines produce no message. Structured chat frames are decoded as
-frames; other lines retain their complete text as handshake messages.
-Only the exact handshake strings `OK` and `*RTL` advance the engine's
-handshake state. A line beginning with either string and additional text
-must not be shortened into a successful handshake.
+Empty lines produce no message.  Structured chat frames are decoded as
+frames; other lines keep their complete text as handshake messages.
+Only the exact handshake strings `OK` and `*RTL` advance the server's
+handshake state.  A line that begins with either string and has more
+text after it must not be shortened into a successful handshake.
 
 Frame decoding splits the positional fields according to the frame type.
-Join, Leave, UserInfo, Send and NodeLink have three fields; Data, Topic and
-Keepalive have two; NodeUnlink, Poll and PollResp have one. The final field
-retains its complete text, including spaces. This preserves multiword QTH,
-topics, messages and version strings for the engine and for relaying, matching
-the field splitting in LinBPQ's `HanksRT.c` `chkctl`.
+Join, Leave, UserInfo, Send and NodeLink have three fields; Data, Topic
+and Keepalive have two; NodeUnlink, Poll and PollResp have one.  The
+final field keeps its complete text, including spaces.  A QTH, topic,
+message or version string of several words therefore reaches the server,
+and is relayed, intact.  This matches the field splitting in LinBPQ's
+`HanksRT.c` `chkctl`.
 
 ```
-Engine ──try_send / try_reserve_many──▸ circuit's mpsc::Sender (64)
-                                            │
-                                            ▼
-                               Link Task bridge ──▸ circuit
+Server ──push──▸ circuit's backlog::Writer
+                       │
+                       ▼
+          Link Task bridge ──▸ circuit
 ```
 
 ### Force-reconnect
 
-`/F` command: chat task sends a cancel signal to each link task
-(via `CancellationToken` or a command channel), causing it to
-break out of backoff sleep and immediately retry.
+A user's `/F` command reaches the chat component through the station
+socket as a relink request.  `Handle::relink` then notifies every link
+task, and each one that is waiting in its backoff or loop wait stops
+waiting and retries immediately.
 
 ### Keepalives
 
-Keepalives remain on the 10-second timer in the chat task's select
-loop via `engine.timer_tick()`, which also compares every linked
-link's told set with what it is due.  Keepalives go on the circuit's
-channel like any other frame.
+Keepalives are sent from the 10-second timer in the chat task's select
+loop, by `timer_tick()`, which also compares every linked link's told
+set with what it is due.  They go on the circuit's channel like any
+other frame.
