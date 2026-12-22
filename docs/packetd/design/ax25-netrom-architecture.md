@@ -4479,16 +4479,25 @@ The others keep the SREJs they drew, and the next poll asks for the oldest
 still missing.  An SREJ for each would have a frame sent twice: the peer
 passes over a repeated SREJ with F set by 4.4.4, and those for the later
 frames have F clear (urf-73c.16).  A busy receiver answers RNR, and one
-with nothing missing, or with a REJ standing, answers RR.
+with nothing missing, or with a REJ standing that has gone to the peer,
+answers RR.
 
 An RR in place of the SREJ costs a peer that sends again on the answer to
 its poll, as LinBPQ and packetd do, everything from V(R) once more
 (urf-73c.14).  The enquiry response of figure C4.7a has an SREJ go when
 frames are held out of sequence and then the RR as well, and calls it an
 error at modulo 8.  packetd follows the text and sends no RR, at either
-modulus.  It departs from the figures in one more place: figure C4.4c has
-the REJ drawn by a polled frame carry F and be the answer, where packetd
-sends the REJ with F clear and then RR with F set (urf-73c.21).
+modulus.
+
+Figure C4.4c has the REJ drawn by a polled frame carry F and be the answer
+to the poll, and packetd's does (`Connected::waiting_rej`).  The same holds
+for a REJ that an earlier frame drew and that has not gone yet, as happens
+on a DAMA slave port, where the link holds what it has to say until the
+master polls it: the REJ leaves the outbox and goes as the answer with F
+set.  Were it sent with F clear and an RR with F set after it, a peer in
+timer recovery would send everything from V(R) twice, once for each
+(urf-73c.21).  A busy receiver still answers RNR, and leaves the REJ where
+it is.
 
 `docs/packetd/formal/ax25_srej_recovery.tla` models this recovery, checked
 with TLC in all three reject modes over a channel that loses and copies

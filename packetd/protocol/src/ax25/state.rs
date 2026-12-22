@@ -1563,7 +1563,7 @@ impl Connected {
         out
     }
 
-    /// The enquiry response: RR, SREJ, or RNR while we are busy, as a
+    /// The enquiry response: RR, REJ, SREJ, or RNR while we are busy, as a
     /// response with F set at V(R).  It says what any owed
     /// acknowledgment would have, so none is owed.
     fn answer_poll(&mut self, ctx: &LinkContext) {
@@ -1573,6 +1573,18 @@ impl Connected {
     }
 
     fn poll_answer(&mut self, ctx: &LinkContext) -> Frame {
+        self.waiting_rej(ctx).unwrap_or_else(|| self.receive_status(ctx))
+    }
+
+    fn waiting_rej(&mut self, ctx: &LinkContext) -> Option<Frame> {
+        let vr = self.windows.rx.vr();
+        let withdrawn = !self.flow.contains(Busy::RX) && self.windows.tx.withdraw_rej(vr);
+        withdrawn.then(|| {
+            Frame::response_s(ctx.remote_id, ctx.local_id, SupervisoryKind::Rej, vr, Final::Final)
+        })
+    }
+
+    fn receive_status(&mut self, ctx: &LinkContext) -> Frame {
         let missing = self.missing_at_poll();
         let Some((&first, others)) = missing.split_first() else {
             return Frame::response_s(

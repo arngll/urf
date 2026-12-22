@@ -74,7 +74,9 @@
 \* urf-73c.17).  A poll heard while a REJ stands is then answered
 \* RR, and the sender, which takes that as reason to go back too,
 \* sends the same frames again a second time, as it does in REJ
-\* mode.
+\* mode.  Where the REJ has not gone yet it is itself the answer,
+\* with F set, as figure C4.4c has it, and the sender goes back
+\* once (urf-73c.21).
 \*
 \* A sender in timer recovery counts every enquiry until a response
 \* acknowledges everything it has sent, so one whose new frames
@@ -394,7 +396,8 @@ Hear(rx, ns) ==
       [] OTHER -> [asked EXCEPT !.busy = @ \/ Full(asked)]
 
 \* A poll is answered at once with F set, and says all that an owed
-\* acknowledgment would.  A busy receiver answers RNR at V(R).  One
+\* acknowledgment would.  A busy receiver answers RNR at V(R).  A REJ
+\* at V(R) still waiting to be sent goes as the answer.  A receiver
 \* that holds a frame past V(R), with no REJ standing, asks again with
 \* an SREJ at V(R), as 4.4.4 has it.  In the multi-frame form that SREJ
 \* lists every other missing frame, and so takes the place of every
@@ -406,8 +409,12 @@ Answer(rx) ==
         listed == PollAnswer = "all SREJ" \/ RejectMode = "SREJ multiframe"
         waiting(fr) == fr.k = "SREJ" /\ (listed \/ fr.n = rx.vr)
         others == [told EXCEPT !.out = SelectSeq(@, LAMBDA q : ~waiting(q))]
+        unsent(q) == q.k = "REJ" /\ q.n = rx.vr
+        rest == SelectSeq(rx.out, LAMBDA q : ~unsent(q))
     IN
     IF rx.busy THEN Say(told, S("RNR", rx.vr, TRUE))
+    ELSE IF rest # rx.out
+    THEN Say([told EXCEPT !.out = rest], S("REJ", rx.vr, TRUE))
     ELSE IF gap /\ PollAnswer # "RR"
     THEN Select(others, IF listed THEN Missing(rx) ELSE {rx.vr})
     ELSE Say(told, [S("RR", rx.vr, TRUE) EXCEPT !.gap = gap])

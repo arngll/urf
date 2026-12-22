@@ -353,7 +353,13 @@ impl TransmitWindow {
     }
 
     pub(crate) fn withdraw_srejs(&mut self, withdrawn: impl Fn(Seq) -> bool) {
-        self.outbox.retain(|f| !srej_nr(f).is_some_and(&withdrawn));
+        self.outbox.retain(|f| !nr_of(SupervisoryKind::Srej, f).is_some_and(&withdrawn));
+    }
+
+    pub(crate) fn withdraw_rej(&mut self, nr: Seq) -> bool {
+        let waiting = self.outbox.len();
+        self.outbox.retain(|f| nr_of(SupervisoryKind::Rej, f) != Some(nr));
+        self.outbox.len() < waiting
     }
 
     /// Drain the output queue — returns all frames for transmission.
@@ -435,9 +441,9 @@ fn is_plain_rr(frame: &Frame) -> bool {
     )
 }
 
-fn srej_nr(frame: &Frame) -> Option<Seq> {
+fn nr_of(asked: SupervisoryKind, frame: &Frame) -> Option<Seq> {
     match frame.control() {
-        urf_protocol::ax25::ControlField::S { kind: SupervisoryKind::Srej, nr, .. } => Some(nr),
+        urf_protocol::ax25::ControlField::S { kind, nr, .. } if kind == asked => Some(nr),
         _ => None,
     }
 }
