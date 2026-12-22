@@ -3,17 +3,6 @@
 This document describes how urf establishes who a caller is, and what
 that allows the caller to do.
 
-## History
-
-Authentication was once split across two subsystems that did not
-talk to each other.  A single sysop account with a plaintext password
-from the config file served Telnet, SSH, FTP and the HTTP admin
-routes; Argon2id hashes in the profile store served IMAP, POP3, SMTP,
-NNTP and webmail.  A callsign authenticated by the config had no
-profile entry, a callsign with a stored password could not log into
-SSH, and SRP-6a reached Telnet alone.  The identity database below
-replaced both (usrv-h6i.5, usrv-1dn).
-
 ## Design principles
 
 Authentication has two independent, composable axes:
@@ -35,18 +24,17 @@ Authentication has two independent, composable axes:
 Each transport consults the **credential store** for the credential
 types it supports.  The store is the single source of truth.
 
-SMTP parses the AUTH LOGIN name into a `station::Callsign` before it
-asks for the credentials to be verified.  If the callsign is invalid or
-the password is empty, the client receives `535 Authentication failed`.
-Otherwise the two are verified as `VerifyAuth { operator, password }`.
+SMTP parses the AUTH LOGIN name into a `station::Callsign` before it has
+the credentials verified.  If the callsign is invalid or the password is
+empty, the client receives `535 Authentication failed`.  Otherwise the
+two are verified as `VerifyAuth { operator, password }`.
 
 ## The identity database
 
-Credentials are not profile data, and they are not a service either.
-They are in a database of their own, `identity.db`, beside the other
-SQLite files under `station.storage`.  Every program that needs it opens
-it with the SQLite library and changes it in transactions.  It has two
-tables:
+Credentials are kept in a database of their own, `identity.db`, beside
+the other SQLite files under `station.storage`.  Every program that
+needs them opens it with the SQLite library and changes it in
+transactions.  It has two tables:
 
 ```sql
 users (call PRIMARY KEY, password_hash, srp_salt, srp_verifier, ssh_keys, flags)
@@ -60,27 +48,27 @@ has a password, and a row with a salt and verifier can answer SRP.
 A row such as `("KZ2X", "sysop")`, which the mail admin's checkbox
 writes, grants it to a callsign.
 
-Argon2id is slow on purpose.  How slow is set by its work factor: the
-memory it fills, the passes it makes over that memory, and the lanes it
-splits it into.  A new password can be set by the BBS's `PASSWORD` and
+Argon2id is slow on purpose.  Its work factor says how slow: the memory
+it fills, the passes it makes over that memory, and the lanes it splits
+the memory into.  A new password can be set by the BBS's `PASSWORD` and
 `ubbnode --add-sysop` in ubbnode, or by the mail admin's user form in
-stationd.  It is hashed at the factor that `station.password_hash`
-names, or at Argon2's own default (19456 KiB, 2 passes, 1 lane) if it
-names none.  The factor is written into the hash, so checking a password
-costs the same as hashing it did, in whichever program checks it.  Tests
+stationd.  It is hashed at the factor in `station.password_hash`, or at
+Argon2's own default (19456 KiB, 2 passes, 1 lane) if that is not
+configured.  The factor is written into the hash, so checking a password
+costs as much as hashing it did, whichever program checks it.  Tests
 hash at the least factor Argon2 allows (8 KiB, 1 pass, 1 lane), because
 on a loaded machine seconds of hashing could push a test past its
 deadline.
 
 There is no station sysop password.  A sysop is a user who proves who
-they are and holds the role, so the station has no secret to keep and no
-password appears in the configuration.  The operator adds the first
+they are and holds the role, so the station has no secret of its own and
+no password appears in the configuration.  The operator adds the first
 sysop before the first start with `ubbnode --add-sysop <callsign>`.  It
 writes the password hash, the SRP salt and verifier, and the role
 through the same code that a sysop's own `PASSWORD` uses.  All of them
 are needed: a user with a password and no verifier can log in over
 telnet, SSH and the web, but cannot become sysop at the node, because
-`PASSWORD` there proves by SRP.
+`PASSWORD` there uses SRP.
 
 The application's profile store keeps the BPQ user record and nothing
 that a login needs.
@@ -133,10 +121,11 @@ every transport uses it:
   opens the page.
 - **Node `PASSWORD`:** the caller proves the callsign they connected as
   by SRP-6a, which sends nothing that a listener on the air can use.
-  The node never asks for the password itself, because a hash cannot
-  answer a challenge by position, and a secret typed over radio is given
-  away.  If the callsign holds the role, the proof makes the session
-  sysop and pushes the sysop definitions onto the command stack.
+  The node never asks for the password itself, because anyone listening
+  would hear it.  Nor can it ask for characters of the password by
+  position, because it stores only a hash.  If the callsign holds the
+  role, the proof makes the session sysop and pushes the sysop
+  definitions onto the command stack.
 - **BBS:** a session is the sysop's if its `sysop` is set, from the role
   for a telnet or SSH login or by `PASSWORD`.  It is also the sysop's if
   `is_sysop` holds for a callsign that reaches the BBS over radio
@@ -150,17 +139,17 @@ open relay onto the operator's license, under whatever callsign the
 caller typed.  `CONNECT` therefore refuses it.
 
 There are three exceptions.  A caller who proved the callsign may
-transmit, having done what the license asks.  A station that arrived
-over the air may transmit whatever it proved, because it is transmitting
-already and gains nothing from the hop through this node.  And a
-listener may be configured to allow it: `services.telnet.transmit` and
-`services.ssh.transmit` take `anyone`, `local` or `proved`.  The default
-is `local`, which allows it on the loopback listener that an operator
-runs for their own machine.
+transmit, because that is what the license asks.  A station that arrived
+over the air may transmit whether or not it proved anything, because it
+is transmitting already and gains nothing from the hop through this
+node.  And a listener may be configured to allow it:
+`services.telnet.transmit` and `services.ssh.transmit` are `anyone`,
+`local` or `proved`.  The default is `local`, which allows it on the
+loopback listener that an operator runs for their own machine.
 
-The decision is made once, when the session is routed, and kept on it as
-`session::Proven`.  Commands read it from the session and do not work it
-out again from the protocol.
+The decision is made once, when the session is routed, and stored in the
+session as `session::Proven`.  Commands read it from there and do not
+work it out again from the protocol.
 
 `urf::auth::AuthService` is the application's view of this: the prompts
 and connect text, the `services.bbs.srp` policy, and the identity behind
