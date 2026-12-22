@@ -12,7 +12,7 @@ use urf::types::station;
 use urf::wire::ax25::Path;
 use urf::wire::link::Mode;
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::rose::Workaround;
+use urf::wire::rose::{FarEnds, Workaround};
 use urf::wire::station::NeighborOptions;
 
 use crate::{port, rose};
@@ -28,6 +28,7 @@ pub(crate) struct RoseNode {
     pub(crate) ax25: station::Id,
     pub(crate) address: Address,
     pub(crate) coverage: Vec<Address>,
+    pub(crate) far_ends: FarEnds,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -31,6 +31,7 @@ pub(crate) fn stated(
             ax25: node.ax25,
             address: node.address,
             coverage: node.coverage,
+            far_ends: node.far_ends,
         }),
         arngll: stated.arngll,
         ports,
@@ -50,6 +51,7 @@ pub(crate) fn in_force(
             ax25: node.ax25,
             address: node.address,
             coverage: node.coverage,
+            far_ends: node.far_ends,
         }),
         arngll: identity.arngll,
         ports: identity

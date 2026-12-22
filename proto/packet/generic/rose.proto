@@ -16,6 +16,13 @@ message Address {
 message Node {
   packet.v1.ax25.Address ax25 = 1;      // its L2 links (SIOCRSSL2CALL in Linux)
   repeated Address addresses = 2;       // the X.121 addresses it answers for
+  repeated FarEnd far_ends = 3;
+}
+
+message FarEnd {
+  Address prefix = 1;
+  uint32 digits = 2;
+  repeated Workaround options = 3;
 }
 
 // A static route: calls for the prefix go to the neighbor (RT1).

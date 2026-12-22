@@ -156,7 +156,10 @@ pub(crate) fn rose(doc: &KdlDocument) -> Result<Rose, Refused> {
     let address = addresses.next().ok_or_else(|| Refused::Missing("rose address".into()))??;
     let coverage = addresses.collect::<Result<Vec<_>, _>>()?;
     let routes = nodes_named(doc, "route").map(rose_route_entry).collect::<Result<Vec<_>, _>>()?;
-    Ok(Rose { node: rose::Node { ax25, address, coverage }, routes })
+    Ok(Rose {
+        node: rose::Node { ax25, address, coverage, far_ends: rose::FarEnds::new() },
+        routes,
+    })
 }
 
 fn rose_route_entry(node: &KdlNode) -> Result<rose::RouteEntry, Refused> {

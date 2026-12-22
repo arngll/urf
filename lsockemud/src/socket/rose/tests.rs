@@ -751,7 +751,12 @@ fn the_cause_the_sockets_own_clear_carries_is_the_one_siocrsscause_set() {
 }
 
 fn rose_node(call: &str) -> Identity {
-    let node = Node { ax25: id(call), address: rose("3100123456"), coverage: Vec::new() };
+    let node = Node {
+        ax25: id(call),
+        address: rose("3100123456"),
+        coverage: Vec::new(),
+        far_ends: Default::default(),
+    };
     Identity { netrom: None, rose: Some(node), arngll: None, ports: Vec::new() }
 }
 

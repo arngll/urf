@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -11,7 +11,7 @@ use super::{
     Bounded, LARGEST_PACKET, Malformed, Settings, Via, duration, octet, optional, options,
     port_name, reasons, required, required_pair, span,
 };
-use crate::types::rose::{Address, DIGITS, Digit};
+use crate::types::rose::{Address, DIGITS, Digit, Prefix};
 use crate::types::{port, station};
 
 pub type Path = Via<6>;
@@ -162,11 +162,14 @@ impl From<Name> for v1::rose::Name {
     }
 }
 
+pub type FarEnds = BTreeMap<Prefix, BTreeSet<Workaround>>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
     pub ax25: station::Id,
     pub address: Address,
     pub coverage: Vec<Address>,
+    pub far_ends: FarEnds,
 }
 
 impl TryFrom<v1::rose::Node> for Node {
@@ -174,16 +177,68 @@ impl TryFrom<v1::rose::Node> for Node {
 
     fn try_from(node: v1::rose::Node) -> Result<Self, Malformed> {
         let ax25 = required(node.ax25, "ax25")?;
-        let mut addresses = super::each(node.addresses, "addresses")?.into_iter();
-        let address = addresses.next().ok_or_else(|| Malformed::absent("addresses"))?;
-        Ok(Self { ax25, address, coverage: addresses.collect() })
+        let (address, coverage) = own_addresses(node.addresses)?;
+        let far_ends: Vec<FarEnd> = super::each(node.far_ends, "far_ends")?;
+        let far_ends = far_ends.into_iter().map(<(Prefix, BTreeSet<Workaround>)>::from).collect();
+        Ok(Self { ax25, address, coverage, far_ends })
     }
+}
+
+fn own_addresses(given: Vec<v1::rose::Address>) -> Result<(Address, Vec<Address>), Malformed> {
+    let mut addresses = super::each(given, "addresses")?.into_iter();
+    let address = addresses.next().ok_or_else(|| Malformed::absent("addresses"))?;
+    Ok((address, addresses.collect()))
 }
 
 impl From<Node> for v1::rose::Node {
     fn from(node: Node) -> Self {
         let addresses = std::iter::once(node.address).chain(node.coverage);
-        Self { ax25: Some(node.ax25.into()), addresses: super::wires(addresses) }
+        Self {
+            ax25: Some(node.ax25.into()),
+            addresses: super::wires(addresses),
+            far_ends: super::wires(node.far_ends.into_iter().map(FarEnd::from)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FarEnd {
+    pub prefix: Prefix,
+    pub options: BTreeSet<Workaround>,
+}
+
+impl From<(Prefix, BTreeSet<Workaround>)> for FarEnd {
+    fn from((prefix, options): (Prefix, BTreeSet<Workaround>)) -> Self {
+        Self { prefix, options }
+    }
+}
+
+impl From<FarEnd> for (Prefix, BTreeSet<Workaround>) {
+    fn from(far_end: FarEnd) -> Self {
+        (far_end.prefix, far_end.options)
+    }
+}
+
+impl TryFrom<v1::rose::FarEnd> for FarEnd {
+    type Error = Malformed;
+
+    fn try_from(far_end: v1::rose::FarEnd) -> Result<Self, Malformed> {
+        let address: Address = required(far_end.prefix, "prefix")?;
+        let digits: Bounded<0, 10> = Bounded::parse("digits", far_end.digits)?;
+        Ok(Self {
+            prefix: address.prefix(digits.get()),
+            options: options("options", &far_end.options, Workaround::known)?,
+        })
+    }
+}
+
+impl From<FarEnd> for v1::rose::FarEnd {
+    fn from(FarEnd { prefix, options }: FarEnd) -> Self {
+        Self {
+            prefix: Some(prefix.address().into()),
+            digits: prefix.digits(),
+            options: options.into_iter().map(i32::from).collect(),
+        }
     }
 }
 

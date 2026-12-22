@@ -72,6 +72,7 @@ fn serving() -> Station {
         ax25: id("KZ2X"),
         address: Address::parse_str("3100123456").unwrap(),
         coverage: Vec::new(),
+        far_ends: Default::default(),
     };
     daemon.recorder.identity_as(Identity {
         netrom: None,

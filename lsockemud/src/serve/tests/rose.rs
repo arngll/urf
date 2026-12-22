@@ -806,6 +806,7 @@ async fn siocrsgl2call_gives_the_callsign_of_the_stations_rose_node_from_packetd
         ax25: id("KZ2X"),
         address: Address::parse_str("3100123456").unwrap(),
         coverage: Vec::new(),
+        far_ends: Default::default(),
     };
     let identity = Identity { netrom: None, rose: Some(node), arngll: None, ports: Vec::new() };
     recorder.identity_as(identity.clone());
@@ -823,6 +824,7 @@ async fn siocrssl2call_succeeds_for_the_callsign_of_the_stations_rose_node_and_i
         ax25: id("KZ2X"),
         address: Address::parse_str("3100123456").unwrap(),
         coverage: Vec::new(),
+        far_ends: Default::default(),
     };
     recorder.identity_as(Identity {
         netrom: None,
