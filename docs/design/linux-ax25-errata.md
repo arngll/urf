@@ -35,28 +35,26 @@ which of those behaviors are defects unless someone identifies them, and
 doing so is the second purpose of this list.
 
 The kernel entries were found by reading the kernel source alongside the
-standards.  All of them except R5 were then confirmed on a running
-kernel by the tests in `packetd/tests/linux/errata.rs`, which run the
-out-of-tree modules, at the commit named under Sources, in a virtual
-machine whose AX.25 port is linked to packetd over AXUDP.  The kernel
-did what R1 to R4, R6 to R15 and A1 say, and each of those entries names
-the test that showed it.  R5 concerns only the mainline source and was
-not run.  What R9, R10 and R12 say about mainline also comes from the
-source alone, because the tests ran only the out-of-tree modules.
+standards.  All of them were then confirmed on a running kernel by the
+tests in `packetd/tests/linux/errata.rs`, which run the out-of-tree
+modules, at the commit named under Sources, in a virtual machine whose
+AX.25 port is linked to packetd over AXUDP.  The kernel did what each R
+entry and A1 says, and each of those entries names the test that showed
+it.
 
-The libax25 entries were confirmed by urf's tests, which run the
-unmodified library against files that lsockemud writes in the kernel's
-format, and assert what the library returns.  Of the ax25-tools entries,
-T1 and T2 were confirmed in a trace of the system calls that the built
-programs make.  T3 was measured on a running kernel, in a virtual
-machine with the same out-of-tree modules loaded, using both a test
-program and the three `_call` programs themselves (`ax25_call`,
-`netrom_call` and `rose_call`).
-
-The libax25 and ax25-tools entries describe the commits named under
-Sources.  Their maintainers have since corrected L1 and, in the three
-`_call` programs, T3.  Each of those entries has a paragraph, "Since",
-that gives the state of the newest source.
+The libax25 and ax25-tools entries were found by reading the source at
+the commits named under Sources, which were the newest in each
+repository on 22 December 2026.  The libax25 entries were also confirmed
+by urf's tests, which run the unmodified library against files that
+lsockemud writes in the kernel's format, and assert what the library
+returns.  T1 and T2 were also confirmed in a trace of the system calls
+that the built programs make.  Those tests and traces ran builds of
+libax25 at commit `2355f52` and of ax25-tools at the tag
+`ax25-tools-0.0.10-rc5`; the code that each entry names does the same
+thing there as at the commits under Sources.  For T3, a test program
+that makes the same calls as `rsdwnlnk` and `rsuplnk` was run on a
+kernel with the same out-of-tree modules loaded.  The two programs
+themselves were not run until their alarms went off.
 
 ## What urf does about them
 
@@ -194,25 +192,19 @@ packetd or urf paragraph of each entry describes the current behavior.
 ## Sources
 
 - **Linux**: the out-of-tree modules in `linux-netdev/mod-orphan` at
-  commit `c9a9f48` (5 December 2026), which some entries call the
-  maintained tree.  File names and line numbers are from that commit
-  unless an entry says "mainline", which means the kernel tree at
-  `dd8d4bc28ad7^`, the last commit before "net: remove ax25 and amateur
-  radio (hamradio) subsystem".
+  commit `c9a9f48` (5 December 2026).  File names and line numbers are
+  from that commit, and "Linux" and "the kernel" in an entry mean those
+  modules.  No other kernel tree was examined.
 - **X.25**: ITU-T Recommendation X.25 (10/96).  Clause numbers are from
   that edition.  ROSE was designed against the 1984 edition, which this
   document was not checked against.
 - **AX.25**: version 2.2, September 2017 revision
   (`docs/packetd/AX.25.2.2-Sep_2017-1-10Sep2017.pdf`), and version 2.0,
   October 1984 (`docs/packetd/AX25V20.pdf`), where an entry names it.
-- **libax25**: `unix-ax25-stack/libax25` at commit `2355f52`
-  (22 September 2025, 93 commits after the tag `libax25-0.0.11`).  Each
-  entry was compared with that repository at commit `a98e2af`
-  (5 November 2026) and says what has changed since.
-- **ax25-tools**: `unix-ax25-stack/ax25-tools` at the tag
-  `ax25-tools-0.0.10-rc5`, and that repository's history.  Each entry
-  was compared with the repository at commit `5b4b17b`
-  (3 November 2026) and says what has changed since.
+- **libax25**: `unix-ax25-stack/libax25` at commit `a98e2af`
+  (5 November 2026).
+- **ax25-tools**: `unix-ax25-stack/ax25-tools` at commit `5b4b17b`
+  (3 November 2026), and that repository's history.
 - **The C library**: glibc, for what `signal` installs (T3).
 - **ROSE**: there is no ROSE standard.  Its author described it in 1989
   as "based on the CCITT X.25 Network Layer, and the ARRL AX.25 Link
@@ -235,7 +227,6 @@ it is reproduced here.
 | R2 | AX.25 segments without negotiating, and for ROSE into pieces longer than N1 | AX.25 6.6, C6 | packetd segments and reassembles only where an XID exchange agreed to it, or on links to a neighbor with `segment-unnegotiated` |
 | R3 | ROSE sends each write as one DATA packet of any length and never sets the M bit | X.25 4.3.2, 4.3.4 | packetd resets a call, whether its own or one it switches, for a DATA packet longer than the paclen, unless `long-data-packets` is set for the neighbor it came from or for the address of the station that sent it; it sends each message as one packet if `message-per-packet` is set for the call's neighbor or far end |
 | R4 | ROSE ignores the M bit on packets it receives | X.25 4.3.4, 4.3.5 | As R3 |
-| R5 | Mainline only: ROSE drops an out-of-sequence DATA packet without resetting | X.25 4.4.1.3 | Nothing needed |
 | R6 | ROSE neither confirms nor sends INTERRUPT packets | X.25 4.3.7 | packetd confirms and delivers those it receives, sends a client's one at a time, and forwards those on switched calls; it sends none if `nointerrupts` is set for the call's neighbor or far end |
 | R7 | IP over the `rose0` device cannot work | its own purpose | ipgated carries IP over ROSE by RFC 1356 |
 | R8 | `SIOCRSGFACILITIES` is defined and not implemented | its own header | lsockemud does not implement it either |
@@ -247,12 +238,11 @@ it is reproduced here.
 | R14 | Two refusals of a call do not give the reason: one for a call without its address facilities, and one for a call whose possible neighbors all have their links down | X.25 annex E; W2VY 1989 | packetd clears the first with cause 0x03 and diagnostic 76, and the second with cause 0x09 and diagnostic 0 |
 | R15 | A CALL REQUEST with six digipeaters counts six in its facilities and holds five | the facility's own length octet | packetd refuses the block, and clears the call with cause 0x03 and diagnostic 76 |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, except that it drops the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
-| L1 | libax25 reads the timers in `/proc/net/ax25` and `/proc/net/nr` as hexadecimal (corrected upstream in September 2026) | the kernel's format | lsockemud writes the files as the kernel did |
-| L2 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | As L1 |
+| L2 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | lsockemud writes the file as the kernel did |
 | L3 | libax25's `rs_config_get_paclen` returns 128 for any name | its own header | Nothing: the function uses nothing that lsockemud provides |
 | T1 | `ax25d` no longer listens as a digipeater for a callsign marked with an asterisk | ax25d.conf(5) | lsockemud gives a listener with `AX25_IAMDIGI` the calls sent through it, but `ax25d` never sets the option |
 | T2 | `rsdwnlnk` and `rsuplnk` are built without their `AX25_IAMDIGI` and `AX25_PIDINCL` calls | their own source | As T1 |
-| T3 | When `connect` times out in `ax25_call`, `netrom_call`, `rose_call`, `rsdwnlnk` or `rsuplnk`, it fails with a different error from the one the program tests for (the three `_call` programs were changed upstream in October 2026) | their own source | librax25 returns what the kernel returned, so the programs print what they print on Linux |
+| T3 | When `connect` times out in `rsdwnlnk` or `rsuplnk`, it fails with a different error from the one the program tests for | their own source | librax25 returns what the kernel returned, so the programs print what they print on Linux |
 
 Four more behaviors are listed after the entries.  They are not defects,
 but urf has to allow for them.
@@ -565,45 +555,6 @@ saw this, with packetd as the station that follows X.25.  In
 the option is set only on a prefix of the program's address, and the
 program reads the whole message.
 
-## R5. An out-of-sequence DATA packet is dropped without a reset (mainline)
-
-**Where.**  Mainline `net/rose/rose_in.c:163`, the test of P(S) against
-the expected value in `rose_state3_machine`.  In the maintained tree the
-same test is at line 178, and the branch that follows it contains the
-fix.
-
-**The standard.**  "A received data packet containing a P(S) that is
-out of sequence [i.e. there is a duplicate or a gap in the P(S)
-numbering], outside the window, or not equal to 0 for the first data
-packet after entering the flow control ready state (d1) is considered
-by the DCE as a local procedure error.  The DCE will reset the virtual
-call or permanent virtual circuit" (4.4.1.3).
-
-**Linux.**  In the mainline tree, `rose_state3_machine` accepts a DATA
-packet only when its P(S) is the one expected.  It discards any other
-packet and goes on to acknowledge with its unchanged P(R), without
-resetting the call.  Because ROSE never retransmits a DATA packet on its
-own, the sender's window stays full and the call hangs.
-
-The maintained tree fixes this: it acknowledges what arrived in sequence
-and then sends a RESET REQUEST.
-
-**On the air.**  AX.25 delivers in order and without loss, so a gap can
-only come from a switch that dropped a packet or from a link that was
-reset underneath the call.  When it does happen, a mainline node leaves
-the call hung.  Linux's no-activity timeout is off by default, so
-nothing in ROSE ends the call unless the operator has set the
-`no_activity_timeout` sysctl or the program has set `ROSE_IDLE`.
-Otherwise the call stays up until a program or a person clears it, or
-the AX.25 link under it fails.
-
-**packetd.**  Nothing is needed.  packetd resets on an invalid P(S) and
-answers a reset from the far end.
-
-**To reproduce.**  Against a mainline node, send DATA packets with P(S)
-0 and then 2 on an established call.  The node answers RR with P(R) 1
-and sends no RESET REQUEST.
-
 ## R6. INTERRUPT packets are neither confirmed nor sent
 
 **Where.**  `net/rose/rose_in.c`, the default case of
@@ -738,8 +689,7 @@ with `getsockname`.
 
 ## R9. A clear for a channel with no call is not answered
 
-**Where.**  `net/rose/rose_route.c:1011`, `rose_unknown_lci`.  In
-mainline, `net/rose/rose_route.c:1019`.
+**Where.**  `net/rose/rose_route.c:1011`, `rose_unknown_lci`.
 
 **The standard.**  Table C.3 of X.25 says what a node does with each
 packet in each state of a channel.  On a channel that is ready (state
@@ -751,26 +701,18 @@ is 20, "packet type invalid for state p1".
 **Linux.**  `rose_unknown_lci` handles a packet that arrives on a
 channel that no socket and no switched call is using.  It drops a CLEAR
 REQUEST or a CLEAR CONFIRMATION, and answers every other type with a
-CLEAR REQUEST (local procedure error, diagnostic 36).  Mainline, in its
-default configuration, drops every packet on such a channel, whatever
-its type, and answers none.  With the `routing_control` sysctl set to 0,
-mainline does the opposite: it answers every packet on such a channel,
-including a CLEAR REQUEST or a CLEAR CONFIRMATION, with a CLEAR REQUEST
-whose cause is "not obtainable".
+CLEAR REQUEST (local procedure error, diagnostic 36).
 
-The maintained tree ignores a CLEAR REQUEST deliberately.  It did
-confirm such a request from 20 November 2026 (commit `7d6fb7e`) until 2
-December (commit `841cdb9`).  It stopped because a Linux neighbor
-without commit `7d6fb7e` and with `routing_control` at 0 answered each
-confirmation with another CLEAR REQUEST, and the two nodes exchanged
-clears and confirmations endlessly, as fast as the link carried them.
-The comment above `rose_unknown_lci` says that X.25 would confirm, and
-why the code does not.
+Linux ignores the CLEAR REQUEST deliberately.  The comment above
+`rose_unknown_lci` says that X.25 would confirm it, and that the code
+does not because a Linux neighbor without this code, and with
+`routing_control` off, answers a CLEAR CONFIRMATION on a channel it does
+not know with a CLEAR REQUEST, and the two nodes would then exchange
+clears and confirmations endlessly.
 
 **On the air.**  This affects a node that clears a call that Linux no
-longer has, for example the half of a switched call that mainline
-removed without sending anything (R10), or a call that Linux stopped
-clearing when its own timer ran out.  The node gets no CLEAR
+longer has, for example a call that Linux stopped clearing when its own
+timer ran out.  The node gets no CLEAR
 CONFIRMATION, so it holds the channel in the clearing state until its
 timer runs out, 180 seconds with the usual T3.  Until then the channel
 cannot take a new call.
@@ -783,15 +725,12 @@ whose cause is local procedure error and whose diagnostic is 20, and
 holds the channel until that clear is confirmed.  R12 says what it does
 with a packet of a type it does not know.
 
-Against a neighbor that runs the maintained tree, or mainline in its
-default configuration, the only cost is that the clear packetd sends for
-a stray confirmation is itself never confirmed.  A neighbor that runs
-mainline, or the out-of-tree modules from before commit `7d6fb7e`, with
-`routing_control` at 0 would answer packetd's confirmation of a stray
-CLEAR REQUEST with another CLEAR REQUEST, and the endless exchange that
-made the maintained tree stop confirming would then run between that
-neighbor and packetd.  This was not tried, and it remains an open issue
-in packetd.
+Against a Linux neighbor the only cost is that the clear packetd sends
+for a stray confirmation is itself never confirmed.  A neighbor of the
+kind the kernel's comment describes would answer packetd's confirmation
+of a stray CLEAR REQUEST with another CLEAR REQUEST, and the endless
+exchange that Linux avoids would then run between that neighbor and
+packetd.  This was not tried, and it remains an open issue in packetd.
 
 **To reproduce.**  Send a CLEAR REQUEST to a Linux node on a channel
 that has no call.  Nothing comes back.  The test
@@ -817,21 +756,12 @@ a socket, `rose_route_frame` closes the socket's call without sending
 anything and then treats the request as a new call.  The program's call
 ends with "network congestion" recorded as its cause.  When the channel
 carries a switched call, Linux clears the other half of that call with
-the same cause and gives the channel to the new call.  Mainline removes
-the switched call's route without clearing the other half, so the
-station at the far end of it is not told.
+the same cause and gives the channel to the new call.
 
 **On the air.**  This lets a neighbor that has lost track of its
 channels place a call anyway, at the cost of a call that was working.  A
 CALL REQUEST that reaches the wrong channel through a fault ends someone
-else's call, and in mainline leaves the other half of that call open.
-The station at the far end is not told, and what it sends on that
-channel afterward is dropped without an answer.  No timer ends the call,
-because X.25 has none for the data transfer state and Linux's
-no-activity timeout is off by default.  The call stays up until the link
-fails, the channel is used for another call, or the program there closes
-it.  If the program closes it, its CLEAR REQUEST goes unanswered, and
-the call is freed when T3 expires 180 seconds later.
+else's call.
 
 **packetd.**  packetd follows table C.3 for every neighbor.  It discards
 a CALL REQUEST that arrives on a channel that has a call, and clears
@@ -930,9 +860,9 @@ DIAGNOSTIC packet.  It accepts one on channel 0 and logs it.
 on a channel whose call ends at a Linux program or on channel 0, gets no
 answer of any kind, and can find out only from its own timers.  On a
 channel with no call Linux answers with a CLEAR REQUEST (local procedure
-error, diagnostic 36), as it does for any packet there but a clear (R9),
-while mainline by default answers nothing.  On a call that Linux
-switches, the packet is forwarded to the next node whatever its type.
+error, diagnostic 36), as it does for any packet there but a clear (R9).
+On a call that Linux switches, the packet is forwarded to the next node
+whatever its type.
 
 **packetd.**  packetd answers as the tables say.  A packet of a type it
 does not know resets one of packetd's own calls that is in data
@@ -966,8 +896,7 @@ saw this for type 0x03, with the same line in the kernel log as for R6.
 **Where.**  `net/rose/rose_in.c:131`, in the RESET REQUEST case of
 `rose_state3_machine`, and `net/rose/rose_in.c:292`, in the reset cases
 of `rose_state4_machine`.  Both call `rose_requeue_frames`
-(`net/rose/rose_subr.c:60`).  In mainline the two calls are at lines 117
-and 230.
+(`net/rose/rose_subr.c:60`).
 
 **The standard.**  "The reset procedure is used to reinitialize the
 virtual call or permanent virtual circuit and in so doing removes in
@@ -1161,52 +1090,11 @@ configuration, with the `drop-first-datagram-octet` option.  A datagram
 socket without `AX25_PIDINCL` then reads each frame from that station
 without its first octet.
 
-## L1. libax25 reads the kernel's timers as hexadecimal
-
-**Where.**  libax25 `procutils.c`, `read_proc_ax25` and `read_proc_nr`.
-The kernel's side is `ax25_info_show` (mainline
-`net/ax25/af_ax25.c:1950`) and `nr_info_show` (mainline
-`net/netrom/af_netrom.c:1283`).
-
-**What the kernel writes.**  Each line of `/proc/net/ax25` gives, for
-T1, T2, T3 and the idle timer, the time left and the configured value,
-then the retry count and its limit, the round trip time, the window, the
-packet length, the two queue lengths and the socket's inode number.  All
-of them are written in decimal, with T1, T2, T3 and the round trip time
-in seconds and the idle timer in minutes.  `/proc/net/nr` writes T1, T2,
-T4 and the idle timer the same way, as pairs separated by a slash.
-
-**libax25.**  `read_proc_ax25` converts the eight timer fields, the
-round trip time and the inode number with a base of 16, and
-`read_proc_nr` does the same with its eight timer fields and the inode
-number.  The counts, the window and the queue lengths are read in
-decimal.
-
-**Effect.**  A value below 10 is read correctly.  Any other is read as
-the hexadecimal number with the same digits: a T1 of 10 seconds is
-returned as 16, a T1 of 120 as 288, and a T3 of 300 as 768.  A program
-that shows or compares these fields of `struct proc_ax25` or `struct
-proc_nr` is therefore wrong for every timer of ten seconds or more,
-which includes the kernel's default T1 and T3.  The inode number cannot
-be matched against the one that `fstat` gives for the socket.
-
-**To reproduce.**  With an AX.25 connection up whose T3 is the default
-300 seconds, call `read_proc_ax25` and print the entry's `t3`.  It
-prints 768.
-
-**Since.**  `unix-ax25-stack/libax25` fixed this in commit `c2761fa` (24
-September 2026), which reads those fields in decimal.  The entry applies
-to every libax25 before that commit, which includes every release.
-
-**urf.**  lsockemud writes both files as the kernel did.  A test runs
-the unmodified library, from before the fix, on those files and asserts
-the values above (`lsockemud/tests/libax25.rs`).
-
 ## L2. `read_proc_ax25_route` reads columns the file does not have
 
 **Where.**  libax25 `procutils.c`, `read_proc_ax25_route`.  The kernel's
-side is `ax25_rt_seq_show` in mainline `net/ax25/ax25_route.c`, whose
-heading is at line 294.
+side is `ax25_rt_seq_show` in `net/ax25/ax25_route.c`, whose heading is
+at line 294.
 
 **What the kernel writes.**  The file has a heading, then a line for
 each route with its callsign, its device, its mode (`vc`, `dg` or `*`)
@@ -1227,8 +1115,6 @@ libax25, and the order of the list is meaningless.
 **To reproduce.**  Add a route with `axparms --route add` through a
 digipeater whose callsign begins with a digit, such as 9A1AAA, call
 `read_proc_ax25_route` and print `t`.  It prints 9.
-
-**Since.**  Unchanged at `a98e2af`.
 
 **urf.**  lsockemud writes the file as the kernel did, and a test
 asserts what the library returns.
@@ -1251,8 +1137,6 @@ name.
 
 **To reproduce.**  Call `rs_config_get_paclen("nosuchport")` without
 loading any ports.  It returns 128.
-
-**Since.**  Unchanged at `a98e2af`.
 
 **urf.**  There is nothing to do, because the function uses nothing that
 lsockemud provides.
@@ -1300,8 +1184,6 @@ and check that no `setsockopt` at level `SOL_AX25` (257) follows the
 socket's creation.  Then connect from another station to any callsign
 `via KZ2X-9`: the program is not started.
 
-**Since.**  Unchanged at `5b4b17b`.
-
 **urf.**  lsockemud implements the option as the kernel did, and a
 listener that sets it receives the calls sent through its callsign.
 `ax25d` never sets it, so it behaves under lsockemud as it does on a
@@ -1340,23 +1222,22 @@ the call times out.
 incoming ROSE call with a monitor on the channel: the SABM it sends
 has no digipeater marked.
 
-**Since.**  Unchanged at `5b4b17b`.
-
 **urf.**  lsockemud treats the address it is given as the kernel did,
 both with `AX25_IAMDIGI` and without it.  A test asserts the frame the
 unmodified `rsdwnlnk` sends (`lsockemud/tests/user_access.rs`).
 
 ## T3. A `connect` timed out with `alarm` reports the wrong error
 
-**Where.**  ax25-tools `user_call/ax25_call.c`, `netrom_call.c` and
-`rose_call.c`, and `rose/rsdwnlnk.c` and `rose/rsuplnk.c`.  The
-kernel's side is the start of `ax25_connect`, `nr_connect` and
-`rose_connect`.
+**Where.**  ax25-tools `rose/rsdwnlnk.c` and `rose/rsuplnk.c`.  The
+kernel's side is the start of `ax25_connect` and `rose_connect`.
 
-**The source.**  Each program sets an alarm of 30, 60 or 300 seconds,
-installs an empty handler for `SIGALRM` with `signal`, and calls a
-blocking `connect`.  It tests the result for `EINTR` and prints
-"Connection timed out" for it.
+**The source.**  `rsdwnlnk` sets an alarm of 60 seconds and `rsuplnk`
+one of 300.  Each installs an empty handler for `SIGALRM` with `signal`
+and calls a blocking `connect`, `rsdwnlnk` on an AX.25 socket and
+`rsuplnk` on a ROSE socket.  Each tests the result for `EINTR`.  For it
+`rsdwnlnk` writes "Connection timed out" to the caller, and `rsuplnk`,
+when it was started as verbose, writes "Disconnected - 3900 - Ship
+Absent".
 
 **The C library and the kernel.**  glibc's `signal` installs a handler
 that restarts system calls.  When the alarm goes off, the kernel's
@@ -1369,27 +1250,21 @@ modules, and `EINTR` from all three when it installed its handler with
 `sigaction` and no `SA_RESTART`.
 
 **Effect.**  The program still gives up when the alarm goes off, but it
-never sees `EINTR`, so it reports "cannot connect" with the text of
-`EINPROGRESS` or `EALREADY` instead of the intended "Connection timed
-out".  Installing the handler with `sigaction` and no `SA_RESTART` gives
-the behavior the source expects.
+never sees `EINTR`, so it takes the default case of its `switch`.
+`rsdwnlnk` reports "cannot connect to AX.25 callsign" with the text of
+`EINPROGRESS` instead of the intended "Connection timed out", and
+`rsuplnk` reports the number and text of `EALREADY` instead of "Ship
+Absent".  Installing the handler with `sigaction` and no `SA_RESTART`
+gives the behavior the source expects.  The three `_call` programs in
+`user_call` do not depend on what `connect` returns: their handler ends
+the attempt itself.
 
-**To reproduce.**  Run `ax25_call` toward a callsign that no station
-answers, with T1 and N2 set so that the link takes longer than 30
-seconds to fail.  After 30 seconds it prints "ERROR: cannot connect to
-AX.25 callsign, Operation now in progress" and exits with status 1.
-`netrom_call` and `rose_call` toward a node that does not answer print
-"cannot connect to NET/ROM node, Operation already in progress" and
-"cannot connect to Rose address, Operation already in progress".  These
-are what the three programs printed on the kernel named above.
-
-**Since.**  `unix-ax25-stack/ax25-tools` changed the three `_call`
-programs on 13 October 2026 (commits `bd90707`, `bdf9133` and
-`f604e9a`).  They now set no alarm unless the new option `-T` gives a
-number of seconds, and the handler itself prints "Connection timed out"
-and exits, so the message no longer depends on what `connect` returns.
-`rsdwnlnk` and `rsuplnk` are unchanged at `5b4b17b`, and the entry still
-describes them.
+**To reproduce.**  Have `ax25d` start `rsdwnlnk` for a ROSE call to a
+user whose station does not answer, on an AX.25 port whose T1 and N2
+make the link take longer than 60 seconds to fail.  Going by the source
+and by the test program, after 60 seconds the caller is sent "ERROR:
+cannot connect to AX.25 callsign, Operation now in progress".  This was
+not run with `rsdwnlnk` itself.
 
 **urf.**  librax25 returns what the kernel returned.  While it waits for
 lsockemud's answer to a blocking `connect`, it keeps every signal
@@ -1400,9 +1275,7 @@ without `SA_RESTART`, `connect` returns `EINTR`.  If it was installed
 with it, `connect` returns what a second `connect` on the socket would
 get, which lsockemud supplies: `EINPROGRESS` on an AX.25 socket,
 `EALREADY` on a NET/ROM or a ROSE socket.  The call continues to be
-placed, as it did in the kernel.  urf's live tests run the three `_call`
-programs through librax25 toward a station that never answers, and
-assert the text quoted above, the exit status and the 30 seconds.
+placed, as it did in the kernel.
 
 There is one difference while the call is still being placed.  A `write`
 or `send` on the socket blocks, or fails with `EAGAIN` when the socket
