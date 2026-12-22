@@ -1354,7 +1354,9 @@ configuration gives it, its uid as a signed number, so that a uid of
 `nr_nodes` has a line for each node `RouteStat` names, with the first
 of its aliases, or `*` when it has none, and at most three of its
 routes, the kernel's limit, best first by quality; the route marked in
-use is always the first.  A locked route's obsolescence is 0, as the
+use is always the first.  packetd can hold two routes to a node through
+one neighbor, one learned by INP3 and one from a NODES broadcast, where
+the kernel held one, so of the two only the better is listed.  A locked route's obsolescence is 0, as the
 kernel wrote it, and so is that of a route packetd learned by INP3,
 which counts none.  `nr_neigh` has a line for each neighbor to which
 `NeighborStat` gives a NET/ROM quality: its AX.25 interface, the one

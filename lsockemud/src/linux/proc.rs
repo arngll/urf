@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use strum::{EnumIter, IntoEnumIterator, IntoStaticStr};
@@ -477,6 +477,8 @@ fn nodes(destinations: &[Destination]) -> Vec<Node<'_>> {
     }
     for node in &mut nodes {
         node.routes.sort_by_key(|route| Reverse(route.quality));
+        let mut named = HashSet::new();
+        node.routes.retain(|route| named.insert((&route.port, route.neighbor)));
         node.routes.truncate(ROUTES);
     }
     nodes
