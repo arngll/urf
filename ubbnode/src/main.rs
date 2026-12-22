@@ -23,8 +23,8 @@ fn add_sysop(
 fn ask_password(prompt: &str) -> anyhow::Result<String> {
     use std::io::{BufRead, IsTerminal};
     let stdin = std::io::stdin();
-    // Not a terminal: the password is piped in, so there is no echo to turn
-    // off and no need for a prompt.
+    // When the password is piped in, there is no echo to turn off and no
+    // need for a prompt.
     if !stdin.is_terminal() {
         let mut line = String::new();
         stdin.lock().read_line(&mut line)?;

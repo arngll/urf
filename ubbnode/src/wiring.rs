@@ -12,8 +12,6 @@ use session::mode::{
     unavailable,
 };
 
-// ── Application sub-structs ──────────────────────────────────────
-//
 // Design: [maker-decomposition](/docs/ubbnode/design/maker-decomposition.md)
 
 /// Build the application mode registry.

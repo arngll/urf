@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: ISC
 
-//! ubbnode is the node and BBS program.  stationd starts one process for
-//! each session.
+//! ubbnode is the node and BBS program.  stationd starts one process of it
+//! for each session, with the session on standard input and output, the
+//! station socket on descriptor 3, and the caller in the environment
+//! (section 4.2 of
+//! [session-manager](/docs/stationd/design/session-manager.md)).
 //!
-//! stationd starts it with the session on standard input and output,
-//! its station socket on descriptor 3 and the caller in the
-//! environment ([session-manager](/docs/stationd/design/session-manager.md)
-//! 4.2).  It runs that one session in the mode stationd names: node,
-//! BBS, chat, CONVERS, ABTP or gateway.  It opens the stores itself and
-//! reads the monitor and routing tables from packetd.  It uses the
-//! station socket to place calls, to take part in the conferences, and
-//! to reach forwarding and the session table.  It exits when the session
-//! ends.  It is built on [`urf`].  Layering:
-//! [the crate layering](/docs/design/layering.md).  Its modules:
+//! The process runs that one session in the mode that stationd names (node,
+//! BBS, chat, CONVERS, ABTP or gateway), and exits when the session ends.
+//! It opens the stores itself, and reads the monitor and routing tables
+//! from packetd.  It uses the station socket to place calls, to take part
+//! in the conferences, and to reach forwarding and the session table.
 //!
-//! - [`definitions`] — the command definitions and their reader, which
-//!   the command language and chat mode share.
+//! ubbnode is built on [`urf`].  The
+//! [layering document](/docs/design/layering.md) says how the crates depend
+//! on each other.  The modules here are:
+//!
+//! - [`definitions`] — the command definitions and their reader, which the
+//!   command language, chat mode and CONVERS mode share.
 //! - [`command`], [`commands`], [`session`] — the command language,
 //!   the node shell's command implementations, and the session and
 //!   its modes.
