@@ -423,6 +423,7 @@ pub enum Setting {
     T3(Duration),
     Idle(Option<Duration>),
     Paclen(Bounded<1, LARGEST_PACKET>),
+    HoldBack(Duration),
 }
 
 impl super::Setting for Setting {
@@ -436,6 +437,7 @@ impl super::Setting for Setting {
             Self::T3(_) => N::T3,
             Self::Idle(_) => N::Idle,
             Self::Paclen(_) => N::Paclen,
+            Self::HoldBack(_) => N::HoldBack,
         }
     }
 }
@@ -452,6 +454,7 @@ impl TryFrom<v1::rose::Option> for Setting {
             V::T3(t) => Self::T3(timer("t3", t)?),
             V::Idle(t) => Self::Idle(off_when_zero("idle", t)?),
             V::Paclen(n) => Self::Paclen(Bounded::parse("paclen", n)?),
+            V::HoldBack(t) => Self::HoldBack(timer("hold_back", t)?),
         })
     }
 }
@@ -465,6 +468,7 @@ impl From<Setting> for v1::rose::Option {
             Setting::T3(t) => V::T3(span(t)),
             Setting::Idle(t) => V::Idle(span(t.unwrap_or_default())),
             Setting::Paclen(n) => V::Paclen(n.get()),
+            Setting::HoldBack(t) => V::HoldBack(span(t)),
         };
         Self { value: Some(value) }
     }

@@ -5778,8 +5778,8 @@ backed off, it goes no higher than ten minutes or the T1 asked for,
 whichever is longer.  Paclen is never more than the node's own, which is
 what one frame carries.
 
-On a ROSE call, T1, T2, T3, the idle timeout and paclen replace the
-node's own, paclen as long as the largest packet but no longer than one
+On a ROSE call, T1, T2, T3, the hold-back, the idle timeout and paclen
+replace the node's own, paclen as long as the largest packet but no longer than one
 DATA packet the link to the neighbor carries.  An `Answer` gives them as the
 call is accepted, so T1, which times a CALL REQUEST, has nothing left to
 do there.  A ROSE call names digipeaters for each side: those through
@@ -5790,7 +5790,8 @@ here rings here whatever they are.
 
 **Options on a live circuit.**  These can change while a circuit runs: on
 AX.25, paclen, the window, N2, T1, T2, T3, the idle timeout and the PID;
-on NET/ROM, every option; on ROSE, T2, T3, the idle timeout and paclen.
+on NET/ROM, every option; on ROSE, T2, T3, the hold-back, the idle
+timeout and paclen.
 The rest are settled as the circuit is set up.  AX.25's version,
 compression and N1 are what SABME and XID agreed: N1 is the longest I
 field the peer said it takes, or less where the client asked for less,

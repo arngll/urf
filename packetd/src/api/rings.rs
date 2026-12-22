@@ -506,6 +506,7 @@ impl Rings for Rose {
         rose::OptionName::T3,
         rose::OptionName::Idle,
         rose::OptionName::Paclen,
+        rose::OptionName::HoldBack,
     ];
 
     fn caller(

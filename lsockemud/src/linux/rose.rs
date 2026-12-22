@@ -80,7 +80,6 @@ pub(crate) enum SockoptName {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Sockopt {
     Circuit(CircuitOption),
-    Holdback(Seconds),
     Defer(Defer),
     Qbitincl(Qbitincl),
 }
@@ -91,6 +90,7 @@ pub(crate) enum CircuitOption {
     T2(Seconds),
     T3(Seconds),
     Idle(Minutes),
+    Holdback(Seconds),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -261,7 +261,9 @@ impl Sockopt {
             SockoptName::T3 => Seconds::new(int).map(|t3| Self::Circuit(CircuitOption::T3(t3))),
             SockoptName::Idle => Some(Self::Circuit(CircuitOption::Idle(Minutes(int)))),
             SockoptName::Qbitincl => Some(Self::Qbitincl(Qbitincl::of(int))),
-            SockoptName::Holdback => Seconds::new(int).map(Self::Holdback),
+            SockoptName::Holdback => {
+                Seconds::new(int).map(|hold| Self::Circuit(CircuitOption::Holdback(hold)))
+            }
         };
         option.ok_or(Errno::INVAL)
     }
@@ -275,9 +277,9 @@ impl Sockopt {
             Self::Circuit(
                 CircuitOption::T1(seconds)
                 | CircuitOption::T2(seconds)
-                | CircuitOption::T3(seconds),
-            )
-            | Self::Holdback(seconds) => seconds.0.get(),
+                | CircuitOption::T3(seconds)
+                | CircuitOption::Holdback(seconds),
+            ) => seconds.0.get(),
             Self::Circuit(CircuitOption::Idle(minutes)) => minutes.0,
             Self::Defer(defer) => defer as u32,
             Self::Qbitincl(qbitincl) => qbitincl as u32,
@@ -292,7 +294,7 @@ impl Sockopt {
             Self::Circuit(CircuitOption::T3(_)) => SockoptName::T3,
             Self::Circuit(CircuitOption::Idle(_)) => SockoptName::Idle,
             Self::Qbitincl(_) => SockoptName::Qbitincl,
-            Self::Holdback(_) => SockoptName::Holdback,
+            Self::Circuit(CircuitOption::Holdback(_)) => SockoptName::Holdback,
         }
     }
 
@@ -304,7 +306,7 @@ impl Sockopt {
             SockoptName::T3 => Self::Circuit(CircuitOption::T3(DEFAULT_T3)),
             SockoptName::Idle => Self::Circuit(CircuitOption::Idle(DEFAULT_IDLE)),
             SockoptName::Qbitincl => Self::Qbitincl(Qbitincl::Off),
-            SockoptName::Holdback => Self::Holdback(DEFAULT_HOLDBACK),
+            SockoptName::Holdback => Self::Circuit(CircuitOption::Holdback(DEFAULT_HOLDBACK)),
         }
     }
 }
@@ -343,6 +345,7 @@ impl From<CircuitOption> for Setting {
             CircuitOption::T2(seconds) => Self::T2(seconds.duration()),
             CircuitOption::T3(seconds) => Self::T3(seconds.duration()),
             CircuitOption::Idle(minutes) => Self::Idle(minutes.duration()),
+            CircuitOption::Holdback(seconds) => Self::HoldBack(seconds.duration()),
         }
     }
 }

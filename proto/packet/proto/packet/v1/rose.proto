@@ -55,6 +55,7 @@ message Option {
     google.protobuf.Duration t3 = 3;    // clear request timeout
     google.protobuf.Duration idle = 4;  // 0 = off
     uint32 paclen = 5;
+    google.protobuf.Duration hold_back = 6;
   }
 }
 
@@ -357,4 +358,5 @@ enum OptionName {
   OPTION_NAME_T3 = 3;
   OPTION_NAME_IDLE = 4;
   OPTION_NAME_PACLEN = 5;
+  OPTION_NAME_HOLD_BACK = 6;
 }

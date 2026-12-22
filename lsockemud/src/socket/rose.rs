@@ -577,8 +577,7 @@ impl Seqpacket {
             (Sockopt::Circuit(circuit), Some(_)) => {
                 Ok(Decision::ReplyAndChange { reply, setting: circuit.into() })
             }
-            (Sockopt::Circuit(_), None)
-            | (Sockopt::Holdback(_) | Sockopt::Defer(_) | Sockopt::Qbitincl(_), _) => {
+            (Sockopt::Circuit(_), None) | (Sockopt::Defer(_) | Sockopt::Qbitincl(_), _) => {
                 Ok(Decision::Reply(reply))
             }
         }
@@ -683,7 +682,7 @@ impl Options {
     fn settings(&self) -> Result<Settings<Setting>, Conflict> {
         let circuit = self.0.values().filter_map(|option| match option {
             Sockopt::Circuit(circuit) => Some(Setting::from(*circuit)),
-            Sockopt::Holdback(_) | Sockopt::Defer(_) | Sockopt::Qbitincl(_) => None,
+            Sockopt::Defer(_) | Sockopt::Qbitincl(_) => None,
         });
         Settings::new(circuit.collect())
     }

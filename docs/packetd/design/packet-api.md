@@ -1406,8 +1406,9 @@ them.  A reset reports its cause and diagnostic too.  A clear or a
 reset that the provider begins because the far end broke the
 procedure, which it sends with the cause local procedure error, is
 reported to the client with the cause remote procedure error and the
-same diagnostic.  T1, T2 and T3 are
-from one second to one hour, and the idle timeout at most a day.
+same diagnostic.  T1, T2, T3 and the hold-back, which is how long an
+acknowledgment waits for data to ride on, are from one second to one
+hour, and the idle timeout at most a day.
 Paclen is from 1 to 32,639 octets, the largest packet a ROSE circuit
 carries, and is the most of a packet that one DATA packet carries: a
 packet no longer than paclen goes in one DATA packet without the M bit,

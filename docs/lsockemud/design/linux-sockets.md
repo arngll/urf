@@ -1120,8 +1120,7 @@ and a callsign, with digipeaters, in `sockaddr_rose` or
 | `listen`, `accept` | Listens at the name; answers each call as it rings, or with `ROSE_DEFER` leaves it ringing. A second `listen` fails with `EOPNOTSUPP`, and `listen` on a socket that is connecting or connected with `EINVAL`, as in the kernel |
 | `write`, `read` | One packet each, as the next paragraph says. With `ROSE_QBITINCL` the first octet of each says whether it is qualified data, nonzero for qualified on a write and 1 or 0 on a read, and is not part of the data; without it qualified data is read as data |
 | `getsockname`, `getpeername` | Always the full form: the socket's address, callsign and digipeaters, or the far end's |
-| `ROSE_T1`, `ROSE_T2`, `ROSE_T3`, `ROSE_IDLE` | The circuit's T1, T2, T3 and idle timeout, in the kernel's units, given with the call or the answer and changed on a live circuit where packetd allows it |
-| `ROSE_HOLDBACK` | Accepted and read back |
+| `ROSE_T1`, `ROSE_T2`, `ROSE_T3`, `ROSE_HOLDBACK`, `ROSE_IDLE` | The circuit's T1, T2, T3, hold-back and idle timeout, in the kernel's units, given with the call or the answer and changed on a live circuit where packetd allows it |
 | `SIOCRSGCAUSE`, `SIOCRSSCAUSE` | Read and set the socket's cause and diagnostic: those its last refused call was cleared with, or those set, which its own clear carries |
 | `SIOCRSACCEPT` | Answers the call that a socket accepted under `ROSE_DEFER` still holds ringing; on any other socket returns 0 and does nothing |
 | `SIOCRSGL2CALL` | The callsign of the station's ROSE node, from packetd's identity, asked each time; seven octets of zero when the identity names no ROSE node, as the kernel's read before one was set |
@@ -2056,7 +2055,6 @@ is the same code for each.
   answer time passes, 60 seconds, and a `SIOCRSACCEPT` after that
   finishes the socket.  The kernel waited for `SIOCRSACCEPT` as long as
   the caller did.
-* `ROSE_HOLDBACK` is accepted and read back and changes nothing.
 * `SIOCSIFHWADDR` and `SIOCSIFFLAGS` on one of lsockemud's interfaces
   succeed only when they restate its type and address or its flags, and
   change nothing.  Anything else they give, and `SIOCSIFADDR` whatever

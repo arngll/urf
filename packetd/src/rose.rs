@@ -2068,6 +2068,7 @@ fn tuned(mut params: state::Params, settings: &[Setting]) -> state::Params {
             Setting::T2(t2) => params.t2 = t2,
             Setting::T3(t3) => params.t3 = t3,
             Setting::Idle(idle) => params.idle = idle,
+            Setting::HoldBack(hold_back) => params.hold_back = hold_back,
             Setting::Paclen(paclen) => {
                 let paclen = usize::try_from(paclen.get()).ok().and_then(NonZeroUsize::new);
                 params.paclen = paclen.unwrap_or(params.paclen);
@@ -2083,6 +2084,7 @@ fn value(params: &state::Params, name: OptionName) -> Option<Setting> {
         OptionName::T2 => Some(Setting::T2(params.t2)),
         OptionName::T3 => Some(Setting::T3(params.t3)),
         OptionName::Idle => Some(Setting::Idle(params.idle)),
+        OptionName::HoldBack => Some(Setting::HoldBack(params.hold_back)),
         OptionName::Paclen => u32::try_from(params.paclen.get())
             .ok()
             .and_then(urf::wire::Bounded::new)
