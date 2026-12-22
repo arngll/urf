@@ -119,9 +119,8 @@ pub(crate) trait Seqpacket: Sized {
     fn names_handle(host: &Host) -> &names::Handle<Self::Protocol>;
     fn name(hold: &Self::Hold) -> <Self::Protocol as names::Protocol>::Key;
     fn bound(&mut self, hold: Self::Hold) -> Reply;
-    fn connected(&mut self) -> ConnectOutcome;
-    fn failed(&mut self, errno: Errno) -> ConnectOutcome;
-    fn abandoned(&mut self);
+    fn connected(&mut self, asker: Asker) -> ConnectOutcome;
+    fn failed(&mut self, errno: Errno, asker: Asker) -> ConnectOutcome;
     fn interrupted(&mut self);
     fn closed(&mut self);
     fn reading(&self) -> Reading;
@@ -148,8 +147,12 @@ pub(crate) trait Seqpacket: Sized {
         neighbors: &NeighborNumbers,
     ) -> Option<String>;
 
-    fn not_connected(&mut self, why: &NotConnected<Self::Protocol>) -> ConnectOutcome {
-        self.failed(Self::connect_failed(why))
+    fn not_connected(
+        &mut self,
+        why: &NotConnected<Self::Protocol>,
+        asker: Asker,
+    ) -> ConnectOutcome {
+        self.failed(Self::connect_failed(why), asker)
     }
 
     fn clear(&self) -> Option<<Self::Protocol as calls::Protocol>::Clear> {
@@ -259,6 +262,12 @@ pub(crate) enum ConnectOutcome {
     Reply(Reply),
     DiscardFiller { count: u32 },
     Nothing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asker {
+    Waiting,
+    Gone,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

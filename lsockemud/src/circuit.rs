@@ -17,8 +17,9 @@ use crate::linux::proc::NeighborNumbers;
 use crate::names::{self, Lease, Rings};
 use crate::pair::{Cookie, End, Incoming, Inode, Received};
 use crate::socket::{
-    self, Answer, Ask, Asking, CallDecision, Command, ConnectOutcome, ControlReply, Controlled,
-    Decision, Host, Place, Privilege, Reading, Reported, Ringing, Seqpacket, Table, Written,
+    self, Answer, Ask, Asker, Asking, CallDecision, Command, ConnectOutcome, ControlReply,
+    Controlled, Decision, Host, Place, Privilege, Reading, Reported, Ringing, Seqpacket, Table,
+    Written,
 };
 use crate::{linux, routes};
 
@@ -399,8 +400,8 @@ where
                 self.phase = Phase::Placing(Placing { dialing, progress: None, waiting })
             }
             Err(errno) => {
-                let waiting = self.still_waiting(waiting);
-                let outcome = self.state.failed(errno);
+                let waiting = still_waiting(waiting);
+                let outcome = self.state.failed(errno, asker(&waiting));
                 self.complete_connect(outcome, waiting).await;
             }
         }
@@ -413,24 +414,21 @@ where
     }
 
     async fn connected(&mut self, circuit: Circuit<S::Protocol>) {
-        let waiting = self.phase.waiting();
-        let waiting = self.still_waiting(waiting);
+        let waiting = still_waiting(self.phase.waiting());
         self.phase = Phase::Connected(Carried::new(self.cookie, circuit));
-        let outcome = self.state.connected();
+        let outcome = self.state.connected(asker(&waiting));
         self.complete_connect(outcome, waiting).await;
     }
 
     async fn failed(&mut self, why: &NotConnected<S::Protocol>) {
-        let waiting = self.phase.waiting();
-        let waiting = self.still_waiting(waiting);
+        let waiting = still_waiting(self.phase.waiting());
         self.phase = Phase::Idle;
-        let outcome = self.state.not_connected(why);
+        let outcome = self.state.not_connected(why, asker(&waiting));
         self.complete_connect(outcome, waiting).await;
     }
 
     fn interrupted(&mut self) {
-        let waiting = self.phase.waiting();
-        if let Some(waiting) = self.still_waiting(waiting) {
+        if let Some(waiting) = still_waiting(self.phase.waiting()) {
             self.state.interrupted();
             let _ = waiting.reply.send(Reply::Fill);
         }
@@ -539,16 +537,6 @@ where
         }
     }
 
-    fn still_waiting(&mut self, waiting: Option<Waiting>) -> Option<Waiting> {
-        match waiting {
-            Some(waiting) if waiting.reply.is_closed() => {
-                self.state.abandoned();
-                None
-            }
-            waiting => waiting,
-        }
-    }
-
     fn discard_waiting(&mut self) {
         if let Err(why) = self.end.incoming.discard_waiting() {
             tracing::warn!("socket {}: discarding what the program wrote: {why}", self.cookie);
@@ -567,6 +555,14 @@ where
             }
         }
     }
+}
+
+fn still_waiting(waiting: Option<Waiting>) -> Option<Waiting> {
+    waiting.filter(|waiting| !waiting.reply.is_closed())
+}
+
+fn asker(waiting: &Option<Waiting>) -> Asker {
+    if waiting.is_some() { Asker::Waiting } else { Asker::Gone }
 }
 
 async fn answer_unless_held<P: Calls>(

@@ -4,7 +4,7 @@ use rax25_wire::{Monotonic, Reply};
 use rustix::io::Errno;
 
 use crate::linux::Backlog;
-use crate::socket::{self, ConnectOutcome, Decision, Place, Reading, refuse};
+use crate::socket::{self, Asker, ConnectOutcome, Decision, Place, Reading, refuse};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum State<P> {
@@ -21,7 +21,6 @@ pub(crate) enum State<P> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConnectReply {
     Waiting,
-    Abandoned,
     FillRequested { answer: Errno },
     Filled { count: u32 },
 }
@@ -70,16 +69,18 @@ impl<P: Clone> State<P> {
         }
     }
 
-    pub(crate) fn connected(&mut self) -> ConnectOutcome {
+    pub(crate) fn connected(&mut self, asker: Asker) -> ConnectOutcome {
         match std::mem::replace(self, Self::Unconnected) {
-            Self::Connecting { peer, reply: ConnectReply::Waiting } => {
-                *self = Self::Connected { peer };
-                ConnectOutcome::Reply(Reply::done(Vec::new()))
-            }
-            Self::Connecting { peer, reply: ConnectReply::Abandoned } => {
-                *self = Self::Established { peer, filler: Filler::Discarded };
-                ConnectOutcome::Nothing
-            }
+            Self::Connecting { peer, reply: ConnectReply::Waiting } => match asker {
+                Asker::Waiting => {
+                    *self = Self::Connected { peer };
+                    ConnectOutcome::Reply(Reply::done(Vec::new()))
+                }
+                Asker::Gone => {
+                    *self = Self::Established { peer, filler: Filler::Discarded };
+                    ConnectOutcome::Nothing
+                }
+            },
             Self::Connecting { peer, reply: ConnectReply::FillRequested { answer } } => {
                 *self = Self::Established { peer, filler: Filler::Awaited { answer } };
                 ConnectOutcome::Nothing
@@ -101,17 +102,24 @@ impl<P: Clone> State<P> {
         }
     }
 
-    pub(crate) fn failed(&mut self, errno: Errno, error: &mut Option<Errno>) -> ConnectOutcome {
+    pub(crate) fn failed(
+        &mut self,
+        errno: Errno,
+        asker: Asker,
+        error: &mut Option<Errno>,
+    ) -> ConnectOutcome {
         match std::mem::replace(self, Self::Unconnected) {
-            Self::Connecting { reply: ConnectReply::Waiting, .. } => {
-                *error = None;
-                ConnectOutcome::Reply(Reply::failed(errno))
-            }
-            Self::Connecting { reply: ConnectReply::Abandoned, .. } => {
-                *self = Self::Refused { filler: Filler::Discarded };
-                *error = Some(errno);
-                ConnectOutcome::Nothing
-            }
+            Self::Connecting { reply: ConnectReply::Waiting, .. } => match asker {
+                Asker::Waiting => {
+                    *error = None;
+                    ConnectOutcome::Reply(Reply::failed(errno))
+                }
+                Asker::Gone => {
+                    *self = Self::Refused { filler: Filler::Discarded };
+                    *error = Some(errno);
+                    ConnectOutcome::Nothing
+                }
+            },
             Self::Connecting { reply: ConnectReply::FillRequested { answer }, .. } => {
                 *self = Self::Refused { filler: Filler::Awaited { answer } };
                 *error = Some(errno);
@@ -135,12 +143,6 @@ impl<P: Clone> State<P> {
         }
     }
 
-    pub(crate) fn abandoned(&mut self) {
-        if let Self::Connecting { reply: reply @ ConnectReply::Waiting, .. } = self {
-            *reply = ConnectReply::Abandoned;
-        }
-    }
-
     pub(crate) fn filled<S: socket::Seqpacket>(&mut self, count: u32) -> Decision<S> {
         match self {
             Self::Connecting { reply, .. } => match *reply {
@@ -148,9 +150,7 @@ impl<P: Clone> State<P> {
                     *reply = ConnectReply::Filled { count };
                     refuse(answer)
                 }
-                ConnectReply::Waiting | ConnectReply::Abandoned | ConnectReply::Filled { .. } => {
-                    refuse(Errno::INVAL)
-                }
+                ConnectReply::Waiting | ConnectReply::Filled { .. } => refuse(Errno::INVAL),
             },
             Self::Refused { filler } | Self::Established { filler, .. } => match *filler {
                 Filler::Awaited { answer } => {

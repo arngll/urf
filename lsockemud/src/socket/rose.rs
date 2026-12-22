@@ -28,8 +28,8 @@ use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart};
 use crate::socket::{
-    self, Administered, Answer, Ask, CallDecision, ConnectOutcome, Decision, Place, Privilege,
-    Reading, Reported, Ringing, SocketLevel, Written, refuse,
+    self, Administered, Answer, Ask, Asker, CallDecision, ConnectOutcome, Decision, Place,
+    Privilege, Reading, Reported, Ringing, SocketLevel, Written, refuse,
 };
 
 const MAX_DIGIPEATERS: usize = 6;
@@ -197,10 +197,10 @@ impl socket::Seqpacket for Seqpacket {
         Reply::done(Vec::new())
     }
 
-    fn connected(&mut self) -> ConnectOutcome {
+    fn connected(&mut self, asker: Asker) -> ConnectOutcome {
         let Binding::Bound(bound) = &mut self.binding else { return ConnectOutcome::Nothing };
         match &mut bound.stage {
-            Stage::Plain(state) => state.connected(),
+            Stage::Plain(state) => state.connected(asker),
             Stage::Answering { peer, .. } => {
                 bound.stage = Stage::Plain(State::Connected { peer: peer.clone() });
                 ConnectOutcome::Nothing
@@ -209,18 +209,12 @@ impl socket::Seqpacket for Seqpacket {
         }
     }
 
-    fn failed(&mut self, errno: Errno) -> ConnectOutcome {
+    fn failed(&mut self, errno: Errno, asker: Asker) -> ConnectOutcome {
         match &mut self.binding {
             Binding::Bound(Bound { stage: Stage::Plain(state), .. }) => {
-                state.failed(errno, &mut self.error)
+                state.failed(errno, asker, &mut self.error)
             }
             Binding::Bound(_) | Binding::Unbound(_) => ConnectOutcome::Nothing,
-        }
-    }
-
-    fn abandoned(&mut self) {
-        if let Binding::Bound(Bound { stage: Stage::Plain(state), .. }) = &mut self.binding {
-            state.abandoned();
         }
     }
 
@@ -336,11 +330,11 @@ impl socket::Seqpacket for Seqpacket {
         Some(socket.line())
     }
 
-    fn not_connected(&mut self, why: &packet::NotConnected<Rose>) -> ConnectOutcome {
+    fn not_connected(&mut self, why: &packet::NotConnected<Rose>, asker: Asker) -> ConnectOutcome {
         if let packet::NotConnected::Failed(urf::wire::calls::Cause::Protocol(cleared)) = why {
             self.cause = cleared.cause;
         }
-        self.failed(rose::connect_failed(why))
+        self.failed(rose::connect_failed(why), asker)
     }
 
     fn clear(&self) -> Option<Cause> {

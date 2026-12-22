@@ -30,8 +30,8 @@ use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart};
 use crate::socket::{
-    self, Administered, Answer, CallDecision, ConnectOutcome, Decision, Place, Privilege, Reading,
-    Reported, SocketLevel, Written, refuse,
+    self, Administered, Answer, Asker, CallDecision, ConnectOutcome, Decision, Place, Privilege,
+    Reading, Reported, SocketLevel, Written, refuse,
 };
 
 const NOTHING_UNSENT: u32 = 0;
@@ -186,20 +186,14 @@ impl socket::Seqpacket for Seqpacket {
         Reply::done(Vec::new())
     }
 
-    fn connected(&mut self) -> ConnectOutcome {
+    fn connected(&mut self, asker: Asker) -> ConnectOutcome {
         let Binding::Bound(bound) = &mut self.binding else { return ConnectOutcome::Nothing };
-        bound.state.connected()
+        bound.state.connected(asker)
     }
 
-    fn failed(&mut self, errno: Errno) -> ConnectOutcome {
+    fn failed(&mut self, errno: Errno, asker: Asker) -> ConnectOutcome {
         let Binding::Bound(bound) = &mut self.binding else { return ConnectOutcome::Nothing };
-        bound.state.failed(errno, &mut self.error)
-    }
-
-    fn abandoned(&mut self) {
-        if let Binding::Bound(bound) = &mut self.binding {
-            bound.state.abandoned();
-        }
+        bound.state.failed(errno, asker, &mut self.error)
     }
 
     fn interrupted(&mut self) {
