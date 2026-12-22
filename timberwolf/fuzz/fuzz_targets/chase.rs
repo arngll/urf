@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! Chase correction of an arbitrary frame with arbitrary soft
-//! magnitudes: the first byte is the frame's length, the frame follows,
-//! and the rest are f32 magnitudes.
+//! Runs Chase correction on an arbitrary frame with arbitrary soft
+//! magnitudes.  The first byte is the length of the frame, the frame
+//! follows it, and the rest are f32 magnitudes.
 
 #![no_main]
 

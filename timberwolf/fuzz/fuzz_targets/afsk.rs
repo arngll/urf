@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! The AFSK 1200 receiver with the production diversity paths and every
-//! framing, fed arbitrary f32 samples in two calls. The first byte
-//! picks IL2P's trailing CRC.
+//! Feeds arbitrary f32 samples to the AFSK 1200 receiver in two calls. The
+//! receiver has the production diversity paths and decodes HDLC, FX.25 and
+//! IL2P. The first byte selects whether IL2P has its trailing CRC.
 
 #![no_main]
 

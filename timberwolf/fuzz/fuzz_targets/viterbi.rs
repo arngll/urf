@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! K=7 Viterbi decoding of arbitrary LLR pairs, as a block and as the
-//! stream the PSK receiver runs.
+//! Runs K=7 Viterbi decoding on arbitrary LLR pairs, both as a block and as
+//! the stream that the PSK receiver uses.
 
 #![no_main]
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! FX.25 decoding from arbitrary bits: tag correlation, Reed-Solomon
-//! correction and the inner HDLC frame.
+//! Decodes FX.25 from arbitrary bits.  This covers tag correlation,
+//! Reed-Solomon correction and the inner HDLC frame.
 
 #![no_main]
 

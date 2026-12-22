@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! The G3RUH 9600 receiver with every framing, fed arbitrary f32
-//! samples in two calls. The first byte picks IL2P's trailing CRC.
+//! Feeds arbitrary f32 samples to the G3RUH 9600 receiver in two calls. The
+//! receiver decodes HDLC, FX.25 and IL2P. The first byte selects whether
+//! IL2P has its trailing CRC.
 
 #![no_main]
 

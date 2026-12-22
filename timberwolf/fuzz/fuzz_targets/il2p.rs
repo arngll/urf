@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! IL2P decoding from arbitrary bits, without and with the trailing CRC:
-//! sync, header, Reed-Solomon blocks, descrambling and the CRC.
+//! Decodes IL2P from arbitrary bits, both without and with the trailing
+//! CRC.  This covers the sync word, the header, the Reed-Solomon blocks,
+//! descrambling and the CRC.
 
 #![no_main]
 

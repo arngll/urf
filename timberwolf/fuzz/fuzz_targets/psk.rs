@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! The PSK receiver, all four quadrant hypotheses, fed arbitrary complex
-//! samples (two f32 each) in two calls. The first byte picks QPSK or
-//! O-QPSK, 1600 or 16000 symbols a second, the code, and IL2P's
-//! trailing CRC; every framing is enabled.
+//! Feeds arbitrary complex samples (two f32 each) to the PSK receiver, with
+//! all of its quadrant hypotheses, in two calls. Every framing is enabled.
+//! The first byte selects QPSK or O-QPSK, 1600 or 16000 symbols a second,
+//! the code, and whether IL2P has its trailing CRC.
 
 #![no_main]
 

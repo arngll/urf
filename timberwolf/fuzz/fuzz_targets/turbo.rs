@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! Turbo decoding of three arbitrary f32 LLR streams of any lengths:
-//! the first three bytes are the systematic and first parity streams'
-//! lengths and the iteration count, and the third stream is the rest.
+//! Runs turbo decoding on three arbitrary f32 LLR streams of any lengths.
+//! The first three bytes are the length of the systematic stream, the
+//! length of the first parity stream, and the iteration count.  The second
+//! parity stream is whatever remains.
 
 #![no_main]
 

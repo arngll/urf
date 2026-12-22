@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! Reed-Solomon decoding of an arbitrary codeword, for each FX.25 tag's
-//! shortened code and IL2P's header and payload codes at any block size.
-//! The first byte picks the code, the second IL2P's block length, and
-//! the rest is the codeword as it came off the air.
+//! Runs Reed-Solomon decoding on an arbitrary codeword.  This covers the
+//! shortened code of each FX.25 tag, and IL2P's header and payload codes at
+//! any block size.  The first byte selects the code, the second gives
+//! IL2P's block length, and the rest is the codeword as received.
 
 #![no_main]
 
@@ -11,7 +11,8 @@ use libfuzzer_sys::fuzz_target;
 use twl2::fx25::TAGS;
 use twl2::rs::RsCodec;
 
-/// IL2P's header and payload codes: RS with 2 and 16 roots, fcr 0.
+/// The number of roots of IL2P's header and payload codes, which both have
+/// fcr 0.
 const IL2P_ROOTS: [usize; 2] = [2, 16];
 
 fuzz_target!(|data: &[u8]| {

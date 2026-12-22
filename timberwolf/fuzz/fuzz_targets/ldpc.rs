@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! LDPC decoding of arbitrary input: the bit-flipping decoder for each
-//! code on received bytes of any length, belief propagation for the
-//! short codes on f32 LLRs, and the TC512 stream the PSK receiver runs.
-//! The first byte picks the code.
+//! Runs the LDPC decoders on arbitrary input.  The bit-flipping decoder
+//! gets received bytes of any length for each code, belief propagation gets
+//! f32 LLRs for the short codes, and the TC512 stream decoder that the PSK
+//! receiver uses gets bits.  The first byte selects the code.
 
 #![no_main]
 

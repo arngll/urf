@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! HDLC deframing from arbitrary bits, hard and soft: for the soft
-//! decoder each five bytes are eight bits and one f32 confidence.
+//! Decodes HDLC from arbitrary bits, with both the hard and the soft
+//! decoder.  For the soft decoder, each group of five bytes is eight bits
+//! followed by their f32 confidence.
 
 #![no_main]
 

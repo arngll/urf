@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! IEEE 802.15.4 chip acquisition and despreading of arbitrary f32
+//! Runs IEEE 802.15.4 chip acquisition and despreading on arbitrary f32
 //! soft chips.
 
 #![no_main]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! The daemon's KDL configuration parsed from arbitrary text.
+//! Parses arbitrary text as the daemon's KDL configuration.
 
 #![no_main]
 

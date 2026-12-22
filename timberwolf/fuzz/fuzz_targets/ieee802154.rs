@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! IEEE 802.15.4 PHY frame decoding from arbitrary bytes, into the
-//! 256-byte buffer the receiver uses.
+//! Decodes IEEE 802.15.4 PHY frames from arbitrary bytes, into a 256-byte
+//! buffer like the receiver's.
 
 #![no_main]
 

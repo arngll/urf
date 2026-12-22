@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! A gRPC transmit request's payload, as the TX thread keys it: framed,
-//! wrapped in the framing's preamble and tail, and modulated. The first
-//! byte picks the modulation, the PSK mode and code, the framing and
-//! IL2P's trailing CRC; the rest is the payload.
+//! Encodes the payload of a gRPC transmit request as the TX thread does: it
+//! is framed, given the framing's preamble and tail, and modulated. The
+//! first byte selects the modulation, the PSK mode and code, the framing,
+//! and whether IL2P has its trailing CRC. The rest is the payload.
 
 #![no_main]
 
