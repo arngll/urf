@@ -318,48 +318,49 @@ fn a_rose_route_is_added_and_removed_and_a_node_forgotten() {
 }
 
 #[test]
-fn a_rose_route_is_added_with_its_options_and_shown_with_them() {
-    let options =
-        BTreeSet::from([rose::Workaround::MessagePerPacket, rose::Workaround::NoInterrupts]);
-    let optioned = rose::RouteEntry { options, ..to_31() };
+fn the_rose_nodes_far_ends_are_shown_one_to_a_line_as_the_file_gives_them() {
+    let x121 = |digits| urf::types::rose::Address::parse(digits).unwrap();
+    let node = rose::Node {
+        ax25: id("KZ2X-7"),
+        address: x121("3100123456"),
+        coverage: vec![],
+        far_ends: rose::FarEnds::from([
+            (
+                x121("2080000000").prefix(4),
+                BTreeSet::from([
+                    rose::Workaround::NoInterrupts,
+                    rose::Workaround::MessagePerPacket,
+                ]),
+            ),
+            (x121("0000000000").prefix(0), BTreeSet::from([rose::Workaround::ResendAfterReset])),
+        ]),
+    };
+    let identity = Identity { netrom: None, rose: Some(node), arngll: None, ports: vec![] };
     assert_eq!(
-        changed("route add 3100 4 K2ABC-7 vhf --option nointerrupts --option message-per-packet"),
-        Ok(Change::RouteAdd(optioned.clone()))
+        plan::configured(&Configuration { identity: identity.clone(), generation: 7 }),
+        "generation 7\n\
+         rose node KZ2X-7 at 3100-123456\n\
+         far-end \"0\" mask=0 { options { resend-after-reset } }\n\
+         far-end \"2080\" { options { message-per-packet; nointerrupts } }\n"
     );
     assert_eq!(
-        plan::routes(&Routes { rose: vec![optioned], ..Routes::default() }),
-        "rose route 3100 mask 4 via K2ABC-7 port vhf options message-per-packet nointerrupts\n"
-    );
-    assert_eq!(
-        check(
-            r#"
-rose {
-    ax25 "KZ2X-7"
-    address "3100123456"
-    route "3100" via="K2ABC-7" port="vhf" {
-        options {
-            nointerrupts
-            message-per-packet
-        }
-    }
-}
-"#
-        ),
+        plan::describe(&urf::packet::identity::Identity {
+            station: identity,
+            neighbors: vec![],
+            routes: vec![to_31()],
+        }),
         "rose node KZ2X-7 at 3100-123456\n\
-         neighbor K2ABC-7 port vhf\n\
-         rose route 3100 mask 4 via K2ABC-7 port vhf options message-per-packet nointerrupts\n"
+         far-end \"0\" mask=0 { options { resend-after-reset } }\n\
+         far-end \"2080\" { options { message-per-packet; nointerrupts } }\n\
+         rose route 3100 mask 4 via K2ABC-7 port vhf\n"
     );
 }
 
 #[test]
-fn an_option_a_rose_route_cannot_have_is_refused_naming_it() {
+fn a_rose_route_takes_no_option() {
     assert_eq!(
-        changed("route add 3100 4 K2ABC-7 vhf --option long-info-fields"),
-        Err("long-info-fields: a neighbor's option, not a route's".into())
-    );
-    assert_eq!(
-        changed("route add 3100 4 K2ABC-7 vhf --option keep-link-up"),
-        Err("keep-link-up: no such option".into())
+        changed("route add 3100 4 K2ABC-7 vhf --option nointerrupts"),
+        Err("unexpected argument found".into())
     );
     assert_eq!(
         changed("route remove 3100 4 K2ABC-7 vhf --option nointerrupts"),
