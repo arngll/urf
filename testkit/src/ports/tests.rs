@@ -36,3 +36,10 @@ fn the_walk_steps_over_a_port_another_walk_holds() {
     assert_eq!(ports, [taken + 1]);
     assert!(hold(taken + 1).is_none(), "the walk holds what it named");
 }
+
+#[test]
+fn a_walk_that_starts_at_the_end_of_the_range_names_a_registered_port() {
+    let next = AtomicU32::new(AFTER - FIRST - 1);
+    let [port] = free_ports_walking(&next);
+    assert!(port <= 49_151, "{port}");
+}
