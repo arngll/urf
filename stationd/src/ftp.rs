@@ -170,7 +170,8 @@ impl Metadata for Meta {
 pub(crate) struct Storage {
     messages: message::Handle,
     node_id: station::Id,
-    /// Set after `enter()` — the authenticated user's callsign.
+    /// The authenticated user's callsign, or `None` before `enter()` is
+    /// called.
     operator: Option<station::Callsign>,
     opened: SystemTime,
 }
@@ -379,8 +380,6 @@ async fn session(
     };
     server.service(stream).await.map_err(|e| io::Error::other(e.to_string()))
 }
-
-// ── Tests ────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {

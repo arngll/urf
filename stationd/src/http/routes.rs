@@ -337,7 +337,7 @@ async fn handle_aprs_station(
     })
 }
 
-/// The APRS page for a station it has not heard.
+/// The APRS page shown for a station that has not been heard.
 fn aprs_station_not_found(call: &urf::types::station::Id, station_call: &str) -> Html {
     pages::page_aprs(
         call,
@@ -506,7 +506,7 @@ mod tests {
     /// Send a GET request to the router and return (status, body).
     ///
     /// The `CancellationToken` is held for the duration of the request so
-    /// that background tasks (node handler, mock netrom) remain alive.
+    /// that the station's background tasks remain alive.
     async fn get(path: &str) -> (StatusCode, String) {
         let (ts, _cancel) = urf::test_util::spawn_station();
         let (status, body, _) = get_from(&app_for(&ts), path).await;
@@ -599,8 +599,8 @@ mod tests {
 
     #[tokio::test]
     async fn engine_pages_are_absent() {
-        // Ports/nodes/routes/links render engine state; the pages
-        // return with packetd's gRPC surface.
+        // stationd has no pages for packetd's ports, nodes, routes and
+        // links.
         for path in ["/ports", "/nodes", "/routes", "/links"] {
             let (status, _body) = get(path).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{path} should be absent");

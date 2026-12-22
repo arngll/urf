@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! HTTP web server for node management and status.
+//! HTTP web server for managing the station and showing its status.
 //!
-//! Provides a web interface via axum for monitoring and managing
-//! the ubbnode node. Generates HTML status pages from live node state.
-//! Communicates with the node thread via decomposed handles.
+//! Serves HTML pages generated from the live state of the station, which
+//! the handlers read through [`HttpState`].
 
 pub(crate) mod aprs_pages;
 pub(crate) mod auth;
@@ -195,8 +194,8 @@ impl axum::serve::Listener for TlsListener {
     }
 }
 
-/// A path with a query string, each value encoded so it cannot read as
-/// another parameter.
+/// A path with a query string, each value encoded so that it cannot be
+/// mistaken for another parameter.
 pub(crate) fn link(path: &str, query: &[(&str, &str)]) -> String {
     if query.is_empty() {
         return path.to_owned();

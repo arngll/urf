@@ -82,7 +82,6 @@ async fn run_imap_session(
     // Drive the protocol until greeting is sent.
     while !matches!(stream.next(&mut conn.server).await?, Event::GreetingSent { .. }) {}
 
-    // Command loop.
     loop {
         match stream.next(&mut conn.server).await? {
             Event::CommandReceived { command } => {

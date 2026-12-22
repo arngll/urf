@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 // --- Error codes ---
 
-/// Why a request was refused, as the C client numbers it.
+/// Why a request was refused, as LinBPQ numbers it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::IntoPrimitive)]
 #[repr(u32)]
 pub(crate) enum ErrCode {
@@ -94,7 +94,9 @@ pub(crate) enum RhpResponse {
         #[serde(default)]
         status: u32,
     },
-    /// Note: C uses inconsistent casing for closeReply
+    /// LinBPQ writes `errcode` and `errtext` in lower case in a
+    /// closeReply, although it writes `errCode` and `errText` in an
+    /// openReply.
     CloseReply {
         id: u32,
         handle: u32,

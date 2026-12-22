@@ -19,8 +19,8 @@ pub(crate) fn address(call: &str, node_id: &station::Id) -> String {
     format!("{}@{}", call.to_ascii_lowercase(), node_id.to_string().to_ascii_lowercase())
 }
 
-/// What stands before the @ in an address, brackets and blanks taken
-/// off: `<n7lem@bbs.local>` is `n7lem`.
+/// The part of an address before the @, without brackets or blanks: for
+/// `<n7lem@bbs.local>` it is `n7lem`.
 pub fn local_part(addr: &str) -> &str {
     let addr = addr.trim();
     let addr = addr.strip_prefix('<').unwrap_or(addr);
@@ -75,7 +75,7 @@ impl Content {
     }
 }
 
-/// The operator an address names, when its local part is a callsign.
+/// The operator that an address names, if its local part is a callsign.
 pub fn operator(addr: &str) -> Result<station::Callsign, station::Error> {
     station::Callsign::new(local_part(addr))
 }

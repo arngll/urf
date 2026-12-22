@@ -2,8 +2,7 @@
 
 //! Periodic mail maintenance.
 //!
-//! Every 60 seconds, runs White Pages housekeeping.  The SQLite
-//! stores write through, so there is no save step.
+//! Runs White Pages housekeeping every 60 seconds.
 
 use std::time::Duration;
 

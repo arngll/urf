@@ -75,7 +75,7 @@ pub(crate) struct Client {
     smtp: SmtpAccount,
     email: OutboundEmail,
     secured: bool,
-    /// The reply being read, across the lines of a multi-line one.
+    /// The reply being read, which may have several lines.
     reply: smtp_proto::response::parser::ResponseReceiver,
 }
 

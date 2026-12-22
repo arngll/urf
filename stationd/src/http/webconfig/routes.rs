@@ -2,12 +2,9 @@
 
 //! Axum route handlers for the web config interface.
 //!
-//! All routes require sysop authentication via HTTP Basic auth,
-//! checked against the node's sysop password.  Configuration is
-//! edited through the raw KDL editor — the pseudo-editable forms
-//! the old tree rendered (which discarded input and printed "saved") were
-//! deliberately left behind.  Chat status is the one
-//! live admin page.
+//! All routes require sysop authentication by HTTP Basic auth.  The
+//! configuration is edited only as KDL text.  Chat status is the one page
+//! that shows live state.
 
 use axum::Router;
 use axum::extract::State;

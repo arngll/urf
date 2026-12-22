@@ -53,14 +53,14 @@ pub(crate) fn parse_query(line: &str) -> Result<Query, station::Error> {
     }
 }
 
-/// Data gathered from the node for a list-users query.
+/// An online user, as listed in the answer to an empty query.
 #[derive(Debug, Clone)]
 pub(crate) struct OnlineUser {
     pub description: String,
 }
 
-/// Format a Finger response for a specific user: their profile and
-/// whether they are on the node now, or nothing.
+/// Format the Finger response for a user: their profile and whether they
+/// are online, or a line that says there is no such user.
 pub(crate) fn format_user_response(
     node_id: &station::Id,
     found: Option<(&user::Profile, bool)>,
@@ -110,9 +110,7 @@ pub(crate) fn format_users_response(node_id: &station::Id, users: &[OnlineUser])
     out.replace('\n', "\r\n")
 }
 
-/// Decomposed state for the Finger server.
-///
-/// Holds only the handles the Finger server needs.
+/// The handles that the Finger server needs.
 #[derive(Clone)]
 pub struct FingerState {
     pub node_id: station::Id,
@@ -139,7 +137,6 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
 ) -> io::Result<()> {
     let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_QUERY_LEN));
 
-    // Read the single query line.
     let line = match framed.next().await {
         Some(Ok(line)) => line,
         Some(Err(_)) => {

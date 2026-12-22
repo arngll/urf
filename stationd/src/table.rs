@@ -11,16 +11,17 @@ use urf::transport::Address;
 use urf::transport::Protocol;
 use urf::types::{port, station};
 
-/// A way to say something to a session that is not listening for it.
+/// A way to write text to a session that is waiting for its operator.
 ///
-/// The write goes to the terminal, not through the session's own
-/// loop, so it lands while the session sits in a read waiting for the
-/// operator's next line.  That is what the TTY's split is for: the
-/// write half is cloneable while the read half is uniquely owned
+/// The write goes to the terminal, not through the session's own loop, so
+/// it arrives while the session is blocked reading the operator's next
+/// line.  This works because the TTY is split into a write half that can
+/// be cloned and a read half with a single owner
 /// ([tty](/docs/stationd/design/tty.md)).
 #[async_trait::async_trait]
 pub trait Tell: Send + Sync {
-    /// Say `text` to the session.  False when it has gone.
+    /// Write `text` to the session.  Returns false if the session has
+    /// gone.
     async fn tell(&self, text: &str) -> bool;
 }
 

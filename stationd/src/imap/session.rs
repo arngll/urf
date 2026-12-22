@@ -49,8 +49,8 @@ pub(crate) fn unseen(messages: &[MailboxMessage]) -> u32 {
         .unwrap_or(u32::MAX)
 }
 
-/// Where a message is filed, as the tree names it: the caller's inbox
-/// or one bulletin category under Bulletins.
+/// The mailbox that a message is filed in: the caller's inbox, or one
+/// bulletin category under Bulletins.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Mailbox {
     Inbox,

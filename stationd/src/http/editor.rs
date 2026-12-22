@@ -41,7 +41,7 @@ fn editor_nav(node_id: &station::Id) -> Html {
     }
 }
 
-/// What the last save or load has to say, if anything.
+/// The result of a save or a load, as shown on the page.
 #[derive(Clone, Copy)]
 pub(crate) enum Notice<'a> {
     Saved(&'a str),
@@ -155,10 +155,6 @@ pub(crate) async fn handle_editor_post(
         .into_response()),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

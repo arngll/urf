@@ -14,7 +14,7 @@ use crate::http::link;
 
 use crate::http::layout;
 
-/// When a message was created, or a dash where the store never said.
+/// The date a message was created, or dashes if the store has none.
 pub(crate) fn date(at: jiff::Timestamp) -> String {
     if at == jiff::Timestamp::UNIX_EPOCH {
         return "---".to_owned();

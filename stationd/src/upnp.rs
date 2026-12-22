@@ -2,8 +2,8 @@
 
 //! UPnP port mapping via IGD (Internet Gateway Device) protocol.
 //!
-//! Discovers the local gateway and adds/removes port mappings for the
-//! node's TCP services (HTTP, telnet, AGW, etc.) at startup/shutdown.
+//! Discovers the local gateway, adds port mappings for the node's HTTP
+//! and telnet services at startup, and removes them at shutdown.
 //! Uses the `igd-next` crate for real SSDP discovery and SOAP calls.
 
 use std::net::{IpAddr, SocketAddr};
@@ -172,9 +172,8 @@ impl Mapped {
             .await
     }
 
-    /// Renew UPnP port mappings (call periodically, e.g. every 30 minutes).
-    ///
-    /// Simply re-adds the mappings with a fresh lease duration.
+    /// Renew the port mappings by adding them again with a fresh lease.
+    /// This has to be called periodically, for example every 30 minutes.
     pub(crate) async fn renew(&self) {
         for mapping in &self.mappings {
             if let Err(e) = self.add_port(mapping).await {

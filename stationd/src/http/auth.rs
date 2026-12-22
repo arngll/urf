@@ -53,7 +53,7 @@ pub(crate) fn unauthorized_response(realm: &str, node_id: &station::Id) -> Respo
 
 pub(crate) struct SysopAuth {
     pub node_id: station::Id,
-    /// Who proved the sysop password.
+    /// The sysop who authenticated.
     pub operator: urf::types::station::Callsign,
 }
 

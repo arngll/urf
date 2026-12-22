@@ -2,8 +2,8 @@
 
 //! Axum route handlers for the WebMail interface.
 //!
-//! All handlers query or mutate node state via decomposed handles.
-//! Session authentication is cookie-based via `SessionStore`.
+//! The handlers read and change the stores through handles.  Session
+//! authentication is cookie-based via `SessionStore`.
 
 use std::sync::Arc;
 
@@ -160,10 +160,10 @@ fn check_session(
     Some((call, login.sysop))
 }
 
-/// Who the session cookie proves is at the keyboard.
+/// The user that the session cookie identifies.
 ///
-/// A request with no live session gets the login page if it asked
-/// for a page, and a redirect to it otherwise.
+/// If there is no live session, a GET request gets the login page, and
+/// any other request gets a redirect to it.
 struct Caller {
     operator: station::Callsign,
     sysop: bool,
@@ -187,7 +187,7 @@ impl FromRequestParts<WebMailState> for Caller {
     }
 }
 
-/// The caller's mailbox: the BBS opened as them.
+/// The caller's mailbox: the BBS opened as that user.
 struct Mailbox {
     caller: station::Callsign,
     bbs: Bbs,
@@ -229,7 +229,7 @@ async fn handle_login_page(State(state): State<WebMailState>) -> Html {
     pages::page_login(&call, None)
 }
 
-/// Query parameters for the login form.
+/// The fields of the login form.
 #[derive(serde::Deserialize)]
 struct LoginForm {
     call: String,
@@ -484,7 +484,8 @@ async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFiel
                 // Consumed but not used for compose logic.
                 let _ = field.text().await;
             }
-            // C uses myFile[] for multiple; we accept both "attachment" and "attachment[]"
+            // LinBPQ's form uses myFile[] for multiple files; we accept
+            // both "attachment" and "attachment[]".
             "attachment" | "attachment[]" => {
                 if fields.attachments.len() >= MAX_ATTACHMENT_COUNT {
                     return Err(ComposeError::TooManyAttachments);

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! Prometheus metrics endpoint for the stationd station.
+//! Prometheus metrics endpoint for stationd.
 //!
-//! Exposes a `/metrics` handler that snapshots live session-server
-//! state at scrape time and encodes the registry in the OpenMetrics
-//! text format.  Engine-side metrics (ports, links, routing) return
-//! with packetd's gRPC surface — they are absent here,
-//! never fabricated.
+//! The `/metrics` handler reads the uptime and the number of sessions at
+//! scrape time and encodes them in the OpenMetrics text format.  There
+//! are no metrics here for packetd's ports, links or routing.
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -19,7 +17,7 @@ use prometheus_client::encoding::text;
 use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::registry::Registry;
 
-/// Session-server metrics registry.
+/// The registry of stationd's metrics.
 pub struct Metrics {
     registry: Registry,
     uptime: Gauge<f64, AtomicU64>,

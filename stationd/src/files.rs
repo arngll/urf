@@ -20,8 +20,8 @@ pub(crate) enum NotServed {
     Store(#[from] urf::store::error::StoreError),
 }
 
-/// The header a message file names, once the path and the operator
-/// are allowed to read it.
+/// The header of the message that a file path names, if the path and the
+/// operator are allowed to read it.
 pub(crate) fn header_at(
     messages: &message::Handle,
     filed: Filed<'_>,
@@ -44,7 +44,7 @@ pub(crate) fn header_at(
     Ok(hdr)
 }
 
-/// Decompose a virtual path into its logical parts.
+/// A virtual path, broken into its logical parts.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum VPath<'a> {
     Root,

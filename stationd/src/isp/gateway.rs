@@ -225,11 +225,11 @@ async fn poll_pop3(pop3: &Pop3Account, tls: &TlsConnector) -> Result<Vec<Receive
     Ok(emails)
 }
 
-/// Deliver an inbound email to the BBS message store via the forward handle.
+/// Deliver an inbound email to the BBS message store through the forward
+/// handle.
 ///
-/// Parses the email routing (destination callsign, message type) from the To:
-/// address, converts email attachments to the forward engine's format, and
-/// calls `receive_message` which handles BID dedup, filtering, and storage.
+/// The destination callsign and the message type come from the To:
+/// address.  `receive_message` handles BID dedup, filtering, and storage.
 async fn deliver_inbound(
     forward: Option<&urf::mail::forward::Handle>,
     email: &ReceivedEmail,
@@ -239,7 +239,6 @@ async fn deliver_inbound(
 
     let from_call = message::Sender::from(stationd::rfc822::local_part(&email.from));
 
-    // Generate a BID from the email's message-id or subject hash
     let bid = isp_bid(email);
 
     let attachments = email.attachments.clone();
@@ -491,8 +490,9 @@ fn resolve_outbound_email(
 
 /// Generate a BID for an ISP-received message.
 ///
-/// Uses a hash of the sender, subject and body to create a deterministic
-/// BID for deduplication. Format: `ISP_XXXX` where XXXX is a hex hash.
+/// The BID contains a hash of the sender, subject and body, so that the
+/// same email always gets the same BID and a duplicate is recognized.
+/// The format is `ISP_XXXXXXXX`, where the X's are the hash in hex.
 fn isp_bid(email: &ReceivedEmail) -> urf::types::message::Bid {
     let mut crc = crc32fast::Hasher::new();
     crc.update(email.from.as_bytes());

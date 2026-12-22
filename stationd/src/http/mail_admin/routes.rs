@@ -2,7 +2,7 @@
 
 //! Axum route handlers for the mail admin interface.
 //!
-//! All routes require HTTP Basic auth (sysop password).
+//! All routes require sysop authentication by HTTP Basic auth.
 
 use axum::Router;
 use axum::extract::{Path, Query, State};

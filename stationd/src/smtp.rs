@@ -258,8 +258,6 @@ impl Session {
     }
 
     /// Confirm or reject authentication after VerifyAuth.
-    ///
-    /// Called by the server wiring layer after checking credentials.
     pub(crate) fn confirm_auth(&mut self, proved: Option<&station::Callsign>) -> Vec<Response> {
         match proved {
             Some(operator) => {
@@ -283,7 +281,6 @@ impl Session {
                 crate::rfc822::Content::parse(&lines.join("\r\n"));
             vec![Response::StoreMessage { from, to, subject, body, attachments }]
         } else {
-            // Accumulate line
             lines.push(crate::wire::unstuffed(line).to_owned());
             self.state = State::Data { from, to, lines };
             Vec::new()
@@ -373,7 +370,6 @@ where
         clock: urf::types::time::Clock::system(),
     };
 
-    // Send greeting
     let actions = conn.session.on_connect();
     send_smtp_responses(&mut conn.lines, &actions).await?;
 
@@ -453,9 +449,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                         }
                     }
                     if succeeded > 0 {
-                        // At least one recipient was delivered.  Respond 250
-                        // so the client does not retry already-committed
-                        // messages.  BID dedup handles retries safely.
+                        // At least one recipient was delivered.  Respond
+                        // 250 so that the client does not retry, because
+                        // a retry would be given new BIDs and would store
+                        // the delivered messages again.
                         if !failed_recipients.is_empty() {
                             log::warn!(
                                 "SMTP: partial delivery — {succeeded} OK, {} failed: {}",

@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! The heard-stations updater: it feeds ubbnode's MHEARD store from
-//! the monitor.
+//! Feeds the MHEARD store from the monitor.
 
 use urf::wire::monitor::{Event, Heard, Station};
-
-// ── Heard stations ───────────────────────────────────────────────
 
 pub fn spawn_mheard_updater(
     monitor_tx: &tokio::sync::broadcast::Sender<Event>,

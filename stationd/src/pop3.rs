@@ -131,8 +131,9 @@ impl Session {
         }
     }
 
-    /// Confirm or reject authentication after FetchMailbox: the
-    /// operator's maildrop, or nothing.
+    /// Confirm or reject authentication after FetchMailbox.  `maildrop`
+    /// is the operator and their messages, or `None` if authentication
+    /// failed.
     pub(crate) fn confirm_auth(
         &mut self,
         maildrop: Option<(station::Callsign, Vec<MailboxEntry>)>,
@@ -171,7 +172,6 @@ impl Session {
 
     fn handle_list(&self, arg: &str) -> Vec<Response> {
         if arg.is_empty() {
-            // List all
             let mut lines = vec![format!(
                 "+OK {} messages ({} octets)",
                 self.active_count(),
@@ -183,7 +183,6 @@ impl Session {
             lines.push(".".into());
             vec![Response::MultiLine(lines)]
         } else {
-            // List specific
             if let Ok(seq) = arg.parse::<usize>()
                 && let Some(entry) = self.find_entry(seq)
             {
@@ -248,7 +247,6 @@ impl Session {
 
     fn handle_uidl(&self, arg: &str) -> Vec<Response> {
         if arg.is_empty() {
-            // List all UIDs
             let mut lines = vec!["+OK".into()];
             for entry in self.active_entries() {
                 lines.push(format!("{} {}", entry.seq, entry.msg_id));

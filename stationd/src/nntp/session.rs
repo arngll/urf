@@ -8,7 +8,7 @@
 //! ## Supported commands
 //!
 //! GROUP, LISTGROUP, ARTICLE, HEAD, BODY, STAT, LIST, XOVER, XHDR,
-//! NEWGROUPS, DATE, POST, AUTHINFO USER/PASS, MODE READER, QUIT.
+//! NEWNEWS, NEWGROUPS, DATE, POST, AUTHINFO USER/PASS, MODE READER, QUIT.
 
 use jiff::Timestamp;
 
@@ -49,9 +49,9 @@ pub(crate) enum Response {
     FetchGroup(message::Recipient),
     /// Fetch an article (caller retrieves and formats).
     FetchArticle { msg_id: message::Id, parts: ArticleParts, article_num: usize },
-    /// Fetch the overview of the articles numbered `low..=high` in
-    /// the selected group; the numbers are the group's, as GROUP
-    /// reported them, not message ids.
+    /// Fetch the overview of the articles numbered `low..=high` in the
+    /// selected group.  These are the group's own article numbers, as
+    /// GROUP reported them, and not message ids.
     FetchXover { category: message::Recipient, low: usize, high: usize },
     /// Post a bulletin message.
     PostMessage {
@@ -131,7 +131,6 @@ impl Session {
 
     /// Process one line of input from the client.
     pub(crate) fn process_line(&mut self, line: &str, now: Timestamp) -> Vec<Response> {
-        // Handle POST data collection
         if let Some((operator, mut lines)) = self.post.take() {
             if line.trim() == "." {
                 return Self::finish_post(&operator, &lines);
@@ -333,7 +332,7 @@ impl Session {
         if wildmat.is_empty() || date_time.is_empty() {
             return vec![Response::Reply("501 Syntax: NEWNEWS wildmat date time".into())];
         }
-        // date_time is "YYYYMMDD HHMMSS" or "YYMMDD HHMMSS" (combined from splitn)
+        // date_time is "YYYYMMDD HHMMSS" or "YYMMDD HHMMSS".
         let (date_str, time_str) = date_time.split_once(' ').unwrap_or((date_time, "000000"));
         let since = parse_nntp_datetime(date_str, time_str, now).unwrap_or(Timestamp::UNIX_EPOCH);
         vec![Response::FetchNewNews { wildmat: wildmat.to_string(), since }]

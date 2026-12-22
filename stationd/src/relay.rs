@@ -2,22 +2,21 @@
 
 //! Relay port server for Winlink/PAT gateway service.
 //!
-//! Accepts TCP connections, authenticates with a callsign + password
-//! prompt, then enters FBB mail relay (forwarding) mode directly.
-//! Supports PAT gateway mode where the password field encodes a
-//! `password$port$call` connect instruction.
+//! Accepts TCP connections, reads a callsign and a password, and then
+//! runs a mail forwarding session.  A password of the form
+//! `password$port$call` selects PAT gateway mode, which connects the
+//! client to the station `call` instead.
 //!
-//! The relay port is a transport, not a BBS session.  After
-//! authentication it speaks forwarding protocol (B2F/FBB), not
-//! interactive text commands.
+//! The relay port is not a BBS session.  After login it speaks the
+//! forwarding protocol (B2F/FBB) and takes no interactive text commands.
 //!
 //! ## Incoming FBB protocol flow
 //!
-//! After authentication the relay exchanges SIDs with the remote
-//! station and runs the answering side of the forward session
-//! (`apps::forward::session::answer`): the caller
-//! proposes first, we answer `FS`, take its bodies, and then propose
-//! what is queued for it.
+//! After login the relay exchanges SIDs with the remote station and runs
+//! the answering side of the forward session
+//! ([`urf::mail::forward::session::answer`]).  The caller proposes first.
+//! We answer with `FS`, receive the bodies of the messages we accepted,
+//! and then propose what is queued for the caller.
 
 use std::io;
 use std::net::SocketAddr;
@@ -47,15 +46,14 @@ const MAX_LINE_LEN: usize = 512;
 /// What a relay login asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Mode {
-    /// Normal relay mode — connect to the configured BBS application.
+    /// Normal relay mode: forward mail with this station's BBS.
     Relay,
-    /// PAT gateway mode — `password$port$call` directing a connect to
-    /// `remote`, over AX.25 on `port` or over NET/ROM when the port is
-    /// `0`.
+    /// PAT gateway mode, `password$port$call`: connect to `remote`, over
+    /// AX.25 on `port`, or over NET/ROM when the port is `0`.
     Pat { port: Option<port::Num>, remote: station::Id },
 }
 
-/// A gateway login whose port or station will not read.
+/// The part of a gateway login that could not be parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Refusal {
     /// The text between the `$`s was not a port number.
@@ -64,9 +62,9 @@ pub(crate) enum Refusal {
     NotACallsign(String),
 }
 
-/// Read a relay password for PAT gateway mode: `password$port$call`
-/// with both fields present is a gateway login, anything else is a
-/// relay login.
+/// Parse a relay password.  `password$port$call`, with neither the port
+/// nor the call empty, is a gateway login, and anything else is a relay
+/// login.
 pub(crate) fn login_mode(password: &str) -> Result<Mode, Refusal> {
     let mut parts = password.splitn(3, '$');
     let (Some(_), Some(port), Some(call)) = (parts.next(), parts.next(), parts.next()) else {
@@ -89,7 +87,7 @@ pub enum Login {
     Checked(urf::auth::AuthService),
 }
 
-/// Start the relay server on `addr` as a background tokio task.
+/// Start the relay server as a background tokio task.
 pub async fn start_relay_server(
     binding: serve::Binding,
     fallback_to_relay: bool,
@@ -175,7 +173,6 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
 ) -> io::Result<()> {
     let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
 
-    // Read callsign.
     let Some(callsign_str) = read_line(&mut framed).await else { return Ok(()) };
     let callsign_str = callsign_str.trim().to_string();
     if callsign_str.is_empty() {
@@ -185,13 +182,11 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
     let call = station::Id::parse(&callsign_str)
         .map_err(|e| io::Error::other(format!("invalid callsign: {e}")))?;
 
-    // Send password prompt.
     framed.get_mut().write_all(b"Password :\r\n").await?;
 
-    // Read password.  By default the relay port does not validate
-    // the password — this matches the original C implementation
-    // (DataSocket_ReadRelay in TelnetV6.c).  Authentication happens at the
-    // BBS forwarding-protocol layer, not the transport layer.
+    // By default the relay port does not check the password, as in LinBPQ
+    // (DataSocket_ReadRelay in TelnetV6.c).  Authentication happens in
+    // the BBS forwarding protocol, not here.
     let Some(password_line) = read_line(&mut framed).await else { return Ok(()) };
     let password = password_line.trim();
 
@@ -210,7 +205,6 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
         }
     }
 
-    // Check for PAT gateway mode.
     match login_mode(password) {
         Ok(Mode::Relay) => {}
         Ok(Mode::Pat { port, remote }) => {
@@ -232,7 +226,6 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
 
     log::info!("Relay {addr}: {call} connecting (FBB mail relay)");
 
-    // Send fallback message if configured.
     if let Some(msg) = fallback_msg {
         framed.get_mut().write_all(msg.as_bytes()).await?;
     }
@@ -320,7 +313,6 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
     remote_call: &station::Id,
     forward: Option<&urf::mail::forward::Handle>,
 ) -> io::Result<()> {
-    // Build and send our SID.
     let offer = match forward {
         Some(forward) => {
             forward.offer(remote_call).await.map_err(|e| io::Error::other(e.to_string()))?

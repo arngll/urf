@@ -2,10 +2,11 @@
 
 //! Telnet stream wrapper using the `nectar` crate for RFC 854 IAC handling.
 //!
-//! [`TelnetStream`] wraps an `AsyncRead + AsyncWrite` stream, splitting it
-//! into independent read/write halves framed with `nectar::TelnetCodec`.
-//! The codec operates in character mode, producing [`TelnetEvent::Character`]
-//! for each byte.  Line assembly, echo, and backspace are handled locally.
+//! [`TelnetStream`] wraps an `AsyncRead + AsyncWrite` stream and splits
+//! it into independent read and write halves.  [`Decode`] produces a
+//! [`TelnetEvent::Character`] for each byte read, and
+//! `nectar::TelnetCodec` encodes what is written.  Line assembly, echo,
+//! and backspace are handled locally.
 //!
 //! Fields are `pub` to allow disjoint borrowing in `tokio::select!` blocks.
 
@@ -129,9 +130,9 @@ pub struct TelnetStream<S: AsyncRead + AsyncWrite + Unpin> {
 impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
     /// Wrap a stream, splitting it into independent read/write halves.
     ///
-    /// Both halves use `nectar::TelnetCodec` in character mode
-    /// (`message_mode = false`) so that each byte arrives as a separate
-    /// [`TelnetEvent::Character`].
+    /// The reader uses [`Decode`], so each byte arrives as a separate
+    /// [`TelnetEvent::Character`].  The writer uses `nectar::TelnetCodec`
+    /// in character mode (`message_mode = false`).
     pub fn new(stream: S) -> Self {
         let (read_half, write_half) = tokio::io::split(stream);
 

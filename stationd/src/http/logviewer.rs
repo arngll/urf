@@ -19,10 +19,6 @@ use super::HttpState;
 use super::auth::SysopAuth;
 use super::layout;
 
-// ---------------------------------------------------------------------------
-// Extra CSS
-// ---------------------------------------------------------------------------
-
 /// Extra CSS for the log viewer (beyond shared base).
 const EXTRA_CSS: &str = r"
 pre { background: #fff; border: 1px solid #ccc; padding: 10px; overflow-x: auto; font-size: 13px; max-height: 80vh; overflow-y: auto; }
@@ -258,10 +254,6 @@ pub(crate) async fn handle_log_view(
 
     Ok(page_log_view(&node_id, &safe_name, &content).into_response())
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

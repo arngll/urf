@@ -213,7 +213,7 @@ impl russh_sftp::server::Handler for SftpSession {
     }
 
     async fn lstat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
-        // No symlinks — same as stat.
+        // There are no symlinks, so this is the same as `stat`.
         let attrs = self.path_attrs(Path::new(&path))?;
         Ok(Attrs { id, attrs })
     }

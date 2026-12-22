@@ -4,15 +4,10 @@
 //!
 //! Design: [http-terminal](/docs/ubbnode/design/http-terminal.md)
 //!
-//! Replaces the frameset-based polling terminal with a WebSocket
-//! transport that plugs into the existing session infrastructure.
-//! The sysop's browser opens a WebSocket connection; the server
-//! bridges it with a [`ws_bridge`](super::ws_io::ws_bridge) and runs a
-//! session — identical to telnet.
-//!
-//! All node commands, mode transitions (BBS, Chat, Gateway), and
-//! session lifecycle work through the standard session/mode
-//! machinery.
+//! The sysop's browser opens a WebSocket connection, and
+//! [`ws_bridge`](super::ws_io::ws_bridge) carries it to a session.  The
+//! session runs as one over telnet does, with the same node commands and
+//! the same modes (BBS, Chat, Gateway).
 
 use std::net::SocketAddr;
 
@@ -58,8 +53,9 @@ async fn handle_terminal_ws(
 
 /// Run a WebSocket terminal session.
 ///
-/// Follows the same flow as `handle_telnet_connection`:
-/// authenticate → register → wrap IO → session loop → deregister.
+/// Offers one end of a circuit to the session manager, as a login by the
+/// sysop who authenticated, and bridges the socket to the other end until
+/// either side closes.
 async fn run_terminal_session(
     socket: axum::extract::ws::WebSocket,
     state: HttpState,
@@ -222,10 +218,6 @@ fn client_js() -> &'static str {
     });
 })();"
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
