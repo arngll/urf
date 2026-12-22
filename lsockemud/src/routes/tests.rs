@@ -269,6 +269,21 @@ async fn clearing_the_rose_routes_removes_each_route_packetd_lists() {
 }
 
 #[tokio::test]
+async fn clearing_the_rose_routes_goes_on_past_one_that_is_already_gone() {
+    let (packetd, recorder) = packetd(Vec::new()).await;
+    let listed = vec![
+        route_to("3100760000", "G4KLX"),
+        route_to("3100769999", "G4KLX"),
+        route_to("2080000000", "N0CALL"),
+    ];
+    recorder.routes_as(Routes { rose: listed.clone(), ..Routes::default() });
+    assert_eq!(Change::ClearRose.make(&packetd).await, Ok(()));
+    let expected: Vec<_> = listed.into_iter().map(route_removed).collect();
+    assert_eq!(recorder.routes_removed(), expected);
+    assert_eq!(packetd.routes().await.unwrap().rose, []);
+}
+
+#[tokio::test]
 async fn a_change_while_packetd_is_out_of_reach_is_enetdown() {
     let (attached, packetd) = watch::channel(None);
     let reply = change(&packetd, Change::ClearRose).await;
