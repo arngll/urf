@@ -6,8 +6,8 @@
 //! thread does the traceback.
 //!
 //! This is most efficient for frame-sized inputs (hundreds to thousands
-//! of trellis steps) where the compute-to-transfer ratio justifies
-//! the GPU dispatch overhead.
+//! of trellis steps), where there is enough computation to justify the
+//! cost of transferring the data and dispatching the shader.
 
 use bytemuck::{Pod, Zeroable};
 

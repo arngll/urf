@@ -8,8 +8,8 @@
 // negative means a 0 is more likely, and the magnitude is the confidence.
 //
 // The path metric is the sum of (soft_value * decided_scrambled_bit) along
-// the path, with the bit taken as +1 or -1. Higher is better, because we
-// maximize correlation and do not minimize distance.
+// the path, with the bit taken as +1 or -1. Higher is better, because the
+// metric is a correlation and not a distance.
 //
 // The scrambler is rate 1, so the most likely path takes every scrambled
 // bit according to its sign, and the result is what the hard descrambler
