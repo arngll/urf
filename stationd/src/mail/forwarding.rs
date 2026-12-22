@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: ISC
 
-//! Forwarding — scheduling, TX queue building, and remote management.
+//! Scheduling of forward sessions, transmit queues, and the configuration
+//! of remotes.
 //!
-//! Coordinates with the message store (passed by reference, not owned) to
-//! build transmit queues and process received messages. The send queue
-//! (which messages need to go to which remotes) is stored in the SQLite
-//! message database via `message::Handle::enqueue_and_mark_routed` and related
-//! methods.
+//! The message store is passed in by reference and is not owned here.
+//! The send queue, which says which messages are waiting for which
+//! remotes, is in the message store's SQLite database (see
+//! `message::Handle::enqueue_and_mark_routed` and related methods).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -47,7 +47,8 @@ struct Scheduled {
     reached: Option<Timestamp>,
 }
 
-/// Forwarding — manages scheduling and remote configuration.
+/// The remotes that mail is forwarded to, with their configuration and
+/// timers.
 pub struct Forwarding {
     local: station::Id,
     bbs: r_line::Bbs,
@@ -121,7 +122,9 @@ impl Forwarding {
         self.partners.len()
     }
 
-    /// Called periodically (~60s). Decrements timers, returns station IDs ready to connect.
+    /// Subtract `elapsed` from each remote's timer, and return the
+    /// remotes that are due for a session.  The forward task calls this
+    /// about every 60 seconds.
     pub(crate) fn timer_tick(&mut self, elapsed: Duration, now: Timestamp) -> Vec<station::Id> {
         let mut ready = Vec::new();
         for partner in &mut self.partners {
@@ -177,9 +180,10 @@ impl Forwarding {
         now: Timestamp,
     ) -> Result<Vec<station::Id>, StoreError> {
         let remote_ids = self.routes.for_message(msg, wp, profiles, history);
-        // Queued and marked together, even where it is for nobody: a
-        // message considered and found local is as done as one queued,
-        // and either way the scan must not weigh it again.
+        // We queue the message and mark it routed together, even when it
+        // is for no remote.  A message found to be local is as finished
+        // as a queued one, and the scan for unrouted messages must not
+        // consider either of them again.
         store.enqueue_and_mark_routed(msg.id, remote_ids.clone(), now)?;
         Ok(remote_ids)
     }
@@ -233,9 +237,9 @@ impl Forwarding {
         Ok(queue)
     }
 
-    /// Decide a partner's proposals: one with a BID the store
-    /// knows is declined, one the filters would throw away is declined,
-    /// and everything else accepted.
+    /// Decide which of a partner's proposals to accept.  A proposal is
+    /// declined if the filters would throw the message away or the store
+    /// already knows its BID, and deferred if the store cannot be read.
     pub(crate) fn dispositions(
         &self,
         proposals: &[Proposal],

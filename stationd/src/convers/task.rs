@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-//! The CONVERS conference as a task.
+//! The task that runs the CONVERS conference.
 //!
 //! Design: [convers](/docs/ubbnode/design/convers.md)
 //!
-//! One task per configured link keeps that link up: it opens a
-//! circuit, relays lines until it ends, and opens it again after
-//! `RELINK`.
+//! One task per configured link keeps that link up.  It opens a circuit,
+//! relays lines until the circuit ends, waits, and opens another.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -377,11 +376,11 @@ async fn run_link(
     }
 }
 
-/// Open one link and relay it until it ends.
+/// Open one link and relay lines over it until it ends.
 ///
-/// The conference greets the far end as the link comes up, which is
-/// what says we are a host and not a person; this task only carries
-/// the lines.
+/// The conference greets the far end when the link comes up, which tells
+/// it that we are a host and not a person.  This task only carries the
+/// lines.
 async fn open(
     link: Id,
     dst: &station::Id,

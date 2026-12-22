@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! Connect script parser — converts raw script strings into typed commands.
+//! Connect script parser, which converts raw script strings into typed
+//! commands.
 
 use std::time::Duration;
 

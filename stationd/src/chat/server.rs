@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: ISC
 
-//! Chat server — owns all chat state and implements the chat protocol.
+//! The chat server, which owns all chat state and implements the chat
+//! protocol.
 //!
-//! The `Server` is owned by a chat async task. It handles:
-//! - Link protocol (RTL handshake, state sync, keepalives)
-//! - Gossip relay (flood messages to all links except origin)
-//! - Duplicate suppression (5-second window, 99-char prefix match)
+//! The chat task owns the `Server`, which handles:
+//! - the link protocol (the RTL handshake, state synchronization and
+//!   keepalives)
+//! - relaying frames from one link to the others
+//! - duplicate suppression (a line from the same user with the same first
+//!   99 characters within 5 seconds)
 //!
-//! Link IO uses structured [`LinkMessage`] values: the server sends
-//! and receives `Frame` or `Handshake` variants.  The bridge task at
-//! the IO boundary handles wire encoding (`\r`-delimited) and reassembly.
+//! The server sends and receives structured [`LinkMessage`] values, each
+//! a `Frame` or a `Handshake`.  The link task encodes them for the wire,
+//! where `\r` ends each one, and reassembles what it receives.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroUsize;
@@ -129,7 +132,7 @@ impl Server {
         }
     }
 
-    /// Our node station ID.
+    /// This node's station ID.
     pub(crate) fn node_id(&self) -> station::Id {
         self.config.node_id
     }
@@ -176,7 +179,8 @@ impl Server {
         topics.into_iter().collect()
     }
 
-    /// Every link the task must run: its id and the node it reaches.
+    /// Every link that the task must run: its id and the node it connects
+    /// to.
     pub(crate) fn links(&self) -> impl Iterator<Item = (LinkId, &station::Id)> {
         self.links.iter().map(|link| (link.id, &self.config.links[link.config_index].id))
     }
@@ -196,7 +200,7 @@ impl Server {
     }
 
     // ========================================================================
-    // What the hub tells us of the members here
+    // Events from the hub about members at this node
     // ========================================================================
 
     fn here(&self, who: &station::Id) -> (station::Id, station::Id) {
@@ -288,10 +292,7 @@ impl Server {
     // Link Protocol API
     // ========================================================================
 
-    /// Process a structured message received from a link.
-    ///
-    /// The bridge task handles `\r`-delimited reassembly and parsing;
-    /// the server receives pre-parsed [`LinkMessage`] values.
+    /// Process a message received from a link.
     pub(crate) fn link_message_received(&mut self, link_id: LinkId, msg: LinkMessage) {
         let Some(life) = self.find_link(link_id).map(|link| link.life) else { return };
         if life.is_answering() {
@@ -328,17 +329,17 @@ impl Server {
         }
     }
 
-    /// Link's L4 session connected (outgoing). Send *RTL handshake.
+    /// Record that an outgoing link connected, and send the *RTL
+    /// handshake.
     pub(crate) fn link_connected(&mut self, link_id: LinkId, outbound: backlog::Writer<Outbound>) {
         self.link_txs.insert(link_id, outbound);
         if let Some(link) = self.find_link_mut(link_id) {
-            // The link task's session is up, whatever the server thought:
-            // a task that reconnected after a drop the server saw is
-            // greeting again.
+            // The link task has a new session, whatever state we had
+            // recorded for the link.  A task that reconnected after a
+            // drop that we also saw starts again with a greeting.
             link.life = Life::Greeting;
             link.last_heard = Instant::now();
 
-            // Send *RTL handshake
             self.send_to_link(link_id, "*RTL");
         }
     }
@@ -381,7 +382,8 @@ impl Server {
         }
     }
 
-    /// Link's L4 session disconnected. Clean up remote users/nodes from this link.
+    /// Record that a link disconnected, and remove the users and nodes
+    /// known through it.
     pub(crate) fn link_disconnected(&mut self, link_id: LinkId) {
         self.link_txs.remove(&link_id);
         if let Some(link) = self.find_link_mut(link_id) {
@@ -414,7 +416,7 @@ impl Server {
         }
     }
 
-    /// Process incoming *RTL handshake from a link.
+    /// Process an incoming *RTL handshake from a link.
     fn handle_rtl(&mut self, link_id: LinkId) {
         let Some(link) = self.find_link(link_id) else { return };
         let neighbor = self.config.links[link.config_index].id;
@@ -442,7 +444,7 @@ impl Server {
         }
     }
 
-    /// Process OK response to our *RTL. Transition to Linked.
+    /// Process the OK that answers our *RTL, which completes the link.
     fn handle_ok(&mut self, link_id: LinkId) {
         if self.neighbor_known(link_id) {
             self.hang_up(link_id, Ending::Looped);
@@ -461,7 +463,6 @@ impl Server {
         let config_index = link.config_index;
         let LinkCfg { id: cfg_id, alias: cfg_alias } = self.config.links[config_index].clone();
 
-        // Add remote node
         self.nodes
             .entry(cfg_id)
             .or_insert_with(|| Node::heard(cfg_id, cfg_alias, None))
@@ -474,11 +475,12 @@ impl Server {
     }
 
     // ========================================================================
-    // Gossip Relay — process_control_frame
+    // Frames relayed from other nodes
     // ========================================================================
 
     fn process_control_frame(&mut self, origin_link: LinkId, frame: &Frame) {
-        // Loop prevention: ignore frames where node == our_node
+        // Ignore our own frames, which come back if the links form a
+        // loop, and frames from nodes we do not know.
         if frame.node == self.config.node_id || !self.nodes.contains_key(&frame.node) {
             return;
         }
@@ -696,14 +698,12 @@ impl Server {
             link.last_heard = Instant::now();
         }
 
-        // Update version if provided
         if let [_, version, ..] = frame.fields.as_slice()
             && let Some(node) = self.nodes.get_mut(&frame.node)
         {
             node.version = Some(version.clone());
         }
 
-        // Send poll response
         let resp = protocol::frame_poll_resp(&self.config.node_id, &frame.node);
         self.send_frame(origin_link, &resp);
     }
@@ -739,7 +739,6 @@ impl Server {
             self.publish(frame.node, changed);
         }
 
-        // Relay
         self.relay(origin_link, frame);
     }
 
@@ -834,10 +833,9 @@ impl Server {
     // Timer
     // ========================================================================
 
-    /// Called every ~10 seconds by the chat task.
-    ///
-    /// Sends keepalives to all linked nodes.  Link reconnection is
-    /// the link task's — not polled here.
+    /// Send updates and keepalives to all linked nodes.  The chat task
+    /// calls this about every 10 seconds.  It does not check for links
+    /// that are down, because each link task reconnects its own link.
     pub(crate) fn timer_tick(&mut self) {
         self.tell_links();
         self.send_keepalives();
@@ -938,7 +936,7 @@ impl Server {
         self.send_to_links_where(frame, |link| link != from && !self.known_on(&frame.node, link));
     }
 
-    /// Mark a link connection as failed.
+    /// Record that an attempt to connect a link failed.
     pub(crate) fn link_connect_failed(&mut self, link_id: LinkId) {
         if let Some(link) = self.find_link_mut(link_id) {
             link.life = Life::Idle;

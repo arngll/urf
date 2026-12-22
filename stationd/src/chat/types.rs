@@ -45,7 +45,7 @@ pub(crate) struct Node {
     pub id: station::Id,
     /// Node alias.
     pub alias: Option<netrom::Alias>,
-    /// Node software version (if reported).
+    /// The node's software version, if it has reported one.
     pub version: Option<String>,
     pub refs: BTreeMap<LinkId, NonZeroU32>,
 }

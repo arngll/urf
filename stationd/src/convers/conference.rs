@@ -4,8 +4,8 @@
 //!
 //! Design: [convers](/docs/ubbnode/design/convers.md)
 //!
-//! Sans-IO.  Everything that happens is a method returning what to
-//! say and to whom; delivering them is the caller's business.
+//! This module does no I/O.  Each event is a method call that returns
+//! what to say and to whom, and the caller delivers it.
 
 use std::collections::BTreeMap;
 
@@ -32,20 +32,21 @@ pub(crate) enum Say {
     Close(Id),
 }
 
-/// What this station knows a linked host by.
+/// What this station knows about a linked host.
 ///
-/// The name is what the wire calls that host, which its members are
-/// recorded under; it is empty until the host greets us.
+/// The name is the one the host gives itself on the wire, and its members
+/// are recorded under it.  It is empty until the host greets us.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Greeting {
     name: Name,
     opened: bool,
-    /// Whether our own greeting has gone to them.  A link we opened
-    /// is greeted as it comes up; one that called us is greeted in
-    /// answer, once, so that each end learns the other's name.
+    /// Whether we have sent the host our greeting.  We greet a host as
+    /// soon as a link we opened comes up.  We greet a host that called us
+    /// once, in answer to its own greeting, so that each end learns the
+    /// other's name.
     greeted: bool,
-    /// Whether this is the spare of two links to the same host, which
-    /// nothing is said on so that nothing is said twice.
+    /// Whether this is the spare of two links to the same host.  We send
+    /// nothing on the spare, so that nothing is said twice.
     mute: bool,
 }
 
@@ -55,7 +56,7 @@ struct Remote {
     via: Id,
 }
 
-/// What the greeting says this host runs.
+/// The revision given in our greeting.
 const REVISION: &str = "1.0";
 
 fn seen(member: &Member) -> Seen {
@@ -74,11 +75,11 @@ fn seen(member: &Member) -> Seen {
 pub(crate) struct Conference {
     /// This host's name, as it goes on the wire.
     host: Name,
-    /// Callers here, by their callsign.
+    /// Members at this host, keyed by callsign.
     local: BTreeMap<String, Member>,
     /// Members at other hosts, keyed by name.
     remote: BTreeMap<Name, Remote>,
-    /// The hosts we are linked to, by the circuit each stands on.
+    /// The hosts we are linked to, keyed by link.
     linked: BTreeMap<Id, Greeting>,
     clock: Clock,
 }
@@ -94,7 +95,8 @@ impl Conference {
         }
     }
 
-    /// The time as the wire counts it: seconds since the Unix epoch.
+    /// The current time as the protocol gives it, in seconds since the
+    /// Unix epoch.
     fn at(&self) -> u64 {
         u64::try_from(self.clock.now().as_second()).unwrap_or(0)
     }
@@ -204,17 +206,18 @@ impl Conference {
         vec![Say::Hosts(Host::Invite { from: member.name.clone(), to, channel })]
     }
 
-    /// Which circuits are hosts, which is everyone the conference
-    /// tells what happens here.
+    /// The links on which the conference reports what happens here, which
+    /// are all of them except the spares.
     pub(crate) fn hosts(&self) -> Vec<Id> {
         self.linked.iter().filter(|(_, known)| !known.mute).map(|(id, _)| *id).collect()
     }
 
-    /// A link this station opened came up.
+    /// Record that a link this station opened came up, and greet the
+    /// host.
     ///
-    /// The greeting is what says we are a host and not a person, so
-    /// it goes first; the far end learns our name from it, and we
-    /// learn theirs from the one they send back.
+    /// The greeting goes first because it tells the far end that we are a
+    /// host and not a person.  The far end learns our name from it, and
+    /// we learn theirs from the greeting they send back.
     pub(crate) fn linked(&mut self, link: Id) -> Vec<Say> {
         self.linked.insert(
             link,
@@ -233,12 +236,12 @@ impl Conference {
         self.told(link, message)
     }
 
-    /// The spare of two links to the same host, if this greeting
-    /// makes one: the link opened by the higher-named host.
+    /// The spare link, if this greeting gives us two links to the same
+    /// host.
     ///
-    /// We opened one end or they did, and each host names the same
-    /// spare, so both fall silent on the same circuit and one link
-    /// between the two of them speaks.
+    /// The spare is the link opened by the host whose name sorts higher.
+    /// Both hosts choose the same spare and stop sending on it, which
+    /// leaves one link in use between them.
     fn duplicate(&self, link: Id, name: &Name) -> Option<Id> {
         let opened = self.linked.get(&link).is_some_and(|known| known.opened);
         let (other, older) =
@@ -307,19 +310,20 @@ impl Conference {
         Say::Bus(member.host.clone(), event)
     }
 
-    /// What another host told us.
+    /// Process a message from another host.
     pub(crate) fn told(&mut self, link: Id, message: Host) -> Vec<Say> {
         match message {
             Host::Hello { name, .. } if name == self.host => {
-                // Our own name coming back is a cycle.
+                // Our own name has come back to us, so the links form a
+                // cycle.
                 self.looped(link, self.host.clone(), self.host.clone())
             }
             Host::Hello { name, .. } => {
                 // Two stations that each link to the other end up with
                 // two circuits between them, and everything said would
-                // cross both.  One of them goes: the link the
-                // lower-named host opened is the one that stays, which
-                // both ends work out alike without asking.
+                // cross both.  We keep the link that the lower-named host
+                // opened.  Both ends reach that answer without asking
+                // each other.
                 let spare = self.duplicate(link, &name);
                 let known = self.linked.entry(link).or_default();
                 known.name = name.clone();
@@ -433,7 +437,8 @@ impl Conference {
         }
     }
 
-    /// A link went down: everyone at that host is gone with it.
+    /// Record that a link went down, and remove everyone at that host
+    /// unless a spare link to it can take over.
     ///
     /// A member whose host we can no longer reach is not in the
     /// conference, whatever they are doing on their own node.

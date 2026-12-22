@@ -228,16 +228,13 @@ fn build_tx_queue_reads_bodies() {
     let partners = vec![make_partner("W1AW", 60)];
     let forwarding = Forwarding::new(partners, id("KZ2X"));
 
-    // Create a message in the store
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
     let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
 
-    // Route it
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
     forwarding.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
-    // Build TX queue
     let w1aw = id("W1AW");
     let queue = forwarding.build_tx_queue(&w1aw, &store).unwrap();
     assert_eq!(queue.len(), 1);
@@ -302,7 +299,6 @@ fn build_tx_queue_skips_killed() {
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
     forwarding.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
-    // Kill the message
     store.kill_message(msg_id).unwrap();
 
     let w1aw = id("W1AW");
@@ -749,7 +745,6 @@ fn run_housekeeping_expires_old_messages() {
     hdr.created = ts(1000); // very old
     let msg_id = store.create_message(hdr, "old msg").unwrap();
 
-    // Enqueue it for a remote
     store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
 
     let config = HousekeepingConfig {
@@ -764,7 +759,7 @@ fn run_housekeeping_expires_old_messages() {
     let result = forwarding.run_housekeeping(&store, &config, now);
     assert_eq!(result.expired, 1);
     assert_eq!(result.purged, 1);
-    // Send queue entries are cleaned by purge_killed in the store
+    // Housekeeping also removes a purged message from the send queue.
     assert!(store.pending_for_remote(&id("W1AW")).unwrap().is_empty());
 }
 
@@ -947,7 +942,6 @@ fn auto_generate_bid() {
     );
     let msg_id = store.create_message(hdr, "hello").unwrap();
 
-    // Enqueue via the store
     store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
 
     let w1aw = id("W1AW");

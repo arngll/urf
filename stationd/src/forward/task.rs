@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: ISC
 
-//! Forward task — owns the Forwarding and runs its timer loop.
+//! The forward task, which owns the `Forwarding` and runs its timer.
 //!
-//! The forward task is a long-lived service that:
-//! - Periodically ticks the forward timer, initiating outgoing
-//!   forward sessions when remotes are ready.
-//! - Receives forwarded messages from remote stations (via
+//! It runs for as long as the daemon does, and it:
+//! - starts outgoing forward sessions when remotes are due.
+//! - stores the messages that remotes forward to us (see
 //!   [`urf::mail::forward::Command::ReceiveMessage`]).
-//! - Runs housekeeping (message expiry, BID cleanup).
-//! - Answers queries from the web admin and BBS commands.
+//! - runs housekeeping (message expiry, BID cleanup).
+//! - answers queries from the web admin pages and BBS commands.
 //!
-//! All interaction goes through [`urf::mail::forward::Handle`], which wraps the
-//! command channel.
+//! Everything else uses it through [`urf::mail::forward::Handle`], which
+//! wraps the command channel.
 
 use jiff::Timestamp;
 use tokio::sync::mpsc;
@@ -61,14 +60,12 @@ pub struct Setup {
     pub rng: rand::rngs::StdRng,
 }
 
-/// Spawn the forward task.  Returns a handle for sending commands.
+/// Spawn the forward task, and return a handle for sending it commands.
 ///
-/// The task owns the `Forwarding`, runs a 60-second timer tick
-/// internally, and processes commands from the handle.  Forward
-/// sessions are spawned as sub-tasks when remotes become ready.
-/// Housekeeping (message expiry, BID cleanup) runs periodically at
-/// `maint_interval` (`None` disables periodic housekeeping; it can
-/// still be triggered via [`urf::mail::forward::Command::RunHousekeeping`]).
+/// The task checks its forward timers every 60 seconds, and spawns a task
+/// for each forward session.  Housekeeping (message expiry, BID cleanup)
+/// runs every `maint_interval`.  If that is `None`, it runs only when
+/// [`urf::mail::forward::Command::RunHousekeeping`] asks for it.
 pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> urf::mail::forward::Handle {
     let Setup {
         clock,
@@ -234,7 +231,6 @@ impl ForwardTask {
         self.forwarding.partner_id(&remote).cloned().unwrap_or(remote)
     }
 
-    /// Process a single forward command.
     fn process(&mut self, cmd: urf::mail::forward::Command) {
         match cmd {
             urf::mail::forward::Command::ReceiveMessage { delivery, reply } => {
@@ -364,7 +360,8 @@ impl ForwardTask {
         });
     }
 
-    /// Spawn an outgoing forward session for a ready remote.
+    /// Start an outgoing forward session to a remote now, without waiting
+    /// for its timer.
     fn forward_now(&mut self, remote: station::Id) -> Called {
         let remote = self.partner(remote);
         if self.forwarding.remote_config(&remote).is_none() {
@@ -412,15 +409,14 @@ impl ForwardTask {
         if self.forwarding_to(remote) {
             return false;
         }
-        // Verify the remote is still configured, and take how it is
-        // reached from the same place its callsign comes from.
+        // Check that the remote is still configured.  The same entry says
+        // how to reach it and gives its callsign.
         let Some(config) = self.forwarding.remote_config(remote).cloned() else {
             log::warn!("Forward: unknown remote {remote}");
             return false;
         };
         let mut dst = *remote;
 
-        // Build the TX queue for this remote.
         let tx_queue = match self.forwarding.build_tx_queue(remote, &self.messages) {
             Ok(q) => q,
             Err(e) => {
@@ -454,7 +450,8 @@ impl ForwardTask {
             return true;
         }
 
-        // Get connect script.
+        // If the connect script starts by calling a station, call that
+        // one instead of the remote.
         if !config.connect_script.is_empty() {
             let commands = crate::mail::script::parse_script(&config.connect_script);
             let script = crate::mail::script::Script::new(commands);
@@ -495,11 +492,12 @@ impl ForwardTask {
         true
     }
 
-    /// Route everything the forwarding has not yet considered.
+    /// Route every message that has not been routed yet, and return how
+    /// many there were.
     ///
-    /// The doorbell and the timer both end here, so a message reaches its
-    /// partners whether the thing that stored it thought to ring or not.
-    /// Returns how many were considered.
+    /// Both the timer and [`urf::mail::forward::Command::RoutePending`]
+    /// end up here, so a message reaches its partners even if whatever
+    /// stored it did not ask for it to be routed.
     fn route_pending(&mut self) -> usize {
         let pending = match self.messages.unrouted() {
             Ok(ids) => ids,
@@ -553,9 +551,10 @@ impl ForwardTask {
     }
 }
 
-/// How the partner is reached is its own configuration: a BBS on
-/// the same channel is an AX.25 link, one the network knows a route
-/// to is a NET/ROM circuit (usrv-bdz).
+/// The endpoint at which to call a partner, as its configuration
+/// describes it.  A BBS on the same channel is reached over an AX.25
+/// link, and one that the network knows a route to is reached over a
+/// NET/ROM circuit.
 fn endpoint(via: &ForwardVia, dst: station::Id, my_id: &station::Id) -> Endpoint {
     match via.clone() {
         ForwardVia::Netrom => Endpoint::Netrom { dst, user: *my_id },
@@ -694,7 +693,6 @@ mod tests {
         assert_eq!(hops, Some(3), "the hops to W1AW, as INP3 measured them");
         cancel.cancel();
     }
-    /// Spawn a forward task for tests.
     fn spawn_test_fwd(
         forwarding: crate::mail::Forwarding,
         hk_config: crate::mail::HousekeepingConfig,
@@ -1265,7 +1263,6 @@ mod tests {
             cancel.clone(),
         );
 
-        // Create a message and enqueue it for W1AW.
         let hdr = message::New {
             msg_type: message::Type::Bulletin,
             from: "N7LEM".into(),

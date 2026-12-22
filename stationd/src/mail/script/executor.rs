@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! Connect script executor — pure state machine.
+//! Connect script executor, a pure state machine.
 //!
-//! Driven by external events (line received, timer expired).
-//! Produces the lines to send and says what it waits for next.
+//! It is driven by external events (a line received, a timer expired).
+//! Each one produces the lines to send and what the script waits for
+//! next.
 
 use std::time::Duration;
 
@@ -67,7 +68,8 @@ struct Run {
     commands: Vec<ScriptCommand>,
     /// Current position in the command list.
     index: usize,
-    /// Whether the first Connect has been seen (L4 target).
+    /// Whether the script has passed its first Connect, which names the
+    /// station that the caller connects to.
     first_connect_seen: bool,
     options: Options,
     /// Accumulated flags.
@@ -98,11 +100,8 @@ impl Script {
         })
     }
 
-    /// Start script execution. Checks time bands and emits initial actions.
-    ///
-    /// `now` is used for TIMES checks.
+    /// Start the script, or fail if `now` is outside a TIMES band.
     pub fn start(self, now: Timestamp) -> (Vec<Vec<u8>>, Running) {
-        // Check for TIMES restriction at the start
         for cmd in &self.commands {
             if let ScriptCommand::Times(band) = cmd
                 && !band.admits(now)
@@ -126,22 +125,19 @@ impl AwaitingLine {
     pub fn line(self, line: &str) -> (Vec<Vec<u8>>, Running) {
         let upper = line.to_ascii_uppercase();
 
-        // Check for error keywords
         for keyword in ERROR_KEYWORDS {
             if upper.contains(keyword) {
-                // Look for ELSE DELAY in remaining commands
                 return (Vec::new(), self.0.handle_error());
             }
         }
 
-        // Check for success keywords
         for keyword in SUCCESS_KEYWORDS {
             if upper.contains(keyword) {
                 return self.0.advance();
             }
         }
 
-        // Neither error nor success — keep waiting
+        // The line was neither an error nor a success, so keep waiting.
         (Vec::new(), Running::AwaitingLine(self))
     }
 }
@@ -178,15 +174,16 @@ impl Run {
 
                 ScriptCommand::Connect { call } => {
                     if self.first_connect_seen {
-                        // Subsequent connect = send as raw text through session
+                        // Send any later connect as raw text through the
+                        // session.
                         sends.push(self.line(&format!("C {call}")));
                         if self.options.contains(Options::SKIP_CON) {
-                            // SKIPCON — don't wait for response
                             continue;
                         }
                         return (sends, Running::AwaitingLine(AwaitingLine(self)));
                     } else {
-                        // First connect = L4 target (already connected by caller)
+                        // The caller has already connected to the first
+                        // station.
                         self.first_connect_seen = true;
                     }
                 }
@@ -240,7 +237,6 @@ impl Run {
             }
         }
 
-        // All commands processed — script is done
         (sends, Running::Done(self.flags))
     }
 
@@ -249,9 +245,9 @@ impl Run {
         format!("{text}{ending}").into_bytes()
     }
 
-    /// Handle an error response — look for ELSE DELAY, otherwise abort.
+    /// Handle an error response: retry after the next ELSE DELAY in the
+    /// script, or fail if there is none.
     fn handle_error(mut self) -> Running {
-        // Search forward for ELSE DELAY
         while self.index < self.commands.len() {
             let cmd = &self.commands[self.index];
             self.index += 1;
@@ -264,7 +260,6 @@ impl Run {
             }
         }
 
-        // No ELSE DELAY found — abort
         Running::Failed("Connection failed, no ELSE DELAY".into())
     }
 }

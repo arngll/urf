@@ -33,8 +33,6 @@ use crate::services::beacon::{Ui, send};
 /// ```text
 /// <last_id> !!
 /// ```
-///
-/// Returns the formatted payload bytes (suitable for a UI frame body).
 pub(crate) fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
     let mut out = String::new();
 
@@ -70,8 +68,6 @@ pub(crate) fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
 /// ```text
 /// Mail for: G8BPQ M0ABC VK2DOT
 /// ```
-///
-/// Returns the formatted payload bytes (suitable for a UI frame body).
 pub(crate) fn format_mail_for_beacon(callsigns: &[urf::types::message::Recipient]) -> Vec<u8> {
     if callsigns.is_empty() {
         return Vec::new();

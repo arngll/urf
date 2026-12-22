@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: ISC
 
-//! Chat system async task.
+//! The task that runs the chat system.
 //!
 //! Design: [chat-link-tasks](/docs/ubbnode/design/chat-link-tasks.md)
 //!
-//! The chat server runs as an independent async task with a mailbox
-//! (`Command`) for incoming commands.  Each configured link gets its
-//! own **link task** (`LinkTask::run`) that owns the full lifecycle:
-//! connect, bridge, disconnect, backoff, retry.
+//! The chat server runs in a task of its own, which receives [`Command`]
+//! values on a channel.  Each configured link also has a **link task**
+//! (`LinkTask::run`), which connects the link, carries its messages, and
+//! retries after a delay when it is lost.
 //!
 //! # Architecture
 //!
@@ -74,7 +74,7 @@ const LOOPED_AT_MOST: std::time::Duration = std::time::Duration::from_secs(600);
 
 const STAYED_UP: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// Chat timer interval — matches the original 10-second tick.
+/// Chat timer interval, the same 10 seconds that LinBPQ uses.
 const TIMER_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 
 enum Command {
@@ -370,9 +370,9 @@ enum Ended {
 }
 
 impl LinkTask {
-    /// Per-link task: owns the full lifecycle of a single chat link.
-    ///
-    /// Runs a connect/bridge/retry loop.  See `docs/ubbnode/design/chat-link-tasks.md`.
+    /// Run one chat link until the task is cancelled, reconnecting it
+    /// whenever it is lost.  See
+    /// `docs/ubbnode/design/chat-link-tasks.md`.
     async fn run(mut self) {
         let mut called: Option<Circuit> = None;
 
@@ -383,7 +383,6 @@ impl LinkTask {
                     self.session(circuit, |outbound| Command::LinkAnswered { link_id, outbound })
                         .await
                 }
-                // -- Connect phase --
                 None => self.connect().await,
             };
             if self.linked_at.take().is_some_and(|at| at.elapsed() >= STAYED_UP) {
@@ -448,11 +447,9 @@ impl LinkTask {
         mut circuit: Circuit,
         up: impl FnOnce(backlog::Writer<Outbound>) -> Command,
     ) -> Ended {
-        // -- Connected --
         let (outbound, mut msg_rx) = backlog::backlog(LINK);
         let _ = self.cmd_tx.send(up(outbound)).await;
 
-        // -- Bridge loop --
         let ended = self.bridge(&mut circuit, &mut msg_rx).await;
         circuit.disconnect();
         if !matches!(ended, Ended::Replaced(_)) {
@@ -461,7 +458,8 @@ impl LinkTask {
         ended
     }
 
-    /// Bridge loop: forward data bidirectionally until disconnect or cancel.
+    /// Carry data in both directions until the circuit closes or the task
+    /// is cancelled.
     async fn bridge(
         &mut self,
         circuit: &mut Circuit,
@@ -533,7 +531,9 @@ impl LinkTask {
         self.cmd_tx.send(asked).await.is_err() || answer.await != Ok(false)
     }
 
-    /// Sleep for backoff duration.
+    /// Wait for `delay` plus a random extra of up to half of it.  The
+    /// wait ends early if the remote node calls us, in which case its
+    /// circuit is returned.
     async fn back_off(&mut self, delay: std::time::Duration) -> Option<Circuit> {
         let delay = delay + self.rng.random_range(std::time::Duration::ZERO..=delay / 2);
         let deadline = Instant::now() + delay;

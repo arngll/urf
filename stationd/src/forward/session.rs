@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-//! Forward session async task — drives typestate phases via decomposed handles.
+//! A task that forwards mail to one remote.
 //!
-//! Spawned when a forward timer fires for a remote. Connects via L4,
-//! runs the FBB protocol state machine, dispatches actions (store messages,
-//! mark forwarded) through the decomposed handles.
+//! The forward task spawns one when a remote's forward timer fires or
+//! when somebody asks for a session.  It connects to the remote through
+//! packetd, runs the FBB protocol, and asks the forward task to store the
+//! messages it receives and to mark the ones it sent.
 
 use bytes::Bytes;
 use jiff::Timestamp;
@@ -47,9 +48,9 @@ const BBS_IDLE_TIME: Duration = Duration::from_secs(900);
 
 /// Run an outgoing forward session to a remote.
 ///
-/// Connects to `endpoint` through packetd, optionally runs
-/// a connect script for multi-hop routing, then exchanges FBB protocol
-/// and disconnects.  Store mutations go through the `ForwardHandle`.
+/// Connects to `endpoint` through packetd, runs the partner's connect
+/// script if it has one, exchanges mail with the FBB protocol, and
+/// disconnects.  Changes to the store go through the `ForwardHandle`.
 pub(crate) async fn run_forward_session(
     packet: Arc<urf::packetd::Protocol>,
     fwd: ForwardHandle,
@@ -66,7 +67,6 @@ pub(crate) async fn run_forward_session(
     };
     let l4 = &mut circuit;
 
-    // Run connect script if present
     let mut tx_queue = tx_queue;
     let mut partner = Cow::Borrowed(&*partner);
     let mut idle = Some(BBS_IDLE_TIME);
@@ -83,7 +83,6 @@ pub(crate) async fn run_forward_session(
                     partner.to_mut().forwarding = Forwarding::Mbl { ctrl_z: false };
                 }
                 idle = flags.idle_time.or(idle);
-                // Apply msg_filter to TX queue
                 if let Some(ref filter) = flags.msg_filter {
                     tx_queue.retain(|entry| filter.allows(entry.proposal.header.msg_type));
                 }
@@ -107,10 +106,11 @@ pub(crate) async fn run_forward_session(
     log::info!("Forward[{remote}]: session with {dst} complete");
 }
 
-/// Run the connect script phase, sending what the script says and
-/// answering what it waits for.
+/// Run the connect script, sending its lines and waiting for the
+/// responses it expects.
 ///
-/// Returns the accumulated `ScriptFlags` on success, or an `Error` on failure.
+/// Returns the `ScriptFlags` that the script set, or an `Error` if it
+/// failed.
 async fn run_script_phase(
     remote: &station::Id,
     script_lines: &[String],

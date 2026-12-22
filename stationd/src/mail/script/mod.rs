@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! Connect script system — multi-hop connections, time bands, retry logic.
+//! Connect scripts, which make multi-hop connections, restrict them to
+//! time bands, and retry them.
 //!
 //! Scripts are parsed from configuration and executed by the forward
 //! session to establish connections through intermediate nodes.

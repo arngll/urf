@@ -680,13 +680,14 @@ mod tests {
         let routes = Routes::new(&partners, &here("W1AW.GBR.EU"));
         assert_eq!(sent(&routes, &bulletin("EU")), ["G8BPQ", "DB0FOO"]);
 
-        // One to Germany has not arrived: it is directed by the routes
-        // for a personal message, and only Germany has one.
+        // A bulletin to Germany has not arrived yet, so it follows the
+        // routes for a personal message, and only the partner in Germany
+        // has one.
         assert_eq!(sent(&routes, &bulletin("DEU.EU")), ["DB0FOO"]);
 
-        // The same bulletin at a station in Germany has arrived, and
-        // goes to every partner in Germany, routes for a personal
-        // message or none.
+        // At a station in Germany the same bulletin has arrived, so it
+        // goes to every partner in Germany, whether or not the partner
+        // has a route for a personal message.
         let routes = Routes::new(&partners, &here("DB0BAR.DEU.EU"));
         assert_eq!(sent(&routes, &bulletin("DEU.EU")), ["DB0FOO", "DB0BAZ"]);
     }

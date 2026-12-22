@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! Housekeeping — age-based message expiry, purge, BID cleanup.
+//! Age-based expiry of messages, and the lifetimes that control it.
 //!
-//! Pure logic: no I/O. The caller (Forwarding or tick loop) owns the
-//! message store and passes it in.
+//! This module is pure logic and does no I/O.  The caller owns the message
+//! store and passes in what was read from it.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -234,7 +234,8 @@ mod tests {
     #[test]
     fn expire_personal_old() {
         let now = ts(100_000);
-        // make_header creates New status, so personal_unread applies
+        // The message has not been read, so its age counts from when it
+        // was created.
         let config = HousekeepingConfig {
             personal: secs(1000),
             bulletin: days(30),
@@ -381,7 +382,7 @@ mod tests {
     #[test]
     fn personal_read_uses_read_at() {
         let now = ts(100_000);
-        // personal_read=500s, but message was read recently at now-100
+        // The lifetime is 500s, but the message was read at now-100.
         let config = HousekeepingConfig { personal: secs(500), ..Default::default() };
         let mut hdr = make_header(message::Id(1), message::Type::Personal, ts(90_000));
         hdr.read_at = Some(ts(99_900)); // read recently
@@ -433,7 +434,8 @@ mod tests {
     fn bulletin_forwarded_always_uses_created() {
         let now = ts(100_000);
         let config = HousekeepingConfig { bulletin: secs(5000), ..Default::default() };
-        // Bulletin forwarded: C uses datecreated, not datechanged
+        // LinBPQ also uses datecreated, not datechanged, for a forwarded
+        // bulletin.
         let mut hdr = make_header(message::Id(1), message::Type::Bulletin, ts(90_000));
         hdr.forwarded_at = Some(ts(99_900)); // forwarded recently, but created long ago
         let expired = expire_in_store(&[hdr], &queued(&[]), &config, now).ids;
