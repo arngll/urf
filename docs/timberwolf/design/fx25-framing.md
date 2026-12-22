@@ -1,41 +1,42 @@
 # FX.25 framing
 
-The FX.25 codec returns the AX.25 payload, excluding HDLC flags, stuffing
-and FCS, just as the HDLC decoder does. Reed–Solomon success alone does
-not establish that the inner frame is valid.
+The FX.25 codec returns the AX.25 payload without the HDLC flags,
+stuffing or FCS, just as the HDLC decoder does. Successful Reed–Solomon
+correction alone does not establish that the inner frame is valid.
 
-After RS correction, the codec feeds the corrected data bits to the
-existing HDLC parser. Bits arrive least significant first within each
-radio octet. The HDLC parser finds flags at any bit position, removes
-stuffing and checks the FCS. Only its successful result becomes an
-FX.25 frame. Missing or invalid inner frames produce NoFrameFound.
-This replaces searching corrected bytes for a byte-aligned flag and
-returning the envelope.
+After RS correction, the codec therefore feeds the corrected data bits
+to the HDLC parser, least significant bit first within each radio octet.
+The parser finds flags at any bit position, removes stuffing and checks
+the FCS. Only a frame it accepts becomes an FX.25 frame. A missing or
+invalid inner frame produces `NoFrameFound`.
 
-The HDLC encoder packs its output bit stream most significant first.
-The FX.25 encoder reverses those packed octets before computing RS
-parity. Its public output consists of radio octets: correlation tag,
-data and parity. Configured transmitters serialize these octets least
-significant first; other existing codecs retain their own packing.
+The HDLC encoder packs its output bit stream most significant bit first.
+The FX.25 encoder reverses the bits of those octets before it computes
+the RS parity, so its public output consists of radio octets:
+correlation tag, data and parity. Configured transmitters serialize
+these octets least significant bit first. The other codecs keep their
+own packing.
 
-Shortened RS blocks use data followed by implicit zero fill and parity.
-The RS decoder never corrects the fill: a block whose nearest codeword
-differs there is uncorrectable, as the fill is not sent.
-Radio data padding remains zero, following the existing encoder contract.
-The inner closing flag need not align with a radio octet boundary.
+A shortened RS block is the data, an implicit zero fill, and the parity.
+Because the fill is not sent, the RS decoder never corrects it: a block
+whose nearest codeword differs from zero there is uncorrectable. The
+padding of the radio data is also zero. The inner closing flag need not
+align with a radio octet boundary.
 
-The alternative of correcting bytes and parsing the inner frame in each
-caller would duplicate FCS enforcement and leave unchecked output exposed
-through the public decoder. The codec owns this responsibility so every
-caller receives the same validated payload.
+Correcting the bytes here and parsing the inner frame in each caller
+would duplicate the FCS check and leave unchecked output exposed through
+the public decoder. With the check in the codec, every caller receives
+the same validated payload.
 
-Regression fixtures use the literal Hello and empty-payload HDLC vectors
-in testdata/hdlc-vectors.json. A changed FCS with freshly computed valid
-RS parity specifies rejection independently of RS error correction.
-The configured legacy modem tests specify delivery of exact payload bytes
-through the actual transmit and receive paths.
+The regression fixtures use the literal Hello and empty-payload HDLC
+vectors in `timberwolf/testdata/hdlc-vectors.json`. One changes the FCS
+and computes fresh, valid RS parity, which specifies that the frame is
+rejected independently of RS error correction. The configured legacy
+modem tests specify that the exact payload bytes are delivered through
+the real transmit and receive paths.
 
-Reference: Dire Wolf [fx25_send.c](https://github.com/wb2osz/direwolf/blob/master/src/fx25_send.c)
-packs and transmits each radio octet least significant first.
-Its [fx25_rec.c](https://github.com/wb2osz/direwolf/blob/master/src/fx25_rec.c)
+Reference: Dire Wolf
+[fx25_send.c](https://github.com/wb2osz/direwolf/blob/master/src/fx25_send.c)
+packs and transmits each radio octet least significant bit first. Its
+[fx25_rec.c](https://github.com/wb2osz/direwolf/blob/master/src/fx25_rec.c)
 removes stuffing and checks the inner FCS after RS correction.
