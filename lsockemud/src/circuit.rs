@@ -54,13 +54,18 @@ enum Phase<S: Seqpacket> {
     Connected(Carried<S>),
     Listening(Rings<S::Protocol>),
     Ringing(Rung<S::Protocol>),
-    Cleared(EndOfFile),
+    Cleared(Cleared<S::Protocol>),
     Finished,
 }
 
 enum Ending<P: Calls> {
     Circuit { circuit: Box<Circuit<P>>, writer: CircuitWriter<P>, unsent: Option<ToCircuit<P>> },
     Unanswered { given_up: Pin<Box<dyn Future<Output = ()> + Send>>, progress: Option<P::Progress> },
+}
+
+struct Cleared<P: Calls> {
+    end_of_file: EndOfFile,
+    ending: Option<Ending<P>>,
 }
 
 enum EndOfFile {
@@ -180,35 +185,26 @@ where
             Command::Line { neighbors, reply } => {
                 let _ = reply.send(self.line(&neighbors).await);
             }
-            Command::Control { control, reply } => self.control(&control, reply).await,
+            Command::Control { control, reply } => {
+                let _ = reply.send(self.control(&control));
+            }
         }
     }
 
-    async fn control(&mut self, control: &Control, reply: oneshot::Sender<ControlReply>) {
+    fn control(&mut self, control: &Control) -> ControlReply {
         match self.state.controlled(control, (self.host.clock)()) {
-            Controlled::Elsewhere => {
-                let _ = reply.send(ControlReply::NotThisCircuit);
-            }
-            Controlled::Refused(errno) => {
-                let _ = reply.send(ControlReply::Answered(Reply::failed(errno)));
-            }
-            Controlled::Change(setting) => {
-                self.change(setting);
-                let _ = reply.send(ControlReply::Answered(Reply::done(Vec::new())));
-            }
-            Controlled::Kill => {
-                let _ = reply.send(ControlReply::Answered(Reply::done(Vec::new())));
-                self.kill().await;
-            }
+            Controlled::Elsewhere => return ControlReply::NotThisCircuit,
+            Controlled::Refused(errno) => return ControlReply::Answered(Reply::failed(errno)),
+            Controlled::Change(setting) => self.change(setting),
+            Controlled::Kill => self.kill(),
         }
+        ControlReply::Answered(Reply::done(Vec::new()))
     }
 
-    async fn kill(&mut self) {
+    fn kill(&mut self) {
         let phase = std::mem::replace(&mut self.phase, Phase::Finished);
-        if let Some(mut ending) = phase.ending(self.state.clear()) {
-            ending.ended().await;
-        }
-        self.enter_cleared();
+        let ending = phase.ending(self.state.clear());
+        self.enter_cleared(ending);
     }
 
     async fn answer(&mut self, asking: Asking) {
@@ -280,17 +276,17 @@ where
     fn ended(&mut self, closed: &Closed<S::Protocol>) {
         tracing::debug!("socket {}: the circuit ended: {closed}", self.cookie);
         self.state.ended(closed, (self.host.clock)());
-        self.enter_cleared();
+        self.enter_cleared(None);
     }
 
-    fn enter_cleared(&mut self) {
+    fn enter_cleared(&mut self, ending: Option<Ending<S::Protocol>>) {
         if let Err(why) = self.end.stop_reading() {
             tracing::warn!(
                 "socket {}: shutting down reading of the program's end: {why}",
                 self.cookie
             );
         }
-        self.phase = Phase::Cleared(EndOfFile::Unsent);
+        self.phase = Phase::Cleared(Cleared { end_of_file: EndOfFile::Unsent, ending });
     }
 
     async fn closed(mut self, closed: io::Result<()>, mut commands: mpsc::Receiver<Command>) {
@@ -590,7 +586,7 @@ impl<S: Seqpacket> Phase<S> {
                 Some(rung) = rings.recv() => Event::Ringing(rung),
                 closed = end.incoming.closed() => Event::Closed(closed),
             },
-            Self::Cleared(end_of_file) => Event::Closed(end_of_file.then_hang_up(end).await),
+            Self::Cleared(cleared) => Event::Closed(cleared.hung_up(end).await),
             Self::Finished => Event::Finished,
         }
     }
@@ -610,7 +606,8 @@ impl<S: Seqpacket> Phase<S> {
             Self::Ringing(rung) => {
                 Some(Ending::Unanswered { given_up: Box::pin(rung.reject(clear)), progress: None })
             }
-            Self::Idle | Self::Listening(_) | Self::Cleared(_) | Self::Finished => None,
+            Self::Cleared(cleared) => cleared.ending,
+            Self::Idle | Self::Listening(_) | Self::Finished => None,
         }
     }
 
@@ -650,6 +647,25 @@ impl<P: Calls> Ending<P> {
         if let Self::Circuit { writer, .. } = self {
             writer.change(setting);
         }
+    }
+}
+
+impl<P: Calls> Cleared<P> {
+    async fn hung_up(&mut self, end: &End) -> io::Result<()> {
+        let Self { end_of_file, ending } = self;
+        loop {
+            tokio::select! {
+                hung_up = end_of_file.then_hang_up(end) => return hung_up,
+                () = disconnected(ending) => *ending = None,
+            }
+        }
+    }
+}
+
+async fn disconnected<P: Calls>(ending: &mut Option<Ending<P>>) {
+    match ending {
+        Some(ending) => ending.ended().await,
+        None => std::future::pending().await,
     }
 }
 

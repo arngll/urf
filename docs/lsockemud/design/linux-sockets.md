@@ -579,6 +579,15 @@ as on a connected socket.  `SO_ERROR` gives the pending error once and
 clears it.  `ax25`, `nr` and `rose` under `/proc/net` show the socket in
 state 0 with no far end.
 
+After `AX25_KILL` packetd still has the circuit to disconnect, which
+against a station that no longer answers takes until it gives up.  The
+socket does not wait for that.  It is in this state, with `ENETRESET`
+pending, before the ioctl is answered, and its task answers the
+program's requests while the disconnect goes on.  However the circuit
+then ends at packetd, the program is told nothing more.  If the program
+closes the socket first, its line in `ax25` goes at once, and the task
+lasts until the circuit has ended.
+
 The kernel also shut the socket for sending, so that a `write` failed
 with `EPIPE`.  A receive that entered after the end failed with
 `ENOTCONN`.  One already waiting when the circuit ended was woken with
@@ -905,7 +914,7 @@ that address, and lsockemud sorts frames by PID itself.
 | `SIOCAX25ADDUID`, `SIOCAX25DELUID`, `SIOCAX25NOUID` | Fail with `EPERM`, because the associations and the policy for users without one are set in the configuration |
 | `SIOCADDRT`, `SIOCDELRT` | Add, with its digipeaters, or remove a neighbor on the port whose interface has the address the route names; `EINVAL` for an address that is no AX.25 interface's |
 | `SIOCAX25OPTRT` | The default IP mode is accepted and changes nothing; datagram and virtual-circuit modes fail with `EOPNOTSUPP`, and any other command or mode with `EINVAL` |
-| `SIOCAX25CTLCON` | Ends, or changes an option of, the circuit a sequenced-packet socket of lsockemud's holds on the port, from the source to the destination through the digipeaters it names. Fails with `ENODEV` when no AX.25 interface has the port's address, and with `ENOTCONN` when no socket holds such a circuit. `AX25_KILL` disconnects the circuit as the program's close does, and the program holding its socket reads as after the far end disconnected. `AX25_WINDOW`, `AX25_T1`, `AX25_T2`, `AX25_T3`, `AX25_N2`, `AX25_IDLE` and `AX25_PACLEN` set the option as `setsockopt` does, within the same bounds, and fail with `EINVAL` outside them |
+| `SIOCAX25CTLCON` | Ends, or changes an option of, the circuit a sequenced-packet socket of lsockemud's holds on the port, from the source to the destination through the digipeaters it names. Fails with `ENODEV` when no AX.25 interface has the port's address, and with `ENOTCONN` when no socket holds such a circuit. `AX25_KILL` ends the socket's circuit at once with the pending error `ENETRESET`, as "A circuit that ends" says, and packetd then disconnects the circuit as it does after the program's close. `AX25_WINDOW`, `AX25_T1`, `AX25_T2`, `AX25_T3`, `AX25_N2`, `AX25_IDLE` and `AX25_PACLEN` set the option as `setsockopt` does, within the same bounds, and fail with `EINVAL` outside them |
 
 lsockemud checks the arguments of `sendto`, and of a datagram socket's
 `connect`, in the kernel's order.  A flag other than `MSG_DONTWAIT` and
@@ -1788,7 +1797,11 @@ is the same code for each.
   where the kernel disconnected or changed the link it was trying to
   make.  A command other than the eight it names fails with `EINVAL`
   before the circuit is looked for, where the kernel answered `ENOTCONN`
-  first when no link matched.
+  first when no link matched.  After an `AX25_KILL`, a second request
+  for the same circuit fails with `ENOTCONN`.  The kernel went on finding
+  the link's control block until the program closed its socket, so it
+  accepted a second `AX25_KILL`, sent another DISC and left `ENETRESET`
+  pending again.
 * `SIOCGSTAMP` on an AX.25, NET/ROM or ROSE socket fails with `ENOTTY`,
   because lsockemud keeps no time for the packets it delivers.  The
   kernel answered with the time the last packet was received, or
@@ -2114,7 +2127,9 @@ lsockemud is placing on the double, and one is ended by a signal in
 A socket closed on a circuit is tested on each family with the
 disconnect held back in the double: its line must show state 2 and the
 inode 0 until the circuit ends, and on AX.25 `SIOCAX25CTLCON` must
-reach the circuit meanwhile.
+reach the circuit meanwhile.  A socket ended by `AX25_KILL` is tested
+with the disconnect held back in the same way: its program must read
+`ENETRESET` and have its other requests answered before the circuit ends.
 
 The live tests, under `tools/interop.sh`, build `libax25` at its last
 revision before the kernel's removal (`2355f52`), and, at their last
