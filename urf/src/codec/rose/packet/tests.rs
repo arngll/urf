@@ -504,3 +504,66 @@ fn a_reset_and_a_restart_read_their_causes_from_their_own_tables() {
     assert_eq!(u8::from(ResetCause::IncompatibleDestination), 0x11);
     assert_eq!(u8::from(RestartCause::NetworkCongestion), 0x03);
 }
+
+fn kind_of(octets: &'static [u8]) -> Option<Kind> {
+    Unread::parse(Bytes::from_static(octets)).map(|packet| packet.kind)
+}
+
+#[test]
+fn an_unread_packet_says_its_channel_of_twelve_bits_whatever_its_format() {
+    let packet = Unread::parse(Bytes::from_static(&[0xEA, 0xBC, 0x07])).unwrap();
+    assert_eq!(packet.lci, Lci::try_from(0xABC).unwrap());
+    assert_eq!(packet.kind, Kind::Other(0x07));
+}
+
+#[test]
+fn an_unread_packet_is_told_apart_by_its_type_octet() {
+    assert_eq!(kind_of(&[0x10, 0x01, 0x0B]), Some(Kind::CallRequest));
+    assert_eq!(kind_of(&[0x10, 0x01, 0x0F, 0x00, 0x00]), Some(Kind::CallAccepted));
+    assert_eq!(kind_of(&[0x10, 0x01, 0x17]), Some(Kind::ClearConfirmation));
+    assert_eq!(kind_of(&[0x10, 0x01, 0x1B, 0x05, 0x01]), Some(Kind::ResetRequest));
+    assert_eq!(kind_of(&[0x10, 0x01, 0x1F]), Some(Kind::ResetConfirmation));
+    assert_eq!(kind_of(&[0x10, 0x01, 0x23, 0x41]), Some(Kind::Interrupt));
+    assert_eq!(kind_of(&[0x10, 0x01, 0x27]), Some(Kind::InterruptConfirmation));
+    assert_eq!(kind_of(&[0x10, 0x01, 0x61]), Some(Kind::FlowControl));
+    assert_eq!(kind_of(&[0x10, 0x01, 0x65]), Some(Kind::FlowControl));
+    assert_eq!(kind_of(&[0x10, 0x01, 0x69]), Some(Kind::FlowControl));
+    assert_eq!(kind_of(&[0x10, 0x01, 0xFB]), Some(Kind::Other(0xFB)));
+}
+
+#[test]
+fn an_unread_clear_request_says_its_cause_and_zero_when_it_has_none() {
+    let out_of_order = Kind::ClearRequest { cause: Cause::OutOfOrder };
+    assert_eq!(kind_of(&[0x10, 0x01, 0x13, 0x09, 0x05]), Some(out_of_order));
+    let none = Kind::ClearRequest { cause: Cause::DteOriginated };
+    assert_eq!(kind_of(&[0x10, 0x01, 0x13]), Some(none));
+}
+
+#[test]
+fn an_unread_data_packet_says_how_much_user_data_it_carries() {
+    assert_eq!(kind_of(&[0x10, 0x01, 0x00]), Some(Kind::Data { length: 0 }));
+    assert_eq!(kind_of(&[0x50, 0x01, 0xD6, 0x41, 0x42]), Some(Kind::Data { length: 2 }));
+    let modulo_128 = kind_of(&[0x20, 0x01, 0x02, 0x04, 0x41, 0x42]);
+    assert_eq!(modulo_128, Some(Kind::Data { length: 2 }));
+}
+
+#[test]
+fn a_packet_too_short_to_carry_a_type_is_not_an_unread_packet() {
+    assert_eq!(kind_of(&[]), None);
+    assert_eq!(kind_of(&[0x10]), None);
+    assert_eq!(kind_of(&[0x10, 0x01]), None);
+}
+
+#[test]
+fn an_unread_packet_goes_out_on_another_channel_with_its_other_octets_as_they_came() {
+    let packet = Unread::parse(Bytes::from_static(&[0xD1, 0x23, 0x13, 0x0D, 0x05, 0xAA])).unwrap();
+    let out = packet.on(Lci::try_from(0xABC).unwrap());
+    assert_eq!(out, Bytes::from_static(&[0xDA, 0xBC, 0x13, 0x0D, 0x05, 0xAA]));
+}
+
+#[test]
+fn an_unread_clear_request_given_another_cause_keeps_its_other_octets() {
+    let packet = Unread::parse(Bytes::from_static(&[0x10, 0x01, 0x13, 0x0D, 0x05, 0xAA])).unwrap();
+    let out = packet.with_cause(Cause::OutOfOrder).on(Lci::try_from(7).unwrap());
+    assert_eq!(out, Bytes::from_static(&[0x10, 0x07, 0x13, 0x09, 0x05, 0xAA]));
+}

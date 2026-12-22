@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
+use proptest::prelude::*;
 use protocol::rose::state::Workarounds;
 use strum::IntoEnumIterator;
 use urf::codec::rose::facility::{Facilities, Failed, Party};
@@ -220,10 +221,10 @@ impl Neighbor {
         }
     }
 
-    fn sends_octets(&self, rose: &mut super::Rose, octets: &'static [u8]) {
+    fn sends_octets(&self, rose: &mut super::Rose, octets: &[u8]) {
         rose.on_tapped(crate::switch::Tapped {
             key: crate::switch::LinkKey { port: self.via.port, remote: self.via.id, local: node() },
-            data: bytes::Bytes::from_static(octets),
+            data: bytes::Bytes::copy_from_slice(octets),
             session: None,
         });
     }
@@ -3251,15 +3252,6 @@ fn a_data_packet_with_the_d_bit_on_a_free_channel_is_cleared_as_data_is_there() 
 }
 
 #[test]
-fn a_packet_of_an_unidentifiable_type_on_a_switched_call_not_yet_accepted_clears_both_halves() {
-    let (mut rose, l, r) = switching();
-    switched_from_l_to_r(&mut rose, &l, &r);
-    l.sends_octets(&mut rose, &[0x10, 0x07, 0x07]);
-    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::LocalProcedure, 33, &here())]);
-    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::RemoteProcedure, 33, &here())]);
-}
-
-#[test]
 fn a_packet_of_an_unidentifiable_type_on_channel_zero_is_answered_with_a_diagnostic_packet() {
     let (mut rose, _l, r) = switching();
     r.sends_octets(&mut rose, &[0x10, 0x00, 0x07]);
@@ -3534,22 +3526,6 @@ fn a_reset_from_one_half_while_the_other_is_being_reset_is_confirmed_by_the_swit
 }
 
 #[test]
-fn a_packet_of_an_unidentifiable_type_on_an_accepted_switched_call_resets_both_halves() {
-    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
-    l.sends_octets(&mut rose, &[0x10, 0x07, 0x07]);
-    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x1B, 0x05, 0x21]]);
-    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x03, 0x21]]);
-}
-
-#[test]
-fn a_data_packet_with_the_d_bit_on_an_accepted_switched_call_resets_both_halves_as_incompatible() {
-    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
-    l.sends_octets(&mut rose, &[0x50, 0x07, 0x00, 0x41]);
-    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x1B, 0x11, 0x28]]);
-    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x11, 0x28]]);
-}
-
-#[test]
 fn a_long_data_packet_on_a_switched_call_not_yet_accepted_does_not_reset_it() {
     let (mut rose, l, r) = switching_between_with(&NeighborOptions::default());
     l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
@@ -3583,4 +3559,163 @@ fn a_reset_one_half_sends_still_crosses_a_switched_call_the_switch_is_not_resett
     assert_eq!(r.heard(), vec![on(lci(1), reset)]);
     r.sends(&mut rose, &on(lci(1), PacketBody::ResetConfirmation));
     assert_eq!(l.heard(), vec![on(lci(7), PacketBody::ResetConfirmation)]);
+}
+
+fn crosses_a_switched_call_either_way(on_7: &[u8], on_1: &[u8]) {
+    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
+    l.sends_octets(&mut rose, on_7);
+    assert_eq!(r.heard_octets(), vec![on_1.to_vec()]);
+    assert_eq!(l.heard_octets(), Vec::<Vec<u8>>::new());
+
+    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
+    r.sends_octets(&mut rose, on_1);
+    assert_eq!(l.heard_octets(), vec![on_7.to_vec()]);
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn an_interrupt_crosses_a_switched_call_unchanged() {
+    crosses_a_switched_call_either_way(&[0x10, 0x07, 0x23, 0x99], &[0x10, 0x01, 0x23, 0x99]);
+}
+
+#[test]
+fn an_interrupt_with_no_user_data_crosses_a_switched_call_unchanged() {
+    crosses_a_switched_call_either_way(&[0x10, 0x07, 0x23], &[0x10, 0x01, 0x23]);
+}
+
+#[test]
+fn an_interrupt_confirmation_crosses_a_switched_call_unchanged() {
+    crosses_a_switched_call_either_way(
+        &[0x10, 0x07, 0x27, 0x00, 0x01],
+        &[0x10, 0x01, 0x27, 0x00, 0x01],
+    );
+}
+
+#[test]
+fn a_data_packet_with_the_d_bit_crosses_a_switched_call_unchanged() {
+    crosses_a_switched_call_either_way(&[0x50, 0x07, 0x00, 0x41], &[0x50, 0x01, 0x00, 0x41]);
+}
+
+#[test]
+fn a_packet_numbered_modulo_128_crosses_a_switched_call_unchanged() {
+    crosses_a_switched_call_either_way(
+        &[0x20, 0x07, 0x02, 0x04, 0x41],
+        &[0x20, 0x01, 0x02, 0x04, 0x41],
+    );
+}
+
+#[test]
+fn a_packet_of_an_unknown_type_crosses_a_switched_call_unchanged() {
+    crosses_a_switched_call_either_way(
+        &[0x10, 0x07, 0x07, 0xDE, 0xAD],
+        &[0x10, 0x01, 0x07, 0xDE, 0xAD],
+    );
+}
+
+#[test]
+fn a_reset_request_crosses_a_switched_call_with_the_octets_after_its_diagnostic() {
+    crosses_a_switched_call_either_way(
+        &[0x10, 0x07, 0x1B, 0x00, 0x05, 0x01, 0x02],
+        &[0x10, 0x01, 0x1B, 0x00, 0x05, 0x01, 0x02],
+    );
+}
+
+#[test]
+fn a_packet_of_an_unknown_type_crosses_a_switched_call_not_yet_accepted() {
+    let (mut rose, l, r) = switching();
+    switched_from_l_to_r(&mut rose, &l, &r);
+    l.sends_octets(&mut rose, &[0x10, 0x07, 0x07]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x07]]);
+    assert_eq!(l.heard_octets(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_packet_with_no_type_on_a_switched_call_is_dropped() {
+    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
+    l.sends_octets(&mut rose, &[0x10, 0x07]);
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+    assert_eq!(l.heard_octets(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_call_accepted_crosses_with_its_addresses_and_facilities_and_ends_the_trying() {
+    let (mut rose, l, r, m) = switching_three();
+    switched_from_l_to_r(&mut rose, &l, &r);
+    r.sends_octets(
+        &mut rose,
+        &[0x10, 0x01, 0x0F, 0xAA, 0x20, 0x43, 0x65, 0x10, 0x02, 0x20, 0x80, 0x12, 0x34, 0x56, 0x00],
+    );
+    assert_eq!(
+        l.heard_octets(),
+        vec![vec![
+            0x10, 0x07, 0x0F, 0xAA, 0x20, 0x43, 0x65, 0x10, 0x02, 0x20, 0x80, 0x12, 0x34, 0x56,
+            0x00
+        ]]
+    );
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x13, 0x0D, 0x00]);
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x13, 0x0D, 0x00]]);
+    assert_eq!(m.heard_octets(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_call_accepted_of_three_octets_crosses_as_three() {
+    let (mut rose, l, r) = switching();
+    switched_from_l_to_r(&mut rose, &l, &r);
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x0F]);
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x0F]]);
+}
+
+fn a_clear_crosses_and_its_confirmation_ends_the_pairing(on_7: &[u8], on_1: &[u8]) {
+    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
+    l.sends_octets(&mut rose, on_7);
+    assert_eq!(r.heard_octets(), vec![on_1.to_vec()]);
+    assert_eq!(rose.transits.len(), 2);
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x17]);
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x17]]);
+    assert_eq!(rose.pairings(), 0);
+
+    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
+    r.sends_octets(&mut rose, on_1);
+    assert_eq!(l.heard_octets(), vec![on_7.to_vec()]);
+    assert_eq!(rose.transits.len(), 2);
+    l.sends_octets(&mut rose, &[0x10, 0x07, 0x17]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x17]]);
+    assert_eq!(rose.pairings(), 0);
+}
+
+#[test]
+fn a_clear_request_of_six_octets_crosses_unchanged_and_clears_the_call() {
+    a_clear_crosses_and_its_confirmation_ends_the_pairing(
+        &[0x10, 0x07, 0x13, 0x00, 0x00, 0xAA],
+        &[0x10, 0x01, 0x13, 0x00, 0x00, 0xAA],
+    );
+}
+
+#[test]
+fn a_clear_request_of_seven_octets_crosses_unchanged_and_clears_the_call() {
+    a_clear_crosses_and_its_confirmation_ends_the_pairing(
+        &[0x10, 0x07, 0x13, 0x09, 0x05, 0xAA, 0x01],
+        &[0x10, 0x01, 0x13, 0x09, 0x05, 0xAA, 0x01],
+    );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn what_leaves_a_switched_call_is_what_arrived_with_the_channel_replaced(
+        format in 0u8..16,
+        type_octet in any::<u8>().prop_filter("a CALL REQUEST", |octet| *octet != 0x0B),
+        rest in prop::collection::vec(any::<u8>(), 0..=253),
+        from_l in any::<bool>(),
+    ) {
+        let (mut rose, l, r) = switching();
+        accepted_from_l_to_r(&mut rose, &l, &r);
+        let (from, arrives_on, to, leaves_on) =
+            if from_l { (&l, 7, &r, 1) } else { (&r, 1, &l, 7) };
+        let on_channel = |channel: u8| [&[format << 4, channel, type_octet], &rest[..]].concat();
+        from.sends_octets(&mut rose, &on_channel(arrives_on));
+        prop_assert_eq!(to.heard_octets(), vec![on_channel(leaves_on)]);
+        prop_assert_eq!(from.heard_octets(), Vec::<Vec<u8>>::new());
+    }
 }
