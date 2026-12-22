@@ -47,6 +47,19 @@ message NeighborState {
   uint32 calls = 5;
 }
 
+message SwitchedSide {
+  ax25.Address neighbor = 1;
+  string port = 2;
+  uint32 lci = 3;
+  Station station = 4;
+}
+
+message SwitchedCall {
+  optional SwitchedSide calling = 1;
+  optional SwitchedSide called = 2;
+  google.protobuf.Timestamp since = 3;
+}
+
 enum Workaround {
   WORKAROUND_UNSPECIFIED = 0;
   WORKAROUND_LONG_DATA_PACKETS = 1;

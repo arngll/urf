@@ -20,6 +20,7 @@ use crate::wire::ax25;
 use crate::wire::calls::{Ax25, Circuit, CircuitStatus, Figures, Protocol, Rose};
 use crate::wire::link::{Offers, Port};
 use crate::wire::netrom;
+use crate::wire::rose::SwitchedCall;
 use crate::wire::station::{Neighbor, NeighborRemove, NeighborStatus, RouteRemove, Routes};
 
 type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
@@ -69,6 +70,7 @@ struct Recorded {
     figures: Option<Figures>,
     routes: Option<Routes>,
     neighbors: Option<Vec<NeighborStatus>>,
+    switched: Option<Vec<SwitchedCall>>,
     neighbors_added: Vec<v1::NeighborAddRequest>,
     neighbors_removed: Vec<v1::NeighborRemoveRequest>,
     routes_added: Vec<v1::RouteAddRequest>,
@@ -570,6 +572,12 @@ impl Recorded {
         Ok(v1::NeighborStatReply { neighbors })
     }
 
+    fn objects(&mut self, _: v1::ObjectsRequest) -> Result<v1::ObjectsReply, Status> {
+        let switched = self.switched.clone().ok_or_else(|| Status::unimplemented("objects"))?;
+        let switched = switched.into_iter().map(Into::into).collect();
+        Ok(v1::ObjectsReply { switched, ..v1::ObjectsReply::default() })
+    }
+
     fn add_route(&mut self, asked: v1::RouteAddRequest) -> Result<v1::RouteAddReply, Status> {
         self.routes_added.push(asked.clone());
         let route = asked.rose.ok_or_else(|| Status::invalid_argument("rose"))?;
@@ -871,6 +879,10 @@ impl Recorder {
 
     pub fn neighbors_as(&self, neighbors: Vec<NeighborStatus>) {
         self.recorded().neighbors = Some(neighbors);
+    }
+
+    pub fn switched_as(&self, switched: Vec<SwitchedCall>) {
+        self.recorded().switched = Some(switched);
     }
 
     pub fn neighbors_added(&self) -> Vec<v1::NeighborAddRequest> {
@@ -1380,9 +1392,9 @@ impl Station for Double {
 
     async fn objects(
         &self,
-        _: Request<v1::ObjectsRequest>,
+        request: Request<v1::ObjectsRequest>,
     ) -> Result<Response<v1::ObjectsReply>, Status> {
-        Err(self.refuses("objects"))
+        self.answer_from_recording("objects", request.into_inner(), Recorded::objects)
     }
 }
 

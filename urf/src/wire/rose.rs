@@ -8,11 +8,12 @@ use packet_api::v1;
 
 use super::ax25::NeighborLinked;
 use super::{
-    Bounded, LARGEST_PACKET, Malformed, Settings, Via, duration, length, octet, optional, options,
-    port_name, reasons, required, required_pair, span,
+    Bounded, LARGEST_PACKET, Malformed, Settings, Via, duration, length, moment, octet, optional,
+    options, port_name, reasons, required, required_pair, span,
 };
+use crate::codec::rose::packet::Lci;
 use crate::types::rose::{Address, DIGITS, Digit, Prefix};
-use crate::types::{port, station};
+use crate::types::{port, station, time};
 
 pub const DIGIPEATERS: usize = 6;
 
@@ -415,6 +416,75 @@ impl From<NeighborState> for v1::rose::NeighborState {
             calls: state.calls,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwitchedSide {
+    pub neighbor: station::Id,
+    pub port: port::Name,
+    pub lci: Lci,
+    pub station: Party,
+}
+
+impl TryFrom<v1::rose::SwitchedSide> for SwitchedSide {
+    type Error = Malformed;
+
+    fn try_from(side: v1::rose::SwitchedSide) -> Result<Self, Malformed> {
+        Ok(Self {
+            neighbor: required(side.neighbor, "neighbor")?,
+            port: port_name("port", &side.port)?,
+            lci: channel("lci", side.lci)?,
+            station: required(side.station, "station")?,
+        })
+    }
+}
+
+impl From<SwitchedSide> for v1::rose::SwitchedSide {
+    fn from(side: SwitchedSide) -> Self {
+        Self {
+            neighbor: Some(side.neighbor.into()),
+            port: side.port.to_string(),
+            lci: side.lci.value().into(),
+            station: Some(side.station.into()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwitchedCall {
+    pub calling: Option<SwitchedSide>,
+    pub called: Option<SwitchedSide>,
+    pub since: jiff::Timestamp,
+}
+
+impl TryFrom<v1::rose::SwitchedCall> for SwitchedCall {
+    type Error = Malformed;
+
+    fn try_from(call: v1::rose::SwitchedCall) -> Result<Self, Malformed> {
+        if call.calling.is_none() && call.called.is_none() {
+            return Err(Malformed::absent("calling"));
+        }
+        Ok(Self {
+            calling: optional(call.calling, "calling")?,
+            called: optional(call.called, "called")?,
+            since: moment("since", call.since)?,
+        })
+    }
+}
+
+impl From<SwitchedCall> for v1::rose::SwitchedCall {
+    fn from(call: SwitchedCall) -> Self {
+        Self {
+            calling: call.calling.map(Into::into),
+            called: call.called.map(Into::into),
+            since: Some(time::wire_timestamp(call.since)),
+        }
+    }
+}
+
+fn channel(field: &str, lci: u32) -> Result<Lci, Malformed> {
+    let parsed = u16::try_from(lci).ok().and_then(|lci| Lci::try_from(lci).ok());
+    parsed.ok_or_else(|| Malformed::new(field, format!("{lci} is not 0 to 4095")))
 }
 
 fn time_left(

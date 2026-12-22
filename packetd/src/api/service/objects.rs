@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: ISC
 
+use tonic::Status;
 use urf::wire::arngll::{self, Arngll};
 use urf::wire::ax25;
 use urf::wire::calls::{Circuit, CircuitStatus, Endpoint, EndpointStatus};
+use urf::wire::rose::SwitchedCall;
 use urf::wire::station::{Objects, ProtocolObjects};
 
 use super::super::clients::Contact;
 use super::super::descriptor::Descriptor;
 use super::super::{Number, Refused};
-use super::{Binds, Rung, Service};
+use super::{Binds, Rung, Service, stopping};
+use crate::rose::NoRose;
 
 impl Service {
     pub(super) async fn status<P: Rung>(
@@ -21,9 +24,18 @@ impl Service {
         Ok(CircuitStatus { circuit: Some(circuit), ..status })
     }
 
-    pub(super) async fn held(&self, client: Number) -> Objects {
+    async fn switched(&self) -> Result<Vec<SwitchedCall>, Status> {
+        let Some(rose) = self.0.stack.rose() else {
+            return Ok(Vec::new());
+        };
+        let switched = rose.switched().await.map_err(|NoRose| stopping())?;
+        let named = switched.iter().filter_map(|call| call.named(|port| self.port_name(port)));
+        Ok(named.collect())
+    }
+
+    pub(super) async fn held(&self, client: Number) -> Result<Objects, Status> {
         let discarded = self.0.switch.discarded().total();
-        Objects {
+        Ok(Objects {
             ax25: self.held_by(client).await,
             netrom: self.held_by(client).await,
             rose: self.held_by(client).await,
@@ -32,7 +44,8 @@ impl Service {
                 count: discarded.count,
                 bytes: discarded.bytes,
             },
-        }
+            switched: self.switched().await?,
+        })
     }
 
     async fn held_by<P: Rung>(&self, client: Number) -> ProtocolObjects<P>

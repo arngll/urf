@@ -1428,8 +1428,9 @@ lsockemud serves the files of `/proc/net` listed above in the kernel's
 formats.  `ax25`, `nr` and `rose` come from its own sockets and
 circuits, and `ax25_calls` from its table of associations.  The
 others come from packetd's tables: `NeighborStat` for `ax25_route`,
-`nr_neigh` and `rose_neigh`, and `RouteStat` for `nr_nodes`,
-`rose_nodes` and `rose_neigh`.  `rose_routes` is its header alone.
+`nr_neigh` and `rose_neigh`, `RouteStat` for `nr_nodes`, `rose_nodes`,
+`rose_neigh` and the neighbors' numbers in `rose_routes`, and `Objects`
+for the calls in `rose_routes`.
 packetd is asked each time such a file is opened, and if it cannot be
 asked, the open fails with `ENETDOWN`.  The files that come from
 lsockemud itself are served whether packetd is reachable or not.
@@ -1547,9 +1548,16 @@ node that already lists three other neighbors.  The kernel numbered ROSE
 neighbors separately from NET/ROM ones, and so does lsockemud: from 1,
 by port and address, in the order packetd's ROSE routes name them when
 any of the three files is opened, each number kept while lsockemud runs.
-The kernel's `rose_routes` listed the calls the node switched from one
-neighbor to another.  packet.v1 does not report these, so the file is
-served as its header alone, whether packetd is reachable or not.
+
+`rose_routes` has a line for each call packetd switches from one neighbor
+to another, the one switched last first.  The line gives the calling side
+and then the called side, each as the logical channel in hexadecimal, the
+ROSE address and callsign of the station at that end, and the number
+`rose_neigh` gives the neighbor.  An address of ten zeros, or a callsign
+the call does not give, is written `*`.  A neighbor no ROSE route names
+has no number and is given as `00000`.  A side that is gone while the
+other's clear is not yet confirmed has channel `000`, `*` for the address
+and the callsign, and neighbor `00000`.
 
 ### Modules
 
@@ -1902,10 +1910,10 @@ is the same code for each.
   read, so a program that kept the descriptor and went back to the start
   read the file as it was then.  From lsockemud it reads the old text
   again, and must open the file again to see a change.
-* `ax25_route`, `nr_nodes`, `nr_neigh`, `rose_nodes` and `rose_neigh`
-  fail to open with `ENETDOWN` when packetd cannot be asked, where the
-  kernel's files always opened.  A program that takes a missing file to
-  mean a kernel without the protocol will report that.
+* `ax25_route`, `nr_nodes`, `nr_neigh`, `rose_nodes`, `rose_neigh` and
+  `rose_routes` fail to open with `ENETDOWN` when packetd cannot be
+  asked, where the kernel's files always opened.  A program that takes a
+  missing file to mean a kernel without the protocol will report that.
 * The device in `ax25_route`, `nr_neigh` and `rose_neigh` is `???` for a
   neighbor on a port of packetd's that is no interface of lsockemud's.
   In the kernel each of these had a device, and only `rose_neigh`'s
@@ -2015,8 +2023,6 @@ is the same code for each.
   addresses, and `RouteStat` reports no route for them.  For the same
   reason the kernel's `rose` gave a call between two sockets of the
   station the neighbor 00001, and lsockemud's gives it 00000.
-* `rose_routes` lists no switched call, since packet.v1 reports none of
-  the calls packetd switches between neighbors.
 * `ax25_route` lists every neighbor packetd lists, heard or
   configured, where the kernel listed the routes `SIOCADDRT` had added.
 * `ax25_calls` has a line for uid 0 when the configuration gives it an

@@ -10,7 +10,7 @@ use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Destination, Obsolescence, Word};
 use urf::types::rose::Address;
 use urf::types::{port, station};
-use urf::wire::rose::{NeighborState, Role, Route};
+use urf::wire::rose::{NeighborState, Role, Route, SwitchedCall, SwitchedSide};
 use urf::wire::station::{Neighbor, NeighborStatus};
 
 use crate::associations::Table;
@@ -41,8 +41,10 @@ const NULL_CALLSIGN: &str = "??????-?";
 const LCI: u32 = 0x0fff;
 const ROSE_NODES: &str = "address    mask n neigh neigh neigh\n";
 const ROSE_NEIGHBORS: &str = "addr  callsign  dev  count use mode restart  t0  tf digipeaters\n";
-pub(crate) const ROSE_ROUTES: &str =
+const ROSE_ROUTES: &str =
     "lci  address     callsign   neigh  <-> lci  address     callsign   neigh\n";
+const NO_NEIGHBOR: usize = 0;
+const NO_SIDE: &str = "000  *           *          00000";
 const NOT_RESTARTED: NeighborState = NeighborState {
     restarted: false,
     role: Role::Dte,
@@ -397,6 +399,17 @@ impl RoseNode<'_> {
 }
 
 impl RoseRouting {
+    pub(crate) fn switched(&mut self, routes: &[Route], calls: &[SwitchedCall]) -> String {
+        let numbers = self.numbers(routes);
+        let mut text = ROSE_ROUTES.to_owned();
+        for SwitchedCall { calling, called, .. } in calls.iter().rev() {
+            let calling = switched_side(calling.as_ref(), &numbers);
+            let called = switched_side(called.as_ref(), &numbers);
+            let _ = writeln!(text, "{calling}      {called}");
+        }
+        text
+    }
+
     pub(crate) fn nodes(&mut self, routes: &[Route]) -> String {
         self.number_routes(routes);
         let mut text = ROSE_NODES.to_owned();
@@ -513,6 +526,17 @@ fn rose_nodes(routes: &[Route]) -> Vec<RoseNode<'_>> {
 
 fn same_neighbor(one: &Route, other: &Route) -> bool {
     one.port == other.port && one.neighbor == other.neighbor
+}
+
+fn switched_side(side: Option<&SwitchedSide>, numbers: &NeighborNumbers) -> String {
+    let Some(SwitchedSide { neighbor, port, lci, station }) = side else {
+        return NO_SIDE.to_owned();
+    };
+    let lci = lci.value();
+    let address = digits_or_star(station.address);
+    let callsign = callsign_or_star(station.ax25);
+    let number = numbers.of(port, *neighbor).unwrap_or(NO_NEIGHBOR);
+    format!("{lci:03X}  {address:<10}  {callsign:<9}  {number:05}")
 }
 
 fn seconds_left(left: Option<Duration>) -> u64 {

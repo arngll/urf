@@ -1400,6 +1400,17 @@ polls `CircuitStat`.
 circuit of every client by number, with each circuit's figures, and
 gives the descriptors of those that belong to the client that asks.
 
+It also lists the ROSE calls that the provider switches from one
+neighbor to another, which belong to no client, in the order they were
+switched.  A switched call has two sides.  For each side it gives the
+neighbor and its port, the logical channel the call has on the link with
+that neighbor, and the station at that end: the calling station on the
+calling side, and the called station on the called side.  It also says
+when the call was switched.  A call is listed from the time its request
+is sent on, before the called side has accepted it.  If one side is gone
+while a clear sent on the other is not yet confirmed, only the side that
+remains is given.
+
 ## Errors
 
 There are two kinds of failure, and they are reported differently.

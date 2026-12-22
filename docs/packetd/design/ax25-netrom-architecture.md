@@ -3120,6 +3120,15 @@ with the clear.
 A call of this node's own that ends because the two clears crossed
 leaves its channel held in the same way.
 
+Each half of a switched call, paired or held, carries a record of the
+call (`Switched`): the call's number in the order calls were switched,
+which side the half is, the station at that end, and when the call was
+switched.  The record goes with the half to the next alternative and to
+a held channel.  `Rose::switched_calls` puts the halves of one number
+together, so a call one of whose halves is gone is reported with the
+other alone.  A channel held for a call that was refused without being
+switched has no record.
+
 A packet the codec refuses is answered as tables C.1 to C.4 say.  One
 too short to name a channel, one whose general format identifier is
 invalid, and one on channel zero of an unknown type or none are
@@ -5526,7 +5535,8 @@ of the call it came from, which is how `Reject` can report that a call
 had connected for as long as its circuit lasts.  A circuit that closes
 before its client has attached is listed as closed until the client
 attaches and reads the end of it, aborts it, or goes.  The circuits of a
-client that has gone are not listed while they are taken down.
+client that has gone are not listed while they are taken down.  The ROSE
+thread is asked for the calls it switches (`rose::Handle::switched`).
 
 **Calls arriving over AX.25.**  A SABM or SABME is dispatched by its
 destination, by the first of these rules that applies:

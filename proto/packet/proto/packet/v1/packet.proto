@@ -415,4 +415,5 @@ message ObjectsReply {
   RingingCalls ringing = 3;
   Circuits circuits = 4;
   ax25.Discarded text_on_layer3_links = 5;
+  repeated rose.SwitchedCall switched = 6;
 }

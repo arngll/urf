@@ -627,7 +627,10 @@ fn wire_switched_side() -> v1::rose::SwitchedSide {
         port: "vhf".to_owned(),
         lci: 4095,
         station: Some(v1::rose::Station {
-            address: "2080123456".to_owned(),
+            address: Some(v1::rose::Address {
+                dnic: "2080".to_owned(),
+                number: "123456".to_owned(),
+            }),
             ax25: Some(id("N7LEM").into()),
         }),
     }

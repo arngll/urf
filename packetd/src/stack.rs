@@ -308,6 +308,7 @@ impl Inner {
             max_calls: rose.config.max_calls,
             out_of_order: rose.config.out_of_order,
             random: rose.random,
+            clock: jiff::Timestamp::now,
             coverage: node.coverage,
             user_port: rose.config.user_port,
             users: rose.users.clone(),

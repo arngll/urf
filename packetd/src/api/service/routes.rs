@@ -48,7 +48,7 @@ impl Service {
         forgotten.then_some(()).ok_or_else(|| not_found(&node.to_string()))
     }
 
-    fn port_name(&self, port: port::Num) -> Option<port::Name> {
+    pub(super) fn port_name(&self, port: port::Num) -> Option<port::Name> {
         self.0.switch.port_name(port)
     }
 

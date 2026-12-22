@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use urf::packet;
 use urf::types::netrom::routing::Destination;
 use urf::types::port;
-use urf::wire::rose::Route;
+use urf::wire::rose::{Route, SwitchedCall};
 use urf::wire::station::NeighborStatus;
 
 use crate::associations;
@@ -48,6 +48,11 @@ enum NumberingRequest {
     },
     RoseRouting {
         heard: Vec<NeighborStatus>,
+        routes: Vec<Route>,
+        written: oneshot::Sender<String>,
+    },
+    RoseSwitched {
+        calls: Vec<SwitchedCall>,
         routes: Vec<Route>,
         written: oneshot::Sender<String>,
     },
@@ -106,7 +111,7 @@ impl Files {
             proc::Rose::Sockets => self.rose_sockets().await,
             proc::Rose::Nodes => self.rose_nodes().await?,
             proc::Rose::Neighbors => self.rose_neighbors().await?,
-            proc::Rose::Routes => proc::ROSE_ROUTES.to_owned(),
+            proc::Rose::Routes => self.rose_switched().await?,
         };
         Ok(text.into_bytes())
     }
@@ -165,6 +170,14 @@ impl Files {
         self.ask(NumberingRequest::RoseRouting { heard, routes, written }, text).await
     }
 
+    async fn rose_switched(&self) -> Result<String, Errno> {
+        let packetd = self.packetd()?;
+        let calls = packetd.objects().await.map_err(|why| errno_of(&why))?.switched;
+        let routes = rose_routes(&packetd).await?;
+        let (written, text) = oneshot::channel();
+        self.ask(NumberingRequest::RoseSwitched { calls, routes, written }, text).await
+    }
+
     fn packetd(&self) -> Result<packet::Handle, Errno> {
         self.packetd.borrow().clone().ok_or(Errno::NETDOWN)
     }
@@ -203,6 +216,9 @@ async fn number_neighbors(
             }
             NumberingRequest::RoseRouting { heard, routes, written } => {
                 let _ = written.send(rose.neighbors(&heard, &routes, device));
+            }
+            NumberingRequest::RoseSwitched { calls, routes, written } => {
+                let _ = written.send(rose.switched(&routes, &calls));
             }
             NumberingRequest::RoseNumbers { routes, numbered } => {
                 let _ = numbered.send(rose.numbers(&routes));

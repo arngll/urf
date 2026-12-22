@@ -553,6 +553,7 @@ pub struct Objects {
     pub rose: ProtocolObjects<Rose>,
     pub arngll: Vec<ArngllEndpoint>,
     pub text_on_layer3_links: ax25::Discarded,
+    pub switched: Vec<rose::SwitchedCall>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -603,6 +604,7 @@ impl TryFrom<v1::ObjectsReply> for Objects {
             },
             arngll: each(endpoints.arngll, "endpoints.arngll")?,
             text_on_layer3_links: reply.text_on_layer3_links.map(Into::into).unwrap_or_default(),
+            switched: each(reply.switched, "switched")?,
         })
     }
 }
@@ -632,6 +634,7 @@ impl From<Objects> for v1::ObjectsReply {
                 rose: wires(objects.rose.circuits),
             }),
             text_on_layer3_links: Some(objects.text_on_layer3_links.into()),
+            switched: wires(objects.switched),
         }
     }
 }
