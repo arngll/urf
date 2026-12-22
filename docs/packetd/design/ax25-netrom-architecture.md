@@ -4096,6 +4096,13 @@ other meaning.  In timer recovery an SREJ response with F set answers the
 enquiry, as any response with F set does, and everything unacknowledged
 goes again, the listed frames among it.
 
+An SREJ's N(R) acknowledges what comes before it only when F is set; with
+F clear it "does not indicate acknowledgement of I frames" (4.3.2.4), and
+V(A) stays where it was.  A peer that lost frames 1 and 3 sends SREJ(1)
+and SREJ(3), both with F clear.  If the second were taken to acknowledge
+frame 1, that frame would leave the send window, and were its second
+copy lost too, nothing could send it a third time.
+
 #### Stale copies and the frame lifetime
 
 The ambiguous band protects the receiver from a stale I-frame at most

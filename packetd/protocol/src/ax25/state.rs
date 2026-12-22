@@ -1208,13 +1208,21 @@ impl IFrame {
 pub(crate) struct SFrame {
     kind: SupervisoryKind,
     nr: Seq,
+    acknowledged: Option<Seq>,
     polled: bool,
     selected: Selected,
 }
 
 impl SFrame {
     pub(crate) fn new(frame: &Frame, kind: SupervisoryKind, nr: Seq) -> Self {
-        Self { kind, nr, polled: frame.is_poll(), selected: frame.selected() }
+        let acknowledges = kind != SupervisoryKind::Srej || frame.poll_final();
+        Self {
+            kind,
+            nr,
+            acknowledged: acknowledges.then_some(nr),
+            polled: frame.is_poll(),
+            selected: frame.selected(),
+        }
     }
 }
 
@@ -1481,7 +1489,7 @@ impl Connected {
 
     /// Received a supervisory frame (RR, RNR, REJ, SREJ) from the peer.
     pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: SFrame) -> WindowEffects {
-        let SFrame { nr, polled, .. } = frame;
+        let SFrame { nr, acknowledged, polled, .. } = frame;
         self.conditions.heard_numbered = true;
 
         // Validate and advance V(A), drain acknowledged frames.
@@ -1491,8 +1499,9 @@ impl Connected {
                 ..WindowEffects::NONE
             };
         }
-        let advanced = nr != self.va();
-        let ended = self.acknowledge_up_to(nr);
+        let acknowledged = acknowledged.unwrap_or(self.va());
+        let advanced = acknowledged != self.va();
+        let ended = self.acknowledge_up_to(acknowledged);
 
         let out = self.on_s_kind(ctx, frame, advanced);
         let out = WindowEffects { round_trip: ended.or(out.round_trip), ..out };
