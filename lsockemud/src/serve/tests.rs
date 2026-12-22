@@ -1233,6 +1233,20 @@ async fn a_blocking_connect_given_up_on_whose_call_fails_leaves_so_error_and_eco
     assert_eq!(answered, failed(libc::ECONNREFUSED));
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[110, 0, 0, 0]));
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+    assert_eq!(lsockemud.call(&socket, connect_nonblocking(to_n0call())).await, Reply::Fill);
+    until(|| (recorder.connects().len() == 2).then_some(())).await;
+}
+
+#[tokio::test]
+async fn a_second_interruption_of_one_connect_has_no_reply() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_calls();
+    let socket = lsockemud.bound_on_vhf().await;
+    let connecting = lsockemud.asking(&socket, connect(to_n0call()));
+    connecting.interrupt();
+    connecting.interrupt();
+    assert_eq!(connecting.replied().await, Reply::Fill);
+    connecting.heard_nothing_more().await;
 }
 
 #[tokio::test]

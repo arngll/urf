@@ -80,6 +80,68 @@ pub fn established() -> Established {
     }
 }
 
+pub fn interrupted_while_placed(
+    station: &Station,
+    mode: &str,
+    placed: impl Fn(&Recorder) -> usize,
+    placing: &str,
+) {
+    for (call, (signal, first)) in
+        [(libc::SIGUSR1, placing), (libc::SIGUSR2, "EINTR")].into_iter().enumerate()
+    {
+        let mut program = station.run(Linking::Linked, &[Path::new(mode)]);
+        until(|| placed(&station.recorder) == call + 1);
+        program.signal_asleep(signal);
+        let interrupted = format!(
+            "socket: descriptor EDOM\n\
+             bind: 0 EDOM\n\
+             \x20 signaled\n\
+             connect: -1 {first}\n\
+             connect: -1 {placing}\n\
+             poll: 0 EDOM\n\
+             \x20 revents:\n\
+             \x20 waiting\n"
+        );
+        program.printed(&interrupted);
+        station.recorder.connects_held(call);
+        let expected = format!(
+            "{interrupted}\
+             poll: 1 EDOM\n\
+             \x20 revents: POLLOUT\n\
+             connect: 0 EDOM\n\
+             write: 6 EDOM\n\
+             close: 0 EDOM\n"
+        );
+        assert_eq!(program.output(), expected);
+        until(|| station.recorder.written(call) == [Bytes::from_static(b"hello\r")]);
+        until(|| station.recorder.disconnects(call) == 1);
+    }
+}
+
+#[test]
+fn a_blocking_ax25_connect_a_signal_interrupts_is_einprogress_or_eintr_from_lsockemud_too() {
+    let station = Station::start(Some(established()));
+    station.recorder.hold_calls();
+    let placed = |recorder: &Recorder| recorder.connects().len();
+    interrupted_while_placed(&station, "interrupted", placed, "EINPROGRESS");
+}
+
+#[test]
+fn a_signal_left_to_its_default_ends_a_process_in_connect_and_lsockemud_gives_its_call_up() {
+    let station = Station::start(Some(established()));
+    station.recorder.hold_calls();
+    let program = station.run(Linking::Linked, &[Path::new("blocking")]);
+    until(|| station.recorder.connects().len() == 1);
+    program.signal_asleep(libc::SIGTERM);
+    assert_eq!(program.killed_by(libc::SIGTERM), "socket: descriptor EDOM\nbind: 0 EDOM\n");
+    until(|| !station.recorder.rejects().is_empty());
+    let descriptor = Bytes::from_static(&[b'd', 0, 0, 0, 0, 0, 0, 0, 3]);
+    let dialed = v1::ax25::Dialed { descriptor };
+    let call = Some(v1::ax25::reject::Call::Dialed(dialed));
+    let protocol = Some(v1::reject_request::Protocol::Ax25(v1::ax25::Reject { call }));
+    assert_eq!(station.recorder.rejects(), [v1::RejectRequest { protocol }]);
+}
+
 fn address(callsign: &str) -> v1::ax25::Address {
     v1::ax25::Address { callsign: callsign.to_owned(), ssid: 0 }
 }

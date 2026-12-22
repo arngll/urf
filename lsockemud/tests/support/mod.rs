@@ -49,6 +49,17 @@ pub const NEAR_X121: &str = "3100123456";
 pub const FAR_X121: &str = "3100765432";
 pub const ROSE_USER: &str = "KZ2X-7";
 
+struct Timers {
+    link: &'static str,
+    netrom: &'static str,
+    rose: &'static str,
+}
+
+const DEFAULTS: Timers = Timers { link: "", netrom: "", rose: "" };
+
+const PAST_THE_ALARM: Timers =
+    Timers { link: "t1 \"3s\"\nn2 30", netrom: "n2 10", rose: "t1 \"200s\"" };
+
 pub const PATIENCE: Duration = Duration::from_secs(10);
 
 pub struct Lsockemud {
@@ -69,6 +80,22 @@ impl Lsockemud {
         started
     }
 
+    pub fn calling_past_the_alarm() -> Self {
+        let started = Self::start_with(&PAST_THE_ALARM, |station| station, "");
+        started.remove_ports_file("nrports");
+        started.remove_ports_file("rsports");
+        started
+    }
+
+    pub fn node_calling_past_the_alarm(neighbor: &str) -> Self {
+        Self::node_neighboring_with(&PAST_THE_ALARM, neighbor)
+    }
+
+    pub fn rose_calling_past_the_alarm() -> Self {
+        let user = format!("user {} \"{ROSE_USER}\"\n", rustix::process::getuid().as_raw());
+        Self::rose_with(&PAST_THE_ALARM, &user)
+    }
+
     pub fn node() -> Self {
         Self::node_with(Netrom::every(1))
     }
@@ -81,10 +108,16 @@ impl Lsockemud {
     }
 
     pub fn node_neighboring(neighbor: &str) -> Self {
+        Self::node_neighboring_with(&DEFAULTS, neighbor)
+    }
+
+    fn node_neighboring_with(timers: &Timers, neighbor: &str) -> Self {
         let route = format!("route \"{neighbor}\" port=\"vhf\" quality=200");
         let netrom = Netrom::every(1);
+        let block =
+            netrom.kdl().replacen("netrom {", &format!("netrom {{\n    {}", timers.netrom), 1);
         let started =
-            Self::start_as(|station| station.block(&netrom.kdl()).netrom_route(&route), "");
+            Self::start_with(timers, |station| station.block(&block).netrom_route(&route), "");
         std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
         started.remove_ports_file("rsports");
         started
@@ -100,11 +133,11 @@ impl Lsockemud {
 
     pub fn rose() -> Self {
         let user = format!("user {} \"{ROSE_USER}\"\n", rustix::process::getuid().as_raw());
-        Self::rose_with(&user)
+        Self::rose_with(&DEFAULTS, &user)
     }
 
     pub fn rose_without_association() -> Self {
-        Self::rose_with("")
+        Self::rose_with(&DEFAULTS, "")
     }
 
     pub fn rose_unrouted() -> Self {
@@ -118,10 +151,13 @@ impl Lsockemud {
         started
     }
 
-    fn rose_with(users: &str) -> Self {
+    fn rose_with(timers: &Timers, users: &str) -> Self {
         let node = RoseNode { address: NEAR_X121, neighbor: "KZ2Y", neighbor_address: FAR_X121 };
-        let started =
-            Self::start_as(|station| node.configured(station), &format!("{ROSE_INTERFACE}{users}"));
+        let started = Self::start_with(
+            timers,
+            |station| node.configured(station, timers.rose),
+            &format!("{ROSE_INTERFACE}{users}"),
+        );
         std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
         std::fs::write(started.libax25.join("etc/ax25/rsports"), RSPORTS).unwrap();
         started
@@ -135,12 +171,21 @@ impl Lsockemud {
     }
 
     fn start_as(configured: impl FnOnce(Station) -> Station, extra_config: &str) -> Self {
+        Self::start_with(&DEFAULTS, configured, extra_config)
+    }
+
+    fn start_with(
+        timers: &Timers,
+        configured: impl FnOnce(Station) -> Station,
+        extra_config: &str,
+    ) -> Self {
         let libax25 = env_path("LIBAX25_PREFIX");
         let bins = Bins::from_env();
         let dir = log_dir();
         let ether = Ether::start(&bins, &dir, &["2m", "40m"]);
-        let station =
-            configured(Station::new("KZ2X", &ether.at).port("vhf", "2m").port("hf", "40m"));
+        let station = configured(
+            Station::new("KZ2X", &ether.at).port_with("vhf", "2m", timers.link).port("hf", "40m"),
+        );
         let packetd = Packetd::start(&bins, &dir, "kz2x", &station);
 
         let socket = socket_at(&dir, "lsockemud.sock");
@@ -471,7 +516,8 @@ pub fn far_node(near: &Lsockemud) -> Packetd {
 
 pub fn far_rose_node(near: &Lsockemud) -> Packetd {
     let node = RoseNode { address: FAR_X121, neighbor: "KZ2X", neighbor_address: NEAR_X121 };
-    let station = node.configured(Station::new("KZ2Y", &near.ether.at)).port("vhf", "2m");
+    let station =
+        node.configured(Station::new("KZ2Y", &near.ether.at), DEFAULTS.rose).port("vhf", "2m");
     Packetd::start(&near.bins, &near.dir, "kz2y", &station)
 }
 
@@ -501,10 +547,12 @@ struct RoseNode<'a> {
 }
 
 impl RoseNode<'_> {
-    fn configured(&self, station: Station) -> Station {
+    fn configured(&self, station: Station, timers: &str) -> Station {
         let Self { address, neighbor, neighbor_address } = self;
         let route = format!("route \"{neighbor_address}\" via=\"{neighbor}\" port=\"vhf\"");
-        station.block("rose {\n    max-calls 50\n}\n").rose(address, &route)
+        station
+            .block(&format!("rose {{\n    max-calls 50\n    {timers}\n}}\n"))
+            .rose(address, &route)
     }
 
     fn unrouted(station: Station, address: &str) -> Station {

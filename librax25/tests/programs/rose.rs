@@ -19,7 +19,8 @@ use urf::wire::station::Identity;
 
 use crate::answers::hello_answered;
 use crate::calls::{
-    ENDED, Station, read_once_readable, until, until_a_thread_waits_in_read, waited,
+    ENDED, Station, interrupted_while_placed, read_once_readable, until,
+    until_a_thread_waits_in_read, waited,
 };
 use crate::program::Linking;
 
@@ -393,4 +394,14 @@ fn a_rose_circuit_that_goes_unanswered_is_enotconn_to_a_read_begun_after_and_so_
     until(|| daemon.recorder.rose_connects().len() == 1);
     daemon.recorder.ends_rose(0, calls::Cause::Local(Local::Unanswered));
     assert_eq!(program.output(), read_once_readable("ETIMEDOUT"));
+}
+
+#[test]
+fn a_blocking_rose_connect_a_signal_interrupts_is_ealready_or_eintr_as_its_handler_restarts_or_not()
+{
+    let daemon = serving();
+    daemon.recorder.rose_circuits_as(Some(circuit()));
+    daemon.recorder.hold_calls();
+    let placed = |recorder: &Recorder| recorder.rose_connects().len();
+    interrupted_while_placed(&daemon, "rose-interrupted", placed, "EALREADY");
 }

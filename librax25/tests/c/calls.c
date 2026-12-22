@@ -939,6 +939,44 @@ static void rose_deferred(void)
 	CALL("close", close(fd));
 }
 
+static void interrupted_by_signals(void)
+{
+	struct sigaction restarting = { .sa_handler = report_signal, .sa_flags = SA_RESTART };
+
+	sigemptyset(&restarting.sa_mask);
+	sigaction(SIGUSR1, &restarting, NULL);
+	report_signals(SIGUSR2);
+}
+
+static void connect_interrupted(int fd, void (*connect_to)(int))
+{
+	interrupted_by_signals();
+	connect_to(fd);
+	connect_to(fd);
+	ready("poll", fd, POLLOUT, 0);
+	printf("  waiting\n");
+	ready("poll", fd, POLLOUT, -1);
+	connect_to(fd);
+	CALL("write", write(fd, "hello\r", 6));
+	CALL("close", close(fd));
+}
+
+static int bound_to_nr0(void)
+{
+	int fd = netrom_socket();
+
+	bind_nr0(fd);
+	return fd;
+}
+
+static int bound_to_rose0(void)
+{
+	int fd = rose_socket();
+
+	bind_rose0(fd);
+	return fd;
+}
+
 static void answer_forked(void)
 {
 	int fd = listening();
@@ -1037,6 +1075,12 @@ int main(int argc, char **argv)
 		rose_server();
 	else if (argc == 2 && strcmp(argv[1], "rose-deferred") == 0)
 		rose_deferred();
+	else if (argc == 2 && strcmp(argv[1], "interrupted") == 0)
+		connect_interrupted(bound(), connect_n0call);
+	else if (argc == 2 && strcmp(argv[1], "netrom-interrupted") == 0)
+		connect_interrupted(bound_to_nr0(), connect_node);
+	else if (argc == 2 && strcmp(argv[1], "rose-interrupted") == 0)
+		connect_interrupted(bound_to_rose0(), connect_far);
 	else
 		return 2;
 	return 0;

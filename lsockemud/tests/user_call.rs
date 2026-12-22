@@ -38,7 +38,7 @@ fn assert_refused_at_the_alarm(output: &Output, printed: &str) {
 #[test]
 #[ignore = "builds libax25 and ax25-tools: tools/interop.sh"]
 fn ax25_call_to_a_station_that_never_answers_gives_up_at_its_alarm_with_einprogress() {
-    let near = support::Lsockemud::start();
+    let near = support::Lsockemud::calling_past_the_alarm();
     let output = called_until_the_alarm(&near, "ax25_call", &["vhf", "KZ2X-7", "N0NE-1"]);
     assert_refused_at_the_alarm(
         &output,
@@ -50,7 +50,7 @@ fn ax25_call_to_a_station_that_never_answers_gives_up_at_its_alarm_with_einprogr
 #[test]
 #[ignore = "builds libax25 and ax25-tools: tools/interop.sh"]
 fn netrom_call_to_a_node_that_never_answers_gives_up_at_its_alarm_with_ealready() {
-    let near = support::Lsockemud::node_neighboring("N0DE-1");
+    let near = support::Lsockemud::node_calling_past_the_alarm("N0DE-1");
     let output = called_until_the_alarm(&near, "netrom_call", &["netrom", "KZ2X-7", "N0DE-1"]);
     assert_refused_at_the_alarm(
         &output,
@@ -62,7 +62,7 @@ fn netrom_call_to_a_node_that_never_answers_gives_up_at_its_alarm_with_ealready(
 #[test]
 #[ignore = "builds libax25 and ax25-tools: tools/interop.sh"]
 fn rose_call_to_an_address_that_never_answers_gives_up_at_its_alarm_with_ealready() {
-    let near = support::Lsockemud::rose();
+    let near = support::Lsockemud::rose_calling_past_the_alarm();
     let arguments = ["rose", "KZ2X-7", "N0NE-1", support::FAR_X121];
     let output = called_until_the_alarm(&near, "rose_call", &arguments);
     assert_refused_at_the_alarm(

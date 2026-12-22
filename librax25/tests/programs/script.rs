@@ -171,6 +171,11 @@ impl Asked {
         self
     }
 
+    pub fn replied(self, reply: &Reply) -> Self {
+        self.send(reply, None);
+        self
+    }
+
     pub fn closed_by_the_program(self) {
         let mut data = [0; 1];
         let received = rustix::net::recv(&self.connection, &mut data, RecvFlags::empty()).unwrap();

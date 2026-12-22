@@ -131,6 +131,14 @@ impl Running {
         }
     }
 
+    pub fn stopped(&self) {
+        self.signal(libc::SIGSTOP);
+        let pid = libc::pid_t::try_from(self.id()).unwrap();
+        let mut status = 0;
+        let waited = unsafe { libc::waitpid(pid, &raw mut status, libc::WUNTRACED) };
+        assert!(waited == pid && libc::WIFSTOPPED(status), "waitpid: {waited}, status {status:#x}");
+    }
+
     pub fn printed(&mut self, expected: &str) {
         for _ in self.printed.lines().count()..expected.lines().count() {
             self.stdout.read_line(&mut self.printed).unwrap();
@@ -147,6 +155,13 @@ impl Running {
             output.status,
             String::from_utf8_lossy(&output.stderr)
         );
+        self.printed
+    }
+
+    pub fn killed_by(mut self, signal: libc::c_int) -> String {
+        self.stdout.read_to_string(&mut self.printed).unwrap();
+        let status = self.child.wait().unwrap();
+        assert_eq!(status.signal(), Some(signal), "{status}");
         self.printed
     }
 

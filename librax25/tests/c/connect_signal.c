@@ -42,6 +42,7 @@ int main(int argc, char **argv)
 	handle(SIGUSR1, SA_RESTART);
 	handle(SIGUSR2, 0);
 	handle(SIGHUP, 0);
+	handle(SIGQUIT, 0);
 	signal(SIGWINCH, SIG_DFL);
 	signal(SIGPIPE, SIG_IGN);
 	sigemptyset(&hangup);

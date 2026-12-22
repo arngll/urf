@@ -464,15 +464,39 @@ fn a_blocking_ax25_connect_linked_statically_a_signal_interrupts_is_einprogress_
 }
 
 #[test]
-fn a_blocking_netrom_connect_a_signal_interrupts_is_ealready_or_eintr_as_its_handler_restarts_or_not()
- {
-    connect_interrupted_program(Linking::Linked, Family::Netrom, 6, libc::EALREADY, "EALREADY");
+fn the_lowest_numbered_of_two_signals_pending_decides_and_both_handlers_run() {
+    let restarting_lower = ([libc::SIGUSR2, libc::SIGUSR1], "EINPROGRESS");
+    let interrupting_lower = ([libc::SIGUSR1, libc::SIGQUIT], "EINTR");
+    for (signals, printed) in [restarting_lower, interrupting_lower] {
+        let lsockemud = Lsockemud::new();
+        let (program, ours, placed) = connecting_once(&lsockemud);
+        program.stopped();
+        for signal in signals {
+            program.signal(signal);
+        }
+        program.signal(libc::SIGCONT);
+        placed.interrupted().reply(&Reply::Fill);
+        filled(&lsockemud, &ours).reply(&failed(libc::EINPROGRESS));
+        let expected = format!("socket: descriptor EDOM\nconnect: -1 {printed}\n  handled: 2\n");
+        assert_eq!(program.output(), expected, "{signals:?}");
+        lsockemud.heard_nothing();
+    }
 }
 
 #[test]
-fn a_blocking_rose_connect_a_signal_interrupts_is_ealready_or_eintr_as_its_handler_restarts_or_not()
-{
-    connect_interrupted_program(Linking::Linked, Family::Rose, 11, libc::EALREADY, "EALREADY");
+fn a_reply_that_waits_beside_a_signal_is_what_connect_returns_and_no_interruption_is_sent() {
+    let lsockemud = Lsockemud::new();
+    let (program, _ours, placed) = connecting_once(&lsockemud);
+    program.stopped();
+    program.signal(libc::SIGUSR2);
+    let answered = placed.replied(&done());
+    program.signal(libc::SIGCONT);
+    answered.closed_by_the_program();
+    let expected = "socket: descriptor EDOM\n\
+                    connect: 0 EDOM\n\
+                    \x20 handled: 1\n";
+    assert_eq!(program.output(), expected);
+    lsockemud.heard_nothing();
 }
 
 const UNANSWERED: &str = "socket: descriptor EDOM\n\

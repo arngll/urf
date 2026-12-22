@@ -14,7 +14,8 @@ use urf::wire::netrom::{Address, Caller, Ended, Established};
 
 use crate::answers::{LISTENING, hello_answered};
 use crate::calls::{
-    ENDED, Station, answered, read_once_readable, until, until_a_thread_waits_in_read, waited,
+    ENDED, Station, answered, interrupted_while_placed, read_once_readable, until,
+    until_a_thread_waits_in_read, waited,
 };
 use crate::program::Linking;
 
@@ -256,4 +257,13 @@ fn a_netrom_circuit_that_times_out_is_enotconn_to_a_read_begun_after_and_so_erro
 fn a_netrom_circuit_the_far_end_resets_is_econnreset_once_to_a_read_already_waiting() {
     let reset = |recorder: &Recorder| recorder.ends_netrom(0, Cause::Protocol(Ended::Reset));
     assert_eq!(ended_while_waiting(reset), waited("ECONNRESET"));
+}
+
+#[test]
+fn a_blocking_netrom_connect_a_signal_interrupts_is_ealready_or_eintr_as_its_handler_restarts_or_not()
+ {
+    let station = station();
+    station.recorder.hold_calls();
+    let placed = |recorder: &Recorder| recorder.netrom_connects().len();
+    interrupted_while_placed(&station, "netrom-interrupted", placed, "EALREADY");
 }

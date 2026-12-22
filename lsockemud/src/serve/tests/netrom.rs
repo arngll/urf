@@ -41,6 +41,13 @@ impl Lsockemud {
     }
 }
 
+fn unconnected_after_a_call_on_nr0(socket: &OwnedFd) -> String {
+    format!(
+        "KZ2X-2    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 {}\n",
+        inode(socket)
+    )
+}
+
 fn to_node() -> Vec<u8> {
     sockaddr_netrom(N0CALL, 0, &[])
 }
@@ -275,6 +282,51 @@ async fn a_blocking_connect_given_up_on_whose_call_times_out_leaves_so_error_and
     let answered = lsockemud.connect_once_placed(&socket, to_node(), libc::EALREADY).await;
     assert_eq!(answered, failed(libc::ECONNREFUSED));
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[110, 0, 0, 0]));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+    assert_eq!(lsockemud.call(&socket, connect_nonblocking(to_node())).await, Reply::Fill);
+    until(|| (recorder.netrom_connects().len() == 2).then_some(())).await;
+}
+
+#[tokio::test]
+async fn a_blocking_connect_given_up_on_before_its_name_is_refused_leaves_the_errno_in_so_error() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.refuse_binds_at(vec![id("KZ2X-2").into()]);
+    let socket = lsockemud.bound_to_nr0().await;
+    let handle = lsockemud.table.find(Cookie::of(&socket).unwrap()).await.unwrap();
+    drop(handle.ask(connect(to_node()), getuid()).await);
+    lsockemud.until_answered(&socket, so_error(), &done(&[98, 0, 0, 0])).await;
+    assert_eq!(lsockemud.call(&socket, connect(to_node())).await, failed(libc::ECONNREFUSED));
+    assert_eq!(recorder.netrom_connects(), Vec::new());
+}
+
+#[tokio::test]
+async fn an_interrupted_blocking_connect_whose_call_connected_meanwhile_is_0() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.netrom_circuits_as(Some(circuit()));
+    recorder.hold_calls();
+    let socket = lsockemud.bound_to_nr0().await;
+    let connecting = lsockemud.asking(&socket, connect(to_node()));
+    until(|| (recorder.netrom_connects().len() == 1).then_some(())).await;
+    recorder.connects_held(0);
+    lsockemud.until_answered(&socket, connect(to_node()), &failed(libc::EISCONN)).await;
+    connecting.interrupt();
+    assert_eq!(connecting.replied().await, done(&[]));
+    connecting.heard_nothing_more().await;
+}
+
+#[tokio::test]
+async fn an_interrupted_blocking_connect_whose_call_failed_meanwhile_is_the_calls_errno_once() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_calls();
+    let socket = lsockemud.bound_to_nr0().await;
+    let connecting = lsockemud.asking(&socket, connect(to_node()));
+    until(|| (recorder.netrom_connects().len() == 1).then_some(())).await;
+    recorder.tells_netrom_held(0, timed_out());
+    let unplaced = format!("{NR_HEADER}{}", unconnected_after_a_call_on_nr0(&socket));
+    lsockemud.until_file_reads(b"/proc/net/nr", &unplaced).await;
+    connecting.interrupt();
+    assert_eq!(connecting.replied().await, failed(libc::ETIMEDOUT));
+    connecting.heard_nothing_more().await;
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
 }
 

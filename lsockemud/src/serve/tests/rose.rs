@@ -200,6 +200,10 @@ fn clear(cause: u32, diagnostic: u32) -> v1::rose::Clear {
     v1::rose::Clear { cause, diagnostic }
 }
 
+fn number_busy() -> Cleared {
+    Cleared { cause: Cause { cause: 0x01, diagnostic: 0x30 }, local: false, failed_at: None }
+}
+
 fn associated() -> Vec<User> {
     vec![User { uid: getuid(), id: id("KZ2X-3") }]
 }
@@ -374,6 +378,55 @@ async fn a_blocking_connect_given_up_on_whose_call_connects_is_0_to_the_next_con
     assert_eq!(answered, done(&[]));
     assert_eq!(lsockemud.call(&socket, connect(to_far())).await, failed(libc::EISCONN));
     assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, done(&far_name()));
+}
+
+#[tokio::test]
+async fn a_blocking_connect_given_up_on_whose_call_fails_leaves_so_error_and_econnrefused_once() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_calls();
+    let socket = lsockemud.bound_to_rose0().await;
+    lsockemud.give_up_on(&socket, connect(to_far())).await;
+    until(|| (recorder.rose_connects().len() == 1).then_some(())).await;
+    recorder.rose_clears_with(number_busy());
+    recorder.connects_held(0);
+    let answered = lsockemud.connect_once_placed(&socket, to_far(), libc::EALREADY).await;
+    assert_eq!(answered, failed(libc::ECONNREFUSED));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[111, 0, 0, 0]));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
+    assert_eq!(lsockemud.call(&socket, connect_nonblocking(to_far())).await, Reply::Fill);
+    until(|| (recorder.rose_connects().len() == 2).then_some(())).await;
+}
+
+#[tokio::test]
+async fn an_interrupted_blocking_connect_whose_call_connected_meanwhile_is_0() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.rose_circuits_as(Some(circuit()));
+    recorder.hold_calls();
+    let socket = lsockemud.bound_to_rose0().await;
+    let connecting = lsockemud.asking(&socket, connect(to_far()));
+    until(|| (recorder.rose_connects().len() == 1).then_some(())).await;
+    recorder.connects_held(0);
+    lsockemud.until_answered(&socket, connect(to_far()), &failed(libc::EISCONN)).await;
+    connecting.interrupt();
+    assert_eq!(connecting.replied().await, done(&[]));
+    connecting.heard_nothing_more().await;
+}
+
+#[tokio::test]
+async fn an_interrupted_blocking_connect_whose_call_failed_meanwhile_is_the_calls_errno_once() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_calls();
+    let socket = lsockemud.bound_to_rose0().await;
+    let connecting = lsockemud.asking(&socket, connect(to_far()));
+    until(|| (recorder.rose_connects().len() == 1).then_some(())).await;
+    recorder.rose_clears_with(number_busy());
+    recorder.connects_held(0);
+    let cleared = done(&[0x01, 0x30]);
+    lsockemud.until_answered(&socket, ioctl(SIOCRSGCAUSE, &[]), &cleared).await;
+    connecting.interrupt();
+    assert_eq!(connecting.replied().await, failed(libc::ECONNREFUSED));
+    connecting.heard_nothing_more().await;
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
 }
 
 #[tokio::test]
