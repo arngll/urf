@@ -2840,6 +2840,22 @@ fn a_peer_with_no_link_to_us_has_hung_up_where_nothing_of_ours_is_unacknowledged
 }
 
 #[test]
+fn a_peer_with_no_link_to_us_resets_a_session_whose_text_never_went_out() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    session.send(Pid::NoLayer3, Bytes::from_static(b"greeting")).unwrap();
+    lt.process_requests();
+    assert_eq!(i_frames_of(&port_rx), vec![], "the peer is busy");
+    deliver(
+        &mut lt,
+        &frame_tx,
+        &Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Dm, Final::NotFinal),
+    );
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Reset)));
+}
+
+#[test]
 fn a_call_through_a_digipeater_is_addressed_through_it() {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let (attachment, mut session) = session::attach();
