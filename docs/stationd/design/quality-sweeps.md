@@ -1,9 +1,9 @@
 # Quality sweeps
 
-The pre-public quality pass (epic `usrv-6so`) reviews the code in
-sweeps.  A sweep reads the workspace in partitions, each against the
-same matrix of lenses, and files every verified finding as a child
-bead of the sweep; each bead lands as one commit.
+A quality sweep reviews the whole workspace.  The code is divided into
+partitions, each read against the same list of lenses.  Every verified
+finding is filed as a child bead of the sweep, and is fixed in one
+commit.
 
 ## Partitions
 
@@ -24,26 +24,25 @@ As the tree was for `usrv-6so` (2026-09); the paths are that tree's.
 
 | Lens | What it finds |
 | --- | --- |
-| Words as primitives | A domain word held as `String`, `&str` or a bare integer where a type exists (`station::Id`, `Callsign`, `message::{Recipient, Sender, At, Bid}`, `port::Num`, `Timestamp`, `Duration`). |
+| Words as primitives | A domain value held as a `String`, `&str` or bare integer where a type exists (`station::Id`, `Callsign`, `message::{Recipient, Sender, At, Bid}`, `port::Num`, `Timestamp`, `Duration`). |
 | Types that lie | An `Option` or `Result` every caller unwraps or defaults; two bools that are one enum; an empty string meaning absent; a `_ =>` arm that cannot happen. |
 | Written twice | The same helper, parse or format in two or more modules. |
-| A crate does it | Hand-rolled code a dependency already provides (strum, num_enum, bitflags, jiff, winnow, thiserror, serde attributes, mail-parser, smtp-proto). |
-| Visibility | `pub` that nothing outside the crate uses. |
+| A crate does it | Hand-written code that a dependency already provides (strum, num_enum, bitflags, jiff, winnow, thiserror, serde attributes, mail-parser, smtp-proto). |
+| Visibility | A `pub` item that nothing outside the crate uses. |
 | Clocks and randomness | `Timestamp::now`, `Instant::now` or `rand::rng` read inside logic a test would want to control. |
-| Docs that are not true | A `//!` or `///` that no longer describes the code under it, or sits on the wrong item. |
+| Docs that are not true | A `//!` or `///` comment that no longer describes the code under it, or is attached to the wrong item. |
 | Inexact tests | `contains`, `starts_with`, `len()` or `is_empty()` where the exact value is fixed. |
-| Coverage | Files and functions no test reaches, read from `tools/coverage.sh`: each is a missing test or dead code, and the finding says which. |
-| Gate gaps | Code a [quality gate](/CLAUDE.md#quality-checks) should hold and does not: a codec with no round-trip property, shared state with no loom test, arithmetic with no Kani harness, a parser with no fuzz target, a protocol exchange with no TLA+ spec. |
+| Coverage | Files and functions that no test reaches, according to `tools/coverage.sh`.  Each is either missing a test or dead code, and the finding says which. |
+| Check gaps | Code that a [quality check](/CLAUDE.md#quality-checks) should cover and does not: a codec with no round-trip property, shared state with no loom test, arithmetic with no Kani harness, a parser with no fuzz target, a protocol exchange with no TLA+ spec. |
 
-Excluded from every sweep: `.lock().unwrap()` and lock poisoning,
-requests to write new comment text, and style that changes nothing.
+Every sweep excludes `.lock().unwrap()` and lock poisoning, requests to
+write new comment text, and style changes that make no difference.
 
 ## Coverage
 
 `tools/coverage.sh` runs the tests under `cargo llvm-cov` and prints
-totals and per-file line, function and region coverage, least covered
-first.  It passes its arguments to nextest as `test.sh` does, so
-`--run-ignored all` includes the live tests that stand up ukza.
-Until the coverage gate lands (usrv-6so.189.2) coverage never blocks a
-build; a sweep reads the least covered files and asks, for each,
-whether the code is untested or unused.
+total and per-file line, function and region coverage, with the least
+covered files first.  It passes its arguments to nextest as `test.sh`
+does, so `--run-ignored all` includes the live tests that start packetd.
+The report never blocks a build.  A sweep asks, for each of the least
+covered files, whether the code is untested or unused.
