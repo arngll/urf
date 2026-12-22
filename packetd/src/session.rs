@@ -41,6 +41,7 @@ use protocol::netrom::routing::Via;
 use urf::codec::rose::facility::Failed;
 use urf::codec::rose::packet::{InterruptData, Lci};
 use urf::types::station;
+use urf::wire::calls::SequenceNumbers;
 use urf::wire::{Setting, ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
 
@@ -314,6 +315,7 @@ pub(crate) struct Sending {
     pub(crate) window: u8,
     pub(crate) unsent: usize,
     pub(crate) unacknowledged: usize,
+    pub(crate) sequence: SequenceNumbers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

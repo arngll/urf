@@ -15,7 +15,7 @@ use urf::wire::Bounded;
 use urf::wire::ax25::{
     Ended, IDLE_MOST, NotConnected, Path, Setting, T1_MOST, T2_MOST, T3_MOST, Version,
 };
-use urf::wire::calls::{Ax25, Cause};
+use urf::wire::calls::{Ax25, Cause, SequenceNumbers};
 
 use super::{
     INT, Minutes, OptionLength, SIOCPROTOPRIVATE, Seconds, ax25_address, errno_of, errno_of_local,
@@ -429,6 +429,7 @@ pub(crate) struct Info {
     pub(crate) idle: u32,
     pub(crate) data_link: DataLink,
     pub(crate) snd_q: u32,
+    pub(crate) sequence: SequenceNumbers,
     pub(crate) paclen: u32,
     pub(crate) window: u32,
 }
@@ -819,12 +820,14 @@ impl Info {
             idle: options.get(CircuitOptionName::Idle).int(),
             data_link,
             snd_q: 0,
+            sequence: SequenceNumbers::default(),
             paclen: options.get(CircuitOptionName::Paclen).int(),
             window: options.get(CircuitOptionName::Window).int(),
         }
     }
 
     pub(crate) fn write(&self, form: InfoForm) -> Vec<u8> {
+        let SequenceNumbers { send, receive, acknowledged } = self.sequence;
         let words = [
             self.n2,
             UNREPORTED,
@@ -839,10 +842,10 @@ impl Info {
             self.data_link as u32,
             UNREPORTED,
             self.snd_q,
-            UNREPORTED,
-            UNREPORTED,
-            UNREPORTED,
-            UNREPORTED,
+            send.into(),
+            receive.into(),
+            acknowledged.into(),
+            send.into(),
             self.paclen,
             self.window,
         ];

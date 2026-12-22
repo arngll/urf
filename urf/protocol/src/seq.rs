@@ -89,6 +89,19 @@ impl<M: Modulo> Seq<M> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SequenceNumbers {
+    pub send: u8,
+    pub receive: u8,
+    pub acknowledged: u8,
+}
+
+impl SequenceNumbers {
+    pub fn new<M: Modulo>(send: Seq<M>, receive: Seq<M>, acknowledged: Seq<M>) -> Self {
+        Self { send: send.value(), receive: receive.value(), acknowledged: acknowledged.value() }
+    }
+}
+
 impl<M: Modulo + Default> Seq<M> {
     /// `value` as a sequence number in a space with one modulus, or `None`
     /// if it is out of range.

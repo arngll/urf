@@ -1402,6 +1402,14 @@ long it has been since the far end was last heard, and the link the
 circuit runs over.  A client that wants to watch its send queue drain
 polls `CircuitStat`.
 
+It also gives the circuit's three sequence numbers, which the protocols
+call V(S), V(R) and V(A): the number of the next packet to be sent, the
+number of the next one expected, and the number of the oldest one sent
+and not yet acknowledged.  Each counts modulo 8 or 128 on an AX.25 link,
+as the link's modulus says, modulo 256 on a NET/ROM circuit, and modulo
+8 on a ROSE one.  A circuit between two stations at the provider itself
+numbers nothing, and its three numbers are 0.
+
 For a ROSE circuit it also gives the state of the X.25 call underneath:
 whether the call is transferring data, or its reset or its clear has yet
 to be confirmed.  A circuit is given only once its call is accepted, so

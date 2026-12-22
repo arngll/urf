@@ -538,6 +538,7 @@ impl Seqpacket {
         let effective = &status.established.effective;
         Info {
             snd_q: status.figures.unsent,
+            sequence: status.figures.sequence,
             paclen: effective.paclen,
             window: effective.window,
             ..Info::new(&self.block.options.circuit, self.data_link())

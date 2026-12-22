@@ -299,6 +299,7 @@ impl socket::Seqpacket for Seqpacket {
             n2: option(SockoptName::N2),
             window: status.map_or(DEFAULT_WINDOW, |status| status.established.window),
             snd_q: status.map_or(NOTHING_UNSENT, |status| status.figures.unsent),
+            sequence: status.map(|status| status.figures.sequence).unwrap_or_default(),
             inode: inode.number(),
         };
         Some(socket.line())

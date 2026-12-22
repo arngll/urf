@@ -364,6 +364,7 @@ impl socket::Seqpacket for Seqpacket {
             holdback: option(SockoptName::Holdback),
             idle: option(SockoptName::Idle),
             snd_q: status.map_or(NOTHING_UNSENT, |status| status.figures.unsent),
+            sequence: status.map(|status| status.figures.sequence).unwrap_or_default(),
             inode: inode.number(),
         };
         Some(socket.line())

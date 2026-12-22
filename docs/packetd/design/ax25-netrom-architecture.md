@@ -5517,7 +5517,9 @@ was lost going out; rejects are the REJ and SREJ frames, NET/ROM NAKs
 and ROSE REJs this station sent, which show what was lost coming in.
 packetd sends no REJ on a ROSE call, where a gap is a reset.  The round
 trip is the estimate T1 is reckoned from, and there is none until one is
-measured, nor on a ROSE call, which measures none.
+measured, nor on a ROSE call, which measures none.  The sequence numbers
+are V(S), V(R) and V(A) of the link, the circuit or the call as they
+stand after the event that was reported, and 0 on a link that is not up.
 
 What is unsent is counted in packets: every packet accepted whose last
 frame has not yet gone, wherever in packetd it waits, so a client that

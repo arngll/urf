@@ -57,7 +57,7 @@ use crate::timers::{Attempt, TimerChange};
 use urf::codec::netrom::header::{CircuitT1, ConnectAckInfo, ConnectRequestInfo, TransportHeader};
 use urf::types::station;
 use urf_protocol::netrom::Opcode;
-use urf_protocol::seq::Seq;
+use urf_protocol::seq::{Seq, SequenceNumbers};
 
 // ---------------------------------------------------------------------------
 // Names and parameters
@@ -550,6 +550,10 @@ impl Circuit {
 
     pub fn unsent(&self) -> usize {
         self.outbox.iter().filter(|(more_follows, _)| !more_follows).count()
+    }
+
+    pub fn sequence(&self) -> SequenceNumbers {
+        SequenceNumbers::new(self.unacked.vs(), self.reseq.vr(), self.unacked.va())
     }
 
     pub fn sent_again(&self) -> u64 {

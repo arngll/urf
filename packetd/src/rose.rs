@@ -2305,6 +2305,7 @@ fn sending(call: &Call) -> Sending {
         window: call.params().window.get(),
         unsent: call.unsent(),
         unacknowledged: call.outstanding(),
+        sequence: call.sequence(),
     }
 }
 

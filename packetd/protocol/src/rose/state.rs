@@ -35,7 +35,7 @@ use bytes::Bytes;
 use crate::seq::Unacknowledged;
 use urf::codec::rose::facility::{Facilities, Failed};
 use urf::codec::rose::packet::{Cause, InterruptData, Lci, Packet, PacketBody, ResetCause};
-use urf_protocol::seq::{Mod8, Seq};
+use urf_protocol::seq::{Mod8, Seq, SequenceNumbers};
 
 /// Modulo-8 sequence numbers.
 const MODULUS: u8 = 8;
@@ -463,6 +463,10 @@ impl Call {
 
     pub fn outstanding(&self) -> usize {
         self.again + usize::from(self.window.outstanding())
+    }
+
+    pub fn sequence(&self) -> SequenceNumbers {
+        SequenceNumbers::new(self.window.vs(), self.vr, self.window.va())
     }
 
     pub fn sent_again(&self) -> u64 {

@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use packet_api::v1;
+pub use urf_protocol::seq::SequenceNumbers;
 
 use super::link::Port;
 use super::{
     Bounded, Local, Malformed, OptionRefused, Setting, Settings, State, ax25, duration, length,
-    moment, netrom, optional, required, rose, span,
+    moment, netrom, octet, optional, required, rose, span,
 };
 use crate::codec::rose::packet::{INTERRUPT_DATA_MOST, InterruptData};
 use crate::types::{station, time};
@@ -367,6 +368,7 @@ pub struct Figures {
     pub unsent: u32,
     pub unacknowledged: u32,
     pub since_heard: Duration,
+    pub sequence: SequenceNumbers,
 }
 
 impl TryFrom<v1::Figures> for Figures {
@@ -390,6 +392,11 @@ impl TryFrom<v1::Figures> for Figures {
             unsent: figures.unsent,
             unacknowledged: figures.unacknowledged,
             since_heard: length("since_heard", figures.since_heard)?,
+            sequence: SequenceNumbers {
+                send: octet("send_sequence", figures.send_sequence)?,
+                receive: octet("receive_sequence", figures.receive_sequence)?,
+                acknowledged: octet("acknowledged_sequence", figures.acknowledged_sequence)?,
+            },
         })
     }
 }
@@ -410,6 +417,9 @@ impl From<Figures> for v1::Figures {
             unsent: figures.unsent,
             unacknowledged: figures.unacknowledged,
             since_heard: Some(span(figures.since_heard)),
+            send_sequence: figures.sequence.send.into(),
+            receive_sequence: figures.sequence.receive.into(),
+            acknowledged_sequence: figures.sequence.acknowledged.into(),
         }
     }
 }

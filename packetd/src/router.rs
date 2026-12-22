@@ -365,6 +365,7 @@ fn sending(circuit: &Circuit) -> Sending {
         window: circuit.at_once().get(),
         unsent: circuit.unsent(),
         unacknowledged: circuit.outstanding().into(),
+        sequence: circuit.sequence(),
     }
 }
 

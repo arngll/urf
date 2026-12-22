@@ -409,6 +409,7 @@ impl<P: Rings> Task<P> {
             unsent: u32::try_from(unsent).unwrap_or(u32::MAX),
             unacknowledged: u32::try_from(sending.unacknowledged).unwrap_or(u32::MAX),
             since_heard: frames.heard.unwrap_or(self.connected).elapsed(),
+            sequence: sending.sequence,
         }
     }
 

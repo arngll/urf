@@ -18,6 +18,7 @@ use super::{CommandResponse, Frame};
 use crate::timers::{Attempt, TimerChange};
 use bytes::Bytes;
 use urf_protocol::ax25::{ControlField, SupervisoryKind, UnnumberedKind};
+use urf_protocol::seq::SequenceNumbers;
 
 /// The link a DAMA master stopped polling or answering: it is gone,
 /// as one whose peer fell silent or stayed busy through N2 tries is,
@@ -203,6 +204,12 @@ impl Link {
     /// A link that is not up has no window and nothing outstanding.
     pub fn outstanding(&self) -> u8 {
         self.windows().map_or(0, Windows::outstanding)
+    }
+
+    pub fn sequence(&self) -> SequenceNumbers {
+        self.windows().map_or_else(SequenceNumbers::default, |Windows { rx, tx }| {
+            SequenceNumbers::new(tx.vs(), rx.vr(), tx.va())
+        })
     }
 
     pub fn window(&self, ctx: &LinkContext) -> u8 {

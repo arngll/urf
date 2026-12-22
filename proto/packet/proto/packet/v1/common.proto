@@ -117,4 +117,7 @@ message Figures {
   uint32 unsent = 11;
   uint32 unacknowledged = 12;
   google.protobuf.Duration since_heard = 13;
+  uint32 send_sequence = 14;
+  uint32 receive_sequence = 15;
+  uint32 acknowledged_sequence = 16;
 }

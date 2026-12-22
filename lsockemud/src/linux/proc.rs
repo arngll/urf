@@ -10,6 +10,7 @@ use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Destination, Obsolescence, Word};
 use urf::types::rose::Address;
 use urf::types::{port, station};
+use urf::wire::calls::SequenceNumbers;
 use urf::wire::rose::{NeighborState, Role, Route, SwitchedCall, SwitchedSide};
 use urf::wire::station::{Neighbor, NeighborStatus};
 
@@ -130,6 +131,7 @@ pub(crate) struct NetromSocket<'a> {
     pub(crate) n2: u32,
     pub(crate) window: u32,
     pub(crate) snd_q: u32,
+    pub(crate) sequence: SequenceNumbers,
     pub(crate) inode: u64,
 }
 
@@ -149,6 +151,7 @@ pub(crate) struct RoseSocket<'a> {
     pub(crate) holdback: u32,
     pub(crate) idle: u32,
     pub(crate) snd_q: u32,
+    pub(crate) sequence: SequenceNumbers,
     pub(crate) inode: u64,
 }
 
@@ -213,7 +216,8 @@ impl Sysctl {
 
 impl Ax25Socket<'_> {
     pub(crate) fn line(&self) -> String {
-        let Info { n2, t1, t2, t3, idle, data_link, snd_q, paclen, window } = self.info;
+        let Info { n2, t1, t2, t3, idle, data_link, snd_q, sequence, paclen, window } = self.info;
+        let SequenceNumbers { send, receive, acknowledged } = sequence;
         let device = self.device.unwrap_or(NO_DEVICE);
         let source = callsign_with_ssid(self.source);
         let digipeating = starred(self.iamdigi == Iamdigi::On);
@@ -227,7 +231,7 @@ impl Ax25Socket<'_> {
         let inode = self.inode;
         let _ = writeln!(
             text,
-            " {state} {UNREPORTED} {UNREPORTED} {UNREPORTED} {UNREPORTED} {t1} {UNREPORTED} {t2} \
+            " {state} {send} {receive} {acknowledged} {UNREPORTED} {t1} {UNREPORTED} {t2} \
              {UNREPORTED} {t3} {UNREPORTED} {idle} {UNREPORTED} {n2} {rtt} {window} {paclen} \
              {snd_q} {UNREPORTED} {inode}"
         );
@@ -238,6 +242,7 @@ impl Ax25Socket<'_> {
 impl NetromSocket<'_> {
     pub(crate) fn line(&self) -> String {
         let Self { t1, t2, t4, idle, n2, window, snd_q, inode, .. } = *self;
+        let SequenceNumbers { send, receive, acknowledged } = self.sequence;
         let user = callsign_or_star(self.user);
         let destination = callsign_or_star(self.destination);
         let source = callsign_with_ssid(self.source);
@@ -246,7 +251,7 @@ impl NetromSocket<'_> {
         let none = UNREPORTED;
         format!(
             "{user:<9} {destination:<9} {source:<9} {device:<3}  {none:02X}/{none:02X} \
-             {none:02X}/{none:02X} {state:>2} {none:>3} {none:>3} {none:>3} {none:>3}/{t1:03} \
+             {none:02X}/{none:02X} {state:>2} {send:>3} {receive:>3} {acknowledged:>3} {none:>3}/{t1:03} \
              {none:>2}/{t2:02} {none:>3}/{t4:03} {none:>3}/{idle:03} {none:>2}/{n2:02} \
              {window:>3} {snd_q:>5} {none:>5} {inode}\n"
         )
@@ -256,6 +261,7 @@ impl NetromSocket<'_> {
 impl RoseSocket<'_> {
     pub(crate) fn line(&self) -> String {
         let Self { t1, t2, t3, holdback, idle, snd_q, inode, .. } = *self;
+        let SequenceNumbers { send, receive, acknowledged } = self.sequence;
         let timer = self.timer_left.as_secs();
         let idle_left = self.idle_left.as_secs() / 60;
         let (destination, destination_call) = match self.destination {
@@ -272,7 +278,7 @@ impl RoseSocket<'_> {
         let none = UNREPORTED;
         format!(
             "{destination:<10} {destination_call:<9} {source:<10} {source_call:<9} {device:<5} \
-             {lci:03X} {neighbor:05}  {state}  {none}  {none}  {none} {timer:>3} {t1:>3} {t2:>3} \
+             {lci:03X} {neighbor:05}  {state}  {send}  {receive}  {acknowledged} {timer:>3} {t1:>3} {t2:>3} \
              {t3:>3} {holdback:>3} {idle_left:>3}/{idle:03} {snd_q:>5} {none:>5} {inode}\n"
         )
     }

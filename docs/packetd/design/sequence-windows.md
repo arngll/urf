@@ -28,7 +28,8 @@ too, and AX.25's own `Seq` is an alias for `seq::Seq<Modulus>`.
 `Seq<M>::at(u8)` is the constructor for a modulus that has only one
 value, and returns nothing if the number is out of range.  Every byte is
 a valid number modulo 256, so for NET/ROM `wire(u8)` makes a
-`Seq<Mod256>` from any byte.
+`Seq<Mod256>` from any byte.  `SequenceNumbers` holds V(S), V(R) and
+V(A) as plain numbers, for the figures that a circuit reports.
 
 `Unacknowledged<M, T>` is the send window: V(A), V(S), the pieces sent
 between them, oldest first, and the limit on how many may be outstanding

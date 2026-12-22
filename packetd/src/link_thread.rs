@@ -1109,6 +1109,7 @@ impl LinkThread {
             window: self.link.window(&self.ctx),
             unsent: usize::from(!self.queued.is_empty()),
             unacknowledged: self.link.outstanding().into(),
+            sequence: self.link.sequence(),
         };
         if let Some(session) = &self.session {
             session.report_figures(self.figures);

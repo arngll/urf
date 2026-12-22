@@ -925,7 +925,7 @@ that address, and lsockemud sorts frames by PID itself.
 | `AX25_WINDOW`, `AX25_T1`, `AX25_T2`, `AX25_T3`, `AX25_N2`, `AX25_IDLE`, `AX25_PACLEN`, `AX25_EXTSEQ` | The circuit's window, timers, retries, idle timeout, paclen and version, in the kernel's units: seconds from 1 for the timers, and minutes for the idle timeout, 0 for none. Any such value of a timer or the idle timeout is accepted and read back as the kernel's were. packetd is given each option set, with the call or the answer, and on a live circuit where it allows the change, but at most five minutes for T1 and T2, and a day for T3 and the idle timeout |
 | `SO_BINDTODEVICE` | Sets the socket's port, by its interface's name |
 | `AX25_IAMDIGI` | Kept on a socket of any type, set and read back at any time; 0 or 1, as the kernel kept it |
-| `SIOCAX25GETINFO`, in the kernel's present form and its older, shorter one | T1, T2, T3, the idle timeout and N2 as the socket's options read. The window and paclen as the options read before a call connects, and once connected those in effect, with what waits unsent, from `CircuitStat`, packet.v1's report on a circuit. The state as the kernel numbered it: 0 not connected, 1 connecting, 3 connected |
+| `SIOCAX25GETINFO`, in the kernel's present form and its older, shorter one | T1, T2, T3, the idle timeout and N2 as the socket's options read. The window and paclen as the options read before a call connects, and once connected those in effect, with what waits unsent and the three sequence numbers, from `CircuitStat`, packet.v1's report on a circuit. The state as the kernel numbered it: 0 not connected, 1 connecting, 3 connected |
 | `SIOCAX25GETUID` | The user id associated with the address the `sockaddr_ax25` names, callsign and SSID, as the call's result, or `ENOENT` when there is none, on a socket of any type and in any state |
 | `SIOCAX25ADDUID` | Associates the user id the `sockaddr_ax25` carries, in the place of its digipeater count, with its address. Fails with `EEXIST` when the user has an association already, and with `EINVAL` for user id 0 or -1. All three requests that change the associations fail with `EPERM` for a caller who is neither the superuser nor lsockemud's own user |
 | `SIOCAX25DELUID` | Removes the association of the address, whatever user id the request carries, and the newest one when several users have the address. Fails with `ENOENT` when no user has it |
@@ -1454,8 +1454,9 @@ connected, as `SIOCAX25GETINFO` gives it.  T1, T2, T3, the idle timeout
 and N2 are as the socket's options read.  The round trip is packetd's
 measure in seconds once connected, and otherwise half of T1, the
 kernel's first estimate.  The window and paclen are those in effect once
-connected, and otherwise the options.  What waits unsent comes from
-`CircuitStat`.  The last column is the inode of the program's end of the
+connected, and otherwise the options.  What waits unsent and the three
+sequence numbers come from `CircuitStat`, and are 0 for a socket that is
+not connected.  The last column is the inode of the program's end of the
 pair, which lsockemud reads with `fstat` when the pair is made.
 `/proc/<pid>/fd` shows the same number for the program's descriptor, so
 a tool can find the process that has the socket.
@@ -1467,6 +1468,8 @@ connected to, or `*`, and the interface's address and name.  The state
 is numbered as the kernel numbered it.  The socket's T1, T2, T4, idle
 timeout and N2 follow, then the window, the circuit's once connected and
 otherwise the kernel's default of 4, what waits unsent, and the inode.
+The three sequence numbers, which precede the timers, are the circuit's
+from `CircuitStat` once connected, and otherwise 0.
 
 `rose` has a line for each ROSE socket that is bound, as `ax25` and `nr`
 do, the socket made most recently first.  A ROSE line names the X.121
@@ -1491,8 +1494,9 @@ placed, the timer is what is left of T1, which lsockemud counts down
 itself.  It starts from the `ROSE_T1` the socket had at `connect`, when
 packetd reports that it has asked a neighbor for the call, and starts
 again when packetd reports that it has asked another.  T1, T2, T3, the
-holdback and the idle timeout are as the socket's options read, what
-waits unsent comes from `CircuitStat`, and the inode is last.
+holdback and the idle timeout are as the socket's options read, the
+three sequence numbers and what waits unsent come from `CircuitStat`,
+and the inode is last.
 
 The neighbor column gives the number under which `rose_neigh` lists the
 neighbor the call runs through.  packetd names that neighbor by its
@@ -1681,12 +1685,11 @@ is the same code for each.
   a listening TCP socket, where the kernel's `connect` stopped
   listening and placed the call.
 * `SIOCAX25GETINFO` reports 0 for the time left on each timer, for the
-  count of retries, for the three sequence numbers and for what waits to
-  be read, none of which packet.v1 reports.  The kernel's state 2,
-  awaiting release, and state 4, timer recovery, are never reported.
-  For a connected socket lsockemud asks packetd for the circuit's status
-  each time, and the call fails with the `errno` packetd's refusal maps
-  to.
+  count of retries and for what waits to be read, none of which
+  packet.v1 reports.  The kernel's state 2, awaiting release, and state
+  4, timer recovery, are never reported.  For a connected socket
+  lsockemud asks packetd for the circuit's status each time, and the
+  call fails with the `errno` packetd's refusal maps to.
 * A `write` longer than the interface's MTU is divided into packets no
   longer than the circuit's largest, where the kernel refused it with
   `EMSGSIZE`; one longer than 65536 octets ends the socket.
@@ -2001,26 +2004,26 @@ is the same code for each.
   whose octets it did not check, but lsockemud's come from NODES
   broadcasts, and packetd accepts a space in one.
 * `ax25` and `nr` report 0 for the time left on each timer, for the
-  count of retries, for the three sequence numbers and for what waits to
-  be read, and `nr` for both ends' circuit indices and ids, none of
-  which packet.v1 reports.  The kernel's state 4, timer recovery, is
-  never reported.  The socket made most recently comes first in either
-  file, where the kernel put first the socket bound most recently.  A
-  socket whose call failed, or whose circuit has ended, names no far
-  end, where the kernel kept the address it had called or was connected
-  to.
-* `rose` reports 0 for the three sequence numbers and for what waits to
-  be read, neither of which packet.v1 reports.  It reports 0 for the
-  neighbor of a circuit that runs through a neighbor no ROSE route
-  names, which the kernel could not have.  A call being placed has 0 for
-  its neighbor, its channel and its timer from `connect` until packetd
-  reports that it has asked a neighbor for the call, where the kernel
-  chose the neighbor inside `connect`.  The timer of a call between two
-  sockets of the station is always 0, since packetd carries it with no
-  X.25 call underneath.  The socket made most recently comes first, and
-  a socket whose call failed, or whose circuit has ended, names no far
-  end, where the kernel kept the address it had called or was connected
-  to.
+  count of retries and for what waits to be read, and `nr` for both
+  ends' circuit indices and ids, none of which packet.v1 reports.  The
+  three sequence numbers are 0 for a circuit between two sockets of the
+  station, in `rose` as well, since packetd sends no frames for one.
+  The kernel's state 4, timer recovery, is never reported.  The socket
+  made most recently comes first in either file, where the kernel put
+  first the socket bound most recently.  A socket whose call failed, or
+  whose circuit has ended, names no far end, where the kernel kept the
+  address it had called or was connected to.
+* `rose` reports 0 for what waits to be read, which packet.v1 does not
+  report.  It reports 0 for the neighbor of a circuit that runs through
+  a neighbor no ROSE route names, which the kernel could not have.  A
+  call being placed has 0 for its neighbor, its channel and its timer
+  from `connect` until packetd reports that it has asked a neighbor for
+  the call, where the kernel chose the neighbor inside `connect`.  The
+  timer of a call between two sockets of the station is always 0, since
+  packetd carries it with no X.25 call underneath.  The socket made most
+  recently comes first, and a socket whose call failed, or whose circuit
+  has ended, names no far end, where the kernel kept the address it had
+  called or was connected to.
 * A neighbor's digipeaters in `rose_neigh` are those `NeighborStat`
   gives it, where the kernel kept those of the route that first named
   it.  Neighbors are listed in the order packetd's routes first name
