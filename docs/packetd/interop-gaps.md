@@ -46,9 +46,10 @@ packetd offers SREJ and its multi-frame form in every XID it sends.  The
 Direwolf tests lose I frames in each direction after an XID exchange, and
 whichever end missed them asks with SREJ, once for two frames in a row.
 LinBPQ asks packetd with SREJ after an exchange too, and packetd sends
-the missing frame alone.  packetd has not asked LinBPQ with SREJ in a
-live test, and LinBPQ would do nothing with it, because it acts only on
-an SREJ with F set and packetd's have F clear (urf-73c.9).
+the missing frame alone.  When packetd asks, LinBPQ sends the missing
+frame at once, and then sends it again with those after it, because
+packetd answers LinBPQ's poll with an RR at the frame still missing
+(urf-73c.14).
 
 These have been tested only between packetd stations, or against a peer
 the tests drive:

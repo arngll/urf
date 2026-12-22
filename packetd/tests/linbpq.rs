@@ -33,9 +33,9 @@ use support::{
 };
 use testkit::linbpq;
 
-fn packetd_station(modem: &Address, callsign: &str, netrom: Option<&str>) -> Station {
-    let station = Station::new(callsign, modem).port("udp", "2m");
-    match netrom {
+fn packetd_station(modem: &Address, callsign: &str, setup: Setup) -> Station {
+    let station = Station::new(callsign, modem).port_with("udp", "2m", setup.port);
+    match setup.netrom {
         Some(neighbor) => station
             .block(&Netrom::every(1).kdl())
             .netrom_route(&format!("route \"{neighbor}\" port=\"udp\" quality=200")),
@@ -54,7 +54,16 @@ struct Pair {
 }
 
 fn pair(bin: &Path, packetd_call: &str, nodecall: &str, netrom: Option<&str>) -> Pair {
-    pair_over(bin, packetd_call, nodecall, netrom, None)
+    pair_over(bin, packetd_call, nodecall, Setup { netrom, ..Setup::default() })
+}
+
+#[derive(Clone, Copy, Default)]
+struct Setup<'a> {
+    netrom: Option<&'a str>,
+    loss: Option<Loss>,
+    loses_from_linbpq: Option<u8>,
+    port: &'a str,
+    info: Option<&'a str>,
 }
 
 #[derive(Clone, Copy)]
@@ -71,16 +80,10 @@ struct Loss {
 /// delaying as one of its own channels does.  Both stations' AXIP
 /// addresses point at the relay, and each hears the other through it.
 fn lossy_pair(bin: &Path, packetd_call: &str, nodecall: &str, loss: Loss) -> Pair {
-    pair_over(bin, packetd_call, nodecall, None, Some(loss))
+    pair_over(bin, packetd_call, nodecall, Setup { loss: Some(loss), ..Setup::default() })
 }
 
-fn pair_over(
-    bin: &Path,
-    packetd_call: &str,
-    nodecall: &str,
-    netrom: Option<&str>,
-    loss: Option<Loss>,
-) -> Pair {
+fn pair_over(bin: &Path, packetd_call: &str, nodecall: &str, setup: Setup) -> Pair {
     let dir = log_dir();
     let bins = bins();
     let [bpq_udp, packetd_udp, telnet, ether_udp] = free_ports::<4>();
@@ -88,10 +91,12 @@ fn pair_over(
 
     // What each station sends to: the relay where there is one, and
     // each other where there is not.
-    let (packetd_sends_to, bpq_sends_to) = match loss {
-        Some(_) => (ether_udp, ether_udp),
-        None => (bpq_udp, packetd_udp),
-    };
+    let relayed = setup.loss.is_some() || setup.loses_from_linbpq.is_some();
+    let (packetd_sends_to, bpq_sends_to) =
+        if relayed { (ether_udp, ether_udp) } else { (bpq_udp, packetd_udp) };
+    if let Some(ns) = setup.loses_from_linbpq {
+        relay_all_but(ns, ether_udp, bpq_udp, packetd_udp);
+    }
 
     let cfg = bpq_config(
         nodecall,
@@ -102,9 +107,13 @@ fn pair_over(
         false,
         &[],
     );
+    let cfg = match setup.info {
+        Some(info) => cfg.replace("INFOMSG:\nLinBPQ under test\n", &format!("INFOMSG:\n{info}\n")),
+        None => cfg,
+    };
     children.push(linbpq::start(bin, &dir, &cfg, telnet, &dir.join("linbpq.log"), &[]));
 
-    if let Some(Loss { share, seed }) = loss {
+    if let Some(Loss { share, seed }) = setup.loss {
         let ether = Ether::start_with(
             &bins,
             &dir,
@@ -131,11 +140,30 @@ fn pair_over(
     children.push(axinetd);
 
     let packetd =
-        Packetd::start(&bins, &dir, "packetd", &packetd_station(&modem, packetd_call, netrom));
+        Packetd::start(&bins, &dir, "packetd", &packetd_station(&modem, packetd_call, setup));
     let sessions = packetd.sessions.url();
     children.push(packetd.child);
 
     Pair { dir, sessions, telnet, _children: children }
+}
+
+fn relay_all_but(lost: u8, at: u16, linbpq: u16, packetd: u16) {
+    const CONTROL: usize = 14;
+    let socket = std::net::UdpSocket::bind(("127.0.0.1", at)).expect("the relay's port");
+    std::thread::spawn(move || {
+        let mut lost = Some(lost << 1);
+        let mut octets = [0; 4096];
+        while let Ok((length, from)) = socket.recv_from(&mut octets) {
+            let from_linbpq = from.port() == linbpq;
+            let control = octets[CONTROL] & 0x0F;
+            if from_linbpq && Some(control) == lost {
+                lost = None;
+                continue;
+            }
+            let to = if from_linbpq { packetd } else { linbpq };
+            let _ = socket.send_to(&octets[..length], ("127.0.0.1", to));
+        }
+    });
 }
 
 #[test]
@@ -531,6 +559,75 @@ fn linbpq_asks_with_srej_for_the_frame_it_missed_and_packetd_sends_that_one_alon
     );
 }
 
+#[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
+fn packetd_asks_with_srej_for_the_frame_it_missed_and_linbpq_sends_it_at_once() {
+    let info: String = (0..20).map(|n| format!("line {n:02} {}\n", "-".repeat(40))).collect();
+    let bin = linbpq_bin();
+    let pair = pair_over(
+        &bin,
+        "N7LEM",
+        "G8BPQ-1",
+        Setup {
+            loses_from_linbpq: Some(1),
+            port: "window-size 4",
+            info: Some(info.trim_end()),
+            ..Setup::default()
+        },
+    );
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut frames = runtime.block_on(watch(&pair.sessions));
+
+    let (_, stdout, _) = bins().place_call(&[
+        "G8BPQ-1",
+        "--from",
+        "N7LEM",
+        "--protocol",
+        "ax25",
+        "--port",
+        "udp",
+        "--sessions",
+        &pair.sessions,
+        "--send",
+        "INFO",
+        "--seconds",
+        "15",
+    ]);
+    let mut seen = std::vec::Vec::new();
+    runtime.block_on(async {
+        while let Ok(Some(frame)) =
+            tokio::time::timeout(Duration::from_secs(2), frames.recv()).await
+        {
+            seen.push(frame);
+        }
+    });
+    let numbered: std::vec::Vec<String> = support::ax25_frames(&seen)
+        .iter()
+        .filter(|f| !matches!(f.control, urf_protocol::ax25::ControlField::U { .. }))
+        .map(|f| format!("{} {}", f.src, f.control))
+        .collect();
+    assert_eq!(
+        numbered[..7],
+        [
+            "N7LEM I s0 r0",
+            "G8BPQ-1 I s0 r1",
+            "G8BPQ-1 I s2 r1",
+            "G8BPQ-1 I s3 r1 p",
+            "N7LEM SREJ r1 f",
+            "N7LEM RR r1 f",
+            "G8BPQ-1 I s1 r1 p",
+        ],
+        "linbpq:\n{}\npacketd:\n{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("packetd.log"))
+    );
+    let lines: std::vec::Vec<&str> = stdout
+        .split(['\r', '\n'])
+        .filter_map(|line| line.find("line ").map(|at| line[at..].trim_end()))
+        .collect();
+    assert_eq!(lines, info.lines().collect::<std::vec::Vec<_>>(), "{stdout}");
+}
+
 /// Two links to LinBPQ at once, one each way.
 ///
 /// A port holds as many links as there are stations on it, and the
@@ -825,7 +922,7 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
             &bins,
             &dir,
             &format!("packetd-{name}"),
-            &packetd_station(&modem, call, netrom),
+            &packetd_station(&modem, call, Setup { netrom, ..Setup::default() }),
         );
         sessions.push(packetd.sessions.url());
         children.push(packetd.child);

@@ -3999,7 +3999,12 @@ wait for packetd's response.
 
 The LinBPQ tests lose one frame of five that packetd sends on a link its
 XID exchange settled.  LinBPQ asks for it with SREJ, F clear, and
-acknowledges all five once packetd has sent that one again.
+acknowledges all five once packetd has sent that one again.  They also
+lose the second of four frames LinBPQ sends.  packetd asks for it with
+SREJ, F set, and LinBPQ sends it at once.  LinBPQ had set P in the last of
+the four, though, and packetd's answer to that poll, an RR at the frame
+still missing, then has LinBPQ send all three from there again
+(urf-73c.14).
 
 What the JNOS2 tests found.  JNOS2 answers XID only on a link it already
 has, and places its own calls with SABM and no XID; to an XID from a
