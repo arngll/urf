@@ -35,6 +35,7 @@ impl Handle {
             if mac.local_id().is_none() {
                 mac.answer(port::Answers {
                     address: Some(node),
+                    rose: None,
                     digipeat: mac.digipeat_ids(),
                     hamaddr: HamAddr::try_from_callsign(&node.to_string()).ok(),
                 });
@@ -3445,4 +3446,127 @@ fn placing_a_link_that_is_there_rides_it_or_is_refused_as_already_linked_as_aske
     assert!(inbox.attach.try_recv().is_err(), "nothing rides the link");
     assert!(placing_on(&handle, key, IfLinked::Ride).is_ok());
     assert!(matches!(inbox.attach.try_recv(), Ok(Served::Session(_))));
+}
+
+const PEER: &str = "W2VY-1";
+
+fn beside_a_rose_node(
+    uhf: &str,
+) -> (
+    Handle,
+    crossbeam_channel::Receiver<Command>,
+    BTreeMap<port::Num, crossbeam_channel::Receiver<crate::port::Leaving>>,
+) {
+    let (handle, mgmt_rx, sent) = test_handle(&["vhf", "uhf"]);
+    let (rose, _) = crossbeam_channel::bounded(1);
+    let handle = handle.with_taps(Taps { netrom: None, rose: Some(rose) });
+    let port = |call| crate::identity::PortIdentity { address: Some(id(call)), digipeat: vec![] };
+    let node = crate::identity::RoseNode {
+        ax25: id("KZ2X-9"),
+        address: rose_address("3100123456"),
+        coverage: vec![],
+        far_ends: urf::wire::rose::FarEnds::new(),
+    };
+    let identity = crate::identity::Identity {
+        rose: Some(node),
+        ports: BTreeMap::from([(VHF, port("KZ2X-1")), (UHF, port(uhf))]),
+        ..crate::identity::Identity::default()
+    };
+    for port in [VHF, UHF] {
+        handle.answer_on(port, identity.answers_on(port));
+    }
+    handle.rose_neighbors_are([VHF, UHF].map(|port| Via { id: id(PEER), port }).into());
+    (handle, mgmt_rx, sent)
+}
+
+fn listening_at_the_rose_node(handle: &Handle) -> crate::listener::Arrivals {
+    let address = crate::listener::Address::Station(id("KZ2X-9"));
+    let every = crate::listener::Ports::Every;
+    handle.listeners().open(crate::listener::Kind::Ax25, address, every).1
+}
+
+#[test]
+fn a_rose_neighbors_sabm_to_the_rose_node_is_answered_on_every_port_and_rings_nobody() {
+    let (handle, mgmt_rx, sent) = beside_a_rose_node("KZ2X-2");
+    let calls = listening_at_the_rose_node(&handle);
+    let managed = handle.clone();
+    let management = std::thread::spawn(move || run_management(&mgmt_rx, managed));
+    for port in [VHF, UHF] {
+        handle.route_frame(port, &sabm_to("KZ2X-9", PEER));
+        let answer = sent[&port].recv_timeout(Duration::from_secs(5)).expect("an answer");
+        assert_eq!(
+            Frame::parse(&answer).unwrap(),
+            Frame::response_u(id(PEER), id("KZ2X-9"), Unnumbered::Ua, Final::Final)
+        );
+    }
+    assert!(calls.try_take().is_none());
+    handle.shutdown();
+    drop(handle);
+    management.join().expect("management exits cleanly");
+}
+
+#[test]
+fn a_sabm_to_the_rose_node_from_no_neighbor_is_refused_where_nobody_listens() {
+    let (handle, mgmt_rx, sent) = beside_a_rose_node("KZ2X-2");
+    handle.route_frame(VHF, &sabm_to("KZ2X-9", "W1AW"));
+    assert_eq!(
+        Frame::parse(&sent[&VHF].try_recv().expect("a DM")).unwrap(),
+        Frame::response_u(id("W1AW"), id("KZ2X-9"), Unnumbered::Dm, Final::Final)
+    );
+    assert!(mgmt_rx.try_recv().is_err());
+    assert_eq!(handle.link_count(), 0);
+}
+
+#[test]
+fn a_sabm_to_the_rose_node_from_no_neighbor_rings_an_endpoint_listening_there() {
+    let (handle, mgmt_rx, sent) = beside_a_rose_node("KZ2X-2");
+    let calls = listening_at_the_rose_node(&handle);
+    handle.route_frame(VHF, &sabm_to("KZ2X-9", "W1AW"));
+    assert!(sent[&VHF].try_recv().is_err(), "nothing is sent before the endpoint answers");
+    let _session = calls.accept_held();
+    let born = born(&mgmt_rx);
+    assert_eq!(born.key, LinkKey::between(VHF, "W1AW", "KZ2X-9"));
+    assert_eq!(born.origin, Origin::Inbound { via: vec![], admitted: Admitted::TextService });
+}
+
+fn ui_through_the_rose_node() -> Bytes {
+    let ui = Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3);
+    Frame::command_u(id("VK3XX"), id("N7LEM"), ui, urf_protocol::ax25::Poll::NoPoll)
+        .with_digipeaters(&[id("KZ2X-9")])
+        .encode()
+}
+
+#[test]
+fn a_frame_through_the_rose_node_is_repeated_only_out_the_port_whose_own_address_it_is() {
+    let (handle, _mgmt_rx, sent) = beside_a_rose_node("KZ2X-2");
+    handle.route_frame(VHF, &ui_through_the_rose_node());
+    assert!(sent[&VHF].try_recv().is_err());
+    assert!(sent[&UHF].try_recv().is_err());
+
+    let (handle, _mgmt_rx, sent) = beside_a_rose_node("KZ2X-9");
+    handle.route_frame(VHF, &ui_through_the_rose_node());
+    assert!(sent[&VHF].try_recv().is_err());
+    let repeated = Frame::parse(&sent[&UHF].try_recv().expect("repeated on uhf")).unwrap();
+    assert!(repeated.path_complete());
+}
+
+#[test]
+fn a_user_calls_a_rose_address_through_the_rose_nodes_own_address() {
+    let (handle, mgmt_rx, sent) = beside_a_rose_node("KZ2X-2");
+    let (users_tx, users) = crossbeam_channel::bounded(1);
+    let handle = handle.with_rose_users(Some(users_tx));
+    handle.route_frame(VHF, &user_sabm(&["KZ2X-9", "3020", "617385"]).encode());
+    assert!(sent[&VHF].try_recv().is_err());
+    let route = Route::along(test_ids(&["617385", "3020", "KZ2X-9"]), vec![]);
+    assert_eq!(born(&mgmt_rx).origin, Origin::Access { route });
+    let user = users.try_recv().expect("the user's link goes to ROSE");
+    assert_eq!(user.access.address(rose_address("3100123456")), rose_address("3020617385"));
+}
+
+#[test]
+fn a_frame_of_our_own_from_the_rose_node_heard_back_is_no_station_heard() {
+    let (handle, _mgmt_rx, _sent) = beside_a_rose_node("KZ2X-2");
+    handle.route_frame(VHF, &sabm_to("W1AW", "KZ2X-9"));
+    let heard = handle.mac(VHF).unwrap().observed(Instant::now());
+    assert_eq!(heard.keys().copied().collect::<Vec<_>>(), []);
 }

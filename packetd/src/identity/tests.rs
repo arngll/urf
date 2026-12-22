@@ -63,10 +63,50 @@ fn a_port_answers_as_its_own_callsign_else_the_nodes_else_none() {
         .insert(vhf, PortIdentity { address: Some(id("N7LEM")), digipeat: vec![id("WIDE1-1")] });
     assert_eq!(
         identity.answers_on(vhf),
-        port::Answers { address: Some(id("N7LEM")), digipeat: vec![id("WIDE1-1")], hamaddr: None }
+        port::Answers {
+            address: Some(id("N7LEM")),
+            rose: None,
+            digipeat: vec![id("WIDE1-1")],
+            hamaddr: None
+        }
     );
     assert_eq!(identity.answers_on(hf).address, Some(id("N7LEM-1")));
     assert_eq!(Identity::default().answers_on(hf), port::Answers::default());
+}
+
+#[test]
+fn every_port_answers_at_the_rose_nodes_link_address_beside_its_own() {
+    let vhf = port::num(1);
+    let hf = port::num(2);
+    let own = PortIdentity { address: Some(id("KZ2X-1")), digipeat: vec![id("RELAY")] };
+    let identity = Identity {
+        rose: Some(RoseNode {
+            ax25: id("KZ2X-9"),
+            address: Address::parse_str("3100123456").unwrap(),
+            coverage: vec![],
+            far_ends: FarEnds::new(),
+        }),
+        ports: BTreeMap::from([(vhf, own)]),
+        ..Identity::default()
+    };
+    assert_eq!(
+        identity.answers_on(vhf),
+        port::Answers {
+            address: Some(id("KZ2X-1")),
+            rose: Some(id("KZ2X-9")),
+            digipeat: vec![id("RELAY")],
+            hamaddr: None
+        }
+    );
+    assert_eq!(
+        identity.answers_on(hf),
+        port::Answers {
+            address: Some(id("KZ2X-9")),
+            rose: Some(id("KZ2X-9")),
+            digipeat: vec![],
+            hamaddr: None
+        }
+    );
 }
 
 fn at(call: &str) -> Via<port::Num> {

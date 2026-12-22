@@ -14,6 +14,7 @@ use crate::vm::Guest;
 pub const ADDRESS: &str = "2080175502";
 pub const GUEST_ADDRESS: &str = "2080175501";
 pub const NEIGHBOR: &str = "VM1LNX-1";
+const ROSE_NODE: &str = "K1URF-4";
 pub const LINUX: [&str; 5] = [
     "long-info-fields",
     "segment-unnegotiated",
@@ -31,12 +32,17 @@ pub fn routed_from(guest: Guest, options: &[&str]) -> Linux {
 }
 
 pub fn routed_with(guest: Guest, neighbors: &[&str], prefixes: &[&str]) -> Linux {
-    guest.run(&format!("sudo rsparms -nodes add {ADDRESS} ax0 {CALL}"));
+    routed_to(CALL, guest, neighbors, prefixes)
+}
+
+fn routed_to(ax25: &str, guest: Guest, neighbors: &[&str], prefixes: &[&str]) -> Linux {
+    guest.run(&format!("sudo rsparms -nodes add {ADDRESS} ax0 {ax25}"));
     let route = format!("route \"{GUEST_ADDRESS}\" via=\"{NEIGHBOR}\" port=\"{PORT}\"");
     let mut statements = vec![route.as_str()];
     statements.extend(prefixes);
-    let linux =
-        Station::new().neighbor(NEIGHBOR, neighbors).rose(ADDRESS, &statements).start(guest);
+    let station = Station::new().neighbor(NEIGHBOR, neighbors);
+    let linux = station.rose(ax25, ADDRESS, &statements).start(guest);
+    let in_proc = if ax25.contains('-') { ax25.to_owned() } else { format!("{ax25}-0") };
     until(
         Duration::from_secs(30),
         |neighbors| {
@@ -46,7 +52,7 @@ pub fn routed_with(guest: Guest, neighbors: &[&str], prefixes: &[&str]) -> Linux
             let neighbors = linux.guest.run("cat /proc/net/rose_neigh");
             let restarted = neighbors.lines().any(|line| {
                 let fields: Vec<&str> = line.split_whitespace().collect();
-                fields.get(1) == Some(&"K1URF-0") && fields.get(6) == Some(&"yes")
+                fields.get(1) == Some(&in_proc.as_str()) && fields.get(6) == Some(&"yes")
             });
             if restarted { Ok(()) } else { Err(neighbors) }
         },
@@ -183,6 +189,131 @@ fn the_guest_calls_a_listener_on_packetds_rose_address_and_each_end_sends_a_line
             "K1URF>VM1LNX-1 data 1 s0 r1 19 octets",
             "VM1LNX-1>K1URF clear request 1: DTE originated, diagnostic 0",
             "K1URF>VM1LNX-1 clear confirmation 1",
+        ],
+        "{}",
+        linux.log()
+    );
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn packetd_calls_the_guest_on_a_link_from_its_rose_nodes_address_and_not_its_ports() {
+    let mut linux = routed_to(ROSE_NODE, Guest::reset(), &LINUX, &[]);
+    let listener = linux.guest.spawn(
+        "listener",
+        "sock",
+        &["rose", "listen", GUEST_ADDRESS, "VM1LNX-5", "write", "hello from Linux\\r", "drain"],
+    );
+    listener.wait_for("listening\n");
+
+    let heard = linux.within("packetd's call", async {
+        let mut call = rose_call(&linux.sessions, "K1URF-5", "VM1LNX-5").await;
+        let heard = call.hear().await;
+        call.hang_up().await;
+        heard
+    });
+    assert_eq!(heard.as_deref(), Some(&b"hello from Linux\r"[..]), "{}", linux.log());
+    assert_eq!(
+        listener.exited(Duration::from_secs(30)),
+        "listening\naccepted from K1URF-5 at 2080175502\nwrote 17\nread: ENOTCONN\nclosed\n"
+    );
+
+    let frames = linux.frames();
+    assert_eq!(unnumbered(&frames, CALL, NEIGHBOR), [""; 0], "{}", linux.log());
+    assert_eq!(
+        unnumbered(&frames, ROSE_NODE, NEIGHBOR),
+        [
+            "K1URF-4>VM1LNX-1 XID p",
+            "VM1LNX-1>K1URF-4 DM f",
+            "K1URF-4>VM1LNX-1 SABME p",
+            "VM1LNX-1>K1URF-4 UA f",
+            "K1URF-4>VM1LNX-1 XID p",
+            "K1URF-4>VM1LNX-1 XID p",
+        ],
+        "{}",
+        linux.log()
+    );
+    assert_eq!(
+        rose(&frames, ROSE_NODE, NEIGHBOR),
+        [
+            "K1URF-4>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF-4 restart confirmation",
+            "K1URF-4>VM1LNX-1 call request 50: K1URF-5 at 2080175502 to VM1LNX-5 at 2080175501",
+            "VM1LNX-1>K1URF-4 call accepted 50",
+            "VM1LNX-1>K1URF-4 data 50 s0 r0 17 octets",
+            "K1URF-4>VM1LNX-1 clear request 50: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF-4 clear confirmation 50",
+        ],
+        "{}",
+        linux.log()
+    );
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn the_guest_calls_packetd_on_a_link_it_places_to_packetds_rose_nodes_address() {
+    let mut linux = routed_to(ROSE_NODE, Guest::reset(), &LINUX, &[]);
+    let listener =
+        linux.runtime.block_on(listening(&linux.sessions, rose_listen("K1URF-9", ADDRESS)));
+    let server = linux.runtime.spawn(async move { listener.accept().await.hear().await });
+    linux.guest.run(&format!("sudo axctl ax0 {ROSE_NODE} {NEIGHBOR} kill"));
+    for change in ["del", "add"] {
+        linux.guest.run(&format!("sudo rsparms -nodes {change} {ADDRESS} ax0 {ROSE_NODE}"));
+    }
+
+    let caller = linux.guest.spawn(
+        "caller",
+        "sock",
+        &[
+            "rose",
+            "call",
+            GUEST_ADDRESS,
+            "VM1LNX-6",
+            ADDRESS,
+            "K1URF-9",
+            "write",
+            "hello from Linux\\r",
+            "drain",
+        ],
+    );
+    let heard = linux.within("packetd's listener", server).unwrap();
+    assert_eq!(heard.as_deref(), Some(&b"hello from Linux\r"[..]), "{}", linux.log());
+    assert_eq!(
+        caller.exited(Duration::from_secs(30)),
+        "connected\nwrote 17\nread: ENOTCONN\nclosed\n"
+    );
+
+    let frames = linux.frames();
+    assert_eq!(unnumbered(&frames, CALL, NEIGHBOR), [""; 0], "{}", linux.log());
+    assert_eq!(
+        unnumbered(&frames, ROSE_NODE, NEIGHBOR),
+        [
+            "K1URF-4>VM1LNX-1 XID p",
+            "VM1LNX-1>K1URF-4 DM f",
+            "K1URF-4>VM1LNX-1 SABME p",
+            "VM1LNX-1>K1URF-4 UA f",
+            "K1URF-4>VM1LNX-1 XID p",
+            "K1URF-4>VM1LNX-1 XID p",
+            "VM1LNX-1>K1URF-4 DISC p",
+            "K1URF-4>VM1LNX-1 UA f",
+            "VM1LNX-1>K1URF-4 SABM p",
+            "K1URF-4>VM1LNX-1 UA f",
+        ],
+        "{}",
+        linux.log()
+    );
+    assert_eq!(
+        rose(&frames, ROSE_NODE, NEIGHBOR),
+        [
+            "K1URF-4>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF-4 restart confirmation",
+            "VM1LNX-1>K1URF-4 restart request: DTE originated, diagnostic 0",
+            "K1URF-4>VM1LNX-1 restart confirmation",
+            "VM1LNX-1>K1URF-4 call request 50: VM1LNX-6 at 2080175501 to K1URF-9 at 2080175502",
+            "K1URF-4>VM1LNX-1 call accepted 50",
+            "VM1LNX-1>K1URF-4 data 50 s0 r0 17 octets",
+            "K1URF-4>VM1LNX-1 clear request 50: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF-4 clear confirmation 50",
         ],
         "{}",
         linux.log()

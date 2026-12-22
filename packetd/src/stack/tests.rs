@@ -3,7 +3,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use protocol::ax25::{Frame, Unnumbered};
 use strum::IntoEnumIterator;
+use urf::codec::rose::facility::{Facilities, Party};
 use urf::codec::rose::packet::{Packet, PacketBody};
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
@@ -11,6 +13,7 @@ use urf::types::netrom::routing::Quality;
 use urf::types::station::testing::id;
 use urf::wire::station::NeighborOptions;
 use urf::wire::{ax25, rose};
+use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
 use super::*;
 use crate::identity::{NetromNode, PortIdentity};
@@ -188,9 +191,16 @@ fn rose_station() -> Station {
 }
 
 fn rose_station_with_its_tap() -> (Station, crossbeam_channel::Sender<switch::Tapped>) {
+    rose_station_speaking(BTreeMap::new())
+}
+
+fn rose_station_speaking(
+    versions: BTreeMap<station::Id, protocol::ax25::Version>,
+) -> (Station, crossbeam_channel::Sender<switch::Tapped>) {
     let (management_tx, management) = crossbeam_channel::unbounded();
     let (wire_tx, wire) = crossbeam_channel::unbounded();
-    let mac = Arc::new(port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx));
+    let mac = port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx).with_peer_versions(versions);
+    let mac = Arc::new(mac);
     let (tap_tx, tap) = crossbeam_channel::bounded(1024);
     let switch =
         switch::Handle::new(Arc::new(BTreeMap::from([(VHF, mac)])), id("NJ7P"), management_tx)
@@ -437,4 +447,158 @@ fn a_configure_that_changes_more_of_the_rose_node_than_its_far_ends_ends_its_cal
     let told = std::iter::from_fn(|| call.reader.try_recv().ok().flatten());
     assert_eq!(told.last(), Some(session::Received::Closed(session::Closed::DaemonShutdown)));
     station.stack.shutdown();
+}
+
+const NODE: &str = "NJ7P-9";
+
+fn rose_node_at(ax25: &str) -> Identity {
+    let mut identity = rose_node();
+    identity.rose.as_mut().expect("a ROSE node").ax25 = id(ax25);
+    identity
+}
+
+struct OnTheAir {
+    station: Station,
+    management: JoinHandle<()>,
+}
+
+impl OnTheAir {
+    fn routed_to_vk2aaa() -> Self {
+        let v20 = BTreeMap::from([(id("VK2AAA"), protocol::ax25::Version::V20)]);
+        let (station, _) = rose_station_speaking(v20);
+        let (commands, switch) = (station.management.clone(), station.switch.clone());
+        let management = std::thread::spawn(move || switch::run_management(&commands, switch));
+        station.stack.add_neighbor(Neighbor::direct(vk2aaa())).unwrap();
+        station.stack.add_rose(route_through("VK2AAA")).unwrap();
+        station.stack.configure(None, rose_node_at(NODE)).expect("configured");
+        Self { station, management }
+    }
+
+    fn next_sent(&self) -> Frame {
+        let sent = self.station.wire.recv_timeout(Duration::from_secs(5)).expect("a frame");
+        Frame::parse(&sent).expect("AX.25")
+    }
+
+    fn vk2aaa_sends(&self, frame: &Frame) {
+        self.station.switch.route_frame(VHF, &frame.encode());
+    }
+
+    fn vk2aaa_sends_rose(&self, ns: u8, nr: u8, packet: &Packet) {
+        let (to, from) = (id(NODE), id("VK2AAA"));
+        let data = packet.encode().into();
+        let i = Frame::command_i(to, from, seq(ns), seq(nr), Poll::NoPoll, Pid::X25Plp, data);
+        self.vk2aaa_sends(&i);
+    }
+
+    fn next_rose_sent(&self) -> (station::Id, station::Id, Packet) {
+        loop {
+            let frame = self.next_sent();
+            if frame.pid() == Some(Pid::X25Plp) {
+                let packet = Packet::parse(frame.info()).expect("ROSE");
+                return (*frame.src_id(), *frame.dst_id(), packet);
+            }
+        }
+    }
+
+    fn stop(self) {
+        self.station.stack.shutdown();
+        self.station.switch.shutdown();
+        self.management.join().expect("management exits cleanly");
+    }
+}
+
+fn seq(n: u8) -> Seq {
+    Seq::new(n, Modulus::Mod8).expect("a sequence number")
+}
+
+fn sent_to_vk2aaa(from: &str, kind: Unnumbered) -> Frame {
+    Frame::command_u(id("VK2AAA"), id(from), kind, Poll::Poll)
+}
+
+fn vk2aaa_answers(kind: Unnumbered) -> Frame {
+    Frame::response_u(id(NODE), id("VK2AAA"), kind, Final::Final)
+}
+
+#[test]
+fn a_rose_neighbors_link_is_placed_from_the_rose_nodes_address_and_not_the_ports() {
+    let on_the_air = OnTheAir::routed_to_vk2aaa();
+    assert_eq!(on_the_air.next_sent(), sent_to_vk2aaa("NJ7P-9", Unnumbered::Sabm));
+    on_the_air.stop();
+}
+
+#[test]
+fn a_call_on_a_link_the_neighbor_placed_to_the_rose_nodes_address_is_taken() {
+    let on_the_air = OnTheAir::routed_to_vk2aaa();
+    assert_eq!(on_the_air.next_sent(), sent_to_vk2aaa("NJ7P-9", Unnumbered::Sabm));
+    on_the_air.vk2aaa_sends(&vk2aaa_answers(Unnumbered::Dm));
+    let switch = &on_the_air.station.switch;
+    testkit::polled(Duration::from_secs(5), || switch.has_no_links().then_some(()))
+        .expect("the refused link goes");
+
+    on_the_air.vk2aaa_sends(&Frame::command_u(
+        id("NJ7P-9"),
+        id("VK2AAA"),
+        Unnumbered::Sabm,
+        Poll::Poll,
+    ));
+    assert_eq!(
+        on_the_air.next_sent(),
+        Frame::response_u(id("VK2AAA"), id("NJ7P-9"), Unnumbered::Ua, Final::Final)
+    );
+    let restart = PacketBody::RestartRequest {
+        cause: urf::codec::rose::packet::RestartCause::DteOriginated,
+        diagnostic: 0,
+    };
+    let zero = urf::codec::rose::packet::Lci::ZERO;
+    on_the_air.vk2aaa_sends_rose(0, 0, &Packet { lci: zero, body: restart });
+    let confirmation = Packet { lci: zero, body: PacketBody::RestartConfirmation };
+    let from_us = |packet| (id("NJ7P-9"), id("VK2AAA"), packet);
+    assert_eq!(on_the_air.next_rose_sent(), from_us(confirmation));
+
+    let address = |digits| urf::types::rose::Address::parse_str(digits).expect("an address");
+    let (_listener, calls) = switch.listeners().open(
+        crate::listener::Kind::Rose,
+        crate::listener::Address::Rose { address: address("3100123456"), ax25: None },
+        crate::listener::Ports::Every,
+    );
+    let party = |address, call| Party { address, call: Some(id(call)), digis: vec![] };
+    let facilities = Facilities {
+        called: party(address("3100123456"), "NJ7P-5"),
+        calling: party(address("5050123456"), "VK2DOT"),
+        rand: None,
+        failed: None,
+    };
+    let request = PacketBody::CallRequest {
+        dest: address("3100123456"),
+        src: address("5050123456"),
+        facilities: facilities.encode().into(),
+    };
+    let lci = urf::codec::rose::packet::Lci::try_from(1).expect("a channel");
+    on_the_air.vk2aaa_sends_rose(1, 1, &Packet { lci, body: request });
+    let call = testkit::polled(Duration::from_secs(5), || calls.try_take()).expect("a call");
+    let crate::listener::Incoming::Rose { held, .. } = call else { panic!("a ROSE call") };
+    let _session = held.answer().blocking_recv().expect("answered").expect("accepted");
+    let accepted = Packet { lci, body: PacketBody::CallAccepted };
+    assert_eq!(on_the_air.next_rose_sent(), from_us(accepted));
+    on_the_air.stop();
+}
+
+#[test]
+fn a_configure_that_moves_the_rose_node_ends_its_links_and_places_them_from_the_new_address() {
+    let on_the_air = OnTheAir::routed_to_vk2aaa();
+    assert_eq!(on_the_air.next_sent(), sent_to_vk2aaa("NJ7P-9", Unnumbered::Sabm));
+    on_the_air.vk2aaa_sends(&vk2aaa_answers(Unnumbered::Ua));
+    assert!(matches!(on_the_air.next_rose_sent().2.body, PacketBody::RestartRequest { .. }));
+    let rr = SupervisoryKind::Rr;
+    let taken = Frame::response_s(id(NODE), id("VK2AAA"), rr, seq(1), Final::NotFinal);
+    on_the_air.vk2aaa_sends(&taken);
+
+    on_the_air.station.stack.configure(None, rose_node_at("NJ7P-8")).expect("configured");
+    let mut sent = [on_the_air.next_sent(), on_the_air.next_sent()];
+    sent.sort_by_key(|frame| *frame.src_id());
+    assert_eq!(
+        sent,
+        [sent_to_vk2aaa("NJ7P-8", Unnumbered::Sabm), sent_to_vk2aaa("NJ7P-9", Unnumbered::Disc),]
+    );
+    on_the_air.stop();
 }

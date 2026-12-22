@@ -93,7 +93,7 @@ impl Mac {
         tx: crossbeam_channel::Sender<crate::port::Leaving>,
     ) -> std::io::Result<Self> {
         let mac = Self::from_config(config, peer_versions, tx)?;
-        mac.answer(Answers { address: Some(id), digipeat: Vec::new(), hamaddr: Some(hamaddr) });
+        mac.answer(Answers { address: Some(id), hamaddr: Some(hamaddr), ..Answers::default() });
         Ok(mac)
     }
 
