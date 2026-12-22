@@ -1,7 +1,11 @@
-//! Sweep demodulator parameters against WA8LMF Track 1 to find optimal settings.
+//! Sweeps demodulator parameters against WA8LMF Track 1 to find the best
+//! settings.
 //!
-//! Tests a grid of DPLL correction factors and correlator window sizes.
-//! Usage: cargo run -p testutil --release --bin sweep-params -- testdata/audio/wa8lmf01.wav
+//! The grid covers DPLL correction factors and correlator window sizes,
+//! each with and without pre-emphasis.
+//!
+//! Usage: cargo run -p testutil --release --bin sweep-params --
+//! testdata/audio/wa8lmf01.wav
 
 use std::env;
 use std::path::Path;

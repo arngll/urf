@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! The workspace's metrics gate, tools/metrics.sh, holds to its
-//! specification.  Neither test builds or measures the workspace: the
-//! comparison runs on synthetic snapshots, and tools/metrics-test.sh on
-//! fixtures and a scratch workspace of its own.
+//! Tests tools/metrics.sh against its specification.  Neither test builds
+//! or measures the workspace: the comparison runs on synthetic snapshots,
+//! and tools/metrics-test.sh runs on fixtures and a scratch workspace of
+//! its own.
 
 use std::process::Command;
 

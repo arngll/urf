@@ -1,6 +1,5 @@
-//! End-to-end round-trip integration tests.
-//!
-//! frame bytes → HDLC encode → AFSK TX → audio → AFSK demod → HDLC decode → frame bytes.
+//! End-to-end round trips: a frame is HDLC-encoded, sent as AFSK audio,
+//! demodulated and decoded, and must come back unchanged.
 
 use twl2::hdlc::HdlcDecoder;
 use twmodem::afsk::tx::Afsk1200Tx;

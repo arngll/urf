@@ -6,13 +6,16 @@
 //! Usage: rs-differential REFERENCE SEED RUNS
 //!
 //! REFERENCE is tools/rs-reference.c built against rs-test, whose decoder
-//! takes at most 16 parity symbols.  For each IL2P and FX.25 code within
-//! that bound, RUNS seeded codewords at each error count from zero to the
-//! parity count take that many errors of random nonzero value at distinct
-//! sent positions, and both decoders read the corrupted block.  rs-test
-//! reads it from the first sent symbol: it shortens IL2P's codes itself and
-//! reads FX.25's with the zero fill in place, where a correction fails the
-//! block as timberwolf's decoder does.  The report is JSON on stdout.
+//! accepts at most 16 parity symbols.  The test covers each IL2P and FX.25
+//! code within that limit.  At every error count from zero to the code's
+//! parity count, it corrupts RUNS seeded codewords, adding random nonzero
+//! errors at that many distinct sent positions, and gives the corrupted
+//! block to both decoders.
+//!
+//! rs-test is given the block from the first sent symbol on.  For IL2P's
+//! codes it does the shortening itself.  For FX.25's codes the zero fill is
+//! left in place, and a correction inside the fill makes the block fail, as
+//! it does in timberwolf's decoder.  The report is JSON on stdout.
 //!
 //! Design: [RS correction boundary](/docs/timberwolf/design/rs-boundary.md)
 
@@ -26,30 +29,32 @@ use testutil::coder::Coder;
 use twl2::fx25::TAGS;
 use twl2::rs::RsCodec;
 
-/// The most parity symbols rs-test's decoder takes.
+/// The most parity symbols that rs-test's decoder accepts.
 const MAX_PARITY: usize = 16;
 
-/// An RS code as a protocol sends it.
+/// An RS code as used by one of the protocols.
 struct Code {
     name: String,
     parity: usize,
     first_root: u8,
-    /// Data symbols sent, or `None` for a random count up to the most.
+    /// The number of data symbols sent, or `None` for a random count up to
+    /// the maximum.
     data: Option<usize>,
-    /// Whether the zero fill leads the data, as in IL2P, or follows it,
-    /// as in FX.25.
+    /// Whether the zero fill comes before the data, as in IL2P, or after
+    /// it, as in FX.25.
     leading_fill: bool,
 }
 
-/// One corrupted block and its sent positions.
+/// A corrupted block, and the zero-filled positions in it that are not
+/// sent.
 struct Trial<'a> {
     code: &'a Code,
     fill: Range<usize>,
     received: [u8; 255],
 }
 
-/// A decoder's answer: the symbols it corrected and the sent block, or
-/// `None` when it reports failure.
+/// The result of a decoder: the number of symbols it corrected and the sent
+/// block, or `None` if it reports failure.
 type Outcome = Option<(usize, Vec<u8>)>;
 
 fn codes() -> Vec<Code> {
@@ -106,7 +111,8 @@ impl Sampler {
 }
 
 impl Trial<'_> {
-    /// The first sent position: rs-test reads the block from here.
+    /// Returns the first sent position, where the block given to rs-test
+    /// starts.
     fn first_sent(&self) -> usize {
         if self.code.leading_fill { self.fill.end } else { 0 }
     }

@@ -17,17 +17,18 @@ impl Reference {
         self.0.ask(&format!("{command} {}", hex::encode(bytes)))
     }
 
-    /// The packet as il2p-test encodes it, trailing CRC included.
+    /// Encodes the packet with il2p-test, including the trailing CRC.
     pub(crate) fn encode(&mut self, packet: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
         Ok(hex::decode(self.ask('E', packet)?)?)
     }
 
-    /// The packet as il2p-test encodes it with a Type 0 header.
+    /// Encodes the packet with il2p-test, using a Type 0 header.
     pub(crate) fn encode_type_0(&mut self, packet: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
         Ok(hex::decode(self.ask('T', packet)?)?)
     }
 
-    /// The packet il2p-test decodes from `wire`, or its result code.
+    /// Decodes `wire` with il2p-test and returns the packet, or il2p-test's
+    /// result code if it fails.
     pub(crate) fn decode(
         &mut self,
         wire: &[u8],

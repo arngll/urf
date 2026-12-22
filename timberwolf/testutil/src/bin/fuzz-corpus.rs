@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! Writes the seed corpus of every fuzz target: one valid instance of
-//! what each decoder reads, encoded by timberwolf's own encoders, in the
-//! byte layout its target reads.
+//! Writes the seed corpus of every fuzz target.
+//!
+//! Each seed is one valid input for a decoder, encoded by timberwolf's own
+//! encoders and laid out in the bytes that its fuzz target expects.
 //!
 //!     cargo run -p testutil --bin fuzz-corpus -- fuzz/corpus
 //!
@@ -33,10 +34,12 @@ const FRAME: [u8; 21] = [
     134, 162, 64, 64, 64, 64, 224, 156, 96, 134, 130, 152, 152, 97, 3, 240, 72, 101, 108, 108, 111,
 ];
 
-/// Samples a demodulator's seed holds: the start of a burst.
+/// The number of samples in a demodulator's seed, which is the start of a
+/// burst.
 const SEED_SAMPLES: usize = 4000;
 
-/// Bits packed least significant first, as the targets unpack them.
+/// Packs bits into bytes, least significant bit first, which is the order
+/// the fuzz targets unpack them in.
 fn packed(bits: &[bool]) -> Vec<u8> {
     bits.chunks(8)
         .map(|octet| {
@@ -45,7 +48,7 @@ fn packed(bits: &[bool]) -> Vec<u8> {
         .collect()
 }
 
-/// f32s as the targets read them, little-endian.
+/// Converts f32s to little-endian bytes, as the fuzz targets read them.
 fn floats(values: impl IntoIterator<Item = f32>) -> Vec<u8> {
     values.into_iter().flat_map(f32::to_le_bytes).collect()
 }
@@ -54,7 +57,8 @@ fn soft(bit: bool) -> f32 {
     if bit { 1.0 } else { -1.0 }
 }
 
-/// One keying of FRAME: preamble, frame and tail.
+/// Returns the bits of a burst that carries FRAME: preamble, frame and
+/// tail.
 fn burst(framing: Framing, modulation: Modulation) -> Result<Vec<bool>, String> {
     Ok(framing::burst(
         &framing::preamble(framing, modulation, None),
@@ -63,8 +67,8 @@ fn burst(framing: Framing, modulation: Modulation) -> Result<Vec<bool>, String> 
     ))
 }
 
-/// The start of FRAME's burst on `modulation`, as f32 samples; complex
-/// samples are I then Q.
+/// Returns the first SEED_SAMPLES samples of FRAME's burst on `modulation`,
+/// as f32 bytes.  Each complex sample is written as I and then Q.
 fn modulated(modulation: Modulation, framing: Framing) -> Result<Vec<u8>, String> {
     let bits = burst(framing, modulation)?;
     let samples: Vec<f32> = match Tx::new(modulation, 48000.0).burst(&bits, framing) {
@@ -80,7 +84,8 @@ fn hdlc_bytes() -> Result<Vec<u8>, String> {
     Ok(buf[..len].to_vec())
 }
 
-/// The FX.25 block of FRAME, tag stripped, behind its tag's selector.
+/// Returns FRAME's FX.25 block without its tag, preceded by the bytes that
+/// select the tag's code.
 fn rs_fx25() -> Result<Vec<u8>, String> {
     let hdlc = hdlc_bytes()?;
     let tag = select_tag(hdlc.len()).ok_or("no FX.25 tag fits")?;
@@ -89,15 +94,15 @@ fn rs_fx25() -> Result<Vec<u8>, String> {
     Ok([vec![u8::try_from(2 * index).map_err(|e| e.to_string())?, 0], block[8..].to_vec()].concat())
 }
 
-/// The IL2P header block of FRAME, 15 bytes, behind the selector of
-/// IL2P's two-root code and the length byte that makes 15.
+/// Returns FRAME's 15-byte IL2P header block, preceded by the byte that
+/// selects IL2P's two-root code and the length byte that means 15.
 fn rs_il2p() -> Result<Vec<u8>, String> {
     let wire = il2p_encode(&FRAME, TrailingCrc::Absent).map_err(|e| e.to_string())?;
     Ok([vec![1, 12], wire[3..18].to_vec()].concat())
 }
 
-/// FRAME with its FCS and one bit flipped, then a magnitude a bit, the
-/// flipped one weakest.
+/// Returns FRAME and its FCS with one bit flipped, followed by a magnitude
+/// for each bit.  The flipped bit has the smallest magnitude.
 fn chase() -> Vec<u8> {
     let mut frame = FRAME.to_vec();
     frame.extend(X25.checksum(&FRAME).to_le_bytes());
@@ -111,8 +116,8 @@ fn viterbi() -> Vec<u8> {
     floats(viterbi::encode(&bits).into_iter().flat_map(|(a, b)| [soft(a), soft(b)]))
 }
 
-/// A TC512 codeword for the bit-flipping decoder, and a TC128 codeword
-/// as f32 LLRs for belief propagation.
+/// Returns a TC512 codeword for the bit-flipping decoder, and a TC128
+/// codeword as f32 LLRs for belief propagation.
 fn ldpc() -> [Vec<u8>; 2] {
     let codeword = |code: LDPCCode| {
         let data: Vec<u8> = FRAME.iter().copied().cycle().take(code.k() / 8).collect();
@@ -139,7 +144,7 @@ fn turbo() -> Vec<u8> {
     [header, floats(llrs)].concat()
 }
 
-/// The bits of `bytes`, least significant first.
+/// Unpacks `bytes` into bits, least significant bit first.
 fn unpacked(bytes: &[u8]) -> Vec<bool> {
     twl2::bits::lsb_first(bytes).collect()
 }
@@ -155,15 +160,16 @@ fn dsss() -> Result<Vec<u8>, String> {
     Ok(floats(chips))
 }
 
-/// A seed: its target, its file name and its bytes.
+/// A seed: the name of its fuzz target, its file name and its bytes.
 type Seed = (&'static str, &'static str, Vec<u8>);
 
-/// FRAME's bits as `framing` sends it, packed as the targets unpack them.
+/// Returns the bits of FRAME as sent with `framing`, packed the way the
+/// fuzz targets unpack them.
 fn framed(framing: Framing) -> Result<Vec<u8>, String> {
     Ok(packed(&framing::frame(&FRAME, framing)?))
 }
 
-/// The seeds of the targets that decode frames and codewords.
+/// Returns the seeds for the targets that decode frames and codewords.
 fn frame_seeds() -> Result<Vec<Seed>, String> {
     let [bit_flipping, belief] = ldpc();
     Ok(vec![
@@ -183,7 +189,8 @@ fn frame_seeds() -> Result<Vec<Seed>, String> {
     ])
 }
 
-/// The seeds of the demodulators, the transmitter and the configuration.
+/// Returns the seeds for the demodulators, the transmitter and the
+/// configuration.
 fn signal_seeds() -> Result<Vec<Seed>, String> {
     let psk = Modulation::Psk {
         mode: Mode::Qpsk,

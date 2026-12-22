@@ -1,15 +1,12 @@
 //! Telemetry locking benchmark.
 //!
-//! Compares per-chunk locking (current daemon pattern) vs batched
-//! telemetry updates under simulated multi-thread contention.
+//! The daemon's receive thread updates a Mutex<ChannelTelemetry> that the
+//! gRPC service also reads. These benchmarks simulate that contention and
+//! compare two ways of updating the telemetry:
 //!
-//! The daemon's processing thread holds a Mutex<ChannelTelemetry> that
-//! is also read by the gRPC service thread.  This benchmark measures:
-//!
-//! 1. Lock acquisition time under contention (N reader threads).
-//! 2. Per-chunk update: lock → update signal metrics → unlock.
-//! 3. Per-frame update: lock → record_frame → unlock.
-//! 4. Batched variant: accumulate locally, lock every N chunks.
+//! 1. Take the lock for every chunk, with 0, 1 or 4 reader threads.
+//! 2. Accumulate updates locally and take the lock every N chunks, with 1
+//!    reader thread.
 //!
 //! Run with:  cargo bench -p testutil --bench telemetry
 
@@ -93,7 +90,7 @@ impl TelemetryState {
     }
 }
 
-/// Local accumulator for batched updates.
+/// Updates accumulated by the writer between flushes to the shared state.
 struct LocalAccumulator {
     signal_rms: f64,
     noise_rms: f64,
@@ -156,13 +153,14 @@ fn spawn_readers(
 fn bench_per_chunk_lock(c: &mut Criterion) {
     let mut group = c.benchmark_group("telemetry/per_chunk_lock");
 
-    // No contention: single writer, no readers.
+    // No contention: one writer and no readers.
     group.bench_function("0_readers", |b| {
         let state = Arc::new(Mutex::new(TelemetryState::new()));
         let start = Instant::now();
         b.iter(|| {
             let ts = start.elapsed().as_nanos() as i64;
-            // Simulate one chunk: signal update + occasional frame.
+            // Simulate one chunk: a signal update, and occasionally a
+            // frame.
             let mut t = state.lock().unwrap();
             t.update_signal(0.5, 0.01, 0.3);
             if ts % 100 < 3 {
@@ -172,7 +170,7 @@ fn bench_per_chunk_lock(c: &mut Criterion) {
         });
     });
 
-    // With 1 reader (gRPC service thread).
+    // One reader, standing for the gRPC service.
     group.bench_function("1_reader", |b| {
         let state = Arc::new(Mutex::new(TelemetryState::new()));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -193,7 +191,7 @@ fn bench_per_chunk_lock(c: &mut Criterion) {
         }
     });
 
-    // With 4 readers (multiple gRPC clients).
+    // Four readers, standing for several gRPC clients.
     group.bench_function("4_readers", |b| {
         let state = Arc::new(Mutex::new(TelemetryState::new()));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -220,7 +218,8 @@ fn bench_per_chunk_lock(c: &mut Criterion) {
 fn bench_batched_lock(c: &mut Criterion) {
     let mut group = c.benchmark_group("telemetry/batched_lock");
 
-    // Batch every 4 chunks (recommended: ~85ms between locks at 48kHz/1024).
+    // At 48 kHz with 1024-sample chunks, a batch of 4 leaves about 85 ms
+    // between locks. That is the recommended size.
     for &batch_size in &[1, 4, 8, 16] {
         group.bench_function(format!("batch_{batch_size}_1reader"), |b| {
             let state = Arc::new(Mutex::new(TelemetryState::new()));
@@ -232,7 +231,6 @@ fn bench_batched_lock(c: &mut Criterion) {
 
             b.iter(|| {
                 let ts = start.elapsed().as_nanos() as i64;
-                // Accumulate locally.
                 local.update_signal(0.5, 0.01, 0.3);
                 if ts % 100 < 3 {
                     local.record_frame(0, 0, 0, ts);

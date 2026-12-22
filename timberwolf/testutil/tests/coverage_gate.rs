@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! The workspace coverage gate, tools/coverage.sh, in the modes that run
-//! no tests: its self-test, a comparison of two snapshots, and its
-//! refusal to ratchet a narrowed run.
+//! Tests tools/coverage.sh in the modes that run no tests: its self-test,
+//! the comparison of two snapshots, and its refusal to check a run of only
+//! some packages against the baseline or to update the baseline from one.
 
 use std::process::Command;
 

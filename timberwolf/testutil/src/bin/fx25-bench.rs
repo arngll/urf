@@ -1,4 +1,4 @@
-//! Decode FX.25 audio files and report frame counts.
+//! Decodes FX.25 audio files and reports frame counts.
 
 use std::env;
 use std::path::Path;
@@ -26,7 +26,7 @@ fn main() {
         let mut frames = 0u32;
         let mut total_bits = 0u64;
 
-        // Check for tags manually in both bit orders.
+        // Also look for tags directly, in both bit orders.
         let mut sr_msb: u64 = 0;
         let mut sr_lsb: u64 = 0;
         let mut msb_matches = 0u32;

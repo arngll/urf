@@ -1,6 +1,5 @@
-//! Benchmark GPU correlator vs CPU (pulp) on real audio.
-//!
-//! Processes WA8LMF Track 3 through both paths and compares timing.
+//! Compares the speed of the GPU correlator and the CPU demodulator on real
+//! audio.
 
 use std::env;
 use std::path::Path;
@@ -10,7 +9,8 @@ use twmodem::pipeline::{Pipeline, afsk_single_path};
 
 const CHUNK_SIZE: usize = 131072; // 128K samples (~2.7s at 48kHz)
 
-/// CPU correlator-only benchmark (same work as the GPU shader).
+/// Times the correlator alone on the CPU, which is the same work as the GPU
+/// shader does.
 fn bench_cpu_correlator(samples: &[f32], sample_rate: f32) -> (f64, usize) {
     use std::f32::consts::PI;
 
@@ -26,7 +26,7 @@ fn bench_cpu_correlator(samples: &[f32], sample_rate: f32) -> (f64, usize) {
     let space_sin: Vec<f32> =
         (0..window_len).map(|i| (2.0 * PI * 2200.0 * i as f32 / sample_rate).sin()).collect();
 
-    // Circular buffer + 4 dot products per sample, same as the GPU does.
+    // A circular buffer and 4 dot products per sample, as in the shader.
     let mut buf = vec![0.0f32; window_len];
     let mut pos = 0usize;
     let start = Instant::now();
@@ -55,7 +55,7 @@ fn bench_cpu_correlator(samples: &[f32], sample_rate: f32) -> (f64, usize) {
     (start.elapsed().as_secs_f64(), count)
 }
 
-/// Full demod pipeline benchmark (for reference).
+/// Times the full demodulator on the CPU, for reference.
 fn bench_cpu_full(samples: &[f32], sample_rate: f32) -> (f64, usize) {
     let mut demod = Pipeline::from_specs(&[afsk_single_path(sample_rate)], sample_rate);
     let start = Instant::now();
@@ -69,7 +69,7 @@ fn bench_gpu(samples: &[f32], sample_rate: f32) -> (f64, usize) {
     let baud_rate = 1200.0_f32;
     let window_len = (sample_rate / baud_rate) as usize;
 
-    // Build coefficient arrays (same as Correlator::new).
+    // The same coefficients as Correlator::new computes.
     let mark_cos: Vec<f32> =
         (0..window_len).map(|i| (2.0 * PI * 1200.0 * i as f32 / sample_rate).cos()).collect();
     let mark_sin: Vec<f32> =
@@ -84,18 +84,19 @@ fn bench_gpu(samples: &[f32], sample_rate: f32) -> (f64, usize) {
         return (0.0, 0);
     };
 
-    // Process in chunks, maintaining the overlap for the sliding window.
+    // Process in chunks, repeating the end of each chunk so that the
+    // sliding window is always full.
     let prefix = window_len - 1;
     let start = Instant::now();
     let mut total_outputs = 0usize;
 
-    // First chunk needs zero-padding for the prefix.
+    // The first chunk has no predecessor, so its prefix is zeros.
     let mut padded = vec![0.0f32; prefix];
     padded.extend_from_slice(&samples[..CHUNK_SIZE.min(samples.len())]);
     let out = gpu.process(&padded);
     total_outputs += out.len();
 
-    // Subsequent chunks use the tail of the previous chunk as prefix.
+    // Each later chunk has the end of the previous chunk as its prefix.
     let mut offset = CHUNK_SIZE;
     while offset < samples.len() {
         let chunk_end = (offset + CHUNK_SIZE).min(samples.len());

@@ -1,4 +1,4 @@
-//! Decode G3RUH 9600 baud test audio and report frame counts.
+//! Decodes G3RUH 9600 baud test audio and reports frame counts.
 //!
 //! Usage: cargo run -p testutil --release --bin g3ruh-bench -- testdata/audio/generated/g3ruh_clean.wav
 
@@ -36,7 +36,7 @@ fn configs() -> Vec<DemodConfig> {
             name: "wide-lpf",
             build: |sr| G3ruh9600DemodBuilder::new(sr).lpf_alpha(0.35).build(),
         },
-        // Phase offset diversity.
+        // Demodulators that start at different clock phases.
         DemodConfig {
             name: "phase-0.25",
             build: |sr| G3ruh9600DemodBuilder::new(sr).start_phase(0.25).build(),
@@ -49,7 +49,7 @@ fn configs() -> Vec<DemodConfig> {
             name: "phase-0.75",
             build: |sr| G3ruh9600DemodBuilder::new(sr).start_phase(0.75).build(),
         },
-        // Matched RRC filter variants.
+        // Demodulators with a matched RRC filter.
         DemodConfig {
             name: "rrc",
             build: |sr| G3ruh9600DemodBuilder::new(sr).matched_rrc(true).build(),

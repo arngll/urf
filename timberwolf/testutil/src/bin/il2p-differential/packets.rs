@@ -1,29 +1,30 @@
 // SPDX-License-Identifier: ISC
 
-//! Seeded random AX.25 packets, labeled by how IL2P encoders treat them.
+//! Seeded random AX.25 packets, classified by how the two IL2P encoders
+//! treat them.
 
 use rand_chacha::{
     ChaCha8Rng,
     rand_core::{Rng, SeedableRng},
 };
 
-/// Maximum AX.25 bytes a Type 0 header can carry.
+/// The most AX.25 bytes that a Type 0 header can describe.
 const TYPE_0_MAX: usize = 1023;
 
-/// PIDs both encoders translate.
+/// PIDs that both encoders translate.
 const SENT_PIDS: [u8; 9] = [0x01, 0x06, 0x07, 0x08, 0xcc, 0xcd, 0xce, 0xcf, 0xf0];
 
-/// PIDs il2p-test translates and timberwolf sends as Type 0.
+/// PIDs that il2p-test translates but timberwolf sends as Type 0.
 const DISPUTED_PIDS: [u8; 5] = [0x10, 0xc3, 0xc4, 0xca, 0xcb];
 
-/// PIDs neither encoder translates.
+/// PIDs that neither encoder translates.
 const FOREIGN_PIDS: [u8; 5] = [0x00, 0x02, 0x20, 0x05, 0xff];
 
-/// U-frame control bytes, P/F clear, that Type 1 headers can carry.
+/// U-frame control bytes that Type 1 headers can carry, with P/F clear.
 const OPCODES: [u8; 7] = [0x2f, 0x43, 0x0f, 0x63, 0x87, 0xaf, 0xe3];
 
-/// U-frame control bytes, P/F clear, that Type 1 headers cannot carry,
-/// SABME first.
+/// U-frame control bytes that Type 1 headers cannot carry, with P/F clear.
+/// SABME is first.
 const FOREIGN_OPCODES: [u8; 5] = [0x6f, 0x07, 0x0b, 0x27, 0x4f];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
@@ -35,7 +36,7 @@ pub(crate) enum Class {
     Ui,
     /// Both encoders send Type 0.
     Untranslatable,
-    /// il2p-test sends Type 1 and timberwolf Type 0.
+    /// il2p-test sends Type 1 but timberwolf sends Type 0.
     Disputed,
 }
 
@@ -44,7 +45,8 @@ pub(crate) const CLASSES: [Class; 4] =
 
 pub(crate) struct Packets {
     rng: ChaCha8Rng,
-    /// Information bytes in every packet, or `None` for random counts.
+    /// The number of information bytes in every packet, or `None` for
+    /// random counts.
     info: Option<usize>,
 }
 
@@ -80,7 +82,7 @@ impl Packets {
             .collect()
     }
 
-    /// A SIXBIT callsign that Dire Wolf would not decode unchanged.
+    /// Returns a SIXBIT callsign that Dire Wolf would not decode unchanged.
     fn sixbit_callsign(&mut self) -> Vec<u8> {
         loop {
             let characters: Vec<u8> = (0..6).map(|_| 0x20 + self.below(0x40) as u8).collect();
@@ -106,7 +108,8 @@ impl Packets {
         (self.below(2) as u8) << 4
     }
 
-    /// An AX.25 control byte and PID from `pids` for I- and UI-frames.
+    /// Returns a random AX.25 control byte, and for I and UI frames a PID
+    /// from `pids`.
     fn control(&mut self, ui_only: bool, pids: &[u8]) -> (u8, Option<u8>) {
         match if ui_only { 3 } else { self.below(4) } {
             0 => ((self.rng.next_u32() as u8) & 0xfe, Some(self.pick(pids))),

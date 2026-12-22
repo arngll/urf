@@ -1,10 +1,10 @@
-//! Generate HDLC/AX.25 test vectors as JSON.
+//! Generates HDLC/AX.25 test vectors as JSON.
 //!
-//! Port of the ax25.js reference encoder. Produces identical output
-//! so we can cross-check against the JS-generated vectors, then use
-//! this as the sole source of truth going forward.
+//! This is a port of the ax25.js reference encoder, and its output is
+//! identical to that encoder's.
 //!
-//! Usage: cargo run -p testutil --bin gen-hdlc-vectors > testdata/hdlc-vectors.json
+//! Usage: cargo run -p testutil --bin gen-hdlc-vectors >
+//! testdata/hdlc-vectors.json
 
 use serde::Serialize;
 
@@ -18,10 +18,9 @@ struct TestVector {
     hdlc_bytes: Vec<u8>,
 }
 
-// CRC-16-CCITT table — same table as the JS reference, unreflected.
-// The JS encoder bit-reverses each byte before CRC, then appends the
-// CRC big-endian. This matches the AX.25 wire format where bytes are
-// transmitted LSB first.
+// Unreflected CRC-16-CCITT table, the same as in the JS reference. Bytes
+// are transmitted LSB first in AX.25, so `hdlc_encode` reverses the bits of
+// each byte before computing the CRC, and appends the CRC big-endian.
 const CRC_TABLE: [u16; 256] = [
     0x0000, 0x1021, 0x2042, 0x3063, 0x4084, 0x50A5, 0x60C6, 0x70E7, 0x8108, 0x9129, 0xA14A, 0xB16B,
     0xC18C, 0xD1AD, 0xE1CE, 0xF1EF, 0x1231, 0x0210, 0x3273, 0x2252, 0x52B5, 0x4294, 0x72F7, 0x62D6,
@@ -65,7 +64,6 @@ fn reverse_bits(byte: u8) -> u8 {
 }
 
 fn hdlc_encode(frame: &[u8]) -> Vec<u8> {
-    // Bit-reverse each byte, compute CRC, append CRC.
     let mut data: Vec<u8> = frame.iter().map(|&b| reverse_bits(b)).collect();
     let crc = crc_calculation(&data);
     data.push((crc >> 8) as u8);
@@ -111,7 +109,7 @@ fn hdlc_encode(frame: &[u8]) -> Vec<u8> {
         }
     }
 
-    // End flag: 0 + 6 ones + 0 = 0x7E
+    // End flag: 0, six ones, 0 (0x7E).
     bit_index >>= 1;
     if bit_index == 0 {
         encoded.push(current_byte);
@@ -168,7 +166,7 @@ fn ax25_ui_command(src: &str, src_ssid: u8, dst: &str, dst_ssid: u8, payload: &[
     }
     // Source SSID.
     let src_ssid_byte = 0x60 + ((src_ssid & 0x0F) << 1);
-    // Last address byte: set LSB.
+    // The LSB marks this as the last address byte.
     frame.push(src_ssid_byte | 0x01);
 
     frame.push(UI);
@@ -188,7 +186,8 @@ fn make_vector(
     let ax25 = ax25_ui_command(src, src_ssid, dst, dst_ssid, payload);
     let hdlc = hdlc_encode(&ax25);
 
-    // Represent payload as a string for JSON (matching JS output).
+    // Represent the payload as a string in the JSON, as the JS reference
+    // does.
     let payload_str: String = payload.iter().map(|&b| b as char).collect();
 
     TestVector {

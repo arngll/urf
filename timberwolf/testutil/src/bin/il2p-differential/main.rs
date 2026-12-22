@@ -4,12 +4,12 @@
 //!
 //! Usage: il2p-differential REFERENCE SEED PACKETS RUNS INFO
 //!
-//! REFERENCE is tools/il2p-reference.c built against il2p-test.  PACKETS
-//! seeded packets of each class are encoded by both coders and each decodes
-//! the other's encoding.  Then RUNS packets with INFO information bytes are
+//! REFERENCE is tools/il2p-reference.c built against il2p-test.  Both
+//! coders encode PACKETS seeded packets of each class, and each decodes the
+//! other's encoding.  Then RUNS packets with INFO information bytes are
 //! sent through a binary symmetric channel at each bit error rate of the
-//! sweep, and both decoders read the same corrupted bytes at sync tolerance
-//! 2.  The report is JSON on stdout.
+//! sweep, and both decoders read the same corrupted bytes with a sync
+//! tolerance of 2.  The report is JSON on stdout.
 //!
 //! Design: [IL2P wire decoding](/docs/timberwolf/design/il2p-wire.md)
 
@@ -29,8 +29,8 @@ use twl2::il2p_encode::il2p_encode;
 
 const SYNC_TOLERANCE: u32 = 2;
 
-/// Bit error rates of the sweep: 1e-6 to 1e-1 in half decades, as in
-/// il2p-test's README example.
+/// The number of bit error rates in the sweep, which runs from 1e-6 to 1e-1
+/// in half decades as in il2p-test's README example.
 const SWEEP_STEPS: i32 = 11;
 
 fn receive(wire: &[u8]) -> Vec<Vec<u8>> {
@@ -46,7 +46,7 @@ fn receive(wire: &[u8]) -> Vec<Vec<u8>> {
     packets
 }
 
-/// The disagreements between the coders on one packet, empty when none.
+/// Returns the disagreements between the two coders on one packet.
 fn compare(
     reference: &mut Reference,
     class: Class,

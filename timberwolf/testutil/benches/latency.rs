@@ -1,12 +1,10 @@
-//! End-to-end latency: audio chunk to decoded frame.
+//! End-to-end latency, from a chunk of audio to a decoded frame.
 //!
-//! Measures the complete DSP pipeline from audio samples to L2 frame
-//! extraction.  Generates AFSK or G3RUH audio via TX, then runs the
-//! full demod → NRZI → L2 decode chain and reports per-chunk and
-//! per-frame latencies.
-//!
-//! This captures the same processing path as the daemon's run_afsk_pipeline
-//! and run_g3ruh without the async/broadcast/gRPC overhead.
+//! These benchmarks generate AFSK or G3RUH audio with the transmitters, run
+//! it through the receive chain (demodulator, NRZI and L2 decoder), and
+//! report the latency per chunk and for a whole recording.  They cover the
+//! same signal processing as the daemon's receive thread, without its
+//! telemetry and gRPC overhead.
 //!
 //! Run with:  cargo bench -p testutil --bench latency
 
@@ -38,13 +36,13 @@ fn afsk_hdlc_audio(num_frames: usize) -> (Vec<f32>, usize) {
     all_samples.extend(tx.encode_bits(&preamble_bits));
 
     for i in 0..num_frames {
-        // Encode an HDLC frame.
         let payload: Vec<u8> = (0..32).map(|j| ((i * 7 + j * 3) % 256) as u8).collect();
         let mut hdlc_buf = [0u8; 512];
         let n = hdlc_encode(&payload, &mut hdlc_buf).unwrap();
         let hdlc_bytes = &hdlc_buf[..n];
 
-        // Convert bytes to bits (MSB first) then to NRZI-encoded symbols.
+        // Convert the bytes to bits (MSB first), which the transmitter then
+        // NRZI-encodes.
         let bits: Vec<bool> = twl2::bits::msb_first(hdlc_bytes).collect();
 
         all_samples.extend(tx.encode_bits(&bits));
@@ -128,7 +126,7 @@ fn bench_afsk_e2e_diversity(c: &mut Criterion) {
 fn bench_afsk_per_chunk_latency(c: &mut Criterion) {
     let (audio, _) = afsk_hdlc_audio(5);
 
-    // Measure individual chunk processing time (not throughput).
+    // Measures the time to process one chunk, not the throughput.
     c.bench_function("e2e/afsk_chunk_latency_1024", |b| {
         let chunk = &audio[..CHUNK.min(audio.len())];
         let mut demod = Pipeline::from_specs(&[afsk_single_path(SR)], SR);
@@ -193,7 +191,6 @@ fn bench_g3ruh_e2e(c: &mut Criterion) {
 }
 
 fn bench_g3ruh_chunk_latency(c: &mut Criterion) {
-    // Generate enough audio for a single chunk.
     let mut tx = G3ruh9600Tx::new(SR);
     let bits: Vec<bool> = (0..200).map(|i| i % 2 == 0).collect();
     let audio = tx.encode_bits(&bits);

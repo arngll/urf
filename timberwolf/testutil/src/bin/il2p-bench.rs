@@ -1,4 +1,4 @@
-//! Decode IL2P audio files and report frame counts.
+//! Decodes IL2P audio files and reports frame counts.
 
 use std::env;
 use std::path::Path;

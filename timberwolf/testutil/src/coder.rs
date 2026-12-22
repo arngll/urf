@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! A reference coder built from C sources, driven one line at a time
-//! through its standard input and output.
+//! A reference coder built from C sources.  It reads one command per line
+//! on its standard input and writes one line in reply on its standard
+//! output.
 
 use std::error::Error;
 use std::io::{BufRead, BufReader, Write};
@@ -15,7 +16,7 @@ pub struct Coder {
 }
 
 impl Coder {
-    /// Start `program` with `args`.
+    /// Starts `program` with `args`.
     pub fn spawn(program: &str, args: &[String]) -> Result<Self, Box<dyn Error>> {
         let mut child = Command::new(program)
             .args(args)
@@ -27,7 +28,7 @@ impl Coder {
         Ok(Self { child, input, output })
     }
 
-    /// Send one line and read the line that answers it.
+    /// Sends one line and returns the line that the coder writes in reply.
     pub fn ask(&mut self, line: &str) -> Result<String, Box<dyn Error>> {
         writeln!(self.input, "{line}")?;
         let mut answer = String::new();

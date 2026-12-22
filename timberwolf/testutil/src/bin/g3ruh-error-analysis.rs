@@ -1,8 +1,8 @@
-//! Compare our G3RUH decode results frame-by-frame against Direwolf.
+//! Reports which frames of Direwolf's G3RUH noise sweep we decode.
 //!
-//! The noise sweep has 100 frames with increasing noise. We decode with
-//! our best configs and report which frame numbers we miss. Then we can
-//! correlate with noise level.
+//! The noise sweep has 100 frames, each noisier than the one before. The
+//! payloads in the report give the frame numbers that were decoded, so the
+//! missing numbers show the noise level at which decoding fails.
 
 use std::collections::HashSet;
 use std::env;
@@ -16,7 +16,8 @@ use twmodem::nrzi::NrziDecoder;
 const MAX_FRAME: usize = 4096;
 const CHUNK_SIZE: usize = 1024;
 
-/// Decode and return frames with their approximate sample position.
+/// Decodes `samples` and returns each frame with its approximate time in
+/// seconds.
 fn decode_with_positions(
     demod: &mut G3ruh9600Demod,
     samples: &[f32],
@@ -81,13 +82,11 @@ fn main() {
         }));
     }
 
-    // The gen_packets noise sweep has frames at regular intervals.
-    // Each frame is "The quick brown fox..." with " N of 4" appended.
-    // Extract the frame content to identify which frame numbers decoded.
     let mut frame_contents: Vec<String> = all_decoded
         .iter()
         .map(|f| {
-            // Try to extract printable ASCII from the payload (after AX.25 header).
+            // Extract the text after the AX.25 header. gen_packets puts the
+            // frame's number in it, at the end of "The quick brown fox...".
             if f.len() > 16 {
                 let payload = &f[16..];
                 String::from_utf8_lossy(payload).to_string()

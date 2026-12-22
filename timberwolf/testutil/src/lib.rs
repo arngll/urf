@@ -1,8 +1,7 @@
 //! Test utilities for timberwolf.
 //!
-//! Contains reference implementations of AX.25/HDLC encoding used to
-//! generate test vectors. These are NOT production code — they exist
-//! solely so that test vector generation is in Rust and reproducible.
+//! Contains helpers shared by timberwolf's tests, benchmarks and
+//! measurement tools. None of this is production code.
 
 pub mod ax25;
 pub mod coder;

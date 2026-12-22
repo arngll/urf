@@ -1,7 +1,8 @@
-//! Generate a G3RUH 9600 baud WAV file from our TX encoder.
-//! Then test: can Direwolf decode it?
+//! Generates a G3RUH 9600 baud WAV file with our transmitter, to test
+//! whether Direwolf can decode it.
 //!
-//! Usage: cargo run -p testutil --release --bin g3ruh-gen-wav -- /tmp/our_g3ruh.wav
+//! Usage: cargo run -p testutil --release --bin g3ruh-gen-wav --
+//! /tmp/our_g3ruh.wav
 
 use hound::{SampleFormat, WavSpec, WavWriter};
 use std::env;
@@ -14,15 +15,14 @@ const SAMPLE_RATE: u32 = 48000;
 fn main() {
     let out_path = env::args().nth(1).unwrap_or_else(|| "/tmp/our_g3ruh.wav".to_string());
 
-    // Build a simple AX.25 UI frame: WB2OSZ-15>TEST
+    // A simple AX.25 UI frame, WB2OSZ-15>TEST.
     let frame = testutil::ax25::ui("WB2OSZ-15", "TEST", b"Hello from timberwolf G3RUH TX!");
 
-    // HDLC encode.
     let mut hdlc_buf = [0u8; 4096];
     let hdlc_len = hdlc_encode(&frame, &mut hdlc_buf).expect("hdlc encode");
     let hdlc_bytes = &hdlc_buf[..hdlc_len];
 
-    // Extract bits MSB-first (matching our HDLC encoder's packing).
+    // Extract the bits MSB first, which is how our HDLC encoder packs them.
     let mut hdlc_bits: Vec<bool> = Vec::new();
     for &byte in hdlc_bytes {
         for bit_idx in (0..8).rev() {
@@ -30,14 +30,12 @@ fn main() {
         }
     }
 
-    // Scramble the HDLC bits with G3RUH scrambler.
     let mut scrambler = G3ruhScrambler::new();
-    // Preamble: send some scrambled zeros for clock sync.
+    // Preamble: scrambled zeros for clock sync.
     let mut tx_bits: Vec<bool> = Vec::new();
     for _ in 0..200 {
         tx_bits.push(scrambler.scramble_bit(false));
     }
-    // Scramble the HDLC frame bits.
     for &bit in &hdlc_bits {
         tx_bits.push(scrambler.scramble_bit(bit));
     }
@@ -46,20 +44,18 @@ fn main() {
         tx_bits.push(scrambler.scramble_bit(false));
     }
 
-    // NRZ baseband → RRC-shaped audio via our TX encoder.
-    // Actually, the TX encoder does scrambling internally. We need to
-    // feed it the raw HDLC bits (pre-scramble).
+    // G3ruh9600Tx scrambles its input itself, so it is given the HDLC bits
+    // before scrambling.
     let mut tx = G3ruh9600Tx::new(SAMPLE_RATE as f32);
 
-    // Build the full data: preamble + HDLC bits + postamble.
-    // Preamble (zeros that scrambler turns into PN sequence).
+    // The preamble and postamble are zeros, which the scrambler turns into
+    // a PN sequence.
     let mut data_bits = vec![false; 200];
     data_bits.extend(&hdlc_bits);
     data_bits.extend([false; 100]);
 
     let samples = tx.encode_bits(&data_bits);
 
-    // Write WAV.
     let spec = WavSpec {
         channels: 1,
         sample_rate: SAMPLE_RATE,

@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Every seed fuzz-corpus writes, by target and file name.
+/// Every seed that fuzz-corpus writes, as target and file name.
 const SEEDS: [&str; 18] = [
     "afsk/burst",
     "chase/frame",
@@ -26,7 +26,7 @@ const SEEDS: [&str; 18] = [
     "viterbi/frame",
 ];
 
-/// The files under `root`, as paths relative to it, sorted.
+/// Returns the files under `root`, sorted, as paths relative to it.
 fn files(root: &Path) -> Vec<String> {
     let mut found: Vec<String> = fs::read_dir(root)
         .unwrap()

@@ -45,7 +45,7 @@ fn samples(args: &mut Vec<String>) -> Result<Samples, Box<dyn std::error::Error>
     }
 }
 
-/// The mode argument, and the seed `--seed N` gives, 42 without it.
+/// Parses the command line.  The seed is 42 unless `--seed N` is given.
 fn arguments() -> Result<Arguments, Box<dyn std::error::Error>> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let seed = take(&mut args, "--seed")?.map_or(Ok(42), |seed| seed.parse())?;
@@ -79,7 +79,7 @@ fn case_report(
     }
 }
 
-/// The report for the mode and seed the arguments name.
+/// Builds the report for the mode and seed given on the command line.
 fn report() -> Result<Value, Box<dyn std::error::Error>> {
     let args = arguments()?;
     let mode = args.mode.as_deref();

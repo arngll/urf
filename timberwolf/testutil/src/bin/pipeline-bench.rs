@@ -1,6 +1,5 @@
-//! Benchmark the shared-stage pipeline vs independent demods on WA8LMF Track 1.
-//!
-//! Shows that the pipeline produces the same results while sharing computation.
+//! Times the shared-stage diversity pipeline on a recording, such as WA8LMF
+//! Track 1, and counts the frames that each path decodes.
 
 use std::collections::HashSet;
 use std::env;
@@ -24,7 +23,6 @@ fn main() {
 
     let start = Instant::now();
 
-    // Process through pipeline.
     let n = pipeline.num_paths();
     let mut nrzi_decoders: Vec<NrziDecoder> = (0..n).map(|_| NrziDecoder::new()).collect();
     let mut hdlc_decoders: Vec<HdlcDecoder> = (0..n).map(|_| HdlcDecoder::new()).collect();

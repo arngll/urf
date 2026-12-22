@@ -64,8 +64,8 @@ impl NinoTnc {
         }
     }
 
-    /// The unique IL2P frames, trailing CRC confirmed, the mode decodes
-    /// from the audio of `reader`.
+    /// Decodes `track` in this mode and returns the unique IL2P frames
+    /// whose trailing CRC is correct.
     fn decode(&self, track: Track) -> Result<BTreeMap<String, BTreeSet<Decoded>>, Box<dyn Error>> {
         let sample_rate = track.sample_rate();
         let mut adapter =
@@ -89,8 +89,8 @@ impl NinoTnc {
     }
 }
 
-/// The next 1024 samples of `reader`'s channel zero, scaled to +/-1;
-/// `None` at the end.
+/// Returns the frames that were decoded in `events`, leaving out the
+/// rejected ones.
 fn decoded(events: Vec<Event>) -> impl Iterator<Item = Decoded> {
     events.into_iter().filter_map(|event| match event {
         Event::Decoded { payload, .. } => Some(Decoded::parse(&payload)),
