@@ -20,8 +20,8 @@ fn test_config() -> BbsConfig {
 /// A BBS with a live forward task behind it, one partner
 /// configured, and nothing to connect to.
 ///
-/// The task is real, so a send goes through the same create-and-route
-/// the daemon does and a test can ask the store what was queued.
+/// The task is real, so a message is routed as it is in the daemon and
+/// a test can ask the store what was queued.
 fn test_bbs(call: &str) -> (Bbs, message_store::Handle) {
     test_bbs_as(call, false)
 }
@@ -392,12 +392,8 @@ async fn send_held_by_filter() {
     assert!(matches!(result, SendResult::Held(_)));
 }
 
-/// A message composed here is offered to the partner it is
-/// addressed for, not merely stored.
-///
-/// This is what usrv-3gx was: the BBS created the message straight
-/// in the store, the send queue stayed empty, and the forward timer
-/// found nothing to send for ever.
+/// A message composed here is queued for the partner it is addressed
+/// for, not merely stored.
 #[tokio::test]
 async fn a_message_sent_here_is_queued_for_its_partner() {
     let (bbs, store) = test_bbs("N7LEM");
@@ -427,21 +423,20 @@ async fn a_message_sent_here_is_queued_for_its_partner() {
     );
 }
 
-/// A message nobody rang the doorbell for is still routed, because
-/// the store remembers that it has not been considered.
+/// A message is routed even if nobody told the forward task about it,
+/// because the store remembers that it has not been considered.
 ///
-/// This is what the doorbell buys over routing at the call site: a
-/// producer that forgets, or a daemon that died between storing and
-/// routing, costs the delay until the next scan rather than the
-/// message.
+/// A producer that forgets to tell the task, or a daemon that dies
+/// between storing and routing, only delays the message until the next
+/// scan.
 #[tokio::test]
 async fn a_message_stored_behind_the_forward_task_is_routed_on_the_next_scan() {
     let (messages, profiles, wp) = test_stores();
     let forward = tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr());
     let partner = crate::types::station::Id::try_from("W1AW").unwrap();
 
-    // Straight into the store, as any other producer might, with
-    // nothing told about it.
+    // Write straight to the store, as another producer might, without
+    // telling the forward task.
     let id = seed_message(
         &messages,
         message::Type::Personal,
@@ -463,11 +458,11 @@ async fn a_message_stored_behind_the_forward_task_is_routed_on_the_next_scan() {
         "the scan found it and queued it"
     );
 
-    // And it is not weighed twice.
+    // A second scan does not consider it again.
     assert_eq!(forward.route_pending().await.unwrap(), 0);
 }
 
-/// And one for nobody in particular is stored and queued nowhere.
+/// A message for a local user is stored and is queued for no partner.
 #[tokio::test]
 async fn a_message_for_a_local_user_is_queued_for_no_one() {
     let (bbs, store) = test_bbs("N7LEM");

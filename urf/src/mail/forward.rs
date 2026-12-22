@@ -2,9 +2,9 @@
 
 //! Forward task command types and handle.
 //!
-//! The [`Handle`] wraps a command channel to the forward engine
-//! task.  The task itself lives in the apps crate (`apps::forward::task`)
-//! where it can directly spawn outgoing forward sessions.
+//! The [`Handle`] wraps a command channel to the forward task.  The
+//! task itself is in stationd (`forward::task`), where it can directly
+//! spawn outgoing forward sessions.
 
 pub mod abtp;
 pub mod session;
@@ -122,8 +122,7 @@ pub enum Command {
         proposals: Vec<Proposal>,
         reply: oneshot::Sender<Vec<Disposition>>,
     },
-    /// Look at every message the engine has not yet considered, and
-    /// route it.
+    /// Route every message that has not yet been considered.
     RoutePending {
         reply: oneshot::Sender<usize>,
     },
@@ -210,16 +209,16 @@ impl Handle {
         Self { tx }
     }
 
-    /// Ring the doorbell: something was put in the store, so look at
-    /// what has not been routed yet.  Answers with how many it
-    /// considered.
+    /// Tell the task that a message was put in the store, so that it
+    /// routes every message it has not yet considered.  Returns how many
+    /// it considered.
     ///
-    /// Anything that writes a message rings this, and none of them has
-    /// to know how routing works or whether it succeeded.  Forgetting
-    /// to ring costs the delay until the next tick, never the message:
-    /// the task scans on its own timer too, and a message records
-    /// whether it has been considered, so one stored while the daemon
-    /// was down or dying is picked up when it comes back (usrv-3gx).
+    /// Anything that writes a message calls this, and does not have to
+    /// know how routing works or whether it succeeded.  Forgetting the
+    /// call only delays the message until the next tick: the task also
+    /// scans on its own timer, and the store records whether each message
+    /// has been considered, so one stored while the daemon was down is
+    /// picked up when it comes back.
     pub async fn route_pending(&self) -> Result<usize, Error> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx.send(Command::RoutePending { reply: reply_tx }).await.map_err(|_| Error::Gone)?;
@@ -271,7 +270,7 @@ impl Handle {
         self.tx.send(Command::ConfirmSent { msg_id, remote }).await.map_err(|_| Error::Gone)
     }
 
-    /// Run housekeeping and return result string.
+    /// Run housekeeping and return its counts.
     pub async fn run_housekeeping(&self) -> Result<HousekeepingResult, Error> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
@@ -370,15 +369,11 @@ impl Handle {
     }
 }
 
-/// The forward task is no longer running.
-///
-/// Returned when the command channel to the forward task is closed,
-/// either because the task panicked or was shut down. For
-/// [`Handle::receive_message`], the [`Rejected`](Error::Rejected)
-/// variant holds the application-level reason from the task.
+/// Why a request to the forward task failed.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// The forward task has shut down and is unreachable.
+    /// The command channel is closed, because the task panicked or was
+    /// shut down.
     #[error("forward task gone")]
     Gone,
     /// The task rejected the operation (e.g. duplicate BID).

@@ -255,8 +255,6 @@ fn end_to_end_with_cobs_framing() {
     assert!(rx_actions.iter().any(|a| matches!(a, Action::TransferComplete { .. })));
 }
 
-// ── usrv-ruv.1 ─────────────────────────────────────────────
-
 fn frames_of(actions: &[Action], key: &Key) -> Vec<Frame> {
     actions
         .iter()
@@ -567,8 +565,6 @@ fn a_frame_whose_gap_overflows_a_request_is_dropped() {
     assert_eq!(receiver.drain_actions(), Vec::new());
     assert_eq!(receiver.state(), State::Receiving);
 }
-
-// ── usrv-ruv.2 ─────────────────────────────────────────────
 
 fn completed(actions: &[Action]) -> u32 {
     actions

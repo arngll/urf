@@ -21,9 +21,9 @@ pub struct BbsConfig {
     /// Idle timeout for BBS sessions.
     pub session_timeout: Duration,
     pub sysop: crate::mail::sysop::Address,
-    /// Where O reaches a person: the address the talk service
-    /// answers at.  `None` when the station runs none, and O then
-    /// says so rather than placing a call nothing takes.
+    /// Address of the talk service, where the `O` command reaches a
+    /// person.  `None` when the station runs no talk service; `O` then
+    /// says so instead of placing a call.
     pub operator: Option<crate::types::station::Id>,
     pub password_hash: crate::identity::Params,
     pub isp_gateway: bool,

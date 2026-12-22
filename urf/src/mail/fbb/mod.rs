@@ -18,10 +18,12 @@ pub mod transfer;
 
 pub const HANGUP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Take the first non-empty line out of `buf`, CR, LF or CRLF ended
-/// and trimmed, leaving what follows it: a CRLF's LF goes with its
-/// line, so what follows a proposal batch is the binary frame that
-/// was sent, not a stray LF the frame decoder refuses.
+/// Take the first non-empty line out of `buf`, trimmed.  A line ends in
+/// CR, LF or CRLF.
+///
+/// Both bytes of a CRLF are removed with the line, because a binary frame
+/// may follow a proposal batch directly and the frame decoder would
+/// refuse a stray LF.
 pub fn take_line(buf: &mut Vec<u8>) -> Option<String> {
     std::iter::from_fn(|| crate::circuit::line(buf, b"\r\n"))
         .map(|line| String::from_utf8_lossy(&line).trim().to_owned())

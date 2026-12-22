@@ -126,7 +126,7 @@ struct Entry {
 impl Em {
     /// Parse a B2 encapsulated message.
     ///
-    /// Handles both `\r\n` (C wire format) and `\n` (legacy) line endings.
+    /// Handles both `\r\n` (the wire format) and `\n` (legacy) line endings.
     pub fn parse(data: &[u8]) -> Result<Self, Error> {
         let (headers, rest) = headers(data)?;
 
@@ -391,7 +391,7 @@ mod tests {
 
     #[test]
     fn parse_with_crlf_line_endings() {
-        // CRLF format (C wire format) should parse correctly
+        // CRLF format (the wire format) should parse correctly
         let data = b"MID: BID456\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nFrom: A\r\nTo: B\r\nSubject: Test\r\nMbo: C\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: 8bit\r\nBody: 3\r\n\r\nfoo";
         let em = Em::parse(data).unwrap();
         assert_eq!(em.mid.as_deref(), Some("BID456"));

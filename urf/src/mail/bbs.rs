@@ -19,10 +19,8 @@ use crate::types::user;
 use crate::types::wp;
 use jiff::Timestamp;
 
-/// Why a send did not happen.
-///
-/// A message goes to the store through the forward task, so either the
-/// store refused it or the task is gone.
+/// Why a message could not be sent: the store refused it, or the
+/// forward task is gone.
 #[derive(Debug, thiserror::Error)]
 pub enum SendError {
     /// The store could not hold it.
@@ -67,11 +65,8 @@ pub struct Bbs {
     /// White Pages store handle (for profile cross-updates).
     wp: crate::store::wp::Handle,
     clock: Clock,
-    /// The forward task, which is how a message gets created.
-    ///
-    /// Not the store: a message this station composes has to be
-    /// offered to the forward partners it is addressed for, and the
-    /// task that owns the forward engine is what does both (usrv-3gx).
+    /// The forward task, which routes a stored message to the forward
+    /// partners it is addressed for.
     forward: crate::mail::forward::Handle,
     /// The message being composed, from SEND until its body is done.
     composing: Option<Composition>,
@@ -82,7 +77,7 @@ pub struct Bbs {
 impl Bbs {
     /// Create a new BBS controller for the given callsign.
     ///
-    /// Reads the caller's profile for where NEW begins.  The UI can then
+    /// Reads the caller's profile to find where NEW begins.  The UI can then
     /// query [`count_new`](Self::count_new) and [`is_sysop`](Self::is_sysop)
     /// to render a welcome message appropriate for its medium.
     pub fn new(
@@ -108,8 +103,8 @@ impl Bbs {
         })
     }
 
-    /// Begin composing a message: SEND has said whom to and of what
-    /// kind, and the subject and body follow line by line.
+    /// Begin composing a message of the kind and to the destination that
+    /// SEND gave.  The subject and body follow line by line.
     pub fn compose(
         &mut self,
         kind: message::Type,
@@ -177,7 +172,7 @@ impl Bbs {
         Ok(Taken::Got(sent))
     }
 
-    /// The composition SEND began, taken by whoever collects it.
+    /// Take the composition that SEND began.
     pub fn take_composition(&mut self) -> Option<Composition> {
         self.composing.take()
     }
@@ -191,8 +186,8 @@ impl Bbs {
         !matches!(dst, message::Destination::Email(_)) || self.config.isp_gateway
     }
 
-    /// Where `O` reaches a person, when the station runs a talk
-    /// service to reach one at.
+    /// The address at which `O` reaches a person, if the station runs a
+    /// talk service.
     pub fn talks_at(&self) -> Option<&station::Id> {
         self.config.operator.as_ref()
     }
@@ -210,9 +205,9 @@ impl Bbs {
         self.is_sysop
     }
 
-    /// The messages `which` selects, of those the user may see, in
-    /// id order.  The store is asked now, so a query stays true as
-    /// the store changes between commands.
+    /// The messages that `which` selects from those the user may see, in
+    /// id order.  Each call queries the store, so the result includes
+    /// changes made since the last command.
     pub fn select(&self, which: &message::Selection) -> Result<Vec<message::Header>, StoreError> {
         let scope = message_store::Scope {
             operator: self.operator,
@@ -224,8 +219,8 @@ impl Bbs {
         self.messages.select(which, &scope)
     }
 
-    /// A listing was shown: NEW is what comes after its last message,
-    /// in this session and the next.
+    /// Record that a listing was shown, so that NEW starts after its last
+    /// message in this session and the next.
     pub fn listed(&mut self, headers: &[message::Header]) -> Result<(), StoreError> {
         if let Some(last) = headers.last() {
             self.last_listed = last.id;
@@ -236,7 +231,8 @@ impl Bbs {
         Ok(())
     }
 
-    /// The messages `which` selects, listed: NEW is what follows.
+    /// Select messages as [`select`](Self::select) does, and record them
+    /// as listed.
     pub fn list(&mut self, which: &message::Selection) -> Result<Vec<message::Header>, StoreError> {
         let headers = self.select(which)?;
         self.listed(&headers)?;
@@ -360,15 +356,12 @@ impl Bbs {
         self.messages.categories()
     }
 
-    /// Create a new message and offer it to the forward partners it is
-    /// addressed for.
+    /// Filter a new message and store it.
     ///
-    /// Runs the message through filters before storing.  Returns
-    /// structured information about the outcome.  The message is
-    /// stored, not routed: the caller rings the forward task's
-    /// doorbell with [`forward`](Self::forward) afterwards, and if
-    /// that never happens the task's own timer finds the message
-    /// anyway (usrv-3gx).
+    /// Returns structured information about the outcome.  Storing the
+    /// message does not route it to forward partners.  The caller asks
+    /// the forward task to do that, through [`forward`](Self::forward);
+    /// if it never does, the task finds the message on its own timer.
     pub fn store(&self, outgoing: Outgoing) -> Result<SendResult, SendError> {
         use crate::mail::delivery::{Accepted, Taking};
         use crate::mail::forward::Rejection;
@@ -396,7 +389,7 @@ impl Bbs {
         }
     }
 
-    /// The forward task, to be told a message was stored.
+    /// A handle to the forward task, to tell it that a message was stored.
     pub fn forward(&self) -> crate::mail::forward::Handle {
         self.forward.clone()
     }
@@ -471,7 +464,7 @@ impl Bbs {
     }
 }
 
-/// What SEND settled before the subject and body were asked for.
+/// A message being composed, as SEND began it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Composition {
     pub kind: message::Type,

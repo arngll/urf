@@ -1097,8 +1097,8 @@ fn didadit_negotiation_both_support() {
 
 #[test]
 fn a_partner_accepting_fewer_than_we_proposed_takes_its_turn_without_a_panic() {
-    // FS --+ for a two-message batch passed the accepted check on
-    // three dispositions and then expected one among two.
+    // `FS --+` has three dispositions for a batch of two, and the only
+    // acceptance is the one that matches no proposal.
     let e1 = crate::test_util::tx_entry(1, "BID1", "VK2DOT", b"msg1");
     let e2 = crate::test_util::tx_entry(2, "BID2", "W1AW", b"msg2");
     let session = AwaitingSid::new_outgoing(&partner(), vec![e1, e2]);

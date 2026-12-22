@@ -2,12 +2,13 @@
 
 //! ABTP session state machine and transfer context.
 //!
-//! An [`AbtpSession`] manages the lifecycle of an authenticated transfer:
+//! An [`AbtpSession`] carries transfers over an authenticated link.  The
+//! SRP-6a key exchange that authenticates the peer happens before the
+//! session is created, and gives it the HMAC session key.  From then on
+//! the session is in one of three states:
 //!
-//! 1. **Init**: SRP-6a key exchange derives the shared HMAC session key.
-//! 2. **Ready**: Both sides authenticated; ready to begin transfers.
-//! 3. **Sending** / **Receiving**: Data frames in flight.
-//! 4. **Closed**: Transfer complete or error.
+//! 1. **Ready**: No transfer is in progress; one may begin.
+//! 2. **Sending** / **Receiving**: Data frames in flight.
 //!
 //! The session is sans-IO: it produces [`Action`] values that the caller
 //! must execute (send bytes, write to disk, etc.).
@@ -70,8 +71,7 @@ impl Transfer {
 
     /// Decode transfer metadata from an INIT frame payload.
     ///
-    /// Returns `None` if the payload is too short or contains invalid
-    /// enum values.
+    /// Returns `None` if the payload is too short.
     pub fn decode_init(data: &[u8]) -> Option<Self> {
         let mut input = data;
         let (compressed, crc32, total_size, name) =
@@ -446,7 +446,7 @@ impl AbtpSession {
         } else if usize::from(ahead) < MAX_REQUESTED {
             self.request_retransmit(seq.wrapping_add(1))?;
         }
-        // Duplicate (seq < next_expected_seq) — silently ignore.
+        // A frame farther ahead or behind than these bounds is ignored.
 
         Ok(())
     }

@@ -131,7 +131,7 @@ impl Block {
     }
 }
 
-/// An MD5 digest as the wire writes it: thirty-two hex digits in
+/// An MD5 digest, written on the wire as thirty-two hex digits in
 /// either case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Digest(pub(crate) [u8; 16]);
@@ -177,7 +177,7 @@ pub struct InfoFields {
     pub protocol_version: u8,
 }
 
-/// A body longer than DIDADIT's 32-bit offsets address.
+/// The body is longer than DIDADIT's 32-bit offsets can address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("{0} bytes is more than DIDADIT offsets address")]
 pub struct TooLarge(pub usize);
@@ -228,15 +228,15 @@ fn crlines<'a>(input: &mut &'a str) -> winnow::ModalResult<Vec<&'a str>> {
     separated(0.., take_till(0.., '\r'), '\r').parse_next(input)
 }
 
-/// The TAG=VALUE records of an INFO or START payload, one to a
-/// CR-ended line; a line without `=` says nothing and is passed over.
+/// The `TAG=VALUE` records of an INFO or START payload, one to a
+/// CR-ended line.  A line without `=` is ignored.
 fn records(payload: &[u8]) -> Result<Vec<(&str, &str)>, BlockError> {
     let text = std::str::from_utf8(payload).map_err(|_| BlockError::InvalidText)?;
     let lines = crlines.parse(text).map_err(|_| BlockError::InvalidText)?;
     Ok(lines.into_iter().filter_map(|line| line.trim().split_once('=')).collect())
 }
 
-/// The value of `tag`, parsed as its field is.
+/// Parse the value of `tag`.
 fn field<T: std::str::FromStr>(tag: &'static str, value: &str) -> Result<T, BlockError> {
     value.parse().map_err(|_| BlockError::InvalidField(tag))
 }

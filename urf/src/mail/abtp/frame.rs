@@ -141,7 +141,8 @@ pub struct FrameHeader {
     pub direction: Direction,
     /// Frame sequence number within the transfer.
     pub seq: u16,
-    /// Retransmit bitmap index (meaningful only for [`Kind::Retransmit`]).
+    /// In a [`Kind::Retransmit`] frame, the next sequence number the
+    /// sender of the request expects to receive.
     pub retx_index: u16,
 }
 

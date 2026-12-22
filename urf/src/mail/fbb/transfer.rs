@@ -89,16 +89,8 @@ pub struct Body {
 /// data blocks (each up to 256 bytes of payload), a `0x04`
 /// end-of-transfer marker, and a session-wide checksum byte.
 ///
-/// The `offset` parameter is stored in the header for resume support — the
-/// receiving station can use it to request retransmission from a given byte
-/// position.
-///
-/// ## Wire format details
-///
-/// - Header: `[0x01] [header_len] [title..NUL] [6-digit ASCII offset + NUL]`
-///   where `header_len = strlen(title) + 8`.
-/// - Data blocks: `[0x02] [len: u8, 0=256] [data bytes..]`
-/// - End: `[0x04] [checksum]` where checksum is `(-(sum of all data bytes)) & 0xFF`.
+/// Only the body from `offset` on is sent.  The header carries `offset`, so
+/// that the receiving station can append the data to what it already has.
 pub fn encode(title: &str, body: &[u8], offset: usize) -> Result<Vec<u8>, TransferError> {
     let mut out = header(title, offset)?;
     let Some(rest) = body.get(offset..) else {
@@ -143,7 +135,6 @@ fn header(title: &str, offset: usize) -> Result<Vec<u8>, TransferError> {
     let mut out = Vec::new();
 
     // Header frame: [0x01] [header_len] [title..NUL] [6-digit ASCII offset + NUL]
-    // header_len = strlen(title) + 8 (title bytes + NUL + 7 offset bytes)
     out.push(MARKER_HEADER);
     let header_len = title_bytes.len() + 8; // title + NUL + "%06d" (6 digits + NUL = 7 bytes)
     out.push(u8::try_from(header_len).map_err(|_| TransferError::TitleTooLong)?);
@@ -163,13 +154,6 @@ fn header(title: &str, offset: usize) -> Result<Vec<u8>, TransferError> {
 ///
 /// Returns the message and how many bytes of `data` were processed, which
 /// is needed when multiple messages are concatenated in a single buffer.
-///
-/// ## Wire format
-///
-/// - Header: `[0x01] [header_len] [title..NUL] [6-digit ASCII offset + NUL]`
-/// - Data blocks: `[0x02] [len: u8, 0=256] [data bytes..]`
-/// - End: `[0x04] [checksum]` — checksum verifies that the running sum of
-///   all data bytes plus the checksum byte equals zero.
 ///
 /// # Errors
 ///
@@ -245,8 +229,8 @@ mod tests {
     #[test]
     fn a_restart_sends_the_body_from_the_offset_and_says_so() {
         // LinBPQ skips RestartFrom bytes of the compressed body and the
-        // receiver appends from there (FBBRoutines.c:1446-1463); sending
-        // the whole body after that header corrupted the message.
+        // receiver appends from there (FBBRoutines.c:1446-1463), so sending
+        // the whole body after that header would corrupt the message.
         let encoded = encode("Resume Test", b"data", 2).unwrap();
         assert_eq!(
             encoded,

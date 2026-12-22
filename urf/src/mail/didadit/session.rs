@@ -44,7 +44,7 @@ pub(crate) enum State {
     AwaitHandshake,
     /// Handshake complete; receiver waits for INFO block.
     AwaitInfo,
-    /// INFO received; sender waits for START block from receiver.
+    /// INFO sent; sender waits for START block from receiver.
     AwaitStart,
     /// Actively transferring DATA blocks.
     Transferring,

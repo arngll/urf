@@ -3,18 +3,20 @@
 //! FA/FB proposal line codec and FS disposition response handling.
 //!
 //! During an FBB forwarding session, the sending station proposes messages via
-//! `FA` (ASCII) or `FB` (binary/compressed) lines. Each proposal has exactly
-//! 8 space-separated fields:
+//! `FA` (ASCII) or `FB` (binary/compressed) lines. Each proposal has seven
+//! space-separated fields, and a partner may append an eighth, the compressed
+//! size:
 //!
 //! ```text
 //! FB P F6FBB N7LEM NOAM 12345_F6FBB 1234 567
 //! ```
 //!
-//! Fields: `format msg_type from to at_bbs bid size compressed_size`
+//! Fields: `format msg_type from at_bbs to bid size [compressed_size]`
 //!
 //! The receiving station responds with an `FS` line containing one disposition
 //! character per proposal: `+` (accept), `-` (reject), `=` (defer/already have),
-//! or `!` (error).
+//! or `!` (accept, restarting at a byte offset). [`Disposition`] lists the
+//! other characters that are recognized.
 //!
 //! After all proposals, the sender emits a checksum line `F> XX` where `XX`
 //! is the negated byte sum of the proposal lines, each with its CR
@@ -281,7 +283,7 @@ fn encapsulated_proposal(input: &mut &str) -> Result<Proposal, ProposalError> {
 
 /// Encode a [`Proposal`] into its wire-format line.
 ///
-/// FA/FB: `FB P F6FBB N7LEM NOAM 12345_F6FBB 1234 567`
+/// FA/FB: `FB P F6FBB NOAM N7LEM 12345_F6FBB 1234`
 /// FC:    `FC EM 12345_F6FBB 1234 567 0`
 pub fn encode_proposal_line(p: &Proposal) -> String {
     match p {

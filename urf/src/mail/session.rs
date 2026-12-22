@@ -40,7 +40,7 @@ use crate::mail::fbb::transfer;
 use crate::types::message;
 
 // ---------------------------------------------------------------------------
-// Actions & TX entry (unchanged)
+// Actions & TX entry
 // ---------------------------------------------------------------------------
 
 /// Actions produced by the forward session for the caller to handle.
@@ -100,7 +100,7 @@ pub struct TxEntry {
 }
 
 impl TxEntry {
-    /// The title the transfer header names: the subject, or the BID
+    /// The title written in the transfer header: the subject, or the BID
     /// when the message has none.
     fn title(&self) -> &str {
         if self.subject.is_empty() {
@@ -144,9 +144,6 @@ impl Queue {
 // ---------------------------------------------------------------------------
 
 /// Protocol parameters negotiated during SID exchange.
-///
-/// Created when both SIDs have been parsed, kept through
-/// subsequent line-input phases that need the negotiated mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Transfer {
     Blocks(Bodies),
@@ -224,8 +221,8 @@ pub struct ReceivingProposals {
     tx_queue: Queue,
 }
 
-/// Phase 2c: the partner's proposals are in and the shell decides
-/// which to take.
+/// Phase 2c: the partner's proposals have been received and the caller
+/// decides which to accept.
 #[derive(Debug)]
 pub struct Deciding {
     transfer: Transfer,
@@ -392,7 +389,7 @@ pub enum Transition {
     Line(LinePhase),
     /// Transition to a binary-input phase.
     Binary(BinaryPhase),
-    /// The shell must decide the partner's proposals before more input.
+    /// The caller must decide the partner's proposals before more input.
     Decide(Deciding),
     /// Session complete — no further input expected.
     Done(End),
@@ -549,9 +546,9 @@ impl AwaitingFs {
 // ---------------------------------------------------------------------------
 
 impl ReceivingProposals {
-    /// The partner's turn; its first line is the receipt for `sent`.
-    /// `tx_queue` is what we still have to propose when the turn
-    /// comes back.
+    /// Begin the partner's turn.  Its first line confirms that it received
+    /// the messages in `sent`.  `tx_queue` holds what we still have to
+    /// propose when the turn comes back to us.
     fn new(transfer: Transfer, sent: Vec<message::Id>, tx_queue: Queue) -> Self {
         Self { transfer, rx_proposals: Vec::new(), checksum: Checksum::default(), sent, tx_queue }
     }
@@ -625,7 +622,7 @@ impl From<ReceivingProposals> for Transition {
 // SendingDidadit — DIDADIT send path
 // ---------------------------------------------------------------------------
 
-/// A DIDADIT sender for `entry`, handshake begun.
+/// Start a DIDADIT sender for `entry` and begin its handshake.
 fn sender_for(entry: &Proposed) -> Result<DidaditSession, TooLarge> {
     let info = InfoFields::for_body(
         entry.proposal.bid().to_string(),
@@ -760,8 +757,7 @@ impl SendingDidadit {
 // ---------------------------------------------------------------------------
 
 impl Receiving {
-    /// The bodies are in; propose what we still have, or hand the
-    /// turn back with FF.
+    /// Take our turn after receiving the bodies.
     fn our_turn(self, transfer: Transfer) -> (Vec<FwdAction>, Transition) {
         our_turn(transfer, self.tx_queue)
     }
@@ -903,8 +899,8 @@ impl BinaryPhase {
 /// proposals before the block is closed.
 const BATCH: usize = 5;
 
-/// Our turn with something to send: propose the next batch and wait
-/// for the partner's `FS`.  What does not fit waits in `AwaitingFs`.
+/// Propose the next batch and wait for the partner's `FS`.  Entries that
+/// do not fit in the batch are kept in `AwaitingFs`.
 fn propose(transfer: Transfer, mut tx_queue: Queue) -> (Vec<FwdAction>, Transition) {
     let mut batch = Vec::new();
     for entry in tx_queue.next_batch() {
@@ -935,8 +931,8 @@ fn propose(transfer: Transfer, mut tx_queue: Queue) -> (Vec<FwdAction>, Transiti
     )
 }
 
-/// Our turn: propose the next batch, or say `FF` and take the
-/// partner's proposals.
+/// Take our turn: propose the next batch, or send `FF` if there is
+/// nothing to propose and wait for the partner's proposals.
 fn our_turn(transfer: Transfer, tx_queue: Queue) -> (Vec<FwdAction>, Transition) {
     if tx_queue.is_empty() {
         let actions = vec![FwdAction::Send(b"FF\r".to_vec())];
