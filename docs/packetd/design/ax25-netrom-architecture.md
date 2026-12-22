@@ -995,6 +995,16 @@ thought up was ignored, so the link polled a station that had none
 with us.  Both bring the link down now (`on_disconnect_request` from
 recovery too, `Connected::on_peer_dm`, the SDL's error E).
 
+What the session is told of that DM depends on whether this end is owed
+anything (`Connected::peer_let_go`).  The usual way to come by one is
+that the far end hung up and its DISC was lost: it is waiting for the UA
+when this end polls, and it answers the poll with DM and F set.  Where
+the far end has acknowledged every frame this end sent, that is a call
+ending as its caller ended it, and the session ends as it does at a DISC
+(urf-73c.15).  With a frame still unacknowledged this end cannot know that
+the frame arrived, and the session is told of a reset.  A DM says nothing
+of what the far end had left to send, and neither does a DISC.
+
 Because the retry count starts over only when everything is
 acknowledged, a link can be given up on although nothing was lost.  A
 sender that keeps writing during recovery may have a new I frame cross
@@ -4735,8 +4745,9 @@ link that NET/ROM or ROSE uses ends either way without a DISC, and what
 the link had already taken of it for transmission still goes.
 
 `Closed` says which way the link went where the far end can tell them
-apart: `Normal` for its DISC, or for a call it refused with DM;
-`Reset` for a DM on a link that was up, a SABME this end does not
+apart: `Normal` for its DISC, for a call it refused with DM, or for a DM
+on a link that was up with everything this end sent acknowledged;
+`Reset` for a DM with something unacknowledged, a SABME this end does not
 speak, or a NET/ROM reset of a circuit that was up; `FrameReject` for an
 FRMR the link was given up on; `Timeout` for N2 tries unanswered; and
 `Idle` for a link, circuit or call taken down for being idle, however

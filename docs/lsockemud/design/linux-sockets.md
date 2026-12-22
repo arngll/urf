@@ -553,13 +553,19 @@ reason packetd gives, as the kernel's `ax25_disconnect`,
 | packetd's reason | Pending error |
 |---|---|
 | AX.25 or NET/ROM: the far end disconnected, or our own disconnect finished; ROSE: a clear | none |
-| AX.25: DM while connected, or an FRMR the link could not recover from; NET/ROM: the far end reset the circuit | `ECONNRESET` |
+| AX.25: DM with data of ours unacknowledged, or an FRMR the link could not recover from; NET/ROM: the far end reset the circuit | `ECONNRESET` |
 | AX.25: N2 polls unanswered; NET/ROM: timed out; either: our disconnect unanswered; packetd's own: unanswered | `ETIMEDOUT` |
 | packetd's own: idle | none, as the kernels' idle timers left none |
 | packetd's own: the port went down | `ENETUNREACH` |
 | packetd's own: its owner gone, or packetd stopping; packetd lost | `ENETDOWN` |
 | packetd's own: abandoned, endpoint closed, aborted | `ECONNABORTED` |
 | `AX25_KILL` from `SIOCAX25CTLCON` | `ENETRESET` |
+
+The first two rows differ from the kernel in one case.  The kernel left
+`ECONNRESET` for any DM on a link that was up.  packetd takes a DM that
+arrives with everything this end sent acknowledged for the far end
+hanging up (urf-73c.15), and gives the same reason as for a DISC, so the
+socket has no pending error and a program reads the end of the stream.
 
 In that state `getsockname` gives the socket's name as before,
 `getpeername` and `connect` are `ENOTCONN`, a `sendto` on an AX.25

@@ -1960,13 +1960,21 @@ impl Connected {
     /// there is nobody to send it to.
     pub(crate) fn on_peer_dm(mut self, ctx: &LinkContext) -> (Disconnected, Effects) {
         let mut indications = self.undelivered();
-        indications.push(Indication::NoLink { remote: ctx.remote_id });
+        indications.push(self.peer_let_go(ctx.remote_id));
         let effects = Effects {
             timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
             indications,
             ..Effects::EMPTY
         };
         (Disconnected, effects)
+    }
+
+    fn peer_let_go(&self, remote: station::Id) -> Indication {
+        if self.windows.outstanding() == 0 {
+            Indication::Disconnect { remote }
+        } else {
+            Indication::NoLink { remote }
+        }
     }
 
     /// Peer sends DISC — disconnect.
