@@ -4208,6 +4208,15 @@ and SREJ(3), both with F clear.  If the second were taken to acknowledge
 frame 1, that frame would leave the send window, and were its second
 copy lost too, nothing could send it a third time.
 
+`docs/packetd/formal/ax25_srej_recovery.tla` models this recovery, checked
+with TLC in all three reject modes over a channel that loses and copies
+frames.  It states that no frame leaves the send window before the
+receiver has it, that an SREJ with F set is true, that recovery ends, and
+that where only I frames are lost no more of them go again than were lost.
+The last fails for the answer packetd now gives to a poll while a frame is
+missing, an RR at V(R), which has the peer send everything from there again
+(urf-73c.14).
+
 #### Stale copies and the frame lifetime
 
 The ambiguous band protects the receiver from a stale I-frame at most

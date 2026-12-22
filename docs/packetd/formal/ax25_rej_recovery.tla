@@ -45,8 +45,9 @@
 \* way; T1 runs out only when nothing is in flight and T2 has answered,
 \* T1 being longer than the round trip, which the retransmissions of
 \* AX.25 assume (ax25_collision_stale.cfg has a frame that outlives
-\* it); SREJ, the session above the receive buffer, the link coming
-\* and going, and DAMA are ax25_connected.tla's and ax25_outbox.tla's.
+\* it); SREJ is ax25_srej_recovery.tla's; the session above the receive
+\* buffer, the link coming and going, and DAMA are ax25_connected.tla's
+\* and ax25_outbox.tla's.
 \*
 \* To check:
 \*   tlc -deadlock -config ax25_rej_recovery.cfg ax25_rej_recovery
