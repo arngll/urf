@@ -12,13 +12,13 @@ use super::super::state::{
 use super::{Event, Link};
 use crate::tests::fixtures::{local, remote, remote_to_local};
 
-fn station(version: Version) -> LinkContext {
+pub(super) fn station(version: Version) -> LinkContext {
     let params = NegotiatedParams::defaults_at(Modulus::Mod128);
     LinkContext::new(local(), remote(), params, NonZeroU32::new(1200).unwrap())
         .with_version(version)
 }
 
-fn commands(effects: &Effects) -> Vec<UnnumberedKind> {
+pub(super) fn commands(effects: &Effects) -> Vec<UnnumberedKind> {
     effects
         .transmit
         .iter()
@@ -32,12 +32,12 @@ fn commands(effects: &Effects) -> Vec<UnnumberedKind> {
         .collect()
 }
 
-fn calls(ctx: &mut LinkContext) -> (Link, Vec<UnnumberedKind>) {
+pub(super) fn calls(ctx: &mut LinkContext) -> (Link, Vec<UnnumberedKind>) {
     let (link, effects) = Link::Disconnected(Disconnected).handle(ctx, Event::ConnectRequest);
     (link, commands(&effects))
 }
 
-fn unanswered(
+pub(super) fn unanswered(
     ctx: &mut LinkContext,
     link: Link,
     times: usize,
@@ -53,7 +53,7 @@ fn unanswered(
     (link, asked, last)
 }
 
-fn answered(ctx: &mut LinkContext, link: Link, kind: Unnumbered) -> (Link, Effects) {
+pub(super) fn answered(ctx: &mut LinkContext, link: Link, kind: Unnumbered) -> (Link, Effects) {
     let answer = remote_to_local::u_response(kind, Final::Final);
     link.handle(ctx, Event::FrameReceived(answer))
 }

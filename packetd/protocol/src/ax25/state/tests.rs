@@ -51,7 +51,7 @@ impl SFrame {
 
 /// The link an asking state's answer brought up.
 fn up<M: Asked>(reply: Reply<M>) -> (Connected, WindowEffects) {
-    let Reply::Up(connected, effects) = reply else {
+    let Reply::Up(Up::Connected(connected), effects) = reply else {
         panic!("the link did not come up");
     };
     (connected, effects)
@@ -735,7 +735,7 @@ fn dm_frame() -> Frame {
 
 #[test]
 fn awaiting_mod128_on_ua_connects() {
-    let mut ctx = link_context();
+    let mut ctx = link_context().with_version(Version::V20Plus);
     let state = SabmeSent::new();
     let (mut connected, effects) = up(state.on_ua(&mut ctx, &ua_frame()));
 
@@ -2922,7 +2922,8 @@ fn a_sabm_on_a_mod_128_link_starts_it_over_at_mod_8_with_the_ports_parameters() 
 
 #[test]
 fn a_peers_sabm_at_our_modulus_is_the_link_and_another_modulus_is_refused() {
-    let mut ctx = ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128));
+    let mut ctx =
+        ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128)).with_version(Version::V20Plus);
     let awaiting = SabmeSent::new();
     let sabme = remote_to_local::u_command(Unnumbered::Sabme, Poll::Poll);
 

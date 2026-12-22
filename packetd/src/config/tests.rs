@@ -1286,6 +1286,7 @@ peers {
     N7LEM "v20"
     NJ7P "v20+"
     "VK2DOT-3" "v22"
+    "DW1LNK" "v22-"
 }
 "#;
     let cfg = Config::parse(input).unwrap();
@@ -1295,6 +1296,7 @@ peers {
     // The quoted form the doc shows, which a callsign with an SSID
     // wants: the name is what is inside the quotes.
     assert_eq!(cfg.peers[&id("VK2DOT-3")], Version::V22);
+    assert_eq!(cfg.peers[&id("DW1LNK")], Version::V22Minus);
 }
 
 // --- Zero-port config ---

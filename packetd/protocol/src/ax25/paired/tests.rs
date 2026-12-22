@@ -12,14 +12,16 @@
 //! gave up.
 
 use std::collections::VecDeque;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 
 use bytes::Bytes;
 use proptest::prelude::*;
 
 use super::frame::{CommandResponse, Frame, Unnumbered};
 use super::link::{Event, Link};
-use super::state::{Disconnected, Effects, Indication, LinkContext, NegotiatedParams, Version};
+use super::state::{
+    Disconnected, Effects, Indication, LinkContext, NegotiatedParams, RejectMode, Version,
+};
 use crate::tests::strategy;
 use crate::timers::TimerChange;
 use urf::types::station;
@@ -67,6 +69,17 @@ fn linux() -> Station {
 /// opens with one, asking nothing first.
 fn v20_plus() -> Station {
     Station { version: Version::V20Plus, ..v22() }
+}
+
+fn v22_minus() -> Station {
+    Station { version: Version::V22Minus, ..v22() }
+}
+
+fn offering_less(station: Station) -> Station {
+    let n1 = NonZeroU16::new(300).expect("an N1");
+    let n2 = NonZeroU8::new(12).expect("an N2");
+    let params = station.params.with_max_info_len(n1).with_max_retries(n2);
+    Station { params, ..station }
 }
 
 /// A 2.0 station with no XID in it, which answers one with DM as
@@ -140,7 +153,8 @@ impl End {
 
     /// Hand the link `event`, then let the session take what arrived;
     /// what goes on the air is returned.  A station with no XID in it
-    /// answers an XID command with DM, its link none the wiser.
+    /// answers an XID command with DM where it has no link, and with
+    /// nothing where it has one.
     fn handle(&mut self, event: Event) -> Vec<Frame> {
         let label = trace::event(&event);
         let ns = trace::received_ns(&event);
@@ -149,14 +163,8 @@ impl End {
             && frame.command_response() == CommandResponse::Command
             && matches!(frame.control(), ControlField::U { kind: UnnumberedKind::Xid, .. })
         {
-            let final_bit = if frame.is_poll() { Final::Final } else { Final::NotFinal };
             self.record(&label, ns);
-            return vec![Frame::response_u(
-                self.ctx.remote_id,
-                self.ctx.local_id,
-                Unnumbered::Dm,
-                final_bit,
-            )];
+            return self.unread_xid(frame);
         }
         let link = std::mem::replace(&mut self.link, Link::Disconnected(Disconnected));
         let (link, effects) = link.handle(&mut self.ctx, event);
@@ -170,6 +178,15 @@ impl End {
         }
         out.extend(self.link.take_frames());
         out
+    }
+
+    fn unread_xid(&self, xid: &Frame) -> Vec<Frame> {
+        if self.link.connected().is_some() {
+            return Vec::new();
+        }
+        let dm = Unnumbered::Dm;
+        let echoed = Final::from_bit(xid.poll_final());
+        vec![Frame::response_u(self.ctx.remote_id, self.ctx.local_id, dm, echoed)]
     }
 
     /// Offer the link what the session has written, oldest first,
@@ -296,6 +313,17 @@ impl Pair {
     fn connect(&mut self) {
         let frames = self.caller.handle(Event::ConnectRequest);
         self.send(true, frames);
+    }
+
+    fn call_from_both_ends(&mut self) {
+        self.connect();
+        let frames = self.called.handle(Event::ConnectRequest);
+        self.send(false, frames);
+    }
+
+    fn settled_alike(&self) -> bool {
+        let negotiated = self.caller.ctx.negotiated && self.called.ctx.negotiated;
+        !negotiated || self.caller.ctx.params == self.called.ctx.params
     }
 
     fn end(&mut self, at_caller: bool) -> &mut End {
@@ -430,6 +458,17 @@ impl Pair {
     }
 }
 
+fn walk(pair: &mut Pair, steps: &[Step], channel: Channel) -> Result<(), TestCaseError> {
+    for step in steps {
+        if pair.step(step, channel) {
+            pair.offer();
+            pair.check()?;
+        }
+    }
+    pair.run_out();
+    Ok(())
+}
+
 /// Run `steps` between N7LEM set up as `caller` says and NJ7P as
 /// `called` says, checking the invariants after each, over `channel`.
 fn run(
@@ -445,13 +484,7 @@ fn run(
         pair.called.record_from_here();
     }
     pair.connect();
-    for step in steps {
-        if pair.step(step, channel) {
-            pair.offer();
-            pair.check()?;
-        }
-    }
-    pair.run_out();
+    walk(&mut pair, steps, channel)?;
     if let Some((dir, run)) = slot {
         pair.caller.write_trace(&dir, &format!("{run:04}-caller.jsonl"));
         pair.called.write_trace(&dir, &format!("{run:04}-called.jsonl"));
@@ -521,6 +554,38 @@ proptest! {
     ) {
         run(&steps, v20_plus(), v20(), Channel::Faulty)?;
     }
+
+    #[test]
+    fn what_is_written_while_the_xid_is_out_on_a_link_arrives_in_order_over_a_faulty_channel(
+        steps in prop::collection::vec(step(), 0..120),
+        answers_xid in any::<bool>(),
+    ) {
+        let called = Station { answers_xid, ..offering_less(auto()) };
+        run(&steps, v22_minus(), called, Channel::Faulty)?;
+    }
+
+    #[test]
+    fn two_ends_that_have_both_settled_an_xid_on_a_link_run_the_same_parameters(
+        steps in prop::collection::vec(step(), 0..120),
+        both in any::<bool>(),
+    ) {
+        let mut pair = Pair::new(v22_minus(), offering_less(v22_minus()));
+        if both {
+            pair.call_from_both_ends();
+        } else {
+            pair.connect();
+        }
+        walk(&mut pair, &steps, Channel::Faulty)?;
+        if !pair.reset() {
+            prop_assert_eq!(&pair.called.delivered, &pair.written);
+        }
+        prop_assert!(
+            pair.settled_alike(),
+            "{:?} and {:?}",
+            pair.caller.ctx.params,
+            pair.called.ctx.params
+        );
+    }
 }
 
 /// On a channel that loses nothing, each pairing opens the link it
@@ -560,6 +625,37 @@ fn a_clean_channel_opens_the_link_each_pairing_should() {
             "{pairing:?}"
         );
         assert_eq!(called.delivered, (0..10).collect::<Vec<u32>>(), "{pairing:?}");
+    }
+}
+
+#[test]
+fn stations_that_ask_an_xid_on_the_link_end_with_the_same_parameters_whichever_asks() {
+    use urf_protocol::ax25::Modulus::Mod128;
+    for both in [false, true] {
+        let mut pair = Pair::new(v22_minus(), offering_less(v22_minus()));
+        if both {
+            pair.call_from_both_ends();
+        } else {
+            pair.connect();
+        }
+        for _ in 0..3 {
+            pair.write();
+        }
+        pair.settle();
+        for end in [&pair.caller, &pair.called] {
+            let params = &end.ctx.params;
+            assert_eq!(end.link.to_string(), "Connected", "{both}");
+            assert!(end.ctx.negotiated, "{both}");
+            assert_eq!(
+                (params.modulus(), params.window_size.get(), params.max_info_len()),
+                (Mod128, 32, 256),
+                "{both}"
+            );
+            assert_eq!(params.max_retries(), 12, "{both}");
+            assert_eq!(params.reject_mode, RejectMode::SrejMultiframe, "{both}");
+        }
+        assert_eq!(pair.called.delivered, [0, 1, 2], "{both}");
+        assert_eq!(pair.reset(), both, "each end's UA is error C at the other");
     }
 }
 

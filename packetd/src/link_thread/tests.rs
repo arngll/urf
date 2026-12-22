@@ -2648,6 +2648,86 @@ fn a_call_tells_its_session_each_sabm_it_sends_and_then_what_was_established() {
     assert_eq!(heard(&mut session), [up()]);
 }
 
+fn asking_an_xid_on_its_link()
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
+    let (mut lt, frame_tx, port_rx, mut session) = calling(Version::V22Minus, std::vec![]);
+    assert_eq!(is_kind(&sent(&port_rx, "the SABME")), UnnumberedKind::Sabme);
+    let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
+    deliver(&mut lt, &frame_tx, &ua);
+    assert_eq!(is_kind(&sent(&port_rx, "the XID")), UnnumberedKind::Xid);
+    let up = up_with(session::Effective { modulus: Modulus::Mod128, ..v20() });
+    assert_eq!(heard(&mut session), [attempt(1, 11), up]);
+    (lt, frame_tx, port_rx, session)
+}
+
+fn is_kind(frame: &Frame) -> UnnumberedKind {
+    let ControlField::U { kind, .. } = frame.control() else {
+        panic!("an unnumbered frame, not {frame:?}");
+    };
+    kind
+}
+
+#[test]
+fn a_write_while_an_xid_is_out_on_the_link_is_cut_by_what_the_response_agrees() {
+    let (mut lt, frame_tx, port_rx, session) = asking_an_xid_on_its_link();
+    let data = counted_lines(600);
+    session.send(Pid::NoLayer3, data.clone()).unwrap();
+    lt.process_requests();
+    lt.offer_held();
+    assert_eq!(i_frames(&port_rx, Modulus::Mod128), vec![]);
+
+    let agreed = xid_offering(&v22_xid(false));
+    let response = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Xid, Final::Final)
+        .with_info(agreed.info().clone());
+    deliver(&mut lt, &frame_tx, &response);
+    lt.offer_held();
+    let segments = protocol::ax25::segment::SegmentSession::new()
+        .segment_outbound(Pid::NoLayer3, &data, 256)
+        .unwrap();
+    assert_eq!(segments.len(), 3);
+    assert_eq!(i_frames(&port_rx, Modulus::Mod128), segments);
+}
+
+#[test]
+fn a_write_while_an_xid_goes_unanswered_on_the_link_goes_plainly_after_the_second_wait() {
+    let (mut lt, _frame_tx, port_rx, session) = asking_an_xid_on_its_link();
+    let data = counted_lines(300);
+    session.send(Pid::NoLayer3, data.clone()).unwrap();
+    lt.process_requests();
+    lt.handle_event(Event::T1Expired);
+    lt.offer_held();
+    assert_eq!(is_kind(&sent(&port_rx, "the second XID")), UnnumberedKind::Xid);
+    assert_eq!(i_frames(&port_rx, Modulus::Mod128), vec![]);
+
+    lt.handle_event(Event::T1Expired);
+    lt.offer_held();
+    assert_eq!(
+        i_frames(&port_rx, Modulus::Mod128),
+        vec![(Pid::NoLayer3, data.slice(..256)), (Pid::NoLayer3, data.slice(256..))]
+    );
+}
+
+#[test]
+fn a_session_that_writes_and_hangs_up_while_the_xid_is_out_has_its_data_sent_before_the_disc() {
+    let (mut lt, _frame_tx, port_rx, session) = asking_an_xid_on_its_link();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"73\r")).unwrap();
+    session.disconnect().unwrap();
+    let now = lt.timing.now;
+    assert!(lt.step(Woke::Timeout, now));
+    lt.process_requests();
+    assert!(lt.step(Woke::Timeout, now));
+    assert!(port_rx.try_recv().is_err(), "nothing goes while the XID is out");
+
+    lt.handle_event(Event::T1Expired);
+    assert_eq!(is_kind(&sent(&port_rx, "the second XID")), UnnumberedKind::Xid);
+    lt.handle_event(Event::T1Expired);
+    assert!(lt.step(Woke::Timeout, now));
+    assert_eq!(
+        i_frames(&port_rx, Modulus::Mod128),
+        vec![(Pid::NoLayer3, Bytes::from_static(b"73\r"))]
+    );
+}
+
 #[test]
 fn a_call_nothing_answers_counts_its_sabmes_and_says_it_settled_for_v20_before_its_sabm() {
     let (mut lt, _frame_tx, _port_rx, mut session) = calling(Version::Auto, std::vec![]);

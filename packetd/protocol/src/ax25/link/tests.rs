@@ -193,7 +193,7 @@ fn a_station_that_dms_our_xid_and_takes_sabme_comes_up_at_mod_128() {
     let mut ctx = link_context();
     let link = trying_sabme(&mut ctx);
     let (link, up) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
-    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert!(matches!(link, Link::Negotiating(_)), "{link}");
     assert_eq!(up.indications, [Indication::ConnectConfirm]);
     assert_eq!(ctx.params, NegotiatedParams::defaults_at(Modulus::Mod128));
 }
@@ -230,7 +230,7 @@ fn a_copy_of_the_xids_dm_does_not_bring_the_link_up_at_mod_8() {
     assert!(matches!(link, Link::SabmeRefused(_)), "{link}");
     assert_eq!(copy, Effects::EMPTY);
     let (link, up) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
-    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert!(matches!(link, Link::Negotiating(_)), "{link}");
     assert_eq!(up.indications, [Indication::ConnectConfirm]);
     assert_eq!(ctx.params.modulus(), Modulus::Mod128);
 }
@@ -4076,7 +4076,7 @@ fn a_link_made_with_the_tentative_sabme_does_not_segment() {
     let mut ctx = link_context();
     let link = trying_sabme(&mut ctx);
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
-    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert!(matches!(link, Link::Negotiating(_)), "{link}");
     assert!(!ctx.segments());
 }
 

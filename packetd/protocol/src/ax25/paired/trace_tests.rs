@@ -48,7 +48,7 @@ fn state(link: &Link) -> &'static str {
         | Link::SabmeTried(_)
         | Link::SabmeRefused(_) => "AwaitingConnection",
         Link::AwaitingRelease(_) => "AwaitingRelease",
-        Link::Connected(_) => "Connected",
+        Link::Connected(_) | Link::Negotiating(_) => "Connected",
         Link::TimerRecovery(_) => "TimerRecovery",
     }
 }
