@@ -71,35 +71,7 @@ impl RsCodec {
     pub fn encode(&self, data: &[u8]) -> Vec<u8> {
         let k = 255 - self.nroots;
         assert!(data.len() <= k, "data too long for RS({}, {})", 255, k);
-
-        let mut full_data = vec![0u8; k];
-        full_data[..data.len()].copy_from_slice(data);
-
-        // Systematic encoding: LFSR division by generator polynomial.
-        let mut parity = vec![gf256::new(0); self.nroots];
-
-        // Systematic LFSR encoder, in the convention of Phil Karn and
-        // Direwolf: the feedback comes from parity[0], the register shifts
-        // left, and genpoly is used in reverse order.  The register holds
-        // the running remainder, and genpoly[nroots] is the leading
-        // coefficient (which should be 1).
-        for &d in &full_data {
-            let feedback = gf256::new(d) + parity[0];
-            if feedback != gf256::new(0) {
-                for j in 1..self.nroots {
-                    parity[j] += feedback * self.genpoly[self.nroots - j];
-                }
-            }
-            // Shift left.
-            parity.copy_within(1.., 0);
-            if feedback != gf256::new(0) {
-                parity[self.nroots - 1] = feedback * self.genpoly[0];
-            } else {
-                parity[self.nroots - 1] = gf256::new(0);
-            }
-        }
-
-        parity.iter().map(|g| u8::from(*g)).collect()
+        todo!()
     }
 
     /// Decode a 255-byte codeword in-place.

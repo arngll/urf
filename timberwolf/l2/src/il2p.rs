@@ -101,102 +101,16 @@ pub struct Il2pFrame {
     pub rs_corrections: usize,
 }
 
-/// IL2P transmit scrambler: LFSR x^9 + x^4 + 1, Galois configuration.
-///
-/// Ported from Direwolf's `scramble_bit`. The scrambler has a pipeline
-/// delay of 5 bits, so the first 5 output bits are discarded and 5 more are
-/// flushed out after the data.
+/// IL2P transmit scrambler.
 pub(crate) fn scramble_block(input: &[u8], output: &mut [u8]) {
     assert_eq!(input.len(), output.len());
-    let mut state: u16 = 0x00F; // INIT_TX_LSFR
-
-    output.fill(0);
-    // An empty block has no first 5 bits to discard, so flushing 5 more
-    // would write past the end of `output`.
-    if input.is_empty() {
-        return;
-    }
-
-    let mut skipping = true;
-    let mut out = BitsOut { output, byte: 0, mask: 0x80 };
-
-    for (ib, &byte) in input.iter().enumerate() {
-        let mut im = 0x80u8;
-        while im != 0 {
-            let in_bit = byte & im != 0;
-            let out_bit = scramble_bit(&mut state, in_bit);
-
-            // The first 5 output bits are the pipeline delay.
-            if ib == 0 && im == 0x04 {
-                skipping = false;
-            }
-            if !skipping {
-                out.push(out_bit);
-            }
-            im >>= 1;
-        }
-    }
-
-    for _ in 0..5 {
-        out.push(scramble_bit(&mut state, false));
-    }
+    todo!()
 }
 
-fn scramble_bit(state: &mut u16, in_bit: bool) -> bool {
-    // Scramble bit (from Direwolf).
-    let in_bit = u16::from(in_bit);
-    let out_bit = ((*state >> 4) ^ *state) & 1 != 0;
-    *state = ((((in_bit ^ *state) & 1) << 9) | (*state ^ ((*state & 1) << 4))) >> 1;
-    out_bit
-}
-
-fn descramble_bit(state: &mut u16, in_bit: bool) -> bool {
-    // Descramble bit (from Direwolf).
-    let in_bit = u16::from(in_bit);
-    let out_bit = (in_bit ^ *state) & 1 != 0;
-    *state = ((*state >> 1) | (in_bit << 8)) ^ (in_bit << 3);
-    out_bit
-}
-
-struct BitsOut<'a> {
-    output: &'a mut [u8],
-    byte: usize, // output byte index
-    mask: u8,    // output bit mask
-}
-
-impl BitsOut<'_> {
-    fn push(&mut self, bit: bool) {
-        if bit {
-            self.output[self.byte] |= self.mask;
-        }
-        self.mask >>= 1;
-        if self.mask == 0 {
-            self.mask = 0x80;
-            self.byte += 1;
-        }
-    }
-}
-
-/// IL2P receive descrambler, the inverse of the transmit scrambler. It has
-/// no pipeline delay.
+/// IL2P receive descrambler, the inverse of the transmit scrambler.
 pub(crate) fn descramble_block(input: &[u8], output: &mut [u8]) {
     assert_eq!(input.len(), output.len());
-    let mut state: u16 = 0x1F0; // INIT_RX_LSFR
-
-    output.fill(0);
-
-    for (b, &byte) in input.iter().enumerate() {
-        let mut m = 0x80u8;
-        while m != 0 {
-            let in_bit = byte & m != 0;
-            let out_bit = descramble_bit(&mut state, in_bit);
-
-            if out_bit {
-                output[b] |= m;
-            }
-            m >>= 1;
-        }
-    }
+    todo!()
 }
 
 /// How a payload's bytes are divided among RS blocks.
