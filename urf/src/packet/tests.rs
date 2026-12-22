@@ -844,6 +844,7 @@ mod rose_calls {
             via: Path::DIRECT,
             called_via: Path::DIRECT,
             through: through(),
+            lci: crate::codec::rose::packet::Lci::try_from(9).unwrap(),
             user_data: user_data(),
         };
         recorder.rings_rose(0, caller.clone());

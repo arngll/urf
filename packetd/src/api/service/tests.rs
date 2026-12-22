@@ -11,6 +11,7 @@ use tokio_stream::StreamExt;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::metadata::BinaryMetadataValue;
 use urf::codec::netrom::nodes::Nodes;
+use urf::codec::rose::packet::Lci;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::rose::Address as X121;
@@ -1241,6 +1242,7 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
         via: vec![id("W7BBB")],
         called_via: vec![id("W7CCC"), id("W7DDD")],
         neighbor: id("W7AAA"),
+        lci: Lci::try_from(9).unwrap(),
         held,
         user_data: Default::default(),
     };
@@ -1252,6 +1254,7 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
         via: Via::new(vec![id("W7BBB")]).unwrap(),
         called_via: Via::new(vec![id("W7CCC"), id("W7DDD")]).unwrap(),
         through: ax25::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
+        lci: Lci::try_from(9).unwrap(),
         user_data: Default::default(),
     };
     assert_eq!(ring.caller, expected);
@@ -1296,6 +1299,7 @@ async fn a_rose_endpoint_that_names_no_callsign_rings_with_the_callsign_called()
         via: vec![],
         called_via: vec![],
         neighbor: id("W7AAA"),
+        lci: Lci::try_from(9).unwrap(),
         held,
         user_data: Default::default(),
     };
@@ -1307,6 +1311,7 @@ async fn a_rose_endpoint_that_names_no_callsign_rings_with_the_callsign_called()
         via: Via::DIRECT,
         called_via: Via::DIRECT,
         through: ax25::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
+        lci: Lci::try_from(9).unwrap(),
         user_data: Default::default(),
     };
     assert_eq!(ring.caller, expected);
@@ -1333,6 +1338,7 @@ async fn a_rose_call_that_gives_no_callsigns_rings_without_them() {
         via: vec![],
         called_via: vec![],
         neighbor: id("W7AAA"),
+        lci: Lci::try_from(9).unwrap(),
         held,
         user_data: Default::default(),
     };
@@ -1503,6 +1509,7 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
             via: vec![],
             called_via: vec![],
             neighbor: id("W7AAA"),
+            lci: Lci::try_from(9).unwrap(),
             held,
             user_data: Default::default(),
         };

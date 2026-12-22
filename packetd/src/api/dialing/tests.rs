@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use protocol::netrom::routing::Via;
+use urf::codec::rose::packet::Lci;
 use urf::types::station::testing::id;
 use urf::wire::Settings;
 
@@ -62,5 +63,8 @@ fn the_first_neighbors_link_coming_up_is_progress_above_ax25() {
         user_data: Default::default(),
     };
     let said = Rose::progress(Progress::Linked(via), &to_address, link);
-    assert_eq!(said, Some(rose::Progress::Linked(linked)));
+    assert_eq!(said, Some(rose::Progress::Linked(linked.clone())));
+    let lci = Lci::try_from(9).unwrap();
+    let said = Rose::progress(Progress::Requested { via, lci }, &to_address, link);
+    assert_eq!(said, Some(rose::Progress::Requested(rose::Requested { through: linked, lci })));
 }

@@ -1334,7 +1334,8 @@ fn cookie() -> Cookie {
 
 fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Ax25>>) -> Option<String> {
     let reported = status.map_or(Reported::Nothing, Reported::Status);
-    socket.line(cookie(), Inode::new(4711), reported, &interfaces(), &NeighborNumbers::default())
+    let numbers = NeighborNumbers::default();
+    socket.line(cookie(), Inode::new(4711), reported, &interfaces(), &numbers, at(0))
 }
 
 #[test]

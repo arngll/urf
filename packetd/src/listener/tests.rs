@@ -298,6 +298,7 @@ fn rose_call_to(called: &str, ax25: Option<station::Id>, user_data: &[u8]) -> In
         via: vec![],
         called_via: vec![],
         neighbor: id("VK2DOT"),
+        lci: urf::codec::rose::packet::Lci::ZERO,
         held: crate::served::Held::new(drop).0,
         user_data: urf::wire::rose::UserData::new(Bytes::copy_from_slice(user_data)).unwrap(),
     }

@@ -5,6 +5,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
+use urf::codec::rose::packet::Lci;
 use urf::packet;
 use urf::types::port;
 use urf::types::station::testing::id;
@@ -233,6 +234,7 @@ fn caller() -> Caller {
                 largest_frame: 330,
             },
         },
+        lci: Lci::try_from(9).unwrap(),
         user_data: UserData::default(),
     }
 }
@@ -1078,7 +1080,7 @@ fn a_failed_call_is_the_errno_linux_rose_gives() {
 fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Rose>>) -> Option<String> {
     let numbers = NeighborNumbers::default();
     let reported = status.map_or(Reported::Nothing, Reported::Status);
-    socket.line(Cookie::new(0x2a), Inode::new(4711), reported, &interfaces(), &numbers)
+    socket.line(Cookie::new(0x2a), Inode::new(4711), reported, &interfaces(), &numbers, at(0))
 }
 
 fn circuit_status() -> CircuitStatus<Rose> {
@@ -1140,22 +1142,73 @@ fn a_rose_socket_placing_a_call_has_the_address_and_callsign_called_and_its_opti
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
 }
 
-#[test]
-fn a_rose_socket_placing_a_call_has_its_neighbors_number_once_packetd_reports_the_link_to_it() {
-    let mut socket = bound();
-    decide(&mut socket, connect_nonblocking(full(FAR, G4KLX, &[N0CALL_7])));
+fn routed_through_n0call_7() -> NeighborNumbers {
     let route = |neighbor| wire::Route {
         prefix: rose("3100765432"),
         digits: Bounded::new(10).unwrap(),
         neighbor: id(neighbor),
         port: port::Name::parse("vhf").unwrap(),
     };
-    let numbers = RoseRouting::default().numbers(&[route("KZ2Y"), route("N0CALL-7")]);
-    let linked = wire::Progress::Linked(caller().through);
-    let reported = Reported::Progress(&linked);
-    let line = socket.line(Cookie::new(0x2a), Inode::new(4711), reported, &interfaces(), &numbers);
-    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00002  1  0  0  0   0 200 180 180   5   0/000     0     0 4711\n";
-    assert_eq!(line.as_deref(), Some(expected));
+    RoseRouting::default().numbers(&[route("KZ2Y"), route("N0CALL-7")])
+}
+
+fn line_at(socket: &Seqpacket, reported: Reported<'_, Rose>, seconds: u64) -> Option<String> {
+    let (cookie, inode, numbers) = (Cookie::new(0x2a), Inode::new(4711), routed_through_n0call_7());
+    socket.line(cookie, inode, reported, &interfaces(), &numbers, at(seconds * SECOND))
+}
+
+const SECOND: u64 = 1_000_000_000;
+
+#[test]
+fn a_rose_socket_placing_a_call_has_the_neighbor_and_channel_of_the_last_request_and_its_t1_running()
+ {
+    let mut socket = bound();
+    assert_eq!(decide(&mut socket, setsockopt(ROSE_T1, 30)), done(&[]));
+    decide(&mut socket, connect_nonblocking(full(FAR, G4KLX, &[N0CALL_7])));
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  1  0  0  0   0  30 180 180   5   0/000     0     0 4711\n";
+    assert_eq!(line_at(&socket, Reported::Nothing, 100).as_deref(), Some(expected));
+
+    let requested = |neighbor, lci| {
+        let through = NeighborLinked { neighbor: id(neighbor), ..caller().through };
+        let lci = Lci::try_from(lci).unwrap();
+        wire::Progress::Requested(wire::Requested { through, lci })
+    };
+    socket.progressed(&requested("KZ2Y", 1), at(100 * SECOND));
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 001 00001  1  0  0  0  20  30 180 180   5   0/000     0     0 4711\n";
+    assert_eq!(line_at(&socket, Reported::Nothing, 110).as_deref(), Some(expected));
+
+    socket.progressed(&requested("N0CALL-7", 0x1a), at(112 * SECOND));
+    socket.progressed(&wire::Progress::Linked(caller().through), at(113 * SECOND));
+    assert_eq!(decide(&mut socket, setsockopt(ROSE_T1, 90)), done(&[]));
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 01A 00002  1  0  0  0  28  90 180 180   5   0/000     0     0 4711\n";
+    assert_eq!(line_at(&socket, Reported::Nothing, 114).as_deref(), Some(expected));
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 01A 00002  1  0  0  0   0  90 180 180   5   0/000     0     0 4711\n";
+    assert_eq!(line_at(&socket, Reported::Nothing, 200).as_deref(), Some(expected));
+
+    socket.closed();
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    ???   01A 00002  2  0  0  0   0  90 180 180   5   0/000     0     0 4711\n";
+    assert_eq!(line_at(&socket, Reported::Nothing, 114).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_rose_socket_whose_call_failed_has_no_neighbor_channel_or_timer() {
+    let mut socket = bound();
+    decide(&mut socket, connect_nonblocking(full(FAR, G4KLX, &[N0CALL_7])));
+    let requested = wire::Requested { through: caller().through, lci: Lci::try_from(1).unwrap() };
+    socket.progressed(&wire::Progress::Requested(requested), at(0));
+    socket.not_connected(&cleared(0x09, 0), Asker::Gone);
+    let expected = "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 4711\n";
+    assert_eq!(line_at(&socket, Reported::Nothing, 1).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_rose_socket_holding_a_call_ringing_has_the_neighbor_and_channel_it_came_on() {
+    let mut listener = bound();
+    decide(&mut listener, setsockopt(ROSE_DEFER, 1));
+    listening(&mut listener, 5);
+    let Answer { socket, .. } = answered(&listener, 0);
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 009 00002  5  0  0  0   0 200 180 180   5   0/000     0     0 4711\n";
+    assert_eq!(line_at(&socket, Reported::Caller(&caller()), 1).as_deref(), Some(expected));
 }
 
 #[test]

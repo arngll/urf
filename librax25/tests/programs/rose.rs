@@ -4,6 +4,7 @@ use std::path::Path;
 
 use bytes::Bytes;
 use packet_api::v1;
+use urf::codec::rose::packet::Lci;
 use urf::packet::double::Recorder;
 use urf::types::port;
 use urf::types::rose::Address;
@@ -66,6 +67,7 @@ fn caller() -> Caller {
         via: Digipeaters::new(vec![id("W7CCC"), id("N0CALL")]).unwrap(),
         called_via: Digipeaters::new(vec![id("W7AAA"), id("W7BBB")]).unwrap(),
         through: through(),
+        lci: Lci::ZERO,
         user_data: UserData::default(),
     }
 }

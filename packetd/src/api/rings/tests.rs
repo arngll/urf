@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use urf::codec::rose::packet::Lci;
 use urf::types::rose::Address;
 use urf::types::station::testing::id;
 use urf::wire::Bounded;
@@ -93,6 +94,7 @@ fn a_rose_call_takes_an_option_that_only_its_setup_can_settle() {
         via: rose::Path::DIRECT,
         called_via: rose::Path::DIRECT,
         through: w1aw(),
+        lci: Lci::ZERO,
         user_data: Default::default(),
     };
     let t1 = rose::Setting::T1(Duration::from_secs(100));

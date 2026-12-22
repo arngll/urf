@@ -71,3 +71,29 @@ fn a_call_being_cleared_is_awaiting_its_confirmation_until_t3_runs_out() {
     let clearing = in_state(CallState::AwaitingClearConfirmation, Some(rose.now + T3), None);
     assert_eq!(reader.figures().call, Some(clearing));
 }
+
+#[test]
+fn a_session_is_told_the_neighbor_and_channel_of_each_request_and_t1_starts_again_with_it() {
+    let (mut rose, _l, r, m) = switching_three();
+    let _other = place_call(&mut rose);
+    let (mut reader, _writer) = place_call(&mut rose);
+    assert_eq!(told(&mut reader), vec![requested_on(r.via, 2), linked(r.via)]);
+    assert_eq!(reader.figures().call.and_then(|call| call.timer), Some(rose.now + T1));
+
+    rose.now += SECOND;
+    r.sends(&mut rose, &on(lci(2), clear_request(Cause::OutOfOrder)));
+    assert_eq!(told(&mut reader), vec![requested_on(m.via, 1), linked(m.via)]);
+    assert_eq!(reader.figures().call.and_then(|call| call.timer), Some(rose.now + T1));
+}
+
+#[test]
+fn a_call_that_arrives_is_offered_with_its_channel() {
+    let (mut rose, r, _mgmt_rx) = user_port_switch();
+    let calls = answering(&rose, address_alone(HERE));
+    r.sends(&mut rose, &Packet { lci: lci(9), ..call_without(None, Some("VK2DOT")) });
+    let Some(crate::listener::Incoming::Rose { lci: on, held: _ringing, .. }) = calls.try_take()
+    else {
+        panic!("no call was offered");
+    };
+    assert_eq!(on, lci(9));
+}

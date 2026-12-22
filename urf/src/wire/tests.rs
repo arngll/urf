@@ -663,6 +663,42 @@ fn a_rose_calls_status_out_of_range_is_refused_naming_the_field() {
     assert_eq!(refused::<rose::CallStatus, _>(early).0, "idle_left");
 }
 
+#[test]
+fn a_rose_request_names_its_neighbor_and_channel_both_ways_and_no_channel_above_4095() {
+    let through = v1::ax25::NeighborLinked {
+        neighbor: Some(id("NJ7P").into()),
+        link: Some(v1::Link {
+            port: "vhf".to_owned(),
+            medium: Some(v1::link::Medium::Wire(v1::Wire {})),
+            bit_rate: 1200,
+            largest_frame: 256,
+        }),
+    };
+    let wire = |lci| {
+        let requested = v1::rose::Requested { through: Some(through.clone()), lci };
+        let progress = Some(v1::rose::progress::Progress::Requested(requested));
+        v1::rose::Progress { progress }
+    };
+    let requested = rose::Progress::Requested(rose::Requested {
+        through: through.clone().try_into().unwrap(),
+        lci: Lci::try_from(4095).unwrap(),
+    });
+    assert_eq!(rose::Progress::try_from(wire(4095)), Ok(requested.clone()));
+    assert_eq!(v1::rose::Progress::from(requested), wire(4095));
+    let beyond = named("requested.lci", "4096 is not 0 to 4095");
+    assert_eq!(refused::<rose::Progress, _>(wire(4096)), beyond);
+}
+
+#[test]
+fn a_rose_callers_channel_is_the_same_both_ways_and_none_is_above_4095() {
+    let wire = rose_caller_through(&[]);
+    let caller = rose::Caller::try_from(wire.clone()).unwrap();
+    assert_eq!(caller.lci, Lci::try_from(9).unwrap());
+    assert_eq!(v1::rose::Caller::from(caller), wire);
+    let beyond = v1::rose::Caller { lci: 4096, ..wire };
+    assert_eq!(refused::<rose::Caller, _>(beyond), named("lci", "4096 is not 0 to 4095"));
+}
+
 fn wire_switched_side() -> v1::rose::SwitchedSide {
     v1::rose::SwitchedSide {
         neighbor: Some(id("N0L").into()),
@@ -1147,6 +1183,7 @@ fn rose_caller_through(called: &[&str]) -> v1::rose::Caller {
             }),
         }),
         user_data: Bytes::new(),
+        lci: 9,
         called_via: called.iter().map(|hop| wire_id(hop, 0)).collect(),
     }
 }

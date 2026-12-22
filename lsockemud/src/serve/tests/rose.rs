@@ -6,8 +6,8 @@ use urf::types::rose::Address;
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls;
 use urf::wire::rose::{
-    CallState, CallStatus, Caller, Cause, Cleared, Established, Node, Party, Path, Route, Station,
-    SwitchedCall, SwitchedSide, UserData,
+    CallState, CallStatus, Caller, Cause, Cleared, Established, Node, Party, Path, Progress,
+    Requested, Route, Station, SwitchedCall, SwitchedSide, UserData,
 };
 use urf::wire::station::{Identity, Neighbor, NeighborOptions, NeighborStatus, Routes};
 use urf::wire::{Bounded, Local};
@@ -57,6 +57,20 @@ impl Lsockemud {
         let socket = self.bound_to_rose0().await;
         self.listen(&socket, backlog).await;
         socket
+    }
+
+    async fn until_rose_line_has(&self, column: usize, expected: &str) -> Vec<String> {
+        let read = async {
+            loop {
+                let file = self.file(b"/proc/net/rose").await;
+                let line = file.lines().nth(1).unwrap_or_default();
+                let columns: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
+                if columns.get(column).is_some_and(|written| written == expected) {
+                    return columns;
+                }
+            }
+        };
+        tokio::time::timeout(PATIENCE, read).await.unwrap()
     }
 }
 
@@ -180,6 +194,7 @@ fn caller() -> Caller {
         via: Path::new(vec![id("KZ2X-1"), id("N0CALL")]).unwrap(),
         called_via: Path::new(vec![id("G4KLX"), id("N0CALL")]).unwrap(),
         through: through(),
+        lci: Lci::try_from(9).unwrap(),
         user_data: UserData::default(),
     }
 }
@@ -1018,10 +1033,31 @@ async fn proc_net_rose_names_the_neighbor_a_call_ringing_under_rose_defer_came_t
     let accepted = accepted_on_rose0(&lsockemud, &recorder, 1).await;
     let file = lsockemud.file(b"/proc/net/rose").await;
     let expected = format!(
-        "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00002  5  0  0  0   0 200 180 180   5   0/000     0     0 {}",
+        "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 009 00002  5  0  0  0   0 200 180 180   5   0/000     0     0 {}",
         inode(&accepted)
     );
     assert_eq!(file.lines().nth(1), Some(expected.as_str()));
+}
+
+#[tokio::test]
+async fn proc_net_rose_names_the_neighbor_and_channel_a_call_is_placed_on_and_counts_down_t1() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.routes_as(rose_routes());
+    recorder.hold_calls();
+    let socket = lsockemud.bound_to_rose0().await;
+    assert_eq!(lsockemud.call(&socket, connect_nonblocking(to_far())).await, Reply::Fill);
+    until(|| (recorder.rose_connects().len() == 1).then_some(())).await;
+    let requested = Requested { through: through(), lci: Lci::try_from(0x1a).unwrap() };
+    let requested = v1::rose::Progress::from(Progress::Requested(requested));
+    recorder.tells_rose_held(0, v1::rose::connect_event::Event::Progress(requested));
+    let placed = lsockemud.until_rose_line_has(5, "01A").await;
+    let [neighbor, state, timer, t1] = [6, 7, 11, 12].map(|column| placed[column].as_str());
+    assert_eq!([neighbor, state, t1], ["00002", "1", "200"]);
+    assert!((190..200).contains(&timer.parse::<u32>().unwrap()), "{placed:?}");
+
+    drop(socket);
+    let closed = lsockemud.until_rose_line_has(7, "2").await;
+    assert_eq!(closed[5..12], ["01A", "00002", "2", "0", "0", "0", "0"]);
 }
 
 #[tokio::test]

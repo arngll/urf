@@ -694,6 +694,12 @@ impl Recorder {
         }
     }
 
+    pub fn tells_rose_held(&self, call: usize, event: v1::rose::connect_event::Event) {
+        if let Some(Held::Rose(held)) = self.recorded().held_calls.get(call) {
+            let _ = held.send(Ok(v1::rose::ConnectEvent { event: Some(event) }));
+        }
+    }
+
     pub fn answers(&self) -> Vec<v1::AnswerRequest> {
         self.recorded().answers.clone()
     }

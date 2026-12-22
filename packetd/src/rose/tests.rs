@@ -931,6 +931,15 @@ fn linked(via: super::Via<crate::port::Num>) -> crate::session::Received {
     crate::session::Received::Progress(crate::session::Progress::Linked(via))
 }
 
+fn requested(via: super::Via<crate::port::Num>) -> crate::session::Received {
+    requested_on(via, 1)
+}
+
+fn requested_on(via: super::Via<crate::port::Num>, on: u16) -> crate::session::Received {
+    let request = crate::session::Progress::Requested { via, lci: lci(on) };
+    crate::session::Received::Progress(request)
+}
+
 fn call_up(through: super::Via<crate::port::Num>) -> crate::session::Received {
     crate::session::Received::Connected(crate::session::Established::Rose {
         lci: lci(1),
@@ -993,7 +1002,7 @@ fn a_call_cleared_while_data_is_kept_hands_it_out_before_closed() {
         rose.tend();
         heard.extend(told(&mut reader));
     }
-    let mut wanted = vec![linked(r.via), call_up(r.via)];
+    let mut wanted = vec![requested(r.via), linked(r.via), call_up(r.via)];
     wanted.extend(pieces.iter().map(|piece| crate::session::Received::Data {
         pid: urf_protocol::ax25::Pid::NoLayer3,
         data: bytes::Bytes::from_static(piece),
@@ -1025,6 +1034,7 @@ fn a_neighbors_restart_ends_our_calls_on_it() {
     assert_eq!(
         told(&mut reader),
         vec![
+            requested(r.via),
             linked(r.via),
             call_up(r.via),
             crate::session::Received::Closed(crate::session::Closed::LinkFailure),
@@ -1084,7 +1094,8 @@ fn a_first_restart_leaves_the_calls_that_waited_for_it() {
     assert_eq!(heard.len(), 2, "{heard:?}");
     assert_eq!(heard[0], restart_confirmation());
     assert!(matches!(heard[1].body, PacketBody::CallRequest { .. }), "{heard:?}");
-    assert_eq!(told(&mut reader), vec![linked(r.via)]);
+    assert_eq!(heard[1].lci, lci(50));
+    assert_eq!(told(&mut reader), vec![requested_on(r.via, 50), linked(r.via)]);
 }
 
 // --- alternative routes ---
@@ -1201,7 +1212,10 @@ fn a_call_placed_here_goes_to_the_next_alternative_when_refused() {
     r.sends(&mut rose, &on(lci(1), clear_request(Cause::NotObtainable)));
     assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
     assert_eq!(m.heard(), vec![switched(request, lci(1))]);
-    assert_eq!(told(&mut reader), vec![linked(r.via), linked(m.via)]);
+    assert_eq!(
+        told(&mut reader),
+        vec![requested(r.via), linked(r.via), requested(m.via), linked(m.via)]
+    );
 
     m.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     assert_eq!(told(&mut reader), vec![call_up(m.via)]);
@@ -1219,8 +1233,11 @@ fn a_call_placed_here_goes_to_the_next_alternative_when_refused() {
     assert_eq!(
         told(&mut reader),
         vec![
+            requested(r.via),
             linked(r.via),
+            requested_on(m.via, 2),
             linked(m.via),
+            requested(l.via),
             linked(l.via),
             crate::session::Received::Closed(crate::session::Closed::Cleared {
                 cause: 0x09,
@@ -1296,7 +1313,10 @@ fn a_call_placed_here_goes_to_the_next_alternative_when_its_link_goes() {
 
     rose.link_lost(r.via);
     assert_eq!(m.heard(), vec![switched(request, lci(1))]);
-    assert_eq!(told(&mut reader), vec![linked(r.via), linked(m.via)]);
+    assert_eq!(
+        told(&mut reader),
+        vec![requested(r.via), linked(r.via), requested(m.via), linked(m.via)]
+    );
 
     m.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     assert_eq!(told(&mut reader), vec![call_up(m.via)]);
@@ -2171,6 +2191,7 @@ fn a_clear_that_says_where_the_call_failed_tells_its_session() {
     assert_eq!(
         told(&mut reader),
         vec![
+            requested(r.via),
             linked(r.via),
             crate::session::Received::Closed(crate::session::Closed::Cleared {
                 cause: 0x01,
@@ -2189,7 +2210,7 @@ fn a_call_waiting_on_its_neighbors_link_is_told_when_the_link_comes_up() {
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
     rose.routes.add(address(THERE), all, via);
     let (mut reader, _writer) = place_call(&mut rose);
-    assert_eq!(told(&mut reader), vec![]);
+    assert_eq!(told(&mut reader), vec![requested_on(via, 50)]);
     rose.link_up(via);
     assert_eq!(told(&mut reader), vec![linked(via)]);
 }
@@ -2987,7 +3008,7 @@ fn connected_with_largest_packet(
     largest_packet: u32,
 ) -> Vec<crate::session::Received> {
     let up = crate::session::Established::Rose { lci: lci(1), through: r.via, largest_packet };
-    vec![linked(r.via), crate::session::Received::Connected(up)]
+    vec![requested(r.via), linked(r.via), crate::session::Received::Connected(up)]
 }
 
 #[test]
