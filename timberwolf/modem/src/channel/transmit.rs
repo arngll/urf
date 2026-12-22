@@ -55,15 +55,16 @@ impl Psk {
     }
 }
 
-/// A differential map's symbols, sent as its coherent mode's.
+/// Encodes bits with a differential map, for sending as the symbols of the
+/// map's coherent mode.
 struct Differential {
     map: differential::Map,
     encoder: differential::Encoder,
 }
 
 impl Differential {
-    /// The samples of `bits`, turned into the symbols that carry their
-    /// changes of phase.
+    /// Returns the samples for `bits`, which are first encoded as changes
+    /// of phase from symbol to symbol.
     fn modulate(&mut self, tx: &mut crate::psk::tx::Tx, bits: &[bool]) -> Vec<Iq> {
         let width = self.map.bits_per_symbol();
         let symbol_bits: Vec<bool> = self

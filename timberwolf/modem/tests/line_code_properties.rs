@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: ISC
 
-//! The line codes as theorems: NRZI and the G3RUH scrambler each undo
-//! themselves for any bits, and the descrambler, which reads what it
-//! receives rather than what it decides, locks onto a stream it joins
-//! late within the 17 bits of its register.
+//! Properties of the line codes.  NRZI and the G3RUH scrambler are each
+//! undone by their decoder for any bits.  The descrambler's state depends
+//! on the bits it receives and not on its own output, so it synchronizes
+//! with a stream that it joins late within the 17 bits of its register.
 
 use proptest::prelude::*;
 use twmodem::g3ruh::descrambler::{G3ruhDescrambler, G3ruhScrambler};
 use twmodem::nrzi::{NrziDecoder, NrziEncoder};
 
-/// The G3RUH register's length, x^17 + x^12 + 1.
+/// The length of the G3RUH register, for x^17 + x^12 + 1.
 const REGISTER: usize = 17;
 
 fn bits() -> impl Strategy<Value = Vec<bool>> {

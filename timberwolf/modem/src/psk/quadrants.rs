@@ -49,7 +49,8 @@ impl Quadrants {
         }
     }
 
-    /// How many hypotheses `process` hands its consumer symbols for.
+    /// Returns the number of hypotheses that `process` passes symbols to
+    /// its consumer for.
     pub fn hypotheses(&self) -> usize {
         self.demods.len() + self.restaggers.count()
     }
@@ -69,10 +70,10 @@ impl Quadrants {
     }
 }
 
-/// O-QPSK's quarter-turn hypotheses.  A quarter turn exchanges the rails,
-/// so the loops lock with each symbol's Q rail paired with the next
-/// symbol's I rail; rotating the input does not undo that, re-pairing the
-/// rails does.
+/// The quarter-turn hypotheses for O-QPSK.  A quarter turn exchanges the I
+/// and Q rails, so the loops lock with the Q rail of each symbol paired
+/// with the I rail of the next.  Rotating the input does not undo that, so
+/// the rails have to be paired again.
 struct Restaggers(Option<[Restagger; QUADRANTS]>);
 
 impl Restaggers {
@@ -84,8 +85,9 @@ impl Restaggers {
         self.0.as_ref().map_or(0, |restaggers| restaggers.len())
     }
 
-    /// Hand `consume` the quadrant's symbols, then, for O-QPSK, the same
-    /// symbols re-paired as hypothesis `QUADRANTS + quadrant`.
+    /// Passes the quadrant's symbols to `consume`.  For O-QPSK, also passes
+    /// the same symbols with their rails paired again, as hypothesis
+    /// `QUADRANTS + quadrant`.
     fn emit(
         &mut self,
         quadrant: usize,
@@ -99,9 +101,10 @@ impl Restaggers {
     }
 }
 
-/// Re-pairs O-QPSK rails one rail back: after a quarter turn the symbols
-/// are `(-Q[k-1], I[k])`, and each re-paired symbol is the previous
-/// symbol's Q rail with this symbol's I rail negated, `(I[k-1], Q[k-1])`.
+/// Pairs the rails of O-QPSK symbols again, one rail earlier.  After a
+/// quarter turn the symbols are `(-Q[k-1], I[k])`.  Each output symbol
+/// combines the Q rail of the previous symbol with the negated I rail of
+/// this one, which gives `(I[k-1], Q[k-1])`.
 #[derive(Default)]
 struct Restagger {
     previous_q: f32,

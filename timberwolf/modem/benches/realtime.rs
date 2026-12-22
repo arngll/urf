@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: ISC
 
-//! Real-time margin of every receiver the daemon runs: how many seconds
-//! of signal each one takes in a second.
+//! Measures the real-time margin of every receiver that the daemon runs,
+//! which is how many seconds of signal the receiver can process in one
+//! second.
 //!
-//! Each benchmark feeds a receiver, as `channel::receive` builds it for
-//! a channel, at least one second of a pinned transmission: the same
-//! frames, keyed in each framing it listens for, made by the modem's
-//! own transmitter and repeated to length.  Nothing is drawn at random,
-//! so every run measures the same work.  A benchmark is named
-//! `realtime/RECEIVER/SAMPLE_RATE` and counts its throughput in
-//! samples, so that tools/bench.sh reads the margin from criterion's
-//! estimates as samples a second over the sample rate.  The receiver is
-//! built afresh, outside the timing, for every pass.
+//! Each receiver is built by `channel::receive`, as it is for a channel,
+//! and is given at least one second of a fixed transmission.  The modem's
+//! own transmitter makes the transmission by sending the same frames in
+//! each framing that the receiver listens for, and the result is repeated
+//! to the required length.  Nothing is random, so every run measures the
+//! same work.
+//!
+//! A benchmark is named `realtime/RECEIVER/SAMPLE_RATE`, and its throughput
+//! is counted in samples.  tools/bench.sh computes the margin from
+//! criterion's estimates, as samples per second divided by the sample rate.
+//! A new receiver is built for every pass, outside the timed part.
 //!
 //! PSK receivers take I/Q samples; the daemon's real-to-I/Q adapter
 //! (twaudio) runs before them and is not measured here.
@@ -34,18 +37,20 @@ use twmodem::psk::differential::Map;
 
 const SAMPLE_RATE: f32 = 48000.0;
 
-/// The audio callback's chunk, as the daemon hands samples to a receiver.
+/// The number of samples that the daemon gives a receiver at a time, which
+/// is the size of the audio callback's chunk.
 const CHUNK: usize = 1024;
 
-/// The framings an AX.25 channel listens for at once, as example.kdl's.
+/// The framings that an AX.25 channel listens for at once, as in
+/// example.kdl.
 const AX25: [Framing; 3] = [Framing::Hdlc, Framing::Fx25, Framing::Il2p(TrailingCrc::Absent)];
 
 const IEEE802154: [Framing; 1] = [Framing::Ieee802154];
 
 const IL2PC: [Framing; 1] = [Framing::Il2p(TrailingCrc::Present)];
 
-/// An AX.25 UI frame from N0CALL to APRS, numbered `index`, with a
-/// 32-octet text: the frames every transmission carries.
+/// Returns an AX.25 UI frame from N0CALL to APRS that carries `index` and a
+/// 32-octet text.  Every transmission is made of these frames.
 fn payload(index: u8) -> Vec<u8> {
     let mut frame = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0".to_vec();
     frame.push(index);
@@ -53,8 +58,9 @@ fn payload(index: u8) -> Vec<u8> {
     frame
 }
 
-/// Four frames in each of `framings`, one keying per framing, repeated
-/// until there is at least a second of it.
+/// Returns a signal with four frames in each of `framings`.  Each framing
+/// has a burst of its own, and the bursts are repeated to make at least one
+/// second.
 fn transmission(modulation: Modulation, framings: &[Framing]) -> Signal {
     let mut tx = Tx::new(modulation, SAMPLE_RATE);
     let mut bursts = framings.iter().map(|&framing| {
@@ -94,11 +100,11 @@ fn samples(signal: &Signal) -> usize {
     }
 }
 
-/// Every receiver the daemon builds, by the name tools/bench.sh reports
-/// it under: AFSK 1200, G3RUH 9600, QPSK and O-QPSK at the channel
-/// gate's 1600 and 16000 symbols a second under each code,
-/// 802.15.4's O-QPSK spreading, and NinoTNC's differential BPSK 1200
-/// and QPSK 3600.
+/// Returns every receiver that the daemon builds, with the name that
+/// tools/bench.sh reports it under.  They are AFSK 1200, G3RUH 9600, QPSK
+/// and O-QPSK with each code at 1600 and 16000 symbols a second (the rates
+/// that tools/channel.sh uses), 802.15.4's spread O-QPSK, and NinoTNC's
+/// differential BPSK 1200 and QPSK 3600.
 fn receivers() -> Vec<(String, Modulation, &'static [Framing])> {
     let mut all: Vec<(String, Modulation, &'static [Framing])> = vec![
         ("afsk1200".into(), Modulation::Afsk1200, &AX25),

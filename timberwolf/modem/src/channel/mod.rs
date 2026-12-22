@@ -15,7 +15,8 @@ pub enum Modulation {
         rrc_alpha: f32,
         coding: crate::psk::coding::Code,
     },
-    /// PSK with IL2P v0.6's differential symbol map: NinoTNC's PSK modes.
+    /// PSK with the differential symbol map of IL2P v0.6, as in NinoTNC's
+    /// PSK modes.
     Differential {
         map: crate::psk::differential::Map,
         symbol_rate: f32,
@@ -24,7 +25,7 @@ pub enum Modulation {
 }
 
 impl Modulation {
-    /// How long `bits` data bits take on the air, FEC included.
+    /// Returns how long `bits` data bits take to send, including FEC.
     pub fn airtime(self, bits: usize) -> std::time::Duration {
         let channel_bits = match self {
             Self::Psk { coding, .. } => coding.coded_len(bits),

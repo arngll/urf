@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: ISC
 
-//! The PSK channel codes as theorems: each decoder returns what its
-//! code took from a clean QPSK channel, and decides on any soft symbols
-//! the constellations make without panicking.
+//! Properties of the PSK channel codes.  Each decoder returns the bits that
+//! were encoded when the QPSK channel is clean, and decodes any soft
+//! symbols that the constellations can produce without panicking.
 
 use proptest::prelude::*;
 
 use super::{Code, Decided, Fit, SoftSymbol};
 use crate::psk::viterbi::TAIL;
 
-/// The Viterbi stream's traceback: the symbols it holds before it
-/// decides the first bit.
+/// The Viterbi stream's traceback length, which is the number of symbols it
+/// holds before it decides the first bit.
 const TRACEBACK: usize = 35;
 
-/// The bits a marked LDPC stream codeword carries.
+/// The number of data bits in one codeword of the marked LDPC stream.
 const LDPC_BLOCK: usize = 256;
 
-/// The codes, drawn by index: `Code` has no `Debug` to report a case by.
+/// The codes to test.  Each case draws an index into this array.
 const CODES: [Code; 3] = [Code::None, Code::ViterbiK7, Code::LdpcTc512];
 
-/// Clean QPSK symbols for `bits`, two to a symbol, the last padded
-/// with a zero.
+/// Returns clean QPSK symbols for `bits`, with two bits per symbol.  The
+/// last symbol is padded with a zero if needed.
 fn qpsk(bits: &[bool]) -> Vec<SoftSymbol> {
     let llr = |bit: bool| if bit { -1.0 } else { 1.0 };
     bits.chunks(2)
@@ -35,8 +35,9 @@ fn qpsk(bits: &[bool]) -> Vec<SoftSymbol> {
         .collect()
 }
 
-/// What `code`'s decoder returns for `bits` sent clean and followed by
-/// enough zero symbols to flush the Viterbi traceback.
+/// Returns what `code`'s decoder should produce for `bits` when they are
+/// sent without noise and followed by enough zero symbols to flush the
+/// Viterbi traceback.
 fn expected(code: Code, bits: &[bool]) -> Vec<bool> {
     let mut expected = bits.to_vec();
     match code {
@@ -49,8 +50,7 @@ fn expected(code: Code, bits: &[bool]) -> Vec<bool> {
     expected
 }
 
-/// A soft symbol a constellation makes: one to three bits under any
-/// soft values.
+/// Generates a soft symbol of one to three bits with any soft values.
 fn soft_symbol() -> impl Strategy<Value = SoftSymbol> {
     // Proptest's f32 includes the infinities and NaN.
     (1..=3u8, any::<u8>(), any::<[f32; 3]>()).prop_map(|(num_bits, bits, llr)| SoftSymbol {
@@ -88,8 +88,9 @@ proptest! {
     }
 }
 
-/// `bits` K=7-coded, with every `every`-th coded bit contradicted at full
-/// confidence: no codeword, though the decoder still finds `bits`.
+/// Encodes `bits` with the K=7 code and inverts one coded bit in every
+/// `every`, at full confidence.  The result is not a codeword, but the
+/// decoder still recovers `bits`.
 fn contradicted(bits: &[bool], every: usize) -> Vec<SoftSymbol> {
     let mut sent = Code::ViterbiK7.encode(bits);
     sent.iter_mut().step_by(every).for_each(|bit| *bit = !*bit);

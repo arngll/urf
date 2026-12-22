@@ -6,11 +6,10 @@
 //! computed with a different sub-filter. This is mathematically equivalent
 //! to zero-insertion followed by FIR filtering, but far more efficient.
 //!
-//! The prototype filter is a Blackman-windowed sinc lowpass designed at
-//! the upsampled rate, with its cutoff at the original Nyquist frequency,
-//! 1/(2L) of the upsampled rate, and a gain of L, so the images of the
-//! input above that frequency are rejected and a constant input comes out
-//! at its own level.
+//! The prototype filter is a Blackman-windowed sinc lowpass designed at the
+//! upsampled rate. Its cutoff is the original Nyquist frequency, 1/(2L) of
+//! the upsampled rate, so the images of the input above that frequency are
+//! rejected. Its gain is L, so a constant input comes out at its own level.
 
 use std::num::NonZeroUsize;
 
@@ -165,8 +164,8 @@ mod properties {
             PolyphaseInterpolator::new(self.factor, self.taps)
         }
 
-        /// The prototype length: the taps asked for, rounded up to a
-        /// multiple of the factor.
+        /// Returns the length of the prototype filter, which is the
+        /// requested number of taps rounded up to a multiple of the factor.
         fn length(self) -> usize {
             self.taps.div_ceil(self.factor) * self.factor
         }
@@ -187,9 +186,10 @@ mod properties {
         (2usize..=5, 12usize..=96).prop_map(|(factor, taps)| Design { factor, taps })
     }
 
-    /// The Blackman-windowed sinc lowpass of `length` taps with its cutoff
-    /// at the original Nyquist frequency, 1/(2·factor) of the upsampled
-    /// rate, and a gain of factor, in f64.
+    /// Returns the prototype filter, computed in f64. It is a
+    /// Blackman-windowed sinc lowpass of `length` taps, with its cutoff at
+    /// the original Nyquist frequency, 1/(2·factor) of the upsampled rate,
+    /// and a gain of factor.
     fn prototype(design: Design) -> Vec<f64> {
         let length = design.length();
         let cutoff = 0.5 / design.factor as f64;
@@ -210,7 +210,7 @@ mod properties {
         taps.iter().map(|tap| design.factor as f64 * tap / dc).collect()
     }
 
-    /// x with factor - 1 zeros after each sample.
+    /// Returns x with factor - 1 zeros inserted after each sample.
     fn zero_stuffed(x: &[f32], factor: usize) -> Vec<f32> {
         x.iter()
             .flat_map(|&sample| std::iter::once(sample).chain(std::iter::repeat_n(0.0, factor - 1)))

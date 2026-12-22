@@ -45,8 +45,8 @@ impl Detector {
 
 /// Correlation-based mark/space discriminator.
 ///
-/// Maintains circular buffers of the input signal correlated against
-/// mark and space reference tones using a sliding window.
+/// Keeps a sliding window of the input signal in a circular buffer, and
+/// correlates it with the mark and space reference tones.
 pub struct Correlator {
     /// Precomputed mark reference (sin and cos at mark freq).
     mark_sin: Vec<f32>,
@@ -84,8 +84,8 @@ impl Correlator {
         Self { mark_sin, mark_cos, space_sin, space_cos, window: DelayLine::new(window_len) }
     }
 
-    /// The reference tones the window is correlated against, oldest
-    /// sample first: what the GPU correlator (twgpu) is given.
+    /// Returns the reference tones that the window is correlated with,
+    /// oldest sample first. The GPU correlator (twgpu) is built from them.
     pub fn tones(&self) -> Tones<'_> {
         Tones {
             mark_cos: &self.mark_cos,
@@ -227,9 +227,10 @@ mod properties {
         x.iter().map(|&sample| correlator.process(sample)).collect()
     }
 
-    /// |Σ x·e^{j2πf_mark t}|² - |Σ x·e^{j2πf_space t}|² over the last
-    /// `window` samples, the oldest at t = 0, in f64; and the scale
-    /// (Σ|x|)² it is measured against.
+    /// Returns two values for each input sample, computed in f64. The first
+    /// is |Σ x·e^{j2πf_mark t}|² - |Σ x·e^{j2πf_space t}|² over the last
+    /// `window` samples, with the oldest at t = 0. The second is (Σ|x|)²,
+    /// the scale that the error is measured against.
     fn reference(sample_rate: f32, window: usize, tones: (f32, f32), x: &[f32]) -> Vec<(f64, f64)> {
         tone_powers(sample_rate, window, tones, x)
             .into_iter()

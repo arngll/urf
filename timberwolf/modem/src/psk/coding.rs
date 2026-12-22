@@ -23,7 +23,7 @@ impl Code {
         }
     }
 
-    /// The symbols a preamble's pattern repeats over.
+    /// Returns the period of a preamble's pattern, in QPSK symbols.
     pub(super) fn qpsk_symbols_per_octet(self) -> f32 {
         match self {
             Self::None | Self::LdpcTc512 => 4.0,
@@ -31,7 +31,8 @@ impl Code {
         }
     }
 
-    /// How many channel bits `encode` makes of `bits` data bits.
+    /// Returns the number of channel bits that `encode` produces for `bits`
+    /// data bits.
     pub(crate) fn coded_len(self, bits: usize) -> usize {
         match self {
             Self::None => bits,
@@ -48,15 +49,17 @@ impl Code {
         }
     }
 
-    /// A decoder for each way a receiver of `constellation`'s symbols can
-    /// split its channel bits into the code's symbols: one, but for the
-    /// K=7 code on BPSK, whose bit pairs can start on either symbol.
+    /// Returns a decoder for each way that a receiver of `constellation`'s
+    /// symbols can split the channel bits into code symbols.  There is only
+    /// one way, except for the K=7 code on BPSK, where a pair of bits can
+    /// start on either symbol.
     pub fn decoders(self, constellation: Constellation) -> Vec<Decoder> {
         match (self, constellation) {
             (Self::ViterbiK7, Constellation::Bpsk) => vec![
                 Decoder::Viterbi(Box::default()),
                 Decoder::Viterbi(Box::new(Viterbi {
-                    // An erasure, so that pairs start a bit later.
+                    // An erasure takes the first place, so that pairs start one
+                    // bit later.
                     pending: Some(0.0),
                     ..Viterbi::default()
                 })),
@@ -72,8 +75,9 @@ pub enum Decoder {
     Ldpc(stream::Receiver),
 }
 
-/// The streaming Viterbi decoder fed one channel LLR at a time: a BPSK
-/// symbol carries one, so a code symbol's pair can span two.
+/// A streaming Viterbi decoder that takes one channel LLR at a time.  A
+/// BPSK symbol carries only one, so the pair for one code symbol can span
+/// two BPSK symbols.
 #[derive(Default)]
 pub struct Viterbi {
     stream: Stream,

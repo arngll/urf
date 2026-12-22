@@ -14,8 +14,8 @@ const SAMPLE_RATE: f32 = 48000.0;
 const FRAME: &[u8] =
     b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0One receiver for every modulation.";
 
-/// A burst of `FRAME` under `modulation`, with a second of silence after
-/// it so every receiver's clock runs it out.
+/// Returns a burst of `FRAME` with `modulation`, followed by a second of
+/// silence so that every receiver has time to finish decoding it.
 fn burst(modulation: Modulation) -> Signal {
     let framing = Framing::Hdlc;
     let bits = framing::burst(
@@ -33,8 +33,9 @@ fn burst(modulation: Modulation) -> Signal {
     signal
 }
 
-/// The payloads `receiver` decodes from `signal`, a kilosample at a time:
-/// one for each path of an AFSK receiver that decodes the frame.
+/// Returns the payloads that `receiver` decodes from `signal`, which it is
+/// given 1024 samples at a time.  An AFSK receiver returns the frame once
+/// for each path that decodes it.
 fn decoded(receiver: &mut Receiver, signal: &Signal) -> Vec<Vec<u8>> {
     signal
         .chunks(1024)

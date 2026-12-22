@@ -1,23 +1,27 @@
-//! A delay line: the latest samples of a stream, held in a circular buffer
-//! so that taking a sample moves none.  The write position marks the
-//! oldest sample, so the line oldest first is the buffer from there on,
-//! then the buffer up to it: two runs a dot product reads without copying.
+//! A delay line, which holds the latest samples of a stream.
+//!
+//! The samples are in a circular buffer, so adding one does not move the
+//! others.  The write position is also the position of the oldest sample.
+//! In order from the oldest, the line is therefore the part of the buffer
+//! from the write position to the end, followed by the part before it.  A
+//! dot product can read these two slices without copying them.
 
 use std::num::NonZeroUsize;
 
 pub(crate) struct DelayLine {
     samples: Vec<f32>,
-    /// Where the next sample goes, over the oldest.
+    /// The index that the next sample is written to, which holds the oldest
+    /// one.
     next: usize,
 }
 
 impl DelayLine {
-    /// A line of `len` samples, zero until that many are pushed.
+    /// Creates a line of `len` samples, all zero.
     pub(crate) fn new(len: NonZeroUsize) -> Self {
         Self { samples: vec![0.0; len.get()], next: 0 }
     }
 
-    /// Take `sample` in place of the oldest.
+    /// Adds `sample`, replacing the oldest one.
     pub(crate) fn push(&mut self, sample: f32) {
         self.samples[self.next] = sample;
         self.next += 1;
@@ -26,7 +30,8 @@ impl DelayLine {
         }
     }
 
-    /// The line oldest first, as the two runs of the buffer it lies in.
+    /// Returns the samples from oldest to newest, as two consecutive
+    /// slices.
     pub(crate) fn oldest_first(&self) -> (&[f32], &[f32]) {
         let (newest, oldest) = self.samples.split_at(self.next);
         (oldest, newest)

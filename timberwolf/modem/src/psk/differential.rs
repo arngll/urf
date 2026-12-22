@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: ISC
 
-//! IL2P v0.6's differential PSK symbol maps, NinoTNC's BPSK and QPSK
-//! modes: data rides on the change of carrier phase from one symbol to
-//! the next, not on the phase itself, so the receiver needs no
-//! reference for the carrier's absolute phase.
+//! The differential PSK symbol maps of IL2P v0.6, which are NinoTNC's BPSK
+//! and QPSK modes.
 //!
-//! BPSK: a 1 bit is no change, a 0 bit half a turn.  QPSK: each dibit,
-//! its first bit the more significant, turns the carrier 11 = 0, 10 =
-//! +90, 01 = +270 and 00 = +180 degrees.  The phases here are counted
-//! in steps of the constellation's ambiguity (half a turn for BPSK, a
-//! quarter for QPSK), counterclockwise, and a step count is a point of
-//! timberwolf's constellation (`Constellation::map`): BPSK's 0 is +1,
-//! QPSK's 0 the point at 45 degrees, each next one a step further on.
+//! The data is in the change of carrier phase from one symbol to the next,
+//! not in the phase itself, so the receiver needs no reference for the
+//! carrier's absolute phase.
+//!
+//! In BPSK, a 1 bit is no change and a 0 bit is half a turn.  In QPSK, each
+//! pair of bits, with the first bit the more significant, turns the carrier
+//! by 0 degrees for 11, +90 for 10, +270 for 01 and +180 for 00.
+//!
+//! The code counts phase in steps of the constellation's ambiguity (half a
+//! turn for BPSK, a quarter turn for QPSK), counterclockwise.  Each step
+//! count corresponds to a point of timberwolf's constellation
+//! (`Constellation::map`).  Step 0 is +1 for BPSK and the point at 45
+//! degrees for QPSK, and each further step is the next point.
 //!
 //! Design: [QPSK/I/Q Modem](/docs/timberwolf/design/qpsk-iq-modem.md)
 
@@ -21,27 +25,27 @@ use super::constellation::{Bit, SoftSymbol};
 /// A differential symbol map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Map {
-    /// One bit a symbol: 1 is no change, 0 half a turn.
+    /// One bit per symbol: 1 is no change and 0 is half a turn.
     Bpsk,
-    /// Two bits a symbol: 11 no change, 10 a quarter turn, 00 half a
-    /// turn, 01 three quarters.
+    /// Two bits per symbol: 11 is no change, 10 is a quarter turn, 00 is
+    /// half a turn and 01 is three quarters of a turn.
     Qpsk,
 }
 
-/// QPSK's Gray symbols, by the step from 45 degrees they lie at.
+/// The Gray-coded QPSK symbol at each number of steps from 45 degrees.
 const QPSK_SYMBOLS: [u8; 4] = [0b00, 0b10, 0b11, 0b01];
 
-/// The steps from 45 degrees QPSK's Gray symbols lie at, by symbol.
+/// The number of steps from 45 degrees to each Gray-coded QPSK symbol.
 const QPSK_STEPS_TO: [u8; 4] = [0, 3, 1, 2];
 
-/// QPSK's steps, by the dibit that turns the carrier through them.
+/// The number of steps that each pair of QPSK bits turns the carrier.
 const QPSK_STEPS: [u8; 4] = [2, 3, 1, 0];
 
-/// QPSK's dibits, by the steps they turn the carrier through.
+/// The pair of QPSK bits for each number of steps that the carrier turns.
 const QPSK_DIBITS: [u8; 4] = [0b11, 0b10, 0b00, 0b01];
 
 impl Map {
-    /// The coherent mode that carries the map's symbols.
+    /// Returns the coherent mode that carries the map's symbols.
     pub fn mode(self) -> Mode {
         match self {
             Self::Bpsk => Mode::Bpsk,
@@ -49,7 +53,7 @@ impl Map {
         }
     }
 
-    /// Bits each symbol carries.
+    /// Returns the number of bits in each symbol.
     pub fn bits_per_symbol(self) -> usize {
         match self {
             Self::Bpsk => 1,
@@ -64,8 +68,8 @@ impl Map {
         }
     }
 
-    /// The steps `bits` (one symbol's, the first the most significant)
-    /// turn the carrier through.
+    /// Returns the number of steps that one symbol's `bits` turn the
+    /// carrier.  The first bit is the most significant.
     fn step(self, bits: u8) -> u8 {
         match self {
             Self::Bpsk => u8::from(bits & 1 == 0),
@@ -73,7 +77,7 @@ impl Map {
         }
     }
 
-    /// The bits a turn through `steps` carries.
+    /// Returns the bits that a turn of `steps` stands for.
     fn bits(self, steps: u8) -> u8 {
         match self {
             Self::Bpsk => u8::from(steps == 0),
@@ -81,7 +85,8 @@ impl Map {
         }
     }
 
-    /// The constellation's symbol at `steps` from its first point.
+    /// Returns the constellation symbol that is `steps` from the first
+    /// point.
     fn symbol(self, steps: u8) -> u8 {
         match self {
             Self::Bpsk => steps,
@@ -89,7 +94,8 @@ impl Map {
         }
     }
 
-    /// The steps the constellation's `symbol` lies from its first point.
+    /// Returns the number of steps from the constellation's first point to
+    /// `symbol`.
     fn steps_to(self, symbol: u8) -> u8 {
         match self {
             Self::Bpsk => symbol & 1,
@@ -98,9 +104,9 @@ impl Map {
     }
 }
 
-/// Turns data bits into constellation symbols, each the last turned by
-/// its bits' change of phase.  The first symbol turns from the
-/// constellation's first point.
+/// Turns data bits into constellation symbols.  Each symbol is the previous
+/// one turned by the phase change for its bits, and the first is turned
+/// from the constellation's first point.
 #[derive(Debug, Clone)]
 pub struct Encoder {
     map: Map,
@@ -112,8 +118,8 @@ impl Encoder {
         Self { map, steps: 0 }
     }
 
-    /// The constellation symbols of `bits`, `bits_per_symbol` a symbol;
-    /// a final partial symbol is padded with 1 bits, no change.
+    /// Returns the constellation symbols for `bits`, with `bits_per_symbol`
+    /// bits in each.  A partial symbol at the end is padded with 1 bits.
     pub fn encode(&mut self, bits: &[bool]) -> Vec<u8> {
         bits.chunks(self.map.bits_per_symbol())
             .map(|chunk| {
@@ -128,7 +134,7 @@ impl Encoder {
 }
 
 /// Recovers data bits from the changes between successive constellation
-/// symbols as a coherent demodulator decides them.
+/// symbols, as decided by a coherent demodulator.
 #[derive(Debug, Clone)]
 pub struct Decoder {
     map: Map,
@@ -140,8 +146,9 @@ impl Decoder {
         Self { map, previous: None }
     }
 
-    /// The bits the change from the previous symbol to `symbol` carries,
-    /// the first the most significant; none for the first symbol.
+    /// Returns the bits for the change from the previous symbol to
+    /// `symbol`, most significant first.  The first symbol has no
+    /// predecessor and returns no bits.
     pub fn decode(&mut self, symbol: &SoftSymbol) -> impl Iterator<Item = Bit> + use<> {
         let bits = self.previous.replace(*symbol).map(|previous| {
             let bits = self.turn(previous.bits, symbol.bits);
@@ -258,7 +265,7 @@ mod tests {
     #[test]
     fn decoding_the_changes_recovers_the_bits_from_either_starting_rotation() {
         let sent = bits("11100001001011");
-        // +1, then the symbols of `sent` from it.
+        // The starting symbol, +1, followed by the symbols for `sent`.
         let symbols = [0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1];
         for turns in 0..2u8 {
             let mut decoder = Decoder::new(Map::Bpsk);
@@ -271,9 +278,11 @@ mod tests {
     #[test]
     fn decoding_the_dibits_recovers_them_from_any_starting_rotation() {
         let sent = bits("11100001001011");
-        // 45 degrees, then the symbols of `sent` from it.
+        // The starting symbol, at 45 degrees, followed by the symbols for
+        // `sent`.
         let symbols = [0b00, 0b00, 0b10, 0b01, 0b11, 0b00, 0b10, 0b10];
-        // Each Gray symbol's neighbour a quarter turn counterclockwise.
+        // Returns the Gray-coded symbol that is a quarter turn
+        // counterclockwise.
         let quarter = |symbol: u8| [0b10, 0b00, 0b11, 0b01][usize::from(symbol)];
         for turns in 0..4 {
             let mut decoder = Decoder::new(Map::Qpsk);

@@ -1,44 +1,49 @@
 // SPDX-License-Identifier: ISC
 
-//! The carrier's frequency and phase and the symbol timing, measured
-//! over a preamble with no loop.
+//! Measures the carrier's frequency and phase and the symbol timing over a
+//! preamble, without using a loop.
 //!
-//! On HDLC's flags the Costas and timing loops, acquiring together, can
-//! settle into a false lock: the constellation 45 degrees off and one
-//! symbol in four sampled early, each loop's error averaging zero over
-//! the flags' four-symbol pattern.  Some carrier phases lead there on
-//! carrier, and a carrier 25 Hz off at 1600 symbols a second from most
-//! starts.  So the demodulator measures the burst over its preamble and,
-//! where the loops are further from the measurement than tracking puts
-//! them, sets them to it, and they track from there.
+//! When the Costas and timing loops acquire together on HDLC's flags, they
+//! can settle into a false lock.  The constellation is then 45 degrees off
+//! and one symbol in four is sampled early, and each loop's error averages
+//! zero over the flags' four-symbol pattern.  With no carrier offset, some
+//! carrier phases lead to this.  With a carrier 25 Hz off at 1600 symbols a
+//! second, most starting points do.  The demodulator therefore measures the
+//! burst over its preamble.  If the loops are further from the measurement
+//! than they would be if they were tracking, it sets them to the
+//! measurement, and they track from there.
 //!
-//! HDLC's flags, and IL2P's 0x1b octets, repeat every four QPSK symbols,
-//! so over a preamble the received signal repeats every four symbols
-//! but for the carrier's turn: r(n) = s(n)·e^(jωn) with s(n + P) = s(n)
-//! gives r(n)·conj(r(n - P)) = |s(n)|²·e^(jωP).  The phase of that
-//! product summed over a window is ωP, unambiguous while |ω|·P < π:
-//! 200 Hz at 1600 symbols a second.  The sum's magnitude against the sum
-//! of the products' magnitudes is near 1 only over such a repeating
-//! stretch, so it also says when the window holds a preamble.  The
-//! measurement is taken once the window has repeated for its whole
-//! length, once a preamble, or under O-QPSK, while it gives the phase,
-//! each whole length again.
+//! HDLC's flags and IL2P's 0x1b octets repeat every four QPSK symbols.
+//! Over a preamble, the received signal therefore repeats every four
+//! symbols, except that the carrier turns it: if r(n) = s(n)·e^(jωn) and
+//! s(n + P) = s(n), then r(n)·conj(r(n - P)) = |s(n)|²·e^(jωP).  The phase
+//! of that product, summed over a window, is ωP.  It is unambiguous while
+//! |ω|·P < π, which is 200 Hz at 1600 symbols a second.
 //!
-//! The timing is Oerder and Meyr's: |r(n)|² has a line at the symbol
-//! rate whose phase is the decision instants', whatever the carrier.
-//! On a four-symbol pattern that line is the product of the pattern's
-//! two components at half the symbol rate, which are equal, so the
-//! pattern does not bias its phase; a pattern with no such component,
-//! as 0x55 octets' one repeated point, has no timing in it, and the line's
-//! magnitude against the window's energy says so.
+//! The magnitude of the sum, divided by the sum of the products'
+//! magnitudes, is near 1 only when the signal repeats in this way, so it
+//! also shows when the window holds a preamble.  The measurement is made
+//! when the window has repeated for its whole length.  It is made once per
+//! preamble, except that with O-QPSK it is made again after each further
+//! window length for as long as it gives the phase.
 //!
-//! The carrier's phase is the M-th power's, M the constellation's
-//! order: QPSK's points raised to the fourth power are all -1, BPSK's
-//! squared all 1, so the sum of the window's decision samples raised to
-//! the M-th power, turned by the measured frequency to the present
-//! sample, has phase M times the carrier's plus that of the points'
-//! power, which gives the carrier's within the constellation's
-//! ambiguity (90 degrees for QPSK, 180 for BPSK).
+//! The timing comes from Oerder and Meyr's method.  |r(n)|² has a spectral
+//! line at the symbol rate, and the phase of the line gives the decision
+//! instants, whatever the carrier is.  For a four-symbol pattern, that line
+//! is the product of the pattern's two components at half the symbol rate.
+//! These are equal, so the pattern does not bias the phase.  A pattern
+//! without such components carries no timing.  One example is the single
+//! repeated point that 0x55 octets produce.  The line's magnitude relative
+//! to the window's energy shows whether there is timing to measure.
+//!
+//! The carrier's phase comes from the M-th power of the samples, where M is
+//! the order of the constellation.  QPSK's points raised to the fourth
+//! power are all -1, and BPSK's points squared are all 1.  The window's
+//! samples at the decision instants are turned by the measured frequency to
+//! the present sample, raised to the M-th power and summed.  The phase of
+//! the sum is M times the carrier's phase, plus the phase of the points'
+//! own M-th power.  This gives the carrier's phase within the
+//! constellation's ambiguity (90 degrees for QPSK, 180 for BPSK).
 //!
 //! Design: [QPSK/I/Q Modem](/docs/timberwolf/design/qpsk-iq-modem.md)
 
@@ -50,27 +55,28 @@ use crate::iq::Iq;
 use super::Mode;
 use super::delay::Line;
 
-/// The symbols the measurement sums over.
+/// The number of symbols that the measurement sums over.
 const WINDOW_SYMBOLS: f32 = 16.0;
 
-/// How nearly the window must repeat, as the sum's magnitude against
-/// the sum of the products' magnitudes, to be measured as a preamble;
-/// and how far it must fall again before the next preamble is.
+/// The ratio of the sum's magnitude to the sum of the products' magnitudes
+/// above which the window counts as repeating, and is measured as a
+/// preamble.  The ratio must fall below `ENDED_BELOW` before another
+/// preamble is measured.
 const REPEATING_ABOVE: f32 = 0.9;
 const ENDED_BELOW: f32 = 0.5;
 
-/// The least symbol-rate line in |r(n)|², against the window's energy,
-/// that times the symbols: HDLC's flags give 0.034 at 1600 symbols a
-/// second, 0x55 octets none.
+/// The smallest symbol-rate line in |r(n)|², relative to the window's
+/// energy, from which the timing is measured.  HDLC's flags give 0.034 at
+/// 1600 symbols a second, and 0x55 octets give none.
 const TIMED_ABOVE: f32 = 0.01;
 
 const STAGGERED_TIMED_ABOVE: f32 = 0.04;
 
 const SPARSELY_SAMPLED_STAGGERED_TIMED_ABOVE: f32 = 0.06;
 
-/// The least agreement of the decision samples' fourth powers, as their
-/// sum's magnitude against the sum of their magnitudes, that gives the
-/// carrier's phase.
+/// The smallest agreement between the M-th powers of the decision samples
+/// from which the carrier's phase is measured.  The agreement is the
+/// magnitude of their sum divided by the sum of their magnitudes.
 const AGREEING_ABOVE: f32 = 0.5;
 
 pub(super) const TIMED_SAMPLES_PER_SYMBOL: f32 = 4.0;
@@ -252,33 +258,34 @@ fn opening(sum: f32, power: f32, rails: usize) -> f32 {
     if power > 0.0 { sum * sum / (2.0 * rails as f32 * power) } else { 0.0 }
 }
 
-/// A burst as measured over its preamble.
+/// The carrier and timing of a burst, as measured over its preamble.
 #[derive(Clone, Copy)]
 pub(super) struct Acquisition {
-    /// The carrier's frequency, in radians a sample.
+    /// The carrier's frequency, in radians per sample.
     pub(super) frequency: f32,
-    /// The carrier's phase at the present sample, in radians, within
-    /// QPSK's 90-degree ambiguity, when the preamble's decision samples
-    /// agree on it.
+    /// The carrier's phase at the present sample, in radians, within the
+    /// constellation's ambiguity.  `None` if the preamble does not give a
+    /// phase.
     pub(super) phase: Option<f32>,
-    /// The samples from the present one to the next decision instant,
-    /// when the preamble has timing in it.
+    /// The number of samples from the present one to the next decision
+    /// instant.  `None` if the preamble does not give the timing.
     pub(super) instant: Option<f32>,
 }
 
 pub(super) struct Preamble {
     samples_per_symbol: f32,
     mode: Mode,
-    /// The window's samples and the period before it.
+    /// The samples in the window, and one period of samples before it.
     samples: Line<Iq>,
-    /// The window's products r(n)·conj(r(n - P)).
+    /// The products r(n)·conj(r(n - P)) in the window.
     products: Line<Iq>,
-    /// The sums of the window's products and of their magnitudes.
+    /// The sum of the products in the window, and the sum of their
+    /// magnitudes.
     sum: Iq,
     magnitude: f32,
-    /// Samples in a row the window has repeated.
+    /// The number of consecutive samples for which the window has repeated.
     repeated_for: usize,
-    /// Whether the next repeating stretch is measured.
+    /// Whether the next repeating stretch is to be measured.
     armed: Arming,
     search: Option<Arc<Search>>,
 }
@@ -335,8 +342,8 @@ impl Preamble {
         }
     }
 
-    /// Take in one filtered sample; the burst's measurement when it
-    /// completes a preamble.
+    /// Takes one filtered sample.  Returns the measurement of the burst if
+    /// the sample completes a preamble.
     pub(super) fn push(&mut self, sample: Iq) -> Option<Acquisition> {
         self.samples.push(sample);
         let product = sample * self.samples.ago(self.period()).conj();
@@ -445,7 +452,8 @@ impl Preamble {
         folded
     }
 
-    /// The samples from the present one to the next decision instant.
+    /// Returns the number of samples from the present one to the next
+    /// decision instant.
     fn instant(&self) -> Option<f32> {
         let sps = self.samples_per_symbol;
         let (line, energy) = (0..self.products.len())
@@ -456,10 +464,11 @@ impl Preamble {
         (line.norm() > TIMED_ABOVE * energy).then(|| (-line.arg() / TAU * sps).rem_euclid(sps))
     }
 
-    /// The carrier's phase at the present sample, from the window's
-    /// decision instants, `instant` samples from the present one less
-    /// whole symbols, turned by `frequency` to the present, when their
-    /// M-th powers agree.
+    /// Returns the carrier's phase at the present sample, if the M-th
+    /// powers of the decision samples agree on one.  The next decision
+    /// instant is `instant` samples after the present one, and the window's
+    /// earlier ones are whole symbols before it.  `frequency` is used to
+    /// turn each decision sample to the present.
     fn phase(&self, frequency: f32, instant: f32) -> Option<f32> {
         let sps = self.samples_per_symbol;
         let order = self.mode.constellation().order() as i32;
@@ -495,12 +504,13 @@ mod tests {
     use crate::psk::tx::Tx;
 
     const SAMPLE_RATE: f32 = 48000.0;
-    /// Each RRC filter's delay, in samples.
+    /// The delay of each RRC filter, in samples.
     const FILTER_DELAY: usize = 32;
 
-    /// The sample at which a preamble of `framing`, sent at `symbol_rate`
-    /// `offset_hz` off carrier from carrier phase `phase` after `delay`
-    /// samples of silence, is measured, and the measurement.
+    /// Sends a preamble of `framing` and returns the measurement and the
+    /// sample at which it was made.  The preamble is sent at `symbol_rate`
+    /// after `delay` samples of silence, on a carrier that is off by
+    /// `offset_hz` and starts at phase `phase`.
     fn measure(
         framing: Framing,
         mode: Mode,

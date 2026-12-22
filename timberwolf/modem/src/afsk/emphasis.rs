@@ -1,9 +1,8 @@
 //! Pre-emphasis filter for de-emphasized audio.
 //!
-//! AFSK 1200 audio from radio receivers often has 6 dB/octave
-//! de-emphasis applied (highpass rolloff from ~300 Hz). This
-//! attenuates the space tone (2200 Hz) relative to the mark tone
-//! (1200 Hz), degrading discrimination.
+//! AFSK 1200 audio from radio receivers often has 6 dB/octave de-emphasis
+//! applied (a rolloff above ~300 Hz). This attenuates the space tone (2200
+//! Hz) relative to the mark tone (1200 Hz), degrading discrimination.
 //!
 //! A first-order pre-emphasis filter compensates by boosting highs:
 //!   H(z) = 1 - alpha * z^{-1}

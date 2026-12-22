@@ -10,8 +10,8 @@ use crate::filter::Envelope;
 ///
 /// `y[n] = x[n] - x[n-1] + alpha * y[n-1]`
 ///
-/// Alpha close to 1.0 gives a very low cutoff (slow DC removal).
-/// 0.998 at 48kHz → ~3 Hz cutoff.
+/// An alpha close to 1.0 gives a very low cutoff (slow DC removal). With
+/// 0.998 at 48 kHz, the cutoff is about 15 Hz.
 pub(crate) struct DcBlocker {
     alpha: f32,
     prev_input: f32,
@@ -33,11 +33,11 @@ impl DcBlocker {
 
 /// Simple AGC (automatic gain control).
 ///
-/// Tracks the signal envelope with a slow attack/fast release IIR and
-/// normalizes the signal to a target level. Prevents the slicer from
-/// being fooled by varying signal amplitudes.
+/// Tracks the signal envelope with an IIR filter that has separate attack
+/// and release times, and scales the signal to a target level. This keeps
+/// the slicer from being fooled by varying signal amplitudes.
 pub(crate) struct Agc {
-    /// Target RMS level.
+    /// Target level for the envelope.
     target: f32,
     /// Envelope tracker (slow IIR of absolute value).
     envelope: Envelope<f32>,

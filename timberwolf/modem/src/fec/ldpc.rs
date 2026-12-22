@@ -5,9 +5,9 @@
 //! are a good match for packet data; the TM codes (longer blocks,
 //! higher rates) suit streaming telemetry.
 //!
-//! The bit-flip decoder in labrador-ldpc runs on CPU.  For GPU
-//! acceleration, we can extract the parity check matrix and run
-//! min-sum belief propagation on a compute shader.
+//! The bit-flipping decoder in labrador-ldpc runs on the CPU.  `ldpc_bp`
+//! has a min-sum belief propagation decoder, and the twgpu crate has one
+//! that runs on the GPU.
 
 pub use labrador_ldpc::LDPCCode;
 

@@ -4,16 +4,15 @@
 //! Unlike AFSK 1200, there are no mark/space tones -- the signal is
 //! baseband NRZ data shaped by a root raised cosine filter.
 //!
-//! The demodulator outputs raw symbols only.  NRZI decoding and
-//! descrambling are L2 concerns applied by the caller (the G3RUH HDLC
-//! path needs NRZI + descramble, but other protocols on the same
-//! modulation may not).
+//! The demodulator outputs raw symbols only.  The caller does the NRZI
+//! decoding and descrambling, because they belong to the L2 protocol: G3RUH
+//! HDLC needs both, but other protocols on the same modulation may not.
 //!
 //! Demodulator pipeline:
 //!   audio samples -> DC block -> RRC matched filter -> timing recovery -> raw symbols.
 //!
 //! Modulator (TX) pipeline:
-//!   data bits -> scramble -> NRZ baseband -> RRC pulse shaping -> audio samples.
+//!   data bits -> NRZI -> scramble -> NRZ baseband -> RRC pulse shaping -> audio samples.
 
 pub mod descrambler;
 mod polyphase;
@@ -24,13 +23,14 @@ use crate::dc_block::DcBlocker;
 use crate::filter::{Fir, rrc};
 use polyphase::PolyphaseInterpolator;
 
-/// RX-side matched RRC filter taps at native sample rate.
-/// At 48kHz/9600baud = 5 samples/symbol, we need a short filter.
-/// Span of 4 symbols * 5 samples = 20 taps (must be odd).
+/// Number of taps in the receiver's matched RRC filter, at the native
+/// sample rate.  48 kHz / 9600 baud is 5 samples per symbol, so a span of 4
+/// symbols is 20 samples.  The number of taps must be odd, which makes it
+/// 21.
 const RX_RRC_TAPS: usize = 21;
 
-/// Internal upsampling factor. 48kHz / 9600 = 5 samples/bit.
-/// 3x gives 15 samples/bit for reliable DPLL tracking.
+/// Internal upsampling factor.  48 kHz / 9600 baud is 5 samples per bit,
+/// and upsampling by 3 gives 15, for reliable DPLL tracking.
 const UPSAMPLE: usize = 3;
 
 /// Polyphase interpolation filter length (total taps, must be multiple of UPSAMPLE).
@@ -48,7 +48,8 @@ pub(crate) const DEFAULT_NUM_TAPS: usize = 63;
 /// Default DPLL phase correction factor.
 const DEFAULT_DPLL_CORRECTION: f32 = 0.08;
 
-/// Zero-crossing DPLL at 3x the sample rate, after a single-pole lowpass.
+/// A zero-crossing DPLL that runs at 3x the sample rate, after a
+/// single-pole lowpass filter.
 struct ZeroCrossing {
     interp: PolyphaseInterpolator,
     lpf_state: f32,
@@ -57,7 +58,7 @@ struct ZeroCrossing {
 }
 
 impl ZeroCrossing {
-    /// Feed one sample, pushing each symbol the clock fires on.
+    /// Feed one sample, and push each symbol that the clock produces.
     fn push(&mut self, sample: f32, symbols: &mut Vec<(bool, f32)>) {
         let mut interp_out = [0.0f32; UPSAMPLE];
         self.interp.interpolate(sample, &mut interp_out);
@@ -373,19 +374,20 @@ mod properties {
     use super::*;
     use crate::strategy::{self, Clock, clocked_bits, locked};
 
-    /// The largest rate error the zero-crossing loop holds, as a fraction
-    /// of the baud rate.
+    /// The largest rate error that the zero-crossing loop tolerates, as a
+    /// fraction of the baud rate.
     const RATE_ERROR: f64 = 0.002;
-    /// The roll-off of the G3RUH pulse, its transmit and receive RRC
-    /// filters together.
+    /// The roll-off of the G3RUH pulse after both the transmit and the
+    /// receive RRC filters.
     const ROLLOFF: f64 = 0.5;
     /// The 1010 preamble ahead of the data, in symbols.
     const PREAMBLE: usize = 64;
-    /// Bits the loop takes to lock.
+    /// The number of bits within which the loop must lock.
     const LOCK: usize = PREAMBLE;
 
-    /// The demodulator, handed `bits` starting `phase` of a bit before its
-    /// sampling instant and `rate_error` fast.
+    /// Returns the bits demodulated from the signal for `bits`.  The signal
+    /// starts `phase` of a bit before its sampling instant, and its clock
+    /// is off by `rate_error`.
     fn recover(bits: &[bool], phase: f64, rate_error: f64) -> Vec<bool> {
         let clock =
             Clock { samples_per_symbol: 48000.0 / f64::from(BAUD_RATE_9600), phase, rate_error };

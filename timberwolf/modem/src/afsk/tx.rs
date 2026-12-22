@@ -102,9 +102,6 @@ mod tests {
 
     #[test]
     fn round_trip_encode_decode() {
-        // A meaningful test bit pattern.
-        // Use preamble of alternating bits (flag-like) to let the demodulator lock,
-        // then a payload, then more flags.
         let mut bits = Vec::new();
 
         // Preamble: 50 alternating bits for clock lock.

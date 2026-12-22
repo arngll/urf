@@ -2,9 +2,8 @@
 //!
 //! Design: [QPSK/I/Q Modem](/docs/timberwolf/design/qpsk-iq-modem.md)
 //!
-//!
-//! Output is a batch of `SoftSymbol`s suitable for direct consumption
-//! by a soft-input FEC decoder (e.g. GPU Viterbi).
+//! The output is a batch of `SoftSymbol`s that a soft-input FEC decoder
+//! (e.g. GPU Viterbi) can use directly.
 
 mod delay;
 mod preamble;
@@ -100,21 +99,21 @@ fn raised_cosine_half_a_symbol_off(rolloff: f32) -> f32 {
 
 const PULL_IN_SYMBOLS: f32 = 8.0;
 
-/// How far, in radians, the carrier's phase measured over a preamble must
-/// be from the Costas loop's before the loop is set to it: half the 45
-/// degrees of the false lock on HDLC's flags.
+/// How far, in radians, the Costas loop's phase must be from the phase
+/// measured over a preamble before the loop is set to the measurement.  The
+/// false lock on HDLC's flags is 45 degrees off, and this is half of that.
 const TURN_ABOVE: f32 = std::f32::consts::PI / 8.0;
 
-/// How far, in symbols, the decision instant measured over a preamble must
-/// be from the timing loop's before the loop is set to it.
+/// How far, in symbols, the timing loop's decision instant must be from the
+/// one measured over a preamble before the loop is set to the measurement.
 const SHIFT_ABOVE: f32 = 0.125;
 
 const SADDLE_ABOVE: f32 = 0.75;
 
-/// Gardner's loop bandwidth.  At the demodulator's 0.03 the loop swings
-/// the symbol period by some 0.7 samples a symbol at 30 samples a
-/// symbol and slips a symbol when a frame starts after 0x55 octets,
-/// which are one repeated QPSK point and carry no timing.
+/// The loop bandwidth for Gardner's detector.  With a bandwidth of 0.03, at
+/// 30 samples a symbol, the loop changes the symbol period by about 0.7
+/// samples per symbol.  It then slips a symbol when a frame starts after
+/// 0x55 octets, which are one repeated QPSK point and carry no timing.
 const GARDNER_BANDWIDTH: f32 = 0.01;
 
 const DECISION_DIRECTED_BANDWIDTH: f32 = 0.01;
@@ -123,18 +122,19 @@ const BPSK_CARRIER_BANDWIDTH: f32 = 0.04;
 
 const QPSK_CARRIER_BANDWIDTH: f32 = 0.02;
 
-/// The fewest samples a symbol at which Gardner's detector times BPSK,
-/// QPSK and O-QPSK: at 16000 symbols a second's 3 its midpoint is
-/// interpolated between samples a third of a symbol apart.  On KK4HEJ's
-/// tracks it decodes more than the decision-directed loop at NinoTNC's
-/// BPSK, 6 samples a symbol, and QPSK, 4.
+/// The fewest samples per symbol at which Gardner's detector is used for
+/// BPSK, QPSK and O-QPSK.  At 16000 symbols a second there are only 3
+/// samples per symbol, so the detector's midpoint would be interpolated
+/// between samples a third of a symbol apart.  On KK4HEJ's tracks,
+/// Gardner's detector decodes more than the decision-directed loop for
+/// NinoTNC's BPSK, at 6 samples per symbol, and for its QPSK, at 4.
 const GARDNER_SAMPLES_PER_SYMBOL: f32 = 4.0;
 
 pub(super) fn loop_gains(bandwidth: f32, detector_gain: f32) -> (f32, f32) {
-    // PI loop filter gains derived from loop bandwidth.
-    // Using the standard formulas for a second-order PLL:
-    //   damping = 1/√2 (critically damped)
-    //   BnT = loop_bw
+    // PI loop filter gains, from the standard formulas for a second-order
+    // PLL:
+    //   damping = 1/√2
+    //   BnT = bandwidth
     let damping = std::f32::consts::FRAC_1_SQRT_2;
     let denom = 1.0 + 2.0 * damping * bandwidth + bandwidth * bandwidth;
     let kp = 4.0 * damping * bandwidth / denom / detector_gain;
@@ -145,15 +145,16 @@ pub(super) fn loop_gains(bandwidth: f32, detector_gain: f32) -> (f32, f32) {
 /// A symbol timing detector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Detector {
-    /// Gardner's, from a midpoint sample between symbols.
+    /// Gardner's detector, which uses a sample midway between symbols.
     Gardner,
-    /// Mueller and Muller's, from the decisions.
+    /// Mueller and Muller's detector, which uses the symbol decisions.
     DecisionDirected,
 }
 
 impl Detector {
-    /// The detector that times `samples_per_symbol`: Gardner's sampled
-    /// finely enough to place its midpoint, decisions otherwise.
+    /// Returns the detector to use at `samples_per_symbol`.  Gardner's is
+    /// used if there are enough samples to place its midpoint, and the
+    /// decision-directed one otherwise.
     fn timing(samples_per_symbol: f32) -> Self {
         if samples_per_symbol >= GARDNER_SAMPLES_PER_SYMBOL {
             Self::Gardner
@@ -175,7 +176,8 @@ pub struct OqpskDemodBuilder {
     /// Costas loop bandwidth (normalized).
     costas_bw: Option<f32>,
     ted_bw: Option<f32>,
-    /// The timing detector, else the one the mode and rate choose.
+    /// The timing detector, or `None` to choose one from the number of
+    /// samples per symbol.
     detector: Option<Detector>,
     code: coding::Code,
     preamble_period: Option<f32>,
@@ -233,7 +235,8 @@ impl OqpskDemodBuilder {
         self
     }
 
-    /// Set the symbol timing detector in place of the mode's and rate's.
+    /// Set the symbol timing detector, instead of choosing it from the
+    /// number of samples per symbol.
     #[must_use]
     pub fn detector(mut self, detector: Detector) -> Self {
         self.detector = Some(detector);
@@ -252,7 +255,7 @@ impl OqpskDemodBuilder {
         self
     }
 
-    /// Build the demodulator.
+    /// Returns the period of the preamble's pattern, in symbols.
     fn period_symbols(&self) -> f32 {
         self.preamble_period.unwrap_or(self.code.qpsk_symbols_per_octet())
     }
@@ -325,7 +328,7 @@ pub struct OqpskDemod {
     rrc_q: Fir,
     /// Costas loop for carrier/phase recovery.
     costas: CostasLoop,
-    /// The burst's carrier and timing, measured over each preamble.
+    /// Measures the burst's carrier and timing over each preamble.
     preamble: preamble::Preamble,
     ted: Recovery,
     mode: Mode,
@@ -347,9 +350,9 @@ impl OqpskDemod {
         OqpskDemodBuilder::new(symbol_rate, sample_rate).mode(Mode::Oqpsk).build()
     }
 
-    /// Set the carrier and timing loops to the burst as measured over a
-    /// preamble, when `filtered` completes one and the loops are further
-    /// from it than their own tracking puts them.
+    /// Takes one filtered sample.  If it completes a preamble, and the
+    /// loops are further from the measured carrier and timing than they
+    /// would be if they were tracking, sets the loops to the measurement.
     fn acquire(&mut self, filtered: Iq) {
         let Some(burst) = self.preamble.push(filtered) else {
             return;
@@ -377,15 +380,16 @@ impl OqpskDemod {
         }
     }
 
-    /// Whether the Costas loop's frequency is further from `frequency`
-    /// than the loop pulls in within a preamble.
+    /// Returns whether the Costas loop's frequency is too far from
+    /// `frequency` for the loop to pull in within a preamble.
     fn is_detuned(&self, frequency: f32) -> bool {
         self.retunes
             && (frequency - self.costas.freq_estimate()).abs() * self.samples_per_symbol
                 > self.costas.pull_in_within(PULL_IN_SYMBOLS)
     }
 
-    /// Whether either loop is further from `burst` than tracking puts it.
+    /// Returns whether either loop is further from `burst` than it would be
+    /// if it were tracking.
     fn is_off(&self, burst: &preamble::Acquisition) -> bool {
         let burst = self.measured(burst);
         self.is_detuned(burst.frequency) || self.is_untracked(&burst)
@@ -422,7 +426,7 @@ impl OqpskDemod {
         }
     }
 
-    /// Set the loops to `burst`.
+    /// Sets the loops to the carrier and timing in `burst`.
     fn take(&mut self, burst: &preamble::Acquisition) {
         let burst = self.measured(burst);
         if self.retunes {
@@ -831,8 +835,9 @@ mod acquisition {
     use crate::strategy::locked;
     use twl2::il2p::TrailingCrc;
 
-    /// The symbols of HDLC's 32-flag preamble at two bits a symbol: the
-    /// demodulator must be decoding right by the time it ends.
+    /// The number of symbols in HDLC's 32-flag preamble, at two bits per
+    /// symbol.  The demodulator must be decoding correctly by the end of
+    /// it.
     const LOCK: usize = 128;
 
     /// Uncoded QPSK at 1600 symbols a second.
@@ -857,7 +862,8 @@ mod acquisition {
         bits
     }
 
-    /// The symbols of `bits`, two a symbol, the first the I bit.
+    /// Returns the symbols for `bits`, with two bits per symbol.  The first
+    /// bit of each is the I bit.
     fn symbols(bits: &[bool]) -> Vec<u8> {
         bits.as_chunks::<2>()
             .0
@@ -866,9 +872,10 @@ mod acquisition {
             .collect()
     }
 
-    /// The decisions of the demodulator timed by `detector` on `bits` sent
-    /// `modulation` at 1600 symbols a second, `offset_hz` off carrier from a
-    /// carrier phase of `phase` degrees, after `delay` samples of silence.
+    /// Returns the symbols decided by a demodulator that uses `detector`.
+    /// `bits` are sent with `modulation`, after `delay` samples of silence,
+    /// on a carrier that is off by `offset_hz` and starts at a phase of
+    /// `phase` degrees.
     fn recover(
         detector: Detector,
         modulation: Modulation,
@@ -900,8 +907,8 @@ mod acquisition {
             .collect()
     }
 
-    /// `symbols` turned by `turns` quarter turns: the carrier loop locks
-    /// to any of the four.
+    /// Returns `symbols` turned by `turns` quarter turns.  The carrier loop
+    /// may lock at any of the four rotations.
     fn turned(symbols: &[u8], turns: u8) -> Vec<u8> {
         symbols
             .iter()
@@ -913,10 +920,12 @@ mod acquisition {
             .collect()
     }
 
-    /// The carrier phases, every 15 degrees across the loop's 90-degree
-    /// ambiguity, and for each the start delays of 0-29 samples, from
-    /// which the demodulator timed by `detector` is not decoding a burst
-    /// `offset_hz` off carrier right under any rotation by symbol `LOCK`.
+    /// Returns the starting conditions from which the demodulator fails to
+    /// lock.  It tries carrier phases every 15 degrees across the loop's
+    /// 90-degree ambiguity, and start delays of 0-29 samples, with a
+    /// carrier that is off by `offset_hz`.  A failure is a burst that is
+    /// not decoded correctly from symbol `LOCK` on under any rotation.
+    /// Each phase is returned with the delays that failed.
     fn unlocked(detector: Detector, offset_hz: f32) -> Vec<(u8, Vec<usize>)> {
         let bits = bits();
         let sent = symbols(&bits);

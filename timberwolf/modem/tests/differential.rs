@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! NinoTNC's differential PSK modes, IL2P with the trailing CRC, from
-//! transmitter to receiver at KK4HEJ's 7200 samples a second.
+//! Tests NinoTNC's differential PSK modes, using IL2P with the trailing
+//! CRC, from the transmitter to the receiver at 7200 samples a second,
+//! which is KK4HEJ's sample rate.
 
 use twl2::il2p::TrailingCrc;
 use twmodem::channel::receive::{Differential, Event};
@@ -18,7 +19,7 @@ const FRAMING: Framing = Framing::Il2p(TrailingCrc::Present);
 const BPSK: Modulation =
     Modulation::Differential { map: Map::Bpsk, symbol_rate: 1200.0, rrc_alpha: 0.9 };
 
-/// Four 48-byte UI frames, each told apart by its first payload byte.
+/// Returns four 48-byte UI frames that differ in their first payload byte.
 fn frames() -> Vec<Vec<u8>> {
     (0..4u8)
         .map(|index| {
@@ -31,9 +32,10 @@ fn frames() -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// The frames received from each frame sent as a keying of its own with
-/// a 50 ms preamble, the keyings back to back, after `lead` samples of
-/// silence, the carrier `offset_hz` off and turned `phase` degrees.
+/// Returns the frames that are received when each frame is sent as a burst
+/// of its own with a 50 ms preamble.  The bursts are back to back, after
+/// `lead` samples of silence, on a carrier that is off by `offset_hz` and
+/// turned by `phase` degrees.
 fn decoded(modulation: Modulation, offset_hz: f32, phase: f32, lead: usize) -> Vec<Vec<u8>> {
     let sent = keyings(modulation, std::time::Duration::from_millis(50), 0);
     let turn = std::f32::consts::TAU * offset_hz / SAMPLE_RATE;
@@ -93,9 +95,10 @@ fn lost_to_short_preambles_apart(
         .collect()
 }
 
-/// The (offset, phase, lead) of every carrier offset of `offsets`, phase
-/// every 45 degrees and start sample through a symbol of
-/// `samples_per_symbol`, from which `modulation` loses a frame.
+/// Returns the starting conditions, as (offset, phase, lead), from which
+/// `modulation` loses a frame.  It tries each carrier offset in `offsets`,
+/// with phases every 45 degrees and every start sample within a symbol of
+/// `samples_per_symbol`.
 fn losses(
     modulation: Modulation,
     offsets: &[f32],

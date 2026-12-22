@@ -1,13 +1,13 @@
 //! NRZI (Non-Return-to-Zero Inverted) encoder and decoder.
 //!
-//! AX.25 AFSK 1200 uses NRZI encoding where:
-//! - Mark (no frequency transition) = same as previous symbol = data bit 1
-//! - Space (frequency transition) = different from previous symbol = data bit 0
+//! NRZI sends a data bit of 1 by repeating the previous symbol, and a 0 by
+//! changing to the other symbol.  AX.25 uses it on AFSK 1200, where the two
+//! symbols are the mark and space tones.
 
 /// Decodes NRZI symbols into data bits.
 ///
-/// A mark symbol (true / no transition) produces data bit 1.
-/// A space symbol (false / transition) produces data bit 0.
+/// A symbol that is the same as the previous one produces data bit 1.  A
+/// symbol that differs from it produces data bit 0.
 pub struct NrziDecoder {
     last_symbol: bool,
 }
@@ -19,8 +19,8 @@ impl NrziDecoder {
 
     /// Convert an NRZI symbol to a data bit.
     ///
-    /// `symbol == last_symbol` means no transition → mark → 1.
-    /// `symbol != last_symbol` means transition → space → 0.
+    /// Returns true (1) if `symbol` is the same as the previous symbol, and
+    /// false (0) if it differs.
     pub fn decode(&mut self, symbol: bool) -> bool {
         let bit = symbol == self.last_symbol;
         self.last_symbol = symbol;
@@ -104,9 +104,8 @@ mod tests {
 
     #[test]
     fn decode_known_symbols() {
-        // Symbols: [true, true, false, false, true]
-        // Transitions (same as prev?): T=1, T=1, F=0, T=1, F=0
-        // But decoder starts with last_symbol = true.
+        // Each symbol is compared with the previous one.  The decoder
+        // starts with last_symbol = true.
         // sym=true:  true==true  → 1
         // sym=true:  true==true  → 1
         // sym=false: false==true → false → 0

@@ -1,12 +1,11 @@
 //! Min-sum belief propagation decoder for LDPC codes.
 //!
-//! Soft-input soft-output decoder that operates on LLR values.
-//! Uses the min-sum approximation (simpler than sum-product, good
-//! performance, GPU-friendly).
+//! The decoder takes and produces soft values (LLRs).  It uses the min-sum
+//! approximation, which is simpler than sum-product, performs well and
+//! suits a GPU.
 //!
-//! The decoder extracts the parity check matrix from labrador-ldpc's
-//! `iter_paritychecks()` and converts it to CSR format for efficient
-//! iteration.
+//! The parity check matrix comes from labrador-ldpc's `iter_paritychecks()`
+//! and is converted to CSR format for efficient iteration.
 
 use labrador_ldpc::LDPCCode;
 
@@ -56,7 +55,8 @@ impl ParityCheckMatrix {
     }
 }
 
-/// Soft values that are not one for each of a code's variable nodes.
+/// The error for input that does not have exactly one soft value for each
+/// of the code's variable nodes.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 #[error("belief propagation needs {variables} soft values, not {soft_values}")]
 pub struct LengthMismatch {
@@ -101,9 +101,10 @@ impl BpDecoder {
 
     /// Decode received LLR values.
     ///
-    /// `channel_llr[i]` is the channel LLR for variable node i.
-    /// Returns hard-decision bits after `max_iter` iterations, or the
-    /// lengths when there is not one LLR for each variable node.
+    /// `channel_llr[i]` is the channel LLR for variable node i.  Returns
+    /// the hard decisions once all parity checks are satisfied, or after
+    /// `max_iter` iterations.  Returns an error if there is not exactly one
+    /// LLR for each variable node.
     pub fn decode(
         &mut self,
         channel_llr: &[f32],
@@ -112,10 +113,8 @@ impl BpDecoder {
         self.start(channel_llr)?;
 
         for _iter in 0..max_iter {
-            // Check node update (min-sum).
             self.check_node_update();
 
-            // Variable node update.
             self.variable_node_update(channel_llr);
 
             // Early termination: check if all parity checks are satisfied.
@@ -128,10 +127,11 @@ impl BpDecoder {
         Ok(self.hard_decisions(channel_llr))
     }
 
-    /// Each variable's belief, its channel LLR plus every check's
-    /// message to it, after exactly `iterations` rounds of message
-    /// passing, not stopping when the parity checks are met: the soft
-    /// output the GPU decoder (twgpu) is held to.
+    /// Returns the belief in each variable after exactly `iterations`
+    /// rounds of message passing, without stopping early when the parity
+    /// checks are satisfied.  A belief is the variable's channel LLR plus
+    /// the messages from all of its checks.  The beliefs from the GPU
+    /// decoder (twgpu) must agree with these.
     pub fn beliefs(
         &mut self,
         channel_llr: &[f32],
@@ -145,8 +145,9 @@ impl BpDecoder {
         Ok(self.current_beliefs(channel_llr))
     }
 
-    /// Clear the check messages and send each variable's channel LLR
-    /// to its checks, if there is one LLR for each variable.
+    /// Clears the check messages and sends each variable's channel LLR to
+    /// its checks.  Fails if there is not exactly one LLR for each
+    /// variable.
     fn start(&mut self, channel_llr: &[f32]) -> Result<(), LengthMismatch> {
         if channel_llr.len() != self.h.num_vars {
             return Err(LengthMismatch {
@@ -168,9 +169,11 @@ impl BpDecoder {
             let start = self.h.row_ptr[check];
             let end = self.h.row_ptr[check + 1];
 
-            // For each edge, compute the product of signs and minimum of
-            // magnitudes of all *other* incoming messages.
-            // Two-pass approach: compute total sign and two smallest magnitudes.
+            // The message on each edge needs the product of the signs and
+            // the minimum of the magnitudes of all the *other* incoming
+            // messages.  The first pass finds the sign of the whole product
+            // and the two smallest magnitudes, and the second pass computes
+            // the messages from them.
             let mut total_sign = 1i8;
             let mut min1 = f32::INFINITY;
             let mut min2 = f32::INFINITY;
@@ -190,7 +193,6 @@ impl BpDecoder {
                 }
             }
 
-            // Compute outgoing c2v messages.
             for idx in start..end {
                 let msg = self.v2c[idx];
                 let sign = if msg < 0.0 { -total_sign } else { total_sign };
@@ -213,7 +215,8 @@ impl BpDecoder {
         }
     }
 
-    /// Each variable's channel LLR plus the checks' messages to it.
+    /// Returns each variable's channel LLR plus the messages from its
+    /// checks.
     fn current_beliefs(&self, channel_llr: &[f32]) -> Vec<f32> {
         let mut var_sum = channel_llr.to_vec();
         for (&var, &c2v) in self.h.col_idx.iter().zip(&self.c2v) {

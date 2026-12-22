@@ -99,8 +99,9 @@ pub(crate) fn largest_difference(
     a.into_iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)
 }
 
-/// A clocked symbol stream: `preamble` alternating symbols starting with
-/// a one, then data with no run longer than `longest_run`.
+/// Generates a symbol stream that a clock can be recovered from.  It has
+/// `preamble` alternating symbols, starting with a one, and then data with
+/// no run longer than `longest_run`.
 pub(crate) fn clocked_bits(
     preamble: usize,
     longest_run: usize,
@@ -119,8 +120,9 @@ pub(crate) fn clocked_bits(
     })
 }
 
-/// When the symbols of a stream start and how long each lasts: a start
-/// offset of `phase` symbols and a rate error of `rate_error`.
+/// The symbol timing of a stream.  `phase` is the offset of the start, in
+/// symbols, and `rate_error` is the relative error in the length of each
+/// symbol.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Clock {
     pub(crate) samples_per_symbol: f64,
@@ -129,9 +131,10 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
-    /// The samples of `levels` shaped by raised-cosine pulses of roll-off
-    /// `rolloff`, each centered on its symbol and cut off eight symbols
-    /// either side: the signal a matched filter hands its timing loop.
+    /// Returns the samples of `levels` shaped by raised-cosine pulses with
+    /// a roll-off of `rolloff`.  Each pulse is centered on its symbol and
+    /// cut off eight symbols to either side.  This is the signal that a
+    /// timing loop receives from a matched filter.
     pub(crate) fn raised_cosine(self, levels: &[f32], rolloff: f64) -> Vec<f32> {
         let period = self.samples_per_symbol * (1.0 + self.rate_error);
         (0..)
@@ -162,10 +165,11 @@ fn raised_cosine_pulse(t: f64, rolloff: f64) -> f64 {
     }
 }
 
-/// Whether `recovered` is `sent` from symbol `lock` on, under one
-/// alignment j: recovered[i] = sent[i + j] for every i from `lock` to
-/// `TAIL` symbols before the end of what was sent, the symbols a
-/// demodulator's delay holds back, j found in the 32 symbols from `lock`.
+/// Checks that `recovered` matches `sent` from symbol `lock` on, under a
+/// single alignment j, so that recovered[i] = sent[i + j].  The alignment
+/// is found from the 32 symbols that start at `lock`.  The match must
+/// continue until `TAIL` symbols before the end of `sent`, because a
+/// demodulator's delay holds the last symbols back.
 pub(crate) fn locked<T: PartialEq>(recovered: &[T], sent: &[T], lock: usize) -> Result<(), String> {
     const WINDOW: usize = 32;
     const TAIL: isize = 8;

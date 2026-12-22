@@ -37,8 +37,9 @@ impl G3ruhDescrambler {
 
     /// Descramble one bit.
     ///
-    /// `descrambled = received XOR shift_reg[16] XOR shift_reg[11]`
-    /// Then shift in the *received* bit (self-synchronizing property).
+    /// The output is `received XOR shift_reg[16] XOR shift_reg[11]`. The
+    /// *received* bit is then shifted in, which is what makes the
+    /// descrambler self-synchronizing.
     pub fn descramble_bit(&mut self, bit: bool) -> bool {
         let tap17 = (self.shift_reg >> TAP_17) & 1;
         let tap12 = (self.shift_reg >> TAP_12) & 1;
@@ -56,7 +57,8 @@ impl G3ruhDescrambler {
 /// G3RUH scrambler (TX side).
 ///
 /// The inverse of the descrambler. The scrambled output bit is fed back
-/// into the shift register, producing a self-synchronizing pair.
+/// into the shift register, so the descrambler can rebuild the register
+/// from the bits it receives.
 pub struct G3ruhScrambler {
     /// 17-bit shift register stored in the low 17 bits.
     shift_reg: u32,
@@ -70,8 +72,8 @@ impl G3ruhScrambler {
 
     /// Scramble one bit.
     ///
-    /// `scrambled = data XOR shift_reg[16] XOR shift_reg[11]`
-    /// Then shift in the *scrambled* bit.
+    /// The output is `data XOR shift_reg[16] XOR shift_reg[11]`. The
+    /// *scrambled* bit is then shifted in.
     pub fn scramble_bit(&mut self, bit: bool) -> bool {
         let tap17 = (self.shift_reg >> TAP_17) & 1;
         let tap12 = (self.shift_reg >> TAP_12) & 1;

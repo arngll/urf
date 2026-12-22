@@ -54,24 +54,26 @@ impl CostasLoop {
         corrected
     }
 
-    /// How far, in radians, the loop's phase is from the nearest of
-    /// `phase` and its turns by the constellation's ambiguity.
+    /// Returns the turn, in radians, from the loop's phase to `phase`, or
+    /// to the nearest phase that the constellation cannot distinguish from
+    /// it.
     pub(super) fn turn_to(&self, phase: f32) -> f32 {
         let ambiguity = self.constellation.ambiguity();
         let turn = phase - self.phase;
         turn - ambiguity * (turn / ambiguity).round()
     }
 
-    /// Take the carrier's phase as measured apart from the loop, `phase`
-    /// radians now within the constellation's ambiguity: of the phases
-    /// the ambiguity allows the loop takes the nearest its own, so a loop
-    /// already locked keeps its rotation.
+    /// Sets the loop to a carrier phase that was measured outside the loop.
+    /// `phase` is the phase now, in radians, and is known only within the
+    /// constellation's ambiguity.  The loop moves to the nearest phase that
+    /// the ambiguity allows, so a loop that is already locked keeps its
+    /// rotation.
     pub(super) fn turn(&mut self, phase: f32) {
         self.phase = wrap_phase(self.phase + self.turn_to(phase));
     }
 
-    /// Take the carrier's frequency as measured apart from the loop,
-    /// `frequency` radians a sample.
+    /// Sets the loop to a carrier frequency that was measured outside the
+    /// loop, in radians per sample.
     pub(super) fn retune(&mut self, frequency: f32) {
         self.freq = frequency;
         self.integrator = frequency;
@@ -214,17 +216,19 @@ mod properties {
     use crate::iq::iq;
     use crate::strategy;
 
-    /// The loop bandwidth the demodulator runs the loop at.
+    /// The loop bandwidth under test, which is what the demodulator uses
+    /// for BPSK.
     const BANDWIDTH: f32 = 0.04;
-    /// The largest carrier offset, in radians a symbol, the loop pulls in.
+    /// The largest carrier offset that the loop pulls in, in radians per
+    /// symbol.
     const PULL_IN: f32 = 0.1;
-    /// Symbols the loop takes to lock.
+    /// The number of symbols within which the loop must lock.
     const LOCK: usize = 16;
-    /// How closely the loop's frequency estimate matches the offset once
-    /// locked, in radians a symbol.
+    /// The largest error in the loop's frequency estimate once it is
+    /// locked, in radians per symbol.
     const FREQUENCY_TOLERANCE: f32 = 1e-5;
-    /// How closely the loop's phase estimate matches the carrier once
-    /// locked, up to its ambiguity, in radians.
+    /// The largest error in the loop's phase estimate once it is locked, in
+    /// radians, disregarding the ambiguity.
     const PHASE_TOLERANCE: f32 = 0.01;
     const GAIN_TOLERANCE: f32 = 1e-4;
 
@@ -232,7 +236,7 @@ mod properties {
         prop_oneof![Just(Constellation::Bpsk), Just(Constellation::Qpsk)]
     }
 
-    /// The symbol a received point decides to after a rotation of `turns`
+    /// Returns the symbol that `symbol` is received as after `turns`
     /// quarter turns (half turns for BPSK).
     fn rotated(constellation: Constellation, symbol: u8, turns: u8) -> u8 {
         let step = match constellation {

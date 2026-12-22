@@ -353,7 +353,7 @@ mod rrc_properties {
         taps.iter().map(|tap| tap / norm).collect()
     }
 
-    /// The filter's own taps as the h of y[n] = Σ h[k]·x[n-k].
+    /// Returns the filter's taps, as h in y[n] = Σ h[k]·x[n-k].
     fn impulse_response(design: Design) -> Vec<f64> {
         design.taps().iter().map(|&c| f64::from(c)).collect()
     }

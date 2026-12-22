@@ -4,8 +4,10 @@ use super::{LDPCCode, decode, encode};
 
 const MARKER: u64 = 0x0347_76c7_2728_95b0;
 
-/// Wire bits `encode_bits` makes of `bits`: a marker and a codeword for
-/// each 256 bits begun, then 8 zero octets.
+/// Returns the number of bits that `encode_bits` produces for `bits` data
+/// bits.  Each block of 256 bits, including a partial one at the end,
+/// becomes a marker and a codeword.  Eight zero octets follow the last
+/// block.
 pub fn coded_len(bits: usize) -> usize {
     if bits == 0 {
         return 0;

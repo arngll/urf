@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: ISC
 
-//! The turbo code as theorems: the iterative decoder returns what the
-//! encoder took from a clean channel, and refuses or decodes any soft
-//! streams without panicking.
+//! Properties of the turbo code.  The iterative decoder recovers the
+//! encoded data from a clean channel, and it either refuses or decodes any
+//! soft streams without panicking.
 
 use proptest::collection::SizeRange;
 use proptest::prelude::*;
 use twmodem::fec::turbo::{bits_to_llr, turbo_decode, turbo_encode};
 
-/// Soft values, the infinities and NaN among them, as proptest's f32
-/// draws them.
+/// Generates soft values.  Proptest's f32 includes the infinities and NaN.
 fn stream(len: impl Into<SizeRange>) -> impl Strategy<Value = Vec<f32>> {
     prop::collection::vec(any::<f32>(), len)
 }
 
-/// Three soft streams, as often of one length as of any lengths.
+/// Generates three soft streams, which have the same length about half of
+/// the time.
 fn streams() -> impl Strategy<Value = (Vec<f32>, Vec<f32>, Vec<f32>)> {
     prop_oneof![
         (0..=128usize).prop_flat_map(|len| (stream(len), stream(len), stream(len))),

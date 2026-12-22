@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-//! The receiver for IL2P v0.6's differential PSK: the coherent
-//! demodulator decides each symbol, and the change from one decision to
-//! the next carries the bits, so whichever rotation the carrier loop
-//! locks at, one path decodes.
+//! The receiver for IL2P v0.6's differential PSK.
+//!
+//! A coherent demodulator decides each symbol, and the bits are in the
+//! change from one decision to the next.  The carrier loop may therefore
+//! lock at any rotation of the constellation, and the receiver does not
+//! need a separate path for each one.
 
 use super::{Event, Frames};
 use crate::framing::Framing;

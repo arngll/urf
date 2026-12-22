@@ -58,8 +58,8 @@ impl std::str::FromStr for Framing {
 }
 
 impl Framing {
-    /// Whether IL2P packets end with the trailing CRC, or `None` for
-    /// framings other than IL2P.
+    /// Returns whether IL2P packets end with the trailing CRC, or `None`
+    /// for framings other than IL2P.
     pub fn il2p_trailing_crc(self) -> Option<TrailingCrc> {
         match self {
             Framing::Il2p(crc) => Some(crc),
@@ -92,8 +92,9 @@ pub fn encode(payload: &[u8], framing: Framing) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The octet a framing keys up and holds the key with on a modulation,
-/// and how many of it go out when a channel names no tx-delay or tx-tail.
+/// The octet that a framing sends in its preamble and tail on a given
+/// modulation, and how many of them are sent when a channel sets no
+/// tx-delay or tx-tail.
 struct Fill {
     octet: u8,
     lead: usize,
@@ -105,13 +106,14 @@ impl Framing {
         let il2p = |octet| Fill { octet, lead: 32, tail: 4 };
         match (self, modulation) {
             (Framing::Hdlc | Framing::Fx25, _) => Fill { octet: 0x7e, lead: 32, tail: 4 },
-            // IL2P v0.6's PSK preamble: zeros, which its differential maps
-            // send as a carrier reversed every symbol.
+            // IL2P v0.6's preamble for PSK is zeros.  Its differential maps
+            // send a zero as a reversal of the carrier at every symbol.
             (Framing::Il2p(_), Modulation::Differential { .. }) => il2p(0x00),
-            // The K=7 code turns 0x55 into symbols alternating (1,1),
-            // (0,0), a tone under O-QPSK's stagger, which fixes the
-            // carrier's phase only less the timing; 0xdd codes to a
-            // four-symbol pattern that is not (timberwolf-z1r.54.4).
+            // The K=7 code turns 0x55 into symbols that alternate between
+            // (1,1) and (0,0).  With O-QPSK's stagger that is a tone, which
+            // gives only the difference between the carrier's phase and the
+            // timing, and not either one alone.  0xdd is encoded as a
+            // four-symbol pattern that is not a tone.
             (Framing::Il2p(_), Modulation::Psk { coding: Code::ViterbiK7, .. }) => il2p(0xdd),
             (Framing::Il2p(_), Modulation::Psk { mode: Mode::Qpsk | Mode::Oqpsk, .. }) => {
                 il2p(0x1b)
@@ -124,7 +126,8 @@ impl Framing {
         }
     }
 
-    /// Channel bits a data bit takes: 802.15.4 spreads each to 8 chips.
+    /// Returns the number of channel bits per data bit.  802.15.4 spreads
+    /// each data bit to 8 chips.
     fn spreading(self) -> f64 {
         match self {
             Framing::Ieee802154 => 8.0,
@@ -141,8 +144,8 @@ impl Framing {
     }
 }
 
-/// TXDELAY: the idle octets a keying of the framing on `modulation`
-/// begins with.
+/// Returns the preamble (TXDELAY), which is the idle octets sent before the
+/// first frame of a burst.
 pub fn preamble(
     framing: Framing,
     modulation: Modulation,
@@ -153,8 +156,8 @@ pub fn preamble(
     idle(framing, &fill, flags_for(tx_delay, bit_rate, fill.lead))
 }
 
-/// TXTAIL: the idle octets a keying of the framing on `modulation` ends
-/// with.
+/// Returns the tail (TXTAIL), which is the idle octets sent after the last
+/// frame of a burst.
 pub fn tail(
     framing: Framing,
     modulation: Modulation,
@@ -169,7 +172,8 @@ fn idle(framing: Framing, fill: &Fill, octets: usize) -> Vec<bool> {
     std::iter::repeat_n(fill.octet, octets).flat_map(|octet| framing.octet_bits(octet)).collect()
 }
 
-/// One frame's bits as its framing encodes it, and no more.
+/// Returns the bits of one frame as encoded by its framing, without a
+/// preamble or tail.
 pub fn frame(payload: &[u8], framing: Framing) -> Result<Vec<bool>, String> {
     if framing == Framing::Hdlc {
         let mut buf = [0u8; 8192];
@@ -179,8 +183,8 @@ pub fn frame(payload: &[u8], framing: Framing) -> Result<Vec<bool>, String> {
     Ok(encode(payload, framing)?.into_iter().flat_map(|octet| framing.octet_bits(octet)).collect())
 }
 
-/// One keying's bits: the preamble, each frame back to back as it
-/// encodes itself, the tail, and zeros to a whole octet.
+/// Returns the bits of one burst: the preamble, the frames back to back,
+/// the tail, and zeros up to a whole octet.
 pub fn burst(preamble: &[bool], frames: &[Vec<bool>], tail: &[bool]) -> Vec<bool> {
     let mut bits = preamble.to_vec();
     bits.extend(frames.iter().flatten());
@@ -202,7 +206,7 @@ fn flags_for(lead: Option<std::time::Duration>, bit_rate: f64, whole_flags: usiz
 mod tests {
     use super::*;
 
-    /// 802.15.4's O-QPSK: 32000 chips a second.
+    /// O-QPSK as used by 802.15.4, at 32000 chips a second.
     const DSSS: Modulation = Modulation::Psk {
         mode: crate::psk::Mode::Oqpsk,
         symbol_rate: 16000.0,
@@ -228,10 +232,10 @@ mod tests {
 
     #[test]
     fn a_lead_in_milliseconds_is_as_many_flags_as_the_rate_sends() {
-        // 32 flags at 1200 baud is what the constant was worth: 213ms.
+        // 32 flags take 213 ms at 1200 baud.
         assert_eq!(flags_for(Some(Duration::from_millis(213)), 1200.0, 32), 32);
         assert_eq!(flags_for(Some(Duration::from_millis(27)), 1200.0, 4), 4);
-        // The same milliseconds at 9600 are eight times the flags.
+        // 9600 baud sends eight times as many flags in the same time.
         assert_eq!(flags_for(Some(Duration::from_millis(213)), 9600.0, 32), 256);
         assert_eq!(flags_for(Some(Duration::from_millis(100)), 1200.0, 32), 15);
     }
@@ -295,7 +299,8 @@ mod tests {
             symbol_rate: 1200.0,
             rrc_alpha: 0.9,
         };
-        // 50 ms at 1200 bits a second: 60 bits, 8 octets.
+        // 50 ms at 1200 bits a second is 60 bits, which rounds up to 8
+        // octets.
         let lead = Some(Duration::from_millis(50));
         assert_eq!(preamble(il2p, bpsk, lead), [false; 64]);
         assert_eq!(tail(il2p, bpsk, None), [false; 32]);

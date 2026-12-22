@@ -24,39 +24,42 @@ impl Delay {
     }
 }
 
-/// A delay line of whole samples.
+/// A delay line with a delay of a whole number of samples.
 pub(super) struct Line<T> {
     samples: Vec<T>,
-    /// The oldest sample's index, where the next one is written.
+    /// The index of the oldest sample, which is where the next one is
+    /// written.
     next: usize,
 }
 
 impl<T: Copy + Default> Line<T> {
-    /// A line `samples` long, at least one, holding silence.
+    /// Creates a line of `samples` samples (at least one), all zero.
     pub(super) fn new(samples: usize) -> Self {
         Self { samples: vec![T::default(); samples.max(1)], next: 0 }
     }
 
-    /// Take in `sample`; the sample taken in the line's length before it.
+    /// Adds `sample` and returns the one it replaces, which was added one
+    /// line length earlier.
     pub(super) fn push(&mut self, sample: T) -> T {
         let oldest = std::mem::replace(&mut self.samples[self.next], sample);
         self.next = (self.next + 1) % self.samples.len();
         oldest
     }
 
-    /// Whether the line has just taken in a whole length of samples
-    /// since it last had.
+    /// Returns whether the write position has just wrapped to the start of
+    /// the buffer.  This happens once in every `len()` samples.
     pub(super) fn wrapped(&self) -> bool {
         self.next == 0
     }
 
-    /// The samples the line holds, in no order.
+    /// Returns the samples in the line, in no particular order.
     pub(super) fn held(&self) -> &[T] {
         &self.samples
     }
 
-    /// The sample taken in `age` samples before the last one taken in,
-    /// which is `ago(0)`; `age` is less than the line's length.
+    /// Returns the sample that was added `age` samples before the most
+    /// recent one.  `ago(0)` is the most recent.  `age` must be less than
+    /// the line's length.
     pub(super) fn ago(&self, age: usize) -> T {
         let len = self.samples.len();
         self.samples[(self.next + len - 1 - age) % len]

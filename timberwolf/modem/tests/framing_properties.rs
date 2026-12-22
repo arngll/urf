@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! The modem's framings as theorems: a payload every framing carries
-//! comes back from the link layer's decoder for the bits or bytes its
-//! framing sends, and no payload makes a framing panic.
+//! Properties of the modem's framings.  A payload that every framing can
+//! carry is recovered by the link layer's decoder from the bits or bytes
+//! that the framing sends, and no payload makes a framing panic.
 
 use proptest::prelude::*;
 use twl2::fx25::Fx25Decoder;
@@ -11,8 +11,9 @@ use twl2::ieee802154::Ieee802154Decoder;
 use twl2::il2p::{Il2pDecoder, TrailingCrc};
 use twmodem::framing::{Framing, encode, frame};
 
-/// A length every framing carries: two AX.25 addresses and a control
-/// byte at least, and at most what an 802.15.4 PHY frame holds.
+/// The payload lengths that every framing can carry.  The minimum is the
+/// shortest frame that the HDLC decoder returns, without its FCS, and the
+/// maximum is what fits in an 802.15.4 PHY frame.
 const CARRIED: std::ops::RangeInclusive<usize> = 13..=125;
 
 fn framing() -> impl Strategy<Value = Framing> {
@@ -25,7 +26,8 @@ fn framing() -> impl Strategy<Value = Framing> {
     ])
 }
 
-/// The payloads the link layer decodes from what `framing` sends.
+/// Returns the payloads that the link layer decodes from what `framing`
+/// sends.
 fn received(payload: &[u8], framing: Framing) -> Vec<Vec<u8>> {
     let mut buf = [0; 4096];
     match framing {

@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: ISC
 
-//! The K=7 rate-1/2 convolutional code as theorems: the Viterbi decoder
-//! returns what the encoder took from a clean channel at any confidence,
-//! corrects any one flipped channel bit, and takes any soft values,
-//! however wrong, without panicking.
+//! Properties of the K=7 rate-1/2 convolutional code.  The Viterbi decoder
+//! recovers the encoded bits from a clean channel at any confidence,
+//! corrects any single flipped channel bit, and accepts any soft values
+//! without panicking.
 
 use proptest::prelude::*;
 use twmodem::psk::viterbi::{TAIL, ViterbiDecoder, encode};
 
-/// A channel bit's LLR at `confidence`: positive for 0, negative for 1.
+/// Returns the LLR of a channel bit at `confidence`, positive for 0 and
+/// negative for 1.
 fn llr(bit: bool, confidence: f32) -> f32 {
     if bit { -confidence } else { confidence }
 }
 
-/// `bits` encoded and flushed, as LLR pairs at `confidence`.
+/// Encodes `bits` and the tail, and returns the result as LLR pairs at
+/// `confidence`.
 fn channel(bits: &[bool], confidence: f32) -> Vec<(f32, f32)> {
     encode(bits).into_iter().map(|(a, b)| (llr(a, confidence), llr(b, confidence))).collect()
 }

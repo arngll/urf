@@ -202,8 +202,8 @@ fn bcjr_decode(sys_llr: &[f32], par_llr: &[f32], apriori: &[f32], n: usize) -> V
     extrinsic
 }
 
-/// Log-domain addition: log(exp(a) + exp(b)).
-/// Uses the max-log approximation with correction term.
+/// Log-domain addition: log(exp(a) + exp(b)).  This is the larger of the
+/// two plus a correction term.
 fn log_sum_exp(a: f32, b: f32) -> f32 {
     if a == f32::NEG_INFINITY {
         return b;
@@ -388,7 +388,6 @@ mod tests {
                 seen[p] = true;
             }
             let unique = seen.iter().filter(|&&s| s).count();
-            // May not be a perfect permutation with QPP fallback.
             assert!(unique > n / 2, "interleaver should cover most indices, got {}/{}", unique, n);
         }
     }

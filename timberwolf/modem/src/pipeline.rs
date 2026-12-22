@@ -4,8 +4,6 @@
 //! Each unique path through the DAG produces a raw symbol stream.
 //! NRZI decoding and frame-level dedup are the caller's responsibility.
 
-// Re-exports of internal types used by the pipeline.
-// These modules need to be pub(crate) accessible.
 use crate::afsk::bandpass::BiquadBandpass;
 use crate::afsk::correlator::{Correlator, Detector, Powers};
 use crate::afsk::decimate::Decimator;
@@ -719,8 +717,8 @@ mod tests {
         let samples = vec![0.5_f32; 4800];
         let output = pipeline.process(&samples);
 
-        // Both produce bits (DC input + correlator = some output).
-        // The DC-blocked path should differ since DC is removed.
+        // There is one output for each path. The bits are not compared,
+        // although they should differ because only one path removes the DC.
         assert_eq!(output.len(), 2);
     }
 

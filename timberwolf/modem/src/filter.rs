@@ -76,20 +76,17 @@ fn sinc(x: f64) -> f64 {
     if x == 0.0 { 1.0 } else { (PI * x).sin() / (PI * x) }
 }
 
-/// Root raised cosine (RRC) FIR filter.
+/// Compute the coefficients of a root raised cosine (RRC) FIR filter.
 ///
-/// Used as a matched filter in G3RUH 9600 baud demodulation and as a
-/// pulse-shaping filter on the TX side. When an RRC filter is applied
-/// at both transmitter and receiver, the combined response is a raised
-/// cosine — which satisfies the Nyquist ISI criterion (zero inter-symbol
-/// interference at the sampling instants).
+/// The filter is used as a matched filter in G3RUH 9600 baud demodulation
+/// and as a pulse-shaping filter on the TX side. When an RRC filter is
+/// applied at both transmitter and receiver, the combined response is a
+/// raised cosine, which satisfies the Nyquist ISI criterion (zero
+/// inter-symbol interference at the sampling instants).
 ///
-/// Coefficients are computed analytically at construction time from the
-/// roll-off factor (alpha), baud rate, sample rate, and number of taps.
-///
-/// Compute RRC filter coefficients using the analytical formula.
-///
-/// The impulse response of a root raised cosine filter is:
+/// The coefficients come from the roll-off factor (alpha), baud rate,
+/// sample rate and number of taps. The impulse response of a root raised
+/// cosine filter is:
 ///
 /// h(t) = (sin(pi*t/T*(1-alpha)) + 4*alpha*t/T*cos(pi*t/T*(1+alpha)))
 ///        / (pi*t/T * (1 - (4*alpha*t/T)^2))

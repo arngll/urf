@@ -10,7 +10,7 @@ use twmodem::psk::coding::Code;
 
 const SAMPLE_RATE: f32 = 48000.0;
 
-/// Four 48-byte UI frames, each told apart by its first payload byte.
+/// Returns four 48-byte UI frames that differ in their first payload byte.
 fn frames() -> Vec<Vec<u8>> {
     (0..4u8)
         .map(|index| {
@@ -23,9 +23,9 @@ fn frames() -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// The frames the receiver decodes from each frame sent as a burst of
-/// its own, the bursts back to back with nothing in between, after `lead`
-/// samples of silence.
+/// Returns the frames that the receiver decodes when each frame is sent as
+/// a burst of its own.  The bursts are back to back with nothing in
+/// between, after `lead` samples of silence.
 fn decoded(
     mode: Mode,
     symbol_rate: f32,
@@ -76,7 +76,7 @@ fn a_clean_1600_symbol_a_second_channel_decodes_every_frame() {
     }
 }
 
-/// The start leads, one a sample through a symbol, at which an O-QPSK
+/// Returns the leads, one for each sample in a symbol, at which an O-QPSK
 /// Viterbi IL2P channel at `symbol_rate` loses a frame.
 fn oqpsk_viterbi_il2p_short_leads(symbol_rate: f32, samples_per_symbol: usize) -> Vec<usize> {
     let framing = Framing::Il2p(TrailingCrc::Absent);
@@ -87,16 +87,17 @@ fn oqpsk_viterbi_il2p_short_leads(symbol_rate: f32, samples_per_symbol: usize) -
         .collect()
 }
 
-/// The loops can end the preamble a quarter turn off, and an O-QPSK
-/// quarter turn pairs each Q rail with the next symbol's I rail.
+/// At the end of the preamble the loops can be a quarter turn off.  A
+/// quarter turn of O-QPSK pairs the Q rail of each symbol with the I rail
+/// of the next.
 #[test]
 fn an_oqpsk_viterbi_il2p_channel_decodes_every_frame_from_every_start_sample() {
     assert_eq!(oqpsk_viterbi_il2p_short_leads(1600.0, 30), Vec::<usize>::new());
 }
 
-/// Under K=7 coding IL2P's 0x55 preamble was a tone under O-QPSK's
-/// stagger, along which the loops slid through the preamble and settled
-/// as the sync word arrived; the coded preamble must carry timing.
+/// With the K=7 code, a 0x55 preamble is a tone under O-QPSK's stagger.
+/// The loops slide along it through the preamble and settle only as the
+/// sync word arrives, so the coded preamble must carry timing.
 #[test]
 fn an_oqpsk_viterbi_il2p_channel_decodes_every_frame_from_every_start_sample_at_16000() {
     assert_eq!(oqpsk_viterbi_il2p_short_leads(16000.0, 3), Vec::<usize>::new());

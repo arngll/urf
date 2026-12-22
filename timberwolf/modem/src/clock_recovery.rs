@@ -1,7 +1,7 @@
 //! Digital phase-locked loop (DPLL) for bit clock recovery.
 //!
-//! Recovers the 1200 baud bit clock from the discriminator output by
-//! tracking zero-crossings and nudging the phase accumulator.
+//! Recovers the bit clock from the discriminator output by tracking
+//! zero-crossings and nudging the phase accumulator.
 
 /// DPLL bit clock recovery.
 pub(crate) struct ClockRecovery {
@@ -11,7 +11,7 @@ pub(crate) struct ClockRecovery {
     phase_inc: f32,
     /// Previous discriminator sample (for zero-crossing detection).
     last_sample: f32,
-    /// Phase correction factor — fraction of phase error to correct per
+    /// The fraction of the phase error that is corrected at each
     /// zero-crossing.  Higher values track faster but are noisier.
     phase_correction: f32,
     interpolate: bool,
@@ -39,9 +39,9 @@ impl ClockRecovery {
 
     /// Feed one discriminator output sample.
     ///
-    /// Returns `Some(decision)` when the clock fires (one bit period
-    /// elapsed): the discriminator at the clock edge, positive for mark
-    /// and negative for space.
+    /// Returns `Some(decision)` when the clock fires, which is once per bit
+    /// period.  The decision is the discriminator output at the clock edge,
+    /// positive for mark and negative for space.
     pub fn push_sample(&mut self, sample: f32) -> Option<f32> {
         // Detect zero-crossing: sign change between this and last sample.
         let previous = self.last_sample;
@@ -49,10 +49,11 @@ impl ClockRecovery {
         self.last_sample = sample;
 
         if crossed {
-            // The loop samples as the phase wraps, so a transition belongs
-            // at mid-bit, phase 0.5.  Pull the phase toward it by a fraction
-            // of its distance, as Dire Wolf's DPLL does: a transition at the
-            // sampling instant is the furthest off and moves the most.
+            // The loop samples when the phase wraps, so transitions should
+            // fall in the middle of the bit, at phase 0.5.  As in Dire
+            // Wolf's DPLL, move the phase toward 0.5 by a fraction of its
+            // distance from it.  A transition at the sampling instant is
+            // the furthest away and moves the phase the most.
             self.phase += (0.5 - self.crossing(previous, sample)) * self.phase_correction;
         }
 
@@ -233,18 +234,20 @@ mod properties {
     use crate::afsk::BAUD_RATE;
     use crate::strategy::{self, Clock, clocked_bits, locked};
 
-    /// The largest rate error the loop holds, as a fraction of the baud rate.
+    /// The largest rate error that the loop tolerates, as a fraction of the
+    /// baud rate.
     const RATE_ERROR: f64 = 0.01;
     const DECIMATED_RATE_ERROR: f64 = 0.0075;
-    /// The roll-off of the pulses the loop is handed.
+    /// The roll-off of the pulses given to the loop.
     const ROLLOFF: f64 = 1.0;
     /// The 1010 preamble ahead of the data, in symbols.
     const PREAMBLE: usize = 64;
-    /// Bits the loop takes to lock.
+    /// The number of bits within which the loop must lock.
     const LOCK: usize = PREAMBLE;
 
-    /// The loop at `sample_rate` and `correction`, handed `bits` starting
-    /// `phase` of a bit before its sampling instant and `rate_error` fast.
+    /// Returns the bits recovered by a loop with this `sample_rate` and
+    /// `correction`.  The signal for `bits` starts `phase` of a bit before
+    /// its sampling instant, and its clock is off by `rate_error`.
     fn recover(
         sample_rate: f32,
         correction: f32,

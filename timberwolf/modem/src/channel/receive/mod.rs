@@ -18,7 +18,7 @@ pub enum Event {
     Rejected(Framing),
 }
 
-/// A receiver and the samples it takes.
+/// A receiver for one modulation.
 pub enum Receiver {
     Afsk(Afsk),
     G3ruh(Box<G3ruh>),

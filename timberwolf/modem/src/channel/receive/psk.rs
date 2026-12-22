@@ -59,8 +59,8 @@ fn demodulator(
 }
 
 struct Hypotheses {
-    /// Each hypothesis's paths, one for each way of splitting its bits
-    /// into code symbols.
+    /// The paths of all the hypotheses.  Each hypothesis has one path for
+    /// each way of splitting its bits into code symbols.
     paths: Vec<Path>,
     each: usize,
     hold: Hold,

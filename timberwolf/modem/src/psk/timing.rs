@@ -43,20 +43,22 @@ impl Recovery {
         self.detector
     }
 
-    /// How far, in samples, the loop's next decision instant is from the
-    /// nearest of those `samples` after the sample pushed next, less or
-    /// plus whole symbols.
+    /// Returns the distance, in samples, from the loop's next decision
+    /// instant to the nearest measured one.  The measured instants are
+    /// `samples` after the next sample to be pushed, plus or minus whole
+    /// symbols.
     pub(super) fn shift_to(&self, samples: f32) -> f32 {
         let next = self.sps + self.correction - self.counter - 1.0;
         let shift = samples - next;
         shift - self.sps * (shift / self.sps).round()
     }
 
-    /// Take a decision instant as measured apart from the loop, `samples`
-    /// after the sample pushed next, less or plus whole symbols: the loop
-    /// moves its next instant to the nearest such, so a loop already
-    /// locked keeps its count of symbols.  A midpoint the move skips past
-    /// is not taken for this symbol.
+    /// Sets the loop to a decision instant that was measured outside the
+    /// loop.  The instant is `samples` after the next sample to be pushed,
+    /// plus or minus whole symbols.  The loop moves its next instant to the
+    /// nearest of these, so a loop that is already locked keeps its count
+    /// of symbols.  If the move skips past the midpoint, this symbol has no
+    /// midpoint.
     pub(super) fn align(&mut self, samples: f32) {
         self.counter -= self.shift_to(samples);
         if matches!(self.midpoint, Midpoint::Pending)
@@ -117,10 +119,8 @@ fn lerp(a: Iq, b: Iq, t: f32) -> Iq {
 ///   `e = Re((y[n-1] - y[n]) * conj(y_mid))`
 ///
 /// where y_mid is the sample at the midpoint between decision instants.
-/// This works for both QPSK and O-QPSK — the Q offset is handled by
-/// the caller sampling I and Q at different instants.
-///
-/// Gardner timing error: Re((y_prev - y_curr) * conj(y_mid)).
+/// This works for both QPSK and O-QPSK, because the caller delays one rail
+/// to remove O-QPSK's offset before the samples arrive here.
 fn gardner(previous: Iq, current: Iq, midpoint: Iq) -> f32 {
     ((previous - current) * midpoint.conj()).re
 }
@@ -136,8 +136,9 @@ mod tests {
 
     const DETECTORS: [Detector; 2] = [Detector::Gardner, Detector::DecisionDirected];
 
-    /// A loop at 30 samples a symbol fed the samples 0, 1, 2 and so on,
-    /// so that each decision it interpolates is its instant.
+    /// Runs a loop at 30 samples per symbol on the samples 0, 1, 2 and so
+    /// on.  Each decision that it interpolates is then equal to the time of
+    /// its instant.
     fn ramp(recovery: &mut Recovery) -> Vec<f32> {
         (0..70).filter_map(|n| recovery.push(iq(n as f32, 0.0))).map(|symbol| symbol.re).collect()
     }
@@ -187,7 +188,8 @@ mod tests {
         assert_eq!(gardner(iq(-1.0, 0.0), iq(1.0, 0.0), iq(0.5, 0.0)), -1.0);
     }
 
-    /// Generate a QPSK signal at the given samples-per-symbol with RRC-like shaping.
+    /// Generate a QPSK signal with rectangular pulses at the given samples
+    /// per symbol.
     fn generate_qpsk_signal(symbols: &[Iq], sps: f32, num_samples: usize) -> Vec<Iq> {
         let mut output = vec![Iq::default(); num_samples];
 
@@ -319,16 +321,17 @@ mod properties {
     use super::*;
     use crate::strategy::{self, Clock, clocked_bits, locked};
 
-    /// The roll-off of the PSK pulse, the demodulator's default RRC
-    /// filters together.
+    /// The roll-off of the PSK pulse after both the transmit and the
+    /// receive RRC filters, at the demodulator's default.
     const ROLLOFF: f64 = 0.25;
-    /// The loop bandwidth the demodulator runs the loop at.
+    /// The loop bandwidth under test.
     const BANDWIDTH: f32 = 0.03;
-    /// The largest rate error the loop holds, as a fraction of the symbol rate.
+    /// The largest rate error that the loop tolerates, as a fraction of the
+    /// symbol rate.
     const RATE_ERROR: f64 = 0.005;
     /// The 1010 preamble ahead of the data, in symbols.
     const PREAMBLE: usize = 64;
-    /// Symbols the loop takes to lock.
+    /// The number of symbols within which the loop must lock.
     const LOCK: usize = PREAMBLE + 32;
 
     fn level(bit: bool) -> f32 {

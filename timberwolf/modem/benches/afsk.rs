@@ -1,9 +1,9 @@
 //! AFSK 1200 pipeline benchmarks.
 //!
-//! Profiles the per-sample hot path by benchmarking the full demodulator
-//! with different configurations.  Differential comparison isolates the
-//! cost of individual stages (correlator, pre-emphasis, DC block, AGC,
-//! clock recovery).
+//! Measures the full demodulator, whose hot path runs once per sample, in
+//! different configurations.  The difference between two configurations is
+//! the cost of the stage that only one of them has (correlator,
+//! pre-emphasis, DC block, AGC, clock recovery).
 //!
 //! Run with:  cargo bench -p twmodem --bench afsk
 
@@ -111,7 +111,8 @@ fn bench_demod_wide_window(c: &mut Criterion) {
     let single = afsk_single_path(SR);
     let wide = ((single.corr.window_len as f32) * 1.5) as usize;
 
-    // Wider correlator window (12 vs 8 taps) = more SIMD work.
+    // A wider correlator window (12 taps, not 8) gives the SIMD code more
+    // work.
     c.bench_function("afsk/demod_wide_window_1024", |b| {
         let mut d = demod(PathSpec {
             corr: CorrSpec { window_len: wide, ..single.corr.clone() },
@@ -135,7 +136,7 @@ fn bench_pipeline(c: &mut Criterion) {
         });
     });
 
-    // Full 6-path diversity (production configuration).
+    // Every path of the production diversity configuration.
     let six_paths = afsk_diversity_specs(SR);
 
     c.bench_function("afsk/pipeline_6path_1024", |b| {

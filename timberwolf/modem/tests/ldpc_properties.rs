@@ -1,28 +1,28 @@
 // SPDX-License-Identifier: ISC
 
-//! The LDPC codes as theorems: the bit-flipping and belief-propagation
-//! decoders each return what the encoder took from a clean channel, the
-//! marked stream carries any bits through, and no received bytes, bits
-//! or soft values make a decoder panic.
+//! Properties of the LDPC codes.  The bit-flipping and belief-propagation
+//! decoders both recover the encoded data from a clean channel.  The marked
+//! stream carries any bits, and no received bytes, bits or soft values make
+//! a decoder panic.
 
 use proptest::prelude::*;
 use twmodem::fec::ldpc::stream::{Receiver, coded_len, encode_bits};
 use twmodem::fec::ldpc::{LDPCCode, available_codes, decode, encode};
 use twmodem::fec::ldpc_bp::BpDecoder;
 
-/// The bits a stream codeword carries.
+/// The number of data bits in one codeword of the stream.
 const STREAM_BLOCK: usize = 256;
 
 fn code() -> impl Strategy<Value = LDPCCode> {
     prop::sample::select(available_codes().into_iter().map(|info| info.code).collect::<Vec<_>>())
 }
 
-/// The telecommand codes, the short blocks packets use.
+/// Generates one of the telecommand codes, whose short blocks suit packets.
 fn short_code() -> impl Strategy<Value = LDPCCode> {
     prop::sample::select(vec![LDPCCode::TC128, LDPCCode::TC256, LDPCCode::TC512])
 }
 
-/// A code and data bytes to fill one of its codewords.
+/// Generates a code and enough data bytes to fill one of its codewords.
 fn message(code: impl Strategy<Value = LDPCCode>) -> impl Strategy<Value = (LDPCCode, Vec<u8>)> {
     code.prop_flat_map(|code| (Just(code), prop::collection::vec(any::<u8>(), code.k() / 8)))
 }
