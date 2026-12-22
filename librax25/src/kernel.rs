@@ -284,13 +284,13 @@ pub(crate) unsafe fn recvmsg(fd: c_int, message: *mut msghdr, flags: c_int) -> s
     }
 }
 
-pub(crate) fn ppoll(descriptors: &mut [pollfd]) -> c_int {
+pub(crate) fn ppoll(descriptors: &mut [pollfd], left: Option<&mut timespec>) -> c_int {
     unsafe {
         libc::syscall(
             libc::SYS_ppoll,
             descriptors.as_mut_ptr(),
             descriptors.len() as c_ulong,
-            ptr::null::<timespec>(),
+            left.map_or(ptr::null_mut(), ptr::from_mut),
             ptr::null::<sigset_t>(),
             0 as size_t,
         ) as c_int

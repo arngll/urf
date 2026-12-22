@@ -266,7 +266,15 @@ below that depend on it.
 
 Every connection carries one exchange: a request, then a reply.  A
 request is one message and a reply is one message, laid out as
-`rax25-wire` defines; the socket's own framing delimits them.  When
+`rax25-wire` defines; the socket's own framing delimits them.  Behind
+the request of a blocking `connect` librax25 may send one message
+more, the interruption, which says that a signal has ended the
+program's wait.  It asks for no reply of its own, so the connection
+still carries one reply.  After lsockemud has replied it keeps the
+connection open until librax25 closes it, because an interruption can
+be on its way as the reply is sent, and a Unix-domain socket closed
+with a message unread resets the connection, which librax25 would find
+before the reply.  When
 lsockemud is not running, which librax25 learns when the path names
 no socket, nothing accepts on the one it names, or the connection is
 reset or closed before the reply comes, as it is when lsockemud stops
@@ -324,12 +332,12 @@ whose signal arrived meanwhile then runs, and `connect` returns the
 reply.  When a signal comes first, `sigpending` names the signals
 pending and `sigaction` gives each one's handler.  The lowest numbered
 signal that has a handler decides, as the first signal the kernel
-handled decided whether the call was restarted.  librax25 closes its
-connection to lsockemud and makes the call again as the kernel did,
-with the request described below, which lsockemud answers at once.
-When the call has connected or failed meanwhile, `connect` returns
-that outcome, as the kernel's did when the call ended before it looked
-for a signal.  Otherwise librax25 fills the socket, as for a
+handled decided whether the call was restarted.  librax25 sends the
+interruption on the connection the request went on, and reads the
+reply, which lsockemud now sends at once.  When the reply is that the
+call has connected or failed, `connect` returns that outcome, as the
+kernel's did when the call ended before it looked for a signal.
+Otherwise the reply asks librax25 to fill the socket, as for a
 non-blocking `connect`, so that `poll` and `select` find it unwritable
 until the call connects or fails, as the kernel's was, and `connect`
 returns `EINTR` for a handler installed without `SA_RESTART`, and for
@@ -340,22 +348,48 @@ no handler, one ignored or left to its default action, is unblocked
 alone, so that the kernel discards it, stops the process or ends it,
 and librax25 blocks it again and goes on waiting.  `signalfd` is
 Linux's, and librax25 makes it in one function that another system's
-equivalent can replace.
+equivalent can replace.  It is made before the request is sent, so a
+program that has no descriptor to spare is told so by `connect` before
+lsockemud has heard of the call.
+
+While the signals are blocked, a lsockemud that has stopped answering
+would leave the program deaf to every signal but `SIGKILL` and
+`SIGSTOP`.  Only the wait for the call itself has a right to last,
+since the kernel's had no limit either, and in that wait librax25
+watches for signals.  Every other step is one lsockemud answers at
+once, so librax25 waits at most five seconds for each: for lsockemud
+to take the connection and a message, for the reply to an
+interruption, and for the reply to the count of filler.  When the five
+seconds pass, librax25 restores the program's mask and `connect` fails
+with `ETIMEDOUT`.  The limit on a connection and on a message is the
+socket's `SO_SNDTIMEO`, because no call can poll for room in a
+Unix-domain listener's backlog, and the limit on a reply is `ppoll`'s.
 
 lsockemud learns that the program has stopped waiting when the
 connection the reply was to come on closes before the reply is sent,
 and it then goes on placing the call as it does for a non-blocking
 `connect`: a second `connect` returns what the kernel returned in each
 state, 0 once the call has connected, and `ECONNREFUSED` once it has
-failed, with the call's error left for `getsockopt(SO_ERROR)`.  The
-request librax25 makes when a signal has ended the wait is answered at
-once from the socket's state.  When the call has connected meanwhile
-the answer is 0, and when it has failed the answer is the call's
-error, which is then no longer pending.  While the call is still
-being placed the answer is to fill the socket, as for a non-blocking
-`connect`, and the count of filler is answered with what the kernel's
-second `connect` returned on a socket still connecting, `EINPROGRESS`
-on AX.25 and `EALREADY` on NET/ROM and ROSE.
+failed, with the call's error left for `getsockopt(SO_ERROR)`.  An
+interruption is different, since the program still waits, for a reply
+that is to come at once.  The task that serves the connection reads it
+while the call is placed and passes it to the socket's task, which
+replies to the `connect` with the request to fill the socket and goes
+on placing the call.  The count of filler is then answered with what
+the kernel's second `connect` returned on a socket still connecting,
+`EINPROGRESS` on AX.25 and `EALREADY` on NET/ROM and ROSE.
+
+The interruption travels on the connection of the `connect` it
+interrupts because messages on one connection arrive in order.
+lsockemud serves each connection in a task of its own, so an
+interruption sent on a second connection could reach the socket before
+the `connect` did, and be answered for a socket that was not yet
+connecting, while the `connect` behind it placed a call no one waited
+for.  One connection also has one reply.  If the call connects or
+fails before the interruption reaches the socket, the reply already
+sent is the next message librax25 reads, so the program gets the
+call's outcome, and the interruption finds nothing left to answer and
+is dropped.
 
 **`connect` on a non-blocking socket.**  The program expects
 `EINPROGRESS`, then to find the socket writable when the call
@@ -1574,10 +1608,18 @@ family, and is the same code for each.
   `ENOTCONN`.  The socket is filled so that `poll` finds it unwritable,
   as the kernel's was, and librax25 does not interpose `write` or
   `send` to answer for it.
-* A signal that interrupts a blocking `connect` just as its call fails
-  can come after lsockemud has sent the reply, which is then lost:
-  `connect` returns `ECONNREFUSED`, where the kernel returned the
-  call's error.
+* In a program with more than one thread, a signal sent to the process
+  while a thread waits in a blocking `connect` can end that wait even
+  though another thread takes the signal, since `sigpending` reports
+  what is pending for the process as well as for the thread.  The
+  kernel gave such a signal to one thread and interrupted only that
+  one, but it could have chosen the thread in `connect`, so `EINTR` is
+  a result the program could always have had.
+* A blocking `connect` fails with `ETIMEDOUT` when lsockemud is running
+  but has stopped answering, after the five seconds described above.
+  The kernel had no such daemon to wait for.  lsockemud may have taken
+  the request and gone on placing the call, so the socket can still
+  connect after that.
 * `AX25_T1`, `AX25_T2` and `AX25_T3`, `NETROM_T1`, `NETROM_T2` and
   `NETROM_T4`, and `ROSE_T1`, `ROSE_T2`, `ROSE_T3` and
   `ROSE_HOLDBACK`, take any number of seconds from 1, and

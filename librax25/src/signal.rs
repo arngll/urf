@@ -9,6 +9,8 @@ use crate::kernel::{self, Descriptor};
 
 pub(crate) struct Blocked {
     program: sigset_t,
+    deliverable: sigset_t,
+    pending: Descriptor,
 }
 
 pub(crate) enum Handler {
@@ -28,34 +30,26 @@ enum Ready {
 
 impl Blocked {
     pub(crate) fn all() -> Result<Self, Errno> {
-        let mut program = empty();
-        set_mask(&every(), Some(&mut program))?;
-        Ok(Self { program })
+        let program = mask()?;
+        let deliverable = every_but(&program);
+        let pending = readable_while_pending(&deliverable)?;
+        set_mask(&every())?;
+        Ok(Self { program, deliverable, pending })
     }
 
     pub(crate) fn until_readable(&self, fd: c_int) -> Result<Wait, Errno> {
-        let deliverable = self.deliverable();
-        let signals = readable_while_pending(&deliverable)?;
-        while let Ready::Signal = ready(fd, &signals)? {
-            if let Some(handler) = act_on_pending(&deliverable)? {
+        while let Ready::Signal = ready(fd, &self.pending)? {
+            if let Some(handler) = act_on_pending(&self.deliverable)? {
                 return Ok(Wait::Signalled(handler));
             }
         }
         Ok(Wait::Readable)
     }
-
-    fn deliverable(&self) -> sigset_t {
-        let mut deliverable = every();
-        for signal in members(&self.program) {
-            unsafe { libc::sigdelset(&mut deliverable, signal) };
-        }
-        deliverable
-    }
 }
 
 impl Drop for Blocked {
     fn drop(&mut self) {
-        let _ = set_mask(&self.program, None);
+        let _ = set_mask(&self.program);
     }
 }
 
@@ -72,7 +66,7 @@ fn ready(fd: c_int, signals: &Descriptor) -> Result<Ready, Errno> {
         pollfd { fd, events: libc::POLLIN, revents: 0 },
         pollfd { fd: signals.raw(), events: libc::POLLIN, revents: 0 },
     ];
-    while kernel::ppoll(&mut polled) < 0 {
+    while kernel::ppoll(&mut polled, None) < 0 {
         let errno = Errno::last();
         if errno != Errno(libc::EINTR) {
             return Err(errno);
@@ -121,17 +115,20 @@ fn first_handler(pending: &sigset_t) -> Result<Option<Handler>, Errno> {
 }
 
 fn deliver(pending: &sigset_t) -> Result<(), Errno> {
-    let mut others = every();
-    for signal in members(pending) {
-        unsafe { libc::sigdelset(&mut others, signal) };
-    }
-    set_mask(&others, None)?;
-    set_mask(&every(), None)
+    set_mask(&every_but(pending))?;
+    set_mask(&every())
 }
 
-fn set_mask(mask: &sigset_t, previous: Option<&mut sigset_t>) -> Result<(), Errno> {
-    let previous = previous.map_or(ptr::null_mut(), ptr::from_mut);
-    match unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, mask, previous) } {
+fn mask() -> Result<sigset_t, Errno> {
+    let mut mask = empty();
+    match unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, ptr::null(), &mut mask) } {
+        0 => Ok(mask),
+        errno => Err(Errno(errno)),
+    }
+}
+
+fn set_mask(mask: &sigset_t) -> Result<(), Errno> {
+    match unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, mask, ptr::null_mut()) } {
         0 => Ok(()),
         errno => Err(Errno(errno)),
     }
@@ -154,5 +151,13 @@ fn empty() -> sigset_t {
 fn every() -> sigset_t {
     let mut set = empty();
     unsafe { libc::sigfillset(&mut set) };
+    set
+}
+
+fn every_but(without: &sigset_t) -> sigset_t {
+    let mut set = every();
+    for signal in members(without) {
+        unsafe { libc::sigdelset(&mut set, signal) };
+    }
     set
 }

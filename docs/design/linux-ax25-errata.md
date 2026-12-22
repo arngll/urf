@@ -1242,9 +1242,10 @@ entry still describes them.
 **urf.**  librax25 returns what the kernel returned.  While it waits
 for lsockemud's answer to a blocking `connect` it keeps every signal
 blocked and watches for one to become pending.  When a signal with a
-handler arrives, it asks lsockemud what a second `connect` on the
-socket would find, and returns `EINTR` for a handler installed without
-`SA_RESTART` and lsockemud's answer for one installed with it:
+handler arrives, it tells lsockemud, on the connection the request went
+on, that the wait is over, and returns `EINTR` for a handler installed
+without `SA_RESTART`, and for one installed with it what a second
+`connect` on the socket would find, which lsockemud answers:
 `EINPROGRESS` on an AX.25 socket, `EALREADY` on a NET/ROM or a ROSE
 socket.  The call goes on being placed, as the kernel's did.  urf's
 live tests run the three `_call` programs through librax25 toward a

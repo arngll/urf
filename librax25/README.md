@@ -34,6 +34,9 @@ To carry out a call on one of lsockemud's sockets, librax25 connects
 to lsockemud's service socket, sends one request with the descriptor
 attached, reads the reply and closes the connection.  The reply holds
 either the call's result or the `errno` value it failed with.
+When a signal arrives during a blocking `connect`, librax25 sends a
+second message on the same connection to say that the program has
+stopped waiting, and lsockemud then replies at once.
 
 librax25 cannot use the C library's wrapper functions to make an
 ordinary system call, because it has replaced them.  It calls the C

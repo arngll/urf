@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rax25_wire::{Call, Monotonic, Reply, Request};
+use rax25_wire::{Call, Interrupted, Monotonic, Reply, Request};
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
 use rustix::process::Uid;
@@ -139,7 +139,7 @@ impl Service {
             }
         };
         let Message { data, attached } = message;
-        let asker = &connection.end.incoming;
+        let asker = &mut connection.end.incoming;
         let (kind, response) = match Request::read(&data) {
             Ok(request) => {
                 (<&str>::from(&request), self.respond(request, attached, uid, asker).await)
@@ -156,7 +156,9 @@ impl Service {
         let attached = attached.as_ref().map(AsFd::as_fd);
         if let Err(why) = connection.end.outgoing.send(&reply.write(), attached).await {
             tracing::debug!("uid {}: replying to a {kind} request: {why}", uid.as_raw());
+            return;
         }
+        let _ = connection.end.incoming.closed().await;
     }
 
     async fn respond(
@@ -164,7 +166,7 @@ impl Service {
         request: Request,
         attached: Vec<OwnedFd>,
         uid: Uid,
-        asker: &Incoming,
+        asker: &mut Incoming,
     ) -> Option<Response> {
         let response = match request {
             Request::Socket { domain, kind, protocol } => self.create(domain, kind, protocol).await,
@@ -256,18 +258,27 @@ impl Service {
         call: Call,
         attached: Option<OwnedFd>,
         uid: Uid,
-        asker: &Incoming,
+        asker: &mut Incoming,
     ) -> Option<Reply> {
         let handle = match self.presented(attached).await {
             Ok(handle) => handle,
             Err(errno) => return Some(Reply::failed(errno)),
         };
-        let Some(replied) = handle.ask(call, uid).await else {
-            return Some(Reply::failed(Errno::NOTCONN));
-        };
-        tokio::select! {
-            reply = replied => Some(reply.unwrap_or_else(|_| Reply::failed(Errno::NOTCONN))),
-            Ok(()) = asker.closed() => None,
+        let mut asked = handle.ask(call, uid).await;
+        loop {
+            let message = tokio::select! {
+                reply = asked.reply() => return Some(reply),
+                received = asker.receive() => match received {
+                    Ok(Received::Message(message)) => message,
+                    Ok(Received::Closed) | Err(_) => return None,
+                },
+            };
+            match Interrupted::read(&message.data) {
+                Ok(Interrupted) => asked.interrupt(),
+                Err(why) => {
+                    tracing::debug!("uid {}: a message behind a request: {why}", uid.as_raw());
+                }
+            }
         }
     }
 

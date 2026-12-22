@@ -8,7 +8,7 @@ use crate::errno::{Errno, returned};
 use crate::kernel;
 use crate::memory;
 use crate::owner::{self, Owner};
-use crate::service::{self, Failure, OnExec, Waited, result};
+use crate::service::{self, Failure, OnExec, result};
 use crate::signal::{Blocked, Handler};
 
 pub(crate) const LONGEST_ADDRESS: usize = size_of::<libc::sockaddr_storage>();
@@ -165,7 +165,10 @@ unsafe fn connect_ours(
 
 fn connect_nonblocking(fd: c_int, address: Vec<u8>) -> Result<c_int, Errno> {
     match service::call(fd, Call::Connect { nonblocking: true, address })? {
-        Reply::Fill => fill_and_report(fd),
+        Reply::Fill => {
+            let count = fill(fd)?;
+            result(&service::call_restarting(fd, Call::Filled { count })?)
+        }
         reply => result(&reply),
     }
 }
@@ -173,24 +176,16 @@ fn connect_nonblocking(fd: c_int, address: Vec<u8>) -> Result<c_int, Errno> {
 fn connect_blocking(fd: c_int, address: Vec<u8>) -> Result<c_int, Errno> {
     let blocked = Blocked::all()?;
     let call = Call::Connect { nonblocking: false, address };
-    let handler = match service::call_until_signalled(fd, call, &blocked)? {
-        Waited::Answered(reply) => return result(&reply),
-        Waited::Signalled(handler) => handler,
+    let waited = service::call_until_signalled(fd, call, &blocked)?;
+    let (Reply::Fill, Some(handler)) = (&waited.reply, waited.interrupted_by) else {
+        return result(&waited.reply);
     };
-    match service::call(fd, Call::Interrupted)? {
-        Reply::Fill => {}
-        outcome => return result(&outcome),
-    }
-    let placing = fill_and_report(fd);
+    let count = fill(fd)?;
+    let placing = service::call_with_signals_blocked(fd, Call::Filled { count })?;
     match handler {
-        Handler::Restarting => placing,
+        Handler::Restarting => result(&placing),
         Handler::Interrupting => Err(Errno(libc::EINTR)),
     }
-}
-
-fn fill_and_report(fd: c_int) -> Result<c_int, Errno> {
-    let count = fill(fd)?;
-    service::forward_restarting(fd, Call::Filled { count })
 }
 
 fn fill(fd: c_int) -> Result<u32, Errno> {

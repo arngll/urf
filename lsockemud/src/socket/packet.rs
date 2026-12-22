@@ -137,7 +137,7 @@ impl Packet {
             }
             Call::GetSockOpt { level, name, length } => self.getsockopt(level, name, length),
             Call::Ioctl { .. } => Err(Errno::NOTTY),
-            Call::Filled { .. } | Call::Interrupted => Err(Errno::INVAL),
+            Call::Filled { .. } => Err(Errno::INVAL),
             Call::Connect { .. }
             | Call::Listen { .. }
             | Call::GetPeerName

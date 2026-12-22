@@ -47,7 +47,23 @@ pub enum Call {
     Ioctl { request: u64, argument: Vec<u8> } = IOCTL,
     Shutdown { how: i32 } = SHUTDOWN,
     SendTo { flags: i32, address: Vec<u8>, payload: Vec<u8> } = SEND_TO,
-    Interrupted = INTERRUPTED,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Interrupted;
+
+impl Interrupted {
+    pub fn read(message: &[u8]) -> Result<Self, Error> {
+        let mut reader = Reader::new(message)?;
+        match reader.u8()? {
+            INTERRUPTED => reader.end().map(|()| Self),
+            operation => Err(Error::Operation(operation)),
+        }
+    }
+
+    pub fn write(self) -> Vec<u8> {
+        Writer::new(INTERRUPTED).finish()
+    }
 }
 
 impl Request {
@@ -121,7 +137,6 @@ impl Call {
             LISTEN => reader.i32().map(|backlog| Self::Listen { backlog }),
             GET_SOCK_NAME => Ok(Self::GetSockName),
             GET_PEER_NAME => Ok(Self::GetPeerName),
-            INTERRUPTED => Ok(Self::Interrupted),
             GET_SOCK_OPT => Self::read_get_sock_opt(reader),
             SHUTDOWN => reader.i32().map(|how| Self::Shutdown { how }),
             _ => Self::read_variable_length(operation, reader),
@@ -177,7 +192,7 @@ impl Call {
             }
             Self::Filled { count } => writer.u32(*count),
             Self::Listen { backlog: value } | Self::Shutdown { how: value } => writer.i32(*value),
-            Self::GetSockName | Self::GetPeerName | Self::Interrupted => {}
+            Self::GetSockName | Self::GetPeerName => {}
             Self::SetSockOpt { level, name, value } => {
                 writer.i32(*level);
                 writer.i32(*name);

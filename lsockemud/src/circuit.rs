@@ -64,7 +64,12 @@ enum EndOfFile {
 struct Placing<P: Calls> {
     dialing: Dialing<P>,
     progress: Option<P::Progress>,
-    waiting: Option<oneshot::Sender<Reply>>,
+    waiting: Option<Waiting>,
+}
+
+struct Waiting {
+    reply: oneshot::Sender<Reply>,
+    interrupted: mpsc::Receiver<()>,
 }
 
 struct Carried<S: Seqpacket> {
@@ -96,6 +101,7 @@ enum Event<P: Calls> {
     Asked(Option<Command>),
     Connected(Circuit<P>),
     Failed(NotConnected<P>),
+    Interrupted,
     Closed(io::Result<()>),
     Ended(Closed<P>),
     Ringing(Rung<P>),
@@ -146,6 +152,7 @@ where
                 Event::Asked(None) => return,
                 Event::Connected(circuit) => self.connected(circuit).await,
                 Event::Failed(why) => self.failed(&why).await,
+                Event::Interrupted => self.interrupted(),
                 Event::Closed(closed) => return self.closed(closed).await,
                 Event::Ended(closed) => self.ended(&closed),
                 Event::Ringing(rung) => self.answer_or_refuse(rung).await,
@@ -192,7 +199,7 @@ where
     }
 
     async fn answer(&mut self, asking: Asking) {
-        let Asking { call, uid, reply } = asking;
+        let Asking { call, uid, reply, interrupted } = asking;
         let association = self.host.associated_id(uid);
         let privilege = Privilege::new(uid);
         match self.state.decide(call, association, privilege, &self.host.interfaces()) {
@@ -207,7 +214,7 @@ where
             }
             Decision::Place(place) => {
                 self.discard_waiting();
-                self.place(place, Some(reply)).await;
+                self.place(place, Some(Waiting { reply, interrupted })).await;
             }
             Decision::ReplyAndPlace { reply: replied, place } => {
                 self.discard_waiting();
@@ -325,7 +332,7 @@ where
         }
     }
 
-    async fn place(&mut self, place: Place<S::Protocol>, waiting: Option<oneshot::Sender<Reply>>) {
+    async fn place(&mut self, place: Place<S::Protocol>, waiting: Option<Waiting>) {
         match self.dial(place).await {
             Ok(dialing) => {
                 self.phase = Phase::Placing(Placing { dialing, progress: None, waiting })
@@ -358,6 +365,14 @@ where
         self.phase = Phase::Idle;
         let outcome = self.state.not_connected(why);
         self.complete_connect(outcome, waiting).await;
+    }
+
+    fn interrupted(&mut self) {
+        let waiting = self.phase.waiting();
+        if let Some(waiting) = self.still_waiting(waiting) {
+            self.state.interrupted();
+            let _ = waiting.reply.send(Reply::Fill);
+        }
     }
 
     async fn ask(&mut self, ask: Ask<S>, reply: oneshot::Sender<Reply>) {
@@ -451,15 +466,11 @@ where
         }
     }
 
-    async fn complete_connect(
-        &mut self,
-        outcome: ConnectOutcome,
-        waiting: Option<oneshot::Sender<Reply>>,
-    ) {
+    async fn complete_connect(&mut self, outcome: ConnectOutcome, waiting: Option<Waiting>) {
         match outcome {
             ConnectOutcome::Reply(reply) => {
                 if let Some(waiting) = waiting {
-                    let _ = waiting.send(reply);
+                    let _ = waiting.reply.send(reply);
                 }
             }
             ConnectOutcome::DiscardFiller { count } => self.discard(count).await,
@@ -467,12 +478,9 @@ where
         }
     }
 
-    fn still_waiting(
-        &mut self,
-        waiting: Option<oneshot::Sender<Reply>>,
-    ) -> Option<oneshot::Sender<Reply>> {
+    fn still_waiting(&mut self, waiting: Option<Waiting>) -> Option<Waiting> {
         match waiting {
-            Some(waiting) if waiting.is_closed() => {
+            Some(waiting) if waiting.reply.is_closed() => {
                 self.state.abandoned();
                 None
             }
@@ -535,7 +543,7 @@ impl<S: Seqpacket> Phase<S> {
         }
     }
 
-    fn waiting(&mut self) -> Option<oneshot::Sender<Reply>> {
+    fn waiting(&mut self) -> Option<Waiting> {
         match self {
             Self::Placing(placing) => placing.waiting.take(),
             Self::Idle
@@ -563,14 +571,18 @@ impl EndOfFile {
 
 impl<P: Calls> Placing<P> {
     async fn next(&mut self, incoming: &Incoming) -> Event<P> {
+        let Self { dialing, progress, waiting } = self;
         loop {
             tokio::select! {
-                Some(step) = self.dialing.next() => match step {
+                Some(step) = dialing.next() => match step {
                     Step::Dialing { .. } => {}
-                    Step::Progress(progress) => self.progress = Some(progress),
+                    Step::Progress(made) => *progress = Some(made),
                     Step::Connected(circuit) => return Event::Connected(circuit),
                     Step::Failed(why) => return Event::Failed(why),
                 },
+                Some(()) = async { waiting.as_mut()?.interrupted.recv().await } => {
+                    return Event::Interrupted;
+                }
                 closed = incoming.closed() => return Event::Closed(closed),
             }
         }

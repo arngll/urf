@@ -163,36 +163,9 @@ impl<P: Clone> State<P> {
         }
     }
 
-    pub(crate) fn interrupted<S: socket::Seqpacket>(
-        &mut self,
-        connecting: Errno,
-        error: &mut Option<Errno>,
-    ) -> Decision<S> {
-        match std::mem::replace(self, Self::Unconnected) {
-            Self::Connecting { peer, reply: ConnectReply::Waiting | ConnectReply::Abandoned } => {
-                let reply = ConnectReply::FillRequested { answer: connecting };
-                *self = Self::Connecting { peer, reply };
-                Decision::Reply(Reply::Fill)
-            }
-            Self::Established { peer, .. } | Self::Connected { peer } => {
-                *self = Self::Connected { peer };
-                Decision::Reply(Reply::done(Vec::new()))
-            }
-            Self::Refused { .. } | Self::Unconnected => {
-                refuse(error.take().unwrap_or(Errno::CONNREFUSED))
-            }
-            unchanged @ Self::Connecting { .. } => {
-                *self = unchanged;
-                refuse(connecting)
-            }
-            unchanged @ Self::Listening { .. } => {
-                *self = unchanged;
-                refuse(Errno::ISCONN)
-            }
-            unchanged @ Self::Ended { .. } => {
-                *self = unchanged;
-                refuse(Errno::NOTCONN)
-            }
+    pub(crate) fn interrupted(&mut self, connecting: Errno) {
+        if let Self::Connecting { reply: reply @ ConnectReply::Waiting, .. } = self {
+            *reply = ConnectReply::FillRequested { answer: connecting };
         }
     }
 

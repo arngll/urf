@@ -226,7 +226,7 @@ impl socket::Seqpacket for Seqpacket {
             Call::Connect { nonblocking, address } => {
                 self.connect(&address, Mode::new(nonblocking))
             }
-            call @ (Call::Filled { .. } | Call::Interrupted) => self.continue_connect(&call),
+            Call::Filled { count } => self.filled(count),
             Call::GetSockName | Call::GetPeerName => Ok(Decision::Reply(self.getname(&call))),
             Call::SetSockOpt { level, name, value } => {
                 self.setsockopt(level, name, &value, interfaces)
@@ -285,6 +285,12 @@ impl socket::Seqpacket for Seqpacket {
     fn abandoned(&mut self) {
         if let Binding::Bound { state, .. } = &mut self.block.binding {
             state.abandoned();
+        }
+    }
+
+    fn interrupted(&mut self) {
+        if let Binding::Bound { state, .. } = &mut self.block.binding {
+            state.interrupted(Errno::INPROGRESS);
         }
     }
 
@@ -424,14 +430,11 @@ impl Seqpacket {
         Ok(state.connecting(peer, place, mode))
     }
 
-    fn continue_connect(&mut self, call: &Call) -> Result<Decision<Self>, Errno> {
+    fn filled(&mut self, count: u32) -> Result<Decision<Self>, Errno> {
         let Binding::Bound { state, .. } = &mut self.block.binding else {
             return Err(Errno::INVAL);
         };
-        if let Call::Filled { count } = *call {
-            return Ok(state.filled(count));
-        }
-        Ok(state.interrupted(Errno::INPROGRESS, &mut self.error))
+        Ok(state.filled(count))
     }
 
     fn listen(&self, backlog: Backlog) -> Result<Decision<Self>, Errno> {

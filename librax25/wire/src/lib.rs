@@ -16,7 +16,7 @@ pub use message::Error;
 pub use name::{Family, Kind, Name, NameError};
 pub use owner::{Owner, owner};
 pub use reply::Reply;
-pub use request::{Call, Request};
+pub use request::{Call, Interrupted, Request};
 pub use time::Monotonic;
 
 pub const SOCKET_PATH: &str = "/run/lsockemud/lsockemud.sock";

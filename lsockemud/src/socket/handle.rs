@@ -40,6 +40,12 @@ pub(crate) struct Asking {
     pub(crate) call: Call,
     pub(crate) uid: Uid,
     pub(crate) reply: oneshot::Sender<Reply>,
+    pub(crate) interrupted: mpsc::Receiver<()>,
+}
+
+pub(crate) struct Asked {
+    replied: oneshot::Receiver<Reply>,
+    interrupt: mpsc::Sender<()>,
 }
 
 pub(crate) enum Accepted {
@@ -73,6 +79,16 @@ impl From<circuit::Accepted<netrom::Seqpacket>> for Accepted {
 impl From<circuit::Accepted<rose::Seqpacket>> for Accepted {
     fn from(accepted: circuit::Accepted<rose::Seqpacket>) -> Self {
         Self::Rose(accepted)
+    }
+}
+
+impl Asked {
+    pub(crate) async fn reply(&mut self) -> Reply {
+        (&mut self.replied).await.unwrap_or_else(|_| Reply::failed(Errno::NOTCONN))
+    }
+
+    pub(crate) fn interrupt(&self) {
+        let _ = self.interrupt.try_send(());
     }
 }
 
@@ -120,10 +136,11 @@ impl Handle {
         Self { requests, family }
     }
 
-    pub(crate) async fn ask(&self, call: Call, uid: Uid) -> Option<oneshot::Receiver<Reply>> {
+    pub(crate) async fn ask(&self, call: Call, uid: Uid) -> Asked {
         let (reply, replied) = oneshot::channel();
-        self.requests.send(Command::Call(Asking { call, uid, reply })).await.ok()?;
-        Some(replied)
+        let (interrupt, interrupted) = mpsc::channel(1);
+        let _ = self.requests.send(Command::Call(Asking { call, uid, reply, interrupted })).await;
+        Asked { replied, interrupt }
     }
 
     pub(crate) async fn empty_read(&self, peeked: bool, entered: Monotonic) -> Option<Reply> {
@@ -133,8 +150,7 @@ impl Handle {
     }
 
     pub(crate) async fn peer(&self, uid: Uid) -> Result<Vec<u8>, Errno> {
-        let replied = self.ask(Call::GetPeerName, uid).await.ok_or(Errno::NOTCONN)?;
-        match replied.await.map_err(|_| Errno::NOTCONN)? {
+        match self.ask(Call::GetPeerName, uid).await.reply().await {
             Reply::Done { data, .. } => Ok(data),
             Reply::Failed { errno } => Err(Errno::from_raw_os_error(errno)),
             Reply::Fill => Err(Errno::PROTO),

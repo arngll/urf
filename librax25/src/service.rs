@@ -5,8 +5,13 @@ use std::mem::{self, offset_of};
 use std::os::unix::ffi::OsStrExt;
 use std::ptr;
 
-use libc::{c_char, c_int, c_uint, cmsghdr, iovec, msghdr, sa_family_t, sockaddr_un, socklen_t};
-use rax25_wire::{Call, LONGEST_MESSAGE, Monotonic, Reply, Request, SOCKET_PATH, SOCKET_VARIABLE};
+use libc::{
+    c_char, c_int, c_uint, cmsghdr, iovec, msghdr, pollfd, sa_family_t, sockaddr_un, socklen_t,
+    timespec, timeval,
+};
+use rax25_wire::{
+    Call, Interrupted, LONGEST_MESSAGE, Monotonic, Reply, Request, SOCKET_PATH, SOCKET_VARIABLE,
+};
 
 use crate::errno::{Errno, preserving_errno};
 use crate::kernel::{self, Descriptor};
@@ -14,6 +19,7 @@ use crate::signal::{Blocked, Handler, Wait};
 
 const PATH: usize = offset_of!(sockaddr_un, sun_path);
 const SHORT_REPLY: usize = 256;
+const LONGEST_WAIT_SECONDS: i64 = 5;
 const RIGHTS: c_uint = unsafe { libc::CMSG_LEN(size_of::<c_int>() as c_uint) };
 
 #[derive(Clone, Copy)]
@@ -26,6 +32,7 @@ pub(crate) enum OnExec {
 enum OnSignal {
     Interrupt,
     Restart,
+    Blocked,
 }
 
 #[derive(Clone, Copy)]
@@ -34,9 +41,9 @@ pub(crate) enum Failure {
     Errno(Errno),
 }
 
-pub(crate) enum Waited {
-    Answered(Reply),
-    Signalled(Handler),
+pub(crate) struct Waited {
+    pub(crate) reply: Reply,
+    pub(crate) interrupted_by: Option<Handler>,
 }
 
 pub(crate) struct Answer {
@@ -93,24 +100,31 @@ pub(crate) fn call_until_signalled(
     blocked: &Blocked,
 ) -> Result<Waited, Errno> {
     let exchanged = preserving_errno(|| {
-        let connection = sent(&Request::Call(call), [fd], OnSignal::Restart)?;
-        if let Wait::Signalled(handler) =
-            blocked.until_readable(connection.raw()).map_err(Failure::Errno)?
-        {
-            return Ok(Waited::Signalled(handler));
-        }
-        let answer = receive(&connection, OnExec::Close, OnSignal::Restart)?;
-        Ok(Waited::Answered(answer.reply))
+        let connection = sent(&Request::Call(call), [fd], OnSignal::Blocked)?;
+        let waited = blocked.until_readable(connection.raw()).map_err(Failure::Errno)?;
+        let interrupted_by = match waited {
+            Wait::Readable => None,
+            Wait::Signalled(handler) => {
+                send(&connection, &Interrupted.write(), [], OnSignal::Blocked)?;
+                Some(handler)
+            }
+        };
+        let answer = receive(&connection, OnExec::Close, OnSignal::Blocked)?;
+        Ok(Waited { reply: answer.reply, interrupted_by })
     });
     exchanged.map_err(errno_of)
+}
+
+pub(crate) fn call_with_signals_blocked(fd: c_int, call: Call) -> Result<Reply, Errno> {
+    ask_about(fd, &Request::Call(call), OnSignal::Blocked)
 }
 
 pub(crate) fn forward(fd: c_int, call: Call) -> Result<c_int, Errno> {
     result(&self::call(fd, call)?)
 }
 
-pub(crate) fn forward_restarting(fd: c_int, call: Call) -> Result<c_int, Errno> {
-    result(&ask_about(fd, &Request::Call(call), OnSignal::Restart)?)
+pub(crate) fn call_restarting(fd: c_int, call: Call) -> Result<Reply, Errno> {
+    ask_about(fd, &Request::Call(call), OnSignal::Restart)
 }
 
 pub(crate) fn empty_read(fd: c_int, peeked: bool, entered: Monotonic) -> Result<c_int, Errno> {
@@ -179,8 +193,11 @@ fn retry_on_eintr<T: From<i8> + PartialOrd>(on_signal: OnSignal, mut call: impl 
     }
 }
 
-fn lost(errno: Errno) -> Failure {
+fn lost(errno: Errno, on_signal: OnSignal) -> Failure {
     match errno {
+        Errno(libc::EAGAIN) if on_signal == OnSignal::Blocked => {
+            Failure::Errno(Errno(libc::ETIMEDOUT))
+        }
         Errno(libc::ECONNRESET | libc::EPIPE) => Failure::Absent,
         errno => Failure::Errno(errno),
     }
@@ -209,6 +226,9 @@ fn connect(on_signal: OnSignal) -> Result<Descriptor, Failure> {
         return Err(Failure::Errno(Errno::last()));
     }
     let connection = Descriptor::new(fd);
+    if on_signal == OnSignal::Blocked {
+        bound_sending(&connection)?;
+    }
     let address = (&raw const address).cast();
     if retry_on_eintr(on_signal, || unsafe {
         kernel::connect_without_cancellation(connection.raw(), address, length)
@@ -216,10 +236,35 @@ fn connect(on_signal: OnSignal) -> Result<Descriptor, Failure> {
     {
         return match Errno::last() {
             Errno(libc::ENOENT | libc::ECONNREFUSED) => Err(Failure::Absent),
-            errno => Err(Failure::Errno(errno)),
+            errno => Err(lost(errno, on_signal)),
         };
     }
     Ok(connection)
+}
+
+fn bound_sending(connection: &Descriptor) -> Result<(), Failure> {
+    let longest = timeval { tv_sec: LONGEST_WAIT_SECONDS, tv_usec: 0 };
+    let set = unsafe {
+        kernel::setsockopt(
+            connection.raw(),
+            libc::SOL_SOCKET,
+            libc::SO_SNDTIMEO,
+            (&raw const longest).cast(),
+            size_of::<timeval>() as socklen_t,
+        )
+    };
+    if set < 0 { Err(Failure::Errno(Errno::last())) } else { Ok(()) }
+}
+
+fn until_answered(connection: &Descriptor) -> Result<(), Failure> {
+    let mut left = timespec { tv_sec: LONGEST_WAIT_SECONDS, tv_nsec: 0 };
+    let mut polled = [pollfd { fd: connection.raw(), events: libc::POLLIN, revents: 0 }];
+    let ready = retry_on_eintr(OnSignal::Blocked, || kernel::ppoll(&mut polled, Some(&mut left)));
+    match ready {
+        0 => Err(Failure::Errno(Errno(libc::ETIMEDOUT))),
+        1.. => Ok(()),
+        _ => Err(Failure::Errno(Errno::last())),
+    }
 }
 
 fn send<const N: usize>(
@@ -239,7 +284,7 @@ fn send<const N: usize>(
     let sent =
         || unsafe { kernel::sendmsg(connection.raw(), &raw const header, libc::MSG_NOSIGNAL) };
     if retry_on_eintr(on_signal, sent) < 0 {
-        return Err(lost(Errno::last()));
+        return Err(lost(Errno::last(), on_signal));
     }
     Ok(())
 }
@@ -249,6 +294,9 @@ fn receive(
     on_exec: OnExec,
     on_signal: OnSignal,
 ) -> Result<Answer, Failure> {
+    if on_signal == OnSignal::Blocked {
+        until_answered(connection)?;
+    }
     let length = waiting_length(connection, on_signal)?;
     if length <= SHORT_REPLY {
         receive_into(&mut [0; SHORT_REPLY], connection, on_exec, on_signal)
@@ -267,7 +315,7 @@ fn waiting_length(connection: &Descriptor, on_signal: OnSignal) -> Result<usize,
     });
     match length {
         0 => Err(Failure::Absent),
-        length => usize::try_from(length).map_err(|_| lost(Errno::last())),
+        length => usize::try_from(length).map_err(|_| lost(Errno::last(), on_signal)),
     }
 }
 
@@ -290,7 +338,7 @@ fn receive_into(
     let received = retry_on_eintr(on_signal, || unsafe {
         kernel::recvmsg(connection.raw(), &raw mut header, flags)
     });
-    let received = usize::try_from(received).map_err(|_| lost(Errno::last()))?;
+    let received = usize::try_from(received).map_err(|_| lost(Errno::last(), on_signal))?;
     let attached = rights.attached(&header);
     match Reply::read(&data[..received]) {
         Ok(reply) => Ok(Answer { reply, attached }),
