@@ -1105,6 +1105,34 @@
     "round_trip": "urf wire::tests::properties::rose_connect_request::comes_back",
     "never_panics": "urf wire::tests::properties::rose_connect_request::altered_parses_or_is_refused"
   },
+  "urf/src/wire/rose.rs::CallState": {
+    "round_trip": "urf wire::tests::properties::objects_reply::comes_back",
+    "never_panics": "urf wire::tests::properties::objects_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::CallStatus": {
+    "round_trip": "urf wire::tests::properties::objects_reply::comes_back",
+    "never_panics": "urf wire::tests::properties::objects_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::NeighborState": {
+    "round_trip": "urf wire::tests::properties::neighbor_status::comes_back",
+    "never_panics": "urf wire::tests::properties::neighbor_status::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::Requested": {
+    "round_trip": "urf wire::tests::properties::rose_connect_event::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_connect_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::Role": {
+    "round_trip": "urf wire::tests::properties::neighbor_status::comes_back",
+    "never_panics": "urf wire::tests::properties::neighbor_status::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::SwitchedCall": {
+    "round_trip": "urf wire::tests::properties::objects_reply::comes_back",
+    "never_panics": "urf wire::tests::properties::objects_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::SwitchedSide": {
+    "round_trip": "urf wire::tests::properties::objects_reply::comes_back",
+    "never_panics": "urf wire::tests::properties::objects_reply::altered_parses_or_is_refused"
+  },
   "urf/src/wire/station.rs::Client": {
     "round_trip": "urf wire::tests::properties::register_reply::comes_back",
     "never_panics": "urf wire::tests::properties::register_reply::altered_parses_or_is_refused"
