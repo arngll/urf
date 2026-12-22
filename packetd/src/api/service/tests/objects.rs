@@ -77,6 +77,7 @@ async fn circuit_stat_describes_a_circuit_from_its_answer_until_it_has_ended() {
             since_heard: status.figures.since_heard,
             ..Figures::default()
         },
+        call: None,
     };
     assert_eq!(status, expected);
 

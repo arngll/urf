@@ -1467,6 +1467,7 @@ fn a_session_is_given_the_figures_of_its_circuit() {
         taken: 3,
         frames: Frames { sent: 3, again: 0, received: 1, rejects: 0, heard: Some(start) },
         sending: Sending { round_trip: None, window: 2, unsent: 1, unacknowledged: 2 },
+        call: None,
     };
     assert_eq!(caller.figures(), window_full);
 

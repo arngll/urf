@@ -621,6 +621,48 @@ fn a_rose_neighbors_state_out_of_range_is_refused_naming_the_field() {
     assert_eq!(refused::<rose::NeighborState, _>(early).0, "out_of_order_for");
 }
 
+#[test]
+fn a_rose_calls_status_is_the_same_both_ways_in_every_state() {
+    use rose::CallState::{
+        AwaitingCallAccepted, AwaitingClearConfirmation, AwaitingResetConfirmation, DataTransfer,
+    };
+    let states = [
+        (1, AwaitingCallAccepted),
+        (2, DataTransfer),
+        (3, AwaitingClearConfirmation),
+        (4, AwaitingResetConfirmation),
+    ];
+    for (number, state) in states {
+        for left in [None, Some(5)] {
+            let wire = v1::rose::CallStatus {
+                state: number,
+                timer_left: left.map(secs),
+                idle_left: left.map(|left| secs(left + 595)),
+            };
+            let status = rose::CallStatus {
+                state,
+                timer_left: left.map(|_| Duration::from_secs(5)),
+                idle_left: left.map(|_| Duration::from_secs(600)),
+            };
+            assert_eq!(rose::CallStatus::try_from(wire), Ok(status));
+            assert_eq!(v1::rose::CallStatus::from(status), wire);
+        }
+    }
+}
+
+#[test]
+fn a_rose_calls_status_out_of_range_is_refused_naming_the_field() {
+    let status = v1::rose::CallStatus { state: 2, timer_left: None, idle_left: None };
+    for (state, why) in [(0, "is absent"), (5, "5 is no state of a call")] {
+        let wire = v1::rose::CallStatus { state, ..status };
+        assert_eq!(refused::<rose::CallStatus, _>(wire), named("state", why));
+    }
+    let early = v1::rose::CallStatus { timer_left: Some(secs(-1)), ..status };
+    assert_eq!(refused::<rose::CallStatus, _>(early).0, "timer_left");
+    let early = v1::rose::CallStatus { idle_left: Some(secs(-1)), ..status };
+    assert_eq!(refused::<rose::CallStatus, _>(early).0, "idle_left");
+}
+
 fn wire_switched_side() -> v1::rose::SwitchedSide {
     v1::rose::SwitchedSide {
         neighbor: Some(id("N0L").into()),

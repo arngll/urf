@@ -6,8 +6,8 @@ use urf::types::rose::Address;
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls;
 use urf::wire::rose::{
-    Caller, Cause, Cleared, Established, Node, Party, Path, Route, Station, SwitchedCall,
-    SwitchedSide, UserData,
+    CallState, CallStatus, Caller, Cause, Cleared, Established, Node, Party, Path, Route, Station,
+    SwitchedCall, SwitchedSide, UserData,
 };
 use urf::wire::station::{Identity, Neighbor, NeighborOptions, NeighborStatus, Routes};
 use urf::wire::{Bounded, Local};
@@ -994,11 +994,16 @@ async fn proc_net_rose_nodes_and_rose_neigh_are_packetds_rose_routes_and_their_n
 async fn proc_net_rose_names_the_neighbor_a_circuit_runs_through_by_its_number_in_rose_neigh() {
     let (lsockemud, recorder, connected) = on_a_rose_circuit().await;
     recorder.figures_as(Some(Figures { unsent: 2, ..Figures::default() }));
+    recorder.call_as(Some(CallStatus {
+        state: CallState::AwaitingResetConfirmation,
+        timer_left: Some(Duration::from_secs(170)),
+        idle_left: None,
+    }));
     recorder.routes_as(rose_routes());
     let expected = [
         "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n",
         &format!(
-            "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 001 00002  3  0  0  0   0 200 180 180   5   0/000     2     0 {}\n",
+            "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 001 00002  4  0  0  0 170 200 180 180   5   0/000     2     0 {}\n",
             inode(&connected)
         ),
     ]

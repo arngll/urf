@@ -791,6 +791,7 @@ fn circuit_status() -> CircuitStatus<Netrom> {
         since: Default::default(),
         established,
         figures: Figures { unsent: 100, ..Figures::default() },
+        call: None,
     }
 }
 

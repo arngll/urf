@@ -201,12 +201,16 @@ fn dialed(decided: Decision<Seqpacket>) -> Dial {
 
 fn connected() -> Seqpacket {
     let mut socket = bound();
-    decide(&mut socket, connect(short(FAR, G4KLX)));
+    connected_from(&mut socket);
+    socket
+}
+
+fn connected_from(socket: &mut Seqpacket) {
+    decide(socket, connect(short(FAR, G4KLX)));
     assert_eq!(
         socket.connected(Asker::Waiting),
         ConnectOutcome::Reply(Reply::Done { result: 0, data: Vec::new() })
     );
-    socket
 }
 
 fn listening(socket: &mut Seqpacket, backlog: i32) {
@@ -1094,6 +1098,7 @@ fn circuit_status() -> CircuitStatus<Rose> {
         since: Default::default(),
         established,
         figures: Figures { unsent: 100, ..Figures::default() },
+        call: None,
     }
 }
 
@@ -1160,6 +1165,58 @@ fn a_connected_rose_socket_has_its_circuits_lci_and_unsent_from_its_status_or_el
     assert_eq!(line_of(&socket, Some(&circuit_status())).as_deref(), Some(expected));
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  3  0  0  0   0 200 180 180   5   0/000     0     0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
+}
+
+fn with_call(
+    state: wire::CallState,
+    timer_left: Option<Duration>,
+    idle_left: Option<Duration>,
+) -> CircuitStatus<Rose> {
+    let call = Some(wire::CallStatus { state, timer_left, idle_left });
+    CircuitStatus { call, ..circuit_status() }
+}
+
+#[test]
+fn a_connected_rose_socket_has_its_calls_state_the_seconds_left_of_its_timer_and_the_minutes_left_of_its_idle_time()
+ {
+    let mut socket = bound();
+    assert_eq!(decide(&mut socket, setsockopt(ROSE_IDLE, 10)), done(&[]));
+    connected_from(&mut socket);
+    let held_back = with_call(
+        wire::CallState::DataTransfer,
+        Some(Duration::from_millis(4_900)),
+        Some(Duration::from_secs(599)),
+    );
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 123 00000  3  0  0  0   4 200 180 180   5   9/010   100     0 4711\n";
+    assert_eq!(line_of(&socket, Some(&held_back)).as_deref(), Some(expected));
+
+    let resetting =
+        with_call(wire::CallState::AwaitingResetConfirmation, Some(Duration::from_secs(179)), None);
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 123 00000  4  0  0  0 179 200 180 180   5   0/010   100     0 4711\n";
+    assert_eq!(line_of(&socket, Some(&resetting)).as_deref(), Some(expected));
+
+    let clearing =
+        with_call(wire::CallState::AwaitingClearConfirmation, Some(Duration::from_secs(90)), None);
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 123 00000  2  0  0  0  90 200 180 180   5   0/010   100     0 4711\n";
+    assert_eq!(line_of(&socket, Some(&clearing)).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_closed_rose_socket_is_in_state_2_with_the_time_left_of_t3_once_packetd_sends_the_clear() {
+    let mut socket = connected();
+    socket.closed();
+    let sending = with_call(
+        wire::CallState::DataTransfer,
+        Some(Duration::from_secs(4)),
+        Some(Duration::from_secs(600)),
+    );
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    ???   123 00000  2  0  0  0   0 200 180 180   5   0/000   100     0 4711\n";
+    assert_eq!(line_of(&socket, Some(&sending)).as_deref(), Some(expected));
+
+    let clearing =
+        with_call(wire::CallState::AwaitingClearConfirmation, Some(Duration::from_secs(179)), None);
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    ???   123 00000  2  0  0  0 179 200 180 180   5   0/000   100     0 4711\n";
+    assert_eq!(line_of(&socket, Some(&clearing)).as_deref(), Some(expected));
 }
 
 #[test]

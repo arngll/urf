@@ -435,6 +435,8 @@ fn listening_on_rose0(source: &rose::Sockaddr) -> RoseSocket<'_> {
         lci: 0,
         neighbor: 0,
         state: rose::CircuitState::Ready,
+        timer_left: Duration::ZERO,
+        idle_left: Duration::ZERO,
         t1: 200,
         t2: 180,
         t3: 180,
@@ -488,6 +490,23 @@ fn a_connected_rose_socket_has_its_circuits_lci_in_three_hexadecimal_digits_its_
     };
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 02A 00003  3  0  0  0   0 200 180 180   5   0/000   120     0 4711\n";
     assert_eq!(connected.line(), expected);
+}
+
+#[test]
+fn a_rose_sockets_timer_is_in_whole_seconds_left_and_its_idle_time_in_whole_minutes_left() {
+    let (source, destination) = (rose0(), far());
+    let resetting = RoseSocket {
+        destination: Some(&destination),
+        lci: 1,
+        neighbor: 1,
+        state: rose::CircuitState::AwaitingResetConfirmation,
+        timer_left: Duration::from_millis(179_999),
+        idle_left: Duration::from_secs(1_259),
+        idle: 30,
+        ..listening_on_rose0(&source)
+    };
+    let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 001 00001  4  0  0  0 179 200 180 180   5  20/030     0     0 4711\n";
+    assert_eq!(resetting.line(), expected);
 }
 
 #[test]

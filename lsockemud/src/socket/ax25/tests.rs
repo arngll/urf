@@ -1197,6 +1197,7 @@ fn circuit_status() -> CircuitStatus<Ax25> {
         since: Default::default(),
         established,
         figures,
+        call: None,
     }
 }
 

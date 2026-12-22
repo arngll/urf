@@ -217,6 +217,10 @@ pub(super) trait Sample: Protocol {
         Just(None).boxed()
     }
 
+    fn call() -> BoxedStrategy<Option<Self::CallStatus>> {
+        Just(None).boxed()
+    }
+
     fn packets() -> Vec<BoxedStrategy<Self::Packet>> {
         Vec::new()
     }
@@ -550,6 +554,14 @@ fn rose_digipeaters() -> impl Strategy<Value = rose::Digipeaters> {
 }
 
 impl Sample for Rose {
+    fn call() -> BoxedStrategy<Option<rose::CallStatus>> {
+        let left = || prop::option::of(length());
+        let status = (one_of::<rose::CallState>(), left(), left()).prop_map(
+            |(state, timer_left, idle_left)| rose::CallStatus { state, timer_left, idle_left },
+        );
+        prop::option::of(status).boxed()
+    }
+
     fn name() -> BoxedStrategy<rose::Name> {
         let identifiers = prop::option::of(
             prop::collection::btree_set(any::<u8>(), 1..4)
@@ -854,22 +866,30 @@ fn protocol_objects<P: Sample>() -> impl Strategy<Value = ProtocolObjects<P>> {
         (any::<u64>(), mine(), P::caller(), at()).prop_map(|(number, ringing, caller, since)| {
             RingingStatus { number, ringing: ringing.map(Ringing::new), caller, since }
         });
-    let circuit =
-        (any::<(u64, bool, bool)>(), mine(), one_of::<State>(), at(), P::established(), figures())
-            .prop_map(
-                |((number, inbound, attached), circuit, state, since, established, figures)| {
-                    CircuitStatus {
-                        number,
-                        circuit: circuit.map(Circuit::new),
-                        inbound,
-                        attached,
-                        state,
-                        since,
-                        established,
-                        figures,
-                    }
-                },
-            );
+    let circuit = (
+        any::<(u64, bool, bool)>(),
+        mine(),
+        one_of::<State>(),
+        at(),
+        P::established(),
+        figures(),
+        P::call(),
+    )
+        .prop_map(
+            |((number, inbound, attached), circuit, state, since, established, figures, call)| {
+                CircuitStatus {
+                    number,
+                    circuit: circuit.map(Circuit::new),
+                    inbound,
+                    attached,
+                    state,
+                    since,
+                    established,
+                    figures,
+                    call,
+                }
+            },
+        );
     (
         prop::collection::vec(endpoint, 0..2),
         prop::collection::vec(dialed, 0..2),

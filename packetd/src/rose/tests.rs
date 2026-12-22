@@ -20,6 +20,7 @@ use crate::neighbor::Linked as _;
 use crate::served::Thread as _;
 use urf::types::station::testing::id;
 
+mod calls;
 mod neighbors;
 mod switched;
 
@@ -2563,8 +2564,14 @@ fn a_session_is_given_the_figures_of_its_call() {
     for request in written {
         assert!(rose.step(Picked::Session((r.via, lci(1)), Ok(request)), start));
     }
+    let quiet = crate::session::RoseCall {
+        state: urf::wire::rose::CallState::DataTransfer,
+        timer: None,
+        idle: None,
+    };
     let all_out = Figures {
         taken: 3,
+        call: Some(quiet),
         frames: Frames { sent: 4, again: 0, received: 1, rejects: 0, heard: Some(start) },
         sending: Sending { round_trip: None, window: 7, unsent: 0, unacknowledged: 3 },
     };

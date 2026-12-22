@@ -623,6 +623,7 @@ async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_report
             unsent: 1,
             unacknowledged: 2,
         },
+        call: None,
     });
     up.says(text("73"));
     assert_eq!(client.reads().await, read("73"));
@@ -643,6 +644,31 @@ async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_report
         ..written
     };
     assert_eq!(figures, expected);
+}
+
+#[tokio::test]
+async fn a_rose_circuits_status_has_its_calls_state_and_the_time_left_of_its_timers() {
+    let up = rose_up();
+    assert_eq!(up.status().await.call, None);
+    let now = std::time::Instant::now();
+    let run_out = now.checked_sub(Duration::from_secs(1)).unwrap();
+    let reported = |state, timer, idle| {
+        let call = Some(session::RoseCall { state, timer, idle });
+        up.link.report_figures(session::Figures { call, ..session::Figures::default() });
+    };
+
+    reported(rose::CallState::DataTransfer, None, Some(now + Duration::from_secs(3600)));
+    let call = up.status().await.call.unwrap();
+    assert_eq!((call.state, call.timer_left), (rose::CallState::DataTransfer, None));
+    assert!((3595..=3600).contains(&call.idle_left.unwrap().as_secs()));
+
+    reported(rose::CallState::AwaitingClearConfirmation, Some(run_out), None);
+    let expected = rose::CallStatus {
+        state: rose::CallState::AwaitingClearConfirmation,
+        timer_left: Some(Duration::ZERO),
+        idle_left: None,
+    };
+    assert_eq!(up.status().await.call, Some(expected));
 }
 
 #[tokio::test]
