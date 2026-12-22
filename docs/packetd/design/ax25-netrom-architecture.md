@@ -1830,7 +1830,13 @@ the peer's response delay, which is added.  Karn's rule is the
 link's to keep, since only it knows what went out twice: a frame
 sent again on REJ or SREJ, and an enquiry sent again at a second
 T1, discard what was being timed, and what comes back for it
-measures nothing.  Under a DAMA master T1 says nothing, and nothing
+measures nothing.  An SREJ with F set is no measurement either.  A
+station sets F on an SREJ whose N(R) is its V(R) whether or not it was
+polled, so one that arrives while an enquiry is out may have been sent
+before the peer heard the enquiry, and the time since the enquiry went
+would then be shorter than the path (urf-73c.22).  It ends the enquiry
+and discards the timing (`TimerRecovery::answer_round_trip`), and only
+an RR, RNR or REJ with F set gives a sample.  Under a DAMA master T1 says nothing, and nothing
 is timed.  The time the channel was busy (DCD) while a round trip is
 being timed is not part of the round trip: T1 is paused for it, so a
 sample that held it would count it twice.  Direwolf's is the same: its

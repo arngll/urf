@@ -2246,6 +2246,13 @@ impl TimerRecovery {
         }
     }
 
+    fn answer_round_trip(&mut self, ctx: &LinkContext, kind: SupervisoryKind) -> RoundTrip {
+        match (kind, self.enquiry_round_trip(ctx)) {
+            (SupervisoryKind::Srej, RoundTrip::End { .. }) => RoundTrip::Discard,
+            (_, round_trip) => round_trip,
+        }
+    }
+
     /// RR or RNR response with F=1: the answer to our enquiry, which
     /// ends recovery only where it leaves nothing unacknowledged (SDL
     /// C4.5b).
@@ -2259,7 +2266,7 @@ impl TimerRecovery {
             };
             return Answered::Recovering(self, effects);
         }
-        let round_trip = self.enquiry_round_trip(ctx);
+        let round_trip = self.answer_round_trip(ctx, kind);
         self.inner.acknowledge_up_to(ctx, nr);
         if kind == SupervisoryKind::Rnr {
             self.inner.enter_tx_busy();
