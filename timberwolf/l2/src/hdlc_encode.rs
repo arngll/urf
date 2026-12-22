@@ -4,8 +4,9 @@
 //! adds the opening and closing flags. AX.25 sends each byte LSB first and
 //! the output is packed MSB first, so the bits of each byte are reversed.
 
+use crate::bits::{lsb_first, msb_first_of};
 use crate::fcs::X25;
-use crate::hdlc::{HdlcError, Stuffer};
+use crate::hdlc::{FLAG, HdlcError, Stuffer};
 
 /// Encode a raw frame like [`hdlc_encode`], and return the length of the
 /// result in bits. The last bit counted is the end of the closing flag, so
@@ -15,7 +16,10 @@ use crate::hdlc::{HdlcError, Stuffer};
 /// Returns [`HdlcError::EncodeBufTooSmall`] if `buf` is too small for the
 /// encoded output.
 pub fn hdlc_encode_bits(frame: &[u8], buf: &mut [u8]) -> Result<usize, HdlcError> {
-    todo!()
+    let mut writer = BitWriter::new(buf);
+    writer.write_frame(frame)?;
+    let bits = writer.bits_written();
+    writer.flush().map(|_| bits)
 }
 
 /// Encode a raw frame into an HDLC byte sequence.
@@ -28,7 +32,7 @@ pub fn hdlc_encode_bits(frame: &[u8], buf: &mut [u8]) -> Result<usize, HdlcError
 /// Returns [`HdlcError::EncodeBufTooSmall`] if `buf` is too small for the
 /// encoded output.
 pub fn hdlc_encode(frame: &[u8], buf: &mut [u8]) -> Result<usize, HdlcError> {
-    todo!()
+    Ok(hdlc_encode_bits(frame, buf)?.div_ceil(8))
 }
 
 /// MSB-first bit writer into a byte buffer.
@@ -54,18 +58,30 @@ impl<'a> BitWriter<'a> {
         Ok(())
     }
 
-    /// Write a whole byte without bit stuffing. Used for the opening flag.
-    fn write_byte(&mut self, byte: u8) -> Result<(), HdlcError> {
-        debug_assert_eq!(self.bit_pos, 0, "write_byte called mid-bit");
-        if self.byte_pos >= self.buf.len() {
-            return Err(HdlcError::EncodeBufTooSmall {
-                needed: self.byte_pos + 1,
-                available: self.buf.len(),
-            });
+    fn write_frame(&mut self, frame: &[u8]) -> Result<(), HdlcError> {
+        let fcs = X25.checksum(frame).to_le_bytes();
+        self.write_flag()?;
+        self.write_stuffed(lsb_first(frame).chain(lsb_first(&fcs)))?;
+        self.write_flag()
+    }
+
+    fn write_stuffed(&mut self, bits: impl Iterator<Item = bool>) -> Result<(), HdlcError> {
+        let mut stuffer = Stuffer::default();
+        for bit in bits {
+            self.write_bit(bit)?;
+            if stuffer.zero_after(bit) {
+                self.write_bit(false)?;
+            }
         }
-        self.buf[self.byte_pos] = byte;
-        self.byte_pos += 1;
         Ok(())
+    }
+
+    fn write_flag(&mut self) -> Result<(), HdlcError> {
+        msb_first_of(FLAG).try_for_each(|bit| self.write_bit(bit))
+    }
+
+    fn bits_written(&self) -> usize {
+        self.byte_pos * 8 + usize::from(self.bit_pos)
     }
 
     /// Flush any partial byte and return the total number of bytes written.
