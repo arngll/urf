@@ -403,6 +403,7 @@ fn rose_setup(
         max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
         out_of_order: crate::config::OUT_OF_ORDER,
         random: || 0,
+        clock: jiff::Timestamp::now,
         coverage: vec![],
         user_port: None,
         users: crossbeam_channel::never(),

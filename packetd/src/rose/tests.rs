@@ -21,6 +21,9 @@ use crate::served::Thread as _;
 use urf::types::station::testing::id;
 
 mod neighbors;
+mod switched;
+
+const SWITCHED_AT: jiff::Timestamp = jiff::Timestamp::constant(1_766_400_000, 0);
 
 /// What a ROSE thread for this node at `address`, with no neighbors,
 /// is given, the switch it is on, and where its links send it ROSE.
@@ -45,6 +48,7 @@ fn setup_at(
         max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
         out_of_order: crate::config::OUT_OF_ORDER,
         random: || 0xA5,
+        clock: || SWITCHED_AT,
         coverage: vec![],
         user_port: None,
         users: crossbeam_channel::never(),

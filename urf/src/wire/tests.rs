@@ -24,6 +24,7 @@ use super::station::{Client, Configure, Neighbor, NeighborOptions};
 use super::{
     Bounded, Local, Malformed, OptionRefused, Settings, State, arngll, netrom, rose, status,
 };
+use crate::codec::rose::packet::Lci;
 use crate::types::ax25::Frame;
 use crate::types::netrom::Alias;
 use crate::types::rose::Address as X121;
@@ -618,6 +619,63 @@ fn a_rose_neighbors_state_out_of_range_is_refused_naming_the_field() {
     assert_eq!(refused::<rose::NeighborState, _>(early).0, "restart_again_in");
     let early = v1::rose::NeighborState { out_of_order_for: Some(secs(-1)), ..state };
     assert_eq!(refused::<rose::NeighborState, _>(early).0, "out_of_order_for");
+}
+
+fn wire_switched_side() -> v1::rose::SwitchedSide {
+    v1::rose::SwitchedSide {
+        neighbor: Some(id("N0L").into()),
+        port: "vhf".to_owned(),
+        lci: 4095,
+        station: Some(v1::rose::Station {
+            address: "2080123456".to_owned(),
+            ax25: Some(id("N7LEM").into()),
+        }),
+    }
+}
+
+fn wire_switched_call() -> v1::rose::SwitchedCall {
+    v1::rose::SwitchedCall {
+        calling: Some(wire_switched_side()),
+        called: None,
+        since: Some(prost_types::Timestamp { seconds: 1_766_400_000, nanos: 0 }),
+    }
+}
+
+#[test]
+fn a_switched_call_with_one_side_left_is_the_same_both_ways() {
+    let calling = rose::SwitchedSide {
+        neighbor: id("N0L"),
+        port: port::Name::parse("vhf").unwrap(),
+        lci: Lci::try_from(4095).unwrap(),
+        station: rose::Party {
+            address: crate::types::rose::Address::parse_str("2080123456").unwrap(),
+            ax25: Some(id("N7LEM")),
+        },
+    };
+    let call = rose::SwitchedCall {
+        calling: Some(calling),
+        called: None,
+        since: jiff::Timestamp::constant(1_766_400_000, 0),
+    };
+    assert_eq!(rose::SwitchedCall::try_from(wire_switched_call()), Ok(call.clone()));
+    assert_eq!(v1::rose::SwitchedCall::from(call), wire_switched_call());
+}
+
+#[test]
+fn a_switched_call_out_of_range_is_refused_naming_the_field() {
+    let side = wire_switched_side();
+    for (wire, field, why) in [
+        (v1::rose::SwitchedSide { lci: 4096, ..side.clone() }, "lci", "4096 is not 0 to 4095"),
+        (v1::rose::SwitchedSide { neighbor: None, ..side.clone() }, "neighbor", "is absent"),
+        (v1::rose::SwitchedSide { station: None, ..side.clone() }, "station", "is absent"),
+    ] {
+        assert_eq!(refused::<rose::SwitchedSide, _>(wire), named(field, why));
+    }
+    let call = wire_switched_call();
+    let neither = v1::rose::SwitchedCall { calling: None, ..call.clone() };
+    assert_eq!(refused::<rose::SwitchedCall, _>(neither), named("calling", "is absent"));
+    let undated = v1::rose::SwitchedCall { since: None, ..call };
+    assert_eq!(refused::<rose::SwitchedCall, _>(undated), named("since", "is absent"));
 }
 
 #[test]

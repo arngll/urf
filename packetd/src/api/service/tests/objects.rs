@@ -254,6 +254,7 @@ async fn objects_covers_each_protocol_and_the_text_nobody_took() {
     let endpoint = Some(bound.endpoint);
     assert_eq!(seen.arngll, [ArngllEndpoint { number: bound.number, endpoint, name }]);
     assert_eq!(seen.text_on_layer3_links, ax25::Discarded { count: 1, bytes: 5 });
+    assert_eq!(seen.switched, []);
 
     let other = station.registered().await;
     let seen = station.objects(&other).await;

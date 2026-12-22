@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
+use urf::codec::rose::packet::Lci;
 use urf::types::rose::Address;
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls;
 use urf::wire::rose::{
-    Caller, Cause, Cleared, Established, Node, Party, Path, Route, Station, UserData,
+    Caller, Cause, Cleared, Established, Node, Party, Path, Route, Station, SwitchedCall,
+    SwitchedSide, UserData,
 };
 use urf::wire::station::{Identity, Neighbor, NeighborOptions, NeighborStatus, Routes};
 use urf::wire::{Bounded, Local};
@@ -1018,18 +1020,31 @@ async fn proc_net_rose_names_the_neighbor_a_call_ringing_under_rose_defer_came_t
 }
 
 #[tokio::test]
-async fn proc_net_rose_routes_is_its_header_alone_since_packetd_reports_no_call_it_switches() {
-    let (lsockemud, recorder, _connected) = on_a_rose_circuit().await;
+async fn proc_net_rose_routes_is_the_calls_packetd_switches_with_the_numbers_rose_neigh_gives() {
+    let (lsockemud, recorder) = recorded().await;
     recorder.routes_as(rose_routes());
-    let header = "lci  address     callsign   neigh  <-> lci  address     callsign   neigh\n";
-    assert_eq!(lsockemud.file(b"/proc/net/rose_routes").await, header);
-    assert_eq!(without_packetd().await.file(b"/proc/net/rose_routes").await, header);
+    let side = |neighbor: &str, lci: u16, address: &str, callsign: &str| SwitchedSide {
+        neighbor: id(neighbor),
+        port: port::Name::parse("vhf").unwrap(),
+        lci: Lci::try_from(lci).unwrap(),
+        station: Party { address: Address::parse_str(address).unwrap(), ax25: Some(id(callsign)) },
+    };
+    recorder.switched_as(vec![SwitchedCall {
+        calling: Some(side("N0CALL", 7, "2080123456", "N7LEM")),
+        called: Some(side("KZ2Y", 1, "3100765432", "G4KLX")),
+        since: "2026-12-22T12:00:00Z".parse().unwrap(),
+    }]);
+    let expected = concat!(
+        "lci  address     callsign   neigh  <-> lci  address     callsign   neigh\n",
+        "007  2080123456  N7LEM-0    00002      001  3100765432  G4KLX-0    00001\n",
+    );
+    assert_eq!(lsockemud.file(b"/proc/net/rose_routes").await, expected);
 }
 
 #[tokio::test]
-async fn rose_nodes_and_rose_neigh_are_enetdown_while_packetd_is_out_of_reach() {
+async fn rose_nodes_rose_neigh_and_rose_routes_are_enetdown_while_packetd_is_out_of_reach() {
     let lsockemud = without_packetd().await;
-    for path in [&b"/proc/net/rose_nodes"[..], b"/proc/net/rose_neigh"] {
+    for path in [&b"/proc/net/rose_nodes"[..], b"/proc/net/rose_neigh", b"/proc/net/rose_routes"] {
         let answer = lsockemud.ask(Request::Open { path: path.to_vec() }, None).await;
         assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENETDOWN)), "{path:?}");
         assert!(answer.attached.is_none());

@@ -6,12 +6,13 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::select;
 use rustix::process::Uid;
+use urf::codec::rose::packet::Lci;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Obsolescence, Quality, Word};
 use urf::types::rose::Address;
 use urf::types::station::testing::id;
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::rose::{NeighborState, Path, Role, Station};
+use urf::wire::rose::{NeighborState, Party, Path, Role, Station, SwitchedCall, SwitchedSide};
 use urf::wire::station::{Neighbor, NeighborOptions};
 use urf::wire::{Bounded, Via};
 
@@ -634,6 +635,44 @@ fn a_rose_neighbor_keeps_its_number_as_routes_come_and_go_and_a_new_one_takes_th
     assert_eq!(numbers.of(&port("hf"), id("N0CALL")), Some(2));
     assert_eq!(numbers.of(&port("vhf"), id("N0CALL")), Some(6));
     assert_eq!(numbers.of(&port("hf"), id("W1AW")), None);
+}
+
+fn switched_side(neighbor: &str, lci: u16, address: &str, callsign: Option<&str>) -> SwitchedSide {
+    SwitchedSide {
+        neighbor: id(neighbor),
+        port: port("vhf"),
+        lci: Lci::try_from(lci).unwrap(),
+        station: Party {
+            address: urf::types::rose::Address::parse_str(address).unwrap(),
+            ax25: callsign.map(id),
+        },
+    }
+}
+
+#[test]
+fn rose_routes_has_a_line_for_each_switched_call_the_newest_first_with_each_sides_neighbor() {
+    let call = |calling, called| SwitchedCall {
+        calling,
+        called,
+        since: jiff::Timestamp::constant(1_766_400_000, 0),
+    };
+    let calls = [
+        call(
+            Some(switched_side("KZ2Y", 7, "2080123456", Some("N7LEM"))),
+            Some(switched_side("W1AW", 4095, "3100765432", Some("G4KLX-15"))),
+        ),
+        call(Some(switched_side("K5ABC", 26, "2080123456", None)), None),
+        call(None, Some(switched_side("W1AW", 1, "0000000000", Some("VK2DOT")))),
+    ];
+    let expected = concat!(
+        "lci  address     callsign   neigh  <-> lci  address     callsign   neigh\n",
+        "000  *           *          00000      001  *           VK2DOT-0   00003\n",
+        "01A  2080123456  *          00000      000  *           *          00000\n",
+        "007  2080123456  N7LEM-0    00001      FFF  3100765432  G4KLX-15   00003\n",
+    );
+    assert_eq!(RoseRouting::default().switched(&rose_routes(), &calls), expected);
+    let header = "lci  address     callsign   neigh  <-> lci  address     callsign   neigh\n";
+    assert_eq!(RoseRouting::default().switched(&rose_routes(), &[]), header);
 }
 
 #[test]

@@ -9,7 +9,7 @@ use proptest::strategy::Union;
 use strum::IntoEnumIterator;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, UnnumberedKind};
 
-use crate::codec::rose::packet::InterruptData;
+use crate::codec::rose::packet::{InterruptData, Lci};
 use crate::types::arngll::Group;
 use crate::types::ax25::Hop;
 use crate::types::ax25::testing::any_frame;
@@ -1265,12 +1265,44 @@ pub(super) fn any_objects() -> impl Strategy<Value = Objects> {
             name,
         },
     );
-    (protocol_objects(), protocol_objects(), protocol_objects(), few(relay), any::<(u64, u64)>())
-        .prop_map(|(ax25, netrom, rose, arngll, (count, bytes))| Objects {
+    (
+        protocol_objects(),
+        protocol_objects(),
+        protocol_objects(),
+        few(relay),
+        any::<(u64, u64)>(),
+        few(switched_call()),
+    )
+        .prop_map(|(ax25, netrom, rose, arngll, (count, bytes), switched)| Objects {
             ax25,
             netrom,
             rose,
             arngll,
             text_on_layer3_links: ax25::Discarded { count, bytes },
+            switched,
         })
+}
+
+fn switched_call() -> impl Strategy<Value = rose::SwitchedCall> {
+    let sides = prop_oneof![
+        switched_side().prop_map(|calling| (Some(calling), None)),
+        switched_side().prop_map(|called| (None, Some(called))),
+        (switched_side(), switched_side())
+            .prop_map(|(calling, called)| (Some(calling), Some(called))),
+    ];
+    (sides, at()).prop_map(|((calling, called), since)| rose::SwitchedCall {
+        calling,
+        called,
+        since,
+    })
+}
+
+fn switched_side() -> impl Strategy<Value = rose::SwitchedSide> {
+    (any_id(), port_name(), lci(), rose_party()).prop_map(|(neighbor, port, lci, station)| {
+        rose::SwitchedSide { neighbor, port, lci, station }
+    })
+}
+
+fn lci() -> impl Strategy<Value = Lci> {
+    (0u16..=0x0FFF).prop_map(|lci| Lci::try_from(lci).expect("twelve bits"))
 }
