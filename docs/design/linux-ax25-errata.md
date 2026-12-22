@@ -41,7 +41,8 @@ out-of-tree modules, at the commit named under Sources, in a virtual
 machine whose AX.25 port is linked to packetd over AXUDP.  The kernel
 did what R1 to R4, R6 to R13 and A1 say, and each of those entries names
 the test that showed it.  R5 concerns only the mainline source and was
-not run.
+not run.  What R9, R10 and R12 say about mainline also comes from the
+source alone, because the tests ran only the out-of-tree modules.
 
 The libax25 entries were confirmed by urf's tests, which run the
 unmodified library against files that lsockemud writes in the kernel's
@@ -219,8 +220,8 @@ packetd or urf paragraph of each entry describes the current behavior.
   Networking Conference), so ROSE entries are measured against X.25 for
   the packet layer and AX.25 for the link.  Behavior of the RATS switch
   is taken from Bernard Pidoux's descriptive specification
-  (`/home/cross/reference/rose-spec/rose-spec.md`), which also reports
-  a 24-hour capture from a Linux FPAC node.
+  (https://github.com/f6bvp/rose-spec), which also reports a 24-hour
+  capture from a Linux FPAC node.
 
 The source of the kernel, libax25, ax25-tools and FPAC was read to
 establish facts.  It is licensed under the GPL and the LGPL, and none of
@@ -476,15 +477,16 @@ packet, so a user who sends 256 octets in a frame produces a 256-octet
 DATA packet, and a frame whose PID is not text produces one that is two
 octets longer.
 
-**packetd.**  On reception, packetd holds a call of its own clients to
-the call's paclen, which is the packet size in force because ROSE does
-not negotiate one.  A longer DATA packet is not delivered, and packetd
-resets the call with cause local procedure error and diagnostic 39.  If
+**packetd.**  On reception, packetd limits a DATA packet on a call of
+its own clients to the call's paclen, which is the packet size in force
+because ROSE does not negotiate one.  A longer DATA packet is not
+delivered, and packetd resets the call with cause local procedure error
+and diagnostic 39.  If
 the call's neighbor or far end has the `long-data-packets` option,
 packetd accepts a DATA packet of any length and delivers it whole.
 
-A call that packetd switches between two neighbors is held to the `rose`
-block's paclen once it has been accepted.  A longer DATA packet from
+A call that packetd switches between two neighbors is limited to the
+`rose` block's paclen once it has been accepted.  A longer DATA packet from
 either side is not forwarded, and packetd resets both halves of the call
 with diagnostic 39.  The cause is local procedure error on the half that
 the packet came from, and remote procedure error on the other.  The
@@ -745,12 +747,12 @@ whose cause is "not obtainable".
 
 The maintained tree ignores a CLEAR REQUEST deliberately.  It did
 confirm such a request from 20 November 2026 (commit `7d6fb7e`) until 2
-December (commit `841cdb9`).  It stopped because a mainline neighbor
-with `routing_control` at 0 answered each confirmation with another
-CLEAR REQUEST, and the two nodes exchanged clears and confirmations
-endlessly, as fast as the link carried them.  The comment above
-`rose_unknown_lci` says that X.25 would confirm, and why the code does
-not.
+December (commit `841cdb9`).  It stopped because a Linux neighbor
+without commit `7d6fb7e` and with `routing_control` at 0 answered each
+confirmation with another CLEAR REQUEST, and the two nodes exchanged
+clears and confirmations endlessly, as fast as the link carried them.
+The comment above `rose_unknown_lci` says that X.25 would confirm, and
+why the code does not.
 
 **On the air.**  This affects a node that clears a call that Linux no
 longer has, for example the half of a switched call that mainline
@@ -763,18 +765,20 @@ cannot take a new call.
 **packetd.**  On a channel with no call packetd follows table C.3, state
 p1, for every neighbor, and there is no option to change that.  It
 confirms a CLEAR REQUEST.  It answers a CLEAR CONFIRMATION, or any other
-packet but a CALL REQUEST, with a CLEAR REQUEST whose cause is local
-procedure error and whose diagnostic is 20, and holds the channel until
-that clear is confirmed.
+packet of a type it knows except a CALL REQUEST, with a CLEAR REQUEST
+whose cause is local procedure error and whose diagnostic is 20, and
+holds the channel until that clear is confirmed.  R12 says what it does
+with a packet of a type it does not know.
 
 Against a neighbor that runs the maintained tree, or mainline in its
 default configuration, the only cost is that the clear packetd sends for
-a stray confirmation is itself never confirmed.  A mainline neighbor
-with `routing_control` at 0 would answer packetd's confirmation of a
-stray CLEAR REQUEST with another CLEAR REQUEST, and the endless exchange
-that made the maintained tree stop confirming would then run between
-that neighbor and packetd.  This was not tried, and it remains an open
-issue in packetd.
+a stray confirmation is itself never confirmed.  A neighbor that runs
+mainline, or the out-of-tree modules from before commit `7d6fb7e`, with
+`routing_control` at 0 would answer packetd's confirmation of a stray
+CLEAR REQUEST with another CLEAR REQUEST, and the endless exchange that
+made the maintained tree stop confirming would then run between that
+neighbor and packetd.  This was not tried, and it remains an open issue
+in packetd.
 
 **To reproduce.**  Send a CLEAR REQUEST to a Linux node on a channel
 that has no call.  Nothing comes back.  The test
@@ -942,12 +946,13 @@ it no harm.
 `r12_linux_ignores_a_packet_of_an_undefined_type_and_packetd_resets_the_call_with_diagnostic_33`
 saw this for type 0x03, with the same line in the kernel log as for R6.
 
-## R13. A reset sends again what was unacknowledged
+## R13. After a reset, unacknowledged DATA packets are retransmitted
 
-**Where.**  Mainline `net/rose/rose_in.c:117`, the RESET REQUEST case
-of `rose_state3_machine`, and `net/rose/rose_in.c:230`, the reset
-cases of `rose_state4_machine`; both call `rose_requeue_frames`
-(`net/rose/rose_subr.c:60`).
+**Where.**  `net/rose/rose_in.c:131`, in the RESET REQUEST case of
+`rose_state3_machine`, and `net/rose/rose_in.c:292`, in the reset cases
+of `rose_state4_machine`.  Both call `rose_requeue_frames`
+(`net/rose/rose_subr.c:60`).  In mainline the two calls are at lines 117
+and 230.
 
 **The standard.**  "The reset procedure is used to reinitialize the
 virtual call or permanent virtual circuit and in so doing removes in
@@ -971,8 +976,8 @@ the practice of ROSE and not of Linux alone.
 **On the air.**  If the far end refuses a packet for its length or its
 type, sending it again can never succeed.  The two ends exchange DATA
 and RESET REQUEST endlessly, as fast as the link carries them.  A
-600-octet DATA packet sent to a station that holds calls to 253 octets
-of data was seen to go out about once a millisecond until the far
+600-octet DATA packet sent to a station that limits DATA packets to 253
+octets of data was seen to go out about once a millisecond until the far
 station cleared the call.  A packet that the far end had accepted before
 the reset, but had not yet acknowledged, is delivered twice.
 
@@ -1112,7 +1117,7 @@ digipeater whose callsign begins with a digit, such as 9A1AAA, call
 **urf.**  lsockemud writes the file as the kernel did, and a test
 asserts what the library returns.
 
-## L3. `rs_config_get_paclen` answers 128 for any name
+## L3. `rs_config_get_paclen` returns 128 for any name
 
 **Where.**  libax25 `rsconfig.c`, `rs_config_get_paclen`; it is
 documented in `netax25/rsconfig.h`.
@@ -1221,9 +1226,9 @@ has no digipeater marked.
 
 **Since.**  Unchanged at `5b4b17b`.
 
-**urf.**  lsockemud does what the kernel did with the address it is
-given, in both cases.  A test asserts the frame the unmodified
-`rsdwnlnk` sends (`lsockemud/tests/user_access.rs`).
+**urf.**  lsockemud treats the address it is given as the kernel did,
+both with `AX25_IAMDIGI` and without it.  A test asserts the frame the
+unmodified `rsdwnlnk` sends (`lsockemud/tests/user_access.rs`).
 
 ## T3. A `connect` timed out with `alarm` reports the wrong error
 
@@ -1326,7 +1331,7 @@ from 1 to 7 and the 1989 paper's example uses 4.  Linux uses 7
 Linux neighbor's will see P(S) values outside its window and reset the
 call, which is why packetd's `rose` block has a `window` setting.
 
-**NET/ROM as it is spoken has two additions that its manual does not.**
+**NET/ROM in practice has two additions that are not in its manual.**
 NET/ROM has no standard, and the protocol chapter of its manual
 (`docs/packetd/netrom1.pdf`) is the reference.  The connect request it
 describes carries, after the transport header, the proposed window size
@@ -1372,9 +1377,10 @@ NET/ROM, only the layout of the network header and of the connect
 request was compared with the NET/ROM manual; its routing was not.
 
 For libax25, only the functions that read the kernel's files and the
-port files were exercised.  For ax25-tools and ax25-apps, only the calls
-each program makes were read; `listen`'s decoders, `ax25rtd`,
-`ax25mond`, `axgetput`, `axwrapper`, `ttylinkd` and `mheard` were not.
+port files were exercised.  For ax25-tools and ax25-apps, only the
+system calls and library calls that each program makes were read;
+`listen`'s decoders, `ax25rtd`, `ax25mond`, `axgetput`, `axwrapper`,
+`ttylinkd` and `mheard` were not.
 For FPAC, only the source that bears on the entries above was read:
 which socket requests and options `fpad` and its node use, and how much
 they read and write at a time.  FPAC's routing daemon and its other
