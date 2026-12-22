@@ -3,24 +3,25 @@
 ## Problem
 
 Clients of timberwolf, the software modem, need carrier-detect status in
-real time: packetd pauses its link timers while the channel is busy, and
-monitoring clients show channel activity.  Channel access itself, that
-is, carrier sense and p-persistence, belongs to the channel's TX thread
-and not to a client ([channel-access](channel-access.md)).  The polled
-`GetChannelStats` RPC is not enough for this, because its `occupancy`
-metric is averaged over time.  Clients need an instantaneous,
-edge-triggered DCD signal and a streaming interface for it.
+real time.  packetd pauses its link timers while the channel is busy,
+and monitoring clients show channel activity.  (Channel access itself,
+meaning carrier sense and p-persistence, is done by the channel's TX
+thread and not by a client; see [channel-access](channel-access.md).)
+Polling the `GetChannelStats` RPC is not enough for this, because its
+`occupancy` metric is averaged over time.  Clients need an
+instantaneous, edge-triggered DCD signal, and a streaming interface that
+delivers it.
 
-There must also be one authoritative DCD state per channel, so the
-signal level has to be measured once per channel and not once per
+There must also be a single authoritative DCD state for each channel, so
+the signal level has to be measured once per channel and not once per
 demodulator.
 
 ## Decision
 
-A streaming `WatchDcd` RPC and a unary `GetDcd` RPC report carrier
-detect.  Behind them, each channel has a single reader thread that runs
-`SignalMeter` and `DcdTracker` once, then fans out audio chunks to
-per-modulation demodulator threads.
+Carrier detect is reported by a streaming `WatchDcd` RPC and a unary
+`GetDcd` RPC.  To support them, each channel has a single reader thread
+that runs `SignalMeter` and `DcdTracker` once, and then passes each
+chunk of audio to a demodulator thread for each modulation.
 
 ## Design
 
@@ -35,9 +36,10 @@ channel "vhf0" with AFSK1200 + G3RUH9600:
   Thread B: open_input("hw:0") → SignalMeter → G3RUH pipeline → frame_tx
 ```
 
-If each modulation thread opened the audio device itself and ran its own
-`SignalMeter`, the measurement would be redundant, and each thread would
-overwrite the shared `ChannelTelemetry` in a last-writer-wins race.
+If each modulation's thread opened the audio device and ran its own
+`SignalMeter`, the same measurement would be made several times, and the
+threads would race to write the shared `ChannelTelemetry`, each
+overwriting the others' values.
 
 #### One reader per channel
 
@@ -61,29 +63,30 @@ channel "vhf0" with AFSK1200 + G3RUH9600:
   per sample (see "DCD state machine" below).
 - Writes the signal snapshot to `ChannelTelemetry`.  It is the only
   writer, so there is no race.
-- On a DCD edge, stores to the `dcd_active` AtomicBool and sends on
-  `dcd_tx`.  As with `frame_tx`, an error from `dcd_tx.send()` means
-  that there are no active subscribers and is silently ignored.
+- On a DCD edge, stores the new state in the `dcd_active` AtomicBool and
+  sends an event on `dcd_tx`.  An error from `dcd_tx.send()` means only
+  that there are no subscribers, so it is ignored, as it is for
+  `frame_tx`.
 - Distributes audio chunks to N demod threads via bounded channels.
 
-**Audio format:** The reader opens the device with the widest channel
-count required by any modulation on the channel, which it learns from
-the config at construction, and the buffer is always interleaved at that
-width.  Mono modulations read channel 0 from the interleaved buffer.
-Stereo (PSK direct-baseband I/Q) reads both.  Each demod thread receives
-the channel count at construction so that it can index the buffer
+**Audio format:** The reader opens the device with as many channels as
+the widest modulation on the timberwolf channel requires.  It is given
+that number at construction, from the config.  The buffer is always
+interleaved at that width.  Mono modulations read channel 0 from it, and
+stereo ones (PSK direct-baseband I/Q) read both.  Each demod thread is
+told the channel count at construction so that it can index the buffer
 correctly.
 
-**Fan-out channel:** `crossbeam_channel::bounded<Arc<[f32]>>`, bounded
-to ~4 chunks for backpressure.  `Arc<[f32]>` avoids copying the audio
-buffer per subscriber.
+**Fan-out channel:** This is a `crossbeam_channel::bounded<Arc<[f32]>>`
+that holds ~4 chunks, which provides backpressure.  Because the chunks
+are `Arc<[f32]>`, the audio is not copied for each subscriber.
 
-**Demod threads** receive audio chunks from the reader and run only
-pipeline → L2 decode → frame emit.  They have no `SignalMeter` and do
-not take the telemetry mutex for signal levels.  A demod thread runs
-until the reader is gone, not until the shutdown flag is set.  At
-shutdown the reader stops and drops its senders, and each demod thread
-finishes the chunks it was sent, so none is lost.  The loom model
+**Demod threads** receive audio chunks from the reader and only run the
+pipeline, decode L2 and emit frames.  They have no `SignalMeter`, and do
+not take the telemetry mutex for signal levels.  At shutdown the reader
+stops and drops its senders.  A demod thread does not watch the shutdown
+flag itself, but runs until the reader is gone, so it finishes the
+chunks it was sent and none is lost.  The loom model
 `every_chunk_read_reaches_every_demodulator_once_in_order` checks this.
 
 For each channel, `main.rs` calls `backend.open_input()` once, with the
@@ -95,9 +98,9 @@ per modulation.
 #### `DcdTracker`
 
 `DcdTracker` is a pure state machine in its own module,
-`timberwolf/src/dcd.rs`.  It does not depend on signal processing or
-`SignalMeter`: its input is a `bool`, and it tracks edges with a hold
-time.
+`timberwolf/src/dcd.rs`.  It does not depend on signal processing or on
+`SignalMeter`.  Its input is a `bool`, and it turns changes of that
+input into edges, with a hold time.
 
 **State model:**
 
@@ -114,43 +117,46 @@ time.
 - **Assert (Idle → Active):** immediate, on the first sample where
   `envelope > noise_floor * squelch_ratio`, with zero added latency.
 - **Deassert (Active → Idle):** only after the signal has been
-  continuously below threshold for `hold_samples`.  If the signal
-  reasserts during the hold period, the timer resets and DCD stays
+  continuously below the threshold for `hold_samples`.  If the signal
+  returns during the hold period, the timer is reset and DCD stays
   active.
 - **Hold time default:** the duration of the shortest valid frame, which
-  follows from the baud rate.  AFSK 1200: ~50ms.  G3RUH 9600: ~10ms.
-  The KDL config can override it.
+  follows from the baud rate.  For AFSK 1200 it is ~50ms, and for G3RUH
+  9600 ~10ms.  The KDL config can override it.
 
 **What carrier detect means.**  "CD means someone else is transmitting,
-or the RF channel is otherwise busy."  DCD therefore says that others
-have the channel busy: there is energy above the ambient level, whether
-or not it decodes.  The channel's own transmission never counts, because
-it mutes the tracker.
+or the RF channel is otherwise busy."  DCD is therefore asserted
+whenever there is energy above the ambient level, whether or not it can
+be decoded.  The channel's own transmission never counts, because the
+tracker is muted while it lasts.
 
-This is wider than AX.25 2.2's C2a.1 and Dire Wolf, where busy means
-that HDLC data is detected.  Dire Wolf's `dcd_change` and
-`hdlc_rec_data_detect_any` (hdlc_rec.c:764, 825) set it from the PLL's
-run of on-time transitions (`pll_dcd_signal_transition2`,
-fsk_demod_state.h:515, with `DCD_THRESH_ON` 30 of 32).  A carrier that
-is not packet therefore leaves the channel free there and busy here.
+This definition is wider than that of C2a.1 in AX.25 2.2 and of Dire
+Wolf, where busy means that HDLC data is being detected.  In Dire Wolf,
+`dcd_change` and `hdlc_rec_data_detect_any` (hdlc_rec.c:764, 825) are
+driven by the PLL, when enough of its recent transitions were on time
+(`pll_dcd_signal_transition2`, fsk_demod_state.h:515, with
+`DCD_THRESH_ON` 30 of 32).  A carrier that is not packet therefore
+leaves the channel free in Dire Wolf and makes it busy here.
 
-The squelch compares the envelope with the noise floor.  From a cold
-start the meter measures the ambient level for 100 ms before it judges
-anything against it, so receiver noise present at start does not make
-the channel busy.  After that the floor falls toward a quieter envelope
-within half a second, and rises toward a louder one over some fifty
-seconds.  It does not rise under a busy channel until the signal has
-lasted 60 seconds, so a transmission or a voice contact of up to a
-minute holds the channel busy until it ends.  A lasting rise in the
-receiver's noise is eventually taken for the new ambient level, and does
-not keep the transmitter off for good.  The envelope releases with a 10
-ms time constant, so the channel is free within about 0.2 s of a signal
-stopping, hold time included.
+The squelch compares the envelope with an estimate of the noise floor.
+After a cold start, the meter measures the ambient level for 100 ms
+before it compares anything with it, so that receiver noise present at
+startup does not make the channel busy.
+
+From then on the floor falls toward a quieter envelope within half a
+second, and rises toward a louder one over some fifty seconds.  While
+the channel is busy the floor does not rise until the signal has lasted
+60 seconds, so a transmission or a voice contact of up to a minute keeps
+the channel busy until it ends.  If the receiver's noise rises and stays
+higher, the new level is eventually taken as the ambient level, and the
+transmitter is not blocked forever.  The envelope releases with a 10 ms
+time constant, so the channel is free within about 0.2 s after a signal
+stops, including the hold time.
 
 **Rationale for zero-latency assert:** Missing a real carrier is worse
-than hallucinating a brief one, because a false DCD assertion costs one
-deferred TX slot and a missed carrier causes a collision.  LTE LAA
-Listen-Before-Talk and 802.11 CCA energy detection take the same
+than briefly detecting one that is not there.  A false assertion delays
+a transmission by one slot, whereas a missed carrier causes a collision.
+LTE LAA Listen-Before-Talk and 802.11 CCA energy detection take the same
 approach.
 
 **Interface:**
@@ -175,14 +181,15 @@ impl DcdTracker {
 ```
 
 **Calling convention:** `DcdTracker::update()` is called once per audio
-sample.  `hold_remaining` counts down in samples, so the precision of
-the hold time is one sample.
+sample.  `hold_remaining` is counted in samples, so the hold time is
+accurate to one sample.
 
 **Integration with `SignalMeter`:** `SignalMeter::process_with_dcd()`
-(`timberwolf/src/signal_meter.rs`) runs the meter over a chunk and feeds
-each sample's squelch decision, `signal_present`, to `dcd.update()`.  It
-returns the first DCD edge in the chunk, if any, and the reader thread
-uses that to decide whether to emit a `DcdEvent`.
+(`timberwolf/src/signal_meter.rs`) runs the meter over a chunk and
+passes the squelch decision for each sample, `signal_present`, to
+`dcd.update()`.  It returns the first DCD edge in the chunk, if there is
+one, and the reader thread uses that to decide whether to emit a
+`DcdEvent`.
 
 ### Proto API
 
@@ -220,15 +227,16 @@ message DcdEvent {
 - `DcdRequest.channel` is required.  An unknown channel returns
   `NOT_FOUND`.
 - `WatchDcd` sends the current state as its first message and edges
-  after that.  The server does not deduplicate the stream, so the
-  consumer decides what to act on.
+  after that.  The server does not remove duplicates from the stream, so
+  the client has to decide what to act on.
 - `GetDcd` returns a single `DcdEvent` with the current state.
 - The signal fields (`signal_rms`, `noise_rms`, `snr_db`) give the
-  conditions at the moment of the transition (stream) or at query time
+  conditions at the moment of the transition (stream) or of the query
   (unary).
-- The signal fields are `double`, as in `ChannelStats` and in the
-  internal `f64` representation.  (`SignalReport` uses `float` for
-  per-frame data; DCD events are channel-level like `ChannelStats`.)
+- The signal fields are `double`, to match `ChannelStats` and the
+  internal `f64` representation.  (`SignalReport` uses `float`, but it
+  describes a single frame, whereas a DCD event describes the channel,
+  as `ChannelStats` does.)
 
 ### Service layer plumbing
 
@@ -245,30 +253,30 @@ pub struct ChannelHandle {
 }
 ```
 
-- The reader thread writes `dcd_active` on every edge.  `GetDcd` reads
-  it without touching the broadcast channel or the telemetry mutex, as
-  is done for `ptt_active`.
-- `dcd_tx` is per-channel, with capacity 64.  It carries
-  `modem_api::DcdEvent`, the protobuf-generated type, as `frame_tx`
+- The reader thread writes `dcd_active` on every edge.  `GetDcd` can
+  then read it without touching the broadcast channel or the telemetry
+  mutex, in the same way as `ptt_active`.
+- `dcd_tx` is per-channel, with capacity 64.  It carries the
+  protobuf-generated type `modem_api::DcdEvent`, just as `frame_tx`
   carries `modem_api::Frame`.
 
 **`WatchDcd` handler:** builds the initial event from `dcd_active` and a
-telemetry snapshot, subscribes to `dcd_tx`, and puts the initial event
-before the broadcast stream.  Otherwise it is written as `ReceiveFrames`
-is.
+telemetry snapshot, subscribes to `dcd_tx`, and returns a stream of the
+initial event followed by the broadcast events.  In other respects it is
+written like `ReceiveFrames`.
 
-**Snapshot-subscribe race:** An edge could fire between the initial
+**Snapshot-subscribe race:** An edge could occur between the initial
 snapshot and the subscribe call.  At worst the client sees the initial
 state followed by a duplicate edge to the same state.  The server
-delivers both, and the consumer has to handle this.
+delivers both, and the client has to handle this.
 
 **Edge between snapshot and subscribe:** An edge can also be lost.  If
-the client snapshots `true`, a `false` edge fires during subscription
-setup, and then a `true` edge fires, the client sees `[true, true]`.
-This is acceptable because the client converges on the correct state at
-the next edge.  The alternative, locking the broadcast channel during
-the snapshot, adds contention on the hot path for a vanishingly rare
-race.
+the snapshot is `true`, and then a `false` edge and a `true` edge occur
+while the subscription is being set up, the client sees `[true, true]`.
+This is acceptable, because the client has the correct state again at
+the next edge.  The alternative is to lock the broadcast channel during
+the snapshot, which would add contention on the hot path to prevent a
+very rare race.
 
 **`GetDcd` handler:** reads the `dcd_active` AtomicBool, takes a
 telemetry snapshot, and returns a single `DcdEvent`.
@@ -287,8 +295,8 @@ telemetry snapshot, and returns a single `DcdEvent`.
   immediately, never deasserts.
 - **Cold start:** the initial state is Idle, and the first `true`
   produces an assert edge.
-- **Hold time parameterization:** different hold durations, verify
-  timing.
+- **Hold time parameterization:** the timing is checked for different
+  hold durations.
 - **Repeated same-state edge delivered:** DCD is active, drops out
   briefly (deassert) and reasserts.  All three edges are delivered:
   assert, deassert, reassert.  The stream does not suppress the second
@@ -296,10 +304,10 @@ telemetry snapshot, and returns a single `DcdEvent`.
 - **Snapshot-subscribe race duplicate delivered:** send a synthetic
   `true` edge after constructing a `true` initial event.  Both events
   arrive, because the stream layer does not filter.
-- **Lost edge between snapshot and subscribe:** snapshot `true`, then
-  inject `false` and `true` edges during subscription setup.  The client
-  sees `[true, true]`, having lost the `false`, and converges on the
-  correct state at the next real edge.
+- **Lost edge between snapshot and subscribe:** take a snapshot of
+  `true`, then inject `false` and `true` edges during subscription
+  setup.  The client sees `[true, true]` without the `false`, and has
+  the correct state again at the next real edge.
 
 ### Integration tests: `SignalMeter` + `DcdTracker`
 
@@ -331,16 +339,16 @@ telemetry snapshot, and returns a single `DcdEvent`.
 
 ## Files affected
 
-| File | Change |
+| File | Contents |
 |------|--------|
-| `proto/modem.proto` | Add `DcdRequest`, `DcdEvent`, `WatchDcd`, `GetDcd`; add `bool dcd_active = 15` to `ChannelStats` |
-| `src/dcd.rs` | New module: `DcdTracker` type |
-| `src/signal_meter.rs` | Add `process_with_dcd()` method |
-| `src/main.rs` | Add `dcd_active`, `dcd_tx` to `ChannelHandle`; restructure channel spawn to reader + demod threads |
-| `src/processing.rs` | Split into reader thread (audio + meter + DCD) and demod threads (pipeline + L2 only) |
-| `src/service.rs` | Add `WatchDcd` and `GetDcd` handlers; update `build_channel_stats` to populate `dcd_active` |
-| `src/telemetry.rs` | No structural change; signal fields now written by reader only |
-| `Cargo.toml` | Add `crossbeam-channel` dependency |
+| `proto/modem/proto/modem.proto` | `DcdRequest`, `DcdEvent`, `WatchDcd` and `GetDcd`, and `bool dcd_active = 15` in `ChannelStats` |
+| `src/dcd.rs` | The `DcdTracker` type |
+| `src/signal_meter.rs` | The `process_with_dcd()` method |
+| `src/main.rs` | `dcd_active` and `dcd_tx` in `ChannelHandle`; spawns the reader and demod threads of each channel |
+| `src/rx_thread.rs` | The reader thread (audio + meter + DCD) and the demod threads (pipeline + L2 only) |
+| `src/service.rs` | The `WatchDcd` and `GetDcd` handlers; `build_channel_stats` populates `dcd_active` |
+| `src/telemetry.rs` | The signal fields, which only the reader writes |
+| `Cargo.toml` | The `crossbeam-channel` dependency |
 
 **Deferred:** Optional `dcd_hold_ms` field in KDL channel config.
 Currently derived from the fastest baud rate on the channel.  Config
