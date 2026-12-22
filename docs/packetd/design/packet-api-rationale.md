@@ -1,21 +1,22 @@
 # The Packet API: rationale
 
-Why [packet-api.md](packet-api.md) describes the interface it does:
-what `packet.v1` replaced, what other packet radio and networking
-interfaces do, the models considered, and the owner's decisions.
-Rule labels of two letters, and section names in quotation marks, are
-packet-api.md's, except that rules labeled DP, RG and LM are explained
-further in
+This document gives the reasons for the interface that
+[packet-api.md](packet-api.md) describes: what `packet.v1` replaced,
+what other packet radio and networking interfaces do, the models that
+were considered, and the decisions of the project's owner.
+
+A label of two letters and a number, such as DS1, names a rule in
+packet-api.md, and a section name in quotation marks is a section of
+that document.  Rules labeled DP, RG and LM are explained further in
 [ax25-netrom-architecture.md](ax25-netrom-architecture.md), which holds
-packetd's own policy.  A section number is this document's.
+packetd's own policy.  Section numbers refer to this document.
 
 ## 1. What v1 replaced
 
-`packet.v1` replaced `service Packet` v0 and the session interface,
-both deleted on 2026-10-16.  The owner (2026-10-13) found v0 "just
-too sloppy" to show other groups, and asked for something "a lot more
-robust and sockets-like".  v0's faults, and the rules that answer
-them:
+`packet.v1` replaced `service Packet` v0 and the session interface.  The
+owner (2026-10-13) found v0 "just too sloppy" to show other groups, and
+asked for something "a lot more robust and sockets-like".  These were
+v0's faults, and the rules in v1 that correct them:
 
 | v0 | v1 |
 |---|---|
@@ -27,51 +28,54 @@ them:
 | A restart of the server was invisible. | Instances (DS4, IN1). |
 | Monitor and datagram subscribers dropped silently. | `Dropped` (ST8). |
 
-The owner also directed that addresses be protocol-specific, never a
-generic address with a kind tag; that `oneof` be used wherever
-something may be one of several protocols; and that the proto be the
-parse boundary, with invalid states unrepresentable as far as protobuf
-allows and every other constraint written down in packet-api.md.
+The owner also gave three directions for the proto.  Addresses are
+protocol-specific, never a generic address with a kind tag.  `oneof` is
+used wherever something may be one of several protocols.  The proto is
+the parse boundary: invalid states are unrepresentable as far as
+protobuf allows, and every other constraint is written down in
+packet-api.md.
 
 ## 2. What other packet radio APIs do
 
 The 2026-10-13 design drew on Linux's AF_AX25, AF_NETROM and AF_ROSE
 (`/home/cross/reference/mod-orphan/net/{ax25,netrom,rose}`), LinBPQ's
 BPQ host API, AGWPE emulation and RHP (`/home/cross/reference/linbpq`),
-and JNOS2 (`/home/cross/reference/jnos2/2.0q`).  What that survey
-decided:
+and JNOS2 (`/home/cross/reference/jnos2/2.0q`).  That survey led to
+these decisions:
 
 1. **Protocol-specific addresses, as Linux has them.**  A callsign and
    a digipeater path for AX.25, a node and a user for NET/ROM, an
    X.121 address and a callsign for ROSE.
-2. **Reasons arrive as events and are typed per protocol.**  None of
-   the three gets this right.  Linux keeps them out of band
-   (`SO_ERROR`, `SIOCRSGCAUSE`); LinBPQ scrapes node text.  The
-   kernel's classes (refused, reset, timed out, unreachable) are the
-   floor, and ROSE's cause and diagnostic are carried whole.
-3. **An orderly close drains before disconnecting.**  None of the
-   three does, and Linux and JNOS2 lose queued data on close.  Abort
-   is separate.
-4. **Backpressure is the reader's.**  A client that stops reading
-   causes RNR or a choke, as in JNOS2 and Linux.  It never comes from
-   a global pool, as in LinBPQ.
-5. **Ownership ends with the owner.**  As JNOS2 frees a dead process's
-   sockets and RHP a closed WebSocket's handles, but by stated rules
-   ("Object Lifetimes").
-6. **The application decides before the call is confirmed.**  Linux's
-   `ROSE_DEFER` offers this for ROSE alone, as an option: with it set,
+2. **Reasons arrive as events and are typed per protocol.**  None of the
+   three gets this right.  Linux keeps the reasons out of band
+   (`SO_ERROR`, `SIOCRSGCAUSE`), and LinBPQ scrapes node text for them.
+   packet.v1 distinguishes at least the classes that the kernel does
+   (refused, reset, timed out, unreachable), and carries ROSE's cause
+   and diagnostic whole.
+3. **An orderly close drains before disconnecting.**  None of the three
+   does this, and Linux and JNOS2 lose queued data on close.  Abort is a
+   separate operation.
+4. **Backpressure comes from the reader.**  A client that stops reading
+   causes RNR or a choke, as in JNOS2 and Linux.  It never comes from a
+   global buffer pool running short, as it does in LinBPQ.
+5. **Ownership ends with the owner.**  JNOS2 frees the sockets of a dead
+   process, and RHP frees the handles of a closed WebSocket.  packet.v1
+   does the same, but by stated rules ("Object Lifetimes").
+6. **The application decides before the call is confirmed.**  Linux
+   offers this for ROSE alone, as the option `ROSE_DEFER`.  With it set,
    a call is held until the application issues `SIOCRSACCEPT`
-   (`af_rose.c:1143-1149,1480-1491`); without it, and always for AX.25
-   and NET/ROM, the kernel confirms the call before the application
-   sees it.  LinBPQ attaches a call to the first free stream before
-   any application can refuse it.  In packet.v1 every call rings
-   until answered (AN2).
+   (`af_rose.c:1143-1149,1480-1491`).  Without it, and always for AX.25
+   and NET/ROM, the kernel confirms the call before the application sees
+   it.  LinBPQ attaches a call to the first free stream before any
+   application can refuse it.  In packet.v1 every call rings until
+   answered (AN2).
 7. **Never succeed early.**  RHP's `open` succeeds before the call
    connects, and AGWPE announces DISCONNECTED before the link drops.
 
-Where each system gets the callsigns it answers to, and what it does
-with a call to one of them, decided what the station's identity holds
-(SI1, SI2) and how packetd dispatches what arrives (DP1 to DP9):
+The next table shows where each system gets the callsigns it answers to,
+and what it does with a call to one of them.  It is the basis for what
+the station's identity holds (SI1, SI2) and for how packetd dispatches
+what arrives (DP1 to DP9):
 
 | | Linux | LinBPQ | JNOS2 |
 |---|---|---|---|
@@ -106,8 +110,8 @@ against it (2026-10-13):
 > circuit would remain "live" until explicitly closed or reaped.
 > That's what the "Disconnect" RPC is supposed to be.
 
-Hence the server-side objects of "Objects and Descriptors".  Two other
-models were rejected:
+This is why the objects of "Objects and Descriptors" are kept on the
+server side.  Two other models were rejected:
 
 - **A socket is a stream.**  It ties the circuit's lifetime to a gRPC
   call.
@@ -117,38 +121,39 @@ models were rejected:
 
 ## 4. Lifetimes
 
-From 2026-10-13 until 2026-12-16 the design let a client that had lost its
-connection come back within a grace period, 30 s by default, and find its
-endpoints, calls and circuits as it had left them.  The argument was that
-a connection between two live processes might fail briefly, and that
-losing every caller to it was the worse outcome.  It was never an answer
-to a restart of the implementation, after which there is nothing to come
-back to.
+From 2026-10-13 until 2026-12-16 the design let a client that had lost
+its connection come back within a grace period, 30 s by default, and
+find its endpoints, calls and circuits as it had left them.  The
+argument was that a connection between two live processes might fail
+briefly, and that losing every caller because of it was the worse
+outcome.  A grace period could not help when the implementation itself
+restarted, because then there is nothing to come back to.
 
-The owner ended it (2026-12-16): "Sudden disconnection from a client
-should be gracefully cleaned up; client reconnect is not a supported
-use-case."  The clients are programs of the same station, most often on
-the same host, and no case was known of the failure the grace period was
-for.  Its cost was known.  The implementation had to time each client's
-absence, count the bytes delivered on every circuit, number its events,
-recognize a call asked for twice, and keep the result of every call and
-circuit for five minutes, and the client library had to do its part of
-each.  Meanwhile the far end of a circuit was held busy on behalf of a
-client that might never return.
+The owner removed the grace period (2026-12-16): "Sudden disconnection
+from a client should be gracefully cleaned up; client reconnect is not a
+supported use-case."  The clients are programs of the same station, most
+often on the same host, and nobody knew of a case of the failure that
+the grace period was meant for.  Its cost was known.  The implementation
+had to time each client's absence, count the bytes delivered on every
+circuit, number its events, recognize a call asked for twice, and keep
+the result of every call and circuit for five minutes, and the client
+library had to do its part of each.  Meanwhile the far end of a circuit
+was held busy on behalf of a client that might never return.
 
-So every object now lasts as long as the stream it is used through (OS1),
-and a client as long as its `Register` stream (CL3).  This comes near to
-the model the owner had ruled out in section 3, in which a socket is a
-stream, and differs from it in what that ruling asked for: the object is
-still the implementation's, named by a descriptor, and may exist before
-its stream is opened.  The order in which a client takes its steps is the
-owner's as well (2026-12-16): "Bind merely creates an endpoint, thus
-associating some client with an address.  Until the client issues a Listen
-or Connect on it, anything arriving for that endpoint should be dropped."
-`Connect` on an endpoint replaces `Dial`, which named its own source.  The
-endpoint stays when the call it placed connects or fails, as an XTI
-endpoint stays bound, so that a client may call out from the endpoint it
-listens on.
+So every object now lasts as long as the stream it is used through
+(OS1), and a client as long as its `Register` stream (CL3).  This comes
+near to the model that the owner had ruled out in section 3, in which a
+socket is a stream.  It still differs in what that ruling asked for: the
+object belongs to the implementation, is named by a descriptor, and may
+exist before its stream is opened.  The owner also decided the order in
+which a client takes its steps (2026-12-16): "Bind merely creates an
+endpoint, thus associating some client with an address.  Until the
+client issues a Listen or Connect on it, anything arriving for that
+endpoint should be dropped."  A call is therefore placed with `Connect`
+on an endpoint, and its source is the endpoint's address.  The endpoint
+stays when the call it placed connects or fails, as an XTI endpoint
+stays bound, so that a client may call out from the endpoint it listens
+on.
 
 ## 5. The 2026-10-19 redesign
 
@@ -177,7 +182,8 @@ The kernel's constraints, and what each cost:
 ### 5.2 What other networking interfaces do
 
 The owner asked what systems other than BSD sockets offer that fits
-packet radio better.  What the survey found, and what was taken:
+packet radio better.  This is what a survey of them found, and what
+packet.v1 took from each:
 
 - **TLI and XTI** (System V, from the OSI transport service).  A call
   arrives as an indication, answered by `t_accept` or `t_snddis`:
@@ -264,9 +270,9 @@ sequences into an 8 KiB buffer (`L4Code.c`), and JNOS2 ignores the
 flag.  A packet is therefore whole only where the far end
 reassembles, and the interface says so (PK3).
 
-The implementation may cut any circuit packet into frames as the
-channel suggests.  An unconnected packet is always one frame (BN5).
-The difference is the mechanism: an unconnected packet is an explicit
+The implementation may split any circuit packet into frames as the
+channel suggests.  An unconnected packet is always one frame (BN5).  The
+difference is the mechanism: an unconnected packet is an explicit
 request, and a circuit is a stream.  A Kantronics TNC, for example,
 learns nearby nodes from beacon and ID frames, which it cannot read in
 pieces.
@@ -274,10 +280,11 @@ pieces.
 ### 5.5 Endpoints, routing and link modes
 
 An endpoint is a name and is owned by one client.  Fan-out, such as
-several programs interested in beacons, belongs to a service that
-owns the name.  Watching traffic one does not own is the monitor's
-job, which is why APRS reception, whose frames go to any of hundreds
-of destinations and to names others own, goes through the monitor.
+several programs interested in beacons, belongs to a service that owns
+the name.  Watching traffic that one does not own is the monitor's job.
+APRS reception goes through the monitor for that reason: APRS frames are
+addressed to any of hundreds of destinations, and to names that others
+own.
 
 Every call is routed, and a bound name is a loopback route (RG1, RG2).
 Unconnected packets are link-local.  An endpoint may leave its SSID
@@ -285,43 +292,45 @@ open, since an address is a callsign and an SSID; there is no
 endpoint for every callsign, which on a shared channel would answer
 other stations' calls.
 
-That reason is about AX.25, and about NET/ROM above it, where the
+That reason applies to AX.25, and to NET/ROM above it, where the
 callsign is the first thing a frame names and the only thing that says
-it is for this station.  A ROSE call is addressed by X.121 address
-first: the network routes it by address, and one that arrives for an
-address bound here is this station's to answer or refuse whatever
-callsign it names.  An endpoint for every callsign at its address then
-answers no other station's call, so a ROSE endpoint may name its
-address alone and take the callsigns no other endpoint names, as Linux
-gives such a call to a listener bound with no callsign (rose-spec 7.3)
-and as FPAC relies on for the calls no program of its own takes.  The
-callsign still comes before the call user data identifier, since the
-callsign is the service asked for and the identifier only what the call
-carries, and the endpoint places no calls, since the callsign of a ROSE
-call is the user it is placed for (BN1; 2026-12-21).
+the frame is for this station.  A ROSE call is addressed by X.121
+address first.  The network routes it by address, so a call that arrives
+for an address bound here is for this station to answer or refuse,
+whatever callsign it names.  An endpoint for every callsign at its
+address then answers no other station's call.  A ROSE endpoint may
+therefore name its address alone, and it takes the callsigns that no
+other endpoint names.  Linux does the same when it gives such a call to
+a listener bound with no callsign (rose-spec 7.3), and FPAC relies on
+that for the calls that no program of its own takes.  When a call is
+matched to an endpoint, the callsign still comes before the call user
+data identifier, because the callsign is the service asked for and the
+identifier is only what the call carries.  Such an endpoint places no
+calls, because the callsign of a ROSE call is the user it is placed for
+(BN1; 2026-12-21).
 
-The modem changes modulation and framing per frame.  A circuit keeps
-the mode it was set up in (LM4): no protocol negotiates a mode change,
-the digipeaters in a path must hear it too, the channel is shared,
-symbol rates are limited by band (FCC Part 97, §97.307(f)), and
-several circuits may ride one link.  A call's mode comes from the
-request, the configured neighbor, or the port's default (LM1).  What
-the implementation learns is never used to choose a mode (LM2): if the
-stations around a node call in AX.25 only because none tried IL2P,
-learning would entrench AX.25 and the better mode configured as the
-port's default would never be used.
+The modem can change modulation and framing for every frame, but a
+circuit keeps the mode it was set up in (LM4).  There are several
+reasons for that: no protocol negotiates a mode change, the digipeaters
+in a path must hear it too, the channel is shared, symbol rates are
+limited by band (FCC Part 97, §97.307(f)), and several circuits may ride
+one link.  A call's mode comes from the request, the configured
+neighbor, or the port's default (LM1).  What the implementation learns
+is never used to choose a mode (LM2): if the stations around a node call
+in AX.25 only because none tried IL2P, learning would entrench AX.25 and
+the better mode configured as the port's default would never be used.
 
 ### 5.6 Control in band
 
 Option changes and the ends of a circuit are `Control` messages on the
-circuit's stream (CO1), so that each takes effect at its place among
-the data: a paclen change applies from the packet after it.  Each is
+circuit's stream (CO1), so that each takes effect at its place among the
+data: a paclen change applies from the packet after it.  Each is
 answered by a `ControlResponse`, and a refusal leaves the stream open.
 A unary `SetOption` was considered and rejected for losing that
-ordering.  `Control` is for circuits only; an endpoint's and a dialed
-call's operations stay unary, because the point is to control the
-circuit.  The `Outstanding` event and the option that enabled it are
-gone; a client that wants its send queue polls `CircuitStat`.
+ordering.  `Control` is for circuits only.  The operations on an
+endpoint and on a dialed call are unary, because the point of `Control`
+is to control the circuit.  No event reports the state of the send
+queue; a client that wants it polls `CircuitStat`.
 
 ### 5.7 Protobuf, Cap'n Proto and generated protos
 
@@ -357,21 +366,21 @@ By the owner, 2026-10-13 unless dated otherwise.
 | Socket model | Server-side objects named by opaque descriptors; each lasts as long as the stream it is used through (DS1 to DS5, OS1; 2026-12-16). |
 | Reconnect | Not supported: a client that goes is cleaned up in order, and a program that returns is a new client (CL3; 2026-12-16, replacing the grace period of 2026-10-13). |
 | Package naming | Per-protocol packages: `packet.v1.ax25.Address` (TY1). |
-| Telnet and SSH | Leave the interface.  From urf-e5u.21 until urf-5l8.4 (both 2026-10-16) they had an interface of their own, `proto/terminal`; since then stationd answers them itself, and `proto/terminal` is deleted. |
+| Telnet and SSH | Not part of the interface; stationd answers them itself (2026-10-16). |
 | INP3 | A NET/ROM routing method ("Protocol Notes"). |
 | Retention | None.  A circuit that closes before its client has attached keeps what arrived, and its cause, for that one attachment (LC7; 2026-12-16). |
 | Station callsigns | The implementation knows none of its own; each comes from `Bind`, `Configure`, or a neighbor or route (SI1). |
 | Station identity | A declarative, station-owned `Configure`; dispatch DP1 to DP4; PID dispatch and shared links (SI1, DP1 to DP9). |
 | Implementation configuration | Holds no address or route; those come from the station surface (SI1, SI2; 2026-10-16). |
 | Monitor `heard` | Kept ("Monitoring"). |
-| Closing an endpoint | Never drops a connected call (AN6, from urf-e5u.2). |
-| Abandoning an AX.25 call | Follows SDL C4.2: the link goes on asking and disconnects after a UA (LC4; ukza-831.96.33, 2026-10-15). |
-| The circuit model | `circuit_lifecycle.tla` revised in place from the old interface's model (2026-10-15); again for this design, adding `Owned` and `UnownedEnds` (2026-10-19); and again when objects came to end with their streams, adding `RingsAListener` and dropping `DialedOnce` (ax25-netrom-architecture.md, "The circuit specification"; 2026-12-16). |
+| Closing an endpoint | Never drops a connected call (AN6). |
+| Abandoning an AX.25 call | Follows SDL C4.2: the link goes on asking for a connection, and disconnects after a UA (LC4; 2026-10-15). |
+| The circuit model | `circuit_lifecycle.tla` models this design.  `Owned` and `UnownedEnds` (2026-10-19), and `RingsAListener` (2026-12-16), are among the properties it checks (ax25-netrom-architecture.md, "The circuit specification"). |
 | Terminology | "The implementation" is any server of `packet.v1`; packetd is urf's. |
 | urf's client | One concrete `urf::packetd::Protocol`, no trait (2026-10-16). |
 | Migration | A cutover, not a staged plan: "Get rid of the old API now.  Just delete it.  Then fix everything to build and work with the new API" (2026-10-16). |
 | Objects | Full typestate: `Endpoint`, `Dialed`, `Ringing`, `Circuit`, each typed by protocol (DS1; 2026-10-19). |
-| Names | Plan 9's, with `Bind` for announce: `Bind`, `Listen`, `Answer`, `Reject`, with `Connect` in place of `Dial` since 2026-12-16; `Dialed` and `Ringing`; `Unanswered`; `Connected` and `Failed`; `Attach`, `SendPkt`, `CircuitStat`; `Control` and `ControlResponse`; `Port` (2026-10-19). |
+| Names | Plan 9's, with `Bind` for announce: `Bind`, `Listen`, `Answer`, `Reject`, and `Connect` (2026-12-16); `Dialed` and `Ringing`; `Unanswered`; `Connected` and `Failed`; `Attach`, `SendPkt`, `CircuitStat`; `Control` and `ControlResponse`; `Port` (2026-10-19). |
 | Answering | Every call rings until answered or rejected; answer times AX.25 5 s, NET/ROM 30 s, ROSE 60 s, longer on request up to a configured maximum (AN4; 2026-10-13, renamed 2026-10-19). |
 | Endpoints | One object for a name, for calls and unconnected packets alike; owned by one client; no endpoint for every callsign, but an open SSID allowed, the most specific winning (BN1, AN8; 2026-10-19); a ROSE endpoint may name its X.121 address alone and takes the callsigns there no other endpoint names, since a call for an address bound here is already this station's (BN1; 2026-12-21). |
 | Packets | No circuit types; a write is a packet; continuation marking is the implementation's; each circuit reports its largest packet (PK1 to PK3; 2026-10-19). |
@@ -384,8 +393,8 @@ By the owner, 2026-10-13 unless dated otherwise.
 | Neighbors | A callsign on a port; configured by the station through their own RPCs, learned and tracked by the implementation (NB1 to NB3; 2026-10-19).  A neighbor carries a set of options, each a workaround for another implementation's erratum that the station names for that neighbor alone; none is on by default, because each departs from a standard (NB1; 2026-12-21).  The options that describe the neighbor's AX.25 are the neighbor's alone; those that describe the ROSE implementation at the far end of a call may be set on a neighbor or, in the ROSE node's configuration, on a prefix of the far end's address (NB1, SI1; 2026-12-22). |
 | Port description | A port reports its medium, bit rate, largest frame, default mode and the modes it offers; a modem's and channel's names stay out ("Information and Statistics"; 2026-10-13, revised 2026-10-19). |
 | Control | In band on a circuit's stream, one `ControlResponse` for each `Control`; options one at a time; circuits only (CO1, CO2; 2026-10-19). |
-| Abort | A request of its own, as XTI's `t_snddis` is, so that it never waits behind data; in place of the message on the stream (LC3; 2026-12-16). |
-| Statistics | Per circuit (`CircuitStat`) and per neighbor (`NeighborStat`), queried; no reception data on circuit packets; `Outstanding` removed ("Information and Statistics", NB3, "Monitoring"; 2026-10-19). |
+| Abort | A request of its own, as XTI's `t_snddis` is, so that it never waits behind data (LC3; 2026-12-16). |
+| Statistics | Per circuit (`CircuitStat`) and per neighbor (`NeighborStat`), queried; no reception data on circuit packets ("Information and Statistics", NB3, "Monitoring"; 2026-10-19). |
 | Encoding | Protobuf, with per-protocol types generated from generic definitions (5.7; 2026-10-19). |
 | Dialing | `Connect` places a call from a bound endpoint, and returns the call's stream: its descriptor, progress, then `Connected` or `Failed`.  Ending the stream abandons the call, as `Reject` does (LC4, LC5; 2026-12-16). |
 | The text | The draft of 2026-10-23, in prose, is the contract, and replaces the 2026-10-19 text; what described one provider's design went to ax25-netrom-architecture.md (2026-12-15). |
@@ -393,56 +402,60 @@ By the owner, 2026-10-13 unless dated otherwise.
 | Digipeater endpoints | An AX.25 endpoint may be bound as a digipeater, named for the digipeater's address; it rings with each connection request whose next digipeater is that address, places calls for other stations through it, and comes before the provider's own repeating and ROSE user access (DG1 to DG4; 2026-12-21).  Mirroring the kernel was rejected, and so was building it from raw frames. |
 
 Linux's `AX25_IAMDIGI` is the precedent for the digipeater endpoint.
-A listening socket with the option set, bound to an address, is given
-each connection request whose next digipeater not yet repeated is that
-address (`net/ax25/ax25_in.c:336-338`); the socket it accepts has the
-station called as its own address, and a path back to the caller on
-which that address and every digipeater after it are marked as having
-repeated (`ax25_digi_invert`, `ax25_addr.c`).  A socket with the option
-set may also place a call whose leading digipeaters are marked as
-repeated (`af_ax25.c:1262`).  FPAC's `fpad`, and `rsuplnk` and
-`rsdwnlnk` under `ax25d`, build a ROSE switch's user access on it.
+When a listening socket has the option set and is bound to an address,
+it is given each connection request whose next digipeater not yet
+repeated is that address (`net/ax25/ax25_in.c:336-338`).  The socket
+that it accepts has the station called as its own address.  Its path
+leads back to the caller, with that digipeater address and every
+digipeater after it marked as having repeated (`ax25_digi_invert`,
+`ax25_addr.c`).  A socket with the option set may also place a call
+whose leading digipeaters are marked as repeated (`af_ax25.c:1262`).
+FPAC's `fpad`, and `rsuplnk` and `rsdwnlnk` under `ax25d`, build a ROSE
+switch's user access on this.
 
 packet.v1 names the endpoint for the digipeater's address, where the
-kernel binds a socket to the call's source and marks each hop.  The owner
-chose this on 2026-12-21: the name is then always the address the
-endpoint holds on the air, one endpoint serves every call in both
-directions, no far station's callsign is ever bound, and a list of hops
-that carries no marks cannot be marked wrongly.  BN3 already lets a
-client send a raw frame from an endpoint that is a digipeater in the
-frame's path marked as having repeated it, which is how a client repeats
-frames itself.  A raw frame has no link state, so a client could build a
-circuit through itself that way only by running AX.25 in the client.  The
-digipeater endpoint gives the provider's links the same place in the
-path, so that the circuit's state machine, retries and flow control stay
-the provider's.
+kernel binds a socket to the call's source and marks each hop.  The
+owner chose this on 2026-12-21 for four reasons.  The name is then
+always the address that the endpoint holds on the air, one endpoint
+serves every call in both directions, no far station's callsign is ever
+bound, and a list of hops that carries no marks cannot be marked
+wrongly.
+
+A client can also repeat frames itself, because BN3 lets it send a raw
+frame from an endpoint that is a digipeater in the frame's path, marked
+as having repeated it.  A raw frame has no link state, so a client could
+build a circuit through itself that way only by running AX.25 in the
+client.  The digipeater endpoint gives the provider's links the same
+place in the path, so that the circuit's state machine, retries and flow
+control stay the provider's.
 
 ## 7. The gaps closed on 2026-12-15
 
 A review of the 2026-10-19 design found places where it was silent,
 contradicted itself, or could not be implemented as written.  The owner
 adopted every resolution proposed (2026-12-15).  What was decided is in
-packet-api.md under the labels given; this is why.
+packet-api.md under the labels given.  This section gives the reasons.
 
-**The client is named in each request (CL2).**  The design tied a
-client to a "connection", but gRPC replaces connections without telling
-the program, and a proxy carries many programs on one.  So each request
-carries the client's descriptor in its metadata.
+**The client is named in each request (CL2).**  A client cannot be
+identified by its "connection", because gRPC replaces connections
+without telling the program, and a proxy carries many programs on one.
+Each request therefore carries the client's descriptor in its metadata.
 
-**An event is not named after a descriptor.**  `Ringing` was both, so
-the event is `Ring`, and `Bind` replies `Bound`, which has room for the
-answer time and backlog granted.
+**An event is not named after a descriptor.**  `Ringing` is the
+descriptor of a call, so the event that announces the call is `Ring`.
+`Bind` replies `Bound`, which has room for the answer time and backlog
+granted.
 
 **Abandoning and connecting can cross (LC4).**  A `Reject` of a dialed
-call that has connected reports that it did and changes nothing.  Ending
-the circuit instead was the alternative, but the client would then have
-disconnected a far end it had not yet been told of.
+call that has connected reports that it did and changes nothing.  The
+alternative was to end the circuit, but the client would then have
+disconnected a far end that it had not yet been told of.
 
 **Abandoning a NET/ROM call (LC4).**  A CONNECT ACK for a call already
-abandoned was to be answered with a reset.  Linux ignores a reset unless
-told otherwise and JNOS2 has none, so the far end's circuit would have
-stayed up.  It is answered with a DISCONNECT REQUEST, which every
-implementation takes.
+abandoned is answered with a DISCONNECT REQUEST, which every
+implementation accepts.  If it were answered with a reset, the far end's
+circuit could stay up, because Linux ignores a reset unless told
+otherwise and JNOS2 has none.
 
 **Stale and ended descriptors (DS3, DS4, LC6).**  The instance
 is checked first because the key that made an earlier instance's
@@ -450,14 +463,16 @@ descriptors is gone, so nothing else about them can be checked.
 `Reject` and `Close` succeed on them, since a client that
 is cleaning up has what it wants.
 
-**Replies never read (DS5).**  What an `Answer` or a `Bind` had made could
-not be found by a client that gave up waiting for the reply, since
-`Objects` gave numbers only.  It now gives a client its own descriptors.
+**Replies never read (DS5).**  A client that gives up waiting for the
+reply to an `Answer` or a `Bind` needs a way to find what the request
+made.  `Objects` therefore gives a client its own descriptors, and not
+only numbers.
 
-**Dispatch, beyond SABM (AN5, DP1 to DP5).**  The rules covered SABM
-alone.  NET/ROM and ROSE calls, UI frames and frames to repeat now have
-theirs, and a name is answered for only in its own protocol, so that a
-NET/ROM endpoint's callsign does not draw DMs to AX.25 callers.
+**Dispatch, beyond SABM (AN5, DP1 to DP5).**  There are rules for
+NET/ROM and ROSE calls, UI frames and frames to repeat, as well as for
+SABM.  A name is answered for only in its own protocol, so that a
+NET/ROM endpoint's callsign does not cause DMs to be sent to AX.25
+callers.
 
 **Routing (RG1 to RG3, RT1).**  `RouteAdd` takes ROSE routes only, as
 NET/ROM's static routing is a property of its neighbors.  Where a first
@@ -465,21 +480,23 @@ hop is a neighbor on two ports and the request names neither, the
 provider refuses rather than guesses, since the wrong choice transmits
 on the wrong channel.
 
-**Far-end options (NB1, SI1).**  The implementation a ROSE call option
-works around may be several nodes past the neighbor, so a station needs
-to name it by a range of addresses.  A route has a prefix, and at first
-routes carried the options.  But the options describe the far end, which
-is the same whichever neighbor a call goes through, and a route
-describes the next hop.  The two also have different owners.  A
-routing program clears the routes when it starts, adds its own, and
-deletes and adds them as links fail, and none of its requests says
-anything about options, so each clear discarded what the operator had
-set.  The options are therefore a table of the ROSE node's own
-configuration, by address prefix, and no route request reads or changes
-it.  The neighbor keeps the same options, for a station that knows only
-what its neighbor runs, and a call has those of both.  The two kinds of
-option are separate types, so that a far end cannot be given one that
-describes a neighbor's AX.25.
+**Far-end options (NB1, SI1).**  The implementation that a ROSE call
+option works around may be several nodes past the neighbor, so a station
+needs to name it by a range of addresses.  A route has a prefix, but
+routes are the wrong place for the options, for two reasons.  The
+options describe the far end, which is the same whichever neighbor a
+call goes through, while a route describes the next hop.  The two also
+have different owners.  A routing program clears the routes when it
+starts, adds its own, and deletes and adds them as links fail.  None of
+its requests says anything about options, so each clear would discard
+what the operator had set.
+
+The options are therefore a table in the ROSE node's own configuration,
+by address prefix, and no route request reads or changes it.  The same
+options can be set on a neighbor, for a station that knows only what its
+neighbor runs, and a call has those of both.  Options that describe a
+neighbor's AX.25 are a separate type, so that a far end cannot be given
+one of them.
 
 The table is set with `Configure`, which otherwise restarts ROSE when
 its node changes.  A circuit reads the table once, when it is set up, so
@@ -491,33 +508,33 @@ conflict, because a frame's protocol is known before its address is
 looked up.  A call being dialed or ringing holds its link, or two
 clients could dial the same pair at once.
 
-**Every ending has an event and a reason.**  A caller who gave up, and
-an endpoint closed under a ringing call, produced nothing.  `Abandoned`
-is telephony's word for a caller who hangs up before an answer, and
-`Local.ABANDONED` is the same for a dialed call its client rejected.
-`REJECTED` was never produced and `RESTARTED` was never sent, so both
-are gone.
+**Every ending has an event and a reason.**  That includes a caller who
+gives up, and an endpoint that is closed under a ringing call.
+`Abandoned` is telephony's word for a caller who hangs up before an
+answer, and `Local.ABANDONED` is the same for a dialed call that its
+client rejected.
 
-**Each failure is reported one way (ER1, ER2).**  Several reasons sat
-under two statuses, or were both a status and a `Local` reason.  The
-rule is now one of time: a request that is refused makes nothing and is
-a status, and something that existed and ended has a reason.
+**Each failure is reported one way (ER1, ER2).**  A failure is never
+both a status and a `Local` reason, and never has two statuses.  Which
+one it gets depends on when it happens.  A request that is refused makes
+nothing, and is reported as a status.  Something that existed and then
+ended has a reason.
 
 **Nothing follows a goodbye (LC2).**  Data written after a `Disconnect`
-is a client's mistake, and ends its stream, but the far end is owed the
-orderly end it was promised.
+is a client's mistake, and ends its stream.  The disconnect still
+completes in order, because the far end was promised that.
 
 **NET/ROM aliases (BN1).**  An alias in NODES must name one station, so
 the identity's alias cannot be advertised by an endpoint, nor any alias
 by an endpoint whose SSID is open.
 
 **Configuration in any order (SI1, RT1).**  A station's programs start
-in no particular order, so a route or an endpoint for a protocol not yet
-running is taken, and takes effect when the protocol starts.
+in no particular order, so a route or an endpoint for a protocol that is
+not yet running is accepted, and takes effect when the protocol starts.
 
-**When a shared link ends (DP8).**  The rule kept a link up once it had
-carried a layer 3 frame, forever.  Layer 3 now uses a link only while a
-circuit's traffic rides it or routing keeps it up.
+**When a shared link ends (DP8).**  Layer 3 uses a link only while a
+circuit's traffic rides it or routing keeps it up.  If having once
+carried a layer 3 frame were enough, the link would stay up forever.
 
 **Labels.**  One letter and a number read as AX.25's T1 and N2, or as
 layer 2, or as a page of the SDL, so every label has two letters.
