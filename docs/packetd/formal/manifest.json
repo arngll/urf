@@ -39,6 +39,7 @@
   "ax25_negotiation.cfg": {"spec":"ax25_negotiation","expect":"holds"},
   "ax25_negotiation_call_tries.cfg": {"spec":"ax25_negotiation","expect":"holds"},
   "ax25_negotiation_fallback.cfg": {"spec":"ax25_negotiation","expect":"violates","invariant":"AsksForWhatWasSettled"},
+  "ax25_negotiation_late_ua.cfg": {"spec":"ax25_negotiation","expect":"violates","invariant":"ConnectedAtTheAgreedModulus"},
   "ax25_negotiation_reopen.cfg": {"spec":"ax25_negotiation","expect":"violates","invariant":"ConnectedAtTheAgreedModulus"},
   "ax25_outbox.cfg": {"spec":"ax25_outbox","expect":"holds"},
   "ax25_outbox_mod128.cfg": {"spec":"ax25_outbox","expect":"holds"},
