@@ -213,7 +213,8 @@ fn the_first_circuit_seeds_hold() {
 /// normally, the caller of a ROSE call that it cleared it.
 #[test]
 fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
-    for seed in 0..16 {
+    let called_end_polls_a_caller_whose_disc_was_lost = [36, 46, 163, 214];
+    for seed in (0..16).chain(called_end_polls_a_caller_whose_disc_was_lost) {
         for plan in [faulty(40), faulty_netrom(40), faulty_rose(40), faulty_rose_transit(40)] {
             let outcome = run(seed, Plan { resets: false, ..plan });
             let protocol = plan.protocol;
@@ -222,6 +223,17 @@ fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
             let ended = ended(protocol).map(Some);
             assert_eq!(outcome.closed, ended, "seed {seed}, {protocol:?}");
         }
+    }
+}
+
+#[test]
+fn a_called_end_whose_last_text_was_never_acknowledged_hears_a_reset_where_the_caller_hung_up() {
+    for seed in [21, 83] {
+        let outcome = run(seed, Plan { resets: false, ..faulty(40) });
+        assert_eq!(outcome.heard[1], outcome.written[0], "seed {seed}");
+        assert_eq!(outcome.heard[0], outcome.written[1], "seed {seed}");
+        let closed = [session::Closed::Normal, session::Closed::Reset].map(Some);
+        assert_eq!(outcome.closed, closed, "seed {seed}");
     }
 }
 

@@ -2813,7 +2813,22 @@ fn a_digipeater_heard_repeating_a_call_is_reported_until_the_call_is_answered() 
 }
 
 #[test]
-fn a_peer_with_no_link_to_us_resets_the_session_rather_than_disconnecting_it() {
+fn a_peer_with_no_link_to_us_resets_a_session_whose_text_it_has_not_acknowledged() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    session.send(Pid::NoLayer3, Bytes::from_static(b"greeting")).unwrap();
+    lt.process_requests();
+    assert_eq!(i_frame_info(&port_rx), b"greeting");
+    deliver(
+        &mut lt,
+        &frame_tx,
+        &Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Dm, Final::NotFinal),
+    );
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Reset)));
+}
+
+#[test]
+fn a_peer_with_no_link_to_us_has_hung_up_where_nothing_of_ours_is_unacknowledged() {
     let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(up()));
     deliver(
@@ -2821,7 +2836,7 @@ fn a_peer_with_no_link_to_us_resets_the_session_rather_than_disconnecting_it() {
         &frame_tx,
         &Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Dm, Final::NotFinal),
     );
-    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Reset)));
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
 }
 
 #[test]

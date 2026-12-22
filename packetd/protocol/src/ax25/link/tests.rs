@@ -1956,8 +1956,36 @@ fn a_dm_while_connected_or_recovering_brings_the_link_down() {
         assert!(matches!(link, Link::Disconnected(_)), "{name}");
         assert!(effects.transmit.is_empty(), "{name}: nobody to answer");
         assert_eq!(effects.timers, Timers::stop(TimerId::T1).and_stop(TimerId::T3), "{name}");
-        assert_eq!(effects.indications, vec![Indication::NoLink { remote: remote() }], "{name}");
+        let hung_up = Indication::Disconnect { remote: remote() };
+        assert_eq!(effects.indications, vec![hung_up], "{name}");
     }
+}
+
+#[test]
+fn a_dm_with_a_frame_of_ours_unacknowledged_says_the_peer_has_no_link() {
+    let mut ctx = link_context();
+    let (sending, _) = send(connected_link(&mut ctx), &mut ctx);
+    let (link, effects) = sending.handle(&mut ctx, Event::FrameReceived(dm_response()));
+    assert_eq!(link.to_string(), "Disconnected");
+    assert_eq!(effects.indications, vec![Indication::NoLink { remote: remote() }]);
+
+    let mut ctx = link_context();
+    let (sending, _) = send(connected_link(&mut ctx), &mut ctx);
+    let (recovering, _) = sending.handle(&mut ctx, Event::T1Expired);
+    let (link, effects) = recovering.handle(&mut ctx, Event::FrameReceived(dm_response()));
+    assert_eq!(link.to_string(), "Disconnected");
+    assert_eq!(effects.indications, vec![Indication::NoLink { remote: remote() }]);
+}
+
+#[test]
+fn a_dm_once_the_peer_has_acknowledged_all_we_sent_is_the_peer_hanging_up() {
+    let mut ctx = link_context();
+    let (link, _) = send(connected_link(&mut ctx), &mut ctx);
+    let rr = remote_to_local::s_response(SupervisoryKind::Rr, 1, Final::NotFinal);
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(rr));
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
+    assert_eq!(link.to_string(), "Disconnected");
+    assert_eq!(effects.indications, vec![Indication::Disconnect { remote: remote() }]);
 }
 
 #[test]
@@ -3459,7 +3487,10 @@ fn a_dm_on_a_link_that_is_up_hands_out_what_the_peer_sent_first() {
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
         assert_eq!(
             (link.to_string(), effects.indications),
-            ("Disconnected".to_string(), vec![unread(), Indication::NoLink { remote: remote() }])
+            (
+                "Disconnected".to_string(),
+                vec![unread(), Indication::Disconnect { remote: remote() }]
+            )
         );
     }
 }
