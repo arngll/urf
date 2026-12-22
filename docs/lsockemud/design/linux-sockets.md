@@ -1079,8 +1079,11 @@ packet packetd reports for the circuit.
 A Linux program at the far end would read each DATA packet of a
 sequence as a record of its own.  An operator whose station has calls
 to such programs gives the `message-per-packet` option, in packetd's
-identity file, to the neighbor they are routed through or to the ROSE
-route to those programs' addresses (errata, "Options").  packetd then
+identity file, to the neighbor they are routed through or, in a
+`far-end` stanza, to the prefix of those programs' addresses (errata,
+"Options").  Neither is a program's to change: no routing ioctl carries
+an option, and one that clears or adds routes leaves both as the
+operator wrote them.  packetd then
 sends each write on those calls as one DATA packet with the M bit
 clear, and the circuit's largest packet is the most one DATA packet
 carries on the link the call goes over.
@@ -1092,10 +1095,10 @@ which is what X.25 asks for.  The packet is not delivered, and a
 program on lsockemud's socket is told nothing of the reset: the call
 goes on, as it did in the kernel after a reset, and what the far
 program wrote is missing.  With the `long-data-packets` option on the
-same neighbor or route, packetd takes a DATA packet of any length on
+same neighbor or prefix, packetd takes a DATA packet of any length on
 those calls, and the program reads it as one record.  A station that
 talks to Linux programs over ROSE therefore usually wants both options
-on the neighbor or the route.
+on the neighbor or the prefix.
 
 With `ROSE_DEFER` set on a listening socket, lsockemud does not answer
 a call when it rings.  It hands the socket to `accept` with the call
@@ -1184,15 +1187,14 @@ that must match, and the neighbor on the AX.25 interface the route
 names.  When packetd has not configured that neighbor on the
 interface's port, lsockemud adds it first, with the route's
 digipeaters, as the kernel made a neighbor for a route that named a new
-one; a neighbor that is configured keeps its own digipeaters.  When
-packetd already lists the route, lsockemud sends nothing, because
-adding the route again without options would take away the ones its
-operator gave it.
-`SIOCDELRT` removes the route, whatever options it has, and a route
-packetd lacks is `EINVAL`.
-`SIOCRSCLRRT` removes every ROSE route `RouteStat` lists.  A device that
-is no AX.25 interface of lsockemud's, or a route to the address of one
-of lsockemud's ROSE interfaces, is `EINVAL`, the kernel's answer.
+one; a neighbor that is configured keeps its own digipeaters.  Adding a
+route packetd already has changes nothing.  `SIOCDELRT` removes the
+route, and a route packetd lacks is `EINVAL`.  `SIOCRSCLRRT` removes
+every ROSE route `RouteStat` lists.  A device that is no AX.25 interface
+of lsockemud's, or a route to the address of one of lsockemud's ROSE
+interfaces, is `EINVAL`, the kernel's answer.  FPAC's `fpad` clears the
+table when it starts and adds its own routes, and none of these requests
+touches the options the operator gave a neighbor or a far end.
 
 ### Packet sockets
 
@@ -1967,7 +1969,9 @@ family, and is the same code for each.
   bit.  A `write` longer than the circuit's largest packet is divided
   by lsockemud into writes of that length, each a record of its own at
   the far end.  Qualified data is not divided: a qualified `write`
-  longer than the circuit's largest packet is dropped.
+  longer than the circuit's largest packet is dropped.  A call whose
+  neighbor or far end has `message-per-packet` in packetd's identity
+  file sends each write as one DATA packet, as the kernel did.
 * `sendto` with an address on a ROSE socket is refused with
   `EOPNOTSUPP`, where the kernel sent the data when the address was
   the socket's peer's.

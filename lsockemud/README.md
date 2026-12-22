@@ -134,6 +134,12 @@ ROSE route packetd holds is removed, whoever added it, a route added
 with `packetctl` included.  With FPAC running, keep the station's ROSE
 routes in FPAC's configuration and nowhere else.
 
+The options that work around the ROSE implementation at the far end of a
+call, such as `message-per-packet` for a Linux node, are not routes and
+stay in packetd's identity file, in a `far-end` stanza for the prefix of
+its addresses.  They are not `fpad`'s to change: clearing and adding
+routes leaves them as they are.
+
 ## Programs
 
 A program uses librax25 in one of three ways.  It may be linked with
