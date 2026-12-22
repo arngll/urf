@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! packetd, spoken to directly over its session interface: a TNC
-//! places a call.  Nothing else of the interface is needed.
+//! The client side of packetd's session interface: placing calls,
+//! sending UI frames and monitoring a port.
 
 use std::fmt;
 use std::num::NonZeroU16;
@@ -17,7 +17,8 @@ use urf::wire::{Bounded, Settings};
 
 use crate::path::Path;
 
-/// How much a circuit holds in either direction before it waits.
+/// The number of received events queued for the emulator before the task
+/// that reads the circuit waits.
 const QUEUE: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

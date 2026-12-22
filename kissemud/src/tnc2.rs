@@ -124,7 +124,7 @@ impl Session {
         let cmd = parts[0].to_ascii_uppercase();
         let args = if parts.len() > 1 { parts[1].trim() } else { "" };
 
-        // Commands that handle their own prompt
+        // These commands produce their own prompt.
         match cmd.as_str() {
             "CONNECT" | "C" => return self.cmd_connect(args),
             "MYCALL" | "MY" => return self.cmd_mycall(args),
@@ -143,7 +143,7 @@ impl Session {
             _ => {}
         }
 
-        // Commands that return a response string followed by the prompt
+        // These commands return a response, and the prompt is added below.
         let response = match cmd.as_str() {
             "ECHO" => self.cmd_echo(args),
             "UNPROTO" => self.cmd_unproto(args),
@@ -350,7 +350,7 @@ impl FrontEnd for Session {
         }
 
         for &byte in data {
-            // Stream switch character exits converse mode
+            // The stream switch character exits converse mode.
             if self.mode == Mode::Converse && byte == self.stream_switch_char {
                 self.mode = Mode::Command;
                 actions.push(Action::Output(b"cmd: ".to_vec()));

@@ -16,11 +16,11 @@ pub(crate) enum Action {
         path: Path,
         user: station::Id,
     },
-    /// Disconnect the current stream.
+    /// Disconnect a stream.
     Disconnect {
         stream: u8,
     },
-    /// Send data on the current stream.
+    /// Send data on a stream.
     SendData {
         stream: u8,
         data: Vec<u8>,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! PTY management for TNC emulator.
+//! PTY management for the TNC emulator.
 //!
 //! Portable across Unix platforms (Linux, FreeBSD).  Non-Unix
 //! platforms get a stub returning `Unsupported`.
@@ -35,10 +35,8 @@ pub fn open_pty(config: &PtyConfig) -> std::io::Result<OwnedFd> {
     raw.make_raw();
     tcsetattr(&master, OptionalActions::Now, &raw)?;
 
-    // Set non-blocking.
     fcntl_setfl(&master, fcntl_getfl(&master)? | OFlags::NONBLOCK)?;
 
-    // Get slave path and create symlink.
     let slave_path = PathBuf::from(OsString::from_vec(ptsname(&master, Vec::new())?.into_bytes()));
 
     let _ = std::fs::remove_file(&config.symlink_path);

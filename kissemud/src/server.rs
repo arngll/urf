@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-//! TNC emulator server — PTY read loop and node integration.
+//! The event loop of an emulated TNC.
 //!
-//! Opens a PTY, feeds bytes to the TNC2 state machine,
-//! and routes resulting actions (connect/disconnect/data) through
-//! the node's shared state to the packet node.  Portable across
-//! Unix platforms (Linux, FreeBSD).
+//! Opens a PTY, feeds the bytes read from it to the TNC2 or WA8DED state
+//! machine, and carries out the resulting actions (connect, disconnect,
+//! send data) through packetd.  Portable across Unix platforms (Linux,
+//! FreeBSD).
 
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
@@ -29,11 +29,9 @@ const QUEUE: usize = 64;
 
 /// Start the TNC emulator for a given configuration.
 ///
-/// Opens a PTY, wraps its master fd in `AsyncFd`, and runs an event loop
-/// that bridges the TNC2 state machine to the packet node via the circuit mux.
-///
-/// Returns `Ok(())` after spawning the background task, or `Err` if the PTY
-/// could not be opened.
+/// Returns `Ok(())` after spawning the event loop as a background task, or
+/// at once if the TNC is disabled.  Returns `Err` if the PTY could not be
+/// opened.
 pub(crate) fn start_tnc_emulator(
     config: &Port,
     packetd: &urf::dial::Address,
@@ -224,7 +222,7 @@ impl Emulator {
         self.events.insert(stream, circuit.events);
     }
 
-    /// Dispatch TNC actions produced by the state machine.
+    /// Carry out the actions produced by the state machine.
     async fn dispatch(&mut self, actions: Vec<Action>) -> Result<(), Error> {
         for action in actions {
             match action {

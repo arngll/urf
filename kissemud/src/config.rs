@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! What a kissemud is told: packetd it speaks to, and the TNCs it
-//! presents.
+//! The configuration file: the address of packetd, and the TNCs to
+//! emulate.
 //!
 //! ```kdl
 //! daemon {
@@ -27,7 +27,7 @@ mod schema;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
-    /// packetd's session interface, as `packetd::dial` takes it:
+    /// The address of packetd's session interface, displayed as
     /// `unix:/path` or `http://host:port`.
     pub(crate) daemon: urf::dial::Address,
     pub(crate) ports: Vec<Port>,
@@ -39,8 +39,7 @@ pub(crate) struct Port {
     pub(crate) enabled: bool,
     pub(crate) pty_path: PathBuf,
     pub(crate) streams: Streams,
-    /// The station the TNC identifies as; `MYCALL` at the TNC
-    /// changes it.
+    /// The TNC's initial station ID, which the `MYCALL` command changes.
     pub(crate) id: station::Id,
     pub(crate) port: String,
     pub(crate) mode: Mode,
