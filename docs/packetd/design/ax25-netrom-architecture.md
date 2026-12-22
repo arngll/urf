@@ -3967,8 +3967,9 @@ Direwolf's own call is SABME first.  Once it has packetd's UA it sends
 its XID command, as C5.3 describes, and packetd answers it on the
 connected link.  The SABME has already settled modulo 128 by then, and
 both XIDs name it.  Direwolf offers REJ, SREJ and SREJ multiframe with a
-window of 32, and packetd's answer settles REJ and its own window of 7,
-with I fields of 256 octets, T1 at 3000 ms and ten retries.
+window of 32, and packetd's answer settles SREJ with the multi-frame form
+and its own window of 7, with I fields of 256 octets, T1 at 3000 ms and
+ten retries.
 
 Direwolf segments a message longer than N1 on every modulo 128 link,
 whether or not XID was exchanged.  After an exchange packetd reassembles
@@ -3982,16 +3983,23 @@ debug line in the log (urf-73c.7).  Direwolf's entry as a neighbor
 therefore needs the `segment-unnegotiated` option wherever it is named
 `v20+`.  With the option, 600 octets cross whole in both directions.
 
-The tests lose one I frame of four by putting a relay between Direwolf
-and `axinetd` that drops it once.  After an exchange both ends recover
-with REJ, and the sender goes back to the lost frame and sends it and
-the two after it again.  packetd never offers SREJ, in this exchange or
-in any other: nothing in its configuration selects it (urf-73c.5).  On a
-`v20+` link Direwolf uses SREJ by its own default for version 2.2, and
-packetd answers its SREJ by sending the lost frame alone.  The same can
-happen early on a link Direwolf called: packetd may send I frames as
-soon as it has sent UA, and Direwolf asks with SREJ for one lost before
-the XID response arrives.  The tests of REJ wait for that response.
+The tests lose one or two I frames of four by putting a relay between
+Direwolf and `axinetd` that drops each once.  After an exchange both ends
+recover with SREJ, and the sender sends again only what was lost.  Where
+frames 1 and 2 are lost, whichever end missed them asks with one SREJ
+whose N(R) is 1 and whose information field lists 2, and the other sends
+the two in that order.  Direwolf sets F in its SREJ, because its N(R) is
+its V(R), and packetd leaves F clear.  On a `v20+` link there is no
+exchange, but Direwolf uses SREJ by its own default for version 2.2, and
+packetd answers it by sending the lost frame alone.  packetd itself asks
+with REJ there, since nothing was settled.  The same holds early on a
+link Direwolf called: packetd may send I frames as soon as it has sent
+UA, before the XID command arrives.  The tests of loss after an exchange
+wait for packetd's response.
+
+The LinBPQ tests lose one frame of five that packetd sends on a link its
+XID exchange settled.  LinBPQ asks for it with SREJ, F clear, and
+acknowledges all five once packetd has sent that one again.
 
 What the JNOS2 tests found.  JNOS2 answers XID only on a link it already
 has, and places its own calls with SABM and no XID; to an XID from a
@@ -4135,7 +4143,10 @@ Every SREJ packetd sends has F clear, in either form, and so acknowledges
 nothing; T2's RR does that.  LinBPQ acts on an SREJ only when F is set, and
 then sends N(R)'s frame alone, never reading a list (`L2Code.c`,
 `SFRAME`).  So a frame LinBPQ sent and packetd lost comes again when a
-timer runs out rather than when packetd asks (urf-73c.9).
+timer runs out rather than when packetd asks (urf-73c.9).  This matters
+only at a window of six or less: at modulo 8 with a window of seven every
+frame out of sequence may be an old one come again, and packetd answers
+it with REJ.
 
 A peer's SREJ is read by the frame parser, at the link's modulus, into
 the list of frames it names (`Frame::selected`), and the link sends each

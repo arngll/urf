@@ -5,7 +5,7 @@ use crate::station::{DIREWOLF, PACKETD, Setup};
 
 const PACKETD_XID: [&str; 6] = [
     "classes 2100",
-    "functions REJ, modulo 128",
+    "functions SREJ, modulo 128, SREJ multiframe",
     "receives 256 octets",
     "window 7",
     "T1 3000 ms",

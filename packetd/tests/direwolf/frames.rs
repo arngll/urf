@@ -90,6 +90,10 @@ pub fn rejects(frames: &[Frame], src: &str) -> Vec<String> {
                 ControlField::S { kind: SupervisoryKind::Rej | SupervisoryKind::Srej, .. }
             )
         })
-        .map(|frame| frame.control.to_string())
+        .map(|frame| format!("{}{}", frame.control, listed(&frame.info)))
         .collect()
+}
+
+fn listed(info: &[u8]) -> String {
+    info.iter().map(|octet| format!(", r{}", octet >> 1)).collect()
 }

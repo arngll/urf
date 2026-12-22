@@ -57,6 +57,12 @@ fn pair(bin: &Path, packetd_call: &str, nodecall: &str, netrom: Option<&str>) ->
     pair_over(bin, packetd_call, nodecall, netrom, None)
 }
 
+#[derive(Clone, Copy)]
+struct Loss {
+    share: f64,
+    seed: u64,
+}
+
 /// The same, over a channel that loses the given share of what crosses
 /// it and delays the rest by 20 ms.
 ///
@@ -64,7 +70,7 @@ fn pair(bin: &Path, packetd_call: &str, nodecall: &str, netrom: Option<&str>) ->
 /// so `ether --udp` relays between it and the modem, losing and
 /// delaying as one of its own channels does.  Both stations' AXIP
 /// addresses point at the relay, and each hears the other through it.
-fn lossy_pair(bin: &Path, packetd_call: &str, nodecall: &str, loss: f64) -> Pair {
+fn lossy_pair(bin: &Path, packetd_call: &str, nodecall: &str, loss: Loss) -> Pair {
     pair_over(bin, packetd_call, nodecall, None, Some(loss))
 }
 
@@ -73,7 +79,7 @@ fn pair_over(
     packetd_call: &str,
     nodecall: &str,
     netrom: Option<&str>,
-    loss: Option<f64>,
+    loss: Option<Loss>,
 ) -> Pair {
     let dir = log_dir();
     let bins = bins();
@@ -98,7 +104,7 @@ fn pair_over(
     );
     children.push(linbpq::start(bin, &dir, &cfg, telnet, &dir.join("linbpq.log"), &[]));
 
-    if let Some(share) = loss {
+    if let Some(Loss { share, seed }) = loss {
         let ether = Ether::start_with(
             &bins,
             &dir,
@@ -107,6 +113,8 @@ fn pair_over(
             &[
                 "--loss",
                 &format!("2m={share}"),
+                "--seed",
+                &seed.to_string(),
                 "--delay",
                 "20",
                 "--udp",
@@ -333,7 +341,7 @@ fn linbpq_frmrs_our_xid_and_takes_the_one_in_its_own_order() {
 #[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
     let bin = linbpq_bin();
-    let pair = lossy_pair(&bin, "N7LEM", "G8BPQ-1", 0.2);
+    let pair = lossy_pair(&bin, "N7LEM", "G8BPQ-1", Loss { share: 0.2, seed: 1 });
 
     // B is the node's bye, so LinBPQ disconnects once it has the
     // frame: the call ends when the exchange is done rather than on a
@@ -464,6 +472,63 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
         "a window of {WINDOW} cannot pass {i_frames} frames on {acks} acknowledgments"
     );
     assert!(acks > 1, "the sender never had to stop and wait, so nothing was flow controlled");
+}
+
+#[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
+fn linbpq_asks_with_srej_for_the_frame_it_missed_and_packetd_sends_that_one_alone() {
+    const LOSES_THE_EIGHTH_FRAME: Loss = Loss { share: 0.05, seed: 336 };
+    let bin = linbpq_bin();
+    let pair = lossy_pair(&bin, "N7LEM", "G8BPQ-1", LOSES_THE_EIGHTH_FRAME);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut frames = runtime.block_on(watch(&pair.sessions));
+
+    let _ = bins().place_call(&[
+        "G8BPQ-1",
+        "--from",
+        "N7LEM",
+        "--protocol",
+        "ax25",
+        "--port",
+        "udp",
+        "--sessions",
+        &pair.sessions,
+        "--send",
+        &"PORTS\r".repeat(200),
+        "--seconds",
+        "15",
+    ]);
+
+    let mut seen = std::vec::Vec::new();
+    runtime.block_on(async {
+        while let Ok(Some(frame)) =
+            tokio::time::timeout(Duration::from_secs(2), frames.recv()).await
+        {
+            seen.push(frame);
+        }
+    });
+    let numbered: std::vec::Vec<String> = support::ax25_frames(&seen)
+        .iter()
+        .filter(|f| !matches!(f.control, urf_protocol::ax25::ControlField::U { .. }))
+        .map(|f| format!("{} {}", f.src, f.control))
+        .collect();
+    assert_eq!(
+        numbered,
+        [
+            "N7LEM I s0 r0",
+            "N7LEM I s1 r0",
+            "N7LEM I s2 r0",
+            "N7LEM I s3 r0",
+            "N7LEM I s4 r0",
+            "G8BPQ-1 SREJ r1",
+            "N7LEM I s1 r0",
+            "N7LEM RR r0 p",
+            "G8BPQ-1 RR r5 f",
+        ],
+        "linbpq:\n{}\npacketd:\n{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("packetd.log"))
+    );
 }
 
 /// Two links to LinBPQ at once, one each way.
