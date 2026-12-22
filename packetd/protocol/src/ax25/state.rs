@@ -912,8 +912,8 @@ impl Asked for Sabme {
     const MODULUS: Modulus = Modulus::Mod128;
 }
 
-/// A SABME asked after a DM to our XID: modulo 128 if the peer takes
-/// it, and nothing settled.  A DM says the peer has no link, not that
+/// A SABME asked after a DM to our XID, or no answer to it: modulo 128
+/// if the peer takes it, and nothing settled.  A DM says the peer has no link, not that
 /// it has no v2.2, since a station with no link answers any command
 /// but SABM(E) with DM (C4.1) and C5.2 takes only an FRMR to the XID
 /// to mean v2.0; Linux and JNOS2 answer this way and take the SABME.
@@ -2877,8 +2877,8 @@ pub(crate) enum ConnectRequestResult {
     Sabm(SabmSent, Effects),
     /// SABME sent: a v2.2 link, at modulo 128 if the peer takes it.
     Sabme(SabmeSent, Effects),
-    /// The tentative SABME sent after a DM to our XID: modulo 128 if
-    /// the peer takes it, and a SABM if it refuses.
+    /// The tentative SABME sent after a DM to our XID, or no answer to
+    /// it: modulo 128 if the peer takes it, and a SABM if it does not.
     SabmeTried(SabmeTried, Effects),
     /// The tentative SABME refused, waiting out T1 for a UA that
     /// would still make the link at modulo 128.
@@ -3073,6 +3073,11 @@ fn no_negotiation(ctx: &mut LinkContext) -> ConnectRequestResult {
     ConnectRequestResult::Sabm(SabmSent::new(), ask(ctx, Unnumbered::Sabm))
 }
 
+fn ask_tentatively(ctx: &mut LinkContext) -> ConnectRequestResult {
+    ctx.settle(NegotiatedParams::defaults_at(Modulus::Mod128));
+    ConnectRequestResult::SabmeTried(SabmeTried::new(), ask(ctx, Unnumbered::Sabme))
+}
+
 impl XidSent {
     /// The XID response: both stations are v2.2 (6.3.2), and what they
     /// agree to is what the link is made with.  A response that asks
@@ -3124,8 +3129,7 @@ impl XidSent {
         if ctx.version == Version::V22 {
             return no_negotiation(ctx);
         }
-        ctx.settle(NegotiatedParams::defaults_at(Modulus::Mod128));
-        ConnectRequestResult::SabmeTried(SabmeTried::new(), ask(ctx, Unnumbered::Sabme))
+        ask_tentatively(ctx)
     }
 
     /// The peer's DISC: it has no link with us to release, and is told
@@ -3180,11 +3184,11 @@ impl XidSent {
         collided_alike(ctx, frame, Modulus::Mod128)
     }
 
-    /// T1 expired — ask again, or take silence for v2.0.
+    /// T1 expired — ask again, or go on without an answer.
     ///
     /// A station that answers nothing is not a station that refuses:
-    /// under `auto` the connection is made with SABM, which is the
-    /// least it could be asked for, and under `v22` the operator said
+    /// under `auto` it is asked with a tentative SABME, as after a DM
+    /// ([`Tentative`]), and under `v22` the operator said
     /// it negotiates, so failing to is a failure to connect.
     pub(crate) fn on_t1_expired(self, ctx: &mut LinkContext) -> XidSentT1Result {
         if ctx.call_spent() {
@@ -3204,7 +3208,7 @@ impl XidSent {
                 let (next, effects) = gave_up();
                 XidSentT1Result::GiveUp(next, effects)
             }
-            _ => XidSentT1Result::Asked(no_negotiation(ctx)),
+            _ => XidSentT1Result::Asked(ask_tentatively(ctx)),
         }
     }
 }
@@ -3349,7 +3353,8 @@ impl<M: Asked> Asking<M> {
         }
     }
 
-    /// T1 expired with the tentative SABME refused: the call goes on
+    /// T1 expired with the tentative SABME refused, or unanswered N2
+    /// times: the call goes on
     /// with SABM and 6.3.2's default set, unless the session has hung
     /// up meanwhile, which ends the call with its hang-up confirmed.
     pub(crate) fn on_refusal_waited(self, ctx: &mut LinkContext) -> ConnectRequestResult {
@@ -3388,6 +3393,20 @@ impl<M: Asked> Asking<M> {
 
     fn out_of_tries(&self, ctx: &mut LinkContext) -> bool {
         self.retry_count >= ctx.params.max_retries || (!self.after_frmr && ctx.call_spent())
+    }
+}
+
+impl SabmeTried {
+    pub(crate) fn on_silence(self, ctx: &mut LinkContext) -> ConnectRequestResult {
+        if ctx.call_spent() {
+            let (next, effects) = gave_up();
+            return ConnectRequestResult::Refused(next, effects);
+        }
+        if self.retry_count >= ctx.params.max_retries {
+            return self.on_refusal_waited(ctx);
+        }
+        let next = Self { retry_count: self.retry_count + 1, ..self };
+        ConnectRequestResult::SabmeTried(next, ask(ctx, Unnumbered::Sabme))
     }
 }
 

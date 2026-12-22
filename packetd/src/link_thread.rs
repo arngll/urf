@@ -880,7 +880,8 @@ impl LinkThread {
     fn handle_event(&mut self, event: Event) {
         let link = std::mem::replace(&mut self.link, Link::Disconnected(Disconnected));
         let was_disconnected = matches!(link, Link::Disconnected(_));
-        let negotiating = matches!(link, Link::XidSent(_) | Link::SabmeRefused(_));
+        let negotiating =
+            matches!(link, Link::XidSent(_) | Link::SabmeTried(_) | Link::SabmeRefused(_));
 
         trace!(
             port = %self.port_name, remote = %self.key.remote, local = %self.key.local,

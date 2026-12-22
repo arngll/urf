@@ -18,9 +18,10 @@ built for them.
 and ROSE: the out-of-tree modules in a QEMU guest, linked to packetd
 over AXUDP (`packetd/tests/linux`, urf-ln5.19.13).  Calls cross each
 way in each of the three protocols.  To a callsign with a listening
-socket the kernel leaves packetd's XID unanswered and the link comes up
-with SABM at modulo 8; to its NET/ROM node's callsign it answers the
-XID with DM and packetd's SABME with UA, at modulo 128.  The same tests
+socket the kernel leaves packetd's XID unanswered, and to its NET/ROM
+node's callsign it answers the XID with DM.  Either way packetd's SABME
+follows, the kernel answers it with UA, and the link runs at modulo
+128.  The same tests
 reproduce the kernel's departures that [the
 errata](../design/linux-ax25-errata.md) lists.
 
@@ -31,8 +32,8 @@ reach it over a network KISS channel.  Its link layer is not changed;
 [tools.md](../design/tools.md) says what is.  A test against an
 unmodified Direwolf, over audio, is urf-73c.4.  Direwolf leaves an XID
 unanswered when it has no link with the station that sent it, so
-packetd's call comes up with SABM at modulo 8, or with SABME at modulo
-128 when the operator names Direwolf as `v20+`.
+packetd's call waits out two XIDs and then comes up with SABME at modulo
+128; an operator who names Direwolf as `v20+` saves the wait.
 
 Among the implementations that are not urf's own, Direwolf, the kernel
 and JNOS2 with VE4KLM's patch run modulo 128, and all three do so on a

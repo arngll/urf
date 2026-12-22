@@ -56,8 +56,8 @@ pub enum Link {
     SabmSent(SabmSent),
     /// Our SABME sent, awaiting UA.
     SabmeSent(SabmeSent),
-    /// Our tentative SABME sent, a DM having answered our XID: awaiting
-    /// UA, or a refusal and our SABM.
+    /// Our tentative SABME sent, a DM or nothing having answered our
+    /// XID: awaiting UA, or a refusal and our SABM.
     SabmeTried(SabmeTried),
     /// Our tentative SABME refused, waiting out T1 for a UA before our
     /// SABM goes.
@@ -467,7 +467,7 @@ impl Link {
                 settle(ctx, asked)
             }
             Link::SabmeTried(s) => {
-                let asked = s.dispatch(ctx, event, Link::SabmeTried);
+                let asked = s.dispatch_tried(ctx, event);
                 settle(ctx, asked)
             }
             Link::SabmeRefused(s) => {
@@ -648,6 +648,15 @@ impl<M: Asked> Asking<M> {
                 (stay(self), out)
             }
             _ => (stay(self), Effects::EMPTY),
+        }
+    }
+}
+
+impl SabmeTried {
+    fn dispatch_tried(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+        match event {
+            Event::T1Expired => asked(self.on_silence(ctx)),
+            event => self.dispatch(ctx, event, Link::SabmeTried),
         }
     }
 }

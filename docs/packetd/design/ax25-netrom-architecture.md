@@ -28,7 +28,7 @@ protocols over ARNGLL are deferred.
 | Protocols | AX.25 (v2.0/v2.2) + ARNGLL | Multi-protocol from day one keeps abstractions honest |
 | Port topology | Multi-port, static config, protocol-agnostic | Ports are the operator's: numbered and named in config, each on one channel of one modem in the `modem` table |
 | Config format | KDL | Consistent with timberwolf |
-| AX.25 version | v2.2, negotiated by XID before connecting; a tentative SABME where the peer answers the XID with DM; v2.0 where the peer refuses both or ignores the XID | 6.3.2 of the 2017 revision and C5.2; Linux and JNOS2 answer XID with DM and take the SABME at modulo 128 |
+| AX.25 version | v2.2, negotiated by XID before connecting; a tentative SABME where the peer answers the XID with DM or not at all; v2.0 where the peer refuses the SABME or ignores that too | 6.3.2 of the 2017 revision and C5.2; Linux, JNOS2 and Direwolf answer no XID without a link and take the SABME at modulo 128 |
 | Workspace | Two crates: `protocol` (lib) + `packetd` (bin) | Functional core / imperative shell |
 | Concurrency | OS threads for ports and links; one tokio runtime, owned by `main`, for the modem client and the session server | Simple, debuggable; tonic requires tokio anyway |
 | Digipeat/relay | Pure functions in protocol crate | Stateless frame transformation, per-protocol |
@@ -672,27 +672,53 @@ type says which of the two is out.
    silence does (step 5), rather than taking it for v2.0;
    `ax25_negotiation.tla`'s `V22IsV22` holds it to that
    (ukza-831.96.49).
-5. The XID unanswered `xid_max_retries` times (default 1, `xid-retries`
-   in the port's `ax25` block) → silence is not refusal, so under `auto`
-   the connection is made with SABM, the least a station can be asked
-   for.  Under `v22` the operator said this station negotiates, so
-   failing to is a failed call.  One retry, not the three the SABM(E)
-   fallback used to take: section 6.3.2 gives the negotiation no retry
-   count, and what asking costs falls on the station that answers none.
-   LinBPQ ignores an XID for a station it already holds a link with --
-   which is every node it exchanges NET/ROM with, and any station called
-   twice inside its `IDLETIME` -- so two T1 expiries is what that peer
-   costs, measured at twenty-four seconds before this (ukza-7fy.23).  A
-   lost XID costs the capability, not the call: the link is still made,
-   at modulo 8.  It is waited for by its own size rather than by T1:
-   `RttEstimator::t1_for` times a question as long as it and its answer
-   take on the channel, plus the response delay the link already allows
-   a peer for answering, and never longer than T1.  T1 is what a
-   longest frame costs -- at 1200 baud with 256-octet frames it is six
-   seconds on a fresh link, twice the configured three -- and waiting
-   that for a fifty-octet question buys nothing when failing costs only
-   the negotiation.  The same exchange that took twelve seconds to give
-   up on takes a little over two (ukza-7fy.28).
+5. The XID unanswered after `xid_max_retries` repeats (default 1,
+   `xid-retries` in the port's `ax25` block) → silence is not refusal,
+   and it does not say what the station speaks either.  Direwolf takes
+   a SABME and negotiates, but it answers an XID only on a link that is
+   up, and Linux says nothing to an XID for the callsign of a listening
+   socket and gives modulo 128 to the SABME that follows.  So under
+   `auto` silence leads where a DM does, to the tentative SABME of
+   step 4 (`ask_tentatively`).  Under `v22` the operator said this
+   station negotiates, so failing to is a failed call.
+
+   A station that is silent to the SABME as well is one that ignores
+   what it does not know, as some TNCs do, or one that is not there.
+   The SABME is asked N2 times like any other request, and after the
+   last of them the call goes on with SABM at 6.3.2's default set, which
+   is asked N2 times in its turn (`SabmeTried::on_silence`).  The port's
+   limit on the tries of one call, where it sets one, counts the XIDs,
+   the SABMEs and the SABMs together and may end the call before the
+   SABM is reached.  A station that ignores SABME therefore costs a
+   whole N2 of waiting on every call, and `v20` is how the operator
+   saves it.
+
+   The step from SABME to SABM on silence has a hazard that the wait
+   after a DM does not.  The peer may have taken a SABME and its UA may
+   be late or the last of several.  If that UA arrives after the SABM
+   has gone, this end takes it for the answer to the SABM and comes up
+   at modulo 8, and if the SABM is lost the peer stays at modulo 128.
+   Neither end can read the other's numbered frames until one of them
+   answers with FRMR and the link is asked for again.  It takes N2
+   SABMEs whose answers are all lost or late, and then the loss of the
+   SABM, and the owner accepted it for the sake of the stations that
+   ignore SABME.  `ax25_negotiation_late_ua.cfg` records it.
+
+   The XID is repeated once, not three times: section 6.3.2 gives the
+   negotiation no retry count, and what asking costs falls on the
+   station that answers none.  LinBPQ ignores an XID for a station it
+   already holds a link with -- which is every node it exchanges NET/ROM
+   with, and any station called twice inside its `IDLETIME` -- so two T1
+   expiries is what that peer costs, measured at twenty-four seconds
+   before this (ukza-7fy.23).  It is waited for by its own size rather
+   than by T1: `RttEstimator::t1_for` times a question as long as it and
+   its answer take on the channel, plus the response delay the link
+   already allows a peer for answering, and never longer than T1.  T1 is
+   what a longest frame costs -- at 1200 baud with 256-octet frames it
+   is six seconds on a fresh link, twice the configured three -- and
+   waiting that for a fifty-octet question buys nothing when failing
+   costs only the negotiation.  The same exchange that took twelve
+   seconds to give up on takes a little over two (ukza-7fy.28).
 6. DM or FRMR to the SABM(E) → the peer refuses the *call*.  Nothing
    falls back: either the negotiation said this station takes what was
    asked for, or the operator said so with `v20+` and was wrong.  Asking
@@ -3763,10 +3789,10 @@ wire rather than assumed:
 | Peer | XID command | SABME | so |
 |------|-------------|-------|-----|
 | LinBPQ 6.0.25.39 | FRMR in the figure's order; answers one in its own | FRMR | `auto`: two XIDs to v2.2 at modulo 8.  It sends its own XID before its SABM, which is the 2017 order |
-| Linux `net/ax25` | DM (no XID code exists) | UA at modulo 128, unconditionally | `auto`: XID, DM, then the tentative SABME, at modulo 128; `v20+` skips the XID |
+| Linux `net/ax25` | no XID code exists: DM to one for the port's own callsign or a NET/ROM or ROSE node's, silence to one for a listening socket's, and silence on a link that is up | UA at modulo 128, unconditionally | `auto`: XID and DM, or two XIDs unanswered, then the tentative SABME, at modulo 128; `v20+` skips the XID |
 | JNOS2 2.0q with VE4KLM's 2026 v2.2 work | DM with no link up; on a link that is up, its own fixed values, reading none of ours | UA at modulo 128; never sends one | `auto`: XID, DM, then the tentative SABME, at modulo 128 |
-| Direwolf 1.8.2 | silence with no link up | UA at modulo 128 | `auto`: two XIDs unanswered, then SABM, at modulo 8; `v20+` opens with SABME, at modulo 128 |
-| TM-D710, silent TNCs | silence | silence | `v20`: no exchange, no timeout |
+| Direwolf 1.8.2 | silence with no link up | UA at modulo 128 | `auto`: two XIDs unanswered, then the tentative SABME, at modulo 128; `v20+` skips the XIDs |
+| TM-D710, silent TNCs | silence | silence | `v20`: no exchange, no timeout; `auto` reaches SABM only after N2 unanswered SABMEs |
 | Old TNCs | both C-bits 0 | -- | pre-v2.0 compatible mode |
 | ARNGLL nodes | N/A (different protocol) | N/A | ARNGLL relay/bridge only |
 
@@ -3774,8 +3800,10 @@ Linux is the case that shaped `v20+` and the tentative SABME.
 `ax25_in.c` sets modulo 128 and the extended window on any SABME that
 arrives, with no version gate and no way to refuse, while `AX25_XID`
 is defined in `include/net/ax25.h` and referenced nowhere in the tree
--- so an XID command falls into the state-0 arm that answers anything
-but SABM(E) and DM with a DM.  Taking that DM for v2.0 landed us at
+-- so an XID command with no link falls into the arm that answers
+anything but SABM(E) and DM with a DM, where the frame is for the
+port's callsign or a NET/ROM or ROSE node's, and drops it where the
+callsign is only a listening socket's.  Taking that DM for v2.0 landed us at
 modulo 8 with a station that would have given us 128; the tentative
 SABME that follows it now gets the 128, and `v20+` saves only the XID.
 Its
@@ -3984,8 +4012,8 @@ file goes in a short directory in `/tmp`.
 What the Direwolf tests found.  Direwolf makes link state only for a
 SABM or a SABME, and it ignores an XID command from a station it has no
 link with, where C4.1 has a station answer DM.  A call packetd places
-under `auto` therefore goes XID, XID, SABM, UA, and the link runs at
-modulo 8, although Direwolf would have taken a SABME.  An operator who
+under `auto` therefore goes XID, XID, SABME, UA, and the link runs at
+modulo 128.  An operator who
 names Direwolf's callsign as `v20+` gets SABME, UA and modulo 128, with
 no XID in either direction.
 
