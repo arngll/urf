@@ -440,14 +440,14 @@ fn saying(hdlc: [u8; 3], window: u8) -> [u8; 31] {
 }
 
 #[test]
-fn an_xid_command_offers_selective_reject_with_its_multiframe_form_at_either_modulus() {
+fn an_xid_command_offers_every_reject_mode_at_either_modulus_and_in_either_order() {
     let params = NegotiatedParams::defaults_at(Modulus::Mod128);
     let v22 = XidParams::command(&params, true, Order::Figure);
-    assert_eq!(v22, saying([0x84, 0xA8, 0x22], 32));
+    assert_eq!(v22, saying([0x86, 0xA8, 0x22], 32));
     let v20 = XidParams::command(&NegotiatedParams::v2_0_defaults(), false, Order::Figure);
-    assert_eq!(v20, saying([0x84, 0xA4, 0x22], 4));
+    assert_eq!(v20, saying([0x86, 0xA4, 0x22], 4));
     let linbpqs = XidParams::command(&params, true, Order::Reversed);
-    assert_eq!(linbpqs, saying([0x22, 0xAC, 0x84], 32));
+    assert_eq!(linbpqs, saying([0x22, 0xAC, 0x86], 32));
 }
 
 #[test]

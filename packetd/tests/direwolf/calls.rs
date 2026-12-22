@@ -3,7 +3,15 @@
 use crate::frames::{information, moduli, unnumbered, xids};
 use crate::station::{DIREWOLF, PACKETD, Setup};
 
-const PACKETD_XID: [&str; 6] = [
+const PACKETD_COMMAND: [&str; 6] = [
+    "classes 2100",
+    "functions REJ, SREJ, modulo 128, SREJ multiframe",
+    "receives 256 octets",
+    "window 7",
+    "T1 3000 ms",
+    "10 retries",
+];
+const PACKETD_ANSWER: [&str; 6] = [
     "classes 2100",
     "functions SREJ, modulo 128, SREJ multiframe",
     "receives 256 octets",
@@ -48,7 +56,7 @@ fn packetd_calls_direwolf_whose_silence_to_xid_makes_the_link_v2_0_and_packetd_h
         "{}",
         pair.log()
     );
-    assert_eq!(xids(&frames, PACKETD), [PACKETD_XID, PACKETD_XID]);
+    assert_eq!(xids(&frames, PACKETD), [PACKETD_COMMAND, PACKETD_COMMAND]);
     assert_eq!(moduli(&frames), [8]);
     assert_eq!(information(&frames, PACKETD), ["I s0 r0 pid f0 19 octets"]);
     assert_eq!(information(&frames, DIREWOLF), ["I s0 r1 pid f0 20 octets"]);
@@ -103,7 +111,7 @@ fn direwolf_calls_packetd_with_sabme_then_xid_and_direwolf_hangs_up() {
         pair.log()
     );
     assert_eq!(xids(&frames, DIREWOLF), [DIREWOLF_XID]);
-    assert_eq!(xids(&frames, PACKETD), [PACKETD_XID]);
+    assert_eq!(xids(&frames, PACKETD), [PACKETD_ANSWER]);
     assert_eq!(moduli(&frames), [128]);
     assert_eq!(information(&frames, DIREWOLF), ["I s0 r0 pid f0 20 octets"]);
     assert_eq!(information(&frames, PACKETD), ["I s0 r1 pid f0 19 octets"]);
