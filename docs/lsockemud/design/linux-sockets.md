@@ -1233,15 +1233,26 @@ gains later still hides lsockemud's of the same name.
 lsockemud serves `/proc/net/dev` as the kernel's own file with a line
 for each of its interfaces after it.
 
-Of the files under `/proc/sys/net`, lsockemud serves, for reading only,
-those a program it serves is seen to read, each with packetd's own
-setting where packetd has one and otherwise the kernel's default, in
-the kernel's form, a decimal number and a newline.  There are two so
-far.  `netrom/link_fails_count`, which FPAC's node reads for its NET/ROM
-listings, reads 2, the kernel's `NR_DEFAULT_FAILS`, since packetd counts
-no failures of a neighbor.  `netrom/obsolescence_count_initialiser`,
-without which `netromd` gives up, reads 6, the kernel's
-`NR_DEFAULT_OBS`, since packetd ages its own table of nodes.
+Of the files under `/proc/sys/net`, lsockemud serves two, for reading
+only, in the kernel's form, a decimal number and a newline.  They are
+the two that the programs it serves name.  FPAC's node reads
+`netrom/link_fails_count` for its NET/ROM listings, and it holds 2, the
+kernel's `NR_DEFAULT_FAILS`; `netromd` opens
+`netrom/obsolescence_count_initialiser`, gives up without it, and reads
+6, the kernel's `NR_DEFAULT_OBS`.  Both are the kernel's defaults, which
+is also where the options of a new socket start, and not packetd's
+settings: packetd has an obsolescence count of its own, by which it ages
+its table of nodes, but the packet interface does not report it, so the
+file reads 6 on a station whose packetd is configured with another.
+
+The kernel had 36 files there, 14 for each device under
+`ax25/<device>`, 12 under `netrom` and 10 under `rose`, and lsockemud
+does not serve the other 34.  An `open` of one of them is the real
+`open`, which fails with `ENOENT` where the kernel lacks the protocol.
+An open for writing, of the two served as well, never reaches lsockemud,
+since librax25 asks it only about opens for reading, and a directory
+under `/proc/sys/net` cannot be listed.  A script that sets the kernel's
+parameters or lists them therefore finds none.
 
 lsockemud's interfaces are fixed by its configuration, so the
 requests that changed an interface change nothing.  `SIOCSIFHWADDR`
@@ -1593,8 +1604,9 @@ family, and is the same code for each.
   parameters (`SIOCAX25DEVCTL`) and everything under `/proc/sys/net`
   but `netrom/link_fails_count` and
   `netrom/obsolescence_count_initialiser` belong to packetd's own
-  configuration and are not offered; those two files are served for
-  reading and cannot be written.
+  configuration and are not offered.  Those two files are served for
+  reading, cannot be written, and hold the kernel's defaults whatever
+  packetd's configuration says.
 * packetd keeps one table of neighbors, where the kernel kept AX.25
   routes, NET/ROM neighbors and ROSE neighbors apart.  A neighbor added
   by one family's `SIOCADDRT` keeps what packetd has configured for it
