@@ -802,6 +802,22 @@ the XID, starts the link over with the port's own parameters.  So does
 one that follows an XID on which nothing was agreed: one that could not
 be read, or one that offered only modulo 8 on a link at modulo 128.
 
+The rule forgets the XID on any other frame from the peer because a
+frame between the two means the peer was still using the old link when
+it sent the XID.  A station that has just lost its link has nothing else
+to send, but a delayed copy of a frame from the old link can arrive
+between its XID and its SABM(E), on a path through a digipeater for
+instance.  Then the new link has the port's parameters here and the XID
+response's at the peer, and the two disagree about the window, N1 and
+segmenting as they did before this rule, until the link is next made.
+That is rare, and the copy cannot be told from a frame the peer meant.
+
+`ax25_negotiation.tla` needs no new action for this.  It models the
+modulus and leaves the negotiated values out, and with or without the
+XID the link starts over at the modulus the SABM(E) asks for
+(`PeerSabmWhileConnected`), as it does from `XidAnswered` with no link
+up.
+
 A command with P set, RR or I, is an enquiry, answered at once
 (`Connected::answer_poll`) with RR, or RNR while our receiver is
 busy, as a response with F set at V(R); that is any acknowledgment

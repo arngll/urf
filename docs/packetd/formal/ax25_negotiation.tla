@@ -29,7 +29,7 @@
 \* Disconnected's on_sabm, on_sabme, refuse_connection, on_xid_command
 \* and answer_command; XidAnswered's on_sabm; Connected's on_i_frame,
 \* on_xid_command and, in link.rs, sabm_on (repeats, answer_again,
-\* on_sabm_while_connected).
+\* on_sabm_after, on_sabm_while_connected).
 \*
 \* Which request is out is the state here, as it is the type there:
 \* XidSent, SabmSent, SabmeSent, SabmeTried and SabmeRefused -- the
