@@ -2170,17 +2170,7 @@ impl LinkThread {
             }
             Indication::Error { code } => {
                 warn!(port = %self.port_name, %remote, %local, %code, "link error");
-                if let Some(fatal) = code.fatal() {
-                    let why = match fatal {
-                        Fatal::RetriesExhausted => session::Closed::Timeout,
-                        Fatal::NoMachine => session::Closed::LinkFailure,
-                    };
-                    self.close_session(why);
-                } else if matches!(code, ErrorCode::F) {
-                    // The peer's SABM(E) on a link that was up: the
-                    // link is up again, from zero.
-                    self.reset_session(session::Reset::Remote);
-                }
+                self.link_error(code);
             }
             Indication::ReceiveLimitIgnored { octets } => {
                 warn!(
@@ -2204,6 +2194,20 @@ impl LinkThread {
                 );
                 self.queued.refused = Some((pid, data));
             }
+        }
+    }
+
+    fn link_error(&mut self, code: ErrorCode) {
+        if let Some(fatal) = code.fatal() {
+            let why = match fatal {
+                Fatal::RetriesExhausted => session::Closed::Timeout,
+                Fatal::NoMachine => session::Closed::LinkFailure,
+            };
+            self.close_session(why);
+        } else if matches!(code, ErrorCode::F) {
+            // The peer's SABM(E) on a link that was up: the
+            // link is up again, from zero.
+            self.reset_session(session::Reset::Remote);
         }
     }
 

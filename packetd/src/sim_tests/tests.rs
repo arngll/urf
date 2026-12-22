@@ -220,16 +220,17 @@ fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
             let protocol = plan.protocol;
             assert_eq!(outcome.heard[1], outcome.written[0], "seed {seed}, {protocol:?}");
             assert_eq!(outcome.heard[0], outcome.written[1], "seed {seed}, {protocol:?}");
-            let caller = match protocol {
-                Protocol::Rose | Protocol::RoseTransit => CLEARED,
-                _ => session::Closed::Normal,
-            };
-            let ended = match (seed, protocol) {
-                LINK_GIVEN_UP => [cleared_by_the_transit_switch(), session::Closed::LinkFailure],
-                _ => [caller, session::Closed::Normal],
-            };
-            assert_eq!(outcome.closed, ended.map(Some), "seed {seed}, {protocol:?}");
+            let ended = ended(seed, protocol).map(Some);
+            assert_eq!(outcome.closed, ended, "seed {seed}, {protocol:?}");
         }
+    }
+}
+
+fn ended(seed: u64, protocol: Protocol) -> [session::Closed; 2] {
+    match (seed, protocol) {
+        LINK_GIVEN_UP => [cleared_by_the_transit_switch(), session::Closed::LinkFailure],
+        (_, Protocol::Rose | Protocol::RoseTransit) => [CLEARED, session::Closed::Normal],
+        _ => [session::Closed::Normal; 2],
     }
 }
 

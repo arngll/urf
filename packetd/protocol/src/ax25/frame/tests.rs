@@ -1718,6 +1718,21 @@ mod properties {
         }
 
         #[test]
+        fn any_octets_after_an_srej_are_a_list_or_unreadable(
+            modulus in strategy::modulus(),
+            octets in prop::collection::vec(any::<u8>(), 0..8),
+        ) {
+            let below_the_number = match modulus {
+                Modulus::Mod8 => 0b0001_1111,
+                Modulus::Mod128 => 0b0000_0001,
+            };
+            let unreadable = octets.iter().any(|octet| octet & below_the_number != 0);
+            let info = Bytes::from(octets);
+            let selected = Selected::read(Seq::wrapping(0, modulus), &info);
+            prop_assert_eq!(selected == Selected::Unreadable(info), unreadable);
+        }
+
+        #[test]
         fn a_frame_read_to_its_addresses_encodes_as_it_came(
             frame in strategy::modulus().prop_flat_map(strategy::frame),
         ) {

@@ -224,14 +224,17 @@ fn offered_modulus(v22: bool) -> Modulus {
     if v22 { Modulus::Mod128 } else { Modulus::Mod8 }
 }
 
+fn reject_functions(mode: RejectMode) -> HdlcOptions {
+    match mode {
+        RejectMode::Rej => HdlcOptions::REJ,
+        RejectMode::Srej => HdlcOptions::SREJ,
+        RejectMode::SrejMultiframe => HdlcOptions::SREJ | HdlcOptions::SREJ_MULTIFRAME,
+    }
+}
+
 impl XidParams {
     /// Build XID parameters from our negotiated params.
     pub(crate) fn from_params(params: &NegotiatedParams) -> Self {
-        let reject = match params.reject_mode {
-            RejectMode::Rej => HdlcOptions::REJ,
-            RejectMode::Srej => HdlcOptions::SREJ,
-            RejectMode::SrejMultiframe => HdlcOptions::SREJ | HdlcOptions::SREJ_MULTIFRAME,
-        };
         let modulus = match params.modulus() {
             Modulus::Mod8 => HdlcOptions::MOD8,
             Modulus::Mod128 => HdlcOptions::MOD128,
@@ -239,7 +242,7 @@ impl XidParams {
 
         Self {
             classes: Classes::ABM | Classes::HALF_DUPLEX,
-            hdlc_options: HdlcOptions::ALWAYS | reject | modulus,
+            hdlc_options: HdlcOptions::ALWAYS | reject_functions(params.reject_mode) | modulus,
             i_field_length_rx: params.max_info_len,
             window_size_rx: params.window_size.get(),
             ack_timer_ms: u32::try_from(params.ack_timeout.as_millis()).unwrap_or(u32::MAX),
