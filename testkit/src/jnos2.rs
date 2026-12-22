@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! Configures JNOS2 for the live tests, and gives the text its mailbox
-//! sends.
+//! JNOS2's configuration for the live tests, and the text that its mailbox
+//! is expected to send.
 
 use std::path::PathBuf;
 
@@ -21,9 +21,9 @@ pub fn jnos2_bin() -> PathBuf {
 /// NET/ROM node started if `netrom` is true.
 ///
 /// Links are AX.25 v2.0 as JNOS2 runs it, with a paclen of 256 octets and
-/// up to seven outstanding frames.  JNOS2's `ax25 window` is how much it
-/// receives before it sends RNR, and the default of 2048 is what its XID
-/// would send as PI 6.
+/// up to seven outstanding frames.  The configuration leaves `ax25 window`
+/// at its default of 2048.  That setting is how much JNOS2 receives before
+/// it sends RNR, and its XID would send the same value as PI 6.
 pub fn autoexec(devices: &[String], netrom: bool) -> String {
     let ports: String = devices
         .iter()

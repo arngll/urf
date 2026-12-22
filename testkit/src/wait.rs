@@ -24,7 +24,7 @@ pub fn tried<T, E>(timeout: Duration, mut attempt: impl FnMut() -> Result<T, E>)
     }
 }
 
-/// [`tried`] for an `attempt` that awaits.
+/// Like [`tried`], but for an asynchronous `attempt`.
 pub async fn tried_async<T, E>(
     timeout: Duration,
     mut attempt: impl AsyncFnMut() -> Result<T, E>,
@@ -52,7 +52,7 @@ pub fn until<T, E>(
     tried(timeout, attempt).unwrap_or_else(|e| panic!("{}", refused(e)))
 }
 
-/// [`until`] for an `attempt` that awaits.
+/// Like [`until`], but for an asynchronous `attempt`.
 pub async fn until_async<T, E>(
     timeout: Duration,
     refused: impl Fn(E) -> String,

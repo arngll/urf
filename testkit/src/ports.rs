@@ -5,8 +5,8 @@
 //! We find a free port by binding it, and then reserve it against other
 //! test runs on this machine by locking a file named for the port under
 //! the temp directory.  The lock is kept until this process exits.  Only
-//! testkit uses these locks, so a port taken by any other program, or by
-//! a run that did not ask here, is skipped only if it is already bound.
+//! testkit uses these locks, so a port that any other program is going to
+//! use is skipped only if that program has already bound it.
 
 use std::fs::File;
 use std::net::{TcpListener, UdpSocket};
@@ -43,8 +43,7 @@ fn hold(port: u16) -> Option<Held> {
 /// We do not ask the kernel for a port with `127.0.0.1:0`.  Such a port
 /// is free again as soon as this function returns, and another test
 /// asking at the same moment is easily given the same one, so whichever
-/// process binds second fails with an address in use.  Two ether tests
-/// once failed that way in one run and passed on their own.
+/// process binds second fails with an address in use.
 ///
 /// Under nextest each test is its own process, so the search starts at a
 /// slice of the range chosen by this process's id.  A slice is wider than
@@ -55,7 +54,7 @@ fn hold(port: u16) -> Option<Held> {
 ///
 /// The slices are not enough to separate two runs that share the machine,
 /// so each port returned is also locked until this process exits (see the
-/// module), and a port locked by another run is skipped.
+/// module's documentation), and a port locked by another run is skipped.
 pub fn free_ports<const N: usize>() -> [u16; N] {
     static NEXT: OnceLock<AtomicU32> = OnceLock::new();
     let next = NEXT.get_or_init(|| {

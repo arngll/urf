@@ -39,9 +39,8 @@ pub struct ChildGuard {
 ///
 /// The tests that need one of these paths are `#[ignore]`d, so if we get
 /// here somebody asked for them to run, and a missing variable is a
-/// failure to report.  A test that skips itself is still reported as
-/// passed, and that once hid a broken test in a suite that was not
-/// running at all.
+/// failure to report.  If the test skipped itself instead, it would be
+/// reported as passed, and nobody would notice that it had not run.
 pub fn env_path(var: &str) -> PathBuf {
     PathBuf::from(
         std::env::var_os(var)
@@ -273,8 +272,8 @@ pub fn tail(log: &Path) -> String {
 }
 
 /// Whether `text` appears in `log` within `timeout`, ignoring color
-/// codes.  This polls because a line is not on disk at the instant the
-/// event it reports happens.
+/// codes.  This polls because a line may reach the file some time after
+/// the event that it reports.
 pub fn log_says(log: &Path, text: &str, timeout: Duration) -> bool {
     crate::wait::polled(timeout, || {
         plain(&std::fs::read_to_string(log).unwrap_or_default()).contains(text).then_some(())

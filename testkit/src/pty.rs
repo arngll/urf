@@ -22,7 +22,9 @@ use rustix::termios::OptionalActions;
 ///
 /// The slave is held open in raw mode from the start, so that nothing
 /// written to it before the program opens it is echoed back or read as
-/// lines.  The copying stops when the connection or the program closes.
+/// lines.  The copying stops when the TCP connection closes.  It does not
+/// stop when the program closes the slave, because the slave is still held
+/// open here.
 pub struct SerialLine {
     slave: PathBuf,
     /// Held open because reading a master whose slave nobody has open

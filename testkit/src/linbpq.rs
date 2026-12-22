@@ -47,10 +47,10 @@ fn path_str(path: &Path) -> &str {
 /// A LinBPQ configuration with one AXIP port to packetd and a telnet port
 /// for driving it.
 ///
-/// LinBPQ refuses to start without any of the globals here.  The AXIP
-/// port maps packetd's callsign to the UDP address where its `axinetd`
-/// listens, which is how LinBPQ answers it.  LinBPQ sends its NODES
-/// broadcasts there because of the `B` on that entry and the
+/// LinBPQ refuses to start if any of the globals here is missing.  The
+/// AXIP port maps packetd's callsign to the UDP address where its
+/// `axinetd` listens, so that LinBPQ can reply to it.  LinBPQ sends its
+/// NODES broadcasts there because of the `B` on that entry and the
 /// `BROADCAST NODES` line: a broadcast has no station to resolve to an
 /// address, so AXIP has to be told where to send one.
 pub fn bpq_config(

@@ -28,7 +28,7 @@ impl Write for Telnet {
 }
 
 impl Telnet {
-    /// Connect to `port`, retrying until something answers.
+    /// Connect to `port`, retrying until the server is up.
     pub fn connect(port: u16, timeout: Duration) -> Self {
         Self {
             stream: super::wait::connect(port, timeout),
@@ -43,7 +43,7 @@ impl Telnet {
     }
 
     /// Like [`say`](Self::say), but returns the error if the connection
-    /// is closed, for a caller that would log in again.
+    /// is closed, so that the caller can log in again.
     pub fn try_say(&mut self, line: &str) -> std::io::Result<()> {
         self.stream.write_all(format!("{line}\r\n").as_bytes())
     }
@@ -64,7 +64,7 @@ impl Telnet {
     }
 
     /// Like [`expect`](Self::expect), but returns the failure as an
-    /// error, for a test that wants to add what it knows.
+    /// error, so that the caller can add detail to it.
     pub fn try_expect(&mut self, needle: &str, within: Duration) -> Result<String, String> {
         let deadline = Instant::now() + within;
         let mut got = std::mem::take(&mut self.pending);

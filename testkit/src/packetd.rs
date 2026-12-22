@@ -15,8 +15,8 @@ pub struct Bins {
 }
 
 impl Bins {
-    /// The directory `PACKETD_BIN` names, which must hold `packetd`,
-    /// `ether`, `call` and `packetctl`.
+    /// The binaries in the directory that `PACKETD_BIN` names, which must
+    /// hold `packetd`, `ether`, `call` and `packetctl`.
     pub fn from_env() -> Self {
         Self::at(env_path("PACKETD_BIN"))
     }
@@ -173,7 +173,7 @@ impl Ether {
     }
 }
 
-/// The INP3 timers a station runs on, in seconds.
+/// A station's INP3 settings.  The times are in seconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Inp3 {
     /// `rtt-interval`.
