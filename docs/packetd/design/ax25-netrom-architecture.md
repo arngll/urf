@@ -1001,9 +1001,10 @@ What the session is told of that DM depends on whether this end is owed
 anything (`Connected::peer_let_go`).  The usual way to come by one is
 that the far end hung up and its DISC was lost: it is waiting for the UA
 when this end polls, and it answers the poll with DM and F set.  Where
-the far end has acknowledged every frame this end sent, that is a call
-ending as its caller ended it, and the session ends as it does at a DISC
-(urf-73c.15).  With a frame still unacknowledged this end cannot know that
+the far end has acknowledged every frame this end sent, the session is
+told so by a reason of its own, `DmAllAcknowledged`, and packetd's own
+clients take the call to have ended as its caller ended it, as they do
+at a DISC.  With a frame still unacknowledged this end cannot know that
 the frame arrived, and the session is told of a reset.  A DM says nothing
 of what the far end had left to send, and neither does a DISC.
 
@@ -4766,18 +4767,19 @@ link that NET/ROM or ROSE uses ends either way without a DISC, and what
 the link had already taken of it for transmission still goes.
 
 `Closed` says which way the link went where the far end can tell them
-apart: `Normal` for its DISC, for a call it refused with DM, or for a DM
-on a link that was up with everything this end sent acknowledged;
-`Reset` for a DM with something unacknowledged, a SABME this end does not
-speak, or a NET/ROM reset of a circuit that was up; `FrameReject` for an
-FRMR the link was given up on; `Timeout` for N2 tries unanswered; and
-`Idle` for a link, circuit or call taken down for being idle, however
-the far end then answers.  On a ROSE call `Cleared` carries the cause and
-diagnostic, whether the CLEAR REQUEST was this end's, as it is when the
-session hangs up or when a far end that ignores RNR is cleared for
-congestion, and where the call failed when the far end's facilities say
-so.  `Reset`, on a link that carries on, tells the peer's SABM(E) apart
-from an FRMR that this end recovered from by asking for the link again.
+apart: `Normal` for its DISC, or for a call it refused with DM;
+`DmAllAcknowledged` for a DM on a link that was up with everything this
+end sent acknowledged; `Reset` for a DM with something unacknowledged, a
+SABME this end does not speak, or a NET/ROM reset of a circuit that was
+up; `FrameReject` for an FRMR the link was given up on; `Timeout` for N2
+tries unanswered; and `Idle` for a link, circuit or call taken down for
+being idle, however the far end then answers.  On a ROSE call `Cleared`
+carries the cause and diagnostic, whether the CLEAR REQUEST was this
+end's, as it is when the session hangs up or when a far end that ignores
+RNR is cleared for congestion, and where the call failed when the far
+end's facilities say so.  `Reset`, on a link that carries on, tells the
+peer's SABM(E) apart from an FRMR that this end recovered from by asking
+for the link again.
 
 **A session hears how its call is going.**  Before `Connected`, a link,
 a circuit or a ROSE call tells its session what happens on the way, as

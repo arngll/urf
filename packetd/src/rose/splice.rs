@@ -161,6 +161,7 @@ fn reason(why: session::Closed) -> Option<String> {
         Closed::Busy => Cause::NetworkCongestion,
         Closed::Cleared { cause, local: false, .. } => Cause::from(cause),
         Closed::Normal
+        | Closed::DmAllAcknowledged
         | Closed::Cleared { local: true, .. }
         | Closed::Reset
         | Closed::FrameReject

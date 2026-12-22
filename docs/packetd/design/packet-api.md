@@ -1364,6 +1364,14 @@ modulus is absent when the provider has no link from which to know
 it; on a raw frame it must be given for I and S frames, and an I frame
 must be a command.  T3 and the idle timeout may be as long as a day.
 
+A far end that has no link with this station says so with a DM, which
+ends a circuit that is up.  The reason in `Closed` says whether the far
+end had by then acknowledged everything this station sent.  It is
+`DM_ALL_ACKNOWLEDGED` when it had, which is what a client hears when the
+far end hung up and its DISC was lost, and `RESET` when it had not, so
+that some of what the client wrote may not have arrived.  `DISCONNECTED`
+says that the far end sent DISC.
+
 **NET/ROM.**  INP3 is a way of learning NET/ROM routes, not a
 separate protocol.  A NET/ROM address names a node and a user, and a
 call is addressed to the node.  Rejecting a call sends a CONNECT ACK

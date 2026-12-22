@@ -2101,6 +2101,18 @@ impl LinkThread {
         }
     }
 
+    fn offer_to_a_text_service(&mut self) {
+        // The peer opened this, and a text service is what let
+        // it: offer the connection now, so that whoever serves
+        // the address it dialled can greet the caller without
+        // waiting to be spoken to first.  A neighbor's link
+        // was admitted by the network layer and waits for its
+        // first frame to say whose it is.
+        if self.session.is_none() && self.admitted_by_a_text_service() {
+            self.offer_connection(false);
+        }
+    }
+
     fn handle_indication(&mut self, ind: Indication) {
         if matches!(
             ind,
@@ -2116,15 +2128,7 @@ impl LinkThread {
             Indication::Connect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link connected");
                 self.timing.last_data = Some(self.timing.now);
-                // The peer opened this, and a text service is what let
-                // it: offer the connection now, so that whoever serves
-                // the address it dialled can greet the caller without
-                // waiting to be spoken to first.  A neighbor's link
-                // was admitted by the network layer and waits for its
-                // first frame to say whose it is.
-                if self.session.is_none() && self.admitted_by_a_text_service() {
-                    self.offer_connection(false);
-                }
+                self.offer_to_a_text_service();
                 self.came_up(session::Reset::Remote);
                 self.drain_to_session();
             }
@@ -2150,6 +2154,13 @@ impl LinkThread {
                     "peer refused the link again before taking anything on it — given up"
                 );
                 self.close_session(session::Closed::FrameReject);
+            }
+            Indication::DmAllAcknowledged { remote: ref r } => {
+                info!(
+                    port = %self.port_name, %r, %local,
+                    "peer has no link with us and has acknowledged all we sent"
+                );
+                self.close_session(session::Closed::DmAllAcknowledged);
             }
             Indication::NoLink { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "peer has no link with us");

@@ -127,6 +127,7 @@ pub(crate) fn local(why: session::Closed) -> Option<Local> {
             Some(Local::AlreadyLinked)
         }
         session::Closed::Normal
+        | session::Closed::DmAllAcknowledged
         | session::Closed::Reset
         | session::Closed::FrameReject
         | session::Closed::Timeout
@@ -287,6 +288,7 @@ impl Rings for Ax25 {
             ax25::Ended::TimedOut => Cause::Protocol(ax25::NotConnected::TimedOut),
             ax25::Ended::FrameReject => Cause::Protocol(ax25::NotConnected::FrameReject),
             ax25::Ended::Disconnected
+            | ax25::Ended::DmAllAcknowledged
             | ax25::Ended::Reset
             | ax25::Ended::Shutdown
             | ax25::Ended::ShutdownUnacknowledged
@@ -299,22 +301,14 @@ impl Rings for Ax25 {
     }
 
     fn ended(why: session::Closed) -> Cause<ax25::Ended> {
-        local(why).map_or_else(
-            || {
-                Cause::Protocol(match why {
-                    session::Closed::Timeout => ax25::Ended::TimedOut,
-                    session::Closed::Reset => ax25::Ended::Reset,
-                    session::Closed::FrameReject => ax25::Ended::FrameReject,
-                    _ => ax25::Ended::Disconnected,
-                })
-            },
-            Cause::Local,
-        )
+        local(why).map_or_else(|| Cause::Protocol(ended_on_the_link(why)), Cause::Local)
     }
 
     fn shut(why: session::Closed) -> Cause<ax25::Ended> {
         match why {
-            session::Closed::Normal => Cause::Protocol(ax25::Ended::Shutdown),
+            session::Closed::Normal | session::Closed::DmAllAcknowledged => {
+                Cause::Protocol(ax25::Ended::Shutdown)
+            }
             session::Closed::Timeout => Cause::Protocol(ax25::Ended::ShutdownUnacknowledged),
             why => Self::ended(why),
         }
@@ -626,6 +620,16 @@ impl Rings for Rose {
 
 #[cfg(test)]
 mod tests;
+
+fn ended_on_the_link(why: session::Closed) -> ax25::Ended {
+    match why {
+        session::Closed::Timeout => ax25::Ended::TimedOut,
+        session::Closed::DmAllAcknowledged => ax25::Ended::DmAllAcknowledged,
+        session::Closed::Reset => ax25::Ended::Reset,
+        session::Closed::FrameReject => ax25::Ended::FrameReject,
+        _ => ax25::Ended::Disconnected,
+    }
+}
 
 fn largest_packet(pid: ax25::ClientPid, up: &session::Effective) -> u32 {
     let largest = if pid == ax25::ClientPid::TEXT {

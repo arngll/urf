@@ -205,6 +205,9 @@ pub enum Indication {
         /// The peer.
         remote: station::Id,
     },
+    DmAllAcknowledged {
+        remote: station::Id,
+    },
     NoLink {
         remote: station::Id,
     },
@@ -268,6 +271,7 @@ impl Indication {
     pub fn is_terminal(&self) -> bool {
         match self {
             Self::Disconnect { .. }
+            | Self::DmAllAcknowledged { .. }
             | Self::NoLink { .. }
             | Self::DisconnectConfirm
             | Self::ConnectRefused
@@ -1971,7 +1975,7 @@ impl Connected {
 
     fn peer_let_go(&self, remote: station::Id) -> Indication {
         if self.windows.outstanding() == 0 {
-            Indication::Disconnect { remote }
+            Indication::DmAllAcknowledged { remote }
         } else {
             Indication::NoLink { remote }
         }

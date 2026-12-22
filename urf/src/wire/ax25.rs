@@ -709,6 +709,7 @@ reasons! {
     }
     Ended = v1::ax25::ended::Reason {
         Disconnected = "disconnected",
+        DmAllAcknowledged = "disconnected",
         Reset = "reset",
         TimedOut = "timed out",
         FrameReject = "frame reject",

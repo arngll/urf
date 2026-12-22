@@ -245,6 +245,7 @@ pub(crate) enum Loss {
 pub(crate) enum Closed {
     /// Either end disconnected cleanly.
     Normal,
+    DmAllAcknowledged,
     Reset,
     FrameReject,
     /// Retries exhausted with no answer.

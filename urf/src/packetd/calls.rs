@@ -102,6 +102,7 @@ impl Carries for Ax25 {
     fn ended(why: ax25::Ended) -> Close {
         match why {
             ax25::Ended::Disconnected
+            | ax25::Ended::DmAllAcknowledged
             | ax25::Ended::Shutdown
             | ax25::Ended::ShutdownUnacknowledged => Close::normal(),
             ax25::Ended::TimedOut => timed_out(),

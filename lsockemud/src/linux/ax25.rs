@@ -826,7 +826,9 @@ pub(crate) fn not_connected(reason: NotConnected) -> Errno {
 pub(crate) fn ended(reason: Ended) -> Option<Errno> {
     match reason {
         Ended::Disconnected | Ended::Shutdown => None,
-        Ended::Reset | Ended::FrameReject | Ended::Unknown => Some(Errno::CONNRESET),
+        Ended::DmAllAcknowledged | Ended::Reset | Ended::FrameReject | Ended::Unknown => {
+            Some(Errno::CONNRESET)
+        }
         Ended::TimedOut | Ended::ShutdownUnacknowledged => Some(Errno::TIMEDOUT),
     }
 }

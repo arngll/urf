@@ -133,12 +133,13 @@ message NotConnected {
 message Ended {
   enum Reason {
     REASON_UNSPECIFIED = 0;
-    REASON_DISCONNECTED = 1;       // the far end sent DISC, or DM with nothing unacknowledged
+    REASON_DISCONNECTED = 1;       // the far end sent DISC
     REASON_RESET = 2;              // the far end sent DM with data unacknowledged
     REASON_TIMED_OUT = 3;          // N2 polls unanswered
     REASON_FRAME_REJECT = 4;       // FRMR the link could not recover from
     REASON_SHUTDOWN = 5;           // our disconnect finished: UA to our DISC
     REASON_SHUTDOWN_UNACKNOWLEDGED = 6;  // our DISC went unanswered
+    REASON_DM_ALL_ACKNOWLEDGED = 7;
   }
   Reason reason = 1;
 }
