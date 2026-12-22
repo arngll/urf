@@ -983,6 +983,7 @@ mod rose_calls {
             ax25: id("KZ2X-1"),
             address: Address::parse_str("3100123456").unwrap(),
             coverage: Vec::new(),
+            far_ends: Default::default(),
         };
         let identity = Identity { netrom: None, rose: Some(node), arngll: None, ports: Vec::new() };
         recorder.identity_as(identity.clone());

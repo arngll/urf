@@ -201,7 +201,12 @@ fn rose_station_with_its_tap() -> (Station, crossbeam_channel::Sender<switch::Ta
 
 fn rose_node() -> Identity {
     let address = urf::types::rose::Address::parse_str("3100123456").expect("an address");
-    let node = crate::identity::RoseNode { ax25: id("NJ7P-1"), address, coverage: vec![] };
+    let node = crate::identity::RoseNode {
+        ax25: id("NJ7P-1"),
+        address,
+        coverage: vec![],
+        far_ends: Default::default(),
+    };
     Identity { rose: Some(node), ..answering_on_vhf(None) }
 }
 

@@ -786,7 +786,7 @@ fn identity() -> BoxedStrategy<Identity> {
         .prop_map(|(id, alias, routes)| identity::Netrom { id, alias, routes });
     let rose = (station::testing::any_id(), x121(), vec(x121(), 0..3), vec(rose_route(), 0..3))
         .prop_map(|(ax25, address, coverage, routes)| identity::Rose {
-            node: rose::Node { ax25, address, coverage },
+            node: rose::Node { ax25, address, coverage, far_ends: Default::default() },
             routes,
         });
     let arngll =
@@ -912,7 +912,12 @@ fn a_rose_routes_options_are_written_in_one_order() {
         BTreeSet::from([rose::Workaround::NoInterrupts, rose::Workaround::MessagePerPacket]);
     let ax25 = station::Id::parse("KZ2X").unwrap();
     let rose = identity::Rose {
-        node: rose::Node { ax25, address: address("3100123456"), coverage: vec![] },
+        node: rose::Node {
+            ax25,
+            address: address("3100123456"),
+            coverage: vec![],
+            far_ends: Default::default(),
+        },
         routes: vec![rose::RouteEntry { route, options }],
     };
     assert_eq!(

@@ -1078,8 +1078,11 @@ pub(super) fn any_registered() -> impl Strategy<Value = Registered> {
 fn identity() -> impl Strategy<Value = Identity> {
     let netrom = (any_id(), prop::option::of(node_alias()))
         .prop_map(|(address, alias)| netrom::Node { address, alias });
-    let rose = (any_id(), rose_address(), few(rose_address()))
-        .prop_map(|(ax25, address, coverage)| rose::Node { ax25, address, coverage });
+    let far_ends = few(any_far_end())
+        .prop_map(|listed| listed.into_iter().map(|end| (end.prefix, end.options)).collect());
+    let rose = (any_id(), rose_address(), few(rose_address()), far_ends).prop_map(
+        |(ax25, address, coverage, far_ends)| rose::Node { ax25, address, coverage, far_ends },
+    );
     let port = (port_name(), few(any_id()), prop::option::of(any_id()))
         .prop_map(|(port, digipeat, address)| PortIdentity { port, digipeat, address });
     (prop::option::of(netrom), prop::option::of(rose), prop::option::of(ham_address()), few(port))
@@ -1156,6 +1159,13 @@ pub(super) fn any_neighbor_status() -> impl Strategy<Value = NeighborStatus> {
 fn rose_route() -> impl Strategy<Value = rose::Route> {
     (rose_address(), bounded(), any_id(), port_name())
         .prop_map(|(prefix, digits, neighbor, port)| rose::Route { prefix, digits, neighbor, port })
+}
+
+pub(super) fn any_far_end() -> impl Strategy<Value = rose::FarEnd> {
+    (rose_address(), 0u32..=10, some_of()).prop_map(|(address, digits, options)| rose::FarEnd {
+        prefix: address.prefix(digits),
+        options,
+    })
 }
 
 pub(super) fn any_route_entry() -> impl Strategy<Value = rose::RouteEntry> {

@@ -1537,6 +1537,10 @@ fn identity() -> station_wire::Identity {
             ax25: id("NJ7P-1"),
             address: X121::parse_str("2043651001").unwrap(),
             coverage: vec![X121::parse_str("2043651002").unwrap()],
+            far_ends: rose::FarEnds::from([(
+                X121::parse_str("2080000000").unwrap().prefix(4),
+                [rose::Workaround::MessagePerPacket].into(),
+            )]),
         }),
         arngll: Some(urf::types::arngll::Address::parse("NJ7P").unwrap()),
         ports: vec![station_wire::PortIdentity {

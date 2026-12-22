@@ -69,6 +69,7 @@ port "vhf" {
                 ax25: id("N7LEM"),
                 address: Address::parse("3100555123").unwrap(),
                 coverage: Vec::new(),
+                far_ends: Default::default(),
             }),
             arngll: Some(arngll::Address::parse("N7LEM").unwrap()),
             ports: vec![PortIdentity {

@@ -1889,6 +1889,7 @@ port "hf" {}
                 ax25: id("N7LEM"),
                 address: x121("3100555123"),
                 coverage: Vec::new(),
+                far_ends: Default::default(),
             },
             routes: vec![
                 rose::Route {

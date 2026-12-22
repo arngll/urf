@@ -98,6 +98,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
             ax25: id("N7LEM-3"),
             address: Address::parse("3100555123").unwrap(),
             coverage: vec![],
+            far_ends: Default::default(),
         }),
         arngll: None,
         ports: vec![PortIdentity {

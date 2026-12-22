@@ -124,6 +124,7 @@ fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it
                     ax25: id("KZ2X-7"),
                     address: x121("3100123456"),
                     coverage: vec![x121("3100123457")],
+                    far_ends: Default::default(),
                 }),
                 arngll: Some(arngll::Address::parse("KZ2X").unwrap()),
                 ports: vec![PortIdentity {
@@ -353,7 +354,12 @@ async fn a_rose_route_is_sent_only_when_packetd_lacks_it_or_has_it_with_other_op
     recorder.neighbors_as(Vec::new());
     recorder.routes_as(Routes { rose: vec![kept, alternate.clone()], ..Routes::default() });
     let rose = Rose {
-        node: rose::Node { ax25: id("KZ2X-7"), address: x121("3100123456"), coverage: vec![] },
+        node: rose::Node {
+            ax25: id("KZ2X-7"),
+            address: x121("3100123456"),
+            coverage: vec![],
+            far_ends: Default::default(),
+        },
         routes: vec![changed.clone(), alternate.clone(), new.clone()],
     };
     Identity::new(None, Some(&rose), None, &[]).apply(&handle).await.unwrap();

@@ -82,8 +82,75 @@ fn a_rose_node_answers_for_an_address() {
     let node = v1::rose::Node {
         ax25: Some(crate::types::station::testing::id("NJ7P").into()),
         addresses: vec![],
+        far_ends: vec![],
     };
     assert_eq!(refused::<rose::Node, _>(node), named("addresses", "is absent"));
+}
+
+fn wire_node(far_ends: Vec<v1::rose::FarEnd>) -> v1::rose::Node {
+    v1::rose::Node { ax25: Some(wire_id("NJ7P", 0)), addresses: vec![x121()], far_ends }
+}
+
+fn wire_far_end(digits: u32, options: Vec<i32>) -> v1::rose::FarEnd {
+    v1::rose::FarEnd { prefix: Some(x121()), digits, options }
+}
+
+#[test]
+fn a_rose_node_has_the_options_of_each_far_end_prefix_and_each_option_once() {
+    let given = wire_node(vec![wire_far_end(4, vec![3, 2]), wire_far_end(0, vec![4])]);
+    let node = rose::Node::try_from(given).unwrap();
+    let address = crate::types::rose::Address::parse_str("2403110100").unwrap();
+    let expected = rose::FarEnds::from([
+        (address.prefix(0), BTreeSet::from([rose::Workaround::ResendAfterReset])),
+        (
+            address.prefix(4),
+            BTreeSet::from([rose::Workaround::MessagePerPacket, rose::Workaround::NoInterrupts]),
+        ),
+    ]);
+    assert_eq!(node.far_ends, expected);
+    let listed = |dnic: &str, digits, options| v1::rose::FarEnd {
+        prefix: Some(v1::rose::Address { dnic: dnic.to_owned(), number: "000000".to_owned() }),
+        digits,
+        options,
+    };
+    assert_eq!(
+        v1::rose::Node::from(node).far_ends,
+        [listed("0000", 0, vec![4]), listed("2403", 4, vec![2, 3])]
+    );
+}
+
+#[test]
+fn a_far_end_prefix_given_again_replaces_its_options() {
+    let given = wire_node(vec![wire_far_end(4, vec![1]), wire_far_end(4, vec![2])]);
+    let address = crate::types::rose::Address::parse_str("2403110100").unwrap();
+    assert_eq!(
+        rose::Node::try_from(given).unwrap().far_ends,
+        rose::FarEnds::from([(
+            address.prefix(4),
+            BTreeSet::from([rose::Workaround::MessagePerPacket])
+        )])
+    );
+}
+
+#[test]
+fn a_far_end_that_is_not_one_is_refused_naming_it() {
+    let refusal = |far_end| refused::<rose::Node, _>(wire_node(vec![far_end]));
+    assert_eq!(
+        refusal(wire_far_end(4, vec![2, 2])),
+        named("far_ends[0].options[1]", "message-per-packet is listed twice")
+    );
+    assert_eq!(
+        refusal(wire_far_end(4, vec![5])),
+        named("far_ends[0].options[0]", "5 names no option")
+    );
+    assert_eq!(
+        refusal(wire_far_end(11, vec![1])),
+        named("far_ends[0].digits", "11 is not 0 to 10")
+    );
+    assert_eq!(
+        refusal(v1::rose::FarEnd { prefix: None, digits: 4, options: vec![1] }),
+        named("far_ends[0].prefix", "is absent")
+    );
 }
 
 #[test]
