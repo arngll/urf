@@ -393,25 +393,18 @@ fn a_signal_while_waiting_for_the_reply_is_eintr_unless_the_handler_restarts_the
     lsockemud.heard_nothing();
 }
 
-fn connect_interrupted_program(
-    linking: Linking,
-    family: Family,
-    domain: i32,
-    placing: i32,
-    printed: &str,
-) {
+fn connect_interrupted_program(linking: Linking) {
     let lsockemud = Lsockemud::new();
-    let argument = domain.to_string();
     let program = Program::build("connect_signal.c", linking)
-        .start(lsockemud.path(), &[Path::new(&argument), Path::new("5")]);
-    let ours = Socket::new(family, Kind::Seqpacket);
-    lsockemud.asked(socket(domain, 5, 0)).alone().attaching(&done(), &ours.program);
+        .start(lsockemud.path(), &[Path::new("3"), Path::new("5")]);
+    let ours = Socket::new(Family::Ax25, Kind::Seqpacket);
+    lsockemud.asked(socket(3, 5, 0)).alone().attaching(&done(), &ours.program);
     let connect = call(Call::Connect { nonblocking: false, address: KZ2X_2.to_vec() });
     for signal in [libc::SIGUSR1, libc::SIGUSR2] {
         let placed = lsockemud.asked(connect.clone()).about(&ours.name);
         program.signal(signal);
         placed.interrupted().reply(&Reply::Fill);
-        filled(&lsockemud, &ours).reply(&failed(placing));
+        filled(&lsockemud, &ours).reply(&failed(libc::EINPROGRESS));
     }
     let answered = lsockemud.asked(connect.clone()).about(&ours.name);
     program.signal(libc::SIGHUP);
@@ -423,9 +416,8 @@ fn connect_interrupted_program(
         program.signal(signal);
         placed.interrupted().reply(&outcome);
     }
-    let expected = format!(
-        "socket: descriptor EDOM\n\
-         connect: -1 {printed}\n\
+    let expected = "socket: descriptor EDOM\n\
+         connect: -1 EINPROGRESS\n\
          \x20 handled: 1\n\
          connect: -1 EINTR\n\
          \x20 handled: 2\n\
@@ -434,8 +426,7 @@ fn connect_interrupted_program(
          connect: 0 EDOM\n\
          \x20 handled: 3\n\
          connect: -1 ETIMEDOUT\n\
-         \x20 handled: 4\n"
-    );
+         \x20 handled: 4\n";
     assert_eq!(program.output(), expected);
     lsockemud.heard_nothing();
 }
@@ -443,24 +434,18 @@ fn connect_interrupted_program(
 #[test]
 fn a_blocking_ax25_connect_a_signal_interrupts_is_einprogress_or_eintr_as_its_handler_restarts_or_not()
  {
-    connect_interrupted_program(Linking::Linked, Family::Ax25, 3, libc::EINPROGRESS, "EINPROGRESS");
+    connect_interrupted_program(Linking::Linked);
 }
 
 #[test]
 fn a_blocking_ax25_connect_preloaded_a_signal_interrupts_is_einprogress_or_eintr_as_its_handler_says()
  {
-    connect_interrupted_program(
-        Linking::Preloaded,
-        Family::Ax25,
-        3,
-        libc::EINPROGRESS,
-        "EINPROGRESS",
-    );
+    connect_interrupted_program(Linking::Preloaded);
 }
 
 #[test]
 fn a_blocking_ax25_connect_linked_statically_a_signal_interrupts_is_einprogress_or_eintr() {
-    connect_interrupted_program(Linking::Static, Family::Ax25, 3, libc::EINPROGRESS, "EINPROGRESS");
+    connect_interrupted_program(Linking::Static);
 }
 
 #[test]
