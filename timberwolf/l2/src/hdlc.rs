@@ -372,4 +372,198 @@ mod tests {
         assert_eq!(decode_soft(&frame, Some(9)).as_deref(), Some(&frame[..]));
         assert_eq!(decode_soft(&frame[..12], None), None);
     }
+
+    fn stuffed(octets: &[u8]) -> Vec<bool> {
+        let fcs = crate::fcs::X25.checksum(octets).to_le_bytes();
+        let mut stuffer = Stuffer::default();
+        let mut bits = Vec::new();
+        for bit in crate::bits::lsb_first(octets).chain(crate::bits::lsb_first(&fcs)) {
+            bits.push(bit);
+            if stuffer.zero_after(bit) {
+                bits.push(false);
+            }
+        }
+        bits
+    }
+
+    fn framed(octets: &[u8]) -> Vec<bool> {
+        [&FLAG[..], &stuffed(octets), &FLAG].concat()
+    }
+
+    fn receive_hard(bits: &[bool]) -> Vec<Vec<u8>> {
+        let mut decoder = HdlcDecoder::new();
+        let mut buf = [0; 512];
+        bits.iter()
+            .filter_map(|&bit| decoder.push_bit(bit, &mut buf).unwrap())
+            .map(|frame| frame.to_vec())
+            .collect()
+    }
+
+    fn receive_soft(bits: &[bool], weak: Option<usize>) -> Vec<Vec<u8>> {
+        let mut decoder = HdlcDecoder::new();
+        let mut buf = [0; 512];
+        let mut soft_buf = Vec::new();
+        bits.iter()
+            .enumerate()
+            .filter_map(|(index, &bit)| {
+                let confidence = if Some(index) == weak { 0.01 } else { 1.0 };
+                decoder.push_bit_soft(bit, confidence, &mut buf, &mut soft_buf).unwrap()
+            })
+            .map(|frame| frame.to_vec())
+            .collect()
+    }
+
+    fn a_run_of_ones_ending_at_every_bit_of_an_octet_is_data(ones: usize) {
+        const OCTET: usize = 5;
+        for last in 0..8 {
+            let mut octets = [0; 16];
+            let end = OCTET * 8 + last;
+            for bit in end + 1 - ones..=end {
+                octets[bit / 8] |= 1 << (bit % 8);
+            }
+            assert_eq!(receive_hard(&framed(&octets)), [octets], "ending at bit {last}");
+            assert_eq!(receive_soft(&framed(&octets), None), [octets], "ending at bit {last}");
+        }
+    }
+
+    #[test]
+    fn zeros_alone_are_data() {
+        a_run_of_ones_ending_at_every_bit_of_an_octet_is_data(0);
+    }
+
+    #[test]
+    fn a_single_one_is_data_at_every_bit_of_an_octet() {
+        a_run_of_ones_ending_at_every_bit_of_an_octet_is_data(1);
+    }
+
+    #[test]
+    fn two_ones_are_data_at_every_bit_of_an_octet() {
+        a_run_of_ones_ending_at_every_bit_of_an_octet_is_data(2);
+    }
+
+    #[test]
+    fn three_ones_are_data_at_every_bit_of_an_octet() {
+        a_run_of_ones_ending_at_every_bit_of_an_octet_is_data(3);
+    }
+
+    #[test]
+    fn four_ones_are_data_at_every_bit_of_an_octet() {
+        a_run_of_ones_ending_at_every_bit_of_an_octet_is_data(4);
+    }
+
+    #[test]
+    fn five_ones_are_data_at_every_bit_of_an_octet_and_the_zero_stuffed_after_them_is_not() {
+        a_run_of_ones_ending_at_every_bit_of_an_octet_is_data(5);
+    }
+
+    fn frame_whose_fcs_ends_in(ones: u32) -> [u8; 16] {
+        (0..=u16::MAX)
+            .map(|last| {
+                let mut octets = [0x41; 16];
+                octets[14..].copy_from_slice(&last.to_be_bytes());
+                octets
+            })
+            .find(|octets| crate::fcs::X25.checksum(octets).leading_ones() == ones)
+            .unwrap()
+    }
+
+    fn the_flag_after_a_run_of_ones_ends_the_frame(ones: u32) {
+        let octets = frame_whose_fcs_ends_in(ones);
+        assert_eq!(receive_hard(&framed(&octets)), [octets]);
+        assert_eq!(receive_soft(&framed(&octets), None), [octets]);
+    }
+
+    #[test]
+    fn the_flag_after_a_zero_ends_the_frame() {
+        the_flag_after_a_run_of_ones_ends_the_frame(0);
+    }
+
+    #[test]
+    fn the_flag_after_a_single_one_ends_the_frame() {
+        the_flag_after_a_run_of_ones_ends_the_frame(1);
+    }
+
+    #[test]
+    fn the_flag_after_two_ones_ends_the_frame() {
+        the_flag_after_a_run_of_ones_ends_the_frame(2);
+    }
+
+    #[test]
+    fn the_flag_after_three_ones_ends_the_frame() {
+        the_flag_after_a_run_of_ones_ends_the_frame(3);
+    }
+
+    #[test]
+    fn the_flag_after_four_ones_ends_the_frame() {
+        the_flag_after_a_run_of_ones_ends_the_frame(4);
+    }
+
+    #[test]
+    fn the_flag_after_five_ones_and_their_stuffed_zero_ends_the_frame() {
+        the_flag_after_a_run_of_ones_ends_the_frame(5);
+    }
+
+    #[test]
+    fn two_frames_may_share_the_flag_between_them() {
+        let (first, second) = ([0x41; 16], [0x82; 20]);
+        let bits = [&framed(&first)[..], &stuffed(&second), &FLAG].concat();
+        assert_eq!(receive_hard(&bits), [&first[..], &second]);
+        assert_eq!(receive_soft(&bits, None), [&first[..], &second]);
+    }
+
+    #[test]
+    fn six_ones_and_a_zero_with_no_zero_before_them_are_no_flag() {
+        assert_eq!(openings(FLAG[1..].iter().copied()), [None; 7]);
+        assert_eq!(receive_hard(&framed(&[0x41; 16])[1..]), Vec::<Vec<u8>>::new());
+    }
+
+    #[test]
+    fn a_frame_may_fill_the_buffer_with_its_fcs_but_not_exceed_it() {
+        let octets = [0x41; 16];
+        let mut decoder = HdlcDecoder::new();
+        let mut buf = [0; 18];
+        let frames: Vec<Bytes> = framed(&octets)
+            .into_iter()
+            .filter_map(|bit| decoder.push_bit(bit, &mut buf).unwrap())
+            .collect();
+        assert_eq!(frames, [&octets[..]]);
+
+        let mut decoder = HdlcDecoder::new();
+        let refused: Vec<(usize, String)> = framed(&octets)
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, bit)| {
+                let error = decoder.push_bit(bit, &mut buf[..17]).err()?;
+                Some((index, error.to_string()))
+            })
+            .collect();
+        let last_data_bit = FLAG.len() + stuffed(&octets).len() - 1;
+        assert_eq!(
+            refused,
+            [(last_data_bit, "frame exceeds buffer capacity (17 bytes)".to_string())]
+        );
+    }
+
+    #[test]
+    fn the_least_certain_bit_is_corrected_wherever_it_is_in_the_frame() {
+        let octets = [0x41; 16];
+        for wrong in FLAG.len()..FLAG.len() + octets.len() * 8 {
+            let mut bits = framed(&octets);
+            bits[wrong] = !bits[wrong];
+            assert_eq!(receive_soft(&bits, Some(wrong)), [octets], "bit {wrong}");
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn any_octets_of_a_frames_length_are_received_as_sent(
+            octets in prop::collection::vec(any::<u8>(), MIN_FRAME_LEN - 2..=400),
+        ) {
+            let bits = framed(&octets);
+            prop_assert_eq!(receive_hard(&bits), std::slice::from_ref(&octets));
+            prop_assert_eq!(receive_soft(&bits, None), std::slice::from_ref(&octets));
+        }
+    }
 }
