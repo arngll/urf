@@ -1707,6 +1707,17 @@ mod properties {
         }
 
         #[test]
+        fn the_frames_an_srej_lists_read_back_in_order(
+            (modulus, first, count) in strategy::modulus()
+                .prop_flat_map(|modulus| (Just(modulus), 0..modulus.value(), 1..modulus.value())),
+        ) {
+            let first = Seq::wrapping(first, modulus);
+            let missing: Vec<Seq> = (0..count).map(|n| first.advance(n)).collect();
+            let list = Selected::list(missing[1..].iter().copied());
+            prop_assert_eq!(Selected::read(first, &list), Selected::Frames(missing));
+        }
+
+        #[test]
         fn a_frame_read_to_its_addresses_encodes_as_it_came(
             frame in strategy::modulus().prop_flat_map(strategy::frame),
         ) {

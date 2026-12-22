@@ -1786,7 +1786,8 @@ impl Connected {
     /// frame of that retransmission sends the peer back each time.
     ///
     /// In SREJ mode: send SREJ for each sequence in the newly revealed
-    /// gap range `old_high..ns` (half-open).  If the gap is large
+    /// gap range `old_high..ns` (half-open), or one that lists them all
+    /// where the peer agreed to it.  If the gap is large
     /// (more than half the window or > 8), fall back to REJ(V(R)).
     ///
     /// The gap is what lies between the old high and `ns` when the
@@ -1803,11 +1804,8 @@ impl Connected {
                 // Only SREJ for newly revealed gaps (old_high..ns).
                 // If ns didn't extend high, this is a gap-fill — the
                 // missing frame was already requested.
-                let gap_len = if self.windows.rx.high() != old_high {
-                    ns.distance_from(old_high) as usize
-                } else {
-                    0
-                };
+                let gap_len =
+                    if self.windows.rx.high() != old_high { ns.distance_from(old_high) } else { 0 };
 
                 if gap_len == 0 {
                     return;
@@ -1815,7 +1813,7 @@ impl Connected {
 
                 // Large gap → fall back to REJ.
                 let window_size = self.windows.rx.capacity();
-                if gap_len > window_size / 2 || gap_len > 8 {
+                if usize::from(gap_len) > window_size / 2 || gap_len > 8 {
                     self.conditions.reject_exception = true;
                     self.windows.tx.push(response_s(
                         ctx,
@@ -1825,15 +1823,19 @@ impl Connected {
                     return;
                 }
 
-                // Send SREJ for each sequence in the gap range.
-                for i in 0..gap_len {
-                    self.windows.tx.push(response_s(
-                        ctx,
-                        SupervisoryKind::Srej,
-                        old_high.advance(u8::try_from(i).unwrap_or(u8::MAX)),
-                    ));
-                }
+                self.select(ctx, old_high, gap_len);
             }
+        }
+    }
+
+    fn select(&mut self, ctx: &LinkContext, first: Seq, count: u8) {
+        let missing = (0..count).map(|i| first.advance(i));
+        let srej = |ns| response_s(ctx, SupervisoryKind::Srej, ns);
+        if self.reject_mode == RejectMode::SrejMultiframe {
+            let others = Selected::list(missing.skip(1));
+            self.windows.tx.push(srej(first).with_info(others));
+        } else {
+            missing.for_each(|ns| self.windows.tx.push(srej(ns)));
         }
     }
 

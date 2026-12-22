@@ -4108,7 +4108,8 @@ After processing N(R) to acknowledge outgoing frames:
      above `high` has ever been received).  If the range exceeds
      half the window size or 8 frames (whichever is smaller), fall
      back to REJ(`low`) — either threshold alone triggers fallback.
-     Otherwise, send SREJ for each sequence in the range.
+     Otherwise, send SREJ for each sequence in the range, or one that
+     lists them all where both ends agreed to the multi-frame form.
    - When `high == low`, the window is empty: no gaps possible.
 
 #### An SREJ that names more than one frame
@@ -4121,6 +4122,20 @@ looks like.  The form packetd uses is the one Direwolf sends
 missing frame and an information field names the others, one octet each,
 with the number where N(R) sits in the control field, which is the top
 three bits at modulo 8 and the top seven at modulo 128.
+
+Where the XID exchange settled the form, a newly revealed gap of more than
+one frame draws one SREJ that lists the whole gap, in order, in place of
+one SREJ for each frame: three frames lost cost one S frame of two octets
+more than the plain one instead of three S frames, each of which has the
+channel to win.  A gap of one frame draws the plain SREJ, and a gap past
+half the window or eight frames still draws REJ.  Where the form was not
+settled each missing frame has an SREJ of its own.
+
+Every SREJ packetd sends has F clear, in either form, and so acknowledges
+nothing; T2's RR does that.  LinBPQ acts on an SREJ only when F is set, and
+then sends N(R)'s frame alone, never reading a list (`L2Code.c`,
+`SFRAME`).  So a frame LinBPQ sent and packetd lost comes again when a
+timer runs out rather than when packetd asks (urf-73c.9).
 
 A peer's SREJ is read by the frame parser, at the link's modulus, into
 the list of frames it names (`Frame::selected`), and the link sends each

@@ -504,6 +504,10 @@ impl Selected {
         }
         Self::Frames(frames)
     }
+
+    pub(crate) fn list(frames: impl Iterator<Item = Seq>) -> Bytes {
+        frames.map(|ns| ns.value() << list_shift(ns.modulus())).collect()
+    }
 }
 
 const fn list_shift(modulus: Modulus) -> u32 {

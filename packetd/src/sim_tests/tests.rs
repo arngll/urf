@@ -211,7 +211,7 @@ fn the_first_circuit_seeds_hold() {
 /// away, a call ends as its caller ends it, whatever it is: each end
 /// heard all the other wrote, and both were told the call ended
 /// normally, the caller of a ROSE call that it cleared it, but for the
-/// seed whose caller's DISC is lost.
+/// seed on which a link runs out of tries.
 #[test]
 fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
     for seed in 0..16 {
@@ -224,16 +224,22 @@ fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
                 Protocol::Rose | Protocol::RoseTransit => CLEARED,
                 _ => session::Closed::Normal,
             };
-            let called = match (seed, protocol) {
-                CALLERS_DISC_LOST => session::Closed::Reset,
-                _ => session::Closed::Normal,
+            let ended = match (seed, protocol) {
+                LINK_GIVEN_UP => [cleared_by_the_transit_switch(), session::Closed::LinkFailure],
+                _ => [caller, session::Closed::Normal],
             };
-            assert_eq!(outcome.closed, [Some(caller), Some(called)], "seed {seed}, {protocol:?}");
+            assert_eq!(outcome.closed, ended.map(Some), "seed {seed}, {protocol:?}");
         }
     }
 }
 
-const CALLERS_DISC_LOST: (u64, Protocol) = (15, Protocol::Ax25);
+const LINK_GIVEN_UP: (u64, Protocol) = (8, Protocol::RoseTransit);
+
+fn cleared_by_the_transit_switch() -> session::Closed {
+    let address = x121("VK3XX");
+    let failed_at = Some(urf::codec::rose::facility::Failed { call: id("VK3XX"), address });
+    session::Closed::Cleared { cause: 9, diagnostic: 0, failed_at, local: false }
+}
 
 const CLEARED: session::Closed =
     session::Closed::Cleared { cause: 0, diagnostic: 0, failed_at: None, local: true };
