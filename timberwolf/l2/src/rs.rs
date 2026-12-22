@@ -370,6 +370,54 @@ mod tests {
         }
     }
 
+    fn codewords_are_zero_at_the_generators_roots((nroots, fcr): (usize, u8)) {
+        let rs = RsCodec::new(nroots, fcr, 1);
+        let k = 255 - nroots;
+        let full: Vec<u8> = (0..k).map(|i| (i * 7 + 1) as u8).collect();
+        let shortened = &full[..13];
+        let alpha = gf256::new(2);
+        for data in [&full[..], shortened] {
+            let mut codeword = [0; 255];
+            codeword[..data.len()].copy_from_slice(data);
+            codeword[k..].copy_from_slice(&rs.encode(data));
+            for i in 0..nroots {
+                let root = alpha.pow(fcr + i as u8);
+                let value: gf256 = codeword
+                    .iter()
+                    .rev()
+                    .enumerate()
+                    .map(|(degree, &symbol)| gf256::new(symbol) * root.pow(degree as u8))
+                    .sum();
+                assert_eq!(value, gf256::new(0), "{} data symbols, root {i}", data.len());
+            }
+        }
+    }
+
+    #[test]
+    fn il2p_header_codewords_are_zero_at_the_generators_roots() {
+        codewords_are_zero_at_the_generators_roots(IL2P_HEADER);
+    }
+
+    #[test]
+    fn il2p_payload_codewords_are_zero_at_the_generators_roots() {
+        codewords_are_zero_at_the_generators_roots(IL2P_PAYLOAD);
+    }
+
+    #[test]
+    fn fx25_codewords_with_16_check_symbols_are_zero_at_the_generators_roots() {
+        codewords_are_zero_at_the_generators_roots(FX25);
+    }
+
+    #[test]
+    fn fx25_codewords_with_32_check_symbols_are_zero_at_the_generators_roots() {
+        codewords_are_zero_at_the_generators_roots((32, 1));
+    }
+
+    #[test]
+    fn fx25_codewords_with_64_check_symbols_are_zero_at_the_generators_roots() {
+        codewords_are_zero_at_the_generators_roots((64, 1));
+    }
+
     #[test]
     fn encode_decode_no_errors() {
         let rs = RsCodec::fx25(16);

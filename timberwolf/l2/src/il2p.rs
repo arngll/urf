@@ -803,6 +803,24 @@ mod tests {
         assert_eq!(&recovered[..], &original[..], "RX descramble should recover original data");
     }
 
+    const I_FRAME_PAYLOAD: [u8; 9] = *b"012345678";
+    const I_FRAME_PAYLOAD_SCRAMBLED: [u8; 9] =
+        [0x3c, 0x69, 0x9f, 0x0c, 0x75, 0x5a, 0x38, 0xa1, 0x7f];
+
+    #[test]
+    fn the_i_frame_payload_on_page_15_of_the_v06_specification_scrambles_as_published() {
+        let mut scrambled = [0; 9];
+        scramble_block(&I_FRAME_PAYLOAD, &mut scrambled);
+        assert_eq!(scrambled, I_FRAME_PAYLOAD_SCRAMBLED);
+    }
+
+    #[test]
+    fn the_i_frame_payload_on_page_15_of_the_v06_specification_descrambles_as_published() {
+        let mut descrambled = [0; 9];
+        descramble_block(&I_FRAME_PAYLOAD_SCRAMBLED, &mut descrambled);
+        assert_eq!(descrambled, I_FRAME_PAYLOAD);
+    }
+
     #[test]
     fn scrambler_independent_blocks() {
         let data = [0x42; 10];
