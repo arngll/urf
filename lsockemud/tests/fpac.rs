@@ -72,7 +72,7 @@ impl Node {
         write_file(&etc_ax25, "fpac.nodes", FPAC_NODES);
         write_file(&etc_ax25, "fpac.routes", FPAC_ROUTES);
 
-        let syslog = support::shared(&near.dir, "syslog_stderr");
+        let syslog = support::shared(&near.dir, "syslog");
         let librax25 = support::librax25().join("librax25.so");
         let preload = format!("{} {}", librax25.display(), syslog.display());
         let path = format!("{}:/usr/bin:/bin", fpac.join("sbin").display());

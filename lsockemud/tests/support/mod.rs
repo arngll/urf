@@ -388,20 +388,24 @@ impl<P: Calls> Caller<P> {
     }
 
     pub async fn heard(&mut self) -> Bytes {
-        self.next().await.unwrap_or_else(|closed| panic!("the circuit closed: {closed:?}"))
+        self.next(PATIENCE).await.unwrap_or_else(|closed| panic!("the circuit closed: {closed:?}"))
     }
 
-    pub async fn closed(mut self) -> Vec<u8> {
+    pub async fn closed(self) -> Vec<u8> {
+        self.closed_within(PATIENCE).await
+    }
+
+    pub async fn closed_within(mut self, patience: Duration) -> Vec<u8> {
         let mut heard = Vec::new();
-        while let Ok(data) = self.next().await {
+        while let Ok(data) = self.next(patience).await {
             heard.extend_from_slice(&data);
         }
         heard
     }
 
-    async fn next(&mut self) -> Result<Bytes, Closed<P>> {
+    async fn next(&mut self, patience: Duration) -> Result<Bytes, Closed<P>> {
         loop {
-            match timeout(PATIENCE, self.circuit.recv()).await.expect("the far end sends or closes")
+            match timeout(patience, self.circuit.recv()).await.expect("the far end sends or closes")
             {
                 Received::Packet(data) => return Ok(data),
                 Received::Closed(closed) => return Err(closed),
@@ -506,6 +510,11 @@ pub async fn converse(near: &Lsockemud, far: &Packetd) -> Conversation {
         Echoed { caller: caller.remote, heard }
     });
     talk(near, &["-r", "-S", "vhf", "KZ2Y"], echoed).await
+}
+
+pub fn far_station(near: &Lsockemud) -> Packetd {
+    let station = Station::new("KZ2Y", &near.ether.at).port("vhf", "2m");
+    Packetd::start(&near.bins, &near.dir, "kz2y", &station)
 }
 
 pub fn far_node(near: &Lsockemud) -> Packetd {
@@ -819,6 +828,120 @@ pub fn preloaded(near: &Lsockemud, program: &Path) -> String {
     )
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct Exited {
+    pub stdout: String,
+    pub stderr: String,
+    pub code: Option<i32>,
+}
+
+impl Exited {
+    pub fn succeeded(stdout: &str) -> Self {
+        Self { stdout: stdout.to_owned(), stderr: String::new(), code: Some(0) }
+    }
+
+    pub fn failed(stderr: &str) -> Self {
+        Self { stdout: String::new(), stderr: stderr.to_owned(), code: Some(1) }
+    }
+}
+
+impl From<Output> for Exited {
+    fn from(output: Output) -> Self {
+        Self {
+            stdout: String::from_utf8(output.stdout).unwrap(),
+            stderr: String::from_utf8(output.stderr).unwrap(),
+            code: output.status.code(),
+        }
+    }
+}
+
+pub fn ax25_tool(near: &Lsockemud, program: &str, arguments: &[&str]) -> Exited {
+    let program = env_path("AX25TOOLS_PREFIX").join(program);
+    run(near, &program, arguments)
+}
+
+pub fn proc_net(near: &Lsockemud, file: &str) -> String {
+    let path = format!("/proc/net/{file}");
+    let cat = run(near, Path::new("cat"), &[&path]);
+    assert_eq!(cat.stderr, "");
+    assert_eq!(cat.code, Some(0), "cat {path}");
+    cat.stdout
+}
+
+pub fn run(near: &Lsockemud, program: &Path, arguments: &[&str]) -> Exited {
+    Exited::from(started(near, program, arguments).wait_exit(PATIENCE))
+}
+
+pub fn started(near: &Lsockemud, program: &Path, arguments: &[&str]) -> ChildGuard {
+    let name = program.file_name().unwrap().to_str().unwrap();
+    let librax25 = librax25().join("librax25.so");
+    let environment = [
+        ("LD_PRELOAD", librax25.to_str().unwrap()),
+        (rax25_wire::SOCKET_VARIABLE, near.socket.to_str().unwrap()),
+    ];
+    spawn_with(program, arguments, &near.dir.join(format!("{name}.log")), &environment)
+}
+
+pub struct Background {
+    pub started: Exited,
+    log: PathBuf,
+    daemon: Daemon,
+}
+
+impl Background {
+    pub fn start(near: &Lsockemud, program: &Path, arguments: &[&str]) -> Self {
+        Self::start_in(near, program, program, arguments)
+    }
+
+    pub fn start_in(near: &Lsockemud, daemon: &Path, program: &Path, arguments: &[&str]) -> Self {
+        let name = daemon.file_name().unwrap().to_str().unwrap();
+        let log = near.dir.join(format!("{name}.syslog"));
+        std::fs::File::create(&log).unwrap();
+        let preload = format!(
+            "{} {}",
+            librax25().join("librax25.so").display(),
+            shared(&near.dir, "syslog").display()
+        );
+        let said = |stream| near.dir.join(format!("{name}.{stream}"));
+        rustix::process::set_child_subreaper(Some(rustix::process::getpid())).unwrap();
+        let status = std::process::Command::new(program)
+            .args(arguments)
+            .env("LD_PRELOAD", preload)
+            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .env("SYSLOG_FILE", &log)
+            .stdin(Stdio::null())
+            .stdout(std::fs::File::create(said("stdout")).unwrap())
+            .stderr(std::fs::File::create(said("stderr")).unwrap())
+            .status()
+            .unwrap_or_else(|why| panic!("{name}: {why}"));
+        let started = Exited {
+            stdout: std::fs::read_to_string(said("stdout")).unwrap(),
+            stderr: std::fs::read_to_string(said("stderr")).unwrap(),
+            code: status.code(),
+        };
+        Self { started, log, daemon: Daemon::started(name) }
+    }
+
+    pub fn logs(&self, line: &str, patience: Duration) {
+        polled(patience, || self.logged().lines().any(|logged| logged == line).then_some(()))
+            .unwrap_or_else(|| panic!("{line:?} is not in the log:\n{}", self.logged()));
+    }
+
+    pub fn logged(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap()
+    }
+
+    pub fn is_running(&self) -> bool {
+        children().contains(&self.daemon.pid)
+    }
+
+    pub fn stop(self) -> String {
+        let Self { log, daemon, .. } = self;
+        drop(daemon);
+        std::fs::read_to_string(log).unwrap()
+    }
+}
+
 pub fn user() -> String {
     let id = std::process::Command::new("id").arg("-un").output().expect("id runs");
     assert!(id.status.success(), "id -un: {}", String::from_utf8_lossy(&id.stderr));
@@ -847,7 +970,12 @@ impl Ax25d {
             .stderr(Stdio::piped())
             .spawn()
             .expect("fakeroot starts");
-        Self { fakeroot, daemon: Daemon::started() }
+        Self { fakeroot, daemon: Daemon::started("ax25d") }
+    }
+
+    pub fn serving(near: &Lsockemud, command: &str) -> Self {
+        let conf = format!("[vhf]\ndefault * * * * * * - {} {command}\n", user());
+        Self::start(near, &conf)
     }
 
     pub fn stop(self) -> Output {
@@ -858,19 +986,28 @@ impl Ax25d {
     }
 }
 
-struct Daemon(Pid);
+struct Daemon {
+    pid: Pid,
+    comm: String,
+}
 
 impl Daemon {
-    fn started() -> Self {
-        let ax25d = polled(PATIENCE, || children().into_iter().find(|&pid| comm(pid) == "ax25d\n"));
-        Self(ax25d.expect("ax25d goes into the background"))
+    fn started(name: &str) -> Self {
+        let expected = format!("{name}\n");
+        let pid = polled(PATIENCE, || children().into_iter().find(|&pid| comm(pid) == expected))
+            .unwrap_or_else(|| panic!("{name} goes into the background"));
+        Self { pid, comm: expected }
     }
 }
 
 impl Drop for Daemon {
     fn drop(&mut self) {
-        rustix::process::kill_process(self.0, Signal::TERM).ok();
-        rustix::process::waitpid(Some(self.0), WaitOptions::empty()).ok();
+        rustix::process::kill_process(self.pid, Signal::TERM).ok();
+        rustix::process::waitpid(Some(self.pid), WaitOptions::empty()).ok();
+        for orphan in children().into_iter().filter(|&pid| comm(pid) == self.comm) {
+            rustix::process::kill_process(orphan, Signal::KILL).ok();
+            rustix::process::waitpid(Some(orphan), WaitOptions::empty()).ok();
+        }
     }
 }
 

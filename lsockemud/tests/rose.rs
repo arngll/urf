@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::process::Stdio;
 
 use testkit::packetd::Packetd;
+use testkit::process::env_path;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::time::timeout;
@@ -13,7 +14,7 @@ use urf::wire::rose::{Cause, Party, Workaround};
 use urf::wire::station::NeighborOptions;
 
 mod support;
-use support::{Caller, FAR_X121, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};
+use support::{Caller, Exited, FAR_X121, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};
 
 fn id(callsign: &str) -> station::Id {
     station::Id::try_from(callsign).unwrap()
@@ -40,6 +41,19 @@ fn call_connects_over_rose_through_lsockemud_to_the_far_station_by_its_address_a
         Party { address: x121(NEAR_X121), ax25: Some(id(ROSE_USER)) }
     );
     assert_eq!(conversation.far.heard, [&b"hello from call\r"[..]]);
+}
+
+#[test]
+#[ignore = "builds libax25 and call: tools/interop.sh"]
+fn call_over_rose_for_a_user_with_no_associated_callsign_is_refused_with_einval() {
+    let near = support::Lsockemud::rose_without_association();
+    let call = env_path("AX25APPS_PREFIX").join("bin/call");
+    let refused = Exited {
+        stdout: "\n".to_owned(),
+        stderr: "connect: Invalid argument\n".to_owned(),
+        code: Some(0),
+    };
+    assert_eq!(support::run(&near, &call, &["-r", "-S", "rose", "KZ2Y-9", FAR_X121]), refused);
 }
 
 #[test]

@@ -2,6 +2,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
 
@@ -21,10 +22,16 @@ void closelog(void)
 void vsyslog(int priority, const char *format, va_list arguments)
 {
 	char message[1024];
+	const char *path = getenv("SYSLOG_FILE");
+	FILE *log = path == NULL ? stderr : fopen(path, "a");
 
+	if (log == NULL)
+		return;
 	vsnprintf(message, sizeof message, format, arguments);
 	message[strcspn(message, "\n")] = '\0';
-	fprintf(stderr, "syslog %s <%d>: %s\n", ident, LOG_PRI(priority), message);
+	fprintf(log, "syslog %s <%d>: %s\n", ident, LOG_PRI(priority), message);
+	if (log != stderr)
+		fclose(log);
 }
 
 void syslog(int priority, const char *format, ...)
