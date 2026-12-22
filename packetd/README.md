@@ -75,6 +75,12 @@ port "vhf" {
 
 netrom {
     quality 200
+    broadcast-interval 300
+    ttl 7
+    min-quality 10
+    max-destinations 200
+    obsolescence-init 6
+    window-size 4
 }
 
 mqtt {

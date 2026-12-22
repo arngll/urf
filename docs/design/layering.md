@@ -68,6 +68,9 @@ From the bottom:
    - **`ubbnode`** is the per-session program.  It has node, BBS, chat,
      CONVERS, ABTP and gateway modes.  Each run serves one session, on
      standard input and output, with the station socket on descriptor 3.
+     What other stations see names ubbnode by its mode: the FBB SID
+     (`[ubb-…]`), the R: line and the SMTP EHLO name say `ubb`, and the
+     chat link version says `unode`.
    - **`aprsd`** is the APRS daemon, and **`kissemud`** the TNC
      emulator.
    - **`ipgated`** carries kernel TUN and TAP devices over packet.v1.
@@ -102,6 +105,8 @@ ipgated and lsockemud take a selection of the features in between:
 `telemetry`, `shutdown`, `dial` (a gRPC channel to an `http://` or
 `unix:` address), `listen`, `packet-api`, `port-file`, `kdl` (the
 configuration helpers and the duration grammar), `retry` and `circuit`.
+`retry` is built on the `backon` crate, because the `backoff` crate is
+flagged as unmaintained (RUSTSEC-2025-0012).
 
 packetd handles signals itself, without `urf::shutdown`, because its
 port threads are synchronous and watch a flag.  timberwolf has its own
