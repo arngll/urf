@@ -2,9 +2,10 @@
 
 ## Core Concept
 
-A session is a lifecycle container; its **mode** determines behavior.
-Transitions between modes happen based on protocol negotiation or
-user commands.
+A session lasts as long as its connection.  At any moment it runs in one
+**mode** (the node, the BBS, chat, a call to another station), and the
+mode determines how it behaves.  A protocol negotiation or a user's
+command moves the session from one mode to another.
 
 ## Problem
 
@@ -36,25 +37,25 @@ returning to the node command loop.  This has several consequences:
 
 ### Session as lifecycle wrapper
 
-A `Session` is a thin lifecycle container.  It owns:
+A `Session` (`ubbnode/src/session/mod.rs`) owns:
 
-- **IO** — the transport adapter (`Tty`).
-- **State** — per-session metadata (callsign, sysop flag, idle
-  timeout, listen mask, paclen, session key).
-- **Mode cache** — a map of cached `Box<dyn Mode>` objects,
-  indexed by mode kind.  Resumable modes (Node, BBS, Chat)
-  persist here across transitions; ephemeral modes (Gateway,
-  FBB, External) are created fresh each time.
-- **ModeMaker** — a pure factory for constructing modes.
+- **IO**: the terminal (`Tty`).
+- **State**: per-session metadata (callsign, what the caller has proved,
+  idle timeout, listen ports, paclen).
+- **Mode cache**: a map of `Box<dyn Mode>` objects, indexed by mode
+  kind.  Resumable modes (Node, BBS, Chat) stay here across transitions.
+  Ephemeral modes (Gateway, FBB) are created fresh each time.
+- **Two factories**: `Maker` constructs the ephemeral modes, and
+  `AppModes` the resumable ones.
 
 The session loop:
 
 ```rust
 let mut next = initial;
 loop {
-    let current = cache.get_or_create(&next, &maker);
-    let Some(leave) = current.run(&mut io, &mut state).await else { return };
-    current.suspend(&mut io);
+    let current = cache.get_or_create(&next, &maker, &app_modes, &state, &mut tty).await;
+    let Some(leave) = current.run(&mut tty, &mut state).await else { return };
+    current.suspend(&mut tty);
     next = match leave {
         Leave::To(to) => { trail.went(&next, &to); to }
         Leave::Back => match trail.back() { Some(back) => back, None => return },
@@ -70,8 +71,12 @@ enum Next {
     Node,
     Bbs,
     Chat,
-    Gateway(station::Id),
-    FbbRelay,
+    Convers,
+    ConversAddress,
+    Call(Endpoint),
+    FbbRelay { ours: SidFlags, theirs: SidFlags },
+    Abtp,
+    Didadit(didadit::Transfer),
 }
 
 /// A session operating mode.
@@ -90,7 +95,7 @@ trait Mode: Send {
     ) -> Option<Leave>;
 
     /// Called by the session after `run` returns `Some`.
-    /// Push unconsumed bytes back via `io.unread`, release
+    /// Push unconsumed bytes back via `tty.unread`, release
     /// resources, etc.
     ///
     /// No default — every mode must implement this explicitly,
@@ -103,40 +108,36 @@ trait Mode: Send {
 
 A mode runs until it decides to leave.  It returns
 `Some(Leave::To(Next::*))` to go to a mode the caller asked for,
-`Some(Leave::Back)` to leave for wherever the caller came from, or
+`Some(Leave::Back)` to return to wherever the caller came from, or
 `None` to end the session.  After `run` returns `Some`, the session
-calls `suspend`
-bytes back into IO via `unread`, releases resources, etc.
+calls `suspend`, in which the mode pushes unconsumed bytes back with
+`unread` and releases its resources.
 
-`suspend` has no default implementation.  Every mode must implement
-it explicitly, even if the body is empty (`fn suspend(&mut self,
-_tty: &mut Tty) {}`).  This forces each mode author to consider
-cleanup requirements rather than silently inheriting a no-op.
+`suspend` has no default implementation, so every mode has to define it
+even if the body is empty (`fn suspend(&mut self, _tty: &mut Tty) {}`).
+This makes each mode's author consider what cleanup it needs.
 
 ### Leaving a mode goes back where the caller came from
 
 The session keeps a trail of the resumable modes the caller came
-through.  `Leave::To` from a resumable mode pushes that mode onto
-the trail, unless the mode asked for is already on it, in which case
-the trail is cut back to below it: going to a mode you came through
-is going back to it.  Ephemeral modes (a call, a spawned program)
-are never pushed, because there is nothing to resume.
+through.  `Leave::To` from a resumable mode pushes that mode onto the
+trail.  If the mode asked for is already on the trail, the trail is
+instead cut back to below it, because going to a mode you came through
+is going back to it.  Ephemeral modes are never pushed, because there is
+nothing to resume.
 
-`Leave::Back` pops the trail.  A chat user typing `/B`, a CONVERS
-caller the conference lets go, a call the far end hangs up and an
-idle timeout in any of them all go back.  When the trail is empty
-the caller began the session in this mode -- they dialed the chat
-or CONVERS address, or a gateway service, directly -- and going
-back ends the session, as LinBPQ disconnects a caller who leaves
-an application they connected to by its own callsign.
+`Leave::Back` pops the trail.  A chat user typing `/B`, a CONVERS caller
+the conference disconnects, a call the far end hangs up and an idle
+timeout in any of these all go back.  The trail is empty when the caller
+began the session in this mode, by dialing the chat or CONVERS address,
+or a gateway service, directly.  Going back then ends the session, as
+LinBPQ disconnects a caller who leaves an application they connected to
+by its own callsign.
 
 ### Mode cache: the mode IS the state
 
-Session holds a cache of mode objects.  Resumable modes (Node,
-BBS, Chat) are created on first entry and cached — re-entering
-a mode resumes the existing object with all its state intact.
-Ephemeral modes (Gateway, FBB, External) are created fresh each
-time and not cached.
+Resumable modes (Node, BBS, Chat) are created on first entry and cached.
+Entering one again resumes the same object with all its state intact.
 
 ```rust
 // BBS → Node → BBS:
@@ -149,153 +150,126 @@ time and not cached.
 // cached BbsMode — all state preserved.  No reconstruction.
 ```
 
-This eliminates separate cross-mode state objects (no `ModeState`,
-no `anymap`, no manual entry/exit synchronization).  The mode
-*is* the state.
+No separate object has to carry a mode's state across transitions, and
+nothing has to be synchronized by hand on entry and exit.
 
 ### Modes
 
 | Mode | Entry | Dependencies | Cached? |
 |------|-------|-------------|---------|
-| Node | Default for interactive sessions | `NodeController` (station queries + actions) | Yes |
+| Node | Default for interactive sessions | `node::text_ui::TextUi` (station queries and actions) | Yes |
 | BBS | `B` command from Node, or direct entry | `TextUi` (owns `Bbs` controller) | Yes |
-| Chat | `C CHAT` from Node | chat handle | Yes |
-| FbbMailRelay | SID received in BBS, or direct relay entry | message store, forward handle | No |
-| Gateway | `C <call>` from Node | L4 mux connect | No |
-| External | Pipe to subprocess | subprocess handle | No |
-| TTYLink | Sysop page | page channel | No |
-| ABTP | ABTP mail relay protocol | (future) | No |
+| Chat | `C CHAT` from Node | `Conferences` | Yes |
+| FbbRelay | SID received in BBS, or direct relay entry | message store, forward handle | No |
+| Gateway | `C <call>` from Node | a call placed by stationd (`urf::station::call::Calls`) | No |
+| ABTP | ABTP mail relay protocol | message store, forward handle, identities | No |
 
-Modes do not construct other modes.  They return `Next::*` and
-the session handles construction via `ModeMaker`.
+Modes do not construct other modes.  They return `Next::*`, and the
+session constructs the mode through one of its factories.
 
 ### ModeMaker: sourcing mode construction
 
-A **`ModeMaker`** struct holds all the cloneable views and handles
-needed to construct any mode.  Its fields are **private**; the only
-public interface is factory methods that return `Box<dyn Mode>`.
-
-`ModeMaker` is `Clone` — all its fields are cheap to clone (handles
-are `Arc`-wrapped internally, views are clone-cheap, config is
-`&'static`).  It contains no mutable state; it is a pure factory.
-Each session gets a clone.
+`Maker` (`ubbnode/src/session/mode/mod.rs`) holds the handles needed to
+construct the ephemeral modes.  Its fields are **private**, and its only
+public interface is the factory methods, which return `Box<dyn Mode>`.
+It has no mutable state, and is cheap to clone because its fields are
+handles.
 
 ```rust
-/// Constructs session modes from shared station state.
-///
-/// Fields are private.  Contains no mutable state; purely a
-/// factory.  Modes never hold or see the ModeMaker.
 #[derive(Clone)]
-struct ModeMaker {
-    // private: views, handles, config, store handles, etc.
+struct Maker {
+    // private: packetd and station handles, and the mail handles
 }
 
-impl ModeMaker {
-    fn node(&self) -> Box<dyn Mode> { ... }
-    fn bbs(&self) -> Option<Box<dyn Mode>> { ... }
-    fn chat(&self) -> Option<Box<dyn Mode>> { ... }
-    fn gateway(&self, dst: station::Id) -> Box<dyn Mode> { ... }
-    fn fbb_relay(&self) -> Box<dyn Mode> { ... }
+impl Maker {
+    async fn gateway(&self, endpoint: Endpoint, tty: &mut Tty) -> Box<dyn Mode> { ... }
+    fn fbb_relay(&self, ours: SidFlags, theirs: SidFlags) -> Box<dyn Mode> { ... }
+    fn didadit(&self, transfer: didadit::Transfer, state: &State) -> Box<dyn Mode> { ... }
+    async fn abtp(&self, state: &State) -> Box<dyn Mode> { ... }
 }
 ```
 
-Modes never hold or see `ModeMaker`.  They just return `Next::*`.
-Session owns the `ModeMaker` and calls it when a mode needs to
-be created.
+The resumable modes belong to their applications.  `AppModes` maps each
+`Kind` to a factory, and `wiring::app_modes` registers a factory for
+each application that is configured.  Modes never see either factory.
 
 ### Infallible mode transitions
 
-Mode transitions are **infallible**.  `get_or_create` always
-returns a `Box<dyn Mode>`, even when construction would fail
-(e.g., BBS is not configured, Chat is disabled).  When a
-`ModeMaker` factory method returns `None`, `get_or_create`
-produces an **error stub** — a trivial mode whose `run` method
-writes an error message to `io` (e.g., "BBS is not available")
-and goes back (`Leave::Back`).  A stub produced for
-a resumable kind is cached like any resumable mode, so the
-failed factory is not retried; an ephemeral stub lives only in
-the ephemeral slot and is overwritten by the next ephemeral
-creation.
+`get_or_create` always returns a mode, even when construction fails
+because, for example, the BBS is not configured or chat is disabled.
+When a factory fails, or none is registered, it returns an **error
+stub** (`ErrorStub`), a trivial mode whose `run` writes an error message
+(e.g., "BBS is not available") and goes back (`Leave::Back`).  A stub
+produced for a resumable kind is cached like any resumable mode, so the
+failed factory is not retried; an ephemeral stub lives only in the
+ephemeral slot and is overwritten by the next ephemeral creation.
 
-Going back is the right fallback wherever the request came from:
-a user at the node who asks for an unconfigured BBS returns to
-the node, and a session that began in a mode that cannot be built
-has nowhere to go back to and ends.  `get_or_create` needs no
-fallback argument.  A mode that must hang up whatever the trail
-holds (a refused ABTP or DIDADIT caller) is built as `HangUp`,
-whose `run` returns `None`.
+Going back is right wherever the request came from.  A user at the node
+who asks for an unconfigured BBS returns to the node.  A session that
+began in a mode that cannot be built has nowhere to go back to, and
+ends.  A mode that must hang up whatever the trail holds (a refused ABTP
+or DIDADIT caller) is built as `HangUp`, whose `run` returns `None`.
 
-This keeps the session loop simple -- no `Result`, no error
-propagation, no fallback matrix.  The stub is a real `Mode`
-that participates normally in the session loop; it just happens
-to do nothing useful.
+Because the stub is an ordinary `Mode`, the session loop needs no
+`Result`, no error propagation and no choice of fallback.
 
 ### Command parsing per mode
 
-Each mode owns its command parsing.  There is no centralized
-`command::parse` shared across modes.  Each mode that handles
-text input has a `TextUi` (or equivalent) that wraps its
-controller:
+Each mode owns its command parsing, and there is no parser shared across
+modes.  A mode that handles text has a `TextUi` or an equivalent that
+wraps its controller:
 
-- **Node mode** has its own `TextUi` layer (analogous to
-  `bbs::TextUi`) that wraps a controller and a parser.  The
-  existing winnow parser in `command/parse.rs` becomes the
-  *node* command parser specifically.
+- **Node mode** has `node::text_ui::TextUi`, which reads commands
+  through a `CommandStack`
+  ([command-definitions.md](command-definitions.md)).
 - **BBS mode** has `bbs::TextUi`, which wraps the `Bbs`
   controller and does its own parsing internally.
-- **Chat mode** has its own `TextUi` — chat is a pub-sub
-  consumer (publish = send, subscribe = listen), with a thin
-  command parser for `/quit`, `/msg`, etc.  Uses a line-oriented
-  reader (`Framed<_, LinesCodec>` or equivalent).  The
-  controller/view split supports both text and web UIs.
-- **Gateway mode** has no command parsing — it's a raw byte relay.
+- **Chat mode** subscribes to what the conference publishes and
+  publishes what the user says.  It reads lines from the `Tty` and has a
+  small set of commands of its own (`/B`, `/S`, etc.).
+- **Gateway mode** has no commands except `/B`.  It relays bytes.
 
 ### Session State
 
-`State` remains on the session, not on modes.  It holds
-per-session metadata that persists across mode transitions:
+`State` belongs to the session, not to a mode, and holds the metadata
+that persists across mode transitions:
 
 ```rust
 struct State {
     id: station::Id,        // who is this user
-    sysop: bool,            // elevated privileges
-    session_key: Option<SessionKey>,
-    listen_mask: u64,
-    paclen: u16,
-    idle_timeout: Duration,
+    proven: Proven,         // nothing, the callsign, or a sysop
     last_activity: Instant,
     node_id: station::Id,   // the station's own ID
+    sessions: Option<Sessions>,
+    listen: PortSet,
+    paclen: Paclen,
+    idle_timeout: Duration,
 }
 ```
 
-Modes receive `&mut State` and can read/modify these fields (e.g.,
-BBS checks `sysop`, Node updates `listen_mask`).
+Modes receive `&mut State` and can read and modify these fields.  The
+BBS checks `proven`, for example, and the node updates `listen`.
 
 ### Initial mode selection
 
-Different entry points create sessions with different initial
-modes:
+stationd runs one ubbnode process per session, and its router chooses
+the initial mode from the service the caller reached.  It passes the
+mode as the program's argument (`ubbnode/src/program.rs`), which becomes
+the session's first `Next`:
 
 ```rust
-let maker = ModeMaker::new(/* views, handles, config */);
-
-// Interactive telnet/SSH: start in Node mode
-let session = Session::new(io, state, maker, Next::Node);
-
-// Dedicated BBS port: start in BBS mode
-let session = Session::new(io, state, maker, Next::Bbs);
-
-// Relay port: start in FbbMailRelay mode
-let session = Session::new(io, state, maker, Next::FbbRelay);
+Mode::Node => Next::Node,
+Mode::Bbs => Next::Bbs,
+Mode::Chat => Next::Chat,
+Mode::Convers => Next::ConversAddress,
+Mode::Abtp => Next::Abtp,
+Mode::Gateway(name) => return gateway(config, name, caller),
 ```
-
-The `SessionPolicy` and transport servers (telnet, SSH) choose the
-initial mode based on port configuration.
 
 ### Relationship to existing BBS MVC
 
-The BBS is the *reference* for this pattern.  `Bbs` (controller) is
-IO-unaware, receives only its 4 dependencies, and returns structured
+The BBS is the *reference* for this pattern.  `Bbs` (the controller)
+does no IO, receives only its 4 dependencies, and returns structured
 data.  `TextUi` wraps `Bbs`, owns parsing, and produces `Response`
 values.  `LineMode<TextUi>` implements `Mode` and handles IO via the
 session's `Tty`.
@@ -303,111 +277,91 @@ session's `Tty`.
 ### Line modes
 
 The node and the BBS are the two line-oriented modes, and one driver
-runs both: `session::mode::line::LineMode<U: LineUi>`.  The driver
-owns what the two had each written: the prompt, the read with the
-idle timeout (`Timeout`, then the session ends), the goodbye on
-`Response::Disconnect` (`73 de unode`), sending each `Response`, and
-the loop that collects lines after a command asked for them.  The UI
-says what is its own through `LineUi`: its greeting on first entry,
-its prompt, `process_line`, what it wants collected after a line
-(`to_collect`, `begin`, `collected`: the node collects one line of
-SRP proof after PASSWORD, the BBS a subject and body after SEND), and
-an `aside`, what it does while waiting for a line: the node prints
-frames heard on the ports LISTEN named, the BBS hangs up when a
-forwarding partner never answers its SID.  Macro definitions are the
-command stack's: `def` opens one and every line until `end` goes to
-it, so neither UI collects them and no prompt is shown meanwhile.
+runs both: `command::line::LineMode<U: LineUi>`.  The driver writes the
+prompt, reads a line with the idle timeout (on which it sends `Timeout`
+and the session ends), sends each `Response`, says goodbye on
+`Response::Disconnect` (`73 de unode`), and collects further lines after
+a command that asked for them.
 
-Node mode should follow the same layering:
-- A controller with query/action methods on station state (no IO).
-- A mode struct that implements `Mode`, owns the controller, owns
-  parsing via the winnow-based command parser, and manages IO.
+The UI supplies the rest through `LineUi`: its greeting on first entry,
+its prompt, `process_line`, and what it wants collected after a line
+(`to_collect`, `begin`, `collected`).  The node collects one line of SRP
+proof after PASSWORD, and the BBS a subject and body after SEND.
+`aside` is what the UI does while waiting for a line.  The node prints
+frames heard on the ports LISTEN named, and the BBS hangs up when a
+forwarding partner never answers its SID.
+
+Macro definitions belong to the command stack.  `def` opens one, and
+every line until `end` goes to it, so neither UI collects them and no
+prompt is shown meanwhile.
 
 ### Composable state objects
 
-The `ModeMaker`'s internal fields should come from independently
-constructed state objects:
-
-```
-Sessions::new() → SessionsView (readers)
-                → Sessions (owner, given to circuit_mux)
-
-RoutingTables::new() → RoutingView (readers)
-                     → RoutingTables (owner, given to netrom)
-```
-
-Each data object is created independently.  The owner (the task that
-writes to it) gets the writable handle.  Readers get views.  The
-`ModeMaker` collects views from all these independent objects.
-There is no coupling between unrelated state.
+What the factories hold comes from independent objects, which
+`program::run` creates and hands over: `StationView`, `Handles`,
+`ServiceHandles`, `MailHandles` and the stores.  A mode receives only
+the ones it needs, so unrelated state is not coupled.
 
 ## Mode entry paths
 
-- **Interactive** (telnet, SSH, radio): Node → BBS → (SID received)
-  → FbbMailRelay
-- **Relay port** (raw TCP): auth → Gateway (if password$port$call)
-  or FbbMailRelay directly
-- **Outgoing forwarding**: timer-triggered, uses existing
-  ForwardSession
+- **Interactive** (telnet, SSH, radio): Node → BBS → (SID received) →
+  FbbRelay
+- **Relay port** (raw TCP): auth → Gateway (if password$port$call) or
+  FbbRelay directly
+- **Outgoing forwarding**: started by a timer in stationd's forward task
+  ([forward-session.md](forward-session.md))
 
 ## BBS/Forwarding protocol flow
 
-- BBS **sends its SID first** as part of welcome (before reading
-  client input).
-- If client responds with a SID (`[...$]`), session transitions
-  BBS → FbbMailRelay.
-- If client sends a text command, stays in BBS mode.
-- This matches BPQ32's `ProcessLine` in BBSUtilities.c.
-- FbbMailRelay is a top-level mode, not a sub-protocol of BBS.
-  It can be entered from BBS (SID detection), from a relay port
-  (direct entry), or from a dedicated SSID connect.  When entered
-  from BBS, the BBS mode object stays in the cache — all state
-  intact when the session returns to BBS.
+The BBS **sends its SID first**, as part of its welcome and before it
+reads anything from the client.  If the client responds with a SID
+(`[...$]`), the session goes from BBS to FbbRelay.  If it sends a text
+command, the session stays in BBS mode.  This matches BPQ32's
+`ProcessLine` in BBSUtilities.c.
+
+FbbRelay is a top-level mode, not a sub-protocol of the BBS.  It can be
+entered from the BBS (SID detection), from a relay port (direct entry),
+or from a dedicated SSID connect.  When it is entered from the BBS, the
+BBS mode object stays in the cache, and its state is intact when the
+session returns to the BBS.
 
 ## Relay port (from BPQ32 TelnetV6.c analysis)
 
-- `DataSocket_ReadRelay`: raw TCP (no telnet IAC), callsign+password
-  auth.
-- After auth, transparent byte pipe (LoginState=2, "Data. FBB is
-  binary").
-- Normal mode: enters FbbMailRelay directly (no BBS mode).
-- Gateway mode: password contains `$` → parse `password$port$call`
-  → outbound L4 connect.
-- The relay never interprets commands; it's a transport, not a mode.
+BPQ32's relay port (`DataSocket_ReadRelay`) is raw TCP, with no telnet
+IAC, and authenticates by callsign and password.  After that it is a
+transparent byte pipe (LoginState=2, "Data.  FBB is binary").  The relay
+never interprets commands, because it is a transport and not a mode.
+
+- Normally the caller goes to FbbRelay directly, with no BBS mode.
+- If the password contains `$` it is parsed as `password$port$call`, and
+  the relay connects out to that call (gateway mode).
 
 ## Cooked and raw mode
 
-Interactive modes (Node, BBS, Chat) share common terminal
-behavior: character echo, backspace/delete handling, `^W` (word
-kill), `^U` (line kill), line accumulation until CR/LF.  This is
-**cooked mode** — the IO adapter processes control characters and
-presents complete lines to the mode.
+Interactive modes (Node, BBS, Chat) share the usual terminal behavior:
+character echo, backspace/delete handling, `^W` (word kill), `^U` (line
+kill), and line accumulation until CR/LF.  This is **cooked mode**, in
+which the TTY processes control characters and gives the mode complete
+lines.  The modes do not implement any of it themselves.
 
-Non-interactive modes (Gateway, FBB, ABTP) need **raw mode** —
+Non-interactive modes (Gateway, FBB, ABTP) need **raw mode**, in which
 bytes pass through without interpretation.
 
-"Raw" operates at two levels:
+"Raw" applies at two levels:
 
-1. **Transport level** — telnet suppresses IAC processing and
-   negotiation; SSH suppresses nothing (already binary-clean).
-2. **IO level** — suppresses echo, line editing, and control
-   character processing.  `read_raw_bytes` returns bytes as
-   received; `read_line` is not used.
+1. **Transport level**: telnet suppresses IAC processing and
+   negotiation.  SSH suppresses nothing, because it is already
+   binary-clean.
+2. **IO level**: echo, line editing and control character processing are
+   suppressed.  `read_raw_bytes` returns bytes as received, and
+   `read_line` is not used.
 
-These two levels are coupled: entering raw mode at the IO level
-should also switch the transport.
+The two are coupled, so entering raw mode at the IO level should also
+switch the transport.
 
-The switch is **explicit**: modes call `io.set_raw(true)` or
-`io.set_raw(false)` at the start of `run`.  This is the first
-thing a mode does — declare its terminal discipline.  In cooked
-mode (`set_raw(false)`), the IO adapter handles echo, line
-editing, and control characters; `read_line` returns complete
-lines.  In raw mode (`set_raw(true)`), all processing is
-suppressed; `read_raw_bytes` returns bytes as received.
-
-The cooked-mode line editing behavior is shared infrastructure
-that all interactive modes inherit through the IO adapter — it
-is not reimplemented per mode.
+The switch is **explicit**: a mode calls `tty.set_mode(Mode::Raw)` or
+`tty.set_mode(Mode::Cooked)` at the start of `run`, before anything
+else.
 
 ## IO and mode transitions
 
@@ -422,10 +376,10 @@ impl Tty {
     fn read_raw_bytes(&mut self, buf: &mut [u8]) -> ...;
 
     /// Switch between cooked and raw terminal discipline.
-    /// Cooked (false): echo, line editing, control chars.
-    /// Raw (true): bytes pass through unprocessed.
+    /// Cooked: echo, line editing, control chars.
+    /// Raw: bytes pass through unprocessed.
     /// Also switches the transport level (e.g., telnet IAC).
-    fn set_raw(&mut self, raw: bool);
+    fn set_mode(&mut self, mode: Mode);
 
     /// Push unconsumed bytes back into the input stream.
     /// The next read (line or raw) drains these before
@@ -434,19 +388,19 @@ impl Tty {
 }
 ```
 
-This solves the buffered-bytes problem across mode transitions.
-When a line-oriented mode (BBS) detects that the remote sent a
-SID and transitions to a binary mode (FbbMailRelay), its `suspend`
-method pushes unconsumed bytes back via `unread`.  The next mode
-reads them naturally — no `Vec<u8>` passed between
-modes.
+When a line-oriented mode (the BBS) sees that the remote sent a SID and
+goes to a binary mode (FbbRelay), bytes that followed the SID may
+already have been read.  Its `suspend` method pushes them back with
+`unread`, and the next mode reads them as usual, so modes do not have to
+pass buffers to each other.
 
 ## Key design points
 
-- Outbound connects (Gateway, forwarding) go through `l4::mux`, not
-  `StationHandle`.
-- Raw mode toggle needed on transport for forwarding/ABTP (telnet
-  stops IAC processing; NOP on SSH).
+- The gateway mode's calls are placed by stationd
+  (`urf::station::call::Calls`), and forwarding calls by its forward
+  task through `urf::packetd::Protocol`.
+- Forwarding and ABTP need the transport to switch to raw mode (telnet
+  stops IAC processing, and on SSH nothing changes).
 - `RelayAPPL` is always "BBS" in practice; configurable but never
   set to anything else.
 
@@ -478,7 +432,8 @@ through the `mock_io` adapter that already exists.
 
 ## Relationship to other design docs
 
-- [architecture.md](/docs/design/layering.md) — overall system architecture.
+- [layering.md](/docs/design/layering.md): what each layer of the system
+  is and may depend on.
 
 ## Update: application factories behind AppModes (2026-09-02)
 
