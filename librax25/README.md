@@ -3,8 +3,10 @@
 librax25 is a C library that lets programs written for Linux's AX.25,
 NET/ROM and ROSE sockets run on a system whose kernel does not
 implement those protocols.  The programs do not need to be changed.
-The library forwards their socket calls to [lsockemud](../lsockemud),
-a daemon that provides the sockets through packetd.
+The library forwards their socket calls to [lsockemud](../lsockemud), a
+daemon that provides the sockets.  lsockemud in turn is a client of
+[packetd](../packetd), the daemon that implements the protocols and
+speaks them on the station's radio ports.
 
 The library is written in Rust.  It builds as a shared object,
 `librax25.so`, and as a static archive, `librax25.a`.  A C program
@@ -17,16 +19,16 @@ program uses to reach the kernel's AX.25, NET/ROM and ROSE code:
 `socket`, `bind`, `connect`, `setsockopt`, `ioctl`, `open`, `fopen`
 and others.  [The design](../docs/lsockemud/design/linux-sockets.md)
 lists all of them.  Each function first checks whether the call is
-about one of lsockemud's sockets, or one of the files under
-`/proc/net` that lsockemud serves.  If it is, the library asks
-lsockemud to carry out the call.  If it is not, the library makes the
-ordinary system call.
+about one of lsockemud's sockets, or about one of the files under
+`/proc/net` that lsockemud serves in the kernel's place.  If it is, the
+library asks lsockemud to carry out the call.  If it is not, the library
+makes the ordinary system call.
 
 Each socket that lsockemud provides is a Unix-domain socket, bound to
 a name that records its family and type.  To find out whether a
 descriptor is one of these sockets, the library calls `getsockname` on
 it and looks at the name.  The library therefore keeps no table of
-descriptors and no other state.  A descriptor that a process inherits
+descriptors and no other state, so a descriptor that a process inherits
 across `fork` and `exec`, or receives from another process, works the
 same way it did with the kernel.
 
@@ -41,10 +43,10 @@ stopped waiting, and lsockemud then replies at once.
 librax25 cannot use the C library's wrapper functions to make an
 ordinary system call, because it has replaced them.  It calls the C
 library's `syscall` function instead, which sets `errno` the same way
-the wrappers do.  It does call the C library's signal functions, such as
-`pthread_sigmask` and `sigaction`, because it does not replace them, and
-because the C library reserves some signals for its own use that only
-these functions leave alone.
+the wrappers do.  It can call the C library's signal functions, such as
+`pthread_sigmask` and `sigaction`, because it does not replace them.  It
+has to, because the C library reserves some signals for its own use, and
+only these functions leave those signals alone.
 
 librax25 does not define `write`, `close`, `poll` or `select`.  Those
 calls go straight to the kernel and operate on the Unix-domain socket.
@@ -63,9 +65,9 @@ own `socket`, `bind` and the other functions the library defines.
 ## Using it
 
 A program can use librax25 in three ways, and none of them needs a
-change to its source.  Link the program with the library ahead of the
-C library, preload the library when the program starts, or link the
-program statically with the archive:
+change to its source.  You can link the program with the library ahead
+of the C library, preload the library when the program starts, or link
+the program statically with the archive:
 
 ```sh
 cc -o program program.c -L/path/to/lib -lrax25
@@ -75,13 +77,14 @@ cc -static -o program program.c /path/to/lib/librax25.a
 
 The library looks for lsockemud's service socket at
 `/run/lsockemud/lsockemud.sock`.  Set the environment variable
-`RAX25_SOCKET` to use a different path.  A privileged program, one the
-kernel starts setuid, setgid or with file capabilities, ignores the
-variable, as glibc's `secure_getenv` would, so that whoever starts it
-cannot point it at another daemon.  When lsockemud is not
-running, `socket()` for one of its families fails with `EAFNOSUPPORT`,
-as it did on a kernel built without that family.  Any other call on
-one of lsockemud's sockets fails with `ENOTCONN`.
+`RAX25_SOCKET` to use a different path.  A program that the kernel
+starts setuid, setgid or with file capabilities ignores the variable, as
+glibc's `secure_getenv` would, so that whoever starts it cannot point it
+at another daemon.
+
+When lsockemud is not running, `socket()` for one of its families fails
+with `EAFNOSUPPORT`, as it did on a kernel built without that family.
+Any other call on one of lsockemud's sockets fails with `ENOTCONN`.
 
 The supported targets are x86-64, AArch64 and RISC-V 64 Linux, with
 glibc or musl.
@@ -101,10 +104,10 @@ The build leaves `librax25.so` and `librax25.a` in `target/release`.
 
 The tests under `tests/programs` compile the C programs in `tests/c`
 with the system's `cc`.  A test links its program with the library,
-preloads the library, or links the program statically.  It then runs
-the program against either a scripted stand-in for lsockemud or
-lsockemud itself, connected to packetd's test double, and checks every
-result and `errno` value the program sees.
+preloads the library, or links the program statically.  It then runs the
+program and checks every result and `errno` value that the program sees.
+The program talks either to a scripted stand-in for lsockemud, or to
+lsockemud itself connected to a test double of packetd.
 
 ## License
 
