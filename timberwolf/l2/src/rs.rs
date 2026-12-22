@@ -4,8 +4,9 @@
 //! The field arithmetic comes from `gf256`, with the primitive polynomial
 //! 0x11d.  The encoder is systematic, and the decoder uses the
 //! Berlekamp-Massey and Forney algorithms.  The first consecutive root
-//! (fcr) and the step between roots (prim) are configurable: FX.25 uses
-//! fcr=1, prim=1, and IL2P uses fcr=0, prim=1.
+//! (first_root) and the step between roots (root_step) are configurable:
+//! FX.25 uses first_root=1, root_step=1, and IL2P uses first_root=0,
+//! root_step=1.
 //!
 //! Design: [RS correction boundary](/docs/timberwolf/design/rs-boundary.md)
 
@@ -13,45 +14,53 @@ use std::ops::Range;
 
 use gf256::gf::gf256;
 
-/// RS(255, 255-nroots) codec with configurable generator polynomial.
+/// RS(255, 255-check_symbols) codec with configurable generator polynomial.
 pub struct RsCodec {
     /// Number of check symbols.
-    nroots: usize,
-    /// Generator polynomial coefficients in GF(2^8), length nroots+1.
-    /// genpoly[0] is the constant term.
-    genpoly: Vec<gf256>,
+    check_symbols: usize,
+    /// Generator polynomial coefficients in GF(2^8), length check_symbols+1.
+    /// generator_polynomial[0] is the constant term.
+    generator_polynomial: Vec<gf256>,
     /// First consecutive root index.
-    fcr: u8,
+    first_root: u8,
     /// Step between consecutive roots.
-    prim: u8,
+    root_step: u8,
 }
 
 impl RsCodec {
-    /// Create an RS(255, 255-nroots) codec.
+    /// Create an RS(255, 255-check_symbols) codec.
     ///
-    /// Generator polynomial has roots at alpha^(fcr), alpha^(fcr+prim),
-    /// ..., alpha^(fcr + (nroots-1)*prim).
-    pub fn new(nroots: usize, fcr: u8, prim: u8) -> Self {
-        assert!(nroots > 0 && nroots < 255);
-        let genpoly = Self::build_genpoly(nroots, fcr, prim);
-        Self { nroots, genpoly, fcr, prim }
+    /// Generator polynomial has roots at alpha^(first_root),
+    /// alpha^(first_root+root_step), ...,
+    /// alpha^(first_root + (check_symbols-1)*root_step).
+    pub fn new(check_symbols: usize, first_root: u8, root_step: u8) -> Self {
+        assert!(check_symbols > 0 && check_symbols < 255);
+        let generator_polynomial =
+            Self::build_generator_polynomial(check_symbols, first_root, root_step);
+        Self { check_symbols, generator_polynomial, first_root, root_step }
     }
 
-    /// Create the codec that FX.25 uses: fcr=1, prim=1.
-    pub fn fx25(nroots: usize) -> Self {
-        Self::new(nroots, 1, 1)
+    /// Create the codec that FX.25 uses: first_root=1, root_step=1.
+    pub fn fx25(check_symbols: usize) -> Self {
+        Self::new(check_symbols, 1, 1)
     }
 
     /// Build the generator polynomial.
     ///
-    /// G(x) = prod_{i=0}^{nroots-1} (x - alpha^(fcr + i*prim))
-    fn build_genpoly(nroots: usize, fcr: u8, prim: u8) -> Vec<gf256> {
-        let mut g = vec![gf256::new(0); nroots + 1];
+    /// G(x) = prod_{i=0}^{check_symbols-1}
+    ///            (x - alpha^(first_root + i*root_step))
+    fn build_generator_polynomial(
+        check_symbols: usize,
+        first_root: u8,
+        root_step: u8,
+    ) -> Vec<gf256> {
+        let mut g = vec![gf256::new(0); check_symbols + 1];
         g[0] = gf256::new(1);
 
-        for i in 0..nroots {
-            // Multiply g by (x - alpha^(fcr + i*prim)).
-            let root = gf256::GENERATOR.pow(fcr.wrapping_add((i as u8).wrapping_mul(prim)));
+        for i in 0..check_symbols {
+            // Multiply g by (x - alpha^(first_root + i*root_step)).
+            let root =
+                gf256::GENERATOR.pow(first_root.wrapping_add((i as u8).wrapping_mul(root_step)));
 
             // Shift up and add.
             for j in (1..=i + 1).rev() {
@@ -63,13 +72,13 @@ impl RsCodec {
         g
     }
 
-    /// Compute the nroots parity bytes for `data`.
+    /// Compute the check_symbols parity bytes for `data`.
     ///
-    /// `data` can be up to 255-nroots bytes, and is shorter than that in a
-    /// shortened code.  The full 255-byte codeword is [data | zero fill |
-    /// parity].
+    /// `data` can be up to 255-check_symbols bytes, and is shorter than
+    /// that in a shortened code.  The full 255-byte codeword is [data |
+    /// zero fill | parity].
     pub fn encode(&self, data: &[u8]) -> Vec<u8> {
-        let k = 255 - self.nroots;
+        let k = 255 - self.check_symbols;
         assert!(data.len() <= k, "data too long for RS({}, {})", 255, k);
 
         let mut remainder = vec![gf256::new(0); 255];
@@ -78,7 +87,7 @@ impl RsCodec {
         }
         for lead in 0..k {
             let quotient = remainder[lead];
-            let divisor = self.genpoly.iter().rev();
+            let divisor = self.generator_polynomial.iter().rev();
             for (coefficient, &g) in remainder[lead..].iter_mut().zip(divisor) {
                 *coefficient -= quotient * g;
             }
@@ -88,16 +97,16 @@ impl RsCodec {
 
     /// Decode a 255-byte codeword in-place.
     ///
-    /// The layout is [data (255-nroots bytes)] [parity (nroots bytes)].  In
-    /// a shortened code, the indices in `fill` hold zeros that are never
-    /// sent, and an error located there makes the decoding fail.  Pass
-    /// `0..0` for a full code.
+    /// The layout is [data (255-check_symbols bytes)] [parity
+    /// (check_symbols bytes)].  In a shortened code, the indices in `fill`
+    /// hold zeros that are never sent, and an error located there makes
+    /// the decoding fail.  Pass `0..0` for a full code.
     ///
     /// Returns the number of symbols corrected, or an error if the codeword
     /// has too many errors to correct.
     pub fn decode(&self, block: &mut [u8; 255], fill: Range<usize>) -> Result<usize, RsError> {
         let nn = 255usize;
-        let nroots = self.nroots;
+        let check_symbols = self.check_symbols;
 
         // Step 1: Compute syndromes.
         let syndromes = self.syndromes(block);
@@ -109,14 +118,14 @@ impl RsCodec {
 
         // Step 2: Berlekamp-Massey algorithm.
         // Find the error locator polynomial sigma(x).
-        let mut sigma = vec![gf256::new(0); nroots + 1]; // sigma(x)
+        let mut sigma = vec![gf256::new(0); check_symbols + 1]; // sigma(x)
         sigma[0] = gf256::new(1);
-        let mut b = vec![gf256::new(0); nroots + 1]; // auxiliary poly
+        let mut b = vec![gf256::new(0); check_symbols + 1]; // auxiliary poly
         b[0] = gf256::new(1);
         let mut l = 0usize;
         let mut b_delta = gf256::new(1); // discrepancy when b was last updated
 
-        for n in 0..nroots {
+        for n in 0..check_symbols {
             let mut delta = syndromes[n];
             for i in 1..=l {
                 delta += sigma[i] * syndromes[n - i];
@@ -131,7 +140,7 @@ impl RsCodec {
 
                 if 2 * l <= n {
                     let old_sigma = sigma.clone();
-                    for j in 0..=nroots {
+                    for j in 0..=check_symbols {
                         sigma[j] += scale * b[j];
                     }
                     // Keep the old sigma as b.  It is divided by delta when it
@@ -140,7 +149,7 @@ impl RsCodec {
                     b_delta = delta;
                     l = n + 1 - l;
                 } else {
-                    for j in 0..=nroots {
+                    for j in 0..=check_symbols {
                         sigma[j] += scale * b[j];
                     }
                 }
@@ -148,7 +157,7 @@ impl RsCodec {
         }
 
         let num_errors = sigma.iter().rposition(|&s| s != gf256::new(0)).unwrap_or(0);
-        if num_errors == 0 || num_errors > nroots / 2 {
+        if num_errors == 0 || num_errors > check_symbols / 2 {
             return Err(RsError::TooManyErrors);
         }
 
@@ -160,9 +169,9 @@ impl RsCodec {
         }
 
         // Step 4: Forney algorithm.
-        // Omega(x) = S(x) * sigma(x) mod x^nroots.
-        let mut omega = vec![gf256::new(0); nroots];
-        for i in 0..nroots {
+        // Omega(x) = S(x) * sigma(x) mod x^check_symbols.
+        let mut omega = vec![gf256::new(0); check_symbols];
+        for i in 0..check_symbols {
             omega[i] = syndromes[i];
             for j in 1..=i.min(num_errors) {
                 omega[i] += sigma[j] * syndromes[i - j];
@@ -175,7 +184,7 @@ impl RsCodec {
 
             let mut num = omega[0];
             let mut xi_pow = xi_inv;
-            for k in 1..nroots {
+            for k in 1..check_symbols {
                 num += omega[k] * xi_pow;
                 xi_pow *= xi_inv;
             }
@@ -191,13 +200,14 @@ impl RsCodec {
                 xi_pow *= xi_inv * xi_inv; // x^(j+2-j) = x^2 each step
             }
 
-            // Error value: e_i = xi^(1-fcr) * Omega(xi_inv) / sigma'(xi_inv)
+            // Error value:
+            // e_i = xi^(1-first_root) * Omega(xi_inv) / sigma'(xi_inv)
             // X_j = alpha^(nn-1-pos).
             let xi = gf256::GENERATOR.pow((nn - 1 - pos) as u8);
-            let scale = if self.fcr <= 1 {
-                xi.pow(1u8.wrapping_sub(self.fcr))
+            let scale = if self.first_root <= 1 {
+                xi.pow(1u8.wrapping_sub(self.first_root))
             } else {
-                gf256::new(1) / xi.pow(self.fcr - 1)
+                gf256::new(1) / xi.pow(self.first_root - 1)
             };
             let error_val = scale * num / den;
 
@@ -243,10 +253,10 @@ impl RsCodec {
     /// Zeros in front of a block do not change its syndromes, so a
     /// shortened block can be given without its zero fill.
     fn syndromes(&self, block: &[u8]) -> Vec<gf256> {
-        (0..self.nroots)
+        (0..self.check_symbols)
             .map(|i| {
-                let root =
-                    gf256::GENERATOR.pow(self.fcr.wrapping_add((i as u8).wrapping_mul(self.prim)));
+                let root = gf256::GENERATOR
+                    .pow(self.first_root.wrapping_add((i as u8).wrapping_mul(self.root_step)));
                 block.iter().fold(gf256::new(0), |s, &byte| s * root + gf256::new(byte))
             })
             .collect()
@@ -286,26 +296,26 @@ mod tests {
         assert_eq!(u8::from(gf256::new(0x80) * gf256::new(2)), 0x1d);
     }
 
-    /// The IL2P header block: two check symbols, fcr 0.
+    /// The IL2P header block: two check symbols, first_root 0.
     const IL2P_HEADER: (usize, u8) = (2, 0);
-    /// IL2P payload blocks: sixteen check symbols, fcr 0.
+    /// IL2P payload blocks: sixteen check symbols, first_root 0.
     const IL2P_PAYLOAD: (usize, u8) = (16, 0);
-    /// FX.25's shortest parity: sixteen check symbols, fcr 1.
+    /// FX.25's shortest parity: sixteen check symbols, first_root 1.
     const FX25: (usize, u8) = (16, 1);
 
     /// Checks the syndromes of a full block that is zero except for one
     /// symbol.  If the symbol e is at index p, syndrome i must be e times
     /// the i-th root to the power 254 - p, which is that symbol's term of
     /// the block's polynomial evaluated at the root.
-    fn a_lone_symbol_has_the_syndromes_of_its_place((nroots, fcr): (usize, u8)) {
-        let rs = RsCodec::new(nroots, fcr, 1);
+    fn a_lone_symbol_has_the_syndromes_of_its_place((check_symbols, first_root): (usize, u8)) {
+        let rs = RsCodec::new(check_symbols, first_root, 1);
         for place in 0..255 {
             let symbol = place as u8 + 1;
             let mut block = [0; 255];
             block[place] = symbol;
-            let expected: Vec<gf256> = (0..nroots)
+            let expected: Vec<gf256> = (0..check_symbols)
                 .map(|i| {
-                    let root = gf256::GENERATOR.pow(fcr + i as u8);
+                    let root = gf256::GENERATOR.pow(first_root + i as u8);
                     gf256::new(symbol) * root.pow((254 - place) as u8)
                 })
                 .collect();
@@ -330,12 +340,13 @@ mod tests {
 
     /// Checks that the generator polynomial has zero syndromes, because the
     /// syndromes are its values at its own roots.
-    fn the_generator_has_no_syndrome((nroots, fcr): (usize, u8)) {
-        let rs = RsCodec::new(nroots, fcr, 1);
-        // genpoly[0] is the constant term, but a block starts with the
-        // highest-degree term.
-        let generator: Vec<u8> = rs.genpoly.iter().rev().map(|&g| u8::from(g)).collect();
-        assert_eq!(rs.syndromes(&generator), vec![gf256::new(0); nroots]);
+    fn the_generator_has_no_syndrome((check_symbols, first_root): (usize, u8)) {
+        let rs = RsCodec::new(check_symbols, first_root, 1);
+        // generator_polynomial[0] is the constant term, but a block starts
+        // with the highest-degree term.
+        let generator: Vec<u8> =
+            rs.generator_polynomial.iter().rev().map(|&g| u8::from(g)).collect();
+        assert_eq!(rs.syndromes(&generator), vec![gf256::new(0); check_symbols]);
     }
 
     #[test]
@@ -373,18 +384,18 @@ mod tests {
         #![proptest_config(ProptestConfig::with_cases(1024))]
 
         #[test]
-        fn every_encoded_block_has_no_syndrome(((nroots, fcr), data) in code_and_data()) {
-            let rs = RsCodec::new(nroots, fcr, 1);
+        fn every_encoded_block_has_no_syndrome(((check_symbols, first_root), data) in code_and_data()) {
+            let rs = RsCodec::new(check_symbols, first_root, 1);
             let mut block = [0u8; 255];
             block[..data.len()].copy_from_slice(&data);
-            block[255 - nroots..].copy_from_slice(&rs.encode(&data));
-            prop_assert_eq!(rs.syndromes(&block), vec![gf256::new(0); nroots]);
+            block[255 - check_symbols..].copy_from_slice(&rs.encode(&data));
+            prop_assert_eq!(rs.syndromes(&block), vec![gf256::new(0); check_symbols]);
         }
     }
 
-    fn codewords_are_zero_at_the_generators_roots((nroots, fcr): (usize, u8)) {
-        let rs = RsCodec::new(nroots, fcr, 1);
-        let k = 255 - nroots;
+    fn codewords_are_zero_at_the_generators_roots((check_symbols, first_root): (usize, u8)) {
+        let rs = RsCodec::new(check_symbols, first_root, 1);
+        let k = 255 - check_symbols;
         let full: Vec<u8> = (0..k).map(|i| (i * 7 + 1) as u8).collect();
         let shortened = &full[..13];
         let alpha = gf256::new(2);
@@ -392,8 +403,8 @@ mod tests {
             let mut codeword = [0; 255];
             codeword[..data.len()].copy_from_slice(data);
             codeword[k..].copy_from_slice(&rs.encode(data));
-            for i in 0..nroots {
-                let root = alpha.pow(fcr + i as u8);
+            for i in 0..check_symbols {
+                let root = alpha.pow(first_root + i as u8);
                 let value: gf256 = codeword
                     .iter()
                     .rev()
@@ -558,14 +569,14 @@ mod tests {
     }
 
     #[test]
-    fn genpoly_has_correct_roots() {
+    fn generator_polynomial_has_correct_roots() {
         let rs = RsCodec::fx25(16);
 
         // The generator polynomial should evaluate to zero at each root.
         for i in 0..16u32 {
-            let root = gf256::GENERATOR.pow(1 + i as u8); // fcr=1, prim=1
+            let root = gf256::GENERATOR.pow(1 + i as u8); // first_root=1, root_step=1
             let mut val = gf256::new(0);
-            for (j, &coeff) in rs.genpoly.iter().enumerate() {
+            for (j, &coeff) in rs.generator_polynomial.iter().enumerate() {
                 val += coeff * root.pow(j as u8);
             }
             assert_eq!(val, gf256::new(0));

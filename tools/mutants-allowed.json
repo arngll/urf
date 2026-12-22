@@ -60,6 +60,6 @@
   "timberwolf/l2/src/rs.rs: replace += with -= in RsCodec::decode: omega[i] -= /* ~ changed by cargo-mutants ~ */ sigma[j] * syndromes[i - j];": "Addition and subtraction in GF(2^8) are both exclusive or, so += and -= agree.",
   "timberwolf/l2/src/rs.rs: replace += with -= in RsCodec::decode: sigma[j] -= /* ~ changed by cargo-mutants ~ */ scale * b[j];": "Addition and subtraction in GF(2^8) are both exclusive or, so += and -= agree.",
   "timberwolf/l2/src/rs.rs: replace += with -= in RsCodec::encode: parity[j] -= /* ~ changed by cargo-mutants ~ */ feedback * self.genpoly[self.nroots - j];": "Addition and subtraction in GF(2^8) are both exclusive or, so += and -= agree.",
-  "timberwolf/l2/src/rs.rs: replace - with + in RsCodec::build_genpoly: g[0] = gf256::new(0) + /* ~ changed by cargo-mutants ~ */ root * g[0];": "Addition and subtraction in GF(2^8) are both exclusive or, so + and - agree.",
-  "timberwolf/l2/src/rs.rs: replace - with + in RsCodec::build_genpoly: g[j] = g[j - 1] + /* ~ changed by cargo-mutants ~ */ root * g[j];": "Addition and subtraction in GF(2^8) are both exclusive or, so + and - agree."
+  "timberwolf/l2/src/rs.rs: replace - with + in RsCodec::build_generator_polynomial: g[0] = gf256::new(0) + /* ~ changed by cargo-mutants ~ */ root * g[0];": "Addition and subtraction in GF(2^8) are both exclusive or, so + and - agree.",
+  "timberwolf/l2/src/rs.rs: replace - with + in RsCodec::build_generator_polynomial: g[j] = g[j - 1] + /* ~ changed by cargo-mutants ~ */ root * g[j];": "Addition and subtraction in GF(2^8) are both exclusive or, so + and - agree."
 }

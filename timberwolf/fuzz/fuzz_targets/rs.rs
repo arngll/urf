@@ -12,7 +12,7 @@ use twl2::fx25::TAGS;
 use twl2::rs::RsCodec;
 
 /// The number of roots of IL2P's header and payload codes, which both have
-/// fcr 0.
+/// first_root 0.
 const IL2P_ROOTS: [usize; 2] = [2, 16];
 
 fuzz_target!(|data: &[u8]| {

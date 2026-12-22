@@ -15,8 +15,9 @@
 //!
 //! The decoder watches the bit stream for the sync word with a 24-bit shift
 //! register, and accepts a Hamming distance of 1, or of 2 if there is a
-//! trailing CRC. The header's RS code has fcr=0, prim=1 and nroots=2, and
-//! the payload blocks' has fcr=0, prim=1 and nroots=16.
+//! trailing CRC. The header's RS code has first_root=0, root_step=1 and
+//! check_symbols=2, and the payload blocks' has first_root=0, root_step=1
+//! and check_symbols=16.
 //!
 //! Design: [IL2P wire decoding](/docs/timberwolf/design/il2p-wire.md)
 

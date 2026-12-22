@@ -15,8 +15,8 @@ enum Fill {
 
 #[derive(Debug, Clone, Copy)]
 struct Code {
-    nroots: usize,
-    fcr: u8,
+    check_symbols: usize,
+    first_root: u8,
     data: usize,
     fill: Fill,
 }
@@ -30,11 +30,11 @@ struct Trial {
 
 impl Code {
     fn k(self) -> usize {
-        255 - self.nroots
+        255 - self.check_symbols
     }
 
     fn t(self) -> usize {
-        self.nroots / 2
+        self.check_symbols / 2
     }
 
     fn fill(self) -> Range<usize> {
@@ -45,7 +45,7 @@ impl Code {
     }
 
     fn rs(self) -> RsCodec {
-        RsCodec::new(self.nroots, self.fcr, 1)
+        RsCodec::new(self.check_symbols, self.first_root, 1)
     }
 
     fn decode(self, block: &mut [u8; 255]) -> Option<usize> {
@@ -58,7 +58,7 @@ impl Code {
     }
 
     fn window(self, start: usize) -> Vec<usize> {
-        self.transmitted(start..start + self.nroots + 1)
+        self.transmitted(start..start + self.check_symbols + 1)
     }
 
     fn codeword(self, data: &[u8]) -> [u8; 255] {
@@ -87,19 +87,24 @@ impl Code {
 }
 
 fn codes() -> impl Strategy<Value = Code> {
-    let il2p_header = Code { nroots: 2, fcr: 0, data: 13, fill: Fill::Leading };
+    let il2p_header = Code { check_symbols: 2, first_root: 0, data: 13, fill: Fill::Leading };
     let fx25 = TAGS
         .iter()
         .map(|tag| Code {
-            nroots: tag.check_bytes,
-            fcr: 1,
+            check_symbols: tag.check_bytes,
+            first_root: 1,
             data: tag.k_radio,
             fill: Fill::Trailing,
         })
         .collect::<Vec<_>>();
     prop_oneof![
         Just(il2p_header),
-        (1..=239usize).prop_map(|data| Code { nroots: 16, fcr: 0, data, fill: Fill::Leading }),
+        (1..=239usize).prop_map(|data| Code {
+            check_symbols: 16,
+            first_root: 0,
+            data,
+            fill: Fill::Leading
+        }),
         prop::sample::select(fx25),
     ]
 }
@@ -126,7 +131,7 @@ fn corrupted(errors: impl Fn(Code) -> usize) -> impl Strategy<Value = Trial> {
 fn beside_neighbor() -> impl Strategy<Value = (Trial, [u8; 255])> {
     codes()
         .prop_flat_map(|code| {
-            let starts = (0..255 - code.nroots)
+            let starts = (0..255 - code.check_symbols)
                 .filter(|&start| code.window(start).len() > code.t())
                 .collect::<Vec<_>>();
             (Just(code), prop::sample::select(starts))
@@ -162,17 +167,17 @@ proptest! {
 
     #[test]
     fn any_block_under_any_code_and_fill_corrects_at_most_t_symbols_outside_the_fill_or_fails(
-        (nroots, fcr, fill) in (1..=64usize, any::<u8>()).prop_flat_map(|(nroots, fcr)| {
-            let k = 255 - nroots;
+        (check_symbols, first_root, fill) in (1..=64usize, any::<u8>()).prop_flat_map(|(check_symbols, first_root)| {
+            let k = 255 - check_symbols;
             let fill = (0..=k).prop_flat_map(move |start| (start..=k).prop_map(move |end| start..end));
-            (Just(nroots), Just(fcr), fill)
+            (Just(check_symbols), Just(first_root), fill)
         }),
         received in prop::collection::vec(any::<u8>(), 255),
     ) {
         let received: [u8; 255] = received.try_into().unwrap();
         let mut block = received;
-        if let Ok(corrected) = RsCodec::new(nroots, fcr, 1).decode(&mut block, fill.clone()) {
-            prop_assert!(corrected <= nroots / 2);
+        if let Ok(corrected) = RsCodec::new(check_symbols, first_root, 1).decode(&mut block, fill.clone()) {
+            prop_assert!(corrected <= check_symbols / 2);
             prop_assert_eq!(differences(&block, &received), corrected);
             prop_assert!(fill.clone().all(|position| block[position] == received[position]));
         }

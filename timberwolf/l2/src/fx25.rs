@@ -231,8 +231,8 @@ impl Fx25Decoder {
 
     /// RS-decodes a complete block and extracts the AX.25 frame.
     fn decode_block(tag: &TagDef, block: &[u8]) -> Result<Option<Fx25Frame>, Fx25Error> {
-        let nroots = tag.check_bytes;
-        let k_full = 255 - nroots;
+        let check_symbols = tag.check_bytes;
+        let k_full = 255 - check_symbols;
 
         let data = &block[..tag.k_radio];
         let parity = &block[tag.k_radio..];
@@ -242,7 +242,7 @@ impl Fx25Decoder {
         // The fill in [k_radio..k_full] is already zero.
         codeword[k_full..].copy_from_slice(parity);
 
-        let rs = crate::rs::RsCodec::fx25(nroots);
+        let rs = crate::rs::RsCodec::fx25(check_symbols);
         let corrections =
             rs.decode(&mut codeword, tag.k_radio..k_full).map_err(|_| Fx25Error::RsDecodeFailed)?;
 

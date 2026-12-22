@@ -29,13 +29,13 @@ pub enum Il2pEncodeError {
 }
 
 /// Scrambles `data` and appends the RS parity of the scrambled bytes.
-fn rs_block(data: &[u8], nroots: usize) -> Vec<u8> {
+fn rs_block(data: &[u8], check_symbols: usize) -> Vec<u8> {
     let mut block = vec![0u8; data.len()];
     scramble_block(data, &mut block);
-    let mut rs_input = vec![0u8; 255 - nroots];
+    let mut rs_input = vec![0u8; 255 - check_symbols];
     let pad = rs_input.len() - data.len();
     rs_input[pad..].copy_from_slice(&block);
-    block.extend(RsCodec::new(nroots, 0, 1).encode(&rs_input));
+    block.extend(RsCodec::new(check_symbols, 0, 1).encode(&rs_input));
     block
 }
 
