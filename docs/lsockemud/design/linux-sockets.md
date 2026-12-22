@@ -51,10 +51,10 @@ what each part of this work is written from.
 ## What a program expects
 
 The kernel's behavior is the specification.  Its source at the commit
-before the removal (`git -C /home/cross/reference/linux show
-'dd8d4bc28ad7^:net/ax25/af_ax25.c'`, and likewise `net/netrom` and
-`net/rose`) says what each call does with each argument and which
-error it returns, and the three headers under `include/uapi/linux`
+before the removal (`git show 'dd8d4bc28ad7^:net/ax25/af_ax25.c'` in a
+kernel tree, and likewise `net/netrom` and `net/rose`) says what each
+call does with each argument and which error it returns, and the three
+headers under `include/uapi/linux`
 (`ax25.h`, `netrom.h`, `rose.h`) define the structures and numbers.
 Where this document does not say otherwise, lsockemud does what that
 code did.
@@ -241,7 +241,7 @@ program may as well use that.
 |---|---|
 | `librax25` (library `rax25`) | A library, `librax25.so` and `librax25.a`, that defines the C library functions a program calls, for programs linked with it or started with it preloaded |
 | `librax25/wire` (`rax25-wire`) | The messages librax25 and lsockemud exchange and the socket names, read from bytes and written as them |
-| `lsockemud` | The daemon, a client of packet.v1 through `urf::packet`, part of the workspace's core library, as are kissemud, a TNC emulator, and ipgated, which carries IP over packet radio. It depends on `urf`, `urf-protocol`, `packet-api` and `rax25-wire` and on no other program |
+| `lsockemud` | The daemon. It is a client of packet.v1 through `urf::packet`, a module of the workspace's core library, as kissemud (a TNC emulator) and ipgated (IP over packet radio) are. It depends on `urf`, `urf-protocol`, `packet-api` and `rax25-wire` and on no other program |
 
 `rax25-wire` is a crate of its own because lsockemud cannot depend on
 librax25: a program that linked the library would have its own
@@ -434,8 +434,8 @@ filler is then all that the socket holds, and the count is exact.
 A signal does not end a non-blocking `connect`.  The kernel's never
 waited, and so never returned `EINTR`, but librax25 waits twice for
 lsockemud: for the reply that asks it to fill the socket, and for the
-reply to the count.  Unlike every other request, these two are carried
-through signals.  If a signal interrupts connecting, sending or waiting
+reply to the count.  These two requests are carried through signals.
+If a signal interrupts connecting, sending or waiting
 for the reply, librax25 repeats that step and no earlier one, whether or
 not the handler asked for restarts, so no request is made twice.  Giving
 up at either wait would leave the socket unwritable, since lsockemud
@@ -1536,7 +1536,7 @@ served as its header alone, whether packetd is reachable or not.
 | `monitor` | The task of a packet socket: packetd's monitor and raw frames |
 | `pair` | A socket pair's end as a task uses it: messages with descriptors attached, in both directions, and the far end's closing |
 | `serve` | The service socket: accepting connections, reading a request, finding its socket, writing the reply |
-| `files` | The files of `/proc/net`: asking packetd, or the table of sockets, for what each holds, and the task that keeps the numbers of NET/ROM and ROSE neighbors, writes `nr_nodes`, `nr_neigh`, `rose_nodes` and `rose_neigh` with them, and gives them to the ROSE sockets for `rose` |
+| `files` | The files of `/proc/net` and `/proc/sys/net`: asking packetd, or the table of sockets, for what each holds, and the task that keeps the numbers of NET/ROM and ROSE neighbors, writes `nr_nodes`, `nr_neigh`, `rose_nodes` and `rose_neigh` with them, and gives them to the ROSE sockets for `rose` |
 | `routes` | The changes the routing ioctls ask of packet.v1's Station service, and how each is made: reading `NeighborStat` to keep what packetd has configured for a neighbor, then `NeighborAdd`, `NeighborRemove`, `RouteAdd` or `RouteRemove` |
 
 `linux` and `socket` are the functional core, together with the
@@ -2046,8 +2046,9 @@ is the same code for each.
 
 ## Failure
 
-When packetd is unreachable, `socket()` and every request fail with
-`ENETDOWN`, and each interface reports that it is down.  lsockemud
+When packetd is unreachable, `socket()` and every request that needs
+packetd fail with `ENETDOWN`, and each interface reports that it is
+down.  lsockemud
 learns that packetd is unreachable by asking it: `socket()` asks for
 packetd's ports before it makes the pair, and every other request that
 needs packetd fails with what packetd's absence returns.
@@ -2281,28 +2282,3 @@ as its caller and its line echoed.  A ROSE call for a user's callsign at
 the node comes out through `fpad` as an AX.25 call on the near port from
 the ROSE caller, through the node's `L2call` and the far address, to an
 AX.25 listener of the far station, with a line each way.
-
-## Order of work
-
-One epic, its features in this order.  Each feature's tasks are
-written when it starts.  Features 3, 4 and 5 rest on the first two and
-not on one another, and may go on together.
-
-1. **A socket.**  `rax25-wire`, the service socket, socket names,
-   `socket()` in librax25 and the calls it passes through, and
-   lsockemud's configuration and interfaces: `/proc/net/dev` and the
-   interface ioctls, so that `libax25` finds its ports.
-2. **AX.25 calls placed.**  `bind`, `connect` in both modes, data,
-   closing, the names, the options and `SIOCAX25GETINFO`; the live
-   test of `call`.
-3. **AX.25 calls answered.**  `listen`, `accept`, and a service
-   started on an accepted socket.
-4. **Datagrams and raw sockets.**
-5. **Packet sockets**, and the live test of `listen`.
-6. **NET/ROM**, with `/proc/net/nr_nodes`.
-7. **ROSE**, with deferred accept, causes and qualified data.
-8. **The rest of `/proc/net`, the routing ioctls and
-   `SIOCAX25CTLCON`.**
-
-The crates' rows in [layering](/docs/design/layering.md) and in
-`CLAUDE.md`, and each crate's README, come with feature 1.
