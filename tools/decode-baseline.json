@@ -476,13 +476,13 @@
   "qpsk_3600_IL2Pc_05dB": {
     "sha256": "6b6177e6e6a11d9df61915978d2df469376faedebf1ce8638fe9d07649646b50",
     "counts": {
-      "differential": 44
+      "differential": 48
     }
   },
   "qpsk_3600_IL2Pc_06dB": {
     "sha256": "bd2cecca6506020e11e4c6fef4f92e4236b061a6ec88afb456c60f9e56b0c4de",
     "counts": {
-      "differential": 87
+      "differential": 89
     }
   },
   "qpsk_3600_IL2Pc_07dB": {
