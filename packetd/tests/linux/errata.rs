@@ -574,6 +574,8 @@ fn a1_only_a_datagram_socket_connected_to_the_sender_gets_the_ui_frame_and_witho
 }
 
 const PEER: &str = "N0PEER";
+const OFF_THE_AIR: &str = "N0DEAD";
+const BEYOND_OFF_THE_AIR: &str = "2080175599";
 const TOLD: Duration = Duration::from_secs(30);
 const INTERRUPT: u8 = 0x23;
 const UNDEFINED: u8 = 0x03;
@@ -597,6 +599,15 @@ fn call_request(lci: u16, calling: (&str, &str), called: (&str, &str)) -> Vec<u8
         dest: x121(called.1),
         src: x121(calling.1),
         facilities: facilities.encode().into(),
+    };
+    packet(lci, body)
+}
+
+fn call_request_without_address_facilities(lci: u16, calling: &str, called: &str) -> Vec<u8> {
+    let body = PacketBody::CallRequest {
+        dest: x121(called),
+        src: x121(calling),
+        facilities: Bytes::from_static(&[0x05, 0x00, 0x00, 0x7F, 0xC0, 0x02]),
     };
     packet(lci, body)
 }
@@ -677,15 +688,26 @@ struct Switched {
     _dir: LogDir,
 }
 
+fn vhf_route(address: &str, neighbor: &str) -> String {
+    format!("route \"{address}\" via=\"{neighbor}\" port=\"vhf\"")
+}
+
 impl Switched {
     fn restarted() -> Self {
+        Self::restarted_as(|station| {
+            station.port("vhf", "2m").rose(ADDRESS, &vhf_route(GUEST_ADDRESS, PEER))
+        })
+    }
+
+    fn restarted_as(
+        configured: impl FnOnce(testkit::packetd::Station) -> testkit::packetd::Station,
+    ) -> Self {
         let dir = log_dir();
         let bins = bins();
         let ether = Ether::start(&bins, &dir, &["2m"]);
-        let config = testkit::packetd::Station::new(CALL, &ether.at)
-            .port("vhf", "2m")
-            .block("rose {\n    max-calls 50\n}\n")
-            .rose(ADDRESS, &format!("route \"{GUEST_ADDRESS}\" via=\"{PEER}\" port=\"vhf\""));
+        let station =
+            testkit::packetd::Station::new(CALL, &ether.at).block("rose {\n    max-calls 50\n}\n");
+        let config = configured(station);
         let packetd = Packetd::start(&bins, &dir, "k1urf", &config);
         let runtime = Runtime::new().unwrap();
         let peer = runtime.block_on(async {
@@ -1092,5 +1114,69 @@ fn r13_after_a_reset_linux_sends_again_the_data_packet_that_was_not_acknowledged
             ]),
             "listening\naccepted from K1URF-5 at 2080175502\nwrote 10\n".to_owned()
         )
+    );
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r14_linux_clears_a_call_without_address_facilities_with_05_120_and_packetd_with_03_76() {
+    let mut linux = Neighbor::restarted();
+    let Neighbor { runtime, peer, .. } = &mut linux;
+    let cleared = runtime.block_on(async {
+        peer.send(&call_request_without_address_facilities(1, ADDRESS, GUEST_ADDRESS)).await;
+        peer.heard().await
+    });
+    assert_eq!(cleared, [0x10, 0x01, 0x13, 0x05, 0x78]);
+
+    let mut packetd = Switched::restarted();
+    let Switched { runtime, peer, .. } = &mut packetd;
+    let cleared = runtime.block_on(async {
+        peer.send(&call_request_without_address_facilities(1, GUEST_ADDRESS, ADDRESS)).await;
+        peer.heard().await
+    });
+    assert_eq!(
+        cleared,
+        [
+            0x10, 0x01, 0x13, 0x03, 0x4C, 0x00, 0x13, 0x00, 0x00, 0xED, 0x07, 0x96, 0x62, 0xAA,
+            0xA4, 0x8C, 0x40, 0x60, 0xEE, 0x06, 0x0A, 0x20, 0x80, 0x17, 0x55, 0x02,
+        ]
+    );
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r14_linux_clears_a_call_toward_a_neighbor_off_the_air_with_0d_0_and_packetd_with_09_0() {
+    let mut linux = Neighbor::restarted();
+    linux.guest.run(&format!("sudo rsparms -nodes add {BEYOND_OFF_THE_AIR} ax0 {OFF_THE_AIR}"));
+    let routes = linux.guest.run("cat /proc/net/rose_nodes /proc/net/rose_neigh");
+    assert!(routes.contains("\n2080175599 0010 1 00003\n"), "{routes}");
+    assert!(routes.contains("\n00003 N0DEAD-0  ax0      1   0  DTE      no "), "{routes}");
+    let Neighbor { runtime, peer, .. } = &mut linux;
+    let cleared = runtime.block_on(async {
+        let calling = ("K1URF-5", ADDRESS);
+        peer.send(&call_request(1, calling, ("N0DEAD-5", BEYOND_OFF_THE_AIR))).await;
+        peer.heard().await
+    });
+    assert_eq!(cleared, [0x10, 0x01, 0x13, 0x0D, 0x00]);
+
+    let mut packetd = Switched::restarted_as(|station| {
+        let routes = [vhf_route(GUEST_ADDRESS, PEER), vhf_route(BEYOND_OFF_THE_AIR, OFF_THE_AIR)];
+        station
+            .port_with("vhf", "2m", "n2 1")
+            .block(&format!("peers {{\n    \"{OFF_THE_AIR}\" \"v20\"\n}}\n"))
+            .rose(ADDRESS, &routes.join("\n"))
+    });
+    let Switched { runtime, peer, .. } = &mut packetd;
+    let cleared = runtime.block_on(async {
+        let calling = ("N0PEER-5", GUEST_ADDRESS);
+        peer.send(&call_request(1, calling, ("N0DEAD-5", BEYOND_OFF_THE_AIR))).await;
+        peer.heard().await
+    });
+    assert_eq!(
+        cleared,
+        [
+            0x10, 0x01, 0x13, 0x09, 0x00, 0x00, 0x13, 0x00, 0x00, 0xED, 0x07, 0x96, 0x62, 0xAA,
+            0xA4, 0x8C, 0x40, 0x60, 0xEE, 0x06, 0x0A, 0x20, 0x80, 0x17, 0x55, 0x02,
+        ]
     );
 }

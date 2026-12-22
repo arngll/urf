@@ -35,14 +35,14 @@ which of those behaviors are defects unless someone identifies them, and
 doing so is the second purpose of this list.
 
 The kernel entries were found by reading the kernel source alongside the
-standards.  All of them except R5, R14 and R15 were then confirmed on a
+standards.  All of them except R5 and R15 were then confirmed on a
 running kernel by the tests in `packetd/tests/linux/errata.rs`, which
 run the out-of-tree modules, at the commit named under Sources, in a
 virtual machine whose AX.25 port is linked to packetd over AXUDP.  The
-kernel did what R1 to R4, R6 to R13 and A1 say, and each of those
+kernel did what R1 to R4, R6 to R14 and A1 say, and each of those
 entries names the test that showed it.  R5 concerns only the mainline
-source and was not run, and R14 and R15 have not been run yet.  What R9,
-R10 and R12 say about mainline also comes from the source alone, because
+source and was not run, and R15 has not been run yet.  What R9, R10 and
+R12 say about mainline also comes from the source alone, because
 the tests ran only the out-of-tree modules.
 
 The libax25 entries were confirmed by urf's tests, which run the
@@ -1052,13 +1052,16 @@ would switch.  It clears a call whose possible neighbors all have their
 links down with cause 0x09 and diagnostic 0.  There is no option, since
 a Linux node only passes the two octets to the caller.
 
-**To reproduce.**  These steps were written from the source.  Send a
-Linux node a CALL REQUEST for its own ROSE address whose facilities hold
-only the routing tag, `05 00 00 7F C0 02`.  The CLEAR REQUEST that comes
-back has cause 05 and diagnostic 78 in hexadecimal.  Then give the node a
+**To reproduce.**  Send a Linux node a CALL REQUEST for its own ROSE
+address whose facilities hold only the routing tag, `05 00 00 7F C0 02`.
+The test
+`r14_linux_clears_a_call_without_address_facilities_with_05_120_and_packetd_with_03_76`
+did this on channel 1, and the CLEAR REQUEST that came back was
+`10 01 13 05 78`: cause 0x05 and diagnostic 120.  Then give the node a
 route through a neighbor that is not on the air, and send it a CALL
-REQUEST for an address on that route.  The CLEAR REQUEST has cause 0D
-and diagnostic 00.
+REQUEST for an address on that route.  In the test
+`r14_linux_clears_a_call_toward_a_neighbor_off_the_air_with_0d_0_and_packetd_with_09_0`
+the answer was `10 01 13 0D 00`: cause 0x0D and diagnostic 0.
 
 ## R15. A call with six digipeaters has a facilities field that does not add up
 
