@@ -459,15 +459,16 @@ fn a_poll_in_timer_recovery_is_answered_with_srej_while_a_frame_is_missing() {
 }
 
 #[test]
-fn while_a_rej_stands_a_further_gap_draws_nothing_and_a_poll_is_answered_rr() {
+fn a_poll_in_the_frame_that_draws_a_rej_is_answered_with_it_and_one_heard_once_it_has_gone_with_rr()
+{
     for hdlc in [SREJ_MULTIFRAME_128, SREJ_128] {
         let mut ctx = station();
         let link = calling(&mut ctx, hdlc, 32);
-        let rej = (SupervisoryKind::Rej, 1, Final::NotFinal, vec![]);
+        let rej = (SupervisoryKind::Rej, 1, Final::Final, vec![]);
         let rr = (SupervisoryKind::Rr, 1, Final::Final, vec![]);
         let (link, _) = hears_all_but(link, &mut ctx, &[0]);
         let (link, asked) = polled(link, &mut ctx, 10);
-        assert_eq!(asked, [rej, rr.clone()], "{hdlc:02X?}");
+        assert_eq!(asked, [rej], "{hdlc:02X?}");
         let (link, asked) = hears_all_but(link, &mut ctx, &[12]);
         assert_eq!(asked, [], "{hdlc:02X?}");
         let (link, asked) = polled(link, &mut ctx, 13);
@@ -477,6 +478,21 @@ fn while_a_rej_stands_a_further_gap_draws_nothing_and_a_poll_is_answered_rr() {
         assert_eq!(asked, [], "{hdlc:02X?}");
         let (_, asked) = hears_all_but(link, &mut ctx, &[15]);
         assert_eq!(asked, [(SupervisoryKind::Srej, 14, Final::NotFinal, vec![])], "{hdlc:02X?}");
+    }
+}
+
+#[test]
+fn in_rej_mode_a_polled_frame_out_of_sequence_draws_one_rej_with_f_set() {
+    for (call, vr) in [(Unnumbered::Sabm, 2), (Unnumbered::Sabme, 4)] {
+        let mut ctx = station();
+        let link = up_by(&mut ctx, call);
+        let (link, _) = hears_all_but(link, &mut ctx, &[0]);
+        let (link, asked) = polled(link, &mut ctx, 2);
+        assert_eq!(asked, [(SupervisoryKind::Rej, 1, Final::Final, vec![])], "{call:?}");
+        let (link, asked) = polled(link, &mut ctx, 3);
+        assert_eq!(asked, [(SupervisoryKind::Rr, 1, Final::Final, vec![])], "{call:?}");
+        let (_, asked) = polled(link, &mut ctx, 1);
+        assert_eq!(asked, [(SupervisoryKind::Rr, vr, Final::Final, vec![])], "{call:?}");
     }
 }
 
@@ -624,4 +640,20 @@ fn a_frame_sent_again_since_the_enquiry_is_not_sent_again_for_the_srej_that_answ
     assert_eq!(effects.transmit, [enquiry()]);
     let (_, sent) = hears(link, &mut ctx, vec![srej(3, Final::Final)]);
     assert_eq!(sent_again(&sent), [3]);
+}
+
+#[test]
+fn in_timer_recovery_a_rej_with_f_set_has_everything_from_its_nr_sent_again_once() {
+    for (call, modulus) in [(Unnumbered::Sabm, Modulus::Mod8), (Unnumbered::Sabme, Modulus::Mod128)]
+    {
+        let mut ctx = station();
+        let link = enquiring(&mut ctx, call, 4);
+        let nr = Seq::new(1, modulus).unwrap();
+        let rej = Frame::response_s(local(), remote(), SupervisoryKind::Rej, nr, Final::Final);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rej));
+        assert_eq!(sent_again(&effects.transmit), [1, 2, 3], "{modulus:?}");
+        assert_eq!(effects.timers.t1, Some(T1));
+        assert_eq!(numbers(&link), (1, 4));
+        assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+    }
 }

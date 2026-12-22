@@ -198,6 +198,60 @@ fn an_i_frame_out_satisfies_the_acknowledgment_t2_was_waiting_to_send() {
     assert_eq!(conn.take_frames(), vec![]);
 }
 
+fn with_a_rej_waiting(ctx: &LinkContext) -> Connected {
+    let mut conn = default_connected();
+    for ns in [0, 2] {
+        let _ = conn.on_i_frame(ctx, IFrame::of(&inbound_i_frame(ns, 0, b"x")));
+    }
+    conn
+}
+
+fn enquiry() -> SFrame {
+    SFrame::of(&remote_to_local::s_command(SupervisoryKind::Rr, 0, Poll::Poll))
+}
+
+#[test]
+fn an_enquiry_is_answered_with_the_rej_an_earlier_frame_drew_where_that_has_not_gone() {
+    let ctx = link_context();
+    let mut conn = with_a_rej_waiting(&ctx);
+    let _ = conn.on_s_frame(&ctx, enquiry());
+    let rej = local_to_remote::s_response(SupervisoryKind::Rej, 1, Final::Final);
+    assert_eq!(conn.take_frames(), vec![rej]);
+}
+
+#[test]
+fn an_enquiry_heard_once_the_rej_has_gone_is_answered_rr() {
+    let ctx = link_context();
+    let mut conn = with_a_rej_waiting(&ctx);
+    let rej = local_to_remote::s_response(SupervisoryKind::Rej, 1, Final::NotFinal);
+    assert_eq!(conn.take_frames(), vec![rej]);
+    let _ = conn.on_s_frame(&ctx, enquiry());
+    let rr = local_to_remote::s_response(SupervisoryKind::Rr, 1, Final::Final);
+    assert_eq!(conn.take_frames(), vec![rr]);
+}
+
+#[test]
+fn an_enquiry_is_answered_rr_where_the_frame_a_waiting_rej_asks_for_has_come() {
+    let ctx = link_context();
+    let mut conn = with_a_rej_waiting(&ctx);
+    let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(1, 0, b"x")));
+    let _ = conn.on_s_frame(&ctx, enquiry());
+    let rej = local_to_remote::s_response(SupervisoryKind::Rej, 1, Final::NotFinal);
+    let rr = local_to_remote::s_response(SupervisoryKind::Rr, 3, Final::Final);
+    assert_eq!(conn.take_frames(), vec![rej, rr]);
+}
+
+#[test]
+fn a_busy_receiver_answers_an_enquiry_rnr_and_leaves_the_waiting_rej() {
+    let ctx = link_context();
+    let mut conn = with_a_rej_waiting(&ctx);
+    conn.flow.insert(Busy::RX);
+    let _ = conn.on_s_frame(&ctx, enquiry());
+    let rej = local_to_remote::s_response(SupervisoryKind::Rej, 1, Final::NotFinal);
+    let rnr = local_to_remote::s_response(SupervisoryKind::Rnr, 1, Final::Final);
+    assert_eq!(conn.take_frames(), vec![rej, rnr]);
+}
+
 #[test]
 fn the_rr_that_clears_busy_acknowledges_only_what_it_names() {
     let ctx = link_context();

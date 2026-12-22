@@ -3826,7 +3826,7 @@ fn a_peer_that_took_a_frame_on_the_new_link_is_asked_for_again_on_its_next_frmr(
 }
 
 #[test]
-fn a_reject_under_a_master_waits_for_the_turn_and_goes_before_the_answer() {
+fn a_reject_under_a_master_waits_for_the_turn_and_is_the_answer() {
     let (link, mut ctx) = under_master();
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(masters_text(1, b"b")));
     assert_eq!(said(&effects.transmit), vec![]);
@@ -3834,17 +3834,14 @@ fn a_reject_under_a_master_waits_for_the_turn_and_goes_before_the_answer() {
     let (_link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
     assert_eq!(
         said(&effects.transmit),
-        vec![
-            (
-                ControlField::S {
-                    kind: SupervisoryKind::Rej,
-                    nr: Seq::zero(Modulus::Mod8),
-                    poll_final: PollFinal::Final(Final::NotFinal),
-                },
-                vec![]
-            ),
-            poll_answered(0),
-        ]
+        vec![(
+            ControlField::S {
+                kind: SupervisoryKind::Rej,
+                nr: Seq::zero(Modulus::Mod8),
+                poll_final: PollFinal::Final(Final::Final),
+            },
+            vec![]
+        )]
     );
 }
 
