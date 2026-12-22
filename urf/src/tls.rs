@@ -155,8 +155,8 @@ fn build_tls_state(
     Ok(TlsState { acceptor: TlsAcceptor::from(Arc::new(config)) })
 }
 
-/// The TLS state the configuration asks for: `None` when it asks for
-/// none.
+/// The TLS state the configuration asks for, or `None` if it does not
+/// configure TLS.
 pub fn resolve(tls: Option<&config::Tls>, hostname: &str) -> Result<Option<TlsState>, TlsError> {
     match tls {
         Some(config::Tls::Pem { cert, key }) => Ok(Some(load_from_pem(cert, key)?)),

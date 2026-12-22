@@ -4,15 +4,15 @@
 //!
 //! Design: [session-wiring](/docs/stationd/design/session-wiring.md)
 //!
-//! A [`Circuit`] is given by the transport (an in-memory pair, the
+//! A [`Circuit`] is created by the transport (an in-memory pair, or
 //! packetd's gRPC stream).  The session owns it and calls `send`/`recv`
 //! on it.
 //!
-//! - `recv().await` — blocks until data, a reset, a loss or a close arrives
+//! - `recv().await` blocks until data, a reset, a loss or a close arrives
 //!   from the wire.
-//! - `send().await` — blocks until the transport accepts the data.
-//!   Backpressure from a slow link is felt here naturally.
-//! - `disconnect()` — tears down the connection.
+//! - `send().await` blocks until the transport accepts the data, so a slow
+//!   link applies backpressure.
+//! - `disconnect()` tears down the connection.
 //!
 //! The implementation owns the internal channels (SPSC in each
 //! direction).
@@ -25,10 +25,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::types::circuit::{Close, Reason, Received, Sent, Terminal};
 
-/// Transport error — why a transport operation failed.
+/// Why a transport operation failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
-    /// This side called `disconnect` — nothing further is sent or read.
+    /// This side called `disconnect`, so nothing further is sent or read.
     #[error("disconnected")]
     Disconnected,
 }
@@ -93,16 +93,17 @@ impl Sender {
 pub trait Reader: Send + Sync {
     /// Receive data from the wire (transport → session).
     ///
-    /// Returns `Ok(Received::Data)` when data arrives,
-    /// `Ok(Received::Reset)` when the link beneath the conversation
-    /// started over, `Ok(Received::Closed)` when the far end or the
-    /// transport ended it, and `Err` when this side disconnected.
+    /// Returns `Ok(Received::Data)` when data arrives, `Ok(Received::Reset)`
+    /// when the link under the conversation restarted,
+    /// `Ok(Received::Closed)` when the far end or the transport ended the
+    /// conversation, and `Err` when this side disconnected.
     async fn recv(&mut self) -> Result<Received, Error>;
 }
 
-/// `send` and `recv` are async — they block when the transport
-/// can't keep up (`send`) or when no data is available (`recv`).
-/// This gives natural flow control in both directions.
+/// A connection between a transport and a session.
+///
+/// `send` waits while the transport can't keep up and `recv` waits while no
+/// data is available, which gives flow control in both directions.
 pub struct Circuit {
     sender: Sender,
     reader: Box<dyn Reader>,
@@ -245,10 +246,10 @@ impl Reader for ChannelReader {
     }
 }
 
-/// Whole lines taken off the front of `held`, each without its
-/// terminator, which is any byte in `ends`; what follows the last
-/// terminator stays for the next read.  An empty line says nothing
-/// and is not given up, so CR LF ends one line, not two.
+/// Take the complete lines off the front of `held`, each without its
+/// terminator, which is any byte in `ends`.  What follows the last
+/// terminator stays in `held` for the next read.  Empty lines are dropped,
+/// so CR LF ends one line, not two.
 pub fn lines(held: &mut Vec<u8>, ends: &[u8]) -> Vec<Vec<u8>> {
     std::iter::from_fn(|| line(held, ends)).collect()
 }
@@ -270,10 +271,9 @@ pub fn line(held: &mut Vec<u8>, ends: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
-/// Frames set apart by one delimiter byte, each decoded by `decode`:
-/// the frame is what lies between delimiters, and an empty or
-/// malformed one is passed over for the next.  What follows the last
-/// delimiter waits for the rest of its frame.
+/// A decoder for frames separated by one delimiter byte, each decoded by
+/// `decode`.  An empty or malformed frame is skipped.  Bytes after the last
+/// delimiter are kept until the rest of their frame arrives.
 pub struct Delimited<E> {
     delimiter: u8,
     decode: fn(&[u8]) -> Result<Vec<u8>, E>,
@@ -311,7 +311,8 @@ impl<E> tokio_util::codec::Decoder for Delimited<E> {
     }
 }
 
-/// KISS's frame end, and its escape and what follows it for each.
+/// KISS's frame end byte, its escape byte, and the byte that follows the
+/// escape for each of them.
 pub const FEND: u8 = 0xC0;
 const FESC: u8 = 0xDB;
 const TFEND: u8 = 0xDC;
@@ -330,8 +331,8 @@ pub fn escaped(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// What [`escaped`] undoes.  An escape followed by anything else
-/// stands for that byte, as LinBPQ reads one.
+/// Reverse [`escaped`].  An escape followed by any other byte yields that
+/// byte, as in LinBPQ.
 pub fn unescaped(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut bytes = bytes.iter();
@@ -349,7 +350,7 @@ pub fn unescaped(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `body` KISS-escaped between FENDs, as it goes on a stream.
+/// `body` KISS-escaped and enclosed in FENDs, ready to send on a stream.
 pub fn fended(body: &[u8]) -> Vec<u8> {
     let mut out = vec![FEND];
     out.extend(escaped(body));

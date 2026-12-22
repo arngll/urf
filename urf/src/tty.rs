@@ -15,8 +15,8 @@
 //! writes and control.  Echo and output flow back to the transport
 //! via [`NetworkHandle`].
 //!
-//! There is no separate line editor struct — line editing is the
-//! TTY's cooked-mode behavior, implemented directly in the task.
+//! Line editing is the TTY's cooked-mode behavior, implemented directly in
+//! the task.
 
 pub mod remote;
 
@@ -98,8 +98,8 @@ impl LineEnding {
 
 /// Read half of the session's TTY handle.
 ///
-/// Unique owner — only one read may be outstanding at a time,
-/// enforced by `&mut self`.
+/// Not cloneable, and `read` takes `&mut self`, so only one read may be
+/// outstanding at a time.
 pub struct TtyReader {
     cmd_tx: mpsc::Sender<Cmd>,
     read_tx: mpsc::Sender<ReadRequest>,
@@ -108,9 +108,8 @@ pub struct TtyReader {
 
 /// Write/control half of the session's TTY handle.
 ///
-/// Cloneable — the session can hold a writer while a read is
-/// pending on the reader, enabling inline writes (prompts,
-/// mode changes) during input.
+/// Cloneable, so the session can hold a writer while a read is pending on
+/// the reader and write during input (prompts, mode changes).
 #[derive(Clone)]
 pub struct TtyWriter {
     cmd_tx: mpsc::Sender<Cmd>,
@@ -193,12 +192,11 @@ impl TtyReader {
 
     /// Push bytes back into the TTY for the next read.
     ///
-    /// Used for protocol detection and mode transitions where
-    /// the session reads bytes, decides they belong to a different
-    /// handler, and needs to return them.  The bytes are prepended
-    /// to the input no read has consumed, so the next `read` sees
-    /// them first: a cooked read edits them, a raw read returns them
-    /// as they are.
+    /// Used for protocol detection and mode transitions, where the session
+    /// reads bytes, decides they belong to a different handler, and needs
+    /// to return them.  The bytes are placed ahead of the input no read has
+    /// consumed, so the next `read` sees them first.  A cooked read edits
+    /// them and a raw read returns them as they are.
     pub(crate) async fn unread(&mut self, bytes: Bytes) -> Result<(), Error> {
         self.cmd_tx.send(Cmd::Unread(bytes)).await.map_err(|_| Error::Disconnected)
     }
@@ -380,10 +378,10 @@ struct TtyState {
     /// `input` and processed.  Persists across mode transitions.
     line_buf: Vec<u8>,
     /// Received bytes no read has consumed, exactly as they arrived.
-    /// Input is processed on demand: a cooked read edits only the
-    /// bytes it takes, up to the CR that ends its line, and a raw
-    /// read takes them untouched.  Nothing discards them; a mode
-    /// switch decides only how the next read takes them.
+    /// Input is processed on demand: a cooked read edits only the bytes it
+    /// takes, up to the CR that ends its line, and a raw read takes them
+    /// unprocessed.  A mode switch discards nothing; it decides only how
+    /// the next read takes the input.
     input: BytesMut,
     mode: Mode,
     echo: Option<EchoPolicy>,
@@ -415,8 +413,8 @@ async fn do_read(
     }
 }
 
-/// Internal read result — either a completed read or a signal to
-/// re-dispatch due to an inline mode switch.
+/// Internal read result: either a completed read, or a signal to
+/// re-dispatch after an inline mode switch.
 enum ReadInner {
     Done(Result<Read, Error>),
     ModeChanged,
@@ -447,10 +445,10 @@ async fn read_cooked(
             Edited::Short => {}
         }
 
-        // The input is spent and the line is not done: pull more
-        // data or handle an interleaved command.  Commands are
-        // checked first: they are rare and time-sensitive (mode
-        // switches, echo changes).
+        // The input is used up and the line is not complete, so pull more
+        // data or handle an interleaved command.  Commands are checked
+        // first because they are rare and time-sensitive (mode switches,
+        // echo changes).
         tokio::select! {
             biased;
 
@@ -474,7 +472,7 @@ async fn read_cooked(
     }
 }
 
-/// What a cooked read's editing came to.
+/// The outcome of a cooked read's editing.
 enum Edited {
     /// A CR completed this line.
     Line(Vec<u8>),
@@ -659,8 +657,8 @@ async fn read_raw(
                     let Some(mut data) = data else {
                         return ReadInner::Done(Err(Error::Disconnected));
                     };
-                    // More data than requested: take what the read
-                    // asked for; the rest waits, unprocessed, in input.
+                    // More data than requested: return what the read asked
+                    // for and keep the rest, unprocessed, in `input`.
                     if data.len() > max_size {
                         state.input.extend_from_slice(&data.split_off(max_size));
                     }
@@ -678,14 +676,15 @@ async fn read_raw(
 // ── Inline command handling ──────────────────────────────────────
 
 fn held_raw(state: &mut TtyState, max_size: usize) -> Option<Bytes> {
-    // A line a cooked read had begun comes first: it arrived first.
+    // A line that a cooked read had begun comes first, because it arrived
+    // first.
     if !state.line_buf.is_empty() {
         let n = state.line_buf.len().min(max_size);
         let drained: Vec<u8> = state.line_buf.drain(..n).collect();
         return Some(Bytes::from(drained));
     }
 
-    // Then input no read has consumed, untouched.
+    // Then the input no read has consumed, unprocessed.
     if !state.input.is_empty() {
         let n = state.input.len().min(max_size);
         return Some(state.input.split_to(n).freeze());
@@ -753,8 +752,8 @@ async fn handle_inline_cmd(
 }
 
 async fn set_mode(state: &mut TtyState, network: &mut impl NetworkHandle, m: Mode) -> InlineResult {
-    // A mode switch discards nothing: input waits for the
-    // next read, which takes it in the new mode.
+    // A mode switch discards nothing.  The input waits for the next read,
+    // which takes it in the new mode.
     let was = state.mode;
     state.mode = m;
     network.set_mode(m).await;
@@ -815,11 +814,11 @@ fn convert_line_endings(data: &[u8], mode: Mode, ending: LineEnding) -> Cow<'_, 
 /// Maximum line length for `read_line` before the TTY errors.
 const MAX_LINE: usize = 4096;
 
-/// What a session holds: the read half, which only it has, and the
-/// write half, which it can hand out.
+/// A session's handle on its TTY: the read half, which only the session
+/// has, and the write half, which it can share.
 ///
-/// [`writer`](Tty::writer) is what the split is for: a clone reaches
-/// the session while it is blocked in [`read_line`](Tty::read_line).
+/// A clone from [`writer`](Tty::writer) can write to the session while it
+/// is blocked in [`read_line`](Tty::read_line).
 pub struct Tty {
     reader: TtyReader,
     writer: TtyWriter,
@@ -836,8 +835,8 @@ impl Tty {
         self.writer.flush().await
     }
 
-    /// A clone of the write half, which reaches this session while
-    /// it is blocked reading.
+    /// A clone of the write half, which can write to this session while it
+    /// is blocked reading.
     pub fn writer(&self) -> TtyWriter {
         self.writer.clone()
     }
@@ -847,7 +846,7 @@ impl Tty {
         Self { reader, writer, wanted: Mode::Cooked, actual: Mode::Cooked, unread_buf: Vec::new() }
     }
 
-    /// Sync TTY mode to match the mode the session wants.
+    /// Set the TTY's mode to the one the session wants.
     async fn sync_mode(&mut self) -> Result<(), Error> {
         if self.wanted != self.actual {
             self.writer.set_mode(self.wanted).await?;
@@ -863,9 +862,8 @@ impl Tty {
         self.sync_mode().await?;
 
         loop {
-            // Push unread bytes into the TTY so they go through cooked
-            // line editing (they were saved by Mode::suspend and may be
-            // partial user input).
+            // Push unread bytes into the TTY so they go through cooked line
+            // editing, since they may be partial user input.
             if !self.unread_buf.is_empty() {
                 let bytes = Bytes::from(std::mem::take(&mut self.unread_buf));
                 self.reader.unread(bytes).await?;
@@ -882,8 +880,8 @@ impl Tty {
         self.writer.write_str(text).await
     }
 
-    /// Tell the caller the session timed out; a caller already gone is
-    /// not told twice.
+    /// Tell the caller the session timed out.  An error is ignored, because
+    /// the caller may already be gone.
     pub async fn timed_out(&mut self) {
         let _ = self.send("Timeout\n").await;
     }
@@ -902,8 +900,8 @@ impl Tty {
         self.wanted = Mode::Raw;
         self.sync_mode().await?;
 
-        // Drain local unread buffer first — these are raw bytes
-        // that should not go through line editing.
+        // Drain the local unread buffer first.  These are raw bytes that
+        // should not go through line editing.
         if !self.unread_buf.is_empty() {
             let n = self.unread_buf.len().min(buf.len());
             buf[..n].copy_from_slice(&self.unread_buf[..n]);

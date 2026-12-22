@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! Dialling a tonic service: `http://host:port`, or `unix:/path` for
-//! a socket on this host.  [`Address`] is the parsed form: a URI names
-//! a scheme and a host, so attaching cannot fail on it.
+//! Dialing a tonic service: `http://host:port`, or `unix:/path` for a
+//! socket on this host.  [`Address`] is the parsed form.  A URI has a
+//! scheme and a host, so attaching cannot fail for lack of one.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -31,8 +31,8 @@ pub enum Address {
 }
 
 impl Address {
-    /// The URI a TCP address is dialed at: its scheme and authority,
-    /// at the root.
+    /// The URI to dial a TCP address at: its scheme and authority, with the
+    /// root path.
     fn tcp_uri(scheme: &http::uri::Scheme, authority: &http::uri::Authority) -> Uri {
         Uri::builder()
             .scheme(scheme.clone())
@@ -45,8 +45,7 @@ impl Address {
     pub fn endpoint(&self) -> Endpoint {
         match self {
             Self::Tcp { scheme, authority } => Endpoint::from(Self::tcp_uri(scheme, authority)),
-            // The URI names nothing the packet uses; HTTP/2 wants an
-            // authority all the same.
+            // Nothing uses this URI, but HTTP/2 requires an authority.
             Self::Unix(_) => Endpoint::from_static("http://unix.socket"),
         }
     }

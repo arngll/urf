@@ -49,11 +49,10 @@ impl std::fmt::Display for Listen {
     }
 }
 
-/// A listener that is bound, and so knows where it is.
+/// A listener that is bound, and so has a definite address.
 ///
-/// Binding is what turns a `Listen` into an address: one that names
-/// port 0 asks the kernel for a free port, and only the bound socket
-/// can say which it was given.
+/// A `Listen` that names port 0 asks the kernel for a free port, and only
+/// the bound socket can say which port it was given.
 pub enum Bound {
     /// A TCP socket.
     Tcp(tokio::net::TcpListener),
@@ -62,7 +61,7 @@ pub enum Bound {
 }
 
 impl Bound {
-    /// Where it is listening, as a client must reach it.
+    /// The address a client must use to reach this listener.
     pub fn at(&self) -> io::Result<Listen> {
         match self {
             Self::Tcp(listener) => listener.local_addr().map(Listen::Tcp),
@@ -72,9 +71,9 @@ impl Bound {
 
     /// The connections accepted here, as they arrive, each numbered.
     ///
-    /// Nagle is off on each TCP one, as `Server::builder().serve()`
-    /// would have it: a modem's frames and a session's data are
-    /// small, and latency is their cost.
+    /// Nagle is off on each TCP connection, as `Server::builder().serve()`
+    /// would have it.  A modem's frames and a session's data are small, and
+    /// Nagle would delay them.
     pub fn incoming(self) -> Pin<Box<dyn Stream<Item = io::Result<Socket>> + Send + 'static>> {
         let mut accepted = 0u64;
         let mut socket = move |io: Io| {
@@ -97,14 +96,12 @@ impl Bound {
     }
 }
 
-/// A client's connection to a service, as the requests on it see it.
+/// A client's connection to a service, as seen by the requests on it.
 ///
-/// Numbered by the listener as it accepts, from 1, so that two
-/// connections are told apart whatever kind of socket they are on: a
-/// Unix socket's peer has no address, and two peers over one had
-/// none between them.  tonic puts it in every request's extensions,
-/// from [`Socket`]'s connect info, and [`connection_of`] reads it
-/// back.
+/// The listener numbers connections from 1 as it accepts them, so that two
+/// can be told apart whatever kind of socket they use; a Unix socket's peer
+/// has no address.  tonic puts the number in every request's extensions,
+/// from [`Socket`]'s connect info, and [`connection_of`] reads it back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Connection(u64);
 
@@ -128,8 +125,8 @@ impl std::fmt::Display for Connection {
 
 /// The connection a request came in on.
 ///
-/// A request that has none is the framework's fault, not the client's,
-/// and is refused as such.
+/// A request without one is the framework's fault, not the client's, and
+/// the error returned says so.
 // tonic's Status is large; it is the shape of the interface.
 #[allow(clippy::result_large_err)]
 pub fn connection_of<T>(request: &tonic::Request<T>) -> Result<Connection, tonic::Status> {
@@ -140,8 +137,7 @@ pub fn connection_of<T>(request: &tonic::Request<T>) -> Result<Connection, tonic
         .ok_or_else(|| tonic::Status::internal("a request from no connection"))
 }
 
-/// A connection accepted where a service is served, of whichever
-/// kind the listener was.
+/// A connection accepted by a listener of either kind.
 pub struct Socket {
     connection: Connection,
     io: Io,
@@ -218,7 +214,7 @@ impl AsyncWrite for Socket {
     }
 }
 
-/// Bind where `listen` says, without serving anything yet.
+/// Bind to `listen`, without serving anything yet.
 pub async fn bind(listen: &Listen) -> io::Result<Bound> {
     match listen {
         Listen::Tcp(addr) => tokio::net::TcpListener::bind(addr).await.map(Bound::Tcp),
@@ -234,8 +230,8 @@ pub async fn bind(listen: &Listen) -> io::Result<Bound> {
     }
 }
 
-/// Serve `router` on the connections `incoming` accepts: a bound
-/// listener's, or those wrapped by whoever wants to see them.
+/// Serve `router` on the connections that `incoming` yields: either a bound
+/// listener's, or those wrapped by a caller that needs to observe them.
 pub async fn serve<IO>(
     incoming: impl Stream<Item = io::Result<IO>> + Send + 'static,
     router: tonic::transport::server::Router,

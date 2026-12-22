@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! Mail system for ubbnode.
+//! The mail system.
 //!
-//! Provides the BBS engine (session tracking, command dispatch) and mail
-//! commands. The message store itself lives in `crate::store`.
-//! The BBS interactive UI lives in `crate::bbs`.
+//! Provides the BBS (session tracking, command dispatch) and mail
+//! commands.  The message store itself is in `crate::store`, and the
+//! interactive BBS interface is in ubbnode's `bbs` module.
 
 pub mod abtp;
 pub mod bbs;

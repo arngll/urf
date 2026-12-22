@@ -4,12 +4,12 @@
 //!
 //! Design: [session-daemon](/docs/stationd/design/session-daemon.md)
 //!
-//! When packetd delivers an incoming session (a network
-//! circuit or a direct link), the [`Router`] selects the service that
-//! handles it, by the destination station ID the remote called — the
-//! ax25d model.  [`Destinations`] is that table, read from the
-//! services the station configures: each declares the station IDs it
-//! answers to, and a station ID no service claims belongs to the node.
+//! When packetd delivers an incoming session (a network circuit or a
+//! direct link), the [`Router`] selects the service that handles it by the
+//! destination station ID the remote called, as ax25d does.
+//! [`Destinations`] is the table it uses, built from the services the
+//! station configures.  Each service declares the station IDs it answers
+//! to, and a station ID no service claims belongs to the node.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -42,8 +42,8 @@ pub enum Service<T = ()> {
 }
 
 impl<T> Service<T> {
-    /// What the service is called, as the destinations table enters it
-    /// and a conflict report names it.
+    /// The service's name, as used in the destinations table and in
+    /// conflict reports.
     pub(crate) fn name(&self) -> config::services::Name {
         match self {
             Self::Node => config::services::Name::given("the node"),
@@ -89,9 +89,9 @@ struct Advertised<T> {
 /// Which service answers at each station ID the station listens on.
 ///
 /// Built from configuration: every service declares the addresses it
-/// answers to, and a caller reaching one of them lands in that
-/// service rather than at the node prompt.  A station ID no service
-/// claims is the node's own — the node answers.
+/// answers to, and a caller reaching one of them is connected to that
+/// service instead of the node prompt.  The node answers at any station ID
+/// that no service claims.
 #[derive(Debug, Clone)]
 pub struct Destinations<T = ()> {
     by_id: HashMap<station::Id, Service<T>>,
@@ -102,10 +102,10 @@ pub struct Destinations<T = ()> {
 }
 
 impl Destinations {
-    /// Read the station's services into a table of who answers where.
+    /// Build the table from the station's services.
     ///
-    /// Two services claiming one station ID is a configuration error:
-    /// the station cannot know which the caller wanted.
+    /// It is a configuration error for two services to claim one station
+    /// ID, because the station cannot know which the caller wanted.
     pub fn from_config(config: &crate::config::Config) -> Result<Self, Error> {
         Self::with_ttylink(config, |_| ())
     }
@@ -156,8 +156,8 @@ impl<T: Clone> Destinations<T> {
         Ok(table)
     }
 
-    /// Enter a service at its addresses.  A NET/ROM alias reaches the
-    /// block's first AX.25 station ID.
+    /// Add a service at its addresses.  A NET/ROM alias reaches the first
+    /// AX.25 station ID in the block.
     fn add(
         &mut self,
         addresses: &[config::services::Address],
@@ -209,25 +209,24 @@ impl<T: Clone> Destinations<T> {
         Ok(())
     }
 
-    /// Whether this station answers at `id`, by a service's own
-    /// address or by the node's.
+    /// Whether this station answers at `id`, by a service's own address or
+    /// by the node's.
     ///
-    /// A call placed to one of these is a call to ourselves, and goes
-    /// to packetd's loopback rather than out over the air.
+    /// A call placed to one of these is a call to this station, and goes to
+    /// packetd's loopback instead of out over the air.
     pub fn answers_at(&self, id: &station::Id) -> bool {
         self.by_id.contains_key(id)
     }
 
     /// The service answering at `dialled`.
     ///
-    /// A service's own station ID is matched first, SSID and all.
-    /// Failing that, a caller who dialled a service's NET/ROM alias
-    /// reaches it too — an alias names the service whatever SSID is
-    /// attached.
+    /// A service's own station ID is matched first, including the SSID.
+    /// Failing that, a caller who dialed a service's NET/ROM alias reaches
+    /// it too, whatever SSID is attached to the alias.
     ///
-    /// The node answers for any station ID no service claimed, so a
-    /// caller always reaches something, and for every X.121 number
-    /// and HAM-64 address, since no service claims those.
+    /// The node answers for any station ID no service claimed, so a caller
+    /// always reaches something.  It also answers for every X.121 number
+    /// and HAM-64 address, because no service claims those.
     pub fn service_for(
         &self,
         dialled: &Address,
@@ -252,23 +251,23 @@ impl<T: Clone> Destinations<T> {
             .map_or(Service::Node, |a| a.service.clone())
     }
 
-    /// The NET/ROM aliases this station advertises: each with the
-    /// station ID it reaches and the quality to advertise it at.
+    /// The NET/ROM aliases this station advertises, each with the station
+    /// ID it reaches and the quality to advertise it at.
     ///
-    /// packetd broadcasts these; nothing else reads them.
+    /// These are for packetd to broadcast; nothing else reads them.
     pub fn advertised(
         &self,
     ) -> impl Iterator<Item = (&station::Id, &netrom::Alias, netrom::routing::Quality)> {
         self.advertised.iter().map(|a| (&a.reaching, &a.alias, a.quality))
     }
 
-    /// The station IDs a service claims.
+    /// The station IDs that services claim.
     ///
-    /// packetd is told to listen on each of them, since a caller
-    /// reaching one is a session this station runs.  The node's own
-    /// station ID is not among them: no service claims it, and
-    /// [`service_for`](Self::service_for) answers the node for
-    /// anything unclaimed.
+    /// packetd is told to listen on each of them, because a caller reaching
+    /// one is a session this station runs.  The node's own station ID is
+    /// not among them, since no service claims it, and
+    /// [`service_for`](Self::service_for) returns the node for anything
+    /// unclaimed.
     pub fn ids(&self) -> impl Iterator<Item = (&station::Id, &config::services::Ports)> {
         self.ports.iter()
     }
@@ -303,7 +302,7 @@ pub struct Info {
     pub service: Option<config::services::Name>,
 }
 
-/// What the router did with an arrival.
+/// What the router did with an incoming session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answered {
     Transfer,
@@ -312,16 +311,16 @@ pub enum Answered {
 
 /// Selects the service for an incoming session.
 ///
-/// The packetd calls [`route`](Router::route) when a new
-/// session is accepted, handing over the connected [`Circuit`].  The
-/// implementation decides which handler runs the session, spawns it,
-/// and owns the session for its lifetime.
+/// The packetd attachment calls [`route`](Router::route) when it accepts a
+/// new session, handing over the connected [`Circuit`].  The implementation
+/// decides which handler runs the session, spawns it, and owns the session
+/// for its lifetime.
 #[async_trait::async_trait]
 pub trait Router: Send + Sync + 'static {
     /// Route an incoming session to its service.
     ///
-    /// Awaited on packetd's task.  Implementations must not block;
-    /// spawn any long-running work as a separate task.
+    /// This is awaited on the attachment's task, so an implementation must
+    /// not block.  Spawn any long-running work as a separate task.
     async fn route(&self, info: Info, circuit: Circuit) -> Answered;
 }
 
@@ -364,8 +363,8 @@ mod tests {
         assert!(destinations.ids().any(|(c, _)| *c == id("N7LEM-5")));
     }
 
-    /// A station whose BBS, chat and one spawn service each answer
-    /// somewhere of their own.
+    /// A station whose BBS, chat and one spawn service each have an
+    /// address of their own.
     fn configured() -> crate::config::Config {
         let mut config = crate::config::Config::new(crate::config::StationConfig::new(id("N7LEM")));
         config.services = Some(ServicesConfig {

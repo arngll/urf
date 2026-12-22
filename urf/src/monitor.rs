@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! The monitor: what packetd observed, shown as text for the LISTEN
-//! command, the monitor page and the packet log.
+//! The monitor, which shows the frames packetd observed as text for the
+//! LISTEN command, the monitor page and the packet log.
 
 mod layer3;
 
@@ -117,8 +117,8 @@ pub const MONITOR_LOG_CAPACITY: usize = 200;
 /// Default capacity for the monitor broadcast channel.
 pub const MONITOR_BROADCAST_CAPACITY: usize = 256;
 
-/// The most recent decoded frames, for the monitor pages and
-/// commands: a ring of `capacity`.
+/// The most recent decoded frames, up to `capacity` of them, for the
+/// monitor pages and commands.
 #[derive(Clone)]
 pub struct MonitorLog {
     frames: std::sync::Arc<crate::sync::Mutex<std::collections::VecDeque<DecodedFrame>>>,
@@ -153,20 +153,20 @@ impl MonitorLog {
     }
 }
 
-/// Whether a subscriber goes on after a frame.
+/// Whether a subscriber continues after a frame.
 pub enum Flow {
     Continue,
     Stop,
 }
 
-/// What a subscriber does with each frame the monitor broadcasts.
+/// A subscriber that receives each event the monitor broadcasts.
 pub trait Sink: Send + 'static {
     fn take(&mut self, event: Event) -> impl Future<Output = Flow> + Send;
 }
 
-/// Run `sink` over the monitor broadcast until it stops, the channel
-/// closes, or `cancel` says so.  A lagging subscriber loses frames
-/// and is told so, once per lag.
+/// Run `sink` over the monitor broadcast until the sink stops, the channel
+/// closes, or `cancel` is canceled.  A subscriber that lags loses frames,
+/// and each lag is logged once.
 pub fn subscribe(
     monitor_tx: &tokio::sync::broadcast::Sender<Event>,
     name: &'static str,
@@ -195,8 +195,8 @@ pub fn subscribe(
     });
 }
 
-/// Spawn a monitor log subscriber task: every frame the monitor
-/// broadcasts, decoded into `log`.
+/// Spawn a monitor log subscriber task, which decodes every frame the
+/// monitor broadcasts into `log`.
 pub fn spawn_monitor_log(
     log: MonitorLog,
     monitor_tx: &tokio::sync::broadcast::Sender<Event>,

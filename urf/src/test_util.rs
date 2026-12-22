@@ -2,13 +2,12 @@
 
 //! Shared test utilities for the urf workspace.
 //!
-//! Provides common configuration builders and callsign helpers used
-//! across crate test suites.  This crate should only ever appear as a
-//! `[dev-dependencies]` entry.
+//! Provides common configuration builders and callsign helpers used across
+//! crate test suites.  A crate should enable it (feature `test-util`) only
+//! in its `[dev-dependencies]`.
 //!
-//! Each consuming crate builds on these foundations with its own thin
-//! wrappers for node creation (`Station::new`, test stores, etc.) that
-//! live in crate-local `#[cfg(test)]` modules.
+//! Each crate that uses these adds its own thin wrappers (node creation,
+//! test stores, etc.) in crate-local `#[cfg(test)]` modules.
 
 use crate::types::station;
 
@@ -38,10 +37,9 @@ pub fn seeded_identity(seed: u64) -> crate::identity::Local {
 
 /// Build a minimal [`crate::config::Config`] with in-memory SQLite databases.
 ///
-/// SQLite stores use `:memory:` for speed and to avoid stray WAL
-/// files.  `mail_data_dir` retains its default (`./mail`) but nothing
-/// writes there when mail is disabled (the default).  Tests that
-/// exercise mail file I/O should set `mail_data_dir` to a
+/// SQLite stores use `:memory:` for speed and to avoid stray WAL files.
+/// Mail is disabled by default.  Tests that exercise mail file I/O should
+/// set the mail `data_dir`, which defaults to `./mail`, to a
 /// `TempDir`-backed path.
 pub fn test_config() -> crate::config::Config {
     let mut sc = crate::config::Config::new(crate::config::StationConfig::new(test_call()));
@@ -122,8 +120,8 @@ impl crate::circuit::Reader for Scripted {
 pub type Script =
     tokio::sync::mpsc::Sender<Result<crate::types::circuit::Received, crate::circuit::Error>>;
 
-/// A packet that offers the engine's answers a test chooses: the
-/// ports it lists, the routes it knows, and where it puts a call.
+/// A stand-in for packetd whose answers a test chooses: the ports it
+/// lists, the routes it knows, and where it connects a call.
 #[derive(Default)]
 pub struct Double {
     pub ports: Vec<(u16, &'static str)>,
@@ -135,19 +133,20 @@ pub struct Double {
 }
 
 impl Double {
-    /// Three ports and nothing else.
+    /// A double with three ports and nothing else.
     pub fn offering() -> Self {
         Self { ports: vec![(1, "vhf0"), (2, "vhf1"), (3, "udp0")], ..Self::default() }
     }
 
-    /// Every call is answered by handing its far end to `calls`.
+    /// A double that answers every call by sending its far end to `calls`.
     pub fn answering(
         calls: tokio::sync::mpsc::Sender<(crate::transport::Endpoint, crate::circuit::Circuit)>,
     ) -> Self {
         Self { ports: vec![(1, "vhf0"), (7, "hf0")], answering: Some(calls), ..Self::default() }
     }
 
-    /// The route table given, on the offering's three ports.
+    /// A double with the given route table and the ports of
+    /// [`offering`](Self::offering).
     pub fn routing(tables: crate::types::netrom::routing::Tables) -> Self {
         Self { routes: Some(tables), ..Self::offering() }
     }

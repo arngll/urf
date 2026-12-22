@@ -2,19 +2,17 @@
 
 //! Telemetry initialization, shared by the stationd and ubbnode binaries.
 //!
-//! Sets up a `tracing` subscriber pipeline that replaces `env_logger`.
-//! A [`tracing_log::LogTracer`] bridges existing `log` macro call sites
-//! into the tracing ecosystem, so library crates need no migration.
+//! Sets up a `tracing` subscriber pipeline.  A [`tracing_log::LogTracer`]
+//! bridges `log` macro calls into it.
 //!
 //! Configuration is read from [`TelemetryConfig`] (parsed from the KDL
 //! config file).  Environment variables override config file values:
 //!
 //! - `OTEL_EXPORTER_OTLP_ENDPOINT` overrides [`TelemetryConfig::otlp_endpoint`]
 //! - `OTEL_SERVICE_NAME` overrides [`TelemetryConfig::service_name`]
-//! - `RUST_LOG` overrides [`TelemetryConfig::log_filter`] when it
-//!   parses; an invalid value is reported on stderr and skipped, and
-//!   an invalid `log_filter` falls back to `info` the same way —
-//!   never silently.
+//! - `RUST_LOG` overrides [`TelemetryConfig::log_filter`] when it parses.
+//!   An invalid value is reported on stderr and skipped, and an invalid
+//!   `log_filter` is reported and replaced by `info` in the same way.
 //!
 //! When an OTLP endpoint is configured (via config or env var), trace
 //! spans and log records are exported via OTLP/gRPC.  Otherwise only
@@ -33,10 +31,8 @@ use tracing_subscriber::layer::SubscriberExt as _;
 
 /// OpenTelemetry and logging configuration.
 ///
-/// Environment variables override config file values per the OTel specification:
-/// - `OTEL_EXPORTER_OTLP_ENDPOINT` overrides [`otlp_endpoint`](Self::otlp_endpoint)
-/// - `OTEL_SERVICE_NAME` overrides [`service_name`](Self::service_name)
-/// - `RUST_LOG` overrides [`log_filter`](Self::log_filter)
+/// Environment variables override config file values per the OTel
+/// specification; each field names its variable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TelemetryConfig {
     /// OTLP exporter endpoint (e.g. `"http://localhost:4317"`).
@@ -96,9 +92,9 @@ pub enum TelemetryError {
     Log(#[from] std::io::Error),
 }
 
-/// Choose the tracing filter directives: `RUST_LOG` wins when it
-/// parses, then the config file's `log_filter`, then `info`.  Invalid
-/// sources produce a warning instead of being silently skipped.
+/// Choose the tracing filter directives: `RUST_LOG` if it parses, then the
+/// config file's `log_filter`, then `info`.  An invalid source produces a
+/// warning.
 fn choose_filter(rust_log: Option<&str>, config_filter: &str) -> (String, Vec<String>) {
     let mut warnings = Vec::new();
     if let Some(env) = rust_log {
@@ -118,11 +114,8 @@ fn choose_filter(rust_log: Option<&str>, config_filter: &str) -> (String, Vec<St
 
 /// Initialize the telemetry pipeline.
 ///
-/// Reads settings from `config`, with environment variable overrides:
-/// - `RUST_LOG` overrides `config.log_filter` (when it parses; an
-///   invalid value is reported on stderr and skipped)
-/// - `OTEL_EXPORTER_OTLP_ENDPOINT` overrides `config.otlp_endpoint`
-/// - `OTEL_SERVICE_NAME` overrides `config.service_name`
+/// Reads settings from `config`, with the environment variable overrides
+/// that the module documentation lists.
 pub fn init(binary: &str, config: &TelemetryConfig) -> Result<TelemetryGuard, TelemetryError> {
     init_writing(
         binary,
@@ -205,10 +198,10 @@ fn init_writing(
             &logger_provider,
         );
 
-        // Not `try_init`: the log bridge is installed above, by hand,
-        // and with tracing-subscriber's `tracing-log` feature unified in
-        // from elsewhere in the workspace, `try_init` would install
-        // another and fail.
+        // `try_init` would fail here.  The log bridge is already installed
+        // above, and tracing-subscriber's `tracing-log` feature, enabled
+        // from elsewhere in the workspace, makes `try_init` install
+        // another.
         tracing::subscriber::set_global_default(
             tracing_subscriber::registry()
                 .with(filter)

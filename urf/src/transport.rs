@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: ISC
 
-//! Control-plane seam to packetd.
+//! The interface between the station and packetd for placing calls.
 //!
 //! Design: [extraction](/docs/stationd/design/extraction.md)
 //!
-//! The session server never touches a frame.  Everything below the
-//! session layer — AX.25 links, NET/ROM circuits, digipeating,
-//! timers — lives in packetd on the far side of
-//! this seam.  Per-connection byte
-//! flow uses [`crate::circuit::Circuit`].
+//! The station does not handle frames.  Everything below the session layer
+//! (AX.25 links, NET/ROM circuits, digipeating, timers) is in packetd, on
+//! the far side of this interface.  The bytes of each connection flow
+//! through [`crate::circuit::Circuit`].
 
 use std::collections::BTreeMap;
 
@@ -16,19 +15,18 @@ use crate::types::{port, rose, station};
 
 /// An outbound call: where it goes, and over which protocol.
 ///
-/// Each protocol needs different things and names the caller
-/// differently, so each says so itself rather than sharing one
-/// argument list where a `None` means "some other protocol".
+/// Each protocol needs different things and names the caller differently,
+/// so each has its own variant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Endpoint {
-    /// A connected-mode AX.25 link on one port, optionally
-    /// digipeated.  `src` is the address the frames name as their
-    /// source — the node's callsign, or a service's own.
+    /// A connected-mode AX.25 link on one port, optionally digipeated.
+    /// `src` is the source address in the frames: the node's callsign, or a
+    /// service's own.
     Ax25 {
-        /// packetd channel to transmit on, by name; `None` leaves
-        /// the choice to packetd, which is what a call to an
-        /// address this station answers at needs: it is served over
-        /// the loopback and no port transmits it.
+        /// The packetd port to transmit on, by name.  `None` leaves the
+        /// choice to packetd.  A call to an address this station answers at
+        /// needs that, because it is served over the loopback and no port
+        /// transmits it.
         port: Option<port::Name>,
         /// The station being called.
         dst: station::Id,
@@ -37,10 +35,10 @@ pub enum Endpoint {
         /// The address the call is placed from.
         src: station::Id,
     },
-    /// A NET/ROM circuit.  packetd routes it, by NET/ROM or
-    /// INP3, so no port is named.  `user` is the operator the
-    /// circuit is opened for, which NET/ROM delivers to the far end
-    /// so the answering node knows who is calling.
+    /// A NET/ROM circuit.  packetd routes it, by NET/ROM or INP3, so no
+    /// port is named.  `user` is the operator the circuit is opened for.
+    /// NET/ROM delivers it to the far end, so the answering node knows who
+    /// is calling.
     Netrom {
         /// The node being called.
         dst: station::Id,
@@ -191,8 +189,8 @@ impl Endpoint {
 impl std::fmt::Display for Endpoint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            // A call to an address this station answers at names no
-            // port: packetd serves it here.
+            // A call to an address this station answers at names no port,
+            // because packetd serves it here.
             Self::Ax25 { port: None, dst, .. } => write!(f, "{dst}"),
             Self::Ax25 { port: Some(port), dst, via, .. } if via.is_empty() => {
                 write!(f, "{dst} on port {port}")
@@ -208,8 +206,8 @@ impl std::fmt::Display for Endpoint {
     }
 }
 
-/// A port packetd offers: the operator's name for it and the
-/// number urf gave it.
+/// A port packetd offers, with the operator's name for it and the number
+/// urf gave it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Port {
     pub name: port::Name,
@@ -235,14 +233,13 @@ pub fn named(ports: &BTreeMap<port::Num, Port>, num: port::Num) -> Option<&port:
     ports.get(&num).map(|port| &port.name)
 }
 
-/// packetd offers no port by the number a caller named.
+/// packetd offers no port with the number a caller named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("no port {0}")]
 pub struct NoSuchPort(pub port::Num);
 
-/// Where a call placed by port number goes: over NET/ROM when the
-/// caller named no port, over AX.25 on packetd port of that number
-/// otherwise.
+/// Where a call placed by port number goes: over NET/ROM if the caller
+/// named no port, or over AX.25 on the packetd port with that number.
 pub fn endpoint_for(
     ports: &BTreeMap<port::Num, Port>,
     port: Option<port::Num>,
