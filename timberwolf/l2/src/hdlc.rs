@@ -7,9 +7,25 @@ use std::num::NonZeroU32;
 
 use bytes::Bytes;
 
+use crate::chase::chase_correct;
+use crate::fcs::check_hdlc_fcs;
+
 /// The fewest assembled bytes, including the FCS, that are checked as a
 /// frame. Anything shorter is discarded.
 const MIN_FRAME_LEN: usize = 15;
+
+pub(crate) const FLAG: u8 = 0b0111_1110;
+
+const LAST_SIX_BITS: u8 = 0b0011_1111;
+const SIX_ONES: u8 = 0b0011_1111;
+const FIVE_ONES_AND_A_ZERO: u8 = 0b0011_1110;
+
+const LAST_SEVEN_BITS: u8 = 0b0111_1111;
+const SEVEN_ONES: u8 = 0b0111_1111;
+
+const IDLE_LINE: u8 = 0b1111_1111;
+
+const FLAG_BITS_TAKEN_AS_DATA: usize = 6;
 
 /// Errors produced by the HDLC decoder and encoder.
 #[derive(Debug, Clone, thiserror::Error)]
@@ -56,21 +72,63 @@ pub struct Opening {
     pub age: u32,
 }
 
+struct Frame {
+    opening: Opening,
+    data_bits: usize,
+    octet: u8,
+}
+
+impl Frame {
+    fn opened_by(flags: NonZeroU32) -> Self {
+        Self { opening: Opening { flags, age: 0 }, data_bits: 0, octet: 0 }
+    }
+
+    fn push_data(&mut self, bit: bool, buf: &mut [u8]) -> Result<(), HdlcError> {
+        self.octet = self.octet >> 1 | u8::from(bit) << 7;
+        self.data_bits += 1;
+        if self.data_bits.is_multiple_of(8) {
+            let capacity = buf.len();
+            let next =
+                buf.get_mut(self.data_bits / 8 - 1).ok_or(HdlcError::Overflow { capacity })?;
+            *next = self.octet;
+        }
+        Ok(())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.data_bits == FLAG_BITS_TAKEN_AS_DATA
+    }
+
+    fn checkable_len(&self) -> Option<usize> {
+        let len = self.data_bits / 8;
+        if len >= MIN_FRAME_LEN { Some(len) } else { None }
+    }
+}
+
+enum Received {
+    Flag { frame_len: Option<usize> },
+    Data,
+    NotData,
+}
+
 /// Bit-level HDLC decoder.
 ///
 /// Feed bits one at a time via [`push_bit`](HdlcDecoder::push_bit), in the
 /// order in which they were transmitted. It returns `Ok(Some(bytes))` when
 /// a complete frame with a valid FCS has been assembled.
-pub struct HdlcDecoder {}
+pub struct HdlcDecoder {
+    last_bits: u8,
+    frame: Option<Frame>,
+}
 
 impl HdlcDecoder {
     /// Create a new decoder in the idle state.
     pub fn new() -> Self {
-        todo!()
+        Self { last_bits: IDLE_LINE, frame: None }
     }
 
     pub fn opening(&self) -> Option<Opening> {
-        todo!()
+        self.frame.as_ref().map(|frame| frame.opening)
     }
 
     /// Feed one bit into the decoder.
@@ -85,7 +143,10 @@ impl HdlcDecoder {
     /// * `Ok(None)` — no complete frame yet; keep feeding bits.
     /// * `Err(HdlcError)` — abort detected or buffer overflow.
     pub fn push_bit(&mut self, bit: bool, buf: &mut [u8]) -> Result<Option<Bytes>, HdlcError> {
-        todo!()
+        let Received::Flag { frame_len: Some(len) } = self.receive(bit, buf)? else {
+            return Ok(None);
+        };
+        Ok(checked(&buf[..len]))
     }
 
     /// Feed one soft bit.
@@ -101,8 +162,66 @@ impl HdlcDecoder {
         buf: &mut [u8],
         soft_buf: &mut Vec<f32>,
     ) -> Result<Option<Bytes>, HdlcError> {
-        todo!()
+        match self.receive(bit, buf)? {
+            Received::Flag { frame_len } => {
+                let decoded =
+                    frame_len.and_then(|len| checked_or_corrected(&mut buf[..len], soft_buf));
+                soft_buf.clear();
+                Ok(decoded)
+            }
+            Received::Data => {
+                soft_buf.push(confidence);
+                Ok(None)
+            }
+            Received::NotData => Ok(None),
+        }
     }
+
+    fn receive(&mut self, bit: bool, buf: &mut [u8]) -> Result<Received, HdlcError> {
+        self.last_bits = self.last_bits << 1 | u8::from(bit);
+        if self.last_bits == FLAG {
+            let ended = self.open_frame();
+            return Ok(Received::Flag { frame_len: ended.and_then(|frame| frame.checkable_len()) });
+        }
+        let Some(frame) = &mut self.frame else {
+            return Ok(Received::NotData);
+        };
+        frame.opening.age = frame.opening.age.saturating_add(1);
+        if self.last_bits & LAST_SEVEN_BITS == SEVEN_ONES {
+            self.frame = None;
+            return Err(HdlcError::Abort);
+        }
+        if matches!(self.last_bits & LAST_SIX_BITS, SIX_ONES | FIVE_ONES_AND_A_ZERO) {
+            return Ok(Received::NotData);
+        }
+        if let Err(overflow) = frame.push_data(bit, buf) {
+            self.frame = None;
+            return Err(overflow);
+        }
+        Ok(Received::Data)
+    }
+
+    fn open_frame(&mut self) -> Option<Frame> {
+        let flags = match &self.frame {
+            Some(frame) if frame.is_empty() => frame.opening.flags.saturating_add(1),
+            _ => NonZeroU32::MIN,
+        };
+        self.frame.replace(Frame::opened_by(flags))
+    }
+}
+
+fn checked(frame_with_fcs: &[u8]) -> Option<Bytes> {
+    let (frame, _fcs) = frame_with_fcs.split_last_chunk::<2>()?;
+    if check_hdlc_fcs(frame_with_fcs) { Some(Bytes::copy_from_slice(frame)) } else { None }
+}
+
+fn checked_or_corrected(frame_with_fcs: &mut [u8], confidences: &mut [f32]) -> Option<Bytes> {
+    checked(frame_with_fcs).or_else(|| {
+        for octet in confidences.as_chunks_mut::<8>().0 {
+            octet.reverse();
+        }
+        chase_correct(frame_with_fcs, confidences)
+    })
 }
 
 impl Default for HdlcDecoder {
