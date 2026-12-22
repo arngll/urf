@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlValue};
@@ -11,6 +12,7 @@ use crate::config::{
 };
 use crate::packet::identity;
 use crate::types::ha;
+use crate::types::rose::Prefix;
 use crate::wire::rose;
 
 pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
@@ -59,11 +61,12 @@ fn rose(rose: &identity::Rose) -> KdlNode {
     let addresses = std::iter::once(&rose.node.address).chain(&rose.node.coverage);
     c.extend(addresses.map(|a| value("address", a.digits())));
     c.extend(rose.routes.iter().map(rose_route));
+    c.extend(rose.node.far_ends.iter().map(far_end));
     block("rose", c)
 }
 
-fn rose_route(rose::RouteEntry { route, options }: &rose::RouteEntry) -> KdlNode {
-    let line = node(
+fn rose_route(rose::RouteEntry { route, .. }: &rose::RouteEntry) -> KdlNode {
+    node(
         "route",
         [
             entry(rose_prefix(&route.prefix)),
@@ -71,7 +74,15 @@ fn rose_route(rose::RouteEntry { route, options }: &rose::RouteEntry) -> KdlNode
             prop("port", route.port.as_str()),
             prop("mask", KdlValue::Integer(i128::from(route.digits.get()))),
         ],
-    );
+    )
+}
+
+fn far_end((prefix, options): (&Prefix, &BTreeSet<rose::Workaround>)) -> KdlNode {
+    let line = if prefix.digits() == 0 {
+        node("far-end", [entry("0"), prop("mask", KdlValue::Integer(0))])
+    } else {
+        node("far-end", [entry(prefix.to_string())])
+    };
     with_options(line, options.iter().map(ToString::to_string).collect())
 }
 

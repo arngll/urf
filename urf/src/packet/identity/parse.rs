@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use super::{File, FileError, Identity, Netrom, NetromRoute, Port, PortNeighbor, Refused, Rose};
@@ -31,10 +33,17 @@ pub(crate) static ROSE: Section = Section {
             Type::Entries(&ROSE_ROUTE),
             Args { positional: Positional::Exactly(1), properties: &["via", "port", "mask"] },
         ),
+        with(
+            "far-end",
+            Type::Entries(&FAR_END),
+            Args { positional: Positional::Exactly(1), properties: &["mask"] },
+        ),
     ],
 };
 
 static ROSE_ROUTE: Section = Section { keys: &[key("options", Type::Table(values(0)))] };
+
+static FAR_END: Section = Section { keys: &[key("options", Type::Table(values(0)))] };
 
 pub(crate) static PORT: Section = Section {
     keys: &[
@@ -150,26 +159,42 @@ fn netrom_route(node: &KdlNode) -> Result<NetromRoute, Refused> {
 }
 
 pub(crate) fn rose(doc: &KdlDocument) -> Result<Rose, Refused> {
+    let node = rose_node(doc)?;
+    let routes = nodes_named(doc, "route").map(rose_route).collect::<Result<Vec<_>, _>>()?;
+    Ok(Rose { node, routes })
+}
+
+fn rose_node(doc: &KdlDocument) -> Result<rose::Node, Refused> {
     let ax25 = kdl_station_id(doc, "ax25")?.ok_or_else(|| Refused::Missing("rose ax25".into()))?;
     let mut addresses = nodes_named(doc, "address")
         .map(|node| x121("rose address", positional(node, "rose address")?));
     let address = addresses.next().ok_or_else(|| Refused::Missing("rose address".into()))??;
     let coverage = addresses.collect::<Result<Vec<_>, _>>()?;
-    let routes = nodes_named(doc, "route").map(rose_route_entry).collect::<Result<Vec<_>, _>>()?;
-    Ok(Rose {
-        node: rose::Node { ax25, address, coverage, far_ends: rose::FarEnds::new() },
-        routes,
-    })
+    Ok(rose::Node { ax25, address, coverage, far_ends: far_ends(doc)? })
 }
 
-fn rose_route_entry(node: &KdlNode) -> Result<rose::RouteEntry, Refused> {
-    const KEY: &str = "rose route options";
+fn far_ends(doc: &KdlDocument) -> Result<rose::FarEnds, Refused> {
+    const KEY: &str = "rose far-end";
+    let mut far_ends = rose::FarEnds::new();
+    for node in nodes_named(doc, "far-end") {
+        let (address, digits) = rose_prefix(KEY, node)?;
+        let options = far_end_options(KEY, node)?;
+        if far_ends.insert(address.prefix(digits.get()), options).is_some() {
+            return Err(invalid(KEY, positional(node, KEY)?, "a prefix is given once"));
+        }
+    }
+    Ok(far_ends)
+}
+
+fn far_end_options(key: &str, node: &KdlNode) -> Result<BTreeSet<rose::Workaround>, Refused> {
+    let key = format!("{key} {} options", positional(node, key)?);
     let options = named_options(node)
         .map(|name| {
-            rose::Workaround::for_a_route(name).map_err(|why| invalid(KEY, name, why.to_string()))
+            rose::Workaround::for_a_far_end(name)
+                .map_err(|why| invalid(&key, name, why.to_string()))
         })
-        .collect::<Result<_, _>>()?;
-    Ok(rose::RouteEntry { route: rose_route(node)?, options })
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    if options.is_empty() { Err(Refused::Missing(key)) } else { Ok(options) }
 }
 
 fn named_options(node: &KdlNode) -> impl Iterator<Item = &str> {
@@ -177,28 +202,37 @@ fn named_options(node: &KdlNode) -> impl Iterator<Item = &str> {
     options.map_or(&[][..], KdlDocument::nodes).iter().map(|option| option.name().value())
 }
 
-fn rose_route(node: &KdlNode) -> Result<rose::Route, Refused> {
+fn rose_route(node: &KdlNode) -> Result<rose::RouteEntry, Refused> {
     const KEY: &str = "rose route";
-    let digits = positional(node, KEY)?;
+    if node.children().is_some_and(|doc| doc.get("options").is_some()) {
+        let reason = "a call's options are set by address, in a far-end block";
+        return Err(invalid(KEY, "options", reason));
+    }
+    let (prefix, digits) = rose_prefix(KEY, node)?;
+    let neighbor = station_id_of(KEY, named_string(node, KEY, "via")?)?;
+    let port = port_named(KEY, named_string(node, KEY, "port")?)?;
+    Ok(rose::Route { prefix, digits, neighbor, port }.into())
+}
+
+fn rose_prefix(key: &str, node: &KdlNode) -> Result<(Address, Bounded<0, 10>), Refused> {
+    let digits = positional(node, key)?;
     let length = u8::try_from(digits.len())
         .ok()
         .filter(|n| (1..=10).contains(n) && digits.bytes().all(|b| b.is_ascii_digit()))
-        .ok_or_else(|| invalid(KEY, digits, "a prefix is 1 to 10 digits"))?;
-    let prefix = x121(KEY, &format!("{digits:0<10}"))?;
+        .ok_or_else(|| invalid(key, digits, "a prefix is 1 to 10 digits"))?;
+    let prefix = x121(key, &format!("{digits:0<10}"))?;
     let digits = match node.get("mask") {
         None => Bounded::new(u32::from(length)),
         Some(mask) => mask.as_integer().and_then(|m| u32::try_from(m).ok()).and_then(Bounded::new),
     }
     .ok_or_else(|| {
         invalid(
-            KEY,
+            key,
             node.get("mask").map_or(String::new(), ToString::to_string),
             "a mask is 0 to 10 digits",
         )
     })?;
-    let neighbor = station_id_of(KEY, named_string(node, KEY, "via")?)?;
-    let port = port_named(KEY, named_string(node, KEY, "port")?)?;
-    Ok(rose::Route { prefix, digits, neighbor, port })
+    Ok((prefix, digits))
 }
 
 fn port_neighbor(key: &str, node: &KdlNode) -> Result<PortNeighbor, Refused> {

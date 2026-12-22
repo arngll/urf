@@ -63,6 +63,12 @@ rose {
     ax25 "KZ2X"
     address "2403110100"
     route "2403110" via="KA5D-7" port="udp0"
+    far-end "2080" {
+        options {
+            message-per-packet
+            long-data-packets
+        }
+    }
 }
 
 arngll {
@@ -82,7 +88,7 @@ port "vhf1" {
 | `netrom { route NEIGHBOR port= quality= inp3= }` | A static NET/ROM route: the neighbor locked on the port at the quality, 1 to 255, and placed and measured by INP3 with `inp3=#true`. |
 | `rose { ax25; address ... }` | The ROSE node: the AX.25 address of its links and every X.121 address it answers for, one `address` each.  Without this block packetd runs no ROSE. |
 | `rose { route PREFIX via= port= mask= }` | A static ROSE route: calls for addresses beginning with the prefix, 1 to 10 digits, go to the neighbor on the port.  `mask` counts the digits that match, the prefix's length unless given.  Routes for one prefix are tried in the order the file gives them. |
-| `rose { route PREFIX { options { NAME ... } } }` | The options of calls whose far end the route's prefix matches, one name to a line, each a workaround for an erratum of the ROSE implementation there: `long-data-packets`, `message-per-packet`, `nointerrupts` or `resend-after-reset` (linux-ax25-errata.md, "Options").  An option that only a neighbor can have is refused, as is a name packetd does not know. |
+| `rose { far-end PREFIX mask= { options { NAME ... } } }` | The options of calls whose far end's address begins with the prefix, one name to a line, each a workaround for an erratum of the ROSE implementation there: `long-data-packets`, `message-per-packet`, `nointerrupts` or `resend-after-reset` (linux-ax25-errata.md, "Options").  The prefix and `mask` are written as a route's are, and a prefix is given once.  An option that only a neighbor can have is refused, as are a name packetd does not know, a stanza without options, and an `options` block under a `route`. |
 | `arngll { address }` | The station's ARNGLL address. |
 | `port NAME { address; digipeat ... }` | The port's address, the NET/ROM node's or else the ROSE node's when unset, and the aliases it repeats for. |
 | `port NAME { neighbor ADDRESS via= mode= }` | How a neighbor on the port is reached: the digipeaters on the way, `via="RELAY,W1XX"`, and the modulation and framing of its links, `mode="G3RUH9600 IL2PC"`.  A neighbor a route names without such a line is reached directly, in the port's default mode. |

@@ -329,18 +329,18 @@ impl From<Workaround> for i32 {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum NotForARoute {
+pub enum NotForAFarEnd {
     #[error("no such option")]
     Unknown,
-    #[error("a neighbor's option, not a route's")]
+    #[error("a neighbor's option, not a far end's")]
     Neighbors,
 }
 
 impl Workaround {
-    pub fn for_a_route(name: &str) -> Result<Self, NotForARoute> {
+    pub fn for_a_far_end(name: &str) -> Result<Self, NotForAFarEnd> {
         name.parse().map_err(|_| match name.parse::<super::ax25::Workaround>() {
-            Ok(_) => NotForARoute::Neighbors,
-            Err(_) => NotForARoute::Unknown,
+            Ok(_) => NotForAFarEnd::Neighbors,
+            Err(_) => NotForAFarEnd::Unknown,
         })
     }
 }

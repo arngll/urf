@@ -201,7 +201,9 @@ The ROSE node, in the grammar `packetctl.kdl` shares.
 | `rose.ax25` | station ID | required in the block | The AX.25 address of the node's links. |
 | `rose.address` | X.121 address, repeats | required in the block | The node's ten-digit addresses: `address "3100555123"`. |
 | `rose.route` | prefix, `via=`, `port=`, `mask=`, repeats | none | A static ROSE route: `route "3100" via="VK2DOT" port="vhf" mask=4`, the prefix 1 to 10 digits, the mask 0 to 10 significant digits and by default the prefix's length. |
-| `rose.route.options` | option names, one to a line | none | The options of calls whose far end the route's prefix matches, each a workaround for an erratum of the ROSE implementation there: `route "2080" via="KZ2Y-8" port="vhf" { options { message-per-packet } }`.  The names are `long-data-packets`, `message-per-packet`, `nointerrupts` and `resend-after-reset`, which a neighbor may also have; a neighbor's other options are refused here (linux-ax25-errata.md, "Options"; packet-api.md, "Routes"). |
+| `rose.route.options` | refused | none | A route has no options.  The options of a call are set by the far end's address, in `rose.far-end`. |
+| `rose.far-end` | prefix, `mask=`, `options`, repeats | none | A range of X.121 addresses whose ROSE implementation needs workarounds: `far-end "2080" { options { message-per-packet } }`.  The prefix is 1 to 10 digits and the mask, 0 to 10, counts the digits that match, by default all that are written.  A prefix is given once.  A call has the options of the longest prefix that matches its far end's address, whatever the routes, together with its neighbor's (packet-api.md, "Identity"). |
+| `rose.far-end.options` | option names, one to a line | required in the block | The options of calls with that far end, each a workaround for an erratum of the ROSE implementation there.  The names are `long-data-packets`, `message-per-packet`, `nointerrupts` and `resend-after-reset`, which a neighbor may also have; a neighbor's other options are refused here (linux-ax25-errata.md, "Options"). |
 
 ## `arngll` (stationd)
 
