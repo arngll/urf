@@ -290,8 +290,8 @@ impl Service {
         let (thread, node) = self.rose_at(local.address)?;
         let ax25 = dial.called.unwrap_or(local.ax25);
         let caller = rose::Caller {
-            remote: rose::Station { address: dial.destination, ax25 },
-            local,
+            remote: rose::Party { address: dial.destination, ax25: Some(ax25) },
+            local: local.into(),
             via: dial.via.clone(),
             user_data: dial.user_data.clone(),
             through: through_loopback(node.ax25),

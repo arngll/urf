@@ -9,7 +9,7 @@ use rustix::io::Errno;
 use urf::packet;
 use urf::types::station;
 use urf::wire::calls::{self, Bind, CircuitStatus, Never, Rose};
-use urf::wire::rose::{self as wire, Caller, Cause, Dial, Setting, Station, UserData};
+use urf::wire::rose::{self as wire, Caller, Cause, Dial, Party, Setting, Station, UserData};
 use urf::wire::station::Identity;
 use urf::wire::{Conflict, Settings};
 
@@ -718,7 +718,7 @@ fn bind_first_interface(
     });
     let address = address.ok_or(Errno::NETUNREACH)?;
     let ax25 = association.ok_or(Errno::INVAL)?;
-    Ok(Sockaddr::name(Station { address, ax25 }))
+    Ok(Sockaddr::name(Party { address, ax25: Some(ax25) }))
 }
 
 fn administered(

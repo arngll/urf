@@ -1372,7 +1372,13 @@ the circuit.  The transport timeout and the wait after a choke are
 from one second to one hour, and the idle timeout at most a day.
 
 **ROSE.**  A ROSE station is an X.121 address together with an AX.25
-address, as a CALL REQUEST's facilities carry them.  A clear reports its
+address, as a CALL REQUEST's facilities carry them.  A CALL REQUEST may
+give an X.121 address and say that there is no callsign with it, for the
+station calling, the station called or both.  The AX.25 address of that
+station is then unset in the `Ring` and in what the circuit was
+established with.  A call that names no callsign to call rings only an
+endpoint bound to the X.121 address alone, and is refused where there is
+none.  A clear reports its
 cause and diagnostic, whether the provider cleared the call itself, and,
 when the clear names them, the AX.25 and X.121 addresses of the node
 where the call failed.  Causes and diagnostics are numbers from ISO 8208,

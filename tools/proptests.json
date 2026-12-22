@@ -1077,6 +1077,10 @@
     "round_trip": "urf wire::tests::properties::configure_request::comes_back",
     "never_panics": "urf wire::tests::properties::configure_request::altered_parses_or_is_refused"
   },
+  "urf/src/wire/rose.rs::Party": {
+    "round_trip": "urf wire::tests::properties::rose_listen_event::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_listen_event::altered_parses_or_is_refused"
+  },
   "urf/src/wire/rose.rs::Progress": {
     "round_trip": "urf wire::tests::properties::rose_connect_event::comes_back",
     "never_panics": "urf wire::tests::properties::rose_connect_event::altered_parses_or_is_refused"

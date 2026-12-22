@@ -68,6 +68,35 @@ impl From<Station> for v1::rose::Station {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Party {
+    pub address: Address,
+    pub ax25: Option<station::Id>,
+}
+
+impl From<Station> for Party {
+    fn from(station: Station) -> Self {
+        Self { address: station.address, ax25: Some(station.ax25) }
+    }
+}
+
+impl TryFrom<v1::rose::Station> for Party {
+    type Error = Malformed;
+
+    fn try_from(party: v1::rose::Station) -> Result<Self, Malformed> {
+        Ok(Self {
+            address: required(party.address, "address")?,
+            ax25: optional(party.ax25, "ax25")?,
+        })
+    }
+}
+
+impl From<Party> for v1::rose::Station {
+    fn from(party: Party) -> Self {
+        Self { address: Some(party.address.into()), ax25: party.ax25.map(Into::into) }
+    }
+}
+
 pub const USER_DATA_MOST: usize = 16;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -458,8 +487,8 @@ impl From<Progress> for v1::rose::Progress {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
-    pub remote: Station,
-    pub local: Station,
+    pub remote: Party,
+    pub local: Party,
     pub via: Path,
     pub through: NeighborLinked,
     pub user_data: UserData,
@@ -494,8 +523,8 @@ impl From<Caller> for v1::rose::Caller {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Established {
-    pub remote: Station,
-    pub local: Station,
+    pub remote: Party,
+    pub local: Party,
     pub lci: u32,
     pub largest_packet: u32,
     pub through: NeighborLinked,

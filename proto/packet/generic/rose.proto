@@ -45,7 +45,7 @@ enum Workaround {
 // as a ROSE CALL REQUEST's facilities carry them.
 message Station {
   Address address = 1;
-  packet.v1.ax25.Address ax25 = 2;
+  optional packet.v1.ax25.Address ax25 = 2;
 }
 
 message Option {

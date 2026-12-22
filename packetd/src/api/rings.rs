@@ -524,8 +524,8 @@ impl Rings for Rose {
             return None;
         };
         let caller = rose::Caller {
-            remote: rose::Station { address: calling, ax25: user },
-            local: rose::Station { address: called, ax25 },
+            remote: rose::Party { address: calling, ax25: Some(user) },
+            local: rose::Party { address: called, ax25: Some(ax25) },
             via: path(via),
             user_data,
             through: ax25::NeighborLinked {
