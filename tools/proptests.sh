@@ -1,21 +1,20 @@
 #!/bin/sh
-# proptests.sh — the codec property gate.  Every type
-# tools/proptests-codecs.yml finds reading or writing bytes must be in
-# tools/proptests.json with a round-trip property and a never-panic
+# proptests.sh — the check on the codecs' property tests.  Every type
+# that tools/proptests-codecs.yml finds reading or writing bytes must be
+# in tools/proptests.json with a round-trip property and a never-panic
 # property that nextest lists, or be marked covered by another codec,
-# decode-only or not a codec, with the reason; and every proptest
-# configuration runs at least 1024 cases.  The comparison is
+# decode-only or not a codec, with the reason.  Every proptest
+# configuration must run at least 1024 cases.  The comparison is
 # tools/proptests.jq; tools/proptests-test.sh specifies it.
 #
 # The registry is keyed by workspace-relative path, "FILE::TYPE" for a
 # method and "FILE::FUNCTION" for a free function, and names tests as
-# nextest does, "BINARY TEST".  It scans the src/ of every crate the
-# registry names a file in (packetd, its protocol crate and timberwolf's
-# crates), or of the crates `-p CRATE` (repeatable) names, less test
-# files, Kani's proofs.rs and loom's loom_models.rs; a crate added with
-# -p must have its codecs registered.  A configuration of
-# `strategy::CASES` cases counts the CASES its crate's
-# src/tests/strategy.rs sets.
+# nextest does, "BINARY TEST".  The script scans the src/ of every crate
+# with a file in the registry, or of the crates given with `-p CRATE`
+# (repeatable), except test files, Kani's proofs.rs and loom's
+# loom_models.rs.  A crate added with -p must have its codecs registered.
+# For a configuration of `strategy::CASES` cases, the count is the CASES
+# set in its crate's src/tests/strategy.rs.
 # Emits JSON; exit 0 = clean, exit 2 = blocked, exit 1 = the tool failed.
 cd "$(dirname "$0")/.." || exit 1
 

@@ -1,14 +1,16 @@
 #!/bin/sh
-# gpu-test.sh — specification for tools/gpu.sh: with no adapter, or a
-# CPU rasterizer, every shader's test is skipped, not passed, and the
-# gate is clean; on a GPU a clean run passes and a failing test blocks,
-# named under its shader, as does a tools/test.sh that makes no report;
-# a shader without a registered test, or a registered test nextest does
-# not list, blocks whether the tests run or not.  It runs this repo's
-# gpu.sh and gpu.jq on a fixture: two shaders under timberwolf/gpu/src,
-# a tools/gpu.json naming a test for each, a tools/test.sh that prints
-# $REPORT and exits $STATUS, and a cargo on PATH whose `run` (the
-# probe) prints $ADAPTER and whose `nextest list` prints $LISTING.
+# gpu-test.sh — specification for tools/gpu.sh.  With no adapter, or a
+# CPU rasterizer, every shader's test is reported as skipped, not as
+# passed, and the check is clean.  On a GPU a clean run passes; a failing
+# test, which is named under its shader, blocks, and so does a
+# tools/test.sh that prints no report.  A shader without a registered
+# test, or a registered test that nextest does not list, blocks whether
+# the tests run or not.
+# The test runs this repo's gpu.sh and gpu.jq on a fixture: two shaders
+# under timberwolf/gpu/src, a tools/gpu.json naming a test for each, a
+# tools/test.sh that prints $REPORT and exits $STATUS, and a cargo on
+# PATH whose `run` (the adapter probe) prints $ADAPTER and whose
+# `nextest list` prints $LISTING.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 

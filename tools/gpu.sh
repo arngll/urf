@@ -1,14 +1,14 @@
 #!/bin/sh
-# gpu.sh — the GPU gate: every compute shader in timberwolf/gpu agrees
+# gpu.sh — the GPU check: every compute shader in timberwolf/gpu agrees
 # with its CPU implementation.  tools/gpu.json names, for every .wgsl
-# file there, the test that shows it; those tests need a GPU, so they
-# are #[ignore]d, and this runs them (tools/test.sh -p twgpu
-# --run-ignored only) when twgpu's probe, its gpu-adapter binary,
-# finds a GPU.  With no adapter, or only a CPU rasterizer (llvmpipe,
-# lavapipe), each test is reported skipped, not passed, and the gate
-# does not block on them.  A shader without a test, a test nextest
-# does not list, or a failing test blocks.  The comparison is
-# tools/gpu.jq; tools/gpu-test.sh specifies it.
+# file there, the test that shows it.  Those tests need a GPU, so they
+# are #[ignore]d, and this script runs them (tools/test.sh -p twgpu
+# --run-ignored only) when twgpu's gpu-adapter binary finds a GPU.  With
+# no adapter, or only a CPU rasterizer (llvmpipe, lavapipe), each test is
+# reported as skipped, not as passed, and the check does not block on
+# them.  A shader without a test, a test that nextest does not list, or a
+# failing test blocks.  The comparison is tools/gpu.jq;
+# tools/gpu-test.sh specifies it.
 #
 # The report: {adapter, result: "passed" | "failed" | "skipped",
 # shaders: {SHADER: {test, result}}, tests: {TEST: result}, problems,

@@ -1,10 +1,11 @@
 #!/bin/sh
 # bench-test.sh — specification for tools/bench.jq: the real-time
 # margin it reads from criterion's files, and when a margin blocks.
-# Each case states the exact outcome, from the criterion files in
-# tools/testdata/bench/realtime: afsk1200 takes two seconds of signal
-# in 19 to 21 ms (a margin of 100, from 95.24 to 105.26), g3ruh9600
-# one second in 9.5 to 10.5 ms (the same).  No cargo.
+# Each case states the exact outcome for the criterion files in
+# tools/testdata/bench/realtime.  In them afsk1200 processes two seconds
+# of signal in 19 to 21 ms (a margin of 100, from 95.24 to 105.26), and
+# g3ruh9600 one second in 9.5 to 10.5 ms (the same margin).  It does not
+# run cargo.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 

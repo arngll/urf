@@ -1,11 +1,11 @@
-# coverage-inline.yml — the ast-grep rules `coverage.sh --inline-tests`
-# applies.  This one: a module under #[cfg(test)], #[cfg(kani)] or
-# #[cfg(all(test, ...))], as tools/metrics-scopes.yml reads them, with
-# its body inline.  cargo-llvm-cov measures such a body as the code
-# of the file around it; a module's tests belong in a file of their
-# own (tests.rs or name_tests.rs), which it does not measure.  Doc
-# comments and other attributes may sit between the attribute and the
-# module.
+# coverage-inline.yml — the ast-grep rules that `coverage.sh
+# --inline-tests` applies.  This first one finds a module under
+# #[cfg(test)], #[cfg(kani)] or #[cfg(all(test, ...))], the attributes
+# that tools/metrics-scopes.yml also looks for, whose body is inline.
+# cargo-llvm-cov measures such a body as part of the file around it.  A
+# module's tests belong in a file of their own (tests.rs or
+# name_tests.rs), which it does not measure.  Doc comments and other
+# attributes may sit between the attribute and the module.
 id: inline-test-module
 language: Rust
 rule:
@@ -24,10 +24,10 @@ rule:
           - kind: block_comment
 ---
 # A module under #[cfg(test)] in a file of its own that cargo-llvm-cov
-# measures: its file is neither tests.rs nor name_tests.rs, nor under a
-# tests/ directory, by its name or by a #[path] attribute.  A test file
-# may declare what modules it likes, since everything under it is
-# test code.
+# measures, because the file, as given by the module's name or by a
+# #[path] attribute, is neither tests.rs nor name_tests.rs and is not
+# under a tests/ directory.  A test file may declare any module, since
+# everything under it is test code.
 id: measured-test-module
 language: Rust
 ignores:
@@ -67,12 +67,13 @@ rule:
         - follows: {matches: path-attribute, stopBy: {not: {matches: decoration}}}
         - not: {follows: {matches: test-path-attribute, stopBy: {not: {matches: decoration}}}}
 ---
-# Any other item under #[cfg(test)] in a file cargo-llvm-cov measures:
-# a helper, an impl block, a constant or an import; and an enum variant
-# or match arm under it, which is no item but is measured all the same.
-# It belongs in the module's tests file, which as a child module may
-# hold impl blocks and see private items; a variant the tests need is a
-# dependency they supply instead.
+# Any other item under #[cfg(test)] in a file that cargo-llvm-cov
+# measures, such as a helper, an impl block, a constant or an import.
+# An enum variant or match arm under #[cfg(test)] is not an item, but it
+# is measured, so the rule finds it too.  An item belongs in the module's
+# tests file, which is a child module and so may contain impl blocks and
+# see private items.  In place of a variant that only the tests need,
+# the tests should supply a dependency.
 id: test-item
 language: Rust
 ignores:

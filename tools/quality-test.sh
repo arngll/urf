@@ -1,6 +1,6 @@
 #!/bin/sh
-# quality-test.sh — specification for tools/quality.jq, which makes one
-# report of every quality gate's.  Each case states the exact result.
+# quality-test.sh — specification for tools/quality.jq, which combines
+# the quality checks' reports.  Each case states the exact result.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 

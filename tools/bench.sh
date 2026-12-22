@@ -1,18 +1,18 @@
 #!/bin/sh
-# bench.sh — the real-time gate: every receiver the modem runs keeps
-# its real-time margin, the seconds of signal it takes in a second.
+# bench.sh — the real-time check: every receiver in the modem keeps its
+# real-time margin, the seconds of signal it processes in one second.
 #
 # It runs twmodem's realtime bench (timberwolf/modem/benches/realtime.rs:
 # each receiver on a pinned transmission), reads criterion's estimates
-# and holds each margin to this machine's entry in
+# and compares each margin with this machine's entry in
 # tools/bench-baseline.json, {MACHINE: {cpu, margins: {RECEIVER:
-# margin}}}.  A receiver blocks when the high end of its margin's 95%
-# confidence interval is more than 10% below its baseline; one in the
-# baseline that did not run, or one that ran and is not in it, blocks
-# too.  Margins differ from machine to machine, so the baseline is per
-# machine, keyed by host name (BENCH_MACHINE overrides it), with the
-# CPU it was recorded on: a machine with no entry, or with an entry
-# from another CPU, blocks until `--rebaseline` records one, in a
+# margin}}}.  The check blocks when the high end of a margin's 95%
+# confidence interval is more than 10% below its baseline, when a
+# receiver in the baseline did not run, and when one that ran is not in
+# the baseline.  Margins differ from machine to machine, so the baseline
+# is keyed by host name (BENCH_MACHINE overrides it), and each entry
+# names the CPU it was recorded on.  A machine with no entry, or with an
+# entry from another CPU, blocks until `--rebaseline` records one, in a
 # commit of its own.  There is one crate to bench, so it takes no -p.
 # The comparison is tools/bench.jq; tools/bench-test.sh specifies it.
 # Emits JSON; exit 0 = clean, exit 2 = blocked, exit 1 = the tool failed.
@@ -81,7 +81,8 @@ scratch=$(mktemp -d) || exit 1
 sampler=
 trap '[ -z "$sampler" ] || kill "$sampler" 2>/dev/null; rm -rf "$scratch"' EXIT
 
-# Results of a receiver no longer benched must not be read as this run's.
+# Old results are removed, so that those of a receiver that is no longer
+# benched are not read as results of this run.
 results=${CARGO_TARGET_DIR:-target}/criterion/realtime
 rm -rf "$results"
 failed() {

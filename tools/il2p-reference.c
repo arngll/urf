@@ -2,7 +2,7 @@
 
 // A line-oriented front end to KK4HEJ's il2p-test coder, linked against
 // its sources from the reference tree by tools/il2p.sh.  Each input line
-// is a command letter and a hex string; each output line answers it.
+// is a command letter and a hex string, and produces one output line.
 //
 //   E <packet>  encode as il2p-test does, trailing CRC included
 //   T <packet>  encode with a Type 0 header regardless of translation
@@ -41,8 +41,8 @@ static void print_hex(const char *prefix, const uint8_t *bytes, int count) {
     putchar('\n');
 }
 
-// Each decode starts from a freshly initialized receiver, so no state from
-// an earlier input survives into the next.
+// Each decode starts with a newly initialized receiver, so that no state is
+// left over from an earlier input.
 static void decode(const uint8_t *wire, int count, int sync_tolerance) {
     static IL2P_TRX_struct trx;
     static uint8_t output[sizeof trx.RXBuffer];

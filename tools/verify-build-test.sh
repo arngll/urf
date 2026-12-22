@@ -1,11 +1,10 @@
 #!/bin/sh
-# verify-build-test.sh — specification for tools/verify.jq, the
-# summary tools/verify-build.sh makes of its lint, test and
-# specification records: clean only when all three are there, each
-# exited 0 with a report that is neither an error nor blocked, and a
-# test ran; lint's findings are listed under `clippy`.  It replaces timberwolf's
-# testutil/tests/verify_gate.rs, which held the same of the old loop's
-# records.  No cargo; jq only.
+# verify-build-test.sh — specification for tools/verify.jq, which
+# summarizes the lint, test and specification records of
+# tools/verify-build.sh.  The summary is clean only when all three are
+# there, each exited 0 with a report that is neither an error nor
+# blocked, and a test ran; lint's findings are listed under `clippy`.
+# It runs only jq, not cargo.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 

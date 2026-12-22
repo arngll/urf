@@ -1,12 +1,12 @@
-# mutants.jq — the names mutants.sh gives mutants, which
-# tools/mutants-baseline.json and tools/mutants-allowed.json are keyed
-# on.
+# mutants.jq — the names that mutants.sh gives to mutants, which
+# tools/mutants-baseline.json and tools/mutants-allowed.json use.
 #
-# A mutant is named as cargo-mutants names it, less its line and
-# column, so that edits elsewhere in a file do not rename it; and by
-# the line as the mutant changes it, so that two mutants of one name in
-# one function (the same operator replaced at two places) are two
-# names, and an allow covers the mutant it argues for and no other.
+# A mutant's name is the one cargo-mutants gives it without the line and
+# column, so that edits elsewhere in a file do not rename it, followed by
+# the line as the mutant changes it.  With that line, two mutants that
+# replace the same operator at two places in one function have different
+# names, and an entry in the allow file covers only the mutant whose
+# reason it gives.
 
 # The name of a mutant in cargo-mutants' mutants.json.
 def key:
@@ -14,8 +14,8 @@ def key:
   + ": "
   + (.diff | split("\n") | .[2:] | map(select(startswith("+"))) | first | .[1:] | trim);
 
-# The names of the mutants cargo-mutants names in the input, a list
-# of its names, looked up in $mutants, its mutants.json.
+# The names of the mutants in the input, a list of cargo-mutants' own
+# names, looked up in $mutants, its mutants.json.
 def named($mutants):
   ($mutants | map({(.name): key}) | add) as $by
   | map($by[.]);

@@ -1,7 +1,7 @@
 #!/bin/sh
-# commit.sh — gated jj commit workflow.
-# Runs verify-build.sh (over the crates named with -p, default the
-# whole workspace); only commits if it passes.
+# commit.sh — commit the working copy with jj if the build is clean.
+# Runs verify-build.sh over the crates named with -p (default: the whole
+# workspace), and commits only if it passes.
 # Usage: echo "message" | tools/commit.sh [-p CRATE]...
 #        tools/commit.sh [-p CRATE]... message.txt
 # Exit 0 = committed, exit 2 = blocked by verify-build.

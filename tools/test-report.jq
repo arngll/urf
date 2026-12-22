@@ -1,11 +1,12 @@
 # test-report.jq — the report of a nextest run: the compiler's
 # warnings and errors, the test counts and failures, the binaries whose
 # ignored tests did not run, the doctests when the caller ran them,
-# and nextest's status, from cargo's and nextest's JSON messages
-# slurped with the `{"reason":"nextest","status":N,"stderr":S}` record
-# (and `{"reason":"doctest","status":N,"output":S}`) the caller
-# appends.  Blocked on an error, a failed test, no test run, nextest
-# exiting nonzero, or failed doctests.  tools/test.sh and
+# and nextest's status.  The input is cargo's and nextest's JSON
+# messages, slurped with the records that the caller appends,
+# `{"reason":"nextest","status":N,"stderr":S}` and, if it ran the
+# doctests, `{"reason":"doctest","status":N,"output":S}`.  The report is
+# blocked on an error, a failed test, no test run, nextest exiting
+# nonzero, or failed doctests.  tools/test.sh and
 # tools/interop.sh use it; tools/test-test.sh and tools/interop-test.sh
 # specify them.
 
@@ -18,8 +19,9 @@ def report:
       failed:   [.[] | select(.type == "test" and .event == "failed")]  | length,
       ignored:  [.[] | select(.type == "test" and .event == "ignored")] | length,
       # nextest emits no per-test event for an ignored test, so the
-      # binaries holding them are named from the suite events, one per
-      # binary: each of a binary's suite events repeats its whole count.
+      # binaries that contain them are found from the suite events.  Each
+      # suite event of a binary repeats its whole count, so only one per
+      # binary is used.
       not_run:  ([.[] | select(.type == "suite" and (.ignored // 0) > 0)
                       | {binary: "\(.nextest.crate)::\(.nextest.test_binary)", ignored}]
                  | group_by(.binary)

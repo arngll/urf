@@ -5,20 +5,21 @@
 #
 #   {"urf": ["mail::didadit::session::proofs::a_span_of_bytes_reaches_its_end_exactly_when_the_end_is_within_the_limit", ...]}
 #
-# Kani runs on every crate kani.json names and every crate whose
-# src/ holds a `cfg(kani)`, or on the crates `-p CRATE` (repeatable)
-# names.  Each crate's Kani runs from its own directory, so that the
-# options its Cargo.toml gives under [package.metadata.kani] apply (Kani
-# reads them only for the package it is run in).  The harnesses that
-# ran, named "CRATE HARNESS", are held to kani.json through tools/inventory.jq: one deleted, renamed or failing
-# blocks, and so does a new one until it is listed.  Emits JSON, with
-# the comparison under `inventory`; exit 0 = every listed harness
-# verified, exit 2 = blocked, exit 1 = the tool failed.
+# Kani runs on every crate in kani.json and every crate with a
+# `cfg(kani)` under its src/, or only on the crates given with `-p CRATE`
+# (repeatable).  It runs from each crate's own directory, so that the
+# options in its Cargo.toml under [package.metadata.kani] apply (Kani
+# reads them only for the package it is run in).  tools/inventory.jq
+# compares the harnesses that ran, named "CRATE HARNESS", with kani.json.
+# A harness that was deleted, renamed or failed blocks, and so does a new
+# one until it is listed.  Emits JSON, with the comparison under
+# `inventory`; exit 0 = every listed harness verified, exit 2 = blocked,
+# exit 1 = the tool failed.
 #
-# KANI_JOBS (default 4) harnesses run at once.  Kani's terse output,
-# the only one it allows in parallel, names each harness as it starts
-# and, in its closing summary, each one that failed; a harness verified
-# when its crate's run completed and did not name it failed.
+# KANI_JOBS (default 4) harnesses run at once.  In parallel Kani allows
+# only its terse output, which names each harness as it starts and lists
+# those that failed in its closing summary.  A harness counts as verified
+# when its crate's run completed and did not list it as failed.
 cd "$(dirname "$0")/.." || exit 1
 
 usage() {

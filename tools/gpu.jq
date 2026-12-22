@@ -1,18 +1,19 @@
-# gpu.jq — the pure half of the GPU gate.
+# gpu.jq — the comparison of the GPU check, tools/gpu.sh.
 #
 # $registry maps every shader, by workspace-relative path, to the test
 # that shows it agrees with its CPU implementation, named as nextest
-# lists it, "BINARY TEST".  $shaders is the .wgsl files there are,
-# $tests the ignored tests nextest lists, $adapter what the probe found
-# (null, or {name, device_type, backend, gpu}), and $run tools/test.sh's
-# report of running the ignored tests: null when they were not run, or
-# when tools/test.sh made no report.  The tests run only on a GPU; on
-# none, or on a CPU rasterizer, each is skipped, not passed.
+# lists it, "BINARY TEST".  $shaders is the list of .wgsl files, and
+# $tests the ignored tests that nextest lists.  $adapter is what the
+# gpu-adapter binary found (null, or {name, device_type, backend, gpu}).
+# $run is tools/test.sh's report of running the ignored tests, or null
+# when they were not run or tools/test.sh printed no report.  The tests
+# run only on a GPU.  With no adapter, or on a CPU rasterizer, each is
+# reported as skipped, not as passed.
 
 def check($registry; $shaders; $tests; $adapter; $run):
   ($adapter.gpu // false) as $ran
   | [$run.tests.failures[]?.name] as $failed
-  # Every listed test ran when the counts add up to the listing.
+  # Every listed test ran if as many passed and failed as were listed.
   | ($run != null and ($run.tests.passed + $run.tests.failed) == ($tests | length)) as $complete
   | def outcome($test):
       ($test | split(" ")[1:] | join(" ")) as $path

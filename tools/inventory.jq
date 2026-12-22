@@ -1,11 +1,12 @@
-# inventory.jq — what a gate ran, held to the inventory checked in
-# beside it, so that a loom model or Kani harness deleted, renamed or
-# failing blocks as surely as one that never ran.  tools/loom.sh and
+# inventory.jq — compares what a check ran with the inventory checked in
+# beside it, so that a loom model or Kani harness that was deleted or
+# renamed blocks just as one that failed does.  tools/loom.sh and
 # tools/kani.sh use it; tools/inventory-test.sh specifies it.
 
-# `inventory` is the names that must run; `found` is [{name, ok}] as
-# the gate ran them.  Blocked on a listed name that did not run, one
-# that ran and is not listed, one that failed, or an empty inventory.
+# `inventory` is the list of names that must run, and `found` is what the
+# check ran, as [{name, ok}].  The result is blocked when a listed name
+# did not run, when one that ran is not listed or failed, and when the
+# inventory is empty.
 def compare(inventory; found):
   (found | map(.name)) as $names
   | {listed: (inventory | length),

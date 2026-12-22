@@ -1,8 +1,8 @@
 #!/bin/sh
-# coverage-test.sh — specification for the coverage gate: the ratchet
+# coverage-test.sh — specification for the coverage check: the comparison
 # and the report in coverage.jq, the source inventory of
-# coverage-sources.yml, the checks of coverage-inline.yml, and the
-# modes of coverage.sh that run no tests.  It touches no cargo build.
+# coverage-sources.yml, the rules of coverage-inline.yml, and the
+# modes of coverage.sh that run no tests.  It runs no cargo build.
 # Each case states the exact result.  Emits JSON;
 # exit 0 = every case holds, exit 2 = blocked.
 cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
@@ -26,7 +26,7 @@ sources=$(ast-grep scan --rule tools/coverage-sources.yml --json=stream \
   tools/testdata/coverage/sources </dev/null 2>/dev/null \
   | jq -sc -L tools 'include "coverage"; sources(.)' 2>/dev/null || echo '"no inventory"')
 
-# A coverage.sh mode that runs no tests: its output and exit status.
+# The output and exit status of a coverage.sh mode that runs no tests.
 run() {
   out=$("$@" 2>/dev/null)
   status=$?
@@ -59,7 +59,7 @@ report=$(jq -nc -L tools --argjson inline "$inline" --argjson outline "$outline"
   def snap($total; $files): {schema: 2, lines: $total, files: $files};
   def f($l; $fn): {lines: $l, functions: $fn};
   def kinds: {blocked, kinds: ([.violations[].kind] | sort)};
-  # The ratchet timberwolf specified: two files of 160 lines in 200.
+  # A baseline of two files, each with 160 of its 200 lines covered.
   def base: snap([320, 400]; {"timberwolf/src/a.rs": {lines: [160, 200]},
                               "timberwolf/src/b.rs": {lines: [160, 200]}});
   def total: .lines = ([.files[].lines] | [(map(.[0]) | add), (map(.[1]) | add)]);

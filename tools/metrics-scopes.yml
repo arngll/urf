@@ -1,14 +1,14 @@
 # metrics-scopes.yml — the ast-grep rules whose matches tools/metrics.sh
-# reads beside rust-stats-generator's report of the workspace.
+# combines with rust-stats-generator's report of the workspace.
 #
 # The analyzer reports a file's functions in source order without their
-# lines or enclosing scopes, so `function` names each one where it
-# stands, and `module`, `trait`, `impl` and `trait_impl` give the
-# scopes that qualify it (their rule ids are the words of its key, as in
-# `module tests::impl Show for A`).  The `test-*` rules find the test
-# code whose functions and clones the snapshot counts apart from the
-# code that ships, and `source` gives the text of every file, whose
-# lines the analyzer numbers in its clone pairs.
+# lines or enclosing scopes.  The `function` rule therefore finds the
+# position of each one, and `module`, `trait`, `impl` and `trait_impl`
+# find the scopes around it (their rule ids are the words of its key, as
+# in `module tests::impl Show for A`).  The `test-*` rules find the test
+# code, whose functions and clones the snapshot counts separately from
+# the code that ships.  `source` gives the text of every file, which is
+# needed for the line numbers in the analyzer's clone pairs.
 id: function
 language: Rust
 rule:
@@ -83,8 +83,8 @@ rule:
           - kind: line_comment
           - kind: block_comment
 ---
-# The attribute that opens a test item: with the item's first line, the
-# header that a clone may not run across.
+# The attribute at the start of a test item.  The lines from it to the
+# item's first line are the header, which a clone may not run across.
 id: test-attribute
 language: Rust
 rule:
@@ -141,7 +141,7 @@ rule:
           - kind: line_comment
           - kind: block_comment
 ---
-# A file that is test code throughout.
+# A file that is entirely test code.
 id: test-crate
 language: Rust
 rule:
@@ -153,8 +153,8 @@ language: Rust
 rule:
   kind: source_file
 ---
-# An item under a #[cfg(...)]: the attribute tells apart the variants
-# of a function that one configuration or another compiles.
+# An item under a #[cfg(...)].  The attribute distinguishes the variants
+# of a function that are compiled in different configurations.
 id: cfg
 language: Rust
 rule:

@@ -1,15 +1,16 @@
-# proptests.jq — the pure half of the codec property gate.
+# proptests.jq — the comparison of the codec property check,
+# tools/proptests.sh.
 #
-# $registry is keyed by workspace-relative path, "FILE::TYPE", and
-# names, for every codec tools/proptests-codecs.yml finds, the test
-# that shows it round-trips and the test that shows it never panics
-# on bytes it did not write: {round_trip, never_panics}, or
-# {covered_by} for a part a whole codec's properties exercise, or
-# {decode_only, never_panics} for a decoder nothing here encodes for, or
-# {not_a_codec} with the reason the rule found it anyway.  $codecs is
-# what the rule finds, $tests what nextest lists ("binary test"), and
-# $cases the case count of every proptest configuration in a property
-# file.
+# $registry has an entry for every codec that tools/proptests-codecs.yml
+# finds, keyed by workspace-relative path, "FILE::TYPE".  An entry is
+# {round_trip, never_panics}, naming the test that shows the codec
+# round-trips and the test that shows it never panics on bytes it did not
+# write; {covered_by} for a part that a whole codec's properties
+# exercise; {decode_only, never_panics} for a decoder of something that
+# is encoded nowhere here; or {not_a_codec}, with the reason the rule
+# found it anyway.  $codecs is what the rule finds, $tests what nextest
+# lists ("binary test"), and $cases the case count of every proptest
+# configuration in a property file.
 
 def floor: 1024;
 
@@ -37,7 +38,7 @@ def check($registry; $codecs; $tests; $cases):
       | {codec: null, problem: "\(.file) runs \(.cases) cases, fewer than \(floor)"} ]
   | {blocked: (length > 0), codecs: ($registry | length), problems: .};
 
-# $registry narrowed to the codecs in files under $roots, the src/
-# directories of the crates the gate scans.
+# The entries of $registry for codecs in files under $roots, the src/
+# directories of the crates scanned.
 def scoped($registry; $roots):
   $registry | with_entries(select(.key as $k | any($roots[]; . as $r | $k | startswith($r + "/"))));

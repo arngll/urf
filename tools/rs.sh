@@ -1,8 +1,9 @@
 #!/bin/sh
 # rs.sh: differential test of the Reed-Solomon decoder against KK4HEJ's
 # rs-test at every error count up to the parity count.  rs-test is built
-# from the reference tree, never vendored; RS_TEST overrides its location.
-# --compare judges a report read from stdin.  Exit 0 = clean, 2 = blocked.
+# from the reference tree and is not vendored; RS_TEST overrides its
+# location.  --compare checks a report read from stdin.  Exit 0 = clean,
+# 2 = blocked.
 set -eu
 cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
 

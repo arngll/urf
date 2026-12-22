@@ -1,32 +1,31 @@
-# coverage.jq — the pure half of the coverage gate.  coverage.sh
-# collects; this reduces an llvm-cov JSON export to a report, a report
-# to a snapshot, and holds a snapshot to tools/coverage-baseline.json.
-# tools/coverage-test.sh specifies every definition here.
+# coverage.jq — the calculations of the coverage check.  coverage.sh runs
+# the tests; this file reduces an llvm-cov JSON export to a report and a
+# report to a snapshot, and compares a snapshot with
+# tools/coverage-baseline.json.  tools/coverage-test.sh specifies every
+# definition here.
 #
-# A snapshot is exact counts, never rounded percentages, so no
-# floating-point rounding decides a comparison:
+# A snapshot holds exact counts and not rounded percentages, so that
+# floating-point rounding does not affect a comparison:
 #
 #   {schema: 2,
 #    lines: [covered, count],          the workspace total, or null
 #    files: {"packetd/src/x.rs": {lines: [covered, count],
 #                                 functions: [covered, count]}}}
 #
-# keyed by workspace-relative path.  A file may lack "functions" (the
-# baseline timberwolf kept counted lines only), and the total may be
-# null (a baseline merged from the three repositories had none); either
-# is then not held until the next --rebaseline records it.  Baselines
-# converted from packetd's percentages hold them as counts out of 1000.
+# Files are keyed by workspace-relative path.  In a baseline a file may
+# lack "functions", and the total may be null.  Either is then not
+# compared until the next --rebaseline records it.
 #
 # The rules:
 # - the workspace line total may not drop at all;
 # - a file may drop at most half a point, in lines and in functions;
-# - a file the baseline has not seen is new, and meets the floor of
-#   new_floor/1 (a file with no executable lines meets every floor);
-# - a file the baseline has seen and the run no longer measures is
-#   gone, which is no violation (coverage.sh's source inventory
-#   catches a file that is still there but went unmeasured);
+# - a file that is not in the baseline is new, and must reach the floor
+#   given by new_floor/1 (a file with no executable lines always does);
+# - a file that is in the baseline and is no longer measured is taken to
+#   have been removed, which is no violation (coverage.sh's source
+#   inventory catches a file that is still there but went unmeasured);
 # - code under an excluded tree (the GPU crate, whose tests need a
-#   real GPU and are ignored) is reported apart and held to nothing.
+#   real GPU and are ignored) is reported separately, with no bound.
 
 def excluded_trees:
   [{tree: "timberwolf/gpu/",
@@ -36,7 +35,7 @@ def excluded_trees:
                     "gpu::viterbi::tests::gpu_viterbi_clean_decode"]}];
 def excluded($file): any(excluded_trees[]; . as $t | $file | startswith($t.tree));
 
-# The line coverage, in tenths of a percent, a new file must reach.
+# The line coverage that a new file must reach, in tenths of a percent.
 def new_floor($file):
   if $file | startswith("packetd/src/") then 800
   elif $file | startswith("timberwolf/") then 800
@@ -60,10 +59,10 @@ def valid:
           and (.value | type == "object" and (.lines | pair)
                and (.functions == null or (.functions | pair))));
 
-# A count with nothing to count is fully covered.
+# A file with nothing to count is taken as fully covered.
 def whole: if .[1] == 0 then [1, 1] else . end;
 def percent: whole | (.[0] * 1000 / .[1] | round) / 10;
-# $a below $b, exactly.
+# Whether $a is below $b, compared without rounding.
 def below($a; $b): ($a | whole) as $a | ($b | whole) as $b | $a[0] * $b[1] < $b[0] * $a[1];
 
 def compare($base; $now):
@@ -100,11 +99,10 @@ def compare($base; $now):
                current: ($now.lines | percent)}}
   end;
 
-# The files of the source inventory (coverage-sources.yml's matches)
-# that hold executable code a test run must measure: a file with a
-# function body, less those a test run never compiles, the modules
-# declared under #[cfg(test)], #[cfg(kani)] or #[cfg(all(test, x))]
-# and everything beneath them.
+# The files that a test run must measure, from the matches of
+# coverage-sources.yml: every file with a function body, except the
+# modules declared under #[cfg(test)], #[cfg(kani)] or
+# #[cfg(all(test, x))] and everything beneath them.
 def sources($matches):
   def stem: sub("\\.rs$"; "");
   def dir: split("/") | .[:-1] | join("/");
@@ -125,11 +123,12 @@ def measure($s):
   else error("invalid measured counts: \($s | tojson)") end;
 def counts: [.covered, .count];
 
-# The report coverage.sh prints: an llvm-cov JSON export reduced to
-# totals and per-file measures, paths relative to $root, least covered
-# first, the excluded trees apart, the lines of the test log that say
-# why a run failed, and every source of $sources the run left
-# unmeasured.  A report it cannot read is an error, for exit 1.
+# The report that coverage.sh prints.  It holds the totals and per-file
+# measures of an llvm-cov JSON export, least covered first, with paths
+# relative to $root; the files of the excluded trees; the lines of the
+# test log that say why a run failed; and every file of $sources that
+# the run did not measure.  An export that cannot be read is an error,
+# so that coverage.sh exits 1.
 def resolved: split("/") | reduce .[] as $s ([]; if $s == ".." then .[:-1] else . + [$s] end) | join("/");
 
 def report($root; $status; $log; $sources):
@@ -168,16 +167,16 @@ def snapshot($report):
                                        functions: (.functions | counts)}})
             | sort_by(.key) | from_entries) };
 
-# A report held to a baseline snapshot, with every source it left
-# unmeasured.
+# Compares a report with the baseline snapshot $base.  Each source file
+# that was not measured is a violation too.
 def check($base):
   (.unmeasured // []) as $unmeasured
   | compare($base; snapshot(.))
   | .violations += [$unmeasured[] | {kind: "unmeasured", file: .}]
   | .blocked = (.violations | length > 0);
 
-# The baseline file: one file per line, sorted, so a rebaseline's diff
-# reads file by file.
+# The text of the baseline file.  It has one source file to a line,
+# sorted, so that the diff of a rebaseline can be read file by file.
 def baseline_text:
   "{\"schema\": 2,",
   " \"lines\": \(.lines | tojson),",

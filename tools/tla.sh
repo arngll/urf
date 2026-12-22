@@ -1,45 +1,44 @@
 #!/bin/sh
-# tla.sh — the TLA+ gate, over every project's models: each
-# docs/<project>/formal directory holds its specifications (.tla), their
+# tla.sh — the TLA+ check, over every project's models.  Each
+# docs/<project>/formal directory has its specifications (.tla), their
 # configurations (.cfg), a manifest.json that says what each
 # configuration must show, and a results.json of what TLC found.
 #
-# With no --run it is fast: it reads each results.json against its
-# manifest.json and the specifications and configurations on disk,
-# through tools/tla.jq, and blocks when a configuration is missing from
-# the manifest or the disk, has no result, has a result for a
-# specification or configuration since edited, or found other than
-# what the manifest says it should.  A configuration written to show
+# With no --run it is fast.  With tools/tla.jq it compares each
+# results.json with its manifest.json and with the specifications and
+# configurations on disk.  It blocks when a configuration is missing from
+# the manifest or the disk, when it has no result, when it or its
+# specification was edited since its result, and when the result is not
+# what the manifest says it should be.  A configuration written to show
 # that a property or guard is needed is listed as
 # {"spec": S, "expect": "violates", "invariant": NAME} and blocks
 # unless TLC finds NAME violated; a temporal property is named when the
 # configuration checks only that one.  tools/tla-test.sh specifies it.
 #
-# `--run [CONFIG ...]` is the slow half: it runs TLC on the named
+# `--run [CONFIG ...]` is slow: it runs TLC on the named
 # configurations, or on every one without a current result, one at a
 # time, and records each result as it finishes.  A CONFIG is a path
-# (docs/packetd/formal/digipeat.cfg, as the gate's problems name it) or
+# (docs/packetd/formal/digipeat.cfg, as in the problems reported) or
 # a bare file name found in exactly one formal directory.  Some take
 # hours, so run it detached:
 #
 #   setsid nohup tools/tla.sh --run >/dev/null 2>&1 &
 #
 # `-p PROJECT` (docs/PROJECT/formal) and `-m MODEL` (a specification's
-# name, without .tla) narrow either half; both repeat.
+# name, without .tla) limit either of these; both may be repeated.
 #
-# `--traces` checks the code against ax25_connected.tla (ukza-831.10):
-# it runs the paired AX.25 property tests with AX25_TRACE_DIR set, so
-# that the first TLA_TRACE_RUNS runs of each (default 10: six tests,
-# 120 traces) record a trace of both ends, and asks TLC whether
-# ax25_connected_trace.tla admits each, through tools/tla.jq.  It writes a summary and blocks when a
-# trace is rejected or TLC could not decide one; each such trace and
-# TLC's output are kept in target/tla-traces/.  It takes long; run it
-# detached, as --run.
+# `--traces` checks the code against ax25_connected.tla.  It runs the
+# paired AX.25 property tests with AX25_TRACE_DIR set, so that the first
+# TLA_TRACE_RUNS runs of each (default 10) record a trace of both ends,
+# and asks TLC whether ax25_connected_trace.tla admits each trace, using
+# tools/tla.jq.  It writes a summary and blocks when a trace is rejected
+# or TLC could not decide one; each such trace and TLC's output are kept
+# in target/tla-traces/.  It takes long, so run it detached, like --run.
 #
-# TLC uses TLA_WORKERS threads (default 8), not every core: the
-# machine is shared with builds and other runs.  TLC keeps its state in
-# a scratch directory, never docs/*/formal/states.  Two runs may finish
-# at once, so a results.json is rewritten under a lock,
+# TLC uses TLA_WORKERS threads (default 8) and not every core, because
+# the machine is shared with builds and other runs.  TLC keeps its state
+# in a scratch directory and not in docs/*/formal/states.  Two runs may
+# finish at once, so a results.json is rewritten under a lock,
 # results.json.lock beside it (ignored by version control).
 # Emits JSON; exit 0 = clean, exit 2 = blocked, exit 1 = the tool failed.
 cd "$(dirname "$0")/.." || exit 1

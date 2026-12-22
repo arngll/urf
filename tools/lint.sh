@@ -10,8 +10,8 @@
 #   --check   fix nothing: leave the tree as it is and report what
 #             rustfmt would reformat, as a finding.
 # A fuzz/ cargo workspace beside a linted crate (packetd/fuzz,
-# timberwolf/fuzz) is formatted and linted too, its files named under
-# it.
+# timberwolf/fuzz) is formatted and linted too, and its files are named
+# with that directory.
 # Exit 0 = clean, exit 2 = findings, exit 1 = bad usage.
 cd "$(dirname "$0")/.." || exit 1
 top=$(jj root 2>/dev/null || git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
@@ -32,20 +32,20 @@ while [ $# -gt 0 ]; do
     *) usage "unknown argument: $1" ;;
   esac
 done
-# $scope, $fmt_scope: words, split on purpose where they are used.
+# $scope and $fmt_scope are lists of words, and are left unquoted on
+# purpose where they are used.
 scope=${packages:---workspace}
 fmt_scope=${packages:---all}
 
-# cargo clippy --fix refuses a tree with no version control it knows,
-# and a jj workspace has a .jj directory but no .git; jj snapshots the
-# working copy, so there the fix can be undone and is allowed.
-# Anywhere else cargo decides (ukza-831.106).
+# cargo clippy --fix refuses a tree with no version control that it
+# recognizes, and a jj workspace has a .jj directory but no .git.  jj
+# snapshots the working copy, so the fix can be undone there and is
+# allowed.  Anywhere else cargo decides.
 vcs=
 if [ -d .jj ] && [ ! -e .git ]; then vcs=--allow-no-vcs; fi
 
-# The directories, workspace-relative, of the crates linted: for the
-# whole workspace, every fuzz/ workspace under it; for -p, those
-# beside the named crates.
+# The workspace-relative directories of the fuzz/ workspaces to lint:
+# every one in the tree, or with -p those beside the named crates.
 if [ -z "$packages" ]; then
   fuzz=$(find . \( -name target -o -name .git -o -name .jj \) -prune \
       -o -path '*/fuzz/Cargo.toml' -print 2>/dev/null \
@@ -68,12 +68,13 @@ log=$(mktemp) || exit 1
 out=$(mktemp) || exit 1
 trap 'rm -f "$log" "$out"' EXIT HUP INT TERM
 
-# The record of cargo's status for the tool named $1 in workspace $2.
+# The record of cargo's exit status for the tool $1 in workspace $2.
 process() {
   jq -nc -L tools --arg tool "$1" --arg root "$2" --argjson status "$3" \
     --rawfile stderr "$log" 'include "diagnostics"; process_record'
 }
-# Cargo's messages for the fuzz/ workspace $1, its files named under it.
+# Cargo's messages for the fuzz/ workspace $1, with that directory added
+# as their root.
 rooted() {
   jq -c --arg root "$1" '. + {root: $root}'
 }

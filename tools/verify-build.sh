@@ -1,17 +1,18 @@
 #!/bin/sh
-# verify-build.sh — the edit/compile/test loop's gate: format and fix
-# (tools/lint.sh: rustfmt, clippy --fix, clippy, rustdoc, machete),
-# then test (tools/test.sh: nextest and the doctests) the crates named,
-# and run every gate's specification (tools/*-test.sh, seconds each, no
-# workspace build); emit a single JSON report through tools/verify.jq.
+# verify-build.sh — the check for the edit/compile/test loop.  It formats
+# and fixes the crates named (tools/lint.sh: rustfmt, clippy --fix,
+# clippy, rustdoc, machete), tests them (tools/test.sh: nextest and the
+# doctests), and runs every check's specification (tools/*-test.sh,
+# seconds each, no workspace build).  tools/verify.jq makes a single JSON
+# report of the results.
 # Usage: tools/verify-build.sh [-p CRATE]...   (default: the workspace)
 # Exit 0 = clean, exit 2 = blocking issues found, exit 1 = bad usage.
 #
-# It stays fast: clippy subsumes tools/check.sh's diagnostics, so that
-# is not run again, and nothing long runs here -- coverage, mutants,
-# fuzzing, TLA+, Kani, loom, the simulation, property-test depth,
-# metrics, the modem's gates and the live interop tests all run once a
-# day, in tools/daily.sh.
+# To stay fast it does not run tools/check.sh, whose diagnostics clippy
+# also reports, or anything long.  Coverage, mutants, fuzzing, TLA+,
+# Kani, loom, the simulation, property-test depth, metrics, the modem's
+# checks and the live interop tests all run once a day, in
+# tools/daily.sh.
 cd "$(dirname "$0")/.." || exit 1
 top=$(jj root 2>/dev/null || git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
 
@@ -35,7 +36,8 @@ done
 log=$(mktemp) || exit 1
 trap 'rm -f "$log"' EXIT HUP INT TERM
 
-# The record of the gate named $1, run as the rest of the arguments.
+# Runs the rest of the arguments as a command, and prints the record of
+# the check named $1.
 record() {
   reason=$1
   shift
@@ -45,8 +47,8 @@ record() {
       report: ($output | fromjson? // {error: $output})}'
 }
 
-# Every gate's specification, as one report: {specs: [{name, status,
-# report}], failed: [name], blocked}.
+# Runs every check's specification, and prints one report of them:
+# {specs: [{name, status, report}], failed: [name], blocked}.
 specs() {
   for t in tools/*-test.sh; do
     [ -e "$t" ] || continue

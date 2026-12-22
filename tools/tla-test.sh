@@ -1,9 +1,10 @@
 #!/bin/sh
-# tla-test.sh — specification for the TLA+ gate in tla.jq: how TLC's
-# output reads as a result, and how the manifest, the recorded results
-# and the files on disk decide the gate, across every project's
-# docs/<project>/formal and narrowed to a model.  Each case states the
-# exact result.  Emits JSON; exit 0 = every case holds, exit 2 = blocked.
+# tla-test.sh — specification for the TLA+ check in tla.jq: how TLC's
+# output is turned into a result, and how the check decides from the
+# manifest, the recorded results and the files on disk, for every
+# project's docs/<project>/formal and for a single model.  Each case
+# states the exact result.  Emits JSON; exit 0 = every case holds,
+# exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
 report=$(jq -nc -L tools '

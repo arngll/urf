@@ -1,5 +1,5 @@
-# metrics-tests.jq — specification for the pure half of the metrics
-# ratchet, tools/metrics.jq.  Each case states the exact result.
+# metrics-tests.jq — specification for the calculations of the metrics
+# check, tools/metrics.jq.  Each case states the exact result.
 # Run as `jq -n -L tools -f tools/metrics-tests.jq`; tools/metrics-test.sh
 # runs it with the cases that measure fixtures.
 include "metrics";

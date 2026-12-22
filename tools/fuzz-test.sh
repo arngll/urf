@@ -1,18 +1,19 @@
 #!/bin/sh
-# fuzz-test.sh — specification for the fuzz gate.
+# fuzz-test.sh — specification for the fuzz check.
 #
-# Through `tools/fuzz.sh --compare`: how a libFuzzer run's exit status
-# and log read as a result, and how the results, the budgets and the
-# targets each fuzz crate has decide the gate.  The logs in
-# tools/testdata/fuzz/ are the last 200 lines of real cargo-fuzz runs
-# of a scratch crate, with the flags fuzz.sh passes: a clean run of
-# 1000, a run its 2-second budget cut short, a panic, a hang, a 600 MB
-# allocation and a build error.
+# The first part uses `tools/fuzz.sh --compare`, and tests how a
+# libFuzzer run's exit status and log are turned into a result, and how
+# the check decides from the results, the budgets and the targets of
+# each fuzz crate.  The logs in tools/testdata/fuzz/ are the last 200
+# lines of real cargo-fuzz runs of a scratch crate, with the flags that
+# fuzz.sh passes: a clean run of 1000, a run stopped by its 2-second
+# limit, a panic, a hang, a 600 MB allocation and a build error.
 #
-# Then fuzz.sh itself, in a fixture workspace with a stub `cargo`
-# first on PATH that records each call and answers as libFuzzer would:
-# which crates it finds, where it runs each target from, the flags and
-# the corpus it gives it, and what it makes of a crate it cannot list.
+# The second part runs fuzz.sh itself in a fixture workspace, with a stub
+# `cargo` first on PATH that records each call and prints what libFuzzer
+# would.  It tests which crates fuzz.sh finds, where it runs each target
+# from, the flags and corpus it passes, and what it reports for a crate
+# whose targets cannot be listed.
 #
 # Each case states the exact report.  Emits JSON; exit 0 = every case
 # holds, exit 2 = blocked, 1 = this script failed.
@@ -101,8 +102,9 @@ cases=$(jq -nc --rawfile clean "$logs/clean.log" --rawfile short "$logs/short.lo
 fixture=$(mktemp -d) || exit 1
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 
-# The fixture: crates a and b/c with fuzz crates, a fuzz/ that is not
-# cargo-fuzz's, one under target/ and one whose `fuzz list` fails.
+# The fixture has crates a and b/c with fuzz crates, a fuzz/ that does
+# not use cargo-fuzz, one under target/, one that version control ignores
+# and one whose `fuzz list` fails.
 f=$fixture
 mkdir -p "$f/tools" "$f/bin" "$f/a/fuzz/corpus/one" "$f/b/c/fuzz" "$f/plain/fuzz" \
   "$f/target/stale/fuzz" "$f/broken/fuzz" "$f/ignored/fuzz" || exit 1
@@ -125,10 +127,10 @@ cat >"$f/tools/fuzz.json" <<'EOF'
   "broken": {"four": {"runs": 40, "seconds": 8, "max_len": 512}}
 }
 EOF
-# The stub: `cargo +nightly fuzz list` prints fuzz/targets, or fails
-# where there is none; `cargo +nightly fuzz run T CORPUS -- FLAGS`
-# records where it ran, T, the corpus's files and FLAGS, and reports
-# the -runs it was asked for done.
+# In the stub, `cargo +nightly fuzz list` prints fuzz/targets, or fails
+# where there is none.  `cargo +nightly fuzz run T CORPUS -- FLAGS`
+# records its directory, T, the corpus's files and FLAGS, and reports
+# that it finished the number of runs given by -runs.
 cat >"$f/bin/cargo" <<'EOF'
 #!/bin/sh
 [ "$1 $2" = "+nightly fuzz" ] || { echo "stub cargo: $*" >&2; exit 101; }
@@ -147,8 +149,8 @@ EOF
 chmod +x "$f/bin/cargo"
 git -C "$f" init -q || exit 1
 
-# drive NAME [ARG]...: fuzz.sh in the fixture, with what it reported,
-# how it exited and the calls the stub saw.
+# drive NAME [ARG]...: run fuzz.sh in the fixture, and print its report,
+# its exit status and the calls that the stub recorded.
 drive() {
   : >"$f/calls"
   name=$1

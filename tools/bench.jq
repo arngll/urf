@@ -1,20 +1,20 @@
-# bench.jq — the pure half of the real-time gate.
+# bench.jq — the calculations of the real-time check, tools/bench.sh.
 #
-# A receiver's real-time margin is the seconds of signal it takes in a
-# second: the samples a pass of its benchmark processes, over the
-# sample rate, over the pass's mean time.  twmodem's realtime bench
-# names each benchmark realtime/RECEIVER/SAMPLE_RATE and counts its
+# A receiver's real-time margin is the seconds of signal it processes in
+# one second: the number of samples in one pass of its benchmark, divided
+# by the sample rate and by the pass's mean time.  twmodem's realtime
+# bench names each benchmark realtime/RECEIVER/SAMPLE_RATE and counts its
 # throughput in samples, so criterion's benchmark.json and
-# estimates.json hold all of it.  tools/bench-test.sh specifies it.
+# estimates.json give all three.  tools/bench-test.sh specifies it.
 
-# How far below its baseline a margin may fall before the gate blocks.
+# How far below its baseline a margin may fall before the check blocks.
 def tolerance: 0.10;
 
 def round2: . * 100 | round / 100;
 
 # One benchmark's margin, from criterion's {benchmark, estimates}: the
-# point estimate, and the bounds of the mean time's 95% confidence
-# interval turned into margins (the slow bound is the low margin).
+# point estimate, and the margins at the two bounds of the mean time's
+# 95% confidence interval (the longer time gives the lower margin).
 def margin:
   (.benchmark.throughput.Elements / (.benchmark.value_str | tonumber)) as $seconds
   | .estimates.mean as $mean
@@ -23,13 +23,14 @@ def margin:
      low: ($seconds / ($mean.confidence_interval.upper_bound / 1e9)),
      high: ($seconds / ($mean.confidence_interval.lower_bound / 1e9))};
 
-# $measured, [{name, margin, low, high}], held to $machine's entry in
-# $baseline, {MACHINE: {cpu, margins: {RECEIVER: margin}}}.  A
+# Compares $measured, [{name, margin, low, high}], with $machine's entry
+# in $baseline, {MACHINE: {cpu, margins: {RECEIVER: margin}}}.  A
 # receiver regresses when even the high end of its interval is more
-# than tolerance below its baseline, so that criterion's statistics,
-# not a rerun, absorb the machine's noise.  A machine with no
-# baseline, or one recorded on another CPU, blocks: there is nothing
-# to hold it to until --rebaseline records one.
+# than tolerance below its baseline, so that the machine's noise is
+# allowed for by criterion's statistics and not by running again.  A
+# machine with no baseline, or with one recorded on another CPU, blocks,
+# because there is nothing to compare with until --rebaseline records
+# one.
 def check($measured; $baseline; $machine; $cpu):
   ($baseline[$machine]) as $entry
   | ($measured | map({key: .name, value: (. | del(.name) | map_values(round2))}) | from_entries)

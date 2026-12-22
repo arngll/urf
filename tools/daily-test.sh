@@ -1,12 +1,12 @@
 #!/bin/sh
-# daily-test.sh — specification for tools/daily.sh: it runs every
-# gate, each under its timeout, and records each one's status and
-# report -- clean, blocked (by exit 2 or by a report that says so),
-# failed, timeout, or missing -- in one report, printed and written to
-# DAILY_DIR/DATE.json; it exits 2 when any gate is not clean and 0
-# when every one is; it runs fuzzing at its full time box.
-# It runs this repo's daily.sh, quality.sh and quality.jq in a tree of
-# stub gates.  No cargo.
+# daily-test.sh — specification for tools/daily.sh.  It runs every
+# check, each under its timeout, and records each one's status (clean,
+# blocked by exit 2 or by a report that says so, failed, timeout or
+# missing) and report in one report, printed and written to
+# DAILY_DIR/DATE.json.  It exits 2 when any check is not clean and 0
+# when every one is.  It runs fuzzing for its full time box.
+# The test runs this repo's daily.sh, quality.sh and quality.jq in a
+# tree of stub checks, and does not run cargo.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 

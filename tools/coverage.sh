@@ -1,48 +1,47 @@
 #!/bin/sh
-# coverage.sh — the coverage gate.  Runs the tests under
+# coverage.sh — the coverage check.  It runs the tests under
 # cargo-llvm-cov and emits JSON: totals, then per-file line, function
-# and region coverage, least covered first, paths relative to the
-# workspace, the GPU crate's files apart (its tests need a real GPU).
+# and region coverage, least covered first, with paths relative to the
+# workspace.  The GPU crate's files are listed separately, because its
+# tests need a real GPU.
 #
 #   tools/coverage.sh [-p CRATE]... [NEXTEST ARGS]
 #       report: the whole workspace, or the crates named.  Coverage
 #       itself never blocks a report; the numbers are for reading.
 #   tools/coverage.sh --check
-#       measures the whole workspace and holds it to
-#       tools/coverage-baseline.json by tools/coverage.jq: the line
-#       total may not drop at all, no file may drop more than half a
-#       point in lines or functions, a file the baseline has not seen
-#       meets its floor (80% under packetd/src and timberwolf, none
-#       elsewhere), and every
-#       source holding a function (tools/coverage-sources.yml) must be
-#       measured.
+#       measures the whole workspace and compares it with
+#       tools/coverage-baseline.json by the rules in tools/coverage.jq:
+#       the line total may not drop at all, no file may drop more than
+#       half a point in lines or functions, a file that is not in the
+#       baseline must reach its floor (80% under packetd/src and
+#       timberwolf, none elsewhere), and every source file that contains
+#       a function (tools/coverage-sources.yml) must be measured.
 #   tools/coverage.sh --rebaseline
 #       measures the whole workspace and rewrites the baseline, one
 #       file per line, in a commit of its own (the daily run does so
 #       when a layout change leaves the baseline behind).
 #   tools/coverage.sh --compare
-#       holds the snapshot .current to .baseline, both read from
+#       compares the snapshot .current with .baseline, both read from
 #       stdin as one JSON object; runs no tests.
 #   tools/coverage.sh --inline-tests [path ...]
-#       names, as file:line, each #[cfg(test)] module with an inline
-#       body (inline), each in a file of its own that cargo-llvm-cov
+#       lists, as file:line, each #[cfg(test)] module with an inline
+#       body (inline), each one in a file of its own that cargo-llvm-cov
 #       measures (measured), and each other #[cfg(test)] item, enum
-#       variant or match arm in a file it measures (items), by
+#       variant or match arm in a file it measures (items), as found by
 #       tools/coverage-inline.yml, and blocks when there is one.
-#       cargo-llvm-cov leaves tests.rs, *_tests.rs and tests/ out, so
+#       cargo-llvm-cov leaves out tests.rs, *_tests.rs and tests/, so
 #       test code anywhere else is measured as production code.  By
-#       default it scans the trees that keep their tests out of line,
-#       packetd and proto; the rest keep small test modules inline by
-#       choice (usrv-6so.189.27), so their per-file figures count
-#       their test code.
+#       default it scans packetd and proto, which keep their tests out
+#       of line.  The other crates keep small test modules inline by
+#       choice, so their per-file figures count their test code.
 #
 # The tests run with the coverage environment of `cargo llvm-cov
-# show-env` in target/llvm-cov-target, so a helper binary a test
-# builds (tools/helper-target.sh) is instrumented there, never in
-# target/release, and its coverage is reported with the rest.
+# show-env` in target/llvm-cov-target.  A helper binary that a test
+# builds (tools/helper-target.sh) is therefore instrumented there and
+# not in target/release, and its coverage is reported with the rest.
 #
 # Exit 0 = clean, 2 = blocked (a test failed, nothing was measured, or
-# the ratchet found a violation), 1 = the tool itself failed.
+# the comparison found a violation), 1 = the tool itself failed.
 # tools/coverage-test.sh specifies it.
 cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
 
@@ -88,8 +87,8 @@ case $1 in
     exit ;;
 esac
 
-# -p CRATE narrows the run and the report; every argument goes to
-# nextest as given (-E filter, --run-ignored all).
+# -p CRATE limits both the run and the report to that crate.  Every
+# argument is passed to nextest as given (-E filter, --run-ignored all).
 packages=
 n=$#
 while [ "$n" -gt 0 ]; do
@@ -114,8 +113,8 @@ else
 fi
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
-# The property tests draw the same cases on every run, as in
-# tools/test.sh, so that a run measures the code, not the draw.
+# With a fixed seed the property tests draw the same cases on every run,
+# so coverage does not vary with the cases drawn.
 export PROPTEST_RNG_SEED="${PROPTEST_RNG_SEED:-0}"
 
 metadata=$(cargo metadata --no-deps --format-version 1) || failed 'cargo metadata failed'
@@ -123,8 +122,8 @@ if [ "$scope" = workspace ]; then
   packages=$(printf '%s' "$metadata" | jq -r '.packages[].name')
 fi
 
-# The source inventory: every file under a member's src/ (and its
-# build script) with a function a run must measure.
+# The source inventory: every file under a member's src/, and its build
+# script, that contains a function a run must measure.
 printf '[]\n' >"$scratch/sources.json"
 if [ "$scope" = workspace ]; then
   printf '%s' "$metadata" | jq -r --arg root "$PWD/" \
@@ -155,7 +154,8 @@ status=0
 ) >"$scratch/log" 2>&1 || status=$?
 
 if [ "$status" -eq 0 ]; then
-  # Helpers the tests built in release are objects of their own.
+  # Helpers that the tests built in release mode are passed to llvm-cov
+  # as further object files.
   # shellcheck disable=SC2086
   (
     export CARGO_TARGET_DIR="$coverage_target" &&
@@ -171,7 +171,7 @@ if [ "$status" -eq 0 ]; then
       --output-path "$scratch/raw.json" $(printf -- '-p %s ' $packages)
   ) >>"$scratch/log" 2>&1 || failed "cargo llvm-cov report failed: $(tail -n 30 "$scratch/log")"
 fi
-# No report at all: the build or a test failed before one was written.
+# There is no report when the build or a test failed.
 [ -s "$scratch/raw.json" ] || echo '{}' >"$scratch/raw.json"
 
 jq -c -L tools --arg root "$PWD/" --argjson status "$status" --rawfile log "$scratch/log" \

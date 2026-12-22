@@ -1,4 +1,4 @@
-# metrics.jq — the pure half of the metrics ratchet, tools/metrics.sh.
+# metrics.jq — the calculations of the metrics check, tools/metrics.sh.
 # tools/metrics-tests.jq and tools/metrics-test.sh specify it.
 #
 # A snapshot is
@@ -8,26 +8,27 @@
 #
 # A KEY names one function: its workspace-relative file, the scopes
 # around it from the outside in, and its name, joined by `::`, as in
-# `ubbnode/src/mail/engine.rs::impl Show for A::fmt` or
-# `urf/src/lib.rs::module tests::function outer::inner`.  Declaration
-# order and line numbers are no part of it.  Where two functions would
-# share one, as the variants of a function under #[cfg(unix)] and
+# `aprsd/src/dupe.rs::impl Default for DupeFilter::default` or
+# `urf/src/lib.rs::module tests::function outer::inner`.  It does not
+# include declaration order or line numbers.  Where two functions would
+# share a key, as the variants of a function under #[cfg(unix)] and
 # #[cfg(not(unix))] do, each key ends in the cfg attributes on the
-# function and its scopes; two functions sharing a key even so fail the
-# snapshot.
+# function and its scopes.  If two functions still share a key, the
+# snapshot fails.
 #
-# `functions` holds the code that ships; `tests` the functions of test
+# `functions` has the code that ships, and `tests` the functions of test
 # code: test module files, `tests.rs`, files marked `#![cfg(test)]`,
-# and items under `#[cfg(test)]`, `#[cfg(kani)]` or `#[test]`.  Both
-# ratchet alike.  `clones` counts exact-clone pairs within code that
-# ships, `test_clones` those that touch test code, each by the crate of
-# the pair's first file.
+# and items under `#[cfg(test)]`, `#[cfg(kani)]` or `#[test]`.  The same
+# rules apply to both.  `clones` counts exact-clone pairs within code
+# that ships, and `test_clones` those that touch test code, each by the
+# crate of the pair's first file.
 #
 # An existing function's complexity may not rise, but its lines may: a
 # function may grow in lines when growing makes sense, as when rustfmt
 # breaks a struct literal onto one line per field.  A new function, one
-# the baseline does not name, stays within the fixed limits.  A crate
-# the baseline has no clone count for is new, and sets none.
+# that is not in the baseline, must stay within the fixed limits.  A
+# crate with no clone count in the baseline is new, and its clones are
+# not checked.
 
 def limits: [10, 15, 60];
 def metric_names: ["cyclomatic", "cognitive", "lines"];
@@ -38,8 +39,9 @@ def count_value: type == "number" and . >= 0 and . < 9007199254740992 and floor 
 # The file a key names.
 def key_file: split("::")[0];
 
-# The crate of a workspace-relative file: the member whose directory
-# holds it most closely.  $crates is [{name, dir}], dir "" for the root.
+# The crate of a workspace-relative file: the member with the innermost
+# directory that contains it.  $crates is [{name, dir}], with dir "" for
+# the root.
 def crate_of($crates):
   . as $file
   | [$crates[] | .dir as $dir | select($dir == "" or ($file | startswith($dir + "/")))]
@@ -55,8 +57,8 @@ def scope_label:
   | gsub("\\s+"; " ");
 
 # Each function of $report with its declaration's range and the scopes
-# around it.  The analyzer lists a file's functions in source order, as
-# the `function` rule matches them.
+# around it.  The analyzer lists a file's functions in source order, the
+# same order as the matches of the `function` rule.
 def qualify($report; $nodes):
   ($nodes | map(select(.ruleId | IN("function", "module", "trait", "impl", "trait_impl")))
    | by_file) as $files
@@ -84,13 +86,14 @@ def qualify($report; $nodes):
                    | join(" "))}
        end];
 
-# Where test code is.  `files` names each file that is test code
-# throughout: a `tests.rs`, a file marked `#![cfg(test)]`, and the file
-# of a `#[cfg(test)] mod name;` with every module under it — name.rs or
-# name/mod.rs beside the declaring module (next to lib.rs, main.rs or
-# mod.rs, else in the directory named for its file).  `spans` holds each
-# file's test items, outermost first: a `#[cfg(test)]`-style item has a
-# header, from its attribute to its own first line.
+# Where test code is.  `files` lists each file that is entirely test
+# code: a `tests.rs`, a file marked `#![cfg(test)]`, and the file of a
+# `#[cfg(test)] mod name;` with every module under it.  That file is
+# name.rs or name/mod.rs, next to a declaring lib.rs, main.rs or mod.rs,
+# and otherwise in the directory named for the declaring file.  `spans`
+# has each file's test items, outermost first.  An item under an
+# attribute such as `#[cfg(test)]` has a header, from the attribute to
+# the item's own first line.
 def test_code($nodes; $paths):
   ([$nodes[] | select(.ruleId == "test-module-file")
     | (.file | if test("(^|/)(lib|main|mod)\\.rs$") then sub("[^/]+$"; "")
@@ -121,9 +124,9 @@ def in_test($code; $function):
          .bytes.start <= $function.range.byteOffset.start
          and .bytes.end >= $function.range.byteOffset.end);
 
-# The analyzer numbers a clone's lines counting neither blank lines nor
-# `//` comments: for each file, the source line of each line it counts,
-# and whether that line only closes delimiters.
+# For each file, the source line of each line that the analyzer counts,
+# and whether that line only closes delimiters.  The analyzer numbers a
+# clone's lines without counting blank lines or `//` comments.
 def code_lines($nodes):
   [$nodes[] | select(.ruleId == "source")
    | .range.start.line as $first
@@ -142,7 +145,7 @@ def clone_side($lines; $file; $line; $size):
     then error("invalid clone coordinates for \($file)")
     else $code[$line - 1:$line - 1 + $size] end;
 
-# Which part of its file a source line is in: "outside" test code, a
+# The part of its file that a source line is in: "outside" test code, a
 # test item's "header", or the test code of one file or outermost item.
 def region($code; $file; $at):
   if $code.files[$file] then "file"
@@ -150,12 +153,13 @@ def region($code; $file; $at):
              | if .header and $at <= .item then "header" else "item \(.item)" end)
        // "outside" end;
 
-# An exact clone pair, judged.  A pair counts when six consecutive lines
-# of it stay, in each file, outside test code or inside one test item,
-# none of the six a test item's header; and when at least half its lines
-# are more than closing delimiters, which agree with every other line
-# that closes the same depth at the same indentation.  It is test code's
-# when any of its lines is.
+# Decides whether an exact clone pair counts, and whether as test code.
+# It counts when two things are true.  In each file, six consecutive
+# lines of it are all outside test code or all inside one test item, and
+# none of the six is in a test item's header.  And at least half its
+# lines are more than closing delimiters, since those match any other
+# lines that close the same depth at the same indentation.  A pair with
+# any line in test code counts as test code.
 def judge($code; $lines):
   . as $pair
   | clone_side($lines; .file1; .line1; .similar_lines) as $one
@@ -221,8 +225,9 @@ def valid_baseline:
      and (.clones | counts) and (.test_clones | counts)
   then . else error("invalid metrics baseline") end;
 
-# Whether a key's file is in the crates $scope narrows to: everything
-# when $scope is null, else {crates: all [{name, dir}], selected: names}.
+# Whether a key's file is in one of the crates that $scope selects.  A
+# null $scope selects everything; otherwise it is
+# {crates: all [{name, dir}], selected: names}.
 def in_scope($scope):
   $scope == null
   or ((key_file | crate_of($scope.crates)) as $crate | $scope.selected | index($crate) != null);
@@ -255,8 +260,8 @@ def compare_clones($metric; $before; $after):
 def clone_summary($before; $after):
   $after | with_entries(.value = {baseline: $before[.key], current: .value});
 
-# The comparison of $now, a snapshot narrowed to $scope (see in_scope),
-# with $base, the baseline.
+# Compares $now, a snapshot of the crates in $scope (see in_scope), with
+# the baseline $base.
 def compare($base; $now; $scope):
   ($base | valid_baseline) as $base
   | (if $base.analyzer != $now.analyzer
@@ -276,8 +281,8 @@ def compare($base; $now; $scope):
 
 def compare($base; $now): compare($base; $now; null);
 
-# The baseline $base with what $now measured of $scope in place of what
-# it held there.  With no $base, $now alone.
+# The baseline $base with its entries for the crates in $scope replaced
+# by those of $now.  With no $base, it is $now alone.
 def rebase($base; $now; $scope):
   if $base == null then $now | del(.files)
   else ($base | valid_baseline)

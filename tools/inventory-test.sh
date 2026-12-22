@@ -1,7 +1,7 @@
 #!/bin/sh
-# inventory-test.sh — specification for tools/inventory.jq, which holds
-# the loom models and Kani harnesses that run to the inventory checked
-# in beside them.  Each case states the exact result.  Emits JSON;
+# inventory-test.sh — specification for tools/inventory.jq, which
+# compares the loom models and Kani harnesses that ran with the checked-in
+# inventory.  Each case states the exact result.  Emits JSON;
 # exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 

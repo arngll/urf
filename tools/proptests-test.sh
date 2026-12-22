@@ -1,5 +1,5 @@
 #!/bin/sh
-# proptests-test.sh — specification for the codec property gate in
+# proptests-test.sh — specification for the codec property check in
 # proptests.jq.  Each case states the exact result.  Emits JSON;
 # exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1

@@ -1,10 +1,10 @@
 #!/bin/sh
-# metrics-test.sh — specification for the metrics ratchet, tools/metrics.sh
-# and tools/metrics.jq.  tools/metrics-tests.jq states the comparison
-# case by case; the fixtures under tools/testdata/metrics* state what a
-# snapshot measures; and a scratch workspace of three crates, built
-# here, states what the script does with a baseline.  No cargo build:
-# the script reads `cargo metadata` alone.
+# metrics-test.sh — specification for the metrics check, tools/metrics.sh
+# and tools/metrics.jq.  tools/metrics-tests.jq specifies the comparison
+# case by case; the fixtures under tools/testdata/metrics* specify what a
+# snapshot measures; and a scratch workspace of three crates, created
+# here, specifies what the script does with a baseline.  There is no
+# cargo build, since the script runs only `cargo metadata`.
 # JSON on stdout; exit 0 = every case holds, 2 = one does not, 1 = the
 # test itself failed.
 cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
@@ -27,7 +27,7 @@ case $? in
   *) : >"$scratch/out.json"; failed 'tools/metrics-tests.jq' ;;
 esac
 
-# What a snapshot measures, of the fixtures.
+# What a snapshot of the fixtures measures.
 fixtures=0
 fixture() {
   # fixture NAME STATUS DIR JQ-FILTER WANT
@@ -87,7 +87,7 @@ expect() {
   cases=$((cases + 1))
 }
 holds() {
-  # holds NAME FILTER [FILE] — FILTER holds of the last output (or FILE)
+  # holds NAME FILTER [FILE] — FILTER is true of the last output (or FILE)
   jq -e "$2" "${3:-$scratch/out.json}" >/dev/null 2>&1 || failed "$1"
 }
 baseline=$ws/tools/metrics-baseline.json
@@ -225,7 +225,7 @@ expect 'cfg variants of a function' 0 -p beta --snapshot
 holds 'cfg variants are keyed apart' \
   '(.functions | keys) == ["beta/src/lib.rs::::pty #[cfg(not(unix))]", "beta/src/lib.rs::::pty #[cfg(unix)]"]'
 
-# Exact clones, counted in code that ships and in test code apart.
+# Exact clones are counted separately in code that ships and in test code.
 clone_files() {
   cat >"$ws/beta/src/alpha.rs" <<EOF
 ${1}pub fn alpha() {
@@ -336,7 +336,7 @@ EOF
 clones 'a run of closing delimiters in two files is no clone' 0 0
 rm "$ws/beta/src/alpha.rs" "$ws/beta/src/beta.rs"
 
-# Test code, everywhere it stands, is measured apart.
+# Test code is measured separately, wherever it is.
 src=$ws/beta/src
 mkdir -p "$src/device/checks" "$src/aux/verify"
 cat >"$src/lib.rs" <<'RUST'

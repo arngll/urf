@@ -1,9 +1,9 @@
 #!/bin/sh
 # il2p.sh: differential test of the IL2P coder against KK4HEJ's il2p-test,
 # and a bit-error-rate sweep in which timberwolf must decode every packet
-# il2p-test decodes.  il2p-test is built from the reference tree, never
-# vendored; IL2P_TEST overrides its location.  --compare judges a report
-# read from stdin.  Exit 0 = clean, 2 = blocked.
+# il2p-test decodes.  il2p-test is built from the reference tree and is
+# not vendored; IL2P_TEST overrides its location.  --compare checks a
+# report read from stdin.  Exit 0 = clean, 2 = blocked.
 set -eu
 cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
 

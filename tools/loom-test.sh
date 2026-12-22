@@ -1,12 +1,12 @@
 #!/bin/sh
 # loom-test.sh — specification for tools/loom.sh: a tools/test.sh that
-# exits nonzero with no report blocks, and says so, a clean report of
-# the listed models passes, and a crate is built with the cfgs
-# loom.json lists for it.  It runs this repo's loom.sh and inventory.jq
-# on a fixture crate with one loom model, listed in the fixture's
-# loom.json under a cfg the model needs, beside a tools/test.sh that
-# prints $REPORT and exits $STATUS; then with a fixture that does not
-# build, so the listing fails.
+# exits nonzero with no report blocks, and the report says so; a clean
+# report of the listed models passes; and a crate is built with the cfgs
+# that loom.json lists for it.  It runs this repo's loom.sh and
+# inventory.jq on a fixture crate with one loom model, listed in the
+# fixture's loom.json under a cfg that the model needs, beside a
+# tools/test.sh that prints $REPORT and exits $STATUS.  It then runs them
+# on a fixture that does not build, so that its tests cannot be listed.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 

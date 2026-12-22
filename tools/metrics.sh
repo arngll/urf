@@ -1,5 +1,5 @@
 #!/bin/sh
-# metrics.sh — the function size and complexity ratchet.
+# metrics.sh — the check on function size and complexity.
 #
 #   tools/metrics.sh [-p CRATE]...                    compare with the baseline
 #   tools/metrics.sh [-p CRATE]... --rebaseline [--force]
@@ -7,24 +7,25 @@
 #   tools/metrics.sh --snapshot DIR                   ... of every .rs under DIR
 #
 # rust-stats-generator measures every function of the workspace's
-# member crates (or of the crates -p names), less integration tests
-# under tests/ and fuzz targets under fuzz/.  No function in
-# tools/metrics-baseline.json may rise in cyclomatic or cognitive
-# complexity (its length may grow); a function the baseline does not
-# name may not exceed 10, 15 and 60 lines; and no crate's count of
-# exact-clone pairs may rise.  Test code — test module files, tests.rs,
+# member crates (or of the crates given with -p), except integration
+# tests under tests/ and fuzz targets under fuzz/.  For a function in
+# tools/metrics-baseline.json, neither the cyclomatic nor the cognitive
+# complexity may rise, though its length may.  A function that is not in
+# the baseline may not exceed a cyclomatic complexity of 10, a cognitive
+# complexity of 15 and 60 lines.  No crate's count of exact-clone pairs
+# may rise.  The same rules apply to test code, which is counted
+# separately from the code that ships: test module files, tests.rs,
 # `#![cfg(test)]` files, and items under #[cfg(test)], #[cfg(kani)] or
-# #[test] — ratchets alike, counted apart from the code that ships.
-# The comparison is tools/metrics.jq; tools/metrics-test.sh specifies
-# both.
+# #[test].  The comparison is tools/metrics.jq; tools/metrics-test.sh
+# specifies both.
 #
-# ast-grep, by the rules of tools/metrics-scopes.yml, gives each
-# function the scopes that name it and finds the test code.  A file the
-# analyzer cannot parse drops out of its report without a word, so
-# every file measured must be in the report, or the run blocks.
+# ast-grep, with the rules of tools/metrics-scopes.yml, finds the test
+# code and the scopes that each function's key is made from.  The
+# analyzer silently leaves a file it cannot parse out of its report, so
+# the run blocks unless every file measured is in the report.
 #
-# --rebaseline records the tree as it stands, for the crates measured,
-# when the comparison passes: improvements, removed functions, and new
+# --rebaseline records the current tree, for the crates measured, when
+# the comparison passes: improvements, removed functions, and new
 # ones within their limits.  --force records it whatever the comparison
 # says, as when the baseline was taken under a layout or analyzer that
 # no longer exists.  A baseline change belongs in a commit of its own.
@@ -71,9 +72,9 @@ trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 analyzer=$(rust-stats-generator --version 2>"$scratch/error") ||
   fail "cannot run rust-stats-generator: $(cat "$scratch/error")"
 
-# The crates measured, as [{name, dir}], and every member, for the
-# crate a file belongs to: the member whose directory holds it most
-# closely.
+# The crates measured, as [{name, dir}], and all the members, which are
+# needed to find the crate of a file: the member with the innermost
+# directory that contains it.
 if [ -n "$dir" ]; then
   [ -d "$dir" ] || block "no directory $dir"
   root=$dir
@@ -106,7 +107,7 @@ jq -c --rawfile selected "$scratch/selected" '
   | map(select(.name as $n | $names | index($n) != null))' \
   "$scratch/members.json" >"$scratch/crates.json" || fail 'cannot select crates'
 
-# The files measured: each .rs file of the crates, less integration
+# The files measured: each .rs file of the crates, except integration
 # tests and fuzz targets.
 jq -r '.[] | if .dir == "" then "." else .dir end' "$scratch/crates.json" >"$scratch/dirs" ||
   fail 'cannot list crate directories'
@@ -153,7 +154,8 @@ if [ "$mode" = snapshot ]; then
   exit 0
 fi
 
-# What the run narrows to, for the baseline entries it may judge.
+# The crates this run is limited to, which decide the baseline entries it
+# compares.
 if [ -n "$crates" ]; then
   jq -c --slurpfile crates "$scratch/crates.json" \
     '{crates: ., selected: [$crates[0][].name]}' "$scratch/members.json" >"$scratch/scope.json"

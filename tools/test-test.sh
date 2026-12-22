@@ -1,18 +1,18 @@
 #!/bin/sh
-# test-test.sh — specification for tools/test.sh: a red run reports
-# every test, not only those that finished before the first failure;
-# names the binaries whose ignored tests it did not run; a run in which
-# no test ran or nextest exited nonzero blocks and records nextest's
-# status; a hung test is terminated and named; a failing doctest
-# blocks; and a green run is clean.
-# It runs this repo's test.sh and .config/nextest.toml (its slow
-# timeout cut to seconds, its packetd filters aimed at the fixture) on
-# a fixture crate with one passing and two
-# failing tests, one thread at a time, and a binary for nextest.toml's
-# filters to see; then with a filter that matches nothing, with a
-# nextest config nextest rejects, with an ignored test that kills
-# nextest after the passing test, with an ignored test that hangs, and
-# with a crate beside it whose doctest fails.
+# test-test.sh — specification for tools/test.sh: a run with failures
+# reports every test, not only those that finished before the first
+# failure, and names the binaries whose ignored tests it did not run; a
+# run in which no test ran or nextest exited nonzero blocks and records
+# nextest's status; a hung test is terminated and named; a failing
+# doctest blocks; and a run in which every test passes is clean.
+# It runs this repo's test.sh and .config/nextest.toml (with the slow
+# timeout cut to seconds and the packetd filters changed to match the
+# fixture) on a fixture crate with one passing and two failing tests,
+# one thread at a time, and a binary for nextest.toml's filters to
+# match.  It then runs them with a filter that matches nothing, with a
+# config that nextest rejects, with an ignored test that kills nextest
+# after the passing test, with an ignored test that hangs, and with a
+# crate beside it whose doctest fails.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 

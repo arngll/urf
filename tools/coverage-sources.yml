@@ -1,8 +1,9 @@
 # coverage-sources.yml — the ast-grep rules of coverage.sh's source
-# inventory, which coverage.jq's sources/1 reads: every file a
-# workspace run must measure, so that a file no test links cannot fall
-# out of the ratchet unseen.  This one: a function with a body, in a
-# file that is not test code by its name.
+# inventory, which coverage.jq's sources/1 reads.  The inventory lists
+# every file that a workspace run must measure, so that a file no test
+# links is reported and not silently left out.  This first rule finds a
+# function with a body, in a file whose name does not mark it as test
+# code.
 id: source-fn
 language: Rust
 ignores:
@@ -18,10 +19,10 @@ rule:
     field: body
     kind: block
 ---
-# A module of its own file declared under #[cfg(test)], #[cfg(kani)],
-# a loom cfg, the fuzz feature or #[cfg(all(test, x))]: a plain test
-# run measures none of it (a Kani proof, a loom model or a fuzz
-# entry), or it is test code.
+# A module in a file of its own, declared under #[cfg(test)],
+# #[cfg(kani)], a loom cfg, the fuzz feature or #[cfg(all(test, x))].  It
+# is either test code, or a Kani proof, loom model or fuzz entry that an
+# ordinary test run does not measure.
 id: gated-module
 language: Rust
 rule:

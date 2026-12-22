@@ -1,10 +1,10 @@
 #!/bin/sh
 # sim-test.sh — specification for tools/sim.sh: a tools/test.sh that
-# exits nonzero with no report blocks, and says so; a clean report
-# passes; a failing seed is named; -p runs the simulation it names
-# alone, and a simulation there is none of is refused.  It runs this
-# repo's sim.sh beside a tools/test.sh that prints $REPORT and exits
-# $STATUS, for every simulation.
+# exits nonzero with no report blocks, and the report says so; a clean
+# report passes; a failing seed is named; -p runs only the simulation it
+# names, and an unknown simulation is refused.  It runs this repo's
+# sim.sh beside a tools/test.sh that prints $REPORT and exits $STATUS,
+# for every simulation.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 

@@ -1,13 +1,14 @@
-# verify.jq — tools/verify-build.sh's report, from the records it
-# slurps: {reason: "lint"|"tests"|"specs", status: N, report: R}, R
-# being tools/lint.sh's, tools/test.sh's and the specifications' JSON
-# (or {error: TEXT} when one printed none).  Blocked when a record is
-# missing, a gate exits nonzero, a report is an error or blocked, or no
-# test ran.  tools/verify-build-test.sh specifies it.
+# verify.jq — tools/verify-build.sh's report.  Its input is the slurped
+# records {reason: "lint"|"tests"|"specs", status: N, report: R}, where R
+# is the JSON printed by tools/lint.sh, tools/test.sh or the
+# specifications (or {error: TEXT} when one printed none).  The report is
+# blocked when a record is missing, a check exited nonzero, a report is an
+# error or blocked, or no test ran.  tools/verify-build-test.sh specifies
+# it.
 
 def gate($name): [.[] | select(.reason == $name)] | first;
 
-# A gate's record is clean when it exited 0 with a report that is
+# A record is clean when its check exited 0 with a report that is
 # neither an error nor blocked.
 def clean:
   . != null and .status == 0

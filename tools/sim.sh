@@ -1,7 +1,7 @@
 #!/bin/sh
-# sim.sh — the simulation gate: SIM_SEEDS seeds (default 500), from
-# SIM_FIRST (default 0), of each deterministic simulation, every seed
-# checked for its properties:
+# sim.sh — the simulation check.  It runs SIM_SEEDS seeds (default 500),
+# from SIM_FIRST (default 0), of each deterministic simulation, and
+# checks the simulation's properties for every seed:
 #
 #   packetd  packetd/src/sim_tests.rs and sim_tests/: a run of two or
 #            three stations over a faulty channel
@@ -9,23 +9,23 @@
 #            forwarding mail to each other, by FBB or ABTP, over a
 #            faulty link
 #
-# A seed runs the same way every time, so a failure names its seed,
-# and SIM_FIRST=<seed> SIM_SEEDS=1 runs it alone; every seed a multiple
-# of 50 runs twice, and blocks unless it runs the same way; SIM_TRACE=1
-# shows each of packetd's frames as it is sent and heard (with
+# A seed runs the same way every time.  A failure names its seed, and
+# SIM_FIRST=<seed> SIM_SEEDS=1 runs that seed alone.  Every seed that is a
+# multiple of 50 runs twice, and blocks unless both runs are the same.
+# SIM_TRACE=1 shows each of packetd's frames as it is sent and heard (with
 # tools/test.sh, whose report quotes the failing test's output).
-# stationd's is built optimized, with debug assertions and overflow
-# checks kept, since its ABTP handshakes are slow unoptimized, and with
-# --cfg tokio_unstable, which lets it seed the runtime's own choices, in
-# a target directory of its own (target/sim/stationd, or
+# stationd's simulation is built optimized, because its ABTP handshakes
+# are slow otherwise, but keeps debug assertions and overflow checks.  It
+# is built with --cfg tokio_unstable, which lets it seed the runtime's own
+# choices, in a target directory of its own (target/sim/stationd, or
 # $CARGO_TARGET_DIR/stationd), so the usual one is left alone.
-# A tools/test.sh that exits nonzero blocks, and one that emits no
-# report says so under its simulation's `error`.
+# A tools/test.sh that exits nonzero blocks, and if it emits no report,
+# its simulation's `error` says so.
 #
 #   tools/sim.sh [-p packetd|stationd]...   the simulations named, or both
 #
 # Emits JSON, each simulation's report under `simulations`; exit 0 =
-# every seed held, exit 2 = blocked.
+# every seed passed, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
 usage() {

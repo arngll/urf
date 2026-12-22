@@ -9,19 +9,21 @@
 #
 # packetd's src/sync.rs gives its models loom's primitives under
 # `--cfg packetd_loom`.  A model is named as nextest names it, "BINARY
-# TEST".  Loom runs on every crate loom.json names and every crate
-# whose src/ holds a `loom_models` module, or on the crates `-p CRATE`
-# (repeatable) names; each crate is built with its own cfgs added to
-# RUSTFLAGS, in a target directory of its own (target/loom/CRATE, or
-# $CARGO_TARGET_DIR/CRATE), so the usual one is left alone.  The models that ran are held to
-# loom.json through tools/inventory.jq: one deleted, renamed or failing
-# blocks, and so does a new one until it is listed.  Emits JSON, with
-# each crate's tools/test.sh report under `crates` and the comparison
-# under `inventory`; exit 0 = every listed model ran and held, exit 2 =
-# blocked.  A tools/test.sh that exits nonzero blocks, and one that
-# emits no report says so under its crate's `error`, and its models
-# count as failed.  A listing that fails names no model, so every
-# listed one is missing.
+# TEST".  Loom runs on every crate in loom.json and every crate with a
+# `loom_models` module under its src/, or only on the crates given with
+# `-p CRATE` (repeatable).  Each crate is built with its own cfgs added
+# to RUSTFLAGS, in a target directory of its own (target/loom/CRATE, or
+# $CARGO_TARGET_DIR/CRATE), so the usual one is left alone.
+# tools/inventory.jq compares the models that ran with loom.json.  A
+# model that was deleted, renamed or failed blocks, and so does a new one
+# until it is listed.  Emits JSON, with each crate's tools/test.sh report
+# under `crates` and the comparison under `inventory`; exit 0 = every
+# listed model ran and passed, exit 2 = blocked.
+#
+# A tools/test.sh that exits nonzero blocks.  If it emits no report, its
+# crate's `error` says so and the crate's models count as failed.  If
+# nextest cannot list a crate's tests, every model in loom.json for that
+# crate is reported as missing.
 cd "$(dirname "$0")/.." || exit 1
 
 usage() {

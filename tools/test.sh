@@ -8,11 +8,11 @@
 # Default: --workspace.
 # Exit 0 = clean, exit 2 = blocked: an error, a failed test, no test
 # run, nextest exiting nonzero, or a doctest failing.  nextest's status
-# is under `nextest`, with the last lines of its stderr when nonzero;
-# `tests.not_run` names the binaries holding #[ignore]d tests this did
-# not run (tools/interop.sh runs them), so a clean report says what it
-# does not cover.  Logic in tools/test-report.jq; tools/test-test.sh
-# specifies it.
+# is under `nextest`, with the last lines of its stderr when nonzero.
+# `tests.not_run` lists the binaries with #[ignore]d tests that this run
+# left out (tools/interop.sh runs them), so a clean report says what it
+# does not cover.  tools/test-report.jq makes the report, and
+# tools/test-test.sh specifies it.
 cd "$(dirname "$0")/.." || exit 1
 top=$(jj root 2>/dev/null || git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
 

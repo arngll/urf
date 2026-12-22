@@ -1,8 +1,8 @@
 #!/bin/sh
 # check.sh — quick compile check; emit JSON diagnostics only.
 # Usage: tools/check.sh [-p CRATE]...   (default: the whole workspace)
-# Exit 0 = clean, exit 2 = errors/warnings, or cargo failing with no
-# error to say why (a crate -p names that is not in the workspace),
+# Exit 0 = clean, exit 2 = errors/warnings, or cargo failed without
+# reporting one (as when -p names a crate that is not in the workspace),
 # exit 1 = bad usage.
 cd "$(dirname "$0")/.." || exit 1
 top=$(jj root 2>/dev/null || git rev-parse --show-toplevel 2>/dev/null) && cd "$top"

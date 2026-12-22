@@ -1,31 +1,31 @@
 #!/bin/sh
-# mutants.sh — mutation testing: how much of what the code does would
-# the tests notice changing.  It mutates the crates
-# tools/mutants-baseline.json holds a baseline for (packetd's protocol
-# crate) and those tools/mutants-scope.json names, or those `-p CRATE`
-# (repeatable) names, each on its own.  tools/mutants-scope.json keys
-# the files a crate's mutants are drawn from by crate, as
-# workspace-relative globs (`{"urf": ["urf/src/types/**"]}`); a crate
-# it does not name is mutated whole.
+# mutants.sh — mutation testing, which measures how many small changes
+# to the code the tests would notice.  It mutates the crates in
+# tools/mutants-baseline.json and tools/mutants-scope.json, or those
+# given with `-p CRATE` (repeatable), each on its own.
+# tools/mutants-scope.json gives, by crate, the files that the crate's
+# mutants are taken from, as workspace-relative globs
+# (`{"urf": ["urf/src/types/**"]}`); a crate that is not in it is
+# mutated whole.
 # Property tests draw a fixed seed, so that caught means caught and not
 # a lucky draw.
 #
-# With no mode it is the gate for a change: only the lines the working
-# change touches are mutated, and a mutant the tests miss blocks unless
-# tools/mutants-allowed.json names it with the reason it is let stand.
+# With no mode it checks a change: only the lines the working change
+# touches are mutated, and a mutant the tests miss blocks unless
+# tools/mutants-allowed.json lists it with the reason it is allowed.
 #
-# `--run` mutates the whole of each crate (hours; run it detached) and
-# blocks when a crate's share caught falls below its baseline in
-# tools/mutants-baseline.json, both counted without the mutants
-# tools/mutants-allowed.json names, or a mutant missed is neither in
-# the crate's baseline missed list nor allowed.  `--rebaseline` records
-# a whole run of each crate as its baseline, in a commit of its own;
-# `--rebaseline -p CRATE` adds a crate to the gate.
+# `--run` mutates the whole of each crate (hours; run it detached).  It
+# blocks when the share of a crate's mutants that were caught falls below
+# its baseline in tools/mutants-baseline.json, both counted without the
+# mutants in tools/mutants-allowed.json, and when a missed mutant is
+# neither in the crate's baseline missed list nor allowed.
+# `--rebaseline` records a whole run of each crate as its baseline, in a
+# commit of its own; `--rebaseline -p CRATE` adds a crate to the check.
 #
-# The baseline is keyed by crate, {CRATE: {caught, missed, timeout}};
-# a mutant is named as tools/mutants.jq names it: cargo-mutants' name,
-# whose path is workspace-relative, less its line and column, and the
-# line as the mutant changes it.  tools/mutants-test.sh specifies it.
+# The baseline is keyed by crate, {CRATE: {caught, missed, timeout}}.
+# tools/mutants.jq names a mutant by cargo-mutants' name for it, whose
+# path is workspace-relative, without the line and column, followed by
+# the line as the mutant changes it.  tools/mutants-test.sh specifies it.
 # The Kani harnesses in proofs.rs files are not built by the tests, so
 # they are not mutated.
 # Emits JSON; exit 0 = clean, exit 2 = blocked, exit 1 = the tool failed.
@@ -63,7 +63,8 @@ if [ "$mode" = change ]; then
   jj diff --no-pager --git -r @ >"$scratch/diff" || exit 1
 fi
 
-# The names of the mutants cargo-mutants put in $1's outcome file $2.
+# The names of the mutants that cargo-mutants listed in $1's outcome file
+# $2.
 names() {
   [ -f "$1/mutants.out/$2.txt" ] || { echo '[]'; return; }
   jq -R -s -c -L tools --slurpfile mutants "$1/mutants.out/mutants.json" '

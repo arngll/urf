@@ -1,34 +1,34 @@
 #!/bin/sh
-# daily.sh — the daily run: every long gate, once a day, each under a
-# timeout, gathered into one JSON report written to
+# daily.sh — the daily run: every long check, once a day, each under a
+# timeout, with one JSON report of them all written to
 # target/daily/YYYY-MM-DD.json and printed.
-# Usage: tools/daily.sh [GATE]...   (default: every gate below)
+# Usage: tools/daily.sh [GATE]...   (default: every check below)
 #
-# The gates, in order: the whole workspace's tests (test), the live
+# The checks, in order: the whole workspace's tests (test), the live
 # interop tests, Kani, loom, TLA+, the simulation seeds, property-test
 # depth, the GPU shaders' agreement with their CPU implementations
 # (skipped, not passed, with no GPU), mutation testing, coverage,
 # metrics, fuzzing (each target's full time box), the modem's decode,
-# channel and every-phase channel, IL2P and RS gates, and its real-time
+# channel and every-phase channel, IL2P and RS checks, and its real-time
 # margins (bench).
-# tools/quality.sh runs them, one after another; this gives each its
-# timeout, keeps each gate's own report and log in
-# target/daily/YYYY-MM-DD/, and makes the day's report of them.
+# tools/quality.sh runs them one after another.  This script sets each
+# one's timeout, keeps its report and log in target/daily/YYYY-MM-DD/,
+# and combines the reports into one for the day.
 #
-# Each gate's entry is {gate, status, exit, blocked, report}, status
-# being "clean", "blocked" (exit 2, or a report that is blocked or not
+# Each check's entry is {gate, status, exit, blocked, report}.  The status
+# is "clean", "blocked" (exit 2, or a report that is blocked or not
 # one JSON object), "failed" (any other exit), "timeout", or "missing"
-# ({gate, status: "missing"}: no such script yet).  `report` is the
-# gate's own JSON; the last lines of its stderr are kept under `log`
-# when it is not clean.  Anything but clean blocks the run.
+# ({gate, status: "missing"}: there is no such script).  `report` is the
+# check's own JSON, and `log` has the last lines of its stderr when it is
+# not clean.  Any status other than clean blocks the run.
 #
 # Environment:
 #   DAILY_DIR                where the reports go (default target/daily)
 #   DAILY_DATE               the report's date (default today, UTC)
-#   QUALITY_TIMEOUT          seconds for every gate without its own
-#   QUALITY_TIMEOUT_<GATE>   seconds for that gate (default below)
-#   FUZZ_RUNS                executions a fuzz target (default: its time box)
-# Exit 0 = every gate clean, exit 2 = a gate not clean, exit 1 = this
+#   QUALITY_TIMEOUT          seconds for every check without its own
+#   QUALITY_TIMEOUT_<GATE>   seconds for that check (default below)
+#   FUZZ_RUNS                executions per fuzz target (default: its time box)
+# Exit 0 = every check clean, exit 2 = a check not clean, exit 1 = this
 # script, or tools/quality.sh, failed.  tools/daily-test.sh specifies it.
 cd "$(dirname "$0")/.." || exit 1
 top=$(jj root 2>/dev/null || git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
@@ -36,9 +36,9 @@ top=$(jj root 2>/dev/null || git rev-parse --show-toplevel 2>/dev/null) && cd "$
 dir=${DAILY_DIR:-target/daily}
 date=${DAILY_DATE:-$(date -u +%Y-%m-%d)}
 
-# name:default-seconds.  fuzz: tools/fuzz.json's budgets add up to
-# some 31,200 s; interop: an hour, and the first build of LinBPQ and
-# JNOS2.
+# Each entry is name:default-seconds.  The time budgets in
+# tools/fuzz.json add up to 66,400 s.  interop is given an hour, and time
+# for the first build of LinBPQ and JNOS2.
 all="test:7200 interop:7200 kani:7200 loom:3600 tla:7200 tla-traces:7200 sim:3600
 proptests:3600 gpu:1800 mutants:28800 coverage:7200 metrics:1800 fuzz:36000
 decode:3600 channel:3600 channel-every-phase:7200 il2p:1800 rs:1800 bench:1800"
@@ -84,7 +84,7 @@ if ! printf '%s' "$summary" | jq -e 'objects | has("gates")' >/dev/null 2>&1; th
   exit 1
 fi
 
-# Each gate's own report and log, inlined.
+# The day's report contains each check's own report and log.
 for gate in $gates; do
   report=$(jq -s -c 'if length == 0 then null elif length == 1 then .[0] else . end' "$dir/$date/$gate.json" \
     2>/dev/null) || report=null

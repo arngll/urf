@@ -1,8 +1,8 @@
 #!/bin/sh
-# mutants-test.sh — specification for the names mutants.jq gives
+# mutants-test.sh — specification for the names that mutants.jq gives to
 # mutants, which tools/mutants-baseline.json and
-# tools/mutants-allowed.json are keyed on.  Each case states the exact
-# name.  Emits JSON; exit 0 = every case holds, exit 2 = blocked.
+# tools/mutants-allowed.json use.  Each case states the exact name.
+# Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
 stub=$(mktemp -d) || exit 1

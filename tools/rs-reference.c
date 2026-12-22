@@ -3,9 +3,10 @@
 // A line-oriented front end to KK4HEJ's rs-test Reed-Solomon decoder,
 // linked against its sources from the reference tree by tools/rs.sh.
 // Each input line is a first consecutive root, a parity symbol count and
-// a hex block over GF(2^8) with polynomial 285; each output line answers
-// it with "ok <count> <block>" when rs-test corrects the block, count
-// symbols changed, or "err <result>" with its negative result.
+// a hex block over GF(2^8) with polynomial 285.  It produces one output
+// line: "ok <count> <block>" when rs-test corrects the block, where count
+// is the number of symbols changed, or "err <result>" with rs-test's
+// negative result.
 
 #include <stdio.h>
 #include <stdlib.h>

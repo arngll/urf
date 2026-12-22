@@ -3,12 +3,12 @@
 # - --check leaves the tree as it found it, and blocks on an
 #   unformatted file and on what clippy would fix;
 # - its clippy --fix step applies a fix in a jj workspace (a .jj
-#   directory and no .git) and in a git repository, and refuses in a
-#   tree with neither, which then reports the warning it left;
+#   directory and no .git) and in a git repository, and in a tree with
+#   neither it refuses and reports the warning;
 # - it lints a fuzz/ workspace beside the crate, naming its files
 #   under fuzz/;
 # - with -p it formats and fixes only the crate named, and leaves its
-#   neighbour in the workspace as it was.
+#   neighbor in the workspace as it was.
 # It runs this repo's lint.sh on copies of fixture crates whose one
 # function compares a length with zero.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
@@ -17,8 +17,8 @@ cd "$(dirname "$0")/.." || exit 1
 unset GIT_DIR GIT_WORK_TREE
 fixtures=$(mktemp -d) || exit 2
 trap 'rm -rf "$fixtures"' EXIT HUP INT TERM
-# The fixtures are their own trees; git must not find the one around
-# a temporary directory.
+# Each fixture is a tree of its own, so git must not find a repository
+# that the temporary directory is inside.
 export GIT_CEILING_DIRECTORIES="$fixtures"
 
 manifest() {
@@ -72,8 +72,8 @@ check_status=$?
 cmp -s "$fixtures/check/src/lib.rs" "$fixtures/check/before.rs"
 unchanged=$?
 
-# The status, report and second source line of tree $1, linted with
-# the rest of the arguments.
+# Lints tree $1 with the rest of the arguments, and prints the status,
+# the report and the second line of the source.
 fix() {
   tree=$1
   shift
