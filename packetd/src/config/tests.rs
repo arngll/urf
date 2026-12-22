@@ -1342,8 +1342,7 @@ peers {
 }
 "#;
     let err = Config::parse(input).unwrap_err();
-    let msg = err.to_string();
-    assert!(msg.contains("v20, v20+, v22, or auto"), "error should list valid modes: {msg}");
+    assert_eq!(err.to_string(), "peers N7LEM = \"bogus\": expected v20, v20+, v22, v22-, or auto");
 }
 
 #[test]

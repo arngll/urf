@@ -1023,7 +1023,7 @@ fn parse_peers(
             let mode = argument(entry, callsign)?;
             let mode = mode
                 .parse::<protocol::ax25::Version>()
-                .map_err(|_| invalid(callsign, &mode, "expected v20, v20+, v22, or auto"))?;
+                .map_err(|_| invalid(callsign, &mode, "expected v20, v20+, v22, v22-, or auto"))?;
             peers.insert(id, mode);
         }
         Ok(peers)
