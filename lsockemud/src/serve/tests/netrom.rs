@@ -271,9 +271,10 @@ async fn an_interrupted_blocking_connect_still_placed_is_fill_then_ealready_to_f
     recorder.netrom_circuits_as(Some(circuit()));
     recorder.hold_calls();
     let socket = lsockemud.bound_to_nr0().await;
-    lsockemud.give_up_on(&socket, connect(to_node())).await;
+    let connecting = lsockemud.asking(&socket, connect(to_node()));
     until(|| (recorder.netrom_connects().len() == 1).then_some(())).await;
-    assert_eq!(lsockemud.call(&socket, Call::Interrupted).await, Reply::Fill);
+    connecting.interrupt();
+    assert_eq!(connecting.replied().await, Reply::Fill);
     let count = fill(&socket);
     let filled = Call::Filled { count };
     assert_eq!(lsockemud.call(&socket, filled).await, failed(libc::EALREADY));

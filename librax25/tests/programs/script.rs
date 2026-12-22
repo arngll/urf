@@ -7,7 +7,7 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rax25_wire::{Family, Kind, Name, Reply, Request};
+use rax25_wire::{Family, Interrupted, Kind, Name, Reply, Request};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::fs::MemfdFlags;
 use rustix::io::Errno;
@@ -18,7 +18,8 @@ use rustix::net::{
 use tempfile::TempDir;
 
 const LONGEST: usize = 65_536;
-const PATIENCE: Duration = Duration::from_secs(5);
+const PATIENCE: Duration = Duration::from_secs(15);
+const BACKLOG: i32 = 8;
 
 pub struct Lsockemud {
     _directory: TempDir,
@@ -57,13 +58,23 @@ impl Lsockemud {
         let path = directory.path().join("lsockemud.sock");
         let listener = unix();
         rustix::net::bind(&listener, &SocketAddrUnix::new(&path).unwrap()).unwrap();
-        rustix::net::listen(&listener, 8).unwrap();
+        rustix::net::listen(&listener, BACKLOG).unwrap();
         patient(&listener);
         Self { _directory: directory, path, listener }
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn accepting_no_more(&self) -> Vec<OwnedFd> {
+        (0..=BACKLOG)
+            .map(|_| {
+                let waiting = unix();
+                rustix::net::connect(&waiting, &SocketAddrUnix::new(&self.path).unwrap()).unwrap();
+                waiting
+            })
+            .collect()
     }
 
     pub fn asked(&self, expected: Request) -> Asked {
@@ -144,6 +155,13 @@ impl Asked {
             "the program sent or closed: {:?}",
             ready[0].revents()
         );
+        self
+    }
+
+    pub fn interrupted(self) -> Self {
+        let mut data = [0; 16];
+        let received = rustix::net::recv(&self.connection, &mut data, RecvFlags::empty()).unwrap();
+        assert_eq!(Interrupted::read(&data[..received.0]), Ok(Interrupted));
         self
     }
 

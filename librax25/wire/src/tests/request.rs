@@ -5,7 +5,7 @@ use proptest::prelude::*;
 
 use super::KZ2X_1;
 use super::strategy::{self, any_request};
-use crate::{Call, Error, Monotonic, Request};
+use crate::{Call, Error, Interrupted, Monotonic, Request};
 
 fn assert_wire(request: Request, message: &[u8]) {
     assert_eq!(request.write(), message);
@@ -51,8 +51,18 @@ fn filled_carries_the_count() {
 }
 
 #[test]
-fn interrupted_carries_nothing() {
-    assert_wire(Request::Call(Call::Interrupted), &[1, 16]);
+fn interrupted_carries_nothing_and_is_no_request() {
+    assert_eq!(Interrupted.write(), [1, 16]);
+    assert_eq!(Interrupted::read(&[1, 16]), Ok(Interrupted));
+    assert_eq!(Request::read(&[1, 16]), Err(Error::Operation(16)));
+}
+
+#[test]
+fn a_message_that_is_not_an_interruption_is_not_read_as_one() {
+    assert_eq!(Interrupted::read(&[]), Err(Error::Truncated));
+    assert_eq!(Interrupted::read(&[2, 16]), Err(Error::Version(2)));
+    assert_eq!(Interrupted::read(&[1, 6]), Err(Error::Operation(6)));
+    assert_eq!(Interrupted::read(&[1, 16, 0]), Err(Error::Trailing(1)));
 }
 
 #[test]
@@ -219,6 +229,15 @@ proptest! {
     fn any_octets_are_refused_or_are_a_request_written_as_them(message in vec(any::<u8>(), 0..48)) {
         if let Ok(request) = Request::read(&message) {
             prop_assert_eq!(request.write(), message);
+        }
+    }
+
+    #[test]
+    fn any_octets_are_refused_or_are_the_interruption_written_as_them(
+        message in prop_oneof![any_message(), vec(any::<u8>(), 0..4)]
+    ) {
+        if let Ok(interrupted) = Interrupted::read(&message) {
+            prop_assert_eq!(interrupted.write(), message);
         }
     }
 }

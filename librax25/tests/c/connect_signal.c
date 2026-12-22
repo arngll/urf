@@ -37,7 +37,7 @@ int main(int argc, char **argv)
 	sigset_t hangup;
 	int fd;
 
-	if (argc != 2)
+	if (argc != 3)
 		return 2;
 	handle(SIGUSR1, SA_RESTART);
 	handle(SIGUSR2, 0);
@@ -48,10 +48,7 @@ int main(int argc, char **argv)
 	sigaddset(&hangup, SIGHUP);
 	sigprocmask(SIG_BLOCK, &hangup, NULL);
 	OPEN("socket", fd, socket(atoi(argv[1]), SOCK_SEQPACKET, 0));
-	connect_once(fd);
-	connect_once(fd);
-	connect_once(fd);
-	connect_once(fd);
-	connect_once(fd);
+	for (int left = atoi(argv[2]); left > 0; left--)
+		connect_once(fd);
 	return 0;
 }

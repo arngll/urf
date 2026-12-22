@@ -22,6 +22,10 @@
   "librax25/wire/src/request.rs::Call": {
     "covered_by": "librax25/wire/src/request.rs::Request"
   },
+  "librax25/wire/src/request.rs::Interrupted": {
+    "round_trip": "rax25-wire tests::request::interrupted_carries_nothing_and_is_no_request",
+    "never_panics": "rax25-wire tests::request::any_octets_are_refused_or_are_the_interruption_written_as_them"
+  },
   "librax25/wire/src/request.rs::Request": {
     "round_trip": "rax25-wire tests::request::a_request_reads_back_as_written",
     "never_panics": "rax25-wire tests::request::any_octets_are_refused_or_are_a_request_written_as_them"

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: ISC
 
 use std::os::fd::{AsFd, OwnedFd};
+use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
 use rax25_wire::{Call, Family, Kind, Reply, Request};
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 
-use crate::program::{Linking, Program};
+use crate::program::{Linking, Program, Running};
 use crate::script::{Asked, Lsockemud, Socket, text};
 
 const KZ2X_1: [u8; 16] = [
@@ -402,16 +403,14 @@ fn connect_interrupted_program(
     let lsockemud = Lsockemud::new();
     let argument = domain.to_string();
     let program = Program::build("connect_signal.c", linking)
-        .start(lsockemud.path(), &[std::path::Path::new(&argument)]);
+        .start(lsockemud.path(), &[Path::new(&argument), Path::new("5")]);
     let ours = Socket::new(family, Kind::Seqpacket);
     lsockemud.asked(socket(domain, 5, 0)).alone().attaching(&done(), &ours.program);
     let connect = call(Call::Connect { nonblocking: false, address: KZ2X_2.to_vec() });
-    let interrupted = call(Call::Interrupted);
     for signal in [libc::SIGUSR1, libc::SIGUSR2] {
         let placed = lsockemud.asked(connect.clone()).about(&ours.name);
         program.signal(signal);
-        placed.closed_by_the_program();
-        lsockemud.asked(interrupted.clone()).about(&ours.name).reply(&Reply::Fill);
+        placed.interrupted().reply(&Reply::Fill);
         filled(&lsockemud, &ours).reply(&failed(placing));
     }
     let answered = lsockemud.asked(connect.clone()).about(&ours.name);
@@ -422,8 +421,7 @@ fn connect_interrupted_program(
     for (signal, outcome) in [(libc::SIGUSR2, done()), (libc::SIGUSR1, failed(libc::ETIMEDOUT))] {
         let placed = lsockemud.asked(connect.clone()).about(&ours.name);
         program.signal(signal);
-        placed.closed_by_the_program();
-        lsockemud.asked(interrupted.clone()).about(&ours.name).reply(&outcome);
+        placed.interrupted().reply(&outcome);
     }
     let expected = format!(
         "socket: descriptor EDOM\n\
@@ -475,6 +473,65 @@ fn a_blocking_netrom_connect_a_signal_interrupts_is_ealready_or_eintr_as_its_han
 fn a_blocking_rose_connect_a_signal_interrupts_is_ealready_or_eintr_as_its_handler_restarts_or_not()
 {
     connect_interrupted_program(Linking::Linked, Family::Rose, 11, libc::EALREADY, "EALREADY");
+}
+
+const UNANSWERED: &str = "socket: descriptor EDOM\n\
+                          connect: -1 ETIMEDOUT\n\
+                          \x20 handled: 1\n";
+
+fn connecting_once(lsockemud: &Lsockemud) -> (Running, Socket, Asked) {
+    let program = Program::build("connect_signal.c", Linking::Linked)
+        .start(lsockemud.path(), &[Path::new("3"), Path::new("1")]);
+    let ours = Socket::new(Family::Ax25, Kind::Seqpacket);
+    lsockemud.asked(socket(3, 5, 0)).alone().attaching(&done(), &ours.program);
+    let connect = call(Call::Connect { nonblocking: false, address: KZ2X_2.to_vec() });
+    let placed = lsockemud.asked(connect).about(&ours.name);
+    (program, ours, placed)
+}
+
+#[test]
+fn an_interruption_lsockemud_never_answers_is_etimedout_and_the_handler_runs() {
+    let lsockemud = Lsockemud::new();
+    let (program, _ours, placed) = connecting_once(&lsockemud);
+    program.signal(libc::SIGUSR2);
+    placed.interrupted().closed_by_the_program();
+    assert_eq!(program.output(), UNANSWERED);
+    lsockemud.heard_nothing();
+}
+
+#[test]
+fn a_count_of_filler_lsockemud_never_answers_is_etimedout_and_the_handler_runs() {
+    let lsockemud = Lsockemud::new();
+    let (program, ours, placed) = connecting_once(&lsockemud);
+    program.signal(libc::SIGUSR2);
+    placed.interrupted().reply(&Reply::Fill);
+    filled(&lsockemud, &ours).closed_by_the_program();
+    assert_eq!(program.output(), UNANSWERED);
+    lsockemud.heard_nothing();
+}
+
+#[test]
+fn a_blocking_connect_lsockemud_never_accepts_is_etimedout() {
+    let lsockemud = Lsockemud::new();
+    let _waiting = lsockemud.accepting_no_more();
+    let program = Program::build("connect_once.c", Linking::Linked).start(lsockemud.path(), &[]);
+    let expected = "socketpair: 0 EDOM\n\
+                    bind(rax25/ax25/seqpacket/<pid>): 0 EDOM\n\
+                    connect: -1 ETIMEDOUT\n";
+    assert_eq!(program.output(), expected);
+}
+
+#[test]
+fn a_blocking_connect_that_cannot_watch_for_signals_is_emfile_before_lsockemud_hears_of_it() {
+    let lsockemud = Lsockemud::new();
+    let program = Program::build("connect_once.c", Linking::Linked)
+        .start(lsockemud.path(), &[Path::new("one-descriptor-left")]);
+    let expected = "socketpair: 0 EDOM\n\
+                    bind(rax25/ax25/seqpacket/<pid>): 0 EDOM\n\
+                    setrlimit: 0 EDOM\n\
+                    connect: -1 EMFILE\n";
+    assert_eq!(program.output(), expected);
+    lsockemud.heard_nothing();
 }
 
 fn interrupted_fill_program(linking: Linking) {

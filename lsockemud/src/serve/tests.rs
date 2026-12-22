@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use packet_api::v1;
-use rax25_wire::{Call, Family, Kind, Monotonic, Name, Reply, Request};
+use rax25_wire::{Call, Family, Interrupted, Kind, Monotonic, Name, Reply, Request};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::net::SendFlags;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
@@ -214,10 +214,15 @@ impl Lsockemud {
         exchange(&self.path, request.write(), attached).await
     }
 
+    fn asking(&self, socket: &OwnedFd, call: Call) -> Asking {
+        let connection = connected(&self.path);
+        set_receive_timeout(&connection);
+        send(&connection, &Request::Call(call).write(), Some(socket.as_fd()));
+        Asking { connection }
+    }
+
     async fn give_up_on(&self, socket: &OwnedFd, call: Call) {
-        let gave_up = connected(&self.path);
-        set_receive_timeout(&gave_up);
-        send(&gave_up, &Request::Call(call).write(), Some(socket.as_fd()));
+        let Asking { connection: gave_up } = self.asking(socket, call);
         rustix::net::shutdown(&gave_up, rustix::net::Shutdown::Write).unwrap();
         let closed = tokio::task::spawn_blocking(move || receive(&gave_up)).await.unwrap();
         assert_eq!(closed.data, bytes::Bytes::new());
@@ -260,6 +265,26 @@ impl Lsockemud {
         let socket = answer.attached.unwrap();
         let name = String::from_utf8(name_of(&socket)).unwrap();
         (socket, name)
+    }
+}
+
+struct Asking {
+    connection: OwnedFd,
+}
+
+impl Asking {
+    fn interrupt(&self) {
+        send(&self.connection, &Interrupted.write(), None);
+    }
+
+    async fn replied(&self) -> Reply {
+        let connection = self.connection.try_clone().unwrap();
+        let message = tokio::task::spawn_blocking(move || receive(&connection)).await.unwrap();
+        Reply::read(&message.data).unwrap()
+    }
+
+    async fn heard_nothing_more(&self) {
+        assert!(!readable_within(&self.connection, HELD_OFF).await, "a second reply");
     }
 }
 
@@ -1200,9 +1225,10 @@ async fn an_interrupted_blocking_connect_still_placed_is_fill_then_einprogress_a
     recorder.circuits_as(Some(established()));
     recorder.hold_calls();
     let socket = lsockemud.bound_on_vhf().await;
-    lsockemud.give_up_on(&socket, connect(to_n0call())).await;
+    let connecting = lsockemud.asking(&socket, connect(to_n0call()));
     until(|| (recorder.connects().len() == 1).then_some(())).await;
-    assert_eq!(lsockemud.call(&socket, Call::Interrupted).await, Reply::Fill);
+    connecting.interrupt();
+    assert_eq!(connecting.replied().await, Reply::Fill);
     let count = fill(&socket);
     let filled = Call::Filled { count };
     assert_eq!(lsockemud.call(&socket, filled).await, failed(libc::EINPROGRESS));
@@ -1221,9 +1247,10 @@ async fn an_interrupted_blocking_connect_still_placed_that_then_fails_leaves_so_
     let (lsockemud, recorder) = recorded().await;
     recorder.hold_calls();
     let socket = lsockemud.bound_on_vhf().await;
-    lsockemud.give_up_on(&socket, connect(to_n0call())).await;
+    let connecting = lsockemud.asking(&socket, connect(to_n0call()));
     until(|| (recorder.connects().len() == 1).then_some(())).await;
-    assert_eq!(lsockemud.call(&socket, Call::Interrupted).await, Reply::Fill);
+    connecting.interrupt();
+    assert_eq!(connecting.replied().await, Reply::Fill);
     let count = fill(&socket);
     let filled = Call::Filled { count };
     assert_eq!(lsockemud.call(&socket, filled).await, failed(libc::EINPROGRESS));
@@ -1239,12 +1266,14 @@ async fn an_interrupted_blocking_connect_whose_call_connected_meanwhile_is_0_and
     recorder.circuits_as(Some(established()));
     recorder.hold_calls();
     let socket = lsockemud.bound_on_vhf().await;
-    lsockemud.give_up_on(&socket, connect(to_n0call())).await;
+    let connecting = lsockemud.asking(&socket, connect(to_n0call()));
     until(|| (recorder.connects().len() == 1).then_some(())).await;
     recorder.connects_held(0);
     let peer = done(&to_n0call());
     lsockemud.until_answered(&socket, Call::GetPeerName, &peer).await;
-    assert_eq!(lsockemud.call(&socket, Call::Interrupted).await, done(&[]));
+    connecting.interrupt();
+    assert_eq!(connecting.replied().await, done(&[]));
+    connecting.heard_nothing_more().await;
     assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, failed(libc::EISCONN));
     send(&socket, b"first\r", None);
     assert_eq!(written(&recorder, 1).await, [&b"first\r"[..]]);
@@ -1255,13 +1284,68 @@ async fn an_interrupted_blocking_connect_whose_call_failed_meanwhile_is_the_call
     let (lsockemud, recorder) = recorded().await;
     recorder.hold_calls();
     let socket = lsockemud.bound_on_vhf().await;
-    lsockemud.give_up_on(&socket, connect(to_n0call())).await;
+    let connecting = lsockemud.asking(&socket, connect(to_n0call()));
     until(|| (recorder.connects().len() == 1).then_some(())).await;
     recorder.tells_held(0, timed_out());
     lsockemud.until_answered(&socket, ioctl(SIOCAX25GETINFO), &done(&BOUND_INFO)).await;
-    assert_eq!(lsockemud.call(&socket, Call::Interrupted).await, failed(libc::ETIMEDOUT));
+    connecting.interrupt();
+    assert_eq!(connecting.replied().await, failed(libc::ETIMEDOUT));
+    connecting.heard_nothing_more().await;
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
     assert!(writable_within(&socket, Duration::ZERO).await);
+}
+
+#[tokio::test]
+async fn an_interruption_sent_right_behind_its_connect_is_answered_after_the_call_is_placed() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_calls();
+    for placed in 1..=50 {
+        let socket = lsockemud.bound_on_vhf().await;
+        let connecting = lsockemud.asking(&socket, connect(to_n0call()));
+        connecting.interrupt();
+        assert_eq!(connecting.replied().await, Reply::Fill);
+        until(|| (recorder.connects().len() == placed).then_some(())).await;
+    }
+}
+
+#[tokio::test]
+async fn an_interrupted_connect_answered_at_once_has_that_one_reply() {
+    let (lsockemud, _recorder) = recorded().await;
+    let (datagram, _) = lsockemud.made(AF_AX25, SOCK_DGRAM, 0).await;
+    let bound = lsockemud.call(&datagram, bind(sockaddr_ax25(KZ2X_7, 1, &[KZ2X_1]))).await;
+    assert_eq!(bound, done(&[]));
+    let connecting = lsockemud.asking(&datagram, connect(to_n0call()));
+    connecting.interrupt();
+    assert_eq!(connecting.replied().await, done(&[]));
+    connecting.heard_nothing_more().await;
+    let unbound = lsockemud.ax25().await;
+    let connecting = lsockemud.asking(&unbound, connect(to_n0call()));
+    connecting.interrupt();
+    assert_eq!(connecting.replied().await, failed(libc::EINVAL));
+    connecting.heard_nothing_more().await;
+}
+
+#[tokio::test]
+async fn interrupting_a_second_threads_connect_leaves_the_first_waiting_for_the_call() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.circuits_as(Some(established()));
+    recorder.hold_calls();
+    let socket = lsockemud.bound_on_vhf().await;
+    let first = lsockemud.asking(&socket, connect(to_n0call()));
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    let second = lsockemud.asking(&socket, connect(to_n0call()));
+    second.interrupt();
+    assert_eq!(second.replied().await, failed(libc::EINPROGRESS));
+    first.heard_nothing_more().await;
+    recorder.connects_held(0);
+    assert_eq!(first.replied().await, done(&[]));
+}
+
+#[tokio::test]
+async fn an_interruption_with_no_request_before_it_is_eproto() {
+    let (lsockemud, _recorder) = recorded().await;
+    let answer = exchange(&lsockemud.path, Interrupted.write(), None).await;
+    assert_eq!(Reply::read(&answer.data), Ok(failed(libc::EPROTO)));
 }
 
 #[tokio::test]
