@@ -90,6 +90,14 @@ selection=${packages:---workspace}
 
 cache=${TMPDIR:-/tmp}
 
+unbuilt() {
+  directory=$1
+  shift
+  for program in "$@"; do
+    [ -x "$directory/$program" ] || printf '%s ' "$program"
+  done
+}
+
 linbpq_missing=
 if [ -n "$LINBPQ_BIN" ]; then
   # The operator said where it is.  Never build over it, and never
@@ -216,12 +224,13 @@ fi
 [ -n "$libax25_missing" ] || export LIBAX25_PREFIX="$prefix"
 
 ax25apps_missing=
+ax25apps_programs='bin/call bin/listen sbin/ax25mond sbin/ax25rtd sbin/ax25rtctl'
 src=${AX25APPS_SRC:-/home/cross/reference/ax25-apps}
 build=$cache/ax25-apps-interop-build
 prefix=$cache/ax25-apps-interop
 if [ -n "$libax25_missing" ]; then
-  ax25apps_missing="call and listen need libax25, which is missing"
-elif [ -x "$prefix/bin/call" ] && [ -x "$prefix/bin/listen" ]; then
+  ax25apps_missing="ax25-apps needs libax25, which is missing"
+elif [ -z "$(unbuilt "$prefix" $ax25apps_programs)" ]; then
   :
 elif ! git -C "$src" cat-file -e 'ax25-apps-0.0.8-rc5^{commit}' 2>/dev/null; then
   ax25apps_missing="no ax25-apps 0.0.8-rc5 at $src (set AX25APPS_SRC)"
@@ -235,13 +244,14 @@ else
       ./configure --prefix="$prefix" \
         CPPFLAGS="-I$build/include -I$LIBAX25_PREFIX/include" \
         LDFLAGS="-L$LIBAX25_PREFIX/lib -Wl,-rpath,$LIBAX25_PREFIX/lib" &&
-      make -C call -j"$(nproc)" &&
-      make -C call install &&
-      make -C listen -j"$(nproc)" &&
-      make -C listen install
+      for directory in call listen ax25mond ax25rtd; do
+        make -C "$directory" -j"$(nproc)" &&
+          make -C "$directory" install || exit 1
+      done
   ) >"$build.log" 2>&1
-  [ -x "$prefix/bin/call" ] && [ -x "$prefix/bin/listen" ] || {
-    ax25apps_missing="call or listen from ax25-apps did not build; see $build.log"
+  missing=$(unbuilt "$prefix" $ax25apps_programs)
+  [ -z "$missing" ] || {
+    ax25apps_missing="ax25-apps did not build ${missing% }; see $build.log"
     tail -n 20 "$build.log" >&2
   }
 fi
@@ -252,14 +262,16 @@ command -v fakeroot >/dev/null ||
   fakeroot_missing="ax25d sets its service's groups, which only root may, and there is no fakeroot"
 
 ax25tools_missing=
+ax25tools_programs='sbin/ax25d sbin/axctl sbin/axparms sbin/axspawn sbin/axwrapper sbin/beacon
+  sbin/mheardd sbin/rxecho bin/mheard bin/axgetput bin/bget bin/bput sbin/kissparms sbin/netromd
+  sbin/nrattach sbin/nrparms sbin/rsattach sbin/rsdwnlnk sbin/rsparms sbin/ttylinkd
+  sbin/ax25_call sbin/netrom_call sbin/rose_call'
 src=${AX25TOOLS_SRC:-/home/cross/reference/ax25-tools}
 build=$cache/ax25-tools-interop-build
 prefix=$cache/ax25-tools-interop
 if [ -n "$libax25_missing" ]; then
-  ax25tools_missing="ax25d, beacon, rsdwnlnk and the user_call programs need libax25, which is missing"
-elif [ -x "$prefix/sbin/ax25d" ] && [ -x "$prefix/sbin/beacon" ] &&
-  [ -x "$prefix/sbin/rsdwnlnk" ] && [ -x "$prefix/sbin/ax25_call" ] &&
-  [ -x "$prefix/sbin/netrom_call" ] && [ -x "$prefix/sbin/rose_call" ]; then
+  ax25tools_missing="ax25-tools needs libax25, which is missing"
+elif [ -z "$(unbuilt "$prefix" $ax25tools_programs)" ]; then
   :
 elif ! git -C "$src" cat-file -e 'ax25-tools-0.0.10-rc5^{commit}' 2>/dev/null; then
   ax25tools_missing="no ax25-tools 0.0.10-rc5 at $src (set AX25TOOLS_SRC)"
@@ -273,15 +285,22 @@ else
         CPPFLAGS="-I$LIBAX25_PREFIX/include" \
         LDFLAGS="-L$LIBAX25_PREFIX/lib -Wl,-rpath,$LIBAX25_PREFIX/lib" &&
       make scm-version.h &&
-      make -C ax25 -j"$(nproc)" install-sbinPROGRAMS install-man sbin_PROGRAMS="ax25d beacon" &&
-      make -C rose -j"$(nproc)" install-sbinPROGRAMS sbin_PROGRAMS="rsdwnlnk" &&
+      make -C ax25 -j"$(nproc)" install-sbinPROGRAMS install-binPROGRAMS install-man \
+        sbin_PROGRAMS="ax25d axctl axparms axspawn axwrapper beacon mheardd rxecho" \
+        bin_PROGRAMS="mheard" &&
+      make -C ax25/axgetput -j"$(nproc)" install &&
+      make -C kiss -j"$(nproc)" install-sbinPROGRAMS install-man sbin_PROGRAMS="kissparms" &&
+      make -C netrom -j"$(nproc)" install-sbinPROGRAMS install-man \
+        sbin_PROGRAMS="netromd nrattach nrparms" &&
+      make -C rose -j"$(nproc)" install-sbinPROGRAMS install-man \
+        sbin_PROGRAMS="rsattach rsdwnlnk rsparms" &&
+      make -C tcpip -j"$(nproc)" install-sbinPROGRAMS install-man sbin_PROGRAMS="ttylinkd" &&
       make -C user_call -j"$(nproc)" install-sbinPROGRAMS \
         sbin_PROGRAMS="ax25_call netrom_call rose_call"
   ) >"$build.log" 2>&1
-  [ -x "$prefix/sbin/ax25d" ] && [ -x "$prefix/sbin/beacon" ] &&
-    [ -x "$prefix/sbin/rsdwnlnk" ] && [ -x "$prefix/sbin/ax25_call" ] &&
-    [ -x "$prefix/sbin/netrom_call" ] && [ -x "$prefix/sbin/rose_call" ] || {
-    ax25tools_missing="ax25d, beacon, rsdwnlnk or a user_call program from ax25-tools did not build; see $build.log"
+  missing=$(unbuilt "$prefix" $ax25tools_programs)
+  [ -z "$missing" ] || {
+    ax25tools_missing="ax25-tools did not build ${missing% }; see $build.log"
     tail -n 20 "$build.log" >&2
   }
 fi

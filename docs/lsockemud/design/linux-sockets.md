@@ -2150,11 +2150,14 @@ with the disconnect held back in the same way: its program must read
 `ENETRESET` and have its other requests answered before the circuit ends.
 
 The live tests, under `tools/interop.sh`, build `libax25` at its last
-revision before the kernel's removal (`2355f52`), and, at their last
-releases before it, `call` and `listen` from ax25-apps 0.0.8-rc5 and
-`ax25d`, `beacon`, `rsdwnlnk`, `ax25_call`, `netrom_call` and
-`rose_call` from ax25-tools 0.0.10-rc5, all unmodified.  A program of
-ours, linked with that `libax25` and with librax25, lists the ports
+revision before the kernel's removal (`2355f52`), and programs of
+ax25-apps 0.0.8-rc5 and ax25-tools 0.0.10-rc5, their last releases
+before it, all unmodified.  From ax25-apps they are `call`, `listen`,
+`ax25mond`, `ax25rtd` and `ax25rtctl`.  From ax25-tools they are those
+that open an AX.25, NET/ROM, ROSE or packet socket or change an
+interface, and those `ax25d` starts on a socket it accepted.  The
+programs that work on kernel devices and line disciplines, such as
+`kissattach`, are left out.  A program of ours, linked with that `libax25` and with librax25, lists the ports
 `ax25_config_load_ports` loads from an `axports` the test writes.  They
 must be those whose interface lsockemud serves and whose port the live
 packetd has, and no others.  `call` connects through lsockemud and
