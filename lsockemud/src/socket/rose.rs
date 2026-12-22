@@ -26,7 +26,7 @@ use crate::names::{self, Take};
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
-use crate::socket::seqpacket::{self, Mode, Restart};
+use crate::socket::seqpacket::{self, Mode, Restart, StillConnecting};
 use crate::socket::{
     self, Administered, Answer, Ask, Asker, CallDecision, ConnectOutcome, Decision, Place,
     Privilege, Reading, Reported, Ringing, SocketLevel, Written, refuse,
@@ -38,6 +38,7 @@ const DATA: u8 = 0;
 const NO_CIRCUIT: u32 = 0;
 const NO_NEIGHBOR: usize = 0;
 const NOTHING_UNSENT: u32 = 0;
+const STILL_CONNECTING: StillConnecting = StillConnecting::Already;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Name {
@@ -220,7 +221,7 @@ impl socket::Seqpacket for Seqpacket {
 
     fn interrupted(&mut self) {
         if let Binding::Bound(Bound { stage: Stage::Plain(state), .. }) = &mut self.binding {
-            state.interrupted(Errno::ALREADY);
+            state.interrupted(STILL_CONNECTING);
         }
     }
 
@@ -447,7 +448,7 @@ impl Seqpacket {
     fn restart(&mut self) -> Restart<Self> {
         match &mut self.binding {
             Binding::Bound(Bound { stage: Stage::Plain(state), .. }) => {
-                state.restart(Errno::ALREADY)
+                state.restart(STILL_CONNECTING)
             }
             Binding::Bound(Bound {
                 stage: Stage::Ringing { .. } | Stage::Answering { .. },

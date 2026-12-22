@@ -24,7 +24,7 @@ use crate::linux::{self, Backlog, OptionLength, Queue};
 use crate::names::{self, Take};
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
-use crate::socket::seqpacket::{self, Filler, Mode, Restart};
+use crate::socket::seqpacket::{self, Filler, Mode, Restart, StillConnecting};
 use crate::socket::{
     self, Administered, Answer, Ask, Asker, CallDecision, ConnectOutcome, Controlled, Decision,
     Place, Privilege, Reading, Reported, SocketLevel, Written, refuse,
@@ -38,6 +38,7 @@ const LEFT_TO_PACKETD: [CircuitOptionName; 2] =
     [CircuitOptionName::Window, CircuitOptionName::Extseq];
 const SENDING_FLAGS: i32 = libc::MSG_DONTWAIT | libc::MSG_EOR;
 const ROUND_TRIPS_PER_T1: u32 = 2;
+const STILL_CONNECTING: StillConnecting = StillConnecting::InProgress;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Port {
@@ -284,7 +285,7 @@ impl socket::Seqpacket for Seqpacket {
 
     fn interrupted(&mut self) {
         if let Binding::Bound { state, .. } = &mut self.block.binding {
-            state.interrupted(Errno::INPROGRESS);
+            state.interrupted(STILL_CONNECTING);
         }
     }
 
@@ -424,7 +425,7 @@ impl Seqpacket {
         let given = SockaddrOctets::read(octets)?;
         let ControlBlock { ports, binding, options, iamdigi, .. } = &mut self.block;
         let Binding::Bound { address, state } = binding else { return Err(Errno::INVAL) };
-        if let Restart::Answered(decision) = state.restart(Errno::INPROGRESS) {
+        if let Restart::Answered(decision) = state.restart(STILL_CONNECTING) {
             return Ok(decision);
         }
         let peer = Peer::called(given, *iamdigi)?;

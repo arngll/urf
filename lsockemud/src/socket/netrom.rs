@@ -28,13 +28,14 @@ use crate::names::{self, Take};
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
-use crate::socket::seqpacket::{self, Mode, Restart};
+use crate::socket::seqpacket::{self, Mode, Restart, StillConnecting};
 use crate::socket::{
     self, Administered, Answer, Asker, CallDecision, ConnectOutcome, Decision, Place, Privilege,
     Reading, Reported, SocketLevel, Written, refuse,
 };
 
 const NOTHING_UNSENT: u32 = 0;
+const STILL_CONNECTING: StillConnecting = StillConnecting::Already;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Name {
@@ -198,7 +199,7 @@ impl socket::Seqpacket for Seqpacket {
 
     fn interrupted(&mut self) {
         if let Binding::Bound(bound) = &mut self.binding {
-            bound.state.interrupted(Errno::ALREADY);
+            bound.state.interrupted(STILL_CONNECTING);
         }
     }
 
@@ -351,7 +352,7 @@ impl Seqpacket {
 
     fn restart(&mut self) -> Restart<Self> {
         match &mut self.binding {
-            Binding::Bound(bound) => bound.state.restart(Errno::ALREADY),
+            Binding::Bound(bound) => bound.state.restart(STILL_CONNECTING),
             Binding::Unbound(Unbound::Listening { .. }) => Restart::Answered(refuse(Errno::ISCONN)),
             Binding::Unbound(Unbound::Unconnected) => Restart::Place,
         }
