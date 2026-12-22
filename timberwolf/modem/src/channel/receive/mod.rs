@@ -18,6 +18,16 @@ pub enum Event {
     Rejected(Framing),
 }
 
+#[cfg(test)]
+impl Event {
+    fn outcome(self) -> Result<Vec<u8>, Framing> {
+        match self {
+            Self::Decoded { payload, .. } => Ok(payload.to_vec()),
+            Self::Rejected(framing) => Err(framing),
+        }
+    }
+}
+
 /// A receiver for one modulation.
 pub enum Receiver {
     Afsk(Afsk),

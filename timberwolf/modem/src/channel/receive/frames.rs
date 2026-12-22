@@ -89,3 +89,33 @@ fn il2p_event(
         Err(_) => events.push(Event::Rejected(Framing::Il2p(crc))),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIGURE_3_4: &[u8] = b"\x98\x94\x6e\xa0\x40\x40\xe0\x98\x6e\x98\x8a\x9a\x40\x61\x3e\xf0";
+
+    const FLAG_ABORT_AND_FIGURE_3_4: &str = "01111110 0100 1111111 1111110 \
+         00011001 00101001 01110110 00000101 00000010 00000010 00000111 \
+         00011001 01110110 00011001 01010001 01011001 00000010 10000110 \
+         011111000 00001111 \
+         01110111 000111110 \
+         01111110";
+
+    fn heard(push: impl Fn(&mut Frames, bool, &mut Vec<Event>)) -> Vec<Result<Vec<u8>, Framing>> {
+        let mut frames = Frames::new(&[Framing::Hdlc]);
+        let mut events = Vec::new();
+        for bit in FLAG_ABORT_AND_FIGURE_3_4.chars().filter(|c| !c.is_whitespace()) {
+            push(&mut frames, bit == '1', &mut events);
+        }
+        events.into_iter().map(Event::outcome).collect()
+    }
+
+    #[test]
+    fn a_frame_whose_flag_directly_follows_an_abort_is_received() {
+        let expected = [Err(Framing::Hdlc), Ok(FIGURE_3_4.to_vec())];
+        assert_eq!(heard(|frames, bit, events| frames.push(bit, bit, events)), expected);
+        assert_eq!(heard(|frames, bit, events| frames.push_soft(bit, 1.0, events)), expected);
+    }
+}

@@ -411,13 +411,7 @@ mod tests {
         let mut path = Path::new(coding::Code::None.decoder(), &[IL2P_CRC]);
         let mut events = Vec::new();
         path.process(symbols, 0, &mut events, &mut Vec::new());
-        events
-            .into_iter()
-            .map(|event| match event {
-                Event::Decoded { payload, .. } => Ok(payload.to_vec()),
-                Event::Rejected(framing) => Err(framing),
-            })
-            .collect()
+        events.into_iter().map(Event::outcome).collect()
     }
 
     fn damaged(positions: &[usize]) -> Vec<bool> {
