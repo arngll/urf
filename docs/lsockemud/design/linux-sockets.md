@@ -1120,7 +1120,7 @@ and a callsign, with digipeaters, in `sockaddr_rose` or
 | `listen`, `accept` | Listens at the name; answers each call as it rings, or with `ROSE_DEFER` leaves it ringing. A second `listen` fails with `EOPNOTSUPP`, and `listen` on a socket that is connecting or connected with `EINVAL`, as in the kernel |
 | `write`, `read` | One packet each, as the next paragraph says. With `ROSE_QBITINCL` the first octet of each says whether it is qualified data, nonzero for qualified on a write and 1 or 0 on a read, and is not part of the data; without it qualified data is read as data |
 | `getsockname`, `getpeername` | Always the full form: the socket's address, callsign and digipeaters, or the far end's |
-| `ROSE_T1`, `ROSE_T2`, `ROSE_T3`, `ROSE_HOLDBACK`, `ROSE_IDLE` | The circuit's T1, T2, T3, hold-back and idle timeout, in the kernel's units, given with the call or the answer and changed on a live circuit where packetd allows it |
+| `ROSE_T1`, `ROSE_T2`, `ROSE_T3`, `ROSE_HOLDBACK`, `ROSE_IDLE` | The circuit's T1, T2, T3, hold-back and idle timeout, in the kernel's units: 1 to 4,294,967 seconds, and 0 to 71,582 minutes for the idle timeout, 0 for none. A longer one is refused with `EINVAL`, as by a kernel whose clock ran at 1000 Hz. Given with the call or the answer and changed on a live circuit where packetd allows it |
 | `SIOCRSGCAUSE`, `SIOCRSSCAUSE` | Read and set the socket's cause and diagnostic: those its last refused call was cleared with, or those set, which its own clear carries |
 | `SIOCRSACCEPT` | Answers the call that a socket accepted under `ROSE_DEFER` still holds ringing; on any other socket returns 0 and does nothing |
 | `SIOCRSGL2CALL` | The callsign of the station's ROSE node, from packetd's identity, asked each time; seven octets of zero when the identity names no ROSE node, as the kernel's read before one was set |
@@ -1740,9 +1740,8 @@ is the same code for each.
   Rust allows that only over a frame with nothing left to drop, which
   librax25 does not promise of its frames.  None of libax25, ax25-apps,
   ax25-tools and FPAC leaves a handler this way.
-* `AX25_T1`, `AX25_T2` and `AX25_T3`, `NETROM_T1`, `NETROM_T2` and
-  `NETROM_T4`, and `ROSE_T1`, `ROSE_T2`, `ROSE_T3` and `ROSE_HOLDBACK`,
-  accept any number of seconds from 1, and `NETROM_IDLE` and `ROSE_IDLE`
+* `AX25_T1`, `AX25_T2` and `AX25_T3`, and `NETROM_T1`, `NETROM_T2` and
+  `NETROM_T4`, accept any number of seconds from 1, and `NETROM_IDLE`
   any number of minutes, where the kernel's upper limit depended on the
   rate of its clock.  packetd refuses a timer longer than it allows when
   the call is placed.
