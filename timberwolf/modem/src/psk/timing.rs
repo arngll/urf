@@ -193,7 +193,8 @@ mod tests {
     fn generate_qpsk_signal(symbols: &[Iq], sps: f32, num_samples: usize) -> Vec<Iq> {
         let mut output = vec![Iq::default(); num_samples];
 
-        // Simple rectangular pulse shaping (for testing — real system uses RRC).
+        // Rectangular pulses are enough for this test.  The modem uses RRC
+        // pulses.
         let sps_int = sps.round() as usize;
         for (i, &sym) in symbols.iter().enumerate() {
             let start = i * sps_int;
@@ -243,7 +244,6 @@ mod tests {
             expected
         );
 
-        // Verify the TED runs and produces symbols at roughly the right rate.
         assert!(
             recovered.len() > 20,
             "should produce symbols after convergence, got {}",

@@ -164,7 +164,7 @@ impl Detector {
     }
 }
 
-/// Builder for the O-QPSK/QPSK demodulator.
+/// Builder for the BPSK, QPSK and O-QPSK demodulator.
 pub struct OqpskDemodBuilder {
     symbol_rate: f32,
     sample_rate: f32,
@@ -315,12 +315,10 @@ impl OqpskDemodBuilder {
     }
 }
 
-/// O-QPSK / QPSK demodulator.
+/// BPSK, QPSK and O-QPSK demodulator.
 ///
 /// Processes complex baseband I/Q samples and produces soft symbol
-/// decisions.  The output buffer (`SoftSymbol` vec) is designed for
-/// batch consumption by a FEC decoder — collect symbols from multiple
-/// `process()` calls, then pass the batch to Viterbi.
+/// decisions, which can be passed to a FEC decoder.
 pub struct OqpskDemod {
     /// Matched RRC filter for I channel.
     rrc_i: Fir,
@@ -350,9 +348,10 @@ impl OqpskDemod {
         OqpskDemodBuilder::new(symbol_rate, sample_rate).mode(Mode::Oqpsk).build()
     }
 
-    /// Takes one filtered sample.  If it completes a preamble, and the
-    /// loops are further from the measured carrier and timing than they
-    /// would be if they were tracking, sets the loops to the measurement.
+    /// Passes one filtered sample to the preamble measurement.  If the
+    /// sample completes a preamble, and the loops are further from the
+    /// measured carrier and timing than they would be if they were tracking,
+    /// this sets the loops to the measurement.
     fn acquire(&mut self, filtered: Iq) {
         let Some(burst) = self.preamble.push(filtered) else {
             return;
@@ -442,9 +441,8 @@ impl OqpskDemod {
 
     /// Process a chunk of complex baseband samples.
     ///
-    /// Returns soft symbol decisions.  Collect these across calls
-    /// and pass the batch to a FEC decoder.  The returned slice is
-    /// valid until the next call to `process()`.
+    /// Returns the soft decisions for the symbols that were completed in
+    /// this chunk.  The slice is valid until the next call to `process()`.
     pub fn process(&mut self, samples: &[Iq]) -> &[SoftSymbol] {
         self.symbol_buf.clear();
 
@@ -468,10 +466,10 @@ impl OqpskDemod {
         &self.symbol_buf
     }
 
-    /// Process and return hard-decision bits.
+    /// Process a chunk of samples and return hard-decision bits, for use
+    /// without FEC.
     ///
-    /// Convenience method for when FEC is not used.  Returns the
-    /// concatenated hard bits from all symbols in this chunk.
+    /// Returns the concatenated bits of all symbols in this chunk.
     pub fn process_bits(&mut self, samples: &[Iq]) -> Vec<bool> {
         let symbols = self.process(samples);
         let mut bits = Vec::with_capacity(symbols.len() * 2);
@@ -694,10 +692,8 @@ mod tests {
         // We should get roughly one output symbol per input symbol.
         assert!(all_symbols.len() > 100, "too few symbols recovered: {}", all_symbols.len());
 
-        // Verify the demod pipeline runs and produces symbols.
-        // Exact accuracy depends on loop gain tuning; this test validates
-        // the end-to-end pipeline.  Full accuracy tests need calibrated
-        // test vectors with matched TX/RX RRC shaping.
+        // This test only checks that the demodulator runs and produces
+        // symbols.  It does not compare them with the symbols sent.
         assert!(all_symbols.len() > 30, "should produce symbols, got {}", all_symbols.len());
     }
 
@@ -760,7 +756,6 @@ mod tests {
             all_symbols.extend_from_slice(demod.process(chunk));
         }
 
-        // Verify the pipeline produces symbols.
         assert!(
             all_symbols.len() > 30,
             "should produce symbols from loopback, got {}",
@@ -818,12 +813,10 @@ mod tests {
         let mut viterbi = viterbi::ViterbiDecoder::new();
         let decoded = viterbi.decode(&llr_pairs);
 
-        // Verify Viterbi produces output.
+        // This test checks that the transmitter, demodulator and Viterbi
+        // decoder run together.  It does not check the decoded bits, whose
+        // accuracy depends on how the loops converge.
         assert!(!decoded.is_empty(), "Viterbi should produce decoded bits");
-
-        // The full TX→RX→Viterbi pipeline runs end to end.
-        // Exact bit accuracy depends on loop convergence — this test
-        // validates the integration, not the BER.
     }
 }
 

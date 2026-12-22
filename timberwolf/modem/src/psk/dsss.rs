@@ -6,7 +6,7 @@
 //! correlates against all 16 sequences and selects the best match.
 //!
 //! Chip rate: 2 Mchip/s (at 2.4 GHz) or 62.5 kchip/s (sub-GHz).
-//! Data rate: 250 kbps.
+//! Data rate: 250 kbps at 2 Mchip/s.
 //!
 //! The spreading/despreading sits between the O-QPSK modem (which
 //! produces/consumes chips) and the L2 layer (which produces/consumes
@@ -147,7 +147,6 @@ mod tests {
 
     #[test]
     fn sequences_are_distinct() {
-        // Each pair of sequences should have low cross-correlation.
         for (i, a) in CHIP_SEQUENCES.iter().enumerate() {
             for (j, b) in CHIP_SEQUENCES.iter().enumerate().skip(i + 1) {
                 let matching = 32 - (a ^ b).count_ones();
@@ -216,8 +215,7 @@ mod tests {
     #[test]
     fn each_sequence_is_32_chips() {
         for (i, &seq) in CHIP_SEQUENCES.iter().enumerate() {
-            // The sequence should use all 32 bits meaningfully.
-            // Check it's not all zeros or all ones.
+            // Each sequence should have a balanced mix of ones and zeros.
             let ones = seq.count_ones();
             assert!(ones > 8 && ones < 24, "sequence {} has {} ones (expected ~16)", i, ones);
         }

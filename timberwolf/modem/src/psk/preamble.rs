@@ -342,8 +342,8 @@ impl Preamble {
         }
     }
 
-    /// Takes one filtered sample.  Returns the measurement of the burst if
-    /// the sample completes a preamble.
+    /// Adds one filtered sample to the window.  Returns the measurement of
+    /// the burst if the sample completes a preamble.
     pub(super) fn push(&mut self, sample: Iq) -> Option<Acquisition> {
         self.samples.push(sample);
         let product = sample * self.samples.ago(self.period()).conj();

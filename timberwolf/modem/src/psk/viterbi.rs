@@ -3,9 +3,9 @@
 //! Standard NASA/Voyager generators: G1=171₈ (0x79), G2=133₈ (0x5B).
 //! 64-state trellis with soft branch metrics derived from demapper LLRs.
 //!
-//! The decoder processes a batch of soft symbols and produces decoded bits
-//! via traceback.  The batch-oriented API is designed so the inner ACS
-//! (add-compare-select) loop can be offloaded to a GPU compute shader.
+//! The decoder processes a batch of soft symbols and recovers the bits by
+//! traceback.  Working in batches allows the inner ACS (add-compare-select)
+//! loop to run in a GPU compute shader.
 
 mod stream;
 pub use stream::Stream;
@@ -171,10 +171,11 @@ impl Default for ViterbiDecoder {
     }
 }
 
-/// Soft branch metric: sum of LLR × expected bit value.
+/// Returns the soft branch metric, which is the sum of the metrics of the
+/// two channel bits.
 ///
-/// If expected bit is 0, the metric contribution is +llr (positive LLR favors 0).
-/// If expected bit is 1, the metric contribution is -llr (negative LLR favors 1).
+/// A positive LLR favors 0 and a negative one favors 1, so a bit's metric
+/// is +llr if the expected bit is 0 and -llr if it is 1.
 fn branch_metric(llr0: f32, llr1: f32, expected0: bool, expected1: bool) -> f32 {
     let m0 = if expected0 { -llr0 } else { llr0 };
     let m1 = if expected1 { -llr1 } else { llr1 };
@@ -224,7 +225,7 @@ mod tests {
         ];
         let encoded = encode(&data);
 
-        // Convert to perfect LLRs (hard decision, large magnitude).
+        // LLRs for a clean channel.
         let llrs: Vec<(f32, f32)> = encoded
             .iter()
             .map(|&(g1, g2)| {
@@ -252,7 +253,6 @@ mod tests {
         let data: Vec<bool> = (0..32).map(|i| i % 3 == 0).collect();
         let encoded = encode(&data);
 
-        // Add some soft errors (reduce confidence on some bits).
         let mut llrs: Vec<(f32, f32)> = encoded
             .iter()
             .map(|&(g1, g2)| {
@@ -262,9 +262,9 @@ mod tests {
             })
             .collect();
 
-        // Flip a few bits (introduce errors the Viterbi should correct).
+        // Flip a few channel bits, which the decoder should correct.
         if llrs.len() > 10 {
-            llrs[3].0 = -llrs[3].0; // flip one channel bit
+            llrs[3].0 = -llrs[3].0;
             llrs[7].1 = -llrs[7].1;
             llrs[15].0 = -llrs[15].0;
         }
@@ -272,7 +272,6 @@ mod tests {
         let mut dec = ViterbiDecoder::new();
         let decoded = dec.decode(&llrs);
 
-        // Viterbi should correct the errors.
         assert_eq!(&decoded[..data.len()], &data[..], "Viterbi should correct sparse errors");
     }
 
@@ -297,10 +296,9 @@ mod tests {
         let mut dec = ViterbiDecoder::new();
         let decoded = dec.decode(&llrs);
 
-        // Count errors.
         let errors: usize = decoded[..data.len()].iter().zip(&data).filter(|(a, b)| a != b).count();
 
-        // With noise but soft input, Viterbi should have very few errors.
+        // With this noise there should be very few errors.
         assert!(errors <= 3, "too many errors with soft input: {}/{}", errors, data.len());
     }
 }

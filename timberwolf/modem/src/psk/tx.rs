@@ -1,8 +1,8 @@
-//! QPSK transmit modulator.
+//! PSK transmit modulator.
 //!
-//! Maps data bits through optional convolutional encoding,
-//! constellation mapping, and RRC pulse shaping to produce
-//! complex baseband I/Q samples ready for the audio adapter.
+//! Encodes data bits with the channel code, if there is one, maps them to
+//! constellation points, and shapes the points with an RRC filter.  The
+//! output is complex baseband I/Q samples for the audio adapter.
 
 use super::coding::Code;
 use super::constellation::Constellation;
@@ -10,7 +10,7 @@ use super::{Mode, delay::Delay};
 use crate::filter::{Fir, rrc};
 use crate::iq::{Iq, iq};
 
-/// QPSK transmit modulator.
+/// PSK transmit modulator.
 pub struct Tx {
     constellation: Constellation,
     rrc_i: Fir,
@@ -78,7 +78,7 @@ impl Tx {
         let channel_bits = self.coding.encode(data_bits);
         self.pending |= !channel_bits.is_empty();
 
-        // Map pairs of bits to QPSK symbols.
+        // Map each group of bits to a symbol.
         let bits_per_sym = self.constellation.bits_per_symbol() as usize;
         for chunk in channel_bits.chunks(bits_per_sym) {
             let mut sym = 0u8;
@@ -89,7 +89,8 @@ impl Tx {
             }
             let point = self.constellation.map(sym);
 
-            // Upsample: one symbol sample, then sps-1 zeros → RRC shapes it.
+            // Upsample by following the symbol's point with sps-1 zeros, and
+            // shape the result with the RRC filters.
             let shaped_i = self.rrc_i.process(point.re);
             let shaped_q = self.rrc_q.process(point.im);
             self.output_buf.push(iq(shaped_i, self.q_delay.push(shaped_q)));
@@ -140,7 +141,7 @@ mod tests {
         let mut tx_fec = Tx::new(1600.0, 48000.0, 0.25, 65, crate::psk::coding::Code::ViterbiK7);
         let fec_len = tx_fec.modulate(&bits).len();
 
-        // Rate 1/2 FEC doubles the channel bits + tail bits.
+        // The rate-1/2 code doubles the number of bits and adds a tail.
         assert!(
             fec_len > no_fec_len,
             "FEC should produce more samples: {} vs {}",

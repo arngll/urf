@@ -155,13 +155,13 @@ mod tests {
 
     #[test]
     fn demap_noisy_qpsk() {
-        // Symbol 00 at (+s, +s) with noise pushing toward origin.
+        // Symbol 00 at (+s, +s), moved toward the origin by noise.
         let s = std::f32::consts::FRAC_1_SQRT_2;
         let noisy = iq(s - 0.2, s - 0.1);
         let result = demap(Constellation::Qpsk, noisy);
         assert_eq!(result.bits, 0b00, "should still decode as 00");
-        // LLR should be smaller (less confident) than clean.
-        assert!(result.llr[0] > 0.0); // still positive (bit=0)
+        // The LLRs should still have the sign of a 0 bit.
+        assert!(result.llr[0] > 0.0);
         assert!(result.llr[1] > 0.0);
     }
 

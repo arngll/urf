@@ -58,8 +58,8 @@ impl Code {
             (Self::ViterbiK7, Constellation::Bpsk) => vec![
                 Decoder::Viterbi(Box::default()),
                 Decoder::Viterbi(Box::new(Viterbi {
-                    // An erasure takes the first place, so that pairs start one
-                    // bit later.
+                    // Fill the first half of the first pair with an erasure, so
+                    // that every pair starts one bit later.
                     pending: Some(0.0),
                     ..Viterbi::default()
                 })),
@@ -75,9 +75,9 @@ pub enum Decoder {
     Ldpc(stream::Receiver),
 }
 
-/// A streaming Viterbi decoder that takes one channel LLR at a time.  A
-/// BPSK symbol carries only one, so the pair for one code symbol can span
-/// two BPSK symbols.
+/// A streaming Viterbi decoder whose input is one channel LLR at a time.  A
+/// BPSK symbol gives only one LLR, so the pair of LLRs for one code symbol
+/// comes from two BPSK symbols.
 #[derive(Default)]
 pub struct Viterbi {
     stream: Stream,

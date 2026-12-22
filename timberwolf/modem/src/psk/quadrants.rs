@@ -49,8 +49,8 @@ impl Quadrants {
         }
     }
 
-    /// Returns the number of hypotheses that `process` passes symbols to
-    /// its consumer for.
+    /// Returns the number of hypotheses for which `process` passes symbols
+    /// to its consumer.
     pub fn hypotheses(&self) -> usize {
         self.demods.len() + self.restaggers.count()
     }

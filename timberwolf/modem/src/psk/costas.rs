@@ -1,19 +1,21 @@
 //! Costas loop carrier/phase recovery for PSK.
 //!
-//! A decision-directed PLL that tracks the carrier phase of a PSK
-//! signal.  Uses constellation decisions to estimate phase error,
-//! then corrects the input sample.
+//! The Costas loop is a decision-directed PLL that tracks the carrier
+//! phase of a PSK signal.  It estimates the phase error from the
+//! constellation decisions, and corrects each input sample by its current
+//! estimate of the phase.
 //!
-//! The loop has a 4-fold phase ambiguity for QPSK (any 90° rotation
-//! maps to a valid constellation).  Resolution requires a known
-//! preamble or differential encoding.
+//! For QPSK, a rotation by any multiple of 90° maps the constellation onto
+//! itself, so the loop can lock at any of four phases.  It cannot tell
+//! which one is right, so the ambiguity has to be resolved outside the
+//! loop.
 
 use crate::iq::Iq;
 use crate::psk::constellation::{Constellation, demap};
 
 /// Costas loop for carrier/phase recovery.
 pub struct CostasLoop {
-    /// Constellation type (determines phase error estimator).
+    /// The constellation, which determines how the phase error is estimated.
     constellation: Constellation,
     /// Current phase estimate (radians).
     phase: f32,
@@ -176,8 +178,9 @@ mod tests {
     fn tracks_frequency_offset() {
         let mut costas = CostasLoop::new(Constellation::Qpsk, 0.04, 1.0);
 
-        // Symbol sequence with a small frequency offset (0.01 rad/sample).
-        let symbols = [0b00, 0b01, 0b11, 0b10]; // rotating through all quadrants
+        // Symbols from all four quadrants, with a small frequency offset
+        // (0.01 rad/sample).
+        let symbols = [0b00, 0b01, 0b11, 0b10];
         let freq_offset = 0.01_f32;
 
         let mut phase = 0.0_f32;
@@ -192,7 +195,7 @@ mod tests {
 
             let output = costas.process(rotated);
 
-            // Check if we got the right symbol after convergence.
+            // Count the correct symbols once the loop has converged.
             if i > 100 {
                 let decided = demap(Constellation::Qpsk, output);
                 if decided.bits == sym {
