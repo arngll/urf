@@ -79,6 +79,13 @@ struct Asked {
     at: Monotonic,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CallShown {
+    state: CircuitState,
+    timer_left: Duration,
+    idle_left: Duration,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Binding {
     Unbound(Unbound),
@@ -348,7 +355,7 @@ impl socket::Seqpacket for Seqpacket {
         let neighbor =
             through.and_then(|through| neighbors.of(&through.link.port, through.neighbor));
         let call = status.and_then(|status| status.call).or_else(|| self.call_placed(now));
-        let (state, timer_left, idle_left) = bound.call(call);
+        let CallShown { state, timer_left, idle_left } = bound.call(call);
         let socket = RoseSocket {
             destination: bound.destination(),
             source: &bound.sockaddr,
@@ -672,16 +679,22 @@ impl Bound {
         }
     }
 
-    fn call(&self, call: Option<CallStatus>) -> (CircuitState, Duration, Duration) {
+    fn call(&self, call: Option<CallStatus>) -> CallShown {
         let stage = self.circuit_state();
+        let no_timers =
+            CallShown { state: stage, timer_left: Duration::ZERO, idle_left: Duration::ZERO };
         let Some(CallStatus { state, timer_left, idle_left }) = call else {
-            return (stage, Duration::ZERO, Duration::ZERO);
+            return no_timers;
         };
         let state = CircuitState::from(state);
         if stage == CircuitState::AwaitingClearConfirmation && state != stage {
-            return (stage, Duration::ZERO, Duration::ZERO);
+            return no_timers;
         }
-        (state, timer_left.unwrap_or_default(), idle_left.unwrap_or_default())
+        CallShown {
+            state,
+            timer_left: timer_left.unwrap_or_default(),
+            idle_left: idle_left.unwrap_or_default(),
+        }
     }
 
     fn circuit_state(&self) -> CircuitState {
