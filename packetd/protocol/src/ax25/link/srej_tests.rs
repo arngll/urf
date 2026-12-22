@@ -99,3 +99,28 @@ fn an_srej_whose_list_cannot_be_read_has_the_frame_its_nr_names_sent_again_and_n
         assert_eq!(effects.indications, [Indication::SrejListUnreadable { list }]);
     }
 }
+
+#[test]
+fn an_srej_with_f_clear_acknowledges_nothing_and_an_earlier_frame_can_still_be_asked_for() {
+    let mut ctx = station();
+    let link = sending(&mut ctx, Unnumbered::Sabme, 4);
+    let srej = |nr| peers_srej(Modulus::Mod128, nr, Final::NotFinal, &[]);
+    let (link, sent) = hears(link, &mut ctx, vec![srej(1), srej(3), srej(1)]);
+    assert_eq!(sent_again(&sent), [1, 3, 1]);
+    assert_eq!(link.connected().unwrap().va().value(), 0);
+    let nr = Seq::new(1, Modulus::Mod128).unwrap();
+    let rr = Frame::response_s(local(), remote(), SupervisoryKind::Rr, nr, Final::NotFinal);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr));
+    assert_eq!(effects.indications, []);
+    assert_eq!(link.connected().unwrap().va().value(), 1);
+}
+
+#[test]
+fn an_srej_with_f_set_acknowledges_what_comes_before_its_nr() {
+    let mut ctx = station();
+    let link = sending(&mut ctx, Unnumbered::Sabme, 4);
+    let srej = peers_srej(Modulus::Mod128, 2, Final::Final, &[]);
+    let (link, sent) = hears(link, &mut ctx, vec![srej]);
+    assert_eq!(sent_again(&sent), [2]);
+    assert_eq!(link.connected().unwrap().va().value(), 2);
+}
