@@ -131,7 +131,6 @@ messages! {
     neighbor_remove_request: any_neighbor_remove() => v1::NeighborRemoveRequest;
     neighbor_status: any_neighbor_status() => v1::NeighborStatus;
     rose_far_end: any_far_end() => v1::rose::FarEnd;
-    rose_route_entry: any_route_entry() => v1::rose::RouteEntry;
     route_remove_request: any_route_remove() => v1::RouteRemoveRequest;
     route_stat_reply: any_routes() => v1::RouteStatReply;
     info_reply: any_info() => v1::InfoReply;

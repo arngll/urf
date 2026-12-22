@@ -13,7 +13,7 @@ use urf::wire::Bounded;
 use urf::wire::ax25::{self, Path};
 use urf::wire::link::{Framing, Mode, Modulation};
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::rose::{FarEnds, Node, Route, RouteEntry, Workaround};
+use urf::wire::rose::{FarEnds, Node, Route, Workaround};
 use urf::wire::station::{
     Identity, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, RouteRemove, Routes,
 };
@@ -95,7 +95,7 @@ fn route_to(prefix: &str, neighbor: &str) -> Route {
 }
 
 fn route_added(route: Route) -> v1::RouteAddRequest {
-    v1::RouteAddRequest { rose: Some(RouteEntry::from(route).into()) }
+    v1::RouteAddRequest { rose: Some(route.into()) }
 }
 
 fn route_removed(route: Route) -> v1::RouteRemoveRequest {
@@ -210,12 +210,12 @@ async fn a_rose_route_through_a_configured_neighbor_adds_the_route_alone() {
 async fn a_rose_route_packetd_lists_is_sent_again_and_changes_nothing() {
     let (packetd, recorder) = packetd(vec![status(neighbor("G4KLX", &[]), true)]).await;
     let listed = route_to("3100760000", "G4KLX");
-    recorder.routes_as(Routes { rose: vec![listed.clone().into()], ..Routes::default() });
+    recorder.routes_as(Routes { rose: vec![listed.clone()], ..Routes::default() });
     let change = Change::AddRose { route: listed.clone(), via: path(&["RELAY"]) };
     assert_eq!(change.make(&packetd).await, Ok(()));
     assert_eq!(recorder.neighbors_added(), []);
     assert_eq!(recorder.routes_added(), [route_added(listed.clone())]);
-    assert_eq!(packetd.routes().await.unwrap().rose, [listed.into()]);
+    assert_eq!(packetd.routes().await.unwrap().rose, [listed]);
 }
 
 #[tokio::test]
@@ -233,10 +233,7 @@ async fn clearing_the_rose_routes_and_adding_one_leaves_the_far_ends_options_alo
     let identity = Identity { netrom: None, rose: Some(node), arngll: None, ports: Vec::new() };
     recorder.identity_as(identity.clone());
     let listed = [route_to("3100760000", "G4KLX"), route_to("2080000000", "G4KLX")];
-    recorder.routes_as(Routes {
-        rose: listed.iter().cloned().map(RouteEntry::from).collect(),
-        ..Routes::default()
-    });
+    recorder.routes_as(Routes { rose: listed.to_vec(), ..Routes::default() });
     assert_eq!(Change::ClearRose.make(&packetd).await, Ok(()));
     let added = Change::AddRose { route: listed[0].clone(), via: Path::DIRECT };
     assert_eq!(added.make(&packetd).await, Ok(()));
@@ -250,7 +247,7 @@ async fn clearing_the_rose_routes_and_adding_one_leaves_the_far_ends_options_alo
 #[tokio::test]
 async fn a_rose_route_removed_is_asked_of_packetd_and_one_it_lacks_is_einval() {
     let (packetd, recorder) = packetd(Vec::new()).await;
-    let routes = Routes { rose: vec![route_to("3100760000", "G4KLX").into()], ..Routes::default() };
+    let routes = Routes { rose: vec![route_to("3100760000", "G4KLX")], ..Routes::default() };
     recorder.routes_as(routes);
     let present = Change::RemoveRose(route_to("3100760000", "G4KLX"));
     assert_eq!(present.make(&packetd).await, Ok(()));
@@ -264,10 +261,7 @@ async fn a_rose_route_removed_is_asked_of_packetd_and_one_it_lacks_is_einval() {
 async fn clearing_the_rose_routes_removes_each_route_packetd_lists() {
     let (packetd, recorder) = packetd(Vec::new()).await;
     let listed = vec![route_to("3100760000", "G4KLX"), route_to("2080000000", "N0CALL")];
-    recorder.routes_as(Routes {
-        rose: listed.iter().cloned().map(RouteEntry::from).collect(),
-        ..Routes::default()
-    });
+    recorder.routes_as(Routes { rose: listed.to_vec(), ..Routes::default() });
     assert_eq!(Change::ClearRose.make(&packetd).await, Ok(()));
     let expected: Vec<_> = listed.into_iter().map(route_removed).collect();
     assert_eq!(recorder.routes_removed(), expected);

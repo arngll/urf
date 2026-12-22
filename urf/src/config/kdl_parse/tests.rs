@@ -1897,15 +1897,13 @@ port "hf" {}
                     digits: Bounded::new(4).unwrap(),
                     neighbor: id("VK2DOT"),
                     port: port("vhf"),
-                }
-                .into(),
+                },
                 rose::Route {
                     prefix: x121("2080000000"),
                     digits: Bounded::new(2).unwrap(),
                     neighbor: id("G8BPQ"),
                     port: port("hf"),
-                }
-                .into(),
+                },
             ],
         })
     );

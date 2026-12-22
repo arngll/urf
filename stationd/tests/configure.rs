@@ -63,7 +63,7 @@ async fn configured(handle: &Handle, wanted: &Identity, said: impl Fn() -> Strin
     }
 }
 
-async fn neighbors_and_routes(handle: &Handle) -> (Vec<Neighbor>, Vec<rose::RouteEntry>) {
+async fn neighbors_and_routes(handle: &Handle) -> (Vec<Neighbor>, Vec<rose::Route>) {
     let neighbors = handle.neighbors().await.unwrap().into_iter();
     let configured = neighbors.filter(|status| status.configured).map(|status| status.neighbor);
     (configured.collect(), handle.routes().await.unwrap().rose)
@@ -126,7 +126,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
         let channel = urf::dial::dial(&n7lem.sessions.url().parse().unwrap()).await.unwrap();
         let handle = Handle::register(channel).await.unwrap();
         configured(&handle, &wanted, || stationd.output_so_far()).await;
-        let expected = (vec![vk2dot], vec![route.into()]);
+        let expected = (vec![vk2dot], vec![route]);
         let deadline = Instant::now() + WITHIN;
         while neighbors_and_routes(&handle).await != expected && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(200)).await;

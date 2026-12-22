@@ -365,14 +365,11 @@ async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
         };
         client.neighbor_add(neighbor).await.unwrap();
     }
-    let route = |digits: u32, neighbor: &str| {
-        let route = rose::Route {
-            prefix: x121("2043000000"),
-            digits: Bounded::new(digits).unwrap(),
-            neighbor: id(neighbor),
-            port: vhf.clone(),
-        };
-        rose::RouteEntry::from(route)
+    let route = |digits: u32, neighbor: &str| rose::Route {
+        prefix: x121("2043000000"),
+        digits: Bounded::new(digits).unwrap(),
+        neighbor: id(neighbor),
+        port: vhf.clone(),
     };
     client.route_add(route(3, "W1AW")).await.unwrap();
 

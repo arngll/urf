@@ -79,15 +79,12 @@ port "vhf" {
             }],
         },
         neighbors: vec![vk2dot(true)],
-        routes: vec![
-            rose::Route {
-                prefix: Address::parse("3100000000").unwrap(),
-                digits: Bounded::new(4).unwrap(),
-                neighbor: id("VK2DOT"),
-                port: vhf(),
-            }
-            .into(),
-        ],
+        routes: vec![rose::Route {
+            prefix: Address::parse("3100000000").unwrap(),
+            digits: Bounded::new(4).unwrap(),
+            neighbor: id("VK2DOT"),
+            port: vhf(),
+        }],
     };
     assert_eq!(identity, Some(expected));
 }

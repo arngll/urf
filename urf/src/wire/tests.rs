@@ -506,38 +506,6 @@ fn a_neighbor_lists_each_option_of_each_kind_once() {
     }
 }
 
-fn wire_route() -> v1::rose::Route {
-    v1::rose::Route {
-        prefix: Some(x121()),
-        digits: 4,
-        neighbor: Some(wire_id("K2ABC", 7)),
-        port: "vhf".into(),
-    }
-}
-
-#[test]
-fn a_rose_route_is_added_with_each_of_its_options_once() {
-    let entry = |options| v1::rose::RouteEntry { route: Some(wire_route()), options };
-    let given = rose::RouteEntry::try_from(entry(vec![3, 2])).unwrap();
-    let expected = rose::RouteEntry {
-        route: rose::Route::try_from(wire_route()).unwrap(),
-        options: BTreeSet::from([
-            rose::Workaround::MessagePerPacket,
-            rose::Workaround::NoInterrupts,
-        ]),
-    };
-    assert_eq!(given, expected);
-    assert_eq!(v1::rose::RouteEntry::from(given), entry(vec![2, 3]));
-    assert_eq!(
-        refused::<rose::RouteEntry, _>(entry(vec![2, 2])),
-        named("options[1]", "message-per-packet is listed twice")
-    );
-    assert_eq!(
-        refused::<rose::RouteEntry, _>(entry(vec![5])),
-        named("options[0]", "5 names no option")
-    );
-}
-
 #[test]
 fn two_rose_routes_are_the_same_as_far_as_the_mask_through_one_neighbor_and_port() {
     let route = |prefix: &str, digits: u32, neighbor: &str, port: &str| rose::Route {

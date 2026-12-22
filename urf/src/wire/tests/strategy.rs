@@ -1168,10 +1168,6 @@ pub(super) fn any_far_end() -> impl Strategy<Value = rose::FarEnd> {
     })
 }
 
-pub(super) fn any_route_entry() -> impl Strategy<Value = rose::RouteEntry> {
-    (rose_route(), some_of()).prop_map(|(route, options)| rose::RouteEntry { route, options })
-}
-
 pub(super) fn any_route_remove() -> impl Strategy<Value = RouteRemove> {
     prop_oneof![any_id().prop_map(RouteRemove::Forget), rose_route().prop_map(RouteRemove::Rose)]
 }
@@ -1202,7 +1198,7 @@ pub(super) fn any_routes() -> impl Strategy<Value = Routes> {
         Netrom::name().prop_map(Loopback::Netrom),
         Rose::name().prop_map(Loopback::Rose),
     ];
-    (few(destination), few(any_route_entry()), few(loopback))
+    (few(destination), few(rose_route()), few(loopback))
         .prop_map(|(destinations, rose, loopback)| Routes { destinations, rose, loopback })
 }
 

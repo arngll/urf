@@ -45,14 +45,13 @@ fn w2xyz() -> Neighbor {
     }
 }
 
-fn to_31() -> rose::RouteEntry {
-    let route = rose::Route {
+fn to_31() -> rose::Route {
+    rose::Route {
         prefix: urf::types::rose::Address::parse("3100000000").unwrap(),
         digits: Bounded::new(4).unwrap(),
         neighbor: id("K2ABC-7"),
         port: vhf(),
-    };
-    route.into()
+    }
 }
 
 fn changed(words: &str) -> Result<Change, String> {
@@ -181,10 +180,10 @@ fn the_routes_are_the_nodes_the_rose_routes_and_the_names_bound_here() {
         Loopback::Ax25(ax25::Name::new(id("KZ2X-7").into(), vec![vhf()])),
         Loopback::Netrom(netrom::Name::Station { id: id("KZ2X"), advertise: vec![] }),
         Loopback::Rose(rose::Name::new(rose::Station {
-            address: to_31().route.prefix,
+            address: to_31().prefix,
             ax25: id("KZ2X"),
         })),
-        Loopback::Rose(rose::Name { address: to_31().route.prefix, ax25: None, identifiers: None }),
+        Loopback::Rose(rose::Name { address: to_31().prefix, ax25: None, identifiers: None }),
     ];
     let routes =
         Routes { destinations: vec![node, nameless], rose: vec![to_31()], loopback: bound };
@@ -301,7 +300,7 @@ fn a_rose_route_is_added_and_removed_and_a_node_forgotten() {
     assert_eq!(changed("route add 3100 4 K2ABC-7 vhf"), Ok(Change::RouteAdd(to_31())));
     assert_eq!(
         changed("route remove 3100 4 K2ABC-7 vhf"),
-        Ok(Change::RouteRemove(RouteRemove::Rose(to_31().route)))
+        Ok(Change::RouteRemove(RouteRemove::Rose(to_31())))
     );
     assert_eq!(
         changed("route forget KZ2X"),

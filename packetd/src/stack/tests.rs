@@ -230,14 +230,13 @@ fn link_placed_by_rose(station: &Station) -> Option<station::Id> {
     }
 }
 
-fn route_through(neighbor: &str) -> RoseRouteEntry {
-    let route = RoseRoute {
+fn route_through(neighbor: &str) -> RoseRoute {
+    RoseRoute {
         prefix: urf::types::rose::Address::parse_str("5050000000").expect("an address"),
         mask: protocol::rose::route::Mask::new(4).expect("a mask"),
         neighbor: id(neighbor),
         port: VHF,
-    };
-    RoseRouteEntry { route, options: BTreeSet::new() }
+    }
 }
 
 #[test]
@@ -394,8 +393,7 @@ fn message_per_packet_at_5050() -> rose::FarEnds {
 #[test]
 fn a_far_ends_options_outlast_the_removal_of_every_route_and_apply_to_a_route_added_after() {
     let (station, vk2aaa) = routed_to_vk2aaa(rose_node_with(message_per_packet_at_5050()));
-    let routes: Vec<RoseRoute> =
-        station.stack.routes().rose().iter().map(|entry| entry.route.clone()).collect();
+    let routes = station.stack.routes().rose().to_vec();
     for route in &routes {
         assert_eq!(station.stack.remove_rose(route), Ok(true));
     }

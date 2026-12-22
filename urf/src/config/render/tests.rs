@@ -753,16 +753,13 @@ fn x121() -> impl Strategy<Value = crate::types::rose::Address> {
     "[0-9]{10}".prop_map(|digits| crate::types::rose::Address::parse(&digits).unwrap())
 }
 
-fn rose_route() -> impl Strategy<Value = rose::RouteEntry> {
+fn rose_route() -> impl Strategy<Value = rose::Route> {
     ("[0-9]{1,10}", 0u32..=10, station::testing::any_id(), port_name()).prop_map(
-        |(prefix, digits, neighbor, port)| {
-            let route = rose::Route {
-                prefix: crate::types::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
-                digits: Bounded::new(digits).unwrap(),
-                neighbor,
-                port,
-            };
-            route.into()
+        |(prefix, digits, neighbor, port)| rose::Route {
+            prefix: crate::types::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
+            digits: Bounded::new(digits).unwrap(),
+            neighbor,
+            port,
         },
     )
 }
