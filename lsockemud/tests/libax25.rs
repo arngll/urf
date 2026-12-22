@@ -366,6 +366,7 @@ fn libax25s_rose_readers_read_lsockemuds_rose_files_with_a_call_up() {
     assert_eq!(
         far_end.caller.remote,
         RoseStation { address: x121(NEAR_X121), ax25: station::Id::try_from(ROSE_USER).unwrap() }
+            .into()
     );
     assert_eq!(far_end.heard, Vec::<bytes::Bytes>::new());
 }

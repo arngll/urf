@@ -3,6 +3,7 @@
 use super::*;
 use crate::codec::rose::packet::InterruptData;
 use crate::packet::Gone;
+use crate::types::station::testing::id;
 
 fn clear(cause: u8, diagnostic: u8, local: bool) -> rose::Cleared {
     rose::Cleared { cause: rose::Cause { cause, diagnostic }, local, failed_at: None }
@@ -76,4 +77,28 @@ fn a_call_that_did_not_connect_says_why() {
     assert_eq!(not_connected::<Netrom>(timed_out), NotConnected::TimedOut);
     let cleared = packet::NotConnected::Failed(Cause::Protocol(clear(13, 0, false)));
     assert_eq!(not_connected::<Rose>(cleared).to_string(), "cleared, cause 13 diagnostic 0");
+}
+
+#[test]
+fn a_rose_circuit_whose_caller_gave_no_callsign_has_no_user() {
+    let at = |digits, ax25| {
+        let address = crate::types::rose::Address::parse_str(digits).unwrap();
+        rose::Party { address, ax25 }
+    };
+    let link = crate::wire::link::Link {
+        port: port::Name::parse("vhf").unwrap(),
+        medium: crate::wire::link::Medium::Wire,
+        bit_rate: 1200,
+        largest_frame: 330,
+    };
+    let established = |ax25| rose::Established {
+        remote: at("2080175502", ax25),
+        local: at("2080175503", Some(id("KZ2X-7"))),
+        lci: 1,
+        largest_packet: 32_639,
+        through: ax25::NeighborLinked { neighbor: id("W1AW"), link: link.clone() },
+    };
+    let user = |ax25| <Rose as Carries>::info(&established(ax25), CircuitId(1)).user;
+    assert_eq!(user(Some(id("N7LEM"))), Some(id("N7LEM")));
+    assert_eq!(user(None), None);
 }

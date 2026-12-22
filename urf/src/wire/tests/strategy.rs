@@ -186,6 +186,11 @@ fn off_or_seconds() -> impl Strategy<Value = Option<Duration>> {
     prop::option::of(seconds(1..=86_400))
 }
 
+fn rose_party() -> impl Strategy<Value = rose::Party> {
+    (rose_address(), prop::option::of(any_id()))
+        .prop_map(|(address, ax25)| rose::Party { address, ax25 })
+}
+
 fn cause() -> impl Strategy<Value = rose::Cause> {
     any::<(u8, u8)>().prop_map(|(cause, diagnostic)| rose::Cause { cause, diagnostic })
 }
@@ -587,7 +592,7 @@ impl Sample for Rose {
     }
 
     fn caller() -> BoxedStrategy<rose::Caller> {
-        (rose_station(), rose_station(), via(), neighbor_linked(), user_data())
+        (rose_party(), rose_party(), via(), neighbor_linked(), user_data())
             .prop_map(|(remote, local, via, through, user_data)| rose::Caller {
                 remote,
                 local,
@@ -599,7 +604,7 @@ impl Sample for Rose {
     }
 
     fn established() -> BoxedStrategy<rose::Established> {
-        (rose_station(), rose_station(), any::<u32>(), any::<u32>(), neighbor_linked())
+        (rose_party(), rose_party(), any::<u32>(), any::<u32>(), neighbor_linked())
             .prop_map(|(remote, local, lci, largest_packet, through)| rose::Established {
                 remote,
                 local,

@@ -200,8 +200,8 @@ fn listening(socket: &mut Seqpacket, backlog: i32) {
 
 fn caller() -> Caller {
     Caller {
-        remote: station("3100765432", "G4KLX"),
-        local: station("3100123456", "KZ2X-1"),
+        remote: station("3100765432", "G4KLX").into(),
+        local: station("3100123456", "KZ2X-1").into(),
         via: Via::new(vec![id("N0CALL-7")]).unwrap(),
         through: NeighborLinked {
             neighbor: id("N0CALL-7"),
@@ -959,8 +959,8 @@ fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Rose>>) -> Option<S
 
 fn circuit_status() -> CircuitStatus<Rose> {
     let established = wire::Established {
-        remote: station("3100765432", "G4KLX"),
-        local: station("3100123456", "KZ2X-1"),
+        remote: station("3100765432", "G4KLX").into(),
+        local: station("3100123456", "KZ2X-1").into(),
         lci: 0x0123,
         largest_packet: 128,
         through: caller().through,

@@ -174,7 +174,7 @@ fn a_user_calls_through_fpad_to_a_station_at_the_far_rose_address() {
     });
 
     let caller_at_near = rose::Station { address: x121(NEAR_X121), ax25: id("KZ2Y-5") };
-    assert_eq!(far_end.caller.remote, caller_at_near);
+    assert_eq!(far_end.caller.remote, caller_at_near.into());
     assert_eq!(far_end.heard, [&b"hello through fpad\r"[..]]);
     assert_eq!(caller, b"");
     let output = fpad.wait_exit(PATIENCE);
@@ -262,7 +262,7 @@ fn a_call_placed_outward_from_fpacnode_reaches_a_station_at_the_far_rose_address
                     *** Connected to KZ2Y-7 @ 3100,765432 (Escape: ~. )\r";
     assert_eq!(progress, expected);
     let caller_at_near = rose::Station { address: x121(NEAR_X121), ax25: id("KZ2Y-5") };
-    assert_eq!(far_end.caller.remote, caller_at_near);
+    assert_eq!(far_end.caller.remote, caller_at_near.into());
     assert_eq!(far_end.heard, [&b"hello outward\r"[..]]);
     assert_eq!(stopped(fpad, fpacwpd), Vec::<String>::new());
 }

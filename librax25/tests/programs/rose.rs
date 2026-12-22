@@ -48,8 +48,8 @@ fn through() -> NeighborLinked {
 
 fn circuit() -> Established {
     Established {
-        remote: station("3100765432", "G4KLX"),
-        local: station("3100123456", "KZ2X-7"),
+        remote: station("3100765432", "G4KLX").into(),
+        local: station("3100123456", "KZ2X-7").into(),
         lci: 1,
         largest_packet: 32_639,
         through: through(),
@@ -58,8 +58,8 @@ fn circuit() -> Established {
 
 fn caller() -> Caller {
     Caller {
-        remote: station("3100765432", "G4KLX"),
-        local: station("3100123456", "KZ2X-7"),
+        remote: station("3100765432", "G4KLX").into(),
+        local: station("3100123456", "KZ2X-7").into(),
         via: Digipeaters::new(vec![id("N0CALL")]).unwrap(),
         through: through(),
         user_data: UserData::default(),

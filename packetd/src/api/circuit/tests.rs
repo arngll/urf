@@ -76,8 +76,8 @@ fn rose_up() -> Up<Rose> {
         ax25: id(call),
     };
     up(&rose::Established {
-        remote: at("2043651001", "N7LEM"),
-        local: at("2043651002", "KZ2X-7"),
+        remote: at("2043651001", "N7LEM").into(),
+        local: at("2043651002", "KZ2X-7").into(),
         lci: 1,
         largest_packet: 32_639,
         through: ax25::NeighborLinked { neighbor: id("W1AW"), link: cable() },

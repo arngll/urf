@@ -416,12 +416,12 @@ fn rose_station(digits: &str, call: &str) -> Station {
 }
 
 fn rose0() -> rose::Sockaddr {
-    rose::Sockaddr::name(rose_station("3100123456", "KZ2X-1"))
+    rose::Sockaddr::name(rose_station("3100123456", "KZ2X-1").into())
 }
 
 fn far() -> rose::Sockaddr {
     let via = Path::new(vec![id("N0CALL")]).unwrap();
-    rose::Sockaddr::peer(rose_station("3100765432", "G4KLX"), &via)
+    rose::Sockaddr::peer(rose_station("3100765432", "G4KLX").into(), &via)
 }
 
 fn listening_on_rose0(source: &rose::Sockaddr) -> RoseSocket<'_> {
@@ -504,8 +504,8 @@ fn rose_has_its_header_then_a_line_for_each_rose_socket_and_an_unknown_interface
 
 #[test]
 fn an_x121_address_of_ten_zeros_is_a_star_in_either_address_column_of_rose() {
-    let source = rose::Sockaddr::name(rose_station("0000000000", "KZ2X-1"));
-    let destination = rose::Sockaddr::name(rose_station("0000000000", "G4KLX"));
+    let source = rose::Sockaddr::name(rose_station("0000000000", "KZ2X-1").into());
+    let destination = rose::Sockaddr::name(rose_station("0000000000", "G4KLX").into());
     let connecting = RoseSocket {
         destination: Some(&destination),
         state: rose::CircuitState::AwaitingCallAccepted,

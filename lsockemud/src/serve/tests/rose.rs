@@ -4,7 +4,9 @@ use bytes::Bytes;
 use urf::types::rose::Address;
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls;
-use urf::wire::rose::{Caller, Cause, Cleared, Established, Node, Path, Route, Station, UserData};
+use urf::wire::rose::{
+    Caller, Cause, Cleared, Established, Node, Party, Path, Route, Station, UserData,
+};
 use urf::wire::station::{Identity, Neighbor, NeighborOptions, NeighborStatus, Routes};
 use urf::wire::{Bounded, Local};
 
@@ -156,8 +158,8 @@ fn through() -> NeighborLinked {
 
 fn circuit() -> Established {
     Established {
-        remote: station("3100765432", "G4KLX"),
-        local: station("3100123456", "KZ2X-1"),
+        remote: station("3100765432", "G4KLX").into(),
+        local: station("3100123456", "KZ2X-1").into(),
         lci: 1,
         largest_packet: 32_639,
         through: through(),
@@ -166,8 +168,8 @@ fn circuit() -> Established {
 
 fn caller() -> Caller {
     Caller {
-        remote: station("3100765432", "G4KLX"),
-        local: station("3100123456", "KZ2X-1"),
+        remote: station("3100765432", "G4KLX").into(),
+        local: station("3100123456", "KZ2X-1").into(),
         via: Path::new(vec![id("N0CALL")]).unwrap(),
         through: through(),
         user_data: UserData::default(),
@@ -175,7 +177,7 @@ fn caller() -> Caller {
 }
 
 fn caller_of(called: &str) -> Caller {
-    Caller { local: station("3100123456", called), ..caller() }
+    Caller { local: station("3100123456", called).into(), ..caller() }
 }
 
 fn ringing(number: u8) -> v1::rose::Ringing {
@@ -672,6 +674,23 @@ async fn a_null_callsign_listener_answers_a_call_and_names_the_accepted_socket_b
     assert_eq!(lsockemud.call(&accepted, Call::GetSockName).await, done(&called));
     assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&far_name()));
     assert_eq!(answers(&recorder, 1).await, vec![answered_with(3, Vec::new())]);
+}
+
+#[tokio::test]
+async fn a_call_that_gives_no_callsigns_is_accepted_with_the_null_callsign_in_both_names() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.rose_circuits_as(Some(circuit()));
+    let listener = lsockemud.listening_on_rose0_for_every_callsign().await;
+    let unnamed = |digits| Party { address: Address::parse_str(digits).unwrap(), ax25: None };
+    let call = Caller { remote: unnamed("3100765432"), local: unnamed("3100123456"), ..caller() };
+    recorder.rings_rose(0, call);
+    let Message { data, attached } = accept(&listener).await;
+    let far = rose_sockaddr(FAR, NULL, &[N0CALL_WRITTEN]);
+    assert_eq!(data, far);
+    let accepted = attached.unwrap();
+    let near = rose_sockaddr(ROSE0, NULL, &[]);
+    assert_eq!(lsockemud.call(&accepted, Call::GetSockName).await, done(&near));
+    assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&far));
 }
 
 #[tokio::test]

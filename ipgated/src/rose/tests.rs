@@ -40,8 +40,8 @@ fn through() -> NeighborLinked {
 
 fn established(largest_packet: u32) -> wire::Established {
     wire::Established {
-        remote: ip_at(there()),
-        local: ip_at(here()),
+        remote: ip_at(there()).into(),
+        local: ip_at(here()).into(),
         lci: 1,
         largest_packet,
         through: through(),
@@ -133,8 +133,8 @@ async fn a_ring_is_answered_whoever_calls_and_carries() {
     let (mut side, recorder) = side().await;
     recorder.rose_circuits_as(Some(established(32_639)));
     let caller = wire::Caller {
-        remote: ip_at(there()),
-        local: ip_at(here()),
+        remote: ip_at(there()).into(),
+        local: ip_at(here()).into(),
         via: Path::DIRECT,
         through: through(),
         user_data: ip(),

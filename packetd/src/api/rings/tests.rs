@@ -79,8 +79,8 @@ fn a_rose_call_takes_an_option_that_only_its_setup_can_settle() {
         ax25: id(call),
     };
     let caller = rose::Caller {
-        remote: at("2043651001", "N7LEM"),
-        local: at("2043651002", "KZ2X"),
+        remote: at("2043651001", "N7LEM").into(),
+        local: at("2043651002", "KZ2X").into(),
         via: rose::Path::DIRECT,
         through: w1aw(),
         user_data: Default::default(),

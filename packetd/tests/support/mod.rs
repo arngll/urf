@@ -181,10 +181,10 @@ impl Spoken for calls::Netrom {
 
 impl Spoken for Rose {
     fn remote(established: &x25::Established) -> stations::Id {
-        established.remote.ax25
+        established.remote.ax25.expect("the far end gave its callsign")
     }
     fn user(established: &x25::Established) -> Option<stations::Id> {
-        Some(established.remote.ax25)
+        established.remote.ax25
     }
     fn port(established: &x25::Established) -> &port::Name {
         &established.through.link.port

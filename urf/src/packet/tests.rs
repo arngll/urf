@@ -776,8 +776,8 @@ mod rose_calls {
 
     fn established() -> rose::Established {
         rose::Established {
-            remote: at("2403110200"),
-            local: at("2403110100"),
+            remote: at("2403110200").into(),
+            local: at("2403110100").into(),
             lci: 1,
             largest_packet: 32_639,
             through: through(),
@@ -839,8 +839,8 @@ mod rose_calls {
         let client = client(double).await;
         let mut endpoint = bound(&recorder, &client).await;
         let caller = rose::Caller {
-            remote: at("2403110200"),
-            local: at("2403110100"),
+            remote: at("2403110200").into(),
+            local: at("2403110100").into(),
             via: Path::DIRECT,
             through: through(),
             user_data: user_data(),

@@ -26,6 +26,7 @@ use super::{
 };
 use crate::types::ax25::Frame;
 use crate::types::netrom::Alias;
+use crate::types::rose::Address as X121;
 use crate::types::station::testing::id;
 use crate::types::{port, station};
 
@@ -899,6 +900,18 @@ fn a_caller_through_a_digipeater_says_what_followed_it_both_ways() {
     let typed = ax25::Caller::try_from(caller.clone()).unwrap();
     assert_eq!(typed.behind, Path::new(vec![id("175520"), id("2080")]).unwrap());
     assert_eq!(v1::ax25::Caller::from(typed), caller);
+}
+
+#[test]
+fn a_rose_party_without_a_callsign_says_so_both_ways() {
+    let wire = v1::rose::Station {
+        address: Some(v1::rose::Address { dnic: "2080".to_owned(), number: "175502".to_owned() }),
+        ax25: None,
+    };
+    let party = rose::Party { address: X121::parse_str("2080175502").unwrap(), ax25: None };
+    assert_eq!(rose::Party::try_from(wire.clone()), Ok(party));
+    assert_eq!(v1::rose::Station::from(party), wire);
+    assert_eq!(refused::<rose::Station, _>(wire), named("ax25", "is absent"));
 }
 
 #[test]

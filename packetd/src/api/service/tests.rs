@@ -1246,8 +1246,8 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
     assert!(station.switch.listeners().offer(call).is_ok());
     let ring: Ring<Rose> = rung(&mut events).await;
     let expected = rose::Caller {
-        remote: rose::Station { address: calling, ax25: id("VK2DOT") },
-        local: rose::Station { address, ax25: id("KZ2X-7") },
+        remote: rose::Party { address: calling, ax25: Some(id("VK2DOT")) },
+        local: rose::Party { address, ax25: Some(id("KZ2X-7")) },
         via: Via::new(vec![id("W7BBB")]).unwrap(),
         through: ax25::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
         user_data: Default::default(),
@@ -1299,8 +1299,8 @@ async fn a_rose_endpoint_that_names_no_callsign_rings_with_the_callsign_called()
     assert!(station.switch.listeners().offer(call).is_ok());
     let ring: Ring<Rose> = rung(&mut events).await;
     let expected = rose::Caller {
-        remote: rose::Station { address: calling, ax25: id("VK2DOT") },
-        local: rose::Station { address, ax25: id("KZ2X-9") },
+        remote: rose::Party { address: calling, ax25: Some(id("VK2DOT")) },
+        local: rose::Party { address, ax25: Some(id("KZ2X-9")) },
         via: Via::DIRECT,
         through: ax25::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
         user_data: Default::default(),
@@ -1501,8 +1501,8 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
     let answered = station.answer(&client, answer).await.unwrap();
     let v1::answer_reply::Protocol::Rose(answered) = answered else { panic!("{answered:?}") };
     let expected = rose::Established {
-        remote: rose::Station { address: calling, ax25: id("VK2DOT") },
-        local: rose::Station { address, ax25: id("KZ2X-7") },
+        remote: rose::Party { address: calling, ax25: Some(id("VK2DOT")) },
+        local: rose::Party { address, ax25: Some(id("KZ2X-7")) },
         lci: 5,
         largest_packet: 32_636,
         through: ax25::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
@@ -2175,7 +2175,7 @@ async fn a_rose_call_given_up_tells_the_called_station_the_cause() {
     let mut events = station.dial_rose(&client, source, dial).await.unwrap();
     let dialed: calls::Dialed<Rose> = dialing(&mut events).await;
     let ring: Ring<Rose> = rung(&mut listening).await;
-    assert_eq!(ring.caller.remote, source);
+    assert_eq!(ring.caller.remote, source.into());
     let cause = rose::Cause { cause: 0x11, diagnostic: 3 };
     let reject = Reject::<Rose> { call: Call::Dialed(dialed), clear: Some(cause) };
     let found = station.reject(&client, v1::reject_request::Protocol::Rose(reject.into())).await;

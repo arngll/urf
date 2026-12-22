@@ -373,7 +373,7 @@ impl Caller<RoseCalls> {
         Self { _client: client, circuit }
     }
 
-    pub fn called(&self) -> rose::Station {
+    pub fn called(&self) -> rose::Party {
         self.circuit.established().remote
     }
 
@@ -612,7 +612,7 @@ pub async fn converse_over_rose(
     echo: Listener<RoseCalls>,
     called: &str,
     address: &str,
-) -> Conversation<rose::Station> {
+) -> Conversation<rose::Party> {
     let echoed = tokio::spawn(async move {
         let Echoed { caller, heard } = echo.echo().await;
         Echoed { caller: caller.remote, heard }

@@ -627,8 +627,8 @@ fn rose_through() -> wire::NeighborLinked {
 
 fn rose_established() -> urf::wire::rose::Established {
     urf::wire::rose::Established {
-        remote: ip_at("2403110200"),
-        local: ip_at("2403110100"),
+        remote: ip_at("2403110200").into(),
+        local: ip_at("2403110100").into(),
         lci: 1,
         largest_packet: 32_639,
         through: rose_through(),
@@ -637,8 +637,8 @@ fn rose_established() -> urf::wire::rose::Established {
 
 fn rose_caller(digits: &str) -> urf::wire::rose::Caller {
     urf::wire::rose::Caller {
-        remote: ip_at(digits),
-        local: ip_at("2403110100"),
+        remote: ip_at(digits).into(),
+        local: ip_at("2403110100").into(),
         via: urf::wire::rose::Path::DIRECT,
         through: rose_through(),
         user_data: urf::wire::rose::UserData::new(Bytes::from_static(&[0xCC])).unwrap(),

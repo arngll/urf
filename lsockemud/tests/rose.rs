@@ -9,7 +9,7 @@ use tokio::process::{Child, ChildStdout, Command};
 use tokio::time::timeout;
 use urf::types::station;
 use urf::wire::ax25;
-use urf::wire::rose::{Cause, Station, Workaround};
+use urf::wire::rose::{Cause, Party, Workaround};
 use urf::wire::station::NeighborOptions;
 
 mod support;
@@ -35,7 +35,10 @@ fn call_connects_over_rose_through_lsockemud_to_the_far_station_by_its_address_a
     assert!(conversation.status.success(), "{}: {}", conversation.status, conversation.stderr);
     assert_eq!(conversation.rest, "");
     assert_eq!(conversation.stderr, "");
-    assert_eq!(conversation.far.caller, Station { address: x121(NEAR_X121), ax25: id(ROSE_USER) });
+    assert_eq!(
+        conversation.far.caller,
+        Party { address: x121(NEAR_X121), ax25: Some(id(ROSE_USER)) }
+    );
     assert_eq!(conversation.far.heard, [&b"hello from call\r"[..]]);
 }
 
@@ -147,7 +150,7 @@ fn a_program_that_listens_on_rose0_answers_a_rose_call_the_far_station_places_to
     runtime.block_on(async {
         let mut answering = Answering::start(&near).await;
         let mut caller = Caller::rose(&far, "KZ2Y-5", NEAR_X121, ROSE_USER).await;
-        assert_eq!(caller.called(), Station { address: x121(NEAR_X121), ax25: id(ROSE_USER) });
+        assert_eq!(caller.called(), Party { address: x121(NEAR_X121), ax25: Some(id(ROSE_USER)) });
         assert_eq!(caller.heard().await, &b"hello from the near station\r"[..]);
         caller.send(b"hello from the far station\r").await;
         assert_eq!(caller.closed().await, b"");
@@ -219,7 +222,7 @@ fn a_program_listening_on_rose0_with_the_null_callsign_answers_a_call_to_a_calls
     runtime.block_on(async {
         let mut answering = Answering::start_as(&near, "rose-any").await;
         let mut caller = Caller::rose(&far, "KZ2Y-5", NEAR_X121, "WP").await;
-        assert_eq!(caller.called(), Station { address: x121(NEAR_X121), ax25: id("WP") });
+        assert_eq!(caller.called(), Party { address: x121(NEAR_X121), ax25: Some(id("WP")) });
         assert_eq!(caller.heard().await, &b"hello from the near station\r"[..]);
         caller.send(b"hello from the far station\r").await;
         assert_eq!(caller.closed().await, b"");
@@ -242,7 +245,7 @@ fn a_call_to_a_callsign_a_socket_holds_without_listening_reaches_the_null_callsi
     runtime.block_on(async {
         let mut answering = Answering::start_as(&near, "rose-any-beside-fpad").await;
         let mut caller = Caller::rose(&far, "KZ2Y-5", NEAR_X121, "FPAD").await;
-        assert_eq!(caller.called(), Station { address: x121(NEAR_X121), ax25: id("FPAD") });
+        assert_eq!(caller.called(), Party { address: x121(NEAR_X121), ax25: Some(id("FPAD")) });
         assert_eq!(caller.heard().await, &b"hello from the near station\r"[..]);
         caller.send(b"hello from the far station\r").await;
         assert_eq!(caller.closed().await, b"");
