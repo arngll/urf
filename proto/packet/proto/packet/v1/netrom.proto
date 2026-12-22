@@ -23,10 +23,10 @@ message Advertisement {
   uint32 quality = 2;   // 1-255
 }
 
-// The NET/ROM node this station is.
+// The station's NET/ROM node.
 message Node {
-  packet.v1.ax25.Address address = 1;   // its links, origin and NODES
-  optional Alias alias = 2;             // NODEALIAS; unset advertises none for itself
+  packet.v1.ax25.Address address = 1;   // used on its links, as origin and in NODES
+  optional Alias alias = 2;             // NODEALIAS; if unset, the node advertises none
 }
 
 // A learned destination to forget (RT3).
@@ -39,7 +39,7 @@ message Option {
     uint32 window = 1;                  // 1-127, proposed
     google.protobuf.Duration t1 = 2;    // transport timeout
     uint32 n2 = 3;                      // 1-31
-    google.protobuf.Duration busy = 4;  // T4: wait after choke
+    google.protobuf.Duration busy = 4;  // T4: the wait after a choke
     google.protobuf.Duration idle = 5;  // 0 = off
     uint32 paclen = 6;
   }
@@ -134,7 +134,7 @@ message Ended {
 message Lost {
   enum Reason {
     REASON_UNSPECIFIED = 0;
-    REASON_REASSEMBLY = 1;    // more-follows fragments that do not make a whole
+    REASON_REASSEMBLY = 1;    // more-follows fragments could not be reassembled
   }
   Reason reason = 1;
 }
@@ -169,7 +169,7 @@ message Inp3Route {
 
 message NeighborSettings {
   optional uint32 quality = 1;  // 1-255
-  bool inp3 = 2;                // place a link and measure it by INP3
+  bool inp3 = 2;                // set up a link and measure it with INP3
 }
 
 service Netrom {

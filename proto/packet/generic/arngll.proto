@@ -38,8 +38,9 @@ message Send {
   Address source = 2;
   Destination destination = 3;
   optional Address relay = 4;
-  // Ask for a MAC-layer acknowledgment, resending until one comes.
-  // Unset: ask from a single station, not from all stations.
+  // Whether to ask for a MAC-layer acknowledgment, and resend a limited
+  // number of times until one arrives.  If unset, one is asked of a
+  // single station and not of all stations.
   optional bool acknowledge = 5;
   bytes payload = 6;
   optional packet.v1.LinkMode mode = 7;

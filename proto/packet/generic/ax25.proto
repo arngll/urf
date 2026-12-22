@@ -43,8 +43,8 @@ enum Modulus {
 
 message Option {
   oneof value {
-    uint32 paclen = 1;      // 1-65535: longest piece of a write
-    Version version = 2;    // the highest to attempt
+    uint32 paclen = 1;      // 1-65535: the longest packet a write is split into
+    Version version = 2;    // the highest version to attempt
     uint32 window = 3;      // k: 1-7 at modulo 8, 1-127 at 128
     uint32 n1 = 4;          // longest I field, 1-2048
     uint32 n2 = 5;          // retries, 1-31
@@ -57,7 +57,7 @@ message Option {
   }
 }
 
-// What a link settled on, by XID or by default.
+// The parameters in force on a link, negotiated by XID or set by default.
 message Effective {
   Version version = 1;
   Modulus modulus = 2;
@@ -73,7 +73,7 @@ message Name {
   repeated string ports = 2;       // empty: every port
   repeated uint32 pids = 3;
   repeated Address peers = 4;
-  bool digipeater = 5;             // DG1: a whole address, no pids or peers
+  bool digipeater = 5;             // DG1: the station is a whole address, with no pids or peers
 }
 
 message Dial {
@@ -83,8 +83,8 @@ message Dial {
   optional string port = 4;        // TY8
   optional packet.v1.LinkMode mode = 5;
   repeated Option options = 6;
-  optional Address source = 7;     // DG3: from a digipeater endpoint only
-  repeated Address behind = 8;     // DG3: marked repeated, in order; needs source
+  optional Address source = 7;     // DG3: only in a call from a digipeater endpoint
+  repeated Address behind = 8;     // DG3: marked as having repeated, in order; needs source
 }
 
 message Progress {
@@ -108,7 +108,7 @@ message Caller {
   Version version = 5;             // SABM: 2.0; SABME: 2.2
   bool rides_link = 6;             // DP6
   uint32 pid = 7;
-  repeated Address behind = 8;     // DG2: after the digipeater, nearest local first
+  repeated Address behind = 8;     // DG2: the digipeaters after the endpoint's, nearest local first
 }
 
 message Established {
@@ -137,7 +137,7 @@ message Ended {
     REASON_RESET = 2;              // the far end sent DM with data unacknowledged
     REASON_TIMED_OUT = 3;          // N2 polls unanswered
     REASON_FRAME_REJECT = 4;       // FRMR the link could not recover from
-    REASON_SHUTDOWN = 5;           // our disconnect finished: UA to our DISC
+    REASON_SHUTDOWN = 5;           // our disconnect finished: UA in answer to our DISC
     REASON_SHUTDOWN_UNACKNOWLEDGED = 6;  // our DISC went unanswered
     REASON_DM_ALL_ACKNOWLEDGED = 7;
   }
@@ -148,7 +148,7 @@ message Restarted {
   enum Reason {
     REASON_UNSPECIFIED = 0;
     REASON_REMOTE = 1;             // SABM(E) on a link that was up
-    REASON_FRAME_REJECT = 2;       // FRMR, recovered by re-establishing
+    REASON_FRAME_REJECT = 2;       // FRMR; the link was re-established
   }
   Reason reason = 1;
 }
@@ -156,10 +156,10 @@ message Restarted {
 message Lost {
   enum Reason {
     REASON_UNSPECIFIED = 0;
-    REASON_REASSEMBLY = 1;         // v2.2 segments that do not make a whole
-    REASON_DECOMPRESSION = 2;      // a compressed batch did not inflate
-    REASON_BOUND_EXCEEDED = 3;     // a batch inflated past the bound
-    REASON_INTERLEAVED = 4;        // a compressed batch cut off
+    REASON_REASSEMBLY = 1;         // v2.2 segments could not be reassembled
+    REASON_DECOMPRESSION = 2;      // a compressed batch could not be decompressed
+    REASON_BOUND_EXCEEDED = 3;     // a compressed batch exceeded the size bound
+    REASON_INTERLEAVED = 4;        // a compressed batch was cut off before its end
   }
   Reason reason = 1;
 }
@@ -185,7 +185,7 @@ message SendRaw {
   optional packet.v1.LinkMode mode = 3;
 }
 
-message Sent {}                    // handed to the port
+message Sent {}                    // the packet was handed to the port
 
 message Received {
   string port = 1;

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: ISC
 // Copyright (C) 2026 Dan Cross (KZ2X)
 //
-// The weather gRPC API: what a weather station reports, asked for by
-// the programs that send it on, such as aprsd's weather beacon.
+// The weather gRPC API, with which a client reads the current
+// conditions from a weather station.
 
 syntax = "proto3";
 package weather;
 
 service Weather {
-  // The conditions now.
+  // Return the current conditions.
   rpc Current (CurrentRequest) returns (Report);
 }
 
@@ -19,12 +19,12 @@ message CurrentRequest {}
 message Report {
   // The direction the wind blows from, in degrees from true north.
   optional double wind_direction_deg = 1;
-  // The wind speed averaged over the last minute, in metres a second.
+  // The wind speed averaged over the last minute, in meters per second.
   optional double wind_speed_m_s = 2;
-  // The highest gust in the last five minutes, in metres a second.
+  // The highest gust in the last five minutes, in meters per second.
   optional double wind_gust_m_s = 3;
   optional double temperature_c = 4;
-  // Rain, in millimetres: in the last hour, in the last 24 hours, and
+  // Rain, in millimeters: in the last hour, in the last 24 hours, and
   // since local midnight.
   optional double rain_last_hour_mm = 5;
   optional double rain_last_24h_mm = 6;
@@ -33,8 +33,8 @@ message Report {
   optional double humidity_percent = 8;
   // Barometric pressure reduced to sea level, in hectopascals.
   optional double pressure_hpa = 9;
-  // Solar radiation, in watts a square metre.
+  // Solar radiation, in watts per square meter.
   optional double luminosity_w_m2 = 10;
-  // Snow in the last 24 hours, in millimetres.
+  // Snow in the last 24 hours, in millimeters.
   optional double snow_last_24h_mm = 11;
 }

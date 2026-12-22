@@ -19,7 +19,8 @@ service Modem {
   rpc ListChannels (ListChannelsRequest) returns (ListChannelsResponse);
 
   // Subscribe to real-time carrier-detect state changes on a channel.
-  // First message is always current state; subsequent messages are edges.
+  // The first message is always the current state, and each later one
+  // reports a change.
   rpc WatchDcd (DcdRequest) returns (stream DcdEvent);
 
   // Query current carrier-detect state (point-in-time snapshot).

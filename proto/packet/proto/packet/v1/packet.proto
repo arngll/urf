@@ -93,7 +93,7 @@ message Bound {
   }
 }
 
-// What the provider found (LC6).
+// The state in which the provider found a request's object (LC6).
 enum Found {
   FOUND_UNSPECIFIED = 0;
   FOUND_LIVE = 1;
@@ -250,7 +250,7 @@ message MonitorEvent {
 
 // ---- Identity -------------------------------------------------------
 
-// The station identity.  Each part unset runs none of it.
+// The station identity.  A protocol whose part is unset does not run.
 message Identity {
   optional netrom.Node netrom = 1;
   optional rose.Node rose = 2;
@@ -260,8 +260,8 @@ message Identity {
 
 message PortIdentity {
   string port = 1;                           // TY8
-  repeated ax25.Address digipeat = 2;        // addresses repeated for (DP4)
-  optional ax25.Address address = 3;         // unset: the node's
+  repeated ax25.Address digipeat = 2;        // addresses to repeat frames for
+  optional ax25.Address address = 3;         // unset: the node's address
 }
 
 message ConfigureRequest {
@@ -407,7 +407,7 @@ message Circuits {
   repeated rose.CircuitStatus rose = 3;
 }
 
-// Netstat for the station: every object, any client's (DS5).
+// Every object at the station, whichever client it belongs to (DS5).
 message ObjectsReply {
   Endpoints endpoints = 1;
   DialedCalls dialed = 2;

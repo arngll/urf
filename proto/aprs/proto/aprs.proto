@@ -2,16 +2,15 @@ syntax = "proto3";
 
 package aprs;
 
-// What aprsd serves ubbnode: the stations it has heard, and the
-// messages it sends for an operator.
+// Reports the APRS stations heard, and sends messages for an operator.
 service Aprs {
-  // Every station heard, the most recently heard first.
+  // Return every station heard, the most recently heard first.
   rpc Stations (StationsRequest) returns (StationsReply);
-  // One station, by callsign.
+  // Return one station, by callsign.
   rpc Station (StationRequest) returns (StationReply);
-  // How many messages wait to be acknowledged.
+  // Return the number of messages not yet acknowledged.
   rpc MessagesPending (MessagesPendingRequest) returns (MessagesPendingReply);
-  // Queue an APRS message to a station; the number it goes out with.
+  // Queue an APRS message to a station, and return its message number.
   rpc SendMessage (SendMessageRequest) returns (SendMessageReply);
   rpc KillObject (KillObjectRequest) returns (KillObjectReply);
 }
@@ -42,7 +41,7 @@ message SendMessageRequest {
 }
 
 message SendMessageReply {
-  // The message number the text goes out with.
+  // The message number the text is sent with.
   string number = 1;
 }
 
