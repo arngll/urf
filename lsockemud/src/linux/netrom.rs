@@ -8,7 +8,7 @@ use urf::types::netrom::routing::Quality;
 use urf::types::station;
 use urf::wire::ax25::Path;
 use urf::wire::calls::{Cause, Netrom};
-use urf::wire::netrom::{Ended, NotConnected, Setting};
+use urf::wire::netrom::{Ended, IDLE_MOST, NotConnected, Setting, TIMER_MOST};
 use urf::wire::{Bounded, Local};
 
 use super::ax25::{self, ADDRESS, CALL, Device, FULL, NDIGIS, SOCKADDR, address_at, digipeaters};
@@ -311,10 +311,12 @@ impl Sockopt {
 impl CircuitOption {
     pub(crate) fn setting(self) -> Setting {
         match self {
-            Self::T1(seconds) => Setting::T1(seconds.duration()),
+            Self::T1(seconds) => Setting::T1(seconds.duration().min(TIMER_MOST)),
             Self::N2(n2) => Setting::N2(n2),
-            Self::T4(seconds) => Setting::Busy(seconds.duration()),
-            Self::Idle(minutes) => Setting::Idle(minutes.duration()),
+            Self::T4(seconds) => Setting::Busy(seconds.duration().min(TIMER_MOST)),
+            Self::Idle(minutes) => {
+                Setting::Idle(minutes.duration().map(|idle| idle.min(IDLE_MOST)))
+            }
         }
     }
 }

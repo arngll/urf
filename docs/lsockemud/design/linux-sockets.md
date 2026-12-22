@@ -922,7 +922,7 @@ that address, and lsockemud sorts frames by PID itself.
 | A raw socket | Receives the UI frames for its address under its protocol: the PID and then the information, or with `AX25_PIDINCL` the control field, the PID and the information |
 | A datagram socket | Receives the text frames that come from its peer, as the kernel delivered them |
 | `sendto` on a sequenced-packet socket | Sends a packet on the circuit as a `write` does when the address is the peer's callsign, whatever digipeaters it names; with another address, fails with `EISCONN` |
-| `AX25_WINDOW`, `AX25_T1`, `AX25_T2`, `AX25_T3`, `AX25_N2`, `AX25_IDLE`, `AX25_PACLEN`, `AX25_EXTSEQ` | The circuit's window, timers, retries, idle timeout, paclen and version, in the kernel's units, given with the call or the answer and changed on a live circuit where packetd allows it |
+| `AX25_WINDOW`, `AX25_T1`, `AX25_T2`, `AX25_T3`, `AX25_N2`, `AX25_IDLE`, `AX25_PACLEN`, `AX25_EXTSEQ` | The circuit's window, timers, retries, idle timeout, paclen and version, in the kernel's units: seconds from 1 for the timers, and minutes for the idle timeout, 0 for none. Any such value of a timer or the idle timeout is accepted and read back as the kernel's were. packetd is given each option set, with the call or the answer, and on a live circuit where it allows the change, but at most five minutes for T1 and T2, and a day for T3 and the idle timeout |
 | `SO_BINDTODEVICE` | Sets the socket's port, by its interface's name |
 | `AX25_IAMDIGI` | Kept on a socket of any type, set and read back at any time; 0 or 1, as the kernel kept it |
 | `SIOCAX25GETINFO`, in the kernel's present form and its older, shorter one | T1, T2, T3, the idle timeout and N2 as the socket's options read. The window and paclen as the options read before a call connects, and once connected those in effect, with what waits unsent, from `CircuitStat`, packet.v1's report on a circuit. The state as the kernel numbered it: 0 not connected, 1 connecting, 3 connected |
@@ -1050,7 +1050,7 @@ kernel made, and `socket()` refuses any other type or protocol with
 | `write`, `read` | One packet each. packetd divides a long one and joins the pieces with NET/ROM's more-follows flag, as the kernel did |
 | `getsockname` | The interface's address, in 16 octets |
 | `getpeername` | The socket's user in `sax25_call` and the far node in the first digipeater slot, in 72 octets, as the kernel wrote them. The user is the caller's on a socket made for a call that arrived, and the socket's own on one that placed a call |
-| `NETROM_T1`, `NETROM_N2`, `NETROM_T4`, `NETROM_IDLE` | The circuit's T1, N2, busy timer and idle timeout, in the kernel's units, given with the call or the answer and changed on a live circuit where packetd allows it |
+| `NETROM_T1`, `NETROM_N2`, `NETROM_T4`, `NETROM_IDLE` | The circuit's T1, N2, busy timer and idle timeout, in the kernel's units: seconds from 1 for the timers, and minutes for the idle timeout, 0 for none. Any such value of a timer or the idle timeout is accepted and read back as the kernel's were. packetd is given each option set, with the call or the answer, and on a live circuit where it allows the change, but at most an hour for T1 and the busy timer, and a day for the idle timeout |
 | `NETROM_T2` | Accepted and read back |
 
 The kernel's socket named two addresses at once: the interface's was the
@@ -1741,16 +1741,15 @@ is the same code for each.
   Rust allows that only over a frame with nothing left to drop, which
   librax25 does not promise of its frames.  None of libax25, ax25-apps,
   ax25-tools and FPAC leaves a handler this way.
-* `AX25_T1`, `AX25_T2` and `AX25_T3`, and `NETROM_T1`, `NETROM_T2` and
-  `NETROM_T4`, accept any number of seconds from 1, and `NETROM_IDLE`
-  any number of minutes, where the kernel's upper limit depended on the
-  rate of its clock.  packetd refuses a timer longer than it allows when
-  the call is placed.
-* `ROSE_T1`, `ROSE_T2`, `ROSE_T3` and `ROSE_HOLDBACK` accept any number
-  of seconds from 1, and `ROSE_IDLE` any number of minutes, where the
-  kernel's upper limit depended on the rate of its clock.  A timer longer
-  than packetd allows runs as packetd's longest, an hour, or a day for
-  the idle timeout, and `getsockopt` still gives the value set.
+* The timer options of all three protocols accept any number of seconds
+  from 1, and `AX25_IDLE`, `NETROM_IDLE` and `ROSE_IDLE` any number of
+  minutes, where the kernel's upper limit depended on the rate of its
+  clock.  A timer longer than packetd allows runs as packetd's longest,
+  and `getsockopt` still gives the value set.  The longest is five
+  minutes for `AX25_T1` and `AX25_T2`, a day for `AX25_T3`, an hour for
+  `NETROM_T1`, `NETROM_T4`, `ROSE_T1`, `ROSE_T2`, `ROSE_T3` and
+  `ROSE_HOLDBACK`, and a day for each idle timeout.  A T2 is compared
+  with T1, as described above, after both are shortened this way.
 * `AX25_BACKOFF` is accepted and changes nothing; packetd chooses its
   own backoff.
 * A `connect` with `AX25_IAMDIGI` set sends every digipeater up to the

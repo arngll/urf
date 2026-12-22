@@ -18,7 +18,8 @@ use crate::types::netrom::routing::{self, Obsolescence, Quality, Word};
 use crate::types::{port, station, time};
 
 const TIMER_LEAST: Duration = Duration::from_secs(1);
-const TIMER_MOST: Duration = Duration::from_secs(3600);
+pub const TIMER_MOST: Duration = Duration::from_secs(3600);
+pub const IDLE_MOST: Duration = Duration::from_secs(86_400);
 
 impl TryFrom<v1::netrom::Alias> for Alias {
     type Error = Malformed;
@@ -147,7 +148,7 @@ impl TryFrom<v1::netrom::Option> for Setting {
             V::T1(t) => Self::T1(duration("t1", t, TIMER_LEAST..=TIMER_MOST)?),
             V::N2(n) => Self::N2(Bounded::parse("n2", n)?),
             V::Busy(t) => Self::Busy(duration("busy", t, TIMER_LEAST..=TIMER_MOST)?),
-            V::Idle(t) => Self::Idle(off_when_zero("idle", t)?),
+            V::Idle(t) => Self::Idle(off_when_zero("idle", t, IDLE_MOST)?),
             V::Paclen(n) => Self::Paclen(Bounded::parse("paclen", n)?),
         })
     }

@@ -12,7 +12,9 @@ use urf::packet;
 use urf::types::ax25::Hop;
 use urf::types::station;
 use urf::wire::Bounded;
-use urf::wire::ax25::{Ended, NotConnected, Path, Setting, Version};
+use urf::wire::ax25::{
+    Ended, IDLE_MOST, NotConnected, Path, Setting, T1_MOST, T2_MOST, T3_MOST, Version,
+};
 use urf::wire::calls::{Ax25, Cause};
 
 use super::{
@@ -531,11 +533,13 @@ impl CircuitOption {
     pub(crate) fn setting(self) -> Setting {
         match self {
             Self::Window(window) => Setting::Window(window.0),
-            Self::T1(seconds) => Setting::T1(seconds.duration()),
-            Self::T2(seconds) => Setting::T2(seconds.duration()),
-            Self::T3(seconds) => Setting::T3(Some(seconds.duration())),
+            Self::T1(seconds) => Setting::T1(seconds.duration().min(T1_MOST)),
+            Self::T2(seconds) => Setting::T2(seconds.duration().min(T2_MOST)),
+            Self::T3(seconds) => Setting::T3(Some(seconds.duration().min(T3_MOST))),
             Self::N2(n2) => Setting::N2(n2),
-            Self::Idle(minutes) => Setting::Idle(minutes.duration()),
+            Self::Idle(minutes) => {
+                Setting::Idle(minutes.duration().map(|idle| idle.min(IDLE_MOST)))
+            }
             Self::Extseq(version) => Setting::Version(version),
             Self::Paclen(paclen) => Setting::Paclen(paclen.0),
         }

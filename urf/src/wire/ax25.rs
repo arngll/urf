@@ -20,8 +20,10 @@ const DIGIPEATERS: usize = 8;
 pub type Path = Via<DIGIPEATERS>;
 
 const T1_LEAST: Duration = Duration::from_secs(1);
-const T1_MOST: Duration = Duration::from_secs(300);
-const TIMER_MOST: Duration = Duration::from_secs(86_400);
+pub const T1_MOST: Duration = Duration::from_secs(300);
+pub const T2_MOST: Duration = Duration::from_secs(300);
+pub const T3_MOST: Duration = Duration::from_secs(86_400);
+pub const IDLE_MOST: Duration = Duration::from_secs(86_400);
 const WINDOW_MOD8: u32 = 7;
 
 impl TryFrom<v1::ax25::Address> for station::Id {
@@ -264,8 +266,9 @@ impl super::Setting for Setting {
 pub(super) fn off_when_zero(
     field: &str,
     wire: prost_types::Duration,
+    most: Duration,
 ) -> Result<Option<Duration>, Malformed> {
-    let length = duration(field, wire, Duration::ZERO..=TIMER_MOST)?;
+    let length = duration(field, wire, Duration::ZERO..=most)?;
     Ok((!length.is_zero()).then_some(length))
 }
 
@@ -281,9 +284,9 @@ impl TryFrom<v1::ax25::Option> for Setting {
             V::N1(n) => Self::N1(Bounded::parse("n1", n)?),
             V::N2(n) => Self::N2(Bounded::parse("n2", n)?),
             V::T1(t) => Self::T1(duration("t1", t, T1_LEAST..=T1_MOST)?),
-            V::T2(t) => Self::T2(duration("t2", t, Duration::ZERO..=T1_MOST)?),
-            V::T3(t) => Self::T3(off_when_zero("t3", t)?),
-            V::Idle(t) => Self::Idle(off_when_zero("idle", t)?),
+            V::T2(t) => Self::T2(duration("t2", t, Duration::ZERO..=T2_MOST)?),
+            V::T3(t) => Self::T3(off_when_zero("t3", t, T3_MOST)?),
+            V::Idle(t) => Self::Idle(off_when_zero("idle", t, IDLE_MOST)?),
             V::Pid(pid) => Self::Pid(ClientPid::parse("pid", pid)?),
             V::Compression(on) => Self::Compression(on),
         })
