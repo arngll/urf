@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: ISC
 
-//! BBS — Model-View-Controller architecture.
+//! The BBS, divided into a model, a view and a controller.
 //!
-//! - **Model**: message and profile stores (`urf::store::message::Handle`,
-//!   `urf::store::profile::Handle`).
-//! - **Controller**: [`Bbs`] — per-session state, store handles, and
-//!   methods that take parsed arguments and return structured data.
-//! - **View**: [`TextUi`] — an interactive REPL.  It reads the FBB
-//!   command set from its definitions, runs each command against the
-//!   controller, and renders the results as text.
+//! - **Model**: the message and profile stores
+//!   (`urf::store::message::Handle` and `urf::store::profile::Handle`).
+//! - **Controller**: [`Bbs`], which holds the state of one session and its
+//!   store handles.  Its methods take parsed arguments and return
+//!   structured data.
+//! - **View**: [`TextUi`], which reads commands from an interactive
+//!   session, runs each one against the controller, and renders the results
+//!   as text.  The commands are FBB's, and are read from their definitions.
 //!
 //! Design: [bbs-mvc](/docs/ubbnode/design/bbs-mvc.md),
 //! [command-definitions](/docs/ubbnode/design/command-definitions.md)
@@ -53,7 +54,7 @@ use urf::mail::fbb::sid::Offer;
 /// Maximum total body size for user-composed messages (1 MiB).
 pub(crate) const MAX_BODY_BYTES: usize = 1024 * 1024;
 
-/// The FBB command set, as definitions.
+/// The definitions of the FBB command set.
 const BBS: &str = include_str!("definitions/bbs.kdl");
 
 /// The definition of HELP, which is separate because it needs the whole
@@ -61,12 +62,12 @@ const BBS: &str = include_str!("definitions/bbs.kdl");
 const OWN: &str = include_str!("definitions/ui.kdl");
 
 parsed_once! {
-    /// The BBS definitions, parsed once for the binary.
+    /// The BBS definitions, parsed once per process.
     fn bbs_definitions() -> Binding<BbsCommands> = BBS;
 }
 
 parsed_once! {
-    /// The BBS UI's own definitions, parsed once for the binary.
+    /// The BBS UI's own definitions, parsed once per process.
     fn own_definitions() -> Definitions = OWN;
 }
 
@@ -190,9 +191,9 @@ impl TextUi {
 
     /// Generate a welcome message for the user.
     ///
-    /// Includes our SID line first, so the remote can detect that we
-    /// support FBB forwarding and optionally respond with its own SID
-    /// to trigger forwarding mode.
+    /// It begins with our SID line, which tells the remote that we support
+    /// FBB forwarding.  A remote that answers with its own SID starts
+    /// forwarding.
     pub(crate) fn welcome(&self) -> String {
         let sid = self.caller.offer().sid.line();
         let bbs = self.bbs();

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! The BBS's commands: the operations that the definitions in
-//! `definitions/bbs.kdl` bind, and what each does to the controller.  A
+//! The BBS's commands.  Each operation is bound by a definition in
+//! `definitions/bbs.kdl` and carried out against the [`Bbs`] controller.  A
 //! message list is a `Selection`, which the controller resolves when a
 //! command needs the messages.  The selection commands return one, and
-//! READ, KILL and LIST take one as an argument.
+//! commands such as READ, KILL and LIST take one as an argument.
 //!
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
@@ -36,7 +36,7 @@ use urf::types::station;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BbsCommands {
     Bye,
-    /// O: call the talk service to ask for a person.
+    /// O: call the talk service and ask for a person.
     Operator,
     Send {
         kind: message::Type,
@@ -57,7 +57,7 @@ pub(crate) enum BbsCommands {
     List {
         which: Selection,
     },
-    /// NODE: back to the node.
+    /// NODE: go back to the node.
     Node,
     Chat,
     Version,

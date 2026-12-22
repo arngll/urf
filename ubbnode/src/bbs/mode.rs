@@ -5,11 +5,9 @@
 //! Design: [session-modes](/docs/ubbnode/design/session-modes.md),
 //! [session-daemon](/docs/stationd/design/session-daemon.md)
 //!
-//! The mode for BBS sessions is the BBS's [`TextUi`] in a [`LineMode`].
-//!
-//! The mode and its [`factory`] belong to the BBS application.  The session
-//! machinery reaches them only through the
-//! [`AppModes`](crate::session::mode::AppModes) registry.
+//! A BBS session is the BBS's [`TextUi`] run in a [`LineMode`].  The
+//! session code does not name either one.  It gets the mode from the
+//! [`factory`] registered in [`AppModes`](crate::session::mode::AppModes).
 
 use crate::command::line::LineMode;
 use crate::session::mode::AppModeFactory;
@@ -27,7 +25,7 @@ use urf::mail::bbs::Mail;
 ///
 /// It is registered only when the BBS is configured and the forward task is
 /// running.  Each session gets its own [`Bbs`] controller, opened for the
-/// authenticated callsign.
+/// operator who is connected.
 pub(crate) fn factory(
     stores: &Stores,
     forward: urf::mail::forward::Handle,
@@ -120,7 +118,7 @@ mod tests {
         let mode = make(&state).await;
         assert!(mode.is_ok(), "expected BBS mode from configured factory");
 
-        // The constructed mode runs: /B goes back.
+        // Check that the mode runs: /B goes back.
         let mut mode = mode.unwrap();
         let mut io = MockIo::with_input(vec!["/B"]);
         let result = mode.run(io.tty(), &mut state).await;
@@ -177,7 +175,7 @@ mod tests {
         let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, Some(Leave::Back));
 
-        // Second run (resume): no welcome, straight to command loop.
+        // Second run (resume): no welcome, only the prompt.
         let mut io = MockIo::with_input(vec!["/B"]);
         let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, Some(Leave::Back));
@@ -370,7 +368,7 @@ mod tests {
     #[tokio::test]
     async fn disconnect_on_io_exhaustion() {
         let mut mode = make_bbs_mode();
-        // No input at all — read_line returns Disconnected.
+        // There is no input at all, so read_line returns Disconnected.
         let mut io = MockIo::new();
         io.hang_up();
         let mut state = test_state();
@@ -384,7 +382,6 @@ mod tests {
         let mut mode = make_bbs_mode();
         let mut io = MockIo::new();
 
-        // suspend should not panic or modify IO.
         mode.suspend(io.tty());
     }
 
@@ -393,13 +390,12 @@ mod tests {
         let mut mode = make_bbs_mode();
         let mut state = test_state();
 
-        // First run: list messages (sets last_listed), then /B.
+        // First run: list messages, which sets last_listed, then /B.
         let mut io = MockIo::with_input(vec!["LM", "/B"]);
         let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, Some(Leave::Back));
 
-        // Second run (resume): list again — should not crash and
-        // should reflect the same BBS session state.
+        // Second run (resume): listing again still works.
         let mut io = MockIo::with_input(vec!["LM", "/B"]);
         let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, Some(Leave::Back));
