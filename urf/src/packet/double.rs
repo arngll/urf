@@ -20,7 +20,7 @@ use crate::wire::ax25;
 use crate::wire::calls::{Ax25, Circuit, CircuitStatus, Figures, Protocol, Rose};
 use crate::wire::link::{Offers, Port};
 use crate::wire::netrom;
-use crate::wire::rose::SwitchedCall;
+use crate::wire::rose::{CallStatus, SwitchedCall};
 use crate::wire::station::{Neighbor, NeighborRemove, NeighborStatus, RouteRemove, Routes};
 
 type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
@@ -71,6 +71,7 @@ struct Recorded {
     routes: Option<Routes>,
     neighbors: Option<Vec<NeighborStatus>>,
     switched: Option<Vec<SwitchedCall>>,
+    call: Option<CallStatus>,
     neighbors_added: Vec<v1::NeighborAddRequest>,
     neighbors_removed: Vec<v1::NeighborRemoveRequest>,
     routes_added: Vec<v1::RouteAddRequest>,
@@ -455,6 +456,7 @@ impl Recorded {
             since: jiff::Timestamp::UNIX_EPOCH,
             established,
             figures,
+            call: None,
         })
     }
 
@@ -1131,6 +1133,10 @@ impl Recorder {
         self.recorded().figures = figures;
     }
 
+    pub fn call_as(&self, call: Option<CallStatus>) {
+        self.recorded().call = call;
+    }
+
     fn circuit_stat(&self, asked: v1::CircuitStatRequest) -> Result<v1::CircuitStatReply, Status> {
         use v1::circuit_stat_reply::Protocol;
         use v1::circuit_stat_request::Circuit as Asked;
@@ -1146,9 +1152,8 @@ impl Recorder {
             }
             Some(Asked::Rose(circuit)) => {
                 let established = recorded.rose_circuits_as.clone().ok_or_else(unimplemented)?;
-                Protocol::Rose(
-                    recorded.status::<Rose>(circuit.descriptor, established, figures)?.into(),
-                )
+                let status = recorded.status::<Rose>(circuit.descriptor, established, figures)?;
+                Protocol::Rose(CircuitStatus { call: recorded.call, ..status }.into())
             }
             Some(Asked::Netrom(_)) | None => {
                 return Err(Status::invalid_argument("an AX.25 or ROSE circuit"));

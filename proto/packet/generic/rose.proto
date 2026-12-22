@@ -47,6 +47,20 @@ message NeighborState {
   uint32 calls = 5;
 }
 
+enum CallState {
+  CALL_STATE_UNSPECIFIED = 0;
+  CALL_STATE_AWAITING_CALL_ACCEPTED = 1;
+  CALL_STATE_DATA_TRANSFER = 2;
+  CALL_STATE_AWAITING_CLEAR_CONFIRMATION = 3;
+  CALL_STATE_AWAITING_RESET_CONFIRMATION = 4;
+}
+
+message CallStatus {
+  CallState state = 1;
+  optional google.protobuf.Duration timer_left = 2;
+  optional google.protobuf.Duration idle_left = 3;
+}
+
 message SwitchedSide {
   ax25.Address neighbor = 1;
   string port = 2;

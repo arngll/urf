@@ -418,6 +418,70 @@ impl From<NeighborState> for v1::rose::NeighborState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumIter)]
+pub enum CallState {
+    AwaitingCallAccepted,
+    DataTransfer,
+    AwaitingClearConfirmation,
+    AwaitingResetConfirmation,
+}
+
+impl CallState {
+    fn parse(field: &str, state: i32) -> Result<Self, Malformed> {
+        use v1::rose::CallState as W;
+        match W::try_from(state) {
+            Ok(W::AwaitingCallAccepted) => Ok(Self::AwaitingCallAccepted),
+            Ok(W::DataTransfer) => Ok(Self::DataTransfer),
+            Ok(W::AwaitingClearConfirmation) => Ok(Self::AwaitingClearConfirmation),
+            Ok(W::AwaitingResetConfirmation) => Ok(Self::AwaitingResetConfirmation),
+            Ok(W::Unspecified) => Err(Malformed::absent(field)),
+            Err(_) => Err(Malformed::new(field, format!("{state} is no state of a call"))),
+        }
+    }
+}
+
+impl From<CallState> for i32 {
+    fn from(state: CallState) -> Self {
+        use v1::rose::CallState as W;
+        let state = match state {
+            CallState::AwaitingCallAccepted => W::AwaitingCallAccepted,
+            CallState::DataTransfer => W::DataTransfer,
+            CallState::AwaitingClearConfirmation => W::AwaitingClearConfirmation,
+            CallState::AwaitingResetConfirmation => W::AwaitingResetConfirmation,
+        };
+        state.into()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallStatus {
+    pub state: CallState,
+    pub timer_left: Option<Duration>,
+    pub idle_left: Option<Duration>,
+}
+
+impl TryFrom<v1::rose::CallStatus> for CallStatus {
+    type Error = Malformed;
+
+    fn try_from(status: v1::rose::CallStatus) -> Result<Self, Malformed> {
+        Ok(Self {
+            state: CallState::parse("state", status.state)?,
+            timer_left: time_left("timer_left", status.timer_left)?,
+            idle_left: time_left("idle_left", status.idle_left)?,
+        })
+    }
+}
+
+impl From<CallStatus> for v1::rose::CallStatus {
+    fn from(status: CallStatus) -> Self {
+        Self {
+            state: status.state.into(),
+            timer_left: status.timer_left.map(span),
+            idle_left: status.idle_left.map(span),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwitchedSide {
     pub neighbor: station::Id,

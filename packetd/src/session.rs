@@ -315,11 +315,19 @@ pub(crate) struct Sending {
     pub(crate) unacknowledged: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RoseCall {
+    pub(crate) state: rose::CallState,
+    pub(crate) timer: Option<Instant>,
+    pub(crate) idle: Option<Instant>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Figures {
     pub(crate) taken: u64,
     pub(crate) frames: Frames,
     pub(crate) sending: Sending,
+    pub(crate) call: Option<RoseCall>,
 }
 
 /// The link thread's end of a session.

@@ -1478,10 +1478,17 @@ the kernel wrote it here and in `rose_nodes`.  The line names the ROSE
 interface that has the socket's address, or `???`.  The circuit's
 logical channel is in three hexadecimal digits, from `CircuitStat` once
 connected and otherwise 0.  The state is as the kernel numbered it: 0
-ready, 1 placing a call, 3 connected or answered by `SIOCRSACCEPT`, and
-5 holding a call ringing under `ROSE_DEFER`.  T1, T2, T3, the holdback
-and the idle timeout are as the socket's options read, what waits unsent
-comes from `CircuitStat`, and the inode is last.
+ready, 1 placing a call, 2 clearing one, 3 connected or answered by
+`SIOCRSACCEPT`, 4 waiting for a reset to be confirmed, and 5 holding a
+call ringing under `ROSE_DEFER`.  Once the socket is connected,
+`CircuitStat` gives the state of its call, the time left on the call's
+timer, which is written in whole seconds, and the time left before the
+call is cleared for being idle, which is written in whole minutes before
+the idle timeout.  A socket the program has closed is in state 2 even
+while packetd is still sending what the program wrote, and its timer is
+0 until packetd has sent the clear and T3 runs.  T1, T2, T3, the
+holdback and the idle timeout are as the socket's options read, what
+waits unsent comes from `CircuitStat`, and the inode is last.
 
 The neighbor column gives the number under which `rose_neigh` lists the
 neighbor the call runs through.  packetd names that neighbor by its
@@ -1996,9 +2003,8 @@ is the same code for each.
   socket whose call failed, or whose circuit has ended, names no far
   end, where the kernel kept the address it had called or was connected
   to.
-* `rose` reports 0 for the time left on the timer and on the idle
-  timeout, for the three sequence numbers and for what waits to be read,
-  none of which packet.v1 reports.  It reports 0 for the neighbor of a
+* `rose` reports 0 for the three sequence numbers and for what waits to
+  be read, neither of which packet.v1 reports.  It reports 0 for the neighbor of a
   circuit that runs through a neighbor no ROSE route names, which the
   kernel could not have, and 0 for the neighbor of a call being placed
   until packetd reports that the link to the neighbor is up.  It also
@@ -2006,9 +2012,10 @@ is the same code for each.
   ringing under `ROSE_DEFER`, which packetd gives only once the call is
   answered.  The kernel showed the neighbor and the channel from
   `connect` or from the call's arrival on, so a program that looks up
-  either finds nothing until the call goes further.  The kernel's state
-  4, awaiting reset confirmation, is never reported.  The socket made
-  most recently comes first, and a socket whose call failed, or whose
+  either finds nothing until the call goes further.  The timer of a call
+  being placed is given as 0, and so is that of a call between two
+  sockets of the station, which packetd carries with no X.25 call
+  underneath.  The socket made most recently comes first, and a socket whose call failed, or whose
   circuit has ended, names no far end, where the kernel kept the address
   it had called or was connected to.
 * A neighbor's digipeaters in `rose_neigh` are those `NeighborStat`

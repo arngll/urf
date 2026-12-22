@@ -8,7 +8,7 @@ use urf::types::rose::Address;
 use urf::types::station;
 use urf::wire::ax25::Path as Digipeaters;
 use urf::wire::calls::{Cause as Failure, Rose};
-use urf::wire::rose::{Cause, IDLE_MOST, Party, Path, Setting, Station, TIMER_MOST};
+use urf::wire::rose::{CallState, Cause, IDLE_MOST, Party, Path, Setting, Station, TIMER_MOST};
 use urf::wire::{Bounded, Local, Via};
 
 use super::ax25::{self, ADDRESS, Device, Slot, address_at, digipeaters};
@@ -113,7 +113,19 @@ pub(crate) enum CircuitState {
     AwaitingCallAccepted = 1,
     AwaitingClearConfirmation = 2,
     DataTransfer = 3,
+    AwaitingResetConfirmation = 4,
     DeferredCallAcceptance = 5,
+}
+
+impl From<CallState> for CircuitState {
+    fn from(state: CallState) -> Self {
+        match state {
+            CallState::AwaitingCallAccepted => Self::AwaitingCallAccepted,
+            CallState::DataTransfer => Self::DataTransfer,
+            CallState::AwaitingClearConfirmation => Self::AwaitingClearConfirmation,
+            CallState::AwaitingResetConfirmation => Self::AwaitingResetConfirmation,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

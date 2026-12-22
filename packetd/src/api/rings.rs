@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use protocol::ax25::segment::SegmentSession;
@@ -109,6 +109,10 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
     fn lost(why: session::Loss) -> Self::Lost;
 
     fn dropped(_count: u64) -> Option<Self::Drops> {
+        None
+    }
+
+    fn call_status(_call: session::RoseCall, _now: Instant) -> Option<Self::CallStatus> {
         None
     }
 
@@ -568,6 +572,15 @@ impl Rings for Rose {
             largest_packet,
             through,
         }
+    }
+
+    fn call_status(call: session::RoseCall, now: Instant) -> Option<rose::CallStatus> {
+        let left = |until: Instant| until.saturating_duration_since(now);
+        Some(rose::CallStatus {
+            state: call.state,
+            timer_left: call.timer.map(left),
+            idle_left: call.idle.map(left),
+        })
     }
 
     fn not_connected(ended: rose::Cleared) -> Cause<rose::Cleared> {

@@ -1902,12 +1902,12 @@ impl Rose {
     /// What a call produced: packets to its neighbor, timers, and
     /// word to its session.
     fn apply(&mut self, key: CallKey, effects: state::Effects) {
+        self.timers.change(Timer::Call(key), effects.timers.timer, self.now);
+        self.timers.change(Timer::Idle(key), effects.timers.idle, self.now);
         self.report_figures(key, &effects);
         for packet in effects.transmit {
             self.send_on(key.0, &packet);
         }
-        self.timers.change(Timer::Call(key), effects.timers.timer, self.now);
-        self.timers.change(Timer::Idle(key), effects.timers.idle, self.now);
         for indication in effects.indications {
             self.indicated(key, indication);
         }
@@ -1941,6 +1941,11 @@ impl Rose {
         for packet in &effects.transmit {
             session.sent(matches!(packet.body, PacketBody::Rej { .. }));
         }
+        session.report_call(call_state(call.state()).map(|state| session::RoseCall {
+            state,
+            timer: self.timers.deadline(Timer::Call(key)),
+            idle: self.timers.deadline(Timer::Idle(key)),
+        }));
         session.report(call.sent_again(), sending(call));
     }
 
@@ -2278,6 +2283,16 @@ fn value(params: &state::Params, name: OptionName) -> Option<Setting> {
             .and_then(urf::wire::Bounded::new)
             .map(Setting::Paclen),
         OptionName::Unspecified => None,
+    }
+}
+
+fn call_state(state: state::State) -> Option<wire::CallState> {
+    match state {
+        state::State::AwaitingCallAccepted => Some(wire::CallState::AwaitingCallAccepted),
+        state::State::DataTransfer => Some(wire::CallState::DataTransfer),
+        state::State::AwaitingClearConfirmation => Some(wire::CallState::AwaitingClearConfirmation),
+        state::State::AwaitingResetConfirmation => Some(wire::CallState::AwaitingResetConfirmation),
+        state::State::Ready | state::State::DeferredCallAcceptance => None,
     }
 }
 

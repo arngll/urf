@@ -17,7 +17,7 @@ use crossbeam_channel::Receiver;
 use urf::wire::Settings;
 
 use crate::session::{
-    self, Asked, Attachment, Clear, Figures, Received, Request, Sending, Session,
+    self, Asked, Attachment, Clear, Figures, Received, Request, RoseCall, Sending, Session,
 };
 
 type Slot = tokio::sync::mpsc::OwnedPermit<Received>;
@@ -78,6 +78,10 @@ impl Served {
         self.figures.frames.again = sent_again;
         self.figures.sending = sending;
         self.report_frames();
+    }
+
+    pub(crate) fn report_call(&mut self, call: Option<RoseCall>) {
+        self.figures.call = call;
     }
 
     pub(crate) fn report_frames(&self) {

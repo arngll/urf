@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::time::Duration;
 
 use bytes::Bytes;
 use rax25_wire::{Call, Monotonic, Reply};
@@ -10,7 +11,8 @@ use urf::packet;
 use urf::types::station;
 use urf::wire::calls::{self, Bind, CircuitStatus, Never, Rose};
 use urf::wire::rose::{
-    self as wire, Caller, Cause, DIGIPEATERS, Dial, Digipeaters, Party, Setting, Station, UserData,
+    self as wire, CallStatus, Caller, Cause, DIGIPEATERS, Dial, Digipeaters, Party, Setting,
+    Station, UserData,
 };
 use urf::wire::station::Identity;
 use urf::wire::{Conflict, Settings};
@@ -316,13 +318,17 @@ impl socket::Seqpacket for Seqpacket {
         };
         let neighbor =
             through.and_then(|through| neighbors.of(&through.link.port, through.neighbor));
+        let call = status.and_then(|status| status.call);
+        let (state, timer_left, idle_left) = bound.call(call);
         let socket = RoseSocket {
             destination: bound.destination(),
             source: &bound.sockaddr,
             device: interface.map(|interface| interface.name.as_str()),
             lci: status.map_or(NO_CIRCUIT, |status| status.established.lci),
             neighbor: neighbor.unwrap_or(NO_NEIGHBOR),
-            state: bound.circuit_state(),
+            state,
+            timer_left,
+            idle_left,
             t1: option(SockoptName::T1),
             t2: option(SockoptName::T2),
             t3: option(SockoptName::T3),
@@ -616,6 +622,18 @@ impl Bound {
             Stage::Plain(state) => state.destination(),
             Stage::Ringing { peer } | Stage::Answering { peer, .. } => Some(peer),
         }
+    }
+
+    fn call(&self, call: Option<CallStatus>) -> (CircuitState, Duration, Duration) {
+        let stage = self.circuit_state();
+        let Some(CallStatus { state, timer_left, idle_left }) = call else {
+            return (stage, Duration::ZERO, Duration::ZERO);
+        };
+        let state = CircuitState::from(state);
+        if stage == CircuitState::AwaitingClearConfirmation && state != stage {
+            return (stage, Duration::ZERO, Duration::ZERO);
+        }
+        (state, timer_left.unwrap_or_default(), idle_left.unwrap_or_default())
     }
 
     fn circuit_state(&self) -> CircuitState {

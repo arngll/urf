@@ -141,6 +141,8 @@ pub(crate) struct RoseSocket<'a> {
     pub(crate) lci: u32,
     pub(crate) neighbor: usize,
     pub(crate) state: rose::CircuitState,
+    pub(crate) timer_left: Duration,
+    pub(crate) idle_left: Duration,
     pub(crate) t1: u32,
     pub(crate) t2: u32,
     pub(crate) t3: u32,
@@ -254,6 +256,8 @@ impl NetromSocket<'_> {
 impl RoseSocket<'_> {
     pub(crate) fn line(&self) -> String {
         let Self { t1, t2, t3, holdback, idle, snd_q, inode, .. } = *self;
+        let timer = self.timer_left.as_secs();
+        let idle_left = self.idle_left.as_secs() / 60;
         let (destination, destination_call) = match self.destination {
             Some(peer) => (digits_or_star(peer.address()), callsign_or_star(peer.called())),
             None => (NULL_ADDRESS.to_owned(), NULL_ADDRESS.to_owned()),
@@ -268,8 +272,8 @@ impl RoseSocket<'_> {
         let none = UNREPORTED;
         format!(
             "{destination:<10} {destination_call:<9} {source:<10} {source_call:<9} {device:<5} \
-             {lci:03X} {neighbor:05}  {state}  {none}  {none}  {none} {none:>3} {t1:>3} {t2:>3} \
-             {t3:>3} {holdback:>3} {none:>3}/{idle:03} {snd_q:>5} {none:>5} {inode}\n"
+             {lci:03X} {neighbor:05}  {state}  {none}  {none}  {none} {timer:>3} {t1:>3} {t2:>3} \
+             {t3:>3} {holdback:>3} {idle_left:>3}/{idle:03} {snd_q:>5} {none:>5} {inode}\n"
         )
     }
 }

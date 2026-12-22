@@ -1396,6 +1396,15 @@ long it has been since the far end was last heard, and the link the
 circuit runs over.  A client that wants to watch its send queue drain
 polls `CircuitStat`.
 
+For a ROSE circuit it also gives the state of the X.25 call underneath:
+whether the call is transferring data, or its reset or its clear has yet
+to be confirmed.  A circuit is given only once its call is accepted, so
+a client does not see it waiting for that.  With the state it gives the
+time left on the timer the state is running, if any, and the time left
+before the call is cleared for being idle, if it has an idle timeout.  A
+circuit between two stations at the provider itself has no call
+underneath and gives none of these.
+
 `Objects` is the station's netstat.  It lists every endpoint, call and
 circuit of every client by number, with each circuit's figures, and
 gives the descriptors of those that belong to the client that asks.

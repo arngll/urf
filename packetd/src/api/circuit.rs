@@ -376,6 +376,7 @@ impl<P: Rings> Task<P> {
     }
 
     fn status(&self) -> CircuitStatus<P> {
+        let now = Instant::now();
         CircuitStatus {
             number: self.number.0,
             circuit: None,
@@ -385,12 +386,13 @@ impl<P: Rings> Task<P> {
             since: self.since,
             established: self.established.clone(),
             figures: self.figures(),
+            call: self.reader.figures().call.and_then(|call| P::call_status(call, now)),
         }
     }
 
     fn figures(&self) -> Figures {
         let (sent, received) = (self.accepted, self.delivered);
-        let session::Figures { taken, frames, sending } = self.reader.figures();
+        let session::Figures { taken, frames, sending, .. } = self.reader.figures();
         let waiting = sent.packets.saturating_sub(taken);
         let unsent = waiting.saturating_add(sending.unsent as u64);
         Figures {

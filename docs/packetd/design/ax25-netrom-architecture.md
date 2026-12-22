@@ -5526,6 +5526,12 @@ circuit within the station has no frames, window or round trip; what is
 unsent on it is what the other end has yet to read, and it is heard
 whenever the other end writes.
 
+The ROSE thread reports with a call's figures the state of the call and
+the instants at which its own timer (T1, T2, T3 or the hold-back) and
+its idle timer run out.  It does so after each event has changed the
+timers, so the two always agree with the state.  `CircuitStat` turns the
+instants into the time left when it is asked.
+
 **What `Objects` lists.**  Every endpoint bound, every dialed and ringing
 call that is still in progress, and every circuit packetd still keeps,
 in the order their numbers were given out.  A call that is over is no
