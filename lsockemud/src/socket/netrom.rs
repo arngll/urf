@@ -280,6 +280,7 @@ impl socket::Seqpacket for Seqpacket {
         reported: Reported<'_, Netrom>,
         interfaces: &Interfaces,
         _: &NeighborNumbers,
+        _: Monotonic,
     ) -> Option<String> {
         let Binding::Bound(bound) = &self.binding else { return None };
         let interface = interfaces.by_address(Address::Netrom(bound.address));

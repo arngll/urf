@@ -2,6 +2,7 @@
 
 use packet_api::v1::ErrorReason;
 use tonic::Status;
+use urf::codec::rose::packet::Lci;
 use urf::types::station;
 use urf::wire::calls::{Ax25, Netrom, Protocol, Rose};
 use urf::wire::link::Link;
@@ -296,6 +297,7 @@ impl Service {
             called_via: dial.via.calling().clone(),
             user_data: dial.user_data.clone(),
             through: through_loopback(node.ax25),
+            lci: Lci::ZERO,
         };
         let link = link_of(&self.0.switch);
         let session =

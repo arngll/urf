@@ -198,6 +198,7 @@ pub(crate) enum Progress {
     Negotiated(Effective),
     RepeatedBy(station::Id),
     Linked(Via<port::Num>),
+    Requested { via: Via<port::Num>, lci: Lci },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

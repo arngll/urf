@@ -1200,7 +1200,7 @@ impl Rose {
         served.call.run_as(self.params_through(next.0, &remote, served.call.params()));
         let effects = served.call.redirect(next.1);
         self.calls.insert(next, served);
-        self.report_linked(next);
+        self.report_requested(next);
         self.apply(next, effects);
         Some(next)
     }
@@ -1348,6 +1348,7 @@ impl Rose {
             via: facilities.calling.digis.iter().rev().copied().collect(),
             called_via: facilities.called.digis.clone(),
             neighbor: via.id,
+            lci,
             held,
             user_data,
         });
@@ -1821,7 +1822,7 @@ impl Rose {
         let key = (via, lci);
         self.calls
             .insert(key, Served { call, session: served::Served::new(attachment), alternatives });
-        self.report_linked(key);
+        self.report_requested(key);
         self.apply(key, effects);
     }
 
@@ -1874,6 +1875,7 @@ impl Rose {
                 via: placing.calling_digis.into_iter().rev().collect(),
                 called_via: placing.called_digis,
                 neighbor: node,
+                lci: Lci::ZERO,
                 held,
                 user_data: placing.user_data,
             },
@@ -1949,11 +1951,12 @@ impl Rose {
         session.report(call.sent_again(), sending(call));
     }
 
-    fn report_linked(&self, key: CallKey) {
-        if self.links.is_up(key.0)
-            && let Some(served) = self.calls.get(&key)
-        {
-            served.session.progress(Progress::Linked(key.0));
+    fn report_requested(&self, key: CallKey) {
+        let Some(served) = self.calls.get(&key) else { return };
+        let (via, lci) = key;
+        served.session.progress(Progress::Requested { via, lci });
+        if self.links.is_up(via) {
+            served.session.progress(Progress::Linked(via));
         }
     }
 

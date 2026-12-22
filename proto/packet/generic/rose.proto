@@ -119,7 +119,13 @@ message Dial {
 message Progress {
   oneof progress {
     packet.v1.ax25.NeighborLinked linked = 1;
+    Requested requested = 2;
   }
+}
+
+message Requested {
+  packet.v1.ax25.NeighborLinked through = 1;
+  uint32 lci = 2;
 }
 
 message Caller {
@@ -129,6 +135,7 @@ message Caller {
   packet.v1.ax25.NeighborLinked through = 4;
   bytes user_data = 5;
   repeated packet.v1.ax25.Address called_via = 6;
+  uint32 lci = 7;
 }
 
 message Established {

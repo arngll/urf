@@ -9,10 +9,11 @@ use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 use urf::packet;
 use urf::types::station;
+use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls::{self, Bind, CircuitStatus, Never, Rose};
 use urf::wire::rose::{
-    self as wire, CallStatus, Caller, Cause, DIGIPEATERS, Dial, Digipeaters, Party, Setting,
-    Station, UserData,
+    self as wire, CallState, CallStatus, Caller, Cause, DIGIPEATERS, Dial, Digipeaters, Party,
+    Requested, Setting, Station, UserData,
 };
 use urf::wire::station::Identity;
 use urf::wire::{Conflict, Settings};
@@ -61,8 +62,21 @@ pub(crate) struct Hold {
 pub(crate) struct Seqpacket {
     binding: Binding,
     options: Options,
+    placed: Option<Placed>,
     cause: Cause,
     error: Option<Errno>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Placed {
+    t1: Duration,
+    asked: Option<Asked>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Asked {
+    requested: Requested,
+    at: Monotonic,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +162,7 @@ impl Seqpacket {
         Self {
             binding: Binding::Unbound(Unbound::Unconnected),
             options: Options::default(),
+            placed: None,
             cause: Cause { cause: 0, diagnostic: 0 },
             error: None,
         }
@@ -202,7 +217,16 @@ impl socket::Seqpacket for Seqpacket {
         Reply::done(Vec::new())
     }
 
+    fn progressed(&mut self, made: &wire::Progress, at: Monotonic) {
+        if let wire::Progress::Requested(requested) = made
+            && let Some(placed) = &mut self.placed
+        {
+            placed.asked = Some(Asked { requested: requested.clone(), at });
+        }
+    }
+
     fn connected(&mut self, asker: Asker) -> ConnectOutcome {
+        self.placed = None;
         let Binding::Bound(bound) = &mut self.binding else { return ConnectOutcome::Nothing };
         match &mut bound.stage {
             Stage::Plain(state) => state.connected(asker),
@@ -215,6 +239,7 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn failed(&mut self, errno: Errno, asker: Asker) -> ConnectOutcome {
+        self.placed = None;
         match &mut self.binding {
             Binding::Bound(Bound { stage: Stage::Plain(state), .. }) => {
                 state.failed(errno, asker, &mut self.error)
@@ -302,6 +327,7 @@ impl socket::Seqpacket for Seqpacket {
         reported: Reported<'_, Rose>,
         interfaces: &Interfaces,
         neighbors: &NeighborNumbers,
+        now: Monotonic,
     ) -> Option<String> {
         let Binding::Bound(bound) = &self.binding else { return None };
         let interface = match bound.stage {
@@ -310,21 +336,24 @@ impl socket::Seqpacket for Seqpacket {
         };
         let option = |name| self.options.get(name).int();
         let status = reported.status();
-        let through = match reported {
-            Reported::Nothing => None,
-            Reported::Progress(wire::Progress::Linked(neighbor)) => Some(neighbor),
-            Reported::Caller(caller) => Some(&caller.through),
-            Reported::Status(status) => Some(&status.established.through),
+        let (through, lci) = match reported {
+            Reported::Nothing => self.requested().unzip(),
+            Reported::Caller(caller) => {
+                (Some(&caller.through), Some(u32::from(caller.lci.value())))
+            }
+            Reported::Status(CircuitStatus { established, .. }) => {
+                (Some(&established.through), Some(established.lci))
+            }
         };
         let neighbor =
             through.and_then(|through| neighbors.of(&through.link.port, through.neighbor));
-        let call = status.and_then(|status| status.call);
+        let call = status.and_then(|status| status.call).or_else(|| self.call_placed(now));
         let (state, timer_left, idle_left) = bound.call(call);
         let socket = RoseSocket {
             destination: bound.destination(),
             source: &bound.sockaddr,
             device: interface.map(|interface| interface.name.as_str()),
-            lci: status.map_or(NO_CIRCUIT, |status| status.established.lci),
+            lci: lci.unwrap_or(NO_CIRCUIT),
             neighbor: neighbor.unwrap_or(NO_NEIGHBOR),
             state,
             timer_left,
@@ -388,6 +417,22 @@ impl socket::Seqpacket for Seqpacket {
 }
 
 impl Seqpacket {
+    fn requested(&self) -> Option<(&NeighborLinked, u32)> {
+        let Asked { requested, .. } = self.placed.as_ref()?.asked.as_ref()?;
+        Some((&requested.through, u32::from(requested.lci.value())))
+    }
+
+    fn call_placed(&self, now: Monotonic) -> Option<CallStatus> {
+        let Placed { t1, asked } = self.placed.as_ref()?;
+        let asked = asked.as_ref()?.at;
+        let waited = Duration::from_nanos(now.nanoseconds.saturating_sub(asked.nanoseconds));
+        Some(CallStatus {
+            state: CallState::AwaitingCallAccepted,
+            timer_left: Some(t1.saturating_sub(waited)),
+            idle_left: None,
+        })
+    }
+
     fn bind(
         &mut self,
         octets: &[u8],
@@ -429,6 +474,8 @@ impl Seqpacket {
         let place = self.place(&sockaddr, &peer)?;
         let mut state = State::Unconnected;
         let decision = state.connecting(peer, place, mode);
+        let t1 = Duration::from_secs(self.options.get(SockoptName::T1).int().into());
+        self.placed = Some(Placed { t1, asked: None });
         self.binding = Binding::Bound(Bound { sockaddr, stage: Stage::Plain(state) });
         Ok(decision)
     }

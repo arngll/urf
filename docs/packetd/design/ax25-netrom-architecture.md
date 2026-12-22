@@ -4807,8 +4807,10 @@ request, which the switch recognizes as a frame of this station's own
 come back and hands to the link that sent it.  A NET/ROM circuit
 reports each CONNECT REQUEST, and it and a ROSE call report the first
 neighbor whose link carries them, when that link comes up or at once
-if it is up already; a ROSE call sent to its next alternative reports
-the new one.  Progress is a report about now.  It is dropped where the
+if it is up already.  A ROSE call also reports each CALL REQUEST, with
+the neighbor it goes to and its channel, before it reports that
+neighbor's link, and a call sent to its next alternative reports the new
+neighbor and channel.  Progress is a report about now.  It is dropped where the
 session has not read what came before it, and it never takes the last
 free slot, so a session that reads no progress is still told
 `Connected`.

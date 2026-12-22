@@ -722,6 +722,13 @@ impl From<Dial> for v1::rose::Dial {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Progress {
     Linked(NeighborLinked),
+    Requested(Requested),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Requested {
+    pub through: NeighborLinked,
+    pub lci: Lci,
 }
 
 impl TryFrom<v1::rose::Progress> for Progress {
@@ -729,15 +736,38 @@ impl TryFrom<v1::rose::Progress> for Progress {
 
     fn try_from(progress: v1::rose::Progress) -> Result<Self, Malformed> {
         use v1::rose::progress::Progress as P;
-        let P::Linked(linked) = progress.progress.ok_or_else(|| Malformed::absent("progress"))?;
-        Ok(Self::Linked(required(Some(linked), "linked")?))
+        match progress.progress.ok_or_else(|| Malformed::absent("progress"))? {
+            P::Linked(linked) => Ok(Self::Linked(required(Some(linked), "linked")?)),
+            P::Requested(requested) => Ok(Self::Requested(required(Some(requested), "requested")?)),
+        }
     }
 }
 
 impl From<Progress> for v1::rose::Progress {
     fn from(progress: Progress) -> Self {
-        let Progress::Linked(linked) = progress;
-        Self { progress: Some(v1::rose::progress::Progress::Linked(linked.into())) }
+        use v1::rose::progress::Progress as P;
+        let progress = match progress {
+            Progress::Linked(linked) => P::Linked(linked.into()),
+            Progress::Requested(requested) => P::Requested(requested.into()),
+        };
+        Self { progress: Some(progress) }
+    }
+}
+
+impl TryFrom<v1::rose::Requested> for Requested {
+    type Error = Malformed;
+
+    fn try_from(requested: v1::rose::Requested) -> Result<Self, Malformed> {
+        Ok(Self {
+            through: required(requested.through, "through")?,
+            lci: channel("lci", requested.lci)?,
+        })
+    }
+}
+
+impl From<Requested> for v1::rose::Requested {
+    fn from(requested: Requested) -> Self {
+        Self { through: Some(requested.through.into()), lci: u32::from(requested.lci.value()) }
     }
 }
 
@@ -748,6 +778,7 @@ pub struct Caller {
     pub via: Path,
     pub called_via: Path,
     pub through: NeighborLinked,
+    pub lci: Lci,
     pub user_data: UserData,
 }
 
@@ -762,6 +793,7 @@ impl TryFrom<v1::rose::Caller> for Caller {
             via: Path::parse("via", caller.via)?,
             called_via: Path::parse("called_via", caller.called_via)?,
             through: required(caller.through, "through")?,
+            lci: channel("lci", caller.lci)?,
             user_data: UserData::parse("user_data", caller.user_data)?,
         })
     }
@@ -776,6 +808,7 @@ impl From<Caller> for v1::rose::Caller {
             through: Some(caller.through.into()),
             user_data: caller.user_data.into(),
             called_via: caller.called_via.wire(),
+            lci: u32::from(caller.lci.value()),
         }
     }
 }

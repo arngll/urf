@@ -20,6 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use urf::codec::rose::packet::Lci;
 use urf::types::arngll::{Group, HamAddr, Protocol};
 use urf::types::rose;
 use urf::types::station;
@@ -185,6 +186,7 @@ pub(crate) enum Incoming {
         via: Vec<station::Id>,
         called_via: Vec<station::Id>,
         neighbor: station::Id,
+        lci: Lci,
         /// The session's end of the call.
         held: Held<urf::wire::rose::Setting>,
         user_data: urf::wire::rose::UserData,

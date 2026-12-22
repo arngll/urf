@@ -80,7 +80,7 @@ impl Dials for Ax25 {
                 )))
             }
             session::Progress::RepeatedBy(hop) => Some(ax25::Progress::RepeatedBy(hop)),
-            session::Progress::Linked(_) => None,
+            session::Progress::Linked(_) | session::Progress::Requested { .. } => None,
         }
     }
 
@@ -122,7 +122,9 @@ impl Dials for Netrom {
                 let link = link(Beneath::Neighbor(via));
                 Some(netrom::Progress::Linked(NeighborLinked { neighbor: via.id, link }))
             }
-            session::Progress::Negotiated(_) | session::Progress::RepeatedBy(_) => None,
+            session::Progress::Negotiated(_)
+            | session::Progress::RepeatedBy(_)
+            | session::Progress::Requested { .. } => None,
         }
     }
 
@@ -152,6 +154,11 @@ impl Dials for Rose {
             session::Progress::Linked(via) => {
                 let link = link(Beneath::Neighbor(via));
                 Some(rose::Progress::Linked(NeighborLinked { neighbor: via.id, link }))
+            }
+            session::Progress::Requested { via, lci } => {
+                let link = link(Beneath::Neighbor(via));
+                let through = NeighborLinked { neighbor: via.id, link };
+                Some(rose::Progress::Requested(rose::Requested { through, lci }))
             }
             session::Progress::Attempt { .. }
             | session::Progress::Negotiated(_)

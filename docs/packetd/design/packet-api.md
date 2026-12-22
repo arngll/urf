@@ -599,7 +599,9 @@ CONNECT ACK, and a ROSE CALL REQUEST without a CALL ACCEPTED.  The
 caller's own retransmissions of the call while it rings are the same
 call, not new ones.  (AN2)
 
-A ringing ROSE call shows the caller's call user data.
+A ringing ROSE call shows the caller's call user data, the neighbor it
+came through, and the logical channel it holds on the link to that
+neighbor.
 
 The client then decides.  `Answer` completes the call by sending the
 protocol's acknowledgment, and returns `Connected` with the new
@@ -758,7 +760,11 @@ It then carries whatever progress the protocol has to report.  For AX.25
 that is each SABM attempt, the outcome of XID negotiation, and a
 digipeater heard repeating the call.  For NET/ROM and ROSE it is the
 link to the first neighbor coming up, and for NET/ROM also each attempt.
-Finally the stream carries exactly one outcome, `Connected` with the new
+For ROSE it is also each CALL REQUEST, with the neighbor it is sent to
+and the logical channel it is sent on.  T1 starts when the request is
+reported, even if the link to the neighbor is still coming up.  When a
+neighbor refuses the call and the provider asks another one, the new
+request is reported in the same way, and T1 starts again.  Finally the stream carries exactly one outcome, `Connected` with the new
 circuit or `Failed` with the reason, and ends.  The endpoint remains
 when the stream ends.  Because the stream's messages are the protocol's
 own, each protocol's `Connect` belongs to that protocol's service.

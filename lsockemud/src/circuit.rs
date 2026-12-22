@@ -60,7 +60,7 @@ enum Phase<S: Seqpacket> {
 
 enum Ending<P: Calls> {
     Circuit { circuit: Box<Circuit<P>>, writer: CircuitWriter<P>, unsent: Option<ToCircuit<P>> },
-    Unanswered { given_up: Pin<Box<dyn Future<Output = ()> + Send>>, progress: Option<P::Progress> },
+    Unanswered { given_up: Pin<Box<dyn Future<Output = ()> + Send>> },
 }
 
 struct Cleared<P: Calls> {
@@ -75,7 +75,6 @@ enum EndOfFile {
 
 struct Placing<P: Calls> {
     dialing: Dialing<P>,
-    progress: Option<P::Progress>,
     waiting: Option<Waiting>,
 }
 
@@ -111,8 +110,7 @@ struct FromProgram<P: Calls> {
 
 enum Event<P: Calls> {
     Asked(Option<Command>),
-    Connected(Circuit<P>),
-    Failed(NotConnected<P>),
+    Stepped(Step<P>),
     Interrupted,
     Closed(io::Result<()>),
     Ended(Closed<P>),
@@ -162,8 +160,7 @@ where
             match event {
                 Event::Asked(Some(command)) => self.command(command).await,
                 Event::Asked(None) => return,
-                Event::Connected(circuit) => self.connected(circuit).await,
-                Event::Failed(why) => self.failed(&why).await,
+                Event::Stepped(step) => self.stepped(step).await,
                 Event::Interrupted => self.interrupted(),
                 Event::Closed(closed) => return self.closed(closed, commands).await,
                 Event::Ended(closed) => self.ended(&closed),
@@ -327,12 +324,10 @@ where
                 status = circuit.status().await.ok();
                 status.as_ref().map_or(Reported::Nothing, Reported::Status)
             }
-            Ending::Unanswered { progress, .. } => {
-                progress.as_ref().map_or(Reported::Nothing, Reported::Progress)
-            }
+            Ending::Unanswered { .. } => Reported::Nothing,
         };
-        let interfaces = self.host.interfaces();
-        self.state.line(self.cookie, Inode::NO_FILE, reported, &interfaces, neighbors)
+        let (interfaces, now) = (self.host.interfaces(), (self.host.clock)());
+        self.state.line(self.cookie, Inode::NO_FILE, reported, &interfaces, neighbors, now)
     }
 
     fn control_once_closed(
@@ -352,19 +347,19 @@ where
     async fn line(&mut self, neighbors: &NeighborNumbers) -> Option<String> {
         let status;
         let reported = match &self.phase {
-            Phase::Placing(placing) => {
-                placing.progress.as_ref().map_or(Reported::Nothing, Reported::Progress)
-            }
             Phase::Ringing(rung) => Reported::Caller(rung.caller()),
             Phase::Connected(carried) => {
                 status = carried.circuit.status().await.ok();
                 status.as_ref().map_or(Reported::Nothing, Reported::Status)
             }
-            Phase::Idle | Phase::Listening(_) | Phase::Cleared(_) | Phase::Finished => {
-                Reported::Nothing
-            }
+            Phase::Idle
+            | Phase::Placing(_)
+            | Phase::Listening(_)
+            | Phase::Cleared(_)
+            | Phase::Finished => Reported::Nothing,
         };
-        self.state.line(self.cookie, self.inode, reported, &self.host.interfaces(), neighbors)
+        let (interfaces, now) = (self.host.interfaces(), (self.host.clock)());
+        self.state.line(self.cookie, self.inode, reported, &interfaces, neighbors, now)
     }
 
     fn change(&self, setting: <S::Protocol as calls::Protocol>::Setting) {
@@ -396,9 +391,7 @@ where
 
     async fn place(&mut self, place: Place<S::Protocol>, waiting: Option<Waiting>) {
         match self.dial(place).await {
-            Ok(dialing) => {
-                self.phase = Phase::Placing(Placing { dialing, progress: None, waiting })
-            }
+            Ok(dialing) => self.phase = Phase::Placing(Placing { dialing, waiting }),
             Err(errno) => {
                 let waiting = still_waiting(waiting);
                 let outcome = self.state.failed(errno, asker(&waiting));
@@ -411,6 +404,15 @@ where
         let Place { from, dial } = place;
         self.names.hold_instead(&mut self.lease, from.clone()).await?;
         self.names.dial(from, dial).await.map_err(|why| linux::errno_of(&why))
+    }
+
+    async fn stepped(&mut self, step: Step<S::Protocol>) {
+        match step {
+            Step::Dialing { .. } => {}
+            Step::Progress(made) => self.state.progressed(&made, (self.host.clock)()),
+            Step::Connected(circuit) => self.connected(circuit).await,
+            Step::Failed(why) => self.failed(&why).await,
+        }
     }
 
     async fn connected(&mut self, circuit: Circuit<S::Protocol>) {
@@ -601,11 +603,11 @@ impl<S: Seqpacket> Phase<S> {
                 let unsent = Some(ToCircuit::Disconnect(clear));
                 Some(Ending::Circuit { circuit: Box::new(circuit), writer, unsent })
             }
-            Self::Placing(Placing { dialing, progress, .. }) => {
-                Some(Ending::Unanswered { given_up: Box::pin(dialing.abandon(clear)), progress })
+            Self::Placing(Placing { dialing, .. }) => {
+                Some(Ending::Unanswered { given_up: Box::pin(dialing.abandon(clear)) })
             }
             Self::Ringing(rung) => {
-                Some(Ending::Unanswered { given_up: Box::pin(rung.reject(clear)), progress: None })
+                Some(Ending::Unanswered { given_up: Box::pin(rung.reject(clear)) })
             }
             Self::Cleared(cleared) => cleared.ending,
             Self::Idle | Self::Listening(_) | Self::Finished => None,
@@ -628,7 +630,7 @@ impl<S: Seqpacket> Phase<S> {
 impl<P: Calls> Ending<P> {
     async fn ended(&mut self) {
         match self {
-            Self::Unanswered { given_up, .. } => given_up.await,
+            Self::Unanswered { given_up } => given_up.await,
             Self::Circuit { circuit, writer, unsent } => loop {
                 tokio::select! {
                     permit = writer.reserve(), if unsent.is_some() => {
@@ -685,20 +687,11 @@ impl EndOfFile {
 
 impl<P: Calls> Placing<P> {
     async fn next(&mut self, incoming: &Incoming) -> Event<P> {
-        let Self { dialing, progress, waiting } = self;
-        loop {
-            tokio::select! {
-                Some(step) = dialing.next() => match step {
-                    Step::Dialing { .. } => {}
-                    Step::Progress(made) => *progress = Some(made),
-                    Step::Connected(circuit) => return Event::Connected(circuit),
-                    Step::Failed(why) => return Event::Failed(why),
-                },
-                Some(()) = async { waiting.as_mut()?.interrupted.recv().await } => {
-                    return Event::Interrupted;
-                }
-                closed = incoming.closed() => return Event::Closed(closed),
-            }
+        let Self { dialing, waiting } = self;
+        tokio::select! {
+            Some(step) = dialing.next() => Event::Stepped(step),
+            Some(()) = async { waiting.as_mut()?.interrupted.recv().await } => Event::Interrupted,
+            closed = incoming.closed() => Event::Closed(closed),
         }
     }
 }

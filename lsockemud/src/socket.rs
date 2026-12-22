@@ -138,7 +138,10 @@ pub(crate) trait Seqpacket: Sized {
         reported: Reported<'_, Self::Protocol>,
         interfaces: &Interfaces,
         neighbors: &NeighborNumbers,
+        now: Monotonic,
     ) -> Option<String>;
+
+    fn progressed(&mut self, _: &<Self::Protocol as calls::Protocol>::Progress, _: Monotonic) {}
 
     fn not_connected(
         &mut self,
@@ -167,7 +170,6 @@ pub(crate) trait Seqpacket: Sized {
 
 pub(crate) enum Reported<'a, P: calls::Protocol> {
     Nothing,
-    Progress(&'a P::Progress),
     Caller(&'a P::Caller),
     Status(&'a CircuitStatus<P>),
 }
@@ -176,7 +178,7 @@ impl<'a, P: calls::Protocol> Reported<'a, P> {
     fn status(&self) -> Option<&'a CircuitStatus<P>> {
         match self {
             Self::Status(status) => Some(status),
-            Self::Nothing | Self::Progress(_) | Self::Caller(_) => None,
+            Self::Nothing | Self::Caller(_) => None,
         }
     }
 }

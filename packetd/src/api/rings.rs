@@ -526,6 +526,7 @@ impl Rings for Rose {
             via,
             called_via,
             neighbor,
+            lci,
             held,
             user_data,
         } = call
@@ -537,6 +538,7 @@ impl Rings for Rose {
             local: rose::Party { address: called, ax25 },
             via: path(via),
             called_via: path(called_via),
+            lci,
             user_data,
             through: ax25::NeighborLinked {
                 neighbor,

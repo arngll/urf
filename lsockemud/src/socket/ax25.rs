@@ -364,6 +364,7 @@ impl socket::Seqpacket for Seqpacket {
         reported: Reported<'_, Ax25>,
         _: &Interfaces,
         _: &NeighborNumbers,
+        _: Monotonic,
     ) -> Option<String> {
         let Binding::Bound { address, state } = &self.block.binding else { return None };
         let status = reported.status();
