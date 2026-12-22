@@ -44,11 +44,11 @@ impl Afsk1200Tx {
         self.encode_symbols(&symbols)
     }
 
-    /// Encode pre-NRZI symbols directly into audio samples.
+    /// Encode mark/space symbols into audio samples, without NRZI encoding.
     ///
-    /// Use this when the input is already NRZI-encoded (e.g., HDLC bit
-    /// stream that should be transmitted as-is). `true` = mark (1200 Hz),
-    /// `false` = space (2200 Hz). Phase continuity is maintained.
+    /// Use this for input that is already NRZI-encoded, or that is sent
+    /// without NRZI. `true` = mark (1200 Hz), `false` = space (2200 Hz).
+    /// Phase continuity is maintained across calls.
     pub fn encode_symbols(&mut self, symbols: &[bool]) -> Vec<f32> {
         let total_samples = (symbols.len() as f64 * self.samples_per_bit).ceil() as usize;
         let mut output = Vec::with_capacity(total_samples);
@@ -127,10 +127,9 @@ mod tests {
         let mut demod = Pipeline::from_specs(&[afsk_single_path(SAMPLE_RATE)], SAMPLE_RATE);
         let recovered = nrzi_decode(&demod.process(&samples)[0]);
 
-        // The recovered bits should contain the payload somewhere inside.
-        // Due to demodulator startup and filter group delay, there may be
-        // leading/trailing artifacts. We check that the payload is present
-        // as a contiguous subsequence.
+        // The demodulator's startup and the filters' group delay may add
+        // wrong bits at either end, so we only check that the payload
+        // appears somewhere in the recovered bits.
         assert!(
             recovered.len() >= payload.len(),
             "Recovered {} bits, need at least {} for payload",

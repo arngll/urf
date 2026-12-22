@@ -167,7 +167,7 @@ mod tests {
             mark_val = corr.process(s);
         }
 
-        // Reset and feed space tone.
+        // Feed the space tone to a second correlator.
         let mut corr2 = Correlator::new(SAMPLE_RATE);
         let space = strategy::sine(2200.0, SAMPLE_RATE, 480);
         let mut space_val = 0.0;

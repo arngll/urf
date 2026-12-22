@@ -40,8 +40,6 @@ fn afsk_chunk(n: usize) -> Vec<f32> {
         .collect()
 }
 
-// ---------- Full demod variants (differential profiling) ----------
-
 fn bench_demod_baseline(c: &mut Criterion) {
     let samples = afsk_chunk(CHUNK);
 
@@ -55,7 +53,8 @@ fn bench_demod_baseline(c: &mut Criterion) {
 fn bench_demod_with_preemph(c: &mut Criterion) {
     let samples = afsk_chunk(CHUNK);
 
-    // Baseline + pre-emphasis.  Delta = pre-emphasis cost.
+    // The baseline with pre-emphasis.  The extra time is the cost of the
+    // pre-emphasis filter.
     c.bench_function("afsk/demod_preemph_1024", |b| {
         let mut d = demod(conditioned(false, false, true));
         b.iter(|| black_box(d.process(&samples)[0].len()));
@@ -65,7 +64,8 @@ fn bench_demod_with_preemph(c: &mut Criterion) {
 fn bench_demod_with_dc_block(c: &mut Criterion) {
     let samples = afsk_chunk(CHUNK);
 
-    // Baseline + DC block.  Delta = DC blocker cost.
+    // The baseline with the DC blocker.  The extra time is the cost of the
+    // DC blocker.
     c.bench_function("afsk/demod_dc_block_1024", |b| {
         let mut d = demod(conditioned(true, false, false));
         b.iter(|| black_box(d.process(&samples)[0].len()));
@@ -75,7 +75,7 @@ fn bench_demod_with_dc_block(c: &mut Criterion) {
 fn bench_demod_with_agc(c: &mut Criterion) {
     let samples = afsk_chunk(CHUNK);
 
-    // Baseline + AGC.  Delta = AGC cost.
+    // The baseline with AGC.  The extra time is the cost of the AGC.
     c.bench_function("afsk/demod_agc_1024", |b| {
         let mut d = demod(conditioned(false, true, false));
         b.iter(|| black_box(d.process(&samples)[0].len()));
@@ -95,8 +95,9 @@ fn bench_demod_with_all_conditioning(c: &mut Criterion) {
 fn bench_demod_envelope(c: &mut Criterion) {
     let samples = afsk_chunk(CHUNK);
 
-    // Envelope discriminator: bandpass filters + envelope detection.
-    // Compare to baseline (correlator) to see discriminator cost difference.
+    // The envelope discriminator, which has bandpass filters and envelope
+    // detectors.  Comparing this with the baseline, which uses the
+    // correlator, shows the difference in cost between the two.
     c.bench_function("afsk/demod_envelope_1024", |b| {
         let mut d = demod(PathSpec {
             disc: DiscSpec { discriminator: Discriminator::Envelope { q: 2.0 }, lowpass: false },
@@ -122,8 +123,6 @@ fn bench_demod_wide_window(c: &mut Criterion) {
     });
 }
 
-// ---------- Shared pipeline ----------
-
 fn bench_pipeline(c: &mut Criterion) {
     let samples = afsk_chunk(CHUNK);
     let one_path = afsk_diversity_specs(SR)[..1].to_vec();
@@ -147,8 +146,6 @@ fn bench_pipeline(c: &mut Criterion) {
         });
     });
 }
-
-// ---------- Chunk size scaling ----------
 
 fn bench_chunk_scaling(c: &mut Criterion) {
     for &size in &[256, 512, 1024, 2048, 4096] {

@@ -140,8 +140,8 @@ mod tests {
 
     #[test]
     fn scrambler_provides_transitions() {
-        // All-zeros from a zero register is a fixed point. Seed with a
-        // non-zero register (as a real transmitter would after preamble).
+        // Zeros scrambled from a zero register stay zeros. Start with a
+        // non-zero register, as a transmitter has after its preamble.
         let mut scrambler = G3ruhScrambler { shift_reg: 0b1_0101_0101_0101_0101 };
 
         let scrambled: Vec<bool> = (0..200).map(|_| scrambler.scramble_bit(false)).collect();
@@ -172,12 +172,8 @@ mod tests {
             scrambled.push(scrambler.scramble_bit(b));
         }
 
-        // Create a descrambler that starts mid-stream (simulating loss of sync).
-        // Feed it the scrambled bits starting from the beginning.
         let mut descrambler = G3ruhDescrambler::new();
 
-        // The descrambler needs 17 bits to fill its shift register.
-        // After that, it should produce correct output.
         let recovered: Vec<bool> =
             scrambled.iter().map(|&b| descrambler.descramble_bit(b)).collect();
 
@@ -224,14 +220,14 @@ mod tests {
     #[test]
     fn known_test_vector() {
         // Hand-computed test vector for the scrambler.
-        // Initial register = 0, input bits = [1, 0, 0, 0, 0, 0, 0, 0].
+        // Initial register = 0, input bits = 1 followed by thirteen 0s.
         //
         // Bit 0: data=1, tap17=0, tap12=0 -> scrambled = 1^0^0 = 1, reg = 0b1
         // Bit 1: data=0, tap17=0, tap12=0 -> scrambled = 0^0^0 = 0, reg = 0b10
         // Bit 2: data=0, tap17=0, tap12=0 -> scrambled = 0^0^0 = 0, reg = 0b100
         // Bit 3: data=0, tap17=0, tap12=0 -> scrambled = 0^0^0 = 0, reg = 0b1000
-        // ... (all taps still 0 until register fills to those positions)
-        // Through bit 11: taps are still 0 because register hasn't reached them.
+        // Through bit 11, both taps are still 0, because the 1 has not been
+        // shifted as far as the first of them.
         // Bit 12: data=0, tap17=0, tap12=bit0=1 -> scrambled = 0^0^1 = 1
         // Bit 13: data=0, tap17=0, tap12=bit1=0 -> scrambled = 0^0^0 = 0
 

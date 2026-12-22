@@ -4,8 +4,8 @@
 //! modem.  All PSK DSP operates on `Iq`; conversion to/from real audio
 //! happens at the system boundary via the audio crate's I/Q adapter.
 //!
-//! Using `num-complex` gives us the standard Rust complex type with full
-//! arithmetic, interop with `rustfft`, and a well-tested implementation.
+//! `num-complex` is the usual complex type in Rust.  It has full arithmetic,
+//! is well tested, and works with `rustfft`.
 
 /// Complex baseband sample: `re` = in-phase (I), `im` = quadrature (Q).
 pub type Iq = num_complex::Complex32;

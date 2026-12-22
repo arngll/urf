@@ -73,8 +73,9 @@ impl PolyphaseInterpolator {
 
         self.delay.push(sample);
 
-        // The sub-filters are reversed, so sub[0] pairs with the oldest
-        // sample, and each is dotted with the line's two runs in turn.
+        // The sub-filters are reversed, so sub[0] is multiplied by the
+        // oldest sample. The delay line is in two slices, so each dot
+        // product is computed in two parts.
         let (head, tail) = self.delay.oldest_first();
         let head_len = head.len();
 

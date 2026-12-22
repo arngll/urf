@@ -116,9 +116,9 @@ mod tests {
         let mark_gain = rms(&mark_through_mark[1000..]) / rms(&mark_tone[1000..]);
         let space_gain = rms(&mark_through_space[1000..]) / rms(&mark_tone[1000..]);
 
-        // Q=0.5 filters are wide by design — mark and space are only an octave
-        // apart. The mark filter should still pass 1200 Hz better than the space
-        // filter, but the margin is modest.
+        // Q=0.5 filters are wide by design, and mark and space are less than
+        // an octave apart. The mark filter should still pass 1200 Hz better
+        // than the space filter, but the margin is modest.
         assert!(
             mark_gain > space_gain,
             "Mark filter gain ({mark_gain}) should exceed space filter gain ({space_gain}) for 1200 Hz"

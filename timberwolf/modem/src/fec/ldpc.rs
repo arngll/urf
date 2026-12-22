@@ -1,9 +1,8 @@
 //! LDPC encoder/decoder using CCSDS codes from labrador-ldpc.
 //!
-//! Wraps `labrador_ldpc` with a convenient API for timberwolf's
-//! packet radio use case.  The TC codes (rate 1/2, short blocks)
-//! are a good match for packet data; the TM codes (longer blocks,
-//! higher rates) suit streaming telemetry.
+//! The TC codes (rate 1/2, short blocks) are a good match for packet
+//! data; the TM codes (longer blocks, higher rates) suit streaming
+//! telemetry.
 //!
 //! The bit-flipping decoder in labrador-ldpc runs on the CPU.  `ldpc_bp`
 //! has a min-sum belief propagation decoder, and the twgpu crate has one
@@ -49,7 +48,8 @@ pub fn decode(code: LDPCCode, received: &[u8], max_iterations: usize) -> Option<
     converged.then(|| output[..code.k() / 8].to_vec())
 }
 
-/// Code parameters for display/selection.
+/// The parameters of an LDPC code: `n` channel bits for every `k` data
+/// bits, and the rate `k / n`.
 pub struct CodeInfo {
     pub code: LDPCCode,
     pub n: usize,
@@ -131,7 +131,6 @@ mod tests {
         let codes = available_codes();
         assert_eq!(codes.len(), 9);
 
-        // Check TC128 parameters.
         let tc128 = &codes[0];
         assert_eq!(tc128.n, 128);
         assert_eq!(tc128.k, 64);

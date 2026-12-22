@@ -34,8 +34,7 @@ impl DcBlocker {
 /// Simple AGC (automatic gain control).
 ///
 /// Tracks the signal envelope with an IIR filter that has separate attack
-/// and release times, and scales the signal to a target level. This keeps
-/// the slicer from being fooled by varying signal amplitudes.
+/// and release times, and scales the signal to a target level.
 pub(crate) struct Agc {
     /// Target level for the envelope.
     target: f32,
@@ -63,7 +62,6 @@ impl Agc {
     pub fn process(&mut self, sample: f32) -> f32 {
         let level = self.envelope.push(sample);
 
-        // Normalize.
         if level > 1e-6 { sample * (self.target / level) } else { sample }
     }
 }

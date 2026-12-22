@@ -1,8 +1,9 @@
 //! G3RUH 9600 pipeline benchmarks.
 //!
-//! Profiles the demodulator by comparing configurations that enable or
-//! disable individual stages.  The cost of each component (RRC filter,
-//! polyphase interpolator, DC block) is the difference between configs.
+//! Compares configurations of the demodulator with and without the matched
+//! RRC filter.  The difference between them is the cost of that filter,
+//! which is also measured by itself.  Other benchmarks vary the chunk size
+//! and the DPLL correction.
 //!
 //! Run with:  cargo bench -p twmodem --bench g3ruh
 
@@ -31,12 +32,11 @@ fn g3ruh_chunk(n: usize) -> Vec<f32> {
         .collect()
 }
 
-// ---------- Full demod variants ----------
-
 fn bench_demod_zc(c: &mut Criterion) {
     let samples = g3ruh_chunk(CHUNK);
 
-    // Default: DC block + polyphase 3x + zero-crossing DPLL (no RRC).
+    // The default configuration: DC block, 3x polyphase interpolator and
+    // zero-crossing DPLL, without the RRC filter.
     c.bench_function("g3ruh/demod_zc_1024", |b| {
         let mut d = G3ruh9600Demod::new(SR);
         b.iter(|| black_box(d.process(&samples)));
@@ -46,14 +46,13 @@ fn bench_demod_zc(c: &mut Criterion) {
 fn bench_demod_zc_rrc(c: &mut Criterion) {
     let samples = g3ruh_chunk(CHUNK);
 
-    // ZC + matched RRC.  Delta from demod_zc = RRC filter cost.
+    // The default configuration with the matched RRC filter.  The extra
+    // time over demod_zc is the cost of the filter.
     c.bench_function("g3ruh/demod_zc_rrc_1024", |b| {
         let mut d = G3ruh9600DemodBuilder::new(SR).matched_rrc(true).build();
         b.iter(|| black_box(d.process(&samples)));
     });
 }
-
-// ---------- Standalone RRC filter ----------
 
 fn bench_rrc_filter(c: &mut Criterion) {
     let samples = g3ruh_chunk(CHUNK);
@@ -79,8 +78,6 @@ fn bench_rrc_filter(c: &mut Criterion) {
     });
 }
 
-// ---------- Chunk size scaling ----------
-
 fn bench_chunk_scaling(c: &mut Criterion) {
     for &size in &[256, 512, 1024, 2048, 4096] {
         let samples = g3ruh_chunk(size);
@@ -90,8 +87,6 @@ fn bench_chunk_scaling(c: &mut Criterion) {
         });
     }
 }
-
-// ---------- DPLL tuning exploration ----------
 
 fn bench_dpll_correction(c: &mut Criterion) {
     let samples = g3ruh_chunk(CHUNK);

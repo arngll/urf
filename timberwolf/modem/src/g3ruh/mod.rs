@@ -9,7 +9,7 @@
 //! HDLC needs both, but other protocols on the same modulation may not.
 //!
 //! Demodulator pipeline:
-//!   audio samples -> DC block -> RRC matched filter -> timing recovery -> raw symbols.
+//!   audio samples -> DC block -> [optional RRC matched filter] -> timing recovery -> raw symbols.
 //!
 //! Modulator (TX) pipeline:
 //!   data bits -> NRZI -> scramble -> NRZ baseband -> RRC pulse shaping -> audio samples.
@@ -42,7 +42,7 @@ pub(crate) const BAUD_RATE_9600: f32 = 9600.0;
 /// Default roll-off factor for G3RUH 9600.
 pub(crate) const DEFAULT_ALPHA: f32 = 0.5;
 
-/// Default number of FIR taps.
+/// Default number of taps in the transmitter's RRC filter.
 pub(crate) const DEFAULT_NUM_TAPS: usize = 63;
 
 /// Default DPLL phase correction factor.

@@ -36,8 +36,8 @@ impl Default for NrziDecoder {
 
 /// Encodes data bits into NRZI symbols.
 ///
-/// Data bit 1 → no transition (same symbol as previous).
-/// Data bit 0 → transition (flip symbol).
+/// Data bit 1 repeats the previous symbol, and data bit 0 changes to the
+/// other one.
 pub struct NrziEncoder {
     last_symbol: bool,
 }
@@ -50,10 +50,8 @@ impl NrziEncoder {
     /// Convert a data bit to an NRZI symbol.
     pub fn encode(&mut self, bit: bool) -> bool {
         if bit {
-            // No transition — emit same symbol.
             self.last_symbol
         } else {
-            // Transition — flip symbol.
             self.last_symbol = !self.last_symbol;
             self.last_symbol
         }

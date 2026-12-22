@@ -13,14 +13,14 @@ use proptest::collection::SizeRange;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 
-/// Proptest's case count for every DSP property.
+/// The number of cases that proptest runs for each DSP property.
 pub(crate) const CASES: u32 = 256;
 
-/// The seed every DSP property draws its cases from.
+/// The seed from which the cases of every DSP property are generated.
 pub(crate) const SEED: u64 = 0x7477_6473_7031;
 
-/// The configuration every DSP property runs under.  A fixed seed
-/// reproduces a failure without a regression file, so none is written.
+/// The proptest configuration of every DSP property.  The fixed seed makes
+/// a failure reproducible without a regression file, so none is written.
 pub(crate) fn config() -> Config {
     Config {
         cases: CASES,
@@ -30,7 +30,7 @@ pub(crate) fn config() -> Config {
     }
 }
 
-/// Samples in [-1, 1], as audio arrives normalized.
+/// Generates samples in [-1, 1], the range of normalized audio.
 pub(crate) fn samples(len: impl Into<SizeRange>) -> impl Strategy<Value = Vec<f32>> {
     prop::collection::vec(-1.0f32..=1.0, len)
 }

@@ -70,13 +70,13 @@ pub struct LengthMismatch {
 /// negative = bit more likely 1.
 pub struct BpDecoder {
     h: ParityCheckMatrix,
-    /// Check-to-variable messages, indexed same as col_idx.
+    /// Check-to-variable messages, with the same indices as `col_idx`.
     c2v: Vec<f32>,
-    /// Variable-to-check messages, indexed same as col_idx.
+    /// Variable-to-check messages, with the same indices as `col_idx`.
     v2c: Vec<f32>,
     /// Scaling factor for min-sum approximation (typically 0.75–0.8).
     alpha: f32,
-    /// Precomputed reverse index: for each variable, which edge indices connect to it.
+    /// The indices of the edges that connect to each variable.
     var_edges: Vec<Vec<usize>>,
 }
 
@@ -208,7 +208,8 @@ impl BpDecoder {
             // Total belief = channel LLR + sum of all incoming c2v messages.
             let total: f32 = channel_llr[var] + edges.iter().map(|&idx| self.c2v[idx]).sum::<f32>();
 
-            // Outgoing v2c = total - the incoming c2v for this edge.
+            // The outgoing message on each edge is the total without the
+            // message that came in on that edge.
             for &idx in edges {
                 self.v2c[idx] = total - self.c2v[idx];
             }

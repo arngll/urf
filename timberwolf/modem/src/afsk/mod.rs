@@ -1,7 +1,8 @@
 //! AFSK 1200 modulator and demodulator.
 //!
 //! The demodulator pipeline is:
-//! audio samples → [optional pre-emphasis] → mark/space correlator
+//! audio samples → [optional DC block, AGC, pre-emphasis] → decimation
+//! → mark/space discriminator → [optional lowpass]
 //! → DPLL timing recovery → raw symbols.
 //!
 //! The demodulator outputs raw mark/space symbols (`true` = mark,

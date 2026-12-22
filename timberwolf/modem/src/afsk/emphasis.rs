@@ -86,15 +86,14 @@ mod tests {
         let ratio = space_rms / mark_rms;
         assert!(ratio > 1.3 && ratio < 2.5, "Gain ratio {ratio} outside expected range [1.3, 2.5]");
 
-        // Verify filter was used (suppress unused warning).
+        // Use `filter`, so that the compiler does not warn about it.
         let _ = filter.process(0.0);
     }
 
-    /// Filter should pass through DC as near-zero (highpass behavior).
+    /// The filter should reduce a constant input to nearly zero.
     #[test]
     fn attenuates_dc() {
         let mut filter = PreEmphasis::new(SAMPLE_RATE);
-        // Feed constant signal — after settling, output should be near zero.
         for _ in 0..1000 {
             filter.process(1.0);
         }

@@ -164,12 +164,12 @@ fn diversity_path(
     }
 }
 
-/// Compiled pipeline.
+/// A pipeline built from a set of [`PathSpec`]s.
 pub struct Pipeline {
     groups: Vec<CondGroup>,
-    /// Bit accumulator per leaf, indexed by global leaf index.
+    /// The symbols recovered on each path, in the order of the path specs.
     bits: Vec<Vec<bool>>,
-    /// Total number of leaves.
+    /// The number of paths.
     num_leaves: usize,
 }
 
@@ -356,7 +356,7 @@ impl Pipeline {
         }
     }
 
-    /// Number of output paths (leaves).
+    /// Number of output paths.
     pub fn num_paths(&self) -> usize {
         self.num_leaves
     }
@@ -365,7 +365,6 @@ impl Pipeline {
     /// one per path, in spec order.  Symbols are raw mark/space
     /// decisions; NRZI decoding is the caller's responsibility.
     pub fn process(&mut self, samples: &[f32]) -> &[Vec<bool>] {
-        // Clear accumulators.
         for v in &mut self.bits {
             v.clear();
         }
@@ -675,7 +674,8 @@ mod tests {
         let mut pipeline = Pipeline::from_specs(&specs, 48000.0);
         assert_eq!(pipeline.num_paths(), 2);
 
-        // Feed a sine wave (won't decode real frames but tests the plumbing).
+        // A sine wave does not decode to frames, but every stage processes
+        // it.
         let samples: Vec<f32> = (0..4800)
             .map(|i| (2.0 * std::f32::consts::PI * 1200.0 * i as f32 / 48000.0).sin())
             .collect();
@@ -683,8 +683,9 @@ mod tests {
         let output = pipeline.process(&samples);
         assert_eq!(output.len(), 2);
 
-        // Both paths share the correlator — they should produce roughly
-        // the same number of bits (different DPLL corrections = slight variation).
+        // The paths share a correlator and differ only in their DPLL
+        // corrections, so they should produce nearly the same number of
+        // bits.
         let diff = (output[0].len() as i32 - output[1].len() as i32).unsigned_abs();
         assert!(
             diff <= 2,

@@ -40,7 +40,6 @@ fn rsc_step(state: u8, input: bool) -> (u8, bool) {
 fn build_interleaver(len: usize) -> Vec<usize> {
     let mut perm: Vec<usize> = (0..len).collect();
 
-    // LCG-based deterministic shuffle.
     let mut rng = len as u64 ^ 0xDEAD_BEEF;
     for i in (1..len).rev() {
         // Simple LCG: x = (a*x + c) mod m.
@@ -108,7 +107,6 @@ fn bcjr_decode(sys_llr: &[f32], par_llr: &[f32], apriori: &[f32], n: usize) -> V
     let mut alpha = vec![vec![f32::NEG_INFINITY; NUM_STATES]; n + 1];
     let mut beta = vec![vec![f32::NEG_INFINITY; NUM_STATES]; n + 1];
 
-    // Initialize.
     alpha[0][0] = 0.0; // encoder starts in state 0
     // Open trellis: all ending states equally likely (no flush/tail bits).
     for state in 0..NUM_STATES {
