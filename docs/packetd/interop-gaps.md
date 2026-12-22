@@ -42,7 +42,8 @@ exchanges XID and stays at modulo 8.  An exchange that comes before the
 SABME and settles on modulo 128, which is how packetd calls, has run
 only between packetd stations.
 
-packetd offers SREJ and its multi-frame form in every XID it sends.  The
+packetd offers SREJ and its multi-frame form in every XID command it
+sends, and REJ beside them.  The
 Direwolf tests lose I frames in each direction after an XID exchange, and
 whichever end missed them asks with SREJ, once for two frames in a row.
 LinBPQ asks packetd with SREJ after an exchange too, and packetd sends

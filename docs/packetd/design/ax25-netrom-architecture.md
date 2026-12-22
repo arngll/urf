@@ -1221,9 +1221,9 @@ one or zero, and everything else is always zero.  Figure 4.6 says what
 order the octets go in: the lowest-numbered bits first.  So a mod-128 link proposing implicit reject sends
 0x82 0xA8 0x02 -- extended address and reject, then the 16-bit FCS, TEST
 and modulo 128, then synchronous transmit -- and its classes are
-0x21 0x00.  One proposing selective reject and its multi-frame form sends
-0x84 0xA8 0x22, bit 2 in place of bit 1 and bit 21 beside synchronous
-transmit.
+0x21 0x00.  An answer that settles selective reject and its multi-frame
+form is 0x84 0xA8 0x22, bit 2 in place of bit 1 and bit 21 beside
+synchronous transmit.
 
 Every station that runs packetd can do selective reject, so every XID it
 proposes with offers it, with the multi-frame form
@@ -1242,9 +1242,13 @@ finds there.  LinBPQ is the station this matters to at modulo 8: it
 negotiates by XID, connects with SABM, and from then on asks for a lost
 frame with SREJ.
 
-A command may offer several modes, as Direwolf's and LinBPQ's do (0x86
-0xA8 0x22 is Direwolf's, both reject bits and the multi-frame bit), and
-the highest it sets is its offer.  The answer names the one settled:
+A command may offer several modes, and the highest it sets is its offer.
+packetd's offers all three, 0x86 0xA8 0x22 at modulo 128, as Direwolf's
+does and LinBPQ's in its own order: both reject bits and the multi-frame
+bit.  packetd can run any of the three, and bit 1 is there for a peer that
+has implicit reject alone and looks for a bit it knows, which would
+otherwise find nothing in the command it can do.  Setting it changes
+nothing for a peer that takes the highest.  The answer names the one settled:
 selective reject has bit 2 set and bit 1 reset, with bit 21 only where the
 peer set it too, and implicit reject has bit 1 set, as JNOS2's own XID
 does (0x82 0xA8 0x02) and is answered.
@@ -4169,7 +4173,9 @@ over.  An octet with a bit set below the number is not of this form, and
 nothing says what the rest of the list then means, so only N(R)'s frame
 goes again, the link thread logs the field at warn
 (`Indication::SrejListUnreadable`), and T1 recovers whatever else was
-missing.  A list is read whether or not the form was negotiated, since
+missing.  At modulo 128 such an octet is how ISO HDLC's own list opens a
+span of frames.  AX.25 2.2 does not define that, Direwolf neither sends
+nor reads it, and packetd reads it as a list it cannot read.  A list is read whether or not the form was negotiated, since
 reading one costs nothing and an SREJ with an information field has no
 other meaning.
 

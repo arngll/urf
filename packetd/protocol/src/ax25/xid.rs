@@ -396,7 +396,8 @@ impl XidParams {
     /// Written LinBPQ's way it also offers modulo 8: without that or
     /// SREJ multiframe LinBPQ refuses it.
     pub(crate) fn command(params: &NegotiatedParams, v22: bool, order: Order) -> Vec<u8> {
-        let ours = Self::capabilities(params, v22);
+        let mut ours = Self::capabilities(params, v22);
+        ours.hdlc_options.insert(HdlcOptions::REJ);
         match order {
             Order::Figure => ours.encode(),
             Order::Reversed => Self { hdlc_options: ours.hdlc_options | HdlcOptions::MOD8, ..ours }
