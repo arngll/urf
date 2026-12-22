@@ -95,9 +95,9 @@ fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
     );
 }
 
-/// The daemon attaches to the engine the operator names, dials out
-/// through it and answers no callers; an engine that is not there
-/// yet does not stop the daemon booting or shutting down cleanly.
+/// The daemon attaches to the packetd that the operator names.  A packetd
+/// that is not there yet does not stop the daemon booting or shutting
+/// down cleanly.
 #[test]
 fn daemon_attaches_to_an_engine_that_is_not_answering() {
     let dir = tempfile::tempdir().unwrap();

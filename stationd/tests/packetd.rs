@@ -21,8 +21,8 @@ fn rose_node(
     }
 }
 
-/// ubbnode attached to the packetd serving sessions on `engine_port`,
-/// with chat answering on N7LEM-2, advertised as LEMCHT.
+/// Config for a stationd attached to the packetd at `engine`, with chat
+/// answering on N7LEM-2, advertised as LEMCHT.
 fn station_config(data_dir: &Path, engine: &str) -> String {
     station_config_for(
         "N7LEM",
@@ -39,7 +39,7 @@ chat {
     )
 }
 
-/// `mail` is what goes inside the BBS's block, and `blocks` whatever
+/// `mail` is what goes inside the BBS's block, and `blocks` is whatever
 /// other services the station runs.
 fn station_config_for(
     callsign: &str,
@@ -75,8 +75,8 @@ services {{
     )
 }
 
-/// The live stations of one test: the modems, the packetd, and ubbnode on
-/// the first packetd.  Everything is killed when it is dropped.
+/// The live stations of one test: the modems, the packetds, and the
+/// stationds attached to them.  Everything is killed when it is dropped.
 struct Stations {
     bin: Bins,
     dir: tempfile::TempDir,
@@ -97,15 +97,15 @@ impl Stations {
         }
     }
 
-    /// An ether with these channels; its modem address.
+    /// Start an ether with these channels.  Returns its modem address.
     fn ether(&mut self, channels: &[&str]) -> Address {
         let ether = Ether::start(&self.bin, self.dir.path(), channels);
         self.children.push(ether.child);
         ether.at
     }
 
-    /// A packetd named `callsign` on the modem at `modem`, serving
-    /// sessions at a socket path; the path.
+    /// Start a packetd named `callsign` on the modem at `modem`, serving
+    /// sessions at a socket path.  Returns the path.
     fn packetd_at_socket(&mut self, callsign: &str, channel: &str, modem: &Address) -> PathBuf {
         let name = callsign.to_lowercase();
         let socket = self.dir.path().join(format!("{name}.sessions.sock"));
@@ -115,8 +115,8 @@ impl Stations {
         socket
     }
 
-    /// A packetd named `callsign` on the modem at `modem`, doing what
-    /// `blocks` say; its session port.
+    /// Start a packetd named `callsign` on the modem at `modem`, with its
+    /// configuration adjusted by `with`.  Returns its session port.
     fn packetd(
         &mut self,
         callsign: &str,
@@ -138,13 +138,14 @@ impl Stations {
         at.port()
     }
 
-    /// ubbnode attached to the packetd on `engine_port`; its telnet port.
+    /// Start stationd attached to the packetd on `engine_port`.  Returns
+    /// its telnet port.
     fn ubbnode(&mut self, engine_port: u16) -> u16 {
         self.ubbnode_over(&format!("url \"http://127.0.0.1:{engine_port}\""))
     }
 
-    /// ubbnode attached to the packetd at `engine`, `url "…"` or `unix "…"`;
-    /// its telnet port.
+    /// Start stationd attached to the packetd at `engine`, which is
+    /// `url "…"` or `unix "…"`.  Returns its telnet port.
     fn ubbnode_over(&mut self, engine: &str) -> u16 {
         let data_dir = self.dir.path().join("data");
         let config =
@@ -152,8 +153,9 @@ impl Stations {
         self.stationd(&config)
     }
 
-    /// A ubbnode named `callsign` attached to the packetd on `engine_port`,
-    /// with these mail services and blocks; its telnet port.
+    /// Start a stationd named `callsign` attached to the packetd on
+    /// `engine_port`, with these mail services and blocks.  Returns its
+    /// telnet port.
     fn ubbnode_as(
         &mut self,
         callsign: &str,
@@ -188,15 +190,16 @@ impl Stations {
         format!("http://127.0.0.1:{}", self.sessions[nth])
     }
 
-    /// Run packetd's `call` with these arguments: its status, stdout and stderr.
+    /// Run packetd's `call` with these arguments.  Returns whether it
+    /// succeeded, its stdout and its stderr.
     fn call(&self, args: &[&str]) -> (bool, String, String) {
         self.bin.place_call(args)
     }
 
-    /// Call until ubbnode answers with `expected` on the way in and the
-    /// call was placed as `over` says, since the listeners register
-    /// after ubbnode is up and a route may take a moment to be learned.
-    /// What the successful call printed.
+    /// Call until the station answers with `expected` and the call was
+    /// placed as `over` says.  This retries because the listeners
+    /// register after stationd is up, and a route may take a moment to be
+    /// learned.  Returns the stdout and stderr of the successful call.
     fn call_until(
         &self,
         args: &[&str],
@@ -235,7 +238,8 @@ impl Stations {
     }
 }
 
-/// Two packetd on one ether channel, ubbnode on the first.
+/// Two packetds on one ether channel, with stationd attached to the
+/// first.
 fn pair(
     bin: Bins,
     a_with: impl FnOnce(Station) -> Station,
@@ -273,8 +277,8 @@ fn a_call_through_a_live_packetd_reaches_the_node_prompt() {
     assert!(stdout.contains("Unknown command"), "the node did not refuse BOGUSCMD: {stdout:?}");
 }
 
-/// ubbnode reaches its engine over a Unix domain socket as well as
-/// over TCP: attached that way, its PORTS lists the engine's port.
+/// stationd reaches packetd over a Unix domain socket as well as over
+/// TCP: attached that way, the node's PORTS lists packetd's port.
 #[test]
 #[ignore = "stands a live packetd up: tools/interop.sh"]
 fn ubbnode_attaches_to_its_engine_over_a_socket() {
