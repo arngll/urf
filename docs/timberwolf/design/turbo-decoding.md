@@ -1,20 +1,17 @@
 # Turbo decoder input boundary
 
-The systematic and two parity streams describe the same sequence of bit times.
-Previously turbo_decode asserted that their lengths matched. A malformed input
-could therefore panic before decoding.
-
-The public function now returns Result<Vec<bool>, LengthMismatch>. An error
-reports the systematic, first parity and second parity lengths. It rejects
-both shorter and longer parity streams, including mismatches against an empty
+`turbo_decode` receives a systematic stream and two parity streams that
+describe the same sequence of bit times, so all three must have the same
+length. It returns `Result<Vec<bool>, LengthMismatch>`, so that
+malformed input is an error rather than a panic. The error reports the
+systematic, first parity and second parity lengths. Shorter and longer
+parity streams are both rejected, including a mismatch against an empty
 systematic stream, even when the requested iteration count is zero.
 
-A private Streams constructor checks the three lengths. Its decode method
-receives the validated slices and retains the existing iterative algorithm.
-The constructor is the only way to build this internal value; the algorithm
-does not repeat input checks. thiserror supplies the standard error traits.
+The constructor of the private type `Streams` checks the three lengths,
+and is the only way to build a value of that type. The iterative
+algorithm is its `decode` method, which therefore does not repeat the
+checks. `thiserror` supplies the standard error traits.
 
-Three empty streams succeed with an empty result. Zero iterations retain
-the existing hard decisions from the systematic stream. Matching nonempty
-streams keep the existing clean and noisy decoding behavior. Callers explicitly
-handle the Result; the daemon module visibility is unchanged.
+Three empty streams decode to an empty result. With zero iterations the
+result is the hard decisions from the systematic stream.
