@@ -1,9 +1,8 @@
 # Configuration Schema
 
-DRAFT for owner review.  Governed by
-[config-isomorphism](config-isomorphism.md) ("the config file *is*
-the type, serialized") and [session-daemon](session-daemon.md)
-(two config files since phase 2).
+How a configuration file is checked, and how the checks were arrived at.
+Governed by [config-isomorphism](config-isomorphism.md) ("the config
+file *is* the type, serialized").
 
 ## Problem
 
@@ -70,11 +69,11 @@ and exits without booting.  For migration after the split and for CI.
 
 ## What this does not do
 
-No machine-readable schema artifact (KDL Schema document, JSON
-Schema).  Rust tooling to validate against one does not exist, so
-it would be a second, unverified statement of the same facts the
-strict parser already enforces.  If an ecosystem validator appears,
-the reference document is the source to transcribe.
+There is no machine-readable schema artifact (KDL Schema document, JSON
+Schema).  Rust tooling to validate against one does not exist, so it
+would be a second, unverified statement of the same facts the strict
+parser already enforces.  If an ecosystem validator appears, the
+reference document is the source to transcribe.
 
 ## Order
 
@@ -88,35 +87,33 @@ parse into fields nothing reads — gets its own audit task: each is
 either wired up, or deleted from the type and the parser so strict
 parsing rejects it honestly (done; see below).
 
-## What shipped (2026-09-03, usrv-1ny.1)
+## How a file is checked
 
-**The schema is data.**  `src/config/schema.rs` declares every
+**The schema is data.**  `urf/src/config/schema.rs` declares every
 section and, for each key, what it takes: a value, a value with an
-optional block, a block, repeated blocks, dash items with values,
-dash items with blocks, or free-form keys.  `schema::validate` walks
-a parsed document against that declaration at the
-`parse_kdl_station_config` boundary, before the parser builds
-anything.
+optional block, a block, repeated blocks, dash items with values, dash
+items with blocks, or free-form keys.  `parse_kdl_station_config` calls
+`schema::validate`, which walks the parsed document against that
+declaration before the parser builds anything.
 
-This replaces the mechanism proposed above.  Recording keys as a
-side effect of *lookup* makes the accepted key set depend on the
-parser's control flow: a lookup skipped by an early return, a `?`, an
-`&&` guard, or a fallback leaves a valid key undeclared, and the
-audit then rejects a correct config.  Two review rounds found
-nineteen and then five such defects — `ssh.host_key` behind its
-binding guard, `tcp` behind the legacy `port` return, the flat mail
-protocols behind a nested `mail` block, an empty winning block
-hiding the real one, and so on.  Each fix made the inference rules
-more baroque and the next round found more.  With the schema as
-data, that entire class is gone by construction: no branch the
-parser takes can change what a file may contain.
+This replaces the mechanism proposed above.  If keys are recorded as a
+side effect of *lookup*, the accepted key set depends on the parser's
+control flow.  When an early return, a `?`, an `&&` guard or a fallback
+skips a lookup, a valid key is left undeclared, and the audit then
+rejects a correct config.  Two review rounds found nineteen and then
+five such defects: `ssh.host_key` behind its binding guard, `tcp` behind
+the legacy `port` return, the flat mail protocols behind a nested `mail`
+block, an empty winning block hiding the real one, and so on.  Each fix
+made the inference rules more complicated, and the next round found
+more.  With the schema as data, these defects cannot occur, because no
+branch the parser takes can change what a file may contain.
 
-What the audit reports, each line naming the offending line number:
+The audit reports the following, each with the offending line number:
 
-* a key no section accepts, with the key most plausibly intended —
-  a completion when the operator truncated or extended a real key,
-  otherwise the nearest spelling by optimal-string-alignment
-  distance, which counts a transposition as one slip;
+* a key no section accepts, with the key most plausibly intended.  This
+  is a completion if the operator truncated or extended a real key, and
+  otherwise the nearest spelling by optimal-string-alignment distance,
+  which counts a transposition as one slip;
 * a service written where services are not read, pointed at the
   top level or `services` rather than called unknown;
 * a block after a key that takes a value, and a key that takes a
@@ -135,28 +132,27 @@ on whether an unrelated `services` block existed anywhere in the
 file, and a flat `smtp` block beside a `mail` section was parsed and
 silently discarded — it now starts SMTP.
 
-**Drift.**  A key the parser reads but the schema omits is rejected;
-the parser's own tests, which set real keys and assert the values
-that come back, are what catch it.  A key the schema accepts but no
-code reads is dead config, which usrv-1ny.4 audits.  `docs/stationd/config.md`
-(usrv-1ny.3) is hand-written and checked against the schema, below.
+**Drift.**  If the parser reads a key that the schema omits, the key is
+rejected.  The parser's own tests catch this, because they set real keys
+and assert the values that come back.  If the schema accepts a key that
+no code reads, the key is dead config.  `docs/stationd/config.md` is
+hand-written and checked against the schema, below.
 
-Out of scope then and landed since: values (usrv-1ny.5, below).
+**Repeats, names and counts.**  A key that may appear once and appears
+twice is reported, `"node_id" is already set in identity`.  The keys
+that repeat by design are `tcp` bindings, the `ax25` and `netrom`
+entries of an address block, and repeated blocks.  They are declared as
+such (`Type::Values`, `Type::Addresses`, `Type::Blocks`) and pass.  The
+parser matches a node name by its value, so a quoted `"node_id"` is the
+key `node_id`.
 
-Landed since (2026-09-15): a key that may appear once and appears
-twice is reported, `"node_id" is already set in identity`, while the
-keys that repeat by design — `tcp` bindings, the `ax25` and `netrom`
-entries of an address block, and repeated blocks — are declared as
-such (`Type::Values`, `Type::ValuesOrBlocks`, `Type::Blocks`) and
-pass (usrv-1ny.7); the parser matches a node name by its value, so a
-quoted `"node_id"` is the key `node_id` (usrv-1ny.8); and every key
-declares how many values it takes and which properties it accepts —
-one value and no properties unless said otherwise, `tcp` two,
-`netrom` one with `quality=`, a partner's `ax25` and `abtp` none with
-their properties, `spawn` its name, `command` at least the program,
-`passive_ports` two — so `netrom "HUB" qualiti=200` is reported with
-the property intended and `node_id "A" "B"` with the count it takes,
-in the same pass as unknown keys (usrv-1ny.6).
+Every key declares how many values it takes and which properties it
+accepts.  This is one value and no properties unless said otherwise:
+`tcp` takes two, `netrom` one with `quality=`, a partner's `ax25` and
+`abtp` none with their properties, `spawn` its name, `command` at least
+the program, and `passive_ports` two.  In the same pass as unknown keys,
+therefore, `netrom "HUB" qualiti=200` is reported with the property
+intended and `node_id "A" "B"` with the count it takes.
 
 **Dead config (usrv-1ny.4).**  Every key the schema accepted but no
 code read was ruled on 2026-09-15: deleted from the type, the parser
@@ -176,47 +172,46 @@ session router never passed on, and `storage { config_file_path;
 data_dir }`, which the binary sets from the config file's own path
 before anything reads them.
 
-**Values (usrv-1ny.5).**  Every typed reader in `kdl_parse` answers
-`Result<Option<T>>`: absent keeps the default, present and unusable is
-`ConfigError::InvalidValue { key, value, reason }` — `expected a
-string`, `expected #true or #false`, `expected an integer from 0 to
-65535`, `not a callsign: …`, `not a duration such as "24h" or "90m"`,
-`expected an IP address or *`, `expected a port number from 1 to
-128` — and a required part that is missing is `ConfigError::Missing`
-(`link.remote`, `tls.cert`).  Nothing falls back: a bad host no
-longer drops a whole service, a bad partner port no longer means
-NET/ROM, a chat link without a remote is refused rather than dropped.
-The parse functions that returned plain values return `Result`, and
-the setter macros propagate with `?`.
+**Values.**  Every typed reader in `kdl_parse` answers
+`Result<Option<T>>`.  If the key is absent, the default stays.  If it is
+present and unusable, the answer is `ConfigError::InvalidValue { key,
+value, reason }`, where the reason is for example `expected a string`,
+`expected #true or #false`, `expected an integer from 0 to 65535`, `not
+a callsign: …`, `not a duration such as "24h" or "90m"`, `expected an IP
+address or *` or `expected a port number from 1 to 128`.  If a required
+part is missing, it is `ConfigError::Missing` (`link.remote`,
+`tls.cert`).  Nothing falls back: a bad host does not drop a whole
+service, a bad partner port does not mean NET/ROM, and a chat link
+without a remote is refused rather than dropped.  The parse functions
+return `Result`, and the setter macros propagate with `?`.
 
-**`--check` (usrv-1ny.2).**  `stationd --check station.kdl` and
-`ubbnode --check station.kdl` read the file, run the schema audit and the
-value parsing, and then either print one line per thing that would run (the identity,
-the engine, each listener with its bindings, each service with the
-addresses it answers at, each forwarding partner with its protocol
-and route, APRS, ISP, UPnP) and exit 0, or
-print the errors and exit 1.  Nothing is bound, spawned or attached.
-The flag and the path may come in either order; the path defaults as
-it does when booting.  `config::summary::summary` renders the lines
-from the finalized `station::Config`, so what `--check` prints is what
-the binary would read, not a second reading of the file.
+**`--check`.**  `stationd --check station.kdl` and `ubbnode --check
+station.kdl` read the file and run the schema audit and the value
+parsing.  If both pass, they print one line per thing that would run
+(the identity, packetd, each listener with its bindings, each service
+with the addresses it answers at, each forwarding partner with its
+protocol and route, APRS, ISP, UPnP) and exit 0.  Otherwise they print
+the errors and exit 1.  Nothing is bound, spawned or attached.  The flag
+and the path may come in either order, and the path defaults as it does
+when booting.  `urf::config::summary::summary` renders the lines from
+the finalized `config::Config`, so what `--check` prints is what the
+binary would read, not a second reading of the file.
 
-**The reference (usrv-1ny.3).**  `docs/stationd/config.md` is hand-written:
+**The reference.**  `docs/stationd/config.md` is hand-written.  It gives
 every section and key with its type, default and meaning, the binary
 that reads each section, the presence-means-enabled rule stated once
 with its two exceptions (`isp` and `upnp` also need `enabled #true`),
-and one complete example station config.  A section several
-places share is described once, under the path it is first reached
-on, and every key is named as `section.key`.  Three tests hold it to
-the schema: `schema::inventory` walks the schema as data and yields
-every accepted key as such a path, and the reference must name each
-one (accepted ⊆ documented); every path the reference names must be
-in that inventory (documented ⊆ accepted); and every fenced `kdl`
-example must pass the schema audit and the value parsing, the one
-tagged `kdl station` by running each binary with `--check` and
-comparing what it says would run.  The document is not
-generated, as the 2026-09-03 note above supposed: the drift tests
-give the same no-rot guarantee and the prose stays prose.
+and one complete example station config.  A section several places share
+is described once, under the path it is first reached on, and every key
+is named as `section.key`.  Three tests hold it to the schema.
+`schema::inventory` walks the schema as data and yields every accepted
+key as such a path, and the reference must name each one (accepted ⊆
+documented).  Every path the reference names must be in that inventory
+(documented ⊆ accepted).  Every fenced `kdl` example must pass the
+schema audit and the value parsing, the one tagged `kdl station` by
+running each binary with `--check` and comparing what it says would run.
+The document is not generated, because the drift tests give the same
+no-rot guarantee and the prose stays prose.
 
 **The station stanza (2026-09-15, usrv-b1h).**  Dan: the config
 should have a top-level station stanza with the identifier, ctext,
@@ -272,31 +267,28 @@ config it belongs in, in place of the hand-kept lists the two mains
 used to carry.  The declaration is the schema's, so a new key says
 where it goes once.
 
-## The other daemons' schemas (2026-10-16, ukza-831.128)
+## The other daemons' schemas
 
-packetd, aprsd, kissemud and timberwolf held their files to nothing but
-their parsers, which stop at the first error, so `--check` named one
-error a run and a key no parser read was ignored.  Each now declares
-its sections in its own `config/schema.rs` and runs the same audit
-before its parser, so `--check` names every key the schema refuses at
-once, as stationd and ubbnode do; the first value the parser
-refuses is still the only one named.
+packetd, aprsd, kissemud, timberwolf, ipgated and lsockemud each declare
+their sections in a `config/schema.rs` of their own and run the same
+audit before the parser.  The parser stops at the first error, but the
+audit does not, so `--check` names every key the schema refuses at once,
+as stationd and ubbnode do.  Only the first value the parser refuses is
+named.
 
-The audit and the types a schema is written in moved from
-`urf::config::schema`, which only the `full` build has, to
-`urf::kdl::schema` in the `kdl` feature, which the four daemons build
-with; `urf::config::schema` keeps the station's sections.
-urf-5l8.16 deleted the misplaced-key check: there is one station
-configuration, which stationd and ubbnode both read.  urf-5l8.12 deleted ttylinkd; its talk is
-the station configuration's `ttylink` block.  Two additions came with the move:
+The audit and the types a schema is written in are in
+`urf::kdl::schema`, in the `kdl` feature, which these daemons build
+with.  `urf::config::schema`, which only the `full` build has, holds the
+station's sections.  There is one station configuration, which stationd
+and ubbnode both read, and talk is its `ttylink` block.  Two parts of
+the audit serve the other daemons:
 
 * `Type::Table` is a block of keys the operator names, each held to
   the values it takes: packetd's `peers { "NJ7P" "v22" }`.
-* `audit_noting` names a key written where it does not belong with
-  where it does, as the station's services always were; aprsd's
+* `audit_noting` reports a key written where it does not belong and says
+  where it does belong, as for the station's services.  aprsd's
   `digipeat` block is refused that way, pointing at packetd's
-  `digipeat-trace` and `digipeat-flood`, in place of its parser's own
-  refusal.
+  `digipeat-trace` and `digipeat-flood`.
 
 The audit found dead config in what the repository ships: KZ2X's
 `packetd.kdl` gave each port a `quality`, which packetd never read
