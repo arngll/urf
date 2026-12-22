@@ -29,7 +29,7 @@ const GATE_TIME_LIMIT: u64 = 40 * 60;
 /// Time window for gating position reports after a message was gated (15 minutes).
 const POSITION_FOLLOWUP_SECS: u64 = 900;
 
-/// Default interval for IGate status beacons (1 hour).
+/// Interval between IGate status beacons (1 hour).
 const STATUS_BEACON_INTERVAL: u64 = 3600;
 
 /// How often the station table is aged and the dupe filter expired.
@@ -154,9 +154,11 @@ impl Igate {
         &self.config
     }
 
-    /// Process a received RF frame (raw AX.25 info field, with source call and dst).
+    /// Process a frame received on RF, where `info` is its raw AX.25
+    /// information field.
     ///
-    /// Returns actions to dispatch (IS gating, etc.).
+    /// Returns the actions to carry out, such as gating the packet to
+    /// APRS-IS, acknowledging a message or responding to a query.
     pub fn process_rf_frame(
         &mut self,
         source: &str,
@@ -447,8 +449,9 @@ impl Igate {
         }
     }
 
-    /// Per-second timer tick. Handles beacon, message retries, object TX,
-    /// status beacons, and station aging.
+    /// Do the work that is due at `now`: message retries, the position,
+    /// object and status beacons, requests for the weather, and the aging
+    /// of the station table.  This is called once a second.
     pub fn tick(&mut self, now: u64) -> Vec<Action> {
         let mut actions = Vec::new();
 
@@ -774,8 +777,8 @@ mod tests {
         let actions = igate.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
         assert!(actions.iter().any(|a| matches!(a, Action::TransmitRf { .. })));
 
-        // A position report from W2XX within 15 minutes is also gated, only
-        // to the port on which the message was sent.
+        // A position report from W2XX within 15 minutes is also gated, and
+        // only to the port on which the message was sent.
         let actions = igate.process_is_packet("W2XX>APRS,TCPIP*:!4200.00N/07200.00W#", 1100);
         assert_eq!(actions.len(), 1, "{actions:?}");
         assert!(

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! APRS beacon formatting.
-//!
-//! Generates position beacon strings and status beacon strings
-//! in standard APRS format.
+//! APRS position beacons: formatting the information field, and calculating
+//! the interval between beacons from the station's speed and heading.
 
 use crate::config::{AprsBeacon, SmartBeaconConfig};
 use crate::parse::position::encode_uncompressed;
@@ -44,9 +42,9 @@ pub fn format_position_beacon(
 /// Returns the interval in seconds, and whether a turn was detected.
 ///
 /// Algorithm:
-/// - Below `slow_speed`: use `slow_rate`.
-/// - Above `fast_speed`: use `fast_rate`.
-/// - Between: linearly interpolate.
+/// - At or below `slow_speed`: use `slow_rate`.
+/// - At or above `fast_speed`: use `fast_rate`.
+/// - Between the two: linearly interpolate.
 /// - If the heading changed by at least the turn threshold, return
 ///   `turn_time` instead.
 pub fn calculate_smart_beacon_interval(
@@ -61,7 +59,6 @@ pub fn calculate_smart_beacon_interval(
     } else if speed >= config.fast_speed {
         config.fast_rate
     } else {
-        // Linear interpolation between slow_rate and fast_rate.
         let speed_range = config.fast_speed - config.slow_speed;
         let rate_range = f64::from(config.slow_rate) - f64::from(config.fast_rate);
         let fraction = (speed - config.slow_speed) / speed_range;

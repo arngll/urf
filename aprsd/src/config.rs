@@ -40,19 +40,21 @@ pub fn validate_passcode(call: &str, code: Passcode) -> bool {
 /// in the HamHUD smart beaconing spec.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SmartBeaconConfig {
-    /// Beacon rate when speed >= fast_speed (seconds).
+    /// Interval between beacons when speed >= fast_speed (seconds).
     pub fast_rate: u32,
     /// Speed threshold for fast_rate (knots).
     pub fast_speed: f64,
-    /// Beacon rate when speed <= slow_speed (seconds).
+    /// Interval between beacons when speed <= slow_speed (seconds).
     pub slow_rate: u32,
     /// Speed threshold for slow_rate (knots).
     pub slow_speed: f64,
-    /// Minimum heading change to trigger an immediate beacon (degrees).
+    /// Heading change needed to trigger a beacon, before the part that
+    /// depends on speed is added (degrees).
     pub turn_min: f64,
     /// Turn slope factor: turn_threshold = turn_min + turn_slope / speed.
     pub turn_slope: f64,
-    /// Minimum time between turn-triggered beacons (seconds).
+    /// Minimum time from the previous beacon to one triggered by a turn
+    /// (seconds).
     pub turn_time: u32,
 }
 

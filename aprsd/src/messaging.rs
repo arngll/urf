@@ -70,7 +70,8 @@ impl MessageQueue {
         msg_no
     }
 
-    /// Process an incoming message, returning actions (ACK to send).
+    /// Process an incoming message, and return the ACK to send if the
+    /// message has a message number.
     pub fn process_incoming_message(
         &self,
         addressee: &str,
@@ -79,7 +80,6 @@ impl MessageQueue {
     ) -> Vec<MessageAction> {
         let mut actions = Vec::new();
 
-        // Only a message with a message number is acknowledged.
         if let Some(no) = msg_no {
             actions.push(MessageAction::SendAck {
                 addressee: addressee.to_string(),
@@ -114,7 +114,8 @@ impl MessageQueue {
         actions
     }
 
-    /// Tick the message queue, producing send/timeout actions.
+    /// Return an action for each message that is due to be sent at `now`,
+    /// and for each that has timed out.
     pub fn tick(&mut self, now: u64) -> Vec<MessageAction> {
         let mut actions = Vec::new();
         let mut timed_out = Vec::new();

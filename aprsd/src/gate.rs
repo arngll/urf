@@ -2,13 +2,15 @@
 
 //! Rules for gating packets from RF to APRS-IS.
 //!
-//! Implements the recommended gating rules from the APRS specification.
+//! Every packet is gated except third-party traffic, queries and telemetry
+//! definitions.
 
 use urf::types::aprs::{Hop, Tnc2};
 
-/// Check if a TNC2 packet from RF should be gated to APRS-IS.
+/// Prepare a packet heard on RF for sending to APRS-IS.
 ///
-/// Returns the gated TNC2 line, or `None` if it should not be gated.
+/// Returns the packet with the qAR construct and `my_id` added to its path,
+/// or `None` if it should not be gated.
 pub fn gate_rf_to_is(heard: Tnc2, my_id: &str) -> Option<Tnc2> {
     let info = heard.info.as_str();
     // Don't gate third-party traffic, which already came from APRS-IS.

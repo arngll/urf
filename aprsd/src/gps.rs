@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! Parses NMEA sentences from a GPS source, such as gpsd or BlueNMEA, to
-//! provide live position data for APRS beacons.
+//! Parses NMEA sentences from a GPS source, such as BlueNMEA or a relay of
+//! gpsd's NMEA output, to provide live position data for APRS beacons.
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fix {

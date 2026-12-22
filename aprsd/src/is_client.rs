@@ -163,7 +163,6 @@ async fn relay(
                         }
                     }
                     Ok(None) => {
-                        // EOF — server closed connection.
                         return Err(std::io::Error::new(
                             std::io::ErrorKind::ConnectionReset,
                             "server closed connection",

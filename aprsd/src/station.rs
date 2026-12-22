@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! APRS station database with aging, and eviction of the station heard
-//! least recently.
+//! The database of APRS stations that have been heard.  A station that has
+//! not been heard for some time is removed, and when the database is full
+//! the station heard least recently is evicted.
 
 use std::collections::HashMap;
 
@@ -93,7 +94,6 @@ impl StationDb {
             | Payload::UserDefined { .. } => {}
         }
 
-        // Evict oldest if over capacity
         if self.stations.len() > self.max_stations {
             self.evict_oldest();
         }
@@ -126,7 +126,7 @@ impl StationDb {
         stations
     }
 
-    /// Evict the single oldest station.
+    /// Evict the station heard least recently.
     fn evict_oldest(&mut self) {
         if let Some(oldest) =
             self.stations.iter().min_by_key(|(_, st)| st.last_heard).map(|(k, _)| k.clone())

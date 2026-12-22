@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! Standard and compressed APRS position decoding.
+//! Decoding of uncompressed and compressed APRS positions, and encoding of
+//! uncompressed ones.
 
 use crate::error::Error;
 use crate::types::{Extension, Located, Phg};

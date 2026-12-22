@@ -2,8 +2,11 @@
 
 //! APRS object and item parsing.
 //!
-//! Object format: `;name_____*DDHHMMzddmm.mmN/dddmm.mmE...` (live) or `_` (killed)
-//! Item format:   `)name!ddmm.mmN/dddmm.mmE...` (live) or `_` (killed)
+//! Object format: `;name_____*DDHHMMzddmm.mmN/dddmm.mmE...`, with `_` in
+//! place of the `*` if the object is killed.
+//!
+//! Item format: `)name!ddmm.mmN/dddmm.mmE...`, with `_` in place of the `!`
+//! if the item is killed.
 
 use crate::error::Error;
 use crate::parse::position::parse_uncompressed_position;
@@ -17,7 +20,8 @@ fn named(field: &[u8]) -> Result<ObjectName, Error> {
 /// Parse an object report (after the `;` data type byte).
 ///
 /// The object name is 9 characters, padded with spaces, and is followed by
-/// `*` (live) or `_` (killed), then position data.
+/// `*` (live) or `_` (killed), then an optional timestamp and the position
+/// data.
 pub fn parse_object(data: &[u8]) -> Result<Payload, Error> {
     if data.len() < 31 {
         // 9 name + 1 state + at least 19 position + 2 min

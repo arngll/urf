@@ -14,7 +14,6 @@ use crate::types::{Message, Payload};
 /// The payload is `ADDRESSEE:text{msgno`, where ADDRESSEE is 9 characters,
 /// padded with spaces.
 pub fn parse_message(data: &[u8]) -> Result<Payload, Error> {
-    // The addressee field is 9 characters, space-padded, followed by ':'
     if data.len() < 11 {
         return Err(Error::TooShort("message"));
     }
