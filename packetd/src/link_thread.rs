@@ -226,6 +226,10 @@ impl Held {
     }
 }
 
+fn closed_by_dm_with_nothing_outstanding(unsent: usize) -> session::Closed {
+    if unsent == 0 { session::Closed::DmAllAcknowledged } else { session::Closed::Reset }
+}
+
 impl Queued {
     fn is_empty(&self) -> bool {
         self.held.is_none() && self.again.is_empty()
@@ -2156,11 +2160,12 @@ impl LinkThread {
                 self.close_session(session::Closed::FrameReject);
             }
             Indication::DmAllAcknowledged { remote: ref r } => {
+                let unsent = self.queued.unsent();
                 info!(
-                    port = %self.port_name, %r, %local,
+                    port = %self.port_name, %r, %local, unsent,
                     "peer has no link with us and has acknowledged all we sent"
                 );
-                self.close_session(session::Closed::DmAllAcknowledged);
+                self.close_session(closed_by_dm_with_nothing_outstanding(unsent));
             }
             Indication::NoLink { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "peer has no link with us");

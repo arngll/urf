@@ -1483,7 +1483,7 @@ frames, and an I frame must be a command.
 
 A far end that has no link with this station says so with a DM, which
 ends a circuit that is up.  The reason in `Closed` then says whether the
-far end had acknowledged everything this station sent.  If it had, the
+far end had acknowledged everything the client wrote.  If it had, the
 reason is `DM_ALL_ACKNOWLEDGED`, which is what a client sees when the
 far end hung up and its DISC was lost.  If it had not, the reason is
 `RESET`, and some of what the client wrote may not have arrived.  The
