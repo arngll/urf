@@ -891,6 +891,19 @@ async fn proc_net_rose_names_the_neighbor_a_circuit_runs_through_by_its_number_i
 }
 
 #[tokio::test]
+async fn proc_net_rose_names_the_neighbor_a_call_ringing_under_rose_defer_came_through() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.routes_as(rose_routes());
+    let accepted = accepted_on_rose0(&lsockemud, &recorder, 1).await;
+    let file = lsockemud.file(b"/proc/net/rose").await;
+    let expected = format!(
+        "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00002  5  0  0  0   0 200 180 180   5   0/000     0     0 {}",
+        inode(&accepted)
+    );
+    assert_eq!(file.lines().nth(1), Some(expected.as_str()));
+}
+
+#[tokio::test]
 async fn proc_net_rose_routes_is_its_header_alone_since_packetd_reports_no_call_it_switches() {
     let (lsockemud, recorder, _connected) = on_a_rose_circuit().await;
     recorder.routes_as(rose_routes());
