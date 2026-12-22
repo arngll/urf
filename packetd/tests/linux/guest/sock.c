@@ -25,7 +25,8 @@ static void usage(void)
 	    "       sock netrom listen NODE [ACTION...]\n"
 	    "       sock netrom call NODE USER REMOTE [ACTION...]\n"
 	    "       sock rose listen ADDRESS CALL [ACTION...]\n"
-	    "       sock rose call ADDRESS CALL REMOTE-ADDRESS REMOTE-CALL [ACTION...]\n"
+	    "       sock rose call ADDRESS CALL [via DIGI]... REMOTE-ADDRESS REMOTE-CALL\n"
+	    "           [via DIGI]... [ACTION...]\n"
 	    "       sock rose socket [ACTION...]\n"
 	    "actions: write TEXT, fill LENGTH, read, drain, recv, connect CALL, pidincl,\n"
 	    "         cause, facilities\n");
@@ -235,24 +236,37 @@ static int netrom_socket(int argc, char **argv, int *used)
 	return -1;
 }
 
+static void rose_party(struct full_sockaddr_rose *party, int argc, char **argv, int *used)
+{
+	if (*used + 1 >= argc)
+		usage();
+	encode_rose(&party->srose_addr, argv[*used]);
+	encode(&party->srose_call, argv[*used + 1]);
+	*used += 2;
+	while (*used + 1 < argc && strcmp(argv[*used], "via") == 0) {
+		if (party->srose_ndigis == ROSE_MAX_DIGIS)
+			usage();
+		encode(&party->srose_digis[party->srose_ndigis++], argv[*used + 1]);
+		*used += 2;
+	}
+}
+
 static int rose_socket(int argc, char **argv, int *used)
 {
-	struct sockaddr_rose local = { .srose_family = AF_ROSE };
-	struct sockaddr_rose remote = { .srose_family = AF_ROSE };
+	struct full_sockaddr_rose local = { .srose_family = AF_ROSE };
+	struct full_sockaddr_rose remote = { .srose_family = AF_ROSE };
 	int fd;
 
 	if (argc >= 3 && strcmp(argv[0], "listen") == 0) {
 		encode_rose(&local.srose_addr, argv[1]);
 		encode(&local.srose_call, argv[2]);
 		*used = 3;
-		return listening(AF_ROSE, &local, sizeof local);
+		return listening(AF_ROSE, &local, sizeof(struct sockaddr_rose));
 	}
 	if (argc >= 5 && strcmp(argv[0], "call") == 0) {
-		encode_rose(&local.srose_addr, argv[1]);
-		encode(&local.srose_call, argv[2]);
-		encode_rose(&remote.srose_addr, argv[3]);
-		encode(&remote.srose_call, argv[4]);
-		*used = 5;
+		*used = 1;
+		rose_party(&local, argc, argv, used);
+		rose_party(&remote, argc, argv, used);
 		return calling(AF_ROSE, &local, sizeof local, &remote, sizeof remote);
 	}
 	if (argc >= 1 && strcmp(argv[0], "socket") == 0) {

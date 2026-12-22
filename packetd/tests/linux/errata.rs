@@ -11,7 +11,7 @@ use urf::types::ax25::Frame;
 use urf::wire::calls::Rose;
 use urf_protocol::seq::{Mod8, Seq};
 
-use crate::frames::{described, every, information, reassembled, rose};
+use crate::frames::{described, every, information, reassembled, rose, rose_octets};
 use crate::peer::Peer;
 use crate::rose::{
     ADDRESS, GUEST_ADDRESS, LINUX, NEIGHBOR, rose_call, routed, routed_from, routed_with,
@@ -1178,5 +1178,148 @@ fn r14_linux_clears_a_call_toward_a_neighbor_off_the_air_with_0d_0_and_packetd_w
             0x10, 0x01, 0x13, 0x09, 0x00, 0x00, 0x13, 0x00, 0x00, 0xED, 0x07, 0x96, 0x62, 0xAA,
             0xA4, 0x8C, 0x40, 0x60, 0xEE, 0x06, 0x0A, 0x20, 0x80, 0x17, 0x55, 0x02,
         ]
+    );
+}
+
+const CALL_REQUEST_FACILITIES: usize = 14;
+
+fn digi(ssid_octet: u8) -> [u8; 7] {
+    [0x88, 0x92, 0x8E, 0x92, 0x40, 0x40, ssid_octet]
+}
+
+fn address_facilities() -> Vec<u8> {
+    let called = [0xC9, 0x11, 0x20, 0x47, 0x00, 0x11, 0x0A, 0x20, 0x80, 0x17, 0x55, 0x02];
+    let calling = [0xCB, 0x12, 0x22, 0x47, 0x00, 0x11, 0x0A, 0x20, 0x80, 0x17, 0x55, 0x01];
+    [&[0x00, 0x0F][..], &called, b"K1URF-9", &calling, b"VM1LNX-6"].concat()
+}
+
+fn guest_calls_through(
+    linux: &mut Linux,
+    calling_digis: &[&str],
+    called_digis: &[&str],
+) -> (String, Vec<Frame>) {
+    let mut args = vec!["rose", "call", GUEST_ADDRESS, "VM1LNX-6"];
+    args.extend(calling_digis.iter().flat_map(|digi| ["via", *digi]));
+    args.extend([ADDRESS, "K1URF-9"]);
+    args.extend(called_digis.iter().flat_map(|digi| ["via", *digi]));
+    let caller = linux.guest.spawn("caller", "sock", &args);
+    let output = caller.exited(Duration::from_secs(60));
+    (output, linux.frames())
+}
+
+fn assert_digipeater_facilities(frames: &[Frame], length: u8, digipeaters: &[&[u8]]) {
+    let from_guest = rose_octets(frames, NEIGHBOR, CALL);
+    let facilities = &from_guest[1][CALL_REQUEST_FACILITIES..];
+    let after_the_random_number = [&digipeaters.concat()[..], &address_facilities()].concat();
+    assert_eq!(facilities[..4], [length, 0x00, 0x00, 0x7F]);
+    assert_eq!(facilities[6..], after_the_random_number);
+}
+
+fn assert_refused_for_its_facilities(linux: &Linux, output: &str, frames: &[Frame]) {
+    assert_eq!(output, "connect: ECONNREFUSED\n", "{}", linux.log());
+    assert_eq!(
+        rose_octets(frames, CALL, NEIGHBOR)[1..],
+        [[
+            0x10, 0x01, 0x13, 0x03, 0x4C, 0x00, 0x13, 0x00, 0x00, 0xED, 0x07, 0x96, 0x62, 0xAA,
+            0xA4, 0x8C, 0x40, 0x60, 0xEE, 0x06, 0x0A, 0x20, 0x80, 0x17, 0x55, 0x02,
+        ]],
+        "{}",
+        linux.log()
+    );
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r15_linux_counts_two_calling_and_four_called_digipeaters_and_writes_five_and_packetd_refuses() {
+    let mut linux = routed(&LINUX);
+    let _server = listen(&linux);
+    let (output, frames) = guest_calls_through(
+        &mut linux,
+        &["DIGI-1", "DIGI-2"],
+        &["DIGI-3", "DIGI-4", "DIGI-5", "DIGI-6"],
+    );
+    assert_digipeater_facilities(
+        &frames,
+        0x65,
+        &[
+            &[0xEF, 0x2A],
+            &digi(0x82),
+            &digi(0x84),
+            &digi(0x06),
+            &digi(0x08),
+            &digi(0x0A),
+            &[0xEB, 0x07],
+            &digi(0x02),
+            &[0xE9, 0x07],
+            &digi(0x06),
+        ],
+    );
+    assert_refused_for_its_facilities(&linux, &output, &frames);
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r15_linux_counts_six_called_digipeaters_and_writes_five_and_packetd_refuses() {
+    let mut linux = routed(&LINUX);
+    let _server = listen(&linux);
+    let (output, frames) = guest_calls_through(
+        &mut linux,
+        &[],
+        &["DIGI-1", "DIGI-2", "DIGI-3", "DIGI-4", "DIGI-5", "DIGI-6"],
+    );
+    assert_digipeater_facilities(
+        &frames,
+        0x5C,
+        &[
+            &[0xEF, 0x2A],
+            &digi(0x02),
+            &digi(0x04),
+            &digi(0x06),
+            &digi(0x08),
+            &digi(0x0A),
+            &[0xE9, 0x07],
+            &digi(0x02),
+        ],
+    );
+    assert_refused_for_its_facilities(&linux, &output, &frames);
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r15_with_five_digipeaters_the_count_and_the_addresses_agree_and_packetd_offers_the_call() {
+    let mut linux = routed(&LINUX);
+    let server = listen(&linux);
+    let (output, frames) =
+        guest_calls_through(&mut linux, &["DIGI-1", "DIGI-2"], &["DIGI-3", "DIGI-4", "DIGI-5"]);
+    assert_digipeater_facilities(
+        &frames,
+        0x65,
+        &[
+            &[0xEF, 0x23],
+            &digi(0x82),
+            &digi(0x84),
+            &digi(0x06),
+            &digi(0x08),
+            &digi(0x0A),
+            &[0xEB, 0x07],
+            &digi(0x02),
+            &[0xE9, 0x07],
+            &digi(0x06),
+        ],
+    );
+    assert_eq!(output, "connected\nclosed\n", "{}", linux.log());
+    assert_eq!(linux.within("packetd's listener", server).unwrap(), "closed");
+    assert_eq!(
+        rose(&frames, CALL, NEIGHBOR),
+        [
+            "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF restart confirmation",
+            "VM1LNX-1>K1URF call request 1: VM1LNX-6 at 2080175501 to K1URF-9 at 2080175502",
+            "K1URF>VM1LNX-1 call accepted 1",
+            "VM1LNX-1>K1URF clear request 1: DTE originated, diagnostic 0",
+            "K1URF>VM1LNX-1 clear confirmation 1",
+        ],
+        "{}",
+        linux.log()
     );
 }

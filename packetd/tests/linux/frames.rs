@@ -83,6 +83,16 @@ pub fn rose(frames: &[Frame], a: &str, b: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn rose_octets(frames: &[Frame], src: &str, dst: &str) -> Vec<Vec<u8>> {
+    frames
+        .iter()
+        .filter(|frame| from_to(frame, src, dst))
+        .filter(|frame| matches!(frame.control, ControlField::I { .. }))
+        .filter(|frame| frame.pid == Some(Pid::X25Plp))
+        .map(|frame| frame.info.to_vec())
+        .collect()
+}
+
 fn named(call: Option<Id>) -> String {
     call.map_or_else(|| "no callsign".to_owned(), |call| call.to_string())
 }

@@ -35,15 +35,14 @@ which of those behaviors are defects unless someone identifies them, and
 doing so is the second purpose of this list.
 
 The kernel entries were found by reading the kernel source alongside the
-standards.  All of them except R5 and R15 were then confirmed on a
-running kernel by the tests in `packetd/tests/linux/errata.rs`, which
-run the out-of-tree modules, at the commit named under Sources, in a
-virtual machine whose AX.25 port is linked to packetd over AXUDP.  The
-kernel did what R1 to R4, R6 to R14 and A1 say, and each of those
-entries names the test that showed it.  R5 concerns only the mainline
-source and was not run, and R15 has not been run yet.  What R9, R10 and
-R12 say about mainline also comes from the source alone, because
-the tests ran only the out-of-tree modules.
+standards.  All of them except R5 were then confirmed on a running
+kernel by the tests in `packetd/tests/linux/errata.rs`, which run the
+out-of-tree modules, at the commit named under Sources, in a virtual
+machine whose AX.25 port is linked to packetd over AXUDP.  The kernel
+did what R1 to R4, R6 to R15 and A1 say, and each of those entries names
+the test that showed it.  R5 concerns only the mainline source and was
+not run.  What R9, R10 and R12 say about mainline also comes from the
+source alone, because the tests ran only the out-of-tree modules.
 
 The libax25 entries were confirmed by urf's tests, which run the
 unmodified library against files that lsockemud writes in the kernel's
@@ -1092,11 +1091,21 @@ octets where the sixth address should be are not an address.  It clears
 the call with cause 0x03, invalid facility request, and diagnostic 76.
 packetd's own CALL REQUESTs hold as many addresses as they count.
 
-**To reproduce.**  These steps were written from the source.  `connect`
-a ROSE socket to an address with six digipeaters, using a
-`full_sockaddr_rose`, and look at the CALL REQUEST in a trace.  The
-octet after EF is 2A, and the octets EB 07, which begin the next
-facility, come 35 octets after it instead of 42.
+**To reproduce.**  Give a ROSE socket six digipeaters between `bind` and
+`connect`, using a `full_sockaddr_rose` for each, and look at the CALL
+REQUEST in a trace.  The octet after EF is 2A, and the next facility
+begins 35 octets after it instead of 42.  The next facility is EB 07 if
+`bind` named a digipeater, and E9 07 if all six were given to `connect`.
+The test
+`r15_linux_counts_two_calling_and_four_called_digipeaters_and_writes_five_and_packetd_refuses`
+saw the first, and
+`r15_linux_counts_six_called_digipeaters_and_writes_five_and_packetd_refuses`
+the second.  packetd cleared both calls, and `connect` failed with
+`ECONNREFUSED`.  With two digipeaters in `bind` and three in `connect`,
+the octet after EF is 23, 35 octets of addresses follow it, and packetd
+offers the call to its listener, as
+`r15_with_five_digipeaters_the_count_and_the_addresses_agree_and_packetd_offers_the_call`
+shows.
 
 ## A1. An AX.25 datagram socket loses the first octet of each frame
 
