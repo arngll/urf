@@ -12,7 +12,7 @@ use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use super::Frame;
-use super::frame::Unnumbered;
+use super::frame::{Selected, Unnumbered};
 use super::xid::Order;
 use crate::timers::{Attempt, TimerChange};
 use bitflags::bitflags;
@@ -252,6 +252,9 @@ pub enum Indication {
     ReceiveLimitIgnored {
         /// The limit the peer named, in octets.
         octets: u16,
+    },
+    SrejListUnreadable {
+        list: Bytes,
     },
 }
 
@@ -1201,16 +1204,17 @@ impl IFrame {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct SFrame {
     kind: SupervisoryKind,
     nr: Seq,
     polled: bool,
+    selected: Selected,
 }
 
 impl SFrame {
     pub(crate) fn new(frame: &Frame, kind: SupervisoryKind, nr: Seq) -> Self {
-        Self { kind, nr, polled: frame.is_poll() }
+        Self { kind, nr, polled: frame.is_poll(), selected: frame.selected() }
     }
 }
 
@@ -1477,7 +1481,7 @@ impl Connected {
 
     /// Received a supervisory frame (RR, RNR, REJ, SREJ) from the peer.
     pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: SFrame) -> WindowEffects {
-        let SFrame { kind, nr, polled } = frame;
+        let SFrame { nr, polled, .. } = frame;
         self.conditions.heard_numbered = true;
 
         // Validate and advance V(A), drain acknowledged frames.
@@ -1490,7 +1494,7 @@ impl Connected {
         let advanced = nr != self.va();
         let ended = self.acknowledge_up_to(nr);
 
-        let out = self.on_s_kind(ctx, kind, nr, advanced);
+        let out = self.on_s_kind(ctx, frame, advanced);
         let out = WindowEffects { round_trip: ended.or(out.round_trip), ..out };
         if polled {
             // An enquiry: answered at once with F set, whatever else
@@ -1536,30 +1540,28 @@ impl Connected {
 
     /// What an S-frame's kind does once its N(R) is taken, `advanced`
     /// saying whether that moved V(A).
-    fn on_s_kind(
-        &mut self,
-        ctx: &LinkContext,
-        kind: SupervisoryKind,
-        nr: Seq,
-        advanced: bool,
-    ) -> WindowEffects {
-        match kind {
+    fn on_s_kind(&mut self, ctx: &LinkContext, frame: SFrame, advanced: bool) -> WindowEffects {
+        match frame.kind {
             SupervisoryKind::Rr => {
                 self.exit_tx_busy();
                 WindowEffects { timers: self.acknowledged(ctx, advanced), ..WindowEffects::NONE }
             }
             SupervisoryKind::Rnr => self.peer_busy(ctx),
-            SupervisoryKind::Rej => self.rejected(ctx, nr, advanced),
-            SupervisoryKind::Srej => {
-                self.windows.tx.retransmit_one(
-                    ctx.local_id,
-                    ctx.remote_id,
-                    self.windows.rx.vr(),
-                    nr,
-                );
-                WindowEffects { round_trip: self.sent_again(), ..WindowEffects::NONE }
-            }
+            SupervisoryKind::Rej => self.rejected(ctx, frame.nr, advanced),
+            SupervisoryKind::Srej => self.send_selected(ctx, frame.nr, frame.selected),
         }
+    }
+
+    fn send_selected(&mut self, ctx: &LinkContext, nr: Seq, selected: Selected) -> WindowEffects {
+        let (frames, indications) = match selected {
+            Selected::Frames(frames) => (frames, vec![]),
+            Selected::Unreadable(list) => (vec![nr], vec![Indication::SrejListUnreadable { list }]),
+        };
+        let vr = self.windows.rx.vr();
+        for ns in frames {
+            self.windows.tx.retransmit_one(ctx.local_id, ctx.remote_id, vr, ns);
+        }
+        WindowEffects { indications, round_trip: self.sent_again(), ..WindowEffects::NONE }
     }
 
     /// The peer's REJ, its N(R) taken: what is unacknowledged from `nr`
@@ -2219,8 +2221,9 @@ impl TimerRecovery {
     /// recovery, and T1 running out is what asks for it again; stopped
     /// here, the link would wait in recovery with nothing to wake it.
     pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: SFrame) -> WindowEffects {
+        let kind = frame.kind;
         let out = self.inner.on_s_frame(ctx, frame);
-        let resent = self.busy_cleared(ctx, frame.kind);
+        let resent = self.busy_cleared(ctx, kind);
         WindowEffects { timers: out.timers.sparing_t1_and_t3().then(resent), ..out }
     }
 

@@ -6,7 +6,7 @@ use bytes::Bytes;
 use urf_protocol::ax25::{ControlField, Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
 use super::super::frame::{Frame, Unnumbered};
-use super::super::state::{Disconnected, LinkContext, NegotiatedParams};
+use super::super::state::{Disconnected, Indication, LinkContext, NegotiatedParams};
 use super::{Event, Link};
 use crate::tests::fixtures::{local, remote, remote_to_local};
 
@@ -93,7 +93,9 @@ fn an_srej_whose_list_cannot_be_read_has_the_frame_its_nr_names_sent_again_and_n
         let mut ctx = station();
         let link = sending(&mut ctx, call, 5);
         let srej = peers_srej(modulus, 1, Final::NotFinal, info);
-        let (_, sent) = hears(link, &mut ctx, vec![srej]);
-        assert_eq!(sent_again(&sent), [1], "{modulus:?} {info:02X?}");
+        let (_, effects) = link.handle(&mut ctx, Event::FrameReceived(srej));
+        assert_eq!(sent_again(&effects.transmit), [1], "{modulus:?} {info:02X?}");
+        let list = Bytes::from_static(info);
+        assert_eq!(effects.indications, [Indication::SrejListUnreadable { list }]);
     }
 }

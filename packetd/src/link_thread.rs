@@ -2188,6 +2188,12 @@ impl LinkThread {
                     "peer's XID names a receive limit below 256 octets; keeping 256"
                 );
             }
+            Indication::SrejListUnreadable { list } => {
+                warn!(
+                    port = %self.port_name, %remote, %local, ?list,
+                    "peer's SREJ lists frames in octets that cannot be read; sending its N(R)'s frame alone"
+                );
+            }
             Indication::DataRequestRejected { pid, data } => {
                 // The window is full or the peer is busy.  We keep the
                 // piece and offer it again when the window opens;

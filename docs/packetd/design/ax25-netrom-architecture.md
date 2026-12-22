@@ -4071,6 +4071,31 @@ After processing N(R) to acknowledge outgoing frames:
      Otherwise, send SREJ for each sequence in the range.
    - When `high == low`, the window is empty: no gaps possible.
 
+#### An SREJ that names more than one frame
+
+An SREJ names one missing frame, in its N(R).  Figure 4.5 has a bit for
+a form that names several, SREJ multiframe, which it marks as belonging
+to ISO 8885 only, and the text of AX.25 2.2 never says what such a frame
+looks like.  The form packetd uses is the one Direwolf sends
+(`ax25_link.c`, `send_srej_frames` and `resend_for_srej`): N(R) names the first
+missing frame and an information field names the others, one octet each,
+with the number where N(R) sits in the control field, which is the top
+three bits at modulo 8 and the top seven at modulo 128.
+
+A peer's SREJ is read by the frame parser, at the link's modulus, into
+the list of frames it names (`Frame::selected`), and the link sends each
+again, N(R)'s first and then the others in the order listed, once each
+however often it is named.  A number that is not outstanding is passed
+over.  An octet with a bit set below the number is not of this form, and
+nothing says what the rest of the list then means, so only N(R)'s frame
+goes again, the link thread logs the field at warn
+(`Indication::SrejListUnreadable`), and T1 recovers whatever else was
+missing.  A list is read whether or not the form was negotiated, since
+reading one costs nothing and an SREJ with an information field has no
+other meaning.  In timer recovery an SREJ response with F set answers the
+enquiry, as any response with F set does, and everything unacknowledged
+goes again, the listed frames among it.
+
 #### Stale copies and the frame lifetime
 
 The ambiguous band protects the receiver from a stale I-frame at most

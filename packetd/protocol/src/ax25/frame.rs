@@ -485,6 +485,40 @@ impl Path {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Selected {
+    Frames(Vec<Seq>),
+    Unreadable(Bytes),
+}
+
+impl Selected {
+    fn read(nr: Seq, info: &Bytes) -> Self {
+        let mut frames = vec![nr];
+        for &octet in info {
+            let Some(ns) = listed(octet, nr.modulus()) else {
+                return Self::Unreadable(info.clone());
+            };
+            if !frames.contains(&ns) {
+                frames.push(ns);
+            }
+        }
+        Self::Frames(frames)
+    }
+}
+
+const fn list_shift(modulus: Modulus) -> u32 {
+    match modulus {
+        Modulus::Mod8 => 5,
+        Modulus::Mod128 => 1,
+    }
+}
+
+fn listed(octet: u8, modulus: Modulus) -> Option<Seq> {
+    let shift = list_shift(modulus);
+    let number = octet >> shift;
+    (number << shift == octet).then(|| Seq::wrapping(number, modulus))
+}
+
 /// A parsed AX.25 frame.
 ///
 /// The [`Path`] says whom it is for and from; the `control` field
@@ -801,6 +835,13 @@ impl Frame {
     /// The PID, on an I or UI frame.
     pub fn pid(&self) -> Option<Pid> {
         self.body.pid()
+    }
+
+    pub(crate) fn selected(&self) -> Selected {
+        match &self.body {
+            Body::S { kind: SupervisoryKind::Srej, nr, info, .. } => Selected::read(*nr, info),
+            _ => Selected::Frames(vec![]),
+        }
     }
 
     /// The information field payload.
