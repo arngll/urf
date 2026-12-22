@@ -159,7 +159,7 @@ fn connected() -> Seqpacket {
     let mut socket = bound();
     decide(&mut socket, connect(short(G4KLX)));
     assert_eq!(
-        socket.connected(),
+        socket.connected(Asker::Waiting),
         ConnectOutcome::Reply(Reply::Done { result: 0, data: Vec::new() })
     );
     socket
@@ -357,7 +357,7 @@ fn a_blocking_connect_that_fails_answers_its_errno_and_leaves_the_socket_bound()
     let mut socket = bound();
     decide(&mut socket, connect(short(G4KLX)));
     let errno = Reply::Failed { errno: Errno::ADDRINUSE.raw_os_error() };
-    assert_eq!(socket.failed(Errno::ADDRINUSE), ConnectOutcome::Reply(errno));
+    assert_eq!(socket.failed(Errno::ADDRINUSE, Asker::Waiting), ConnectOutcome::Reply(errno));
     assert_eq!(int(&mut socket, SOL_SOCKET, SO_ERROR), done(&[0, 0, 0, 0]));
     assert_eq!(decide(&mut socket, connect(short(G4KLX))), place(node(), "G4KLX", Vec::new()));
 }
@@ -370,7 +370,7 @@ fn a_nonblocking_connect_asks_for_the_filler_and_connects_once_it_is_discarded()
     assert_eq!(decided, Decision::ReplyAndPlace { reply: Reply::Fill, place });
     assert_eq!(socket.reading(), Reading::Nothing);
     assert_eq!(decide(&mut socket, Call::Filled { count: 3 }), refused(Errno::INPROGRESS));
-    assert_eq!(socket.connected(), ConnectOutcome::DiscardFiller { count: 3 });
+    assert_eq!(socket.connected(Asker::Waiting), ConnectOutcome::DiscardFiller { count: 3 });
     assert_eq!(socket.reading(), Reading::Packets);
     assert_eq!(decide(&mut socket, connect(short(G4KLX))), done(&[]));
     assert_eq!(decide(&mut socket, connect(short(G4KLX))), refused(Errno::ISCONN));
@@ -380,7 +380,7 @@ fn a_nonblocking_connect_asks_for_the_filler_and_connects_once_it_is_discarded()
 fn a_nonblocking_connect_refused_reports_so_error_then_econnrefused_once() {
     let mut socket = bound();
     decide(&mut socket, connect_nonblocking(short(G4KLX)));
-    assert_eq!(socket.failed(Errno::CONNREFUSED), ConnectOutcome::Nothing);
+    assert_eq!(socket.failed(Errno::CONNREFUSED, Asker::Waiting), ConnectOutcome::Nothing);
     let filled = decide(&mut socket, Call::Filled { count: 2 });
     let reply = Reply::Failed { errno: Errno::INPROGRESS.raw_os_error() };
     assert_eq!(filled, Decision::ReplyAndDiscard { reply, count: 2 });
@@ -461,7 +461,7 @@ fn listen_on_a_socket_connecting_connected_or_refused_and_not_asked_again_is_ein
     let mut refused_once = bound();
     decide(&mut refused_once, connect_nonblocking(short(G4KLX)));
     decide(&mut refused_once, Call::Filled { count: 1 });
-    refused_once.failed(Errno::CONNREFUSED);
+    refused_once.failed(Errno::CONNREFUSED, Asker::Waiting);
     assert_eq!(decide(&mut refused_once, listen(5)), refused(Errno::INVAL));
     decide(&mut refused_once, connect(short(G4KLX)));
     assert_eq!(decide(&mut refused_once, listen(5)), hold_and_listen(node(), "KZ2X-2", 5));
@@ -525,7 +525,7 @@ fn getpeername_of_a_call_placed_is_the_sockets_own_user_with_the_node_called() {
     let mut socket = Seqpacket::new();
     decide_for(&mut socket, bind(short(KZ2X_2)), Some(id("N0CALL-7")), Privilege::Unprivileged);
     decide(&mut socket, connect_nonblocking(short(G4KLX)));
-    socket.connected();
+    socket.connected(Asker::Waiting);
     let peer =
         [&NETROM_FAMILY[..], &N0CALL_7_WRITTEN, &PADDING, &ONE_DIGI, &G4KLX_WRITTEN, &[0; 49]]
             .concat();

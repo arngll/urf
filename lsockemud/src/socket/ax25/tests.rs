@@ -162,7 +162,7 @@ fn connected() -> Seqpacket {
     let mut socket = bound_on_vhf();
     assert_eq!(decide(&mut socket, connect(to_n0call())), placing(Vec::new()));
     assert_eq!(
-        socket.connected(),
+        socket.connected(Asker::Waiting),
         ConnectOutcome::Reply(Reply::Done { result: 0, data: Vec::new() })
     );
     socket
@@ -292,10 +292,39 @@ fn a_blocking_connect_that_fails_is_answered_with_the_errno_and_leaves_the_socke
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect(to_n0call()));
     let failed = Reply::Failed { errno: Errno::TIMEDOUT.raw_os_error() };
-    assert_eq!(socket.failed(Errno::TIMEDOUT), ConnectOutcome::Reply(failed));
+    assert_eq!(socket.failed(Errno::TIMEDOUT, Asker::Waiting), ConnectOutcome::Reply(failed));
     assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
     assert_eq!(decide(&mut socket, Call::GetPeerName), refused(Errno::NOTCONN));
     assert_eq!(decide(&mut socket, connect(to_n0call())), placing(Vec::new()));
+}
+
+#[test]
+fn a_call_that_connects_once_the_asker_is_gone_has_no_reply_and_the_next_connect_is_0() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect(to_n0call()));
+    assert_eq!(socket.connected(Asker::Gone), ConnectOutcome::Nothing);
+    assert_eq!(socket.reading(), Reading::Packets);
+    assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), done(&[]));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::ISCONN));
+}
+
+#[test]
+fn a_call_that_fails_once_the_asker_is_gone_leaves_its_errno_for_so_error_and_then_econnrefused() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect(to_n0call()));
+    assert_eq!(socket.failed(Errno::TIMEDOUT, Asker::Gone), ConnectOutcome::Nothing);
+    assert_eq!(so_error(&mut socket), done(&[110, 0, 0, 0]));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::CONNREFUSED));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), placing(Vec::new()));
+}
+
+#[test]
+fn an_asker_gone_after_its_reply_changes_nothing_of_a_nonblocking_connect() {
+    let mut socket = bound_on_vhf();
+    decide(&mut socket, connect_nonblocking(to_n0call()));
+    decide(&mut socket, Call::Filled { count: 3 });
+    assert_eq!(socket.connected(Asker::Gone), ConnectOutcome::DiscardFiller { count: 3 });
 }
 
 #[test]
@@ -304,7 +333,7 @@ fn a_nonblocking_connect_is_fill_then_einprogress_and_the_outcome_discards_the_f
     let decided = decide(&mut socket, connect_nonblocking(to_n0call()));
     assert_eq!(decided, Decision::ReplyAndPlace { reply: Reply::Fill, place: place(Vec::new()) });
     assert_eq!(decide(&mut socket, Call::Filled { count: 3 }), refused(Errno::INPROGRESS));
-    assert_eq!(socket.connected(), ConnectOutcome::DiscardFiller { count: 3 });
+    assert_eq!(socket.connected(Asker::Waiting), ConnectOutcome::DiscardFiller { count: 3 });
     assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
     assert_eq!(decide(&mut socket, connect(to_n0call())), done(&[]));
     assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::ISCONN));
@@ -315,7 +344,10 @@ fn a_nonblocking_connect_that_fails_leaves_its_errno_for_so_error_to_read_once()
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect_nonblocking(to_n0call()));
     decide(&mut socket, Call::Filled { count: 2 });
-    assert_eq!(socket.failed(Errno::TIMEDOUT), ConnectOutcome::DiscardFiller { count: 2 });
+    assert_eq!(
+        socket.failed(Errno::TIMEDOUT, Asker::Waiting),
+        ConnectOutcome::DiscardFiller { count: 2 }
+    );
     assert_eq!(so_error(&mut socket), done(&[110, 0, 0, 0]));
     assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
 }
@@ -325,7 +357,7 @@ fn a_connect_after_a_nonblocking_connect_failed_is_econnrefused_and_then_places_
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect_nonblocking(to_n0call()));
     decide(&mut socket, Call::Filled { count: 2 });
-    socket.failed(Errno::TIMEDOUT);
+    socket.failed(Errno::TIMEDOUT, Asker::Waiting);
     assert_eq!(decide(&mut socket, connect(to_n0call())), refused(Errno::CONNREFUSED));
     assert_eq!(decide(&mut socket, connect(to_n0call())), placing(Vec::new()));
 }
@@ -335,10 +367,10 @@ fn a_blocking_connect_that_fails_clears_an_error_left_unread() {
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect_nonblocking(to_n0call()));
     decide(&mut socket, Call::Filled { count: 2 });
-    socket.failed(Errno::TIMEDOUT);
+    socket.failed(Errno::TIMEDOUT, Asker::Waiting);
     decide(&mut socket, connect(to_n0call()));
     decide(&mut socket, connect(to_n0call()));
-    socket.failed(Errno::CONNREFUSED);
+    socket.failed(Errno::CONNREFUSED, Asker::Waiting);
     assert_eq!(so_error(&mut socket), done(&[0, 0, 0, 0]));
 }
 
@@ -346,7 +378,7 @@ fn a_blocking_connect_that_fails_clears_an_error_left_unread() {
 fn an_outcome_before_filled_leaves_the_filler_for_filled_to_discard() {
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect_nonblocking(to_n0call()));
-    assert_eq!(socket.connected(), ConnectOutcome::Nothing);
+    assert_eq!(socket.connected(Asker::Waiting), ConnectOutcome::Nothing);
     let decided = decide(&mut socket, Call::Filled { count: 4 });
     let einprogress = Reply::Failed { errno: Errno::INPROGRESS.raw_os_error() };
     assert_eq!(decided, Decision::ReplyAndDiscard { reply: einprogress, count: 4 });
@@ -357,7 +389,7 @@ fn an_outcome_before_filled_leaves_the_filler_for_filled_to_discard() {
 fn a_failure_before_filled_leaves_the_filler_for_filled_to_discard() {
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect_nonblocking(to_n0call()));
-    assert_eq!(socket.failed(Errno::CONNREFUSED), ConnectOutcome::Nothing);
+    assert_eq!(socket.failed(Errno::CONNREFUSED, Asker::Waiting), ConnectOutcome::Nothing);
     let decided = decide(&mut socket, Call::Filled { count: 1 });
     let einprogress = Reply::Failed { errno: Errno::INPROGRESS.raw_os_error() };
     assert_eq!(decided, Decision::ReplyAndDiscard { reply: einprogress, count: 1 });
@@ -371,7 +403,7 @@ fn the_end_is_read_once_connected_and_not_before_the_filler_is_discarded() {
     assert_eq!(socket.reading(), Reading::Nothing);
     decide(&mut socket, connect_nonblocking(to_n0call()));
     assert_eq!(socket.reading(), Reading::Nothing);
-    socket.connected();
+    socket.connected(Asker::Waiting);
     assert_eq!(socket.reading(), Reading::Nothing);
     decide(&mut socket, Call::Filled { count: 4 });
     assert_eq!(socket.reading(), Reading::Packets);
@@ -379,7 +411,7 @@ fn the_end_is_read_once_connected_and_not_before_the_filler_is_discarded() {
     decide(&mut socket, connect_nonblocking(to_n0call()));
     decide(&mut socket, Call::Filled { count: 4 });
     assert_eq!(socket.reading(), Reading::Nothing);
-    socket.connected();
+    socket.connected(Asker::Waiting);
     assert_eq!(socket.reading(), Reading::Packets);
     assert_eq!(connected().reading(), Reading::Packets);
 }
@@ -536,7 +568,7 @@ fn getpeername_is_enotconn_until_the_call_connects() {
     assert_eq!(decide(&mut socket, Call::GetPeerName), refused(Errno::NOTCONN));
     decide(&mut socket, connect_nonblocking(to_n0call()));
     assert_eq!(decide(&mut socket, Call::GetPeerName), refused(Errno::NOTCONN));
-    socket.connected();
+    socket.connected(Asker::Waiting);
     let peer = to_n0call();
     assert_eq!(decide(&mut socket, Call::GetPeerName), done(&peer));
 }
@@ -685,7 +717,7 @@ fn so_error_with_a_negative_length_leaves_the_error() {
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect_nonblocking(to_n0call()));
     decide(&mut socket, Call::Filled { count: 1 });
-    socket.failed(Errno::NETUNREACH);
+    socket.failed(Errno::NETUNREACH, Asker::Waiting);
     let negative = getsockopt(SOL_SOCKET, SO_ERROR, u32::MAX);
     assert_eq!(decide(&mut socket, negative), refused(Errno::INVAL));
     assert_eq!(so_error(&mut socket), done(&[101, 0, 0, 0]));
@@ -871,7 +903,7 @@ fn listen_after_a_nonblocking_connect_failed_and_its_filler_was_discarded_listen
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect_nonblocking(to_n0call()));
     decide(&mut socket, Call::Filled { count: 2 });
-    socket.failed(Errno::TIMEDOUT);
+    socket.failed(Errno::TIMEDOUT, Asker::Waiting);
     assert_eq!(decide(&mut socket, listen(5)), listens(Ports::One(vhf()), 5));
 }
 
@@ -881,10 +913,10 @@ fn listen_on_a_socket_unbound_connecting_connected_awaiting_filler_or_listening_
     decide(&mut connecting, connect(to_n0call()));
     let mut refusing = bound_on_vhf();
     decide(&mut refusing, connect_nonblocking(to_n0call()));
-    refusing.failed(Errno::CONNREFUSED);
+    refusing.failed(Errno::CONNREFUSED, Asker::Waiting);
     let mut established = bound_on_vhf();
     decide(&mut established, connect_nonblocking(to_n0call()));
-    established.connected();
+    established.connected(Asker::Waiting);
     let listener = listening(Ports::One(vhf()), 5);
     for mut socket in [text(), connecting, connected(), refusing, established, listener] {
         assert_eq!(decide(&mut socket, listen(5)), refused(Errno::OPNOTSUPP));
@@ -1105,7 +1137,7 @@ fn siocax25getinfo_while_a_call_is_placed_is_the_options_set_in_the_state_awaiti
 fn siocax25getinfo_after_a_call_failed_is_the_state_disconnected_again() {
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect_nonblocking(to_n0call()));
-    socket.failed(Errno::TIMEDOUT);
+    socket.failed(Errno::TIMEDOUT, Asker::Waiting);
     let decided = decide(&mut socket, ioctl(SIOCAX25GETINFO));
     assert_eq!(decided, done(&DEFAULTS_DISCONNECTED));
 }
@@ -1119,7 +1151,7 @@ fn siocax25getinfo_on_a_connected_socket_asks_for_the_circuits_status_in_the_for
     assert_eq!(decided, Decision::Ask(Ask::Status(InfoForm::Deprecated)));
     let mut established = bound_on_vhf();
     decide(&mut established, connect_nonblocking(to_n0call()));
-    established.connected();
+    established.connected(Asker::Waiting);
     let decided = decide(&mut established, ioctl(SIOCAX25GETINFO));
     assert_eq!(decided, Decision::Ask(Ask::Status(InfoForm::Present)));
 }
@@ -1128,7 +1160,7 @@ fn siocax25getinfo_on_a_connected_socket_asks_for_the_circuits_status_in_the_for
 fn the_info_of_a_circuit_is_the_options_with_its_window_paclen_and_unsent_in_the_state_connected() {
     let mut socket = with_options_set(bound_on_vhf());
     decide(&mut socket, connect(to_n0call()));
-    socket.connected();
+    socket.connected(Asker::Waiting);
     let info = socket.circuit_info(InfoForm::Present, &circuit_status());
     assert_eq!(info, Reply::Done { result: 0, data: SET_CONNECTED.to_vec() });
     let info = socket.circuit_info(InfoForm::Deprecated, &circuit_status());
@@ -1220,7 +1252,7 @@ fn an_ax25_socket_placing_a_call_has_its_destination_and_options_in_the_state_aw
 fn a_connected_ax25_socket_has_its_circuits_window_paclen_unsent_and_round_trip_from_its_status() {
     let mut socket = with_options_set(bound_on_vhf());
     decide(&mut socket, connect(to_n0call()));
-    socket.connected();
+    socket.connected(Asker::Waiting);
     let mut status = circuit_status();
     let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 0 0 0 0 5 0 3 0 300 0 2 0 12 2 4 128 9 0 4711\n";
     assert_eq!(line_of(&socket, Some(&status)).as_deref(), Some(expected));
@@ -1236,7 +1268,7 @@ fn a_connected_ax25_socket_whose_status_packetd_did_not_give_has_its_options_in_
     assert_eq!(line_of(&connected(), None).as_deref(), Some(expected));
     let mut established = bound_on_vhf();
     decide(&mut established, connect_nonblocking(to_n0call()));
-    established.connected();
+    established.connected(Asker::Waiting);
     assert_eq!(line_of(&established, None).as_deref(), Some(expected));
 }
 
@@ -1244,7 +1276,7 @@ fn a_connected_ax25_socket_whose_status_packetd_did_not_give_has_its_options_in_
 fn an_ax25_socket_whose_call_failed_has_no_destination_in_the_state_disconnected() {
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect_nonblocking(to_n0call()));
-    socket.failed(Errno::TIMEDOUT);
+    socket.failed(Errno::TIMEDOUT, Asker::Waiting);
     let expected =
         "000000000000002a ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
