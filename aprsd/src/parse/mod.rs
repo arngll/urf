@@ -50,7 +50,7 @@ pub fn parse_aprs_payload(dst: &[u8], info: &[u8]) -> Result<Payload, Error> {
             }
             parse_position_report(&payload[7..], true)
         }
-        // MIC-E (current data)
+        // MIC-E (current and old data)
         b'`' | b'\x1c' | b'\'' | b'\x1d' => {
             let mice::MicEResult { pos, symbol, course_speed, status, altitude } =
                 mice::decode_mic_e_full(dst, payload)?;
@@ -95,25 +95,24 @@ pub fn parse_aprs_payload(dst: &[u8], info: &[u8]) -> Result<Payload, Error> {
             Ok(Payload::UserDefined { raw })
         }
         _ => {
-            // Try as position (some implementations omit data type byte)
+            // Unrecognized data type: keep the whole field
             let raw = String::from_utf8_lossy(info).to_string();
             Ok(Payload::UserDefined { raw })
         }
     }
 }
 
-/// Parse a position report, determining if it's compressed or uncompressed.
+/// Parse a position report, either compressed or uncompressed.
 fn parse_position_report(data: &[u8], messaging: bool) -> Result<Payload, Error> {
     if data.is_empty() {
         return Err(Error::TooShort("position data"));
     }
 
-    // Compressed positions start with a symbol table char in range `!`..`~`
-    // but NOT a digit (digits indicate uncompressed lat).
-    // Uncompressed positions start with a digit (latitude degrees).
+    // An uncompressed position starts with a digit (latitude degrees).  A
+    // compressed position starts with a symbol table character, which is
+    // never a digit.
     let first = data[0];
     if first.is_ascii_digit() {
-        // Uncompressed
         let (pos, symbol, rest) = parse_uncompressed_position(data)?;
 
         // Try to parse extensions from comment
@@ -140,7 +139,6 @@ fn parse_position_report(data: &[u8], messaging: bool) -> Result<Payload, Error>
             messaging,
         }))
     } else {
-        // Compressed
         let (mut located, rest) = parse_compressed_position(data)?;
         located.comment = String::from_utf8_lossy(rest).to_string();
         located.messaging = messaging;
@@ -212,7 +210,7 @@ mod tests {
 
     #[test]
     fn test_dispatch_position_with_timestamp() {
-        // / + 7 byte timestamp + position
+        // `/`, then a 7-byte timestamp, then the position
         let info = b"/092345z4903.50N/07201.75W-Test";
         let result = parse_aprs_payload(b"APRS  ", info).unwrap();
         match result {

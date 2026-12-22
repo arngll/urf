@@ -2,12 +2,13 @@
 
 //! APRS message queue with retry timers.
 //!
-//! Handles outbound message transmission with acknowledgment tracking
-//! and exponential backoff retries.
+//! Tracks outbound messages until they are acknowledged, and retries them
+//! at increasing intervals.
 
-/// Maximum retry attempts.
+/// Maximum number of times a message is sent.
 const MAX_RETRIES: u8 = 5;
-/// Base retry interval in seconds.
+/// Base retry interval in seconds.  After the nth transmission, the wait is
+/// n times this.
 const BASE_RETRY_SECS: u64 = 30;
 
 /// A queued outbound APRS message.
@@ -20,7 +21,7 @@ struct QueuedMessage {
     next_send: u64,
 }
 
-/// Action produced by the message handler.
+/// Action produced by the message queue.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MessageAction {
     /// Send a message packet.
@@ -35,7 +36,7 @@ pub enum MessageAction {
     TimedOut { msg_no: String },
 }
 
-/// APRS message queue with retry management.
+/// Outbound APRS messages waiting to be acknowledged.
 pub struct MessageQueue {
     outbound: Vec<QueuedMessage>,
     next_msg_no: u32,
@@ -53,7 +54,7 @@ impl MessageQueue {
         }
     }
 
-    /// Queue a new outbound message.
+    /// Queue a new outbound message and return its message number.
     pub fn queue_message(&mut self, addressee: &str, text: &str, now: u64) -> String {
         let msg_no = format!("{}", self.next_msg_no);
         self.next_msg_no += 1;
@@ -78,7 +79,7 @@ impl MessageQueue {
     ) -> Vec<MessageAction> {
         let mut actions = Vec::new();
 
-        // If the message has a sequence number, send an ACK
+        // Only a message with a message number is acknowledged.
         if let Some(no) = msg_no {
             actions.push(MessageAction::SendAck {
                 addressee: addressee.to_string(),
@@ -135,7 +136,7 @@ impl MessageQueue {
             }
         }
 
-        // Remove timed-out messages (in reverse to preserve indices)
+        // Remove timed-out messages, in reverse to preserve the indices
         for &i in timed_out.iter().rev() {
             self.outbound.remove(i);
         }

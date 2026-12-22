@@ -91,7 +91,7 @@ pub struct Message {
     pub addressee: String,
     pub text: String,
     pub msg_no: Option<String>,
-    /// Piggybacked reply-ack number (A6 — APRS reply-ack extension).
+    /// Piggybacked ack number (APRS reply-ack extension).
     ///
     /// In the `{XX}YY` format, `XX` is the message number and `YY` is
     /// the piggybacked ack for a previously received message.
@@ -117,8 +117,8 @@ pub enum Extension {
 /// Parsed APRS payload.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Payload {
-    /// A position report: uncompressed, compressed (data types `!`,
-    /// `/`, `@`, `=`) or MIC-E (`` ` `` or `'`).
+    /// A position report: uncompressed or compressed (data types `!`,
+    /// `/`, `@`, `=`), or MIC-E (`` ` `` or `'`).
     Position(Located),
     /// Object report (`;`).
     Object(Object),

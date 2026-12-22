@@ -12,7 +12,9 @@ use urf::types::geo::Position;
 
 /// Format a position beacon information field.
 ///
-/// Format: `!ddmm.mmN/dddmm.mmESymbol comment PHG/status`
+/// Format: `!ddmm.mmN/dddmm.mmE` and the symbol code, then `ccc/sss` if
+/// `motion` is given or `PHGphgd` if one is configured, then the status
+/// text after a space.
 pub fn format_position_beacon(
     beacon: &AprsBeacon,
     position: &Position,
@@ -39,16 +41,14 @@ pub fn format_position_beacon(
 
 /// Calculate the smart beacon interval based on current speed and heading.
 ///
-/// Returns the interval in seconds. If a turn has been detected (heading
-/// change exceeds the threshold), returns `Some(turn_time)` via the
-/// `turn_triggered` output parameter.
+/// Returns the interval in seconds, and whether a turn was detected.
 ///
 /// Algorithm:
 /// - Below `slow_speed`: use `slow_rate`.
 /// - Above `fast_speed`: use `fast_rate`.
 /// - Between: linearly interpolate.
-/// - If heading changed more than the turn threshold, return `turn_time`
-///   (but only if the speed-based interval has already elapsed).
+/// - If the heading changed by at least the turn threshold, return
+///   `turn_time` instead.
 pub fn calculate_smart_beacon_interval(
     config: &SmartBeaconConfig,
     speed: f64,
@@ -77,7 +77,7 @@ pub fn calculate_smart_beacon_interval(
     let turn_threshold = if speed > config.slow_speed {
         config.turn_min + config.turn_slope / speed
     } else {
-        // Below slow speed, don't trigger turns.
+        // At or below slow speed, don't trigger turns.
         360.0
     };
 
@@ -140,10 +140,8 @@ mod tests {
     #[test]
     fn smart_beacon_interpolated() {
         let config = SmartBeaconConfig::default();
-        // Midpoint speed between slow (2) and fast (60)
         let mid_speed = (config.slow_speed + config.fast_speed) / 2.0;
         let (interval, _) = calculate_smart_beacon_interval(&config, mid_speed, 90.0, 90.0);
-        // Should be between fast and slow rates
         assert!(interval > config.fast_rate);
         assert!(interval < config.slow_rate);
     }
@@ -151,7 +149,7 @@ mod tests {
     #[test]
     fn smart_beacon_turn_triggered() {
         let config = SmartBeaconConfig::default();
-        // Large heading change at moderate speed should trigger a turn
+        // A large heading change at moderate speed triggers a turn.
         let (interval, turn) = calculate_smart_beacon_interval(&config, 30.0, 180.0, 90.0);
         assert!(turn);
         assert_eq!(interval, config.turn_time);
@@ -160,16 +158,15 @@ mod tests {
     #[test]
     fn smart_beacon_turn_wrap_around() {
         let config = SmartBeaconConfig::default();
-        // 350 -> 10 degrees is only 20 degrees change, not 340
+        // Turning from 350 to 10 degrees is a change of 20 degrees, not 340.
         let (_, turn) = calculate_smart_beacon_interval(&config, 30.0, 10.0, 350.0);
-        // 20 degrees < turn_min(20) + turn_slope(240)/30 = 28, so no turn
+        // That is below the threshold, turn_min(20) + turn_slope(240)/30 = 28.
         assert!(!turn);
     }
 
     #[test]
     fn smart_beacon_no_turn_at_slow_speed() {
         let config = SmartBeaconConfig::default();
-        // Even with large heading change, at slow speed no turn trigger
         let (_, turn) = calculate_smart_beacon_interval(&config, 1.0, 180.0, 0.0);
         assert!(!turn);
     }

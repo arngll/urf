@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! The APRS task: the igate, owned by one task that hears the UI
-//! frames the session interface reports, transmits what the igate
-//! answers, ticks it once a second, and answers the handle's
-//! questions.
+//! The task that owns the igate.  It passes the igate the UI frames that
+//! packetd reports, carries out the resulting actions, ticks the igate once
+//! a second, and replies to requests from the handle.
 
 use std::time::Duration;
 

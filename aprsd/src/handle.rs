@@ -22,7 +22,7 @@ pub(crate) enum Command {
     Heard(Box<Observed>),
 }
 
-/// The task's handle: what the gRPC service and the IGate ask of it.
+/// Sends requests to the APRS task.
 #[derive(Clone)]
 pub(crate) struct Handle {
     tx: mpsc::Sender<Command>,
@@ -84,7 +84,8 @@ impl Handle {
         self.tx.send(Command::Heard(observed)).await.map_err(|_| Gone)
     }
 
-    /// Lines from APRS-IS go in through the same mailbox.
+    /// Returns a channel for lines received from APRS-IS, which are
+    /// forwarded to the task as commands.
     pub(crate) fn is_lines(&self) -> mpsc::Sender<String> {
         let (tx, mut rx) = mpsc::channel::<String>(COMMANDS);
         let commands = self.tx.clone();

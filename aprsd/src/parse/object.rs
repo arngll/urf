@@ -16,8 +16,8 @@ fn named(field: &[u8]) -> Result<ObjectName, Error> {
 
 /// Parse an object report (after the `;` data type byte).
 ///
-/// Object name is 9 characters, padded with spaces.
-/// Followed by `*` (live) or `_` (killed), then position data.
+/// The object name is 9 characters, padded with spaces, and is followed by
+/// `*` (live) or `_` (killed), then position data.
 pub fn parse_object(data: &[u8]) -> Result<Payload, Error> {
     if data.len() < 31 {
         // 9 name + 1 state + at least 19 position + 2 min
@@ -48,13 +48,13 @@ pub fn parse_object(data: &[u8]) -> Result<Payload, Error> {
 
 /// Parse an item report (after the `)` data type byte).
 ///
-/// Item name is 3–9 characters, terminated by `!` (live) or `_` (killed).
+/// The item name is 3–9 characters, terminated by `!` (live) or `_` (killed).
 pub fn parse_item(data: &[u8]) -> Result<Payload, Error> {
     if data.len() < 22 {
         return Err(Error::TooShort("item"));
     }
 
-    // Find the state delimiter (! or _) within first 9 chars
+    // Find the state delimiter (! or _), which follows at most 9 characters
     let mut name_end = None;
     let mut state = ObjState::Live;
     for (i, &byte) in data.iter().enumerate().take(10) {

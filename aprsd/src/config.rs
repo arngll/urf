@@ -402,19 +402,19 @@ mod tests {
     }
 }
 
-/// The `aprs` stanza: what the station does on APRS.
+/// The `aprs` block of the configuration file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AprsConfig {
-    /// The station APRS transmits as, with its SSID.
+    /// The station ID to transmit as, with its SSID.
     pub id: String,
-    /// The destination (tocall) of what it sends.
+    /// The destination address (tocall) of transmitted packets.
     pub dest: String,
-    /// The ports it hears and sends on; none means every port
-    /// packetd offers.
+    /// The ports to receive and transmit on.  If empty, every port
+    /// packetd offers is used.
     pub ports: Vec<urf::types::port::Name>,
     pub rx_only: bool,
     pub max_stations: usize,
-    /// Where the station is, for its beacon and for ranges.
+    /// The station's configured position.
     pub position: Option<Position>,
     pub beacon: Option<AprsBeacon>,
     pub igate: Option<AprsIgate>,
@@ -495,7 +495,7 @@ impl Default for AprsBeacon {
 pub struct AprsIgate {
     pub host: String,
     pub port: u16,
-    /// None is receive-only.
+    /// If `None`, the APRS-IS connection is receive-only.
     pub passcode: Option<Passcode>,
     pub filter: String,
     /// The path for packets gated to RF.
@@ -524,8 +524,8 @@ impl std::fmt::Display for Passcode {
     }
 }
 
-/// What a aprsd is told: the packetd it hears through, where it
-/// serves ubbnode, and the `aprs` stanza.
+/// The configuration file: the address of packetd, the address on which
+/// aprsd serves ubbnode, and the `aprs` block.
 ///
 /// ```kdl
 /// daemon {
@@ -544,9 +544,9 @@ impl std::fmt::Display for Passcode {
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct Daemon {
-    /// packetd's session interface, as `unix:/path` or a URL.
+    /// The address of packetd's session interface, a Unix socket or a URL.
     pub packetd: urf::dial::Address,
-    /// Where ubbnode reaches this daemon.
+    /// The address on which ubbnode reaches this daemon.
     pub serve: std::net::SocketAddr,
     pub aprs: AprsConfig,
 }

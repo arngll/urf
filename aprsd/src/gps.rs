@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! GPS source integration for APRS position beaconing.
-//!
-//! Supports NMEA sentence parsing from gpsd or BlueNMEA to provide
-//! live position data for APRS beacons.
+//! Parses NMEA sentences from a GPS source, such as gpsd or BlueNMEA, to
+//! provide live position data for APRS beacons.
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fix {

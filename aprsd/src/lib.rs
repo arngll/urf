@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! APRS: the igate that hears, gates and beacons, sans
-//! I/O.
+//! The parts of APRS that do no network I/O: parsing and formatting
+//! packets, and the igate that receives, gates and beacons them.
 //!
 //! The daemon (`src/main.rs`) runs the igate on packetd's session
-//! interface; ubbnode reaches the daemon through `ubbnode::aprs::Client`,
-//! shaped like the handle the igate's task answers to.
+//! interface.  ubbnode reaches the daemon through `urf::aprs::client`.
 
 pub mod beacon;
 pub mod config;

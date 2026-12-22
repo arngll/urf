@@ -2,8 +2,8 @@
 
 //! APRS duplicate packet filter.
 //!
-//! Remembers (hash, timestamp) pairs for the packets heard in a
-//! window, oldest first, to detect a packet heard again within it.
+//! Keeps (hash, timestamp) pairs, oldest first, for the packets heard
+//! within a time window, and uses them to detect repeats.
 
 use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
@@ -12,7 +12,7 @@ use std::hash::{Hash, Hasher};
 /// Default duplicate detection window in seconds.
 const DEFAULT_DUPE_WINDOW: u64 = 30;
 
-/// Default buffer capacity.
+/// Default number of packets remembered.
 const DEFAULT_CAPACITY: usize = 256;
 
 pub struct DupeFilter {
@@ -30,8 +30,8 @@ impl DupeFilter {
         Self { heard: VecDeque::with_capacity(capacity), capacity, window_secs }
     }
 
-    /// Check if a packet is a duplicate. If not, record it and return `false`.
-    /// Returns `true` if duplicate.
+    /// Returns `true` if the packet is a duplicate.  If it is not, records it
+    /// and returns `false`.
     pub fn is_duplicate(&mut self, call: &str, payload: &[u8], now: u64) -> bool {
         self.expire(now);
         let hash = compute_hash(call, payload);
@@ -45,7 +45,7 @@ impl DupeFilter {
         false
     }
 
-    /// Remove entries older than the window. Called periodically.
+    /// Remove entries older than the window.
     pub fn expire(&mut self, now: u64) {
         while let Some(&(_, ts)) = self.heard.front() {
             if now.saturating_sub(ts) > self.window_secs {

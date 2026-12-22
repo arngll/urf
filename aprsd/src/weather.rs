@@ -2,8 +2,7 @@
 
 //! APRS weather report formatting.
 //!
-//! Converts [`WeatherReport`] data into APRS weather packet strings
-//! for beaconing and IS upload.
+//! Converts [`WeatherReport`] data into APRS weather packet strings.
 
 use crate::parse::position::encode_uncompressed;
 use crate::types::WeatherReport;
@@ -33,9 +32,10 @@ pub fn report_of(report: &weather_api::Report) -> WeatherReport {
 
 /// Format a weather report as APRS weather data fields.
 ///
-/// Standard APRS format: `ccc/sssgggtttrrr...`
-/// where `ccc` = wind direction, `sss` = wind speed, etc.
-/// Missing fields use `...` (dots) as per APRS spec.
+/// Format: `ccc/sssgGGGtTTTrRRR...`, where `ccc` is the wind direction and
+/// `sss` is the wind speed.  A missing direction, speed or temperature is
+/// written as `...`, as the APRS spec requires, and any other missing field
+/// is left out.
 pub fn format_wx_fields(report: &WeatherReport) -> String {
     let mut out = String::with_capacity(80);
 
@@ -131,8 +131,8 @@ const WEATHER: Symbol = match Symbol::try_new(b'/', b'_') {
 
 /// Format a complete weather position packet info field.
 ///
-/// Format: `!ddmm.mmN/dddmm.mmE_ccc/sss...` (weather symbol `_`)
-/// Uses the weather symbol (`_`) as the symbol code.
+/// Format: `!ddmm.mmN/dddmm.mmE_ccc/sss...`, where `_` is the weather
+/// symbol code.
 pub fn format_wx_position(pos: &Position, report: &WeatherReport) -> String {
     format!("!{}{}", encode_uncompressed(pos, WEATHER), format_wx_fields(report))
 }

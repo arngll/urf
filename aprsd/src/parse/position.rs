@@ -26,7 +26,8 @@ pub fn encode_uncompressed(pos: &Position, symbol: Symbol) -> String {
     )
 }
 
-/// Parse standard uncompressed position: `ddmm.mmN/dddmm.mmEk`
+/// Parse a standard uncompressed position: `ddmm.mmN/dddmm.mmEk`.
+///
 /// Returns (position, symbol, rest_of_payload).
 pub fn parse_uncompressed_position(data: &[u8]) -> Result<(Position, Symbol, &[u8]), Error> {
     // Need at least 19 bytes: 8 lat + 1 sym_table + 9 lon + 1 sym_code
@@ -51,8 +52,6 @@ fn parse_lat_lon(lat_str: &[u8], lon_str: &[u8]) -> Result<Position, Error> {
     Ok(Position { lat, lon, ambiguity: lat_amb })
 }
 
-/// Parse latitude string: `ddmm.mmN` (8 bytes).
-/// Spaces indicate ambiguity. Returns (decimal_degrees, ambiguity_level).
 fn digit_run(s: &[u8]) -> Result<u32, Error> {
     super::digits(s).ok_or(Error::InvalidPosition("non-digit"))
 }
@@ -64,7 +63,10 @@ fn parse_lat(s: &[u8]) -> Result<(f64, Ambiguity), Error> {
     parse_coordinate(s, 2, *b"NS")
 }
 
-/// Parse longitude string: `dddmm.mmE` (9 bytes).
+/// Parse a longitude string: `dddmm.mmE` (9 bytes).
+///
+/// Spaces in place of digits indicate ambiguity.  Returns
+/// (decimal_degrees, ambiguity_level).
 fn parse_lon(s: &[u8]) -> Result<(f64, Ambiguity), Error> {
     if s.len() != 9 {
         return Err(Error::InvalidPosition("lon length"));
@@ -102,9 +104,11 @@ fn parse_coordinate(
     Ok((if hemisphere == hemispheres[1] { -value } else { value }, ambiguity))
 }
 
-/// Parse compressed position: 13 bytes after data type char.
+/// Parse a compressed position: the 13 bytes after the data type character.
+///
 /// Format: sym_table(1) + YYYY(4) + XXXX(4) + sym_code(1) + cs(1) + se(1) + type(1)
-/// What follows the 13 bytes is the comment, which the caller reads.
+///
+/// Returns the position and the bytes that follow it, which are the comment.
 pub fn parse_compressed_position(data: &[u8]) -> Result<(Located, &[u8]), Error> {
     if data.len() < 13 {
         return Err(Error::TooShort("compressed position"));
@@ -191,7 +195,7 @@ fn base91_val(b: u8) -> Result<u32, Error> {
     Ok(u32::from(b - 33))
 }
 
-/// Parse course/speed extension from comment: `ccc/sss` (7 bytes).
+/// Parse a course/speed extension: `ccc/sss` (7 bytes).
 pub fn parse_course_speed(data: &[u8]) -> Option<(CourseSpeed, &[u8])> {
     if data.len() < 7 {
         return None;
@@ -211,7 +215,7 @@ fn parse_3digit(s: &[u8]) -> Option<u16> {
     u16::try_from(super::digits(s)?).ok()
 }
 
-/// Parse PHG extension: `PHGphdg` (7 bytes).
+/// Parse a PHG extension: `PHGphgd` (7 bytes).
 pub fn parse_phg(data: &[u8]) -> Option<(Phg, &[u8])> {
     if data.len() < 7 {
         return None;
@@ -232,7 +236,6 @@ pub fn parse_phg(data: &[u8]) -> Option<(Phg, &[u8])> {
     let power = p * p;
     // Height = 10 * 2^h feet
     let height = 10 * (1u16 << h);
-    // Gain in dB
     let gain = g;
     // Directivity: 0=omni, 1=45°NE, 2=90°E, etc.
     let directivity = if d == 0 { 0 } else { u16::from(d) * 45 };
@@ -280,7 +283,7 @@ mod tests {
 
     #[test]
     fn test_parse_position_with_ambiguity() {
-        // One space replaces last digit of lat minutes
+        // A space replaces the last digit of the latitude minutes
         let data = b"4903.5 N/07201.75W-";
         let (pos, _, _) = parse_uncompressed_position(data).unwrap();
         assert_eq!(pos.ambiguity.digits(), 1);

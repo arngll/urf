@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! APRS-IS TCP client — connects to an APRS-IS tier 2 server and
-//! bridges TNC2-format lines between the server and the local APRS
-//! igate task.
+//! APRS-IS TCP client.  Connects to an APRS-IS tier 2 server and carries
+//! TNC2-format lines between the server and the local APRS igate task,
+//! over one channel for each direction.
 //!
-//! Outbound lines from the igate arrive on a channel; inbound lines
-//! from the server are forwarded to the igate via its handle.
 //! The client reconnects with exponential backoff on disconnect.
 
 use std::time::Duration;
@@ -21,8 +19,9 @@ use aprsd::config::Passcode;
 
 /// Build the APRS-IS login string.
 ///
-/// Format: `user CALL pass PASSCODE vers aprsd 0.1 filter FILTER`
-/// `None` passcode sends "-1" for receive-only mode.
+/// Format: `user CALL pass PASSCODE vers aprsd VERSION filter FILTER`
+///
+/// If `passcode` is `None`, "-1" is sent, which asks for receive-only mode.
 pub fn build_login_string(
     call: &str,
     passcode: Option<Passcode>,
@@ -56,9 +55,8 @@ pub struct IsClientConfig {
 
 /// Spawn the APRS-IS client task.
 ///
-/// `outbound_rx` receives TNC2 lines from the APRS igate for transmission
-/// to the APRS-IS server.  The caller should create the channel and pass the
-/// sender to the APRS task as `aprs_is_tx`.
+/// Lines received from the server are sent to `inbound`.  Lines read from
+/// `outbound_rx` are sent to the server.
 pub fn spawn_is_client(
     config: IsClientConfig,
     inbound: mpsc::Sender<String>,
@@ -72,9 +70,9 @@ const INITIAL_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The wait between connection attempts: doubling from
-/// [`INITIAL_BACKOFF`] to [`MAX_BACKOFF`], reset by a connection that
-/// logs in.
+/// Returns the wait between connection attempts, which doubles from
+/// [`INITIAL_BACKOFF`] to [`MAX_BACKOFF`] with random jitter added.  A
+/// successful connection resets it.
 fn reconnecting() -> urf::retry::Backoff {
     urf::retry::Backoff::spread(INITIAL_BACKOFF, MAX_BACKOFF)
 }

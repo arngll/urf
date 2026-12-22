@@ -9,7 +9,7 @@ use crate::error::Error;
 use urf::types::aprs::{Course, CourseSpeed, Symbol};
 use urf::types::geo::Position;
 
-/// Result from MIC-E decoding.
+/// A decoded MIC-E packet.
 #[derive(Debug, Clone)]
 pub struct MicEResult {
     pub pos: Position,
@@ -82,7 +82,7 @@ pub fn decode_mic_e(
     let lon_min_frac = f64::from(h) / 100.0;
     let mut lon = f64::from(lon_deg) + (f64::from(lon_min) + lon_min_frac) / 60.0;
 
-    // bit 5 (index 5) of dst determines W/E
+    // The destination character at index 5 determines W/E
     let west = decode_dest_char(dst[5])?.2;
     if west {
         lon = -lon;
@@ -127,8 +127,7 @@ fn course_speed(payload: &[u8]) -> Result<CourseSpeed, Error> {
 /// Decode MIC-E position with altitude extraction from the comment field.
 ///
 /// Extends `decode_mic_e()` by parsing `/A=XXXXXX` (altitude in feet) from
-/// the status/comment text. This is a common extension used by many APRS
-/// devices to include altitude in MIC-E packets.
+/// the status/comment text, which many APRS devices include.
 pub fn decode_mic_e_full(dst: &[u8], payload: &[u8]) -> Result<MicEResult, Error> {
     let (pos, symbol, course_speed, status) = decode_mic_e(dst, payload)?;
     let altitude = extract_altitude(&status);
@@ -140,7 +139,6 @@ fn extract_altitude(text: &str) -> Option<f64> {
     let marker = "/A=";
     let idx = text.find(marker)?;
     let after = &text[idx + marker.len()..];
-    // Take up to 6 digits (may be fewer)
     let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
     if digits.is_empty() {
         return None;
@@ -149,13 +147,15 @@ fn extract_altitude(text: &str) -> Option<f64> {
 }
 
 /// Decode one destination character for MIC-E.
-/// Returns (digit, is_custom/message_bit, is_north_or_offset_or_west).
+///
+/// Returns (digit, message_bit, flag).  Depending on the character's
+/// position, the flag means north, a longitude offset of +100, or west.
 fn decode_dest_char(ch: u8) -> Result<(u8, bool, bool), Error> {
-    // Standard digits 0-9: straight through, no message bit, no N/+100/W
-    // A-J (custom): digit = 0-9, message bit set, flag set
-    // K,L: digit = space (0), special
+    // 0-9: the digit itself, message bit clear, flag clear
+    // A-J (custom): digit = 0-9, message bit set, flag clear
+    // K, L: a space, decoded as 0, message bit set, flag clear
     // P-Y (standard): digit = 0-9, message bit set, flag set
-    // Z: digit = space (0), special
+    // Z: a space, decoded as 0, message bit set, flag set
 
     let (digit, msg, flag) = match ch {
         b'0'..=b'9' => (ch - b'0', false, false),

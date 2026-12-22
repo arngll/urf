@@ -4,14 +4,14 @@
 //!
 //! Positionless weather format: `_MMDDhhmm` followed by weather fields.
 //! Weather fields can also appear in position report comments.
-//! Field format: `cSSSsGGGtTTTrRRRpPPPhHHbBBBBB...`
+//! Field format: `ccc/sssgGGGtTTTrRRRpPPPhHHbBBBBB...`
 
 use crate::error::Error;
 use crate::types::WeatherReport;
 
 /// Parse weather fields from a byte slice.
 ///
-/// Weather data starts with wind direction (ccc) and speed (sss), followed by
+/// The data starts with wind direction (ccc) and speed (sss), followed by
 /// optional fields identified by single-letter prefixes.
 pub fn parse_weather_fields(data: &[u8]) -> Result<WeatherReport, Error> {
     let mut report = WeatherReport::default();
@@ -110,8 +110,7 @@ pub fn parse_weather_fields(data: &[u8]) -> Result<WeatherReport, Error> {
                 }
             }
             _ => {
-                // Unknown field — skip to next known prefix
-                // Try to skip digits
+                // Unknown field: skip its digits
                 while pos < bytes.len() && (bytes[pos].is_ascii_digit() || bytes[pos] == b'.') {
                     pos += 1;
                 }
@@ -141,13 +140,12 @@ fn temperature(field: &[u8]) -> Option<i16> {
     i16::try_from(super::digits(magnitude)?).ok().map(|v| sign * v)
 }
 
-/// Parse positionless weather timestamp: `_MMDDhhmm` (9 bytes including `_`).
-/// Returns the remaining data after the timestamp.
+/// Skip a positionless weather timestamp, `MMDDhhmm` (8 bytes, after the
+/// `_`), and return the data that follows it.
 pub fn parse_weather_timestamp(data: &[u8]) -> Result<&[u8], Error> {
     if data.len() < 8 {
         return Err(Error::TooShort("weather timestamp"));
     }
-    // MMDDhhmm — we skip the timestamp for now (8 bytes)
     Ok(&data[8..])
 }
 

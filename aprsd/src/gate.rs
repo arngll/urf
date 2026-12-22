@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! APRS-IS gating rules: RF→IS and IS→RF.
+//! Rules for gating packets from RF to APRS-IS.
 //!
 //! Implements the recommended gating rules from the APRS specification.
 
@@ -11,7 +11,7 @@ use urf::types::aprs::{Hop, Tnc2};
 /// Returns the gated TNC2 line, or `None` if it should not be gated.
 pub fn gate_rf_to_is(heard: Tnc2, my_id: &str) -> Option<Tnc2> {
     let info = heard.info.as_str();
-    // Don't gate third-party traffic (already came from IS)
+    // Don't gate third-party traffic, which already came from APRS-IS.
     if info.starts_with('}') {
         return None;
     }
@@ -33,7 +33,7 @@ pub fn gate_rf_to_is(heard: Tnc2, my_id: &str) -> Option<Tnc2> {
         }
     }
 
-    // Build the gated packet with qAR construct
+    // Append the qAR construct and our ID to the path.
     let mut gated = heard;
     let q = ["qAR", my_id].map(|call| Hop { call: call.to_owned(), repeated: false });
     gated.path.0.extend(q);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! APRS station database with LRU eviction and aging.
+//! APRS station database with aging, and eviction of the station heard
+//! least recently.
 
 use std::collections::HashMap;
 
@@ -16,7 +17,7 @@ pub const STATION_AGE_SECS: u64 = 12 * 3600;
 /// Maximum position history entries per station.
 const MAX_POSITION_HISTORY: usize = 50;
 
-/// Station database with LRU eviction.
+/// Station database.
 pub struct StationDb {
     stations: HashMap<String, Station>,
     max_stations: usize,
@@ -30,9 +31,9 @@ impl StationDb {
 
     /// Process a received APRS packet, updating or creating the station entry.
     ///
-    /// When port is 0 (IS) and the station was previously heard on RF
-    /// (last_port > 0), the RF port and timestamp are preserved so that
-    /// gating decisions remain correct.
+    /// `port` is `None` for a packet from APRS-IS.  If the station was
+    /// previously heard on RF, such a packet leaves its RF port and timestamp
+    /// unchanged, so that gating decisions remain correct.
     pub fn process_packet(
         &mut self,
         call: &str,
@@ -43,17 +44,15 @@ impl StationDb {
         let station =
             self.stations.entry(call.to_string()).or_insert_with(|| Station::new(call, now));
 
-        // Don't overwrite RF heard data with IS data
         if port.is_none() && station.last_port.is_some() {
             station.packet_count += 1;
-            // Still update payload data (position, etc.) but preserve port and timestamp
+            // The payload data (position, etc.) is still updated below.
         } else {
             station.last_heard = now;
             station.packet_count += 1;
             station.last_port = port.cloned();
         }
 
-        // Helper to record position in history
         let record_pos = |st: &mut Station, p: &Position, ts: u64| {
             st.position_history.push_back((ts, *p));
             if st.position_history.len() > MAX_POSITION_HISTORY {

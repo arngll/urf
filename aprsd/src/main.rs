@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! aprsd — APRS on packetd's session interface: an IGate,
-//! beacons and messaging, serving what it hears to ubbnode.
+//! aprsd runs APRS on packetd's session interface: an IGate, beacons and
+//! messaging.  It serves the stations it hears to ubbnode.
 
 mod gps_feed;
 mod handle;

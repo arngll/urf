@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! APRS igate — ties together station DB, dupe filter, messaging, and gating.
+//! The APRS igate, which combines the station database, duplicate filter,
+//! messaging, beacons and gating.
 
 use std::collections::HashMap;
 
@@ -21,7 +22,8 @@ use urf::types::aprs::{Hop, Path, Tnc2};
 use urf::types::geo::Position;
 use urf::types::port;
 
-/// Time limit for position follow-up gating (40 minutes).
+/// How recently a station must have been heard on RF to count as local
+/// when a message is gated (40 minutes).
 const GATE_TIME_LIMIT: u64 = 40 * 60;
 
 /// Time window for gating position reports after a message was gated (15 minutes).
@@ -33,8 +35,9 @@ const STATUS_BEACON_INTERVAL: u64 = 3600;
 /// How often the station table is aged and the dupe filter expired.
 const STATION_AGING_INTERVAL: u64 = 60;
 
-/// Whether `every` seconds have passed since the deadline in `next`
-/// was set; a deadline not yet set is set from `now`.
+/// Returns whether the deadline in `next` has been reached, and if so sets
+/// the next one `every` seconds from `now`.  A deadline not yet set is also
+/// set that way, and is not due.
 fn due(next: &mut Option<u64>, now: u64, every: u64) -> bool {
     match *next {
         Some(at) if now >= at => {
@@ -78,7 +81,7 @@ pub enum WeatherFor {
     Query,
 }
 
-/// The main APRS igate.
+/// The state of the APRS igate.
 pub struct Igate {
     config: AprsConfig,
     pub stations: StationDb,
@@ -87,16 +90,16 @@ pub struct Igate {
     next_beacon: Option<u64>,
     next_aging: Option<u64>,
     enabled: bool,
-    /// Tracks when we last gated a message for a source callsign,
-    /// and on which port.  Used for position follow-up gating: if we
-    /// gated a message from this source recently, subsequent position
-    /// reports are also gated, to the same port.
+    /// When we last gated a message from each source callsign, and to which
+    /// port.  Position reports that follow within `POSITION_FOLLOWUP_SECS`
+    /// are gated to the same port.
     last_msg_gated: HashMap<String, (u64, port::Name)>,
     /// Active APRS objects managed by this station.
     objects: Vec<Beaconed>,
-    /// Counter for messages gated from IS to RF (for status beacon).
+    /// Number of messages gated from IS to RF, for the status beacon.
     pub msg_gate_count: u32,
-    /// Counter for local stations heard on RF (for status beacon).
+    /// Number of packets heard on RF, not counting duplicates, for the
+    /// status beacon.
     pub loc_heard_count: u32,
     /// When the IGate status beacon is next due.
     next_status: Option<u64>,
@@ -107,9 +110,8 @@ pub struct Igate {
 }
 
 impl Igate {
-    /// The igate as the `aprs` stanza configures it, hearing and
-    /// sending on the ports it names, or on every port the igate
-    /// offers when it names none.
+    /// Create an igate from the `aprs` block.  If the block names no
+    /// ports, the igate uses all the `offered` ones.
     pub fn for_service(a: &AprsConfig, offered: &[port::Name]) -> Self {
         let ports = if a.ports.is_empty() { offered.to_vec() } else { a.ports.clone() };
         Self::new(AprsConfig { ports, ..a.clone() })
@@ -170,21 +172,18 @@ impl Igate {
             return actions;
         }
 
-        // Dupe check
         if self.dupe.is_duplicate(source, info, now) {
             return actions;
         }
 
-        // Parse the payload
         let Ok(payload) = parse::parse_aprs_payload(dst.as_bytes(), info) else {
             return actions;
         };
 
-        // Update station database
         self.stations.process_packet(source, &payload, Some(port), now);
         self.loc_heard_count = self.loc_heard_count.saturating_add(1);
 
-        // Handle queries addressed to us (A3)
+        // Handle queries
         if let Payload::Query { ref query_type } = payload {
             let query_actions = self.handle_query(query_type);
             actions.extend(query_actions);
@@ -235,13 +234,12 @@ impl Igate {
 
     /// Process a received APRS-IS packet (TNC2 format line).
     ///
-    /// Implements IS-to-RF gating per the APRS IGate specification:
-    /// 1. Gate message packets to RF if the addressee was heard on RF (within
-    ///    the time limit), the sender was NOT heard on RF, and there is no
-    ///    TCPXX/NOGATE/RFONLY in the path.
-    /// 2. After gating a message, record the source so position follow-up
-    ///    reports from the same source are also gated for 15 minutes.
-    /// 3. Gate position reports from stations that recently had messages gated.
+    /// Implements IS-to-RF gating per the APRS IGate specification.  Packets
+    /// with TCPXX, NOGATE or RFONLY in the path are never gated.  Otherwise:
+    /// 1. A message is gated to RF if the addressee was heard on RF within
+    ///    the time limit and the sender was not.
+    /// 2. For 15 minutes after a message is gated, position reports from its
+    ///    sender are gated too.
     pub fn process_is_packet(&mut self, line: &str, now: u64) -> Vec<Action> {
         let mut actions = Vec::new();
 
@@ -250,17 +248,14 @@ impl Igate {
             return actions;
         };
 
-        // Parse and update station DB
         if let Ok(payload) = parse::parse_aprs_payload(dst.as_bytes(), info.as_bytes()) {
             self.stations.process_packet(&source, &payload, None, now);
         }
 
-        // Gate IS → RF
         if self.config.rx_only {
             return actions;
         }
 
-        // Check path for TCPXX/NOGATE/RFONLY
         let kept_off_rf = |hop: &Hop| {
             let call = hop.call.to_uppercase();
             ["TCPXX", "NOGATE", "RFONLY"].iter().any(|word| call.contains(word))
@@ -274,7 +269,6 @@ impl Igate {
             return actions;
         }
 
-        // Dupe check
         if self.dupe.is_duplicate(&source, info.as_bytes(), now) {
             return actions;
         }
@@ -295,7 +289,7 @@ impl Igate {
                 return actions;
             }
 
-            // Check sender not recently heard on RF
+            // Don't gate if the sender was recently heard on RF
             let sender_on_rf = self.stations.iter().any(|s| {
                 s.id.eq_ignore_ascii_case(&source)
                     && s.last_port.is_some()
@@ -305,7 +299,7 @@ impl Igate {
                 return actions;
             }
 
-            // Check addressee heard on RF
+            // Gate only if the addressee was recently heard on RF
             let addr_station = self.stations.iter().find(|s| {
                 s.id.eq_ignore_ascii_case(addressee)
                     && s.last_port.is_some()
@@ -317,13 +311,13 @@ impl Igate {
             {
                 gate_port = Some(port.clone());
                 self.msg_gate_count = self.msg_gate_count.saturating_add(1);
-                // Record that we gated a message for this source
                 self.last_msg_gated.insert(source.to_uppercase(), (now, port.clone()));
             }
         }
 
-        // 2. Position follow-up gating: if this station recently had a message
-        // gated, also gate its position reports so the addressee can see them.
+        // 2. Position follow-up gating: if a message from this station was
+        // recently gated, also gate its position reports so the addressee can
+        // see them.
         if gate_port.is_none() && is_position_report(&info) {
             let source_upper = source.to_uppercase();
             if let Some((last_msg_time, port)) = self.last_msg_gated.get(&source_upper)
@@ -333,21 +327,20 @@ impl Igate {
             }
         }
 
-        // Transmit if we decided to gate
         if let Some(port) = gate_port {
             let via = [("TCPIP", true), (my_id.as_str(), true)]
                 .map(|(call, repeated)| Hop { call: call.to_owned(), repeated });
             let wrapped =
                 format!("}}{}", Tnc2 { src: source, dst, path: Path(via.to_vec()), info });
-            // Gate to the specific port where the addressee/station was heard
+            // Transmit on the port where the addressee was heard
             actions.push(Action::TransmitRf { port, info: wrapped.into_bytes() });
         }
 
         actions
     }
 
-    /// Kill an existing APRS object. It is transmitted once as killed
-    /// and removed.
+    /// Kill an existing APRS object, by transmitting it once as killed and
+    /// removing it.  Returns `None` if there is no object of that name.
     pub fn kill_object(&mut self, name: &str, now: u64) -> Option<Vec<Action>> {
         let at = self.objects.iter().position(|b| b.object.name.as_str() == name)?;
         let Beaconed { object, .. } = self.objects.remove(at);
@@ -358,13 +351,11 @@ impl Igate {
         Some(actions)
     }
 
-    // === A3: Query response handling ===
-
     /// Handle an APRS query and produce response actions.
     ///
     /// Supported queries:
     /// - `?APRS?` — respond with position beacon.
-    /// - `?WX?` — respond with weather report (if available).
+    /// - `?WX?` — ask the weather server for a report, if one is configured.
     /// - `?IGATE?` — respond with IGate status.
     pub fn handle_query(&self, query_type: &str) -> Vec<Action> {
         let mut actions = Vec::new();
@@ -449,7 +440,7 @@ impl Igate {
         self.transmit_on_all_ports(actions, info.as_bytes());
     }
 
-    /// Transmit data on all configured APRS ports (shared helper).
+    /// Transmit data on all configured APRS ports.
     fn transmit_on_all_ports(&self, actions: &mut Vec<Action>, info: &[u8]) {
         for port in &self.config.ports {
             actions.push(Action::TransmitRf { port: port.clone(), info: info.to_vec() });
@@ -461,7 +452,6 @@ impl Igate {
     pub fn tick(&mut self, now: u64) -> Vec<Action> {
         let mut actions = Vec::new();
 
-        // Message queue retries
         let msg_actions = self.messages.tick(now);
         for ma in msg_actions {
             match ma {
@@ -525,7 +515,7 @@ impl Igate {
             actions.push(Action::AskWeather(WeatherFor::Beacon));
         }
 
-        // IGate status beacon (A7) — emitted hourly.
+        // IGate status beacon, sent hourly
         if !self.config.rx_only && due(&mut self.next_status, now, STATUS_BEACON_INTERVAL) {
             let info =
                 format!("<IGATE,MSG_CNT={},LOC_CNT={}", self.msg_gate_count, self.loc_heard_count,);
@@ -535,7 +525,6 @@ impl Igate {
         if due(&mut self.next_aging, now, STATION_AGING_INTERVAL) {
             self.stations.age_stations(now);
             self.dupe.expire(now);
-            // Clean up old message gating records
             self.last_msg_gated
                 .retain(|_, (ts, _)| now.saturating_sub(*ts) < POSITION_FOLLOWUP_SECS * 2);
         }
@@ -543,8 +532,9 @@ impl Igate {
         actions
     }
 
-    /// Queue a message to `addressee`; the tick sends it and retries it
-    /// until it is acknowledged or gives up.  Returns the message number.
+    /// Queue a message to `addressee` and return its message number.
+    /// [`tick`](Self::tick) sends it, and retries until it is acknowledged,
+    /// rejected or timed out.
     pub fn queue_message(&mut self, addressee: &str, text: &str, now: u64) -> String {
         self.messages.queue_message(addressee, text, now)
     }
@@ -626,7 +616,6 @@ mod tests {
         let info = b"!4200.00N/07200.00W#Test";
         let actions =
             igate.process_rf_frame("W1AW", "APRS", &Path::default(), info, &port("vhf0"), 1000);
-        // Should at least try to gate to IS
         assert!(actions.iter().any(|a| matches!(a, Action::SendToIs { .. })));
         assert_eq!(igate.stations.count(), 1);
     }
@@ -735,7 +724,7 @@ mod tests {
         let config = test_config();
         let mut igate = Igate::new(config);
 
-        // First, hear W1AW on RF so it's in the station DB with a port > 0
+        // First, hear W1AW on RF so it's in the station DB with a port
         igate.process_rf_frame(
             "W1AW",
             "APRS",
@@ -785,9 +774,8 @@ mod tests {
         let actions = igate.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
         assert!(actions.iter().any(|a| matches!(a, Action::TransmitRf { .. })));
 
-        // Now a position report from W2XX should also be gated (within 15 min),
-        // to the port the message went out on, and nowhere else: W2XX has
-        // never been heard on RF, so there is no other port to pick.
+        // A position report from W2XX within 15 minutes is also gated, only
+        // to the port on which the message was sent.
         let actions = igate.process_is_packet("W2XX>APRS,TCPIP*:!4200.00N/07200.00W#", 1100);
         assert_eq!(actions.len(), 1, "{actions:?}");
         assert!(
@@ -870,8 +858,8 @@ mod tests {
             1000,
         );
 
-        // Message from W2XX (heard on RF) to W1AW should NOT be gated
-        // because the sender was already heard on RF
+        // A message from W2XX to W1AW is not gated, because W2XX was heard
+        // on RF.
         let actions = igate.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
         assert!(
             actions.is_empty(),
@@ -879,8 +867,6 @@ mod tests {
             actions,
         );
     }
-
-    // === A3: Query response tests ===
 
     #[test]
     fn test_handle_query_aprs() {
@@ -911,7 +897,7 @@ mod tests {
         let config = test_config();
         let igate = Igate::new(config);
         let actions = igate.handle_query("WX?");
-        // No weather report set, should produce no actions
+        // No weather server is configured, so there are no actions.
         assert!(actions.is_empty());
     }
 
@@ -935,15 +921,13 @@ mod tests {
             &port("vhf0"),
             1000,
         );
-        // Should produce a position response + IS gate
+        // The query is answered with a position beacon.
         assert!(
             actions.iter().any(|a| matches!(a, Action::TransmitRf { .. })),
             "Expected query response, got: {:?}",
             actions,
         );
     }
-
-    // === A7: Status beacon tests ===
 
     #[test]
     fn test_status_beacon_hourly() {

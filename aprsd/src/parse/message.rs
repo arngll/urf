@@ -3,23 +3,23 @@
 //! APRS message parsing.
 //!
 //! Format: `:ADDRESSEE:message text{msgno`
-//! ACK:    `:ADDRESSEE:ack{msgno`
-//! REJ:    `:ADDRESSEE:rej{msgno`
+//! ACK:    `:ADDRESSEE:ackmsgno`
+//! REJ:    `:ADDRESSEE:rejmsgno`
 
 use crate::error::Error;
 use crate::types::{Message, Payload};
 
 /// Parse an APRS message payload (after the initial `:` data type byte).
 ///
-/// The format is `:ADDRESSEE :text{seq` where ADDRESSEE is 9 chars padded with spaces.
+/// The payload is `ADDRESSEE:text{msgno`, where ADDRESSEE is 9 characters,
+/// padded with spaces.
 pub fn parse_message(data: &[u8]) -> Result<Payload, Error> {
-    // Need at minimum ":ADDRESSEE:" = at least a colon, some chars, and another colon
-    // Addressee field is 9 characters, space-padded, followed by ':'
+    // The addressee field is 9 characters, space-padded, followed by ':'
     if data.len() < 11 {
         return Err(Error::TooShort("message"));
     }
 
-    // Find the second colon (addressee terminator)
+    // Find the colon that ends the addressee
     let colon_pos = data.iter().position(|&b| b == b':');
     let colon_pos = match colon_pos {
         Some(p) if p >= 1 => p,
@@ -47,9 +47,9 @@ pub fn parse_message(data: &[u8]) -> Result<Payload, Error> {
     let (msg_text, msg_no, reply_ack) = if let Some(brace_pos) = text.rfind('{') {
         let t = &text[..brace_pos];
         let raw_seq = &text[brace_pos + 1..];
-        // A6: Reply-ack extension — `{XX}YY` format.
-        // The part before `}` is the message number, the part after is a
-        // piggybacked ack for a previously received message.
+        // Reply-ack extension, in `{XX}YY` format: the part before `}` is
+        // the message number, and the part after is a piggybacked ack for a
+        // previously received message.
         if let Some(close_pos) = raw_seq.find('}') {
             let msg_num = &raw_seq[..close_pos];
             let ack_num = &raw_seq[close_pos + 1..];
@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn test_parse_message_reply_ack() {
-        // A6: Reply-ack format: {XX}YY
+        // Reply-ack format: {XX}YY
         let data = b"W1AW     :Hello{123}45";
         let result = parse_message(data).unwrap();
         match result {
