@@ -1235,9 +1235,9 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
     let call = Incoming::Rose {
         port: VHF,
         called: address,
-        ax25: id("KZ2X-7"),
+        ax25: Some(id("KZ2X-7")),
         calling,
-        user: id("VK2DOT"),
+        user: Some(id("VK2DOT")),
         via: vec![id("W7BBB")],
         neighbor: id("W7AAA"),
         held,
@@ -1288,9 +1288,9 @@ async fn a_rose_endpoint_that_names_no_callsign_rings_with_the_callsign_called()
     let call = Incoming::Rose {
         port: VHF,
         called: address,
-        ax25: id("KZ2X-9"),
+        ax25: Some(id("KZ2X-9")),
         calling,
-        user: id("VK2DOT"),
+        user: Some(id("VK2DOT")),
         via: vec![],
         neighbor: id("W7AAA"),
         held,
@@ -1306,6 +1306,35 @@ async fn a_rose_endpoint_that_names_no_callsign_rings_with_the_callsign_called()
         user_data: Default::default(),
     };
     assert_eq!(ring.caller, expected);
+}
+
+#[tokio::test]
+async fn a_rose_call_that_gives_no_callsigns_rings_without_them() {
+    let station = station_with(false, true);
+    let client = station.registered().await;
+    let address = X121::parse_str("2043651001").unwrap();
+    let bound = station.bind(&client, rose_address_alone(address)).await;
+    let Ok(v1::bound::Protocol::Rose(bound)) = bound else { panic!("bound {bound:?}") };
+    let request = from(&client, v1::rose::ListenRequest { endpoint: bound.endpoint });
+    let listening = rose_server::Rose::listen(&station.service, request);
+    let mut events = listening.await.unwrap().into_inner();
+    let calling = X121::parse_str("3100201002").unwrap();
+    let (held, _abandoning) = held();
+    let call = Incoming::Rose {
+        port: VHF,
+        called: address,
+        ax25: None,
+        calling,
+        user: None,
+        via: vec![],
+        neighbor: id("W7AAA"),
+        held,
+        user_data: Default::default(),
+    };
+    assert!(station.switch.listeners().offer(call).is_ok());
+    let ring: Ring<Rose> = rung(&mut events).await;
+    assert_eq!(ring.caller.remote, rose::Party { address: calling, ax25: None });
+    assert_eq!(ring.caller.local, rose::Party { address, ax25: None });
 }
 
 #[tokio::test]
@@ -1463,9 +1492,9 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
         let call = Incoming::Rose {
             port: VHF,
             called: address,
-            ax25: id("KZ2X-7"),
+            ax25: Some(id("KZ2X-7")),
             calling,
-            user: id("VK2DOT"),
+            user: Some(id("VK2DOT")),
             via: vec![],
             neighbor: id("W7AAA"),
             held,

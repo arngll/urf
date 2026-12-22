@@ -285,12 +285,16 @@ fn rose_call(called: &str, callsign: &str) -> Incoming {
 }
 
 fn rose_call_with(called: &str, callsign: &str, user_data: &[u8]) -> Incoming {
+    rose_call_to(called, Some(id(callsign)), user_data)
+}
+
+fn rose_call_to(called: &str, ax25: Option<station::Id>, user_data: &[u8]) -> Incoming {
     Incoming::Rose {
         port: port::num(1),
         called: x121(called),
-        ax25: id(callsign),
+        ax25,
         calling: x121("5050-294455"),
-        user: id("VK2DOT"),
+        user: Some(id("VK2DOT")),
         via: vec![],
         neighbor: id("VK2DOT"),
         held: crate::served::Held::new(drop).0,
@@ -304,7 +308,7 @@ fn rose_at(address: &str, callsign: Option<&str>) -> Address {
 
 fn rung_as(calls: &Arrivals) -> Option<station::Id> {
     match calls.try_take()? {
-        Incoming::Rose { ax25, .. } => Some(ax25),
+        Incoming::Rose { ax25, .. } => ax25,
         _ => panic!("a ROSE call"),
     }
 }
@@ -393,15 +397,25 @@ fn a_rose_call_to_any_other_callsign_goes_to_the_endpoint_naming_the_address_alo
     let (_named, named) = listeners.open(Kind::Rose, named, Ports::Every);
     assert_eq!(listeners.offer(rose_call("3100-201555", "W1AW-4")), Ok(()));
     assert_eq!((rung_as(&any), rung_as(&named)), (Some(id("W1AW-4")), None));
-    let elsewhere = Called::Rose { address: x121("3100-201556"), ax25: id("W1AW-4") };
-    assert!(
-        listeners.answers_at(
-            Kind::Rose,
-            Called::Rose { address: x121("3100-201555"), ax25: id("W1AW-4") }
-        )
-    );
+    let elsewhere = Called::Rose { address: x121("3100-201556"), ax25: Some(id("W1AW-4")) };
+    assert!(listeners.answers_at(
+        Kind::Rose,
+        Called::Rose { address: x121("3100-201555"), ax25: Some(id("W1AW-4")) }
+    ));
     assert!(!listeners.answers_at(Kind::Rose, elsewhere));
     assert_eq!(listeners.offer(rose_call("3100-201556", "W1AW-4")), Err(NotTaken::Refused));
+}
+
+#[test]
+fn a_rose_call_to_no_callsign_goes_to_the_endpoint_naming_the_address_alone_and_no_other() {
+    let listeners = Listeners::new();
+    let named = rose_at("3100-201555", Some("NJ7P-3"));
+    let (_named, named) = listeners.open(Kind::Rose, named, Ports::Every);
+    let unnamed = || rose_call_to("3100-201555", None, &[]);
+    assert_eq!(listeners.offer(unnamed()), Err(NotTaken::Refused));
+    let (_any, any) = listeners.open(Kind::Rose, rose_at("3100-201555", None), Ports::Every);
+    assert_eq!(listeners.offer(unnamed()), Ok(()));
+    assert_eq!(rung(&[("any", &any), ("named", &named)]), ["any"]);
 }
 
 #[test]

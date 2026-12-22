@@ -3,6 +3,7 @@
 use urf::codec::rose::facility::Facilities;
 use urf::codec::rose::packet::{Packet, PacketBody};
 use urf::types::ax25::Frame;
+use urf::types::station::Id;
 use urf_protocol::ax25::{ControlField, Pid};
 
 use crate::support::station;
@@ -82,6 +83,10 @@ pub fn rose(frames: &[Frame], a: &str, b: &str) -> Vec<String> {
         .collect()
 }
 
+fn named(call: Option<Id>) -> String {
+    call.map_or_else(|| "no callsign".to_owned(), |call| call.to_string())
+}
+
 pub fn rose_packet(bytes: &[u8]) -> String {
     let Ok(Packet { lci, body }) = Packet::parse(bytes) else {
         return format!("unparsed {bytes:02x?}");
@@ -90,9 +95,9 @@ pub fn rose_packet(bytes: &[u8]) -> String {
         PacketBody::CallRequest { dest, src, facilities } => match Facilities::parse(&facilities) {
             Ok((facilities, _)) => format!(
                 "call request {lci}: {} at {} to {} at {}",
-                facilities.calling.call,
+                named(facilities.calling.call),
                 src.digits(),
-                facilities.called.call,
+                named(facilities.called.call),
                 dest.digits()
             ),
             Err(_) => format!("call request {lci}: {} to {}", src.digits(), dest.digits()),

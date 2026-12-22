@@ -583,7 +583,7 @@ fn packet(lci: u16, body: PacketBody) -> Vec<u8> {
 }
 
 fn party(call: &str, address: &str) -> Party {
-    Party { address: x121(address), call: station(call), digis: vec![] }
+    Party { address: x121(address), call: Some(station(call)), digis: vec![] }
 }
 
 fn call_request(lci: u16, calling: (&str, &str), called: (&str, &str)) -> Vec<u8> {

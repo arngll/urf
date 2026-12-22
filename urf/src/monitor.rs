@@ -570,14 +570,19 @@ mod tests {
     fn a_rose_packet_says_its_channel_its_kind_and_its_parties() {
         let party = |address, call| Party {
             address: rose::Address::parse(address).unwrap(),
-            call: id(call),
+            call,
             digis: Vec::new(),
         };
-        let (calling, called) = (party("3100123456", "W1AW"), party("3100654321", "N7LEM"));
+        let (calling, called) =
+            (party("3100123456", Some(id("W1AW"))), party("3100654321", Some(id("N7LEM"))));
         let (src, dest) = (calling.address, called.address);
         let facilities = Facilities { called, calling, rand: None, failed: None };
         let call = PacketBody::CallRequest { dest, src, facilities: facilities.encode().into() };
         assert_eq!(rose(call), "ROSE lci 5 call request from 3100123456 W1AW to 3100654321 N7LEM");
+        let (called, calling) = (party("3100654321", None), party("3100123456", None));
+        let facilities = Facilities { called, calling, rand: None, failed: None };
+        let call = PacketBody::CallRequest { dest, src, facilities: facilities.encode().into() };
+        assert_eq!(rose(call), "ROSE lci 5 call request from 3100123456 to 3100654321");
         let bare = PacketBody::CallRequest { dest, src, facilities: Bytes::new() };
         assert_eq!(rose(bare), "ROSE lci 5 call request from 3100123456 to 3100654321");
     }

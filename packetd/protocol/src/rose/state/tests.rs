@@ -14,12 +14,12 @@ fn facilities() -> Facilities {
     Facilities {
         called: Party {
             address: Address::parse_str("2080931214").unwrap(),
-            call: id("VK2DOT"),
+            call: Some(id("VK2DOT")),
             digis: vec![],
         },
         calling: Party {
             address: Address::parse_str("2080123456").unwrap(),
-            call: id("N7LEM"),
+            call: Some(id("N7LEM")),
             digis: vec![],
         },
         rand: None,

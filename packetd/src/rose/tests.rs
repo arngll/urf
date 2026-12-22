@@ -364,7 +364,7 @@ impl Neighbored {
         assert_eq!(neighbored.vk2dot.next_heard(), restart_confirmation());
         let party = |at: &str, call: &str| Party {
             address: address(at),
-            call: station::Id::try_from(call).expect("a station"),
+            call: Some(station::Id::try_from(call).expect("a station")),
             digis: vec![],
         };
         let facilities = Facilities {
@@ -527,10 +527,10 @@ fn switching() -> (super::Rose, Neighbor, Neighbor) {
 /// A CALL REQUEST on `on` from `user` at `from` to VK2DOT at `THERE`.
 fn call_request(on: Lci, from: &str, user: &str) -> Packet {
     let facilities = Facilities {
-        called: Party { address: address(THERE), call: id("VK2DOT"), digis: vec![] },
+        called: Party { address: address(THERE), call: Some(id("VK2DOT")), digis: vec![] },
         calling: Party {
             address: address(from),
-            call: station::Id::try_from(user).expect("a station"),
+            call: Some(station::Id::try_from(user).expect("a station")),
             digis: vec![],
         },
         rand: None,
@@ -1456,8 +1456,8 @@ fn a_users_link_is_spliced_to_the_call_it_asks_for() {
     let (mut rose, _l, r) = switching();
     let link = user_calls(&mut rose, &["651002"]);
     let facilities = Facilities {
-        called: Party { address: address(THERE), call: id("VE7APU"), digis: vec![] },
-        calling: Party { address: address(HERE), call: id("W1AW"), digis: vec![id("W1XX")] },
+        called: Party { address: address(THERE), call: Some(id("VE7APU")), digis: vec![] },
+        calling: Party { address: address(HERE), call: Some(id("W1AW")), digis: vec![id("W1XX")] },
         rand: Some(0x00A5),
         failed: None,
     };
@@ -1646,8 +1646,8 @@ fn call_for(from: &str, to: &str, user: &str) -> Packet {
 
 fn call_through(from: &str, to: &str, user: &str, digis: &[&str]) -> Packet {
     let facilities = Facilities {
-        called: Party { address: address(to), call: id(user), digis: vec![] },
-        calling: Party { address: address(from), call: id("VK2DOT"), digis: ids(digis) },
+        called: Party { address: address(to), call: Some(id(user)), digis: vec![] },
+        calling: Party { address: address(from), call: Some(id("VK2DOT")), digis: ids(digis) },
         rand: None,
         failed: None,
     };
@@ -2007,7 +2007,7 @@ fn a_name_bound_at_another_address_is_called_there() {
     else {
         panic!("the call is offered");
     };
-    assert_eq!((called, ax25), (address(ELSEWHERE), id("NJ7P-5")));
+    assert_eq!((called, ax25), (address(ELSEWHERE), Some(id("NJ7P-5"))));
     assert_eq!((via, neighbor), (ids(&["W7BBB", "W7AAA"]), r.via.id));
 }
 
@@ -2025,8 +2025,80 @@ fn an_endpoint_naming_an_address_alone_is_offered_a_call_to_any_callsign_there()
     let Some(crate::listener::Incoming::Rose { called, ax25, .. }) = here.try_take() else {
         panic!("the call is offered");
     };
-    assert_eq!((called, ax25), (address(HERE), id("N0CALL-7")));
+    assert_eq!((called, ax25), (address(HERE), Some(id("N0CALL-7"))));
     assert!(mgmt_rx.try_recv().is_err(), "the user is not called");
+}
+
+fn call_without(called: Option<&str>, calling: Option<&str>) -> Packet {
+    let party =
+        |at, call: Option<&str>| Party { address: address(at), call: call.map(id), digis: vec![] };
+    let facilities = Facilities {
+        called: party(HERE, called),
+        calling: party(THERE, calling),
+        rand: None,
+        failed: None,
+    };
+    let facilities = facilities.encode().into();
+    on(lci(1), PacketBody::CallRequest { dest: address(HERE), src: address(THERE), facilities })
+}
+
+fn answering(rose: &super::Rose, at: crate::listener::Address) -> crate::listener::Arrivals {
+    let every = crate::listener::Ports::Every;
+    rose.switch.listeners().open(crate::listener::Kind::Rose, at, every).1
+}
+
+#[test]
+fn a_call_that_gives_no_called_callsign_rings_the_endpoint_naming_the_address_alone() {
+    let (mut rose, r, mgmt_rx) = user_port_switch();
+    let named = crate::listener::Address::Rose { address: address(HERE), ax25: Some(id("KZ2X-7")) };
+    let named = answering(&rose, named);
+    let every = answering(&rose, address_alone(HERE));
+    r.sends(&mut rose, &call_without(None, Some("VK2DOT")));
+    let Some(crate::listener::Incoming::Rose { called, ax25, user, held: _ringing, .. }) =
+        every.try_take()
+    else {
+        panic!("the call is offered");
+    };
+    assert_eq!((called, ax25, user), (address(HERE), None, Some(id("VK2DOT"))));
+    assert!(named.try_take().is_none());
+    assert_eq!(r.heard(), vec![]);
+    assert!(mgmt_rx.try_recv().is_err(), "the user is not called");
+}
+
+#[test]
+fn a_call_that_gives_no_calling_callsign_rings_and_says_so() {
+    let (mut rose, r, _mgmt_rx) = user_port_switch();
+    let named = crate::listener::Address::Rose { address: address(HERE), ax25: Some(id("KZ2X-7")) };
+    let named = answering(&rose, named);
+    r.sends(&mut rose, &call_without(Some("KZ2X-7"), None));
+    let Some(crate::listener::Incoming::Rose { ax25, calling, user, held: _ringing, .. }) =
+        named.try_take()
+    else {
+        panic!("the call is offered");
+    };
+    assert_eq!((ax25, calling, user), (Some(id("KZ2X-7")), address(THERE), None));
+}
+
+#[test]
+fn a_call_that_gives_no_called_callsign_is_refused_where_every_endpoint_names_one() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let r = Neighbor::linked(&mut rose, "N0R");
+    let named = crate::listener::Address::Rose { address: address(HERE), ax25: Some(id("KZ2X-7")) };
+    let named = answering(&rose, named);
+    r.sends(&mut rose, &call_without(None, Some("VK2DOT")));
+    assert_eq!(r.heard_octets(), vec![refused_at_this_node(1, 0x05, 120)]);
+    assert!(named.try_take().is_none());
+}
+
+#[test]
+fn a_call_that_gives_only_one_callsign_is_not_put_through_to_a_user() {
+    for (called, calling) in [(None, Some("VK2DOT")), (Some("W1AW"), None)] {
+        let (mut rose, r, mgmt_rx) = user_port_switch();
+        r.sends(&mut rose, &call_without(called, calling));
+        settle(&mut rose);
+        assert_eq!(r.heard_octets(), vec![refused_at_this_node(1, 0x05, 120)]);
+        assert!(mgmt_rx.try_recv().is_err(), "no link placed");
+    }
 }
 
 #[test]
@@ -2042,7 +2114,7 @@ fn an_endpoint_naming_another_address_alone_takes_its_calls_and_leaves_this_node
     else {
         panic!("the call is offered");
     };
-    assert_eq!((called, ax25), (address(ELSEWHERE), id("N0CALL-7")));
+    assert_eq!((called, ax25), (address(ELSEWHERE), Some(id("N0CALL-7"))));
 
     r.sends(&mut rose, &Packet { lci: lci(2), ..call_for_a_user(THERE, HERE) });
     settle(&mut rose);
@@ -2146,9 +2218,9 @@ fn a_call_names_its_digipeaters_and_calls_its_own_user_when_it_names_nobody() {
     };
     assert_eq!((*dest, *src), (address(THERE), address(HERE)));
     let (facilities, _) = Facilities::parse(facilities).expect("our own facilities");
-    let called = Party { address: address(THERE), call: id("N7LEM"), digis };
+    let called = Party { address: address(THERE), call: Some(id("N7LEM")), digis };
     assert_eq!(facilities.called, called);
-    let calling = Party { address: address(HERE), call: id("N7LEM"), digis: vec![] };
+    let calling = Party { address: address(HERE), call: Some(id("N7LEM")), digis: vec![] };
     assert_eq!(facilities.calling, calling);
 }
 
@@ -2164,7 +2236,7 @@ fn a_call_says_the_address_it_is_placed_from() {
     };
     assert_eq!(*src, address(ELSEWHERE));
     let (facilities, _) = Facilities::parse(facilities).expect("our own facilities");
-    let calling = Party { address: address(ELSEWHERE), call: id("N7LEM"), digis: vec![] };
+    let calling = Party { address: address(ELSEWHERE), call: Some(id("N7LEM")), digis: vec![] };
     assert_eq!(facilities.calling, calling);
 }
 

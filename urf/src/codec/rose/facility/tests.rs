@@ -9,8 +9,8 @@ fn x121(s: &str) -> Address {
 
 fn plain() -> Facilities {
     Facilities {
-        called: Party { address: x121("2080931214"), call: id("VK2DOT"), digis: vec![] },
-        calling: Party { address: x121("2080123456"), call: id("N7LEM-5"), digis: vec![] },
+        called: Party { address: x121("2080931214"), call: Some(id("VK2DOT")), digis: vec![] },
+        calling: Party { address: x121("2080123456"), call: Some(id("N7LEM-5")), digis: vec![] },
         rand: None,
         failed: None,
     }
@@ -20,10 +20,10 @@ fn plain() -> Facilities {
 /// 2080123456 to VK2DOT at 2080931214, with no digipeaters.
 fn linux_plain() -> Vec<u8> {
     [
-        &[0x27][..],
+        &[0x29][..],
         &[0x00, 0x0F],
-        &[0xC9, 0x10, 0x1E, 0x47, 0x00, 0x11, 0x0A, 0x20, 0x80, 0x93, 0x12, 0x14],
-        b"VK2DOT",
+        &[0xC9, 0x12, 0x22, 0x47, 0x00, 0x11, 0x0A, 0x20, 0x80, 0x93, 0x12, 0x14],
+        b"VK2DOT-0",
         &[0xCB, 0x11, 0x20, 0x47, 0x00, 0x11, 0x0A, 0x20, 0x80, 0x12, 0x34, 0x56],
         b"N7LEM-5",
     ]
@@ -36,6 +36,106 @@ fn a_call_request_s_facilities_are_linux_s_byte_for_byte_and_parse_back() {
     let mut bytes = linux_plain();
     bytes.extend(b"user data");
     assert_eq!(Facilities::parse(&bytes), Ok((plain(), &b"user data"[..])));
+}
+
+fn to(call: Option<&str>) -> Facilities {
+    Facilities {
+        called: Party { address: x121("2080931214"), call: call.map(id), digis: vec![] },
+        ..plain()
+    }
+}
+
+fn called_facility(l: u8, semi_octets: u8, text: &[u8]) -> Vec<u8> {
+    let nsap = [0x47, 0x00, 0x11, 0x0A, 0x20, 0x80, 0x93, 0x12, 0x14];
+    [&[0xC9, l, semi_octets][..], &nsap, text].concat()
+}
+
+fn calling_facility(l: u8, semi_octets: u8, text: &[u8]) -> Vec<u8> {
+    let nsap = [0x47, 0x00, 0x11, 0x0A, 0x20, 0x80, 0x12, 0x34, 0x56];
+    [&[0xCB, l, semi_octets][..], &nsap, text].concat()
+}
+
+fn block_of(facilities: &[Vec<u8>]) -> Vec<u8> {
+    let items = facilities.concat();
+    [vec![items.len() as u8 + 2, 0x00, 0x0F], items].concat()
+}
+
+#[test]
+fn the_specifications_example_is_written_as_it_was_sent_and_parses_back() {
+    let party = |digits, call| Party { address: x121(digits), call: Some(id(call)), digis: vec![] };
+    let facilities = Facilities {
+        called: party("2080178520", "F6KKR-8"),
+        calling: party("2080175520", "F6BVP-3"),
+        rand: Some(0xC002),
+        failed: None,
+    };
+    let sent = [
+        &[0x2D, 0x00, 0x00, 0x7F, 0xC0, 0x02, 0x00, 0x0F][..],
+        &[0xC9, 0x11, 0x20, 0x47, 0x00, 0x11, 0x0A, 0x20, 0x80, 0x17, 0x85, 0x20],
+        b"F6KKR-8",
+        &[0xCB, 0x11, 0x20, 0x47, 0x00, 0x11, 0x0A, 0x20, 0x80, 0x17, 0x55, 0x20],
+        b"F6BVP-3",
+    ]
+    .concat();
+    assert_eq!(facilities.encode(), sent);
+    assert_eq!(Facilities::parse(&sent), Ok((facilities, &[][..])));
+}
+
+#[test]
+fn a_callsign_is_written_with_its_ssid_whatever_it_is() {
+    let from = calling_facility(0x11, 0x20, b"N7LEM-5");
+    let cases = [
+        ("KZ2X", called_facility(0x10, 0x1E, b"KZ2X-0")),
+        ("KZ2X-7", called_facility(0x10, 0x1E, b"KZ2X-7")),
+        ("KZ2X-12", called_facility(0x11, 0x20, b"KZ2X-12")),
+        ("VK2DOT-15", called_facility(0x13, 0x24, b"VK2DOT-15")),
+    ];
+    for (call, called) in cases {
+        let block = block_of(&[called, from.clone()]);
+        assert_eq!(to(Some(call)).encode(), block, "{call}");
+        assert_eq!(Facilities::parse(&block), Ok((to(Some(call)), &[][..])), "{call}");
+    }
+}
+
+#[test]
+fn a_callsign_without_its_ssid_is_read_as_ssid_0() {
+    let from = calling_facility(0x11, 0x20, b"N7LEM-5");
+    let block = block_of(&[called_facility(0x10, 0x1E, b"VK2DOT"), from]);
+    assert_eq!(Facilities::parse(&block), Ok((plain(), &[][..])));
+}
+
+#[test]
+fn an_absent_callsign_is_a_star() {
+    let from = calling_facility(0x11, 0x20, b"N7LEM-5");
+    let block = block_of(&[called_facility(0x0B, 0x14, b"*"), from]);
+    assert_eq!(to(None).encode(), block);
+    assert_eq!(Facilities::parse(&block), Ok((to(None), &[][..])));
+
+    let mut unnamed = plain();
+    unnamed.calling.call = None;
+    let called = called_facility(0x12, 0x22, b"VK2DOT-0");
+    let block = block_of(&[called, calling_facility(0x0B, 0x14, b"*")]);
+    assert_eq!(unnamed.encode(), block);
+    assert_eq!(Facilities::parse(&block), Ok((unnamed, &[][..])));
+}
+
+#[test]
+fn a_block_that_counts_six_digipeaters_and_holds_five_is_refused() {
+    let digis: Vec<u8> = ["W1AA", "W1AB", "W1AC", "W1AD", "W1AE"]
+        .iter()
+        .flat_map(|digi| WireId::new(id(digi), true).encode(false))
+        .collect();
+    let first = WireId::new(id("W1AA"), false).encode(false);
+    let mut block = [
+        &[0x00, 0x00, 0x00, 0x7F, 0xC0, 0x02, 0xEF, 6 * 7][..],
+        &digis,
+        &[0xEB, 0x07],
+        &first,
+        &linux_plain()[1..],
+    ]
+    .concat();
+    block[0] = (block.len() - 1) as u8;
+    assert_eq!(Facilities::parse(&block), Err(Error::BadDigis));
 }
 
 #[test]
