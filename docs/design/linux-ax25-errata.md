@@ -924,14 +924,16 @@ switches, the packet is forwarded to the next node whatever its type.
 **packetd.**  packetd answers as the tables say.  A packet of a type it
 does not know resets one of packetd's own calls that is in data
 transfer, with local procedure error and diagnostic 33.  In the other
-call states, on a switched call not yet accepted, and on a channel with
-no call, packetd sends a clear with the same diagnostic.  A packet that
-names a channel and has no type is handled in the same way, with
-diagnostic 38.  A DATA packet with the D bit set resets a call in data
-transfer with the cause incompatible destination and diagnostic 40
-(table C.4, item g).  On a switched call that has been accepted, a
-packet of an unknown type, one without a type and a DATA packet with the
-D bit each reset both halves of the call with the same diagnostics.
+states of such a call, and on a channel with no call, packetd sends a
+clear with the same diagnostic.  A packet that names a channel and has
+no type is handled in the same way, with diagnostic 38.  A DATA packet
+with the D bit set resets a call in data transfer with the cause
+incompatible destination and diagnostic 40 (table C.4, item g).
+
+On a call that packetd switches, it does as Linux does.  A packet of an
+unknown type, or a DATA packet with the D bit set, is forwarded to the
+next node as it arrived, because the two ends of the call may understand
+it even though packetd does not.  A packet without a type is dropped.
 
 packetd sends a DIAGNOSTIC packet, with diagnostic 38, 40 or 33, in
 answer to a packet too short to name a channel, one with an invalid

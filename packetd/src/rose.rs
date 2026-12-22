@@ -47,7 +47,7 @@ use protocol::rose::state::{self, Call, Closed, Indication, Unreadable};
 use tracing::{debug, info, warn};
 use urf::codec::rose::facility::{Facilities, Failed, Party};
 use urf::codec::rose::packet::{
-    Cause, DATA_HEADER, Error, Lci, Packet, PacketBody, Refused, ResetCause,
+    Cause, DATA_HEADER, Error, Kind, Lci, Packet, PacketBody, Refused, ResetCause, Unread,
 };
 use urf::types::rose::Address;
 use urf::types::station;
@@ -254,32 +254,6 @@ struct Transit {
 impl Transit {
     fn passes_data(&self) -> bool {
         self.attempt.is_none() && !self.clearing.out() && !self.resetting
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct SwitchedReset {
-    here: ResetCause,
-    there: ResetCause,
-    diagnostic: u8,
-}
-
-impl SwitchedReset {
-    fn for_error(diagnostic: u8) -> Self {
-        Self { here: ResetCause::LocalProcedure, there: ResetCause::RemoteProcedure, diagnostic }
-    }
-
-    fn for_unreadable(unreadable: Unreadable) -> Self {
-        match unreadable {
-            Unreadable::DeliveryConfirmation => Self {
-                here: ResetCause::IncompatibleDestination,
-                there: ResetCause::IncompatibleDestination,
-                diagnostic: unreadable.diagnostic(),
-            },
-            Unreadable::Unidentifiable | Unreadable::NoType => {
-                Self::for_error(unreadable.diagnostic())
-            }
-        }
     }
 }
 
@@ -620,6 +594,9 @@ impl Rose {
     /// through, for a call of ours, or for none.
     fn on_tapped(&mut self, mut tapped: Tapped) {
         let via = self.neighbor_of(&mut tapped);
+        if self.switched_through(via, &tapped.data) {
+            return;
+        }
         let packet = match Packet::parse(&tapped.data) {
             Ok(packet) => packet,
             Err(refused) => {
@@ -634,9 +611,7 @@ impl Rose {
             return;
         }
         let key = (via, packet.lci);
-        if let PacketBody::ClearRequest { facilities, .. } = &packet.body {
-            log_where_it_failed(key, facilities);
-        }
+        log_where_it_failed(key, &packet.body);
         let Some(packet) = self.through_transit(key, packet) else {
             return;
         };
@@ -646,12 +621,33 @@ impl Rose {
         self.for_no_call(key, packet);
     }
 
+    fn switched_through(&mut self, via: Via<port::Num>, octets: &Bytes) -> bool {
+        let Some(packet) = Unread::parse(octets.clone()) else {
+            return false;
+        };
+        let key = (via, packet.lci);
+        let Some(other) = self.transits.get(&key).map(|transit| transit.other) else {
+            return false;
+        };
+        if packet.kind == Kind::CallRequest {
+            return false;
+        }
+        debug!(from = %via.id, lci = %key.1, kind = ?packet.kind, "ROSE packet on a switched channel");
+        if matches!(packet.kind, Kind::ClearRequest { .. })
+            && let Ok(clear) = Packet::parse(octets)
+        {
+            log_where_it_failed(key, &clear.body);
+        }
+        self.onward(key, other, packet);
+        true
+    }
+
     fn on_refused(&mut self, via: Via<port::Num>, refused: &Refused) {
         match refusal(refused) {
             Refusal::Diagnostic(code) => {
                 let explanation = refused.header.clone();
                 let diagnostic = PacketBody::Diagnostic { code, explanation };
-                self.send_on(via, Packet { lci: Lci::ZERO, body: diagnostic });
+                self.send_on(via, &Packet { lci: Lci::ZERO, body: diagnostic });
             }
             Refusal::OnChannel(lci, unreadable) => self.unreadable_on((via, lci), unreadable),
             Refusal::Unanswered => {}
@@ -660,7 +656,8 @@ impl Rose {
 
     fn unreadable_on(&mut self, key: CallKey, unreadable: Unreadable) {
         if self.transits.contains_key(&key) {
-            self.unreadable_on_switched(key, unreadable);
+            debug!(neighbor = %key.0.id, lci = %key.1, ?unreadable,
+                "ROSE: a packet on a switched channel with no type; dropped");
         } else if self.calls.contains_key(&key) {
             self.unreadable_on_call(key, unreadable);
         } else if !self.held.contains_key(&key) {
@@ -682,25 +679,6 @@ impl Rose {
             self.clear_call_for(key, unreadable.diagnostic());
         } else {
             self.drive(key, |c| c.on_unreadable(unreadable));
-        }
-    }
-
-    fn unreadable_on_switched(&mut self, key: CallKey, unreadable: Unreadable) {
-        let Some(transit) = self.transits.get(&key) else {
-            return;
-        };
-        let accepted = transit.attempt.is_none()
-            && self.transits.get(&transit.other).is_some_and(|other| other.attempt.is_none());
-        if self.switches_data(key) {
-            self.reset_switched(key, SwitchedReset::for_unreadable(unreadable));
-        } else if transit.clearing.out()
-            || accepted
-            || unreadable == Unreadable::DeliveryConfirmation
-        {
-            debug!(neighbor = %key.0.id, lci = %key.1, ?unreadable,
-                "ROSE: a packet on a switched channel that cannot be read; dropped");
-        } else {
-            self.clear_switched_for(key, unreadable.diagnostic());
         }
     }
 
@@ -753,20 +731,15 @@ impl Rose {
         }
     }
 
-    /// A packet on a channel switched through to another neighbor
-    /// goes on, and the switching ends with the clear.  A new call on
-    /// the channel ends the old pairing, as Linux takes it, and is
-    /// given back to be placed.
+    /// A new call on a channel switched through to another neighbor
+    /// ends the old pairing, as Linux takes it, and is given back to be
+    /// placed.
     fn through_transit(&mut self, key: CallKey, packet: Packet) -> Option<Packet> {
         let Some(transit) = self.transits.get(&key) else {
             return Some(packet);
         };
-        let (other, clearing) = (transit.other, transit.clearing.out());
-        if let PacketBody::CallRequest { .. } = packet.body {
-            return self.call_on_switched(key, clearing, packet);
-        }
-        self.onward(key, other, packet.body);
-        None
+        let clearing = transit.clearing.out();
+        self.call_on_switched(key, clearing, packet)
     }
 
     /// A packet on a switched channel that is not a new call: a
@@ -774,64 +747,60 @@ impl Rose {
     /// next alternative that can take it, CALL ACCEPTED or any other
     /// clear ends the trying of alternatives, and all but a refusal
     /// taken here crosses the pairing.
-    fn onward(&mut self, key: CallKey, other: CallKey, body: PacketBody) {
-        if self.taken_here(key, &body) {
+    fn onward(&mut self, key: CallKey, other: CallKey, packet: Unread) {
+        if self.taken_here(key, packet.kind) {
             return;
         }
-        let body = self.exhausted(key, body);
-        if matches!(body, PacketBody::CallAccepted | PacketBody::ClearRequest { .. }) {
+        let packet = self.exhausted(key, packet);
+        if matches!(packet.kind, Kind::CallAccepted | Kind::ClearRequest { .. }) {
             self.transits.entry(key).and_modify(|transit| transit.attempt = None);
         }
-        self.forward(key, other, body);
+        self.forward(key, other, packet);
     }
 
-    fn taken_here(&mut self, key: CallKey, body: &PacketBody) -> bool {
-        match body {
-            PacketBody::ClearRequest { cause, .. } if tries_next(*cause) => {
-                self.switch_to_next(key)
-            }
-            PacketBody::ClearConfirmation if self.refused_here(key) => {
+    fn taken_here(&mut self, key: CallKey, kind: Kind) -> bool {
+        match kind {
+            Kind::ClearRequest { cause } if tries_next(cause) => self.switch_to_next(key),
+            Kind::ClearConfirmation if self.refused_here(key) => {
                 self.refusal_confirmed(key);
                 true
             }
-            _ => self.taken_by_switched_reset(key, body),
+            _ => self.taken_by_switched_reset(key, kind),
         }
     }
 
-    fn taken_by_switched_reset(&mut self, key: CallKey, body: &PacketBody) -> bool {
-        match body {
-            PacketBody::Data { data, .. }
-                if self.switches_data(key) && self.too_long_to_switch(key, data.len()) =>
+    fn taken_by_switched_reset(&mut self, key: CallKey, kind: Kind) -> bool {
+        match kind {
+            Kind::Data { length }
+                if self.switches_data(key) && self.too_long_to_switch(key, length) =>
             {
-                self.reset_switched(key, SwitchedReset::for_error(PACKET_TOO_LONG));
+                self.reset_switched(key, PACKET_TOO_LONG);
                 true
             }
-            _ => self.held_by_switched_reset(key, body),
+            _ => self.held_by_switched_reset(key, kind),
         }
     }
 
-    fn held_by_switched_reset(&mut self, key: CallKey, body: &PacketBody) -> bool {
+    fn held_by_switched_reset(&mut self, key: CallKey, kind: Kind) -> bool {
         let Some(transit) = self.transits.get(&key) else {
             return false;
         };
         let (here, clearing) = (transit.resetting, transit.clearing.out());
         let there = self.transits.get(&transit.other).is_some_and(|other| other.resetting);
-        match body {
-            PacketBody::ResetConfirmation | PacketBody::ResetRequest { .. } if here => {
+        match kind {
+            Kind::ResetConfirmation | Kind::ResetRequest if here => {
                 self.transits.entry(key).and_modify(|transit| transit.resetting = false);
                 true
             }
-            PacketBody::ResetRequest { .. } if there && clearing => true,
-            PacketBody::ResetRequest { .. } if there => {
-                self.send_on(key.0, Packet { lci: key.1, body: PacketBody::ResetConfirmation });
+            Kind::ResetRequest if there && clearing => true,
+            Kind::ResetRequest if there => {
+                self.send_on(key.0, &Packet { lci: key.1, body: PacketBody::ResetConfirmation });
                 true
             }
-            PacketBody::Data { .. }
-            | PacketBody::Rr { .. }
-            | PacketBody::Rnr { .. }
-            | PacketBody::Rej { .. }
-            | PacketBody::Interrupt { .. }
-            | PacketBody::InterruptConfirmation => here || there,
+            Kind::Data { .. }
+            | Kind::FlowControl
+            | Kind::Interrupt
+            | Kind::InterruptConfirmation => here || there,
             _ => false,
         }
     }
@@ -843,16 +812,18 @@ impl Rose {
         length > self.params.paclen.get() && !long_data_packets
     }
 
-    fn reset_switched(&mut self, key: CallKey, reset: SwitchedReset) {
+    fn reset_switched(&mut self, key: CallKey, diagnostic: u8) {
         let Some(other) = self.transits.get(&key).map(|transit| transit.other) else {
             return;
         };
-        info!(neighbor = %key.0.id, lci = %key.1, diagnostic = reset.diagnostic,
+        info!(neighbor = %key.0.id, lci = %key.1, diagnostic,
             "ROSE: a switched call reset both ways");
-        for (side, cause) in [(key, reset.here), (other, reset.there)] {
+        for (side, cause) in
+            [(key, ResetCause::LocalProcedure), (other, ResetCause::RemoteProcedure)]
+        {
             self.transits.entry(side).and_modify(|transit| transit.resetting = true);
-            let body = PacketBody::ResetRequest { cause, diagnostic: reset.diagnostic };
-            self.send_on(side.0, Packet { lci: side.1, body });
+            let body = PacketBody::ResetRequest { cause, diagnostic };
+            self.send_on(side.0, &Packet { lci: side.1, body });
         }
     }
 
@@ -866,7 +837,7 @@ impl Rose {
         };
         info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
             "ROSE: switched call refused; trying the next alternative");
-        self.send_on(key.0, confirmation(key.1));
+        self.send_on(key.0, &confirmation(key.1));
         true
     }
 
@@ -899,7 +870,7 @@ impl Rose {
         if let Some(caller) = self.transits.get_mut(&transit.other) {
             caller.other = next;
         }
-        self.send_on(next.0, Packet { lci: next.1, body: request });
+        self.send_on(next.0, &Packet { lci: next.1, body: request });
         self.transits.insert(next, Transit { workarounds, ..transit });
         Some(next)
     }
@@ -919,7 +890,7 @@ impl Rose {
         if self.comes_back(key, &packet.body) {
             info!(neighbor = %key.0.id, lci = %key.1,
                 "ROSE: a call back on its own switched channel; not obtainable");
-            self.send_on(key.0, self.refusal(key.1, Cause::NotObtainable));
+            self.send_on(key.0, &self.refusal(key.1, Cause::NotObtainable));
             self.transits.entry(key).and_modify(|transit| transit.clearing = Clearing::Refused);
             return None;
         }
@@ -975,9 +946,9 @@ impl Rose {
     /// channel: a CLEAR REQUEST makes that side clearing, and a second
     /// one while it is is dropped; a CLEAR CONFIRMATION ends the
     /// pairing as it goes.
-    fn forward(&mut self, key: CallKey, other: CallKey, body: PacketBody) {
-        let clear = matches!(body, PacketBody::ClearRequest { .. });
-        let over = matches!(body, PacketBody::ClearConfirmation);
+    fn forward(&mut self, key: CallKey, other: CallKey, packet: Unread) {
+        let clear = matches!(packet.kind, Kind::ClearRequest { .. });
+        let over = packet.kind == Kind::ClearConfirmation;
         let Some(there) = self.transits.get_mut(&other) else {
             return;
         };
@@ -987,7 +958,7 @@ impl Rose {
             return;
         }
         there.clearing = there.clearing.forwarded(clear);
-        self.send_on(other.0, Packet { lci: other.1, body });
+        self.send_octets_on(other.0, packet.on(other.1));
         if over {
             info!(neighbor = %key.0.id, lci = %key.1, "ROSE: switched call over");
             self.end_transit(key);
@@ -1066,9 +1037,9 @@ impl Rose {
         self.calls.get(&key).is_some_and(|served| served.call.state() == state)
     }
 
-    fn exhausted(&self, key: CallKey, body: PacketBody) -> PacketBody {
+    fn exhausted(&self, key: CallKey, packet: Unread) -> Unread {
         let asking = self.transits.get(&key).is_some_and(|transit| transit.attempt.is_some());
-        out_of_order_if(asking, body)
+        out_of_order_if_exhausted(asking, packet)
     }
 
     fn call_exhausted(&self, key: CallKey, packet: &Packet) -> Packet {
@@ -1087,7 +1058,7 @@ impl Rose {
         };
         info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
             "ROSE: call refused; trying the next alternative");
-        self.send_on(key.0, confirmation(key.1));
+        self.send_on(key.0, &confirmation(key.1));
         true
     }
 
@@ -1159,7 +1130,7 @@ impl Rose {
             Held::Clearing => self.held.insert(key, Held::Crossed),
             Held::Crossed | Held::Unanswered => self.held.remove(&key),
         };
-        self.send_on(key.0, confirmation(key.1));
+        self.send_on(key.0, &confirmation(key.1));
     }
 
     fn for_free_channel(&mut self, key: CallKey, packet: Packet) {
@@ -1180,7 +1151,7 @@ impl Rose {
 
     fn confirm_on_free_channel(&mut self, key: CallKey) {
         if self.links.own(key.0).is_some_and(Neighbor::is_restarted) {
-            self.send_on(key.0, confirmation(key.1));
+            self.send_on(key.0, &confirmation(key.1));
         } else {
             self.restart(key.0);
         }
@@ -1188,7 +1159,7 @@ impl Rose {
 
     fn clear_free_channel(&mut self, key: CallKey, diagnostic: u8) {
         if self.links.own(key.0).is_some_and(Neighbor::is_restarted) {
-            self.send_on(key.0, clear(key.1, Cause::LocalProcedure, diagnostic));
+            self.send_on(key.0, &clear(key.1, Cause::LocalProcedure, diagnostic));
             self.held.insert(key, Held::Clearing);
         } else {
             self.restart(key.0);
@@ -1210,7 +1181,7 @@ impl Rose {
 
     fn refuse_with(&mut self, key: CallKey, cause: Cause, diagnostic: u8) {
         let at = Failed { call: self.node, address: self.address };
-        self.send_on(key.0, cleared_here(key.1, cause, diagnostic, &at));
+        self.send_on(key.0, &cleared_here(key.1, cause, diagnostic, &at));
         self.held.insert(key, Held::Clearing);
     }
 
@@ -1279,7 +1250,7 @@ impl Rose {
             info!(neighbor = %key.0.id, lci = %key.1, "ROSE: nobody listens; cleared");
             let at = Failed { call: self.node, address: self.address };
             let cleared = cleared_here(key.1, Cause::NetworkCongestion, NOBODY_LISTENS, &at);
-            self.send_on(key.0, cleared);
+            self.send_on(key.0, &cleared);
             self.held.insert(key, Held::Clearing);
         }
     }
@@ -1407,7 +1378,7 @@ impl Rose {
         self.transits.insert(key, transit);
         self.send_on(
             there.0,
-            Packet { lci: there.1, body: PacketBody::CallRequest { dest, src, facilities: raw } },
+            &Packet { lci: there.1, body: PacketBody::CallRequest { dest, src, facilities: raw } },
         );
     }
 
@@ -1732,7 +1703,7 @@ impl Rose {
     fn apply(&mut self, key: CallKey, effects: state::Effects) {
         self.report_figures(key, &effects);
         for packet in effects.transmit {
-            self.send_on(key.0, packet);
+            self.send_on(key.0, &packet);
         }
         self.timers.change(Timer::Call(key), effects.timers.timer, self.now);
         self.timers.change(Timer::Idle(key), effects.timers.idle, self.now);
@@ -1877,7 +1848,11 @@ impl Rose {
 
     /// A packet to a neighbor, through its restart machine: sent when
     /// the link is restarted, else kept until it is.
-    fn send_on(&mut self, via: Via<port::Num>, packet: Packet) {
+    fn send_on(&mut self, via: Via<port::Num>, packet: &Packet) {
+        self.send_octets_on(via, Bytes::from(packet.encode()));
+    }
+
+    fn send_octets_on(&mut self, via: Via<port::Num>, packet: Bytes) {
         if !self.open_link(via) {
             return;
         }
@@ -1934,7 +1909,7 @@ impl Rose {
     fn apply_link(&mut self, via: Via<port::Num>, effects: protocol::rose::neighbor::Effects) {
         self.timers.change(Timer::T0(via), effects.t0, self.now);
         for packet in effects.transmit {
-            self.links.queue(via, Bytes::from(packet.encode()));
+            self.links.queue(via, packet);
         }
         self.flush(via);
     }
@@ -2011,12 +1986,12 @@ impl Rose {
     fn shutdown(&mut self) {
         for (key, mut served) in std::mem::take(&mut self.calls) {
             served.session.finish(session::Closed::DaemonShutdown);
-            self.send_on(key.0, clear(key.1, Cause::DteOriginated, 0));
+            self.send_on(key.0, &clear(key.1, Cause::DteOriginated, 0));
         }
         for (key, transit) in std::mem::take(&mut self.transits) {
             if key < transit.other {
-                self.send_on(key.0, clear(key.1, Cause::DteOriginated, 0));
-                self.send_on(transit.other.0, clear(transit.other.1, Cause::DteOriginated, 0));
+                self.send_on(key.0, &clear(key.1, Cause::DteOriginated, 0));
+                self.send_on(transit.other.0, &clear(transit.other.1, Cause::DteOriginated, 0));
             }
         }
         self.links.clear();
@@ -2026,7 +2001,10 @@ impl Rose {
 /// A CLEAR REQUEST's facilities may say where the call failed and at
 /// what address; that is logged, and a block that does not parse is
 /// noted.
-fn log_where_it_failed(key: CallKey, facilities: &[u8]) {
+fn log_where_it_failed(key: CallKey, body: &PacketBody) {
+    let PacketBody::ClearRequest { facilities, .. } = body else {
+        return;
+    };
     if facilities.is_empty() {
         return;
     }
@@ -2125,6 +2103,15 @@ fn out_of_order_if(exhausted: bool, body: PacketBody) -> PacketBody {
             PacketBody::ClearRequest { cause: Cause::OutOfOrder, diagnostic, facilities }
         }
         other => other,
+    }
+}
+
+fn out_of_order_if_exhausted(exhausted: bool, packet: Unread) -> Unread {
+    match packet.kind {
+        Kind::ClearRequest { cause } if exhausted && tries_next(cause) => {
+            packet.with_cause(Cause::OutOfOrder)
+        }
+        _ => packet,
     }
 }
 

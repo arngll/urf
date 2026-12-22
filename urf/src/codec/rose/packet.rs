@@ -137,6 +137,10 @@ impl Lci {
     const fn hi_nibble(self) -> u8 {
         (self.0 >> 8) as u8
     }
+
+    const fn lo(self) -> u8 {
+        (self.0 & 0xFF) as u8
+    }
 }
 
 impl fmt::Debug for Lci {
@@ -402,6 +406,86 @@ pub enum PacketBody {
     InterruptConfirmation,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    CallRequest,
+    CallAccepted,
+    ClearRequest { cause: Cause },
+    ClearConfirmation,
+    ResetRequest,
+    ResetConfirmation,
+    Data { length: usize },
+    FlowControl,
+    Interrupt,
+    InterruptConfirmation,
+    Other(u8),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub lci: Lci,
+    pub kind: Kind,
+    octets: Bytes,
+}
+
+impl Unread {
+    pub fn parse(octets: Bytes) -> Option<Self> {
+        let [byte0, lci_lo, type_byte, rest @ ..] = &octets[..] else {
+            return None;
+        };
+        let byte0 = Byte0::from_bits(*byte0);
+        let lci = Lci::from_wire(byte0.lci_hi(), *lci_lo);
+        let kind = kind(byte0, *type_byte, rest);
+        Some(Self { lci, kind, octets })
+    }
+
+    pub fn on(self, lci: Lci) -> Bytes {
+        let mut octets = Vec::from(self.octets);
+        octets[0] = Byte0::from_bits(octets[0]).with_lci_hi(lci.hi_nibble()).into_bits();
+        octets[1] = lci.lo();
+        Bytes::from(octets)
+    }
+
+    #[must_use]
+    pub fn with_cause(self, cause: Cause) -> Self {
+        let Kind::ClearRequest { .. } = self.kind else {
+            return self;
+        };
+        let mut octets = Vec::from(self.octets);
+        if let Some(octet) = octets.get_mut(HEADER) {
+            *octet = cause.to_byte();
+        }
+        Self { kind: Kind::ClearRequest { cause }, octets: Bytes::from(octets), ..self }
+    }
+}
+
+const FIXED_KINDS: [(u8, Kind); 7] = [
+    (CALL_REQUEST, Kind::CallRequest),
+    (CALL_ACCEPTED, Kind::CallAccepted),
+    (CLEAR_CONFIRMATION, Kind::ClearConfirmation),
+    (RESET_REQUEST, Kind::ResetRequest),
+    (RESET_CONFIRMATION, Kind::ResetConfirmation),
+    (INTERRUPT, Kind::Interrupt),
+    (INTERRUPT_CONFIRMATION, Kind::InterruptConfirmation),
+];
+
+fn kind(byte0: Byte0, type_byte: u8, rest: &[u8]) -> Kind {
+    if let Some((_, fixed)) = FIXED_KINDS.iter().find(|(byte, _)| *byte == type_byte) {
+        return *fixed;
+    }
+    if type_byte == CLEAR_REQUEST {
+        return Kind::ClearRequest { cause: Cause::from(rest.first().copied().unwrap_or(0)) };
+    }
+    if DataByte::from_bits(type_byte).data_marker() == 0 {
+        let second_sequence_octet = usize::from(byte0.modulo() == MODULO_128);
+        return Kind::Data { length: rest.len().saturating_sub(second_sequence_octet) };
+    }
+    match SupervisoryByte::from_bits(type_byte).kind() {
+        RR | RNR | REJ => Kind::FlowControl,
+        _ => Kind::Other(type_byte),
+    }
+}
+
 /// ROSE packet parse error.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -616,7 +700,7 @@ impl Packet {
     pub fn encode(&self) -> Vec<u8> {
         let q = matches!(self.body, PacketBody::Data { q: true, .. });
         let byte0 = Byte0::new().with_lci_hi(self.lci.hi_nibble()).with_modulo(MODULO_8).with_q(q);
-        let mut out = vec![byte0.into_bits(), (self.lci.value() & 0xFF) as u8];
+        let mut out = vec![byte0.into_bits(), self.lci.lo()];
 
         match &self.body {
             PacketBody::CallRequest { dest, src, facilities } => {

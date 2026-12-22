@@ -17,6 +17,8 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use bytes::Bytes;
+
 use crate::timers::TimerChange;
 use urf::codec::rose::packet::{Lci, Packet, PacketBody, RestartCause};
 
@@ -66,7 +68,7 @@ impl TryFrom<u16> for MaxCalls {
 #[must_use = "ignoring effects loses packets and timer changes"]
 pub struct Effects {
     /// The packets to send.
-    pub transmit: Vec<Packet>,
+    pub transmit: Vec<Bytes>,
     /// What becomes of T0.
     pub t0: Option<TimerChange>,
     /// The neighbor restarted an interface already restarted: every
@@ -83,7 +85,7 @@ pub struct Neighbor {
     /// channels from the bottom.
     dce: bool,
     t0_running: bool,
-    waiting: VecDeque<Packet>,
+    waiting: VecDeque<Bytes>,
 }
 
 impl Neighbor {
@@ -119,7 +121,7 @@ impl Neighbor {
 
     /// A packet for a call: sent when the link is restarted, else kept
     /// and a restart asked for.
-    pub fn send(&mut self, packet: Packet) -> Effects {
+    pub fn send(&mut self, packet: Bytes) -> Effects {
         let mut out = Effects::default();
         if self.restarted {
             out.transmit.push(packet);
@@ -142,7 +144,7 @@ impl Neighbor {
                 self.restarted = true;
                 self.dce = *cause == RestartCause::DteOriginated;
                 self.stop_t0(&mut out);
-                out.transmit.push(Packet { lci: Lci::ZERO, body: PacketBody::RestartConfirmation });
+                out.transmit.push(on_channel_zero(PacketBody::RestartConfirmation));
             }
             PacketBody::RestartConfirmation => {
                 self.restarted = true;
@@ -185,10 +187,8 @@ impl Neighbor {
     }
 
     fn ask(&mut self, out: &mut Effects) {
-        out.transmit.push(Packet {
-            lci: Lci::ZERO,
-            body: PacketBody::RestartRequest { cause: RestartCause::DteOriginated, diagnostic: 0 },
-        });
+        let cause = RestartCause::DteOriginated;
+        out.transmit.push(on_channel_zero(PacketBody::RestartRequest { cause, diagnostic: 0 }));
         self.t0_running = true;
         out.t0 = Some(TimerChange::Start(T0));
     }
@@ -199,6 +199,10 @@ impl Neighbor {
             out.t0 = Some(TimerChange::Stop);
         }
     }
+}
+
+fn on_channel_zero(body: PacketBody) -> Bytes {
+    Bytes::from(Packet { lci: Lci::ZERO, body }.encode())
 }
 
 #[cfg(test)]

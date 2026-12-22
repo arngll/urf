@@ -277,6 +277,10 @@
     "round_trip": "urf codec::rose::property_tests::a_packet_parses_back",
     "never_panics": "urf codec::rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
   },
+  "urf/src/codec/rose/packet.rs::Unread": {
+    "round_trip": "urf codec::rose::property_tests::an_unread_packet_goes_out_as_it_came_but_for_its_channel",
+    "never_panics": "urf codec::rose::property_tests::any_bytes_are_an_unread_packet_or_are_refused"
+  },
   "packetd/protocol/src/seq.rs::ReceiveWindow<M, T>": {
     "not_a_codec": "read takes a delivered frame out of the window; it decodes no bytes"
   },

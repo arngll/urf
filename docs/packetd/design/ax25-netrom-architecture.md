@@ -2614,6 +2614,14 @@ error, and the first three octets of the packet, or as many as came,
 which name its channel (`Refused::lci`) when there are two and which
 are the explanation of a DIAGNOSTIC packet answering it.
 
+A packet this node only switches is read no further than it has to be.
+`Unread` holds a packet's octets as they arrived, the channel its header
+names, and a `Kind` taken from the type octet with the little the switch
+acts on: the cause of a CLEAR REQUEST and the length of a DATA packet's
+user data.  Any packet long enough to have a type octet is one, whatever
+its format identifier or type.  `Unread::on` gives the same octets with
+another channel in the header.
+
 ##### `rose::facility`
 
 The facilities block of a CALL REQUEST, as Linux writes and reads it
@@ -2929,23 +2937,31 @@ or its link comes up.  A call this node places has a call id, the calls
 placed so far (modulo 256) over a random byte, as W2VY's switch
 numbers them (`docs/specs/rose-cnc1989-w2vy.pdf`), so that two calls
 between the same two stations are not taken for one looping back.
-A packet on a paired key is not a call of ours:
-it is re-encoded with the other side's channel and handed to that
-neighbor's restart machine, so it waits as any packet does until the
-link is restarted.  INTERRUPT and INTERRUPT CONFIRMATION cross so,
-whatever options either neighbor has, and are left to the stations
-at the ends.
+A packet on a paired key is not a call of ours.  The pairing is found
+from the packet's header (`packet::Unread`, above) before the rest is
+parsed, and the packet goes to the other side with every octet it
+arrived with except the channel (`Rose::forward`), as the switches in
+the descriptive specification send it (section 7.4).  It is handed to
+that neighbor's restart machine, which keeps octets and not parsed
+packets, so it waits as any packet does until the link is restarted.
+What this node does not implement therefore reaches the stations at the
+ends, and they deal with it: a packet of an unknown type, one with the D
+bit, one numbered modulo 128, and INTERRUPT and INTERRUPT CONFIRMATION
+whatever options either neighbor has.  X.25 would have the node reset
+the call for the first two (table C.4), but a switch that refuses what
+it does not know stops two stations from using what they both do.  The
+switch acts on a CLEAR REQUEST, a CLEAR CONFIRMATION, a CALL ACCEPTED,
+a CALL REQUEST, a DATA packet that is too long and the packets of its
+own reset, each described here, and drops a packet too short to have a
+type.
 
 A reset that one end asks for crosses the pairing, and so does its
 confirmation.  The switch also resets a call itself, once it has been
-accepted and while no clear is out on either half, when a packet on it
-is one X.25 has a node reset a call for: a DATA packet longer than the
-paclen in force, one with the D bit, or a packet of an unknown type or
-without one (`Rose::reset_switched`).  It sends RESET REQUEST on both
-halves with the same diagnostic.  The cause is local procedure error
-toward the neighbor that sent the packet and remote procedure error
-toward the other, except that the D bit gives incompatible destination
-on both.  Each half is then marked as resetting (`Transit::resetting`)
+accepted and while no clear is out on either half, for a DATA packet
+longer than the paclen in force (`Rose::reset_switched`).  It sends
+RESET REQUEST on both halves with diagnostic 39.  The cause is local
+procedure error toward the neighbor that sent the packet and remote
+procedure error toward the other.  Each half is then marked as resetting (`Transit::resetting`)
 until its neighbor sends RESET CONFIRMATION, or a RESET REQUEST that
 crossed this node's and counts as one, and neither is forwarded.  While
 either half is resetting, DATA, RR, RNR, REJ and the two interrupt
@@ -3018,13 +3034,11 @@ invalid, and one on channel zero of an unknown type or none are
 answered with a DIAGNOSTIC packet on channel zero, diagnostic 38, 40 or
 33, its explanation the first three octets received.  One of an
 unknown type, or with no type, that names a channel is given to the
-call there (`Call::on_unreadable`), clears a call not yet accepted, a
-switched call not yet accepted (both halves, as for a CALL REQUEST on
-it) or a free channel with diagnostic 33 or 38, and is dropped on a
-channel being cleared; on a switched call that has been accepted it
-resets both halves.  A DATA packet with the D bit resets a call in Data
-Transfer (above) and an accepted switched call, and is cleared on a
-free channel as any DATA packet is.  A DIAGNOSTIC packet from a neighbor is logged with
+call there (`Call::on_unreadable`), clears a call not yet accepted or a
+free channel with diagnostic 33 or 38, and is dropped on a channel being
+cleared.  A DATA packet with the D bit resets a call in Data Transfer
+(above) and is cleared on a free channel as any DATA packet is.  None of
+this applies to a switched call, whose packets are forwarded unread.  A DIAGNOSTIC packet from a neighbor is logged with
 its code and explanation, and not answered.
 
 A packet on a channel with no call, pairing or clear means the
