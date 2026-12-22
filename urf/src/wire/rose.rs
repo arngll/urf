@@ -533,6 +533,7 @@ pub struct Caller {
     pub remote: Party,
     pub local: Party,
     pub via: Path,
+    pub called_via: Path,
     pub through: NeighborLinked,
     pub user_data: UserData,
 }
@@ -546,6 +547,7 @@ impl TryFrom<v1::rose::Caller> for Caller {
             remote,
             local,
             via: Path::parse("via", caller.via)?,
+            called_via: Path::parse("called_via", caller.called_via)?,
             through: required(caller.through, "through")?,
             user_data: UserData::parse("user_data", caller.user_data)?,
         })
@@ -560,6 +562,7 @@ impl From<Caller> for v1::rose::Caller {
             via: caller.via.wire(),
             through: Some(caller.through.into()),
             user_data: caller.user_data.into(),
+            called_via: caller.called_via.wire(),
         }
     }
 }

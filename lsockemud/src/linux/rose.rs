@@ -153,12 +153,8 @@ fn slot(call: Option<station::Id>) -> Slot {
 }
 
 impl Sockaddr {
-    pub(crate) fn name(party: Party) -> Self {
-        Self { address: party.address, call: slot(party.ax25), digipeaters: Vec::new() }
-    }
-
-    pub(crate) fn peer(party: Party, via: &Path) -> Self {
-        let digipeaters = via.iter().copied().map(Slot::Address).collect();
+    pub(crate) fn new(party: Party, digipeaters: impl IntoIterator<Item = station::Id>) -> Self {
+        let digipeaters = digipeaters.into_iter().map(Slot::Address).collect();
         Self { address: party.address, call: slot(party.ax25), digipeaters }
     }
 

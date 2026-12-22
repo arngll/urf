@@ -86,6 +86,7 @@ message Caller {
   repeated packet.v1.ax25.Address via = 3;
   packet.v1.ax25.NeighborLinked through = 4;
   bytes user_data = 5;
+  repeated packet.v1.ax25.Address called_via = 6;
 }
 
 message Established {

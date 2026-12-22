@@ -1177,10 +1177,10 @@ the kernel.  A call that cannot be answered when the program asks,
 because the caller or packetd has cleared it meanwhile, finishes the
 socket as a cleared circuit does.
 
-A socket made for a call that arrived has the address and callsign
-that were called for its own name, with no digipeaters, and the
-caller's address and callsign, with the path packetd reports, for its
-peer, as the kernel made it.  It has the listening socket's options,
+A socket made for a call that arrived has the address and callsign that
+were called for its own name, with the digipeaters the call request
+lists on the called side, and the caller's address and callsign, with
+the path packetd reports, for its peer, as the kernel made it.  It has the listening socket's options,
 `ROSE_DEFER` and `ROSE_QBITINCL` among them, as the kernel copied them,
 and a cause of its own.  It holds the listening socket's name, as an
 AX.25 socket does.

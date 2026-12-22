@@ -293,6 +293,7 @@ impl Service {
             remote: rose::Party { address: dial.destination, ax25: Some(ax25) },
             local: local.into(),
             via: dial.via.called().clone(),
+            called_via: dial.via.calling().clone(),
             user_data: dial.user_data.clone(),
             through: through_loopback(node.ax25),
         };

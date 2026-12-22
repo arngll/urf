@@ -183,6 +183,7 @@ pub(crate) enum Incoming {
         /// The operator calling, from the facilities.
         user: Option<station::Id>,
         via: Vec<station::Id>,
+        called_via: Vec<station::Id>,
         neighbor: station::Id,
         /// The session's end of the call.
         held: Held<urf::wire::rose::Setting>,

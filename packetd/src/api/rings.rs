@@ -512,8 +512,18 @@ impl Rings for Rose {
         call: Incoming,
         link: impl Fn(Beneath) -> Link,
     ) -> Option<(rose::Caller, Answer<rose::Setting>)> {
-        let Incoming::Rose { port, called, ax25, calling, user, via, neighbor, held, user_data } =
-            call
+        let Incoming::Rose {
+            port,
+            called,
+            ax25,
+            calling,
+            user,
+            via,
+            called_via,
+            neighbor,
+            held,
+            user_data,
+        } = call
         else {
             return None;
         };
@@ -521,6 +531,7 @@ impl Rings for Rose {
             remote: rose::Party { address: calling, ax25: user },
             local: rose::Party { address: called, ax25 },
             via: path(via),
+            called_via: path(called_via),
             user_data,
             through: ax25::NeighborLinked {
                 neighbor,

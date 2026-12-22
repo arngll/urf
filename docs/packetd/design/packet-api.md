@@ -1393,7 +1393,9 @@ none.  In `Connect`, `via` lists the digipeaters on the side of the
 station called and `calling_via` those on the side of the station
 calling.  The provider writes each list in the CALL REQUEST in the order
 given, and a call that lists more than six on the two sides together is
-malformed.  A clear reports its
+malformed.  In `Ring`, `called_via` lists the digipeaters on the side of
+the station called, which here is the client's own, in the order the
+CALL REQUEST lists them.  A clear reports its
 cause and diagnostic, whether the provider cleared the call itself, and,
 when the clear names them, the AX.25 and X.121 addresses of the node
 where the call failed.  Causes and diagnostics are numbers from ISO 8208,

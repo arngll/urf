@@ -263,14 +263,15 @@ impl socket::Seqpacket for Seqpacket {
         let Some(backlog) = self.bound_backlog() else { return CallDecision::Refuse };
         let Queue::Room = backlog.queue(waiting) else { return CallDecision::Refuse };
         let Ok(settings) = self.options.settings() else { return CallDecision::Refuse };
-        let peer = Sockaddr::peer(caller.remote, &caller.via);
+        let peer = Sockaddr::new(caller.remote, caller.via.iter().copied());
         let written = peer.write();
         let stage = match self.options.defer() {
             Defer::Off => Stage::Plain(State::Connected { peer }),
             Defer::On => Stage::Ringing { peer },
         };
+        let sockaddr = Sockaddr::new(caller.local, caller.called_via.iter().copied());
         let mut socket = Self::new();
-        socket.binding = Binding::Bound(Bound { sockaddr: Sockaddr::name(caller.local), stage });
+        socket.binding = Binding::Bound(Bound { sockaddr, stage });
         socket.options = self.options.clone();
         CallDecision::Answer(Box::new(Answer { settings, socket, caller: written }))
     }
@@ -719,7 +720,7 @@ fn bind_first_interface(
     });
     let address = address.ok_or(Errno::NETUNREACH)?;
     let Association::Address(ax25) = association else { return Err(Errno::INVAL) };
-    Ok(Sockaddr::name(Party { address, ax25: Some(ax25) }))
+    Ok(Sockaddr::new(Party { address, ax25: Some(ax25) }, []))
 }
 
 fn administered(

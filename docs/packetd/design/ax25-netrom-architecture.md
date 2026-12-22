@@ -3719,8 +3719,8 @@ session it serves.  A CALL REQUEST on a free channel for this node's
 X.121 address, or for an address a listener names, with the callsign
 called there or alone, is
 offered to the ROSE listeners as `Incoming::Rose` (the called and
-calling addresses and the calling operator from the facilities) before
-it is accepted: taken, CALL ACCEPTED goes and the session is told
+calling addresses, the calling operator and both sides' digipeaters from
+the facilities) before it is accepted: taken, CALL ACCEPTED goes and the session is told
 `Connected`; not, CLEAR REQUEST goes, with the network congestion cause
 and diagnostic 120 that Linux gives a call nobody listens for.  One for
 any other address is switched (`rose::route`, above).  A
