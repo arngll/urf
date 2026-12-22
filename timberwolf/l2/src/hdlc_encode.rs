@@ -15,12 +15,7 @@ use crate::hdlc::{HdlcError, Stuffer};
 /// Returns [`HdlcError::EncodeBufTooSmall`] if `buf` is too small for the
 /// encoded output.
 pub fn hdlc_encode_bits(frame: &[u8], buf: &mut [u8]) -> Result<usize, HdlcError> {
-    let len = hdlc_encode(frame, buf)?;
-    let last = buf[..len]
-        .iter()
-        .rposition(|&octet| octet != 0)
-        .expect("an HDLC frame ends with a closing flag");
-    Ok(last * 8 + 8 - buf[last].trailing_zeros() as usize + 1)
+    todo!()
 }
 
 /// Encode a raw frame into an HDLC byte sequence.
@@ -33,40 +28,7 @@ pub fn hdlc_encode_bits(frame: &[u8], buf: &mut [u8]) -> Result<usize, HdlcError
 /// Returns [`HdlcError::EncodeBufTooSmall`] if `buf` is too small for the
 /// encoded output.
 pub fn hdlc_encode(frame: &[u8], buf: &mut [u8]) -> Result<usize, HdlcError> {
-    let mut writer = BitWriter::new(buf);
-
-    // The opening flag is not bit-stuffed.
-    writer.write_byte(0x7E)?;
-
-    let fcs = X25.checksum(frame);
-
-    // The FCS is sent low byte first.
-    let fcs_lo = (fcs & 0xFF) as u8;
-    let fcs_hi = (fcs >> 8) as u8;
-
-    // Reverse the bits of each byte, then stuff them MSB first.
-    let mut stuffer = Stuffer::default();
-    for &orig_byte in frame.iter().chain(&[fcs_lo, fcs_hi]) {
-        let reversed = orig_byte.reverse_bits();
-        for bit_idx in (0..8).rev() {
-            let bit = (reversed >> bit_idx) & 1 != 0;
-            writer.write_bit(bit)?;
-            if stuffer.zero_after(bit) {
-                writer.write_bit(false)?;
-            }
-        }
-    }
-
-    // The closing flag is written bit by bit because it usually does not
-    // start on a byte boundary.
-    writer.write_bit(false)?;
-    for _ in 0..6 {
-        writer.write_bit(true)?;
-    }
-    writer.write_bit(false)?;
-
-    // Flush any partial byte (pad with zeros on the right).
-    writer.flush()
+    todo!()
 }
 
 /// MSB-first bit writer into a byte buffer.
