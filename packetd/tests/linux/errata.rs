@@ -5,7 +5,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use tokio::runtime::Runtime;
 use urf::codec::rose::facility::{Facilities, Party};
-use urf::codec::rose::packet::{Cause, Lci, Packet, PacketBody, RestartCause};
+use urf::codec::rose::packet::{Cause, InterruptData, Lci, Packet, PacketBody, RestartCause};
 use urf::packet::Received;
 use urf::types::ax25::Frame;
 use urf::wire::calls::Rose;
@@ -812,6 +812,90 @@ fn r6_linux_does_not_confirm_an_interrupt_and_packetd_confirms_it_and_gives_its_
                 "closed: cleared, cause 0 diagnostic 0",
             ])
         )
+    );
+}
+
+fn interrupts_and_then_writes(linux: &mut Linux) -> (String, String, Vec<String>) {
+    let listener = linux.guest.spawn(
+        "listener",
+        "sock",
+        &["rose", "listen", GUEST_ADDRESS, "VM1LNX-5", "drain"],
+    );
+    listener.wait_for("listening\n");
+    let told = linux.within("packetd's call", async {
+        let call = rose_call(&linux.sessions, "K1URF-5", "VM1LNX-5").await;
+        let data = InterruptData::new(Bytes::from_static(b"U")).unwrap();
+        let told = call.circuit.writer().interrupt(data).await;
+        call.say("after the interrupt").await;
+        call.hang_up().await;
+        format!("{told:?}")
+    });
+    let read = listener.exited(Duration::from_secs(30));
+    let frames = linux.frames();
+    (told, read, rose(&frames, CALL, NEIGHBOR))
+}
+
+fn assert_the_interrupt_is_refused_and_only_the_data_is_sent(mut linux: Linux) {
+    assert_eq!(
+        interrupts_and_then_writes(&mut linux),
+        (
+            "Ok(Err(NoInterrupts))".to_owned(),
+            "listening\naccepted from K1URF-5 at 2080175502\nread 20 \"after the interrupt\\r\"\nread: ENOTCONN\nclosed\n"
+                .to_owned(),
+            owned(&[
+                "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+                "VM1LNX-1>K1URF restart confirmation",
+                "K1URF>VM1LNX-1 call request 50: K1URF-5 at 2080175502 to VM1LNX-5 at 2080175501",
+                "VM1LNX-1>K1URF call accepted 50",
+                "K1URF>VM1LNX-1 data 50 s0 r0 20 octets",
+                "VM1LNX-1>K1URF RR 50 r1",
+                "K1URF>VM1LNX-1 clear request 50: DTE originated, diagnostic 0",
+                "VM1LNX-1>K1URF clear confirmation 50",
+            ])
+        ),
+        "{}",
+        linux.log()
+    );
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r6_with_nointerrupts_on_the_neighbor_packetd_refuses_an_interrupt_and_sends_none() {
+    assert_the_interrupt_is_refused_and_only_the_data_is_sent(routed(&["nointerrupts"]));
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r6_with_nointerrupts_on_a_prefix_alone_packetd_refuses_an_interrupt_and_sends_none() {
+    let prefix = "prefix \"2080\" { options { nointerrupts; }; }";
+    let linux = routed_with(Guest::reset(), &[], &[prefix]);
+    assert_the_interrupt_is_refused_and_only_the_data_is_sent(linux);
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r6_without_nointerrupts_packetd_sends_an_interrupt_that_linux_does_not_confirm() {
+    let mut linux = routed(&without("nointerrupts"));
+    assert_eq!(
+        interrupts_and_then_writes(&mut linux),
+        (
+            "Ok(Ok(()))".to_owned(),
+            "listening\naccepted from K1URF-5 at 2080175502\nread 20 \"after the interrupt\\r\"\nread: ENOTCONN\nclosed\n"
+                .to_owned(),
+            owned(&[
+                "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+                "VM1LNX-1>K1URF restart confirmation",
+                "K1URF>VM1LNX-1 call request 50: K1URF-5 at 2080175502 to VM1LNX-5 at 2080175501",
+                "VM1LNX-1>K1URF call accepted 50",
+                "K1URF>VM1LNX-1 interrupt 50 1 octets",
+                "K1URF>VM1LNX-1 data 50 s0 r0 20 octets",
+                "VM1LNX-1>K1URF RR 50 r1",
+                "K1URF>VM1LNX-1 clear request 50: DTE originated, diagnostic 0",
+                "VM1LNX-1>K1URF clear confirmation 50",
+            ])
+        ),
+        "{}",
+        linux.log()
     );
 }
 

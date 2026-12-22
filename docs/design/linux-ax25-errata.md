@@ -659,6 +659,17 @@ back, and the kernel log gains a line reading "ROSE: unknown FD in state
 saw this.  The next packet back was the RR for a DATA packet sent after
 the INTERRUPT, and the program read only that packet's data.
 
+Three more tests have a client of packetd ask for an interrupt on a call
+to a Linux program and then write a line.  In
+`r6_without_nointerrupts_packetd_sends_an_interrupt_that_linux_does_not_confirm`
+the INTERRUPT went out, and all that came back was the RR for the line.
+With the option set on the Linux neighbor
+(`r6_with_nointerrupts_on_the_neighbor_packetd_refuses_an_interrupt_and_sends_none`),
+or only on a prefix that covers the program's address
+(`r6_with_nointerrupts_on_a_prefix_alone_packetd_refuses_an_interrupt_and_sends_none`),
+packetd told the client that the interrupt was refused because of
+`nointerrupts`.  The link carried the line and no INTERRUPT.
+
 ## R7. IP over the `rose0` device cannot work
 
 **Where.**  `net/rose/rose_dev.c:35`, `rose_header`, and
