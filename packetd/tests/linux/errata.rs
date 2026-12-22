@@ -482,7 +482,7 @@ fn transmitted(guest: &Guest) -> u64 {
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r7_three_pings_through_rose0_count_as_transmitted_and_none_reaches_the_channel() {
+fn r6_three_pings_through_rose0_count_as_transmitted_and_none_reaches_the_channel() {
     let mut linux = Station::new().start(Guest::reset());
     linux.guest.run("sudo ip addr add 44.128.0.1/24 dev rose0");
     let before = transmitted(&linux.guest);
@@ -500,7 +500,7 @@ fn r7_three_pings_through_rose0_count_as_transmitted_and_none_reaches_the_channe
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r8_siocrsgfacilities_fails_on_a_rose_socket() {
+fn r7_siocrsgfacilities_fails_on_a_rose_socket() {
     let guest = Guest::reset();
     let program = guest.spawn("facilities", "sock", &["rose", "socket", "facilities"]);
     assert_eq!(program.exited(Duration::from_secs(10)), "SIOCRSGFACILITIES: ENOTTY\nclosed\n");
@@ -743,7 +743,7 @@ impl Switched {
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r6_linux_does_not_confirm_an_interrupt_and_packetd_confirms_it_and_gives_its_data_to_the_client()
+fn r5_linux_does_not_confirm_an_interrupt_and_packetd_confirms_it_and_gives_its_data_to_the_client()
 {
     let mut linux = Neighbor::restarted();
     let listener = linux.guest.spawn(
@@ -860,13 +860,13 @@ fn assert_the_interrupt_is_refused_and_only_the_data_is_sent(mut linux: Linux) {
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r6_with_nointerrupts_on_the_neighbor_packetd_refuses_an_interrupt_and_sends_none() {
+fn r5_with_nointerrupts_on_the_neighbor_packetd_refuses_an_interrupt_and_sends_none() {
     assert_the_interrupt_is_refused_and_only_the_data_is_sent(routed(&["nointerrupts"]));
 }
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r6_with_nointerrupts_on_a_prefix_alone_packetd_refuses_an_interrupt_and_sends_none() {
+fn r5_with_nointerrupts_on_a_prefix_alone_packetd_refuses_an_interrupt_and_sends_none() {
     let prefix = "prefix \"2080\" { options { nointerrupts; }; }";
     let linux = routed_with(Guest::reset(), &[], &[prefix]);
     assert_the_interrupt_is_refused_and_only_the_data_is_sent(linux);
@@ -874,7 +874,7 @@ fn r6_with_nointerrupts_on_a_prefix_alone_packetd_refuses_an_interrupt_and_sends
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r6_without_nointerrupts_packetd_sends_an_interrupt_that_linux_does_not_confirm() {
+fn r5_without_nointerrupts_packetd_sends_an_interrupt_that_linux_does_not_confirm() {
     let mut linux = routed(&without("nointerrupts"));
     assert_eq!(
         interrupts_and_then_writes(&mut linux),
@@ -901,7 +901,7 @@ fn r6_without_nointerrupts_packetd_sends_an_interrupt_that_linux_does_not_confir
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r9_linux_answers_no_clear_on_a_channel_with_no_call_and_packetd_answers_as_table_c3_has_it() {
+fn r8_linux_answers_no_clear_on_a_channel_with_no_call_and_packetd_answers_as_table_c3_has_it() {
     let mut linux = Neighbor::restarted();
     let listener = linux.guest.spawn(
         "listener",
@@ -962,7 +962,7 @@ fn r9_linux_answers_no_clear_on_a_channel_with_no_call_and_packetd_answers_as_ta
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r10_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_clears_it_in_packetd()
+fn r9_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_clears_it_in_packetd()
 {
     let mut linux = Neighbor::restarted();
     let first = linux.guest.spawn(
@@ -1027,7 +1027,7 @@ fn r10_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_cl
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r11_for_a_p_r_that_acknowledges_nothing_linux_resets_with_diagnostic_0_and_packetd_with_2() {
+fn r10_for_a_p_r_that_acknowledges_nothing_linux_resets_with_diagnostic_0_and_packetd_with_2() {
     let mut linux = Neighbor::restarted();
     let listener = linux.guest.spawn(
         "listener",
@@ -1089,7 +1089,7 @@ fn r11_for_a_p_r_that_acknowledges_nothing_linux_resets_with_diagnostic_0_and_pa
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r12_linux_ignores_a_packet_of_an_undefined_type_and_packetd_resets_the_call_with_diagnostic_33()
+fn r11_linux_ignores_a_packet_of_an_undefined_type_and_packetd_resets_the_call_with_diagnostic_33()
 {
     let mut linux = Neighbor::restarted();
     let listener = linux.guest.spawn(
@@ -1165,7 +1165,7 @@ fn r12_linux_ignores_a_packet_of_an_undefined_type_and_packetd_resets_the_call_w
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r13_after_a_reset_linux_sends_again_the_data_packet_that_was_not_acknowledged() {
+fn r12_after_a_reset_linux_sends_again_the_data_packet_that_was_not_acknowledged() {
     let mut linux = Neighbor::restarted();
     let listener = linux.guest.spawn(
         "listener",
@@ -1203,7 +1203,7 @@ fn r13_after_a_reset_linux_sends_again_the_data_packet_that_was_not_acknowledged
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r14_linux_clears_a_call_without_address_facilities_with_05_120_and_packetd_with_03_76() {
+fn r13_linux_clears_a_call_without_address_facilities_with_05_120_and_packetd_with_03_76() {
     let mut linux = Neighbor::restarted();
     let Neighbor { runtime, peer, .. } = &mut linux;
     let cleared = runtime.block_on(async {
@@ -1229,7 +1229,7 @@ fn r14_linux_clears_a_call_without_address_facilities_with_05_120_and_packetd_wi
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r14_linux_clears_a_call_toward_a_neighbor_off_the_air_with_0d_0_and_packetd_with_09_0() {
+fn r13_linux_clears_a_call_toward_a_neighbor_off_the_air_with_0d_0_and_packetd_with_09_0() {
     let mut linux = Neighbor::restarted();
     linux.guest.run(&format!("sudo rsparms -nodes add {BEYOND_OFF_THE_AIR} ax0 {OFF_THE_AIR}"));
     let routes = linux.guest.run("cat /proc/net/rose_nodes /proc/net/rose_neigh");
@@ -1314,7 +1314,7 @@ fn assert_refused_for_its_facilities(linux: &Linux, output: &str, frames: &[Fram
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r15_linux_counts_two_calling_and_four_called_digipeaters_and_writes_five_and_packetd_refuses() {
+fn r14_linux_counts_two_calling_and_four_called_digipeaters_and_writes_five_and_packetd_refuses() {
     let mut linux = routed(&LINUX);
     let _server = listen(&linux);
     let (output, frames) = guest_calls_through(
@@ -1343,7 +1343,7 @@ fn r15_linux_counts_two_calling_and_four_called_digipeaters_and_writes_five_and_
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r15_linux_counts_six_called_digipeaters_and_writes_five_and_packetd_refuses() {
+fn r14_linux_counts_six_called_digipeaters_and_writes_five_and_packetd_refuses() {
     let mut linux = routed(&LINUX);
     let _server = listen(&linux);
     let (output, frames) = guest_calls_through(
@@ -1370,7 +1370,7 @@ fn r15_linux_counts_six_called_digipeaters_and_writes_five_and_packetd_refuses()
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
-fn r15_with_five_digipeaters_the_count_and_the_addresses_agree_and_packetd_offers_the_call() {
+fn r14_with_five_digipeaters_the_count_and_the_addresses_agree_and_packetd_offers_the_call() {
     let mut linux = routed(&LINUX);
     let server = listen(&linux);
     let (output, frames) =

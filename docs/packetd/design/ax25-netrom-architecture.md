@@ -2749,7 +2749,7 @@ and not acknowledged, with the rest of a message whose piece it
 discarded (`Call::discard`); nothing is sent again, and the session,
 told of the reset, knows that what was in flight may be lost.  On a
 call with the `resend-after-reset` option
-(`Workarounds::RESEND_AFTER_RESET`, linux-ax25-errata.md R13) a reset sends
+(`Workarounds::RESEND_AFTER_RESET`, linux-ax25-errata.md R12) a reset sends
 what was unacknowledged again from zero, as Linux's
 `rose_requeue_frames` does, so that it may repeat a piece and never
 loses one: what the far end took and had not yet acknowledged when the
@@ -3008,7 +3008,7 @@ between the same two stations are not taken for one looping back.
 The clear for a call this node cannot carry says why by its cause and
 diagnostic.  Each pair is the one the descriptive specification, W2VY's
 paper or X.25 gives for the case, and where Linux gives another,
-linux-ax25-errata.md R14 says so:
+linux-ax25-errata.md R13 says so:
 
 | Situation | Cause, diagnostic | Source |
 |---|---|---|

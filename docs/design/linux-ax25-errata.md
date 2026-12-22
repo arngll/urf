@@ -139,8 +139,8 @@ rose {
 | `segment-unnegotiated` | neighbor | R2 | packetd segments layer 3 packets longer than N1 and reassembles segments, although neither was negotiated |
 | `long-data-packets` | neighbor or prefix | R3 | packetd accepts a ROSE DATA packet of any length, both on calls of its own clients and on calls it switches |
 | `message-per-packet` | neighbor or prefix | R3, R4 | packetd sends each message of a call as one DATA packet with the M bit clear |
-| `nointerrupts` | neighbor or prefix | R6 | packetd originates no INTERRUPT packet on a call, and refuses a client's request to send one |
-| `resend-after-reset` | neighbor or prefix | R13 | after a call is reset, packetd retransmits the DATA packets that were unacknowledged, unless the far end reset the call because it refused the packet itself |
+| `nointerrupts` | neighbor or prefix | R5 | packetd originates no INTERRUPT packet on a call, and refuses a client's request to send one |
+| `resend-after-reset` | neighbor or prefix | R12 | after a call is reset, packetd retransmits the DATA packets that were unacknowledged, unless the far end reset the call because it refused the packet itself |
 
 If the neighbor is itself a Linux node, the operator sets the ROSE
 options on the neighbor, and they apply to every call that goes through
@@ -227,19 +227,19 @@ it is reproduced here.
 | R2 | AX.25 segments without negotiating, and for ROSE into pieces longer than N1 | AX.25 6.6, C6 | packetd segments and reassembles only where an XID exchange agreed to it, or on links to a neighbor with `segment-unnegotiated` |
 | R3 | ROSE sends each write as one DATA packet of any length and never sets the M bit | X.25 4.3.2, 4.3.4 | packetd resets a call, whether its own or one it switches, for a DATA packet longer than the paclen, unless `long-data-packets` is set for the neighbor it came from or for the address of the station that sent it; it sends each message as one packet if `message-per-packet` is set for the call's neighbor or far end |
 | R4 | ROSE ignores the M bit on packets it receives | X.25 4.3.4, 4.3.5 | As R3 |
-| R6 | ROSE neither confirms nor sends INTERRUPT packets | X.25 4.3.7 | packetd confirms and delivers those it receives, sends a client's one at a time, and forwards those on switched calls; it sends none if `nointerrupts` is set for the call's neighbor or far end |
-| R7 | IP over the `rose0` device cannot work | its own purpose | ipgated carries IP over ROSE by RFC 1356 |
-| R8 | `SIOCRSGFACILITIES` is defined and not implemented | its own header | lsockemud does not implement it either |
-| R9 | ROSE does not answer a CLEAR REQUEST or a CLEAR CONFIRMATION on a channel that has no call | X.25 table C.3 | packetd confirms the CLEAR REQUEST, and answers the CLEAR CONFIRMATION with a clear, diagnostic 20 |
-| R10 | A CALL REQUEST on a channel that has a call replaces the call | X.25 table C.3 | packetd discards the request and clears the call in both directions, with diagnostic 23 in data transfer |
-| R11 | A ROSE reset never says why | X.25 table C.4 | packetd resets with local procedure error and diagnostic 1 or 2 |
-| R12 | ROSE ignores a packet whose type it does not know on a call that ends at a socket and on channel 0, and never sends a DIAGNOSTIC packet | X.25 tables C.1 to C.4 | packetd resets or clears with diagnostic 33, and answers a short packet or a bad format identifier with a DIAGNOSTIC packet |
-| R13 | After a reset ROSE retransmits every DATA packet that was unacknowledged, whatever the reset's diagnostic | X.25 4.4.3 | packetd discards them; if `resend-after-reset` is set for the call's neighbor or far end, it retransmits them unless the far end's reset refused the packet |
-| R14 | Two refusals of a call do not give the reason: one for a call without its address facilities, and one for a call whose possible neighbors all have their links down | X.25 annex E; W2VY 1989 | packetd clears the first with cause 0x03 and diagnostic 76, and the second with cause 0x09 and diagnostic 0 |
-| R15 | A CALL REQUEST with six digipeaters counts six in its facilities and holds five | the facility's own length octet | packetd refuses the block, and clears the call with cause 0x03 and diagnostic 76 |
+| R5 | ROSE neither confirms nor sends INTERRUPT packets | X.25 4.3.7 | packetd confirms and delivers those it receives, sends a client's one at a time, and forwards those on switched calls; it sends none if `nointerrupts` is set for the call's neighbor or far end |
+| R6 | IP over the `rose0` device cannot work | its own purpose | ipgated carries IP over ROSE by RFC 1356 |
+| R7 | `SIOCRSGFACILITIES` is defined and not implemented | its own header | lsockemud does not implement it either |
+| R8 | ROSE does not answer a CLEAR REQUEST or a CLEAR CONFIRMATION on a channel that has no call | X.25 table C.3 | packetd confirms the CLEAR REQUEST, and answers the CLEAR CONFIRMATION with a clear, diagnostic 20 |
+| R9 | A CALL REQUEST on a channel that has a call replaces the call | X.25 table C.3 | packetd discards the request and clears the call in both directions, with diagnostic 23 in data transfer |
+| R10 | A ROSE reset never says why | X.25 table C.4 | packetd resets with local procedure error and diagnostic 1 or 2 |
+| R11 | ROSE ignores a packet whose type it does not know on a call that ends at a socket and on channel 0, and never sends a DIAGNOSTIC packet | X.25 tables C.1 to C.4 | packetd resets or clears with diagnostic 33, and answers a short packet or a bad format identifier with a DIAGNOSTIC packet |
+| R12 | After a reset ROSE retransmits every DATA packet that was unacknowledged, whatever the reset's diagnostic | X.25 4.4.3 | packetd discards them; if `resend-after-reset` is set for the call's neighbor or far end, it retransmits them unless the far end's reset refused the packet |
+| R13 | Two refusals of a call do not give the reason: one for a call without its address facilities, and one for a call whose possible neighbors all have their links down | X.25 annex E; W2VY 1989 | packetd clears the first with cause 0x03 and diagnostic 76, and the second with cause 0x09 and diagnostic 0 |
+| R14 | A CALL REQUEST with six digipeaters counts six in its facilities and holds five | the facility's own length octet | packetd refuses the block, and clears the call with cause 0x03 and diagnostic 76 |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, except that it drops the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
-| L2 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | lsockemud writes the file as the kernel did |
-| L3 | libax25's `rs_config_get_paclen` returns 128 for any name | its own header | Nothing: the function uses nothing that lsockemud provides |
+| L1 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | lsockemud writes the file as the kernel did |
+| L2 | libax25's `rs_config_get_paclen` returns 128 for any name | its own header | Nothing: the function uses nothing that lsockemud provides |
 | T1 | `ax25d` no longer listens as a digipeater for a callsign marked with an asterisk | ax25d.conf(5) | lsockemud gives a listener with `AX25_IAMDIGI` the calls sent through it, but `ax25d` never sets the option |
 | T2 | `rsdwnlnk` and `rsuplnk` are built without their `AX25_IAMDIGI` and `AX25_PIDINCL` calls | their own source | As T1 |
 | T3 | When `connect` times out in `rsdwnlnk` or `rsuplnk`, it fails with a different error from the one the program tests for | their own source | librax25 returns what the kernel returned, so the programs print what they print on Linux |
@@ -555,7 +555,7 @@ saw this, with packetd as the station that follows X.25.  In
 the option is set only on a prefix of the program's address, and the
 program reads the whole message.
 
-## R6. INTERRUPT packets are neither confirmed nor sent
+## R5. INTERRUPT packets are neither confirmed nor sent
 
 **Where.**  `net/rose/rose_in.c`, the default case of
 `rose_state3_machine`.
@@ -606,22 +606,22 @@ ROSE sockets have none, and drops one that packetd delivers to it.
 established call to a Linux program.  No INTERRUPT CONFIRMATION comes
 back, and the kernel log gains a line reading "ROSE: unknown FD in state
 3".  The test
-`r6_linux_does_not_confirm_an_interrupt_and_packetd_confirms_it_and_gives_its_data_to_the_client`
+`r5_linux_does_not_confirm_an_interrupt_and_packetd_confirms_it_and_gives_its_data_to_the_client`
 saw this.  The next packet back was the RR for a DATA packet sent after
 the INTERRUPT, and the program read only that packet's data.
 
 Three more tests have a client of packetd ask for an interrupt on a call
 to a Linux program and then write a line.  In
-`r6_without_nointerrupts_packetd_sends_an_interrupt_that_linux_does_not_confirm`
+`r5_without_nointerrupts_packetd_sends_an_interrupt_that_linux_does_not_confirm`
 the INTERRUPT went out, and all that came back was the RR for the line.
 With the option set on the Linux neighbor
-(`r6_with_nointerrupts_on_the_neighbor_packetd_refuses_an_interrupt_and_sends_none`),
+(`r5_with_nointerrupts_on_the_neighbor_packetd_refuses_an_interrupt_and_sends_none`),
 or only on a prefix that covers the program's address
-(`r6_with_nointerrupts_on_a_prefix_alone_packetd_refuses_an_interrupt_and_sends_none`),
+(`r5_with_nointerrupts_on_a_prefix_alone_packetd_refuses_an_interrupt_and_sends_none`),
 packetd told the client that the interrupt was refused because of
 `nointerrupts`.  The link carried the line and no INTERRUPT.
 
-## R7. IP over the `rose0` device cannot work
+## R6. IP over the `rose0` device cannot work
 
 **Where.**  `net/rose/rose_dev.c:35`, `rose_header`, and
 `net/rose/rose_dev.c:97`, `rose_xmit`.
@@ -650,7 +650,7 @@ silently discarded.  Two Linux nodes have never exchanged IP this way.
 **To reproduce.**  Give `rose0` an IP address, add a route through it
 and `ping` the far address.  The transmit packet count of `rose0` rises
 by one for each datagram, and nothing appears on the channel.  The test
-`r7_three_pings_through_rose0_count_as_transmitted_and_none_reaches_the_channel`
+`r6_three_pings_through_rose0_count_as_transmitted_and_none_reaches_the_channel`
 sent three pings to an address in the prefix given to `rose0`, which the
 kernel routes there.  The count rose by three, and nothing from the
 Linux machine appeared on the channel before a beacon that it sent after
@@ -662,7 +662,7 @@ with 0xCC, and sends each datagram as a complete packet sequence on that
 call.  It does not try to match the kernel, since the kernel has no
 working behavior to match.
 
-## R8. `SIOCRSGFACILITIES` is defined and not implemented
+## R7. `SIOCRSGFACILITIES` is defined and not implemented
 
 **Where.**  `include/uapi/linux/rose.h:33` defines the request.
 `rose_ioctl` (`net/rose/af_rose.c:1578`) has no case for it.
@@ -680,14 +680,14 @@ failing node.
 
 **To reproduce.**  Call `ioctl(s, SIOCRSGFACILITIES, &facilities)` on
 any ROSE socket.  It fails.  The test
-`r8_siocrsgfacilities_fails_on_a_rose_socket` saw it fail with
+`r7_siocrsgfacilities_fails_on_a_rose_socket` saw it fail with
 `ENOTTY`.
 
 **urf.**  lsockemud refuses it as well.  A program can still read the
 far end's address and digipeaters with `getpeername` and the near end's
 with `getsockname`.
 
-## R9. A clear for a channel with no call is not answered
+## R8. A clear for a channel with no call is not answered
 
 **Where.**  `net/rose/rose_route.c:1011`, `rose_unknown_lci`.
 
@@ -722,7 +722,7 @@ p1, for every neighbor, and there is no option to change that.  It
 confirms a CLEAR REQUEST.  It answers a CLEAR CONFIRMATION, or any other
 packet of a type it knows except a CALL REQUEST, with a CLEAR REQUEST
 whose cause is local procedure error and whose diagnostic is 20, and
-holds the channel until that clear is confirmed.  R12 says what it does
+holds the channel until that clear is confirmed.  R11 says what it does
 with a packet of a type it does not know.
 
 Against a Linux neighbor the only cost is that the clear packetd sends
@@ -734,13 +734,13 @@ packetd.  This was not tried, and it remains an open issue in packetd.
 
 **To reproduce.**  Send a CLEAR REQUEST to a Linux node on a channel
 that has no call.  Nothing comes back.  The test
-`r9_linux_answers_no_clear_on_a_channel_with_no_call_and_packetd_answers_as_table_c3_has_it`
+`r8_linux_answers_no_clear_on_a_channel_with_no_call_and_packetd_answers_as_table_c3_has_it`
 sent a CLEAR REQUEST and then a CLEAR CONFIRMATION, each on a channel
 with no call, and saw no answer to either.  It then sent a DATA packet
 on a third such channel, and Linux answered that with a CLEAR REQUEST
 with local procedure error and diagnostic 36.
 
-## R10. A CALL REQUEST on a channel that has a call replaces the call
+## R9. A CALL REQUEST on a channel that has a call replaces the call
 
 **Where.**  `net/rose/rose_route.c:1094` for a call that ends at a
 socket, and line 1165 for a call switched through.
@@ -785,13 +785,13 @@ call is cleared calls again, and by then the channel is free.
 behind a neighbor, send from that neighbor a CALL REQUEST on the call's
 channel.  No CLEAR INDICATION comes back, and the program's call ends.
 The test
-`r10_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_clears_it_in_packetd`
+`r9_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_clears_it_in_packetd`
 did this with the second CALL REQUEST addressed to another listening
 program.  The answer was CALL ACCEPTED on the same channel, the first
 program's next `read` failed with `ENOTCONN`, and `SIOCRSGCAUSE` gave it
 cause 0x05, network congestion, and diagnostic 0.
 
-## R11. A reset never says why
+## R10. A reset never says why
 
 **Where.**  `net/rose/rose_subr.c:169`, in `rose_write_internal`.
 
@@ -827,10 +827,10 @@ diagnostic.  There is no option, since Linux ignores both octets.
 **To reproduce.**  Send a Linux program a DATA packet whose P(R)
 acknowledges a packet that the program has not sent.  The RESET REQUEST
 that comes back ends with the octets 00 00.  The test
-`r11_for_a_p_r_that_acknowledges_nothing_linux_resets_with_diagnostic_0_and_packetd_with_2`
+`r10_for_a_p_r_that_acknowledges_nothing_linux_resets_with_diagnostic_0_and_packetd_with_2`
 saw this.
 
-## R12. On a program's call, a packet of a type Linux does not know is ignored
+## R11. On a program's call, a packet of a type Linux does not know is ignored
 
 **Where.**  `net/rose/rose_subr.c:201`, `rose_decode`, and the default
 case of each state's function in `net/rose/rose_in.c`.
@@ -853,14 +853,14 @@ node that never sends one has not departed from X.25 by that alone.
 
 **Linux.**  `rose_decode` returns its "illegal" type for anything it
 does not recognize, and every state's function ignores that type.  The
-case that matters most is INTERRUPT (R6).  Linux never sends a
+case that matters most is INTERRUPT (R5).  Linux never sends a
 DIAGNOSTIC packet.  It accepts one on channel 0 and logs it.
 
 **On the air.**  A station that sends a type Linux does not implement,
 on a channel whose call ends at a Linux program or on channel 0, gets no
 answer of any kind, and can find out only from its own timers.  On a
 channel with no call Linux answers with a CLEAR REQUEST (local procedure
-error, diagnostic 36), as it does for any packet there but a clear (R9).
+error, diagnostic 36), as it does for any packet there but a clear (R8).
 On a call that Linux switches, the packet is forwarded to the next node
 whatever its type.
 
@@ -887,11 +887,11 @@ explanation and not answered.  There is no option, since Linux sends no
 packet type that packetd would then reject, and a DIAGNOSTIC packet does
 it no harm.
 
-**To reproduce.**  As for R6, with any undefined packet type.  The test
-`r12_linux_ignores_a_packet_of_an_undefined_type_and_packetd_resets_the_call_with_diagnostic_33`
-saw this for type 0x03, with the same line in the kernel log as for R6.
+**To reproduce.**  As for R5, with any undefined packet type.  The test
+`r11_linux_ignores_a_packet_of_an_undefined_type_and_packetd_resets_the_call_with_diagnostic_33`
+saw this for type 0x03, with the same line in the kernel log as for R5.
 
-## R13. After a reset, unacknowledged DATA packets are retransmitted
+## R12. After a reset, unacknowledged DATA packets are retransmitted
 
 **Where.**  `net/rose/rose_in.c:131`, in the RESET REQUEST case of
 `rose_state3_machine`, and `net/rose/rose_in.c:292`, in the reset cases
@@ -910,7 +910,7 @@ what happened from the cause and diagnostic of the reset indication.
 acknowledged from the acknowledgment queue back to the front of the
 write queue, and `rose_kick` sends them again from P(S) 0.  It does so
 whatever the reset's cause and diagnostic, because Linux does not read
-the diagnostic of a reset it receives (R11).  If the far end reset the
+the diagnostic of a reset it receives (R10).  If the far end reset the
 call because of one of those very packets, as too long (diagnostic 39),
 too short (38) or of an unknown type (33), Linux answers by sending the
 packet again.  The RATS switch also retransmits unacknowledged data
@@ -943,10 +943,10 @@ has one DATA packet unacknowledged, send it a DATA packet that
 acknowledges more than it has sent, so that it resets the call.  After
 the RESET CONFIRMATION the program's packet comes again with P(S) 0.
 The test
-`r13_after_a_reset_linux_sends_again_the_data_packet_that_was_not_acknowledged`
+`r12_after_a_reset_linux_sends_again_the_data_packet_that_was_not_acknowledged`
 saw this for a 10-octet packet that the program had written.
 
-## R14. Two refusals of a call do not give the reason
+## R13. Two refusals of a call do not give the reason
 
 **Where.**  `net/rose/af_rose.c:1242`, in `rose_rx_call_request`, and
 `net/rose/rose_route.c:815`, in `rose_get_neigh`.
@@ -994,15 +994,15 @@ a Linux node only passes the two octets to the caller.
 **To reproduce.**  Send a Linux node a CALL REQUEST for its own ROSE
 address whose facilities hold only the routing tag, `05 00 00 7F C0 02`.
 The test
-`r14_linux_clears_a_call_without_address_facilities_with_05_120_and_packetd_with_03_76`
+`r13_linux_clears_a_call_without_address_facilities_with_05_120_and_packetd_with_03_76`
 did this on channel 1, and the CLEAR REQUEST that came back was
 `10 01 13 05 78`: cause 0x05 and diagnostic 120.  Then give the node a
 route through a neighbor that is not on the air, and send it a CALL
 REQUEST for an address on that route.  In the test
-`r14_linux_clears_a_call_toward_a_neighbor_off_the_air_with_0d_0_and_packetd_with_09_0`
+`r13_linux_clears_a_call_toward_a_neighbor_off_the_air_with_0d_0_and_packetd_with_09_0`
 the answer was `10 01 13 0D 00`: cause 0x0D and diagnostic 0.
 
-## R15. A call with six digipeaters has a facilities field that does not add up
+## R14. A call with six digipeaters has a facilities field that does not add up
 
 **Where.**  `net/rose/rose_subr.c:438`, in `rose_create_facilities`.
 
@@ -1037,14 +1037,14 @@ REQUEST in a trace.  The octet after EF is 2A, and the next facility
 begins 35 octets after it instead of 42.  The next facility is EB 07 if
 `bind` named a digipeater, and E9 07 if all six were given to `connect`.
 The test
-`r15_linux_counts_two_calling_and_four_called_digipeaters_and_writes_five_and_packetd_refuses`
+`r14_linux_counts_two_calling_and_four_called_digipeaters_and_writes_five_and_packetd_refuses`
 saw the first, and
-`r15_linux_counts_six_called_digipeaters_and_writes_five_and_packetd_refuses`
+`r14_linux_counts_six_called_digipeaters_and_writes_five_and_packetd_refuses`
 the second.  packetd cleared both calls, and `connect` failed with
 `ECONNREFUSED`.  With two digipeaters in `bind` and three in `connect`,
 the octet after EF is 23, 35 octets of addresses follow it, and packetd
 offers the call to its listener, as
-`r15_with_five_digipeaters_the_count_and_the_addresses_agree_and_packetd_offers_the_call`
+`r14_with_five_digipeaters_the_count_and_the_addresses_agree_and_packetd_offers_the_call`
 shows.
 
 ## A1. An AX.25 datagram socket loses the first octet of each frame
@@ -1090,7 +1090,7 @@ configuration, with the `drop-first-datagram-octet` option.  A datagram
 socket without `AX25_PIDINCL` then reads each frame from that station
 without its first octet.
 
-## L2. `read_proc_ax25_route` reads columns the file does not have
+## L1. `read_proc_ax25_route` reads columns the file does not have
 
 **Where.**  libax25 `procutils.c`, `read_proc_ax25_route`.  The kernel's
 side is `ax25_rt_seq_show` in `net/ax25/ax25_route.c`, whose heading is
@@ -1119,7 +1119,7 @@ digipeater whose callsign begins with a digit, such as 9A1AAA, call
 **urf.**  lsockemud writes the file as the kernel did, and a test
 asserts what the library returns.
 
-## L3. `rs_config_get_paclen` returns 128 for any name
+## L2. `rs_config_get_paclen` returns 128 for any name
 
 **Where.**  libax25 `rsconfig.c`, `rs_config_get_paclen`; it is
 documented in `netax25/rsconfig.h`.
