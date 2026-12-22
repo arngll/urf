@@ -176,7 +176,7 @@ fn connect_nonblocking(fd: c_int, address: Vec<u8>) -> Result<c_int, Errno> {
 fn connect_blocking(fd: c_int, address: Vec<u8>) -> Result<c_int, Errno> {
     let blocked = Blocked::all()?;
     let call = Call::Connect { nonblocking: false, address };
-    let waited = service::call_until_signalled(fd, call, &blocked)?;
+    let waited = service::call_until_signaled(fd, call, &blocked)?;
     let (Reply::Fill, Some(handler)) = (&waited.reply, waited.interrupted_by) else {
         return result(&waited.reply);
     };

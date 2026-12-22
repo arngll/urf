@@ -94,7 +94,7 @@ pub(crate) fn call(fd: c_int, call: Call) -> Result<Reply, Errno> {
     ask_about(fd, &Request::Call(call), OnSignal::Interrupt)
 }
 
-pub(crate) fn call_until_signalled(
+pub(crate) fn call_until_signaled(
     fd: c_int,
     call: Call,
     blocked: &Blocked,
@@ -104,7 +104,7 @@ pub(crate) fn call_until_signalled(
         let waited = blocked.until_readable(connection.raw()).map_err(Failure::Errno)?;
         let interrupted_by = match waited {
             Wait::Readable => None,
-            Wait::Signalled(handler) => {
+            Wait::Signaled(handler) => {
                 send(&connection, &Interrupted.write(), [], OnSignal::Blocked)?;
                 Some(handler)
             }

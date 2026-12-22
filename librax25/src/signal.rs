@@ -20,7 +20,7 @@ pub(crate) enum Handler {
 
 pub(crate) enum Wait {
     Readable,
-    Signalled(Handler),
+    Signaled(Handler),
 }
 
 enum Ready {
@@ -40,7 +40,7 @@ impl Blocked {
     pub(crate) fn until_readable(&self, fd: c_int) -> Result<Wait, Errno> {
         while let Ready::Signal = ready(fd, &self.pending)? {
             if let Some(handler) = act_on_pending(&self.deliverable)? {
-                return Ok(Wait::Signalled(handler));
+                return Ok(Wait::Signaled(handler));
             }
         }
         Ok(Wait::Readable)
