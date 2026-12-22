@@ -101,7 +101,8 @@ impl Frame {
 
     fn checkable_len(&self) -> Option<usize> {
         let len = self.data_bits / 8;
-        if len >= MIN_FRAME_LEN { Some(len) } else { None }
+        let octet_aligned = self.data_bits % 8 == FLAG_BITS_TAKEN_AS_DATA;
+        if octet_aligned && len >= MIN_FRAME_LEN { Some(len) } else { None }
     }
 }
 
