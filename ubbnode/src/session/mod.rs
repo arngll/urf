@@ -186,9 +186,9 @@ impl PortSet {
     }
 }
 
-/// Per-connection session state tied to an authenticated user.
+/// The state of one session.
 pub(crate) struct State {
-    /// Authenticated station identity.
+    /// The station that the session is with.
     pub id: station::Id,
     pub proven: Proven,
     /// Time of last command activity.
@@ -196,9 +196,10 @@ pub(crate) struct State {
     /// The address this session reached.
     node_id: station::Id,
     sessions: Option<Sessions>,
-    /// Per-session listen mask (bitmask of ports to monitor).
+    /// The ports that LISTEN monitors for this session.
     pub listen: PortSet,
-    /// Per-session packet length override.
+    /// The packet length for this session, or the default if PACLEN has not
+    /// set one.
     pub paclen: Paclen,
     pub idle_timeout: Duration,
 }
@@ -252,7 +253,7 @@ impl State {
     /// Default idle timeout when no session-local override is set.
     const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
-    /// When the idle timeout expires.
+    /// Return the time at which the idle timeout expires.
     pub(crate) fn idle_deadline(&self) -> Instant {
         self.last_activity + self.idle_timeout
     }

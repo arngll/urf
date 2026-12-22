@@ -31,11 +31,11 @@ use crate::session::State;
 use async_trait::async_trait;
 use urf::wire::monitor::Event;
 
-/// The sysop's commands, as definitions.
+/// The definitions of the sysop's commands.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
 
 parsed_once! {
-    /// The definitions, parsed once for the binary.
+    /// The definitions, parsed once per process.
     pub(crate) fn definitions() -> Binding<SysopCommands> = DEFINITIONS;
 }
 

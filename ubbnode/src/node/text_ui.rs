@@ -28,7 +28,7 @@ use urf::wire::monitor::Event;
 const OWN: &str = include_str!("definitions/ui.kdl");
 
 crate::definitions::parsed_once! {
-    /// The text UI's own definitions, parsed once for the binary.
+    /// The text UI's own definitions, parsed once per process.
     fn own_definitions() -> crate::definitions::Definitions = OWN;
 }
 
@@ -90,7 +90,7 @@ pub(crate) struct TextUi {
 }
 
 impl TextUi {
-    /// Create a new text UI with decomposed handles and a command stack.
+    /// Create a text UI that dispatches to `stack`.
     pub(crate) fn new(
         auth: urf::auth::AuthService,
         sysop: super::sysop_commands::SysopHandles,
@@ -112,11 +112,11 @@ impl TextUi {
         }
     }
 
-    /// Parse and dispatch a single command line.
+    /// Parse and dispatch a single command line, and return the responses
+    /// for the mode to send.
     ///
-    /// Returns a vec of responses for the mode to send to IO.
-    /// Session-local commands (LISTEN, PACLEN, IDLETIME) modify
-    /// `session` state directly.
+    /// The commands that change only this session (LISTEN, PACLEN,
+    /// IDLETIME) modify `session` directly.
     pub(crate) async fn process_line(&mut self, line: &str, session: &mut State) -> Vec<Response> {
         if self.stack.defining() {
             return self.stack.dispatch(line, session).await;
@@ -180,7 +180,8 @@ impl TextUi {
         vec![Response::Output(crate::command::stack::format_names(names))]
     }
 
-    /// Handle the PASSWORD command (the caller proves who they are).
+    /// Handle the PASSWORD command, with which the caller proves who they
+    /// are.
     async fn handle_password(&mut self, session: &State) -> Vec<Response> {
         match self.auth.srp_challenge(session.id.operator()) {
             Some(challenge) => {

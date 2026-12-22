@@ -32,11 +32,11 @@ use urf::packetd::ProtocolError;
 use urf::types::netrom::routing;
 use urf::types::port;
 
-/// The station's commands, as definitions.
+/// The definitions of the station's commands.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/station.kdl");
 
 parsed_once! {
-    /// The definitions, parsed once for the binary.
+    /// The definitions, parsed once per process.
     pub(crate) fn definitions() -> Binding<StationCommands> = DEFINITIONS;
 }
 
@@ -55,7 +55,8 @@ pub(crate) enum Clock {
     Local,
 }
 
-/// What the station's commands do, one variant per operation.
+/// The station's operations, one variant for each that its definitions
+/// bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StationCommands {
     Ports,

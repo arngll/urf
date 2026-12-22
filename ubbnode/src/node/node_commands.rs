@@ -35,15 +35,15 @@ use urf::transport::Endpoint;
 use urf::types::port;
 use urf::types::station;
 
-/// The session's own commands, as definitions.
+/// The definitions of the node's own commands.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/node.kdl");
 
 parsed_once! {
-    /// The definitions, parsed once for the binary.
+    /// The definitions, parsed once per process.
     pub(crate) fn definitions() -> Binding<NodeCommands> = DEFINITIONS;
 }
 
-/// What the session's commands run against.
+/// What the node's own commands run against.
 pub(crate) struct NodeHandles {
     pub clock: urf::types::time::Clock,
     pub packet: std::sync::Arc<urf::packetd::Protocol>,
@@ -56,7 +56,8 @@ pub(crate) struct NodeHandles {
     pub mheard: urf::store::mheard::Handle,
 }
 
-/// What the session does, one variant per operation its definitions bind.
+/// The node's own operations, one variant for each that its definitions
+/// bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NodeCommands {
     Bye,
@@ -581,10 +582,9 @@ mod tests {
         );
     }
 
-    /// A connect to an address this station answers goes to the loopback.
-    ///
-    /// A station's own addresses are not in the routing table, and a
-    /// NET/ROM circuit is offered only to a NET/ROM listener.
+    /// A connect to an address that this station answers goes to the
+    /// loopback, because a station's own addresses are not in the routing
+    /// table and a NET/ROM circuit is offered only to a NET/ROM listener.
     #[tokio::test]
     async fn a_connect_to_an_address_we_answer_at_names_no_port() {
         let id = |s: &str| station::Id::parse(s).unwrap();

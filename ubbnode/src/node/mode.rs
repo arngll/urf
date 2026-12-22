@@ -5,12 +5,10 @@
 //! Design: [session-modes](/docs/ubbnode/design/session-modes.md),
 //! [session-daemon](/docs/stationd/design/session-daemon.md)
 //!
-//! The mode for interactive node sessions is the node's [`TextUi`] in a
-//! [`LineMode`].  It is the default mode on connection.
-//!
-//! The mode and its [`factory`] belong to the node application.  The
-//! session machinery reaches them only through the
-//! [`AppModes`](crate::session::mode::AppModes) registry.
+//! An interactive node session is the node's [`TextUi`] run in a
+//! [`LineMode`].  It is the default mode on connection.  The session code
+//! does not name either one.  It gets the mode from the [`factory`]
+//! registered in [`AppModes`](crate::session::mode::AppModes).
 
 use crate::command::line::LineMode;
 use crate::session::mode::AppModeFactory;
@@ -287,9 +285,8 @@ mod tests {
         assert_eq!(io.take_output().await, ["N7LEM > ", "Connecting to VK2DOT on port vhf0...\n"]);
     }
 
-    /// The station hosting the conference can reach it, which is the
-    /// whole point: a conference reachable from everywhere but here
-    /// is not reachable.
+    /// The station that hosts the conference offers it at its own node
+    /// prompt, as well as to other stations.
     #[tokio::test]
     async fn a_station_running_the_conference_reaches_it_from_its_own_node_prompt() {
         let mut config = urf::test_util::test_config();
@@ -323,8 +320,8 @@ mod tests {
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::To(Next::Convers)));
     }
 
-    /// The node offers BBS only when the BBS mode is registered, and
-    /// that needs the forward task as well as the configuration.
+    /// The node offers BBS only when the BBS mode is registered, which
+    /// takes the forward task as well as the configuration.
     #[tokio::test]
     async fn the_node_offers_the_bbs_only_when_the_bbs_can_run() {
         let (ts, _cancel) = spawn_station();

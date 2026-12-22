@@ -285,8 +285,6 @@ impl AppModes {
     }
 }
 
-// ── Maker sub-structs ────────────────────────────────────────
-//
 // Design: [maker-decomposition](/docs/ubbnode/design/maker-decomposition.md)
 
 /// The station's identity and configuration, its monitor log, and when it
@@ -322,8 +320,9 @@ pub struct ServiceHandles {
 }
 
 impl ServiceHandles {
-    /// The forward task and the BBS configuration, when both are there:
-    /// a BBS that cannot route what it is given would swallow mail.
+    /// The forward task and the BBS configuration, or `None` unless both
+    /// are present.  A BBS with no forward task would accept mail that it
+    /// could not route.
     pub(crate) fn bbs(&self) -> Option<(urf::mail::forward::Handle, urf::mail::BbsConfig)> {
         self.forward.clone().zip(self.bbs_config.clone())
     }
@@ -399,10 +398,9 @@ impl Maker {
         Self { handles, mail: Some(mail) }
     }
 
-    /// Build a Gateway mode for an outbound connect.
-    ///
-    /// Asks stationd to place the call.  Returns an [`ErrorStub`] if the
-    /// call fails or the user interrupts it.
+    /// Build a Gateway mode for an outbound connect, by asking stationd to
+    /// place the call.  Returns an [`ErrorStub`] if the call fails or the
+    /// user interrupts it.
     pub(crate) async fn gateway(&self, endpoint: Endpoint, tty: &mut Tty) -> Box<dyn Mode> {
         use self::gateway::GatewayMode;
 
@@ -489,7 +487,7 @@ impl Cache {
         Self::default()
     }
 
-    /// Get an existing cached mode or create a new one.
+    /// Get the mode for `next`, creating it if necessary.
     ///
     /// A resumable mode (one with a [`Kind`]) is taken from the cache, or
     /// created through the [`AppModes`] registry if it is not there.  An
@@ -542,8 +540,8 @@ impl Cache {
     }
 }
 
-/// Whether a line a caller typed asks to go back: `/B` or
-/// `/BYE`, in any case.
+/// Whether a line typed by the caller asks to go back: `/B` or `/BYE`, in
+/// any case.
 pub(crate) fn is_bye(line: &str) -> bool {
     let line = line.trim();
     line.eq_ignore_ascii_case("/B") || line.eq_ignore_ascii_case("/BYE")
@@ -727,7 +725,7 @@ mod tests {
             cache.get_or_create(&Next::Node, &maker, &modes, &state, MockIo::new().tty()).await;
         mode.run(io.tty(), &mut state).await;
 
-        // The mode was created once — verify through cache size.
+        // The mode was created only once, so the cache holds one entry.
         assert_eq!(cache.cached.len(), 1);
         assert!(cache.cached.contains_key(&Kind::Node));
     }
