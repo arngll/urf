@@ -1,24 +1,25 @@
 # Configuration reference
+
 `stationd` and `ubbnode` read one station configuration, station.kdl,
 or the path given on the command line.  `stationd --check` and
-`ubbnode --check` read a file, report every error in it, and otherwise
-print what would run.  `packetd`, `aprsd`,
-`kissemud` and `timberwolf` take `--check` too: each reads its file,
-holds it to its own schema, and prints what would run, or names every
-key the schema refuses, or the first value its parser refuses, and
-exits.  None of them binds, dials, or opens a device.
+`ubbnode --check` read a file and report every error, or else print what
+would run.  `packetd`, `aprsd`, `kissemud` and `timberwolf`
+take `--check` too.  Each holds its file to its own schema.  It names
+every key the schema refuses, or the first value its parser refuses, or
+prints what would run, and exits.  None of them binds, dials, or opens a
+device.
 
 `stationd --port-file PATH` and `aprsd --port-file PATH` write the
 addresses they bound to `PATH` once everything is listening, as a JSON
-list of `service` and `address`, which is how to learn the port when
-the file says port 0.  `PATH` must not exist beforehand.  stationd's
-services are `telnet`, `ssh`, `http`, `smtp`, `pop3`, `imap`, `nntp`,
-`ftp`, `finger`, `relay`, `ttylink`, `ttylink.operator`, and each
-`spawn` block by its own name; a listener that failed to start is
-logged and left out.  aprsd's one service is `aprs`.
+list of `service` and `address`, which gives the port when the file says
+port 0.  `PATH` must not exist beforehand.  stationd's services are
+`telnet`, `ssh`, `http`, `smtp`, `pop3`, `imap`, `nntp`, `ftp`,
+`finger`, `relay`, `ttylink`, `ttylink.operator`, and each `spawn` block
+by its own name.  A listener that failed to start is logged and left
+out.  aprsd's one service is `aprs`.
 
-**Presence means enabled.**  A service runs when its section is
-present in the file; leaving the section out turns it off.
+**Presence means enabled.**  A service runs if its section is present in
+the file, and leaving the section out turns it off.
 
 ## A station's config
 
@@ -105,22 +106,23 @@ ttylink {
 
 ## How to read the tables
 
-Every key is listed under the section it belongs to, as
-`section.key`.  A section that several places share — the listener
-keys, the address kinds, a `duration` — is described once, under
-the path it is first reached on, and the other places name it.
+Every key is listed under the section it belongs to, as `section.key`.
+A section that several places share (the listener keys, the address
+kinds, a `duration`) is described once, under the path it is first
+reached on, and the other places name it.
 
 An `address` names its kind first: `address tcp "127.0.0.1" 8010`,
 `address ax25 "N7LEM-1"`, `address netrom "LEMBBS" quality=200`,
-`address unix "/run/packetd/sessions.sock"`, `address url
-"http://host:port"`.  Which kinds a section takes is listed with it.
+`address unix "/run/packetd/sessions.sock"`,
+`address url "http://host:port"`.  The kinds a section takes are listed
+with it.
 
-Value types: a *string* is quoted; a *station ID* is a string such as
-`"N7LEM-1"`; a *bool* is `#true` or `#false`; an *integer* has the
-range shown; a *path* is a string naming a file or directory; a
-*list* is dash items, `bad_words { - "drat" }`; a *block* has
-children in braces; *blocks* may repeat; a *duration* is written any
-of three ways:
+A *string* is quoted, and a *station ID* is a string such as
+`"N7LEM-1"`.  A *bool* is `#true` or `#false`.  An *integer* has the
+range shown.  A *path* is a string naming a file or directory.  A *list*
+is dash items, `bad_words { - "drat" }`.  A *block* has children in
+braces, and *blocks* may repeat.  A *duration* is written any of three
+ways:
 
 ```kdl
 
@@ -131,7 +133,8 @@ services {
 }
 ```
 
-A section's table says which binary reads it: stationd, ubbnode, or both.
+A section's heading says which binary reads it: stationd, ubbnode, or
+both.
 
 ## `station` (both)
 
@@ -147,12 +150,12 @@ A section's table says which binary reads it: stationd, ubbnode, or both.
 | `station.password_hash.memory_kib` | integer, 8 × `lanes` or more | `19456` | The memory each hash takes, in KiB. |
 | `station.password_hash.passes` | integer, 1 or more | `2` | The passes over that memory. |
 | `station.password_hash.lanes` | integer, 1 or more | `1` | The lanes the memory is split into. |
-| `station.max_data_wait` | duration | `"20ms"` | How long output to a radio circuit waits for more before it goes, from its first byte, so a burst of lines goes as few packets as paclen allows; a full paclen goes at once, and the session's flush or a switch to binary sends what is held.  Telnet and SSH circuits hold nothing (ubbnode). |
+| `station.max_data_wait` | duration | `"20ms"` | How long output to a radio circuit waits for more, from its first byte, so that a burst of lines goes in as few packets as paclen allows.  A full paclen goes at once, and the session's flush or a switch to binary sends what is held.  Telnet and SSH circuits hold nothing (ubbnode). |
 
 ## `tnc` (both)
 
-Present, the binary attaches to packetd, which is
-to the station what a TNC was; absent, it runs unattached.
+If this section is present, the binary attaches to packetd, which is to
+the station what a TNC was.  Otherwise it runs unattached.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -162,21 +165,20 @@ to the station what a TNC was; absent, it runs unattached.
 
 How this station is reached over NET/ROM.  The block is the NET/ROM
 node's identity, its callsign and its alias, in the grammar
-`packetctl.kdl` shares (`urf::packet::identity::parse`).  The aliases
-services are advertised under are each service's own `address
-netrom`: a caller asking for `KZPAD` gets whichever service claimed
-it.  The node's alias is `netrom.alias` alone; the node service names
-none.
+`packetctl.kdl` shares (`urf::packet::identity::parse`).  A service is
+advertised under its own `address netrom`: a caller asking for `KZPAD`
+gets whichever service claimed it.  The node's alias is only
+`netrom.alias`, and the node service names none.
 
-The node answers NET/ROM circuits at `netrom.id`, or at `station.id`
-when there is no `netrom` block, when its alias is whatever
-`packetctl` gave packetd.  packetd names the node in NODES by its own NET/ROM
-callsign and announces it only while something answers there (ukza-4y8),
-so the two must agree: a node at the station callsign needs nothing more
-in packetd, and a node at another ID, say `AB8PA-3`, needs the `netrom`
-block `id "AB8PA-3"` and its NET/ROM ports named `AB8PA-3`.  The
-station callsign is then never advertised, since nothing answers it over
-NET/ROM (usrv-6so.227).
+The node answers NET/ROM circuits at `netrom.id`.  If there is no
+`netrom` block, it answers at `station.id`, and its alias is whatever
+`packetctl` gave packetd.  packetd names the node in NODES by its own
+NET/ROM callsign and announces it only while something answers there, so
+the two must agree.  A node at the station callsign needs nothing more
+in packetd.  A node at another ID, say `AB8PA-3`, needs the `netrom`
+block `id "AB8PA-3"` and its NET/ROM ports named `AB8PA-3`.  The station
+callsign is then never advertised, because nothing answers it over
+NET/ROM.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -184,13 +186,12 @@ NET/ROM (usrv-6so.227).
 | `netrom.alias` | NET/ROM alias | none | The node's alias: what NODES calls it, and what the prompt and INFO show. |
 | `netrom.route` | neighbor, `port=`, `quality=`, `inp3=`, repeats | none | A static NET/ROM route: `route "VK2DOT" port="vhf" quality=200 inp3=#true`, the neighbor locked at that quality (1 to 255), measured by INP3 when `inp3` is `#true`. |
 
-stationd gives packetd the station's identity and static routes with
-`Configure` and the `Route*` operations (packet-api.md, "The Station"),
-at boot and again after packetd restarts, when the configuration
-names any of `netrom`, `rose`, `arngll` or `port`: the NET/ROM node
-is `netrom.id` and `netrom.alias`, and the
-static routes become exactly the ones named here.  A configuration
-that names none of them leaves packetd's identity to `packetctl`.
+If the configuration names any of `netrom`, `rose`, `arngll` or `port`,
+stationd gives packetd the station's identity and static routes, at boot
+and again after packetd restarts.  It uses `Configure` and the `Route*`
+operations (packet-api.md, "The Station").  The NET/ROM node is
+`netrom.id` and `netrom.alias`, and the static routes become exactly the
+ones named here.  Otherwise packetd's identity is left to `packetctl`.
 
 ## `rose` (stationd)
 
@@ -225,10 +226,9 @@ station names.
 
 ## `tls` (ubbnode)
 
-The station's certificate: what a binding that says `tls` and names
-no certificate of its own presents.  It makes no listener TLS by
-itself; a binding without a `tls` block of its own is plain, whatever
-this says.
+The station's certificate, which a binding presents if it says `tls` and
+names no certificate of its own.  A binding without a `tls` block of its
+own is plain, whatever this section says.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -239,14 +239,14 @@ this says.
 ## `ttylink` (stationd)
 
 Where stationd answers a person calling to talk to the operator, and
-where the operator connects to take the calls (session-manager.md
-4.8).  The operator logs in over SSH, as `operator.callsign`, by the
-password or key `identity.db` holds, and opens one session channel
-for each call they will take, up to `operator.slots`.  A call while
-a channel is free gets it; a call while every channel has a call is
-told `operator.busy`, and a call while nothing is connected is told
-`operator.away`; both are then hung up on.  A NET/ROM alias
-advertises the first `ax25` address, so the block names one with it.
+where the operator connects to take the calls (session-manager.md 4.8).
+The operator logs in over SSH, as `operator.callsign`, by the password
+or key `identity.db` holds, and opens one session channel for each call
+they will take, up to `operator.slots`.  If a channel is free, a call
+gets it.  If every channel has a call, the caller is told
+`operator.busy`, and if nothing is connected, `operator.away`.  Both are
+then hung up on.  A NET/ROM alias advertises the first `ax25` address,
+so the block names one with it.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -268,7 +268,7 @@ advertises the first `ax25` address, so the block names one with it.
 
 ## `services` (ubbnode)
 
-Each child is a service; the service runs because its block is
+Each child is a service, and the service runs because its block is
 present.  A service block written at the top level of the file is
 read the same way when `services` does not also have it.
 
@@ -291,8 +291,8 @@ read the same way when `services` does not also have it.
 
 ### `services.node`
 
-The node answers at the station ID whatever this says; the
-block adds addresses of its own.
+The node answers at the station ID whatever this says, and the block
+adds addresses of its own.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -305,7 +305,7 @@ Every listening service takes these.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.telnet.address` | `tcp "host" port`, repeats | none | Bind this address; `"*"` is every interface.  Every address given is listened on. |
-| `services.telnet.address.tls` | block | none | Serve TLS on this binding.  Empty, `tls {}`, it presents the station's certificate, and the file must have a `tls` section; with `cert` and `key`, its own.  Without it the binding is plain. |
+| `services.telnet.address.tls` | block | none | Serve TLS on this binding.  If empty, `tls {}`, it presents the station's certificate, and the file must have a `tls` section.  With `cert` and `key`, it presents its own.  Without it the binding is plain. |
 | `services.telnet.address.tls.cert` | path | none | The binding's own certificate; given with `key`. |
 | `services.telnet.address.tls.key` | path | none | Its private key; given with `cert`. |
 | `services.telnet.transmit` | `"anyone"`, `"local"` or `"proved"` | `"local"` | Who may connect out over the air from a session here without having proved the callsign they logged in as: anyone who reaches the listener, only a caller who reached a loopback listener, or nobody.  A caller who gave a password or an SRP-6a proof may regardless, and so may a station that arrived over the air, which is transmitting already. |
@@ -346,8 +346,8 @@ Every listening service takes these.
 
 ### The address kinds, `services.node.address`
 
-Where a service answers callers.  Each line is one address, and
-lines may repeat.
+Where a service answers callers.  Each line is one address, and lines
+may repeat.
 
 | Form | Meaning |
 | --- | --- |
@@ -358,8 +358,8 @@ lines may repeat.
 
 ### `services.bbs`
 
-The BBS: its settings, its forwarding partners, where it answers,
-and its listeners.  Present, the BBS runs.
+The BBS: its settings, its forwarding partners, where it answers, and
+its listeners.  The BBS runs if this block is present.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -374,7 +374,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.traffic_lifetime_days` | integer | `30` | How long an NTS message is kept. |
 | `services.bbs.bid_lifetime_days` | integer | `60` | How long a BID is remembered. |
 | `services.bbs.max_age_days` | integer | `30` | The oldest a received message may be, by the date on its first R: line, or by the BID lifetime if that is shorter; an older one is held. |
-| `services.bbs.maint` | block | none | Present, the station keeps its own mail: expiring messages past their lifetime, purging what it killed, and forgetting old BIDs.  Absent, it does none of that. |
+| `services.bbs.maint` | block | none | If present, the station expires messages past their lifetime, purges what it killed, and forgets old BIDs.  If absent, it does none of that. |
 | `services.bbs.maint.interval` | duration | `"24h"` | How often maintenance runs.  Zero is refused: to run none, leave the `maint` block out. |
 | `services.bbs.maint.interval.secs` | integer | `0` | The block spelling of a duration: seconds. |
 | `services.bbs.maint.interval.nanos` | integer | `0` | The block spelling of a duration: nanoseconds. |
@@ -402,7 +402,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.nntp` | block | none | An NNTP listener; the listener keys. |
 | `services.bbs.imap` | block | none | An IMAP listener; the listener keys. |
 | `services.bbs.ftp` | block | none | An FTP listener. |
-| `services.bbs.ftp.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`.  With a `tls` block the client connects in the clear and asks for TLS with `AUTH TLS` (explicit FTPS); until it has, no user name or password is taken, and no file or listing is sent except over TLS, by a data connection that resumes the control connection's TLS session.  Implicit FTPS (`ftps://`, port 990) is not served. |
+| `services.bbs.ftp.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`.  With a `tls` block the client connects in the clear and asks for TLS with `AUTH TLS` (explicit FTPS).  Until it has, no user name or password is taken.  A file or listing is sent only over TLS, by a data connection that resumes the control connection's TLS session.  Implicit FTPS (`ftps://`, port 990) is not served. |
 | `services.bbs.ftp.passive_ports` | two integers | `49152 65535` | The passive data port range. |
 | `services.bbs.abtp` | block | none | Answer ABTP forwarding partners. |
 | `services.bbs.abtp.address` | an address kind, repeats | none | Where ABTP answers; the address kinds. |
@@ -421,7 +421,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.forward_remote.rev_fwd_interval` | duration | `0` | The least time between reverse calls, from the last call that reached the partner; `0` is every `fwd_interval`. |
 | `services.bbs.forward_remote.reverse_flag` | bool | `#false` | Call the partner for its mail even with nothing to send. |
 | `services.bbs.forward_remote.max_fbb_block_size` | integer | `10000` | The largest FBB block. |
-| `services.bbs.forward_remote.mbl` | block, `ctrl_z=#true` | absent | Forward to this partner MBL style: a message goes as plain ASCII at its prompt, with no proposals and no compression, ended by `/EX` or, with `ctrl_z=#true`, by Ctrl-Z.  Its SID then offers neither `F` nor `B`.  A partner that sets `allow_b1` or `allow_b2` cannot also be MBL. |
+| `services.bbs.forward_remote.mbl` | block, `ctrl_z=#true` | absent | Forward to this partner MBL style.  A message goes as plain ASCII at its prompt, with no proposals and no compression, ended by `/EX` or, with `ctrl_z=#true`, by Ctrl-Z.  Its SID then offers neither `F` nor `B`.  A partner that sets `allow_b1` or `allow_b2` cannot also be MBL. |
 | `services.bbs.forward_remote.allow_b1` | bool | `#false` | Offer FBB B1. |
 | `services.bbs.forward_remote.allow_b2` | bool | `#false` | Offer FBB B2. |
 | `services.bbs.forward_remote.personal_only` | bool | `#false` | Forward personal messages only. |
@@ -467,9 +467,9 @@ and its listeners.  Present, the BBS runs.
 
 ### `services.aprs`
 
-APRS itself, the digipeater, the IGate, the beacon and the station
-database, is aprsd's, configured in its own file; ubbnode reads the
-database for its `APRS` command and its web pages.
+APRS itself (the digipeater, the IGate, the beacon and the station
+database) belongs to aprsd, which is configured in its own file.
+ubbnode reads the database for its `APRS` command and its web pages.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -478,13 +478,13 @@ database for its `APRS` command and its web pages.
 
 ### `services.relay`
 
-The FBB relay port.  A caller gives a callsign and a password, and
-the port takes the mail it forwards.  A password of the form
-`password$port$call` is a PAT gateway login, as LinBPQ's: the station
-calls `call`, over AX.25 on the port `port` names, or by NET/ROM when
-that is `0`, from the caller's callsign, says `Connected to
-call` or why not, and joins the caller to the call until either end
-hangs up.
+The FBB relay port.  A caller gives a callsign and a password, and the
+port takes the mail it forwards.  A password of the form
+`password$port$call` is a PAT gateway login, as LinBPQ's is.  The
+station then calls `call` from the caller's callsign, over AX.25 on the
+port `port` names, or by NET/ROM if that is `0`.  It says
+`Connected to call` or why it is not, and joins the caller to the call
+until either end hangs up.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -494,9 +494,9 @@ hangs up.
 
 ### `services.beacons`
 
-Periodic UI frames.  One `beacon` node per beacon, its text the
-node's own argument.  `KZ2X-1/N` addressed to `ID` is the Kantronics
-node advertisement; a line addressed to `BEACON` is the
+Periodic UI frames, one `beacon` node per beacon, with its text as the
+node's own argument.  `KZ2X-1/N` addressed to `ID` is the
+Kantronics node advertisement, and a line addressed to `BEACON` is the
 informational kind.
 
 ```kdl
@@ -511,16 +511,16 @@ services {
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.beacons.beacon` | text, and properties | none, repeats | One beacon, its text the node's own argument.  `to=` is the destination it is addressed to, such as `ID` or `BEACON`, and is required; `every=` is how often, and is required.  `from=` is the station ID it is transmitted as, `station.id` when absent; `via=` names digipeaters, comma separated; `port=` names the ports to send on, comma separated, by the names packetd gives them, every port when absent; `name=` is what the logs call it. |
+| `services.beacons.beacon` | text, and properties | none, repeats | One beacon, its text the node's own argument.  `to=` is the destination it is addressed to, such as `ID` or `BEACON`, and `every=` is how often; both are required.  `from=` is the station ID it is transmitted as, `station.id` when absent.  `via=` names digipeaters, comma separated.  `port=` names the ports to send on, comma separated, by the names packetd gives them, and is every port when absent.  `name=` is what the logs call it. |
 
 ### `services.heard`
 
-What the station remembers of the stations it has heard, which
-`MHEARD` lists.  A station is remembered once per port and per way it
-was heard, so one that both sends frames and connects is two lines.
-The list is trimmed in the background rather than as a station is
-heard: `MHEARD` never shows more than `keep` of them, and the rest
-are deleted on the next pass.
+What the station remembers of the stations it has heard, which `MHEARD`
+lists.  A station is remembered once per port and per way it was heard,
+so one that both sends frames and connects is two lines.  The list is
+trimmed in the background rather than as a station is heard.  `MHEARD`
+never shows more than `keep` of them, and the rest are deleted on the
+next pass.
 
 ```kdl
 
@@ -541,15 +541,15 @@ services {
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.spawn.command` | program and arguments | required | `command "/usr/local/bin/wx" "--raw"`. |
-| `services.spawn.attach` | `"tty"`, `"socket"` or `"pty"` | `"tty"` | How stationd attaches the program to the session: `tty` is a socket pair under stationd's line discipline, which the program controls through `Tty` on its station socket; `socket` is a socket pair with no discipline; `pty` is a fresh pseudo-terminal, `signals=#false` clearing `ISIG` (session-manager.md 4.1.1). |
+| `services.spawn.attach` | `"tty"`, `"socket"` or `"pty"` | `"tty"` | How stationd attaches the program to the session.  `tty` is a socket pair under stationd's line discipline, which the program controls through `Tty` on its station socket.  `socket` is a socket pair with no discipline.  `pty` is a fresh pseudo-terminal, and `signals=#false` clears `ISIG` (session-manager.md 4.1.1). |
 | `services.spawn.address` | an address kind, repeats | none | Where the command answers; the address kinds. |
 
 ### `services.gateway`
 
-A caller who reaches a gateway's address is joined to the call it
-names, placed as the node's `CONNECT` places one: from the caller's
-callsign, its SSID flipped when the caller came over the air.  When
-the call ends the caller is at the node.
+A caller who reaches a gateway's address is joined to the call it names,
+which is placed as the node's `CONNECT` places one: from the caller's
+callsign, its SSID flipped when the caller came over the air.  When the
+call ends the caller is at the node.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
