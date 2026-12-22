@@ -108,8 +108,9 @@ before changing what they govern.
   the sequence-number type and the send window that the three connected
   protocols share.
 * `docs/packetd/design/arngll-security.md`: the ARNGLL frame security.
-* `docs/packetd/design/flexnet.md` and `protocol-lore.md`: what the
-  reference implementations do, and why it matters here.
+* `docs/packetd/design/flexnet.md` and `protocol-lore.md`: how FlexNet
+  routes, and protocol behavior that no specification states, with what
+  packetd does about each.
 * `docs/packetd/formal/`: TLA+ models of the AX.25 link, its collisions,
   frame lifetime and compression, with the configurations that check
   them.
