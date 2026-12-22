@@ -114,6 +114,19 @@ fn a_restart_of_a_live_interface_clears_its_calls() {
     );
 }
 
+#[test]
+fn the_end_that_answers_a_dtes_restart_is_the_dce_until_it_asks_for_one_itself() {
+    let mut a = Neighbor::default();
+    assert!(!a.is_dce());
+    let _ = a.restart();
+    let _ = a.on_channel_zero(&restart_confirmation());
+    assert!(!a.is_dce());
+    let _ = a.on_channel_zero(&restart_request());
+    assert!(a.is_dce());
+    let _ = a.t0_expired();
+    assert!(!a.is_dce());
+}
+
 /// The link coming up asks for a restart only when none is asked for
 /// and none has been had: a second request would, on a live
 /// interface, clear the calls the first let through.

@@ -1157,18 +1157,34 @@ pub(super) fn any_neighbor_status() -> impl Strategy<Value = NeighborStatus> {
         prop::option::of(mode()),
         prop::option::of(at()),
         prop::option::of(conditions),
+        prop::option::of(rose_neighbor_state()),
     )
-        .prop_map(|(neighbor, counts, heard_in, last_heard, conditions)| NeighborStatus {
-            neighbor,
-            configured: counts.0,
-            heard_in,
-            last_heard,
-            frames_sent: counts.1,
-            frames_received: counts.2,
-            bytes_sent: counts.3,
-            bytes_received: counts.4,
-            conditions,
-            quality: counts.5,
+        .prop_map(|(neighbor, counts, heard_in, last_heard, conditions, rose)| {
+            NeighborStatus {
+                neighbor,
+                configured: counts.0,
+                heard_in,
+                last_heard,
+                frames_sent: counts.1,
+                frames_received: counts.2,
+                bytes_sent: counts.3,
+                bytes_received: counts.4,
+                conditions,
+                quality: counts.5,
+                rose,
+            }
+        })
+}
+
+fn rose_neighbor_state() -> impl Strategy<Value = rose::NeighborState> {
+    (
+        any::<(bool, u32)>(),
+        one_of::<rose::Role>(),
+        prop::option::of(length()),
+        prop::option::of(length()),
+    )
+        .prop_map(|((restarted, calls), role, restart_again_in, out_of_order_for)| {
+            rose::NeighborState { restarted, role, restart_again_in, out_of_order_for, calls }
         })
 }
 

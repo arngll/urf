@@ -66,6 +66,7 @@ fn status(neighbor: Neighbor, configured: bool) -> NeighborStatus {
         bytes_received: 0,
         conditions: None,
         quality: None,
+        rose: None,
     }
 }
 

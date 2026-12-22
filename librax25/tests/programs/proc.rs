@@ -49,6 +49,7 @@ fn neighbor(address: &str, port: &str, via: &[&str]) -> NeighborStatus {
         bytes_received: 0,
         conditions: None,
         quality: None,
+        rose: None,
     }
 }
 

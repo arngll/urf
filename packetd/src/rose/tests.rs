@@ -20,6 +20,8 @@ use crate::neighbor::Linked as _;
 use crate::served::Thread as _;
 use urf::types::station::testing::id;
 
+mod neighbors;
+
 /// What a ROSE thread for this node at `address`, with no neighbors,
 /// is given, the switch it is on, and where its links send it ROSE.
 fn setup_at(

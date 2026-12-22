@@ -32,6 +32,22 @@ fn the_earliest_deadline_is_the_first_timer_due() {
 }
 
 #[test]
+fn a_timers_deadline_is_known_while_it_runs() {
+    let now = Instant::now();
+    let mut timers = Timers::default();
+    timers.set(Timer::T1(1), now + secs(5));
+    timers.set(Timer::T1(2), now + secs(7));
+    assert_eq!(timers.deadline(Timer::T1(1)), Some(now + secs(5)));
+    timers.set(Timer::T1(1), now + secs(9));
+    assert_eq!(timers.deadline(Timer::T1(1)), Some(now + secs(9)));
+    assert_eq!(timers.deadline(Timer::T2(1)), None);
+    timers.cancel(Timer::T1(1));
+    assert_eq!(timers.deadline(Timer::T1(1)), None);
+    assert_eq!(timers.expired(now + secs(7)), vec![Timer::T1(2)]);
+    assert_eq!(timers.deadline(Timer::T1(2)), None);
+}
+
+#[test]
 fn timers_fire_in_deadline_order_and_one_set_again_is_moved_or_stopped() {
     let mut timers = Timers::default();
     let now = Instant::now();

@@ -958,6 +958,7 @@ fn rose_neighbor_heard(address: &str, port: &str, via: &[&str]) -> NeighborStatu
         bytes_received: 0,
         conditions: None,
         quality: None,
+        rose: None,
     }
 }
 

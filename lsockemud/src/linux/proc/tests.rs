@@ -11,7 +11,7 @@ use urf::types::netrom::routing::{Obsolescence, Quality, Word};
 use urf::types::rose::Address;
 use urf::types::station::testing::id;
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::rose::{Path, Station};
+use urf::wire::rose::{NeighborState, Path, Role, Station};
 use urf::wire::station::{Neighbor, NeighborOptions};
 use urf::wire::{Bounded, Via};
 
@@ -95,6 +95,7 @@ fn heard(address: &str, on: &str, via: &[&str], quality: Option<u8>) -> Neighbor
         bytes_received: 0,
         conditions: None,
         quality,
+        rose: None,
     }
 }
 
@@ -581,6 +582,36 @@ fn rose_neigh_has_a_line_for_each_neighbor_a_route_names_with_its_device_count_o
     .concat();
     let neighbors = RoseRouting::default().neighbors(&neighbors_heard(), &rose_routes(), device);
     assert_eq!(neighbors, expected);
+}
+
+#[test]
+fn rose_neigh_has_each_neighbors_calls_role_restart_and_the_whole_seconds_left_of_its_timers() {
+    let restarted = NeighborState {
+        restarted: true,
+        role: Role::Dce,
+        restart_again_in: None,
+        out_of_order_for: None,
+        calls: 3,
+    };
+    let asked = NeighborState {
+        restarted: false,
+        role: Role::Dte,
+        restart_again_in: Some(Duration::from_millis(179_900)),
+        out_of_order_for: Some(Duration::from_millis(59_100)),
+        calls: 12,
+    };
+    let mut neighbors = neighbors_heard();
+    neighbors[0].rose = Some(restarted);
+    neighbors[1].rose = Some(asked);
+    let routes =
+        [rose_route("3100765432", 10, "KZ2Y", "vhf"), rose_route("3100000000", 4, "N0CALL", "hf")];
+    let expected = [
+        ROSE_NEIGHBORS,
+        "00001 KZ2Y-0    ax0      1   3  DCE     yes   0   0\n",
+        "00002 N0CALL-0  ???      1  12  DTE      no 179  59 RELAY-0\n",
+    ]
+    .concat();
+    assert_eq!(RoseRouting::default().neighbors(&neighbors, &routes, device), expected);
 }
 
 #[test]

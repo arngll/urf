@@ -149,6 +149,7 @@ fn a_neighbor_is_shown_with_its_settings_and_what_was_observed_of_it() {
         bytes_received: 700,
         conditions: None,
         quality: None,
+        rose: None,
     };
     let heard = NeighborStatus {
         heard_in: Some(Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc }),
@@ -244,6 +245,7 @@ fn a_neighbor_is_added_with_its_options_and_shown_with_them() {
         bytes_received: 0,
         conditions: None,
         quality: None,
+        rose: None,
     };
     assert_eq!(
         plan::neighbors(&[status]),

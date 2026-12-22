@@ -565,6 +565,61 @@ fn a_neighbor_lists_each_option_of_each_kind_once() {
     }
 }
 
+fn wire_neighbor_state() -> v1::rose::NeighborState {
+    v1::rose::NeighborState {
+        restarted: false,
+        role: 2,
+        restart_again_in: Some(secs(179)),
+        out_of_order_for: Some(secs(299)),
+        calls: 3,
+    }
+}
+
+#[test]
+fn a_rose_neighbors_state_is_the_same_both_ways_with_its_timers_running_and_not() {
+    let asked = rose::NeighborState {
+        restarted: false,
+        role: rose::Role::Dce,
+        restart_again_in: Some(Duration::from_secs(179)),
+        out_of_order_for: Some(Duration::from_secs(299)),
+        calls: 3,
+    };
+    assert_eq!(rose::NeighborState::try_from(wire_neighbor_state()), Ok(asked));
+    assert_eq!(v1::rose::NeighborState::from(asked), wire_neighbor_state());
+
+    let wire = v1::rose::NeighborState {
+        restarted: true,
+        role: 1,
+        restart_again_in: None,
+        out_of_order_for: None,
+        calls: 0,
+    };
+    let restarted = rose::NeighborState {
+        restarted: true,
+        role: rose::Role::Dte,
+        restart_again_in: None,
+        out_of_order_for: None,
+        calls: 0,
+    };
+    assert_eq!(rose::NeighborState::try_from(wire), Ok(restarted));
+    assert_eq!(v1::rose::NeighborState::from(restarted), wire);
+}
+
+#[test]
+fn a_rose_neighbors_state_out_of_range_is_refused_naming_the_field() {
+    let state = wire_neighbor_state();
+    for (wire, field, why) in [
+        (v1::rose::NeighborState { role: 0, ..state }, "role", "is absent"),
+        (v1::rose::NeighborState { role: 3, ..state }, "role", "3 is no role"),
+    ] {
+        assert_eq!(refused::<rose::NeighborState, _>(wire), named(field, why));
+    }
+    let early = v1::rose::NeighborState { restart_again_in: Some(secs(-1)), ..state };
+    assert_eq!(refused::<rose::NeighborState, _>(early).0, "restart_again_in");
+    let early = v1::rose::NeighborState { out_of_order_for: Some(secs(-1)), ..state };
+    assert_eq!(refused::<rose::NeighborState, _>(early).0, "out_of_order_for");
+}
+
 #[test]
 fn two_rose_routes_are_the_same_as_far_as_the_mask_through_one_neighbor_and_port() {
     let route = |prefix: &str, digits: u32, neighbor: &str, port: &str| rose::Route {

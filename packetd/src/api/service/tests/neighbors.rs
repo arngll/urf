@@ -110,6 +110,40 @@ async fn a_neighbor_a_rose_route_names_is_not_removed() {
 }
 
 #[tokio::test]
+async fn a_neighbor_a_rose_route_names_is_listed_with_its_rose_state_and_another_without() {
+    let station = station_with(false, true);
+    let client = station.registered().await;
+    let rose_alone = station_wire::Identity { netrom: None, arngll: None, ..identity() };
+    station.configure(&client, rose_alone, None).await.unwrap();
+    for call in ["K1ABC", "W1AW"] {
+        station.adds_neighbor(&client, direct(call)).await.unwrap();
+    }
+    let route = crate::identity::RoseRoute {
+        prefix: urf::types::rose::Address::parse_str("3100000000").unwrap(),
+        mask: protocol::rose::route::Mask::new(4).unwrap(),
+        neighbor: id("W1AW"),
+        port: VHF,
+    };
+    station.stack.add_rose(route).unwrap();
+    let not_restarted = rose::NeighborState {
+        restarted: false,
+        role: rose::Role::Dte,
+        restart_again_in: None,
+        out_of_order_for: None,
+        calls: 0,
+    };
+    let expected = [
+        unobserved(direct("K1ABC")),
+        NeighborStatus { rose: Some(not_restarted), ..unobserved(direct("W1AW")) },
+    ];
+    let mut listed = station.neighbors(&client).await;
+    for status in &mut listed {
+        (status.frames_sent, status.bytes_sent) = (0, 0);
+    }
+    assert_eq!(listed, expected);
+}
+
+#[tokio::test]
 async fn a_neighbor_is_listed_with_its_options() {
     let station = station();
     let client = station.registered().await;
@@ -177,6 +211,7 @@ fn unobserved(neighbor: Neighbor) -> NeighborStatus {
         bytes_received: 0,
         conditions: None,
         quality: None,
+        rose: None,
     }
 }
 
@@ -235,6 +270,7 @@ async fn the_neighbor_table_is_the_stations_configured_and_heard_with_what_was_o
             frames_received: 1,
             bytes_received: 28,
             quality: Some(150),
+            rose: None,
             ..unobserved(relayed)
         },
         heard("W1AW", 21),
