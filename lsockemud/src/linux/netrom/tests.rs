@@ -256,6 +256,30 @@ fn t1_n2_t4_and_the_idle_timeout_are_the_circuits_t1_n2_busy_timer_and_idle_time
 }
 
 #[test]
+fn a_t1_or_t4_longer_than_an_hour_is_given_to_packetd_as_an_hour() {
+    for (asked, given) in [(3_599, 3_599), (3_600, 3_600), (3_601, 3_600), (u32::MAX, 3_600)] {
+        let given = Duration::from_secs(given);
+        assert_eq!(CircuitOption::T1(seconds(asked)).setting(), Setting::T1(given), "{asked}");
+        assert_eq!(CircuitOption::T4(seconds(asked)).setting(), Setting::Busy(given), "{asked}");
+    }
+}
+
+#[test]
+fn an_idle_timeout_longer_than_a_day_is_given_to_packetd_as_a_day() {
+    let overflowing = u32::MAX / 60 + 1;
+    for (asked, given) in [
+        (1_439, 86_340),
+        (1_440, 86_400),
+        (1_441, 86_400),
+        (overflowing, 86_400),
+        (u32::MAX, 86_400),
+    ] {
+        let given = Setting::Idle(Some(Duration::from_secs(given)));
+        assert_eq!(CircuitOption::Idle(Minutes(asked)).setting(), given, "{asked}");
+    }
+}
+
+#[test]
 fn a_call_that_fails_is_the_errno_the_kernels_net_rom_gave() {
     let cases = [
         (packet::NotConnected::Failed(Cause::Protocol(NotConnected::Refused)), Errno::CONNREFUSED),

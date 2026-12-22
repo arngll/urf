@@ -994,6 +994,51 @@ fn rose_caller_through(called: &[&str]) -> v1::rose::Caller {
 }
 
 #[test]
+fn ax25_t1_and_t2_are_five_minutes_at_most_and_t3_and_idle_a_day() {
+    use v1::ax25::option::Value as V;
+    let minutes = Duration::from_secs(300);
+    let day = Duration::from_secs(86_400);
+    for (value, setting) in [
+        (V::T1(secs(300)), ax25::Setting::T1(minutes)),
+        (V::T2(secs(300)), ax25::Setting::T2(minutes)),
+        (V::T3(secs(86_400)), ax25::Setting::T3(Some(day))),
+        (V::Idle(secs(86_400)), ax25::Setting::Idle(Some(day))),
+    ] {
+        assert_eq!(ax25::Setting::try_from(option(value)), Ok(setting));
+    }
+    for (value, field, why) in [
+        (V::T1(secs(301)), "t1", "301s is not 1s to 300s"),
+        (V::T2(secs(301)), "t2", "301s is not 0ns to 300s"),
+        (V::T3(secs(86_401)), "t3", "86401s is not 0ns to 86400s"),
+        (V::Idle(secs(86_401)), "idle", "86401s is not 0ns to 86400s"),
+    ] {
+        assert_eq!(refused::<ax25::Setting, _>(option(value)), named(field, why));
+    }
+}
+
+#[test]
+fn netrom_t1_and_the_busy_timer_are_an_hour_at_most_and_idle_a_day() {
+    use v1::netrom::option::Value as V;
+    let option = |value| v1::netrom::Option { value: Some(value) };
+    let hour = Duration::from_secs(3_600);
+    let day = Duration::from_secs(86_400);
+    for (value, setting) in [
+        (V::T1(secs(3_600)), netrom::Setting::T1(hour)),
+        (V::Busy(secs(3_600)), netrom::Setting::Busy(hour)),
+        (V::Idle(secs(86_400)), netrom::Setting::Idle(Some(day))),
+    ] {
+        assert_eq!(netrom::Setting::try_from(option(value)), Ok(setting));
+    }
+    for (value, field, why) in [
+        (V::T1(secs(3_601)), "t1", "3601s is not 1s to 3600s"),
+        (V::Busy(secs(3_601)), "busy", "3601s is not 1s to 3600s"),
+        (V::Idle(secs(86_401)), "idle", "86401s is not 0ns to 86400s"),
+    ] {
+        assert_eq!(refused::<netrom::Setting, _>(option(value)), named(field, why));
+    }
+}
+
+#[test]
 fn a_rose_timer_is_an_hour_at_most() {
     use v1::rose::option::Value as V;
     let option = |value| v1::rose::Option { value: Some(value) };

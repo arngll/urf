@@ -48,6 +48,10 @@ const SO_BINDTODEVICE: i32 = 25;
 const SO_ACCEPTCONN: i32 = 30;
 const SO_PROTOCOL: i32 = 38;
 const SO_DOMAIN: i32 = 39;
+const AX25_T1: i32 = 2;
+const AX25_T3: i32 = 4;
+const AX25_T2: i32 = 5;
+const AX25_IDLE: i32 = 9;
 
 fn text() -> Seqpacket {
     Seqpacket::new(ClientPid::TEXT)
@@ -662,6 +666,71 @@ fn a_setting_of_a_circuit_set_on_a_connected_socket_is_also_changed_at_packetd()
     assert_eq!(decided, Decision::ReplyAndChange { reply, setting });
     assert_eq!(decide(&mut socket, setsockopt(6, &int(0))), done(&[]));
     assert_eq!(decide(&mut socket, setsockopt(8, &int(1))), done(&[]));
+}
+
+#[test]
+fn a_timer_of_any_length_is_accepted_and_reads_back_as_set() {
+    let mut socket = text();
+    for option in [AX25_T1, AX25_T2, AX25_T3, AX25_IDLE] {
+        for value in [301, 86_401, u32::MAX] {
+            assert_eq!(decide(&mut socket, setsockopt(option, &int(value))), done(&[]), "{option}");
+            let read = decide(&mut socket, getsockopt(SOL_AX25_LEVEL, option, 4));
+            assert_eq!(read, done(&int(value)), "{option}");
+        }
+    }
+}
+
+const TIMERS_AND_WHAT_PACKETD_IS_GIVEN: [(i32, u32, Setting); 12] = [
+    (AX25_T1, 299, Setting::T1(Duration::from_secs(299))),
+    (AX25_T1, 300, Setting::T1(Duration::from_secs(300))),
+    (AX25_T1, 301, Setting::T1(Duration::from_secs(300))),
+    (AX25_T2, 299, Setting::T2(Duration::from_secs(299))),
+    (AX25_T2, 300, Setting::T2(Duration::from_secs(300))),
+    (AX25_T2, 301, Setting::T2(Duration::from_secs(300))),
+    (AX25_T3, 86_399, Setting::T3(Some(Duration::from_secs(86_399)))),
+    (AX25_T3, 86_400, Setting::T3(Some(Duration::from_secs(86_400)))),
+    (AX25_T3, 86_401, Setting::T3(Some(Duration::from_secs(86_400)))),
+    (AX25_IDLE, 1_439, Setting::Idle(Some(Duration::from_secs(86_340)))),
+    (AX25_IDLE, 1_440, Setting::Idle(Some(Duration::from_secs(86_400)))),
+    (AX25_IDLE, 1_441, Setting::Idle(Some(Duration::from_secs(86_400)))),
+];
+
+#[test]
+fn a_call_is_placed_and_answered_with_a_timer_no_longer_than_packetd_allows() {
+    for (option, value, setting) in TIMERS_AND_WHAT_PACKETD_IS_GIVEN {
+        let mut socket = bound_on_vhf();
+        assert_eq!(decide(&mut socket, setsockopt(option, &int(value))), done(&[]));
+        let placed = placing(vec![setting.clone()]);
+        assert_eq!(decide(&mut socket, connect(to_n0call())), placed, "{option} {value}");
+        let mut listener = bound_on_vhf();
+        assert_eq!(decide(&mut listener, setsockopt(option, &int(value))), done(&[]));
+        listener.bound(self::listener(Ports::One(vhf()), Iamdigi::Off, 5));
+        let given = Settings::new(vec![Setting::Pid(ClientPid::TEXT), setting]).unwrap();
+        assert_eq!(answered(&listener, "vhf").settings, given, "{option} {value}");
+    }
+}
+
+#[test]
+fn a_t2_longer_than_a_t1_that_are_both_over_five_minutes_are_equal_when_a_call_is_placed() {
+    let mut socket = bound_on_vhf();
+    assert_eq!(decide(&mut socket, setsockopt(AX25_T1, &int(350))), done(&[]));
+    assert_eq!(decide(&mut socket, setsockopt(AX25_T2, &int(400))), done(&[]));
+    let most = Duration::from_secs(300);
+    let given = vec![Setting::T1(most), Setting::T2(most)];
+    assert_eq!(decide(&mut socket, connect(to_n0call())), placing(given));
+}
+
+#[test]
+fn a_live_circuit_is_given_a_timer_no_longer_than_packetd_allows() {
+    let mut socket = connected();
+    for (option, value, setting) in TIMERS_AND_WHAT_PACKETD_IS_GIVEN {
+        let reply = Reply::Done { result: 0, data: Vec::new() };
+        let changed = Decision::ReplyAndChange { reply, setting };
+        let decided = decide(&mut socket, setsockopt(option, &int(value)));
+        assert_eq!(decided, changed, "{option} {value}");
+        let read = decide(&mut socket, getsockopt(SOL_AX25_LEVEL, option, 4));
+        assert_eq!(read, done(&int(value)), "{option} {value}");
+    }
 }
 
 #[test]
@@ -1502,6 +1571,17 @@ fn a_control_that_sets_an_option_changes_the_circuit_and_the_socket_reads_it_bac
     assert_eq!(socket.controlled(&control, at(100)), Controlled::Change(setting));
     let read = decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 10, 4));
     assert_eq!(read, done(&int(128)));
+}
+
+#[test]
+fn a_control_that_sets_a_timer_longer_than_packetd_allows_gives_packetd_its_longest() {
+    let mut socket = connected();
+    let t1 = Action::Set { name: CircuitOptionName::T1, value: 301 };
+    let control = control_of("KZ2X-7", "N0CALL", &["G4KLX"], t1);
+    let setting = Setting::T1(Duration::from_secs(300));
+    assert_eq!(socket.controlled(&control, at(100)), Controlled::Change(setting));
+    let read = decide(&mut socket, getsockopt(SOL_AX25_LEVEL, AX25_T1, 4));
+    assert_eq!(read, done(&int(301)));
 }
 
 #[test]

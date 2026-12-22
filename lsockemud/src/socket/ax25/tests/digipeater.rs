@@ -230,6 +230,16 @@ fn connect_through_a_digipeater_carries_the_options_set_but_no_pid() {
 }
 
 #[test]
+fn connect_through_a_digipeater_carries_a_timer_no_longer_than_packetd_allows() {
+    let mut socket = with_iamdigi(bound_on_vhf());
+    assert_eq!(decide(&mut socket, setsockopt(AX25_T1, &int(301))), done(&[]));
+    let path = sockaddr_ax25(N0CALL, 1, &[marked(KZ2X_1)]);
+    let mut expected = through("KZ2X-7", &[], "KZ2X-1", &[]);
+    expected.dial.options = Settings::new(vec![Setting::T1(Duration::from_secs(300))]).unwrap();
+    assert_eq!(decide(&mut socket, connect(path)), Decision::Place(expected));
+}
+
+#[test]
 fn connect_through_a_digipeater_from_a_socket_of_another_protocol_is_einval() {
     let mut socket = Seqpacket::new(ClientPid::try_from(0x06).unwrap());
     socket.bound(Holding::Station(digipeater_on_vhf()));

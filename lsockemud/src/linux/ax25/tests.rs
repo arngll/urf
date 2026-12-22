@@ -389,6 +389,39 @@ fn an_option_that_is_a_setting_of_a_circuit_is_that_setting() {
 }
 
 #[test]
+fn a_t1_or_t2_longer_than_five_minutes_is_given_to_packetd_as_five_minutes() {
+    for (asked, given) in [(299, 299), (300, 300), (301, 300), (u32::MAX, 300)] {
+        let given = Duration::from_secs(given);
+        assert_eq!(CircuitOption::T1(seconds(asked)).setting(), Setting::T1(given), "{asked}");
+        assert_eq!(CircuitOption::T2(seconds(asked)).setting(), Setting::T2(given), "{asked}");
+    }
+}
+
+#[test]
+fn a_t3_longer_than_a_day_is_given_to_packetd_as_a_day() {
+    for (asked, given) in [(86_399, 86_399), (86_400, 86_400), (86_401, 86_400), (u32::MAX, 86_400)]
+    {
+        let given = Setting::T3(Some(Duration::from_secs(given)));
+        assert_eq!(CircuitOption::T3(seconds(asked)).setting(), given, "{asked}");
+    }
+}
+
+#[test]
+fn an_idle_timeout_longer_than_a_day_is_given_to_packetd_as_a_day() {
+    let overflowing = u32::MAX / 60 + 1;
+    for (asked, given) in [
+        (1_439, 86_340),
+        (1_440, 86_400),
+        (1_441, 86_400),
+        (overflowing, 86_400),
+        (u32::MAX, 86_400),
+    ] {
+        let given = Setting::Idle(Some(Duration::from_secs(given)));
+        assert_eq!(CircuitOption::Idle(Minutes(asked)).setting(), given, "{asked}");
+    }
+}
+
+#[test]
 fn backoff_pidincl_iamdigi_and_so_bindtodevice_are_the_sockets_own() {
     assert!(matches!(read(6, 1), Ok(Sockopt::Socket(SocketOption::Backoff(_)))));
     assert!(matches!(read(8, 1), Ok(Sockopt::Socket(SocketOption::Pidincl(_)))));

@@ -626,6 +626,57 @@ fn an_option_set_on_a_connected_socket_changes_the_circuit_but_netrom_t2() {
 }
 
 #[test]
+fn a_timer_of_any_length_is_accepted_and_reads_back_as_set() {
+    let mut socket = Seqpacket::new();
+    for option in [NETROM_T1, NETROM_T2, NETROM_T4, NETROM_IDLE] {
+        for value in [3_601, u32::MAX] {
+            assert_eq!(decide(&mut socket, setsockopt(option, value)), done(&[]), "{option}");
+            let expected = done(&value.to_le_bytes());
+            assert_eq!(int(&mut socket, SOL_NETROM_LEVEL, option), expected, "{option}");
+        }
+    }
+}
+
+const TIMERS_AND_WHAT_PACKETD_IS_GIVEN: [(i32, u32, Setting); 9] = [
+    (NETROM_T1, 3_599, Setting::T1(Duration::from_secs(3_599))),
+    (NETROM_T1, 3_600, Setting::T1(Duration::from_secs(3_600))),
+    (NETROM_T1, 3_601, Setting::T1(Duration::from_secs(3_600))),
+    (NETROM_T4, 3_599, Setting::Busy(Duration::from_secs(3_599))),
+    (NETROM_T4, 3_600, Setting::Busy(Duration::from_secs(3_600))),
+    (NETROM_T4, 3_601, Setting::Busy(Duration::from_secs(3_600))),
+    (NETROM_IDLE, 1_439, Setting::Idle(Some(Duration::from_secs(86_340)))),
+    (NETROM_IDLE, 1_440, Setting::Idle(Some(Duration::from_secs(86_400)))),
+    (NETROM_IDLE, 1_441, Setting::Idle(Some(Duration::from_secs(86_400)))),
+];
+
+#[test]
+fn a_call_is_placed_and_answered_with_a_timer_no_longer_than_packetd_allows() {
+    for (option, value, setting) in TIMERS_AND_WHAT_PACKETD_IS_GIVEN {
+        let mut socket = bound();
+        assert_eq!(decide(&mut socket, setsockopt(option, value)), done(&[]));
+        let placed = place(node(), "G4KLX", vec![setting.clone()]);
+        assert_eq!(decide(&mut socket, connect(short(G4KLX))), placed, "{option} {value}");
+        let mut listener = bound();
+        assert_eq!(decide(&mut listener, setsockopt(option, value)), done(&[]));
+        listening(&mut listener, 5);
+        let given = Settings::new(vec![setting]).unwrap();
+        assert_eq!(answered(&listener, 0).settings, given, "{option} {value}");
+    }
+}
+
+#[test]
+fn a_live_circuit_is_given_a_timer_no_longer_than_packetd_allows() {
+    let mut socket = connected();
+    for (option, value, setting) in TIMERS_AND_WHAT_PACKETD_IS_GIVEN {
+        let reply = Reply::Done { result: 0, data: Vec::new() };
+        let changed = Decision::ReplyAndChange { reply, setting };
+        assert_eq!(decide(&mut socket, setsockopt(option, value)), changed, "{option} {value}");
+        let expected = done(&value.to_le_bytes());
+        assert_eq!(int(&mut socket, SOL_NETROM_LEVEL, option), expected, "{option} {value}");
+    }
+}
+
+#[test]
 fn an_option_set_before_a_call_connects_changes_nothing_on_a_circuit() {
     let mut socket = bound();
     decide(&mut socket, connect(short(G4KLX)));
