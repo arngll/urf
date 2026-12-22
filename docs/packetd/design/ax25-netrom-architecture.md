@@ -1236,7 +1236,11 @@ reads an SREJ.  What an exchange settles is `XidParams::negotiate`'s to
 say, before a connection and on a link that is up alike.  The three reject
 modes are ordered, implicit reject, selective reject, selective reject
 with the multi-frame form, and the lesser of the two offers is the one
-settled.
+settled.  It is kept in the link's parameters, and the link that comes up,
+whichever end asked for it and at whichever modulus, runs the mode it
+finds there.  LinBPQ is the station this matters to at modulo 8: it
+negotiates by XID, connects with SABM, and from then on asks for a lost
+frame with SREJ.
 
 A command may offer several modes, as Direwolf's and LinBPQ's do (0x86
 0xA8 0x22 is Direwolf's, both reject bits and the multi-frame bit), and
@@ -4086,7 +4090,8 @@ After processing N(R) to acknowledge outgoing frames:
    such a frame as ahead would deliver a stale copy in a later
    frame's place, which the reordering ether showed (ukza-06x): lines
    heard twice and others never.  It is treated as out of sequence
-   and answered with REJ(V(R)) once, right either way: the sender
+   and answered with REJ(V(R)) once, whatever reject mode was settled,
+   right either way: the sender
    goes back to V(R), and a stale copy's data is acknowledged by the
    N(R).  At k ≤ M/2 the band is empty and nothing changes; at k = 7
    and mod 8 the link is go-back-N, as AX.25 2.0 is.

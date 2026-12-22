@@ -860,7 +860,7 @@ impl XidAnswered {
         frame: &Frame,
         modulus: Modulus,
     ) -> (Connected, WindowEffects) {
-        let link = accept_connection(ctx, frame, modulus, ctx.params.reject_mode);
+        let link = accept_connection(ctx, frame, modulus);
         answering(link, modulus)
     }
 }
@@ -2822,12 +2822,10 @@ fn accept_connection(
     ctx: &mut LinkContext,
     frame: &Frame,
     modulus: Modulus,
-    reject_mode: RejectMode,
 ) -> (Connected, WindowEffects) {
     ctx.params = ctx.params.at(modulus);
-    ctx.params.reject_mode = reject_mode;
     let ua = response_u_echoing(ctx, Unnumbered::Ua, frame);
-    let mut connected = Connected::initial(reject_mode, ctx.params.window_size);
+    let mut connected = Connected::initial(ctx.params.reject_mode, ctx.params.window_size);
     connected.windows.guard_lifetime(ctx);
     connected.windows.tx.push(ua);
     let effects = WindowEffects {
@@ -2851,12 +2849,8 @@ fn came_up(
     modulus: Modulus,
     answer: Option<Frame>,
 ) -> (Connected, WindowEffects) {
-    let reject_mode = match modulus {
-        Modulus::Mod128 => ctx.params.reject_mode,
-        Modulus::Mod8 => RejectMode::Rej,
-    };
     ctx.params = ctx.params.at(modulus);
-    let mut connected = Connected::initial(reject_mode, ctx.params.window_size);
+    let mut connected = Connected::initial(ctx.params.reject_mode, ctx.params.window_size);
     connected.windows.guard_lifetime(ctx);
     if let Some(answer) = answer {
         connected.windows.tx.push(answer);
@@ -2916,7 +2910,7 @@ fn modulus_asked_by(frame: &Frame) -> Modulus {
 /// the link remembers for a frame lifetime.
 fn accepted(ctx: &mut LinkContext, frame: &Frame, modulus: Modulus) -> (Connected, WindowEffects) {
     ctx.start_over(modulus);
-    let link = accept_connection(ctx, frame, modulus, RejectMode::Rej);
+    let link = accept_connection(ctx, frame, modulus);
     answering(link, modulus)
 }
 
