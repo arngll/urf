@@ -71,7 +71,19 @@ impl RsCodec {
     pub fn encode(&self, data: &[u8]) -> Vec<u8> {
         let k = 255 - self.nroots;
         assert!(data.len() <= k, "data too long for RS({}, {})", 255, k);
-        todo!()
+
+        let mut remainder = vec![gf256::new(0); 255];
+        for (coefficient, &symbol) in remainder.iter_mut().zip(data) {
+            *coefficient = gf256::new(symbol);
+        }
+        for lead in 0..k {
+            let quotient = remainder[lead];
+            let divisor = self.genpoly.iter().rev();
+            for (coefficient, &g) in remainder[lead..].iter_mut().zip(divisor) {
+                *coefficient -= quotient * g;
+            }
+        }
+        remainder[k..].iter().map(|&coefficient| u8::from(coefficient)).collect()
     }
 
     /// Decode a 255-byte codeword in-place.
