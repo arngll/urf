@@ -41,11 +41,17 @@ stopped waiting, and lsockemud then replies at once.
 librax25 cannot use the C library's wrapper functions to make an
 ordinary system call, because it has replaced them.  It calls the C
 library's `syscall` function instead, which sets `errno` the same way
-the wrappers do.
+the wrappers do.  It does call the C library's signal functions, such as
+`pthread_sigmask` and `sigaction`, because it does not replace them, and
+because the C library reserves some signals for its own use that only
+these functions leave alone.
 
-librax25 does not define `read`, `write`, `close`, `poll` or the other
-functions a program calls on a connected socket.  Those calls go
-straight to the kernel and operate on the Unix-domain socket.
+librax25 does not define `write`, `close`, `poll` or `select`.  Those
+calls go straight to the kernel and operate on the Unix-domain socket.
+It does define `read` and the other functions that receive data.  They
+make the ordinary system call first, and ask lsockemud only for what the
+Unix-domain socket cannot tell the program, such as the sender's address
+or the error that ended a connection.
 
 The `wire` directory holds a second crate, `rax25-wire`.  It defines
 the messages that librax25 and lsockemud exchange and the names that

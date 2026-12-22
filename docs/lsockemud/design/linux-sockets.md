@@ -204,14 +204,17 @@ those files is `open`, and a program may as well use that.
    defines each in the same object as the plain name, so a static link
    works too.  It makes every other real call, and every request to
    lsockemud, with the C library's `syscall`, which sets `errno` as the
-   wrapper would have.  The signal calls of a blocking `connect`,
-   `pthread_sigmask`, `sigpending`, `sigaction` and `signalfd`, are the
-   exception, made through the C library's own functions: the C library
-   keeps signals for itself, leaves them out of `sigfillset` and will
-   not let `pthread_sigmask` block them, where a mask set with the
-   system call alone would block them too.
-   It depends on the `libc` crate for types and numbers and on nothing
-   that might itself call an intercepted function.  The one exception
+   wrapper would have.  The signal calls of a blocking `connect` are
+   the exception, and go through the C library's own functions:
+   `pthread_sigmask`, `sigpending`, `sigaction` and `signalfd`, and the
+   functions that make and read a signal set, `sigemptyset`,
+   `sigfillset`, `sigaddset`, `sigdelset`, `sigismember` and the one
+   behind `SIGRTMAX`.  The C library keeps signals for itself, leaves
+   them out of `sigfillset` and will not let `pthread_sigmask` block
+   them, where a mask set with the system call alone would block them
+   too.  librax25 depends on the `libc` crate for the types, the numbers
+   and the declarations of those functions, and on nothing that might
+   itself call an intercepted function.  The one exception
    to `libc` is the clock a receive reads, `CLOCK_MONOTONIC`, which the
    library reads through rustix.  rustix builds with its `linux_raw`
    backend on each supported target, since nothing in the build asks
@@ -331,8 +334,13 @@ comes first, librax25 restores the program's signal mask, any handler
 whose signal arrived meanwhile then runs, and `connect` returns the
 reply.  When a signal comes first, `sigpending` names the signals
 pending and `sigaction` gives each one's handler.  The lowest numbered
-signal that has a handler decides, as the first signal the kernel
-handled decided whether the call was restarted.  librax25 sends the
+signal that has a handler decides.  In the kernel the first signal
+handled decided whether the call was restarted, and that was not always
+the lowest numbered: the kernel takes a signal such as `SIGSEGV` before
+others, and one sent to the thread before one sent to the process.
+`sigpending` does not tell these apart, so the answer can differ from
+the kernel's when two signals are pending together, one handler asks for
+restarts and the other does not.  librax25 sends the
 interruption on the connection the request went on, and reads the
 reply, which lsockemud now sends at once.  When the reply is that the
 call has connected or failed, `connect` returns that outcome, as the
@@ -582,15 +590,17 @@ empty message is sent, and then forgets the socket.
 
 ## librax25
 
-librax25 defines these functions.  Each either forwards to lsockemud
-or makes the real call, and nothing else.
+librax25 defines these functions.  For a descriptor or a path that is
+not lsockemud's, each makes the real call.  For one of lsockemud's, most
+forward the call and return the reply, and the table says what the
+others do.
 
 | Function | For one of our sockets |
 |---|---|
 | `socket` | Asks lsockemud for the socket |
 | `bind`, `listen`, `getsockname`, `getpeername`, `shutdown` | Forwarded |
 | `setsockopt`, `getsockopt` | Forwarded, except at `SOL_SOCKET`, where only the five options above are |
-| `connect` | Forwarded; fills the socket first when it is non-blocking |
+| `connect` | Forwarded.  On a non-blocking socket, librax25 fills the socket when lsockemud asks and forwards the count.  On a blocking one it blocks signals while it waits, and when a signal with a handler interrupts the call it tells lsockemud and then fills the socket in the same way |
 | `accept`, `accept4` | Asks lsockemud whether the socket listens, then reads the next accepted socket from it with the real `recvmsg` |
 | `sendto`, `sendmsg`, `sendmmsg` | Forwarded when they name an address; otherwise the real call |
 | `read`, `__read_chk`, `readv` | The real call; when it reads nothing on a sequenced-packet socket of ours, lsockemud's answer to an empty read |
@@ -2016,10 +2026,30 @@ makes the calls a real program makes and checks every result and
 input, as `ax25d` starts a service, and is not linked with the library
 at all.
 
+Signals in `connect` are tested in both halves and together.  Against a
+lsockemud the test scripts, C programs linked with the library,
+preloaded with it and linked statically are sent signals during a
+blocking `connect` and during each wait of a non-blocking one, and the
+test checks the messages lsockemud receives as well as what the program
+prints.  Among them are
+two signals pending at once, a reply that waits beside a signal, and a
+lsockemud that stops answering.  lsockemud's own tests send the
+interruption before and after the call connects or fails, on each
+family, and close the connection in its place.  Then programs of each
+family interrupt a call that the real lsockemud is placing on the
+double, and one is ended by a signal in `connect`, after which
+lsockemud must give the call up.
+
+A socket closed on a circuit is tested on each family with the
+disconnect held back in the double: its line must show state 2 and the
+inode 0 until the circuit ends, and on AX.25 `SIOCAX25CTLCON` must
+reach the circuit meanwhile.
+
 The live tests, under `tools/interop.sh`, build `libax25` at its last
 revision before the kernel's removal (`2355f52`), and, at their last
 releases before it, `call` and `listen` from ax25-apps 0.0.8-rc5 and
-`ax25d` and `beacon` from ax25-tools 0.0.10-rc5, all unmodified.  A
+`ax25d`, `beacon`, `rsdwnlnk`, `ax25_call`, `netrom_call` and
+`rose_call` from ax25-tools 0.0.10-rc5, all unmodified.  A
 program of ours, linked with that `libax25` and with librax25, lists the
 ports `ax25_config_load_ports` loads from an `axports` the test writes:
 those whose interface lsockemud serves and whose port the live packetd
@@ -2113,6 +2143,22 @@ preloaded and the service socket named.  The same `ax25d` sets no
 `AX25_IAMDIGI` on a listener either, so an entry such as
 `[KZ2X-9* VIA vhf]` listens as an ordinary station, which the `ax25d`
 test already shows; the live proof of `AX25_IAMDIGI` is `fpad`.
+
+Two sets of tests interrupt a blocking `connect` with `alarm` while the
+live packetd calls a station that never answers.  A program of ours does
+so on each family, once with a handler that restarts system calls and
+once with one that does not, and its output is compared with what the
+same program printed on the kernel's own modules: the result of
+`connect`, of a second and a third, of `poll`, of `SO_ERROR` and of a
+`send`.  The one difference expected is the `send`, which fails with
+`EAGAIN` and not with `ENOTCONN`.  `ax25_call`, `netrom_call` and
+`rose_call`, started with librax25 preloaded, set an alarm of 30
+seconds, and must exit with status 1 after it, printing the text that
+entry T3 of the [errata](../../design/linux-ax25-errata.md) quotes.
+packetd must still be placing the call at that moment, so the station's
+configuration sets the timers that decide it: a T1 of 3 seconds and an
+N2 of 30 on the port, an N2 of 10 for NET/ROM and a T1 of 200 seconds
+for ROSE.
 
 A program of ours, linked with librax25, sends a UI frame with `sendto`
 on a datagram socket, which the other station receives through its own
