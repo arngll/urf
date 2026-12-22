@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 
-// ---------- Minimal telemetry state (mirrors daemon's ChannelTelemetry) ----------
+// A minimal version of the daemon's ChannelTelemetry.
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct FrameKey {
@@ -121,8 +121,6 @@ impl LocalAccumulator {
         self.frames.clear();
     }
 }
-
-// ---------- Benchmarks ----------
 
 /// Spawn N reader threads that poll the telemetry state.
 fn spawn_readers(

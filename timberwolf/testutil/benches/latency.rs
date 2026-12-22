@@ -31,7 +31,7 @@ fn afsk_hdlc_audio(num_frames: usize) -> (Vec<f32>, usize) {
     let mut tx = Afsk1200Tx::new(SR);
     let mut all_samples = Vec::new();
 
-    // Preamble flags for clock sync.
+    // Alternating bits for clock sync.
     let preamble_bits: Vec<bool> = (0..200).map(|i| i % 2 == 0).collect();
     all_samples.extend(tx.encode_bits(&preamble_bits));
 
@@ -77,7 +77,7 @@ fn afsk_decode_pipeline(audio: &[f32]) -> usize {
     frames_decoded
 }
 
-/// Full AFSK pipeline via shared Pipeline (6-path diversity).
+/// Full AFSK pipeline with every diversity path, in one shared `Pipeline`.
 fn afsk_pipeline_decode(audio: &[f32]) -> usize {
     let specs = afsk_diversity_specs(SR);
 
@@ -104,8 +104,6 @@ fn afsk_pipeline_decode(audio: &[f32]) -> usize {
 
     frames_decoded
 }
-
-// ---------- Benchmarks ----------
 
 fn bench_afsk_e2e_single(c: &mut Criterion) {
     let (audio, _) = afsk_hdlc_audio(10);
