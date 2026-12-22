@@ -18,6 +18,7 @@ use urf_protocol::ax25::UnnumberedKind;
 use urf_protocol::ax25::{ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind};
 
 use super::*;
+use crate::neighbor::tests::logged;
 use crate::port;
 use crate::switch::LinkParams;
 
@@ -2665,6 +2666,33 @@ fn is_kind(frame: &Frame) -> UnnumberedKind {
         panic!("an unnumbered frame, not {frame:?}");
     };
     kind
+}
+
+#[test]
+fn a_silent_station_that_answers_the_xid_on_the_link_is_logged_as_one_to_name_v22_minus() {
+    let answered = |kind| Frame::response_u(id("NJ7P"), id("N7LEM"), kind, Final::Final);
+    let xid = answered(Unnumbered::Xid).with_info(xid_offering(&v22_xid(false)).info().clone());
+    for (version, refused, line) in [
+        (
+            Version::Auto,
+            false,
+            " INFO peer left the XID before the link unanswered and answered the one on it; \
+             naming it v22- under peers saves that wait port=vhf remote=N7LEM local=NJ7P\n",
+        ),
+        (Version::Auto, true, ""),
+        (Version::V22Minus, false, ""),
+    ] {
+        let (mut lt, frame_tx, _port_rx, _session) = calling(version, std::vec![]);
+        if refused {
+            deliver(&mut lt, &frame_tx, &answered(Unnumbered::Dm));
+        } else if version == Version::Auto {
+            lt.handle_event(Event::T1Expired);
+            lt.handle_event(Event::T1Expired);
+        }
+        deliver(&mut lt, &frame_tx, &answered(Unnumbered::Ua));
+        let log = logged(|| deliver(&mut lt, &frame_tx, &xid));
+        assert_eq!(log, line, "{version:?} {refused}");
+    }
 }
 
 #[test]

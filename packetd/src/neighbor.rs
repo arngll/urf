@@ -354,7 +354,7 @@ impl<T> Links<T> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 fn largest_unit(up: &session::Established) -> Option<usize> {
     match up {

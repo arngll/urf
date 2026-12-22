@@ -215,6 +215,43 @@ fn a_response_that_cannot_be_read_or_names_modulo_8_ends_the_wait_and_changes_no
 }
 
 #[test]
+fn a_station_silent_to_the_xid_before_the_link_is_told_of_when_it_answers_the_one_on_it() {
+    let told = [Indication::XidAnsweredOnlyOnTheLink];
+    for (version, silent, refused, expected) in [
+        (Version::Auto, 2, false, &told[..]),
+        (Version::Auto, 2, true, &told[..]),
+        (Version::Auto, 1, true, &[]),
+        (Version::V22Minus, 0, false, &[]),
+    ] {
+        let mut ctx = station(version);
+        let (link, _) = calls(&mut ctx);
+        let (link, _, _) = unanswered(&mut ctx, link, silent);
+        let link = if refused { answered(&mut ctx, link, Unnumbered::Dm).0 } else { link };
+        let (link, _) = answered(&mut ctx, link, Unnumbered::Ua);
+        let (link, effects) = hears(link, &mut ctx, response(SREJ_LISTS_AT_128, 2, Final::Final));
+        assert_eq!(link.to_string(), "Connected");
+        assert_eq!(effects.indications, expected, "{version:?} {silent} {refused}");
+    }
+}
+
+#[test]
+fn a_station_that_never_answers_an_xid_is_not_told_of_and_a_second_call_starts_afresh() {
+    let mut ctx = station(Version::Auto);
+    let (link, _) = calls(&mut ctx);
+    let (link, _, _) = unanswered(&mut ctx, link, 2);
+    let (link, _) = answered(&mut ctx, link, Unnumbered::Ua);
+    let (link, _, last) = unanswered(&mut ctx, link, 2);
+    assert_eq!((link.to_string().as_str(), last), ("Connected", negotiation_over()));
+
+    let (link, _) = answered(&mut ctx, link, Unnumbered::Dm);
+    let (link, _) = link.handle(&mut ctx, Event::ConnectRequest);
+    let (link, _) = answered(&mut ctx, link, Unnumbered::Dm);
+    let (link, _) = answered(&mut ctx, link, Unnumbered::Ua);
+    let (_, effects) = hears(link, &mut ctx, response(SREJ_LISTS_AT_128, 2, Final::Final));
+    assert_eq!(effects, negotiation_over());
+}
+
+#[test]
 fn a_response_with_f_clear_is_error_d_and_the_xid_stays_out() {
     let mut ctx = station(Version::V22Minus);
     let link = negotiating(&mut ctx);
