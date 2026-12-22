@@ -106,6 +106,8 @@ struct Response {
     attached: Option<OwnedFd>,
 }
 
+struct AskerGone;
+
 impl Service {
     async fn accept(self, listener: AsyncFd<OwnedFd>) {
         let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
@@ -144,9 +146,9 @@ impl Service {
             Ok(request) => {
                 (<&str>::from(&request), self.respond(request, attached, uid, asker).await)
             }
-            Err(_) => ("unreadable", Some(Response::failed(Errno::PROTO))),
+            Err(_) => ("unreadable", Ok(Response::failed(Errno::PROTO))),
         };
-        let Some(Response { reply, attached }) = response else {
+        let Ok(Response { reply, attached }) = response else {
             tracing::debug!(
                 "uid {}: closed its connection before the reply to its {kind} request",
                 uid.as_raw()
@@ -167,8 +169,8 @@ impl Service {
         attached: Vec<OwnedFd>,
         uid: Uid,
         asker: &mut Incoming,
-    ) -> Option<Response> {
-        let response = match request {
+    ) -> Result<Response, AskerGone> {
+        Ok(match request {
             Request::Socket { domain, kind, protocol } => self.create(domain, kind, protocol).await,
             Request::Open { path } => match self.files.open(&path).await {
                 Ok(file) => Response::attaching(file),
@@ -184,11 +186,9 @@ impl Service {
             Request::GiveBack => Response::replied(self.give_back(attached, uid).await),
             Request::Call(call) => {
                 let presented = attached.into_iter().next();
-                let replied = self.forward_call(call, presented, uid, asker).await;
-                return replied.map(Response::replied);
+                Response::replied(self.forward_call(call, presented, uid, asker).await?)
             }
-        };
-        Some(response)
+        })
     }
 
     async fn create(&self, domain: i32, kind: i32, protocol: i32) -> Response {
@@ -259,18 +259,18 @@ impl Service {
         attached: Option<OwnedFd>,
         uid: Uid,
         asker: &mut Incoming,
-    ) -> Option<Reply> {
+    ) -> Result<Reply, AskerGone> {
         let handle = match self.presented(attached).await {
             Ok(handle) => handle,
-            Err(errno) => return Some(Reply::failed(errno)),
+            Err(errno) => return Ok(Reply::failed(errno)),
         };
         let mut asked = handle.ask(call, uid).await;
         loop {
             let message = tokio::select! {
-                reply = asked.reply() => return Some(reply),
+                reply = asked.reply() => return Ok(reply),
                 received = asker.receive() => match received {
                     Ok(Received::Message(message)) => message,
-                    Ok(Received::Closed) | Err(_) => return None,
+                    Ok(Received::Closed) | Err(_) => return Err(AskerGone),
                 },
             };
             match Interrupted::read(&message.data) {
