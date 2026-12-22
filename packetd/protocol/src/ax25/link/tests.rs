@@ -455,6 +455,36 @@ fn an_enquiry_measures_the_channel_and_allows_for_a_data_frame() {
     assert_eq!(effects.round_trip, RoundTrip::End { allowance: Duration::from_millis(4180) });
 }
 
+fn enquiry_answered(kind: SupervisoryKind) -> (Link, LinkContext, RoundTrip) {
+    let mut ctx = link_context();
+    let (link, _) = send(connected_link(&mut ctx), &mut ctx);
+    let (link, _) = send(link, &mut ctx);
+    let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
+    assert_eq!(effects.round_trip, RoundTrip::Begin);
+    let answer = remote_to_local::s_response(kind, 1, Final::Final);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(answer));
+    (link, ctx, effects.round_trip)
+}
+
+#[test]
+fn an_srej_with_f_set_measures_nothing_since_it_may_have_crossed_the_enquiry() {
+    let (link, mut ctx, round_trip) = enquiry_answered(SupervisoryKind::Srej);
+    assert_eq!(round_trip, RoundTrip::Discard);
+    let rr = remote_to_local::s_response(SupervisoryKind::Rr, 2, Final::Final);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert_eq!(effects.round_trip, RoundTrip::None);
+}
+
+#[test]
+fn an_rr_rnr_or_rej_with_f_set_measures_the_enquiry_it_answers() {
+    for kind in [SupervisoryKind::Rr, SupervisoryKind::Rnr, SupervisoryKind::Rej] {
+        let (_, _, round_trip) = enquiry_answered(kind);
+        let allowance = Duration::from_millis(4180);
+        assert_eq!(round_trip, RoundTrip::End { allowance }, "{kind:?}");
+    }
+}
+
 /// The enquiry T1 running out sends is a fresh command and is
 /// timed; the next T1 sends it again, and an answer could be to
 /// either.
