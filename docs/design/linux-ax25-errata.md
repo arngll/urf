@@ -66,8 +66,9 @@ and a station has to match it to interoperate, Linux's behavior is a
 setting that an operator turns on.  Each setting is scoped as narrowly
 as it can be: to a neighbor declared to be a Linux node, a range of ROSE
 addresses that Linux nodes serve, a call, or a socket.  Nothing in
-packetd, in sessiond (the session daemon) or in timberwolf (the modem)
-follows Linux for a station that has not asked for it.
+packetd, in stationd (the daemon that runs the station's services) or in
+timberwolf (the modem) follows Linux for a station that has not asked
+for it.
 
 lsockemud is a special case, because serving programs written for
 Linux's sockets is its whole purpose.  It reproduces the kernel's
@@ -98,9 +99,8 @@ prefix of the far end's address.
 
 A neighbor's options go in an `options` block under the neighbor's line,
 inside the block for its port in the identity file.  That file is read
-by `packetctl`, the command that controls packetd, and by stationd, the
-daemon that runs the station's services.  `packetctl neighbor add` also
-takes each option as `--option NAME`:
+by `packetctl`, the command that controls packetd, and by stationd.
+`packetctl neighbor add` also takes each option as `--option NAME`:
 
 ```kdl
 port "vhf" {
