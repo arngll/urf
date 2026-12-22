@@ -26,6 +26,19 @@ message Route {
   string port = 4;
 }
 
+message RouteEntry {
+  Route route = 1;
+  repeated Workaround options = 2;
+}
+
+enum Workaround {
+  WORKAROUND_UNSPECIFIED = 0;
+  WORKAROUND_LONG_DATA_PACKETS = 1;
+  WORKAROUND_MESSAGE_PER_PACKET = 2;
+  WORKAROUND_NO_INTERRUPTS = 3;
+  WORKAROUND_RESEND_AFTER_RESET = 4;
+}
+
 // The calling or called station: the X.121 address and the AX.25 one,
 // as a ROSE CALL REQUEST's facilities carry them.
 message Station {

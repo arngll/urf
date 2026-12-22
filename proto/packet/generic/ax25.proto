@@ -29,6 +29,12 @@ enum Version {
   VERSION_2_2 = 2;      // SABME and XID, modulo 128 if the far end agrees
 }
 
+enum Workaround {
+  WORKAROUND_UNSPECIFIED = 0;
+  WORKAROUND_LONG_INFO_FIELDS = 1;
+  WORKAROUND_SEGMENT_UNNEGOTIATED = 2;
+}
+
 enum Modulus {
   MODULUS_UNSPECIFIED = 0;
   MODULUS_8 = 1;
