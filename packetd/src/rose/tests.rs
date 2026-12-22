@@ -2194,6 +2194,7 @@ fn asked_for() -> urf::wire::Settings<Setting> {
         Setting::T3(Duration::from_secs(30)),
         Setting::Idle(Some(Duration::from_secs(60))),
         Setting::Paclen(urf::wire::Bounded::new(4).unwrap()),
+        Setting::HoldBack(Duration::from_secs(7)),
     ];
     urf::wire::Settings::new(settings).unwrap()
 }
@@ -2330,6 +2331,7 @@ fn a_call_is_run_by_the_options_it_is_asked_for_with() {
         t2: Duration::from_secs(20),
         t3: Duration::from_secs(30),
         idle: Some(Duration::from_secs(60)),
+        hold_back: Duration::from_secs(7),
         paclen: NonZeroUsize::new(4).unwrap(),
         ..usual
     };
@@ -2349,6 +2351,23 @@ fn a_call_nobody_answers_within_the_t1_it_asks_for_is_cleared() {
     rose.now += Duration::from_secs(10);
     rose.fire_timers();
     assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
+}
+
+#[test]
+fn data_is_acknowledged_once_the_hold_back_the_call_asks_for_has_passed() {
+    let (mut rose, _l, r) = switching();
+    let call = Dial { options: asked_for(), ..dial(THERE, id("VK2DOT")) };
+    let _session = dialed(&mut rose, call);
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    r.sends(&mut rose, &on(lci(1), data(0, 0, b"CQ")));
+    rose.now += Duration::from_secs(6);
+    rose.fire_timers();
+    assert_eq!(r.heard(), vec![]);
+    rose.now += Duration::from_secs(1);
+    rose.fire_timers();
+    let nr = urf_protocol::seq::Seq::new(1, urf_protocol::seq::Mod8).unwrap();
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::Rr { nr })]);
 }
 
 #[test]
@@ -2505,6 +2524,7 @@ fn an_option_set_on_a_call_is_answered_with_what_is_in_effect() {
     for (asked, in_effect) in [
         (Setting::T2(secs(20)), Setting::T2(secs(20))),
         (Setting::T3(secs(30)), Setting::T3(secs(30))),
+        (Setting::HoldBack(secs(7)), Setting::HoldBack(secs(7))),
         (Setting::Idle(Some(secs(60))), Setting::Idle(Some(secs(60)))),
         (paclen(4), paclen(4)),
         (paclen(1000), paclen(1000)),

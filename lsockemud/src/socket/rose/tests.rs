@@ -411,6 +411,7 @@ fn connect_calls_the_address_and_callsign_by_the_digipeaters_with_the_options_se
         Setting::T2(Duration::from_secs(60)),
         Setting::T3(Duration::from_secs(90)),
         Setting::Idle(Some(Duration::from_secs(120))),
+        Setting::HoldBack(Duration::from_secs(9)),
     ];
     let decided = decide(&mut socket, connect(full(FAR, G4KLX, &[N0CALL_7])));
     let placed = place(name("3100123456", "KZ2X-1"), Some("G4KLX"), &["N0CALL-7"], options);
@@ -744,7 +745,8 @@ fn a_call_is_answered_with_the_options_set_and_makes_a_socket_named_as_the_kerne
     decide(&mut listener, ioctl(SIOCRSSCAUSE, &[0x05, 0x01]));
     listening(&mut listener, 5);
     let Answer { settings, mut socket, caller } = answered(&listener, 0);
-    let options = vec![Setting::T1(Duration::from_secs(30))];
+    let options =
+        vec![Setting::T1(Duration::from_secs(30)), Setting::HoldBack(Duration::from_secs(9))];
     assert_eq!(settings, Settings::new(options).unwrap());
     assert_eq!(caller, callers_name());
     assert_eq!(socket.ringing(), Ringing::No);
@@ -947,7 +949,11 @@ fn a_circuit_option_set_on_a_connected_socket_changes_the_circuit() {
         setting: Setting::Idle(None),
     };
     assert_eq!(decide(&mut socket, setsockopt(ROSE_IDLE, 0)), idle);
-    assert_eq!(decide(&mut socket, setsockopt(ROSE_HOLDBACK, 3)), done(&[]));
+    let holdback = Decision::ReplyAndChange {
+        reply: Reply::Done { result: 0, data: Vec::new() },
+        setting: Setting::HoldBack(Duration::from_secs(3)),
+    };
+    assert_eq!(decide(&mut socket, setsockopt(ROSE_HOLDBACK, 3)), holdback);
     assert_eq!(decide(&mut socket, setsockopt(ROSE_QBITINCL, 1)), done(&[]));
     assert_eq!(decide(&mut bound(), setsockopt(ROSE_T3, 90)), done(&[]));
 }

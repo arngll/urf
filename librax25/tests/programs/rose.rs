@@ -192,6 +192,7 @@ fn client(linking: Linking) {
         option(v1::rose::option::Value::T2(seconds(60))),
         option(v1::rose::option::Value::T3(seconds(90))),
         option(v1::rose::option::Value::Idle(seconds(600))),
+        option(v1::rose::option::Value::HoldBack(seconds(9))),
     ];
     assert_eq!(daemon.recorder.rose_connects(), far_called(carried));
 }

@@ -493,6 +493,7 @@ async fn a_connect_carries_the_rose_options_set_before_it_and_each_reads_back_as
         setting(v1::rose::option::Value::T2(seconds(60))),
         setting(v1::rose::option::Value::T3(seconds(90))),
         setting(v1::rose::option::Value::Idle(seconds(600))),
+        setting(v1::rose::option::Value::HoldBack(seconds(9))),
     ];
     assert_eq!(recorder.rose_connects(), vec![far_called(carried)]);
     for (name, value) in options {
@@ -507,8 +508,12 @@ async fn a_circuit_option_set_on_a_connected_socket_is_set_on_its_circuit() {
     assert_eq!(lsockemud.call(&socket, rose_option(ROSE_HOLDBACK, 4)).await, done(&[]));
     assert_eq!(lsockemud.call(&socket, rose_option(ROSE_T2, 45)).await, done(&[]));
     let options =
-        until(|| Some(recorder.rose_options(0)).filter(|options| !options.is_empty())).await;
-    assert_eq!(options, vec![setting(v1::rose::option::Value::T2(seconds(45)))]);
+        until(|| Some(recorder.rose_options(0)).filter(|options| options.len() == 2)).await;
+    let changed = vec![
+        setting(v1::rose::option::Value::HoldBack(seconds(4))),
+        setting(v1::rose::option::Value::T2(seconds(45))),
+    ];
+    assert_eq!(options, changed);
 }
 
 #[tokio::test]

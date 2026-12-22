@@ -568,6 +568,7 @@ impl Sample for Rose {
             seconds(1..=3600).prop_map(S::T3),
             off_or_seconds().prop_map(S::Idle),
             bounded().prop_map(S::Paclen),
+            seconds(1..=3600).prop_map(S::HoldBack),
         ]
         .boxed()
     }

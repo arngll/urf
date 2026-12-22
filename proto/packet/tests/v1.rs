@@ -88,6 +88,7 @@ fn an_option_is_named_by_its_own_field_number() {
     assert_eq!(ax25::OptionName::Compression as i32, 11);
     assert_eq!(netrom::OptionName::Paclen as i32, 6);
     assert_eq!(rose::OptionName::T3 as i32, 3);
+    assert_eq!(rose::OptionName::HoldBack as i32, 6);
 }
 
 #[test]

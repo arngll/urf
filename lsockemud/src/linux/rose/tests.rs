@@ -257,7 +257,10 @@ fn the_timers_and_the_holdback_take_any_number_of_seconds_from_1() {
     assert_eq!(most, Ok(Sockopt::Circuit(CircuitOption::T1(seconds(u32::MAX)))));
     assert_eq!(Sockopt::read(3, &int(60)), Ok(Sockopt::Circuit(CircuitOption::T2(seconds(60)))));
     assert_eq!(Sockopt::read(4, &int(90)), Ok(Sockopt::Circuit(CircuitOption::T3(seconds(90)))));
-    assert_eq!(Sockopt::read(7, &int(10)), Ok(Sockopt::Holdback(seconds(10))));
+    assert_eq!(
+        Sockopt::read(7, &int(10)),
+        Ok(Sockopt::Circuit(CircuitOption::Holdback(seconds(10))))
+    );
     for number in [2, 3, 4, 7] {
         assert_eq!(Sockopt::read(number, &int(0)), Err(Errno::INVAL), "{number}");
     }
@@ -298,7 +301,10 @@ fn an_option_is_written_as_an_int_cut_to_the_length_asked() {
     assert_eq!(Sockopt::Circuit(CircuitOption::T2(seconds(60))).write(length(4)), [60, 0, 0, 0]);
     assert_eq!(Sockopt::Circuit(CircuitOption::T3(seconds(90))).write(length(4)), [90, 0, 0, 0]);
     assert_eq!(Sockopt::Circuit(CircuitOption::Idle(Minutes(9))).write(length(4)), [9, 0, 0, 0]);
-    assert_eq!(Sockopt::Holdback(seconds(10)).write(length(4)), [10, 0, 0, 0]);
+    assert_eq!(
+        Sockopt::Circuit(CircuitOption::Holdback(seconds(10))).write(length(4)),
+        [10, 0, 0, 0]
+    );
     assert_eq!(Sockopt::Defer(Defer::On).write(length(4)), [1, 0, 0, 0]);
     assert_eq!(Sockopt::Defer(Defer::Off).write(length(4)), [0, 0, 0, 0]);
     assert_eq!(Sockopt::Qbitincl(Qbitincl::On).write(length(4)), [1, 0, 0, 0]);
@@ -313,7 +319,7 @@ fn an_option_never_set_is_the_kernels_default() {
         (SockoptName::T3, Sockopt::Circuit(CircuitOption::T3(seconds(180)))),
         (SockoptName::Idle, Sockopt::Circuit(CircuitOption::Idle(Minutes(0)))),
         (SockoptName::Qbitincl, Sockopt::Qbitincl(Qbitincl::Off)),
-        (SockoptName::Holdback, Sockopt::Holdback(seconds(5))),
+        (SockoptName::Holdback, Sockopt::Circuit(CircuitOption::Holdback(seconds(5)))),
     ];
     for (name, default) in cases {
         assert_eq!(Sockopt::default_of(name), default, "{name:?}");
@@ -329,7 +335,7 @@ fn each_option_is_named_by_its_number() {
         (Sockopt::Circuit(CircuitOption::T3(seconds(1))), SockoptName::T3),
         (Sockopt::Circuit(CircuitOption::Idle(Minutes(1))), SockoptName::Idle),
         (Sockopt::Qbitincl(Qbitincl::On), SockoptName::Qbitincl),
-        (Sockopt::Holdback(seconds(1)), SockoptName::Holdback),
+        (Sockopt::Circuit(CircuitOption::Holdback(seconds(1))), SockoptName::Holdback),
     ];
     for (option, name) in cases {
         assert_eq!(option.name(), name, "{option:?}");
@@ -337,13 +343,14 @@ fn each_option_is_named_by_its_number() {
 }
 
 #[test]
-fn t1_t2_t3_and_the_idle_timeout_are_the_circuits() {
+fn t1_t2_t3_the_idle_timeout_and_the_holdback_are_the_circuits() {
     let cases = [
         (CircuitOption::T1(seconds(30)), Setting::T1(Duration::from_secs(30))),
         (CircuitOption::T2(seconds(60)), Setting::T2(Duration::from_secs(60))),
         (CircuitOption::T3(seconds(90)), Setting::T3(Duration::from_secs(90))),
         (CircuitOption::Idle(Minutes(0)), Setting::Idle(None)),
         (CircuitOption::Idle(Minutes(5)), Setting::Idle(Some(Duration::from_secs(300)))),
+        (CircuitOption::Holdback(seconds(10)), Setting::HoldBack(Duration::from_secs(10))),
     ];
     for (circuit, setting) in cases {
         assert_eq!(Setting::from(circuit), setting, "{circuit:?}");
@@ -439,7 +446,7 @@ fn any_numbered_option() -> impl Strategy<Value = (i32, Sockopt)> {
         any::<u32>().prop_map(|n| (5, Sockopt::Circuit(CircuitOption::Idle(Minutes(n))))),
         prop_oneof![Just(Qbitincl::Off), Just(Qbitincl::On)]
             .prop_map(|qbitincl| (6, Sockopt::Qbitincl(qbitincl))),
-        (1..=u32::MAX).prop_map(|n| (7, Sockopt::Holdback(seconds(n)))),
+        (1..=u32::MAX).prop_map(|n| (7, Sockopt::Circuit(CircuitOption::Holdback(seconds(n))))),
     ]
 }
 

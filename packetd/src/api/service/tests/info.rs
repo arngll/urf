@@ -37,7 +37,7 @@ async fn info_gives_what_each_protocol_offers_and_the_figures_of_a_stream() {
         }),
         rose: Some(Offered {
             largest_packet: 32_639,
-            live_options: vec![R::T2, R::T3, R::Idle, R::Paclen],
+            live_options: vec![R::T2, R::T3, R::Idle, R::Paclen, R::HoldBack],
         }),
         arngll: true,
         max_queued: 8,
