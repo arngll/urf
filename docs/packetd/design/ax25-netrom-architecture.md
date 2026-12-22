@@ -3729,7 +3729,8 @@ routes give for the address that can take it (`next_leg`), a free
 channel from the neighbor's allocator, keeps the rest as its
 alternatives, and sends CALL REQUEST with facilities naming the called
 address under the callsign the endpoint calls there (the operator's
-own when it names none) and this node's under the operator's.  Data goes to the
+own when it names none) and this node's under the operator's, each with
+the digipeaters the client gives for that side.  Data goes to the
 session while it has room and is kept, with the far end told RNR,
 while it has none; a session that lets go clears the call.  The
 call's timer and idle timer, and each neighbor's T0, are kept
@@ -5781,10 +5782,11 @@ On a ROSE call, T1, T2, T3, the idle timeout and paclen replace the
 node's own, paclen as long as the largest packet but no longer than one
 DATA packet the link to the neighbor carries.  An `Answer` gives them as the
 call is accepted, so T1, which times a CALL REQUEST, has nothing left to
-do there.  The digipeaters a ROSE call names are for the switch at the
-called address to reach the station through.  They go in the CALL REQUEST
-and take no part in routing it, so a call to a name bound here rings here
-whatever they are.
+do there.  A ROSE call names digipeaters for each side: those through
+which the switch at the called address is to reach the station called, and
+those through which the caller reached its own switch.  Both go in the
+CALL REQUEST and take no part in routing it, so a call to a name bound
+here rings here whatever they are.
 
 **Options on a live circuit.**  These can change while a circuit runs: on
 AX.25, paclen, the window, N2, T1, T2, T3, the idle timeout and the PID;

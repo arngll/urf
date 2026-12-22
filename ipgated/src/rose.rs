@@ -7,7 +7,7 @@ use urf::types::rose::Address;
 use urf::types::station;
 use urf::wire::Settings;
 use urf::wire::calls::{Bind, Rose};
-use urf::wire::rose::{self, Identifiers, Path, UserData};
+use urf::wire::rose::{self, Digipeaters, Identifiers, UserData};
 
 use crate::lines::{Event, Line, Lines, Told, Unwritten};
 
@@ -63,7 +63,7 @@ impl Side {
         let dial = rose::Dial {
             destination: to,
             called: Some(callsign()),
-            via: Path::DIRECT,
+            via: Digipeaters::DIRECT,
             options: Settings::default(),
             user_data: ip(),
         };

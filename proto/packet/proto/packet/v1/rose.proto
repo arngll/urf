@@ -71,6 +71,7 @@ message Dial {
   repeated packet.v1.ax25.Address via = 3;  // digipeater facility, 0-6
   repeated Option options = 4;
   bytes user_data = 5;
+  repeated packet.v1.ax25.Address calling_via = 6;
 }
 
 message Progress {

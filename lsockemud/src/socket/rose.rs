@@ -9,7 +9,9 @@ use rustix::io::Errno;
 use urf::packet;
 use urf::types::station;
 use urf::wire::calls::{self, Bind, CircuitStatus, Never, Rose};
-use urf::wire::rose::{self as wire, Caller, Cause, Dial, Party, Setting, Station, UserData};
+use urf::wire::rose::{
+    self as wire, Caller, Cause, DIGIPEATERS, Dial, Digipeaters, Party, Setting, Station, UserData,
+};
 use urf::wire::station::Identity;
 use urf::wire::{Conflict, Settings};
 
@@ -33,7 +35,6 @@ use crate::socket::{
     Privilege, Reading, Reported, Ringing, SocketLevel, Written, refuse,
 };
 
-const MAX_DIGIPEATERS: usize = 6;
 const QUALIFIED: u8 = 1;
 const DATA: u8 = 0;
 const NO_CIRCUIT: u32 = 0;
@@ -411,7 +412,7 @@ impl Seqpacket {
         interfaces: &Interfaces,
     ) -> Result<Decision<Self>, Errno> {
         let peer = Sockaddr::read(octets)?;
-        if self.digipeaters() + peer.digipeaters().len() > MAX_DIGIPEATERS {
+        if self.digipeaters() + peer.digipeaters().len() > DIGIPEATERS {
             return Err(Errno::INVAL);
         }
         if let Restart::Answered(decision) = self.restart() {
@@ -434,7 +435,9 @@ impl Seqpacket {
 
     fn place(&self, from: &Sockaddr, peer: &Sockaddr) -> Result<Place<Rose>, Errno> {
         let station = from.station().ok_or(Errno::ADDRNOTAVAIL)?;
-        let via = peer.path()?;
+        let via = Digipeaters::called_side(peer.path()?)
+            .with_calling_side(from.path()?)
+            .ok_or(Errno::INVAL)?;
         let options = self.options.settings().map_err(|_| Errno::INVAL)?;
         let destination = peer.address();
         let called = peer.called();

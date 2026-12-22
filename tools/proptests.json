@@ -1057,6 +1057,10 @@
     "round_trip": "urf wire::tests::properties::rose_connect_request::comes_back",
     "never_panics": "urf wire::tests::properties::rose_connect_request::altered_parses_or_is_refused"
   },
+  "urf/src/wire/rose.rs::Digipeaters": {
+    "round_trip": "urf wire::tests::properties::rose_connect_request::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_connect_request::altered_parses_or_is_refused"
+  },
   "urf/src/wire/rose.rs::Established": {
     "round_trip": "urf wire::tests::properties::rose_answered::comes_back",
     "never_panics": "urf wire::tests::properties::rose_answered::altered_parses_or_is_refused"

@@ -277,7 +277,7 @@ impl TryFrom<Endpoint> for Dial {
             },
             Endpoint::Netrom { dst, user } => Self::Netrom { name: dst, user },
             Endpoint::Rose { dst, user, called } => {
-                let (via, options) = (rose::Path::DIRECT, Settings::default());
+                let (via, options) = (rose::Digipeaters::DIRECT, Settings::default());
                 let user_data = rose::UserData::default();
                 Self::Rose {
                     user,

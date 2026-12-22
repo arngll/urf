@@ -262,7 +262,7 @@ impl Args {
                 dial: x25::Dial {
                     destination: rose::Address::parse(&station)?,
                     called: self.to_call.as_deref().map(id).transpose()?,
-                    via: x25::Path::DIRECT,
+                    via: x25::Digipeaters::DIRECT,
                     user_data: x25::UserData::default(),
                     options: Settings::default(),
                 },

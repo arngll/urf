@@ -1528,9 +1528,9 @@ impl Rose {
         self.place(
             Placing {
                 called: Station { address: destination, ax25: called.unwrap_or(from.ax25) },
-                called_digis: via.into_vec(),
+                called_digis: via.called().to_vec(),
                 calling: from,
-                calling_digis: vec![],
+                calling_digis: via.calling().to_vec(),
                 options,
                 user_data,
             },
@@ -1682,7 +1682,7 @@ impl Rose {
                 ax25: Some(ax25),
                 calling,
                 user: Some(user),
-                via: vec![],
+                via: placing.calling_digis.into_iter().rev().collect(),
                 neighbor: node,
                 held,
                 user_data: placing.user_data,

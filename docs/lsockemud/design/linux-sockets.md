@@ -1116,7 +1116,7 @@ and a callsign, with digipeaters, in `sockaddr_rose` or
 | The program | lsockemud |
 |---|---|
 | `bind` to a ROSE interface's X.121 address and a callsign | Finds the interface by its address (`EADDRNOTAVAIL` when no ROSE interface has it). The callsign is the caller's association when there is one, as the kernel replaced it, and otherwise the one given. Holds the address and callsign as a ROSE name; with the null callsign it holds nothing until the socket listens. A second `bind` fails with `EINVAL` |
-| `connect` to an X.121 address and a callsign, through digipeaters | Places a call from the name to that address and callsign by those digipeaters, with the options set so far. A socket that is not bound is first bound as the kernel bound it: to the first ROSE interface (`ENETUNREACH` when there is none) with the caller's association for its callsign (`EINVAL` when the user has none) |
+| `connect` to an X.121 address and a callsign, through digipeaters | Places a call from the name to that address and callsign by those digipeaters, with the options set so far. The digipeaters the socket was bound with go with the call as the caller's own, in the order `bind` gave them, and with more than six on the two sides together `connect` fails with `EINVAL`, as in the kernel. A socket that is not bound is first bound as the kernel bound it: to the first ROSE interface (`ENETUNREACH` when there is none) with the caller's association for its callsign (`EINVAL` when the user has none) |
 | `listen`, `accept` | Listens at the name; answers each call as it rings, or with `ROSE_DEFER` leaves it ringing. A second `listen` fails with `EOPNOTSUPP`, and `listen` on a socket that is connecting or connected with `EINVAL`, as in the kernel |
 | `write`, `read` | One packet each, as the next paragraph says. With `ROSE_QBITINCL` the first octet of each says whether it is qualified data, nonzero for qualified on a write and 1 or 0 on a read, and is not part of the data; without it qualified data is read as data |
 | `getsockname`, `getpeername` | Always the full form: the socket's address, callsign and digipeaters, or the far end's |
@@ -2021,10 +2021,6 @@ is the same code for each.
 * `netromd` has nothing to do.  packetd keeps the NET/ROM routes and
   broadcasts NODES, and an interface's alias is advertised while a
   program listens there, not from `nrbroadcast`.
-* A ROSE socket bound with digipeaters keeps them for `getsockname`
-  and sends none of them: packet.v1 has one path for a call, which is
-  the one `connect` names, where the kernel's call request carried the
-  source's digipeaters beside the destination's.
 * Of two sockets listening with the null callsign at one address, the
   one that began to listen last receives a call, where the kernel gave
   it to the one bound last.
@@ -2036,8 +2032,9 @@ is the same code for each.
   Five or seven octets that are not are refused with `EINVAL`, where the
   kernel compared any octets with its interfaces and routes.  The
   callsigns and digipeaters of an AX.25 or NET/ROM route structure are
-  read the same way.  The null callsign in the path of a `connect` is
-  refused with `EINVAL`.  A `connect` to the null callsign calls the
+  read the same way.  The null callsign in the path of a `connect`,
+  or among the digipeaters of the ROSE socket that connects, is refused
+  with `EINVAL`.  A `connect` to the null callsign calls the
   address with no callsign named.
 * A ROSE `write` longer than the call's paclen goes as a sequence of
   DATA packets joined with the M bit, and a sequence that arrives is

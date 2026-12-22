@@ -14,7 +14,49 @@ use super::{
 use crate::types::rose::{Address, DIGITS, Digit, Prefix};
 use crate::types::{port, station};
 
-pub type Path = Via<6>;
+pub const DIGIPEATERS: usize = 6;
+
+pub type Path = Via<DIGIPEATERS>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Digipeaters {
+    called: Path,
+    calling: Path,
+}
+
+impl Digipeaters {
+    pub const DIRECT: Self = Self::called_side(Path::DIRECT);
+
+    pub const fn called_side(called: Path) -> Self {
+        Self { called, calling: Path::DIRECT }
+    }
+
+    pub fn with_calling_side(self, calling: Path) -> Option<Self> {
+        (self.called.len() + calling.len() <= DIGIPEATERS).then_some(Self { calling, ..self })
+    }
+
+    fn parse(
+        via: Vec<v1::ax25::Address>,
+        calling_via: Vec<v1::ax25::Address>,
+    ) -> Result<Self, Malformed> {
+        let called = Path::parse("via", via)?;
+        let calling = Path::parse("calling_via", calling_via)?;
+        let (on_called, on_calling) = (called.len(), calling.len());
+        Self::called_side(called).with_calling_side(calling).ok_or_else(|| {
+            let why =
+                format!("{on_calling} and the {on_called} of via are more than {DIGIPEATERS}");
+            Malformed::new("calling_via", why)
+        })
+    }
+
+    pub fn called(&self) -> &Path {
+        &self.called
+    }
+
+    pub fn calling(&self) -> &Path {
+        &self.calling
+    }
+}
 
 const DNIC_DIGITS: usize = 4;
 const TIMER_LEAST: Duration = Duration::from_secs(1);
@@ -432,7 +474,7 @@ impl From<Setting> for v1::rose::Option {
 pub struct Dial {
     pub destination: Address,
     pub called: Option<station::Id>,
-    pub via: Path,
+    pub via: Digipeaters,
     pub options: Settings<Setting>,
     pub user_data: UserData,
 }
@@ -444,7 +486,7 @@ impl TryFrom<v1::rose::Dial> for Dial {
         Ok(Self {
             destination: required(dial.destination, "destination")?,
             called: optional(dial.called, "called")?,
-            via: Path::parse("via", dial.via)?,
+            via: Digipeaters::parse(dial.via, dial.calling_via)?,
             options: Settings::parse("options", dial.options)?,
             user_data: UserData::parse("user_data", dial.user_data)?,
         })
@@ -456,9 +498,10 @@ impl From<Dial> for v1::rose::Dial {
         Self {
             destination: Some(dial.destination.into()),
             called: dial.called.map(Into::into),
-            via: dial.via.wire(),
+            via: dial.via.called.wire(),
             options: dial.options.wire(),
             user_data: dial.user_data.into(),
+            calling_via: dial.via.calling.wire(),
         }
     }
 }

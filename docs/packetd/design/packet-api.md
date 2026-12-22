@@ -333,8 +333,10 @@ callsign and an SSID, and a frame may carry a path of up to eight
 digipeaters.  A NET/ROM address names both a node and a user, each a
 callsign and SSID, and either may also be known by aliases, any number
 of which may stand for one address.  A ROSE address is an X.121 address
-together with an AX.25 address, and a ROSE call may carry a path of up
-to six digipeaters.  An ARNGLL address is a HAM-64 address, and an ARNGLL
+together with an AX.25 address, and a ROSE call may carry two paths, the
+digipeaters between the station calling and its switch and those between
+the station called and its own, of up to six digipeaters together.  An
+ARNGLL address is a HAM-64 address, and an ARNGLL
 frame is addressed to one station, to all stations, or to a multicast
 group.  A group belongs to IPv4 or to IPv6, and is named by the last
 three octets of the IPv4 multicast address or the last seven of the IPv6
@@ -649,8 +651,9 @@ modulation and a framing.  A NET/ROM call names its destination, either a
 node's address or an alias, and optionally the neighbor through which to
 send it.  A ROSE call names a destination address, optionally the AX.25
 address to call there, optionally the digipeaters through which the
-switch at that address is to reach the station called, and up to
-sixteen octets of call user data, whose first octet says what the call
+switch at that address is to reach the station called, optionally those
+through which the user the call is placed for reached this station, and
+up to sixteen octets of call user data, whose first octet says what the call
 carries.  Any of them may
 carry options for the circuit, each at most once.  An AX.25 call goes out
 on a port the endpoint is bound on.  (LC1, BN2)
@@ -1386,7 +1389,11 @@ station calling, the station called or both.  The AX.25 address of that
 station is then unset in the `Ring` and in what the circuit was
 established with.  A call that names no callsign to call rings only an
 endpoint bound to the X.121 address alone, and is refused where there is
-none.  A clear reports its
+none.  In `Connect`, `via` lists the digipeaters on the side of the
+station called and `calling_via` those on the side of the station
+calling.  The provider writes each list in the CALL REQUEST in the order
+given, and a call that lists more than six on the two sides together is
+malformed.  A clear reports its
 cause and diagnostic, whether the provider cleared the call itself, and,
 when the clear names them, the AX.25 and X.121 addresses of the node
 where the call failed.  Causes and diagnostics are numbers from ISO 8208,
