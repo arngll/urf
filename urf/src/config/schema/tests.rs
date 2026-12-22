@@ -23,7 +23,7 @@ fn the_inventory_names_each_section_by_the_path_it_is_first_reached_on() {
 
 use super::*;
 
-/// Audit a config, returning the report or `None` when accepted.
+/// Audit a config, returning the report, or `None` if it is accepted.
 fn report(kdl: &str) -> Option<String> {
     let doc: KdlDocument = kdl.parse().expect("valid KDL");
     match validate(kdl, &doc) {

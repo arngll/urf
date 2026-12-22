@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! The configuration schema, and the audit that holds a file to it.
+//! The configuration schema, and the audit that checks a file against it.
 //!
 //! Design: [config-schema](/docs/stationd/design/config-schema.md)
 //!
@@ -12,14 +12,13 @@
 //! a section repeated where one is allowed, a key spelled for a
 //! different section.
 //!
-//! The schema is data, not a by-product of parsing.  What a file may
-//! contain therefore does not depend on which branches the parser
-//! takes while reading it — the property an earlier design, which
-//! recorded keys as they were looked up, could not hold.
+//! The schema is data and is separate from the parser, so what a file may
+//! contain does not depend on which branches the parser takes while
+//! reading it.
 //!
-//! A key the parser reads must appear here or the audit rejects it;
-//! the parser's own tests, which set real keys and assert the values
-//! that come back, are what catch an omission.
+//! A key the parser reads must also appear here, or the audit rejects it.
+//! The parser's own tests, which set real keys and assert the values that
+//! come back, catch an omission.
 
 use kdl::KdlDocument;
 
@@ -396,8 +395,8 @@ pub(crate) static STATION: Section = Section {
     ],
 };
 
-/// Every key the schema accepts, as `section.path.key`, each section
-/// named by the path it is first reached on.
+/// Every key the schema accepts, as `section.path.key`.  Each section is
+/// named by the first path it is reached on.
 #[cfg(test)]
 pub(crate) fn inventory() -> Vec<String> {
     inventory_of(&STATION)
@@ -436,7 +435,7 @@ pub(crate) fn is_service_key(key: &str) -> bool {
 
 // ── Audit ────────────────────────────────────────────────────────
 
-/// Hold `root` to the schema, reporting everything that does not fit.
+/// Check `root` against the schema and report everything that does not fit.
 ///
 /// `source` is the file the document was parsed from, used to turn
 /// node spans into line numbers.

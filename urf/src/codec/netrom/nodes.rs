@@ -53,7 +53,7 @@ pub enum NodesError {
     /// The first byte is not 0xFF.
     #[error("not a NODES broadcast: first byte 0x{0:02X}")]
     NotNodes(u8),
-    /// The broadcast's own alias is not one.
+    /// The sender's alias is not a valid alias.
     #[error("NODES broadcast alias is not an alias")]
     Alias,
 }
@@ -64,7 +64,7 @@ impl<'a> FromExternalError<Input<'a>, NodesError> for NodesError {
     }
 }
 
-/// A broadcast's alias, once its first byte says it is one.
+/// The sender's alias, if the first byte marks a NODES broadcast.
 fn header((signature, alias): (u8, [u8; 6])) -> Result<Alias, NodesError> {
     if signature != NODES_SIGNATURE {
         return Err(NodesError::NotNodes(signature));
@@ -75,8 +75,8 @@ fn header((signature, alias): (u8, [u8; 6])) -> Result<Alias, NodesError> {
 impl<'a> ParserError<Input<'a>> for NodesError {
     type Inner = Self;
 
-    /// Reached only when a byte of the broadcast is wanted and none is
-    /// left: it is this long.
+    /// Reached only when a byte of the broadcast is needed and none is
+    /// left, so the whole input is the length to report.
     fn from_input(input: &Input<'a>) -> Self {
         Self::TooShort(wire::whole(input))
     }
@@ -101,7 +101,7 @@ fn node(input: &mut Input<'_>) -> Result<Option<station::Id>, NodesError> {
 }
 
 impl Nodes {
-    /// The body of a PID 0xCF UI frame as a NODES broadcast.  An
+    /// Parse the body of a PID 0xCF UI frame as a NODES broadcast.  An
     /// entry whose callsigns do not decode is skipped, and bytes that
     /// are not a whole entry are ignored, as LinBPQ does.
     pub fn parse(payload: &[u8]) -> Result<Self, NodesError> {
@@ -121,7 +121,7 @@ impl Nodes {
             .parse_next(input)
     }
 
-    /// The body of a PID 0xCF UI frame.
+    /// Encode the broadcast as the body of a PID 0xCF UI frame.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(NODES_PREFIX_LEN + self.entries.len() * ENTRY_LEN);
         out.push(NODES_SIGNATURE);
@@ -132,9 +132,9 @@ impl Nodes {
         out
     }
 
-    /// The broadcast as UI frame bodies no longer than `paclen`, at
-    /// least one: a broadcast with nothing to advertise says the node
-    /// is alive.
+    /// The broadcast as UI frame bodies no longer than `paclen`.  There is
+    /// always at least one, because a broadcast with nothing to advertise
+    /// still says that the node is alive.
     pub fn fragments(&self, paclen: usize) -> Vec<Vec<u8>> {
         let per_frame = (paclen.saturating_sub(NODES_PREFIX_LEN) / ENTRY_LEN).max(1);
         if self.entries.is_empty() {
@@ -148,9 +148,9 @@ impl Nodes {
 }
 
 impl NodesEntry {
-    /// One entry: the node, its alias, the best neighbor to it, and
-    /// the quality; `None`, the bytes read, for one whose callsigns or
-    /// alias do not decode.
+    /// One entry: the node, its alias, the best neighbor to it, and the
+    /// quality.  An entry whose callsigns or alias do not decode is read
+    /// and returned as `None`.
     fn parser(input: &mut Input<'_>) -> Result<Option<Self>, NodesError> {
         (node, alias, node, binary::u8).map(Self::from_parts).parse_next(input)
     }

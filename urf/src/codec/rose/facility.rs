@@ -4,18 +4,18 @@
 //! calls, each an X.121 address with an AX.25 callsign and digipeaters.
 //!
 //! The block is one length byte, then families, each a zero byte and
-//! the family number: the national family (0x00) says the calling
-//! and called sides' digipeaters (a DIGIS list, the calling side's
-//! marked with the H bit, and the older one-per-side items), a
-//! random number, and where a call failed; the CCITT family (0x0F)
-//! names the called party (DEST NSAP, 0xC9) and the calling party
-//! (SRC NSAP, 0xCB), each a NSAP wrapper (`47 00 11 0A`) round the
-//! BCD address, then the callsign in ASCII.  Items are X.25's four
-//! classes by their top two bits: one, two or three parameter bytes,
-//! or a length and that many.  The layout is Linux's
+//! the family number.  The national family (0x00) gives the calling and
+//! called sides' digipeaters (a DIGIS list, in which the H bit marks the
+//! calling side's, or the older items with one digipeater per side), a
+//! random number, and where a call failed.  The CCITT family (0x0F)
+//! names the called party (DEST NSAP, 0xC9) and the calling party (SRC
+//! NSAP, 0xCB), each a NSAP wrapper (`47 00 11 0A`) around the BCD
+//! address, then the callsign in ASCII.  The top two bits of an item's
+//! code are its X.25 class: one, two or three parameter bytes, or a
+//! length and that many.  The layout is byte for byte that of Linux
 //! (`net/rose/rose_subr.c`, `rose_create_facilities` and
-//! `rose_parse_facilities`), byte for byte, and its tolerances:
-//! unknown items and families are stepped over.
+//! `rose_parse_facilities`), and unknown items and families are skipped
+//! as Linux skips them.
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
@@ -51,8 +51,8 @@ const NO_CALLSIGN: &str = "*";
 /// The most digipeaters a side may have (Linux ROSE_MAX_DIGIS).
 pub(crate) const MAX_DIGIS: usize = 6;
 
-/// A CALL REQUEST's facilities: the two parties, and what else the
-/// national family said.
+/// A CALL REQUEST's facilities: the two parties, and the other items of
+/// the national family.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facilities {
     /// Who is called: the DEST NSAP, and the digipeaters on its side.
@@ -60,10 +60,10 @@ pub struct Facilities {
     /// Who calls: the SRC NSAP, and the digipeaters on its side, which
     /// the DIGIS list marks with the H bit.
     pub calling: Party,
-    /// The call's id, the national random number, by which a switch
-    /// knows a call looping back to it.
+    /// The call's id, sent as the national random number, by which a
+    /// switch recognizes a call that has looped back to it.
     pub rand: Option<u16>,
-    /// Where a call failed, as a node clearing it says.
+    /// Where a call failed, as reported by the node that clears it.
     pub failed: Option<Failed>,
 }
 
@@ -94,7 +94,7 @@ pub enum Error {
     /// The block, or an item in it, ends before its length says.
     #[error("facilities end inside an item")]
     Truncated,
-    /// The length byte says more than the packet has, or nothing.
+    /// The length byte is zero, or more than the packet has.
     #[error("facilities length {0} does not fit the packet")]
     BadLength(usize),
     /// An NSAP item's length is outside 10 to 20.
@@ -118,7 +118,7 @@ pub enum Error {
 impl<'a> ParserError<Input<'a>> for Error {
     type Inner = Self;
 
-    /// Reached only when a byte of an item is wanted and none is left.
+    /// Reached only when a byte of an item is needed and none is left.
     fn from_input(_: &Input<'a>) -> Self {
         Self::Truncated
     }
@@ -140,7 +140,7 @@ impl<'a> FromExternalError<Input<'a>, crate::types::rose::ParseError> for Error 
     }
 }
 
-/// What the national family said, before the parties are whole.
+/// The items of the national family.
 #[derive(Default)]
 struct National {
     rand: Option<u16>,
@@ -245,12 +245,12 @@ impl Facilities {
 }
 
 impl Failed {
-    /// Where a call failed, from the facility block of a CLEAR
-    /// REQUEST, or `None` where the block does not say.
+    /// Where a call failed, from the facility block of a CLEAR REQUEST,
+    /// or `None` if the block does not say.
     ///
-    /// A clear's block is not a call's: it names no parties, the call
-    /// having got no further than the node that says this, so
-    /// [`Facilities::parse`] would refuse it and does not read it.
+    /// The block of a CLEAR REQUEST names no parties, because the call got
+    /// no further than the node that clears it, so [`Facilities::parse`]
+    /// would refuse it.
     pub fn parse(bytes: &[u8]) -> Result<Option<Self>, Error> {
         let block = block(&mut Input::new(bytes))?;
         let mut national = National::default();
@@ -266,10 +266,9 @@ impl Failed {
         })
     }
 
-    /// The facility block a node clearing a call sends to say where the
-    /// call failed: the national family with the callsign and the
-    /// address, and nothing else.  There are no parties to describe,
-    /// the call having got no further than here.
+    /// The facility block that a node clearing a call sends to say where
+    /// the call failed: the national family with the callsign and the
+    /// address, and nothing else.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = vec![0, 0x00, NATIONAL];
         self.put(&mut out);
@@ -289,8 +288,8 @@ impl Failed {
     }
 }
 
-/// The facility block at the front of `input`, by its length byte:
-/// one that says nothing, or more than the packet has, is refused.
+/// The facility block at the front of `input`, as long as its length byte
+/// says.  A length of zero, or more than the packet has, is refused.
 fn block<'a>(input: &mut Input<'a>) -> Result<&'a [u8], Error> {
     let length = binary::u8.parse_next(input).map_err(|_: Error| Error::BadLength(0))?;
     if length == 0 {
@@ -301,10 +300,9 @@ fn block<'a>(input: &mut Input<'a>) -> Result<&'a [u8], Error> {
         .map_err(|_: Error| Error::BadLength(usize::from(length)))
 }
 
-/// Every item of every family in `block`, to `each` as (family,
-/// code, value).  A family is a zero byte and its number, then items
-/// to the next zero byte; anything else ends the reading, as Linux
-/// stops there.
+/// Pass every item of every family in `block` to `each` as (family, code,
+/// value).  A family is a zero byte and its number, then items to the
+/// next zero byte.  Anything else ends the reading, as it does in Linux.
 fn items(
     block: &[u8],
     mut each: impl FnMut(u8, u8, &[u8]) -> Result<(), Error>,
@@ -364,8 +362,8 @@ impl National {
     }
 }
 
-/// One item of `family`: its code, and its parameter bytes by the
-/// code's class: one, two or three of them, or a length and that
+/// One item of `family`: its code and its parameter bytes.  The code's
+/// class gives their number: one, two or three, or a length byte and that
 /// many, which for an NSAP is 10 to 20.
 fn item<'a>(family: u8) -> impl Parser<Input<'a>, (u8, &'a [u8]), Error> {
     move |input: &mut Input<'a>| {
@@ -425,8 +423,8 @@ fn address(input: &mut Input<'_>) -> Result<Address, Error> {
     wire::array::<5, _>.try_map(Address::from_bytes).parse_next(input)
 }
 
-/// A digipeater item's value: an address subfield, whatever follows
-/// it.
+/// The address subfield that starts a digipeater item's value.  Anything
+/// after it is ignored.
 fn digi(value: &[u8]) -> Result<station::Id, Error> {
     let (wire, _) = WireId::parser::<Error>(&mut Input::new(value))?;
     Ok(wire.id)

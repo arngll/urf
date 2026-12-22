@@ -193,16 +193,15 @@ fn where_a_call_failed_is_said_and_read() {
 
 #[test]
 fn a_clears_own_block_says_where_the_call_failed_and_names_nobody_else() {
-    // A clear names no parties, the call having got no further
-    // than the node that clears it, so the call parser refuses the
-    // block and Failed::parse is what reads it.
+    // A clear names no parties, so the call parser refuses its block.
+    // Failed::parse reads it instead.
     let failed = Failed { call: id("VK2XYZ"), address: x121("2080999999") };
     let bytes = failed.encode();
     assert_eq!(Failed::parse(&bytes), Ok(Some(failed)));
     assert_eq!(Facilities::parse(&bytes), Err(Error::NoParty));
 
-    // A call's block says it too, and a block that does not say it
-    // is not an error.
+    // Failed::parse also reads the failure from a call's block, and
+    // returns None for a block that names no failure.
     let mut with = plain();
     with.failed = Some(Failed { call: id("VK2XYZ"), address: x121("2080999999") });
     assert_eq!(Failed::parse(&with.encode()), Ok(with.failed));
@@ -262,8 +261,8 @@ fn an_unknown_item_of_each_class_is_stepped_over_by_its_class_length() {
     }
 }
 
-/// A block that does not open with a zero byte and a family says
-/// nothing.
+/// Nothing is read from a block that does not open with a zero byte and
+/// a family.
 #[test]
 fn a_block_not_opening_with_a_zero_byte_is_read_no_further() {
     let mut bytes = linux_plain();

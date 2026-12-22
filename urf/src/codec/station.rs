@@ -19,11 +19,11 @@ use crate::types::station::{Callsign, Id, Ssid};
 // Shared shifted-ASCII decode
 // ---------------------------------------------------------------------------
 
-/// A 7-byte address subfield off the wire: six shifted-ASCII
-/// characters, space padded, and the SSID byte.  What AX.25's
-/// `WireId` and NET/ROM's node address both read; each says shortness
-/// its own way, through `E`, and gets what is wrong with the subfield
-/// as a [`DecodeError`].
+/// A 7-byte address subfield off the wire: six shifted-ASCII characters,
+/// space padded, and the SSID byte.  Both AX.25's `WireId` and NET/ROM's
+/// node address are read with it.  The caller's error type `E` reports a
+/// short read, and is given what is wrong with the subfield as a
+/// [`DecodeError`].
 pub(crate) fn subfield<'a, E: wire::Error<'a, DecodeError>>(
     input: &mut Input<'a>,
 ) -> Result<(Callsign, SsidByte), E> {
@@ -77,7 +77,7 @@ pub enum DecodeError {
 impl<'a> ParserError<Input<'a>> for DecodeError {
     type Inner = Self;
 
-    /// Reached only when a byte of the subfield is wanted and none is
+    /// Reached only when a byte of the subfield is needed and none is
     /// left.
     fn from_input(_: &Input<'a>) -> Self {
         Self::TooShort

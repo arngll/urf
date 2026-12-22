@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! A NET/ROM frame as it sits in an AX.25 I-frame under PID 0xCF: the
-//! network header, the transport header, and what follows.
+//! A NET/ROM frame, which an AX.25 I-frame carries under PID 0xCF: the
+//! network header, the transport header, and the information after them.
 //!
-//! Forwarding is the network header's business: a hop decrements the
-//! time to live, and a frame that has none left is not forwarded.
+//! Forwarding uses only the network header.  Each hop decrements the time
+//! to live, and a frame that has none left is not forwarded.
 
 use bytes::Bytes;
 use winnow::prelude::*;
@@ -31,7 +31,7 @@ impl Frame {
         Self { network, payload: Bytes::from(payload) }
     }
 
-    /// The bytes of an I-frame's information field, as a frame.
+    /// Parse the information field of an I-frame.
     pub fn parse(payload: &[u8]) -> Result<Self, Error> {
         (NetworkHeader::parser, (token::take(TRANSPORT_HEADER_LEN), token::rest).take())
             .map(|(network, payload)| Self { network, payload: Bytes::copy_from_slice(payload) })
@@ -47,7 +47,7 @@ impl Frame {
         &self.payload[TRANSPORT_HEADER_LEN..]
     }
 
-    /// The frame as an I-frame's information field.
+    /// Encode the frame as the information field of an I-frame.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(15 + self.payload.len());
         out.extend_from_slice(&self.network.encode());
@@ -55,8 +55,8 @@ impl Frame {
         out
     }
 
-    /// The frame as the next hop should get it, one hop older; `None`
-    /// when it has no hops left and is not forwarded.
+    /// The frame to send to the next hop, with its time to live
+    /// decremented, or `None` if none is left and it is not forwarded.
     pub fn forwarded(mut self) -> Option<Self> {
         let ttl = self.network.ttl().checked_sub(1)?;
         if ttl == 0 {

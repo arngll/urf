@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: ISC
 
-//! KDL configuration support for the ubbnode packet node.
+//! The station configuration and its KDL parser.
 //!
-//! [`parse_kdl_station_config`] is the primary entry point, parsing a KDL
-//! string into a [`Config`].
+//! [`parse_kdl_station_config`] is the primary entry point.  It parses a
+//! KDL string into a [`ParsedConfig`], which holds the root type,
+//! [`Config`].
 //!
-//! Configuration data types for the ubbnode node.
+//! The [`services`] submodule contains the address and service types.
 //!
-//! The sub-configs a station's configuration is composed of.  The
-//! root type that holds them is [`Config`].
-//!
-//! The [`services`] submodule contains address and service types for the
-//! unified service hierarchy.
 //! Design: [services-config](/docs/stationd/design/services-config.md)
 
 mod kdl_parse;
@@ -122,8 +118,8 @@ impl Invocation {
 
 pub fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError> {
     let doc = document(input)?;
-    // The schema is the boundary: a file that does not match it is
-    // rejected before anything is built from it.
+    // A file that does not match the schema is rejected before anything
+    // is built from it.
     schema::validate(input, &doc)?;
     kdl_parse::parse_station_config(&doc).map(ParsedConfig)
 }
@@ -217,8 +213,8 @@ pub struct SmtpAccount {
     /// SMTP server port (typically 25, 465, or 587).
     pub port: u16,
     pub security: Security,
-    /// The account AUTH LOGIN names; without one the server is not
-    /// asked to authenticate.
+    /// The account for AUTH LOGIN.  Without one, the server is not asked
+    /// to authenticate.
     pub login: Option<Credentials>,
     /// Hostname to use in EHLO command.
     pub ehlo_name: String,
@@ -300,17 +296,17 @@ pub struct ReverseForwarding {
 
 /// How a forwarding session reaches its partner.
 ///
-/// A BBS on the same channel is an AX.25 link; one the network knows a
-/// route to is a NET/ROM circuit.  Which it is belongs beside the
-/// partner's callsign, not in the code that dials (usrv-bdz).
+/// A BBS on the same channel is reached over an AX.25 link, and one that
+/// the network has a route to is reached over a NET/ROM circuit.  This is
+/// configured beside the partner's callsign.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ForwardVia {
-    /// A NET/ROM circuit, routed by packetd.  What a partner with no
-    /// address of its own is assumed to be.
+    /// A NET/ROM circuit, routed by packetd.  This is the default for a
+    /// partner with no address of its own.
     #[default]
     Netrom,
-    /// A connected-mode AX.25 link on a port, through digipeaters where
-    /// there are any.
+    /// A connected-mode AX.25 link on a port, through any digipeaters
+    /// listed.
     Ax25 {
         /// The port to call on.
         port: port::Name,
@@ -363,8 +359,8 @@ impl TimeBand {
 
 pub const DEFAULT_MAX_FBB_BLOCK_SIZE: usize = 10_000;
 
-/// A BBS a partner takes mail AT: one by name, or every one whose name
-/// begins as this does (`VK*`).
+/// A BBS a partner takes mail AT: either one BBS by name, or every BBS
+/// whose name begins with a prefix (`VK*`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AtCall {
     Named(crate::types::message::At),
@@ -410,7 +406,7 @@ pub struct ForwardRemoteConfig {
     pub enabled: bool,
     /// Callsigns to forward TO (personal messages).
     pub to_calls: Vec<crate::types::message::Recipient>,
-    /// BBSs to forward AT, by name or by the start of one.
+    /// BBSs to forward AT, by name or by prefix.
     pub at_calls: Vec<AtCall>,
     /// Hierarchical address patterns for bulletins.
     pub ha_patterns: Vec<String>,
@@ -431,8 +427,7 @@ pub struct ForwardRemoteConfig {
     pub con_timeout: Duration,
     /// Hierarchical address of this BBS partner (for routing decisions).
     pub hierarchical_address: Option<crate::types::ha::Address>,
-    /// Forwarding time bands.
-    /// Forwarding only occurs during these time windows (empty = always forward).
+    /// Time windows in which forwarding occurs (empty = always forward).
     pub fwd_times: Vec<TimeBand>,
     /// Connect script lines.
     pub connect_script: Vec<String>,
@@ -503,27 +498,15 @@ impl StationConfig {
 
 /// Where packetd serves the session interface.
 ///
-/// Naming it attaches the station to packetd, so calls reach the
-/// air and callers reach the station's services.  Naming none leaves
-/// the station unattached: the local services still work, and radio
-/// calls are refused honestly.
+/// If this is configured, the station attaches to packetd, so it can
+/// place calls over the air and callers can reach its services.  If not,
+/// the station is unattached: local services still work, and radio calls
+/// are refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TncConfig {
     /// The gRPC endpoint packetd listens on, `http://host:port`.
     pub address: crate::dial::Address,
 }
-
-// ---------------------------------------------------------------------------
-// AX.25 / L2
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// NET/ROM / L3
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Transport / L4
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Chat
@@ -535,9 +518,9 @@ pub struct TncConfig {
 /// service is offered.  `None` = chat disabled.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ChatConfig {
-    /// Where chat answers callers: its own AX.25 callsign, its
-    /// NET/ROM alias, or both.  Empty means chat is reachable only
-    /// by command from the node.
+    /// Where chat answers callers: its own AX.25 callsign, its NET/ROM
+    /// alias, or both.  If empty, chat is reachable only by command from
+    /// the node.
     pub address: Vec<services::Address>,
     /// Welcome message shown when a user joins chat.
     pub welcome: String,
@@ -555,26 +538,18 @@ pub struct ChatConfig {
 /// conference is offered.  `None` = no conference.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConversConfig {
-    /// Where callers reach the conference: its own AX.25 station ID,
-    /// its NET/ROM alias, or both.  Empty means the conference is
-    /// reachable only by command from the node.
+    /// Where callers reach the conference: its own AX.25 station ID, its
+    /// NET/ROM alias, or both.  If empty, the conference is reachable only
+    /// by command from the node.
     pub address: Vec<services::Address>,
-    /// This host's name, as it goes on the wire.  `None` takes the
-    /// station's callsign.
+    /// This host's name as sent on the wire.  `None` means the station's
+    /// callsign.
     pub host: Option<String>,
-    /// Channel numbers a name is accepted for.
+    /// Channel names, and the channel number each one stands for.
     pub channels: std::collections::BTreeMap<String, u32>,
     /// The other conference hosts this one links to.
     pub links: Vec<station::Id>,
 }
-
-// ---------------------------------------------------------------------------
-// Events
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Security / Authentication
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // TLS
@@ -740,7 +715,7 @@ impl std::fmt::Display for WpAddress {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WpConfig {
-    /// Where the White Pages broadcast goes; nowhere when empty.
+    /// Where the White Pages broadcast is sent.  If empty, it is not sent.
     pub broadcast_to: Vec<WpAddress>,
 }
 
@@ -750,8 +725,8 @@ pub struct MailConfig {
     /// Base directory for mail data files.
     pub data_dir: PathBuf,
     pub srp: bool,
-    /// Where `O` reaches a person: the address the station's talk
-    /// service answers at.  Absent, `O` says the station has none.
+    /// The address of the station's talk service, where the `O` command
+    /// reaches a person.  If it is absent, `O` says the station has none.
     pub operator: Option<station::Id>,
     /// OTP keyphrase for BBS AUTH command (`None` = OTP disabled).
     pub otp_keyphrase: Option<String>,
@@ -760,8 +735,8 @@ pub struct MailConfig {
     pub lifetimes: Lifetimes,
     pub maint: Option<MaintConfig>,
     pub beacon: Option<MailBeaconConfig>,
-    /// This station's own hierarchical address, which says what area a
-    /// bulletin has reached.
+    /// This station's own hierarchical address, which determines what
+    /// area a bulletin has reached.
     pub hierarchical_address: Option<crate::types::ha::Address>,
     pub continents: crate::types::ha::Continents,
     /// Allow personal messages to be forwarded to multiple BBSes.
@@ -958,10 +933,6 @@ impl FtpConfig {
 }
 
 // ---------------------------------------------------------------------------
-// AGW
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // UPnP
 // ---------------------------------------------------------------------------
 
@@ -973,12 +944,7 @@ pub struct UpnpConfig {}
 // Top-level station config
 // ---------------------------------------------------------------------------
 
-// ── Station configuration ────────────────────────────────────────
-
-/// Hierarchical station configuration.
-///
-/// The canonical configuration type for the ubbnode node, parsed from KDL
-/// by `crate::config`.
+/// The station's configuration, parsed from KDL by `crate::config`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     /// The station: its callsigns, texts and locator.
@@ -992,10 +958,8 @@ pub struct Config {
     pub tnc: Option<TncConfig>,
     /// All services offered by this station.
     ///
-    /// `None` means the configuration named no services; the binary
-    /// decides what that means (ubbnode applies
-    /// [`ServicesConfig::station_defaults`](services::ServicesConfig::station_defaults); the stationd
-    /// daemon rejects configured services).
+    /// `None` means the configuration named no services, and the station
+    /// offers none.
     pub services: Option<services::ServicesConfig>,
     /// OpenTelemetry and logging.
     pub telemetry: crate::telemetry::TelemetryConfig,
@@ -1051,8 +1015,8 @@ impl Config {
         self.netrom.as_ref()?.alias.as_ref()
     }
 
-    /// The callsign the node answers on over AX.25, which is what a call
-    /// it places for a caller goes out as.
+    /// The callsign the node answers on over AX.25, which is also the
+    /// source of a call it places for a caller.
     pub fn node_ax25_callsign(&self) -> Option<&station::Id> {
         self.services.as_ref()?.node.as_ref()?.ax25_callsign()
     }
@@ -1183,9 +1147,8 @@ mod config_tests {
     fn a_new_station_config_has_sensible_values() {
         let sc = Config::new(StationConfig::new(station::Id::parse("N7LEM").unwrap()));
         assert_eq!(sc.station.id.to_string(), "N7LEM");
-        // A config that names no services stays honest: the binary
-        // decides what "no services" means (ubbnode applies the
-        // station defaults; the daemon requires the absence).
+        // A config that names no services parses as `None`, not as the
+        // station defaults.
         assert!(sc.services.is_none());
         assert!(sc.telemetry.otlp_endpoint.is_none());
         assert_eq!(sc.storage.sqlite_data_dir, std::path::Path::new("./data"));
@@ -1406,15 +1369,13 @@ services {
         // Beacons
         assert_eq!(sc.station.ctext.as_deref(), Some("Welcome to N7LEM!\r\n"));
 
-        // Chat (now in services)
+        // Chat
         let chat = svc.chat.as_ref().unwrap();
         assert_eq!(chat.welcome, "Welcome to chat!");
 
         // Telemetry
         assert_eq!(sc.telemetry.otlp_endpoint.as_deref(), Some("http://localhost:4317"));
         assert_eq!(sc.telemetry.service_name.as_deref(), Some("n7lem-node"));
-
-        // Security
 
         // Storage
         assert_eq!(sc.storage.sqlite_data_dir, std::path::Path::new("./data/db"));

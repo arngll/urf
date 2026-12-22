@@ -314,8 +314,8 @@ fn parse_aprs_config(doc: &KdlDocument) -> Result<config::AprsConfig, ConfigErro
     })
 }
 
-/// The hierarchical address a stanza names, read as the routing tables
-/// read it; nothing said is nothing.
+/// The hierarchical address a stanza names, parsed as the routing tables
+/// parse it, or `None` if the stanza has none.
 fn hierarchical_address(
     doc: &KdlDocument,
     continents: crate::types::ha::Continents,
@@ -1023,8 +1023,8 @@ fn parse_lifetime_override_list(
     dash_items(doc, key).filter_map(|n| n.children().map(parse_lifetime_override)).collect()
 }
 
-/// One of an enum's variants named at `key`, when the stanza names
-/// one; `place` is where the stanza is, as an error names it.
+/// Parse the enum variant named at `key`, if the stanza has that key.
+/// `place` is the stanza's location, for error messages.
 fn variant<T: std::str::FromStr + strum::VariantNames>(
     doc: &KdlDocument,
     place: &str,

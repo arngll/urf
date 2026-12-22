@@ -56,15 +56,15 @@ struct Byte0 {
     /// Bits 4-5: the sequence numbering, [`MODULO_8`] or [`MODULO_128`].
     #[bits(2)]
     modulo: u8,
-    /// Bit 6: delivery confirmation asked, which ROSE does not do.
+    /// Bit 6: delivery confirmation requested, which ROSE does not do.
     d: bool,
     /// Bit 7: qualified data.
     q: bool,
 }
 
-/// The modulo field of a packet numbered modulo 8, which ROSE is.
+/// The modulo field of a packet numbered modulo 8, as ROSE's are.
 const MODULO_8: u8 = 0b01;
-/// The modulo field of a packet numbered modulo 128, not done here.
+/// The modulo field of a packet numbered modulo 128, not supported here.
 const MODULO_128: u8 = 0b10;
 
 /// A data packet's type byte: `[N(R):3][M:1][N(S):3][0:1]`.
@@ -176,8 +176,8 @@ impl From<InterruptData> for Bytes {
     }
 }
 
-/// ROSE clear cause codes, each variant its byte and `Other`
-/// the rest.
+/// ROSE clear cause codes.  `Other` is any code without a variant of its
+/// own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::IntoPrimitive, num_enum::FromPrimitive)]
 #[repr(u8)]
 pub enum Cause {
@@ -206,7 +206,7 @@ pub enum Cause {
     Other(u8),
 }
 
-/// The causes X.25 names, by code, as a person reads them.
+/// The names X.25 gives to clear causes, by code.
 const CAUSE_NAMES: [(u8, &str); 10] = [
     (0x00, "DTE originated"),
     (0x01, "number busy"),
@@ -220,7 +220,7 @@ const CAUSE_NAMES: [(u8, &str); 10] = [
     (0x39, "ship absent"),
 ];
 
-/// A cause as X.25 names it, and one it does not name as its code.
+/// Shows a cause by its X.25 name, or by its code if it has none.
 impl fmt::Display for Cause {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         named(f, &CAUSE_NAMES, u8::from(*self))
@@ -330,9 +330,8 @@ pub enum PacketBody {
         cause: Cause,
         /// The diagnostic code.
         diagnostic: u8,
-        /// What the node clearing the call says about it, encoded:
-        /// where the call failed, where it does.  Empty for a call an
-        /// end simply hangs up.
+        /// The encoded facilities, in which the node clearing the call may
+        /// say where it failed.  Empty when an end simply hangs up.
         facilities: Bytes,
     },
     /// Clear Confirmation: acknowledge clear.
@@ -542,8 +541,7 @@ impl Refused {
 impl<'a> ParserError<Input<'a>> for Error {
     type Inner = Self;
 
-    /// Reached only when a byte of the header is wanted and none is
-    /// left.
+    /// Reached only when a byte of the header is needed and none is left.
     fn from_input(_: &Input<'a>) -> Self {
         Self::TooShort
     }
@@ -553,15 +551,15 @@ impl<'a> ParserError<Input<'a>> for Error {
     }
 }
 
-/// The next byte, or `default` where the packet ends: what X.25 lets
-/// a sender leave off the end.
+/// The next byte, or `default` if the packet has ended, because X.25 lets
+/// a sender leave off trailing fields.
 fn byte_or<'a>(default: u8) -> impl Parser<Input<'a>, u8, Error> {
     move |input: &mut Input<'a>| {
         if input.is_empty() { Ok(default) } else { binary::u8.parse_next(input) }
     }
 }
 
-/// A cause and its diagnostic, each absent as zero.
+/// A cause and its diagnostic, each zero if absent.
 fn cause_and_diagnostic<C: From<u8>>(input: &mut Input<'_>) -> Result<(C, u8), Error> {
     (byte_or(0).map(C::from), byte_or(0)).parse_next(input)
 }
@@ -584,9 +582,9 @@ fn call_request(input: &mut Input<'_>) -> Result<PacketBody, Error> {
     })
 }
 
-/// A CLEAR REQUEST's body: the cause and diagnostic, then, after the
-/// address lengths byte, zero, the facilities a call request has
-/// after its addresses.  Empty for a call an end simply hangs up.
+/// A CLEAR REQUEST's body: the cause and diagnostic, an address-lengths
+/// byte of zero, then the facilities, encoded as in a call request.  The
+/// facilities are empty when an end simply hangs up.
 fn clear_request(input: &mut Input<'_>) -> Result<PacketBody, Error> {
     let ((cause, diagnostic), facilities) =
         (cause_and_diagnostic, preceded(byte_or(0), token::rest)).parse_next(input)?;
@@ -641,7 +639,7 @@ impl Packet {
         Self::parser(&mut Input::new(data)).map_err(Refused::with_header_of(data))
     }
 
-    /// The three-byte header, then the body the type byte says.
+    /// The three-byte header, then the body that the type byte calls for.
     fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
         let (byte0, lci_lo) = (binary::u8, binary::u8).parse_next(input)?;
         let byte0 = Byte0::from_bits(byte0);

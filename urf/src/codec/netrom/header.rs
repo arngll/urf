@@ -9,13 +9,13 @@
 //! Callsign fields use AX.25 shifted-ASCII encoding but the extension
 //! bit (bit 0 of the SSID byte) has no chain-termination meaning.
 //!
-//! Opcode 0x00 is not a circuit's: the circuit index and id bytes
-//! then name a protocol family and id, with no coordinating
+//! Opcode 0x00 does not belong to a circuit.  The circuit index and id
+//! bytes then name a protocol family and id, with no coordinating
 //! authority (LinBPQ's BPQNRR.c): TheNet's L3RTT is 0x00/0x00, Xnet's
 //! record route is 0x00/0x01, IP over NET/ROM is 0x0C/0x0C.  Such a
-//! frame is a datagram, and [`Family`] names which.  INP3's RTT
-//! message is not among them: LinBPQ sends it as an Information
-//! frame with circuit 0/0 to `L3RTT` (see `inp3`).
+//! frame is a datagram, and [`Family`] is the pair.  INP3's RTT message
+//! is not one of these: LinBPQ sends it as an Information frame with
+//! circuit 0/0 to `L3RTT` (see `netrom::inp3` in packetd's `protocol`).
 
 use std::fmt;
 
@@ -46,8 +46,8 @@ pub struct NodeAddress {
 }
 
 impl NodeAddress {
-    /// The seven bytes of a node address, as every NET/ROM parser
-    /// reads them: shortness is the caller's to say.
+    /// The seven bytes of a node address, as every NET/ROM parser reads
+    /// them.  The caller's error type reports a short read.
     pub fn parser<'a, E: wire::Error<'a, DecodeError>>(input: &mut Input<'a>) -> Result<Self, E> {
         let (call, sb) = subfield(input)?;
         Ok(NodeAddress {
@@ -151,14 +151,14 @@ impl NetworkHeader {
 // Transport header
 // ---------------------------------------------------------------------------
 
-/// The opcode LinBPQ asks for a service by number under: 8,
-/// `L4CREQX` in `asmstrucs.h`.  Not one of NET/ROM's, and not
-/// spoken here — named so that a frame carrying it is refused for
-/// the reason it deserves rather than as an unknown opcode.
+/// The opcode with which LinBPQ asks for a service by number: 8,
+/// `L4CREQX` in `asmstrucs.h`.  It is not part of NET/ROM and is not
+/// supported here.  It is named so that a frame with it is refused for
+/// that reason rather than as an unknown opcode.
 const SERVICE_BY_NUMBER: u8 = 8;
 
-/// A protocol family and id, which is what the circuit index and id
-/// bytes are under opcode 0x00.
+/// A protocol family and id, which a header with opcode 0x00 has in its
+/// circuit index and id bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Family {
     /// The protocol family.
@@ -247,13 +247,13 @@ impl TransportHeader {
         self
     }
 
-    /// A datagram's header: opcode 0x00, and the family in the index
-    /// and id bytes.  What the sequence bytes mean is the family's.
+    /// The header of a datagram: opcode 0x00, with the family in the index
+    /// and id bytes.  The family defines what the sequence bytes mean.
     pub fn datagram(family: Family, tx_seq: u8, rx_seq: u8) -> Self {
         Self::new(family.family, family.id, tx_seq, rx_seq, Opcode::Datagram)
     }
 
-    /// The family, where the header is a datagram's.
+    /// The family, if this is the header of a datagram.
     pub fn family(&self) -> Option<Family> {
         (self.opcode == Opcode::Datagram)
             .then_some(Family { family: self.circuit_index, id: self.circuit_id })
@@ -264,7 +264,8 @@ impl TransportHeader {
         self.circuit_index
     }
 
-    /// The recipient's circuit id: which use of the index.
+    /// The recipient's circuit id, which tells one use of the index from
+    /// another.
     pub fn circuit_id(&self) -> u8 {
         self.circuit_id
     }
@@ -304,14 +305,12 @@ impl TransportHeader {
         let (circuit_index, circuit_id, tx_seq, rx_seq, byte) =
             (binary::u8, binary::u8, binary::u8, binary::u8, binary::u8.map(OpcodeByte::from_bits))
                 .parse_next(input)?;
-        // A neighbor asking for a service by number, under an opcode
-        // of LinBPQ's own (L4CREQX, asmstrucs.h:45), with the number
-        // in the sequence bytes a connect request has no use for:
-        // RX seq the high byte, TX seq the low one (L4Code.c:2188).
-        // Named rather than spoken: this station addresses a service
-        // by the callsign it answers at, so there is nothing to look
-        // a number up in.  Naming it is what lets the refusal say so
-        // (usrv-vpx.5).
+        // LinBPQ has an opcode of its own (L4CREQX, asmstrucs.h:45) that
+        // asks for a service by number.  The number is in the sequence
+        // bytes, which a connect request does not use: RX seq is the high
+        // byte, TX seq the low one (L4Code.c:2188).  This station
+        // addresses a service by the callsign it answers at and has no
+        // numbers to look up, so it refuses with an error that says so.
         if byte.opcode() == SERVICE_BY_NUMBER {
             let service = u16::from_be_bytes([rx_seq, tx_seq]);
             return Err(Error::ServiceByNumber { service });
@@ -367,15 +366,15 @@ pub struct ConnectRequestInfo {
     pub user: station::Id,
     /// The node asking.
     pub node: station::Id,
-    /// The asking node's circuit T1, where it says.
+    /// The asking node's circuit T1, if it gave one.
     pub t1: Option<CircuitT1>,
 }
 
-/// The circuit T1 a BPQ node puts after a connect request's fifteen
-/// bytes, and Linux reads and writes too: whole seconds in the low
-/// twelve bits of two octets, low octet first.  LinBPQ keeps 0x40 of
-/// the second octet for its compression flag and reads only the bottom
-/// four bits of it (L4Code.c:509-514, :2037-2044; af_netrom.c:1008;
+/// The circuit T1 that a BPQ node puts after a connect request's fifteen
+/// bytes, and that Linux also reads and writes: whole seconds in the low
+/// twelve bits of two octets, low octet first.  LinBPQ uses 0x40 of the
+/// second octet as its compression flag and reads only the bottom four
+/// bits of that octet (L4Code.c:509-514, :2037-2044; af_netrom.c:1008;
 /// nr_subr.c:174).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CircuitT1(u16);
@@ -389,8 +388,8 @@ impl CircuitT1 {
         (seconds <= Self::MAX).then_some(Self(seconds))
     }
 
-    /// `t1` in whole seconds, rounded up, as much of it as the field
-    /// holds.
+    /// `t1` in whole seconds, rounded up and limited to what the field
+    /// can hold.
     pub fn whole_seconds(t1: std::time::Duration) -> Self {
         let seconds = t1.as_secs() + u64::from(t1.subsec_nanos() > 0);
         Self(u16::try_from(seconds).map_or(Self::MAX, |seconds| seconds.min(Self::MAX)))
@@ -426,8 +425,7 @@ impl ConnectRequestInfo {
         Self::parser(&mut Input::new(bytes))
     }
 
-    /// The request's information: fifteen bytes, and two more with a
-    /// T1.
+    /// The request's information: fifteen bytes, or seventeen with a T1.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(17);
         out.push(self.window);
@@ -479,9 +477,9 @@ pub enum Error {
     /// Unknown transport opcode.
     #[error("unknown NET/ROM opcode: 0x{0:02X}")]
     UnknownOpcode(u8),
-    /// A neighbor asked for a service by number rather than by
-    /// the callsign it answers at.  LinBPQ does this; NET/ROM does
-    /// not, and this station has no number to look up.
+    /// A neighbor asked for a service by number rather than by the
+    /// callsign it answers at.  LinBPQ does this, but it is not part of
+    /// NET/ROM, and this station has no numbers to look up.
     #[error(
         "service {service} asked for by number (LinBPQ's CREQX); this station addresses a service by callsign"
     )]
@@ -494,8 +492,8 @@ pub enum Error {
 impl<'a> ParserError<Input<'a>> for Error {
     type Inner = Self;
 
-    /// Reached only when a header byte is wanted and none is left: the
-    /// frame, or the header parsed on its own, is this long.
+    /// Reached only when a header byte is needed and none is left, so the
+    /// whole input is the length to report.
     fn from_input(input: &Input<'a>) -> Self {
         Self::TooShort(wire::whole(input))
     }

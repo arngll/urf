@@ -64,8 +64,8 @@ fn the_type_bytes_are_x25s_and_linuxs() {
     assert_eq!(of(PacketBody::ResetConfirmation), 0x1F);
     assert_eq!(of(PacketBody::RestartConfirmation), 0xFF);
     assert_eq!(of(PacketBody::Diagnostic { code: 0, explanation: Bytes::new() }), 0xF1);
-    // CALL ACCEPTED goes with the empty address and facility
-    // lengths Linux writes, and parses without them too.
+    // CALL ACCEPTED is sent with the empty address and facility lengths
+    // that Linux writes, and parses without them too.
     let accepted = Packet { lci: Lci::ZERO, body: PacketBody::CallAccepted };
     assert_eq!(accepted.encode(), vec![0x10, 0x00, 0x0F, 0x00, 0x00]);
     assert_eq!(Packet::parse(&[0x10, 0x00, 0x0F]), Ok(accepted));
@@ -285,10 +285,9 @@ fn encode_roundtrip_clear() {
 #[test]
 fn a_clear_says_where_the_call_failed_and_a_plain_one_stays_five_bytes() {
     // A node refusing a call says where it failed, in the clear's
-    // facility field after an address-lengths byte, where a call
-    // request has its facilities after the addresses.  A reader
-    // that wants only the cause reads the first five bytes and is
-    // unbothered, which is what Linux does with a clear.
+    // facility field after an address-lengths byte.  A reader that wants
+    // only the cause reads the first five bytes and ignores the rest,
+    // which is what Linux does with a clear.
     let failed = crate::codec::rose::facility::Failed {
         call: id("VK2XYZ"),
         address: Address::parse_str("2080999999").unwrap(),
@@ -306,7 +305,7 @@ fn a_clear_says_where_the_call_failed_and_a_plain_one_stays_five_bytes() {
     assert_eq!(encoded[5], 0x00, "no addresses");
     assert_eq!(Packet::parse(&encoded), Ok(pkt));
 
-    // And what a plain clear puts on the wire is unchanged.
+    // A plain clear has no address-lengths byte and no facility field.
     let plain = Packet {
         lci: Lci::try_from(100).unwrap(),
         body: PacketBody::ClearRequest {
@@ -373,7 +372,8 @@ fn a_call_request_is_truncated_at_thirteen_bytes_and_whole_at_fourteen() {
             },
         })
     );
-    // Shortness is seen before the address lengths byte is.
+    // A short packet is refused before its address-lengths byte is
+    // checked.
     call[3] = 0xBB;
     assert_eq!(parsed(&call[..13]), Err(Error::CallRequestTruncated));
 }
@@ -386,8 +386,7 @@ fn an_lci_displays_as_its_number() {
     assert_eq!(format!("{lci:?}"), "Lci(1443)");
 }
 
-/// A cause reads as X.25 names it, and one it does not name as its
-/// code.
+/// A cause displays as its X.25 name, or as its code if it has none.
 #[test]
 fn a_cause_reads_as_x25_names_it() {
     assert_eq!(Cause::NotObtainable.to_string(), "not obtainable");

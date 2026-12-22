@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: ISC
 
-//! Service types for the unified service hierarchy.
+//! Service types for the station configuration.
 //!
 //! Design: [services-config](/docs/stationd/design/services-config.md)
 //!
 //! Every service declares where it is reachable.  Internet services
 //! (telnet, ssh, http, etc.) hold [`TcpBinding`] entries directly.
-//! Radio-reachable services (spawn, agw) hold [`Address`] entries
-//! which can be TCP, AX.25, or NET/ROM.
+//! Radio-reachable services (chat, spawn, gateway, etc.) hold [`Address`]
+//! entries, which can be TCP, AX.25, or NET/ROM.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -50,15 +50,14 @@ impl TcpBinding {
     }
 }
 
-/// The TCP bindings of a service: one at least, since a service with
-/// nothing to listen on is not a service.  Parsed, not checked: the
-/// parser refuses an empty list, so the first binding is always
-/// there to be taken.
+/// The TCP bindings of a service.  There is always at least one, because
+/// the parser refuses an empty list, so the first binding can be taken
+/// without a check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bindings(Vec<TcpBinding>);
 
 impl Bindings {
-    /// These bindings, when there is at least one.
+    /// These bindings, or `None` if there are none.
     pub fn new(bindings: Vec<TcpBinding>) -> Option<Self> {
         (!bindings.is_empty()).then_some(Self(bindings))
     }
@@ -92,8 +91,8 @@ pub struct NoBindings;
 
 /// Per-binding TLS configuration.
 ///
-/// Each TCP binding can have its own certificate and key, replacing
-/// the global `TlsConfig`.
+/// Each TCP binding can have its own certificate and key, replacing the
+/// station's.
 ///
 /// ```
 /// use urf::config::services::TlsConfig;
@@ -120,8 +119,8 @@ pub enum Tls {
 
 /// A multi-transport address binding.
 ///
-/// Used by services reachable via AX.25, NET/ROM, and/or TCP
-/// (e.g., spawn services and the AGW emulator).
+/// Used by services reachable via AX.25, NET/ROM, and/or TCP (e.g., spawn
+/// services).
 ///
 /// ```
 /// use urf::config::services::{Address, Ports, TcpBinding};
@@ -181,8 +180,8 @@ pub enum Ports {
     Only(Vec<port::Name>),
 }
 
-/// The node's command interface: where it answers besides the station
-/// callsign.
+/// The node's command interface, with the addresses it answers at besides
+/// the station callsign.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NodeService {
     address: Vec<Address>,
@@ -250,7 +249,7 @@ impl Name {
         if text.is_empty() { Err(EmptyName) } else { Ok(Self(text.to_owned())) }
     }
 
-    /// A name the code itself gives a service.
+    /// A service name that is built into the code.
     pub fn given(text: &'static str) -> Self {
         Self::parse(text).expect("a name the code gives is not empty")
     }
@@ -345,7 +344,7 @@ pub struct AbtpService {
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServicesConfig {
-    /// The node's command interface, where it names addresses of its own.
+    /// The node's command interface, if it has addresses of its own.
     pub node: Option<NodeService>,
     pub beacons: Vec<BeaconConfig>,
     pub heard: Option<HeardConfig>,
@@ -361,8 +360,8 @@ pub struct ServicesConfig {
     pub http: Option<HttpConfig>,
     /// Finger service.
     pub finger: Option<FingerConfig>,
-    /// Mail protocols (SMTP/POP3/NNTP).  Nesting follows ownership:
-    /// disabling mail disables its internet protocols.
+    /// The BBS, with its mail protocols (SMTP, POP3, NNTP) nested inside
+    /// it, so disabling mail disables them too.
     pub bbs: Option<super::MailConfig>,
     /// Chat service.  Presence means enabled.
     pub chat: Option<ChatConfig>,

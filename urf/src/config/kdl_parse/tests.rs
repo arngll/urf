@@ -69,16 +69,16 @@ fn a_tnc_address_that_is_not_an_endpoint_is_a_configuration_error() {
     );
 }
 
-/// A station that names no packetd is unattached, which is a
-/// working station rather than an error.
+/// A station that names no packetd is unattached, which is valid and
+/// not an error.
 #[test]
 fn a_config_with_no_tnc_section_is_unattached() {
     let doc: KdlDocument = "station {\n    id \"N7LEM\"\n}\n".parse().unwrap();
     assert_eq!(parse_station_config(&doc).unwrap().tnc, None);
 }
 
-/// packetd section that names no address is the operator asking
-/// for packetd without saying where it is.
+/// A `tnc` section without an address asks for packetd without saying
+/// where it is.
 #[test]
 fn a_tnc_section_without_an_address_is_rejected() {
     let doc: KdlDocument = "tnc {\n    \n}\nstation { id \"N7LEM\" }\n".parse().unwrap();
@@ -940,17 +940,17 @@ services {
 // ── Strict parsing regressions ───────────────────────────────
 //
 // Design: [config-schema](/docs/stationd/design/config-schema.md).  Each
-// config below reads a key the parser reaches only on some
-// paths, or by looking in more than one place; the schema must
-// accept every one, and the parser must read what it accepts.
-// These go through `parse_kdl_station_config`, the boundary the
-// audit sits on.
+// config below has a key that the parser reads only on some paths, or
+// looks for in more than one place.  The schema must accept every one,
+// and the parser must read what the schema accepts.  These tests go
+// through `parse_kdl_station_config`, which is where the schema is
+// checked.
 
 use crate::config::parse_kdl_station_config;
 use crate::wire::station::PortIdentity;
 use crate::wire::{Bounded, rose};
 
-/// Parse through the auditing entry point.
+/// Parse a config, with the schema check.
 fn parse(kdl: &str) -> Result<crate::config::Config, crate::config::ConfigError> {
     let stationed;
     let kdl = if kdl.replace("stationd", "").contains("station") {
@@ -1088,8 +1088,8 @@ services {
     );
 }
 
-/// How a partner is reached sits beside its callsign, and a
-/// partner that says nothing is reached by NET/ROM (usrv-bdz).
+/// How a partner is reached is configured beside its callsign, and a
+/// partner that does not say is reached by NET/ROM.
 #[test]
 fn a_forward_remote_says_how_it_is_reached() {
     let doc: KdlDocument = r#"
