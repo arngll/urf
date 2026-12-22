@@ -233,6 +233,11 @@ impl Lsockemud {
         tokio::time::timeout(PATIENCE, answered).await.unwrap();
     }
 
+    async fn until_file_reads(&self, path: &[u8], expected: &str) {
+        let read = async { while self.file(path).await != expected {} };
+        tokio::time::timeout(PATIENCE, read).await.unwrap();
+    }
+
     async fn connect_once_placed(&self, socket: &OwnedFd, address: Vec<u8>, placing: i32) -> Reply {
         let answered = async {
             loop {
@@ -444,10 +449,22 @@ async fn ready_within(socket: &OwnedFd, flags: PollFlags, wait: Duration) -> boo
 
 async fn on_a_circuit() -> (Lsockemud, Recorder, OwnedFd) {
     let (lsockemud, recorder) = recorded().await;
+    let socket = connected_on_a_circuit(&lsockemud, &recorder).await;
+    (lsockemud, recorder, socket)
+}
+
+async fn on_a_circuit_taking_no_writes() -> (Lsockemud, Recorder, OwnedFd) {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_writes();
+    let socket = connected_on_a_circuit(&lsockemud, &recorder).await;
+    (lsockemud, recorder, socket)
+}
+
+async fn connected_on_a_circuit(lsockemud: &Lsockemud, recorder: &Recorder) -> OwnedFd {
     recorder.circuits_as(Some(established()));
     let socket = lsockemud.bound_on_vhf().await;
     assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, done(&[]));
-    (lsockemud, recorder, socket)
+    socket
 }
 
 #[derive(Debug, PartialEq, Eq)]

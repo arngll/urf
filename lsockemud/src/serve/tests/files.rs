@@ -166,3 +166,35 @@ async fn proc_sys_net_netrom_obsolescence_count_initialiser_is_the_kernels_defau
     let path = b"/proc/sys/net/netrom/obsolescence_count_initialiser";
     assert_eq!(lsockemud.file(path).await, "6\n");
 }
+
+#[tokio::test]
+async fn a_socket_closed_on_a_circuit_is_in_state_2_with_inode_0_until_packetd_ends_the_circuit() {
+    let (lsockemud, recorder, socket) = on_a_circuit_taking_no_writes().await;
+    let figures =
+        Figures { round_trip: Some(Duration::from_secs(2)), unsent: 300, ..Figures::default() };
+    recorder.figures_as(Some(figures));
+    let number = cookie(&socket);
+    drop(socket);
+    let disconnecting = format!(
+        "{number:016x} ax0 KZ2X-7 N0CALL-0,G4KLX-0 2 0 0 0 0 10 0 3 0 300 0 0 0 10 2 4 256 300 0 0\n"
+    );
+    lsockemud.until_file_reads(b"/proc/net/ax25", &disconnecting).await;
+    assert_eq!(recorder.disconnects(0), 0);
+    recorder.take_writes();
+    lsockemud.until_file_reads(b"/proc/net/ax25", "").await;
+    assert_eq!(recorder.disconnects(0), 1);
+}
+
+#[tokio::test]
+async fn a_socket_closed_while_its_call_is_placed_has_no_line_in_proc_net_ax25() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_calls();
+    let socket = lsockemud.bound_on_vhf().await;
+    assert_eq!(lsockemud.call(&socket, connect_nonblocking(to_n0call())).await, Reply::Fill);
+    until(|| (recorder.connects().len() == 1).then_some(())).await;
+    let live = lsockemud.table.live();
+    let closing = Cookie::of(&socket).unwrap();
+    drop(socket);
+    lsockemud.until_file_reads(b"/proc/net/ax25", "").await;
+    assert!(live.borrow().contains(&closing), "the call had already ended");
+}

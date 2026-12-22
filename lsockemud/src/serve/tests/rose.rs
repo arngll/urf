@@ -206,10 +206,22 @@ fn associated() -> Vec<User> {
 
 async fn on_a_rose_circuit() -> (Lsockemud, Recorder, OwnedFd) {
     let (lsockemud, recorder) = recorded().await;
+    let socket = connected_on_a_rose_circuit(&lsockemud, &recorder).await;
+    (lsockemud, recorder, socket)
+}
+
+async fn on_a_rose_circuit_taking_no_writes() -> (Lsockemud, Recorder, OwnedFd) {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_writes();
+    let socket = connected_on_a_rose_circuit(&lsockemud, &recorder).await;
+    (lsockemud, recorder, socket)
+}
+
+async fn connected_on_a_rose_circuit(lsockemud: &Lsockemud, recorder: &Recorder) -> OwnedFd {
     recorder.rose_circuits_as(Some(circuit()));
     let socket = lsockemud.bound_to_rose0().await;
     assert_eq!(lsockemud.call(&socket, connect(to_far())).await, done(&[]));
-    (lsockemud, recorder, socket)
+    socket
 }
 
 async fn accepted_on_rose0(lsockemud: &Lsockemud, recorder: &Recorder, defer: u32) -> OwnedFd {
@@ -924,4 +936,30 @@ async fn rose_nodes_and_rose_neigh_are_enetdown_while_packetd_is_out_of_reach() 
         assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENETDOWN)), "{path:?}");
         assert!(answer.attached.is_none());
     }
+}
+
+#[tokio::test]
+async fn a_rose_socket_closed_on_a_circuit_is_in_state_2_with_inode_0_until_the_circuit_ends() {
+    let (lsockemud, recorder, socket) = on_a_rose_circuit_taking_no_writes().await;
+    drop(socket);
+    let header = "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n";
+    let line = "3100765432 G4KLX-0   3100123456 KZ2X-1    ???   000 00000  2  0  0  0   0 200 180 180   5   0/000     0     0 0\n";
+    lsockemud.until_file_reads(b"/proc/net/rose", &[header, line].concat()).await;
+    recorder.take_writes();
+    lsockemud.until_file_reads(b"/proc/net/rose", header).await;
+}
+
+#[tokio::test]
+async fn a_rose_socket_closed_while_its_call_is_placed_is_in_state_2_until_packetd_gives_it_up() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_calls();
+    let socket = lsockemud.bound_to_rose0().await;
+    assert_eq!(lsockemud.call(&socket, connect_nonblocking(to_far())).await, Reply::Fill);
+    until(|| (recorder.rose_connects().len() == 1).then_some(())).await;
+    drop(socket);
+    let header = "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n";
+    let line = "3100765432 G4KLX-0   3100123456 KZ2X-1    ???   000 00000  2  0  0  0   0 200 180 180   5   0/000     0     0 0\n";
+    lsockemud.until_file_reads(b"/proc/net/rose", &[header, line].concat()).await;
+    recorder.connects_held(0);
+    lsockemud.until_file_reads(b"/proc/net/rose", header).await;
 }

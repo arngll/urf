@@ -21,6 +21,8 @@ const NETROM_N2: i32 = 3;
 const NETROM_T4: i32 = 6;
 const NETROM_IDLE: i32 = 7;
 
+const NR_HEADER: &str = "user_addr dest_node src_node  dev    my  your  st  vs  vr  va    t1     t2     t4      idle   n2  wnd Snd-Q Rcv-Q inode\n";
+
 impl Lsockemud {
     async fn netrom(&self) -> OwnedFd {
         self.made(AF_NETROM, SOCK_SEQPACKET, 0).await.0
@@ -153,10 +155,22 @@ fn associated() -> Vec<User> {
 
 async fn on_a_netrom_circuit() -> (Lsockemud, Recorder, OwnedFd) {
     let (lsockemud, recorder) = recorded().await;
+    let socket = connected_on_a_netrom_circuit(&lsockemud, &recorder).await;
+    (lsockemud, recorder, socket)
+}
+
+async fn on_a_netrom_circuit_taking_no_writes() -> (Lsockemud, Recorder, OwnedFd) {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_writes();
+    let socket = connected_on_a_netrom_circuit(&lsockemud, &recorder).await;
+    (lsockemud, recorder, socket)
+}
+
+async fn connected_on_a_netrom_circuit(lsockemud: &Lsockemud, recorder: &Recorder) -> OwnedFd {
     recorder.netrom_circuits_as(Some(circuit()));
     let socket = lsockemud.bound_to_nr0().await;
     assert_eq!(lsockemud.call(&socket, connect(to_node())).await, done(&[]));
-    (lsockemud, recorder, socket)
+    socket
 }
 
 async fn closes(recorder: &Recorder) -> Vec<v1::CloseRequest> {
@@ -673,4 +687,28 @@ async fn a_read_waiting_when_the_far_end_reset_the_netrom_circuit_is_econnreset_
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ECONNRESET));
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
+}
+
+#[tokio::test]
+async fn a_netrom_socket_closed_on_a_circuit_is_in_state_2_with_inode_0_until_the_circuit_ends() {
+    let (lsockemud, recorder, socket) = on_a_netrom_circuit_taking_no_writes().await;
+    drop(socket);
+    let line = "KZ2X-2    N0CALL-0  KZ2X-2    nr0  00/00 00/00  2   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 0\n";
+    lsockemud.until_file_reads(b"/proc/net/nr", &[NR_HEADER, line].concat()).await;
+    recorder.take_writes();
+    lsockemud.until_file_reads(b"/proc/net/nr", NR_HEADER).await;
+}
+
+#[tokio::test]
+async fn a_netrom_socket_closed_while_its_call_is_placed_has_no_line_in_proc_net_nr() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.hold_calls();
+    let socket = lsockemud.bound_to_nr0().await;
+    assert_eq!(lsockemud.call(&socket, connect_nonblocking(to_node())).await, Reply::Fill);
+    until(|| (recorder.netrom_connects().len() == 1).then_some(())).await;
+    let live = lsockemud.table.live();
+    let closing = Cookie::of(&socket).unwrap();
+    drop(socket);
+    lsockemud.until_file_reads(b"/proc/net/nr", NR_HEADER).await;
+    assert!(live.borrow().contains(&closing), "the call had already ended");
 }

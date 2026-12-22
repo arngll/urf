@@ -62,3 +62,38 @@ async fn a_value_out_of_the_kernels_bounds_is_einval_from_the_circuits_socket() 
     let paclen = ctl(KZ2X_7, AX25_PACLEN_COMMAND, 15);
     assert_eq!(lsockemud.call(&other, paclen).await, failed(libc::EINVAL));
 }
+
+async fn closing() -> (Lsockemud, Recorder, String) {
+    let (lsockemud, recorder, socket) = on_a_circuit_taking_no_writes().await;
+    let cookie = sockopt::socket_cookie(&socket).unwrap();
+    drop(socket);
+    let line = |paclen| {
+        format!(
+            "{cookie:016x} ax0 KZ2X-7 N0CALL-0,G4KLX-0 2 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 {paclen} 0 0 0\n"
+        )
+    };
+    lsockemud.until_file_reads(b"/proc/net/ax25", &line(256)).await;
+    (lsockemud, recorder, line(128))
+}
+
+#[tokio::test]
+async fn siocax25ctlcon_reaches_a_circuit_whose_socket_is_closed_and_sets_its_option() {
+    let (lsockemud, _recorder, at_paclen_128) = closing().await;
+    let other = lsockemud.ax25().await;
+    let paclen = ctl(KZ2X_7, AX25_PACLEN_COMMAND, 128);
+    assert_eq!(lsockemud.call(&other, paclen).await, done(&[]));
+    assert_eq!(lsockemud.file(b"/proc/net/ax25").await, at_paclen_128);
+}
+
+#[tokio::test]
+async fn ax25_kill_on_a_circuit_whose_socket_is_closed_takes_its_line_away_at_once() {
+    let (lsockemud, recorder, _) = closing().await;
+    let other = lsockemud.ax25().await;
+    assert_eq!(lsockemud.call(&other, ctl(KZ2X_7, AX25_KILL, 0)).await, done(&[]));
+    assert_eq!(lsockemud.file(b"/proc/net/ax25").await, "");
+    let again = lsockemud.call(&other, ctl(KZ2X_7, AX25_KILL, 0)).await;
+    assert_eq!(again, failed(libc::ENOTCONN));
+    assert_eq!(recorder.disconnects(0), 0);
+    recorder.take_writes();
+    until(|| (recorder.disconnects(0) == 1).then_some(())).await;
+}
