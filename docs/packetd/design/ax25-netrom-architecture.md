@@ -1770,7 +1770,11 @@ circuit under a PID a client lists are segmented at either modulus.  On a
 link that does not, text goes in plain pieces of N1, a client's largest
 packet is N1, so a longer write is refused, and a layer 3 packet longer
 than N1 is not sent and is logged; a frame under PID 0x08 is not
-reassembled, and goes where a frame under any PID nothing takes goes.  A
+reassembled, and is acknowledged and dropped as a frame under any PID
+nothing takes is.  Direwolf sends segments on every modulo 128 link
+whether or not XID was exchanged, and the client is told nothing of
+what it lost, so the link thread logs each one at warn with the neighbor,
+the port and the option that would have it reassembled.  A
 neighbor with the `segment-unnegotiated` option (packet-api.md,
 "Neighbors") has links
 that segment and reassemble as though they had agreed

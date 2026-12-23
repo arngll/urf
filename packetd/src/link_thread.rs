@@ -1621,6 +1621,14 @@ impl LinkThread {
         slot: &mut Option<tokio::sync::mpsc::OwnedPermit<session::Received>>,
     ) -> Option<(Pid, Bytes)> {
         if !self.reassembles {
+            if pid == Pid::SegmentationFragment {
+                warn!(
+                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+                    len = data.len(), option = %ax25::Workaround::SegmentUnnegotiated,
+                    "segment dropped: the link has not agreed to segment and the neighbor \
+                     does not have the option"
+                );
+            }
             return Some((pid, data));
         }
         self.reassembled(pid, data, slot)

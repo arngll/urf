@@ -403,8 +403,9 @@ direction (6.3.2, 6.6).  On a link established with SABM, or with SABME
 and no XID, packetd sends text in plain I frames, refuses a client's
 write longer than N1, and does not send a layer 3 packet longer than N1.
 When an I frame with PID 0x08 arrives on such a link, packetd does not
-reassemble it, but handles it like any other frame whose PID has no
-protocol or client to receive it.
+reassemble it, but acknowledges and drops it, as it does any other frame
+whose PID has no protocol or client to receive it, and logs a warning
+that names the neighbor, the port and the option below.
 
 With the `segment-unnegotiated` option set for a neighbor, packetd does
 as Linux does on that neighbor's links: it segments its own layer 3
