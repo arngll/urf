@@ -13,6 +13,7 @@ use urf::wire::monitor::{self, Event, Seen};
 
 use super::client::{Cable, soon};
 use super::*;
+use crate::listener::Called;
 
 const IDENTITY: &str = r#"
 netrom {
@@ -90,6 +91,10 @@ async fn bound(client: &Handle, endpoints: usize) {
             == endpoints
     })
     .await;
+}
+
+async fn answered(station: &Station, kind: Kind, called: Called) {
+    until(async || station.switch.listeners().listens_at(kind, called)).await;
 }
 
 fn x121(digits: &str) -> X121 {
@@ -249,6 +254,10 @@ async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
     let client = client::registered(at).await;
     let mut attached = Attachment::to(at, &format!("{IDENTITY}{SERVICES}")).await;
     bound(&client, 8).await;
+    answered(&station, Kind::Ax25, Called::Station(id("KZ2X-2"))).await;
+    answered(&station, Kind::Netrom, Called::Station(id("KZ2X-2"))).await;
+    let kz2x = Called::Rose { address: x121("2043651002"), ax25: Some(id("KZ2X")) };
+    answered(&station, Kind::Rose, kz2x).await;
 
     let dial = ax25::Dial { destination: id("KZ2X-2"), port: None, ..to_w1aw() };
     let dialing: Dialing<Ax25> = client.dial(client::n7lem(), dial).await.unwrap();
@@ -413,6 +422,7 @@ async fn a_restarted_packetd_is_given_the_identity_again_and_answered_at_again()
     })
     .await;
     bound(&client, 6).await;
+    answered(&after, Kind::Ax25, Called::Station(id("KZ2X"))).await;
     let dial = ax25::Dial { destination: id("KZ2X"), port: None, ..to_w1aw() };
     let _dialing: Dialing<Ax25> = client.dial(client::n7lem(), dial).await.unwrap();
     let (info, _circuit) = attached.called().await;
@@ -425,7 +435,7 @@ async fn the_stations_status_counts_its_endpoints_and_lists_its_circuits() {
     let at = station.serve().await;
     let client = client::registered(at).await;
     let mut attached = Attachment::to(at, "").await;
-    until(async || !client.objects().await.unwrap().ax25.endpoints.is_empty()).await;
+    answered(&station, Kind::Ax25, Called::Station(id("KZ2X"))).await;
     let dial = ax25::Dial { destination: id("KZ2X"), port: None, ..to_w1aw() };
     let dialing: Dialing<Ax25> = client.dial(client::n7lem(), dial).await.unwrap();
     let (info, _circuit) = attached.called().await;
