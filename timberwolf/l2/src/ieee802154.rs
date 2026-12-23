@@ -410,15 +410,11 @@ mod tests {
     #[test]
     fn single_preamble_byte_works() {
         // Only 1 preamble byte instead of 4.
-        let payload = [0xAB];
-        let fcs = CCITT_FALSE.checksum(&payload);
         let wire = [
             0x00, // single preamble byte
-            SFD,
-            0x03, // length = 1 + 2
+            SFD, 0x03, // length = 1 + 2
             0xAB, // payload
-            (fcs >> 8) as u8,
-            (fcs & 0xFF) as u8,
+            0xD9, 0x1B,
         ];
 
         let frame = decode_frame(&wire).unwrap().expect("no frame decoded");
@@ -427,14 +423,11 @@ mod tests {
 
     #[test]
     fn ten_preamble_bytes_works() {
-        let payload = [0xCD];
-        let fcs = CCITT_FALSE.checksum(&payload);
         let mut wire = vec![0x00; 10]; // 10 preamble bytes
         wire.push(SFD);
         wire.push(0x03); // length = 1 + 2
         wire.push(0xCD);
-        wire.push((fcs >> 8) as u8);
-        wire.push((fcs & 0xFF) as u8);
+        wire.extend([0xE9, 0x1D]);
 
         let frame = decode_frame(&wire).unwrap().expect("no frame decoded");
         assert_eq!(frame.as_ref(), &[0xCD]);
@@ -444,23 +437,14 @@ mod tests {
     fn non_sfd_after_preamble_resets() {
         // A wrong SFD after a preamble resets the decoder, which then
         // decodes the valid frame that follows.
-        let payload = [0xEF];
-        let fcs = CCITT_FALSE.checksum(&payload);
         let wire = [
-            0x00,
-            0x00,
-            0x00,
-            0x00, // preamble
+            0x00, 0x00, 0x00, 0x00, // preamble
             0x55, // wrong SFD -- resets to Preamble state
-            0x00,
-            0x00,
-            0x00,
-            0x00, // new preamble
+            0x00, 0x00, 0x00, 0x00, // new preamble
             SFD,  // correct SFD
             0x03, // length
             0xEF, // payload
-            (fcs >> 8) as u8,
-            (fcs & 0xFF) as u8,
+            0xF9, 0x1F,
         ];
 
         let frame = decode_frame(&wire).unwrap().expect("no frame decoded");
@@ -509,10 +493,17 @@ mod tests {
 
         assert_eq!(&wire[6..9], &[0x01, 0x02, 0x03]);
 
-        // FCS: CRC-16/CCITT-FALSE of [0x01, 0x02, 0x03], big-endian.
-        let expected_fcs = CCITT_FALSE.checksum(&[0x01, 0x02, 0x03]);
-        assert_eq!(wire[9], (expected_fcs >> 8) as u8);
-        assert_eq!(wire[10], (expected_fcs & 0xFF) as u8);
+        assert_eq!(&wire[9..11], &[0xF7, 0x5B]);
+    }
+
+    #[test]
+    fn the_fcs_of_02_00_6a_is_0x79e4_sent_low_octet_first() {
+        let payload = [0x02, 0x00, 0x6A];
+        let sent = [0x00, 0x00, 0x00, 0x00, 0xA7, 0x05, 0x02, 0x00, 0x6A, 0xE4, 0x79];
+        let mut wire = [0u8; 11];
+        assert_eq!(Ieee802154Encoder::encode(&payload, &mut wire), Ok(11));
+        assert_eq!(wire, sent);
+        assert_eq!(decode_frame(&sent), Ok(Some(Bytes::from_static(&[0x02, 0x00, 0x6A]))));
     }
 
     #[test]

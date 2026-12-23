@@ -39,22 +39,12 @@ mod tests {
 
     #[test]
     fn crc16_hdlc_residue() {
-        let data = b"123456789";
-        let crc = X25.checksum(data);
-        // Append FCS in little-endian order.
-        let mut frame_with_fcs = data.to_vec();
-        frame_with_fcs.push((crc & 0xFF) as u8);
-        frame_with_fcs.push((crc >> 8) as u8);
-        assert!(check_hdlc_fcs(&frame_with_fcs));
+        assert!(check_hdlc_fcs(b"123456789\x6e\x90"));
     }
 
     #[test]
     fn crc16_hdlc_bad_data_fails_residue() {
-        let data = b"123456789";
-        let crc = X25.checksum(data);
-        let mut frame_with_fcs = data.to_vec();
-        frame_with_fcs.push((crc & 0xFF) as u8);
-        frame_with_fcs.push((crc >> 8) as u8);
+        let mut frame_with_fcs = *b"123456789\x6e\x90";
         // Corrupt one byte.
         frame_with_fcs[3] ^= 0x01;
         assert!(!check_hdlc_fcs(&frame_with_fcs));
