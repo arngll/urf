@@ -158,8 +158,11 @@ async fn relay(
                 match line {
                     Ok(Some(line)) => {
                         // Skip server comments (lines starting with '#').
-                        if !line.starts_with('#') && !line.is_empty() {
-                            let _ = inbound.try_send(line);
+                        if !line.starts_with('#')
+                            && !line.is_empty()
+                            && inbound.try_send(line).is_err()
+                        {
+                            log::warn!("APRS-IS: channel to the igate full, line dropped");
                         }
                     }
                     Ok(None) => {
