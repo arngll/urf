@@ -95,6 +95,8 @@ pub fn parse_item(data: &[u8]) -> Result<Payload, Error> {
 mod tests {
     use super::*;
     use crate::types::{Object, ObjectName};
+    use urf::types::aprs::Symbol;
+    use urf::types::geo::Position;
 
     #[test]
     fn test_parse_object_live() {
@@ -113,8 +115,6 @@ mod tests {
 
     #[test]
     fn an_object_report_with_its_timestamp_is_parsed() {
-        use urf::types::aprs::Symbol;
-        use urf::types::geo::Position;
         assert_eq!(
             parse_object(b"LEMFEST  *150800z4736.00N/12218.00WEHamfest").ok(),
             Some(Payload::Object(Object {
@@ -173,6 +173,37 @@ mod tests {
             }
             _ => panic!("Expected Item"),
         }
+    }
+
+    #[test]
+    fn an_object_or_item_with_a_compressed_position_is_parsed() {
+        let object = Object {
+            name: ObjectName::parse("LEADER").unwrap(),
+            state: ObjState::Live,
+            pos: Position::new(49.5, -72.75),
+            symbol: Symbol::try_from(*b"/>").unwrap(),
+            comment: "hello".into(),
+        };
+        let read = |payload: Result<Payload, Error>| match payload {
+            Ok(Payload::Object(object) | Payload::Item(object)) => {
+                let hundredths = |degrees: f64| (degrees * 100.0).round() / 100.0;
+                let pos = Position::new(hundredths(object.pos.lat), hundredths(object.pos.lon));
+                Some(Object { pos, ..object })
+            }
+            _ => None,
+        };
+        let timed = parse_object(b"LEADER   *092345z/5L!!<*e7>7P[hello");
+        assert_eq!(read(timed), Some(object.clone()));
+        assert_eq!(read(parse_item(b"LEADER!/5L!!<*e7>7P[hello")), Some(object));
+    }
+
+    #[test]
+    fn an_item_name_is_at_least_three_characters() {
+        assert_eq!(
+            parse_item(b"AB!4903.50N/07201.75W-").unwrap_err().to_string(),
+            Error::InvalidObject("item name under 3 characters").to_string()
+        );
+        assert!(parse_item(b"ABC!4903.50N/07201.75W-").is_ok());
     }
 
     #[test]

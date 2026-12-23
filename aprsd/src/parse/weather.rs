@@ -182,6 +182,25 @@ mod tests {
     }
 
     #[test]
+    fn the_wind_of_a_positionless_report_has_the_prefixes_c_and_s() {
+        assert_eq!(
+            parse_weather_fields(b"c220s004g005t077s002").unwrap(),
+            WeatherReport {
+                wind_dir: Some(220),
+                wind_speed: Some(4),
+                wind_gust: Some(5),
+                temperature: Some(77),
+                snow: Some(2),
+                ..WeatherReport::default()
+            }
+        );
+        assert_eq!(
+            parse_weather_fields(b"c...s...t077").unwrap(),
+            WeatherReport { temperature: Some(77), ..WeatherReport::default() }
+        );
+    }
+
+    #[test]
     fn test_parse_weather_partial() {
         let data = b"000/000t065h90";
         let report = parse_weather_fields(data).unwrap();

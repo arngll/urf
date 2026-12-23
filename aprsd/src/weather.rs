@@ -253,6 +253,12 @@ mod tests {
     }
 
     #[test]
+    fn a_humidity_of_0_is_sent_as_1_since_h00_is_100() {
+        let report = WeatherReport { humidity: Some(0), ..Default::default() };
+        assert_eq!(format_wx_fields(&report), ".../...t...h01");
+    }
+
+    #[test]
     fn format_luminosity_high() {
         let report = WeatherReport {
             wind_dir: Some(0),
@@ -274,7 +280,7 @@ mod tests {
             ..Default::default()
         };
         let at: jiff::Timestamp = "2026-06-15T12:30:59Z".parse().unwrap();
-        assert_eq!(format_positionless_wx(&report, at), "_06151230180/005t072");
+        assert_eq!(format_positionless_wx(&report, at), "_06151230c180s005t072");
     }
 
     #[test]

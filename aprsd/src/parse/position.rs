@@ -312,6 +312,24 @@ mod tests {
     }
 
     #[test]
+    fn a_compressed_position_from_a_gga_sentence_carries_its_altitude() {
+        let (located, _) = parse_compressed_position(b"/5L!!<*e7OS]S").unwrap();
+        assert_eq!(located.course_speed, None);
+        let Some(Extension::Altitude(feet)) = located.extension else {
+            panic!("no altitude");
+        };
+        assert_eq!(feet.trunc(), 10004.0);
+    }
+
+    #[test]
+    fn a_compressed_position_from_an_rmc_sentence_carries_its_course_and_speed() {
+        let (located, _) = parse_compressed_position(b"/5L!!<*e7>7P^").unwrap();
+        assert_eq!(located.extension, None);
+        let moving = located.course_speed.unwrap();
+        assert_eq!((moving.course.degrees(), (moving.speed * 10.0).round()), (88, 362.0));
+    }
+
+    #[test]
     fn test_course_speed_parse() {
         let data = b"088/036extra";
         let (cs, rest) = parse_course_speed(data).unwrap();
@@ -391,6 +409,17 @@ mod tests {
         assert_eq!(
             encode_uncompressed(&Position::new(-33.86, 151.21), Symbol::try_from(*b"\\-").unwrap()),
             "3351.60S\\15112.60E-"
+        );
+    }
+
+    #[test]
+    fn minutes_that_round_to_60_are_the_next_degree() {
+        assert_eq!(
+            encode_uncompressed(
+                &Position::new(41.99999, -71.99999),
+                Symbol::try_from(*b"/k").unwrap()
+            ),
+            "4200.00N/07200.00Wk"
         );
     }
 }

@@ -1339,7 +1339,7 @@ mod tests {
         let igate = weather_station(None, false);
         assert_eq!(
             said(igate.weather(&a_report(), WeatherFor::Beacon, T)),
-            ["is: N7LEM-9>APBPQR:_01150800180/005t072", "vhf: _01150800180/005t072"]
+            ["is: N7LEM-9>APBPQR:_01150800c180s005t072", "vhf: _01150800c180s005t072"]
         );
         let igate = weather_station(None, true);
         assert_eq!(said(igate.weather(&a_report(), WeatherFor::Beacon, T)), Vec::<String>::new());

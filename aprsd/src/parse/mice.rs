@@ -256,6 +256,13 @@ mod tests {
     }
 
     #[test]
+    fn of_the_characters_for_a_space_l_has_no_message_bit() {
+        assert_eq!(decode_dest_char(b'K').unwrap(), (0, true, false));
+        assert_eq!(decode_dest_char(b'L').unwrap(), (0, false, false));
+        assert_eq!(decode_dest_char(b'Z').unwrap(), (0, true, true));
+    }
+
+    #[test]
     fn test_dest_char_invalid() {
         assert!(decode_dest_char(b'#').is_err());
     }
