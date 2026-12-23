@@ -85,10 +85,11 @@ pub unsafe extern "C" fn recv(
     let mut message: msghdr = unsafe { mem::zeroed() };
     message.msg_iov = &raw mut data;
     message.msg_iovlen = 1;
-    rights.set_control(&mut message);
-    // SAFETY: `message` names `rights`, with its own size, and the caller's
-    // `buffer`, which the contract of `recv` makes valid for writes of `length`
-    // octets. `message`, `data` and `rights` are locals that outlive the call.
+    rights.set_control_for_receiving(&mut message);
+    // SAFETY: `message` names `rights`, with a length that is no greater than
+    // its size, and the caller's `buffer`, which the contract of `recv` makes
+    // valid for writes of `length` octets. `message`, `data` and `rights` are
+    // locals that outlive the call.
     let received = unsafe { kernel::recvmsg(fd, &raw mut message, flags | libc::MSG_CMSG_CLOEXEC) };
     if received >= 0
         && let Some(attached) = rights.attached(&message)
@@ -248,8 +249,9 @@ unsafe fn recvmsg_ours(
     let mut ours = with_our_control(caller, &mut rights);
     let receive = Receive::start(fd, flags);
     // SAFETY: `ours` names the caller's data buffers, which the contract of
-    // `recvmsg` makes valid for writes, and `rights`, with its own size. `ours`
-    // and `rights` are locals that outlive the call.
+    // `recvmsg` makes valid for writes, and `rights`, with a length that is no
+    // greater than its size. `ours` and `rights` are locals that outlive the
+    // call.
     let received = unsafe { kernel::recvmsg(fd, &raw mut ours, flags | libc::MSG_CMSG_CLOEXEC) };
     if received < 0 {
         return Err(Errno::last());
@@ -297,8 +299,9 @@ unsafe fn recvmmsg_ours(
     let receive = Receive::start(fd, flags);
     // SAFETY: `count` is the length of `ours`. Each entry names its caller's
     // data buffers, which the contract of `recvmmsg` makes valid for writes,
-    // and its own element of `rights`, which does not move during the call.
-    // `timeout` is the caller's and is null or valid.
+    // and its own element of `rights`, with a length that is no greater than
+    // the element's size. `rights` does not move during the call. `timeout` is
+    // the caller's and is null or valid.
     let received = unsafe {
         kernel::recvmmsg(fd, ours.as_mut_ptr(), count, flags | libc::MSG_CMSG_CLOEXEC, timeout)
     };
@@ -410,7 +413,7 @@ fn with_our_control(caller: &msghdr, rights: &mut Rights) -> msghdr {
     let mut ours: msghdr = unsafe { mem::zeroed() };
     ours.msg_iov = caller.msg_iov;
     ours.msg_iovlen = caller.msg_iovlen;
-    rights.set_control(&mut ours);
+    rights.set_control_for_receiving(&mut ours);
     ours
 }
 

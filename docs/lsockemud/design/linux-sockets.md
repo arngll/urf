@@ -710,9 +710,14 @@ descriptor, since the real `recv` would have the kernel discard the
 descriptor, which disconnects the call.  It asks whether the socket is
 ours only when a descriptor came, so a `recv` that returns data costs
 nothing more.  It closes a descriptor that came on any other socket,
-which the kernel would have discarded.  `read` and `readv` cannot
-receive a descriptor, so a call they remove from the queue is
-disconnected, as the section on departures says.
+which the kernel would have discarded.  The kernel installs as many
+descriptors as fit in the room it is given, and a peer on an ordinary
+Unix-domain socket may send several in one message.  The length the
+library gives is therefore that of a control message with one
+descriptor, `CMSG_LEN(sizeof(int))`, without the padding that follows
+it, in which a second would fit.  The kernel discards the rest.  `read`
+and `readv` cannot receive a descriptor, so a call they remove from the
+queue is disconnected, as the section on departures says.
 
 A receiving function reads `CLOCK_MONOTONIC` before it makes the real
 call.  When that call returns 0, the caller asked for at least one octet

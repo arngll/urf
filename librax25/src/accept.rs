@@ -104,11 +104,11 @@ fn next_call(fd: c_int, flags: c_int) -> Result<Accepted, Errno> {
     let mut message: msghdr = unsafe { mem::zeroed() };
     message.msg_iov = &raw mut data;
     message.msg_iovlen = 1;
-    rights.set_control(&mut message);
+    rights.set_control_for_receiving(&mut message);
     let on_exec = if flags & libc::SOCK_CLOEXEC != 0 { libc::MSG_CMSG_CLOEXEC } else { 0 };
-    // SAFETY: `message` describes `caller`, through `data`, and `rights`, each
-    // with its own size. All of them are locals that outlive the call, and
-    // nothing else uses them during it.
+    // SAFETY: `message` describes `caller`, through `data`, with its own size,
+    // and `rights`, with a length that is no greater than its size. All of them
+    // are locals that outlive the call, and nothing else uses them during it.
     let received = unsafe { kernel::recvmsg(fd, &raw mut message, on_exec) };
     let Ok(received) = usize::try_from(received) else { return Err(Errno::last()) };
     let socket = rights.attached(&message).ok_or(Errno(libc::EPROTO))?;

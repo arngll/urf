@@ -119,10 +119,10 @@ unsafe fn next_frame_length(fd: c_int, argument: *mut c_void) -> Result<c_int, E
     // SAFETY: `msghdr` holds only integers and raw pointers, and all of them
     // may be zero or null.
     let mut message: msghdr = unsafe { mem::zeroed() };
-    rights.set_control(&mut message);
+    rights.set_control_for_receiving(&mut message);
     // SAFETY: `message` has no data buffers, and its control buffer is
-    // `rights`, with the size of `rights`. Both are locals that outlive the
-    // call.
+    // `rights`, with a length that is no greater than the size of `rights`.
+    // Both are locals that outlive the call.
     let length = unsafe { kernel::recvmsg(fd, &raw mut message, PEEKING) };
     drop(rights.attached(&message));
     if length < 0 && Errno::last() != Errno(libc::EAGAIN) {

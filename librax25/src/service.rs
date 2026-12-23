@@ -65,6 +65,11 @@ impl Rights {
         unsafe { mem::zeroed() }
     }
 
+    pub(crate) fn set_control_for_receiving(&mut self, header: &mut msghdr) {
+        header.msg_control = ptr::from_mut(self).cast();
+        header.msg_controllen = RIGHTS as _;
+    }
+
     pub(crate) fn attached(&self, header: &msghdr) -> Option<Descriptor> {
         let carried = header.msg_controllen >= RIGHTS as _
             && self.header.cmsg_level == libc::SOL_SOCKET
@@ -87,7 +92,7 @@ impl<const N: usize> Rights<N> {
         rights
     }
 
-    pub(crate) fn set_control(&mut self, header: &mut msghdr) {
+    fn set_control_for_sending(&mut self, header: &mut msghdr) {
         header.msg_control = ptr::from_mut(self).cast();
         header.msg_controllen = size_of::<Self>() as _;
     }
@@ -299,7 +304,7 @@ fn send<const N: usize>(
     header.msg_iov = &raw mut buffer;
     header.msg_iovlen = 1;
     if N > 0 {
-        rights.set_control(&mut header);
+        rights.set_control_for_sending(&mut header);
     }
     // SAFETY: `header` names `message`, through `buffer`, and possibly
     // `rights`, each with its own length. All of them outlive the closure, and
@@ -358,14 +363,15 @@ fn receive_into(
     let mut header: msghdr = unsafe { mem::zeroed() };
     header.msg_iov = &raw mut buffer;
     header.msg_iovlen = 1;
-    rights.set_control(&mut header);
+    rights.set_control_for_receiving(&mut header);
     let flags = match on_exec {
         OnExec::Close => libc::MSG_CMSG_CLOEXEC,
         OnExec::Keep => 0,
     };
-    // SAFETY: `header` names `data`, through `buffer`, and `rights`, each with
-    // its own size. We have borrowed `data` mutably, and the others are locals
-    // that outlive the closure.
+    // SAFETY: `header` names `data`, through `buffer`, with its own size, and
+    // `rights`, with a length that is no greater than its size. We have
+    // borrowed `data` mutably, and the others are locals that outlive the
+    // closure.
     let received = retry_on_eintr(on_signal, || unsafe {
         kernel::recvmsg(connection.raw(), &raw mut header, flags)
     });
