@@ -369,15 +369,17 @@ headers, and no `libax25`:
 | Package | What builds | What does not |
 |---|---|---|
 | ax25-apps | `call`, `listen`, `ax25mond`, `ax25rtd`, `ax25rtctl`, `ax25ipd` | `ax25netctl` |
-| ax25-tools | every other program, `ax25d` among them | `kissparms` |
+| ax25-tools | every program, `ax25d` among them; `kissparms` from `kissparms.c` alone | |
 | FPAC | every program | |
 
-What does not build needs the functions that librax25 leaves out.  Two
-source files of `kissparms` call the client functions for an AGWPE
-server and a WAMPES node.  `ax25netctl` is for use with `ax25netd`,
-`libax25`'s AGWPE server.  `ax25netd` and `ax25tcpd`, which come with
-the same collection of packages, cannot be built with librax25 either,
-for the same reason.
+What does not build needs the functions that librax25 leaves out.
+`kissparms` lists two more source files, which call the client functions
+for an AGWPE server and a WAMPES node.  They do not compile with
+`libax25` either, and `kissparms.c` calls nothing in them, so
+`kissparms` is built without them.  `ax25netctl` is for use with
+`ax25netd`, `libax25`'s AGWPE server.  `ax25netd` and `ax25tcpd`, which
+come with the same collection of packages, cannot be built with librax25
+either, for the same reason.
 
 ## Differences from libax25
 

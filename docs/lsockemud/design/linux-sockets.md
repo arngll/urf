@@ -2393,8 +2393,8 @@ commits, against librax25 with no `libax25`.  It builds the workspace's
 librax25, installs it with `librax25/install.sh` in a directory of its
 own, and gives each package's `configure` the flags that
 [libax25-api](libax25-api.md#building-a-program-from-source) describes.
-`kissparms` is left out, since librax25 has no functions for its
-backends.  These builds are named after librax25's headers as well as
+`kissparms` is built from `kissparms.c` alone here too.  These builds
+are named after librax25's headers as well as
 the commit, so a change to the headers builds the packages again.  A
 change to the library alone does not, because the programs load it from
 the directory it is installed in.  A build that fails is reported as a

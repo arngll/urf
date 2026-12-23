@@ -308,17 +308,16 @@ command -v fakeroot >/dev/null ||
   fakeroot_missing="ax25d sets its service's groups, which only root may, and there is no fakeroot"
 
 ax25tools_programs='sbin/ax25d sbin/axctl sbin/axparms sbin/axspawn sbin/axwrapper sbin/beacon
-  sbin/mheardd sbin/rxecho bin/mheard bin/axgetput bin/bget bin/bput sbin/netromd
+  sbin/mheardd sbin/rxecho bin/mheard bin/axgetput bin/bget bin/bput sbin/kissparms sbin/netromd
   sbin/nrattach sbin/nrparms sbin/rsattach sbin/rsdwnlnk sbin/rsparms sbin/ttylinkd
   sbin/ax25_call sbin/netrom_call sbin/rose_call'
 build_ax25tools() {
   prefix=$1
   cppflags=$2
   ldflags=$3
-  kissparms=$4
   src=${AX25TOOLS_SRC:-/home/cross/reference/ax25-tools}
   build=$prefix-build
-  if [ -z "$(unbuilt "$prefix" $ax25tools_programs $kissparms)" ]; then
+  if [ -z "$(unbuilt "$prefix" $ax25tools_programs)" ]; then
     return
   elif ! git -C "$src" cat-file -e "$ax25tools_pin^{commit}" 2>/dev/null; then
     echo "no ax25-tools $ax25tools_pin at $src (set AX25TOOLS_SRC)"
@@ -337,10 +336,8 @@ build_ax25tools() {
         sbin_PROGRAMS="ax25d axctl axparms axspawn axwrapper beacon mheardd rxecho" \
         bin_PROGRAMS="mheard" &&
       make -C ax25/axgetput -j"$(nproc)" install &&
-      if [ -n "$kissparms" ]; then
-        make -C kiss -j"$(nproc)" install-sbinPROGRAMS install-man sbin_PROGRAMS="kissparms" \
-          kissparms_OBJECTS="kissparms.o"
-      fi &&
+      make -C kiss -j"$(nproc)" install-sbinPROGRAMS install-man sbin_PROGRAMS="kissparms" \
+        kissparms_OBJECTS="kissparms.o" &&
       make -C netrom -j"$(nproc)" install-sbinPROGRAMS install-man \
         sbin_PROGRAMS="netromd nrattach nrparms" &&
       make -C rose -j"$(nproc)" install-sbinPROGRAMS install-man \
@@ -349,7 +346,7 @@ build_ax25tools() {
       make -C user_call -j"$(nproc)" install-sbinPROGRAMS \
         sbin_PROGRAMS="ax25_call netrom_call rose_call"
   ) >"$build.log" 2>&1
-  missing=$(unbuilt "$prefix" $ax25tools_programs $kissparms)
+  missing=$(unbuilt "$prefix" $ax25tools_programs)
   [ -z "$missing" ] || {
     echo "ax25-tools did not build ${missing% }; see $build.log"
     tail -n 20 "$build.log" >&2
@@ -360,8 +357,8 @@ ax25tools_prefix=$cache/ax25-tools-interop-$ax25tools_pin-$libax25_pin
 if [ -n "$libax25_missing" ]; then
   ax25tools_missing="ax25-tools needs libax25, which is missing"
 else
-  ax25tools_missing=$(build_ax25tools "$ax25tools_prefix" "$libax25_cppflags" "$libax25_ldflags" \
-    sbin/kissparms) || exit 1
+  ax25tools_missing=$(build_ax25tools "$ax25tools_prefix" "$libax25_cppflags" "$libax25_ldflags") ||
+    exit 1
 fi
 [ -n "$ax25tools_missing" ] || export AX25TOOLS_PREFIX="$ax25tools_prefix"
 
@@ -370,7 +367,7 @@ if [ -n "$librax25_missing" ]; then
   ax25tools_librax25_missing="ax25-tools needs librax25, which is missing"
 else
   ax25tools_librax25_missing=$(build_ax25tools "$ax25tools_prefix" "$librax25_cppflags" \
-    "$librax25_ldflags" '') || exit 1
+    "$librax25_ldflags") || exit 1
 fi
 [ -n "$ax25tools_librax25_missing" ] || export AX25TOOLS_LIBRAX25_PREFIX="$ax25tools_prefix"
 
