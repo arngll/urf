@@ -13,6 +13,9 @@ use crate::kernel;
 use crate::memory;
 use crate::ports::Interface;
 
+#[cfg(test)]
+mod tests;
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn if_nametoindex(name: *const c_char) -> c_uint {
     // SAFETY: `ifreq` holds integers, a union of integers and structures of

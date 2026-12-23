@@ -13,9 +13,7 @@ mod descriptor;
 mod environment;
 mod errno;
 mod field;
-#[cfg(not(test))]
 mod file;
-#[cfg(not(test))]
 mod interface;
 mod ioctl;
 #[cfg(not(test))]

@@ -12,6 +12,9 @@ use crate::kernel;
 use crate::memory;
 use crate::service::{self, OnExec};
 
+#[cfg(test)]
+mod tests;
+
 const SERVED: [&[u8]; 2] = [b"/proc/net/", b"/proc/sys/net/"];
 #[cfg(not(target_env = "gnu"))]
 const CREATED: mode_t = 0o666;
