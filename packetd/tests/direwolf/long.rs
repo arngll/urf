@@ -10,7 +10,7 @@ fn message(sender: &str) -> String {
 
 #[test]
 #[ignore = "stands a real Direwolf up: tools/interop.sh"]
-fn after_an_xid_exchange_direwolf_sends_600_octets_in_segments_and_packetd_in_packets_of_n1() {
+fn after_an_xid_exchange_direwolf_and_packetd_each_send_600_octets_in_segments() {
     let mut pair = Setup::default().start();
     let mut call = pair.direwolf_calls();
 
@@ -18,7 +18,7 @@ fn after_an_xid_exchange_direwolf_sends_600_octets_in_segments_and_packetd_in_pa
     let heard = pair.within("Direwolf's message", call.hear());
     assert_eq!(heard.as_deref(), Some(message("Direwolf").as_bytes()), "{}", pair.log());
     pair.within("packetd's message", call.write(&message("packetd")));
-    assert_eq!(pair.agw.hear(600), message("packetd").as_bytes());
+    assert_eq!(pair.agw.next().data, message("packetd").as_bytes());
 
     let frames = pair.frames();
     assert_eq!(
@@ -27,7 +27,7 @@ fn after_an_xid_exchange_direwolf_sends_600_octets_in_segments_and_packetd_in_pa
     );
     assert_eq!(
         information(&frames, PACKETD),
-        ["I s0 r3 pid f0 256 octets", "I s1 r3 pid f0 256 octets", "I s2 r3 pid f0 88 octets",]
+        ["I s0 r3 pid 08 256 octets", "I s1 r3 pid 08 256 octets", "I s2 r3 pid 08 92 octets",]
     );
 }
 
