@@ -187,9 +187,12 @@ accurate to one sample.
 **Integration with `SignalMeter`:** `SignalMeter::process_with_dcd()`
 (`timberwolf/src/signal_meter.rs`) runs the meter over a chunk and
 passes the squelch decision for each sample, `signal_present`, to
-`dcd.update()`.  It returns the first DCD edge in the chunk, if there is
-one, and the reader thread uses that to decide whether to emit a
-`DcdEvent`.
+`dcd.update()`.  It returns every DCD edge in the chunk, in order, and
+the reader thread emits a `DcdEvent` for each.  A chunk can hold more
+than one, because the shortest default hold time (10 ms, or 480 samples at 48
+kHz) is less than its 1024 samples.  Events from the same chunk carry
+the same signal levels, which are those measured at the end of the
+chunk.
 
 ### Proto API
 

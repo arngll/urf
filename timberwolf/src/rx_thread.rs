@@ -241,7 +241,7 @@ pub fn run_reader(
         // 0).
         let meter_samples = stream.channels.narrow(Channels::Mono, samples, &mut mono_buf);
         dcd_tracker.mute(muted.load(Ordering::Acquire));
-        let dcd_edge = signal_meter.process_with_dcd(meter_samples, Some(&mut dcd_tracker));
+        let dcd_edges = signal_meter.process_with_dcd(meter_samples, Some(&mut dcd_tracker));
 
         // Update the telemetry.  This is the only thread that writes these
         // fields.
@@ -255,7 +255,7 @@ pub fn run_reader(
             crate::metrics::record_occupancy(channel_id, snapshot.occupancy);
         }
 
-        if let Some(carrier_detected) = dcd_edge {
+        for carrier_detected in dcd_edges {
             dcd_active.store(carrier_detected, Ordering::Relaxed);
             let timestamp_ns = start_time.elapsed().as_nanos() as i64;
             // The telemetry was just written from the same snapshot.

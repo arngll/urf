@@ -90,13 +90,13 @@ impl SignalMeter {
 
     /// Process audio and optionally drive a DCD tracker.
     ///
-    /// Returns the first DCD edge in this chunk, if any.
+    /// Returns the DCD edges in this chunk, in order.
     pub fn process_with_dcd(
         &mut self,
         samples: &[f32],
         mut dcd: Option<&mut crate::dcd::DcdTracker>,
-    ) -> Option<bool> {
-        let mut first_edge: Option<bool> = None;
+    ) -> Vec<bool> {
+        let mut edges = Vec::new();
 
         for &s in samples {
             let level = self.envelope.push(f64::from(s));
@@ -111,13 +111,12 @@ impl SignalMeter {
 
             if let Some(ref mut tracker) = dcd
                 && let Some(edge) = tracker.update(signal_present)
-                && first_edge.is_none()
             {
-                first_edge = Some(edge);
+                edges.push(edge);
             }
         }
 
-        first_edge
+        edges
     }
 
     /// Updates the noise floor after one sample.
@@ -244,9 +243,9 @@ mod tests {
 
         // A 100 ms tone burst should assert DCD.
         let burst = tone(1000.0, 0.5, sr, (sr * 0.1) as usize);
-        let edge = meter.process_with_dcd(&burst, Some(&mut dcd));
+        let edges = meter.process_with_dcd(&burst, Some(&mut dcd));
 
-        assert_eq!(edge, Some(true), "DCD should assert on tone onset");
+        assert_eq!(edges, [true], "DCD should assert on tone onset");
         assert!(dcd.is_active());
     }
 
@@ -270,9 +269,9 @@ mod tests {
         // Feed 200 ms of silence, which is well past the end of the 50 ms
         // hold.
         let silence = vec![0.0f32; (sr * 0.2) as usize];
-        let edge = meter.process_with_dcd(&silence, Some(&mut dcd));
+        let edges = meter.process_with_dcd(&silence, Some(&mut dcd));
 
-        assert_eq!(edge, Some(false), "DCD should deassert after silence");
+        assert_eq!(edges, [false], "DCD should deassert after silence");
         assert!(!dcd.is_active());
     }
 
@@ -294,8 +293,8 @@ mod tests {
         // DCD should stay active through a 10 ms gap, which is shorter than
         // the 50 ms hold.
         let gap = vec![0.0f32; (sr * 0.01) as usize];
-        let edge = meter.process_with_dcd(&gap, Some(&mut dcd));
-        assert_eq!(edge, None, "DCD should hold through brief gap");
+        let edges = meter.process_with_dcd(&gap, Some(&mut dcd));
+        assert_eq!(edges, Vec::<bool>::new(), "DCD should hold through brief gap");
         assert!(dcd.is_active());
 
         // Signal returns.
