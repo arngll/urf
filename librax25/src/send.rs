@@ -10,6 +10,9 @@ use crate::owner::{self, Owner};
 use crate::service::{self, MOST_DATA_BUFFERS};
 use crate::socket::{LONGEST_ADDRESS, given_address};
 
+#[cfg(test)]
+mod tests;
+
 struct Outgoing {
     address: *const c_void,
     address_length: socklen_t,

@@ -35,7 +35,6 @@ mod ports;
 mod procnet;
 mod receive;
 mod rose;
-#[cfg(not(test))]
 mod send;
 mod serial;
 mod service;
