@@ -18,6 +18,7 @@
 
 use std::num::NonZeroU32;
 
+use urf::auth::Login;
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::station;
@@ -85,17 +86,23 @@ impl std::fmt::Display for Mailbox {
 #[error("no such mailbox")]
 pub(crate) struct NoSuchMailbox;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Access {
+    ReadOnly,
+    ReadWrite,
+}
+
 /// An IMAP session: the authenticated user, the selected mailbox, and its
 /// messages.
 pub(crate) struct Session {
-    operator: Option<station::Callsign>,
-    mailbox: Option<Mailbox>,
+    operator: Option<(station::Callsign, Login)>,
+    selected: Option<Access>,
     messages: Vec<MailboxMessage>,
 }
 
 impl Session {
     pub(crate) fn new() -> Self {
-        Self { operator: None, mailbox: None, messages: Vec::new() }
+        Self { operator: None, selected: None, messages: Vec::new() }
     }
 
     /// Whether the user is authenticated.
@@ -105,28 +112,40 @@ impl Session {
 
     /// Whether a mailbox is selected.
     pub(crate) fn is_selected(&self) -> bool {
-        self.mailbox.is_some()
+        self.selected.is_some()
+    }
+
+    pub(crate) fn is_writable(&self) -> bool {
+        self.selected == Some(Access::ReadWrite)
     }
 
     /// Get the authenticated user's callsign.
     pub(crate) fn operator(&self) -> Option<&station::Callsign> {
-        self.operator.as_ref()
+        self.operator.as_ref().map(|(operator, _)| operator)
     }
 
     /// Set the authenticated user.
-    pub(crate) fn authenticate(&mut self, operator: station::Callsign) {
-        self.operator = Some(operator);
+    pub(crate) fn authenticate(&mut self, operator: station::Callsign, login: Login) {
+        self.operator = Some((operator, login));
     }
 
     /// Select a mailbox, replacing any current selection.
-    pub(crate) fn select(&mut self, mailbox: Mailbox, messages: Vec<MailboxMessage>) {
-        self.mailbox = Some(mailbox);
+    pub(crate) fn select(&mut self, access: Access, messages: Vec<MailboxMessage>) {
+        self.selected = Some(access);
         self.messages = messages;
     }
 
     /// Get the current mailbox messages.
     pub(crate) fn messages(&self) -> &[MailboxMessage] {
         &self.messages
+    }
+
+    pub(crate) fn may_delete(&self, idx: usize) -> bool {
+        let Some((operator, login)) = &self.operator else { return false };
+        let Some(msg) = self.messages.get(idx) else { return false };
+        login.sysop
+            || msg.header.from.is(operator.as_str())
+            || msg.header.dst.names(operator.as_str())
     }
 
     /// Set deleted flag by index.
@@ -161,7 +180,7 @@ impl Session {
     /// Returns the message IDs that were killed.
     pub(crate) fn close(&mut self) -> Vec<message::Id> {
         let expunged = self.expunge();
-        self.mailbox = None;
+        self.selected = None;
         self.messages.clear();
         expunged.into_iter().map(|(_, id)| id).collect()
     }

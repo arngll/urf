@@ -28,7 +28,7 @@ use urf::types::station;
 use urf::auth;
 use urf::serve;
 
-use super::session::{self, MailboxMessage, Session};
+use super::session::{self, Access, MailboxMessage, Session};
 
 /// Start the IMAP server as a background tokio task.
 pub async fn start_imap_server(
@@ -104,22 +104,7 @@ async fn run_imap_session(
                         conn.login(tag, username.as_ref(), password.declassify().as_ref()).await;
                     }
                     CommandBody::List { .. } | CommandBody::Lsub { .. } => conn.list(tag),
-                    CommandBody::Select { mailbox } | CommandBody::Examine { mailbox } => {
-                        conn.select(tag, &mailbox);
-                    }
-                    CommandBody::Fetch { sequence_set, macro_or_item_names, uid } => {
-                        conn.fetch(tag, &sequence_set, &macro_or_item_names, uid);
-                    }
-                    CommandBody::Search { uid, .. } => conn.search(tag, uid),
-                    CommandBody::Store { sequence_set, kind, response, flags, uid } => {
-                        conn.store(tag, &sequence_set, kind, response, &flags, uid);
-                    }
-                    CommandBody::Close => conn.close(tag),
-                    CommandBody::Expunge => conn.expunge(tag),
-                    CommandBody::Status { mailbox, item_names } => {
-                        conn.status(tag, mailbox, &item_names);
-                    }
-                    _ => enqueue_bad(&mut conn.server, tag, "Command not supported"),
+                    body => conn.mailbox_command(tag, body),
                 }
             }
             Event::CommandAuthenticateReceived { command_authenticate } => {
@@ -149,6 +134,24 @@ struct Connection<'a> {
 type Tag = imap_next::imap_types::core::Tag<'static>;
 
 impl Connection<'_> {
+    fn mailbox_command(&mut self, tag: Tag, body: CommandBody<'static>) {
+        match body {
+            CommandBody::Select { mailbox } => self.select(tag, &mailbox, Access::ReadWrite),
+            CommandBody::Examine { mailbox } => self.select(tag, &mailbox, Access::ReadOnly),
+            CommandBody::Fetch { sequence_set, macro_or_item_names, uid } => {
+                self.fetch(tag, &sequence_set, &macro_or_item_names, uid);
+            }
+            CommandBody::Search { uid, .. } => self.search(tag, uid),
+            CommandBody::Store { sequence_set, kind, response, flags, uid } => {
+                self.store(tag, &sequence_set, kind, response, &flags, uid);
+            }
+            CommandBody::Close => self.close(tag),
+            CommandBody::Expunge => self.expunge(tag),
+            CommandBody::Status { mailbox, item_names } => self.status(tag, mailbox, &item_names),
+            _ => enqueue_bad(&mut self.server, tag, "Command not supported"),
+        }
+    }
+
     fn authenticated(&mut self, tag: &Tag) -> Option<station::Callsign> {
         let operator = self.session.operator().cloned();
         if operator.is_none() {
@@ -165,6 +168,17 @@ impl Connection<'_> {
         selected
     }
 
+    fn writable(&mut self, tag: &Tag) -> bool {
+        if !self.selected(tag) {
+            return false;
+        }
+        let writable = self.session.is_writable();
+        if !writable {
+            enqueue_no(&mut self.server, tag.clone(), "Mailbox is read-only");
+        }
+        writable
+    }
+
     async fn login(&mut self, tag: Tag, username: &[u8], password: &[u8]) {
         if self.session.is_authenticated() {
             enqueue_bad(&mut self.server, tag, "Already authenticated");
@@ -177,8 +191,8 @@ impl Connection<'_> {
             enqueue_no(&mut self.server, tag, "LOGIN failed");
             return;
         };
-        if self.auth.log_in("IMAP", &operator, pass).await.is_ok() {
-            self.session.authenticate(operator);
+        if let Ok(login) = self.auth.log_in("IMAP", &operator, pass).await {
+            self.session.authenticate(operator, login);
             enqueue_ok(&mut self.server, tag, "LOGIN completed");
         } else {
             enqueue_no(&mut self.server, tag, "LOGIN failed");
@@ -212,7 +226,7 @@ impl Connection<'_> {
         }
     }
 
-    fn select(&mut self, tag: Tag, mailbox: &Mailbox<'_>) {
+    fn select(&mut self, tag: Tag, mailbox: &Mailbox<'_>, access: Access) {
         let Some(operator) = self.authenticated(&tag) else { return };
         let Ok(name) = mailbox_name(mailbox).parse::<session::Mailbox>() else {
             enqueue_no(&mut self.server, tag, "No such mailbox");
@@ -229,7 +243,7 @@ impl Connection<'_> {
         let count = u32::try_from(msgs.len()).unwrap_or(u32::MAX);
         let uid_next = session::uid_next(&msgs);
         let unseen = session::first_unseen(&msgs);
-        self.session.select(name, msgs);
+        self.session.select(access, msgs);
 
         self.server.enqueue_data(Data::Exists(count));
         self.server.enqueue_data(Data::Recent(0));
@@ -241,14 +255,15 @@ impl Connection<'_> {
         if let Some(unseen) = unseen {
             codes.push((Code::Unseen(unseen), "Unseen messages"));
         }
-        codes.push((
-            Code::PermanentFlags(vec![FlagPerm::Flag(Flag::Seen), FlagPerm::Flag(Flag::Deleted)]),
-            "Permanent flags",
-        ));
+        codes.push((Code::PermanentFlags(permanent_flags(access)), "Permanent flags"));
         for (code, text) in codes {
             self.server.enqueue_status(Status::ok(None, Some(code), text).unwrap());
         }
-        enqueue_ok(&mut self.server, tag, "SELECT completed");
+        let (code, text) = match access {
+            Access::ReadWrite => (Code::ReadWrite, "SELECT completed"),
+            Access::ReadOnly => (Code::ReadOnly, "EXAMINE completed"),
+        };
+        self.server.enqueue_status(Status::ok(Some(tag), Some(code), text).unwrap());
     }
 
     fn fetch(
@@ -313,19 +328,14 @@ impl Connection<'_> {
         flags: &[Flag<'_>],
         uid: bool,
     ) {
-        if !self.selected(&tag) {
+        if !self.writable(&tag) {
             return;
         }
-        let deleted = stored(kind, flags.iter().any(|f| matches!(f, Flag::Deleted)));
-        let seen = stored(kind, flags.iter().any(|f| matches!(f, Flag::Seen)));
+        let changes = FlagChanges::new(kind, flags);
+        let mut refused = false;
         let ranges = sequence_set_to_ranges(sequence_set, self.session.max_value(uid));
         for idx in self.session.resolve_set(&ranges, uid) {
-            if let Some(deleted) = deleted {
-                self.session.set_deleted_at(idx, deleted);
-            }
-            if let Some(seen) = seen {
-                self.store_seen(idx, seen);
-            }
+            refused |= !self.store_flags(idx, &changes);
             let msg = &self.session.messages()[idx];
             if response == StoreResponse::Answer
                 && let Ok(items) = Vec1::try_from(vec![MessageDataItem::Flags(current_flags(msg))])
@@ -333,7 +343,27 @@ impl Connection<'_> {
                 self.server.enqueue_data(Data::Fetch { seq: session::seq(idx), items });
             }
         }
-        enqueue_ok(&mut self.server, tag, "STORE completed");
+        if refused {
+            enqueue_no(
+                &mut self.server,
+                tag,
+                "Only its sender, its recipient or the sysop may delete a message",
+            );
+        } else {
+            enqueue_ok(&mut self.server, tag, "STORE completed");
+        }
+    }
+
+    fn store_flags(&mut self, idx: usize, changes: &FlagChanges) -> bool {
+        if let Some(seen) = changes.seen {
+            self.store_seen(idx, seen);
+        }
+        let Some(deleted) = changes.deleted else { return true };
+        let permitted = !deleted || self.session.may_delete(idx);
+        if permitted {
+            self.session.set_deleted_at(idx, deleted);
+        }
+        permitted
     }
 
     fn store_seen(&mut self, idx: usize, seen: bool) {
@@ -361,7 +391,7 @@ impl Connection<'_> {
     }
 
     fn expunge(&mut self, tag: Tag) {
-        if !self.selected(&tag) {
+        if !self.writable(&tag) {
             return;
         }
         let expunged = self.session.expunge();
@@ -569,6 +599,27 @@ fn build_fetch_response(
     }
 
     result
+}
+
+fn permanent_flags(access: Access) -> Vec<FlagPerm<'static>> {
+    match access {
+        Access::ReadWrite => vec![FlagPerm::Flag(Flag::Seen), FlagPerm::Flag(Flag::Deleted)],
+        Access::ReadOnly => Vec::new(),
+    }
+}
+
+struct FlagChanges {
+    deleted: Option<bool>,
+    seen: Option<bool>,
+}
+
+impl FlagChanges {
+    fn new(kind: StoreType, flags: &[Flag<'_>]) -> Self {
+        Self {
+            deleted: stored(kind, flags.contains(&Flag::Deleted)),
+            seen: stored(kind, flags.contains(&Flag::Seen)),
+        }
+    }
 }
 
 fn stored(kind: StoreType, named: bool) -> Option<bool> {
