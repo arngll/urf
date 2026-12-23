@@ -791,8 +791,15 @@ fn identity() -> BoxedStrategy<Identity> {
             quality: Quality::new(quality).unwrap(),
             inp3,
         });
-    let netrom = (station::testing::any_id(), option::of(alias()), vec(netrom_route, 0..3))
-        .prop_map(|(id, alias, routes)| identity::Netrom { id, alias, routes });
+    let own_addresses = proptest::collection::btree_set(station::testing::any_id(), 0..3);
+    let netrom =
+        (station::testing::any_id(), option::of(alias()), own_addresses, vec(netrom_route, 0..3))
+            .prop_map(|(id, alias, own_addresses, routes)| identity::Netrom {
+                id,
+                alias,
+                own_addresses,
+                routes,
+            });
     let rose = (rose_node(), vec(rose_route(), 0..3))
         .prop_map(|(node, routes)| identity::Rose { node, routes });
     let arngll =

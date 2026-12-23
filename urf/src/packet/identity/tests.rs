@@ -144,6 +144,18 @@ fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it
 }
 
 #[test]
+fn a_netrom_block_lists_the_stations_further_addresses_each_once() {
+    let node = |further: &str| {
+        let file = File::parse(&format!("netrom {{\n    id \"KZ2X-1\"\n{further}}}\n")).unwrap();
+        file.identity.station.netrom.unwrap().own_addresses
+    };
+    assert_eq!(node(""), BTreeSet::new());
+    let further =
+        "    own_address \"kz2x-6\"\n    own_address \"KZ2X-5\"\n    own_address \"KZ2X-6\"\n";
+    assert_eq!(node(further), BTreeSet::from([id("KZ2X-5"), id("KZ2X-6")]));
+}
+
+#[test]
 fn a_neighbor_that_both_net_rom_and_a_rose_route_name_is_configured_once() {
     let file = File::parse(
         r#"
@@ -517,6 +529,10 @@ fn what_is_not_an_identity_is_refused_naming_it() {
     assert_eq!(
         refused("netrom {\n    id \"KZ2X\"\n    route \"W2XYZ\" port=\"vhf\" quality=300\n}\n"),
         "invalid value for netrom route: '300' (a quality is 1 to 255)"
+    );
+    assert_eq!(
+        refused("netrom {\n    id \"KZ2X\"\n    own_address \"KZ2X-16\"\n}\n"),
+        "invalid value for netrom own_address: 'KZ2X-16' (not a callsign: SSID out of range (0-15): 16)"
     );
     assert_eq!(
         refused("rose {\n    ax25 \"KZ2X-7\"\n}\n"),

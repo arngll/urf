@@ -1838,6 +1838,7 @@ fn the_station_names_its_identity_and_static_routes_for_packetd() {
 netrom {
     id "N7LEM-3"
     alias "LEMNOD"
+    own_address "N7LEM-5"
     route "VK2DOT" port="vhf" quality=200 inp3=#true
     route "G8BPQ-2" port="hf" quality=1
 }
@@ -1866,6 +1867,7 @@ port "hf" {}
         Some(identity::Netrom {
             id: id("N7LEM-3"),
             alias: Some(crate::types::netrom::Alias::parse("LEMNOD").unwrap()),
+            own_addresses: [id("N7LEM-5")].into(),
             routes: vec![
                 identity::NetromRoute {
                     neighbor: id("VK2DOT"),
