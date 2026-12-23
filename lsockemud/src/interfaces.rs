@@ -5,7 +5,8 @@ use std::io;
 
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketType, netdevice};
-use urf::types::port;
+use urf::types::{port, station};
+use urf::wire::netrom::Node;
 
 use crate::config::{self, Address, Addressing};
 use crate::linux::{self, Ifreq, Ioctl, State};
@@ -108,6 +109,25 @@ impl Interfaces {
             }
         }
         Ok(None)
+    }
+
+    pub(crate) fn has_netrom(&self) -> bool {
+        self.netrom().next().is_some()
+    }
+
+    pub(crate) fn not_at(&self, node: Option<&Node>) -> Option<(&Interface, station::Id)> {
+        self.netrom().find(|(_, address)| {
+            !node.is_some_and(|node| {
+                node.address == *address || node.own_addresses.contains(address)
+            })
+        })
+    }
+
+    fn netrom(&self) -> impl Iterator<Item = (&Interface, station::Id)> {
+        self.0.iter().filter_map(|interface| match interface.addressing {
+            Addressing::Netrom { id, .. } => Some((interface, id)),
+            Addressing::Ax25 { .. } | Addressing::Rose { .. } => None,
+        })
     }
 }
 

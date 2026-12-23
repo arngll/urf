@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use tokio::sync::watch;
+use urf::packet;
 
 use config::{Config, Neighbor, User};
 use interfaces::Interfaces;
@@ -87,6 +88,26 @@ fn show(
     }
 }
 
+async fn at_the_stations_addresses(
+    interfaces: &Interfaces,
+    mut packetd: watch::Receiver<Option<packet::Handle>>,
+) -> anyhow::Result<()> {
+    if !interfaces.has_netrom() {
+        return Ok(());
+    }
+    let packetd = packetd.wait_for(Option::is_some).await?.clone().context("attaching packetd")?;
+    let configuration =
+        packetd.configuration().await.context("reading the station's configuration")?;
+    if let Some((interface, address)) = interfaces.not_at(configuration.identity.netrom.as_ref()) {
+        anyhow::bail!(
+            "interface {} has the NET/ROM address {address}, which is not one of the station's; \
+             add `own_address \"{address}\"` to the `netrom` block of the station's configuration",
+            interface.name
+        );
+    }
+    Ok(())
+}
+
 async fn run(
     daemon: &urf::dial::Address,
     socket: &Path,
@@ -94,9 +115,14 @@ async fn run(
     users: Vec<User>,
     neighbors: Vec<Neighbor>,
 ) -> anyhow::Result<()> {
-    let signals = urf::shutdown::Signals::register().context("installing the signal handlers")?;
+    let mut signals =
+        urf::shutdown::Signals::register().context("installing the signal handlers")?;
     let shown = socket.display();
     let packetd = serve::attach(daemon);
+    tokio::select! {
+        checked = at_the_stations_addresses(&interfaces, packetd.clone()) => checked?,
+        _ = signals.next() => return Ok(()),
+    }
     let charge = Charge::measure(linux::ax25::FULL)
         .context("measuring what a socket pair charges for a message")?;
     let ax25 = names::Handle::start(packetd.clone());

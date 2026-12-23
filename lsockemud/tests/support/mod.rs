@@ -74,14 +74,14 @@ pub struct Lsockemud {
 
 impl Lsockemud {
     pub fn start() -> Self {
-        let started = Self::start_as(|station| station, "");
+        let started = Self::start_as(with_a_node, "");
         started.remove_ports_file("nrports");
         started.remove_ports_file("rsports");
         started
     }
 
     pub fn calling_past_the_alarm() -> Self {
-        let started = Self::start_with(&PAST_THE_ALARM, |station| station, "");
+        let started = Self::start_with(&PAST_THE_ALARM, with_a_node, "");
         started.remove_ports_file("nrports");
         started.remove_ports_file("rsports");
         started
@@ -125,7 +125,7 @@ impl Lsockemud {
 
     pub fn associated() -> Self {
         let user = format!("user {} \"{ROSE_USER}\"\n", rustix::process::getuid().as_raw());
-        let started = Self::start_as(|station| station, &user);
+        let started = Self::start_as(with_a_node, &user);
         started.remove_ports_file("nrports");
         started.remove_ports_file("rsports");
         started
@@ -147,7 +147,7 @@ impl Lsockemud {
     pub fn rose_unrouted() -> Self {
         let user = format!("user {} \"{ROSE_USER}\"\n", rustix::process::getuid().as_raw());
         let started = Self::start_as(
-            |station| RoseNode::unrouted(station, NEAR_X121),
+            |station| RoseNode::unrouted(with_a_node(station), NEAR_X121),
             &format!("{ROSE_INTERFACE}{user}"),
         );
         std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
@@ -159,7 +159,7 @@ impl Lsockemud {
         let node = RoseNode { address: NEAR_X121, neighbor: "KZ2Y", neighbor_address: FAR_X121 };
         let started = Self::start_with(
             timers,
-            |station| node.configured(station, timers.rose),
+            |station| node.configured(with_a_node(station), timers.rose),
             &format!("{ROSE_INTERFACE}{users}"),
         );
         std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
@@ -188,7 +188,10 @@ impl Lsockemud {
         let dir = log_dir();
         let ether = Ether::start(&bins, &dir, &["2m", "40m"]);
         let station = configured(
-            Station::new("KZ2X", &ether.at).port_with("vhf", "2m", timers.link).port("hf", "40m"),
+            Station::new("KZ2X", &ether.at)
+                .port_with("vhf", "2m", timers.link)
+                .port("hf", "40m")
+                .netrom_own_address("KZ2X-2"),
         );
         let packetd = Packetd::start(&bins, &dir, "kz2x", &station);
 
@@ -213,6 +216,10 @@ impl Lsockemud {
         std::fs::write(etc_ax25.join("axports"), AXPORTS).unwrap();
         Self { lsockemud, packetd, ether, socket, libax25, bins, dir }
     }
+}
+
+fn with_a_node(station: Station) -> Station {
+    station.block(&Netrom::every(3600).kdl())
 }
 
 pub async fn neighbor_added(at: &Packetd, address: &str, via: &[&str], options: NeighborOptions) {

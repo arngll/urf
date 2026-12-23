@@ -15,6 +15,8 @@ use urf::types::station::testing::id;
 use urf::wire::ax25::{Effective, Ended, Established, Path as Digipeaters, Version};
 use urf::wire::calls::{Cause, Figures};
 use urf::wire::link::{Link, Medium};
+use urf::wire::netrom::Node;
+use urf::wire::station::Identity;
 
 use crate::lsockemud::{Daemon, PATIENCE, PAUSE};
 use crate::program::{FORTIFIED, Linking, Program, Running};
@@ -38,6 +40,7 @@ impl Station {
     pub fn serving(interfaces: &str, ready: &str) -> Self {
         let packetd = Runtime::new().unwrap();
         let (double, recorder) = Double::recording();
+        recorder.identity_as(at_nr0());
         let address = packetd.block_on(serve_at(double));
         let lsockemud = Daemon::start(&address, interfaces, ready);
         Self { lsockemud, recorder, _packetd: packetd }
@@ -46,6 +49,11 @@ impl Station {
     pub fn run(&self, linking: Linking, arguments: &[&Path]) -> Running {
         Program::build("calls.c", linking).start(self.lsockemud.path(), arguments)
     }
+}
+
+pub fn at_nr0() -> Identity {
+    let node = Node { address: id("KZ2X"), alias: None, own_addresses: [id("KZ2X-2")].into() };
+    Identity { netrom: Some(node), rose: None, arngll: None, ports: Vec::new() }
 }
 
 pub fn until(check: impl Fn() -> bool) {

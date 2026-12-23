@@ -260,6 +260,7 @@ pub struct Station {
     identities: Vec<(String, Vec<String>)>,
     netrom_routes: Vec<String>,
     netrom_alias: Option<String>,
+    netrom_own_addresses: Vec<String>,
     rose: Option<(String, String)>,
 }
 
@@ -276,6 +277,7 @@ impl Station {
             identities: Vec::new(),
             netrom_routes: Vec::new(),
             netrom_alias: None,
+            netrom_own_addresses: Vec::new(),
             rose: None,
         }
     }
@@ -339,6 +341,12 @@ impl Station {
         self
     }
 
+    #[must_use]
+    pub fn netrom_own_address(mut self, address: &str) -> Self {
+        self.netrom_own_addresses.push(address.to_owned());
+        self
+    }
+
     /// A ROSE identity at `address`, with `routes` as its `route`
     /// lines, one per line.
     #[must_use]
@@ -366,7 +374,8 @@ impl Station {
                 .netrom_alias
                 .as_ref()
                 .map_or(String::new(), |alias| format!("    alias \"{alias}\"\n"));
-            out.push_str(&format!("\nnetrom {{\n    id \"{call}\"\n{alias}{routes}}}\n"));
+            let own = self.own_address_lines();
+            out.push_str(&format!("\nnetrom {{\n    id \"{call}\"\n{alias}{own}{routes}}}\n"));
         }
         if let Some((address, routes)) = &self.rose {
             let routes: String = routes
@@ -379,6 +388,11 @@ impl Station {
             ));
         }
         out
+    }
+
+    fn own_address_lines(&self) -> String {
+        let listed = self.netrom_own_addresses.iter();
+        listed.map(|address| format!("    own_address \"{address}\"\n")).collect()
     }
 
     /// The station's callsign.
