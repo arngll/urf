@@ -586,10 +586,31 @@ mod tests {
              .\r\n\
              223 4 <4@n7lem> article exists\r\n\
              224 Overview information follows\r\n\
-             4\tStorm warning\tn7lem@n7lem\tTue, 14 Nov 2023 22:13:20 +0000\t<4@n7lem>\t\t5\t1\r\n\
+             4\tStorm warning\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t<4@n7lem>\t\t5\t1\r\n\
              .\r\n\
              420 No article(s) selected\r\n\
              423 No such article number\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_overview_has_the_subject_as_the_header_writes_it() {
+        assert_eq!(
+            transcript_over(
+                &[("WX", "Übung")],
+                "GROUP bbs.wx\r\nXOVER 1\r\nXHDR Subject 1\r\nQUIT\r\n"
+            )
+            .await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             211 1 1 1 bbs.wx\r\n\
+             224 Overview information follows\r\n\
+             1\t=?utf-8?B?w5xidW5n?=\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t\
+             <1@n7lem>\t\t5\t1\r\n\
+             .\r\n\
+             221 Header follows for Subject\r\n\
+             1 =?utf-8?B?w5xidW5n?=\r\n\
+             .\r\n\
              205 Goodbye\r\n"
         );
     }
