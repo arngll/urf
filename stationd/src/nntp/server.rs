@@ -17,6 +17,7 @@ use urf::serve::Lines;
 use super::article;
 use super::groups;
 use super::session::{ArticleParts, Listing, Posting, Response, Session};
+use super::wildmat::Wildmat;
 
 /// Start the NNTP server as a background tokio task.
 pub async fn start_nntp_server(
@@ -286,14 +287,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         Ok(self.dot().await?)
     }
 
-    async fn new_news(&mut self, wildmat: &str, since: jiff::Timestamp) -> Result<(), Error> {
+    async fn new_news(&mut self, wildmat: &Wildmat, since: jiff::Timestamp) -> Result<(), Error> {
         let created = self.messages.bulletins_created_since(since);
         let Some(headers) = self.loaded(created).await? else { return Ok(()) };
         self.line("230 List of new articles follows").await?;
         for hdr in headers {
             let Some(category) = groups::category(&hdr) else { continue };
             let group = groups::category_to_group(category);
-            if wildmat_matches(wildmat, &group) {
+            if wildmat.matches(&group) {
                 self.line(&crate::rfc822::message_id(hdr.id, self.node_id)).await?;
             }
         }
@@ -304,14 +305,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
 async fn fault<S: AsyncWrite + Unpin>(stream: &mut S, e: StoreError) -> Result<(), std::io::Error> {
     log::error!("NNTP store error: {e}");
     stream.write_all(b"403 Internal fault\r\n").await
-}
-
-/// Simple wildmat pattern matching for NNTP newsgroup names.
-///
-/// Supports `*` (match any sequence of characters) and `?` (match one character).
-/// Matching is case-insensitive.
-fn wildmat_matches(pattern: &str, text: &str) -> bool {
-    wildmatch::WildMatch::new(&pattern.to_ascii_lowercase()).matches(&text.to_ascii_lowercase())
 }
 
 async fn send_nntp_replies<S>(
@@ -748,45 +741,5 @@ mod tests {
              430 No such article\r\n\
              205 Goodbye\r\n"
         );
-    }
-
-    #[test]
-    fn wildmat_star_matches_all() {
-        assert!(wildmat_matches("*", "bbs.wx"));
-        assert!(wildmat_matches("*", "anything.at.all"));
-        assert!(wildmat_matches("*", ""));
-    }
-
-    #[test]
-    fn wildmat_exact_match() {
-        assert!(wildmat_matches("bbs.wx", "bbs.wx"));
-        assert!(!wildmat_matches("bbs.wx", "bbs.dx"));
-    }
-
-    #[test]
-    fn wildmat_prefix_star() {
-        assert!(wildmat_matches("bbs.*", "bbs.wx"));
-        assert!(wildmat_matches("bbs.*", "bbs.dx"));
-        assert!(wildmat_matches("bbs.*", "bbs.emcomm"));
-        assert!(!wildmat_matches("bbs.*", "alt.test"));
-    }
-
-    #[test]
-    fn wildmat_question_mark() {
-        assert!(wildmat_matches("bbs.w?", "bbs.wx"));
-        assert!(!wildmat_matches("bbs.w?", "bbs.dx"));
-        assert!(!wildmat_matches("bbs.w?", "bbs.wxx"));
-    }
-
-    #[test]
-    fn wildmat_case_insensitive() {
-        assert!(wildmat_matches("BBS.*", "bbs.wx"));
-        assert!(wildmat_matches("bbs.*", "BBS.WX"));
-    }
-
-    #[test]
-    fn wildmat_complex_pattern() {
-        assert!(wildmat_matches("bbs.*.local", "bbs.wx.local"));
-        assert!(!wildmat_matches("bbs.*.local", "bbs.wx.remote"));
     }
 }

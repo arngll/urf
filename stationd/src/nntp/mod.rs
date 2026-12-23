@@ -6,3 +6,4 @@ pub(crate) mod article;
 pub(crate) mod groups;
 pub mod server;
 pub(crate) mod session;
+mod wildmat;

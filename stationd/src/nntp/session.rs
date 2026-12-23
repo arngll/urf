@@ -16,6 +16,8 @@ use urf::types::message;
 
 use urf::types::station;
 
+use super::wildmat::Wildmat;
+
 /// NNTP session states.
 #[derive(Debug, PartialEq)]
 pub(crate) enum State {
@@ -92,7 +94,7 @@ pub(crate) enum Response {
     NewGroups,
     /// Fetch new articles since a date (NEWNEWS command).
     FetchNewNews {
-        wildmat: String,
+        wildmat: Wildmat,
         since: Timestamp,
     },
     /// Close the connection.
@@ -194,12 +196,8 @@ impl Session {
             "LIST" => Self::handle_list(arg1),
             "XOVER" => self.handle_xover(arg1),
             "XHDR" => self.handle_xhdr(arg1, arg2),
-            "NEWNEWS" => Self::handle_newnews(arg1, arg2, now),
-            "NEWGROUPS" => {
-                // Always return the full list — groups are created dynamically from
-                // message categories, so date filtering isn't applicable.
-                vec![Response::NewGroups]
-            }
+            "NEWNEWS" => Self::handle_newnews(rest, now),
+            "NEWGROUPS" => Self::handle_newgroups(rest, now),
             "DATE" => {
                 let timestamp = format_nntp_date(now);
                 vec![Response::Reply(format!("111 {timestamp}"))]
@@ -323,7 +321,7 @@ impl Session {
             let current = self.current_article()?;
             (current.0, current.0)
         } else {
-            parse_range(range)
+            parse_range(range)?
         };
         Ok(Response::FetchRange { category, low, high, listing })
     }
@@ -341,19 +339,19 @@ impl Session {
     }
 
     fn handle_listgroup(&mut self, group_arg: &str, range: &str) -> Vec<Response> {
-        let selected = if group_arg.is_empty() {
+        vec![self.list_numbers(group_arg, range).unwrap_or_else(|refused| refused)]
+    }
+
+    fn list_numbers(&mut self, group_arg: &str, range: &str) -> Result<Response, Response> {
+        let (low, high) = if range.is_empty() { (0, u32::MAX) } else { parse_range(range)? };
+        let category = if group_arg.is_empty() {
             self.current_group
                 .clone()
-                .ok_or_else(|| Response::Reply("412 No newsgroup selected".into()))
+                .ok_or_else(|| Response::Reply("412 No newsgroup selected".into()))?
         } else {
-            self.select_group(group_arg)
+            self.select_group(group_arg)?
         };
-        let category = match selected {
-            Ok(category) => category,
-            Err(refused) => return vec![refused],
-        };
-        let (low, high) = parse_range(range);
-        vec![Response::FetchRange { category, low, high, listing: Listing::Numbers }]
+        Ok(Response::FetchRange { category, low, high, listing: Listing::Numbers })
     }
 
     fn select_group(&mut self, name: &str) -> Result<message::Recipient, Response> {
@@ -411,30 +409,37 @@ impl Session {
     }
 
     /// NEWNEWS wildmat date time — list article IDs newer than date/time.
-    fn handle_newnews(wildmat: &str, date_time: &str, now: Timestamp) -> Vec<Response> {
-        if wildmat.is_empty() || date_time.is_empty() {
+    fn handle_newnews(args: &str, now: Timestamp) -> Vec<Response> {
+        let (wildmat, date_time) = args.split_once(' ').unwrap_or((args, ""));
+        let Some(since) = parse_date_and_time(date_time, now) else {
             return vec![Response::Reply("501 Syntax: NEWNEWS wildmat date time".into())];
+        };
+        vec![Response::FetchNewNews { wildmat: Wildmat::new(wildmat), since }]
+    }
+
+    fn handle_newgroups(args: &str, now: Timestamp) -> Vec<Response> {
+        if parse_date_and_time(args, now).is_none() {
+            return vec![Response::Reply("501 Syntax: NEWGROUPS date time".into())];
         }
-        // date_time is "YYYYMMDD HHMMSS" or "YYMMDD HHMMSS".
-        let (date_str, time_str) = date_time.split_once(' ').unwrap_or((date_time, "000000"));
-        let since = parse_nntp_datetime(date_str, time_str, now).unwrap_or(Timestamp::UNIX_EPOCH);
-        vec![Response::FetchNewNews { wildmat: wildmat.to_string(), since }]
+        // Always return the full list — groups are created dynamically from
+        // message categories, so date filtering isn't applicable.
+        vec![Response::NewGroups]
     }
 }
 
-fn parse_range(range: &str) -> (u32, u32) {
+fn parse_range(range: &str) -> Result<(u32, u32), Response> {
     // Parse range: "1-10" or "1-" or just "1"
-    match range.split_once('-') {
-        Some((lo, hi)) => (
-            lo.parse().unwrap_or(0),
-            if hi.is_empty() { u32::MAX } else { hi.parse().unwrap_or(u32::MAX) },
-        ),
-        None if range.is_empty() => (0, u32::MAX),
-        None => {
-            let n = range.parse().unwrap_or(0);
-            (n, n)
-        }
+    let (low, high) = range.split_once('-').unwrap_or((range, range));
+    let high = if high.is_empty() { Ok(u32::MAX) } else { high.parse() };
+    match (low.parse(), high) {
+        (Ok(low), Ok(high)) => Ok((low, high)),
+        _ => Err(Response::Reply("501 Syntax: a range is number, number- or number-number".into())),
     }
+}
+
+fn parse_date_and_time(text: &str, now: Timestamp) -> Option<Timestamp> {
+    let mut words = text.split_whitespace();
+    parse_nntp_datetime(words.next()?, words.next()?, now)
 }
 
 /// Convert a timestamp to NNTP DATE format: YYYYMMDDHHMMSS.
@@ -903,7 +908,7 @@ mod tests {
         assert_eq!(
             session.process_line("NEWNEWS bbs.* 20240101 000000", NOW),
             vec![Response::FetchNewNews {
-                wildmat: "bbs.*".into(),
+                wildmat: Wildmat::new("bbs.*"),
                 since: utc(2024, 1, 1, 0, 0, 0)
             }]
         );
