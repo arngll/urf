@@ -7,6 +7,7 @@ use urf::wire::calls::{
     Response as Said, RingingStatus,
 };
 use urf::wire::station::{Objects, ProtocolObjects};
+use urf_protocol::ax25::SupervisoryKind;
 
 use super::*;
 
@@ -231,6 +232,11 @@ fn xid_that_segments() -> Frame {
     Frame::parse(&[&asked.encode()[..], &parameters].concat()).unwrap()
 }
 
+fn still_there() -> Frame {
+    let zero = urf_protocol::ax25::Seq::zero(Modulus::Mod128);
+    Frame::response_s(id("KZ2X-7"), id("N7LEM"), SupervisoryKind::Rr, zero, Final::NotFinal)
+}
+
 fn ip_datagram() -> Frame {
     let zero = urf_protocol::ax25::Seq::zero(Modulus::Mod128);
     let pid = Pid::from(0xCC);
@@ -260,12 +266,6 @@ async fn circuit_stat_and_the_longest_write_follow_an_xid_on_the_link_and_then_t
             station
                 .until("CircuitStat gives what the link has now", async || {
                     let status = station.status(&client, &up.circuit).await.unwrap();
-                    if status.established != now {
-                        eprintln!(
-                            "{:?} {:?}",
-                            status.established.effective, status.established.largest_packet
-                        );
-                    }
                     (status.established == now).then_some(())
                 })
                 .await;
@@ -291,6 +291,7 @@ async fn circuit_stat_and_the_longest_write_follow_an_xid_on_the_link_and_then_t
         attached.sets(paclen(256)).await;
     }
 
+    station.hears(&still_there());
     station.hears(&to_us(Unnumbered::Sabm));
     reported(&v20, 256).await;
     assert_eq!(attached[0].reads().await, AttachEvent::Reset(ax25::Restarted::Remote));
