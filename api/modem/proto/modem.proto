@@ -69,8 +69,8 @@ message SignalReport {
   float snr_db = 3;
 
   // Number of RS symbol errors corrected (FX.25, IL2P).
-  // Zero for HDLC (no FEC).
-  int32 rs_corrections = 4;
+  // Absent for HDLC (no FEC).
+  optional uint32 rs_corrections = 4;
 }
 
 // ---------------------------------------------------------------------------

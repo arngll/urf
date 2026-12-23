@@ -367,7 +367,7 @@ impl Ieee {
                 events.push(Event::Decoded {
                     framing: Framing::Ieee802154,
                     payload,
-                    corrections: 0,
+                    corrections: None,
                 });
             }
             Ok(None) => {}

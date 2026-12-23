@@ -50,9 +50,11 @@ impl Frames {
     fn push_framed(&mut self, decoded: bool, events: &mut Vec<Event>) {
         if let Some(hdlc) = &mut self.hdlc {
             match hdlc.push_bit(decoded, &mut self.buffer) {
-                Ok(Some(payload)) => {
-                    events.push(Event::Decoded { framing: Framing::Hdlc, payload, corrections: 0 })
-                }
+                Ok(Some(payload)) => events.push(Event::Decoded {
+                    framing: Framing::Hdlc,
+                    payload,
+                    corrections: None,
+                }),
                 Ok(None) => {}
                 Err(_) => events.push(Event::Rejected(Framing::Hdlc)),
             }
@@ -62,7 +64,7 @@ impl Frames {
                 Ok(Some(frame)) => events.push(Event::Decoded {
                     framing: Framing::Fx25,
                     payload: frame.data,
-                    corrections: frame.rs_corrections,
+                    corrections: Some(frame.rs_corrections),
                 }),
                 Ok(None) => {}
                 Err(_) => events.push(Event::Rejected(Framing::Fx25)),
@@ -80,7 +82,7 @@ fn il2p_event(
         Ok(Some(frame)) => events.push(Event::Decoded {
             framing: Framing::Il2p(crc),
             payload: frame.data,
-            corrections: frame.rs_corrections,
+            corrections: Some(frame.rs_corrections),
         }),
         Ok(None) => {}
         Err(_) => events.push(Event::Rejected(Framing::Il2p(crc))),

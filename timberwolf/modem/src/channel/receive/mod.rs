@@ -14,7 +14,7 @@ use crate::pipeline::{PathSpec, Pipeline, afsk_diversity_specs};
 use frames::Frames;
 
 pub enum Event {
-    Decoded { framing: Framing, payload: bytes::Bytes, corrections: usize },
+    Decoded { framing: Framing, payload: bytes::Bytes, corrections: Option<usize> },
     Rejected(Framing),
 }
 

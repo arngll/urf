@@ -317,13 +317,20 @@ impl FrameEmitter {
     }
 
     /// Emit a decoded frame, deduplicating by content hash.
-    fn emit(&mut self, framing: config::Framing, data: Bytes, rs_corrections: usize, heard: Heard) {
+    fn emit(
+        &mut self,
+        framing: config::Framing,
+        data: Bytes,
+        rs_corrections: Option<usize>,
+        heard: Heard,
+    ) {
         let Heard { modulation, sig_rms, noise_rms, timestamp_ns } = heard;
         let hash = crate::collision::simple_hash(&data);
         if !self.recent.insert(hash) {
             return;
         }
-        self.pending_frames.push((framing, modulation, rs_corrections));
+        let corrected = rs_corrections.unwrap_or(0);
+        self.pending_frames.push((framing, modulation, corrected));
 
         if self.collision_det.record_frame(timestamp_ns, &data) {
             self.shared_telemetry.lock().unwrap().collisions += 1;
@@ -342,8 +349,8 @@ impl FrameEmitter {
         }
         self.last_frame_ns = timestamp_ns;
 
-        if rs_corrections > 0 {
-            crate::metrics::record_rs_corrections(&self.channel_id, rs_corrections as u64);
+        if corrected > 0 {
+            crate::metrics::record_rs_corrections(&self.channel_id, corrected as u64);
         }
 
         let snr_db = if noise_rms > 0.0 { 20.0 * (sig_rms / noise_rms).log10() } else { 0.0 };
@@ -357,7 +364,7 @@ impl FrameEmitter {
                 level: sig_rms as f32,
                 noise_floor: noise_rms as f32,
                 snr_db: snr_db as f32,
-                rs_corrections: rs_corrections as i32,
+                rs_corrections: rs_corrections.and_then(|count| u32::try_from(count).ok()),
             }),
             timestamp_ns,
         });

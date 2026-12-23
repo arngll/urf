@@ -232,7 +232,7 @@ fn what_the_modem_says_of_a_frame_goes_with_it() {
             level: 0.5,
             noise_floor: 0.25,
             snr_db: 6.0,
-            rs_corrections: 4,
+            rs_corrections: Some(4),
         }),
         ..Default::default()
     };

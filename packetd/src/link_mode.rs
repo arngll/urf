@@ -46,15 +46,6 @@ pub(crate) fn asked(mode: Option<Mode>) -> (modem_api::Modulation, modem_api::Fr
     })
 }
 
-fn corrects(framing: modem_api::Framing) -> bool {
-    match framing {
-        modem_api::Framing::Fx25 | modem_api::Framing::Il2p | modem_api::Framing::Il2pc => true,
-        modem_api::Framing::Unknown | modem_api::Framing::Hdlc | modem_api::Framing::Ieee802154 => {
-            false
-        }
-    }
-}
-
 fn pairs(modulation: Modulation, framing: Framing) -> bool {
     framing != Framing::Ieee802154 || modulation == Modulation::Oqpsk
 }
@@ -73,13 +64,12 @@ pub(crate) fn listed(channel: &modem_api::ChannelInfo) -> Vec<Mode> {
 
 pub(crate) fn reception(frame: &modem_api::Frame) -> Option<Reception> {
     let signal = frame.signal.as_ref()?;
-    let corrected = u32::try_from(signal.rs_corrections).ok();
     Some(Reception {
         mode: mode(frame.modulation(), frame.framing()),
         level: signal.level,
         noise_floor: signal.noise_floor,
         snr_db: signal.snr_db,
-        corrected: corrected.filter(|_| corrects(frame.framing())),
+        corrected: signal.rs_corrections,
     })
 }
 
