@@ -11,6 +11,7 @@ mod ioctl;
 mod monitor;
 mod ports;
 mod socket;
+mod stream;
 mod tables;
 mod two_descriptors;
 

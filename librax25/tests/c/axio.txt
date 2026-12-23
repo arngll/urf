@@ -1,0 +1,92 @@
+sizeof 12352
+a length of 0: (null) EINVAL
+a length of 4097: (null) EINVAL
+no end of line: (null) EINVAL
+an empty end of line: (null) EINVAL
+four characters: (null) EINVAL
+== output
+axio_puts: 8 EDOM
+  far: EAGAIN
+axio_flush: 8 EDOM
+  far: 6f 6e 65 0d 74 77 6f 0d
+axio_flush: 0 EDOM
+axio_putc: 120 EDOM
+axio_putc: 8889 EDOM
+axio_printf: 5 EDOM
+axio_flush: 7 EDOM
+  far: 78 0d 6e 3d 34 32 0d
+axio_paclen: 256 EDOM
+axio_paclen: -1 EINVAL
+axio_paclen: -1 EINVAL
+axio_printf: 300 EDOM
+  far: 128 octets
+  far: 128 octets
+  far: EAGAIN
+axio_flush: 44 EDOM
+  far: 44 octets
+axio_puts: 1 EDOM
+axio_flush: -1 EBADF
+axio_compr: 0 EDOM
+axio_compr: -1 EOPNOTSUPP
+== modes
+axio_eolmode: 0 EDOM
+axio_getc: 13 EDOM
+axio_getc: 10 EDOM
+axio_flush: 2 EDOM
+  far: 61 0a
+axio_eolmode: 1 EDOM
+axio_getc: 8889 EDOM
+axio_getc: 10 EDOM
+axio_flush: 2 EDOM
+  far: 0a 0d
+axio_eolmode: -1 EINVAL
+axio_eolmode: 2 EDOM
+== input
+axio_gets: 5 EDOM
+  text: 68 65 6c 6c 6f
+axio_gets: 4 EDOM
+  text: 6c 6f 6e 67
+axio_gets: 4 EDOM
+  text: 6c 69 6e 65
+axio_gets: 0 EDOM
+  text:
+axio_getline: (null) EAGAIN
+axio_getline: partial EDOM
+axio_getline: next EDOM
+axio_getline: tail ENOTCONN
+axio_getline: (null) ENOTCONN
+axio_gets: 0 ENOTCONN
+  text:
+axio_getc: -1 ENOTCONN
+== telnet
+axio_cmpeol: the same different
+axio_gets: 1 EDOM
+  text: 61
+axio_gets: 3 EDOM
+  text: 62 0d 63
+axio_tnmode: 0 EDOM
+axio_tnmode: 1 EDOM
+axio_gets: 2 EDOM
+  text: 78 ff
+  far: ff fc 03
+axio_tn_will_echo: 0 EDOM
+axio_putc: 255 EDOM
+axio_flush: 5 EDOM
+  far: ff fb 01 ff ff
+axio_gets: 1 EDOM
+  text: 79
+  far: EAGAIN
+axio_tn_wont_echo: 0 EDOM
+axio_tn_do_linemode: 0 EDOM
+axio_flush: 6 EDOM
+  far: ff fc 01 ff fd 22
+axio_gets: 1 EDOM
+  text: 7a
+  far: ff fa 22 01 01 ff f0
+axio_tn_will_echo without telnet: 0 EDOM
+axio_flush: 0 EDOM
+== end
+  far: 62 79 65 0d
+  far: EAGAIN
+the descriptor is open
+  far: 61 6c 6c 0d

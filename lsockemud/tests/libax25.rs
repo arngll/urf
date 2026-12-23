@@ -420,16 +420,19 @@ fn read_proc_ax25_route_and_get_call_read_packetds_neighbors_and_the_users_assoc
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
 }
 
-#[test]
-#[ignore = "builds libax25: tools/interop.sh"]
-fn a_service_speaking_through_libax25io_reads_enotconn_once_its_caller_disconnects() {
+fn a_service_reads_enotconn_once_its_caller_disconnects(linking: Linking) {
     let near = support::Lsockemud::start();
     let station = Station::new("KZ2Y", &near.ether.at).port("vhf", "2m");
     let far = Packetd::start(&near.bins, &near.dir, "kz2y", &station);
     let include = [near.libax25.join("include")];
     let libax25 = near.libax25.join("lib");
-    let libraries =
-        [(libax25.as_path(), "ax25"), (&libax25, "ax25io"), (support::librax25(), "rax25")];
+    let librax25 = (support::librax25(), "rax25");
+    let libraries = match linking {
+        Linking::Libax25ThenLibrax25 => {
+            vec![(libax25.as_path(), "ax25"), (libax25.as_path(), "ax25io"), librax25]
+        }
+        Linking::Librax25 => vec![librax25],
+    };
     let axio = support::compiled(&near.dir, "axio", &include, &libraries);
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -469,6 +472,18 @@ fn a_service_speaking_through_libax25io_reads_enotconn_once_its_caller_disconnec
         assert!(output.status.success(), "{}", output.status);
         assert_eq!(rest, "axio_gets=0 line= errno=ENOTCONN\n");
     });
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_service_speaking_through_libax25io_reads_enotconn_once_its_caller_disconnects() {
+    a_service_reads_enotconn_once_its_caller_disconnects(Linking::Libax25ThenLibrax25);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_service_speaking_through_librax25s_streams_reads_enotconn_once_its_caller_disconnects() {
+    a_service_reads_enotconn_once_its_caller_disconnects(Linking::Librax25);
 }
 
 async fn printed_line(stdout: &mut BufReader<tokio::process::ChildStdout>) -> String {
