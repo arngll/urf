@@ -491,7 +491,7 @@ mod tests {
         near.disconnect();
         drop(fwd);
 
-        assert_eq!(err.to_string(), "no answer in 300s");
+        assert_eq!(err.to_string(), "no answer in 300s with 1 message(s) unanswered");
         assert_eq!(waited, ANSWER_WAIT);
         let sends = (ANSWER_WAIT.as_secs() / RETRANSMIT_WAIT.as_secs()) as usize;
         assert_eq!(silent.await.unwrap(), 2 * sends);
