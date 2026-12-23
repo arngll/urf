@@ -511,6 +511,9 @@ fn the_first_frame_on_a_port_with_a_frame_lifetime_starts_its_timer() {
     let lifetime = Duration::from_millis(200);
     let mut ctx = link_context().with_frame_lifetime(lifetime);
     let link = connected_link(&mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::LifetimeExpired);
+    let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
+    assert_eq!(effects.timers, Timers::NONE);
 
     let (link, effects) = send(link, &mut ctx);
     assert_eq!(
@@ -615,6 +618,38 @@ fn a_copy_of_the_sabm_a_link_answered_does_not_reset_it_within_the_lifetime() {
     let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
     assert_eq!(effects.timers, Timers::NONE, "two turns: no copy is left");
 
+    let (_, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    assert_eq!(effects.indications, vec![unread(), Indication::Error { code: ErrorCode::F }]);
+    assert_eq!(answer(&effects), vec![ua]);
+}
+
+#[test]
+fn a_sabm_that_crossed_ours_and_was_overtaken_by_the_peers_first_i_frame_does_not_reset_the_link() {
+    let lifetime = Duration::from_millis(450);
+    let mut ctx = link_context().with_version(Version::V20).with_frame_lifetime(lifetime);
+    let answer = |effects: &Effects| {
+        effects.transmit.iter().map(|frame| frame.control()).collect::<Vec<_>>()
+    };
+    let ua =
+        ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Final(Final::Final) };
+    let (link, _) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+    assert!(matches!(link, Link::Connected(_)));
+    assert_eq!(
+        effects.timers,
+        Timers::stop(TimerId::T1)
+            .and_start(TimerId::T3, ctx.params.idle_timeout)
+            .and_start(TimerId::Lifetime, lifetime)
+    );
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(first_i_frame()));
+
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    assert!(matches!(link, Link::Connected(_)));
+    assert_eq!(effects.indications, vec![]);
+    assert_eq!(answer(&effects), vec![ua]);
+
+    let (link, _) = link.handle(&mut ctx, Event::LifetimeExpired);
+    let (link, _) = link.handle(&mut ctx, Event::LifetimeExpired);
     let (_, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
     assert_eq!(effects.indications, vec![unread(), Indication::Error { code: ErrorCode::F }]);
     assert_eq!(answer(&effects), vec![ua]);
