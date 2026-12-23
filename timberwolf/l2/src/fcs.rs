@@ -1,18 +1,18 @@
 //! Frame check sequences for link-layer framing.
 //!
-//! AX.25 uses CRC-16/ISO-HDLC and IEEE 802.15.4 uses CRC-16/CCITT-FALSE.
+//! AX.25 uses CRC-16/ISO-HDLC and IEEE 802.15.4 uses CRC-16/KERMIT.
 //! Both have the generator polynomial x^16 + x^12 + x^5 + 1, but they
-//! differ in reflection and in the XOR applied to the output.
+//! differ in the initial value and in the XOR applied to the output.
 
 /// CRC-16/ISO-HDLC (AX.25): poly 0x1021, init 0xFFFF, reflected in/out, XOR 0xFFFF.
 ///
 /// Check value for b"123456789" is 0x906E.
 pub const X25: crc::Crc<u16> = crc::Crc::<u16>::new(&crc::CRC_16_IBM_SDLC);
 
-/// CRC-16/CCITT-FALSE (802.15.4/ARNGLL): poly 0x1021, init 0xFFFF, not reflected.
+/// CRC-16/KERMIT (802.15.4/ARNGLL): poly 0x1021, init 0x0000, reflected in/out, no XOR.
 ///
-/// Check value for b"123456789" is 0x29B1.
-pub const CCITT_FALSE: crc::Crc<u16> = crc::Crc::<u16>::new(&crc::CRC_16_IBM_3740);
+/// Check value for b"123456789" is 0x2189.
+pub const KERMIT: crc::Crc<u16> = crc::Crc::<u16>::new(&crc::CRC_16_KERMIT);
 
 /// Validate an HDLC frame with appended FCS.
 ///
@@ -51,8 +51,8 @@ mod tests {
     }
 
     #[test]
-    fn crc16_ccitt_false_check_value() {
-        assert_eq!(CCITT_FALSE.checksum(CHECK_INPUT), 0x29B1);
+    fn crc16_kermit_check_value() {
+        assert_eq!(KERMIT.checksum(CHECK_INPUT), 0x2189);
     }
 
     #[test]
@@ -62,22 +62,20 @@ mod tests {
     }
 
     #[test]
-    fn crc16_ccitt_false_empty() {
-        // The register keeps its initial value, 0xFFFF, because nothing is
+    fn crc16_kermit_empty() {
+        // The register keeps its initial value, 0x0000, because nothing is
         // XORed out.
-        assert_eq!(CCITT_FALSE.checksum(&[]), 0xFFFF);
+        assert_eq!(KERMIT.checksum(&[]), 0x0000);
     }
 
     /// The generator x^16 + x^12 + x^5 + 1, without its x^16 term.
     const POLYNOMIAL: u16 = 0x1021;
 
     /// Divides `data` by [`POLYNOMIAL`] in a shift register that starts at
-    /// all ones.  `bits` gives the order in which each byte's bits are
-    /// shifted in.
-    fn shift_register(data: &[u8], bits: impl Fn(u8) -> [bool; 8]) -> u16 {
-        let mut register: u16 = 0xFFFF;
+    /// `register`.  The least significant bit of each byte is shifted in first.
+    fn shift_register(data: &[u8], mut register: u16) -> u16 {
         for &byte in data {
-            for bit in bits(byte) {
+            for bit in least_significant_first(byte) {
                 let feedback = (register & 0x8000 != 0) != bit;
                 register <<= 1;
                 if feedback {
@@ -92,12 +90,12 @@ mod tests {
         std::array::from_fn(|bit| byte >> bit & 1 == 1)
     }
 
-    fn most_significant_first(byte: u8) -> [bool; 8] {
-        std::array::from_fn(|bit| byte << bit & 0x80 != 0)
+    fn hdlc_register(data: &[u8]) -> u16 {
+        !shift_register(data, 0xFFFF).reverse_bits()
     }
 
-    fn hdlc_register(data: &[u8]) -> u16 {
-        !shift_register(data, least_significant_first).reverse_bits()
+    fn ieee802154_register(data: &[u8]) -> u16 {
+        shift_register(data, 0x0000).reverse_bits()
     }
 
     fn inputs_of_up_to_two_bytes() -> impl Iterator<Item = Vec<u8>> {
@@ -110,11 +108,7 @@ mod tests {
     fn every_input_of_up_to_two_bytes_has_the_crcs_of_the_register() {
         for data in inputs_of_up_to_two_bytes() {
             assert_eq!(X25.checksum(&data), hdlc_register(&data), "{data:02x?}");
-            assert_eq!(
-                CCITT_FALSE.checksum(&data),
-                shift_register(&data, most_significant_first),
-                "{data:02x?}"
-            );
+            assert_eq!(KERMIT.checksum(&data), ieee802154_register(&data), "{data:02x?}");
         }
     }
 
@@ -136,13 +130,10 @@ mod tests {
         }
 
         #[test]
-        fn the_ccitt_false_crc_is_the_register_fed_most_significant_bit_first(
+        fn the_802_15_4_fcs_is_the_register_started_at_zero_and_fed_least_significant_bit_first(
             data in prop::collection::vec(any::<u8>(), 0..=256),
         ) {
-            prop_assert_eq!(
-                CCITT_FALSE.checksum(&data),
-                shift_register(&data, most_significant_first)
-            );
+            prop_assert_eq!(KERMIT.checksum(&data), ieee802154_register(&data));
         }
 
         #[test]

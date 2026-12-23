@@ -2,12 +2,12 @@
 //!
 //! A frame is delimited by its length, not by bit stuffing. It consists of
 //! a preamble (4x 0x00), the SFD (0xA7), a length byte, the payload and a
-//! 2-byte FCS. The FCS is the CRC-16/CCITT-FALSE of the payload, stored
-//! big-endian.
+//! 2-byte FCS. The FCS is the CRC-16/KERMIT of the payload, sent low
+//! byte first.
 
 use bytes::Bytes;
 
-use crate::fcs::CCITT_FALSE;
+use crate::fcs::KERMIT;
 
 /// SFD (Start Frame Delimiter) value for IEEE 802.15.4.
 const SFD: u8 = 0xA7;
@@ -34,7 +34,7 @@ pub enum Ieee802154Error {
     #[error("invalid 802.15.4 length field: {len}")]
     InvalidLength { len: usize },
 
-    /// FCS (CRC-16/CCITT-FALSE) check failed.
+    /// FCS (CRC-16/KERMIT) check failed.
     #[error("802.15.4 FCS mismatch")]
     FcsError,
 
@@ -147,9 +147,9 @@ impl Ieee802154Decoder {
         let total = usize::from(self.total_len);
         let payload_len = total - FCS_LEN;
         let payload = &buf[..payload_len];
-        let wire_fcs = u16::from_be_bytes([buf[payload_len], buf[payload_len + 1]]);
+        let wire_fcs = u16::from_le_bytes([buf[payload_len], buf[payload_len + 1]]);
 
-        let computed_fcs = CCITT_FALSE.checksum(payload);
+        let computed_fcs = KERMIT.checksum(payload);
 
         self.reset();
 
@@ -181,7 +181,7 @@ impl Ieee802154Encoder {
     /// Encode `payload` into `buf` and return the number of bytes written.
     ///
     /// The frame is a 4-byte preamble (0x00), the SFD (0xA7), a length
-    /// byte, the payload and a 2-byte FCS (CRC-16/CCITT-FALSE, big-endian).
+    /// byte, the payload and a 2-byte FCS (CRC-16/KERMIT, low byte first).
     ///
     /// # Errors
     /// * [`Ieee802154Error::InvalidLength`] if payload is empty or exceeds 125 bytes.
@@ -213,10 +213,9 @@ impl Ieee802154Encoder {
         let payload_start = 6;
         buf[payload_start..payload_start + payload.len()].copy_from_slice(payload);
 
-        // FCS: CRC-16/CCITT-FALSE over payload, big-endian.
-        let fcs = CCITT_FALSE.checksum(payload);
-        buf[payload_start + payload.len()] = (fcs >> 8) as u8;
-        buf[payload_start + payload.len() + 1] = (fcs & 0xFF) as u8;
+        // FCS: CRC-16/KERMIT over payload, low byte first.
+        let fcs = KERMIT.checksum(payload);
+        buf[payload_start + payload.len()..total].copy_from_slice(&fcs.to_le_bytes());
 
         Ok(total)
     }

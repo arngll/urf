@@ -224,9 +224,10 @@ pub enum Modulation {
 ### `l2/fcs.rs`
 
 CRC-16-CCITT implementations. Note: AX.25 and ARNGLL use the same polynomial
-(x^16 + x^12 + x^5 + 1) but different bit ordering:
-- AX.25: reflected (0x8408), little-endian, residue 0x0F47
-- ARNGLL: unreflected (CRC-16/CCITT-FALSE), big-endian (802.15.4 style)
+(x^16 + x^12 + x^5 + 1) and bit ordering but different register values:
+- AX.25: reflected (0x8408), init 0xFFFF, inverted, little-endian, residue 0x0F47
+- ARNGLL: reflected (CRC-16/KERMIT), init 0x0000, not inverted, little-endian
+  (802.15.4 style)
 
 Each L2 protocol uses the appropriate variant. Provide both.
 
@@ -752,7 +753,7 @@ Then two parallel tracks:
 
 **Track A: L2 framing (separate crate)**
 - A1. HDLC decoder + AX.25 CRC-16 (reflected). Gate: test vectors from known-good AX.25 frames.
-- A2. 802.15.4 decoder + CRC-16/CCITT-FALSE. Gate: test vectors from 802.15.4 captures.
+- A2. 802.15.4 decoder + CRC-16/KERMIT. Gate: test vectors from 802.15.4 captures.
 - A3. IL2P decoder (sync word, RS, scrambler). Gate: synthetic IL2P test vectors.
 - All three behind a common trait. Aggressive round-trip and edge-case testing.
 
@@ -790,8 +791,8 @@ Then two parallel tracks:
   - CRC-16/ISO-HDLC (AX.25): poly 0x1021, init 0xFFFF, reflected,
     XOR 0xFFFF. "123456789" → 0x906E. Residue: 0xF0B8.
     (Source: reveng CRC catalogue, RFC 1662)
-  - CRC-16/CCITT-FALSE (802.15.4/ARNGLL): poly 0x1021, init 0xFFFF,
-    not reflected, no XOR. "123456789" → 0x29B1. Residue: 0x0000.
+  - CRC-16/KERMIT (802.15.4/ARNGLL): poly 0x1021, init 0x0000,
+    reflected, no XOR. "123456789" → 0x2189. Residue: 0x0000.
     (Source: reveng CRC catalogue, IEEE 802.15.4)
 - Synthetic signals generated at test time by the TX encoder
 
@@ -826,7 +827,7 @@ Then two parallel tracks:
 - Known-good frames from IEEE spec test vectors
 - Edge cases: length=0, length=127 (max), length exceeds buffer,
   truncated frame, FCS mismatch
-- FCS: CRC-16/CCITT-FALSE — same bit-flip strategy as HDLC
+- FCS: CRC-16/KERMIT — same bit-flip strategy as HDLC
 - Round-trip: arbitrary payload → encode → decode → assert equal
 - Fuzz: random byte streams → must never panic
 
