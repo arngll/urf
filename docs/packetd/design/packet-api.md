@@ -1637,6 +1637,14 @@ which the CALL REQUEST lists them.  `called_via` lists the digipeaters
 on the called station's side, which here is the client's own, in the
 order of the CALL REQUEST.
 
+A CALL REQUEST's facilities may also carry a random number of 16 bits,
+by which a ROSE switch recognizes a call that has looped back to it.  A
+`Ring` gives the number as the CALL REQUEST carried it, and the report
+of each CALL REQUEST sent for a call that `Connect` places gives the
+number that went in it.  The number is unset when the request carries
+none, and on a call between two programs of the same station, which
+sends no CALL REQUEST.
+
 A clear reports its cause and diagnostic, whether the provider cleared
 the call itself, and, when the clear names them, the AX.25 and X.121
 addresses of the node where the call failed.  A reset reports its cause

@@ -183,6 +183,7 @@ pub(crate) enum Incoming {
         called_via: Vec<station::Id>,
         through: LinkKey,
         lci: Lci,
+        random_number: Option<u16>,
         /// The session's end of the call.
         held: Held<urf::wire::rose::Setting>,
         user_data: urf::wire::rose::UserData,

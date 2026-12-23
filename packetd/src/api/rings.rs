@@ -559,6 +559,7 @@ impl Rings for Rose {
             called_via,
             through,
             lci,
+            random_number,
             held,
             user_data,
         } = call
@@ -571,6 +572,7 @@ impl Rings for Rose {
             via: path(via),
             called_via: path(called_via),
             lci,
+            random_number,
             user_data,
             through: neighbor_linked(through, link),
         };

@@ -198,7 +198,7 @@ pub(crate) enum Progress {
     Negotiated(Effective),
     RepeatedBy(station::Id),
     Linked(LinkKey),
-    Requested { through: LinkKey, lci: Lci },
+    Requested { through: LinkKey, lci: Lci, random_number: Option<u16> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

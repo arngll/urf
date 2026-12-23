@@ -1454,6 +1454,7 @@ impl Rose {
             called_via: facilities.called.digis.clone(),
             through: self.links.key(via),
             lci,
+            random_number: facilities.rand,
             held,
             user_data,
         });
@@ -1990,6 +1991,7 @@ impl Rose {
                 called_via: placing.called_digis,
                 through,
                 lci: Lci::ZERO,
+                random_number: None,
                 held,
                 user_data: placing.user_data,
             },
@@ -2065,7 +2067,8 @@ impl Rose {
         let Some(served) = self.calls.get(&key) else { return };
         let (via, lci) = key;
         let through = self.links.key(via);
-        served.session.progress(Progress::Requested { through, lci });
+        let random_number = served.call.facilities().rand;
+        served.session.progress(Progress::Requested { through, lci, random_number });
         if self.links.is_up(via) {
             served.session.progress(Progress::Linked(through));
         }

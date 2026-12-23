@@ -126,6 +126,7 @@ message Progress {
 message Requested {
   packet.v1.ax25.NeighborLinked through = 1;
   uint32 lci = 2;
+  optional uint32 random_number = 3;
 }
 
 message Caller {
@@ -136,6 +137,7 @@ message Caller {
   bytes user_data = 5;
   repeated packet.v1.ax25.Address called_via = 6;
   uint32 lci = 7;
+  optional uint32 random_number = 8;
 }
 
 message Established {

@@ -298,6 +298,7 @@ impl Service {
             user_data: dial.user_data.clone(),
             through: through_loopback(node.ax25),
             lci: Lci::ZERO,
+            random_number: None,
         };
         let link = link_of(&self.0.switch);
         let session =

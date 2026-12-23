@@ -556,6 +556,13 @@ fn channel(field: &str, lci: u32) -> Result<Lci, Malformed> {
     parsed.ok_or_else(|| Malformed::new(field, format!("{lci} is not 0 to 4095")))
 }
 
+fn random_number(number: Option<u32>) -> Result<Option<u16>, Malformed> {
+    let Some(number) = number else { return Ok(None) };
+    let parsed = u16::try_from(number)
+        .map_err(|_| Malformed::new("random_number", format!("{number} is not 0 to 65535")))?;
+    Ok(Some(parsed))
+}
+
 fn time_left(
     field: &str,
     left: Option<prost_types::Duration>,
@@ -734,6 +741,7 @@ pub enum Progress {
 pub struct Requested {
     pub through: NeighborLinked,
     pub lci: Lci,
+    pub random_number: Option<u16>,
 }
 
 impl TryFrom<v1::rose::Progress> for Progress {
@@ -766,13 +774,18 @@ impl TryFrom<v1::rose::Requested> for Requested {
         Ok(Self {
             through: required(requested.through, "through")?,
             lci: channel("lci", requested.lci)?,
+            random_number: random_number(requested.random_number)?,
         })
     }
 }
 
 impl From<Requested> for v1::rose::Requested {
     fn from(requested: Requested) -> Self {
-        Self { through: Some(requested.through.into()), lci: u32::from(requested.lci.value()) }
+        Self {
+            through: Some(requested.through.into()),
+            lci: u32::from(requested.lci.value()),
+            random_number: requested.random_number.map(u32::from),
+        }
     }
 }
 
@@ -784,6 +797,7 @@ pub struct Caller {
     pub called_via: Path,
     pub through: NeighborLinked,
     pub lci: Lci,
+    pub random_number: Option<u16>,
     pub user_data: UserData,
 }
 
@@ -799,6 +813,7 @@ impl TryFrom<v1::rose::Caller> for Caller {
             called_via: Path::parse("called_via", caller.called_via)?,
             through: required(caller.through, "through")?,
             lci: channel("lci", caller.lci)?,
+            random_number: random_number(caller.random_number)?,
             user_data: UserData::parse("user_data", caller.user_data)?,
         })
     }
@@ -814,6 +829,7 @@ impl From<Caller> for v1::rose::Caller {
             user_data: caller.user_data.into(),
             called_via: caller.called_via.wire(),
             lci: u32::from(caller.lci.value()),
+            random_number: caller.random_number.map(u32::from),
         }
     }
 }

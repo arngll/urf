@@ -150,9 +150,10 @@ impl Dials for Rose {
             session::Progress::Linked(through) => {
                 Some(rose::Progress::Linked(neighbor_linked(through, link)))
             }
-            session::Progress::Requested { through, lci } => {
+            session::Progress::Requested { through, lci, random_number } => {
                 let through = neighbor_linked(through, link);
-                Some(rose::Progress::Requested(rose::Requested { through, lci }))
+                let requested = rose::Requested { through, lci, random_number };
+                Some(rose::Progress::Requested(requested))
             }
             session::Progress::Attempt { .. }
             | session::Progress::Negotiated(_)
