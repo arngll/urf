@@ -1,5 +1,5 @@
 [package]
-name = "packet"
+name = "packet-api"
 rust-version.workspace = true
 version.workspace = true
 edition.workspace = true

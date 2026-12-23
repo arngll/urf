@@ -1,5 +1,5 @@
 [package]
-name = "station"
+name = "station-api"
 rust-version.workspace = true
 version.workspace = true
 edition.workspace = true

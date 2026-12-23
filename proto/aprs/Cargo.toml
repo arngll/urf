@@ -1,5 +1,5 @@
 [package]
-name = "aprs"
+name = "aprs-api"
 rust-version.workspace = true
 version.workspace = true
 edition.workspace = true

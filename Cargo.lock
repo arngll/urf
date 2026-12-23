@@ -186,7 +186,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
-name = "aprs"
+name = "aprs-api"
 version = "0.1.0"
 dependencies = [
  "prost",
@@ -200,7 +200,7 @@ name = "aprsd"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "aprs",
+ "aprs-api",
  "bytes",
  "camino",
  "clap",
@@ -218,7 +218,7 @@ dependencies = [
  "tracing",
  "urf",
  "urf-protocol",
- "weather",
+ "weather-api",
 ]
 
 [[package]]
@@ -2712,7 +2712,7 @@ dependencies = [
  "kdl",
  "libc",
  "opentelemetry",
- "packet",
+ "packet-api",
  "proptest",
  "rtnetlink",
  "rustix 1.1.6",
@@ -3039,7 +3039,7 @@ dependencies = [
  "bytes",
  "jiff",
  "libc",
- "packet",
+ "packet-api",
  "proptest",
  "prost-types",
  "rax25-wire",
@@ -3201,7 +3201,7 @@ dependencies = [
  "jiff",
  "kdl",
  "libc",
- "packet",
+ "packet-api",
  "proptest",
  "prost-types",
  "rax25-wire",
@@ -3448,7 +3448,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "modem"
+name = "modem-api"
 version = "0.1.0"
 dependencies = [
  "prost",
@@ -4169,7 +4169,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "packet"
+name = "packet-api"
 version = "0.1.0"
 dependencies = [
  "prost",
@@ -4198,10 +4198,10 @@ dependencies = [
  "jiff",
  "kdl",
  "loom",
- "modem",
+ "modem-api",
  "opentelemetry",
  "opentelemetry_sdk",
- "packet",
+ "packet-api",
  "proptest",
  "prost",
  "protocol",
@@ -6087,7 +6087,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
-name = "station"
+name = "station-api"
 version = "0.1.0"
 dependencies = [
  "prost",
@@ -6141,7 +6141,7 @@ dependencies = [
  "serde",
  "serde_json",
  "smtp-proto",
- "station",
+ "station-api",
  "strum",
  "tempfile",
  "testkit",
@@ -6427,7 +6427,7 @@ dependencies = [
  "kdl",
  "linux-embedded-hal",
  "loom",
- "modem",
+ "modem-api",
  "opentelemetry",
  "opentelemetry_sdk",
  "proptest",
@@ -7011,7 +7011,7 @@ dependencies = [
  "bytes",
  "criterion",
  "labrador-ldpc",
- "modem",
+ "modem-api",
  "num-complex",
  "num-traits",
  "proptest",
@@ -7032,7 +7032,7 @@ name = "ubbnode"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "aprs",
+ "aprs-api",
  "async-trait",
  "bitflags 2.13.2",
  "bytes",
@@ -7049,7 +7049,7 @@ dependencies = [
  "rcgen",
  "rpassword",
  "srp",
- "station",
+ "station-api",
  "strum",
  "tempfile",
  "testkit",
@@ -7152,7 +7152,7 @@ name = "urf"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "aprs",
+ "aprs-api",
  "argon2",
  "async-trait",
  "backon",
@@ -7181,7 +7181,7 @@ dependencies = [
  "opentelemetry-appender-tracing",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
- "packet",
+ "packet-api",
  "port-file",
  "proptest",
  "prost",
@@ -7198,7 +7198,7 @@ dependencies = [
  "sha2 0.10.9",
  "sha2 0.11.3",
  "srp",
- "station",
+ "station-api",
  "strsim 0.11.1",
  "strum",
  "tempfile",
@@ -7408,7 +7408,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "weather"
+name = "weather-api"
 version = "0.1.0"
 dependencies = [
  "prost",

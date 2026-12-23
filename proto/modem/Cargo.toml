@@ -1,5 +1,5 @@
 [package]
-name = "modem"
+name = "modem-api"
 rust-version.workspace = true
 version.workspace = true
 edition.workspace = true

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use prost::Message;
-use station::v1;
+use station_api::v1;
 
 fn round_trip<M: Message + Default + PartialEq + std::fmt::Debug>(message: &M) {
     let decoded = M::decode(message.encode_to_vec().as_slice()).unwrap();

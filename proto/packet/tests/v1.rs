@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use packet::v1::{self, arngll, ax25, netrom, rose};
+use packet_api::v1::{self, arngll, ax25, netrom, rose};
 use prost::{Message, Name};
 
 const DESCRIPTOR: &[u8] = &[1, 2, 3];
