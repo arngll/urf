@@ -28,6 +28,8 @@ mod memory;
 #[cfg(not(test))]
 mod message;
 #[cfg(not(test))]
+mod monitor;
+#[cfg(not(test))]
 mod owner;
 mod ports;
 mod procnet;

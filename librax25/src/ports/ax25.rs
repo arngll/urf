@@ -9,7 +9,7 @@ use crate::ax25::{Address, Difference};
 use crate::field::text;
 
 #[cfg(not(test))]
-mod shell;
+pub(crate) mod shell;
 #[cfg(test)]
 mod tests;
 

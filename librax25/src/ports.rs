@@ -5,7 +5,7 @@ use std::fmt;
 
 use libc::{c_int, sa_family_t};
 
-mod ax25;
+pub(crate) mod ax25;
 #[cfg(not(test))]
 pub(crate) mod loaded;
 pub(crate) mod netrom;

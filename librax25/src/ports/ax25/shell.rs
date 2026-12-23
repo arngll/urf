@@ -16,6 +16,13 @@ const FILE: &str = "axports";
 
 static PORTS: Loaded<Ax25> = Loaded::from(FILE);
 
+pub(crate) fn port_named(name: &[u8]) -> Option<&'static Port<Ax25>> {
+    if PORTS.table().is_none() {
+        PORTS.load();
+    }
+    PORTS.table()?.named(name)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn ax25_config_load_ports() -> c_int {
     PORTS.load()

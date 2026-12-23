@@ -34,7 +34,7 @@ gains them a whole group at a time:
 | ROSE ports | `rsconfig.h` | yes |
 | The kernel's tables | `procutils.h` | yes |
 | Daemons, serial lines and the loop port | `daemon.h`, `ttyutils.h`, `axcommon.h` | yes |
-| The monitor | `axmon.h` | not yet |
+| The monitor | `axmon.h` | yes, for the kernel's packet socket |
 | Buffered input and output | `ax25io.h` | not yet |
 
 A program that calls a function of a group librax25 does not have needs
@@ -64,6 +64,12 @@ is the kernel's or nobody's, and no port has an AGWPE number.
 same reason.  They read `ax25common.conf`, which says where `ax25netd`,
 `libax25`'s AGWPE server, listens for local programs.  Nothing in this
 workspace uses what they read.
+
+The monitor of `axmon.h` can have three sources of frames: the kernel's
+packet socket, `ax25netd` and a WAMPES node.  librax25 opens the first
+alone, which lsockemud serves.  `axmon_open` therefore gives a program
+one source or none, the mask of `axmon_open_mask` has no effect, as the
+header says of a packet socket, and `axmon_framed` always answers 0.
 
 ## Provenance
 
@@ -118,6 +124,9 @@ files, and is what the unit tests and the property tests exercise.
 - `loop_port` is the core of the functions that read `ax25common.conf`.
 - `daemon` has `daemon_start`, which is the C library's `daemon` and one
   signal's disposition, so it has no core.
+- `monitor` has the structure of `axmon.h` and what can be learned from
+  it without a system call.  Its shell makes the packet socket through
+  librax25's own `socket` and `bind`, so lsockemud serves it.
 - `field` puts text in the fixed character fields of these structures
   and takes it out again.
 
@@ -248,6 +257,15 @@ table says.  The tests ask only librax25 about these calls.
 | `tty_unlock` | whether it removes the lock of another process | it does, since the program may have forked after it made the lock |
 | `ax25common_config_load` | what a bad line does | the call returns -1 with a message that has the line's number, and writes nothing to the structure |
 | The same | which lines are bad | any but a comment that starts with `#`, a blank line and the four that `axcommon.h` lists with one value each; of two lines about one thing the last counts |
+| `axmon_open` | which error a port gives that is in `axports` and has no interface that is up | `ENXIO`; `EINVAL` is for a name that is not in `axports` |
+| The same | whether the program must have loaded `axports` first | no; librax25 loads it if nothing has |
+| The same | what the structure holds after a failure | no sources, so that the program may still pass it to `axmon_close` |
+| The same | which `errno` a failed `socket` gives | the call's own, except that `EAFNOSUPPORT` becomes `ENXIO`, since there is then no source of frames |
+| `axmon_poll` | what `ready` holds when no source is ready, and after an error | 0 when the time ran out; after an error it is not written |
+| `axmon_read` | what a `framed` other than 0 gives | `EINVAL`, since librax25 opens no such source |
+| `axmon_retire` | what an index gives that is no source's | the number of sources left, with nothing closed |
+| `axmon_source_name` | the same | the text `no source` |
+| `axmon_close` | whether it returns a value, since `libax25_monitor(3)` says it does | none, as in the header |
 | `get_call` | whether the callsign has an SSID of zero | it is as the kernel's file writes it |
 
 ## Testing
