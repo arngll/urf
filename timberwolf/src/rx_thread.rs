@@ -394,6 +394,7 @@ mod tests {
     mod quadrants;
     mod shared;
     mod stereo;
+    mod timestamps;
     mod viterbi;
 
     use super::*;
