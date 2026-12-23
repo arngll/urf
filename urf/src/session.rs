@@ -164,6 +164,9 @@ impl<T: Clone> Destinations<T> {
         service: &Service<T>,
     ) -> Result<(), Error> {
         let name = &service.name();
+        if addresses.iter().any(|address| matches!(address, config::services::Address::Tcp(_))) {
+            self.claim_name(name, service)?;
+        }
         let mut reaching = None;
         for address in addresses {
             match address {
@@ -179,18 +182,8 @@ impl<T: Clone> Destinations<T> {
                     self.ports.insert(*id, ports.clone());
                     reaching.get_or_insert(*id);
                 }
-                config::services::Address::Netrom { .. } => {}
                 // A TCP address is a listening socket, not a station ID.
-                config::services::Address::Tcp(_) => {
-                    if let Some(existing) = self.by_name.get(name) {
-                        return Err(Error::NameConflict {
-                            name: name.to_string(),
-                            first: existing.name().to_string(),
-                            second: service.name().to_string(),
-                        });
-                    }
-                    self.by_name.insert(name.clone(), service.clone());
-                }
+                config::services::Address::Netrom { .. } | config::services::Address::Tcp(_) => {}
             }
         }
         for address in addresses {
@@ -206,6 +199,22 @@ impl<T: Clone> Destinations<T> {
                 });
             }
         }
+        Ok(())
+    }
+
+    fn claim_name(
+        &mut self,
+        name: &config::services::Name,
+        service: &Service<T>,
+    ) -> Result<(), Error> {
+        if let Some(existing) = self.by_name.get(name) {
+            return Err(Error::NameConflict {
+                name: name.to_string(),
+                first: existing.name().to_string(),
+                second: name.to_string(),
+            });
+        }
+        self.by_name.insert(name.clone(), service.clone());
         Ok(())
     }
 
