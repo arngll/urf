@@ -16,7 +16,7 @@ use urf::serve::Lines;
 
 use super::article;
 use super::groups;
-use super::session::{ArticleParts, Response, Session};
+use super::session::{ArticleParts, Listing, Response, Session};
 
 /// Start the NNTP server as a background tokio task.
 pub async fn start_nntp_server(
@@ -79,8 +79,8 @@ where
                 Response::FetchArticle { msg_id, parts, article_num } => {
                     conn.fetch_article(msg_id, parts, article_num).await?;
                 }
-                Response::FetchXover { category, low, high } => {
-                    conn.fetch_xover(&category, low..=high).await?;
+                Response::FetchRange { category, low, high, listing } => {
+                    conn.fetch_range(&category, low..=high, &listing).await?;
                 }
                 Response::PostMessage { category, subject, body, from } => {
                     conn.post(category, subject, body, from).await?;
@@ -141,11 +141,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let listed =
             self.messages.list_bulletins(category, message::Id(0), urf::store::message::LIST_LIMIT);
         let Some(headers) = self.loaded(listed).await? else { return Ok(()) };
-        let article_ids: Vec<message::Id> = headers.iter().map(|h| h.id).collect();
-        let count = article_ids.len();
+        let selected = self.selected(&group, &headers);
+        Ok(self.line(&selected).await?)
+    }
+
+    fn selected(&mut self, group: &str, headers: &[message::Header]) -> String {
+        let count = headers.len();
         let low = usize::from(count > 0);
-        self.session.set_article_ids(article_ids);
-        Ok(self.line(&format!("211 {count} {low} {count} {group}")).await?)
+        self.session.set_article_ids(headers.iter().map(|h| h.id).collect());
+        format!("211 {count} {low} {count} {group}")
     }
 
     async fn fetch_article(
@@ -191,18 +195,27 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         Ok(())
     }
 
-    async fn fetch_xover(
+    async fn fetch_range(
         &mut self,
         category: &message::Recipient,
         range: std::ops::RangeInclusive<usize>,
+        listing: &Listing,
     ) -> Result<(), Error> {
+        let group = groups::category_to_group(category);
         let listed =
             self.messages.list_bulletins(category, message::Id(0), urf::store::message::LIST_LIMIT);
         let Some(headers) = self.loaded(listed).await? else { return Ok(()) };
-        self.line("224 Overview information follows").await?;
+        let status = match listing {
+            Listing::Numbers => format!("{} list follows", self.selected(&group, &headers)),
+            Listing::Overview => "224 Overview information follows".to_owned(),
+            Listing::Field(name) => format!("221 Header follows for {name}"),
+        };
+        self.line(&status).await?;
         for (article_num, h) in (1usize..).zip(headers.iter()) {
             if range.contains(&article_num) {
-                self.line(&article::format_xover_line(h, article_num, self.node_id)).await?;
+                let line =
+                    article::format_listing_line(h, article_num, &group, self.node_id, listing);
+                self.line(&line).await?;
             }
         }
         Ok(self.dot().await?)

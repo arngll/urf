@@ -2,6 +2,7 @@
 
 //! NNTP article formatting — converts BBS messages to RFC 3977 articles.
 
+use super::session::Listing;
 use crate::rfc822;
 use urf::types::message;
 use urf::types::station;
@@ -50,6 +51,32 @@ pub(crate) fn format_xover_line(
         header.body_length,
         body_line_count(header.body_length),
     )
+}
+
+pub(crate) fn format_listing_line(
+    header: &message::Header,
+    article_num: usize,
+    group_name: &str,
+    node_id: &station::Id,
+    listing: &Listing,
+) -> String {
+    match listing {
+        Listing::Numbers => article_num.to_string(),
+        Listing::Overview => format_xover_line(header, article_num, node_id),
+        Listing::Field(name) => {
+            let headers = format_headers(header, group_name, node_id);
+            format!("{article_num} {}", field_value(&headers, name))
+        }
+    }
+}
+
+fn field_value(headers: &str, name: &str) -> String {
+    let unfolded = headers.replace("\r\n ", " ").replace("\r\n\t", "\t");
+    unfolded
+        .lines()
+        .filter_map(|line| line.split_once(": "))
+        .find(|(field, _)| field.eq_ignore_ascii_case(name))
+        .map_or_else(String::new, |(_, value)| one_line(value))
 }
 
 fn body_line_count(body_length: usize) -> usize {

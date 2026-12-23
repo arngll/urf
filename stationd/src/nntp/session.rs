@@ -36,6 +36,13 @@ pub(crate) enum ArticleParts {
     Body,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Listing {
+    Numbers,
+    Overview,
+    Field(String),
+}
+
 /// Actions produced by the NNTP session for the caller to handle.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Response {
@@ -49,10 +56,10 @@ pub(crate) enum Response {
     FetchGroup(message::Recipient),
     /// Fetch an article (caller retrieves and formats).
     FetchArticle { msg_id: message::Id, parts: ArticleParts, article_num: usize },
-    /// Fetch the overview of the articles numbered `low..=high` in the
+    /// Fetch the listing of the articles numbered `low..=high` in the
     /// selected group.  These are the group's own article numbers, as
     /// GROUP reported them, and not message ids.
-    FetchXover { category: message::Recipient, low: usize, high: usize },
+    FetchRange { category: message::Recipient, low: usize, high: usize, listing: Listing },
     /// Post a bulletin message.
     PostMessage {
         category: message::Recipient,
@@ -123,10 +130,7 @@ impl Session {
 
     /// Called when a client connects. Returns the greeting.
     pub(crate) fn on_connect(&self) -> Vec<Response> {
-        vec![Response::Reply(format!(
-            "200 {} ubbnode NNTP Service Ready (posting ok)",
-            self.node_id
-        ))]
+        vec![Response::Reply(format!("200 {} ubb NNTP server ready (posting ok)", self.node_id))]
     }
 
     /// Process one line of input from the client.
@@ -153,7 +157,7 @@ impl Session {
             }
             "AUTHINFO" => self.handle_authinfo(arg1, arg2),
             "GROUP" => self.handle_group(arg1),
-            "LISTGROUP" => self.handle_listgroup(arg1),
+            "LISTGROUP" => self.handle_listgroup(arg1, arg2),
             "ARTICLE" => self.handle_article(arg1, ArticleParts::Full),
             "HEAD" => self.handle_article(arg1, ArticleParts::Head),
             "BODY" => self.handle_article(arg1, ArticleParts::Body),
@@ -216,7 +220,10 @@ impl Session {
         if group_name.is_empty() {
             return vec![Response::Reply("501 Group name required".into())];
         }
-        self.select_group(group_name)
+        match self.select_group(group_name) {
+            Ok(category) => vec![Response::FetchGroup(category)],
+            Err(refused) => vec![refused],
+        }
     }
 
     fn article(&mut self, arg: &str) -> Result<(usize, message::Id), Response> {
@@ -256,21 +263,8 @@ impl Session {
         let Some(category) = self.current_group.clone() else {
             return vec![Response::Reply("412 No newsgroup selected".into())];
         };
-
-        // Parse range: "1-10" or "1-" or just "1"
-        let (low, high) = match range.split_once('-') {
-            Some((lo, hi)) => (
-                lo.parse().unwrap_or(0),
-                if hi.is_empty() { usize::MAX } else { hi.parse().unwrap_or(usize::MAX) },
-            ),
-            None if range.is_empty() => (0, usize::MAX),
-            None => {
-                let n = range.parse().unwrap_or(0);
-                (n, n)
-            }
-        };
-
-        vec![Response::FetchXover { category, low, high }]
+        let (low, high) = parse_range(range);
+        vec![Response::FetchRange { category, low, high, listing: Listing::Overview }]
     }
 
     fn handle_post(&mut self) -> Vec<Response> {
@@ -281,36 +275,52 @@ impl Session {
         vec![Response::Reply("340 Send article to be posted".into())]
     }
 
-    fn handle_listgroup(&mut self, group_arg: &str) -> Vec<Response> {
-        if group_arg.is_empty() {
-            return if let Some(group) = self.current_group.clone() {
-                vec![Response::FetchGroup(group)]
-            } else {
-                vec![Response::Reply("412 No newsgroup selected".into())]
-            };
-        }
-
-        self.select_group(group_arg)
+    fn handle_listgroup(&mut self, group_arg: &str, range: &str) -> Vec<Response> {
+        let selected = if group_arg.is_empty() {
+            self.current_group
+                .clone()
+                .ok_or_else(|| Response::Reply("412 No newsgroup selected".into()))
+        } else {
+            self.select_group(group_arg)
+        };
+        let category = match selected {
+            Ok(category) => category,
+            Err(refused) => return vec![refused],
+        };
+        let (low, high) = parse_range(range);
+        vec![Response::FetchRange { category, low, high, listing: Listing::Numbers }]
     }
 
-    fn select_group(&mut self, name: &str) -> Vec<Response> {
+    fn select_group(&mut self, name: &str) -> Result<message::Recipient, Response> {
         let Some(category) = super::groups::group_to_category(&name.to_ascii_lowercase()) else {
-            return vec![Response::Reply("411 No such newsgroup".into())];
+            return Err(Response::Reply("411 No such newsgroup".into()));
         };
         self.current_group = Some(category.clone());
         self.current_article = None;
         self.article_ids.clear();
-        vec![Response::FetchGroup(category)]
+        Ok(category)
     }
 
-    fn handle_xhdr(&self, header: &str, _range: &str) -> Vec<Response> {
-        if self.current_group.is_none() {
+    fn handle_xhdr(&self, header: &str, range: &str) -> Vec<Response> {
+        let Some(category) = self.current_group.clone() else {
             return vec![Response::Reply("412 No newsgroup selected".into())];
+        };
+        if header.is_empty() {
+            return vec![Response::Reply("501 Header name required".into())];
         }
-        vec![
-            Response::Reply(format!("221 Header follows for {header}")),
-            Response::MultiLine(Vec::new()),
-        ]
+        if range.starts_with('<') {
+            return vec![Response::Reply("501 Give article numbers, not a message-id".into())];
+        }
+        let (low, high) = if range.is_empty() {
+            let Some(current) = self.current_article else {
+                return vec![Response::Reply("420 No current article selected".into())];
+            };
+            (current, current)
+        } else {
+            parse_range(range)
+        };
+        let listing = Listing::Field(header.to_owned());
+        vec![Response::FetchRange { category, low, high, listing }]
     }
 
     fn finish_post(operator: &station::Callsign, lines: &[String]) -> Vec<Response> {
@@ -336,6 +346,21 @@ impl Session {
         let (date_str, time_str) = date_time.split_once(' ').unwrap_or((date_time, "000000"));
         let since = parse_nntp_datetime(date_str, time_str, now).unwrap_or(Timestamp::UNIX_EPOCH);
         vec![Response::FetchNewNews { wildmat: wildmat.to_string(), since }]
+    }
+}
+
+fn parse_range(range: &str) -> (usize, usize) {
+    // Parse range: "1-10" or "1-" or just "1"
+    match range.split_once('-') {
+        Some((lo, hi)) => (
+            lo.parse().unwrap_or(0),
+            if hi.is_empty() { usize::MAX } else { hi.parse().unwrap_or(usize::MAX) },
+        ),
+        None if range.is_empty() => (0, usize::MAX),
+        None => {
+            let n = range.parse().unwrap_or(0);
+            (n, n)
+        }
     }
 }
 

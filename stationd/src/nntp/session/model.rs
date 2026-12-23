@@ -115,7 +115,7 @@ impl Model {
         (0..count).map(|i| message::Id(u32::try_from(40 + 3 * i).unwrap())).collect()
     }
 
-    fn select(&mut self, name: &str) -> Result<message::Recipient, Response> {
+    fn select(name: &str) -> Result<message::Recipient, Response> {
         let Some(category) = name
             .to_ascii_lowercase()
             .strip_prefix("bbs.")
@@ -224,7 +224,7 @@ impl Model {
         if name.is_empty() {
             return vec![reply("501 Group name required")];
         }
-        match self.select(name) {
+        match Self::select(name) {
             Ok(category) => {
                 self.fetched(&category);
                 vec![Response::FetchGroup(category)]
@@ -252,8 +252,8 @@ impl Model {
     fn list_group(&mut self, name: Option<&str>) -> Vec<Response> {
         let named = name.filter(|name| !name.is_empty());
         let category = match named {
-            Some(name) => self.select(name),
-            None => self.group.clone().ok_or(reply("412 No newsgroup selected")),
+            Some(name) => Self::select(name),
+            None => self.group.clone().ok_or_else(|| reply("412 No newsgroup selected")),
         };
         match category {
             Ok(category) => {
