@@ -641,11 +641,16 @@ mod tests {
 
     enum Step {
         Say(&'static str),
+        SayBytes(&'static [u8]),
         Expect(&'static str),
         Body,
         Tls,
     }
     use Step::*;
+
+    async fn heard(framed: &mut Lines) -> String {
+        String::from_utf8(receive(framed, "test", "client").await.unwrap()).unwrap()
+    }
 
     async fn play(acceptor: TlsAcceptor, listener: TcpListener, script: Vec<Step>) {
         let (tcp, _) = listener.accept().await.unwrap();
@@ -653,11 +658,15 @@ mod tests {
         for step in script {
             match step {
                 Say(line) => framed.send(line).await.unwrap(),
+                SayBytes(line) => {
+                    framed.get_mut().write_all(line).await.unwrap();
+                    framed.get_mut().write_all(b"\r\n").await.unwrap();
+                }
                 Expect(prefix) => {
-                    let line = framed.next().await.unwrap().unwrap();
+                    let line = heard(&mut framed).await;
                     assert!(line.starts_with(prefix), "expected {prefix:?}, got {line:?}");
                 }
-                Body => while framed.next().await.unwrap().unwrap() != "." {},
+                Body => while heard(&mut framed).await != "." {},
                 Tls => {
                     let parts = framed.into_parts();
                     assert!(parts.read_buf.is_empty(), "bytes before the handshake");
@@ -794,6 +803,54 @@ mod tests {
 
         assert_eq!(polled, Ok(()));
         assert_eq!(delivered, [over_tls()]);
+    }
+
+    #[tokio::test]
+    async fn an_email_with_a_long_line_and_a_character_outside_utf_8_is_delivered() {
+        let script = vec![
+            Say("+OK ready"),
+            Expect("USER user"),
+            Say("+OK"),
+            Expect("PASS pw"),
+            Say("+OK"),
+            Expect("STAT"),
+            Say("+OK 1 5100"),
+            Expect("RETR 1"),
+            Say("+OK"),
+            Say("From: a@example.com"),
+            Say("Subject: over tls"),
+            Say("Content-Type: text/plain; charset=iso-8859-1"),
+            Say(""),
+            SayBytes(b"caf\xe9"),
+            SayBytes(&[b'a'; 5000]),
+            Say("."),
+            Expect("DELE 1"),
+            Say("+OK"),
+            Expect("QUIT"),
+        ];
+
+        let (polled, delivered) = polled(script, Security::None, || Ok(message::Id(1))).await;
+
+        assert_eq!(polled, Ok(()));
+        assert_eq!(
+            delivered,
+            [urf::mail::Delivery {
+                bid: message::Bid::new("ISP_AKXB35RM"),
+                body: bytes::Bytes::from(format!("café\n{}", "a".repeat(5000))),
+                ..over_tls()
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_command_is_flushed_to_the_server() {
+        let (near, mut far) = tokio::io::duplex(64);
+        let mut framed = lines(Box::new(tokio::io::BufStream::new(near)));
+        send(&mut framed, "POP3", "STAT\r\n").await.unwrap();
+        drop(framed);
+        let mut heard = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
+        assert_eq!(heard, "STAT\r\n");
     }
 
     #[tokio::test]

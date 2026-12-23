@@ -517,8 +517,8 @@ mod tests {
                 headers in "([A-Za-z-]{1,12}: [^\r\n]{0,40}\r\n){0,5}",
                 body in any::<String>(),
             ) {
-                let _ = ReceivedEmail::parse(&text);
-                let _ = ReceivedEmail::parse(&format!("{headers}\r\n{body}"));
+                let _ = ReceivedEmail::parse(text.as_bytes());
+                let _ = ReceivedEmail::parse(format!("{headers}\r\n{body}").as_bytes());
             }
         }
     }
