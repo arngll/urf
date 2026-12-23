@@ -6,7 +6,7 @@
 # nextest's status; a hung test is terminated and named; a failing
 # doctest blocks; and a run in which every test passes is clean.
 # It runs this repo's test.sh and .config/nextest.toml (with the slow
-# timeout cut to seconds and the packetd filters changed to match the
+# timeout cut to seconds and the filters changed to match the
 # fixture) on a fixture crate with one passing and two failing tests,
 # one thread at a time, and a binary for nextest.toml's filters to
 # match.  It then runs them with a filter that matches nothing, with a
@@ -24,8 +24,8 @@ export GIT_CEILING_DIRECTORIES="$fixture"
 mkdir -p "$fixture/src/bin" "$fixture/tools" "$fixture/.config" "$fixture/docs/src"
 cp tools/test.sh tools/test-report.jq tools/diagnostics.jq "$fixture/tools/"
 sed -e 's/period = "[^"]*"/period = "1s"/' -e 's/terminate-after = [0-9]*/terminate-after = 2/' \
-  -e 's/package(packetd)/package(fixture)/' \
-  -e 's|binary_id(lsockemud::[a-z0-9_]*)|binary_id(fixture::bin/idle)|g' \
+  -e 's/package([^)]*)/package(fixture)/g' \
+  -e 's|binary_id([^)]*)|binary_id(fixture::bin/idle)|g' \
   .config/nextest.toml >"$fixture/.config/nextest.toml"
 cat >"$fixture/Cargo.toml" <<'EOF2'
 [package]
