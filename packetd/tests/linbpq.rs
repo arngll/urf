@@ -24,7 +24,8 @@ use sha2_11::{Digest, Sha256};
 use urf::packet::Closed;
 use urf::types::ax25::Frame;
 use urf::types::netrom::routing::{Destination, Word};
-use urf::wire::ax25;
+use urf::wire::Bounded;
+use urf::wire::ax25::{self, Setting};
 use urf::wire::calls::{self, Ax25, Cause};
 use urf_protocol::ax25::{ControlField, Pid};
 
@@ -1435,9 +1436,7 @@ fn a_batch_linbpq_compresses_into_three_frames_arrives_whole_at_packetd() {
     );
 }
 
-#[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
-fn text_packetd_compresses_into_four_frames_arrives_whole_at_linbpq() {
+fn text_crosses_compressed_to_linbpq(paclen: Option<Setting>) -> Vec<Option<Pid>> {
     let lines = hashed_lines();
     let text = format!("{}\r", lines.join("\r"));
     let pair = compressing_pair(None);
@@ -1446,6 +1445,10 @@ fn text_packetd_compresses_into_four_frames_arrives_whole_at_linbpq() {
     let listener = runtime.block_on(listening(&pair.sessions, ax25_listen("N7LEM")));
     let server = runtime.spawn(async move {
         let mut taken = listener.accept().await;
+        if let Some(paclen) = paclen {
+            let answer = taken.circuit.writer().set(paclen.clone()).await.unwrap();
+            assert_eq!(answer, Ok(paclen));
+        }
         taken.write(&text).await;
         taken.read_to_end().await;
         taken.circuit.established().effective.compression
@@ -1469,5 +1472,21 @@ fn text_packetd_compresses_into_four_frames_arrives_whole_at_linbpq() {
     let arrived: Vec<&str> =
         heard.split(['\r', '\n']).filter(|line| line.starts_with("line ")).collect();
     assert_eq!(arrived, lines, "{logs}");
-    assert_eq!(sent, [Some(Pid::CompressedFinal); 4], "{logs}");
+    sent
+}
+
+#[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
+fn text_packetd_compresses_into_four_frames_arrives_whole_at_linbpq() {
+    let sent = text_crosses_compressed_to_linbpq(None);
+    assert_eq!(sent, [Some(Pid::CompressedFinal); 4]);
+}
+
+#[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
+fn four_batches_packetd_cuts_into_two_frames_each_arrive_whole_at_linbpq() {
+    let paclen = Setting::Paclen(Bounded::new(100).expect("a paclen"));
+    let sent = text_crosses_compressed_to_linbpq(Some(paclen));
+    let batch = [Some(Pid::CompressedMore), Some(Pid::CompressedFinal)];
+    assert_eq!(sent, [batch; 4].concat());
 }
