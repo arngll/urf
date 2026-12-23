@@ -7,8 +7,8 @@ use proptest::prelude::*;
 use rax25_wire::ReplyHead;
 
 use super::{
-    AfterWaiting, Unsent, after_placing, after_waiting, copied_length, given_address, not_made,
-    on_exec, room, unsent,
+    AfterWaiting, Unsent, after_placing, after_waiting, copied_length, given_address, given_option,
+    not_made, on_exec, room, unsent,
 };
 use crate::errno::Errno;
 use crate::service::{Answer, Failure, OnExec, Waited};
@@ -136,6 +136,23 @@ fn an_address_too_long_is_invalid_before_a_null_one_is_a_fault() {
     assert_eq!(given_address(ptr::null(), 129).map(length_of), Err(Errno(libc::EINVAL)));
     assert_eq!(given_address(ptr::null(), 16).map(length_of), Err(Errno(libc::EFAULT)));
     assert_eq!(given_address(ptr::null(), 0).map(length_of), Ok(0));
+}
+
+#[test]
+fn an_option_from_the_caller_is_as_long_as_it_says() {
+    let value = ptr::dangling();
+    assert_eq!(given_option(value, 0).map(length_of), Ok(0));
+    assert_eq!(given_option(value, 4).map(length_of), Ok(4));
+    assert_eq!(given_option(value, 0x7fff_ffff).map(length_of), Ok(0x7fff_ffff));
+}
+
+#[test]
+fn a_negative_option_length_is_invalid_before_a_null_value_is_a_fault() {
+    let invalid = Err(Errno(libc::EINVAL));
+    assert_eq!(given_option(ptr::dangling(), 0x8000_0000).map(length_of), invalid);
+    assert_eq!(given_option(ptr::dangling(), u32::MAX).map(length_of), invalid);
+    assert_eq!(given_option(ptr::null(), u32::MAX).map(length_of), invalid);
+    assert_eq!(given_option(ptr::null(), 4).map(length_of), Err(Errno(libc::EFAULT)));
 }
 
 proptest! {
