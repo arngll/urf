@@ -75,12 +75,12 @@ fn packetd_routed_by_hand_calls_a_listener_on_the_guests_node_which_learned_pack
         netrom(&frames, CALL, NODE),
         [
             "K1URF>VM1LNX-2 connect request",
-            "VM1LNX-2>K1URF connect acknowledge",
-            "VM1LNX-2>K1URF information \"hello from Linux\\r\"",
-            "K1URF>VM1LNX-2 information \"hello from packetd\\r\"",
-            "VM1LNX-2>K1URF information acknowledge",
+            "VM1LNX-2>K1URF connect ack",
+            "VM1LNX-2>K1URF info \"hello from Linux\\r\"",
+            "K1URF>VM1LNX-2 info \"hello from packetd\\r\"",
+            "VM1LNX-2>K1URF info ack",
             "K1URF>VM1LNX-2 disconnect request",
-            "VM1LNX-2>K1URF disconnect acknowledge",
+            "VM1LNX-2>K1URF disconnect ack",
         ],
         "{}",
         linux.log()
@@ -123,11 +123,11 @@ fn the_guests_node_which_learned_packetd_from_its_nodes_calls_a_listener_on_pack
         netrom(&frames, CALL, NODE),
         [
             "VM1LNX-2>K1URF connect request",
-            "K1URF>VM1LNX-2 connect acknowledge",
-            "VM1LNX-2>K1URF information \"hello from Linux\\r\"",
-            "K1URF>VM1LNX-2 information \"hello from packetd\\r\"",
+            "K1URF>VM1LNX-2 connect ack",
+            "VM1LNX-2>K1URF info \"hello from Linux\\r\"",
+            "K1URF>VM1LNX-2 info \"hello from packetd\\r\"",
             "VM1LNX-2>K1URF disconnect request",
-            "K1URF>VM1LNX-2 disconnect acknowledge",
+            "K1URF>VM1LNX-2 disconnect ack",
         ],
         "{}",
         linux.log()

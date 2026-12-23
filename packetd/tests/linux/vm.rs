@@ -9,6 +9,9 @@ use testkit::until;
 
 const PROGRAMS: &str = "/home/ham/urf";
 const OUTPUT: &str = "/tmp/urf";
+const SSH_OPTIONS: [&str; 4] =
+    ["BatchMode=yes", "ConnectTimeout=5", "ServerAliveInterval=5", "ServerAliveCountMax=6"];
+const SSH_FAILED: i32 = 255;
 
 #[derive(Clone)]
 pub struct Guest {
@@ -21,7 +24,7 @@ impl Guest {
         let programs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/linux/guest/");
         let copied = Command::new("rsync")
             .args(["-a", "--delete", "--exclude=/bin/", "-e"])
-            .arg(format!("ssh -F {}", guest.ssh_config.display()))
+            .arg(format!("ssh -F {} -o {}", guest.ssh_config.display(), SSH_OPTIONS.join(" -o ")))
             .arg(&programs)
             .arg(format!("axvm:{PROGRAMS}/"))
             .output()
@@ -31,13 +34,25 @@ impl Guest {
         guest
     }
 
-    pub fn shell(&self, command: &str) -> Output {
+    fn ssh(&self, command: &str) -> Output {
         Command::new("ssh")
             .arg("-F")
             .arg(&self.ssh_config)
-            .args(["-o", "BatchMode=yes", "axvm", command])
+            .args(SSH_OPTIONS.iter().flat_map(|option| ["-o", *option]))
+            .args(["axvm", command])
             .output()
             .expect("run ssh")
+    }
+
+    pub fn shell(&self, command: &str) -> Output {
+        let output = self.ssh(command);
+        assert!(
+            output.status.code().is_some_and(|code| code != SSH_FAILED),
+            "ssh to the guest for {command}: {}\n{}",
+            output.status,
+            text(&output.stderr)
+        );
+        output
     }
 
     pub fn run(&self, command: &str) -> String {
@@ -99,7 +114,9 @@ impl Program {
 
     pub fn stop(&self) -> String {
         self.guest.run(&format!(
-            "sudo kill {pid} 2>/dev/null; while sudo kill -0 {pid} 2>/dev/null; do sleep 0.1; done",
+            "sudo kill {pid} 2>/dev/null; for _ in $(seq 1 100); do \
+             sudo kill -0 {pid} 2>/dev/null || exit 0; sleep 0.1; done; \
+             echo process {pid} is still running >&2; exit 1",
             pid = self.pid
         ));
         self.output()
@@ -108,7 +125,7 @@ impl Program {
 
 impl Drop for Program {
     fn drop(&mut self) {
-        self.guest.shell(&format!("sudo kill {} 2>/dev/null", self.pid));
+        self.guest.ssh(&format!("sudo kill {} 2>/dev/null", self.pid));
     }
 }
 

@@ -32,5 +32,6 @@ for _ in 1 2 3 4; do
 done
 for source in *.c; do
   program=bin/${source%.c}
-  [ "$program" -nt "$source" ] || gcc -Wall -Werror -O2 -o "$program" "$source" || exit 1
+  [ -x "$program" ] && cmp -s "$source" "$program.c" && continue
+  gcc -Wall -Werror -O2 -o "$program" "$source" && cp "$source" "$program.c" || exit 1
 done

@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: ISC
 
+use bytes::Bytes;
+use protocol::ax25::segment::{ReassembleResult, SegmentSession};
+use urf::codec::netrom::frame::Frame as NetromFrame;
 use urf::codec::rose::facility::Facilities;
 use urf::codec::rose::packet::{Packet, PacketBody};
 use urf::types::ax25::Frame;
 use urf::types::station::Id;
 use urf_protocol::ax25::{ControlField, Pid};
+use urf_protocol::netrom::Opcode;
 
 use crate::support::station;
 
@@ -46,31 +50,18 @@ pub fn netrom(frames: &[Frame], a: &str, b: &str) -> Vec<String> {
 }
 
 fn netrom_packet(info: &[u8]) -> String {
-    const OPCODE: usize = 19;
-    let origin = callsign(&info[0..7]);
-    let destination = callsign(&info[7..14]);
-    let opcode = info[OPCODE];
-    let data = String::from_utf8_lossy(&info[OPCODE + 1..]);
-    let what = match opcode & 0x0f {
-        1 => "connect request".to_owned(),
-        2 if opcode & 0x80 != 0 => "connect acknowledge, choked".to_owned(),
-        2 => "connect acknowledge".to_owned(),
-        3 => "disconnect request".to_owned(),
-        4 => "disconnect acknowledge".to_owned(),
-        5 => format!("information {data:?}"),
-        6 => "information acknowledge".to_owned(),
-        other => format!("opcode {other}"),
+    let Ok(frame) = NetromFrame::parse(info) else {
+        return format!("unparsed {info:02x?}");
     };
-    format!("{origin}>{destination} {what}")
-}
-
-fn callsign(octets: &[u8]) -> String {
-    let call: String = octets[..6].iter().map(|octet| char::from(octet >> 1)).collect();
-    let call = call.trim_end();
-    match (octets[6] >> 1) & 0x0f {
-        0 => call.to_owned(),
-        ssid => format!("{call}-{ssid}"),
-    }
+    let Ok((transport, data)) = frame.transport() else {
+        return format!("unparsed {info:02x?}");
+    };
+    let what = match transport.opcode() {
+        Opcode::ConnectAck if transport.choke() => "connect ack, choked".to_owned(),
+        Opcode::Information => format!("info {:?}", String::from_utf8_lossy(&data)),
+        opcode => opcode.to_string(),
+    };
+    format!("{}>{} {what}", frame.network.origin(), frame.network.destination())
 }
 
 pub fn rose(frames: &[Frame], a: &str, b: &str) -> Vec<String> {
@@ -80,6 +71,13 @@ pub fn rose(frames: &[Frame], a: &str, b: &str) -> Vec<String> {
         .filter(|frame| matches!(frame.control, ControlField::I { .. }))
         .filter(|frame| frame.pid == Some(Pid::X25Plp))
         .map(|frame| format!("{}>{} {}", frame.src, frame.dst, rose_packet(&frame.info)))
+        .collect()
+}
+
+pub fn rose_sent(frames: &[Frame], src: &str, dst: &str) -> Vec<String> {
+    rose_octets(frames, src, dst)
+        .iter()
+        .map(|packet| format!("{src}>{dst} {}", rose_packet(packet)))
         .collect()
 }
 
@@ -104,6 +102,15 @@ fn named(call: Option<Id>) -> String {
     call.map_or_else(|| "no callsign".to_owned(), |call| call.to_string())
 }
 
+fn odd_length(bytes: &[u8]) -> String {
+    const WITH_CAUSE_AND_DIAGNOSTIC: usize = 5;
+    if bytes.len() == WITH_CAUSE_AND_DIAGNOSTIC {
+        String::new()
+    } else {
+        format!(", in {} octets", bytes.len())
+    }
+}
+
 pub fn rose_packet(bytes: &[u8]) -> String {
     let Ok(Packet { lci, body }) = Packet::parse(bytes) else {
         return format!("unparsed {bytes:02x?}");
@@ -125,11 +132,11 @@ pub fn rose_packet(bytes: &[u8]) -> String {
         }
         PacketBody::ClearConfirmation => format!("clear confirmation {lci}"),
         PacketBody::ResetRequest { cause, diagnostic } => {
-            format!("reset request {lci}: {cause}, diagnostic {diagnostic}")
+            format!("reset request {lci}: {cause}, diagnostic {diagnostic}{}", odd_length(bytes))
         }
         PacketBody::ResetConfirmation => format!("reset confirmation {lci}"),
         PacketBody::RestartRequest { cause, diagnostic } => {
-            format!("restart request: {cause}, diagnostic {diagnostic}")
+            format!("restart request: {cause}, diagnostic {diagnostic}{}", odd_length(bytes))
         }
         PacketBody::RestartConfirmation => "restart confirmation".to_owned(),
         PacketBody::Data { ns, nr, q, more, data } => format!(
@@ -182,23 +189,20 @@ pub fn described(frame: &Frame) -> String {
 }
 
 pub fn reassembled(frames: &[Frame], src: &str, dst: &str) -> Vec<String> {
-    const FIRST: u8 = 0x80;
-    let mut packets = Vec::new();
-    let mut packet: Vec<u8> = Vec::new();
-    let segments = frames
+    let mut session = SegmentSession::new();
+    frames
         .iter()
         .filter(|frame| from_to(frame, src, dst))
-        .filter(|frame| frame.pid == Some(Pid::SegmentationFragment));
-    for segment in segments {
-        let header = segment.info[0];
-        packet.extend_from_slice(&segment.info[1..]);
-        if header & FIRST != 0 {
-            packet.drain(..1);
-        }
-        if header & !FIRST == 0 {
-            packets.push(format!("{} octets: {}", packet.len(), rose_packet(&packet)));
-            packet.clear();
-        }
-    }
-    packets
+        .filter(|frame| frame.pid == Some(Pid::SegmentationFragment))
+        .filter_map(|frame| {
+            let segment = Bytes::copy_from_slice(&frame.info);
+            match session.reassemble_inbound(Pid::SegmentationFragment, segment) {
+                ReassembleResult::Accumulating => None,
+                ReassembleResult::Reassembled(Pid::X25Plp, packet) => {
+                    Some(format!("{} octets: {}", packet.len(), rose_packet(&packet)))
+                }
+                other => Some(format!("{other:?}")),
+            }
+        })
+        .collect()
 }

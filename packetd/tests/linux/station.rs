@@ -7,13 +7,13 @@ use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
 use tokio::time::Instant;
 use urf::types::ax25::Frame;
-use urf::wire::monitor::Observed;
+use urf::wire::monitor::{self, Observed};
 
 use testkit::packetd::Bins;
 
 use crate::support::{
-    Address, Axinetd, ChildGuard, LogDir, Netrom, Packetd, ax25_frames, bins, log_dir, log_says,
-    station, tail, watch,
+    Address, Axinetd, ChildGuard, LogDir, Netrom, Packetd, bins, log_dir, log_says, station, tail,
+    watch,
 };
 use crate::vm::Guest;
 
@@ -30,6 +30,16 @@ pub fn axudp(bins: &Bins, dir: &Path) -> (ChildGuard, Address) {
         .bind(AXUDP_HOST)
         .peer(PORT, AXUDP_GUEST)
         .start(bins, &dir.join("axinetd.log"))
+}
+
+fn ax25_frame(observed: Observed) -> Option<Frame> {
+    match observed.frame {
+        monitor::Frame::Ax25(seen) => Some(seen.frame),
+        monitor::Frame::Arngll(_) => None,
+        monitor::Frame::Undecodable(octets) => {
+            panic!("packetd's monitor could not decode a frame: {octets:02x?}")
+        }
+    }
 }
 
 #[derive(Default)]
@@ -122,7 +132,7 @@ impl Linux {
             tokio::time::timeout(LONGEST_DRAIN, async {
                 while !enough(&seen) {
                     let observed = frames.recv().await.expect("packetd's monitor");
-                    seen.extend(ax25_frames(std::slice::from_ref(&observed)));
+                    seen.extend(ax25_frame(observed));
                 }
             })
             .await
@@ -140,8 +150,8 @@ impl Linux {
             while let Ok(Some(observed)) =
                 tokio::time::timeout_at(quiet_from.min(latest), frames.recv()).await
             {
-                let frame = ax25_frames(std::slice::from_ref(&observed));
-                if !frame.iter().all(|frame| frame.dst == station("NODES")) {
+                let frame = ax25_frame(observed);
+                if frame.as_ref().is_some_and(|frame| frame.dst != station("NODES")) {
                     quiet_from = Instant::now() + QUIET;
                 }
                 seen.extend(frame);

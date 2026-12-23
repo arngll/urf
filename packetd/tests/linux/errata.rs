@@ -11,7 +11,7 @@ use urf::types::ax25::Frame;
 use urf::wire::calls::Rose;
 use urf_protocol::seq::{Mod8, Seq};
 
-use crate::frames::{described, every, information, reassembled, rose, rose_octets};
+use crate::frames::{described, every, information, reassembled, rose, rose_octets, rose_sent};
 use crate::peer::Peer;
 use crate::rose::{
     ADDRESS, GUEST_ADDRESS, LINUX, NEIGHBOR, rose_call, routed, routed_from, routed_with,
@@ -46,7 +46,7 @@ fn digits(length: usize) -> String {
 async fn first_delivery(mut taken: Taken<Rose>) -> String {
     let what = loop {
         match taken.circuit.recv().await {
-            Received::Packet(data) => break format!("a packet of {} octets", data.len()),
+            Received::Packet(data) => break format!("packet {}", text(&data)),
             Received::Reset(_) => break "a reset".to_owned(),
             Received::Closed(_) => return "closed".to_owned(),
             Received::Qualified(_)
@@ -120,6 +120,13 @@ fn packetd_calls_and_guest_writes(linux: &Linux, length: &str) -> (String, Strin
     (listener.exited(Duration::from_secs(30)), delivered)
 }
 
+async fn sends_263_octets(call: Taken<Rose>) -> String {
+    let largest = call.circuit.writer().largest_packet();
+    let sent = call.circuit.send(Bytes::from(digits(263))).await;
+    call.hang_up().await;
+    format!("largest packet {largest}, {sent:?}")
+}
+
 fn packetd_sends(options: &[&str]) -> (Linux, String, String) {
     packetd_sends_on(routed(options))
 }
@@ -132,14 +139,14 @@ fn packetd_sends_on(linux: Linux) -> (Linux, String, String) {
     );
     listener.wait_for("listening\n");
     let sent = linux.within("packetd's call", async {
-        let call = rose_call(&linux.sessions, "K1URF-5", "VM1LNX-5").await;
-        let largest = call.circuit.writer().largest_packet();
-        let sent = call.circuit.send(Bytes::from(digits(263))).await;
-        call.hang_up().await;
-        format!("largest packet {largest}, {sent:?}")
+        sends_263_octets(rose_call(&linux.sessions, "K1URF-5", "VM1LNX-5").await).await
     });
     let output = listener.exited(Duration::from_secs(30));
     (linux, sent, output)
+}
+
+fn packets_by_sender(frames: &[Frame]) -> Vec<String> {
+    [rose_sent(frames, CALL, NEIGHBOR), rose_sent(frames, NEIGHBOR, CALL)].concat()
 }
 
 fn sent_again(frames: &[Frame], times: usize) -> bool {
@@ -194,7 +201,7 @@ fn r1_r3_with_the_options_packetd_takes_257_octets_written_on_a_call_it_placed()
         guest:
             "listening\naccepted from K1URF-5 at 2080175502\nwrote 257\nread: ENOTCONN\nclosed\n"
                 .to_owned(),
-        packetd: "a packet of 257 octets".to_owned(),
+        packetd: format!("packet \"{}\"", digits(257)),
         fields: owned(&[
             "pid 01 3 octets",
             "pid 01 5 octets",
@@ -231,7 +238,7 @@ fn r2_r3_700_octets_go_as_three_segments_of_one_703_octet_packet_that_packetd_ta
         guest:
             "listening\naccepted from K1URF-5 at 2080175502\nwrote 700\nread: ENOTCONN\nclosed\n"
                 .to_owned(),
-        packetd: "a packet of 700 octets".to_owned(),
+        packetd: format!("packet \"{}\"", digits(700)),
         fields: owned(&[
             "pid 01 3 octets",
             "pid 01 5 octets",
@@ -267,7 +274,7 @@ fn r1_r3_with_the_options_packetd_takes_257_octets_written_on_a_call_it_answered
     };
     let expected = Seen {
         guest: "connected\nwrote 257\nread: ENOTCONN\nclosed\n".to_owned(),
-        packetd: "a packet of 257 octets".to_owned(),
+        packetd: format!("packet \"{}\"", digits(257)),
         fields: owned(&[
             "pid 01 3 octets",
             "pid 01 61 octets",
@@ -298,7 +305,7 @@ fn r2_without_segment_unnegotiated_packetd_drops_the_segments_and_resets_on_the_
         guest,
         packetd,
         fields: information(&frames, NEIGHBOR, CALL),
-        packets: rose(&frames, CALL, NEIGHBOR),
+        packets: packets_by_sender(&frames),
     };
     let expected = Seen {
         guest: "connected\nwrote 700\nwrote 6\nread: ENOTCONN\nclosed\n".to_owned(),
@@ -319,13 +326,13 @@ fn r2_without_segment_unnegotiated_packetd_drops_the_segments_and_resets_on_the_
         ]),
         packets: owned(&[
             "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
-            "VM1LNX-1>K1URF restart confirmation",
-            "VM1LNX-1>K1URF call request 1: VM1LNX-6 at 2080175501 to K1URF-9 at 2080175502",
             "K1URF>VM1LNX-1 call accepted 1",
-            "VM1LNX-1>K1URF data 1 s1 r0 6 octets",
             "K1URF>VM1LNX-1 RR 1 r0",
             "K1URF>VM1LNX-1 reset request 1: local procedure error, diagnostic 1",
             "K1URF>VM1LNX-1 clear request 1: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF restart confirmation",
+            "VM1LNX-1>K1URF call request 1: VM1LNX-6 at 2080175501 to K1URF-9 at 2080175502",
+            "VM1LNX-1>K1URF data 1 s1 r0 6 octets",
             "VM1LNX-1>K1URF reset confirmation 1",
             "VM1LNX-1>K1URF data 1 s1 r0 6 octets",
             "VM1LNX-1>K1URF clear confirmation 1",
@@ -348,7 +355,7 @@ fn r3_without_long_data_packets_packetd_resets_the_call_for_the_703_octet_packet
         guest,
         packetd,
         fields: information(&frames, NEIGHBOR, CALL),
-        packets: rose(&frames, CALL, NEIGHBOR),
+        packets: packets_by_sender(&frames),
     };
     let expected = Seen {
         guest: "connected\nwrote 700\nread: ENOTCONN\nclosed\n".to_owned(),
@@ -367,11 +374,11 @@ fn r3_without_long_data_packets_packetd_resets_the_call_for_the_703_octet_packet
         ]),
         packets: owned(&[
             "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
-            "VM1LNX-1>K1URF restart confirmation",
-            "VM1LNX-1>K1URF call request 1: VM1LNX-6 at 2080175501 to K1URF-9 at 2080175502",
             "K1URF>VM1LNX-1 call accepted 1",
             "K1URF>VM1LNX-1 reset request 1: local procedure error, diagnostic 39",
             "K1URF>VM1LNX-1 clear request 1: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF restart confirmation",
+            "VM1LNX-1>K1URF call request 1: VM1LNX-6 at 2080175501 to K1URF-9 at 2080175502",
             "VM1LNX-1>K1URF reset confirmation 1",
             "VM1LNX-1>K1URF clear confirmation 1",
         ]),
@@ -473,6 +480,48 @@ fn linux_reads_263_octets_whole((mut linux, packetd, guest): (Linux, String, Str
     };
     assert_eq!(seen, expected, "{}", linux.log());
     assert_eq!(reassembled(&frames, CALL, NEIGHBOR), ["266 octets: data 50 s0 r0 263 octets"]);
+}
+
+#[test]
+#[ignore = "needs the Linux VM: tools/interop.sh"]
+fn r3_r4_with_message_per_packet_packetd_sends_263_octets_as_one_packet_on_a_call_it_answered() {
+    let mut linux = routed(&LINUX);
+    let listener =
+        linux.runtime.block_on(listening(&linux.sessions, rose_listen("K1URF-9", ADDRESS)));
+    let server =
+        linux.runtime.spawn(async move { sends_263_octets(listener.accept().await).await });
+    let caller = linux.guest.spawn("caller", "sock", &call_args(&["drain"]));
+    let guest = caller.exited(Duration::from_secs(60));
+    let packetd = linux.within("packetd's listener", server).unwrap();
+    let frames = linux.frames();
+    let seen = Seen {
+        guest,
+        packetd,
+        fields: information(&frames, CALL, NEIGHBOR),
+        packets: rose(&frames, CALL, NEIGHBOR),
+    };
+    let expected = Seen {
+        guest: format!("connected\nread 263 \"{}\"\nread: ENOTCONN\nclosed\n", digits(263)),
+        packetd: "largest packet 32636, Ok(())".to_owned(),
+        fields: owned(&[
+            "pid 01 5 octets",
+            "pid 01 5 octets",
+            "pid 08 256 octets",
+            "pid 08 13 octets",
+            "pid 01 5 octets",
+        ]),
+        packets: owned(&[
+            "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF restart confirmation",
+            "VM1LNX-1>K1URF call request 1: VM1LNX-6 at 2080175501 to K1URF-9 at 2080175502",
+            "K1URF>VM1LNX-1 call accepted 1",
+            "VM1LNX-1>K1URF RR 1 r1",
+            "K1URF>VM1LNX-1 clear request 1: DTE originated, diagnostic 0",
+            "VM1LNX-1>K1URF clear confirmation 1",
+        ]),
+    };
+    assert_eq!(seen, expected, "{}", linux.log());
+    assert_eq!(reassembled(&frames, CALL, NEIGHBOR), ["266 octets: data 1 s0 r0 263 octets"]);
 }
 
 fn transmitted(guest: &Guest) -> u64 {

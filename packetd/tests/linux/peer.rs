@@ -25,7 +25,7 @@ pub struct Peer {
     channel: String,
     local: station::Id,
     remote: station::Id,
-    frames: mpsc::Receiver<Frame>,
+    frames: mpsc::Receiver<Result<Frame, Bytes>>,
     vs: Seq,
     vr: Seq,
     pub exchange: Vec<String>,
@@ -42,10 +42,12 @@ impl Peer {
         let listened = channel.to_owned();
         tokio::spawn(async move {
             while let Ok(Some(heard)) = received.message().await {
-                let Ok(frame) = Frame::parse(&heard.payload) else { continue };
-                let ours = heard.channel == listened
-                    && *frame.dst_id() == local
-                    && *frame.src_id() == remote;
+                if heard.channel != listened {
+                    continue;
+                }
+                let frame = Frame::parse(&heard.payload).map_err(|_| heard.payload);
+                let ours =
+                    frame.as_ref().map_or(true, |f| *f.dst_id() == local && *f.src_id() == remote);
                 if ours && forward.send(frame).await.is_err() {
                     break;
                 }
@@ -89,6 +91,7 @@ impl Peer {
             let sabm = Frame::command_u(self.remote, self.local, Unnumbered::Sabm, Poll::Poll);
             self.transmit(sabm).await;
             if let Ok(Some(frame)) = tokio::time::timeout(ANSWER, self.frames.recv()).await
+                && let frame = decoded(frame)
                 && matches!(frame.control(), ControlField::U { kind: UnnumberedKind::Ua, .. })
             {
                 self.vs = Seq::zero(Modulus::Mod8);
@@ -174,6 +177,11 @@ impl Peer {
         tokio::time::timeout(HEARD, self.frames.recv())
             .await
             .unwrap_or_else(|_| panic!("{} said nothing more: {:#?}", self.remote, self.exchange))
+            .map(decoded)
             .expect("the modem's frames")
     }
+}
+
+fn decoded(frame: Result<Frame, Bytes>) -> Frame {
+    frame.unwrap_or_else(|octets| panic!("no AX.25 frame on the channel: {octets:02x?}"))
 }
