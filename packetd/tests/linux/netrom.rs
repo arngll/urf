@@ -118,7 +118,14 @@ fn the_guests_node_which_learned_packetd_from_its_nodes_calls_a_listener_on_pack
     let frames = linux.frames();
     assert_eq!(
         unnumbered(&between(&frames, [CALL, NODE])),
-        ["VM1LNX-2>K1URF SABM p", "K1URF>VM1LNX-2 UA f"],
+        [
+            "K1URF>VM1LNX-2 XID p",
+            "VM1LNX-2>K1URF DM f",
+            "K1URF>VM1LNX-2 SABME p",
+            "VM1LNX-2>K1URF UA f",
+            "K1URF>VM1LNX-2 XID p",
+            "K1URF>VM1LNX-2 XID p",
+        ],
         "{}",
         linux.log()
     );
