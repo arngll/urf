@@ -346,10 +346,10 @@ up the endpoint.
 ## ipgated
 
 ipgated is a client of packet.v1 over `urf::packet`, like kissemud.  It
-depends on `urf` and `urf-protocol` and on no other program, and does
-not need stationd.  Each interface it presents is one task that owns its
-device, its neighbor table and its endpoints, and the interfaces share
-nothing with each other.
+depends on `urf` and on the generated messages in `proto/packet`, but on
+no other program, and does not need stationd.  Each interface it
+presents is one task that owns its device, its neighbor table and its
+endpoints, and the interfaces share nothing with each other.
 
 ### Configuration
 
@@ -447,7 +447,7 @@ Setting `tap #true` in an interface makes its device a TAP device.
 | Module | What it holds |
 |---|---|
 | `config` | The configuration above, parsed into types that cannot hold an invalid interface |
-| `device` | The kernel device: opening or making it, its MTU and carrier, and reading and writing packets.  This is the only module that differs for TUN and TAP |
+| `device` | The kernel device: opening or making it as a TUN or a TAP device, its MTU and carrier, and reading and writing packets or frames |
 | `fib` | The next hop for a destination, and the device's own addresses, both learned from the kernel |
 | `resolve` | Neighbor resolution without IO: ARP in the forms used on AX.25 and ARNGLL, IPv6 neighbor discovery, the neighbor table and the packets waiting on it |
 | `hosts` | The host entries of NET/ROM and ROSE, and which hosts are unreachable, without IO |
@@ -455,18 +455,20 @@ Setting `tap #true` in an interface makes its device a TAP device.
 | `ethernet` | The TAP front end without IO: the Ethernet address of each station, assigned where it has no ARNCE form, and the rewriting of frames, ARP and neighbor discovery between Ethernet's form and the link's |
 | `groups` | The multicast groups that the kernel has joined on an ARNGLL device, learned from its IGMP and MLD reports, which `urf::codec::igmp` and `urf::codec::mld` read |
 | `sixlowpan` | AR-6LoWPAN: header compression and fragmentation, without IO |
+| `lines` | The circuits of `ax25` and `rose` as tasks: each carries packets both ways between one circuit and the interface, which sends on one circuit to a station and only reads any other |
 | `ax25` | The AX.25 side: the endpoints, unconnected packets under 0xCC and 0xCD, the circuits of virtual circuit mode |
 | `netrom` | The NET/ROM side: the endpoint and datagrams of family 0x0C |
 | `rose` | The ROSE side: the endpoint and one circuit to each host |
 | `arngll` | The ARNGLL side: the endpoint, packets under protocols 4, 5 and 6, groups |
-| `interface` | One interface's task and its `Handle`: it reads the device and the endpoints and drives the rest |
+| `interface` | One interface's task and its `Handle`: it reads the device and the endpoints and drives the rest.  Its part for each link layer takes IP packets from a TUN device and, through `ethernet`, frames from a TAP device |
 
 `resolve`, `hosts`, `circuits`, `groups` and `sixlowpan` are the
 functional core.  Each is given what has happened (a packet from the
 device, a frame from the air, a call that connected or failed, the time)
 and returns what to do (send this frame, place this call, write this
 packet, wait this long).  None of them opens anything or reads a clock.
-`device`, `fib` and the modules for the four link layers are the shell.
+`device`, `fib`, `lines` and the modules for the four link layers are the
+shell.
 
 ### The device
 
@@ -530,7 +532,10 @@ keeps track of the addresses that the operator gives the device, since
 ipgated answers for them.
 
 On a TAP device the Ethernet destination names the next hop and the
-kernel answers for its own addresses, so `fib` is not used.
+kernel answers for its own addresses, so `fib` looks up no next hops.
+It is still what sets the device's neighbor times and, on an IPv6
+interface over ARNGLL, gives the device its link-local address and
+learns the addresses from which the solicited-node groups are made.
 
 ### Resolution
 
@@ -549,9 +554,10 @@ one of its own addresses as its source.  When an entry is used twenty
 minutes or more after it was learned, ipgated asks for the address
 again.  A reply or request received from a station refreshes its entry.
 
-**NET/ROM and ROSE** have no way to ask for an address.  The table
-consists of the `host` entries in the configuration, and a next hop that
-is not among them is unreachable at once.
+**NET/ROM and ROSE** have no way to ask for an address, so `hosts` takes
+the place of `resolve` on them.  Its table consists of the `host` entries
+in the configuration, and a next hop that is not among them is
+unreachable at once.
 
 **ARP over AX.25** is the same as the kernel's and LinBPQ's.  It uses
 hardware type 3, protocol type 0x00CC and seven-octet addresses, in UI
@@ -812,11 +818,11 @@ options of router solicitations, advertisements and redirects are
 therefore removed from packets received from the air before they are
 written.
 
-In TAP mode `resolve` keeps no table of its own and `fib` is not used.
-The configuration's neighbor entries still give a station its
-digipeaters, relay and mode.  If an address has an `arp` entry, ipgated
-answers the kernel's ARP for it at once with the Ethernet address of its
-station, and sends nothing on the air.  ipgated writes no ICMP errors in
+In TAP mode `resolve` keeps no table of its own and `fib` looks up no
+next hops.  The configuration's neighbor entries still give a station
+its digipeaters, relay and mode.  If an address has an `arp` entry,
+ipgated answers the kernel's ARP for it at once with the Ethernet
+address of its station, and sends nothing on the air.  ipgated writes no ICMP errors in
 this mode, but it counts the packets for which it would have written one
 on a TUN device.  When a station does not acknowledge or a call fails,
 the kernel discovers it by its own neighbor probing and reports the
@@ -835,7 +841,7 @@ and macOS the IPv4 neighbor times belong to the system and are shared by
 every interface.  ipgated changes nothing except its own device, so it
 leaves them alone.  Of the IPv6 times it sets those that the system
 keeps for each device, which is the retransmit time on FreeBSD and
-nothing on OpenBSD or macOS.
+illumos and nothing on OpenBSD or macOS.
 
 On an ARNGLL interface in TAP mode the kernel does its own neighbor
 discovery.  Its solicitations and advertisements are sent on the air
@@ -913,7 +919,7 @@ packet is written to the device.
 
 **A host across NET/ROM.**  `nr0` has 44.0.1.1/24 and the entry `host
 "44.0.1.9" "K1ABC-4"`.  `fib` finds that 44.0.1.9 is on the link, and
-`resolve` finds it in the table.  A packet for it is sent as a NET/ROM
+`hosts` finds it among the entries.  A packet for it is sent as a NET/ROM
 datagram of family 0x0C, 0x0C from `KZ2X` to `K1ABC-4`, and packetd's
 router sends that to whichever neighbor is its best route there.
 K1ABC-4 runs LinBPQ.  Its reply comes back in the same way, and is
@@ -992,32 +998,6 @@ AR-6LoWPAN.
 when the tools are run there.  A device is made, a route is added, and
 the next hop has to be the one named in the route.
 
-## Order of work
-
-One epic, its features in this order.  Each feature's tasks are
-written when it starts.
-
-1. **Names that list protocols.**  packet-api.md, the dispatch rules,
-   the `.proto` files, `urf::wire` and `urf::packet`, and packetd: UI
-   frames by PID, circuits by PID, peers, text joining a link, NET/ROM
-   datagrams by family, ROSE calls by identifier, ARNGLL by protocol,
-   the port's protocol number, and replacing an endpoint's groups.
-2. **ipgated over AX.25 in datagram mode on Linux.**  The crate, its
-   configuration, the TUN device, `fib`, `resolve` with ARP, and the
-   live tests against JNOS2 and LinBPQ.
-3. **Virtual circuit mode.**
-4. **IP over NET/ROM.**
-5. **IP over ROSE.**
-6. **IPv4 over ARNGLL.**
-7. **IPv6 over ARNGLL**, with neighbor discovery and groups.
-8. **AR-6LoWPAN.**
-9. **The TAP front end.**
-
-`device` and `fib` for FreeBSD, OpenBSD, illumos and macOS are tasks
-of feature 2, after Linux's, and of feature 9 for TAP.  The crate's
-row in [layering](/docs/design/layering.md) and in `CLAUDE.md` comes
-with feature 2.
-
 ## Where the specifications are silent
 
 On these points no specification says what to do, so the choices are
@@ -1064,7 +1044,12 @@ this design's own.
   circuit is disconnected.  The kernel's own times were tuned for
   Ethernet.
 
-## To be confirmed when the work reaches it
+## What is settled and what is still to be confirmed
+
+The notes here on the crates, the live rigs and LinBPQ record what the
+work on Linux settled.  What remains to be confirmed is how the device
+and the routing socket behave on the other systems, where ipgated has
+not yet run, and whether a RATS switch passes call user data on.
 
 * **The crates.**  `device` opens the device through `tun-rs` on Linux,
   FreeBSD, OpenBSD, macOS and illumos.  On illumos `tun-rs` supports
@@ -1108,8 +1093,8 @@ this design's own.
   device while its endpoints are not held.
 * **The next hop on a TUN device.**  `fib` relies on a lookup returning
   the gateway when a route goes through one on a point-to-point device.
-  This has to be true on each of the five systems.  Feature 2's `fib`
-  tests confirm it for Linux.
+  This has to be true on each of the five systems.  The tests of `fib`
+  confirm it for Linux.
 
   Elsewhere `fib` writes an `RTM_GET` for the destination alone, and
   reads replies until it finds the one with its own process and sequence
@@ -1155,9 +1140,8 @@ this design's own.
   interface.  ipgated plumbs IPv6 on the device if `tun-rs` has not,
   sets the interface's `IFF_NOLINKLOCAL` flag, gives the zeroth logical
   interface its own address with a prefix of 64, and removes any other
-  link-local logical interface.  It would set the retransmit time
-  through `SIOCSLIFLNKINFO`, but illumos gives ipgated no TAP device, so
-  nothing asks for it.
+  link-local logical interface.  On a TAP device it sets the retransmit
+  time to five seconds through `SIOCSLIFLNKINFO`.
 
   The first run on each system has to confirm that these requests do
   what the headers say, and that the kernel makes no address of its own
