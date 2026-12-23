@@ -487,6 +487,79 @@ mod tests {
         assert_eq!(sysop.dispatch("aprs", &mut state).await, gone);
     }
 
+    struct ReceiveOnly;
+
+    #[tonic::async_trait]
+    impl aprs_api::aprs_server::Aprs for ReceiveOnly {
+        async fn stations(
+            &self,
+            _: tonic::Request<aprs_api::StationsRequest>,
+        ) -> Result<tonic::Response<aprs_api::StationsReply>, tonic::Status> {
+            Ok(tonic::Response::new(aprs_api::StationsReply::default()))
+        }
+
+        async fn station(
+            &self,
+            _: tonic::Request<aprs_api::StationRequest>,
+        ) -> Result<tonic::Response<aprs_api::StationReply>, tonic::Status> {
+            Ok(tonic::Response::new(aprs_api::StationReply::default()))
+        }
+
+        async fn messages_pending(
+            &self,
+            _: tonic::Request<aprs_api::MessagesPendingRequest>,
+        ) -> Result<tonic::Response<aprs_api::MessagesPendingReply>, tonic::Status> {
+            Ok(tonic::Response::new(aprs_api::MessagesPendingReply::default()))
+        }
+
+        async fn send_message(
+            &self,
+            _: tonic::Request<aprs_api::SendMessageRequest>,
+        ) -> Result<tonic::Response<aprs_api::SendMessageReply>, tonic::Status> {
+            Err(tonic::Status::failed_precondition("aprsd is configured to receive only"))
+        }
+
+        async fn kill_object(
+            &self,
+            _: tonic::Request<aprs_api::KillObjectRequest>,
+        ) -> Result<tonic::Response<aprs_api::KillObjectReply>, tonic::Status> {
+            Ok(tonic::Response::new(aprs_api::KillObjectReply::default()))
+        }
+    }
+
+    async fn aprssend(aprs: &urf::dial::Address) -> Vec<Response> {
+        let handles =
+            AprsHandles { aprs: urf::aprs::client::Client::connect(aprs), position: None };
+        let mut stack = CommandStack::new(vec![Box::new(DefinitionsParser::<AprsCommands>::new(
+            Binding::compiled_in(APRS),
+            handles,
+        ))]);
+        stack.dispatch("aprssend W1AW hello", &mut test_state()).await
+    }
+
+    #[tokio::test]
+    async fn aprssend_says_whether_aprsd_is_gone_or_only_receives() {
+        let dir = tempfile::tempdir().unwrap();
+        let nowhere = urf::dial::Address::Unix(dir.path().join("aprsd"));
+        assert_eq!(
+            aprssend(&nowhere).await,
+            vec![Response::Output("*** APRSSEND: the APRS daemon is gone\n".into())]
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(aprs_api::aprs_server::AprsServer::new(ReceiveOnly))
+                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+        );
+        assert_eq!(
+            aprssend(&at.into()).await,
+            vec![Response::Output(
+                "*** APRSSEND: the APRS daemon is configured to receive only\n".into()
+            )]
+        );
+    }
+
     #[tokio::test]
     async fn the_status_commands_are_worth_their_text() {
         let (shared, cancel) = crate::test_util::spawn_station();

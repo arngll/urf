@@ -3,7 +3,7 @@
 use aprs_api::aprs_server::{Aprs, AprsServer};
 use tonic::{Request, Response, Status};
 
-use super::client::{Client, Gone};
+use super::client::{Client, Error};
 use crate::types::aprs::Station;
 
 fn record() -> aprs_api::StationRecord {
@@ -57,7 +57,14 @@ impl Aprs for Daemon {
         request: Request<aprs_api::SendMessageRequest>,
     ) -> Result<Response<aprs_api::SendMessageReply>, Status> {
         let aprs_api::SendMessageRequest { addressee, text } = request.into_inner();
-        Ok(Response::new(aprs_api::SendMessageReply { number: format!("{addressee} {text}") }))
+        match addressee.as_str() {
+            "W1AW" => Err(Status::failed_precondition("aprsd is configured to receive only")),
+            "W2XX" => Err(Status::unavailable("the APRS task is gone")),
+            "W3XX" => Err(Status::unimplemented("no messages")),
+            _ => Ok(Response::new(aprs_api::SendMessageReply {
+                number: format!("{addressee} {text}"),
+            })),
+        }
     }
 
     async fn kill_object(
@@ -101,14 +108,33 @@ async fn the_client_drops_a_station_it_cannot_read() {
 }
 
 #[tokio::test]
+async fn the_client_says_why_a_message_was_refused() {
+    let client = serve().await;
+    let refused = async |to: &str| client.send_message(to.into(), "hi".into()).await.unwrap_err();
+    assert_eq!(refused("W1AW").await, Error::ReceiveOnly);
+    assert_eq!(refused("W2XX").await, Error::Gone);
+    assert_eq!(refused("W3XX").await, Error::Refused("no messages".to_owned()));
+}
+
+#[test]
+fn an_error_says_what_the_daemon_answered() {
+    assert_eq!(Error::Gone.to_string(), "the APRS daemon is gone");
+    assert_eq!(Error::ReceiveOnly.to_string(), "the APRS daemon is configured to receive only");
+    assert_eq!(
+        Error::Refused("no messages".to_owned()).to_string(),
+        "the APRS daemon refused: no messages"
+    );
+}
+
+#[tokio::test]
 async fn a_daemon_that_is_not_there_is_gone() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
     drop(listener);
     let client = Client::connect(&at.into());
-    assert_eq!(client.stations().await, Err(Gone));
-    assert_eq!(client.station("W1AW-9").await, Err(Gone));
-    assert_eq!(client.messages_pending().await, Err(Gone));
-    assert_eq!(client.send_message("N7LEM".into(), "hi".into()).await, Err(Gone));
-    assert_eq!(client.kill_object("LEMFEST").await, Err(Gone));
+    assert_eq!(client.stations().await, Err(Error::Gone));
+    assert_eq!(client.station("W1AW-9").await, Err(Error::Gone));
+    assert_eq!(client.messages_pending().await, Err(Error::Gone));
+    assert_eq!(client.send_message("N7LEM".into(), "hi".into()).await, Err(Error::Gone));
+    assert_eq!(client.kill_object("LEMFEST").await, Err(Error::Gone));
 }

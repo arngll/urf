@@ -30,6 +30,7 @@ winnow.workspace = true
 loom = "0.7.2"
 
 [dev-dependencies]
+aprs-api = { workspace = true }
 station-api = { workspace = true }
 urf-protocol = { workspace = true }
 tonic = { workspace = true }
