@@ -1279,6 +1279,56 @@ fn a_frame_through_a_digipeater_that_no_link_takes_is_answered_back_along_it() {
     assert!(mgmt_rx.try_recv().is_err(), "no link");
 }
 
+const N7LEM_THROUGH_OUR_RELAY: &[(&str, bool)] = &[("W7AAA", true), ("RELAY", false)];
+
+fn dm_back_through_our_relay() -> Frame {
+    let mut dm = Frame::response_u(id("N7LEM"), id("NJ7P"), Unnumbered::Dm, Final::Final);
+    dm.along(&marked(&[("RELAY", true), ("W7AAA", false)]));
+    dm
+}
+
+#[test]
+fn a_frame_through_our_own_digipeat_address_that_no_link_takes_is_answered_as_repeated_by_it() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
+    let disc = command_along(Unnumbered::Disc, "N7LEM", "NJ7P", N7LEM_THROUGH_OUR_RELAY);
+    handle.route_frame(VHF, &disc.encode());
+
+    let answer = Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap();
+    assert_eq!(answer, dm_back_through_our_relay());
+    assert!(port_rx.try_recv().is_err(), "and nothing else");
+    assert!(mgmt_rx.try_recv().is_err(), "no link");
+}
+
+#[test]
+fn a_held_call_through_our_own_digipeat_address_is_refused_as_repeated_by_it() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
+    let calls = listening_at(&handle, "NJ7P");
+    let sabm = command_along(Unnumbered::Sabm, "N7LEM", "NJ7P", N7LEM_THROUGH_OUR_RELAY);
+    handle.route_frame(VHF, &sabm.encode());
+    let Some(crate::listener::Incoming::Held { via, held, .. }) = calls.try_take() else {
+        panic!("the call is offered held");
+    };
+    assert_eq!(via, vec![id("W7AAA")]);
+    drop(held);
+
+    let answer = Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap();
+    assert_eq!(answer, dm_back_through_our_relay());
+    assert!(port_rx.try_recv().is_err(), "and nothing else");
+    assert!(mgmt_rx.try_recv().is_err(), "no link");
+}
+
+#[test]
+fn the_link_of_a_call_through_our_own_digipeat_address_sends_as_repeated_by_it() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
+    let calls = listening_at(&handle, "NJ7P");
+    let sabm = command_along(Unnumbered::Sabm, "N7LEM", "NJ7P", N7LEM_THROUGH_OUR_RELAY);
+    handle.route_frame(VHF, &sabm.encode());
+    let _session = calls.accept_held();
+
+    let route = Route::along(vec![id("RELAY")], vec![id("W7AAA")]);
+    assert_eq!(born(&mgmt_rx).origin.route(), route);
+}
+
 #[tokio::test]
 async fn a_caller_that_disconnects_while_held_abandons_the_call_and_may_call_again() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
