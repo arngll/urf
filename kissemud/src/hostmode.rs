@@ -558,6 +558,10 @@ impl FrontEnd for Session {
     fn on_unproto_failed(&mut self, why: &str) -> Vec<Action> {
         reply(0, Code::Error, &format!("UNPROTO FAILED: {why}"))
     }
+
+    fn on_pause(&mut self) -> Vec<Action> {
+        Vec::new()
+    }
 }
 
 #[cfg(test)]

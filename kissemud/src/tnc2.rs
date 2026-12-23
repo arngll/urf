@@ -14,6 +14,9 @@ use urf::types::aprs;
 use urf::types::station;
 use urf::wire::ax25;
 
+const CTRL_C: u8 = 0x03;
+const ESCAPE_LENGTH: u8 = 3;
+
 /// TNC operating mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
@@ -58,6 +61,8 @@ pub struct Session {
     /// Line buffer for command/converse mode.
     line_buf: Vec<u8>,
     line_sent: bool,
+    output_stream: u8,
+    ctrl_c_since_pause: Option<u8>,
 }
 
 impl Session {
@@ -80,6 +85,8 @@ impl Session {
             links: vec![Link::Down; num],
             line_buf: Vec::new(),
             line_sent: false,
+            output_stream: 0,
+            ctrl_c_since_pause: None,
         }
     }
 
@@ -114,6 +121,32 @@ impl Session {
             .collect()
     }
 
+    fn send_transparent(&mut self, data: &[u8]) -> Vec<Action> {
+        for &byte in data {
+            self.ctrl_c_since_pause = self
+                .ctrl_c_since_pause
+                .filter(|_| byte == CTRL_C)
+                .map(|count| count.saturating_add(1));
+        }
+        self.sent(data)
+    }
+
+    fn return_to_command(&mut self) {
+        self.mode = Mode::Command;
+        self.line_buf.clear();
+        self.line_sent = false;
+    }
+
+    fn output_from(&mut self, stream: u8, text: &[u8]) -> Action {
+        let mut output = Vec::new();
+        if stream != self.output_stream {
+            self.output_stream = stream;
+            output.extend([self.stream_switch_char, b'A' + stream]);
+        }
+        output.extend_from_slice(text);
+        Action::Output(output)
+    }
+
     /// Process a TNC2 command line.
     fn process_command(&mut self, line: &str) -> Vec<Action> {
         let line = line.trim();
@@ -140,6 +173,7 @@ impl Session {
             }
             "TRANS" | "T" => {
                 self.mode = Mode::Transparent;
+                self.ctrl_c_since_pause = None;
                 return Vec::new();
             }
             _ => {}
@@ -347,16 +381,16 @@ impl FrontEnd for Session {
     fn process_input(&mut self, data: &[u8]) -> Vec<Action> {
         let mut actions = Vec::new();
 
-        if self.mode == Mode::Transparent {
-            return self.sent(data);
-        }
+        for (at, &byte) in data.iter().enumerate() {
+            if self.mode == Mode::Transparent {
+                actions.extend(self.send_transparent(&data[at..]));
+                return actions;
+            }
 
-        for &byte in data {
             // The stream switch character exits converse mode.
             if self.mode == Mode::Converse && byte == self.stream_switch_char {
-                self.mode = Mode::Command;
+                self.return_to_command();
                 actions.push(Action::Output(b"cmd: ".to_vec()));
-                self.line_buf.clear();
                 continue;
             }
 
@@ -378,11 +412,10 @@ impl FrontEnd for Session {
                     }
                     self.line_sent = false;
                 }
-            } else if byte == 0x03 {
+            } else if byte == CTRL_C {
                 // Ctrl-C returns to command mode
-                self.mode = Mode::Command;
+                self.return_to_command();
                 actions.push(Action::Output(b"\r\ncmd: ".to_vec()));
-                self.line_buf.clear();
             } else if byte == 0x08 || byte == 0x7F {
                 // Backspace / Delete
                 self.line_buf.pop();
@@ -405,17 +438,28 @@ impl FrontEnd for Session {
         actions
     }
 
+    fn on_pause(&mut self) -> Vec<Action> {
+        let escaped =
+            self.mode == Mode::Transparent && self.ctrl_c_since_pause == Some(ESCAPE_LENGTH);
+        self.ctrl_c_since_pause = Some(0);
+        if !escaped {
+            return Vec::new();
+        }
+        self.return_to_command();
+        vec![Action::Output(b"\r\ncmd: ".to_vec())]
+    }
+
     /// Notify the session that a connection was established.
     fn on_connected(&mut self, stream: u8) -> Vec<Action> {
         match self.links.get_mut(stream as usize) {
             Some(link) if *link == Link::Calling => *link = Link::Up,
             _ => return vec![Action::Disconnect { stream }],
         }
-        if self.mode == Mode::Command {
+        if stream == self.current_stream && self.mode == Mode::Command {
             self.mode = Mode::Converse;
         }
         let call = self.stream_calls.get(stream as usize).map_or_else(String::new, shown);
-        vec![Action::Output(format!("*** CONNECTED to {call}\r\n").into_bytes())]
+        vec![self.output_from(stream, format!("*** CONNECTED to {call}\r\n").as_bytes())]
     }
 
     /// Notify the session that a connection was disconnected.
@@ -423,9 +467,9 @@ impl FrontEnd for Session {
         if let Some(link) = self.links.get_mut(stream as usize) {
             *link = Link::Down;
         }
-        let mut actions = vec![Action::Output(b"*** DISCONNECTED\r\n".to_vec())];
-        if self.mode == Mode::Converse {
-            self.mode = Mode::Command;
+        let mut actions = vec![self.output_from(stream, b"*** DISCONNECTED\r\n")];
+        if stream == self.current_stream && self.mode != Mode::Command {
+            self.return_to_command();
             actions.push(Action::Output(b"cmd: ".to_vec()));
         }
         actions
@@ -433,7 +477,7 @@ impl FrontEnd for Session {
 
     fn on_lost(&mut self, stream: u8) -> Vec<Action> {
         let call = self.stream_calls.get(stream as usize).map_or_else(String::new, shown);
-        vec![Action::Output(format!("*** DATA LOST from {call}\r\n").into_bytes())]
+        vec![self.output_from(stream, format!("*** DATA LOST from {call}\r\n").as_bytes())]
     }
 
     fn on_monitored(&mut self, frame: &urf::types::ax25::Frame) -> Vec<Action> {
@@ -466,7 +510,8 @@ impl FrontEnd for Session {
             Some(link) if *link == Link::Calling => *link = Link::Down,
             _ => return Vec::new(),
         }
-        vec![Action::Output(format!("*** CONNECT FAILED: {failure}\r\ncmd: ").into_bytes())]
+        let said = format!("*** CONNECT FAILED: {failure}\r\ncmd: ");
+        vec![self.output_from(stream, said.as_bytes())]
     }
 
     fn on_unproto_sent(&mut self) -> Vec<Action> {
@@ -478,8 +523,8 @@ impl FrontEnd for Session {
     }
 
     /// Deliver received data to the PTY.
-    fn on_data_received(&mut self, _stream: u8, data: &[u8]) -> Vec<Action> {
-        vec![Action::Output(data.to_vec())]
+    fn on_data_received(&mut self, stream: u8, data: &[u8]) -> Vec<Action> {
+        vec![self.output_from(stream, data)]
     }
 
     fn on_reset(&mut self, _stream: u8) -> Vec<Action> {

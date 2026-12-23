@@ -49,6 +49,17 @@ There is one `tnc_emu_port` block for each TNC.  `id`, `pty_path` and
   command mode, and `wa8ded` is WA8DED host mode, as LinBPQ's emulator
   and the WA8DED host-mode documentation describe it.
 
+A `tnc2` TNC leaves converse mode on Ctrl-C or `|`.  In transparent mode
+both are data, so the way out is the one a TNC2 has: send nothing for a
+second, then three Ctrl-C, then nothing for another second.  The far
+station receives the three characters too.  The TNC also returns to
+command mode when the call on the selected stream ends.  A call that is
+answered or ends on another stream leaves the mode alone.
+
+With more than one stream, output that comes from another stream than the
+output before it starts with `|` and the letter of its stream, as in
+`|B*** CONNECTED to W1AW`.
+
 A `wa8ded` TNC starts in terminal mode and enters host mode on
 `ESC JHOST1`.  The radio parameters (`@ E F K N O P Q R T U W X Z`)
 belong to packetd rather than to the TNC, so host mode answers them with

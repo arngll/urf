@@ -37,6 +37,7 @@ pub(crate) enum Action {
 pub(crate) trait FrontEnd: Send + Sync {
     fn greeting(&self) -> Vec<Action>;
     fn process_input(&mut self, data: &[u8]) -> Vec<Action>;
+    fn on_pause(&mut self) -> Vec<Action>;
     fn on_connected(&mut self, stream: u8) -> Vec<Action>;
     fn on_connect_failed(&mut self, stream: u8, failure: &packetd::Error) -> Vec<Action>;
     fn on_data_received(&mut self, stream: u8, data: &[u8]) -> Vec<Action>;

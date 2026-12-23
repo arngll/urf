@@ -24,6 +24,7 @@ use crate::tnc::{Action, FrontEnd};
 use crate::{hostmode, tnc2};
 
 const NO_PROGRAM_POLL: Duration = Duration::from_millis(200);
+const COMMAND_PAUSE: Duration = Duration::from_secs(1);
 const QUEUE: usize = 64;
 
 /// Start the TNC emulator for a given configuration.
@@ -102,6 +103,9 @@ async fn tnc_emu_loop(
     emulator.dispatch(greeting).await?;
 
     let mut read_buf = [0u8; 512];
+    let pause = tokio::time::sleep(COMMAND_PAUSE);
+    tokio::pin!(pause);
+    let mut awaiting_pause = false;
 
     loop {
         tokio::select! {
@@ -116,6 +120,8 @@ async fn tnc_emu_loop(
                     }
                     Ok(Ok(n)) => {
                         trace!("TNC emulator: {n} bytes from the program: {:?}", String::from_utf8_lossy(&read_buf[..n]));
+                        pause.as_mut().reset(tokio::time::Instant::now() + COMMAND_PAUSE);
+                        awaiting_pause = true;
                         let actions = emulator.session.process_input(&read_buf[..n]);
                         emulator.dispatch(actions).await?;
                     }
@@ -131,18 +137,14 @@ async fn tnc_emu_loop(
                 }
             }
 
+            () = &mut pause, if awaiting_pause => {
+                awaiting_pause = false;
+                let actions = emulator.session.on_pause();
+                emulator.dispatch(actions).await?;
+            }
+
             Some((stream, call)) = placed.recv() => {
-                let actions = match call {
-                    Ok(circuit) => {
-                        info!("TNC emu: stream {stream} connected to {}", circuit.remote);
-                        emulator.take(stream, circuit);
-                        emulator.session.on_connected(stream)
-                    }
-                    Err(e) => {
-                        info!("TNC emu: stream {stream}: the call failed: {e}");
-                        emulator.session.on_connect_failed(stream, &e)
-                    }
-                };
+                let actions = emulator.call_ended(stream, call);
                 emulator.dispatch(actions).await?;
             }
 
@@ -152,23 +154,7 @@ async fn tnc_emu_loop(
             }
 
             Some((stream, event)) = emulator.events.next(), if !emulator.events.is_empty() => {
-                let actions = match event {
-                    Event::Data(data) => emulator.session.on_data_received(stream, &data),
-                    Event::Reset(reset) => {
-                        info!("TNC stream {stream}: link reset {reset}");
-                        emulator.session.on_reset(stream)
-                    }
-                    Event::Lost(why) => {
-                        info!("TNC stream {stream}: data lost, {why}");
-                        emulator.session.on_lost(stream)
-                    }
-                    Event::Closed(why) => {
-                        info!("TNC stream {stream}: closed: {why}");
-                        emulator.uplinks.remove(&stream);
-                        emulator.events.remove(&stream);
-                        emulator.session.on_disconnected(stream)
-                    }
-                };
+                let actions = emulator.link_event(stream, event);
                 emulator.dispatch(actions).await?;
             }
         }
@@ -219,9 +205,39 @@ impl Emulator {
         Box::pin(self.dispatch(actions)).await
     }
 
-    fn take(&mut self, stream: u8, circuit: Circuit) {
-        self.uplinks.insert(stream, circuit.up);
-        self.events.insert(stream, circuit.events);
+    fn call_ended(&mut self, stream: u8, call: Result<Circuit, packetd::Error>) -> Vec<Action> {
+        match call {
+            Ok(circuit) => {
+                info!("TNC emu: stream {stream} connected to {}", circuit.remote);
+                self.uplinks.insert(stream, circuit.up);
+                self.events.insert(stream, circuit.events);
+                self.session.on_connected(stream)
+            }
+            Err(e) => {
+                info!("TNC emu: stream {stream}: the call failed: {e}");
+                self.session.on_connect_failed(stream, &e)
+            }
+        }
+    }
+
+    fn link_event(&mut self, stream: u8, event: Event) -> Vec<Action> {
+        match event {
+            Event::Data(data) => self.session.on_data_received(stream, &data),
+            Event::Reset(reset) => {
+                info!("TNC stream {stream}: link reset {reset}");
+                self.session.on_reset(stream)
+            }
+            Event::Lost(why) => {
+                info!("TNC stream {stream}: data lost, {why}");
+                self.session.on_lost(stream)
+            }
+            Event::Closed(why) => {
+                info!("TNC stream {stream}: closed: {why}");
+                self.uplinks.remove(&stream);
+                self.events.remove(&stream);
+                self.session.on_disconnected(stream)
+            }
+        }
     }
 
     /// Carry out the actions produced by the state machine.
