@@ -816,6 +816,122 @@ fn a_call_on_a_channel_whose_clears_crossed_is_taken() {
     assert_eq!(l.heard(), vec![on(lci(1), call)]);
 }
 
+const T3: Duration = Duration::from_secs(180);
+
+const MOMENT: Duration = Duration::from_millis(1);
+
+fn is_refused_on_channel_1(rose: &mut super::Rose, r: &Neighbor) {
+    let call = PacketBody::CallRequest {
+        dest: address(THERE),
+        src: address("2080123456"),
+        facilities: bytes::Bytes::from_static(&[0x01]),
+    };
+    r.sends(rose, &on(lci(1), call));
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::InvalidFacility, 76, &here())]);
+}
+
+fn is_switched_onto(
+    rose: &mut super::Rose,
+    l: &Neighbor,
+    r: &Neighbor,
+    caller: &str,
+    from: u16,
+    to: u16,
+) {
+    let call = call_request(lci(from), "2080123456", caller);
+    l.sends(rose, &call);
+    assert_eq!(r.heard(), vec![switched(&call, lci(to))]);
+    r.sends(rose, &on(lci(to), PacketBody::CallAccepted));
+    assert_eq!(l.heard(), vec![on(lci(from), PacketBody::CallAccepted)]);
+}
+
+#[test]
+fn a_channel_whose_clear_is_never_confirmed_is_free_when_t3_runs_out_and_the_clear_is_not_repeated()
+{
+    let (mut rose, l, r) = switching();
+    let cleared = rose.now;
+    is_refused_on_channel_1(&mut rose, &r);
+    assert_eq!(rose.deadline(), Some(cleared + T3));
+
+    step_at(&mut rose, cleared + T3 - MOMENT);
+    is_switched_onto(&mut rose, &l, &r, "N7LEM", 7, 2);
+    step_at(&mut rose, cleared + T3);
+    assert_eq!(r.heard(), vec![]);
+    is_switched_onto(&mut rose, &l, &r, "W7LEM", 6, 1);
+}
+
+#[test]
+fn a_held_channel_is_freed_by_the_t3_the_node_is_configured_with() {
+    let (mut rose, l, r) = switching();
+    rose.params.t3 = Duration::from_secs(30);
+    let cleared = rose.now;
+    is_refused_on_channel_1(&mut rose, &r);
+    step_at(&mut rose, cleared + Duration::from_secs(30));
+    is_switched_onto(&mut rose, &l, &r, "N7LEM", 7, 1);
+}
+
+#[test]
+fn a_confirmation_stops_t3_and_the_next_clear_on_the_channel_starts_it_afresh() {
+    let (mut rose, l, r) = switching();
+    let first = rose.now;
+    is_refused_on_channel_1(&mut rose, &r);
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    assert_eq!(rose.deadline(), None);
+
+    let second = first + Duration::from_secs(100);
+    step_at(&mut rose, second);
+    is_refused_on_channel_1(&mut rose, &r);
+    step_at(&mut rose, first + T3);
+    is_switched_onto(&mut rose, &l, &r, "N7LEM", 7, 2);
+    step_at(&mut rose, second + T3);
+    is_switched_onto(&mut rose, &l, &r, "W7LEM", 6, 1);
+}
+
+#[test]
+fn a_neighbors_restart_stops_t3_on_its_held_channels() {
+    let (mut rose, _l, r) = switching();
+    is_refused_on_channel_1(&mut rose, &r);
+    r.sends(&mut rose, &restart_request());
+    assert_eq!(r.heard(), vec![restart_confirmation()]);
+    assert_eq!(rose.deadline(), None);
+}
+
+#[test]
+fn a_clear_crossing_ours_on_a_held_channel_leaves_t3_running() {
+    let (mut rose, l, r) = switching();
+    let cleared = rose.now;
+    is_refused_on_channel_1(&mut rose, &r);
+    step_at(&mut rose, cleared + Duration::from_secs(60));
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
+
+    step_at(&mut rose, cleared + T3 - MOMENT);
+    is_switched_onto(&mut rose, &l, &r, "N7LEM", 7, 2);
+    step_at(&mut rose, cleared + T3);
+    is_switched_onto(&mut rose, &l, &r, "W7LEM", 6, 1);
+}
+
+#[test]
+fn a_call_of_ours_whose_clears_cross_leaves_its_channel_until_t3_runs_out() {
+    let (mut rose, l, r) = switching();
+    let call = place_call(&mut rose);
+    let [Packet { lci: channel, body: PacketBody::CallRequest { .. } }] = r.heard()[..] else {
+        panic!("one CALL REQUEST");
+    };
+    assert_eq!(channel, lci(1));
+    drop(call);
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
+    let crossed = rose.now;
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::NumberBusy)));
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
+
+    step_at(&mut rose, crossed + T3 - MOMENT);
+    is_switched_onto(&mut rose, &l, &r, "N7LEM", 7, 2);
+    step_at(&mut rose, crossed + T3);
+    is_switched_onto(&mut rose, &l, &r, "W7LEM", 6, 1);
+}
+
 /// A switched call that comes back on its own paired channel is a
 /// loop: it is refused not obtainable and the pairing kept, as Linux
 /// checks `rose_same_call` first, and not switched again.
@@ -1951,6 +2067,9 @@ fn a_call_to_an_address_nobody_listens_on_yet_is_dropped_and_its_channel_freed_b
     assert_eq!(r.heard(), vec![], "nothing is sent in reply");
     assert!(mgmt_rx.try_recv().is_err(), "and the user is not called");
     assert_eq!(rose.pairings(), 1, "the neighbor has the channel in use");
+    let t3_later = rose.now + T3;
+    step_at(&mut rose, t3_later);
+    assert_eq!(rose.pairings(), 1, "no clear is out, so T3 does not run");
 
     r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
     assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
@@ -2675,6 +2794,7 @@ fn a_link_no_route_names_is_let_go_once_quiet_unless_a_call_is_on_it() {
 #[test]
 fn the_end_of_a_link_let_go_frees_the_channels_whose_clears_were_never_confirmed() {
     let (mut rose, l, _r) = switching();
+    rose.params.t3 = Duration::from_secs(600);
     let start = rose.now;
     l.sends(
         &mut rose,

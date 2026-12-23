@@ -78,6 +78,19 @@ fn a_switched_call_cleared_here_on_both_sides_is_one_call_until_each_side_confir
 }
 
 #[test]
+fn a_switched_call_cleared_here_is_reported_until_t3_runs_out_when_neither_side_confirms() {
+    let (mut rose, l, r) = switching();
+    accepted_from_l_to_r(&mut rose, &l, &r);
+    let cleared = rose.now;
+    l.sends(&mut rose, &call_request(lci(7), "2080123456", "KE7XO"));
+    let both = call(Some(n7lem_on_7(&l)), Some(vk2dot_on_1(&r)));
+    step_at(&mut rose, cleared + T3 - MOMENT);
+    assert_eq!(rose.switched_calls(), [both]);
+    step_at(&mut rose, cleared + T3);
+    assert_eq!(rose.switched_calls(), []);
+}
+
+#[test]
 fn a_switched_call_sent_on_to_the_next_alternative_is_the_same_call_with_its_new_neighbor() {
     let (mut rose, l, r, m) = switching_three();
     switched_from_l_to_r(&mut rose, &l, &r);

@@ -9,7 +9,6 @@ use crate::session::{Reader, RoseCall};
 
 const T1: Duration = Duration::from_secs(200);
 const T2: Duration = Duration::from_secs(180);
-const T3: Duration = Duration::from_secs(180);
 const HOLD_BACK: Duration = Duration::from_secs(5);
 const IDLE: Duration = Duration::from_secs(600);
 const SECOND: Duration = Duration::from_secs(1);
