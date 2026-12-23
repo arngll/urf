@@ -463,6 +463,7 @@ pub(crate) struct Router {
     table: Table<port::Num>,
     circuits: Circuits,
     links: Links<Option<Probe>>,
+    measured: BTreeSet<Via<port::Num>>,
     served: BTreeMap<CircuitId, Served>,
     answered_at: BTreeMap<CircuitId, station::Id>,
     first_hops: BTreeMap<CircuitId, Via<port::Num>>,
@@ -502,11 +503,13 @@ impl Router {
         });
         table.own_are(setup.own_addresses);
         let mut links = Links::new(Owner::Netrom, setup.node);
+        let mut measured = BTreeSet::new();
         for route in &setup.routes {
             let via = route.via();
             table.lock(via, worth(route, &setup.ports, config.quality));
+            links.keep(via);
             if route.inp3 && config.inp3.is_some() {
-                links.keep(via);
+                measured.insert(via);
             }
         }
         let mut timers = Timers::default();
@@ -537,6 +540,7 @@ impl Router {
             table,
             circuits: Circuits::default(),
             links,
+            measured,
             served: BTreeMap::new(),
             answered_at: BTreeMap::new(),
             first_hops: BTreeMap::new(),
@@ -581,8 +585,8 @@ impl Router {
         info!("router stopped");
     }
 
-    /// What the router does as it starts: configured INP3 neighbors
-    /// have their links placed now, and are measured once up.
+    /// What the router does as it starts: configured neighbors have
+    /// their links placed now, and INP3 ones are measured once up.
     pub(crate) fn begin(&mut self) {
         for via in self.links.kept().clone() {
             self.keep_up(via);
@@ -700,7 +704,7 @@ impl Router {
         if let Some(session) = tapped.session {
             self.links.adopt(tapped.key, session, || None);
             self.flush(via);
-            if self.links.is_kept(via) {
+            if self.measured.contains(&via) {
                 self.start_probe(via);
             }
         }
@@ -1236,16 +1240,20 @@ impl Router {
             RouteCommand::Lock { route, told } => {
                 let via = route.via();
                 self.table.lock(via, worth(&route, &self.ports, self.node_quality));
+                if !self.links.is_kept(via) {
+                    self.keep_up(via);
+                }
                 if route.inp3 && self.inp3.is_some() {
                     self.measure(via);
                 } else {
-                    self.links.keep_no_longer(via);
+                    self.measured.remove(&via);
                 }
                 self.tell_switch_neighbors();
                 let _ = told.send(());
             }
             RouteCommand::Unlock(via) => {
                 self.table.unlock(via);
+                self.measured.remove(&via);
                 self.links.keep_no_longer(via);
             }
             RouteCommand::Forget { node, reply } => {
@@ -1256,10 +1264,7 @@ impl Router {
     }
 
     fn measure(&mut self, via: Via<port::Num>) {
-        if self.links.is_kept(via) {
-            return;
-        }
-        self.keep_up(via);
+        self.measured.insert(via);
         if self.links.is_up(via) {
             self.start_probe(via);
         }
@@ -1305,7 +1310,7 @@ impl Router {
                     port: n.via.port,
                     quality: n.quality,
                     locked: n.locked,
-                    inp3: self.links.is_kept(n.via),
+                    inp3: self.measured.contains(&n.via),
                 })
                 .collect(),
         }
@@ -1711,7 +1716,7 @@ impl Linked<Option<Probe>> for Router {
         let linked = Progress::Linked(self.links.key(via));
         self.asking(via).for_each(|served| served.progress(linked));
         self.flush(via);
-        if self.links.is_kept(via) {
+        if self.measured.contains(&via) {
             self.start_probe(via);
         }
     }

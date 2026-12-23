@@ -3657,6 +3657,17 @@ frame queued, and NET/ROM's own retransmission covers what is lost.
 A link that closes, or lets go, derates its routes
 (`Table::link_lost`).
 
+The link to a neighbor that a static route names is kept up.  It is
+placed when the router starts (`Router::begin`), or when a route first
+names the neighbor (`Router::on_route`).  When it goes, or could not be
+placed, for any reason, it is placed again 30 s later (`RELINK`), and it
+is never let go for being quiet (DP8).  Keeping it up costs less than
+letting it go would: LinBPQ sends a keepalive on a NET/ROM link after
+840 s and calls again 30 s after a link drops, so a link to it that
+packetd ended after five quiet minutes would be called again without
+end.  When the route is removed, the call that was due is canceled, and
+the link is let go once it has been quiet for five minutes from then.
+
 **Circuits.**  What a circuit produces (`Effects`) is applied here:
 its frames go to its node by the best route, under a network header
 from this node with the configured TTL; its timers T1 and T2 are
@@ -3714,11 +3725,11 @@ INP3 specification's interlink failure has it: the neighbor, whose
 own probe of us may never have failed, then drops what we told it as
 we drop what it told us, and both start the interlink over.  Without
 that, its own RIP, which goes only in a full RIF, would not come
-again until its hourly refresh (ukza-831.111).  A link to a
-configured INP3 neighbor that goes, or that could not be placed, for
-any reason, is placed again 30 s later, and the new link is measured
-and told everything as the first was.  A neighbor configured for INP3
-while its link is up is measured on that link at once.
+again until its hourly refresh (ukza-831.111).  The link is placed again
+as the link to any neighbor that a static route names is, and the new
+link is measured and told everything as the first was.  A neighbor
+configured for INP3 while its link is up is measured on that link at
+once.
 
 LinBPQ's schedule for this, as BPQINP3.c's `SendRIPTimer` has it:
 the timer runs every 10 s (`INP3TIMER`, `RIPTimerCount`), and calls
@@ -3863,13 +3874,14 @@ for calls wait until it is.  A neighbor that a ROSE route names
 ROSE starts, when a route first names it (`Rose::begin`,
 `Rose::routes_are`), and again after the link is lost, once the
 `out-of-order` period has passed (`Linked::relink_due`).  The router's
-links to INP3 neighbors are kept by the same code (`neighbor::Links`).
+links to the neighbors that static routes name are kept by the same code
+(`neighbor::Links`).
 The period is there so that a neighbor
 nobody can reach is called once a period and not without pause.  The
 first call has all the tries the port allows, but one placed after a
 period sends at most two setup frames, XID and SABM(E) counted together
-(`RELINK_TRIES`), as the router's calls to an INP3 neighbor do, so a
-neighbor that is gone for days takes little of the channel.  That
+(`RELINK_TRIES`), as every call the router places to keep a link up does,
+so a neighbor that is gone for days takes little of the channel.  That
 link is never let go for being quiet (DP8).  When the last route
 through the neighbor goes, the relink is canceled and the link is let
 go once it has been quiet for five minutes from then, so that a route
@@ -5855,8 +5867,8 @@ disconnects while layer 3 still uses its link closes once its data is
 acknowledged, and no DISC is sent; one that is aborted, or whose client
 goes, leaves the link up as well.  Layer 3 uses a link while a NET/ROM
 or ROSE circuit's traffic rides it, or while routing keeps it up, as it
-does a link accepted under DP1 and one that INP3 measures.  packetd
-sends DISC when neither a text circuit, nor layer 3, nor the circuit
+does a link accepted under DP1 and one to a neighbor that a static route
+names.  packetd sends DISC when neither a text circuit, nor layer 3, nor the circuit
 of an endpoint that lists a PID uses the link.  A circuit under a
 listed PID that disconnects, or whose client goes, while anything else
 uses its link ends alone and sends no DISC; the last thing on a link
@@ -5868,9 +5880,9 @@ layer has begun to use it, the rest of this rule governs.
 
 The network layers judge for themselves whether they use a link.  The
 router finishes with one when none of this node's NET/ROM circuits is
-routed over it, INP3 does not measure it, and no NET/ROM frame has gone
-either way on it for five minutes.  The wait is for the circuits of
-other nodes, whose frames this node passes on without knowing when a
+routed over it, no static route names its neighbor, and no NET/ROM frame
+has gone either way on it for five minutes.  The wait is for the
+circuits of other nodes, whose frames this node passes on without knowing when a
 circuit ends.  ROSE finishes with a link when it has no call on it, its
 own or one switched through, and the link has been as quiet for as long.
 It never finishes with the link to a neighbor that a ROSE route names,
@@ -5895,10 +5907,10 @@ and the link has carried no data for the length of `kill-timeout`, the
 circuit ends as idle, no DISC is sent, and the link stays up for the
 network layer.  A circuit that starts later has the whole of
 `kill-timeout` from its start.  So the link to a neighbor that a ROSE
-route names stays up however quiet it is.  A link that this node placed
-to a NET/ROM neighbor is disconnected as soon as the router has finished
-with it, if no client has a circuit on it.  One that the neighbor placed
-stays up until `kill-timeout` ends it.
+route or a static NET/ROM route names stays up however quiet it is.  A
+link that this node placed to any other NET/ROM neighbor is disconnected
+as soon as the router has finished with it, if no client has a circuit
+on it.  One that the neighbor placed stays up until `kill-timeout` ends it.
 
 A network layer that has finished with a link tells the link so and
 keeps its end of it, since the link may stay up for a text circuit or

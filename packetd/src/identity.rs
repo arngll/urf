@@ -128,8 +128,8 @@ impl Configured {
 }
 
 /// A configured neighbor, locked: never aged out, derated, or
-/// replaced.  With `inp3`, an INP3 neighbor: its link is placed at
-/// start and measured.
+/// replaced, and its link is placed at start and kept up.  With
+/// `inp3`, an INP3 neighbor: its link is measured.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StaticRoute {
     pub(crate) neighbor: station::Id,

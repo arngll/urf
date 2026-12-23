@@ -227,6 +227,14 @@ async fn the_neighbor_table_is_the_stations_configured_and_heard_with_what_was_o
     for neighbor in [&relayed, &on_uhf] {
         station.adds_neighbor(&client, neighbor.clone()).await.unwrap();
     }
+    let called = async || {
+        let listed = station.neighbors(&client).await;
+        listed
+            .iter()
+            .any(|status| status.neighbor == relayed && status.frames_sent == 1)
+            .then_some(())
+    };
+    station.until("the router calls the neighbor its route names", called).await;
 
     let before = jiff::Timestamp::now();
     station.hears_well(&cq("W1AW", &[]));
@@ -265,8 +273,8 @@ async fn the_neighbor_table_is_the_stations_configured_and_heard_with_what_was_o
     let expected = [
         NeighborStatus { frames_sent: 1, bytes_sent: 25, ..heard("K1ABC", 28) },
         NeighborStatus {
-            frames_sent: 1,
-            bytes_sent: 25,
+            frames_sent: 2,
+            bytes_sent: 78,
             frames_received: 1,
             bytes_received: 28,
             quality: Some(150),

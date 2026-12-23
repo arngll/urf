@@ -170,7 +170,7 @@ message Inp3Route {
 
 message NeighborSettings {
   optional uint32 quality = 1;  // 1-255
-  bool inp3 = 2;                // set up a link and measure it with INP3
+  bool inp3 = 2;                // measure the link with INP3
 }
 
 service Netrom {

@@ -1378,11 +1378,14 @@ other link option, `segment-unnegotiated`, and the call options
 "Options" section says what each does and which entry it is for.
 
 The provider keeps up the link to every neighbor that a ROSE route
-names, because X.25 expects this of the link under its packet layer.  It
-brings the link up, and restarts it, without waiting for a call, never
-ends it for being quiet, and brings it up again after it is lost.  Once
-no route names the neighbor, the link is ended when nothing uses it,
-like any other.
+names, because X.25 expects this of the link under its packet layer, and
+to every neighbor added with NET/ROM settings, because the neighbor may
+keep up its end and would call again each time the link ended.  It
+brings the link up without waiting for a call, never ends it for being
+quiet, and brings it up again after it is lost.  Under ROSE it also
+restarts the link each time it comes up.  Once no route names the
+neighbor and it has no NET/ROM settings, the link is ended when nothing
+uses it, like any other.
 
 The same station can be a neighbor on two ports, with different settings
 on each.  Adding a neighbor that is already configured replaces its

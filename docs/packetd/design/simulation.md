@@ -82,7 +82,8 @@ session interface.
   implementation keeps each link and steps it.  The switch does not read
   the clock itself; the steps that call it do.
 - The router has the same shape.  `router::build(setup, now)` builds it
-  without starting it, and `begin` places its configured INP3 links.
+  without starting it, and `begin` places the links to its configured
+  neighbors.
   `Router::step(picked, now)` does what one wake calls for, `poll` is
   the non-blocking wait, and `deadline` is its next timer or probe.
   `run` is `begin`, and then the wait, `Instant::now()` and `step`.
