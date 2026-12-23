@@ -189,6 +189,33 @@ async fn relay(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn a_line_that_is_not_utf_8_is_passed_on_and_the_next_one_follows_it() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = IsClientConfig {
+            host: "127.0.0.1".to_owned(),
+            port: listener.local_addr().unwrap().port(),
+            id: "N0CALL".to_owned(),
+            passcode: None,
+            filter: String::new(),
+        };
+        let (inbound, mut lines) = mpsc::channel(2);
+        let (_outbound, outbound_rx) = mpsc::channel(1);
+        spawn_is_client(config, inbound, outbound_rx, CancellationToken::new());
+        let (mut server, _) = listener.accept().await.unwrap();
+        server
+            .write_all(
+                b"# aprsc 2.1.14\r\n\
+                  # logresp N0CALL unverified, server T2TEST\r\n\
+                  W1AW>APRS,TCPIP*:>caf\xE9\r\n\
+                  KZ2X>APRS,TCPIP*:>hello\r\n",
+            )
+            .await
+            .unwrap();
+        assert_eq!(lines.recv().await.as_deref(), Some("W1AW>APRS,TCPIP*:>caf\u{FFFD}"));
+        assert_eq!(lines.recv().await.as_deref(), Some("KZ2X>APRS,TCPIP*:>hello"));
+    }
+
     #[test]
     fn the_login_names_the_passcode_or_minus_one_and_the_filter() {
         let w1aw = aprsd::config::compute_passcode("W1AW");
