@@ -2909,9 +2909,11 @@ and since PLP does not retransmit and an RR only acknowledges,
 nothing but a reset would send the missing one again.  So a frame
 out of turn, as X.25 has it for a P(S) that is not the one expected,
 resets the call, and what came in sequence is acknowledged first, RR
-or RNR, so that the far end does not send that again (mod-orphan's
-`rose_in.c`, state 3).  An N(R) that
-acknowledges nothing we sent resets the call too.  A reset either way
+or RNR, so that the far end does not send that again.  Linux resets the
+call in the same case (`rose_in.c`, state 3; section 7.6 of the
+descriptive specification); R10 and R12 of linux-ax25-errata.md say how
+its reset differs from this one.  An N(R) that acknowledges nothing we
+sent resets the call too.  A reset either way
 zeroes the numbers and, as X.25 4.4.3 has it, discards what was sent
 and not acknowledged, with the rest of a message whose piece it
 discarded (`Call::discard`); nothing is sent again, and the session,
@@ -3093,16 +3095,26 @@ CONFIRMATION or by the neighbor's own request, which is confirmed
 is; T0 (180 s) asks again; a lost link forgets what waited.  A link
 that comes up asks only when no request is out and none has been
 had.  The neighbor's RESTART REQUEST on an interface already
-restarted clears every call on it, as X.25 has a restart do, where
-Linux (`rose_link_rx_restart`) only confirms it: the node ends its
-calls on that neighbor as a link failure, the calls switched across
-it as a lost link ends them, and frees the channels held on it.  One
-that answers or crosses ours comes before any call could be up.  The
-side that asked is the DTE and takes new channels from the top
-(`new_lci`, from the channel limit down: 4095, the LCI field, unless
+restarted clears every call on it, as X.25 and the descriptive
+specification (section 3.2) have a restart do and as Linux does
+(`rose_link_rx_restart`): the node ends its calls on that neighbor as a
+link failure, the calls switched across it as a lost link ends them, and
+frees the channels held on it (`Rose::apply_channel_zero`).  One that
+answers or crosses ours comes before any call could be up.  The side
+that asked is the DTE and takes new channels from the top (`new_lci`, from the channel limit down: 4095, the LCI field, unless
 `max-calls` says less; Linux's was 50), the side that answered a DTE-originated
 request is the DCE and takes them from the bottom, so the two do
 not pick the same channel at once.
+
+A RATS switch accepts logical channels only up to 254 (section 6.2 of
+the descriptive specification), so packetd as the DTE, at the default
+limit, would place its first call to one on channel 4095, which the
+switch does not accept.  A node with a RATS switch for a neighbor sets
+`max-calls` to 254 or less.  The limit is the `rose` block's and so holds
+for every neighbor.  It bounds the channels this node chooses and not
+those it accepts: a neighbor may call on any channel from 1 to 4095.
+Linux treats its own limit in the same way (`rose_new_lci`,
+`rose_route_frame`), so a Linux neighbor needs no setting here.
 
 ##### `rose::far_end`
 
@@ -3422,8 +3434,9 @@ a reset loses nothing but what a far end's refusal of the packet
 discards (`rose_call_resend.cfg`); a frame out
 of turn is acknowledged up to the last in turn and resets the call; and a
 goodbye waits only while a call is placed or up, taking nothing further from
-the session, so what it waits on only shrinks and the CLEAR REQUEST
-is reached.
+the session, so what it waits on only shrinks.  That the CLEAR REQUEST is
+reached is not checked: with no idle timer, a far end that acknowledges
+nothing keeps the goodbye waiting.
 
 ### Daemon Crate Design
 
@@ -4036,9 +4049,10 @@ switch, and the longest DATA packet a switched call passes on (1 to
 32,639, 253 when unset; a node whose neighbors are Linux
 nodes sets it as long as the messages its calls carry, so each goes as
 one packet); `max-calls`, the calls a neighbor's
-link holds (1 to 4095, 4095 when unset); and `out-of-order`, how long
-a neighbor that cannot be reached is passed over, 60 to 600 seconds
-and 120 when unset, Linux's `link_fail_timeout` bounds and default;
+link holds (1 to 4095, 4095 when unset, and at most 254 with a RATS
+switch for a neighbor, as `rose::neighbor` above explains); and
+`out-of-order`, how long a neighbor that cannot be reached is passed
+over, 60 to 600 seconds and 120 when unset, Linux's `link_fail_timeout` bounds and default;
 and `user-port`, the port a call for this switch
 that no listener takes is put through to its user on (W2VY's
 USERPORT), none when unset, when such a call is refused as before.
@@ -4202,7 +4216,7 @@ route.
 ```kdl
 rose {
     paclen 1024             // a message up to 1024 bytes goes as one DATA packet
-    max-calls 50            // calls per neighbor, 1 to 4095; Linux held 50
+    max-calls 50            // calls per neighbor, 1 to 4095; 254 at most with a RATS neighbor
     out-of-order 120        // seconds a neighbor that cannot be reached is passed over
     user-port "vhf"         // where calls no listener takes reach their users
 }
