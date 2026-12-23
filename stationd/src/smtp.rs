@@ -276,7 +276,7 @@ impl Session {
         mut lines: Vec<String>,
         line: &str,
     ) -> Vec<Response> {
-        if line.trim() == "." {
+        if line == "." {
             // End of data — extract the message
             let crate::rfc822::Content { message_id, subject, body, attachments } =
                 crate::rfc822::Content::parse(&lines.join("\r\n"));
@@ -324,7 +324,6 @@ fn here(at: &message::At, node_id: &station::Id) -> bool {
 use std::borrow::Cow;
 use std::ops::ControlFlow;
 
-use sha2_11::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite};
 use winnow::ascii::Caseless;
 use winnow::error::ContextError;
@@ -433,14 +432,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                     };
                     let received_at = self.clock.now();
                     let body = bytes::Bytes::copy_from_slice(body.as_bytes());
-                    let mut succeeded = 0u32;
-                    let mut failed_recipients = Vec::new();
-                    for (idx, recipient) in to.iter().enumerate() {
+                    let deliveries = to.iter().enumerate().map(|(idx, recipient)| {
                         let bid = message_id.as_ref().map_or_else(
                             || bid(self.node_id, received_at, idx),
                             |message_id| resent_bid(self.node_id, from, recipient, message_id),
                         );
-                        let delivery = urf::mail::Delivery {
+                        urf::mail::Delivery {
                             msg_type: message::Type::Personal,
                             from: from.as_str().into(),
                             dst: recipient.clone(),
@@ -448,33 +445,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                             subject: subject.clone(),
                             body: body.clone(),
                             attachments: attachments.clone(),
-                        };
-                        if let Err(e) = stored(fwd, delivery).await {
-                            log::error!("SMTP: failed to forward message to {recipient}: {e}");
-                            failed_recipients.push(recipient.to_string());
-                        } else {
-                            succeeded += 1;
                         }
-                    }
-                    if succeeded > 0 {
-                        // At least one recipient was delivered.  Respond
-                        // 250 so that the client does not retry, because
-                        // a retry without a Message-ID would be given new
-                        // BIDs and would store the delivered messages again.
-                        if !failed_recipients.is_empty() {
-                            log::warn!(
-                                "SMTP: partial delivery — {succeeded} OK, {} failed: {}",
-                                failed_recipients.len(),
-                                failed_recipients.join(", "),
-                            );
-                        }
-                        self.lines.line("250 OK Message accepted").await?;
+                    });
+                    let answer = if all_stored(fwd, deliveries.collect()).await {
+                        "250 OK Message accepted"
                     } else {
-                        // Nothing was committed — safe for the client to retry.
-                        self.lines
-                            .line("451 Requested action aborted: local error in processing")
-                            .await?;
-                    }
+                        "451 Requested action aborted: local error in processing"
+                    };
+                    self.lines.line(answer).await?;
                 }
                 Response::Close => {
                     return Ok(ControlFlow::Break(()));
@@ -496,6 +474,21 @@ async fn stored(
     }
 }
 
+async fn all_stored(
+    forward: &urf::mail::forward::Handle,
+    deliveries: Vec<urf::mail::Delivery>,
+) -> bool {
+    let mut all = true;
+    for delivery in deliveries {
+        let recipient = delivery.dst.to_string();
+        if let Err(e) = stored(forward, delivery).await {
+            log::error!("SMTP: failed to forward message to {recipient}: {e}");
+            all = false;
+        }
+    }
+    all
+}
+
 fn resent_bid(
     node: &station::Id,
     from: &station::Callsign,
@@ -503,14 +496,27 @@ fn resent_bid(
     message_id: &str,
 ) -> message::Bid {
     let message::Columns { to, at } = recipient.columns();
-    let digest = Sha256::digest(format!("{from}\0{to}\0{at}\0{message_id}"));
-    let hash = hex::encode_upper(&digest[..8]);
-    message::Bid::new(&format!("{node}_SMTP_{hash}")).expect("a BID the node makes has no spaces")
+    crate::bid::of(
+        crate::bid::Via::Smtp,
+        &[
+            node.to_string().as_bytes(),
+            from.as_str().as_bytes(),
+            to.as_bytes(),
+            at.as_bytes(),
+            message_id.as_bytes(),
+        ],
+    )
 }
 
 fn bid(node: &station::Id, at: jiff::Timestamp, idx: usize) -> message::Bid {
-    message::Bid::new(&format!("{node}_SMTP_{}_{idx}", at.as_millisecond()))
-        .expect("a BID the node makes has no spaces")
+    crate::bid::of(
+        crate::bid::Via::Smtp,
+        &[
+            node.to_string().as_bytes(),
+            at.as_millisecond().to_string().as_bytes(),
+            idx.to_string().as_bytes(),
+        ],
+    )
 }
 
 #[cfg(test)]

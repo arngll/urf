@@ -120,4 +120,12 @@ again.  So that the second copy is not stored beside the first, the BID
 of a message that has a `Message-ID` is made from that, the sender and
 the recipient, and the copy is answered 250 and dropped.  A message with
 no `Message-ID` gets a BID from the time it arrived, because the same
-text sent twice may be meant as two messages.
+text sent twice may be meant as two messages.  Either way the BID is
+`SMTP` and eight characters of a hash, since a LinBPQ partner refuses a
+proposal whose BID is longer than twelve characters.
+
+Each recipient's copy is stored on its own, and 250 means that every one
+of them was stored.  If any was not, the answer is 451, and the client
+sends the message again.  The recipients who already have it get no
+second copy when it has a `Message-ID`.  When it has none they do, and a
+second copy is better than a message that one recipient never gets.
