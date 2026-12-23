@@ -120,20 +120,26 @@ proptest! {
     #[test]
     fn what_is_compressed_decompresses_to_what_was_sent(
         data in data(),
-        max_info_len in 16u16..=512,
+        max_info_len in 16usize..=512,
+        window in 1u8..=127,
     ) {
         let whole = Bytes::from(data);
-        let (pid, sent) =
-            CompressSession::new().compress_outbound(Pid::NoLayer3, whole.clone(), max_info_len.into());
-        let received = CompressSession::new().decompress_inbound(pid, sent);
-        prop_assert_eq!(
-            received,
-            if pid == Pid::CompressedFinal {
-                DecompressResult::Decompressed(Pid::NoLayer3, whole)
-            } else {
-                DecompressResult::Data(whole)
-            }
-        );
+        let sent =
+            CompressSession::new().compress_outbound(Pid::NoLayer3, &whole, max_info_len, window);
+        if let Some(frames) = sent {
+            prop_assert!(frames.len() <= usize::from(window));
+            prop_assert!(frames.iter().all(|(_, piece)| piece.len() <= max_info_len));
+            let mut session = CompressSession::new();
+            let mut received: Vec<_> = frames
+                .into_iter()
+                .map(|(pid, piece)| session.decompress_inbound(pid, piece))
+                .collect();
+            prop_assert_eq!(
+                received.pop(),
+                Some(DecompressResult::Decompressed(Pid::NoLayer3, whole))
+            );
+            prop_assert!(received.iter().all(|r| *r == DecompressResult::Accumulating));
+        }
     }
 
     #[test]

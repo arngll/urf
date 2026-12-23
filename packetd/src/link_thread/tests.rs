@@ -1401,16 +1401,35 @@ fn a_write_on_a_compressing_link_goes_out_compressed() {
     let data = Bytes::from(vec![b'a'; 300]);
     session.send(Pid::NoLayer3, data.clone()).unwrap();
     lt.process_requests();
-    let (pid, payload) = protocol::ax25::compress::CompressSession::new().compress_outbound(
-        Pid::NoLayer3,
-        data.clone(),
-        256,
-    );
-    assert_ne!(pid, Pid::NoLayer3, "300 of one byte compress");
-    let expected = protocol::ax25::segment::SegmentSession::new()
-        .segment_outbound(pid, &payload, 256)
-        .unwrap();
+    let expected = protocol::ax25::compress::CompressSession::new()
+        .compress_outbound(Pid::NoLayer3, &data, 256, 4)
+        .expect("300 of one byte compress");
+    assert_eq!(expected.len(), 1);
     assert_eq!(i_frames(&port_rx, Modulus::Mod128), expected);
+}
+
+#[test]
+fn a_write_longer_than_an_i_field_when_compressed_goes_out_as_one_batch_in_several_frames() {
+    for modulus in [Modulus::Mod8, Modulus::Mod128] {
+        let (mut lt, _frame_tx, port_rx, session) = connected_at(modulus, true);
+        let data = counted_lines(1500);
+        session.send(Pid::NoLayer3, data.clone()).unwrap();
+        lt.process_requests();
+        let batch = compressed_batch(&data);
+        assert_eq!(batch.len(), 3);
+        assert_eq!(i_frames(&port_rx, modulus), batch);
+    }
+}
+
+#[test]
+fn a_write_whose_batch_would_be_longer_than_the_window_goes_out_uncompressed() {
+    let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod8, true);
+    let data = counted_lines(3000);
+    session.send(Pid::NoLayer3, data.clone()).unwrap();
+    lt.process_requests();
+    let expected: Vec<_> =
+        [0..256, 256..512, 512..768, 768..1024].map(|at| (Pid::NoLayer3, data.slice(at))).to_vec();
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), expected);
 }
 
 #[test]
@@ -1439,13 +1458,11 @@ fn a_link_compresses_what_is_written_once_an_xid_on_it_agrees_to_and_not_where_d
         session.send(Pid::NoLayer3, written.clone()).unwrap();
         lt.process_requests();
         let sent = i_frames(&port_rx, Modulus::Mod128);
-        let compressed = protocol::ax25::compress::CompressSession::new().compress_outbound(
-            Pid::NoLayer3,
-            written.clone(),
-            256,
-        );
-        assert_eq!(compressed.0, Pid::CompressedFinal);
-        assert_eq!(sent, if data_first { plain.clone() } else { vec![compressed] });
+        let compressed = protocol::ax25::compress::CompressSession::new()
+            .compress_outbound(Pid::NoLayer3, &written, 256, 4)
+            .expect("200 of one byte compress");
+        assert_eq!(compressed.len(), 1);
+        assert_eq!(sent, if data_first { plain.clone() } else { compressed });
     }
 }
 
@@ -1453,14 +1470,9 @@ fn a_link_compresses_what_is_written_once_an_xid_on_it_agrees_to_and_not_where_d
 fn compressed_frames_off_the_wire_reach_the_session_decompressed() {
     let (mut lt, frame_tx, _port_rx, mut session) = connected_at(Modulus::Mod128, true);
     let data = Bytes::from(vec![b'b'; 300]);
-    let (pid, payload) = protocol::ax25::compress::CompressSession::new().compress_outbound(
-        Pid::NoLayer3,
-        data.clone(),
-        256,
-    );
-    let pieces = protocol::ax25::segment::SegmentSession::new()
-        .segment_outbound(pid, &payload, 256)
-        .unwrap();
+    let pieces = protocol::ax25::compress::CompressSession::new()
+        .compress_outbound(Pid::NoLayer3, &data, 256, 4)
+        .expect("300 of one byte compress");
     for frame in peer_i_frames(&pieces, 0, Modulus::Mod128) {
         deliver(&mut lt, &frame_tx, &frame);
     }

@@ -3423,7 +3423,8 @@ fn tx_rx_compression_roundtrip() {
 
     // TX side: compress with CompressSession, send via on_data_request.
     let tx_cs = CompressSession::new();
-    let (pid, payload) = tx_cs.compress_outbound(Pid::NoLayer3, original.clone(), 256);
+    let sent = tx_cs.compress_outbound(Pid::NoLayer3, &original, 256, 4).expect("it compresses");
+    let [(pid, payload)] = <[_; 1]>::try_from(sent).expect("one frame");
     assert_eq!(pid, Pid::CompressedFinal);
 
     let tx_ctx = link_context();

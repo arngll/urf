@@ -93,18 +93,47 @@ fn an_input_that_compresses_to_its_own_length_is_not_compressed() {
     assert_eq!(compress(&data), None);
 }
 
-/// A batch that compresses but not into one I-field goes out plain.
 #[test]
-fn a_compressed_batch_longer_than_the_info_field_is_sent_plain() {
-    let data = [b'A'; 100];
+fn a_batch_longer_than_an_i_field_goes_out_in_pieces_under_f2_and_the_last_under_f1() {
+    let data = Bytes::from_static(&[b'A'; 100]);
     let mut plaintext = std::vec![u8::from(Pid::NoLayer3)];
     plaintext.extend_from_slice(&data);
-    assert_eq!(compress(&plaintext).map(|c| c.len()), Some(23));
+    let compressed = Bytes::from(compress(&plaintext).expect("100 of one byte compress"));
+    assert_eq!(compressed.len(), 23);
     let session = CompressSession::new();
+    let sent = |longest| session.compress_outbound(Pid::NoLayer3, &data, longest, 4);
+    assert_eq!(sent(23), Some(std::vec![(Pid::CompressedFinal, compressed.clone())]));
     assert_eq!(
-        session.compress_outbound(Pid::NoLayer3, Bytes::copy_from_slice(&data), 22),
-        (Pid::NoLayer3, Bytes::from_static(&[b'A'; 100]))
+        sent(22),
+        Some(std::vec![
+            (Pid::CompressedMore, compressed.slice(..22)),
+            (Pid::CompressedFinal, compressed.slice(22..)),
+        ])
     );
+    assert_eq!(
+        sent(10),
+        Some(std::vec![
+            (Pid::CompressedMore, compressed.slice(..10)),
+            (Pid::CompressedMore, compressed.slice(10..20)),
+            (Pid::CompressedFinal, compressed.slice(20..)),
+        ])
+    );
+}
+
+#[test]
+fn a_batch_of_more_frames_than_the_window_is_not_compressed() {
+    let data = Bytes::from_static(&[b'A'; 100]);
+    let session = CompressSession::new();
+    let frames = |window| {
+        session.compress_outbound(Pid::NoLayer3, &data, 10, window).map(|frames| frames.len())
+    };
+    assert_eq!((frames(3), frames(2)), (Some(3), None));
+}
+
+#[test]
+fn a_write_no_shorter_compressed_is_not_compressed() {
+    let data = Bytes::from_static(&[b'A'; 10]);
+    assert_eq!(CompressSession::new().compress_outbound(Pid::NoLayer3, &data, 256, 4), None);
 }
 
 /// A first piece longer than the limit is refused and not kept.
@@ -176,12 +205,9 @@ fn a_frame_outside_a_batch_cuts_it_off_and_is_delivered() {
 }
 
 #[test]
-fn a_write_under_another_pid_goes_out_as_it_came() {
+fn a_write_under_another_pid_is_not_compressed() {
     let data = Bytes::from(std::vec![b'A'; 300]);
-    assert_eq!(
-        CompressSession::new().compress_outbound(Pid::NetRom, data.clone(), 256),
-        (Pid::NetRom, data)
-    );
+    assert_eq!(CompressSession::new().compress_outbound(Pid::NetRom, &data, 256, 4), None);
 }
 
 #[test]
