@@ -1231,20 +1231,20 @@ air every later one is suspect.  A dropped stale frame costs nothing
 the peer's own recovery does not put right; a reset storm costs the
 operator the call.
 
-An XID settled on a link that is up changes the windows where they
-stand (`Windows::resize`, urf-73c.8).  The transmit window takes the new
-limit and keeps V(S), V(A) and what is outstanding, so where more is
+An XID settled on a link that is up changes the windows where they stand
+(`Windows::resize`, urf-73c.8).  The transmit window takes the new limit
+and keeps V(S), V(A) and what is outstanding, so where more is
 outstanding than the new limit allows, nothing new goes until the
 acknowledgments bring it below.  The receive window takes the new size
 and keeps V(R), what the session has read up to, and every frame it
 holds.  A frame it holds past a smaller size stays, and a frame missing
 before that one is still taken when it comes.  If the session has
 already left the smaller window full the peer is told RNR at once, and
-RR if a larger one makes room again.  A window the session narrowed for
-itself stays narrowed.  An earlier version replaced both windows, which
-started the numbers over, and so could do it only on a link that had
-moved nothing; on any other it wrote down the window it had agreed and
-went on with the old one.
+RR if a larger one makes room again.  A window narrower than the one
+agreed, which a client asked for, stays as it was asked for.  An earlier
+version replaced both windows, which started the numbers over, and so
+could do it only on a link that had moved nothing; on any other it wrote
+down the window it had agreed and went on with the old one.
 
 What this end puts into the agreement is what its port gives it
 (`LinkContext::configured`) at the link's modulus, whether the peer
@@ -5851,12 +5851,23 @@ NET/ROM node is named there are no destinations to list or forget.
 link, what its port is configured with, and the link is set up and
 negotiated from there.  N1 is never more than the port's own, which is
 the longest I field the port carries, and T2 is never longer than T1.
-A window is cut to what the link's modulus can count.  The options of an
-`Answer` come after any XID the caller sent first, so they can lower
-what it settled and not raise it.  An N1 given with an `Answer` bounds
-the I fields the link sends.  The caller was told its own limit before
-the answer came, so what it sends is still held to that one
-(`LinkContext::ask`).
+
+The window is not replaced in that way.  The one a client asks for is
+where the link starts, and it bounds only what the link sends
+(`LinkContext::window`).  The link sends no more at once than the port's
+own window, than the peer said it takes if an XID was exchanged, and
+than the link's modulus can count, whichever is least.  That limit is
+the same as the circuit is set up and while it runs, so a client that
+asked for less at first may ask for more later.  What the link receives,
+and the window it offers in an XID, are the port's whatever the client
+asked for, and what was asked for holds when the peer starts the link
+over.
+
+The options of an `Answer` come after any XID the caller sent first, so
+they can lower what it settled and not raise it.  An N1 given with an
+`Answer` bounds the I fields the link sends.  The caller was told its
+own limit before the answer came, so what it sends is still held to that
+one (`LinkContext::ask`).
 
 On a NET/ROM circuit, the window is the one proposed, or with an `Answer`
 the most accepted.  T1 is the least the transport timeout is, whatever
@@ -5890,15 +5901,15 @@ what can change and nothing else.
 A request to change an option is taken from the client's writes in its
 turn, by the thread that runs the circuit, and so follows the data
 written before it.  The answer is the value then in effect.  A window
-bounds what we have out and goes no higher than the one agreed; lowered
-below what is out, it waits for acknowledgments.  Paclen goes no higher
-than N1, or than the node's own, ROSE's than one DATA packet the
-neighbor's link carries, and T2 no higher than T1.  A protocol
-timer already running runs out as it was started, and the new value times
-the next.  The idle timeout is the exception: it runs from the change.  A
-link that carries NET/ROM or ROSE beside a client's text has one window
-and one set of timers, so what the client sets there holds for all of
-it, and paclen for the client's packets only.
+bounds what we have out and has the limit described above for the one
+asked for at setup; lowered below what is out, it waits for
+acknowledgments.  Paclen goes no higher than N1, or than the node's own, ROSE's than one DATA
+packet the neighbor's link carries, and T2 no higher than T1.  A
+protocol timer already running runs out as it was started, and the new
+value times the next.  The idle timeout is the exception: it runs from
+the change.  A link that carries NET/ROM or ROSE beside a client's text
+has one window and one set of timers, so what the client sets there
+holds for all of it, and paclen for the client's packets only.
 
 On an AX.25 link with segmentation a packet goes in segments no longer
 than paclen, so that it arrives whole.  A packet that would need more

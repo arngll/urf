@@ -6,7 +6,6 @@
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
-use std::cmp::min_by_key;
 use std::marker::PhantomData;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
@@ -1096,12 +1095,9 @@ impl Windows {
         }
     }
 
-    pub(crate) fn resize(&mut self, window_size: WindowSize) {
-        let narrowed = usize::from(self.tx.at_once().get()) < self.rx.capacity();
-        let at_once = window_size.at_once();
-        let at_once = if narrowed { at_once.min(self.tx.at_once()) } else { at_once };
-        self.tx.hold_at_most(at_once);
-        self.rx.resize(window_size.get());
+    pub(crate) fn resize(&mut self, ctx: &LinkContext) {
+        self.tx.hold_at_most(ctx.window());
+        self.rx.resize(ctx.params.window_size.get());
     }
 
     /// I frames sent and not yet acknowledged by the peer.
@@ -2174,7 +2170,7 @@ impl Connected {
     fn settle(&mut self, ctx: &mut LinkContext, agreed: Option<NegotiatedParams>) {
         ctx.settle_proposal(agreed, ctx.params.modulus());
         self.settle_reject_mode(ctx.params.reject_mode);
-        self.windows.resize(ctx.params.window_size);
+        self.windows.resize(ctx);
         self.room_changed(ctx);
     }
 }
@@ -2503,6 +2499,7 @@ pub struct LinkContext {
     /// What the port gave the link: what it starts over from.
     pub(crate) configured: NegotiatedParams,
     pub(crate) sends_at_most: Option<u16>,
+    pub(crate) window_asked: Option<crate::seq::Window<127>>,
     /// How long the link waits: T1, floored by the channel, and a
     /// question's own time.
     pub(crate) timing: super::timer::Timing,
@@ -2553,6 +2550,7 @@ impl LinkContext {
             params,
             configured: params,
             sends_at_most: None,
+            window_asked: None,
             timing,
             frame_lifetime: None,
             dama: Dama::None,
@@ -2636,25 +2634,12 @@ impl LinkContext {
             self.sends_at_most = Some(configured.max_info_len);
         }
         self.configured = NegotiatedParams { max_info_len, ..configured };
-        let asked = asked(agreed);
-        let asked_window = asked.window_size.at(agreed.modulus());
-        let window_size = min_by_key(agreed.window_size, asked_window, |window| window.get());
         self.params = NegotiatedParams {
-            window_size,
             max_info_len: agreed.max_info_len,
             compression: agreed.compression,
-            ..asked
+            ..asked(agreed)
         };
         self.retime();
-    }
-
-    pub(crate) fn hold_at_most(&mut self, asked: crate::seq::Window<127>) -> NonZeroU8 {
-        let at_once = NonZeroU8::from(asked).min(self.params.window_size.at_once());
-        let modulus = self.configured.modulus();
-        if let Some(window_size) = WindowSize::new(at_once.get(), modulus) {
-            self.configured.window_size = window_size;
-        }
-        at_once
     }
 
     /// Time the link by the T1 and N1 its parameters now hold.
@@ -2706,8 +2691,16 @@ impl LinkContext {
         self
     }
 
-    pub fn window(&self) -> u8 {
-        self.params.window_size.get()
+    #[must_use]
+    pub fn with_window_asked(mut self, asked: Option<crate::seq::Window<127>>) -> Self {
+        self.window_asked = asked;
+        self
+    }
+
+    pub fn window(&self) -> NonZeroU8 {
+        let configured = self.configured.window_size.at(self.modulus());
+        let most = self.params.window_size.at_once().min(configured.at_once());
+        self.window_asked.map_or(NonZeroU8::MAX, NonZeroU8::from).min(most)
     }
 
     /// Whether both sides agreed to compress.
@@ -3022,6 +3015,7 @@ fn accept_connection(
     ctx.params = ctx.params.at(modulus);
     let ua = response_u_echoing(ctx, Unnumbered::Ua, frame);
     let mut connected = Connected::initial(ctx.params.reject_mode, ctx.params.window_size);
+    connected.windows.tx.hold_at_most(ctx.window());
     connected.windows.guard_lifetime(ctx);
     connected.windows.tx.push(ua);
     let effects = WindowEffects {
@@ -3047,6 +3041,7 @@ fn came_up(
 ) -> (Connected, WindowEffects) {
     ctx.params = ctx.params.at(modulus);
     let mut connected = Connected::initial(ctx.params.reject_mode, ctx.params.window_size);
+    connected.windows.tx.hold_at_most(ctx.window());
     connected.windows.guard_lifetime(ctx);
     if let Some(answer) = answer {
         connected.windows.tx.push(answer);

@@ -629,6 +629,7 @@ pub(crate) struct LinkParams {
     pub(crate) version: protocol::ax25::Version,
     pub(crate) call_tries: Option<std::num::NonZeroU8>,
     pub(crate) paclen: Option<NonZeroU16>,
+    pub(crate) window: Option<Window<127>>,
     pub(crate) least_receive_limit: u16,
     pub(crate) segment_unnegotiated: bool,
 }
@@ -636,8 +637,6 @@ pub(crate) struct LinkParams {
 pub(crate) fn tuned(params: NegotiatedParams, settings: &[Setting]) -> NegotiatedParams {
     let longest = params.max_info_len();
     settings.iter().fold(params, |params, setting| match *setting {
-        Setting::Window(k) => params
-            .with_window(u8::try_from(k.get()).ok().and_then(Window::new).unwrap_or(Window::MAX)),
         Setting::N1(n1) => {
             let n1 = u16::try_from(n1.get()).unwrap_or(u16::MAX).min(longest);
             params.with_max_info_len(NonZeroU16::new(n1).unwrap_or(NonZeroU16::MIN))
@@ -649,7 +648,11 @@ pub(crate) fn tuned(params: NegotiatedParams, settings: &[Setting]) -> Negotiate
         Setting::T2(t2) => params.with_resp_delay(t2),
         Setting::T3(t3) => params.with_idle_timeout(t3),
         Setting::Compression(offered) => params.offering_compression(offered),
-        Setting::Paclen(_) | Setting::Version(_) | Setting::Idle(_) | Setting::Pid(_) => params,
+        Setting::Window(_)
+        | Setting::Paclen(_)
+        | Setting::Version(_)
+        | Setting::Idle(_)
+        | Setting::Pid(_) => params,
     })
 }
 
@@ -670,12 +673,20 @@ pub(crate) fn paclen(settings: &[Setting]) -> Option<NonZeroU16> {
     })
 }
 
+pub(crate) fn window(settings: &[Setting]) -> Option<Window<127>> {
+    settings.iter().find_map(|setting| match setting {
+        Setting::Window(asked) => u8::try_from(asked.get()).ok().and_then(Window::new),
+        _ => None,
+    })
+}
+
 impl LinkParams {
     fn answering(self, settings: &[Setting]) -> Self {
         Self {
             params: tuned(self.params, settings),
             kill_timeout: idle_for(self.kill_timeout, settings),
             paclen: paclen(settings),
+            window: window(settings),
             ..self
         }
     }
@@ -695,6 +706,7 @@ impl LinkParams {
         let ctx = LinkContext::new(key.local, key.remote, self.params, self.baud_rate)
             .with_version(self.version)
             .with_call_tries(self.call_tries)
+            .with_window_asked(self.window)
             .with_least_receive_limit(self.least_receive_limit)
             .with_segment_unnegotiated(self.segment_unnegotiated);
         let ctx = match self.frame_lifetime {
@@ -1969,6 +1981,7 @@ impl Handle {
             version: mac.peer_versions().get(&key.remote).copied().unwrap_or_default(),
             call_tries: None,
             paclen: None,
+            window: None,
             least_receive_limit: mac.least_receive_limit(key.remote),
             segment_unnegotiated: mac.neighbor_has(key.remote, Workaround::SegmentUnnegotiated),
         }

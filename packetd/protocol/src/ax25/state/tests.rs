@@ -3979,16 +3979,16 @@ fn what_is_asked_after_an_xid_goes_no_further_than_the_xid_settled() {
     ctx.settle(settled.with_compression(true));
     let more = |params: NegotiatedParams| {
         params
-            .with_window(window(6))
             .with_max_info_len(NonZeroU16::new(1024).unwrap())
             .with_max_retries(NonZeroU8::new(4).unwrap())
             .offering_compression(false)
     };
     ctx.ask(more);
-    assert_eq!((ctx.window(), ctx.max_info_len(), ctx.compression()), (3, 256, true));
+    let mut ctx = ctx.with_window_asked(Some(window(6)));
+    assert_eq!((ctx.window().get(), ctx.max_info_len(), ctx.compression()), (3, 256, true));
     assert_eq!(ctx.params.max_retries, 4);
-    ctx.ask(|params| params.with_window(window(2)));
-    assert_eq!(ctx.window(), 2);
+    ctx.window_asked = Some(window(2));
+    assert_eq!(ctx.window().get(), 2);
 }
 
 #[test]
@@ -4040,20 +4040,16 @@ fn a_station_told_no_limit_may_send_256_octets_to_a_link_whose_own_n1_is_less() 
 
 #[test]
 fn a_window_narrowed_on_a_link_stays_so_when_the_peers_xid_changes_the_windows() {
-    let of = |k| WindowSize::new(k, Modulus::Mod8).unwrap();
-    let resized_to_four = |narrowed: Option<u8>| {
-        let mut windows = Windows::new(of(7));
-        if let Some(k) = narrowed {
-            windows.tx.hold_at_most(NonZeroU8::new(k).unwrap());
-        }
-        windows.resize(of(4));
-        windows.tx.at_once().get()
+    let of = |k| NegotiatedParams::v2_0_defaults().with_window(window(k));
+    let resized = |from: u8, to: u8, narrowed: Option<u8>| {
+        let mut ctx = ctx_with(of(7)).with_window_asked(narrowed.map(window));
+        let mut windows = Windows::new(of(from).window_size);
+        ctx.settle(of(to));
+        windows.resize(&ctx);
+        (windows.tx.at_once().get(), windows.rx.capacity())
     };
-    assert_eq!([None, Some(2), Some(5)].map(resized_to_four), [4, 2, 4]);
-
-    let mut windows = Windows::new(of(4));
-    windows.resize(of(7));
-    assert_eq!(windows.tx.at_once().get(), 7, "one never narrowed takes all the XID allows");
+    assert_eq!([None, Some(2), Some(5)].map(|k| resized(7, 4, k)), [(4, 4), (2, 4), (4, 4)]);
+    assert_eq!([None, Some(2), Some(5)].map(|k| resized(4, 7, k)), [(7, 7), (2, 7), (5, 7)]);
 }
 
 #[test]

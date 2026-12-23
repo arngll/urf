@@ -471,6 +471,7 @@ impl LinkThread {
         self.ctx.ask(|params| switch::tuned(params, settings));
         self.timing.kill_timeout = switch::idle_for(self.timing.kill_timeout, settings);
         self.paclen = switch::paclen(settings);
+        self.hold_at_most(switch::window(settings));
         self.attach(session);
         self.handle_frame(frame);
     }
@@ -976,11 +977,7 @@ impl LinkThread {
     fn set(&mut self, setting: &Setting) {
         match setting {
             Setting::Paclen(_) => self.paclen = switch::paclen(std::slice::from_ref(setting)),
-            Setting::Window(asked) => {
-                if let Some(asked) = u8::try_from(asked.get()).ok().and_then(Window::new) {
-                    self.link.hold_at_most(&mut self.ctx, asked);
-                }
-            }
+            Setting::Window(_) => self.hold_at_most(switch::window(std::slice::from_ref(setting))),
             Setting::Idle(idle) => {
                 self.timing.kill_timeout = *idle;
                 self.timing.last_data = Some(self.timing.now);
@@ -993,6 +990,12 @@ impl LinkThread {
                 self.ctx.ask(|params| switch::tuned(params, std::slice::from_ref(setting)));
             }
             Setting::Version(_) | Setting::N1(_) | Setting::Pid(_) | Setting::Compression(_) => {}
+        }
+    }
+
+    fn hold_at_most(&mut self, window: Option<Window<127>>) {
+        if let Some(window) = window {
+            self.link.hold_at_most(&mut self.ctx, window);
         }
     }
 

@@ -294,6 +294,7 @@ fn test_link_params() -> LinkParams {
         version: Version::Auto,
         call_tries: None,
         paclen: None,
+        window: None,
         least_receive_limit: 256,
         segment_unnegotiated: false,
     }
@@ -2751,7 +2752,6 @@ fn a_call_is_dialed_with_the_options_it_gives() {
     assert_eq!(called, key);
     assert_eq!(origin, Origin::Outbound { route: Route::through(vec![id("RELAY")]) });
     let expected = NegotiatedParams::v2_0_defaults()
-        .with_window(Window::new(2).unwrap())
         .with_max_info_len(NonZeroU16::new(128).unwrap())
         .with_max_retries(NonZeroU8::new(4).unwrap())
         .with_ack_timeout(Duration::from_secs(9))
@@ -2759,6 +2759,7 @@ fn a_call_is_dialed_with_the_options_it_gives() {
         .with_idle_timeout(None)
         .offering_compression(true);
     assert_eq!(link_params.params, expected);
+    assert_eq!(link_params.window, Window::new(2));
     assert_eq!(link_params.version, protocol::ax25::Version::V20);
     assert_eq!(link_params.kill_timeout, Some(Duration::from_secs(600)));
 }

@@ -215,7 +215,7 @@ impl Link {
     }
 
     pub fn window(&self, ctx: &LinkContext) -> u8 {
-        self.at_once().map_or(ctx.window(), NonZeroU8::get)
+        self.at_once().unwrap_or(ctx.window()).get()
     }
 
     pub fn at_once(&self) -> Option<NonZeroU8> {
@@ -223,9 +223,9 @@ impl Link {
     }
 
     pub fn hold_at_most(&mut self, ctx: &mut LinkContext, asked: crate::seq::Window<127>) {
-        let at_once = ctx.hold_at_most(asked);
+        ctx.window_asked = Some(asked);
         if let Some(connected) = self.connected_mut() {
-            connected.windows.tx.hold_at_most(at_once);
+            connected.windows.tx.hold_at_most(ctx.window());
         }
     }
 

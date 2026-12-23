@@ -138,6 +138,7 @@ fn test_link_params() -> LinkParams {
         version: Version::Auto,
         call_tries: None,
         paclen: None,
+        window: None,
         least_receive_limit: 256,
         segment_unnegotiated: false,
     }
