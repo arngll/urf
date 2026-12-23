@@ -84,7 +84,7 @@ unsafe fn hand_over(
     flags: c_int,
 ) -> Result<(), Errno> {
     if flags & libc::SOCK_NONBLOCK != 0
-        && kernel::fcntl(accepted.socket.raw(), libc::F_SETFL, libc::O_NONBLOCK) < 0
+        && kernel::set_status_flags(accepted.socket.raw(), libc::O_NONBLOCK) < 0
     {
         return Err(Errno::last());
     }

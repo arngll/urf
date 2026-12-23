@@ -373,10 +373,19 @@ pub(crate) fn ppoll(descriptors: &mut [pollfd], left: Option<&mut timespec>) -> 
     }
 }
 
-pub(crate) fn fcntl(fd: c_int, command: c_int, argument: c_int) -> c_int {
-    // SAFETY: This function's callers pass only `F_GETFL`, which takes no
-    // argument, and `F_SETFL`, which takes an integer. The kernel uses
-    // `argument` as a pointer for neither.
+pub(crate) fn status_flags(fd: c_int) -> c_int {
+    // SAFETY: `F_GETFL` takes no argument, and the kernel ignores the zero.
+    unsafe { fcntl(fd, libc::F_GETFL, 0) }
+}
+
+pub(crate) fn set_status_flags(fd: c_int, flags: c_int) -> c_int {
+    // SAFETY: `F_SETFL` takes an integer.
+    unsafe { fcntl(fd, libc::F_SETFL, flags) }
+}
+
+unsafe fn fcntl(fd: c_int, command: c_int, argument: c_int) -> c_int {
+    // SAFETY: The caller of `fcntl` promises that `command` takes an integer or
+    // nothing, so the kernel does not use `argument` as a pointer.
     unsafe {
         libc::syscall(
             libc::SYS_fcntl,

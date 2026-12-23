@@ -166,7 +166,7 @@ fn socket_ours(domain: c_int, kind: c_int, protocol: c_int) -> Result<c_int, Err
     let ReplyHead::Done { .. } = answer.reply else { return answer.result() };
     let socket = answer.attached.ok_or(Errno(libc::EMFILE))?;
     if kind & libc::SOCK_NONBLOCK != 0
-        && kernel::fcntl(socket.raw(), libc::F_SETFL, libc::O_NONBLOCK) < 0
+        && kernel::set_status_flags(socket.raw(), libc::O_NONBLOCK) < 0
     {
         let errno = Errno::last();
         socket.close();
@@ -181,7 +181,7 @@ fn bind_ours(fd: c_int, address: *const sockaddr, length: socklen_t) -> Result<c
 
 fn connect_ours(fd: c_int, address: *const sockaddr, length: socklen_t) -> Result<c_int, Errno> {
     let address = given_address(address.cast(), length)?;
-    let flags = kernel::fcntl(fd, libc::F_GETFL, 0);
+    let flags = kernel::status_flags(fd);
     if flags < 0 {
         return Err(Errno::last());
     }

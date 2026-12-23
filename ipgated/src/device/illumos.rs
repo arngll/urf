@@ -33,7 +33,6 @@ const SIOCSLIFNAME: c_int = 0xC078_6981_u32.cast_signed();
 const SIOCSLIFMUXID: c_int = 0x8078_6984_u32.cast_signed();
 
 const LIFREQ: usize = 376;
-const LIFREQ_LENGTH: c_int = 376;
 const LIFREQ_NAME: usize = 32;
 const PPA: usize = 32;
 const IP_MUXID: usize = 40;
@@ -98,21 +97,21 @@ fn link(under: &OwnedFd, stream: &OwnedFd) -> io::Result<c_int> {
     done(unsafe { libc::ioctl(under.as_raw_fd(), I_PLINK, stream.as_raw_fd()) })
 }
 
-fn ask(stream: &OwnedFd, command: c_int, request: &mut Lifreq) -> io::Result<()> {
+unsafe fn ask(stream: &OwnedFd, command: c_int, request: &mut Lifreq) -> io::Result<()> {
     let request = std::ptr::from_mut(request);
-    // SAFETY: Our callers pass only `SIOCGLIFFLAGS`, `SIOCSLIFNAME` and
-    // `SIOCSLIFMUXID`, each of which takes a pointer to a `struct lifreq`.
-    // `Lifreq` has the size and the alignment of one, and we have borrowed it
-    // mutably.
+    // SAFETY: The caller of `ask` promises that `command` takes a pointer to a
+    // `struct lifreq`. `Lifreq` has the size and the alignment of one, and we
+    // have borrowed it mutably.
     done(unsafe { libc::ioctl(stream.as_raw_fd(), command, request) }).map(drop)
 }
 
-fn tell<T>(stream: &OwnedFd, command: c_int, length: c_int, data: &mut T) -> io::Result<c_int> {
+unsafe fn tell<T>(stream: &OwnedFd, command: c_int, data: &mut T) -> io::Result<c_int> {
+    let length = size_of::<T>().try_into().map_err(io::Error::other)?;
     let data = std::ptr::from_mut(data).cast();
     let mut told = Strioctl { command, timeout: 0, length, data };
     // SAFETY: `told` is a local laid out as a `struct strioctl`. It names
-    // `data`, which we have borrowed mutably, and `length`. We rely on our
-    // callers to pass the size of `data` as `length`, as both of them do.
+    // `data`, which we have borrowed mutably, and its size. The caller of
+    // `tell` promises that `command` takes a `T`.
     done(unsafe { libc::ioctl(stream.as_raw_fd(), I_STR, std::ptr::from_mut(&mut told)) })
 }
 
@@ -168,8 +167,8 @@ impl Tap {
             .ok_or_else(|| refused("illumos names its TAP devices tap0, tap1 and so on"))?;
         let frames = stream(TAP)?;
         let mut asked = unit;
-        let length = size_of::<c_int>().try_into().map_err(io::Error::other)?;
-        if tell(&frames, TUNNEWPPA, length, &mut asked)? != unit {
+        // SAFETY: `TUNNEWPPA` takes an `int`, the number of the device.
+        if unsafe { tell(&frames, TUNNEWPPA, &mut asked) }? != unit {
             return Err(refused("a device of that name is in use"));
         }
         unplumb(name);
@@ -206,11 +205,14 @@ fn ip_stream(name: &str, unit: c_int) -> io::Result<(OwnedFd, Lifreq)> {
     let mut named = Lifreq::empty();
     let ip = stream(TAP)?;
     push(&ip, IP)?;
-    ask(&ip, SIOCGLIFFLAGS, &mut named)?;
+    // SAFETY: `SIOCGLIFFLAGS` takes a pointer to a `struct lifreq`.
+    unsafe { ask(&ip, SIOCGLIFFLAGS, &mut named) }?;
     named.name(name)?;
     named.put(PPA, unit);
-    ask(&ip, SIOCSLIFNAME, &mut named)?;
-    ask(&ip, SIOCGLIFFLAGS, &mut named)?;
+    // SAFETY: `SIOCSLIFNAME` takes a pointer to a `struct lifreq`.
+    unsafe { ask(&ip, SIOCSLIFNAME, &mut named) }?;
+    // SAFETY: `SIOCGLIFFLAGS` takes a pointer to a `struct lifreq`.
+    unsafe { ask(&ip, SIOCGLIFFLAGS, &mut named) }?;
     push(&ip, ARP)?;
     Ok((ip, named))
 }
@@ -218,7 +220,8 @@ fn ip_stream(name: &str, unit: c_int) -> io::Result<(OwnedFd, Lifreq)> {
 fn arp_stream(mut named: Lifreq) -> io::Result<OwnedFd> {
     let arp = stream(TAP)?;
     push(&arp, ARP)?;
-    tell(&arp, SIOCSLIFNAME, LIFREQ_LENGTH, &mut named)?;
+    // SAFETY: `SIOCSLIFNAME` takes a `struct lifreq`.
+    unsafe { tell(&arp, SIOCSLIFNAME, &mut named) }?;
     Ok(arp)
 }
 
@@ -238,7 +241,8 @@ fn plumbed(name: &str, unit: c_int) -> io::Result<Linked> {
     joined.name(name)?;
     joined.put(IP_MUXID, linked.link(&ip)?);
     joined.put(ARP_MUXID, linked.link(&arp)?);
-    ask(&linked.under, SIOCSLIFMUXID, &mut joined)?;
+    // SAFETY: `SIOCSLIFMUXID` takes a pointer to a `struct lifreq`.
+    unsafe { ask(&linked.under, SIOCSLIFMUXID, &mut joined) }?;
     Ok(linked)
 }
 

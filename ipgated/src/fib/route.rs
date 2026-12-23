@@ -2,6 +2,7 @@
 
 use std::ffi::{CStr, CString};
 use std::io;
+use std::marker::PhantomData;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ops::{ControlFlow, Range};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -169,9 +170,14 @@ mod sa {
 }
 
 #[cfg(not(target_os = "illumos"))]
-type Request = libc::c_ulong;
+type RequestNumber = libc::c_ulong;
 #[cfg(target_os = "illumos")]
-type Request = libc::c_int;
+type RequestNumber = libc::c_int;
+
+struct Request<T> {
+    number: RequestNumber,
+    argument: PhantomData<fn(&mut T)>,
+}
 
 #[cfg(not(target_os = "illumos"))]
 const PARAMETER_MASK: u32 = 0x1fff;
@@ -181,18 +187,18 @@ const PARAMETER_MASK: u32 = 0xff;
 const IOC_OUT: u32 = 0x4000_0000;
 const IOC_IN: u32 = 0x8000_0000;
 
-const fn ioc(direction: u32, group: u8, number: u8, size: usize) -> Request {
+const fn ioc(direction: u32, group: u8, number: u8, size: usize) -> RequestNumber {
     (direction | ((size as u32 & PARAMETER_MASK) << 16) | ((group as u32) << 8) | number as u32)
-        as Request
+        as RequestNumber
 }
 
-const fn iow<T>(group: u8, number: u8) -> Request {
-    ioc(IOC_IN, group, number, size_of::<T>())
+const unsafe fn iow<T>(group: u8, number: u8) -> Request<T> {
+    Request { number: ioc(IOC_IN, group, number, size_of::<T>()), argument: PhantomData }
 }
 
 #[cfg(any(target_os = "freebsd", target_os = "illumos"))]
-const fn iowr<T>(group: u8, number: u8) -> Request {
-    ioc(IOC_IN | IOC_OUT, group, number, size_of::<T>())
+const unsafe fn iowr<T>(group: u8, number: u8) -> Request<T> {
+    Request { number: ioc(IOC_IN | IOC_OUT, group, number, size_of::<T>()), argument: PhantomData }
 }
 
 pub(crate) struct RouteSocket {
@@ -572,11 +578,12 @@ fn sockaddr_in6(address: Ipv6Addr) -> libc::sockaddr_in6 {
     sockaddr
 }
 
-fn ioctl<T>(control: &OwnedFd, request: Request, argument: &mut T) -> io::Result<()> {
-    // SAFETY: `argument` is borrowed mutably, so it is valid for reads and
-    // writes of a `T`. We rely on our callers to pass the `T` that `request`
-    // takes, and each of them builds its request from the type it passes.
-    match unsafe { libc::ioctl(control.as_raw_fd(), request, std::ptr::from_mut(argument)) } {
+fn ioctl<T>(control: &OwnedFd, request: Request<T>, argument: &mut T) -> io::Result<()> {
+    let argument = std::ptr::from_mut(argument);
+    // SAFETY: `argument` was borrowed mutably, so it is valid for reads and
+    // writes of a `T`, and whoever made the `Request<T>` promised that the
+    // request takes a pointer to one.
+    match unsafe { libc::ioctl(control.as_raw_fd(), request.number, argument) } {
         -1 => Err(io::Error::last_os_error()),
         _ => Ok(()),
     }
@@ -625,10 +632,16 @@ mod link_local {
     }
 
     #[cfg(target_os = "freebsd")]
-    const SIOCAIFADDR_IN6: Request = iow::<Aliasreq>(b'i', 27);
+    // SAFETY: The request takes a pointer to the system's structure that
+    // `Aliasreq` is laid out as.
+    const SIOCAIFADDR_IN6: Request<Aliasreq> = unsafe { iow::<Aliasreq>(b'i', 27) };
     #[cfg(any(target_os = "openbsd", target_os = "macos"))]
-    const SIOCAIFADDR_IN6: Request = iow::<Aliasreq>(b'i', 26);
-    const SIOCDIFADDR_IN6: Request = iow::<Ifreq>(b'i', 25);
+    // SAFETY: The request takes a pointer to the system's structure that
+    // `Aliasreq` is laid out as.
+    const SIOCAIFADDR_IN6: Request<Aliasreq> = unsafe { iow::<Aliasreq>(b'i', 26) };
+    // SAFETY: The request takes a pointer to the system's structure that
+    // `Ifreq` is laid out as.
+    const SIOCDIFADDR_IN6: Request<Ifreq> = unsafe { iow::<Ifreq>(b'i', 25) };
 
     pub(super) fn add(control: &OwnedFd, name: &str, address: Ipv6Addr) -> io::Result<()> {
         // SAFETY: `Aliasreq` holds only integers and structures of integers,
@@ -683,8 +696,12 @@ mod nd6 {
         info: Info,
     }
 
-    const SIOCGIFINFO_IN6: Request = iowr::<Ndireq>(b'i', 108);
-    const SIOCSIFINFO_IN6: Request = iowr::<Ndireq>(b'i', 109);
+    // SAFETY: The request takes a pointer to the system's structure that
+    // `Ndireq` is laid out as.
+    const SIOCGIFINFO_IN6: Request<Ndireq> = unsafe { iowr::<Ndireq>(b'i', 108) };
+    // SAFETY: The request takes a pointer to the system's structure that
+    // `Ndireq` is laid out as.
+    const SIOCSIFINFO_IN6: Request<Ndireq> = unsafe { iowr::<Ndireq>(b'i', 109) };
 
     pub(super) fn flags(control: &OwnedFd, name: &str) -> io::Result<u32> {
         // SAFETY: `Ndireq` holds only integers and arrays of integers, and all
@@ -792,12 +809,24 @@ mod lif {
 
     const _: () = assert!(size_of::<Lifreq>() == SIZE);
 
-    pub(super) const SIOCLIFREMOVEIF: Request = iow::<Lifreq>(b'i', 110);
-    pub(super) const SIOCSLIFADDR: Request = iow::<Lifreq>(b'i', 112);
-    const SIOCSLIFFLAGS: Request = iow::<Lifreq>(b'i', 116);
-    const SIOCGLIFFLAGS: Request = iowr::<Lifreq>(b'i', 117);
-    pub(super) const SIOCSLIFNETMASK: Request = iow::<Lifreq>(b'i', 126);
-    pub(super) const SIOCSLIFLNKINFO: Request = iow::<Lifreq>(b'i', 139);
+    // SAFETY: The request takes a pointer to the system's structure that
+    // `Lifreq` is laid out as.
+    pub(super) const SIOCLIFREMOVEIF: Request<Lifreq> = unsafe { iow::<Lifreq>(b'i', 110) };
+    // SAFETY: The request takes a pointer to the system's structure that
+    // `Lifreq` is laid out as.
+    pub(super) const SIOCSLIFADDR: Request<Lifreq> = unsafe { iow::<Lifreq>(b'i', 112) };
+    // SAFETY: The request takes a pointer to the system's structure that
+    // `Lifreq` is laid out as.
+    const SIOCSLIFFLAGS: Request<Lifreq> = unsafe { iow::<Lifreq>(b'i', 116) };
+    // SAFETY: The request takes a pointer to the system's structure that
+    // `Lifreq` is laid out as.
+    const SIOCGLIFFLAGS: Request<Lifreq> = unsafe { iowr::<Lifreq>(b'i', 117) };
+    // SAFETY: The request takes a pointer to the system's structure that
+    // `Lifreq` is laid out as.
+    pub(super) const SIOCSLIFNETMASK: Request<Lifreq> = unsafe { iow::<Lifreq>(b'i', 126) };
+    // SAFETY: The request takes a pointer to the system's structure that
+    // `Lifreq` is laid out as.
+    pub(super) const SIOCSLIFLNKINFO: Request<Lifreq> = unsafe { iow::<Lifreq>(b'i', 139) };
 
     pub(super) fn request(name: &str) -> io::Result<Lifreq> {
         // SAFETY: `Lifreq` holds integers and a union of integers and
@@ -810,7 +839,7 @@ mod lif {
     pub(super) fn set_address(
         control: &OwnedFd,
         name: &str,
-        command: Request,
+        command: Request<Lifreq>,
         address: Ipv6Addr,
     ) -> io::Result<()> {
         let mut request = request(name)?;
