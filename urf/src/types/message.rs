@@ -12,6 +12,7 @@
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use sha2_11::{Digest, Sha256};
 use std::fmt;
 use winnow::ascii::Caseless;
 use winnow::error::ContextError;
@@ -57,10 +58,32 @@ impl std::str::FromStr for Id {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Didadit,
+    Isp,
+    Nntp,
+    Smtp,
+}
+
+impl Origin {
+    const fn prefix(self) -> &'static str {
+        match self {
+            Self::Didadit => "DIDA",
+            Self::Isp => "ISP_",
+            Self::Nntp => "NNTP",
+            Self::Smtp => "SMTP",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Bid(String);
 
 impl Bid {
+    const HASH_DIGITS: usize = 8;
+    const DIGITS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
     pub fn new(text: &str) -> Option<Self> {
         let text = text.trim();
         (!text.is_empty() && !text.contains(char::is_whitespace)).then(|| Self(text.to_owned()))
@@ -68,6 +91,20 @@ impl Bid {
 
     pub fn assigned(id: Id, bbs: &station::Id) -> Self {
         Self(format!("{id}_{bbs}"))
+    }
+
+    pub fn hashed(origin: Origin, parts: &[&[u8]]) -> Self {
+        let mut hash = Sha256::new();
+        for part in parts {
+            hash.update((part.len() as u64).to_be_bytes());
+            hash.update(part);
+        }
+        let hash = hash.finalize();
+        let digits = hash
+            .iter()
+            .take(Self::HASH_DIGITS)
+            .map(|byte| char::from(Self::DIGITS[usize::from(byte % 32)]));
+        Self(origin.prefix().chars().chain(digits).collect())
     }
 
     pub fn as_str(&self) -> &str {
@@ -958,6 +995,12 @@ mod selection_tests {
         assert_eq!(Bid::new("   "), None);
         assert_eq!(Bid::new("12 345"), None);
         assert_eq!(Bid::new("12345_N7LEM").unwrap().to_string(), "12345_N7LEM");
+    }
+    #[test]
+    fn a_hashed_bid_is_twelve_characters_that_depend_on_where_each_part_ends() {
+        assert_eq!(Bid::hashed(Origin::Smtp, &[b"ab", b"c"]).as_str(), "SMTP0XMP2CYC");
+        assert_eq!(Bid::hashed(Origin::Nntp, &[b"a", b"bc"]).as_str(), "NNTPZF1FFS71");
+        assert_eq!(Bid::hashed(Origin::Isp, &[]).as_str(), "ISP_3G42RWWM");
     }
     #[test]
     fn an_at_is_the_bbs_named_after_the_sign_or_nothing() {

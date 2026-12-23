@@ -17,7 +17,6 @@ use winnow::token::{rest, take_till};
 
 use futures_util::StreamExt;
 use rustls_pki_types::ServerName;
-use stationd::bid;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
@@ -505,7 +504,7 @@ fn isp_bid(email: &ReceivedEmail) -> message::Bid {
             &attachment.data[..],
         ]);
     }
-    bid::of(bid::Via::Isp, &parts)
+    message::Bid::hashed(message::Origin::Isp, &parts)
 }
 
 /// Parsed routing information from an email address.

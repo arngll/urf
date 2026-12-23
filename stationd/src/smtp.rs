@@ -485,8 +485,8 @@ fn resent_bid(
     message_id: &str,
 ) -> message::Bid {
     let message::Columns { to, at } = recipient.columns();
-    crate::bid::of(
-        crate::bid::Via::Smtp,
+    message::Bid::hashed(
+        message::Origin::Smtp,
         &[
             node.to_string().as_bytes(),
             from.as_str().as_bytes(),
@@ -498,8 +498,8 @@ fn resent_bid(
 }
 
 fn bid(node: &station::Id, at: jiff::Timestamp, idx: usize) -> message::Bid {
-    crate::bid::of(
-        crate::bid::Via::Smtp,
+    message::Bid::hashed(
+        message::Origin::Smtp,
         &[
             node.to_string().as_bytes(),
             at.as_millisecond().to_string().as_bytes(),

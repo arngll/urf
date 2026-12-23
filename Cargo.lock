@@ -6139,7 +6139,6 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "smtp-proto",
  "station",
  "strum",

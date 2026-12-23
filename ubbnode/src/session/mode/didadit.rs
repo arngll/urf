@@ -52,10 +52,13 @@ impl DidaditMode {
             msg_type: message::Type::Personal,
             from: operator.as_str().into(),
             dst: message::Destination::Station { to: operator.as_str().into(), at: None },
-            bid: message::Bid::new(&format!(
-                "{}_DIDADIT_{}",
-                state.node_id(),
-                self.mail.clock.now().as_millisecond()
+            bid: Some(message::Bid::hashed(
+                message::Origin::Didadit,
+                &[
+                    state.node_id().to_string().as_bytes(),
+                    self.mail.clock.now().as_millisecond().to_string().as_bytes(),
+                    operator.as_str().as_bytes(),
+                ],
             )),
             subject: filename,
             body: bytes::Bytes::from(received),

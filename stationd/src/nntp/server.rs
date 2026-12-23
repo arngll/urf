@@ -334,8 +334,8 @@ fn resent_bid(
     category: &message::Recipient,
     message_id: &str,
 ) -> message::Bid {
-    crate::bid::of(
-        crate::bid::Via::Nntp,
+    message::Bid::hashed(
+        message::Origin::Nntp,
         &[
             node.to_string().as_bytes(),
             from.as_bytes(),
@@ -346,8 +346,8 @@ fn resent_bid(
 }
 
 fn bid(node: &station::Id, at: jiff::Timestamp, category: &message::Recipient) -> message::Bid {
-    crate::bid::of(
-        crate::bid::Via::Nntp,
+    message::Bid::hashed(
+        message::Origin::Nntp,
         &[
             node.to_string().as_bytes(),
             at.as_millisecond().to_string().as_bytes(),
