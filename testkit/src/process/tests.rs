@@ -145,3 +145,20 @@ fn a_child_that_does_not_exit_in_time_is_killed_and_fails_the_test() {
     let child = spawn_with(Path::new("sleep"), &["30"], &dir.path().join("sleep.log"), &[]);
     child.wait_exit(Duration::from_millis(50));
 }
+
+#[test]
+fn a_child_comes_up_when_it_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = &["-c", "echo starting; echo ready"];
+    let mut child = spawn_with(Path::new("sh"), script, &dir.path().join("sh.log"), &[]);
+    child.comes_up("ready");
+    assert_eq!(child.told(), "starting\nready\n");
+}
+
+#[test]
+#[should_panic(expected = "false ended (exit status: 1) before it said \"ready\":\n")]
+fn a_child_that_ends_before_it_comes_up_fails_the_test() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = spawn_with(Path::new("false"), &[], &dir.path().join("false.log"), &[]);
+    child.comes_up("ready");
+}

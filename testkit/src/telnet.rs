@@ -67,37 +67,52 @@ impl Telnet {
     /// error, so that the caller can add detail to it.
     pub fn try_expect(&mut self, needle: &str, within: Duration) -> Result<String, String> {
         let deadline = Instant::now() + within;
-        let mut got = std::mem::take(&mut self.pending);
-        let mut buf = [0u8; 4096];
         loop {
-            if let Some(at) = got.find(needle) {
-                self.pending = got.split_off(at + needle.len());
-                self.seen.push_str(&got);
+            if let Some(got) = self.take_through(needle) {
                 return Ok(got);
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                let why = format!(
-                    "no {needle:?} within {within:?}; the conversation so far:\n{}\n{got}",
-                    self.seen
-                );
-                self.pending = got;
-                return Err(why);
+                return Err(format!(
+                    "no {needle:?} within {within:?}; the conversation so far:\n{}\n{}",
+                    self.seen, self.pending
+                ));
             }
-            self.stream.set_read_timeout(Some(remaining.min(Duration::from_millis(500)))).unwrap();
-            match self.stream.read(&mut buf) {
-                Ok(0) => {
-                    self.seen.push_str(&got);
-                    return Err(format!(
-                        "telnet closed before {needle:?}; the conversation:\n{}",
-                        self.seen
-                    ));
-                }
-                Ok(n) => got.push_str(&String::from_utf8_lossy(&strip_telnet(&buf[..n]))),
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
-                Err(e) => return Err(format!("telnet read: {e}")),
+            self.read_more(needle, Some(remaining.min(Duration::from_millis(500))))?;
+        }
+    }
+
+    pub fn hears(&mut self, needle: &str) -> Result<String, String> {
+        loop {
+            if let Some(got) = self.take_through(needle) {
+                return Ok(got);
             }
+            self.read_more(needle, None)?;
+        }
+    }
+
+    fn take_through(&mut self, needle: &str) -> Option<String> {
+        let end = self.pending.find(needle)? + needle.len();
+        let got: String = self.pending.drain(..end).collect();
+        self.seen.push_str(&got);
+        Some(got)
+    }
+
+    fn read_more(&mut self, needle: &str, timeout: Option<Duration>) -> Result<(), String> {
+        let mut buf = [0u8; 4096];
+        self.stream.set_read_timeout(timeout).unwrap();
+        match self.stream.read(&mut buf) {
+            Ok(0) => {
+                self.seen.push_str(&std::mem::take(&mut self.pending));
+                Err(format!("telnet closed before {needle:?}; the conversation:\n{}", self.seen))
+            }
+            Ok(n) => {
+                self.pending.push_str(&String::from_utf8_lossy(&strip_telnet(&buf[..n])));
+                Ok(())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Ok(()),
+            Err(e) => Err(format!("telnet read: {e}")),
         }
     }
 }

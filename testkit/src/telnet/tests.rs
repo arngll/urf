@@ -56,6 +56,23 @@ fn a_line_said_is_terminated_and_a_closed_line_ends_the_conversation() {
 }
 
 #[test]
+fn a_wait_without_a_limit_ends_when_the_text_arrives_or_the_line_closes() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.write_all(b"user: KZ2X").unwrap();
+    });
+    let mut telnet = Telnet::connect(port, Duration::from_secs(5));
+    assert_eq!(telnet.hears("user: "), Ok("user: ".to_owned()));
+    assert_eq!(
+        telnet.hears("password: "),
+        Err("telnet closed before \"password: \"; the conversation:\nuser: KZ2X".to_owned())
+    );
+    server.join().unwrap();
+}
+
+#[test]
 #[should_panic(expected = "no \"bye\" within 100ms; the conversation so far:\n\nhello")]
 fn what_does_not_arrive_in_time_fails_the_test_with_the_conversation() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

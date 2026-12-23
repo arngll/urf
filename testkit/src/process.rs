@@ -186,6 +186,20 @@ impl ChildGuard {
         }
     }
 
+    pub fn comes_up(&mut self, saying: &str) {
+        loop {
+            let ended = self.try_wait();
+            let text = self.output_so_far();
+            if text.contains(saying) {
+                return;
+            }
+            if let Some(status) = ended {
+                panic!("{} ended ({status}) before it said {saying:?}:\n{text}", self.name);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// The address it bound for `service`, read from the port file that
     /// it was told to write.
     pub fn bound(&mut self, service: &str, timeout: Duration) -> SocketAddr {

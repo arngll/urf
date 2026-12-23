@@ -54,38 +54,38 @@ fn the_sysop_and_a_user_authenticate_against_the_identity_database() {
     let (telnet_port, pop3_port) = (ports.telnet, ports.pop3);
     against(&stationd, || {
         let mut sysop = Telnet::connect(telnet_port, WITHIN);
-        sysop.try_expect("user: ", WITHIN)?;
+        sysop.hears("user: ")?;
         sysop.say("N7LEM");
-        sysop.try_expect("password: ", WITHIN)?;
+        sysop.hears("password: ")?;
         sysop.say("s3cret");
-        sysop.try_expect("N7LEM > ", WITHIN)?;
+        sysop.hears("N7LEM > ")?;
         sysop.say("bbs");
-        sysop.try_expect("Welcome to the BBS, N7LEM [Sysop].", WITHIN)?;
+        sysop.hears("Welcome to the BBS, N7LEM [Sysop].")?;
         sysop.say("b");
         sysop.say("b");
 
         let mut user = login(telnet_port, "K1ABC", "N7LEM")?;
         user.say("bbs");
-        user.try_expect("Welcome to the BBS, K1ABC.", WITHIN)?;
+        user.hears("Welcome to the BBS, K1ABC.")?;
         user.say("pa hunter2");
-        user.try_expect("Password updated.", WITHIN)?;
+        user.hears("Password updated.")?;
         user.say("b");
         user.say("b");
 
         let mut pop3 = Telnet::connect(pop3_port, WITHIN);
-        pop3.try_expect("+OK N7LEM ubb POP3 server ready", WITHIN)?;
+        pop3.hears("+OK N7LEM ubb POP3 server ready")?;
         pop3.say("USER K1ABC");
-        pop3.try_expect("+OK User K1ABC accepted", WITHIN)?;
+        pop3.hears("+OK User K1ABC accepted")?;
         pop3.say("PASS hunter2");
-        pop3.try_expect("+OK", WITHIN)?;
+        pop3.hears("+OK")?;
         pop3.say("QUIT");
 
         let mut wrong = Telnet::connect(pop3_port, WITHIN);
-        wrong.try_expect("+OK", WITHIN)?;
+        wrong.hears("+OK")?;
         wrong.say("USER K1ABC");
-        wrong.try_expect("+OK", WITHIN)?;
+        wrong.hears("+OK")?;
         wrong.say("PASS nope");
-        wrong.try_expect("-ERR", WITHIN)?;
+        wrong.hears("-ERR")?;
         Ok(())
     });
 }
@@ -98,9 +98,9 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
     against(&stationd, || {
         let mut peer = Telnet::connect(relay_port, WITHIN);
         peer.say("W1AW");
-        peer.try_expect("Password :", WITHIN)?;
+        peer.hears("Password :")?;
         peer.say("anything");
-        let greeting = peer.try_expect(">", WITHIN)?;
+        let greeting = peer.hears(">")?;
         if !greeting.contains("[ubb-") {
             return Err(format!("our SID first: {greeting:?}"));
         }
@@ -125,24 +125,24 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
             peer.say(line);
         }
         peer.say(&checksum);
-        let answer = peer.try_expect("FS ", WITHIN)? + &peer.try_expect("\r", WITHIN)?;
+        let answer = peer.hears("FS ")? + &peer.hears("\r")?;
         if !answer.contains("FS +") {
             return Err(format!("the proposal is accepted: {answer:?}"));
         }
         peer.write_all(&framed).unwrap();
-        peer.try_expect("FF", WITHIN)?;
+        peer.hears("FF")?;
         peer.say("FQ");
 
         let mut user = login(telnet_port, "K1ABC", "N7LEM")?;
         user.say("bbs");
-        user.try_expect("K1ABC BBS>", WITHIN)?;
+        user.hears("K1ABC BBS>")?;
         user.say("LM");
-        let listing = user.try_expect("K1ABC BBS>", WITHIN)?;
+        let listing = user.hears("K1ABC BBS>")?;
         if !(listing.contains("W1AW") && listing.contains("From the peer")) {
             return Err(format!("the listing: {listing:?}"));
         }
         user.say("R 1");
-        let read = user.try_expect("K1ABC BBS>", WITHIN)?;
+        let read = user.hears("K1ABC BBS>")?;
         if !read.contains("the peer sends its regards") {
             return Err(format!("the message: {read:?}"));
         }
@@ -159,41 +159,41 @@ fn a_user_runs_the_node_and_bbs_commands_over_telnet() {
     against(&stationd, || {
         let mut alice = login(telnet_port, "K1ABC", "N7LEM")?;
         alice.say("v");
-        let version = alice.try_expect("N7LEM > ", WITHIN)?;
+        let version = alice.hears("N7LEM > ")?;
         if !version.contains(&format!("unode {}", env!("CARGO_PKG_VERSION"))) {
             return Err(format!("version: {version:?}"));
         }
         alice.say("nosuchcommand");
-        let unknown = alice.try_expect("N7LEM > ", WITHIN)?;
+        let unknown = alice.hears("N7LEM > ")?;
         if !unknown.contains("*** Unknown command: nosuchcommand") {
             return Err(format!("unknown: {unknown:?}"));
         }
         alice.say("bbs");
-        alice.try_expect("K1ABC BBS>", WITHIN)?;
+        alice.hears("K1ABC BBS>")?;
         alice.say("sp w1aw");
-        alice.try_expect("Subject:", WITHIN)?;
+        alice.hears("Subject:")?;
         alice.say("Lunch");
-        alice.try_expect("Enter message body", WITHIN)?;
+        alice.hears("Enter message body")?;
         alice.say("Noon at the club?");
         alice.say("/EX");
-        let sent = alice.try_expect("K1ABC BBS>", WITHIN)?;
+        let sent = alice.hears("K1ABC BBS>")?;
         if !sent.contains("Message 1 saved.") {
             return Err(format!("sent: {sent:?}"));
         }
         alice.say("l [from k1abc]");
-        let listing = alice.try_expect("K1ABC BBS>", WITHIN)?;
+        let listing = alice.hears("K1ABC BBS>")?;
         if !listing.contains("Lunch") {
             return Err(format!("listing: {listing:?}"));
         }
         alice.say("node");
-        alice.try_expect("N7LEM > ", WITHIN)?;
+        alice.hears("N7LEM > ")?;
         alice.say("b");
 
         let mut bob = login(telnet_port, "W1AW", "N7LEM")?;
         bob.say("bbs");
-        bob.try_expect("W1AW BBS>", WITHIN)?;
+        bob.hears("W1AW BBS>")?;
         bob.say("r [mine]");
-        let read = bob.try_expect("W1AW BBS>", WITHIN)?;
+        let read = bob.hears("W1AW BBS>")?;
         if !read.contains("Noon at the club?") {
             return Err(format!("read: {read:?}"));
         }

@@ -41,8 +41,8 @@ pub fn spawn_stationd(config: &Path, flags: &[&str], env: &[(&str, &str)]) -> Ch
 }
 
 pub fn stationd_up(dir: &Path, config: &str, env: &[(&str, &str)]) -> ChildGuard {
-    let child = spawn_stationd(&write_file(dir, "stationd.kdl", config), &[], env);
-    child.says(UP, WITHIN);
+    let mut child = spawn_stationd(&write_file(dir, "stationd.kdl", config), &[], env);
+    child.comes_up(UP);
     child
 }
 
@@ -62,9 +62,9 @@ pub fn add_sysop(data_dir: &Path, call: &str, password: &str) {
 
 pub fn login(port: u16, call: &str, node: &str) -> Result<Telnet, String> {
     let mut telnet = Telnet::connect(port, WITHIN);
-    telnet.try_expect("user: ", WITHIN)?;
+    telnet.hears("user: ")?;
     telnet.say(call);
-    telnet.try_expect(&format!("{node} > "), WITHIN)?;
+    telnet.hears(&format!("{node} > "))?;
     Ok(telnet)
 }
 
