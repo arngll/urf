@@ -5,6 +5,7 @@
 //! Every packet is gated except third-party traffic, queries, telemetry
 //! definitions, and packets with TCPIP, TCPXX, NOGATE or RFONLY in the path.
 
+use crate::config::AprsConfig;
 use urf::types::aprs::{Hop, Path, Tnc2};
 
 pub(crate) fn names_any(path: &Path, words: &[&str]) -> bool {
@@ -13,9 +14,9 @@ pub(crate) fn names_any(path: &Path, words: &[&str]) -> bool {
 
 /// Prepare a packet heard on RF for sending to APRS-IS.
 ///
-/// Returns the packet with the qAR construct and `my_id` added to its path,
+/// Returns the packet with the q construct and our ID added to its path,
 /// or `None` if it should not be gated.
-pub fn gate_rf_to_is(heard: Tnc2, my_id: &str) -> Option<Tnc2> {
+pub fn gate_rf_to_is(heard: Tnc2, config: &AprsConfig) -> Option<Tnc2> {
     if names_any(&heard.path, &["TCPIP", "TCPXX", "NOGATE", "RFONLY"]) {
         return None;
     }
@@ -43,9 +44,11 @@ pub fn gate_rf_to_is(heard: Tnc2, my_id: &str) -> Option<Tnc2> {
         }
     }
 
-    // Append the qAR construct and our ID to the path.
+    // Append the q construct and our ID to the path.
     let mut gated = heard;
-    let q = ["qAR", my_id].map(|call| Hop { call: call.to_owned(), repeated: false });
+    let construct = if config.rx_only { "qAO" } else { "qAR" };
+    let q =
+        [construct, config.id.as_str()].map(|call| Hop { call: call.to_owned(), repeated: false });
     gated.path.0.extend(q);
     Some(gated)
 }

@@ -204,7 +204,7 @@ impl Igate {
             path: path.clone(),
             info: String::from_utf8_lossy(info).into_owned(),
         };
-        if let Some(gated) = gate::gate_rf_to_is(heard, &self.config.id) {
+        if let Some(gated) = gate::gate_rf_to_is(heard, &self.config) {
             actions.push(Action::SendToIs { line: gated.to_string() });
         }
 
