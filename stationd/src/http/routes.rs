@@ -642,6 +642,22 @@ mod tests {
         assert!(body.contains("404"), "fallback should render a 404 page");
     }
 
+    async fn rhp_answers(rhp_enabled: bool) -> StatusCode {
+        use urf::config::services::{Bindings, ServicesConfig, TcpBinding};
+        let http = Bindings::new(vec![TcpBinding::any(8080)])
+            .map(|tcp| urf::config::HttpConfig { tcp, rhp_enabled });
+        let mut config = urf::test_util::test_config();
+        config.services = Some(ServicesConfig { http, ..ServicesConfig::default() });
+        let (ts, _cancel) = urf::test_util::spawn_station_with_config(config);
+        get_from(&app_for(&ts), "/rhp").await.0
+    }
+
+    #[tokio::test]
+    async fn rhp_is_served_unless_the_configuration_turns_it_off() {
+        assert_eq!(rhp_answers(true).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(rhp_answers(false).await, StatusCode::NOT_FOUND);
+    }
+
     #[tokio::test]
     async fn a_file_under_html_is_served_and_nothing_above_it_is() {
         let dir = tempfile::tempdir().unwrap();
