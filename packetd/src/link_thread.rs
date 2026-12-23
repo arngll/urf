@@ -1117,7 +1117,7 @@ impl LinkThread {
         let (pid, data) = (written.pid, written.data.clone());
         // Compressed if agreed, then cut to the I-field: segments where
         // the link segments, at v2.2 or under a client's PID or for
-        // layer 3, plain pieces otherwise.
+        // layer 3, plain pieces of text otherwise.
         let n1 = self.ctx.max_info_len();
         let longest = written.paclen.map_or(n1, |paclen| paclen.get().min(n1));
         let (pid, data) = if self.ctx.compression() {

@@ -2653,14 +2653,14 @@ impl LinkContext {
         }
     }
 
-    /// Take what a negotiation `agreed`, keeping what XID has no field
-    /// for, and wait as long as it says: T1 is the greater of the two
-    /// offered (6.3.2) and N1 sizes the longest frame.
     pub(crate) fn settle(&mut self, agreed: NegotiatedParams) {
         self.params = self.params.settled(agreed);
         self.retime();
     }
 
+    /// Take what a negotiation `agreed`, keeping what XID has no field
+    /// for, and wait as long as it says: T1 is the greater of the two
+    /// offered (6.3.2) and N1 sizes the longest frame.
     pub(crate) fn agree(&mut self, agreed: NegotiatedParams) {
         self.settle(agreed);
         self.negotiated = true;

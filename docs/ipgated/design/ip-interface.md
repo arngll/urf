@@ -257,11 +257,13 @@ protocol that recovers from loss by itself, and holding the window for
 it would stall the text circuit that shares the link ("PID Multiplexing
 and Head-of-Line Blocking" in the architecture).
 
-On such a circuit, segmentation is used on any link, v2.0 as well as
-v2.2, because the kernel, LinBPQ and JNOS2 segment IP whatever the
-version.  A packet longer than the link's N1 therefore arrives whole,
-and the largest packet that the circuit accepts is what 128 segments can
-carry.
+On such a circuit, segmentation is used where the two stations have
+agreed to it with XID, or where the neighbor has the
+`segment-unnegotiated` option, which is for the kernel, LinBPQ and
+JNOS2, because they segment IP whatever the version.  On such a link a
+packet longer than the link's N1 arrives whole, and the largest packet
+that the circuit accepts is what 128 segments can carry.  On any other
+link the largest packet is N1, and a segment that arrives is dropped.
 
 ### NET/ROM datagrams by family
 

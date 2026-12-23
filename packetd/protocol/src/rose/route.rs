@@ -5,8 +5,7 @@
 //! A route is an X.121 address prefix, so many digits of it (the
 //! mask), and the neighbors it is reached through, in the order to
 //! try them (Linux `net/rose/rose_route.c`, `rose_get_neigh`).  The
-//! longest prefix that matches wins.  Transit switching, a call
-//! through this node to another, is a follow-up.
+//! longest prefix that matches wins.
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 

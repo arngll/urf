@@ -107,6 +107,15 @@ impl Default for Params {
     }
 }
 
+#[derive(Clone, Copy)]
+struct DataPacket<'a> {
+    ns: Seq<Mod8>,
+    nr: Seq<Mod8>,
+    q: bool,
+    more: bool,
+    data: &'a Bytes,
+}
+
 fn refuses_the_packet(diagnostic: u8) -> bool {
     matches!(diagnostic, PACKET_TOO_LONG | PACKET_TOO_SHORT | UNIDENTIFIABLE)
 }
@@ -547,9 +556,10 @@ impl Call {
         out.timers.idle = Some(TimerChange::Stop);
     }
 
-    /// Data to send, in one packet when it fits and in several, all
-    /// but the last marked M, when it does not: queued, and sent
-    /// while the window has room and the far end is not busy.
+    /// Data to send, in one packet when it fits or the call has
+    /// `MESSAGE_PER_PACKET`, and otherwise in several, all but the
+    /// last marked M: queued, and sent while the window has room and
+    /// the far end is not busy.
     pub fn send(&mut self, data: Bytes, qualified: bool) -> Effects {
         let mut out = Effects::default();
         if self.goodbye.is_some()
@@ -724,7 +734,7 @@ impl Call {
                 self.on_flow_control(&packet.body, *nr, out);
             }
             PacketBody::Data { ns, nr, q, more, data } => {
-                self.on_data(*ns, *nr, *q, *more, data, out);
+                self.on_data(DataPacket { ns: *ns, nr: *nr, q: *q, more: *more, data }, out);
             }
             PacketBody::Interrupt { data } => {
                 out.transmit.push(self.packet(PacketBody::InterruptConfirmation));
@@ -749,15 +759,8 @@ impl Call {
         }
     }
 
-    fn on_data(
-        &mut self,
-        ns: Seq<Mod8>,
-        nr: Seq<Mod8>,
-        q: bool,
-        more: bool,
-        data: &Bytes,
-        out: &mut Effects,
-    ) {
+    fn on_data(&mut self, packet: DataPacket<'_>, out: &mut Effects) {
+        let DataPacket { ns, nr, q, more, data } = packet;
         self.peer_busy = false;
         if data.len() > self.longest_taken.get() && !self.params.has(Workarounds::LONG_DATA_PACKETS)
         {
