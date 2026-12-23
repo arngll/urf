@@ -18,9 +18,9 @@ it.  The specification and LinBPQ agree on how to avoid this:
   traffic.
 * LinBPQ's code does the same.  Internode links (`LINKTYPE == 3`) skip
   the session-busy check entirely and send RNR only when the node is
-  short of buffers (`QCOUNT < 20`; `L2Code.c` near line 4153, and
-  `L4Code.c:1391`: "it is possible to multiplex NET/ROM and IP stuff on
-  the same link").
+  short of buffers (`QCOUNT < 20`, in `RR_OR_RNR` in `L2Code.c`).  A
+  comment in `ProcessIframe`, in `L4Code.c`, says that "it is possible
+  to multiplex netrom and ip stuff on the same link".
 
 The design that follows from this is to hand NET/ROM frames up from the
 link without waiting for anyone, since L4 retransmits whatever is
