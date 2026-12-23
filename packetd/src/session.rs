@@ -345,6 +345,7 @@ pub(crate) struct Attachment {
     /// From the session.  Crossbeam, because the link thread's
     /// `select!` must wake on it alongside frames and timers.
     down: crossbeam_channel::Receiver<Asked>,
+    put_back: (crossbeam_channel::Sender<Asked>, crossbeam_channel::Receiver<Asked>),
     aborts: (crossbeam_channel::Sender<Option<Clear>>, crossbeam_channel::Receiver<Option<Clear>>),
     read: crossbeam_channel::Receiver<()>,
     figures: tokio::sync::watch::Sender<Figures>,
@@ -363,12 +364,33 @@ impl Drop for Taking {
 #[derive(Debug)]
 pub(crate) struct Asked {
     request: Request,
-    _room: Option<OwnedSemaphorePermit>,
+    slot: Option<Slot>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Slot {
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Asked {
+    pub(crate) fn text(&self) -> Option<&Bytes> {
+        match &self.request {
+            Request::Data { pid: Pid::NoLayer3, data } => Some(data),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn into_text(self) -> Option<(Bytes, Option<Slot>)> {
+        match self.request {
+            Request::Data { pid: Pid::NoLayer3, data } => Some((data, self.slot)),
+            _ => None,
+        }
+    }
 }
 
 impl From<Request> for Asked {
     fn from(request: Request) -> Self {
-        Self { request, _room: None }
+        Self { request, slot: None }
     }
 }
 
@@ -407,7 +429,7 @@ pub(crate) struct Writer {
 
 pub(crate) struct Room {
     down: crossbeam_channel::Sender<Asked>,
-    room: OwnedSemaphorePermit,
+    slot: Slot,
 }
 
 /// Connect a session to a link, returning an end for each.
@@ -415,6 +437,7 @@ pub(crate) fn attach() -> (Attachment, Session) {
     let (up, heard) = tokio::sync::mpsc::channel(UP_CAPACITY);
     let (last, rest) = oneshot::channel();
     let (asking, down) = crossbeam_channel::bounded(DOWN_CAPACITY);
+    let put_back = crossbeam_channel::unbounded();
     let aborts = crossbeam_channel::bounded(1);
     let (reading, read) = crossbeam_channel::bounded(1);
     let (figures, reported_figures) = tokio::sync::watch::channel(Figures::default());
@@ -428,7 +451,7 @@ pub(crate) fn attach() -> (Attachment, Session) {
         figures: reported_figures,
     };
     (
-        Attachment { up, last, down, aborts, read, figures, _taking: Taking(room) },
+        Attachment { up, last, down, put_back, aborts, read, figures, _taking: Taking(room) },
         Session { reader, writer },
     )
 }
@@ -482,7 +505,20 @@ impl Attachment {
 
     /// The channel to select on for requests from the session.
     pub(crate) fn requests(&self) -> &crossbeam_channel::Receiver<Asked> {
-        &self.down
+        let (_, put_back) = &self.put_back;
+        if put_back.is_empty() { &self.down } else { put_back }
+    }
+
+    pub(crate) fn take_waiting(&self) -> Vec<Asked> {
+        let (_, put_back) = &self.put_back;
+        put_back.try_iter().chain(self.down.try_iter()).collect()
+    }
+
+    pub(crate) fn put_back(&self, asked: Vec<Asked>) {
+        let (put_back, _) = &self.put_back;
+        for asked in asked {
+            let _ = put_back.send(asked);
+        }
     }
 
     pub(crate) fn aborts(&self) -> &crossbeam_channel::Receiver<Option<Clear>> {
@@ -589,7 +625,14 @@ impl Writer {
     /// must never wait on a link: a router with other links to serve.
     pub(crate) fn try_send(&self, pid: Pid, data: Bytes) -> Result<(), NotTaken> {
         use crossbeam_channel::TrySendError;
-        match self.down.try_send(Request::Data { pid, data: data.clone() }.into()) {
+        use tokio::sync::TryAcquireError;
+        let slot = match Arc::clone(&self.room).try_acquire_owned() {
+            Ok(permit) => Slot { _permit: permit },
+            Err(TryAcquireError::NoPermits) => return Err(NotTaken::Full(data)),
+            Err(TryAcquireError::Closed) => return Err(NotTaken::Gone),
+        };
+        let request = Request::Data { pid, data: data.clone() };
+        match self.down.try_send(Asked { request, slot: Some(slot) }) {
             Ok(()) => Ok(()),
             Err(TrySendError::Full(_)) => Err(NotTaken::Full(data)),
             Err(TrySendError::Disconnected(_)) => Err(NotTaken::Gone),
@@ -602,8 +645,8 @@ impl Writer {
     }
 
     pub(crate) async fn room(&self) -> Result<Room, Gone> {
-        let room = Arc::clone(&self.room).acquire_owned().await.map_err(|_| Gone)?;
-        Ok(Room { down: self.down.clone(), room })
+        let permit = Arc::clone(&self.room).acquire_owned().await.map_err(|_| Gone)?;
+        Ok(Room { down: self.down.clone(), slot: Slot { _permit: permit } })
     }
 
     pub(crate) async fn tune<S: Tunes>(&self, ask: Ask<S>) -> Option<S> {
@@ -624,7 +667,7 @@ impl Writer {
 
 impl Room {
     pub(crate) fn ask(self, request: Request) -> Result<(), Gone> {
-        self.down.try_send(Asked { request, _room: Some(self.room) }).map_err(|_| Gone)
+        self.down.try_send(Asked { request, slot: Some(self.slot) }).map_err(|_| Gone)
     }
 }
 

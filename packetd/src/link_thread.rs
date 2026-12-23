@@ -194,7 +194,7 @@ struct Queued {
 }
 
 struct Held {
-    written: Written,
+    batch: Batch,
     offered: bool,
     pieces: VecDeque<(Pid, Bytes)>,
 }
@@ -226,22 +226,59 @@ impl Writer {
     }
 }
 
-#[derive(Clone)]
 struct Written {
     by: Writer,
     pid: Pid,
     data: Bytes,
     paclen: Option<NonZeroU16>,
+    _slot: Option<session::Slot>,
+}
+
+impl Written {
+    fn joins(&self, first: &Self) -> bool {
+        (self.by, self.pid, self.paclen) == (first.by, first.pid, first.paclen)
+    }
+
+    fn without_slot(&self) -> Self {
+        Self { data: self.data.clone(), _slot: None, ..*self }
+    }
+}
+
+struct Batch {
+    first: Written,
+    gathered: Vec<Written>,
+}
+
+impl Batch {
+    fn by(&self) -> Writer {
+        self.first.by
+    }
+
+    fn writes(&self) -> usize {
+        1 + self.gathered.len()
+    }
+
+    fn into_writes(self) -> impl Iterator<Item = Written> {
+        std::iter::once(self.first).chain(self.gathered)
+    }
+
+    fn without_slots(&self) -> Self {
+        Self {
+            first: self.first.without_slot(),
+            gathered: self.gathered.iter().map(Written::without_slot).collect(),
+        }
+    }
 }
 
 struct Sent {
-    written: Written,
+    batch: Batch,
     pieces: usize,
 }
 
 impl Held {
     fn whole(written: Written) -> Self {
-        Self { written, offered: false, pieces: VecDeque::new() }
+        let batch = Batch { first: written, gathered: Vec::new() };
+        Self { batch, offered: false, pieces: VecDeque::new() }
     }
 }
 
@@ -264,8 +301,9 @@ impl Queued {
     }
 
     fn waiting_from(&self, by: Writer) -> usize {
-        let held = self.held.iter().map(|held| &held.written);
-        held.chain(&self.again).filter(|written| written.by == by).count()
+        let held = self.held.as_ref().map(|held| &held.batch).filter(|batch| batch.by() == by);
+        let again = self.again.iter().filter(|written| written.by == by).count();
+        held.map_or(0, Batch::writes) + again
     }
 
     fn took_one(&mut self) {
@@ -274,7 +312,7 @@ impl Queued {
         };
         match self.sent.back_mut() {
             Some(sent) if held.offered => sent.pieces += 1,
-            _ => self.sent.push_back(Sent { written: held.written.clone(), pieces: 1 }),
+            _ => self.sent.push_back(Sent { batch: held.batch.without_slots(), pieces: 1 }),
         }
         held.offered = true;
         if held.pieces.is_empty() {
@@ -300,18 +338,18 @@ impl Queued {
     }
 
     fn for_a_new_link(&mut self) {
-        let unacknowledged = self.sent.drain(..).map(|sent| sent.written);
-        let whole = self.held.take().filter(|held| !held.offered).map(|held| held.written);
+        let unacknowledged = self.sent.drain(..).flat_map(|sent| sent.batch.into_writes());
+        let whole = self.held.take().filter(|held| !held.offered).map(|held| held.batch);
         let waiting = std::mem::take(&mut self.again);
         self.again = unacknowledged
             .filter(|written| written.by != Writer::Text)
-            .chain(whole)
+            .chain(whole.into_iter().flat_map(Batch::into_writes))
             .chain(waiting)
             .collect();
     }
 
     fn drop_text(&mut self) {
-        self.held = self.held.take().filter(|held| held.written.by != Writer::Text);
+        self.held = self.held.take().filter(|held| held.batch.by() != Writer::Text);
         self.again.retain(|written| written.by != Writer::Text);
         self.disconnect_when_sent = false;
     }
@@ -998,7 +1036,7 @@ impl LinkThread {
             Writer::Client(listed) => listed.into(),
             Writer::Text | Writer::Layer3(_) => pid,
         };
-        self.queued.held = Some(Held::whole(Written { by, pid, data, paclen }));
+        self.queued.held = Some(Held::whole(Written { by, pid, data, paclen, _slot: None }));
         self.count_taken(by);
     }
 
@@ -1115,21 +1153,10 @@ impl LinkThread {
 
     fn cut(&self, written: &Written) -> Result<VecDeque<(Pid, Bytes)>, Uncut> {
         let (pid, data) = (written.pid, written.data.clone());
-        // Compressed if agreed, then cut to the I-field: segments where
-        // the link segments, at v2.2 or under a client's PID or for
-        // layer 3, plain pieces of text otherwise.
-        let n1 = self.ctx.max_info_len();
-        let longest = written.paclen.map_or(n1, |paclen| paclen.get().min(n1));
-        if self.ctx.compression()
-            && let Some(batch) = self.compression.compress_outbound(
-                pid,
-                &data,
-                longest.into(),
-                self.link.window(&self.ctx),
-            )
-        {
-            return Ok(batch.into());
-        }
+        // Cut to the I-field: segments where the link segments, at v2.2
+        // or under a client's PID or for layer 3, plain pieces of text
+        // otherwise.
+        let longest = self.longest_piece(written);
         if self.cuts_plainly(written.by) {
             return Ok(data
                 .chunks(usize::from(longest))
@@ -1137,6 +1164,49 @@ impl LinkThread {
                 .collect());
         }
         self.segmented(pid, data, longest)
+    }
+
+    fn longest_piece(&self, written: &Written) -> u16 {
+        let n1 = self.ctx.max_info_len();
+        written.paclen.map_or(n1, |paclen| paclen.get().min(n1))
+    }
+
+    fn compressed(&mut self, batch: &mut Batch) -> Option<VecDeque<(Pid, Bytes)>> {
+        let Batch { first, gathered } = batch;
+        if !self.ctx.compression() || first.pid != Pid::NoLayer3 {
+            return None;
+        }
+        let mut asked = self.asked_behind(first);
+        let again = self.queued.again.iter().take_while(|next| next.joins(first));
+        let writes: Vec<&Bytes> = std::iter::once(&first.data)
+            .chain(again.map(|next| &next.data))
+            .chain(asked.iter().map_while(session::Asked::text))
+            .collect();
+        let longest = self.longest_piece(first).into();
+        let window = self.link.window(&self.ctx);
+        let cut = self.compression.compress_outbound(first.pid, &writes, longest, window);
+
+        let more = cut.as_ref().map_or(0, |cut| cut.writes - 1);
+        let from_again = more.min(self.queued.again.len());
+        gathered.extend(self.queued.again.drain(..from_again));
+        for (data, slot) in asked.drain(..more - from_again).filter_map(session::Asked::into_text) {
+            gathered.push(Written { data, _slot: slot, ..*first });
+            self.count_taken(first.by);
+        }
+        if let Some(session) = &self.session {
+            session.put_back(asked);
+        }
+        Some(cut?.frames.into())
+    }
+
+    fn asked_behind(&self, first: &Written) -> Vec<session::Asked> {
+        let next_is_asked = first.by == Writer::Text
+            && first.paclen == self.paclen
+            && self.queued.again.iter().all(|next| next.joins(first));
+        match &self.session {
+            Some(session) if next_is_asked => session.take_waiting(),
+            _ => Vec::new(),
+        }
     }
 
     fn cuts_plainly(&self, by: Writer) -> bool {
@@ -1164,7 +1234,9 @@ impl LinkThread {
     fn next_piece(&mut self) -> Option<(Pid, Bytes)> {
         while let Some(mut held) = self.queued.next() {
             if held.pieces.is_empty() {
-                held.pieces = self.cut_or_dropped(&held.written);
+                held.pieces = self
+                    .compressed(&mut held.batch)
+                    .unwrap_or_else(|| self.cut_or_dropped(&held.batch.first));
             }
             if let Some(piece) = held.pieces.pop_front() {
                 self.queued.held = Some(held);

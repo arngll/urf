@@ -1646,24 +1646,57 @@ Compressed data uses two PID values:
 
 **TX (batching and compression):**
 
-The transmitter gathers multiple queued data frames (PID 0xF0 only —
-NET/ROM and other L3 protocols are not compressed, as they don't
-treat L2 as a byte stream).  The gathered payloads are concatenated
-with the original PID (0xF0) prepended as the first byte, then
-zlib-deflated (Z_BEST_COMPRESSION).
+A link that agreed compression sends text, PID 0xF0, in compressed
+batches.  NET/ROM and the other layer 3 protocols are not compressed, as
+they don't treat L2 as a byte stream.  When the link thread comes to cut
+a text write into frames, it looks at the text writes already waiting
+behind it and gives them all to `CompressSession::compress_outbound`,
+which decides how many of them go into one batch.  It never waits for
+more to be written.  Writes gather while the transmit window is full,
+because the link takes nothing more from the session until the window
+has taken what came before; on an idle link a write usually goes out in
+a batch of its own.
 
-If the compressed output is smaller than the original: fragment into
-I-frames of at most `max_info_len` octets, with PID 0xF2 on all
-fragments except the last, which gets PID 0xF1.  The total batch
-MUST NOT exceed the negotiated window size in frame count — the
-receiver cannot peek ahead without deadlocking V(R).
+The plain text of a batch is the original PID (0xF0) followed by the
+writes in order, and is zlib-deflated (Z_BEST_COMPRESSION).
+`compress_outbound` adds one write after another and takes as many as
+keep the batch within two limits:
 
-If the compressed output is not smaller: send uncompressed with
-the original PID (0xF0).  A write under any other PID goes out as
-it came, under that PID, on a link that agreed compression or not
-(`CompressSession::compress_outbound`, ukza-831.96.95), as LinBPQ
-compresses only `PID == 240` (L2Code.c, the `AllowCompress` test
-before `L2Compressit`).
+- The plain text is at most 8192 octets, counting the PID.  LinBPQ
+  inflates a batch into a buffer of that size (L2Code.c, `exBuffer`,
+  where it reads PID 0xF1), so it cannot read a longer one.
+- The compressed batch fills no more frames than the negotiated window,
+  because the receiver cannot peek ahead without deadlocking V(R).
+
+The batch goes out in I-frames of at most `max_info_len` octets, or of
+the paclen the session asked for if that is shorter, with PID 0xF2 on
+all of them except the last, which gets PID 0xF1.  If no batch within
+the limits is shorter compressed than plain, the first write goes out by
+itself, uncompressed, under PID 0xF0, and the next write is looked at in
+its turn.
+
+All the writes of a batch come from the same writer, under the same PID
+and with the same paclen.  Anything else the session asked for ends the
+batch: a write under another PID, a setting such as a new paclen, or a
+disconnect.  It stays where it was, behind the batch, and so does a
+write the limits left out.
+
+The link thread keeps the writes of a batch together
+(`link_thread::Batch`).  The batch counts as acknowledged once the peer
+has all its frames.  If the link is reset before any of the batch has
+gone, its writes are queued again in order and cut afresh for the new
+link; if part of it has gone, all of it is dropped, as a single text
+write is.  The figures a session is given count its writes and not its
+batches.  A session has a fixed number of slots for what it has asked
+and the link has not taken, and a write gathered into a batch keeps its
+slot until the window has taken the whole batch.  A session can
+therefore write no further ahead of the peer on a link that compresses
+than on one that does not.
+
+A write under any other PID goes out as it came, under that PID, on a
+link that agreed compression or not (ukza-831.96.95), as LinBPQ
+compresses only `PID == 240` (L2Code.c, the `AllowCompress` test before
+`L2Compressit`).
 
 Each compressed batch is independent — no persistent zlib dictionary
 across batches.

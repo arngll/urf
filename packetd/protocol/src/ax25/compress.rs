@@ -91,6 +91,8 @@ use urf_protocol::ax25::Pid;
 /// Maximum accumulated compressed fragments before overflow.
 const MAX_ACCUMULATE: usize = 65536;
 
+const LINBPQ_INFLATES_AT_MOST: usize = 8192;
+
 /// Compression session for a single AX.25 data link.
 ///
 /// Sits between the upper protocol and the state machine.  The state
@@ -101,6 +103,12 @@ const MAX_ACCUMULATE: usize = 65536;
 pub struct CompressSession {
     /// Accumulated PID 0xF2 fragment data.
     buf: Vec<u8>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Batch {
+    pub writes: usize,
+    pub frames: Vec<(Pid, Bytes)>,
 }
 
 /// Result of feeding a frame to the decompression side.
@@ -149,32 +157,26 @@ impl CompressSession {
 
     /// TX: prepare outbound data for transmission.
     ///
-    /// Returns each frame's `(pid, payload)` — the caller passes these to
-    /// `on_data_request` or `tx_window.send`.
+    /// Returns a [`Batch`] with each frame's `(pid, payload)` — the caller
+    /// passes these to `on_data_request` or `tx_window.send`.
     pub fn compress_outbound(
         &self,
         pid: Pid,
-        data: &[u8],
+        writes: &[impl AsRef<[u8]>],
         longest: usize,
         window: u8,
-    ) -> Option<Vec<(Pid, Bytes)>> {
+    ) -> Option<Batch> {
         if pid != Pid::NoLayer3 {
             return None;
         }
-        // Prepend original PID byte before compressing.
-        let mut plaintext = vec![u8::from(pid)];
-        plaintext.extend_from_slice(data);
-        let compressed = Bytes::from(compress(&plaintext)?);
-        if compressed.len().div_ceil(longest) > usize::from(window) {
-            return None;
-        }
+        let (writes, compressed) = as_many_as_fit(pid, writes, longest, window)?;
         let mut frames: Vec<_> = compressed
             .chunks(longest)
             .map(|piece| (Pid::CompressedMore, compressed.slice_ref(piece)))
             .collect();
         let (last, _) = frames.last_mut()?;
         *last = Pid::CompressedFinal;
-        Some(frames)
+        Some(Batch { writes, frames })
     }
 
     /// RX: process a frame delivered by `take_rx_data`.
@@ -224,6 +226,31 @@ impl CompressSession {
             _ => DecompressResult::Data(data),
         }
     }
+}
+
+fn as_many_as_fit(
+    pid: Pid,
+    writes: &[impl AsRef<[u8]>],
+    longest: usize,
+    window: u8,
+) -> Option<(usize, Bytes)> {
+    // Prepend original PID byte before compressing.
+    let mut plaintext = vec![u8::from(pid)];
+    let mut fits = None;
+    for (before, write) in writes.iter().enumerate() {
+        plaintext.extend_from_slice(write.as_ref());
+        if plaintext.len() > LINBPQ_INFLATES_AT_MOST {
+            break;
+        }
+        let Some(compressed) = compress(&plaintext) else {
+            continue;
+        };
+        if compressed.len().div_ceil(longest) > usize::from(window) {
+            break;
+        }
+        fits = Some((before + 1, Bytes::from(compressed)));
+    }
+    fits
 }
 
 #[cfg(test)]
