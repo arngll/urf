@@ -7,6 +7,7 @@ mod cancelled;
 mod chores;
 mod files;
 mod handlers;
+mod headers;
 mod ioctl;
 mod monitor;
 mod ports;

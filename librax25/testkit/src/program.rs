@@ -16,7 +16,8 @@ use crate::socket::PATIENCE;
 
 const POLL: Duration = Duration::from_millis(1);
 
-const INCLUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/include");
+pub const INCLUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../include");
+const TEST_INCLUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/include");
 const CONFIG_DIRECTORY: &str = "RAX25_CONFIG_DIRECTORY";
 
 pub const FORTIFIED: [&str; 2] = ["-O2", "-D_FORTIFY_SOURCE=2"];
@@ -53,7 +54,16 @@ pub fn library(target_tmpdir: &Path) -> &'static Path {
 
 pub fn compile(source: &Path, executable: &Path, arguments: &[OsString]) {
     let output = Command::new("cc")
-        .args(["-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-I", INCLUDE, "-o"])
+        .args([
+            "-std=c11",
+            "-D_GNU_SOURCE",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            TEST_INCLUDE,
+            "-o",
+        ])
         .arg(executable)
         .arg(source)
         .args(arguments)
@@ -84,7 +94,8 @@ impl Sources {
         let library = library(Path::new(self.target_tmpdir));
         let directory = tempfile::tempdir_in(self.target_tmpdir).unwrap();
         let executable = directory.path().join(source.trim_end_matches(".c"));
-        let mut arguments: Vec<OsString> = flags.iter().map(OsString::from).collect();
+        let mut arguments: Vec<OsString> = vec!["-I".into(), INCLUDE.into()];
+        arguments.extend(flags.iter().map(OsString::from));
         match linking {
             Linking::NotLinked | Linking::Preloaded => {}
             Linking::Linked => arguments.extend(dynamic(library, "rax25")),
