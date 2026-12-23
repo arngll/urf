@@ -2176,19 +2176,38 @@ reach the circuit meanwhile.  A socket ended by `AX25_KILL` is tested
 with the disconnect held back in the same way: its program must read
 `ENETRESET` and have its other requests answered before the circuit ends.
 
-The live tests, under `tools/interop.sh`, build `libax25` at its last
-revision before the kernel's removal (`2355f52`), and programs of
-ax25-apps 0.0.8-rc5 and ax25-tools 0.0.10-rc5, their last releases
-before it, all unmodified.  From ax25-apps they are `call`, `listen`,
-`ax25mond`, `ax25rtd` and `ax25rtctl`.  From ax25-tools they are those
+The live tests, under `tools/interop.sh`, build `libax25`, ax25-apps
+and ax25-tools from the `unix-ax25-stack` repositories, at the commits
+that were the newest in each on 22 December 2026: `a98e2af`, `0ebb5a1`
+and `5b4b17b`.  `libax25` is built in its default configuration, the one
+that uses the kernel's sockets, and never with
+`--enable-userspace-ax25`.  That option makes `libax25` define the
+socket calls itself, for `AF_AX25` only, so it would compete with
+librax25 for them.  The programs run unmodified.
+
+Two faults in those commits stop a default build, and the script works
+around each with the smallest change that lets the build finish.
+`libax25`'s `axconfig.c` uses a variable, `axsock_debug`, that only the
+userspace build defines, so the script adds the definition.
+`kissparms` lists two source files for backends that need functions of
+the userspace build, and `kissparms.c` calls nothing in either of them,
+so the script builds `kissparms` from `kissparms.c` alone and installs
+the one header of the userspace build that `kissparms.c` includes.
+`ax25netctl`, in ax25-apps, needs the userspace build as well and is not
+built.  The script names each directory it installs into after the
+commits it was built from, so a build from other commits is never used
+by mistake.
+
+From ax25-apps the programs are `call`, `listen`, `ax25mond`, `ax25rtd`
+and `ax25rtctl`.  From ax25-tools they are those
 that open an AX.25, NET/ROM, ROSE or packet socket or change an
 interface, and those `ax25d` starts on a socket it accepted.  The
 programs that work on kernel devices and line disciplines, such as
 `kissattach`, are left out.  A program of ours, linked with that
 `libax25` and with librax25, lists the ports `ax25_config_load_ports`
-loads from an `axports` the test writes.  They must be those whose
-interface lsockemud serves and whose port the live packetd has, and no
-others.  `call` connects through lsockemud and packetd to another
+loads from an `axports` the test writes.  `libax25` loads every entry,
+and it must give a device name only for those whose interface lsockemud
+serves and whose port the live packetd has.  `call` connects through lsockemud and packetd to another
 station, over AX.25, NET/ROM and ROSE, and exchanges text with it, and
 `listen` shows the frames of that exchange.  A program of ours that
 listens answers a call placed by the other station through its own
@@ -2288,10 +2307,11 @@ compared with what the same program printed on the kernel's own modules:
 the result of `connect`, of a second and a third, of `poll`, of
 `SO_ERROR` and of a `send`.  The one difference expected is the `send`,
 which fails with `EAGAIN` and not with `ENOTCONN`.  In the second,
-`ax25_call`, `netrom_call` and `rose_call`, started with librax25
-preloaded, set an alarm of 30 seconds, and must exit with status 1 after
-it, printing the text that entry T3 of the
-[errata](../../design/linux-ax25-errata.md) quotes.  packetd must still
+`ax25_call`, `netrom_call` and `rose_call` are started with librax25
+preloaded and a timeout of 5 seconds (`-T 5`).  Each sets an alarm whose
+handler writes "*** Connection timed out - aborting" and exits with
+status 1 without returning to `connect`, and the test checks that the
+program does exactly that when the alarm goes off.  packetd must still
 be placing the call at that moment, so the station's configuration sets
 the timers that decide it: a T1 of 3 seconds and an N2 of 30 on the
 port, an N2 of 10 for NET/ROM and a T1 of 200 seconds for ROSE.

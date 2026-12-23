@@ -198,23 +198,30 @@ else
   [ -n "$direwolf_missing" ] || export DIREWOLF_BIN="$direwolf"
 fi
 
+libax25_pin=a98e2af
+ax25apps_pin=0ebb5a1
+ax25tools_pin=5b4b17b
+fpac_pin=v4.2.2
+
 libax25_missing=
 src=${LIBAX25_SRC:-/home/cross/reference/libax25}
-build=$cache/libax25-interop-build
-prefix=$cache/libax25-interop
+prefix=$cache/libax25-interop-$libax25_pin
+build=$prefix-build
 if [ -e "$prefix/lib/libax25.so" ]; then
   :
-elif ! git -C "$src" cat-file -e '2355f52^{commit}' 2>/dev/null; then
-  libax25_missing="no libax25 2355f52 at $src (set LIBAX25_SRC)"
+elif ! git -C "$src" cat-file -e "$libax25_pin^{commit}" 2>/dev/null; then
+  libax25_missing="no libax25 $libax25_pin at $src (set LIBAX25_SRC)"
 else
   rm -rf "$build" "$prefix" && mkdir "$build" || exit 1
   (
-    git -C "$src" archive 2355f52 | tar x -C "$build" &&
+    git -C "$src" archive "$libax25_pin" | tar x -C "$build" &&
       cd "$build" &&
+      printf 'int axsock_debug;\n' >>axconfig.c &&
       autoreconf --install --force &&
       ./configure --prefix="$prefix" --sysconfdir="$prefix/etc" &&
       make -j"$(nproc)" &&
-      make install
+      make install &&
+      install -m 644 netax25/wampes_client.h "$prefix/include/netax25/"
   ) >"$build.log" 2>&1
   [ -e "$prefix/lib/libax25.so" ] || {
     libax25_missing="libax25 did not build; see $build.log"
@@ -226,18 +233,18 @@ fi
 ax25apps_missing=
 ax25apps_programs='bin/call bin/listen sbin/ax25mond sbin/ax25rtd sbin/ax25rtctl'
 src=${AX25APPS_SRC:-/home/cross/reference/ax25-apps}
-build=$cache/ax25-apps-interop-build
-prefix=$cache/ax25-apps-interop
+prefix=$cache/ax25-apps-interop-$ax25apps_pin-$libax25_pin
+build=$prefix-build
 if [ -n "$libax25_missing" ]; then
   ax25apps_missing="ax25-apps needs libax25, which is missing"
 elif [ -z "$(unbuilt "$prefix" $ax25apps_programs)" ]; then
   :
-elif ! git -C "$src" cat-file -e 'ax25-apps-0.0.8-rc5^{commit}' 2>/dev/null; then
-  ax25apps_missing="no ax25-apps 0.0.8-rc5 at $src (set AX25APPS_SRC)"
+elif ! git -C "$src" cat-file -e "$ax25apps_pin^{commit}" 2>/dev/null; then
+  ax25apps_missing="no ax25-apps $ax25apps_pin at $src (set AX25APPS_SRC)"
 else
   rm -rf "$build" "$prefix" && mkdir -p "$build/include" || exit 1
   (
-    git -C "$src" archive ax25-apps-0.0.8-rc5 | tar x -C "$build" &&
+    git -C "$src" archive "$ax25apps_pin" | tar x -C "$build" &&
       ln -s "$(pkg-config --variable=includedir ncursesw)" "$build/include/ncursesw" &&
       cd "$build" &&
       autoreconf --install --force &&
@@ -267,18 +274,18 @@ ax25tools_programs='sbin/ax25d sbin/axctl sbin/axparms sbin/axspawn sbin/axwrapp
   sbin/nrattach sbin/nrparms sbin/rsattach sbin/rsdwnlnk sbin/rsparms sbin/ttylinkd
   sbin/ax25_call sbin/netrom_call sbin/rose_call'
 src=${AX25TOOLS_SRC:-/home/cross/reference/ax25-tools}
-build=$cache/ax25-tools-interop-build
-prefix=$cache/ax25-tools-interop
+prefix=$cache/ax25-tools-interop-$ax25tools_pin-$libax25_pin
+build=$prefix-build
 if [ -n "$libax25_missing" ]; then
   ax25tools_missing="ax25-tools needs libax25, which is missing"
 elif [ -z "$(unbuilt "$prefix" $ax25tools_programs)" ]; then
   :
-elif ! git -C "$src" cat-file -e 'ax25-tools-0.0.10-rc5^{commit}' 2>/dev/null; then
-  ax25tools_missing="no ax25-tools 0.0.10-rc5 at $src (set AX25TOOLS_SRC)"
+elif ! git -C "$src" cat-file -e "$ax25tools_pin^{commit}" 2>/dev/null; then
+  ax25tools_missing="no ax25-tools $ax25tools_pin at $src (set AX25TOOLS_SRC)"
 else
   rm -rf "$build" "$prefix" && mkdir "$build" || exit 1
   (
-    git -C "$src" archive ax25-tools-0.0.10-rc5 | tar x -C "$build" &&
+    git -C "$src" archive "$ax25tools_pin" | tar x -C "$build" &&
       cd "$build" &&
       autoreconf --install --force &&
       ./configure --prefix="$prefix" \
@@ -289,7 +296,8 @@ else
         sbin_PROGRAMS="ax25d axctl axparms axspawn axwrapper beacon mheardd rxecho" \
         bin_PROGRAMS="mheard" &&
       make -C ax25/axgetput -j"$(nproc)" install &&
-      make -C kiss -j"$(nproc)" install-sbinPROGRAMS install-man sbin_PROGRAMS="kissparms" &&
+      make -C kiss -j"$(nproc)" install-sbinPROGRAMS install-man sbin_PROGRAMS="kissparms" \
+        kissparms_OBJECTS="kissparms.o" &&
       make -C netrom -j"$(nproc)" install-sbinPROGRAMS install-man \
         sbin_PROGRAMS="netromd nrattach nrparms" &&
       make -C rose -j"$(nproc)" install-sbinPROGRAMS install-man \
@@ -308,18 +316,18 @@ fi
 
 fpac_missing=
 src=${FPAC_SRC:-/home/cross/reference/fpac}
-build=$cache/fpac-interop-build
-prefix=$cache/fpac-interop
+prefix=$cache/fpac-interop-$fpac_pin-$libax25_pin
+build=$prefix-build
 if [ -n "$libax25_missing" ]; then
   fpac_missing="FPAC needs libax25, which is missing"
 elif [ -x "$prefix/sbin/fpad" ]; then
   :
-elif ! git -C "$src" cat-file -e 'v4.2.2^{commit}' 2>/dev/null; then
-  fpac_missing="no FPAC v4.2.2 at $src (set FPAC_SRC)"
+elif ! git -C "$src" cat-file -e "$fpac_pin^{commit}" 2>/dev/null; then
+  fpac_missing="no FPAC $fpac_pin at $src (set FPAC_SRC)"
 else
   rm -rf "$build" "$prefix" && mkdir "$build" || exit 1
   (
-    git -C "$src" archive v4.2.2 | tar x -C "$build" &&
+    git -C "$src" archive "$fpac_pin" | tar x -C "$build" &&
       cd "$build" &&
       autoreconf --install --force &&
       ./configure --prefix="$prefix" --sysconfdir="$LIBAX25_PREFIX/etc" \

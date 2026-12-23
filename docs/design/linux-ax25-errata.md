@@ -48,10 +48,10 @@ repository on 22 December 2026.  The libax25 entries were also confirmed
 by urf's tests, which run the unmodified library against files that
 lsockemud writes in the kernel's format, and assert what the library
 returns.  T1 and T2 were also confirmed in a trace of the system calls
-that the built programs make.  Those tests and traces ran builds of
-libax25 at commit `2355f52` and of ax25-tools at the tag
-`ax25-tools-0.0.10-rc5`; the code that each entry names does the same
-thing there as at the commits under Sources.  For T3, a test program
+that the built programs make.  The tests run builds at the commits
+under Sources.  The traces were taken from a build of ax25-tools at the
+tag `ax25-tools-0.0.10-rc5`, where the code that T1 and T2 name is the
+same as at the commit under Sources.  For T3, a test program
 that makes the same calls as `rsdwnlnk` and `rsuplnk` was run on a
 kernel with the same out-of-tree modules loaded.  The two programs
 themselves were not run until their alarms went off.
