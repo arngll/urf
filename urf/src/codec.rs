@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 pub mod arp;
+pub mod ax25;
 mod checksum;
 pub mod igmp;
 pub mod ip;
