@@ -38,6 +38,25 @@ async fn packetds_ports_are_numbered_as_it_lists_them() {
     );
 }
 
+#[tokio::test]
+async fn a_packetd_that_restarts_while_it_is_configured_is_given_the_identity_again() {
+    let (double, recorder) = Double::recording();
+    recorder.restarts_before_routes();
+    let address = serve_at(double).await;
+    let kdl = "station { id \"N7LEM\" }\nnetrom { id \"N7LEM-3\"; alias \"LEMNOD\"; }\n";
+    let config = config::parse_kdl_station_config(kdl).unwrap().into_config();
+    let _protocol = Protocol::attach(&address, None, identity(&config), broadcast::channel(4).0);
+    let again = tokio::time::timeout(Duration::from_secs(10), async {
+        while recorder.configures().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        recorder.configures()
+    });
+    let again = again.await.unwrap();
+    assert_eq!(again.len(), 2);
+    assert_eq!(again[0], again[1]);
+}
+
 fn vhf() -> port::Name {
     port::Name::parse("vhf").unwrap()
 }

@@ -58,6 +58,8 @@ struct Recorded {
     rose_clear: Option<v1::rose::Cleared>,
     rose_connects: Vec<v1::rose::ConnectRequest>,
     identity: Option<v1::Identity>,
+    configures: Vec<v1::ConfigureRequest>,
+    restarts_before_routes: bool,
     netrom_circuits_as: Option<netrom::Established>,
     netrom_connects: Vec<v1::netrom::ConnectRequest>,
     answers: Vec<v1::AnswerRequest>,
@@ -622,7 +624,17 @@ impl Recorded {
         Ok(v1::RouteRemoveReply {})
     }
 
+    fn configure(&mut self, asked: v1::ConfigureRequest) -> Result<v1::ConfigureReply, Status> {
+        self.identity = asked.identity.clone();
+        self.configures.push(asked);
+        Ok(v1::ConfigureReply { generation: 1 })
+    }
+
     fn route_stat(&mut self, _: v1::RouteStatRequest) -> Result<v1::RouteStatReply, Status> {
+        if std::mem::take(&mut self.restarts_before_routes) {
+            let refusal = "no such client";
+            return Err(crate::wire::status::refused(v1::ErrorReason::NotRegistered, refusal));
+        }
         let routes = self.routes.clone().ok_or_else(|| Status::unimplemented("route_stat"))?;
         Ok(routes.into())
     }
@@ -775,6 +787,14 @@ impl Recorder {
 
     pub fn rose_clears_with(&self, cleared: crate::wire::rose::Cleared) {
         self.recorded().rose_clear = Some(cleared.into());
+    }
+
+    pub fn configures(&self) -> Vec<v1::ConfigureRequest> {
+        self.recorded().configures.clone()
+    }
+
+    pub fn restarts_before_routes(&self) {
+        self.recorded().restarts_before_routes = true;
     }
 
     pub fn identity_as(&self, identity: crate::wire::station::Identity) {
@@ -1349,10 +1369,7 @@ impl Station for Double {
         &self,
         request: Request<v1::ConfigureRequest>,
     ) -> Result<Response<v1::ConfigureReply>, Status> {
-        let Some(recorder) = &self.recording else { return Err(self.refuses("configure")) };
-        self.called("configure");
-        recorder.recorded().identity = request.into_inner().identity;
-        Ok(Response::new(v1::ConfigureReply { generation: 1 }))
+        self.answer_from_recording("configure", request.into_inner(), Recorded::configure)
     }
 
     async fn configuration(
