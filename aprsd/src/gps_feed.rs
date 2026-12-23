@@ -30,9 +30,9 @@ pub(crate) fn spawn(
 }
 
 async fn follow(gps: tokio::net::TcpStream, handle: &Handle) -> std::io::Result<()> {
-    let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(gps));
-    while let Some(line) = lines.next_line().await? {
-        if let Some(fix) = aprsd::gps::fix(&line)
+    let mut lines = tokio::io::AsyncBufReadExt::split(tokio::io::BufReader::new(gps), b'\n');
+    while let Some(line) = lines.next_segment().await? {
+        if let Some(fix) = aprsd::gps::fix(String::from_utf8_lossy(&line).trim_end())
             && handle.fix(fix).await.is_err()
         {
             break;
