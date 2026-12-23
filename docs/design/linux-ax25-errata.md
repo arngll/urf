@@ -44,17 +44,19 @@ it.
 
 The libax25 and ax25-tools entries were found by reading the source at
 the commits named under Sources, which were the newest in each
-repository on 22 December 2026.  The libax25 entries were also confirmed
-by urf's tests, which run the unmodified library against files that
-lsockemud writes in the kernel's format, and assert what the library
-returns.  T1 and T2 were also confirmed in a trace of the system calls
-that the built programs make.  The tests run builds at the commits
-under Sources.  The traces were taken from a build of ax25-tools at the
-tag `ax25-tools-0.0.10-rc5`, where the code that T1 and T2 name is the
-same as at the commit under Sources.  For T3, a test program
-that makes the same calls as `rsdwnlnk` and `rsuplnk` was run on a
-kernel with the same out-of-tree modules loaded.  The two programs
-themselves were not run until their alarms went off.
+repository on 22 December 2026.  T4, T5 and T6 were found by urf's live
+tests, which run the built programs, and were then read in the source.
+The libax25 entries were also confirmed by urf's tests, which run the
+unmodified library against files that lsockemud writes in the kernel's
+format, and assert what the library returns.  T1 and T2 were also
+confirmed in a trace of the system calls that the built programs make.
+The tests run builds at the commits under Sources.  The traces were
+taken from a build of ax25-tools at the tag `ax25-tools-0.0.10-rc5`,
+where the code that T1 and T2 name is the same as at the commit under
+Sources.  For T3, a test program that makes the same calls as `rsdwnlnk`
+and `rsuplnk` was run on a kernel with the same out-of-tree modules
+loaded.  The two programs themselves were not run until their alarms
+went off.
 
 ## What urf does about them
 
@@ -243,6 +245,9 @@ it is reproduced here.
 | T1 | `ax25d` no longer listens as a digipeater for a callsign marked with an asterisk | ax25d.conf(5) | lsockemud gives a listener with `AX25_IAMDIGI` the calls sent through it, but `ax25d` never sets the option |
 | T2 | `rsdwnlnk` and `rsuplnk` are built without their `AX25_IAMDIGI` and `AX25_PIDINCL` calls | their own source | As T1 |
 | T3 | When `connect` times out in `rsdwnlnk` or `rsuplnk`, it fails with a different error from the one the program tests for | their own source | librax25 returns what the kernel returned, so the programs print what they print on Linux |
+| T4 | `axparms --assoc policy` passes an `int` to a request that reads a `long` | the kernel's interface | lsockemud reads a `long` as the kernel did, so the command fails as it does there |
+| T5 | `axparms --forward` is never compiled in, and exits with status 0 | axparms(8) | Nothing: `axparms` makes no request |
+| T6 | `ttylinkd` reads before the start of its table of reasons when no talk daemon answers | its own source | Nothing: the fault does not involve the sockets |
 
 Four more behaviors are listed after the entries.  They are not defects,
 but urf has to allow for them.
@@ -1283,6 +1288,108 @@ is non-blocking, where the kernel fails it with `ENOTCONN`.  `poll` and
 `select` agree with the kernel: the socket is not writable until the
 call connects or fails.
 
+## T4. `axparms --assoc policy` passes an `int` where the kernel reads a `long`
+
+**Where.**  ax25-tools `ax25/axparms.c`, `associate`.  The kernel's side
+is the `SIOCAX25NOUID` case of `ax25_ioctl` in `net/ax25/af_ax25.c`.
+
+**The documentation.**  axparms(8) gives the command as `axparms --assoc
+policy [default|deny]`, and says that it "permits the superuser to have
+all other uid's either default to the actual port name, or to block
+traffic."
+
+**The kernel.**  `SIOCAX25NOUID` reads a `long` from the address it is
+given.  It fails with `EINVAL` unless the value is 0
+(`AX25_NOUID_DEFAULT`) or 1 (`AX25_NOUID_BLOCK`).
+
+**axparms.**  `associate` keeps the policy in an `int` and passes the
+address of that `int`.  Where a `long` is eight octets, the kernel
+therefore reads the four octets of the `int` and the four that follow it
+in the stack frame of `associate`.
+
+**Effect.**  On a 64-bit system the request succeeds only when the four
+octets after the `int` happen to be zero, which depends on the compiler
+and its options.  In the build that urf's tests run (x86-64, GCC, `-O2`)
+they are not zero: `axparms --assoc policy deny` fails with "axparms:
+SIOCAX25NOUID: Invalid argument" and the policy stays as it was.  On a
+32-bit system an `int` and a `long` are the same size, and the command
+works.
+
+**To reproduce.**  On a 64-bit system run `axparms --assoc policy deny`
+as the superuser, and read the first line of `/proc/net/ax25_calls`.
+This was not run on a kernel.  It was run against lsockemud, which reads
+the argument as the kernel does.
+
+**urf.**  lsockemud reads a `long`, so `axparms` gets the result from it
+that the same build would get from a kernel.  The test is
+`axparms_passes_an_int_for_the_association_policy_where_a_long_is_read_and_is_answered_einval`
+in `lsockemud/tests/axparms.rs`.  The fix, a `long` in `associate`,
+belongs in ax25-tools.
+
+## T5. `axparms --forward` is never compiled in
+
+**Where.**  ax25-tools `configure.ac`, and `forward` in
+`ax25/axparms.c`.  The kernel's side is `ax25_fwd_ioctl` in
+`net/ax25/ax25_dev.c`.
+
+**The documentation.**  axparms(8), under "--forward Argument", gives
+`axparms --forward <portfrom> <portto>` and says: "Any packets to be
+transmitted on port portfrom will be transmitted on port portto."
+
+**The kernel.**  The requests that the command would make,
+`SIOCAX25ADDFWD` and `SIOCAX25DELFWD`, are implemented.  They take a
+`struct ax25_fwd_struct`, which glibc's `<netax25/ax25.h>` declares.
+
+**ax25-tools.**  `configure.ac` checks for the structure with
+`AC_CHECK_TYPES`, which defines the macro `HAVE_STRUCT_AX25_FWD_STRUCT`
+when it finds it, and it has done so since commit `a833433` (21 June
+2009).  The body of `forward` is compiled only under `#ifdef
+HAVE_AX25_FWD_STRUCT`, a name that nothing defines.  What is compiled
+instead prints "axparms: Not compiled in with forwarding option." and
+returns 0.
+
+**Effect.**  `axparms --forward` makes no request in any build.  Because
+it exits with status 0, a script that runs it cannot tell that nothing
+was done.
+
+**To reproduce.**  Run `axparms --forward <port> <port>; echo $?` with
+two port names.  It prints the message and 0.
+
+**urf.**  Nothing reaches lsockemud.  The test
+`axparms_built_without_forwarding_says_so_and_asks_nothing_of_lsockemud`
+in `lsockemud/tests/axparms.rs` asserts what the program prints and its
+status.  lsockemud does not offer the two requests in any case, because
+forwarding between ports belongs to packetd's configuration.
+
+## T6. `ttylinkd` reads before its table of reasons when no talk daemon answers
+
+**Where.**  ax25-tools `tcpip/ttylinkd.c`, `send_control` and its caller
+in `main`.
+
+**The source.**  `send_control` sends a request to the talk daemon and
+waits `RING_WAIT` seconds, which is 30, for the reply.  When none comes
+it prints "Talk server not responding after 30 seconds, aborting." and
+returns -1.  The caller treats every result other than `SUCCESS` as a
+refusal by the talk daemon.  It prints a result greater than
+`BADCTLADDR` as a number, and uses any other as an index into
+`Responses`, an array of nine strings.  The value -1 is not greater than
+`BADCTLADDR`, so the caller prints `Responses[-1]`.
+
+**Effect.**  On a machine with no talk daemon, the caller is sent
+"Cannot talk to sysop, reason: " followed by whatever string the word of
+memory before the array points to, if it points to one.  The behavior is
+undefined, and the program may crash instead.
+
+**To reproduce.**  Have `ax25d` start `ttylinkd` for a caller on a
+machine where no talk daemon is running.  `ttylinkd` makes two requests,
+so after a minute the caller receives the two "not responding" lines and
+then the line above.
+
+**urf.**  There is nothing to do, because the fault does not involve the
+sockets that lsockemud provides.  The three tests in
+`lsockemud/tests/ttylinkd.rs`, one for each protocol, assert the text up
+to "reason: " and that a line follows it.
+
 ## Behaviors that are not defects
 
 **A ROSE neighbor's link stays up.**  A Linux node treats a disconnected
@@ -1368,8 +1475,8 @@ request was compared with the NET/ROM manual; its routing was not.
 For libax25, only the functions that read the kernel's files and the
 port files were exercised.  For ax25-tools and ax25-apps, only the
 system calls and library calls that each program makes were read;
-`listen`'s decoders, `ax25rtd`, `ax25mond`, `axgetput`, `axwrapper`,
-`ttylinkd` and `mheard` were not.
+`listen`'s decoders, `ax25rtd`, `ax25mond`, `axgetput`, `axwrapper` and
+`mheard` were not, and of `ttylinkd` only the code that T6 names was.
 For FPAC, only the source that bears on the entries above was read:
 which socket requests and options `fpad` and its node use, and how much
 they read and write at a time.  FPAC's routing daemon and its other
