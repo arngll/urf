@@ -254,6 +254,53 @@ pub(crate) fn list_mailboxes(
         .collect())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Name {
+    pub text: String,
+    pub selectable: bool,
+}
+
+pub(crate) fn matching(mailboxes: &[Mailbox], pattern: &str) -> Vec<Name> {
+    if pattern.is_empty() {
+        return vec![Name { text: String::new(), selectable: false }];
+    }
+    let mut names: Vec<Name> = mailboxes
+        .iter()
+        .map(|mailbox| Name { text: mailbox.to_string(), selectable: true })
+        .collect();
+    if mailboxes.iter().any(|mailbox| matches!(mailbox, Mailbox::Bulletins(_))) {
+        names.push(Name { text: "Bulletins".into(), selectable: false });
+    }
+    names.retain(|name| matches(pattern, &name.text));
+    names
+}
+
+fn matches(pattern: &str, name: &str) -> bool {
+    if name == "INBOX" {
+        return matches_exactly(&pattern.to_ascii_uppercase(), name);
+    }
+    matches_exactly(pattern, name)
+}
+
+fn matches_exactly(pattern: &str, name: &str) -> bool {
+    let name = name.as_bytes();
+    let mut reached = vec![false; name.len() + 1];
+    reached[0] = true;
+    for wanted in pattern.bytes() {
+        let is_wildcard = matches!(wanted, b'*' | b'%');
+        let mut next = if is_wildcard { reached.clone() } else { vec![false; reached.len()] };
+        for (at, &octet) in name.iter().enumerate() {
+            next[at + 1] |= match wanted {
+                b'*' => next[at],
+                b'%' => next[at] && octet != b'/',
+                _ => reached[at] && octet == wanted,
+            };
+        }
+        reached = next;
+    }
+    reached[name.len()]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -543,6 +590,19 @@ mod tests {
         assert_eq!("Nonexistent".parse::<Mailbox>(), Err(NoSuchMailbox));
         assert_eq!(Mailbox::Bulletins("WX".into()).to_string(), "Bulletins/WX");
         assert_eq!(Mailbox::Inbox.to_string(), "INBOX");
+    }
+
+    #[test]
+    fn a_percent_sign_stops_at_the_hierarchy_delimiter_and_an_asterisk_does_not() {
+        assert!(matches("*", "Bulletins/WX"));
+        assert!(matches("Bull*X", "Bulletins/WX"));
+        assert!(matches("%/%", "Bulletins/WX"));
+        assert!(matches("Bulletins/%", "Bulletins/WX"));
+        assert!(matches("Bulletins/WX*", "Bulletins/WX"));
+        assert!(!matches("%", "Bulletins/WX"));
+        assert!(!matches("Bulletins", "Bulletins/WX"));
+        assert!(!matches("bulletins/wx", "Bulletins/WX"));
+        assert!(matches("inbox", "INBOX"));
     }
 
     // ── list_mailboxes ───────────────────────────────────────

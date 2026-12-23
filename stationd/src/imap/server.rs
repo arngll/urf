@@ -18,8 +18,10 @@ use imap_next::imap_types::envelope::{Address, Envelope};
 use imap_next::imap_types::fetch::{
     MacroOrMessageDataItemNames, MessageDataItem, MessageDataItemName, Part, Section,
 };
-use imap_next::imap_types::flag::{Flag, FlagFetch, FlagPerm, StoreResponse, StoreType};
-use imap_next::imap_types::mailbox::Mailbox;
+use imap_next::imap_types::flag::{
+    Flag, FlagFetch, FlagNameAttribute, FlagPerm, StoreResponse, StoreType,
+};
+use imap_next::imap_types::mailbox::{ListMailbox, Mailbox};
 use imap_next::imap_types::response::{Capability, Code, Data, Greeting, Status};
 use imap_next::imap_types::search::SearchKey;
 use imap_next::imap_types::sequence::{SeqOrUid, Sequence, SequenceSet};
@@ -109,7 +111,6 @@ async fn run_imap_session(
                     CommandBody::Login { username, password } => {
                         conn.login(tag, username.as_ref(), password.declassify().as_ref()).await;
                     }
-                    CommandBody::List { .. } | CommandBody::Lsub { .. } => conn.list(tag),
                     body => conn.mailbox_command(tag, body),
                 }
             }
@@ -144,6 +145,19 @@ impl Connection<'_> {
         match body {
             CommandBody::Select { mailbox } => self.select(tag, &mailbox, Access::ReadWrite),
             CommandBody::Examine { mailbox } => self.select(tag, &mailbox, Access::ReadOnly),
+            CommandBody::List { reference, mailbox_wildcard } => {
+                self.list(tag, &pattern(&reference, &mailbox_wildcard), Listing::List);
+            }
+            CommandBody::Lsub { reference, mailbox_wildcard } => {
+                self.list(tag, &pattern(&reference, &mailbox_wildcard), Listing::Lsub);
+            }
+            CommandBody::Status { mailbox, item_names } => self.status(tag, mailbox, &item_names),
+            body => self.message_command(tag, body),
+        }
+    }
+
+    fn message_command(&mut self, tag: Tag, body: CommandBody<'static>) {
+        match body {
             CommandBody::Fetch { sequence_set, macro_or_item_names, uid } => {
                 self.fetch(tag, &sequence_set, &macro_or_item_names, uid);
             }
@@ -155,7 +169,6 @@ impl Connection<'_> {
             }
             CommandBody::Close => self.close(tag),
             CommandBody::Expunge => self.expunge(tag),
-            CommandBody::Status { mailbox, item_names } => self.status(tag, mailbox, &item_names),
             _ => enqueue_bad(&mut self.server, tag, "Command not supported"),
         }
     }
@@ -207,31 +220,28 @@ impl Connection<'_> {
         }
     }
 
-    fn list(&mut self, tag: Tag) {
+    fn list(&mut self, tag: Tag, pattern: &str, listing: Listing) {
         if self.authenticated(&tag).is_none() {
             return;
         }
-        match session::list_mailboxes(self.messages) {
-            Ok(mailboxes) => {
-                let delim = Some(QuotedChar::try_from('/').unwrap());
-                for mb in &mailboxes {
-                    let mbox = match mb {
-                        session::Mailbox::Inbox => Mailbox::Inbox,
-                        named => Mailbox::try_from(named.to_string()).unwrap_or(Mailbox::Inbox),
-                    };
-                    self.server.enqueue_data(Data::List {
-                        items: vec![],
-                        delimiter: delim,
-                        mailbox: mbox.into_static(),
-                    });
-                }
-                enqueue_ok(&mut self.server, tag, "LIST completed");
-            }
+        let mailboxes = match session::list_mailboxes(self.messages) {
+            Ok(mailboxes) => mailboxes,
             Err(e) => {
                 log::error!("IMAP LIST error: {e}");
                 enqueue_no(&mut self.server, tag, "LIST failed");
+                return;
+            }
+        };
+        for name in session::matching(&mailboxes, pattern) {
+            if let Ok(mailbox) = Mailbox::try_from(name.text) {
+                self.server.enqueue_data(listing.data(mailbox, name.selectable));
             }
         }
+        let completed = match listing {
+            Listing::List => "LIST completed",
+            Listing::Lsub => "LSUB completed",
+        };
+        enqueue_ok(&mut self.server, tag, completed);
     }
 
     fn select(&mut self, tag: Tag, mailbox: &Mailbox<'_>, access: Access) {
@@ -551,6 +561,34 @@ async fn drain_and_close(stream: &mut Stream, server: &mut Server) {
 }
 
 // ── Mailbox helpers ─────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy)]
+enum Listing {
+    List,
+    Lsub,
+}
+
+impl Listing {
+    fn data(self, mailbox: Mailbox<'static>, selectable: bool) -> Data<'static> {
+        let items = if selectable { vec![] } else { vec![FlagNameAttribute::Noselect] };
+        let delimiter = Some(QuotedChar::try_from('/').unwrap());
+        match self {
+            Self::List => Data::List { items, delimiter, mailbox },
+            Self::Lsub => Data::Lsub { items, delimiter, mailbox },
+        }
+    }
+}
+
+fn pattern(reference: &Mailbox<'_>, wildcard: &ListMailbox<'_>) -> String {
+    let wildcard = match wildcard {
+        ListMailbox::Token(token) => token.as_ref(),
+        ListMailbox::String(string) => string.as_ref(),
+    };
+    if wildcard.is_empty() {
+        return String::new();
+    }
+    format!("{}{}", mailbox_name(reference), String::from_utf8_lossy(wildcard))
+}
 
 fn mailbox_name(mailbox: &Mailbox<'_>) -> String {
     match mailbox {
