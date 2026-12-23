@@ -7,10 +7,8 @@ use urf::types::ax25::Hop;
 
 use super::*;
 use crate::config::Erratum;
+use crate::testing::addresses::G4KLX_REPEATED_LAST;
 
-const N0CALL_HEARD: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x60];
-const G4KLX_HEARD: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x60];
-const G4KLX_REPEATED_LAST: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0xe1];
 const KZ2X_1_REPEATED_LAST: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0xe3];
 
 impl Lsockemud {
@@ -64,7 +62,7 @@ fn ui(source: &str, destination: &str, pid: u8, info: &[u8]) -> wire::Received {
 }
 
 fn from_n0call(frame: &[u8]) -> Heard {
-    let address = sockaddr_ax25(N0CALL_HEARD, 1, &[G4KLX_REPEATED_LAST]);
+    let address = sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_REPEATED_LAST]);
     Heard { frame: frame.to_vec(), address }
 }
 
@@ -196,7 +194,7 @@ async fn a_text_frame_reaches_the_datagram_socket_connected_to_its_source_and_no
     recorder.hears(0, ui("G4KLX", "KZ2X-1", 0xf0, b"greetings"));
     recorder.hears(0, ui("N0CALL", "KZ2X-1", 0xcc, b"ip"));
     assert_eq!(heard(&n0call, 1).await, [from_n0call(b"hello")]);
-    let from_g4klx = sockaddr_ax25(G4KLX_HEARD, 1, &[G4KLX_REPEATED_LAST]);
+    let from_g4klx = sockaddr_ax25(G4KLX_WRITTEN, 1, &[G4KLX_REPEATED_LAST]);
     let expected = Heard { frame: b"greetings".to_vec(), address: from_g4klx };
     assert_eq!(heard(&g4klx, 1).await, [expected]);
     tokio::time::sleep(HELD_OFF).await;
@@ -220,7 +218,7 @@ async fn a_datagram_socket_reads_a_frame_from_a_neighbor_with_drop_first_datagra
     recorder.hears(0, ui("N0CALL", "KZ2X-1", 0xf0, b"xhello"));
     recorder.hears(0, ui("G4KLX", "KZ2X-1", 0xf0, b"xgreetings"));
     assert_eq!(heard(&n0call, 1).await, [from_n0call(b"hello")]);
-    let from_g4klx = sockaddr_ax25(G4KLX_HEARD, 1, &[G4KLX_REPEATED_LAST]);
+    let from_g4klx = sockaddr_ax25(G4KLX_WRITTEN, 1, &[G4KLX_REPEATED_LAST]);
     let expected = Heard { frame: b"xgreetings".to_vec(), address: from_g4klx };
     assert_eq!(heard(&g4klx, 1).await, [expected]);
 }
@@ -302,6 +300,6 @@ async fn a_ui_frame_from_a_digipeater_that_is_an_interface_is_heard_with_its_bit
         ..ui("N0CALL", "KZ2X-7", 0xf0, b"hi")
     };
     recorder.hears(0, through_kz2x_1);
-    let address = sockaddr_ax25(N0CALL_HEARD, 1, &[KZ2X_1_REPEATED_LAST]);
+    let address = sockaddr_ax25(N0CALL_WRITTEN, 1, &[KZ2X_1_REPEATED_LAST]);
     assert_eq!(heard(&socket, 1).await, [Heard { frame: b"\xf0hi".to_vec(), address }]);
 }

@@ -17,24 +17,19 @@ use urf::wire::station::Identity;
 use urf::wire::{Bounded, Local, Settings, State as CircuitState, Via};
 
 use super::*;
-use crate::config::Config;
 use crate::linux::proc::{NeighborNumbers, RoseRouting};
 use crate::names::Protocol as _;
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::Seqpacket as _;
-use crate::testing::interfaces;
+use crate::testing::addresses::{
+    FAR, G4KLX, G4KLX_WRITTEN, KZ2X_1, KZ2X_1_WRITTEN, N0CALL_7, N0CALL_7_WRITTEN, NULL, ROSE0,
+};
+use crate::testing::calls::{bind, connect, connect_nonblocking, getsockopt, ioctl, listen};
+use crate::testing::seqpacket::{answered, decide, done, int, refused};
+use crate::testing::{configured, interfaces};
 
 const ROSE_FAMILY: [u8; 2] = [0x0b, 0x00];
-const ROSE0: [u8; 5] = [0x31, 0x00, 0x12, 0x34, 0x56];
-const FAR: [u8; 5] = [0x31, 0x00, 0x76, 0x54, 0x32];
-const KZ2X_1: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];
-const KZ2X_1_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62];
-const N0CALL_7: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x0e];
-const N0CALL_7_WRITTEN: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x6e];
-const G4KLX: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x00];
-const G4KLX_WRITTEN: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x60];
-const NULL: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
 const PADDING: [u8; 2] = [0, 0];
 
 const SOL_SOCKET: i32 = 1;
@@ -72,24 +67,8 @@ interface "rose1" { rose { address "3100999999"; }; }
 interface "rose0" { rose { address "3100123456"; }; }
 "#;
 
-fn configured(config: &str) -> Interfaces {
-    Interfaces::new(Config::parse(config).unwrap().interfaces)
-}
-
-fn decide(socket: &mut Seqpacket, call: Call) -> Decision<Seqpacket> {
-    socket.decide(call, Association::AnyAddress, Privilege::Unprivileged, &interfaces())
-}
-
 fn decide_as(socket: &mut Seqpacket, call: Call, association: Association) -> Decision<Seqpacket> {
     socket.decide(call, association, Privilege::Unprivileged, &interfaces())
-}
-
-fn refused(errno: Errno) -> Decision<Seqpacket> {
-    Decision::Reply(Reply::Failed { errno: errno.raw_os_error() })
-}
-
-fn done(data: &[u8]) -> Decision<Seqpacket> {
-    Decision::Reply(Reply::Done { result: 0, data: data.to_vec() })
 }
 
 fn short(address: [u8; 5], call: [u8; 7]) -> Vec<u8> {
@@ -104,36 +83,8 @@ fn full(address: [u8; 5], call: [u8; 7], digipeaters: &[[u8; 7]]) -> Vec<u8> {
     octets
 }
 
-fn bind(octets: Vec<u8>) -> Call {
-    Call::Bind { address: octets }
-}
-
-fn connect(octets: Vec<u8>) -> Call {
-    Call::Connect { nonblocking: false, address: octets }
-}
-
-fn connect_nonblocking(octets: Vec<u8>) -> Call {
-    Call::Connect { nonblocking: true, address: octets }
-}
-
-fn listen(backlog: i32) -> Call {
-    Call::Listen { backlog }
-}
-
-fn ioctl(request: u64, argument: &[u8]) -> Call {
-    Call::Ioctl { request, argument: argument.to_vec() }
-}
-
 fn setsockopt(name: i32, value: u32) -> Call {
     Call::SetSockOpt { level: SOL_ROSE_LEVEL, name, value: value.to_le_bytes().to_vec() }
-}
-
-fn getsockopt(level: i32, name: i32, length: u32) -> Call {
-    Call::GetSockOpt { level, name, length }
-}
-
-fn int(socket: &mut Seqpacket, level: i32, name: i32) -> Decision<Seqpacket> {
-    decide(socket, getsockopt(level, name, 4))
 }
 
 fn rose(digits: &str) -> urf::types::rose::Address {
@@ -236,13 +187,6 @@ fn caller() -> Caller {
         },
         lci: Lci::try_from(9).unwrap(),
         user_data: UserData::default(),
-    }
-}
-
-fn answered(socket: &Seqpacket, waiting: u32) -> Answer<Seqpacket> {
-    match socket.decide_call(&caller(), waiting, &interfaces()) {
-        CallDecision::Answer(answer) => *answer,
-        CallDecision::Refuse => panic!("the call was refused"),
     }
 }
 
@@ -444,7 +388,7 @@ fn a_call_placed_with_no_options_set_carries_no_options() {
 fn a_call_answered_with_no_options_set_carries_no_options() {
     let mut listener = bound();
     listening(&mut listener, 5);
-    let Answer { settings, .. } = answered(&listener, 0);
+    let Answer { settings, .. } = answered(&listener, &caller(), 0);
     assert_eq!(settings, Settings::default());
 }
 
@@ -685,7 +629,7 @@ fn a_call_to_a_null_callsign_listener_makes_a_socket_named_by_the_callsign_calle
         panic!("listen held no name");
     };
     listener.bound(held);
-    let Answer { mut socket, caller, .. } = answered(&listener, 0);
+    let Answer { mut socket, caller, .. } = answered(&listener, &caller(), 0);
     assert_eq!(caller, callers_name());
     assert_eq!(decide(&mut socket, Call::GetSockName), done(&called_name()));
     assert_eq!(decide(&mut socket, Call::GetPeerName), done(&callers_name()));
@@ -750,7 +694,7 @@ fn a_call_is_answered_with_the_options_set_and_makes_a_socket_named_as_the_kerne
     decide(&mut listener, setsockopt(ROSE_QBITINCL, 1));
     decide(&mut listener, ioctl(SIOCRSSCAUSE, &[0x05, 0x01]));
     listening(&mut listener, 5);
-    let Answer { settings, mut socket, caller } = answered(&listener, 0);
+    let Answer { settings, mut socket, caller } = answered(&listener, &caller(), 0);
     let options =
         vec![Setting::T1(Duration::from_secs(30)), Setting::HoldBack(Duration::from_secs(9))];
     assert_eq!(settings, Settings::new(options).unwrap());
@@ -781,7 +725,7 @@ fn with_rose_defer_the_socket_holds_the_call_ringing_until_siocrsaccept_answers_
     let mut listener = bound();
     decide(&mut listener, setsockopt(ROSE_DEFER, 1));
     listening(&mut listener, 5);
-    let Answer { mut socket, caller, .. } = answered(&listener, 0);
+    let Answer { mut socket, caller, .. } = answered(&listener, &caller(), 0);
     assert_eq!(caller, callers_name());
     assert_eq!(socket.ringing(), Ringing::Held);
     assert_eq!(socket.reading(), Reading::Nothing);
@@ -944,7 +888,7 @@ fn a_call_is_placed_and_answered_with_a_timer_no_longer_than_packetd_allows() {
         let mut listener = bound();
         assert_eq!(decide(&mut listener, setsockopt(option, value)), done(&[]));
         listening(&mut listener, 5);
-        assert_eq!(answered(&listener, 0).settings, given, "{option} {value}");
+        assert_eq!(answered(&listener, &caller(), 0).settings, given, "{option} {value}");
     }
 }
 
@@ -1210,7 +1154,7 @@ fn a_rose_socket_holding_a_call_ringing_has_the_neighbor_and_channel_it_came_on(
     let mut listener = bound();
     decide(&mut listener, setsockopt(ROSE_DEFER, 1));
     listening(&mut listener, 5);
-    let Answer { socket, .. } = answered(&listener, 0);
+    let Answer { socket, .. } = answered(&listener, &caller(), 0);
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 009 00002  5  0  0  0   0 200 180 180   5   0/000     0     0 4711\n";
     assert_eq!(line_at(&socket, Reported::Caller(&caller()), 1).as_deref(), Some(expected));
 }
@@ -1281,11 +1225,11 @@ fn a_rose_socket_made_for_a_call_has_the_caller_and_the_listeners_options_and_ri
     let mut listener = bound();
     assert_eq!(decide(&mut listener, setsockopt(ROSE_T1, 45)), done(&[]));
     listening(&mut listener, 5);
-    let Answer { socket, .. } = answered(&listener, 0);
+    let Answer { socket, .. } = answered(&listener, &caller(), 0);
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  3  0  0  0   0  45 180 180   5   0/000     0     0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
     decide(&mut listener, setsockopt(ROSE_DEFER, 1));
-    let Answer { socket, .. } = answered(&listener, 0);
+    let Answer { socket, .. } = answered(&listener, &caller(), 0);
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 000 00000  5  0  0  0   0  45 180 180   5   0/000     0     0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
 }
@@ -1433,7 +1377,7 @@ fn an_empty_read_on_a_connected_socket_or_one_holding_a_call_ringing_is_nothing_
     let mut listener = bound();
     decide(&mut listener, setsockopt(ROSE_DEFER, 1));
     listening(&mut listener, 5);
-    assert_eq!(answered(&listener, 0).socket.empty_read(at(50)), nothing_wrong);
+    assert_eq!(answered(&listener, &caller(), 0).socket.empty_read(at(50)), nothing_wrong);
 }
 
 #[test]

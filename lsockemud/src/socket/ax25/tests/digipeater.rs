@@ -3,14 +3,9 @@
 use urf::wire::ax25::Behalf;
 
 use super::*;
+use crate::testing::addresses::repeated;
 
 const AX25_IAMDIGI: i32 = 12;
-
-fn marked(octets: [u8; 7]) -> [u8; 7] {
-    let mut marked = octets;
-    marked[6] |= 0x80;
-    marked
-}
 
 fn with_iamdigi(mut socket: Seqpacket) -> Seqpacket {
     assert_eq!(decide(&mut socket, setsockopt(AX25_IAMDIGI, &int(1))), done(&[]));
@@ -117,7 +112,12 @@ fn a_call_through_a_digipeater_listener_gives_the_caller_by_the_path_back_marked
     let peer = sockaddr_ax25(
         N0CALL_WRITTEN,
         4,
-        &[marked(KZ2X_1_WRITTEN), marked(KZ2X_2_WRITTEN), marked(KZ2X_7_WRITTEN), G4KLX_WRITTEN],
+        &[
+            repeated(KZ2X_1_WRITTEN),
+            repeated(KZ2X_2_WRITTEN),
+            repeated(KZ2X_7_WRITTEN),
+            G4KLX_WRITTEN,
+        ],
     );
     assert_eq!(caller, peer);
     assert_eq!(settings, Settings::new(vec![Setting::Pid(ClientPid::TEXT)]).unwrap());
@@ -173,7 +173,7 @@ fn ax25_iamdigi_given_the_value_a_listening_socket_has_changes_nothing() {
 #[test]
 fn connect_with_ax25_iamdigi_places_the_call_through_the_last_digipeater_marked_for_the_socket() {
     let mut socket = with_iamdigi(bound_on_vhf());
-    let path = sockaddr_ax25(N0CALL, 3, &[marked(KZ2X_2), marked(KZ2X_1), G4KLX]);
+    let path = sockaddr_ax25(N0CALL, 3, &[repeated(KZ2X_2), repeated(KZ2X_1), G4KLX]);
     let expected = through("KZ2X-7", &["KZ2X-2"], "KZ2X-1", &["G4KLX"]);
     assert_eq!(decide(&mut socket, connect(path.clone())), Decision::Place(expected));
     socket.connected(Asker::Waiting);
@@ -187,7 +187,7 @@ fn connect_with_ax25_iamdigi_places_the_call_through_the_last_digipeater_marked_
 #[test]
 fn connect_with_ax25_iamdigi_goes_behind_every_digipeater_before_the_last_one_marked() {
     let mut socket = with_iamdigi(bound_on_vhf());
-    let path = sockaddr_ax25(N0CALL, 2, &[KZ2X_2, marked(KZ2X_1)]);
+    let path = sockaddr_ax25(N0CALL, 2, &[KZ2X_2, repeated(KZ2X_1)]);
     let expected = through("KZ2X-7", &["KZ2X-2"], "KZ2X-1", &[]);
     assert_eq!(decide(&mut socket, connect(path.clone())), Decision::Place(expected));
     socket.connected(Asker::Waiting);
@@ -197,7 +197,7 @@ fn connect_with_ax25_iamdigi_goes_behind_every_digipeater_before_the_last_one_ma
 #[test]
 fn connect_with_ax25_iamdigi_and_its_only_digipeater_marked_has_none_behind_it() {
     let mut socket = with_iamdigi(bound_on_vhf());
-    let path = sockaddr_ax25(N0CALL, 1, &[marked(KZ2X_1)]);
+    let path = sockaddr_ax25(N0CALL, 1, &[repeated(KZ2X_1)]);
     let expected = through("KZ2X-7", &[], "KZ2X-1", &[]);
     assert_eq!(decide(&mut socket, connect(path)), Decision::Place(expected));
 }
@@ -211,7 +211,7 @@ fn connect_with_ax25_iamdigi_and_no_digipeater_marked_is_an_ordinary_call() {
 #[test]
 fn connect_without_ax25_iamdigi_ignores_the_marks_and_getpeername_gives_them_back() {
     let mut socket = bound_on_vhf();
-    let path = sockaddr_ax25(N0CALL, 1, &[marked(G4KLX)]);
+    let path = sockaddr_ax25(N0CALL, 1, &[repeated(G4KLX)]);
     assert_eq!(decide(&mut socket, connect(path.clone())), placing(Vec::new()));
     socket.connected(Asker::Waiting);
     assert_eq!(decide(&mut socket, Call::GetPeerName), done(&path));
@@ -223,7 +223,7 @@ fn connect_without_ax25_iamdigi_ignores_the_marks_and_getpeername_gives_them_bac
 fn connect_through_a_digipeater_carries_the_options_set_but_no_pid() {
     let mut socket = with_iamdigi(bound_on_vhf());
     assert_eq!(decide(&mut socket, setsockopt(2, &int(5))), done(&[]));
-    let path = sockaddr_ax25(N0CALL, 1, &[marked(KZ2X_1)]);
+    let path = sockaddr_ax25(N0CALL, 1, &[repeated(KZ2X_1)]);
     let mut expected = through("KZ2X-7", &[], "KZ2X-1", &[]);
     expected.dial.options = Settings::new(vec![Setting::T1(Duration::from_secs(5))]).unwrap();
     assert_eq!(decide(&mut socket, connect(path)), Decision::Place(expected));
@@ -233,7 +233,7 @@ fn connect_through_a_digipeater_carries_the_options_set_but_no_pid() {
 fn connect_through_a_digipeater_carries_a_timer_no_longer_than_packetd_allows() {
     let mut socket = with_iamdigi(bound_on_vhf());
     assert_eq!(decide(&mut socket, setsockopt(AX25_T1, &int(301))), done(&[]));
-    let path = sockaddr_ax25(N0CALL, 1, &[marked(KZ2X_1)]);
+    let path = sockaddr_ax25(N0CALL, 1, &[repeated(KZ2X_1)]);
     let mut expected = through("KZ2X-7", &[], "KZ2X-1", &[]);
     expected.dial.options = Settings::new(vec![Setting::T1(Duration::from_secs(300))]).unwrap();
     assert_eq!(decide(&mut socket, connect(path)), Decision::Place(expected));
@@ -244,6 +244,6 @@ fn connect_through_a_digipeater_from_a_socket_of_another_protocol_is_einval() {
     let mut socket = Seqpacket::new(ClientPid::try_from(0x06).unwrap());
     socket.bound(Holding::Station(digipeater_on_vhf()));
     let mut socket = with_iamdigi(socket);
-    let path = sockaddr_ax25(N0CALL, 1, &[marked(KZ2X_1)]);
+    let path = sockaddr_ax25(N0CALL, 1, &[repeated(KZ2X_1)]);
     assert_eq!(decide(&mut socket, connect(path)), refused(Errno::INVAL));
 }

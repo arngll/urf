@@ -9,10 +9,8 @@ use urf::wire::netrom::{self, Caller, Established, NeighborSettings};
 use urf::wire::station::{Neighbor, NeighborOptions, NeighborStatus, Routes};
 
 use super::*;
+use crate::testing::addresses::{KZ2X_2, KZ2X_2_WRITTEN};
 use crate::testing::sockaddr_netrom;
-
-const KZ2X_2: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x04];
-const KZ2X_2_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x64];
 
 const SOL_NETROM: i32 = 259;
 const NETROM_T1: i32 = 1;

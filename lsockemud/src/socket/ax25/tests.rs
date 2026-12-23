@@ -26,19 +26,13 @@ use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::Controlled;
 use crate::socket::Seqpacket as _;
-use crate::testing::{interfaces, sockaddr_ax25};
-
-const KZ2X_1: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];
-const KZ2X_1_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62];
-const KZ2X_2: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x04];
-const KZ2X_2_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x64];
-const KZ2X_7: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x0e];
-const KZ2X_7_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x6e];
-const N0CALL: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x00];
-const N0CALL_WRITTEN: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x60];
-const G4KLX: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x00];
-const G4KLX_WRITTEN: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x60];
-const NULL: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
+use crate::testing::addresses::{
+    G4KLX, G4KLX_WRITTEN, KZ2X_1, KZ2X_1_WRITTEN, KZ2X_2, KZ2X_2_WRITTEN, KZ2X_7, KZ2X_7_WRITTEN,
+    N0CALL, N0CALL_WRITTEN, NULL,
+};
+use crate::testing::calls::{bind, connect, connect_nonblocking, getsockopt, ioctl, listen};
+use crate::testing::seqpacket::{decide, done, refused};
+use crate::testing::{interfaces, short_sockaddr_ax25 as short, sockaddr_ax25, to_n0call};
 
 const SOL_SOCKET: i32 = 1;
 const SOL_AX25_LEVEL: i32 = 257;
@@ -58,44 +52,12 @@ fn text() -> Seqpacket {
     Seqpacket::new(ClientPid::TEXT)
 }
 
-fn decide(socket: &mut Seqpacket, call: Call) -> Decision<Seqpacket> {
-    socket.decide(call, Association::AnyAddress, Privilege::Unprivileged, &interfaces())
-}
-
-fn refused(errno: Errno) -> Decision<Seqpacket> {
-    Decision::Reply(Reply::Failed { errno: errno.raw_os_error() })
-}
-
-fn done(data: &[u8]) -> Decision<Seqpacket> {
-    Decision::Reply(Reply::Done { result: 0, data: data.to_vec() })
-}
-
-fn bind(octets: Vec<u8>) -> Call {
-    Call::Bind { address: octets }
-}
-
-fn connect(octets: Vec<u8>) -> Call {
-    Call::Connect { nonblocking: false, address: octets }
-}
-
-fn connect_nonblocking(octets: Vec<u8>) -> Call {
-    Call::Connect { nonblocking: true, address: octets }
-}
-
 fn setsockopt(name: i32, value: &[u8]) -> Call {
     Call::SetSockOpt { level: SOL_AX25_LEVEL, name, value: value.to_vec() }
 }
 
-fn getsockopt(level: i32, name: i32, length: u32) -> Call {
-    Call::GetSockOpt { level, name, length }
-}
-
 fn int(value: u32) -> [u8; 4] {
     value.to_le_bytes()
-}
-
-fn short(call: [u8; 7]) -> Vec<u8> {
-    [&[0x03, 0x00][..], &call, &[0, 0, 0, 0, 0, 0, 0]].concat()
 }
 
 fn port(interface: &str, name: &str, address: &str) -> Port {
@@ -129,10 +91,6 @@ fn bound(address: &str, on: Ports<Port>) -> Seqpacket {
 
 fn bound_on_vhf() -> Seqpacket {
     bound("KZ2X-7", Ports::One(vhf()))
-}
-
-fn to_n0call() -> Vec<u8> {
-    sockaddr_ax25(N0CALL, 1, &[G4KLX])
 }
 
 fn from(address: &str, port: &str) -> Name {
@@ -939,10 +897,6 @@ fn with_pidincl_a_packet_received_gains_the_pid_in_front() {
     assert_eq!(socket.received(Bytes::new()), Bytes::from_static(b"\xf0"));
 }
 
-fn listen(backlog: i32) -> Call {
-    Call::Listen { backlog }
-}
-
 fn listener(on: Ports<Port>, iamdigi: Iamdigi, backlog: i32) -> Holding {
     let hold = Hold { address: id("KZ2X-7"), on };
     Holding::Listener { hold, iamdigi, backlog: Backlog::new(backlog) }
@@ -1158,10 +1112,6 @@ const SET_CONNECTED: [u8; 76] = [
     0, 0, 5, 0, 0, 0, 0x80, 0, 0, 0, 4, 0, 0, 0,
 ];
 
-fn ioctl(request: u64) -> Call {
-    Call::Ioctl { request, argument: Vec::new() }
-}
-
 fn with_options_set(mut socket: Seqpacket) -> Seqpacket {
     for (name, value) in [(2, 5), (3, 12), (9, 2), (10, 200)] {
         assert_eq!(decide(&mut socket, setsockopt(name, &int(value))), done(&[]), "{name}");
@@ -1213,10 +1163,10 @@ fn circuit_status() -> CircuitStatus<Ax25> {
 fn siocax25getinfo_before_a_call_is_the_options_read_in_the_state_disconnected() {
     let mut listener = listening(Ports::One(vhf()), 5);
     for mut socket in [text(), bound_on_vhf(), listener.clone()] {
-        let decided = decide(&mut socket, ioctl(SIOCAX25GETINFO));
+        let decided = decide(&mut socket, ioctl(SIOCAX25GETINFO, &[]));
         assert_eq!(decided, done(&DEFAULTS_DISCONNECTED));
     }
-    let decided = decide(&mut listener, ioctl(SIOCAX25GETINFOOLD));
+    let decided = decide(&mut listener, ioctl(SIOCAX25GETINFOOLD, &[]));
     assert_eq!(decided, done(&DEFAULTS_DISCONNECTED[..52]));
 }
 
@@ -1224,14 +1174,14 @@ fn siocax25getinfo_before_a_call_is_the_options_read_in_the_state_disconnected()
 fn siocax25getinfo_before_a_call_gives_the_window_and_paclen_the_socket_was_set_to() {
     let mut socket = with_options_set(bound_on_vhf());
     assert_eq!(decide(&mut socket, setsockopt(1, &int(6))), done(&[]));
-    assert_eq!(decide(&mut socket, ioctl(SIOCAX25GETINFO)), done(&SET_DISCONNECTED));
+    assert_eq!(decide(&mut socket, ioctl(SIOCAX25GETINFO, &[])), done(&SET_DISCONNECTED));
 }
 
 #[test]
 fn siocax25getinfo_while_a_call_is_placed_is_the_options_set_in_the_state_awaiting_connection() {
     let mut socket = with_options_set(bound_on_vhf());
     decide(&mut socket, connect_nonblocking(to_n0call()));
-    let decided = decide(&mut socket, ioctl(SIOCAX25GETINFOOLD));
+    let decided = decide(&mut socket, ioctl(SIOCAX25GETINFOOLD, &[]));
     assert_eq!(decided, done(&SET_AWAITING_CONNECTION));
 }
 
@@ -1240,21 +1190,21 @@ fn siocax25getinfo_after_a_call_failed_is_the_state_disconnected_again() {
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect_nonblocking(to_n0call()));
     socket.failed(Errno::TIMEDOUT, Asker::Waiting);
-    let decided = decide(&mut socket, ioctl(SIOCAX25GETINFO));
+    let decided = decide(&mut socket, ioctl(SIOCAX25GETINFO, &[]));
     assert_eq!(decided, done(&DEFAULTS_DISCONNECTED));
 }
 
 #[test]
 fn siocax25getinfo_on_a_connected_socket_asks_for_the_circuits_status_in_the_form_asked() {
     let mut socket = connected();
-    let decided = decide(&mut socket, ioctl(SIOCAX25GETINFO));
+    let decided = decide(&mut socket, ioctl(SIOCAX25GETINFO, &[]));
     assert_eq!(decided, Decision::Ask(Ask::Status(InfoForm::Present)));
-    let decided = decide(&mut socket, ioctl(SIOCAX25GETINFOOLD));
+    let decided = decide(&mut socket, ioctl(SIOCAX25GETINFOOLD, &[]));
     assert_eq!(decided, Decision::Ask(Ask::Status(InfoForm::Deprecated)));
     let mut established = bound_on_vhf();
     decide(&mut established, connect_nonblocking(to_n0call()));
     established.connected(Asker::Waiting);
-    let decided = decide(&mut established, ioctl(SIOCAX25GETINFO));
+    let decided = decide(&mut established, ioctl(SIOCAX25GETINFO, &[]));
     assert_eq!(decided, Decision::Ask(Ask::Status(InfoForm::Present)));
 }
 
@@ -1273,7 +1223,7 @@ fn the_info_of_a_circuit_is_the_options_with_its_window_paclen_and_unsent_in_the
 fn any_other_ioctl_on_an_ax25_socket_is_einval_in_every_state() {
     for mut socket in [text(), bound_on_vhf(), connected(), listening(Ports::Every, 5)] {
         for request in [0x89e0, 0x5411, 0x541b, 0x890d] {
-            let decided = decide(&mut socket, ioctl(request));
+            let decided = decide(&mut socket, ioctl(request, &[]));
             assert_eq!(decided, refused(Errno::INVAL), "{request:#x}");
         }
     }

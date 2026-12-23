@@ -18,20 +18,16 @@ use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::Privilege;
 use crate::socket::ax25::{Hold, Port, Ports};
-use crate::testing::{interfaces, sockaddr_ax25};
+use crate::testing::addresses::{
+    G4KLX, G4KLX_REPEATED_LAST, KZ2X_1, KZ2X_1_WRITTEN, KZ2X_7_WRITTEN, N0CALL, N0CALL_WRITTEN,
+    NULL,
+};
+use crate::testing::calls::{connect, getsockopt};
+use crate::testing::{interfaces, short_sockaddr_ax25 as short, sockaddr_ax25, to_n0call};
 
-const KZ2X_1: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];
-const KZ2X_1_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62];
-const KZ2X_7_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x6e];
-const N0CALL: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x00];
-const N0CALL_WRITTEN: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x60];
-const N0CALL_HEARD: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x60];
 const N0CALL_HEARD_ALONE_AS_RESPONSE: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0xe1];
-const G4KLX: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x00];
-const G4KLX_REPEATED_LAST: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0xe1];
 const KZ2X_1_REPEATED: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0xe2];
-const NULL: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
-const UNBOUND_NAME: [u8; 7] = [0, 0, 0, 0, 0, 0, 0];
+const UNBOUND_NAME: [u8; 7] = [0; 7];
 
 const SOL_SOCKET: i32 = 1;
 const SOL_AX25: i32 = 257;
@@ -79,10 +75,6 @@ fn dropping_n0calls_first_octet() -> Neighbors {
     Neighbors(BTreeMap::from([(id("N0CALL"), errata)]))
 }
 
-fn short(call: [u8; 7]) -> Vec<u8> {
-    [&[0x03, 0x00][..], &call, &[0, 0, 0, 0, 0, 0, 0]].concat()
-}
-
 fn vhf() -> Port {
     Port {
         interface: interface::Name::parse("ax0").unwrap(),
@@ -112,20 +104,8 @@ fn with_pidincl(mut socket: Datagram) -> Datagram {
     socket
 }
 
-fn to_n0call() -> Vec<u8> {
-    sockaddr_ax25(N0CALL, 1, &[G4KLX])
-}
-
-fn connect(address: Vec<u8>) -> Call {
-    Call::Connect { nonblocking: false, address }
-}
-
 fn setsockopt(name: i32, value: u32) -> Call {
     Call::SetSockOpt { level: SOL_AX25, name, value: value.to_le_bytes().to_vec() }
-}
-
-fn getsockopt(level: i32, name: i32) -> Call {
-    Call::GetSockOpt { level, name, length: 4 }
 }
 
 fn send_to(flags: i32, address: Vec<u8>, payload: &[u8]) -> Call {
@@ -168,7 +148,7 @@ fn text_to_kz2x_1(info: &'static [u8]) -> Received {
 }
 
 fn heard_from_n0call_via_g4klx() -> [u8; 72] {
-    sockaddr_ax25(N0CALL_HEARD, 1, &[G4KLX_REPEATED_LAST]).try_into().unwrap()
+    sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_REPEATED_LAST]).try_into().unwrap()
 }
 
 fn delivery(datagram: &'static [u8]) -> Delivery {
@@ -432,15 +412,15 @@ fn a_write_on_a_socket_not_connected_is_not_sent() {
 #[test]
 fn the_options_at_sol_ax25_are_taken_and_read_back() {
     let mut socket = dgram();
-    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25, AX25_PIDINCL)), done(&[0, 0, 0, 0]));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25, AX25_PIDINCL, 4)), done(&[0, 0, 0, 0]));
     let mut socket = with_pidincl(socket);
-    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25, AX25_PIDINCL)), done(&[1, 0, 0, 0]));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25, AX25_PIDINCL, 4)), done(&[1, 0, 0, 0]));
     assert_eq!(decide(&mut socket, setsockopt(AX25_WINDOW, 5)), done(&[]));
-    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25, AX25_WINDOW)), done(&[5, 0, 0, 0]));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25, AX25_WINDOW, 4)), done(&[5, 0, 0, 0]));
     let device =
         Call::SetSockOpt { level: SOL_AX25, name: SO_BINDTODEVICE, value: b"ax0\0".to_vec() };
     assert_eq!(decide(&mut socket, device), done(&[]));
-    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25, SO_BINDTODEVICE)), done(b"ax0\0"));
+    assert_eq!(decide(&mut socket, getsockopt(SOL_AX25, SO_BINDTODEVICE, 4)), done(b"ax0\0"));
 }
 
 #[test]
@@ -457,7 +437,7 @@ fn the_forwarded_options_at_sol_socket_are_the_sockets_type_family_and_protocol(
     ];
     for (mut socket, options) in cases {
         for (name, value) in options {
-            let decided = decide(&mut socket, getsockopt(SOL_SOCKET, name));
+            let decided = decide(&mut socket, getsockopt(SOL_SOCKET, name, 4));
             assert_eq!(decided, done(&i32::to_le_bytes(value)), "{name}");
         }
     }
@@ -641,7 +621,9 @@ fn the_address_beside_a_datagram_is_its_header_as_heard() {
         vec![Hop { id: id("KZ2X-1"), repeated: true }, Hop { id: id("G4KLX"), repeated: true }];
     let through_two = Received { via: two, ..text_to_kz2x_1(b"hi") };
     let address: [u8; 72] =
-        sockaddr_ax25(N0CALL_HEARD, 2, &[KZ2X_1_REPEATED, G4KLX_REPEATED_LAST]).try_into().unwrap();
+        sockaddr_ax25(N0CALL_WRITTEN, 2, &[KZ2X_1_REPEATED, G4KLX_REPEATED_LAST])
+            .try_into()
+            .unwrap();
     let expected = Delivery { datagram: Bytes::from_static(b"\xf0hi"), address };
     assert_eq!(socket.delivery(&through_two, &interfaces(), &Neighbors::default()), Some(expected));
 }

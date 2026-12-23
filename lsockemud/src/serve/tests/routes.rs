@@ -7,13 +7,13 @@ use urf::wire::rose::Route;
 use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove, Routes};
 
 use super::*;
+use crate::testing::addresses::FAR;
 
 const SIOCADDRT: u64 = 0x890b;
 const SIOCDELRT: u64 = 0x890c;
 const SIOCRSCLRRT: u64 = 0x89e4;
 const NETROM_NEIGH: i32 = 0;
 const NETROM_NODE: i32 = 1;
-const FAR: [u8; 5] = [0x31, 0x00, 0x76, 0x54, 0x32];
 
 fn routes(digipeaters: &[[u8; 7]]) -> Vec<u8> {
     let mut octets = [&KZ2X_1[..], &N0CALL, &[digipeaters.len() as u8]].concat();
@@ -50,10 +50,6 @@ fn rose_route() -> Vec<u8> {
         [&FAR[..], &[0], &6_u16.to_le_bytes(), &G4KLX, &device, &[1], &N0CALL].concat();
     octets.resize(88, 0);
     octets
-}
-
-fn ioctl(request: u64, argument: Vec<u8>) -> Call {
-    Call::Ioctl { request, argument }
 }
 
 fn vhf() -> port::Name {
@@ -96,9 +92,9 @@ async fn siocaddrt_and_siocdelrt_on_an_ax25_socket_add_and_remove_a_neighbor_at_
     let (lsockemud, recorder) = with_neighbor_table().await;
     for (kind, protocol) in [(SOCK_SEQPACKET, 0), (SOCK_DGRAM, 0), (SOCK_RAW, 0xf0)] {
         let (socket, _) = lsockemud.made(AF_AX25, kind, protocol).await;
-        let reply = lsockemud.call(&socket, ioctl(SIOCADDRT, routes(&[G4KLX]))).await;
+        let reply = lsockemud.call(&socket, ioctl(SIOCADDRT, &routes(&[G4KLX]))).await;
         assert_eq!(reply, done(&[]), "{kind}");
-        assert_eq!(lsockemud.call(&socket, ioctl(SIOCDELRT, routes(&[]))).await, done(&[]));
+        assert_eq!(lsockemud.call(&socket, ioctl(SIOCDELRT, &routes(&[]))).await, done(&[]));
     }
     let neighbor = added(neighbor("N0CALL", &["G4KLX"]));
     assert_eq!(recorder.neighbors_added(), [neighbor.clone(), neighbor.clone(), neighbor]);
@@ -111,9 +107,9 @@ async fn siocaddrt_and_siocdelrt_on_an_ax25_socket_add_and_remove_a_neighbor_at_
 async fn siocaddrt_for_a_netrom_neighbor_adds_it_with_its_quality_and_a_node_is_eopnotsupp() {
     let (lsockemud, recorder) = with_neighbor_table().await;
     let (socket, _) = lsockemud.made(AF_NETROM, SOCK_SEQPACKET, 0).await;
-    let neighbor_added = ioctl(SIOCADDRT, nr_route(NETROM_NEIGH, 192));
+    let neighbor_added = ioctl(SIOCADDRT, &nr_route(NETROM_NEIGH, 192));
     assert_eq!(lsockemud.call(&socket, neighbor_added).await, done(&[]));
-    let node = ioctl(SIOCADDRT, nr_route(NETROM_NODE, 192));
+    let node = ioctl(SIOCADDRT, &nr_route(NETROM_NODE, 192));
     assert_eq!(lsockemud.call(&socket, node).await, failed(libc::EOPNOTSUPP));
     let settings = NeighborSettings { quality: Quality::new(192), inp3: false };
     let expected = Neighbor { netrom: Some(settings), ..neighbor("N0CALL", &["G4KLX"]) };
@@ -125,13 +121,13 @@ async fn siocaddrt_on_a_rose_socket_adds_the_neighbor_and_the_route_and_siocrscl
     let (lsockemud, recorder) = with_neighbor_table().await;
     recorder.routes_as(Routes::default());
     let (socket, _) = lsockemud.made(AF_ROSE, SOCK_SEQPACKET, 0).await;
-    assert_eq!(lsockemud.call(&socket, ioctl(SIOCADDRT, rose_route())).await, done(&[]));
+    assert_eq!(lsockemud.call(&socket, ioctl(SIOCADDRT, &rose_route())).await, done(&[]));
     assert_eq!(recorder.neighbors_added(), [added(neighbor("G4KLX", &["N0CALL"]))]);
     let route_added = v1::RouteAddRequest { rose: Some(route_to_far().into()) };
     assert_eq!(recorder.routes_added(), [route_added]);
-    assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSCLRRT, Vec::new())).await, done(&[]));
+    assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSCLRRT, &[])).await, done(&[]));
     let route_removed: v1::RouteRemoveRequest = RouteRemove::Rose(route_to_far()).into();
     assert_eq!(recorder.routes_removed(), [route_removed]);
-    let deleted = lsockemud.call(&socket, ioctl(SIOCDELRT, rose_route())).await;
+    let deleted = lsockemud.call(&socket, ioctl(SIOCDELRT, &rose_route())).await;
     assert_eq!(deleted, failed(libc::EINVAL));
 }

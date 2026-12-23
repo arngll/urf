@@ -19,25 +19,23 @@ use urf::wire::netrom::{
 use urf::wire::{Bounded, Local, Settings, State as CircuitState};
 
 use super::*;
-use crate::config::Config;
 use crate::linux::proc::NeighborNumbers;
 use crate::names::Protocol as _;
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::Ask;
 use crate::socket::Seqpacket as _;
-use crate::testing::{interfaces, sockaddr_netrom as full};
+use crate::testing::addresses::{
+    G4KLX, G4KLX_WRITTEN, KZ2X_1, KZ2X_2, KZ2X_2_WRITTEN, KZ2X_3_WRITTEN, N0CALL_7,
+    N0CALL_7_WRITTEN, NOT_A_CALL,
+};
+use crate::testing::calls::{bind, connect, connect_nonblocking, getsockopt, ioctl, listen};
+use crate::testing::seqpacket::{answered, decide, done, int, refused};
+use crate::testing::{
+    configured, interfaces, short_sockaddr_netrom as short, sockaddr_netrom as full,
+};
 
-const KZ2X_1: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];
-const KZ2X_2: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x04];
-const KZ2X_2_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x64];
 const KZ2X_3: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x06];
-const KZ2X_3_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x66];
-const G4KLX: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x00];
-const G4KLX_WRITTEN: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x60];
-const N0CALL_7: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x0e];
-const N0CALL_7_WRITTEN: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x6e];
-const NOT_A_CALL: [u8; 7] = [0; 7];
 
 const NETROM_FAMILY: [u8; 2] = [0x06, 0x00];
 const PADDING: [u8; 3] = [0, 0, 0];
@@ -69,14 +67,6 @@ const NO_NODE: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }
 interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 "#;
 
-fn configured(config: &str) -> Interfaces {
-    Interfaces::new(Config::parse(config).unwrap().interfaces)
-}
-
-fn decide(socket: &mut Seqpacket, call: Call) -> Decision<Seqpacket> {
-    socket.decide(call, Association::AnyAddress, Privilege::Unprivileged, &interfaces())
-}
-
 fn decide_for(
     socket: &mut Seqpacket,
     call: Call,
@@ -86,40 +76,8 @@ fn decide_for(
     socket.decide(call, association, privilege, &interfaces())
 }
 
-fn refused(errno: Errno) -> Decision<Seqpacket> {
-    Decision::Reply(Reply::Failed { errno: errno.raw_os_error() })
-}
-
-fn done(data: &[u8]) -> Decision<Seqpacket> {
-    Decision::Reply(Reply::Done { result: 0, data: data.to_vec() })
-}
-
-fn short(call: [u8; 7]) -> Vec<u8> {
-    [&NETROM_FAMILY[..], &call, &PADDING, &NO_DIGIS].concat()
-}
-
-fn bind(octets: Vec<u8>) -> Call {
-    Call::Bind { address: octets }
-}
-
-fn connect(octets: Vec<u8>) -> Call {
-    Call::Connect { nonblocking: false, address: octets }
-}
-
-fn connect_nonblocking(octets: Vec<u8>) -> Call {
-    Call::Connect { nonblocking: true, address: octets }
-}
-
-fn listen(backlog: i32) -> Call {
-    Call::Listen { backlog }
-}
-
 fn setsockopt(name: i32, value: u32) -> Call {
     Call::SetSockOpt { level: SOL_NETROM_LEVEL, name, value: value.to_le_bytes().to_vec() }
-}
-
-fn getsockopt(level: i32, name: i32, length: u32) -> Call {
-    Call::GetSockOpt { level, name, length }
 }
 
 fn node() -> Name {
@@ -183,17 +141,6 @@ fn caller() -> Caller {
                 largest_frame: 330,
             },
         },
-    }
-}
-
-fn int(socket: &mut Seqpacket, level: i32, name: i32) -> Decision<Seqpacket> {
-    decide(socket, getsockopt(level, name, 4))
-}
-
-fn answered(socket: &Seqpacket, waiting: u32) -> Answer<Seqpacket> {
-    match socket.decide_call(&caller(), waiting, &interfaces()) {
-        CallDecision::Answer(answer) => *answer,
-        CallDecision::Refuse => panic!("the call was refused"),
     }
 }
 
@@ -502,7 +449,7 @@ fn a_call_that_rings_is_answered_with_the_options_set_by_a_socket_for_the_caller
         decide(&mut socket, setsockopt(name, value));
     }
     listening(&mut socket, 5);
-    let Answer { settings, mut socket, caller } = answered(&socket, 0);
+    let Answer { settings, mut socket, caller } = answered(&socket, &caller(), 0);
     let expected = vec![Setting::T1(Duration::from_secs(30)), Setting::Idle(None)];
     assert_eq!(settings, Settings::new(expected).unwrap());
     let peer =
@@ -657,7 +604,7 @@ fn a_call_is_placed_and_answered_with_a_timer_no_longer_than_packetd_allows() {
         assert_eq!(decide(&mut listener, setsockopt(option, value)), done(&[]));
         listening(&mut listener, 5);
         let given = Settings::new(vec![setting]).unwrap();
-        assert_eq!(answered(&listener, 0).settings, given, "{option} {value}");
+        assert_eq!(answered(&listener, &caller(), 0).settings, given, "{option} {value}");
     }
 }
 
@@ -866,7 +813,7 @@ fn a_netrom_socket_made_for_a_call_has_the_callers_user_and_node_and_the_listene
     let expected = "KZ2X-2    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/045  0/02   0/090   0/015  0/07   4     0     0 4711\n";
     assert_eq!(line_of(&listener, None).as_deref(), Some(expected));
     listening(&mut listener, 5);
-    let Answer { socket, .. } = answered(&listener, 0);
+    let Answer { socket, .. } = answered(&listener, &caller(), 0);
     let expected = "N0CALL-7  G4KLX-0   KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/045  0/02   0/090   0/015  0/07   4     0     0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
 }
@@ -899,10 +846,6 @@ fn nr_route(kind: i32, device: &[u8], quality: u32, digipeaters: &[[u8; 7]]) -> 
     octets
 }
 
-fn ioctl(request: u64, argument: Vec<u8>) -> Call {
-    Call::Ioctl { request, argument }
-}
-
 fn as_superuser(call: Call) -> Decision<Seqpacket> {
     decide_for(&mut connected(), call, Association::AnyAddress, Privilege::Privileged)
 }
@@ -913,7 +856,7 @@ fn vhf() -> port::Name {
 
 #[test]
 fn siocaddrt_for_a_neighbor_asks_packetd_to_add_it_with_its_quality_on_the_ports_device() {
-    let added = ioctl(SIOCADDRT, nr_route(NETROM_NEIGH, b"ax0", 200, &[G4KLX]));
+    let added = ioctl(SIOCADDRT, &nr_route(NETROM_NEIGH, b"ax0", 200, &[G4KLX]));
     let change = Change::AddNetrom {
         port: vhf(),
         address: id("N0CALL-7"),
@@ -925,7 +868,7 @@ fn siocaddrt_for_a_neighbor_asks_packetd_to_add_it_with_its_quality_on_the_ports
 
 #[test]
 fn siocdelrt_for_a_neighbor_asks_packetd_to_remove_it_and_one_it_lacks_is_einval() {
-    let deleted = ioctl(SIOCDELRT, nr_route(NETROM_NEIGH, b"ax0", 0, &[]));
+    let deleted = ioctl(SIOCDELRT, &nr_route(NETROM_NEIGH, b"ax0", 0, &[]));
     let change = Change::RemoveNetrom { port: vhf(), address: id("N0CALL-7") };
     assert_eq!(as_superuser(deleted), Decision::Ask(Ask::Route(change)));
 }
@@ -933,7 +876,7 @@ fn siocdelrt_for_a_neighbor_asks_packetd_to_remove_it_and_one_it_lacks_is_einval
 #[test]
 fn a_route_to_a_node_is_eopnotsupp_added_or_deleted() {
     for request in [SIOCADDRT, SIOCDELRT] {
-        let node = ioctl(request, nr_route(NETROM_NODE, b"ax0", 200, &[]));
+        let node = ioctl(request, &nr_route(NETROM_NODE, b"ax0", 200, &[]));
         assert_eq!(as_superuser(node), refused(Errno::OPNOTSUPP), "{request:#x}");
     }
 }
@@ -943,7 +886,7 @@ fn a_route_on_a_device_that_is_no_ax25_interface_of_lsockemuds_is_einval_before_
     for device in [&b"nr0"[..], b"rose0", b"ax9", b""] {
         for kind in [NETROM_NEIGH, NETROM_NODE] {
             for request in [SIOCADDRT, SIOCDELRT] {
-                let asked = ioctl(request, nr_route(kind, device, 200, &[]));
+                let asked = ioctl(request, &nr_route(kind, device, 200, &[]));
                 assert_eq!(as_superuser(asked), refused(Errno::INVAL), "{device:?} {kind}");
             }
         }
@@ -952,14 +895,14 @@ fn a_route_on_a_device_that_is_no_ax25_interface_of_lsockemuds_is_einval_before_
 
 #[test]
 fn siocnrdecobs_succeeds_and_asks_nothing() {
-    assert_eq!(as_superuser(ioctl(SIOCNRDECOBS, Vec::new())), done(&[]));
+    assert_eq!(as_superuser(ioctl(SIOCNRDECOBS, &[])), done(&[]));
 }
 
 #[test]
 fn the_routing_ioctls_from_a_user_other_than_the_superuser_and_lsockemuds_are_eperm() {
     for request in [SIOCADDRT, SIOCDELRT, SIOCNRDECOBS] {
         for argument in [nr_route(NETROM_NEIGH, b"ax0", 200, &[]), Vec::new()] {
-            let decided = decide(&mut connected(), ioctl(request, argument));
+            let decided = decide(&mut connected(), ioctl(request, &argument));
             assert_eq!(decided, refused(Errno::PERM), "{request:#x}");
         }
     }

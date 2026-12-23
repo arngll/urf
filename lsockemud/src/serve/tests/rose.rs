@@ -13,9 +13,8 @@ use urf::wire::station::{Identity, Neighbor, NeighborOptions, NeighborStatus, Ro
 use urf::wire::{Bounded, Local};
 
 use super::*;
+use crate::testing::addresses::{FAR, ROSE0};
 
-const ROSE0: [u8; 5] = [0x31, 0x00, 0x12, 0x34, 0x56];
-const FAR: [u8; 5] = [0x31, 0x00, 0x76, 0x54, 0x32];
 const ROSE_FAMILY: [u8; 2] = [0x0b, 0x00];
 const KZ2X_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x60];
 const PADDING: [u8; 2] = [0, 0];
@@ -108,10 +107,6 @@ fn rose_option_of(name: i32) -> Call {
 
 fn acceptconn() -> Call {
     Call::GetSockOpt { level: SOL_SOCKET, name: SO_ACCEPTCONN, length: 4 }
-}
-
-fn ioctl(request: u64, argument: &[u8]) -> Call {
-    Call::Ioctl { request, argument: argument.to_vec() }
 }
 
 fn x121(dnic: &str, number: &str) -> v1::rose::Address {

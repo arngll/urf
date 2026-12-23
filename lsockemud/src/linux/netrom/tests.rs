@@ -17,24 +17,16 @@ use urf::wire::{Bounded, Local, status};
 use super::*;
 use crate::linux::ax25::Device;
 use crate::linux::{Minutes, OptionLength, Seconds};
-use crate::testing::sockaddr_netrom as full;
+use crate::testing::addresses::{
+    G4KLX, G4KLX_WRITTEN, KZ2X_2, KZ2X_2_WRITTEN, N0CALL_7, N0CALL_7_WRITTEN, NOT_A_CALL,
+};
+use crate::testing::{short_sockaddr_netrom as short, sockaddr_netrom as full};
 
 const NETROM_FAMILY: [u8; 2] = [0x06, 0x00];
 const AX25_FAMILY: [u8; 2] = [0x03, 0x00];
 const PADDING: [u8; 3] = [0, 0, 0];
 const NO_DIGIS: [u8; 4] = [0, 0, 0, 0];
 const ONE_DIGI: [u8; 4] = [1, 0, 0, 0];
-const KZ2X_2: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x04];
-const KZ2X_2_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x64];
-const G4KLX: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x00];
-const G4KLX_WRITTEN: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x60];
-const N0CALL_7: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x0e];
-const N0CALL_7_WRITTEN: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x6e];
-const NOT_A_CALL: [u8; 7] = [0, 0, 0, 0, 0, 0, 0];
-
-fn short(call: [u8; 7]) -> Vec<u8> {
-    [&NETROM_FAMILY[..], &call, &PADDING, &NO_DIGIS].concat()
-}
 
 fn seconds(n: u32) -> Seconds {
     Seconds::new(n).unwrap()

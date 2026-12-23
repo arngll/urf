@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: ISC
 
+use packet_api::v1::ErrorReason;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use rax25_wire::ioctl::{Shape, interface};
 use rustix::io::Errno;
+use urf::packet::{self, Gone};
+use urf::test_util::Status;
 use urf::types::interface;
 use urf::types::station::testing::id;
 use urf::types::{port, rose};
-use urf::wire::Bounded;
+use urf::wire::{Bounded, Local, Malformed, status};
 
 use super::*;
 use crate::config::{Address, Addressing};
@@ -364,7 +367,6 @@ fn each_reason_packetd_gives_for_a_netrom_circuit_ending_is_the_error_the_kernel
 
 #[test]
 fn each_reason_packetd_ends_a_circuit_for_itself_is_the_error_left_pending() {
-    use urf::wire::Local;
     assert_eq!(pending_error_of_local(Local::Idle), None);
     assert_eq!(pending_error_of_local(Local::Unanswered), Some(Errno::TIMEDOUT));
     assert_eq!(pending_error_of_local(Local::PortDown), Some(Errno::NETUNREACH));
@@ -384,4 +386,92 @@ fn a_circuit_lost_with_packetd_leaves_enetdown_pending() {
     use urf::wire::calls::Rose;
     let lost: Closed<Rose> = Closed::Gone(Gone::Ended);
     assert_eq!(pending_error(&lost, |_| None), Some(Errno::NETDOWN));
+}
+
+#[test]
+fn a_cause_of_packetds_own_is_an_errno() {
+    let cases = [
+        (Local::NoRoute, Errno::HOSTUNREACH),
+        (Local::NoRoom, Errno::NOBUFS),
+        (Local::AlreadyLinked, Errno::ADDRINUSE),
+        (Local::Abandoned, Errno::CONNABORTED),
+        (Local::Unanswered, Errno::TIMEDOUT),
+        (Local::EndpointClosed, Errno::CONNABORTED),
+        (Local::Aborted, Errno::CONNABORTED),
+        (Local::Idle, Errno::TIMEDOUT),
+        (Local::OwnerGone, Errno::NETDOWN),
+        (Local::PortDown, Errno::NETUNREACH),
+        (Local::Stopping, Errno::NETDOWN),
+        (Local::Unknown, Errno::CONNABORTED),
+    ];
+    for (cause, errno) in cases {
+        assert_eq!(errno_of_local(cause), errno, "{cause:?}");
+    }
+}
+
+fn refused(reason: ErrorReason) -> packet::Error {
+    packet::Error::Refused(status::refused(reason, "refused"))
+}
+
+#[test]
+fn packetd_out_of_reach_is_enetdown() {
+    assert_eq!(errno_of(&packet::Error::Gone(Gone::OutOfReach("gone".into()))), Errno::NETDOWN);
+    assert_eq!(errno_of(&packet::Error::Gone(Gone::Ended)), Errno::NETDOWN);
+    assert_eq!(errno_of(&packet::Error::Gone(Gone::Refused("no".into()))), Errno::NETDOWN);
+}
+
+#[test]
+fn a_name_another_client_holds_is_eaddrinuse() {
+    assert_eq!(errno_of(&refused(ErrorReason::InUse)), Errno::ADDRINUSE);
+    assert_eq!(errno_of(&refused(ErrorReason::AliasInUse)), Errno::ADDRINUSE);
+}
+
+#[test]
+fn an_answer_that_does_not_parse_is_eproto_and_a_refusal_without_a_reason_eio() {
+    let malformed = packet::Error::Malformed(Malformed::new("field", "why"));
+    assert_eq!(errno_of(&malformed), Errno::PROTO);
+    assert_eq!(errno_of(&packet::Error::Refused(Status::internal("broken"))), Errno::IO);
+}
+
+#[test]
+fn each_reason_packetd_refuses_a_request_for_is_an_errno() {
+    let cases = [
+        (ErrorReason::Unspecified, Errno::PROTO),
+        (ErrorReason::Malformed, Errno::INVAL),
+        (ErrorReason::NoSuchPort, Errno::ADDRNOTAVAIL),
+        (ErrorReason::SourceNotBound, Errno::ADDRNOTAVAIL),
+        (ErrorReason::ModeNotOffered, Errno::OPNOTSUPP),
+        (ErrorReason::NotLive, Errno::INVAL),
+        (ErrorReason::NotAttachedFirst, Errno::PROTO),
+        (ErrorReason::NotRegistered, Errno::NETDOWN),
+        (ErrorReason::StaleInstance, Errno::NETDOWN),
+        (ErrorReason::NotConfigured, Errno::NETDOWN),
+        (ErrorReason::NeighborInUse, Errno::BUSY),
+        (ErrorReason::UnknownDescriptor, Errno::NOTCONN),
+        (ErrorReason::Ended, Errno::NOTCONN),
+        (ErrorReason::NeighborNotFound, Errno::HOSTUNREACH),
+        (ErrorReason::RouteNotFound, Errno::HOSTUNREACH),
+        (ErrorReason::ProtocolNotOffered, Errno::OPNOTSUPP),
+        (ErrorReason::NoRoom, Errno::NOBUFS),
+        (ErrorReason::Stopping, Errno::NETDOWN),
+        (ErrorReason::ConfigurationChanged, Errno::PROTO),
+        (ErrorReason::AlreadyOpen, Errno::PROTO),
+    ];
+    for (reason, errno) in cases {
+        assert_eq!(errno_of(&refused(reason)), errno, "{reason:?}");
+    }
+}
+
+#[test]
+fn seconds_are_any_number_from_1() {
+    assert_eq!(Seconds::new(0), None);
+    assert_eq!(Seconds::new(1).unwrap().duration(), Duration::from_secs(1));
+    assert_eq!(Seconds::new(u32::MAX).unwrap().duration(), Duration::from_secs(4_294_967_295));
+}
+
+#[test]
+fn minutes_are_that_many_minutes_and_0_is_no_limit() {
+    assert_eq!(Minutes(0).duration(), None);
+    assert_eq!(Minutes(1).duration(), Some(Duration::from_secs(60)));
+    assert_eq!(Minutes(u32::MAX).duration(), Some(Duration::from_secs(257_698_037_700)));
 }

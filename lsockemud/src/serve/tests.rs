@@ -31,7 +31,14 @@ use crate::linux::ax25::FULL;
 use crate::names;
 use crate::pair::Charge;
 use crate::socket::Host;
-use crate::testing::{bind_request, close_request, interfaces, pipe, sockaddr_ax25, until};
+use crate::testing::addresses::{
+    G4KLX, G4KLX_WRITTEN, KZ2X_1, KZ2X_1_WRITTEN, KZ2X_3_WRITTEN, KZ2X_7, KZ2X_7_WRITTEN, N0CALL,
+    N0CALL_WRITTEN, NULL,
+};
+use crate::testing::calls::{bind, connect, connect_nonblocking, ioctl};
+use crate::testing::{
+    bind_request, close_request, interfaces, pipe, sockaddr_ax25, to_n0call, until,
+};
 
 const WAITING: Monotonic = Monotonic { nanoseconds: 0 };
 const LATER: Monotonic = Monotonic { nanoseconds: u64::MAX };
@@ -64,16 +71,6 @@ const SIOCSIFMTU: u64 = 0x8922;
 const SIOCSIFHWADDR: u64 = 0x8924;
 
 const KZ2X: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x00];
-const KZ2X_1: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];
-const KZ2X_1_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62];
-const KZ2X_3_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x66];
-const KZ2X_7: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x0e];
-const KZ2X_7_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x6e];
-const NULL: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
-const N0CALL: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x00];
-const N0CALL_WRITTEN: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x60];
-const G4KLX: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x00];
-const G4KLX_WRITTEN: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x60];
 
 const SOL_SOCKET: i32 = 1;
 const SO_ERROR: i32 = 4;
@@ -325,22 +322,6 @@ fn failed(errno: i32) -> Reply {
 
 fn done(data: &[u8]) -> Reply {
     Reply::Done { result: 0, data: data.to_vec() }
-}
-
-fn bind(address: Vec<u8>) -> Call {
-    Call::Bind { address }
-}
-
-fn connect(address: Vec<u8>) -> Call {
-    Call::Connect { nonblocking: false, address }
-}
-
-fn connect_nonblocking(address: Vec<u8>) -> Call {
-    Call::Connect { nonblocking: true, address }
-}
-
-fn to_n0call() -> Vec<u8> {
-    sockaddr_ax25(N0CALL, 1, &[G4KLX])
 }
 
 fn setsockopt(name: i32, value: u32) -> Call {
@@ -1323,7 +1304,7 @@ async fn an_interrupted_blocking_connect_whose_call_failed_meanwhile_is_the_call
     let connecting = lsockemud.asking(&socket, connect(to_n0call()));
     until(|| (recorder.connects().len() == 1).then_some(())).await;
     recorder.tells_held(0, timed_out());
-    lsockemud.until_answered(&socket, ioctl(SIOCAX25GETINFO), &done(&BOUND_INFO)).await;
+    lsockemud.until_answered(&socket, ioctl(SIOCAX25GETINFO, &[]), &done(&BOUND_INFO)).await;
     connecting.interrupt();
     assert_eq!(connecting.replied().await, failed(libc::ETIMEDOUT));
     connecting.heard_nothing_more().await;
@@ -2044,10 +2025,6 @@ const BOUND_INFO: [u8; 76] = [
     0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 0,
 ];
 
-fn ioctl(request: u64) -> Call {
-    Call::Ioctl { request, argument: Vec::new() }
-}
-
 #[tokio::test]
 async fn siocax25getinfo_on_a_connected_socket_is_its_options_and_its_circuits_status_in_both_forms()
  {
@@ -2060,9 +2037,9 @@ async fn siocax25getinfo_on_a_connected_socket_is_its_options_and_its_circuits_s
         assert_eq!(lsockemud.call(&socket, setsockopt(name, value)).await, done(&[]));
     }
     assert_eq!(lsockemud.call(&socket, connect(to_n0call())).await, done(&[]));
-    let present = lsockemud.call(&socket, ioctl(SIOCAX25GETINFO)).await;
+    let present = lsockemud.call(&socket, ioctl(SIOCAX25GETINFO, &[])).await;
     assert_eq!(present, done(&CONNECTED_INFO));
-    let deprecated = lsockemud.call(&socket, ioctl(SIOCAX25GETINFOOLD)).await;
+    let deprecated = lsockemud.call(&socket, ioctl(SIOCAX25GETINFOOLD, &[])).await;
     assert_eq!(deprecated, done(&CONNECTED_INFO[..52]));
 }
 
@@ -2070,20 +2047,20 @@ async fn siocax25getinfo_on_a_connected_socket_is_its_options_and_its_circuits_s
 async fn siocax25getinfo_on_a_bound_socket_asks_packetd_nothing() {
     let (lsockemud, _recorder) = recorded().await;
     let socket = lsockemud.bound_on_vhf().await;
-    assert_eq!(lsockemud.call(&socket, ioctl(SIOCAX25GETINFO)).await, done(&BOUND_INFO));
+    assert_eq!(lsockemud.call(&socket, ioctl(SIOCAX25GETINFO, &[])).await, done(&BOUND_INFO));
 }
 
 #[tokio::test]
 async fn siocax25getinfo_on_a_connected_socket_whose_status_packetd_refuses_is_eio() {
     let (lsockemud, _recorder, socket) = on_a_circuit().await;
-    assert_eq!(lsockemud.call(&socket, ioctl(SIOCAX25GETINFO)).await, failed(libc::EIO));
+    assert_eq!(lsockemud.call(&socket, ioctl(SIOCAX25GETINFO, &[])).await, failed(libc::EIO));
 }
 
 #[tokio::test]
 async fn an_ioctl_on_an_ax25_socket_other_than_siocax25getinfo_is_einval() {
     let (lsockemud, _recorder, socket) = on_a_circuit().await;
     for request in [0x89e0, 0x5411, 0x541b] {
-        let reply = lsockemud.call(&socket, ioctl(request)).await;
+        let reply = lsockemud.call(&socket, ioctl(request, &[])).await;
         assert_eq!(reply, failed(libc::EINVAL), "{request:#x}");
     }
 }

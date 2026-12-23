@@ -10,6 +10,8 @@ use urf::wire::monitor::{Frame as Monitored, How, Observed, Seen, Watch, Watched
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::*;
+use crate::testing::addresses::{BEACON, KZ2X_1_LAST, KZ2X_2_WRITTEN};
+use crate::testing::calls::{bind, getsockopt};
 use crate::testing::interfaces;
 
 const AF_PACKET: [u8; 2] = [0x11, 0x00];
@@ -20,9 +22,6 @@ const ETH_P_IP: [u8; 2] = [0x08, 0x00];
 const AX0_INDEX: [u8; 4] = [0x00, 0x00, 0x58, 0x41];
 const NR0_INDEX: [u8; 4] = [0x01, 0x00, 0x58, 0x41];
 const AX1_INDEX: [u8; 4] = [0x03, 0x00, 0x58, 0x41];
-const KZ2X_2_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x64];
-const BEACON: [u8; 7] = [0x84, 0x8a, 0x82, 0x86, 0x9e, 0x9c, 0xe0];
-const KZ2X_1_LAST: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x63];
 
 const SOL_SOCKET: i32 = 1;
 const SOL_IP: i32 = 0;
@@ -66,14 +65,6 @@ fn sockaddr(name: &[u8]) -> Vec<u8> {
 
 fn sockaddr_ll(protocol: [u8; 2], index: [u8; 4]) -> Vec<u8> {
     padded(&[&AF_PACKET[..], &protocol, &index].concat(), 20)
-}
-
-fn bind(address: Vec<u8>) -> Call {
-    Call::Bind { address }
-}
-
-fn getsockopt(level: i32, name: i32) -> Call {
-    Call::GetSockOpt { level, name, length: 4 }
 }
 
 fn setsockopt(level: i32, name: i32, value: Vec<u8>) -> Call {
@@ -262,11 +253,20 @@ fn so_type_so_domain_and_so_protocol_read_as_the_kernels_packet_socket_with_prot
     let cases = [(Type::Packet, 10), (Type::Raw, 3), (Type::Dgram, 2)];
     for (kind, number) in cases {
         let mut socket = Packet::new(kind, Frames::All);
-        assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_TYPE)), done(&[number, 0, 0, 0]));
-        assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_DOMAIN)), done(&[17, 0, 0, 0]));
-        assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_PROTOCOL)), done(&[0, 0, 0, 0]));
-        assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_ACCEPTCONN)), done(&[0, 0, 0, 0]));
-        assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_ERROR)), done(&[0, 0, 0, 0]));
+        assert_eq!(
+            decide(&mut socket, getsockopt(SOL_SOCKET, SO_TYPE, 4)),
+            done(&[number, 0, 0, 0])
+        );
+        assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_DOMAIN, 4)), done(&[17, 0, 0, 0]));
+        assert_eq!(
+            decide(&mut socket, getsockopt(SOL_SOCKET, SO_PROTOCOL, 4)),
+            done(&[0, 0, 0, 0])
+        );
+        assert_eq!(
+            decide(&mut socket, getsockopt(SOL_SOCKET, SO_ACCEPTCONN, 4)),
+            done(&[0, 0, 0, 0])
+        );
+        assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_ERROR, 4)), done(&[0, 0, 0, 0]));
     }
 }
 
@@ -282,7 +282,10 @@ fn a_socket_level_option_read_into_less_room_than_an_int_gives_what_fits() {
 #[test]
 fn another_socket_level_option_is_enoprotoopt() {
     let mut socket = Packet::new(Type::Raw, Frames::Ax25);
-    assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_RCVBUF)), refused(Errno::NOPROTOOPT));
+    assert_eq!(
+        decide(&mut socket, getsockopt(SOL_SOCKET, SO_RCVBUF, 4)),
+        refused(Errno::NOPROTOOPT)
+    );
 }
 
 #[test]
@@ -291,7 +294,7 @@ fn a_packet_socket_has_no_options_at_any_other_level_and_is_eopnotsupp() {
     let value = membership(AX0_INDEX, PACKET_MR_PROMISC, 0);
     let set = setsockopt(SOL_PACKET, PACKET_ADD_MEMBERSHIP, value);
     assert_eq!(decide(&mut socket, set), refused(Errno::OPNOTSUPP));
-    let get = getsockopt(SOL_PACKET, PACKET_STATISTICS);
+    let get = getsockopt(SOL_PACKET, PACKET_STATISTICS, 4);
     assert_eq!(decide(&mut socket, get), refused(Errno::OPNOTSUPP));
 }
 
@@ -333,9 +336,9 @@ fn every_other_option_of_a_raw_socket_is_enoprotoopt() {
         setsockopt(SOL_PACKET, PACKET_AUXDATA, vec![1, 0, 0, 0]),
         setsockopt(SOL_PACKET, PACKET_RX_RING, vec![0; 16]),
         setsockopt(SOL_IP, 1, vec![1, 0, 0, 0]),
-        getsockopt(SOL_PACKET, PACKET_STATISTICS),
-        getsockopt(SOL_PACKET, PACKET_AUXDATA),
-        getsockopt(SOL_IP, 1),
+        getsockopt(SOL_PACKET, PACKET_STATISTICS, 4),
+        getsockopt(SOL_PACKET, PACKET_AUXDATA, 4),
+        getsockopt(SOL_IP, 1, 4),
     ];
     for call in calls {
         assert_eq!(decide(&mut socket, call.clone()), refused(Errno::NOPROTOOPT), "{call:?}");

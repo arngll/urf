@@ -10,6 +10,12 @@ use rax25_testkit::socket::PATIENCE;
 use crate::config::Config;
 use crate::interfaces::Interfaces;
 
+pub(crate) mod addresses;
+pub(crate) mod calls;
+pub(crate) mod seqpacket;
+
+use addresses::{G4KLX, N0CALL};
+
 const GLANCE: Duration = Duration::from_millis(5);
 
 const CONFIG: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }
@@ -32,8 +38,24 @@ pub(crate) fn sockaddr_netrom(call: [u8; 7], count: i32, slots: &[[u8; 7]]) -> V
     octets
 }
 
+pub(crate) fn short_sockaddr_ax25(call: [u8; 7]) -> Vec<u8> {
+    [&[0x03, 0x00][..], &call, &[0, 0, 0], &[0, 0, 0, 0]].concat()
+}
+
+pub(crate) fn short_sockaddr_netrom(call: [u8; 7]) -> Vec<u8> {
+    [&[0x06, 0x00][..], &call, &[0, 0, 0], &[0, 0, 0, 0]].concat()
+}
+
+pub(crate) fn to_n0call() -> Vec<u8> {
+    sockaddr_ax25(N0CALL, 1, &[G4KLX])
+}
+
 pub(crate) fn interfaces() -> Interfaces {
-    Interfaces::new(Config::parse(CONFIG).unwrap().interfaces)
+    configured(CONFIG)
+}
+
+pub(crate) fn configured(config: &str) -> Interfaces {
+    Interfaces::new(Config::parse(config).unwrap().interfaces)
 }
 
 pub(crate) async fn until<T>(mut check: impl FnMut() -> Option<T>) -> T {

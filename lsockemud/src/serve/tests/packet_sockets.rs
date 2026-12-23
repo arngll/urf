@@ -6,9 +6,8 @@ use urf::wire::monitor::{Event, Frame as Monitored, How, Observed, Seen};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::*;
+use crate::testing::addresses::{BEACON, KZ2X_1_LAST};
 
-const BEACON: [u8; 7] = [0x84, 0x8a, 0x82, 0x86, 0x9e, 0x9c, 0xe0];
-const KZ2X_1_LAST: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x63];
 const UI_TEXT: [u8; 2] = [0x03, 0xf0];
 const SOCKADDR_AX0: [u8; 16] = [0x11, 0x00, b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const SOCKADDR_AX1: [u8; 16] = [0x11, 0x00, b'a', b'x', b'1', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];

@@ -3,45 +3,34 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use packet_api::v1::ErrorReason;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use rustix::io::Errno;
 use rustix::process::Uid;
 use urf::packet::{self, Gone};
-use urf::test_util::Status;
 use urf::types::ax25::Hop;
 use urf::types::station;
 use urf::types::station::testing::id;
 use urf::wire::ax25::{Ended, NotConnected, Path, Setting, Version};
 use urf::wire::calls::Cause;
-use urf::wire::{Bounded, Local, Malformed, status};
+use urf::wire::{Bounded, Local};
 
 use super::*;
 use crate::associations::Policy;
 use crate::config::User;
+use crate::testing::addresses::{
+    G4KLX, KZ2X_1, KZ2X_1_WRITTEN, KZ2X_7, KZ2X_7_WRITTEN, N0CALL, N0CALL_WRITTEN, NULL, repeated,
+};
 use crate::testing::sockaddr_ax25 as full;
 
 const AX25_FAMILY: [u8; 2] = [0x03, 0x00];
 const PADDING: [u8; 3] = [0, 0, 0];
 const NO_DIGIS: [u8; 4] = [0, 0, 0, 0];
-const KZ2X_1: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];
-const KZ2X_1_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62];
-const KZ2X_7: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x0e];
-const KZ2X_7_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x6e];
 const N0CALL_15: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x1e];
-const N0CALL_WRITTEN: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x60];
-const SPACES: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
 const SO_BINDTODEVICE_NUMBER: i32 = 25;
 
 fn sockaddr(address: &str, digipeaters: &[Slot]) -> Sockaddr {
     Sockaddr { address: id(address), digipeaters: digipeaters.to_vec(), repeated: 0 }
-}
-
-fn repeated(octets: [u8; 7]) -> [u8; 7] {
-    let mut marked = octets;
-    marked[6] |= 0x80;
-    marked
 }
 
 #[test]
@@ -74,7 +63,7 @@ fn a_full_sockaddr_ax25_may_name_no_digipeaters_or_eight() {
 
 #[test]
 fn a_slot_holding_the_null_address_is_null_and_not_an_address() {
-    let given = full(KZ2X_1, 1, &[SPACES]);
+    let given = full(KZ2X_1, 1, &[NULL]);
     assert_eq!(Sockaddr::read(&given), Ok(sockaddr("KZ2X-1", &[Slot::Null])));
 }
 
@@ -155,7 +144,7 @@ fn an_address_that_is_no_callsign_is_einval() {
         assert_eq!(Sockaddr::read(&full(call, 0, &[])), Err(Errno::INVAL), "{call:x?}");
         assert_eq!(Sockaddr::read(&full(KZ2X_1, 1, &[call])), Err(Errno::INVAL), "{call:x?}");
     }
-    assert_eq!(Sockaddr::read(&full(SPACES, 0, &[])), Err(Errno::INVAL));
+    assert_eq!(Sockaddr::read(&full(NULL, 0, &[])), Err(Errno::INVAL));
 }
 
 #[test]
@@ -200,7 +189,7 @@ fn a_sockaddr_is_written_as_a_full_sockaddr_ax25() {
 fn a_sockaddrs_digipeaters_are_written_in_their_slots_with_their_count() {
     let digipeaters = [Slot::Address(id("KZ2X-7")), Slot::Null, Slot::Address(id("N0CALL"))];
     let written = sockaddr("KZ2X-1", &digipeaters).write();
-    let expected = full(KZ2X_1_WRITTEN, 3, &[KZ2X_7_WRITTEN, SPACES, N0CALL_WRITTEN]);
+    let expected = full(KZ2X_1_WRITTEN, 3, &[KZ2X_7_WRITTEN, NULL, N0CALL_WRITTEN]);
     assert_eq!(written.to_vec(), expected);
 }
 
@@ -215,7 +204,7 @@ fn a_sockaddrs_repeated_digipeaters_are_written_marked() {
 
 #[test]
 fn an_unbound_name_has_a_call_of_zeros_and_its_port_in_the_first_slot() {
-    let expected = full([0; 7], 1, &[SPACES]);
+    let expected = full([0; 7], 1, &[NULL]);
     assert_eq!(unbound_name(Slot::Null).to_vec(), expected);
     let expected = full([0; 7], 1, &[KZ2X_1_WRITTEN]);
     assert_eq!(unbound_name(Slot::Address(id("KZ2X-1"))).to_vec(), expected);
@@ -521,80 +510,6 @@ fn a_circuit_that_ended_leaves_the_errno_the_kernel_left_or_none() {
     assert_eq!(ended(Ended::ShutdownUnacknowledged), Some(Errno::TIMEDOUT));
     assert_eq!(ended(Ended::FrameReject), Some(Errno::CONNRESET));
     assert_eq!(ended(Ended::Unknown), Some(Errno::CONNRESET));
-}
-
-#[test]
-fn a_cause_of_packetds_own_is_an_errno() {
-    let cases = [
-        (Local::NoRoute, Errno::HOSTUNREACH),
-        (Local::NoRoom, Errno::NOBUFS),
-        (Local::AlreadyLinked, Errno::ADDRINUSE),
-        (Local::Abandoned, Errno::CONNABORTED),
-        (Local::Unanswered, Errno::TIMEDOUT),
-        (Local::EndpointClosed, Errno::CONNABORTED),
-        (Local::Aborted, Errno::CONNABORTED),
-        (Local::Idle, Errno::TIMEDOUT),
-        (Local::OwnerGone, Errno::NETDOWN),
-        (Local::PortDown, Errno::NETUNREACH),
-        (Local::Stopping, Errno::NETDOWN),
-        (Local::Unknown, Errno::CONNABORTED),
-    ];
-    for (cause, errno) in cases {
-        assert_eq!(errno_of_local(cause), errno, "{cause:?}");
-    }
-}
-
-fn refused(reason: ErrorReason) -> packet::Error {
-    packet::Error::Refused(status::refused(reason, "refused"))
-}
-
-#[test]
-fn packetd_out_of_reach_is_enetdown() {
-    assert_eq!(errno_of(&packet::Error::Gone(Gone::OutOfReach("gone".into()))), Errno::NETDOWN);
-    assert_eq!(errno_of(&packet::Error::Gone(Gone::Ended)), Errno::NETDOWN);
-    assert_eq!(errno_of(&packet::Error::Gone(Gone::Refused("no".into()))), Errno::NETDOWN);
-}
-
-#[test]
-fn a_name_another_client_holds_is_eaddrinuse() {
-    assert_eq!(errno_of(&refused(ErrorReason::InUse)), Errno::ADDRINUSE);
-    assert_eq!(errno_of(&refused(ErrorReason::AliasInUse)), Errno::ADDRINUSE);
-}
-
-#[test]
-fn an_answer_that_does_not_parse_is_eproto_and_a_refusal_without_a_reason_eio() {
-    let malformed = packet::Error::Malformed(Malformed::new("field", "why"));
-    assert_eq!(errno_of(&malformed), Errno::PROTO);
-    assert_eq!(errno_of(&packet::Error::Refused(Status::internal("broken"))), Errno::IO);
-}
-
-#[test]
-fn each_reason_packetd_refuses_a_request_for_is_an_errno() {
-    let cases = [
-        (ErrorReason::Unspecified, Errno::PROTO),
-        (ErrorReason::Malformed, Errno::INVAL),
-        (ErrorReason::NoSuchPort, Errno::ADDRNOTAVAIL),
-        (ErrorReason::SourceNotBound, Errno::ADDRNOTAVAIL),
-        (ErrorReason::ModeNotOffered, Errno::OPNOTSUPP),
-        (ErrorReason::NotLive, Errno::INVAL),
-        (ErrorReason::NotAttachedFirst, Errno::PROTO),
-        (ErrorReason::NotRegistered, Errno::NETDOWN),
-        (ErrorReason::StaleInstance, Errno::NETDOWN),
-        (ErrorReason::NotConfigured, Errno::NETDOWN),
-        (ErrorReason::NeighborInUse, Errno::BUSY),
-        (ErrorReason::UnknownDescriptor, Errno::NOTCONN),
-        (ErrorReason::Ended, Errno::NOTCONN),
-        (ErrorReason::NeighborNotFound, Errno::HOSTUNREACH),
-        (ErrorReason::RouteNotFound, Errno::HOSTUNREACH),
-        (ErrorReason::ProtocolNotOffered, Errno::OPNOTSUPP),
-        (ErrorReason::NoRoom, Errno::NOBUFS),
-        (ErrorReason::Stopping, Errno::NETDOWN),
-        (ErrorReason::ConfigurationChanged, Errno::PROTO),
-        (ErrorReason::AlreadyOpen, Errno::PROTO),
-    ];
-    for (reason, errno) in cases {
-        assert_eq!(errno_of(&refused(reason)), errno, "{reason:?}");
-    }
 }
 
 fn any_slot() -> impl Strategy<Value = Slot> {
@@ -974,8 +889,6 @@ fn siocax25getinfo_in_either_form_is_an_ioctl_for_the_info_and_any_other_request
     }
 }
 
-const N0CALL: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x00];
-const G4KLX: [u8; 7] = [0x8e, 0x68, 0x96, 0x98, 0xb0, 0x40, 0x00];
 const AX25_SET_RT_IPMODE: i32 = 2;
 
 fn routes(port: [u8; 7], destination: [u8; 7], count: u8, digipeaters: &[[u8; 7]]) -> Vec<u8> {
@@ -1029,7 +942,7 @@ fn a_route_added_with_more_than_eight_digipeaters_or_an_address_that_is_no_calls
         routes(KZ2X_1, N0CALL, 9, &[G4KLX; 9]),
         routes([0; 7], N0CALL, 0, &[]),
         routes(KZ2X_1, [0; 7], 0, &[]),
-        routes(KZ2X_1, N0CALL, 1, &[SPACES]),
+        routes(KZ2X_1, N0CALL, 1, &[NULL]),
         routes(KZ2X_1, N0CALL, 0, &[])[..70].to_vec(),
     ];
     for given in cases {

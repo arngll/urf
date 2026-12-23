@@ -1,16 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use crate::testing::addresses::{KZ2X_2, repeated};
 use crate::testing::{bind_request, close_request, digipeater_bind_request};
 
 const AX25_IAMDIGI: i32 = 12;
-const KZ2X_2: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x04];
-
-fn marked(octets: [u8; 7]) -> [u8; 7] {
-    let mut marked = octets;
-    marked[6] |= 0x80;
-    marked
-}
 
 fn iamdigi() -> Call {
     Call::GetSockOpt { level: SOL_AX25, name: AX25_IAMDIGI, length: 4 }
@@ -28,7 +22,7 @@ fn path_back_through_kz2x_7() -> Vec<u8> {
     sockaddr_ax25(
         N0CALL_WRITTEN,
         3,
-        &[marked(KZ2X_1_WRITTEN), marked(KZ2X_7_WRITTEN), G4KLX_WRITTEN],
+        &[repeated(KZ2X_1_WRITTEN), repeated(KZ2X_7_WRITTEN), G4KLX_WRITTEN],
     )
 }
 
@@ -113,7 +107,7 @@ async fn a_connect_with_ax25_iamdigi_asks_packetd_for_the_call_through_the_last_
     recorder.circuits_as(Some(established()));
     let socket = lsockemud.bound_on_vhf().await;
     lsockemud.with_iamdigi(&socket).await;
-    let through = sockaddr_ax25(N0CALL, 3, &[marked(KZ2X_2), marked(KZ2X_1), G4KLX]);
+    let through = sockaddr_ax25(N0CALL, 3, &[repeated(KZ2X_2), repeated(KZ2X_1), G4KLX]);
     assert_eq!(lsockemud.call(&socket, connect(through.clone())).await, done(&[]));
     let binds =
         vec![bind_request("KZ2X", 7, &["vhf"]), digipeater_bind_request("KZ2X", 1, &["vhf"])];
@@ -154,7 +148,7 @@ async fn getpeername_after_a_connect_without_ax25_iamdigi_gives_the_marks_packet
     let (lsockemud, recorder) = recorded().await;
     recorder.circuits_as(Some(established()));
     let socket = lsockemud.bound_on_vhf().await;
-    let through = sockaddr_ax25(N0CALL, 1, &[marked(G4KLX)]);
+    let through = sockaddr_ax25(N0CALL, 1, &[repeated(G4KLX)]);
     assert_eq!(lsockemud.call(&socket, connect(through.clone())).await, done(&[]));
     assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, done(&through));
     let text = vec![option(v1::ax25::option::Value::Pid(0xf0))];
@@ -220,7 +214,7 @@ async fn listen_after_a_connect_through_a_digipeater_failed_hears_the_calls_to_t
     let socket = lsockemud.bound_on_vhf().await;
     lsockemud.with_iamdigi(&socket).await;
     recorder.hold_calls();
-    let through = sockaddr_ax25(N0CALL, 1, &[marked(KZ2X_1)]);
+    let through = sockaddr_ax25(N0CALL, 1, &[repeated(KZ2X_1)]);
     let connecting = lsockemud.asking_meanwhile(&socket, connect(through));
     until(|| (recorder.connects().len() == 1).then_some(())).await;
     recorder.tells_held(0, timed_out());
