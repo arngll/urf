@@ -1361,6 +1361,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn uid_store_answers_with_the_uid() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        create(&ts, ("N7LEM", "KZ2X"), "Elsewhere", 1_700_000_000, "text");
+        create_message(&ts);
+        let mut conn = connection(&ts);
+        assert_eq!(
+            answer(&mut conn, "A2 UID STORE 2 +FLAGS (\\Seen)"),
+            "* 1 FETCH (FLAGS (\\Seen) UID 2)\r\nA2 OK STORE completed\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_envelope_has_the_subject_as_the_header_writes_it() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        create(&ts, ("N7LEM", "W1AW"), "Übung", 1_700_000_000, "text");
+        let mut conn = connection(&ts);
+        assert_eq!(
+            answer(&mut conn, "A2 FETCH 1 ENVELOPE"),
+            "* 1 FETCH (ENVELOPE (\"Tue, 14 Nov 2023 22:13:20 +0000\" \
+             \"=?utf-8?B?w5xidW5n?=\" \
+             ((NIL NIL \"n7lem\" \"n7lem\")) \
+             ((NIL NIL \"n7lem\" \"n7lem\")) \
+             ((NIL NIL \"n7lem\" \"n7lem\")) \
+             ((NIL NIL \"w1aw\" \"n7lem\")) \
+             NIL NIL NIL \"<1@n7lem>\"))\r\n\
+             A2 OK FETCH completed\r\n"
+        );
+    }
+
+    #[tokio::test]
     async fn an_operator_cannot_delete_a_bulletin_another_sent() {
         let (ts, _cancel) = urf::test_util::spawn_station();
         let id = create_bulletin(&ts);
