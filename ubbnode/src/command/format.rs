@@ -30,6 +30,7 @@ fn heard_at(entry: &urf::types::mheard::Entry, tz: &jiff::tz::TimeZone) -> Strin
     entry.last_heard.to_zoned_datetime(tz.clone()).strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
 
+/// Format a `SignedDuration` as a friendly human-readable duration (e.g. `2d 3h 15m`).
 fn format_uptime(td: jiff::SignedDuration) -> String {
     std::time::Duration::try_from(td).ok().map(urf::types::duration::friendly).unwrap_or_default()
 }
