@@ -11,15 +11,17 @@ use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Obsolescence, Quality, Word};
 use urf::types::rose::Address;
 use urf::types::station::testing::id;
+use urf::wire::ax25::{Effective, NeighborLink, Version};
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::rose::{NeighborState, Party, Path, Role, Station, SwitchedCall, SwitchedSide};
 use urf::wire::station::{Neighbor, NeighborOptions};
 use urf::wire::{Bounded, Via};
+use urf_protocol::ax25::Modulus;
 
 use super::*;
 use crate::associations::{Policy, Table};
 use crate::config::User;
-use crate::linux::ax25::{DataLink, Iamdigi, Info};
+use crate::linux::ax25::{Iamdigi, Info};
 use crate::linux::netrom::CircuitState;
 use crate::linux::rose;
 
@@ -298,7 +300,7 @@ fn listening_on_ax0() -> Ax25Socket<'static> {
         iamdigi: Iamdigi::Off,
         info: info(DataLink::Disconnected),
         round_trip: 5,
-        inode: 4711,
+        inode: Some(4711),
     }
 }
 
@@ -333,7 +335,7 @@ fn a_connected_ax25_socket_names_its_destination_and_digipeaters_and_its_circuit
             window: 7,
         },
         round_trip: 3,
-        inode: 4711,
+        inode: Some(4711),
     };
     let expected = "0000001f00000001 ax1 KZ2X-8 N0CALL-0,G4KLX-0,RELAY-3 3 127 64 120 0 20 0 2 0 180 0 5 0 4 3 7 128 512 0 4711\n";
     assert_eq!(socket.line(), expected);
@@ -355,6 +357,62 @@ fn a_socket_with_ax25_iamdigi_is_starred_and_so_is_each_digipeater_that_has_repe
     };
     let expected = "000000000000002a ax0 KZ2X-7* N0CALL-0,KZ2X-2*,KZ2X-1*,G4KLX-0 3 5 3 2 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 4711\n";
     assert_eq!(socket.line(), expected);
+}
+
+fn link_to_a_neighbor() -> NeighborLink {
+    NeighborLink {
+        neighbor: id("W1AW"),
+        port: port("vhf"),
+        local: id("NJ7P-2"),
+        via: Via::DIRECT,
+        effective: Some(Effective {
+            version: Some(Version::V2_0),
+            modulus: Some(Modulus::Mod8),
+            window: 4,
+            n1: 256,
+            paclen: 128,
+            pid: 0xCF,
+            compression: false,
+        }),
+        round_trip: Some(Duration::from_millis(6_700)),
+        sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
+    }
+}
+
+#[test]
+fn a_link_to_a_neighbor_that_is_up_is_in_state_3_with_no_queues_or_inode() {
+    let expected =
+        "0000000000000000 ax0 NJ7P-2 W1AW-0 3 5 3 2 0 10 0 3 0 300 0 0 0 10 6 4 128 * * *\n";
+    assert_eq!(ax25_neighbor_links(&[link_to_a_neighbor()], device), expected);
+}
+
+#[test]
+fn a_link_to_a_neighbor_not_yet_up_is_in_state_1_with_the_kernels_defaults() {
+    let placed = NeighborLink {
+        effective: None,
+        round_trip: None,
+        sequence: SequenceNumbers::default(),
+        ..link_to_a_neighbor()
+    };
+    let expected =
+        "0000000000000000 ax0 NJ7P-2 W1AW-0 1 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 * * *\n";
+    assert_eq!(ax25_neighbor_links(&[placed], device), expected);
+}
+
+#[test]
+fn a_link_to_a_neighbor_names_the_digipeaters_it_goes_through() {
+    let via = Via::new(vec![id("RELAY"), id("G4KLX-15")]).unwrap();
+    let through = NeighborLink { via, ..link_to_a_neighbor() };
+    let expected = "0000000000000000 ax0 NJ7P-2 W1AW-0,RELAY-0,G4KLX-15 3 5 3 2 0 10 0 3 0 300 0 0 0 10 6 4 128 * * *\n";
+    assert_eq!(ax25_neighbor_links(&[through], device), expected);
+}
+
+#[test]
+fn a_link_to_a_neighbor_on_a_port_that_is_no_interface_has_no_device() {
+    let elsewhere = NeighborLink { port: port("uhf"), ..link_to_a_neighbor() };
+    let expected =
+        "0000000000000000 ??? NJ7P-2 W1AW-0 3 5 3 2 0 10 0 3 0 300 0 0 0 10 6 4 128 * * *\n";
+    assert_eq!(ax25_neighbor_links(&[elsewhere], device), expected);
 }
 
 #[test]

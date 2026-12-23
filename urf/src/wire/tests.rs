@@ -823,6 +823,70 @@ fn a_switched_call_out_of_range_is_refused_naming_the_field() {
     assert_eq!(refused::<rose::SwitchedCall, _>(undated), named("since", "is absent"));
 }
 
+fn wire_neighbor_link() -> v1::ax25::NeighborLink {
+    v1::ax25::NeighborLink {
+        neighbor: Some(id("W1AW").into()),
+        port: "vhf".to_owned(),
+        local: Some(id("NJ7P-2").into()),
+        via: vec![id("RELAY").into()],
+        effective: Some(v1::ax25::Effective {
+            version: v1::ax25::Version::Version20.into(),
+            modulus: v1::ax25::Modulus::Modulus8.into(),
+            window: 4,
+            n1: 256,
+            paclen: 256,
+            pid: 0xCF,
+            compression: false,
+        }),
+        round_trip: Some(prost_types::Duration { seconds: 6, nanos: 0 }),
+        send_sequence: 5,
+        receive_sequence: 3,
+        acknowledged_sequence: 2,
+    }
+}
+
+#[test]
+fn a_link_to_a_neighbor_is_the_same_both_ways() {
+    let link = ax25::NeighborLink {
+        neighbor: id("W1AW"),
+        port: port::Name::parse("vhf").unwrap(),
+        local: id("NJ7P-2"),
+        via: ax25::Path::new(vec![id("RELAY")]).unwrap(),
+        effective: Some(ax25::Effective {
+            version: Some(Version::V2_0),
+            modulus: Some(Modulus::Mod8),
+            window: 4,
+            n1: 256,
+            paclen: 256,
+            pid: 0xCF,
+            compression: false,
+        }),
+        round_trip: Some(Duration::from_secs(6)),
+        sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
+    };
+    assert_eq!(ax25::NeighborLink::try_from(wire_neighbor_link()), Ok(link.clone()));
+    assert_eq!(v1::ax25::NeighborLink::from(link), wire_neighbor_link());
+}
+
+#[test]
+fn a_link_to_a_neighbor_with_no_neighbor_is_refused() {
+    let link = v1::ax25::NeighborLink { neighbor: None, ..wire_neighbor_link() };
+    assert_eq!(refused::<ax25::NeighborLink, _>(link), named("neighbor", "is absent"));
+}
+
+#[test]
+fn a_link_to_a_neighbor_with_no_local_address_is_refused() {
+    let link = v1::ax25::NeighborLink { local: None, ..wire_neighbor_link() };
+    assert_eq!(refused::<ax25::NeighborLink, _>(link), named("local", "is absent"));
+}
+
+#[test]
+fn a_link_to_a_neighbor_with_a_sequence_number_past_255_is_refused() {
+    let link = v1::ax25::NeighborLink { send_sequence: 256, ..wire_neighbor_link() };
+    let why = named("send_sequence", "256 is not 0 to 255");
+    assert_eq!(refused::<ax25::NeighborLink, _>(link), why);
+}
+
 #[test]
 fn two_rose_routes_are_the_same_as_far_as_the_mask_through_one_neighbor_and_port() {
     let route = |prefix: &str, digits: u32, neighbor: &str, port: &str| rose::Route {

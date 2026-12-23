@@ -47,7 +47,7 @@ fn netrom_frame(from: &str, info: &'static [u8]) -> Frame {
 }
 
 impl Station {
-    async fn runs_a_node_that_knows(&self, client: &Client, destination: &str) {
+    pub(super) async fn runs_a_node_that_knows(&self, client: &Client, destination: &str) {
         self.configure(client, node(), None).await.unwrap();
         self.learns(NEIGHBOR, destination).await;
         self.is_linked_to(NEIGHBOR).await;

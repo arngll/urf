@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use urf::wire::ax25::NeighborLink;
 use urf::wire::station::{Neighbor, NeighborOptions, NeighborStatus};
 
 use super::*;
@@ -74,6 +75,28 @@ async fn proc_net_ax25_has_a_line_for_each_bound_ax25_socket_newest_first() {
         inode(&listener),
         cookie(&connected),
         inode(&connected),
+    );
+    assert_eq!(lsockemud.file(b"/proc/net/ax25").await, expected);
+}
+
+#[tokio::test]
+async fn proc_net_ax25_lists_packetds_links_to_its_neighbors_after_the_sockets() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.neighbor_links_as(vec![NeighborLink {
+        neighbor: id("W1AW"),
+        port: port::Name::parse("vhf").unwrap(),
+        local: id("NJ7P-2"),
+        via: Digipeaters::DIRECT,
+        effective: None,
+        round_trip: None,
+        sequence: SequenceNumbers::default(),
+    }]);
+    let listener = lsockemud.listening(5).await;
+    let expected = format!(
+        "{:016x} ax0 KZ2X-7 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 {}\n\
+         0000000000000000 ax0 NJ7P-2 W1AW-0 1 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 * * *\n",
+        cookie(&listener),
+        inode(&listener),
     );
     assert_eq!(lsockemud.file(b"/proc/net/ax25").await, expected);
 }

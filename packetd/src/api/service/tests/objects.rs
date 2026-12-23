@@ -4,7 +4,7 @@ use urf::wire::State;
 use urf::wire::arngll::EndpointStatus as ArngllEndpoint;
 use urf::wire::calls::{
     AttachEvent, AttachRequest, CircuitStatus, Control, DialedStatus, EndpointStatus, Figures,
-    Response as Said, RingingStatus,
+    Response as Said, RingingStatus, SequenceNumbers,
 };
 use urf::wire::station::{Objects, ProtocolObjects};
 use urf_protocol::ax25::SupervisoryKind;
@@ -490,10 +490,44 @@ async fn objects_covers_each_protocol_and_the_text_nobody_took() {
     assert_eq!(seen.arngll, [ArngllEndpoint { number: bound.number, endpoint, name }]);
     assert_eq!(seen.text_on_layer3_links, ax25::Discarded { count: 1, bytes: 5 });
     assert_eq!(seen.switched, []);
+    assert_eq!(seen.neighbor_links, []);
 
     let other = station.registered().await;
     let seen = station.objects(&other).await;
     assert_eq!(seen.arngll[0].endpoint, None);
     let nobody = station.service.objects(Request::new(v1::ObjectsRequest {})).await.unwrap_err();
     assert_eq!(reason(&nobody), ErrorReason::NotRegistered);
+}
+
+#[tokio::test]
+async fn objects_lists_a_link_to_a_netrom_neighbor() {
+    let station = station_with(true, false);
+    let client = station.registered().await;
+    station.runs_a_node_that_knows(&client, "KZ2X-7").await;
+    let _calling =
+        station.dial_netrom(&client, to_node(netrom::Called::Node(id("KZ2X-7")))).await.unwrap();
+    let links = station
+        .until("the request goes down the link", async || {
+            let links = station.objects(&client).await.neighbor_links;
+            links.iter().any(|link| link.sequence.send == 1).then_some(links)
+        })
+        .await;
+    let expected = ax25::NeighborLink {
+        neighbor: id("W1AW"),
+        port: port::Name::parse("vhf").unwrap(),
+        local: id("NJ7P"),
+        via: Via::DIRECT,
+        effective: Some(ax25::Effective {
+            version: Some(ax25::Version::V2_0),
+            modulus: Some(Modulus::Mod8),
+            window: 4,
+            n1: 256,
+            paclen: 256,
+            pid: 0xCF,
+            compression: false,
+        }),
+        round_trip: None,
+        sequence: SequenceNumbers { send: 1, receive: 0, acknowledged: 0 },
+    };
+    assert_eq!(links, [expected]);
 }

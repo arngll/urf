@@ -1321,15 +1321,38 @@ pub(super) fn any_objects() -> impl Strategy<Value = Objects> {
         few(relay),
         any::<(u64, u64)>(),
         few(switched_call()),
+        few(neighbor_link()),
     )
-        .prop_map(|(ax25, netrom, rose, arngll, (count, bytes), switched)| Objects {
-            ax25,
-            netrom,
-            rose,
-            arngll,
-            text_on_layer3_links: ax25::Discarded { count, bytes },
-            switched,
+        .prop_map(|(ax25, netrom, rose, arngll, (count, bytes), switched, neighbor_links)| {
+            Objects {
+                ax25,
+                netrom,
+                rose,
+                arngll,
+                text_on_layer3_links: ax25::Discarded { count, bytes },
+                switched,
+                neighbor_links,
+            }
         })
+}
+
+fn neighbor_link() -> impl Strategy<Value = ax25::NeighborLink> {
+    let ends = (any::<station::Id>(), port_name(), any::<station::Id>(), via());
+    let round_trip = prop::option::of(any::<u32>().prop_map(|ms| Duration::from_millis(ms.into())));
+    let sequence = any::<(u8, u8, u8)>();
+    (ends, prop::option::of(effective()), round_trip, sequence).prop_map(
+        |((neighbor, port, local, via), effective, round_trip, (send, receive, acknowledged))| {
+            ax25::NeighborLink {
+                neighbor,
+                port,
+                local,
+                via,
+                effective,
+                round_trip,
+                sequence: SequenceNumbers { send, receive, acknowledged },
+            }
+        },
+    )
 }
 
 fn switched_call() -> impl Strategy<Value = rose::SwitchedCall> {

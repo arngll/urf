@@ -121,6 +121,20 @@ fn a_link_is_up_once_it_says_so_and_until_it_is_forgotten() {
 }
 
 #[test]
+fn a_link_not_yet_up_is_listed_with_no_parameters_in_force() {
+    let mut links: Links<u8> = Links::new(Owner::Rose, us());
+    let (_attachment, session) = session::attach();
+    links.links.insert(via(), Link::new(us(), session, false, 0));
+    let expected = NeighborLink {
+        key: LinkKey { port: port::num(1), remote: id("N7LEM"), local: id("NJ7P") },
+        pid: Pid::X25Plp,
+        effective: None,
+        sending: Sending::default(),
+    };
+    assert_eq!(links.listed(), [expected]);
+}
+
+#[test]
 fn a_link_the_switch_has_no_room_for_is_not_placed_and_the_log_says_why() {
     let (switch, _mgmt) = switch_with_room_for(0);
     let mut links: Links<u8> = Links::new(Owner::Netrom, us());
