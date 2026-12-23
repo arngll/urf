@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+mod addresses;
 mod answers;
 mod associations;
 mod build;

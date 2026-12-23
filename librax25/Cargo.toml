@@ -21,6 +21,7 @@ rustix = { version = "1", features = ["time"] }
 bytes.workspace = true
 jiff.workspace = true
 packet-api.workspace = true
+proptest.workspace = true
 prost-types.workspace = true
 rustix = { workspace = true, features = ["event", "net"] }
 tempfile.workspace = true

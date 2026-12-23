@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: ISC
 
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use testkit::log_dir;
 use testkit::packetd::{Netrom, Packetd, Station};
+use testkit::process::env_path;
 use testkit::wait::polled;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
@@ -165,6 +168,31 @@ fn libax25s_address_functions_work_in_a_program_linked_with_librax25() {
          strlwr=kz2y-7\n"
     );
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+}
+
+fn answers_of_libax25_alone(program: &str) -> String {
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../librax25/tests/c/{program}.c"));
+    let dir = log_dir();
+    let libraries = [(env_path("LIBAX25_PREFIX").join("lib"), "ax25")];
+    let program = support::compiled_from(&source, &dir, &[], &libraries);
+    let output = Command::new(program).output().expect("the program starts");
+    assert!(output.status.success(), "{}", output.status);
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25s_address_functions_give_the_answers_that_librax25s_are_tested_against() {
+    let expected = include_str!("../../librax25/tests/c/convert.txt");
+    assert_eq!(answers_of_libax25_alone("convert"), expected);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25s_address_functions_depart_from_librax25s_as_the_design_lists() {
+    let expected = include_str!("../../librax25/tests/c/convert_departures.libax25.txt");
+    assert_eq!(answers_of_libax25_alone("convert_departures"), expected);
 }
 
 #[test]

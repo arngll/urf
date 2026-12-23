@@ -1,0 +1,187 @@
+ax25_aton_entry("KZ2Y") = 0 96 b4 64 b2 40 40 00 KZ2Y
+ax25_aton_entry("kz2y") = 0 96 b4 64 b2 40 40 00 KZ2Y
+ax25_aton_entry("K") = 0 96 40 40 40 40 40 00 K
+ax25_aton_entry("KZ2YAB") = 0 96 b4 64 b2 82 84 00 KZ2YAB
+ax25_aton_entry("123456") = 0 62 64 66 68 6a 6c 00 123456
+ax25_aton_entry("KZ2YABC") = -1 EDOM reported
+ax25_aton_entry("KZ2YABC-1") = -1 EDOM reported
+ax25_aton_entry("KZ2Y-0") = 0 96 b4 64 b2 40 40 00 KZ2Y
+ax25_aton_entry("KZ2Y-1") = 0 96 b4 64 b2 40 40 02 KZ2Y-1
+ax25_aton_entry("KZ2Y-9") = 0 96 b4 64 b2 40 40 12 KZ2Y-9
+ax25_aton_entry("KZ2Y-10") = 0 96 b4 64 b2 40 40 14 KZ2Y-10
+ax25_aton_entry("KZ2Y-15") = 0 96 b4 64 b2 40 40 1e KZ2Y-15
+ax25_aton_entry("KZ2Y-16") = -1 EDOM reported
+ax25_aton_entry("KZ2Y-007") = 0 96 b4 64 b2 40 40 0e KZ2Y-7
+ax25_aton_entry("KZ2YAB-15") = 0 96 b4 64 b2 82 84 1e KZ2YAB-15
+ax25_aton_entry("KZ2Y-") = -1 EDOM reported
+ax25_aton_entry("KZ2Y--1") = -1 EDOM reported
+ax25_aton_entry("KZ2Y-+1") = -1 EDOM reported
+ax25_aton_entry("KZ2Y- 1") = -1 EDOM reported
+ax25_aton_entry("KZ2Y-x") = -1 EDOM reported
+ax25_aton_entry("KZ2Y-1x") = -1 EDOM reported
+ax25_aton_entry("KZ2Y-1-2") = -1 EDOM reported
+ax25_aton_entry("KZ2Y-99999999999") = -1 EDOM reported
+ax25_aton_entry("KZ2Y*") = 0 96 b4 64 b2 40 40 80 KZ2Y
+ax25_aton_entry("KZ2Y-7*") = 0 96 b4 64 b2 40 40 8e KZ2Y-7
+ax25_aton_entry("KZ2Y-15*") = 0 96 b4 64 b2 40 40 9e KZ2Y-15
+ax25_aton_entry("KZ2Y-7* ") = 0 96 b4 64 b2 40 40 8e KZ2Y-7
+ax25_aton_entry("KZ2Y**") = -1 EDOM reported
+ax25_aton_entry("KZ2Y*-7") = -1 EDOM reported
+ax25_aton_entry("KZ2Y-*") = -1 EDOM reported
+ax25_aton_entry("KZ2Y-7 *") = -1 EDOM reported
+ax25_aton_entry("") = 0 40 40 40 40 40 40 00 
+ax25_aton_entry(" ") = 0 40 40 40 40 40 40 00 
+ax25_aton_entry("*") = 0 40 40 40 40 40 40 80 
+ax25_aton_entry("-") = -1 EDOM reported
+ax25_aton_entry("-1") = -1 EDOM reported
+ax25_aton_entry("KZ2Y ") = 0 96 b4 64 b2 40 40 00 KZ2Y
+ax25_aton_entry("KZ2Y-1\x09") = 0 96 b4 64 b2 40 40 02 KZ2Y-1
+ax25_aton_entry("KZ2Y\x0d\x0a") = 0 96 b4 64 b2 40 40 00 KZ2Y
+ax25_aton_entry("KZ2Y\x0b\x0c") = 0 96 b4 64 b2 40 40 00 KZ2Y
+ax25_aton_entry(" KZ2Y") = -1 EDOM reported
+ax25_aton_entry("KZ 2Y") = -1 EDOM reported
+ax25_aton_entry("KZ2Y -1") = -1 EDOM reported
+ax25_aton_entry("KZ2Y-1 X") = -1 EDOM reported
+ax25_aton_entry("KZ/2Y") = -1 EDOM reported
+ax25_aton_entry("KZ_Y") = -1 EDOM reported
+ax25_aton_entry("KZ2Y,") = -1 EDOM reported
+ax25_aton_entry("KZ2Y.") = -1 EDOM reported
+ax25_aton_entry("\xc3\x84B") = -1 EDOM reported
+ax25_aton_entry("KZ2Y\x7f") = -1 EDOM reported
+ax25_aton("KZ2Y-7") = 72 family 3 digipeaters 0
+  96 b4 64 b2 40 40 0e
+ax25_aton("kz2y-7 via relay wide2-1") = 72 family 3 digipeaters 2
+  96 b4 64 b2 40 40 0e | a4 8a 98 82 b2 40 00 | ae 92 88 8a 64 40 02
+ax25_aton("KZ2Y V RELAY") = 72 family 3 digipeaters 1
+  96 b4 64 b2 40 40 00 | a4 8a 98 82 b2 40 00
+ax25_aton("KZ2Y v RELAY") = 72 family 3 digipeaters 1
+  96 b4 64 b2 40 40 00 | a4 8a 98 82 b2 40 00
+ax25_aton("KZ2Y Via RELAY") = 72 family 3 digipeaters 1
+  96 b4 64 b2 40 40 00 | a4 8a 98 82 b2 40 00
+ax25_aton("KZ2Y RELAY") = 72 family 3 digipeaters 1
+  96 b4 64 b2 40 40 00 | a4 8a 98 82 b2 40 00
+ax25_aton("KZ2Y RELAY WIDE") = 72 family 3 digipeaters 2
+  96 b4 64 b2 40 40 00 | a4 8a 98 82 b2 40 00 | ae 92 88 8a 40 40 00
+ax25_aton("KZ2Y VIA") = 72 family 3 digipeaters 0
+  96 b4 64 b2 40 40 00
+ax25_aton("KZ2Y V") = 72 family 3 digipeaters 0
+  96 b4 64 b2 40 40 00
+ax25_aton("KZ2Y VIA VIA RELAY") = 72 family 3 digipeaters 1
+  96 b4 64 b2 40 40 00 | a4 8a 98 82 b2 40 00
+ax25_aton("KZ2Y VIA RELAY VIA WIDE") = 72 family 3 digipeaters 3
+  96 b4 64 b2 40 40 00 | a4 8a 98 82 b2 40 00 | ac 92 82 40 40 40 00 | ae 92 88 8a 40 40 00
+ax25_aton("KZ2Y VIA RELAY RELAY") = 72 family 3 digipeaters 2
+  96 b4 64 b2 40 40 00 | a4 8a 98 82 b2 40 00 | a4 8a 98 82 b2 40 00
+ax25_aton("KZ2Y VIA RELAY* WIDE") = 72 family 3 digipeaters 2
+  96 b4 64 b2 40 40 00 | a4 8a 98 82 b2 40 80 | ae 92 88 8a 40 40 00
+ax25_aton("KZ2Y* VIA RELAY") = 72 family 3 digipeaters 1
+  96 b4 64 b2 40 40 80 | a4 8a 98 82 b2 40 00
+ax25_aton("KZ2Y VIA-1") = 72 family 3 digipeaters 1
+  96 b4 64 b2 40 40 00 | ac 92 82 40 40 40 02
+ax25_aton("KZ2Y VIAX") = 72 family 3 digipeaters 1
+  96 b4 64 b2 40 40 00 | ac 92 82 b0 40 40 00
+ax25_aton("VIA RELAY") = 72 family 3 digipeaters 1
+  ac 92 82 40 40 40 00 | a4 8a 98 82 b2 40 00
+ax25_aton("KZ2Y\x09VIA\x09RELAY") = 72 family 3 digipeaters 1
+  96 b4 64 b2 40 40 00 | a4 8a 98 82 b2 40 00
+ax25_aton("KZ2Y   VIA   RELAY") = 72 family 3 digipeaters 1
+  96 b4 64 b2 40 40 00 | a4 8a 98 82 b2 40 00
+ax25_aton("  KZ2Y RELAY") = 72 family 3 digipeaters 1
+  96 b4 64 b2 40 40 00 | a4 8a 98 82 b2 40 00
+ax25_aton("KZ2Y VIA RELAY\x0a") = 72 family 3 digipeaters 1
+  96 b4 64 b2 40 40 00 | a4 8a 98 82 b2 40 00
+ax25_aton("") = 72 family 3 digipeaters 0
+  40 40 40 40 40 40 00
+ax25_aton("KZ2Y A B C D E F G H") = 72 family 3 digipeaters 8
+  96 b4 64 b2 40 40 00 | 82 40 40 40 40 40 00 | 84 40 40 40 40 40 00 | 86 40 40 40 40 40 00 | 88 40 40 40 40 40 00 | 8a 40 40 40 40 40 00 | 8c 40 40 40 40 40 00 | 8e 40 40 40 40 40 00 | 90 40 40 40 40 40 00
+ax25_aton("KZ2Y VIA A B C D E F G H I") = 72 family 3 digipeaters 8
+  96 b4 64 b2 40 40 00 | 82 40 40 40 40 40 00 | 84 40 40 40 40 40 00 | 86 40 40 40 40 40 00 | 88 40 40 40 40 40 00 | 8a 40 40 40 40 40 00 | 8c 40 40 40 40 40 00 | 8e 40 40 40 40 40 00 | 90 40 40 40 40 40 00
+ax25_aton("KZ2YAB-15 VIA ABCDEF-15* ABCDEF-14* ABCDEF-13* ABCDEF-12* ABCDEF-11* ABCDEF-10* ABCDEF-9* ABCDEF-8*") = 72 family 3 digipeaters 8
+  96 b4 64 b2 82 84 1e | 82 84 86 88 8a 8c 9e | 82 84 86 88 8a 8c 9c | 82 84 86 88 8a 8c 9a | 82 84 86 88 8a 8c 98 | 82 84 86 88 8a 8c 96 | 82 84 86 88 8a 8c 94 | 82 84 86 88 8a 8c 92 | 82 84 86 88 8a 8c 90
+ax25_aton("KZ2Y-16") = -1 EDOM reported
+ax25_aton("KZ2Y VIA RELAY-16") = -1 EDOM reported
+ax25_aton("KZ2Y VIA TOOLONG") = -1 EDOM reported
+ax25_aton("KZ2Y,RELAY") = -1 EDOM reported
+ax25_aton("KZ2Y VIA RELAY, WIDE") = -1 EDOM reported
+ax25_aton("KZ2Y VIA A B C D E F G TOOLONG") = -1 EDOM reported
+ax25_aton_arglist("KZ2Y-7") = 72 family 3 digipeaters 0
+  96 b4 64 b2 40 40 0e
+ax25_aton_arglist("KZ2Y-7", "VIA", "RELAY") = 72 family 3 digipeaters 1
+  96 b4 64 b2 40 40 0e | a4 8a 98 82 b2 40 00
+ax25_aton_arglist("KZ2Y-7", "v", "RELAY", "WIDE2-1") = 72 family 3 digipeaters 2
+  96 b4 64 b2 40 40 0e | a4 8a 98 82 b2 40 00 | ae 92 88 8a 64 40 02
+ax25_aton_arglist("KZ2Y-7", "RELAY*", "WIDE") = 72 family 3 digipeaters 2
+  96 b4 64 b2 40 40 0e | a4 8a 98 82 b2 40 80 | ae 92 88 8a 40 40 00
+ax25_aton_arglist("KZ2Y-7", "VIA") = 72 family 3 digipeaters 0
+  96 b4 64 b2 40 40 0e
+ax25_aton_arglist("KZ2Y-7", "RELAY", "VIA", "WIDE") = 72 family 3 digipeaters 3
+  96 b4 64 b2 40 40 0e | a4 8a 98 82 b2 40 00 | ac 92 82 40 40 40 00 | ae 92 88 8a 40 40 00
+ax25_aton_arglist("KZ2Y-7 ") = 72 family 3 digipeaters 0
+  96 b4 64 b2 40 40 0e
+ax25_aton_arglist("KZ2Y RELAY") = -1 EDOM reported
+ax25_aton_arglist("KZ2Y", "RELAY WIDE") = -1 EDOM reported
+ax25_aton_arglist("KZ2Y", "A,B") = -1 EDOM reported
+ax25_aton_arglist("KZ2Y", "RELAY", "TOOLONG") = -1 EDOM reported
+ax25_aton_arglist("KZ2Y-16", "RELAY") = -1 EDOM reported
+ax25_aton_arglist(nine digipeaters) = 72 family 3 digipeaters 8
+  96 b4 64 b2 40 40 00 | 82 40 40 40 40 40 00 | 84 40 40 40 40 40 00 | 86 40 40 40 40 40 00 | 88 40 40 40 40 40 00 | 8a 40 40 40 40 40 00 | 8c 40 40 40 40 40 00 | 8e 40 40 40 40 40 00 | 90 40 40 40 40 40 00
+ax25_aton("KZ2Y VIA RELAY") = 72 writes
+  03 00 96 b4 64 b2 40 40 00 55 55 55 01 00 00 00 a4 8a 98 82 b2 40 00 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55
+ax25_aton_entry_or_exit("KZ2Y-1") KZ2Y-1 exit 0
+ax25_aton_entry_or_exit("KZ2Y-16") exit 1 reported
+ax25_aton_or_exit("KZ2Y-1 VIA RELAY") RELAY exit 0
+ax25_aton_or_exit("KZ2Y-1 VIA RELAY-16") exit 1 reported
+ax25_aton_arglist_or_exit("KZ2Y-1", "RELAY") RELAY exit 0
+ax25_aton_arglist_or_exit("KZ2Y-16") exit 1 reported
+null_ax25_address: 40 40 40 40 40 40 00
+("KZ2Y", 00): ax25_validate = 1 ax25_ntoa = "KZ2Y"
+("KZ2Y", 02): ax25_validate = 1 ax25_ntoa = "KZ2Y-1"
+("KZ2Y", 1e): ax25_validate = 1 ax25_ntoa = "KZ2Y-15"
+("KZ2Y", 60): ax25_validate = 1 ax25_ntoa = "KZ2Y"
+("KZ2Y", e2): ax25_validate = 1 ax25_ntoa = "KZ2Y-1"
+("KZ2Y", ff): ax25_validate = 1 ax25_ntoa = "KZ2Y-15"
+("KZ2YAB", 7e): ax25_validate = 1 ax25_ntoa = "KZ2YAB-15"
+("K", 60): ax25_validate = 1 ax25_ntoa = "K"
+("", 60): ax25_validate = 1 ax25_ntoa = ""
+("", 02): ax25_validate = 1 ax25_ntoa = "-1"
+("kz2y", 60): ax25_validate = 0 ax25_ntoa = "kz2y"
+("KZ Y", 60): ax25_validate = 1 ax25_ntoa = "KZY"
+(" KZ2Y", 60): ax25_validate = 1 ax25_ntoa = "KZ2Y"
+("KZ-Y", 60): ax25_validate = 0 ax25_ntoa = "KZ-Y"
+("KZ2Y*", 60): ax25_validate = 0 ax25_ntoa = "KZ2Y*"
+zeros: ax25_validate = 0 ax25_ntoa = ""
+ones: ax25_validate = 0 ax25_ntoa = "\x7f\x7f\x7f\x7f\x7f\x7f-15"
+ax25_validate accepts in octet 0: 40 41 60 61 62 63 64 65 66 67 68 69 6a 6b 6c 6d 6e 6f 70 71 72 73 82 83 84 85 86 87 88 89 8a 8b 8c 8d 8e 8f 90 91 92 93 94 95 96 97 98 99 9a 9b 9c 9d 9e 9f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af b0 b1 b2 b3 b4 b5
+ax25_validate accepts in octet 5: 40 41 60 61 62 63 64 65 66 67 68 69 6a 6b 6c 6d 6e 6f 70 71 72 73 82 83 84 85 86 87 88 89 8a 8b 8c 8d 8e 8f 90 91 92 93 94 95 96 97 98 99 9a 9b 9c 9d 9e 9f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af b0 b1 b2 b3 b4 b5
+ax25_cmp((KZ2Y, 00), (KZ2Y, 00)) = 0
+ax25_cmp((KZ2Y, 00), (KZ2Y, 02)) = 2
+ax25_cmp((KZ2Y, 00), (KZ2Y, 61)) = 0
+ax25_cmp((KZ2Y, 82), (KZ2Y, 02)) = 0
+ax25_cmp((KZ2Y, 1e), (KZ2Y, 1c)) = 2
+ax25_cmp((KZ2Y, 00), (KZ2X, 00)) = 1
+ax25_cmp((KZ2Y, 00), (KZ2X, 02)) = 1
+ax25_cmp((KZ2Y, 00), (kz2y, 00)) = 1
+ax25_cmp((KZ2Y, 00), (KZ2YA, 00)) = 1
+ax25_ntoa after rose_ntoa: KZ2Y-1 3100123456
+ax25_ntoa returns one buffer: 1
+rose_ntoa returns one buffer: 1
+rose_aton("3100123456") = 0 31 00 12 34 56
+rose_aton("0000000000") = 0 00 00 00 00 00
+rose_aton("9999999999") = 0 99 99 99 99 99
+rose_aton("310012345") = -1 EDOM reported 55 55 55 55 55
+rose_aton("31001234567") = -1 EDOM reported 55 55 55 55 55
+rose_aton("") = -1 EDOM reported 55 55 55 55 55
+rose_aton("310012345x") = -1 EDOM reported 55 55 55 55 55
+rose_aton("abcdefabcd") = -1 EDOM reported 55 55 55 55 55
+rose_aton("3100,12345") = -1 EDOM reported 55 55 55 55 55
+rose_aton("3100,123456") = -1 EDOM reported 55 55 55 55 55
+rose_aton("3100 12345") = -1 EDOM reported 55 55 55 55 55
+rose_aton(" 310012345") = -1 EDOM reported 55 55 55 55 55
+rose_aton("3100123456\x0a") = -1 EDOM reported 55 55 55 55 55
+rose_ntoa = 3100ABCDEF
+rose_ntoa = 0000000000
+rose_cmp = 0
+rose_cmp = 1
+strupr returns its argument: 1 "AZ09-\xe4X"
+strlwr returns its argument: 1 "az09-\xc4x"
+strupr of the empty string: 1 ""

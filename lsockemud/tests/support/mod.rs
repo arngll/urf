@@ -247,20 +247,34 @@ pub fn compiled(
     include: &[PathBuf],
     libraries: &[(PathBuf, &str)],
 ) -> PathBuf {
-    let executable = dir.join(program);
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/c/{program}.c"));
+    compiled_from(&source, dir, include, libraries)
+}
+
+pub fn compiled_from(
+    source: &Path,
+    dir: &Path,
+    include: &[PathBuf],
+    libraries: &[(PathBuf, &str)],
+) -> PathBuf {
+    let executable = dir.join(source.file_stem().unwrap());
     let mut cc = std::process::Command::new("cc");
     cc.args(["-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror"]);
     for directory in include {
         cc.arg("-I").arg(directory);
     }
-    cc.arg("-o").arg(&executable);
-    cc.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/c/{program}.c")));
+    cc.arg("-o").arg(&executable).arg(source);
     for (directory, library) in libraries {
         cc.arg("-L").arg(directory).arg(format!("-Wl,-rpath,{}", directory.display()));
         cc.arg(format!("-l{library}"));
     }
     let output = cc.output().expect("cc runs");
-    assert!(output.status.success(), "cc {program}.c: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "cc {}: {}",
+        source.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
     executable
 }
 

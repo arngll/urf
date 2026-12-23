@@ -1,0 +1,23 @@
+ax25_aton_entry("KZ2Y-16") = -1 reported 55 55 55 55 55 55 55
+ax25_aton_entry("KZ2YABC") = -1 reported 55 55 55 55 55 55 55
+ax25_aton_entry("KZ/2Y") = -1 reported 55 55 55 55 55 55 55
+ax25_aton_entry("KZ2Y-4294967297") = -1 reported 55 55 55 55 55 55 55
+ax25_aton("KZ2Y VIA RELAY-16") = -1 reported 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55
+ax25_aton("KZ2Y VIA RELAY  ") = 72 family 3 digipeaters 1
+  96 b4 64 b2 40 40 00 | a4 8a 98 82 b2 40 00
+ax25_aton("KZ2Y VIA RELAY\x0d\x0a") = 72 family 3 digipeaters 1
+  96 b4 64 b2 40 40 00 | a4 8a 98 82 b2 40 00
+ax25_aton("  KZ2Y  ") = 72 family 3 digipeaters 0
+  96 b4 64 b2 40 40 00
+ax25_aton_arglist() = -1 reported 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55
+ax25_aton_entry(NULL) = -1 exit 0 reported
+ax25_aton(NULL) = -1 exit 0 reported
+ax25_aton_arglist(NULL) = -1 exit 0 reported
+ax25_ntoa(NULL) = "" exit 0
+ax25_cmp(KZ2Y, NULL) = 1 exit 0
+ax25_validate(NULL) = 0 exit 0
+rose_aton(NULL) = -1 exit 0 reported
+rose_ntoa(NULL) = "" exit 0
+rose_cmp(3100123456, NULL) = 1 exit 0
+strupr(NULL) returns NULL: 1 exit 0
+strlwr(NULL) returns NULL: 1 exit 0
