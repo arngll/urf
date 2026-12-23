@@ -1347,6 +1347,26 @@ async fn the_kernels_arp_goes_on_the_air_in_ax25s_form() {
 }
 
 #[tokio::test]
+async fn the_kernels_arp_to_one_stations_address_goes_to_that_station() {
+    let (running, recorder) = attached(tapped(interface("KZ2X-7", "ax0", vhf()))).await;
+    let asked = ethernet_arp(Operation::Request, (KZ2X_7_MAC, HERE), (None, W1AW_AT));
+    running.kernel.sends(frame(W1AW_5_MAC, KZ2X_7_MAC, 0x0806, &asked));
+    assert_eq!(
+        sent(&recorder, 1).await,
+        vec![ui("W1AW-5", ClientPid::ARP, arp(&request_for(W1AW_AT)))]
+    );
+}
+
+#[tokio::test]
+async fn the_kernels_arp_to_an_address_of_no_station_is_unrouted() {
+    let (running, recorder) = attached(tapped(interface("KZ2X-7", "ax0", vhf()))).await;
+    let asked = ethernet_arp(Operation::Request, (KZ2X_7_MAC, HERE), (None, W1AW_AT));
+    running.kernel.sends(frame([0x06, 0, 0, 0, 0, 9], KZ2X_7_MAC, 0x0806, &asked));
+    counted(&running.handle, Counts { unrouted: 1, ..Counts::default() }).await;
+    assert_eq!(recorder.sent(), vec![]);
+}
+
+#[tokio::test]
 async fn the_kernels_arp_for_a_fixed_entry_is_answered_at_once() {
     let fixed = Ipv4Addr::new(44, 0, 0, 3);
     let configured = with_arp(interface("KZ2X-7", "ax0", vhf()), fixed, "G8BPQ-1");
@@ -1427,6 +1447,23 @@ async fn the_kernels_arp_goes_on_the_air_in_arnglls_form_and_the_answer_comes_ba
     recorder.hears_arngll(0, heard_on_arngll(Bytes::from(urf::codec::arp::encode_arngll(&reply))));
     let told = ethernet_arp(Operation::Reply, (NA1SS_MAC, W1AW_AT), (Some(N6DRC_MAC), HERE));
     assert_eq!(written(&running.kernel).await, vec![frame(N6DRC_MAC, NA1SS_MAC, 0x0806, &told)]);
+}
+
+#[tokio::test]
+async fn the_kernels_arp_to_one_stations_address_goes_acknowledged_over_arngll() {
+    let (running, recorder) = on_arngll_tapped(4, 200).await;
+    let asked = ethernet_arp(Operation::Request, (N6DRC_MAC, HERE), (None, W1AW_AT));
+    running.kernel.sends(frame(NA1SS_MAC, N6DRC_MAC, 0x0806, &asked));
+    let request = Packet {
+        operation: Operation::Request,
+        sender_hardware: ham("N6DRC"),
+        sender: HERE,
+        target_hardware: None,
+        target: W1AW_AT,
+    };
+    let on_the_air = Bytes::from(urf::codec::arp::encode_arngll(&request));
+    let to = urf::wire::arngll::Destination::Station(ham("NA1SS"));
+    assert_eq!(sent(&recorder, 1).await, vec![on_air(to, true, on_the_air)]);
 }
 
 #[tokio::test]
