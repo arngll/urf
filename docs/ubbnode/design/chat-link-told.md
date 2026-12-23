@@ -165,6 +165,10 @@ form:
   included.
 - A join and a leave both carry the user's name and QTH, as
   `user_xmit` sends them.
+- A user is an address at a node, and is in one topic.  Two sessions of
+  one address here are therefore one user on the links.  That user is in
+  the topic of whichever session last joined one or spoke, and leaves
+  when the last session does.
 
 ## The model
 

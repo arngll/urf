@@ -170,7 +170,7 @@ impl Hub {
         down
     }
 
-    fn present(&self, caller: &station::Id) -> Option<(Topic, Member)> {
+    pub(crate) fn present(&self, caller: &station::Id) -> Option<(Topic, Member)> {
         let (topic, member) = self
             .seats
             .values()

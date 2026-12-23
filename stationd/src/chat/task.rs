@@ -278,8 +278,9 @@ impl Chat {
                     self.server.changed(&who, &member.attributes);
                 }
             }
-            Event::Said { from, kind, text, to, .. } => {
+            Event::Said { topic: Topic::Chat(room), from, kind, text, to } => {
                 if let Some(who) = here(from) {
+                    self.server.moved(&who, room.clone());
                     self.server.said(&who, *kind, text, to.as_deref());
                 }
             }
@@ -288,7 +289,12 @@ impl Chat {
     }
 
     fn departed(&mut self, who: &station::Id, room: &Room) {
-        self.server.departed_here(who, room);
+        let Some((Topic::Chat(other), member)) = self.hub.present(who) else {
+            self.server.departed_here(who, room);
+            return;
+        };
+        self.server.changed(who, &member.attributes);
+        self.server.moved(who, other);
     }
 
     fn command(&mut self, cmd: Command) {

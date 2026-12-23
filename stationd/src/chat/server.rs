@@ -237,9 +237,9 @@ impl Server {
     }
 
     pub(crate) fn posted(&mut self, who: &station::Id, room: Room, text: &str) {
-        if self.posters.contains_key(who) {
+        if self.users.contains_key(&self.here(who)) {
             self.moved(who, room);
-        } else if !self.users.contains_key(&self.here(who)) {
+        } else {
             let attributes = Attributes { name: who.to_string(), ..Attributes::default() };
             self.arrived(who, &attributes, room);
             self.posters.insert(*who, Instant::now() + POSTER_STAYS);
