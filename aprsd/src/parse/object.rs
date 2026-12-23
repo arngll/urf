@@ -9,12 +9,24 @@
 //! if the item is killed.
 
 use crate::error::Error;
-use crate::parse::position::parse_uncompressed_position;
+use crate::parse::position::{parse_compressed_position, parse_uncompressed_position};
 use crate::types::{ObjState, Object, ObjectName, Payload};
+use urf::types::aprs::Symbol;
+use urf::types::geo::Position;
+
+const SHORTEST_ITEM_NAME: usize = 3;
 
 fn named(field: &[u8]) -> Result<ObjectName, Error> {
     ObjectName::parse(String::from_utf8_lossy(field).trim())
         .map_err(|_| Error::InvalidObject("name"))
+}
+
+fn parse_place(data: &[u8]) -> Result<(Position, Symbol, &[u8]), Error> {
+    if data.first().is_some_and(u8::is_ascii_digit) {
+        return parse_uncompressed_position(data);
+    }
+    let (located, rest) = parse_compressed_position(data)?;
+    Ok((located.pos, located.symbol, rest))
 }
 
 /// Parse an object report (after the `;` data type byte).
@@ -23,8 +35,7 @@ fn named(field: &[u8]) -> Result<ObjectName, Error> {
 /// `*` (live) or `_` (killed), then an optional timestamp and the position
 /// data.
 pub fn parse_object(data: &[u8]) -> Result<Payload, Error> {
-    if data.len() < 31 {
-        // 9 name + 1 state + at least 19 position + 2 min
+    if data.len() < 10 {
         return Err(Error::TooShort("object"));
     }
 
@@ -43,7 +54,7 @@ pub fn parse_object(data: &[u8]) -> Result<Payload, Error> {
         }
         untimed => untimed,
     };
-    let (pos, symbol, rest) = parse_uncompressed_position(pos_data)?;
+    let (pos, symbol, rest) = parse_place(pos_data)?;
 
     let comment = String::from_utf8_lossy(rest).to_string();
 
@@ -54,10 +65,6 @@ pub fn parse_object(data: &[u8]) -> Result<Payload, Error> {
 ///
 /// The item name is 3–9 characters, terminated by `!` (live) or `_` (killed).
 pub fn parse_item(data: &[u8]) -> Result<Payload, Error> {
-    if data.len() < 22 {
-        return Err(Error::TooShort("item"));
-    }
-
     // Find the state delimiter (! or _), which follows at most 9 characters
     let mut name_end = None;
     let mut state = ObjState::Live;
@@ -78,13 +85,13 @@ pub fn parse_item(data: &[u8]) -> Result<Payload, Error> {
     }
 
     let name_end = name_end.ok_or(Error::InvalidObject("no item state delimiter"))?;
-    if name_end < 1 {
-        return Err(Error::InvalidObject("empty item name"));
+    if name_end < SHORTEST_ITEM_NAME {
+        return Err(Error::InvalidObject("item name under 3 characters"));
     }
 
     let name = named(&data[..name_end])?;
     let pos_data = &data[name_end + 1..];
-    let (pos, symbol, rest) = parse_uncompressed_position(pos_data)?;
+    let (pos, symbol, rest) = parse_place(pos_data)?;
 
     let comment = String::from_utf8_lossy(rest).to_string();
 
@@ -95,8 +102,6 @@ pub fn parse_item(data: &[u8]) -> Result<Payload, Error> {
 mod tests {
     use super::*;
     use crate::types::{Object, ObjectName};
-    use urf::types::aprs::Symbol;
-    use urf::types::geo::Position;
 
     #[test]
     fn test_parse_object_live() {
