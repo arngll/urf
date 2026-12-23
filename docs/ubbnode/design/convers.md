@@ -37,8 +37,8 @@ a user typing `/who`.  They are written below as `/..` for readability.
 | `/..UMSG <from> <to> <text>` | What a user said to one other user, wherever they are. |
 | `/..UDAT <user> <host> <text>` | A user's personal data, so `/who` elsewhere can show it.  `@` alone in place of the text means that the user has none. |
 | `/..INVI <from> <to> <channel>` | An invitation to a channel. |
-| `/..TOPI <channel> <host> <timestamp> <by> <text>` | A channel's topic. |
-| `/..LOOP <host>` | Loop detection.  A host that sees its own name has found a cycle and drops the link. |
+| `/..TOPI <by> <host> <timestamp> <channel> <text>` | A channel's topic.  We ignore it. |
+| `/..LOOP <host> <looped> <via>` | Loop detection.  `<host>` sends it when a user at the host `<looped>` arrives on this link while users there are already heard through the neighbor `<via>`.  Both ends then drop the link. |
 | `/..PING` | Answered with `/..PONG -1`. |
 
 Names and hosts are truncated to ten characters.
@@ -56,22 +56,21 @@ have.  The commands are defined in
 `ubbnode/src/session/mode/definitions/convers.kdl` and bound to
 `ConversCommands`, as chat's are to `ChatCommands`.
 
-`name` is the only command a caller may use before they have given a
-name, because the conference asks who you are before it will let you
+Before a caller has given a name they may use only `name`, `help` and
+`bye`, because the conference asks who you are before it will let you
 speak.
 
 A caller who enters from the node prompt is already known by callsign,
-and is signed on under it, in lower case and without the SSID, on
-channel 0.  JNOS signs on a mailbox user in the same way
-(`mbox_converse`).  The caller can change the name with `name`.  If
+and is signed on under it on channel 0, in upper case and with the SSID,
+so that two stations of one operator have different names.  JNOS too
+signs a mailbox user on without asking for a name (`mbox_converse`).  The caller can change the name with `name`.  If
 someone at this host already goes by that callsign, whether it is their
 own callsign or the name they gave, the caller is not signed on under it
 and must choose another name.  `name` refuses a name that someone else
 here goes by, for the same reason: messages and invitations are
 addressed by name.  A circuit that reaches the conference at the conference's
-own address is asked for a name instead, because another host arrives
-that way too, and it is treated as a person until it sends the two bytes
-that mark a host.
+own address is asked for a name instead, unless its caller is one of the
+hosts in `services.convers.link`, which gets a link and no prompt.
 
 JNOS takes `name` only before a caller has one, and the wire has no
 command for a rename.  Here `name` can be used again, and the change is
@@ -127,7 +126,7 @@ station that hosts the conference must be able to reach it too.
 | The component that owns the conference, and one task per link | `stationd/src/convers/task.rs`, which owns a `stationd::hub::Hub` |
 | A caller's mode, which subscribes and asks through `Conferences` on the station socket | `ubbnode/src/session/mode/convers.rs` (`ubbnode convers`) |
 | `CONVERS` at the node prompt | `ubbnode/src/node/definitions/convers.kdl`, `Enter` |
-| A caller from the air | `Service::Convers` in stationd's destinations table |
+| A caller from the air | `Service::Convers` in stationd's destinations table; `convers::Handle::answer` takes the circuit if the caller is a configured link |
 | Its configuration | `services.convers` |
 
 The component in stationd owns the conference and every link, so nothing
@@ -145,19 +144,24 @@ the caller to the node prompt, and the component publishes `Departed`.
 A caller who then enters CONVERS again rejoins the same channel under
 the same name, and is shown the output of `/who`.
 
-A link is distinguished from a caller by the mark on the lines it sends,
-because both arrive in the same way: a circuit is a person until it
-sends those two bytes, and a host from then on.  The members of a host
-are recorded under the name in its greeting, and not under the callsign
+A link and a caller arrive in the same way, at the conference's address,
+and stationd tells them apart by who is calling.  A caller whose address
+is in `services.convers.link` is a host, and its circuit goes to the
+component at once.  Any other caller is a person and gets a `ubbnode
+convers` process, so a host that is not configured here cannot link to
+this one.  On a link, a line without the mark is ignored.  The members
+of a host are recorded under the name in its greeting, and not under the callsign
 it was called at, which the wire never uses.
 
 The protocol as read from JNOS leaves nine things unsaid that a running
 station depends on:
 
-* **A host line ends with CR.**  A conference host reaches a station the
-  way a person does, over a circuit whose TTY is in cooked mode.  A
-  cooked TTY takes CR for the end of a line and ignores LF, so a
-  greeting ending in LF is never read at all.
+* **A host line ends with CR.**  CR is what ends a line on the air, and
+  it is what we send.  A conference host reaches a station the way a
+  person does, and one that reads the circuit as a terminal would, taking
+  CR for the end of a line and ignoring LF, would never read a greeting
+  that ended in LF.  The component itself accepts CR, LF or both from the
+  far end.
 * **Each end greets the other.**  A link greets the far end as it comes
   up, and a host that is greeted answers with its own name, once.
   Without the answer, only one of the two learns who it is talking to,
@@ -194,10 +198,10 @@ station depends on:
   link is recorded as heard through the spare.  A link also counts as
   going down when a host that called us hangs up, just as when a link we
   opened ends.
-* **A link is not subject to the idle timeout.**  A circuit that has
-  sent the mark is never timed out as an idle caller is.  Hosts send
-  nothing when nobody talks, so the timeout would drop every quiet link
-  after five minutes and send the node's prompt down it.
+* **A link is not subject to the idle timeout.**  A link's circuit is
+  held by the component and not by a session, so it is never timed out as
+  an idle caller is.  Hosts send nothing when nobody talks, so the
+  timeout would drop every quiet link after five minutes.
 * **What one host sends is relayed to the others.**  This covers a
   member's arrival, move or leave, what they say on a channel, a message
   or invitation to someone elsewhere, and their personal data.  All of
