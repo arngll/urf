@@ -371,7 +371,7 @@ impl Relay for ChatMode {
     }
 
     fn heard(&mut self, down: &Down) -> Option<String> {
-        if *down.event.topic() != self.topic() {
+        if !down.event.is_private() && *down.event.topic() != self.topic() {
             return None;
         }
         match &down.event {

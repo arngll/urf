@@ -224,7 +224,7 @@ impl Hub {
                 },
             );
         let down = self.here(Event::Invited { topic: topic.clone(), from, to: to.to_owned() });
-        self.send_to(to, &down);
+        self.send_to(self.stations(to), &down);
         self.forget_if_empty(topic);
         Some(down)
     }
@@ -267,7 +267,7 @@ impl Hub {
         let down = self.stamp(Node::Remote(node), at, event);
         match &down.event {
             Event::Said { .. } => self.deliver_said(&down),
-            Event::Invited { to, .. } => self.send_to(&to.clone(), &down),
+            Event::Invited { to, .. } => self.send_to(self.stations(to), &down),
             _ => self.publish(&down),
         }
         self.forget_if_empty(&topic);
@@ -294,7 +294,7 @@ impl Hub {
         self.sent.push(Sent { to, down: down.clone() });
     }
 
-    fn send_to(&mut self, who: &str, down: &Down) {
+    fn stations(&self, who: &str) -> BTreeSet<String> {
         let mut calls: BTreeSet<String> = self
             .seats
             .values()
@@ -302,6 +302,10 @@ impl Hub {
             .map(|seat| seat.caller.to_string())
             .collect();
         calls.insert(who.to_ascii_uppercase());
+        calls
+    }
+
+    fn send_to(&mut self, calls: BTreeSet<String>, down: &Down) {
         for call in calls {
             self.sent.push(Sent { to: Address::Station(call), down: down.clone() });
         }
@@ -315,14 +319,9 @@ impl Hub {
                 self.publish(down);
             }
             Some(who) => {
-                let (who, from) = (who.clone(), from.callsign.clone());
-                self.send_to(&who, down);
-                if !from.eq_ignore_ascii_case(&who) {
-                    self.sent.push(Sent {
-                        to: Address::Station(from.to_ascii_uppercase()),
-                        down: down.clone(),
-                    });
-                }
+                let mut calls = self.stations(who);
+                calls.insert(from.callsign.to_ascii_uppercase());
+                self.send_to(calls, down);
             }
         }
     }

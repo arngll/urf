@@ -413,7 +413,7 @@ impl Relay for ConversMode {
                 .answers_to_me(to)
                 .then(|| format!("*** {} invites you to channel {channel}.\n", Self::named(from)));
         }
-        if *event.topic() != self.topic() {
+        if !event.is_private() && *event.topic() != self.topic() {
             return None;
         }
         let channel = self.channel;

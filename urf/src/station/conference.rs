@@ -92,6 +92,10 @@ impl Event {
             | Self::TopicSet { topic, .. } => topic,
         }
     }
+
+    pub fn is_private(&self) -> bool {
+        matches!(self, Self::Said { to: Some(_), .. })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
