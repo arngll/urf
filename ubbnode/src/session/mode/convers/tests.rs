@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use bytes::Bytes;
 use urf::convers::protocol::Channel;
-use urf::station::conference::{Attributes, Event, Kind, Topic};
+use urf::station::conference::{Attributes, Conference as Which, Event, Kind, Topic};
 use urf::test_util::Asked;
 use urf::types::station;
 
@@ -53,6 +53,7 @@ async fn a_caller_names_themselves_moves_and_speaks_as_convers_shows_it() {
     feed.send(Bytes::from_static(b"hello\r")).await.unwrap();
     shown(&written, "first").await;
     feed.send(Bytes::from_static(b"/name hiram\r")).await.unwrap();
+    assert_eq!(asked(&mut fake).await, Asked::Topics { conference: Which::Convers });
     assert_eq!(asked(&mut fake).await, Asked::Rename { name: "hiram".into() });
     feed.send(Bytes::from_static(b"/channel wx\r")).await.unwrap();
     assert_eq!(
@@ -86,7 +87,11 @@ async fn slash_who_lists_the_members_of_the_channel() {
     fake.members(vec![here("W1AW", "W1AW"), here("KZ2X", "dan")]);
     let mut mode =
         ConversMode::join(conferences, id("W1AW"), conference(), Entry::Node).await.unwrap();
-    asked(&mut fake).await;
+    assert_eq!(asked(&mut fake).await, Asked::Topics { conference: Which::Convers });
+    assert_eq!(
+        asked(&mut fake).await,
+        Asked::Join { topic: channel(0), attributes: named("W1AW") }
+    );
     let mut io = MockIo::new();
     let feed = io.feed();
     let written = io.output_handle();
@@ -106,6 +111,43 @@ async fn slash_who_lists_the_members_of_the_channel() {
          Channel  Name        Host        \n\
          0        W1AW        n7lem       \n\
          0        dan         n7lem       \n"
+    );
+}
+
+#[tokio::test]
+async fn a_caller_whose_callsign_someone_here_goes_by_must_choose_another_name() {
+    let (conferences, mut fake) = urf::test_util::fake_conferences().await;
+    let kz2x = (channel(3), vec![here("KZ2X", "w1aw")]);
+    fake.topics(vec![kz2x.clone()]);
+    let mut mode =
+        ConversMode::join(conferences, id("W1AW"), conference(), Entry::Node).await.unwrap();
+    assert_eq!(asked(&mut fake).await, Asked::Topics { conference: Which::Convers });
+    assert_eq!(asked(&mut fake).await, Asked::Join { topic: channel(0), attributes: named("") });
+    fake.topics(vec![(channel(0), vec![here("W1AW", "")]), kz2x]);
+
+    let mut io = MockIo::new();
+    let feed = io.feed();
+    let written = io.output_handle();
+    let mut tty = io.take_tty();
+    let running = tokio::spawn(async move {
+        let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+        mode.run(&mut tty, &mut state).await
+    });
+    feed.send(Bytes::from_static(b"hello\r")).await.unwrap();
+    feed.send(Bytes::from_static(b"/name w1aw\r")).await.unwrap();
+    assert_eq!(asked(&mut fake).await, Asked::Topics { conference: Which::Convers });
+    feed.send(Bytes::from_static(b"/name hiram\r")).await.unwrap();
+    assert_eq!(asked(&mut fake).await, Asked::Topics { conference: Which::Convers });
+    assert_eq!(asked(&mut fake).await, Asked::Rename { name: "hiram".into() });
+    let all = shown(&written, "hiram").await;
+    feed.send(Bytes::from_static(b"/bye\r")).await.unwrap();
+    assert_eq!(running.await.unwrap(), Some(Leave::Back));
+    assert_eq!(
+        all,
+        "CONVERS.  /? for help.\n*** W1AW is taken here.  Choose another.\n\
+         *** Tell me who you are first: /name <yours>.\n\
+         *** w1aw is taken here.  Choose another.\n\
+         *** You are hiram on channel 0.\n"
     );
 }
 
