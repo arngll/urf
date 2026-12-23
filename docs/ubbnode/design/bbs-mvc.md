@@ -37,12 +37,19 @@ The BBS is divided into a model, a view and a controller (MVC):
   - `stationd::http::webmail` parses HTTP requests and renders HTML.
   - Both go through the `Bbs` controller for every BBS operation, and
     neither bypasses it by using the stores directly.
+  - The sysop's mail pages, `stationd::http::mail_admin`, do not use the
+    controller.  They administer the stores themselves, and show, hold,
+    release and kill messages and edit user profiles through the store
+    handles.  They answer only to a sysop, who may do any of this to any
+    message.
 
 ## Parse, Don't Validate — Applied to Arguments
 
-There is no intermediate command enum for dispatch.  The UI recognizes
-the command, and the operation that its definition names calls the
-corresponding method of `Bbs`.
+The UI recognizes a command by its definition, and binds the operation
+that the definition names to a variant of `BbsCommands`
+(`ubbnode/src/bbs/commands.rs`), or of `BbsSysopCommands` for the
+sysop's commands.  The variant holds the parsed arguments, and running
+it calls the corresponding method of `Bbs`.
 
 Arguments must be fully parsed and validated before that call (a message
 number is a `message::Id`, for example), so the controller never sees
