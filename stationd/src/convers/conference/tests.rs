@@ -411,9 +411,11 @@ fn our_own_name_coming_back_is_a_cycle() {
 }
 
 #[test]
-fn a_ping_is_answered() {
-    let mut c = conference();
-    assert_eq!(c.told(LINK, Host::Ping), vec![Say::Hosts(Host::Pong)]);
+fn a_ping_is_answered_on_the_link_it_came_on() {
+    let mut c = between();
+    let said = c.heard(LINK, b"/\xff\x80PING\r");
+    assert_eq!(to_host(&said, LINK), vec![b"/\xff\x80PONG -1\r".to_vec()]);
+    assert_eq!(said.len(), 1, "and no other host is told");
 }
 
 #[test]
