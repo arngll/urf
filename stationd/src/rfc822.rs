@@ -249,6 +249,46 @@ mod tests {
         );
     }
 
+    #[test]
+    fn every_part_of_a_message_is_in_its_body_or_among_its_attachments() {
+        let content = Content::parse(
+            "Content-Type: multipart/mixed; boundary=B\r\n\
+             \r\n\
+             --B\r\n\
+             Content-Type: text/plain\r\n\
+             \r\n\
+             Above\r\n\
+             --B\r\n\
+             Content-Type: image/png; name=map.png\r\n\
+             Content-Disposition: inline\r\n\
+             Content-Transfer-Encoding: base64\r\n\
+             \r\n\
+             AQID\r\n\
+             --B\r\n\
+             Content-Type: application/pdf\r\n\
+             Content-Transfer-Encoding: base64\r\n\
+             \r\n\
+             BAUG\r\n\
+             --B\r\n\
+             Content-Type: text/plain\r\n\
+             \r\n\
+             Below\r\n\
+             --B--\r\n",
+        );
+        assert_eq!(content.body, "Above\nBelow");
+        assert_eq!(
+            content.attachments,
+            [
+                urf::mail::Attachment::new("map.png".into(), "image/png".into(), vec![1, 2, 3]),
+                urf::mail::Attachment::new(
+                    "attachment_1".into(),
+                    "application/pdf".into(),
+                    vec![4, 5, 6]
+                ),
+            ]
+        );
+    }
+
     mod properties {
         use super::*;
         use proptest::prelude::*;
