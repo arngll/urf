@@ -496,3 +496,6 @@ async fn main() -> Result<()> {
     tracing::info!("shutdown complete");
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

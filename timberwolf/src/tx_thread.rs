@@ -390,6 +390,7 @@ mod tests {
     mod ldpc;
     mod legacy;
     mod oqpsk;
+    mod stereo;
 
     use super::*;
     use twaudio::backend::Channels;
