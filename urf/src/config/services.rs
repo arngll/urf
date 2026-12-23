@@ -61,11 +61,6 @@ impl Bindings {
     pub fn new(bindings: Vec<TcpBinding>) -> Option<Self> {
         (!bindings.is_empty()).then_some(Self(bindings))
     }
-
-    /// One binding.
-    pub(crate) fn one(binding: TcpBinding) -> Self {
-        Self(vec![binding])
-    }
 }
 
 impl std::ops::Deref for Bindings {
@@ -419,28 +414,15 @@ impl ServicesConfig {
             (None, None) => Transmit::default(),
         }
     }
-
-    /// Default services for a new station: telnet, SSH, and HTTP enabled.
-    pub fn station_defaults() -> Self {
-        Self {
-            telnet: Some(TelnetConfig {
-                tcp: Bindings::one(TcpBinding::any(8010)),
-                transmit: Transmit::default(),
-            }),
-            ssh: Some(SshConfig {
-                tcp: Bindings::one(TcpBinding::any(8022)),
-                host_key: None,
-                transmit: Transmit::default(),
-            }),
-            http: Some(HttpConfig { tcp: Bindings::one(TcpBinding::any(8080)), rhp_enabled: true }),
-            ..Self::default()
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn one_binding(binding: TcpBinding) -> Bindings {
+        Bindings::new(vec![binding]).unwrap()
+    }
 
     #[test]
     fn tcp_binding_with_tls() {
@@ -493,17 +475,17 @@ mod tests {
             heard: None,
             aprs: None,
             upnp: None,
-            telnet: Some(TelnetConfig { tcp: Bindings::one(tcp()), transmit: Transmit::default() }),
+            telnet: Some(TelnetConfig { tcp: one_binding(tcp()), transmit: Transmit::default() }),
             ssh: Some(SshConfig {
-                tcp: Bindings::one(tcp()),
+                tcp: one_binding(tcp()),
                 host_key: None,
                 transmit: Transmit::default(),
             }),
-            http: Some(HttpConfig { tcp: Bindings::one(tcp()), rhp_enabled: true }),
-            finger: Some(FingerConfig { tcp: Bindings::one(tcp()) }),
+            http: Some(HttpConfig { tcp: one_binding(tcp()), rhp_enabled: true }),
+            finger: Some(FingerConfig { tcp: one_binding(tcp()) }),
             bbs: Some(crate::config::MailConfig {
                 listeners: crate::config::Listeners {
-                    smtp: Some(crate::config::SmtpConfig { tcp: Bindings::one(tcp()) }),
+                    smtp: Some(crate::config::SmtpConfig { tcp: one_binding(tcp()) }),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -599,7 +581,7 @@ mod tests {
                 transmit: Transmit::Anyone,
             }),
             ssh: Some(SshConfig {
-                tcp: Bindings::one(bind("127.0.0.1:8022")),
+                tcp: one_binding(bind("127.0.0.1:8022")),
                 host_key: None,
                 transmit: Transmit::Proved,
             }),

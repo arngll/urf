@@ -1027,16 +1027,6 @@ mod config_tests {
     use super::*;
 
     #[test]
-    fn station_defaults_serve_telnet_ssh_http() {
-        let svc = services::ServicesConfig::station_defaults();
-        assert_eq!(svc.telnet.as_ref().unwrap().tcp[0].addr.port(), 8010);
-        assert_eq!(svc.ssh.as_ref().unwrap().tcp[0].addr.port(), 8022);
-        assert_eq!(svc.http.as_ref().unwrap().tcp[0].addr.port(), 8080);
-        assert!(svc.chat.is_none());
-        assert!(svc.bbs.is_none());
-    }
-
-    #[test]
     fn mail_config_defaults() {
         let mail = MailConfig::default();
         assert_eq!(mail.lifetimes.personal, 30);
