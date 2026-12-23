@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: ISC
 
-use libc::timespec;
+use std::ptr;
+
+use libc::{socklen_t, timespec};
 use proptest::prelude::*;
 use rax25_wire::{Kind, Monotonic};
 
 use super::{
-    Attached, Empty, TimeLeft, attached, deadline, empty, flags_for_caller, flags_of_next,
-    read_nothing, time_left,
+    Attached, Empty, TimeLeft, attached, check_name_length, deadline, empty, flags_for_caller,
+    flags_of_next, read_nothing, time_left,
 };
 use crate::errno::Errno;
 
@@ -67,6 +69,27 @@ fn a_descriptor_that_comes_to_any_other_socket_has_the_datagrams_address() {
     for kind in OTHER_KINDS {
         assert_eq!(attached(kind, 0), Attached::Address, "{kind}");
         assert_eq!(attached(kind, libc::MSG_PEEK), Attached::Address, "{kind}");
+    }
+}
+
+#[test]
+fn a_negative_length_for_the_senders_name_is_invalid() {
+    let name = ptr::dangling();
+    assert_eq!(check_name_length(name, 0x8000_0000), Err(Errno(libc::EINVAL)));
+    assert_eq!(check_name_length(name, socklen_t::MAX), Err(Errno(libc::EINVAL)));
+}
+
+#[test]
+fn any_other_length_for_the_senders_name_is_accepted() {
+    for length in [0, 16, 128, 0x7fff_ffff] {
+        assert_eq!(check_name_length(ptr::dangling(), length), Ok(()), "{length}");
+    }
+}
+
+#[test]
+fn a_caller_with_no_room_for_a_name_may_give_any_length() {
+    for length in [0, 16, 0x8000_0000, socklen_t::MAX] {
+        assert_eq!(check_name_length(ptr::null(), length), Ok(()), "{length}");
     }
 }
 
