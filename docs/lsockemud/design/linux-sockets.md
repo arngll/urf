@@ -672,7 +672,7 @@ others do.
 | `read`, `__read_chk`, `readv` | The real call. When it reads nothing on a sequenced-packet socket of ours, returns lsockemud's answer to an empty read |
 | `recv`, `__recv_chk` | The real `recvmsg`. When it takes a call from a listening socket of ours, gives the call back to lsockemud and fails with `ENOTCONN`. When it reads nothing, as `read` |
 | `recvfrom`, `__recvfrom_chk`, `recvmsg`, `recvmmsg` | The real call, then the addresses from what was attached to the data, or from lsockemud on a connected socket. A call taken from a listening socket is given back, as `recv` gives it. When it reads nothing, as `read` |
-| `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction, and on a packet socket for none. `TIOCINQ` gives the length of the next message waiting, on a socket of any family; `TIOCOUTQ` on an AX.25, NET/ROM or ROSE socket gives the room left in the send buffer; any other request outside the table is the real call. When the kernel refuses an interface request with `ENODEV`, lsockemud is asked instead, on a socket of any family. The kernel refuses an unprivileged caller's request to change an interface with `EPERM` before it looks for the interface, so lsockemud is asked about such a request when `SIOCGIFINDEX` finds no interface of the kernel's by that name. `SIOCSIFADDR` is an interface request only on an `AF_INET` socket. On an AX.25, NET/ROM or ROSE socket it fails with `EINVAL`, as do the other requests about an interface's address or metric, and on any other socket it is the real call |
+| `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction, and on a packet socket for none. `TIOCINQ` gives the length of the next message waiting, on a socket of any family; `TIOCOUTQ` on an AX.25, NET/ROM or ROSE socket gives the room left in the send buffer; any other request outside the table is the real call. When the kernel refuses an interface request with `ENODEV`, lsockemud is asked instead, on a socket of any family. The kernel refuses an unprivileged caller's request to change an interface with `EPERM` before it looks for the interface, so lsockemud is asked about such a request when `SIOCGIFINDEX` finds no interface of the kernel's by that name. `SIOCSIFADDR` is an interface request only on an `AF_INET` socket. On an AX.25, NET/ROM or ROSE socket it fails with `EINVAL`, as do the other requests about an interface's address or metric, and on any other socket it is the real call. `SIOCGIFCONF`, on a socket of any family, gives the kernel's list and then lsockemud's interfaces |
 | `open`, `open64`, `openat`, `openat64`, `__open_2`, `__open64_2`, `__openat_2`, `__openat64_2` | For a file under `/proc/net` or `/proc/sys/net` that lsockemud serves, opened for reading, returns a descriptor from lsockemud; any other path is opened for real |
 | `fopen`, `fopen64` | For a file under `/proc/net` or `/proc/sys/net` that lsockemud serves, opened for reading, opens lsockemud's descriptor as a stream; any other path goes to the C library's own `fopen` |
 | `if_nametoindex`, `if_indextoname` | The kernel's answer, or lsockemud's for an interface the kernel does not know |
@@ -1472,6 +1472,23 @@ does not expect one to fail because a signal arrived.  When librax25
 asks lsockemud, it therefore carries the request through signals, as it
 does the two requests of a non-blocking `connect`.
 
+A program that looks for its ports by listing the interfaces, as
+`ax25rtd` does, asks for the list with `SIOCGIFCONF`.  The kernel lists
+only interfaces that have an IPv4 address, and lsockemud's have none, so
+librax25 adds them.  It makes the real call, asks lsockemud for its
+interfaces, and writes them after the kernel's, in the order of the
+configuration.  Each is an `ifreq` with the interface's name and an
+`AF_INET` address of 0.0.0.0, and an interface is listed whether or not
+it is up.  The rules of netdevice(7) hold for the list as a whole.  As
+many whole entries are written as fit in the length the program gives,
+and `ifc_len` returns the length of what was written.  When the buffer is
+null, `ifc_len` returns the length the whole list needs.  When lsockemud
+cannot be reached, the kernel's list is returned alone.
+
+`getifaddrs` and `if_nameindex` do not use `SIOCGIFCONF`.  The C library
+asks the kernel over netlink, which librax25 does not intercept, so
+their lists do not have lsockemud's interfaces.
+
 The argument of an interface request is an `ifreq`, which begins with
 the interface's name, and for every request but one that is so on a
 socket of any family.  The exception is `SIOCSIFADDR`, whose argument
@@ -2236,6 +2253,9 @@ is the same code for each.
 * `SIOCRSGFACILITIES` on a ROSE socket gives the facilities of the
   socket's call, and once the call has been cleared the node where it
   failed.  The kernel refused the request on every socket.
+* `SIOCGIFCONF` lists lsockemud's interfaces with the address 0.0.0.0.
+  The kernel left out an AX.25, NET/ROM or ROSE interface that had no
+  IPv4 address.
 * `SIOCSIFHWADDR` and `SIOCSIFFLAGS` on one of lsockemud's interfaces
   succeed only when they restate its type and address or its flags, and
   change nothing.  Anything else they give, and `SIOCSIFADDR` on an
@@ -2506,9 +2526,8 @@ station sends what they listen for.  Their system log goes to a file of
 the test's, through the library the `fpad` test uses.  `ax25mond` reads
 its configuration from `/etc/ax25` alone, so its test gives it a mount
 namespace of its own with a directory of the test's there.  `ax25rtd`
-finds its ports with `SIOCGIFCONF`, which the host's kernel answers
-without lsockemud's interfaces, so it learns nothing and `ax25rtctl`
-lists nothing.
+finds its ports with `SIOCGIFCONF`, learns a route from the far station's
+frame, and is given another with `ax25rtctl`, which then lists both.
 
 `ax25d` also starts `axwrapper`, `axgetput`, `axspawn` and `ttylinkd`,
 and the far station compares what it is sent.  `bget` and `bput`

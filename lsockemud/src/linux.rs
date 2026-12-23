@@ -109,6 +109,11 @@ impl Ifreq {
         Ok(Self(octets))
     }
 
+    pub(crate) fn listed(name: &interface::Name) -> Self {
+        let inet = libc::AF_INET as libc::sa_family_t;
+        Self([0; Self::SIZE]).with_name(name).with_sockaddr(inet, &[])
+    }
+
     pub(crate) fn name(&self) -> &[u8] {
         let name = &self.0[..NAME_SIZE - 1];
         let end = name.iter().position(|&octet| octet == 0 || octet == b':').unwrap_or(name.len());

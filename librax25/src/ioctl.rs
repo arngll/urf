@@ -4,7 +4,7 @@ use std::mem::{self, MaybeUninit};
 use std::ops::RangeInclusive;
 use std::ptr;
 
-use libc::{c_int, c_uint, c_ulong, c_void, ifreq, iovec, msghdr};
+use libc::{c_int, c_uint, c_ulong, c_void, ifconf, ifreq, iovec, msghdr};
 use rax25_wire::ioctl::{self, INTERFACE, Shape, TIOCINQ, TIOCOUTQ};
 use rax25_wire::{Family, Head};
 
@@ -23,6 +23,7 @@ enum Target {
     Kernel,
     Refused,
     Interface,
+    InterfaceList,
     NextFrameLength,
     SendBufferSpace,
     Ours(Shape),
@@ -41,6 +42,10 @@ pub unsafe extern "C" fn ioctl(fd: c_int, request: c_ulong, argument: *mut c_voi
         // socket, so the caller of `ioctl` must have passed a pointer to one
         // that we may read and write.
         Target::Interface => unsafe { interface(fd, request, argument) },
+        // SAFETY: `request` is `SIOCGIFCONF`, for which the caller of `ioctl`
+        // must pass a pointer to an `ifconf` that we may read and write, and
+        // whose buffer is null or as long as it says.
+        Target::InterfaceList => unsafe { interface_list(fd, argument) },
         // SAFETY: `request` is `TIOCINQ`, for which the caller of `ioctl` must
         // pass a pointer to an `int` that we may write.
         Target::NextFrameLength => returned(unsafe { next_frame_length(fd, argument) }),
@@ -100,6 +105,9 @@ unsafe fn kernel_change(fd: c_int, request: c_ulong, argument: *mut c_void) -> c
 }
 
 fn target(fd: c_int, request: c_ulong) -> Target {
+    if request == libc::SIOCGIFCONF {
+        return Target::InterfaceList;
+    }
     if takes_ifreq(fd, request) {
         return Target::Interface;
     }
@@ -200,6 +208,52 @@ unsafe fn interface_ours(request: c_ulong, argument: *mut c_void) -> Result<c_in
         return Err(Errno(libc::ENODEV));
     };
     result_of(&answer, INTERFACE)
+}
+
+unsafe fn interface_list(fd: c_int, argument: *mut c_void) -> c_int {
+    if argument.is_null() {
+        return returned(Err(Errno(libc::EFAULT)));
+    }
+    let list = argument.cast::<ifconf>();
+    // SAFETY: `list` is not null, so the caller of `interface_list` promises
+    // that it addresses an `ifconf` that we may read.
+    let given = unsafe { list.read() };
+    // SAFETY: `argument` is what the caller of `interface_list` passed for
+    // `SIOCGIFCONF`, and we pass it on unchanged.
+    let answer = unsafe { kernel::ioctl(fd, libc::SIOCGIFCONF, argument) };
+    if answer < 0 {
+        return answer;
+    }
+    // SAFETY: `list` addresses an `ifconf` that we may read, as above, and the
+    // kernel is done with it.
+    let kernels_length = unsafe { (*list).ifc_len };
+    // SAFETY: Both members of the union are pointers to the same buffer.
+    let buffer = unsafe { given.ifc_ifcu.ifcu_buf };
+    let added = if buffer.is_null() {
+        // SAFETY: `memory::NONE` has no octets, so nothing is written to it.
+        unsafe { interfaces_ours(memory::NONE) }
+    } else {
+        let room = usize::try_from(given.ifc_len - kernels_length).unwrap_or(0);
+        let whole_entries = room - room % size_of::<ifreq>();
+        let after_kernels = buffer.wrapping_add(kernels_length as usize);
+        let reply_data = iovec { iov_base: after_kernels.cast(), iov_len: whole_entries };
+        // SAFETY: The caller of `interface_list` promises that `buffer` is
+        // valid for writes of `ifc_len` octets as given. The kernel wrote the
+        // first `kernels_length` of them, and `whole_entries` is no more than
+        // the rest.
+        unsafe { interfaces_ours(reply_data) }.min(whole_entries)
+    };
+    // SAFETY: `list` addresses an `ifconf` that we may write, as above.
+    unsafe { (*list).ifc_len = kernels_length + added as c_int };
+    answer
+}
+
+unsafe fn interfaces_ours(reply_data: iovec) -> usize {
+    let head = Head::interface(libc::SIOCGIFCONF);
+    // SAFETY: The caller of `interfaces_ours` promises that `reply_data` is
+    // valid for writes.
+    let asked = unsafe { service::ask_restarting(head, &[], reply_data) };
+    asked.map_or(0, |answer| answer.data_length)
 }
 
 unsafe fn ioctl_ours(

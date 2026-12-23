@@ -218,6 +218,9 @@ impl Service {
 
     async fn interface_ioctl(&self, request: u64, argument: &[u8], uid: Uid) -> Response {
         let interfaces = self.interfaces.borrow().clone();
+        if request == libc::SIOCGIFCONF {
+            return interface_list(&interfaces);
+        }
         let asked = interface_request(&interfaces, request, argument);
         let (ioctl, ifreq, interface) = match asked {
             Ok(request) => request,
@@ -346,6 +349,14 @@ fn interface_request<'a>(
     let ifreq = Ifreq::read(argument)?;
     let interface = interfaces.for_ioctl(ioctl, &ifreq).ok_or(Errno::NODEV)?;
     Ok((ioctl, ifreq, interface))
+}
+
+fn interface_list(interfaces: &Interfaces) -> Response {
+    let mut listed = Vec::new();
+    for interface in interfaces.iter() {
+        listed.extend_from_slice(Ifreq::listed(&interface.name).as_bytes());
+    }
+    Response::replied(Reply::done(listed))
 }
 
 fn reply_with(ifreq: &Ifreq) -> Response {
