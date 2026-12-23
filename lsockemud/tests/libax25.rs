@@ -138,12 +138,12 @@ fn each_library_loads_the_nrports_port_whose_netrom_interface_lsockemud_serves_u
 
 #[test]
 #[ignore = "builds libax25: tools/interop.sh"]
-fn libax25_loads_the_rsports_port_whose_rose_interface_lsockemud_serves_up_from_packetd() {
+fn each_library_loads_the_rsports_port_whose_rose_interface_lsockemud_serves_up_from_packetd() {
     let near = support::Lsockemud::rose();
     let rsports = format!("{}gone 3100999999 No interface\n", support::RSPORTS);
     std::fs::write(near.libax25.join("etc/ax25/rsports"), rsports).unwrap();
 
-    let output = ran(&near, Linking::Libax25ThenLibrax25, "rsports");
+    let output = ran_with_each(&near, "rsports");
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "rs_config_load_ports=1\n\
@@ -281,6 +281,21 @@ fn libax25_answers_from_nrports_and_lsockemuds_interfaces_as_librax25_is_tested_
     let near = support::Lsockemud::node();
     let expected = include_str!("../../librax25/tests/c/nrports.interfaces.txt");
     assert_eq!(answers_from_ports_and_interfaces(&near, "nrports", "nrports"), expected);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25_answers_from_rsports_as_librax25_is_tested_to() {
+    let expected = include_str!("../../librax25/tests/c/rsports.txt");
+    assert_eq!(answers_from_ports("rsports", "rsports"), expected);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25_answers_from_rsports_and_lsockemuds_interfaces_as_librax25_is_tested_to() {
+    let near = support::Lsockemud::rose();
+    let expected = include_str!("../../librax25/tests/c/rsports.interfaces.txt");
+    assert_eq!(answers_from_ports_and_interfaces(&near, "rsports", "rsports"), expected);
 }
 
 #[test]

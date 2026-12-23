@@ -1,0 +1,7 @@
+== words that are no address
+rs_config_load_ports = 1 reported
+d: addr 0000000000 dev d paclen 128 desc "zeros"
+(null): addr 0000000000 dev d paclen 128 desc "zeros"
+rs_config_get_port(0000000000) = d
+rs_config_get_port(NULL) = (null)
+rs_config_get_name(NULL) = (null)

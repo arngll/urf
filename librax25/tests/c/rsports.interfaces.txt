@@ -1,0 +1,37 @@
+== before a load
+rs_config_get_next((null)) = (null)
+rs_config_get_next(rose) = (null)
+rs_config_get_next(other) = (null)
+rs_config_get_next(zz) = (null)
+rs_config_get_name(rose0) = (null)
+rs_config_get_name(rose) = (null)
+rs_config_get_port(3100123456) = (null)
+rs_config_get_port(3100999999) = (null)
+rs_config_get_port(3100000000) = (null)
+rose: addr (null) dev (null) paclen 128 desc "(null)"
+zz: addr (null) dev (null) paclen 128 desc "(null)"
+== the manual page's form
+rs_config_load_ports = 1
+rose: addr 3100123456 dev rose0 paclen 128 desc "ROSE on 144.390 MHz"
+rs_config_get_next((null)) = rose
+rs_config_get_next(rose) = (null)
+rs_config_get_next(other) = (null)
+rs_config_get_next(zz) = (null)
+rs_config_get_name(rose0) = rose
+rs_config_get_name(rose) = (null)
+rs_config_get_port(3100123456) = rose
+rs_config_get_port(3100999999) = (null)
+rs_config_get_port(3100000000) = (null)
+rose: addr 3100123456 dev rose0 paclen 128 desc "ROSE on 144.390 MHz"
+zz: addr (null) dev (null) paclen 128 desc "(null)"
+== fields missing
+rs_config_load_ports = 1 reported
+c: addr 3100123456 dev rose0 paclen 128 desc "x"
+== repeated names and addresses
+rs_config_load_ports = 1 reported
+rose: addr 3100123456 dev rose0 paclen 128 desc "first"
+== no ports
+rs_config_load_ports = 0 EDOM
+== no file
+rs_config_load_ports = 0 ENOENT reported
+rose: addr (null) dev (null) paclen 128 desc "(null)"
