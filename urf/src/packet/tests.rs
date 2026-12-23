@@ -327,8 +327,8 @@ mod calling {
         assert_eq!((status.established, status.figures), (established(), figures()));
     }
 
-    fn taking(largest_packet: u32) -> Option<ax25::Established> {
-        Some(ax25::Established { largest_packet, ..established() })
+    fn taking(largest_packet: u32) -> ax25::Established {
+        ax25::Established { largest_packet, ..established() }
     }
 
     async fn sizes_written(recorder: &Recorder, packets: usize) -> Vec<usize> {
@@ -340,11 +340,11 @@ mod calling {
     async fn a_packet_longer_than_the_circuit_took_when_it_connected_goes_whole_once_it_takes_that()
     {
         let (double, recorder) = Double::recording();
-        recorder.circuits_as(taking(256));
+        recorder.circuits_as(Some(taking(256)));
         recorder.figures_as(Some(figures()));
         let client = client(double).await;
         let circuit = client.call::<Ax25>(name(), dial()).await.unwrap();
-        recorder.circuits_as(taking(32_512));
+        recorder.circuits_as(Some(taking(32_512)));
         let sending = circuit.send(Bytes::from(vec![0x55; 600]));
         assert_eq!(tokio::time::timeout(WAIT, sending).await.unwrap(), Ok(()));
         assert_eq!(sizes_written(&recorder, 1).await, [600]);
@@ -354,11 +354,11 @@ mod calling {
     #[tokio::test]
     async fn what_is_written_is_cut_at_the_largest_packet_the_circuit_takes_now() {
         let (double, recorder) = Double::recording();
-        recorder.circuits_as(taking(256));
+        recorder.circuits_as(Some(taking(256)));
         recorder.figures_as(Some(figures()));
         let client = client(double).await;
         let circuit = client.call::<Ax25>(name(), dial()).await.unwrap();
-        recorder.circuits_as(taking(500));
+        recorder.circuits_as(Some(taking(500)));
         let writer = circuit.writer();
         let writing = writer.write(Bytes::from(vec![0x55; 600]), u32::MAX);
         assert_eq!(tokio::time::timeout(WAIT, writing).await.unwrap(), Ok(()));
@@ -368,11 +368,11 @@ mod calling {
     #[tokio::test]
     async fn a_packet_longer_than_the_circuit_takes_now_is_refused_with_what_it_takes() {
         let (double, recorder) = Double::recording();
-        recorder.circuits_as(taking(256));
+        recorder.circuits_as(Some(taking(256)));
         recorder.figures_as(Some(figures()));
         let client = client(double).await;
         let circuit = client.call::<Ax25>(name(), dial()).await.unwrap();
-        recorder.circuits_as(taking(500));
+        recorder.circuits_as(Some(taking(500)));
         let sending = circuit.send(Bytes::from(vec![0x55; 501]));
         let refused = Err(Unsent::TooLarge { length: 501, largest: 500 });
         assert_eq!(tokio::time::timeout(WAIT, sending).await.unwrap(), refused);
