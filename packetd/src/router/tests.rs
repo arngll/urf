@@ -721,6 +721,54 @@ fn rifs_in(frames: &[Bytes]) -> Vec<Rif> {
 }
 
 #[test]
+fn the_inp3_neighbors_are_told_at_once_of_a_destination_that_packetd_drops() {
+    use protocol::netrom::inp3::Rip;
+    let (mut router, small, _large, _frames) = test_router_with(|config, _| {
+        config.inp3 = Some(Inp3Config::default());
+    });
+    let (_listener, _calls) = router.switch.listeners().open(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(id("NJ7P-1")),
+        crate::listener::Ports::Every,
+    );
+    let (a, b) = (Via { id: id("VK2AAA"), port: small }, Via { id: id("VK2BBB"), port: small });
+    let (_to_a, link) = session::attach();
+    router.links.adopt(link_to(a), link, || None);
+    let (to_b, link) = session::attach();
+    router.links.adopt(link_to(b), link, || None);
+    let policy = PortPolicy { quality: quality(200), normalize: false };
+    for via in [a, b] {
+        let peer = Peer { transport: 10, max_hops: None, max_time: None };
+        router.table.interlink(via, peer, policy);
+    }
+    let rip = |node: &str, hops, time| Rip {
+        node: id(node),
+        hops,
+        time: TargetTime::new(time),
+        options: vec![],
+    };
+    let rips = ["W1AW", "NJ7P-5"].map(|node| rip(node, 1, 100)).to_vec();
+    router.table.heard_rif(a, &Rif { rips });
+    router.table.advertise(id("NJ7P-3"), Alias::new("BBS").expect("an alias"), Quality::MAX);
+    router.tell_all_rifs(Telling::New);
+    assert!(!rifs_in(&netrom_frames(&to_b)).is_empty());
+
+    let gone = |node| vec![Rif { rips: vec![rip(node, 31, 60_000)] }];
+    let (reply, _replied) = tokio::sync::oneshot::channel();
+    let forget = RouteCommand::Forget { node: id("W1AW"), reply };
+    router.on_command(Command::Route(forget));
+    assert_eq!(rifs_in(&netrom_frames(&to_b)), gone("W1AW"));
+
+    let own = BTreeSet::from([id("NJ7P-5")]);
+    router.on_command(Command::Addresses(Addresses::Own(own)));
+    assert_eq!(rifs_in(&netrom_frames(&to_b)), gone("NJ7P-5"));
+
+    let (address, alias) = (id("NJ7P-3"), Alias::new("BBS").expect("an alias"));
+    router.on_command(Command::Addresses(Addresses::Withdraw { address, alias }));
+    assert_eq!(rifs_in(&netrom_frames(&to_b)), gone("NJ7P-3"));
+}
+
+#[test]
 fn a_neighbor_measured_before_the_node_answers_is_told_the_node_once_it_does() {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let large = port::Num::new(2).expect("a port");

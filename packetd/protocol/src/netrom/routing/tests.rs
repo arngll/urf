@@ -1268,6 +1268,96 @@ fn new_nodes_are_told_once_and_changes_past_the_thresholds() {
     assert!(t.find("W1AW").is_none());
 }
 
+const GONE: Telling = Telling::Negative { always: true };
+
+fn told_of_nj7p_2(max_destinations: usize) -> (Table<u8>, Via<u8>) {
+    let max_destinations = NonZeroUsize::new(max_destinations).expect("room");
+    let mut t = Table::new(Params { max_destinations, ..params() });
+    let (a, b) = (via("N0X", 1), via("N1X", 1));
+    t.interlink(a, peer(10), PORT);
+    t.interlink(b, peer(10), PORT);
+    t.heard_rif(a, &rif(vec![rip("NJ7P-2", 1, 100)]));
+    assert_eq!(told(&t.rifs_for(b, Telling::New, 236)), [(id("NJ7P-2"), 2, 110)]);
+    t.forget_new();
+    (t, b)
+}
+
+#[test]
+fn a_destination_forgotten_is_told_negative_to_the_neighbors_once() {
+    let (mut t, b) = told_of_nj7p_2(100);
+    assert!(t.forget(id("NJ7P-2")));
+    assert_eq!(t.find("NJ7P-2"), None);
+    assert_eq!(told(&t.rifs_for(b, GONE, 236)), [(id("NJ7P-2"), 31, 60_000)]);
+    t.forget_negative();
+    assert_eq!(told(&t.rifs_for(b, GONE, 236)), []);
+}
+
+#[test]
+fn a_destination_whose_address_becomes_ours_is_told_negative_configured_or_not() {
+    let (mut t, b) = told_of_nj7p_2(100);
+    t.own_are([id("NJ7P-2")].into());
+    assert_eq!(told(&t.rifs_for(b, GONE, 236)), [(id("NJ7P-2"), 31, 60_000)]);
+
+    let (mut t, b) = told_of_nj7p_2(100);
+    t.lock(via("NJ7P-2", 1), q(150));
+    t.own_are([id("NJ7P-2")].into());
+    assert_eq!(told(&t.rifs_for(b, GONE, 236)), [(id("NJ7P-2"), 31, 60_000)]);
+}
+
+#[test]
+fn a_destination_a_full_table_evicts_is_told_negative() {
+    let (mut t, b) = told_of_nj7p_2(1);
+    t.heard_rif(via("N0X", 1), &rif(vec![rip("W1AW", 1, 100)]));
+    assert_eq!(t.find("NJ7P-2"), None);
+    assert_eq!(told(&t.rifs_for(b, Telling::New, 236)), [(id("W1AW"), 2, 110)]);
+    assert_eq!(told(&t.rifs_for(b, GONE, 236)), [(id("NJ7P-2"), 31, 60_000)]);
+}
+
+#[test]
+fn a_destination_no_neighbor_was_told_of_goes_without_a_word() {
+    let mut t = table();
+    let (a, b) = (via("N0X", 1), via("N1X", 1));
+    t.interlink(a, peer(10), PORT);
+    t.interlink(b, peer(10), PORT);
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+    assert!(t.forget(id("W1AW")));
+    assert_eq!(told(&t.rifs_for(b, GONE, 236)), []);
+}
+
+#[test]
+fn a_destination_learned_again_before_its_loss_is_told_is_not_told_negative() {
+    let (mut t, b) = told_of_nj7p_2(100);
+    assert!(t.forget(id("NJ7P-2")));
+    t.heard_rif(via("N0X", 1), &rif(vec![rip("NJ7P-2", 1, 100)]));
+    assert_eq!(told(&t.rifs_for(b, GONE, 236)), [(id("NJ7P-2"), 2, 110)]);
+}
+
+#[test]
+fn an_application_is_told_negative_when_its_last_alias_is_withdrawn_but_the_node_never() {
+    let mut t = table();
+    let b = via("N1X", 1);
+    t.interlink(b, peer(10), PORT);
+    let (node, bbs) = (t.params().node, id("NJ7P-2"));
+    for (address, name) in [(node, "NODE2"), (bbs, "BBS"), (bbs, "CHAT")] {
+        t.advertise(address, alias(name), Quality::MAX);
+    }
+    t.withdraw(node, alias("NODE2"));
+    t.withdraw(bbs, alias("BBS"));
+    assert_eq!(told(&t.rifs_for(b, GONE, 236)), []);
+    t.withdraw(bbs, alias("CHAT"));
+    assert_eq!(told(&t.rifs_for(b, GONE, 236)), [(bbs, 31, 60_000)]);
+}
+
+#[test]
+fn an_address_an_application_is_advertised_at_is_told_as_ours_alone() {
+    let (mut t, b) = told_of_nj7p_2(100);
+    t.advertise(id("NJ7P-2"), alias("BBS"), Quality::MAX);
+    let ours = [(id("NJ7P"), 1, 1), (id("NJ7P-2"), 1, 1)];
+    assert_eq!(told(&t.rifs_for(b, Telling::Everything, 236)), ours);
+    t.own_are([id("NJ7P-2")].into());
+    assert_eq!(told(&t.rifs_for(b, GONE, 236)), []);
+}
+
 #[test]
 fn a_neighbors_limits_keep_routes_it_would_not_take_from_it() {
     let mut t = table();
