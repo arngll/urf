@@ -88,7 +88,7 @@ pub struct ChannelTelemetry {
     pub occupancy: f64,
     /// Detected collisions.
     pub collisions: u64,
-    /// When this channel started.
+    /// When the daemon started.
     start_time: Instant,
     /// Windowed inter-frame timing.
     timing: InterFrameTracker,
@@ -99,6 +99,10 @@ const TIMING_WINDOW: usize = 256;
 
 impl ChannelTelemetry {
     pub fn new() -> Self {
+        Self::since(Instant::now())
+    }
+
+    pub fn since(start_time: Instant) -> Self {
         Self {
             frame_counts: HashMap::new(),
             rs_corrections_total: 0,
@@ -106,7 +110,7 @@ impl ChannelTelemetry {
             noise_rms: 0.0,
             occupancy: 0.0,
             collisions: 0,
-            start_time: Instant::now(),
+            start_time,
             timing: InterFrameTracker::new(TIMING_WINDOW),
         }
     }

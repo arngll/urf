@@ -229,6 +229,7 @@ async fn main() -> Result<()> {
     // streams receive them.
     let (frame_tx, _) = broadcast::channel(256);
 
+    let started = std::time::Instant::now();
     let mut channels: ChannelMap = HashMap::new();
 
     // Join handles for the receive threads, for a clean shutdown.
@@ -242,7 +243,7 @@ async fn main() -> Result<()> {
     for ch in &cfg.channels {
         // One telemetry record per channel, shared by the threads for all
         // of its modulations.
-        let telem = Arc::new(Mutex::new(ChannelTelemetry::new()));
+        let telem = Arc::new(Mutex::new(ChannelTelemetry::since(started)));
 
         let dcd_active = Arc::new(AtomicBool::new(false));
         let dcd_muted = Arc::new(AtomicBool::new(false));
