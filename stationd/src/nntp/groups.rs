@@ -13,6 +13,7 @@ use urf::types::message;
 pub(crate) struct GroupInfo {
     /// NNTP group name (e.g. "bbs.wx").
     pub name: String,
+    pub category: String,
     /// Lowest article message ID.
     pub low: message::Id,
     /// Highest article message ID.
@@ -44,6 +45,7 @@ pub(crate) fn list_active_groups(categories: &[Category]) -> Vec<GroupInfo> {
         .iter()
         .map(|category| GroupInfo {
             name: category_to_group(&category.name),
+            category: category.name.to_string(),
             low: category.low,
             high: category.high,
         })

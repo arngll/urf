@@ -30,6 +30,10 @@ impl Wildmat {
         Self(text.split(',').map(Pattern::new).collect())
     }
 
+    pub(crate) fn any() -> Self {
+        Self::new("*")
+    }
+
     pub(crate) fn matches(&self, group: &str) -> bool {
         let group = group.to_ascii_lowercase();
         let last = self.0.iter().rev().find(|pattern| pattern.names.matches(&group));

@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use proptest::prelude::*;
 
-use super::{ArticleParts, Listing, Response, Session};
+use super::{ArticleParts, GroupList, Listing, Response, Session, Wildmat};
 use urf::types::{message, station};
 
 #[derive(Debug, Clone)]
@@ -14,6 +14,7 @@ enum Op {
     ListGroup(Option<&'static str>),
     Article(ArticleParts, Option<u32>),
     Stat(Option<u32>),
+    Over(&'static str),
     Xover(&'static str),
     Text(&'static str),
     Fixed(Fixed),
@@ -29,6 +30,10 @@ enum Fixed {
     NewGroups,
     #[strum(serialize = "XHDR Subject 1-3")]
     Xhdr,
+    #[strum(serialize = "NEXT")]
+    Next,
+    #[strum(serialize = "LAST")]
+    Last,
     #[strum(serialize = "DATE")]
     Date,
     #[strum(serialize = "POST")]
@@ -47,6 +52,7 @@ const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 fn op() -> impl Strategy<Value = Op> {
     let group = proptest::sample::select(GROUPS.to_vec());
     let number = proptest::option::of(proptest::sample::select(vec![0u32, 1, 40, 43, 46, 52]));
+    let range = proptest::sample::select(vec!["", "1-42", "43-", "46"]);
     let parts =
         prop_oneof![Just(ArticleParts::Full), Just(ArticleParts::Head), Just(ArticleParts::Body)];
     prop_oneof![
@@ -59,8 +65,11 @@ fn op() -> impl Strategy<Value = Op> {
         number.prop_map(Op::Stat),
         Just(Op::Fixed(Fixed::List)),
         Just(Op::Fixed(Fixed::NewGroups)),
-        proptest::sample::select(vec!["", "1-42", "43-", "46"]).prop_map(Op::Xover),
+        range.clone().prop_map(Op::Over),
+        range.prop_map(Op::Xover),
         Just(Op::Fixed(Fixed::Xhdr)),
+        Just(Op::Fixed(Fixed::Next)),
+        Just(Op::Fixed(Fixed::Last)),
         Just(Op::Fixed(Fixed::Date)),
         Just(Op::Fixed(Fixed::Post)),
         proptest::sample::select(vec!["Newsgroups: bbs.wx", "Subject: hi", "", "text", "..dot"])
@@ -80,6 +89,7 @@ fn line(op: &Op) -> String {
         Op::ListGroup(group) => format!("LISTGROUP {}", group.unwrap_or_default()),
         Op::Article(parts, n) => format!("{}{}", verb(parts), some(n)),
         Op::Stat(n) => format!("STAT{}", some(n)),
+        Op::Over(range) => format!("OVER {range}"),
         Op::Xover(range) => format!("XOVER {range}"),
         Op::Text(text) => (*text).into(),
         Op::Fixed(fixed) => <&str>::from(fixed).into(),
@@ -174,7 +184,8 @@ impl Model {
             Op::ListGroup(name) => self.list_group(*name),
             Op::Article(parts, n) => self.fetch_article(parts, *n),
             Op::Stat(n) => self.stat(*n),
-            Op::Xover(range) => self.xover(range),
+            Op::Over(range) => self.overview(range, Listing::Over),
+            Op::Xover(range) => self.overview(range, Listing::Xover),
             Op::Text(_) => vec![reply("500 Unknown command")],
             Op::Fixed(fixed) => self.fixed(*fixed),
         }
@@ -183,9 +194,11 @@ impl Model {
     fn fixed(&mut self, fixed: Fixed) -> Vec<Response> {
         match fixed {
             Fixed::ModeReader => vec![reply("200 N7LEM reader mode")],
-            Fixed::List => vec![Response::ListActive],
-            Fixed::NewGroups => vec![Response::NewGroups],
-            Fixed::Xhdr => self.range(1, 3, Listing::Field("Subject".into())),
+            Fixed::List => Self::every_group(GroupList::Active),
+            Fixed::NewGroups => Self::every_group(GroupList::New),
+            Fixed::Xhdr => self.range(1, 3, Listing::Xhdr("Subject".into())),
+            Fixed::Next => self.next(),
+            Fixed::Last => self.last(),
             Fixed::Date => vec![reply("111 20231114221320")],
             Fixed::Post => {
                 if self.login.is_none() {
@@ -197,6 +210,32 @@ impl Model {
             }
             Fixed::Quit => vec![reply("205 Goodbye"), Response::Close],
             Fixed::Dot | Fixed::Unknown => vec![reply("500 Unknown command")],
+        }
+    }
+
+    fn every_group(list: GroupList) -> Vec<Response> {
+        vec![Response::ListGroups { list, wildmat: Wildmat::new("*") }]
+    }
+
+    fn next(&mut self) -> Vec<Response> {
+        let current = match self.article(None) {
+            Ok(current) => current,
+            Err(refused) => return vec![refused],
+        };
+        match self.articles.iter().copied().find(|id| *id > current) {
+            Some(id) => self.stat(Some(id.0)),
+            None => vec![reply("421 No next article in this group")],
+        }
+    }
+
+    fn last(&mut self) -> Vec<Response> {
+        let current = match self.article(None) {
+            Ok(current) => current,
+            Err(refused) => return vec![refused],
+        };
+        match self.articles.iter().copied().rfind(|id| *id < current) {
+            Some(id) => self.stat(Some(id.0)),
+            None => vec![reply("422 No previous article in this group")],
         }
     }
 
@@ -274,7 +313,7 @@ impl Model {
         vec![Response::FetchRange { category, low, high, listing }]
     }
 
-    fn xover(&self, range: &str) -> Vec<Response> {
+    fn overview(&self, range: &str, listing: Listing) -> Vec<Response> {
         let (low, high) = match (range, self.current) {
             ("", Some(current)) => (current.0, current.0),
             ("", None) if self.group.is_some() => {
@@ -284,7 +323,7 @@ impl Model {
             ("43-", _) => (43, u32::MAX),
             _ => (46, 46),
         };
-        self.range(low, high, Listing::Overview)
+        self.range(low, high, listing)
     }
 }
 

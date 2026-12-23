@@ -7,8 +7,9 @@
 //!
 //! ## Supported commands
 //!
-//! GROUP, LISTGROUP, ARTICLE, HEAD, BODY, STAT, LIST, XOVER, XHDR,
-//! NEWNEWS, NEWGROUPS, DATE, POST, AUTHINFO USER/PASS, MODE READER, QUIT.
+//! GROUP, LISTGROUP, ARTICLE, HEAD, BODY, STAT, NEXT, LAST, LIST, OVER,
+//! XOVER, HDR, XHDR, NEWNEWS, NEWGROUPS, DATE, POST, AUTHINFO USER/PASS,
+//! CAPABILITIES, HELP, MODE READER, QUIT.
 
 use jiff::Timestamp;
 
@@ -42,8 +43,17 @@ pub(crate) enum ArticleParts {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Listing {
     Numbers,
-    Overview,
-    Field(String),
+    Over,
+    Xover,
+    Hdr(String),
+    Xhdr(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GroupList {
+    Active,
+    New,
+    Descriptions,
 }
 
 #[derive(Debug, PartialEq)]
@@ -74,9 +84,9 @@ pub(crate) enum Response {
         parts: ArticleParts,
         article_num: u32,
     },
-    FetchField {
+    FetchListing {
         msg_id: message::Id,
-        name: String,
+        listing: Listing,
     },
     /// Fetch the listing of the articles numbered `low..=high` in the
     /// selected group.  These are the group's own article numbers, as
@@ -89,9 +99,10 @@ pub(crate) enum Response {
     },
     /// Post a bulletin message.
     PostMessage(Box<Posting>),
-    /// List active groups.
-    ListActive,
-    NewGroups,
+    ListGroups {
+        list: GroupList,
+        wildmat: Wildmat,
+    },
     /// Fetch new articles since a date (NEWNEWS command).
     FetchNewNews {
         wildmat: Wildmat,
@@ -116,6 +127,52 @@ pub(crate) struct Session {
     post: Option<(station::Callsign, Vec<Vec<u8>>)>,
     /// Username from AUTHINFO USER (waiting for PASS).
     pending_user: Option<station::Callsign>,
+}
+
+const COMMANDS: [&str; 22] = [
+    "ARTICLE [number|<message-id>]",
+    "AUTHINFO USER callsign, AUTHINFO PASS password",
+    "BODY [number|<message-id>]",
+    "CAPABILITIES",
+    "DATE",
+    "GROUP group",
+    "HDR field [range|<message-id>]",
+    "HEAD [number|<message-id>]",
+    "HELP",
+    "LAST",
+    "LIST [ACTIVE|NEWSGROUPS [wildmat]|OVERVIEW.FMT|HEADERS]",
+    "LISTGROUP [group [range]]",
+    "MODE READER",
+    "NEWGROUPS date time [GMT]",
+    "NEWNEWS wildmat date time [GMT]",
+    "NEXT",
+    "OVER [range|<message-id>]",
+    "POST",
+    "QUIT",
+    "STAT [number|<message-id>]",
+    "XHDR field [range|<message-id>]",
+    "XOVER [range]",
+];
+
+const CAPABILITIES: [&str; 7] = [
+    "VERSION 2",
+    "READER",
+    "POST",
+    "NEWNEWS",
+    "HDR",
+    "OVER MSGID",
+    "LIST ACTIVE NEWSGROUPS OVERVIEW.FMT HEADERS",
+];
+
+const OVERVIEW_FIELDS: [&str; 7] =
+    ["Subject:", "From:", "Date:", "Message-ID:", "References:", ":bytes", ":lines"];
+
+fn multiline(status: &str, lines: &[&str]) -> Vec<Response> {
+    std::iter::once(status)
+        .chain(lines.iter().copied())
+        .chain(std::iter::once("."))
+        .map(|line| Response::Reply(line.to_owned()))
+        .collect()
 }
 
 fn newsgroups<'a>(article: &'a mail_parser::Message<'_>) -> Option<&'a str> {
@@ -178,33 +235,75 @@ impl Session {
         let (cmd, rest) = urf::serve::command_and_args(&line);
         let (arg1, arg2) = rest.split_once(' ').unwrap_or((rest, ""));
 
-        match cmd.as_str() {
-            "MODE" => {
-                if arg1.eq_ignore_ascii_case("READER") {
-                    vec![Response::Reply(format!("200 {} reader mode", self.node_id))]
-                } else {
-                    vec![Response::Reply("501 Unknown MODE".into())]
-                }
-            }
-            "AUTHINFO" => self.handle_authinfo(arg1, arg2),
-            "GROUP" => self.handle_group(arg1),
-            "LISTGROUP" => self.handle_listgroup(arg1, arg2),
-            "ARTICLE" => self.handle_article(arg1, ArticleParts::Full),
-            "HEAD" => self.handle_article(arg1, ArticleParts::Head),
-            "BODY" => self.handle_article(arg1, ArticleParts::Body),
-            "STAT" => self.handle_stat(arg1),
-            "LIST" => Self::handle_list(arg1),
-            "XOVER" => self.handle_xover(arg1),
-            "XHDR" => self.handle_xhdr(arg1, arg2),
-            "NEWNEWS" => Self::handle_newnews(rest, now),
-            "NEWGROUPS" => Self::handle_newgroups(rest, now),
+        self.session_command(&cmd, arg1, arg2, now)
+            .or_else(|| self.article_command(&cmd, arg1, arg2))
+            .or_else(|| self.group_command(&cmd, rest, now))
+            .unwrap_or_else(|| vec![Response::Reply("500 Unknown command".into())])
+    }
+
+    fn session_command(
+        &mut self,
+        cmd: &str,
+        arg1: &str,
+        arg2: &str,
+        now: Timestamp,
+    ) -> Option<Vec<Response>> {
+        match cmd {
+            "CAPABILITIES" => Some(self.capabilities()),
+            "MODE" => Some(self.handle_mode(arg1)),
+            "AUTHINFO" => Some(self.handle_authinfo(arg1, arg2)),
+            "HELP" => Some(multiline("100 Help text follows", &COMMANDS)),
             "DATE" => {
                 let timestamp = format_nntp_date(now);
-                vec![Response::Reply(format!("111 {timestamp}"))]
+                Some(vec![Response::Reply(format!("111 {timestamp}"))])
             }
-            "POST" => self.handle_post(),
-            "QUIT" => vec![Response::Reply("205 Goodbye".into()), Response::Close],
-            _ => vec![Response::Reply("500 Unknown command".into())],
+            "POST" => Some(self.handle_post()),
+            "QUIT" => Some(vec![Response::Reply("205 Goodbye".into()), Response::Close]),
+            _ => None,
+        }
+    }
+
+    fn article_command(&mut self, cmd: &str, arg1: &str, arg2: &str) -> Option<Vec<Response>> {
+        match cmd {
+            "ARTICLE" => Some(self.handle_article(arg1, ArticleParts::Full)),
+            "HEAD" => Some(self.handle_article(arg1, ArticleParts::Head)),
+            "BODY" => Some(self.handle_article(arg1, ArticleParts::Body)),
+            "STAT" => Some(self.handle_stat(arg1)),
+            "OVER" => Some(self.handle_listing(arg1, Listing::Over)),
+            "XOVER" => Some(self.handle_xover(arg1)),
+            "HDR" => Some(self.handle_field(arg1, arg2, Listing::Hdr)),
+            "XHDR" => Some(self.handle_field(arg1, arg2, Listing::Xhdr)),
+            _ => None,
+        }
+    }
+
+    fn group_command(&mut self, cmd: &str, rest: &str, now: Timestamp) -> Option<Vec<Response>> {
+        let (arg1, arg2) = rest.split_once(' ').unwrap_or((rest, ""));
+        match cmd {
+            "GROUP" => Some(self.handle_group(arg1)),
+            "LISTGROUP" => Some(self.handle_listgroup(arg1, arg2)),
+            "NEXT" => Some(self.handle_next()),
+            "LAST" => Some(self.handle_last()),
+            "LIST" => Some(Self::handle_list(arg1, arg2)),
+            "NEWNEWS" => Some(Self::handle_newnews(rest, now)),
+            "NEWGROUPS" => Some(Self::handle_newgroups(rest, now)),
+            _ => None,
+        }
+    }
+
+    fn capabilities(&self) -> Vec<Response> {
+        let mut lines = CAPABILITIES.to_vec();
+        if self.state == State::Connected {
+            lines.push("AUTHINFO USER");
+        }
+        multiline("101 Capability list:", &lines)
+    }
+
+    fn handle_mode(&self, mode: &str) -> Vec<Response> {
+        if mode.eq_ignore_ascii_case("READER") {
+            vec![Response::Reply(format!("200 {} reader mode", self.node_id))]
+        } else {
+            vec![Response::Reply("501 Unknown MODE".into())]
         }
     }
 
@@ -253,11 +352,18 @@ impl Session {
         }
     }
 
-    fn handle_list(keyword: &str) -> Vec<Response> {
-        if keyword.is_empty() || keyword.eq_ignore_ascii_case("ACTIVE") {
-            vec![Response::ListActive]
-        } else {
-            vec![Response::Reply("503 Data item not stored".into())]
+    fn handle_list(keyword: &str, wildmat: &str) -> Vec<Response> {
+        let wildmat = if wildmat.is_empty() { Wildmat::any() } else { Wildmat::new(wildmat) };
+        match keyword.to_ascii_uppercase().as_str() {
+            "" | "ACTIVE" => vec![Response::ListGroups { list: GroupList::Active, wildmat }],
+            "NEWSGROUPS" => vec![Response::ListGroups { list: GroupList::Descriptions, wildmat }],
+            "OVERVIEW.FMT" => {
+                multiline("215 Order of fields in overview database", &OVERVIEW_FIELDS)
+            }
+            "HEADERS" => {
+                multiline("215 Headers and metadata items supported", &[":", ":bytes", ":lines"])
+            }
+            _ => vec![Response::Reply("503 Data item not stored".into())],
         }
     }
 
@@ -305,12 +411,45 @@ impl Session {
             return self.handle_article(arg, ArticleParts::Status);
         }
         match self.article(arg) {
-            Ok(id) => vec![Response::Reply(format!(
-                "223 {id} {} article exists",
-                crate::rfc822::message_id(id, &self.node_id),
-            ))],
+            Ok(id) => vec![self.exists(id)],
             Err(refused) => vec![refused],
         }
+    }
+
+    fn exists(&self, id: message::Id) -> Response {
+        Response::Reply(format!(
+            "223 {id} {} article exists",
+            crate::rfc822::message_id(id, &self.node_id),
+        ))
+    }
+
+    fn handle_next(&mut self) -> Vec<Response> {
+        let index = match self.current_index() {
+            Ok(index) => index,
+            Err(refused) => return vec![refused],
+        };
+        self.move_to(index.checked_add(1), "421 No next article in this group")
+    }
+
+    fn handle_last(&mut self) -> Vec<Response> {
+        let index = match self.current_index() {
+            Ok(index) => index,
+            Err(refused) => return vec![refused],
+        };
+        self.move_to(index.checked_sub(1), "422 No previous article in this group")
+    }
+
+    fn current_index(&mut self) -> Result<usize, Response> {
+        let current = self.article("")?;
+        Ok(self.article_ids.partition_point(|id| *id < current))
+    }
+
+    fn move_to(&mut self, index: Option<usize>, refusal: &str) -> Vec<Response> {
+        let Some(id) = index.and_then(|index| self.article_ids.get(index)).copied() else {
+            return vec![Response::Reply(refusal.to_owned())];
+        };
+        self.current_article = Some(id);
+        vec![self.exists(id)]
     }
 
     fn list_range(&self, range: &str, listing: Listing) -> Result<Response, Response> {
@@ -327,7 +466,7 @@ impl Session {
     }
 
     fn handle_xover(&self, range: &str) -> Vec<Response> {
-        vec![self.list_range(range, Listing::Overview).unwrap_or_else(|refused| refused)]
+        vec![self.list_range(range, Listing::Xover).unwrap_or_else(|refused| refused)]
     }
 
     fn handle_post(&mut self) -> Vec<Response> {
@@ -364,15 +503,23 @@ impl Session {
         Ok(category)
     }
 
-    fn handle_xhdr(&self, header: &str, range: &str) -> Vec<Response> {
+    fn handle_field(
+        &self,
+        header: &str,
+        which: &str,
+        listing: impl Fn(String) -> Listing,
+    ) -> Vec<Response> {
         if header.is_empty() {
             return vec![Response::Reply("501 Header name required".into())];
         }
-        let name = header.to_owned();
-        let asked = if range.starts_with('<') {
-            self.by_message_id(range).map(|msg_id| Response::FetchField { msg_id, name })
+        self.handle_listing(which, listing(header.to_owned()))
+    }
+
+    fn handle_listing(&self, which: &str, listing: Listing) -> Vec<Response> {
+        let asked = if which.starts_with('<') {
+            self.by_message_id(which).map(|msg_id| Response::FetchListing { msg_id, listing })
         } else {
-            self.list_range(range, Listing::Field(name))
+            self.list_range(which, listing)
         };
         vec![asked.unwrap_or_else(|refused| refused)]
     }
@@ -423,7 +570,7 @@ impl Session {
         }
         // Always return the full list — groups are created dynamically from
         // message categories, so date filtering isn't applicable.
-        vec![Response::NewGroups]
+        vec![Response::ListGroups { list: GroupList::New, wildmat: Wildmat::any() }]
     }
 }
 
@@ -638,12 +785,10 @@ mod tests {
     #[test]
     fn list_and_newgroups_list_every_active_group() {
         let mut session = make_session();
-        assert_eq!(session.process_line("LIST", NOW), vec![Response::ListActive]);
-        assert_eq!(session.process_line("LIST active", NOW), vec![Response::ListActive]);
-        assert_eq!(
-            session.process_line("NEWGROUPS 20240101 000000", NOW),
-            vec![Response::NewGroups]
-        );
+        let every = |list| vec![Response::ListGroups { list, wildmat: Wildmat::new("*") }];
+        assert_eq!(session.process_line("LIST", NOW), every(GroupList::Active));
+        assert_eq!(session.process_line("LIST active", NOW), every(GroupList::Active));
+        assert_eq!(session.process_line("NEWGROUPS 20240101 000000", NOW), every(GroupList::New));
         assert_eq!(
             session.process_line("LIST DISTRIB.PATS", NOW),
             reply("503 Data item not stored")
@@ -749,17 +894,14 @@ mod tests {
     #[test]
     fn xover_asks_for_the_range_the_client_named_or_the_current_article() {
         let mut session = make_group_session();
-        assert_eq!(
-            session.process_line("XOVER", NOW),
-            fetch_range("WX", 10, 10, Listing::Overview)
-        );
+        assert_eq!(session.process_line("XOVER", NOW), fetch_range("WX", 10, 10, Listing::Xover));
         assert_eq!(
             session.process_line("XOVER 1-10", NOW),
-            fetch_range("WX", 1, 10, Listing::Overview)
+            fetch_range("WX", 1, 10, Listing::Xover)
         );
         assert_eq!(
             session.process_line("XOVER 5-", NOW),
-            fetch_range("WX", 5, u32::MAX, Listing::Overview)
+            fetch_range("WX", 5, u32::MAX, Listing::Xover)
         );
     }
 
@@ -936,16 +1078,19 @@ mod tests {
         let mut session = make_group_session();
         assert_eq!(
             session.process_line("XHDR subject 1-10", NOW),
-            fetch_range("WX", 1, 10, Listing::Field("subject".into()))
+            fetch_range("WX", 1, 10, Listing::Xhdr("subject".into()))
         );
         session.process_line("STAT 20", NOW);
         assert_eq!(
             session.process_line("XHDR From", NOW),
-            fetch_range("WX", 20, 20, Listing::Field("From".into()))
+            fetch_range("WX", 20, 20, Listing::Xhdr("From".into()))
         );
         assert_eq!(
             session.process_line("XHDR subject <10@n7lem>", NOW),
-            vec![Response::FetchField { msg_id: message::Id(10), name: "subject".into() }]
+            vec![Response::FetchListing {
+                msg_id: message::Id(10),
+                listing: Listing::Xhdr("subject".into())
+            }]
         );
         assert_eq!(
             session.process_line("XHDR subject <10@elsewhere>", NOW),

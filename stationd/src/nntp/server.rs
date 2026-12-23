@@ -16,7 +16,7 @@ use urf::serve::Lines;
 
 use super::article;
 use super::groups;
-use super::session::{ArticleParts, Listing, Posting, Response, Session};
+use super::session::{ArticleParts, GroupList, Listing, Posting, Response, Session};
 use super::wildmat::Wildmat;
 
 /// Start the NNTP server as a background tokio task.
@@ -65,29 +65,10 @@ where
     while let Some(result) = conn.lines.next().await {
         let line = result?;
         for action in conn.session.process_line(&line, conn.clock.now()) {
-            match action {
-                Response::Reply(text) => conn.line(&text).await?,
-                Response::VerifyAuth { call, password } => {
-                    conn.verify_auth(&call, &password).await?;
-                }
-                Response::FetchGroup(group) => conn.fetch_group(&group).await?,
-                Response::FetchArticle { msg_id, parts, article_num } => {
-                    conn.fetch_article(msg_id, parts, article_num).await?;
-                }
-                Response::FetchRange { category, low, high, listing } => {
-                    conn.fetch_range(&category, low..=high, &listing).await?;
-                }
-                Response::FetchField { msg_id, name } => conn.fetch_field(msg_id, &name).await?,
-                Response::PostMessage(posting) => conn.post(*posting).await?,
-                Response::ListActive => conn.list_active("215 List of newsgroups follows").await?,
-                Response::NewGroups => {
-                    conn.list_active("231 List of new newsgroups follows").await?;
-                }
-                Response::FetchNewNews { wildmat, since } => {
-                    conn.new_news(&wildmat, since).await?;
-                }
-                Response::Close => return Ok(conn.lines.flush().await?),
+            if action == Response::Close {
+                return Ok(conn.lines.flush().await?);
             }
+            conn.respond(action).await?;
         }
     }
     Ok(())
@@ -119,6 +100,27 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 fault(self.lines.stream(), e).await?;
                 Ok(None)
             }
+        }
+    }
+
+    async fn respond(&mut self, response: Response) -> Result<(), Error> {
+        match response {
+            Response::Reply(text) => Ok(self.line(&text).await?),
+            Response::VerifyAuth { call, password } => self.verify_auth(&call, &password).await,
+            Response::FetchGroup(group) => self.fetch_group(&group).await,
+            Response::FetchArticle { msg_id, parts, article_num } => {
+                self.fetch_article(msg_id, parts, article_num).await
+            }
+            Response::FetchRange { category, low, high, listing } => {
+                self.fetch_range(&category, low..=high, &listing).await
+            }
+            Response::FetchListing { msg_id, listing } => {
+                self.fetch_listing(msg_id, &listing).await
+            }
+            Response::PostMessage(posting) => self.post(*posting).await,
+            Response::ListGroups { list, wildmat } => self.list_groups(list, &wildmat).await,
+            Response::FetchNewNews { wildmat, since } => self.new_news(&wildmat, since).await,
+            Response::Close => Ok(()),
         }
     }
 
@@ -204,16 +206,35 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         Ok(())
     }
 
-    async fn fetch_field(&mut self, id: message::Id, name: &str) -> Result<(), Error> {
+    async fn fetch_listing(&mut self, id: message::Id, listing: &Listing) -> Result<(), Error> {
         let found = self.header(id);
         let Some(found) = self.loaded(found).await? else { return Ok(()) };
         let Some((header, group)) = found else {
             return Ok(self.line("430 No such article").await?);
         };
-        let value = article::format_field(&header, &group, self.node_id, name);
-        self.line(&format!("221 Header follows for {name}")).await?;
-        self.line(&format!("{} {value}", crate::rfc822::message_id(id, self.node_id))).await?;
+        let number = match listing {
+            Listing::Xhdr(_) => crate::rfc822::message_id(id, self.node_id),
+            _ => "0".to_owned(),
+        };
+        let line = article::format_listing_line(&number, &header, &group, self.node_id, listing);
+        let status = self.listing_status(listing, &group, &[header]);
+        self.line(&status).await?;
+        self.line(&line).await?;
         Ok(self.dot().await?)
+    }
+
+    fn listing_status(
+        &mut self,
+        listing: &Listing,
+        group: &str,
+        headers: &[message::Header],
+    ) -> String {
+        match listing {
+            Listing::Numbers => format!("{} list follows", self.selected(group, headers)),
+            Listing::Over | Listing::Xover => "224 Overview information follows".to_owned(),
+            Listing::Hdr(_) => "225 Headers follow".to_owned(),
+            Listing::Xhdr(name) => format!("221 Header follows for {name}"),
+        }
     }
 
     async fn fetch_range(
@@ -226,18 +247,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let listed =
             self.messages.list_bulletins(category, message::Id(0), urf::store::message::LIST_LIMIT);
         let Some(headers) = self.loaded(listed).await? else { return Ok(()) };
-        let status = match listing {
-            Listing::Numbers => format!("{} list follows", self.selected(&group, &headers)),
-            Listing::Overview => "224 Overview information follows".to_owned(),
-            Listing::Field(name) => format!("221 Header follows for {name}"),
-        };
+        let status = self.listing_status(listing, &group, &headers);
         let lines: Vec<String> = headers
             .iter()
             .filter(|h| range.contains(&h.id.0))
-            .map(|h| article::format_listing_line(h, &group, self.node_id, listing))
+            .map(|h| {
+                let number = h.id.to_string();
+                article::format_listing_line(&number, h, &group, self.node_id, listing)
+            })
             .collect();
-        if lines.is_empty() && !matches!(listing, Listing::Numbers) {
-            return Ok(self.line("420 No article(s) selected").await?);
+        if lines.is_empty()
+            && let Some(refusal) = none_listed(listing)
+        {
+            return Ok(self.line(refusal).await?);
         }
         self.line(&status).await?;
         for line in &lines {
@@ -277,12 +299,24 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         Ok(self.line(answer).await?)
     }
 
-    async fn list_active(&mut self, status: &str) -> Result<(), Error> {
+    async fn list_groups(&mut self, list: GroupList, wildmat: &Wildmat) -> Result<(), Error> {
         let categories = self.messages.categories();
         let Some(categories) = self.loaded(categories).await? else { return Ok(()) };
+        let status = match list {
+            GroupList::Active => "215 List of newsgroups follows",
+            GroupList::New => "231 List of new newsgroups follows",
+            GroupList::Descriptions => "215 Descriptions of newsgroups follow",
+        };
         self.line(status).await?;
         for g in groups::list_active_groups(&categories) {
-            self.line(&format!("{} {} {} y", g.name, g.high, g.low)).await?;
+            if !wildmat.matches(&g.name) {
+                continue;
+            }
+            let line = match list {
+                GroupList::Active | GroupList::New => format!("{} {} {} y", g.name, g.high, g.low),
+                GroupList::Descriptions => format!("{}\tBulletins to {}", g.name, g.category),
+            };
+            self.line(&line).await?;
         }
         Ok(self.dot().await?)
     }
@@ -299,6 +333,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             }
         }
         Ok(self.dot().await?)
+    }
+}
+
+fn none_listed(listing: &Listing) -> Option<&'static str> {
+    match listing {
+        Listing::Numbers => None,
+        Listing::Over | Listing::Hdr(_) => Some("423 No articles in that range"),
+        Listing::Xover | Listing::Xhdr(_) => Some("420 No article(s) selected"),
     }
 }
 
