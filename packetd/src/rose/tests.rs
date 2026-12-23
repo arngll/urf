@@ -3719,6 +3719,25 @@ fn a_paclen_set_on_a_call_over_a_link_that_does_not_segment_goes_no_higher_than_
 }
 
 #[test]
+fn a_call_up_when_its_link_stops_segmenting_sends_its_next_message_in_pieces_one_frame_carries() {
+    let (mut rose, r) = over_vhf();
+    accepted_call_with(&mut rose, &r, vec![paclen(1000)]);
+    let unsegmented = crate::session::Effective {
+        modulus: urf_protocol::ax25::Modulus::Mod8,
+        window: 4,
+        n1: 256,
+        compression: false,
+        largest_packet: 256,
+        segments: false,
+    };
+    let figures = crate::session::Figures { link: Some(unsegmented), ..Default::default() };
+    r.link.report_figures(figures);
+    let message = counted(700);
+    writes(&mut rose, &r, message.clone());
+    assert_eq!(r.heard(), in_pieces_of_253(&message));
+}
+
+#[test]
 fn a_call_over_a_link_not_yet_heard_from_is_held_to_one_frame_unless_the_neighbor_segments() {
     let (mut rose, r) = over_vhf_not_yet_reported();
     let expected = AcceptedOverVhf {

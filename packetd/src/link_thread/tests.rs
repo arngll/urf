@@ -205,6 +205,29 @@ fn born(
     }
 }
 
+fn neighbor_with(params: &LinkParams) -> port::Neighbor {
+    let mut options = Vec::new();
+    if params.least_receive_limit == 260 {
+        options.push(ax25::Workaround::LongInfoFields);
+    }
+    if params.segment_unnegotiated {
+        options.push(ax25::Workaround::SegmentUnnegotiated);
+    }
+    neighbor_with_options(&options)
+}
+
+fn neighbor_with_options(link: &[ax25::Workaround]) -> port::Neighbor {
+    let link = link.iter().copied().collect();
+    let options = urf::wire::station::NeighborOptions { link, ..Default::default() };
+    port::Neighbor { via: ax25::Path::DIRECT, mode: None, options }
+}
+
+fn n7lem_is_given(lt: &LinkThread, options: &[ax25::Workaround]) {
+    let n7lem = neighbor_with_options(options);
+    let mac = lt.switch.mac(port::num(1)).expect("port 1");
+    mac.neighbors_are(BTreeMap::from([(id("N7LEM"), n7lem)]));
+}
+
 fn link_thread_of(
     mut born: switch::Born,
     at: Instant,
@@ -217,7 +240,9 @@ fn link_thread_of(
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
-    ports.insert(port::num(1), Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
+    let mac = port::Mac::station_for_tests("vhf", "NJ7P", port_tx);
+    mac.neighbors_are(BTreeMap::from([(born.key.remote, neighbor_with(&born.link_params))]));
+    ports.insert(port::num(1), Arc::new(mac));
     let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
     let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
     born.inbox.frames = frame_rx;
@@ -4406,6 +4431,43 @@ fn a_link_with_segment_unnegotiated_sends_no_longer_an_i_field_than_n1() {
     lt.offer_held();
     let lengths: Vec<usize> = i_frames_of(&port_rx).iter().map(|(_, info)| info.len()).collect();
     assert_eq!(lengths, [256, 256, 192]);
+}
+
+#[test]
+fn a_link_that_is_up_takes_260_octets_while_its_neighbor_has_long_info_fields() {
+    let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(256);
+    let now = Instant::now();
+    n7lem_is_given(&lt, &[ax25::Workaround::LongInfoFields]);
+    let packet = Bytes::from(vec![0x10; 260]);
+    hear_at(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, &packet), now);
+    let first = rose_rx.try_recv().expect("tapped");
+    assert_eq!(first.data, packet);
+
+    n7lem_is_given(&lt, &[]);
+    hear_at(&mut lt, &frame_tx, &i_frame_with(1, Pid::X25Plp, &packet), now);
+    assert_eq!(tapped(&rose_rx), Vec::<Bytes>::new());
+    assert_eq!(acknowledged(&mut lt, &port_rx), vec![rr(1)]);
+}
+
+#[test]
+fn a_link_that_is_up_segments_while_its_neighbor_has_segment_unnegotiated() {
+    let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(256);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"first"));
+    let rose = rose_rx.try_recv().expect("tapped").session.expect("ROSE's end");
+    let segments = || rose.figures().link.expect("the link is up").segments;
+    let packet = Bytes::from(vec![0x20; 700]);
+    let writes = |lt: &mut LinkThread| {
+        let request = session::Request::Data { pid: Pid::X25Plp, data: packet.clone() };
+        assert!(lt.step(Woke::Owner(Owner::Rose, Ok(request)), Instant::now()));
+        i_frames_of(&port_rx).iter().map(|(_, info)| info.len()).collect::<Vec<_>>()
+    };
+    n7lem_is_given(&lt, &[ax25::Workaround::SegmentUnnegotiated]);
+    assert_eq!(writes(&mut lt), [256, 256, 192]);
+    assert!(segments());
+
+    n7lem_is_given(&lt, &[]);
+    assert_eq!(writes(&mut lt), Vec::<usize>::new());
+    assert!(!segments());
 }
 
 fn segments_of_700_octets() -> Vec<(Pid, Bytes)> {
