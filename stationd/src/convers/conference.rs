@@ -344,7 +344,7 @@ impl Conference {
             }
             Host::Loop { .. } => vec![Say::Close(link)],
             Host::Pong => Vec::new(),
-            Host::Ping => vec![Say::Hosts(Host::Pong)],
+            Host::Ping => vec![Say::ToHost(link, Host::Pong)],
             Host::User { user: ref name, change: Change::Left(_), .. } => {
                 match self.remote.remove(name) {
                     Some(Remote { member: gone, .. }) => {
