@@ -708,6 +708,40 @@ fn a_neighbor_that_answers_every_packet_with_a_clear_is_answered_once() {
 }
 
 #[test]
+fn a_neighbor_that_answers_each_confirmation_with_a_clear_is_sent_two_and_the_channel_is_free() {
+    let (mut rose, l, r) = switching();
+    let clear = on(lci(1), clear_request(Cause::NotObtainable));
+    r.sends(&mut rose, &clear);
+    let mut answers = Vec::new();
+    for _ in 0..10 {
+        for answer in r.heard_octets() {
+            answers.push(answer);
+            r.sends(&mut rose, &clear);
+        }
+    }
+    assert_eq!(answers, vec![vec![0x10, 0x01, 0x17], vec![0x10, 0x01, 0x17]]);
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call);
+    assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
+}
+
+#[test]
+fn a_clear_on_a_free_channel_is_confirmed_again_once_another_packet_has_come_on_the_channel() {
+    let (mut rose, _l, r) = switching();
+    let clear = on(lci(9), clear_request(Cause::NotObtainable));
+    for _ in 0..3 {
+        r.sends(&mut rose, &clear);
+    }
+    let confirmation = on(lci(9), PacketBody::ClearConfirmation);
+    assert_eq!(r.heard(), vec![confirmation.clone(), confirmation.clone()]);
+    r.sends(&mut rose, &on(lci(9), data(0, 0, b"73")));
+    assert_eq!(r.heard(), vec![on(lci(9), invalid_for_state_p1())]);
+    r.sends(&mut rose, &confirmation);
+    r.sends(&mut rose, &clear);
+    assert_eq!(r.heard(), vec![confirmation]);
+}
+
+#[test]
 fn a_packet_for_a_call_before_the_link_is_restarted_asks_for_a_restart() {
     let (mut rose, _switch) = rose_at(HERE);
     let (r, session) = Neighbor::new("N0R");
