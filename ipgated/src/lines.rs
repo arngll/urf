@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bytes::Bytes;
 use tokio::sync::mpsc;
-use urf::packet::{Calls, Circuit, Received};
+use urf::packet::{Calls, Circuit, Received, Writer};
 
 const ORDERS: usize = 8;
 
@@ -173,24 +173,16 @@ impl Line {
 async fn carry<P: Calls, K: Copy>(
     with: K,
     mut circuit: Circuit<P>,
-    mut ordered: mpsc::Receiver<Bytes>,
+    ordered: mpsc::Receiver<Bytes>,
     told: mpsc::UnboundedSender<Told<K>>,
 ) {
-    let writer = circuit.writer();
     let number = circuit.number();
-    let mut ordering = true;
+    let writing = write(with, circuit.writer(), ordered, told.clone());
+    tokio::pin!(writing);
+    let mut written = false;
     loop {
         tokio::select! {
-            packet = ordered.recv(), if ordering => {
-                if let Some(packet) = packet {
-                    if writer.send(packet).await.is_err() {
-                        let _ = told.send(Told::Lost(with));
-                    }
-                } else {
-                    ordering = false;
-                    writer.disconnect(None).await;
-                }
-            }
+            () = &mut writing, if !written => written = true,
             received = circuit.recv() => {
                 let heard = match received {
                     Received::Packet(packet) => {
@@ -204,4 +196,18 @@ async fn carry<P: Calls, K: Copy>(
             }
         }
     }
+}
+
+async fn write<P: Calls, K: Copy>(
+    with: K,
+    writer: Writer<P>,
+    mut ordered: mpsc::Receiver<Bytes>,
+    told: mpsc::UnboundedSender<Told<K>>,
+) {
+    while let Some(packet) = ordered.recv().await {
+        if writer.send(packet).await.is_err() {
+            let _ = told.send(Told::Lost(with));
+        }
+    }
+    writer.disconnect(None).await;
 }
