@@ -3228,6 +3228,27 @@ fn a_neighbor_a_route_first_names_while_rose_runs_has_its_link_placed_and_kept()
 }
 
 #[test]
+fn a_long_quiet_link_is_kept_for_the_quiet_time_after_the_last_route_over_it_goes() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
+    rose.begin();
+    let n0l = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    n0l.link.say(link_up());
+    let start = rose.now;
+    step_at(&mut rose, start);
+    n0l.sends(&mut rose, &restart_confirmation());
+    step_at(&mut rose, start);
+    let later = start + crate::neighbor::QUIET * 12;
+    step_at(&mut rose, later);
+
+    let withdrawn = routes_through(&[]);
+    assert!(rose.step(Picked::Command(super::Command::Routes(withdrawn)), later));
+    step_at(&mut rose, later + crate::neighbor::QUIET - Duration::from_secs(1));
+    assert!(!let_go(&n0l));
+    step_at(&mut rose, later + crate::neighbor::QUIET);
+    assert!(let_go(&n0l));
+}
+
+#[test]
 fn a_neighbor_no_route_names_any_longer_is_not_placed_again_when_its_link_is_lost() {
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
