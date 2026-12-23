@@ -9,6 +9,7 @@ use rax25_wire::{Call, Family, Kind, Reply, Request};
 use crate::SOURCES;
 
 const SIOCGIFNAME: u64 = 0x8910;
+const SIOCGIFCONF: u64 = 0x8912;
 const SIOCGIFFLAGS: u64 = 0x8913;
 const SIOCGIFHWADDR: u64 = 0x8927;
 const SIOCGIFINDEX: u64 = 0x8933;
@@ -70,6 +71,107 @@ fn a_socket_ioctl_of_ours_is_forwarded_and_an_interface_the_kernel_lacks_is_aske
                     \x20 address: 00 00 00 00 00 00 00\n";
     assert_eq!(program.output(), expected);
     lsockemud.heard_nothing();
+}
+
+const INET_ANY: [u8; 16] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+fn asked_for_its_interfaces(lsockemud: &Lsockemud) {
+    let both = [ifreq(b"ax0", &INET_ANY), ifreq(b"rose0", &INET_ANY)].concat();
+    lsockemud.asked(interface(SIOCGIFCONF, Vec::new())).alone().reply(&done_with(both));
+}
+
+fn lists_lsockemuds_interfaces(linking: Linking) {
+    let lsockemud = Lsockemud::listen();
+    let program = SOURCES.build("interface_list.c", linking).start(lsockemud.path(), &[]);
+    for _ in 0..4 {
+        asked_for_its_interfaces(&lsockemud);
+    }
+    let expected = "ioctl(SIOCGIFCONF, NULL): 0 EDOM\n\
+                    \x20 after the kernel's: 2\n\
+                    ioctl(SIOCGIFCONF): 0 EDOM\n\
+                    \x20 after the kernel's: 2 and 0 octets\n\
+                    \x20 first: lo\n\
+                    \x20 ax0 family: 2 address: 0.0.0.0\n\
+                    \x20 rose0 family: 2 address: 0.0.0.0\n\
+                    \x20 past the end: aa\n\
+                    ioctl(SIOCGIFCONF): 0 EDOM\n\
+                    \x20 after the kernel's: 1 and 0 octets\n\
+                    \x20 first: lo\n\
+                    \x20 ax0 family: 2 address: 0.0.0.0\n\
+                    \x20 past the end: aa\n\
+                    ioctl(SIOCGIFCONF): 0 EDOM\n\
+                    \x20 after the kernel's: 0 and 0 octets\n\
+                    \x20 first: lo\n\
+                    \x20 past the end: aa\n\
+                    ioctl(SIOCGIFCONF, no argument): -1 EFAULT\n";
+    assert_eq!(program.output(), expected);
+    lsockemud.heard_nothing();
+}
+
+#[test]
+fn siocgifconf_lists_lsockemuds_interfaces_after_the_kernels_as_far_as_the_buffer_has_room() {
+    lists_lsockemuds_interfaces(Linking::Linked);
+}
+
+#[test]
+fn siocgifconf_preloaded_lists_lsockemuds_interfaces_after_the_kernels() {
+    lists_lsockemuds_interfaces(Linking::Preloaded);
+}
+
+#[test]
+fn siocgifconf_linked_statically_lists_lsockemuds_interfaces_after_the_kernels() {
+    lists_lsockemuds_interfaces(Linking::Static);
+}
+
+const KERNELS_ALONE: &str = "ioctl(SIOCGIFCONF, NULL): 0 EDOM\n\
+                             \x20 after the kernel's: 0\n\
+                             ioctl(SIOCGIFCONF): 0 EDOM\n\
+                             \x20 after the kernel's: 0 and 0 octets\n\
+                             \x20 first: lo\n\
+                             \x20 past the end: aa\n\
+                             ioctl(SIOCGIFCONF): 0 EDOM\n\
+                             \x20 after the kernel's: 0 and 0 octets\n\
+                             \x20 first: lo\n\
+                             \x20 past the end: aa\n\
+                             ioctl(SIOCGIFCONF): 0 EDOM\n\
+                             \x20 after the kernel's: 0 and 0 octets\n\
+                             \x20 first: lo\n\
+                             \x20 past the end: aa\n\
+                             ioctl(SIOCGIFCONF, no argument): -1 EFAULT\n";
+
+#[test]
+fn with_no_service_socket_siocgifconf_is_the_kernels_answer() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("lsockemud.sock");
+    let program = SOURCES.build("interface_list.c", Linking::Linked).start(&missing, &[]);
+    assert_eq!(program.output(), KERNELS_ALONE);
+}
+
+#[test]
+fn without_librax25_siocgifconf_is_the_kernels_answer() {
+    let lsockemud = Lsockemud::listen();
+    let program = SOURCES.build("interface_list.c", Linking::NotLinked);
+    assert_eq!(program.start(lsockemud.path(), &[]).output(), KERNELS_ALONE);
+    lsockemud.heard_nothing();
+}
+
+#[test]
+fn a_signal_while_lsockemud_is_asked_for_its_interfaces_does_not_leave_them_out() {
+    let lsockemud = Lsockemud::listen();
+    let mut program = SOURCES
+        .build("interface_list.c", Linking::Linked)
+        .start(lsockemud.path(), &[Path::new("signaled")]);
+    let asked = lsockemud.asked(interface(SIOCGIFCONF, Vec::new())).alone();
+    program.signal_asleep(libc::SIGUSR2);
+    program.printed("  signaled\n");
+    asked.reply(&done_with(ifreq(b"ax0", &INET_ANY)));
+    let expected = "\x20 signaled\n\
+                    ioctl(SIOCGIFCONF): 0 EDOM\n\
+                    \x20 after the kernel's: 1 and 0 octets\n\
+                    \x20 first: lo\n\
+                    \x20 ax0 family: 2 address: 0.0.0.0\n\
+                    \x20 past the end: aa\n";
+    assert_eq!(program.output(), expected);
 }
 
 #[test]

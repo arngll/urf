@@ -61,6 +61,7 @@ const ETH_P_AX25: i32 = 0x0200;
 const ETH_P_ALL: i32 = 0x0300;
 
 const SIOCGIFNAME: u64 = 0x8910;
+const SIOCGIFCONF: u64 = 0x8912;
 const SIOCGIFFLAGS: u64 = 0x8913;
 const SIOCGIFMTU: u64 = 0x8921;
 const SIOCGIFHWADDR: u64 = 0x8927;
@@ -929,6 +930,31 @@ async fn an_interface_request_for_a_name_or_index_not_ours_is_enodev() {
     }
     let answer = lsockemud.interface(SIOCGIFNAME, &ifreq(b"", &[0x07, 0, 0, 0])).await;
     assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ENODEV)));
+}
+
+#[tokio::test]
+async fn siocgifconf_gives_every_interface_in_the_configurations_order_with_the_address_0_0_0_0() {
+    let lsockemud = lsockemud().await;
+    let answer = lsockemud.interface(SIOCGIFCONF, &[]).await;
+    let listed = [
+        ifreq(b"ax0", &[2, 0, 0, 0, 0, 0, 0, 0]),
+        ifreq(b"nr0", &[2, 0, 0, 0, 0, 0, 0, 0]),
+        ifreq(b"rose0", &[2, 0, 0, 0, 0, 0, 0, 0]),
+        ifreq(b"ax1", &[2, 0, 0, 0, 0, 0, 0, 0]),
+    ]
+    .concat();
+    assert_eq!(Reply::read(&answer.data), Ok(done(&listed)));
+    assert!(answer.attached.is_none());
+}
+
+#[tokio::test]
+async fn siocgifconf_lists_the_interfaces_while_packetd_is_out_of_reach() {
+    let lsockemud = without_packetd().await;
+    let answer = lsockemud.interface(SIOCGIFCONF, &[]).await;
+    let Ok(Reply::Done { result: 0, data }) = Reply::read(&answer.data) else {
+        panic!("no list: {:?}", answer.data);
+    };
+    assert_eq!(data.len(), 4 * 40);
 }
 
 #[tokio::test]
