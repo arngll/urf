@@ -704,6 +704,12 @@ asks lsockemud for as `getpeername` does.  A socket that has no peer
 gives an address of length 0, which is what the kernel gave when a
 protocol named no sender.
 
+`recvmsg` and `recvmmsg` fail with `EINVAL` when `msg_name` is not null
+and `msg_namelen` is negative.  They check this before they receive, so
+the message stays in the queue.  `recvfrom` reads the length of the
+address only when it copies the address out, as the kernel's does, so a
+negative one costs the program the message.
+
 The caller sees no control data.  `msg_controllen` is 0, and the flags
 returned never include `MSG_CTRUNC`, and include `MSG_CMSG_CLOEXEC` only
 when the caller asked for it, because both describe the library's own

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use libc::{c_int, ssize_t, timespec};
+use libc::{c_int, c_void, socklen_t, ssize_t, timespec};
 use rax25_wire::{Kind, Monotonic};
 
 use crate::errno::Errno;
@@ -38,6 +38,13 @@ impl TimeLeft {
     fn is_none(self) -> bool {
         self.seconds == 0 && self.nanoseconds == 0
     }
+}
+
+fn check_name_length(name: *const c_void, length: socklen_t) -> Result<(), Errno> {
+    if !name.is_null() && c_int::try_from(length).is_err() {
+        return Err(Errno(libc::EINVAL));
+    }
+    Ok(())
 }
 
 fn read_nothing(asked: usize, received: ssize_t) -> bool {

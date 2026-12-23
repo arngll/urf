@@ -8,8 +8,8 @@ use libc::{
 use rax25_wire::{Head, Kind, Monotonic};
 
 use super::{
-    Attached, Empty, attached, deadline, empty, flags_for_caller, flags_of_next, read_nothing,
-    time_left,
+    Attached, Empty, attached, check_name_length, deadline, empty, flags_for_caller, flags_of_next,
+    read_nothing, time_left,
 };
 use crate::descriptor::Descriptor;
 use crate::errno::{Errno, returned};
@@ -229,7 +229,7 @@ unsafe fn recvfrom_ours(
     // `length`, and the caller's `address`, with the length read from
     // `address_length`. The caller of `recvfrom_ours` promises that both are
     // valid for writes.
-    let received = unsafe { recvmsg_ours(fd, kind, &raw mut message, flags) }?;
+    let received = unsafe { receive_message(fd, kind, &raw mut message, flags) }?;
     if !address.is_null() {
         // SAFETY: `address` is not null, so we have read `address_length` above
         // and know that it is not null either. The contract of `recvfrom` makes
@@ -248,9 +248,26 @@ unsafe fn recvmsg_ours(
     if message.is_null() {
         return Err(Errno(libc::EFAULT));
     }
-    let mut rights = Rights::new();
+    // SAFETY: `message` is not null, so the caller of `recvmsg_ours` promises
+    // that it is a valid `msghdr`. We read only two fields that the caller of
+    // `recvmsg` must set, and make no reference to the structure, whose
+    // `msg_flags` need not be initialized.
+    unsafe { check_name_length((*message).msg_name, (*message).msg_namelen) }?;
     // SAFETY: `message` is not null, and the caller of `recvmsg_ours` promises
-    // that it is then a valid `msghdr`, which is what `with_our_control` needs.
+    // that it is then a valid `msghdr` that we may write, which is what
+    // `receive_message` needs.
+    unsafe { receive_message(fd, kind, message, flags) }
+}
+
+unsafe fn receive_message(
+    fd: c_int,
+    kind: Kind,
+    message: *mut msghdr,
+    flags: c_int,
+) -> Result<ssize_t, Errno> {
+    let mut rights = Rights::new();
+    // SAFETY: The caller of `receive_message` promises that `message` is a
+    // valid `msghdr`, which is what `with_our_control` needs.
     let mut ours = unsafe { with_our_control(message, &mut rights) };
     let receive = Receive::start(fd, flags);
     // SAFETY: `ours` names the caller's data buffers, which the contract of
@@ -269,8 +286,8 @@ unsafe fn recvmsg_ours(
         unsafe { receive.empty_message(kind, &ours) }?;
     }
     // SAFETY: `message` is the caller's `msghdr`, which the caller of
-    // `recvmsg_ours` promises we may write, with a `msg_name` that is null or
-    // valid for writes of `msg_namelen` octets.
+    // `receive_message` promises we may write, with a `msg_name` that is null
+    // or valid for writes of `msg_namelen` octets.
     let copied = unsafe { copy_back_to_caller(fd, flags, message, &ours, attached.as_ref()) };
     if let Some(attached) = attached {
         attached.close();
