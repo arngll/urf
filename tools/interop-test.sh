@@ -482,7 +482,7 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
                | "\($c)/fpac-interop-v4.2.2-librax25-\($headers)" as $fpac
                | {status: 0, missing: {}, librax25: "\($c)/librax25-interop",
                   ax25apps: $apps, ax25tools: $tools, fpac: $fpac,
-                  apps: apps, tools: (tools - ["sbin/kissparms"]), alias: "../librax25.so",
+                  apps: apps, tools: tools, alias: "../librax25.so",
                   configured: {
                     apps: ["--prefix=\($apps)",
                            "CPPFLAGS=-I\($apps)-build/include -I\($c)/librax25-interop/include/rax25",
