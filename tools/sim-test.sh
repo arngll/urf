@@ -31,12 +31,12 @@ failed=$(run 2 '{"errors": [], "blocked": true, "nextest": {"status": 100},
 clean=$(run 0 '{"errors": [], "blocked": false, "nextest": {"status": 0},
   "tests": {"passed": 1, "failed": 0, "ignored": 0, "failures": []}}')
 alone=$(run 0 '{"errors": [], "blocked": false, "nextest": {"status": 0},
-  "tests": {"passed": 1, "failed": 0, "ignored": 0, "failures": []}}' -p ubbnode)
+  "tests": {"passed": 1, "failed": 0, "ignored": 0, "failures": []}}' -p stationd)
 unknown=$(run 0 '' -p timberwolf)
 
 report=$(jq -nc --argjson silent "$silent" --argjson clean "$clean" --argjson failed "$failed" \
   --argjson alone "$alone" --argjson unknown "$unknown" '
-  def both($each): {simulations: {packetd: $each, ubbnode: $each}, blocked: $each.blocked};
+  def both($each): {simulations: {packetd: $each, stationd: $each}, blocked: $each.blocked};
   {first: 0, seeds: 500, errors: [], nextest: {status: 0}, failure: null, ran: 1,
    blocked: false} as $held
   | [
@@ -58,12 +58,12 @@ report=$(jq -nc --argjson silent "$silent" --argjson clean "$clean" --argjson fa
                           ran: 1, blocked: true})}},
     {name: "-p runs the simulation it names alone",
      got: $alone,
-     want: {status: 0, report: {simulations: {ubbnode: $held}, blocked: false}}},
+     want: {status: 0, report: {simulations: {stationd: $held}, blocked: false}}},
     {name: "a simulation there is none of is refused",
      got: $unknown,
      want: {status: 2,
             report: {blocked: true,
-                     error: "no simulation timberwolf; usage: tools/sim.sh [-p packetd|ubbnode]..."}}}
+                     error: "no simulation timberwolf; usage: tools/sim.sh [-p packetd|stationd]..."}}}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,
