@@ -200,7 +200,7 @@ mod tests {
                 msg_type: message::Type::Personal,
                 from: "VK2DOT".into(),
                 dst: urf::test_util::station("VK2DOT", ""),
-                bid: message::Bid::new("N7LEM_DIDADIT_1700000000123"),
+                bid: message::Bid::new("DIDAF4EGJ5QK"),
                 subject: "notes.txt".into(),
                 body: Bytes::from_static(b"notes"),
                 attachments: Vec::new(),
