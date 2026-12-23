@@ -17,7 +17,9 @@ use crate::errata::{
     packet, restart_request, vhf_route,
 };
 use crate::peer::Peer;
-use crate::rose::{ADDRESS, GUEST_ADDRESS, LINUX_OPTIONS, NEIGHBOR, rose_call, routed};
+use crate::rose::{
+    ADDRESS, GUEST_ADDRESS, GuestsNeighbor, LINUX_OPTIONS, NEIGHBOR, rose_call, routed,
+};
 use crate::station::{CALL, PORT, axudp};
 use crate::support::{Taken, bins, client_at, log_dir, rose_listen, station, until, x121};
 use crate::vm::Guest;
@@ -37,10 +39,6 @@ fn columns(guest: &Guest, file: &str, holds: &str) -> Vec<String> {
     )
 }
 
-fn neighbor_columns(guest: &Guest, neighbor: &str) -> Vec<String> {
-    columns(guest, "/proc/net/rose_neigh", neighbor)
-}
-
 async fn neighbor_state(sessions: &str, neighbor: &str) -> NeighborState {
     let neighbors = client_at(sessions).await.neighbors().await.unwrap();
     let status = neighbors.into_iter().find(|status| status.neighbor.address == station(neighbor));
@@ -55,8 +53,17 @@ fn seconds(column: &str) -> u64 {
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn the_guest_and_packetd_each_give_the_other_as_restarted_one_dce_and_one_dte_and_no_timer() {
     let linux = routed(&LINUX_OPTIONS);
-    let guests = neighbor_columns(&linux.guest, "K1URF-0");
-    assert_eq!(guests[4..], ["0", "DCE", "yes", "0", "0"]);
+    let guests = GuestsNeighbor::find(&linux.guest, "K1URF-0");
+    let restarted = GuestsNeighbor {
+        calls: 0,
+        role: Role::Dce,
+        restarted: true,
+        t0: Duration::ZERO,
+        tf: Duration::ZERO,
+        digipeaters: vec![],
+        ..guests.clone()
+    };
+    assert_eq!(guests, restarted);
 
     let packetds = linux.runtime.block_on(neighbor_state(&linux.sessions, NEIGHBOR));
     let restarted = NeighborState {
@@ -89,9 +96,9 @@ fn a_neighbor_that_leaves_a_restart_unconfirmed_is_not_restarted_and_is_asked_ag
         peer.heard().await
     });
     assert_eq!(asked, restart_request());
-    let guests = neighbor_columns(&guest, "K1URF-0");
-    assert_eq!([&guests[5], &guests[6], &guests[8]], ["DTE", "no", "0"]);
-    assert!((150..=180).contains(&seconds(&guests[7])), "{guests:?}");
+    let guests = GuestsNeighbor::find(&guest, "K1URF-0");
+    assert_eq!((guests.role, guests.restarted, guests.tf), (Role::Dte, false, Duration::ZERO));
+    assert!((150..=180).contains(&guests.t0.as_secs()), "{guests:?}");
 
     let packetd = PacketdAndPeer::linked(|station| {
         station.port("vhf", "2m").rose(ADDRESS, &vhf_route(GUEST_ADDRESS, PEER))
@@ -121,9 +128,9 @@ fn a_neighbor_whose_link_failed_is_passed_over_for_no_more_than_120_seconds() {
         &["rose", "call", GUEST_ADDRESS, "VM1LNX-6", BEYOND_OFF_THE_AIR, "N0DEAD-5"],
     );
     assert_eq!(caller.exited(SOON), "connect: ENETUNREACH\n");
-    let guests = neighbor_columns(&guest, "N0DEAD-0");
-    assert_eq!(guests[6..8], ["no", "0"]);
-    assert!((60..=120).contains(&seconds(&guests[8])), "{guests:?}");
+    let guests = GuestsNeighbor::find(&guest, "N0DEAD-0");
+    assert_eq!((guests.restarted, guests.t0), (false, Duration::ZERO));
+    assert!((60..=120).contains(&guests.tf.as_secs()), "{guests:?}");
 
     let mut packetd = PacketdAndPeer::restarted_as(|station| {
         let routes = [vhf_route(GUEST_ADDRESS, PEER), vhf_route(BEYOND_OFF_THE_AIR, OFF_THE_AIR)];
@@ -186,13 +193,13 @@ fn both_ends_of_a_call_give_its_channel_its_state_and_sequence_numbers_that_mirr
     let quiet = CallStatus { state: CallState::DataTransfer, timer_left: None, idle_left: None };
     assert_eq!((lci, under), (50, quiet));
 
-    let neighbor = neighbor_columns(&linux.guest, "K1URF-0");
+    let neighbor = GuestsNeighbor::find(&linux.guest, "K1URF-0");
     let guests = columns(&linux.guest, "/proc/net/rose", "K1URF-5");
     assert_eq!(guests[..5], [ADDRESS, "K1URF-5", GUEST_ADDRESS, "VM1LNX-5", "rose0"]);
-    assert_eq!(guests[5..8], ["032", &neighbor[0], "3"]);
+    assert_eq!(guests[5..8], ["032", &neighbor.number, "3"]);
     assert_eq!(guests_numbers(&guests), SequenceNumbers { send: 2, receive: 1, acknowledged: 2 });
     assert_eq!(guests[11], "0");
-    assert_eq!(neighbor[4], "1");
+    assert_eq!(neighbor.calls, 1);
     let packetds = linux.runtime.block_on(neighbor_state(&linux.sessions, NEIGHBOR));
     assert_eq!(packetds.calls, 1);
 }
@@ -227,9 +234,9 @@ fn a_call_packetd_places_is_reported_on_the_channel_the_guest_holds_it_ringing_o
     assert_eq!(requested.through.neighbor, station(NEIGHBOR));
     assert_eq!(requested.lci, Lci::try_from(50).unwrap());
 
-    let neighbor = neighbor_columns(&linux.guest, "K1URF-0");
+    let neighbor = GuestsNeighbor::find(&linux.guest, "K1URF-0");
     let guests = columns(&linux.guest, "/proc/net/rose", "K1URF-5");
-    assert_eq!(guests[5..8], ["032", &neighbor[0], "5"]);
+    assert_eq!(guests[5..8], ["032", &neighbor.number, "5"]);
     drop(dialing);
 }
 
@@ -256,9 +263,9 @@ fn a_call_the_guest_places_rings_at_packetd_on_the_channel_its_rose_line_gives()
     assert_eq!(rung.caller().lci, Lci::try_from(1).unwrap());
     assert_eq!(rung.caller().through.neighbor, station(NEIGHBOR));
 
-    let neighbor = neighbor_columns(&linux.guest, "K1URF-0");
+    let neighbor = GuestsNeighbor::find(&linux.guest, "K1URF-0");
     let guests = columns(&linux.guest, "/proc/net/rose", "K1URF-9");
-    assert_eq!(guests[5..8], ["001", &neighbor[0], "1"]);
+    assert_eq!(guests[5..8], ["001", &neighbor.number, "1"]);
     assert!((170..=200).contains(&seconds(&guests[11])), "{guests:?}");
 }
 
@@ -276,14 +283,11 @@ impl Side {
         Self { lci, address, callsign, neighbor }
     }
 
-    fn of_the_guest(columns: &[String], neighbors: &str) -> Self {
+    fn of_the_guest(columns: &[String], neighbors: &[GuestsNeighbor]) -> Self {
         let [lci, address, callsign, number] = columns else { panic!("four columns: {columns:?}") };
-        let numbered = neighbors.lines().find_map(|line| {
-            let mut columns = line.split_whitespace();
-            (columns.next() == Some(number.as_str())).then(|| columns.next())?
-        });
+        let numbered = neighbors.iter().find(|neighbor| neighbor.number == *number);
         let neighbor = numbered.expect("a neighbor of that number");
-        Self::new(u16::from_str_radix(lci, 16).unwrap(), address, callsign, neighbor)
+        Self::new(u16::from_str_radix(lci, 16).unwrap(), address, callsign, &neighbor.callsign)
     }
 
     fn of_packetd(side: &SwitchedSide) -> Self {
@@ -326,7 +330,7 @@ fn a_call_the_guest_switches_and_one_packetd_switches_have_the_channel_station_a
         (beyond, lci)
     });
     assert_eq!(lci, 1);
-    let neighbors = linux.guest.run("cat /proc/net/rose_neigh");
+    let neighbors = GuestsNeighbor::all(&linux.guest);
     let route = columns(&linux.guest, "/proc/net/rose_routes", "K1URF-5");
     let sides = [&route[..4], &route[4..]].map(|side| Side::of_the_guest(side, &neighbors));
     let expected = [
@@ -335,7 +339,7 @@ fn a_call_the_guest_switches_and_one_packetd_switches_have_the_channel_station_a
     ];
     assert_eq!(sides, expected);
     for neighbor in ["K1URF-0", "N0DEAD-0"] {
-        assert_eq!(neighbor_columns(&linux.guest, neighbor)[4], "1", "{neighbor}");
+        assert_eq!(GuestsNeighbor::find(&linux.guest, neighbor).calls, 1, "{neighbor}");
     }
 
     let mut packetd = PacketdAndPeer::restarted_as(|station| {

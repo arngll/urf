@@ -5,7 +5,7 @@ use std::time::Duration;
 use urf::packet::Arrival;
 use urf::wire::Settings;
 use urf::wire::calls::Rose;
-use urf::wire::rose::{Dial, Digipeaters, Name, Path};
+use urf::wire::rose::{Dial, Digipeaters, Name, Path, Role};
 
 use crate::frames::{Sent, between, rose, rose_digipeaters, rose_octets, sent, unnumbered};
 use crate::station::{CALL, GuestAndPacketd, PORT};
@@ -23,6 +23,67 @@ pub const LINUX_OPTIONS: [&str; 5] = [
     "message-per-packet",
     "nointerrupts",
 ];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestsNeighbor {
+    pub number: String,
+    pub callsign: String,
+    pub calls: i32,
+    pub role: Role,
+    pub restarted: bool,
+    pub t0: Duration,
+    pub tf: Duration,
+    pub digipeaters: Vec<String>,
+}
+
+impl GuestsNeighbor {
+    pub fn all(guest: &Guest) -> Vec<Self> {
+        let table = guest.run("cat /proc/net/rose_neigh");
+        let mut lines = table.lines();
+        let names: Vec<&str> = lines.next().expect("a header").split_whitespace().collect();
+        lines.map(|line| Self::parse(&names, line)).collect()
+    }
+
+    pub fn find(guest: &Guest, callsign: &str) -> Self {
+        until(
+            Duration::from_secs(30),
+            |neighbors| format!("the guest has no ROSE neighbor {callsign}: {neighbors:?}"),
+            || {
+                let neighbors = Self::all(guest);
+                let found = neighbors.iter().find(|neighbor| neighbor.callsign == callsign);
+                found.cloned().ok_or(neighbors)
+            },
+        )
+    }
+
+    fn parse(names: &[&str], line: &str) -> Self {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let place = |name: &str| {
+            let place = names.iter().position(|&named| named == name);
+            place.unwrap_or_else(|| panic!("no column {name} in {names:?}"))
+        };
+        let column = |name: &str| words[place(name)];
+        let timer = |name: &str| Duration::from_secs(column(name).parse().expect("seconds"));
+        Self {
+            number: column("addr").to_owned(),
+            callsign: column("callsign").to_owned(),
+            calls: column("use").parse().expect("a count of calls"),
+            role: match column("mode") {
+                "DCE" => Role::Dce,
+                "DTE" => Role::Dte,
+                mode => panic!("neither DCE nor DTE: {mode}"),
+            },
+            restarted: match column("restart") {
+                "yes" => true,
+                "no" => false,
+                restart => panic!("neither yes nor no: {restart}"),
+            },
+            t0: timer("t0"),
+            tf: timer("tf"),
+            digipeaters: words[place("digipeaters")..].iter().map(|&at| at.to_owned()).collect(),
+        }
+    }
+}
 
 pub fn routed(options: &[&str]) -> GuestAndPacketd {
     routed_from(Guest::reset(), options)
@@ -52,15 +113,13 @@ fn routed_to(ax25: &str, guest: Guest, neighbors: &[&str], prefixes: &[&str]) ->
     until(
         Duration::from_secs(30),
         |neighbors| {
-            format!("packetd never restarted the guest's link: {neighbors}\n{}", linux.log())
+            format!("packetd never restarted the guest's link: {neighbors:?}\n{}", linux.log())
         },
         || {
-            let neighbors = linux.guest.run("cat /proc/net/rose_neigh");
-            let restarted = neighbors.lines().any(|line| {
-                let fields: Vec<&str> = line.split_whitespace().collect();
-                fields.get(1) == Some(&in_proc.as_str()) && fields.get(6) == Some(&"yes")
-            });
-            if restarted { Ok(()) } else { Err(neighbors) }
+            let neighbors = GuestsNeighbor::all(&linux.guest);
+            let restarted =
+                |neighbor: &GuestsNeighbor| neighbor.callsign == in_proc && neighbor.restarted;
+            if neighbors.iter().any(restarted) { Ok(()) } else { Err(neighbors) }
         },
     );
     linux
