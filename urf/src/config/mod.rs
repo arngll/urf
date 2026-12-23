@@ -1185,6 +1185,20 @@ mod tests {
     }
 
     #[test]
+    fn each_fuzz_seed_is_a_configuration_the_station_accepts() {
+        for seed in [
+            include_str!("../../fuzz/corpus/config/stationd.kdl"),
+            include_str!("../../fuzz/corpus/config/ubbnode.kdl"),
+        ] {
+            let config = parse_kdl_station_config(seed).map(super::ParsedConfig::into_config);
+            assert_eq!(
+                config.map(|config| config.station.id).map_err(|e| e.to_string()),
+                Ok(station::Id::parse("KZ2X").unwrap())
+            );
+        }
+    }
+
+    #[test]
     fn a_ttylink_port_names_where_callers_reach_it_and_where_the_operator_logs_in() {
         assert_eq!(
             ttylink(TTYLINK).unwrap(),
