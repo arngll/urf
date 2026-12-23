@@ -570,7 +570,7 @@ mod tests {
         assert_eq!(flow, ControlFlow::Continue(()));
         let headers = ts.stores.messages.all_headers().unwrap();
         assert_eq!(headers.len(), 1);
-        assert_eq!(headers[0].bid.as_str(), "N7LEM_SMTP_1700000000500_0");
+        assert_eq!(headers[0].bid.as_str(), "SMTPBE0FWCSN");
     }
 
     async fn submit(
@@ -621,7 +621,67 @@ mod tests {
             .map(|header| header.bid.to_string())
             .collect();
         bids.sort_unstable();
-        assert_eq!(bids, ["N7LEM_SMTP_D2C8EA65786C5C96", "N7LEM_SMTP_EC4404A145692A8D"]);
+        assert_eq!(bids, ["SMTP2CC49Q33", "SMTPVN4BVYR0"]);
+    }
+
+    #[tokio::test]
+    async fn a_message_not_stored_for_every_recipient_is_451_so_that_the_client_sends_it_again() {
+        use tokio::io::AsyncReadExt;
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let refused = urf::test_util::station("VK2DOT", "");
+        let (forward, _recorder) = urf::test_util::recording_forward(None, move |delivery| {
+            if delivery.dst == refused {
+                Err(urf::mail::forward::Rejection::Store(urf::store::StoreError::Gone))
+            } else {
+                Ok(message::Id(1))
+            }
+        });
+        let (stream, mut client) = tokio::io::duplex(4096);
+        let mut conn = Connection {
+            lines: Lines::new(stream),
+            session: authenticated(),
+            auth: &ts.auth,
+            node_id: &ts.my_id,
+            forward: Some(&forward),
+            clock: urf::types::time::Clock::system(),
+        };
+        conn.execute(&[Response::StoreMessage {
+            from: urf::test_util::who("N7LEM"),
+            to: vec![urf::test_util::station("W1AW", ""), urf::test_util::station("VK2DOT", "")],
+            message_id: Some("one@client.example".into()),
+            subject: "Hello".into(),
+            body: "A message".into(),
+            attachments: Vec::new(),
+        }])
+        .await
+        .unwrap();
+        drop(conn);
+
+        let mut said = String::new();
+        client.read_to_string(&mut said).await.unwrap();
+        assert_eq!(said, "451 Requested action aborted: local error in processing\r\n");
+    }
+
+    #[test]
+    fn a_dot_among_blanks_is_text_and_does_not_end_the_message() {
+        let mut session = authenticated();
+        for line in ["MAIL FROM:<sysop@n7lem>", "RCPT TO:<w1aw@n7lem>", "DATA"] {
+            session.process_line(line);
+        }
+        for line in ["Subject: Dots", "", "Above", " .", "Below"] {
+            assert_eq!(session.process_line(line), Vec::new(), "{line:?}");
+        }
+        assert_eq!(
+            session.process_line("."),
+            vec![Response::StoreMessage {
+                from: sysop(),
+                to: vec![urf::test_util::station("W1AW", "")],
+                message_id: None,
+                subject: "Dots".into(),
+                body: "Above\n .\nBelow".into(),
+                attachments: Vec::new(),
+            }]
+        );
     }
 
     #[tokio::test]
@@ -644,11 +704,11 @@ mod tests {
     }
 
     #[test]
-    fn a_received_messages_bid_names_the_station_the_millisecond_and_the_recipient() {
+    fn a_received_messages_bid_is_made_from_the_station_the_millisecond_and_the_recipient() {
         let node = station::Id::parse("N7LEM").unwrap();
         assert_eq!(
             bid(&node, jiff::Timestamp::constant(1_700_000_000, 500_000_000), 2).as_str(),
-            "N7LEM_SMTP_1700000000500_2"
+            "SMTPJGEAR4HF"
         );
     }
 
