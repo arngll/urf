@@ -102,7 +102,10 @@ impl Program {
 
 fn supplementary_group() -> Option<u32> {
     let mut groups = [0; 64];
+    // SAFETY: `groups` is a local array, and we pass its own length, so
+    // `getgroups` writes no further than its end.
     let count = unsafe { libc::getgroups(groups.len() as libc::c_int, groups.as_mut_ptr()) };
+    // SAFETY: `getgid` takes no arguments and cannot fail.
     let real = unsafe { libc::getgid() };
     groups[..usize::try_from(count).ok()?].iter().copied().find(|&group| group != real)
 }
@@ -114,6 +117,9 @@ impl Running {
 
     pub fn signal(&self, signal: libc::c_int) {
         let pid = libc::pid_t::try_from(self.child.id()).unwrap();
+        // SAFETY: `kill` takes two integers and no pointer. We have not waited
+        // for the child in `self.child` when this is called, so `pid` still
+        // names it.
         assert_eq!(unsafe { libc::kill(pid, signal) }, 0, "kill {pid}");
     }
 
@@ -135,6 +141,7 @@ impl Running {
         self.signal(libc::SIGSTOP);
         let pid = libc::pid_t::try_from(self.id()).unwrap();
         let mut status = 0;
+        // SAFETY: `status` is a local `c_int`, which `waitpid` may write.
         let waited = unsafe { libc::waitpid(pid, &raw mut status, libc::WUNTRACED) };
         assert!(waited == pid && libc::WIFSTOPPED(status), "waitpid: {waited}, status {status:#x}");
     }

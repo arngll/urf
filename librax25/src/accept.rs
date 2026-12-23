@@ -24,6 +24,9 @@ pub unsafe extern "C" fn accept(
     address: *mut sockaddr,
     length: *mut socklen_t,
 ) -> c_int {
+    // SAFETY: The caller of `accept` makes the same promises about `address`
+    // and `length` as the caller of `accept4` does, and we pass both on
+    // unchanged.
     unsafe { accept4(fd, address, length, 0) }
 }
 
@@ -35,8 +38,13 @@ pub unsafe extern "C" fn accept4(
     flags: c_int,
 ) -> c_int {
     match owner::of(fd) {
+        // SAFETY: The caller of `accept4` must pass a null `address`, or one
+        // that is valid for writes of `*length` octets. We pass both on
+        // unchanged.
         Owner::Kernel => unsafe { kernel::accept4(fd, address, length, flags) },
         Owner::Ours(name) => {
+            // SAFETY: `address` and `length` are the caller's arguments to
+            // `accept4`, whose contract is the one `accept_ours` needs.
             returned(unsafe { accept_ours(fd, name.kind, address, length, flags) })
         }
     }
@@ -65,6 +73,9 @@ unsafe fn accept_ours(
         return Err(Errno::last());
     }
     if !address.is_null() {
+        // SAFETY: `address` is not null, so the contract of `accept4` makes
+        // `length` valid for reads and writes, and `address` valid for writes
+        // of `*length` octets. The data we copy is in a `Vec` of our own.
         unsafe { copy_out(&accepted.caller, address.cast(), length) }?;
     }
     Ok(accepted.socket.into_raw())
@@ -88,11 +99,16 @@ fn next_call(fd: c_int, flags: c_int) -> Result<Accepted, Errno> {
     let mut caller = vec![0; LONGEST_ADDRESS];
     let mut data = iovec { iov_base: caller.as_mut_ptr().cast(), iov_len: caller.len() };
     let mut rights = Rights::new();
+    // SAFETY: `msghdr` holds only integers and raw pointers, and all of them
+    // may be zero or null.
     let mut message: msghdr = unsafe { mem::zeroed() };
     message.msg_iov = &raw mut data;
     message.msg_iovlen = 1;
     rights.set_control(&mut message);
     let on_exec = if flags & libc::SOCK_CLOEXEC != 0 { libc::MSG_CMSG_CLOEXEC } else { 0 };
+    // SAFETY: `message` describes `caller`, through `data`, and `rights`, each
+    // with its own size. All of them are locals that outlive the call, and
+    // nothing else uses them during it.
     let received = unsafe { kernel::recvmsg(fd, &raw mut message, on_exec) };
     let Ok(received) = usize::try_from(received) else { return Err(Errno::last()) };
     let socket = rights.attached(&message).ok_or(Errno(libc::EPROTO))?;

@@ -7,10 +7,16 @@ pub(crate) struct Errno(pub(crate) c_int);
 
 impl Errno {
     pub(crate) fn last() -> Self {
+        // SAFETY: `__errno_location` has no preconditions, and returns the
+        // address of the calling thread's `errno`, which is valid as long as
+        // the thread runs. No other thread uses it.
         Self(unsafe { *libc::__errno_location() })
     }
 
     pub(crate) fn set(self) {
+        // SAFETY: `__errno_location` returns the address of the calling
+        // thread's own `errno`, which is valid for writes as long as the thread
+        // runs.
         unsafe { *libc::__errno_location() = self.0 };
     }
 }

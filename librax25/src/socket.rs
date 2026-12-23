@@ -26,7 +26,11 @@ pub unsafe extern "C" fn socket(domain: c_int, kind: c_int, protocol: c_int) -> 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bind(fd: c_int, address: *const sockaddr, length: socklen_t) -> c_int {
     match owner::of(fd) {
+        // SAFETY: The caller of `bind` must pass an `address` that is valid for
+        // reads of `length` octets, and we pass both on unchanged.
         Owner::Kernel => unsafe { kernel::bind(fd, address, length) },
+        // SAFETY: The caller of `bind` must pass an `address` that is valid for
+        // reads of `length` octets, which is what `bind_ours` needs.
         Owner::Ours(_) => returned(unsafe { bind_ours(fd, address, length) }),
     }
 }
@@ -34,7 +38,11 @@ pub unsafe extern "C" fn bind(fd: c_int, address: *const sockaddr, length: sockl
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn connect(fd: c_int, address: *const sockaddr, length: socklen_t) -> c_int {
     match owner::of(fd) {
+        // SAFETY: The caller of `connect` must pass an `address` that is valid
+        // for reads of `length` octets, and we pass both on unchanged.
         Owner::Kernel => unsafe { kernel::connect(fd, address, length) },
+        // SAFETY: The caller of `connect` must pass an `address` that is valid
+        // for reads of `length` octets, which is what `connect_ours` needs.
         Owner::Ours(_) => returned(unsafe { connect_ours(fd, address, length) }),
     }
 }
@@ -54,8 +62,14 @@ pub unsafe extern "C" fn getsockname(
     length: *mut socklen_t,
 ) -> c_int {
     match owner::of(fd) {
+        // SAFETY: The caller of `getsockname` must pass a `length` that points
+        // to the number of octets `address` is valid for, and we pass both on
+        // unchanged.
         Owner::Kernel => unsafe { kernel::getsockname(fd, address, length) },
         Owner::Ours(_) => {
+            // SAFETY: The caller of `getsockname` must pass a `length` that
+            // points to the number of octets `address` is valid for, which is
+            // what `forward_copying_out` needs.
             returned(unsafe { forward_copying_out(fd, Call::GetSockName, address.cast(), length) })
         }
     }
@@ -68,8 +82,14 @@ pub unsafe extern "C" fn getpeername(
     length: *mut socklen_t,
 ) -> c_int {
     match owner::of(fd) {
+        // SAFETY: The caller of `getpeername` must pass a `length` that points
+        // to the number of octets `address` is valid for, and we pass both on
+        // unchanged.
         Owner::Kernel => unsafe { kernel::getpeername(fd, address, length) },
         Owner::Ours(_) => {
+            // SAFETY: The caller of `getpeername` must pass a `length` that
+            // points to the number of octets `address` is valid for, which is
+            // what `forward_copying_out` needs.
             returned(unsafe { forward_copying_out(fd, Call::GetPeerName, address.cast(), length) })
         }
     }
@@ -84,10 +104,16 @@ pub unsafe extern "C" fn setsockopt(
     length: socklen_t,
 ) -> c_int {
     if option::answerer(Access::Set, level, name) == Answerer::Pair {
+        // SAFETY: The caller of `setsockopt` must pass a `value` that is valid
+        // for reads of `length` octets, and we pass both on unchanged.
         return unsafe { kernel::setsockopt(fd, level, name, value, length) };
     }
     match owner::of(fd) {
+        // SAFETY: The caller of `setsockopt` must pass a `value` that is valid
+        // for reads of `length` octets, and we pass both on unchanged.
         Owner::Kernel => unsafe { kernel::setsockopt(fd, level, name, value, length) },
+        // SAFETY: The caller of `setsockopt` must pass a `value` that is valid
+        // for reads of `length` octets, which is what `setsockopt_ours` needs.
         Owner::Ours(_) => returned(unsafe { setsockopt_ours(fd, level, name, value, length) }),
     }
 }
@@ -101,10 +127,19 @@ pub unsafe extern "C" fn getsockopt(
     length: *mut socklen_t,
 ) -> c_int {
     if option::answerer(Access::Get, level, name) == Answerer::Pair {
+        // SAFETY: The caller of `getsockopt` must pass a `length` that points
+        // to the number of octets `value` is valid for, and we pass both on
+        // unchanged.
         return unsafe { kernel::getsockopt(fd, level, name, value, length) };
     }
     match owner::of(fd) {
+        // SAFETY: The caller of `getsockopt` must pass a `length` that points
+        // to the number of octets `value` is valid for, and we pass both on
+        // unchanged.
         Owner::Kernel => unsafe { kernel::getsockopt(fd, level, name, value, length) },
+        // SAFETY: The caller of `getsockopt` must pass a `length` that points
+        // to the number of octets `value` is valid for, which is what
+        // `getsockopt_ours` needs.
         Owner::Ours(_) => returned(unsafe { getsockopt_ours(fd, level, name, value, length) }),
     }
 }
@@ -143,6 +178,8 @@ unsafe fn bind_ours(
     address: *const sockaddr,
     length: socklen_t,
 ) -> Result<c_int, Errno> {
+    // SAFETY: The caller of `bind_ours` promises that `address` is valid for
+    // reads of `length` octets. We copy them at once and do not keep the slice.
     let address = unsafe { address_octets(address, length) }?.to_vec();
     service::forward(fd, Call::Bind { address })
 }
@@ -152,6 +189,8 @@ unsafe fn connect_ours(
     address: *const sockaddr,
     length: socklen_t,
 ) -> Result<c_int, Errno> {
+    // SAFETY: The caller of `connect_ours` promises that `address` is valid for
+    // reads of `length` octets. We copy them at once and do not keep the slice.
     let address = unsafe { address_octets(address, length) }?.to_vec();
     let flags = kernel::fcntl(fd, libc::F_GETFL, 0);
     if flags < 0 {
@@ -213,6 +252,9 @@ unsafe fn setsockopt_ours(
     value: *const c_void,
     length: socklen_t,
 ) -> Result<c_int, Errno> {
+    // SAFETY: The caller of `setsockopt_ours` promises that `value` is valid
+    // for reads of `length` octets. We copy them at once and do not keep the
+    // slice.
     let value = unsafe { memory::octets(value, length as usize) }?.to_vec();
     service::forward(fd, Call::SetSockOpt { level, name, value })
 }
@@ -224,9 +266,15 @@ unsafe fn getsockopt_ours(
     value: *mut c_void,
     length: *mut socklen_t,
 ) -> Result<c_int, Errno> {
+    // SAFETY: The caller of `getsockopt_ours` promises that `length` is null or
+    // points to a `socklen_t`. `as_ref` checks for null, and we copy the value
+    // at once.
     let Some(&option_length) = (unsafe { length.as_ref() }) else {
         return Err(Errno(libc::EFAULT));
     };
+    // SAFETY: The caller of `getsockopt_ours` promises that `value` is valid
+    // for writes of the number of octets `length` points to, and we pass both
+    // on unchanged.
     unsafe {
         forward_copying_out(
             fd,
@@ -245,6 +293,9 @@ unsafe fn forward_copying_out(
 ) -> Result<c_int, Errno> {
     let reply = service::call(fd, call)?;
     if let Reply::Done { data, .. } = &reply {
+        // SAFETY: The caller of `forward_copying_out` promises that `buffer` is
+        // valid for writes of the number of octets `length` points to, which is
+        // what `copy_out` needs.
         unsafe { copy_out(data, buffer, length) }?;
     }
     result(&reply)
@@ -255,11 +306,17 @@ pub(crate) unsafe fn copy_out(
     buffer: *mut c_void,
     length: *mut socklen_t,
 ) -> Result<(), Errno> {
+    // SAFETY: The caller of `copy_out` promises that `length` is null or points
+    // to a `socklen_t` that we may write and that nothing else uses meanwhile.
+    // `as_mut` checks for null.
     let Some(length) = (unsafe { length.as_mut() }) else { return Err(Errno(libc::EFAULT)) };
     if c_int::try_from(*length).is_err() {
         return Err(Errno(libc::EINVAL));
     }
     let copied = data.len().min(*length as usize);
+    // SAFETY: `copied` is no greater than `*length`, and the caller of
+    // `copy_out` promises that `buffer` is valid for writes of that many octets
+    // and does not overlap `data`.
     unsafe { memory::write(&data[..copied], buffer) }?;
     *length = socklen_t::try_from(data.len()).map_err(|_| Errno(libc::EPROTO))?;
     Ok(())
@@ -273,5 +330,7 @@ pub(crate) unsafe fn address_octets<'a>(
     if length > LONGEST_ADDRESS {
         return Err(Errno(libc::EINVAL));
     }
+    // SAFETY: The caller of `address_octets` promises that `address` is valid
+    // for reads of `length` octets, for as long as it uses the slice we return.
     unsafe { memory::octets(address.cast(), length) }
 }

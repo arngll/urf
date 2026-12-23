@@ -20,6 +20,7 @@ use crate::signal::{Blocked, Handler};
 const PATH: usize = offset_of!(sockaddr_un, sun_path);
 const SHORT_REPLY: usize = 256;
 const LONGEST_WAIT_SECONDS: i64 = 5;
+// SAFETY: `CMSG_LEN` only does arithmetic on its argument and uses no memory.
 const RIGHTS: c_uint = unsafe { libc::CMSG_LEN(size_of::<c_int>() as c_uint) };
 
 #[derive(Clone, Copy)]
@@ -59,6 +60,8 @@ pub(crate) struct Rights<const N: usize = 1> {
 
 impl Rights {
     pub(crate) fn new() -> Self {
+        // SAFETY: `Rights` holds a `cmsghdr` and an array of descriptors, all
+        // of them integers, which may be zero.
         unsafe { mem::zeroed() }
     }
 
@@ -72,7 +75,11 @@ impl Rights {
 
 impl<const N: usize> Rights<N> {
     fn with_fds(fds: [c_int; N]) -> Self {
+        // SAFETY: `Rights` holds a `cmsghdr` and an array of descriptors, all
+        // of them integers, which may be zero.
         let mut rights: Self = unsafe { mem::zeroed() };
+        // SAFETY: `CMSG_LEN` only does arithmetic on its argument and uses no
+        // memory.
         rights.header.cmsg_len = unsafe { libc::CMSG_LEN(size_of::<[c_int; N]>() as c_uint) } as _;
         rights.header.cmsg_level = libc::SOL_SOCKET;
         rights.header.cmsg_type = libc::SCM_RIGHTS;
@@ -201,6 +208,8 @@ fn lost(errno: Errno, on_signal: OnSignal) -> Failure {
 }
 
 fn service_path() -> OsString {
+    // SAFETY: `getauxval` takes no pointer and has no preconditions. For a type
+    // the kernel did not supply it returns 0.
     let privileged = unsafe { libc::getauxval(libc::AT_SECURE) } != 0;
     let named = if privileged { None } else { std::env::var_os(SOCKET_VARIABLE) };
     named.unwrap_or_else(|| SOCKET_PATH.into())
@@ -209,6 +218,8 @@ fn service_path() -> OsString {
 fn service_address() -> Result<(sockaddr_un, socklen_t), Failure> {
     let path = service_path();
     let path = path.as_bytes();
+    // SAFETY: `sockaddr_un` holds only integers, and zero is a valid value for
+    // each of them.
     let mut address: sockaddr_un = unsafe { mem::zeroed() };
     address.sun_family = libc::AF_UNIX as sa_family_t;
     if path.len() >= address.sun_path.len() {
@@ -231,6 +242,10 @@ fn connect(on_signal: OnSignal) -> Result<Descriptor, Failure> {
         bound_sending(&connection)?;
     }
     let address = (&raw const address).cast();
+    // SAFETY: `address` points to the `sockaddr_un` that `service_address`
+    // returned, which is a local that outlives the call. `length` counts the
+    // path and its terminating null, and `service_address` checked that they
+    // fit in it.
     if retry_on_eintr(on_signal, || unsafe {
         kernel::connect_without_cancellation(connection.raw(), address, length)
     }) < 0
@@ -245,6 +260,8 @@ fn connect(on_signal: OnSignal) -> Result<Descriptor, Failure> {
 
 fn bound_sending(connection: &Descriptor) -> Result<(), Failure> {
     let longest = timeval { tv_sec: LONGEST_WAIT_SECONDS, tv_usec: 0 };
+    // SAFETY: `longest` is a local `timeval` that outlives the call, which is
+    // what `SO_SNDTIMEO` takes, and the length is the size of one.
     let set = unsafe {
         kernel::setsockopt(
             connection.raw(),
@@ -276,12 +293,18 @@ fn send<const N: usize>(
 ) -> Result<(), Failure> {
     let mut buffer = iovec { iov_base: message.as_ptr().cast_mut().cast(), iov_len: message.len() };
     let mut rights = Rights::with_fds(attached);
+    // SAFETY: `msghdr` holds only integers and raw pointers, and all of them
+    // may be zero or null.
     let mut header: msghdr = unsafe { mem::zeroed() };
     header.msg_iov = &raw mut buffer;
     header.msg_iovlen = 1;
     if N > 0 {
         rights.set_control(&mut header);
     }
+    // SAFETY: `header` names `message`, through `buffer`, and possibly
+    // `rights`, each with its own length. All of them outlive the closure, and
+    // `sendmsg` only reads them, so it does not matter that `message` is
+    // borrowed immutably.
     let sent =
         || unsafe { kernel::sendmsg(connection.raw(), &raw const header, libc::MSG_NOSIGNAL) };
     if retry_on_eintr(on_signal, sent) < 0 {
@@ -310,6 +333,8 @@ fn receive(
 
 fn waiting_length(connection: &Descriptor, on_signal: OnSignal) -> Result<usize, Failure> {
     let flags = libc::MSG_PEEK | libc::MSG_TRUNC;
+    // SAFETY: The buffer is null and its length is 0, so the kernel writes no
+    // data, and the null address says that we do not want the sender's.
     let length = retry_on_eintr(on_signal, || unsafe {
         let (data, address) = (ptr::null_mut(), ptr::null_mut());
         kernel::recvfrom(connection.raw(), data, 0, flags, address, ptr::null_mut())
@@ -328,6 +353,8 @@ fn receive_into(
 ) -> Result<Answer, Failure> {
     let mut buffer = iovec { iov_base: data.as_mut_ptr().cast(), iov_len: data.len() };
     let mut rights = Rights::new();
+    // SAFETY: `msghdr` holds only integers and raw pointers, and all of them
+    // may be zero or null.
     let mut header: msghdr = unsafe { mem::zeroed() };
     header.msg_iov = &raw mut buffer;
     header.msg_iovlen = 1;
@@ -336,6 +363,9 @@ fn receive_into(
         OnExec::Close => libc::MSG_CMSG_CLOEXEC,
         OnExec::Keep => 0,
     };
+    // SAFETY: `header` names `data`, through `buffer`, and `rights`, each with
+    // its own size. We have borrowed `data` mutably, and the others are locals
+    // that outlive the closure.
     let received = retry_on_eintr(on_signal, || unsafe {
         kernel::recvmsg(connection.raw(), &raw mut header, flags)
     });
