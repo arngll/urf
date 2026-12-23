@@ -8,8 +8,8 @@ use std::num::NonZeroUsize;
 
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot, watch};
-use urf::packet::{self, Calls, Dialing, Gone, Rung};
-use urf::wire::calls::{self, Bind};
+use urf::packet::{self, Calls, Closed, Dialing, Gone, Rung};
+use urf::wire::calls::{self, Bind, Cause};
 
 use crate::linux;
 
@@ -163,11 +163,16 @@ pub(crate) struct Lease<P: Protocol> {
     commands: mpsc::UnboundedSender<Command<P>>,
 }
 
-pub(crate) type Rings<P> = mpsc::UnboundedReceiver<Rung<P>>;
+pub(crate) struct Ring<P: Calls> {
+    pub(crate) rung: Rung<P>,
+    ended: oneshot::Receiver<Cause<P::Ended>>,
+}
+
+pub(crate) type Rings<P> = mpsc::UnboundedReceiver<Ring<P>>;
 
 pub(crate) type Packets<P> = mpsc::UnboundedReceiver<<P as calls::Protocol>::Packet>;
 
-struct Listener<P: Calls>(mpsc::UnboundedSender<Rung<P>>);
+struct Listener<P: Calls>(mpsc::UnboundedSender<Ring<P>>);
 
 struct Receiver<P: Protocol> {
     filter: P::Filter,
@@ -191,7 +196,7 @@ enum Command<P: Protocol> {
     Release { name: P::Key },
     Dial { from: Origin<P>, dial: P::Dial, reply: oneshot::Sender<Placed<P>> },
     Register { name: P::Key, order: Order, register: Register<P>, registered: oneshot::Sender<()> },
-    Offer { name: P::Key, rung: Rung<P> },
+    Offer { name: P::Key, ring: Ring<P> },
 }
 
 type Placed<P> = Result<Dialing<P>, packet::Error>;
@@ -267,8 +272,17 @@ impl<P: Protocol> Handle<P> {
 }
 
 impl<P: Calls> Listener<P> {
-    fn ring(&self, rung: Rung<P>) -> Result<(), Box<Rung<P>>> {
-        self.0.send(rung).map_err(|unheard| Box::new(unheard.0))
+    fn ring(&self, ring: Ring<P>) -> Result<(), Box<Ring<P>>> {
+        self.0.send(ring).map_err(|unheard| Box::new(unheard.0))
+    }
+}
+
+impl<P: Calls> Ring<P> {
+    pub(crate) async fn ended(&mut self) -> Closed<P> {
+        match (&mut self.ended).await {
+            Ok(cause) => Closed::Ended(cause),
+            Err(_) => Closed::Gone(Gone::Ended),
+        }
     }
 }
 
@@ -300,9 +314,9 @@ impl<P: Protocol> Names<P> {
                         endpoint.register(order, register, registered);
                     }
                 }
-                Command::Offer { name, rung } => match self.held.endpoint(&name) {
-                    Some(endpoint) => endpoint.offer(rung),
-                    None => rung.reject(None).await,
+                Command::Offer { name, ring } => match self.held.endpoint(&name) {
+                    Some(endpoint) => endpoint.offer(ring),
+                    None => ring.rung.reject(None).await,
                 },
             }
         }

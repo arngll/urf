@@ -313,8 +313,8 @@ async fn a_call_to_a_name_a_socket_listens_at_goes_to_that_socket() {
     let held = names.hold(on_vhf("KZ2X-7")).await.unwrap();
     let mut rings = names.listen(&held).await;
     recorder.rings(0, caller());
-    let rung = tokio::time::timeout(PATIENCE, rings.recv()).await.unwrap().unwrap();
-    assert_eq!((rung.number(), rung.caller()), (4, &caller()));
+    let ring = tokio::time::timeout(PATIENCE, rings.recv()).await.unwrap().unwrap();
+    assert_eq!((ring.rung.number(), ring.rung.caller()), (4, &caller()));
     assert_eq!(recorder.rejects(), Vec::new());
 }
 
@@ -327,8 +327,8 @@ async fn a_call_is_taken_by_the_socket_bound_last_at_a_name_whichever_listened_f
     let mut second_rings = names.listen(&second).await;
     let mut first_rings = names.listen(&first).await;
     recorder.rings(0, caller());
-    let rung = tokio::time::timeout(PATIENCE, second_rings.recv()).await.unwrap().unwrap();
-    assert_eq!(rung.number(), 4);
+    let ring = tokio::time::timeout(PATIENCE, second_rings.recv()).await.unwrap().unwrap();
+    assert_eq!(ring.rung.number(), 4);
     assert!(first_rings.try_recv().is_err());
 }
 
@@ -341,8 +341,8 @@ async fn a_call_passes_over_a_listener_that_has_gone_to_the_one_bound_before_it(
     let mut first_rings = names.listen(&first).await;
     drop(names.listen(&second).await);
     recorder.rings(0, caller());
-    let rung = tokio::time::timeout(PATIENCE, first_rings.recv()).await.unwrap().unwrap();
-    assert_eq!(rung.number(), 4);
+    let ring = tokio::time::timeout(PATIENCE, first_rings.recv()).await.unwrap().unwrap();
+    assert_eq!(ring.rung.number(), 4);
 }
 
 #[tokio::test]

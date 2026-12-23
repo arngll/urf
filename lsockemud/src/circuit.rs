@@ -8,13 +8,13 @@ use bytes::Bytes;
 use rax25_wire::{Monotonic, Reply};
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot};
-use urf::packet::{self, Calls, Circuit, Closed, Dialing, NotConnected, Rung, Step, Writer};
+use urf::packet::{self, Calls, Circuit, Closed, Dialing, Error, Gone, NotConnected, Step, Writer};
 use urf::wire::Settings;
 use urf::wire::calls;
 
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
-use crate::names::{self, Lease, Origin, Rings};
+use crate::names::{self, Lease, Origin, Ring, Rings};
 use crate::pair::{Cookie, End, Incoming, Inode, Received};
 use crate::socket::{
     self, Answer, Ask, Asker, Asking, CallDecision, Command, ConnectOutcome, ControlReply,
@@ -45,7 +45,7 @@ pub(crate) struct Accepted<S: Seqpacket> {
 
 pub(crate) enum Call<P: Calls> {
     Answered(Circuit<P>),
-    Ringing(Rung<P>),
+    Ringing(Ring<P>),
 }
 
 enum Phase<S: Seqpacket> {
@@ -53,7 +53,7 @@ enum Phase<S: Seqpacket> {
     Placing(Placing<S::Protocol>),
     Connected(Carried<S>),
     Listening(Rings<S::Protocol>),
-    Ringing(Rung<S::Protocol>),
+    Ringing(Ring<S::Protocol>),
     Cleared(Cleared<S::Protocol>),
     Finished,
 }
@@ -114,7 +114,7 @@ enum Event<P: Calls> {
     Interrupted,
     Closed(io::Result<()>),
     Ended(Closed<P>),
-    Ringing(Rung<P>),
+    Ringing(Ring<P>),
     Finished,
 }
 
@@ -146,7 +146,7 @@ where
         let Accepted { state, call, lease } = accepted;
         let phase = match call {
             Call::Answered(circuit) => Phase::Connected(Carried::new(cookie, circuit)),
-            Call::Ringing(rung) => Phase::Ringing(rung),
+            Call::Ringing(ring) => Phase::Ringing(ring),
         };
         Self { cookie, inode, state, names, host, end, lease: Some(lease), phase, table }
     }
@@ -164,7 +164,7 @@ where
                 Event::Interrupted => self.interrupted(),
                 Event::Closed(closed) => return self.closed(closed, commands).await,
                 Event::Ended(closed) => self.ended(&closed),
-                Event::Ringing(rung) => self.answer_or_refuse(rung).await,
+                Event::Ringing(ring) => self.answer_or_refuse(ring).await,
                 Event::Finished => return,
             }
         }
@@ -347,7 +347,7 @@ where
     async fn line(&mut self, neighbors: &NeighborNumbers) -> Option<String> {
         let status;
         let reported = match &self.phase {
-            Phase::Ringing(rung) => Reported::Caller(rung.caller()),
+            Phase::Ringing(ring) => Reported::Caller(ring.rung.caller()),
             Phase::Connected(carried) => {
                 status = carried.circuit.status().await.ok();
                 status.as_ref().map_or(Reported::Nothing, Reported::Status)
@@ -470,13 +470,13 @@ where
 
     async fn answer_ringing(&mut self) {
         let Ringing::Answer(settings) = self.state.ringing() else { return };
-        let Phase::Ringing(rung) = &mut self.phase else { return };
-        match rung.answer(settings).await {
+        let Phase::Ringing(ring) = &mut self.phase else { return };
+        match ring.rung.answer(settings).await {
             Ok(circuit) => self.connected(circuit).await,
-            Err(why) => {
-                tracing::debug!("socket {}: answering its call: {why}", self.cookie);
-                self.phase = Phase::Finished;
+            Err(NotConnected::Error(Error::Malformed(why))) => {
+                self.ended(&Closed::Gone(Gone::Unreadable(why)));
             }
+            Err(why) => tracing::debug!("socket {}: answering its call: {why}", self.cookie),
         }
     }
 
@@ -486,31 +486,31 @@ where
         }
     }
 
-    async fn answer_or_refuse(&mut self, rung: Rung<S::Protocol>) {
+    async fn answer_or_refuse(&mut self, ring: Ring<S::Protocol>) {
         let waiting = match self.end.outgoing.waiting(self.host.charge) {
             Ok(waiting) => waiting,
             Err(why) => {
                 tracing::warn!("socket {}: counting the calls waiting: {why}", self.cookie);
-                return rung.reject(None).await;
+                return ring.rung.reject(None).await;
             }
         };
-        match self.state.decide_call(rung.caller(), waiting, &self.host.interfaces()) {
-            CallDecision::Refuse => rung.reject(None).await,
-            CallDecision::Answer(answer) => self.accept(rung, *answer).await,
+        match self.state.decide_call(ring.rung.caller(), waiting, &self.host.interfaces()) {
+            CallDecision::Refuse => ring.rung.reject(None).await,
+            CallDecision::Answer(answer) => self.accept(ring, *answer).await,
         }
     }
 
-    async fn accept(&mut self, rung: Rung<S::Protocol>, answer: Answer<S>) {
+    async fn accept(&mut self, ring: Ring<S::Protocol>, answer: Answer<S>) {
         let Answer { settings, socket, caller } = answer;
-        let Some(lease) = &self.lease else { return rung.reject(None).await };
+        let Some(lease) = &self.lease else { return ring.rung.reject(None).await };
         let lease = match self.names.share(lease).await {
             Ok(lease) => lease,
             Err(errno) => {
                 tracing::warn!("socket {}: holding its name again: {errno}", self.cookie);
-                return rung.reject(None).await;
+                return ring.rung.reject(None).await;
             }
         };
-        let call = match answer_unless_held(rung, settings, socket.ringing()).await {
+        let call = match answer_unless_held(ring, settings, socket.ringing()).await {
             Ok(call) => call,
             Err(why) => {
                 tracing::debug!("socket {}: answering a call: {why}", self.cookie);
@@ -571,24 +571,28 @@ fn asker(waiting: &Option<Waiting>) -> Asker {
 }
 
 async fn answer_unless_held<P: Calls>(
-    mut rung: Rung<P>,
+    mut ring: Ring<P>,
     settings: Settings<P::Setting>,
     ringing: Ringing<P::Setting>,
 ) -> Result<Call<P>, NotConnected<P>> {
     if let Ringing::Held = ringing {
-        return Ok(Call::Ringing(rung));
+        return Ok(Call::Ringing(ring));
     }
-    rung.answer(settings).await.map(Call::Answered)
+    ring.rung.answer(settings).await.map(Call::Answered)
 }
 
 impl<S: Seqpacket> Phase<S> {
     async fn next(&mut self, end: &mut End, state: &S) -> Event<S::Protocol> {
         match self {
-            Self::Idle | Self::Ringing(_) => Event::Closed(end.incoming.closed().await),
+            Self::Idle => Event::Closed(end.incoming.closed().await),
+            Self::Ringing(ring) => tokio::select! {
+                ended = ring.ended() => Event::Ended(ended),
+                closed = end.incoming.closed() => Event::Closed(closed),
+            },
             Self::Placing(placing) => placing.next(&end.incoming).await,
             Self::Connected(carried) => carried.next(end, state).await,
             Self::Listening(rings) => tokio::select! {
-                Some(rung) = rings.recv() => Event::Ringing(rung),
+                Some(ring) = rings.recv() => Event::Ringing(ring),
                 closed = end.incoming.closed() => Event::Closed(closed),
             },
             Self::Cleared(cleared) => Event::Closed(cleared.hung_up(end).await),
@@ -608,8 +612,8 @@ impl<S: Seqpacket> Phase<S> {
             Self::Placing(Placing { dialing, .. }) => {
                 Some(Ending::Unanswered { given_up: Box::pin(dialing.abandon(clear)) })
             }
-            Self::Ringing(rung) => {
-                Some(Ending::Unanswered { given_up: Box::pin(rung.reject(clear)) })
+            Self::Ringing(ring) => {
+                Some(Ending::Unanswered { given_up: Box::pin(ring.rung.reject(clear)) })
             }
             Self::Cleared(cleared) => cleared.ending,
             Self::Idle | Self::Listening(_) | Self::Finished => None,

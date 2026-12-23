@@ -3,8 +3,10 @@
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use urf::packet::{self, Arrival, Calls, Rung};
+use urf::wire::Local;
+use urf::wire::calls::{Cause, Ringing};
 
-use super::{Listener, Listeners, Order, Placed, Protocol, Receiver, Receivers, Register};
+use super::{Listener, Listeners, Order, Placed, Protocol, Receiver, Receivers, Register, Ring};
 
 type Offers<P> = mpsc::WeakUnboundedSender<super::Command<P>>;
 
@@ -17,7 +19,7 @@ pub(super) struct Handle<P: Protocol> {
 enum Command<P: Protocol> {
     Dial { dial: P::Dial, reply: oneshot::Sender<Placed<P>> },
     Register { order: Order, register: Register<P>, registered: oneshot::Sender<()> },
-    Offer(Rung<P>),
+    Offer(Ring<P>),
 }
 
 struct Arrivals<P: Protocol> {
@@ -25,6 +27,12 @@ struct Arrivals<P: Protocol> {
     offers: Offers<P>,
     listeners: Listeners<Listener<P>>,
     receivers: Receivers<Receiver<P>>,
+    calls: Vec<RingingCall<P>>,
+}
+
+struct RingingCall<P: Protocol> {
+    ringing: Ringing<P>,
+    ended: oneshot::Sender<Cause<P::Ended>>,
 }
 
 impl<P: Protocol> Handle<P> {
@@ -35,6 +43,7 @@ impl<P: Protocol> Handle<P> {
             offers,
             listeners: Listeners::default(),
             receivers: Receivers::default(),
+            calls: Vec::new(),
         };
         let task = tokio::spawn(run(arrivals, endpoint, received));
         Self { name, commands, task }
@@ -53,8 +62,8 @@ impl<P: Protocol> Handle<P> {
         let _ = self.commands.send(Command::Register { order, register, registered });
     }
 
-    pub(super) fn offer(&self, rung: Rung<P>) {
-        let _ = self.commands.send(Command::Offer(rung));
+    pub(super) fn offer(&self, ring: Ring<P>) {
+        let _ = self.commands.send(Command::Offer(ring));
     }
 
     pub(super) async fn close(self) {
@@ -71,6 +80,7 @@ async fn run<P: Protocol>(
     mut endpoint: packet::Endpoint<P>,
     mut commands: mpsc::UnboundedReceiver<Command<P>>,
 ) {
+    let mut bound = endpoint.bound();
     loop {
         tokio::select! {
             command = commands.recv() => match command {
@@ -78,6 +88,11 @@ async fn run<P: Protocol>(
                 None => break,
             },
             Some(arrival) = endpoint.next() => arrivals.arrived(arrival).await,
+            Ok(()) = bound.changed() => {
+                if !*bound.borrow() {
+                    arrivals.calls.clear();
+                }
+            }
         }
     }
     endpoint.close().await;
@@ -96,7 +111,7 @@ impl<P: Protocol> Arrivals<P> {
                 self.register(order, register);
                 let _ = registered.send(());
             }
-            Command::Offer(rung) => self.ring_listeners(rung).await,
+            Command::Offer(ring) => self.ring_listeners(ring).await,
         }
     }
 
@@ -114,23 +129,39 @@ impl<P: Protocol> Arrivals<P> {
 
     async fn arrived(&mut self, arrival: Arrival<P>) {
         match arrival {
-            Arrival::Ring(rung) => self.ring_listeners(rung).await,
+            Arrival::Ring(rung) => {
+                let ring = self.ring(rung);
+                self.ring_listeners(ring).await;
+            }
             Arrival::Packet(packet) => self.deliver(&packet),
-            Arrival::Dropped(_)
-            | Arrival::PortChanged(_)
-            | Arrival::Unanswered(_)
-            | Arrival::Abandoned(..)
-            | Arrival::Refused(_) => {}
+            Arrival::Unanswered(ringing) => {
+                self.call_ended(&ringing, Cause::Local(Local::Unanswered));
+            }
+            Arrival::Abandoned(ringing, cause) => self.call_ended(&ringing, cause),
+            Arrival::Dropped(_) | Arrival::PortChanged(_) | Arrival::Refused(_) => {}
         }
     }
 
-    async fn ring_listeners(&mut self, rung: Rung<P>) {
-        let Some(unheard) = pass_on(&mut self.listeners, rung) else { return };
+    fn ring(&mut self, rung: Rung<P>) -> Ring<P> {
+        self.calls.retain(|call| !call.ended.is_closed());
+        let (ended, end) = oneshot::channel();
+        self.calls.push(RingingCall { ringing: rung.ringing().clone(), ended });
+        Ring { rung, ended: end }
+    }
+
+    fn call_ended(&mut self, ringing: &Ringing<P>, cause: Cause<P::Ended>) {
+        if let Some(index) = self.calls.iter().position(|call| call.ringing == *ringing) {
+            let _ = self.calls.swap_remove(index).ended.send(cause);
+        }
+    }
+
+    async fn ring_listeners(&mut self, ring: Ring<P>) {
+        let Some(unheard) = pass_on(&mut self.listeners, ring) else { return };
         match P::fallback(&self.name).zip(self.offers.upgrade()) {
             Some((name, offers)) => {
-                let _ = offers.send(super::Command::Offer { name, rung: unheard });
+                let _ = offers.send(super::Command::Offer { name, ring: unheard });
             }
-            None => unheard.reject(None).await,
+            None => unheard.rung.reject(None).await,
         }
     }
 
@@ -145,15 +176,15 @@ impl<P: Protocol> Arrivals<P> {
     }
 }
 
-fn pass_on<P: Calls>(listeners: &mut Listeners<Listener<P>>, mut rung: Rung<P>) -> Option<Rung<P>> {
+fn pass_on<P: Calls>(listeners: &mut Listeners<Listener<P>>, mut ring: Ring<P>) -> Option<Ring<P>> {
     while let Some((order, listener)) = listeners.newest() {
-        match listener.ring(rung) {
+        match listener.ring(ring) {
             Ok(()) => return None,
             Err(unheard) => {
                 listeners.forget(order);
-                rung = *unheard;
+                ring = *unheard;
             }
         }
     }
-    Some(rung)
+    Some(ring)
 }

@@ -1242,9 +1242,14 @@ client answers it, is exactly what the program asked for.  Until its
 call is answered such a socket reads and writes nothing: what the
 program writes waits in the socket and is sent once the call is
 answered.  `getpeername` names the caller from the start, as it did in
-the kernel.  A call that cannot be answered when the program asks,
-because the caller or packetd has cleared it meanwhile, finishes the
-socket as a cleared circuit does.
+the kernel.  A call that ends before it is answered, because the caller
+or packetd has cleared it, leaves its socket as "A circuit that ends"
+describes, with the cause the caller gave, and the program learns of it
+at once.  A `SIOCRSACCEPT` after that returns 0 and does nothing, as in
+the kernel, whose `rose_disconnect` treated a call not yet accepted as
+it did any other.  packetd tells of the end on the endpoint's `Listen`
+stream, and the socket takes it from there also when the call ends
+while packetd is answering it.
 
 A socket made for a call that arrived has the address and callsign that
 were called for its own name, with the digipeaters the call request
@@ -2167,9 +2172,9 @@ is the same code for each.
   `EOPNOTSUPP`, where the kernel sent the data when the address was
   the socket's peer's.
 * A call left ringing under `ROSE_DEFER` is cleared by packetd when its
-  answer time passes, 60 seconds, and a `SIOCRSACCEPT` after that
-  finishes the socket.  The kernel waited for `SIOCRSACCEPT` as long as
-  the caller did.
+  answer time passes, 60 seconds, and its socket is then as a cleared
+  circuit's, with `ETIMEDOUT` pending.  The kernel waited for
+  `SIOCRSACCEPT` as long as the caller did.
 * `SIOCSIFHWADDR` and `SIOCSIFFLAGS` on one of lsockemud's interfaces
   succeed only when they restate its type and address or its flags, and
   change nothing.  Anything else they give, and `SIOCSIFADDR` on an
