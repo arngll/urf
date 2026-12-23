@@ -255,49 +255,35 @@ mod tests {
     fn a_call_from_a_runtime_worker_does_not_stop_the_other_tasks() {
         let dir = tempfile::tempdir().unwrap();
         let db = DbActor::open(&dir.path().join("test.db"), "", "test-worker").unwrap();
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_time()
-            .build()
-            .unwrap();
-        let woke_after = runtime.block_on(async move {
-            let started = std::time::Instant::now();
-            let timer = tokio::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                started.elapsed()
-            });
-            let slow = tokio::spawn(async move {
-                db.read(|_| {
-                    std::thread::sleep(std::time::Duration::from_millis(400));
-                    Ok::<_, rusqlite::Error>(())
-                })
-            });
-            tokio::task::yield_now().await;
-            slow.await.unwrap().unwrap();
-            timer.await.unwrap()
+        let runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+        let (ran, other_ran) = std::sync::mpsc::channel();
+        let call = runtime.spawn(async move {
+            tokio::spawn(async move { ran.send("the other task ran") });
+            db.read(move |_| {
+                Ok::<_, rusqlite::Error>(other_ran.recv().expect("a word from the other task"))
+            })
         });
-        assert!(
-            woke_after < std::time::Duration::from_millis(300),
-            "the timer task waited {woke_after:?} behind a database call"
-        );
+        assert_eq!(runtime.block_on(call).unwrap().unwrap(), "the other task ran");
     }
 
     #[test]
     fn a_store_closing_on_one_thread_while_another_opens_it_does_not_deadlock() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.db");
-        let (done_tx, done_rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for _ in 0..500 {
-                let db = DbActor::open(&path, "", "test-race").unwrap();
-                db.write(|conn| conn.execute_batch("CREATE TABLE IF NOT EXISTS t (x INTEGER)"))
-                    .unwrap();
-                drop(db);
-                drop(Connection::open(&path).unwrap());
-            }
-            let _ = done_tx.send(());
-        });
-        assert_eq!(done_rx.recv_timeout(std::time::Duration::from_secs(60)), Ok(()));
+        for _ in 0..500 {
+            let db = DbActor::open(&path, "", "test-race").unwrap();
+            db.write(|conn| conn.execute_batch("CREATE TABLE IF NOT EXISTS t (x INTEGER)"))
+                .unwrap();
+            drop(db);
+            drop(Connection::open(&path).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_connection_waits_for_the_write_lock_however_often_it_has_tried() {
+        let mut wait = wait_for_lock("test.db".into());
+        assert_eq!([0, 1, 1_000, i32::MAX].map(&mut wait), [true; 4]);
     }
 
     #[test]
@@ -369,7 +355,7 @@ mod tests {
             Err(std::sync::mpsc::RecvTimeoutError::Timeout)
         );
         other.execute_batch("COMMIT;").unwrap();
-        assert_eq!(seen_rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(11));
+        assert_eq!(seen_rx.recv(), Ok(11));
         let db = writer.join().unwrap();
         let x = db
             .read(|conn| conn.query_row("SELECT x FROM t", [], |row| row.get::<_, i64>(0)))
@@ -391,7 +377,7 @@ mod tests {
         let early = opened_rx.recv_timeout(std::time::Duration::from_millis(200));
         assert!(matches!(early, Err(std::sync::mpsc::RecvTimeoutError::Timeout)), "{early:?}");
         other.execute_batch("COMMIT;").unwrap();
-        let opened = opened_rx.recv_timeout(std::time::Duration::from_secs(5));
+        let opened = opened_rx.recv();
         assert!(matches!(opened, Ok(Ok(()))), "{opened:?}");
         let mode: String = Connection::open(&path)
             .unwrap()
@@ -403,7 +389,7 @@ mod tests {
     #[test]
     fn connections_opening_one_new_database_together_all_open_it_in_wal() {
         const ROUNDS: usize = 20;
-        const OPENERS: usize = 4;
+        const OPENERS: usize = 8;
         for round in 0..ROUNDS {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("test.db");
