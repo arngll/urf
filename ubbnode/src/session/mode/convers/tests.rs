@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use bytes::Bytes;
 use urf::convers::protocol::{Channel, Name};
-use urf::station::conference::{Attributes, Conference as Which, Event, Kind, Topic};
+use urf::station::conference::{Attributes, Conference as Which, Event, Kind, Member, Node, Topic};
 use urf::test_util::Asked;
 use urf::types::station;
 
@@ -179,6 +179,40 @@ async fn a_name_of_two_words_or_of_more_than_ten_characters_is_cut_to_what_the_h
     assert_eq!(asked(&mut fake).await, Asked::Rename { name: "Hiram".into() });
     assert_eq!(asked(&mut fake).await, Asked::Topics { conference: Which::Convers });
     assert_eq!(asked(&mut fake).await, Asked::Rename { name: "HiramPercy".into() });
+}
+
+#[tokio::test]
+async fn a_member_who_changes_only_their_personal_data_is_not_said_to_have_a_new_name() {
+    let (conferences, fake) = urf::test_util::fake_conferences().await;
+    fake.members(vec![here("KZ2X", "dan")]);
+    let mut mode =
+        ConversMode::join(conferences, id("W1AW"), conference(), Entry::Address).await.unwrap();
+    let mut heard = |event: Event| mode.heard(&down(event));
+    let changed = |member| Event::Changed { topic: channel(0), member };
+    let with_data = |mut member: Member| {
+        member.attributes.personal = "Newington".to_owned();
+        member
+    };
+
+    assert_eq!(heard(changed(with_data(here("KZ2X", "dan")))), None);
+    assert_eq!(
+        heard(changed(with_data(here("KZ2X", "bob")))),
+        Some("*** KZ2X is now bob.\n".to_owned())
+    );
+    assert_eq!(heard(changed(here("KZ2X", "bob"))), None);
+    assert_eq!(
+        heard(changed(here("KZ2X", "dan"))),
+        Some("*** KZ2X is now dan.\n".to_owned()),
+        "the first name again is a change too"
+    );
+
+    heard(Event::Arrived { topic: channel(0), member: here("VK2DOT", "") });
+    assert_eq!(heard(changed(with_data(here("VK2DOT", "")))), None);
+    assert_eq!(heard(changed(here("VK2DOT", "dot"))), Some("*** VK2DOT is now dot.\n".to_owned()));
+
+    let far = Member { node: Node::Remote("k0far".into()), ..here("N0CALL", "N0CALL") };
+    heard(Event::Arrived { topic: channel(0), member: far.clone() });
+    assert_eq!(heard(changed(with_data(far))), None);
 }
 
 #[test]
