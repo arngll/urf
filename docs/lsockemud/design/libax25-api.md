@@ -30,7 +30,7 @@ gains them a whole group at a time:
 |---|---|---|
 | Addresses | `axlib.h` | yes |
 | AX.25 ports | `axconfig.h` | yes |
-| NET/ROM ports | `nrconfig.h` | not yet |
+| NET/ROM ports | `nrconfig.h` | yes |
 | ROSE ports | `rsconfig.h` | not yet |
 | The kernel's tables | `procutils.h` | not yet |
 | Daemons and serial lines | `daemon.h`, `ttyutils.h` | not yet |
@@ -197,6 +197,17 @@ own documentation.
 | The same | a line longer than about 250 characters | reads it as two lines, so the description is cut and the rest is reported as a bad line | reads the whole line |
 | `ax25_config_get_port` | an address of seven zero octets | finds no port, although the manual page says that a zeroed address gives `*` | returns `*`, as for a blank callsign |
 | The functions that find a port by its device or its address | a null pointer | crashes | finds no port |
+
+## Answers the documentation leaves open
+
+The headers and manual pages do not say what some calls do, and no
+recorded answer of `libax25`'s settles them.  librax25 does what the
+table says.  The tests ask only librax25 about these calls.
+
+| Function | Question | librax25 |
+|---|---|---|
+| `nr_config_load_ports` | whether an alias may be longer than six characters or in small letters | reports the line with the longer alias and leaves it out; folds letters to capitals, as for a callsign |
+| `nr_config_get_port` | what the null address gives, since only `axconfig.h` and the manual page's text for all three protocols mention it | `*`, as `ax25_config_get_port` does |
 
 ## Testing
 

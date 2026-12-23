@@ -8,6 +8,7 @@ use libc::{c_int, sa_family_t};
 mod ax25;
 #[cfg(not(test))]
 mod loaded;
+mod netrom;
 #[cfg(test)]
 mod tests;
 
@@ -31,6 +32,7 @@ pub(crate) enum NotAPort {
     TooFewFields,
     NullOctet,
     Address(String),
+    Alias,
     Number(&'static str),
     RepeatedName,
     RepeatedAddress,
@@ -84,6 +86,7 @@ impl fmt::Display for NotAPort {
             Self::TooFewFields => f.write_str("the line ends before its last field"),
             Self::NullOctet => f.write_str("the line has a null octet in it"),
             Self::Address(why) => f.write_str(why),
+            Self::Alias => f.write_str("the alias is longer than six characters"),
             Self::Number(field) => write!(f, "the {field} is out of range"),
             Self::RepeatedName => f.write_str("an earlier port has the same name"),
             Self::RepeatedAddress => f.write_str("an earlier port has the same address"),
