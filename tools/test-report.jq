@@ -13,19 +13,25 @@
 include "diagnostics";
 
 def report:
-  { errors: diagnostics,
+  [.[] | select(.type == "test" and (.event == "ok" or .event == "failed"))
+       | .name | split("$")[0]] as $ran
+  | { errors: diagnostics,
     tests: {
       passed:   [.[] | select(.type == "test" and .event == "ok")]      | length,
       failed:   [.[] | select(.type == "test" and .event == "failed")]  | length,
-      ignored:  [.[] | select(.type == "test" and .event == "ignored")] | length,
       # nextest emits no per-test event for an ignored test, so the
       # binaries that contain them are found from the suite events.  Each
       # suite event of a binary repeats its whole count, so only one per
       # binary is used.
-      not_run:  ([.[] | select(.type == "suite" and (.ignored // 0) > 0)
-                      | {binary: "\(.nextest.crate)::\(.nextest.test_binary)", ignored}]
+      not_run:  ([.[] | select(.type == "suite")
+                      | {binary: "\(.nextest.crate)::\(.nextest.test_binary)", test_count, ignored}]
                  | group_by(.binary)
-                 | map({binary: .[0].binary, ignored: (map(.ignored) | max)})),
+                 | map(.[0].binary as $binary
+                       | (map(.test_count) | max) as $selected
+                       | ($ran | map(select(. == $binary)) | length) as $finished
+                       | {binary: $binary,
+                          ignored: ([(map(.ignored) | max) // 0, $selected - $finished] | min)}
+                       | select(.ignored > 0))),
       failures: [.[] | select(.type == "test" and .event == "failed")
                       | {name, exec_time, stdout}]},
     nextest: ([.[] | select(.reason == "nextest")] | first
@@ -34,7 +40,7 @@ def report:
               | if . == null then null
                 elif .status == 0 then {status} + (if .skipped then {skipped} else {} end)
                 else {status, output} end)
-  } | .tests.ignored = ([.tests.ignored, ([.tests.not_run[].ignored] | add // 0)] | max)
+  } | .tests.ignored = ([.tests.not_run[].ignored] | add // 0)
     | if .doctest == null then del(.doctest) else . end
     | .blocked = ((.errors | length) > 0 or .tests.failed > 0
       or (.tests.passed + .tests.failed) == 0 or .nextest.status != 0
