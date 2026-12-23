@@ -1055,7 +1055,11 @@ long as the session keeps writing, where the default gives it up.  The
 option is off by default because figures C4.5b and C4.5c of the
 standard count the other way, as Direwolf does.  Linux starts its
 count over at any response with F set, whether or not that
-acknowledges anything.
+acknowledges anything.  The standard's own prose does not count as its
+figures do: section 6.4.11 gives the link up "after N2 attempts to get
+a supervisory response frame with the F bit set", and an enquiry that
+is answered is not such an attempt.  The foreword says the SDL takes
+precedence where the two differ.
 
 A link whose DISC is out still answers the peer, as C4.3 has it: the
 peer's DISC with UA (`AwaitingRelease::on_disc`, ukza-831.97), and
