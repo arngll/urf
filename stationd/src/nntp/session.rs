@@ -48,8 +48,6 @@ pub(crate) enum Listing {
 pub(crate) enum Response {
     /// Send a reply line to the client.
     Reply(String),
-    /// Send a multi-line response (caller adds "." terminator).
-    MultiLine(Vec<String>),
     /// Verify credentials with the server wiring layer.
     VerifyAuth { call: station::Callsign, password: String },
     /// Fetch a newsgroup (populate article list).

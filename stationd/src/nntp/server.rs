@@ -66,12 +66,6 @@ where
         for action in conn.session.process_line(&line, conn.clock.now()) {
             match action {
                 Response::Reply(text) => conn.line(&text).await?,
-                Response::MultiLine(lines) => {
-                    for ml in &lines {
-                        conn.line(ml).await?;
-                    }
-                    conn.dot().await?;
-                }
                 Response::VerifyAuth { call, password } => {
                     conn.verify_auth(&call, &password).await?;
                 }
