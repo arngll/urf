@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 use station_api::v1;
@@ -132,30 +130,15 @@ async fn a_child_reaches_stationd_over_the_socket_it_inherits() {
         return as_child().await;
     }
     let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
-    let theirs = OwnedFd::from(theirs);
-    let raw = theirs.as_raw_fd();
     let mut command = Command::new(std::env::current_exe().unwrap());
     command.args([TEST, "--exact", "--nocapture", "--test-threads", "1"]).env(CHILD, "1");
-    // SAFETY: The closure runs in the child between `fork` and `exec`, and only
-    // calls `dup2` and `close`, which are safe there. `raw` is open, because we
-    // drop `theirs` after `spawn`; the temporary `OwnedFd` closes the child's
-    // copy once it has been duplicated. Nothing establishes that descriptor 3
-    // is open or that we own it, but we use it only to name the descriptor that
-    // `dup2` replaces, and we forget `three` without closing it.
-    unsafe {
-        command.pre_exec(move || {
-            let mut three = OwnedFd::from_raw_fd(super::DESCRIPTOR);
-            let duped = rustix::io::dup2(OwnedFd::from_raw_fd(raw).as_fd(), &mut three);
-            std::mem::forget(three);
-            duped.map_err(std::io::Error::from)
-        });
-    }
+    super::pass(theirs.into(), &mut command).unwrap();
     let child = command
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    drop(theirs);
+    drop(command);
     let child = tokio::task::spawn_blocking(move || child.wait_with_output());
     let server = tokio::spawn(crate::test_util::serve_station(
         tonic::transport::Server::builder()
@@ -177,6 +160,17 @@ async fn a_child_reaches_stationd_over_the_socket_it_inherits() {
             "FailedPrecondition",
         ]
     );
+}
+
+#[test]
+fn a_program_that_does_not_exist_is_an_error_when_descriptor_3_was_free() {
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+    let socket = rustix::io::fcntl_dupfd_cloexec(&theirs, 16).unwrap();
+    drop((ours, theirs));
+    let mut command = Command::new("/no/such/program");
+    super::pass(socket, &mut command).unwrap();
+    let error = command.spawn().unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
 }
 
 #[test]
