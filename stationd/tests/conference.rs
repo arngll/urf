@@ -144,7 +144,7 @@ fn a_telnet_user_and_an_ax25_user_talk_in_convers_from_two_processes() {
     assert_eq!(
         (heard.as_str(), air.as_str()),
         (
-            "*** vk2dot has joined channel 0.\r\n*** VK2DOT is now vk2dot.\r\n<vk2dot> hello from the air\r\n",
+            "*** vk2dot has joined channel 0.\r\n<vk2dot> hello from the air\r\n",
             "CONVERS.  Type /name <yours> before you speak, /? for help.\n*** You are vk2dot on \
              channel 0.\n<vk2dot> hello from the air\n<W1AW> hello from telnet\n"
         ),
