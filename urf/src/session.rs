@@ -341,13 +341,10 @@ mod tests {
         ChatConfig,
         services::{Name, Program, SpawnServiceConfig},
     };
+    use crate::types::netrom::testing::alias;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
-    }
-
-    fn alias(s: &str) -> netrom::Alias {
-        netrom::Alias::parse(s).unwrap()
     }
 
     fn quality(q: u8) -> netrom::routing::Quality {

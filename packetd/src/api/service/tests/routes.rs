@@ -2,6 +2,7 @@
 
 use urf::codec::netrom::nodes::{Nodes, NodesEntry};
 use urf::types::netrom::routing::{Destination, Obsolescence, Word};
+use urf::types::netrom::testing::alias;
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::station::{Loopback, Neighbor, RouteRemove, Routes};
 
@@ -11,10 +12,6 @@ use crate::router;
 
 fn quality(worth: u8) -> Quality {
     Quality::new(worth).unwrap()
-}
-
-fn alias(name: &str) -> Alias {
-    Alias::new(name).unwrap()
 }
 
 fn vhf_name() -> port::Name {

@@ -4,11 +4,8 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::codec::strategy;
+use crate::types::netrom::testing::alias;
 use crate::types::station::testing::id;
-
-fn alias(text: &str) -> Alias {
-    Alias::new(text).unwrap()
-}
 
 fn entry(dst: &str, best: &str, quality: u8) -> NodesEntry {
     NodesEntry {

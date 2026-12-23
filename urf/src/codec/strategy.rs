@@ -15,7 +15,7 @@ use super::rose::packet::{
     Cause, InterruptData, Lci, Packet, PacketBody, ResetCause, RestartCause,
 };
 use crate::types::netrom::routing::Quality;
-use crate::types::netrom::testing::alias;
+use crate::types::netrom::testing::any_alias;
 use crate::types::rose::testing::rose_address;
 use crate::types::station::testing;
 
@@ -74,7 +74,7 @@ pub(crate) fn netrom_frame() -> impl Strategy<Value = Frame> {
 
 /// A NODES destination.
 pub(crate) fn nodes_entry() -> impl Strategy<Value = NodesEntry> {
-    (testing::any_id(), alias(), testing::any_id(), any::<u8>()).prop_map(
+    (testing::any_id(), any_alias(), testing::any_id(), any::<u8>()).prop_map(
         |(destination, alias, best_neighbor, quality)| NodesEntry {
             destination,
             alias,
@@ -86,7 +86,7 @@ pub(crate) fn nodes_entry() -> impl Strategy<Value = NodesEntry> {
 
 /// A NODES broadcast.
 pub(crate) fn nodes() -> impl Strategy<Value = Nodes> {
-    (alias(), prop::collection::vec(nodes_entry(), 0..12))
+    (any_alias(), prop::collection::vec(nodes_entry(), 0..12))
         .prop_map(|(alias, entries)| Nodes { alias, entries })
 }
 

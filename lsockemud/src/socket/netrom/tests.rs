@@ -6,8 +6,8 @@ use bytes::Bytes;
 use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 use urf::packet;
-use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
+use urf::types::netrom::testing::alias;
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::NeighborLinked;
@@ -120,10 +120,6 @@ fn setsockopt(name: i32, value: u32) -> Call {
 
 fn getsockopt(level: i32, name: i32, length: u32) -> Call {
     Call::GetSockOpt { level, name, length }
-}
-
-fn alias(alias: &str) -> Alias {
-    Alias::parse(alias).unwrap()
 }
 
 fn node() -> Name {

@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf::types::netrom::testing::alias;
 use urf::types::station::testing::id;
-
-fn alias(text: &str) -> Alias {
-    Alias::new(text).unwrap()
-}
 
 fn quality(q: u8) -> Quality {
     Quality::new(q).unwrap()
