@@ -306,12 +306,16 @@ mod tests {
         c.process_line("+OK message follows");
         c.process_line("From: sender@example.com");
         c.process_line("To: bbs@local");
+        c.process_line("Date: Tue, 14 Nov 2023 22:13:20 +0000");
+        c.process_line("Message-ID: <one@example.com>");
         c.process_line("Subject: Test Message");
         c.process_line("");
         c.process_line("Hello world");
         assert_eq!(
             c.process_line("."),
             vec![Action::MessageReceived(ReceivedEmail {
+                message_id: Some("one@example.com".into()),
+                date: Some("2023-11-14T22:13:20Z".into()),
                 from: "sender@example.com".into(),
                 to: "bbs@local".into(),
                 subject: "Test Message".into(),
@@ -338,6 +342,8 @@ mod tests {
         assert_eq!(
             c.process_line("."),
             vec![Action::MessageReceived(ReceivedEmail {
+                message_id: None,
+                date: None,
                 from: "a@b.com".into(),
                 to: String::new(),
                 subject: "First".into(),
@@ -359,6 +365,8 @@ mod tests {
         assert_eq!(
             c.process_line("."),
             vec![Action::MessageReceived(ReceivedEmail {
+                message_id: None,
+                date: None,
                 from: "c@d.com".into(),
                 to: String::new(),
                 subject: "Second".into(),
@@ -408,6 +416,8 @@ mod tests {
         assert_eq!(
             c.process_line("."),
             vec![Action::MessageReceived(ReceivedEmail {
+                message_id: None,
+                date: None,
                 from: "a@b.com".into(),
                 to: String::new(),
                 subject: "dots".into(),
@@ -459,6 +469,8 @@ mod tests {
         assert_eq!(
             c.process_line("."),
             vec![Action::MessageReceived(ReceivedEmail {
+                message_id: None,
+                date: None,
                 from: "a@b.com".into(),
                 to: String::new(),
                 subject: "MIME test".into(),

@@ -703,7 +703,7 @@ mod tests {
             msg_type: message::Type::Personal,
             from: message::Originator::Station("A".into()),
             dst: message::Destination::Station { to: "".into(), at: None },
-            bid: message::Bid::new("ISP_AF84EBC8"),
+            bid: message::Bid::new("ISP_ZEVN9875"),
             subject: "over tls".into(),
             body: bytes::Bytes::from_static(b"hello"),
             attachments: Vec::new(),
@@ -781,7 +781,7 @@ mod tests {
         script.extend(one_message_after_login());
 
         let (polled, delivered) = polled(script, Security::None, || {
-            Err(Rejection::DuplicateBid(message::Bid::new("ISP_AF84EBC8").unwrap()))
+            Err(Rejection::DuplicateBid(message::Bid::new("ISP_ZEVN9875").unwrap()))
         })
         .await;
 
@@ -1026,6 +1026,8 @@ mod tests {
 
     fn received(from: &str, subject: &str, body: &str) -> ReceivedEmail {
         ReceivedEmail {
+            message_id: None,
+            date: None,
             from: from.into(),
             to: "n7lem@ampr.org".into(),
             subject: subject.into(),
@@ -1035,11 +1037,22 @@ mod tests {
     }
 
     #[test]
-    fn the_bid_is_the_crc_of_sender_subject_and_body() {
-        let bid =
-            |body: &str| isp_bid(&received("sender@test.com", "Hello World", body)).to_string();
-        assert_eq!(bid("hello"), "ISP_EE82CB38");
-        assert_eq!(bid("hello again"), "ISP_712DD764");
+    fn emails_that_differ_in_any_field_have_different_bids() {
+        let hello = || received("sender@test.com", "Hello World", "hello");
+        let bid = |email: ReceivedEmail| isp_bid(&email).to_string();
+        assert_eq!(bid(hello()), "ISP_RCNYZ1VW");
+        assert_eq!(bid(ReceivedEmail { body: "hello again".into(), ..hello() }), "ISP_JV71C426");
+        assert_eq!(bid(ReceivedEmail { to: "w1aw@ampr.org".into(), ..hello() }), "ISP_GKY5Y1NJ");
+        assert_eq!(
+            bid(ReceivedEmail { message_id: Some("one@test.com".into()), ..hello() }),
+            "ISP_F2ZAJ7Q2"
+        );
+        assert_eq!(
+            bid(ReceivedEmail { date: Some("2023-11-14T22:13:20Z".into()), ..hello() }),
+            "ISP_0C7VGGTD"
+        );
+        let attachments = vec![urf::mail::Attachment::octet_stream("a.bin".into(), vec![1, 2, 3])];
+        assert_eq!(bid(ReceivedEmail { attachments, ..hello() }), "ISP_TJYJ82KV");
     }
 
     fn resolve(to: &str, at: &str, remote_email: Option<&str>) -> Option<String> {
