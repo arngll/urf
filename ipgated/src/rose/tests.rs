@@ -149,6 +149,21 @@ async fn a_ring_is_answered_whoever_calls_and_carries() {
 }
 
 #[tokio::test]
+async fn a_circuit_is_read_while_a_packet_waits_to_be_sent_on_it() {
+    let (mut side, recorder) = connected(32_639).await;
+    recorder.hold_writes();
+    let filled = async {
+        while side.write(there(), ipv4(32_000)) == Ok(()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), filled).await.expect("full in time");
+    recorder.send_on(0, ipv4(40));
+    let Heard::Carried { from, packet, .. } = next(&mut side).await else { panic!("carried") };
+    assert_eq!((from, packet), (there(), ipv4(40)));
+}
+
+#[tokio::test]
 async fn qualified_data_and_what_is_not_ipv4_are_unreadable() {
     let (mut side, recorder) = connected(32_639).await;
     recorder.qualified_on(0, Bytes::from_static(b"q"));
