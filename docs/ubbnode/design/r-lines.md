@@ -4,8 +4,8 @@ Every BBS that forwards a message writes one line at the top of its body
 saying when it had the message, what number it gave it, and where the
 BBS is.  The lines accumulate as the message travels, newest first, so
 the last one names the BBS where the message started.  A BBS that
-receives the message learns from that last line where the sender's home
-BBS is, and routes a reply to the sender there.  This document is the
+receives the message takes the BBS named in that last line to be the
+sender's home BBS, and routes a reply there.  This document is the
 specification.  The tests in `stationd::mail::r_line` check the code
 against it.
 
@@ -19,9 +19,9 @@ The line is made up of `R:`, the date and time in UTC as `yymmdd/hhmm`
 and a `Z`, a space, the message's number at this BBS, `@`, this BBS's
 hierarchical address, a space, and the software and its version.  It
 ends with CR LF, because LinBPQ reads an R: line up to its CR and
-ignores one without.  This is the line LinBPQ writes (`BBSUtilities.c`
-6893-6896, `FBBRoutines.c` 443, 1387).  Other BBSs read it, so its
-format is fixed.
+ignores a line that has none.  LinBPQ writes the line in this form
+(`BBSUtilities.c` 6893-6896, `FBBRoutines.c` 443, 1387), and because
+other BBSs read it, the format is fixed.
 
 The time is when the message was entered here or received from a
 partner, which is the message's `created`.  The number is the message's
@@ -42,9 +42,9 @@ alone is written.
 
 ## Writing
 
-A line is written each time a message is forwarded, at every hop.  One
-place writes it: `Forwarding::build_tx_queue` in stationd, where a
-stored message becomes the body a session sends.  Every way of
+A line is written each time a message is forwarded, at every hop.  It is
+written in one place, `Forwarding::build_tx_queue` in stationd, which
+turns a stored message into the body that a session sends.  Every way of
 forwarding starts there, so they all write the line: FBB with B0 or B1
 bodies, B2, MBL text, DIDADIT and ABTP.  In B2 the line comes first in
 the `EM` container's body and is counted in `Body:`, as in LinBPQ's
@@ -54,9 +54,9 @@ unchanged.  The size in the proposal includes the line.
 If the body does not start with `R:`, the message began here, and a
 blank line is put after the R: line to separate it from the text.  If
 the body does start with `R:`, the message came from a partner, and the
-new line goes directly above the ones it came with.  The stored body is
-never changed.  A received message is stored with the lines it arrived
-with, and they are shown when it is read.
+new line goes directly above the R: lines already there.  The stored
+body is never changed.  A received message is stored with the lines it
+arrived with, and they are shown when it is read.
 
 ## Reading
 
@@ -71,8 +71,9 @@ end with CR LF, CR or LF.  Each gives a time and an address:
   runs to the end of the word.  So both `1530@KA6FUB.#NOCAL.CA.USA.NA`
   and `@:KA6FUB.#NOCAL.CA.USA.NA #:1530` name `KA6FUB.#NOCAL.CA.USA.NA`.
 
-A line without both is skipped, and the lines below it are still read.
-The last line that can be read says where the message started.
+A line that does not have both is skipped, and the lines below it are
+still read.  The last line that can be read says where the message
+started.
 
 ## What the White Pages learn
 
@@ -83,9 +84,9 @@ updated from its R: lines:
   line as a guess.  The update is dated with that line's time, or with
   the current time if the line's is later.  If the message has no R:
   lines, only the sighting is recorded, dated now.
-- Each BBS that a line names, by the callsign before the first `.`, is
-  inferred to be at the address the line gives.  That update is dated in
-  the same way.
+- Each BBS named in a line, identified by the callsign before the first
+  `.`, is recorded at the address the line gives, as an inference.  That
+  update is dated in the same way.
 
 LinBPQ does the same: `GetWPInfoFromRLine` guesses the sender's home
 BBS from the last line (`WPRoutines.c` 848-927), and `GetWPBBSInfo`
@@ -98,12 +99,13 @@ came from.
 
 ## Loops
 
-If the R: lines of a received message name this BBS more than once, by
-the callsign before the first `.`, the message has passed here twice.
-It is held as looping, with a notice to the sysop saying so, as LinBPQ
-does (`BBSUtilities.c` 6255-6356).  Once is not a loop: when a message
-this BBS forwarded is offered back to it, it is refused by its BID
-before it is received (see [fbb-forward-model](fbb-forward-model.md)).
+If the R: lines of a received message name this BBS more than once
+(again going by the callsign before the first `.`), the message has
+passed here twice.  It is held as looping, with a notice to the sysop
+saying so, as LinBPQ does (`BBSUtilities.c` 6255-6356).  A single R:
+line naming this BBS is not treated as a loop.  A message that this BBS
+forwarded and is then offered back is refused by its BID before it is
+received (see [fbb-forward-model](fbb-forward-model.md)).
 
 ## Dates
 
@@ -117,8 +119,9 @@ such messages too (`BBSUtilities.c` 6292-6350; its `MaxAge`, thirty days
 unless set, 10688-10690).  Days are whole, counted toward zero, as
 LinBPQ counts them.
 
-The White Pages learn only from lines whose dates are plausible.  The
-sender's home BBS is learned only when the last R: line is dated within
-those limits.  A BBS that a line names is learned only when that line is
-dated no more than a day ahead and is not too old, as LinBPQ's
-`GetWPBBSInfo` skips a line (`WPRoutines.c` 744-752).
+The White Pages are updated only from lines whose dates are plausible.
+The sender's home BBS is recorded only when the last R: line is dated
+within the limits above.  A BBS named in a line is recorded only when
+that line is dated no more than a day ahead and is not too old, which is
+how LinBPQ's `GetWPBBSInfo` decides whether to skip a line
+(`WPRoutines.c` 744-752).
