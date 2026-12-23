@@ -1946,7 +1946,7 @@ fn a_rip_for_a_full_table_is_not_taken() {
 }
 
 #[test]
-fn an_unlocked_route_goes_and_its_neighbour_ages_like_any_other() {
+fn an_unlocked_route_goes_and_its_neighbor_ages_like_any_other() {
     let mut t = table();
     let from = via("VK2RZA", 1);
     t.lock(from, q(220));

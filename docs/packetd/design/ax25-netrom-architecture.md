@@ -2093,7 +2093,7 @@ APRS paths name a digipeater by an n-N alias, `WIDEn-N` or `TRACEn-N`:
 is not APRS's alone, so the port repeats them, not aprsd.
 
 A port's `digipeat-trace` and `digipeat-flood` name n-N aliases and
-the most hops (`n`) the port honours of each, one to seven; an alias
+the most hops (`n`) the port honors of each, one to seven; an alias
 is at most five characters, leaving room for `n`, and is named once
 on a port.  They apply to UI
 frames only, and only when the port repeats UI frames (`digipeat`

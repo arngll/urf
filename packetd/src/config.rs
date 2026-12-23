@@ -1001,8 +1001,8 @@ fn n_n_alias(
     let hops_key = format!("{field} hops");
     let hops = node.get("hops").ok_or_else(|| invalid(&hops_key, "", "expected hops=1..=7"))?;
     let hops = urf::kdl::integer_of(&hops_key, hops)?;
-    let honoured: u8 = ranged(&hops_key, hops, 1, 7)?;
-    let alias = protocol::ax25::n_n::Alias::new(&name, honoured, kind).map_err(|e| match e {
+    let honored: u8 = ranged(&hops_key, hops, 1, 7)?;
+    let alias = protocol::ax25::n_n::Alias::new(&name, honored, kind).map_err(|e| match e {
         protocol::ax25::n_n::Error::Hops(_) => {
             invalid(&hops_key, hops, "expected an integer from 1 to 7")
         }

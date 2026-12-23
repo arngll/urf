@@ -59,7 +59,7 @@ Line numbers are those at commit 71daafd6.
 | 3 | Frames held after a final RNR are resent only via T1 | Resend from V(A) as soon as an RR clears the peer's busy condition |
 | 4 | An RNR for every I frame while busy | Send one RNR on entering busy, repeat it on T2, and answer each P=1 with RNR F=1 |
 | 5 | Compression state not cleared at teardown | Reset it at teardown, and start the parameters over on a bare SABM(E) |
-| 6 | Data refused in TimerRecovery | Keep the behaviour and document it as a departure from SDL C4.5a |
+| 6 | Data refused in TimerRecovery | Keep the behavior and document it as a departure from SDL C4.5a |
 | 7 | A final RNR acknowledging all stops T1 | Keep T1 running on a busy peer, as LinBPQ does |
 | 8 | No config wraps the sequence space | Add modulus-4 configs |
 | 9 | `ax25_combined`'s `reject_exception` and outbox variables | Remove them from the model |
@@ -70,7 +70,7 @@ Line numbers are those at commit 71daafd6.
 | 14 | ROSE `send_closed` drops acknowledged data | Hand out what was kept, then close (fix it in `served.rs`) |
 | 15 | A loop-refusal's confirmation is forwarded | Do not forward it; treat the partner as a dead leg |
 | 16 | `CallOnPaired` orphans the partner | Treat the reused channel as a lost leg |
-| 17 | Exhausted alternatives carry the original cause | Clear with Out of Order, and mark a neighbour out of order only for a link failure |
+| 17 | Exhausted alternatives carry the original cause | Clear with Out of Order, and mark a neighbor out of order only for a link failure |
 
 Several items touch each other:
 
@@ -180,7 +180,7 @@ not the frame has been read.
 
 ### Options
 
-- **A. Keep the current behaviour.**
+- **A. Keep the current behavior.**
   - It matches the 2.2 text and Linux, and it interoperates.
   - The answer still depends on session lag, and a REJ caused only by
     a duplicate masks the next real loss.
@@ -380,7 +380,7 @@ busy condition clears.
 
 ### Options
 
-- **A. Keep the current behaviour.**
+- **A. Keep the current behavior.**
   - It is safe and interoperates.
   - Every busy episode costs up to one T1 and one N2 retry. The SDL,
     Linux and LinBPQ all resend sooner than that.
@@ -400,7 +400,7 @@ busy condition clears.
 
 ### Recommendation
 
-**B.** It is the behaviour that the SDL, Linux and LinBPQ all agree on,
+**B.** It is the behavior that the SDL, Linux and LinBPQ all agree on,
 and it closes the delay that 3b18c163f56a introduced.
 
 Work:
@@ -490,7 +490,7 @@ other than repeating the indication of the busy condition".
 
 ### Options
 
-- **A. Keep the current behaviour.**
+- **A. Keep the current behavior.**
   - Extra RNRs are harmless to Linux (`L/ax25_std_in.c:176-189`) and to
     LinBPQ (`B:2418-2421`).
   - They cost airtime on half-duplex RF, about k frames per burst.
@@ -686,7 +686,7 @@ while poll outstanding" (`B:3368-3370`). That matches ukza.
 
 ### Options
 
-- **A. Keep the behaviour, and document it** as a departure from SDL
+- **A. Keep the behavior, and document it** as a departure from SDL
   C4.5a and Linux.
 - **B. Follow the SDL and Linux.**
   - Take data in TimerRecovery and offer held data there.
@@ -699,7 +699,7 @@ while poll outstanding" (`B:3368-3370`). That matches ukza.
 
 ### Recommendation
 
-**A.** Recovery is rare and short, and the current behaviour matches
+**A.** Recovery is rare and short, and the current behavior matches
 LinBPQ and the text of both versions.
 
 Work:
@@ -1155,7 +1155,7 @@ either SABM or SABME with UA, takes the peer's modulus, and stays
 asking. It does neither Adopt nor DM-on-different.
 
 **LinBPQ.** With its SABM out (state 2) and the session not active, it
-repeats UA and stays (`B:1284-1288`). That is the SDL behaviour. With
+repeats UA and stays (`B:1284-1288`). That is the SDL behavior. With
 its XID out (state 1), it takes the peer's SABM as the link
 (`B:1252-1259`).
 
@@ -1240,7 +1240,7 @@ Each of these give-ups settles (`link.rs:428-431`).
   (192-193). Every collision config is Auto/Auto except
   `ax25_collision_v20.cfg`, which is Auto/V20.
 
-**Behaviour with two stations that no config checks.**
+**Behavior with two stations that no config checks.**
 
 - **V22.** A DM to the XID, and the XID running out, each give up and
   settle. Under `Hold` these are new ways into `Settling`. That
@@ -1347,7 +1347,7 @@ to send a NAK.
 
 ### Options
 
-- **A. Keep the behaviour.** It matches LinBPQ.
+- **A. Keep the behavior.** It matches LinBPQ.
 - **B. Send one NAK per gap, as JNOS2 does.**
   - Add a flag that is cleared when V(R) advances.
   - A lost NAK is left to the sender's T1, as the module doc already
@@ -1442,7 +1442,7 @@ including after a CLEAR in state 3 (`rose/rose_in.c:123-127`).
 
 ### Options
 
-- **A. Keep the behaviour.** X.25 allows it, but Linux and ukza's own
+- **A. Keep the behavior.** X.25 allows it, but Linux and ukza's own
   AX.25 rule both deliver the data.
 - **B. Drain, then close.**
   - `session_closed` parks a `Served` that is waiting, together with
@@ -1484,7 +1484,7 @@ on its own paired channel k (`comes_back`, 646-662). It refuses the
 call with Not Obtainable on k and marks k as clearing. The pairing is
 kept; that was the fix for ukza-831.96.10.
 
-The neighbour's CLEAR CONFIRMATION then follows this path:
+The neighbor's CLEAR CONFIRMATION then follows this path:
 
 1. `onward` (537-553);
 2. `forward` (665-683), which sends a CLEAR CONFIRMATION to the
@@ -1492,13 +1492,13 @@ The neighbour's CLEAR CONFIRMATION then follows this path:
 3. `end_transit`, which frees the partner's channel (`forget_side`,
    1077-1083).
 
-The test at `rose/tests.rs:566-598` pins this behaviour (the assertion
+The test at `rose/tests.rs:566-598` pins this behavior (the assertion
 is at 597).
 
 The effects are:
 
 - The caller's leg is forgotten with no clear sent to it.
-- The CLEAR on k has already cleared that channel at the neighbour.
+- The CLEAR on k has already cleared that channel at the neighbor.
 - A Linux end ignores a stray CLEAR CONFIRMATION in states 1, 3 and 4
   (`rose/rose_in.c:37-72`, 105-160).
 - A duplicated CALL REQUEST from the caller's side, such as one resent
@@ -1530,7 +1530,7 @@ then try the next alternative."
 
 ### Options
 
-- **A. Keep the behaviour, for parity with Linux.** Stray confirmations
+- **A. Keep the behavior, for parity with Linux.** Stray confirmations
   and orphaned half-calls remain.
 - **B. Do not forward the confirmation of our own refusal.**
   - Mark the transit at k as refused.
@@ -1579,7 +1579,7 @@ calls `end_transit(key)` (`rose.rs:638-640`) and places the new call.
 has already gone to it. Otherwise the channel is freed and nothing is
 sent.
 
-The partner neighbour therefore still believes its call is live:
+The partner neighbor therefore still believes its call is live:
 
 - Its data is dropped as "packet for no call" (792-794).
 - The next call placed on that channel lands on an LCI the partner
@@ -1607,11 +1607,11 @@ clause and its diagnostic code could not be checked.
 
 **Linux.** `rose/rose_route.c:1018-1019` and 1053-1054 call
 `rose_remove_route` (261-286), which sends nothing to the other
-neighbour. Linux orphans the partner the same way.
+neighbor. Linux orphans the partner the same way.
 
 ### Options
 
-- **A. Keep the behaviour, for parity with Linux and F6FBB.**
+- **A. Keep the behavior, for parity with Linux and F6FBB.**
   Partners hang; a Linux partner with no idle timer can hang
   indefinitely.
 - **B. Treat the reused channel as a lost leg.**
@@ -1621,7 +1621,7 @@ neighbour. Linux orphans the partner the same way.
     lost.
   - This keeps F6FBB's recovery of a stale LCI.
 - **C. Strict X.25.** Refuse the new CALL REQUEST as a procedure error.
-  This breaks the stale-LCI recovery that Linux neighbours depend on.
+  This breaks the stale-LCI recovery that Linux neighbors depend on.
 
 ### Recommendation
 
@@ -1654,12 +1654,12 @@ leg, with the handling shared with `transit_lost`. Bead ukza-831.96.92.
 
 **Switched call.** In `onward` (`rose.rs:537-553`), when
 `switch_to_next` finds no alternative left, the clear falls through to
-`forward` unchanged. The caller gets the cause from the last neighbour
-downstream, with that neighbour's facility saying where the call
+`forward` unchanged. The caller gets the cause from the last neighbor
+downstream, with that neighbor's facility saying where the call
 failed.
 
 `tries_next` (1563-1565) retries on Not Obtainable and on Out of Order.
-`switch_to_next` (559-576) marks the refusing neighbour out of order
+`switch_to_next` (559-576) marks the refusing neighbor out of order
 whenever the cause it received is Out of Order.
 
 **Placed call.** `place_next` (718-736) returns false, and the session
@@ -1670,7 +1670,7 @@ The ways a call ends are not uniform:
 - A lost link on the last alternative refuses with Out of Order
   (`transit_lost`, 1104).
 - When no leg can be had at all, `next_leg` (1019-1039) gives the cause
-  of the last neighbour it passed over.
+  of the last neighbor it passed over.
 
 ### Spec and references
 
@@ -1682,14 +1682,14 @@ crosses back to the caller, not what it says.
 
 - `arch:2055-2056`: "Only when none is left does the refusal cross to
   the caller, as it came, with where it failed."
-- `arch:2075-2076` marks a neighbour that "answers a call out of
+- `arch:2075-2076` marks a neighbor that "answers a call out of
   order".
 
 **W2VY paper** (p.149, lines 95-99 of the text):
 
 - "If it runs out of alternatives the call will be cleared with a
   cause of 'Out of Order'."
-- A switch marks a neighbour Out of Order only "if it can not establish
+- A switch marks a neighbor Out of Order only "if it can not establish
   network level communications" with it.
 
 This conflicts with the design doc on both points.
@@ -1699,12 +1699,12 @@ This conflicts with the design doc on both points.
 - `rose_get_neigh` (`rose/rose_route.c:684-729`) returns Out of Order
   only for a call it places, and only when every candidate's failure
   timer is running.
-- A transit with no neighbour available clears Not Obtainable
+- A transit with no neighbor available clears Not Obtainable
   (1093-1097).
 - The failure timer starts only on a link failure (782), never on a
   cause received in a clear.
 
-**LinBPQ.** It has no ROSE. FPAC's behaviour is not documented in this
+**LinBPQ.** It has no ROSE. FPAC's behavior is not documented in this
 repository.
 
 **Consequence of the current marking.** An upstream ukza marks us out
@@ -1734,7 +1734,7 @@ default).
 
 **B.** The paper is the only protocol text available. Dropping the
 marking on a received cause stops a working ukza node from being
-marked out of order by a neighbour.
+marked out of order by a neighbor.
 
 Both changes must land together, because the change of cause alone
 makes the marking problem worse. This revisits a decision made under
@@ -1748,7 +1748,7 @@ Work:
     `place_next`.
 - **Tests.**
   - An exhausted clear says Out of Order.
-  - A refusal with Out of Order does not mark the neighbour.
+  - A refusal with Out of Order does not mark the neighbor.
 - **Model.**
   - Add a cause, or a variable recording it, to `NetRefusal`'s
     crossing clear, plus an invariant on it.
@@ -1759,5 +1759,5 @@ Work:
 ### Ruling
 
 Dan, 2026-10-09: B, as recommended: clear with Out of Order when the
-alternatives run out, and mark a neighbour out of order only on a
+alternatives run out, and mark a neighbor out of order only on a
 link failure. Both changes land together. Bead ukza-831.96.93.

@@ -31,7 +31,7 @@ fn an_alias_is_named_in_uppercase_with_room_for_n() {
 }
 
 #[test]
-fn an_alias_honours_one_to_seven_hops() {
+fn an_alias_honors_one_to_seven_hops() {
     assert_eq!(Alias::new("WIDE", 0, Kind::Trace), Err(Error::Hops(0)));
     assert_eq!(Alias::new("WIDE", 8, Kind::Trace), Err(Error::Hops(8)));
     assert_eq!(Error::Hops(8).to_string(), "8 hops is out of range (1..=7)");

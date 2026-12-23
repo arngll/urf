@@ -1544,7 +1544,7 @@ fn a_port_preempts_as_it_says_and_not_unless_it_says() {
 }
 
 #[test]
-fn a_port_names_its_n_n_aliases_and_the_hops_it_honours() {
+fn a_port_names_its_n_n_aliases_and_the_hops_it_honors() {
     use protocol::ax25::n_n::{Alias, Kind};
     let cfg = Config::parse(&config_with_ax25(
         "digipeat-trace \"WIDE\" hops=2\n    digipeat-flood \"temp\" hops=3\n    digipeat-trace \"TRACE\" hops=7",
