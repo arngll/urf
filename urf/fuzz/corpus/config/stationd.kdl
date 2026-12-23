@@ -9,7 +9,7 @@
 // on its behalf when it attaches; a service named in both places
 // would be a service with two owners.  What is left is what stationd
 // needs to be itself: who it is, where it listens for ubbnode, and
-// where the engine is.
+// where packetd is.
 
 station {
     id "KZ2X"

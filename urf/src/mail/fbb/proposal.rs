@@ -8,7 +8,7 @@
 //! size:
 //!
 //! ```text
-//! FB P F6FBB N7LEM NOAM 12345_F6FBB 1234 567
+//! FB P F6FBB NOAM N7LEM 12345_F6FBB 1234 567
 //! ```
 //!
 //! Fields: `format msg_type from at_bbs to bid size [compressed_size]`

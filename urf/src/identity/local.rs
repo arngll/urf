@@ -283,7 +283,7 @@ mod tests {
                 217, 224, 236, 133, 97, 13, 92, 116, 168, 135, 209, 212, 251, 141, 40, 167, 58, 71,
                 95, 64, 25, 38, 134, 191, 235, 87, 24, 134, 18, 188, 146, 93
             ]),
-            "PASSWORD at the node proves by SRP, so the row needs a verifier (usrv-pvl)"
+            "PASSWORD at the node proves by SRP, so the row needs a verifier"
         );
         assert!(matches!(
             add_sysop(&store, &mut StdRng::seed_from_u64(5), &password_hash(), &who("KZ2X"), ""),
