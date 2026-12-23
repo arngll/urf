@@ -202,6 +202,46 @@ async fn a_writer_waits_for_room_until_the_link_has_taken_something() {
 }
 
 #[test]
+fn a_write_sent_at_once_does_not_take_the_room_another_was_given() {
+    use futures_util::FutureExt;
+    let (_attachment, session) = attach();
+    let (_reader, writer) = session.split();
+    let write = Bytes::from_static(b"x");
+    let room = writer.room().now_or_never().expect("room").unwrap();
+    for _ in 1..DOWN_CAPACITY {
+        assert_eq!(writer.try_send(Pid::NoLayer3, write.clone()), Ok(()));
+    }
+    assert_eq!(writer.try_send(Pid::NoLayer3, write.clone()), Err(NotTaken::Full(write.clone())));
+    assert_eq!(room.ask(Request::Data { pid: Pid::NoLayer3, data: write }), Ok(()));
+}
+
+#[test]
+fn a_request_put_back_comes_before_what_was_asked_later_and_keeps_its_slot() {
+    use futures_util::FutureExt;
+    let (attachment, session) = attach();
+    let (_reader, writer) = session.split();
+    let write = |info: &'static [u8]| (Pid::NoLayer3, Bytes::from_static(info));
+    let asked = |info| {
+        let (pid, data) = write(info);
+        Request::Data { pid, data }
+    };
+    for (pid, data) in [write(b"a"), write(b"b"), write(b"c")] {
+        writer.try_send(pid, data).unwrap();
+    }
+    let mut waiting = attachment.take_waiting();
+    assert_eq!(waiting.len(), 3);
+    assert_eq!(Request::from(waiting.remove(0)), asked(b"a"));
+    attachment.put_back(waiting);
+    for _ in 0..DOWN_CAPACITY - 2 {
+        let (pid, data) = write(b"d");
+        writer.try_send(pid, data).unwrap();
+    }
+    assert!(writer.room().now_or_never().is_none());
+    let next = || attachment.requests().try_recv().map(Request::from);
+    assert_eq!([next(), next(), next()], [Ok(asked(b"b")), Ok(asked(b"c")), Ok(asked(b"d"))]);
+}
+
+#[test]
 fn an_abort_does_not_wait_behind_what_the_session_wrote() {
     let (attachment, session) = attach();
     let (_reader, writer) = session.split();

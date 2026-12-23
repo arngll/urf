@@ -77,9 +77,6 @@ impl LinkThread {
     ///
     /// [`run`]: LinkThread::run
     pub(crate) fn process_requests(&mut self) {
-        let Some(rx) = self.session.as_ref().map(|a| a.requests().clone()) else {
-            return;
-        };
         loop {
             self.drain_to_session();
             self.offer_held();
@@ -87,7 +84,10 @@ impl LinkThread {
             if !self.queued.is_empty() || self.queued.disconnect_when_sent {
                 return;
             }
-            match rx.try_recv() {
+            let Some(attached) = &self.session else {
+                return;
+            };
+            match attached.requests().try_recv() {
                 Ok(asked) => self.handle_request(asked.into(), Writer::Text),
                 Err(crossbeam_channel::TryRecvError::Empty) => return,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
@@ -1402,8 +1402,9 @@ fn a_write_on_a_compressing_link_goes_out_compressed() {
     session.send(Pid::NoLayer3, data.clone()).unwrap();
     lt.process_requests();
     let expected = protocol::ax25::compress::CompressSession::new()
-        .compress_outbound(Pid::NoLayer3, &data, 256, 4)
-        .expect("300 of one byte compress");
+        .compress_outbound(Pid::NoLayer3, &[&data], 256, 4)
+        .expect("300 of one byte compress")
+        .frames;
     assert_eq!(expected.len(), 1);
     assert_eq!(i_frames(&port_rx, Modulus::Mod128), expected);
 }
@@ -1430,6 +1431,244 @@ fn a_write_whose_batch_would_be_longer_than_the_window_goes_out_uncompressed() {
     let expected: Vec<_> =
         [0..256, 256..512, 512..768, 768..1024].map(|at| (Pid::NoLayer3, data.slice(at))).to_vec();
     assert_eq!(i_frames(&port_rx, Modulus::Mod8), expected);
+}
+
+fn writes(data: &Bytes, len: usize) -> Vec<Bytes> {
+    data.chunks(len).map(|write| data.slice_ref(write)).collect()
+}
+
+#[test]
+fn text_waiting_when_a_write_is_cut_goes_out_with_it_in_one_batch() {
+    for modulus in [Modulus::Mod8, Modulus::Mod128] {
+        let (mut lt, _frame_tx, port_rx, session) = connected_at(modulus, true);
+        let data = counted_lines(600);
+        for write in writes(&data, 200) {
+            session.send(Pid::NoLayer3, write).unwrap();
+        }
+        lt.process_requests();
+        let batch = compressed_batch(&data);
+        assert_eq!(batch.len(), 2);
+        assert_eq!(i_frames(&port_rx, modulus), batch);
+    }
+}
+
+#[test]
+fn text_waiting_on_a_link_that_agreed_no_compression_goes_out_a_write_at_a_time() {
+    let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod8, false);
+    let data = counted_lines(600);
+    for write in writes(&data, 200) {
+        session.send(Pid::NoLayer3, write).unwrap();
+    }
+    lt.process_requests();
+    let expected: Vec<_> =
+        [0..200, 200..400, 400..600].map(|at| (Pid::NoLayer3, data.slice(at))).to_vec();
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), expected);
+}
+
+#[test]
+fn a_write_the_window_has_no_room_for_waits_for_the_next_batch() {
+    let (mut lt, frame_tx, port_rx, session) = connected_at(Modulus::Mod8, true);
+    let data = counted_lines(3000);
+    for write in writes(&data, 1000) {
+        session.send(Pid::NoLayer3, write).unwrap();
+    }
+    lt.process_requests();
+    let first = compressed_batch(&data[..2000]);
+    assert_eq!(first.len(), 4);
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), first);
+
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 4));
+    lt.process_requests();
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), compressed_batch(&data[2000..]));
+}
+
+#[test]
+fn a_paclen_set_between_two_writes_ends_the_batch() {
+    let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod8, true);
+    let data = counted_lines(400);
+    session.send(Pid::NoLayer3, data.slice(..200)).unwrap();
+    let paclen = Setting::Paclen(Bounded::new(200).unwrap());
+    let mut set = std::pin::pin!(session.tune(Ask::Set(paclen.clone())));
+    assert_eq!(futures_util::FutureExt::now_or_never(&mut set), None);
+    session.send(Pid::NoLayer3, data.slice(200..)).unwrap();
+    lt.process_requests();
+    assert_eq!(
+        i_frames(&port_rx, Modulus::Mod8),
+        [compressed_batch(&data[..200]), compressed_batch(&data[200..])].concat()
+    );
+    assert_eq!(futures_util::FutureExt::now_or_never(&mut set), Some(Some(paclen)));
+}
+
+#[test]
+fn a_write_under_another_pid_ends_the_batch_and_goes_out_in_its_turn() {
+    let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod8, true);
+    let data = counted_lines(600);
+    session.send(Pid::NoLayer3, data.slice(..200)).unwrap();
+    session.send(Pid::NetRom, data.slice(200..400)).unwrap();
+    session.send(Pid::NoLayer3, data.slice(400..)).unwrap();
+    lt.process_requests();
+    let expected = [
+        compressed_batch(&data[..200]),
+        vec![(Pid::NetRom, data.slice(200..400))],
+        compressed_batch(&data[400..]),
+    ];
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), expected.concat());
+}
+
+#[test]
+fn a_disconnect_behind_writes_ends_the_batch_and_waits_for_it() {
+    let (mut lt, frame_tx, port_rx, session) = connected_at(Modulus::Mod8, true);
+    let data = counted_lines(400);
+    for write in writes(&data, 200) {
+        session.send(Pid::NoLayer3, write).unwrap();
+    }
+    session.disconnect().unwrap();
+    lt.process_requests();
+    let batch = compressed_batch(&data);
+    assert_eq!(batch.len(), 1);
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), batch);
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
+    assert_eq!(
+        controls(&port_rx),
+        vec![ControlField::U {
+            kind: UnnumberedKind::Disc,
+            poll_final: PollFinal::Poll(Poll::Poll)
+        }]
+    );
+}
+
+#[test]
+fn a_batch_is_acknowledged_once_the_peer_has_all_its_frames() {
+    let (mut lt, frame_tx, _port_rx, session) = connected_at(Modulus::Mod8, true);
+    for write in writes(&counted_lines(600), 200) {
+        session.send(Pid::NoLayer3, write).unwrap();
+    }
+    lt.process_requests();
+    let unacknowledged = |lt: &LinkThread| -> Vec<(usize, usize)> {
+        lt.queued.sent.iter().map(|sent| (sent.batch.writes(), sent.pieces)).collect()
+    };
+    assert_eq!(unacknowledged(&lt), [(3, 2)]);
+    for (nr, left) in [(1, vec![(3, 2)]), (2, vec![])] {
+        deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, nr));
+        lt.handle_event(Event::Polled);
+        assert_eq!(unacknowledged(&lt), left);
+    }
+}
+
+#[test]
+fn a_batch_held_across_a_reset_is_queued_again_whole_and_in_order() {
+    let data = counted_lines(600);
+    let (lt, sent) = held_across_a_reset(
+        protocol::ax25::state::Configured { compression: true, ..Default::default() },
+        &[0x03, 0x03, 0x82, 0xA4, 0x02, 0x10, 0x00],
+        session::Effective { compression: true, segments: true, ..v20() },
+        &writes(&data, 200),
+    );
+    assert!(!lt.ctx.compression());
+    let expected: Vec<_> =
+        [0..200, 200..400, 400..600].map(|at| (Pid::NoLayer3, data.slice(at))).to_vec();
+    assert_eq!(sent, expected);
+}
+
+#[test]
+fn a_batch_queued_again_is_gathered_again_where_the_new_link_compresses() {
+    let (mut lt, frame_tx, port_rx, session) = connected_at(Modulus::Mod8, true);
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    let data = counted_lines(600);
+    for write in writes(&data, 200) {
+        session.send(Pid::NoLayer3, write).unwrap();
+    }
+    lt.process_requests();
+    lt.queued.for_a_new_link();
+    assert_eq!(lt.held_for_transmit(), 3);
+
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 0));
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), compressed_batch(&data));
+}
+
+#[test]
+fn a_batch_the_old_link_took_the_start_of_is_gone_with_it_whole() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_at(Modulus::Mod8, true);
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 0));
+    session.send(Pid::NoLayer3, Bytes::from_static(b"first")).unwrap();
+    lt.process_requests();
+    let data = counted_lines(2000);
+    for write in writes(&data, 1000) {
+        session.send(Pid::NoLayer3, write).unwrap();
+    }
+    lt.process_requests();
+    let first = vec![(Pid::NoLayer3, Bytes::from_static(b"first"))];
+    let batch = compressed_batch(&data);
+    assert_eq!(batch.len(), 4);
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), [first, batch[..3].to_vec()].concat());
+
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), vec![]);
+    assert_eq!(lt.held_for_transmit(), 0);
+}
+
+#[test]
+fn a_session_is_told_of_each_write_of_a_batch() {
+    let (mut lt, frame_tx, _port_rx, session) = connected_at(Modulus::Mod8, true);
+    let now = Instant::now();
+    frame_tx.send(&peer_says(SupervisoryKind::Rnr, 0)).unwrap();
+    stepped(&mut lt, now);
+    for write in writes(&counted_lines(600), 200) {
+        session.send(Pid::NoLayer3, write).unwrap();
+    }
+    stepped(&mut lt, now);
+    let told = |session: &session::Session| {
+        let figures = session.figures();
+        (figures.taken, figures.sending.unsent, figures.sending.unacknowledged)
+    };
+    assert_eq!(told(&session), (3, 3, 0));
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 0)).unwrap();
+    stepped(&mut lt, now);
+    assert_eq!(told(&session), (3, 0, 2));
+}
+
+#[test]
+fn a_session_may_write_no_more_ahead_of_a_batch_than_ahead_of_a_write() {
+    use futures_util::FutureExt;
+
+    let write = || Bytes::from(vec![b'a'; 100]);
+    let waits = |writer: &session::Writer| {
+        let Some(room) = writer.room().now_or_never() else { return false };
+        room.unwrap().ask(session::Request::Data { pid: Pid::NoLayer3, data: write() }).is_ok()
+    };
+    let at_once = |writer: &session::Writer| writer.try_send(Pid::NoLayer3, write()).is_ok();
+    let ways: [&dyn Fn(&session::Writer) -> bool; 2] = [&waits, &at_once];
+    for (compression, accepts) in [false, true].into_iter().flat_map(|c| ways.map(|w| (c, w))) {
+        let (mut lt, frame_tx, _port_rx, session) = connected_at(Modulus::Mod8, compression);
+        let (_reader, writer) = session.split();
+        let accepted = || (0..20).take_while(|_| accepts(&writer)).count();
+        let now = Instant::now();
+        frame_tx.send(&peer_says(SupervisoryKind::Rnr, 0)).unwrap();
+        stepped(&mut lt, now);
+        assert_eq!(accepted(), 8);
+        stepped(&mut lt, now);
+        assert_eq!(accepted(), 1);
+        stepped(&mut lt, now);
+        assert_eq!(accepted(), 0);
+    }
+}
+
+#[test]
+fn a_batch_the_window_has_taken_leaves_its_slots_to_the_session() {
+    let (mut lt, frame_tx, _port_rx, session) = connected_at(Modulus::Mod8, true);
+    let (_reader, writer) = session.split();
+    let write = || Bytes::from(vec![b'a'; 100]);
+    let accepted =
+        || (0..20).take_while(|_| writer.try_send(Pid::NoLayer3, write()).is_ok()).count();
+    let now = Instant::now();
+    frame_tx.send(&peer_says(SupervisoryKind::Rnr, 0)).unwrap();
+    stepped(&mut lt, now);
+    assert_eq!(accepted(), 8);
+    stepped(&mut lt, now);
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 0)).unwrap();
+    stepped(&mut lt, now);
+    assert_eq!(accepted(), 8);
 }
 
 #[test]
@@ -1459,8 +1698,9 @@ fn a_link_compresses_what_is_written_once_an_xid_on_it_agrees_to_and_not_where_d
         lt.process_requests();
         let sent = i_frames(&port_rx, Modulus::Mod128);
         let compressed = protocol::ax25::compress::CompressSession::new()
-            .compress_outbound(Pid::NoLayer3, &written, 256, 4)
-            .expect("200 of one byte compress");
+            .compress_outbound(Pid::NoLayer3, &[&written], 256, 4)
+            .expect("200 of one byte compress")
+            .frames;
         assert_eq!(compressed.len(), 1);
         assert_eq!(sent, if data_first { plain.clone() } else { compressed });
     }
@@ -1471,8 +1711,9 @@ fn compressed_frames_off_the_wire_reach_the_session_decompressed() {
     let (mut lt, frame_tx, _port_rx, mut session) = connected_at(Modulus::Mod128, true);
     let data = Bytes::from(vec![b'b'; 300]);
     let pieces = protocol::ax25::compress::CompressSession::new()
-        .compress_outbound(Pid::NoLayer3, &data, 256, 4)
-        .expect("300 of one byte compress");
+        .compress_outbound(Pid::NoLayer3, &[&data], 256, 4)
+        .expect("300 of one byte compress")
+        .frames;
     for frame in peer_i_frames(&pieces, 0, Modulus::Mod128) {
         deliver(&mut lt, &frame_tx, &frame);
     }
@@ -1796,7 +2037,7 @@ fn held_across_a_reset(
     configured: protocol::ax25::state::Configured,
     xid: &[u8],
     first: session::Effective,
-    data: &Bytes,
+    writes: &[Bytes],
 ) -> (LinkThread, Vec<(Pid, Bytes)>) {
     let mut params = test_link_params();
     params.params = NegotiatedParams::from(configured);
@@ -1809,8 +2050,11 @@ fn held_across_a_reset(
     assert_eq!(session.try_recv(), Some(up_with(first)));
 
     deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
-    session.send(Pid::NoLayer3, data.clone()).unwrap();
+    for write in writes {
+        session.send(Pid::NoLayer3, write.clone()).unwrap();
+    }
     lt.process_requests();
+    assert_eq!(lt.queued.held.as_ref().map(|held| held.batch.writes()), Some(writes.len()));
     assert_eq!(i_frames(&port_rx, Modulus::Mod8), vec![]);
 
     deliver(&mut lt, &frame_tx, &sabm_frame());
@@ -1834,7 +2078,7 @@ fn a_write_held_across_a_reset_goes_out_uncompressed_on_a_new_link_that_agreed_n
         protocol::ax25::state::Configured { compression: true, ..Default::default() },
         &[0x03, 0x03, 0x82, 0xA4, 0x02, 0x10, 0x00],
         session::Effective { compression: true, segments: true, ..v20() },
-        &data,
+        std::slice::from_ref(&data),
     );
     assert!(!lt.ctx.compression());
     assert_eq!(sent, vec![(Pid::NoLayer3, data.slice(..256)), (Pid::NoLayer3, data.slice(256..)),]);
@@ -1851,7 +2095,7 @@ fn a_write_held_across_a_reset_is_cut_at_the_new_links_n1() {
         },
         &AT_MODULO_8,
         session::Effective { segments: true, ..v20() },
-        &data,
+        std::slice::from_ref(&data),
     );
     assert_eq!(lt.ctx.max_info_len(), 512);
     assert_eq!(sent, vec![(Pid::NoLayer3, data.slice(..512)), (Pid::NoLayer3, data.slice(512..)),]);
@@ -3630,8 +3874,13 @@ fn a_packet_longer_than_paclen_is_segmented_on_a_v22_link_and_arrives_whole() {
         let data = Bytes::from(vec![b'x'; length]);
         let paclen = Setting::Paclen(Bounded::new(10).unwrap());
         assert_eq!(answered(&mut lt, Ask::Set(paclen.clone())), Some(paclen));
-        let written =
-            Written { by: Writer::Text, pid: Pid::NoLayer3, data: data.clone(), paclen: lt.paclen };
+        let written = Written {
+            by: Writer::Text,
+            pid: Pid::NoLayer3,
+            data: data.clone(),
+            paclen: lt.paclen,
+            _slot: None,
+        };
         let pieces = lt.cut(&written).expect("a packet the link takes");
         assert_eq!(pieces.iter().map(|(_, piece)| piece.len()).max(), Some(longest));
         let mut far = SegmentSession::new();

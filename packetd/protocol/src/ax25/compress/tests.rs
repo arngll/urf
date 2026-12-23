@@ -101,18 +101,19 @@ fn a_batch_longer_than_an_i_field_goes_out_in_pieces_under_f2_and_the_last_under
     let compressed = Bytes::from(compress(&plaintext).expect("100 of one byte compress"));
     assert_eq!(compressed.len(), 23);
     let session = CompressSession::new();
-    let sent = |longest| session.compress_outbound(Pid::NoLayer3, &data, longest, 4);
-    assert_eq!(sent(23), Some(std::vec![(Pid::CompressedFinal, compressed.clone())]));
+    let sent = |longest| session.compress_outbound(Pid::NoLayer3, &[&data], longest, 4);
+    let batch = |frames| Some(Batch { writes: 1, frames });
+    assert_eq!(sent(23), batch(std::vec![(Pid::CompressedFinal, compressed.clone())]));
     assert_eq!(
         sent(22),
-        Some(std::vec![
+        batch(std::vec![
             (Pid::CompressedMore, compressed.slice(..22)),
             (Pid::CompressedFinal, compressed.slice(22..)),
         ])
     );
     assert_eq!(
         sent(10),
-        Some(std::vec![
+        batch(std::vec![
             (Pid::CompressedMore, compressed.slice(..10)),
             (Pid::CompressedMore, compressed.slice(10..20)),
             (Pid::CompressedFinal, compressed.slice(20..)),
@@ -125,15 +126,86 @@ fn a_batch_of_more_frames_than_the_window_is_not_compressed() {
     let data = Bytes::from_static(&[b'A'; 100]);
     let session = CompressSession::new();
     let frames = |window| {
-        session.compress_outbound(Pid::NoLayer3, &data, 10, window).map(|frames| frames.len())
+        let batch = session.compress_outbound(Pid::NoLayer3, &[&data], 10, window)?;
+        Some(batch.frames.len())
     };
     assert_eq!((frames(3), frames(2)), (Some(3), None));
+}
+
+fn counted_lines(len: usize) -> Bytes {
+    (0..).flat_map(|n: u32| std::format!("{n}\r").into_bytes()).take(len).collect()
+}
+
+#[test]
+fn two_writes_that_fit_one_batch_are_sent_as_one() {
+    let mut plaintext = std::vec![u8::from(Pid::NoLayer3)];
+    plaintext.extend_from_slice(&[b'A'; 100]);
+    let compressed = Bytes::from(compress(&plaintext).expect("100 of one byte compress"));
+    let writes = [&[b'A'; 40][..], &[b'A'; 60]];
+    assert_eq!(
+        CompressSession::new().compress_outbound(Pid::NoLayer3, &writes, 256, 4),
+        Some(Batch { writes: 2, frames: std::vec![(Pid::CompressedFinal, compressed)] })
+    );
+}
+
+#[test]
+fn a_write_that_would_take_the_batch_past_the_window_is_left() {
+    let lines = counted_lines(300);
+    let mut plaintext = std::vec![u8::from(Pid::NoLayer3)];
+    plaintext.extend_from_slice(&lines[..200]);
+    let compressed = Bytes::from(compress(&plaintext).expect("counted lines compress"));
+    let writes = [&lines[..100], &lines[100..200], &lines[200..]];
+    assert_eq!(
+        CompressSession::new().compress_outbound(Pid::NoLayer3, &writes, 40, 3),
+        Some(Batch {
+            writes: 2,
+            frames: std::vec![
+                (Pid::CompressedMore, compressed.slice(..40)),
+                (Pid::CompressedMore, compressed.slice(40..80)),
+                (Pid::CompressedFinal, compressed.slice(80..)),
+            ],
+        })
+    );
+}
+
+#[test]
+fn a_batch_is_at_most_8192_octets_with_its_pid() {
+    let taken = |lengths: &[usize]| {
+        let writes: Vec<_> = lengths.iter().map(|&length| std::vec![b'A'; length]).collect();
+        let batch = CompressSession::new().compress_outbound(Pid::NoLayer3, &writes, 256, 4)?;
+        Some(batch.writes)
+    };
+    assert_eq!(taken(&[4000, 4191]), Some(2));
+    assert_eq!(taken(&[4000, 4192]), Some(1));
+    assert_eq!(taken(&[8191]), Some(1));
+    assert_eq!(taken(&[8192]), None);
+}
+
+#[test]
+fn writes_too_short_to_compress_alone_are_compressed_together() {
+    let mut plaintext = std::vec![u8::from(Pid::NoLayer3)];
+    plaintext.extend_from_slice(&[b'A'; 30]);
+    let compressed = Bytes::from(compress(&plaintext).expect("30 of one byte compress"));
+    let sent =
+        |writes: &[&[u8]]| CompressSession::new().compress_outbound(Pid::NoLayer3, writes, 256, 4);
+    assert_eq!(sent(&[&[b'A'; 10]]), None);
+    assert_eq!(
+        sent(&[&[b'A'; 10], &[b'A'; 10], &[b'A'; 10]]),
+        Some(Batch { writes: 3, frames: std::vec![(Pid::CompressedFinal, compressed)] })
+    );
+}
+
+#[test]
+fn a_first_write_too_long_for_the_window_is_not_compressed_with_the_next() {
+    let lines = counted_lines(200);
+    let writes = [&lines[..100], &lines[100..]];
+    assert_eq!(CompressSession::new().compress_outbound(Pid::NoLayer3, &writes, 10, 3), None);
 }
 
 #[test]
 fn a_write_no_shorter_compressed_is_not_compressed() {
     let data = Bytes::from_static(&[b'A'; 10]);
-    assert_eq!(CompressSession::new().compress_outbound(Pid::NoLayer3, &data, 256, 4), None);
+    assert_eq!(CompressSession::new().compress_outbound(Pid::NoLayer3, &[&data], 256, 4), None);
 }
 
 /// A first piece longer than the limit is refused and not kept.
@@ -207,7 +279,8 @@ fn a_frame_outside_a_batch_cuts_it_off_and_is_delivered() {
 #[test]
 fn a_write_under_another_pid_is_not_compressed() {
     let data = Bytes::from(std::vec![b'A'; 300]);
-    assert_eq!(CompressSession::new().compress_outbound(Pid::NetRom, &data, 256, 4), None);
+    let writes = [&data, &data];
+    assert_eq!(CompressSession::new().compress_outbound(Pid::NetRom, &writes, 256, 4), None);
 }
 
 #[test]

@@ -7,7 +7,7 @@
 use bytes::Bytes;
 use proptest::prelude::*;
 
-use super::compress::{CompressSession, DecompressResult};
+use super::compress::{Batch, CompressSession, DecompressResult};
 use super::segment::{Error, ReassembleResult, SegmentSession};
 use crate::tests::strategy;
 use urf_protocol::ax25::Pid;
@@ -119,14 +119,16 @@ proptest! {
 
     #[test]
     fn what_is_compressed_decompresses_to_what_was_sent(
-        data in data(),
+        writes in prop::collection::vec(data(), 1..=8),
         max_info_len in 16usize..=512,
         window in 1u8..=127,
     ) {
-        let whole = Bytes::from(data);
         let sent =
-            CompressSession::new().compress_outbound(Pid::NoLayer3, &whole, max_info_len, window);
-        if let Some(frames) = sent {
+            CompressSession::new().compress_outbound(Pid::NoLayer3, &writes, max_info_len, window);
+        if let Some(Batch { writes: taken, frames }) = sent {
+            prop_assert!((1..=writes.len()).contains(&taken));
+            let whole = Bytes::from(writes[..taken].concat());
+            prop_assert!(whole.len() < 8192);
             prop_assert!(frames.len() <= usize::from(window));
             prop_assert!(frames.iter().all(|(_, piece)| piece.len() <= max_info_len));
             let mut session = CompressSession::new();
