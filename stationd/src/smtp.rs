@@ -540,6 +540,77 @@ mod tests {
         assert_eq!(headers.len(), 1);
         assert_eq!(headers[0].bid.as_str(), "N7LEM_SMTP_1700000000500_0");
     }
+
+    async fn submit(
+        conn: &mut Connection<'_, tokio::io::DuplexStream>,
+        second: i64,
+        recipient: &str,
+        content: &[&str],
+    ) {
+        conn.clock = urf::types::time::Clock::fixed(jiff::Timestamp::from_second(second).unwrap());
+        let envelope = ["MAIL FROM:<sysop@n7lem>", recipient, "DATA"];
+        for line in envelope.iter().chain(content).chain(&["", "A message", "."]) {
+            let actions = conn.session.process_line(line);
+            assert_eq!(conn.execute(&actions).await.unwrap(), ControlFlow::Continue(()));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_sent_again_with_its_message_id_is_accepted_and_stored_once_for_each_recipient()
+     {
+        use tokio::io::AsyncReadExt;
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let forward = urf::test_util::forward_for(&ts.stores.messages);
+        let (stream, mut client) = tokio::io::duplex(4096);
+        let mut conn = Connection {
+            lines: Lines::new(stream),
+            session: authenticated(),
+            auth: &ts.auth,
+            node_id: &ts.my_id,
+            forward: Some(&forward),
+            clock: urf::types::time::Clock::system(),
+        };
+        let content = ["Message-ID: <one@client.example>", "Subject: Again"];
+        submit(&mut conn, 1_700_000_000, "RCPT TO:<vk2dot@n7lem>", &content).await;
+        submit(&mut conn, 1_700_000_060, "RCPT TO:<vk2dot@n7lem>", &content).await;
+        submit(&mut conn, 1_700_000_120, "RCPT TO:<w1aw@n7lem>", &content).await;
+        drop(conn);
+
+        let mut said = String::new();
+        client.read_to_string(&mut said).await.unwrap();
+        let accepted = "250 OK\r\n250 OK\r\n354 Start mail input; end with <CRLF>.<CRLF>\r\n250 OK Message accepted\r\n";
+        assert_eq!(said, accepted.repeat(3));
+        let mut bids: Vec<String> = ts
+            .stores
+            .messages
+            .all_headers()
+            .unwrap()
+            .iter()
+            .map(|header| header.bid.to_string())
+            .collect();
+        bids.sort_unstable();
+        assert_eq!(bids, ["N7LEM_SMTP_D2C8EA65786C5C96", "N7LEM_SMTP_EC4404A145692A8D"]);
+    }
+
+    #[tokio::test]
+    async fn the_same_text_sent_twice_without_a_message_id_is_two_messages() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let forward = urf::test_util::forward_for(&ts.stores.messages);
+        let (stream, _client) = tokio::io::duplex(4096);
+        let mut conn = Connection {
+            lines: Lines::new(stream),
+            session: authenticated(),
+            auth: &ts.auth,
+            node_id: &ts.my_id,
+            forward: Some(&forward),
+            clock: urf::types::time::Clock::system(),
+        };
+        let content = ["Subject: Again"];
+        submit(&mut conn, 1_700_000_000, "RCPT TO:<vk2dot@n7lem>", &content).await;
+        submit(&mut conn, 1_700_000_060, "RCPT TO:<vk2dot@n7lem>", &content).await;
+        assert_eq!(ts.stores.messages.all_headers().unwrap().len(), 2);
+    }
+
     #[test]
     fn a_received_messages_bid_names_the_station_the_millisecond_and_the_recipient() {
         let node = station::Id::parse("N7LEM").unwrap();
