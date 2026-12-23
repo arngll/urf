@@ -16,7 +16,7 @@ use urf::serve::Lines;
 
 use super::article;
 use super::groups;
-use super::session::{ArticleParts, Listing, Response, Session};
+use super::session::{ArticleParts, Listing, Posting, Response, Session};
 
 /// Start the NNTP server as a background tokio task.
 pub async fn start_nntp_server(
@@ -76,10 +76,12 @@ where
                 Response::FetchRange { category, low, high, listing } => {
                     conn.fetch_range(&category, low..=high, &listing).await?;
                 }
-                Response::PostMessage { category, subject, body, from } => {
-                    conn.post(category, subject, body, from).await?;
+                Response::FetchField { msg_id, name } => conn.fetch_field(msg_id, &name).await?,
+                Response::PostMessage(posting) => conn.post(posting).await?,
+                Response::ListActive => conn.list_active("215 List of newsgroups follows").await?,
+                Response::NewGroups => {
+                    conn.list_active("231 List of new newsgroups follows").await?;
                 }
-                Response::ListActive => conn.list_active().await?,
                 Response::FetchNewNews { wildmat, since } => {
                     conn.new_news(&wildmat, since).await?;
                 }
@@ -140,59 +142,82 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 
     fn selected(&mut self, group: &str, headers: &[message::Header]) -> String {
-        let count = headers.len();
-        let low = usize::from(count > 0);
-        self.session.set_article_ids(headers.iter().map(|h| h.id).collect());
-        format!("211 {count} {low} {count} {group}")
+        let ids: Vec<message::Id> = headers.iter().map(|h| h.id).collect();
+        let low = ids.first().copied().unwrap_or_default();
+        let high = ids.last().copied().unwrap_or_default();
+        let selected = format!("211 {} {low} {high} {group}", ids.len());
+        self.session.set_article_ids(ids);
+        selected
+    }
+
+    fn header(&self, id: message::Id) -> Result<Option<(message::Header, String)>, StoreError> {
+        let Some(header) = self.messages.get_header(id)? else { return Ok(None) };
+        let group = groups::category(&header).map(|category| groups::category_to_group(category));
+        Ok(group.map(|group| (header, group)))
+    }
+
+    fn article(
+        &self,
+        id: message::Id,
+    ) -> Result<Option<(message::Header, String, String)>, StoreError> {
+        let Some((header, group)) = self.header(id)? else { return Ok(None) };
+        let body = self.messages.read_body(id)?;
+        Ok(Some((header, group, body)))
     }
 
     async fn fetch_article(
         &mut self,
         id: message::Id,
         parts: ArticleParts,
-        article_num: usize,
+        article_num: u32,
     ) -> Result<(), Error> {
-        let group = self
-            .session
-            .current_group()
-            .map_or_else(|| "bbs.misc".to_owned(), |category| groups::category_to_group(category));
-        let found = self.messages.get_header(id).and_then(|header| match header {
-            Some(h) if groups::category(&h).is_some() => {
-                Ok(Some((h, self.messages.read_body(id)?)))
-            }
-            _ => Ok(None),
-        });
-        let (hdr, body) = match self.loaded(found).await? {
+        let found = self.article(id);
+        let (hdr, group, body) = match self.loaded(found).await? {
             Some(Some(found)) => found,
-            Some(None) => return Ok(self.line("430 No such article").await?),
+            Some(None) if article_num == 0 => return Ok(self.line("430 No such article").await?),
+            Some(None) => return Ok(self.line("423 No such article number").await?),
             None => return Ok(()),
         };
         let hdrs = article::format_headers(&hdr, &group, self.node_id);
-        let status_code = match parts {
-            ArticleParts::Full => 220,
-            ArticleParts::Head => 221,
-            ArticleParts::Body => 222,
+        let (status_code, text) = match parts {
+            ArticleParts::Full => (220, "article"),
+            ArticleParts::Head => (221, "article"),
+            ArticleParts::Body => (222, "article"),
+            ArticleParts::Status => (223, "article exists"),
         };
         let msg_id_str = crate::rfc822::message_id(id, self.node_id);
-        self.line(&format!("{status_code} {article_num} {msg_id_str} article")).await?;
-        if !matches!(parts, ArticleParts::Body) {
-            self.lines.stream().write_all(hdrs.as_bytes()).await?;
-        }
+        self.line(&format!("{status_code} {article_num} {msg_id_str} {text}")).await?;
         match parts {
             ArticleParts::Full => {
-                self.line("").await?;
+                self.line(&hdrs).await?;
                 wire::write_dot_stuffed(self.lines.stream(), &body).await?;
             }
-            ArticleParts::Head => self.dot().await?,
+            ArticleParts::Head => {
+                self.lines.stream().write_all(hdrs.as_bytes()).await?;
+                self.dot().await?;
+            }
             ArticleParts::Body => wire::write_dot_stuffed(self.lines.stream(), &body).await?,
+            ArticleParts::Status => {}
         }
         Ok(())
+    }
+
+    async fn fetch_field(&mut self, id: message::Id, name: &str) -> Result<(), Error> {
+        let found = self.header(id);
+        let Some(found) = self.loaded(found).await? else { return Ok(()) };
+        let Some((header, group)) = found else {
+            return Ok(self.line("430 No such article").await?);
+        };
+        let value = article::format_field(&header, &group, self.node_id, name);
+        self.line(&format!("221 Header follows for {name}")).await?;
+        self.line(&format!("{} {value}", crate::rfc822::message_id(id, self.node_id))).await?;
+        Ok(self.dot().await?)
     }
 
     async fn fetch_range(
         &mut self,
         category: &message::Recipient,
-        range: std::ops::RangeInclusive<usize>,
+        range: std::ops::RangeInclusive<u32>,
         listing: &Listing,
     ) -> Result<(), Error> {
         let group = groups::category_to_group(category);
@@ -204,51 +229,56 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             Listing::Overview => "224 Overview information follows".to_owned(),
             Listing::Field(name) => format!("221 Header follows for {name}"),
         };
+        let lines: Vec<String> = headers
+            .iter()
+            .filter(|h| range.contains(&h.id.0))
+            .map(|h| article::format_listing_line(h, &group, self.node_id, listing))
+            .collect();
+        if lines.is_empty() && !matches!(listing, Listing::Numbers) {
+            return Ok(self.line("420 No article(s) selected").await?);
+        }
         self.line(&status).await?;
-        for (article_num, h) in (1usize..).zip(headers.iter()) {
-            if range.contains(&article_num) {
-                let line =
-                    article::format_listing_line(h, article_num, &group, self.node_id, listing);
-                self.line(&line).await?;
-            }
+        for line in &lines {
+            self.line(line).await?;
         }
         Ok(self.dot().await?)
     }
 
-    async fn post(
-        &mut self,
-        category: message::Recipient,
-        subject: String,
-        body: String,
-        from: message::Sender,
-    ) -> Result<(), Error> {
-        log::debug!("NNTP: POST to {category} from {from} subject={subject:?}");
+    async fn post(&mut self, posting: Posting) -> Result<(), Error> {
+        let Posting { categories, message_id, subject, body, attachments, from } = posting;
+        log::debug!("NNTP: POST to {categories:?} from {from} subject={subject:?}");
         let Some(fwd) = self.forward else {
             return Ok(self.line("441 Posting failed - forwarding not configured").await?);
         };
-        let delivery = urf::mail::Delivery {
-            msg_type: message::Type::Bulletin,
-            from: message::Originator::Station(from),
-            dst: message::Destination::Station { to: category, at: None },
-            bid: Some(bid(self.node_id, self.clock.now())),
-            subject,
-            body: bytes::Bytes::from(body),
-            attachments: Vec::new(),
-        };
-        let answer = match fwd.receive_message(delivery).await {
-            Ok(_) => "240 Article posted successfully",
-            Err(e) => {
+        let posted_at = self.clock.now();
+        let body = bytes::Bytes::from(body);
+        let mut answer = "240 Article posted successfully";
+        for category in categories {
+            let bid = message_id.as_ref().map_or_else(
+                || bid(self.node_id, posted_at, &category),
+                |message_id| resent_bid(self.node_id, &from, &category, message_id),
+            );
+            let delivery = urf::mail::Delivery {
+                msg_type: message::Type::Bulletin,
+                from: message::Originator::Station(from.clone()),
+                dst: message::Destination::Station { to: category, at: None },
+                bid: Some(bid),
+                subject: subject.clone(),
+                body: body.clone(),
+                attachments: attachments.clone(),
+            };
+            if let Err(e) = crate::bid::stored(fwd, delivery).await {
                 log::error!("NNTP: failed to forward posted article: {e}");
-                "441 Posting failed - local error"
+                answer = "441 Posting failed - local error";
             }
-        };
+        }
         Ok(self.line(answer).await?)
     }
 
-    async fn list_active(&mut self) -> Result<(), Error> {
+    async fn list_active(&mut self, status: &str) -> Result<(), Error> {
         let categories = self.messages.categories();
         let Some(categories) = self.loaded(categories).await? else { return Ok(()) };
-        self.line("215 List of newsgroups follows").await?;
+        self.line(status).await?;
         for g in groups::list_active_groups(&categories) {
             self.line(&format!("{} {} {} y", g.name, g.high, g.low)).await?;
         }
@@ -298,9 +328,32 @@ where
     Ok(())
 }
 
-fn bid(node: &station::Id, at: jiff::Timestamp) -> message::Bid {
-    message::Bid::new(&format!("{node}_NNTP_{}", at.as_millisecond()))
-        .expect("a BID the node makes has no spaces")
+fn resent_bid(
+    node: &station::Id,
+    from: &message::Sender,
+    category: &message::Recipient,
+    message_id: &str,
+) -> message::Bid {
+    crate::bid::of(
+        crate::bid::Via::Nntp,
+        &[
+            node.to_string().as_bytes(),
+            from.as_bytes(),
+            category.as_str().as_bytes(),
+            message_id.as_bytes(),
+        ],
+    )
+}
+
+fn bid(node: &station::Id, at: jiff::Timestamp, category: &message::Recipient) -> message::Bid {
+    crate::bid::of(
+        crate::bid::Via::Nntp,
+        &[
+            node.to_string().as_bytes(),
+            at.as_millisecond().to_string().as_bytes(),
+            category.as_str().as_bytes(),
+        ],
+    )
 }
 
 #[cfg(test)]

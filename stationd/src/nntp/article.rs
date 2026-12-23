@@ -36,14 +36,10 @@ fn one_line(text: &str) -> String {
 /// Format an XOVER line for a message.
 ///
 /// TAB-separated: article_num, subject, from, date, message-id, references, bytes, lines.
-pub(crate) fn format_xover_line(
-    header: &message::Header,
-    article_num: usize,
-    node_id: &station::Id,
-) -> String {
+pub(crate) fn format_xover_line(header: &message::Header, node_id: &station::Id) -> String {
     format!(
         "{}\t{}\t{}\t{}\t{}\t\t{}\t{}",
-        article_num,
+        header.id,
         one_line(&header.subject),
         rfc822::sender_address(&header.from, node_id),
         rfc822::date(header.created),
@@ -55,19 +51,26 @@ pub(crate) fn format_xover_line(
 
 pub(crate) fn format_listing_line(
     header: &message::Header,
-    article_num: usize,
     group_name: &str,
     node_id: &station::Id,
     listing: &Listing,
 ) -> String {
     match listing {
-        Listing::Numbers => article_num.to_string(),
-        Listing::Overview => format_xover_line(header, article_num, node_id),
+        Listing::Numbers => header.id.to_string(),
+        Listing::Overview => format_xover_line(header, node_id),
         Listing::Field(name) => {
-            let headers = format_headers(header, group_name, node_id);
-            format!("{article_num} {}", field_value(&headers, name))
+            format!("{} {}", header.id, format_field(header, group_name, node_id, name))
         }
     }
+}
+
+pub(crate) fn format_field(
+    header: &message::Header,
+    group_name: &str,
+    node_id: &station::Id,
+    name: &str,
+) -> String {
+    field_value(&format_headers(header, group_name, node_id), name)
 }
 
 fn field_value(headers: &str, name: &str) -> String {

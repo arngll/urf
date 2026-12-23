@@ -97,6 +97,12 @@ pub fn message_id(id: message::Id, node_id: &station::Id) -> String {
     format!("<{}>", message_id_atom(id, node_id))
 }
 
+pub fn parse_message_id(text: &str, node_id: &station::Id) -> Option<message::Id> {
+    let (number, _) = text.strip_prefix('<')?.split_once('@')?;
+    let id = message::Id(number.parse().ok()?);
+    (message_id(id, node_id) == text).then_some(id)
+}
+
 fn field(name: &str, value: &impl Header) -> String {
     let mut out = format!("{name}: ").into_bytes();
     value.write_header(&mut out, name.len() + 2);

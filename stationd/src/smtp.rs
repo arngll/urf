@@ -463,17 +463,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 }
 
-async fn stored(
-    forward: &urf::mail::forward::Handle,
-    delivery: urf::mail::Delivery,
-) -> Result<(), urf::mail::forward::Error> {
-    use urf::mail::forward::{Error, Rejection};
-    match forward.receive_message(delivery).await {
-        Ok(_) | Err(Error::Rejected(Rejection::DuplicateBid(_))) => Ok(()),
-        Err(e) => Err(e),
-    }
-}
-
 async fn all_stored(
     forward: &urf::mail::forward::Handle,
     deliveries: Vec<urf::mail::Delivery>,
@@ -481,7 +470,7 @@ async fn all_stored(
     let mut all = true;
     for delivery in deliveries {
         let recipient = delivery.dst.to_string();
-        if let Err(e) = stored(forward, delivery).await {
+        if let Err(e) = crate::bid::stored(forward, delivery).await {
             log::error!("SMTP: failed to forward message to {recipient}: {e}");
             all = false;
         }

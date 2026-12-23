@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use sha2_11::{Digest, Sha256};
+use urf::mail::forward::{self, Rejection};
 use urf::types::message;
 
 const DIGITS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -37,6 +38,16 @@ pub fn of(via: Via, parts: &[&[u8]]) -> message::Bid {
         .collect();
     message::Bid::new(&format!("{}{digits}", via.prefix()))
         .expect("a BID the node makes has no spaces")
+}
+
+pub(crate) async fn stored(
+    forward: &forward::Handle,
+    delivery: urf::mail::Delivery,
+) -> Result<(), forward::Error> {
+    match forward.receive_message(delivery).await {
+        Ok(_) | Err(forward::Error::Rejected(Rejection::DuplicateBid(_))) => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 #[cfg(test)]
