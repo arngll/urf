@@ -8,23 +8,28 @@ use crate::types::{Extension, Located, Phg};
 use urf::types::aprs::{Course, CourseSpeed, Symbol};
 use urf::types::geo::{Ambiguity, Position};
 
+const NMEA_SOURCE: u8 = 0b0001_1000;
+const GGA: u8 = 0b0001_0000;
+
 pub fn encode_uncompressed(pos: &Position, symbol: Symbol) -> String {
-    let (lat, lon) = (pos.lat.abs(), pos.lon.abs());
     let ns = if pos.lat >= 0.0 { 'N' } else { 'S' };
     let ew = if pos.lon >= 0.0 { 'E' } else { 'W' };
-    let lat_deg = lat as u16;
-    let lon_deg = lon as u16;
     format!(
-        "{:02}{:05.2}{}{}{:03}{:05.2}{}{}",
-        lat_deg,
-        (lat - f64::from(lat_deg)) * 60.0,
+        "{}{}{}{}{}{}",
+        degrees_and_minutes(pos.lat, 2),
         ns,
         symbol.table() as char,
-        lon_deg,
-        (lon - f64::from(lon_deg)) * 60.0,
+        degrees_and_minutes(pos.lon, 3),
         ew,
         symbol.code() as char,
     )
+}
+
+fn degrees_and_minutes(coordinate: f64, degree_digits: usize) -> String {
+    let hundredths = (coordinate.abs() * 60.0 * 100.0).round() as u32;
+    let degrees = hundredths / 6000;
+    let minutes = f64::from(hundredths % 6000) / 100.0;
+    format!("{degrees:0degree_digits$}{minutes:05.2}")
 }
 
 /// Parse a standard uncompressed position: `ddmm.mmN/dddmm.mmEk`.
@@ -142,8 +147,7 @@ pub fn parse_compressed_position(data: &[u8]) -> Result<(Located, &[u8]), Error>
     let lat = 90.0 - lat_val / 380926.0;
     let lon = -180.0 + lon_val / 190463.0;
 
-    let t_bits = t_byte.wrapping_sub(33);
-    let origin = t_bits & 0x07; // bits 0-2: compression origin
+    let nmea_source = t_byte.wrapping_sub(33) & NMEA_SOURCE;
 
     let mut course_speed = None;
     let mut altitude = None;
@@ -152,7 +156,7 @@ pub fn parse_compressed_position(data: &[u8]) -> Result<(Located, &[u8]), Error>
         let c = f64::from(cs_byte.wrapping_sub(33));
         let s = f64::from(se_byte.wrapping_sub(33));
 
-        if origin >= 3 {
+        if nmea_source == GGA {
             // Altitude: cs_byte and se_byte encode base-91 altitude
             let alt_val = c * 91.0 + s;
             altitude = Some(1.002_f64.powf(alt_val));

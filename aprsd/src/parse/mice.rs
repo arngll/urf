@@ -153,14 +153,16 @@ fn extract_altitude(text: &str) -> Option<f64> {
 fn decode_dest_char(ch: u8) -> Result<(u8, bool, bool), Error> {
     // 0-9: the digit itself, message bit clear, flag clear
     // A-J (custom): digit = 0-9, message bit set, flag clear
-    // K, L: a space, decoded as 0, message bit set, flag clear
+    // K: a space, decoded as 0, message bit set, flag clear
+    // L: a space, decoded as 0, message bit clear, flag clear
     // P-Y (standard): digit = 0-9, message bit set, flag set
     // Z: a space, decoded as 0, message bit set, flag set
 
     let (digit, msg, flag) = match ch {
         b'0'..=b'9' => (ch - b'0', false, false),
         b'A'..=b'J' => (ch - b'A', true, false),
-        b'K' | b'L' => (0, true, false),
+        b'K' => (0, true, false),
+        b'L' => (0, false, false),
         b'P'..=b'Y' => (ch - b'P', true, true),
         b'Z' => (0, true, true),
         _ => return Err(Error::InvalidMicE("invalid dst char")),
