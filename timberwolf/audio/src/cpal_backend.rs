@@ -161,6 +161,9 @@ struct CpalInput {
 // cpal::Stream has thread affinity on macOS (CoreAudio). On Linux (ALSA/Pulse),
 // the stream is only held for lifetime management and never accessed cross-thread.
 #[cfg(not(target_os = "macos"))]
+// SAFETY: Both fields are `Send` themselves. `HeapCons` is when its items are,
+// and cpal's `Stream` is with ALSA, the only host that we build cpal with where
+// this applies.
 unsafe impl Send for CpalInput {}
 
 impl AudioInput for CpalInput {
@@ -180,6 +183,10 @@ struct CpalOutput {
 // cpal::Stream has thread affinity on macOS (CoreAudio). On Linux (ALSA/Pulse),
 // the stream is only held for lifetime management and never accessed cross-thread.
 #[cfg(not(target_os = "macos"))]
+// SAFETY: Every field is `Send` itself. `HeapProd` is when its items are,
+// `Sounding` is shared through an `Arc` and changed only through an atomic, and
+// cpal's `Stream` is with ALSA, the only host that we build cpal with where
+// this applies.
 unsafe impl Send for CpalOutput {}
 
 impl AudioOutput for CpalOutput {
