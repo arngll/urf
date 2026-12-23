@@ -640,16 +640,21 @@ mod tests {
             forward: Some(&forward),
             clock: urf::types::time::Clock::system(),
         };
-        conn.execute(&[Response::StoreMessage {
-            from: urf::test_util::who("N7LEM"),
-            to: vec![urf::test_util::station("W1AW", ""), urf::test_util::station("VK2DOT", "")],
-            message_id: Some("one@client.example".into()),
-            subject: "Hello".into(),
-            body: "A message".into(),
-            attachments: Vec::new(),
-        }])
-        .await
-        .unwrap();
+        let flow = conn
+            .execute(&[Response::StoreMessage {
+                from: urf::test_util::who("N7LEM"),
+                to: vec![
+                    urf::test_util::station("W1AW", ""),
+                    urf::test_util::station("VK2DOT", ""),
+                ],
+                message_id: Some("one@client.example".into()),
+                subject: "Hello".into(),
+                body: "A message".into(),
+                attachments: Vec::new(),
+            }])
+            .await
+            .unwrap();
+        assert_eq!(flow, ControlFlow::Continue(()));
         drop(conn);
 
         let mut said = String::new();
