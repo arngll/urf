@@ -47,16 +47,20 @@ fn packet(kind: packet::Type, frames: Frames) -> Socket {
 
 fn assert_created(cases: &[((i32, i32, i32), Socket)]) {
     for ((domain, kind, protocol), expected) in cases {
-        let created = Socket::create(*domain, *kind, *protocol);
+        let created = Socket::create(*domain, *kind, *protocol, Privilege::Privileged);
         assert_eq!(created.as_ref(), Ok(expected), "({domain}, {kind:#x}, {protocol:#x})");
     }
 }
 
 fn assert_refused(cases: &[(i32, i32, i32)], errno: Errno) {
     for &(domain, kind, protocol) in cases {
-        let created = Socket::create(domain, kind, protocol);
+        let created = Socket::create(domain, kind, protocol, Privilege::Privileged);
         assert_eq!(created, Err(errno), "({domain}, {kind:#x}, {protocol:#x})");
     }
+}
+
+fn created_unprivileged(domain: i32, kind: i32, protocol: i32) -> Result<Socket, Errno> {
+    Socket::create(domain, kind, protocol, Privilege::Unprivileged)
 }
 
 #[test]
@@ -81,6 +85,22 @@ fn an_ax25_socket_of_another_protocol_carries_that_pid() {
         ((AF_AX25, SOCK_RAW, 0xcc), raw(0xcc)),
         ((AF_AX25, SOCK_RAW, 0x01), raw(0x01)),
     ]);
+}
+
+#[test]
+fn a_raw_ax25_socket_is_made_only_for_a_privileged_caller() {
+    assert_eq!(created_unprivileged(AF_AX25, SOCK_RAW, 0xf0), Err(Errno::PERM));
+    assert_eq!(created_unprivileged(AF_AX25, SOCK_RAW, 256), Err(Errno::INVAL));
+    assert_eq!(created_unprivileged(AF_AX25, SOCK_DGRAM, 0), Ok(dgram(0xf0)));
+    assert_eq!(created_unprivileged(AF_AX25, SOCK_SEQPACKET, 0), Ok(seqpacket(0xf0)));
+}
+
+#[test]
+fn a_packet_socket_of_any_type_is_made_only_for_a_privileged_caller() {
+    assert_eq!(created_unprivileged(AF_PACKET, SOCK_PACKET, ETH_P_AX25), Err(Errno::PERM));
+    assert_eq!(created_unprivileged(AF_PACKET, SOCK_RAW, ETH_P_AX25), Err(Errno::PERM));
+    assert_eq!(created_unprivileged(AF_PACKET, SOCK_DGRAM, ETH_P_AX25), Err(Errno::PERM));
+    assert_eq!(created_unprivileged(AF_PACKET, SOCK_PACKET, ETH_P_ALL), Err(Errno::PERM));
 }
 
 #[test]
