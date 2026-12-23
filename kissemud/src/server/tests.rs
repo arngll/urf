@@ -31,24 +31,49 @@ async fn read_until(terminal: std::fs::File, needle: &'static str) -> (std::fs::
         .unwrap()
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_tnc_asks_packetd_for_no_listener_at_its_callsign_or_at_a_new_mycall() {
-    let (address, mut overheard) = serve().await;
-    let dir = tempfile::tempdir().unwrap();
-    let pty_path = dir.path().join("tnc0");
+fn tnc(dir: &std::path::Path) -> (OwnedFd, Port) {
+    let pty_path = dir.join("tnc0");
     let master = open_pty(&PtyConfig { symlink_path: pty_path.clone() }).unwrap();
-    let config = Port {
+    let port = Port {
         enabled: true,
-        pty_path: pty_path.clone(),
+        pty_path,
         streams: Streams::default(),
         id: station::Id::try_from("N7LEM-7").unwrap(),
         port: "vhf".into(),
         mode: Mode::Tnc2,
     };
+    (master, port)
+}
+
+fn open(pty_path: &std::path::Path) -> std::fs::File {
+    std::fs::OpenOptions::new().read(true).write(true).open(pty_path).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn three_ctrl_c_with_a_pause_on_each_side_leave_transparent_mode() {
+    let (address, _overheard) = serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (master, config) = tnc(dir.path());
+    let pty_path = config.pty_path.clone();
     let emulating = tokio::spawn(tnc_emu_loop(master, config, address));
 
-    let terminal = std::fs::OpenOptions::new().read(true).write(true).open(&pty_path).unwrap();
-    let (mut terminal, _) = read_until(terminal, "cmd: ").await;
+    let (mut terminal, _) = read_until(open(&pty_path), "cmd: ").await;
+    std::io::Write::write_all(&mut terminal, b"TRANS\r").unwrap();
+    tokio::time::sleep(COMMAND_PAUSE * 2).await;
+    std::io::Write::write_all(&mut terminal, b"\x03\x03\x03").unwrap();
+    read_until(terminal, "\r\ncmd: ").await;
+    emulating.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tnc_asks_packetd_for_no_listener_at_its_callsign_or_at_a_new_mycall() {
+    let (address, mut overheard) = serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (master, config) = tnc(dir.path());
+    let pty_path = config.pty_path.clone();
+    let emulating = tokio::spawn(tnc_emu_loop(master, config, address));
+
+    let (mut terminal, _) = read_until(open(&pty_path), "cmd: ").await;
     std::io::Write::write_all(&mut terminal, b"ECHO OFF\rMYCALL W1AW\rMON ON\r").unwrap();
     let (_terminal, seen) = read_until(terminal, "monitor\r\ncmd: ").await;
 

@@ -948,6 +948,118 @@ mod tests {
         assert!(String::from_utf8_lossy(&output).contains("DISCONNECTED"));
     }
 
+    fn on_two_streams() -> Session {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        connect(&mut s, "W1AW");
+        s.process_input(b"S B\r");
+        connect(&mut s, "KZ2X");
+        s
+    }
+
+    #[test]
+    fn a_disconnect_on_another_stream_leaves_the_mode_and_the_line_being_typed() {
+        let mut s = on_two_streams();
+        s.process_input(b"CONV\r");
+        s.process_input(b"hel");
+        assert_eq!(collect_output(&s.on_disconnected(0)), b"|A*** DISCONNECTED\r\n");
+        assert_eq!(*s.mode(), Mode::Converse);
+        assert_eq!(
+            s.process_input(b"lo\r"),
+            [Action::SendData { stream: 1, data: b"hello\r".to_vec() }]
+        );
+    }
+
+    #[test]
+    fn a_disconnect_drops_the_line_being_typed_to_the_station() {
+        let mut s = on_two_streams();
+        s.process_input(b"CONV\r");
+        s.process_input(b"hel");
+        assert_eq!(collect_output(&s.on_disconnected(1)), b"*** DISCONNECTED\r\ncmd: ");
+        assert_eq!(collect_output(&s.process_input(b"MYCALL\r")), b"MYCALL N7LEM\r\ncmd: ");
+    }
+
+    #[test]
+    fn a_disconnect_leaves_transparent_mode() {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        connect(&mut s, "W1AW");
+        s.process_input(b"TRANS\r");
+        assert_eq!(collect_output(&s.on_disconnected(0)), b"*** DISCONNECTED\r\ncmd: ");
+        assert_eq!(*s.mode(), Mode::Command);
+    }
+
+    #[test]
+    fn a_call_answered_on_another_stream_leaves_command_mode_alone() {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        s.process_input(b"C W1AW\rS B\r");
+        assert_eq!(collect_output(&s.on_connected(0)), b"*** CONNECTED to W1AW\r\n");
+        assert_eq!(*s.mode(), Mode::Command);
+    }
+
+    #[test]
+    fn output_from_another_stream_starts_with_its_letter() {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        s.process_input(b"C W1AW\r");
+        s.on_connected(0);
+        s.process_input(b"\x03S B\rC KZ2X\r");
+        assert_eq!(collect_output(&s.on_connected(1)), b"|B*** CONNECTED to KZ2X\r\n");
+        assert_eq!(collect_output(&s.on_data_received(1, b"one\r")), b"one\r");
+        assert_eq!(collect_output(&s.on_data_received(0, b"two\r")), b"|Atwo\r");
+        assert_eq!(collect_output(&s.on_data_received(0, b"three\r")), b"three\r");
+        assert_eq!(collect_output(&s.on_lost(1)), b"|B*** DATA LOST from KZ2X\r\n");
+    }
+
+    fn in_transparent_mode() -> Session {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        connect(&mut s, "W1AW");
+        s.process_input(b"TRANS\r");
+        s
+    }
+
+    #[test]
+    fn three_ctrl_c_between_pauses_leave_transparent_mode() {
+        let mut s = in_transparent_mode();
+        assert_eq!(s.on_pause(), []);
+        for _ in 0..3 {
+            assert_eq!(
+                s.process_input(b"\x03"),
+                [Action::SendData { stream: 0, data: b"\x03".to_vec() }]
+            );
+        }
+        assert_eq!(*s.mode(), Mode::Transparent);
+        assert_eq!(collect_output(&s.on_pause()), b"\r\ncmd: ");
+        assert_eq!(*s.mode(), Mode::Command);
+    }
+
+    #[test]
+    fn ctrl_c_without_both_pauses_or_in_another_number_is_data() {
+        let mut s = in_transparent_mode();
+        s.process_input(b"\x03\x03\x03");
+        assert_eq!(s.on_pause(), [], "no pause came first");
+        s.process_input(b"\x03\x03\x03x");
+        assert_eq!(s.on_pause(), [], "more data followed");
+        s.process_input(b"\x03\x03");
+        assert_eq!(s.on_pause(), [], "two");
+        s.process_input(b"\x03\x03\x03\x03");
+        assert_eq!(s.on_pause(), [], "four");
+        assert_eq!(*s.mode(), Mode::Transparent);
+    }
+
+    #[test]
+    fn what_follows_trans_in_one_read_is_data() {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        connect(&mut s, "W1AW");
+        assert_eq!(
+            s.process_input(b"TRANS\ra\x03\r"),
+            [Action::SendData { stream: 0, data: b"a\x03\r".to_vec() }]
+        );
+    }
+
     #[test]
     fn data_packetd_lost_is_shown_with_who_sent_it() {
         let mut s = make_session();

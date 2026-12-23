@@ -61,7 +61,7 @@ mod tests {
 
     #[test]
     fn what_the_tnc_says_is_not_read_back_as_if_the_program_typed_it() {
-        let link = std::env::temp_dir().join(format!("utncemud-pty-{}", std::process::id()));
+        let link = std::env::temp_dir().join(format!("kissemud-pty-{}", std::process::id()));
         let master = open_pty(&PtyConfig { symlink_path: link.clone() }).unwrap();
         rustix::io::write(&master, b"cmd: ").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(100));
