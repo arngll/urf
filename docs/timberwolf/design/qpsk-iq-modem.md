@@ -26,13 +26,15 @@ modulations such as 8-PSK and 16-QAM.
 | Config | Symbol rate | Modulation | FEC | Net throughput |
 |--------|-----------|------------|-----|---------------|
 | PSK-16 | 16 kbaud | QPSK | rate-1/2 K=7 | ~15 kbps |
-| PSK-24 | 16 kbaud | QPSK | rate-3/4 | ~24 kbps |
 | PSK-32 | 16 kbaud | QPSK | none | 32 kbps |
-| PSK-48 | 16 kbaud | 8-PSK | rate-1/2 K=7 | ~24 kbps |
 | 802.15.4 | 2 Mchip/s (62.5 ksym) | O-QPSK+DSSS | - | 250 kbps |
 
 802.15.4 differs from the others in that its symbols are chips of a DSSS
 spreading code, but it uses the same O-QPSK demodulator.
+
+There is no standard amateur QPSK mode at 16 kbaud, so the 16 kbaud
+configurations interoperate only with other timberwolf stations, or with
+anything else that implements this design.
 
 ## Architecture
 
@@ -49,7 +51,7 @@ RX pipeline:
               → constellation demapper → soft symbols
                                             │
                                    ┌────────┴────────┐
-                              Viterbi decode     direct to L2
+                                FEC decode       direct to L2
                               (if FEC enabled)
                                    │
                                 L2 framing
@@ -226,7 +228,7 @@ baseband it is nominally at DC, but there may be a residual offset.
 The receiver uses a **Costas loop** (decision-directed PLL), the
 standard approach for PSK.  It estimates the phase error from the
 constellation decisions and feeds it to a loop filter that tracks the
-carrier.  This works for QPSK and 8-PSK.
+carrier.
 
 For QPSK, the phase error estimator is:
 ```
@@ -337,8 +339,11 @@ measurement that gives the frequency alone loses 269 at 0.03 and 708 at
 preambles is found by a search instead.
 
 The Costas loop has a 4-fold phase ambiguity for QPSK (any 90° rotation
-of the constellation is valid). This is resolved by a known preamble
-or by differential encoding.
+of the constellation is valid).  The receiver does not resolve it from
+the preamble.  It decodes the signal in each rotation, as described
+under Quadrant ambiguity below.  IL2P v0.6's differential modes carry
+their bits in the change from one symbol to the next, and are the same
+at every rotation.
 
 ### Preamble acquisition
 
@@ -571,13 +576,14 @@ was lost.  For such a window only the frequency is measured.
 The complex factors (turns) used by the search depend only on the
 samples per symbol and the period.  They are those of the DFT, those
 that take each bin to each of the 32 instants on each rail, and those of
-the 64 phases.  Each demodulator that can search computes them once,
-when it is built.  A search then only multiplies and adds, in the same
-order as if it computed the sums directly, and so gives the same bits.
-Under K=7 at 1600 symbols a second, where O-QPSK's period is 240
-samples, the tables hold 181,056 complex values, or 1.4 MB, for each of
-a receiver's four quadrants.  Computing the turns at each search instead
-would cut that receiver's real-time margin from 63 to 42.
+the 64 phases.  They are computed once, when a receiver is built, and
+the demodulators of all its rotations share them (`Quadrants`).  A
+search then only multiplies and adds, in the same order as if it
+computed the sums directly, and so gives the same bits.  Under K=7 at
+1600 symbols a second, where O-QPSK's period is 240 samples, the shared
+tables hold 181,056 complex values, or 1.4 MB.  Computing the turns at
+each search instead would cut that receiver's real-time margin from 63
+to 42.
 
 Because Gardner's detector has no gain at the saddle, there is one more
 rule for O-QPSK timed by it.  The loops are also set to the measurement
@@ -713,7 +719,7 @@ correction applies only to the next interval.  The first symbol produces
 no error, and only supplies the previous value for the second.
 
 At 4 or more samples a symbol, BPSK, QPSK and O-QPSK are timed instead
-by Gardner's detector, `e = Re((current - previous) * conj(midpoint))`,
+by Gardner's detector, `e = Re((previous - current) * conj(midpoint))`,
 at a loop bandwidth of 0.01.  Both detectors are in `psk::timing`.
 Gardner's therefore covers QPSK and O-QPSK at 1600 symbols a second at
 48 kHz, and NinoTNC's BPSK 1200 and QPSK 3600 at 7200 Hz.  The builder
@@ -1401,7 +1407,6 @@ used in amateur satellite work.
 - Generator polynomials: G1=0x79, G2=0x5B (octal 171, 133)
 - 64 states, which is trivial on CPU and also fits the GPU shader
 - Soft-input Viterbi using the demapper's confidence values
-- Puncturing for rate-3/4: delete every other parity bit
 
 Each data bit enters the encoder's register at the most significant end,
 and the pair of channel bits is the parity of the register under G1,
@@ -1414,8 +1419,9 @@ test vector for the encoder, for the CPU decoder and for the GPU shader.
 After the data, the encoder adds six zero bits, which return the
 register to zero.
 
-The Viterbi decoder sits between the demapper and L2.  If FEC is
-disabled, the demapper's hard decisions go directly to L2.
+The Viterbi decoder sits between the demapper and L2.  Without a code,
+the demapper's bits go directly to L2.  IL2P's decoder also receives the
+reliability of each bit, as described under Constellation demapper.
 
 In live reception, the decoder keeps its 64 path metrics and a survivor
 ring of 35 rows across input chunks.  Each received pair of LLRs
@@ -1471,10 +1477,10 @@ RX: real audio → mix down with NCO at carrier freq → complex baseband → mo
 TX: modem → complex baseband → mix up with NCO → real audio
 ```
 
-The carrier frequency is configurable (default ~1700 Hz, the center of
-the voice passband).  The NCO (numerically controlled oscillator) is a
-simple sine/cosine pair.  This is the same approach as V.26 QPSK over
-telephone lines.
+The configuration gives the carrier frequency, for example 1700 Hz,
+which is the center of the voice passband.  The NCO (numerically
+controlled oscillator) is a simple sine/cosine pair.  This is the same
+approach as V.26 QPSK over telephone lines.
 
 ### Path selection
 
@@ -1495,6 +1501,10 @@ channel "vhf-psk" {
 }
 ```
 
+A block with no `baseband` node uses the direct path.  `"carrier"` has
+no default frequency, and the configuration is rejected if it does not
+give one.
+
 ## Occupied bandwidth
 
 With RRC pulse shaping at rolloff alpha:
@@ -1510,29 +1520,6 @@ At 16 kbaud:
 
 The G3RUH modem uses the same RRC filter on real samples.  The PSK modem
 applies it to I and Q separately.
-
-## Implementation plan
-
-1. **`Iq` type and complex RRC filter** — extend existing RRC to
-   operate on complex samples (apply independently to I and Q).
-
-2. **QPSK constellation mapper/demapper** — quadrant map, soft output.
-
-3. **Costas loop carrier recovery** — decision-directed PLL for phase
-   tracking.
-
-4. **Symbol timing recovery** — Mueller–Muller TED on corrected complex
-   samples.
-
-5. **Viterbi decoder** — K=7 rate-1/2, 64-state trellis, soft input.
-   The existing GPU shader structure applies directly.
-
-6. **Audio carrier mixer** — NCO-based up/down conversion for the
-   audio passband path.
-
-7. **O-QPSK mode** — Q offset parameter in the timing recovery.
-
-8. **802.15.4 variant** — DSSS spreading/despreading on top of O-QPSK.
 
 ## Relation to existing code
 
@@ -1551,24 +1538,3 @@ applies it to I and Q separately.
   because its sample type is different.
 - **L2 framing**: all the framers (HDLC, FX.25, IL2P, 802.15.4) work
   unchanged, because they consume bits, not samples.
-
-## Open questions
-
-- **Differential encoding**: QPSK has a 4-fold phase ambiguity. DQPSK
-  (differential QPSK) resolves this by encoding data in phase changes
-  rather than absolute phase. Adds ~2 dB SNR penalty. Alternative:
-  use a known sync word (like IL2P) for initial phase resolution.
-
-- **Preamble design**: the carrier PLL and symbol timing need a known
-  sequence to lock. A standard QPSK preamble is alternating symbols
-  (e.g., +1+j, -1-j, +1+j, ...) which gives both carrier and timing
-  transitions. Length depends on loop bandwidth.
-
-- **Interoperability**: there's no standard amateur QPSK mode at
-  16 kbaud. This would be a timberwolf-specific mode. Interop is only
-  with other timberwolf instances (or anything implementing the same
-  spec). This is fine for a private network.
-
-- **SDR integration**: if the radio is an SDR, the audio crate's
-  carrier mixer is redundant — the SDR provides I/Q natively. Support
-  both paths.
