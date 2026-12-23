@@ -13,7 +13,8 @@ Authentication has two independent, composable axes:
    - Future: certificates, HMAC challenge-response for radio
 
 2. **Transports**: how the auth exchange travels
-   - SSH: native pubkey auth + password-channel SRP
+   - SSH: native pubkey auth, or the password in SSH's own encrypted
+     password method
    - Telnet: SRP challenge-response
    - HTTP/WebSocket: session cookie backed by SRP or password login
    - IMAP/POP3/SMTP/NNTP: password-based (the standard protocol commands
@@ -147,10 +148,15 @@ node.  And a listener may be configured to allow it:
 `local` or `proved`.  The default is `local`, which allows it on the
 loopback listener that an operator runs for their own machine.
 
-The decision is made once, when the session is routed, and stored in the
-session as `session::Proven`.  Commands read it from there and do not
-work it out again from the protocol.
+stationd's router makes the decision once, when it routes the session,
+and keeps it with the caller as `Caller::may_transmit`.  stationd places
+every call a session asks for, so it enforces the decision there, in
+`stationd/src/session/call.rs`.  ubbnode is told only whether the caller
+proved the callsign, and keeps what the session has proved since as
+`session::Proven`, which decides sysop rights and not transmission.
 
-`urf::auth::AuthService` is the application's view of this: the prompts
-and connect text, the `services.bbs.srp` policy, and the identity behind
-them.  It logs a store error and treats it as a refusal.
+`urf::auth::AuthService` is the application's view of this: the node's
+station ID and the identity database behind it.  It logs a store error
+and treats it as a refusal.  Prompts and connect text belong to the
+programs that send them, and stationd's telnet listener reads the
+`services.bbs.srp` policy from the configuration.
