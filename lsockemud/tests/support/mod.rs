@@ -140,6 +140,10 @@ impl Lsockemud {
         Self::rose_with(&DEFAULTS, "")
     }
 
+    pub fn rose_without_association_calling_past_the_alarm() -> Self {
+        Self::rose_with(&PAST_THE_ALARM, "")
+    }
+
     pub fn rose_unrouted() -> Self {
         let user = format!("user {} \"{ROSE_USER}\"\n", rustix::process::getuid().as_raw());
         let started = Self::start_as(
@@ -379,6 +383,10 @@ impl Caller<RoseCalls> {
 
     pub fn lci(&self) -> u32 {
         self.circuit.established().lci
+    }
+
+    pub async fn received_within(&mut self, patience: Duration) -> Received<RoseCalls> {
+        timeout(patience, self.circuit.recv()).await.expect("the far end sends or closes")
     }
 }
 

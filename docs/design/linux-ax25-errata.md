@@ -44,8 +44,9 @@ it.
 
 The libax25 and ax25-tools entries were found by reading the source at
 the commits named under Sources, which were the newest in each
-repository on 22 December 2026.  T4, T5 and T6 were found by urf's live
-tests, which run the built programs, and were then read in the source.
+repository on 22 December 2026.  T4, T5, T6 and T7 were found by urf's
+live tests, which run the built programs, and were then read in the
+source.
 The libax25 entries were also confirmed by urf's tests, which run the
 unmodified library against files that lsockemud writes in the kernel's
 format, and assert what the library returns.  T1 and T2 were also
@@ -55,8 +56,8 @@ taken from a build of ax25-tools at the tag `ax25-tools-0.0.10-rc5`,
 where the code that T1 and T2 name is the same as at the commit under
 Sources.  For T3, a test program that makes the same calls as `rsdwnlnk`
 and `rsuplnk` was run on a kernel with the same out-of-tree modules
-loaded.  The two programs themselves were not run until their alarms
-went off.
+loaded.  `rsdwnlnk` itself was run until its alarm went off only against
+lsockemud, and `rsuplnk` was not.
 
 ## What urf does about them
 
@@ -248,6 +249,7 @@ it is reproduced here.
 | T4 | `axparms --assoc policy` passes an `int` to a request that reads a `long` | the kernel's interface | lsockemud reads a `long` as the kernel did, so the command fails as it does there |
 | T5 | `axparms --forward` is never compiled in, and exits with status 0 | axparms(8) | Nothing: `axparms` makes no request |
 | T6 | `ttylinkd` reads before the start of its table of reasons when no talk daemon answers | its own source | Nothing: the fault does not involve the sockets |
+| T7 | `rsdwnlnk` writes its own messages to the ROSE caller without the octet for the Q bit, so each loses its first character and is sent as qualified data | the kernel's interface | lsockemud takes the first octet as the Q bit, as the kernel did, so the caller receives what it receives from Linux |
 
 Four more behaviors are listed after the entries.  They are not defects,
 but urf has to allow for them.
@@ -1266,10 +1268,14 @@ the attempt itself.
 
 **To reproduce.**  Have `ax25d` start `rsdwnlnk` for a ROSE call to a
 user whose station does not answer, on an AX.25 port whose T1 and N2
-make the link take longer than 60 seconds to fail.  Going by the source
-and by the test program, after 60 seconds the caller is sent "ERROR:
-cannot connect to AX.25 callsign, Operation now in progress".  This was
-not run with `rsdwnlnk` itself.
+make the link take longer than 60 seconds to fail.  After 60 seconds
+`rsdwnlnk` writes "ERROR: cannot connect to AX.25 callsign, Operation
+now in progress" to the caller, who receives it without its first
+character (T7).  `rsdwnlnk` was run this way against lsockemud, by the
+test
+`rsdwnlnk_at_its_alarm_reports_einprogress_as_qualified_data_less_its_first_letter`
+in `lsockemud/tests/user_access.rs`.  On a kernel only the test program
+was run.
 
 **urf.**  librax25 returns what the kernel returned.  While it waits for
 lsockemud's answer to a blocking `connect`, it keeps every signal
@@ -1389,6 +1395,44 @@ then the line above.
 sockets that lsockemud provides.  The three tests in
 `lsockemud/tests/ttylinkd.rs`, one for each protocol, assert the text up
 to "reason: " and that a line follows it.
+
+## T7. `rsdwnlnk` writes its own messages without the octet for the Q bit
+
+**Where.**  ax25-tools `rose/rsdwnlnk.c`.  The kernel's side is
+`rose_sendmsg` in `net/rose/af_rose.c`.
+
+**The kernel.**  When `ROSE_QBITINCL` is set on a ROSE socket,
+`rose_sendmsg` takes the first octet of each message written to it as
+the value of the Q bit and removes it from the data.  The packet is sent
+with the Q bit set when that octet is not zero.
+
+**rsdwnlnk.**  `rsdwnlnk` sets `ROSE_QBITINCL` on its standard input,
+which is the ROSE socket that `ax25d` accepted, and its standard output
+is the same socket.  Where it relays data from the AX.25 station it
+writes an octet for the Q bit before the data, as the option requires.
+It writes its own messages to the same socket without one: "***
+Connected", "*** Connection refused", "*** No known route", "***
+Connection timed out" and "ERROR: cannot connect to AX.25 callsign"
+with the error's text.
+
+**Effect.**  The kernel takes the first character of each message as the
+Q bit.  That character is never zero, so the caller receives the message
+without it, in a packet with the Q bit set: "** Connected" for "***
+Connected".  Going by its source, an `rsuplnk` at the caller's end takes
+a packet with the Q bit set to begin with the octet 0x7F and removes
+that as well, so its user is sent "* Connected".
+
+**To reproduce.**  As for T3.  The caller receives "RROR: cannot connect
+to AX.25 callsign, Operation now in progress" as qualified data.  This
+was not run on a kernel.  It was run against lsockemud, which treats the
+first octet as the kernel does.
+
+**urf.**  lsockemud takes the first octet of a write as the Q bit when
+the option is set, so the caller receives from it what the same build
+sends through a kernel.  The test is
+`rsdwnlnk_at_its_alarm_reports_einprogress_as_qualified_data_less_its_first_letter`
+in `lsockemud/tests/user_access.rs`.  The fix, a zero octet before each
+message, belongs in ax25-tools.
 
 ## Behaviors that are not defects
 

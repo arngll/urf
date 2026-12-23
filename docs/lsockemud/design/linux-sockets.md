@@ -2316,6 +2316,16 @@ be placing the call at that moment, so the station's configuration sets
 the timers that decide it: a T1 of 3 seconds and an N2 of 30 on the
 port, an N2 of 10 for NET/ROM and a T1 of 200 seconds for ROSE.
 
+With the same timers a third test leaves `rsdwnlnk`, started by `ax25d`
+for a ROSE caller, calling a station that never answers until its own
+alarm of 60 seconds goes off.  Its handler returns, and it installed the
+handler with `signal`, so `connect` fails with `EINPROGRESS` and
+`rsdwnlnk` writes "ERROR: cannot connect to AX.25 callsign, Operation
+now in progress" to the caller.  It set `ROSE_QBITINCL` on that socket,
+so the first character is taken as the Q bit, and the test checks that
+the ROSE caller receives the rest as qualified data when the alarm goes
+off.
+
 A program of ours, linked with librax25, sends a UI frame with `sendto`
 on a datagram socket, which the other station receives through its own
 packetd as an unconnected packet.  It also reads with `recvfrom` on a
